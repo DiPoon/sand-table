@@ -3,6 +3,7 @@ package mapgen
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -435,6 +436,30 @@ func TestDefaultSpacingFollowsTheRules(t *testing.T) {
 	_, err = Generate(o)
 	if err == nil || !strings.Contains(err.Error(), "5 to 39.8 km") {
 		t.Errorf("40 km under a short supply range: %v", err)
+	}
+}
+
+// A supply range too short for any spacing is named as the cause, rather than an empty range of spacings.
+func TestTooShortSupplyRange(t *testing.T) {
+	for _, sp := range []float64{0, minSpacing} {
+		o := withRules(t, Options{Seed: 1, Land: 60, Spacing: sp})
+		o.Rules.SupplyMaxRange = 24 // allows 4 km
+		_, err := Generate(o)
+		if err == nil || !strings.Contains(err.Error(), "supply.max_range in rules.yaml (24 km) is too short") {
+			t.Errorf("spacing %v: %v", sp, err)
+		}
+	}
+}
+
+// Too many land provinces are refused before anything is generated, at a
+// limit that keeps the map within what the server loads.
+func TestLandLimitFitsTheLoader(t *testing.T) {
+	if math.Round(float64(maxLand)/stateSize) > gamedata.MaxStates || 3*maxLand > gamedata.MaxProvinces {
+		t.Fatalf("%d land provinces may not load", maxLand)
+	}
+	_, err := Generate(withRules(t, Options{Seed: 1, Land: maxLand + 1}))
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("50 to %d land provinces", maxLand)) {
+		t.Errorf("%d land provinces: %v", maxLand+1, err)
 	}
 }
 

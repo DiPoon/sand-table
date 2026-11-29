@@ -1,7 +1,16 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Camera, MapGeometry, progressRatio, shownCounters, towards, waterLabelCells, type Point } from "./geometry";
+import {
+  Camera,
+  MapGeometry,
+  networkWeights,
+  progressRatio,
+  shownCounters,
+  towards,
+  waterLabelCells,
+  type Point,
+} from "./geometry";
 import { StaticInfo, type Division } from "./store";
 
 // The sample map's 4×4 grid, 100 apart.
@@ -165,6 +174,20 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
+  });
+});
+
+describe("networkWeights", () => {
+  it("goes by the size of a cell on screen", () => {
+    // 42 px a cell: the generated map at 1 px a km.
+    expect(networkWeights(42)).toEqual({ zoom: 1, river: 1.6, sleepers: false });
+    // Zoomed out, or a 5 km map at full view (cells about 15 px): thin and quiet.
+    expect(networkWeights(15)).toMatchObject({ river: 1.2, sleepers: false });
+    expect(networkWeights(15).zoom).toBeCloseTo(0.36, 2);
+    expect(networkWeights(5).zoom).toBe(0.35);
+    // Zoomed in: full width, sleepers.
+    expect(networkWeights(60)).toMatchObject({ zoom: 1, sleepers: true });
+    expect(networkWeights(200).river).toBe(3);
   });
 });
 

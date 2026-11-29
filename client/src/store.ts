@@ -358,6 +358,18 @@ export class Store {
     return i >= 0 ? this.divisions[i] : undefined;
   }
 
+  /**
+   * Whether a province is out of sight. Only land can be: nothing on water is
+   * hidden, and on generated maps no edge reaches water, so the server never
+   * marks it visible.
+   */
+  inFog(province: number): boolean {
+    const view = this.provinces[province];
+    const p = this.static?.provinces[province];
+    if (!view || !p) return false;
+    return !view.visible && this.static!.terrains[p.terrain]?.passable !== false;
+  }
+
   divisionsIn(province: number): Division[] {
     return this.divisions.filter((d) => d.province === province);
   }

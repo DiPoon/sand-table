@@ -131,7 +131,7 @@ export class InfoPanel {
     if (p.hub) this.row(t, S.supplyHub, S.yes);
     const capital = st.capitalOf(id);
     if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
-    if (view && !view.visible) {
+    if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
     }

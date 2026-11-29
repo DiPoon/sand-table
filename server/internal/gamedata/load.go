@@ -128,6 +128,12 @@ func index(kind string, keys []string) (map[string]int, error) {
 	return m, nil
 }
 
+// Limits on what a map may hold.
+const (
+	MaxStates    = math.MaxUint16 // state ID 0 is "none"
+	MaxProvinces = 1 << 24        // the client keys edges by a*n+b in a float64: (2^24)^2 < 2^53
+)
+
 func tooMany(kind string, n, limit int) error {
 	if n > limit {
 		return fmt.Errorf("too many %s: %d, at most %d", kind, n, limit)
@@ -191,8 +197,8 @@ func Load(dir, scenario string) (*sim.World, error) {
 	if err := errors.Join(
 		tooMany("terrain types", len(rf.Terrain), math.MaxUint16+1),
 		tooMany("unit types", len(uf), math.MaxUint16+1),
-		tooMany("states", len(mf.States), math.MaxUint16), // state ID 0 is "none"
-		tooMany("provinces", len(mf.Provinces), 1<<24),    // the client keys edges by a*n+b in a float64: (2^24)^2 < 2^53
+		tooMany("states", len(mf.States), MaxStates),
+		tooMany("provinces", len(mf.Provinces), MaxProvinces),
 	); err != nil {
 		return nil, err
 	}

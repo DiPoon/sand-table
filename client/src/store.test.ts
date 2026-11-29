@@ -211,6 +211,40 @@ describe("Store", () => {
   });
 });
 
+describe("Store.inFog", () => {
+  it("is true for land out of sight, never for water", () => {
+    const store = new Store();
+    store.welcome(
+      wire(WelcomeSchema, {
+        factionId: 1,
+        static: {
+          terrains: [
+            { key: "plains", moveCost: 1000n, passable: true },
+            { key: "sea", passable: false },
+          ],
+          provinces: [
+            { key: "seen", terrain: 0 },
+            { key: "hidden", terrain: 0 },
+            { key: "water", terrain: 1 }, // never visible: no edge reaches it
+          ],
+          factions: [{ key: "azure" }],
+        },
+      }),
+    );
+    store.snapshot(
+      wire(SnapshotSchema, {
+        provinces: [
+          { id: 0, controller: 1, visible: true },
+          { id: 1, visible: false },
+          { id: 2, visible: false },
+        ],
+      }),
+    );
+    expect([0, 1, 2].map((i) => store.inFog(i))).toEqual([false, true, false]);
+    expect(store.inFog(99)).toBe(false);
+  });
+});
+
 describe("edgeKey", () => {
   it("does not mix up edges of a map with more than 2^20 provinces", () => {
     const n = 1_048_579;

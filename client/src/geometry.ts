@@ -206,6 +206,18 @@ export function waterLabelCells(
   return out;
 }
 
+/**
+ * How to draw rivers and railways when a typical cell is `cell` pixels across,
+ * so that a map looks the same at the same cell size whatever its spacing.
+ * Tuned on the generated map, whose cells are about 42 km: 42 px a cell is
+ * 1 px a km there. zoom thins and fades railways when zoomed out; sleepers
+ * show once there is room for them.
+ */
+export function networkWeights(cell: number): { zoom: number; river: number; sleepers: boolean } {
+  const k = cell / 42;
+  return { zoom: Math.max(0.35, Math.min(1, k)), river: Math.max(1.2, Math.min(3, k * 1.6)), sleepers: k > 1.2 };
+}
+
 /** Maps world coordinates to screen pixels: screen = (world - origin) × scale. */
 export class Camera {
   x = 0;

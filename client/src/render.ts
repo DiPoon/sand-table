@@ -9,6 +9,7 @@ import {
   progressRatio,
   shownCounters,
   towards,
+  networkWeights,
   waterLabelCells,
 } from "./geometry";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
@@ -321,7 +322,7 @@ export class Renderer {
       else color = fillColor(view?.controller ?? 0);
       const targets = [group(fills, color)];
       if (hl.mode !== "states" && this.terrainPatterns[prov.terrain]) targets.push(group(patterned, prov.terrain));
-      if (terrain?.passable !== false && view && !view.visible) targets.push(fogged);
+      if (store.inFog(i)) targets.push(fogged);
       for (const t of targets) {
         pts.forEach((p, k) => (k === 0 ? t.moveTo(p.x, p.y) : t.lineTo(p.x, p.y)));
         t.closePath();
@@ -349,9 +350,10 @@ export class Renderer {
     // state and front lines over them, so that a front along a river shows.
     const borders = this.borderPaths(store, cam);
     this.strokeFineBorders(borders);
-    this.drawRivers(cam);
+    const net = networkWeights(this.typical * cam.scale);
+    this.drawRivers(cam, net.river);
     this.strokeStrongBorders(borders, hl.mode);
-    this.drawRailways(cam, hl.mode);
+    this.drawRailways(cam, hl.mode, net);
 
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
       this.path(geo.cells[hl.hover], cam);
@@ -684,7 +686,7 @@ export class Renderer {
   }
 
   /** Rivers run along the borders of the two provinces they separate. */
-  private drawRivers(cam: Camera) {
+  private drawRivers(cam: Camera, w: number) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
@@ -700,7 +702,6 @@ export class Renderer {
       target.moveTo(a.x, a.y);
       target.lineTo(z.x, z.y);
     }
-    const w = Math.max(1.2, Math.min(3, cam.scale * 1.6));
     c.lineCap = "round";
     c.strokeStyle = RIVER;
     c.lineWidth = w;
@@ -710,7 +711,7 @@ export class Renderer {
   }
 
   /** Railways join the centres of the provinces they connect. */
-  private drawRailways(cam: Camera, mode: MapMode) {
+  private drawRailways(cam: Camera, mode: MapMode, net: { zoom: number; sleepers: boolean }) {
     const c = this.ctx;
     const st = this.st!;
     const geo = this.geo!;
@@ -725,7 +726,7 @@ export class Renderer {
     }
     c.save();
     // Quiet on the political map and when zoomed out, where the network would hide the map.
-    const zoom = Math.max(0.35, Math.min(1, cam.scale));
+    const zoom = net.zoom;
     c.globalAlpha = (mode === "political" ? 0.4 : 0.8) * (0.6 + 0.4 * zoom);
     c.lineCap = "round";
     c.strokeStyle = RAIL;
@@ -734,7 +735,7 @@ export class Renderer {
       c.stroke(path);
     });
     // Sleepers, once there is room to see them.
-    if (cam.scale > 1.2) {
+    if (net.sleepers) {
       c.strokeStyle = "rgba(255, 250, 240, 0.8)";
       c.lineWidth = 1;
       c.setLineDash([2, 5]);
@@ -832,7 +833,7 @@ export class Renderer {
       c.lineWidth = 3;
       c.strokeStyle = "rgba(255, 255, 255, 0.75)";
       c.strokeText(name, s.x, y);
-      c.fillStyle = store.provinces[i]?.visible === false ? "#2a2d33" : INK;
+      c.fillStyle = store.inFog(i) ? "#2a2d33" : INK;
       c.fillText(name, s.x, y);
       // Terrain without a pattern is named in small letters instead.
       const t = st.terrains[prov.terrain];

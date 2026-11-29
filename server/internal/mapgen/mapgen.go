@@ -23,6 +23,8 @@ import (
 
 	"github.com/fogleman/delaunay"
 	"go.yaml.in/yaml/v3"
+
+	"sandtable/server/internal/gamedata"
 )
 
 type Options struct {
@@ -153,6 +155,16 @@ func (o *Options) defaults() {
 // defaultSpacing is the spacing when none is given, unless the rules allow less (see MaxSpacing).
 const defaultSpacing = 40
 
+// minSpacing is the least spacing, in km.
+const minSpacing = 5
+
+// maxLand keeps a map within what the server loads. There are at most
+// round(land/stateSize) states, so this many land provinces make at most
+// gamedata.MaxStates. Provinces are then far fewer than gamedata.MaxProvinces:
+// points at least the spacing apart number at most 1.16 per spacing², about
+// three times the land provinces over the area place() samples.
+const maxLand = gamedata.MaxStates * stateSize
+
 // Generator tuning. Terrain shares are fractions of the land provinces.
 const (
 	landShare     = 0.55     // land provinces among all, which sets the map size
@@ -231,13 +243,18 @@ func Generate(opt Options) (*Map, error) {
 		return nil, err
 	}
 	top := MaxSpacing(opt.Rules)
+	if !(top >= minSpacing) {
+		return nil, fmt.Errorf("mapgen: supply.max_range in rules.yaml (%g km) is too short to make a map: "+
+			"supply must reach across several provinces, which allows them at most %.1f km apart, and they must be at least %d km apart",
+			opt.Rules.SupplyMaxRange, math.Floor(top*10)/10, minSpacing)
+	}
 	if opt.Spacing == 0 {
 		opt.Spacing = min(defaultSpacing, top)
 	}
 	// Written so that NaN, which fails every comparison, fails these too.
-	if opt.Land < 50 || opt.Factions < 2 || opt.Factions > 8 || !(opt.Spacing >= 5 && opt.Spacing <= top) {
-		return nil, fmt.Errorf("mapgen: need at least 50 land provinces, 2 to 8 factions and a spacing of 5 to %.1f km "+
-			"(the upper bound comes from supply.max_range in rules.yaml)", math.Floor(top*10)/10) // rounded down: every value shown is allowed
+	if opt.Land < 50 || opt.Land > maxLand || opt.Factions < 2 || opt.Factions > 8 || !(opt.Spacing >= minSpacing && opt.Spacing <= top) {
+		return nil, fmt.Errorf("mapgen: need 50 to %d land provinces, 2 to 8 factions and a spacing of %d to %.1f km "+
+			"(the upper bound comes from supply.max_range in rules.yaml)", maxLand, minSpacing, math.Floor(top*10)/10) // rounded down: every value shown is allowed
 	}
 	if !validName.MatchString(opt.Name) {
 		return nil, fmt.Errorf("mapgen: name %q: use lower case letters, digits, - and _", opt.Name)

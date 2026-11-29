@@ -105,6 +105,8 @@ test("an unnamed sea cell is called by its terrain, not an internal key", async 
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
   await expect(page.locator(".panel h2")).toHaveText("Sea");
+  // Water is never in sight on a generated map, and has nothing to hide.
+  await expect(page.locator(".panel")).not.toContainText("시야 밖");
 });
 
 test("zoomed in, only provinces near the screen are labelled and marked", async ({ page, request }) => {
@@ -168,4 +170,42 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
   expect(n.labels).toBeGreaterThan(0);
   expect(n.labels).toBeLessThanOrEqual(n.near + 10); // + the few named waters nearby
   expect(n.squares).toBeLessThanOrEqual(n.vpNear);
+});
+
+test("railways are drawn by the size of a cell on screen, not by pixels a kilometre", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("railfan");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const sleepers = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const r = g.renderer;
+    const proto = CanvasRenderingContext2D.prototype;
+    const setDash = proto.setLineDash;
+    // Whether a frame with cells of this many pixels draws sleepers (the [2, 5] dash).
+    const at = (cell: number) => {
+      g.cam.scale = cell / r.typical;
+      let n = 0;
+      proto.setLineDash = function (d: number[]) {
+        if (d[0] === 2 && d[1] === 5) n++;
+        return setDash.call(this, d);
+      };
+      try {
+        r.draw(g.store, g.cam, g.hl, performance.now());
+      } finally {
+        proto.setLineDash = setDash;
+      }
+      return n > 0;
+    };
+    const real = r.typical;
+    const out = { small: at(30), big: at(60), wideBig: false };
+    // The same cells on screen for a map spaced 2.5 times wider: fewer pixels a kilometre.
+    r.typical = real * 2.5;
+    out.wideBig = at(60);
+    r.typical = real;
+    return out;
+  });
+  expect(sleepers).toEqual({ small: false, big: true, wideBig: true });
 });
