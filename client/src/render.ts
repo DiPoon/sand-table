@@ -237,7 +237,7 @@ export class Renderer {
     this.st = st;
     const sorted = [...geo.spacing].sort((a, b) => a - b);
     this.typical = sorted[sorted.length >> 1] ?? 1;
-    this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false);
+    this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
     this.terrainPatterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
       return p ? makePattern(this.ctx, p, 24) : null;
@@ -257,6 +257,11 @@ export class Renderer {
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     return true;
+  }
+
+  /** Whether a screen point lies more than pad pixels outside the canvas. */
+  private offScreen(s: Point, pad: number): boolean {
+    return s.x < -pad || s.y < -pad || s.x > this.width + pad || s.y > this.height + pad;
   }
 
   private path(poly: Point[], cam: Camera) {
@@ -749,6 +754,7 @@ export class Renderer {
       if (!capital && prov.vp <= 0 && !prov.hub) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
+      if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
       const y = s.y + cell * 0.3;
       if (capital) {
         drawStar(c, s.x, y, Math.max(5, Math.min(12, cell * 0.12)));
@@ -799,6 +805,7 @@ export class Renderer {
     if (mode === "states" && st.states.length > 0 && cell < 70) {
       for (const state of st.states) {
         const s = cam.toScreen(geo.sites[state.capital]);
+        if (this.offScreen(s, 200)) continue; // wider than any state name at these sizes
         c.font = `700 ${Math.round(Math.max(10, Math.min(16, cell * 0.45)))}px system-ui, "Malgun Gothic", sans-serif`;
         c.lineWidth = 3;
         c.strokeStyle = "rgba(255, 255, 255, 0.8)";
@@ -815,6 +822,7 @@ export class Renderer {
       const label = prov.name || (passable ? prov.key : "");
       if (cell < 44 || !label) return;
       const s = cam.toScreen(geo.sites[i]);
+      if (this.offScreen(s, cell)) return; // a label is at most a cell wide
       const y = s.y - cell * 0.3;
       const size = Math.round(Math.min(15, Math.max(10, cell / 9)));
       c.font = `600 ${size}px system-ui, "Malgun Gothic", sans-serif`;

@@ -106,3 +106,66 @@ test("an unnamed sea cell is called by its terrain, not an internal key", async 
   await page.mouse.click(at!.x, at!.y);
   await expect(page.locator(".panel h2")).toHaveText("Sea");
 });
+
+test("zoomed in, only provinces near the screen are labelled and marked", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("zoomer");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const n = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const r = g.renderer;
+    const st = g.store.static;
+    // Zoom on the middle until a typical cell is 90 px: names and VP numbers show.
+    g.cam.zoomAt({ x: r.width / 2, y: r.height / 2 }, 90 / (r.typical * g.cam.scale));
+    // Count, over one frame, the labels measured and the VP squares drawn.
+    const proto = CanvasRenderingContext2D.prototype;
+    const measure = proto.measureText;
+    const rect = proto.rect;
+    let labels = 0;
+    let squares = 0;
+    proto.measureText = function (t: string) {
+      labels++;
+      return measure.call(this, t);
+    };
+    proto.rect = function (...a: [number, number, number, number]) {
+      squares++;
+      return rect.apply(this, a);
+    };
+    try {
+      r.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.measureText = measure;
+      proto.rect = rect;
+    }
+    // Provinces whose site is within two cells of the screen, generously.
+    let land = 0;
+    let near = 0;
+    let vp = 0;
+    let vpNear = 0;
+    st.provinces.forEach((p: any, i: number) => {
+      const cell = g.geometry.spacing[i] * g.cam.scale;
+      const s = g.cam.toScreen(g.geometry.sites[i]);
+      const pad = 2 * cell + 32;
+      const close = s.x > -pad && s.y > -pad && s.x < r.width + pad && s.y < r.height + pad;
+      if (st.terrains[p.terrain].passable) {
+        land++;
+        if (close) near++;
+      }
+      if (p.vp > 0 && !st.capitalOf(i)) {
+        vp++;
+        if (close) vpNear++;
+      }
+    });
+    return { cell: r.typical * g.cam.scale, labels, squares, land, near, vp, vpNear };
+  });
+  expect(n.cell).toBeGreaterThanOrEqual(70);
+  // The test means something only if most of the map is off screen.
+  expect(n.near).toBeLessThan(n.land / 4);
+  expect(n.vpNear).toBeLessThan(n.vp);
+  expect(n.labels).toBeGreaterThan(0);
+  expect(n.labels).toBeLessThanOrEqual(n.near + 10); // + the few named waters nearby
+  expect(n.squares).toBeLessThanOrEqual(n.vpNear);
+});

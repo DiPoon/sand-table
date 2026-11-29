@@ -147,10 +147,11 @@ func (o *Options) defaults() {
 	if o.Factions == 0 {
 		o.Factions = 2
 	}
-	if o.Spacing == 0 {
-		o.Spacing = 40
-	}
+	// Spacing defaults in Generate: its default depends on the rules.
 }
+
+// defaultSpacing is the spacing when none is given, unless the rules allow less (see MaxSpacing).
+const defaultSpacing = 40
 
 // Generator tuning. Terrain shares are fractions of the land provinces.
 const (
@@ -226,13 +227,17 @@ type Map struct {
 // Generate makes a map. The same options always give the same map.
 func Generate(opt Options) (*Map, error) {
 	opt.defaults()
-	// Written so that NaN, which fails every comparison, fails these too.
 	if err := opt.Rules.check(); err != nil {
 		return nil, err
 	}
 	top := MaxSpacing(opt.Rules)
+	if opt.Spacing == 0 {
+		opt.Spacing = min(defaultSpacing, top)
+	}
+	// Written so that NaN, which fails every comparison, fails these too.
 	if opt.Land < 50 || opt.Factions < 2 || opt.Factions > 8 || !(opt.Spacing >= 5 && opt.Spacing <= top) {
-		return nil, fmt.Errorf("mapgen: need at least 50 land provinces, 2 to 8 factions and a spacing of 5 to %.0f km", top)
+		return nil, fmt.Errorf("mapgen: need at least 50 land provinces, 2 to 8 factions and a spacing of 5 to %.1f km "+
+			"(the upper bound comes from supply.max_range in rules.yaml)", math.Floor(top*10)/10) // rounded down: every value shown is allowed
 	}
 	if !validName.MatchString(opt.Name) {
 		return nil, fmt.Errorf("mapgen: name %q: use lower case letters, digits, - and _", opt.Name)

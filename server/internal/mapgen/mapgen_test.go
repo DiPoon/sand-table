@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sandtable/server/internal/gamedata"
@@ -371,6 +372,69 @@ func TestFailedRenameKeepsTheOldPair(t *testing.T) {
 		if len(entries) != 1 {
 			t.Fatalf("left behind in %s/: %d files", sub, len(entries))
 		}
+	}
+}
+
+// If the old map cannot be put back either, it stays under its backup name,
+// and the error says where.
+func TestFailedPutBackKeepsTheOldMap(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
+	must(t, err)
+	dir := t.TempDir()
+	must(t, m.Write(dir))
+	before, err := os.ReadFile(filepath.Join(dir, "maps", "pair.yaml"))
+	must(t, err)
+
+	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
+	must(t, err)
+	scenPath := filepath.Join(dir, "scenarios", "pair.yaml")
+	renameFile = func(from, to string) error {
+		if to == scenPath || strings.HasSuffix(from, ".old") {
+			return errors.New("held open")
+		}
+		return os.Rename(from, to)
+	}
+	defer func() { renameFile = os.Rename }()
+	err = other.Write(dir)
+	if err == nil {
+		t.Fatal("Write succeeded")
+	}
+	backups, _ := filepath.Glob(filepath.Join(dir, "maps", "*.old"))
+	if len(backups) != 1 {
+		t.Fatalf("backups of the old map: %v (error: %v)", backups, err)
+	}
+	kept, err2 := os.ReadFile(backups[0])
+	must(t, err2)
+	if string(kept) != string(before) {
+		t.Fatal("the backup is not the old map")
+	}
+	if !strings.Contains(err.Error(), backups[0]) {
+		t.Fatalf("the error does not say where the old map is: %v", err)
+	}
+}
+
+// Without a spacing, the generator takes 40 km, or the most the rules allow if that is less.
+func TestDefaultSpacingFollowsTheRules(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60}))
+	must(t, err)
+	if m.Opt.Spacing != defaultSpacing {
+		t.Errorf("default spacing %v, want %v", m.Opt.Spacing, defaultSpacing)
+	}
+	o := withRules(t, Options{Seed: 1, Land: 60})
+	o.Rules.SupplyMaxRange = 239 // allows 39.83 km
+	top := MaxSpacing(o.Rules)
+	if top >= defaultSpacing {
+		t.Fatalf("the test needs rules that allow less than %v km, got %v", defaultSpacing, top)
+	}
+	m, err = Generate(o)
+	must(t, err)
+	if m.Opt.Spacing != top {
+		t.Errorf("default spacing %v under a short supply range, want %v", m.Opt.Spacing, top)
+	}
+	o.Spacing = defaultSpacing
+	_, err = Generate(o)
+	if err == nil || !strings.Contains(err.Error(), "5 to 39.8 km") {
+		t.Errorf("40 km under a short supply range: %v", err)
 	}
 }
 

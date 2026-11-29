@@ -169,16 +169,29 @@ describe("shownCounters", () => {
 });
 
 describe("waterLabelCells", () => {
+  const water = 9;
+  const passable = (t: number) => t !== water;
+  // Cells in a row along y = 0 and one more far away; neighbours in the row share a border.
+  const row = (names: string[]) => names.map((name, k) => ({ name, x: k * 10, y: 0, terrain: water }));
+  const chain = (n: number) => Array.from({ length: n - 1 }, (_, k) => ({ p: k, q: k + 1 }));
+
   it("names each body of water once, in its middle cell", () => {
-    const water = 9;
     const provinces = [
-      { name: "Lake Ash", x: 0, y: 0, terrain: water },
-      { name: "Lake Ash", x: 10, y: 0, terrain: water }, // the middle of the three
-      { name: "Lake Ash", x: 20, y: 0, terrain: water },
+      ...row(["Lake Ash", "Lake Ash", "Lake Ash"]), // the middle one, 1, is named
       { name: "Lake Elm", x: 99, y: 99, terrain: water },
       { name: "", x: 50, y: 50, terrain: water }, // the open sea
       { name: "Plainsford", x: 5, y: 5, terrain: 0 }, // land is labelled elsewhere
     ];
-    expect([...waterLabelCells(provinces, (t) => t !== water)].sort()).toEqual([1, 3]);
+    const borders = [...chain(3), { p: 2, q: -1 }];
+    expect([...waterLabelCells(provinces, passable, borders)].sort()).toEqual([1, 3]);
+  });
+
+  it("names two separate lakes that share a name each", () => {
+    // Mill Pond, open sea, Mill Pond: the two ponds do not touch.
+    const provinces = row(["Mill Pond", "Mill Pond", "", "Mill Pond", "Mill Pond"]);
+    const labels = [...waterLabelCells(provinces, passable, chain(5))].sort();
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toBeLessThan(2);
+    expect(labels[1]).toBeGreaterThan(2);
   });
 });

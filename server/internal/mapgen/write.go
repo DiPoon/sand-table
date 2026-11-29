@@ -147,20 +147,23 @@ func (m *Map) Write(dir string) error {
 		tmps = append(tmps, backup)
 	}
 	// putBack restores the old map (or removes the new one if there was none).
-	putBack := func() {
-		if backup != "" {
-			renameFile(backup, mapPath)
-		} else {
+	// If the old map cannot be put back, it stays under its backup name.
+	putBack := func(cause error) error {
+		if backup == "" {
 			os.Remove(mapPath)
+			return cause
 		}
+		if err := renameFile(backup, mapPath); err != nil {
+			tmps = tmps[:len(tmps)-1] // keep the backup: it is the only copy of the old map
+			return fmt.Errorf("%w; the old map could not be put back and is kept at %s: %v", cause, backup, err)
+		}
+		return cause
 	}
 	if err := renameFile(tmps[0], mapPath); err != nil {
-		putBack()
-		return err
+		return putBack(err)
 	}
 	if err := renameFile(tmps[1], scenPath); err != nil {
-		putBack()
-		return err
+		return putBack(err)
 	}
 	return nil
 }

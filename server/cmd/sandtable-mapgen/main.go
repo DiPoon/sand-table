@@ -17,11 +17,14 @@ func main() {
 	flag.StringVar(&o.Name, "name", "generated", "file name of the map and the scenario")
 	flag.IntVar(&o.Land, "land", 800, "number of land provinces, about")
 	flag.IntVar(&o.Factions, "factions", 2, "number of factions")
-	flag.Float64Var(&o.Spacing, "spacing", 40, "km between neighbouring province centres")
+	flag.Float64Var(&o.Spacing, "spacing", 0, "km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)")
 	dir := flag.String("data", "../data", "data directory")
 	flag.Parse()
-	if o.Land <= 0 || o.Factions <= 0 || !(o.Spacing > 0) || math.IsInf(o.Spacing, 0) || o.Name == "" {
-		// Options treats zero values as "use the default"; on the command line they are mistakes.
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	badSpacing := set["spacing"] && (!(o.Spacing > 0) || math.IsInf(o.Spacing, 0))
+	if o.Land <= 0 || o.Factions <= 0 || badSpacing || o.Name == "" {
+		// Options treats zero values as "use the default"; typed on the command line they are mistakes.
 		fmt.Fprintln(os.Stderr, "error: -land, -factions and -spacing must be positive, and -name must not be empty")
 		os.Exit(2)
 	}

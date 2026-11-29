@@ -158,19 +158,32 @@ export function shownCounters(count: number, fit: number): number {
 }
 
 /**
- * The cells that carry the label of a named body of water: one per name, the
- * cell nearest the middle of all the cells with that name. A lake spans
- * several cells that share its name, and should be named once.
+ * The cells that carry the label of a named body of water: one per body, the
+ * cell nearest the middle of its cells. A body is a run of water cells with
+ * the same name that share borders, so a lake spanning several cells is named
+ * once, and two lakes that happen to share a name are each named.
  */
 export function waterLabelCells(
   provinces: readonly { name: string; x: number; y: number; terrain: number }[],
   passable: (terrain: number) => boolean,
+  borders: readonly { p: number; q: number }[],
 ): Set<number> {
-  const groups = new Map<string, number[]>();
-  provinces.forEach((p, i) => {
-    if (!p.name || passable(p.terrain)) return;
-    let g = groups.get(p.name);
-    if (!g) groups.set(p.name, (g = []));
+  const named = (i: number) => !!provinces[i].name && !passable(provinces[i].terrain);
+  const root = provinces.map((_, i) => i);
+  const find = (i: number): number => {
+    while (root[i] !== i) i = root[i] = root[root[i]];
+    return i;
+  };
+  for (const { p, q } of borders) {
+    if (q < 0 || !named(p) || !named(q) || provinces[p].name !== provinces[q].name) continue;
+    root[find(p)] = find(q);
+  }
+  const groups = new Map<number, number[]>();
+  provinces.forEach((_, i) => {
+    if (!named(i)) return;
+    const r = find(i);
+    let g = groups.get(r);
+    if (!g) groups.set(r, (g = []));
     g.push(i);
   });
   const out = new Set<number>();
