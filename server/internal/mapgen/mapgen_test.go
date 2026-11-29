@@ -2,7 +2,9 @@ package mapgen
 
 import (
 	"bytes"
+	"errors"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -277,15 +279,117 @@ func TestWriteKeepsHandWrittenFiles(t *testing.T) {
 }
 
 func TestSpacingLimits(t *testing.T) {
-	for _, sp := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 4, maxSpacing + 1, 60000} {
+	top := MaxSpacing(withRules(t, Options{}).Rules)
+	for _, sp := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 4, top + 1, maxSpacing + 1, 60000} {
 		if _, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Spacing: sp})); err == nil {
 			t.Errorf("spacing %v was accepted", sp)
 		}
 	}
-	// The largest spacing allowed still makes a map the server loads.
-	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Spacing: maxSpacing}))
+	// The largest spacing allowed still makes a map the server loads, with
+	// hubs a minority: the supply range spans several provinces.
+	m, err := Generate(withRules(t, Options{Seed: 4, Land: 200, Spacing: top}))
 	must(t, err)
-	load(t, m)
+	w := load(t, m)
+	land, hubs := 0, 0
+	for _, p := range w.Provinces {
+		if w.Terrains[p.Terrain].Passable {
+			land++
+			if p.Hub {
+				hubs++
+			}
+		}
+	}
+	if hubs > land/8 {
+		t.Errorf("spacing %.0f km: %d hubs for %d land provinces", top, hubs, land)
+	}
+	t.Logf("largest spacing %.0f km: %d hubs for %d land provinces", top, hubs, land)
+}
+
+// Two land cells that share a border longer than a corner are adjacent, at
+// any spacing: the threshold scales with the cells.
+func TestBordersScaleWithSpacing(t *testing.T) {
+	for _, sp := range []float64{5, 20, MaxSpacing(withRules(t, Options{}).Rules)} {
+		m, err := Generate(withRules(t, Options{Seed: 3, Land: 200, Spacing: sp}))
+		must(t, err)
+		missing, short := 0, 0
+		for e, o := range m.tri.Halfedges {
+			if o < e {
+				continue
+			}
+			a, b := m.tri.Triangles[e], m.tri.Triangles[nextHalfedge(e)]
+			if !m.Provinces[a].Land || !m.Provinces[b].Land {
+				continue
+			}
+			ax, ay := m.circumcenter(e / 3)
+			bx, by := m.circumcenter(o / 3)
+			length := math.Hypot(ax-bx, ay-by)
+			if length >= sp*borderShare && m.edgeBetween(a, b) < 0 {
+				missing++
+			}
+			if length >= sp*borderShare && length < 1 {
+				short++ // borders a fixed 1 km threshold would have dropped
+			}
+		}
+		if missing > 0 {
+			t.Errorf("spacing %.0f km: %d land borders without an edge", sp, missing)
+		}
+		t.Logf("spacing %.0f km: %d edges, %d of them shorter than 1 km", sp, len(m.Edges), short)
+	}
+}
+
+// A rename that fails after the map was replaced puts the old map back.
+func TestFailedRenameKeepsTheOldPair(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
+	must(t, err)
+	dir := t.TempDir()
+	must(t, m.Write(dir))
+	mapPath := filepath.Join(dir, "maps", "pair.yaml")
+	before, err := os.ReadFile(mapPath)
+	must(t, err)
+
+	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
+	must(t, err)
+	scenPath := filepath.Join(dir, "scenarios", "pair.yaml")
+	renameFile = func(from, to string) error {
+		if to == scenPath {
+			return errors.New("the scenario is held open")
+		}
+		return os.Rename(from, to)
+	}
+	defer func() { renameFile = os.Rename }()
+	if err := other.Write(dir); err == nil {
+		t.Fatal("Write succeeded")
+	}
+	after, err := os.ReadFile(mapPath)
+	must(t, err)
+	if string(after) != string(before) {
+		t.Fatal("a new map is left next to the old scenario")
+	}
+	for _, sub := range []string{"maps", "scenarios"} {
+		entries, err := os.ReadDir(filepath.Join(dir, sub))
+		must(t, err)
+		if len(entries) != 1 {
+			t.Fatalf("left behind in %s/: %d files", sub, len(entries))
+		}
+	}
+}
+
+// Every cell of a lake carries the lake's name. Lakes are rare on generated
+// maps (none on seeds 1 to 12 with the defaults), so the lakes are given here.
+func TestLakesAreNamedWhole(t *testing.T) {
+	m := &Map{rng: rand.New(rand.NewPCG(1, 2)), Provinces: make([]Province, 7), lakes: [][]int{{1, 2, 3}, {5}}}
+	m.Provinces[0].Land = true
+	m.names()
+	big, small := m.Provinces[1].Name, m.Provinces[5].Name
+	if big == "" || small == "" || big == small {
+		t.Fatalf("lake names %q and %q", big, small)
+	}
+	if m.Provinces[2].Name != big || m.Provinces[3].Name != big {
+		t.Fatalf("cells of one lake named %q, %q, %q", big, m.Provinces[2].Name, m.Provinces[3].Name)
+	}
+	if m.Provinces[4].Name != "" || m.Provinces[6].Name != "" {
+		t.Fatal("sea cells got names")
+	}
 }
 
 func TestWaterTerrainsMustBeImpassable(t *testing.T) {

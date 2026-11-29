@@ -90,11 +90,15 @@ func (m *Map) ScenarioYAML() []byte {
 	return b.Bytes()
 }
 
+// renameFile is os.Rename; tests replace it to make a rename fail.
+var renameFile = os.Rename
+
 // Write saves both files under dir (the data directory). It refuses, before
 // writing either, to replace a file that the generator did not write. Both
 // are written in full to temporary files first and only then renamed into
-// place, so that a failed write (a full disk, a read-only directory) leaves
-// the old pair as it was instead of a new map with an old scenario.
+// place, and the old map is kept aside until the scenario is in place too:
+// a failure at any step leaves the old pair as it was, never a new map with
+// an old scenario.
 func (m *Map) Write(dir string) error {
 	files := []struct {
 		path string
@@ -133,10 +137,30 @@ func (m *Map) Write(dir string) error {
 			return err
 		}
 	}
-	for i, f := range files {
-		if err := os.Rename(tmps[i], f.path); err != nil {
+	mapPath, scenPath := files[0].path, files[1].path
+	backup := ""
+	if _, err := os.Stat(mapPath); err == nil {
+		backup = tmps[0] + ".old"
+		if err := renameFile(mapPath, backup); err != nil {
 			return err
 		}
+		tmps = append(tmps, backup)
+	}
+	// putBack restores the old map (or removes the new one if there was none).
+	putBack := func() {
+		if backup != "" {
+			renameFile(backup, mapPath)
+		} else {
+			os.Remove(mapPath)
+		}
+	}
+	if err := renameFile(tmps[0], mapPath); err != nil {
+		putBack()
+		return err
+	}
+	if err := renameFile(tmps[1], scenPath); err != nil {
+		putBack()
+		return err
 	}
 	return nil
 }

@@ -119,7 +119,8 @@ export class InfoPanel {
     const ctl = view ? st.faction(view.controller) : undefined;
     const h = el("h2", "", this.root);
     if (terrain?.passable !== false) swatch(factionColor(view?.controller ?? 0), h);
-    h.append(p.name || p.key);
+    // Unnamed water (the open sea) is called by its terrain rather than an internal key.
+    h.append(p.name || (terrain?.passable === false ? terrain.name || terrain.key : p.key));
     const t = el("dl", "", this.root);
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);

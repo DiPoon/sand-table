@@ -44,7 +44,7 @@ edges:
 provinces:
   - {id: p0005, name: "Couzirria", terrain: urban, pos: [1094, 787], state: s19, vp: 4, hub: true}
 states:                     # 주. 시뮬레이션 코드에서는 Region (State는 동적 상태 이름이라)
-  - {id: s19, name: "Ruvenmar", capital: p0005, manpower: 520000, factories: 3, infrastructure: 4}
+  - {id: s19, name: "Ovouldnand", capital: p0005, manpower: 906150, factories: 4, infrastructure: 4}
 rivers:
   - [p0001, p0002, small]   # a와 b의 경계를 따라 흐르는 강: small | large
 railways:

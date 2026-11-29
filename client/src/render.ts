@@ -2,7 +2,15 @@
 // camera. Everything is drawn in screen pixels so that lines and text keep
 // their size at any zoom.
 
-import { type Camera, type MapGeometry, type Point, progressRatio, shownCounters, towards } from "./geometry";
+import {
+  type Camera,
+  type MapGeometry,
+  type Point,
+  progressRatio,
+  shownCounters,
+  towards,
+  waterLabelCells,
+} from "./geometry";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -214,6 +222,8 @@ export class Renderer {
   private fog: CanvasPattern | null = null;
   /** Median distance between neighbouring provinces, in world units. */
   private typical = 1;
+  /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
+  private waterLabels = new Set<number>();
   /** Counters drawn in the last frame, bottom to top, for hit testing. */
   private boxes: Box[] = [];
 
@@ -227,6 +237,7 @@ export class Renderer {
     this.st = st;
     const sorted = [...geo.spacing].sort((a, b) => a - b);
     this.typical = sorted[sorted.length >> 1] ?? 1;
+    this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false);
     this.terrainPatterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
       return p ? makePattern(this.ctx, p, 24) : null;
@@ -800,6 +811,7 @@ export class Renderer {
     st.provinces.forEach((prov, i) => {
       const cell = geo.spacing[i] * cam.scale;
       const passable = st.terrains[prov.terrain]?.passable !== false;
+      if (!passable && !this.waterLabels.has(i)) return;
       const label = prov.name || (passable ? prov.key : "");
       if (cell < 44 || !label) return;
       const s = cam.toScreen(geo.sites[i]);

@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Camera, MapGeometry, progressRatio, shownCounters, towards, type Point } from "./geometry";
+import { Camera, MapGeometry, progressRatio, shownCounters, towards, waterLabelCells, type Point } from "./geometry";
 import { StaticInfo, type Division } from "./store";
 
 // The sample map's 4×4 grid, 100 apart.
@@ -165,5 +165,20 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
+  });
+});
+
+describe("waterLabelCells", () => {
+  it("names each body of water once, in its middle cell", () => {
+    const water = 9;
+    const provinces = [
+      { name: "Lake Ash", x: 0, y: 0, terrain: water },
+      { name: "Lake Ash", x: 10, y: 0, terrain: water }, // the middle of the three
+      { name: "Lake Ash", x: 20, y: 0, terrain: water },
+      { name: "Lake Elm", x: 99, y: 99, terrain: water },
+      { name: "", x: 50, y: 50, terrain: water }, // the open sea
+      { name: "Plainsford", x: 5, y: 5, terrain: 0 }, // land is labelled elsewhere
+    ];
+    expect([...waterLabelCells(provinces, (t) => t !== water)].sort()).toEqual([1, 3]);
   });
 });

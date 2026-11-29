@@ -157,6 +157,42 @@ export function shownCounters(count: number, fit: number): number {
   return Math.max(1, fit - 1);
 }
 
+/**
+ * The cells that carry the label of a named body of water: one per name, the
+ * cell nearest the middle of all the cells with that name. A lake spans
+ * several cells that share its name, and should be named once.
+ */
+export function waterLabelCells(
+  provinces: readonly { name: string; x: number; y: number; terrain: number }[],
+  passable: (terrain: number) => boolean,
+): Set<number> {
+  const groups = new Map<string, number[]>();
+  provinces.forEach((p, i) => {
+    if (!p.name || passable(p.terrain)) return;
+    let g = groups.get(p.name);
+    if (!g) groups.set(p.name, (g = []));
+    g.push(i);
+  });
+  const out = new Set<number>();
+  for (const cells of groups.values()) {
+    let cx = 0;
+    let cy = 0;
+    for (const i of cells) {
+      cx += provinces[i].x;
+      cy += provinces[i].y;
+    }
+    cx /= cells.length;
+    cy /= cells.length;
+    let best = cells[0];
+    for (const i of cells) {
+      const d = Math.hypot(provinces[i].x - cx, provinces[i].y - cy);
+      if (d < Math.hypot(provinces[best].x - cx, provinces[best].y - cy)) best = i;
+    }
+    out.add(best);
+  }
+  return out;
+}
+
 /** Maps world coordinates to screen pixels: screen = (world - origin) × scale. */
 export class Camera {
   x = 0;

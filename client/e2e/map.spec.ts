@@ -24,7 +24,8 @@ test("the client's cells touch exactly where the server's provinces are adjacent
       if (b.q >= 0) border.set(key(b.p, b.q), Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y));
     }
     // Every edge is a shared border on screen, and every land border longer
-    // than a corner (the generator's threshold is 1 km) is an edge.
+    // than a corner is an edge. The generator's threshold is spacing / 40,
+    // 1 km for the committed map's 40 km; these are half and 1.5 times that.
     const missing = [...edges].filter((k) => !((border.get(k) ?? 0) > 0.5));
     const extra = [...border].filter(([k, len]) => {
       const [a, b] = k.split(",").map(Number);
@@ -79,4 +80,29 @@ test("map modes switch and a province shows its state and victory points", async
   await expect(page.locator(".panel")).toContainText("주");
   await expect(page.locator(".panel")).toContainText("승점");
   await expect(page.locator(".panel")).toContainText("의 수도");
+});
+
+test("an unnamed sea cell is called by its terrain, not an internal key", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("sailor");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.joined);
+  await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
+  // A sea cell on screen, away from the corners where the panels sit.
+  const at = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const st = g.store.static;
+    for (let i = 0; i < st.provinces.length; i++) {
+      const p = st.provinces[i];
+      if (p.name || st.terrains[p.terrain].key !== "sea") continue;
+      const s = g.screenOf(i);
+      if (s.x > 300 && s.x < 700 && s.y > 120 && s.y < 640 && g.probe(s.x, s.y).province === i) return s;
+    }
+    return null;
+  });
+  expect(at).not.toBeNull();
+  await page.mouse.click(at!.x, at!.y);
+  await expect(page.locator(".panel h2")).toHaveText("Sea");
 });

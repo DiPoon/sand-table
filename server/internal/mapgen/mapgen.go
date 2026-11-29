@@ -58,7 +58,15 @@ var (
 const (
 	maxSpacing = 1000    // km
 	maxEdgeKm  = 100_000 // as gamedata.Load
+	hubSpan    = 5       // spacings a supply hub should reach; measured: hubs stay about 1 in 9 land provinces
 )
+
+// MaxSpacing is the largest spacing the generator takes with these rules.
+// Beyond it the supply range spans too few provinces: nearly every province
+// would need its own hub and every edge a railway.
+func MaxSpacing(r Rules) float64 {
+	return min(maxSpacing, r.SupplyMaxRange*hubShare/hubSpan)
+}
 
 // ReadRules reads the movement costs and the supply range from
 // <dataDir>/rules.yaml, and the unit type keys from <dataDir>/units.yaml.
@@ -146,8 +154,8 @@ func (o *Options) defaults() {
 
 // Generator tuning. Terrain shares are fractions of the land provinces.
 const (
-	landShare     = 0.55 // land provinces among all, which sets the map size
-	minBorderKm   = 1.0  // shorter shared borders are corners, not adjacency
+	landShare     = 0.55     // land provinces among all, which sets the map size
+	borderShare   = 1.0 / 40 // of the spacing: shorter shared borders are corners, not adjacency (1 km at 40 km)
 	mountainShare = 0.07
 	hillShare     = 0.15
 	forestShare   = 0.32
@@ -219,14 +227,15 @@ type Map struct {
 func Generate(opt Options) (*Map, error) {
 	opt.defaults()
 	// Written so that NaN, which fails every comparison, fails these too.
-	if opt.Land < 50 || opt.Factions < 2 || opt.Factions > 8 || !(opt.Spacing >= 5 && opt.Spacing <= maxSpacing) {
-		return nil, fmt.Errorf("mapgen: need at least 50 land provinces, 2 to 8 factions and a spacing of 5 to %d km", maxSpacing)
+	if err := opt.Rules.check(); err != nil {
+		return nil, err
+	}
+	top := MaxSpacing(opt.Rules)
+	if opt.Land < 50 || opt.Factions < 2 || opt.Factions > 8 || !(opt.Spacing >= 5 && opt.Spacing <= top) {
+		return nil, fmt.Errorf("mapgen: need at least 50 land provinces, 2 to 8 factions and a spacing of 5 to %.0f km", top)
 	}
 	if !validName.MatchString(opt.Name) {
 		return nil, fmt.Errorf("mapgen: name %q: use lower case letters, digits, - and _", opt.Name)
-	}
-	if err := opt.Rules.check(); err != nil {
-		return nil, err
 	}
 	m := &Map{Opt: opt, rng: rand.New(rand.NewPCG(opt.Seed, 0x73616e64))}
 	m.place()
@@ -349,7 +358,7 @@ func (m *Map) circumcenter(t int) (float64, float64) {
 
 // triangulate finds the cells that share a border, from the same integer
 // coordinates the client draws its Voronoi cells from. Two cells are
-// neighbours when the Voronoi edge between them is at least minBorderKm
+// neighbours when the Voronoi edge between them is at least borderShare of the spacing
 // long, so that a pair the client draws as touching only at a corner is
 // not adjacent, whatever triangulation either side picked.
 func (m *Map) triangulate() error {
@@ -369,7 +378,7 @@ func (m *Map) triangulate() error {
 		}
 		ax, ay := m.circumcenter(e / 3)
 		bx, by := m.circumcenter(o / 3)
-		if math.Hypot(ax-bx, ay-by) < minBorderKm {
+		if math.Hypot(ax-bx, ay-by) < m.Opt.Spacing*borderShare {
 			continue
 		}
 		a, b := tri.Triangles[e], tri.Triangles[nextHalfedge(e)]
@@ -960,7 +969,10 @@ func (m *Map) names() {
 		}
 	}
 	for _, lake := range m.lakes {
-		m.Provinces[slices.Min(lake)].Name = "Lake " + nm.name()
+		name := "Lake " + nm.name()
+		for _, i := range lake {
+			m.Provinces[i].Name = name // the client labels each name once
+		}
 	}
 	sw := len(fmt.Sprint(len(m.States)))
 	for s := range m.States {
