@@ -19,7 +19,7 @@ cd server
 ../bin/sandtable-mapgen -seed 1               # data/maps, data/scenarios에 generated.yaml을 만든다
 ```
 
-맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 589,815: 주가 서버가 읽는 한도인 65,535개를 넘지 않는 수), `-factions`(기본 2), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙을 바꾸면 맵도 다시 만든다 (`TestCommittedMapIsSupplied`가 잡는다). 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `-state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
+맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 20,000: 생성 시간이 육지 수의 제곱쯤으로 늘어서 20,000에 CPU 약 3초, 100,000이면 1분이 넘는다. 서버가 읽는 한도보다는 한참 작다), `-factions`(기본 2), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙을 바꾸면 맵도 다시 만든다 (`TestCommittedMapIsSupplied`가 잡는다). 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `-state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
 
 브라우저로 `http://127.0.0.1:8080`에 접속해 이름과 진영을 고르면 참가한다. 서버는 `-web`(기본 `../client/dist`) 디렉토리가 있으면 `/`에서 웹 클라이언트를 제공한다. 탭마다 다른 진영을 잡을 수 있고, 새로고침하면 같은 진영으로 다시 들어온다.
 
@@ -113,7 +113,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 내부 패키지를 쓰지 않고 YAML만 만든다 (테스트만 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 본다).
+의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 내부 패키지를 쓰지 않고 YAML만 만든다 (테스트만 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다).
 `sim`은 표준 라이브러리 일부만 import하고, 네트워크·Protobuf·YAML을 모른다.
 
 ## 의존성

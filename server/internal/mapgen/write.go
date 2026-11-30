@@ -98,7 +98,8 @@ var renameFile = os.Rename
 // are written in full to temporary files first and only then renamed into
 // place, and the old map is kept aside until the scenario is in place too:
 // a failure at any step leaves the old pair as it was, never a new map with
-// an old scenario.
+// an old scenario. Should even the old map fail to go back, it stays under
+// the backup name the error gives, and the new map is removed.
 func (m *Map) Write(dir string) error {
 	files := []struct {
 		path string
@@ -146,16 +147,21 @@ func (m *Map) Write(dir string) error {
 		}
 		tmps = append(tmps, backup)
 	}
-	// putBack restores the old map (or removes the new one if there was none).
-	// If the old map cannot be put back, it stays under its backup name.
+	// putBack undoes the map's move after a later step failed: the old map
+	// comes back over the new one. If there is no old map, or it cannot be put
+	// back (it then stays under its backup name), the new map is removed, so
+	// that it is never loaded with the old scenario.
 	putBack := func(cause error) error {
-		if backup == "" {
-			os.Remove(mapPath)
-			return cause
-		}
-		if err := renameFile(backup, mapPath); err != nil {
+		if backup != "" {
+			err := renameFile(backup, mapPath)
+			if err == nil {
+				return cause
+			}
 			tmps = tmps[:len(tmps)-1] // keep the backup: it is the only copy of the old map
-			return fmt.Errorf("%w; the old map could not be put back and is kept at %s: %v", cause, backup, err)
+			cause = fmt.Errorf("%w; the old map could not be put back and is kept at %s: %v", cause, backup, err)
+		}
+		if err := os.Remove(mapPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w; the new map at %s does not match the scenario and could not be removed: %v", cause, mapPath, err)
 		}
 		return cause
 	}

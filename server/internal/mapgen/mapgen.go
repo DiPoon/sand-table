@@ -23,8 +23,6 @@ import (
 
 	"github.com/fogleman/delaunay"
 	"go.yaml.in/yaml/v3"
-
-	"sandtable/server/internal/gamedata"
 )
 
 type Options struct {
@@ -158,12 +156,11 @@ const defaultSpacing = 40
 // minSpacing is the least spacing, in km.
 const minSpacing = 5
 
-// maxLand keeps a map within what the server loads. There are at most
-// round(land/stateSize) states, so this many land provinces make at most
-// gamedata.MaxStates. Provinces are then far fewer than gamedata.MaxProvinces:
-// points at least the spacing apart number at most 1.16 per spacing², about
-// three times the land provinces over the area place() samples.
-const maxLand = gamedata.MaxStates * stateSize
+// maxLand is the most land provinces the generator makes. Its time grows
+// about with the square of the land, as states and supply hubs are each
+// placed by a pass over the map: 20,000 take about 3 s of CPU, 100,000 over
+// a minute. The server loads far more (TestLandLimitFitsTheLoader).
+const maxLand = 20_000
 
 // Generator tuning. Terrain shares are fractions of the land provinces.
 const (
@@ -657,6 +654,25 @@ func (m *Map) dijkstra(sources []int, in func(int) bool, cost func(e, to int) fl
 		dist[s], from[s] = 0, k
 		heap.Push(pq, pqItem{s, 0})
 	}
+	m.settle(pq, dist, from, in, cost)
+	return dist, from
+}
+
+// addSource lowers dist, the distances from earlier sources, to those from s
+// where s is nearer. Another source only ever shortens distances, so this
+// gives what dijkstra over all the sources would, but visits only the
+// provinces that s is nearer to.
+func (m *Map) addSource(dist []float64, s int, in func(int) bool, cost func(e, to int) float64) {
+	if dist[s] == 0 {
+		return
+	}
+	dist[s] = 0
+	m.settle(&pqueue{{s, 0}}, dist, nil, in, cost)
+}
+
+// settle runs Dijkstra from the queued provinces, lowering dist (and carrying
+// from along, if given) wherever it finds a shorter way.
+func (m *Map) settle(pq *pqueue, dist []float64, from []int, in func(int) bool, cost func(e, to int) float64) {
 	for pq.Len() > 0 {
 		it := heap.Pop(pq).(pqItem)
 		if it.d > dist[it.p] {
@@ -672,12 +688,14 @@ func (m *Map) dijkstra(sources []int, in func(int) bool, cost func(e, to int) fl
 				c = cost(e, n)
 			}
 			if nd := it.d + c; nd < dist[n] {
-				dist[n], from[n] = nd, from[it.p]
+				dist[n] = nd
+				if from != nil {
+					from[n] = from[it.p]
+				}
 				heap.Push(pq, pqItem{n, nd})
 			}
 		}
 	}
-	return dist, from
 }
 
 type pqItem struct {
@@ -929,8 +947,8 @@ func (m *Map) supply() {
 		}
 		hubReach := m.Opt.Rules.SupplyMaxRange * hubShare
 		hubs := []int{m.Factions[f].Capital}
+		dist, _ := m.dijkstra(hubs, own, cost)
 		for {
-			dist, _ := m.dijkstra(hubs, own, cost)
 			far := -1
 			for i := range m.Provinces {
 				if own(i) && (far < 0 || dist[i] > dist[far]) {
@@ -945,20 +963,21 @@ func (m *Map) supply() {
 				hub = far
 			}
 			hubs = append(hubs, hub)
+			m.addSource(dist, hub, own, cost)
 		}
 		for _, h := range hubs {
 			m.Provinces[h].Hub = true
 		}
 		// Railways: the shortest route from the capital to every hub, inside the faction.
 		capital := m.Factions[f].Capital
-		dist, _ := m.dijkstra([]int{capital}, own, nil)
+		km, _ := m.dijkstra([]int{capital}, own, nil)
 		uses := map[int]int{}
 		for _, h := range hubs[1:] {
 			for p := h; p != capital; {
 				next := -1
 				for _, e := range m.adj[p] {
 					n := m.other(e, p)
-					if own(n) && math.Abs(dist[n]+float64(m.Edges[e].Dist)-dist[p]) < 1e-6 && (next < 0 || n < m.other(next, p)) {
+					if own(n) && math.Abs(km[n]+float64(m.Edges[e].Dist)-km[p]) < 1e-6 && (next < 0 || n < m.other(next, p)) {
 						next = e
 					}
 				}

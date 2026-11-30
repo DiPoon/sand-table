@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -377,13 +378,17 @@ func TestFailedRenameKeepsTheOldPair(t *testing.T) {
 }
 
 // If the old map cannot be put back either, it stays under its backup name,
-// and the error says where.
+// and the error says where. The new map goes, so that it is not loaded with
+// the old scenario.
 func TestFailedPutBackKeepsTheOldMap(t *testing.T) {
 	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
 	must(t, err)
 	dir := t.TempDir()
 	must(t, m.Write(dir))
-	before, err := os.ReadFile(filepath.Join(dir, "maps", "pair.yaml"))
+	mapPath := filepath.Join(dir, "maps", "pair.yaml")
+	before, err := os.ReadFile(mapPath)
+	must(t, err)
+	scenBefore, err := os.ReadFile(filepath.Join(dir, "scenarios", "pair.yaml"))
 	must(t, err)
 
 	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
@@ -411,6 +416,14 @@ func TestFailedPutBackKeepsTheOldMap(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), backups[0]) {
 		t.Fatalf("the error does not say where the old map is: %v", err)
+	}
+	if _, err := os.Stat(mapPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the new map is left next to the old scenario (stat: %v)", err)
+	}
+	scenAfter, err := os.ReadFile(scenPath)
+	must(t, err)
+	if string(scenAfter) != string(scenBefore) {
+		t.Fatal("the scenario changed")
 	}
 }
 
@@ -452,7 +465,9 @@ func TestTooShortSupplyRange(t *testing.T) {
 }
 
 // Too many land provinces are refused before anything is generated, at a
-// limit that keeps the map within what the server loads.
+// limit that keeps the map within what the server loads: there are at most
+// round(land/stateSize) states, and points at least the spacing apart number
+// at most 1.16 per spacing², about three times the land over the area place() samples.
 func TestLandLimitFitsTheLoader(t *testing.T) {
 	if math.Round(float64(maxLand)/stateSize) > gamedata.MaxStates || 3*maxLand > gamedata.MaxProvinces {
 		t.Fatalf("%d land provinces may not load", maxLand)
@@ -460,6 +475,40 @@ func TestLandLimitFitsTheLoader(t *testing.T) {
 	_, err := Generate(withRules(t, Options{Seed: 1, Land: maxLand + 1}))
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("50 to %d land provinces", maxLand)) {
 		t.Errorf("%d land provinces: %v", maxLand+1, err)
+	}
+}
+
+// Adding sources one at a time gives exactly the distances of one run over all of them.
+func TestAddSourceMatchesDijkstra(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 5, Land: 300}))
+	must(t, err)
+	own := func(i int) bool { return m.Provinces[i].Land && m.States[m.Provinces[i].State].Faction == 0 }
+	cost := func(e, to int) float64 {
+		return float64(m.Edges[e].Dist) * m.Opt.Rules.MoveCost[m.Provinces[to].Terrain]
+	}
+	var mine []int
+	for i := range m.Provinces {
+		if own(i) {
+			mine = append(mine, i)
+		}
+	}
+	sources := []int{mine[0]}
+	dist, _ := m.dijkstra(sources, own, cost)
+	for k := 1; k < 12; k++ {
+		s := mine[k*len(mine)/12]
+		sources = append(sources, s)
+		m.addSource(dist, s, own, cost)
+		want, _ := m.dijkstra(sources, own, cost)
+		for _, i := range mine {
+			if dist[i] != want[i] {
+				t.Fatalf("after %d sources, province %d: %v, want %v", len(sources), i, dist[i], want[i])
+			}
+		}
+	}
+	m.addSource(dist, sources[3], own, cost) // a source again changes nothing
+	want, _ := m.dijkstra(sources, own, cost)
+	if !slices.Equal(dist, want) {
+		t.Fatal("adding a source twice changed the distances")
 	}
 }
 
