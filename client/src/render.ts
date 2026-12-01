@@ -10,6 +10,7 @@ import {
   shownCounters,
   towards,
   networkWeights,
+  stateHues,
   waterLabelCells,
 } from "./geometry";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
@@ -49,12 +50,6 @@ const TERRAIN_COLORS: Record<string, string> = {
   urban: "#a9a5a0",
 };
 
-// States get colours that differ from their neighbours' often enough: a
-// golden-angle walk around the hue circle.
-function stateColor(id: number): string {
-  const hue = (id * 137.508) % 360;
-  return `hsl(${hue.toFixed(1)}, 38%, ${id % 2 === 0 ? 66 : 74}%)`;
-}
 const BACKGROUND = "#1d2228";
 const INK = "#1b1d21";
 
@@ -223,6 +218,8 @@ export class Renderer {
   private fog: CanvasPattern | null = null;
   /** Median distance between neighbouring provinces, in world units. */
   private typical = 1;
+  /** Hue per state ID, apart from the neighbours' (see stateHues). */
+  private stateHue: number[] = [];
   /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
   private waterLabels = new Set<number>();
   /** Counters drawn in the last frame, bottom to top, for hit testing. */
@@ -236,8 +233,15 @@ export class Renderer {
   setMap(geo: MapGeometry, st: StaticInfo) {
     this.geo = geo;
     this.st = st;
-    const sorted = [...geo.spacing].sort((a, b) => a - b);
-    this.typical = sorted[sorted.length >> 1] ?? 1;
+    this.typical = geo.typical || 1;
+    const touching: [number, number][] = [];
+    for (const b of geo.borders) {
+      if (b.q < 0) continue;
+      const s = st.provinces[b.p].state;
+      const t = st.provinces[b.q].state;
+      if (s && t && s !== t) touching.push([s, t]);
+    }
+    this.stateHue = stateHues(st.states.length, touching);
     this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
     this.terrainPatterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
@@ -258,6 +262,12 @@ export class Renderer {
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     return true;
+  }
+
+  /** A state's colour on the state map. */
+  stateFill(id: number): string {
+    const hue = this.stateHue[id] ?? (id * 137.508) % 360;
+    return `hsl(${hue.toFixed(1)}, 38%, ${id % 2 === 0 ? 66 : 74}%)`;
   }
 
   /** Whether a screen point lies more than pad pixels outside the canvas. */
@@ -318,7 +328,7 @@ export class Renderer {
       let color: string;
       if (terrain?.passable === false) color = terrain.key === "sea" ? SEA : WATER;
       else if (hl.mode === "terrain") color = TERRAIN_COLORS[terrain?.key ?? ""] ?? NEUTRAL;
-      else if (hl.mode === "states") color = prov.state ? stateColor(prov.state) : NEUTRAL;
+      else if (hl.mode === "states") color = prov.state ? this.stateFill(prov.state) : NEUTRAL;
       else color = fillColor(view?.controller ?? 0);
       const targets = [group(fills, color)];
       if (hl.mode !== "states" && this.terrainPatterns[prov.terrain]) targets.push(group(patterned, prov.terrain));

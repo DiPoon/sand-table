@@ -34,6 +34,8 @@ export class MapGeometry {
   readonly borders: Border[];
   /** Distance from each site to its nearest neighbour site. */
   readonly spacing: number[];
+  /** The median of spacing: how far apart provinces typically are. */
+  readonly typical: number;
   private readonly delaunay: Delaunay<Point>;
 
   constructor(points: Point[]) {
@@ -52,7 +54,8 @@ export class MapGeometry {
       return Number.isFinite(best) ? best : 100;
     });
     const sorted = [...this.spacing].sort((a, b) => a - b);
-    const margin = sorted[sorted.length >> 1] / 2;
+    this.typical = sorted[sorted.length >> 1];
+    const margin = this.typical / 2;
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -218,6 +221,44 @@ export function networkWeights(cell: number): { zoom: number; river: number; sle
   return { zoom: Math.max(0.35, Math.min(1, k)), river: Math.max(1.2, Math.min(3, k * 1.6)), sleepers: k > 1.2 };
 }
 
+/** How large a cell can be zoomed to, at least, in pixels. */
+export const maxCellPx = 150;
+
+/**
+ * A hue in degrees for each state ID from 1 to count (index 0 is unused), at
+ * least minGap apart from the states it borders where it can be. In ID order,
+ * each state takes the first hue far enough from the neighbours already given
+ * one, on a golden-angle walk around the circle that starts at its ID; if none
+ * of the first 64 is, the farthest of them.
+ */
+export function stateHues(count: number, borders: Iterable<readonly [number, number]>, minGap = 40): number[] {
+  const near: number[][] = Array.from({ length: count + 1 }, () => []);
+  for (const [a, b] of borders) {
+    if (a === b || a < 1 || b < 1 || a > count || b > count) continue;
+    near[a].push(b);
+    near[b].push(a);
+  }
+  const gap = (x: number, y: number) => {
+    const d = Math.abs(x - y) % 360;
+    return Math.min(d, 360 - d);
+  };
+  const hues = new Array<number>(count + 1).fill(-1);
+  for (let s = 1; s <= count; s++) {
+    let best = -1;
+    let bestGap = -1;
+    for (let k = 0; k < 64; k++) {
+      const h = ((s + k) * 137.508) % 360;
+      let g = 360;
+      for (const t of near[s]) if (hues[t] >= 0) g = Math.min(g, gap(h, hues[t]));
+      if (g > bestGap) [best, bestGap] = [h, g];
+      if (g >= minGap) break;
+    }
+    hues[s] = best;
+  }
+  hues[0] = 0;
+  return hues;
+}
+
 /** Maps world coordinates to screen pixels: screen = (world - origin) × scale. */
 export class Camera {
   x = 0;
@@ -234,14 +275,19 @@ export class Camera {
     return { x: p.x / this.scale + this.x, y: p.y / this.scale + this.y };
   }
 
-  /** Shows the whole rectangle centred in a viewport, and sets the zoom limits around that. */
-  fit(r: Rect, width: number, height: number, padding = 16) {
+  /**
+   * Shows the whole rectangle centred in a viewport, and sets the zoom limits
+   * around that. Zooming in goes to 12 times the whole view, and on a large
+   * map further, until a typical cell (`typical` apart) is maxCellPx across:
+   * names, VP numbers and railway sleepers show only on cells that big.
+   */
+  fit(r: Rect, width: number, height: number, padding = 16, typical = 0) {
     const w = Math.max(1, r.x1 - r.x0);
     const h = Math.max(1, r.y1 - r.y0);
     const s = Math.max(1e-6, Math.min((width - 2 * padding) / w, (height - 2 * padding) / h));
     this.scale = s;
     this.minScale = s / 4;
-    this.maxScale = s * 12;
+    this.maxScale = Math.max(s * 12, typical > 0 ? maxCellPx / typical : 0);
     this.x = r.x0 + w / 2 - width / 2 / s;
     this.y = r.y0 + h / 2 - height / 2 / s;
   }

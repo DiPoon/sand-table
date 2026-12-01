@@ -209,3 +209,48 @@ test("railways are drawn by the size of a cell on screen, not by pixels a kilome
   });
   expect(sleepers).toEqual({ small: false, big: true, wideBig: true });
 });
+
+test("on a map too big for its window, zooming in still reaches cells big enough to name", async ({ page, request }) => {
+  // A small window stands in for a large map: the whole map shows cells of a few pixels.
+  await page.setViewportSize({ width: 480, height: 360 });
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("squinter");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const cells = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    return { fit: g.cam.scale * g.geometry.typical, max: g.cam.maxScale * g.geometry.typical };
+  });
+  expect(cells.fit * 12).toBeLessThan(150); // 12 times the whole view would not be enough
+  expect(cells.max).toBeGreaterThanOrEqual(150);
+});
+
+test("bordering states get clearly different colours", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("cartographer");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const r = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const st = g.store.static;
+    const hue = (id: number) => Number(/hsl\(([\d.]+)/.exec(g.renderer.stateFill(id))![1]);
+    let pairs = 0;
+    let least = 360;
+    for (const b of g.geometry.borders) {
+      if (b.q < 0) continue;
+      const s = st.provinces[b.p].state;
+      const t = st.provinces[b.q].state;
+      if (!s || !t || s === t) continue;
+      pairs++;
+      const d = Math.abs(hue(s) - hue(t)) % 360;
+      least = Math.min(least, d, 360 - d);
+    }
+    return { pairs, least };
+  });
+  expect(r.pairs).toBeGreaterThan(100);
+  expect(r.least).toBeGreaterThanOrEqual(40);
+});

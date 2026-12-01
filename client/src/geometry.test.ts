@@ -4,9 +4,11 @@ import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import {
   Camera,
   MapGeometry,
+  maxCellPx,
   networkWeights,
   progressRatio,
   shownCounters,
+  stateHues,
   towards,
   waterLabelCells,
   type Point,
@@ -144,6 +146,22 @@ describe("Camera", () => {
     expect(q.y).toBeCloseTo(p.y);
   });
 
+  it("zooms in on a large map until a cell is big enough for names and markers", () => {
+    // Small map: 12 times the whole view already makes 40-unit cells 4 × 12 × 40 px.
+    const small = new Camera();
+    small.fit({ x0: 0, y0: 0, x1: 400, y1: 400 }, 1600, 1600, 0, 40);
+    expect(small.maxScale).toBe(48);
+    // Large map: the whole view shows cells of 1 px; 12 times would stop at 12 px.
+    const large = new Camera();
+    large.fit({ x0: 0, y0: 0, x1: 40000, y1: 40000 }, 1000, 1000, 0, 40);
+    expect(large.scale * 40).toBe(1);
+    expect(large.maxScale * 40).toBe(maxCellPx);
+    // Without a typical spacing, only the view counts.
+    const plain = new Camera();
+    plain.fit({ x0: 0, y0: 0, x1: 40000, y1: 40000 }, 1000, 1000, 0);
+    expect(plain.maxScale).toBeCloseTo(12 * plain.scale);
+  });
+
   it("zooms around the cursor and pans by screen pixels", () => {
     const c = new Camera();
     c.fit({ x0: 0, y0: 0, x1: 100, y1: 100 }, 100, 100, 0);
@@ -174,6 +192,38 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
+  });
+});
+
+describe("stateHues", () => {
+  const gap = (x: number, y: number) => {
+    const d = Math.abs(x - y) % 360;
+    return Math.min(d, 360 - d);
+  };
+
+  it("keeps bordering states apart in hue", () => {
+    // 15 and 49 are 34 apart: 4.7° apart on a plain golden-angle walk.
+    const plain = (id: number) => (id * 137.508) % 360;
+    expect(gap(plain(15), plain(49))).toBeLessThan(5);
+    const hues = stateHues(60, [[15, 49]]);
+    expect(gap(hues[15], hues[49])).toBeGreaterThanOrEqual(40);
+    // States without neighbours keep the plain walk.
+    expect(hues[7]).toBeCloseTo(plain(7));
+  });
+
+  it("finds room on a crowded grid", () => {
+    // A 10 × 10 grid of states with diagonals: up to 8 neighbours each.
+    const pairs: [number, number][] = [];
+    const id = (r: number, c: number) => r * 10 + c + 1;
+    for (let r = 0; r < 10; r++)
+      for (let c = 0; c < 10; c++)
+        for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 10 && cc >= 0 && cc < 10) pairs.push([id(r, c), id(rr, cc)]);
+        }
+    const hues = stateHues(100, pairs);
+    for (const [a, b] of pairs) expect(gap(hues[a], hues[b])).toBeGreaterThanOrEqual(40);
   });
 });
 

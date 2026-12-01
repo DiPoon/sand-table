@@ -275,7 +275,7 @@ export class Game {
   private layout() {
     this.renderer.resize();
     if (this.geo && !this.fitted && this.renderer.width > 1) {
-      this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height);
+      this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
       this.fitted = true;
     }
     this.draw();
