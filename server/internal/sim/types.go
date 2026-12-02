@@ -23,7 +23,9 @@ const NoFaction FactionID = 0
 // NoRegion is the region of a province that belongs to none (water).
 const NoRegion RegionID = 0
 
-// NoProvince stands for "no province", for example a faction without a capital.
+// NoProvince stands for "no province": the capital of Regions[0], the
+// region of provinces that belong to none. A faction without a capital is
+// not marked this way but by HasCapital == false, its Capital left at 0.
 const NoProvince ProvinceID = -1
 
 // Rivers along the border of two adjacent provinces.
