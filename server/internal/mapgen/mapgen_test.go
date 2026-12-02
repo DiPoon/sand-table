@@ -512,6 +512,20 @@ func TestAddSourceMatchesDijkstra(t *testing.T) {
 	}
 }
 
+// Every name the generator accepts makes a pair the server loads, including
+// names that YAML would read as something other than a string.
+func TestAnyValidNameLoads(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60}))
+	must(t, err)
+	for _, name := range []string{"null", "true", "no", "0", "1e3", "0x1f"} {
+		m.Opt.Name = name
+		w := load(t, m) // fails the test if the server cannot load it
+		if len(w.Provinces) != len(m.Provinces) {
+			t.Errorf("%s: %d provinces loaded, want %d", name, len(w.Provinces), len(m.Provinces))
+		}
+	}
+}
+
 // Every cell of a lake carries the lake's name. Lakes are rare on generated
 // maps (none on seeds 1 to 12 with the defaults), so the lakes are given here.
 func TestLakesAreNamedWhole(t *testing.T) {

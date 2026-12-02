@@ -71,7 +71,8 @@ func (m *Map) MapYAML() []byte {
 func (m *Map) ScenarioYAML() []byte {
 	var b bytes.Buffer
 	b.WriteString(m.header())
-	fmt.Fprintf(&b, "\nmap: %s\n\nfactions:\n", m.Opt.Name)
+	// Quoted: a name such as null would otherwise be read as no name at all.
+	fmt.Fprintf(&b, "\nmap: %s\n\nfactions:\n", strconv.Quote(m.Opt.Name))
 	for _, f := range m.Factions {
 		fmt.Fprintf(&b, "  - id: %s\n    name: %s\n    capital: %s\n    states: [", f.Key, strconv.Quote(f.Name), m.Provinces[f.Capital].Key)
 		for k, s := range f.States {
