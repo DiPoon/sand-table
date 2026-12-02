@@ -526,6 +526,67 @@ func TestAnyValidNameLoads(t *testing.T) {
 	}
 }
 
+// The generator reads the rules as the server does: it refuses what the
+// server refuses, and takes the same numbers from what the server accepts, so
+// that it never makes a map for rules other than those the game runs on.
+func TestRulesReadLikeTheServer(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "agree"}))
+	must(t, err)
+	base, err := os.ReadFile("../../../data/rules.yaml")
+	must(t, err)
+	units, err := os.ReadFile("../../../data/units.yaml")
+	must(t, err)
+	both := func(old, new string) (*sim.World, Rules, error, error) {
+		t.Helper()
+		if !bytes.Contains(base, []byte(old)) {
+			t.Fatalf("rules.yaml has no %q", old)
+		}
+		dir := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(dir, "rules.yaml"), bytes.Replace(base, []byte(old), []byte(new), 1), 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, "units.yaml"), units, 0o644))
+		must(t, m.Write(dir))
+		w, serr := gamedata.Load(dir, "agree")
+		r, gerr := ReadRules(dir)
+		return w, r, serr, gerr
+	}
+	// Refused by the server, so by the generator too.
+	for _, c := range [][2]string{
+		{"max_range: 240", "max_range: 80"}, // not beyond full_range
+		{"max_range: 240", "max_range: 1000001"},
+		{"full_range: 80", "full_range: -1"},
+		{"move_cost: 1000,", "move_cost: 0,"},
+		{"move_cost: 1000,", "move_cost: 100001,"},
+	} {
+		_, _, serr, gerr := both(c[0], c[1])
+		if serr == nil {
+			t.Errorf("%s: the server accepts it; the case tests nothing", c[1])
+		} else if gerr == nil {
+			t.Errorf("%s: the server refuses it (%v), the generator accepts it", c[1], serr)
+		}
+	}
+	// Accepted by the server, read as the same numbers. Decimals among them:
+	// the YAML decoder truncates them into the server's whole numbers.
+	for _, c := range [][2]string{
+		{"", ""},
+		{"max_range: 240", "max_range: 250.5"},
+		{"move_cost: 1000,", "move_cost: 1000.5,"},
+	} {
+		w, r, serr, gerr := both(c[0], c[1])
+		if serr != nil || gerr != nil {
+			t.Errorf("%q: server %v, generator %v", c[1], serr, gerr)
+			continue
+		}
+		if r.SupplyMaxRange != float64(w.Rules.SupplyMaxRange) {
+			t.Errorf("%q: supply max_range %v for the generator, %d for the server", c[1], r.SupplyMaxRange, w.Rules.SupplyMaxRange)
+		}
+		for _, tr := range w.Terrains {
+			if tr.Passable && r.MoveCost[tr.Key] != float64(tr.MoveCost)/1000 {
+				t.Errorf("%q: %s move_cost %v for the generator, %d‰ for the server", c[1], tr.Key, r.MoveCost[tr.Key], tr.MoveCost)
+			}
+		}
+	}
+}
+
 // Every cell of a lake carries the lake's name. Lakes are rare on generated
 // maps (none on seeds 1 to 12 with the defaults), so the lakes are given here.
 func TestLakesAreNamedWhole(t *testing.T) {

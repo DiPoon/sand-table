@@ -71,14 +71,17 @@ func MaxSpacing(r Rules) float64 {
 // ReadRules reads the movement costs and the supply range from
 // <dataDir>/rules.yaml, and the unit type keys from <dataDir>/units.yaml.
 func ReadRules(dataDir string) (Rules, error) {
+	// Read as the server reads them (gamedata.Load): whole numbers, within its limits,
+	// so that a map is never made for rules the server refuses.
 	var f struct {
 		Supply struct {
-			MaxRange float64 `yaml:"max_range"`
+			FullRange int64 `yaml:"full_range"`
+			MaxRange  int64 `yaml:"max_range"`
 		} `yaml:"supply"`
 		Terrain []struct {
-			ID       string  `yaml:"id"`
-			MoveCost float64 `yaml:"move_cost"`
-			Passable *bool   `yaml:"passable"`
+			ID       string `yaml:"id"`
+			MoveCost int64  `yaml:"move_cost"`
+			Passable *bool  `yaml:"passable"`
 		} `yaml:"terrain"`
 	}
 	data, err := os.ReadFile(filepath.Join(dataDir, "rules.yaml"))
@@ -87,6 +90,15 @@ func ReadRules(dataDir string) (Rules, error) {
 	}
 	if err != nil {
 		return Rules{}, fmt.Errorf("mapgen: %w", err)
+	}
+	if s := f.Supply; s.FullRange < 0 || s.FullRange > 100000 || s.MaxRange <= s.FullRange || s.MaxRange > 1000000 {
+		return Rules{}, fmt.Errorf("mapgen: rules.yaml: supply needs 0 <= full_range <= 100000 and full_range < max_range <= 1000000, has %d and %d",
+			s.FullRange, s.MaxRange)
+	}
+	for _, t := range f.Terrain {
+		if (t.Passable == nil || *t.Passable) && (t.MoveCost < 1 || t.MoveCost > 100000) {
+			return Rules{}, fmt.Errorf("mapgen: rules.yaml: terrain %q needs a move_cost of 1 to 100000, has %d", t.ID, t.MoveCost)
+		}
 	}
 	var units []struct {
 		ID string `yaml:"id"`
@@ -98,11 +110,11 @@ func ReadRules(dataDir string) (Rules, error) {
 	if err != nil {
 		return Rules{}, fmt.Errorf("mapgen: %w", err)
 	}
-	r := Rules{MoveCost: map[string]float64{}, Impassable: map[string]bool{}, SupplyMaxRange: f.Supply.MaxRange,
+	r := Rules{MoveCost: map[string]float64{}, Impassable: map[string]bool{}, SupplyMaxRange: float64(f.Supply.MaxRange),
 		UnitTypes: map[string]bool{}}
 	for _, t := range f.Terrain {
 		if t.Passable == nil || *t.Passable {
-			r.MoveCost[t.ID] = t.MoveCost / 1000
+			r.MoveCost[t.ID] = float64(t.MoveCost) / 1000
 		} else {
 			r.Impassable[t.ID] = true
 		}
