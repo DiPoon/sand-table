@@ -130,7 +130,7 @@ type World struct {
 	Terrains      []Terrain
 	UnitTypes     []UnitType
 	Provinces     []Province
-	Regions       []Region  // index 0 is the unused "none" entry; worlds built in code must have it too
+	Regions       []Region  // index 0 is the unused "none" entry when present; may be empty in a world built in code
 	Factions      []Faction // index 0 is the unused "none" entry
 	InitControl   []FactionID
 	InitDivisions []InitDivision

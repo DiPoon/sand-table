@@ -3,40 +3,63 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 
 	"sandtable/server/internal/mapgen"
 )
 
-func main() {
-	var o mapgen.Options
-	flag.Uint64Var(&o.Seed, "seed", 1, "seed: the same seed gives the same map")
-	flag.StringVar(&o.Name, "name", "generated", "file name of the map and the scenario")
-	flag.IntVar(&o.Land, "land", 800, "number of land provinces, about")
-	flag.IntVar(&o.Factions, "factions", 2, "number of factions")
-	flag.Float64Var(&o.Spacing, "spacing", 0, "km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)")
-	dir := flag.String("data", "../data", "data directory")
-	flag.Parse()
+// parseArgs reads the command line: the options and the data directory.
+// It reports any error, and the usage, to out itself.
+func parseArgs(args []string, out io.Writer) (o mapgen.Options, dir string, err error) {
+	fs := flag.NewFlagSet("sandtable-mapgen", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.Uint64Var(&o.Seed, "seed", 1, "seed: the same seed gives the same map")
+	fs.StringVar(&o.Name, "name", "generated", "file name of the map and the scenario")
+	fs.IntVar(&o.Land, "land", 800, "number of land provinces, about")
+	fs.IntVar(&o.Factions, "factions", 2, "number of factions")
+	fs.Float64Var(&o.Spacing, "spacing", 0, "km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)")
+	fs.StringVar(&dir, "data", "../data", "data directory")
+	if err := fs.Parse(args); err != nil {
+		return o, dir, err // the flag package has reported it
+	}
+	fail := func(err error) (mapgen.Options, string, error) {
+		fmt.Fprintln(out, "error:", err)
+		return o, dir, err
+	}
+	if fs.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected arguments: %q", fs.Args()))
+	}
 	set := map[string]bool{}
-	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	badSpacing := set["spacing"] && (!(o.Spacing > 0) || math.IsInf(o.Spacing, 0))
 	if o.Land <= 0 || o.Factions <= 0 || badSpacing || o.Name == "" {
 		// Options treats zero values as "use the default"; typed on the command line they are mistakes.
-		fmt.Fprintln(os.Stderr, "error: -land, -factions and -spacing must be positive, and -name must not be empty")
+		return fail(errors.New("-land, -factions and -spacing must be positive, and -name must not be empty"))
+	}
+	return o, dir, nil
+}
+
+func main() {
+	o, dir, err := parseArgs(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
 		os.Exit(2)
 	}
-	var err error
 
 	var m *mapgen.Map
-	o.Rules, err = mapgen.ReadRules(*dir)
+	o.Rules, err = mapgen.ReadRules(dir)
 	if err == nil {
 		m, err = mapgen.Generate(o)
 	}
 	if err == nil {
-		err = m.Write(*dir)
+		err = m.Write(dir)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
