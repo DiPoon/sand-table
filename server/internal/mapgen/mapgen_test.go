@@ -536,14 +536,24 @@ func TestRulesReadLikeTheServer(t *testing.T) {
 	must(t, err)
 	units, err := os.ReadFile("../../../data/units.yaml")
 	must(t, err)
+	// both changes old to new in rules.yaml, or in units.yaml if old starts with "units:".
 	both := func(old, new string) (*sim.World, Rules, error, error) {
 		t.Helper()
-		if !bytes.Contains(base, []byte(old)) {
-			t.Fatalf("rules.yaml has no %q", old)
+		rules, unitsNow := base, units
+		if o, ok := strings.CutPrefix(old, "units:"); ok {
+			if !bytes.Contains(units, []byte(o)) {
+				t.Fatalf("units.yaml has no %q", o)
+			}
+			unitsNow = bytes.Replace(units, []byte(o), []byte(new), 1)
+		} else {
+			if !bytes.Contains(base, []byte(old)) {
+				t.Fatalf("rules.yaml has no %q", old)
+			}
+			rules = bytes.Replace(base, []byte(old), []byte(new), 1)
 		}
 		dir := t.TempDir()
-		must(t, os.WriteFile(filepath.Join(dir, "rules.yaml"), bytes.Replace(base, []byte(old), []byte(new), 1), 0o644))
-		must(t, os.WriteFile(filepath.Join(dir, "units.yaml"), units, 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, "rules.yaml"), rules, 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, "units.yaml"), unitsNow, 0o644))
 		must(t, m.Write(dir))
 		w, serr := gamedata.Load(dir, "agree")
 		r, gerr := ReadRules(dir)
@@ -556,6 +566,12 @@ func TestRulesReadLikeTheServer(t *testing.T) {
 		{"full_range: 80", "full_range: -1"},
 		{"move_cost: 1000,", "move_cost: 0,"},
 		{"move_cost: 1000,", "move_cost: 100001,"},
+		// Plains twice, the second dearer: the generator would place hubs for the cost of either.
+		{"move_cost: 1000,", "move_cost: 1000, defense_bonus: 0, combat_width: 80}\n  - {id: plains, name: Plains, move_cost: 3000,"},
+		{"max_range: 240", "max_range: 240\n  railway_bonus: 2"}, // a field the server does not know
+		{"defense_bonus: 150, combat_width: 70}", "defense_bonus: 150, combat_width: 0}"},
+		{"units:  max_org: 1000", "  max_org: 0"},
+		{"units:  speed: 4", "  speed: 4\n  morale: 3"},
 	} {
 		_, _, serr, gerr := both(c[0], c[1])
 		if serr == nil {

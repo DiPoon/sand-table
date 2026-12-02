@@ -113,7 +113,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 내부 패키지를 쓰지 않고 YAML만 만든다 (테스트만 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다).
+의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 `gamedata` 위에 있다: 규칙과 유닛을 서버와 같은 코드(`gamedata.LoadRules`)로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. `gamedata`나 그 아래는 `mapgen`을 쓰지 않는다 (테스트는 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다).
 `sim`은 표준 라이브러리 일부만 import하고, 네트워크·Protobuf·YAML을 모른다.
 
 ## 의존성

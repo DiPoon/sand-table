@@ -15,14 +15,13 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 
 	"github.com/fogleman/delaunay"
-	"go.yaml.in/yaml/v3"
+
+	"sandtable/server/internal/gamedata"
 )
 
 type Options struct {
@@ -69,58 +68,26 @@ func MaxSpacing(r Rules) float64 {
 }
 
 // ReadRules reads the movement costs and the supply range from
-// <dataDir>/rules.yaml, and the unit type keys from <dataDir>/units.yaml.
+// <dataDir>/rules.yaml, and the unit type keys from <dataDir>/units.yaml,
+// checked as the server checks them.
 func ReadRules(dataDir string) (Rules, error) {
-	// Read as the server reads them (gamedata.Load): whole numbers, within its limits,
-	// so that a map is never made for rules the server refuses.
-	var f struct {
-		Supply struct {
-			FullRange int64 `yaml:"full_range"`
-			MaxRange  int64 `yaml:"max_range"`
-		} `yaml:"supply"`
-		Terrain []struct {
-			ID       string `yaml:"id"`
-			MoveCost int64  `yaml:"move_cost"`
-			Passable *bool  `yaml:"passable"`
-		} `yaml:"terrain"`
-	}
-	data, err := os.ReadFile(filepath.Join(dataDir, "rules.yaml"))
-	if err == nil {
-		err = yaml.Unmarshal(data, &f)
-	}
+	// Through the server's own loader: the generator then refuses whatever the
+	// server refuses, and reads the same numbers from the rest.
+	w, err := gamedata.LoadRules(dataDir)
 	if err != nil {
 		return Rules{}, fmt.Errorf("mapgen: %w", err)
 	}
-	if s := f.Supply; s.FullRange < 0 || s.FullRange > 100000 || s.MaxRange <= s.FullRange || s.MaxRange > 1000000 {
-		return Rules{}, fmt.Errorf("mapgen: rules.yaml: supply needs 0 <= full_range <= 100000 and full_range < max_range <= 1000000, has %d and %d",
-			s.FullRange, s.MaxRange)
-	}
-	for _, t := range f.Terrain {
-		if (t.Passable == nil || *t.Passable) && (t.MoveCost < 1 || t.MoveCost > 100000) {
-			return Rules{}, fmt.Errorf("mapgen: rules.yaml: terrain %q needs a move_cost of 1 to 100000, has %d", t.ID, t.MoveCost)
-		}
-	}
-	var units []struct {
-		ID string `yaml:"id"`
-	}
-	data, err = os.ReadFile(filepath.Join(dataDir, "units.yaml"))
-	if err == nil {
-		err = yaml.Unmarshal(data, &units)
-	}
-	if err != nil {
-		return Rules{}, fmt.Errorf("mapgen: %w", err)
-	}
-	r := Rules{MoveCost: map[string]float64{}, Impassable: map[string]bool{}, SupplyMaxRange: float64(f.Supply.MaxRange),
-		UnitTypes: map[string]bool{}}
-	for _, t := range f.Terrain {
-		if t.Passable == nil || *t.Passable {
-			r.MoveCost[t.ID] = float64(t.MoveCost) / 1000
+	r := Rules{MoveCost: map[string]float64{}, Impassable: map[string]bool{},
+		SupplyMaxRange: float64(w.Rules.SupplyMaxRange), UnitTypes: map[string]bool{}}
+	for _, t := range w.Terrains {
+		if t.Passable {
+			r.MoveCost[t.Key] = float64(t.MoveCost) / 1000
 		} else {
-			r.Impassable[t.ID] = true
+			r.Impassable[t.Key] = true
 		}
 	}
-	for _, u := range units {
-		r.UnitTypes[u.ID] = true
+	for _, u := range w.UnitTypes {
+		r.UnitTypes[u.Key] = true
 	}
 	return r, r.check()
 }

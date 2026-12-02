@@ -148,26 +148,26 @@ func inRange(name string, v, lo, hi int64) error {
 	return nil
 }
 
-// Load reads data/rules.yaml, data/units.yaml, the scenario and its map.
-func Load(dir, scenario string) (*sim.World, error) {
+// LoadRules reads and checks data/rules.yaml and data/units.yaml alone: a
+// world with its rules, terrains and unit types, and no map. Load starts with
+// it, and the map generator reads the rules through it, so both refuse the same rules.
+func LoadRules(dir string) (*sim.World, error) {
+	w, _, _, err := loadRules(dir)
+	return w, err
+}
+
+// loadRules is LoadRules, with the lookups from terrain and unit type key to ID.
+func loadRules(dir string) (w *sim.World, terrainIdx, unitIdx map[string]int, err error) {
 	var rf rulesFile
 	var uf []unitFile
-	var sf scenarioFile
-	var mf mapFile
 	if err := readYAML(filepath.Join(dir, "rules.yaml"), &rf); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if err := readYAML(filepath.Join(dir, "units.yaml"), &uf); err != nil {
-		return nil, err
-	}
-	if err := readYAML(filepath.Join(dir, "scenarios", scenario+".yaml"), &sf); err != nil {
-		return nil, err
-	}
-	if err := readYAML(filepath.Join(dir, "maps", sf.Map+".yaml"), &mf); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
-	w := &sim.World{Scenario: scenario}
+	w = &sim.World{}
 	w.Rules = sim.Rules{
 		RollMin: rf.Combat.RollMin, RollMax: rf.Combat.RollMax,
 		OrgDamage: rf.Combat.OrgDamage, StrengthDamage: rf.Combat.StrengthDamage,
@@ -190,17 +190,15 @@ func Load(dir, scenario string) (*sim.World, error) {
 		inRange("supply.attrition", r.Attrition, 0, 1000000),
 		inRange("vision.range", int64(r.VisionRange), 0, 100),
 	); err != nil {
-		return nil, fmt.Errorf("rules.yaml: %w", err)
+		return nil, nil, nil, fmt.Errorf("rules.yaml: %w", err)
 	}
 
 	// IDs are small integers in the simulation: refuse more entries than they can number.
 	if err := errors.Join(
 		tooMany("terrain types", len(rf.Terrain), math.MaxUint16+1),
 		tooMany("unit types", len(uf), math.MaxUint16+1),
-		tooMany("states", len(mf.States), MaxStates),
-		tooMany("provinces", len(mf.Provinces), MaxProvinces),
 	); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	// Terrain.
@@ -208,9 +206,9 @@ func Load(dir, scenario string) (*sim.World, error) {
 	for i, t := range rf.Terrain {
 		keys[i] = t.ID
 	}
-	terrainIdx, err := index("terrain", keys)
+	terrainIdx, err = index("terrain", keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	w.Terrains = make([]sim.Terrain, len(keys))
 	for _, t := range rf.Terrain {
@@ -221,7 +219,7 @@ func Load(dir, scenario string) (*sim.World, error) {
 				inRange("defense_bonus", t.DefenseBonus, 0, 1000),
 				inRange("combat_width", t.CombatWidth, 1, 100000),
 			); err != nil {
-				return nil, fmt.Errorf("terrain %q: %w", t.ID, err)
+				return nil, nil, nil, fmt.Errorf("terrain %q: %w", t.ID, err)
 			}
 		}
 		w.Terrains[terrainIdx[t.ID]] = sim.Terrain{Key: t.ID, Name: t.Name, MoveCost: t.MoveCost,
@@ -233,9 +231,9 @@ func Load(dir, scenario string) (*sim.World, error) {
 	for i, u := range uf {
 		keys[i] = u.ID
 	}
-	unitIdx, err := index("unit type", keys)
+	unitIdx, err = index("unit type", keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	w.UnitTypes = make([]sim.UnitType, len(keys))
 	for _, u := range uf {
@@ -249,15 +247,39 @@ func Load(dir, scenario string) (*sim.World, error) {
 			inRange("width", u.Width, 1, 100000),
 			inRange("reinforce_chance", u.ReinforceChance, 0, 1000),
 		); err != nil {
-			return nil, fmt.Errorf("unit type %q: %w", u.ID, err)
+			return nil, nil, nil, fmt.Errorf("unit type %q: %w", u.ID, err)
 		}
 		w.UnitTypes[unitIdx[u.ID]] = sim.UnitType{Key: u.ID, Name: u.Name, MaxStrength: u.MaxStrength,
 			MaxOrg: u.MaxOrg, Attack: u.Attack, Defense: u.Defense, Speed: u.Speed,
 			OrgRecovery: u.OrgRecovery, Width: u.Width, ReinforceChance: u.ReinforceChance}
 	}
+	return w, terrainIdx, unitIdx, nil
+}
+
+// Load reads data/rules.yaml, data/units.yaml, the scenario and its map.
+func Load(dir, scenario string) (*sim.World, error) {
+	w, terrainIdx, unitIdx, err := loadRules(dir)
+	if err != nil {
+		return nil, err
+	}
+	w.Scenario = scenario
+	var sf scenarioFile
+	var mf mapFile
+	if err := readYAML(filepath.Join(dir, "scenarios", scenario+".yaml"), &sf); err != nil {
+		return nil, err
+	}
+	if err := readYAML(filepath.Join(dir, "maps", sf.Map+".yaml"), &mf); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(
+		tooMany("states", len(mf.States), MaxStates),
+		tooMany("provinces", len(mf.Provinces), MaxProvinces),
+	); err != nil {
+		return nil, err
+	}
 
 	// States (regions in sim), before provinces refer to them.
-	keys = make([]string, len(mf.States))
+	keys := make([]string, len(mf.States))
 	for i, st := range mf.States {
 		keys[i] = st.ID
 	}
