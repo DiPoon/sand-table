@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 
 	"sandtable/server/internal/mapgen"
 )
@@ -84,4 +85,21 @@ func main() {
 	}
 	fmt.Printf("%s: %d provinces (%d land), %d edges, %d states, %d factions, %d river borders, %d railway edges, %d hubs, %d divisions; %.0f×%.0f km\n",
 		m.Opt.Name, len(m.Provinces), land, len(m.Edges), len(m.States), len(m.Factions), rivers, rails, hubs, len(m.Divisions), m.W, m.H)
+	if w := unevenWarning(m); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
+}
+
+// unevenWarning tells, if the factions' land could not be evened out, how
+// uneven it is and what to change. The map is still written and playable.
+func unevenWarning(m *mapgen.Map) string {
+	if m.Balanced() {
+		return ""
+	}
+	var shares []string
+	for _, s := range m.Shares() {
+		shares = append(shares, fmt.Sprintf("%.2f", s))
+	}
+	return "warning: the factions' land is uneven, " + strings.Join(shares, ", ") + " times a fair share each: " +
+		"its states are too coarse for that many factions. Give it about 50 land provinces a faction (-land), or fewer -factions."
 }

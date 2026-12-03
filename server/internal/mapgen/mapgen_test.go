@@ -17,6 +17,8 @@ import (
 	"sandtable/server/internal/sim"
 	"sandtable/server/internal/sim/simtest"
 	"sandtable/server/internal/view"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // withRules fills in the rules of the real data directory.
@@ -51,7 +53,7 @@ func TestHeaderDataDirectory(t *testing.T) {
 	if h := m.header("/tmp/x"); !strings.Contains(h, " -data /tmp/x\n") {
 		t.Errorf("header %q", h)
 	}
-	for _, bad := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\x7f", "\xff"} {
+	for _, bad := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\x7f", "\ufffe", "\xff"} {
 		dir := filepath.Join(t.TempDir(), "a"+bad+"b")
 		if err := m.Write(dir); err == nil {
 			t.Errorf("%q: written", dir)
@@ -64,6 +66,24 @@ func TestHeaderDataDirectory(t *testing.T) {
 	// no control characters in file names at all.)
 	if runtime.GOOS != "windows" {
 		loadIn(t, m, filepath.Join(t.TempDir(), "a\tb"))
+	}
+}
+
+// breaksComment refuses exactly what yaml.v3 cannot read inside one comment
+// line: checked for every character of the basic plane and a few above it.
+func TestBreaksCommentMatchesYAML(t *testing.T) {
+	runes := []rune{0x10000, 0x1fffe, 0x10fffd, 0x10ffff}
+	for r := rune(0); r <= 0xffff; r++ {
+		if r < 0xd800 || r > 0xdfff { // surrogates are not UTF-8
+			runes = append(runes, r)
+		}
+	}
+	for _, r := range runes {
+		var v map[string]any
+		err := yaml.Unmarshal([]byte("# a"+string(r)+"b: 2\nx: 1\n"), &v)
+		if breaks := err != nil || len(v) != 1; breaksComment(r) != breaks {
+			t.Errorf("U+%04X: breaksComment %v, but yaml.v3 gives %v, %v", r, breaksComment(r), v, err)
+		}
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -121,10 +120,16 @@ func (m *Map) ScenarioYAML(dir string) []byte {
 }
 
 // breaksComment reports whether r cannot stand in one line of a YAML
-// comment: YAML's line breaks (with NEL, LS and PS) and control characters
-// other than tab.
+// comment: a line break (YAML counts NEL, LS and PS too), or a character
+// outside YAML's printable set, which the reader refuses.
 func breaksComment(r rune) bool {
-	return r == '\u2028' || r == '\u2029' || unicode.IsControl(r) && r != '\t'
+	switch {
+	case r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029':
+		return true
+	case r == '\t' || r >= 0x20 && r <= 0x7e || r >= 0xa0 && r <= 0xd7ff || r >= 0xe000 && r <= 0xfffd || r >= 0x10000 && r <= 0x10ffff:
+		return false
+	}
+	return true
 }
 
 // renameFile is os.Rename; tests replace it to make a rename fail.
@@ -139,9 +144,10 @@ var renameFile = os.Rename
 // the backup name the error gives, and the new map is removed.
 func (m *Map) Write(dir string) error {
 	// The directory goes in the header, a YAML comment: a line break would end
-	// it early, and other control characters or bad UTF-8 make the file unreadable.
+	// it early, and characters outside YAML's printable set or bad UTF-8 make
+	// the file unreadable.
 	if strings.ContainsFunc(dir, breaksComment) || !utf8.ValidString(dir) {
-		return fmt.Errorf("mapgen: the data directory %q cannot go in the files' first line; choose one without line breaks or control characters", dir)
+		return fmt.Errorf("mapgen: the data directory %q cannot go in the files' first line; choose one without line breaks or characters YAML cannot read", dir)
 	}
 	files := []struct {
 		path string

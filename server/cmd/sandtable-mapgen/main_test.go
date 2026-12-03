@@ -76,6 +76,34 @@ func TestHeaderCommandRuns(t *testing.T) {
 	}
 }
 
+// Too little land for the factions: the map is written, with a warning.
+func TestUnevenLandIsWarned(t *testing.T) {
+	rules, err := mapgen.ReadRules("../../../data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		o      mapgen.Options
+		uneven bool
+	}{
+		{mapgen.Options{Seed: 3, Land: 60, Factions: 8}, true},
+		{mapgen.Options{Seed: 3, Land: 200, Factions: 8}, true},
+		{mapgen.Options{Seed: 1, Land: 400, Factions: 8}, false},
+		{mapgen.Options{Seed: 1}, false},
+	} {
+		c.o.Rules = rules
+		m, err := mapgen.Generate(c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := unevenWarning(m)
+		if (w != "") != c.uneven {
+			t.Errorf("seed %d, land %d, %d factions: warning %q", c.o.Seed, c.o.Land, c.o.Factions, w)
+		}
+		t.Log(w)
+	}
+}
+
 func TestBadArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"-spacing", "0"}, {"-spacing", "NaN"}, {"-land", "0"}, {"-name", ""}, {"-spacing", "12.5."}, {"extra"},

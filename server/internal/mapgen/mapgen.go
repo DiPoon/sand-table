@@ -790,7 +790,9 @@ const (
 // share of the land, or no move is left that evens the shares without taking
 // a capital's state or cutting a faction in two. Shares by the nearest capital
 // drift apart as factions multiply: with six to eight on 800 land provinces,
-// from 0.35 to 2.08 times a fair share.
+// from 0.35 to 2.08 times a fair share. With about 50 land provinces a
+// faction or fewer, states are too coarse to get every share into the range;
+// Balanced tells.
 func (m *Map) balance(g [][][2]float64, owner, caps []int) {
 	size := make([]int, len(m.States)) // land provinces per state
 	for _, p := range m.Provinces {
@@ -870,6 +872,33 @@ func (m *Map) wholeWithout(g [][][2]float64, owner []int, cap, s int) bool {
 		}
 	}
 	return want == 0
+}
+
+// Shares returns each faction's land provinces as a multiple of a fair share.
+func (m *Map) Shares() []float64 {
+	held := make([]float64, len(m.Factions))
+	total := 0.0
+	for _, p := range m.Provinces {
+		if p.Land {
+			held[m.States[p.State].Faction]++
+			total++
+		}
+	}
+	for f := range held {
+		held[f] *= float64(len(held)) / total
+	}
+	return held
+}
+
+// Balanced reports whether every faction holds between balanceLow and
+// balanceHigh of a fair share of the land.
+func (m *Map) Balanced() bool {
+	for _, s := range m.Shares() {
+		if s < balanceLow || s > balanceHigh {
+			return false
+		}
+	}
+	return true
 }
 
 // stateGraph returns, for each state, the neighbouring states and the
