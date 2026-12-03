@@ -315,6 +315,11 @@ export class Game {
     return { x: b.x + b.w / 2 + r.left, y: b.y + b.h / 2 + r.top };
   }
 
+  /** Whether the last change is on screen: no frame is waiting to be drawn, for tests. */
+  get drawn(): boolean {
+    return this.frame === 0;
+  }
+
   requestDraw() {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {

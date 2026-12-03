@@ -48,12 +48,18 @@ func (n *namer) name() string {
 			w += e
 		}
 		w = strings.ToUpper(w[:1]) + w[1:]
-		if len(w) > 12 || n.used[w] {
+		if !n.free(w) {
 			continue
 		}
 		n.used[w] = true
 		return w
 	}
+}
+
+// free reports whether w may be the next name: short enough, new, and not
+// a well-known real place.
+func (n *namer) free(w string) bool {
+	return len(w) <= 12 && !n.used[w] && !realNames[strings.ToLower(w)]
 }
 
 var factionKinds = []string{"League", "Pact", "Union", "Federation", "Directorate", "Commonwealth", "Compact", "Concord"}

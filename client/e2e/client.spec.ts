@@ -49,7 +49,8 @@ async function settled(page: Page, paused: boolean) {
     const s = (window as any).sandtable.store;
     return s.status?.paused === v && (!v || s.tick === s.status.tick);
   }, paused);
-  if (paused) await page.waitForTimeout(200); // let the last frame paint
+  // The store asks for a frame as it applies the tick; wait until it is drawn.
+  if (paused) await page.waitForFunction(() => (window as any).sandtable.drawn);
 }
 
 async function setPaused(page: Page, paused: boolean) {

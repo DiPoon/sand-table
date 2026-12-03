@@ -779,8 +779,6 @@ func (m *Map) states() {
 	}
 }
 
-// stateGraph returns, for each state, the neighbouring states and the
-// distance between the two capitals.
 // Shares of the land that balance leaves alone, as fractions of a fair share.
 const (
 	balanceLow  = 0.75
@@ -874,6 +872,8 @@ func (m *Map) wholeWithout(g [][][2]float64, owner []int, cap, s int) bool {
 	return want == 0
 }
 
+// stateGraph returns, for each state, the neighbouring states and the
+// distance between the two capitals.
 func (m *Map) stateGraph() [][][2]float64 {
 	g := make([][][2]float64, len(m.States))
 	seen := map[[2]int]bool{}

@@ -1,8 +1,22 @@
 // The generated map, on its own server (see playwright.config.ts).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the generated map on its own server");
 test.use({ baseURL: "http://127.0.0.1:8092" });
+
+/**
+ * Waits until the camera has stopped and the frame showing it is drawn: hit
+ * tests use the counters as last drawn. Every camera move asks for a frame.
+ */
+async function viewDrawn(page: Page) {
+  await page.waitForFunction(() => {
+    const w = window as any;
+    const view = `${w.sandtable.cam.x},${w.sandtable.cam.y},${w.sandtable.cam.scale}`;
+    w.stillFor = view === w.lastView ? (w.stillFor ?? 0) + 1 : 0;
+    w.lastView = view;
+    return w.stillFor >= 2 && w.sandtable.drawn;
+  });
+}
 
 test("the client's cells touch exactly where the server's provinces are adjacent", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
@@ -61,7 +75,7 @@ test("map modes switch and a province shows its state and victory points", async
   const c = await page.evaluate((p) => (window as any).sandtable.screenOf(p), capital);
   await page.mouse.move(c.x, c.y);
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -300);
-  await page.waitForTimeout(200);
+  await viewDrawn(page);
   const at = await page.evaluate((cap) => {
     const g = (window as any).sandtable;
     const s = g.screenOf(cap);
