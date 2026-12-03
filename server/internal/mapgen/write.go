@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -132,6 +133,20 @@ func breaksComment(r rune) bool {
 	return true
 }
 
+// createTemp creates a new file next to path to be renamed over it later.
+// Unlike os.CreateTemp, whose files are 0600, it creates it with perm, less
+// the umask.
+func createTemp(path string, perm os.FileMode) (*os.File, error) {
+	for range 100 {
+		name := filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.%d.tmp", filepath.Base(path), rand.Uint32()))
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, os.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, fmt.Errorf("mapgen: no free temporary name next to %s", path)
+}
+
 // renameFile is os.Rename; tests replace it to make a rename fail.
 var renameFile = os.Rename
 
@@ -175,14 +190,22 @@ func (m *Map) Write(dir string) error {
 		}
 	}()
 	for _, f := range files {
-		tmp, err := os.CreateTemp(filepath.Dir(f.path), "."+filepath.Base(f.path)+".*.tmp")
+		// A file being replaced keeps its permissions exactly; a new one is
+		// 0644 less the umask, as os.WriteFile would make it.
+		perm, keep := os.FileMode(0o644), false
+		if st, err := os.Stat(f.path); err == nil {
+			perm, keep = st.Mode().Perm(), true
+		}
+		tmp, err := createTemp(f.path, perm)
 		if err != nil {
 			return err
 		}
 		tmps = append(tmps, tmp.Name())
 		_, err = tmp.Write(f.data)
-		err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-		if err != nil {
+		if keep {
+			err = errors.Join(err, tmp.Chmod(perm))
+		}
+		if err = errors.Join(err, tmp.Close()); err != nil {
 			return err
 		}
 	}

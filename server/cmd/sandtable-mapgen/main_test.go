@@ -25,6 +25,9 @@ func shellArgs(t *testing.T, line string) []string {
 // The command line in a generated file's first line, pasted into a shell
 // where it was run, makes the same file in the same place.
 func TestHeaderCommandRuns(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs a POSIX sh: the header quotes for one")
+	}
 	rules, err := mapgen.ReadRules("../../../data")
 	if err != nil {
 		t.Fatal(err)
