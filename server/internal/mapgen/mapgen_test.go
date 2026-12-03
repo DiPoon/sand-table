@@ -44,12 +44,12 @@ func TestSameSeedSameFiles(t *testing.T) {
 	}
 	b, err := Generate(withRules(t, Options{Seed: 7, Land: 300}))
 	must(t, err)
-	if !bytes.Equal(a.MapYAML(), b.MapYAML()) || !bytes.Equal(a.ScenarioYAML(), b.ScenarioYAML()) {
+	if !bytes.Equal(a.MapYAML(DefaultData), b.MapYAML(DefaultData)) || !bytes.Equal(a.ScenarioYAML(DefaultData), b.ScenarioYAML(DefaultData)) {
 		t.Fatal("the same seed gave different files")
 	}
 	c, err := Generate(withRules(t, Options{Seed: 8, Land: 300}))
 	must(t, err)
-	if bytes.Equal(a.MapYAML(), c.MapYAML()) {
+	if bytes.Equal(a.MapYAML(DefaultData), c.MapYAML(DefaultData)) {
 		t.Fatal("a different seed gave the same map")
 	}
 }

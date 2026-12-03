@@ -359,9 +359,11 @@ export class Store {
   }
 
   /**
-   * Whether a province is out of sight. Only land can be: nothing on water is
-   * hidden, and on generated maps no edge reaches water, so the server never
-   * marks it visible.
+   * Whether a province is out of sight. Only land can be: no division can be
+   * on water, so it has nothing to hide and is never covered, whatever the
+   * server's view says. (The server marks a lake with edges, as on the sample
+   * map, visible or not; water on generated maps, which no edge reaches, never
+   * visible.)
    */
   inFog(province: number): boolean {
     const view = this.provinces[province];

@@ -23,7 +23,7 @@ func parseArgs(args []string, out io.Writer) (o mapgen.Options, dir string, err 
 	fs.IntVar(&o.Land, "land", 800, "number of land provinces, about")
 	fs.IntVar(&o.Factions, "factions", 2, "number of factions")
 	fs.Float64Var(&o.Spacing, "spacing", 0, "km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)")
-	fs.StringVar(&dir, "data", "../data", "data directory")
+	fs.StringVar(&dir, "data", mapgen.DefaultData, "data directory")
 	if err := fs.Parse(args); err != nil {
 		return o, dir, err // the flag package has reported it
 	}
