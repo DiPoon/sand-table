@@ -147,11 +147,16 @@ func createTemp(path string, perm os.FileMode) (*os.File, error) {
 	return nil, fmt.Errorf("mapgen: no free temporary name next to %s", path)
 }
 
-// renameFile is os.Rename; tests replace it to make a rename fail.
-var renameFile = os.Rename
+// renameFile is os.Rename and statFile os.Stat; tests replace them to make
+// a step fail.
+var (
+	renameFile = os.Rename
+	statFile   = os.Stat
+)
 
 // Write saves both files under dir (the data directory). It refuses, before
-// writing either, to replace a file that the generator did not write. Both
+// making or writing anything, to replace a file that the generator did not
+// write. Both
 // are written in full to temporary files first and only then renamed into
 // place, and the old map is kept aside until the scenario is in place too:
 // a failure at any step leaves the old pair as it was, never a new map with
@@ -167,18 +172,33 @@ func (m *Map) Write(dir string) error {
 	files := []struct {
 		path string
 		data []byte
+		old  bool        // a file is there to replace
+		perm os.FileMode // and its permissions
 	}{
-		{filepath.Join(dir, "maps", m.Opt.Name+".yaml"), m.MapYAML(dir)},
-		{filepath.Join(dir, "scenarios", m.Opt.Name+".yaml"), m.ScenarioYAML(dir)},
+		{path: filepath.Join(dir, "maps", m.Opt.Name+".yaml"), data: m.MapYAML(dir)},
+		{path: filepath.Join(dir, "scenarios", m.Opt.Name+".yaml"), data: m.ScenarioYAML(dir)},
 	}
-	for _, f := range files {
+	// Check both before touching anything. What is there is looked at only
+	// here: the steps below go by it, so a later look cannot disagree.
+	for i := range files {
+		f := &files[i]
 		old, err := os.ReadFile(f.path)
-		if err == nil && !bytes.HasPrefix(old, []byte(generatedMark)) {
-			return fmt.Errorf("mapgen: %s was not written by sandtable-mapgen; refusing to overwrite it (choose another -name)", f.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
 			return err
 		}
+		if !bytes.HasPrefix(old, []byte(generatedMark)) {
+			return fmt.Errorf("mapgen: %s was not written by sandtable-mapgen; refusing to overwrite it (choose another -name)", f.path)
+		}
+		st, err := statFile(f.path)
+		if err != nil {
+			return err
+		}
+		f.old, f.perm = true, st.Mode().Perm()
+	}
+	for _, f := range files {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 			return err
 		}
@@ -192,9 +212,9 @@ func (m *Map) Write(dir string) error {
 	for _, f := range files {
 		// A file being replaced keeps its permissions exactly; a new one is
 		// 0644 less the umask, as os.WriteFile would make it.
-		perm, keep := os.FileMode(0o644), false
-		if st, err := os.Stat(f.path); err == nil {
-			perm, keep = st.Mode().Perm(), true
+		perm := os.FileMode(0o644)
+		if f.old {
+			perm = f.perm
 		}
 		tmp, err := createTemp(f.path, perm)
 		if err != nil {
@@ -202,7 +222,7 @@ func (m *Map) Write(dir string) error {
 		}
 		tmps = append(tmps, tmp.Name())
 		_, err = tmp.Write(f.data)
-		if keep {
+		if f.old {
 			err = errors.Join(err, tmp.Chmod(perm))
 		}
 		if err = errors.Join(err, tmp.Close()); err != nil {
@@ -211,7 +231,7 @@ func (m *Map) Write(dir string) error {
 	}
 	mapPath, scenPath := files[0].path, files[1].path
 	backup := ""
-	if _, err := os.Stat(mapPath); err == nil {
+	if files[0].old {
 		backup = tmps[0] + ".old"
 		if err := renameFile(mapPath, backup); err != nil {
 			return err

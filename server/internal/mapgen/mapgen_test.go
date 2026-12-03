@@ -335,6 +335,59 @@ func TestWriteKeepsHandWrittenFiles(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, "maps", "mine.yaml")); string(got) != generatedMark+" earlier\n" {
 		t.Fatal("wrote the map before refusing the scenario")
 	}
+	// Nor is anything made: not even maps/ where there is none yet.
+	bare := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(bare, "scenarios"), 0o755))
+	must(t, os.WriteFile(filepath.Join(bare, "scenarios", "mine.yaml"), hand, 0o644))
+	if err := m.Write(bare); err == nil {
+		t.Fatal("overwrote a hand-written scenario")
+	}
+	if _, err := os.Stat(filepath.Join(bare, "maps")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("made maps/ before refusing (stat: %v)", err)
+	}
+}
+
+// What is there is looked at once, while checking. Should a later look fail,
+// the old map must still not be lost when the scenario's rename fails too.
+func TestOldMapSurvivesALaterStatFailure(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
+	must(t, err)
+	dir := t.TempDir()
+	must(t, m.Write(dir))
+	mapPath, scenPath := filepath.Join(dir, "maps", "pair.yaml"), filepath.Join(dir, "scenarios", "pair.yaml")
+	mapBefore, err := os.ReadFile(mapPath)
+	must(t, err)
+	scenBefore, err := os.ReadFile(scenPath)
+	must(t, err)
+
+	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
+	must(t, err)
+	checked := false // the scenario, checked second, has been looked at
+	statFile = func(name string) (os.FileInfo, error) {
+		if name == scenPath {
+			checked = true
+		} else if checked {
+			return nil, errors.New("stat failed")
+		}
+		return os.Stat(name)
+	}
+	renameFile = func(from, to string) error {
+		if to == scenPath {
+			return errors.New("held open")
+		}
+		return os.Rename(from, to)
+	}
+	defer func() { statFile, renameFile = os.Stat, os.Rename }()
+	if err := other.Write(dir); err == nil {
+		t.Fatal("Write succeeded")
+	}
+	mapAfter, err := os.ReadFile(mapPath)
+	must(t, err)
+	scenAfter, err := os.ReadFile(scenPath)
+	must(t, err)
+	if !bytes.Equal(mapAfter, mapBefore) || !bytes.Equal(scenAfter, scenBefore) {
+		t.Fatal("the old pair is not as it was")
+	}
 }
 
 func TestSpacingLimits(t *testing.T) {
