@@ -117,6 +117,7 @@ func TestBadMapsAreRejected(t *testing.T) {
 		{"unknown state", "state: s2, vp: 2}", "state: s9, vp: 2}", "unknown state", false},
 		{"water in a state", "{id: x, name: X, terrain: lake, pos: [60, 40]}", "{id: x, name: X, terrain: lake, pos: [60, 40], state: s1}", "impassable", false},
 		{"capital outside its state", "capital: d, manpower: 500", "capital: a, manpower: 500", "another state", false},
+		{"state capital in a lake", "capital: d, manpower: 500", "capital: x, manpower: 500", `capital "x" belongs to no state`, false},
 		{"river where there is no border", "  - [b, c, large]", "  - [a, c, large]", "not adjacent", false},
 		{"river of an unknown kind", "  - [b, c, large]", "  - [b, c, huge]", "small or large", false},
 		{"railway level", "  - [a, b, 1]", "  - [a, b, 0]", "level", false},

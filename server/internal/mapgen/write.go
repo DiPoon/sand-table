@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // generatedMark starts every file the generator writes. Files without it are
@@ -24,7 +26,7 @@ const DefaultData = "../data"
 func (m *Map) header(dir string) string {
 	o := m.Opt
 	cmd := fmt.Sprintf("-name %s -seed %d -land %d -factions %d -spacing %g", o.Name, o.Seed, o.Land, o.Factions, o.Spacing)
-	if filepath.Clean(dir) != DefaultData {
+	if filepath.Clean(dir) != filepath.Clean(DefaultData) { // Clean uses \ on Windows
 		cmd += " -data " + shellWord(dir)
 	}
 	return generatedMark + " " + cmd + "\n# Regenerate it rather than editing by hand.\n"
@@ -118,6 +120,13 @@ func (m *Map) ScenarioYAML(dir string) []byte {
 	return b.Bytes()
 }
 
+// breaksComment reports whether r cannot stand in one line of a YAML
+// comment: YAML's line breaks (with NEL, LS and PS) and control characters
+// other than tab.
+func breaksComment(r rune) bool {
+	return r == '\u2028' || r == '\u2029' || unicode.IsControl(r) && r != '\t'
+}
+
 // renameFile is os.Rename; tests replace it to make a rename fail.
 var renameFile = os.Rename
 
@@ -129,6 +138,11 @@ var renameFile = os.Rename
 // an old scenario. Should even the old map fail to go back, it stays under
 // the backup name the error gives, and the new map is removed.
 func (m *Map) Write(dir string) error {
+	// The directory goes in the header, a YAML comment: a line break would end
+	// it early, and other control characters or bad UTF-8 make the file unreadable.
+	if strings.ContainsFunc(dir, breaksComment) || !utf8.ValidString(dir) {
+		return fmt.Errorf("mapgen: the data directory %q cannot go in the files' first line; choose one without line breaks or control characters", dir)
+	}
 	files := []struct {
 		path string
 		data []byte

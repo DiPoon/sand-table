@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -37,6 +38,35 @@ func must(t testing.TB, err error) {
 	}
 }
 
+// The header names the data directory unless it is the default, however
+// spelled; Write refuses one that the header, a YAML comment line, cannot hold.
+func TestHeaderDataDirectory(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60}))
+	must(t, err)
+	for _, dir := range []string{DefaultData, "../data/", "./../data", filepath.FromSlash(DefaultData)} {
+		if h := m.header(dir); strings.Contains(h, "-data") {
+			t.Errorf("%q: %q", dir, h)
+		}
+	}
+	if h := m.header("/tmp/x"); !strings.Contains(h, " -data /tmp/x\n") {
+		t.Errorf("header %q", h)
+	}
+	for _, bad := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\x7f", "\xff"} {
+		dir := filepath.Join(t.TempDir(), "a"+bad+"b")
+		if err := m.Write(dir); err == nil {
+			t.Errorf("%q: written", dir)
+		}
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("%q: created", dir)
+		}
+	}
+	// A tab stays inside the line: the server reads the files. (Windows allows
+	// no control characters in file names at all.)
+	if runtime.GOOS != "windows" {
+		loadIn(t, m, filepath.Join(t.TempDir(), "a\tb"))
+	}
+}
+
 func TestSameSeedSameFiles(t *testing.T) {
 	a, err := Generate(withRules(t, Options{Seed: 7, Land: 300}))
 	if err != nil {
@@ -57,7 +87,12 @@ func TestSameSeedSameFiles(t *testing.T) {
 // load writes the generated map next to the real rules and units and loads it like the server does.
 func load(t testing.TB, m *Map) *sim.World {
 	t.Helper()
-	dir := t.TempDir()
+	return loadIn(t, m, t.TempDir())
+}
+
+// loadIn is load with the data directory given.
+func loadIn(t testing.TB, m *Map, dir string) *sim.World {
+	t.Helper()
 	for _, sub := range []string{"maps", "scenarios"} {
 		must(t, os.MkdirAll(filepath.Join(dir, sub), 0o755))
 	}

@@ -564,7 +564,11 @@ func loadRegions(w *sim.World, provIdx map[string]int, mf mapFile) error {
 		if len(reg.Provinces) == 0 {
 			return fmt.Errorf("state %q has no provinces", reg.Key)
 		}
-		if w.Provinces[reg.Capital].Region != sim.RegionID(r) {
+		switch w.Provinces[reg.Capital].Region {
+		case sim.RegionID(r):
+		case sim.NoRegion:
+			return fmt.Errorf("state %q: capital %q belongs to no state", reg.Key, w.Provinces[reg.Capital].Key)
+		default:
 			return fmt.Errorf("state %q: capital %q lies in another state", reg.Key, w.Provinces[reg.Capital].Key)
 		}
 		// A state is one piece: every province is reachable from the capital inside the state.
