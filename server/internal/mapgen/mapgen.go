@@ -781,6 +781,99 @@ func (m *Map) states() {
 
 // stateGraph returns, for each state, the neighbouring states and the
 // distance between the two capitals.
+// Shares of the land that balance leaves alone, as fractions of a fair share.
+const (
+	balanceLow  = 0.75
+	balanceHigh = 1.3
+)
+
+// balance hands border states from larger factions to smaller neighbours
+// until every faction holds between balanceLow and balanceHigh of a fair
+// share of the land, or no move is left that evens the shares without taking
+// a capital's state or cutting a faction in two. Shares by the nearest capital
+// drift apart as factions multiply: with six to eight on 800 land provinces,
+// from 0.35 to 2.08 times a fair share.
+func (m *Map) balance(g [][][2]float64, owner, caps []int) {
+	size := make([]int, len(m.States)) // land provinces per state
+	for _, p := range m.Provinces {
+		if p.Land && p.State >= 0 {
+			size[p.State]++
+		}
+	}
+	held := make([]int, len(caps))
+	total := 0
+	for s, f := range owner {
+		held[f] += size[s]
+		total += size[s]
+	}
+	fair := float64(total) / float64(len(caps))
+	capital := make([]bool, len(m.States))
+	for _, s := range caps {
+		capital[s] = true
+	}
+	type move struct{ s, to, gain int }
+	for range len(m.States) * len(caps) { // each move evens the shares, so this many is plenty
+		if float64(slices.Max(held)) <= balanceHigh*fair && float64(slices.Min(held)) >= balanceLow*fair {
+			return
+		}
+		// Moving a provinces from a holder of L to one of F changes the sum of
+		// the squared shares by 2a(F + a - L): the larger the fall, the more even.
+		var moves []move
+		for s, from := range owner {
+			if capital[s] {
+				continue
+			}
+			for _, nb := range g[s] {
+				to := owner[int(nb[0])]
+				if gain := size[s] * (held[from] - held[to] - size[s]); to != from && gain > 0 {
+					moves = append(moves, move{s, to, gain})
+				}
+			}
+		}
+		slices.SortStableFunc(moves, func(a, b move) int { return b.gain - a.gain })
+		moved := false
+		for _, mv := range moves {
+			if from := owner[mv.s]; m.wholeWithout(g, owner, caps[from], mv.s) {
+				owner[mv.s] = mv.to
+				held[from] -= size[mv.s]
+				held[mv.to] += size[mv.s]
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			return
+		}
+	}
+}
+
+// wholeWithout reports whether the states owned like the capital state cap
+// stay one piece without state s.
+func (m *Map) wholeWithout(g [][][2]float64, owner []int, cap, s int) bool {
+	f := owner[cap]
+	want := 0
+	for t, o := range owner {
+		if o == f && t != s {
+			want++
+		}
+	}
+	seen := make([]bool, len(owner))
+	seen[cap], seen[s] = true, true
+	queue := []int{cap}
+	for len(queue) > 0 {
+		t := queue[0]
+		queue = queue[1:]
+		want--
+		for _, nb := range g[t] {
+			if u := int(nb[0]); !seen[u] && owner[u] == f {
+				seen[u] = true
+				queue = append(queue, u)
+			}
+		}
+	}
+	return want == 0
+}
+
 func (m *Map) stateGraph() [][][2]float64 {
 	g := make([][][2]float64, len(m.States))
 	seen := map[[2]int]bool{}
@@ -861,6 +954,7 @@ func (m *Map) factions() error {
 		}
 	}
 	_, owner := stateDistances(g, caps)
+	m.balance(g, owner, caps)
 	for _, s := range caps {
 		m.Factions = append(m.Factions, Faction{Capital: m.States[s].Capital})
 	}

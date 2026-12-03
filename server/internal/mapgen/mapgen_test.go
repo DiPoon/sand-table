@@ -105,7 +105,8 @@ func connected(w *sim.World, in func(sim.ProvinceID) bool) bool {
 }
 
 func TestGeneratedMapIsPlayable(t *testing.T) {
-	for _, opt := range []Options{{Seed: 1}, {Seed: 2, Land: 300, Factions: 3}} {
+	// The most factions too: shares by the nearest capital alone drift apart as factions multiply.
+	for _, opt := range []Options{{Seed: 1}, {Seed: 2, Land: 300, Factions: 3}, {Seed: 4, Land: 400, Factions: 5}, {Seed: 1, Factions: 8}} {
 		m, err := Generate(withRules(t, opt))
 		if err != nil {
 			t.Fatal(err)
@@ -157,8 +158,8 @@ func TestGeneratedMapIsPlayable(t *testing.T) {
 			if !connected(w, own) {
 				t.Errorf("faction %d is not one piece", f)
 			}
-			if share := float64(n) / float64(land); share < 0.5/float64(nf) || share > 1.6/float64(nf) {
-				t.Errorf("faction %d holds %.0f%% of the land", f, share*100)
+			if share := float64(n) / float64(land) * float64(nf); share < balanceLow || share > balanceHigh {
+				t.Errorf("seed %d, %d factions: faction %d holds %.2f of a fair share of the land", opt.Seed, nf, f, share)
 			}
 			if c := w.Factions[f].Capital; !w.Factions[f].HasCapital || w.Provinces[c].VP < 10 || !w.Provinces[c].Hub {
 				t.Errorf("faction %d: capital missing, small or without a hub", f)

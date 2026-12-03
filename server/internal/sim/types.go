@@ -20,7 +20,9 @@ type (
 // NoFaction is the controller of an uncontrolled province.
 const NoFaction FactionID = 0
 
-// NoRegion is the region of a province that belongs to none (water).
+// NoRegion is the region of a province that belongs to no state: water, or
+// any province of a map without states (such as the sample map). Whether a
+// province is water is its terrain's Passable, not this.
 const NoRegion RegionID = 0
 
 // NoProvince stands for "no province": the capital of Regions[0], the
