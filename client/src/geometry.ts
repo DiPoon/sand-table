@@ -34,6 +34,8 @@ export class MapGeometry {
   readonly borders: Border[];
   /** Distance from each site to its nearest neighbour site. */
   readonly spacing: number[];
+  /** The median of spacing: how far apart provinces typically are. */
+  readonly typical: number;
   private readonly delaunay: Delaunay<Point>;
 
   constructor(points: Point[]) {
@@ -52,7 +54,8 @@ export class MapGeometry {
       return Number.isFinite(best) ? best : 100;
     });
     const sorted = [...this.spacing].sort((a, b) => a - b);
-    const margin = sorted[sorted.length >> 1] / 2;
+    this.typical = sorted[sorted.length >> 1];
+    const margin = this.typical / 2;
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -75,11 +78,15 @@ export class MapGeometry {
     });
 
     // For each cell edge, the cell on the other side is the neighbour whose
-    // site is as far from the edge's midpoint as this cell's site is.
+    // site is as far from the edge's midpoint as this cell's site is. The
+    // candidates are the Delaunay neighbours, not voronoi.neighbors: that one
+    // pairs cells only by bit-equal vertices, and four sites on one circle can
+    // give two circumcentres a ulp apart, of which d3 keeps one per cell, so
+    // it would miss two cells that share a whole edge.
     const shared: Border[] = [];
     const outer: Border[] = [];
     this.cells.forEach((cell, i) => {
-      const nbrs = [...voronoi.neighbors(i)].filter((j) => j >= 0 && j < this.sites.length && j !== i);
+      const nbrs = this.neighbors(i);
       for (let k = 0; k < cell.length; k++) {
         const a = cell[k];
         const b = cell[(k + 1) % cell.length];
@@ -114,6 +121,28 @@ export class MapGeometry {
     if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) return -1;
     return this.delaunay.find(p.x, p.y);
   }
+}
+
+/** A label to place: its box, centred on x, y. */
+export interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Which labels to draw, given in order of importance: one over a label
+ * already placed is left out, so a crowded view shows fewer names instead of
+ * a heap of letters.
+ */
+export function placeLabels(labels: LabelBox[]): boolean[] {
+  const placed: LabelBox[] = [];
+  return labels.map((l) => {
+    if (placed.some((p) => Math.abs(p.x - l.x) * 2 < p.w + l.w && Math.abs(p.y - l.y) * 2 < p.h + l.h)) return false;
+    placed.push(l);
+    return true;
+  });
 }
 
 export function dist(a: Point, b: Point): number {
@@ -157,6 +186,105 @@ export function shownCounters(count: number, fit: number): number {
   return Math.max(1, fit - 1);
 }
 
+/**
+ * The cells that carry the label of a named body of water: one per body, the
+ * cell nearest the middle of its cells. A body is a run of water cells with
+ * the same name that share borders, so a lake spanning several cells is named
+ * once, and two lakes that happen to share a name are each named.
+ */
+export function waterLabelCells(
+  provinces: readonly { name: string; x: number; y: number; terrain: number }[],
+  passable: (terrain: number) => boolean,
+  borders: readonly { p: number; q: number }[],
+): Set<number> {
+  const named = (i: number) => !!provinces[i].name && !passable(provinces[i].terrain);
+  const root = provinces.map((_, i) => i);
+  const find = (i: number): number => {
+    while (root[i] !== i) i = root[i] = root[root[i]];
+    return i;
+  };
+  for (const { p, q } of borders) {
+    if (q < 0 || !named(p) || !named(q) || provinces[p].name !== provinces[q].name) continue;
+    root[find(p)] = find(q);
+  }
+  const groups = new Map<number, number[]>();
+  provinces.forEach((_, i) => {
+    if (!named(i)) return;
+    const r = find(i);
+    let g = groups.get(r);
+    if (!g) groups.set(r, (g = []));
+    g.push(i);
+  });
+  const out = new Set<number>();
+  for (const cells of groups.values()) {
+    let cx = 0;
+    let cy = 0;
+    for (const i of cells) {
+      cx += provinces[i].x;
+      cy += provinces[i].y;
+    }
+    cx /= cells.length;
+    cy /= cells.length;
+    let best = cells[0];
+    for (const i of cells) {
+      const d = Math.hypot(provinces[i].x - cx, provinces[i].y - cy);
+      if (d < Math.hypot(provinces[best].x - cx, provinces[best].y - cy)) best = i;
+    }
+    out.add(best);
+  }
+  return out;
+}
+
+/**
+ * How to draw rivers and railways when a typical cell is `cell` pixels across,
+ * so that a map looks the same at the same cell size whatever its spacing.
+ * Tuned on the generated map, whose cells are about 42 km: 42 px a cell is
+ * 1 px a km there. zoom thins and fades railways when zoomed out; sleepers
+ * show once there is room for them.
+ */
+export function networkWeights(cell: number): { zoom: number; river: number; sleepers: boolean } {
+  const k = cell / 42;
+  return { zoom: Math.max(0.35, Math.min(1, k)), river: Math.max(1.2, Math.min(3, k * 1.6)), sleepers: k > 1.2 };
+}
+
+/** How large a cell can be zoomed to, at least, in pixels. */
+export const maxCellPx = 150;
+
+/**
+ * A hue in degrees for each state ID from 1 to count (index 0 is unused), at
+ * least minGap apart from the states it borders where it can be. In ID order,
+ * each state takes the first hue far enough from the neighbours already given
+ * one, on a golden-angle walk around the circle that starts at its ID; if none
+ * of the first 64 is, the farthest of them.
+ */
+export function stateHues(count: number, borders: Iterable<readonly [number, number]>, minGap = 40): number[] {
+  const near: number[][] = Array.from({ length: count + 1 }, () => []);
+  for (const [a, b] of borders) {
+    if (a === b || a < 1 || b < 1 || a > count || b > count) continue;
+    near[a].push(b);
+    near[b].push(a);
+  }
+  const gap = (x: number, y: number) => {
+    const d = Math.abs(x - y) % 360;
+    return Math.min(d, 360 - d);
+  };
+  const hues = new Array<number>(count + 1).fill(-1);
+  for (let s = 1; s <= count; s++) {
+    let best = -1;
+    let bestGap = -1;
+    for (let k = 0; k < 64; k++) {
+      const h = ((s + k) * 137.508) % 360;
+      let g = 360;
+      for (const t of near[s]) if (hues[t] >= 0) g = Math.min(g, gap(h, hues[t]));
+      if (g > bestGap) [best, bestGap] = [h, g];
+      if (g >= minGap) break;
+    }
+    hues[s] = best;
+  }
+  hues[0] = 0;
+  return hues;
+}
+
 /** Maps world coordinates to screen pixels: screen = (world - origin) × scale. */
 export class Camera {
   x = 0;
@@ -173,14 +301,19 @@ export class Camera {
     return { x: p.x / this.scale + this.x, y: p.y / this.scale + this.y };
   }
 
-  /** Shows the whole rectangle centred in a viewport, and sets the zoom limits around that. */
-  fit(r: Rect, width: number, height: number, padding = 16) {
+  /**
+   * Shows the whole rectangle centred in a viewport, and sets the zoom limits
+   * around that. Zooming in goes to 12 times the whole view, and on a large
+   * map further, until a typical cell (`typical` apart) is maxCellPx across:
+   * names, VP numbers and railway sleepers show only on cells that big.
+   */
+  fit(r: Rect, width: number, height: number, padding = 16, typical = 0) {
     const w = Math.max(1, r.x1 - r.x0);
     const h = Math.max(1, r.y1 - r.y0);
     const s = Math.max(1e-6, Math.min((width - 2 * padding) / w, (height - 2 * padding) / h));
     this.scale = s;
     this.minScale = s / 4;
-    this.maxScale = s * 12;
+    this.maxScale = Math.max(s * 12, typical > 0 ? maxCellPx / typical : 0);
     this.x = r.x0 + w / 2 - width / 2 / s;
     this.y = r.y0 + h / 2 - height / 2 / s;
   }

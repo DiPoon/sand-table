@@ -1,0 +1,4 @@
+# The map generator writes LF, and TestCommittedFilesAreCurrent compares its
+# output with the committed files byte for byte: keep the data files LF in
+# every checkout, whatever core.autocrlf says.
+data/**/*.yaml text eol=lf

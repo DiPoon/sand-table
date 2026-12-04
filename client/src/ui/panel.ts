@@ -119,13 +119,19 @@ export class InfoPanel {
     const ctl = view ? st.faction(view.controller) : undefined;
     const h = el("h2", "", this.root);
     if (terrain?.passable !== false) swatch(factionColor(view?.controller ?? 0), h);
-    h.append(p.name || p.key);
+    // Unnamed water (the open sea) is called by its terrain rather than an internal key.
+    h.append(p.name || (terrain?.passable === false ? terrain.name || terrain.key : p.key));
     const t = el("dl", "", this.root);
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
-    this.row(t, S.hub, p.hub ? S.yes : S.no);
-    if (view && !view.visible) {
+    const state = st.state(p.state);
+    if (state) this.row(t, S.state, state.name || state.key);
+    if (p.vp > 0) this.row(t, S.victoryPoints, String(p.vp));
+    if (p.hub) this.row(t, S.supplyHub, S.yes);
+    const capital = st.capitalOf(id);
+    if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
+    if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
     }
