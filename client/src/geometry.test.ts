@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import {
   Camera,
+  dist,
   MapGeometry,
   maxCellPx,
   networkWeights,
+  placeLabels,
   progressRatio,
   shownCounters,
   stateHues,
@@ -85,6 +87,30 @@ describe("MapGeometry", () => {
       const dq = Math.hypot(m.x - pts[br.q].x, m.y - pts[br.q].y);
       expect(dp).toBeCloseTo(dq, 6);
     }
+  });
+
+  it("finds a shared edge when four sites lie on one circle", () => {
+    // From a generated map: 1, 3, 5 and 0 make an isosceles trapezoid of whole
+    // numbers. d3 computes the circle's centre twice, a ulp apart, and keeps a
+    // different one in each cell, so voronoi.neighbors misses 0–5 and 1–3.
+    const sites = [
+      { x: 245, y: 80 },
+      { x: 227, y: 66 },
+      { x: 193, y: 123 },
+      { x: 247, y: 66 },
+      { x: 296, y: 30 },
+      { x: 229, y: 80 },
+    ];
+    const geo = new MapGeometry(sites);
+    const along = (p: number, q: number) =>
+      geo.borders.filter((b) => b.p === p && b.q === q).reduce((sum, b) => sum + dist(b.a, b.b), 0);
+    expect(along(0, 5)).toBeGreaterThan(1);
+    expect(along(1, 3)).toBeGreaterThan(1);
+    // And no coast inside the map: every outer border lies on the bounds.
+    const b = geo.bounds;
+    const onBounds = (p: { x: number; y: number }) =>
+      [p.x - b.x0, p.x - b.x1, p.y - b.y0, p.y - b.y1].some((d) => Math.abs(d) < 1e-9);
+    for (const br of geo.borders.filter((br) => br.q < 0)) expect(onBounds(br.a) && onBounds(br.b)).toBe(true);
   });
 
   it("handles a single province", () => {
@@ -192,6 +218,18 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
+  });
+});
+
+describe("placeLabels", () => {
+  const box = (x: number, y: number) => ({ x, y, w: 40, h: 14 });
+  it("keeps the first of two labels that overlap, in the order given", () => {
+    expect(placeLabels([box(100, 100), box(120, 105), box(200, 100)])).toEqual([true, false, true]);
+    expect(placeLabels([box(120, 105), box(100, 100)])).toEqual([true, false]);
+  });
+  it("lets labels touch, but not cross", () => {
+    expect(placeLabels([box(100, 100), box(140, 100), box(100, 114)])).toEqual([true, true, true]);
+    expect(placeLabels([box(100, 100), box(139, 113)])).toEqual([true, false]);
   });
 });
 

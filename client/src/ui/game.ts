@@ -119,6 +119,10 @@ export class Game {
       this.mapOf = this.store.static;
       this.geo = geometryFor(this.store.static);
       this.renderer.setMap(this.geo, this.store.static);
+      // A map without states (the sample map) has no state map: it would be all one grey.
+      const states = this.store.static.states.length > 0;
+      this.modeButtons.get("states")!.hidden = !states;
+      if (!states && this.hl.mode === "states") this.setMode("political");
       this.fitted = false;
       this.layout();
     }

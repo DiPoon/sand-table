@@ -268,3 +268,47 @@ test("bordering states get clearly different colours", async ({ page, request })
   expect(r.pairs).toBeGreaterThan(100);
   expect(r.least).toBeGreaterThanOrEqual(40);
 });
+
+test("zoomed out on the state map, state names do not run into each other", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("namer");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
+  await page.locator(".mapmodes button", { hasText: "주" }).click();
+  const r = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const st = g.store.static;
+    const names = new Set<string>(st.states.map((s: any) => s.name || s.key));
+    // The state names drawn over one frame of the whole map, with their boxes.
+    const proto = CanvasRenderingContext2D.prototype;
+    const fill = proto.fillText;
+    const drawn: { x: number; y: number; w: number; h: number }[] = [];
+    proto.fillText = function (t: string, x: number, y: number) {
+      if (names.has(t)) {
+        const size = Number(/(\d+)px/.exec(this.font)![1]);
+        drawn.push({ x, y, w: this.measureText(t).width, h: size });
+      }
+      return fill.call(this, t, x, y);
+    };
+    try {
+      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fill;
+    }
+    let crossing = 0;
+    for (let i = 0; i < drawn.length; i++) {
+      for (let j = i + 1; j < drawn.length; j++) {
+        const a = drawn[i];
+        const b = drawn[j];
+        if (Math.abs(a.x - b.x) * 2 < a.w + b.w && Math.abs(a.y - b.y) * 2 < a.h + b.h) crossing++;
+      }
+    }
+    return { cell: g.renderer.typical * g.cam.scale, states: st.states.length, drawn: drawn.length, crossing };
+  });
+  expect(r.cell).toBeLessThan(70); // the state names, not the province names
+  expect(r.drawn).toBeGreaterThan(r.states / 2);
+  expect(r.crossing).toBe(0);
+});

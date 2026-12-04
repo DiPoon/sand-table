@@ -83,6 +83,9 @@ test.describe.serial("web client", () => {
     await shot(a, "1-join");
     await joinAs(a, "alice", "azure");
     await expect(a.locator(".lobby")).toBeVisible();
+    // The sample map has no states, so no state map.
+    await expect(a.locator('.mapmodes button[data-mode="political"]')).toBeVisible();
+    await expect(a.locator('.mapmodes button[data-mode="states"]')).toBeHidden();
     await expect(a.locator(".lobby button.primary")).toBeVisible(); // first in: host
 
     // Tab B sees that azure is taken and by whom.

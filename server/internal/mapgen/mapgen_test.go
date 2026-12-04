@@ -918,3 +918,16 @@ func TestQuoteWord(t *testing.T) {
 		}
 	}
 }
+
+// Whole-number distances are the exact square root, rounded once: equal
+// squares give equal distances, so ties fall the same way on every CPU.
+func TestHypotIsExactForWholeNumbers(t *testing.T) {
+	for a := -80; a <= 80; a++ {
+		for b := -80; b <= 80; b++ {
+			want := math.Sqrt(float64(a*a + b*b))
+			if got := hypot(float64(a), float64(b)); got != want {
+				t.Fatalf("hypot(%d, %d) = %v, want %v", a, b, got, want)
+			}
+		}
+	}
+}

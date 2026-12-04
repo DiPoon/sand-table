@@ -4,8 +4,10 @@
 
 import {
   type Camera,
+  type LabelBox,
   type MapGeometry,
   type Point,
+  placeLabels,
   progressRatio,
   shownCounters,
   towards,
@@ -220,6 +222,8 @@ export class Renderer {
   private typical = 1;
   /** Hue per state ID, apart from the neighbours' (see stateHues). */
   private stateHue: number[] = [];
+  /** State indices, the largest first: the order their names claim room in. */
+  private stateOrder: number[] = [];
   /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
   private waterLabels = new Set<number>();
   /** Counters drawn in the last frame, bottom to top, for hit testing. */
@@ -242,6 +246,9 @@ export class Renderer {
       if (s && t && s !== t) touching.push([s, t]);
     }
     this.stateHue = stateHues(st.states.length, touching);
+    const size = st.states.map(() => 0);
+    for (const p of st.provinces) if (p.state) size[p.state - 1]++;
+    this.stateOrder = st.states.map((_, k) => k).sort((a, b) => size[b] - size[a] || a - b);
     this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
     this.terrainPatterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
@@ -814,16 +821,28 @@ export class Renderer {
     // On the state map, state names until provinces are big enough to name.
     const cell = this.typical * cam.scale;
     if (mode === "states" && st.states.length > 0 && cell < 70) {
-      for (const state of st.states) {
+      const size = Math.round(Math.max(10, Math.min(16, cell * 0.45)));
+      c.font = `700 ${size}px system-ui, "Malgun Gothic", sans-serif`;
+      c.lineWidth = 3;
+      c.strokeStyle = "rgba(255, 255, 255, 0.8)";
+      c.fillStyle = INK;
+      // No name over a larger state's: zoomed out on a big map, fewer show.
+      const names: string[] = [];
+      const boxes: LabelBox[] = [];
+      for (const k of this.stateOrder) {
+        const state = st.states[k];
         const s = cam.toScreen(geo.sites[state.capital]);
         if (this.offScreen(s, 200)) continue; // wider than any state name at these sizes
-        c.font = `700 ${Math.round(Math.max(10, Math.min(16, cell * 0.45)))}px system-ui, "Malgun Gothic", sans-serif`;
-        c.lineWidth = 3;
-        c.strokeStyle = "rgba(255, 255, 255, 0.8)";
-        c.strokeText(state.name || state.key, s.x, s.y);
-        c.fillStyle = INK;
-        c.fillText(state.name || state.key, s.x, s.y);
+        const name = state.name || state.key;
+        const w = c.measureText(name).width + c.lineWidth; // with the halo
+        names.push(name);
+        boxes.push({ x: s.x, y: s.y, w, h: size * 1.3 });
       }
+      placeLabels(boxes).forEach((shown, n) => {
+        if (!shown) return;
+        c.strokeText(names[n], boxes[n].x, boxes[n].y);
+        c.fillText(names[n], boxes[n].x, boxes[n].y);
+      });
       return;
     }
     st.provinces.forEach((prov, i) => {

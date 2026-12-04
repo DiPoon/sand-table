@@ -318,7 +318,7 @@ func poisson(rng *rand.Rand, w, h, r float64) [][2]float64 {
 			ok := true
 			for yy := max(0, gy-2); yy <= min(gh-1, gy+2) && ok; yy++ {
 				for xx := max(0, gx-2); xx <= min(gw-1, gx+2); xx++ {
-					if j := grid[yy*gw+xx]; j >= 0 && math.Hypot(pts[j][0]-x, pts[j][1]-y) < r {
+					if j := grid[yy*gw+xx]; j >= 0 && hypot(pts[j][0]-x, pts[j][1]-y) < r {
 						ok = false
 						break
 					}
@@ -376,7 +376,7 @@ func (m *Map) triangulate() error {
 		}
 		ax, ay := m.circumcenter(e / 3)
 		bx, by := m.circumcenter(o / 3)
-		if math.Hypot(ax-bx, ay-by) < m.Opt.Spacing*borderShare {
+		if hypot(ax-bx, ay-by) < m.Opt.Spacing*borderShare {
 			continue
 		}
 		a, b := tri.Triangles[e], tri.Triangles[nextHalfedge(e)]
@@ -512,7 +512,7 @@ func (m *Map) buildEdges() {
 		for _, b := range m.near[a] {
 			if b > a && m.Provinces[a].Land && m.Provinces[b].Land {
 				pa, pb := m.Provinces[a], m.Provinces[b]
-				d := int(math.Round(math.Hypot(float64(pa.X-pb.X), float64(pa.Y-pb.Y))))
+				d := int(math.Round(hypot(float64(pa.X-pb.X), float64(pa.Y-pb.Y))))
 				m.adj[a] = append(m.adj[a], len(m.Edges))
 				m.adj[b] = append(m.adj[b], len(m.Edges))
 				m.Edges = append(m.Edges, Edge{A: a, B: b, Dist: max(1, d)})
@@ -699,6 +699,16 @@ func (q *pqueue) Pop() any {
 	return it
 }
 
+// hypot is the generator's distance, the same to the bit on every CPU.
+// math.Hypot is not: arm64 fuses its 1+q*q into one multiply-add, which
+// rounds differently, and a tie between whole-number coordinates (3-4 and
+// 4-3 apart) could fall either way. The explicit conversions keep each
+// product rounded on its own, and math.Sqrt is exact everywhere; whole
+// numbers then give exact squares, so equal distances are equal.
+func hypot(dx, dy float64) float64 {
+	return math.Sqrt(float64(dx*dx) + float64(dy*dy))
+}
+
 // states grows regions of about stateSize provinces from far-apart seeds.
 func (m *Map) states() {
 	land := m.landIndices()
@@ -713,7 +723,7 @@ func (m *Map) states() {
 		best := -1
 		for _, i := range land {
 			p := m.Provinces[i]
-			minD[i] = math.Min(minD[i], math.Hypot(float64(p.X-last.X), float64(p.Y-last.Y)))
+			minD[i] = math.Min(minD[i], hypot(float64(p.X-last.X), float64(p.Y-last.Y)))
 			if best < 0 || minD[i] > minD[best] {
 				best = i
 			}
@@ -767,7 +777,7 @@ func (m *Map) states() {
 		capital := mem[0]
 		for _, i := range mem {
 			p, c := m.Provinces[i], m.Provinces[capital]
-			if math.Hypot(float64(p.X)-cx, float64(p.Y)-cy) < math.Hypot(float64(c.X)-cx, float64(c.Y)-cy) {
+			if hypot(float64(p.X)-cx, float64(p.Y)-cy) < hypot(float64(c.X)-cx, float64(c.Y)-cy) {
 				capital = i
 			}
 		}
@@ -913,7 +923,7 @@ func (m *Map) stateGraph() [][][2]float64 {
 		}
 		seen[[2]int{a, b}], seen[[2]int{b, a}] = true, true
 		ca, cb := m.Provinces[m.States[a].Capital], m.Provinces[m.States[b].Capital]
-		d := math.Hypot(float64(ca.X-cb.X), float64(ca.Y-cb.Y))
+		d := hypot(float64(ca.X-cb.X), float64(ca.Y-cb.Y))
 		g[a] = append(g[a], [2]float64{float64(b), d})
 		g[b] = append(g[b], [2]float64{float64(a), d})
 	}
@@ -955,7 +965,7 @@ func (m *Map) factions() error {
 	first := 0
 	for s := range m.States {
 		p, f := m.Provinces[m.States[s].Capital], m.Provinces[m.States[first].Capital]
-		if math.Hypot(float64(p.X)-cx, float64(p.Y)-cy) > math.Hypot(float64(f.X)-cx, float64(f.Y)-cy) {
+		if hypot(float64(p.X)-cx, float64(p.Y)-cy) > hypot(float64(f.X)-cx, float64(f.Y)-cy) {
 			first = s
 		}
 	}

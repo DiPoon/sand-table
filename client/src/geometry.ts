@@ -78,11 +78,15 @@ export class MapGeometry {
     });
 
     // For each cell edge, the cell on the other side is the neighbour whose
-    // site is as far from the edge's midpoint as this cell's site is.
+    // site is as far from the edge's midpoint as this cell's site is. The
+    // candidates are the Delaunay neighbours, not voronoi.neighbors: that one
+    // pairs cells only by bit-equal vertices, and four sites on one circle can
+    // give two circumcentres a ulp apart, of which d3 keeps one per cell, so
+    // it would miss two cells that share a whole edge.
     const shared: Border[] = [];
     const outer: Border[] = [];
     this.cells.forEach((cell, i) => {
-      const nbrs = [...voronoi.neighbors(i)].filter((j) => j >= 0 && j < this.sites.length && j !== i);
+      const nbrs = this.neighbors(i);
       for (let k = 0; k < cell.length; k++) {
         const a = cell[k];
         const b = cell[(k + 1) % cell.length];
@@ -117,6 +121,28 @@ export class MapGeometry {
     if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) return -1;
     return this.delaunay.find(p.x, p.y);
   }
+}
+
+/** A label to place: its box, centred on x, y. */
+export interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Which labels to draw, given in order of importance: one over a label
+ * already placed is left out, so a crowded view shows fewer names instead of
+ * a heap of letters.
+ */
+export function placeLabels(labels: LabelBox[]): boolean[] {
+  const placed: LabelBox[] = [];
+  return labels.map((l) => {
+    if (placed.some((p) => Math.abs(p.x - l.x) * 2 < p.w + l.w && Math.abs(p.y - l.y) * 2 < p.h + l.h)) return false;
+    placed.push(l);
+    return true;
+  });
 }
 
 export function dist(a: Point, b: Point): number {
