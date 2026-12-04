@@ -777,3 +777,28 @@ func TestFailedWriteKeepsTheOldPair(t *testing.T) {
 		t.Fatalf("left behind in maps/: %d files", len(entries))
 	}
 }
+
+func TestQuoteWord(t *testing.T) {
+	for _, c := range []struct {
+		s          string
+		powerShell bool
+		want       string
+	}{
+		{"../data", false, "../data"},
+		{"/tmp/a,b=c@d", false, "/tmp/a,b=c@d"},
+		{"my data/it's", false, `'my data/it'\''s'`},
+		{"$HOME`x`", false, "'$HOME`x`'"},
+		{`..\data`, true, `..\data`},
+		{`C:\games\data`, true, `C:\games\data`},
+		{`C:\my data\it's`, true, `'C:\my data\it''s'`},
+		{`C:\a’b‘c`, true, `'C:\a’’b‘‘c'`},
+		{`C:\a,b`, true, `'C:\a,b'`},
+		{"@x", true, "'@x'"},
+		{"$env:x `y`", true, "'$env:x `y`'"},
+		{"", false, "''"},
+	} {
+		if got := quoteWord(c.s, c.powerShell); got != c.want {
+			t.Errorf("quoteWord(%q, %v) = %s, want %s", c.s, c.powerShell, got, c.want)
+		}
+	}
+}

@@ -6,18 +6,56 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"sandtable/server/internal/mapgen"
 )
 
-// shellArgs splits a command line as a POSIX shell does.
+// Run with printArgs set, the test binary prints its arguments instead: as
+// PowerShell hands them to a program, for shellArgs on Windows.
+const printArgs = "SANDTABLE_MAPGEN_PRINT_ARGS"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(printArgs) != "" {
+		for _, a := range os.Args[1:] {
+			os.Stdout.WriteString(a + "\x00")
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// shell is what the header's command is pasted into here: PowerShell on
+// Windows, a POSIX shell elsewhere.
+func shell() string {
+	if runtime.GOOS == "windows" {
+		return "powershell"
+	}
+	return "sh"
+}
+
+// shellArgs splits a command line as shell() does for a program it runs.
 func shellArgs(t *testing.T, line string) []string {
 	t.Helper()
-	out, err := exec.Command("sh", "-c", "set -f; printf '%s\\0' "+line).Output()
+	cmd := exec.Command("sh", "-c", "set -f; printf '%s\\0' "+line)
+	if shell() == "powershell" {
+		self, err := os.Executable() // os.Args[0] may be a bare name, which PowerShell does not run
+		if err != nil {
+			t.Fatal(err)
+		}
+		self = "'" + strings.ReplaceAll(self, "'", "''") + "'"
+		cmd = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "& "+self+" "+line)
+		cmd.Env = append(os.Environ(), printArgs+"=1")
+	}
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("sh: %q: %v", line, err)
+		var stderr []byte
+		if e, ok := err.(*exec.ExitError); ok {
+			stderr = e.Stderr
+		}
+		t.Fatalf("%s: %q: %v\n%s", shell(), line, err, stderr)
 	}
 	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
@@ -25,14 +63,14 @@ func shellArgs(t *testing.T, line string) []string {
 // The command line in a generated file's first line, pasted into a shell
 // where it was run, makes the same file in the same place.
 func TestHeaderCommandRuns(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("needs a POSIX sh: the header quotes for one")
+	if _, err := exec.LookPath(shell()); err != nil {
+		t.Skipf("needs %s: the header quotes for it", shell())
 	}
 	rules, err := mapgen.ReadRules("../../../data")
 	if err != nil {
 		t.Fatal(err)
 	}
-	elsewhere := filepath.Join(t.TempDir(), "my data", "it's")
+	elsewhere := filepath.Join(t.TempDir(), "my data", "it's ‘q’")
 	for _, c := range []struct {
 		o   mapgen.Options
 		dir string
