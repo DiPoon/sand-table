@@ -125,6 +125,7 @@ func TestBadMapsAreRejected(t *testing.T) {
 		{"capital the faction does not hold", "{id: west, name: West, capital: a", "{id: west, name: West, capital: c", "capital", true},
 		{"state given to two factions", "states: [s2]}", "states: [s2, s1]}", "two factions", true},
 		{"state listed twice", "states: [s1]}", "states: [s1, s1]}", "listed twice", true},
+		{"province listed with its state", "{id: west, name: West, capital: a, states: [s1]}", "{id: west, name: West, capital: a, provinces: [a], states: [s1]}", "listed twice", true},
 		{"capital in a lake", "{id: west, name: West, capital: a, states: [s1]}", "{id: west, name: West, capital: x, provinces: [x], states: [s1]}", "passable", true},
 	} {
 		m, s := baseMap, baseScenario

@@ -31,7 +31,11 @@ func (m *Map) header(dir string) string {
 	cmd := fmt.Sprintf("-name %s -seed %d -land %d -factions %d -spacing %g", o.Name, o.Seed, o.Land, o.Factions, o.Spacing)
 	if d := filepath.Clean(dir); d != filepath.Clean(DefaultData) { // Clean uses \ on Windows
 		// The directory as Write uses it: "" is ".", and no trailing separator,
-		// which Windows PowerShell 5.1 would pass on as an escaped quote.
+		// which Windows PowerShell 5.1 would pass on as an escaped quote. Clean
+		// keeps the one after a UNC share (\\srv\share\); Join does without it.
+		if v := filepath.VolumeName(d); len(v) > 2 && d == v+string(filepath.Separator) {
+			d = v
+		}
 		cmd += " -data " + shellWord(d)
 	}
 	return generatedMark + " " + cmd + "\n# Regenerate it rather than editing by hand.\n"
@@ -211,10 +215,11 @@ func flushDir(dir string) error {
 // back over the new map if the scenario fails to go in (with no old map, the
 // new one is removed): a failure leaves the old pair as it was, never a new
 // map with an old scenario. Should even that rename fail, the copy stays
-// under the name the error gives and the new map is removed. Only a crash
-// between the two renames leaves the new map with the old scenario; the copy
-// (maps/.<name>.yaml.*.tmp.old) then still holds the old map. It goes once
-// the renames are on disk.
+// under the name the error gives and the new map is removed. Each step's
+// directory entries are on disk before the next step: so a crash can leave,
+// at worst, the new map with the old scenario, and only between the two
+// renames; the copy (maps/.<name>.yaml.*.tmp.old) then still holds the old
+// map. It goes once the scenario's rename is on disk.
 func (m *Map) Write(dir string) error {
 	// The directory goes in the header, a YAML comment: a line break would end
 	// it early, and characters outside YAML's printable set or bad UTF-8 make
@@ -299,6 +304,9 @@ func (m *Map) Write(dir string) error {
 		if err := put(f, files[0].was, files[0].perm, true); err != nil {
 			return err
 		}
+		if err := syncDir(filepath.Dir(mapPath)); err != nil {
+			return err // the copy is not surely on disk; nothing is replaced yet
+		}
 	}
 	// putBack undoes the map's rename after the scenario's failed: the copy
 	// of the old map goes back over the new one. If there is no old map, or it
@@ -321,19 +329,22 @@ func (m *Map) Write(dir string) error {
 	if err := renameFile(tmps[0], mapPath); err != nil {
 		return err // the old map is still in place
 	}
+	// The map's rename on disk before the scenario's: never the old map with
+	// the new scenario.
+	if err := syncDir(filepath.Dir(mapPath)); err != nil {
+		return putBack(err)
+	}
 	if err := renameFile(tmps[1], scenPath); err != nil {
 		return putBack(err)
 	}
-	// The renames on disk before the copy of the old map goes.
-	for _, d := range []string{filepath.Dir(mapPath), filepath.Dir(scenPath)} {
-		if err := syncDir(d); err != nil {
-			err = fmt.Errorf("mapgen: the new files are in place but may not be on disk yet: %v", err)
-			if backup != "" {
-				tmps = tmps[:len(tmps)-1] // keep it
-				err = fmt.Errorf("%w; the old map is kept at %s", err, backup)
-			}
-			return err
+	// The scenario's rename on disk before the copy of the old map goes.
+	if err := syncDir(filepath.Dir(scenPath)); err != nil {
+		err = fmt.Errorf("mapgen: the new files are in place but may not be on disk yet: %v", err)
+		if backup != "" {
+			tmps = tmps[:len(tmps)-1] // keep it
+			err = fmt.Errorf("%w; the old map is kept at %s", err, backup)
 		}
+		return err
 	}
 	return nil
 }

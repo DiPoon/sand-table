@@ -394,7 +394,7 @@ func Load(dir, scenario string) (*sim.World, error) {
 			switch w.InitControl[p] {
 			case sim.NoFaction:
 			case id:
-				return fmt.Errorf("faction %q: province %q is listed twice (in provinces or in two of its states)", f.ID, pk)
+				return fmt.Errorf("faction %q: province %q is listed twice (twice in provinces, in provinces and in one of its states, or its state twice in states)", f.ID, pk)
 			default:
 				return fmt.Errorf("province %q is assigned to two factions", pk)
 			}

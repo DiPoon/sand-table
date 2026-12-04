@@ -59,6 +59,15 @@ func TestHeaderDataDirectory(t *testing.T) {
 			t.Errorf("%q: header %q", dir, h)
 		}
 	}
+	// A UNC share's root, which Clean leaves with its separator, goes without.
+	for dir, want := range map[string]string{`\\srv\my share\`: `'\\srv\my share'`, `\\srv\share\`: `\\srv\share`} {
+		if runtime.GOOS != "windows" {
+			break
+		}
+		if h := m.header(dir); !strings.Contains(h, " -data "+want+"\n") {
+			t.Errorf("%q: header %q", dir, h)
+		}
+	}
 	for _, bad := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\x7f", "\ufffe", "\xff"} {
 		dir := filepath.Join(t.TempDir(), "a"+bad+"b")
 		if err := m.Write(dir); err == nil {
@@ -355,13 +364,14 @@ func TestWriteKeepsHandWrittenFiles(t *testing.T) {
 
 // Each file is on disk before it is renamed into place; the map is never
 // missing; a copy of the old map is on disk before anything is replaced; and
-// the directories are flushed after the renames, before that copy goes.
+// each step's directory is flushed before the next step, the last before
+// that copy goes.
 func TestWriteOrder(t *testing.T) {
 	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
 	must(t, err)
 	dir := t.TempDir()
 	must(t, m.Write(dir))
-	mapPath, scenPath := filepath.Join(dir, "maps", "pair.yaml"), filepath.Join(dir, "scenarios", "pair.yaml")
+	mapPath := filepath.Join(dir, "maps", "pair.yaml")
 	oldMap, err := os.ReadFile(mapPath)
 	must(t, err)
 	copies := func() []string {
@@ -372,7 +382,7 @@ func TestWriteOrder(t *testing.T) {
 	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
 	must(t, err)
 	synced := map[string]bool{}
-	var flushed []string
+	var steps []string
 	syncFile = func(f *os.File) error {
 		synced[f.Name()] = true
 		return f.Sync()
@@ -389,15 +399,11 @@ func TestWriteOrder(t *testing.T) {
 		} else if b, _ := os.ReadFile(c[0]); !bytes.Equal(b, oldMap) {
 			t.Error("the copy is not the old map")
 		}
+		steps = append(steps, "rename "+filepath.Base(filepath.Dir(to)))
 		return os.Rename(from, to)
 	}
 	syncDir = func(d string) error {
-		flushed = append(flushed, d)
-		gotMap, _ := os.ReadFile(mapPath)
-		gotScen, _ := os.ReadFile(scenPath)
-		if !bytes.Equal(gotMap, other.MapYAML(dir)) || !bytes.Equal(gotScen, other.ScenarioYAML(dir)) {
-			t.Errorf("%s is flushed before the renames", d)
-		}
+		steps = append(steps, "flush "+filepath.Base(d))
 		if len(copies()) != 1 {
 			t.Errorf("%s is flushed after the copy of the old map went", d)
 		}
@@ -405,11 +411,55 @@ func TestWriteOrder(t *testing.T) {
 	}
 	defer func() { syncFile, renameFile, syncDir = (*os.File).Sync, os.Rename, flushDir }()
 	must(t, other.Write(dir))
-	if want := []string{filepath.Dir(mapPath), filepath.Dir(scenPath)}; !slices.Equal(flushed, want) {
-		t.Errorf("flushed %v, want %v", flushed, want)
+	// The copy's entry, then each rename, on disk before the next step.
+	want := []string{"flush maps", "rename maps", "flush maps", "rename scenarios", "flush scenarios"}
+	if !slices.Equal(steps, want) {
+		t.Errorf("steps %q, want %q", steps, want)
 	}
 	if c := copies(); len(c) != 0 {
 		t.Errorf("the copy of the old map is left: %v", c)
+	}
+}
+
+// Should the map's rename not reach the disk, the scenario's is not tried:
+// the old pair goes back.
+func TestFailedFlushKeepsTheOldPair(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
+	must(t, err)
+	dir := t.TempDir()
+	must(t, m.Write(dir))
+	mapPath, scenPath := filepath.Join(dir, "maps", "pair.yaml"), filepath.Join(dir, "scenarios", "pair.yaml")
+	mapBefore, err := os.ReadFile(mapPath)
+	must(t, err)
+	scenBefore, err := os.ReadFile(scenPath)
+	must(t, err)
+
+	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
+	must(t, err)
+	renamed := false
+	renameFile = func(from, to string) error {
+		renamed = renamed || to == mapPath
+		return os.Rename(from, to)
+	}
+	syncDir = func(d string) error {
+		if renamed {
+			return errors.New("flush failed")
+		}
+		return flushDir(d)
+	}
+	defer func() { renameFile, syncDir = os.Rename, flushDir }()
+	if err := other.Write(dir); err == nil {
+		t.Fatal("Write succeeded")
+	}
+	mapAfter, err := os.ReadFile(mapPath)
+	must(t, err)
+	scenAfter, err := os.ReadFile(scenPath)
+	must(t, err)
+	if !bytes.Equal(mapAfter, mapBefore) || !bytes.Equal(scenAfter, scenBefore) {
+		t.Fatal("the old pair is not as it was")
+	}
+	if c, _ := filepath.Glob(filepath.Join(dir, "maps", "*.old")); len(c) != 0 {
+		t.Errorf("left %v", c)
 	}
 }
 
