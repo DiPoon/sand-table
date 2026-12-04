@@ -50,8 +50,14 @@ func TestHeaderDataDirectory(t *testing.T) {
 			t.Errorf("%q: %q", dir, h)
 		}
 	}
-	if h := m.header("/tmp/x"); !strings.Contains(h, " -data /tmp/x\n") {
-		t.Errorf("header %q", h)
+	for dir, want := range map[string]string{
+		filepath.FromSlash("/tmp/x"):  filepath.FromSlash("/tmp/x"),
+		filepath.FromSlash("/tmp/x/"): filepath.FromSlash("/tmp/x"), // as Write writes there
+		"":                            ".",
+	} {
+		if h := m.header(dir); !strings.Contains(h, " -data "+want+"\n") {
+			t.Errorf("%q: header %q", dir, h)
+		}
 	}
 	for _, bad := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\x7f", "\ufffe", "\xff"} {
 		dir := filepath.Join(t.TempDir(), "a"+bad+"b")

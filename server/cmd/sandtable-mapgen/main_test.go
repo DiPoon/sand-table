@@ -71,6 +71,7 @@ func TestHeaderCommandRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "my data", "it's ‘q’")
+	trailing := filepath.Join(t.TempDir(), "my data") + string(filepath.Separator) // as tab completion gives it
 	for _, c := range []struct {
 		o   mapgen.Options
 		dir string
@@ -78,6 +79,7 @@ func TestHeaderCommandRuns(t *testing.T) {
 		{mapgen.Options{Seed: 3, Name: "copy", Land: 60, Factions: 3, Spacing: 12.5}, mapgen.DefaultData},
 		{mapgen.Options{Seed: 1, Name: "whole", Land: 60, Factions: 2}, mapgen.DefaultData}, // the default spacing
 		{mapgen.Options{Seed: 5, Name: "elsewhere", Land: 60, Factions: 2}, elsewhere},
+		{mapgen.Options{Seed: 6, Name: "trailing", Land: 60, Factions: 2}, trailing},
 	} {
 		o := c.o
 		o.Rules = rules
@@ -103,7 +105,7 @@ func TestHeaderCommandRuns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", cmd, err)
 		}
-		if dir != c.dir {
+		if filepath.Clean(dir) != filepath.Clean(c.dir) {
 			t.Errorf("%q writes to %q, not %q", cmd, dir, c.dir)
 		}
 		again.Rules = rules

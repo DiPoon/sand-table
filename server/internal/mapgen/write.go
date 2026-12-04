@@ -28,8 +28,10 @@ const DefaultData = "../data"
 func (m *Map) header(dir string) string {
 	o := m.Opt
 	cmd := fmt.Sprintf("-name %s -seed %d -land %d -factions %d -spacing %g", o.Name, o.Seed, o.Land, o.Factions, o.Spacing)
-	if filepath.Clean(dir) != filepath.Clean(DefaultData) { // Clean uses \ on Windows
-		cmd += " -data " + shellWord(dir)
+	if d := filepath.Clean(dir); d != filepath.Clean(DefaultData) { // Clean uses \ on Windows
+		// The directory as Write uses it: "" is ".", and no trailing separator,
+		// which Windows PowerShell 5.1 would pass on as an escaped quote.
+		cmd += " -data " + shellWord(d)
 	}
 	return generatedMark + " " + cmd + "\n# Regenerate it rather than editing by hand.\n"
 }
