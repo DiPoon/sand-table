@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -176,21 +177,44 @@ func createTemp(path string, perm os.FileMode) (*os.File, error) {
 	return nil, fmt.Errorf("mapgen: no free temporary name next to %s", path)
 }
 
-// renameFile is os.Rename and statFile os.Stat; tests replace them to make
-// a step fail.
+// The file system steps that tests replace, to make one fail or to watch
+// the order they come in.
 var (
 	renameFile = os.Rename
 	statFile   = os.Stat
+	syncFile   = (*os.File).Sync
+	syncDir    = flushDir
 )
+
+// flushDir puts a directory's entries, such as renames into it, on disk.
+// A file system that cannot is let be.
+func flushDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // os.Open gives a read-only handle, which Windows does not flush
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
+		err = nil
+	}
+	return errors.Join(err, d.Close())
+}
 
 // Write saves both files under dir (the data directory). It refuses, before
 // making or writing anything, to replace a file that the generator did not
-// write. Both
-// are written in full to temporary files first and only then renamed into
-// place, and the old map is kept aside until the scenario is in place too:
-// a failure at any step leaves the old pair as it was, never a new map with
-// an old scenario. Should even the old map fail to go back, it stays under
-// the backup name the error gives, and the new map is removed.
+// write. Each file goes in full to a new file beside its place, on disk,
+// before it is renamed over it: neither file is ever missing or half
+// written. A copy of the old map is put on disk beside it first, and renamed
+// back over the new map if the scenario fails to go in (with no old map, the
+// new one is removed): a failure leaves the old pair as it was, never a new
+// map with an old scenario. Should even that rename fail, the copy stays
+// under the name the error gives and the new map is removed. Only a crash
+// between the two renames leaves the new map with the old scenario; the copy
+// (maps/.<name>.yaml.*.tmp.old) then still holds the old map. It goes once
+// the renames are on disk.
 func (m *Map) Write(dir string) error {
 	// The directory goes in the header, a YAML comment: a line break would end
 	// it early, and characters outside YAML's printable set or bad UTF-8 make
@@ -203,6 +227,7 @@ func (m *Map) Write(dir string) error {
 		data []byte
 		old  bool        // a file is there to replace
 		perm os.FileMode // and its permissions
+		was  []byte      // and its contents
 	}{
 		{path: filepath.Join(dir, "maps", m.Opt.Name+".yaml"), data: m.MapYAML(dir)},
 		{path: filepath.Join(dir, "scenarios", m.Opt.Name+".yaml"), data: m.ScenarioYAML(dir)},
@@ -225,7 +250,7 @@ func (m *Map) Write(dir string) error {
 		if err != nil {
 			return err
 		}
-		f.old, f.perm = true, st.Mode().Perm()
+		f.old, f.perm, f.was = true, st.Mode().Perm(), old
 	}
 	for _, f := range files {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
@@ -235,9 +260,19 @@ func (m *Map) Write(dir string) error {
 	var tmps []string
 	defer func() {
 		for _, t := range tmps {
-			os.Remove(t) // left over only if something failed
+			os.Remove(t) // what is left of the new files if something failed, and the copy of the old map
 		}
 	}()
+	// put fills f, which createTemp or OpenFile has just made, and flushes it
+	// to disk; exact sets perm even past the umask.
+	put := func(f *os.File, data []byte, perm os.FileMode, exact bool) error {
+		tmps = append(tmps, f.Name())
+		_, err := f.Write(data)
+		if exact {
+			err = errors.Join(err, f.Chmod(perm))
+		}
+		return errors.Join(err, syncFile(f), f.Close())
+	}
 	for _, f := range files {
 		// A file being replaced keeps its permissions exactly; a new one is
 		// 0644 less the umask, as os.WriteFile would make it.
@@ -249,12 +284,7 @@ func (m *Map) Write(dir string) error {
 		if err != nil {
 			return err
 		}
-		tmps = append(tmps, tmp.Name())
-		_, err = tmp.Write(f.data)
-		if f.old {
-			err = errors.Join(err, tmp.Chmod(perm))
-		}
-		if err = errors.Join(err, tmp.Close()); err != nil {
+		if err := put(tmp, f.data, perm, f.old); err != nil {
 			return err
 		}
 	}
@@ -262,14 +292,17 @@ func (m *Map) Write(dir string) error {
 	backup := ""
 	if files[0].old {
 		backup = tmps[0] + ".old"
-		if err := renameFile(mapPath, backup); err != nil {
+		f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, files[0].perm)
+		if err != nil {
 			return err
 		}
-		tmps = append(tmps, backup)
+		if err := put(f, files[0].was, files[0].perm, true); err != nil {
+			return err
+		}
 	}
-	// putBack undoes the map's move after a later step failed: the old map
-	// comes back over the new one. If there is no old map, or it cannot be put
-	// back (it then stays under its backup name), the new map is removed, so
+	// putBack undoes the map's rename after the scenario's failed: the copy
+	// of the old map goes back over the new one. If there is no old map, or it
+	// cannot be put back (the copy then stays), the new map is removed, so
 	// that it is never loaded with the old scenario.
 	putBack := func(cause error) error {
 		if backup != "" {
@@ -286,10 +319,21 @@ func (m *Map) Write(dir string) error {
 		return cause
 	}
 	if err := renameFile(tmps[0], mapPath); err != nil {
-		return putBack(err)
+		return err // the old map is still in place
 	}
 	if err := renameFile(tmps[1], scenPath); err != nil {
 		return putBack(err)
+	}
+	// The renames on disk before the copy of the old map goes.
+	for _, d := range []string{filepath.Dir(mapPath), filepath.Dir(scenPath)} {
+		if err := syncDir(d); err != nil {
+			err = fmt.Errorf("mapgen: the new files are in place but may not be on disk yet: %v", err)
+			if backup != "" {
+				tmps = tmps[:len(tmps)-1] // keep it
+				err = fmt.Errorf("%w; the old map is kept at %s", err, backup)
+			}
+			return err
+		}
 	}
 	return nil
 }

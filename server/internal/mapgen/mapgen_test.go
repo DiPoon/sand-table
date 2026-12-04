@@ -353,6 +353,66 @@ func TestWriteKeepsHandWrittenFiles(t *testing.T) {
 	}
 }
 
+// Each file is on disk before it is renamed into place; the map is never
+// missing; a copy of the old map is on disk before anything is replaced; and
+// the directories are flushed after the renames, before that copy goes.
+func TestWriteOrder(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 60, Name: "pair"}))
+	must(t, err)
+	dir := t.TempDir()
+	must(t, m.Write(dir))
+	mapPath, scenPath := filepath.Join(dir, "maps", "pair.yaml"), filepath.Join(dir, "scenarios", "pair.yaml")
+	oldMap, err := os.ReadFile(mapPath)
+	must(t, err)
+	copies := func() []string {
+		c, _ := filepath.Glob(filepath.Join(dir, "maps", "*.old"))
+		return c
+	}
+
+	other, err := Generate(withRules(t, Options{Seed: 2, Land: 60, Name: "pair"}))
+	must(t, err)
+	synced := map[string]bool{}
+	var flushed []string
+	syncFile = func(f *os.File) error {
+		synced[f.Name()] = true
+		return f.Sync()
+	}
+	renameFile = func(from, to string) error {
+		if !synced[from] {
+			t.Errorf("%s is renamed before it is on disk", filepath.Base(from))
+		}
+		if _, err := os.Stat(mapPath); err != nil {
+			t.Errorf("no map as %s is renamed: %v", filepath.Base(from), err)
+		}
+		if c := copies(); len(c) != 1 || !synced[c[0]] {
+			t.Errorf("copies of the old map on disk as %s is renamed: %v", filepath.Base(from), c)
+		} else if b, _ := os.ReadFile(c[0]); !bytes.Equal(b, oldMap) {
+			t.Error("the copy is not the old map")
+		}
+		return os.Rename(from, to)
+	}
+	syncDir = func(d string) error {
+		flushed = append(flushed, d)
+		gotMap, _ := os.ReadFile(mapPath)
+		gotScen, _ := os.ReadFile(scenPath)
+		if !bytes.Equal(gotMap, other.MapYAML(dir)) || !bytes.Equal(gotScen, other.ScenarioYAML(dir)) {
+			t.Errorf("%s is flushed before the renames", d)
+		}
+		if len(copies()) != 1 {
+			t.Errorf("%s is flushed after the copy of the old map went", d)
+		}
+		return flushDir(d)
+	}
+	defer func() { syncFile, renameFile, syncDir = (*os.File).Sync, os.Rename, flushDir }()
+	must(t, other.Write(dir))
+	if want := []string{filepath.Dir(mapPath), filepath.Dir(scenPath)}; !slices.Equal(flushed, want) {
+		t.Errorf("flushed %v, want %v", flushed, want)
+	}
+	if c := copies(); len(c) != 0 {
+		t.Errorf("the copy of the old map is left: %v", c)
+	}
+}
+
 // What is there is looked at once, while checking. Should a later look fail,
 // the old map must still not be lost when the scenario's rename fails too.
 func TestOldMapSurvivesALaterStatFailure(t *testing.T) {
