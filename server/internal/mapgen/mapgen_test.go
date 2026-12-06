@@ -912,6 +912,11 @@ func TestQuoteWord(t *testing.T) {
 		{"@x", true, "'@x'"},
 		{"$env:x `y`", true, "'$env:x `y`'"},
 		{"", false, "''"},
+		{"-maps.v2", true, "'-maps.v2'"},
+		{"-maps.v2", false, "-maps.v2"},
+		{"=data", false, "'=data'"},
+		{"=data", true, "'=data'"},
+		{"a=b", false, "a=b"},
 	} {
 		if got := quoteWord(c.s, c.powerShell); got != c.want {
 			t.Errorf("quoteWord(%q, %v) = %s, want %s", c.s, c.powerShell, got, c.want)

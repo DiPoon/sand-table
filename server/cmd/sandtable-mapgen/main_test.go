@@ -70,6 +70,7 @@ func TestHeaderCommandRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(t.TempDir()) // where the relative directories below go
 	elsewhere := filepath.Join(t.TempDir(), "my data", "it's ‘q’")
 	trailing := filepath.Join(t.TempDir(), "my data") + string(filepath.Separator) // as tab completion gives it
 	for _, c := range []struct {
@@ -80,6 +81,8 @@ func TestHeaderCommandRuns(t *testing.T) {
 		{mapgen.Options{Seed: 1, Name: "whole", Land: 60, Factions: 2}, mapgen.DefaultData}, // the default spacing
 		{mapgen.Options{Seed: 5, Name: "elsewhere", Land: 60, Factions: 2}, elsewhere},
 		{mapgen.Options{Seed: 6, Name: "trailing", Land: 60, Factions: 2}, trailing},
+		{mapgen.Options{Seed: 7, Name: "dash", Land: 60, Factions: 2}, "-maps.v2"}, // PowerShell splits -a.b
+		{mapgen.Options{Seed: 8, Name: "equals", Land: 60, Factions: 2}, "=data"},  // zsh: a command's path
 	} {
 		o := c.o
 		o.Rules = rules

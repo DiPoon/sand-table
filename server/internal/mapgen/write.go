@@ -57,7 +57,9 @@ func quoteWord(s string, powerShell bool) string {
 	if powerShell {
 		plain = `_./\:-` // , and @ mean something there; \ separates Windows paths
 	}
-	ok := s != ""
+	// PowerShell splits an unquoted -a.b in two, and zsh takes =word for the
+	// path of a command: either way the word must be quoted.
+	ok := s != "" && !(powerShell && s[0] == '-') && !(!powerShell && s[0] == '=')
 	for _, r := range s {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(plain, r)) {
 			ok = false
