@@ -63,8 +63,11 @@ test("map modes switch and a province shows its state and victory points", async
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
 
   for (const label of ["지형", "주", "정치"]) {
-    await page.locator(".mapmodes button", { hasText: label }).click();
-    await expect(page.locator(".mapmodes button", { hasText: label })).toHaveAttribute("aria-pressed", "true");
+    const button = page.locator(".mapmodes button", { hasText: label });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    // The cursor is still on it: the hover must not darken the chosen mode's button.
+    await expect(button).not.toHaveCSS("background-color", "rgb(54, 65, 77)");
   }
   // Zoom in on this faction's capital and click a spot in its cell that no
   // counter covers: a click on a counter would select the division instead.
@@ -311,4 +314,106 @@ test("zoomed out on the state map, state names do not run into each other", asyn
   expect(r.cell).toBeLessThan(70); // the state names, not the province names
   expect(r.drawn).toBeGreaterThan(r.states / 2);
   expect(r.crossing).toBe(0);
+});
+
+test("a river along the front shows on both sides of it", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("rafter");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
+  const r = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const st = g.store.static;
+    const cam = g.cam;
+    const ren = g.renderer;
+    // The longest border with a small river (1), away from divisions.
+    const busy = new Set(g.store.divisions.map((d: any) => d.province));
+    let best: any = null;
+    for (const b of g.geometry.borders) {
+      if (b.q < 0 || busy.has(b.p) || busy.has(b.q) || st.edge(b.p, b.q)?.river !== 1) continue;
+      const len = Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y);
+      if (!best || len > best.len) best = { b, len };
+    }
+    const { b } = best;
+    // In the middle of the screen, at a cell of 60 px.
+    cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 60 / (ren.typical * cam.scale));
+    const mid = cam.toScreen({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 });
+    cam.x += (mid.x - ren.width / 2) / cam.scale;
+    cam.y += (mid.y - ren.height / 2) / cam.scale;
+    // One side changes hands, on the client only: the border becomes a front.
+    const other = g.store.provinces[b.q].controller;
+    g.store.provinces[b.p] = { ...g.store.provinces[b.p], controller: other === 1 ? 2 : 1 };
+    ren.draw(g.store, cam, g.hl, performance.now());
+    const a = cam.toScreen(b.a);
+    const z = cam.toScreen(b.b);
+    const len = Math.hypot(z.x - a.x, z.y - a.y);
+    const nx = -(z.y - a.y) / len;
+    const ny = (z.x - a.x) / len;
+    // Just outside the front's 3 px, on either side, away from the middle
+    // where a railway may cross: river blue (#3b7cc2)?
+    let blue = 0;
+    let points = 0;
+    for (const t of [0.2, 0.3, 0.7, 0.8]) {
+      for (const side of [-2.3, 2.3]) {
+        const x = Math.round((a.x + (z.x - a.x) * t + nx * side) * ren.dpr);
+        const y = Math.round((a.y + (z.y - a.y) * t + ny * side) * ren.dpr);
+        const [R, G, B] = ren.ctx.getImageData(x, y, 1, 1).data;
+        points++;
+        if (Math.hypot(R - 0x3b, G - 0x7c, B - 0xc2) < 50) blue++;
+      }
+    }
+    return { len, blue, points };
+  });
+  expect(r.len).toBeGreaterThan(15);
+  expect(r.blue).toBeGreaterThanOrEqual(r.points - 1);
+});
+
+test("victory points read on the map", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("scorer");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const r = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const st = g.store.static;
+    const cam = g.cam;
+    const ren = g.renderer;
+    const i = st.provinces.findIndex((p: any, k: number) => p.vp > 0 && !st.capitalOf(k));
+    cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 72 / (g.geometry.spacing[i] * cam.scale));
+    const at = cam.toScreen(g.geometry.sites[i]);
+    cam.x += (at.x - ren.width / 2) / cam.scale;
+    cam.y += (at.y - ren.height / 2) / cam.scale;
+    const site = cam.toScreen(g.geometry.sites[i]);
+    // The VP number by the province's marker, as drawn in one frame.
+    const want = String(st.provinces[i].vp);
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText, strokeText } = proto;
+    const calls: { kind: string; x: number; y: number; size: number }[] = [];
+    const spy = (kind: string, real: typeof fillText) =>
+      function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
+        if (t === want && Math.abs(x - site.x) < 40 && Math.abs(y - site.y) < 60) {
+          calls.push({ kind, x, y, size: Number(/(\d+)px/.exec(this.font)![1]) });
+        }
+        return real.call(this, t, x, y);
+      };
+    proto.fillText = spy("fill", fillText);
+    proto.strokeText = spy("stroke", strokeText);
+    try {
+      ren.draw(g.store, cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+      proto.strokeText = strokeText;
+    }
+    return calls;
+  });
+  const fill = r.findIndex((c) => c.kind === "fill");
+  expect(fill).toBeGreaterThan(0);
+  expect(r[fill].size).toBeGreaterThanOrEqual(10);
+  // With its halo drawn first, at the same place.
+  expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
 });

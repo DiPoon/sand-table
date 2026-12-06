@@ -170,6 +170,6 @@ client/
 13. **테스트.**
     - `npm test`(Vitest): 저장소의 스냅샷/델타 적용(추가, 변경, `DESTROYED`, `OUT_OF_SIGHT`, 틱 건너뜀, 0값 필드의 레코드 교체), 재접속(2초 간격, 틱 건너뜀 시 즉시, 토큰 재사용, fatal 처리), Voronoi·카메라·진행도 계산.
     - `src/sync.integration.test.ts`: `SANDTABLE_WS`가 있을 때만 돈다. 실제 서버와 200틱 넘게 전투를 진행한 뒤, 델타로 만든 뷰가 새 스냅샷과 같은지 본다 (`e2e_test.go`와 같은 검사를 클라이언트 쪽에서).
-    - `npm run e2e`(Playwright): 서버를 8091에 새 방으로 직접 띄운다 (`make build` 필요). 탭 두 개로 §1 완료 기준을 처음부터 끝까지 돌리고, M4 조작과 거부된 접속을 확인하며, 단계마다 `client/test-results/screens/`에 스크린샷을 남긴다.
+    - `npm run e2e`(Playwright): 서버를 8091(샘플 맵)과 8092(생성 맵)에 새 방으로 직접 띄운다 (`make build` 필요. 두 포트가 비어 있어야 한다). 탭 두 개로 §1 완료 기준을 처음부터 끝까지 돌리고, M4 조작과 거부된 접속을 확인하며, 단계마다 `client/test-results/screens/`에 스크린샷을 남긴다.
 14. **서버 쪽.** `match.Info()`를 추가하면서 `Snapshot()`과 같은 "방 고루틴에서 읽기" 코드를 `read()`로 묶었다. 정적 파일 디렉토리는 서버 시작 시점에 있어야 한다 (나중에 빌드하면 서버를 다시 띄운다). `/api/match`에 `id`가 없거나 없는 방이면 `404`.
 15. **Vite 파일 감시는 항상 폴링**(`usePolling`, 300ms)이다. 이 레포가 Windows 드라이브에 있어 Windows 쪽 편집기의 변경을 inotify가 못 보기 때문이다. 폴링으로 CSS 수정이 약 0.2초 만에 반영되는 것은 확인했고, 폴링 없이 되는지는 확인하지 않았다.

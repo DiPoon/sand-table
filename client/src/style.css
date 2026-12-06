@@ -275,7 +275,8 @@ button.primary:hover:not(:disabled) {
   background: #e0b733;
 }
 
-button.active {
+button.active,
+button.active:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--accent);
   color: #17191c;

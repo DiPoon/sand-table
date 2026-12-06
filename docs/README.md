@@ -41,7 +41,7 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright: 서버를 8091에 새로 띄워 탭 두 개로 끝까지 플레이. make build를 먼저 한다
+npm run e2e        # Playwright: 서버를 8091(샘플 맵)과 8092(생성 맵)에 새로 띄워 플레이와 지도를 확인한다. 두 포트가 비어 있어야 한다. make build를 먼저 한다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)와 델타 동기화를 대조
 ```
 

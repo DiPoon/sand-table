@@ -54,6 +54,8 @@ const TERRAIN_COLORS: Record<string, string> = {
 
 const BACKGROUND = "#1d2228";
 const INK = "#1b1d21";
+/** The front line's width, in pixels. */
+const FRONT_WIDTH = 3;
 
 export function factionColor(id: number): string {
   return id >= 1 ? FACTION_COLORS[(id - 1) % FACTION_COLORS.length] : NEUTRAL;
@@ -368,7 +370,7 @@ export class Renderer {
     const borders = this.borderPaths(store, cam);
     this.strokeFineBorders(borders);
     const net = networkWeights(this.typical * cam.scale);
-    this.drawRivers(cam, net.river);
+    this.drawRivers(store, cam, net.river);
     this.strokeStrongBorders(borders, hl.mode);
     this.drawRailways(cam, hl.mode, net);
 
@@ -698,22 +700,29 @@ export class Renderer {
     c.lineWidth = mode === "states" ? 2 : 1.3;
     c.stroke(b.state);
     c.strokeStyle = INK;
-    c.lineWidth = 3;
+    c.lineWidth = FRONT_WIDTH;
     c.stroke(b.thick);
   }
 
-  /** Rivers run along the borders of the two provinces they separate. */
-  private drawRivers(cam: Camera, w: number) {
+  /**
+   * Rivers run along the borders of the two provinces they separate. The
+   * front goes over them, so a river along it is at least as wide as leaves a
+   * blue band on either side: that is where an attack crosses it.
+   */
+  private drawRivers(store: Store, cam: Camera, w: number) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     const small = new Path2D();
     const large = new Path2D();
+    const smallFront = new Path2D();
+    const largeFront = new Path2D();
     for (const b of geo.borders) {
       if (b.q < 0) continue;
       const river = st.edge(b.p, b.q)?.river ?? RIVER_NONE;
       if (river === RIVER_NONE) continue;
-      const target = river === RIVER_LARGE ? large : small;
+      const front = store.provinces[b.p]?.controller !== store.provinces[b.q]?.controller;
+      const target = river === RIVER_LARGE ? (front ? largeFront : large) : front ? smallFront : small;
       const a = cam.toScreen(b.a);
       const z = cam.toScreen(b.b);
       target.moveTo(a.x, a.y);
@@ -721,10 +730,15 @@ export class Renderer {
     }
     c.lineCap = "round";
     c.strokeStyle = RIVER;
+    const overFront = FRONT_WIDTH + 2 * 1.5;
     c.lineWidth = w;
     c.stroke(small);
     c.lineWidth = w * 1.8;
     c.stroke(large);
+    c.lineWidth = Math.max(w, overFront);
+    c.stroke(smallFront);
+    c.lineWidth = Math.max(w * 1.8, overFront);
+    c.stroke(largeFront);
   }
 
   /** Railways join the centres of the provinces they connect. */
@@ -786,9 +800,14 @@ export class Renderer {
         c.strokeStyle = INK;
         c.stroke();
         if (cell >= 70) {
-          c.font = `700 ${Math.round(r * 1.6)}px system-ui, "Malgun Gothic", sans-serif`;
+          // With a halo, like the names: it must read on fogged enemy land too.
+          c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
           c.textAlign = "left";
           c.textBaseline = "middle";
+          c.lineJoin = "round";
+          c.lineWidth = 3;
+          c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+          c.strokeText(String(prov.vp), s.x + r + 3, y);
           c.fillStyle = INK;
           c.fillText(String(prov.vp), s.x + r + 3, y);
         }
