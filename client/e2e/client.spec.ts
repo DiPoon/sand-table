@@ -49,7 +49,8 @@ async function settled(page: Page, paused: boolean) {
     const s = (window as any).sandtable.store;
     return s.status?.paused === v && (!v || s.tick === s.status.tick);
   }, paused);
-  if (paused) await page.waitForTimeout(200); // let the last frame paint
+  // The store asks for a frame as it applies the tick; wait until it is drawn.
+  if (paused) await page.waitForFunction(() => (window as any).sandtable.drawn);
 }
 
 async function setPaused(page: Page, paused: boolean) {
@@ -82,6 +83,9 @@ test.describe.serial("web client", () => {
     await shot(a, "1-join");
     await joinAs(a, "alice", "azure");
     await expect(a.locator(".lobby")).toBeVisible();
+    // The sample map has no states, so no state map.
+    await expect(a.locator('.mapmodes button[data-mode="political"]')).toBeVisible();
+    await expect(a.locator('.mapmodes button[data-mode="states"]')).toBeHidden();
     await expect(a.locator(".lobby button.primary")).toBeVisible(); // first in: host
 
     // Tab B sees that azure is taken and by whom.
@@ -103,17 +107,22 @@ test.describe.serial("web client", () => {
     await expect(a.locator(".lobby")).toBeHidden();
     await expect(b.locator(".lobby")).toBeHidden();
     await expect(b.locator(".speed").first()).toBeDisabled();
-    await a.locator(".speed", { hasText: "4" }).click();
-    await expect(b.locator(".speed.active")).toHaveText("4");
-    await expect(a.locator(".clock")).not.toHaveText("1일차 00시");
 
     // Orders with the mouse: azure's 3rd Infantry attacks Larkspur, and crimson's
     // 11th Infantry falls back from Ironbridge to Marrowdale, out of azure's sight.
+    // Given while paused, at the start: the battle's luck depends on the tick
+    // they land on, which must not depend on how fast this machine is.
+    await setPaused(a, true);
+    await settled(b, true);
     const larkspur = await prov(a, "p12");
     await clickCounter(a, 3);
     await rightClickProvince(a, "p12");
     await clickCounter(b, 5);
     await rightClickProvince(b, "p13");
+    await a.locator(".speed", { hasText: "4" }).click();
+    await expect(b.locator(".speed.active")).toHaveText("4");
+    await setPaused(a, false);
+    await expect(a.locator(".clock")).not.toHaveText("1일차 00시");
 
     await a.waitForFunction((p) => (window as any).sandtable.store.provinces[p].inBattle, larkspur);
     await moment("4-battle", a, { azure: a, crimson: b });

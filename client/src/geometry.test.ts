@@ -1,7 +1,20 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Camera, MapGeometry, progressRatio, shownCounters, towards, type Point } from "./geometry";
+import {
+  Camera,
+  dist,
+  MapGeometry,
+  maxCellPx,
+  networkWeights,
+  placeLabels,
+  progressRatio,
+  shownCounters,
+  stateHues,
+  towards,
+  waterLabelCells,
+  type Point,
+} from "./geometry";
 import { StaticInfo, type Division } from "./store";
 
 // The sample map's 4×4 grid, 100 apart.
@@ -76,6 +89,30 @@ describe("MapGeometry", () => {
     }
   });
 
+  it("finds a shared edge when four sites lie on one circle", () => {
+    // From a generated map: 1, 3, 5 and 0 make an isosceles trapezoid of whole
+    // numbers. d3 computes the circle's centre twice, a ulp apart, and keeps a
+    // different one in each cell, so voronoi.neighbors misses 0–5 and 1–3.
+    const sites = [
+      { x: 245, y: 80 },
+      { x: 227, y: 66 },
+      { x: 193, y: 123 },
+      { x: 247, y: 66 },
+      { x: 296, y: 30 },
+      { x: 229, y: 80 },
+    ];
+    const geo = new MapGeometry(sites);
+    const along = (p: number, q: number) =>
+      geo.borders.filter((b) => b.p === p && b.q === q).reduce((sum, b) => sum + dist(b.a, b.b), 0);
+    expect(along(0, 5)).toBeGreaterThan(1);
+    expect(along(1, 3)).toBeGreaterThan(1);
+    // And no coast inside the map: every outer border lies on the bounds.
+    const b = geo.bounds;
+    const onBounds = (p: { x: number; y: number }) =>
+      [p.x - b.x0, p.x - b.x1, p.y - b.y0, p.y - b.y1].some((d) => Math.abs(d) < 1e-9);
+    for (const br of geo.borders.filter((br) => br.q < 0)) expect(onBounds(br.a) && onBounds(br.b)).toBe(true);
+  });
+
   it("handles a single province", () => {
     const g = new MapGeometry([{ x: 10, y: 20 }]);
     expect(g.cells[0].length).toBe(4);
@@ -135,6 +172,22 @@ describe("Camera", () => {
     expect(q.y).toBeCloseTo(p.y);
   });
 
+  it("zooms in on a large map until a cell is big enough for names and markers", () => {
+    // Small map: 12 times the whole view already makes 40-unit cells 4 × 12 × 40 px.
+    const small = new Camera();
+    small.fit({ x0: 0, y0: 0, x1: 400, y1: 400 }, 1600, 1600, 0, 40);
+    expect(small.maxScale).toBe(48);
+    // Large map: the whole view shows cells of 1 px; 12 times would stop at 12 px.
+    const large = new Camera();
+    large.fit({ x0: 0, y0: 0, x1: 40000, y1: 40000 }, 1000, 1000, 0, 40);
+    expect(large.scale * 40).toBe(1);
+    expect(large.maxScale * 40).toBe(maxCellPx);
+    // Without a typical spacing, only the view counts.
+    const plain = new Camera();
+    plain.fit({ x0: 0, y0: 0, x1: 40000, y1: 40000 }, 1000, 1000, 0);
+    expect(plain.maxScale).toBeCloseTo(12 * plain.scale);
+  });
+
   it("zooms around the cursor and pans by screen pixels", () => {
     const c = new Camera();
     c.fit({ x0: 0, y0: 0, x1: 100, y1: 100 }, 100, 100, 0);
@@ -165,5 +218,91 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
+  });
+});
+
+describe("placeLabels", () => {
+  const box = (x: number, y: number) => ({ x, y, w: 40, h: 14 });
+  it("keeps the first of two labels that overlap, in the order given", () => {
+    expect(placeLabels([box(100, 100), box(120, 105), box(200, 100)])).toEqual([true, false, true]);
+    expect(placeLabels([box(120, 105), box(100, 100)])).toEqual([true, false]);
+  });
+  it("lets labels touch, but not cross", () => {
+    expect(placeLabels([box(100, 100), box(140, 100), box(100, 114)])).toEqual([true, true, true]);
+    expect(placeLabels([box(100, 100), box(139, 113)])).toEqual([true, false]);
+  });
+});
+
+describe("stateHues", () => {
+  const gap = (x: number, y: number) => {
+    const d = Math.abs(x - y) % 360;
+    return Math.min(d, 360 - d);
+  };
+
+  it("keeps bordering states apart in hue", () => {
+    // 15 and 49 are 34 apart: 4.7° apart on a plain golden-angle walk.
+    const plain = (id: number) => (id * 137.508) % 360;
+    expect(gap(plain(15), plain(49))).toBeLessThan(5);
+    const hues = stateHues(60, [[15, 49]]);
+    expect(gap(hues[15], hues[49])).toBeGreaterThanOrEqual(40);
+    // States without neighbours keep the plain walk.
+    expect(hues[7]).toBeCloseTo(plain(7));
+  });
+
+  it("finds room on a crowded grid", () => {
+    // A 10 × 10 grid of states with diagonals: up to 8 neighbours each.
+    const pairs: [number, number][] = [];
+    const id = (r: number, c: number) => r * 10 + c + 1;
+    for (let r = 0; r < 10; r++)
+      for (let c = 0; c < 10; c++)
+        for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 10 && cc >= 0 && cc < 10) pairs.push([id(r, c), id(rr, cc)]);
+        }
+    const hues = stateHues(100, pairs);
+    for (const [a, b] of pairs) expect(gap(hues[a], hues[b])).toBeGreaterThanOrEqual(40);
+  });
+});
+
+describe("networkWeights", () => {
+  it("goes by the size of a cell on screen", () => {
+    // 42 px a cell: the generated map at 1 px a km.
+    expect(networkWeights(42)).toEqual({ zoom: 1, river: 1.6, sleepers: false });
+    // Zoomed out, or a 5 km map at full view (cells about 15 px): thin and quiet.
+    expect(networkWeights(15)).toMatchObject({ river: 1.2, sleepers: false });
+    expect(networkWeights(15).zoom).toBeCloseTo(0.36, 2);
+    expect(networkWeights(5).zoom).toBe(0.35);
+    // Zoomed in: full width, sleepers.
+    expect(networkWeights(60)).toMatchObject({ zoom: 1, sleepers: true });
+    expect(networkWeights(200).river).toBe(3);
+  });
+});
+
+describe("waterLabelCells", () => {
+  const water = 9;
+  const passable = (t: number) => t !== water;
+  // Cells in a row along y = 0 and one more far away; neighbours in the row share a border.
+  const row = (names: string[]) => names.map((name, k) => ({ name, x: k * 10, y: 0, terrain: water }));
+  const chain = (n: number) => Array.from({ length: n - 1 }, (_, k) => ({ p: k, q: k + 1 }));
+
+  it("names each body of water once, in its middle cell", () => {
+    const provinces = [
+      ...row(["Lake Ash", "Lake Ash", "Lake Ash"]), // the middle one, 1, is named
+      { name: "Lake Elm", x: 99, y: 99, terrain: water },
+      { name: "", x: 50, y: 50, terrain: water }, // the open sea
+      { name: "Plainsford", x: 5, y: 5, terrain: 0 }, // land is labelled elsewhere
+    ];
+    const borders = [...chain(3), { p: 2, q: -1 }];
+    expect([...waterLabelCells(provinces, passable, borders)].sort()).toEqual([1, 3]);
+  });
+
+  it("names two separate lakes that share a name each", () => {
+    // Mill Pond, open sea, Mill Pond: the two ponds do not touch.
+    const provinces = row(["Mill Pond", "Mill Pond", "", "Mill Pond", "Mill Pond"]);
+    const labels = [...waterLabelCells(provinces, passable, chain(5))].sort();
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toBeLessThan(2);
+    expect(labels[1]).toBeGreaterThan(2);
   });
 });

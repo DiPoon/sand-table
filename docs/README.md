@@ -9,13 +9,19 @@
 ```sh
 make test          # 서버 전체 테스트 (결정론, 규칙, 영속성, end-to-end)
 make bench         # 틱당 소요 시간 벤치마크
-make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 3개. npm이 필요하다
+make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm이 필요하다
 
 cd server
 ../bin/sandtable-server                       # http://127.0.0.1:8080, 상태는 server/var/default/
+../bin/sandtable-server -scenario generated -state-dir var/generated   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 ../bin/sandtable-cli -faction azure           # 터미널 클라이언트. crimson도 같은 방식
 ../bin/sandtable-replay -dir var/default      # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
+../bin/sandtable-mapgen -seed 1               # data/maps, data/scenarios에 generated.yaml을 만든다
 ```
+
+**3단계 M1 이전 빌드에서 올릴 때:** 데이터 해시가 주·승점·강·철도·수도까지 담고, `rules.yaml`에 `marsh`·`sea`가 더해져 지형 ID도 다시 매겨졌다. 그래서 이전 빌드로 기록한 방은 샘플 방이라도 서버가 복구를 거부하고("written with different data ... move the directory away"), `sandtable-replay`도 해시가 맞지 않아 실패한다. 기존 상태 디렉토리(기본 `server/var/default`)를 옮기거나 지운 뒤 띄운다.
+
+맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 20,000: 생성 시간이 육지 수의 제곱쯤으로 늘어서 20,000에 CPU 약 3초, 100,000이면 1분이 넘는다. 서버가 읽는 한도보다는 한참 작다), `-factions`(기본 2, 최대 8. 진영마다 육지를 공정한 몫의 0.75~1.3배로 맞추는데, 진영당 육지가 50쯤보다 적으면 주가 너무 굵어 못 맞출 수 있다. 그때도 맵은 쓰고, 진영별 몫과 함께 경고한다), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다. 간격이 최소에 가까우면 진영 전체가 수도의 보급 거리 안에 들어 허브가 수도뿐이고 철도가 없을 수 있다. 수도를 잃으면 보급이 끊기므로, 그런 진영이 있으면 경고한다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙이나 생성기를 바꾸면 맵도 다시 만든다. 커밋된 파일이 첫 줄의 명령으로 지금 만드는 결과와 바이트 단위로 다르면 `TestCommittedFilesAreCurrent`가 다시 만들 명령과 함께 알린다. 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `-state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
 
 브라우저로 `http://127.0.0.1:8080`에 접속해 이름과 진영을 고르면 참가한다. 서버는 `-web`(기본 `../client/dist`) 디렉토리가 있으면 `/`에서 웹 클라이언트를 제공한다. 탭마다 다른 진영을 잡을 수 있고, 새로고침하면 같은 진영으로 다시 들어온다.
 
@@ -35,7 +41,7 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright: 서버를 8091에 새로 띄워 탭 두 개로 끝까지 플레이. make build를 먼저 한다
+npm run e2e        # Playwright: 서버를 8091(샘플 맵)과 8092(생성 맵)에 새로 띄워 플레이와 지도를 확인한다. 두 포트가 비어 있어야 한다. make build를 먼저 한다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)와 델타 동기화를 대조
 ```
 
@@ -58,6 +64,7 @@ SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)�
 | [rules.md](rules.md) | 게임 규칙 — 이동, 전투, 후퇴, 점령, 보급, 시야 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
+| [land-war-plan.md](land-war-plan.md) | 3단계 계획 — 한 판이 성립하는 지상전 (진행 중) |
 
 ## 확정된 결정
 
@@ -68,7 +75,7 @@ SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)�
 | 와이어 포맷 | Protobuf 바이너리 (WebSocket 바이너리 프레임) |
 | 설계 방향 | 시스템은 장르 관례를 따르고, 콘텐츠(맵, 수치, 명칭)는 직접 만든다 |
 | 전투 모델 | 병력 + 조직력. 인접 프로빈스를 공격하고 이겨야 들어간다. 방어 측은 조직력 0이면 후퇴, 공격 측은 공격 중단. 병력 0이면 소멸 |
-| 보급 거리 | 거점에서 아군 통제 프로빈스만 경유한 최단 경로 비용. 끊기면 차단 |
+| 보급 거리 | 보급 허브에서 아군 통제 프로빈스만 경유한 최단 경로 비용. 끊기면 차단 |
 
 ## 레포 구조
 
@@ -81,10 +88,12 @@ sandtable/
 │   ├── cmd/
 │   │   ├── sandtable-server/  # 서버
 │   │   ├── sandtable-cli/     # 더미 CLI 클라이언트
-│   │   └── sandtable-replay/  # 명령 로그 리플레이 검증
+│   │   ├── sandtable-replay/  # 명령 로그 리플레이 검증
+│   │   └── sandtable-mapgen/  # 맵·시나리오 생성기
 │   └── internal/
 │       ├── sim/               # 결정론 코어: 상태, Step, 규칙, 해시, 정규 인코딩
 │       ├── gamedata/          # data/ YAML 로드와 검증
+│       ├── mapgen/            # 맵 생성 (지형, 강, 주, 진영, 승점, 철도). 시뮬레이션 밖이라 부동소수점을 쓴다
 │       ├── view/              # 시야 필터, 플레이어 뷰, 델타
 │       ├── match/             # 방: 틱 루프, 명령 큐, 세션
 │       ├── persist/           # 명령 로그, 스냅샷, 복구
@@ -106,7 +115,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`.
+의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 `gamedata` 위에 있다: 규칙과 유닛을 서버와 같은 코드(`gamedata.LoadRules`)로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. `gamedata`나 그 아래는 `mapgen`을 쓰지 않는다 (테스트는 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다).
 `sim`은 표준 라이브러리 일부만 import하고, 네트워크·Protobuf·YAML을 모른다.
 
 ## 의존성
@@ -116,6 +125,7 @@ sandtable/
 | WebSocket | `github.com/coder/websocket` |
 | Protobuf 런타임 | `google.golang.org/protobuf` |
 | YAML | `go.yaml.in/yaml/v3` |
+| Delaunay 삼각분할 (맵 생성기만) | `github.com/fogleman/delaunay`. 클라이언트의 `d3-delaunay`와 같은 delaunator 알고리즘 |
 | 코드 생성 (개발 시에만) | `buf` + `protoc-gen-go` + `protoc-gen-es`(client의 npm 패키지). 생성물을 커밋하므로 빌드에는 필요 없다 |
 
 웹 클라이언트 (`client/package.json`):
@@ -145,7 +155,7 @@ sandtable/
 7. **시야.** 프로빈스 통제자는 전원에게 공개하고, 사단과 전투만 안개 대상이다. 시야는 자기 통제 프로빈스 + 자기 사단 위치 + 인접 1칸. → [rules.md §7](rules.md)
 8. **전투 세부.** 이동 명령이 곧 공격이고 전투 중에도 진행도가 쌓인다. 전투 폭과 예비대가 있고, 예비대는 틱마다 확률로 전선에 합류한다. 사단은 틱마다 한 번만 공격한다. → [rules.md §1~3](rules.md)
 9. **병력 회복 없음.** 1단계에는 증원이 없어 병력은 줄기만 하고, 조직력만 회복한다. → [rules.md §6](rules.md)
-10. **거점은 프로빈스 속성.** 점령하면 점령한 쪽의 거점이 된다. → [rules.md §5](rules.md)
+10. **보급 허브는 프로빈스 속성.** 점령하면 점령한 쪽의 보급 허브가 된다. → [rules.md §5](rules.md)
 11. **난수.** 상태를 가진 PRNG 대신 `(시드, 틱, 용도, 개체)` 키에서 파생하는 PRNG. → [tick.md §6](tick.md)
 12. **로그/스냅샷 인코딩.** Protobuf가 아니라 코어의 정규 바이너리 인코딩을 쓴다. Protobuf는 와이어 전용. → [persistence.md §2](persistence.md)
 13. **더미 CLI 위치.** `server/cmd/sandtable-cli`. 생성된 Protobuf 코드를 서버 모듈과 공유하기 위해서다. `client/`는 웹 뷰어용이다.
