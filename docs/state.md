@@ -46,9 +46,9 @@ provinces:
 states:                     # 주. 시뮬레이션 코드에서는 Region (State는 동적 상태 이름이라)
   - {id: s19, name: "Ovouldnand", capital: p0005, manpower: 906150, factories: 4, infrastructure: 4}
 rivers:
-  - [p0001, p0002, small]   # a와 b의 경계를 따라 흐르는 강: small | large
+  - [p0025, p0039, small]   # a와 b의 경계를 따라 흐르는 강: small | large
 railways:
-  - [p0001, p0002, 1]       # 간선 a-b를 따라 놓인 철도와 등급
+  - [p0005, p0011, 1]       # 간선 a-b를 따라 놓인 철도와 등급
 
 # units.yaml
 - id: infantry

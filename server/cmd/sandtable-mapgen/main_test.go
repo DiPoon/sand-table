@@ -190,6 +190,33 @@ func TestUnevenLandIsWarned(t *testing.T) {
 	}
 }
 
+// Provinces so close that a capital's reach covers a whole faction.
+func TestLoneHubsAreWarned(t *testing.T) {
+	rules, err := mapgen.ReadRules("../../../data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		o    mapgen.Options
+		lone bool
+	}{
+		{mapgen.Options{Seed: 1, Land: 800, Spacing: 5}, true},
+		{mapgen.Options{Seed: 1, Land: 400, Spacing: 5}, true},
+		{mapgen.Options{Seed: 1}, false},
+	} {
+		c.o.Rules = rules
+		m, err := mapgen.Generate(c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := loneHubWarning(m)
+		if (w != "") != c.lone {
+			t.Errorf("land %d, spacing %g: warning %q", c.o.Land, c.o.Spacing, w)
+		}
+		t.Log(w)
+	}
+}
+
 func TestBadArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"-spacing", "0"}, {"-spacing", "NaN"}, {"-land", "0"}, {"-name", ""}, {"-spacing", "12.5."}, {"extra"},

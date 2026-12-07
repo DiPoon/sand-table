@@ -85,9 +85,33 @@ func main() {
 	}
 	fmt.Printf("%s: %d provinces (%d land), %d edges, %d states, %d factions, %d river borders, %d railway edges, %d hubs, %d divisions; %.0f×%.0f km\n",
 		m.Opt.Name, len(m.Provinces), land, len(m.Edges), len(m.States), len(m.Factions), rivers, rails, hubs, len(m.Divisions), m.W, m.H)
-	if w := unevenWarning(m); w != "" {
-		fmt.Fprintln(os.Stderr, w)
+	for _, w := range []string{unevenWarning(m), loneHubWarning(m)} {
+		if w != "" {
+			fmt.Fprintln(os.Stderr, w)
+		}
 	}
+}
+
+// loneHubWarning tells if a faction's only supply hub is its capital: should
+// it fall, nothing supplies the faction any more. Where provinces are close
+// together, all of a faction may lie within the capital's reach.
+func loneHubWarning(m *mapgen.Map) string {
+	hubs := make([]int, len(m.Factions))
+	for _, p := range m.Provinces {
+		if p.Hub {
+			hubs[m.States[p.State].Faction]++
+		}
+	}
+	lone := 0
+	for _, n := range hubs {
+		if n <= 1 {
+			lone++
+		}
+	}
+	if lone == 0 {
+		return ""
+	}
+	return fmt.Sprintf("warning: %d of the %d factions have no supply hub but their capital, as all of it is within the capital's reach: losing the capital would cut off their supply. A larger -spacing or more -land gives them more.", lone, len(m.Factions))
 }
 
 // unevenWarning tells, if the factions' land could not be evened out, how

@@ -72,7 +72,6 @@ export const S = {
   impassable: "통행 불가",
   controller: "통제",
   yes: "예",
-  no: "아니요",
   none: "없음",
   outOfSight: "시야 밖",
   inBattle: "전투 중",
