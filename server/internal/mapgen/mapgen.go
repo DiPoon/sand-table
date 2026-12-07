@@ -1168,9 +1168,10 @@ func (m *Map) divisions() {
 				}
 			}
 		}
-		n := min(divisionsEach, len(border))
-		for k := 0; k < n; k++ {
-			at := border[k*len(border)/n]
+		// Spread along the border; a border of fewer provinces holds several in
+		// one, so that every faction starts with as many.
+		for k := 0; k < divisionsEach && len(border) > 0; k++ {
+			at := border[k*len(border)/divisionsEach]
 			m.Divisions = append(m.Divisions, Division{Faction: f, Type: "infantry", Name: ordinal(k+1) + " Infantry", At: at})
 		}
 		around := []int{m.Factions[f].Capital}

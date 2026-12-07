@@ -102,6 +102,24 @@ func TestBreaksCommentMatchesYAML(t *testing.T) {
 	}
 }
 
+// Every faction starts with as many infantry, even on a border of fewer
+// provinces than that.
+func TestEveryFactionStartsWithAsManyInfantry(t *testing.T) {
+	m, err := Generate(withRules(t, Options{Seed: 1, Land: 400, Factions: 8}))
+	must(t, err)
+	infantry := make([]int, len(m.Factions))
+	for _, d := range m.Divisions {
+		if d.Type == "infantry" {
+			infantry[d.Faction]++
+		}
+	}
+	for f, n := range infantry {
+		if n != divisionsEach {
+			t.Errorf("faction %d starts with %d infantry, want %d", f, n, divisionsEach)
+		}
+	}
+}
+
 func TestSameSeedSameFiles(t *testing.T) {
 	a, err := Generate(withRules(t, Options{Seed: 7, Land: 300}))
 	if err != nil {

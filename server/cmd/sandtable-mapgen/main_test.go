@@ -142,8 +142,13 @@ func TestCommittedFilesAreCurrent(t *testing.T) {
 		t.Fatalf("first line %q", first)
 	}
 	o, dir, err := parseArgs(strings.Fields(cmd), io.Discard) // the committed command needs no quoting
-	if err != nil || dir != mapgen.DefaultData {
-		t.Fatalf("%q: %v, data %q", cmd, err, dir)
+	if err != nil {
+		t.Fatalf("%q: %v", cmd, err)
+	}
+	if dir != mapgen.DefaultData {
+		// Whatever they hold, the files would say to make them somewhere else.
+		plain, _, _ := strings.Cut(cmd, " -data ")
+		t.Fatalf("data/maps/generated.yaml was made with -data %s: make the committed files from server/ without -data, with ../bin/sandtable-mapgen %s", dir, plain)
 	}
 	if o.Rules, err = mapgen.ReadRules(data); err != nil {
 		t.Fatal(err)

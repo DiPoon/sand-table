@@ -143,8 +143,10 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
     const proto = CanvasRenderingContext2D.prototype;
     const measure = proto.measureText;
     const rect = proto.rect;
+    const lineTo = Path2D.prototype.lineTo;
     let labels = 0;
     let squares = 0;
+    let lines = 0; // borders, rivers and railways, and the edges of cells
     proto.measureText = function (t: string) {
       labels++;
       return measure.call(this, t);
@@ -153,11 +155,16 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
       squares++;
       return rect.apply(this, a);
     };
+    Path2D.prototype.lineTo = function (x: number, y: number) {
+      lines++;
+      return lineTo.call(this, x, y);
+    };
     try {
       r.draw(g.store, g.cam, g.hl, performance.now());
     } finally {
       proto.measureText = measure;
       proto.rect = rect;
+      Path2D.prototype.lineTo = lineTo;
     }
     // Provinces whose site is within two cells of the screen, generously.
     let land = 0;
@@ -178,7 +185,7 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
         if (close) vpNear++;
       }
     });
-    return { cell: r.typical * g.cam.scale, labels, squares, land, near, vp, vpNear };
+    return { cell: r.typical * g.cam.scale, labels, squares, land, near, vp, vpNear, lines, borders: g.geometry.borders.length };
   });
   expect(n.cell).toBeGreaterThanOrEqual(70);
   // The test means something only if most of the map is off screen.
@@ -187,6 +194,8 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
   expect(n.labels).toBeGreaterThan(0);
   expect(n.labels).toBeLessThanOrEqual(n.near + 10); // + the few named waters nearby
   expect(n.squares).toBeLessThanOrEqual(n.vpNear);
+  // Nor are the lines off screen built: the map's borders alone are more.
+  expect(n.lines).toBeLessThan(n.borders);
 });
 
 test("railways are drawn by the size of a cell on screen, not by pixels a kilometre", async ({ page, request }) => {
@@ -316,7 +325,7 @@ test("zoomed out on the state map, state names do not run into each other", asyn
   expect(r.crossing).toBe(0);
 });
 
-test("a river along the front shows on both sides of it", async ({ page, request }) => {
+test("rivers show along the front, and on the state map along state borders", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("rafter");
@@ -329,46 +338,75 @@ test("a river along the front shows on both sides of it", async ({ page, request
     const st = g.store.static;
     const cam = g.cam;
     const ren = g.renderer;
-    // The longest border with a small river (1), away from divisions.
     const busy = new Set(g.store.divisions.map((d: any) => d.province));
-    let best: any = null;
-    for (const b of g.geometry.borders) {
-      if (b.q < 0 || busy.has(b.p) || busy.has(b.q) || st.edge(b.p, b.q)?.river !== 1) continue;
-      const len = Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y);
-      if (!best || len > best.len) best = { b, len };
-    }
-    const { b } = best;
-    // In the middle of the screen, at a cell of 60 px.
-    cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 60 / (ren.typical * cam.scale));
-    const mid = cam.toScreen({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 });
-    cam.x += (mid.x - ren.width / 2) / cam.scale;
-    cam.y += (mid.y - ren.height / 2) / cam.scale;
+    const holder = (p: number) => g.store.provinces[p].controller;
+    // The borders along a river of that size, longest first, away from divisions.
+    const borders = (river: number, pick: (b: any) => boolean) =>
+      g.geometry.borders
+        .filter((b: any) => b.q >= 0 && !busy.has(b.p) && !busy.has(b.q) && st.edge(b.p, b.q)?.river === river && pick(b))
+        .sort((a: any, b: any) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y));
     // One side changes hands, on the client only: the border becomes a front.
-    const other = g.store.provinces[b.q].controller;
-    g.store.provinces[b.p] = { ...g.store.provinces[b.p], controller: other === 1 ? 2 : 1 };
-    ren.draw(g.store, cam, g.hl, performance.now());
-    const a = cam.toScreen(b.a);
-    const z = cam.toScreen(b.b);
-    const len = Math.hypot(z.x - a.x, z.y - a.y);
-    const nx = -(z.y - a.y) / len;
-    const ny = (z.x - a.x) / len;
-    // Just outside the front's 3 px, on either side, away from the middle
-    // where a railway may cross: river blue (#3b7cc2)?
-    let blue = 0;
-    let points = 0;
-    for (const t of [0.2, 0.3, 0.7, 0.8]) {
-      for (const side of [-2.3, 2.3]) {
-        const x = Math.round((a.x + (z.x - a.x) * t + nx * side) * ren.dpr);
-        const y = Math.round((a.y + (z.y - a.y) * t + ny * side) * ren.dpr);
-        const [R, G, B] = ren.ctx.getImageData(x, y, 1, 1).data;
-        points++;
-        if (Math.hypot(R - 0x3b, G - 0x7c, B - 0xc2) < 50) blue++;
+    const front = (b: any) => {
+      g.store.provinces[b.p] = { ...g.store.provinces[b.p], controller: holder(b.q) === 1 ? 2 : 1 };
+      return b;
+    };
+    // The pixels between lo and hi px beside the middle of the border, in one frame.
+    const beside = (b: any, lo: number, hi: number) => {
+      ren.draw(g.store, cam, g.hl, performance.now());
+      const k = ren.dpr;
+      const a = cam.toScreen(b.a);
+      const z = cam.toScreen(b.b);
+      const len = Math.hypot(z.x - a.x, z.y - a.y);
+      const x0 = Math.floor((Math.min(a.x, z.x) - hi) * k);
+      const y0 = Math.floor((Math.min(a.y, z.y) - hi) * k);
+      const w = Math.ceil((Math.max(a.x, z.x) + hi) * k) - x0;
+      const h = Math.ceil((Math.max(a.y, z.y) + hi) * k) - y0;
+      const img = ren.ctx.getImageData(x0, y0, w, h).data;
+      const out: number[][] = [];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const px = (x0 + x + 0.5) / k - a.x;
+          const py = (y0 + y + 0.5) / k - a.y;
+          const t = (px * (z.x - a.x) + py * (z.y - a.y)) / (len * len);
+          const d = Math.abs(px * (z.y - a.y) - py * (z.x - a.x)) / len;
+          if (t > 0.2 && t < 0.8 && d >= lo && d <= hi) out.push([...img.slice(4 * (y * w + x), 4 * (y * w + x) + 3)]);
+        }
       }
-    }
-    return { len, blue, points };
+      return out;
+    };
+    // The share of those pixels that the river changes, with the border in
+    // the middle of the screen at a cell of that size.
+    const shows = (b: any, cell: number, lo: number, hi: number) => {
+      cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, cell / (ren.typical * cam.scale));
+      const mid = cam.toScreen({ x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 });
+      cam.x += (mid.x - ren.width / 2) / cam.scale;
+      cam.y += (mid.y - ren.height / 2) / cam.scale;
+      const e = st.edge(b.p, b.q);
+      const river = e.river;
+      const on = beside(b, lo, hi);
+      e.river = 0;
+      const off = beside(b, lo, hi);
+      e.river = river;
+      const changed = on.filter((c, i) => Math.hypot(c[0] - off[i][0], c[1] - off[i][1], c[2] - off[i][2]) > 40);
+      return changed.length / on.length;
+    };
+    const small = front(borders(1, () => true)[0]);
+    const smallBeside = shows(small, 60, 1.8, 2.6); // just outside the front's 3 px
+    const smallFar = shows(small, 60, 3.5, 4.2);
+    const largeFar = shows(front(borders(2, () => true)[0]), 60, 3.5, 4.2);
+    g.setMode("states");
+    // Between two states of one faction; the median of the longest few, as a
+    // state's colour may be as blue as a river.
+    const state = borders(1, (b) => st.provinces[b.p].state !== st.provinces[b.q].state && holder(b.p) === holder(b.q))
+      .slice(0, 5)
+      .map((b: any) => shows(b, 40, 1.1, 1.8)) // just outside the state border's 2 px
+      .sort((x: number, y: number) => x - y)[2];
+    return { smallBeside, smallFar, largeFar, state };
   });
-  expect(r.len).toBeGreaterThan(15);
-  expect(r.blue).toBeGreaterThanOrEqual(r.points - 1);
+  expect(r.smallBeside).toBeGreaterThan(0.6);
+  expect(r.largeFar).toBeGreaterThan(0.6); // a large river is wider
+  expect(r.smallFar).toBeLessThan(0.2);
+  expect(r.state).toBeGreaterThan(0.6);
 });
 
 test("victory points read on the map", async ({ page, request }) => {
@@ -378,42 +416,44 @@ test("victory points read on the map", async ({ page, request }) => {
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
   await page.getByRole("button", { name: "참가하기" }).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
-  const r = await page.evaluate(() => {
-    const g = (window as any).sandtable;
-    const st = g.store.static;
-    const cam = g.cam;
-    const ren = g.renderer;
-    const i = st.provinces.findIndex((p: any, k: number) => p.vp > 0 && !st.capitalOf(k));
-    cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 72 / (g.geometry.spacing[i] * cam.scale));
-    const at = cam.toScreen(g.geometry.sites[i]);
-    cam.x += (at.x - ren.width / 2) / cam.scale;
-    cam.y += (at.y - ren.height / 2) / cam.scale;
-    const site = cam.toScreen(g.geometry.sites[i]);
-    // The VP number by the province's marker, as drawn in one frame.
-    const want = String(st.provinces[i].vp);
-    const proto = CanvasRenderingContext2D.prototype;
-    const { fillText, strokeText } = proto;
-    const calls: { kind: string; x: number; y: number; size: number }[] = [];
-    const spy = (kind: string, real: typeof fillText) =>
-      function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
-        if (t === want && Math.abs(x - site.x) < 40 && Math.abs(y - site.y) < 60) {
-          calls.push({ kind, x, y, size: Number(/(\d+)px/.exec(this.font)![1]) });
-        }
-        return real.call(this, t, x, y);
-      };
-    proto.fillText = spy("fill", fillText);
-    proto.strokeText = spy("stroke", strokeText);
-    try {
-      ren.draw(g.store, cam, g.hl, performance.now());
-    } finally {
-      proto.fillText = fillText;
-      proto.strokeText = strokeText;
-    }
-    return calls;
-  });
-  const fill = r.findIndex((c) => c.kind === "fill");
-  expect(fill).toBeGreaterThan(0);
-  expect(r[fill].size).toBeGreaterThanOrEqual(10);
-  // With its halo drawn first, at the same place.
-  expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
+  for (const capital of [false, true]) {
+    const r = await page.evaluate((capital) => {
+      const g = (window as any).sandtable;
+      const st = g.store.static;
+      const cam = g.cam;
+      const ren = g.renderer;
+      const i = st.provinces.findIndex((p: any, k: number) => p.vp > 0 && !!st.capitalOf(k) === capital);
+      cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 72 / (g.geometry.spacing[i] * cam.scale));
+      const at = cam.toScreen(g.geometry.sites[i]);
+      cam.x += (at.x - ren.width / 2) / cam.scale;
+      cam.y += (at.y - ren.height / 2) / cam.scale;
+      const site = cam.toScreen(g.geometry.sites[i]);
+      // The VP number by the province's marker, as drawn in one frame.
+      const want = String(st.provinces[i].vp);
+      const proto = CanvasRenderingContext2D.prototype;
+      const { fillText, strokeText } = proto;
+      const calls: { kind: string; x: number; y: number; size: number }[] = [];
+      const spy = (kind: string, real: typeof fillText) =>
+        function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
+          if (t === want && Math.abs(x - site.x) < 40 && Math.abs(y - site.y) < 60) {
+            calls.push({ kind, x, y, size: Number(/(\d+)px/.exec(this.font)![1]) });
+          }
+          return real.call(this, t, x, y);
+        };
+      proto.fillText = spy("fill", fillText);
+      proto.strokeText = spy("stroke", strokeText);
+      try {
+        ren.draw(g.store, cam, g.hl, performance.now());
+      } finally {
+        proto.fillText = fillText;
+        proto.strokeText = strokeText;
+      }
+      return calls;
+    }, capital);
+    const fill = r.findIndex((c) => c.kind === "fill");
+    expect(fill, capital ? "a capital" : "a state capital").toBeGreaterThan(0);
+    expect(r[fill].size).toBeGreaterThanOrEqual(10);
+    // With its halo drawn first, at the same place.
+    expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
+  }
 });

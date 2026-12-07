@@ -56,6 +56,8 @@ const BACKGROUND = "#1d2228";
 const INK = "#1b1d21";
 /** The front line's width, in pixels. */
 const FRONT_WIDTH = 3;
+/** The state borders' width on the state map, where they matter most. */
+const STATE_WIDTH = 2;
 
 export function factionColor(id: number): string {
   return id >= 1 ? FACTION_COLORS[(id - 1) % FACTION_COLORS.length] : NEUTRAL;
@@ -284,6 +286,17 @@ export class Renderer {
     return s.x < -pad || s.y < -pad || s.x > this.width + pad || s.y > this.height + pad;
   }
 
+  /** Whether a line lies wholly beyond one side of the screen, so that none of it shows. */
+  private lineOff(a: Point, z: Point): boolean {
+    const pad = 12; // half the widest line, and its cap
+    return (
+      (a.x < -pad && z.x < -pad) ||
+      (a.y < -pad && z.y < -pad) ||
+      (a.x > this.width + pad && z.x > this.width + pad) ||
+      (a.y > this.height + pad && z.y > this.height + pad)
+    );
+  }
+
   private path(poly: Point[], cam: Camera) {
     const c = this.ctx;
     c.beginPath();
@@ -370,7 +383,7 @@ export class Renderer {
     const borders = this.borderPaths(store, cam);
     this.strokeFineBorders(borders);
     const net = networkWeights(this.typical * cam.scale);
-    this.drawRivers(store, cam, net.river);
+    this.drawRivers(store, cam, net.river, hl.mode);
     this.strokeStrongBorders(borders, hl.mode);
     this.drawRailways(cam, hl.mode, net);
 
@@ -662,6 +675,9 @@ export class Renderer {
     const thick = new Path2D();
     const passable = (i: number) => st.terrains[st.provinces[i].terrain]?.passable !== false;
     for (const b of geo.borders) {
+      const a = cam.toScreen(b.a);
+      const z = cam.toScreen(b.b);
+      if (this.lineOff(a, z)) continue;
       let target: Path2D;
       if (b.q < 0) {
         if (!passable(b.p)) continue; // the open sea at the edge of the map
@@ -674,8 +690,6 @@ export class Renderer {
       } else if (store.provinces[b.p]?.controller !== store.provinces[b.q]?.controller) target = thick;
       else if (st.provinces[b.p].state !== st.provinces[b.q].state) target = state;
       else target = thin;
-      const a = cam.toScreen(b.a);
-      const z = cam.toScreen(b.b);
       target.moveTo(a.x, a.y);
       target.lineTo(z.x, z.y);
     }
@@ -697,7 +711,7 @@ export class Renderer {
     const c = this.ctx;
     c.lineCap = "round";
     c.strokeStyle = mode === "states" ? "rgba(20, 20, 25, 0.85)" : "rgba(20, 20, 25, 0.45)";
-    c.lineWidth = mode === "states" ? 2 : 1.3;
+    c.lineWidth = mode === "states" ? STATE_WIDTH : 1.3;
     c.stroke(b.state);
     c.strokeStyle = INK;
     c.lineWidth = FRONT_WIDTH;
@@ -705,40 +719,44 @@ export class Renderer {
   }
 
   /**
-   * Rivers run along the borders of the two provinces they separate. The
-   * front goes over them, so a river along it is at least as wide as leaves a
-   * blue band on either side: that is where an attack crosses it.
+   * Rivers run along the borders of the two provinces they separate, under
+   * the line that marks the border. Where that line is heavy — the front, or
+   * on the state map a state border — the river is wide enough to leave a blue
+   * band on either side of it, and a large river still wider than a small one:
+   * the front is where an attack crosses it.
    */
-  private drawRivers(store: Store, cam: Camera, w: number) {
+  private drawRivers(store: Store, cam: Camera, w: number, mode: MapMode) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
-    const small = new Path2D();
-    const large = new Path2D();
-    const smallFront = new Path2D();
-    const largeFront = new Path2D();
+    const pair = () => [new Path2D(), new Path2D()]; // small, large
+    const plain = pair();
+    const underState = pair();
+    const underFront = pair();
     for (const b of geo.borders) {
       if (b.q < 0) continue;
       const river = st.edge(b.p, b.q)?.river ?? RIVER_NONE;
       if (river === RIVER_NONE) continue;
-      const front = store.provinces[b.p]?.controller !== store.provinces[b.q]?.controller;
-      const target = river === RIVER_LARGE ? (front ? largeFront : large) : front ? smallFront : small;
       const a = cam.toScreen(b.a);
       const z = cam.toScreen(b.b);
-      target.moveTo(a.x, a.y);
-      target.lineTo(z.x, z.y);
+      if (this.lineOff(a, z)) continue;
+      const front = store.provinces[b.p]?.controller !== store.provinces[b.q]?.controller;
+      const border = mode === "states" && st.provinces[b.p].state !== st.provinces[b.q].state;
+      const path = (front ? underFront : border ? underState : plain)[river === RIVER_LARGE ? 1 : 0];
+      path.moveTo(a.x, a.y);
+      path.lineTo(z.x, z.y);
     }
     c.lineCap = "round";
     c.strokeStyle = RIVER;
-    const overFront = FRONT_WIDTH + 2 * 1.5;
-    c.lineWidth = w;
-    c.stroke(small);
-    c.lineWidth = w * 1.8;
-    c.stroke(large);
-    c.lineWidth = Math.max(w, overFront);
-    c.stroke(smallFront);
-    c.lineWidth = Math.max(w * 1.8, overFront);
-    c.stroke(largeFront);
+    const stroke = ([small, large]: Path2D[], atLeast: number, atLeastLarge: number) => {
+      c.lineWidth = Math.max(w, atLeast);
+      c.stroke(small);
+      c.lineWidth = Math.max(w * 1.8, atLeastLarge);
+      c.stroke(large);
+    };
+    stroke(plain, 0, 0);
+    stroke(underState, STATE_WIDTH + 2, STATE_WIDTH + 4);
+    stroke(underFront, FRONT_WIDTH + 3, FRONT_WIDTH + 6);
   }
 
   /** Railways join the centres of the provinces they connect. */
@@ -751,6 +769,7 @@ export class Renderer {
       if (e.rail <= 0) continue;
       const a = cam.toScreen(geo.sites[e.a]);
       const z = cam.toScreen(geo.sites[e.b]);
+      if (this.lineOff(a, z)) continue;
       const path = lines[Math.min(1, e.rail - 1)];
       path.moveTo(a.x, a.y);
       path.lineTo(z.x, z.y);
@@ -788,10 +807,11 @@ export class Renderer {
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
       const y = s.y + cell * 0.3;
+      const r = Math.max(2.5, Math.min(7, cell * 0.06));
+      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : r; // of the star or the square
       if (capital) {
-        drawStar(c, s.x, y, Math.max(5, Math.min(12, cell * 0.12)));
+        drawStar(c, s.x, y, half);
       } else if (prov.vp > 0) {
-        const r = Math.max(2.5, Math.min(7, cell * 0.06));
         c.beginPath();
         c.rect(s.x - r, y - r, 2 * r, 2 * r);
         c.fillStyle = "#ffffff";
@@ -799,18 +819,20 @@ export class Renderer {
         c.lineWidth = 1.2;
         c.strokeStyle = INK;
         c.stroke();
-        if (cell >= 70) {
-          // With a halo, like the names: it must read on fogged enemy land too.
-          c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
-          c.textAlign = "left";
-          c.textBaseline = "middle";
-          c.lineJoin = "round";
-          c.lineWidth = 3;
-          c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-          c.strokeText(String(prov.vp), s.x + r + 3, y);
-          c.fillStyle = INK;
-          c.fillText(String(prov.vp), s.x + r + 3, y);
-        }
+      }
+      // The points, of a capital too: it is worth the most. With a halo, like
+      // the names: they must read on fogged enemy land.
+      if (prov.vp > 0 && cell >= 70) {
+        const x = s.x + half + 3;
+        c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.lineJoin = "round";
+        c.lineWidth = 3;
+        c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        c.strokeText(String(prov.vp), x, y);
+        c.fillStyle = INK;
+        c.fillText(String(prov.vp), x, y);
       }
       if (prov.hub && cell >= 24) {
         const r = Math.max(3, Math.min(6, cell * 0.05));
