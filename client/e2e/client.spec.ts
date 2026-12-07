@@ -107,17 +107,22 @@ test.describe.serial("web client", () => {
     await expect(a.locator(".lobby")).toBeHidden();
     await expect(b.locator(".lobby")).toBeHidden();
     await expect(b.locator(".speed").first()).toBeDisabled();
-    await a.locator(".speed", { hasText: "4" }).click();
-    await expect(b.locator(".speed.active")).toHaveText("4");
-    await expect(a.locator(".clock")).not.toHaveText("1일차 00시");
 
     // Orders with the mouse: azure's 3rd Infantry attacks Larkspur, and crimson's
     // 11th Infantry falls back from Ironbridge to Marrowdale, out of azure's sight.
+    // Given while paused, at the start: the battle's luck depends on the tick
+    // they land on, which must not depend on how fast this machine is.
+    await setPaused(a, true);
+    await settled(b, true);
     const larkspur = await prov(a, "p12");
     await clickCounter(a, 3);
     await rightClickProvince(a, "p12");
     await clickCounter(b, 5);
     await rightClickProvince(b, "p13");
+    await a.locator(".speed", { hasText: "4" }).click();
+    await expect(b.locator(".speed.active")).toHaveText("4");
+    await setPaused(a, false);
+    await expect(a.locator(".clock")).not.toHaveText("1일차 00시");
 
     await a.waitForFunction((p) => (window as any).sandtable.store.provinces[p].inBattle, larkspur);
     await moment("4-battle", a, { azure: a, crimson: b });
