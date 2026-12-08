@@ -72,6 +72,8 @@ jobs:
       - run: npm run build
         working-directory: client
       - run: make tools proto
+        env:
+          GOTOOLCHAIN: auto # as it is locally: buf needs a newer Go than the server
       - name: The committed generated code is what the schema gives
         run: git add --intent-to-add . && git diff --exit-code
 
