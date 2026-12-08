@@ -1,0 +1,102 @@
+# The tests, on every pull request and on main. They are the commands one runs
+# locally; what is checked belongs in the code, not here. See docs/ci-plan.md.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Runners are named by version, not -latest, which moves on its own.
+jobs:
+  # All of these must get the same state hashes and the same generated maps.
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go vet ./...
+        working-directory: server
+      - run: go test ./...
+        working-directory: server
+      - run: go test -race ./...
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: server
+      - name: gofmt -d . (fails if it prints anything)
+        if: matrix.os == 'ubuntu-24.04'
+        run: gofmt -d .
+        working-directory: server
+      - run: go mod tidy -diff
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: server
+
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          # With the Makefile: a cache of its own, which also holds the built tools.
+          cache-dependency-path: |
+            server/go.sum
+            Makefile
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - run: npm test
+        working-directory: client
+      - run: npm run build
+        working-directory: client
+      - run: make tools proto
+      - name: The committed generated code is what the schema gives
+        run: git add --intent-to-add . && git diff --exit-code
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: make build
+      - run: npx playwright install --with-deps chromium
+        working-directory: client
+      - run: npm run e2e
+        working-directory: client
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-results
+          path: client/test-results
+          if-no-files-found: ignore
