@@ -96,6 +96,7 @@ Command ─▶ 세션(디코드) ─▶ 방 inbox ─▶ Validate(현재 상태)
 
 | 손으로 쓴 목록 | 빠지면 | 테스트 |
 |---|---|---|
+| `gamedata`의 로더 (YAML → `World`) | 데이터 파일을 고쳐도 아무 일이 없다 | `gamedata/fields_test.go` |
 | `sim`의 상태·명령 인코딩, 데이터 해시 | 복구나 리플레이가 조용히 틀린다 | `sim/fields_test.go` |
 | `view`의 `Build`, `Diff`, `Apply`, `Equal` | 클라이언트가 늘 0을 받거나, 값이 바뀌어도 델타가 나가지 않는다 | `view/fields_test.go` |
 | `transport`의 Protobuf 변환 (뷰, 델타, 정적 데이터, 방 상태와 그 밖의 메시지) | 와이어에 실리지 않는다 | `transport/fields_test.go` |
