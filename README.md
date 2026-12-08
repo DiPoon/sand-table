@@ -65,6 +65,8 @@ cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 좌표 �
 | [persistence.md](docs/persistence.md) | 영속성: 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](docs/client-plan.md) | 웹 클라이언트 계획과 구현하면서 달라진 점 |
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
+| [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 편제·장비·인력 (구현 전) |
+| [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 전) |
 
 ## 원칙
 
