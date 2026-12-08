@@ -7,7 +7,9 @@ import (
 	pb "sandtable/server/internal/pb/sandtable/v1"
 
 	"sandtable/server/internal/fieldtest"
+	"sandtable/server/internal/match"
 	"sandtable/server/internal/sim"
+	"sandtable/server/internal/sim/simtest"
 	"sandtable/server/internal/view"
 
 	"google.golang.org/protobuf/proto"
@@ -33,6 +35,25 @@ func TestWireCoversEveryFieldOfADelta(t *testing.T) {
 		return DeltaFromPB(toPB(&d, nil).GetDelta())
 	}) {
 		t.Errorf("after a delta goes over the wire, %s", line)
+	}
+}
+
+// The other messages of a match, which the server only sends.
+func TestWireCoversEveryFieldOfTheOtherMessages(t *testing.T) {
+	wholeMessage[match.Welcome](t)
+	wholeMessage[match.Status](t)
+	wholeMessage[match.CommandResult](t)
+	wholeMessage[match.Error](t)
+}
+
+func wholeMessage[T any](t *testing.T) {
+	t.Helper()
+	w := simtest.Grid(2, 2, 2, 1) // for the static data of a Welcome
+	var m T
+	fieldtest.Fill(&m)
+	was := toPB(m, w)
+	for _, path := range fieldtest.Unnoticed(&m, func() bool { return !proto.Equal(was, toPB(m, w)) }) {
+		t.Errorf("toPB leaves out %s", path)
 	}
 }
 

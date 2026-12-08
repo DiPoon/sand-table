@@ -33,10 +33,12 @@ client-dev: client/node_modules
 
 # The client's store against a real server: the view made of 200 ticks of deltas
 # must be the one a new connection gets. Run `make build` first; this starts the
-# server itself, on 8093.
+# server itself, on 8093. With that port taken our server ends at once, and the
+# test would play on the other one: kill -0 fails once our server is gone.
 client-sync: client/node_modules
 	cd server && { ../bin/sandtable-server -addr 127.0.0.1:8093 -state-dir= & trap "kill $$!" EXIT; \
-		cd ../client && SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts; }
+		sleep 1; kill -0 $$! && cd ../client && \
+		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
 
 # Regenerate server/internal/pb and client/src/gen from proto/. Generated code
 # is committed, so this is only needed after changing the schema.
