@@ -3,11 +3,13 @@ NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
 .PHONY: test race bench build client client-dev proto tools
 
+# -count=1 runs the tests even if they passed before: Go would take that result
+# from its cache after a change to data/, which is outside the server module.
 test:
-	cd server && go vet ./... && go test ./...
+	cd server && go vet ./... && go test -count=1 ./...
 
 race:
-	cd server && go test -race ./...
+	cd server && go test -race -count=1 ./...
 
 # Time per tick and the costs outside the tick.
 bench:
