@@ -10,8 +10,10 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run before it. On main every commit has
+# a group of its own, and gets its result.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 # Runners are named by version, not -latest, which moves on its own.
@@ -92,12 +94,14 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: make build
+      - run: make client-sync
       # Not --with-deps: the runner has every library that Chromium needs, and
       # the fonts that this adds have taken apt 8 minutes.
       - run: npx playwright install chromium
         working-directory: client
       - run: npm run e2e
         working-directory: client
+        timeout-minutes: 10 # less than the job's: a job that runs out of time is cancelled, and skips the upload
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

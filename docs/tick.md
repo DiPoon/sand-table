@@ -97,9 +97,9 @@ Command ─▶ 세션(디코드) ─▶ 방 inbox ─▶ Validate(현재 상태)
 | 손으로 쓴 목록 | 빠지면 | 테스트 |
 |---|---|---|
 | `sim`의 상태·명령 인코딩, 데이터 해시 | 복구나 리플레이가 조용히 틀린다 | `sim/fields_test.go` |
-| `view`의 `Diff`, `Apply`, `Equal` | 값이 바뀌어도 델타가 나가지 않는다 | `view/fields_test.go` |
+| `view`의 `Build`, `Diff`, `Apply`, `Equal` | 클라이언트가 늘 0을 받거나, 값이 바뀌어도 델타가 나가지 않는다 | `view/fields_test.go` |
 | `transport`의 Protobuf 변환 (뷰, 델타, 정적 데이터) | 와이어에 실리지 않는다 | `transport/fields_test.go` |
-| 클라이언트의 `store.ts` | 받은 값을 버린다 | `client/src/fields.test.ts` |
+| 클라이언트의 `store.ts` (`Welcome`, `Snapshot`, `Delta`) | 받은 값을 버린다 | `client/src/fields.test.ts` |
 
 - 구조체를 반사로 훑으므로(`internal/fieldtest`), 필드를 더해도 테스트는 고치지 않는다. **실패하면 빠진 필드를 목록에 넣는 것이 답이다.** 일부러 보내지 않는 필드만 테스트의 `notSent`에 이유와 함께 적는다.
 - 도우미가 모르는 종류의 필드(`map`, 포인터, 배열, 비공개 필드 등)는 건너뛰지 않고 실패한다.

@@ -36,16 +36,34 @@ func TestWireCoversEveryFieldOfADelta(t *testing.T) {
 	}
 }
 
-// notSent is what staticToPB keeps from the client on purpose: how the paths
-// of the fields begin, and why.
-var notSent = []struct{ prefix, why string }{
+// notSent is what staticToPB keeps from the client on purpose: the paths of
+// the fields, each with all that is in it, and why.
+var notSent = []struct{ path, why string }{
 	{"World.Scenario", "the client has no use for it"},
-	{"World.Rules.", "the server alone simulates"},
-	{"World.Regions[0].", `the "none" entry: on the wire, state ID = index + 1`},
+	{"World.Rules", "the server alone simulates"},
+	{"World.Regions[0]", `the "none" entry: on the wire, state ID = index + 1`},
 	{"World.Regions[1].Provinces", "every province has its state with it"},
-	{"World.Factions[0].", `the "none" entry: on the wire, faction ID = index + 1`},
+	{"World.Factions[0]", `the "none" entry: on the wire, faction ID = index + 1`},
 	{"World.InitControl", "the first snapshot has it"},
 	{"World.InitDivisions", "the first snapshot has them"},
+}
+
+// within reports whether path is that of a field, or of something in it: not
+// of another one whose name merely begins the same.
+func within(path, field string) bool {
+	rest, ok := strings.CutPrefix(path, field)
+	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+}
+
+func TestWithin(t *testing.T) {
+	for path, want := range map[string]bool{
+		"World.Rules": true, "World.Rules.RollMin": true, "World.Rules[1].X": true,
+		"World.RulesOfWar": false, "World.Rule": false, "World": false,
+	} {
+		if within(path, "World.Rules") != want {
+			t.Errorf("within(%q) = %v", path, !want)
+		}
+	}
 }
 
 func TestWireCoversEveryFieldOfTheStaticData(t *testing.T) {
@@ -71,7 +89,7 @@ func TestWireCoversEveryFieldOfTheStaticData(t *testing.T) {
 		undo()
 		listed := false
 		for i, n := range notSent {
-			if strings.HasPrefix(l.Path, n.prefix) {
+			if within(l.Path, n.path) {
 				listed, used[i] = true, true
 			}
 		}
@@ -84,7 +102,7 @@ func TestWireCoversEveryFieldOfTheStaticData(t *testing.T) {
 	})
 	for i, n := range notSent {
 		if !used[i] {
-			t.Errorf("notSent lists %s (%s), which is not there", n.prefix, n.why)
+			t.Errorf("notSent lists %s (%s), which is not there", n.path, n.why)
 		}
 	}
 }

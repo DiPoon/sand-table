@@ -18,6 +18,32 @@ func filled() *view.View {
 	return &v
 }
 
+// Build sets every field of a view. One that it left out would be zero on the
+// server, and would reach the client as zero however well it is sent.
+func TestBuildCoversEveryField(t *testing.T) {
+	var s sim.State
+	fieldtest.Fill(&s)
+	// Faction 1 has and sees everything. Its divisions are in province 1, as
+	// province 0 would look like a field left out.
+	w := &sim.World{Provinces: make([]sim.Province, len(s.Provinces))}
+	for i := range s.Provinces {
+		s.Provinces[i].Controller = 1
+	}
+	for i := range s.Divisions {
+		s.Divisions[i].Faction, s.Divisions[i].Loc = 1, 1
+	}
+	v := view.Build(w, &s, 1)
+	if len(v.Provinces) != len(s.Provinces) || len(v.Divisions) != len(s.Divisions) {
+		t.Fatalf("view.Build shows %d provinces and %d divisions of %d and %d",
+			len(v.Provinces), len(v.Divisions), len(s.Provinces), len(s.Divisions))
+	}
+	fieldtest.Leaves(v, func(l fieldtest.Leaf) {
+		if l.Value.IsZero() {
+			t.Errorf("view.Build leaves out %s", l.Path)
+		}
+	})
+}
+
 // Whatever changes in a view, Equal sees it and the delta takes it to the
 // client. A field that the comparison of divisions left out would change on
 // the server alone; TestSnapshotPlusDeltasEqualsView, which relies on the same

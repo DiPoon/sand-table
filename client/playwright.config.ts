@@ -12,6 +12,7 @@ export default defineConfig({
   testDir: "e2e",
   timeout: 180_000,
   workers: 1,
+  forbidOnly: !!process.env.CI, // a test.only left in would skip all the others
   reporter: "list",
   outputDir: "test-results/e2e",
   use: {

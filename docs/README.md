@@ -43,19 +43,20 @@ npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드
 npm run build      # 타입 검사 + client/dist
 npm run e2e        # Playwright: 서버를 8091(샘플 맵)과 8092(생성 맵)에 새로 띄워 플레이와 지도를 확인한다. 두 포트가 비어 있어야 한다. make build를 먼저 한다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)와 델타 동기화를 대조
+make -C .. client-sync                         # 같은 대조를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```
 
 `npm run e2e`는 처음 한 번 `npx playwright install chromium`이 필요하다 (시스템 라이브러리가 없으면 `--with-deps`).
 
 ### CI
 
-PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. 설정은 `.github/workflows/ci.yml` 하나이고, 로컬에서 돌리는 것과 같은 명령을 쓴다.
+PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR에 다시 push하면 앞의 실행은 취소하고, `main`에서는 커밋마다 끝까지 돌린다. 설정은 `.github/workflows/ci.yml` 하나이고, 로컬에서 돌리는 것과 같은 명령을 쓴다.
 
 | 작업 | 어디서 | 하는 일 |
 |---|---|---|
 | `server` | Linux x64, Linux arm64, Windows x64 | `go vet`, `go test`. Linux x64에서는 `-race`, `gofmt`, `go mod tidy`도 |
 | `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`) |
-| `e2e` | Linux x64 | `make build`, `npm run e2e`. 실패하면 화면과 기록을 아티팩트 `e2e-results`로 올린다 |
+| `e2e` | Linux x64 | `make build`, `make client-sync`, `npm run e2e`. `npm run e2e`가 실패하면 화면과 기록을 아티팩트 `e2e-results`로 올린다 |
 
 통과해야 머지할 수 있게 막지는 않는다. 정한 것과 이유는 [ci-plan.md](ci-plan.md)에 있다.
 

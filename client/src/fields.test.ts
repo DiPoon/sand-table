@@ -5,12 +5,23 @@
 
 import { create, type DescField, type DescMessage, ScalarType } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { type Snapshot, SnapshotSchema, type StaticData, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { StaticInfo, Store } from "./store";
+import {
+  type Delta,
+  DeltaSchema,
+  type Snapshot,
+  SnapshotSchema,
+  type Welcome,
+  WelcomeSchema,
+} from "./gen/sandtable/v1/sandtable_pb";
+import { Store } from "./store";
 
 type Fields = Record<string, unknown>;
 
-/** A message of this type with every field set. Lists have two elements; numbers count up from 1. */
+/**
+ * A message of this type with every field set, down to the messages in it.
+ * Lists have two elements, numbers count up from 1, and enums have the first
+ * value after "unspecified".
+ */
 function filled(desc: DescMessage): Fields {
   let n = 0;
   const scalar = (type: ScalarType, name: string): unknown => {
@@ -32,10 +43,21 @@ function filled(desc: DescMessage): Fields {
     throw new Error(`${name}: this test cannot fill a ${ScalarType[type]}`);
   };
   const value = (f: DescField): unknown => {
-    if (f.fieldKind === "scalar" && !f.oneof) return scalar(f.scalar, f.toString());
-    if (f.fieldKind === "list" && f.listKind === "scalar") return [1, 2].map(() => scalar(f.scalar, f.toString()));
-    if (f.fieldKind === "list" && f.listKind === "message") return [1, 2].map(() => message(f.message));
-    throw new Error(`${f}: this test cannot fill such a field`);
+    switch (f.oneof ? "oneof" : f.fieldKind) {
+      case "scalar":
+      case "enum":
+      case "message":
+        return one(f);
+      case "list":
+        return [one(f), one(f)];
+    }
+    throw new Error(`${f}: this test cannot fill a ${f.oneof ? "oneof" : f.fieldKind}`);
+  };
+  // The value of a field, or an element of it if it is a list.
+  const one = (f: DescField): unknown => {
+    if (f.message) return message(f.message);
+    if (f.enum) return f.enum.values[1].number;
+    return scalar(f.scalar!, f.toString());
   };
   const message = (d: DescMessage): Fields => {
     const m = create(d) as Fields;
@@ -61,7 +83,11 @@ function changed(v: unknown): unknown {
 
 /** Changes every value in m, one at a time, and calls visit with its path before changing it back. */
 function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: string) => void) {
-  const change = (holder: Fields, key: string, name: string) => {
+  const change = (f: DescField, holder: Fields, key: string, name: string) => {
+    if (f.message) {
+      changeEach(f.message, holder[key] as Fields, name, visit);
+      return;
+    }
     const old = holder[key];
     holder[key] = changed(old);
     visit(name);
@@ -69,64 +95,87 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
   };
   for (const f of desc.fields) {
     const name = `${path}.${f.localName}`;
-    if (f.fieldKind !== "list") {
-      change(m, f.localName, name);
-      continue;
-    }
-    const list = m[f.localName] as unknown as Fields;
-    for (const i of Object.keys(list)) {
-      if (f.listKind === "message") changeEach(f.message, list[i] as Fields, `${name}[${i}]`, visit);
-      else change(list, i, `${name}[${i}]`);
+    if (f.fieldKind === "list") {
+      const list = m[f.localName] as Fields; // an array, by its indices
+      for (const i of Object.keys(list)) change(f, list, i, `${name}[${i}]`);
+    } else {
+      change(f, m, f.localName, name);
     }
   }
 }
 
 /** The paths of the fields of a message that make no difference to what take makes of it. */
-function unnoticed(desc: DescMessage, take: (m: Fields) => unknown): string[] {
+function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
   const m = filled(desc);
-  const was = JSON.stringify(take(m)); // and it throws at a bigint: the store has only numbers
+  const result = () => JSON.stringify(take(m as T)); // it throws at a bigint: the store has only numbers
+  const was = result();
   const missing: string[] = [];
   let tried = 0;
   changeEach(desc, m, desc.name, (path) => {
     tried++;
-    if (JSON.stringify(take(m)) === was) missing.push(path);
+    if (result() === was) missing.push(path);
   });
   expect(tried).toBeGreaterThan(0);
   return missing;
 }
 
 describe("the store takes every field of", () => {
-  it("the static data", () => {
-    expect(unnoticed(StaticDataSchema, (m) => new StaticInfo(m as unknown as StaticData))).toEqual([]);
+  it("a welcome, with the static data and the status", () => {
+    const take = (m: Welcome) => {
+      const store = new Store();
+      store.welcome(m);
+      return store;
+    };
+    expect(unnoticed(WelcomeSchema, take)).toEqual([]);
   });
 
-  it("a snapshot, its provinces and its divisions", () => {
-    const take = (m: Fields) => {
+  it("a snapshot, with its provinces and divisions", () => {
+    const take = (m: Snapshot) => {
       const store = new Store();
-      store.snapshot(m as unknown as Snapshot);
-      return [store.tick, store.provinces, store.divisions];
+      store.snapshot(m);
+      return store;
     };
     expect(unnoticed(SnapshotSchema, take)).toEqual([]);
+  });
+
+  it("a delta, with its provinces, divisions and removals", () => {
+    const first = filled(DeltaSchema).tick as bigint;
+    const take = (m: Delta) => {
+      const store = new Store();
+      store.snapshot(create(SnapshotSchema, { tick: first - 1n }));
+      store.delta(m);
+      return store;
+    };
+    expect(unnoticed(DeltaSchema, take)).toEqual([]);
   });
 });
 
 describe("the check of the fields", () => {
-  it("names what is left out", () => {
-    const snapshot = unnoticed(SnapshotSchema, (m) => {
-      const { provinces, divisions } = m as unknown as Snapshot;
-      return [
-        Number((m as unknown as Snapshot).tick),
-        provinces.map((p) => [p.id, p.controller, p.visible]),
-        divisions.map(({ progress, path, $typeName, ...rest }) => [Number(progress), $typeName, rest]),
-      ];
-    });
-    expect(snapshot).toEqual([
+  it("names what is left out of a list", () => {
+    const missing = unnoticed(SnapshotSchema, (m: Snapshot) => [
+      Number(m.tick),
+      m.provinces.map((p) => [p.id, p.controller, p.visible]),
+      m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
+    ]);
+    expect(missing).toEqual([
       "Snapshot.provinces[0].inBattle",
       "Snapshot.provinces[1].inBattle",
       "Snapshot.divisions[0].path[0]",
       "Snapshot.divisions[0].path[1]",
       "Snapshot.divisions[1].path[0]",
       "Snapshot.divisions[1].path[1]",
+    ]);
+  });
+
+  it("names what is left out of a message in a message, and enums", () => {
+    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players]);
+    expect(missing.filter((path) => !path.startsWith("Welcome.static."))).toEqual([
+      "Welcome.factionId",
+      "Welcome.sessionToken",
+      "Welcome.status.phase",
+      "Welcome.status.speed",
+      "Welcome.status.tick",
+      "Welcome.status.hostFaction",
     ]);
   });
 });
