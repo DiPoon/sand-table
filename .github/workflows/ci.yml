@@ -92,7 +92,9 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: make build
-      - run: npx playwright install --with-deps chromium
+      # Not --with-deps: the runner has every library that Chromium needs, and
+      # the fonts that this adds have taken apt 8 minutes.
+      - run: npx playwright install chromium
         working-directory: client
       - run: npm run e2e
         working-directory: client
