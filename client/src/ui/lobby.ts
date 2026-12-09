@@ -28,6 +28,9 @@ export class Lobby {
     const status = store.status;
     const st = store.static;
     this.root.hidden = !status || !st || status.phase !== MatchPhase.LOBBY;
+    // A browser leaves the focus on a button it hides until it draws the next
+    // frame. A Space pressed before that, to pause, would go to the button.
+    if (this.root.hidden) this.start.blur();
     if (this.root.hidden || !status || !st) return;
     this.list.replaceChildren();
     for (const p of status.players) {

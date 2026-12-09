@@ -1,13 +1,15 @@
 GOBIN := $(shell go env GOPATH)/bin
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
-.PHONY: test race bench build client client-dev proto tools
+.PHONY: test race bench build client client-dev client-sync proto tools
 
+# -count=1 runs the tests even if they passed before: Go would take that result
+# from its cache after a change to data/, which is outside the server module.
 test:
-	cd server && go vet ./... && go test ./...
+	cd server && go vet ./... && go test -count=1 ./...
 
 race:
-	cd server && go test -race ./...
+	cd server && go test -race -count=1 ./...
 
 # Time per tick and the costs outside the tick.
 bench:
@@ -28,6 +30,15 @@ client: client/node_modules
 # sandtable-server on 8080, which must run next to it.
 client-dev: client/node_modules
 	cd client && npm run dev
+
+# The client's store against a real server: the view made of 200 ticks of deltas
+# must be the one a new connection gets. Run `make build` first; this starts the
+# server itself, on 8093. With that port taken our server ends at once, and the
+# test would play on the other one: kill -0 fails once our server is gone.
+client-sync: client/node_modules
+	cd server && { ../bin/sandtable-server -addr 127.0.0.1:8093 -state-dir= & trap "kill $$!" EXIT; \
+		sleep 1; kill -0 $$! && cd ../client && \
+		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
 
 # Regenerate server/internal/pb and client/src/gen from proto/. Generated code
 # is committed, so this is only needed after changing the schema.

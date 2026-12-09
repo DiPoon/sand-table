@@ -7,7 +7,7 @@
 ## 실행
 
 ```sh
-make test          # 서버 전체 테스트 (결정론, 규칙, 영속성, end-to-end)
+make test          # 서버 전체 테스트 (결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end)
 make bench         # 틱당 소요 시간 벤치마크
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm이 필요하다
 
@@ -21,7 +21,7 @@ cd server
 
 **3단계 M1 이전 빌드에서 올릴 때:** 데이터 해시가 주·승점·강·철도·수도까지 담고, `rules.yaml`에 `marsh`·`sea`가 더해져 지형 ID도 다시 매겨졌다. 그래서 이전 빌드로 기록한 방은 샘플 방이라도 서버가 복구를 거부하고("written with different data ... move the directory away"), `sandtable-replay`도 해시가 맞지 않아 실패한다. 기존 상태 디렉토리(기본 `server/var/default`)를 옮기거나 지운 뒤 띄운다.
 
-맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 20,000: 생성 시간이 육지 수의 제곱쯤으로 늘어서 20,000에 CPU 약 3초, 100,000이면 1분이 넘는다. 서버가 읽는 한도보다는 한참 작다), `-factions`(기본 2, 최대 8. 진영마다 육지를 공정한 몫의 0.75~1.3배로 맞추는데, 진영당 육지가 50쯤보다 적으면 주가 너무 굵어 못 맞출 수 있다. 그때도 맵은 쓰고, 진영별 몫과 함께 경고한다), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다. 간격이 최소에 가까우면 진영 전체가 수도의 보급 거리 안에 들어 허브가 수도뿐이고 철도가 없을 수 있다. 수도를 잃으면 보급이 끊기므로, 그런 진영이 있으면 경고한다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙이나 생성기를 바꾸면 맵도 다시 만든다. 커밋된 파일이 첫 줄의 명령으로 지금 만드는 결과와 바이트 단위로 다르면 `TestCommittedFilesAreCurrent`가 다시 만들 명령과 함께 알린다. 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `-state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
+맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 20,000: 생성 시간이 육지 수의 제곱쯤으로 늘어서 20,000에 CPU 약 3초, 100,000이면 1분이 넘는다. 서버가 읽는 한도보다는 한참 작다), `-factions`(기본 2, 최대 8. 진영마다 육지를 공정한 몫의 0.75~1.3배로 맞추는데, 진영당 육지가 50쯤보다 적으면 주가 너무 굵어 못 맞출 수 있다. 그때도 맵은 쓰고, 진영별 몫과 함께 경고한다), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다. 간격이 최소에 가까우면 진영 전체가 수도의 보급 거리 안에 들어 허브가 수도뿐이고 철도가 없을 수 있다. 수도를 잃으면 보급이 끊기므로, 그런 진영이 있으면 경고한다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙이나 생성기를 바꾸면 맵도 다시 만든다. 커밋된 파일이 첫 줄의 명령으로 지금 만드는 결과와 바이트 단위로 다르면 `TestCommittedFilesAreCurrent`가 다시 만들 명령과 함께 알린다. 다른 옵션 몇 가지의 결과는 `TestGoldenFiles`가 해시로 지킨다(CPU가 달라도 같은 파일인지 본다). 규칙이나 생성기를 일부러 바꿨다면 테스트가 출력하는 값을 붙여 넣는다. 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `-state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
 
 브라우저로 `http://127.0.0.1:8080`에 접속해 이름과 진영을 고르면 참가한다. 서버는 `-web`(기본 `../client/dist`) 디렉토리가 있으면 `/`에서 웹 클라이언트를 제공한다. 탭마다 다른 진영을 잡을 수 있고, 새로고침하면 같은 진영으로 다시 들어온다.
 
@@ -39,19 +39,32 @@ CLI 명령: `start`, `pause`, `resume`, `speed N`, `move 사단ID 프로빈스�
 ```sh
 make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 8080의 서버로 넘긴다 (서버는 따로 띄운다)
 cd client
-npm test           # Vitest: 상태 저장소(스냅샷/델타), 좌표 계산, 재접속
+npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
 npm run e2e        # Playwright: 서버를 8091(샘플 맵)과 8092(생성 맵)에 새로 띄워 플레이와 지도를 확인한다. 두 포트가 비어 있어야 한다. make build를 먼저 한다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)와 델타 동기화를 대조
+make -C .. client-sync                         # 같은 대조를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```
 
 `npm run e2e`는 처음 한 번 `npx playwright install chromium`이 필요하다 (시스템 라이브러리가 없으면 `--with-deps`).
+
+### CI
+
+PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR에 다시 push하면 앞의 실행은 취소하고, `main`에서는 커밋마다 끝까지 돌린다. 설정은 `.github/workflows/ci.yml` 하나이고, 로컬에서 돌리는 것과 같은 명령을 쓴다.
+
+| 작업 | 어디서 | 하는 일 |
+|---|---|---|
+| `server` | Linux x64, Linux arm64, Windows x64 | `go vet`, `go test`. Linux x64에서는 `-race`, `gofmt`, `go mod tidy`도 |
+| `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`) |
+| `e2e` | Linux x64 | `make build`, `make client-sync`, `npm run e2e`. `npm run e2e`가 실패하면 화면과 기록을 아티팩트 `e2e-results`로 올린다 |
+
+통과해야 머지할 수 있게 막지는 않는다. 정한 것과 이유는 [ci-plan.md](ci-plan.md)에 있다.
 
 ## 원칙
 
 - **클린룸.** 특정 상용 게임의 바이너리·에셋·코드·고유 명칭·맵 데이터를 쓰지 않는다. 규칙은 일반적인 워게임 개념(프로빈스 그래프, 이동, 전투, 보급)으로 직접 설계한다.
 - 레포·코드 어디에도 특정 게임명(상표)을 넣지 않는다.
-- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다.
+- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다 (CI가 x64와 arm64에서 확인한다).
 - **데이터 주도.** 프로빈스·유닛 타입·전투 수치는 코드가 아니라 `data/`의 YAML에서 읽는다.
 
 ## 문서
@@ -65,6 +78,8 @@ SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)�
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 | [land-war-plan.md](land-war-plan.md) | 3단계 계획 — 한 판이 성립하는 지상전 (진행 중) |
+| [m2-plan.md](m2-plan.md) | 3단계 M2 상세 계획 — 편제·장비·인력 (초안) |
+| [ci-plan.md](ci-plan.md) | 작업 계획 — CI와 누락 방지 테스트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 
 ## 확정된 결정
 
@@ -81,6 +96,7 @@ SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방)�
 
 ```
 sandtable/
+├── .github/workflows/ci.yml   # CI (GitHub Actions)
 ├── proto/                     # 와이어 스키마(.proto). 서버와 클라이언트가 공유
 ├── buf.yaml, buf.gen.yaml     # 스키마 린트와 코드 생성 설정 (make proto: Go와 TypeScript)
 ├── Makefile
@@ -98,6 +114,7 @@ sandtable/
 │       ├── match/             # 방: 틱 루프, 명령 큐, 세션
 │       ├── persist/           # 명령 로그, 스냅샷, 복구
 │       ├── transport/         # WebSocket, Protobuf 변환, /api/match, 웹 클라이언트 정적 파일
+│       ├── fieldtest/         # 테스트 전용: 인코딩·비교·변환에서 빠진 필드를 찾는 도우미
 │       └── pb/                # Protobuf 생성 코드 (커밋)
 ├── client/                    # 웹 뷰어 (TypeScript + Vite, Canvas 2D)
 │   ├── src/
@@ -115,7 +132,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 `gamedata` 위에 있다: 규칙과 유닛을 서버와 같은 코드(`gamedata.LoadRules`)로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. `gamedata`나 그 아래는 `mapgen`을 쓰지 않는다 (테스트는 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다).
+의존 방향은 한쪽으로만 흐른다: `sim` ← `gamedata`·`view`·`persist` ← `match` ← `transport` ← `cmd`. `mapgen`은 `gamedata` 위에 있다: 규칙과 유닛을 서버와 같은 코드(`gamedata.LoadRules`)로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. `gamedata`나 그 아래는 `mapgen`을 쓰지 않는다 (테스트는 결과를 `gamedata`로 읽어 시뮬레이션을 돌려 보고, 육지 상한이 `gamedata`의 한도 안인지 본다). `fieldtest`는 테스트 파일만 import하고, 표준 라이브러리(`reflect`, `fmt`)만 쓴다. 어떤 타입을 검사하는지는 모른다.
 `sim`은 표준 라이브러리 일부만 import하고, 네트워크·Protobuf·YAML을 모른다.
 
 ## 의존성

@@ -1,4 +1,6 @@
 version: v2
+# Empty the output directories first: what the schema no longer has must not stay.
+clean: true
 plugins:
   - local: protoc-gen-go
     out: server/internal/pb
