@@ -69,7 +69,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [product-direction.md](docs/product-direction.md) | 제품 방향: 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 편제·장비·인력 (초안) |
-| [operations-plan.md](docs/operations-plan.md) | 상세 계획: 작전 계층(선 긋기)과 작전 전투의 첫 판 (초안) |
+| [operations-plan.md](docs/operations-plan.md) | 상세 계획: 작전 계층(선 긋기)과 작전 전투의 첫 판 (작전 계층은 구현 중, 첫 판은 초안) |
 | [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 완료) |
 
 ## 원칙
