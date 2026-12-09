@@ -13,24 +13,35 @@ use sim::{Encoder, Engine, State, World};
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
 /// 사단의 5‰에 새 명령을 주며 `step`만 잰다. 명령을 만드는 시간은 재지 않는다.
+///
+/// 재는 구간은 늘 201~400틱이다. 200번마다 미리 돌린 상태로 되돌린다(되돌리는 시간은
+/// 재지 않는다). 그대로 이어 가면 반복이 많을수록 사단이 줄어 틱이 싸지고, 반복 수가
+/// 다른 Go의 벤치와 비교할 수 없다. Go는 `make bench`의 `-benchtime 200x`로 같은
+/// 구간을 잰다.
 fn bench_step(c: &mut Criterion, name: &str, world: World) {
-    let mut script = Script::new(&world, 7);
+    let mut warm_script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(42);
+    let mut warm_state = engine.initial_state(42);
     for _ in 0..200 {
-        let commands = script.commands(&state, 30);
-        engine.step(&mut state, &commands);
+        let commands = warm_script.commands(&warm_state, 30);
+        engine.step(&mut warm_state, &commands);
     }
+    let (mut state, mut script) = (warm_state.clone(), warm_script.clone());
+    let mut ticks = 0;
     c.bench_function(name, |b| {
-        // `iter_custom`은 잴 반복 횟수를 받고 걸린 시간을 돌려받는다. 명령을 만드는 부분을
-        // 재는 시간에서 빼려고 직접 잰다.
+        // `iter_custom`은 잴 반복 횟수를 받고 걸린 시간을 돌려받는다. 명령을 만드는 부분과
+        // 되돌리는 부분을 재는 시간에서 빼려고 직접 잰다.
         b.iter_custom(|iterations| {
             let mut total = Duration::ZERO;
             for _ in 0..iterations {
+                if ticks == 200 {
+                    (state, script, ticks) = (warm_state.clone(), warm_script.clone(), 0);
+                }
                 let commands = script.commands(&state, 5);
                 let start = Instant::now();
                 black_box(engine.step(&mut state, &commands));
                 total += start.elapsed();
+                ticks += 1;
             }
             total
         });

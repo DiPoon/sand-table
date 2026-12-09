@@ -15,21 +15,28 @@ use sim::testkit::Script;
 fn bench_scenario(c: &mut Criterion, scenario: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, scenario).expect("커밋된 시나리오는 읽힌다");
-    let mut script = Script::new(&world, 7);
+    let mut warm_script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(42);
+    let mut warm_state = engine.initial_state(42);
     for _ in 0..200 {
-        let commands = script.commands(&state, 30);
-        engine.step(&mut state, &commands);
+        let commands = warm_script.commands(&warm_state, 30);
+        engine.step(&mut warm_state, &commands);
     }
+    // 늘 201~400틱을 잰다. 이유는 sim의 benches/step.rs에 있다.
+    let (mut state, mut script) = (warm_state.clone(), warm_script.clone());
+    let mut ticks = 0;
     c.bench_function(&format!("step/{scenario}"), |b| {
         b.iter_custom(|iterations| {
             let mut total = Duration::ZERO;
             for _ in 0..iterations {
+                if ticks == 200 {
+                    (state, script, ticks) = (warm_state.clone(), warm_script.clone(), 0);
+                }
                 let commands = script.commands(&state, 5);
                 let start = Instant::now();
                 black_box(engine.step(&mut state, &commands));
                 total += start.elapsed();
+                ticks += 1;
             }
             total
         });

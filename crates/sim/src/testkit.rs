@@ -159,6 +159,7 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
 }
 
 /// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.
+#[derive(Debug, Clone)]
 pub struct Script {
     state: u64,
     factions: u64,
