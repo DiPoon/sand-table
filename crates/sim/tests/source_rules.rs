@@ -27,12 +27,23 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// `word`가 식별자의 일부가 아니라 낱말로 나오는가(`f64`는 찾고 `buf64`는 건너뛴다).
+///
+/// 숫자 리터럴의 접미사(`1.5f64`, `2.0_f64`)도 찾는다. 앞에 붙은 식별자 글자들이 숫자로
+/// 시작하면 식별자가 아니라 숫자의 일부이기 때문이다. clippy의 `float_arithmetic`은 연산자만
+/// 보므로 `2.0_f64.sqrt()` 같은 메서드 호출은 여기서 잡아야 한다.
 fn has_word(line: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
     line.match_indices(word).any(|(at, _)| {
-        let before = line[..at].chars().next_back();
         let after = line[at + word.len()..].chars().next();
-        let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        !ident(before) && !ident(after)
+        if after.is_some_and(ident) {
+            return false;
+        }
+        // 바로 앞에 붙은 식별자 글자들. 비어 있으면 낱말이고, 숫자로 시작하면 리터럴의 접미사다.
+        let prefix: String = line[..at].chars().rev().take_while(|&c| ident(c)).collect();
+        prefix
+            .chars()
+            .last()
+            .is_none_or(|first| first.is_ascii_digit())
     })
 }
 
@@ -69,4 +80,9 @@ fn word_matching() {
     assert!(has_word("let x: f64 = 1;", "f64"));
     assert!(!has_word("let buf64 = 1;", "f64"));
     assert!(!has_word("let f64x = 1;", "f64"));
+    assert!(!has_word("let x_f64 = 1;", "f64"));
+    // 숫자 리터럴의 접미사
+    assert!(has_word("let x = 2.0_f64.sqrt();", "f64"));
+    assert!(has_word("let x = 1.5f64;", "f64"));
+    assert!(has_word("let x = 3f32;", "f32"));
 }
