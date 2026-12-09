@@ -1,0 +1,43 @@
+# 러스트 워크스페이스(workspace). 크레이트들이 한 Cargo.lock과 한 target/을 나눠 쓰고,
+# 공통 설정과 린트(lint)를 여기 한 곳에 둔다. 읽는 순서는 docs/rust-guide.md.
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/data"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "UNLICENSED"
+publish = false
+
+# 크레이트가 기대는 외부 크레이트의 버전을 한 곳에서 정한다.
+# 각 크레이트는 `serde = { workspace = true }`처럼 가져다 쓴다.
+[workspace.dependencies]
+sim = { path = "crates/sim" }
+# no_std에서 쓰려고 기본 기능(alloc, oid)을 끈다. SHA-256 계산만 쓴다.
+sha2 = { version = "0.11.3", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = "3.0.0"
+thiserror = "2.0.21"
+# 벤치는 cargo bench로만 돌리므로 그래프(plotters)와 병렬(rayon)은 끈다.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+# 린트는 docs/rust-plan.md §5.5. CI는 clippy를 `-D warnings`로 돌려 경고도 실패로 본다.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# 부동소수점 연산 금지(docs/tick.md §5). 소스에 f32·f64가 없는지는 sim의 테스트가 따로 본다.
+float_arithmetic = "deny"
+# unwrap 대신 `?`나 이유를 적은 expect를 쓴다. 테스트에서는 clippy.toml이 허용한다.
+unwrap_used = "deny"
+# `as`는 정수를 조용히 잘라 낸다. from·try_from을 쓴다(docs/rust-plan.md §4.1, §10).
+as_conversions = "deny"
+
+[profile.release]
+# 넘침 검사를 릴리스에서도 켠다. 디버그와 릴리스가 다르게 동작하지 않게(docs/rust-plan.md §4.3).
+overflow-checks = true
+
+[profile.bench]
+overflow-checks = true

@@ -1,0 +1,77 @@
+//! # data: 데이터 파일을 읽어 `World`를 만든다
+//!
+//! `data/` 아래의 YAML 파일(state.md §3)을 읽고 검증해 [`sim::World`]를 만든다.
+//! 잘못된 데이터는 판을 시작하기 전에 여기서 막는다: 겹치는 키, 없는 참조, 겹치거나
+//! 자기 자신으로 가는 간선, 범위 밖의 수치, 모르는 필드, 정수 자리의 소수.
+//!
+//! ## 읽는 순서
+//!
+//! 1. [`load`]와 [`load_rules`]: 바깥에서 부르는 두 함수(이 파일).
+//! 2. `files`: YAML 파일의 모양. serde가 파일을 이 구조체들로 읽는다.
+//! 3. `keys`: 문자열 키에 번호를 붙인다. 키의 사전순이라 파일 안의 순서와 무관하다.
+//! 4. `rules` → `map` → `scenario`: 규칙과 유닛, 맵(프로빈스·간선·강·철도·주),
+//!    시나리오(진영·처음 통제·사단)를 차례로 검증해 `World`에 채운다.
+//! 5. [`LoadError`]: 실패의 종류.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use sim::World;
+
+mod error;
+mod files;
+mod keys;
+mod map;
+mod rules;
+mod scenario;
+
+pub use error::LoadError;
+
+/// 맵이 담을 수 있는 주의 수. 주 번호 0이 "없음"이었고 번호가 `u16`이라 65,535개다.
+pub const MAX_STATES: usize = 65_535;
+
+/// 맵이 담을 수 있는 프로빈스의 수(2^24). 클라이언트가 간선을 `a × n + b`로 만든
+/// 부동소수점 키로 찾는데, (2^24)²이 2^53보다 작아야 정확하다.
+pub const MAX_PROVINCES: usize = 1 << 24;
+
+/// `dir`의 `rules.yaml`, `units.yaml`과 시나리오 `scenario`, 그 시나리오의 맵을 읽는다.
+///
+/// `dir`은 보통 레포의 `data/`이고, 시나리오는 `dir/scenarios/<scenario>.yaml`이다.
+pub fn load(dir: &Path, scenario: &str) -> Result<World, LoadError> {
+    let (mut world, rule_keys) = rules::read(dir)?;
+    world.scenario = scenario.to_string();
+    let scenario_file: files::ScenarioFile =
+        read_yaml(&dir.join("scenarios").join(format!("{scenario}.yaml")))?;
+    let map_file: files::MapFile =
+        read_yaml(&dir.join("maps").join(format!("{}.yaml", scenario_file.map)))?;
+
+    let map_keys = map::build(&mut world, &rule_keys, map_file)?;
+    scenario::build(&mut world, &rule_keys, &map_keys, scenario_file)?;
+    Ok(world)
+}
+
+/// `rules.yaml`과 `units.yaml`만 읽는다: 규칙, 지형, 유닛 타입만 있고 맵이 없는 세계.
+///
+/// [`load`]도 이것으로 시작하므로, 맵 생성기가 이 함수로 규칙을 읽으면 서버가 거부하는
+/// 규칙으로는 맵을 만들지 않는다.
+pub fn load_rules(dir: &Path) -> Result<World, LoadError> {
+    let (world, _keys) = rules::read(dir)?;
+    Ok(world)
+}
+
+/// YAML 파일 하나를 읽어 `T`로 바꾼다.
+///
+/// `T: DeserializeOwned`는 "serde가 읽어 만들 수 있고, 읽은 문자열을 빌리지 않는 타입"
+/// 이라는 뜻의 트레이트 경계(trait bound)다. 파일 내용은 이 함수가 끝나면 사라지므로
+/// 빌리지 않는 타입이어야 한다.
+fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
+    let text = fs::read_to_string(path).map_err(|source| LoadError::Read {
+        path: PathBuf::from(path),
+        source,
+    })?;
+    serde_saphyr::from_str(&text).map_err(|source| LoadError::Parse {
+        path: PathBuf::from(path),
+        source: Box::new(source),
+    })
+}

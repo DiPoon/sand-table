@@ -1,0 +1,7 @@
+# 툴체인을 안정판 하나에 고정한다. rustup이 이 파일을 보고 맞는 버전을 내려받는다.
+# 올릴 때는 이 줄과 Cargo.toml의 rust-version을 함께 바꾼다.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

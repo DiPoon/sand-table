@@ -2,3 +2,5 @@
 # output with the committed files byte for byte: keep the data files LF in
 # every checkout, whatever core.autocrlf says.
 data/**/*.yaml text eol=lf
+# The Go engine wrote the reference runs with LF; keep them byte for byte.
+testdata/** text eol=lf

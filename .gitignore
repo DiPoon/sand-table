@@ -3,3 +3,4 @@ var/
 *.test
 *.out
 .idea/
+/target/

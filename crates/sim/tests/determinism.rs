@@ -1,0 +1,205 @@
+//! 결정론과 인코딩 테스트(tick.md §8). 격자 세계로 돈다. 샘플 시나리오가 필요한 것
+//! (골든 해시)은 로더가 있는 `data` 크레이트의 테스트에 있다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::fs;
+use std::path::PathBuf;
+
+use sim::testkit::reference::{parse, replay};
+use sim::testkit::{Script, grid};
+use sim::{
+    Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash, Order, ProvinceId,
+    State, World,
+};
+
+/// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
+fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> (State, Vec<Hash>) {
+    let mut script = Script::new(&world, script_seed);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(seed);
+    let mut hashes = Vec::with_capacity(ticks);
+    for _ in 0..ticks {
+        let commands = script.commands(&state, 30);
+        engine.step(&mut state, &commands);
+        hashes.push(state.hash());
+    }
+    (state, hashes)
+}
+
+fn reference_dir() -> PathBuf {
+    // CARGO_MANIFEST_DIR은 이 크레이트의 디렉토리(crates/sim)다.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference")
+}
+
+#[test]
+fn same_input_same_hashes() {
+    let (_, a) = run(grid(12, 8, 3, 20), 42, 7, 1500);
+    let (_, b) = run(grid(12, 8, 3, 20), 42, 7, 1500);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn seed_changes_the_result() {
+    let (_, a) = run(grid(12, 8, 3, 20), 1, 7, 1500);
+    let (_, b) = run(grid(12, 8, 3, 20), 2, 7, 1500);
+    assert_ne!(
+        a.last(),
+        b.last(),
+        "different seeds gave the same hash: randomness unused"
+    );
+}
+
+/// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
+/// SHA-256. Go 엔진에서 뽑은 값(docs/m2-plan.md §11)과 같아야 한다.
+#[test]
+fn trajectory_matches_go() {
+    let world = grid(12, 8, 3, 20);
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(42);
+    let mut trajectory = Encoder::new();
+    for _ in 0..1500 {
+        let commands = script.commands(&state, 30);
+        engine.step(&mut state, &commands);
+        for d in &state.divisions {
+            trajectory.u32(d.id.0);
+            trajectory.u32(d.location.0);
+            trajectory.i32(d.org);
+            trajectory.i32(d.strength);
+            trajectory.bool(d.retreating);
+        }
+    }
+    let bytes = trajectory.into_bytes();
+    assert_eq!(bytes.len(), 764_082);
+    assert_eq!(
+        state.divisions.len(),
+        18,
+        "42 of 60 divisions die in this run"
+    );
+    assert_eq!(
+        Hash::of(&bytes).to_string(),
+        "47547d88c3a8116fc5142dd401208ba34e54ce21485b88da75525bfeb2164f9e"
+    );
+}
+
+/// Go 엔진으로 뽑은 격자 판 셋을 틱마다 대조한다.
+#[test]
+fn every_tick_matches_go_on_the_grid() {
+    let mut checked = 0;
+    for entry in fs::read_dir(reference_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.starts_with("grid-12x8-3-20-") {
+            continue;
+        }
+        let run = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(run.ticks.len(), 1500, "{name}");
+        if let Err(m) = replay(grid(12, 8, 3, 20), &run) {
+            panic!("{name}: first mismatch at tick {}: {}", m.tick, m.what);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+/// 중간에 인코딩하고 디코딩한 상태로 새 엔진에서 이어 가도 해시가 같다.
+#[test]
+fn snapshot_round_trip_continues_the_same_game() {
+    let (_, want) = run(grid(12, 8, 3, 20), 42, 7, 600);
+    let world = grid(12, 8, 3, 20);
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(42);
+    for (i, expected) in want.iter().enumerate() {
+        if i % 97 == 0 {
+            let bytes = state.to_bytes();
+            let decoded = State::decode(&bytes).unwrap();
+            assert_eq!(decoded, state);
+            assert_eq!(decoded.to_bytes(), bytes, "re-encoding changed the bytes");
+            state = decoded;
+            engine = Engine::new(world.clone());
+        }
+        let commands = script.commands(&state, 30);
+        engine.step(&mut state, &commands);
+        assert_eq!(state.hash(), *expected, "tick {}", i + 1);
+    }
+}
+
+#[test]
+fn decode_rejects_broken_input() {
+    let (state, _) = run(grid(12, 8, 3, 20), 42, 7, 50);
+    let bytes = state.to_bytes();
+    for n in [0, 3, bytes.len() / 2, bytes.len() - 1] {
+        assert!(
+            State::decode(&bytes[..n]).is_err(),
+            "truncated to {n} bytes"
+        );
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
+    let mut other_format = bytes.clone();
+    other_format[0] = 9;
+    assert_eq!(
+        State::decode(&other_format),
+        Err(DecodeError::UnknownFormat(9))
+    );
+}
+
+/// 모든 필드가 0이 아닌 값인 상태가 왕복한다. 필드 하나라도 인코딩에서 빠지면 다르다.
+/// (필드를 더하고 인코딩에 넣지 않으면 애초에 컴파일되지 않는다: codec.rs의 설명.)
+#[test]
+fn every_field_survives_a_round_trip() {
+    let (mut state, _) = run(grid(12, 8, 3, 20), 42, 7, 300);
+    let d = state
+        .divisions
+        .iter_mut()
+        .find(|d| d.path.len() >= 2)
+        .expect("a moving division");
+    d.retreating = true;
+    d.attack_role = Some(sim::Role::Front);
+    d.defense_role = Some(sim::Role::Reserve);
+    d.progress = 1234;
+    let decoded = State::decode(&state.to_bytes()).unwrap();
+    assert_eq!(decoded, state);
+}
+
+#[test]
+fn command_round_trip() {
+    let command = Command {
+        faction: FactionId::new(3).unwrap(),
+        order: Order::Move {
+            division: DivisionId(77),
+            destination: ProvinceId(1234),
+        },
+    };
+    let mut encoder = Encoder::new();
+    command.encode(&mut encoder);
+    let bytes = encoder.into_bytes();
+    assert_eq!(bytes, [3, 1, 77, 0, 0, 0, 0xd2, 0x04, 0, 0]);
+    let mut decoder = Decoder::new(&bytes);
+    assert_eq!(Command::decode(&mut decoder).unwrap(), command);
+    decoder.finish().unwrap();
+
+    let mut bad_kind = bytes.clone();
+    bad_kind[1] = 9;
+    assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
+}
+
+/// 데이터 해시는 세계의 어느 값이 바뀌어도 바뀐다.
+#[test]
+fn data_hash_sees_changes() {
+    let world = grid(4, 3, 2, 2);
+    let base = world.data_hash();
+    let mut changed = world.clone();
+    changed.rules.attrition += 1;
+    assert_ne!(changed.data_hash(), base);
+    let mut changed = world.clone();
+    changed.provinces[5].edges[0].rail = Some(1);
+    assert_ne!(changed.data_hash(), base);
+    let mut changed = world;
+    changed.factions[0].capital = Some(ProvinceId(0));
+    assert_ne!(changed.data_hash(), base);
+}
