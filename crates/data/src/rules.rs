@@ -97,7 +97,7 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
     p.range(
         "supply.max_range",
         r.supply_max_range,
-        r.supply_full_range + 1,
+        r.supply_full_range.saturating_add(1),
         1_000_000,
     );
     p.range("supply.attrition", r.attrition, 0, 1_000_000);

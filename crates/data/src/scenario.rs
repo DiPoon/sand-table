@@ -3,7 +3,7 @@
 use sim::{Faction, FactionId, InitialDivision, ProvinceId, UnitTypeId, World};
 
 use crate::LoadError;
-use crate::files::{FactionFile, ScenarioFile};
+use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::map::MapKeys;
 use crate::rules::RuleKeys;
 
@@ -30,7 +30,7 @@ pub(crate) fn build(
         let index = factions.get(&f.id).expect("Keys는 이 목록에서 만들었다");
         let id = FactionId::from_index(index);
         assign_territory(world, map_keys, f, id)?;
-        let capital = match &f.capital {
+        let capital = match key_or_none(&f.capital) {
             None => None,
             Some(key) => Some(capital(world, map_keys, f, id, key)?),
         };

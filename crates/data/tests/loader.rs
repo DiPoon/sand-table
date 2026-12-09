@@ -346,6 +346,21 @@ fn bad_maps_and_scenarios_are_refused() {
             "its faction controls",
             true,
         ),
+        // 강과 철도가 없는 프로빈스를 가리키면 항목 전체를 보인다(Go 로더와 같은 문구).
+        (
+            "river to nowhere",
+            "  - [b, c, large]",
+            "  - [b, q, large]",
+            "river 0: unknown province in [b q large]",
+            false,
+        ),
+        (
+            "railway to nowhere",
+            "  - [a, b, 1]",
+            "  - [a, q, 1]",
+            "railway 0: unknown province in [a q 1]",
+            false,
+        ),
     ];
     for (name, from, to, want, in_scenario) in cases {
         let (mut map, mut scenario) = (BASE_MAP.to_string(), BASE_SCENARIO.to_string());
@@ -393,6 +408,13 @@ fn bad_rules_are_refused() {
             r#"unit type "infantry": speed = 0 out of range"#,
         ),
         ("units.yaml", "width: 20", "widht: 20", "unknown field"),
+        // 범위 검사의 하한을 계산하다 넘치지 않는다(멈추지 않고 오류로 알린다).
+        (
+            "rules.yaml",
+            "full_range: 80",
+            "full_range: 9223372036854775807",
+            "supply.full_range",
+        ),
     ];
     for (file, from, to, want) in cases {
         match load_with_rules(file, from, to) {
@@ -419,6 +441,54 @@ fn file_order_does_not_change_the_world() {
     let b = load_with(&reordered_map, &reordered_scenario).unwrap();
     assert_eq!(a, b);
     assert_eq!(a.data_hash(), b.data_hash());
+}
+
+/// 큰 맵도 읽힌다. YAML 크레이트의 기본 한도(노드 25만 개, 이벤트 100만 개)에 걸리면
+/// 로더의 한도(`MAX_PROVINCES`)보다 한참 작은 맵에서 멈춘다. 프로빈스 3만 개를 한 줄로
+/// 이은 맵은 노드가 50만 개쯤이다.
+#[test]
+fn a_large_map_loads() {
+    const N: usize = 30_000;
+    let mut map = String::from("provinces:\n");
+    for i in 0..N {
+        map.push_str(&format!(
+            "  - {{id: p{i:05}, name: P, terrain: plains, pos: [{i}, 0]}}\n"
+        ));
+    }
+    map.push_str("edges:\n");
+    for i in 1..N {
+        map.push_str(&format!("  - [p{:05}, p{i:05}, 40]\n", i - 1));
+    }
+    let scenario = "
+map: m
+factions:
+  - {id: west, name: West, provinces: [p00000]}
+  - {id: east, name: East, provinces: [p00001]}
+";
+    let w = load_with(&map, scenario).unwrap();
+    assert_eq!(w.provinces.len(), N);
+}
+
+/// 좌표가 없는 프로빈스는 Go 로더처럼 거부한다. 빠진 좌표를 (0, 0)으로 채우지 않는다.
+#[test]
+fn a_province_needs_a_position() {
+    let map = BASE_MAP.replacen(", pos: [40, 0]", "", 1);
+    let e = load_with(&map, BASE_SCENARIO).err().unwrap();
+    assert!(
+        e.to_string()
+            .contains(r#"province "b": pos must be [x, y]"#),
+        "{e}"
+    );
+}
+
+/// 빈 문자열로 적은 "없음"(`state: ""`, `capital: ""`)은 적지 않은 것과 같다. Go 로더와 같다.
+#[test]
+fn empty_string_means_none() {
+    let map = BASE_MAP.replacen("pos: [60, 40]}", "pos: [60, 40], state: \"\"}", 1);
+    let scenario = BASE_SCENARIO.replacen("capital: d, ", "capital: \"\", ", 1);
+    let w = load_with(&map, &scenario).unwrap();
+    assert_eq!(w.province(province(&w, "x")).region, None);
+    assert_eq!(w.factions[0].capital, None); // east
 }
 
 #[test]

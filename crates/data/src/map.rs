@@ -3,7 +3,7 @@
 use sim::{Edge, Province, ProvinceId, Region, RegionId, River, TerrainId, World};
 
 use crate::error::Problems;
-use crate::files::{MapFile, ProvinceFile, RiverFile, StateFile};
+use crate::files::{MapFile, ProvinceFile, RiverFile, StateFile, key_or_none};
 use crate::keys::Keys;
 use crate::rules::RuleKeys;
 use crate::{LoadError, MAX_PROVINCES, MAX_STATES};
@@ -59,6 +59,12 @@ fn provinces(
                 f.id, f.terrain
             ))
         })?;
+        let Some([x, y]) = f.pos else {
+            return Err(LoadError::invalid(format!(
+                "province {:?}: pos must be [x, y]",
+                f.id
+            )));
+        };
         let passable = world.terrains[terrain].passable;
         if f.hub && !passable {
             return Err(LoadError::invalid(format!(
@@ -66,7 +72,7 @@ fn provinces(
                 f.id
             )));
         }
-        let region = match &f.state {
+        let region = match key_or_none(&f.state) {
             None => None,
             Some(key) => {
                 let index = states.get(key).ok_or_else(|| {
@@ -96,8 +102,8 @@ fn provinces(
             key: f.id.clone(),
             name: f.name.clone(),
             terrain: TerrainId(u16::try_from(terrain).expect("지형 수는 위에서 제한했다")),
-            x: f.pos[0],
-            y: f.pos[1],
+            x,
+            y,
             hub: f.hub,
             region,
             victory_points: f.vp,
@@ -156,10 +162,12 @@ fn find_pair(
     n: usize,
     a_key: &str,
     b_key: &str,
+    value: &str,
 ) -> Result<(ProvinceId, ProvinceId), LoadError> {
     let (Some(a), Some(b)) = (keys.get(a_key), keys.get(b_key)) else {
+        // 항목 전체를 `[a b 값]`으로 보인다. Go 로더의 문구와 같다.
         return Err(LoadError::invalid(format!(
-            "{what} {n}: unknown province in [{a_key} {b_key}]"
+            "{what} {n}: unknown province in [{a_key} {b_key} {value}]"
         )));
     };
     let (a, b) = (ProvinceId::from_index(a), ProvinceId::from_index(b));
@@ -189,11 +197,11 @@ fn add_rivers(
     rivers: &[(String, String, RiverFile)],
 ) -> Result<(), LoadError> {
     for (n, (a_key, b_key, kind)) in rivers.iter().enumerate() {
-        let (a, b) = find_pair(world, keys, "river", n, a_key, b_key)?;
-        let river = match kind {
-            RiverFile::Small => River::Small,
-            RiverFile::Large => River::Large,
+        let (river, name) = match kind {
+            RiverFile::Small => (River::Small, "small"),
+            RiverFile::Large => (River::Large, "large"),
         };
+        let (a, b) = find_pair(world, keys, "river", n, a_key, b_key, name)?;
         if world.edge(a, b).is_some_and(|e| e.river.is_some()) {
             return Err(LoadError::invalid(format!(
                 "river {n}: duplicate river on [{a_key} {b_key}]"
@@ -215,7 +223,7 @@ fn add_railways(
     railways: &[(String, String, i64)],
 ) -> Result<(), LoadError> {
     for (n, (a_key, b_key, level)) in railways.iter().enumerate() {
-        let (a, b) = find_pair(world, keys, "railway", n, a_key, b_key)?;
+        let (a, b) = find_pair(world, keys, "railway", n, a_key, b_key, &level.to_string())?;
         let level = u8::try_from(*level)
             .ok()
             .filter(|l| (1..=10).contains(l))

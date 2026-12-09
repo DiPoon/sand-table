@@ -7,20 +7,24 @@ use std::path::PathBuf;
 /// 데이터를 읽지 못한 이유.
 ///
 /// `thiserror`의 `#[derive(Error)]`가 표준 `Error` 트레이트를, `#[error("…")]`가 오류
-/// 문구(`Display`)를 만들어 준다. 문구의 `{path}`, `{0}`은 필드를 가리킨다.
+/// 문구(`Display`)를 만들어 준다. 문구의 `{reason}`, `{0}`은 필드를 가리킨다.
+///
+/// 원인(`reason`)은 문구에 담고, `Error::source`로 다시 내보내지 않는다. thiserror는
+/// 이름이 `source`인 필드를 원인으로 내보내는데, 그러면 원인의 사슬을 찍는 쪽
+/// (anyhow의 `{:#}` 따위)에서 같은 문장이 두 번 나온다. 그래서 필드 이름을 `reason`으로 둔다.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     /// 파일을 열거나 읽지 못했다.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {reason}", path.display())]
     Read {
         /// 읽으려던 파일.
         path: PathBuf,
         /// 운영체제가 알린 이유.
-        source: io::Error,
+        reason: io::Error,
     },
     /// YAML이 아니거나, 파일의 모양이 맞지 않는다: 모르는 필드, 겹치는 키, 정수 자리의
     /// 소수나 문자열, 원소 수가 틀린 목록.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {reason}", path.display())]
     Parse {
         /// 읽으려던 파일.
         path: PathBuf,
@@ -28,7 +32,7 @@ pub enum LoadError {
         ///
         /// 오류 값 자체가 커서 `Box`로 힙에 둔다. 그래야 `Result<World, LoadError>`가
         /// 작게 유지된다(clippy의 `result_large_err`).
-        source: Box<serde_saphyr::Error>,
+        reason: Box<serde_saphyr::Error>,
     },
     /// 모양은 맞지만 내용이 틀렸다: 범위 밖의 수치, 없는 참조, 겹치는 키 따위.
     /// 문구는 Go 로더와 같다.

@@ -10,6 +10,11 @@
 
 use serde::Deserialize;
 
+/// 적지 않은 키와 빈 문자열(`state: ""`)을 똑같이 "없음"으로 본다. Go 로더와 같다.
+pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
+    key.as_deref().filter(|k| !k.is_empty())
+}
+
 /// `rules.yaml`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -100,9 +105,12 @@ pub(crate) struct ProvinceFile {
     pub name: String,
     pub terrain: String,
     /// `[x, y]`(km). 원소가 둘이 아니면 serde가 거부한다.
-    pub pos: [i32; 2],
+    ///
+    /// 구조체의 `#[serde(default)]`는 빠진 필드를 기본값으로 채운다. 좌표는 빠지면 (0, 0)이
+    /// 되어 버리므로 `Option`으로 읽고, 빠졌으면 `map` 모듈이 거부한다.
+    pub pos: Option<[i32; 2]>,
     pub hub: bool,
-    /// 속한 주. 없으면 바다, 호수, 또는 주가 없는 맵.
+    /// 속한 주. 없으면 바다, 호수, 또는 주가 없는 맵. 빈 문자열도 없음이다([`key_or_none`]).
     pub state: Option<String>,
     pub vp: i32,
 }
@@ -142,6 +150,7 @@ pub(crate) struct ScenarioFile {
 pub(crate) struct FactionFile {
     pub id: String,
     pub name: String,
+    /// 수도. 빈 문자열도 없음이다([`key_or_none`]).
     pub capital: Option<String>,
     /// 처음에 통제하는 프로빈스.
     pub provinces: Vec<String>,

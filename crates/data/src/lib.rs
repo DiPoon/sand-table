@@ -66,12 +66,20 @@ pub fn load_rules(dir: &Path) -> Result<World, LoadError> {
 /// 이라는 뜻의 트레이트 경계(trait bound)다. 파일 내용은 이 함수가 끝나면 사라지므로
 /// 빌리지 않는 타입이어야 한다.
 fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
-    let text = fs::read_to_string(path).map_err(|source| LoadError::Read {
+    let text = fs::read_to_string(path).map_err(|reason| LoadError::Read {
         path: PathBuf::from(path),
-        source,
+        reason,
     })?;
-    serde_saphyr::from_str(&text).map_err(|source| LoadError::Parse {
+    // serde-saphyr는 기본으로 문서 하나의 크기에 한도(노드 25만 개 등)를 둔다. 그 한도면
+    // 프로빈스 1만 1천 개쯤의 맵에서 멈춘다. 로더는 내용으로 한도를 둔다(MAX_PROVINCES,
+    // MAX_STATES 따위). 그래서 크기 한도는 끈다. 데이터 파일은 레포에 커밋한 것이고, Go
+    // 로더에도 크기 한도는 없었다. 별칭(alias)을 부풀리는 공격을 막는 한도는 그대로 둔다.
+    // `Options`는 필드가 나중에 늘 수 있다고 표시된(`#[non_exhaustive]`) 구조체라
+    // 기본값을 만든 뒤 필드 하나만 바꾼다.
+    let mut options = serde_saphyr::Options::default();
+    options.budget = None;
+    serde_saphyr::from_str_with_options(&text, options).map_err(|reason| LoadError::Parse {
         path: PathBuf::from(path),
-        source: Box::new(source),
+        reason: Box::new(reason),
     })
 }
