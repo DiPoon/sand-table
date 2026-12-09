@@ -24,7 +24,7 @@
 
 ## 실행
 
-필요한 것: Go 1.26.5 이상, Node.js 22.12 이상과 npm.
+필요한 것: Go 1.26.5 이상, Node.js 22.12 이상과 npm. 러스트로 다시 쓰는 중인 서버 코드(`crates/`)를 빌드하려면 rustup(툴체인은 `rust-toolchain.toml`이 정한다).
 
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 서버 실행 파일(bin/)
@@ -45,11 +45,11 @@ cd server
 테스트:
 
 ```sh
-make test                  # 서버: 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end
+make test                  # 서버(Go와 러스트): 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end
 cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 빠뜨린 필드, 좌표 계산, 재접속
 ```
 
-PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
+PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트(Go와 러스트)는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
 
 터미널 클라이언트, 리플레이 검증, 개발 서버, 브라우저 종단 테스트는 [docs/README.md](docs/README.md#실행)에 있습니다.
 
@@ -70,7 +70,8 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 편제·장비·인력 (초안) |
 | [operations-plan.md](docs/operations-plan.md) | 상세 계획: 작전 계층(선 긋기)과 작전 전투의 첫 판 (초안) |
-| [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (초안) |
+| [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (R1 구현) |
+| [rust-guide.md](docs/rust-guide.md) | 러스트 코드 읽기 안내서: 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
 | [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 완료) |
 
 ## 원칙
