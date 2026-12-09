@@ -53,7 +53,7 @@
 | `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `Faction::capital` | 6장 |
 | `Result<T, E>`와 `?` | 성공 또는 오류. `?`는 오류면 바로 돌려준다 | `codec.rs`의 `Decoder`, `data/src/lib.rs`의 `load` | 9장 |
 | `enum`과 `match` | 종류마다 다른 데이터를 담는 타입. `match`가 모든 종류를 다루지 않으면 컴파일되지 않는다 | `command.rs`의 `Order`, `engine.rs`의 `check` | 6장 |
-| `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 19장 |
+| `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 6장(6.3절) |
 | 새 타입(newtype) | 정수 하나를 감싼 구조체. 프로빈스 번호와 사단 번호를 섞어 쓰면 컴파일되지 않는다 | `id.rs` | 20장 |
 | `NonZeroU8` | 0이 될 수 없는 정수. `Option`이 0을 `None`의 표시로 쓸 수 있어 크기가 늘지 않는다 | `id.rs`의 `FactionId` | 표준 라이브러리 문서 |
 | 구조체와 `impl` | 데이터와 그 데이터의 메서드 | `state.rs`의 `Division`, `impl Division` | 5장 |
@@ -106,7 +106,7 @@
 
 ### Go 엔진과 같다는 것
 
-러스트 엔진은 Go 엔진과 같은 판을 낸다. Go로 뽑아 커밋한 기준 자료 `testdata/reference/`(세계 셋 × 실행 셋, 1,500틱)를 틱마다 대조한다: 상태 해시, 거부한 명령, 소멸한 사단, 세계의 데이터 해시. 어긋나면 처음 어긋난 틱을 알려 준다. 대조하는 테스트는 `sim/tests/determinism.rs`(격자)와 `data/tests/scenarios.rs`(샘플 시나리오, 생성 맵)에 있다.
+러스트 엔진은 Go 엔진과 같은 판을 낸다. Go로 뽑아 커밋한 기준 자료 `testdata/reference/`(세계 넷 × 실행 셋 = 12판, 1,500틱. 세계는 샘플 시나리오, 생성 맵, 보병뿐인 격자, 폭이 20·50·10인 유닛이 섞인 격자)를 틱마다 대조한다: 상태 해시, 거부한 명령, 소멸한 사단, 세계의 데이터 해시. 어긋나면 처음 어긋난 틱을 알려 준다. 대조하는 테스트는 `sim/tests/determinism.rs`(격자)와 `data/tests/scenarios.rs`(샘플 시나리오, 생성 맵)에 있다.
 
 ### 오류를 다루는 방식
 

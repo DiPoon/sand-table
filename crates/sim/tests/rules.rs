@@ -375,3 +375,71 @@ fn new_order_keeps_progress_only_on_the_same_first_leg() {
     engine.step(&mut state, &[move_to(1, 1, 0)]); // 반대쪽
     assert_eq!(state.divisions[0].progress, 4000);
 }
+
+/// 폭 `width`, 합류 확률 `reinforce_chance`‰인 보병을 유닛 타입으로 더하고 그 번호를 준다.
+fn add_unit(world: &mut World, width: i64, reinforce_chance: i64) -> u16 {
+    let mut unit = infantry();
+    unit.key = format!("w{width}");
+    unit.width = width;
+    unit.reinforce_chance = reinforce_chance;
+    world.unit_types.push(unit);
+    u16::try_from(world.unit_types.len() - 1).unwrap()
+}
+
+/// 진영 `f`의 사단을 유닛 타입 `unit`으로 `at`에 놓는다.
+fn place_unit(world: &mut World, f: u8, unit: u16, at: u32) {
+    place(world, f, at);
+    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(unit);
+}
+
+/// 새 전투의 전선은 번호 순으로 채우되, 들어가지 않는 사단은 건너뛰고 다음 사단을 본다.
+/// 한도 60에 폭 50·20·10이면 50은 전선, 20은 들어가지 않아 예비대, 10은 전선이다.
+#[test]
+fn new_front_skips_a_division_that_does_not_fit() {
+    let mut world = line(5, 2);
+    world.terrains[0].combat_width = 60;
+    let wide = add_unit(&mut world, 50, 0);
+    let middle = add_unit(&mut world, 20, 0);
+    let narrow = add_unit(&mut world, 10, 0);
+    place_unit(&mut world, 1, wide, 1); // 사단 1
+    place_unit(&mut world, 1, middle, 1); // 사단 2
+    place_unit(&mut world, 1, narrow, 1); // 사단 3
+    place(&mut world, 2, 2); // 방어: 사단 4
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    engine.step(
+        &mut state,
+        &[move_to(1, 1, 2), move_to(1, 2, 2), move_to(1, 3, 2)],
+    );
+    let role = |id| division(&state, id).unwrap().attack_role;
+    assert_eq!(
+        [role(1), role(2), role(3)],
+        [Some(Role::Front), Some(Role::Reserve), Some(Role::Front)]
+    );
+}
+
+/// 이어지는 전투의 예비대도 번호 순으로 보되, 자리가 모자란 예비대는 건너뛰고 다음
+/// 예비대가 합류한다. 전선에 폭 50이 서 있고 한도 60일 때, 새로 온 폭 20(번호가 앞)과
+/// 폭 10 가운데 10만 합류한다. 합류 확률은 1000‰로 두어 난수와 무관하게 한다.
+#[test]
+fn reserves_skip_one_that_does_not_fit() {
+    let mut world = line(5, 2);
+    world.terrains[0].combat_width = 60;
+    let wide = add_unit(&mut world, 50, 1000);
+    let middle = add_unit(&mut world, 20, 1000);
+    let narrow = add_unit(&mut world, 10, 1000);
+    place_unit(&mut world, 1, wide, 1); // 사단 1
+    place_unit(&mut world, 1, middle, 1); // 사단 2
+    place_unit(&mut world, 1, narrow, 1); // 사단 3
+    place(&mut world, 2, 2); // 방어: 사단 4
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    engine.step(&mut state, &[move_to(1, 1, 2)]); // 폭 50 혼자 전투를 연다
+    assert!(state.provinces[2].in_battle);
+    engine.step(&mut state, &[move_to(1, 2, 2), move_to(1, 3, 2)]); // 이어지는 전투에 합류
+    let role = |id| division(&state, id).unwrap().attack_role;
+    assert_eq!(
+        [role(1), role(2), role(3)],
+        [Some(Role::Front), Some(Role::Reserve), Some(Role::Front)]
+    );
+}

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use sim::testkit::reference::{parse, replay};
-use sim::testkit::{Script, grid};
+use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
     Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash, Order, ProvinceId,
     State, World,
@@ -84,24 +84,29 @@ fn trajectory_matches_go() {
     );
 }
 
-/// Go 엔진으로 뽑은 격자 판 셋을 틱마다 대조한다.
+/// Go 엔진으로 뽑은 격자 판 여섯(보병뿐인 격자 셋, 폭이 섞인 격자 셋)을 틱마다 대조한다.
 #[test]
-fn every_tick_matches_go_on_the_grid() {
+fn every_tick_matches_go_on_the_grids() {
     let mut checked = 0;
     for entry in fs::read_dir(reference_dir()).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.starts_with("grid-12x8-3-20-") {
+        // 폭이 같은 보병뿐인 격자와, 폭이 다른 유닛이 섞인 격자.
+        let world = if name.starts_with("grid-12x8-3-20-") {
+            grid(12, 8, 3, 20)
+        } else if name.starts_with("grid-mixed-12x8-3-20-") {
+            mixed_grid()
+        } else {
             continue;
-        }
+        };
         let run = parse(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(run.ticks.len(), 1500, "{name}");
-        if let Err(m) = replay(grid(12, 8, 3, 20), &run) {
+        if let Err(m) = replay(world, &run) {
             panic!("{name}: first mismatch at tick {}: {}", m.tick, m.what);
         }
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 6);
 }
 
 /// 중간에 인코딩하고 디코딩한 상태로 새 엔진에서 이어 가도 해시가 같다.

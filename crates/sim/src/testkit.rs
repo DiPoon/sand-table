@@ -158,6 +158,44 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
     world
 }
 
+/// [`grid`]`(12, 8, 3, 20)`에 폭이 다른 유닛 셋(20, 50, 10)을 번갈아 놓은 세계.
+///
+/// 커밋된 데이터의 유닛은 모두 폭이 20이라, 전선을 채울 때 "들어가지 않는 사단은
+/// 건너뛰고 다음 사단을 본다"가 갈리는 판이 없다. 이 세계가 그 판을 만든다. Go 쪽의
+/// `reference_test.go`의 `mixedGrid`와 같은 세계다.
+pub fn mixed_grid() -> World {
+    let mut world = grid(12, 8, 3, 20);
+    world.scenario = String::from("grid-mixed-12x8");
+    world.unit_types.push(UnitType {
+        key: String::from("heavy"),
+        name: String::from("Heavy"),
+        max_strength: 8000,
+        max_org: 900,
+        attack: 90,
+        defense: 150,
+        speed: 3,
+        org_recovery: 9,
+        width: 50,
+        reinforce_chance: 300,
+    });
+    world.unit_types.push(UnitType {
+        key: String::from("light"),
+        name: String::from("Light"),
+        max_strength: 4000,
+        max_org: 700,
+        attack: 40,
+        defense: 100,
+        speed: 6,
+        org_recovery: 12,
+        width: 10,
+        reinforce_chance: 500,
+    });
+    for (i, division) in world.initial_divisions.iter_mut().enumerate() {
+        division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));
+    }
+    world
+}
+
 /// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.
 #[derive(Debug, Clone)]
 pub struct Script {

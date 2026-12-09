@@ -23,7 +23,7 @@ import (
 //
 // File format, one line per item, fields separated by single spaces:
 //
-//	world <scenario>              the world: a scenario under data/, or grid-12x8-3-20
+//	world <scenario>              the world: a scenario under data/, grid-12x8-3-20 or grid-mixed-12x8-3-20
 //	data <hex>                    sim.HashWorld of the world
 //	run <seed> <script seed> <rate> <ticks>
 //	initial <hex>                 hash of the initial state
@@ -45,6 +45,7 @@ func TestWriteReference(t *testing.T) {
 		{"sample", loadScenario(t, "sample")},
 		{"generated", loadScenario(t, "generated")},
 		{"grid-12x8-3-20", simtest.Grid(12, 8, 3, 20)},
+		{"grid-mixed-12x8-3-20", mixedGrid()},
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -55,6 +56,24 @@ func TestWriteReference(t *testing.T) {
 			writeRun(t, filepath.Join(dir, name), wd.file, wd.w, r.seed, r.script, r.rate, 1500)
 		}
 	}
+}
+
+// mixedGrid is simtest.Grid(12, 8, 3, 20) with units of three widths (20, 50,
+// 10) placed in turn, so that filling a front line has to skip a division that
+// does not fit and look at the next one. The committed data has only width 20.
+func mixedGrid() *sim.World {
+	w := simtest.Grid(12, 8, 3, 20)
+	w.Scenario = "grid-mixed-12x8"
+	w.UnitTypes = append(w.UnitTypes,
+		sim.UnitType{Key: "heavy", Name: "Heavy", MaxStrength: 8000, MaxOrg: 900,
+			Attack: 90, Defense: 150, Speed: 3, OrgRecovery: 9, Width: 50, ReinforceChance: 300},
+		sim.UnitType{Key: "light", Name: "Light", MaxStrength: 4000, MaxOrg: 700,
+			Attack: 40, Defense: 100, Speed: 6, OrgRecovery: 12, Width: 10, ReinforceChance: 500},
+	)
+	for i := range w.InitDivisions {
+		w.InitDivisions[i].Type = sim.UnitTypeID(i % 3)
+	}
+	return w
 }
 
 func loadScenario(t *testing.T, name string) *sim.World {

@@ -133,13 +133,13 @@ impl Encoder {
     }
 
     /// 배열이나 문자열의 길이.
-    pub fn len(&mut self, len: usize) {
+    pub fn write_len(&mut self, len: usize) {
         self.u32(u32::try_from(len).expect("길이는 u32에 들어간다"));
     }
 
     /// 문자열: 바이트 길이 뒤에 UTF-8 바이트.
     pub fn str(&mut self, s: &str) {
-        self.len(s.len());
+        self.write_len(s.len());
         self.bytes.extend_from_slice(s.as_bytes());
     }
 }
@@ -219,7 +219,7 @@ impl<'a> Decoder<'a> {
     /// 배열의 길이. 원소마다 적어도 `min_element_size`바이트가 남아 있어야 한다.
     ///
     /// 망가진 입력이 큰 길이를 적어 큰 할당을 일으키지 못하게 미리 확인한다.
-    pub fn len(&mut self, min_element_size: usize) -> Result<usize, DecodeError> {
+    pub fn read_len(&mut self, min_element_size: usize) -> Result<usize, DecodeError> {
         let len = usize::try_from(self.u32()?).map_err(|_| DecodeError::Truncated)?;
         let needed = len
             .checked_mul(min_element_size)
@@ -232,7 +232,7 @@ impl<'a> Decoder<'a> {
 
     /// 문자열.
     pub fn str(&mut self) -> Result<String, DecodeError> {
-        let len = self.len(1)?;
+        let len = self.read_len(1)?;
         let (head, tail) = self.rest.split_at(len);
         self.rest = tail;
         let s = core::str::from_utf8(head).map_err(|_| DecodeError::Invalid("UTF-8 string"))?;
@@ -277,7 +277,7 @@ impl State {
         encoder.u64(*tick);
         encoder.u64(*seed);
         encoder.u32(*next_division_id);
-        encoder.len(provinces.len());
+        encoder.write_len(provinces.len());
         for province in provinces {
             let ProvinceState {
                 controller,
@@ -286,7 +286,7 @@ impl State {
             encoder.u8(faction_code(*controller));
             encoder.bool(*in_battle);
         }
-        encoder.len(divisions.len());
+        encoder.write_len(divisions.len());
         for division in divisions {
             division.encode(encoder);
         }
@@ -314,7 +314,7 @@ impl State {
         let tick = d.u64()?;
         let seed = d.u64()?;
         let next_division_id = d.u32()?;
-        let province_count = d.len(2)?;
+        let province_count = d.read_len(2)?;
         let mut provinces = Vec::with_capacity(province_count);
         for _ in 0..province_count {
             provinces.push(ProvinceState {
@@ -322,8 +322,9 @@ impl State {
                 in_battle: d.bool()?,
             });
         }
-        // 사단 하나는 적어도 40바이트다(이름과 경로가 비어 있을 때).
-        let division_count = d.len(40)?;
+        // 사단 하나는 적어도 42바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8).
+        let division_count = d.read_len(42)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
@@ -367,7 +368,7 @@ impl Division {
         encoder.bool(*retreating);
         encoder.u8(role_code(*attack_role));
         encoder.u8(role_code(*defense_role));
-        encoder.len(path.len());
+        encoder.write_len(path.len());
         for province in path {
             encoder.u32(province.0);
         }
@@ -386,7 +387,7 @@ impl Division {
         let retreating = d.bool()?;
         let attack_role = decode_role(d.u8()?)?;
         let defense_role = decode_role(d.u8()?)?;
-        let path_len = d.len(4)?;
+        let path_len = d.read_len(4)?;
         let mut path = alloc::collections::VecDeque::with_capacity(path_len);
         for _ in 0..path_len {
             path.push_back(ProvinceId(d.u32()?));
@@ -465,24 +466,24 @@ impl World {
         e.u32(FORMAT);
         e.str(scenario);
         encode_rules(&mut e, rules);
-        e.len(terrains.len());
+        e.write_len(terrains.len());
         for terrain in terrains {
             encode_terrain(&mut e, terrain);
         }
-        e.len(unit_types.len());
+        e.write_len(unit_types.len());
         for unit in unit_types {
             encode_unit_type(&mut e, unit);
         }
-        e.len(provinces.len());
+        e.write_len(provinces.len());
         for province in provinces {
             encode_province(&mut e, province);
         }
         // 주: "없음" 항목(주도 −1, 나머지 0) 뒤에 주들.
-        e.len(regions.len() + 1);
+        e.write_len(regions.len() + 1);
         e.str("");
         e.str("");
         e.i32(-1);
-        e.len(0);
+        e.write_len(0);
         e.i64(0);
         e.i32(0);
         e.i32(0);
@@ -490,7 +491,7 @@ impl World {
             encode_region(&mut e, region);
         }
         // 진영: "없음" 항목 뒤에 진영들.
-        e.len(factions.len() + 1);
+        e.write_len(factions.len() + 1);
         e.str("");
         e.str("");
         e.bool(false);
@@ -502,11 +503,11 @@ impl World {
             e.bool(capital.is_some());
             e.i32(capital.map_or(0, province_as_i32));
         }
-        e.len(initial_control.len());
+        e.write_len(initial_control.len());
         for controller in initial_control {
             e.u8(faction_code(*controller));
         }
-        e.len(initial_divisions.len());
+        e.write_len(initial_divisions.len());
         for division in initial_divisions {
             let InitialDivision {
                 faction,
@@ -625,7 +626,7 @@ fn encode_province(e: &mut Encoder, province: &Province) {
     e.bool(*hub);
     e.u16(region.map_or(0, RegionId::get));
     e.i32(*victory_points);
-    e.len(edges.len());
+    e.write_len(edges.len());
     for edge in edges {
         let Edge {
             to,
@@ -657,7 +658,7 @@ fn encode_region(e: &mut Encoder, region: &Region) {
     e.str(key);
     e.str(name);
     e.i32(province_as_i32(*capital));
-    e.len(provinces.len());
+    e.write_len(provinces.len());
     for p in provinces {
         e.u32(p.0);
     }
@@ -693,6 +694,6 @@ mod tests {
         e.u32(u32::MAX);
         let bytes = e.into_bytes();
         let mut d = Decoder::new(&bytes);
-        assert_eq!(d.len(40), Err(DecodeError::Truncated));
+        assert_eq!(d.read_len(42), Err(DecodeError::Truncated));
     }
 }
