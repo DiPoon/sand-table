@@ -133,7 +133,7 @@ make test-rust                     # 위의 형식 검사, 린트, 테스트를 
 cargo build -p sim --target wasm32-unknown-unknown       # sim이 브라우저용으로도 빌드되는지
 ```
 
-기준 자료를 다시 뽑는 것은 Go가 있는 동안만 된다(규칙을 일부러 바꾸는 날에는 러스트 엔진으로 뽑는다, [rust-plan.md §6](rust-plan.md)).
+기준 자료를 다시 뽑는 것은 Go가 있는 동안만 된다(규칙을 일부러 바꾸는 날에는 러스트 엔진으로 뽑는다, [rust-plan.md §6](rust-plan.md)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 일부러 바꾼 것이면 아래 명령으로 다시 뽑아 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
 
 ```sh
 cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/sim -run TestWriteReference

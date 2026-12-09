@@ -21,6 +21,10 @@ use crate::engine::Engine;
 use crate::id::{DivisionId, FactionId, ProvinceId};
 use crate::world::World;
 
+/// 기준 자료를 다시 뽑는 명령. 레포의 루트에서 돈다(docs/rust-guide.md §4).
+pub const REGENERATE: &str = "cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference \
+                              go test -count=1 ./internal/sim -run TestWriteReference";
+
 /// 기준 자료 파일 하나: 한 세계에서 한 번 돌린 판.
 #[derive(Debug)]
 pub struct Run {
@@ -147,10 +151,18 @@ pub struct Mismatch {
 /// 처음 어긋난 틱에서 멈추고 그 틱을 알려 준다.
 pub fn replay(world: World, run: &Run) -> Result<(), Mismatch> {
     let data_hash = world.data_hash().to_string();
+    // 데이터 해시가 다르면 엔진이 아니라 세계가 바뀐 것이다: 맵을 다시 만들었거나
+    // 데이터 파일을 고쳤다. 일부러 바꾼 것이면 기준 자료를 다시 뽑으면 되므로, 그 명령을
+    // 실패 메시지에 넣는다.
     if data_hash != run.data_hash {
         return Err(Mismatch {
             tick: 0,
-            what: format!("data hash {data_hash}, want {}", run.data_hash),
+            what: format!(
+                "data hash {data_hash}, want {}: the world changed after testdata/reference \
+                 was written. If that was on purpose (a regenerated map, edited data), write \
+                 the reference again with the Go engine: {REGENERATE}",
+                run.data_hash
+            ),
         });
     }
     let mut engine = Engine::new(world);
