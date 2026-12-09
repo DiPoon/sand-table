@@ -129,7 +129,7 @@ cargo doc --open                   # 문서 주석으로 만든 문서를 브라
 cargo bench -p sim                 # 벤치(criterion). 결과는 target/criterion/
 cargo fmt --all                    # 형식을 맞춘다
 cargo clippy --workspace --all-targets -- -D warnings   # 린트. 경고도 실패로 본다(CI와 같다)
-make test-rust                     # 위의 형식 검사, 린트, 테스트를 CI와 같게 한 번에
+make test-rust                     # CI의 rust 작업과 같게 한 번에: 형식, 린트, 테스트, 문서, wasm32 빌드
 cargo build -p sim --target wasm32-unknown-unknown       # sim이 브라우저용으로도 빌드되는지
 ```
 

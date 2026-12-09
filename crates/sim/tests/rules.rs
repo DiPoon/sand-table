@@ -376,6 +376,18 @@ fn new_order_keeps_progress_only_on_the_same_first_leg() {
     assert_eq!(state.divisions[0].progress, 4000);
 }
 
+/// 경로 찾기는 세계에 없는 번호를 받아도 멈추지 않고 "경로 없음"이다.
+#[test]
+fn find_path_with_an_unknown_province_is_none() {
+    let mut engine = Engine::new(line(4, 4));
+    assert_eq!(engine.find_path(ProvinceId(0), ProvinceId(999_999)), None);
+    assert_eq!(engine.find_path(ProvinceId(u32::MAX), ProvinceId(1)), None);
+    assert_eq!(
+        engine.find_path(ProvinceId(0), ProvinceId(2)),
+        Some([ProvinceId(1), ProvinceId(2)].into())
+    );
+}
+
 /// 폭 `width`, 합류 확률 `reinforce_chance`‰인 보병을 유닛 타입으로 더하고 그 번호를 준다.
 fn add_unit(world: &mut World, width: i64, reinforce_chance: i64) -> u16 {
     let mut unit = infantry();

@@ -284,13 +284,22 @@ fn regions(
                 .push(ProvinceId::from_index(index));
         }
     }
+    // 연결 검사의 "가 본 곳" 표는 한 번만 만들어 주마다 다시 쓴다. 주마다 맵 크기의 표를
+    // 새로 만들면 주가 많은 큰 맵에서 검사가 (주의 수 × 프로빈스의 수)가 된다.
+    let mut seen = vec![false; world.provinces.len()];
     for (index, region) in regions.iter().enumerate() {
-        check_region(world, RegionId::from_index(index), region)?;
+        check_region(world, RegionId::from_index(index), region, &mut seen)?;
     }
     Ok(regions)
 }
 
-fn check_region(world: &World, id: RegionId, region: &Region) -> Result<(), LoadError> {
+/// 주 하나를 검사한다. `seen`은 모두 `false`인 채로 받고, 모두 `false`로 되돌려 놓는다.
+fn check_region(
+    world: &World,
+    id: RegionId,
+    region: &Region,
+    seen: &mut [bool],
+) -> Result<(), LoadError> {
     if region.provinces.is_empty() {
         return Err(LoadError::invalid(format!(
             "state {:?} has no provinces",
@@ -315,7 +324,6 @@ fn check_region(world: &World, id: RegionId, region: &Region) -> Result<(), Load
     }
 
     // 한 덩어리인가: 주도에서 주 안으로만 걸어 모든 프로빈스에 닿는가(너비 우선 탐색).
-    let mut seen = vec![false; world.provinces.len()];
     seen[region.capital.index()] = true;
     let mut queue = std::collections::VecDeque::from([region.capital]);
     let mut reached = 1;
@@ -328,6 +336,10 @@ fn check_region(world: &World, id: RegionId, region: &Region) -> Result<(), Load
                 queue.push_back(edge.to);
             }
         }
+    }
+    // 걸어 본 곳은 모두 이 주의 프로빈스다. 그 칸만 되돌리면 표 전체가 다시 비어 있다.
+    for p in &region.provinces {
+        seen[p.index()] = false;
     }
     if reached != region.provinces.len() {
         return Err(LoadError::invalid(format!(

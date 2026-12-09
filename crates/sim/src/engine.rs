@@ -189,13 +189,23 @@ impl Engine {
         result
     }
 
-    /// 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나 `from`과
-    /// `to`가 같으면 `None`이다.
+    /// 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나, `from`과
+    /// `to`가 같거나, 둘 가운데 하나가 이 세계에 없는 번호면 `None`이다.
     pub fn find_path(&mut self, from: ProvinceId, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
+        // 와이어에서 온 번호일 수 있다(`ProvinceId`의 설명). 범위 밖이면 경로가 없는 것이다.
+        let provinces = self.world.provinces.len();
+        if from.index() >= provinces || to.index() >= provinces {
+            return None;
+        }
         self.pathfinder.find(&self.world, from, to)
     }
 
     /// 지금 상태에서 진영 `faction`이 프로빈스 `province`에서 받는 보급 수준(‰).
+    ///
+    /// # Panics
+    ///
+    /// `faction`이나 `province`가 이 세계에 없는 번호이거나, `state`가 이 엔진의 세계에서
+    /// 만든 상태가 아니면(프로빈스 수가 다르면) 멈춘다. 확인된 번호로만 부른다.
     pub fn supply_level(&mut self, state: &State, faction: FactionId, province: ProvinceId) -> i32 {
         self.supply.refresh(&self.world, &state.provinces);
         self.supply.level(faction, province)

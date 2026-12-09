@@ -320,6 +320,7 @@ overflow-checks = true
 - **린트를 셋 더하고 하나는 뺐다.** §5.5의 예시에 `as_conversions`(§4.1과 §10의 "`as`를 쓰지 않는다"를 컴파일러가 지키게)를 더했고, `clippy.toml`에 `disallowed-types`(HashMap, HashSet)와 테스트에서 `unwrap`·`expect` 허용을 넣었다. 처음 넣었던 `std_instead_of_core`는 뺐다: `sim`은 이미 `no_std`라 뜻이 없고, `std`를 쓰는 테스트와 벤치에서 오류만 냈다. 통합 테스트 파일은 맨 위에 `#![allow(clippy::unwrap_used)]`를 둔다. clippy의 "테스트에서 허용"은 `#[test]` 함수에만 닿고, 테스트 파일의 도우미 함수에는 닿지 않는다.
 - **Makefile의 `test`와 `bench`를 `test-go`·`test-rust`, `bench-go`·`bench-rust`로 나눴다.** `make test`와 `make bench`는 둘 다 돈다(§9).
 - **CI의 러스트 작업은 서드파티 액션 없이 돈다.** 세 러너 이미지에 rustup이 있어서, `rustup toolchain install`이 `rust-toolchain.toml`의 툴체인과 구성 요소, wasm32 타깃을 설치한다. 캐시는 `actions/cache`.
+- **CI가 기준 자료가 낡지 않았는지 본다(PR #5 네 번째 리뷰).** `server` 작업의 x64 리눅스에서 Go 엔진으로 `testdata/reference`를 다시 뽑아 커밋된 것과 바이트까지 같은지 본다. 그러지 않으면 Go의 `sim`을 고치고 기준 자료를 다시 뽑지 않았을 때, 데이터 해시는 그대로라 러스트 대조가 낡은 자료와 맞아 통과한다. `make test-rust`도 CI의 `rust` 작업과 같게 문서와 wasm32 빌드까지 돈다.
 
 **Go 로더와 다른 점 (러스트 쪽이 더 엄격하다)**
 

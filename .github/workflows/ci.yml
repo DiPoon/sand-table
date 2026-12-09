@@ -49,6 +49,16 @@ jobs:
       - run: go mod tidy -diff
         if: matrix.os == 'ubuntu-24.04'
         working-directory: server
+      # The Rust engine is checked against testdata/reference, tick by tick.
+      # Those runs must still be what the Go engine gives, or a change to Go
+      # would leave the Rust check passing against stale runs.
+      - name: The committed reference runs are what the Go engine gives
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/sim -run TestWriteReference
+          git add --intent-to-add ../testdata/reference
+          git diff --exit-code -- ../testdata/reference
+        working-directory: server
 
   # The Rust rewrite (docs/rust-plan.md §9). It must get the same hashes as the
   # Go engine on all three: the tests replay testdata/reference tick by tick.

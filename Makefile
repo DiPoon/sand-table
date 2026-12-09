@@ -4,18 +4,21 @@ NODE_BIN := $(CURDIR)/client/node_modules/.bin
 .PHONY: test test-go test-rust race bench bench-go bench-rust build client client-dev client-sync proto tools
 
 # Both servers while the Rust rewrite is under way (docs/rust-plan.md §9).
-# -count=1 runs the tests even if they passed before: Go would take that result
-# from its cache after a change to data/, which is outside the server module.
 test: test-go test-rust
 
+# -count=1 runs the tests even if they passed before: Go would take that result
+# from its cache after a change to data/, which is outside the server module.
 test-go:
 	cd server && go vet ./... && go test -count=1 ./...
 
-# The same checks as CI: format, lints as errors, tests.
+# The same checks as CI's rust job: format, lints as errors, tests, docs with
+# warnings as errors, and sim built for the browser.
 test-rust:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo test --workspace --locked
+	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
+	cargo build -p sim --target wasm32-unknown-unknown --locked
 
 race:
 	cd server && go test -race -count=1 ./...
