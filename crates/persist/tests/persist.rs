@@ -9,7 +9,7 @@ use std::path::Path;
 
 use persist::{
     CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    load_latest_snapshot, read_log, read_snapshot, replay, set_aside_snapshots_after,
+    load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
     snapshot_files, verify_dir, write_snapshot,
 };
 use sim::testkit::{Script, grid};
@@ -365,4 +365,35 @@ fn verify_dir_checks_every_snapshot_against_the_replay() {
         ),
         "{result:?}"
     );
+}
+
+/// 헤더만 읽기: 레코드가 망가져도 헤더는 읽히고, 망가진 앞부분은 `read_log`와 같은 오류다.
+#[test]
+fn the_header_reads_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 100, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let mut bytes = fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0x40;
+    fs::write(&path, &bytes).unwrap();
+    assert!(read_log(&path).is_err());
+    assert_eq!(read_header(&path).unwrap(), header(&world()));
+
+    let cases: [(&str, &[u8]); 3] = [
+        ("plain text", b"this is not a command log at all"),
+        ("cut after the magic", b"STLOG1\n\0\x01"),
+        ("empty", b""),
+    ];
+    for (name, bytes) in cases {
+        fs::write(&path, bytes).unwrap();
+        let from_header = read_header(&path).unwrap_err().to_string();
+        let from_log = read_log(&path).unwrap_err().to_string();
+        assert_eq!(from_header, from_log, "{name}");
+    }
+    let missing = dir.path().join("missing.log");
+    assert!(matches!(
+        read_header(&missing),
+        Err(PersistError::Io { .. })
+    ));
 }

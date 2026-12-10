@@ -202,18 +202,18 @@ impl Room {
             snapshot_interval,
             speeds,
         } = config;
-        // 영속성을 끈 판도 같은 설정을 받는다(Go 서버와 같다).
-        if speeds.is_empty() || speeds.contains(&Duration::ZERO) {
-            return Err(OpenError::Config(
-                "each speed level needs a tick interval of at least 1 ms",
-            ));
-        }
+        // 영속성을 끈 판도 같은 설정을 받는다(Go 서버와 같다. 검사의 순서도 같다).
         if hash_interval == 0
             || snapshot_interval == 0
             || !snapshot_interval.is_multiple_of(hash_interval)
         {
             return Err(OpenError::Config(
                 "the snapshot interval must be a positive multiple of the hash interval",
+            ));
+        }
+        if speeds.is_empty() || speeds.contains(&Duration::ZERO) {
+            return Err(OpenError::Config(
+                "each speed level needs a tick interval of at least 1 ms",
             ));
         }
         let header = Header {

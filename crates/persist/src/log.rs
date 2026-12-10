@@ -180,30 +180,23 @@ pub struct LogContents {
 
 /// 로그 파일의 헤더만 읽는다. 레코드가 망가진 로그에서도 무엇의 로그인지는 알 수 있다.
 ///
-/// 로그는 끝없이 커질 수 있으므로(persistence.md §7) 파일 전체가 아니라 앞부분만 읽는다:
-/// 매직, 헤더 틀의 길이, 그 길이만큼의 본문과 체크섬.
+/// 로그는 끝없이 커질 수 있으므로(persistence.md §7) 파일 전체가 아니라 앞의
+/// [`HEADER_READ_LIMIT`]바이트만 읽는다. 헤더(방 이름, 시나리오 이름, 시드, 해시)는 그보다
+/// 훨씬 작다. 읽은 바이트는 [`read_log`]와 같은 함수로 해석하므로 오류도 같다.
 pub fn read_header(path: &Path) -> Result<Header, PersistError> {
     let io = |e| PersistError::io(path, e);
-    let mut file = File::open(path).map_err(io)?;
-    let mut start = [0u8; MAGIC.len() + 4];
-    // 매직과 길이 칸조차 없는 파일은 로그가 아니다.
-    if file.read_exact(&mut start).is_err() {
-        return Err(PersistError::NotALog(path.to_path_buf()));
-    }
-    let (_, len) = start.split_at(MAGIC.len());
-    let len = u32::from_le_bytes(len.try_into().expect("길이 칸은 4바이트다"));
-    let len = usize::try_from(len).map_err(|_| PersistError::CorruptHeader(path.to_path_buf()))?;
-    // 헤더는 작다. 길이 칸이 터무니없으면 읽으려 들지 않는다.
-    if len > 64 << 10 {
-        return Err(PersistError::CorruptHeader(path.to_path_buf()));
-    }
-    let mut bytes = start.to_vec();
-    bytes.resize(start.len() + len + 4, 0);
-    if file.read_exact(&mut bytes[start.len()..]).is_err() {
-        return Err(PersistError::CorruptHeader(path.to_path_buf()));
-    }
+    let mut bytes = Vec::new();
+    // `take`는 읽는 쪽에 상한을 씌운다. 파일이 더 길어도 그만큼에서 멈춘다.
+    File::open(path)
+        .map_err(io)?
+        .take(HEADER_READ_LIMIT)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
     Ok(split_header(path, &bytes)?.0)
 }
+
+/// [`read_header`]가 읽는 앞부분의 길이: 매직, 틀의 길이 칸, 본문 64KiB, 체크섬.
+pub const HEADER_READ_LIMIT: u64 = 8 + 4 + (64 << 10) + 4;
 
 /// 매직과 헤더를 읽고, 헤더와 그 뒤(레코드들)를 돌려준다.
 ///
