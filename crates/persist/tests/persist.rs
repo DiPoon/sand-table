@@ -447,7 +447,10 @@ fn both_readers_agree_at_the_header_limit() {
     fs::write(&path, bytes).unwrap();
     assert!(read_header(&path).is_ok());
     // 전체를 읽는 쪽도 헤더를 받아들이고, 레코드가 아닌 꼬리는 끝이 잘린 것으로 본다.
-    assert!(read_log(&path).is_ok());
+    let log = read_log(&path).unwrap();
+    assert!(log.records.is_empty());
+    let file_len = fs::metadata(&path).unwrap().len();
+    assert_eq!(log.valid_len, file_len - 1000);
 
     handmade_log(&path, MAX_HEADER_LEN + 1);
     assert!(matches!(
