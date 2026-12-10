@@ -29,7 +29,9 @@ pub mod replay;
 pub mod snapshot;
 
 pub use error::PersistError;
-pub use log::{CommandLog, Header, LogContents, OpenedLog, Record, read_header, read_log};
+pub use log::{
+    CommandLog, Header, LogContents, MAX_HEADER_LEN, OpenedLog, Record, read_header, read_log,
+};
 pub use replay::{Report, replay, verify_dir};
 pub use snapshot::{
     Snapshot, load_latest_snapshot, read_snapshot, set_aside_snapshots_after, snapshot_files,

@@ -19,6 +19,10 @@ use crate::frame;
 /// 명령 로그 파일의 맨 앞 8바이트.
 const MAGIC: &[u8; 8] = b"STLOG1\n\0";
 
+/// 헤더 본문의 가장 긴 길이(64KiB). 방 이름과 시나리오 이름이 몇백 바이트를 넘을 일이 없어
+/// 넉넉하다. 이 상한이 있어 [`read_header`]가 로그의 앞부분만 읽을 수 있다.
+pub const MAX_HEADER_LEN: usize = 64 << 10;
+
 /// `COMMANDS` 레코드의 종류 번호.
 const COMMANDS: u8 = 1;
 /// `HASH` 레코드의 종류 번호.
@@ -180,23 +184,27 @@ pub struct LogContents {
 
 /// 로그 파일의 헤더만 읽는다. 레코드가 망가진 로그에서도 무엇의 로그인지는 알 수 있다.
 ///
-/// 로그는 끝없이 커질 수 있으므로(persistence.md §7) 파일 전체가 아니라 앞의
-/// [`HEADER_READ_LIMIT`]바이트만 읽는다. 헤더(방 이름, 시나리오 이름, 시드, 해시)는 그보다
-/// 훨씬 작다. 읽은 바이트는 [`read_log`]와 같은 함수로 해석하므로 오류도 같다.
+/// 로그는 끝없이 커질 수 있으므로(persistence.md §7) 파일 전체가 아니라 헤더가 차지할 수
+/// 있는 가장 긴 앞부분만 읽는다. 헤더의 본문은 [`MAX_HEADER_LEN`]을 넘을 수 없다: 만들 때
+/// ([`CommandLog::create`])도, 읽을 때([`read_log`])도 그보다 긴 헤더를 거부한다. 그래서 이
+/// 앞부분만으로 [`read_log`]와 같은 함수로 해석할 수 있고, 오류도 늘 같다.
 pub fn read_header(path: &Path) -> Result<Header, PersistError> {
     let io = |e| PersistError::io(path, e);
     let mut bytes = Vec::new();
     // `take`는 읽는 쪽에 상한을 씌운다. 파일이 더 길어도 그만큼에서 멈춘다.
     File::open(path)
         .map_err(io)?
-        .take(HEADER_READ_LIMIT)
+        .take(header_read_limit())
         .read_to_end(&mut bytes)
         .map_err(io)?;
     Ok(split_header(path, &bytes)?.0)
 }
 
-/// [`read_header`]가 읽는 앞부분의 길이: 매직, 틀의 길이 칸, 본문 64KiB, 체크섬.
-pub const HEADER_READ_LIMIT: u64 = 8 + 4 + (64 << 10) + 4;
+/// [`read_header`]가 읽는 앞부분의 길이: 매직, 틀의 길이 칸, 가장 긴 본문, 체크섬.
+fn header_read_limit() -> u64 {
+    let len = MAGIC.len() + 4 + MAX_HEADER_LEN + 4;
+    u64::try_from(len).expect("64KiB 남짓은 u64에 들어간다")
+}
 
 /// 매직과 헤더를 읽고, 헤더와 그 뒤(레코드들)를 돌려준다.
 ///
@@ -207,6 +215,7 @@ fn split_header<'a>(path: &Path, bytes: &'a [u8]) -> Result<(Header, &'a [u8]), 
         .strip_prefix(MAGIC.as_slice())
         .ok_or_else(|| PersistError::NotALog(path.to_path_buf()))?;
     frame::split(rest)
+        .filter(|(payload, _)| payload.len() <= MAX_HEADER_LEN)
         .and_then(|(payload, rest)| Some((Header::decode(payload)?, rest)))
         .ok_or_else(|| PersistError::CorruptHeader(path.to_path_buf()))
 }
@@ -291,7 +300,13 @@ pub struct OpenedLog {
 
 impl CommandLog {
     /// 새 로그를 만든다. 파일이 이미 있으면 실패한다.
+    /// 헤더의 본문이 [`MAX_HEADER_LEN`]보다 길면(방 이름이나 시나리오 이름이 터무니없이
+    /// 길면) 파일을 만들지 않고 거부한다.
     pub fn create(path: &Path, header: &Header) -> Result<CommandLog, PersistError> {
+        let encoded = header.encode();
+        if encoded.len() > MAX_HEADER_LEN {
+            return Err(PersistError::HeaderTooLarge(path.to_path_buf()));
+        }
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -303,7 +318,7 @@ impl CommandLog {
             buffer: Vec::new(),
         };
         let mut start = MAGIC.to_vec();
-        frame::append(&mut start, &header.encode());
+        frame::append(&mut start, &encoded);
         log.file
             .write_all(&start)
             .map_err(|e| PersistError::io(path, e))?;

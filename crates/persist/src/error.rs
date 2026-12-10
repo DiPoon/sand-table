@@ -25,6 +25,10 @@ pub enum PersistError {
     #[error("{0}: corrupt header")]
     CorruptHeader(PathBuf),
 
+    /// 새 로그의 헤더가 너무 길다(`MAX_HEADER_LEN`). 방 이름이나 시나리오 이름이 너무 길다.
+    #[error("{0}: the log header is too long; use a shorter match ID or scenario name")]
+    HeaderTooLarge(PathBuf),
+
     /// 로그 가운데의 레코드가 망가졌고, 그 뒤에 멀쩡한 레코드가 있다(persistence.md §5의 4).
     #[error(
         "{path}: the record at byte {offset} is corrupt, and intact records follow it; \

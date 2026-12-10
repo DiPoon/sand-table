@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    CommandLog, Header, LOG_FILE, MAX_HEADER_LEN, PersistError, Record, SNAPSHOT_DIR, Snapshot,
     load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
     snapshot_files, verify_dir, write_snapshot,
 };
@@ -396,4 +396,34 @@ fn the_header_reads_alone() {
         read_header(&missing),
         Err(PersistError::Io { .. })
     ));
+}
+
+/// 헤더 뒤가 길고 망가져 있어도 헤더는 읽힌다.
+///
+/// "앞부분만 읽는다"는 결과로는 드러나지 않는다(전체를 읽어도 같은 헤더가 나온다). 그것은
+/// `read_header`의 `take`와, 만들 때 긴 헤더를 거부하는 아래 테스트가 지킨다.
+#[test]
+fn the_header_reads_despite_a_long_damaged_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 10, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(std::iter::repeat_n(0xa5, 2 * MAX_HEADER_LEN));
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(read_header(&path).unwrap(), header(&world()));
+}
+
+/// 너무 긴 헤더(방 이름)는 로그를 만들 때 거부한다. 그래서 헤더만 읽는 쪽과 전체를 읽는
+/// 쪽이 어긋날 수 없다.
+#[test]
+fn a_header_longer_than_the_limit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let mut too_long = header(&world());
+    too_long.match_id = "m".repeat(MAX_HEADER_LEN + 1);
+    assert!(matches!(
+        CommandLog::create(&path, &too_long),
+        Err(PersistError::HeaderTooLarge(_))
+    ));
+    assert!(!path.exists());
 }
