@@ -1,0 +1,116 @@
+//! `sandtable-replay`를 실제로 돌린다: 온전한 판은 OK, 망가진 로그와 어긋난 해시는 FAILED.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use persist::{CommandLog, Header, LOG_FILE, Record};
+use sim::testkit::Script;
+use sim::{Engine, Hash, SIM_VERSION};
+
+fn data_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+/// 샘플 시나리오로 300틱의 로그를 쓴다. `spoil`이 참이면 틱 120의 `HASH` 레코드에 틀린
+/// 해시를 적는다(틀은 온전하다: 체크섬이 맞는다).
+fn write_match(dir: &Path, spoil: bool) {
+    let world = data::load(&data_dir(), "sample").unwrap();
+    let header = Header {
+        sim_version: SIM_VERSION,
+        match_id: "default".into(),
+        scenario: "sample".into(),
+        seed: 42,
+        data_hash: world.data_hash(),
+    };
+    let mut log = CommandLog::create(&dir.join(LOG_FILE), &header).unwrap();
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(header.seed);
+    for _ in 0..300 {
+        let commands = script.commands(&state, 30);
+        if !commands.is_empty() {
+            log.append_commands(state.tick + 1, &commands).unwrap();
+        }
+        engine.step(&mut state, &commands);
+        if state.tick.is_multiple_of(24) {
+            let hash = if spoil && state.tick == 120 {
+                Hash([7; 32])
+            } else {
+                state.hash()
+            };
+            log.append(&Record::Hash {
+                tick: state.tick,
+                hash,
+            })
+            .unwrap();
+        }
+    }
+    log.sync().unwrap();
+}
+
+fn replay(dir: &Path) -> (Option<i32>, String) {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = Command::new(env!("CARGO_BIN_EXE_sandtable-replay"))
+        .arg("--data")
+        .arg(data_dir())
+        .arg("--dir")
+        .arg(dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&stdout).into_owned() + &String::from_utf8_lossy(&stderr);
+    (status.code(), text)
+}
+
+#[test]
+fn an_intact_match_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    write_match(dir.path(), false);
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        text.contains("OK: ") && text.contains("12 hashes"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wrong_hash_is_reported_at_its_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    write_match(dir.path(), true);
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("FAILED: state hash mismatch at tick 120"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_damaged_record_in_the_middle_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    write_match(dir.path(), false);
+    let path = dir.path().join(LOG_FILE);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let third = bytes.len() / 3;
+    bytes[third] ^= 0x40;
+    std::fs::write(&path, bytes).unwrap();
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("FAILED: ") && text.contains("is corrupt"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_directory_without_a_log_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(2), "{text}");
+}

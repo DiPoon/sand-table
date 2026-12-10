@@ -49,13 +49,14 @@ jobs:
       - run: go mod tidy -diff
         if: matrix.os == 'ubuntu-24.04'
         working-directory: server
-      # The Rust engine is checked against testdata/reference, tick by tick.
-      # Those runs must still be what the Go engine gives, or a change to Go
-      # would leave the Rust check passing against stale runs.
+      # The Rust engine and views are checked against testdata/reference, tick
+      # by tick. Those runs must still be what the Go engine gives, or a change
+      # to Go would leave the Rust check passing against stale runs.
       - name: The committed reference runs are what the Go engine gives
         if: matrix.os == 'ubuntu-24.04'
         run: |
           SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/sim -run TestWriteReference
+          SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/view -run TestWriteViewReference
           git add --intent-to-add ../testdata/reference
           git diff --exit-code -- ../testdata/reference
         working-directory: server
@@ -95,9 +96,9 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      - name: sim builds for the browser
+      - name: sim and view build for the browser
         if: matrix.os == 'ubuntu-24.04'
-        run: cargo build -p sim --target wasm32-unknown-unknown --locked
+        run: cargo build -p sim -p view --target wasm32-unknown-unknown --locked
 
   client:
     runs-on: ubuntu-24.04
@@ -122,21 +123,43 @@ jobs:
         working-directory: client
       - run: npm run build
         working-directory: client
+      # protoc-gen-prost, which `make tools` installs with cargo, is kept
+      # between runs: building it takes about a minute.
+      - run: rustup toolchain install
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/protoc-gen-prost
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: protoc-gen-prost-${{ runner.os }}-${{ hashFiles('Makefile', 'rust-toolchain.toml') }}
       - run: make tools proto
         env:
           GOTOOLCHAIN: auto # as it is locally: buf needs a newer Go than the server
       - name: The committed generated code is what the schema gives
         run: git add --intent-to-add . && git diff --exit-code
 
+  # The web client against the Rust server (docs/rust-plan.md section 6, R3).
+  # Go still builds the map generator.
   e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - run: rustup toolchain install
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-release-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-node@v7
         with:
           node-version: 24

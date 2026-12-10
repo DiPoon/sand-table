@@ -73,9 +73,11 @@ fn seed_changes_the_result() {
 fn every_tick_matches_go_on_the_committed_scenarios() {
     let mut checked = 0;
     let dir = repo().join("testdata/reference");
+    // 판의 파일만 본다. `views/`는 뷰의 기준 자료다(view 크레이트의 테스트가 본다).
     let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file())
         .collect();
     entries.sort();
     for path in entries {

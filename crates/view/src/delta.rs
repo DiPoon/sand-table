@@ -1,0 +1,147 @@
+//! 두 뷰의 차이(protocol.md §5).
+
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use sim::{Death, DivisionId, ProvinceId};
+
+use crate::view::{DivisionView, ProvinceView, View};
+
+/// 한 틱의 뷰를 다음 틱의 뷰로 바꾸는 차이.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delta {
+    /// 다음 틱.
+    pub tick: u64,
+    /// 값이 바뀐 프로빈스. 프로빈스 번호 순.
+    pub provinces: Vec<ProvinceUpdate>,
+    /// 새로 보이거나 값이 바뀐 사단. 레코드를 통째로 싣는다. 사단 번호 순.
+    pub divisions: Vec<DivisionView>,
+    /// 뷰에서 사라진 사단. 사단 번호 순.
+    pub removed: Vec<Removed>,
+}
+
+/// 프로빈스 하나의 새 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvinceUpdate {
+    /// 프로빈스.
+    pub id: ProvinceId,
+    /// 새 값.
+    pub view: ProvinceView,
+}
+
+/// 뷰에서 사라진 사단.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removed {
+    /// 사단.
+    pub division: DivisionId,
+    /// 왜 사라졌는가.
+    pub reason: RemoveReason,
+}
+
+/// 사단이 뷰에서 사라진 이유. 와이어의 `RemoveReason`과 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveReason {
+    /// 소멸했고, 보는 쪽이 그 순간을 볼 수 있었다. 자기 사단은 늘 이것이다.
+    Destroyed,
+    /// 시야에서 벗어났다. 그 뒤의 생사는 알 수 없다.
+    OutOfSight,
+}
+
+impl Delta {
+    /// `previous`에서 `current`로 가는 차이. `deaths`는 그 사이의 틱에 소멸한 사단이다
+    /// ([`sim::StepResult::deaths`], 사단 번호 순).
+    ///
+    /// 두 뷰의 사단 목록은 모두 번호 순이므로, 두 목록을 앞에서부터 함께 훑어 한 번에
+    /// 비교한다(병합 정렬의 병합과 같은 방식).
+    pub fn between(previous: &View, current: &View, deaths: &[Death]) -> Delta {
+        let provinces = current
+            .provinces
+            .iter()
+            .zip(&previous.provinces)
+            .enumerate()
+            .filter(|(_, (now, before))| now != before)
+            .map(|(index, (&view, _))| ProvinceUpdate {
+                id: ProvinceId::from_index(index),
+                view,
+            })
+            .collect();
+
+        let mut divisions = Vec::new();
+        let mut removed = Vec::new();
+        let (old, new) = (&previous.divisions, &current.divisions);
+        // i는 앞 뷰, j는 뒤 뷰에서 다음에 볼 칸이다. 둘 중 번호가 작은 쪽을 먼저 다룬다.
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() || j < new.len() {
+            let order = match (old.get(i), new.get(j)) {
+                (Some(a), Some(b)) => a.id.cmp(&b.id),
+                (Some(_), None) => Ordering::Less,
+                (None, _) => Ordering::Greater,
+            };
+            match order {
+                // 앞 뷰에만 있다: 사라졌다.
+                Ordering::Less => {
+                    removed.push(Removed {
+                        division: old[i].id,
+                        reason: removal_reason(&old[i], current, deaths),
+                    });
+                    i += 1;
+                }
+                // 뒤 뷰에만 있다: 새로 보인다.
+                Ordering::Greater => {
+                    divisions.push(new[j].clone());
+                    j += 1;
+                }
+                // 둘 다 있다: 바뀌었으면 싣는다.
+                Ordering::Equal => {
+                    if old[i] != new[j] {
+                        divisions.push(new[j].clone());
+                    }
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        Delta {
+            tick: current.tick,
+            provinces,
+            divisions,
+            removed,
+        }
+    }
+}
+
+/// 뷰에서 사라진 사단을 어떻게 알릴지 정한다.
+///
+/// 보는 쪽이 볼 수 없던 죽음은 드러내지 않는다. 마지막으로 본 곳이 아니라 **죽은 곳**이
+/// 시야 안인지를 본다. 같은 틱에 시야 밖으로 나간 뒤 죽을 수 있기 때문이다.
+fn removal_reason(old: &DivisionView, current: &View, deaths: &[Death]) -> RemoveReason {
+    let death = deaths
+        .binary_search_by_key(&old.id, |d| d.division)
+        .ok()
+        .map(|index| deaths[index]);
+    match death {
+        Some(death) if old.own.is_some() || current.provinces[death.location.index()].visible => {
+            RemoveReason::Destroyed
+        }
+        _ => RemoveReason::OutOfSight,
+    }
+}
+
+impl View {
+    /// 델타를 적용해 다음 틱의 뷰로 바꾼다. 클라이언트가 서버를 따라가는 방법이다.
+    pub fn apply(&mut self, delta: &Delta) {
+        self.tick = delta.tick;
+        for update in &delta.provinces {
+            self.provinces[update.id.index()] = update.view;
+        }
+        self.divisions
+            .retain(|d| !delta.removed.iter().any(|r| r.division == d.id));
+        for new in &delta.divisions {
+            // 번호 순을 지키며 넣는다. 이미 있으면 바꾸고, 없으면 그 자리에 끼운다.
+            match self.divisions.binary_search_by_key(&new.id, |d| d.id) {
+                Ok(index) => self.divisions[index] = new.clone(),
+                Err(index) => self.divisions.insert(index, new.clone()),
+            }
+        }
+    }
+}

@@ -1,0 +1,258 @@
+//! 방의 영속성: 명령 로그를 쓰고, 해시를 남기고, 스냅샷을 넘기고, 시작할 때 복구한다
+//! (persistence.md). 파일 형식은 `persist` 크레이트가 다룬다. 여기는 "언제 무엇을 쓰는가"다.
+//!
+//! 이 파일의 함수는 디스크를 기다린다(쓰기, `fsync`). 방의 루프는 이것들을
+//! `tokio::task::block_in_place` 안에서 부른다. 이유는 `room_loop` 모듈의 주석에 있다.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread::JoinHandle;
+
+use persist::{
+    CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    load_latest_snapshot, replay, set_aside_snapshots_after, write_snapshot,
+};
+use sim::{Command, Engine, Hash, State};
+
+/// 남겨 두는 스냅샷의 수(persistence.md §4).
+const KEEP_SNAPSHOTS: usize = 3;
+
+/// 방을 열지 못한 이유.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    /// 설정이 틀렸다.
+    #[error("{0}")]
+    Config(&'static str),
+    /// 로그나 스냅샷을 읽고 쓰지 못했다.
+    #[error(transparent)]
+    Persist(#[from] PersistError),
+    /// 로그가 다른 데이터, 시나리오, 규칙 코드로 쓰였다.
+    #[error(
+        "match {match_id}: the log in {} was written with different data, scenario or rule \
+         version; move the directory away to start a new match",
+        dir.display()
+    )]
+    OtherMatch {
+        /// 방의 이름.
+        match_id: String,
+        /// 방의 디렉토리.
+        dir: PathBuf,
+    },
+    /// 로그를 다시 돌리다가 해시가 어긋났다.
+    #[error("match {match_id}: recovery failed: {source}")]
+    Recovery {
+        /// 방의 이름.
+        match_id: String,
+        /// 무엇이 어긋났는가.
+        source: PersistError,
+    },
+}
+
+/// 복구한 결과를 운영자에게 알릴 것들. 방이 로그로 남긴다.
+#[derive(Debug, Default)]
+pub struct RecoveryNotes {
+    /// 망가진 끝에서 잘라 낸 바이트 수.
+    pub torn_bytes: u64,
+    /// 로그보다 새 스냅샷이라 옆으로 옮긴 파일.
+    pub set_aside: Vec<PathBuf>,
+    /// 고르지 않은 스냅샷과 그 이유.
+    pub skipped: Vec<String>,
+    /// 어디서부터 다시 돌렸는가: 스냅샷의 틱. 처음 상태에서면 `None`.
+    pub from_snapshot: Option<u64>,
+    /// 다시 돌린 레코드의 수.
+    pub records: usize,
+}
+
+/// 방 하나의 명령 로그와 스냅샷.
+#[derive(Debug)]
+pub struct Storage {
+    dir: PathBuf,
+    log: CommandLog,
+    header: Header,
+    hash_interval: u64,
+    snapshot_interval: u64,
+    /// 마지막으로 `HASH` 레코드를 쓴 틱.
+    last_hash: u64,
+    /// 마지막으로 스냅샷을 넘긴 틱.
+    last_snapshot: u64,
+    /// 스냅샷을 디스크에 쓰는 스레드와 그 스레드로 가는 채널.
+    snapshots: SyncSender<Snapshot>,
+    writer: JoinHandle<()>,
+}
+
+impl Storage {
+    /// `dir`에 로그가 없으면 새로 만들고 처음 상태를, 있으면 복구한 상태를 돌려준다.
+    ///
+    /// `header`는 이 서버가 쓸 헤더다. 있는 로그는 시드만 다를 수 있다: 있는 판의 시드는
+    /// 서버의 옵션이 아니라 로그의 것을 쓴다(persistence.md §5의 1).
+    pub fn open(
+        dir: &Path,
+        header: Header,
+        engine: &mut Engine,
+        hash_interval: u64,
+        snapshot_interval: u64,
+    ) -> Result<(Storage, State, RecoveryNotes), OpenError> {
+        if hash_interval == 0
+            || snapshot_interval == 0
+            || !snapshot_interval.is_multiple_of(hash_interval)
+        {
+            return Err(OpenError::Config(
+                "the snapshot interval must be a positive multiple of the hash interval",
+            ));
+        }
+        std::fs::create_dir_all(dir).map_err(|e| PersistError::Io {
+            path: dir.to_path_buf(),
+            source: e,
+        })?;
+        let log_path = dir.join(LOG_FILE);
+        let snapshot_dir = dir.join(SNAPSHOT_DIR);
+        let mut notes = RecoveryNotes::default();
+
+        let (log, header, state, last_hash, last_snapshot) = if log_path.exists() {
+            let opened = CommandLog::open(&log_path)?;
+            notes.torn_bytes = opened.torn_bytes;
+            let expected = Header {
+                seed: opened.header.seed,
+                ..header
+            };
+            if opened.header != expected {
+                return Err(OpenError::OtherMatch {
+                    match_id: expected.match_id,
+                    dir: dir.to_path_buf(),
+                });
+            }
+            let header = opened.header;
+            let records = opened.records;
+            let last_tick = records.last().map_or(0, Record::tick);
+            notes.set_aside = set_aside_snapshots_after(&snapshot_dir, last_tick)?;
+            let (snapshot, skipped) =
+                load_latest_snapshot(&snapshot_dir, &header, last_tick, engine.world());
+            notes.skipped = skipped;
+            notes.from_snapshot = snapshot.as_ref().map(|s| s.tick);
+            notes.records = records.len();
+            let mut state = match snapshot {
+                Some(state) => state,
+                None => engine.initial_state(header.seed),
+            };
+            replay(engine, &mut state, &records).map_err(|source| OpenError::Recovery {
+                match_id: header.match_id.clone(),
+                source,
+            })?;
+            let last_hash = records
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Hash { tick, .. } => Some(*tick),
+                    Record::Commands { .. } => None,
+                })
+                .next_back()
+                .unwrap_or(0);
+            let last_snapshot = notes.from_snapshot.unwrap_or(0);
+            (opened.log, header, state, last_hash, last_snapshot)
+        } else {
+            let log = CommandLog::create(&log_path, &header)?;
+            let state = engine.initial_state(header.seed);
+            (log, header, state, 0, 0)
+        };
+
+        // 스냅샷은 별도 스레드가 쓴다. 방은 메모리에 인코딩하는 데까지만 한다. 채널의 자리는
+        // 둘이다. 디스크가 그보다 느리면 방이 기다린다(스냅샷이 쌓여 메모리가 늘지 않게).
+        let (snapshots, queue) = sync_channel::<Snapshot>(2);
+        let writer = std::thread::spawn(move || {
+            for snapshot in queue {
+                if let Err(e) = write_snapshot(&snapshot_dir, &snapshot, KEEP_SNAPSHOTS) {
+                    tracing::error!(tick = snapshot.tick, error = %e, "snapshot failed");
+                }
+            }
+        });
+        let storage = Storage {
+            dir: dir.to_path_buf(),
+            log,
+            header,
+            hash_interval,
+            snapshot_interval,
+            last_hash,
+            last_snapshot,
+            snapshots,
+            writer,
+        };
+        Ok((storage, state, notes))
+    }
+
+    /// 방의 디렉토리.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.
+    pub fn before_step(&mut self, tick: u64, commands: &[Command]) -> Result<(), PersistError> {
+        if commands.is_empty() {
+            return Ok(());
+        }
+        self.log.append_commands(tick, commands)
+    }
+
+    /// 틱이 끝난 뒤: 해시 주기면 해시를 적고 `fsync`하며, 스냅샷 주기면 스냅샷을 넘긴다.
+    pub fn after_step(&mut self, state: &State) -> Result<(), PersistError> {
+        if state.tick.is_multiple_of(self.hash_interval) {
+            let snapshot = state.tick.is_multiple_of(self.snapshot_interval);
+            self.persist_hash(state, snapshot)?;
+        }
+        Ok(())
+    }
+
+    /// 상태 해시를 적고 `fsync`한 뒤, `snapshot`이면 스냅샷을 넘긴다. 스냅샷을 쓰기 전에
+    /// 로그는 늘 그 틱까지 디스크에 닿아 있다(persistence.md §4의 순서 불변식).
+    fn persist_hash(&mut self, state: &State, snapshot: bool) -> Result<(), PersistError> {
+        let encoded = state.to_bytes();
+        let hash = Hash::of(&encoded);
+        self.log.append_hash(state.tick, hash)?;
+        self.log.sync()?;
+        self.last_hash = state.tick;
+        if snapshot {
+            self.queue_snapshot(state.tick, hash, encoded);
+        }
+        Ok(())
+    }
+
+    fn queue_snapshot(&mut self, tick: u64, state_hash: Hash, state: Vec<u8>) {
+        let snapshot = Snapshot {
+            sim_version: self.header.sim_version,
+            match_id: self.header.match_id.clone(),
+            data_hash: self.header.data_hash,
+            tick,
+            state_hash,
+            state,
+        };
+        // 쓰는 스레드가 멈췄다면(패닉) 스냅샷을 잃을 뿐이다. 로그가 원본이므로 판은 이어 간다.
+        if self.snapshots.send(snapshot).is_err() {
+            tracing::error!(tick, "the snapshot writer has stopped");
+        }
+        self.last_snapshot = tick;
+    }
+
+    /// 정상 종료: 마지막 틱의 스냅샷과 그 틱의 해시를 남기고(이미 있으면 다시 쓰지 않는다),
+    /// 스냅샷이 다 쓰이기를 기다린 뒤 로그를 `fsync`한다.
+    pub fn shutdown(mut self, state: &State) -> Result<(), PersistError> {
+        let mut result = Ok(());
+        if state.tick > self.last_hash {
+            result = self.persist_hash(state, true);
+        } else if state.tick > self.last_snapshot {
+            // 이 틱의 해시는 이미 적혀 있고 디스크에 닿았다.
+            let encoded = state.to_bytes();
+            let hash = Hash::of(&encoded);
+            self.queue_snapshot(state.tick, hash, encoded);
+        }
+        // 채널을 닫으면 쓰는 스레드가 남은 스냅샷을 다 쓰고 끝난다.
+        let Storage {
+            mut log,
+            snapshots,
+            writer,
+            ..
+        } = self;
+        drop(snapshots);
+        if writer.join().is_err() {
+            tracing::error!("the snapshot writer panicked");
+        }
+        result.and(log.sync())
+    }
+}

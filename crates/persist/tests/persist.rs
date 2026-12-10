@@ -1,0 +1,368 @@
+//! persistence.md의 경우들: 처음부터의 리플레이, 스냅샷에서의 복구, 끝이 잘린 로그,
+//! 가운데가 망가진 로그, 순서가 어긋난 레코드, 로그보다 앞선 스냅샷.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::fs;
+use std::path::Path;
+
+use persist::{
+    CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    load_latest_snapshot, read_log, read_snapshot, replay, set_aside_snapshots_after,
+    snapshot_files, verify_dir, write_snapshot,
+};
+use sim::testkit::{Script, grid};
+use sim::{Engine, Hash, SIM_VERSION, World};
+
+const HASH_EVERY: u64 = 24;
+/// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
+const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
+
+fn world() -> World {
+    grid(12, 8, 3, 20)
+}
+
+fn header(world: &World) -> Header {
+    Header {
+        sim_version: SIM_VERSION,
+        match_id: "m".into(),
+        scenario: world.scenario.clone(),
+        seed: 42,
+        data_hash: world.data_hash(),
+    }
+}
+
+/// 방의 루프가 하는 대로 로그를 쓰며 `ticks`틱을 돌리고, 틱마다의 해시를 돌려준다.
+/// `snapshot_at`의 틱에서는 스냅샷도 쓴다(최근 3개만 남긴다).
+fn record(dir: &Path, ticks: u64, snapshot_at: &[u64]) -> Vec<Hash> {
+    let world = world();
+    let header = header(&world);
+    let mut log = CommandLog::create(&dir.join(LOG_FILE), &header).unwrap();
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(header.seed);
+    let mut hashes = Vec::new();
+    for _ in 0..ticks {
+        let commands = script.commands(&state, 30);
+        if !commands.is_empty() {
+            log.append_commands(state.tick + 1, &commands).unwrap();
+        }
+        engine.step(&mut state, &commands);
+        let hash = state.hash();
+        hashes.push(hash);
+        if state.tick.is_multiple_of(HASH_EVERY) {
+            log.append_hash(state.tick, hash).unwrap();
+        }
+        if snapshot_at.contains(&state.tick) {
+            let snapshot = Snapshot {
+                sim_version: SIM_VERSION,
+                match_id: header.match_id.clone(),
+                data_hash: header.data_hash,
+                tick: state.tick,
+                state_hash: hash,
+                state: state.to_bytes(),
+            };
+            write_snapshot(&dir.join(SNAPSHOT_DIR), &snapshot, 3).unwrap();
+        }
+    }
+    log.sync().unwrap();
+    hashes
+}
+
+/// 틱 `tick`이 끝난 뒤의 해시. `hashes[0]`이 틱 1이다.
+fn hash_at(hashes: &[Hash], tick: u64) -> Hash {
+    hashes[usize::try_from(tick - 1).unwrap()]
+}
+
+#[test]
+fn replay_from_the_start_matches_the_live_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = record(dir.path(), 500, &[]);
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let mut engine = Engine::new(world());
+    let mut state = engine.initial_state(log.header.seed);
+    replay(&mut engine, &mut state, &log.records).unwrap();
+    assert_eq!(state.tick, log.records.last().unwrap().tick());
+    assert_eq!(state.hash(), hash_at(&live, state.tick));
+
+    let report = verify_dir(world(), dir.path()).unwrap();
+    assert_eq!(report.last_tick, state.tick);
+    assert_eq!(report.hashes, usize::try_from(500 / HASH_EVERY).unwrap());
+}
+
+#[test]
+fn recovery_from_a_snapshot_matches_the_live_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = record(dir.path(), 500, &[120, 240, 360, 480]);
+    let snapshots = snapshot_files(&dir.path().join(SNAPSHOT_DIR));
+    assert_eq!(snapshots.len(), 3, "keeps the newest three");
+
+    // 가장 새 스냅샷을 망가뜨린다. 복구는 그 앞의 것으로 돌아가야 한다.
+    let mut bytes = fs::read(&snapshots[2]).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&snapshots[2], bytes).unwrap();
+
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let last = log.records.last().unwrap().tick();
+    let world = world();
+    let (state, skipped) =
+        load_latest_snapshot(&dir.path().join(SNAPSHOT_DIR), &log.header, last, &world);
+    let mut state = state.unwrap();
+    assert_eq!((state.tick, skipped.len()), (360, 1));
+
+    let mut engine = Engine::new(world);
+    replay(&mut engine, &mut state, &log.records).unwrap();
+    assert_eq!(state.hash(), hash_at(&live, state.tick));
+
+    // 처음부터 다시 돌리는 검증은 망가진 스냅샷을 알린다.
+    assert!(matches!(
+        verify_dir(engine.world().clone(), dir.path()),
+        Err(PersistError::CorruptSnapshot(_))
+    ));
+}
+
+#[test]
+fn a_snapshot_that_does_not_fit_the_world_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 130, &[120]);
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    // 칸이 하나 적은 세계: 해시는 같다고 치고(헤더를 그대로 쓴다) 상태의 검사만 본다.
+    let mut smaller = world();
+    smaller.provinces.pop();
+    smaller.initial_control.pop();
+    let (state, skipped) =
+        load_latest_snapshot(&dir.path().join(SNAPSHOT_DIR), &log.header, 200, &smaller);
+    assert!(state.is_none());
+    assert!(skipped[0].contains("does not fit the world"), "{skipped:?}");
+}
+
+#[test]
+fn a_torn_tail_is_cut_off_and_the_log_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 200, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let full = read_log(&path).unwrap();
+
+    // 마지막 레코드를 쓰다가 죽었다.
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(full.valid_len - 5).unwrap();
+    drop(file);
+    let mut opened = CommandLog::open(&path).unwrap();
+    assert_eq!(opened.records.len(), full.records.len() - 1);
+    assert!(opened.torn_bytes > 0);
+
+    // 자른 뒤에 덧붙이면 다시 깨끗한 로그다.
+    opened.log.append_hash(9999, Hash([1; 32])).unwrap();
+    opened.log.sync().unwrap();
+    let again = read_log(&path).unwrap();
+    assert_eq!(again.records.len(), opened.records.len() + 1);
+    assert_eq!(again.records.last().unwrap().tick(), 9999);
+}
+
+#[test]
+fn replay_notices_a_divergence() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 300, &[]);
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    // 다른 시드가 결정론이 깨진 경우를 대신한다.
+    let mut engine = Engine::new(world());
+    let mut state = engine.initial_state(log.header.seed + 1);
+    let result = replay(&mut engine, &mut state, &log.records);
+    assert!(
+        matches!(result, Err(PersistError::Mismatch { .. })),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn corruption_before_the_end_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 200, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let clean = fs::read(&path).unwrap();
+    // 앞쪽 절반의 어디든 한 바이트: 길이, 본문, 체크섬.
+    let mut at = clean.len() / 8;
+    while at < clean.len() / 2 {
+        let mut bytes = clean.clone();
+        bytes[at] ^= 0x40;
+        fs::write(&path, &bytes).unwrap();
+        assert!(
+            CommandLog::open(&path).is_err(),
+            "byte {at}: the log was opened"
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            u64::try_from(clean.len()).unwrap(),
+            "byte {at}: the log was cut"
+        );
+        assert!(verify_dir(world(), dir.path()).is_err(), "byte {at}");
+        at += clean.len() / 97;
+    }
+}
+
+#[test]
+fn a_damaged_end_is_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    // 마지막 해시(틱 192) 뒤의 레코드는 디스크에 닿았다는 보장이 없다.
+    record(dir.path(), 200, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let clean = fs::read(&path).unwrap();
+    let full = read_log(&path).unwrap().records.len();
+
+    let mut last_damaged = clean.clone();
+    let near_end = last_damaged.len() - 6;
+    last_damaged[near_end] ^= 1;
+    let mut zeros = clean.clone();
+    zeros.extend(std::iter::repeat_n(0, 4096));
+    for (name, bytes, records) in [
+        ("last record damaged", last_damaged, full - 1),
+        ("zeros the file system never filled", zeros, full),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        let opened = CommandLog::open(&path).unwrap();
+        assert_eq!(opened.records.len(), records, "{name}");
+        assert!(opened.torn_bytes > 0, "{name}");
+    }
+}
+
+/// 마지막 `HASH`를 `fsync`하다가 죽으면, 그 `HASH`만 디스크에 닿고 앞의 레코드는 닿지
+/// 않을 수 있다. 망가진 것이 아니라 잘린 끝이다.
+#[test]
+fn damage_before_an_unsynced_last_hash_is_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 192, &[]); // HASH 192로 끝난다
+    let path = dir.path().join(LOG_FILE);
+    let records = read_log(&path).unwrap().records;
+    let n = records.len();
+    assert!(matches!(records[n - 1], Record::Hash { .. }));
+    assert!(matches!(records[n - 2], Record::Commands { .. }));
+
+    let mut bytes = fs::read(&path).unwrap();
+    let inside_commands = bytes.len() - HASH_FRAME - 6;
+    bytes[inside_commands] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let opened = CommandLog::open(&path).unwrap();
+    assert_eq!(opened.records.len(), n - 2);
+    assert!(opened.torn_bytes > 0);
+}
+
+#[test]
+fn records_out_of_order_are_refused() {
+    let world = world();
+    let header = header(&world);
+    let commands = |tick| Record::Commands {
+        tick,
+        commands: Vec::new(),
+    };
+    let cases = [
+        ("in order", vec![commands(40), commands(50)], true),
+        ("tick goes back", vec![commands(50), commands(40)], false),
+        (
+            "two command records for one tick",
+            vec![commands(50), commands(50)],
+            false,
+        ),
+        (
+            "commands after the hash of their tick",
+            vec![
+                Record::Hash {
+                    tick: 24,
+                    hash: Hash([0; 32]),
+                },
+                commands(24),
+            ],
+            false,
+        ),
+    ];
+    for (name, records, ok) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
+        // `HASH` 레코드에는 참 해시를 적는다. 틀릴 수 있는 것은 순서뿐이다.
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(header.seed);
+        for record in &records {
+            match record {
+                Record::Commands { .. } => log.append(record).unwrap(),
+                Record::Hash { tick, .. } => {
+                    while state.tick < *tick {
+                        engine.step(&mut state, &[]);
+                    }
+                    log.append_hash(*tick, state.hash()).unwrap();
+                }
+            }
+        }
+        log.sync().unwrap();
+        let read = read_log(&dir.path().join(LOG_FILE)).unwrap();
+        let verified = verify_dir(world.clone(), dir.path());
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(header.seed);
+        let replayed = replay(&mut engine, &mut state, &read.records);
+        if ok {
+            assert!(
+                verified.is_ok() && replayed.is_ok(),
+                "{name}: {verified:?} {replayed:?}"
+            );
+        } else {
+            assert!(
+                verified.is_err() && replayed.is_err(),
+                "{name}: {verified:?} {replayed:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn snapshots_newer_than_the_log_are_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    for tick in [4, 8] {
+        let snapshot = Snapshot {
+            sim_version: SIM_VERSION,
+            match_id: "m".into(),
+            data_hash: Hash([0; 32]),
+            tick,
+            state_hash: Hash([0; 32]),
+            state: vec![1],
+        };
+        write_snapshot(dir.path(), &snapshot, 3).unwrap();
+    }
+    let moved = set_aside_snapshots_after(dir.path(), 5).unwrap();
+    let names = |paths: &[std::path::PathBuf]| -> Vec<String> {
+        paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names(&moved), ["000000000008.snap.orphaned"]);
+    assert_eq!(names(&snapshot_files(dir.path())), ["000000000004.snap"]);
+}
+
+#[test]
+fn verify_dir_checks_every_snapshot_against_the_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 300, &[100, 200]);
+    let report = verify_dir(world(), dir.path()).unwrap();
+    assert_eq!(report.snapshots, 2);
+
+    // 해시가 틀린 스냅샷(파일로는 온전하다)은 그 틱에서 어긋났다고 알린다.
+    let path = &snapshot_files(&dir.path().join(SNAPSHOT_DIR))[0];
+    let (mut snapshot, _) = read_snapshot(path).unwrap();
+    let mut engine = Engine::new(world());
+    let mut other = engine.initial_state(1);
+    for _ in 0..100 {
+        engine.step(&mut other, &[]);
+    }
+    snapshot.state = other.to_bytes();
+    snapshot.state_hash = other.hash();
+    fs::remove_file(path).unwrap();
+    write_snapshot(&dir.path().join(SNAPSHOT_DIR), &snapshot, 3).unwrap();
+    let result = verify_dir(world(), dir.path());
+    assert!(
+        matches!(
+            result,
+            Err(PersistError::SnapshotMismatch { tick: 100, .. })
+        ),
+        "{result:?}"
+    );
+}

@@ -1,0 +1,150 @@
+//! 와이어를 한 번 오가도 뷰와 델타의 값이 그대로인가.
+//!
+//! 필드를 빠뜨리지 않는 것은 컴파일러가 지킨다(convert.rs의 맨 위 주석). 이 테스트는 값이
+//! 제 칸으로 가는지를 본다: 모든 필드에 서로 다른, 0이 아닌 값을 넣어 오가게 한다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+
+use proto::convert::{
+    delta_from_message, delta_message, order_from_message, snapshot_message, static_data,
+    view_from_message,
+};
+use proto::pb;
+use sim::{DivisionId, FactionId, Order, ProvinceId, UnitTypeId};
+use view::{
+    Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed, View,
+};
+
+fn division(id: u32, own: bool) -> DivisionView {
+    DivisionView {
+        id: DivisionId(id),
+        faction: FactionId::new(2).unwrap(),
+        unit_type: UnitTypeId(3),
+        name: format!("Division {id}"),
+        province: ProvinceId(4),
+        strength: 5,
+        org: 6,
+        retreating: true,
+        own: own.then(|| OwnDetails {
+            path: vec![ProvinceId(7), ProvinceId(8)],
+            progress: 9,
+            supply: 10,
+        }),
+    }
+}
+
+fn province(controller: u8) -> ProvinceView {
+    ProvinceView {
+        controller: FactionId::new(controller),
+        visible: true,
+        in_battle: true,
+    }
+}
+
+#[test]
+fn a_view_survives_the_wire() {
+    let view = View {
+        tick: 11,
+        provinces: vec![province(1), province(0), province(2)],
+        divisions: vec![division(12, true), division(13, false)],
+    };
+    assert_eq!(view_from_message(&snapshot_message(&view)).unwrap(), view);
+}
+
+#[test]
+fn a_delta_survives_the_wire() {
+    let delta = Delta {
+        tick: 14,
+        provinces: vec![ProvinceUpdate {
+            id: ProvinceId(15),
+            view: province(1),
+        }],
+        divisions: vec![division(16, true), division(17, false)],
+        removed: vec![
+            Removed {
+                division: DivisionId(18),
+                reason: RemoveReason::Destroyed,
+            },
+            Removed {
+                division: DivisionId(19),
+                reason: RemoveReason::OutOfSight,
+            },
+        ],
+    };
+    assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
+}
+
+#[test]
+fn a_foreign_division_carries_no_private_fields() {
+    let message = snapshot_message(&View {
+        tick: 1,
+        provinces: Vec::new(),
+        divisions: vec![division(1, false)],
+    });
+    let d = &message.divisions[0];
+    assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
+}
+
+#[test]
+fn a_move_order_comes_off_the_wire() {
+    let command = pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
+            division_id: 2,
+            destination: 3,
+        })),
+    };
+    assert_eq!(
+        order_from_message(&command),
+        Some(Order::Move {
+            division: DivisionId(2),
+            destination: ProvinceId(3)
+        })
+    );
+    let empty = pb::Command {
+        client_seq: 1,
+        cmd: None,
+    };
+    assert_eq!(order_from_message(&empty), None);
+}
+
+/// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.
+#[test]
+fn the_static_data_of_the_generated_map() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&dir, "generated").unwrap();
+    let message = static_data(&world);
+    assert_eq!(message.data_hash, world.data_hash().0.to_vec());
+    assert_eq!(message.provinces.len(), world.provinces.len());
+    assert_eq!(message.terrains.len(), world.terrains.len());
+    assert_eq!(message.unit_types.len(), world.unit_types.len());
+    assert_eq!(message.states.len(), world.regions.len());
+    assert_eq!(message.factions.len(), world.factions.len());
+
+    let edge_ends: usize = world.provinces.iter().map(|p| p.edges.len()).sum();
+    assert_eq!(message.edges.len() * 2, edge_ends);
+    assert!(message.edges.iter().all(|e| e.a < e.b));
+    assert!(message.edges.iter().any(|e| e.river != 0));
+    assert!(message.edges.iter().any(|e| e.rail != 0));
+
+    for (faction, wire) in world.factions.iter().zip(&message.factions) {
+        let capital = faction.capital.unwrap();
+        assert_eq!(wire.capital, capital.0 + 1, "capital is sent as ID + 1");
+    }
+    for (index, province) in world.provinces.iter().enumerate() {
+        let wire = &message.provinces[index];
+        assert_eq!(wire.key, province.key);
+        assert_eq!(
+            wire.state,
+            province.region.map_or(0, |r| u32::from(r.get()))
+        );
+        assert_eq!(wire.vp, province.victory_points);
+    }
+    for (region, wire) in world.regions.iter().zip(&message.states) {
+        assert_eq!(wire.capital, region.capital.0);
+        assert_eq!(wire.manpower, region.manpower);
+    }
+}

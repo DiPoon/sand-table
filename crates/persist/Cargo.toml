@@ -1,0 +1,20 @@
+[package]
+name = "persist"
+description = "명령 로그와 스냅샷: 파일 형식, 복구, 리플레이 검증(persistence.md)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+crc32c = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

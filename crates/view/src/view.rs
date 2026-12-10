@@ -1,0 +1,141 @@
+//! 한 틱의 뷰(state.md §6).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use sim::{Division, DivisionId, FactionId, ProvinceId, State, UnitTypeId, World};
+
+use crate::sight;
+
+/// 진영 하나가 한 틱에 볼 수 있는 모든 것.
+///
+/// 비교는 `#[derive(PartialEq)]`에 맡긴다. 필드를 더해도 비교에서 빠지지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// 틱.
+    pub tick: u64,
+    /// 프로빈스마다 하나. 프로빈스 번호 순.
+    pub provinces: Vec<ProvinceView>,
+    /// 보이는 사단. 사단 번호의 오름차순.
+    pub divisions: Vec<DivisionView>,
+}
+
+/// 프로빈스 하나에서 보이는 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvinceView {
+    /// 통제하는 진영. 모두에게 공개다.
+    pub controller: Option<FactionId>,
+    /// 시야 안인가.
+    pub visible: bool,
+    /// 전투가 벌어지고 있는가. 시야 밖이면 늘 거짓이다.
+    pub in_battle: bool,
+}
+
+/// 보이는 사단 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DivisionView {
+    /// 번호.
+    pub id: DivisionId,
+    /// 진영.
+    pub faction: FactionId,
+    /// 유닛 타입.
+    pub unit_type: UnitTypeId,
+    /// 표시용 이름.
+    pub name: String,
+    /// 있는 프로빈스.
+    pub province: ProvinceId,
+    /// 병력.
+    pub strength: i32,
+    /// 조직력.
+    pub org: i32,
+    /// 후퇴 중인가.
+    pub retreating: bool,
+    /// 자기 사단에게만 보이는 것. 다른 진영의 사단이면 `None`이다.
+    ///
+    /// Go 코드는 `Own bool`과 그때만 채우는 필드 셋으로 적었다. 여기서는 "자기 사단일 때만
+    /// 있다"를 `Option`으로 적어서, 남의 사단에 경로가 실리는 일이 타입으로 막힌다.
+    pub own: Option<OwnDetails>,
+}
+
+/// 자기 사단에게만 보이는 필드(rules.md §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnDetails {
+    /// 남은 경유지. 맨 앞이 다음 프로빈스다.
+    pub path: Vec<ProvinceId>,
+    /// 다음 프로빈스까지 쌓은 진행도.
+    pub progress: i64,
+    /// 보급 수준(‰).
+    pub supply: i32,
+}
+
+impl View {
+    /// 진영 `faction`의 뷰를 만든다.
+    pub fn build(world: &World, state: &State, faction: FactionId) -> View {
+        let seen = sight::visible(world, state, faction);
+        let provinces = state
+            .provinces
+            .iter()
+            .zip(&seen)
+            .map(|(province, &visible)| ProvinceView {
+                controller: province.controller,
+                visible,
+                in_battle: visible && province.in_battle,
+            })
+            .collect();
+        let divisions = state
+            .divisions
+            .iter()
+            .filter(|d| d.faction == faction || seen[d.location.index()])
+            .map(|d| DivisionView::of(d, d.faction == faction))
+            .collect();
+        View {
+            tick: state.tick,
+            provinces,
+            divisions,
+        }
+    }
+
+    /// 번호로 사단을 찾는다. 없으면 `None`이다.
+    pub fn division(&self, id: DivisionId) -> Option<&DivisionView> {
+        let index = self.divisions.binary_search_by_key(&id, |d| d.id).ok()?;
+        Some(&self.divisions[index])
+    }
+}
+
+impl DivisionView {
+    /// 사단 하나를 보이는 모양으로 바꾼다. `own`이면 자기 사단만 보는 필드를 채운다.
+    fn of(division: &Division, own: bool) -> DivisionView {
+        // 필드를 `..` 없이 모두 풀어 쓴다. 사단에 필드가 생기면 여기가 컴파일되지 않아,
+        // 뷰에 넣을지 뺄지를 정하게 된다. 뷰에 넣지 않는 필드는 `_`로 받는다.
+        let Division {
+            id,
+            faction,
+            unit_type,
+            name,
+            location,
+            strength,
+            org,
+            supply,
+            retreating,
+            attack_role: _,
+            defense_role: _,
+            path,
+            progress,
+        } = division;
+        DivisionView {
+            id: *id,
+            faction: *faction,
+            unit_type: *unit_type,
+            name: name.clone(),
+            province: *location,
+            strength: *strength,
+            org: *org,
+            retreating: *retreating,
+            own: own.then(|| OwnDetails {
+                path: path.iter().copied().collect(),
+                progress: *progress,
+                supply: *supply,
+            }),
+        }
+    }
+}

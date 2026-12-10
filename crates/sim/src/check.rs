@@ -1,0 +1,77 @@
+//! 밖에서 읽어 들인 상태가 세계에 맞는지 본다.
+//!
+//! [`State::decode`](crate::State::decode)는 바이트열의 모양만 본다. 모양은 맞지만 값이
+//! 세계와 맞지 않는 상태(없는 프로빈스에 선 사단, 없는 진영, 이웃이 아닌 곳으로 가는
+//! 경로)를 이어 돌리면 [`Engine::step`](crate::Engine::step)이 범위 밖을 읽다가 멈춘다.
+//! 스냅샷처럼 파일에서 온 상태는 엔진에 넘기기 전에 [`State::check`]를 거친다.
+
+use core::fmt;
+
+use crate::state::State;
+use crate::world::World;
+
+/// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidState(pub &'static str);
+
+impl fmt::Display for InvalidState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "sim: the state does not fit the world: {}", self.0)
+    }
+}
+
+impl core::error::Error for InvalidState {}
+
+impl State {
+    /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
+    ///
+    /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
+    /// 타입·위치·병력, 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가.
+    /// 규칙대로 돌린 상태라면 늘 통과한다.
+    pub fn check(&self, world: &World) -> Result<(), InvalidState> {
+        let fail = |what| Err(InvalidState(what));
+        if self.provinces.len() != world.provinces.len() {
+            return fail("province count");
+        }
+        let known_faction = |index: usize| index < world.factions.len();
+        for province in &self.provinces {
+            if province
+                .controller
+                .is_some_and(|f| !known_faction(f.index()))
+            {
+                return fail("province controller");
+            }
+        }
+
+        let mut previous_id = 0;
+        for division in &self.divisions {
+            // 사단 번호는 1부터, 오름차순이고, 다음에 붙일 번호보다 작다.
+            if division.id.0 <= previous_id || division.id.0 >= self.next_division_id {
+                return fail("division numbers");
+            }
+            previous_id = division.id.0;
+            if !known_faction(division.faction.index()) {
+                return fail("division faction");
+            }
+            if division.unit_type.index() >= world.unit_types.len() {
+                return fail("division unit type");
+            }
+            if division.location.index() >= world.provinces.len() {
+                return fail("division location");
+            }
+            if !division.is_alive() {
+                return fail("division strength");
+            }
+            // 경로의 한 걸음마다 앞 칸에서 이웃으로 들어갈 수 있어야 한다. 이동 단계가
+            // 이것을 믿고 간선 비용을 찾는다.
+            let mut from = division.location;
+            for &to in &division.path {
+                if to.index() >= world.provinces.len() || world.edge_cost(from, to).is_none() {
+                    return fail("division path");
+                }
+                from = to;
+            }
+        }
+        Ok(())
+    }
+}

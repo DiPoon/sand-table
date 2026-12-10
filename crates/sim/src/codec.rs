@@ -142,6 +142,17 @@ impl Encoder {
         self.write_len(s.len());
         self.bytes.extend_from_slice(s.as_bytes());
     }
+
+    /// 바이트열: 길이 뒤에 바이트.
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        self.write_len(bytes.len());
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// 해시: 길이 없이 32바이트 그대로. 해시는 늘 32바이트라 길이를 적지 않는다.
+    pub fn hash(&mut self, hash: &Hash) {
+        self.bytes.extend_from_slice(&hash.0);
+    }
 }
 
 /// 정규 인코딩을 앞에서부터 읽는다. 잘못된 입력은 `Err`로 알린다.
@@ -228,6 +239,19 @@ impl<'a> Decoder<'a> {
             return Err(DecodeError::Truncated);
         }
         Ok(len)
+    }
+
+    /// 바이트열(길이 뒤에 바이트). 복사하지 않고 입력의 그 부분을 빌려준다.
+    pub fn bytes(&mut self) -> Result<&'a [u8], DecodeError> {
+        let len = self.read_len(1)?;
+        let (head, tail) = self.rest.split_at(len);
+        self.rest = tail;
+        Ok(head)
+    }
+
+    /// 해시(길이 없는 32바이트).
+    pub fn hash(&mut self) -> Result<Hash, DecodeError> {
+        Ok(Hash(self.take()?))
     }
 
     /// 문자열.
