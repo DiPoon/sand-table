@@ -446,6 +446,8 @@ fn both_readers_agree_at_the_header_limit() {
     bytes.extend(std::iter::repeat_n(0xa5, 1000));
     fs::write(&path, bytes).unwrap();
     assert!(read_header(&path).is_ok());
+    // 전체를 읽는 쪽도 헤더를 받아들이고, 레코드가 아닌 꼬리는 끝이 잘린 것으로 본다.
+    assert!(read_log(&path).is_ok());
 
     handmade_log(&path, MAX_HEADER_LEN + 1);
     assert!(matches!(
