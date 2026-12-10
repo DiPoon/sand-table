@@ -1,19 +1,36 @@
 GOBIN := $(shell go env GOPATH)/bin
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
-.PHONY: test race bench build client client-dev client-sync proto tools
+.PHONY: test test-go test-rust race bench bench-go bench-rust build client client-dev client-sync proto tools
+
+# Both servers while the Rust rewrite is under way (docs/rust-plan.md §9).
+test: test-go test-rust
 
 # -count=1 runs the tests even if they passed before: Go would take that result
 # from its cache after a change to data/, which is outside the server module.
-test:
+test-go:
 	cd server && go vet ./... && go test -count=1 ./...
+
+# The same checks as CI's rust job: format, lints as errors, tests, docs with
+# warnings as errors, and sim built for the browser.
+test-rust:
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo test --workspace --locked
+	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
+	cargo build -p sim --target wasm32-unknown-unknown --locked
 
 race:
 	cd server && go test -race -count=1 ./...
 
 # Time per tick and the costs outside the tick.
-bench:
+bench: bench-go bench-rust
+
+bench-go:
 	cd server && go test ./internal/sim ./internal/view ./internal/mapgen -run '^$$' -bench . -benchtime 200x
+
+bench-rust:
+	cargo bench --workspace --locked
 
 # Server binaries into bin/, and the web client into client/dist (served by sandtable-server at /).
 build: client

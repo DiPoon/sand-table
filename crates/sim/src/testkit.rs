@@ -1,0 +1,253 @@
+//! 테스트와 벤치가 쓰는 세계와 명령 스크립트. `testkit` 기능을 켜야 생긴다.
+//!
+//! Go 엔진의 `simtest` 패키지와 같은 세계와 같은 명령열을 만든다. 그래서 Go로 뽑은
+//! 기준 자료(`testdata/reference/`)의 격자 판을 이 크레이트만으로 다시 만들 수 있다.
+
+pub mod reference;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::command::{Command, Order};
+use crate::id::{FactionId, ProvinceId, TerrainId, UnitTypeId};
+use crate::state::State;
+use crate::world::{Edge, Faction, InitialDivision, Province, Rules, Terrain, UnitType, World};
+
+/// 샘플 데이터의 규칙 상수(rules.md §8).
+pub fn sample_rules() -> Rules {
+    Rules {
+        roll_min: 800,
+        roll_max: 1200,
+        org_damage: 1000,
+        strength_damage: 400,
+        max_reduction: 800,
+        min_supply_effect: 400,
+        extra_direction_width: 500,
+        supply_full_range: 80,
+        supply_max_range: 240,
+        attrition: 20,
+        vision_range: 1,
+    }
+}
+
+/// 샘플 데이터의 보병.
+pub fn infantry() -> UnitType {
+    UnitType {
+        key: String::from("infantry"),
+        name: String::from("Infantry"),
+        max_strength: 10_000,
+        max_org: 1000,
+        attack: 60,
+        defense: 200,
+        speed: 4,
+        org_recovery: 10,
+        width: 20,
+        reinforce_chance: 20,
+    }
+}
+
+/// 평지.
+pub fn plains() -> Terrain {
+    Terrain {
+        key: String::from("plains"),
+        name: String::from("Plains"),
+        move_cost: 1000,
+        defense_bonus: 0,
+        combat_width: 80,
+        passable: true,
+    }
+}
+
+/// 프로빈스 하나. 간선과 좌표는 비어 있다.
+pub fn province(key: String) -> Province {
+    Province {
+        name: key.clone(),
+        key,
+        terrain: TerrainId(0),
+        x: 0,
+        y: 0,
+        hub: false,
+        region: None,
+        victory_points: 0,
+        edges: Vec::new(),
+    }
+}
+
+/// 40km 간선.
+pub fn edge(to: usize) -> Edge {
+    Edge {
+        to: ProvinceId::from_index(to),
+        distance: 40,
+        river: None,
+        rail: None,
+    }
+}
+
+/// 평지와 보병 하나뿐이고 프로빈스와 진영이 없는 세계. 테스트가 이것을 고쳐 쓴다.
+pub fn empty_world(scenario: &str) -> World {
+    World {
+        scenario: String::from(scenario),
+        rules: sample_rules(),
+        terrains: Vec::from([plains()]),
+        unit_types: Vec::from([infantry()]),
+        provinces: Vec::new(),
+        regions: Vec::new(),
+        factions: Vec::new(),
+        initial_control: Vec::new(),
+        initial_divisions: Vec::new(),
+    }
+}
+
+/// `width × height` 격자. 프로빈스는 40km 간격의 평지이고, 세로 띠로 진영마다 나눈다.
+/// 진영마다 띠의 프로빈스 7개에 하나꼴로 보급 허브를 두고, 사단을 띠에 고루 놓는다.
+pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction: usize) -> World {
+    let mut world = empty_world(&format!("grid-{width}x{height}"));
+    world.factions = (1..=factions)
+        .map(|f| Faction {
+            key: format!("f{f}"),
+            name: format!("Faction {f}"),
+            capital: None,
+        })
+        .collect();
+
+    // 진영마다 가진 프로빈스(번호 순).
+    let mut owned: Vec<Vec<usize>> = (0..factions).map(|_| Vec::new()).collect();
+    for y in 0..height {
+        for x in 0..width {
+            let id = y * width + x;
+            let mut p = province(format!("g{id:05}"));
+            p.x = i32::try_from(x * 100).expect("격자는 작다");
+            p.y = i32::try_from(y * 100).expect("격자는 작다");
+            // 이웃은 번호 순: 위, 왼쪽, 오른쪽, 아래.
+            if y > 0 {
+                p.edges.push(edge(id - width));
+            }
+            if x > 0 {
+                p.edges.push(edge(id - 1));
+            }
+            if x + 1 < width {
+                p.edges.push(edge(id + 1));
+            }
+            if y + 1 < height {
+                p.edges.push(edge(id + width));
+            }
+            world.provinces.push(p);
+            let faction = x * factions / width;
+            world
+                .initial_control
+                .push(Some(FactionId::from_index(faction)));
+            owned[faction].push(id);
+        }
+    }
+    for (f, provinces) in owned.iter().enumerate() {
+        for &p in provinces.iter().step_by(7) {
+            world.provinces[p].hub = true;
+        }
+        for i in 0..divisions_per_faction {
+            world.initial_divisions.push(InitialDivision {
+                faction: FactionId::from_index(f),
+                unit_type: UnitTypeId(0),
+                name: format!("D{}-{i}", f + 1),
+                location: ProvinceId::from_index(
+                    provinces[i * provinces.len() / divisions_per_faction],
+                ),
+            });
+        }
+    }
+    world
+}
+
+/// [`grid`]`(12, 8, 3, 20)`에 폭이 다른 유닛 셋(20, 50, 10)을 번갈아 놓은 세계.
+///
+/// 커밋된 데이터의 유닛은 모두 폭이 20이라, 전선을 채울 때 "들어가지 않는 사단은
+/// 건너뛰고 다음 사단을 본다"가 갈리는 판이 없다. 이 세계가 그 판을 만든다. Go 쪽의
+/// `reference_test.go`의 `mixedGrid`와 같은 세계다.
+pub fn mixed_grid() -> World {
+    let mut world = grid(12, 8, 3, 20);
+    world.scenario = String::from("grid-mixed-12x8");
+    world.unit_types.push(UnitType {
+        key: String::from("heavy"),
+        name: String::from("Heavy"),
+        max_strength: 8000,
+        max_org: 900,
+        attack: 90,
+        defense: 150,
+        speed: 3,
+        org_recovery: 9,
+        width: 50,
+        reinforce_chance: 300,
+    });
+    world.unit_types.push(UnitType {
+        key: String::from("light"),
+        name: String::from("Light"),
+        max_strength: 4000,
+        max_org: 700,
+        attack: 40,
+        defense: 100,
+        speed: 6,
+        org_recovery: 12,
+        width: 10,
+        reinforce_chance: 500,
+    });
+    for (i, division) in world.initial_divisions.iter_mut().enumerate() {
+        division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));
+    }
+    world
+}
+
+/// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.
+#[derive(Debug, Clone)]
+pub struct Script {
+    state: u64,
+    factions: u64,
+    provinces: u64,
+}
+
+impl Script {
+    /// 세계와 시드에서 스크립트를 만든다.
+    pub fn new(world: &World, seed: u64) -> Self {
+        Self {
+            state: seed,
+            factions: u64::try_from(world.factions.len()).expect("진영 수는 작다"),
+            provinces: u64::try_from(world.provinces.len()).expect("프로빈스 수는 u64에 들어간다"),
+        }
+    }
+
+    /// SplitMix64. 엔진의 난수와 같은 식이지만 상태를 이어 쓴다.
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = self.state;
+        let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// 다음 틱의 명령. 사단마다 `rate`‰의 확률로 아무 프로빈스로나 이동 명령을 낸다.
+    /// 그 가운데 20분의 1은 일부러 다른 진영이 낸다(거부되어야 한다).
+    pub fn commands(&mut self, state: &State, rate: u64) -> Vec<Command> {
+        let mut out = Vec::new();
+        for division in &state.divisions {
+            if self.next() % 1000 >= rate {
+                continue;
+            }
+            let mut faction = division.faction;
+            if self.next().is_multiple_of(20) {
+                // 다음 진영(마지막 진영이면 첫 진영).
+                let next = u64::from(faction.get()) % self.factions;
+                faction = FactionId::from_index(usize::try_from(next).expect("진영 수는 작다"));
+            }
+            let destination = self.next() % self.provinces;
+            out.push(Command {
+                faction,
+                order: Order::Move {
+                    division: division.id,
+                    destination: ProvinceId(
+                        u32::try_from(destination).expect("프로빈스 번호는 u32"),
+                    ),
+                },
+            });
+        }
+        out
+    }
+}

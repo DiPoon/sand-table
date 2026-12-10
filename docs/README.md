@@ -7,8 +7,8 @@
 ## 실행
 
 ```sh
-make test          # 서버 전체 테스트 (결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end)
-make bench         # 틱당 소요 시간 벤치마크
+make test          # 서버 전체 테스트 (Go와 러스트: 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end)
+make bench         # 틱당 소요 시간 벤치마크 (Go와 러스트)
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm이 필요하다
 
 cd server
@@ -55,6 +55,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | 작업 | 어디서 | 하는 일 |
 |---|---|---|
 | `server` | Linux x64, Linux arm64, Windows x64 | `go vet`, `go test`. Linux x64에서는 `-race`, `gofmt`, `go mod tidy`도 |
+| `rust` | Linux x64, Linux arm64, Windows x64 | `cargo clippy`(경고를 오류로), `cargo test`(Go 엔진의 기준 자료와 틱마다 대조). Linux x64에서는 `cargo fmt --check`, `cargo doc`, `sim`의 wasm32 빌드도 |
 | `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`) |
 | `e2e` | Linux x64 | `make build`, `make client-sync`, `npm run e2e`. `npm run e2e`가 실패하면 화면과 기록을 아티팩트 `e2e-results`로 올린다 |
 
@@ -77,8 +78,12 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [rules.md](rules.md) | 게임 규칙 — 이동, 전투, 후퇴, 점령, 보급, 시야 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
+| [product-direction.md](product-direction.md) | 제품 방향 — 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](land-war-plan.md) | 3단계 계획 — 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](m2-plan.md) | 3단계 M2 상세 계획 — 편제·장비·인력 (초안) |
+| [operations-plan.md](operations-plan.md) | 상세 계획 — 작전 계층(선 긋기)과 작전 전투의 첫 판 (초안) |
+| [rust-plan.md](rust-plan.md) | 작업 계획 — 서버를 러스트로 다시 쓴다 (R1 구현, 계획과 달라진 점은 문서 끝) |
+| [rust-guide.md](rust-guide.md) | 러스트 코드 읽기 안내서 — 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
 | [ci-plan.md](ci-plan.md) | 작업 계획 — CI와 누락 방지 테스트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 
 ## 확정된 결정
@@ -100,6 +105,11 @@ sandtable/
 ├── proto/                     # 와이어 스키마(.proto). 서버와 클라이언트가 공유
 ├── buf.yaml, buf.gen.yaml     # 스키마 린트와 코드 생성 설정 (make proto: Go와 TypeScript)
 ├── Makefile
+├── Cargo.toml, rust-toolchain.toml, clippy.toml   # 러스트 워크스페이스, 툴체인, 린트 (docs/rust-guide.md)
+├── crates/
+│   ├── sim/                   # 러스트 결정론 코어 (no_std). Go의 internal/sim을 대신할 것
+│   └── data/                  # 러스트 데이터 로더. Go의 internal/gamedata를 대신할 것
+├── testdata/reference/        # Go 엔진으로 뽑은 틱별 기준 자료. 러스트 엔진이 틱마다 대조한다
 ├── server/                    # Go 모듈 (sandtable/server)
 │   ├── cmd/
 │   │   ├── sandtable-server/  # 서버

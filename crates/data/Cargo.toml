@@ -1,0 +1,25 @@
+[package]
+name = "data"
+description = "data/ 아래의 YAML을 읽고 검증해 sim::World를 만든다"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+criterion = { workspace = true }
+
+[[bench]]
+name = "scenario"
+harness = false
+
+[lints]
+workspace = true
