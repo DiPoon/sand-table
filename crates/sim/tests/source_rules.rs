@@ -39,11 +39,14 @@ fn has_word(line: &str, word: &str) -> bool {
             return false;
         }
         // 바로 앞에 붙은 식별자 글자들. 비어 있으면 낱말이고, 숫자로 시작하면 리터럴의 접미사다.
-        let prefix: String = line[..at].chars().rev().take_while(|&c| ident(c)).collect();
-        prefix
-            .chars()
-            .last()
-            .is_none_or(|first| first.is_ascii_digit())
+        // 다만 16진·8진·2진 정수(`0xf64`)는 `f64`가 접미사가 아니라 숫자의 일부다.
+        let mut prefix: Vec<char> = line[..at].chars().rev().take_while(|&c| ident(c)).collect();
+        prefix.reverse();
+        match prefix.as_slice() {
+            [] => true,
+            ['0', 'x' | 'o' | 'b', ..] => false,
+            [first, ..] => first.is_ascii_digit(),
+        }
     })
 }
 
@@ -85,4 +88,7 @@ fn word_matching() {
     assert!(has_word("let x = 2.0_f64.sqrt();", "f64"));
     assert!(has_word("let x = 1.5f64;", "f64"));
     assert!(has_word("let x = 3f32;", "f32"));
+    // 16진 정수의 일부는 부동소수점이 아니다
+    assert!(!has_word("let x = 0xf64;", "f64"));
+    assert!(!has_word("let x = 0x1f32;", "f32"));
 }

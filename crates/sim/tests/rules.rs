@@ -376,6 +376,26 @@ fn new_order_keeps_progress_only_on_the_same_first_leg() {
     assert_eq!(state.divisions[0].progress, 4000);
 }
 
+/// 보급 수준은 세계에 없는 번호나 다른 세계의 상태에는 값을 내지 않는다. 범위 밖의
+/// 프로빈스가 다음 진영의 값을 읽는 일도 없다.
+#[test]
+fn supply_level_out_of_range_is_none() {
+    let mut world = line(7, 6);
+    place(&mut world, 1, 4);
+    let mut engine = Engine::new(world);
+    let state = engine.initial_state(1);
+    assert_eq!(
+        engine.supply_level(&state, faction(1), ProvinceId(4)),
+        Some(500)
+    );
+    // 프로빈스 7(범위 밖)을 진영 1로 찾으면 표에서는 진영 2의 프로빈스 0 자리다.
+    assert_eq!(engine.supply_level(&state, faction(1), ProvinceId(7)), None);
+    assert_eq!(engine.supply_level(&state, faction(3), ProvinceId(4)), None);
+    let mut other = state.clone();
+    other.provinces.pop();
+    assert_eq!(engine.supply_level(&other, faction(1), ProvinceId(4)), None);
+}
+
 /// 경로 찾기는 세계에 없는 번호를 받아도 멈추지 않고 "경로 없음"이다.
 #[test]
 fn find_path_with_an_unknown_province_is_none() {

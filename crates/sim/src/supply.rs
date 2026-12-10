@@ -44,16 +44,26 @@ impl SupplyMap {
 
     /// 진영 `faction`이 프로빈스 `province`에서 받는 보급 수준(‰).
     /// 먼저 [`SupplyMap::refresh`]로 표를 지금 상태에 맞춰야 한다.
+    ///
+    /// 표는 진영마다 한 줄씩 이어 붙인 한 `Vec`이다. 범위 밖의 프로빈스가 다음 진영의 줄을
+    /// 조용히 읽지 않도록 먼저 확인한다. 엔진 안에서는 확인된 번호로만 부른다.
     pub(crate) fn level(&self, faction: FactionId, province: ProvinceId) -> i32 {
+        assert!(
+            province.index() < self.provinces,
+            "province {province:?} is outside the supply table"
+        );
         self.levels[faction.index() * self.provinces + province.index()]
     }
 
     /// 통제자가 지난번 계산과 다르면 표를 다시 계산한다.
     pub(crate) fn refresh(&mut self, world: &World, provinces: &[ProvinceState]) {
+        // `zip`은 짧은 쪽에 맞춰 끝나므로 길이를 먼저 맞춰 본다.
         let unchanged = self.computed_for.as_ref().is_some_and(|old| {
-            old.iter()
-                .zip(provinces)
-                .all(|(old, now)| *old == now.controller)
+            old.len() == provinces.len()
+                && old
+                    .iter()
+                    .zip(provinces)
+                    .all(|(old, now)| *old == now.controller)
         });
         if unchanged {
             return;

@@ -202,13 +202,24 @@ impl Engine {
 
     /// 지금 상태에서 진영 `faction`이 프로빈스 `province`에서 받는 보급 수준(‰).
     ///
-    /// # Panics
-    ///
-    /// `faction`이나 `province`가 이 세계에 없는 번호이거나, `state`가 이 엔진의 세계에서
-    /// 만든 상태가 아니면(프로빈스 수가 다르면) 멈춘다. 확인된 번호로만 부른다.
-    pub fn supply_level(&mut self, state: &State, faction: FactionId, province: ProvinceId) -> i32 {
+    /// `faction`이나 `province`가 이 세계에 없는 번호이거나, `state`의 프로빈스 수가 이
+    /// 세계와 다르면 `None`이다. 보급 표는 `[진영 × 프로빈스 수 + 프로빈스]`로 찾으므로,
+    /// 범위를 먼저 보지 않으면 범위 밖의 프로빈스가 멈추지 않고 다른 진영의 값을 읽는다.
+    pub fn supply_level(
+        &mut self,
+        state: &State,
+        faction: FactionId,
+        province: ProvinceId,
+    ) -> Option<i32> {
+        let provinces = self.world.provinces.len();
+        let in_range = faction.index() < self.world.factions.len()
+            && province.index() < provinces
+            && state.provinces.len() == provinces;
+        if !in_range {
+            return None;
+        }
         self.supply.refresh(&self.world, &state.provinces);
-        self.supply.level(faction, province)
+        Some(self.supply.level(faction, province))
     }
 }
 
