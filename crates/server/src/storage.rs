@@ -43,8 +43,10 @@ pub enum OpenError {
     Recovery {
         /// 방의 이름.
         match_id: String,
-        /// 무엇이 어긋났는가.
-        source: PersistError,
+        /// 무엇이 어긋났는가. 상자(`Box`)에 담아 힙에 둔다: `PersistError`가 커서 그대로
+        /// 담으면 이 오류를 돌려주는 모든 `Result`가 커진다(clippy의 `result_large_err`.
+        /// 윈도우에서는 경로 타입이 더 커서 상한을 넘었다).
+        source: Box<PersistError>,
     },
 }
 
@@ -128,7 +130,7 @@ impl Storage {
             };
             replay(engine, &mut state, &records).map_err(|source| OpenError::Recovery {
                 match_id: header.match_id.clone(),
-                source,
+                source: Box::new(source),
             })?;
             let last_hash = records
                 .iter()
