@@ -24,7 +24,7 @@
 
 ## 실행
 
-필요한 것: Go 1.26.5 이상, Node.js 22.12 이상과 npm. 러스트로 다시 쓰는 중인 서버 코드(`crates/`)를 빌드하려면 rustup(툴체인은 `rust-toolchain.toml`이 정한다).
+필요한 것: Go 1.26.5 이상, Node.js 22.12 이상과 npm, rustup(러스트로 다시 쓰는 중인 서버 코드 `crates/`를 빌드합니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다). `make test`는 러스트 테스트도 돌리므로 rustup이 없으면 실패합니다. Go 쪽만 돌리려면 `make test-go`를 씁니다.
 
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 서버 실행 파일(bin/)
@@ -46,6 +46,7 @@ cd server
 
 ```sh
 make test                  # 서버(Go와 러스트): 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end
+make test-go               # Go 서버만 (rustup이 없을 때)
 cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 빠뜨린 필드, 좌표 계산, 재접속
 ```
 
