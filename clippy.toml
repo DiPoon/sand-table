@@ -1,0 +1,13 @@
+# clippy 설정. 이 디렉토리 아래의 크레이트가 모두 읽는다.
+
+# 테스트 코드에서는 unwrap과 expect를 허용한다. 실패하면 테스트가 멈추는 것이 맞다.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# 결정론을 지키는 크레이트(sim, data)에서는 해시맵을 쓰지 않는다. 순회 순서가 실행마다
+# 달라질 수 있기 때문이다(docs/rust-plan.md §4.3). 키로 찾아야 하면 BTreeMap을 쓴다.
+# 비동기 서버 크레이트가 생기면 그 크레이트에 따로 clippy.toml을 둔다.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "순회 순서가 정해지지 않는다. BTreeMap을 쓴다" },
+    { path = "std::collections::HashSet", reason = "순회 순서가 정해지지 않는다. BTreeSet을 쓴다" },
+]
