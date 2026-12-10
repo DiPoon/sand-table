@@ -413,8 +413,52 @@ fn the_header_reads_despite_a_long_damaged_tail() {
     assert_eq!(read_header(&path).unwrap(), header(&world()));
 }
 
-/// 너무 긴 헤더(방 이름)는 로그를 만들 때 거부한다. 그래서 헤더만 읽는 쪽과 전체를 읽는
-/// 쪽이 어긋날 수 없다.
+/// 헤더 본문의 길이가 `len`인 로그 파일을 손으로 만든다. 시나리오 이름의 길이로 맞추고,
+/// 틀의 체크섬은 맞게 적는다. `CommandLog::create`를 거치지 않으므로 상한을 넘을 수 있다.
+fn handmade_log(path: &Path, len: usize) {
+    // 시나리오 이름을 뺀 본문: 규칙 번호 4, 방 이름(길이 4 + "m"), 시나리오 길이 4, 시드 8, 해시 32.
+    let fixed = 4 + 4 + 1 + 4 + 8 + 32;
+    let mut e = sim::Encoder::new();
+    e.u32(SIM_VERSION);
+    e.str("m");
+    e.str(&"s".repeat(len - fixed));
+    e.u64(42);
+    e.hash(&Hash([0; 32]));
+    let payload = e.into_bytes();
+    assert_eq!(payload.len(), len);
+    let mut bytes = b"STLOG1\n\0".to_vec();
+    bytes.extend_from_slice(&u32::try_from(len).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&payload);
+    bytes.extend_from_slice(&crc32c::crc32c(&payload).to_le_bytes());
+    fs::write(path, bytes).unwrap();
+}
+
+/// 상한의 경계: 본문이 꼭 상한이면 둘 다 읽고, 1바이트 넘으면 둘 다 망가진 헤더로 본다.
+/// 앞부분만 읽는 쪽(`read_header`)과 전체를 읽는 쪽(`read_log`)이 경계에서 어긋나지 않는다.
+#[test]
+fn both_readers_agree_at_the_header_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+
+    handmade_log(&path, MAX_HEADER_LEN);
+    // 헤더 뒤에 꼬리를 붙여도 헤더는 읽힌다(꼬리는 앞부분 밖이다).
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(std::iter::repeat_n(0xa5, 1000));
+    fs::write(&path, bytes).unwrap();
+    assert!(read_header(&path).is_ok());
+
+    handmade_log(&path, MAX_HEADER_LEN + 1);
+    assert!(matches!(
+        read_header(&path),
+        Err(PersistError::CorruptHeader(_))
+    ));
+    assert!(matches!(
+        read_log(&path),
+        Err(PersistError::CorruptHeader(_))
+    ));
+}
+
+/// 너무 긴 헤더(방 이름)는 로그를 만들 때 거부한다. 읽을 때는 위의 테스트가 본다.
 #[test]
 fn a_header_longer_than_the_limit_is_refused() {
     let dir = tempfile::tempdir().unwrap();
