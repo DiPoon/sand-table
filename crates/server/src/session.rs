@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -123,7 +124,7 @@ async fn refuse(sender: &mut Sender, code: ErrorCode, message: &str) {
         ))),
     };
     // 이미 끊긴 연결이면 보내지 못할 뿐이다.
-    let _ = write(sender, &error).await;
+    write(sender, &error).await;
     let close = CloseFrame {
         code: close_code::POLICY,
         reason: message.into(),
@@ -205,12 +206,12 @@ async fn write_loop(
         tokio::select! {
             message = queue.recv() => {
                 let Some(message) = message else { break };
-                if write(&mut sender, &server_message(&message, &static_data)).await.is_err() {
+                if !write(&mut sender, &server_message(&message, &static_data)).await {
                     return; // 연결이 죽었다
                 }
             }
             _ = ping.tick() => {
-                let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(Default::default()))).await;
+                let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(Bytes::new()))).await;
                 if !matches!(sent, Ok(Ok(()))) {
                     return;
                 }
@@ -222,16 +223,15 @@ async fn write_loop(
         let message = pb::ServerMessage {
             msg: Some(pb::server_message::Msg::Error(error_message(&error))),
         };
-        let _ = write(&mut sender, &message).await;
+        write(&mut sender, &message).await;
     }
     let _ = timeout(WRITE_TIMEOUT, sender.send(Message::Close(None))).await;
 }
 
-/// 와이어 메시지 하나를 바이너리 프레임 하나로 쓴다.
-async fn write(sender: &mut Sender, message: &pb::ServerMessage) -> Result<(), ()> {
+/// 와이어 메시지 하나를 바이너리 프레임 하나로 쓴다. 쓰지 못했으면(연결이 죽었거나 시간이
+/// 지났으면) 거짓이다. 이미 끊긴 연결에 마지막 오류를 쓰는 곳에서는 결과를 보지 않는다.
+async fn write(sender: &mut Sender, message: &pb::ServerMessage) -> bool {
     let bytes = message.encode_to_vec();
-    match timeout(WRITE_TIMEOUT, sender.send(Message::Binary(bytes.into()))).await {
-        Ok(Ok(())) => Ok(()),
-        _ => Err(()),
-    }
+    let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Binary(bytes.into()))).await;
+    matches!(sent, Ok(Ok(())))
 }

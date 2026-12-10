@@ -482,9 +482,20 @@ async fn a_message_that_cannot_be_read_ends_the_connection() {
     a.send(Message::Text("hello?".into())).await;
     a.pump("BAD_MESSAGE", |p| p.closed).await;
     assert_eq!(a.errors, [pb::ErrorCode::BadMessage]);
-    // 진영이 다시 빈다.
-    let info = server.match_info("m").await.1.unwrap();
-    assert!(!info.factions[0].taken);
+    // 진영이 다시 빈다. 방은 연결을 끊은 뒤 일을 마칠 때 요약을 올리므로, 끊긴 것을 본
+    // 직후의 요약은 한 박자 늦을 수 있다. 잠깐 동안 다시 묻는다.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let info = server.match_info("m").await.1.unwrap();
+        if !info.factions[0].taken {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "azure is still taken"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// `Hello` 전의 거부: 버전, 방, 첫 메시지.

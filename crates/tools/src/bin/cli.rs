@@ -264,10 +264,10 @@ async fn main() -> anyhow::Result<()> {
     sender
         .send(client_message(Msg::Hello(pb::Hello {
             protocol_version: proto::PROTOCOL_VERSION,
-            match_id: options.match_id.clone(),
-            faction: options.faction.clone(),
-            player_name: options.name.clone(),
-            session_token: options.token.clone(),
+            match_id: options.match_id,
+            faction: options.faction,
+            player_name: options.name,
+            session_token: options.token,
         })))
         .await?;
 

@@ -202,8 +202,19 @@ impl Room {
             snapshot_interval,
             speeds,
         } = config;
-        if speeds.is_empty() {
-            return Err(OpenError::Config("no speed levels"));
+        // 영속성을 끈 판도 같은 설정을 받는다(Go 서버와 같다).
+        if speeds.is_empty() || speeds.contains(&Duration::ZERO) {
+            return Err(OpenError::Config(
+                "each speed level needs a tick interval of at least 1 ms",
+            ));
+        }
+        if hash_interval == 0
+            || snapshot_interval == 0
+            || !snapshot_interval.is_multiple_of(hash_interval)
+        {
+            return Err(OpenError::Config(
+                "the snapshot interval must be a positive multiple of the hash interval",
+            ));
         }
         let header = Header {
             sim_version: SIM_VERSION,
@@ -261,11 +272,6 @@ impl Room {
         &self.id
     }
 
-    /// 방의 세계.
-    pub fn world(&self) -> &World {
-        self.engine.world()
-    }
-
     /// 지금 상태. 읽기만 한다.
     pub fn state(&self) -> &State {
         &self.state
@@ -298,23 +304,27 @@ impl Room {
     /// 판을 이어 가면 복구한 판이 지금의 판과 달라진다.
     pub fn tick(&mut self) -> Result<(), PersistError> {
         let started = Instant::now();
-        let commands: Vec<Command> = self.queue.iter().map(|q| q.command.clone()).collect();
+        // 큐를 꺼내 "누가 보냈는가"와 명령으로 나눈다. 큐는 비고, 명령은 복제하지 않는다.
+        let (senders, commands): (Vec<(ClientId, u32)>, Vec<Command>) =
+            std::mem::take(&mut self.queue)
+                .into_iter()
+                .map(|q| ((q.client, q.seq), q.command))
+                .unzip();
         if let Some(storage) = &mut self.storage {
             storage.before_step(self.state.tick + 1, &commands)?;
         }
         let result = self.engine.step(&mut self.state, &commands);
         let stepped = Instant::now();
 
-        // 적용할 때 거부된 명령을 알린다. 큐를 비우고 진영마다의 수를 0으로 되돌린다.
-        let queue = std::mem::take(&mut self.queue);
+        // 적용할 때 거부된 명령을 알리고, 진영마다의 수를 0으로 되돌린다.
         for rejection in &result.rejections {
-            let queued = &queue[rejection.index];
+            let (client, seq) = senders[rejection.index];
             let message = Outgoing::CommandResult {
-                seq: queued.seq,
+                seq,
                 result: Err(rejection.reason),
                 apply_tick: self.state.tick,
             };
-            self.send_to_client(queued.client, message);
+            self.send_to_client(client, message);
         }
         self.queued_per_faction.fill(0);
 
@@ -614,8 +624,9 @@ impl Room {
     /// 진영을 잡은 참가자의 칸 번호. 아니면 `None`이다.
     ///
     /// 세션은 `Hello`를 받자마자 `Join`을 보내고, 방은 일을 받은 순서대로 처리한다. 그래서
-    /// 참가자가 아닌 접속의 일은 거부된 `Join` 뒤에 남은 것뿐이다. 그 접속의 큐는 이미
-    /// 버렸으므로 알릴 곳이 없고, 무시하면 된다.
+    /// 참가자가 아닌 접속의 일은 방이 이미 끝낸 접속이 남긴 것이다: 거부된 `Join`, 같은
+    /// 토큰의 재접속으로 밀려난 옛 연결, 쫓겨난(`Kick`) 연결, 느려서 끊긴 연결. 그 접속의
+    /// 큐는 이미 버렸으므로 알릴 곳이 없고, 무시하면 된다.
     fn joined(&self, client: ClientId) -> Option<usize> {
         self.player_index(client)
     }
@@ -687,12 +698,13 @@ impl Room {
             return;
         };
         let faction = FactionId::from_index(index);
+        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(Go 서버와 같다).
         let result = match order {
-            None => Err(RejectReason::Malformed),
-            Some(_) if self.phase != Phase::Running => Err(RejectReason::MatchNotStarted),
-            Some(_) if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
+            _ if self.phase != Phase::Running => Err(RejectReason::MatchNotStarted),
+            _ if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
                 Err(RejectReason::QueueFull)
             }
+            None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
                 let checked = self.engine.validate(&self.state, &command);

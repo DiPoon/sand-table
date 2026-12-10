@@ -8,7 +8,7 @@
 //! | `HASH`(2) | 틱, 상태 해시 | `hash_interval`틱마다 |
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sim::{Command, Decoder, Encoder, Hash};
@@ -179,8 +179,29 @@ pub struct LogContents {
 }
 
 /// 로그 파일의 헤더만 읽는다. 레코드가 망가진 로그에서도 무엇의 로그인지는 알 수 있다.
+///
+/// 로그는 끝없이 커질 수 있으므로(persistence.md §7) 파일 전체가 아니라 앞부분만 읽는다:
+/// 매직, 헤더 틀의 길이, 그 길이만큼의 본문과 체크섬.
 pub fn read_header(path: &Path) -> Result<Header, PersistError> {
-    let bytes = fs::read(path).map_err(|e| PersistError::io(path, e))?;
+    let io = |e| PersistError::io(path, e);
+    let mut file = File::open(path).map_err(io)?;
+    let mut start = [0u8; MAGIC.len() + 4];
+    // 매직과 길이 칸조차 없는 파일은 로그가 아니다.
+    if file.read_exact(&mut start).is_err() {
+        return Err(PersistError::NotALog(path.to_path_buf()));
+    }
+    let (_, len) = start.split_at(MAGIC.len());
+    let len = u32::from_le_bytes(len.try_into().expect("길이 칸은 4바이트다"));
+    let len = usize::try_from(len).map_err(|_| PersistError::CorruptHeader(path.to_path_buf()))?;
+    // 헤더는 작다. 길이 칸이 터무니없으면 읽으려 들지 않는다.
+    if len > 64 << 10 {
+        return Err(PersistError::CorruptHeader(path.to_path_buf()));
+    }
+    let mut bytes = start.to_vec();
+    bytes.resize(start.len() + len + 4, 0);
+    if file.read_exact(&mut bytes[start.len()..]).is_err() {
+        return Err(PersistError::CorruptHeader(path.to_path_buf()));
+    }
     Ok(split_header(path, &bytes)?.0)
 }
 

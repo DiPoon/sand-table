@@ -153,9 +153,7 @@ pub fn set_aside_snapshots_after(dir: &Path, tick: u64) -> Result<Vec<PathBuf>, 
         if tick_of(&path).is_none_or(|t| t <= tick) {
             continue;
         }
-        let mut orphaned = path.clone().into_os_string();
-        orphaned.push(".orphaned");
-        let orphaned = PathBuf::from(orphaned);
+        let orphaned = path.with_extension("snap.orphaned");
         fs::rename(&path, &orphaned).map_err(|e| PersistError::io(&path, e))?;
         moved.push(orphaned);
     }

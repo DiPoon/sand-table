@@ -21,7 +21,7 @@ use view::{
 use crate::pb;
 
 /// 진영을 와이어의 번호로: 0 = 없음.
-fn faction_number(faction: Option<FactionId>) -> u32 {
+pub fn faction_number(faction: Option<FactionId>) -> u32 {
     faction.map_or(0, |f| u32::from(f.get()))
 }
 

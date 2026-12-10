@@ -115,7 +115,7 @@ pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(log.header.seed);
     let mut report = Report {
-        header: log.header.clone(),
+        header: log.header,
         records: log.records.len(),
         last_tick: 0,
         hashes: 0,

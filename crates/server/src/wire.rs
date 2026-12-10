@@ -3,15 +3,11 @@
 //! 뷰와 정적 데이터의 변환은 `proto` 크레이트에 있다. 여기는 방에만 있는 메시지(상태,
 //! 명령 결과, 오류)다. 필드를 빠뜨리지 않는 방법은 `proto::convert`와 같다.
 
-use proto::convert::{delta_message, snapshot_message};
+use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
-use sim::{FactionId, RejectReason};
+use sim::RejectReason;
 
 use crate::message::{ErrorCode, ErrorMessage, Outgoing, Phase, PlayerInfo, Status};
-
-fn faction_number(faction: Option<FactionId>) -> u32 {
-    faction.map_or(0, |f| u32::from(f.get()))
-}
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
 pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::ServerMessage {

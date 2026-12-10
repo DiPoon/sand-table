@@ -95,7 +95,7 @@ pub enum PersistError {
         want: Hash,
     },
 
-    /// 스냅샷 파일이 망가졌거나, 상태가 세계에 맞지 않는다.
+    /// 스냅샷 파일이 망가졌다(매직, CRC, 인코딩, 상태의 틱이나 해시).
     #[error("{0}: corrupt snapshot")]
     CorruptSnapshot(PathBuf),
 

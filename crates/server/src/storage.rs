@@ -66,7 +66,6 @@ pub struct RecoveryNotes {
 /// 방 하나의 명령 로그와 스냅샷.
 #[derive(Debug)]
 pub struct Storage {
-    dir: PathBuf,
     log: CommandLog,
     header: Header,
     hash_interval: u64,
@@ -84,7 +83,8 @@ impl Storage {
     /// `dir`에 로그가 없으면 새로 만들고 처음 상태를, 있으면 복구한 상태를 돌려준다.
     ///
     /// `header`는 이 서버가 쓸 헤더다. 있는 로그는 시드만 다를 수 있다: 있는 판의 시드는
-    /// 서버의 옵션이 아니라 로그의 것을 쓴다(persistence.md §5의 1).
+    /// 서버의 옵션이 아니라 로그의 것을 쓴다(persistence.md §5의 1). 두 간격은 `Room::open`이
+    /// 이미 검사했다(0이 아니고, 스냅샷 간격이 해시 간격의 배수다).
     pub fn open(
         dir: &Path,
         header: Header,
@@ -92,14 +92,6 @@ impl Storage {
         hash_interval: u64,
         snapshot_interval: u64,
     ) -> Result<(Storage, State, RecoveryNotes), OpenError> {
-        if hash_interval == 0
-            || snapshot_interval == 0
-            || !snapshot_interval.is_multiple_of(hash_interval)
-        {
-            return Err(OpenError::Config(
-                "the snapshot interval must be a positive multiple of the hash interval",
-            ));
-        }
         std::fs::create_dir_all(dir).map_err(|e| PersistError::Io {
             path: dir.to_path_buf(),
             source: e,
@@ -165,7 +157,6 @@ impl Storage {
             }
         });
         let storage = Storage {
-            dir: dir.to_path_buf(),
             log,
             header,
             hash_interval,
@@ -176,11 +167,6 @@ impl Storage {
             writer,
         };
         Ok((storage, state, notes))
-    }
-
-    /// 방의 디렉토리.
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

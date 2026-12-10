@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use sim::FactionId;
+use sim::{FactionId, RejectReason};
 use tokio::sync::{mpsc, oneshot};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
@@ -226,4 +226,60 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
         speeds: vec![Duration::from_secs(1)],
     });
     assert!(reopened.is_err());
+}
+
+/// 거부 사유는 Go와 같은 순서로 정한다: 대기실이면 해석할 수 없는 명령도 `MATCH_NOT_STARTED`.
+#[test]
+fn a_malformed_command_in_the_lobby_is_not_started() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    a.drain();
+    let mut command_result = |room: &mut Room| {
+        room.handle(Event::Command {
+            client: a.id,
+            seq: 1,
+            order: None,
+        });
+        let (messages, _) = a.drain();
+        messages.iter().find_map(|m| match m {
+            Outgoing::CommandResult { result, .. } => Some(*result),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        command_result(&mut room),
+        Some(Err(RejectReason::MatchNotStarted))
+    );
+    room.handle(Event::Start {
+        client: ClientId(1),
+    });
+    room.settle();
+    assert_eq!(
+        command_result(&mut room),
+        Some(Err(RejectReason::Malformed))
+    );
+}
+
+/// 영속성을 끈 판도 간격과 배속을 검사한다(Go와 같다).
+#[test]
+fn settings_are_checked_without_persistence_too() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let open = |hash_interval, speeds: Vec<Duration>| {
+        Room::open(RoomConfig {
+            id: "m".into(),
+            world: data::load(&data, "sample").unwrap(),
+            seed: 1,
+            dir: None,
+            hash_interval,
+            snapshot_interval: 4,
+            speeds,
+        })
+        .is_ok()
+    };
+    let second = Duration::from_secs(1);
+    assert!(!open(0, vec![second]));
+    assert!(!open(3, vec![second]), "4 is not a multiple of 3");
+    assert!(!open(2, vec![]));
+    assert!(!open(2, vec![Duration::ZERO]));
+    assert!(open(2, vec![second]));
 }

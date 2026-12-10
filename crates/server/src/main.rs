@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::Parser;
 use server::http::{self, Hosted, Server};
 use server::room::{Room, RoomConfig};
@@ -84,9 +84,6 @@ fn main() -> ExitCode {
 fn run(options: Options) -> anyhow::Result<()> {
     let world = data::load(&options.data, &options.scenario)
         .with_context(|| format!("loading scenario {:?}", options.scenario))?;
-    if options.speeds.is_empty() || options.speeds.contains(&0) {
-        bail!("bad --speeds value: each level is a tick interval of at least 1 ms");
-    }
     let static_data = Arc::new(proto::convert::static_data(&world));
     let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
 
