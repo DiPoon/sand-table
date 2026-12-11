@@ -68,7 +68,6 @@ fn has_word(line: &str, word: &str) -> bool {
 /// 여러 줄에 걸친 문자열과 주석, 문자열 안의 `//`와 `\"`도 바르게 다룬다.
 fn code_only(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut out = String::with_capacity(text.len());
     // 지운 글자는 공백으로 바꾸되 줄바꿈은 남긴다.
     let blank = |out: &mut String, c: char| out.push(if c == '\n' { '\n' } else { ' ' });
@@ -76,7 +75,6 @@ fn code_only(text: &str) -> String {
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        let after_ident = i > 0 && ident(chars[i - 1]);
         if c == '/' && next == Some('/') {
             // 줄 주석: 줄 끝까지.
             while i < chars.len() && chars[i] != '\n' {
@@ -105,8 +103,9 @@ fn code_only(text: &str) -> String {
                     i += 1;
                 }
             }
-        } else if c == 'r' && !after_ident && matches!(next, Some('"' | '#')) {
-            // 원시 문자열 `r"…"`, `r#"…"#`: 같은 수의 `#`가 붙은 따옴표에서 끝난다.
+        } else if c == 'r' && raw_prefix(&chars, i) && matches!(next, Some('"' | '#')) {
+            // 원시 문자열 `r"…"`, `r#"…"#`(앞에 `b`나 `c`가 붙은 것도): 같은 수의 `#`가 붙은
+            // 따옴표에서 끝난다.
             let mut j = i + 1;
             while chars.get(j) == Some(&'#') {
                 j += 1;
@@ -173,6 +172,17 @@ fn code_only(text: &str) -> String {
         }
     }
     out
+}
+
+/// `chars[at]`의 `r`이 원시 문자열의 머리일 수 있는가: 식별자의 가운데가 아니어야 한다. 바이트
+/// 원시 문자열 `br"…"`와 C 원시 문자열 `cr"…"`는 앞에 글자 하나가 더 붙는다.
+fn raw_prefix(chars: &[char], at: usize) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    match at {
+        0 => true,
+        1 => !ident(chars[0]) || matches!(chars[0], 'b' | 'c'),
+        _ => !ident(chars[at - 1]) || (matches!(chars[at - 1], 'b' | 'c') && !ident(chars[at - 2])),
+    }
 }
 
 /// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1.`처럼 점으로 끝나는 수, `1e9`처럼
@@ -315,6 +325,12 @@ fn strings_chars_and_comments_are_not_code() {
     assert!(float_in(r#"let s = "a\\"; let r = 0.5;"#));
     assert!(float_in(r#"let s = "http://x"; let r = 0.5;"#));
     assert!(float_in(r##"let s = r#"a"b"#; let r = 0.5;"##));
+    assert!(!float_in(r##"let s = br#"a"b 0.5"#;"##));
+    assert!(float_in(r##"let s = br#"a"b"#; let r = 0.5;"##));
+    assert!(float_in(r#"let s = br"C:\"; let r = 0.5;"#));
+    assert!(float_in(r#"let s = cr"a\"; let r = 0.5;"#));
+    // 식별자 안의 r은 원시 문자열이 아니다(`bar"…"`는 러스트가 아니지만 그렇게 읽지 않는다).
+    assert!(!float_in(r#"let s = for_"1.5";"#));
     assert!(float_in(r"let c = '\''; let r = 0.5;"));
     // 수명은 문자 리터럴이 아니다
     assert!(float_in("fn f<'a>(x: &'a u8) { let r = 0.5; }"));
