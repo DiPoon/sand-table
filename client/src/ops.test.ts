@@ -163,8 +163,10 @@ describe("the eraser's click and drag", () => {
   it("a drag along the front takes the cells it passed over, and nothing from across the border", () => {
     const a = army({ front: [1, 5], offensives: [[2, 6]] });
     expect(erase(a, [1, 5], 100)?.lines).toEqual({ front: [] });
-    // Across the border (over the offensive line) it takes no front cell: it ends on the line.
-    expect(erase(a, [2, 6], 100)?.lines).toEqual({ offensives: [] });
+    // Across the border (over the offensive line) it takes no front cell, and a long drag that
+    // missed the front erases nothing, not the line it happened to end on.
+    expect(erase(a, [2, 6], 100)).toBeNull();
+    expect(erase(a, [2, 6], 20)?.lines).toEqual({ offensives: [] });
   });
 });
 

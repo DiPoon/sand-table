@@ -345,6 +345,8 @@ export function eraseLine(army: number, lines: Lines, hit: ReturnType<typeof lin
 
 /** A pointer that moves at most this many pixels between down and up makes a click (a tap may jitter). */
 export const CLICK_PX = 8;
+/** A drag that moves at most this far and erases no front cell is taken for a tap that jittered. */
+export const TAP_PX = 24;
 
 /**
  * What an eraser stroke sends. `hit` is the offensive or fallback line under
@@ -354,8 +356,9 @@ export const CLICK_PX = 8;
  * - A click (or a tap): the line under it first; if there is none, the front
  *   cell under it.
  * - A drag: the front cells it passed over (on our side of the border: the
- *   eraser never snaps across it); if it passed none, the line where it ended,
- *   so that a tap that jittered more than a click still removes the line.
+ *   eraser never snaps across it). If it passed none and moved no more than
+ *   TAP_PX, the line where it ended: a tap that jittered more than a click
+ *   still removes the line, and a long drag that missed the front does not.
  */
 export function eraseResult(
   stroke: Stroke,
@@ -364,7 +367,9 @@ export function eraseResult(
   moved: number,
 ): { cmd: CommandCmd; lines: Partial<Lines> } | null {
   if (moved <= CLICK_PX) return eraseLine(stroke.army, lines, hit) ?? stroke.finish();
-  return stroke.finish() ?? (stroke.tooLong ? null : eraseLine(stroke.army, lines, hit));
+  const done = stroke.finish();
+  if (done || stroke.tooLong || moved > TAP_PX) return done;
+  return eraseLine(stroke.army, lines, hit);
 }
 
 export { Execution, ExecutionMode };
