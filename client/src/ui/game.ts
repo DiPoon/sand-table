@@ -213,12 +213,23 @@ export class Game {
       this.layout();
     }
     this.hl.army = this.army;
-    this.hl.armies = this.store.armies.map((a) => ({
-      id: a.id,
-      faction: this.store.factionId,
-      lines: { front: a.front, offensives: a.offensives, fallback: a.fallback },
-      pending: this.plans.pendingLines(a.id),
-    }));
+    // The map draws the lines new commands are built on: an offensive line at the front that the
+    // faction already holds whole is left out, here as in linesOf, so that what is drawn is what
+    // the eraser can click and what a new stroke builds on.
+    const faction = this.store.factionId;
+    this.hl.armies = this.store.armies.map((a) => {
+      const pending = this.plans.pendingLines(a.id);
+      if (pending.offensives) {
+        const all = { front: [], offensives: pending.offensives, fallback: [] };
+        pending.offensives = withoutReached(all, this.store, faction).offensives;
+      }
+      return {
+        id: a.id,
+        faction,
+        lines: withoutReached({ front: a.front, offensives: a.offensives, fallback: a.fallback }, this.store, faction),
+        pending,
+      };
+    });
     this.hint.textContent = this.tool ? S.hintTool[this.tool] : S.hintSelect;
     this.canvas.classList.toggle("drawing", this.tool !== null);
   }

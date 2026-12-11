@@ -212,6 +212,9 @@ test.describe.serial("operations", () => {
     const turned = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
     expect(turned.length).toBe(1);
     expect([turned[0][0], turned[0][turned[0].length - 1]]).toEqual(turn);
+    // The first line may have been taken whole while drawing: then the army went back to holding
+    // the front, and the new line waits for the offensive to be started again.
+    if ((await g<number>(a, "g.ordersOf(1).executing")) !== 2) await a.getByRole("button", { name: "공세 시작" }).click();
     await a.waitForFunction(
       (t) => (window as any).sandtable.store.armyDivisions(1).some((d: any) => t.includes(d.post)),
       turned[0],
@@ -260,9 +263,20 @@ test.describe.serial("operations", () => {
     await expect(a.locator('.army[data-army="1"] .army-commander')).toHaveText("Test Commander (Bold)");
     await shot(a, "ops-5-mode-commander");
 
-    // The eraser: a click on the offensive line removes it.
+    // The eraser: a click on the offensive line removes it. If the line was taken whole meanwhile
+    // (it is then left out), draw one first.
+    let line = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
+    if (line.length === 0) {
+      await a.keyboard.press("g");
+      const fresh = await g<number[]>(
+        a,
+        `[...new Set(g.store.army(1).front.flatMap(p => g.store.static.neighbours[p]).filter(n => g.store.static.passable(n) && g.store.provinces[n].controller !== 1))]`,
+      );
+      const near = (await nearOnScreen(a, fresh, aim)).slice(0, 2);
+      await drag(a, await sitesOf(a, near));
+      line = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
+    }
     await a.keyboard.press("x");
-    const line = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
     expect(line.length).toBe(1);
     const mid = (await sitesOf(a, line[0]))[0];
     await a.mouse.click(mid.x, mid.y);
