@@ -1,34 +1,175 @@
-//! Go 엔진으로 뽑은 기준 자료(`testdata/reference/*.txt`)를 읽고, 러스트 엔진으로 같은
-//! 명령을 넣어 틱마다 같은 결과가 나오는지 대조한다(docs/rust-plan.md §6).
+//! 엔진의 기준 자료(`testdata/reference/*.txt`)를 만들고 읽고, 러스트 엔진으로 같은 명령을
+//! 넣어 틱마다 같은 결과가 나오는지 대조한다(docs/rust-plan.md §6).
 //!
-//! 파일 형식은 Go 쪽 `server/internal/sim/reference_test.go`의 주석에 있다. 한 줄에
-//! 한 항목이고, 칸은 공백 하나로 나뉜다.
+//! 기준 자료는 처음에 옛 Go 엔진으로 뽑았고(R1), Go를 지운 뒤로는 러스트 엔진이 같은 바이트로
+//! 다시 쓴다. 규칙을 일부러 바꾸는 날에만 [`REGENERATE`]로 다시 쓴다. 그 밖의 날에는
+//! `data` 크레이트의 `tests/reference.rs`가 지금의 엔진이 쓰는 글과 커밋된 파일이 바이트까지
+//! 같은지 본다.
+//!
+//! 파일 하나가 한 세계에서 돌린 한 판이다. 한 줄에 한 항목이고, 칸은 공백 하나로 나뉜다.
 //!
 //! ```text
-//! world sample
+//! world <세계>              데이터의 시나리오, grid-12x8-3-20, grid-mixed-12x8-3-20
 //! data <데이터 해시>
 //! run <시드> <스크립트 시드> <명령 비율> <틱 수>
 //! initial <처음 상태의 해시>
-//! tick 1 <해시> c=<진영>:<종류>:<사단>:<목적지> … r=<명령 칸>:<사유> … d=<사단>@<프로빈스> …
+//! tick <n> <해시>           n틱의 step 뒤 상태 해시. 같은 줄에 이어서:
+//!   c=<진영>:<종류>:<사단>:<목적지>   그 step에 넣은 명령, 넣은 순서대로(종류 1은 이동)
+//!   r=<명령 칸>:<사유>                거부된 명령(사유는 RejectReason::code)
+//!   d=<사단>@<프로빈스>               소멸한 사단
 //! ```
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use crate::command::{Command, Death, Order, Rejection};
 use crate::engine::Engine;
 use crate::id::{DivisionId, FactionId, ProvinceId};
+use crate::testkit::{Script, grid, mixed_grid};
 use crate::world::World;
 
-/// 기준 자료를 다시 뽑는 명령. 레포의 루트에서 돈다(docs/rust-guide.md §4).
-pub const REGENERATE: &str = "cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference \
-                              go test -count=1 ./internal/sim -run TestWriteReference";
+/// 이 환경 변수가 비어 있지 않으면 기준 자료의 테스트가 대조하지 않고 파일을 다시 쓴다.
+pub const WRITE_VAR: &str = "SANDTABLE_WRITE_REFERENCE";
+
+/// 기준 자료(엔진, 뷰, 방 디렉토리)를 모두 다시 쓰는 명령. 레포의 루트에서 돈다
+/// (docs/rust-guide.md §4. `make reference`도 같다). 이름에 `reference_is_current`가 들어간
+/// 테스트만 돈다.
+pub const REGENERATE: &str =
+    "SANDTABLE_WRITE_REFERENCE=1 cargo test --workspace --locked reference_is_current";
+
+/// 기준 자료의 세계. 시나리오(`sample`, `generated`)는 로더가 `data/`에서 읽고, 격자 둘은
+/// [`built_in_world`]가 만든다.
+pub const WORLDS: [&str; 4] = [
+    "sample",
+    "generated",
+    "grid-12x8-3-20",
+    "grid-mixed-12x8-3-20",
+];
+
+/// 기준 자료의 판 하나를 정하는 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setup {
+    /// 방의 시드.
+    pub seed: u64,
+    /// 명령 스크립트([`Script`])의 시드.
+    pub script_seed: u64,
+    /// 틱마다 사단 하나가 명령을 받을 확률(‰).
+    pub rate: u64,
+}
+
+impl Setup {
+    /// 기준 자료 파일의 이름: `<세계>-<시드>-<스크립트 시드>-<명령 비율>.txt`.
+    pub fn file_name(&self, world: &str) -> String {
+        format!(
+            "{world}-{}-{}-{}.txt",
+            self.seed, self.script_seed, self.rate
+        )
+    }
+}
+
+/// 세계마다 돌리는 세 판. 시드만이 아니라 명령 비율도 다르게 했다.
+pub const SETUPS: [Setup; 3] = [
+    Setup {
+        seed: 42,
+        script_seed: 7,
+        rate: 30,
+    },
+    Setup {
+        seed: 1,
+        script_seed: 11,
+        rate: 60,
+    },
+    Setup {
+        seed: 9001,
+        script_seed: 3,
+        rate: 10,
+    },
+];
+
+/// 판마다 돌리는 틱 수.
+pub const TICKS: u64 = 1500;
+
+/// 격자 세계를 이름으로 만든다. 시나리오의 이름이면 `None`이다(로더로 읽는다).
+pub fn built_in_world(name: &str) -> Option<World> {
+    match name {
+        "grid-12x8-3-20" => Some(grid(12, 8, 3, 20)),
+        "grid-mixed-12x8-3-20" => Some(mixed_grid()),
+        _ => None,
+    }
+}
+
+/// 한 세계에서 한 판을 러스트 엔진으로 돌려 기준 자료 파일의 글을 만든다. 형식은 이 모듈의
+/// 맨 위에 있다. 명령은 [`Script`]가 만든다.
+pub fn run_text(world_name: &str, world: World, setup: Setup) -> String {
+    let mut text = String::new();
+    // String에 쓰는 write!는 실패하지 않는다. 그래서 결과를 버린다(`let _ =`).
+    let _ = writeln!(text, "world {world_name}");
+    let _ = writeln!(text, "data {}", world.data_hash());
+    let _ = writeln!(
+        text,
+        "run {} {} {} {TICKS}",
+        setup.seed, setup.script_seed, setup.rate
+    );
+    let mut script = Script::new(&world, setup.script_seed);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(setup.seed);
+    let _ = writeln!(text, "initial {}", state.hash());
+    for _ in 0..TICKS {
+        let commands = script.commands(&state, setup.rate);
+        let result = engine.step(&mut state, &commands);
+        let _ = write!(text, "tick {} {}", state.tick, state.hash());
+        for command in &commands {
+            // 종류의 번호는 와이어와 로그의 것(이동 = 1)이다.
+            let Order::Move {
+                division,
+                destination,
+            } = command.order;
+            let _ = write!(
+                text,
+                " c={}:1:{}:{}",
+                command.faction.get(),
+                division.0,
+                destination.0
+            );
+        }
+        for &Rejection { index, reason } in &result.rejections {
+            let _ = write!(text, " r={index}:{}", reason.code());
+        }
+        for &Death { division, location } in &result.deaths {
+            let _ = write!(text, " d={}@{}", division.0, location.0);
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// 두 글이 처음 어긋나는 줄을 알린다. 같으면 `None`이다. 기준 자료의 테스트가 실패할 때
+/// 어디가 달라졌는지 보여 주려고 쓴다.
+pub fn first_difference(got: &str, want: &str) -> Option<String> {
+    if got == want {
+        return None;
+    }
+    let mut got_lines = got.lines();
+    let mut want_lines = want.lines();
+    let mut number = 1;
+    loop {
+        match (got_lines.next(), want_lines.next()) {
+            (Some(g), Some(w)) if g == w => number += 1,
+            (Some(g), Some(w)) => return Some(format!("line {number}: got `{g}`, want `{w}`")),
+            (Some(g), None) => return Some(format!("line {number}: got `{g}`, want the end")),
+            (None, Some(w)) => return Some(format!("line {number}: got the end, want `{w}`")),
+            // 줄은 모두 같고 줄 끝만 다르다(예: CRLF).
+            (None, None) => return Some("the lines are the same but the line ends differ".into()),
+        }
+    }
+}
 
 /// 기준 자료 파일 하나: 한 세계에서 한 번 돌린 판.
 #[derive(Debug)]
 pub struct Run {
-    /// 세계의 이름: `data/scenarios/` 아래의 시나리오, 또는 `grid-12x8-3-20`.
+    /// 세계의 이름: [`WORLDS`]의 하나.
     pub world: String,
     /// 세계의 데이터 해시(16진수).
     pub data_hash: String,
@@ -160,7 +301,7 @@ pub fn replay(world: World, run: &Run) -> Result<(), Mismatch> {
             what: format!(
                 "data hash {data_hash}, want {}: the world changed after testdata/reference \
                  was written. If that was on purpose (a regenerated map, edited data), write \
-                 the reference again with the Go engine: {REGENERATE}",
+                 the reference again, from the repository root: {REGENERATE}",
                 run.data_hash
             ),
         });

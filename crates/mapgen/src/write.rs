@@ -139,7 +139,7 @@ pub fn sync_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// `r`이 YAML 주석 한 줄 안에 들어갈 수 없는가: 줄바꿈이거나, YAML이 읽지 않는 글자.
-/// NEL, LS, PS는 YAML 1.1(Go 로더)이 줄바꿈으로 친다. 러스트 로더(YAML 1.2)는 아니지만,
+/// NEL, LS, PS는 YAML 1.1(옛 Go 로더)이 줄바꿈으로 친다. 러스트 로더(YAML 1.2)는 아니지만,
 /// 두 로더가 모두 읽게 거부한다.
 pub fn breaks_comment(r: char) -> bool {
     match r {
@@ -167,7 +167,7 @@ struct OldFile {
 }
 
 /// 끝날 때 지울 파일들: 이름을 바꾸지 못한 새 파일과 옛 맵의 사본. 오류로 일찍 돌아가도
-/// `Drop`이 지운다(Go의 `defer`와 같은 일).
+/// `Drop`이 지운다(옛 Go의 `defer`와 같은 일).
 struct Leftovers(Vec<PathBuf>);
 
 impl Leftovers {

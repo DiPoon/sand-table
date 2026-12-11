@@ -1,7 +1,8 @@
 //! 테스트와 벤치가 쓰는 세계와 명령 스크립트. `testkit` 기능을 켜야 생긴다.
 //!
-//! Go 엔진의 `simtest` 패키지와 같은 세계와 같은 명령열을 만든다. 그래서 Go로 뽑은
-//! 기준 자료(`testdata/reference/`)의 격자 판을 이 크레이트만으로 다시 만들 수 있다.
+//! 옛 Go 엔진의 `simtest` 패키지와 같은 세계와 같은 명령열을 만든다. 그래서 처음에 Go로 뽑은
+//! 기준 자료(`testdata/reference/`)를 러스트 엔진이 같은 바이트로 다시 쓸 수 있다
+//! ([`reference`]).
 
 pub mod reference;
 
@@ -161,8 +162,8 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
 /// [`grid`]`(12, 8, 3, 20)`에 폭이 다른 유닛 셋(20, 50, 10)을 번갈아 놓은 세계.
 ///
 /// 커밋된 데이터의 유닛은 모두 폭이 20이라, 전선을 채울 때 "들어가지 않는 사단은
-/// 건너뛰고 다음 사단을 본다"가 갈리는 판이 없다. 이 세계가 그 판을 만든다. Go 쪽의
-/// `reference_test.go`의 `mixedGrid`와 같은 세계다.
+/// 건너뛰고 다음 사단을 본다"가 갈리는 판이 없다. 이 세계가 그 판을 만든다. 옛 Go 쪽의
+/// `mixedGrid`와 같은 세계다.
 pub fn mixed_grid() -> World {
     let mut world = grid(12, 8, 3, 20);
     world.scenario = String::from("grid-mixed-12x8");

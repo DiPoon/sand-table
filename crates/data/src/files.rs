@@ -10,7 +10,7 @@
 
 use serde::Deserialize;
 
-/// 적지 않은 키와 빈 문자열(`state: ""`)을 똑같이 "없음"으로 본다. Go 로더와 같다.
+/// 적지 않은 키와 빈 문자열(`state: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
 pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
     key.as_deref().filter(|k| !k.is_empty())
 }

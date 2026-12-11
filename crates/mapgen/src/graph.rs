@@ -161,6 +161,38 @@ mod tests {
         assert_eq!(distance, g.shortest_from(&[0, 3]).distance);
     }
 
+    /// 무작위로 이은 큰 그래프에서도, 출발점을 하나씩 더한 거리가 그 출발점들로 처음부터 잰
+    /// 거리와 같다(옛 Go의 `TestAddSourceMatchesDijkstra`가 생성 맵에서 보던 것). 위의 작은 줄은
+    /// 갱신이 거의 번지지 않아 이것을 보지 못한다.
+    #[test]
+    fn adding_sources_one_by_one_matches_running_again() {
+        let mut random = sim::SplitMix64::new(99);
+        let mut pick = |n: u64| usize::try_from(random.next_u64() % n).unwrap();
+        let n = 300;
+        let mut g = Graph::new(n);
+        // 줄로 모두 잇고(그래야 모든 곳에 닿는다), 지름길을 더한다.
+        for a in 1..n {
+            g.connect(a - 1, a, u64::try_from(1 + pick(50)).unwrap());
+        }
+        for _ in 0..600 {
+            let (a, b) = (pick(300), pick(300));
+            if a != b {
+                g.connect(a, b, u64::try_from(1 + pick(200)).unwrap());
+            }
+        }
+        let mut sources = vec![pick(300)];
+        let mut distance = g.shortest_from(&sources).distance;
+        for _ in 0..12 {
+            let s = pick(300);
+            sources.push(s);
+            g.add_source(&mut distance, s);
+            assert_eq!(distance, g.shortest_from(&sources).distance, "{sources:?}");
+        }
+        let again = sources[3];
+        g.add_source(&mut distance, again);
+        assert_eq!(distance, g.shortest_from(&sources).distance);
+    }
+
     #[test]
     fn pieces() {
         let neighbours = vec![vec![1], vec![0], vec![3], vec![2], vec![]];

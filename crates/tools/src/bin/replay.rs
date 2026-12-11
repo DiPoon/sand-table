@@ -18,7 +18,7 @@ use clap::Parser;
 )]
 struct Options {
     /// Data directory
-    #[arg(long, default_value = "../data")]
+    #[arg(long, default_value = "data")]
     data: PathBuf,
     /// Match directory (contains commands.log)
     #[arg(long, default_value = "var/default")]

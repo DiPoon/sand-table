@@ -3,9 +3,14 @@
 //!
 //! 컴파일러와 clippy가 대부분을 막는다: `sim`은 `no_std`라 `HashMap`이 없고, clippy의
 //! `float_arithmetic`이 부동소수점 연산을, `disallowed_types`가 다른 크레이트의 해시맵을
-//! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)는 린트에 걸리지 않으므로 글자로
-//! 한 번 더 찾는다. 결정론을 지키는 크레이트가 늘면 `DETERMINISTIC`에, 그 밖의 서버
-//! 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에 부동소수점이 없다(§3).
+//! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)와 연산 없이 쓴 리터럴(`let r = 0.5;`)은
+//! 린트에 걸리지 않으므로 글자로 한 번 더 찾는다. 결정론을 지키는 크레이트가 늘면
+//! `DETERMINISTIC`에, 그 밖의 서버 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에
+//! 부동소수점이 없다(§3).
+//!
+//! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
+//! 가져오는 것까지 막지는 않는다. 그래서 `sim`과 `view`가 기대는 크레이트의 목록도 본다
+//! (Go의 결정론 린트가 import의 허용 목록으로 하던 일).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -55,6 +60,45 @@ fn has_word(line: &str, word: &str) -> bool {
     })
 }
 
+/// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1e9`처럼 지수가 붙은 수.
+/// 문자열 안(`"1.5"`)과 튜플 필드(`pair.0.1`), 범위(`0..1`), 정수의 메서드(`1.max(2)`)는 아니다.
+fn has_float_literal(code: &str) -> bool {
+    // 큰따옴표 사이(문자열)를 지운다. 한 줄 안의 문자열만 다루면 된다.
+    let outside: String = code.split('"').step_by(2).collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = outside.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut i = 0;
+    while i < chars.len() {
+        let starts_number =
+            chars[i].is_ascii_digit() && (i == 0 || !(ident(chars[i - 1]) || chars[i - 1] == '.'));
+        if !starts_number {
+            i += 1;
+            continue;
+        }
+        // 16진·8진·2진 정수는 건너뛴다(`0x1e5`의 e는 숫자다).
+        if chars[i] == '0' && matches!(chars.get(i + 1), Some('x' | 'o' | 'b')) {
+            while i < chars.len() && ident(chars[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '_') {
+            j += 1;
+        }
+        let digit_at = |k: usize| chars.get(k).is_some_and(char::is_ascii_digit);
+        let point = chars.get(j) == Some(&'.') && digit_at(j + 1);
+        let exponent = matches!(chars.get(j), Some('e' | 'E'))
+            && (digit_at(j + 1)
+                || (matches!(chars.get(j + 1), Some('+' | '-')) && digit_at(j + 2)));
+        if point || exponent {
+            return true;
+        }
+        i = j;
+    }
+    false
+}
+
 /// 크레이트 `name`의 소스에서 `words`가 나오는 곳을 `found`에 적는다.
 fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -70,6 +114,9 @@ fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
                 if has_word(code, word) {
                     found.push(format!("{}:{}: {word}", file.display(), n + 1));
                 }
+            }
+            if words.contains(&"f64") && has_float_literal(code) {
+                found.push(format!("{}:{}: a float literal", file.display(), n + 1));
             }
         }
     }
@@ -115,4 +162,47 @@ fn word_matching() {
     // 16진 정수의 일부는 부동소수점이 아니다
     assert!(!has_word("let x = 0xf64;", "f64"));
     assert!(!has_word("let x = 0x1f32;", "f32"));
+}
+
+#[test]
+fn float_literals() {
+    assert!(has_float_literal("let r = 0.5;"));
+    assert!(has_float_literal("let r = 1_000.25;"));
+    assert!(has_float_literal("let big = 1e9;"));
+    assert!(has_float_literal("let small = 2E-3;"));
+    assert!(!has_float_literal("let x = pair.0.1;"));
+    assert!(!has_float_literal("for i in 0..10 {}"));
+    assert!(!has_float_literal("let m = 1.max(2);"));
+    assert!(!has_float_literal("let x = 0x1e5;"));
+    assert!(!has_float_literal(r#"let s = "version 1.5";"#));
+    assert!(!has_float_literal("let p2e3 = 1;"));
+}
+
+/// `[dependencies]` 절의 크레이트 이름들. 개발용(`[dev-dependencies]`)은 빼고 본다.
+fn dependencies(name: &str) -> Vec<String> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(name)
+        .join("Cargo.toml");
+    let text = fs::read_to_string(manifest).unwrap();
+    let mut inside = false;
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            inside = line == "[dependencies]";
+        } else if inside && !line.is_empty() && !line.starts_with('#') {
+            names.push(line.split(['=', ' ']).next().unwrap().to_string());
+        }
+    }
+    names
+}
+
+/// 브라우저에서도 돌 수 있는 두 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
+/// 때는 그 크레이트가 시계, 스레드, 운영체제의 난수, 해시맵의 순서에 기대지 않는지 보고 여기에
+/// 더한다.
+#[test]
+fn no_std_crates_depend_only_on_what_is_allowed() {
+    assert_eq!(dependencies("sim"), ["sha2"]);
+    assert_eq!(dependencies("view"), ["sim"]);
 }

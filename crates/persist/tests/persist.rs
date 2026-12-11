@@ -4,71 +4,21 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::fs;
 use std::path::Path;
 
+use common::{HASH_EVERY, header, record, world};
 use persist::{
-    CommandLog, Header, LOG_FILE, MAX_HEADER_LEN, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    CommandLog, LOG_FILE, MAX_HEADER_LEN, PersistError, Record, SNAPSHOT_DIR, Snapshot,
     load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
     snapshot_files, verify_dir, write_snapshot,
 };
-use sim::testkit::{Script, grid};
-use sim::{Engine, Hash, SIM_VERSION, World};
+use sim::{Engine, Hash, SIM_VERSION};
 
-const HASH_EVERY: u64 = 24;
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
-
-fn world() -> World {
-    grid(12, 8, 3, 20)
-}
-
-fn header(world: &World) -> Header {
-    Header {
-        sim_version: SIM_VERSION,
-        match_id: "m".into(),
-        scenario: world.scenario.clone(),
-        seed: 42,
-        data_hash: world.data_hash(),
-    }
-}
-
-/// 방의 루프가 하는 대로 로그를 쓰며 `ticks`틱을 돌리고, 틱마다의 해시를 돌려준다.
-/// `snapshot_at`의 틱에서는 스냅샷도 쓴다(최근 3개만 남긴다).
-fn record(dir: &Path, ticks: u64, snapshot_at: &[u64]) -> Vec<Hash> {
-    let world = world();
-    let header = header(&world);
-    let mut log = CommandLog::create(&dir.join(LOG_FILE), &header).unwrap();
-    let mut script = Script::new(&world, 7);
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(header.seed);
-    let mut hashes = Vec::new();
-    for _ in 0..ticks {
-        let commands = script.commands(&state, 30);
-        if !commands.is_empty() {
-            log.append_commands(state.tick + 1, &commands).unwrap();
-        }
-        engine.step(&mut state, &commands);
-        let hash = state.hash();
-        hashes.push(hash);
-        if state.tick.is_multiple_of(HASH_EVERY) {
-            log.append_hash(state.tick, hash).unwrap();
-        }
-        if snapshot_at.contains(&state.tick) {
-            let snapshot = Snapshot {
-                sim_version: SIM_VERSION,
-                match_id: header.match_id.clone(),
-                data_hash: header.data_hash,
-                tick: state.tick,
-                state_hash: hash,
-                state: state.to_bytes(),
-            };
-            write_snapshot(&dir.join(SNAPSHOT_DIR), &snapshot, 3).unwrap();
-        }
-    }
-    log.sync().unwrap();
-    hashes
-}
 
 /// 틱 `tick`이 끝난 뒤의 해시. `hashes[0]`이 틱 1이다.
 fn hash_at(hashes: &[Hash], tick: u64) -> Hash {

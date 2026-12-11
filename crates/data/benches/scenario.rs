@@ -1,5 +1,5 @@
-//! 데이터 파일로 읽은 세계에서 틱 하나에 드는 시간. Go의 `BenchmarkStep/sample`,
-//! 그리고 생성 맵의 틱(Go의 `BenchmarkTickOnGeneratedMap`에서 뷰를 뺀 부분)과 같은
+//! 데이터 파일로 읽은 세계에서 틱 하나에 드는 시간. 옛 Go의 `BenchmarkStep/sample`,
+//! 그리고 생성 맵의 틱(옛 Go의 `BenchmarkTickOnGeneratedMap`에서 뷰를 뺀 부분)과 같은
 //! 준비로 잰다. 격자 세계와 해시, 스냅샷은 `sim` 크레이트의 벤치에 있다.
 //!
 //! 실행: `cargo bench -p data`

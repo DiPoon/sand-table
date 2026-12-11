@@ -1,4 +1,4 @@
-//! 틱 하나와 해시, 스냅샷 인코딩에 드는 시간(tick.md §8). Go의 `BenchmarkStep`,
+//! 틱 하나와 해시, 스냅샷 인코딩에 드는 시간(tick.md §8). 옛 Go의 `BenchmarkStep`,
 //! `BenchmarkHash`, `BenchmarkSnapshot`과 같은 세계와 같은 준비로 잰다.
 //! 샘플 맵의 틱은 로더가 필요해서 `data` 크레이트의 벤치에 있다.
 //!
@@ -16,8 +16,8 @@ use sim::{Encoder, Engine, State, World};
 ///
 /// 재는 구간은 늘 201~400틱이다. 200번마다 미리 돌린 상태로 되돌린다(되돌리는 시간은
 /// 재지 않는다). 그대로 이어 가면 반복이 많을수록 사단이 줄어 틱이 싸지고, 반복 수가
-/// 다른 Go의 벤치와 비교할 수 없다. Go는 `make bench`의 `-benchtime 200x`로 같은
-/// 구간을 잰다.
+/// 다른 옛 Go의 벤치와 비교할 수 없다. Go는 `-benchtime 200x`로 같은 구간을 쟀다
+/// (docs/rust-guide.md §5).
 fn bench_step(c: &mut Criterion, name: &str, world: World) {
     let mut warm_script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
@@ -69,7 +69,7 @@ fn bench_state() -> State {
 fn hash_and_snapshot(c: &mut Criterion) {
     let state = bench_state();
     c.bench_function("hash", |b| b.iter(|| black_box(&state).hash()));
-    // 스냅샷은 버퍼를 다시 쓰며 인코딩만 한다(Go의 `AppendState(buf[:0], s)`).
+    // 스냅샷은 버퍼를 다시 쓰며 인코딩만 한다(옛 Go의 `AppendState(buf[:0], s)`).
     let mut buffer = Vec::new();
     c.bench_function("snapshot", |b| {
         b.iter(|| {

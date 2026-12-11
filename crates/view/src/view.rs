@@ -52,7 +52,7 @@ pub struct DivisionView {
     pub retreating: bool,
     /// 자기 사단에게만 보이는 것. 다른 진영의 사단이면 `None`이다.
     ///
-    /// Go 코드는 `Own bool`과 그때만 채우는 필드 셋으로 적었다. 여기서는 "자기 사단일 때만
+    /// 옛 Go 코드는 `Own bool`과 그때만 채우는 필드 셋으로 적었다. 여기서는 "자기 사단일 때만
     /// 있다"를 `Option`으로 적어서, 남의 사단에 경로가 실리는 일이 타입으로 막힌다.
     pub own: Option<OwnDetails>,
 }

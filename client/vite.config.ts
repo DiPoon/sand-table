@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// The Go server listens on 8080. In development Vite serves the client on 5173
+// sandtable-server listens on 8080. In development Vite serves the client on 5173
 // and forwards the WebSocket and the HTTP API to it.
 const server = process.env.SANDTABLE_SERVER ?? "127.0.0.1:8080";
 

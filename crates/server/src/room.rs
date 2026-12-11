@@ -202,7 +202,7 @@ impl Room {
             snapshot_interval,
             speeds,
         } = config;
-        // 영속성을 끈 판도 같은 설정을 받는다(Go 서버와 같다. 검사의 순서도 같다).
+        // 영속성을 끈 판도 같은 설정을 받는다(옛 Go 서버와 같다. 검사의 순서도 같다).
         if hash_interval == 0
             || snapshot_interval == 0
             || !snapshot_interval.is_multiple_of(hash_interval)
@@ -698,7 +698,7 @@ impl Room {
             return;
         };
         let faction = FactionId::from_index(index);
-        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(Go 서버와 같다).
+        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
         let result = match order {
             _ if self.phase != Phase::Running => Err(RejectReason::MatchNotStarted),
             _ if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
@@ -735,7 +735,7 @@ impl Room {
 fn new_token() -> String {
     let mut raw = [0u8; 16];
     // 운영체제의 난수를 읽지 못하는 기계에서는 토큰을 만들 수 없다. 그런 기계에서는
-    // 서버를 돌리지 않는다(Go 서버도 이 경우에 멈췄다).
+    // 서버를 돌리지 않는다(옛 Go 서버도 이 경우에 멈췄다).
     getrandom::fill(&mut raw).expect("운영체제의 난수를 읽을 수 있다");
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }

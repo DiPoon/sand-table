@@ -88,7 +88,7 @@ impl SplitMix64 {
     ///
     /// 나머지 연산(`x % n`)은 작은 값 쪽으로 치우친다. 그래서 64비트 값에 `n`을 곱한
     /// 128비트 곱의 위쪽 64비트를 쓰고, 치우침을 만드는 아래쪽 값은 다시 뽑는다
-    /// (Lemire의 방법). Go 엔진과 같은 값을 내려면 이 절차가 그대로여야 한다.
+    /// (Lemire의 방법). 옛 Go 엔진과 같은 값을 내려면 이 절차가 그대로여야 한다.
     pub fn below(&mut self, n: u64) -> u64 {
         assert!(n > 0, "뽑는 범위는 양수다");
         let (mut high, mut low) = wide_mul(self.next_u64(), n);

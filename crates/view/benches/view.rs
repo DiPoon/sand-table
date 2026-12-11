@@ -1,11 +1,11 @@
-//! 뷰에 드는 시간(tick.md §8). Go의 `BenchmarkDelta`와 `BenchmarkTickOnGeneratedMap`에
+//! 뷰에 드는 시간(tick.md §8). 옛 Go의 `BenchmarkDelta`와 `BenchmarkTickOnGeneratedMap`에
 //! 맞춘다.
 //!
 //! - `delta`: 1만 칸 격자를 100틱 돌린 뒤, 한 진영의 뷰를 만들고 직전 뷰와의 델타를 구한다.
 //! - `tick_with_views/generated`: 생성 맵을 50틱 돌린 뒤, 틱 하나와 모든 진영의 뷰.
-//!   러스트는 커밋된 `generated` 맵(러스트 생성기의 기본 맵)을 읽는다. Go의
+//!   러스트는 커밋된 `generated` 맵(러스트 생성기의 기본 맵)을 읽는다. 옛 Go의
 //!   `BenchmarkTickOnGeneratedMap`은 옛 Go 생성기로 시드 1의 기본 맵을 그 자리에서 만들어
-//!   잰다. R4부터 두 맵은 다르지만 크기(프로빈스 1,300쯤, 사단 60)가 같아 자릿수를 견준다.
+//!   쟀다. R4부터 두 맵은 다르지만 크기(프로빈스 1,300쯤, 사단 60)가 같아 자릿수를 견준다.
 //!
 //! 실행: `cargo bench -p view`
 

@@ -21,7 +21,8 @@ use server::room_loop;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-/// 명령줄 옵션. 이름과 기본값은 Go 서버와 같고, 줄표가 둘이다(`--addr`).
+/// 명령줄 옵션. 이름은 옛 Go 서버와 같고 줄표가 둘이다(`--addr`). 경로의 기본값은 레포의 루트에서
+/// 띄운다고 보고 정한다(`data`, `var`, `client/dist`).
 #[derive(Debug, Parser)]
 #[command(name = "sandtable-server", about = "Hosts one match over WebSocket")]
 struct Options {
@@ -29,7 +30,7 @@ struct Options {
     #[arg(long, default_value = "127.0.0.1:8080")]
     addr: String,
     /// Data directory
-    #[arg(long, default_value = "../data")]
+    #[arg(long, default_value = "data")]
     data: PathBuf,
     /// Scenario name
     #[arg(long, default_value = "sample")]
@@ -56,7 +57,7 @@ struct Options {
     #[arg(long, default_value = "1000,500,250,100,50", value_delimiter = ',')]
     speeds: Vec<u64>,
     /// Directory of the built web client, served at / if it exists
-    #[arg(long, default_value = "../client/dist")]
+    #[arg(long, default_value = "client/dist")]
     web: PathBuf,
 }
 
