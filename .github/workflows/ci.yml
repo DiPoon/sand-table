@@ -57,6 +57,7 @@ jobs:
         run: |
           SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/sim -run TestWriteReference
           SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/view -run TestWriteViewReference
+          SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/persist -run TestWritePersistReference
           git add --intent-to-add ../testdata/reference
           git diff --exit-code -- ../testdata/reference
         working-directory: server

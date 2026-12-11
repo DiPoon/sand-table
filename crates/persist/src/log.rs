@@ -342,7 +342,8 @@ impl CommandLog {
             },
             header: contents.header,
             records: contents.records,
-            torn_bytes: size - contents.valid_len,
+            // 열고 읽는 사이에 다른 프로그램이 파일을 줄였으면 뺄셈이 음수가 된다. 그때는 0이다.
+            torn_bytes: size.saturating_sub(contents.valid_len),
         })
     }
 

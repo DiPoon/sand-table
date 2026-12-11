@@ -235,6 +235,10 @@ impl Player {
                 let delta = delta_from_message(&delta).unwrap();
                 let view = self.view.as_mut().unwrap();
                 assert_eq!(delta.tick, view.tick + 1, "a delta skipped a tick");
+                assert!(
+                    delta.fits(view),
+                    "the delta names a province outside the view"
+                );
                 view.apply(&delta);
                 for (i, p) in view.provinces.iter().enumerate() {
                     if p.in_battle {

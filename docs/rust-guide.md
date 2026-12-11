@@ -182,9 +182,12 @@ cargo run -p tools --bin sandtable-replay -- --data data --dir server/var/defaul
 ```sh
 cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/sim -run TestWriteReference
 cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/view -run TestWriteViewReference
+cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1 ./internal/persist -run TestWritePersistReference
 ```
 
 두 번째 줄은 뷰의 기준 자료(`testdata/reference/views/`)다. 같은 12판을 돌리며 진영마다 틱마다의 델타와 100틱마다의 뷰 전체를 정해진 글로 적어 해시한 값(SHA-256의 앞 8바이트)을 담는다. 글의 형식은 Go 쪽 `server/internal/view/reference_test.go`와 러스트 쪽 `crates/view/tests/reference.rs`에 같게 적혀 있다.
+
+세 번째 줄은 Go 서버가 쓴 작은 방 디렉토리(`testdata/reference/persist/`: 명령 로그와 스냅샷 둘)다. `crates/persist/tests/go_files.rs`가 이것을 읽고 같은 내용을 다시 써서 바이트까지 같은지 본다. 저장 형식이 Go와 같다는 것을 Go를 지운 뒤에도 지킨다. 바이너리 파일이라 `.gitattributes`가 줄 끝을 바꾸지 않게 해 두었다.
 
 ## 5. 벤치: Go와 러스트
 

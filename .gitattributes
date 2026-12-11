@@ -4,3 +4,5 @@
 data/**/*.yaml text eol=lf
 # The Go engine wrote the reference runs with LF; keep them byte for byte.
 testdata/** text eol=lf
+# A command log and snapshots the Go server wrote: binary, byte for byte.
+testdata/reference/persist/** binary

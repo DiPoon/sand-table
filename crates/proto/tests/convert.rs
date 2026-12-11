@@ -128,6 +128,30 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.edges.len() * 2, edge_ends);
     assert!(message.edges.iter().all(|e| e.a < e.b));
     assert!(message.edges.iter().any(|e| e.river != 0));
+    // 강과 철도의 번호가 제 값인지, 간선마다 대조한다(작은 강 1, 큰 강 2, 없음 0).
+    let (mut small, mut large) = (0, 0);
+    for wire in &message.edges {
+        let edge = world
+            .edge(sim::ProvinceId(wire.a), sim::ProvinceId(wire.b))
+            .unwrap();
+        let river = match edge.river {
+            None => 0,
+            Some(sim::River::Small) => 1,
+            Some(sim::River::Large) => 2,
+        };
+        assert_eq!(wire.river, river, "river of {}-{}", wire.a, wire.b);
+        assert_eq!(wire.rail, edge.rail.map_or(0, u32::from));
+        assert_eq!(wire.distance, edge.distance);
+        match river {
+            1 => small += 1,
+            2 => large += 1,
+            _ => {}
+        }
+    }
+    assert!(
+        small > 0 && large > 0,
+        "both river sizes appear: {small} small, {large} large"
+    );
     assert!(message.edges.iter().any(|e| e.rail != 0));
 
     for (faction, wire) in world.factions.iter().zip(&message.factions) {

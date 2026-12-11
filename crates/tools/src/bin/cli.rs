@@ -198,6 +198,13 @@ impl Client {
                 delta.tick, view.tick
             );
         }
+        // 프로빈스 번호가 지도 밖인 델타는 적용하지 않는다(적용하면 멈춘다).
+        if !delta.fits(view) {
+            anyhow::bail!(
+                "the delta for tick {} names a province outside the map",
+                delta.tick
+            );
+        }
         if !self.quiet {
             let tick = delta.tick;
             for update in &delta.provinces {

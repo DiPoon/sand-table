@@ -382,5 +382,6 @@ overflow-checks = true
 **하지 않은 것**
 
 - 클라이언트의 코드는 고치지 않았다. `client/src/sync.integration.test.ts`의 첫 주석이 아직 Go의 `-state-dir=`를 예로 든다. 주석뿐이라 Go를 지우는 R5에서 함께 고치는 것이 맞다.
+- **Go가 쓴 방 디렉토리를 기준 자료로 고정했다**(`testdata/reference/persist/`, PR #7 마지막 확인의 제안). 러스트가 읽고 바이트까지 같게 다시 쓰는지를 `crates/persist/tests/go_files.rs`가 본다. 뽑는 Go 테스트는 `server/internal/persist/reference_test.go`이고, CI의 `server` 작업이 다시 뽑아 대조한다.
 - Go가 쓴 로그를 러스트가 읽는 것은 요구가 아니었지만(§6), 형식을 바꾸지 않았으므로 Go 서버가 쓴 방 디렉토리를 `sandtable-replay`(러스트)로 검증하고 러스트 서버로 복구해 보았다. 둘 다 됐다(PR 본문).
 

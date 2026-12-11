@@ -127,8 +127,22 @@ fn removal_reason(old: &DivisionView, current: &View, deaths: &[Death]) -> Remov
     }
 }
 
+impl Delta {
+    /// 이 델타를 `view`에 적용할 수 있는가: 프로빈스 번호가 모두 뷰 안에 있다.
+    ///
+    /// 서버가 만든 델타는 늘 그렇다. 와이어에서 받은 델타는 [`View::apply`] 전에 이것으로
+    /// 확인한다. 범위 밖의 번호로 적용하면 멈추기 때문이다.
+    pub fn fits(&self, view: &View) -> bool {
+        self.provinces
+            .iter()
+            .all(|update| update.id.index() < view.provinces.len())
+    }
+}
+
 impl View {
     /// 델타를 적용해 다음 틱의 뷰로 바꾼다. 클라이언트가 서버를 따라가는 방법이다.
+    ///
+    /// 프로빈스 번호가 뷰 밖이면 멈춘다. 와이어에서 받은 델타는 먼저 [`Delta::fits`]로 본다.
     pub fn apply(&mut self, delta: &Delta) {
         self.tick = delta.tick;
         for update in &delta.provinces {
