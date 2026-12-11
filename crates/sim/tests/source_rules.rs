@@ -329,8 +329,14 @@ fn strings_chars_and_comments_are_not_code() {
     assert!(float_in(r##"let s = br#"a"b"#; let r = 0.5;"##));
     assert!(float_in(r#"let s = br"C:\"; let r = 0.5;"#));
     assert!(float_in(r#"let s = cr"a\"; let r = 0.5;"#));
-    // 식별자 안의 r은 원시 문자열이 아니다(`bar"…"`는 러스트가 아니지만 그렇게 읽지 않는다).
-    assert!(!float_in(r#"let s = for_"1.5";"#));
+    // 줄 맨 앞의 원시 문자열(`\"`가 문자열을 끝낸다)
+    assert!(float_in(r#"r"\"; let r = 0.5;"#));
+    assert!(float_in(r#"br"\"; let r = 0.5;"#));
+    // 식별자 안의 r은 원시 문자열이 아니다. 보통 문자열로 읽으면 `\"`가 따옴표를 감춰 0.5까지
+    // 문자열이다(러스트 코드는 아니지만 원시 문자열로 읽지 않는 것을 본다).
+    assert!(!float_in(r#"let s = bar"\" 0.5";"#));
+    assert!(!float_in(r#"let s = abr"\" 0.5";"#));
+    assert!(!float_in(r#"let s = scr"\" 0.5";"#));
     assert!(float_in(r"let c = '\''; let r = 0.5;"));
     // 수명은 문자 리터럴이 아니다
     assert!(float_in("fn f<'a>(x: &'a u8) { let r = 0.5; }"));
