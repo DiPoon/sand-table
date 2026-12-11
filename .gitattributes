@@ -1,8 +1,10 @@
-# The map generator writes LF, and TestCommittedFilesAreCurrent compares its
-# output with the committed files byte for byte: keep the data files LF in
-# every checkout, whatever core.autocrlf says.
+# The map generator writes LF, and committed_files_are_current
+# (crates/mapgen/tests/committed.rs) compares its output with the committed
+# files byte for byte: keep the data files LF in every checkout, whatever
+# core.autocrlf says.
 data/**/*.yaml text eol=lf
-# The Go engine wrote the reference runs with LF; keep them byte for byte.
+# The reference runs are written with LF (make reference) and checked byte for
+# byte; keep them so.
 testdata/** text eol=lf
-# A command log and snapshots the Go server wrote: binary, byte for byte.
+# A command log and snapshots as the server writes them: binary, byte for byte.
 testdata/reference/persist/** binary

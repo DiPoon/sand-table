@@ -165,7 +165,7 @@ fn find_pair(
     value: &str,
 ) -> Result<(ProvinceId, ProvinceId), LoadError> {
     let (Some(a), Some(b)) = (keys.get(a_key), keys.get(b_key)) else {
-        // 항목 전체를 `[a b 값]`으로 보인다. Go 로더의 문구와 같다.
+        // 항목 전체를 `[a b 값]`으로 보인다. 옛 Go 로더의 문구와 같다.
         return Err(LoadError::invalid(format!(
             "{what} {n}: unknown province in [{a_key} {b_key} {value}]"
         )));

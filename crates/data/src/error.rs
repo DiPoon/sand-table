@@ -35,7 +35,7 @@ pub enum LoadError {
         reason: Box<serde_saphyr::Error>,
     },
     /// 모양은 맞지만 내용이 틀렸다: 범위 밖의 수치, 없는 참조, 겹치는 키 따위.
-    /// 문구는 Go 로더와 같다.
+    /// 문구는 옛 Go 로더와 같다.
     #[error("{0}")]
     Invalid(String),
 }

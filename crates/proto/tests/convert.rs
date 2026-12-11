@@ -172,3 +172,25 @@ fn the_static_data_of_the_generated_map() {
         assert_eq!(wire.manpower, region.manpower);
     }
 }
+
+/// 주도 수도도 없는 세계(격자)는 주를 보내지 않고, 수도는 0("없음")이다. 수도가 프로빈스 0이면
+/// 와이어에는 1이 간다: 0은 "없음"의 자리라서 번호에 1을 더해 보낸다(`proto/sandtable/v1/sandtable.proto`).
+#[test]
+fn the_static_data_without_states_or_capitals() {
+    let mut world = sim::testkit::grid(4, 3, 2, 4);
+    assert!(world.regions.is_empty());
+    let message = static_data(&world);
+    assert!(message.states.is_empty());
+    assert_eq!(message.factions.len(), 2);
+    assert!(message.factions.iter().all(|f| f.capital == 0));
+    assert!(message.provinces.iter().all(|p| p.state == 0));
+
+    world.factions[0].capital = Some(ProvinceId(0));
+    world.factions[1].capital = Some(ProvinceId(7));
+    let capitals: Vec<u32> = static_data(&world)
+        .factions
+        .iter()
+        .map(|f| f.capital)
+        .collect();
+    assert_eq!(capitals, [1, 8]);
+}

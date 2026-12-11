@@ -1,17 +1,33 @@
-//! 결정론을 지키는 크레이트의 소스에 부동소수점 타입과 해시맵이 없는지 본다
-//! (docs/rust-plan.md §4.3).
+//! 결정론을 지키는 크레이트의 소스에 부동소수점과 해시맵이 없는지, `no_std` 크레이트가 정해 둔
+//! 크레이트에만 기대는지 본다(docs/rust-plan.md §4.3).
 //!
 //! 컴파일러와 clippy가 대부분을 막는다: `sim`은 `no_std`라 `HashMap`이 없고, clippy의
 //! `float_arithmetic`이 부동소수점 연산을, `disallowed_types`가 다른 크레이트의 해시맵을
-//! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)는 린트에 걸리지 않으므로 글자로
-//! 한 번 더 찾는다. 결정론을 지키는 크레이트가 늘면 `DETERMINISTIC`에, 그 밖의 서버
-//! 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에 부동소수점이 없다(§3).
+//! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)와 연산 없이 쓴 리터럴(`let r = 0.5;`)은
+//! 린트에 걸리지 않으므로 소스를 한 번 더 본다. 결정론을 지키는 크레이트가 늘면
+//! `DETERMINISTIC`에, 그 밖의 서버 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에
+//! 부동소수점이 없다(§3).
+//!
+//! 소스는 글자로 읽지 않고 러스트의 토큰으로 읽는다. 토큰으로 나누는 일은 `proc-macro2`의
+//! 렉서(컴파일러의 어휘 규칙을 따르도록 만든 것. 컴파일러가 거부하는 드문 모양을 받아들이기는
+//! 한다)가 하고, 리터럴이 수인지 문자열인지는 `syn`이 가른다.
+//! 그래서 주석은 처음부터 없고, 문자열 안의 `"1.5"`나 `f64`는 문자열 토큰 하나일 뿐이다.
+//!
+//! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
+//! 가져오는 것까지 막지는 않는다. 그래서 `sim`과 `view`가 기대는 크레이트의 목록도 본다
+//! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
+//! (`cargo metadata`).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::str::FromStr;
+
+use proc_macro2::{TokenStream, TokenTree};
+use syn::Lit;
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
 const DETERMINISTIC: [&str; 5] = ["sim", "data", "view", "persist", "mapgen"];
@@ -19,6 +35,11 @@ const DETERMINISTIC: [&str; 5] = ["sim", "data", "view", "persist", "mapgen"];
 const OTHERS: [&str; 3] = ["proto", "server", "tools"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
+
+/// 레포의 `crates/`.
+fn crates_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -31,46 +52,70 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `word`가 식별자의 일부가 아니라 낱말로 나오는가(`f64`는 찾고 `buf64`는 건너뛴다).
+/// 러스트 소스 하나에서 금지한 것이 나오는 자리: (줄 번호, 무엇).
 ///
-/// 숫자 리터럴의 접미사(`1.5f64`, `2.0_f64`)도 찾는다. 앞에 붙은 식별자 글자들이 숫자로
-/// 시작하면 식별자가 아니라 숫자의 일부이기 때문이다. clippy의 `float_arithmetic`은 연산자만
-/// 보므로 `2.0_f64.sqrt()` 같은 메서드 호출은 여기서 잡아야 한다.
-fn has_word(line: &str, word: &str) -> bool {
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
-    line.match_indices(word).any(|(at, _)| {
-        let after = line[at + word.len()..].chars().next();
-        if after.is_some_and(ident) {
-            return false;
-        }
-        // 바로 앞에 붙은 식별자 글자들. 비어 있으면 낱말이고, 숫자로 시작하면 리터럴의 접미사다.
-        // 다만 16진·8진·2진 정수(`0xf64`)는 `f64`가 접미사가 아니라 숫자의 일부다.
-        let mut prefix: Vec<char> = line[..at].chars().rev().take_while(|&c| ident(c)).collect();
-        prefix.reverse();
-        match prefix.as_slice() {
-            [] => true,
-            ['0', 'x' | 'o' | 'b', ..] => false,
-            [first, ..] => first.is_ascii_digit(),
-        }
-    })
+/// - 이름(식별자)이 `names`의 하나인 곳. `let x: f64`의 `f64`, `HashMap::new()`의 `HashMap`.
+/// - 부동소수점 리터럴: `0.5`, `1e9`, `2.`(`syn`의 `Lit::Float`), 그리고 `3f64`처럼 접미사가
+///   부동소수점인 정수 리터럴(`syn`은 접미사가 붙은 `Lit::Int`로 가른다).
+///
+/// `file`은 토큰으로 나누지 못했을 때 알리는 데만 쓴다.
+fn forbidden(file: &Path, source: &str, names: &[&str]) -> Vec<(usize, String)> {
+    let tokens = TokenStream::from_str(source).unwrap_or_else(|e| {
+        let line = e.span().start().line;
+        panic!("{}:{line}: cannot split into tokens: {e}", file.display())
+    });
+    let mut found = Vec::new();
+    collect(tokens, names, &mut found);
+    found
 }
 
-/// 크레이트 `name`의 소스에서 `words`가 나오는 곳을 `found`에 적는다.
-fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut files = Vec::new();
-    rust_files(&root.join(name).join("src"), &mut files);
-    assert!(!files.is_empty(), "no sources under crates/{name}/src");
-    for file in files {
-        let text = fs::read_to_string(&file).unwrap();
-        for (n, line) in text.lines().enumerate() {
-            // 주석은 설명이라 건너뛴다(이 규칙을 설명하는 주석이 이 낱말들을 쓴다).
-            let code = line.split("//").next().unwrap_or("");
-            for word in words {
-                if has_word(code, word) {
-                    found.push(format!("{}:{}: {word}", file.display(), n + 1));
+/// 토큰을 차례로 보며 `found`에 모은다. 괄호로 묶인 무리(`Group`)는 그 안으로 들어간다.
+fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>) {
+    // 바로 앞에 이어진 점(`.`)의 수. 튜플 필드를 알아보는 데 쓴다(아래).
+    let mut dots_before = 0;
+    for token in tokens {
+        // 줄 번호는 proc-macro2의 `span-locations` 기능이 준다. 1부터 센다.
+        let line = token.span().start().line;
+        let is_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
+        match token {
+            TokenTree::Group(group) => collect(group.stream(), names, found),
+            TokenTree::Ident(ident) => {
+                // 원시 식별자(`r#f64`)도 같은 이름이다. 앞의 `r#`를 떼고 견준다.
+                let text = ident.to_string();
+                let bare = text.strip_prefix("r#").unwrap_or(&text);
+                if names.contains(&bare) {
+                    found.push((line, text));
                 }
             }
+            // `pair.0.1`의 `0.1`도 렉서에게는 부동소수점 토큰 하나다(컴파일러의 렉서도 그렇게
+            // 나누고, 필드 자리에서 파서가 다시 쪼갠다). 점 하나 바로 뒤의 수는 튜플 필드라서
+            // 건너뛴다. 점 둘 뒤(`0..0.5`, 범위)는 필드가 아니다.
+            TokenTree::Literal(literal) if dots_before != 1 => {
+                let float = match Lit::new(literal) {
+                    Lit::Float(float) => Some(float.token()),
+                    Lit::Int(int) if matches!(int.suffix(), "f32" | "f64") => Some(int.token()),
+                    _ => None,
+                };
+                if let Some(float) = float {
+                    found.push((line, format!("float literal {float}")));
+                }
+            }
+            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+        }
+        dots_before = if is_dot { dots_before + 1 } else { 0 };
+    }
+}
+
+/// 크레이트 `name`의 소스(`src/` 아래 모두)에서 `names`와 부동소수점 리터럴을 찾아 `found`에
+/// `파일:줄: 무엇` 꼴로 적는다.
+fn find_in_crate(name: &str, names: &[&str], found: &mut Vec<String>) {
+    let mut files = Vec::new();
+    rust_files(&crates_dir().join(name).join("src"), &mut files);
+    assert!(!files.is_empty(), "no sources under crates/{name}/src");
+    for file in files {
+        let source = fs::read_to_string(&file).unwrap();
+        for (line, what) in forbidden(&file, &source, names) {
+            found.push(format!("{}:{line}: {what}", file.display()));
         }
     }
 }
@@ -79,7 +124,7 @@ fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
 fn no_floats_or_hash_maps_in_deterministic_crates() {
     let mut found = Vec::new();
     for name in DETERMINISTIC {
-        find_words(name, &[FLOATS, HASH_MAPS].concat(), &mut found);
+        find_in_crate(name, &[FLOATS, HASH_MAPS].concat(), &mut found);
     }
     assert!(
         found.is_empty(),
@@ -93,7 +138,7 @@ fn no_floats_or_hash_maps_in_deterministic_crates() {
 fn no_floats_anywhere_on_the_server_side() {
     let mut found = Vec::new();
     for name in OTHERS {
-        find_words(name, &FLOATS, &mut found);
+        find_in_crate(name, &FLOATS, &mut found);
     }
     assert!(
         found.is_empty(),
@@ -102,17 +147,76 @@ fn no_floats_anywhere_on_the_server_side() {
     );
 }
 
+/// 검사가 찾아야 할 것을 찾고, 찾지 말아야 할 것은 지나친다. 줄마다 하나씩 적었다.
 #[test]
-fn word_matching() {
-    assert!(has_word("let x: f64 = 1;", "f64"));
-    assert!(!has_word("let buf64 = 1;", "f64"));
-    assert!(!has_word("let f64x = 1;", "f64"));
-    assert!(!has_word("let x_f64 = 1;", "f64"));
-    // 숫자 리터럴의 접미사
-    assert!(has_word("let x = 2.0_f64.sqrt();", "f64"));
-    assert!(has_word("let x = 1.5f64;", "f64"));
-    assert!(has_word("let x = 3f32;", "f32"));
-    // 16진 정수의 일부는 부동소수점이 아니다
-    assert!(!has_word("let x = 0xf64;", "f64"));
-    assert!(!has_word("let x = 0x1f32;", "f32"));
+fn what_the_check_finds() {
+    let source = r##"
+        let a: f64 = 1;
+        let b = 0.5;
+        let c = 1e9;
+        let d = 2.;
+        let e = 3f64;
+        let f = HashMap::new();
+        // 주석 안의 f64와 0.5는 토큰이 아니다
+        /// 문서 주석도 f64, 0.5
+        let g = "f64 1.5 \" 2.5";
+        let h = r#"a "1.5" b"#;
+        let i = pair.0.1 + (0..=9).len() + 1.max(2) + 0x1e5 + 7_u64;
+        let buf64 = f64x;
+        let j = 0..0.5;
+        let k = x.0 .1;
+        let l: r#f64 = 1;
+    "##;
+    let found = forbidden(Path::new("example.rs"), source, &["f64", "HashMap"]);
+    let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16], "{found:?}");
+}
+
+/// 크레이트 `name`이 기대는 크레이트의 이름. 개발용은 빼고, 빌드 스크립트용과 대상(target)별
+/// 의존은 넣는다. Cargo에게 묻는다: `cargo metadata`는 `Cargo.toml`을 Cargo가 읽는 그대로
+/// 읽은 결과를 JSON으로 준다. 외부 크레이트를 내려받지 않게 `--no-deps`, `--offline`으로 돌린다.
+fn dependencies(name: &str) -> Vec<String> {
+    // `CARGO`는 이 테스트를 빌드한 cargo의 경로다. 같은 툴체인으로 묻는다.
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .current_dir(crates_dir())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let package = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"] == name)
+        .unwrap();
+    // 의존마다 `kind`가 있다: 보통의 의존은 null, 개발용은 "dev", 빌드 스크립트용은 "build".
+    let mut names: Vec<String> = package["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|dependency| dependency["kind"] != "dev")
+        .map(|dependency| dependency["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// 브라우저에서도 돌 수 있는 두 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
+/// 때는 그 크레이트가 시계, 스레드, 운영체제의 난수, 해시맵의 순서에 기대지 않는지 보고 여기에
+/// 더한다.
+#[test]
+fn no_std_crates_depend_only_on_what_is_allowed() {
+    assert_eq!(dependencies("sim"), ["sha2"]);
+    assert_eq!(dependencies("view"), ["sim"]);
 }

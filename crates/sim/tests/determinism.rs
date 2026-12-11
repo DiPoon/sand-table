@@ -52,7 +52,7 @@ fn seed_changes_the_result() {
 }
 
 /// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
-/// SHA-256. Go 엔진에서 뽑은 값(docs/m2-plan.md §11)과 같아야 한다.
+/// SHA-256. 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md §11)과 같아야 한다.
 #[test]
 fn trajectory_matches_go() {
     let world = grid(12, 8, 3, 20);
@@ -84,9 +84,10 @@ fn trajectory_matches_go() {
     );
 }
 
-/// Go 엔진으로 뽑은 격자 판 여섯(보병뿐인 격자 셋, 폭이 섞인 격자 셋)을 틱마다 대조한다.
+/// 기준 자료(처음에 옛 Go 엔진으로 뽑았다)의 격자 판 여섯(보병뿐인 격자 셋, 폭이 섞인 격자
+/// 셋)을 틱마다 대조한다. 어긋나면 처음 어긋난 틱과 무엇(해시, 거부, 소멸)이 달랐는지 알린다.
 #[test]
-fn every_tick_matches_go_on_the_grids() {
+fn every_tick_matches_the_reference_on_the_grids() {
     let mut checked = 0;
     for entry in fs::read_dir(reference_dir()).unwrap() {
         let path = entry.unwrap().path();
@@ -207,4 +208,48 @@ fn data_hash_sees_changes() {
     let mut changed = world;
     changed.factions[0].capital = Some(ProvinceId(0));
     assert_ne!(changed.data_hash(), base);
+}
+
+/// `step`은 그 틱에 지운 사단을 모두, 번호 순으로, 소멸한 자리와 함께 알린다(Go의
+/// `TestStepReportsDeaths`가 보던 것). 자리는 틱을 시작할 때의 위치이거나, 그 틱에 옮겨 간
+/// 이웃 프로빈스다.
+#[test]
+fn step_reports_every_death() {
+    let world = grid(12, 8, 3, 20);
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(42);
+    let mut total = 0;
+    for _ in 0..1500 {
+        let before: Vec<(DivisionId, ProvinceId)> =
+            state.divisions.iter().map(|d| (d.id, d.location)).collect();
+        let commands = script.commands(&state, 30);
+        let result = engine.step(&mut state, &commands);
+        let tick = state.tick;
+
+        let after: Vec<DivisionId> = state.divisions.iter().map(|d| d.id).collect();
+        let gone: Vec<DivisionId> = before
+            .iter()
+            .map(|&(id, _)| id)
+            .filter(|id| !after.contains(id))
+            .collect();
+        let reported: Vec<DivisionId> = result.deaths.iter().map(|d| d.division).collect();
+        // `before`가 번호 순이므로 `gone`도 번호 순이다. 같으면 순서까지 맞다.
+        assert_eq!(reported, gone, "tick {tick}");
+
+        for death in &result.deaths {
+            let (_, from) = before
+                .iter()
+                .find(|&&(id, _)| id == death.division)
+                .unwrap();
+            assert!(
+                death.location == *from || world.edge(*from, death.location).is_some(),
+                "tick {tick}: {:?} died at {:?}, away from {from:?}",
+                death.division,
+                death.location
+            );
+        }
+        total += result.deaths.len();
+    }
+    assert!(total > 0, "no division died: the test checks nothing");
 }

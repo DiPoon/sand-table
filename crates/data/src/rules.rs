@@ -77,7 +77,7 @@ fn rules_from(file: &RulesFile) -> Rules {
     }
 }
 
-/// 규칙 상수의 범위. 한도는 Go 로더와 같다.
+/// 규칙 상수의 범위. 한도는 옛 Go 로더와 같다.
 fn check_rules(r: &Rules) -> Result<(), LoadError> {
     let mut p = Problems::default();
     p.range("combat.roll_min", r.roll_min, 1, 10_000);

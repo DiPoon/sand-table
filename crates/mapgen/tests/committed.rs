@@ -32,14 +32,14 @@ fn committed_files_are_current() {
     assert_eq!(
         args.data,
         Path::new(DEFAULT_DATA),
-        "data/maps/generated.yaml was made with --data: make the committed files from server/ without --data"
+        "data/maps/generated.yaml was made with --data: make the committed files from the repository root without --data"
     );
     let rules = mapgen::Rules::read(&data).unwrap();
     let map = generate(&args.options(), &rules).unwrap();
     let dir = Path::new(DEFAULT_DATA);
     assert!(
         map.map_yaml(dir) == map_file && map.scenario_yaml(dir) == scenario_file,
-        "data/maps/generated.yaml and data/scenarios/generated.yaml are stale: from server/, run ../bin/sandtable-mapgen {command}"
+        "data/maps/generated.yaml and data/scenarios/generated.yaml are stale: from the repository root, run bin/sandtable-mapgen {command}"
     );
 }
 

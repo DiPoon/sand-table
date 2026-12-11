@@ -1,6 +1,6 @@
 # 작업 계획: 서버를 러스트로 다시 쓴다
 
-> **상태: R1(PR 1, 2026-12-09), R2·R3(PR 2, 2026-12-11), R4(PR 3, 2026-12-11) 구현. 남은 것은 R5(Go 지우기).** 구현하면서 달라진 점은 [맨 아래](#계획과-달라진-점)에 있다. 아래는 구현을 맡은 세션에게 준 작업 지시서다. 바꿔 달라고 할 것은 [§13](#13-확인이-필요한-제안)의 번호로 짚으면 된다. 작전 계층([operations-plan.md](operations-plan.md))과 M2([m2-plan.md](m2-plan.md))는 이 작업이 끝난 뒤에 러스트로 만든다.
+> **상태: 구현 완료. R1(PR 1, 2026-12-09), R2·R3(PR 2, 2026-12-11), R4(PR 3, 2026-12-11), R5(PR 4, 2026-12-11). 레포에 Go 코드와 Go 도구가 없다.** 구현하면서 달라진 점은 [맨 아래](#계획과-달라진-점)에 있다. 아래는 구현을 맡은 세션에게 준 작업 지시서이고, 그때의 말 그대로 둔다: `server/`(Go)를 "정답지"로, Go와의 대조를 "기준"으로 말하는 곳은 Go가 있던 때의 이야기다. 바꿔 달라고 할 것은 [§13](#13-확인이-필요한-제안)의 번호로 짚으면 된다. 작전 계층([operations-plan.md](operations-plan.md))과 M2([m2-plan.md](m2-plan.md))는 이 작업이 끝난 뒤에 러스트로 만든다.
 
 ## 0. 먼저 읽을 것
 
@@ -277,7 +277,7 @@ overflow-checks = true
 - 형식 검사, clippy, 러스트 테스트, `client`의 `npm test`·`npm run build`·`npm run e2e`가 통과하고 CI가 세 플랫폼에서 통과한다.
 - 벤치를 Go와 나란히 적는다.
 - 문서를 맞춘다: 두 README(실행 방법, 레포 구조, 원칙), [tick.md §5](tick.md)(§4.3의 내용으로), [persistence.md](persistence.md), [land-war-plan.md §4](land-war-plan.md)(생성기가 정수만 쓴다), `docs/rust-guide.md`. 이 문서의 상태 줄을 고치고 계획과 달라진 점을 맨 아래에 적는다.
-- [operations-plan.md](operations-plan.md)와 [m2-plan.md](m2-plan.md)에서 Go 파일과 함수를 가리키는 곳은 메인 세션이 고친다. 구현하는 세션은 손대지 않는다.
+- [operations-plan.md](operations-plan.md)와 [m2-plan.md](m2-plan.md)에서 Go 파일과 함수를 가리키는 곳은 메인 세션이 고친다. 구현하는 세션은 손대지 않는다. (R5에서 바뀌었다: Go 코드가 있을 때라야 어느 러스트 코드에 해당하는지 대조할 수 있어서 R5의 PR이 고쳤다. 아래 R5 기록.)
 - 커밋, 푸시, PR은 사용자가 그 세션에 지시한 방식대로 한다. 머지는 사용자가 한다.
 - 확인하지 못한 것은 확인하지 못했다고 보고한다.
 
@@ -470,3 +470,43 @@ Go의 생성기 테스트(`server/internal/mapgen`, `server/cmd/sandtable-mapgen
 세 번 잰 중앙값과 범위다.
 
 Go는 같은 옵션으로 옛 생성기를 돌린 값이라 만드는 맵이 다르다. 러스트는 `cargo bench -p mapgen`(`crates/mapgen/benches/generate.rs`), Go는 임시 벤치를 만들어 쟀다(커밋하지 않았다).
+
+### R5 (PR 4, 2026-12-11)
+
+Go 코드(`server/`: `.go` 파일 45개, `go.mod`, `go.sum`)와 Go 도구를 지웠다. 서버와 도구는 레포의 루트에서 띄운다. 이슈 #15의 지시를 따랐다.
+
+**지우기 전에 한 것**
+
+- **기준 자료를 러스트로 다시 뽑아 Go의 것과 대조했다.** 엔진의 판 12, 뷰 12, 방 디렉토리 하나를 러스트로 쓰는 테스트를 만들고, 같은 날 Go 테스트로도 다시 뽑아 셋(커밋된 것, Go, 러스트)이 바이트까지 같은 것을 확인했다. 처음부터 모두 같았다.
+- **Go의 `Test` 함수 93개(진입점 `TestMain`과 기준 자료를 뽑던 셋 포함)가 지키던 것을 러스트 테스트와 하나씩 대조했다**(대조표는 PR 본문). 러스트에 없던 것 여섯을 더했다.
+  1. 주도 수도도 없는 세계의 정적 데이터, 프로빈스 0인 수도(`proto/tests/convert.rs`의 `the_static_data_without_states_or_capitals`).
+  2. 오류 메시지의 `fatal` 표시(`server/tests/protocol.rs`가 오류마다 코드와 함께 본다).
+  3. 로더가 `World`의 모든 필드를 읽는가(`data/tests/scenarios.rs`의 `committed_scenarios_fill_every_field`를 구조체를 `..` 없이 풀어 필드마다 보게 고쳤다). 전에는 Go 로더와 같은 데이터 해시가 대신 지켰는데, 기준 자료를 러스트로 다시 뽑는 날 그 보증이 사라진다.
+  4. `step`이 그 틱에 지운 사단을 모두, 번호 순으로, 이웃한 자리와 함께 알린다(`sim/tests/determinism.rs`의 `step_reports_every_death`). 전에는 Go가 뽑은 기준 자료의 소멸 기록이 대신 지켰다.
+  5. 출발점을 하나씩 더한 거리가 처음부터 잰 거리와 같다를 큰 무작위 그래프에서(`mapgen/src/graph.rs`). 있던 테스트는 칸 넷짜리였다.
+  6. 접미사 없는 부동소수점 리터럴(`let r = 0.5;`)과, `sim`·`view`가 기대는 크레이트의 목록(`sim/tests/source_rules.rs`). Go의 결정론 린트가 부동소수점 토큰과 import 허용 목록으로 하던 일이다. 소스는 러스트의 토큰으로 읽고(`proc-macro2`가 나누고 `syn`이 리터럴을 가른다), 의존 목록은 `cargo metadata`에게 묻는다. 처음에는 글자를 훑는 코드를 손으로 써서 했는데, 자체 리뷰가 여섯 번 연달아 빠진 경우(역슬래시로 끝나는 문자열, `br"…"` 따위)를 찾았다. 러스트의 어휘 규칙과 Cargo의 형식을 짐작으로 다시 만든 것이라 같은 틈이 더 없다는 근거가 없어서, 그 규칙을 이미 구현한 도구에 맡겼다(총괄의 요청). 두 크레이트는 `sim`의 개발용 의존(테스트에만)이고 이미 `Cargo.lock`에 있었다(`syn` 3.0.10, `proc-macro2` 1.0.107). JSON은 이미 쓰던 `serde_json`으로 읽는다.
+
+**구현자가 정한 것 (이슈 #15의 "구현자가 정해 PR 본문에 알릴 것")**
+
+- **`buf`는 클라이언트의 npm 개발 의존성이다**(`@bufbuild/buf`, 1.75.0으로 고정. Go로 설치하던 것과 같은 버전). buf의 공식 설치 문서가 npm 설치를 싣고 있고(2026-12-11 확인), 패키지는 플랫폼마다 미리 빌드한 실행 파일을 선택 의존성(`@bufbuild/buf-linux-x64` 따위)으로 받는다. `make proto`가 `client/node_modules/.bin`을 PATH에 넣는다. `protoc-gen-prost`는 지금처럼 `make tools`가 `cargo install`로 설치한다. 그래서 CI의 `client` 작업이 Go를 설치하지 않는다. 같은 버전이라 생성 코드는 한 바이트도 바뀌지 않았다.
+- **기준 자료를 다시 쓰는 명령은 `make reference`다**(`cargo test --workspace --locked write_reference_ -- --ignored`). 권고는 "환경 변수가 있을 때만 파일을 쓰는 테스트"였다. 처음에는 그대로 했다가 자체 리뷰에서 바꿨다: 변수를 셸에 켜 둔 채 `cargo test`를 돌리면 엔진이 틀려도 기준 자료를 덮어쓰고 통과하는데, 통과한 테스트의 출력은 가려져 알아챌 길이 없었다. 지금은 대조와 쓰기가 다른 테스트다. 대조하는 테스트(`…_reference_is_current`)는 늘 돌아 같은 글을 만들어 커밋된 파일과 바이트까지 대조하고, 쓰는 테스트(`write_reference_engine`, `write_reference_views`, `write_reference_persist`)에는 `#[ignore]`가 붙어 `--ignored`로 부를 때만 돈다. Go일 때는 "Go 엔진이 뽑은 것"과 "러스트가 대조하는 것"이 다른 엔진이라 따로 돌았지만, 이제는 같은 엔진이라 늘 대조하면 `cargo test`만으로 세 플랫폼 모두에서 "지금 뽑으면 같다"를 본다. CI는 그에 더해 x64 리눅스에서 `make reference`가 아무것도 바꾸지 않는지(새 파일도 없는지) 본다. Go의 대조 단계가 그대로 이어진 것이다. 테스트는 레포의 `testdata/reference/`에만 쓴다(Go의 `SANDTABLE_REFERENCE_DIR`처럼 쓸 곳을 받지 않는다. 쓸 곳이 하나뿐이다). 쓰는 곳은 셋이다: `data/tests/reference.rs`(엔진. 시나리오를 읽는 로더가 이 크레이트에 있다), `view/tests/reference.rs`, `persist/tests/reference.rs`. 엔진의 판을 만드는 코드는 형식을 읽는 코드 옆(`sim::testkit::reference::run_text`)에 두었다.
+- **Go 서버가 쓴 방 디렉토리(`testdata/reference/persist/`)는 그대로 두었다.** 러스트가 같은 판을 기록하면 바이트까지 같은 파일이 나와서 바꿀 것이 없다. 검사는 셋이다: 읽고 다시 써도 같다(R2부터), 같은 판을 새로 기록하면 같다(R5), `verify_dir`가 통과한다. 형식을 일부러 바꾸는 날에는 `make reference`가 지우고 러스트로 다시 쓴다.
+- **생성기의 첫 줄은 바뀌지 않는다.** 기본 데이터 디렉토리는 `../data`에서 `data`로 바뀌었지만, 첫 줄은 기본 디렉토리일 때 `--data`를 적지 않는다. 그래서 커밋된 맵의 첫 줄, 내용, 데이터 해시가 모두 그대로다. 루트에서 `bin/sandtable-mapgen`을 옵션 없이 돌리면 같은 파일을 쓴다(확인했다).
+- **지난 계획서의 Go 이야기.** 지금의 사실을 말하는 문장은 고쳤다(두 README, tick.md §1·§5·§8, persistence.md, state.md, rust-guide.md). 앞으로 쓸 지시서인 [operations-plan.md](operations-plan.md)와 [m2-plan.md](m2-plan.md)는 Go 파일과 함수를 러스트의 이름으로 바꿨다. 끝난 계획서인 [client-plan.md](client-plan.md)와 [ci-plan.md](ci-plan.md)는 본문을 두고 상태 줄 아래에 "그때의 기록"이라고 밝혔다. [land-war-plan.md](land-war-plan.md)의 M1 기록은 이미 날짜와 함께 Go 생성기의 것이라고 적혀 있어 그대로 두었다. 이 문서도 위의 지시서 본문은 그대로다.
+- **사용자의 기계에 남는 것.** `server/var/`(방의 기록, Git이 추적하지 않는다)는 `server/`가 지워져도 남는다. 두 README에 옮기는 명령(`mv server/var var`)을 적었다. `bin/`의 옛 실행 파일은 `make build`가 덮어쓴다.
+
+**바꾼 것**
+
+- **기본 경로.** 서버 `--data data`, `--web client/dist`, `--state-dir var`. `sandtable-replay --data data`. 생성기 `--data data`. 옵션의 이름은 그대로다. Playwright와 `make client-sync`도 루트에서 서버를 띄운다.
+- **Makefile.** `test`는 지난번의 `test-rust`(형식, 린트, 테스트, 문서, wasm32 빌드)다. `test-go`, `test-rust`, `race`, `bench-go`, `bench-rust`를 없애고 `bench`, `reference`를 두었다. `tools`는 `protoc-gen-prost`만 설치한다.
+- **CI.** `server` 작업(Go)을 지웠다. `client` 작업의 `setup-go`와 `GOTOOLCHAIN`을 지웠다. `rust` 작업의 x64 리눅스에 "기준 자료를 다시 써도 바뀌지 않는다" 단계를 더했다.
+- **`buf.gen.yaml`**에서 `protoc-gen-go`(`server/internal/pb`)를 지웠다. **`.gitattributes`**의 주석을 러스트의 테스트 이름으로, **`.gitignore`**에서 Go 테스트의 산출물(`*.test`, `*.out`)을 지웠다.
+- **클라이언트는 주석과 설정만.** 지시대로 Playwright 설정과 `sync.integration.test.ts`의 옛 옵션(`-state-dir=` → `--in-memory`)을 고쳤다. 그에 더해 지운 파일을 가리키던 주석 두 줄(`vite.config.ts`의 "The Go server", `store.ts`의 `server/internal/view/view.go`)을 러스트의 것으로 고쳤다. 코드는 그대로다.
+- **러스트 코드의 주석.** Go와 견주는 말(예: "Go 로더와 같다")을 "옛 Go 로더와 같다"로 지난 일로 적었다. 테스트 이름 `every_tick_matches_go_on_…`을 `every_tick_matches_the_reference_on_…`으로 바꿨다.
+
+**남긴 것**
+
+- **스키마의 `option go_package`**(`proto/sandtable/v1/sandtable.proto`). Go 코드 생성기만 읽는 줄이지만, 지우면 `protoc-gen-es`가 클라이언트의 생성 코드(`client/src/gen/…_pb.ts`)에 싣는 파일 기술자가 바뀐다. 이 PR은 클라이언트를 바꾸지 않으므로 남겼다. 와이어에는 아무 영향이 없다. 스키마를 다음에 고치는 일감에서 함께 지운다.
+- **Go와 나란히 잰 벤치 표**([rust-guide.md §5](rust-guide.md#5-벤치-go와-러스트)). Go 쪽은 다시 잴 수 없다는 말을 더했다.
+- **궤적 값과 골든 해시**(m2-plan.md §11, `trajectory_matches_go`, `golden_hash`). Go 엔진에서 뽑은 값이고 러스트가 그대로 낸다. 테스트 이름의 "go"는 값이 어디서 왔는지를 말하므로 그대로 두었다.
+

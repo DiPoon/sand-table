@@ -103,7 +103,7 @@ impl Storage {
         let mut notes = RecoveryNotes::default();
 
         // `exists`는 권한 같은 오류도 "없음"으로 본다. 정말 없을 때만 새로 만들고, 볼 수
-        // 없으면 그 오류로 멈춘다(Go 서버와 같다).
+        // 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
         let log_exists = log_path.try_exists().map_err(|e| PersistError::Io {
             path: log_path.clone(),
             source: e,

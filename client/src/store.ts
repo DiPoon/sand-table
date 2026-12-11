@@ -1,6 +1,6 @@
 // Static data and the current view of one player. It follows the server by
-// applying Snapshot and Delta messages exactly like view.Apply on the server
-// (server/internal/view/view.go). It does not know about the DOM.
+// applying Snapshot and Delta messages exactly like View::apply on the server
+// (crates/view/src/delta.rs). It does not know about the DOM.
 //
 // Wire integers that arrive as bigint (uint64 tick, int64 costs and progress)
 // are converted to number here; everything after the store uses number only.

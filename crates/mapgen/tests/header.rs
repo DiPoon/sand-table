@@ -31,9 +31,10 @@ fn the_header_names_the_data_directory() {
     let main = std::path::MAIN_SEPARATOR_STR;
     for dir in [
         DEFAULT_DATA,
-        "../data/",
-        "./../data",
-        &DEFAULT_DATA.replace('/', main),
+        "data/",
+        "./data",
+        "maps/../data",
+        &format!(".{main}data{main}"),
     ] {
         let line = map.map_yaml(Path::new(dir));
         assert!(
@@ -103,7 +104,7 @@ fn a_directory_that_breaks_the_header_is_refused() {
 /// 기본 평면의 모든 글자와 그 위의 몇 글자를 본다.
 ///
 /// 하나 다른 것은 YAML 1.1이 줄바꿈으로 치는 세 글자(NEL, LS, PS)다. 러스트 로더(YAML 1.2)는
-/// 주석 안에서 읽지만, Go 로더(YAML 1.1)는 거기서 주석을 끝낸다. 두 로더가 모두 읽게 거부한다.
+/// 주석 안에서 읽지만, 옛 Go 로더(YAML 1.1)는 거기서 주석을 끝낸다. 두 로더가 모두 읽게 거부한다.
 #[test]
 fn breaks_comment_matches_the_yaml_reader() {
     let above = ['\u{10000}', '\u{1fffe}', '\u{10fffd}', '\u{10ffff}'];
@@ -159,7 +160,7 @@ fn the_header_command_runs() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
-    let work = root.path().join("work"); // 명령을 돌리는 곳. 기본 디렉토리는 그 옆의 data다
+    let work = root.path().join("work"); // 명령을 돌리는 곳(레포의 루트에 해당). 기본 디렉토리는 그 안의 data다
     let elsewhere = root.path().join("my data").join("it's ‘q’");
     let trailing = format!(
         "{}{}",

@@ -1,7 +1,7 @@
 // Runs against a live server: SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test
-// The server should host a fresh match (e.g. -state-dir= to disable persistence).
+// The server should host a fresh match (e.g. --in-memory to disable persistence).
 //
-// Checks the store against the server's own view.Apply: after a few hundred
+// Checks the store against the server's own View::apply: after a few hundred
 // ticks of deltas with movement and battle, the view built by the store must
 // equal a fresh snapshot of the same tick.
 

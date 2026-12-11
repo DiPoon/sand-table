@@ -150,7 +150,8 @@ struct Player {
     view: Option<View>,
     status: Option<pb::MatchStatus>,
     results: BTreeMap<u32, pb::CommandResult>,
-    errors: Vec<pb::ErrorCode>,
+    /// 받은 오류: (코드, `fatal`). `fatal`이면 서버가 연결을 닫는다(protocol.md §3).
+    errors: Vec<(pb::ErrorCode, bool)>,
     battles: BTreeSet<usize>,
     closed: bool,
 }
@@ -252,7 +253,7 @@ impl Player {
             Msg::MatchStatus(status) => self.status = Some(status),
             Msg::Error(error) => self
                 .errors
-                .push(pb::ErrorCode::try_from(error.code).unwrap()),
+                .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
         }
     }
 
@@ -351,7 +352,7 @@ async fn a_whole_match_over_the_wire() {
     // 잡힌 진영에는 토큰 없이 들어갈 수 없다.
     let mut c = Player::dial(&url, "azure", "").await;
     c.pump("a refusal", |p| !p.errors.is_empty()).await;
-    assert_eq!(c.errors[0], pb::ErrorCode::FactionTaken);
+    assert_eq!(c.errors[0], (pb::ErrorCode::FactionTaken, true));
 
     // 대기실의 규칙.
     let p10 = a.province("p10");
@@ -365,19 +366,19 @@ async fn a_whole_match_over_the_wire() {
     )))
     .await;
     b.pump("NOT_HOST", |p| !p.errors.is_empty()).await;
-    assert_eq!(b.errors[0], pb::ErrorCode::NotHost);
+    assert_eq!(b.errors[0], (pb::ErrorCode::NotHost, false));
     b.send(client_message(pb::client_message::Msg::SetSpeed(
         pb::SetSpeed { speed: 9 },
     )))
     .await;
     b.pump("NOT_HOST", |p| p.errors.len() == 2).await;
-    assert_eq!(b.errors[1], pb::ErrorCode::NotHost);
+    assert_eq!(b.errors[1], (pb::ErrorCode::NotHost, false));
     a.send(client_message(pb::client_message::Msg::SetSpeed(
         pb::SetSpeed { speed: 9 },
     )))
     .await;
     a.pump("INVALID_SPEED", |p| !p.errors.is_empty()).await;
-    assert_eq!(a.errors[0], pb::ErrorCode::InvalidSpeed);
+    assert_eq!(a.errors[0], (pb::ErrorCode::InvalidSpeed, false));
     a.send(client_message(pb::client_message::Msg::StartMatch(
         pb::StartMatch {},
     )))
@@ -455,7 +456,7 @@ async fn a_whole_match_over_the_wire() {
     let (tick, hash) = (room.state().tick, room.state().hash());
     for player in &mut fresh_players {
         player.pump("SERVER_SHUTDOWN", |p| p.closed).await;
-        assert_eq!(player.errors, [pb::ErrorCode::ServerShutdown]);
+        assert_eq!(player.errors, [(pb::ErrorCode::ServerShutdown, true)]);
     }
     let (status, info, _) = server.match_info("m").await;
     assert_eq!((status, info.unwrap().tick), (200, tick));
@@ -485,7 +486,7 @@ async fn a_message_that_cannot_be_read_ends_the_connection() {
     // 들어온 뒤에 텍스트 프레임은 ClientMessage가 아니다.
     a.send(Message::Text("hello?".into())).await;
     a.pump("BAD_MESSAGE", |p| p.closed).await;
-    assert_eq!(a.errors, [pb::ErrorCode::BadMessage]);
+    assert_eq!(a.errors, [(pb::ErrorCode::BadMessage, true)]);
     // 진영이 다시 빈다. 방은 연결을 끊은 뒤 일을 마칠 때 요약을 올리므로, 끊긴 것을 본
     // 직후의 요약은 한 박자 늦을 수 있다. 잠깐 동안 다시 묻는다.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -549,12 +550,12 @@ async fn refusals_before_joining() {
         };
         player.send(first).await;
         player.pump("the refusal", |p| p.closed).await;
-        assert_eq!(player.errors, [code]);
+        assert_eq!(player.errors, [(code, true)]);
     }
     // 진영 이름이 틀리면 Hello 뒤에 방이 거부한다.
     let mut player = Player::dial(&url, "nobody", "").await;
     player.pump("the refusal", |p| p.closed).await;
-    assert_eq!(player.errors, [pb::ErrorCode::UnknownFaction]);
+    assert_eq!(player.errors, [(pb::ErrorCode::UnknownFaction, true)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

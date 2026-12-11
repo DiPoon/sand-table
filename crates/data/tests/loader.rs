@@ -1,5 +1,5 @@
 //! 로더가 받아야 할 것과 거부해야 할 것. 작은 맵과 시나리오를 임시 디렉토리에 쓰고,
-//! 한 군데씩 고쳐 가며 읽어 본다. 오류 문구는 Go 로더와 같다.
+//! 한 군데씩 고쳐 가며 읽어 본다. 오류 문구는 옛 Go 로더와 같다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -233,7 +233,7 @@ fn bad_maps_and_scenarios_are_refused() {
             "passable",
             true,
         ),
-        // 아래는 Go 테스트에 없던 경우다.
+        // 아래는 옛 Go 테스트에 없던 경우다.
         (
             "duplicate province",
             "  - {id: b, name: B,",
@@ -346,7 +346,7 @@ fn bad_maps_and_scenarios_are_refused() {
             "its faction controls",
             true,
         ),
-        // 강과 철도가 없는 프로빈스를 가리키면 항목 전체를 보인다(Go 로더와 같은 문구).
+        // 강과 철도가 없는 프로빈스를 가리키면 항목 전체를 보인다(옛 Go 로더와 같은 문구).
         (
             "river to nowhere",
             "  - [b, c, large]",
@@ -469,7 +469,7 @@ factions:
     assert_eq!(w.provinces.len(), N);
 }
 
-/// 좌표가 없는 프로빈스는 Go 로더처럼 거부한다. 빠진 좌표를 (0, 0)으로 채우지 않는다.
+/// 좌표가 없는 프로빈스는 옛 Go 로더처럼 거부한다. 빠진 좌표를 (0, 0)으로 채우지 않는다.
 #[test]
 fn a_province_needs_a_position() {
     let map = BASE_MAP.replacen(", pos: [40, 0]", "", 1);
@@ -481,7 +481,7 @@ fn a_province_needs_a_position() {
     );
 }
 
-/// 빈 문자열로 적은 "없음"(`state: ""`, `capital: ""`)은 적지 않은 것과 같다. Go 로더와 같다.
+/// 빈 문자열로 적은 "없음"(`state: ""`, `capital: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
 #[test]
 fn empty_string_means_none() {
     let map = BASE_MAP.replacen("pos: [60, 40]}", "pos: [60, 40], state: \"\"}", 1);

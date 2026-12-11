@@ -1,14 +1,18 @@
-//! 커밋된 시나리오로 돌리는 테스트: 골든 해시와 Go 엔진과의 틱별 대조(docs/rust-plan.md §6).
+//! 커밋된 시나리오로 돌리는 테스트: 골든 해시와 기준 자료와의 틱별 대조(docs/rust-plan.md §6).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
-use sim::{Engine, State, World};
+use sim::{
+    Edge, Engine, Faction, InitialDivision, Province, Region, River, Rules, State, Terrain,
+    UnitType, World,
+};
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -67,10 +71,10 @@ fn seed_changes_the_result() {
     assert_ne!(a.hash(), b.hash());
 }
 
-/// Go 엔진으로 뽑은 샘플 시나리오와 생성 맵의 판 여섯을 틱마다 대조한다. 데이터 해시도
-/// 대조하므로, 로더가 모든 필드를 Go 로더와 똑같이 읽었는지도 함께 확인된다.
+/// 기준 자료(처음에 옛 Go 엔진으로 뽑았다)의 샘플 시나리오와 생성 맵의 판 여섯을 틱마다
+/// 대조한다. 데이터 해시도 대조하므로, 세계가 기준 자료를 뽑을 때와 같은지도 함께 확인된다.
 #[test]
-fn every_tick_matches_go_on_the_committed_scenarios() {
+fn every_tick_matches_the_reference_on_the_committed_scenarios() {
     let mut checked = 0;
     let dir = repo().join("testdata/reference");
     // 판의 파일만 본다. `views/`는 뷰의 기준 자료다(view 크레이트의 테스트가 본다).
@@ -96,72 +100,189 @@ fn every_tick_matches_go_on_the_committed_scenarios() {
     assert_eq!(checked, 6);
 }
 
-/// 로더가 커밋된 두 시나리오의 모든 필드를 채운다. 늘 비어 있거나 0인 필드가 있으면
-/// 로더가 그 필드를 읽지 않는 것이다(Go의 `TestLoadCoversEveryField`가 보던 것).
+/// 로더가 커밋된 두 시나리오의 모든 필드를 채운다. 두 세계를 통틀어 늘 비어 있거나 0인 필드가
+/// 있으면 로더가 그 필드를 읽지 않는 것이다(옛 Go의 `TestLoadCoversEveryField`가 보던 것).
+///
+/// 구조체마다 `..` 없이 풀어 쓴다. `World`에 필드를 더하면 여기서 그 필드를 받지 않는 한
+/// 컴파일되지 않고, 받고 쓰지 않으면 쓰지 않은 변수라는 경고(CI에서는 오류)가 난다.
 #[test]
 fn committed_scenarios_fill_every_field() {
-    let sample = scenario("sample");
-    let generated = scenario("generated");
-    for world in [&sample, &generated] {
-        assert!(!world.scenario.is_empty());
-        assert!(world.rules.vision_range > 0 && world.rules.attrition > 0);
-        assert!(
-            world
-                .terrains
-                .iter()
-                .any(|t| t.defense_bonus > 0 && !t.name.is_empty())
+    // 필드 이름 → 두 세계 어디서든 "채워진" 값을 한 번이라도 보았는가.
+    let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut mark = |field: &'static str, filled: bool| *seen.entry(field).or_default() |= filled;
+
+    for name in ["sample", "generated"] {
+        let World {
+            scenario: scenario_name,
+            rules,
+            terrains,
+            unit_types,
+            provinces,
+            regions,
+            factions,
+            initial_control,
+            initial_divisions,
+        } = scenario(name);
+        mark("scenario", !scenario_name.is_empty());
+
+        let Rules {
+            roll_min,
+            roll_max,
+            org_damage,
+            strength_damage,
+            max_reduction,
+            min_supply_effect,
+            extra_direction_width,
+            supply_full_range,
+            supply_max_range,
+            attrition,
+            vision_range,
+        } = rules;
+        mark("rules.roll_min", roll_min > 0);
+        mark("rules.roll_max", roll_max > 0);
+        mark("rules.org_damage", org_damage > 0);
+        mark("rules.strength_damage", strength_damage > 0);
+        mark("rules.max_reduction", max_reduction > 0);
+        mark("rules.min_supply_effect", min_supply_effect > 0);
+        mark("rules.extra_direction_width", extra_direction_width > 0);
+        mark("rules.supply_full_range", supply_full_range > 0);
+        mark("rules.supply_max_range", supply_max_range > 0);
+        mark("rules.attrition", attrition > 0);
+        mark("rules.vision_range", vision_range > 0);
+
+        for Terrain {
+            key,
+            name,
+            move_cost,
+            defense_bonus,
+            combat_width,
+            passable,
+        } in terrains
+        {
+            mark("terrain.key", !key.is_empty());
+            mark("terrain.name", !name.is_empty());
+            mark("terrain.move_cost", move_cost > 0);
+            mark("terrain.defense_bonus", defense_bonus > 0);
+            mark("terrain.combat_width", combat_width > 0);
+            // bool은 두 값을 모두 보아야 읽은 것이다.
+            mark("terrain.passable true", passable);
+            mark("terrain.passable false", !passable);
+        }
+
+        for UnitType {
+            key,
+            name,
+            max_strength,
+            max_org,
+            attack,
+            defense,
+            speed,
+            org_recovery,
+            width,
+            reinforce_chance,
+        } in unit_types
+        {
+            mark("unit_type.key", !key.is_empty());
+            mark("unit_type.name", !name.is_empty());
+            mark("unit_type.max_strength", max_strength > 0);
+            mark("unit_type.max_org", max_org > 0);
+            mark("unit_type.attack", attack > 0);
+            mark("unit_type.defense", defense > 0);
+            mark("unit_type.speed", speed > 0);
+            mark("unit_type.org_recovery", org_recovery > 0);
+            mark("unit_type.width", width > 0);
+            mark("unit_type.reinforce_chance", reinforce_chance > 0);
+        }
+
+        for Province {
+            key,
+            name,
+            terrain,
+            x,
+            y,
+            hub,
+            region,
+            victory_points,
+            edges,
+        } in provinces
+        {
+            mark("province.key", !key.is_empty());
+            mark("province.name", !name.is_empty());
+            // 번호는 0도 올바른 값이다. 늘 0이면 첫 번째 것만 읽은 것이다.
+            mark("province.terrain", terrain.0 > 0);
+            mark("province.x", x > 0);
+            mark("province.y", y > 0);
+            mark("province.hub true", hub);
+            mark("province.hub false", !hub);
+            mark("province.region", region.is_some());
+            mark("province.victory_points", victory_points > 0);
+            mark("province.edges", !edges.is_empty());
+            for Edge {
+                to,
+                distance,
+                river,
+                rail,
+            } in edges
+            {
+                mark("edge.to", to.0 > 0);
+                mark("edge.distance", distance > 0);
+                mark("edge.river small", river == Some(River::Small));
+                mark("edge.river large", river == Some(River::Large));
+                mark("edge.rail", rail.is_some());
+            }
+        }
+
+        for Region {
+            key,
+            name,
+            capital,
+            provinces,
+            manpower,
+            factories,
+            infrastructure,
+        } in regions
+        {
+            mark("region.key", !key.is_empty());
+            mark("region.name", !name.is_empty());
+            mark("region.capital", capital.0 > 0);
+            mark("region.provinces", !provinces.is_empty());
+            mark("region.manpower", manpower > 0);
+            mark("region.factories", factories > 0);
+            mark("region.infrastructure", infrastructure > 0);
+        }
+
+        for Faction { key, name, capital } in factions {
+            mark("faction.key", !key.is_empty());
+            mark("faction.name", !name.is_empty());
+            mark("faction.capital", capital.is_some());
+        }
+
+        mark(
+            "initial_control",
+            initial_control.iter().any(Option::is_some),
         );
-        assert!(world.terrains.iter().any(|t| !t.passable));
-        assert!(
-            world
-                .unit_types
-                .iter()
-                .all(|u| u.reinforce_chance > 0 && u.org_recovery > 0)
-        );
-        assert!(
-            world
-                .provinces
-                .iter()
-                .any(|p| !p.name.is_empty() && p.terrain.0 > 0)
-        );
-        assert!(world.provinces.iter().any(|p| p.hub && p.x > 0 && p.y > 0));
-        assert!(
-            world
-                .provinces
-                .iter()
-                .flat_map(|p| &p.edges)
-                .all(|e| e.distance > 0)
-        );
-        assert!(!world.initial_divisions.is_empty());
+
+        for InitialDivision {
+            faction,
+            unit_type,
+            name,
+            location,
+        } in initial_divisions
+        {
+            mark("initial_division.faction", faction.get() > 1);
+            mark("initial_division.unit_type", unit_type.0 > 0);
+            mark("initial_division.name", !name.is_empty());
+            mark("initial_division.location", location.0 > 0);
+        }
     }
-    // 주, 강, 철도, 승점, 수도는 생성 맵에만 있다.
-    let g = &generated;
+
+    let unseen: Vec<&str> = seen
+        .iter()
+        .filter(|(_, filled)| !**filled)
+        .map(|(field, _)| *field)
+        .collect();
     assert!(
-        g.regions
-            .iter()
-            .all(|r| !r.provinces.is_empty() && !r.name.is_empty())
+        unseen.is_empty(),
+        "never filled in either scenario: {unseen:?}"
     );
-    assert!(
-        g.regions
-            .iter()
-            .any(|r| r.manpower > 0 && r.factories > 0 && r.infrastructure > 0)
-    );
-    assert!(
-        g.provinces
-            .iter()
-            .any(|p| p.region.is_some() && p.victory_points > 0)
-    );
-    assert!(
-        g.provinces
-            .iter()
-            .flat_map(|p| &p.edges)
-            .any(|e| e.river.is_some())
-    );
-    assert!(
-        g.provinces
-            .iter()
-            .flat_map(|p| &p.edges)
-            .any(|e| e.rail.is_some())
-    );
-    assert!(g.factions.iter().all(|f| f.capital.is_some()));
 }

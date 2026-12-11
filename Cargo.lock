@@ -1246,8 +1246,11 @@ name = "sim"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "proc-macro2",
+ "serde_json",
  "sha2",
  "sim",
+ "syn 3.0.10",
 ]
 
 [[package]]
