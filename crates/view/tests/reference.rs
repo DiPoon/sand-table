@@ -19,7 +19,8 @@
 //! ```
 //!
 //! 해시는 글의 SHA-256 앞 8바이트를 16진수로 쓴 것이다. 글의 형식은 아래 `view_text`와
-//! `delta_text`가 정한다.
+//! `delta_text`가 정한다. 자기 사단의 줄에는 인력과 장비(`m`, `e`)가, 끝에는 자기 진영의 풀과
+//! 비축의 줄(`f`)이 있다(델타에서는 바뀐 틱에만).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -70,17 +71,24 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} path{} army{} post{} plan{}",
+            " own g{} u{} path{} army{} post{} plan{} m{} e{}",
             own.progress,
             own.supply,
             path.join(","),
             own.army.map_or(0, |a| a.0),
             own.post.map_or(-1, |p| i64::from(p.0)),
-            own.planning
+            own.planning,
+            own.manpower,
+            amounts(&own.equipment)
         )
         .unwrap();
     }
     writeln!(text, " name={}", d.name).unwrap();
+}
+
+fn amounts(list: &[i64]) -> String {
+    let parts: Vec<String> = list.iter().map(i64::to_string).collect();
+    parts.join(",")
 }
 
 fn line(provinces: &[sim::ProvinceId]) -> String {
@@ -117,6 +125,14 @@ fn view_text(view: &View) -> String {
     for a in &view.armies {
         army_line(&mut text, a);
     }
+    // 자기 진영의 풀과 비축(m2-plan.md §8.2).
+    writeln!(
+        text,
+        "f m{} s{}",
+        view.faction.manpower,
+        amounts(&view.faction.stockpile)
+    )
+    .unwrap();
     text
 }
 
@@ -137,6 +153,9 @@ fn delta_text(delta: &Delta) -> String {
     }
     for a in &delta.armies {
         army_line(&mut text, a);
+    }
+    if let Some(f) = &delta.faction {
+        writeln!(text, "f m{} s{}", f.manpower, amounts(&f.stockpile)).unwrap();
     }
     text
 }

@@ -23,6 +23,18 @@ pub struct View {
     pub divisions: Vec<DivisionView>,
     /// 자기 진영의 군. 군 번호의 오름차순. 다른 진영의 군은 싣지 않는다(operations-plan.md §5.13).
     pub armies: Vec<ArmyView>,
+    /// 자기 진영의 인력 풀과 장비 비축. 다른 진영의 것은 싣지 않는다(m2-plan.md §8.1).
+    pub faction: FactionView,
+}
+
+/// 자기 진영의 인력 풀과 장비 비축. 낱개(명, 개)다: 상태의 포인트를 [`sim::POINTS`]로 나누고
+/// 나머지는 버린다. 그래서 낱개 수가 그대로면 바뀌지 않은 것으로 본다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionView {
+    /// 인력 풀(명).
+    pub manpower: i64,
+    /// 장비 비축(개). 장비 종류 번호 순이고 길이는 장비 종류 수다.
+    pub stockpile: Vec<i64>,
 }
 
 /// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
@@ -104,6 +116,10 @@ pub struct OwnDetails {
     /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
     /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
     pub planning: i32,
+    /// 인력(명). 상태의 포인트를 낱개로 내림한 값이다.
+    pub manpower: i64,
+    /// 장비(개). 장비 종류 번호 순이고 길이는 장비 종류 수다. 낱개로 내림한 값이다.
+    pub equipment: Vec<i64>,
 }
 
 impl View {
@@ -132,11 +148,19 @@ impl View {
             .filter(|a| a.faction == faction)
             .map(ArmyView::of)
             .collect();
+        let sim::FactionState {
+            manpower,
+            stockpile,
+        } = &state.factions[faction.index()];
         View {
             tick: state.tick,
             provinces,
             divisions,
             armies,
+            faction: FactionView {
+                manpower: whole(*manpower),
+                stockpile: stockpile.iter().copied().map(whole).collect(),
+            },
         }
     }
 
@@ -158,8 +182,8 @@ impl DivisionView {
             unit_type,
             name,
             location,
-            manpower: _,  // 병력을 계산하는 데만 쓴다(아래 `strength`)
-            equipment: _, // 위와 같다
+            manpower,
+            equipment,
             org,
             supply,
             retreating,
@@ -188,9 +212,17 @@ impl DivisionView {
                 army: *army,
                 post: *post,
                 planning: planning_percent(*planning),
+                manpower: whole(*manpower),
+                equipment: equipment.iter().copied().map(whole).collect(),
             }),
         }
     }
+}
+
+/// 인력이나 장비의 수를 상태의 단위(포인트)에서 낱개로 내림한다(m2-plan.md §6.1). 포인트에서
+/// 낱개로 바꾸는 곳은 뷰의 이 함수 하나다.
+pub fn whole(points: i64) -> i64 {
+    points / sim::POINTS
 }
 
 /// 계획 보너스를 상태의 단위(1/24‰)에서 %로 내림한다.

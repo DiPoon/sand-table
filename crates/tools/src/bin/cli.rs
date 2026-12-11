@@ -83,6 +83,7 @@ impl Client {
             line.push_str("  RETREATING");
         }
         if let Some(own) = &d.own {
+            line.push_str(&format!("  men {}", own.manpower));
             line.push_str(&format!("  supply {}%", own.supply / 10));
             if let Some(last) = own.path.last() {
                 line.push_str(&format!("  -> {}", self.province(*last)));

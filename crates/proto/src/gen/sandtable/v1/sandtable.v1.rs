@@ -193,6 +193,19 @@ pub struct StaticData {
     /// commander ID = index + 1; 0 = none
     #[prost(message, repeated, tag="8")]
     pub commanders: ::prost::alloc::vec::Vec<Commander>,
+    /// index = equipment ID
+    #[prost(message, repeated, tag="9")]
+    pub equipment: ::prost::alloc::vec::Vec<EquipmentKind>,
+}
+/// A kind of equipment. weight: how much it counts when strength is worked out from equipment.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EquipmentKind {
+    #[prost(string, tag="1")]
+    pub key: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(int64, tag="3")]
+    pub weight: i64,
 }
 /// Sits at the head of an army. Ratios are permille.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -249,6 +262,12 @@ pub struct UnitType {
     pub width: i64,
     #[prost(int64, tag="10")]
     pub reinforce_chance: i64,
+    /// full manpower (men)
+    #[prost(int64, tag="11")]
+    pub manpower: i64,
+    /// full equipment (pieces); index = equipment ID, one per kind
+    #[prost(int64, repeated, tag="12")]
+    pub equipment: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Province {
@@ -366,6 +385,23 @@ pub struct DivisionView {
     /// planning bonus in percent, rounded down
     #[prost(int32, tag="16")]
     pub planning: i32,
+    /// men
+    #[prost(int64, tag="17")]
+    pub manpower: i64,
+    /// pieces; index = equipment ID, one per kind
+    #[prost(int64, repeated, tag="18")]
+    pub equipment: ::prost::alloc::vec::Vec<i64>,
+}
+/// The viewer's own faction: its manpower pool and equipment stockpile. Other
+/// factions' are never sent.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FactionView {
+    /// men
+    #[prost(int64, tag="1")]
+    pub manpower: i64,
+    /// pieces; index = equipment ID, one per kind
+    #[prost(int64, repeated, tag="2")]
+    pub stockpile: ::prost::alloc::vec::Vec<i64>,
 }
 /// One of the player's own armies; other factions' armies are never sent.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -401,6 +437,9 @@ pub struct Snapshot {
     pub divisions: ::prost::alloc::vec::Vec<DivisionView>,
     #[prost(message, repeated, tag="4")]
     pub armies: ::prost::alloc::vec::Vec<ArmyView>,
+    /// always set
+    #[prost(message, optional, tag="5")]
+    pub faction: ::core::option::Option<FactionView>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovedDivision {
@@ -424,6 +463,9 @@ pub struct Delta {
     /// changed records; armies are never removed
     #[prost(message, repeated, tag="5")]
     pub armies: ::prost::alloc::vec::Vec<ArmyView>,
+    /// only when it changed; missing means unchanged
+    #[prost(message, optional, tag="6")]
+    pub faction: ::core::option::Option<FactionView>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {

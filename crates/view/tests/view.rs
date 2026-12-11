@@ -10,7 +10,9 @@ use sim::{
     ArmyId, Command, Death, DivisionId, Engine, Execution, FactionId, Mode, Order, ProvinceId,
     State, UnitTypeId, World,
 };
-use view::{Delta, DivisionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
+use view::{
+    Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight, whole,
+};
 
 fn sample() -> World {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -38,6 +40,7 @@ fn snapshot_plus_deltas_equals_the_view() {
             .collect();
         let mut last = client.clone();
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
+        let mut saw_reserves_change = false;
         for _ in 0..1500 {
             let commands = script.commands(&state, 30);
             let result = engine.step(&mut state, &commands);
@@ -50,6 +53,7 @@ fn snapshot_plus_deltas_equals_the_view() {
                         RemoveReason::OutOfSight => saw_out_of_sight = true,
                     }
                 }
+                saw_reserves_change |= delta.faction.is_some();
                 client[i].apply(&delta);
                 assert_eq!(
                     client[i],
@@ -66,7 +70,50 @@ fn snapshot_plus_deltas_equals_the_view() {
             "{name}: the run did not show both reasons (destroyed {saw_destroyed}, \
              out of sight {saw_out_of_sight})"
         );
+        // 샘플의 진영에는 풀과 비축이 있어 증원으로 준다. 격자의 진영에는 없다.
+        assert_eq!(saw_reserves_change, name == "sample", "{name}");
     }
+}
+
+/// 인력과 장비의 수는 자기 사단에만, 풀과 비축은 자기 진영의 것만 실린다(m2-plan.md §8.1).
+/// 수는 낱개다(포인트를 1000으로 나누어 내림).
+#[test]
+fn manpower_and_reserves_are_only_for_the_owner() {
+    let world = sample();
+    let ids = factions(&world);
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(42);
+    let mut foreign_seen = 0;
+    for _ in 0..300 {
+        let commands = script.commands(&state, 30);
+        engine.step(&mut state, &commands);
+        for &faction in &ids {
+            let view = View::build(engine.world(), &state, faction);
+            let reserves = &state.factions[faction.index()];
+            assert_eq!(view.faction.manpower, whole(reserves.manpower));
+            let stockpile: Vec<i64> = reserves.stockpile.iter().map(|&n| whole(n)).collect();
+            assert_eq!(view.faction.stockpile, stockpile);
+            for d in &view.divisions {
+                let real = state.division(d.id).unwrap();
+                assert_eq!(d.strength, real.strength(engine.world()));
+                match &d.own {
+                    Some(own) => {
+                        assert_eq!(d.faction, faction);
+                        assert_eq!(own.manpower, whole(real.manpower));
+                        let equipment: Vec<i64> =
+                            real.equipment.iter().map(|&n| whole(n)).collect();
+                        assert_eq!(own.equipment, equipment);
+                    }
+                    None => {
+                        assert_ne!(d.faction, faction);
+                        foreign_seen += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(foreign_seen > 0, "no enemy was ever in sight");
 }
 
 /// 진영의 접촉 프로빈스(자기 것이고, 자기 것이 아닌 들어갈 수 있는 이웃이 있다)와 그 너머.
@@ -251,7 +298,16 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             post: None,
             planning: 0,
+            manpower: 1,
+            equipment: vec![1, 1, 1],
         }),
+    }
+}
+
+fn no_reserves() -> FactionView {
+    FactionView {
+        manpower: 0,
+        stockpile: vec![0, 0, 0],
     }
 }
 
@@ -276,12 +332,14 @@ fn a_death_out_of_sight_is_not_revealed() {
         provinces: provinces.clone(),
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
         armies: Vec::new(),
+        faction: no_reserves(),
     };
     let after = View {
         tick: 2,
         provinces,
         divisions: Vec::new(),
         armies: Vec::new(),
+        faction: no_reserves(),
     };
     let death = |id, location| Death {
         division: DivisionId(id),
