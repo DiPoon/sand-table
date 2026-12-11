@@ -91,7 +91,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [client-plan.md](docs/client-plan.md) | 웹 클라이언트 계획과 구현하면서 달라진 점 |
 | [product-direction.md](docs/product-direction.md) | 제품 방향: 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
-| [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 편제·장비·인력 (초안) |
+| [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 사단 세 종류, 인력과 장비, 증원 (초안) |
 | [operations-plan.md](docs/operations-plan.md) | 상세 계획: 작전 계층(선 긋기, 구현 완료)과 작전 전투의 첫 판 (초안) |
 | [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (구현 완료) |
 | [rust-guide.md](docs/rust-guide.md) | 러스트 코드 읽기 안내서: 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
