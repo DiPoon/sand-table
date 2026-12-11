@@ -760,3 +760,149 @@ fn a_pocket_that_opens_again_waits() {
     run.until_held(800);
     assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
 }
+
+// ---- 전부 취소(§5.8, 계획서 §6의 C4) ----
+
+impl Run {
+    fn cancel(&mut self) {
+        let army = self.army;
+        self.step(vec![Order::CancelOrders { army }]);
+    }
+
+    fn members(&self) -> Vec<&sim::Division> {
+        self.state
+            .divisions
+            .iter()
+            .filter(|d| d.army == Some(self.army))
+            .collect()
+    }
+}
+
+/// 지연 동안은 하던 일을 계속하고, 지연이 끝난 틱에 직접 이동 명령을 받은 사단까지 모두 멈춘다.
+/// 후퇴 중인 사단은 후퇴를 마친다. 실행 방식과 지휘관은 그대로다.
+#[test]
+fn cancel_stops_the_army_after_the_delay() {
+    let mut world = halves();
+    world.commanders = sim::testkit::sample_commanders();
+    let mut run = Run::new(world, &[(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)]);
+    let army = run.army;
+    run.step(vec![Order::SetCommander {
+        army,
+        commander: sim::CommanderId::new(2),
+    }]);
+    run.idle(30);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = Stage::line(run.walk(&road));
+    let pocket = Stage::pocket(run.at((7, 0)));
+    run.attack(vec![road, pocket]);
+    run.idle(8);
+    // 사단 하나에 직접 이동 명령을 내리고, 다른 하나는 멀리 후퇴하는 중이라고 둔다.
+    run.send(1, 1, (0, 5));
+    let far = vec![run.at((3, 1)), run.at((2, 1)), run.at((1, 1))];
+    let retreating = run
+        .state
+        .divisions
+        .iter()
+        .position(|d| d.id.0 == 2)
+        .unwrap();
+    run.state.divisions[retreating].retreating = true;
+    run.state.divisions[retreating].path = far.into();
+    run.state.divisions[retreating].location = run.at((4, 1));
+    assert!(run.members().iter().any(|d| !d.path.is_empty()));
+    run.cancel();
+    let cancelled = run.state.tick;
+    let now = run.army();
+    assert!(now.front.is_empty() && now.stages.is_empty() && now.fallback.is_empty());
+    assert_eq!((now.executing, now.area.clone()), (Execution::Hold, None));
+    assert_eq!(now.ready_tick, cancelled + 4);
+    // 지연 동안은 하던 일을 계속한다.
+    run.idle(3);
+    assert!(
+        run.members()
+            .iter()
+            .any(|d| d.id.0 == 1 && !d.path.is_empty())
+    );
+    run.idle(1);
+    assert_eq!(run.state.tick, cancelled + 4);
+    for d in run.members() {
+        if d.id.0 == 2 {
+            assert!(!d.path.is_empty(), "the retreat goes on");
+        } else {
+            assert!(d.path.is_empty(), "{} stopped", d.name);
+            assert_eq!(d.post, None);
+        }
+    }
+    assert_eq!(run.army().mode, Mode::Balanced);
+    assert_eq!(run.army().commander, sim::CommanderId::new(2));
+}
+
+/// 취소한 뒤 지연 안에 새 전선을 그으면, 지연이 끝난 틱에 먼저 멈추고 새 전선으로 간다.
+#[test]
+fn a_front_drawn_after_cancel_is_followed() {
+    let mut run = six();
+    run.attack(vec![Stage::line(column(&run, 7))]);
+    run.idle(10);
+    run.cancel();
+    let army = run.army;
+    let front = contact(run.engine.world(), &run.state);
+    run.step(vec![Order::SetFrontLine {
+        army,
+        provinces: front,
+    }]);
+    let ready = run.army().ready_tick;
+    while run.state.tick < ready {
+        run.idle(1);
+    }
+    // 지연 동안 하던 공격의 점령으로 전선은 따라 움직였을 수 있다. 지금의 전선에 선다.
+    let front = run.army().front.clone();
+    assert!(!front.is_empty());
+    for d in run.members() {
+        let post = d.post.unwrap();
+        assert!(front.contains(&post), "{}", d.name);
+        assert!(
+            d.location == post || d.path.back() == Some(&post),
+            "{}",
+            d.name
+        );
+    }
+}
+
+/// 바꿀 것이 없는 취소와, 멈춤이 걸린 채 다시 누른 취소는 지연을 걸지 않는다.
+#[test]
+fn cancel_with_nothing_to_change_changes_nothing() {
+    let mut run = six();
+    run.cancel();
+    let first = run.army().ready_tick;
+    assert_eq!(first, run.state.tick + 4);
+    // 멈춤이 걸린 채(지연 안에) 다시 누른다.
+    run.idle(1);
+    run.cancel();
+    assert_eq!(run.army().ready_tick, first);
+    // 멈춘 뒤에 다시 누른다: 선도 경로도 없다.
+    run.idle(10);
+    assert!(run.members().iter().all(|d| d.path.is_empty()));
+    let before = run.state.clone();
+    run.cancel();
+    assert_eq!(run.army().ready_tick, first);
+    assert_eq!(run.army(), before.army(run.army).unwrap());
+}
+
+/// 지역 점령 단계도 지워진다.
+#[test]
+fn cancel_clears_pockets_too() {
+    let mut world = halves();
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
+    let mut run = Run::new(world, &[(4, 0), (4, 1), (4, 2)]);
+    run.idle(30);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = Stage::line(run.walk(&road));
+    let pocket = Stage::pocket(run.at((7, 0)));
+    let army = run.army;
+    run.step(vec![Order::SetOffensiveLines {
+        army,
+        lines: vec![road, pocket],
+    }]);
+    assert_eq!(run.army().stages.len(), 2);
+    run.cancel();
+    assert!(run.army().stages.is_empty());
+}

@@ -211,7 +211,10 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         .and_then(ArmyId::index)
         .expect("검증을 통과한 명령의 군은 있다");
     let State {
-        provinces, armies, ..
+        provinces,
+        divisions,
+        armies,
+        ..
     } = state;
 
     // 바뀐 것: (선이나 실행, 실행 방식)
@@ -274,8 +277,29 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
             armies[index].commander = *commander;
             (false, false)
         }
-        // 전부 취소는 C4에서 채운다.
-        Order::CancelOrders { .. } => (false, false),
+        Order::CancelOrders { army: id } => {
+            let army = &mut armies[index];
+            let lines_empty =
+                army.front.is_empty() && army.stages.is_empty() && army.fallback.is_empty();
+            let moving = divisions
+                .iter()
+                .any(|d| d.army == Some(*id) && !d.path.is_empty());
+            // 바꿀 것이 없으면 아무것도 하지 않는다. 멈춤이 이미 걸려 있고 선이 비었을 때도
+            // 그렇다: 다시 누를 때마다 지연을 새로 걸면 멈춤이 미뤄진다(§5.8).
+            let idle = lines_empty && army.executing == Execution::Hold && !moving;
+            if idle || (army.halt && lines_empty) {
+                (false, false)
+            } else {
+                army.front.clear();
+                army.stages.clear();
+                army.fallback.clear();
+                army.area = None;
+                army.waiting = false;
+                army.executing = Execution::Hold;
+                army.halt = true;
+                (true, false)
+            }
+        }
     };
     let army = &mut armies[index];
     if lines_or_execution {
@@ -316,6 +340,18 @@ pub(crate) fn deploy(
             continue;
         }
         let members = &scratch.members[index];
+        if army.halt {
+            // 전부 취소(§5.8): 자리를 나누기 전에 멈춘다. 뒤에 하면 지연 안에 그은 새 선으로
+            // 준 경로까지 지운다. 후퇴 중인 사단은 후퇴를 마친다.
+            army.halt = false;
+            for &i in members {
+                let division = &mut divisions[i];
+                if !division.retreating {
+                    division.post = None;
+                    crate::engine::apply_move(division, VecDeque::new());
+                }
+            }
+        }
         if army.redeploy && army.executing == Execution::Offensive {
             let control = control
                 .get_or_insert_with(|| provinces.iter().map(|p| p.controller).collect::<Vec<_>>());
