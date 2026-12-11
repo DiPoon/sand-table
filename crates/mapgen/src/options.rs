@@ -64,8 +64,8 @@ pub struct Rules {
     pub impassable: BTreeSet<String>,
     /// 보급이 0이 되는 거리(평지로 친 km).
     pub supply_max_range: i64,
-    /// 유닛 타입의 키 → 그 종류의 최대 병력. 진영의 예비 병력을 군의 최대 병력 합에서 셀 때
-    /// 쓴다(`divisions.rs`).
+    /// 유닛 타입의 키 → 그 종류의 최대 병력. 진영의 예비 병력을 그 진영 사단의 최대 병력
+    /// 합에서 셀 때 쓴다(`divisions.rs`).
     pub unit_types: BTreeMap<String, i64>,
 }
 

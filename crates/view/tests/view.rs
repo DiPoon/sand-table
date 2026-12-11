@@ -73,7 +73,8 @@ fn snapshot_plus_deltas_equals_the_view() {
     }
 }
 
-/// 예비 병력은 자기 진영의 것만 실린다(m2-plan.md §8.1).
+/// 예비 병력은 자기 진영의 것만 실린다(m2-plan.md §8.1). 두 진영의 값을 처음부터 다르게 두어,
+/// 다른 진영의 값이 실리면 바로 드러나게 한다.
 #[test]
 fn the_reserve_is_only_for_the_owner() {
     let world = sample();
@@ -81,6 +82,7 @@ fn the_reserve_is_only_for_the_owner() {
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
+    state.factions[1].reserve = 5000;
     let mut changed = false;
     for _ in 0..300 {
         let commands = script.commands(&state, 30);
@@ -89,7 +91,11 @@ fn the_reserve_is_only_for_the_owner() {
             let view = View::build(engine.world(), &state, faction);
             let reserve = state.factions[faction.index()].reserve;
             assert_eq!(view.faction, FactionView { reserve });
-            changed |= reserve != 7200;
+            assert_ne!(
+                state.factions[0].reserve, state.factions[1].reserve,
+                "the two reserves must differ for this test to mean anything"
+            );
+            changed |= reserve != 7200 && reserve != 5000;
         }
     }
     assert!(changed, "no reserve was ever used");

@@ -109,7 +109,7 @@ test.describe.serial("types and the daily refill", () => {
     // 2. The top bar shows our reserve: 20% of the max strength of our 30 divisions.
     await expect(a.locator(".topbar .reserve")).toHaveText("예비 병력54,000");
 
-    // 1. Three types: the 1st Infantry and the 1st Breakthrough stand next to each other.
+    // 1. Three types: the 1st Infantry and the 1st Breakthrough, both on the border.
     const infantry = await named(a, "1st Infantry");
     const breakthrough = await named(a, "1st Breakthrough");
     const armored = await named(a, "1st Armored");
@@ -179,15 +179,15 @@ test.describe.serial("types and the daily refill", () => {
       await expect(panel(a).locator(".divlist li", { hasText: name })).toBeVisible();
       await shot(a, "m2-3b-enemy-panel");
     }
-    // Each side sees its own reserve only; the wire has no field for another faction's.
-    expect(await g<number>(b, "g.store.reserve")).toBe(54_000);
-
     // 4. Stop the attack and let a day pass: the division gets strength from the reserve.
     await zoomTo(a, [await at(attacker)], 0);
     await clickCounter(a, attacker);
     await rightClickProvince(a, await at(attacker));
     const reserve = await g<number>(a, "g.store.reserve");
     const before = await g<number>(a, `g.store.division(${attacker}).strength`);
+    // Strength of all our divisions: what the day adds to them is what it takes from our reserve.
+    const ownTotal = `g.store.divisions.filter(d => d.own).reduce((s, d) => s + d.strength, 0)`;
+    const totalBefore = await g<number>(a, ownTotal);
     const day = Math.floor(hurt.tick / 24 + 1) * 24;
     await setPaused(a, false);
     await a.waitForFunction((t) => (window as any).sandtable.store.tick >= t, day, { timeout: 60_000 });
@@ -197,6 +197,7 @@ test.describe.serial("types and the daily refill", () => {
     expect(after).toBeGreaterThan(before);
     const now = await g<number>(a, "g.store.reserve");
     expect(now).toBeLessThan(reserve);
+    expect(reserve - now).toBe((await g<number>(a, ownTotal)) - totalBefore);
     await zoomTo(a, [await at(attacker)], 0);
     await clickCounter(a, attacker);
     await expect(row(a, "병력")).toContainText(`${after.toLocaleString("ko-KR")} / 10,000`);
@@ -256,7 +257,8 @@ test.describe.serial("an empty reserve", () => {
       a,
       `({ strength: g.store.division(${hurt}).strength, tick: g.store.tick })`,
     );
-    const day = Math.floor(start.tick / 24 + 2) * 24; // the next day boundary after this one
+    // The second day boundary from now, so that at least one whole day passes after the stop.
+    const day = Math.floor(start.tick / 24 + 2) * 24;
     await a.waitForFunction((t) => (window as any).sandtable.store.tick >= t, day, { timeout: 60_000 });
     await setPaused(a, true);
     const d = await g<{ strength: number; max: number }>(

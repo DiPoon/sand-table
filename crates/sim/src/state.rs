@@ -143,7 +143,7 @@ pub struct Army {
 /// 진영 하나의 동적 상태(m2-plan.md §6.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactionState {
-    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 증원으로만 준다.
+    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 증원으로만 줄어든다.
     pub reserve: i64,
 }
 

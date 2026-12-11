@@ -20,11 +20,11 @@ pub(crate) fn is_new_day(tick: u64) -> bool {
 ///
 /// ```text
 /// want = max_strength − strength
-/// cap  = max_strength × reinforce_rate / 1000 × supply / 1000
+/// cap  = max_strength × reinforce_rate × supply / 1_000_000
 /// give = min(want, cap, 예비 병력)
 /// ```
 ///
-/// 식은 왼쪽부터 차례로 곱하고 나누며, 나눗셈은 버림이다.
+/// 곱한 뒤 한 번 나누고, 나눗셈은 버림이다. 곱은 10^9 × 10^3 × 10^3 = 10^15까지라 `i64` 안이다.
 pub(crate) fn run(world: &World, state: &mut State) {
     let rate = world.rules.reinforce_rate;
     // 사단 목록과 진영 목록을 따로 빌린다. 한 사단을 고치면서 그 진영의 풀을 고쳐야 한다.
@@ -39,7 +39,7 @@ pub(crate) fn run(world: &World, state: &mut State) {
         }
         let max = i64::from(world.unit_type(division.unit_type).max_strength);
         let faction = &mut factions[division.faction.index()];
-        let cap = max * rate / 1000 * i64::from(division.supply) / 1000;
+        let cap = max * rate * i64::from(division.supply) / 1_000_000;
         let give = (max - i64::from(division.strength))
             .min(cap)
             .min(faction.reserve);

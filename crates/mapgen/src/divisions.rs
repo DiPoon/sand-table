@@ -1,6 +1,6 @@
 //! 처음 배치. 진영마다 보병과 돌파사단을 국경을 따라, 기갑을 수도 둘레에 둔다
 //! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶고
-//! (operations-plan.md §5.1), 군의 최대 병력에서 진영의 예비 병력을 센다.
+//! (operations-plan.md §5.1), 진영 사단의 최대 병력 합에서 진영의 예비 병력을 센다.
 
 use crate::map::{Army, Division, Map, Unit};
 use crate::options::Rules;
