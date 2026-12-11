@@ -44,9 +44,7 @@ fn mix64(z: u64) -> u64 {
 }
 
 /// 키에서 만든 난수 생성기.
-pub(crate) struct Rng {
-    state: u64,
-}
+pub(crate) struct Rng(SplitMix64);
 
 impl Rng {
     /// `(시드, 틱, 용도, 개체 번호)`에서 생성기를 만든다.
@@ -54,11 +52,34 @@ impl Rng {
         let h = mix64(seed.wrapping_add(GAMMA));
         let h = mix64(h ^ tick);
         let h = mix64(h ^ ((purpose.key() << 32) | u64::from(entity)));
-        Self { state: h }
+        Self(SplitMix64::new(h))
+    }
+
+    /// `0 ≤ 값 < n`에서 고르게 하나를 뽑는다. `n`은 0보다 커야 한다.
+    pub(crate) fn below(&mut self, n: i64) -> i64 {
+        let n = u64::try_from(n).expect("뽑는 범위는 양수다");
+        i64::try_from(self.0.below(n)).expect("n보다 작은 값은 i64에 들어간다")
+    }
+}
+
+/// 시드 하나에서 이어지는 SplitMix64 난수열.
+///
+/// 엔진은 이것을 키마다 새로 만들어 쓰고(`Rng`), 시뮬레이션 밖의 도구(맵 생성기)는
+/// 시드 하나로 만든 것을 처음부터 끝까지 이어 쓴다. 같은 시드면 어느 기계에서나 같은
+/// 수가 같은 순서로 나온다.
+#[derive(Debug, Clone)]
+pub struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    /// 시드에서 난수열을 시작한다.
+    pub fn new(seed: u64) -> Self {
+        Self { state: seed }
     }
 
     /// 다음 64비트 값.
-    fn next_u64(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(GAMMA);
         mix64(self.state)
     }
@@ -68,8 +89,8 @@ impl Rng {
     /// 나머지 연산(`x % n`)은 작은 값 쪽으로 치우친다. 그래서 64비트 값에 `n`을 곱한
     /// 128비트 곱의 위쪽 64비트를 쓰고, 치우침을 만드는 아래쪽 값은 다시 뽑는다
     /// (Lemire의 방법). Go 엔진과 같은 값을 내려면 이 절차가 그대로여야 한다.
-    pub(crate) fn below(&mut self, n: i64) -> i64 {
-        let n = u64::try_from(n).expect("뽑는 범위는 양수다");
+    pub fn below(&mut self, n: u64) -> u64 {
+        assert!(n > 0, "뽑는 범위는 양수다");
         let (mut high, mut low) = wide_mul(self.next_u64(), n);
         if low < n {
             // 2^64를 n으로 나눈 나머지. 아래쪽 값이 이보다 작으면 치우친 구간이다.
@@ -78,7 +99,7 @@ impl Rng {
                 (high, low) = wide_mul(self.next_u64(), n);
             }
         }
-        i64::try_from(high).expect("위쪽 64비트는 n보다 작다")
+        high
     }
 }
 

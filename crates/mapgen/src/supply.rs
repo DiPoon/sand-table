@@ -1,0 +1,120 @@
+//! 보급 허브와 철도(land-war-plan.md §4의 8번, §12의 M1 기록).
+//!
+//! 지금의 보급 규칙(rules.md §5)에서 보급은 허브에서 멀어질수록 줄어 `supply.max_range`에서
+//! 0이 된다. 그래서 진영의 어느 육지도 가장 가까운 허브에서 그 거리의 5/6보다 멀지 않게
+//! 허브를 놓고, 수도에서 허브마다 철도를 놓는다.
+
+use crate::choose::first_max_by_key;
+use crate::graph::{Graph, Link};
+use crate::map::{Edge, Map};
+use crate::options::{HUB_SHARE, Rules};
+
+/// 철도 하나를 이만큼 이상의 허브가 지나 쓰면 2등급이다.
+const BUSY_RAIL: u32 = 3;
+
+/// 진영마다 보급 허브와 철도를 놓는다.
+pub(crate) fn supply(map: &mut Map, rules: &Rules) {
+    // 거리는 평지로 친 km의 1,000분의 1(이동 비용이 ‰라서)이다.
+    let reach = u64::try_from(rules.supply_max_range * 1_000 * HUB_SHARE.0 / HUB_SHARE.1)
+        .expect("보급 거리는 양수다");
+    for f in 0..map.factions.len() {
+        let hubs = place_hubs(map, rules, f, reach);
+        for &h in &hubs {
+            map.provinces[h].hub = true;
+        }
+        lay_railways(map, f, &hubs);
+    }
+}
+
+/// 진영 `f`의 육지만 지나는 그래프. `cost(간선, 들어가는 프로빈스)`가 길의 비용이다. 길은
+/// 양쪽으로 비용이 다를 수 있다(들어가는 쪽의 지형을 따른다).
+fn faction_graph(map: &Map, f: usize, cost: impl Fn(&Edge, usize) -> u64) -> Graph {
+    let mut graph = Graph::new(map.provinces.len());
+    for edge in &map.edges {
+        if map.faction_of(edge.a) == Some(f) && map.faction_of(edge.b) == Some(f) {
+            graph.links[edge.a].push(Link {
+                to: edge.b,
+                cost: cost(edge, edge.b),
+            });
+            graph.links[edge.b].push(Link {
+                to: edge.a,
+                cost: cost(edge, edge.a),
+            });
+        }
+    }
+    graph
+}
+
+/// 간선의 km.
+fn km(edge: &Edge) -> u64 {
+    u64::try_from(edge.distance).expect("거리는 양수다")
+}
+
+/// 진영 `f`의 허브들. 첫 허브는 수도다. 그다음부터는 허브에서 가장 먼 육지가 `reach`보다
+/// 멀면 그 육지가 속한 주의 주도에 허브를 둔다. 그 주도가 이미 허브이거나 이미 있는 허브에서
+/// `reach`의 절반 안이면, 그 육지 자체에 둔다.
+fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
+    // 비용: km × 들어가는 프로빈스의 이동 비용(‰).
+    let graph = faction_graph(map, f, |edge, into| {
+        let cost = rules.cost_of(map.provinces[into].terrain.key());
+        km(edge) * u64::try_from(cost).expect("이동 비용은 양수다")
+    });
+    let own: Vec<usize> = map
+        .land_provinces()
+        .filter(|&p| map.faction_of(p) == Some(f))
+        .collect();
+    let mut hubs = vec![map.factions[f].capital];
+    let mut distance = graph.shortest_from(&hubs).distance;
+    loop {
+        // 가장 먼 육지(같으면 번호가 작은 것). 닿지 않는 육지는 무엇보다 멀다.
+        let far = |p: usize| distance[p].unwrap_or(u64::MAX);
+        let Some(farthest) = first_max_by_key(own.iter().copied(), far) else {
+            break;
+        };
+        if far(farthest) <= reach {
+            break;
+        }
+        let state = map.provinces[farthest].state.expect("육지는 주에 속한다");
+        let seat = map.states[state].capital;
+        let near_a_hub = distance[seat].is_some_and(|d| d < reach / 2);
+        let hub = if hubs.contains(&seat) || near_a_hub {
+            farthest
+        } else {
+            seat
+        };
+        hubs.push(hub);
+        graph.add_source(&mut distance, hub);
+    }
+    hubs
+}
+
+/// 수도에서 허브마다, 진영 안의 가장 짧은 길(km)을 따라 철도를 놓는다. 길이 같으면 번호가
+/// 작은 프로빈스 쪽으로 간다. 허브 셋 이상이 지나는 구간은 2등급이다.
+fn lay_railways(map: &mut Map, f: usize, hubs: &[usize]) {
+    let capital = map.factions[f].capital;
+    let to_capital = faction_graph(map, f, |edge, _| km(edge))
+        .shortest_from(&[capital])
+        .distance;
+    let mut uses = vec![0u32; map.edges.len()];
+    for &hub in &hubs[1..] {
+        let mut here = hub;
+        while here != capital {
+            // 수도 쪽으로 한 걸음: 거기까지의 거리 + 간선 = 여기까지의 거리인 이웃.
+            let Some(here_km) = to_capital[here] else {
+                break;
+            };
+            let step = map
+                .neighbours(here)
+                .filter(|&(e, n)| to_capital[n].is_some_and(|d| d + km(&map.edges[e]) == here_km))
+                .min_by_key(|&(_, n)| n);
+            let Some((e, next)) = step else { break };
+            uses[e] += 1;
+            here = next;
+        }
+    }
+    for (edge, &n) in map.edges.iter_mut().zip(&uses) {
+        if n > 0 {
+            edge.rail = Some(if n >= BUSY_RAIL { 2 } else { 1 });
+        }
+    }
+}

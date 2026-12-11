@@ -3,9 +3,9 @@
 //!
 //! - `delta`: 1만 칸 격자를 100틱 돌린 뒤, 한 진영의 뷰를 만들고 직전 뷰와의 델타를 구한다.
 //! - `tick_with_views/generated`: 생성 맵을 50틱 돌린 뒤, 틱 하나와 모든 진영의 뷰.
-//!   Go의 `BenchmarkTickOnGeneratedMap`은 생성기로 시드 1의 기본 맵을 그 자리에서 만들어
-//!   잰다. 커밋된 `generated` 맵이 바로 그 맵이라(파일의 첫 줄, Go의
-//!   `TestCommittedFilesAreCurrent`가 지킨다) 러스트는 커밋된 맵을 읽어 같은 판을 잰다.
+//!   러스트는 커밋된 `generated` 맵(러스트 생성기의 기본 맵)을 읽는다. Go의
+//!   `BenchmarkTickOnGeneratedMap`은 옛 Go 생성기로 시드 1의 기본 맵을 그 자리에서 만들어
+//!   잰다. R4부터 두 맵은 다르지만 크기(프로빈스 1,300쯤, 사단 60)가 같아 자릿수를 견준다.
 //!
 //! 실행: `cargo bench -p view`
 

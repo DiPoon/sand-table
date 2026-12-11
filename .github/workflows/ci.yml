@@ -18,7 +18,7 @@ concurrency:
 
 # Runners are named by version, not -latest, which moves on its own.
 jobs:
-  # All of these must get the same state hashes and the same generated maps.
+  # All of these must get the same state hashes.
   server:
     strategy:
       fail-fast: false
@@ -64,6 +64,7 @@ jobs:
 
   # The Rust rewrite (docs/rust-plan.md §9). It must get the same hashes as the
   # Go engine on all three: the tests replay testdata/reference tick by tick.
+  # The map generator's golden files must be the same on all three too.
   rust:
     strategy:
       fail-fast: false
@@ -141,16 +142,12 @@ jobs:
         run: git add --intent-to-add . && git diff --exit-code
 
   # The web client against the Rust server (docs/rust-plan.md section 6, R3).
-  # Go still builds the map generator.
+  # make build needs no Go since the map generator is Rust too (R4).
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
       - run: rustup toolchain install
       - uses: actions/cache@v6
         with:

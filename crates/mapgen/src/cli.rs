@@ -1,0 +1,109 @@
+//! `sandtable-mapgen`의 명령줄. 실행 파일과 테스트가 함께 쓰도록 라이브러리에 둔다.
+
+use std::path::PathBuf;
+
+use clap::Parser;
+
+use crate::{DEFAULT_DATA, Map, Options};
+
+/// 가상의 맵과 시나리오를 데이터 디렉토리에 만든다(docs/land-war-plan.md §4).
+#[derive(Debug, Clone, Parser)]
+#[command(name = "sandtable-mapgen")]
+pub struct Args {
+    /// 시드: 같은 시드면 같은 맵이다.
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    /// 맵과 시나리오의 파일 이름.
+    #[arg(long, default_value = "generated", value_parser = non_empty)]
+    pub name: String,
+    /// 육지 프로빈스의 수(대략).
+    #[arg(long, default_value_t = 800, value_parser = clap::value_parser!(u32).range(1..))]
+    pub land: u32,
+    /// 진영의 수.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..))]
+    pub factions: u32,
+    /// 이웃한 프로빈스 중심 사이의 간격, 정수 km(기본 40, rules.yaml의 보급 거리가 그보다
+    /// 적게 허락하면 그만큼).
+    #[arg(long, value_name = "KM", value_parser = clap::value_parser!(u32).range(1..))]
+    pub spacing: Option<u32>,
+    /// 데이터 디렉토리.
+    // 줄표로 시작하는 디렉토리(`--data -maps.v2`)도 받는다. 파일의 첫 줄이 이렇게 적을 수 있다.
+    #[arg(long, default_value = DEFAULT_DATA, allow_hyphen_values = true)]
+    pub data: PathBuf,
+}
+
+/// 빈 글은 받지 않는다. [`Options`]의 다른 값은 0이면 범위 검사가 거부한다.
+fn non_empty(text: &str) -> Result<String, String> {
+    if text.is_empty() {
+        Err("must not be empty".to_string())
+    } else {
+        Ok(text.to_string())
+    }
+}
+
+impl Args {
+    /// 맵의 옵션.
+    pub fn options(&self) -> Options {
+        Options {
+            seed: self.seed,
+            name: self.name.clone(),
+            land: self.land,
+            factions: self.factions,
+            spacing: self.spacing,
+        }
+    }
+}
+
+/// 만든 맵의 요약 한 줄: 이름, 프로빈스, 간선, 주, 진영, 강, 철도, 허브, 사단, 크기.
+pub fn summary(map: &Map) -> String {
+    let land = map.land_provinces().count();
+    let rivers = map.edges.iter().filter(|e| e.river.is_some()).count();
+    let rails = map.edges.iter().filter(|e| e.rail.is_some()).count();
+    let hubs = map.provinces.iter().filter(|p| p.hub).count();
+    format!(
+        "{}: {} provinces ({land} land), {} edges, {} states, {} factions, {rivers} river borders, {rails} railway edges, {hubs} hubs, {} divisions; {}×{} km",
+        map.name,
+        map.provinces.len(),
+        map.edges.len(),
+        map.states.len(),
+        map.factions.len(),
+        map.divisions.len(),
+        map.width,
+        map.height
+    )
+}
+
+/// 진영의 육지를 맞추지 못했으면, 얼마나 고르지 않은지와 무엇을 바꾸면 되는지. 맵은 그래도
+/// 쓰고 판도 돈다.
+pub fn uneven_warning(map: &Map) -> Option<String> {
+    if map.balanced() {
+        return None;
+    }
+    let shares: Vec<String> = map
+        .shares_percent()
+        .iter()
+        .map(|&s| format!("{}.{:02}", s / 100, s % 100))
+        .collect();
+    Some(format!(
+        "warning: the factions' land is uneven, {} times a fair share each: its states are too coarse for that many factions. Give it about 50 land provinces a faction (--land), or fewer --factions.",
+        shares.join(", ")
+    ))
+}
+
+/// 수도 말고는 허브가 없는 진영이 있으면 알린다. 수도를 잃으면 그 진영 전체의 보급이
+/// 끊긴다. 프로빈스가 촘촘하면 진영 전체가 수도의 보급 거리 안에 들 수 있다.
+pub fn lone_hub_warning(map: &Map) -> Option<String> {
+    let mut hubs = vec![0; map.factions.len()];
+    for (p, province) in map.provinces.iter().enumerate() {
+        if let Some(f) = map.faction_of(p).filter(|_| province.hub) {
+            hubs[f] += 1;
+        }
+    }
+    let lone = hubs.iter().filter(|&&n| n <= 1).count();
+    (lone > 0).then(|| {
+        format!(
+            "warning: {lone} of the {} factions have no supply hub but their capital, as all of it is within the capital's reach: losing the capital would cut off their supply. A larger --spacing or more --land gives them more.",
+            map.factions.len()
+        )
+    })
+}

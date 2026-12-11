@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
-const DETERMINISTIC: [&str; 4] = ["sim", "data", "view", "persist"];
+const DETERMINISTIC: [&str; 5] = ["sim", "data", "view", "persist", "mapgen"];
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
 const OTHERS: [&str; 3] = ["proto", "server", "tools"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
