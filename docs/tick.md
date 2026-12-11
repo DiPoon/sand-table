@@ -73,7 +73,7 @@ Command ─▶ 세션(디코드) ─▶ 방 inbox ─▶ Validate(현재 상태)
 7. **강제.** 컴파일러와 테스트가 막는다.
    - `sim`과 `view`는 `#![no_std]`다. 표준 라이브러리 가운데 시계·스레드·파일·네트워크와 `HashMap`이 없다.
    - clippy(`Cargo.toml`의 `[workspace.lints]`, `clippy.toml`): 부동소수점 연산(`float_arithmetic`), `as`(`as_conversions`), 해시맵 타입(`disallowed-types`)을 오류로 본다.
-   - `crates/sim/tests/source_rules.rs`: 결정론을 지키는 크레이트(`sim`, `data`, `view`, `persist`, `mapgen`)의 소스에 `f32`·`f64`, 부동소수점 리터럴, `HashMap`·`HashSet`이 없고, 서버 쪽 다른 크레이트에도 부동소수점이 없다. `sim`과 `view`가 기대는 크레이트는 정해 둔 목록뿐이다.
+   - `crates/sim/tests/source_rules.rs`: 결정론을 지키는 크레이트(`sim`, `data`, `view`, `persist`, `mapgen`)의 소스에 `f32`·`f64`, 부동소수점 리터럴, `HashMap`·`HashSet`이 없고, 서버 쪽 다른 크레이트에도 부동소수점이 없다(소스를 러스트의 토큰으로 읽는다). `sim`과 `view`가 기대는 크레이트는 정해 둔 목록뿐이다(`cargo metadata`로 본다).
    - 기준 자료 `testdata/reference/`: 정해진 판들을 틱마다 같은 해시로 내는지 세 플랫폼(x64·arm64 리눅스, 윈도우)에서 대조한다.
 
 ## 6. 난수

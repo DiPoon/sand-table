@@ -56,6 +56,10 @@ clap = { version = "4.6.10", features = ["derive"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 tempfile = "3.27.0"
+# sim의 tests/source_rules.rs가 소스를 러스트의 토큰으로 읽는다(테스트에만). proc-macro2가
+# 토큰으로 나누고(span-locations: 토큰의 줄 번호), syn이 리터럴을 수와 문자열로 가른다.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+syn = { version = "3.0.10", default-features = false }
 
 # 린트는 docs/rust-plan.md §5.5. CI는 clippy를 `-D warnings`로 돌려 경고도 실패로 본다.
 [workspace.lints.rust]

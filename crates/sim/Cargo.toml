@@ -19,6 +19,11 @@ sha2 = { workspace = true }
 # `sim::testkit`을 쓸 수 있게 하는 Cargo의 흔한 방법이다.
 sim = { path = ".", features = ["testkit"] }
 criterion = { workspace = true }
+# tests/source_rules.rs: 소스를 토큰으로 읽고(proc-macro2, syn), 의존 목록을 cargo metadata의
+# JSON으로 읽는다(serde_json).
+proc-macro2 = { workspace = true }
+syn = { workspace = true }
+serde_json = { workspace = true }
 
 [[bench]]
 name = "step"

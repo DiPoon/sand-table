@@ -152,7 +152,7 @@
 | 모두 그냥 정수인 번호 | 새 타입 | `ProvinceId`, `DivisionId`, `FactionId`, … |
 | 포인터를 넘겨 여기저기서 고침 | `World`는 엔진이 가지고 읽기만, `State`는 `step`이 `&mut`로 | `Engine::step(&mut self, state: &mut State, …)` |
 | reflection으로 "빠뜨린 필드" 테스트 | 구조체를 `..` 없이 풀어 쓴다. 필드를 더하면 컴파일되지 않는다 | `codec.rs`의 `State::encode`, `World::data_hash` |
-| 소스를 AST로 읽어 금지한 것을 찾음 | `no_std` + clippy 설정 + 짧은 글자 검사 | `sim/src/lib.rs`, `Cargo.toml`의 린트, `sim/tests/source_rules.rs` |
+| 소스를 AST로 읽어 금지한 것을 찾음 | `no_std` + clippy 설정 + 소스를 토큰으로 읽는 짧은 검사 | `sim/src/lib.rs`, `Cargo.toml`의 린트, `sim/tests/source_rules.rs` |
 | 정수가 조용히 감김 | 릴리스에서도 넘침 검사 | `Cargo.toml`의 `[profile.release] overflow-checks = true` |
 | `int64(x)` | `i64::from(x)`, `i32::try_from(x)`. `as`는 clippy가 막는다 | 곳곳 |
 
@@ -160,7 +160,7 @@
 
 [tick.md §5](tick.md)의 규칙을 러스트에서 지키는 방법은 [rust-plan.md §4.3](rust-plan.md)에 있다. 요약:
 
-- **정수만.** `f32`, `f64`가 없다. clippy의 `float_arithmetic`이 연산을, `source_rules.rs` 테스트가 글자를 막는다.
+- **정수만.** `f32`, `f64`가 없다. clippy의 `float_arithmetic`이 연산을, `source_rules.rs` 테스트가 타입 이름과 리터럴을 막는다(소스를 `proc-macro2`로 토큰으로 나눠 본다).
 - **곱한 뒤 나눈다.** 중간값은 `i64`. 러스트의 정수 나눗셈과 나머지는 Go와 같다(0 쪽으로 버리고, 나머지의 부호는 나뉘는 수를 따른다).
 - **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, `data`에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
 - **시간, 스레드, 파일, 네트워크 금지.** `sim`이 `no_std`라 쓸 수 없다.
