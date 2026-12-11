@@ -973,3 +973,62 @@ fn a_commander_leads_one_army() {
     assert_eq!(leader(enemy), Some(BOLD), "the other faction keeps its own");
     assert!(army(&state, b).ready_tick <= state.tick);
 }
+
+// ---- 리뷰에서 더한 확인 ----
+
+/// 빼앗기면 빼앗긴 칸의 바로 이웃까지만 넓어진다. 국경을 따라 그 너머로는 번지지 않는다.
+#[test]
+fn a_lost_province_widens_the_front_to_its_neighbours_only() {
+    let w = 6;
+    let mut world = halves(w, 5);
+    let a = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, at(w, 0, 0), Some(a));
+    add_division(&mut world, 1, at(w, 3, 2), None);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    step(&mut engine, &mut state, &[front(1, a, &[at(w, 2, 2)])]);
+    assert_eq!(front_of(&state, a), [at(w, 2, 2)]);
+    step(&mut engine, &mut state, &[move_to(2, 2, at(w, 2, 2))]);
+    while state.controller(p(at(w, 2, 2))) != Some(faction(2)) {
+        idle(&mut engine, &mut state, 1);
+    }
+    // (2,2)의 이웃 가운데 진영 1의 것: (2,1), (1,2), (2,3). (2,0)과 (2,4)는 들지 않는다.
+    assert_eq!(front_of(&state, a), [at(w, 2, 1), at(w, 1, 2), at(w, 2, 3)]);
+}
+
+/// 전선 없이 공세선만 주고 공세를 실행한 군도, 공세가 끝나면 전선이 점령한 곳에 와 있고
+/// 사단이 그 위에 선다(§5.4). 쉬고 있는 군과 달리 공세 중인 군은 점령한 곳을 전선에 넣는다.
+#[test]
+fn an_offensive_without_a_front_leaves_one_where_it_ended() {
+    let mut world = halves(8, 3);
+    let a = add_army(&mut world, 0, "A");
+    for y in 0..3 {
+        add_division(&mut world, 0, at(8, 3, y), Some(a));
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(3);
+    let target = column(8, 3, 4);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            offensive(1, a, &[&target]),
+            execute(1, a, Execution::Offensive, Mode::Balanced),
+        ],
+    );
+    let mut ticks = 0;
+    while army(&state, a).executing == Execution::Offensive {
+        idle(&mut engine, &mut state, 1);
+        ticks += 1;
+        assert!(ticks < 200, "the offensive never ends");
+    }
+    assert_eq!(front_of(&state, a), target);
+    idle(&mut engine, &mut state, 2);
+    for d in &state.divisions {
+        assert!(
+            d.post.is_some_and(|q| target.contains(&q.index())),
+            "{}",
+            d.name
+        );
+    }
+}

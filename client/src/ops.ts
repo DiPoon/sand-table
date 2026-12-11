@@ -30,11 +30,8 @@ export interface Orders {
   commander: number;
 }
 
-type Kind = keyof Lines | "orders" | "commander";
-
 interface Pending {
   army: number;
-  kind: Kind;
   lines?: Partial<Lines>;
   orders?: Partial<Orders>;
   applyTick: number; // -1 until the server accepted it
@@ -52,8 +49,7 @@ export class Plans {
 
   /** Remembers a sent command. */
   sent(seq: number, army: number, change: { lines?: Partial<Lines>; orders?: Partial<Orders> }) {
-    const kind: Kind = change.lines ? (Object.keys(change.lines)[0] as keyof Lines) : change.orders?.commander !== undefined ? "commander" : "orders";
-    this.pending.set(seq, { army, kind, lines: change.lines, orders: change.orders, applyTick: -1 });
+    this.pending.set(seq, { army, lines: change.lines, orders: change.orders, applyTick: -1 });
   }
 
   /** The server accepted the command: it applies at this tick. */
@@ -78,8 +74,8 @@ export class Plans {
   }
 
   /** Whether a change to this army is still on its way. */
-  waiting(army: number, kind?: Kind): boolean {
-    for (const p of this.pending.values()) if (p.army === army && (kind === undefined || p.kind === kind)) return true;
+  waiting(army: number): boolean {
+    for (const p of this.pending.values()) if (p.army === army) return true;
     return false;
   }
 
@@ -103,6 +99,25 @@ export class Plans {
     for (const p of this.pending.values()) if (p.army === army.id && p.orders) Object.assign(out, p.orders);
     return out;
   }
+}
+
+/**
+ * The lines to build a new command on: the army's lines with the offensive
+ * lines at the front that the faction already holds whole taken off. The
+ * server drops such a line when an offensive reaches it (section 5.4); the
+ * view may not show that yet, and sending it again would put a finished line
+ * back (section 9). Control is public, so this needs nothing hidden. A line
+ * held whole that is not yet dropped would be dropped as soon as the
+ * offensive runs, so leaving it out changes nothing.
+ */
+export function withoutReached(lines: Lines, store: Store, faction: number): Lines {
+  let first = 0;
+  while (
+    first < lines.offensives.length &&
+    lines.offensives[first].every((p) => store.provinces[p]?.controller === faction)
+  )
+    first++;
+  return first === 0 ? lines : { ...lines, offensives: lines.offensives.slice(first) };
 }
 
 // ---- Commands ----
@@ -174,6 +189,8 @@ export class Stroke {
   private readonly picked: number[] = [];
   private readonly seen = new Set<number>();
   private started = false;
+  /** Set by finish when the front would hold more than MAX_LINE provinces: nothing is sent. */
+  tooLong = false;
   /** Whether the stroke adds to the current front instead of replacing it. */
   private addToFront: boolean;
 
@@ -232,8 +249,8 @@ export class Stroke {
       case "front": {
         if (this.picked.length === 0) return null;
         const set = new Set(this.addToFront ? [...base.front, ...this.picked] : this.picked);
-        const front = [...set].sort((x, y) => x - y).slice(0, MAX_LINE);
-        return { cmd: frontCommand(a, front), lines: { front } };
+        const front = [...set].sort((x, y) => x - y);
+        return this.front(front);
       }
       case "offensive": {
         if (this.picked.length === 0) return null;
@@ -253,9 +270,22 @@ export class Stroke {
         const gone = new Set(this.picked);
         const front = base.front.filter((p) => !gone.has(p));
         if (front.length === base.front.length) return null;
-        return { cmd: frontCommand(a, front), lines: { front } };
+        return this.front(front);
       }
     }
+  }
+
+  /**
+   * A front command, unless the front is longer than a command may carry. A
+   * front can grow past that by following captures on a large map; cutting it
+   * down without a word would lose part of it, so nothing is sent instead.
+   */
+  private front(front: number[]): { cmd: CommandCmd; lines: Partial<Lines> } | null {
+    if (front.length > MAX_LINE) {
+      this.tooLong = true;
+      return null;
+    }
+    return { cmd: frontCommand(this.army, front), lines: { front } };
   }
 }
 

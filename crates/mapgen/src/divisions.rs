@@ -28,7 +28,8 @@ pub(crate) fn divisions(map: &mut Map) {
                 name: format!("{} Army", ordinal(k + 1)),
             });
         }
-        // 국경: 다른 진영의 육지와 간선으로 이어진 이 진영의 육지. 번호 순.
+        // 국경: 이 진영의 것이 아닌 프로빈스(다른 진영의 육지, 바다, 호수)와 간선으로 이어진
+        // 이 진영의 육지. 해안도 든다. 번호 순.
         let border: Vec<usize> = map
             .land_provinces()
             .filter(|&p| map.faction_of(p) == Some(f))

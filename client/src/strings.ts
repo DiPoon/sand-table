@@ -134,6 +134,7 @@ export const S = {
   } as Record<"front" | "offensive" | "fallback" | "erase", string>,
   needFront: "공세선은 전선이 있는 군만 그을 수 있습니다",
   needArmy: "먼저 아래의 군 막대에서 군을 고르세요",
+  lineTooLong: "선 하나에는 프로빈스를 256개까지 담을 수 있습니다",
 
   // Notifications
   commandRejected: (reason: string) => `명령 거부: ${reason}`,

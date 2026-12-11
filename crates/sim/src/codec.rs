@@ -508,8 +508,12 @@ impl Division {
         let progress = d.i64()?;
         let army = decode_army(d.u32()?);
         let has_post = d.bool()?;
-        let post = ProvinceId(d.u32()?);
-        let post = has_post.then_some(post);
+        let post = d.u32()?;
+        // 자리가 없으면 번호는 0으로 쓴다. 다른 값을 받으면 다시 쓸 때 바이트가 달라진다.
+        if !has_post && post != 0 {
+            return Err(DecodeError::Invalid("division post"));
+        }
+        let post = has_post.then_some(ProvinceId(post));
         let planning = d.i32()?;
         Ok(Division {
             id,

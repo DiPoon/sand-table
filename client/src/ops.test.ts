@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Execution, ExecutionMode, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { between, eraseLine, frontPick, lineAt, Plans, Stroke } from "./ops";
+import { between, eraseLine, frontPick, lineAt, MAX_LINE, Plans, Stroke, withoutReached } from "./ops";
 import { type Army, StaticInfo, Store } from "./store";
 
 // A 4×2 grid, 100 km apart: faction 1 holds x = 0..1, faction 2 holds x = 2..3.
@@ -132,6 +132,34 @@ describe("a fast pointer", () => {
   it("is followed through every point between two events", () => {
     const pts = between({ x: 0, y: 0 }, { x: 100, y: 0 }, 25);
     expect(pts.map((p) => p.x)).toEqual([25, 50, 75, 100]);
+  });
+});
+
+describe("finished offensive lines", () => {
+  it("are not sent again: leading lines held whole are left out of what a new line is built on", () => {
+    const s = store();
+    // Province 2 was taken: the first line is done, though the view still lists it.
+    s.provinces[2] = { controller: 1, visible: true, inBattle: false };
+    const a = army({ front: [2, 5], offensives: [[2], [3], [7]] });
+    const base = withoutReached(lines(a), s, 1);
+    expect(base.offensives).toEqual([[3], [7]]);
+    // Chaining a stage, erasing a line: neither brings the finished one back.
+    const chained = draw(new Stroke("offensive", s, sites, 1, 1, base, true), [6]);
+    expect(chained?.lines.offensives).toEqual([[3], [7], [6]]);
+    expect(eraseLine(1, base, { kind: "offensive", index: 1 })?.lines.offensives).toEqual([[3]]);
+    // Only lines at the front: one held whole further back stays (the server keeps it too).
+    const later = army({ offensives: [[3], [2]] });
+    expect(withoutReached(lines(later), s, 1).offensives).toEqual([[3], [2]]);
+  });
+});
+
+describe("a front too long for a command", () => {
+  it("is not cut down: nothing is sent", () => {
+    const s = store();
+    const big = Array.from({ length: MAX_LINE + 1 }, (_, i) => 100 + i);
+    const stroke = new Stroke("front", s, sites, 1, 1, lines(army({ front: big })), true);
+    expect(draw(stroke, [1])).toBeNull();
+    expect(stroke.tooLong).toBe(true);
   });
 });
 

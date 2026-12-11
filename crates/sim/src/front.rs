@@ -5,14 +5,14 @@
 //! (state.md §6) 전선을 정하는 데 안개 뒤의 정보가 쓰이지 않는다.
 //!
 //! 통제자가 바뀐 틱에, 이동 단계가 끝난 다음 전선이 접촉선을 따라간다(틱의 단계 2.3a).
-//! 밀면 따라 나아가고 밀리면 뒤로 물러나지만, 옆으로는 번지지 않는다. 전선이 없는 군에는
-//! 전선이 저절로 생기지 않는다.
+//! 밀면 따라 나아가고, 밀리면 빼앗긴 칸의 바로 이웃으로 물러난다. 그 너머로 국경을 따라
+//! 번지지는 않는다. 쉬고 있는 군(전선이 없고 공세 중도 아닌 군)에는 전선이 저절로 생기지 않는다.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
-use crate::state::{Army, ProvinceState, State};
+use crate::state::{Army, Execution, ProvinceState, State};
 use crate::world::World;
 
 /// 이동 단계에서 통제자가 바뀐 프로빈스 하나.
@@ -68,8 +68,8 @@ pub(crate) struct FrontScratch {
     in_front: Vec<bool>,
     /// 군마다 이번 단계에서 전선이 바뀌었는가.
     changed: Vec<bool>,
-    /// 군마다 이 단계를 시작할 때 전선이 있었는가.
-    had_front: Vec<bool>,
+    /// 군마다 점령한 곳을 전선에 넣는가: 이 단계를 시작할 때 전선이 있었거나 공세 중이었다.
+    takes_captures: Vec<bool>,
 }
 
 impl FrontScratch {
@@ -79,7 +79,7 @@ impl FrontScratch {
             factions,
             in_front: vec![false; provinces * factions],
             changed: Vec::new(),
-            had_front: Vec::new(),
+            takes_captures: Vec::new(),
         }
     }
 
@@ -116,22 +116,25 @@ pub(crate) fn follow(
     }
     scratch.changed.clear();
     scratch.changed.resize(armies.len(), false);
-    scratch.had_front.clear();
-    scratch
-        .had_front
-        .extend(armies.iter().map(|a| !a.front.is_empty()));
+    scratch.takes_captures.clear();
+    scratch.takes_captures.extend(
+        armies
+            .iter()
+            .map(|a| !a.front.is_empty() || a.executing == Execution::Offensive),
+    );
 
     for capture in captures {
         let c = capture.province;
         let Some(now) = provinces[c.index()].controller else {
             continue;
         };
-        // 1. 점령한 사단의 군: c가 접촉 프로빈스면 그 군의 전선에 넣는다. 전선이 없던 군에는
-        //    넣지 않는다. 없는 전선은 따라갈 수 없고, 넣으면 선을 긋지 않은 군(예비대, 사단에
-        //    직접 명령만 내리는 판)이 점령할 때마다 그곳에 전선이 생겨 군 전체가 몰려간다
-        //    (계획서의 규칙을 좁게 읽은 것이다. operations-plan.md 맨 아래 "계획과 달라진 점").
+        // 1. 점령한 사단의 군: c가 접촉 프로빈스면 그 군의 전선에 넣는다. 전선이 없고 공세 중도
+        //    아니던 군에는 넣지 않는다. 넣으면 선을 긋지 않은 군(예비대, 사단에 직접 명령만
+        //    내리는 판)이 점령할 때마다 그곳에 전선이 생겨 군 전체가 몰려간다. 공세 중인 군은
+        //    전선이 없어도 넣는다: 공세가 끝나면 전선이 거기 있어야 한다(§5.4). 계획서의 규칙을
+        //    좁게 읽은 것이다(operations-plan.md 맨 아래 "계획과 달라진 점").
         if let Some(index) = capture.army.and_then(ArmyId::index)
-            && scratch.had_front[index]
+            && scratch.takes_captures[index]
             && is_contact(world, provinces, now, c)
             && insert_sorted(&mut armies[index].front, c)
         {
@@ -165,9 +168,9 @@ pub(crate) fn follow(
             scratch.changed[index] = true;
         }
         let running_line = match army.executing {
-            crate::state::Execution::Hold => None,
-            crate::state::Execution::Offensive => army.offensives.first(),
-            crate::state::Execution::Fallback => Some(&army.fallback),
+            Execution::Hold => None,
+            Execution::Offensive => army.offensives.first(),
+            Execution::Fallback => Some(&army.fallback),
         };
         let line_touched = running_line.is_some_and(|line| {
             captures

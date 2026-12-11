@@ -7,6 +7,8 @@
 
 use core::fmt;
 
+use crate::id::{ArmyId, ProvinceId};
+use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 use crate::state::State;
 use crate::world::World;
 
@@ -27,7 +29,8 @@ impl State {
     ///
     /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
     /// 타입·위치·병력, 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
-    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있으며, 사단의 군과 자리가
+    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
+    /// 한도 안이며, 사단의 군과 자리가
     /// 세계에 있는가. 계획 보너스는 음수가 아니다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
@@ -48,9 +51,9 @@ impl State {
         if self.armies.len() != world.armies.len() {
             return fail("army count");
         }
-        let known_province = |p: crate::ProvinceId| p.index() < world.provinces.len();
+        let known_province = |p: ProvinceId| p.index() < world.provinces.len();
         for (index, (army, init)) in self.armies.iter().zip(&world.armies).enumerate() {
-            if army.id != crate::ArmyId::from_index(index) || army.faction != init.faction {
+            if army.id != ArmyId::from_index(index) || army.faction != init.faction {
                 return fail("army number or faction");
             }
             if army
@@ -64,6 +67,20 @@ impl State {
                 .chain(core::iter::once(&army.fallback));
             if lines.flatten().any(|&p| !known_province(p)) {
                 return fail("army line");
+            }
+            // 전선은 번호의 오름차순이고 겹치지 않는다(따라가기가 이진 탐색에 기댄다). 줄의 길이와
+            // 공세선의 수는 명령이 지키는 한도 안이다. 전선은 점령을 따라 늘 수 있어 길이를 보지 않는다.
+            if army.front.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return fail("army front order");
+            }
+            let too_long = army
+                .offensives
+                .iter()
+                .any(|l| l.is_empty() || l.len() > MAX_LINE)
+                || army.offensives.len() > MAX_OFFENSIVE_LINES
+                || army.fallback.len() > MAX_LINE;
+            if too_long {
+                return fail("army line length");
             }
         }
 

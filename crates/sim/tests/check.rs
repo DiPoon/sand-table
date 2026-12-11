@@ -74,3 +74,25 @@ fn values_outside_the_world_are_refused() {
         assert_eq!(bad.check(world), Err(InvalidState(what)), "{what}");
     }
 }
+
+/// 군의 선이 망가진 상태는 받지 않는다: 전선이 번호 순이 아니거나 겹친다, 빈 공세선, 한도를
+/// 넘는 줄. 따라가기는 전선이 번호 순인 것에 기댄다(이진 탐색).
+#[test]
+fn broken_army_lines_are_refused() {
+    let mut world = sim::testkit::grid(4, 2, 2, 1);
+    sim::testkit::add_army(&mut world, 0, "A");
+    let mut engine = sim::Engine::new(world.clone());
+    let good = engine.initial_state(1);
+    assert_eq!(good.check(&world), Ok(()));
+    let broken: [fn(&mut sim::Army); 4] = [
+        |a| a.front = vec![ProvinceId(2), ProvinceId(1)],
+        |a| a.front = vec![ProvinceId(1), ProvinceId(1)],
+        |a| a.offensives = vec![vec![]],
+        |a| a.fallback = vec![ProvinceId(0); sim::MAX_LINE + 1],
+    ];
+    for (k, breaking) in broken.into_iter().enumerate() {
+        let mut state = good.clone();
+        breaking(&mut state.armies[0]);
+        assert!(state.check(&world).is_err(), "case {k}");
+    }
+}

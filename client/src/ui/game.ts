@@ -22,6 +22,7 @@ import {
   Plans,
   Stroke,
   type Tool,
+  withoutReached,
 } from "../ops";
 import { type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Change, type StaticInfo, Store } from "../store";
@@ -238,10 +239,13 @@ export class Game {
     this.updateArmies();
   }
 
-  /** The army's lines as they will be once what was sent is applied. */
+  /**
+   * The army's lines as they will be once what was sent is applied, without
+   * offensive lines already taken whole: new commands are built on these.
+   */
   linesOf(army: number): Lines | null {
     const a = this.store.army(army);
-    return a ? this.plans.lines(a) : null;
+    return a ? withoutReached(this.plans.lines(a), this.store, this.store.factionId) : null;
   }
 
   /** The army's execution, mode and commander, with what was sent laid over them. */
@@ -314,6 +318,7 @@ export class Game {
       }
     }
     if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
+    else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");
     this.requestDraw();
   }
 

@@ -196,7 +196,7 @@ test.describe.serial("operations", () => {
     expect(await g<number[]>(b, "g.store.armies.map(x => x.id)")).toEqual([4, 5, 6]);
     expect(await g<boolean>(b, "g.store.divisions.filter(d => d.faction === 1).every(d => !d.own && d.army === 0 && d.post === -1)")).toBe(true);
 
-    // 3. Change the line while it runs: a new line far along the border; the army turns to it.
+    // 3. Change the line while it runs (not paused): a new line along the border; the army turns to it.
     const others = await g<number[]>(
       a,
       `g.store.provinces.map((p, i) => i).filter(i => g.store.static.passable(i) && g.store.provinces[i].controller === 2 && g.store.static.neighbours[i].some(n => g.store.provinces[n].controller === 1) && !${JSON.stringify(target)}.includes(i))`,
@@ -204,12 +204,14 @@ test.describe.serial("operations", () => {
     const aim = (await sitesOf(a, target))[0];
     const turn = (await nearOnScreen(a, others, aim)).slice(3, 5);
     expect(turn.length).toBe(2);
+    await setPaused(a, false);
+    const before = await g<number>(a, "g.store.tick");
     await drag(a, await sitesOf(a, turn));
+    expect(await g<number>(a, "g.store.tick")).toBeGreaterThan(before); // it ran while drawing
     // The new line replaces the old one: from where the drag started to where it ended, with the cells passed between.
     const turned = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
     expect(turned.length).toBe(1);
     expect([turned[0][0], turned[0][turned[0].length - 1]]).toEqual(turn);
-    await setPaused(a, false);
     await a.waitForFunction(
       (t) => (window as any).sandtable.store.armyDivisions(1).some((d: any) => t.includes(d.post)),
       turned[0],
