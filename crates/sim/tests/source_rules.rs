@@ -8,8 +8,9 @@
 //! `DETERMINISTIC`에, 그 밖의 서버 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에
 //! 부동소수점이 없다(§3).
 //!
-//! 소스는 글자로 읽지 않고 러스트의 토큰으로 읽는다. 토큰으로 나누는 일은 `proc-macro2`가
-//! 하고(절차적 매크로가 쓰는 렉서와 같은 규칙), 리터럴이 수인지 문자열인지는 `syn`이 가른다.
+//! 소스는 글자로 읽지 않고 러스트의 토큰으로 읽는다. 토큰으로 나누는 일은 `proc-macro2`의
+//! 렉서(컴파일러의 어휘 규칙을 따르도록 만든 것. 컴파일러가 거부하는 드문 모양을 받아들이기는
+//! 한다)가 하고, 리터럴이 수인지 문자열인지는 `syn`이 가른다.
 //! 그래서 주석은 처음부터 없고, 문자열 안의 `"1.5"`나 `f64`는 문자열 토큰 하나일 뿐이다.
 //!
 //! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
@@ -56,8 +57,13 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// - 이름(식별자)이 `names`의 하나인 곳. `let x: f64`의 `f64`, `HashMap::new()`의 `HashMap`.
 /// - 부동소수점 리터럴: `0.5`, `1e9`, `2.`(`syn`의 `Lit::Float`), 그리고 `3f64`처럼 접미사가
 ///   부동소수점인 정수 리터럴(`syn`은 접미사가 붙은 `Lit::Int`로 가른다).
-fn forbidden(source: &str, names: &[&str]) -> Vec<(usize, String)> {
-    let tokens = TokenStream::from_str(source).expect("러스트 소스는 토큰으로 나뉜다");
+///
+/// `file`은 토큰으로 나누지 못했을 때 알리는 데만 쓴다.
+fn forbidden(file: &Path, source: &str, names: &[&str]) -> Vec<(usize, String)> {
+    let tokens = TokenStream::from_str(source).unwrap_or_else(|e| {
+        let line = e.span().start().line;
+        panic!("{}:{line}: cannot split into tokens: {e}", file.display())
+    });
     let mut found = Vec::new();
     collect(tokens, names, &mut found);
     found
@@ -74,8 +80,11 @@ fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>
         match token {
             TokenTree::Group(group) => collect(group.stream(), names, found),
             TokenTree::Ident(ident) => {
-                if names.iter().any(|name| ident == name) {
-                    found.push((line, ident.to_string()));
+                // 원시 식별자(`r#f64`)도 같은 이름이다. 앞의 `r#`를 떼고 견준다.
+                let text = ident.to_string();
+                let bare = text.strip_prefix("r#").unwrap_or(&text);
+                if names.contains(&bare) {
+                    found.push((line, text));
                 }
             }
             // `pair.0.1`의 `0.1`도 렉서에게는 부동소수점 토큰 하나다(컴파일러의 렉서도 그렇게
@@ -105,7 +114,7 @@ fn find_in_crate(name: &str, names: &[&str], found: &mut Vec<String>) {
     assert!(!files.is_empty(), "no sources under crates/{name}/src");
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
-        for (line, what) in forbidden(&source, names) {
+        for (line, what) in forbidden(&file, &source, names) {
             found.push(format!("{}:{line}: {what}", file.display()));
         }
     }
@@ -156,10 +165,11 @@ fn what_the_check_finds() {
         let buf64 = f64x;
         let j = 0..0.5;
         let k = x.0 .1;
+        let l: r#f64 = 1;
     "##;
-    let found = forbidden(source, &["f64", "HashMap"]);
+    let found = forbidden(Path::new("example.rs"), source, &["f64", "HashMap"]);
     let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14], "{found:?}");
+    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16], "{found:?}");
 }
 
 /// 크레이트 `name`이 기대는 크레이트의 이름. 개발용은 빼고, 빌드 스크립트용과 대상(target)별
