@@ -15,8 +15,8 @@ use sim::{
     Province, ProvinceId, Region, River, Terrain, UnitType, UnitTypeId, World,
 };
 use view::{
-    ArmyView, Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed,
-    View,
+    ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
+    RemoveReason, Removed, View,
 };
 
 use crate::pb;
@@ -270,7 +270,14 @@ fn region_message(region: &Region) -> pb::State {
 }
 
 fn faction_message(faction: &Faction) -> pb::Faction {
-    let Faction { key, name, capital } = faction;
+    let Faction {
+        key,
+        name,
+        capital,
+        // 처음 예비 병력은 싣지 않는다. 정적 데이터는 모든 진영에 가므로, 실으면 다른 진영의
+        // 예비 병력이 샌다. 자기 진영의 것은 뷰가 싣는다(m2-plan.md §8.1).
+        reserve: _,
+    } = faction;
     pb::Faction {
         key: key.clone(),
         name: name.clone(),
@@ -339,6 +346,12 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
     }
 }
 
+/// 자기 진영의 예비 병력.
+pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
+    let FactionView { reserve } = faction;
+    pb::FactionView { reserve: *reserve }
+}
+
 /// 뷰 전체(`Snapshot`).
 pub fn snapshot_message(view: &View) -> pb::Snapshot {
     let View {
@@ -346,8 +359,10 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
         provinces,
         divisions,
         armies,
+        faction,
     } = view;
     pb::Snapshot {
+        faction: Some(faction_view_message(faction)),
         tick: *tick,
         provinces: provinces
             .iter()
@@ -367,8 +382,10 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
         divisions,
         removed,
         armies,
+        faction,
     } = delta;
     pb::Delta {
+        faction: faction.as_ref().map(faction_view_message),
         armies: armies.iter().map(army_view_message).collect(),
         tick: *tick,
         provinces: provinces
@@ -603,7 +620,11 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
         provinces: province_views,
         divisions,
         armies,
+        faction,
     } = message;
+    let faction = faction
+        .as_ref()
+        .ok_or(WireError("a snapshot without the faction"))?;
     let mut views = vec![None; province_views.len()];
     for province in province_views {
         let (id, view) = province_view_from_message(province)?;
@@ -623,7 +644,13 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
             .map(division_view_from_message)
             .collect::<Result<_, _>>()?,
         armies: armies_from_messages(armies)?,
+        faction: faction_view_from_message(faction),
     })
+}
+
+fn faction_view_from_message(message: &pb::FactionView) -> FactionView {
+    let pb::FactionView { reserve } = message;
+    FactionView { reserve: *reserve }
 }
 
 /// `Delta` 메시지를 델타로 바꾼다.
@@ -634,8 +661,11 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         divisions,
         removed,
         armies,
+        faction,
     } = message;
     Ok(Delta {
+        // 없으면 "그대로"다. 예비 병력이 0이 된 것과는 메시지가 있는지로 가린다.
+        faction: faction.as_ref().map(faction_view_from_message),
         armies: armies_from_messages(armies)?,
         tick: *tick,
         provinces: updates

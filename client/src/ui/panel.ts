@@ -67,6 +67,7 @@ export class InfoPanel {
     h.append(d.name);
     const t = el("dl", "", this.root);
     this.row(t, S.unitType, type ? type.name || type.key : "?");
+    if (type) this.row(t, S.unitStats, S.statsLine(type.attack, type.defense, type.speed));
     this.row(t, S.location, this.provName(store, d.province));
     this.row(t, S.strength, this.bar(d.strength, type?.maxStrength ?? 0, "strength"));
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));

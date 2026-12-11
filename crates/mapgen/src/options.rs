@@ -64,8 +64,9 @@ pub struct Rules {
     pub impassable: BTreeSet<String>,
     /// 보급이 0이 되는 거리(평지로 친 km).
     pub supply_max_range: i64,
-    /// 유닛 타입의 키.
-    pub unit_types: BTreeSet<String>,
+    /// 유닛 타입의 키 → 그 종류의 최대 병력. 진영의 예비 병력을 그 진영 사단의 최대 병력
+    /// 합에서 셀 때 쓴다(`divisions.rs`).
+    pub unit_types: BTreeMap<String, i64>,
 }
 
 /// 생성기가 육지에 주는 지형의 키.
@@ -74,7 +75,7 @@ pub(crate) const LAND_TERRAINS: [&str; 6] =
 /// 생성기가 물에 주는 지형의 키.
 pub(crate) const WATER_TERRAINS: [&str; 2] = ["sea", "lake"];
 /// 처음 사단의 유닛 타입 키.
-pub(crate) const UNITS_USED: [&str; 2] = ["infantry", "armor"];
+pub(crate) const UNITS_USED: [&str; 3] = ["infantry", "breakthrough", "armor"];
 
 /// 보급 허브 하나가 맡는 거리: 보급 거리의 5/6. 어느 육지도 가장 가까운 허브에서 이보다
 /// 멀지 않게 허브를 놓는다(`supply.rs`).
@@ -108,7 +109,11 @@ impl Rules {
             move_cost,
             impassable,
             supply_max_range: world.rules.supply_max_range,
-            unit_types: world.unit_types.iter().map(|u| u.key.clone()).collect(),
+            unit_types: world
+                .unit_types
+                .iter()
+                .map(|u| (u.key.clone(), i64::from(u.max_strength)))
+                .collect(),
         }
     }
 
@@ -128,7 +133,7 @@ impl Rules {
             }
         }
         for key in UNITS_USED {
-            if !self.unit_types.contains(key) {
+            if !self.unit_types.contains_key(key) {
                 return Err(GenerateError::MissingUnitType(key));
             }
         }

@@ -401,6 +401,16 @@ pub struct Snapshot {
     pub divisions: ::prost::alloc::vec::Vec<DivisionView>,
     #[prost(message, repeated, tag="4")]
     pub armies: ::prost::alloc::vec::Vec<ArmyView>,
+    /// always set
+    #[prost(message, optional, tag="5")]
+    pub faction: ::core::option::Option<FactionView>,
+}
+/// The viewer's own faction: its reserve, the strength it refills its divisions
+/// from once a day. Other factions' are never sent.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FactionView {
+    #[prost(int64, tag="1")]
+    pub reserve: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovedDivision {
@@ -424,6 +434,9 @@ pub struct Delta {
     /// changed records; armies are never removed
     #[prost(message, repeated, tag="5")]
     pub armies: ::prost::alloc::vec::Vec<ArmyView>,
+    /// only when it changed; missing means unchanged
+    #[prost(message, optional, tag="6")]
+    pub faction: ::core::option::Option<FactionView>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {

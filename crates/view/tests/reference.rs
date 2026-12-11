@@ -19,7 +19,7 @@
 //! ```
 //!
 //! 해시는 글의 SHA-256 앞 8바이트를 16진수로 쓴 것이다. 글의 형식은 아래 `view_text`와
-//! `delta_text`가 정한다.
+//! `delta_text`가 정한다. 끝에는 자기 진영의 예비 병력의 줄(`f`)이 있다(델타에서는 바뀐 틱에만).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -117,6 +117,8 @@ fn view_text(view: &View) -> String {
     for a in &view.armies {
         army_line(&mut text, a);
     }
+    // 자기 진영의 예비 병력(m2-plan.md §8.2).
+    writeln!(text, "f r{}", view.faction.reserve).unwrap();
     text
 }
 
@@ -137,6 +139,9 @@ fn delta_text(delta: &Delta) -> String {
     }
     for a in &delta.armies {
         army_line(&mut text, a);
+    }
+    if let Some(f) = &delta.faction {
+        writeln!(text, "f r{}", f.reserve).unwrap();
     }
     text
 }

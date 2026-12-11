@@ -5,9 +5,11 @@ factions:
   - id: azure
     name: Azure League
     provinces: [p01, p02, p03, p04, p05, p06, p07, p08]
+    reserve: 7200             # strength in reserve: 20% of the faction's divisions at full strength
   - id: crimson
     name: Crimson Pact
     provinces: [p09, p10, p12, p13, p14, p15, p16]
+    reserve: 7200
 
 # Army IDs are assigned in this order, starting at 1. The commander is optional.
 armies:

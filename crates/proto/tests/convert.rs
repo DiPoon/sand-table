@@ -17,8 +17,8 @@ use sim::{
     ArmyId, CommanderId, DivisionId, Execution, FactionId, Mode, Order, ProvinceId, UnitTypeId,
 };
 use view::{
-    ArmyView, Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed,
-    View,
+    ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
+    RemoveReason, Removed, View,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -75,6 +75,7 @@ fn a_view_survives_the_wire() {
             army(32, Execution::Offensive, Mode::Careful),
             army(33, Execution::Fallback, Mode::Aggressive),
         ],
+        faction: FactionView { reserve: 35 },
     };
     assert_eq!(view_from_message(&snapshot_message(&view)).unwrap(), view);
 }
@@ -99,8 +100,24 @@ fn a_delta_survives_the_wire() {
             },
         ],
         armies: vec![army(34, Execution::Hold, Mode::Balanced)],
+        faction: Some(FactionView { reserve: 36 }),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
+    // 예비 병력이 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
+    let quiet = Delta {
+        faction: None,
+        ..delta
+    };
+    let message = delta_message(&quiet);
+    assert!(message.faction.is_none());
+    assert_eq!(delta_from_message(&message).unwrap(), quiet);
+    let empty = Delta {
+        faction: Some(FactionView { reserve: 0 }),
+        ..quiet
+    };
+    let message = delta_message(&empty);
+    assert!(message.faction.is_some());
+    assert_eq!(delta_from_message(&message).unwrap(), empty);
 }
 
 #[test]
@@ -110,6 +127,7 @@ fn a_foreign_division_carries_no_private_fields() {
         provinces: Vec::new(),
         divisions: vec![division(1, false)],
         armies: Vec::new(),
+        faction: FactionView { reserve: 1 },
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);

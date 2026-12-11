@@ -12,7 +12,8 @@ use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
 use crate::path::Pathfinder;
 use crate::recovery;
-use crate::state::{Army, Division, Execution, Mode, ProvinceState, State};
+use crate::reinforce;
+use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, State};
 use crate::supply::{self, SupplyMap};
 use crate::world::World;
 
@@ -67,7 +68,8 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다.
+    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다. 사단은 최대 병력으로 시작하고,
+    /// 진영의 예비 병력은 시나리오에 적힌 값이다(사단을 채운 몫을 빼지 않는다).
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
@@ -122,6 +124,11 @@ impl Engine {
                 fallback: Vec::new(),
             })
             .collect();
+        let factions = world
+            .factions
+            .iter()
+            .map(|f| FactionState { reserve: f.reserve })
+            .collect();
         let next_division_id =
             u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
         let mut state = State {
@@ -131,6 +138,7 @@ impl Engine {
             provinces,
             divisions,
             armies,
+            factions,
         };
 
         self.supply.refresh(world, &state.provinces);
@@ -198,7 +206,7 @@ impl Engine {
         })
     }
 
-    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6a).
+    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.7).
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
@@ -247,6 +255,12 @@ impl Engine {
 
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
+
+        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
+        // 사단은 되살아나지 않는다.
+        if reinforce::is_new_day(state.tick) {
+            reinforce::run(&self.world, state);
+        }
 
         operations::mark_losses(state);
         remove_dead(state, &mut result.deaths);

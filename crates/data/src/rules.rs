@@ -77,7 +77,8 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         supply,
         vision,
         operations,
-        terrain: _,
+        reinforce,
+        terrain: _, // terrains_from이 읽는다
     } = file;
     Ok(Rules {
         roll_min: combat.roll_min,
@@ -90,6 +91,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         supply_full_range: supply.full_range,
         supply_max_range: supply.max_range,
         attrition: supply.attrition,
+        reinforce_rate: reinforce.rate,
         vision_range: vision.range,
         operations: operations_from(operations)?,
     })
@@ -152,6 +154,7 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         1_000_000,
     );
     p.range("supply.attrition", r.attrition, 0, 1_000_000);
+    p.range("reinforce.rate", r.reinforce_rate, 0, 1000);
     p.range("vision.range", i64::from(r.vision_range), 0, 100);
     let o = &r.operations;
     // 군의 크기로 나누는 식이 있어 1 이상이다(operations-plan.md §5.7).

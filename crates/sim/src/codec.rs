@@ -20,14 +20,15 @@ use sha2::{Digest, Sha256};
 
 use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
-use crate::state::{Army, Division, Execution, Mode, ProvinceState, Role, State};
+use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
-const FORMAT: u32 = 2;
+/// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7).
+const FORMAT: u32 = 3;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -367,6 +368,7 @@ impl State {
             provinces,
             divisions,
             armies,
+            factions,
         } = self;
         encoder.u32(FORMAT);
         encoder.u64(*tick);
@@ -388,6 +390,11 @@ impl State {
         encoder.write_len(armies.len());
         for army in armies {
             army.encode(encoder);
+        }
+        encoder.write_len(factions.len());
+        for faction in factions {
+            let FactionState { reserve } = faction;
+            encoder.i64(*reserve);
         }
     }
 
@@ -434,6 +441,12 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
+        // 진영 하나는 8바이트다(예비 병력).
+        let faction_count = d.read_len(8)?;
+        let mut factions = Vec::with_capacity(faction_count);
+        for _ in 0..faction_count {
+            factions.push(FactionState { reserve: d.i64()? });
+        }
         d.finish()?;
         Ok(State {
             tick,
@@ -442,6 +455,7 @@ impl State {
             provinces,
             divisions,
             armies,
+            factions,
         })
     }
 }
@@ -692,7 +706,7 @@ impl World {
     /// 않고, 필드를 더하면 이 함수가 컴파일되지 않아 인코딩에 넣게 된다.
     ///
     /// 주와 진영의 목록 앞에는 "없음"을 뜻하는 빈 항목을 하나 쓴다. 번호 0이 "없음"이던
-    /// 형식을 그대로 지켜, 같은 데이터면 옛 Go 엔진과 같은 해시가 나온다.
+    /// 옛 Go 엔진의 형식에서 이어진 모양이다.
     pub fn data_hash(&self) -> Hash {
         let World {
             scenario,
@@ -741,12 +755,19 @@ impl World {
         e.str("");
         e.bool(false);
         e.i32(0);
+        e.i64(0);
         for faction in factions {
-            let Faction { key, name, capital } = faction;
+            let Faction {
+                key,
+                name,
+                capital,
+                reserve,
+            } = faction;
             e.str(key);
             e.str(name);
             e.bool(capital.is_some());
             e.i32(capital.map_or(0, province_as_i32));
+            e.i64(*reserve);
         }
         e.write_len(initial_control.len());
         for controller in initial_control {
@@ -805,6 +826,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         supply_full_range,
         supply_max_range,
         attrition,
+        reinforce_rate,
         vision_range,
         operations,
     } = rules;
@@ -819,6 +841,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         supply_full_range,
         supply_max_range,
         attrition,
+        reinforce_rate,
     ] {
         e.i64(*v);
     }

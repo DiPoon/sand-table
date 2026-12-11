@@ -28,7 +28,7 @@ impl State {
     /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
     ///
     /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
-    /// 타입·위치·병력, 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
+    /// 타입·위치·병력(0 초과 최대 병력 이하), 진영의 수와 예비 병력(0 이상), 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
     /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
     /// 한도 안이며, 사단의 군과 자리가
     /// 세계에 있는가. 계획 보너스는 음수가 아니다.
@@ -84,6 +84,13 @@ impl State {
             }
         }
 
+        if self.factions.len() != world.factions.len() {
+            return fail("faction count");
+        }
+        if self.factions.iter().any(|f| f.reserve < 0) {
+            return fail("faction reserve");
+        }
+
         let mut previous_id = 0;
         for division in &self.divisions {
             // 사단 번호는 1부터, 오름차순이고, 다음에 붙일 번호보다 작다.
@@ -100,7 +107,8 @@ impl State {
             if division.location.index() >= world.provinces.len() {
                 return fail("division location");
             }
-            if !division.is_alive() {
+            let max = world.unit_type(division.unit_type).max_strength;
+            if !division.is_alive() || division.strength > max {
                 return fail("division strength");
             }
             if let Some(army) = division.army {

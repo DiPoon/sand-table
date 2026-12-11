@@ -98,6 +98,7 @@ impl Client {
             view.tick,
             self.faction(self.faction)
         );
+        println!("  reserve {}", view.faction.reserve);
         for (i, p) in view.provinces.iter().enumerate() {
             let id = ProvinceId::from_index(i);
             let mut mark = String::new();

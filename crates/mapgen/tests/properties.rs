@@ -5,7 +5,9 @@
 
 mod common;
 
-use mapgen::{ARMIES_EACH, ARMOR_EACH, INFANTRY_EACH, Options, Unit};
+use mapgen::{
+    ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, Options, RESERVE_SHARE, Unit,
+};
 use sim::testkit::Script;
 use sim::{Engine, FactionId, ProvinceId, World};
 
@@ -160,28 +162,50 @@ fn generated_maps_are_playable() {
     }
 }
 
-/// 국경이 보병보다 짧은 진영도 같은 수의 보병으로 시작한다.
+/// 국경이 사단보다 짧은 진영도 같은 구성으로 시작한다: 보병 21, 돌파 3, 기갑 6. 예비 병력은
+/// 그 진영 사단의 최대 병력 합의 200‰(버림)이다(m2-plan.md §10).
 #[test]
-fn every_faction_starts_with_as_many_infantry() {
+fn every_faction_starts_with_the_same_divisions_and_reserves() {
     let map = common::make(&Options {
         land: 400,
         factions: 8,
         ..Options::default()
     });
+    let rules = common::rules();
     for f in 0..map.factions.len() {
-        let infantry = map
+        let count = |unit| {
+            map.divisions
+                .iter()
+                .filter(|d| d.faction == f && d.unit == unit)
+                .count()
+        };
+        assert_eq!(
+            count(Unit::Infantry),
+            BORDER_EACH - BREAKTHROUGH_EACH,
+            "faction {f}"
+        );
+        assert_eq!(count(Unit::Breakthrough), BREAKTHROUGH_EACH, "faction {f}");
+        assert_eq!(count(Unit::Armor), ARMOR_EACH, "faction {f}");
+
+        let full: i64 = map
             .divisions
             .iter()
-            .filter(|d| d.faction == f && d.unit == Unit::Infantry)
-            .count();
-        assert_eq!(infantry, INFANTRY_EACH, "faction {f}");
+            .filter(|d| d.faction == f)
+            .map(|d| rules.unit_types[d.unit.key()])
+            .sum();
+        assert_eq!(map.factions[f].reserve, full * RESERVE_SHARE / 1000);
     }
+    // 기본 맵의 수치: 보병 21 × 10,000 + 돌파 3 × 8,000 + 기갑 6 × 6,000 = 270,000의 20%.
+    let map = common::make(&Options::default());
+    let reserves: Vec<i64> = map.factions.iter().map(|f| f.reserve).collect();
+    assert_eq!(reserves, [54_000, 54_000]);
 }
 
-/// 진영마다 군 셋이고, 군마다 보병 여덟과 기갑 둘이다(operations-plan.md §5.1). 보병은
-/// 국경을 따라 줄 세운 순서로 끊으므로, 한 군의 보병은 국경의 덩어리 하나에 서고 덩어리가
-/// 끝나는 곳에서만 다음 덩어리로 넘어간다. 기본 맵에서 국경이 한 덩어리인 진영은 군마다
-/// 보병이 이어진 구간에 서고, 두 덩어리인 진영(23칸과 11칸)은 한 군이 덩어리 둘에 걸친다.
+/// 진영마다 군 셋이고, 군마다 보병 일곱, 돌파 하나, 기갑 둘이다(operations-plan.md §5.1,
+/// m2-plan.md §10). 국경의 사단(보병과 돌파)은 국경을 따라 줄 세운 순서로 끊으므로, 한 군의
+/// 국경 사단은 국경의 덩어리 하나에 서고 덩어리가 끝나는 곳에서만 다음 덩어리로 넘어간다.
+/// 기본 맵에서 국경이 한 덩어리인 진영은 군마다 이어진 구간에 서고, 두 덩어리인 진영(23칸과
+/// 11칸)은 한 군이 덩어리 둘에 걸친다.
 #[test]
 fn armies_split_the_border_into_stretches() {
     let map = common::make(&Options::default());
@@ -195,20 +219,20 @@ fn armies_split_the_border_into_stretches() {
                 .filter(|d| d.army == a && d.unit == unit)
                 .collect::<Vec<_>>()
         };
-        let (infantry, armor) = (of(Unit::Infantry), of(Unit::Armor));
-        assert_eq!(
-            infantry.len(),
-            INFANTRY_EACH / ARMIES_EACH,
-            "army {}",
-            army.key
-        );
+        let (infantry, breakthrough, armor) =
+            (of(Unit::Infantry), of(Unit::Breakthrough), of(Unit::Armor));
+        assert_eq!(infantry.len(), 7, "army {}", army.key);
+        assert_eq!(breakthrough.len(), 1, "army {}", army.key);
         assert_eq!(armor.len(), ARMOR_EACH / ARMIES_EACH, "army {}", army.key);
         assert!(
             infantry
                 .iter()
+                .chain(&breakthrough)
                 .chain(&armor)
                 .all(|d| d.faction == army.faction)
         );
+        // 국경의 사단: 보병과 돌파.
+        let infantry: Vec<_> = infantry.into_iter().chain(breakthrough).collect();
 
         // 국경의 덩어리마다 번호를 매긴다.
         let f = army.faction;

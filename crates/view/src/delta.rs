@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use sim::{Death, DivisionId, ProvinceId};
 
-use crate::view::{ArmyView, DivisionView, ProvinceView, View};
+use crate::view::{ArmyView, DivisionView, FactionView, ProvinceView, View};
 
 /// 한 틱의 뷰를 다음 틱의 뷰로 바꾸는 차이.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub struct Delta {
     pub removed: Vec<Removed>,
     /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순. 군은 사라지지 않는다.
     pub armies: Vec<ArmyView>,
+    /// 자기 진영의 예비 병력. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
+    pub faction: Option<FactionView>,
 }
 
 /// 프로빈스 하나의 새 값.
@@ -116,12 +118,14 @@ impl Delta {
             })
             .cloned()
             .collect();
+        let faction = (current.faction != previous.faction).then(|| current.faction.clone());
         Delta {
             tick: current.tick,
             provinces,
             divisions,
             removed,
             armies,
+            faction,
         }
     }
 }
@@ -178,6 +182,9 @@ impl View {
                 Ok(index) => self.armies[index] = new.clone(),
                 Err(index) => self.armies.insert(index, new.clone()),
             }
+        }
+        if let Some(faction) = &delta.faction {
+            self.faction = faction.clone();
         }
     }
 }

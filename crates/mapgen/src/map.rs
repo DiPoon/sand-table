@@ -130,6 +130,9 @@ pub struct Faction {
     pub capital: usize,
     /// 처음에 가진 주. 번호 순.
     pub states: Vec<usize>,
+    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 처음 배치를 마친 뒤에 채운다
+    /// (`divisions.rs`).
+    pub reserve: i64,
 }
 
 /// 처음 사단의 유닛 타입.
@@ -137,6 +140,8 @@ pub struct Faction {
 pub enum Unit {
     /// 보병. 국경을 따라 선다.
     Infantry,
+    /// 돌파. 국경을 따라 군마다 하나, 보병 사이에 선다.
+    Breakthrough,
     /// 기갑. 수도 둘레에 선다.
     Armor,
 }
@@ -146,6 +151,7 @@ impl Unit {
     pub fn key(self) -> &'static str {
         match self {
             Unit::Infantry => "infantry",
+            Unit::Breakthrough => "breakthrough",
             Unit::Armor => "armor",
         }
     }

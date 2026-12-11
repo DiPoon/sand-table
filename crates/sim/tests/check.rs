@@ -57,6 +57,12 @@ fn values_outside_the_world_are_refused() {
             s.divisions[0].location = ProvinceId(96);
         }),
         ("division strength", |s, _| s.divisions[0].strength = 0),
+        // 보병의 최대 병력은 10,000이다.
+        ("division strength", |s, _| s.divisions[0].strength = 10_001),
+        ("faction count", |s, _| {
+            s.factions.pop();
+        }),
+        ("faction reserve", |s, _| s.factions[0].reserve = -1),
         ("division path", |s, i| {
             s.divisions[i].path[1] = ProvinceId(1000)
         }),

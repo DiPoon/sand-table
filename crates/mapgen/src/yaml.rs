@@ -125,11 +125,12 @@ impl Map {
                 .collect();
             let _ = write!(
                 out,
-                "  - id: {}\n    name: {}\n    capital: {}\n    states: [{}]\n",
+                "  - id: {}\n    name: {}\n    capital: {}\n    states: [{}]\n    reserve: {}\n",
                 f.key,
                 quoted(&f.name),
                 self.provinces[f.capital].key,
-                states.join(", ")
+                states.join(", "),
+                f.reserve
             );
         }
         out.push_str("\n# Army IDs are assigned in this order, starting at 1.\narmies:\n");

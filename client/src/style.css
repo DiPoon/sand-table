@@ -435,6 +435,15 @@ input {
   color: var(--accent);
 }
 
+.reserve {
+  font-variant-numeric: tabular-nums;
+}
+
+.reserve .label {
+  margin-right: 4px;
+  color: var(--muted);
+}
+
 .controls {
   display: flex;
   align-items: center;

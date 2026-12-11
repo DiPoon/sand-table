@@ -63,6 +63,8 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
             name: String::new(),
             capital: map.states[s].capital,
             states: Vec::new(),
+            // 예비 병력은 사단을 놓은 뒤에 채운다(`divisions.rs`).
+            reserve: 0,
         })
         .collect();
     for (s, &f) in owner.iter().enumerate() {

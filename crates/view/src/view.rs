@@ -23,6 +23,15 @@ pub struct View {
     pub divisions: Vec<DivisionView>,
     /// 자기 진영의 군. 군 번호의 오름차순. 다른 진영의 군은 싣지 않는다(operations-plan.md §5.13).
     pub armies: Vec<ArmyView>,
+    /// 자기 진영의 예비 병력. 다른 진영의 것은 싣지 않는다(m2-plan.md §8.1).
+    pub faction: FactionView,
+}
+
+/// 자기 진영의 것 가운데 사단이나 군에 딸리지 않은 것. 지금은 예비 병력 하나다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionView {
+    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀.
+    pub reserve: i64,
 }
 
 /// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
@@ -132,11 +141,13 @@ impl View {
             .filter(|a| a.faction == faction)
             .map(ArmyView::of)
             .collect();
+        let sim::FactionState { reserve } = state.factions[faction.index()];
         View {
             tick: state.tick,
             provinces,
             divisions,
             armies,
+            faction: FactionView { reserve },
         }
     }
 

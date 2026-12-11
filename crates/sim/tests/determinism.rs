@@ -185,6 +185,8 @@ fn every_field_survives_a_round_trip() {
         offensives: vec![vec![ProvinceId(6)], vec![ProvinceId(7), ProvinceId(8)]],
         fallback: vec![ProvinceId(9)],
     });
+    // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
+    state.factions[1].reserve = 5678;
     let decoded = State::decode(&state.to_bytes()).unwrap();
     assert_eq!(decoded, state);
 
@@ -198,14 +200,15 @@ fn every_field_survives_a_round_trip() {
         .unwrap();
     quiet.divisions[i].post = None;
     let mut bytes = quiet.to_bytes();
-    // 그 사단의 post 번호 자리: 그 사단까지만 남긴 상태를 인코딩하면 끝이
-    // [… post(4) planning(4)][군의 수(4)]이고, 앞부분은 원래 바이트와 같다.
+    // 그 사단의 post 번호 자리: 그 사단까지만 남기고 진영을 비운 상태를 인코딩하면 끝이
+    // [… post(4) planning(4)][군의 수(4)][진영의 수(4)]이고, 앞부분은 원래 바이트와 같다.
     let encoded_post = {
         let mut prefix = sim::Encoder::new();
         let mut copy = quiet.clone();
         copy.divisions.truncate(i + 1);
+        copy.factions.clear();
         copy.encode(&mut prefix);
-        prefix.into_bytes().len() - 4 - 4 - 4
+        prefix.into_bytes().len() - 4 - 4 - 4 - 4
     };
     bytes[encoded_post] = 1;
     assert_eq!(

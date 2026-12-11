@@ -36,6 +36,12 @@ fn bad_names_and_rules_are_refused() {
         generate(&small(), &no_armor),
         Err(GenerateError::MissingUnitType("armor"))
     ));
+    let mut no_breakthrough = common::rules();
+    no_breakthrough.unit_types.remove("breakthrough");
+    assert!(matches!(
+        generate(&small(), &no_breakthrough),
+        Err(GenerateError::MissingUnitType("breakthrough"))
+    ));
     let empty = Rules {
         move_cost: Default::default(),
         impassable: Default::default(),

@@ -1,4 +1,4 @@
-//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단.
+//! `scenarios/<이름>.yaml`: 진영(예비 병력 포함), 처음 통제, 군, 처음 사단.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +8,7 @@ use sim::{
 };
 
 use crate::LoadError;
+use crate::error::Problems;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
 use crate::map::MapKeys;
@@ -41,10 +42,15 @@ pub(crate) fn build(
             None => None,
             Some(key) => Some(capital(world, map_keys, f, id, key)?),
         };
+        // 예비 병력(m2-plan.md §6.6). 적지 않으면 0이다.
+        let mut p = Problems::default();
+        p.range("reserve", f.reserve, 0, 1_000_000_000_000);
+        p.finish(format_args!("faction {:?}", f.id))?;
         list[index] = Some(Faction {
             key: f.id.clone(),
             name: f.name.clone(),
             capital,
+            reserve: f.reserve,
         });
     }
     world.factions = list.into_iter().flatten().collect();

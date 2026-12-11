@@ -31,6 +31,7 @@ pub fn sample_rules() -> Rules {
         supply_full_range: 80,
         supply_max_range: 240,
         attrition: 20,
+        reinforce_rate: 100,
         vision_range: 1,
         operations: sample_operations(),
     }
@@ -58,6 +59,48 @@ pub fn sample_operations() -> OperationRules {
                 min_strength: 250,
             },
         ],
+    }
+}
+
+/// 예비 병력이 없는 진영. 증원을 받지 못한다.
+pub fn faction(key: String, name: String) -> Faction {
+    Faction {
+        key,
+        name,
+        capital: None,
+        reserve: 0,
+    }
+}
+
+/// 샘플 데이터의 기갑(`data/units.yaml`).
+pub fn armor() -> UnitType {
+    UnitType {
+        key: String::from("armor"),
+        name: String::from("Armor"),
+        max_strength: 6000,
+        max_org: 800,
+        attack: 110,
+        defense: 100,
+        speed: 8,
+        org_recovery: 8,
+        width: 20,
+        reinforce_chance: 40,
+    }
+}
+
+/// 샘플 데이터의 돌파사단(`data/units.yaml`, m2-plan.md §6.2).
+pub fn breakthrough() -> UnitType {
+    UnitType {
+        key: String::from("breakthrough"),
+        name: String::from("Breakthrough"),
+        max_strength: 8000,
+        max_org: 500,
+        attack: 130,
+        defense: 50,
+        speed: 3,
+        org_recovery: 5,
+        width: 20,
+        reinforce_chance: 20,
     }
 }
 
@@ -136,11 +179,7 @@ pub fn empty_world(scenario: &str) -> World {
 pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction: usize) -> World {
     let mut world = empty_world(&format!("grid-{width}x{height}"));
     world.factions = (1..=factions)
-        .map(|f| Faction {
-            key: format!("f{f}"),
-            name: format!("Faction {f}"),
-            capital: None,
-        })
+        .map(|f| faction(format!("f{f}"), format!("Faction {f}")))
         .collect();
 
     // 진영마다 가진 프로빈스(번호 순).

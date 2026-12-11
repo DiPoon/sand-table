@@ -20,11 +20,7 @@ fn line(n: usize, split: usize) -> World {
     let mut world = empty_world("line");
     world.factions = ["a", "b"]
         .iter()
-        .map(|key| sim::Faction {
-            key: key.to_string(),
-            name: key.to_uppercase(),
-            capital: None,
-        })
+        .map(|key| sim::testkit::faction(key.to_string(), key.to_uppercase()))
         .collect();
     for i in 0..n {
         let mut p = province(format!("l{i:02}"));
@@ -475,4 +471,159 @@ fn reserves_skip_one_that_does_not_fit() {
         [role(1), role(2), role(3)],
         [Some(Role::Front), Some(Role::Reserve), Some(Role::Front)]
     );
+}
+
+// ---- 돌파사단(m2-plan.md §6.2, 부록 B의 2번) ----
+
+/// 사단의 종류. 세계의 유닛 타입 번호다.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Infantry,
+    Armor,
+    Breakthrough,
+}
+
+impl Kind {
+    fn id(self) -> UnitTypeId {
+        UnitTypeId(match self {
+            Kind::Infantry => 0,
+            Kind::Armor => 1,
+            Kind::Breakthrough => 2,
+        })
+    }
+}
+
+/// 부록 B의 세계: p0-p1-p2가 40km 간격으로 한 줄. p0과 p2는 평지이고 보급 허브, p1은
+/// 평지거나 언덕이다. 1번 진영이 p0을, 2번 진영이 p1과 p2를 통제한다. 사단 1(2번 진영,
+/// `defender`)이 p1을 지키고, 사단 2부터(1번 진영, `attackers`)가 p0에 선다.
+fn battle_world(hills: bool, defender: Kind, attackers: &[Kind]) -> World {
+    let mut world = empty_world("battle");
+    world.unit_types = Vec::from([
+        sim::testkit::infantry(),
+        sim::testkit::armor(),
+        sim::testkit::breakthrough(),
+    ]);
+    // rules.yaml의 hills.
+    world.terrains.push(sim::Terrain {
+        key: "hills".to_string(),
+        name: "Hills".to_string(),
+        move_cost: 1500,
+        defense_bonus: 250,
+        combat_width: 70,
+        passable: true,
+    });
+    world.factions = Vec::from([
+        sim::testkit::faction("a".to_string(), "A".to_string()),
+        sim::testkit::faction("b".to_string(), "B".to_string()),
+    ]);
+    for i in 0..3 {
+        let mut p = province(format!("p{i}"));
+        if i > 0 {
+            p.edges.push(edge(i - 1));
+        }
+        if i < 2 {
+            p.edges.push(edge(i + 1));
+        }
+        world.provinces.push(p);
+        let f = if i == 0 { 0 } else { 1 };
+        world.initial_control.push(Some(FactionId::from_index(f)));
+    }
+    world.provinces[0].hub = true;
+    world.provinces[2].hub = true;
+    if hills {
+        world.provinces[1].terrain = sim::TerrainId(1);
+    }
+    let mut place = |f: usize, kind: Kind, at: u32| {
+        world.initial_divisions.push(InitialDivision {
+            faction: FactionId::from_index(f),
+            unit_type: kind.id(),
+            name: format!("{kind:?}"),
+            location: ProvinceId(at),
+            army: None,
+        });
+    };
+    place(1, defender, 1);
+    for &kind in attackers {
+        place(0, kind, 0);
+    }
+    world
+}
+
+/// 시드 1~40으로 한 판씩 친다. 첫 틱에 공격 측 사단마다 p1으로 가는 이동 명령을 내고, 그 뒤로는
+/// 명령 없이 돌린다. 사단 1이 후퇴하거나 없어지면 꺾인 것이고, 공격 측 사단 가운데 경로가
+/// 남은 사단이 없으면(조직력이 바닥나 멈추면) 끝이다. (꺾인 판 수, 끝난 틱의 합)을 돌려준다.
+fn fight(hills: bool, defender: Kind, attackers: &[Kind]) -> (u32, u64) {
+    let (mut broken, mut ticks) = (0, 0);
+    for seed in 1..=40 {
+        let mut engine = Engine::new(battle_world(hills, defender, attackers));
+        let mut state = engine.initial_state(seed);
+        let orders: Vec<sim::Command> = (2..2 + attackers.len())
+            .map(|id| sim::Command {
+                faction: FactionId::new(1).unwrap(),
+                order: sim::Order::Move {
+                    division: DivisionId(u32::try_from(id).unwrap()),
+                    destination: ProvinceId(1),
+                },
+            })
+            .collect();
+        engine.step(&mut state, &orders);
+        loop {
+            let defender_broke = state.division(DivisionId(1)).is_none_or(|d| d.retreating);
+            if defender_broke {
+                broken += 1;
+                break;
+            }
+            let attacking = state
+                .divisions
+                .iter()
+                .any(|d| d.faction == FactionId::new(1).unwrap() && !d.path.is_empty());
+            if !attacking {
+                break;
+            }
+            assert!(state.tick < 1000, "the battle does not end");
+            engine.step(&mut state, &[]);
+        }
+        ticks += state.tick;
+    }
+    (broken, ticks)
+}
+
+/// 돌파사단은 공격받으면 약하다: 평지에서 보병이나 기갑에게 공격받으면 40판 모두 꺾인다(보병끼리는
+/// 26판). 혼자 칠 때는 평지의 보병도 보병사단보다 덜 깬다(13판 대 26판). 부록 B의 표와 같은
+/// 수가 나와야 한다. 전투 공식이 그대로이기 때문이다.
+#[test]
+fn breakthrough_holds_badly_and_does_not_break_alone() {
+    use Kind::{Armor, Breakthrough, Infantry};
+    assert_eq!(fight(false, Breakthrough, &[Infantry]), (40, 384));
+    assert_eq!(fight(false, Breakthrough, &[Armor]).0, 40);
+    assert_eq!(fight(false, Infantry, &[Infantry]).0, 26);
+    assert_eq!(fight(false, Infantry, &[Breakthrough]).0, 13);
+}
+
+/// 다른 사단과 짝지어 칠 때 빠르다: 언덕의 보병을 보병+돌파는 40판 모두 깨고, 평균 틱이 보병
+/// 둘보다 적다(부록 B: 10.2틱 대 16.0틱).
+#[test]
+fn breakthrough_breaks_a_line_faster_in_a_pair() {
+    use Kind::{Breakthrough, Infantry};
+    let (pair_broken, pair_ticks) = fight(true, Infantry, &[Infantry, Breakthrough]);
+    let (two_broken, two_ticks) = fight(true, Infantry, &[Infantry, Infantry]);
+    assert_eq!((pair_broken, two_broken), (40, 40));
+    assert!(pair_ticks < two_ticks, "{pair_ticks} vs {two_ticks}");
+    assert_eq!((pair_ticks, two_ticks), (407, 640));
+}
+
+/// 돌파사단은 평지 40km를 14틱에 간다(속도 3km/틱, 보병은 10틱).
+#[test]
+fn breakthrough_is_slow() {
+    let mut world = line(2, 2);
+    world.unit_types.push(sim::testkit::breakthrough());
+    place(&mut world, 1, 0);
+    world.initial_divisions[0].unit_type = UnitTypeId(1);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    engine.step(&mut state, &[move_to(1, 1, 1)]);
+    while state.divisions[0].location == ProvinceId(0) {
+        engine.step(&mut state, &[]);
+    }
+    assert_eq!(state.tick, 14);
 }

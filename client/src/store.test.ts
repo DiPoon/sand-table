@@ -57,6 +57,7 @@ function snapshot(store: Store) {
         div({ id: 1, faction: 1, name: "1st", province: 0, strength: 9000, org: 800, own: true, path: [1], progress: 12000n, supply: 1000 }),
         div({ id: 5, faction: 2, name: "11th", province: 1, strength: 8000, org: 700 }),
       ],
+      faction: { reserve: 7200n },
     }),
   );
 }
@@ -90,6 +91,20 @@ describe("Store", () => {
     expect(store.divisions.map((d) => d.id)).toEqual([1, 5]);
     expect(store.division(1)?.progress).toBe(12000);
     expect(typeof store.division(1)?.progress).toBe("number");
+  });
+
+  it("keeps the reserve as a number", () => {
+    expect(store.reserve).toBe(7200);
+  });
+
+  it("changes the reserve only when a delta carries it", () => {
+    store.delta(wire(DeltaSchema, { tick: 11n }));
+    expect(store.reserve).toBe(7200);
+    // A division was refilled: the reserve went down. An emptied reserve still arrives, as zero.
+    store.delta(wire(DeltaSchema, { tick: 12n, faction: { reserve: 6200n } }));
+    expect(store.reserve).toBe(6200);
+    store.delta(wire(DeltaSchema, { tick: 13n, faction: { reserve: 0n } }));
+    expect(store.reserve).toBe(0);
   });
 
   it("adds a newly sighted division in ID order", () => {

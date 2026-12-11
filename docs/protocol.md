@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- `protocol_version`이 다르면 접속을 거부한다. 지금 값은 `2`(작전 계층의 명령과 군의 뷰가 들어왔다. 1단계는 `1`이었다).
+- `protocol_version`이 다르면 접속을 거부한다. 지금 값은 `3`(자기 진영의 예비 병력이 들어왔다. `2`에서 작전 계층의 명령과 군의 뷰가 들어왔고, 1단계는 `1`이었다).
 
 ## 2. 접속 흐름
 
@@ -45,8 +45,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 언제 |
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status` | 접속 승인. `static`은 정적 데이터 전체 (프로빈스와 그 주·승점, 간선과 그 강·철도, 주, 지형, 유닛 타입, 진영과 그 수도, 지휘관, 데이터 해시) |
-| `Snapshot` | `tick`, `provinces[]`, `divisions[]`, `armies[]` | 접속 직후 1회 |
-| `Delta` | `tick`, `provinces[]`, `divisions[]`, `removed[]`, `armies[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다 |
+| `Snapshot` | `tick`, `provinces[]`, `divisions[]`, `armies[]`, `faction` | 접속 직후 1회. `faction`은 늘 있다 |
+| `Delta` | `tick`, `provinces[]`, `divisions[]`, `removed[]`, `armies[]`, `faction` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`은 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
 | `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]` | 단계·일시정지·배속·호스트·참가자가 바뀔 때 전원에게 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
@@ -105,10 +105,12 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림) |
+| `FactionView` (자기 진영만) | `reserve`(예비 병력) |
 | `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(줄마다 `provinces[]`), `fallback[]` |
 
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 군은 사라지지 않는다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.
+- `Delta.faction`은 자기 진영의 예비 병력이 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다. 0이 된 것은 0이 담긴 메시지로 온다. 정적 데이터(`Welcome.static`)의 진영에는 처음 예비 병력을 싣지 않는다.
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다
   - `OUT_OF_SIGHT` : 시야에서 벗어남 (그 뒤의 생사는 알 수 없음)

@@ -248,6 +248,13 @@ message Snapshot {
   repeated ProvinceView provinces = 2;
   repeated DivisionView divisions = 3;
   repeated ArmyView armies = 4;
+  FactionView faction = 5; // always set
+}
+
+// The viewer's own faction: its reserve, the strength it refills its divisions
+// from once a day. Other factions' are never sent.
+message FactionView {
+  int64 reserve = 1;
 }
 
 enum RemoveReason {
@@ -267,6 +274,7 @@ message Delta {
   repeated DivisionView divisions = 3; // new or changed records
   repeated RemovedDivision removed = 4;
   repeated ArmyView armies = 5; // changed records; armies are never removed
+  FactionView faction = 6; // only when it changed; missing means unchanged
 }
 
 enum CommandStatus {

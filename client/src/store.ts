@@ -9,6 +9,7 @@ import type {
   ArmyView,
   Delta,
   DivisionView,
+  FactionView,
   MatchStatus,
   ProvinceView,
   Snapshot,
@@ -303,6 +304,11 @@ function divisionFrom(d: DivisionView): Division {
   };
 }
 
+/** The player's own reserve: strength that refills divisions once a day. */
+function reserveFrom(f: FactionView | undefined): number {
+  return Number(f?.reserve ?? 0n);
+}
+
 function armyFrom(a: ArmyView): Army {
   return {
     id: a.id,
@@ -354,6 +360,8 @@ export class Store {
   divisions: Division[] = [];
   /** The player's own armies, ascending ID. */
   armies: Army[] = [];
+  /** The player's own faction's reserve: strength that refills its divisions once a day. */
+  reserve = 0;
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
   lastRemoved: { id: number; destroyed: boolean }[] = [];
 
@@ -394,6 +402,7 @@ export class Store {
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
     this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
+    this.reserve = reserveFrom(s.faction);
     this.tick = Number(s.tick);
     this.lastRemoved = [];
     this.emit("snapshot");
@@ -427,6 +436,8 @@ export class Store {
         this.armies.sort((a, b) => a.id - b.id);
       }
     }
+    // Present only when it changed; a missing message means "unchanged", not zero.
+    if (d.faction) this.reserve = reserveFrom(d.faction);
     this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
     return true;

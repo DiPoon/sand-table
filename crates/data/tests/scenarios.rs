@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "82e1f37be35c4c1a98811a4dc402780364e6f7ce1bf7e2011f7e6c8567bc0cb8"
+        "b64909146b4244ad1377e5fea0c8bab21b84eb4f48b632c99d12e3fefdd3452a"
     );
 }
 
@@ -138,6 +138,7 @@ fn committed_scenarios_fill_every_field() {
             supply_full_range,
             supply_max_range,
             attrition,
+            reinforce_rate,
             vision_range,
             operations,
         } = rules;
@@ -151,6 +152,7 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.supply_full_range", supply_full_range > 0);
         mark("rules.supply_max_range", supply_max_range > 0);
         mark("rules.attrition", attrition > 0);
+        mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
         let OperationRules {
             army_size,
@@ -318,10 +320,17 @@ fn committed_scenarios_fill_every_field() {
             mark("region.infrastructure", infrastructure > 0);
         }
 
-        for Faction { key, name, capital } in factions {
+        for Faction {
+            key,
+            name,
+            capital,
+            reserve,
+        } in factions
+        {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
             mark("faction.capital", capital.is_some());
+            mark("faction.reserve", reserve > 0);
         }
 
         mark(

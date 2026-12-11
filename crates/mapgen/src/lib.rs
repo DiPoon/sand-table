@@ -45,7 +45,7 @@ mod supply;
 pub mod write;
 mod yaml;
 
-pub use divisions::{ARMIES_EACH, ARMOR_EACH, INFANTRY_EACH};
+pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, RESERVE_SHARE};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
     DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING, Options, Rules,
@@ -134,7 +134,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     economy::economy(&mut rng, &mut map);
     supply::supply(&mut map, rules);
     names::names(&mut rng, &mut map, &waters.lakes);
-    divisions::divisions(&mut map);
+    divisions::divisions(&mut map, rules);
     Ok(map)
 }
 

@@ -170,6 +170,20 @@ fn states_rivers_railways_and_capitals() {
     assert_eq!(w.initial_divisions[0].location, b);
 }
 
+/// 진영의 예비 병력과 증원의 빠르기를 읽는다. 예비 병력을 적지 않은 진영은 0이다(m2-plan.md §5).
+#[test]
+fn reserves_and_the_reinforcement_rate() {
+    let scenario = BASE_SCENARIO.replace(
+        "{id: west, name: West, capital: a, states: [s1]}",
+        "{id: west, name: West, capital: a, states: [s1], reserve: 500}",
+    );
+    let w = load_with(BASE_MAP, &scenario).unwrap();
+    assert_eq!(w.rules.reinforce_rate, 100);
+    // 진영 번호는 키의 사전순: east가 1, west가 2.
+    let reserves: Vec<i64> = w.factions.iter().map(|f| f.reserve).collect();
+    assert_eq!(reserves, [0, 500]);
+}
+
 #[test]
 fn bad_maps_and_scenarios_are_refused() {
     // (이름, 바꿀 것, 바꿀 값, 오류에 들어 있어야 할 말, 시나리오를 바꾸는가)
@@ -437,6 +451,13 @@ fn bad_maps_and_scenarios_are_refused() {
             false,
         ),
         (
+            "negative reserve",
+            "{id: west, name: West, capital: a, states: [s1]}",
+            "{id: west, name: West, capital: a, states: [s1], reserve: -1}",
+            r#"faction "west": reserve = -1 out of range"#,
+            true,
+        ),
+        (
             "railway to nowhere",
             "  - [a, b, 1]",
             "  - [a, q, 1]",
@@ -507,6 +528,12 @@ fn bad_rules_are_refused() {
             "careful:    {min_org: 800,",
             "careful:    {min_org: 1800,",
             "operations.modes.careful.min_org = 1800 out of range",
+        ),
+        (
+            "rules.yaml",
+            "rate: 100",
+            "rate: 1001",
+            "reinforce.rate = 1001 out of range",
         ),
         // 범위 검사의 하한을 계산하다 넘치지 않는다(멈추지 않고 오류로 알린다).
         (

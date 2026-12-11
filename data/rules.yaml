@@ -16,6 +16,10 @@ supply:
 vision:
   range: 1                    # provinces
 
+# Once a day, divisions refill lost strength from their faction's reserve.
+reinforce:
+  rate: 100                   # permille of max strength a division gets per day at full supply
+
 # The operational layer: armies hold front lines and push to offensive lines.
 operations:
   army_size: 20               # divisions an army commands in full; above it the commander's effects shrink in proportion

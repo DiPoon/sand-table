@@ -140,6 +140,13 @@ pub struct Army {
     pub fallback: Vec<ProvinceId>,
 }
 
+/// 진영 하나의 동적 상태(m2-plan.md §6.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionState {
+    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 증원으로만 줄어든다.
+    pub reserve: i64,
+}
+
 /// 판의 동적 상태 전부. 이것의 정규 인코딩이 상태 해시와 스냅샷이 된다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
@@ -155,6 +162,8 @@ pub struct State {
     pub divisions: Vec<Division>,
     /// 군. 군 번호의 오름차순이고, 칸 번호는 군 번호 − 1이다. 사단이 모두 소멸해도 남는다.
     pub armies: Vec<Army>,
+    /// 진영마다 하나. 진영 번호 순이고, 칸 번호는 진영 번호 − 1이다.
+    pub factions: Vec<FactionState>,
 }
 
 impl State {

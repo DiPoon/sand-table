@@ -22,7 +22,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         3,
         14,
         "a12aa276db89a98e471c35198f52baecb7704bb1e4e6850523a508538d15d9af",
-        "732a85d6ec1a1a419a6bc7cddea296e90a07836a524bab7aef2e2e3be6f7c526",
+        "a7f6102878dd13165a7e7fae69bd07cb72b12e63cf47fba3da6d5c056495f50c",
     ),
     (
         1,
@@ -30,7 +30,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         2,
         40,
         "bc692b93229f8937fddf59a9febcab8c5bd7d7c15b9fe17dc24372fae727be7c",
-        "3f136e4a21655556162417ecbc22f454a55026198a4c26686dfb6d00c31920a1",
+        "f2ed6392957e697d729a0a1b3a3ab7ddc61a562450b4dcc53fadd8084678682b",
     ),
     (
         2,
@@ -38,7 +38,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         3,
         8,
         "f26d315df1d397c8862891341eadf25d804500614403a713852fe7a7ec83e458",
-        "8424e943e80c7f5cec5ce2e4a1cb4f44aec313db8500dac84591373cff419ec2",
+        "14c7cb7593bde8c21f3dd212b829fd184025479d7f5f694844788d30589ff431",
     ),
     (
         3,
@@ -46,7 +46,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         2,
         33,
         "96034e02ea10305142277c8edeee6c5897d17f488d87e3c453dde63868e340b5",
-        "d165fd37f35f633ea0855f475cdf5187779e3a89e94b0760817ba0f9f9066ae0",
+        "6ecfde850b54e9baa28210b2431ab9f5d55b89d67e319b462d632c95c954b34d",
     ),
     (
         4,
@@ -54,7 +54,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         8,
         40,
         "6bcb3993f2d4e9acf9e35fd6267c0277aeec26a17878ed08c9f5f6ff86b3b03e",
-        "e7653e9584018793a998fa12103d48ce22655bb449a15050ea8f12a42ae0fe14",
+        "cb6ed88b5f113ebad723223bc2505eec15f4626bf7c43cdea37512aa5af81041",
     ),
     (
         5,
@@ -62,7 +62,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         2,
         19,
         "0610f15d4e4b21bcc3bdc72f0c762d6c30d1bb6f71ed66c2fc1c7c1bfe1d1691",
-        "1ed5f4e424b2d7937705c2ca9b9dd626edf8103f1d8693dbda334dd252bf3643",
+        "400e5a17240b7d9a88d14e4c88745aafbd506bfa192e6768bf2dd7734dc16088",
     ),
     (
         6,
@@ -70,7 +70,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         8,
         27,
         "8397c93eacdd049a69fd81af62652d31c35faca3660e64924e5bc61a0b078977",
-        "31c30ba012981973deef5f5a1ec31d92bbc225d8843a62f1ee0c2d2ba5e7ba1a",
+        "4bab77705d9e35375754173949e97d27291a1acb009ba205da2334c6cdba83a6",
     ),
 ];
 

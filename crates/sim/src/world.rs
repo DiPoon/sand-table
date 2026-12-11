@@ -125,6 +125,9 @@ pub struct Faction {
     pub name: String,
     /// 수도. 샘플 시나리오처럼 수도가 없는 진영은 `None`이다.
     pub capital: Option<ProvinceId>,
+    /// 처음 예비 병력: 사단이 잃은 병력을 날마다 채우는 진영의 풀(m2-plan.md §6.6). 이 값은
+    /// 바뀌지 않는다. 판 동안 줄어드는 것은 상태의 [`crate::FactionState`]다.
+    pub reserve: i64,
 }
 
 /// 규칙의 상수(`rules.yaml`). 각 값의 뜻은 rules.md의 해당 절에 있다.
@@ -150,6 +153,8 @@ pub struct Rules {
     pub supply_max_range: i64,
     /// 보급 0일 때 틱마다 잃는 병력.
     pub attrition: i64,
+    /// 보급 100%일 때 사단이 하루에 채우는 병력, 최대 병력 대비(‰/일). m2-plan.md §6.7.
+    pub reinforce_rate: i64,
     /// 시야가 닿는 칸 수. rules.md §7.
     pub vision_range: i32,
     /// 작전 계층의 상수. operations-plan.md §5.1.
