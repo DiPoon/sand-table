@@ -1,6 +1,6 @@
 # 3단계 M2 상세 계획: 편제·장비·인력
 
-> **상태: 초안(2026-12-08). 사용자 확인 전. 서버를 러스트로 다시 쓴 뒤에 시작한다([rust-plan.md](rust-plan.md)).** 구현을 맡을 세션에게 주는 작업 지시서다. 확인된 뒤에 시작한다. Go 파일과 함수를 가리키는 곳은 러스트 코드가 생긴 뒤에 고친다. 바꿔 달라고 할 것은 [§16](#16-확인이-필요한-제안)의 번호로 짚으면 된다. 3단계 전체 계획은 [land-war-plan.md](land-war-plan.md)이고, 이 문서는 그 §5.1과 §8의 M2를 구현할 수 있을 만큼 풀어 쓴 것이다.
+> **상태: 초안(2026-12-08). 사용자 확인 전. 서버를 러스트로 다시 쓴 뒤에 시작한다([rust-plan.md](rust-plan.md)).** 구현을 맡을 세션에게 주는 작업 지시서다. 확인된 뒤에 시작한다. 코드를 가리키는 곳은 러스트의 파일과 이름으로 고쳤다(2026-12-11, R5). 바꿔 달라고 할 것은 [§16](#16-확인이-필요한-제안)의 번호로 짚으면 된다. 3단계 전체 계획은 [land-war-plan.md](land-war-plan.md)이고, 이 문서는 그 §5.1과 §8의 M2를 구현할 수 있을 만큼 풀어 쓴 것이다.
 
 ## 0. 먼저 읽을 것
 
@@ -8,7 +8,7 @@
 2. [land-war-plan.md](land-war-plan.md) §2, §5.1, §6, §7, §9, §11, §12: 이 단계가 놓인 자리와 이미 확인된 결정.
 3. [rules.md](rules.md), [state.md](state.md), [tick.md](tick.md), [protocol.md](protocol.md), [persistence.md](persistence.md): 지금의 동작. 이 단계가 고칠 문서이기도 하다.
 4. [ci-plan.md](ci-plan.md): **이 단계보다 먼저 끝나 있어야 한다.** 누락 방지 테스트와 arm64 CI가 이 단계의 안전망이다.
-5. 코드: `server/internal/sim`(전부), `gamedata/load.go`, `view/view.go`, `transport/convert.go`, `mapgen`의 `divisions()`와 `ScenarioYAML`, `client/src/store.ts`·`ui/panel.ts`·`render.ts`의 `drawCounter`.
+5. 코드: `crates/sim`(전부), `crates/data`(특히 `files.rs`와 `scenario.rs`), `crates/view/src/view.rs`, `crates/proto/src/convert.rs`, `crates/mapgen`의 `divisions.rs`와 `Map::scenario_yaml`, `client/src/store.ts`·`ui/panel.ts`·`render.ts`의 `drawCounter`. 읽는 순서는 [rust-guide.md](rust-guide.md).
 
 시작 전에 `make test`, `client`의 `npm test`와 `npm run e2e`가 통과하는지 확인한다.
 
@@ -49,7 +49,7 @@
 | 병력 | 사단마다 인력과 장비(종류별)를 센다. 병력(HP)은 거기서 계산하는 값이고 저장하지 않는다 |
 | 진영 | 인력 풀과 장비 비축이 동적 상태에 생긴다 |
 | 전투 | 공식의 틀은 그대로 두고 입력만 편제에서 가져온다. 새 공식은 M3 |
-| 버전 | `sim.Version` 2, 상태 형식 2, `protocol_version` 2. 골든 해시를 새로 만든다 |
+| 버전 | `SIM_VERSION` 2, 상태 형식 2, `protocol_version` 2. 골든 해시를 새로 만든다 |
 | 명령 | 새 명령은 없다 (`MoveDivision`뿐) |
 
 ## 4. 원칙
@@ -125,7 +125,7 @@ divisions:
 
 ### 5.2 로더
 
-`internal/gamedata`가 지금처럼 검증한다: 중복 키, 없는 참조, 모르는 필드, 범위 밖 수치는 오류다. 더하는 검사와 범위:
+로더(`crates/data`)가 지금처럼 검증한다: 중복 키, 없는 참조, 모르는 필드, 범위 밖 수치는 오류다. 더하는 검사와 범위:
 
 | 대상 | 검사 |
 |---|---|
@@ -258,7 +258,7 @@ base(f) = recruitable(f) × 1000
 
 ### 6.8 틱 순서
 
-[tick.md §2](tick.md)의 `Step`에 한 단계가 더해진다.
+[tick.md §2](tick.md)의 `Engine::step`에 한 단계가 더해진다.
 
 | # | 단계 | 내용 |
 |---|---|---|
@@ -286,8 +286,8 @@ base(f) = recruitable(f) × 1000
 | · **`equip[]`** | i64[] | 장비 (포인트). 장비 ID 순, 길이는 장비 종류 수. 편제가 쓰지 않는 종류는 0 |
 | · `org`, `supply`, `retreating`, `attack_role`, `defense_role`, `path[]`, `progress` | | 그대로 |
 
-- `sim.Version`과 `stateFormat`을 2로 올린다. `DecodeState`의 배열 길이 검사(`d.Len(40)`)가 쓰는 사단 레코드의 최소 크기를 새 형식에 맞춘다.
-- `World`: `UnitTypes`를 없애고 `Equipment`, `Battalions`, `Templates`를 더한다. `Rules`에 [§5.1](#51-파일)의 상수를, `Faction`에 시나리오의 `recruitable`과 `stockpile`을, `InitDivision`에 `Template`을 둔다. 모두 `HashWorld`에 들어간다.
+- `SIM_VERSION`과 상태 형식(`codec.rs`의 `FORMAT`)을 2로 올린다. `State::decode`의 목록 길이 검사(`d.read_len(42)`)가 쓰는 사단 레코드의 최소 크기를 새 형식에 맞춘다.
+- `World`: `unit_types`를 없애고 `equipment`, `battalions`, `templates`를 더한다. `Rules`에 [§5.1](#51-파일)의 상수를, `Faction`에 시나리오의 `recruitable`과 `stockpile`을, `InitialDivision`에 `template`을 둔다. 모두 데이터 해시(`World::data_hash`)에 들어간다. 구조체를 `..` 없이 풀어 쓰므로, 필드를 더하면 데이터 해시와 로더의 필드 테스트가 컴파일되지 않아 빠뜨릴 수 없다.
 - 골든 해시를 새로 만든다. 값은 amd64에서 만들고, CI의 arm64 실행이 같은 값인지 확인한다.
 
 ## 8. 뷰와 프로토콜
@@ -362,7 +362,7 @@ message Delta    { FactionView faction = 5; }    // 바뀐 틱에만 있다
 ```
 
 - 와이어의 수량은 낱개다(포인트를 1000으로 나누고 나머지는 버림). 그래서 낱개 수가 그대로면 레코드가 바뀌지 않은 것으로 본다.
-- `view.View`에 진영 부분을 더하고 `Diff`, `Apply`, `Equal`이 그것을 다루게 한다.
+- `View`에 진영 부분을 더하고 `Delta::between`, `View::apply`가 그것을 다루게 한다. 비교는 `#[derive(PartialEq)]`가 한다.
 - CLI 클라이언트(`sandtable-cli`)의 사단 줄도 편제 키와 인력을 찍게 고친다.
 
 ## 9. 클라이언트
@@ -390,7 +390,7 @@ message Delta    { FactionView faction = 5; }    // 바뀐 틱에만 있다
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | **1** 데이터와 합산 | 새 데이터 파일 셋과 로더, `World`의 새 타입, 합산 함수. `units.yaml`은 아직 둔다 | 합산 단위 테스트: 부록 A의 두 편제가 표의 값과 같다. `support_in_average`를 끄면 조직력이 1020과 780이다. 로더가 §5.2의 잘못된 입력을 거부한다 |
-| **2** 사단을 편제로 | `Division`과 `State` 형식 2, 채움 비율과 병력, 피해와 소멸, 임시 전투, 시나리오 형식, 생성기, `units.yaml` 삭제, 버전 2, 골든 해시 | 기존 규칙 테스트가 통과한다(`simtest`의 보병은 같은 값의 편제가 된다). **M1과 같은 궤적**: 아래 참고. 새 테스트: 피해가 인력과 장비를 식대로 줄인다, 포가 없으면 포병 대대만 0이 된다, 인력 0에서 소멸한다, 장비가 없어도 인력이 있으면 남는다. `TestCommittedFilesAreCurrent`가 통과하고 맵 파일은 그대로다 |
+| **2** 사단을 편제로 | `Division`과 `State` 형식 2, 채움 비율과 병력, 피해와 소멸, 임시 전투, 시나리오 형식, 생성기, `units.yaml` 삭제, 버전 2, 골든 해시 | 기존 규칙 테스트가 통과한다(`sim::testkit`의 보병은 같은 값의 편제가 된다). **M1과 같은 궤적**: 아래 참고. 새 테스트: 피해가 인력과 장비를 식대로 줄인다, 포가 없으면 포병 대대만 0이 된다, 인력 0에서 소멸한다, 장비가 없어도 인력이 있으면 남는다. `crates/mapgen/tests/committed.rs`의 `committed_files_are_current`가 통과하고 맵 파일은 그대로다 |
 | **3** 인력과 증원 | 진영 상태, 징집 기준, 일일 처리 | 24틱째에만 증원한다. 하루 상한을 지킨다. 비축이 모자라면 우선순위와 ID 순으로 받는다. 보급 0인 사단은 받지 못하고, 보급이 절반이면 인력이 절반 속도로 온다. 주도를 빼앗기면 풀이 줄고 되찾으면 돌아온다. 풀이 음수면 인력 증원이 없다. 증원은 옮기기만 한다: 일일 처리 앞뒤로 (사단의 장비 합 + 비축)이 같고, (사단의 인력 합 + 풀)은 징집 기준이 달라진 만큼만 다르다 |
 | **4** 뷰와 프로토콜 | `view`, 스키마, 변환, CLI | "스냅샷 + 델타 = 서버 뷰"가 진영 부분까지 성립한다. 다른 진영의 인력·장비·풀·비축이 어떤 메시지에도 없다. 누락 방지 테스트가 통과한다 |
 | **5** 클라이언트 | 저장소, 패널, 상단 바, 카운터 | Vitest: 새 레코드와 진영 부분의 스냅샷/델타 적용. e2e: 사단 패널에 대대 구성과 인력·장비가 보이고, 전투 뒤에 줄었다가 하루 뒤에 는다. 스크린샷 |
@@ -398,13 +398,13 @@ message Delta    { FactionView faction = 5; }    // 바뀐 틱에만 있다
 
 **M1과 같은 궤적 (단계 2).** 증원이 없으면 이 단계의 엔진은 M1의 엔진과 같은 판을 내야 한다. 난수의 키(시드, 틱, 용도, 사단 ID)가 그대로이기 때문이다. 이것을 테스트로 고정한다.
 
-1. 기준 실행: `simtest.Grid(12, 8, 3, 20)`, 시드 42, 스크립트 시드 7(`sc.Commands(s, 30)`), 1,500틱. `TestDeterminism`이 쓰는 것과 같은 실행이다.
-2. 틱마다 `Step` 뒤에 모든 사단을 ID 순으로 돌며 `sim.Enc`에 `U32(ID)`, `U32(위치)`, `I32(조직력)`, `I32(병력)`, `Bool(후퇴 여부)`를 쓴다. 1,500틱을 모두 쓴 바이트열의 SHA-256이 기준값이다.
-3. M1의 기준값(2026-12-08, `main` 250d377에서 뽑았다):
+1. 기준 실행: `sim::testkit::grid(12, 8, 3, 20)`, 시드 42, 스크립트 시드 7(`script.commands(&state, 30)`), 1,500틱. `crates/sim/tests/determinism.rs`의 `same_input_same_hashes`가 쓰는 것과 같은 실행이다.
+2. 틱마다 `Engine::step` 뒤에 모든 사단을 ID 순으로 돌며 `Encoder`에 `u32(ID)`, `u32(위치)`, `i32(조직력)`, `i32(병력)`, `bool(후퇴 여부)`를 쓴다. 이미 `determinism.rs`의 `trajectory_matches_go`가 이 값을 지킨다. 1,500틱을 모두 쓴 바이트열의 SHA-256이 기준값이다.
+3. M1의 기준값(2026-12-08, `main` 250d377의 Go 엔진에서 뽑았다. 러스트 엔진도 같은 값이다):
    `47547d88c3a8116fc5142dd401208ba34e54ce21485b88da75525bfeb2164f9e`
    (764,082바이트. 사단 60개 가운데 42개가 소멸하고 18개가 남는 실행이다.)
 4. 고친 엔진이 같은 값을 내는지 본다. 병력은 [§6.3](#63-채움-비율과-병력)의 `strength`다.
-5. 조건: `simtest`의 편제는 환산이 나누어떨어져야 한다(포인트로 센 인력 정원이 `max_hp`의 배수이고 `max_hp`가 1,000,000의 약수. 예: 10,000명에 `max_hp` 10,000). 그리드에는 주가 없어 징집 기준이 0이고, 풀은 군의 인력만큼 음수다. 비축은 0으로 둔다.
+5. 조건: `sim::testkit`의 편제는 환산이 나누어떨어져야 한다(포인트로 센 인력 정원이 `max_hp`의 배수이고 `max_hp`가 1,000,000의 약수. 예: 10,000명에 `max_hp` 10,000). 그리드에는 주가 없어 징집 기준이 0이고, 풀은 군의 인력만큼 음수다. 비축은 0으로 둔다.
 
 단계 3에서 증원이 들어온 뒤에도 이 테스트는 그대로 통과해야 한다(풀이 음수이고 비축이 0이라 아무도 증원을 받지 못한다).
 
@@ -416,8 +416,7 @@ message Delta    { FactionView faction = 5; }    // 바뀐 틱에만 있다
 
 ```sh
 make build
-cd server
-../bin/sandtable-server -scenario generated -state-dir var/m2
+bin/sandtable-server --scenario generated --state-dir var/m2
 ```
 
 `http://127.0.0.1:8080`에 탭 두 개로 들어가 시작한다. 봐야 할 것:
@@ -443,8 +442,8 @@ cd server
 - **정렬.** 증원 순서를 만들 때 `map`을 쓰지 않는다. 편제를 우선순위 순으로 한 번 정렬해 두고 그 순서로 사단을 돈다.
 - **임시 전투 대응에 표시를 남긴다.** M3에서 지울 곳을 주석으로 찾을 수 있게 한다.
 - **e2e와 Vitest가 유닛 타입에 기대는 곳**(`unitTypes`, `maxStrength`)이 있다. 저장소 테스트의 정적 데이터 픽스처부터 고친다.
-- **증원 때문에 사단이 덜 죽는다.** `TestScriptedRunHasAction`(1,500틱 안에 소멸과 점령이 있어야 한다)이 실패하면 검사를 약하게 하지 말고 틱 수나 명령 스크립트를 조정한다.
-- **기존 방은 복구되지 않는다.** `sim.Version`과 데이터 해시가 모두 바뀐다. `server/var` 아래의 옛 디렉토리를 옮기라는 안내를 README에 적는다.
+- **증원 때문에 사단이 덜 죽는다.** `crates/data/tests/scenarios.rs`의 `scripted_run_has_action`(1,500틱 안에 소멸과 점령이 있어야 한다)이 실패하면 검사를 약하게 하지 말고 틱 수나 명령 스크립트를 조정한다.
+- **기존 방은 복구되지 않는다.** `SIM_VERSION`과 데이터 해시가 모두 바뀐다. `var` 아래의 옛 디렉토리를 옮기라는 안내를 README에 적는다. 기준 자료(`testdata/reference/`)도 모두 바뀌므로, 궤적이 위의 값과 같은 것을 확인한 뒤 `make reference`로 다시 쓴다.
 - **일일 처리 틱이 무겁지 않은지 본다.** 벤치가 날이 바뀌는 틱을 포함하는지 확인한다.
 
 ## 14. 하지 않는 것
@@ -453,8 +452,8 @@ cd server
 
 ## 15. 끝낼 때
 
-- `make test`, `make race`, `client`의 `npm test`·`npm run build`·`npm run e2e`가 통과하고, CI가 세 플랫폼에서 통과한다.
-- `make bench`의 `BenchmarkStep/1k`와 `BenchmarkTickOnGeneratedMap`을 고치기 전과 나란히 적는다. 목표는 [land-war-plan.md §8](land-war-plan.md)의 5ms다.
+- `make test`, `client`의 `npm test`·`npm run build`·`npm run e2e`가 통과하고, CI가 세 플랫폼에서 통과한다.
+- `make bench`의 `step/1k`(`crates/sim/benches/step.rs`)와 `tick_with_views/generated`(`crates/view/benches/view.rs`)를 고치기 전과 나란히 적는다. 목표는 [land-war-plan.md §8](land-war-plan.md)의 5ms다.
 - 문서를 실제 동작에 맞춘다: [rules.md](rules.md)(전투의 입력, 병력과 소멸, 인력과 증원, 수치 표), [state.md](state.md)(데이터 파일, 상태 표, 뷰), [protocol.md](protocol.md)(메시지와 버전), [tick.md](tick.md)(일일 처리), [README.md](README.md)와 루트 `README.md`(데이터 파일, 지금 되는 것, 옛 방 안내).
 - [land-war-plan.md §12](land-war-plan.md)에 M2의 진행 기록과 계획과 달라진 점을 적고, 이 문서의 상태 줄을 "구현 완료"로 바꾼다.
 - 커밋, 푸시, PR은 사용자가 그 세션에 지시한 방식대로 한다. 머지는 사용자가 한다.

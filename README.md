@@ -24,15 +24,18 @@
 
 ## 실행
 
-필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm. Go 1.26.5 이상은 러스트로 옮기는 동안 기준으로 남겨 둔 Go 코드 `server/`를 테스트하거나 재거나 스키마 코드를 만들 때만 필요합니다(`make test`, `make bench`, `make proto`).
+필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm. 스키마 코드를 만드는 도구도 이 둘로 설치합니다(`make tools`, `make proto`). Go는 필요 없습니다.
+
+모든 명령은 레포의 루트에서 돕니다. 실행 파일은 루트를 기준으로 `data/`, `client/dist/`를 찾고, 방의 기록을 `var/`에 남깁니다.
 
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 실행 파일(bin/: 서버, 맵 생성기, 도구)
-cd server
-../bin/sandtable-server    # http://127.0.0.1:8080
-../bin/sandtable-server --scenario generated --state-dir var/generated   # 생성 맵으로
-../bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
+bin/sandtable-server       # http://127.0.0.1:8080
+bin/sandtable-server --scenario generated --state-dir var/generated   # 생성 맵으로
+bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
 ```
+
+예전에 `server/`에서 띄우던 체크아웃이라면 방의 기록이 `server/var/`에 남아 있습니다. 이어 쓰려면 `mv server/var var`로 옮기고, 필요 없으면 지웁니다([docs/README.md](docs/README.md#실행)).
 
 브라우저로 <http://127.0.0.1:8080>에 접속해 이름과 진영을 고르면 참가합니다. 탭 두 개로 두 진영을 잡을 수 있고, 먼저 들어온 쪽(호스트)이 대기실에서 시작합니다.
 
@@ -46,14 +49,26 @@ cd server
 테스트:
 
 ```sh
-make test                  # 서버(Go와 러스트): 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end
-make test-rust             # 러스트만 (CI의 rust 작업과 같은 검사)
+make test                  # 서버: 형식, 린트, 결정론, 규칙, 영속성, 프로토콜, 문서 (CI의 rust 작업과 같은 검사)
 cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 빠뜨린 필드, 좌표 계산, 재접속
 ```
 
-PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트(Go와 러스트)는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
+PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
 
 터미널 클라이언트, 리플레이 검증, 개발 서버, 브라우저 종단 테스트는 [docs/README.md](docs/README.md#실행)에 있습니다.
+
+## 레포 구조
+
+| 자리 | 내용 |
+|---|---|
+| `crates/` | 서버(러스트 워크스페이스): 결정론 코어 `sim`, 데이터 로더 `data`, 뷰 `view`, 영속성 `persist`, 와이어 `proto`, 서버 `server`, 도구 `tools`, 맵 생성기 `mapgen`. 읽는 순서는 [rust-guide.md](docs/rust-guide.md) |
+| `client/` | 웹 클라이언트 (TypeScript, Vite) |
+| `proto/` | 와이어 스키마. 서버와 클라이언트가 같이 쓴다 (`make proto`) |
+| `data/` | 규칙, 유닛, 맵, 시나리오 (YAML) |
+| `testdata/reference/` | 결정론의 기준 자료. 엔진이 이 판들을 틱마다 같은 해시로 내야 한다 (`make reference`) |
+| `docs/` | 설계 문서 |
+
+전체 구조는 [docs/README.md](docs/README.md#레포-구조)에 있습니다.
 
 ## 문서
 
@@ -72,7 +87,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 편제·장비·인력 (초안) |
 | [operations-plan.md](docs/operations-plan.md) | 상세 계획: 작전 계층(선 긋기)과 작전 전투의 첫 판 (초안) |
-| [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (R1 구현) |
+| [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (구현 완료) |
 | [rust-guide.md](docs/rust-guide.md) | 러스트 코드 읽기 안내서: 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
 | [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 완료) |
 
