@@ -1,16 +1,23 @@
-//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 처음 사단.
+//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단.
 
-use sim::{Faction, FactionId, InitialDivision, ProvinceId, UnitTypeId, World};
+use std::collections::BTreeMap;
+
+use sim::{
+    ArmyId, CommanderId, Faction, FactionId, InitialArmy, InitialDivision, ProvinceId, UnitTypeId,
+    World,
+};
 
 use crate::LoadError;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
+use crate::keys::Keys;
 use crate::map::MapKeys;
 use crate::rules::RuleKeys;
 
-/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 처음 사단을 채운다.
+/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
 pub(crate) fn build(
     world: &mut World,
     rule_keys: &RuleKeys,
+    commander_keys: &Keys,
     map_keys: &MapKeys,
     file: ScenarioFile,
 ) -> Result<(), LoadError> {
@@ -42,6 +49,48 @@ pub(crate) fn build(
     }
     world.factions = list.into_iter().flatten().collect();
 
+    // 군: 적힌 순서대로 번호 1, 2, …를 받는다(키의 사전순이 아니다).
+    let mut army_keys: BTreeMap<&str, ArmyId> = BTreeMap::new();
+    for (index, a) in file.armies.iter().enumerate() {
+        if a.id.is_empty() {
+            return Err(LoadError::invalid("army: empty id"));
+        }
+        let id = ArmyId::from_index(index);
+        if army_keys.insert(a.id.as_str(), id).is_some() {
+            return Err(LoadError::invalid(format!("army: duplicate id {:?}", a.id)));
+        }
+        let faction = factions.get(&a.faction).ok_or_else(|| {
+            LoadError::invalid(format!("army {:?}: unknown faction {:?}", a.id, a.faction))
+        })?;
+        let commander = match key_or_none(&a.commander) {
+            None => None,
+            Some(key) => {
+                let index = commander_keys.get(key).ok_or_else(|| {
+                    LoadError::invalid(format!("army {:?}: unknown commander {key:?}", a.id))
+                })?;
+                Some(CommanderId::from_index(index))
+            }
+        };
+        world.armies.push(InitialArmy {
+            key: a.id.clone(),
+            faction: FactionId::from_index(faction),
+            name: a.name.clone(),
+            commander,
+        });
+    }
+    // 한 진영의 군들이 같은 지휘관을 함께 둘 수 없다(SetCommander가 지키는 것과 같다).
+    for (i, a) in world.armies.iter().enumerate() {
+        let shared = world.armies[..i]
+            .iter()
+            .any(|b| b.faction == a.faction && a.commander.is_some() && b.commander == a.commander);
+        if shared {
+            return Err(LoadError::invalid(format!(
+                "army {:?}: its commander already leads another army of the faction",
+                a.key
+            )));
+        }
+    }
+
     for (n, d) in file.divisions.iter().enumerate() {
         let (Some(faction), Some(unit), Some(at)) = (
             factions.get(&d.faction),
@@ -66,11 +115,28 @@ pub(crate) fn build(
                 d.name
             )));
         }
+        let army = match key_or_none(&d.army) {
+            None => None,
+            Some(key) => {
+                let id = army_keys.get(key).copied().ok_or_else(|| {
+                    LoadError::invalid(format!("division {:?}: unknown army {key:?}", d.name))
+                })?;
+                let army = &world.armies[id.index().expect("군 번호는 1부터")];
+                if army.faction != faction {
+                    return Err(LoadError::invalid(format!(
+                        "division {:?}: army {key:?} belongs to another faction",
+                        d.name
+                    )));
+                }
+                Some(id)
+            }
+        };
         world.initial_divisions.push(InitialDivision {
             faction,
             unit_type: UnitTypeId(u16::try_from(unit).expect("유닛 타입 수는 제한했다")),
             name: d.name.clone(),
             location: at,
+            army,
         });
     }
     Ok(())

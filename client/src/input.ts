@@ -1,5 +1,7 @@
-// Mouse and keyboard on the map: drag to pan, wheel to zoom, clicks and
-// shortcuts handed to the game as screen points and keys.
+// Mouse, touch and keyboard on the map: drag to pan, wheel to zoom, clicks
+// and shortcuts handed to the game as screen points and keys. While a drawing
+// tool is on, a left drag (or a one-finger drag) draws a line instead of
+// panning; a middle drag and the wheel still move the map.
 
 import type { Camera, Point } from "./geometry";
 
@@ -14,12 +16,18 @@ export interface InputHandlers {
   hover?(p: Point | null): void;
   /** A key pressed while no text field has focus. */
   key?(e: KeyboardEvent): void;
+  /** Whether a drawing tool is on: then a left drag draws instead of panning. */
+  drawing?(): boolean;
+  /** A drawing stroke: it starts where the button went down, moves, and ends. */
+  strokeStart?(p: Point, shift: boolean): void;
+  strokeMove?(p: Point): void;
+  strokeEnd?(p: Point): void;
 }
 
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {
-  let press: { id: number; x: number; y: number; button: number; dragging: boolean } | null = null;
+  let press: { id: number; x: number; y: number; button: number; dragging: boolean; drawing: boolean } | null = null;
 
   const local = (e: MouseEvent): Point => {
     const r = canvas.getBoundingClientRect();
@@ -29,11 +37,17 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   const down = (e: PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false };
+    const drawing = e.button === 0 && (h.drawing?.() ?? false);
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing };
     canvas.setPointerCapture(e.pointerId);
+    if (drawing) h.strokeStart?.(local(e), e.shiftKey);
   };
 
   const move = (e: PointerEvent) => {
+    if (press && press.id === e.pointerId && press.drawing) {
+      h.strokeMove?.(local(e));
+      return;
+    }
     if (press && press.id === e.pointerId) {
       const dx = e.clientX - press.x;
       const dy = e.clientY - press.y;
@@ -58,10 +72,13 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     press = null;
     canvas.releasePointerCapture(e.pointerId);
     canvas.style.cursor = "";
-    if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey);
+    if (p.drawing) h.strokeEnd?.(local(e));
+    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey);
   };
 
-  const cancel = () => {
+  const cancel = (e: PointerEvent) => {
+    // A cancelled drawing stroke (the browser took the touch) still ends: what was drawn is kept.
+    if (press?.drawing && press.id === e.pointerId) h.strokeEnd?.(local(e));
     press = null;
     canvas.style.cursor = "";
   };

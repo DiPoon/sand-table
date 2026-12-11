@@ -1,0 +1,24 @@
+# Commanders sit at the head of an army and give its divisions five numbers.
+# Ratios are permille (1000 = 100%). These three are for testing; cards and
+# real people come later.
+- id: bold
+  name: Test Commander (Bold)
+  attack_bonus: 60            # attack of divisions on an attacking front
+  defense_bonus: 0            # less damage taken when defending
+  planning_max_bonus: 0       # added to the cap of the planning bonus
+  planning_gain_bonus: 200    # faster planning
+  mode_shift: -100            # moves the execution mode's thresholds; negative sets out earlier
+- id: steady
+  name: Test Commander (Steady)
+  attack_bonus: 0
+  defense_bonus: 50
+  planning_max_bonus: 0
+  planning_gain_bonus: 0
+  mode_shift: 100
+- id: planner
+  name: Test Commander (Planner)
+  attack_bonus: 0
+  defense_bonus: 0
+  planning_max_bonus: 100
+  planning_gain_bonus: 0
+  mode_shift: 0

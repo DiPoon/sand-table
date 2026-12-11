@@ -272,6 +272,7 @@ mod tests {
             edges: Vec::new(),
             states: Vec::new(),
             factions: Vec::new(),
+            armies: Vec::new(),
             divisions: Vec::new(),
             edges_of: vec![Vec::new(); terrains.len()],
         };

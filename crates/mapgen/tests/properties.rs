@@ -5,7 +5,7 @@
 
 mod common;
 
-use mapgen::{INFANTRY_EACH, Options, Unit};
+use mapgen::{ARMIES_EACH, ARMOR_EACH, INFANTRY_EACH, Options, Unit};
 use sim::testkit::Script;
 use sim::{Engine, FactionId, ProvinceId, World};
 
@@ -176,6 +176,71 @@ fn every_faction_starts_with_as_many_infantry() {
             .count();
         assert_eq!(infantry, INFANTRY_EACH, "faction {f}");
     }
+}
+
+/// 진영마다 군 셋이고, 군마다 보병 여덟과 기갑 둘이다(operations-plan.md §5.1). 보병은
+/// 국경을 따라 줄 세운 순서로 끊으므로, 한 군의 보병은 국경의 덩어리 하나에 서고 덩어리가
+/// 끝나는 곳에서만 다음 덩어리로 넘어간다. 기본 맵에서 국경이 한 덩어리인 진영은 군마다
+/// 보병이 이어진 구간에 서고, 두 덩어리인 진영(23칸과 11칸)은 한 군이 덩어리 둘에 걸친다.
+#[test]
+fn armies_split_the_border_into_stretches() {
+    let map = common::make(&Options::default());
+    let world = common::load(&map);
+    assert_eq!(world.armies.len(), map.factions.len() * ARMIES_EACH);
+    let mut spans = Vec::new();
+    for (a, army) in map.armies.iter().enumerate() {
+        let of = |unit| {
+            map.divisions
+                .iter()
+                .filter(|d| d.army == a && d.unit == unit)
+                .collect::<Vec<_>>()
+        };
+        let (infantry, armor) = (of(Unit::Infantry), of(Unit::Armor));
+        assert_eq!(
+            infantry.len(),
+            INFANTRY_EACH / ARMIES_EACH,
+            "army {}",
+            army.key
+        );
+        assert_eq!(armor.len(), ARMOR_EACH / ARMIES_EACH, "army {}", army.key);
+        assert!(
+            infantry
+                .iter()
+                .chain(&armor)
+                .all(|d| d.faction == army.faction)
+        );
+
+        // 국경의 덩어리마다 번호를 매긴다.
+        let f = army.faction;
+        let border = |p: usize| {
+            map.faction_of(p) == Some(f)
+                && map.neighbours(p).any(|(_, n)| map.faction_of(n) != Some(f))
+        };
+        let mut piece = vec![usize::MAX; map.provinces.len()];
+        let mut pieces = 0;
+        for start in (0..map.provinces.len()).filter(|&p| border(p)) {
+            if piece[start] != usize::MAX {
+                continue;
+            }
+            piece[start] = pieces;
+            let mut stack = vec![start];
+            while let Some(p) = stack.pop() {
+                for (_, n) in map.neighbours(p) {
+                    if piece[n] == usize::MAX && border(n) {
+                        piece[n] = pieces;
+                        stack.push(n);
+                    }
+                }
+            }
+            pieces += 1;
+        }
+        let mut touched: Vec<usize> = infantry.iter().map(|d| piece[d.at]).collect();
+        touched.sort_unstable();
+        touched.dedup();
+        spans.push((pieces, touched.len()));
+    }
+    // (국경의 덩어리 수, 그 군의 보병이 선 덩어리 수)
+    assert_eq!(spans, [(1, 1), (1, 1), (1, 1), (2, 2), (2, 1), (2, 1)]);
 }
 
 #[test]

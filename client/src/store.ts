@@ -6,6 +6,7 @@
 // are converted to number here; everything after the store uses number only.
 
 import type {
+  ArmyView,
   Delta,
   DivisionView,
   MatchStatus,
@@ -14,7 +15,7 @@ import type {
   StaticData,
   Welcome,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { type Execution, type ExecutionMode, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
 
 export interface Terrain {
   key: string;
@@ -80,6 +81,18 @@ export interface Faction {
   capital: number; // province ID, -1 = none
 }
 
+/** Sits at the head of an army. Ratios are permille. */
+export interface Commander {
+  id: number; // index + 1; 0 means none
+  key: string;
+  name: string;
+  attackBonus: number;
+  defenseBonus: number;
+  planningMaxBonus: number;
+  planningGainBonus: number;
+  modeShift: number;
+}
+
 /**
  * One number for the edge a-b of a map with n provinces, the same either way
  * round. It is exact while n² < 2⁵³; the loader allows at most 2²⁴ provinces.
@@ -96,6 +109,9 @@ export class StaticInfo {
   readonly edges: Edge[];
   readonly factions: Faction[];
   readonly states: MapState[];
+  readonly commanders: Commander[];
+  /** Neighbours of each province, in ID order. */
+  readonly neighbours: number[][];
   private readonly edgeIndex = new Map<number, Edge>();
   private readonly capitals: (Faction | undefined)[] = []; // by province
 
@@ -144,9 +160,23 @@ export class StaticInfo {
       factories: st.factories,
       infrastructure: st.infrastructure,
     }));
+    this.commanders = s.commanders.map((c, i) => ({
+      id: i + 1,
+      key: c.key,
+      name: c.name,
+      attackBonus: Number(c.attackBonus),
+      defenseBonus: Number(c.defenseBonus),
+      planningMaxBonus: Number(c.planningMaxBonus),
+      planningGainBonus: Number(c.planningGainBonus),
+      modeShift: Number(c.modeShift),
+    }));
+    this.neighbours = this.provinces.map(() => []);
     for (const e of this.edges) {
       this.edgeIndex.set(edgeKey(e.a, e.b, this.provinces.length), e);
+      this.neighbours[e.a]?.push(e.b);
+      this.neighbours[e.b]?.push(e.a);
     }
+    for (const list of this.neighbours) list.sort((a, b) => a - b);
     for (const f of this.factions) {
       if (f.capital >= 0) this.capitals[f.capital] = f;
     }
@@ -182,6 +212,15 @@ export class StaticInfo {
   faction(id: number): Faction | undefined {
     return id >= 1 ? this.factions[id - 1] : undefined;
   }
+
+  commander(id: number): Commander | undefined {
+    return id >= 1 ? this.commanders[id - 1] : undefined;
+  }
+
+  passable(province: number): boolean {
+    const p = this.provinces[province];
+    return !!p && this.terrains[p.terrain]?.passable !== false;
+  }
 }
 
 export interface ProvinceState {
@@ -204,6 +243,22 @@ export interface Division {
   path: number[]; // remaining provinces, path[0] is the next one
   progress: number;
   supply: number; // permille
+  army: number; // army ID, 0 = none
+  post: number; // province the server gave it to hold or reach, -1 = none
+  planning: number; // planning bonus in percent
+}
+
+/** One of the player's own armies, as the server last sent it. */
+export interface Army {
+  id: number;
+  name: string;
+  commander: number; // commander ID, 0 = none
+  executing: Execution;
+  mode: ExecutionMode;
+  readyTick: number; // follows its lines from this tick on
+  front: number[]; // ascending ID
+  offensives: number[][]; // the first is the one to take now
+  fallback: number[];
 }
 
 export interface Player {
@@ -242,6 +297,23 @@ function divisionFrom(d: DivisionView): Division {
     path: [...d.path],
     progress: Number(d.progress),
     supply: d.supply,
+    army: d.army,
+    post: d.hasPost ? d.post : -1,
+    planning: d.planning,
+  };
+}
+
+function armyFrom(a: ArmyView): Army {
+  return {
+    id: a.id,
+    name: a.name,
+    commander: a.commander,
+    executing: a.executing,
+    mode: a.mode,
+    readyTick: Number(a.readyTick),
+    front: [...a.front],
+    offensives: a.offensives.map((l) => [...l.provinces]),
+    fallback: [...a.fallback],
   };
 }
 
@@ -280,6 +352,8 @@ export class Store {
   provinces: ProvinceState[] = [];
   /** Ascending ID. */
   divisions: Division[] = [];
+  /** The player's own armies, ascending ID. */
+  armies: Army[] = [];
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
   lastRemoved: { id: number; destroyed: boolean }[] = [];
 
@@ -319,6 +393,7 @@ export class Store {
     for (const p of s.provinces) provinces[p.id] = provinceFrom(p);
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
+    this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
     this.tick = Number(s.tick);
     this.lastRemoved = [];
     this.emit("snapshot");
@@ -343,6 +418,15 @@ export class Store {
       if (i >= 0) this.divisions[i] = nd;
       else this.divisions.splice(~i, 0, nd);
     }
+    for (const x of d.armies) {
+      const na = armyFrom(x);
+      const i = this.armies.findIndex((a) => a.id === na.id);
+      if (i >= 0) this.armies[i] = na;
+      else {
+        this.armies.push(na);
+        this.armies.sort((a, b) => a.id - b.id);
+      }
+    }
     this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
     return true;
@@ -356,6 +440,26 @@ export class Store {
   division(id: number): Division | undefined {
     const i = search(this.divisions, id);
     return i >= 0 ? this.divisions[i] : undefined;
+  }
+
+  army(id: number): Army | undefined {
+    return this.armies.find((a) => a.id === id);
+  }
+
+  /** Own divisions of an army that are still alive. */
+  armyDivisions(id: number): Division[] {
+    return this.divisions.filter((d) => d.own && d.army === id);
+  }
+
+  /**
+   * Whether a province is a contact province of a faction: the faction holds
+   * it, and a passable neighbour is not the faction's (docs/operations-plan.md
+   * section 5.1). Control is public, so this needs nothing hidden.
+   */
+  isContact(faction: number, province: number): boolean {
+    const st = this.static;
+    if (!st || this.provinces[province]?.controller !== faction) return false;
+    return st.neighbours[province].some((n) => st.passable(n) && this.provinces[n]?.controller !== faction);
   }
 
   /**

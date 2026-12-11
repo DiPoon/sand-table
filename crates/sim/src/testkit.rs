@@ -11,9 +11,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::command::{Command, Order};
-use crate::id::{FactionId, ProvinceId, TerrainId, UnitTypeId};
+use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
-use crate::world::{Edge, Faction, InitialDivision, Province, Rules, Terrain, UnitType, World};
+use crate::world::{
+    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Rules, Terrain, UnitType, World,
+};
 
 /// 샘플 데이터의 규칙 상수(rules.md §8).
 pub fn sample_rules() -> Rules {
@@ -29,6 +32,32 @@ pub fn sample_rules() -> Rules {
         supply_max_range: 240,
         attrition: 20,
         vision_range: 1,
+        operations: sample_operations(),
+    }
+}
+
+/// 샘플 데이터의 작전 상수(operations-plan.md §5.1).
+pub fn sample_operations() -> OperationRules {
+    OperationRules {
+        army_size: 20,
+        order_delay: 4,
+        planning_max: 250,
+        planning_gain: 30,
+        planning_decay: 15,
+        modes: [
+            ModeThreshold {
+                min_org: 800,
+                min_strength: 650,
+            },
+            ModeThreshold {
+                min_org: 650,
+                min_strength: 450,
+            },
+            ModeThreshold {
+                min_org: 400,
+                min_strength: 250,
+            },
+        ],
     }
 }
 
@@ -97,6 +126,8 @@ pub fn empty_world(scenario: &str) -> World {
         factions: Vec::new(),
         initial_control: Vec::new(),
         initial_divisions: Vec::new(),
+        commanders: Vec::new(),
+        armies: Vec::new(),
     }
 }
 
@@ -153,6 +184,7 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
                 location: ProvinceId::from_index(
                     provinces[i * provinces.len() / divisions_per_faction],
                 ),
+                army: None,
             });
         }
     }
@@ -195,6 +227,48 @@ pub fn mixed_grid() -> World {
         division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));
     }
     world
+}
+
+/// 진영(칸 번호 `faction`)에 지휘관 없는 군을 하나 더하고 그 번호를 돌려준다.
+pub fn add_army(world: &mut World, faction: usize, name: &str) -> ArmyId {
+    world.armies.push(InitialArmy {
+        key: format!("army{}", world.armies.len() + 1),
+        faction: FactionId::from_index(faction),
+        name: String::from(name),
+        commander: None,
+    });
+    ArmyId::from_index(world.armies.len() - 1)
+}
+
+/// 보병 사단 하나를 놓는다. 사단 번호는 놓은 순서다.
+pub fn add_division(world: &mut World, faction: usize, at: usize, army: Option<ArmyId>) {
+    let n = world.initial_divisions.len() + 1;
+    world.initial_divisions.push(InitialDivision {
+        faction: FactionId::from_index(faction),
+        unit_type: UnitTypeId(0),
+        name: format!("D{n}"),
+        location: ProvinceId::from_index(at),
+        army,
+    });
+}
+
+/// 샘플 데이터의 시험용 지휘관 셋(`data/commanders.yaml`): `bold`, `planner`, `steady`
+/// (키의 사전순이라 번호 1, 2, 3).
+pub fn sample_commanders() -> Vec<Commander> {
+    let commander = |key: &str, values: [i64; 5]| Commander {
+        key: String::from(key),
+        name: format!("Test Commander ({key})"),
+        attack_bonus: values[0],
+        defense_bonus: values[1],
+        planning_max_bonus: values[2],
+        planning_gain_bonus: values[3],
+        mode_shift: values[4],
+    };
+    Vec::from([
+        commander("bold", [60, 0, 0, 200, -100]),
+        commander("planner", [0, 0, 100, 0, 0]),
+        commander("steady", [0, 50, 0, 0, 100]),
+    ])
 }
 
 /// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.

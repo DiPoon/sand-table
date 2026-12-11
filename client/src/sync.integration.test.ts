@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
-import { MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Execution, ExecutionMode, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Store } from "./store";
 
@@ -83,6 +83,15 @@ describe.skipIf(!url)("sync with a live server", () => {
     const key = (st: Store, k: string) => st.static!.provinces.findIndex((p) => p.key === k);
     a.session.move(2, key(a.store, "p10")); // attack
     b.session.move(8, key(b.store, "p14"));
+    // And an army on the offensive: its records come in deltas as its lines change.
+    const army = a.store.armies[0].id;
+    const contact = a.store.provinces.map((_, i) => i).filter((i) => a.store.isContact(a.store.factionId, i));
+    a.session.command({ case: "setFrontLine", value: { armyId: army, provinces: contact } });
+    a.session.command({ case: "setOffensiveLines", value: { armyId: army, lines: [{ provinces: [key(a.store, "p10")] }] } });
+    a.session.command({
+      case: "setExecution",
+      value: { armyId: army, executing: Execution.OFFENSIVE, mode: ExecutionMode.AGGRESSIVE },
+    });
     const start = a.store.tick;
     let sawBattle = false;
     let sawRemoval = false;
@@ -92,6 +101,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     });
     await until("200 ticks", () => a.store.tick >= start + 200, 30_000);
     unsub();
+    expect(a.store.armies[0].front.length + a.store.armies[0].offensives.length).toBeGreaterThan(0);
 
     a.session.send({ case: "setPause", value: { paused: true } });
     for (const p of players) {
@@ -104,6 +114,7 @@ describe.skipIf(!url)("sync with a live server", () => {
       expect(fresh.store.tick).toBe(p.store.tick);
       expect(fresh.store.provinces).toEqual(p.store.provinces);
       expect(fresh.store.divisions).toEqual(p.store.divisions);
+      expect(fresh.store.armies).toEqual(p.store.armies);
       fresh.ws.close();
     }
     expect(sawBattle).toBe(true);

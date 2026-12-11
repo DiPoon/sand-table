@@ -116,11 +116,14 @@ pub fn run_text(world_name: &str, world: World, setup: Setup) -> String {
         let result = engine.step(&mut state, &commands);
         let _ = write!(text, "tick {} {}", state.tick, state.hash());
         for command in &commands {
-            // 종류의 번호는 와이어와 로그의 것(이동 = 1)이다.
+            // 종류의 번호는 와이어와 로그의 것(이동 = 1)이다. 스크립트는 이동 명령만 낸다.
             let Order::Move {
                 division,
                 destination,
-            } = command.order;
+            } = command.order
+            else {
+                panic!("the script gives move orders only");
+            };
             let _ = write!(
                 text,
                 " c={}:1:{}:{}",

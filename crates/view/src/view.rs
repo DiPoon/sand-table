@@ -3,7 +3,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use sim::{Division, DivisionId, FactionId, ProvinceId, State, UnitTypeId, World};
+use sim::{
+    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, ProvinceId, State,
+    UnitTypeId, World,
+};
 
 use crate::sight;
 
@@ -18,6 +21,34 @@ pub struct View {
     pub provinces: Vec<ProvinceView>,
     /// 보이는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<DivisionView>,
+    /// 자기 진영의 군. 군 번호의 오름차순. 다른 진영의 군은 싣지 않는다(operations-plan.md §5.13).
+    pub armies: Vec<ArmyView>,
+}
+
+/// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
+///
+/// 남은 지연 틱은 싣지 않는다. 틱마다 바뀌어 군 레코드가 틱마다 나가게 되기 때문이다.
+/// `ready_tick`을 싣고, 남은 틱은 클라이언트가 센다(operations-plan.md §9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArmyView {
+    /// 번호.
+    pub id: ArmyId,
+    /// 표시용 이름.
+    pub name: String,
+    /// 앉은 지휘관.
+    pub commander: Option<CommanderId>,
+    /// 지금 하는 일.
+    pub executing: Execution,
+    /// 실행 방식.
+    pub mode: Mode,
+    /// 이 틱부터 선과 실행을 따른다.
+    pub ready_tick: u64,
+    /// 전선. 번호의 오름차순.
+    pub front: Vec<ProvinceId>,
+    /// 공세선들. 맨 앞이 지금 것이다.
+    pub offensives: Vec<Vec<ProvinceId>>,
+    /// 물러날 선.
+    pub fallback: Vec<ProvinceId>,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -66,6 +97,13 @@ pub struct OwnDetails {
     pub progress: i64,
     /// 보급 수준(‰).
     pub supply: i32,
+    /// 속한 군.
+    pub army: Option<ArmyId>,
+    /// 서버가 정해 준 자리.
+    pub post: Option<ProvinceId>,
+    /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
+    /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
+    pub planning: i32,
 }
 
 impl View {
@@ -88,10 +126,17 @@ impl View {
             .filter(|d| d.faction == faction || seen[d.location.index()])
             .map(|d| DivisionView::of(d, d.faction == faction))
             .collect();
+        let armies = state
+            .armies
+            .iter()
+            .filter(|a| a.faction == faction)
+            .map(ArmyView::of)
+            .collect();
         View {
             tick: state.tick,
             provinces,
             divisions,
+            armies,
         }
     }
 
@@ -121,6 +166,9 @@ impl DivisionView {
             defense_role: _,
             path,
             progress,
+            army,
+            post,
+            planning,
         } = division;
         DivisionView {
             id: *id,
@@ -135,7 +183,44 @@ impl DivisionView {
                 path: path.iter().copied().collect(),
                 progress: *progress,
                 supply: *supply,
+                army: *army,
+                post: *post,
+                planning: planning_percent(*planning),
             }),
+        }
+    }
+}
+
+/// 계획 보너스를 상태의 단위(1/24‰)에서 %로 내림한다.
+pub fn planning_percent(planning: i32) -> i32 {
+    planning / 240
+}
+
+impl ArmyView {
+    fn of(army: &Army) -> ArmyView {
+        let Army {
+            id,
+            faction: _, // 자기 진영의 군만 실으므로 쓸 필요가 없다
+            name,
+            commander,
+            executing,
+            mode,
+            ready_tick,
+            redeploy: _, // 엔진의 안쪽 표시다. 화면에 뜻이 없다
+            front,
+            offensives,
+            fallback,
+        } = army;
+        ArmyView {
+            id: *id,
+            name: name.clone(),
+            commander: *commander,
+            executing: *executing,
+            mode: *mode,
+            ready_tick: *ready_tick,
+            front: front.clone(),
+            offensives: offensives.clone(),
+            fallback: fallback.clone(),
         }
     }
 }

@@ -30,4 +30,4 @@ pub mod pb {
 }
 
 /// 이 빌드가 말하는 프로토콜의 번호(protocol.md §1). 다르면 접속을 거부한다.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;

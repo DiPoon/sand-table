@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use sim::{Death, DivisionId, ProvinceId};
 
-use crate::view::{DivisionView, ProvinceView, View};
+use crate::view::{ArmyView, DivisionView, ProvinceView, View};
 
 /// 한 틱의 뷰를 다음 틱의 뷰로 바꾸는 차이.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct Delta {
     pub divisions: Vec<DivisionView>,
     /// 뷰에서 사라진 사단. 사단 번호 순.
     pub removed: Vec<Removed>,
+    /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순. 군은 사라지지 않는다.
+    pub armies: Vec<ArmyView>,
 }
 
 /// 프로빈스 하나의 새 값.
@@ -101,11 +103,25 @@ impl Delta {
                 }
             }
         }
+        // 군은 사라지지 않고 늘 같은 순서라, 번호가 같은 칸끼리 견준다. 앞 뷰에 없는 군(빈 뷰에서
+        // 시작한 경우)은 새로 싣는다.
+        let armies = current
+            .armies
+            .iter()
+            .filter(|army| {
+                previous
+                    .armies
+                    .binary_search_by_key(&army.id, |a| a.id)
+                    .map_or(true, |i| previous.armies[i] != **army)
+            })
+            .cloned()
+            .collect();
         Delta {
             tick: current.tick,
             provinces,
             divisions,
             removed,
+            armies,
         }
     }
 }
@@ -155,6 +171,12 @@ impl View {
             match self.divisions.binary_search_by_key(&new.id, |d| d.id) {
                 Ok(index) => self.divisions[index] = new.clone(),
                 Err(index) => self.divisions.insert(index, new.clone()),
+            }
+        }
+        for new in &delta.armies {
+            match self.armies.binary_search_by_key(&new.id, |a| a.id) {
+                Ok(index) => self.armies[index] = new.clone(),
+                Err(index) => self.armies.insert(index, new.clone()),
             }
         }
     }

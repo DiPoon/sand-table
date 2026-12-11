@@ -16,6 +16,18 @@ supply:
 vision:
   range: 1                    # provinces
 
+# The operational layer: armies hold front lines and push to offensive lines.
+operations:
+  army_size: 20               # divisions an army commands in full; above it the commander's effects shrink in proportion
+  order_delay: 4              # ticks between changing an army's lines or execution and the army following them
+  planning_max: 250           # permille; cap of the planning bonus
+  planning_gain: 30           # permille per day while waiting in place
+  planning_decay: 15          # permille per day while moving or fighting on the offensive
+  modes:                      # least organization and strength (permille) to set out again on the offensive
+    careful:    {min_org: 800, min_strength: 650}
+    balanced:   {min_org: 650, min_strength: 450}
+    aggressive: {min_org: 400, min_strength: 250}
+
 terrain:
   - {id: plains,   name: Plains,   move_cost: 1000, defense_bonus: 0,   combat_width: 80}
   - {id: forest,   name: Forest,   move_cost: 1500, defense_bonus: 150, combat_width: 70}

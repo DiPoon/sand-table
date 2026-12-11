@@ -7,6 +7,8 @@
 
 use core::fmt;
 
+use crate::id::{ArmyId, ProvinceId};
+use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 use crate::state::State;
 use crate::world::World;
 
@@ -26,7 +28,10 @@ impl State {
     /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
     ///
     /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
-    /// 타입·위치·병력, 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가.
+    /// 타입·위치·병력, 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
+    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
+    /// 한도 안이며, 사단의 군과 자리가
+    /// 세계에 있는가. 계획 보너스는 음수가 아니다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -40,6 +45,42 @@ impl State {
                 .is_some_and(|f| !known_faction(f.index()))
             {
                 return fail("province controller");
+            }
+        }
+
+        if self.armies.len() != world.armies.len() {
+            return fail("army count");
+        }
+        let known_province = |p: ProvinceId| p.index() < world.provinces.len();
+        for (index, (army, init)) in self.armies.iter().zip(&world.armies).enumerate() {
+            if army.id != ArmyId::from_index(index) || army.faction != init.faction {
+                return fail("army number or faction");
+            }
+            if army
+                .commander
+                .is_some_and(|c| c.index() >= world.commanders.len())
+            {
+                return fail("army commander");
+            }
+            let lines = core::iter::once(&army.front)
+                .chain(&army.offensives)
+                .chain(core::iter::once(&army.fallback));
+            if lines.flatten().any(|&p| !known_province(p)) {
+                return fail("army line");
+            }
+            // 전선은 번호의 오름차순이고 겹치지 않는다(따라가기가 이진 탐색에 기댄다). 줄의 길이와
+            // 공세선의 수는 명령이 지키는 한도 안이다. 전선은 점령을 따라 늘 수 있어 길이를 보지 않는다.
+            if army.front.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return fail("army front order");
+            }
+            let too_long = army
+                .offensives
+                .iter()
+                .any(|l| l.is_empty() || l.len() > MAX_LINE)
+                || army.offensives.len() > MAX_OFFENSIVE_LINES
+                || army.fallback.len() > MAX_LINE;
+            if too_long {
+                return fail("army line length");
             }
         }
 
@@ -61,6 +102,17 @@ impl State {
             }
             if !division.is_alive() {
                 return fail("division strength");
+            }
+            if let Some(army) = division.army {
+                let fits = self
+                    .army(army)
+                    .is_some_and(|a| a.faction == division.faction);
+                if !fits {
+                    return fail("division army");
+                }
+            }
+            if division.post.is_some_and(|p| !known_province(p)) || division.planning < 0 {
+                return fail("division post or planning");
             }
             // 경로의 한 걸음마다 앞 칸에서 이웃으로 들어갈 수 있어야 한다. 이동 단계가
             // 이것을 믿고 간선 비용을 찾는다.

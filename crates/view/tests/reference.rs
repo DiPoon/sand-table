@@ -34,7 +34,7 @@ use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
 };
 use sim::{Engine, FactionId, World};
-use view::{Delta, DivisionView, ProvinceView, RemoveReason, View};
+use view::{ArmyView, Delta, DivisionView, ProvinceView, RemoveReason, View};
 
 fn reference_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/views")
@@ -70,14 +70,40 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} path{}",
+            " own g{} u{} path{} army{} post{} plan{}",
             own.progress,
             own.supply,
-            path.join(",")
+            path.join(","),
+            own.army.map_or(0, |a| a.0),
+            own.post.map_or(-1, |p| i64::from(p.0)),
+            own.planning
         )
         .unwrap();
     }
     writeln!(text, " name={}", d.name).unwrap();
+}
+
+fn line(provinces: &[sim::ProvinceId]) -> String {
+    let ids: Vec<String> = provinces.iter().map(|p| p.0.to_string()).collect();
+    ids.join(",")
+}
+
+fn army_line(text: &mut String, a: &ArmyView) {
+    let offensives: Vec<String> = a.offensives.iter().map(|l| line(l)).collect();
+    writeln!(
+        text,
+        "a {} c{} x{} m{} r{} f{} o{} b{} name={}",
+        a.id.0,
+        a.commander.map_or(0, sim::CommanderId::get),
+        sim::codec::execution_code(a.executing),
+        sim::codec::mode_code(a.mode),
+        a.ready_tick,
+        line(&a.front),
+        offensives.join(";"),
+        line(&a.fallback),
+        a.name
+    )
+    .unwrap();
 }
 
 fn view_text(view: &View) -> String {
@@ -87,6 +113,9 @@ fn view_text(view: &View) -> String {
     }
     for d in &view.divisions {
         division_line(&mut text, d);
+    }
+    for a in &view.armies {
+        army_line(&mut text, a);
     }
     text
 }
@@ -105,6 +134,9 @@ fn delta_text(delta: &Delta) -> String {
             RemoveReason::OutOfSight => "out_of_sight",
         };
         writeln!(text, "x {} {reason}", r.division.0).unwrap();
+    }
+    for a in &delta.armies {
+        army_line(&mut text, a);
     }
     text
 }

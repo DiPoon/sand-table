@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- `protocol_version`이 다르면 접속을 거부한다. 1단계 값은 `1`.
+- `protocol_version`이 다르면 접속을 거부한다. 지금 값은 `2`(작전 계층의 명령과 군의 뷰가 들어왔다. 1단계는 `1`이었다).
 
 ## 2. 접속 흐름
 
@@ -35,7 +35,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 설명 |
 |---|---|---|
 | `Hello` | `protocol_version`, `match_id`, `faction`(키), `player_name`, `session_token`(선택) | 접속 후 첫 메시지여야 한다 |
-| `Command` | `client_seq`, `oneof { MoveDivision }` | `client_seq`는 클라이언트가 붙이는 번호. 결과 회신에 그대로 돌아온다 |
+| `Command` | `client_seq`, `oneof { MoveDivision, SetFrontLine, SetOffensiveLines, SetFallbackLine, SetExecution, SetCommander }` | `client_seq`는 클라이언트가 붙이는 번호. 결과 회신에 그대로 돌아온다 |
 | `StartMatch` | | `LOBBY` → `RUNNING`. 호스트만 |
 | `SetPause` | `paused` | 일시정지/재개. 누구나 |
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
@@ -44,16 +44,16 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status` | 접속 승인. `static`은 정적 데이터 전체 (프로빈스와 그 주·승점, 간선과 그 강·철도, 주, 지형, 유닛 타입, 진영과 그 수도, 데이터 해시) |
-| `Snapshot` | `tick`, `provinces[]`, `divisions[]` | 접속 직후 1회 |
-| `Delta` | `tick`, `provinces[]`, `divisions[]`, `removed[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다 |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status` | 접속 승인. `static`은 정적 데이터 전체 (프로빈스와 그 주·승점, 간선과 그 강·철도, 주, 지형, 유닛 타입, 진영과 그 수도, 지휘관, 데이터 해시) |
+| `Snapshot` | `tick`, `provinces[]`, `divisions[]`, `armies[]` | 접속 직후 1회 |
+| `Delta` | `tick`, `provinces[]`, `divisions[]`, `removed[]`, `armies[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
 | `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]` | 단계·일시정지·배속·호스트·참가자가 바뀔 때 전원에게 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
 
-1단계 명령은 하나다.
+사단에 내리는 명령 하나와 군에 내리는 명령 다섯이 있다.
 
 **`MoveDivision{division_id, destination}`** : 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)).
 
@@ -73,6 +73,29 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `LOBBY` 단계에서는 명령을 받지 않는다 (`MATCH_NOT_STARTED`).
 - 접수와 적용의 흐름은 [tick.md §4](tick.md).
 
+군에 내리는 명령([rules.md §9](rules.md#9-작전-계층), [operations-plan.md §5.12](operations-plan.md)). 명령은 그 군의 그 선 **전체**를 싣는다. 고친 부분만 보내지 않는다.
+
+| 명령 | 필드 | 뜻 |
+|---|---|---|
+| `SetFrontLine` | `army_id`, `provinces[]` | 군의 전선을 이 집합으로 바꾼다. 비어 있으면 지운다. 접촉 프로빈스가 아닌 것은 적용할 때 걸러진다 |
+| `SetOffensiveLines` | `army_id`, `lines[]`(줄마다 `provinces[]`) | 군의 공세선 전부를 바꾼다. 맨 앞이 지금 것이다. 비어 있으면 모두 지운다 |
+| `SetFallbackLine` | `army_id`, `provinces[]` | 군의 물러날 선을 바꾼다 |
+| `SetExecution` | `army_id`, `executing`, `mode` | 실행(전선 지키기, 공세, 물러나기)과 실행 방식(신중, 균형, 공격적) |
+| `SetCommander` | `army_id`, `commander` | 군에 지휘관을 앉힌다. 0이면 비운다. 같은 진영의 다른 군에 있던 지휘관이면 거기서 빠진다 |
+
+| 검사 (이 순서. 방의 단계와 대기 명령의 상한은 이동 명령과 같이 먼저 본다) | 거부 사유 |
+|---|---|
+| `executing`이나 `mode`가 `UNSPECIFIED`이거나 모르는 값, 지휘관 번호가 65,535를 넘음 | `MALFORMED` (서버가 메시지를 해석할 때) |
+| 군이 없거나 내 진영의 것이 아님 | `NOT_YOUR_ARMY` (둘을 구분하지 않는다) |
+| 한 줄이 프로빈스 256개를 넘음, 공세선이 8단계를 넘음, 빈 공세선이 있음 | `MALFORMED` |
+| 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
+| 통행할 수 없는 프로빈스가 들어 있음, 한 줄에 같은 프로빈스가 두 번 | `INVALID_LINE` |
+| 지휘관 ID가 없음 | `UNKNOWN_COMMANDER` |
+
+- **검증은 통제자를 보지 않는다.** 통제자에 따라 달라지는 것(전선에 남는 프로빈스, 공세와 물러나기의 후보)은 적용한 뒤에 걸러진다. 그래서 접수한 뒤 적용하기까지의 사이에 프로빈스의 주인이 바뀌어도 명령은 살아남는다.
+- 공세선을 긋는 데 전선이 먼저 있어야 한다는 것은 클라이언트의 조작 규칙이다. 시뮬레이션은 요구하지 않는다.
+- 선이나 실행을 바꾼 명령은 명령 전달 지연을 건다([rules.md §9.5](rules.md)). 군의 `ready_tick`이 뷰로 온다.
+
 ## 5. 스냅샷과 델타
 
 서버는 세션마다 "마지막으로 보낸 뷰"를 기억하고, 틱마다 새 뷰를 계산해 **달라진 레코드만** 보낸다. 뷰의 정의는 [state.md §6](state.md).
@@ -81,10 +104,11 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply` |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림) |
+| `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(줄마다 `provinces[]`), `fallback[]` |
 
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
-- `Delta.provinces[]`, `Delta.divisions[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에).
+- `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 군은 사라지지 않는다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다
   - `OUT_OF_SIGHT` : 시야에서 벗어남 (그 뒤의 생사는 알 수 없음)

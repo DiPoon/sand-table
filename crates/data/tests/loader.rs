@@ -37,8 +37,11 @@ map: m
 factions:
   - {id: west, name: West, capital: a, states: [s1]}
   - {id: east, name: East, capital: d, states: [s2]}
+armies:
+  - {id: wa, faction: west, name: West Army, commander: bold}
+  - {id: ea, faction: east, name: East Army}
 divisions:
-  - {faction: west, type: infantry, name: W1, at: b}
+  - {faction: west, type: infantry, name: W1, at: b, army: wa}
 ";
 
 /// 테스트마다 따로 쓰는 임시 디렉토리. 테스트는 나란히 돌므로 이름이 겹치지 않게 한다.
@@ -59,7 +62,7 @@ fn repo_data() -> PathBuf {
 /// 레포의 규칙과 유닛에, 주어진 맵과 시나리오를 더해 읽는다.
 fn load_with(map: &str, scenario: &str) -> Result<World, data::LoadError> {
     let dir = temp_dir();
-    for file in ["rules.yaml", "units.yaml"] {
+    for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
         fs::copy(repo_data().join(file), dir.join(file)).unwrap();
     }
     fs::write(dir.join("maps/m.yaml"), map).unwrap();
@@ -88,6 +91,43 @@ fn load_with_rules(file: &str, from: &str, to: &str) -> Result<World, data::Load
 fn province(world: &World, key: &str) -> ProvinceId {
     let index = world.provinces.iter().position(|p| p.key == key).unwrap();
     ProvinceId::from_index(index)
+}
+
+/// 군은 적힌 순서대로 1부터 번호를 받고, 지휘관은 키의 사전순으로 1부터다.
+#[test]
+fn armies_and_commanders() {
+    let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
+    let keys: Vec<&str> = w.commanders.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["bold", "planner", "steady"]);
+    assert_eq!(w.commanders[0].attack_bonus, 60);
+    let armies: Vec<(&str, u8, Option<u16>)> = w
+        .armies
+        .iter()
+        .map(|a| {
+            (
+                a.key.as_str(),
+                a.faction.get(),
+                a.commander.map(|c| c.get()),
+            )
+        })
+        .collect();
+    // 진영은 키의 사전순이라 east가 1, west가 2다.
+    assert_eq!(armies, [("wa", 2, Some(1)), ("ea", 1, None)]);
+    assert_eq!(w.initial_divisions[0].army, Some(sim::ArmyId(1)));
+    assert_eq!(w.rules.operations.army_size, 20);
+    assert_eq!(w.rules.operations.modes[2].min_org, 400);
+
+    // 군이 없는 시나리오도 읽힌다.
+    let plain = BASE_SCENARIO
+        .replace(
+            "  - {id: wa, faction: west, name: West Army, commander: bold}\n",
+            "",
+        )
+        .replace("  - {id: ea, faction: east, name: East Army}\n", "")
+        .replace("armies:\n", "")
+        .replace(", army: wa", "");
+    let w = load_with(BASE_MAP, &plain).unwrap();
+    assert!(w.armies.is_empty() && w.initial_divisions[0].army.is_none());
 }
 
 #[test]
@@ -235,6 +275,48 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         // 아래는 옛 Go 테스트에 없던 경우다.
         (
+            "unknown army",
+            "at: b, army: wa}",
+            "at: b, army: zz}",
+            r#"division "W1": unknown army "zz""#,
+            true,
+        ),
+        (
+            "army of another faction",
+            "at: b, army: wa}",
+            "at: b, army: ea}",
+            r#"division "W1": army "ea" belongs to another faction"#,
+            true,
+        ),
+        (
+            "unknown commander",
+            "commander: bold}",
+            "commander: nobody}",
+            r#"army "wa": unknown commander "nobody""#,
+            true,
+        ),
+        (
+            "army of an unknown faction",
+            "{id: ea, faction: east,",
+            "{id: ea, faction: north,",
+            r#"army "ea": unknown faction "north""#,
+            true,
+        ),
+        (
+            "duplicate army",
+            "{id: ea, faction: east,",
+            "{id: wa, faction: east,",
+            r#"army: duplicate id "wa""#,
+            true,
+        ),
+        (
+            "one commander for two armies",
+            "  - {id: wa, faction: west, name: West Army, commander: bold}",
+            "  - {id: wa, faction: west, name: West Army, commander: bold}\n  - {id: wb, faction: west, name: B, commander: bold}",
+            r#"army "wb": its commander already leads another army of the faction"#,
+            true,
+        ),
+        (
             "duplicate province",
             "  - {id: b, name: B,",
             "  - {id: a, name: B,",
@@ -341,8 +423,8 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "division on enemy ground",
-            "at: b}",
-            "at: c}",
+            "at: b,",
+            "at: c,",
             "its faction controls",
             true,
         ),
@@ -408,6 +490,24 @@ fn bad_rules_are_refused() {
             r#"unit type "infantry": speed = 0 out of range"#,
         ),
         ("units.yaml", "width: 20", "widht: 20", "unknown field"),
+        (
+            "rules.yaml",
+            "army_size: 20",
+            "army_size: 0",
+            "operations.army_size = 0 out of range",
+        ),
+        (
+            "rules.yaml",
+            "order_delay: 4",
+            "order_delay: -1",
+            "operations.order_delay = -1 out of range",
+        ),
+        (
+            "rules.yaml",
+            "careful:    {min_org: 800,",
+            "careful:    {min_org: 1800,",
+            "operations.modes.careful.min_org = 1800 out of range",
+        ),
         // 범위 검사의 하한을 계산하다 넘치지 않는다(멈추지 않고 오류로 알린다).
         (
             "rules.yaml",

@@ -8,8 +8,10 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use sim::testkit::{Script, grid};
-use sim::{Encoder, Engine, State, World};
+use sim::testkit::{Script, add_army, grid};
+use sim::{
+    ArmyId, Command, Encoder, Engine, Execution, FactionId, Mode, Order, ProvinceId, State, World,
+};
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
 /// 사단의 5‰에 새 명령을 주며 `step`만 잰다. 명령을 만드는 시간은 재지 않는다.
@@ -53,6 +55,103 @@ fn step(c: &mut Criterion) {
     bench_step(c, "step/10k", grid(125, 80, 4, 1250));
 }
 
+/// 작전 계층의 벤치(docs/operations-plan.md §7): 프로빈스 1,000개(40 × 25 격자)에 사단 300개를
+/// 군 15개(진영 셋 × 다섯)로 묶고, 모든 군이 공세 중인 판.
+///
+/// 진영은 세로 띠 셋이다(x 0~13, 14~26, 27~39). 군마다 오른쪽 이웃 진영과의 국경 다섯 칸을 전선으로
+/// 맡고(마지막 진영은 왼쪽 이웃과), 두 칸 너머의 같은 줄을 공세선으로 긋고, 틱 1에 공세를
+/// 실행한다(틱 1의 명령에는 지연이 없다).
+fn operations_world() -> (World, Vec<Command>) {
+    let mut world = grid(40, 25, 3, 100);
+    let mut commands = Vec::new();
+    // (진영, 전선의 열, 공세선의 열)
+    let fronts = [(0, 13, 15), (1, 26, 28), (2, 27, 25)];
+    for (f, front_x, target_x) in fronts {
+        for k in 0..5 {
+            let army = add_army(&mut world, f, "Army");
+            let rows = (k * 5)..(k * 5 + 5);
+            let column = |x: usize| -> Vec<ProvinceId> {
+                rows.clone()
+                    .map(|y| ProvinceId::from_index(y * 40 + x))
+                    .collect()
+            };
+            let faction = FactionId::from_index(f);
+            let order = |order| Command { faction, order };
+            commands.push(order(Order::SetFrontLine {
+                army,
+                provinces: column(front_x),
+            }));
+            commands.push(order(Order::SetOffensiveLines {
+                army,
+                lines: vec![column(target_x)],
+            }));
+            commands.push(order(Order::SetExecution {
+                army,
+                executing: Execution::Offensive,
+                mode: Mode::Aggressive,
+            }));
+        }
+    }
+    // 진영마다 사단 100개를 번호 순으로 20개씩 다섯 군에.
+    let mut seen = [0usize; 3];
+    for d in &mut world.initial_divisions {
+        let f = d.faction.index();
+        let army = u32::try_from(f * 5 + seen[f] / 20 + 1).expect("작다");
+        d.army = Some(ArmyId(army));
+        seen[f] += 1;
+    }
+    (world, commands)
+}
+
+/// 작전 계층의 틱. 공세를 실행한 판을 50틱 돌린 뒤 51~250틱을 잰다(200번마다 되돌린다).
+/// 가장 긴 틱은 criterion이 재지 않으므로, 처음 720틱(선을 처음 긋는 틱 1 포함)을 한 번 돌려
+/// 평균과 가장 긴 틱을 찍는다.
+fn operations(c: &mut Criterion) {
+    let (world, commands) = operations_world();
+    let mut engine = Engine::new(world);
+    let mut warm = engine.initial_state(42);
+    let mut longest = (Duration::ZERO, 0);
+    let mut total = Duration::ZERO;
+    let mut run = warm.clone();
+    for tick in 0..720 {
+        let input = if tick == 0 { commands.as_slice() } else { &[] };
+        let start = Instant::now();
+        engine.step(&mut run, input);
+        let took = start.elapsed();
+        total += took;
+        if took > longest.0 {
+            longest = (took, run.tick);
+        }
+        if tick == 49 {
+            warm = run.clone();
+        }
+    }
+    println!(
+        "operations/1k: 720 ticks, mean {:?}, longest {:?} at tick {}",
+        total / 720,
+        longest.0,
+        longest.1
+    );
+
+    let mut state = warm.clone();
+    let mut ticks = 0;
+    c.bench_function("step/operations-1k", |b| {
+        b.iter_custom(|iterations| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iterations {
+                if ticks == 200 {
+                    (state, ticks) = (warm.clone(), 0);
+                }
+                let start = Instant::now();
+                black_box(engine.step(&mut state, &[]));
+                total += start.elapsed();
+                ticks += 1;
+            }
+            total
+        });
+    });
+}
+
 /// 해시와 스냅샷을 잴 상태: 1만 칸 격자를 100틱 돌린 것.
 fn bench_state() -> State {
     let world = grid(125, 80, 4, 1250);
@@ -81,5 +180,5 @@ fn hash_and_snapshot(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, step, hash_and_snapshot);
+criterion_group!(benches, step, operations, hash_and_snapshot);
 criterion_main!(benches);

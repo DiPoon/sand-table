@@ -619,3 +619,142 @@ input {
   border: none;
   padding: 4px 12px;
 }
+
+/* ---- Army bar (docs/operations-plan.md section 5.14): a strip below the map ---- */
+.armybar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.armybar[hidden] {
+  display: none;
+}
+.army-cards,
+.army-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.army-actions[hidden] {
+  display: none;
+}
+.army {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 112px;
+  padding: 4px 8px;
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--army, var(--accent));
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.army.selected {
+  border-color: var(--army, var(--accent));
+  box-shadow: 0 0 0 2px var(--army, var(--accent));
+}
+.army.waiting .army-exec::after {
+  content: " …";
+}
+.army-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.army-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--army, var(--accent));
+}
+.army-commander,
+.army-line {
+  font-size: 11px;
+  color: var(--muted);
+}
+.army-line {
+  display: flex;
+  gap: 6px;
+}
+.army-exec {
+  color: var(--text);
+}
+.army-exec.exec-2 {
+  color: #ff8a7a;
+}
+.army-exec.exec-3 {
+  color: #9fd0ff;
+}
+.army-delay {
+  font-size: 11px;
+  color: var(--accent);
+}
+.tools,
+.run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.run {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.army-actions button {
+  padding: 5px 9px;
+  border-radius: 5px;
+}
+.tool kbd {
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.tool[aria-pressed="true"],
+.run button.active {
+  background: var(--accent);
+  color: #1b1d21;
+  border-color: var(--accent);
+}
+.tool[aria-pressed="true"] kbd {
+  color: #1b1d21;
+  border-color: #1b1d21;
+}
+.tool.chain[hidden] {
+  display: none;
+}
+.run .select {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.run select {
+  font: inherit;
+  max-width: 170px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 6px;
+}
+canvas.map.drawing {
+  cursor: crosshair;
+}

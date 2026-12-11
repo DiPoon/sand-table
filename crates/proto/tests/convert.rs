@@ -9,13 +9,16 @@
 use std::path::Path;
 
 use proto::convert::{
-    delta_from_message, delta_message, order_from_message, snapshot_message, static_data,
-    view_from_message,
+    delta_from_message, delta_message, order_from_message, order_message, snapshot_message,
+    static_data, view_from_message,
 };
 use proto::pb;
-use sim::{DivisionId, FactionId, Order, ProvinceId, UnitTypeId};
+use sim::{
+    ArmyId, CommanderId, DivisionId, Execution, FactionId, Mode, Order, ProvinceId, UnitTypeId,
+};
 use view::{
-    Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed, View,
+    ArmyView, Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed,
+    View,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -32,7 +35,25 @@ fn division(id: u32, own: bool) -> DivisionView {
             path: vec![ProvinceId(7), ProvinceId(8)],
             progress: 9,
             supply: 10,
+            army: Some(ArmyId(20)),
+            post: Some(ProvinceId(21)),
+            planning: 22,
         }),
+    }
+}
+
+fn army(id: u32, executing: Execution, mode: Mode) -> ArmyView {
+    let p = ProvinceId;
+    ArmyView {
+        id: ArmyId(id),
+        name: format!("Army {id}"),
+        commander: CommanderId::new(23),
+        executing,
+        mode,
+        ready_tick: 24,
+        front: vec![p(25), p(26)],
+        offensives: vec![vec![p(27)], vec![p(28), p(29)]],
+        fallback: vec![p(30), p(31)],
     }
 }
 
@@ -50,6 +71,10 @@ fn a_view_survives_the_wire() {
         tick: 11,
         provinces: vec![province(1), province(0), province(2)],
         divisions: vec![division(12, true), division(13, false)],
+        armies: vec![
+            army(32, Execution::Offensive, Mode::Careful),
+            army(33, Execution::Fallback, Mode::Aggressive),
+        ],
     };
     assert_eq!(view_from_message(&snapshot_message(&view)).unwrap(), view);
 }
@@ -73,6 +98,7 @@ fn a_delta_survives_the_wire() {
                 reason: RemoveReason::OutOfSight,
             },
         ],
+        armies: vec![army(34, Execution::Hold, Mode::Balanced)],
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
 }
@@ -83,9 +109,11 @@ fn a_foreign_division_carries_no_private_fields() {
         tick: 1,
         provinces: Vec::new(),
         divisions: vec![division(1, false)],
+        armies: Vec::new(),
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
+    assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
 }
 
 #[test]
@@ -111,6 +139,67 @@ fn a_move_order_comes_off_the_wire() {
     assert_eq!(order_from_message(&empty), None);
 }
 
+/// 군에 내리는 명령 다섯이 와이어를 오간다. 실행과 실행 방식의 `UNSPECIFIED`나 모르는 값,
+/// 지휘관 번호의 폭을 넘는 값은 해석할 수 없는 명령이다.
+#[test]
+fn operation_orders_survive_the_wire() {
+    let p = ProvinceId;
+    let orders = [
+        Order::SetFrontLine {
+            army: ArmyId(1),
+            provinces: vec![p(2), p(3)],
+        },
+        Order::SetOffensiveLines {
+            army: ArmyId(4),
+            lines: vec![vec![p(5)], vec![p(6), p(7)]],
+        },
+        Order::SetFallbackLine {
+            army: ArmyId(8),
+            provinces: vec![p(9), p(10)],
+        },
+        Order::SetExecution {
+            army: ArmyId(11),
+            executing: Execution::Fallback,
+            mode: Mode::Careful,
+        },
+        Order::SetCommander {
+            army: ArmyId(12),
+            commander: CommanderId::new(13),
+        },
+        Order::SetCommander {
+            army: ArmyId(14),
+            commander: None,
+        },
+    ];
+    for order in orders {
+        let command = pb::Command {
+            client_seq: 1,
+            cmd: Some(order_message(&order)),
+        };
+        assert_eq!(order_from_message(&command), Some(order));
+    }
+    let execution = |executing, mode| pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::SetExecution(pb::SetExecution {
+            army_id: 1,
+            executing,
+            mode,
+        })),
+    };
+    assert_eq!(order_from_message(&execution(0, 1)), None);
+    assert_eq!(order_from_message(&execution(1, 0)), None);
+    assert_eq!(order_from_message(&execution(9, 1)), None);
+    assert!(order_from_message(&execution(1, 1)).is_some());
+    let commander = pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::SetCommander(pb::SetCommander {
+            army_id: 1,
+            commander: 70_000,
+        })),
+    };
+    assert_eq!(order_from_message(&commander), None);
+}
+
 /// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {
@@ -123,6 +212,17 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.unit_types.len(), world.unit_types.len());
     assert_eq!(message.states.len(), world.regions.len());
     assert_eq!(message.factions.len(), world.factions.len());
+    // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
+    let commanders: Vec<(&str, i64)> = message
+        .commanders
+        .iter()
+        .map(|c| (c.key.as_str(), c.attack_bonus))
+        .collect();
+    assert_eq!(commanders, [("bold", 60), ("planner", 0), ("steady", 0)]);
+    assert_eq!(message.commanders[2].defense_bonus, 50);
+    assert_eq!(message.commanders[1].planning_max_bonus, 100);
+    assert_eq!(message.commanders[0].planning_gain_bonus, 200);
+    assert_eq!(message.commanders[0].mode_shift, -100);
 
     let edge_ends: usize = world.provinces.iter().map(|p| p.edges.len()).sum();
     assert_eq!(message.edges.len() * 2, edge_ends);

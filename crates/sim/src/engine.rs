@@ -5,12 +5,14 @@ use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
-use crate::id::{DivisionId, FactionId, ProvinceId};
+use crate::front::{self, Capture, FrontScratch};
+use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
 use crate::movement;
 use crate::occupancy::Occupancy;
+use crate::operations::{self, OperationsScratch};
 use crate::path::Pathfinder;
 use crate::recovery;
-use crate::state::{Division, ProvinceState, State};
+use crate::state::{Army, Division, Execution, Mode, ProvinceState, State};
 use crate::supply::{self, SupplyMap};
 use crate::world::World;
 
@@ -25,13 +27,21 @@ pub struct Engine {
     occupancy: Occupancy,
     supply: SupplyMap,
     combat: CombatScratch,
+    operations: OperationsScratch,
+    fronts: FrontScratch,
+    /// 이번 틱의 이동 단계에서 통제자가 바뀐 프로빈스.
+    captures: Vec<Capture>,
 }
 
-/// 검증을 통과한 이동 명령: 어느 사단(칸 번호)이 어떤 경로를 받는가.
-/// 경로가 비어 있으면 멈추라는 명령이다.
-struct Accepted {
-    division: usize,
-    path: VecDeque<ProvinceId>,
+/// 검증을 통과한 명령에서 적용할 것.
+enum Accepted {
+    /// 이동 명령: 어느 사단(칸 번호)이 어떤 경로를 받는가. 경로가 비어 있으면 멈추라는 명령이다.
+    Move {
+        division: usize,
+        path: VecDeque<ProvinceId>,
+    },
+    /// 군에 내린 명령. 명령 그대로 [`operations::apply`]가 적용한다.
+    Operation,
 }
 
 impl Engine {
@@ -44,6 +54,9 @@ impl Engine {
             occupancy: Occupancy::new(provinces, factions),
             supply: SupplyMap::new(provinces, factions),
             combat: CombatScratch::new(provinces),
+            operations: OperationsScratch::new(),
+            fronts: FrontScratch::new(provinces, factions),
+            captures: Vec::new(),
             world,
         }
     }
@@ -53,7 +66,8 @@ impl Engine {
         &self.world
     }
 
-    /// 시나리오의 처음 상태를 만든다. 사단은 시나리오에 적힌 순서로 번호 1, 2, …를 받는다.
+    /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
+    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다.
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
@@ -84,9 +98,30 @@ impl Engine {
                     defense_role: None,
                     path: VecDeque::new(),
                     progress: 0,
+                    army: init.army,
+                    post: None,
+                    planning: 0,
                 }
             })
             .collect::<Vec<_>>();
+        let armies = world
+            .armies
+            .iter()
+            .enumerate()
+            .map(|(index, init)| Army {
+                id: ArmyId::from_index(index),
+                faction: init.faction,
+                name: init.name.clone(),
+                commander: init.commander,
+                executing: Execution::Hold,
+                mode: Mode::Balanced,
+                ready_tick: 0,
+                redeploy: false,
+                front: Vec::new(),
+                offensives: Vec::new(),
+                fallback: Vec::new(),
+            })
+            .collect();
         let next_division_id =
             u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
         let mut state = State {
@@ -95,6 +130,7 @@ impl Engine {
             next_division_id,
             provinces,
             divisions,
+            armies,
         };
 
         self.supply.refresh(world, &state.provinces);
@@ -113,11 +149,13 @@ impl Engine {
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
     fn check(&mut self, state: &State, command: &Command) -> Result<Accepted, RejectReason> {
-        match command.order {
-            Order::Move {
+        match &command.order {
+            &Order::Move {
                 division,
                 destination,
             } => self.check_move(state, command.faction, division, destination),
+            order => operations::check(&self.world, state, command.faction, order)
+                .map(|()| Accepted::Operation),
         }
     }
 
@@ -145,7 +183,7 @@ impl Engine {
         }
         if destination == d.location {
             // 목적지가 지금 위치면 멈추라는 명령이다.
-            return Ok(Accepted {
+            return Ok(Accepted::Move {
                 division: index,
                 path: VecDeque::new(),
             });
@@ -154,13 +192,13 @@ impl Engine {
             .pathfinder
             .find(&self.world, d.location, destination)
             .ok_or(RejectReason::NoPath)?;
-        Ok(Accepted {
+        Ok(Accepted::Move {
             division: index,
             path,
         })
     }
 
-    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6).
+    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6a).
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
@@ -174,17 +212,43 @@ impl Engine {
         for (index, command) in commands.iter().enumerate() {
             match self.check(state, command) {
                 Err(reason) => result.rejections.push(Rejection { index, reason }),
-                Ok(accepted) => apply_move(&mut state.divisions[accepted.division], accepted.path),
+                Ok(Accepted::Move { division, path }) => {
+                    apply_move(&mut state.divisions[division], path);
+                }
+                Ok(Accepted::Operation) => operations::apply(&self.world, state, &command.order),
             }
         }
 
-        // 2.3 ~ 2.6
+        // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
+        operations::deploy(
+            &self.world,
+            state,
+            &mut self.operations,
+            &mut self.pathfinder,
+        );
+
+        // 2.3 이동과 점령, 2.3a 전선
         self.occupancy.recount(state);
-        movement::run(&self.world, state, &mut self.occupancy);
+        movement::run(&self.world, state, &mut self.occupancy, &mut self.captures);
+        self.captures.sort_unstable();
+        front::follow(&self.world, state, &self.captures, &mut self.fronts);
+        operations::end_offensives(state);
+
+        // 2.4 ~ 2.6
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);
-        combat::run(&self.world, state, &mut self.combat, &mut self.occupancy);
+        combat::run(
+            &self.world,
+            state,
+            &mut self.combat,
+            &mut self.occupancy,
+            &self.operations,
+        );
         recovery::run(&self.world, state);
 
+        // 2.6a 계획 보너스
+        operations::planning(&self.world, state, &self.operations);
+
+        operations::mark_losses(state);
         remove_dead(state, &mut result.deaths);
         result
     }
@@ -225,7 +289,7 @@ impl Engine {
 
 /// 새 경로를 준다. 새 경로의 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르면(멈춤
 /// 포함) 진행도를 0으로 되돌리고 공격 자리도 지운다(rules.md §1).
-fn apply_move(division: &mut Division, path: VecDeque<ProvinceId>) {
+pub(crate) fn apply_move(division: &mut Division, path: VecDeque<ProvinceId>) {
     if path.is_empty() || division.next_province() != path.front().copied() {
         division.progress = 0;
         division.attack_role = None;

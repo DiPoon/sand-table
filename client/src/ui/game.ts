@@ -1,12 +1,33 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { CommandStatus, type CommandResult, MatchPhase, type Error as ServerError } from "../gen/sandtable/v1/sandtable_pb";
+import {
+  CommandStatus,
+  type CommandResult,
+  type Execution,
+  type ExecutionMode,
+  MatchPhase,
+  type Error as ServerError,
+} from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
-import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
+import { clearSession, type CommandCmd, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
+import {
+  between,
+  commanderCommand,
+  eraseResult,
+  executionCommand,
+  lineAt,
+  type Lines,
+  type Orders,
+  Plans,
+  Stroke,
+  type Tool,
+  withoutReached,
+} from "../ops";
 import { type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Change, type StaticInfo, Store } from "../store";
 import { S } from "../strings";
+import { ArmyBar } from "./armies";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
@@ -39,13 +60,34 @@ export class Game {
   private readonly panel: InfoPanel;
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
+  private readonly armyBar: ArmyBar;
+  private readonly hint: HTMLElement;
   private readonly banner: HTMLElement;
   private conn: ConnState = "connecting";
   private lost = false; // the connection dropped and we are trying to get it back
   private geo: MapGeometry | null = null;
   private mapOf: StaticInfo | null = null;
   private fitted = false;
-  private hl: Highlight = { province: -1, hover: -1, selected: this.selected, pending: [], mode: "political" };
+  private hl: Highlight = {
+    province: -1,
+    hover: -1,
+    selected: this.selected,
+    pending: [],
+    mode: "political",
+    armies: [],
+    army: 0,
+    stroke: null,
+  };
+  /** Lines and orders sent to armies and not yet in the view. */
+  readonly plans = new Plans();
+  /** The selected army (0 = none), the drawing tool, and whether new offensive lines are chained. */
+  army = 0;
+  tool: Tool | null = null;
+  chain = false;
+  private stroke: Stroke | null = null;
+  private strokeLast: Point | null = null; // world point of the last pointer event of the stroke
+  private strokeFrom: Point | null = null; // screen point where the stroke started
+  private strokeMoved = 0; // the farthest the pointer got from strokeFrom, in pixels
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -67,7 +109,18 @@ export class Game {
     this.canvas = el("canvas", "map", wrap);
     this.renderer = new Renderer(this.canvas);
     this.panel = new InfoPanel(wrap, { selectDivision: (id) => this.selectOnly(id) });
-    el("div", "hint", wrap, S.hintSelect);
+    this.hint = el("div", "hint", wrap, S.hintSelect);
+    // Below the map, not over it: the map fits the space above the bar.
+    this.armyBar = new ArmyBar(this.root, {
+      select: (army) => this.selectArmy(army),
+      tool: (tool) => this.setTool(tool),
+      chain: (on) => {
+        this.chain = on;
+        this.updateArmies();
+      },
+      execute: (army, executing, mode) => this.execute(army, executing, mode),
+      commander: (army, commander) => this.seat(army, commander),
+    });
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
@@ -105,6 +158,10 @@ export class Game {
         click: (p, shift) => this.click(p, shift),
         rightClick: (p) => this.order(p),
         key: (e) => this.key(e),
+        drawing: () => this.tool !== null && this.army !== 0,
+        strokeStart: (p, shift) => this.strokeStart(p, shift),
+        strokeMove: (p) => this.strokeMove(p),
+        strokeEnd: (p) => this.strokeEnd(p),
       }),
     );
 
@@ -132,11 +189,159 @@ export class Game {
       for (const [seq, p] of this.pending) {
         if (p.applyTick >= 0 && this.store.tick >= p.applyTick) this.pending.delete(seq);
       }
-      if (c === "snapshot") this.pending.clear(); // a reconnect: earlier results will not come
+      if (c === "snapshot") {
+        this.pending.clear(); // a reconnect: earlier results will not come
+        this.plans.clear();
+      }
+      this.plans.reached(this.store.tick);
       this.syncPending();
+      if (this.army && !this.store.army(this.army)) this.selectArmy(0);
     }
     this.updatePanel();
     this.updateChrome();
+    this.updateArmies();
+    this.requestDraw();
+  }
+
+  // ---- Armies and lines (docs/operations-plan.md section 5.14) ----
+
+  /** The army bar and the lines drawn on the map follow the store and what was sent. */
+  private updateArmies() {
+    const shown = !this.armyBar.root.hidden;
+    this.armyBar.update(this.store, { selected: this.army, tool: this.tool, chain: this.chain, plans: this.plans });
+    if (shown !== !this.armyBar.root.hidden) {
+      // The bar takes room from the map when it appears (with the first snapshot): fit the map again.
+      this.fitted = false;
+      this.layout();
+    }
+    this.hl.army = this.army;
+    // The map draws the lines new commands are built on: an offensive line at the front that the
+    // faction already holds whole is left out, here as in linesOf, so that what is drawn is what
+    // the eraser can click and what a new stroke builds on.
+    const faction = this.store.factionId;
+    this.hl.armies = this.store.armies.map((a) => {
+      const pending = this.plans.pendingLines(a.id);
+      if (pending.offensives) {
+        const all = { front: [], offensives: pending.offensives, fallback: [] };
+        pending.offensives = withoutReached(all, this.store, faction).offensives;
+      }
+      return {
+        id: a.id,
+        faction,
+        lines: withoutReached({ front: a.front, offensives: a.offensives, fallback: a.fallback }, this.store, faction),
+        pending,
+      };
+    });
+    this.hint.textContent = this.tool ? S.hintTool[this.tool] : S.hintSelect;
+    this.canvas.classList.toggle("drawing", this.tool !== null);
+  }
+
+  selectArmy(army: number) {
+    this.army = army;
+    if (!army) this.tool = null;
+    this.updateArmies();
+    this.requestDraw();
+  }
+
+  setTool(tool: Tool | null) {
+    if (tool && !this.army) {
+      this.toasts.show(S.needArmy);
+      return;
+    }
+    this.tool = tool;
+    this.updateArmies();
+  }
+
+  /**
+   * The army's lines as they will be once what was sent is applied, without
+   * offensive lines already taken whole: new commands are built on these.
+   */
+  linesOf(army: number): Lines | null {
+    const a = this.store.army(army);
+    return a ? withoutReached(this.plans.lines(a), this.store, this.store.factionId) : null;
+  }
+
+  /** The army's execution, mode and commander, with what was sent laid over them. */
+  ordersOf(army: number): Orders | null {
+    const a = this.store.army(army);
+    return a ? this.plans.orders(a) : null;
+  }
+
+  private sendToArmy(army: number, cmd: CommandCmd, change: { lines?: Partial<Lines>; orders?: Partial<Orders> }) {
+    const seq = this.session.command(cmd);
+    if (!seq) {
+      this.toasts.show(S.conn.closed, "error");
+      return;
+    }
+    this.plans.sent(seq, army, change);
+    this.updateArmies();
+    this.requestDraw();
+  }
+
+  execute(army: number, executing: Execution, mode: ExecutionMode) {
+    this.sendToArmy(army, executionCommand(army, executing, mode), { orders: { executing, mode } });
+  }
+
+  seat(army: number, commander: number) {
+    this.sendToArmy(army, commanderCommand(army, commander), { orders: { commander } });
+  }
+
+  private world(p: Point): Point {
+    return this.cam.toWorld(p);
+  }
+
+  private strokeStart(p: Point, shift: boolean) {
+    const lines = this.linesOf(this.army);
+    if (!this.geo || !this.tool || !lines) return;
+    // An offensive line needs a front first; one just drawn and not yet applied counts.
+    if (this.tool === "offensive" && lines.front.length === 0) {
+      this.toasts.show(S.needFront);
+      return;
+    }
+    const extend = shift || (this.tool === "offensive" && this.chain);
+    this.stroke = new Stroke(this.tool, this.store, this.geo.sites, this.army, this.store.factionId, lines, extend);
+    this.strokeLast = this.world(p);
+    this.strokeFrom = p;
+    this.strokeMoved = 0;
+    this.stroke.add(this.geo.find(this.strokeLast), this.strokeLast);
+    this.showStroke();
+  }
+
+  private strokeMove(p: Point) {
+    if (!this.stroke || !this.geo || !this.strokeLast) return;
+    const to = this.world(p);
+    if (this.strokeFrom) this.strokeMoved = Math.max(this.strokeMoved, Math.hypot(p.x - this.strokeFrom.x, p.y - this.strokeFrom.y));
+    // Every cell between two pointer events, not only the cell under each.
+    for (const q of between(this.strokeLast, to, this.geo.typical / 4)) this.stroke.add(this.geo.find(q), q);
+    this.strokeLast = to;
+    this.showStroke();
+  }
+
+  private strokeEnd(p: Point) {
+    const stroke = this.stroke;
+    if (!stroke) return;
+    this.strokeMove(p);
+    const moved = this.strokeMoved;
+    this.stroke = null;
+    this.strokeLast = null;
+    this.strokeFrom = null;
+    this.hl.stroke = null;
+    let done: ReturnType<Stroke["finish"]> = null;
+    const lines = this.linesOf(stroke.army);
+    if (stroke.tool === "erase" && lines && this.geo) {
+      const hit = lineAt(p, lines, (q) => this.cam.toScreen(this.geo!.sites[q]), 12);
+      done = eraseResult(stroke, lines, hit, moved);
+    } else {
+      done = stroke.finish();
+    }
+    if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
+    else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");
+    this.requestDraw();
+  }
+
+  private showStroke() {
+    const s = this.stroke;
+    this.hl.stroke = s ? { tool: s.tool, army: s.army, provinces: s.provinces } : null;
     this.requestDraw();
   }
 
@@ -182,6 +387,9 @@ export class Game {
     const hit = this.renderer.hit(p);
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
+      // A division of an army selects its army too.
+      const army = this.store.division(id)!.army;
+      if (army) this.selectArmy(army);
       if (!shift) {
         this.selected.clear();
         this.selected.add(id);
@@ -237,6 +445,13 @@ export class Game {
     const p = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
       if (p) p.applyTick = Number(r.applyTick);
+      this.plans.accepted(r.clientSeq, Number(r.applyTick));
+      return;
+    }
+    if (this.plans.rejected(r.clientSeq)) {
+      this.updateArmies();
+      this.requestDraw();
+      this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
       return;
     }
     // Rejected on receipt, or (rarely) later when it was applied.
@@ -260,8 +475,13 @@ export class Game {
 
   private key(e: KeyboardEvent) {
     const status = this.store.status;
+    const tools: Record<string, Tool> = { f: "front", g: "offensive", b: "fallback", x: "erase" };
     if (e.key === "Escape") {
-      this.clearSelection();
+      if (this.tool) this.setTool(null);
+      else this.clearSelection();
+    } else if (tools[e.key.toLowerCase()]) {
+      const tool = tools[e.key.toLowerCase()];
+      this.setTool(this.tool === tool ? null : tool);
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });
@@ -289,7 +509,14 @@ export class Game {
     const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
-    this.canvas.style.cursor = own || (hit && "overflow" in hit) ? "pointer" : this.selected.size > 0 && id >= 0 ? "crosshair" : "";
+    this.canvas.style.cursor =
+      this.tool && this.army
+        ? "crosshair"
+        : own || (hit && "overflow" in hit)
+          ? "pointer"
+          : this.selected.size > 0 && id >= 0
+            ? "crosshair"
+            : "";
     if (id !== this.hl.hover) {
       this.hl.hover = id;
       this.requestDraw();

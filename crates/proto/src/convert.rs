@@ -11,11 +11,12 @@
 use std::fmt;
 
 use sim::{
-    DivisionId, Edge, Faction, FactionId, Order, Province, ProvinceId, Region, River, Terrain,
-    UnitType, UnitTypeId, World,
+    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Order,
+    Province, ProvinceId, Region, River, Terrain, UnitType, UnitTypeId, World,
 };
 use view::{
-    Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed, View,
+    ArmyView, Delta, DivisionView, OwnDetails, ProvinceUpdate, ProvinceView, RemoveReason, Removed,
+    View,
 };
 
 use crate::pb;
@@ -37,6 +38,8 @@ pub fn static_data(world: &World) -> pb::StaticData {
         factions,
         initial_control: _, // 지금의 통제는 뷰가 싣는다
         initial_divisions: _,
+        commanders,
+        armies: _, // 군은 자기 진영에만 보이므로 뷰가 싣는다
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {
@@ -54,6 +57,105 @@ pub fn static_data(world: &World) -> pb::StaticData {
         edges,
         factions: factions.iter().map(faction_message).collect(),
         states: regions.iter().map(region_message).collect(),
+        commanders: commanders.iter().map(commander_message).collect(),
+    }
+}
+
+fn commander_message(commander: &Commander) -> pb::Commander {
+    let Commander {
+        key,
+        name,
+        attack_bonus,
+        defense_bonus,
+        planning_max_bonus,
+        planning_gain_bonus,
+        mode_shift,
+    } = commander;
+    pb::Commander {
+        key: key.clone(),
+        name: name.clone(),
+        attack_bonus: *attack_bonus,
+        defense_bonus: *defense_bonus,
+        planning_max_bonus: *planning_max_bonus,
+        planning_gain_bonus: *planning_gain_bonus,
+        mode_shift: *mode_shift,
+    }
+}
+
+/// 실행을 와이어의 값으로.
+pub fn execution_message(executing: Execution) -> pb::Execution {
+    match executing {
+        Execution::Hold => pb::Execution::Hold,
+        Execution::Offensive => pb::Execution::Offensive,
+        Execution::Fallback => pb::Execution::Fallback,
+    }
+}
+
+/// 와이어의 실행. 모르는 값과 `UNSPECIFIED`는 `None`이다.
+pub fn execution_from_message(value: i32) -> Option<Execution> {
+    match pb::Execution::try_from(value).ok()? {
+        pb::Execution::Unspecified => None,
+        pb::Execution::Hold => Some(Execution::Hold),
+        pb::Execution::Offensive => Some(Execution::Offensive),
+        pb::Execution::Fallback => Some(Execution::Fallback),
+    }
+}
+
+/// 실행 방식을 와이어의 값으로.
+pub fn mode_message(mode: Mode) -> pb::ExecutionMode {
+    match mode {
+        Mode::Careful => pb::ExecutionMode::Careful,
+        Mode::Balanced => pb::ExecutionMode::Balanced,
+        Mode::Aggressive => pb::ExecutionMode::Aggressive,
+    }
+}
+
+/// 와이어의 실행 방식. 모르는 값과 `UNSPECIFIED`는 `None`이다.
+pub fn mode_from_message(value: i32) -> Option<Mode> {
+    match pb::ExecutionMode::try_from(value).ok()? {
+        pb::ExecutionMode::Unspecified => None,
+        pb::ExecutionMode::Careful => Some(Mode::Careful),
+        pb::ExecutionMode::Balanced => Some(Mode::Balanced),
+        pb::ExecutionMode::Aggressive => Some(Mode::Aggressive),
+    }
+}
+
+fn ids(line: &[ProvinceId]) -> Vec<u32> {
+    line.iter().map(|p| p.0).collect()
+}
+
+fn provinces(line: &[u32]) -> Vec<ProvinceId> {
+    line.iter().copied().map(ProvinceId).collect()
+}
+
+/// 군 하나의 뷰.
+pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
+    let ArmyView {
+        id,
+        name,
+        commander,
+        executing,
+        mode,
+        ready_tick,
+        front,
+        offensives,
+        fallback,
+    } = army;
+    pb::ArmyView {
+        id: id.0,
+        name: name.clone(),
+        commander: commander.map_or(0, |c| u32::from(c.get())),
+        executing: i32::from(execution_message(*executing)),
+        mode: i32::from(mode_message(*mode)),
+        ready_tick: *ready_tick,
+        front: ids(front),
+        offensives: offensives
+            .iter()
+            .map(|line| pb::ProvinceLine {
+                provinces: ids(line),
+            })
+            .collect(),
+        fallback: ids(fallback),
     }
 }
 
@@ -205,13 +307,17 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         retreating,
         own,
     } = division;
-    let (path, progress, supply) = match own {
+    // 다른 진영의 사단이면 모두 0이다.
+    let (path, progress, supply, army, post, planning) = match own {
         Some(OwnDetails {
             path,
             progress,
             supply,
-        }) => (path.iter().map(|p| p.0).collect(), *progress, *supply),
-        None => (Vec::new(), 0, 0),
+            army,
+            post,
+            planning,
+        }) => (ids(path), *progress, *supply, *army, *post, *planning),
+        None => (Vec::new(), 0, 0, None, None, 0),
     };
     pb::DivisionView {
         id: id.0,
@@ -226,6 +332,10 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         path,
         progress,
         supply,
+        army: army.map_or(0, |a| a.0),
+        has_post: post.is_some(),
+        post: post.map_or(0, |p| p.0),
+        planning,
     }
 }
 
@@ -235,6 +345,7 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
         tick,
         provinces,
         divisions,
+        armies,
     } = view;
     pb::Snapshot {
         tick: *tick,
@@ -244,6 +355,7 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
             .map(|(i, p)| province_view_message(ProvinceId::from_index(i), p))
             .collect(),
         divisions: divisions.iter().map(division_view_message).collect(),
+        armies: armies.iter().map(army_view_message).collect(),
     }
 }
 
@@ -254,8 +366,10 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
         provinces,
         divisions,
         removed,
+        armies,
     } = delta;
     pb::Delta {
+        armies: armies.iter().map(army_view_message).collect(),
         tick: *tick,
         provinces: provinces
             .iter()
@@ -275,18 +389,101 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
     }
 }
 
-/// 와이어의 명령을 코어의 명령 내용으로 바꾼다. 해석할 수 없으면(명령의 종류가 비었으면)
-/// `None`이다. 서버는 그 명령을 `MALFORMED`로 거부한다.
+/// 와이어의 명령을 코어의 명령 내용으로 바꾼다. 해석할 수 없으면 `None`이다: 명령의 종류가
+/// 비었거나, 실행과 실행 방식이 모르는 값이거나 `UNSPECIFIED`이거나, 지휘관 번호가 지휘관
+/// 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
 ///
-/// 번호의 범위는 보지 않는다. 없는 사단이나 프로빈스는 엔진의 검증이 거부한다.
+/// 번호의 범위는 보지 않는다. 없는 사단, 군, 프로빈스, 지휘관은 엔진의 검증이 거부한다.
 pub fn order_from_message(command: &pb::Command) -> Option<Order> {
-    match command.cmd.as_ref()? {
-        pb::command::Cmd::MoveDivision(pb::MoveDivision {
+    use pb::command::Cmd;
+    let order = match command.cmd.as_ref()? {
+        Cmd::MoveDivision(pb::MoveDivision {
             division_id,
             destination,
-        }) => Some(Order::Move {
+        }) => Order::Move {
             division: DivisionId(*division_id),
             destination: ProvinceId(*destination),
+        },
+        Cmd::SetFrontLine(pb::SetFrontLine {
+            army_id,
+            provinces: line,
+        }) => Order::SetFrontLine {
+            army: ArmyId(*army_id),
+            provinces: provinces(line),
+        },
+        Cmd::SetOffensiveLines(pb::SetOffensiveLines { army_id, lines }) => {
+            Order::SetOffensiveLines {
+                army: ArmyId(*army_id),
+                lines: lines
+                    .iter()
+                    .map(|pb::ProvinceLine { provinces: line }| provinces(line))
+                    .collect(),
+            }
+        }
+        Cmd::SetFallbackLine(pb::SetFallbackLine {
+            army_id,
+            provinces: line,
+        }) => Order::SetFallbackLine {
+            army: ArmyId(*army_id),
+            provinces: provinces(line),
+        },
+        Cmd::SetExecution(pb::SetExecution {
+            army_id,
+            executing,
+            mode,
+        }) => Order::SetExecution {
+            army: ArmyId(*army_id),
+            executing: execution_from_message(*executing)?,
+            mode: mode_from_message(*mode)?,
+        },
+        Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
+            army: ArmyId(*army_id),
+            commander: CommanderId::new(u16::try_from(*commander).ok()?),
+        },
+    };
+    Some(order)
+}
+
+/// 코어의 명령 내용을 와이어의 명령으로. 클라이언트 쪽(`sandtable-cli`와 시험)이 쓴다.
+pub fn order_message(order: &Order) -> pb::command::Cmd {
+    use pb::command::Cmd;
+    match order {
+        Order::Move {
+            division,
+            destination,
+        } => Cmd::MoveDivision(pb::MoveDivision {
+            division_id: division.0,
+            destination: destination.0,
+        }),
+        Order::SetFrontLine { army, provinces } => Cmd::SetFrontLine(pb::SetFrontLine {
+            army_id: army.0,
+            provinces: ids(provinces),
+        }),
+        Order::SetOffensiveLines { army, lines } => Cmd::SetOffensiveLines(pb::SetOffensiveLines {
+            army_id: army.0,
+            lines: lines
+                .iter()
+                .map(|line| pb::ProvinceLine {
+                    provinces: ids(line),
+                })
+                .collect(),
+        }),
+        Order::SetFallbackLine { army, provinces } => Cmd::SetFallbackLine(pb::SetFallbackLine {
+            army_id: army.0,
+            provinces: ids(provinces),
+        }),
+        Order::SetExecution {
+            army,
+            executing,
+            mode,
+        } => Cmd::SetExecution(pb::SetExecution {
+            army_id: army.0,
+            executing: i32::from(execution_message(*executing)),
+            mode: i32::from(mode_message(*mode)),
+        }),
+        Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
+            army_id: army.0,
+            commander: commander.map_or(0, |c| u32::from(c.get())),
         }),
     }
 }
@@ -341,6 +538,10 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         path,
         progress,
         supply,
+        army,
+        has_post,
+        post,
+        planning,
     } = message;
     Ok(DivisionView {
         id: DivisionId(*id),
@@ -352,22 +553,59 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         org: *org,
         retreating: *retreating,
         own: own.then(|| OwnDetails {
-            path: path.iter().copied().map(ProvinceId).collect(),
+            path: provinces(path),
             progress: *progress,
             supply: *supply,
+            army: (*army != 0).then_some(ArmyId(*army)),
+            post: has_post.then_some(ProvinceId(*post)),
+            planning: *planning,
         }),
     })
+}
+
+fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError> {
+    let pb::ArmyView {
+        id,
+        name,
+        commander,
+        executing,
+        mode,
+        ready_tick,
+        front,
+        offensives,
+        fallback,
+    } = message;
+    let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
+    Ok(ArmyView {
+        id: ArmyId(*id),
+        name: name.clone(),
+        commander: CommanderId::new(commander),
+        executing: execution_from_message(*executing).ok_or(WireError("army execution"))?,
+        mode: mode_from_message(*mode).ok_or(WireError("army mode"))?,
+        ready_tick: *ready_tick,
+        front: provinces(front),
+        offensives: offensives
+            .iter()
+            .map(|pb::ProvinceLine { provinces: line }| provinces(line))
+            .collect(),
+        fallback: provinces(fallback),
+    })
+}
+
+fn armies_from_messages(messages: &[pb::ArmyView]) -> Result<Vec<ArmyView>, WireError> {
+    messages.iter().map(army_view_from_message).collect()
 }
 
 /// `Snapshot` 메시지를 뷰로 바꾼다.
 pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
     let pb::Snapshot {
         tick,
-        provinces,
+        provinces: province_views,
         divisions,
+        armies,
     } = message;
-    let mut views = vec![None; provinces.len()];
-    for province in provinces {
+    let mut views = vec![None; province_views.len()];
+    for province in province_views {
         let (id, view) = province_view_from_message(province)?;
         let slot = views
             .get_mut(id.index())
@@ -384,6 +622,7 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
             .iter()
             .map(division_view_from_message)
             .collect::<Result<_, _>>()?,
+        armies: armies_from_messages(armies)?,
     })
 }
 
@@ -391,13 +630,15 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
 pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
     let pb::Delta {
         tick,
-        provinces,
+        provinces: updates,
         divisions,
         removed,
+        armies,
     } = message;
     Ok(Delta {
+        armies: armies_from_messages(armies)?,
         tick: *tick,
-        provinces: provinces
+        provinces: updates
             .iter()
             .map(|p| province_view_from_message(p).map(|(id, view)| ProvinceUpdate { id, view }))
             .collect::<Result<_, _>>()?,

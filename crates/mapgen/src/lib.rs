@@ -45,7 +45,7 @@ mod supply;
 pub mod write;
 mod yaml;
 
-pub use divisions::{ARMOR_EACH, INFANTRY_EACH};
+pub use divisions::{ARMIES_EACH, ARMOR_EACH, INFANTRY_EACH};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
     DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING, Options, Rules,
@@ -177,6 +177,7 @@ impl Map {
             edges,
             states: Vec::new(),
             factions: Vec::new(),
+            armies: Vec::new(),
             divisions: Vec::new(),
             edges_of,
         }

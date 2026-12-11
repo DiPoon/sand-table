@@ -3,7 +3,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::id::{DivisionId, FactionId, ProvinceId};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId};
+use crate::state::{Execution, Mode};
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +19,11 @@ pub struct Command {
 ///
 /// 종류마다 필요한 데이터가 다르므로 데이터가 딸린 `enum`으로 둔다. 종류를 더하면
 /// `match`가 그 종류를 다루지 않는 곳마다 컴파일 오류가 나서 처리를 빠뜨리지 않는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// 작전 명령(군에 내리는 것)은 그 군의 그 선 **전체**를 싣는다. 고친 부분만 보내지 않는다.
+/// 그래서 아직 적용되지 않은 앞선 명령에 기대는 검증이 없다(operations-plan.md §5.12).
+/// 목록을 들고 있어 복사가 싸지 않으므로 `Copy`가 아니다.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
     /// 사단을 목적지로 보낸다. 경로는 엔진이 찾는다. 목적지가 지금 위치면 멈춘다.
     Move {
@@ -27,12 +32,77 @@ pub enum Order {
         /// 목적지.
         destination: ProvinceId,
     },
+    /// 군의 전선을 이 프로빈스들로 바꾼다. 비어 있으면 지운다. 접촉 프로빈스가 아닌 것은
+    /// 거부하지 않고 적용할 때 걸러 낸다(§5.2).
+    SetFrontLine {
+        /// 군.
+        army: ArmyId,
+        /// 전선에 둘 프로빈스. 순서는 상관없다.
+        provinces: Vec<ProvinceId>,
+    },
+    /// 군의 공세선 전부를 이것으로 바꾼다. 비어 있으면 모두 지운다.
+    SetOffensiveLines {
+        /// 군.
+        army: ArmyId,
+        /// 공세선들. 맨 앞이 먼저 갈 것이고, 줄 안은 그은 순서다.
+        lines: Vec<Vec<ProvinceId>>,
+    },
+    /// 군의 물러날 선을 이 줄로 바꾼다. 비어 있으면 지운다.
+    SetFallbackLine {
+        /// 군.
+        army: ArmyId,
+        /// 그은 순서의 프로빈스.
+        provinces: Vec<ProvinceId>,
+    },
+    /// 군의 실행과 실행 방식을 정한다.
+    SetExecution {
+        /// 군.
+        army: ArmyId,
+        /// 할 일.
+        executing: Execution,
+        /// 실행 방식.
+        mode: Mode,
+    },
+    /// 군에 지휘관을 앉힌다. `None`이면 비운다.
+    SetCommander {
+        /// 군.
+        army: ArmyId,
+        /// 지휘관.
+        commander: Option<CommanderId>,
+    },
+}
+
+impl Order {
+    /// 와이어 기록과 명령 로그에 쓰는 종류의 번호(persistence.md §3). 1은 이동이다.
+    pub fn kind(&self) -> u8 {
+        match self {
+            Self::Move { .. } => 1,
+            Self::SetFrontLine { .. } => 2,
+            Self::SetOffensiveLines { .. } => 3,
+            Self::SetFallbackLine { .. } => 4,
+            Self::SetExecution { .. } => 5,
+            Self::SetCommander { .. } => 6,
+        }
+    }
+
+    /// 이 명령이 가리키는 군. 사단에 내리는 명령이면 `None`이다.
+    pub fn army(&self) -> Option<ArmyId> {
+        match self {
+            Self::Move { .. } => None,
+            Self::SetFrontLine { army, .. }
+            | Self::SetOffensiveLines { army, .. }
+            | Self::SetFallbackLine { army, .. }
+            | Self::SetExecution { army, .. }
+            | Self::SetCommander { army, .. } => Some(*army),
+        }
+    }
 }
 
 /// 명령을 거부한 이유. [`RejectReason::code`]가 와이어 프로토콜의 `RejectReason` 번호다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
-    /// 메시지를 해석할 수 없다. 엔진은 내지 않고 서버가 쓴다.
+    /// 메시지를 해석할 수 없다. 서버가 쓰고, 엔진은 선이 너무 길거나 공세선이 너무 많을 때
+    /// 쓴다(operations-plan.md §5.12).
     Malformed,
     /// 사단이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(protocol.md §4).
     NotYourDivision,
@@ -46,6 +116,12 @@ pub enum RejectReason {
     QueueFull,
     /// 방이 아직 시작하지 않았다. 엔진은 내지 않고 서버가 쓴다.
     MatchNotStarted,
+    /// 군이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
+    NotYourArmy,
+    /// 선에 들어갈 수 없는 프로빈스가 있거나, 한 줄에 같은 프로빈스가 두 번 있다.
+    InvalidLine,
+    /// 지휘관 번호가 없다.
+    UnknownCommander,
 }
 
 impl RejectReason {
@@ -59,6 +135,9 @@ impl RejectReason {
             Self::NoPath => 5,
             Self::QueueFull => 6,
             Self::MatchNotStarted => 7,
+            Self::NotYourArmy => 8,
+            Self::InvalidLine => 9,
+            Self::UnknownCommander => 10,
         }
     }
 }
@@ -73,6 +152,9 @@ impl fmt::Display for RejectReason {
             Self::NoPath => "NO_PATH",
             Self::QueueFull => "QUEUE_FULL",
             Self::MatchNotStarted => "MATCH_NOT_STARTED",
+            Self::NotYourArmy => "NOT_YOUR_ARMY",
+            Self::InvalidLine => "INVALID_LINE",
+            Self::UnknownCommander => "UNKNOWN_COMMANDER",
         };
         f.write_str(text)
     }

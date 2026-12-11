@@ -168,8 +168,50 @@ fn every_field_survives_a_round_trip() {
     d.attack_role = Some(sim::Role::Front);
     d.defense_role = Some(sim::Role::Reserve);
     d.progress = 1234;
+    d.army = Some(sim::ArmyId(1));
+    d.post = Some(ProvinceId(17));
+    d.planning = 4321;
+    // 군도 필드마다 0이 아닌 값으로.
+    state.armies.push(sim::Army {
+        id: sim::ArmyId(1),
+        faction: FactionId::new(2).unwrap(),
+        name: "Army".to_string(),
+        commander: sim::CommanderId::new(3),
+        executing: sim::Execution::Fallback,
+        mode: sim::Mode::Aggressive,
+        ready_tick: 99,
+        redeploy: true,
+        front: vec![ProvinceId(4), ProvinceId(5)],
+        offensives: vec![vec![ProvinceId(6)], vec![ProvinceId(7), ProvinceId(8)]],
+        fallback: vec![ProvinceId(9)],
+    });
     let decoded = State::decode(&state.to_bytes()).unwrap();
     assert_eq!(decoded, state);
+
+    // 자리가 없는데 자리 번호가 0이 아닌 바이트는 정규형이 아니다: 받지 않는다.
+    let mut quiet = state.clone();
+    quiet.armies.clear();
+    let i = quiet
+        .divisions
+        .iter()
+        .position(|d| d.army.is_some())
+        .unwrap();
+    quiet.divisions[i].post = None;
+    let mut bytes = quiet.to_bytes();
+    // 그 사단의 post 번호 자리: 그 사단까지만 남긴 상태를 인코딩하면 끝이
+    // [… post(4) planning(4)][군의 수(4)]이고, 앞부분은 원래 바이트와 같다.
+    let encoded_post = {
+        let mut prefix = sim::Encoder::new();
+        let mut copy = quiet.clone();
+        copy.divisions.truncate(i + 1);
+        copy.encode(&mut prefix);
+        prefix.into_bytes().len() - 4 - 4 - 4
+    };
+    bytes[encoded_post] = 1;
+    assert_eq!(
+        State::decode(&bytes),
+        Err(DecodeError::Invalid("division post"))
+    );
 }
 
 #[test]
@@ -192,6 +234,51 @@ fn command_round_trip() {
     let mut bad_kind = bytes.clone();
     bad_kind[1] = 9;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
+
+    // 군에 내리는 명령 다섯도 오간다.
+    let p = ProvinceId;
+    let army = sim::ArmyId(5);
+    let orders = [
+        Order::SetFrontLine {
+            army,
+            provinces: vec![p(1), p(2)],
+        },
+        Order::SetOffensiveLines {
+            army,
+            lines: vec![vec![p(3)], vec![p(4), p(5)]],
+        },
+        Order::SetFallbackLine {
+            army,
+            provinces: vec![p(6)],
+        },
+        Order::SetExecution {
+            army,
+            executing: sim::Execution::Offensive,
+            mode: sim::Mode::Careful,
+        },
+        Order::SetCommander {
+            army,
+            commander: sim::CommanderId::new(7),
+        },
+        Order::SetCommander {
+            army,
+            commander: None,
+        },
+    ];
+    let mut encoder = Encoder::new();
+    for order in &orders {
+        let command = Command {
+            faction: FactionId::new(2).unwrap(),
+            order: order.clone(),
+        };
+        command.encode(&mut encoder);
+    }
+    let bytes = encoder.into_bytes();
+    let mut decoder = Decoder::new(&bytes);
+    for order in &orders {
+        assert_eq!(&Command::decode(&mut decoder).unwrap().order, order);
+    }
+    decoder.finish().unwrap();
 }
 
 /// 데이터 해시는 세계의 어느 값이 바뀌어도 바뀐다.

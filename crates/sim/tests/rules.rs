@@ -51,6 +51,7 @@ fn place(world: &mut World, f: u8, at: u32) {
         unit_type: UnitTypeId(0),
         name: "d".to_string(),
         location: ProvinceId(at),
+        army: None,
     });
 }
 

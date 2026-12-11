@@ -156,6 +156,7 @@ describe("the check of the fields", () => {
       Number(m.tick),
       m.provinces.map((p) => [p.id, p.controller, p.visible]),
       m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
+      m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
     ]);
     expect(missing).toEqual([
       "Snapshot.provinces[0].inBattle",

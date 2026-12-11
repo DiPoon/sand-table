@@ -22,7 +22,50 @@ pub(crate) struct RulesFile {
     pub combat: CombatFile,
     pub supply: SupplyFile,
     pub vision: VisionFile,
+    pub operations: OperationsFile,
     pub terrain: Vec<TerrainFile>,
+}
+
+/// `rules.yaml`의 `operations`(operations-plan.md §5.1).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct OperationsFile {
+    pub army_size: i64,
+    pub order_delay: i64,
+    pub planning_max: i64,
+    pub planning_gain: i64,
+    pub planning_decay: i64,
+    pub modes: ModesFile,
+}
+
+/// `operations.modes`: 실행 방식마다의 문턱.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ModesFile {
+    pub careful: ModeFile,
+    pub balanced: ModeFile,
+    pub aggressive: ModeFile,
+}
+
+/// 실행 방식 하나의 문턱(‰).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ModeFile {
+    pub min_org: i64,
+    pub min_strength: i64,
+}
+
+/// `commanders.yaml`의 한 항목. 파일 전체는 이것의 목록이다.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct CommanderFile {
+    pub id: String,
+    pub name: String,
+    pub attack_bonus: i64,
+    pub defense_bonus: i64,
+    pub planning_max_bonus: i64,
+    pub planning_gain_bonus: i64,
+    pub mode_shift: i64,
 }
 
 /// `rules.yaml`의 `combat`.
@@ -141,7 +184,20 @@ pub(crate) enum RiverFile {
 pub(crate) struct ScenarioFile {
     pub map: String,
     pub factions: Vec<FactionFile>,
+    /// 군. 적힌 순서대로 군 번호 1, 2, …를 받는다. 없어도 된다.
+    pub armies: Vec<ArmyFile>,
     pub divisions: Vec<DivisionFile>,
+}
+
+/// 시나리오의 군 하나.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ArmyFile {
+    pub id: String,
+    pub faction: String,
+    pub name: String,
+    /// 처음에 앉은 지휘관의 키. 빈 문자열도 없음이다([`key_or_none`]).
+    pub commander: Option<String>,
 }
 
 /// 시나리오의 진영 하나.
@@ -167,4 +223,6 @@ pub(crate) struct DivisionFile {
     pub unit_type: String,
     pub name: String,
     pub at: String,
+    /// 속한 군의 키. 빈 문자열도 없음이다([`key_or_none`]).
+    pub army: Option<String>,
 }
