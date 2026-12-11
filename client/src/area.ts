@@ -376,22 +376,30 @@ export function projection(
     const list = mine ? stages.slice(0, k) : other.stages;
     // The picture with only that army's own standing stages painted.
     const alone = Array.from(control);
-    list.forEach((stage, i) => {
-      if (stage.kind !== "line") return;
+    for (const [i, stage] of list.entries()) {
       const running =
         i === 0 && other.executing === Exec.OFFENSIVE && sameStage(other.stages[0], stage) && other.area !== null;
-      // Another army's line is painted only when it stands on its own (issue #29, "waits that
-      // cannot end"): running, or its end joined with only that army's earlier stages painted.
-      if (!mine && !running && checkLine(st, alone, faction, stage.provinces) !== null) return;
+      // Another army's stages are painted only as far as it can reach them without waiting on
+      // another army (issue #29, "waits that cannot end"): stop at its first stage that is not
+      // running and does not stand on its own.
+      if (!mine && !running && !standsAlone(st, alone, faction, stage)) break;
+      if (stage.kind !== "line") continue;
       const area = running && other.area ? other.area : lineArea(st, out, faction, stage.provinces);
       if (!mine && i + 1 < list.length) {
         const own = running && other.area ? other.area : lineArea(st, alone, faction, stage.provinces);
         for (const p of own) alone[p] = faction;
       }
       for (const p of area) out[p] = faction;
-    });
+    }
   }
   return out;
+}
+
+/** Whether a stage stands on its own in `alone` (only that army's earlier stages painted). */
+function standsAlone(st: StaticInfo, alone: Control, faction: number, stage: Stage): boolean {
+  if (stage.kind === "line") return checkLine(st, alone, faction, stage.provinces) === null;
+  const kind = pocket(st, alone, faction, stage.provinces[0]).kind;
+  return kind === "ours" || kind === "trapped";
 }
 
 /**

@@ -528,11 +528,11 @@ fn paints(stage: &Stage) -> bool {
 /// 칠할 단계가 그 군의 지금 맨 앞 단계와 같고(종류와 줄), 그 군이 공격 중이고 구역을 정해
 /// 두었으면 정해 둔 구역을 쓴다.
 ///
-/// **다른 군의 공세선은 혼자 서 있을 때만 칠한다**(이슈 #29의 넷째 댓글 "끝날 수 없는 기다림"):
-/// 실행 중이거나, 지금의 통제자에 그 군 자신의 앞 단계(혼자 서 있는 것)만 칠한 모습에서 끝이
-/// 이어진 단계다. 다른 군의 선에 기대는 선에 또 기대지 못하게 해서, 두 군이 서로의 땅에 끝을 대어
-/// 어느 쪽도 시작할 수 없는 선이 받아지지 않는다. 그 대신 세 군이 차례로 기대는 선(C가 B에, B가
-/// A에)도 받지 않는다.
+/// **다른 군의 단계는 그 군이 다른 군을 기다리지 않고 닿을 수 있는 것만 칠한다**(이슈 #29의 넷째
+/// 댓글 "끝날 수 없는 기다림"): 앞에서부터 보며, 실행 중이거나 혼자 서 있는(`stands_alone`) 단계는
+/// 칠하고, 처음으로 그렇지 않은 단계에서 그 군의 나머지를 모두 버린다. 그래서 칠한 땅은 어느 것도
+/// 다른 군에 기대지 않고, 두 군이 서로의 땅에 끝을 대어(뒤의 단계를 거치더라도) 어느 쪽도 시작할
+/// 수 없는 선이 받아지지 않는다. 그 대신 세 군이 차례로 기대는 선(C가 B에, B가 A에)도 받지 않는다.
 pub fn projection(
     world: &World,
     state: &State,
@@ -552,17 +552,16 @@ pub fn projection(
         // 그 군 자신의 앞 단계만 칠한 모습(혼자 서 있는가를 보는 데 쓴다).
         let mut alone = now.clone();
         for (i, stage) in list.iter().enumerate() {
-            if !paints(stage) {
-                continue;
-            }
             let running = i == 0
                 && other.executing == Execution::Offensive
                 && other.stages.first() == Some(stage)
                 && other.area.is_some();
-            let stands =
-                mine || running || check_line(world, &alone, faction, &stage.provinces).is_ok();
-            if !stands {
-                // 기대는 단계다. 칠하지 않고, 그 뒤의 단계도 이 단계가 차지할 땅에는 기댈 수 없다.
+            if !mine && !running && !stands_alone(world, &alone, faction, stage) {
+                // 그 군이 이 단계에 닿으려면 다른 군을 기다려야 한다. 이 단계도, 이 단계를 거쳐야
+                // 닿는 뒤의 단계도 칠하지 않는다(기다림의 고리를 막는다).
+                break;
+            }
+            if !paints(stage) {
                 continue;
             }
             let area = match &other.area {
@@ -585,6 +584,18 @@ pub fn projection(
         }
     }
     control
+}
+
+/// 그 단계가 혼자 서 있는가: `alone`(지금의 통제자에 그 군 자신의 앞 단계만 칠한 모습)에서, 공세선은
+/// 끝이 이어졌고, 지역 점령은 그 칸이 갇힌 땅이거나 이미 우리 땅이다.
+fn stands_alone(world: &World, alone: &Control, faction: FactionId, stage: &Stage) -> bool {
+    match stage.kind {
+        StageKind::Line => check_line(world, alone, faction, &stage.provinces).is_ok(),
+        StageKind::Pocket => matches!(
+            pocket(world, alone, faction, stage.provinces[0]),
+            Pocket::Ours | Pocket::Trapped(_)
+        ),
+    }
 }
 
 #[cfg(test)]

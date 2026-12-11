@@ -480,9 +480,11 @@ fn start_pictures(
                     StageKind::Line => {
                         area::check_line(world, &control, army.faction, &stage.provinces).is_err()
                     }
+                    // 치는 중의 지역 점령은 그림을 쓰지 않는다(`broken`).
                     StageKind::Pocket => {
-                        area::pocket(world, &control, army.faction, stage.provinces[0])
-                            == area::Pocket::Mainland
+                        !front_only
+                            && area::pocket(world, &control, army.faction, stage.provinces[0])
+                                == area::Pocket::Mainland
                     }
                 });
             (wanted[index] && cut_now)

@@ -425,7 +425,8 @@ fn projection_board() -> Board {
     state.armies[armies[1].index().unwrap()].stages =
         vec![road(4), Stage::pocket(ProvinceId::from_index(2 * 10 + 7))];
     // 3군의 첫 공세선은 아무도 통제하지 않는 (7,3)에서 시작해 2군의 길 위를 지나 아래 끝까지 간다.
-    // 혼자서는 끝이 이어지지 않아(2군의 땅에 기댄다) 다른 군의 예상 모습에 칠하지 않는다.
+    // 혼자서는 끝이 이어지지 않아(2군의 땅에 기댄다) 다른 군의 예상 모습에 칠하지 않고, 그 뒤의 열 7도
+    // 3군이 기다리지 않고는 닿을 수 없어 칠하지 않는다.
     let column: Vec<(usize, usize)> = (0..6).map(|y| (7, y)).collect();
     let leaning = Stage::line(cells(10, &[(7, 3), (7, 4), (7, 5)]));
     state.armies[armies[2].index().unwrap()].stages =

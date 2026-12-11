@@ -868,6 +868,50 @@ fn two_armies_cannot_wait_on_each_other() {
     assert_eq!(run.engine.validate(&run.state, &order), Ok(()));
 }
 
+/// 뒤의 단계를 거치는 고리도 받지 않는다(자체 리뷰 5차). B가 혼자 이어진 위쪽 선 `lb2`를, A가
+/// `lb2`의 땅에 기대는 `la1`과 혼자 이어진 아래쪽 선 `la2`를 걸어 둔 뒤, B가 `la2`의 땅에 기대는
+/// `lb1`을 `lb2` 앞에 넣으면 거부한다. 받았다면 A는 `lb2`를, B는 `la2`를 기다리는데 둘 다 맨 앞
+/// 단계에서 기다리므로 어느 쪽도 그 뒤 단계에 닿지 못한다. 다른 군의 단계는 그 군이 기다리지 않고
+/// 닿을 수 있는 데까지만 예상 모습에 칠한다(A의 `la2`는 기대는 `la1` 뒤라 칠하지 않는다).
+#[test]
+fn armies_cannot_wait_on_each_other_through_later_stages() {
+    let posts_b = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::build(halves(), &[&[(3, 2), (3, 3)], &posts_b], &[]);
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let lb2 = Stage::line(run.walk(&[(4, 1), (5, 1), (6, 1), (6, 0)]));
+    let la1 = Stage::line(run.walk(&[(7, 1), (8, 1), (9, 1)]));
+    let la2 = Stage::line(run.walk(&[(4, 4), (5, 4), (6, 4), (6, 5)]));
+    let lb1 = Stage::line(run.walk(&[(7, 4), (8, 4), (9, 4)]));
+    run.step(vec![Order::SetOffensiveLines {
+        army: b,
+        lines: vec![lb2.clone()],
+    }]);
+    run.step(vec![Order::SetOffensiveLines {
+        army: a,
+        lines: vec![la1, la2.clone()],
+    }]);
+    assert_eq!(
+        run.army().stages.len(),
+        2,
+        "A leaning on B's standing line is taken"
+    );
+    let order = command(Order::SetOffensiveLines {
+        army: b,
+        lines: vec![lb1.clone(), lb2.clone()],
+    });
+    assert_eq!(
+        run.engine.validate(&run.state, &order),
+        Err(sim::RejectReason::OpenLine)
+    );
+    // A가 기대지 않는 `la2`를 맨 앞에 두면 B는 거기에 기댈 수 있다.
+    run.step(vec![Order::SetOffensiveLines {
+        army: a,
+        lines: vec![la2],
+    }]);
+    assert_eq!(run.engine.validate(&run.state, &order), Ok(()));
+}
+
 /// 걸어 둔 지역 점령을 가둘 다른 군의 공세선이 지워지면, 그 땅은 걸어 둔 공세가 다 끝나도
 /// 갇히지 않는다. 기다림은 그 일이 일어날 수 있을 때만 기다림이므로 틀어진 것이다: 멈추고, 걸어
 /// 둔 단계를 지우고, 알린다(이슈 #29의 넷째 댓글).
