@@ -390,6 +390,15 @@ export class Game {
     return fault.fault.why === "closing" ? S.openLineCoast : S.openLine;
   }
 
+  /**
+   * The alert for stages the server refused with NOT_TRAPPED: the server refuses a pocket out of
+   * reach (no province of it touches ours) with the same reason, so the client looks again.
+   */
+  private notTrappedMessage(army: number, stages: readonly Stage[] | undefined): string {
+    if (!stages) return S.notTrapped;
+    return this.stageFault(army, stages) === S.outOfReach ? S.outOfReach : S.notTrapped;
+  }
+
   /** The alert for stages the server refused with OPEN_LINE (section 5.3). */
   private openLineMessage(army: number, stages: readonly Stage[] | undefined): string {
     const st = this.store.static;
@@ -659,7 +668,7 @@ export class Game {
       this.updateArmies();
       this.requestDraw();
       if (r.reason === RejectReason.OPEN_LINE) this.toasts.show(this.openLineMessage(refused.army, refused.lines?.stages), "error");
-      else if (r.reason === RejectReason.NOT_TRAPPED) this.toasts.show(S.notTrapped, "error");
+      else if (r.reason === RejectReason.NOT_TRAPPED) this.toasts.show(this.notTrappedMessage(refused.army, refused.lines?.stages), "error");
       else this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
       return;
     }

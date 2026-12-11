@@ -354,7 +354,7 @@ pub(crate) fn deploy(
                 && army.area.is_none()
         })
         .collect();
-    let pictures = start_pictures(world, state, &starting);
+    let pictures = start_pictures(world, state, &starting, false);
     let State {
         provinces,
         divisions,
@@ -448,7 +448,8 @@ fn count_members(world: &World, state: &State, scratch: &mut OperationsScratch) 
 }
 
 /// 예상 모습 P(A, 0)을 군을 고치기 전에 상태 전체에서 읽어 둔다. `wanted`가 참인 군 가운데, 공세선
-/// 단계의 끝이 지금의 통제자로 이어지지 않는 것이 있는 군만 계산한다.
+/// 단계의 끝이 지금의 통제자로 이어지지 않는 것이 있는 군만 계산한다. `front_only`면 맨 앞 단계만
+/// 본다(치는 중의 판정. 단계를 건너뛰는 것은 땅을 정할 때뿐이라 그때는 뒤의 단계도 본다).
 ///
 /// 끝의 판정은 우리 땅이 늘수록 이어지기만 하므로(끊기지 않는다), 지금의 통제자로 이어진 끝은
 /// 예상 모습에서도 이어진다. 그래서 대부분의 틱에는 예상 모습이 필요 없다. 같은 틱 안에서 앞 번호의
@@ -458,6 +459,7 @@ fn start_pictures(
     world: &World,
     state: &State,
     wanted: &[bool],
+    front_only: bool,
 ) -> Vec<Option<Vec<Option<FactionId>>>> {
     if !wanted.contains(&true) {
         return alloc::vec![None; wanted.len()];
@@ -468,7 +470,8 @@ fn start_pictures(
         .iter()
         .enumerate()
         .map(|(index, army)| {
-            let cut_now = army.stages.iter().any(|stage| {
+            let looked = if front_only { 1 } else { army.stages.len() };
+            let cut_now = army.stages.iter().take(looked).any(|stage| {
                 stage.kind == StageKind::Line
                     && area::check_line(world, &control, army.faction, &stage.provinces).is_err()
             });
@@ -857,7 +860,7 @@ pub(crate) fn end_stages(world: &World, state: &mut State, captured: bool) {
         .iter()
         .map(|army| captured && army.attacking())
         .collect();
-    let pictures = start_pictures(world, state, &checking);
+    let pictures = start_pictures(world, state, &checking, true);
     let control: Vec<Option<FactionId>> = if checking.contains(&true) {
         area::control_of(state)
     } else {
