@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
 use crate::state::{
-    Army, Division, Execution, FactionState, Mode, ProvinceState, Role, Stage, StageKind, State,
+    Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
+    State,
 };
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
@@ -30,7 +31,7 @@ use crate::world::{
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
 /// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
-/// 멈춤 표시와 기다림이, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
+/// 멈춤 표시와 알림이, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
 const FORMAT: u32 = 4;
 
 /// SHA-256 해시 값.
@@ -361,6 +362,27 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
     Ok(line)
 }
 
+/// 군의 알림의 번호: 0 없음, 1 끝이 떨어짐, 2 갇히기를 기다림, 3 다시 열림.
+fn notice_code(notice: Option<Notice>) -> u8 {
+    match notice {
+        None => 0,
+        Some(Notice::LineCut) => 1,
+        Some(Notice::NotTrapped) => 2,
+        Some(Notice::Reopened) => 3,
+    }
+}
+
+/// [`notice_code`]의 반대. 모르는 번호면 `None`(바깥)이다.
+fn notice_from_code(code: u8) -> Option<Option<Notice>> {
+    match code {
+        0 => Some(None),
+        1 => Some(Some(Notice::LineCut)),
+        2 => Some(Some(Notice::NotTrapped)),
+        3 => Some(Some(Notice::Reopened)),
+        _ => None,
+    }
+}
+
 /// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령.
 pub fn stage_kind_code(kind: StageKind) -> u8 {
     match kind {
@@ -609,7 +631,7 @@ impl Army {
             fallback,
             area,
             halt,
-            waiting,
+            notice,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -627,7 +649,7 @@ impl Army {
             encode_line(encoder, area);
         }
         encoder.bool(*halt);
-        encoder.bool(*waiting);
+        encoder.u8(notice_code(*notice));
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Army, DecodeError> {
@@ -649,7 +671,7 @@ impl Army {
             None
         };
         let halt = d.bool()?;
-        let waiting = d.bool()?;
+        let notice = notice_from_code(d.u8()?).ok_or(DecodeError::Invalid("army notice"))?;
         Ok(Army {
             id,
             faction,
@@ -664,7 +686,7 @@ impl Army {
             fallback,
             area,
             halt,
-            waiting,
+            notice,
         })
     }
 }

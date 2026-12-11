@@ -16,6 +16,7 @@ import {
   waterLabelCells,
 } from "./geometry";
 import type { Lines, Tool } from "./ops";
+import { S } from "./strings";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -210,8 +211,23 @@ export interface Highlight {
   armies: readonly ArmyLines[];
   /** The selected army, 0 for none: its lines stand out, and its divisions show their posts. */
   army: number;
-  /** The stroke being drawn, if any. */
-  stroke: { tool: Tool; army: number; provinces: readonly number[] } | null;
+  /**
+   * The stroke being drawn, if any. For an offensive line, `area` is the ground
+   * it would take (null while its ends do not join: then the line is dashed).
+   */
+  stroke: { tool: Tool; army: number; provinces: readonly number[]; area?: readonly number[] | null } | null;
+  /**
+   * The pocket tool over a province: the trapped ground it would take, or null
+   * with a note when the ground is not trapped.
+   */
+  pocket: { army: number; province: number; area: readonly number[] | null } | null;
+}
+
+/** The ground one stage would take, for drawing (docs/attack-lines-plan.md section 5.13). */
+export interface StageArea {
+  area: readonly number[];
+  /** Worked out on the client (drawn fainter) rather than sent by the server. */
+  computed: boolean;
 }
 
 /** One army's lines for drawing. */
@@ -222,6 +238,8 @@ export interface ArmyLines {
   lines: Lines;
   /** Lines sent but not yet applied; they take the place of the view's of the same kind. */
   pending: Partial<Lines>;
+  /** The ground of each stage of the lines as drawn (pending over the view). */
+  areas: readonly StageArea[];
 }
 
 /** What is under a screen point: a division counter, or the "+N" box of a crowded province. */
@@ -441,6 +459,12 @@ export class Renderer {
     const c = this.ctx;
     // The selected army last, so that it is on top.
     const order = [...hl.armies].sort((a, b) => Number(a.id === hl.army) - Number(b.id === hl.army) || a.id - b.id);
+    // The ground the stages take first, under every line.
+    for (const army of order) {
+      const selected = army.id === hl.army;
+      const quiet = selected || hl.army === 0 ? 1 : 0.55;
+      for (const stage of army.areas) this.fillArea(cam, stage.area, armyColor(army.id), (stage.computed ? 0.16 : 0.3) * quiet);
+    }
     for (const army of order) {
       const selected = army.id === hl.army;
       for (const kind of ["front", "stages", "fallback"] as const) {
@@ -456,6 +480,65 @@ export class Renderer {
       }
     }
     if (hl.stroke && hl.stroke.provinces.length > 0) this.drawStroke(cam, hl.stroke, armyColor(hl.stroke.army));
+    if (hl.pocket) this.drawPocketHover(cam, hl.pocket, armyColor(hl.pocket.army));
+  }
+
+  /** Cells filled faintly in a colour: the ground a stage takes. */
+  private fillArea(cam: Camera, area: readonly number[], color: string, alpha: number) {
+    if (area.length === 0) return;
+    const geo = this.geo!;
+    const c = this.ctx;
+    c.save();
+    c.globalAlpha = alpha;
+    c.fillStyle = color;
+    for (const p of area) {
+      if (p < 0 || p >= geo.cells.length) continue;
+      this.path(geo.cells[p], cam);
+      c.fill();
+    }
+    c.restore();
+  }
+
+  /** A pocket's mark: a ring with a cross on the province pointed at. */
+  private drawPocketMark(at: Point, color: string, selected: boolean) {
+    const c = this.ctx;
+    const r = selected ? 9 : 7;
+    c.beginPath();
+    c.arc(at.x, at.y, r, 0, Math.PI * 2);
+    c.lineWidth = 4;
+    c.strokeStyle = INK;
+    c.stroke();
+    c.lineWidth = 2.5;
+    c.strokeStyle = color;
+    c.stroke();
+    c.beginPath();
+    c.moveTo(at.x - r - 4, at.y);
+    c.lineTo(at.x + r + 4, at.y);
+    c.moveTo(at.x, at.y - r - 4);
+    c.lineTo(at.x, at.y + r + 4);
+    c.lineWidth = 2;
+    c.stroke();
+  }
+
+  /** The pocket tool over a province: the trapped ground faint, or "not trapped" beside the pointer. */
+  private drawPocketHover(cam: Camera, hover: NonNullable<Highlight["pocket"]>, color: string) {
+    const geo = this.geo!;
+    if (hover.area) {
+      this.fillArea(cam, hover.area, color, 0.22);
+      return;
+    }
+    if (hover.province < 0 || hover.province >= geo.sites.length) return;
+    const at = cam.toScreen(geo.sites[hover.province]);
+    const c = this.ctx;
+    c.save();
+    c.font = "12px system-ui, sans-serif";
+    const text = S.notTrappedShort;
+    const w = c.measureText(text).width + 10;
+    c.fillStyle = "rgba(15, 18, 24, 0.85)";
+    c.fillRect(at.x + 12, at.y - 22, w, 20);
+    c.fillStyle = "#ffd27a";
+    c.fillText(text, at.x + 17, at.y - 8);
+    c.restore();
   }
 
   /** A front: thick lines on the borders between its provinces and ground the faction does not hold. */
@@ -506,6 +589,15 @@ export class Renderer {
     lines.stages.forEach((stage) => {
       const pts = this.linePoints(cam, stage.provinces);
       if (pts.length === 0) return;
+      if (stage.kind === "pocket") {
+        if (from.length > 0) {
+          const tail = nearest(from, pts[0]);
+          this.drawArrow(tail, pts[0], color, selected, geo.typical * cam.scale);
+        }
+        this.drawPocketMark(pts[0], color, selected);
+        from = pts;
+        return;
+      }
       const poly = new Path2D();
       pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));
       c.lineCap = "round";
@@ -615,9 +707,13 @@ export class Renderer {
       pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));
       c.lineWidth = 3;
       c.strokeStyle = color;
+      // An offensive line whose ends do not join yet is dashed, and nothing is filled.
+      if (stroke.tool === "offensive" && !stroke.area) c.setLineDash([8, 6]);
       c.stroke(poly);
+      c.setLineDash([]);
     }
     c.restore();
+    if (stroke.tool === "offensive" && stroke.area) this.fillArea(cam, stroke.area, color, 0.3);
   }
 
   private drawPending(cam: Camera, provinces: readonly number[]) {

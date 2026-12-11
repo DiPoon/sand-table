@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
-use crate::state::{Army, Execution, ProvinceState, StageKind, State};
+use crate::state::{Army, Execution, ProvinceState, State};
 use crate::world::World;
 
 /// 이동 단계에서 통제자가 바뀐 프로빈스 하나.
@@ -184,13 +184,13 @@ pub(crate) fn follow(
 /// 공격 중인 군의 후보나 시작 조건이 이 틱의 점령으로 바뀌었을 수 있는가
 /// (attack-lines-plan.md §5.5의 "다시 나누는 때").
 ///
-/// - 공세선을 치는 중: 구역의 칸이나 그 이웃의 통제자가 바뀌었을 때(후보가 바뀐다).
-/// - 지역 점령을 치는 중, 구역을 아직 정하지 않은 공격(지연 뒤 처음, 기다리는 중): 통제자가
-///   바뀐 칸이 맵 어디에든 있을 때. 갇혔는지와 끝이 이어졌는지는 구역에서 먼 칸의 점령으로도
-///   바뀐다.
+/// - 단계를 치는 중: 구역의 칸이나 그 이웃의 통제자가 바뀌었을 때(후보가 바뀐다). 계획이
+///   틀어졌는지는 2.3a의 `operations::end_stages`가 따로 본다.
+/// - 구역을 아직 정하지 않은 공격(지연 뒤 처음, 갇히기를 기다리는 중): 통제자가 바뀐 칸이 맵
+///   어디에든 있을 때. 갇혔는지는 땅에서 먼 칸의 점령으로도 바뀐다.
 fn offensive_touched(world: &World, army: &Army, captures: &[Capture]) -> bool {
     let line_area = match (&army.area, army.stages.first()) {
-        (Some(area), Some(stage)) if stage.kind == StageKind::Line && !army.waiting => area,
+        (Some(area), Some(_)) if !army.waiting() => area,
         _ => return !captures.is_empty(),
     };
     let in_area = |p: ProvinceId| line_area.binary_search(&p).is_ok();

@@ -72,8 +72,8 @@ pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{
-    Army, Division, Execution, FactionState, Mode, ProvinceState, Role, Stage, StageKind, State,
-    Wait,
+    Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
+    State,
 };
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,

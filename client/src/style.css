@@ -64,6 +64,19 @@ canvas.map {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 
+.panel .cancel-orders {
+  margin-top: 8px;
+  padding: 5px 9px;
+  border-radius: 5px;
+}
+.panel .cancel-orders kbd {
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
 .panel[hidden] {
   display: none;
 }
@@ -711,6 +724,13 @@ input {
 .army-delay {
   font-size: 11px;
   color: var(--accent);
+}
+.army-wait {
+  font-size: 11px;
+  color: #ffd27a;
+}
+.run button.cancel {
+  color: #ffb3a8;
 }
 .tools,
 .run {

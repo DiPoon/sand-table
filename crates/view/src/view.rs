@@ -4,8 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, ProvinceId, Stage,
-    State, UnitTypeId, Wait, World,
+    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, Notice,
+    ProvinceId, Stage, State, UnitTypeId, World,
 };
 
 use crate::sight;
@@ -60,8 +60,8 @@ pub struct ArmyView {
     pub fallback: Vec<ProvinceId>,
     /// 맨 앞 단계의 구역. 아직 정하지 않았으면 `None`이고, 있으면 늘 비어 있지 않다.
     pub area: Option<Vec<ProvinceId>>,
-    /// 기다리는 까닭. 기다리지 않으면 `None`이다.
-    pub waiting: Option<Wait>,
+    /// 플레이어에게 알릴 것: 지역 점령을 기다리는 중이거나, 계획이 틀어져 공세를 멈췄다.
+    pub notice: Option<Notice>,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -226,8 +226,8 @@ impl ArmyView {
             stages,
             fallback,
             area,
-            halt: _,    // 엔진의 안쪽 표시다. 선이 이미 비어 있고 ready_tick이 보인다(§5.11)
-            waiting: _, // 까닭과 함께 아래의 `wait`로 싣는다
+            halt: _, // 엔진의 안쪽 표시다. 선이 이미 비어 있고 ready_tick이 보인다(§5.11)
+            notice,
         } = army;
         ArmyView {
             id: *id,
@@ -240,7 +240,7 @@ impl ArmyView {
             stages: stages.clone(),
             fallback: fallback.clone(),
             area: area.clone(),
-            waiting: army.wait(),
+            notice: *notice,
         }
     }
 }

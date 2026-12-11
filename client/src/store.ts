@@ -17,7 +17,7 @@ import type {
   StaticData,
   Welcome,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type ArmyWait, type Execution, type ExecutionMode, LineKind, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { type ArmyNotice, type Execution, type ExecutionMode, LineKind, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
 
 export interface Terrain {
   key: string;
@@ -264,7 +264,7 @@ export interface Army {
   stages: Stage[]; // offensive lines and pockets; the first is the one carried out now
   fallback: number[];
   area: number[] | null; // the first stage's ground to take, ascending ID; null until the server sets it
-  waiting: ArmyWait; // why the army holds its front instead of carrying out its first stage; UNSPECIFIED = it does not
+  notice: ArmyNotice; // waiting for a pocket, or stopped because the plan broke; UNSPECIFIED = nothing
 }
 
 /** A stage's kind: an offensive line, or a pocket to take (docs/attack-lines-plan.md section 5.1). */
@@ -340,7 +340,7 @@ function armyFrom(a: ArmyView): Army {
     stages: a.offensives.map(stageFrom),
     fallback: [...a.fallback],
     area: a.area ? [...a.area.provinces] : null,
-    waiting: a.waiting,
+    notice: a.notice,
   };
 }
 

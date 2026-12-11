@@ -91,8 +91,12 @@ impl State {
             {
                 return fail("army area");
             }
-            // 기다림은 공격 중에 맨 앞 단계가 있을 때만 선다.
-            if army.waiting && (army.executing != Execution::Offensive || army.stages.is_empty()) {
+            // 기다림은 공격 중에 맨 앞 단계가 지역 점령일 때만 선다.
+            let pocket_first = army
+                .stages
+                .first()
+                .is_some_and(|s| s.kind == StageKind::Pocket);
+            if army.waiting() && (army.executing != Execution::Offensive || !pocket_first) {
                 return fail("army waiting");
             }
         }

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
-import { Execution, ExecutionMode, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Execution, ExecutionMode, LineKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Store } from "./store";
 
@@ -87,7 +87,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     const army = a.store.armies[0].id;
     const contact = a.store.provinces.map((_, i) => i).filter((i) => a.store.isContact(a.store.factionId, i));
     a.session.command({ case: "setFrontLine", value: { armyId: army, provinces: contact } });
-    a.session.command({ case: "setOffensiveLines", value: { armyId: army, lines: [{ provinces: [key(a.store, "p10")] }] } });
+    a.session.command({ case: "setOffensiveLines", value: { armyId: army, lines: [{ provinces: [key(a.store, "p10")], kind: LineKind.LINE }] } });
     a.session.command({
       case: "setExecution",
       value: { armyId: army, executing: Execution.OFFENSIVE, mode: ExecutionMode.AGGRESSIVE },

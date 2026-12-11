@@ -1,11 +1,15 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
+import * as area from "../area";
+import { type ArmyStages, checkLine, checkStages, lineArea, pocket, projection, refusedLine, stageAreas } from "../area";
 import {
+  ArmyNotice,
   CommandStatus,
   type CommandResult,
-  type Execution,
+  Execution,
   type ExecutionMode,
   MatchPhase,
+  RejectReason,
   type Error as ServerError,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
@@ -13,19 +17,21 @@ import { attachInput } from "../input";
 import { clearSession, type CommandCmd, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
 import {
   between,
+  cancelCommand,
   commanderCommand,
   eraseResult,
   executionCommand,
   lineAt,
   type Lines,
+  offensiveCommand,
   type Orders,
   Plans,
   Stroke,
   type Tool,
-  withoutReached,
+  withStage,
 } from "../ops";
-import { type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { type Change, type StaticInfo, Store } from "../store";
+import { type Highlight, type Hit, type MapMode, Renderer, type StageArea } from "../render";
+import { type Change, type Stage, type StaticInfo, Store } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
 import { el } from "./dom";
@@ -77,6 +83,7 @@ export class Game {
     armies: [],
     army: 0,
     stroke: null,
+    pocket: null,
   };
   /** Lines and orders sent to armies and not yet in the view. */
   readonly plans = new Plans();
@@ -88,6 +95,11 @@ export class Game {
   private strokeLast: Point | null = null; // world point of the last pointer event of the stroke
   private strokeFrom: Point | null = null; // screen point where the stroke started
   private strokeMoved = 0; // the farthest the pointer got from strokeFrom, in pixels
+  private pocketDown = false; // the pocket tool's click is on its way
+  /** The ground of each army's stages as last worked out, and what it was worked out from. */
+  private areas = { key: "", byArmy: new Map<number, StageArea[]>() };
+  /** Each army's notice at the last view, to tell the player once when a new one comes. */
+  private notices = new Map<number, ArmyNotice>();
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -108,7 +120,10 @@ export class Game {
     const wrap = el("div", "mapwrap", this.root);
     this.canvas = el("canvas", "map", wrap);
     this.renderer = new Renderer(this.canvas);
-    this.panel = new InfoPanel(wrap, { selectDivision: (id) => this.selectOnly(id) });
+    this.panel = new InfoPanel(wrap, {
+      selectDivision: (id) => this.selectOnly(id),
+      cancelOrders: () => this.cancelDivisionOrders(),
+    });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
     this.armyBar = new ArmyBar(this.root, {
@@ -120,6 +135,7 @@ export class Game {
       },
       execute: (army, executing, mode) => this.execute(army, executing, mode),
       commander: (army, commander) => this.seat(army, commander),
+      cancel: (army) => this.cancelArmy(army),
     });
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
@@ -165,8 +181,9 @@ export class Game {
       }),
     );
 
-    // For screenshots and end-to-end checks.
-    (window as unknown as { sandtable: unknown }).sandtable = this;
+    // For screenshots and end-to-end checks: the game, and the rules of the ground a stage takes.
+    (window as unknown as { sandtable: unknown; sandtableArea: unknown }).sandtable = this;
+    (window as unknown as { sandtableArea: unknown }).sandtableArea = area;
     this.updateChrome();
     this.session.start();
   }
@@ -194,6 +211,7 @@ export class Game {
         this.plans.clear();
       }
       this.plans.reached(this.store.tick);
+      this.tellNotices(c === "snapshot");
       this.syncPending();
       if (this.army && !this.store.army(this.army)) this.selectArmy(0);
     }
@@ -215,25 +233,66 @@ export class Game {
       this.layout();
     }
     this.hl.army = this.army;
-    // The map draws the lines new commands are built on: an offensive line at the front that the
-    // faction already holds whole is left out, here as in linesOf, so that what is drawn is what
-    // the eraser can click and what a new stroke builds on.
     const faction = this.store.factionId;
-    this.hl.armies = this.store.armies.map((a) => {
-      const pending = this.plans.pendingLines(a.id);
-      if (pending.stages) {
-        const all = { front: [], stages: pending.stages, fallback: [] };
-        pending.stages = withoutReached(all, this.store, faction).stages;
-      }
-      return {
-        id: a.id,
-        faction,
-        lines: withoutReached({ front: a.front, stages: a.stages, fallback: a.fallback }, this.store, faction),
-        pending,
-      };
-    });
+    const areas = this.stageAreas();
+    this.hl.armies = this.store.armies.map((a) => ({
+      id: a.id,
+      faction,
+      lines: { front: a.front, stages: a.stages, fallback: a.fallback },
+      pending: this.plans.pendingLines(a.id),
+      areas: areas.get(a.id) ?? [],
+    }));
+    if (this.tool !== "pocket") this.hl.pocket = null;
     this.hint.textContent = this.tool ? S.hintTool[this.tool] : S.hintSelect;
     this.canvas.classList.toggle("drawing", this.tool !== null);
+  }
+
+  // ---- The ground the stages take (docs/attack-lines-plan.md section 5.13) ----
+
+  /** Who holds each province now. */
+  private control(): number[] {
+    return this.store.provinces.map((p) => p.controller);
+  }
+
+  /** The player's armies as the server has them: other armies' sent orders count only once applied. */
+  private viewArmies(): ArmyStages[] {
+    return this.store.armies.map((a) => ({ id: a.id, executing: a.executing, stages: a.stages, area: a.area }));
+  }
+
+  /**
+   * The ground of each army's stages, the pending ones laid over the view's: the
+   * running first stage's area from the server, the others worked out as if the
+   * stages before them were done. Worked out again only when control, an army's
+   * stages or what was sent changes.
+   */
+  private stageAreas(): Map<number, StageArea[]> {
+    const st = this.store.static;
+    if (!st) return new Map();
+    const control = this.control();
+    const views = this.viewArmies();
+    const lines = this.store.armies.map((a) => this.plans.lines(a).stages);
+    const key = JSON.stringify([control, views, lines]);
+    if (key === this.areas.key) return this.areas.byArmy;
+    const faction = this.store.factionId;
+    const byArmy = new Map<number, StageArea[]>();
+    views.forEach((army, i) => byArmy.set(army.id, stageAreas(st, control, faction, views, army, lines[i])));
+    this.areas = { key, byArmy };
+    return byArmy;
+  }
+
+  /**
+   * Tells the player once when an army starts waiting for a pocket, or stops
+   * because its plan broke (issue #29). A new snapshot only remembers.
+   */
+  private tellNotices(quiet: boolean) {
+    for (const a of this.store.armies) {
+      const before = this.notices.get(a.id) ?? ArmyNotice.UNSPECIFIED;
+      if (!quiet && a.notice !== ArmyNotice.UNSPECIFIED && a.notice !== before) {
+        const stopped = a.notice !== ArmyNotice.WAITING_NOT_TRAPPED;
+        this.toasts.show(S.noticeToast[a.notice](a.name), stopped ? "error" : "info", stopped ? 9000 : 6000);
+      }
+      this.notices.set(a.id, a.notice);
+    }
   }
 
   selectArmy(army: number) {
@@ -253,12 +312,14 @@ export class Game {
   }
 
   /**
-   * The army's lines as they will be once what was sent is applied, without
-   * offensive lines already taken whole: new commands are built on these.
+   * The army's lines as they will be once what was sent is applied: new commands
+   * are built on these. A finished stage that comes back on a late command is
+   * not taken out: its ground is empty when its turn comes, and it is skipped
+   * (docs/attack-lines-plan.md section 5.13).
    */
   linesOf(army: number): Lines | null {
     const a = this.store.army(army);
-    return a ? withoutReached(this.plans.lines(a), this.store, this.store.factionId) : null;
+    return a ? this.plans.lines(a) : null;
   }
 
   /** The army's execution, mode and commander, with what was sent laid over them. */
@@ -286,6 +347,90 @@ export class Game {
     this.sendToArmy(army, commanderCommand(army, commander), { orders: { commander } });
   }
 
+  /** Cancel all: the lines go faint at once, and the divisions stop once the order arrives. */
+  cancelArmy(army: number) {
+    this.sendToArmy(army, cancelCommand(army), {
+      lines: { front: [], stages: [], fallback: [] },
+      orders: { executing: Execution.HOLD },
+    });
+  }
+
+  /**
+   * Takes back the orders given to the selected divisions themselves: each is
+   * ordered to stay where it is. One in an army goes back to its post.
+   */
+  cancelDivisionOrders() {
+    let sent = false;
+    for (const id of this.selected) {
+      const d = this.store.division(id);
+      if (!d?.own || d.retreating) continue;
+      const seq = this.session.move(id, d.province);
+      if (!seq) {
+        this.toasts.show(S.conn.closed, "error");
+        return;
+      }
+      this.pending.set(seq, { division: id, dest: d.province, applyTick: -1 });
+      sent = true;
+    }
+    if (sent) {
+      this.syncPending();
+      this.requestDraw();
+    }
+  }
+
+  /** Checks stages before sending them, as the server will (section 5.3): the message for the first fault, or null. */
+  private stageFault(army: number, stages: readonly Stage[]): string | null {
+    const st = this.store.static;
+    const a = this.store.army(army);
+    if (!st || !a) return null;
+    const fault = checkStages(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
+    if (!fault) return null;
+    if (fault.fault.kind === "notTrapped") return S.notTrapped;
+    return fault.fault.why === "closing" ? S.openLineCoast : S.openLine;
+  }
+
+  /** The alert for stages the server refused with OPEN_LINE (section 5.3). */
+  private openLineMessage(army: number, stages: readonly Stage[] | undefined): string {
+    const st = this.store.static;
+    const a = this.store.army(army);
+    if (!st || !a || !stages) return S.openLine;
+    const why = refusedLine(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
+    return why === "closing" ? S.openLineCoast : S.openLine;
+  }
+
+  /** The pocket tool over a province: what it would take if clicked (section 5.13). */
+  private pocketAt(province: number): { kind: "ours" | "trapped" | "mainland"; area: number[]; stages: Stage[] } | null {
+    const st = this.store.static;
+    const a = this.store.army(this.army);
+    if (!st || !a || province < 0 || !st.passable(province)) return null;
+    const stages = this.plans.lines(a).stages;
+    const picture = projection(st, this.control(), this.store.factionId, this.viewArmies(), a.id, stages, stages.length);
+    const found = pocket(st, picture, this.store.factionId, province);
+    return { kind: found.kind, area: found.kind === "trapped" ? found.area : [], stages };
+  }
+
+  private pocketClick(p: Point) {
+    if (!this.geo || !this.army) return;
+    const province = this.geo.find(this.world(p));
+    const at = this.pocketAt(province);
+    if (!at || at.kind === "ours") return; // only on ground that is not ours once the lines set are done
+    if (at.kind === "mainland") {
+      this.toasts.show(S.notTrapped, "error");
+      return;
+    }
+    const stages = withStage(at.stages, { kind: "pocket", provinces: [province] }, true);
+    if (!stages) {
+      this.toasts.show(S.stagesFull, "error");
+      return;
+    }
+    const fault = this.stageFault(this.army, stages);
+    if (fault) {
+      this.toasts.show(fault, "error");
+      return;
+    }
+    this.sendToArmy(this.army, offensiveCommand(this.army, stages), { lines: { stages } });
+  }
+
   private world(p: Point): Point {
     return this.cam.toWorld(p);
   }
@@ -293,9 +438,13 @@ export class Game {
   private strokeStart(p: Point, shift: boolean) {
     const lines = this.linesOf(this.army);
     if (!this.geo || !this.tool || !lines) return;
-    // An offensive line needs a front first; one just drawn and not yet applied counts.
-    if (this.tool === "offensive" && lines.front.length === 0) {
+    // Offensive lines and pockets need a front first; one just drawn and not yet applied counts.
+    if ((this.tool === "offensive" || this.tool === "pocket") && lines.front.length === 0) {
       this.toasts.show(S.needFront);
+      return;
+    }
+    if (this.tool === "pocket") {
+      this.pocketDown = true;
       return;
     }
     const extend = shift || (this.tool === "offensive" && this.chain);
@@ -318,6 +467,11 @@ export class Game {
   }
 
   private strokeEnd(p: Point) {
+    if (this.pocketDown) {
+      this.pocketDown = false;
+      this.pocketClick(p);
+      return;
+    }
     const stroke = this.stroke;
     if (!stroke) return;
     this.strokeMove(p);
@@ -334,15 +488,36 @@ export class Game {
     } else {
       done = stroke.finish();
     }
-    if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
+    // An offensive line whose ends do not join is not sent: the alert says why (section 5.3).
+    const fault = done?.lines.stages ? this.stageFault(stroke.army, done.lines.stages) : null;
+    if (fault) this.toasts.show(fault, "error");
+    else if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
     else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");
+    else if (stroke.stagesFull) this.toasts.show(S.stagesFull, "error");
     this.requestDraw();
   }
 
   private showStroke() {
     const s = this.stroke;
-    this.hl.stroke = s ? { tool: s.tool, army: s.army, provinces: s.provinces } : null;
+    this.hl.stroke = s ? { tool: s.tool, army: s.army, provinces: s.provinces, area: this.strokeArea(s) } : null;
     this.requestDraw();
+  }
+
+  /**
+   * The ground an offensive line being drawn would take, in the picture of the
+   * stages before it; null while its ends do not join (section 5.13).
+   */
+  private strokeArea(s: Stroke): number[] | null {
+    const st = this.store.static;
+    if (s.tool !== "offensive" || !st || s.provinces.length === 0) return null;
+    const stages = s.stages();
+    const a = this.store.army(s.army);
+    if (!stages || !a) return null;
+    const k = stages.length - 1;
+    const faction = this.store.factionId;
+    const picture = projection(st, this.control(), faction, this.viewArmies(), s.army, stages, k);
+    if (checkLine(st, picture, faction, s.provinces)) return null;
+    return lineArea(st, picture, faction, s.provinces);
   }
 
   private onConn(s: ConnState) {
@@ -365,6 +540,34 @@ export class Game {
       b.setAttribute("aria-pressed", String(m === mode));
     }
     this.requestDraw();
+  }
+
+  /**
+   * For tests: the ground a new offensive line through these provinces would
+   * take for this army (after its stages, as the preview shows it), or null if
+   * its ends do not join.
+   */
+  previewLine(army: number, provinces: number[], extend = true): number[] | null {
+    const a = this.store.army(army);
+    const st = this.store.static;
+    if (!a || !st || provinces.length === 0) return null;
+    const stages = withStage(this.plans.lines(a).stages, { kind: "line", provinces }, extend);
+    if (!stages) return null;
+    const faction = this.store.factionId;
+    const picture = projection(st, this.control(), faction, this.viewArmies(), army, stages, stages.length - 1);
+    if (checkLine(st, picture, faction, provinces)) return null;
+    return lineArea(st, picture, faction, provinces);
+  }
+
+  /** For tests: what the pocket tool would make of this province for the selected army. */
+  pocketPreview(province: number): { kind: "ours" | "trapped" | "mainland"; area: number[] } | null {
+    const at = this.pocketAt(province);
+    return at ? { kind: at.kind, area: at.area } : null;
+  }
+
+  /** For tests: the ground of each stage of an army as drawn. */
+  areasOf(army: number): StageArea[] {
+    return this.stageAreas().get(army) ?? [];
   }
 
   /** The map geometry, for tests. */
@@ -448,10 +651,13 @@ export class Game {
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
-    if (this.plans.rejected(r.clientSeq)) {
+    const refused = this.plans.rejected(r.clientSeq);
+    if (refused) {
       this.updateArmies();
       this.requestDraw();
-      this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
+      if (r.reason === RejectReason.OPEN_LINE) this.toasts.show(this.openLineMessage(refused.army, refused.lines?.stages), "error");
+      else if (r.reason === RejectReason.NOT_TRAPPED) this.toasts.show(S.notTrapped, "error");
+      else this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
       return;
     }
     // Rejected on receipt, or (rarely) later when it was applied.
@@ -475,13 +681,15 @@ export class Game {
 
   private key(e: KeyboardEvent) {
     const status = this.store.status;
-    const tools: Record<string, Tool> = { f: "front", g: "offensive", b: "fallback", x: "erase" };
+    const tools: Record<string, Tool> = { f: "front", g: "offensive", r: "pocket", b: "fallback", x: "erase" };
     if (e.key === "Escape") {
       if (this.tool) this.setTool(null);
       else this.clearSelection();
     } else if (tools[e.key.toLowerCase()]) {
       const tool = tools[e.key.toLowerCase()];
       this.setTool(this.tool === tool ? null : tool);
+    } else if (e.key.toLowerCase() === "s") {
+      this.cancelDivisionOrders();
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });
@@ -519,6 +727,12 @@ export class Game {
             : "";
     if (id !== this.hl.hover) {
       this.hl.hover = id;
+      this.hl.pocket = null;
+      if (this.tool === "pocket" && this.army) {
+        // The pocket tool works only on ground that is not ours once the lines set are done.
+        const at = this.pocketAt(id);
+        if (at && at.kind !== "ours") this.hl.pocket = { army: this.army, province: id, area: at.kind === "trapped" ? at.area : null };
+      }
       this.requestDraw();
     }
   }

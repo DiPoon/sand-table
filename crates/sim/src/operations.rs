@@ -21,7 +21,7 @@ use crate::command::{Order, RejectReason};
 use crate::front;
 use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::path::Pathfinder;
-use crate::state::{Army, Division, Execution, ProvinceState, Stage, StageKind, State};
+use crate::state::{Army, Division, Execution, Notice, ProvinceState, Stage, StageKind, State};
 use crate::world::World;
 
 /// 한 줄에 담을 수 있는 프로빈스의 수(§5.12).
@@ -234,11 +234,12 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         Order::SetOffensiveLines { lines, .. } => {
             let army = &mut armies[index];
             let changed = *lines != army.stages;
+            clear_stop_notice(army);
             // 맨 앞 단계의 내용(종류와 줄)이 바뀌었을 때만 구역을 다시 정한다. 뒤에 단계를 붙이거나
             // 뒤의 단계를 바꾸는 것으로는 구역이 그대로다(attack-lines-plan.md §5.2).
             if lines.first() != army.stages.first() {
                 army.area = None;
-                army.waiting = false;
+                army.notice = None;
             }
             army.stages.clone_from(lines);
             (changed, false)
@@ -258,9 +259,10 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
             let changed = (*executing != army.executing, *mode != army.mode);
             army.executing = *executing;
             army.mode = *mode;
+            clear_stop_notice(army);
             if *executing != Execution::Offensive {
                 army.area = None;
-                army.waiting = false;
+                army.notice = None;
             }
             changed
         }
@@ -279,6 +281,7 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         }
         Order::CancelOrders { army: id } => {
             let army = &mut armies[index];
+            clear_stop_notice(army);
             let lines_empty =
                 army.front.is_empty() && army.stages.is_empty() && army.fallback.is_empty();
             let moving = divisions
@@ -294,7 +297,7 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
                 army.stages.clear();
                 army.fallback.clear();
                 army.area = None;
-                army.waiting = false;
+                army.notice = None;
                 army.executing = Execution::Hold;
                 army.halt = true;
                 (true, false)
@@ -307,6 +310,14 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
     }
     if (lines_or_execution || mode) && tick != 1 {
         army.ready_tick = tick + world.rules.operations.order_delay;
+    }
+}
+
+/// 계획이 틀어져 멈췄다는 알림은 플레이어가 그 군에 단계, 실행, 전부 취소를 내리면 지운다.
+/// 기다리는 중이라는 알림(갇히기를 기다림)은 그대로 둔다: 지금도 기다리는 중이다.
+fn clear_stop_notice(army: &mut Army) {
+    if matches!(army.notice, Some(Notice::LineCut | Notice::Reopened)) {
+        army.notice = None;
     }
 }
 
@@ -421,65 +432,87 @@ fn count_members(world: &World, state: &State, scratch: &mut OperationsScratch) 
 
 /// 공격 중인 군이 맨 앞 단계를 시작할 수 있는지 보고 구역을 정한다(attack-lines-plan.md
 /// §5.2, §5.4). 2.2a에서 "다시 나눠야 함" 표시가 선 공격 중인 군마다, 자리를 나누기 전에 부른다.
+/// 구역을 이미 정한 군은 건드리지 않는다(치는 중에 틀어졌는지는 [`end_stages`]가 본다).
 ///
-/// - 공세선: 끝이 이어졌으면 그때의 통제자로 구역을 정한다. 끝이 떨어졌으면 [`on_open_line`].
-/// - 지역 점령: 지목한 칸이 든 땅이 갇혔으면 그 땅이 구역이다. 아직 갇히지 않았으면 기다린다.
-///   점령하던 땅이 다시 열렸으면 멈추고 기다리고, 다시 갇히면 이어서 한다.
-/// - 구역이 빈 단계(우리 땅에 그은 선, 이미 차지한 칸의 지목)는 건너뛰고 다음 단계를 본다.
+/// - 공세선: 끝이 이어졌으면 그때의 통제자로 땅([`area::line_ground`])을 정한다. 끝이 떨어졌으면
+///   계획이 틀어진 것이다([`broken`]).
+/// - 지역 점령: 지목한 칸이 든 땅이 갇혔으면 그 땅이 구역이다. 아직 갇히지 않았으면 전선을
+///   지키며 기다린다(제안 15).
+/// - 차지할 남의 칸이 없는 단계(우리 땅에 그은 선, 이미 차지한 칸의 지목)는 건너뛰고 다음
+///   단계를 본다.
 fn settle(world: &World, control: &[Option<FactionId>], army: &mut Army) {
     let faction = army.faction;
-    while let Some(stage) = army.stages.first() {
-        if let Some(area) = &army.area {
-            // 구역을 정한 지역 점령: 그 땅의 남은 칸이 아직 갇혀 있는가.
-            if stage.kind == StageKind::Pocket {
-                let lumps = area::Lumps::new(world, control, faction);
-                let reopened = area
-                    .iter()
-                    .any(|&p| control[p.index()] != Some(faction) && !lumps.trapped(p));
-                army.waiting = reopened;
-            }
+    while army.area.is_none() {
+        let Some(stage) = army.stages.first() else {
+            return;
+        };
+        if let Some(why) = broken(world, control, army) {
+            on_broken(army, why);
             return;
         }
         let area = match stage.kind {
-            StageKind::Line => {
-                if area::check_line(world, control, faction, &stage.provinces).is_err() {
-                    on_open_line(army);
-                    return;
-                }
-                area::line_area(world, control, faction, &stage.provinces)
-            }
+            StageKind::Line => area::line_ground(world, control, faction, &stage.provinces),
             StageKind::Pocket => match area::pocket(world, control, faction, stage.provinces[0]) {
                 area::Pocket::Ours => Vec::new(),
                 area::Pocket::Trapped(area) => area,
                 area::Pocket::Mainland => {
-                    army.waiting = true;
+                    army.notice = Some(Notice::NotTrapped);
                     return;
                 }
             },
         };
-        if area.is_empty() {
+        if area.iter().all(|p| control[p.index()] == Some(faction)) {
             army.stages.remove(0);
             continue;
         }
         army.area = Some(area);
-        army.waiting = false;
-        return;
+        army.notice = None;
     }
 }
 
-// ---- 갈래: 제안 10과 11 ----
+// ---- 갈래: 계획이 틀어진 때(제안 10, 16)와 단계를 마친 뒤(제안 11) ----
 //
-// 사용자가 제안 10을 대안으로 정했고(이슈 #29의 총괄 댓글, 2026-12-11), 제안 11은 총괄의 해석으로
-// 대안을 골랐다(사용자에게 되짚어 물었다). 답이 바뀌면 이 두 함수만 고치면 된다.
+// 사용자가 정했다(이슈 #29의 총괄 댓글 둘, 2026-12-11): 원래 계획과 틀어졌을 때 군은 미리 받은
+// 임무를 그대로 따르지 않고 알림을 띄우고 명령을 취소한다. 조금 밀린 것은 임무 안의 일이다(A).
+// 나중에 이 기준을 군단장의 자율성 옵션과 지휘관의 성향으로 조절할 수 있게 한다(이번에는 하지
+// 않는다). 그때 고칠 곳이 이 세 함수다.
 
-/// 제안 10: 실행할 차례에 공세선의 끝이 전선이나 지도의 끝과 떨어져 있다(그때의 통제자로
-/// [`area::check_line`]이 받지 않는다). 그 공세를 하지 않고, 단계를 남긴 채 전선을 지키며
-/// 기다린다. 끝이 다시 이어지면 이어서 한다.
+/// 맨 앞 단계의 계획이 틀어졌는가. 틀어졌으면 그 까닭이다.
 ///
-/// 다른 갈래(계획서의 처음 제안): 그래도 실행한다. 그때는 구역이 선이 지나는 남의 칸뿐이고,
-/// 구역이 우리 땅과 떨어져 있으면 다가가기(계획서 §5.5)가 있어야 한다.
-fn on_open_line(army: &mut Army) {
-    army.waiting = true;
+/// - 공세선: 실행할 차례에, 또는 치는 중에, 끝이 우리 땅(전선)이나 지도의 끝과 떨어졌다(받을
+///   때의 판정 [`area::check_line`]이 더는 서지 않는다). 선과 그 안쪽에서 우리 칸을 잃었어도
+///   끝이 이어져 있으면 틀어진 것이 아니다: 그 칸도 정해 둔 땅이라 되찾는다.
+/// - 지역 점령: 치는 중에 그 땅의 남은 칸이 더는 갇힌 땅이 아니다. 차례가 왔는데 아직 갇히지
+///   않은 것은 틀어진 것이 아니다(아직 때가 아니다, [`settle`]에서 기다린다).
+fn broken(world: &World, control: &[Option<FactionId>], army: &Army) -> Option<Notice> {
+    let stage = army.stages.first()?;
+    let faction = army.faction;
+    match (stage.kind, &army.area) {
+        (StageKind::Line, _) => area::check_line(world, control, faction, &stage.provinces)
+            .err()
+            .map(|_| Notice::LineCut),
+        (StageKind::Pocket, Some(area)) => {
+            let lumps = area::Lumps::new(world, control, faction);
+            area.iter()
+                .any(|&p| control[p.index()] != Some(faction) && !lumps.trapped(p))
+                .then_some(Notice::Reopened)
+        }
+        (StageKind::Pocket, None) => None,
+    }
+}
+
+/// 계획이 틀어졌다: 그 공세를 멈추고, 걸어 둔 공세 명령(공세선과 지역 점령의 단계)을 모두 지우고,
+/// 알린다. 뒤의 단계까지 지우는 것은 앞의 것이 된다는 전제로 걸어 둔 것이기 때문이다. 전선과
+/// 물러날 선은 그대로 두고 전선을 지킨다. 저절로 다시 시작하지 않는다.
+///
+/// 다른 갈래(계획서의 처음 제안 10): 그래도 실행한다(구역은 선이 지나는 칸뿐이고, 다가가기가
+/// 있어야 한다). 앞의 총괄 댓글의 갈래: 단계를 남기고 기다렸다가 끝이 이어지면 이어서 한다.
+fn on_broken(army: &mut Army, why: Notice) {
+    army.stages.clear();
+    army.area = None;
+    army.executing = Execution::Hold;
+    army.notice = Some(why);
+    army.redeploy = true;
 }
 
 /// 제안 11: 맨 앞 단계를 마쳤다. 다음 단계가 있으면 저절로 이어서 간다(공격 그대로). 없으면
@@ -534,7 +567,7 @@ fn candidates(world: &World, provinces: &[ProvinceState], army: &Army) -> Vec<Pr
     let faction = army.faction;
     let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
     match (army.executing, &army.area) {
-        (Execution::Offensive, Some(area)) if !army.waiting => {
+        (Execution::Offensive, Some(area)) if !army.waiting() => {
             let front: Vec<ProvinceId> = area
                 .iter()
                 .copied()
@@ -705,14 +738,21 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
     org >= threshold(mode.min_org) && strength >= threshold(mode.min_strength)
 }
 
-// ---- 2.3a 단계가 끝나는 때 ----
+// ---- 2.3a 단계가 끝나는 때, 틀어진 때 ----
 
-/// 단계가 끝났는지 본다(attack-lines-plan.md §5.5). 구역을 정했고 그 칸이 모두 우리 땅이면 그
-/// 단계를 목록에서 빼고 [`after_stage`]로 간다. 단계가 하나도 없는데 공격 중이면 곧바로 끝난다.
-/// 구역을 아직 정하지 않은 동안(지연 중, 기다리는 중)은 끝났는지 보지 않는다: 빈 구역이
-/// "모두 우리 땅"을 공허하게 만족해 공세가 곧바로 끝나 버리기 때문이다(§8). 끝난 군은 자리를
+/// 단계가 끝났는지, 치는 중에 계획이 틀어졌는지 본다(attack-lines-plan.md §5.5, 이슈 #29의 총괄
+/// 댓글). 공격 중인 군마다:
+///
+/// 1. 단계가 하나도 없으면 곧바로 끝난다.
+/// 2. 구역을 정했고 그 칸이 모두 우리 땅이면 그 단계를 목록에서 빼고 [`after_stage`]로 간다.
+/// 3. 이 틱에 통제자가 바뀐 칸이 있고(`captured`) 구역을 정해 치는 중이면, 계획이 틀어졌는지
+///    본다([`broken`]). 틀어졌으면 [`on_broken`].
+///
+/// 구역을 아직 정하지 않은 동안(지연 중, 기다리는 중)은 끝났는지 보지 않는다: 빈 구역이 "모두
+/// 우리 땅"을 공허하게 만족해 공세가 곧바로 끝나 버리기 때문이다(§8). 끝나거나 멈춘 군은 자리를
 /// 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
-pub(crate) fn end_stages(state: &mut State) {
+pub(crate) fn end_stages(world: &World, state: &mut State, captured: bool) {
+    let mut control: Option<Vec<Option<FactionId>>> = None;
     let State {
         provinces, armies, ..
     } = state;
@@ -721,22 +761,32 @@ pub(crate) fn end_stages(state: &mut State) {
             continue;
         }
         let faction = army.faction;
-        if !army.stages.is_empty() {
-            let Some(area) = &army.area else {
-                continue;
-            };
-            if area
-                .iter()
-                .any(|p| provinces[p.index()].controller != Some(faction))
-            {
-                continue;
+        let Some(area) = &army.area else {
+            if army.stages.is_empty() {
+                army.notice = None;
+                after_stage(army);
+                army.redeploy = true;
             }
+            continue;
+        };
+        if area
+            .iter()
+            .all(|p| provinces[p.index()].controller == Some(faction))
+        {
             army.stages.remove(0);
+            army.area = None;
+            army.notice = None;
+            after_stage(army);
+            army.redeploy = true;
+            continue;
         }
-        army.area = None;
-        army.waiting = false;
-        after_stage(army);
-        army.redeploy = true;
+        if captured && !army.waiting() {
+            let control = control
+                .get_or_insert_with(|| provinces.iter().map(|p| p.controller).collect::<Vec<_>>());
+            if let Some(why) = broken(world, control, army) {
+                on_broken(army, why);
+            }
+        }
     }
 }
 
@@ -770,7 +820,7 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
         let in_battle = division.attack_role.is_some() || division.defense_role.is_some();
         let mut planning = i64::from(division.planning);
         // 기다리는 공격은 전선 지키기와 똑같이 다룬다(attack-lines-plan.md §5.4).
-        let holding = army.executing == Execution::Hold || army.waiting;
+        let holding = army.executing == Execution::Hold || army.waiting();
         let waiting = holding
             && !army.stages.is_empty()
             && division.post == Some(division.location)
@@ -780,7 +830,7 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
         if waiting {
             planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
         } else if army.executing == Execution::Offensive
-            && !army.waiting
+            && !army.waiting()
             && (!division.path.is_empty() || in_battle)
         {
             planning -= rules.planning_decay;

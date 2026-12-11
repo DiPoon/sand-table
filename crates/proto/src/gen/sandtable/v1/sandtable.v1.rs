@@ -409,9 +409,9 @@ pub struct ArmyView {
     /// the first stage's ground to take; missing until the server sets it, never empty
     #[prost(message, optional, tag="10")]
     pub area: ::core::option::Option<ProvinceLine>,
-    /// why the army holds its front instead of carrying out its first stage
-    #[prost(enumeration="ArmyWait", tag="11")]
-    pub waiting: i32,
+    /// what the player is to be told about the army
+    #[prost(enumeration="ArmyNotice", tag="11")]
+    pub notice: i32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -600,40 +600,42 @@ impl ExecutionMode {
         }
     }
 }
-/// Why an army waits: its first stage cannot go ahead as planned, so it holds its
-/// front until it can (issue #29; docs/attack-lines-plan.md, "계획과 달라진 점").
+/// What an army tells the player (issue #29; docs/attack-lines-plan.md, "계획과
+/// 달라진 점"): it waits for a pocket to be cut off, or the plan broke and it
+/// stopped its offensive and dropped its stages. A new stage, execution or
+/// cancel-all order for the army clears it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
-pub enum ArmyWait {
-    /// not waiting
+pub enum ArmyNotice {
+    /// nothing
     Unspecified = 0,
     /// the offensive line's end no longer touches the front or the edge of the map
-    OpenLine = 1,
-    /// the pocket pointed at is not cut off yet
-    NotTrapped = 2,
+    StoppedLineCut = 1,
+    /// the pocket pointed at is not cut off yet: it holds its front and waits
+    WaitingNotTrapped = 2,
     /// the pocket being taken is tied to the enemy's mainland again
-    Reopened = 3,
+    StoppedReopened = 3,
 }
-impl ArmyWait {
+impl ArmyNotice {
     /// String value of the enum field names used in the ProtoBuf definition.
     ///
     /// The values are not transformed in any way and thus are considered stable
     /// (if the ProtoBuf definition does not change) and safe for programmatic use.
     pub fn as_str_name(&self) -> &'static str {
         match self {
-            Self::Unspecified => "ARMY_WAIT_UNSPECIFIED",
-            Self::OpenLine => "ARMY_WAIT_OPEN_LINE",
-            Self::NotTrapped => "ARMY_WAIT_NOT_TRAPPED",
-            Self::Reopened => "ARMY_WAIT_REOPENED",
+            Self::Unspecified => "ARMY_NOTICE_UNSPECIFIED",
+            Self::StoppedLineCut => "ARMY_NOTICE_STOPPED_LINE_CUT",
+            Self::WaitingNotTrapped => "ARMY_NOTICE_WAITING_NOT_TRAPPED",
+            Self::StoppedReopened => "ARMY_NOTICE_STOPPED_REOPENED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
-            "ARMY_WAIT_UNSPECIFIED" => Some(Self::Unspecified),
-            "ARMY_WAIT_OPEN_LINE" => Some(Self::OpenLine),
-            "ARMY_WAIT_NOT_TRAPPED" => Some(Self::NotTrapped),
-            "ARMY_WAIT_REOPENED" => Some(Self::Reopened),
+            "ARMY_NOTICE_UNSPECIFIED" => Some(Self::Unspecified),
+            "ARMY_NOTICE_STOPPED_LINE_CUT" => Some(Self::StoppedLineCut),
+            "ARMY_NOTICE_WAITING_NOT_TRAPPED" => Some(Self::WaitingNotTrapped),
+            "ARMY_NOTICE_STOPPED_REOPENED" => Some(Self::StoppedReopened),
             _ => None,
         }
     }

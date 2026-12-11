@@ -147,40 +147,33 @@ pub struct Army {
     pub area: Option<Vec<ProvinceId>>,
     /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
     pub halt: bool,
-    /// 맨 앞 단계를 할 수 없어 전선을 지키며 기다린다: 공세선의 끝이 떨어졌거나, 지목한 땅이
-    /// 아직 갇히지 않았거나, 점령하던 땅이 다시 열렸다(이슈 #29의 총괄 댓글, attack-lines-plan.md
-    /// "계획과 달라진 점"). 까닭은 [`Army::wait`]가 단계의 종류와 구역에서 읽는다.
-    pub waiting: bool,
+    /// 플레이어에게 알릴 것(이슈 #29의 총괄 댓글 둘, attack-lines-plan.md "계획과 달라진 점").
+    /// [`Notice::NotTrapped`]는 지금 기다리는 중이고, 나머지 둘은 계획이 틀어져 공세를 멈추고
+    /// 단계를 지웠다는 것이다. 플레이어가 그 군에 단계나 실행이나 전부 취소를 내리면 지운다.
+    pub notice: Option<Notice>,
 }
 
-/// 군이 기다리는 까닭. 화면이 군 카드와 알림에 쓴다.
+/// 군이 플레이어에게 알리는 것. 화면이 군 카드와 알림에 쓴다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// 실행할 차례에 공세선의 끝이 전선이나 지도의 끝과 떨어져 있다.
-    OpenLine,
-    /// 지목한 땅이 아직 갇히지 않았다.
+pub enum Notice {
+    /// 공세선의 끝이 전선이나 지도의 끝과 떨어져(실행할 차례에, 또는 치는 중에) 공세를 멈추고
+    /// 걸어 둔 단계를 모두 지웠다.
+    LineCut,
+    /// 차례가 온 지역 점령의 땅이 아직 갇히지 않아, 전선을 지키며 기다린다.
     NotTrapped,
-    /// 점령하던 땅이 다시 적의 본토와 이어졌다.
+    /// 점령하던 땅이 다시 적의 본토와 이어져 공세를 멈추고 걸어 둔 단계를 모두 지웠다.
     Reopened,
 }
 
 impl Army {
-    /// 기다리는 까닭. 기다리지 않으면 `None`이다.
-    pub fn wait(&self) -> Option<Wait> {
-        if !self.waiting {
-            return None;
-        }
-        let stage = self.stages.first()?;
-        Some(match (stage.kind, self.area.is_some()) {
-            (StageKind::Line, _) => Wait::OpenLine,
-            (StageKind::Pocket, false) => Wait::NotTrapped,
-            (StageKind::Pocket, true) => Wait::Reopened,
-        })
+    /// 지역 점령이 갇히기를 기다리는 중인가.
+    pub fn waiting(&self) -> bool {
+        self.notice == Some(Notice::NotTrapped)
     }
 
     /// 단계를 실제로 치고 있는가: 공격이고, 구역을 정했고, 기다리지 않는다.
     pub fn attacking(&self) -> bool {
-        self.executing == Execution::Offensive && self.area.is_some() && !self.waiting
+        self.executing == Execution::Offensive && self.area.is_some() && !self.waiting()
     }
 }
 

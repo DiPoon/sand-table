@@ -6,7 +6,7 @@
 
 use sim::testkit::{add_army, add_division, grid};
 use sim::{
-    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, Stage, State, Wait,
+    ArmyId, Command, Engine, Execution, FactionId, Mode, Notice, Order, ProvinceId, Stage, State,
     World,
 };
 
@@ -542,9 +542,10 @@ fn nothing_ends_during_the_delay() {
         assert_eq!(run.army().area, None);
         run.idle(1);
     }
-    // 지연이 끝난 틱(명령을 넣은 틱 + 4)에 정한다.
+    // 지연이 끝난 틱(명령을 넣은 틱 + 4)에 정한다. 정해 두는 땅에는 닫는 길이 지나는 우리 칸
+    // (열 4)도 든다.
     run.idle(1);
-    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 5..=7)[..]));
+    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 4..=7)[..]));
 }
 
 /// 공격 중에 단계를 뒤에 붙여도 공격이 이어지고 구역이 그대로다(§5.2).
@@ -581,7 +582,7 @@ fn empty_stages_are_skipped_without_stopping() {
     run.idle(4);
     assert_eq!(run.army().stages, [real]);
     assert_eq!(run.army().executing, Execution::Offensive);
-    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 5..=7)[..]));
+    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 4..=7)[..]));
 }
 
 /// 단계 없이 공격하면 곧바로 끝난다.
@@ -641,7 +642,7 @@ fn a_pocket_waits_until_it_is_cut_off() {
     orders.extend(Run::orders_for(a, vec![pocket]));
     run.step(orders);
     run.idle(4);
-    assert_eq!(run.army().wait(), Some(Wait::NotTrapped));
+    assert_eq!(run.army().notice, Some(Notice::NotTrapped));
     assert_eq!(run.army().executing, Execution::Offensive);
     assert_eq!(run.army().area, None);
     // 기다리는 동안은 전선 지키기와 같다: 자리에 선 사단의 계획 보너스가 쌓인다.
@@ -655,7 +656,7 @@ fn a_pocket_waits_until_it_is_cut_off() {
         .collect();
     assert!(planning.iter().any(|&p| p > 0), "{planning:?}");
     let start = run.state.tick;
-    while run.army().waiting {
+    while run.army().waiting() {
         run.idle(1);
         assert!(
             run.state.tick - start < 400,
@@ -669,43 +670,116 @@ fn a_pocket_waits_until_it_is_cut_off() {
     assert_eq!(run.other(0).executing, Execution::Hold);
 }
 
-/// 실행할 차례에 공세선의 끝이 떨어져 있으면 그 공세를 하지 않고 기다린다(제안 10의 대안).
-/// 끝이 다시 이어지면 이어서 한다.
+/// 실행할 차례에 공세선의 끝이 떨어져 있으면 계획이 틀어진 것이다(이슈 #29의 총괄 댓글 "계획이
+/// 틀어진 때의 기준"): 그 공세를 하지 않고, 걸어 둔 단계를 모두 지우고, 전선을 지키며 알린다.
+/// 저절로 다시 시작하지 않는다.
 ///
 /// A의 공세선은 B의 공세선이 차지할 땅 안의 (6,2)에서 시작해 지도의 오른쪽 끝 (9,2)까지
 /// 간다. 받을 때는 B의 공세가 끝난 모습에서 보므로 이어졌지만, A의 차례가 왔을 때 (6,2)는 아직
 /// 적의 땅 한가운데다.
 #[test]
-fn an_open_line_waits_until_its_end_joins() {
+fn a_line_whose_end_is_cut_at_its_turn_is_called_off() {
     let posts_b = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
     let mut run = Run::build(halves(), &[&[(3, 2), (3, 3)], &posts_b], &[]);
     run.idle(30);
     let (a, b) = (run.army, run.others[0]);
     let wide = Stage::line(column(&run, 6));
     let reach = Stage::line(run.walk(&[(6, 2), (7, 2), (8, 2), (9, 2)]));
+    let after = Stage::line(column(&run, 9));
     let mut orders = Run::orders_for(b, vec![wide]).to_vec();
-    orders.extend(Run::orders_for(a, vec![reach]));
+    orders.extend(Run::orders_for(a, vec![reach, after]));
     run.step(orders);
     run.idle(4);
-    assert_eq!(run.army().wait(), Some(Wait::OpenLine));
-    assert!(run.army().stages.len() == 1, "the stage stays");
+    let now = run.army();
+    assert_eq!(now.notice, Some(Notice::LineCut));
+    assert!(now.stages.is_empty(), "the stages set after it go too");
+    assert_eq!((now.executing, now.area.clone()), (Execution::Hold, None));
+    assert!(!now.front.is_empty(), "it keeps its front");
+    // It does not start again by itself, even once B has taken the ground the end lay in.
     let start = run.state.tick;
-    while run.army().waiting {
+    while run.other(0).executing == Execution::Offensive {
         run.idle(1);
-        assert!(run.state.tick - start < 400, "the end never joined");
+        assert!(run.state.tick - start < 800);
     }
-    assert!(
-        run.mine((5, 2)),
-        "the end joined once B took the ground next to it"
-    );
-    run.until_held(800);
-    assert!(run.mine((9, 2)));
+    assert_eq!(run.army().executing, Execution::Hold);
+    assert!(!run.mine((9, 2)));
+    // A new order clears the notice.
+    let line = Stage::line(run.walk(&[(6, 2), (7, 2), (8, 2), (9, 2)]));
+    run.step(vec![Order::SetOffensiveLines {
+        army: a,
+        lines: vec![line],
+    }]);
+    assert_eq!(run.army().notice, None);
 }
 
-/// 지역 점령을 시작한 뒤 적이 길을 다시 열면 멈추고 기다린다. 다시 갇히면 이어서 한다(제안 16의
-/// 대안, 이슈 #29의 총괄 댓글).
+/// 치는 중에 공세선과 그 안쪽의 우리 칸을 잃어도 끝이 이어져 있으면 임무 안의 일이다: 그 칸을
+/// 되찾으며 계속한다. 열 7의 선의 닫는 길은 열 4의 우리 땅을 지나므로 (4,3)은 정해 둔 땅이다.
 #[test]
-fn a_pocket_that_opens_again_waits() {
+fn a_cell_of_ours_lost_inside_the_line_is_taken_back() {
+    let mut run = six();
+    run.attack(vec![Stage::line(column(&run, 7))]);
+    run.idle(4);
+    let lost = run.at((4, 3));
+    assert!(run.army().area.as_ref().unwrap().contains(&lost));
+    while run.state.divisions.iter().any(|d| d.location == lost) {
+        run.idle(1);
+    }
+    // 그 칸에 우리 사단이 없을 때 적이 차지했다고 둔다(이 판에는 적 사단이 없다).
+    run.state.provinces[lost.index()].controller = Some(faction(2));
+    run.until_held(800);
+    assert_eq!(run.army().notice, None, "not called off");
+    assert!(run.mine((4, 3)), "taken back");
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAA.."));
+}
+
+/// 치는 중에 적이 선의 끝 너머까지 차지해 끝이 적 땅 속에 놓이면 계획이 틀어진 것이다: 공세를
+/// 멈추고, 걸어 둔 다음 단계까지 지우고, 알린다.
+///
+/// 선은 (4,2)와만 맞닿은 적의 칸 (5,2)에서 시작해 오른쪽 끝 (9,2)까지 간다. 사단 셋은 전선의
+/// 줄 1, 3, 5에 서 있어 (4,2)는 비어 있다. 공세를 명령한 틱에 (5,2)의 적 사단이 (4,2)로 들어가,
+/// 우리 사단이 (5,2) 둘레에 닿기 전에 (4,2)를 차지한다.
+#[test]
+fn a_line_whose_end_is_cut_while_it_runs_is_called_off() {
+    let mut run = Run::with_enemies(halves(), &[(4, 0), (4, 4), (4, 5)], &[(5, 2)]);
+    run.idle(30);
+    let pushed = run.at((4, 2));
+    assert!(run.state.divisions.iter().all(|d| d.location != pushed));
+    let army = run.army;
+    let line = Stage::line(run.walk(&[(5, 2), (6, 2), (7, 2), (8, 2), (9, 2)]));
+    let next = Stage::line(column(&run, 9));
+    let mut commands: Vec<Command> = Run::orders_for(army, vec![line, next])
+        .into_iter()
+        .map(command)
+        .collect();
+    commands.push(Command {
+        faction: faction(2),
+        order: Order::Move {
+            division: sim::DivisionId(4),
+            destination: pushed,
+        },
+    });
+    run.step_commands(&commands);
+    let start = run.state.tick;
+    let mut attacked = false;
+    while run.army().executing == Execution::Offensive {
+        attacked |= run.army().attacking();
+        run.idle(1);
+        assert!(run.state.tick - start < 60, "never called off");
+    }
+    assert!(attacked, "it was cut while it ran, not at its turn");
+    let now = run.army();
+    assert_eq!(now.notice, Some(Notice::LineCut));
+    assert!(now.stages.is_empty() && now.area.is_none());
+    assert!(
+        !run.mine((4, 2)),
+        "the enemy holds the cell next to the end"
+    );
+}
+
+/// 지역 점령을 치는 중에 적이 길을 다시 열어 그 땅이 더는 갇힌 땅이 아니면, 공세를 멈추고 단계를
+/// 지우고 알린다(제안 16의 대안, 이슈 #29의 총괄 댓글). 다시 갇혀도 저절로 다시 시작하지 않는다.
+#[test]
+fn a_pocket_that_opens_again_is_called_off() {
     let mut world = halves();
     world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
     let posts = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
@@ -741,24 +815,19 @@ fn a_pocket_that_opens_again_waits() {
     };
     let cell = run.at(gap);
     run.state.provinces[cell.index()].controller = Some(faction(2));
-    // 다음 점령(어디서든)에 다시 본다.
+    // 다음 점령(어디서든)에 본다.
     let opened = run.state.tick;
-    while !run.army().waiting {
+    while run.army().executing == Execution::Offensive {
         run.idle(1);
         assert!(run.state.tick - opened < 40, "it never noticed");
     }
-    assert_eq!(run.army().wait(), Some(Wait::Reopened));
-    assert!(run.army().area.is_some(), "the area stays");
-    assert_eq!(run.army().executing, Execution::Offensive);
-    // 사단 하나가 그 칸을 다시 차지하면 이어서 한다.
+    let now = run.army();
+    assert_eq!(now.notice, Some(Notice::Reopened));
+    assert!(now.stages.is_empty() && now.area.is_none());
+    // 사단 하나가 그 칸을 다시 차지해도 저절로 다시 시작하지 않는다.
     run.send(1, 1, gap);
-    let again = run.state.tick;
-    while run.army().waiting {
-        run.idle(1);
-        assert!(run.state.tick - again < 400, "never trapped again");
-    }
-    run.until_held(800);
-    assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
+    run.idle(60);
+    assert_eq!(run.army().executing, Execution::Hold);
 }
 
 // ---- 전부 취소(§5.8, 계획서 §6의 C4) ----

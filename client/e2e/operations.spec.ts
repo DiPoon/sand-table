@@ -161,7 +161,14 @@ test.describe.serial("operations", () => {
     );
     const target = chain(await sitesOf(a, across), across).slice(0, 4);
     await drag(a, await sitesOf(a, target));
-    expect(await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`)).toEqual([target]);
+    // The line holds the cells drawn through, in order, and any cell the pointer crossed between
+    // them (ours too): it starts and ends where the drag did (docs/attack-lines-plan.md section 5.13).
+    const drawnLine = await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`);
+    expect(drawnLine.length).toBe(1);
+    expect([drawnLine[0][0], drawnLine[0][drawnLine[0].length - 1]]).toEqual([target[0], target[target.length - 1]]);
+    for (const p of target) expect(drawnLine[0]).toContain(p);
+    // Its ground is drawn under it.
+    expect(await g<number>(a, "g.areasOf(1)[0].area.length")).toBeGreaterThanOrEqual(target.length);
     await shot(a, "ops-2a-offensive-line");
     // Start it; the order takes a few ticks to reach the army.
     await a.getByRole("button", { name: "공세 시작" }).click();
@@ -169,10 +176,12 @@ test.describe.serial("operations", () => {
     await a.waitForFunction(() => (window as any).sandtable.store.army(1).executing === 2);
     const ready = await g<number>(a, `${armyExpr(1)}.readyTick`);
     expect(ready).toBeGreaterThan(await g<number>(a, "g.store.tick"));
-    await a.waitForFunction(
-      (t) => (window as any).sandtable.store.armyDivisions(1).some((d: any) => t.includes(d.post) && d.path.length > 0),
-      target,
-    );
+    // The divisions go for the front row of the ground the server set.
+    await a.waitForFunction(() => {
+      const s = (window as any).sandtable.store;
+      const area = s.army(1).area ?? [];
+      return s.armyDivisions(1).some((d: any) => area.includes(d.post) && d.path.length > 0);
+    });
     await setPaused(a, true);
     await settled(b, true);
     await shot(a, "ops-2b-offensive-running");
@@ -183,7 +192,7 @@ test.describe.serial("operations", () => {
         const s = (window as any).sandtable.store;
         return t.find((p: number) => s.provinces[p].controller === 1 && s.army(1).front.includes(p));
       },
-      target,
+      drawnLine[0],
       { timeout: 120_000 },
     );
     expect(await taken.jsonValue()).toBeGreaterThanOrEqual(0);
@@ -213,7 +222,7 @@ test.describe.serial("operations", () => {
     expect(turned.length).toBe(1);
     expect([turned[0][0], turned[0][turned[0].length - 1]]).toEqual(turn);
     // The first line may have been taken whole while drawing: then the army went back to holding
-    // the front, and the new line waits for the offensive to be started again.
+    // the front (it had no next stage), and the new line waits for the offensive to be started again.
     // Wait for the turn. The view can lag the server by a tick, so look again each time: if the
     // army is holding (with nothing on its way), start the offensive again.
     const deadline = Date.now() + 30_000;
@@ -273,7 +282,7 @@ test.describe.serial("operations", () => {
     await shot(a, "ops-5-mode-commander");
 
     // The eraser: a click on the offensive line removes it. If the line was taken whole meanwhile
-    // (it is then left out), draw one first.
+    // (its stage is then done and gone), draw one first.
     let line = await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`);
     if (line.length === 0) {
       await a.keyboard.press("g");

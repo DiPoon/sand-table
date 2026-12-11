@@ -8,6 +8,8 @@ import { el, swatch } from "./dom";
 export interface PanelActions {
   /** Select only this division. */
   selectDivision(id: number): void;
+  /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
+  cancelOrders(): void;
 }
 
 const num = (n: number) => n.toLocaleString("ko-KR");
@@ -35,6 +37,15 @@ export class InfoPanel {
     if (divs.length === 1) this.division(store, divs[0]);
     else if (divs.length > 1) this.divisionList(store, divs);
     else this.province(store, province);
+    if (divs.some((d) => d.own && !d.retreating)) {
+      const b = el("button", "cancel-orders", this.root);
+      b.type = "button";
+      b.title = S.cancelOrdersHint;
+      el("span", "", b, S.cancelOrders);
+      el("kbd", "", b, "S");
+      b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+      b.addEventListener("click", () => this.actions.cancelOrders());
+    }
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {

@@ -1,0 +1,129 @@
+/// <reference types="node" />
+import { fromBinary } from "@bufbuild/protobuf";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, refusedLine, stageAreas } from "./area";
+import { Execution, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { type Stage, StaticInfo } from "./store";
+
+// The server writes these boards (crates/proto/tests/area_reference.rs, `make
+// reference`): the client must take the same ground as the server.
+const DIR = join(import.meta.dirname, "../../testdata/reference/area");
+
+interface Board {
+  control: number[];
+  lines: { faction: number; provinces: number[]; check: "ok" | "end" | "closing"; closing: number[] | null; area: number[] }[];
+  pockets: { faction: number; province: number; kind: "ours" | "trapped" | "mainland"; area: number[] }[];
+}
+
+const boards = readdirSync(DIR)
+  .filter((f) => f.endsWith(".json"))
+  .map((f) => f.slice(0, -".json".length))
+  .sort();
+
+describe("the preview takes the ground the server takes", () => {
+  it("has the boards", () => {
+    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "road", "tail", "wedge", "wedge-bridge"]);
+  });
+
+  for (const name of boards) {
+    it(name, () => {
+      const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(DIR, `${name}.static.bin`))));
+      const board = JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as Board;
+      for (const line of board.lines) {
+        const at = `${name} ${JSON.stringify(line.provinces)}`;
+        expect(checkLine(st, board.control, line.faction, line.provinces) ?? "ok", at).toBe(line.check);
+        expect(closingPath(st, board.control, line.faction, line.provinces), at).toEqual(line.closing);
+        expect(lineArea(st, board.control, line.faction, line.provinces), at).toEqual(line.area);
+      }
+      for (const p of board.pockets) {
+        const found = pocket(st, board.control, p.faction, p.province);
+        const at = `${name} pocket ${p.province}`;
+        expect(found.kind, at).toBe(p.kind);
+        expect(found.kind === "trapped" ? found.area : [], at).toEqual(p.area);
+      }
+    });
+  }
+});
+
+describe("inside", () => {
+  it("counts a point on an edge out, as the server does", () => {
+    const square: [number, number][] = [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ];
+    expect(inside(square, [5, 5])).toBe(true);
+    expect(inside(square, [15, 5])).toBe(false);
+    expect(inside([[0, 0], [10, 0], [20, 0], [10, 0]], [10, 5])).toBe(false);
+  });
+});
+
+/** A board's static data and starting control. */
+function load(name: string): { st: StaticInfo; control: number[] } {
+  const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(DIR, `${name}.static.bin`))));
+  const board = JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as Board;
+  return { st, control: board.control };
+}
+
+/** The 10×6 board "halves": columns 0–4 are ours. Province ID is y × 10 + x. */
+const at = (x: number, y: number) => y * 10 + x;
+const column = (x: number) => [0, 1, 2, 3, 4, 5].map((y) => at(x, y));
+const line = (provinces: number[]): Stage => ({ kind: "line", provinces });
+const road = (y: number) => line([4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4].map((x) => at(x, y)));
+const army = (id: number, stages: Stage[] = [], area: number[] | null = null): ArmyStages => ({
+  id,
+  executing: area ? Execution.OFFENSIVE : Execution.HOLD,
+  stages,
+  area,
+});
+const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
+
+describe("stages set one after another", () => {
+  it("a later stage is drawn as if the ones before it were done", () => {
+    const { st, control } = load("halves");
+    const stages = [line(column(7)), line(column(8))];
+    const areas = stageAreas(st, control, 1, [army(1)], army(1), stages);
+    expect(areas[0]).toEqual({ area: sorted([5, 6, 7].flatMap(column)), computed: true });
+    expect(areas[1]).toEqual({ area: sorted(column(8)), computed: true });
+  });
+
+  it("the running first stage is drawn with the area the server set", () => {
+    const { st, control } = load("halves");
+    const first = line(column(7));
+    const running = army(1, [first], [at(4, 0), at(5, 0)]);
+    const areas = stageAreas(st, control, 1, [running], running, [first]);
+    // Only what is not ours yet is filled: (4, 0) is ours.
+    expect(areas[0]).toEqual({ area: [at(5, 0)], computed: false });
+  });
+
+  it("a pocket another army will cut off counts only once that army has the line (the view's stages, not what was sent)", () => {
+    const { st, control } = load("halves");
+    const pocket: Stage = { kind: "pocket", provinces: [at(7, 0)] };
+    // Army 2 has the road in the view: the top is cut off once it is done.
+    expect(checkStages(st, control, 1, [army(1), army(2, [road(2)])], 1, [], [pocket])).toBeNull();
+    // Army 2's road only sent, not yet applied: it is not in the armies the picture is made of.
+    expect(checkStages(st, control, 1, [army(1), army(2)], 1, [], [pocket])).toEqual({ index: 0, fault: { kind: "notTrapped" } });
+  });
+
+  it("a stage the army already holds is not checked again", () => {
+    const { st, control } = load("halves");
+    const open = line([at(4, 2), at(5, 2), at(6, 2)]);
+    expect(checkStages(st, control, 1, [army(1)], 1, [], [open])).toEqual({ index: 0, fault: { kind: "open", why: "end" } });
+    expect(checkStages(st, control, 1, [army(1, [open])], 1, [open], [open, line(column(7))])).toBeNull();
+  });
+
+  it("names why the server refused a line: the end first, then the closing path", () => {
+    const halves = load("halves");
+    const open = line([at(4, 2), at(5, 2), at(6, 2)]);
+    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [open, line(column(7))])).toBe("end");
+    // The same line after one that takes the ground beside it is fine: nothing is found.
+    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [line(column(7)), open])).toBeNull();
+    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [line(column(7))])).toBeNull();
+    const islands = load("islands");
+    const across = line([0, 1, 2, 3, 4, 5, 6, 7].map((y) => y * 10 + 5));
+    expect(refusedLine(islands.st, islands.control, 1, [army(1)], 1, [], [across])).toBe("closing");
+  });
+});

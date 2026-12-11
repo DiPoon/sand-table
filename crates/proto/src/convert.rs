@@ -11,8 +11,8 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Order,
-    Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId, Wait,
+    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Notice,
+    Order, Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId,
     World,
 };
 use view::{
@@ -142,7 +142,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         stages,
         fallback,
         area,
-        waiting,
+        notice,
     } = army;
     pb::ArmyView {
         id: id.0,
@@ -158,27 +158,27 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
             provinces: ids(area),
             kind: i32::from(pb::LineKind::Unspecified),
         }),
-        waiting: i32::from(wait_message(*waiting)),
+        notice: i32::from(notice_message(*notice)),
     }
 }
 
-/// 기다리는 까닭을 와이어의 값으로. 기다리지 않으면 `UNSPECIFIED`다.
-pub fn wait_message(wait: Option<Wait>) -> pb::ArmyWait {
-    match wait {
-        None => pb::ArmyWait::Unspecified,
-        Some(Wait::OpenLine) => pb::ArmyWait::OpenLine,
-        Some(Wait::NotTrapped) => pb::ArmyWait::NotTrapped,
-        Some(Wait::Reopened) => pb::ArmyWait::Reopened,
+/// 군의 알림을 와이어의 값으로. 없으면 `UNSPECIFIED`다.
+pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
+    match notice {
+        None => pb::ArmyNotice::Unspecified,
+        Some(Notice::LineCut) => pb::ArmyNotice::StoppedLineCut,
+        Some(Notice::NotTrapped) => pb::ArmyNotice::WaitingNotTrapped,
+        Some(Notice::Reopened) => pb::ArmyNotice::StoppedReopened,
     }
 }
 
-/// [`wait_message`]의 반대. 모르는 값이면 `Err`다.
-fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
-    match pb::ArmyWait::try_from(value).map_err(|_| WireError("army wait"))? {
-        pb::ArmyWait::Unspecified => Ok(None),
-        pb::ArmyWait::OpenLine => Ok(Some(Wait::OpenLine)),
-        pb::ArmyWait::NotTrapped => Ok(Some(Wait::NotTrapped)),
-        pb::ArmyWait::Reopened => Ok(Some(Wait::Reopened)),
+/// [`notice_message`]의 반대. 모르는 값이면 `Err`다.
+fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
+    match pb::ArmyNotice::try_from(value).map_err(|_| WireError("army notice"))? {
+        pb::ArmyNotice::Unspecified => Ok(None),
+        pb::ArmyNotice::StoppedLineCut => Ok(Some(Notice::LineCut)),
+        pb::ArmyNotice::WaitingNotTrapped => Ok(Some(Notice::NotTrapped)),
+        pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Reopened)),
     }
 }
 
@@ -648,7 +648,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         offensives,
         fallback,
         area,
-        waiting,
+        notice,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
     Ok(ArmyView {
@@ -666,7 +666,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
             .ok_or(WireError("army stage kind"))?,
         fallback: provinces(fallback),
         area: area.as_ref().map(|line| provinces(&line.provinces)),
-        waiting: wait_from_message(*waiting)?,
+        notice: notice_from_message(*notice)?,
     })
 }
 

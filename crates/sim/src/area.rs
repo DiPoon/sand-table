@@ -253,22 +253,55 @@ fn search(
 /// 공세선의 구역(§5.4): 선이 지나는 남의 칸, 선과 닫는 길이 둘러싼 남의 칸, 닫는 길과 바다
 /// 사이에 매달린 남의 칸. 번호의 오름차순이다. 줄은 비어 있지 않아야 한다.
 ///
-/// 닫는 길이 없으면 선이 지나는 남의 칸뿐이다.
+/// 닫는 길이 없으면 선이 지나는 남의 칸뿐이다. 긋는 동안의 미리보기와 예상 모습이 이것을 쓴다.
 pub fn line_area(
     world: &World,
     control: &Control,
     faction: FactionId,
     line: &[ProvinceId],
 ) -> Vec<ProvinceId> {
+    shape(world, control, faction, line, false)
+}
+
+/// 공세선을 실행할 때 서버가 정해 두는 땅: [`line_area`]에 그 안의 우리 칸(선이 지나는 칸,
+/// 닫는 길, 다각형 안의 칸)까지 넣은 것. 번호의 오름차순이다.
+///
+/// 실행하는 중에 그 안의 우리 칸을 적이 차지하면 되찾으며 계속하고, 이 칸이 모두 우리 땅이
+/// 되면 끝난다(이슈 #29의 총괄 댓글 "계획이 틀어진 때의 기준": 공세선과 그 안쪽에서 잃은 칸은
+/// 임무 안의 일이다).
+pub fn line_ground(
+    world: &World,
+    control: &Control,
+    faction: FactionId,
+    line: &[ProvinceId],
+) -> Vec<ProvinceId> {
+    shape(world, control, faction, line, true)
+}
+
+/// [`line_area`]와 [`line_ground`]의 몸통. `ours_too`면 선, 닫는 길, 다각형 안의 우리 칸도 넣는다.
+fn shape(
+    world: &World,
+    control: &Control,
+    faction: FactionId,
+    line: &[ProvinceId],
+    ours_too: bool,
+) -> Vec<ProvinceId> {
     let ground = Ground {
         world,
         control,
         faction,
     };
+    let keep = |p: ProvinceId| {
+        if ours_too {
+            world.passable(p)
+        } else {
+            ground.foreign(p)
+        }
+    };
     let n = world.provinces.len();
     let mut taken = vec![false; n];
     for &p in line {
-        if ground.foreign(p) {
+        if keep(p) {
             taken[p.index()] = true;
         }
     }
@@ -283,7 +316,7 @@ pub fn line_area(
         let walk: Vec<ProvinceId> = line.iter().chain(inner).copied().collect();
         for &p in &walk {
             on_walk[p.index()] = true;
-            if ground.foreign(p) {
+            if keep(p) {
                 taken[p.index()] = true;
             }
         }
@@ -296,7 +329,7 @@ pub fn line_area(
             .collect();
         for index in 0..n {
             let p = ProvinceId::from_index(index);
-            if !on_walk[index] && ground.foreign(p) {
+            if !on_walk[index] && keep(p) {
                 let province = world.province(p);
                 if inside(&polygon, (i64::from(province.x), i64::from(province.y))) {
                     taken[index] = true;

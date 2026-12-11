@@ -630,16 +630,17 @@ fn orders_wait_out_the_delay() {
     assert_eq!(army(&state, a).ready_tick, ready);
 }
 
-/// 공세 중에 맨 앞의 공세선을 바꾸면, 지연이 끝난 뒤 구역을 다시 정하고 새 목표로 간다.
+/// 공세 중에 맨 앞의 공세선을 바꾸면, 지연이 끝난 뒤 땅을 다시 정하고 새 목표로 간다.
 #[test]
 fn a_new_offensive_line_turns_the_army() {
     let (mut engine, mut state, a) = attacker(3);
     idle(&mut engine, &mut state, 40);
-    // 한 칸짜리 선: 첫 칸과 마지막 칸이 같은 적의 해안 칸이라, 구역은 그 칸과 가장 가까운 우리
+    // 한 칸짜리 선: 첫 칸과 마지막 칸이 같은 적의 해안 칸이라, 땅은 그 칸과 가장 가까운 우리
     // 땅까지의 꼬리다(§5.4).
     let north = [at(8, 6, 0)];
     let south = [at(8, 6, 2)];
-    let row = |y: usize| -> Vec<ProvinceId> { (4..=6).map(|x| p(at(8, x, y))).collect() };
+    // 정해 두는 땅에는 꼬리가 닿는 우리 칸 (3, y)도 든다. 사단이 칠 자리는 그 가운데 남의 칸이다.
+    let row = |y: usize| -> Vec<ProvinceId> { (3..=6).map(|x| p(at(8, x, y))).collect() };
     step(
         &mut engine,
         &mut state,
