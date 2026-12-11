@@ -13,6 +13,7 @@ use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
 use crate::path::Pathfinder;
 use crate::recovery;
+use crate::reinforce;
 use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, State};
 use crate::supply::{self, SupplyMap};
 use crate::world::World;
@@ -213,7 +214,7 @@ impl Engine {
         })
     }
 
-    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6a).
+    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.7).
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
@@ -262,6 +263,12 @@ impl Engine {
 
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
+
+        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 인력이
+        // 0이 된 사단은 되살아나지 않는다.
+        if reinforce::is_new_day(state.tick) {
+            reinforce::run(&self.world, state);
+        }
 
         operations::mark_losses(state);
         remove_dead(state, &mut result.deaths);

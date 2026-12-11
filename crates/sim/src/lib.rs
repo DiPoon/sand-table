@@ -20,8 +20,9 @@
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
 //! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동과 점령) →
 //!    `front`(전선의 따라가기) → `supply`(보급) → `combat`(전투) → `recovery`(회복) →
-//!    `operations`(계획 보너스).
+//!    `operations`(계획 보너스) → `reinforce`(날이 바뀔 때의 증원).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `retreat`(후퇴 목적지), `path`(경로),
+//!    `losses`(병력 피해가 인력과 장비를 줄인다),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
@@ -51,6 +52,7 @@ mod occupancy;
 mod operations;
 mod path;
 mod recovery;
+mod reinforce;
 mod retreat;
 mod rng;
 mod supply;

@@ -1,5 +1,5 @@
-//! 인력과 장비(m2-plan.md §6.3, §6.4). 병력은 인력과 장비에서 계산하고, 병력 피해는 인력과
-//! 장비를 줄인다.
+//! 인력과 장비(m2-plan.md §6.3, §6.4)와 증원(§6.7). 병력은 인력과 장비에서 계산하고, 병력
+//! 피해는 인력과 장비를 줄이고, 날이 바뀔 때 진영의 풀과 비축에서 채운다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -203,4 +203,168 @@ fn a_surrounded_division_dies_with_men_left() {
         engine.step(&mut state, &[]);
     }
     assert_eq!(state.provinces[1].controller, FactionId::new(1));
+}
+
+// ---- 증원(§6.7) ----
+
+/// 넉넉한 풀과 비축(포인트). 보병 열 개를 몇 번 채우고도 남는다.
+const PLENTY: i64 = 1_000_000_000;
+
+/// §6.3의 예처럼 병력 피해 5,000을 받은 보병: 인력 6,000명, 보병 화기 750, 포 22.5.
+fn half_strength(state: &mut State, index: usize) {
+    let d = &mut state.divisions[index];
+    d.manpower = 6_000_000;
+    d.equipment = Vec::from([22_500, 750_000, 0]);
+}
+
+/// 진영 칸 `f`의 풀과 비축을 채운다.
+fn stock(state: &mut State, f: usize, manpower: i64, stockpile: [i64; 3]) {
+    state.factions[f].manpower = manpower;
+    state.factions[f].stockpile = Vec::from(stockpile);
+}
+
+/// 날이 바뀌는 틱(24의 배수)에만 증원한다. 틱 0과 틱 1~23에는 없다.
+#[test]
+fn reinforcement_comes_once_a_day() {
+    let mut engine = Engine::new(line(3, 3, 0));
+    let mut state = engine.initial_state(1);
+    half_strength(&mut state, 0);
+    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
+    for tick in 1..=72 {
+        engine.step(&mut state, &[]);
+        let days = tick / 24;
+        assert_eq!(
+            state.divisions[0].manpower,
+            6_000_000 + days * 1_200_000,
+            "tick {tick}"
+        );
+    }
+}
+
+/// §6.7의 예: 반으로 줄어든 보병은 보급 100%에서 하루마다 인력 1,200명, 보병 화기 60, 포
+/// 1.8을 받는다. 병력은 5,000 → 6,000 → 7,000 → 7,750 → 8,250 → 8,750 → 9,250 → 9,750 →
+/// 10,000으로, 8일 만에 다 찬다. 3일째부터는 장비가 병력을 정한다.
+#[test]
+fn the_worked_example_fills_in_eight_days() {
+    let mut engine = Engine::new(line(3, 3, 0));
+    let mut state = engine.initial_state(1);
+    half_strength(&mut state, 0);
+    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
+    let mut by_day = Vec::from([state.divisions[0].strength(engine.world())]);
+    for _ in 0..8 {
+        for _ in 0..24 {
+            engine.step(&mut state, &[]);
+        }
+        by_day.push(state.divisions[0].strength(engine.world()));
+    }
+    assert_eq!(
+        by_day,
+        [5000, 6000, 7000, 7750, 8250, 8750, 9250, 9750, 10_000]
+    );
+    // 첫날 받은 장비: 보병 화기 60개(60,000포인트), 포 1.8문(1,800포인트).
+    let d = &state.divisions[0];
+    assert_eq!(d.manpower, FULL_MANPOWER);
+    assert_eq!(d.equipment, FULL_EQUIPMENT);
+}
+
+/// 보급이 0인 사단은 받지 못하고, 보급 50%인 사단은 절반 속도로 받는다.
+#[test]
+fn reinforcement_follows_supply() {
+    // 허브(0)에서 160km: 보급 50%. 반대쪽 끝의 허브는 없앤다.
+    let mut world = line(7, 7, 4);
+    world.provinces[6].hub = false;
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    assert_eq!(state.divisions[0].supply, 500);
+    half_strength(&mut state, 0);
+    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
+    for _ in 0..24 {
+        engine.step(&mut state, &[]);
+    }
+    let d = &state.divisions[0];
+    assert_eq!(d.manpower, 6_000_000 + 600_000);
+    assert_eq!(d.equipment, [22_500 + 900, 750_000 + 30_000, 0]);
+
+    // 뒤의 길이 끊긴 사단: 보급 0이라 소모만 받고 채워지지 않는다.
+    let (mut engine, mut state) = cut_off();
+    half_strength(&mut state, 0);
+    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
+    for _ in 0..24 {
+        engine.step(&mut state, &[]);
+    }
+    let d = &state.divisions[0];
+    assert_eq!(d.supply, 0);
+    assert_eq!(d.manpower, 6_000_000 - 24 * 24_000);
+    assert_eq!(state.factions[0].manpower, PLENTY);
+}
+
+/// 풀이나 비축이 모자라면 번호가 작은 사단이 먼저 받는다. 비축이 0인 장비는 채워지지 않는다.
+/// 증원은 옮기기만 한다: 날이 바뀌는 틱의 앞뒤로 (사단의 인력 합 + 풀)과 장비 종류마다
+/// (사단의 장비 합 + 비축)이 같다.
+#[test]
+fn a_short_pool_goes_to_the_lower_number_first() {
+    let mut world = line(3, 3, 0);
+    for at in [1, 2] {
+        world.initial_divisions.push(InitialDivision {
+            faction: FactionId::from_index(0),
+            unit_type: UnitTypeId(0),
+            name: "e".to_string(),
+            location: ProvinceId(at),
+            army: None,
+        });
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    for i in 0..3 {
+        half_strength(&mut state, i);
+    }
+    // 하루치(1,200명)의 한 번 반만큼의 인력, 보병 화기는 넉넉히, 포는 없다.
+    stock(&mut state, 0, 1_800_000, [0, PLENTY, 0]);
+    let totals = |state: &State| {
+        let mut sum = [state.factions[0].manpower, 0, 0, 0];
+        for (k, n) in state.factions[0].stockpile.iter().enumerate() {
+            sum[k + 1] += n;
+        }
+        for d in &state.divisions {
+            sum[0] += d.manpower;
+            for (k, n) in d.equipment.iter().enumerate() {
+                sum[k + 1] += n;
+            }
+        }
+        sum
+    };
+    for _ in 0..23 {
+        engine.step(&mut state, &[]);
+    }
+    let before = totals(&state);
+    engine.step(&mut state, &[]);
+    assert_eq!(
+        totals(&state),
+        before,
+        "reinforcement made or lost something"
+    );
+
+    let manpower: Vec<i64> = state.divisions.iter().map(|d| d.manpower).collect();
+    assert_eq!(manpower, [7_200_000, 6_600_000, 6_000_000]);
+    assert_eq!(state.factions[0].manpower, 0);
+    for d in &state.divisions {
+        assert_eq!(d.equipment[0], 22_500, "no artillery in store");
+        assert_eq!(d.equipment[1], 810_000);
+    }
+}
+
+/// 날이 바뀌는 틱에 인력이 0이 된 사단은 되살아나지 않는다.
+#[test]
+fn a_division_that_dies_on_the_day_stays_dead() {
+    let (mut engine, mut state) = cut_off();
+    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
+    for _ in 0..23 {
+        engine.step(&mut state, &[]);
+    }
+    state.divisions[0].manpower = 24_000; // 틱 24의 소모와 꼭 같다
+    let result = engine.step(&mut state, &[]);
+    assert_eq!(state.tick, 24);
+    assert_eq!(result.deaths.len(), 1);
+    assert!(state.divisions.is_empty());
+    assert_eq!(state.factions[0].manpower, PLENTY);
 }
