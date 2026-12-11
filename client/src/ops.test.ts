@@ -156,14 +156,15 @@ describe("the eraser's click and drag", () => {
     const a = army({ front: [1, 5], offensives: [[2], [3, 7]] });
     expect(erase(a, [2], 6)?.lines).toEqual({ offensives: [[3, 7]] });
     expect(erase(a, [3], 12)?.lines).toEqual({ offensives: [[2]] });
+    // Even on the first line, right in front of the front: the front stays whole.
+    expect(erase(a, [2], 12)?.lines).toEqual({ offensives: [[3, 7]] });
   });
 
-  it("a drag along the front takes the cells it passed, also from across the border", () => {
+  it("a drag along the front takes the cells it passed over, and nothing from across the border", () => {
     const a = army({ front: [1, 5], offensives: [[2, 6]] });
-    // Along our side of the border.
     expect(erase(a, [1, 5], 100)?.lines).toEqual({ front: [] });
-    // Along the enemy side, where the front is drawn on the border: it snaps to front cells.
-    expect(erase(a, [6], 100)?.lines).toEqual({ front: [1] });
+    // Across the border (over the offensive line) it takes no front cell: it ends on the line.
+    expect(erase(a, [2, 6], 100)?.lines).toEqual({ offensives: [] });
   });
 });
 

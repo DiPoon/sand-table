@@ -187,8 +187,6 @@ export function between(a: Point, b: Point, step: number): Point[] {
  */
 export class Stroke {
   private readonly picked: number[] = [];
-  /** For the eraser: the front cells picked when snapping across the border (see add). */
-  private readonly snapped: number[] = [];
   private readonly seen = new Set<number>();
   private started = false;
   /** Set by finish when the front would hold more than MAX_LINE provinces: nothing is sent. */
@@ -223,17 +221,11 @@ export class Stroke {
         p = frontPick(store, this.sites, this.faction, province, at);
         if (!this.started && p >= 0 && this.base.front.includes(p)) this.addToFront = true;
         break;
-      case "erase": {
-        // Two readings: the front cell under the pointer only, and, for a drag along the front as
-        // drawn on the border, the army's front cell the pointer snaps to from across the border.
-        // eraseResult picks one: a click must not snap onto the front, since across the border lie
-        // the offensive lines it erases.
+      case "erase":
+        // Only the front cell under the pointer, never snapping across the border as the front
+        // tool does: across the border lie the offensive lines, which the eraser removes instead.
         if (this.base.front.includes(province)) p = province;
-        const snapped = frontPick(store, this.sites, this.faction, province, at);
-        const q = this.base.front.includes(snapped) ? snapped : p;
-        if (q >= 0 && !this.snapped.includes(q)) this.snapped.push(q);
         break;
-      }
       case "offensive":
         // Enemy (or unheld) ground the army is to take.
         if (province >= 0 && store.static?.passable(province) && store.provinces[province]?.controller !== this.faction) p = province;
@@ -253,7 +245,7 @@ export class Stroke {
    * changes nothing. A front is a set (sent in ID order); the other lines keep
    * the order they were drawn in.
    */
-  finish(snap = false): { cmd: CommandCmd; lines: Partial<Lines> } | null {
+  finish(): { cmd: CommandCmd; lines: Partial<Lines> } | null {
     const a = this.army;
     const base = this.base;
     switch (this.tool) {
@@ -278,7 +270,7 @@ export class Stroke {
         return { cmd: fallbackCommand(a, fallback), lines: { fallback } };
       }
       case "erase": {
-        const gone = new Set(snap ? this.snapped : this.picked);
+        const gone = new Set(this.picked);
         const front = base.front.filter((p) => !gone.has(p));
         if (front.length === base.front.length) return null;
         return this.front(front);
@@ -360,10 +352,10 @@ export const CLICK_PX = 8;
  * it went down, in pixels.
  *
  * - A click (or a tap): the line under it first; if there is none, the front
- *   cell under it, without snapping across the border.
- * - A drag: the front cells it passed, snapping across the border to the
- *   army's front as drawn on the border; if it took none, the line where it
- *   ended (a tap that jittered more than a click).
+ *   cell under it.
+ * - A drag: the front cells it passed over (on our side of the border: the
+ *   eraser never snaps across it); if it passed none, the line where it ended,
+ *   so that a tap that jittered more than a click still removes the line.
  */
 export function eraseResult(
   stroke: Stroke,
@@ -371,8 +363,8 @@ export function eraseResult(
   hit: ReturnType<typeof lineAt>,
   moved: number,
 ): { cmd: CommandCmd; lines: Partial<Lines> } | null {
-  if (moved <= CLICK_PX) return eraseLine(stroke.army, lines, hit) ?? stroke.finish(false);
-  return stroke.finish(true) ?? (stroke.tooLong ? null : eraseLine(stroke.army, lines, hit));
+  if (moved <= CLICK_PX) return eraseLine(stroke.army, lines, hit) ?? stroke.finish();
+  return stroke.finish() ?? (stroke.tooLong ? null : eraseLine(stroke.army, lines, hit));
 }
 
 export { Execution, ExecutionMode };
