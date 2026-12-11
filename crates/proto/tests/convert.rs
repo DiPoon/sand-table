@@ -57,6 +57,7 @@ fn army(id: u32, executing: Execution, mode: Mode) -> ArmyView {
         fallback: vec![p(30), p(31)],
         // 구역은 있을 때와 없을 때가 모두 와이어를 오가야 한다.
         area: (id % 2 == 1).then(|| vec![p(32), p(33)]),
+        waiting: (id % 2 == 1).then_some(sim::Wait::Reopened),
     }
 }
 

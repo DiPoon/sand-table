@@ -30,7 +30,7 @@ use crate::world::{
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
 /// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
-/// 멈춤 표시가, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
+/// 멈춤 표시와 기다림이, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
 const FORMAT: u32 = 4;
 
 /// SHA-256 해시 값.
@@ -478,8 +478,8 @@ impl State {
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군 하나는 적어도 36바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4 + 1 + 1).
-        let army_count = d.read_len(36)?;
+        // 군 하나는 적어도 37바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4 + 1 + 1 + 1).
+        let army_count = d.read_len(37)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -609,6 +609,7 @@ impl Army {
             fallback,
             area,
             halt,
+            waiting,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -626,6 +627,7 @@ impl Army {
             encode_line(encoder, area);
         }
         encoder.bool(*halt);
+        encoder.bool(*waiting);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Army, DecodeError> {
@@ -647,6 +649,7 @@ impl Army {
             None
         };
         let halt = d.bool()?;
+        let waiting = d.bool()?;
         Ok(Army {
             id,
             faction,
@@ -661,6 +664,7 @@ impl Army {
             fallback,
             area,
             halt,
+            waiting,
         })
     }
 }

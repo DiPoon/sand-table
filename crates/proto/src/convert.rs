@@ -12,7 +12,8 @@ use std::fmt;
 
 use sim::{
     ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Order,
-    Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId, World,
+    Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId, Wait,
+    World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -141,6 +142,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         stages,
         fallback,
         area,
+        waiting,
     } = army;
     pb::ArmyView {
         id: id.0,
@@ -156,6 +158,27 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
             provinces: ids(area),
             kind: i32::from(pb::LineKind::Unspecified),
         }),
+        waiting: i32::from(wait_message(*waiting)),
+    }
+}
+
+/// 기다리는 까닭을 와이어의 값으로. 기다리지 않으면 `UNSPECIFIED`다.
+pub fn wait_message(wait: Option<Wait>) -> pb::ArmyWait {
+    match wait {
+        None => pb::ArmyWait::Unspecified,
+        Some(Wait::OpenLine) => pb::ArmyWait::OpenLine,
+        Some(Wait::NotTrapped) => pb::ArmyWait::NotTrapped,
+        Some(Wait::Reopened) => pb::ArmyWait::Reopened,
+    }
+}
+
+/// [`wait_message`]의 반대. 모르는 값이면 `Err`다.
+fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
+    match pb::ArmyWait::try_from(value).map_err(|_| WireError("army wait"))? {
+        pb::ArmyWait::Unspecified => Ok(None),
+        pb::ArmyWait::OpenLine => Ok(Some(Wait::OpenLine)),
+        pb::ArmyWait::NotTrapped => Ok(Some(Wait::NotTrapped)),
+        pb::ArmyWait::Reopened => Ok(Some(Wait::Reopened)),
     }
 }
 
@@ -625,6 +648,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         offensives,
         fallback,
         area,
+        waiting,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
     Ok(ArmyView {
@@ -642,6 +666,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
             .ok_or(WireError("army stage kind"))?,
         fallback: provinces(fallback),
         area: area.as_ref().map(|line| provinces(&line.provinces)),
+        waiting: wait_from_message(*waiting)?,
     })
 }
 

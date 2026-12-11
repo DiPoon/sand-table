@@ -1,10 +1,11 @@
 //! 작전 계층(operations-plan.md §5): 군에 내린 명령을 적용하고, 사단에 자리를 나눠 주고,
-//! 자리로 가는 경로를 주고, 공세가 끝났는지 보고, 계획 보너스를 쌓는다.
+//! 자리로 가는 경로를 주고, 단계가 끝났는지 보고, 계획 보너스를 쌓는다. 단계의 구역은
+//! [`crate::area`]가 정한다(attack-lines-plan.md).
 //!
 //! 틱 안에서의 자리(tick.md §2):
 //! - 2.2 명령 적용: [`check`]가 검증하고 [`apply`]가 적용한다.
 //! - 2.2a 작전: [`deploy`]. 군 번호 순으로, 지연이 끝난 군만 자리를 다시 나누고 경로를 준다.
-//! - 2.3a 전선: `front::follow`가 전선을 따라가게 한 다음 [`end_offensives`].
+//! - 2.3a 전선: `front::follow`가 전선을 따라가게 한 다음 [`end_stages`].
 //! - 2.6a 계획 보너스: [`planning`].
 //!
 //! 군이 하나도 없는 판에서는 이 모듈이 아무것도 바꾸지 않는다. 그래서 작전을 쓰지 않는
@@ -230,6 +231,12 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         Order::SetOffensiveLines { lines, .. } => {
             let army = &mut armies[index];
             let changed = *lines != army.stages;
+            // 맨 앞 단계의 내용(종류와 줄)이 바뀌었을 때만 구역을 다시 정한다. 뒤에 단계를 붙이거나
+            // 뒤의 단계를 바꾸는 것으로는 구역이 그대로다(attack-lines-plan.md §5.2).
+            if lines.first() != army.stages.first() {
+                army.area = None;
+                army.waiting = false;
+            }
             army.stages.clone_from(lines);
             (changed, false)
         }
@@ -248,6 +255,10 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
             let changed = (*executing != army.executing, *mode != army.mode);
             army.executing = *executing;
             army.mode = *mode;
+            if *executing != Execution::Offensive {
+                army.area = None;
+                army.waiting = false;
+            }
             changed
         }
         Order::SetCommander { commander, .. } => {
@@ -298,11 +309,18 @@ pub(crate) fn deploy(
         armies,
         ..
     } = state;
+    // 구역과 갇힘은 이 틱의 통제자로 정한다(§5.4). 정할 군이 있을 때만 뽑는다.
+    let mut control: Option<Vec<Option<FactionId>>> = None;
     for (index, army) in armies.iter_mut().enumerate() {
         if tick < army.ready_tick {
             continue;
         }
         let members = &scratch.members[index];
+        if army.redeploy && army.executing == Execution::Offensive {
+            let control = control
+                .get_or_insert_with(|| provinces.iter().map(|p| p.controller).collect::<Vec<_>>());
+            settle(world, control, army);
+        }
         if army.redeploy {
             army.redeploy = false;
             redeploy(
@@ -365,15 +383,97 @@ fn count_members(world: &World, state: &State, scratch: &mut OperationsScratch) 
         }));
 }
 
-/// 경로의 종류(§5.4): 자기가 통제하는 프로빈스만 지나는가.
-fn own_ground_only(executing: Execution) -> bool {
-    match executing {
-        Execution::Hold | Execution::Fallback => true,
-        Execution::Offensive => false,
+/// 공격 중인 군이 맨 앞 단계를 시작할 수 있는지 보고 구역을 정한다(attack-lines-plan.md
+/// §5.2, §5.4). 2.2a에서 "다시 나눠야 함" 표시가 선 공격 중인 군마다, 자리를 나누기 전에 부른다.
+///
+/// - 공세선: 끝이 이어졌으면 그때의 통제자로 구역을 정한다. 끝이 떨어졌으면 [`on_open_line`].
+/// - 지역 점령: 지목한 칸이 든 땅이 갇혔으면 그 땅이 구역이다. 아직 갇히지 않았으면 기다린다.
+///   점령하던 땅이 다시 열렸으면 멈추고 기다리고, 다시 갇히면 이어서 한다.
+/// - 구역이 빈 단계(우리 땅에 그은 선, 이미 차지한 칸의 지목)는 건너뛰고 다음 단계를 본다.
+fn settle(world: &World, control: &[Option<FactionId>], army: &mut Army) {
+    let faction = army.faction;
+    while let Some(stage) = army.stages.first() {
+        if let Some(area) = &army.area {
+            // 구역을 정한 지역 점령: 그 땅의 남은 칸이 아직 갇혀 있는가.
+            if stage.kind == StageKind::Pocket {
+                let lumps = area::Lumps::new(world, control, faction);
+                let reopened = area
+                    .iter()
+                    .any(|&p| control[p.index()] != Some(faction) && !lumps.trapped(p));
+                army.waiting = reopened;
+            }
+            return;
+        }
+        let area = match stage.kind {
+            StageKind::Line => {
+                if area::check_line(world, control, faction, &stage.provinces).is_err() {
+                    on_open_line(army);
+                    return;
+                }
+                area::line_area(world, control, faction, &stage.provinces)
+            }
+            StageKind::Pocket => match area::pocket(world, control, faction, stage.provinces[0]) {
+                area::Pocket::Ours => Vec::new(),
+                area::Pocket::Trapped(area) => area,
+                area::Pocket::Mainland => {
+                    army.waiting = true;
+                    return;
+                }
+            },
+        };
+        if area.is_empty() {
+            army.stages.remove(0);
+            continue;
+        }
+        army.area = Some(area);
+        army.waiting = false;
+        return;
     }
 }
 
-/// 실행에 맞는 경로를 찾는다. 경로가 없으면 `None`이다.
+// ---- 갈래: 제안 10과 11 ----
+//
+// 사용자가 제안 10을 대안으로 정했고(이슈 #29의 총괄 댓글, 2026-12-11), 제안 11은 총괄의 해석으로
+// 대안을 골랐다(사용자에게 되짚어 물었다). 답이 바뀌면 이 두 함수만 고치면 된다.
+
+/// 제안 10: 실행할 차례에 공세선의 끝이 전선이나 지도의 끝과 떨어져 있다(그때의 통제자로
+/// [`area::check_line`]이 받지 않는다). 그 공세를 하지 않고, 단계를 남긴 채 전선을 지키며
+/// 기다린다. 끝이 다시 이어지면 이어서 한다.
+///
+/// 다른 갈래(계획서의 처음 제안): 그래도 실행한다. 그때는 구역이 선이 지나는 남의 칸뿐이고,
+/// 구역이 우리 땅과 떨어져 있으면 다가가기(계획서 §5.5)가 있어야 한다.
+fn on_open_line(army: &mut Army) {
+    army.waiting = true;
+}
+
+/// 제안 11: 맨 앞 단계를 마쳤다. 다음 단계가 있으면 저절로 이어서 간다(공격 그대로). 없으면
+/// 전선 지키기로 돌아간다.
+///
+/// 다른 갈래(계획서의 처음 제안): 늘 전선 지키기로 돌아가고, 다음 단계는 다시 실행해야 간다.
+fn after_stage(army: &mut Army) {
+    if army.stages.is_empty() {
+        army.executing = Execution::Hold;
+    }
+}
+
+/// 경로의 종류.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    /// 자기가 통제하는 프로빈스만 지난다(전선 지키기, 물러나기, 기다리는 공격).
+    Own,
+    /// 자기가 통제하는 프로빈스만 지나 남의 칸 하나로 들어간다(단계를 치는 공격, §5.5).
+    Attack,
+}
+
+fn route(army: &Army) -> Route {
+    if army.attacking() {
+        Route::Attack
+    } else {
+        Route::Own
+    }
+}
+
+/// 군의 경로 종류에 맞는 경로를 찾는다. 경로가 없으면 `None`이다.
 fn find(
     world: &World,
     provinces: &[ProvinceState],
@@ -382,34 +482,39 @@ fn find(
     from: ProvinceId,
     to: ProvinceId,
 ) -> Option<VecDeque<ProvinceId>> {
-    if own_ground_only(army.executing) {
-        let faction = army.faction;
-        pathfinder.find_within(world, from, to, |p| {
-            provinces[p.index()].controller == Some(faction)
-        })
-    } else {
-        pathfinder.find(world, from, to)
+    let faction = army.faction;
+    let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
+    match route(army) {
+        Route::Own => pathfinder.find_within(world, from, to, ours),
+        Route::Attack => pathfinder.find_within(world, from, to, |p| p == to || ours(p)),
     }
 }
 
-/// 실행에 맞는 후보의 줄(§5.4).
+/// 실행에 맞는 후보의 줄(operations-plan.md §5.4, attack-lines-plan.md §5.5).
+///
+/// 단계를 치는 공격이면 구역의 칸 가운데 남의 칸이고 우리 땅과 맞닿은 것이다. 기다리는 공격과
+/// 아직 구역을 정하지 않은 공격은 전선 지키기와 같다.
 fn candidates(world: &World, provinces: &[ProvinceState], army: &Army) -> Vec<ProvinceId> {
-    let ours = |p: &&ProvinceId| provinces[p.index()].controller == Some(army.faction);
-    match army.executing {
-        Execution::Hold => front::line_up_provinces(world, &army.front),
-        Execution::Offensive => army
-            .stages
-            .first()
-            .map(|stage| {
-                stage
-                    .provinces
-                    .iter()
-                    .filter(|p| !ours(p))
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default(),
-        Execution::Fallback => army.fallback.iter().filter(ours).copied().collect(),
+    let faction = army.faction;
+    let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
+    match (army.executing, &army.area) {
+        (Execution::Offensive, Some(area)) if !army.waiting => {
+            let front: Vec<ProvinceId> = area
+                .iter()
+                .copied()
+                .filter(|&p| {
+                    !ours(p)
+                        && world
+                            .province(p)
+                            .edges
+                            .iter()
+                            .any(|e| world.passable(e.to) && ours(e.to))
+                })
+                .collect();
+            front::line_up_provinces(world, &front)
+        }
+        (Execution::Hold | Execution::Offensive, _) => front::line_up_provinces(world, &army.front),
+        (Execution::Fallback, _) => army.fallback.iter().copied().filter(|&p| ours(p)).collect(),
     }
 }
 
@@ -436,19 +541,23 @@ fn redeploy(
     if p > 0 && d > 0 {
         let mut quota: Vec<usize> = (0..p).map(|j| (j + 1) * d / p - j * d / p).collect();
         pairs.clear();
-        let own_only = own_ground_only(army.executing);
+        let attack = route(army) == Route::Attack;
         let faction = army.faction;
         for (slot, &i) in members.iter().enumerate() {
             let division = &divisions[i];
-            if own_only {
-                pathfinder.costs_from(world, division.location, |q| {
-                    provinces[q.index()].controller == Some(faction)
-                });
-            } else {
-                pathfinder.costs_from(world, division.location, |_| true);
-            }
+            // 우리 땅만의 다익스트라 한 번. 단계를 치는 공격이면 후보(남의 칸)의 비용은 맞닿은
+            // 칸(우리 땅이거나 사단이 선 칸)의 비용 + 그 칸에서 후보로 가는 비용의 최솟값이다.
+            // 경로 찾기([`find`])와 같은 규칙이라 짝지은 사단에게 늘 경로가 있다(§5.5).
+            pathfinder.costs_from(world, division.location, |q| {
+                provinces[q.index()].controller == Some(faction)
+            });
             for (rank, &candidate) in line.iter().enumerate() {
-                if let Some(cost) = pathfinder.cost(candidate) {
+                let cost = if attack {
+                    attack_cost(world, pathfinder, candidate)
+                } else {
+                    pathfinder.cost(candidate)
+                };
+                if let Some(cost) = cost {
                     pairs.push((cost, division.id.0, rank, slot));
                 }
             }
@@ -472,6 +581,20 @@ fn redeploy(
             pathfinder,
         );
     }
+}
+
+/// 남의 칸 `to`로 들어가는 비용: 맞닿은 칸 가운데 마지막 탐색이 닿은 것(우리 땅이거나 출발한
+/// 칸)의 비용 + 그 칸에서 `to`로 가는 비용의 최솟값. 닿은 이웃이 없으면 `None`이다.
+fn attack_cost(world: &World, pathfinder: &Pathfinder, to: ProvinceId) -> Option<i64> {
+    world
+        .province(to)
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let reached = pathfinder.cost(edge.to)?;
+            Some(reached + world.edge_cost(edge.to, to)?)
+        })
+        .min()
 }
 
 /// 사단의 자리를 바꾼다. 자리가 그대로면 아무것도 하지 않는다(경로를 바꾸면 하던 공격이
@@ -526,7 +649,7 @@ fn give_paths(
         if division.retreating || !division.path.is_empty() || division.location == post {
             continue;
         }
-        if army.executing == Execution::Offensive && !ready_to_go(world, army, effects, division) {
+        if army.attacking() && !ready_to_go(world, army, effects, division) {
             continue;
         }
         match find(world, provinces, pathfinder, army, division.location, post) {
@@ -546,12 +669,14 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
     org >= threshold(mode.min_org) && strength >= threshold(mode.min_strength)
 }
 
-// ---- 2.3a 공세가 끝나는 때 ----
+// ---- 2.3a 단계가 끝나는 때 ----
 
-/// 공세가 끝났는지 본다(§5.4). 첫 공세선에 자기가 통제하지 않는 프로빈스가 없으면 그
-/// 공세선을 목록에서 빼고 전선 지키기로 돌아간다. 공세선이 없는데 공세 중이면 곧바로
-/// 끝난다. 끝난 군은 자리를 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
-pub(crate) fn end_offensives(state: &mut State) {
+/// 단계가 끝났는지 본다(attack-lines-plan.md §5.5). 구역을 정했고 그 칸이 모두 우리 땅이면 그
+/// 단계를 목록에서 빼고 [`after_stage`]로 간다. 단계가 하나도 없는데 공격 중이면 곧바로 끝난다.
+/// 구역을 아직 정하지 않은 동안(지연 중, 기다리는 중)은 끝났는지 보지 않는다: 빈 구역이
+/// "모두 우리 땅"을 공허하게 만족해 공세가 곧바로 끝나 버리기 때문이다(§8). 끝난 군은 자리를
+/// 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
+pub(crate) fn end_stages(state: &mut State) {
     let State {
         provinces, armies, ..
     } = state;
@@ -560,20 +685,21 @@ pub(crate) fn end_offensives(state: &mut State) {
             continue;
         }
         let faction = army.faction;
-        let reached = army.stages.first().map(|stage| {
-            stage
-                .provinces
+        if !army.stages.is_empty() {
+            let Some(area) = &army.area else {
+                continue;
+            };
+            if area
                 .iter()
-                .all(|p| provinces[p.index()].controller == Some(faction))
-        });
-        match reached {
-            Some(false) => continue,
-            Some(true) => {
-                army.stages.remove(0);
+                .any(|p| provinces[p.index()].controller != Some(faction))
+            {
+                continue;
             }
-            None => {}
+            army.stages.remove(0);
         }
-        army.executing = Execution::Hold;
+        army.area = None;
+        army.waiting = false;
+        after_stage(army);
         army.redeploy = true;
     }
 }
@@ -581,9 +707,10 @@ pub(crate) fn end_offensives(state: &mut State) {
 // ---- 2.6a 계획 보너스 ----
 
 /// 단계 2.6a(§5.6). 사단마다:
-/// - 군의 실행이 전선 지키기이고, 군에 공세선이 있고, 사단이 자리에 있고, 경로가 없고,
-///   전투에 참가하지 않았으면 `planning_gain × (1000 + 속도 보정) / 1000`만큼 오른다.
-/// - 군의 실행이 공세이고, 사단에 경로가 있거나 전투에 참가했으면 `planning_decay`만큼 준다.
+/// - 군의 실행이 전선 지키기이거나 기다리는 공격이고, 군에 단계가 있고, 사단이 자리에 있고,
+///   경로가 없고, 전투에 참가하지 않았으면 `planning_gain × (1000 + 속도 보정) / 1000`만큼 오른다.
+/// - 군의 실행이 기다리지 않는 공격이고, 사단에 경로가 있거나 전투에 참가했으면
+///   `planning_decay`만큼 준다.
 ///
 /// 상한은 `(planning_max + 상한 보정) × 24`, 하한은 0이다. "전투에 참가했다"는 회복 단계와
 /// 같은 판정이다.
@@ -606,7 +733,9 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
         let effects = scratch.effects_of(division);
         let in_battle = division.attack_role.is_some() || division.defense_role.is_some();
         let mut planning = i64::from(division.planning);
-        let waiting = army.executing == Execution::Hold
+        // 기다리는 공격은 전선 지키기와 똑같이 다룬다(attack-lines-plan.md §5.4).
+        let holding = army.executing == Execution::Hold || army.waiting;
+        let waiting = holding
             && !army.stages.is_empty()
             && division.post == Some(division.location)
             && division.path.is_empty()
@@ -614,7 +743,9 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
             && !in_battle;
         if waiting {
             planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
-        } else if army.executing == Execution::Offensive && (!division.path.is_empty() || in_battle)
+        } else if army.executing == Execution::Offensive
+            && !army.waiting
+            && (!division.path.is_empty() || in_battle)
         {
             planning -= rules.planning_decay;
         }

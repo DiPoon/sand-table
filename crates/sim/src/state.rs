@@ -147,6 +147,41 @@ pub struct Army {
     pub area: Option<Vec<ProvinceId>>,
     /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
     pub halt: bool,
+    /// 맨 앞 단계를 할 수 없어 전선을 지키며 기다린다: 공세선의 끝이 떨어졌거나, 지목한 땅이
+    /// 아직 갇히지 않았거나, 점령하던 땅이 다시 열렸다(이슈 #29의 총괄 댓글, attack-lines-plan.md
+    /// "계획과 달라진 점"). 까닭은 [`Army::wait`]가 단계의 종류와 구역에서 읽는다.
+    pub waiting: bool,
+}
+
+/// 군이 기다리는 까닭. 화면이 군 카드와 알림에 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 실행할 차례에 공세선의 끝이 전선이나 지도의 끝과 떨어져 있다.
+    OpenLine,
+    /// 지목한 땅이 아직 갇히지 않았다.
+    NotTrapped,
+    /// 점령하던 땅이 다시 적의 본토와 이어졌다.
+    Reopened,
+}
+
+impl Army {
+    /// 기다리는 까닭. 기다리지 않으면 `None`이다.
+    pub fn wait(&self) -> Option<Wait> {
+        if !self.waiting {
+            return None;
+        }
+        let stage = self.stages.first()?;
+        Some(match (stage.kind, self.area.is_some()) {
+            (StageKind::Line, _) => Wait::OpenLine,
+            (StageKind::Pocket, false) => Wait::NotTrapped,
+            (StageKind::Pocket, true) => Wait::Reopened,
+        })
+    }
+
+    /// 단계를 실제로 치고 있는가: 공격이고, 구역을 정했고, 기다리지 않는다.
+    pub fn attacking(&self) -> bool {
+        self.executing == Execution::Offensive && self.area.is_some() && !self.waiting
+    }
 }
 
 /// 단계의 종류(attack-lines-plan.md §5.1).

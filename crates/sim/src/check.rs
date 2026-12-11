@@ -9,7 +9,7 @@ use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
 use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
-use crate::state::{StageKind, State};
+use crate::state::{Execution, StageKind, State};
 use crate::world::World;
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
@@ -90,6 +90,10 @@ impl State {
                 && (area.is_empty() || area.windows(2).any(|pair| pair[0] >= pair[1]))
             {
                 return fail("army area");
+            }
+            // 기다림은 공격 중에 맨 앞 단계가 있을 때만 선다.
+            if army.waiting && (army.executing != Execution::Offensive || army.stages.is_empty()) {
+                return fail("army waiting");
             }
         }
 

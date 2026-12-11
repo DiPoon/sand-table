@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { Execution, ExecutionMode, LineKind, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { ArmyWait, Execution, ExecutionMode, LineKind, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { between, eraseLine, eraseResult, frontPick, lineAt, MAX_LINE, Plans, Stroke, withoutReached } from "./ops";
 import { type Army, type Stage, StaticInfo, Store } from "./store";
 
@@ -42,6 +42,7 @@ const army = (lines: Partial<Army> = {}): Army => ({
   stages: [],
   fallback: [],
   area: null,
+  waiting: ArmyWait.UNSPECIFIED,
   ...lines,
 });
 

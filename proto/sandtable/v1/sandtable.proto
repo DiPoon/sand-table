@@ -258,6 +258,16 @@ message ArmyView {
   repeated ProvinceLine offensives = 8; // the stages; the first is the one carried out now
   repeated uint32 fallback = 9;
   ProvinceLine area = 10; // the first stage's ground to take; missing until the server sets it, never empty
+  ArmyWait waiting = 11; // why the army holds its front instead of carrying out its first stage
+}
+
+// Why an army waits: its first stage cannot go ahead as planned, so it holds its
+// front until it can (issue #29; docs/attack-lines-plan.md, "계획과 달라진 점").
+enum ArmyWait {
+  ARMY_WAIT_UNSPECIFIED = 0; // not waiting
+  ARMY_WAIT_OPEN_LINE = 1; // the offensive line's end no longer touches the front or the edge of the map
+  ARMY_WAIT_NOT_TRAPPED = 2; // the pocket pointed at is not cut off yet
+  ARMY_WAIT_REOPENED = 3; // the pocket being taken is tied to the enemy's mainland again
 }
 
 message Snapshot {

@@ -73,6 +73,7 @@ pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 pub use rng::SplitMix64;
 pub use state::{
     Army, Division, Execution, FactionState, Mode, ProvinceState, Role, Stage, StageKind, State,
+    Wait,
 };
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,

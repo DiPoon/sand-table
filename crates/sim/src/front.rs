@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
-use crate::state::{Army, Execution, ProvinceState, State};
+use crate::state::{Army, Execution, ProvinceState, StageKind, State};
 use crate::world::World;
 
 /// 이동 단계에서 통제자가 바뀐 프로빈스 하나.
@@ -89,8 +89,9 @@ impl FrontScratch {
 }
 
 /// 단계 2.3a의 앞: 통제자가 바뀐 프로빈스를 번호 순으로 보며 전선을 따라가게 하고, 모든
-/// 전선을 거른다. 전선이 바뀐 군에는 "다시 나눠야 함" 표시를 세운다. 지금 실행 중인
-/// 공세선이나 물러날 선에 든 프로빈스의 통제자가 바뀐 군에도 세운다(§5.3).
+/// 전선을 거른다. 전선이 바뀐 군에는 "다시 나눠야 함" 표시를 세운다. 실행 중인 물러날 선에
+/// 든 프로빈스의 통제자가 바뀐 군과, 공격의 후보나 시작 조건이 바뀌었을 수 있는 군
+/// ([`offensive_touched`])에도 세운다(§5.3).
 ///
 /// `captures`는 번호 순으로 정렬되어 있어야 한다.
 pub(crate) fn follow(
@@ -167,20 +168,36 @@ pub(crate) fn follow(
         if filter(world, provinces, army) {
             scratch.changed[index] = true;
         }
-        let running_line = match army.executing {
-            Execution::Hold => None,
-            Execution::Offensive => army.stages.first().map(|stage| &stage.provinces),
-            Execution::Fallback => Some(&army.fallback),
-        };
-        let line_touched = running_line.is_some_and(|line| {
-            captures
+        let touched = match army.executing {
+            Execution::Hold => false,
+            Execution::Fallback => captures
                 .iter()
-                .any(|capture| line.contains(&capture.province))
-        });
-        if scratch.changed[index] || line_touched {
+                .any(|capture| army.fallback.contains(&capture.province)),
+            Execution::Offensive => offensive_touched(world, army, captures),
+        };
+        if scratch.changed[index] || touched {
             army.redeploy = true;
         }
     }
+}
+
+/// 공격 중인 군의 후보나 시작 조건이 이 틱의 점령으로 바뀌었을 수 있는가
+/// (attack-lines-plan.md §5.5의 "다시 나누는 때").
+///
+/// - 공세선을 치는 중: 구역의 칸이나 그 이웃의 통제자가 바뀌었을 때(후보가 바뀐다).
+/// - 지역 점령을 치는 중, 구역을 아직 정하지 않은 공격(지연 뒤 처음, 기다리는 중): 통제자가
+///   바뀐 칸이 맵 어디에든 있을 때. 갇혔는지와 끝이 이어졌는지는 구역에서 먼 칸의 점령으로도
+///   바뀐다.
+fn offensive_touched(world: &World, army: &Army, captures: &[Capture]) -> bool {
+    let line_area = match (&army.area, army.stages.first()) {
+        (Some(area), Some(stage)) if stage.kind == StageKind::Line && !army.waiting => area,
+        _ => return !captures.is_empty(),
+    };
+    let in_area = |p: ProvinceId| line_area.binary_search(&p).is_ok();
+    captures.iter().any(|capture| {
+        let c = capture.province;
+        in_area(c) || world.province(c).edges.iter().any(|e| in_area(e.to))
+    })
 }
 
 /// 줄 세우기(operations-plan.md §5.2): 프로빈스의 집합에 순서를 매긴다. 사단을 고르게 놓는

@@ -1,0 +1,762 @@
+//! 단계의 실행(attack-lines-plan.md §5.5, §5.2, §5.4). 계획서 §6의 C3의 확인이다. 판은 계획서
+//! §3의 격자다. 끝나는 틱 수는 계획서 부록 A(M2 전의 엔진 사본)와 견주어 [`TICKS`]에 적었다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use sim::testkit::{add_army, add_division, grid};
+use sim::{
+    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, Stage, State, Wait,
+    World,
+};
+
+fn faction(n: u8) -> FactionId {
+    FactionId::new(n).unwrap()
+}
+
+/// 그림으로 격자를 만든다: `A`는 진영 1, 그 밖은 진영 2. 둘레의 칸이 해안이다.
+fn world_of(rows: &[&str]) -> World {
+    let height = rows.len();
+    let width = rows[0].len();
+    let mut world = grid(width, height, 2, 0);
+    for (y, row) in rows.iter().enumerate() {
+        for (x, ch) in row.chars().enumerate() {
+            let owner = if ch == 'A' { 1 } else { 2 };
+            world.initial_control[y * width + x] = Some(faction(owner));
+        }
+    }
+    world
+}
+
+/// 모든 칸에 보급 허브를 둔다(계획서 부록 A: §3.1~§3.3의 격자는 보급을 끊지 않았다).
+fn hubs_everywhere(world: &mut World) {
+    for p in &mut world.provinces {
+        p.hub = true;
+    }
+}
+
+struct Run {
+    engine: Engine,
+    state: State,
+    /// 시험하는 군.
+    army: ArmyId,
+    /// 그 밖의 우리 군(번호 순).
+    others: Vec<ArmyId>,
+    width: usize,
+}
+
+impl Run {
+    /// 진영 1의 군 하나를 만들고, 사단을 `posts`의 칸에 놓고, 전선을 우리 땅의 접촉 프로빈스
+    /// 모두로 긋는다(틱 1, 지연 없음).
+    fn new(world: World, posts: &[(usize, usize)]) -> Run {
+        Run::with_enemies(world, posts, &[])
+    }
+
+    /// [`Run::new`]에 군에 들지 않은 적(진영 2)의 사단을 더한다. 사단 번호는 우리 사단 뒤다.
+    fn with_enemies(world: World, posts: &[(usize, usize)], enemies: &[(usize, usize)]) -> Run {
+        Run::build(world, &[posts], enemies)
+    }
+
+    /// 우리 군을 `armies`의 수만큼(번호 순) 만들고 저마다 사단을 놓는다. 시험하는 군은 첫째다.
+    /// 모든 군의 전선은 우리 땅의 접촉 프로빈스 모두다(겹친 전선).
+    fn build(mut world: World, armies: &[&[(usize, usize)]], enemies: &[(usize, usize)]) -> Run {
+        let width = world.provinces.iter().filter(|p| p.y == 0).count();
+        let ids: Vec<ArmyId> = (0..armies.len())
+            .map(|k| add_army(&mut world, 0, &format!("A{k}")))
+            .collect();
+        for (&id, posts) in ids.iter().zip(armies) {
+            for &(x, y) in *posts {
+                add_division(&mut world, 0, y * width + x, Some(id));
+            }
+        }
+        for &(x, y) in enemies {
+            add_division(&mut world, 1, y * width + x, None);
+        }
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(5);
+        let front = contact(engine.world(), &state);
+        let orders: Vec<Command> = ids
+            .iter()
+            .map(|&army| {
+                command(Order::SetFrontLine {
+                    army,
+                    provinces: front.clone(),
+                })
+            })
+            .collect();
+        let result = engine.step(&mut state, &orders);
+        assert_eq!(result.rejections, []);
+        Run {
+            engine,
+            state,
+            army: ids[0],
+            others: ids[1..].to_vec(),
+            width,
+        }
+    }
+
+    fn at(&self, (x, y): (usize, usize)) -> ProvinceId {
+        ProvinceId::from_index(y * self.width + x)
+    }
+
+    fn walk(&self, cells: &[(usize, usize)]) -> Vec<ProvinceId> {
+        cells.iter().map(|&c| self.at(c)).collect()
+    }
+
+    fn step(&mut self, orders: Vec<Order>) {
+        let commands: Vec<Command> = orders.into_iter().map(command).collect();
+        self.step_commands(&commands);
+    }
+
+    fn step_commands(&mut self, commands: &[Command]) {
+        let result = self.engine.step(&mut self.state, commands);
+        assert_eq!(result.rejections, [], "tick {}", self.state.tick);
+    }
+
+    /// 사단 하나를 보낸다. `f`는 그 사단의 진영이다.
+    fn send(&mut self, f: u8, division: u32, to: (usize, usize)) {
+        let order = Order::Move {
+            division: sim::DivisionId(division),
+            destination: self.at(to),
+        };
+        self.step_commands(&[Command {
+            faction: faction(f),
+            order,
+        }]);
+    }
+
+    fn mine(&self, cell: (usize, usize)) -> bool {
+        self.state.controller(self.at(cell)) == Some(faction(1))
+    }
+
+    fn idle(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.step(Vec::new());
+        }
+    }
+
+    fn army(&self) -> &sim::Army {
+        self.state.army(self.army).unwrap()
+    }
+
+    fn other(&self, k: usize) -> &sim::Army {
+        self.state.army(self.others[k]).unwrap()
+    }
+
+    /// 군 `army`에 단계를 거는 명령과 실행하는 명령.
+    fn orders_for(army: ArmyId, stages: Vec<Stage>) -> [Order; 2] {
+        [
+            Order::SetOffensiveLines {
+                army,
+                lines: stages,
+            },
+            Order::SetExecution {
+                army,
+                executing: Execution::Offensive,
+                mode: Mode::Balanced,
+            },
+        ]
+    }
+
+    /// 단계를 걸고 실행한다(균형).
+    fn attack(&mut self, stages: Vec<Stage>) {
+        let army = self.army;
+        self.step(vec![
+            Order::SetOffensiveLines {
+                army,
+                lines: stages,
+            },
+            Order::SetExecution {
+                army,
+                executing: Execution::Offensive,
+                mode: Mode::Balanced,
+            },
+        ]);
+    }
+
+    /// 공격이 끝날 때까지 돌리고 걸린 틱 수를 돌려준다.
+    fn until_held(&mut self, limit: usize) -> usize {
+        let start = self.state.tick;
+        while self.army().executing == Execution::Offensive {
+            self.idle(1);
+            assert!(
+                self.state.tick - start < u64::try_from(limit).unwrap(),
+                "still attacking after {limit} ticks"
+            );
+        }
+        usize::try_from(self.state.tick - start).unwrap()
+    }
+
+    /// 지금 모습의 그림.
+    fn picture(&self) -> Vec<String> {
+        let height = self.state.provinces.len() / self.width;
+        (0..height)
+            .map(|y| {
+                (0..self.width)
+                    .map(|x| {
+                        if self.state.controller(self.at((x, y))) == Some(faction(1)) {
+                            'A'
+                        } else {
+                            '.'
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn front(&self) -> Vec<(usize, usize)> {
+        self.army()
+            .front
+            .iter()
+            .map(|p| (p.index() % self.width, p.index() / self.width))
+            .collect()
+    }
+}
+
+fn command(order: Order) -> Command {
+    Command {
+        faction: faction(1),
+        order,
+    }
+}
+
+/// 진영 1의 접촉 프로빈스 모두.
+fn contact(world: &World, state: &State) -> Vec<ProvinceId> {
+    (0..world.provinces.len())
+        .map(ProvinceId::from_index)
+        .filter(|&p| {
+            state.controller(p) == Some(faction(1))
+                && world
+                    .province(p)
+                    .edges
+                    .iter()
+                    .any(|e| state.controller(e.to) != Some(faction(1)))
+        })
+        .collect()
+}
+
+/// 계획서 §3.1의 판.
+fn wedge() -> World {
+    let mut world = world_of(&[
+        "AAAAAAA.....",
+        "AAAAAA......",
+        "AAAAA.......",
+        "AAAA........",
+        "AAAA........",
+        "AAAAA.......",
+        "AAAAAA......",
+        "AAAAAAA.....",
+        "AAAAAAA.....",
+        "AAAAAAAA....",
+    ]);
+    hubs_everywhere(&mut world);
+    world
+}
+
+/// 줄마다 하나씩, 그 줄의 가장 오른쪽 우리 칸(전선)에 선 사단 10개.
+const WEDGE_POSTS: [(usize, usize); 10] = [
+    (6, 0),
+    (5, 1),
+    (4, 2),
+    (3, 3),
+    (3, 4),
+    (4, 5),
+    (5, 6),
+    (6, 7),
+    (6, 8),
+    (7, 9),
+];
+
+/// 끝나는 틱 수: (판, 이 구현, 계획서 부록 A).
+///
+/// 이 구현의 수는 명령을 넣은 틱부터 센다. 명령 전달 지연(4틱) 가운데 3틱이 더해진다. 계획서의
+/// 수는 지연 없이 선과 구역을 상태에 직접 넣은 엔진 사본(M2 전)으로 쟀다. 지연을 빼면 §3.1,
+/// §3.2, §3.3, §3.4의 사단 6개, §3.5의 길이 같다. §3.4의 사단 4개·3개와 §3.5의 지역 점령은
+/// 다르다: 끝난 모습은 같지만, 사본에서 사단이 어디서 출발했는지가 계획서에 남아 있지 않고
+/// 사본도 지워져 견줄 수 없었다(PR 본문에 적었다). 이 구현에서는 공격 전에 30틱 동안 전선에
+/// 서고, 지역 점령은 길을 마친 자리에서 저절로 이어서 시작한다.
+const TICKS: [(&str, usize, usize); 9] = [
+    ("3.1", 43, 40),
+    ("3.2", 83, 80),
+    ("3.3 back", 33, 30),
+    ("3.3 wide", 43, 40),
+    ("3.4 six", 33, 30),
+    ("3.4 four", 63, 100),
+    ("3.4 three", 63, 70),
+    ("3.5 road", 53, 50),
+    ("3.5 pocket", 30, 40),
+];
+
+fn ticks(name: &str) -> usize {
+    TICKS.iter().find(|t| t.0 == name).unwrap().1
+}
+
+#[test]
+fn the_wedge_is_taken_and_the_front_moves_to_the_line() {
+    let mut run = Run::new(wedge(), &WEDGE_POSTS);
+    run.idle(30);
+    let line = run.walk(&[
+        (3, 4),
+        (4, 4),
+        (4, 3),
+        (5, 3),
+        (5, 2),
+        (6, 2),
+        (7, 2),
+        (7, 1),
+        (8, 1),
+        (9, 1),
+        (9, 0),
+    ]);
+    run.attack(vec![Stage::line(line)]);
+    let took = run.until_held(400);
+    assert_eq!(
+        run.picture(),
+        [
+            "AAAAAAAAAA..",
+            "AAAAAAAAAA..",
+            "AAAAAAAA....",
+            "AAAAAA......",
+            "AAAAA.......",
+            "AAAAA.......",
+            "AAAAAA......",
+            "AAAAAAA.....",
+            "AAAAAAA.....",
+            "AAAAAAAA....",
+        ]
+    );
+    eprintln!("3.1: {took} ticks");
+    assert_eq!(took, ticks("3.1"));
+    // 끝났을 때 그 군의 전선은 선의 칸들과 아래쪽 전선이다.
+    let front = run.front();
+    for cell in [(9, 0), (9, 1), (7, 2), (4, 4), (4, 5), (7, 9)] {
+        assert!(front.contains(&cell), "{cell:?} in {front:?}");
+    }
+}
+
+#[test]
+fn a_road_out_and_back_is_held_on_both_sides() {
+    let mut run = Run::new(wedge(), &WEDGE_POSTS);
+    run.idle(30);
+    let up = [
+        (2, 4),
+        (3, 4),
+        (4, 4),
+        (4, 3),
+        (5, 3),
+        (5, 2),
+        (6, 2),
+        (7, 2),
+        (7, 1),
+        (8, 1),
+        (8, 0),
+    ];
+    let down = [
+        (9, 0),
+        (9, 1),
+        (9, 2),
+        (8, 2),
+        (8, 3),
+        (7, 3),
+        (6, 3),
+        (6, 4),
+        (5, 4),
+        (5, 5),
+        (4, 5),
+    ];
+    let cells: Vec<(usize, usize)> = up.iter().chain(&down).copied().collect();
+    let line = run.walk(&cells);
+    run.attack(vec![Stage::line(line)]);
+    let took = run.until_held(600);
+    let picture = run.picture();
+    assert_eq!(
+        picture[..7],
+        [
+            "AAAAAAA.AA..",
+            "AAAAAA.AAA..",
+            "AAAAAAAAAA..",
+            "AAAAAAAAA...",
+            "AAAAAAA.....",
+            "AAAAAA......",
+            "AAAAAA......",
+        ]
+    );
+    eprintln!("3.2: {took} ticks");
+    assert_eq!(took, ticks("3.2"));
+    // 길의 양옆과 끝, 옛 전선 가운데 아직 적과 맞닿은 칸을 그 군이 지킨다. 길의 바닥은 빠졌다.
+    let front = run.front();
+    for cell in [(8, 0), (9, 1), (6, 0), (7, 1), (5, 1), (5, 6)] {
+        assert!(front.contains(&cell), "{cell:?} in {front:?}");
+    }
+    assert!(
+        !front.contains(&(3, 4)),
+        "the bottom of the road is inside now"
+    );
+}
+
+#[test]
+fn the_narrowest_road() {
+    for (name, cells, expected) in [
+        (
+            "3.3 back",
+            vec![(3, 4), (4, 4), (5, 4), (6, 4), (5, 4), (4, 4), (3, 4)],
+            ["AAAAAAA.....", "AAAAA......."],
+        ),
+        (
+            "3.3 wide",
+            vec![(3, 4), (4, 4), (5, 4), (6, 4), (6, 5), (5, 5), (4, 5)],
+            ["AAAAAAA.....", "AAAAAAA....."],
+        ),
+    ] {
+        let mut run = Run::new(wedge(), &WEDGE_POSTS);
+        run.idle(30);
+        let line = run.walk(&cells);
+        run.attack(vec![Stage::line(line)]);
+        let took = run.until_held(400);
+        assert_eq!(run.picture()[4..6], expected, "{name}");
+        eprintln!("{name}: {took} ticks");
+        assert_eq!(took, ticks(name), "{name}");
+    }
+}
+
+/// 계획서 §3.4·§3.5의 판: 왼쪽 다섯 열이 우리 땅, 보급 허브는 격자의 기본(띠의 7칸에 하나).
+fn halves() -> World {
+    world_of(&[
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA.....",
+    ])
+}
+
+#[test]
+fn the_band_up_to_a_line_from_edge_to_edge() {
+    for (name, posts) in [
+        (
+            "3.4 six",
+            &[(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)][..],
+        ),
+        ("3.4 four", &[(4, 0), (4, 2), (4, 3), (4, 5)][..]),
+        ("3.4 three", &[(4, 0), (4, 2), (4, 4)][..]),
+    ] {
+        let mut run = Run::new(halves(), posts);
+        run.idle(30);
+        let column: Vec<(usize, usize)> = (0..6).map(|y| (7, y)).collect();
+        let line = run.walk(&column);
+        run.attack(vec![Stage::line(line)]);
+        let took = run.until_held(800);
+        // 여섯째부터 여덟째 열까지 18칸을 모두 차지하고, 그 너머는 차지하지 않는다.
+        assert!(
+            run.picture().iter().all(|row| row == "AAAAAAAA.."),
+            "{name}"
+        );
+        assert_eq!(took, ticks(name), "{name}");
+    }
+}
+
+/// 계획서 §3.5: 한 칸 너비의 길을 낸 뒤 위에 갇힌 땅을 지목한다. 적의 수도는 아래에 있다.
+#[test]
+fn a_road_then_the_pocket_beside_it() {
+    let mut world = halves();
+    let width = 10;
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * width + 9));
+    let posts = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::new(world, &posts);
+    run.idle(30);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = run.walk(&road);
+    let pocket = run.at((7, 0));
+    // 걸어 둔 지목은 길이 끝나면 저절로 이어서 실행된다(제안 11의 대안).
+    run.attack(vec![Stage::line(road), Stage::pocket(pocket)]);
+    let start = run.state.tick;
+    while run.army().stages.len() == 2 {
+        run.idle(1);
+        assert!(run.state.tick - start < 400);
+    }
+    let road_ticks = usize::try_from(run.state.tick - start).unwrap();
+    assert_eq!(
+        run.picture(),
+        [
+            "AAAAA.....",
+            "AAAAA.....",
+            "AAAAAAAAAA",
+            "AAAAA.....",
+            "AAAAA.....",
+            "AAAAA.....",
+        ]
+    );
+    assert_eq!(run.army().executing, Execution::Offensive);
+    let pocket_ticks = run.until_held(400);
+    assert_eq!(
+        run.picture(),
+        [
+            "AAAAAAAAAA",
+            "AAAAAAAAAA",
+            "AAAAAAAAAA",
+            "AAAAA.....",
+            "AAAAA.....",
+            "AAAAA.....",
+        ]
+    );
+    eprintln!("3.5: road {road_ticks}, pocket {pocket_ticks} ticks");
+    assert_eq!(road_ticks, ticks("3.5 road"));
+    assert_eq!(pocket_ticks, ticks("3.5 pocket"));
+    // 둘러쌌던 전선은 없어지고, 길의 아래쪽 칸들과 옛 전선의 아래쪽 칸이 남는다.
+    let front = run.front();
+    assert!(front.iter().all(|&(_, y)| y >= 2), "{front:?}");
+    assert!(
+        front.contains(&(9, 2)) && front.contains(&(4, 4)),
+        "{front:?}"
+    );
+}
+
+/// 계획서 §3.4의 판에 사단 여섯.
+fn six() -> Run {
+    let mut run = Run::new(halves(), &[(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)]);
+    run.idle(30);
+    run
+}
+
+fn column(run: &Run, x: usize) -> Vec<ProvinceId> {
+    (0..6).map(|y| run.at((x, y))).collect()
+}
+
+fn band(run: &Run, xs: std::ops::RangeInclusive<usize>) -> Vec<ProvinceId> {
+    let mut out: Vec<ProvinceId> = xs.flat_map(|x| column(run, x)).collect();
+    out.sort_unstable();
+    out
+}
+
+/// 구역은 지연이 끝난 뒤에 정한다. 그 전(구역이 `None`)에는 끝났는지 보지 않는다(§8).
+#[test]
+fn nothing_ends_during_the_delay() {
+    let mut run = six();
+    let line = column(&run, 7);
+    run.attack(vec![Stage::line(line)]);
+    for _ in 0..3 {
+        assert_eq!(run.army().executing, Execution::Offensive);
+        assert_eq!(run.army().stages.len(), 1);
+        assert_eq!(run.army().area, None);
+        run.idle(1);
+    }
+    // 지연이 끝난 틱(명령을 넣은 틱 + 4)에 정한다.
+    run.idle(1);
+    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 5..=7)[..]));
+}
+
+/// 공격 중에 단계를 뒤에 붙여도 공격이 이어지고 구역이 그대로다(§5.2).
+#[test]
+fn a_stage_added_during_the_attack_keeps_the_area() {
+    let mut run = six();
+    let first = Stage::line(column(&run, 7));
+    run.attack(vec![first.clone()]);
+    run.idle(10);
+    let area = run.army().area.clone().unwrap();
+    let army = run.army;
+    let second = Stage::line(column(&run, 8));
+    run.step(vec![Order::SetOffensiveLines {
+        army,
+        lines: vec![first, second],
+    }]);
+    for _ in 0..8 {
+        assert_eq!(run.army().executing, Execution::Offensive);
+        assert_eq!(run.army().area.as_ref(), Some(&area));
+        run.idle(1);
+    }
+    run.until_held(800);
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAAA."));
+}
+
+/// 구역이 빈 단계(우리 땅에 그은 선, 이미 우리 땅인 칸의 지목)는 실행을 멈추지 않고 건너뛴다.
+#[test]
+fn empty_stages_are_skipped_without_stopping() {
+    let mut run = six();
+    let ours = Stage::line(column(&run, 1));
+    let taken = Stage::pocket(run.at((2, 2)));
+    let real = Stage::line(column(&run, 7));
+    run.attack(vec![ours, taken, real.clone()]);
+    run.idle(4);
+    assert_eq!(run.army().stages, [real]);
+    assert_eq!(run.army().executing, Execution::Offensive);
+    assert_eq!(run.army().area.as_deref(), Some(&band(&run, 5..=7)[..]));
+}
+
+/// 단계 없이 공격하면 곧바로 끝난다.
+#[test]
+fn an_attack_without_stages_ends_at_once() {
+    let mut run = six();
+    let army = run.army;
+    run.step(vec![Order::SetExecution {
+        army,
+        executing: Execution::Offensive,
+        mode: Mode::Balanced,
+    }]);
+    assert_eq!(run.army().executing, Execution::Hold);
+}
+
+/// 적이 구역의 칸을 되찾으면 다시 친다. 끝났을 때 구역에 남의 칸이 없다.
+#[test]
+fn a_cell_taken_back_is_taken_again() {
+    let mut run = six();
+    let line = column(&run, 7);
+    run.attack(vec![Stage::line(line)]);
+    let start = run.state.tick;
+    while !(run.mine((5, 1)) && run.mine((6, 1))) {
+        run.idle(1);
+        assert!(run.state.tick - start < 200);
+    }
+    // (5,1)에 사단이 없을 때 적이 되찾았다고 둔다(이 판에는 적 사단이 없다).
+    let cell = run.at((5, 1));
+    while run.state.divisions.iter().any(|d| d.location == cell) {
+        run.idle(1);
+    }
+    run.state.provinces[cell.index()].controller = Some(faction(2));
+    run.until_held(800);
+    assert!(run.mine((5, 1)), "taken again");
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAA.."));
+}
+
+/// §3.5의 판을 두 군으로: 둘째 군(B)이 길을 내고, 첫째 군(A)이 위에 갇힐 땅을 지목한다. A의
+/// 차례가 왔을 때 아직 갇히지 않았으면, A는 전선을 지키며 기다리다가(계획 보너스가 쌓인다)
+/// B의 길이 끝에 닿아 갇히면 시작한다(제안 15).
+#[test]
+fn a_pocket_waits_until_it_is_cut_off() {
+    let mut world = halves();
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
+    let mut run = Run::build(
+        world,
+        &[&[(4, 0), (4, 1)], &[(4, 2), (4, 3), (4, 4), (4, 5)]],
+        &[],
+    );
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = Stage::line(run.walk(&road));
+    let pocket = Stage::pocket(run.at((7, 0)));
+    // B의 명령이 먼저 적용되므로 A의 지목은 B의 길이 끝난 모습에서 갇힌다.
+    let mut orders = Run::orders_for(b, vec![road]).to_vec();
+    orders.extend(Run::orders_for(a, vec![pocket]));
+    run.step(orders);
+    run.idle(4);
+    assert_eq!(run.army().wait(), Some(Wait::NotTrapped));
+    assert_eq!(run.army().executing, Execution::Offensive);
+    assert_eq!(run.army().area, None);
+    // 기다리는 동안은 전선 지키기와 같다: 자리에 선 사단의 계획 보너스가 쌓인다.
+    run.idle(10);
+    let planning: Vec<i32> = run
+        .state
+        .divisions
+        .iter()
+        .filter(|d| d.army == Some(a))
+        .map(|d| d.planning)
+        .collect();
+    assert!(planning.iter().any(|&p| p > 0), "{planning:?}");
+    let start = run.state.tick;
+    while run.army().waiting {
+        run.idle(1);
+        assert!(
+            run.state.tick - start < 400,
+            "the road never closed the pocket"
+        );
+    }
+    assert!(run.mine((9, 2)), "B's road reached the edge first");
+    assert!(run.army().attacking());
+    run.until_held(400);
+    assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
+    assert_eq!(run.other(0).executing, Execution::Hold);
+}
+
+/// 실행할 차례에 공세선의 끝이 떨어져 있으면 그 공세를 하지 않고 기다린다(제안 10의 대안).
+/// 끝이 다시 이어지면 이어서 한다.
+///
+/// A의 공세선은 B의 공세선이 차지할 땅 안의 (6,2)에서 시작해 지도의 오른쪽 끝 (9,2)까지
+/// 간다. 받을 때는 B의 공세가 끝난 모습에서 보므로 이어졌지만, A의 차례가 왔을 때 (6,2)는 아직
+/// 적의 땅 한가운데다.
+#[test]
+fn an_open_line_waits_until_its_end_joins() {
+    let posts_b = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::build(halves(), &[&[(3, 2), (3, 3)], &posts_b], &[]);
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let wide = Stage::line(column(&run, 6));
+    let reach = Stage::line(run.walk(&[(6, 2), (7, 2), (8, 2), (9, 2)]));
+    let mut orders = Run::orders_for(b, vec![wide]).to_vec();
+    orders.extend(Run::orders_for(a, vec![reach]));
+    run.step(orders);
+    run.idle(4);
+    assert_eq!(run.army().wait(), Some(Wait::OpenLine));
+    assert!(run.army().stages.len() == 1, "the stage stays");
+    let start = run.state.tick;
+    while run.army().waiting {
+        run.idle(1);
+        assert!(run.state.tick - start < 400, "the end never joined");
+    }
+    assert!(
+        run.mine((5, 2)),
+        "the end joined once B took the ground next to it"
+    );
+    run.until_held(800);
+    assert!(run.mine((9, 2)));
+}
+
+/// 지역 점령을 시작한 뒤 적이 길을 다시 열면 멈추고 기다린다. 다시 갇히면 이어서 한다(제안 16의
+/// 대안, 이슈 #29의 총괄 댓글).
+#[test]
+fn a_pocket_that_opens_again_waits() {
+    let mut world = halves();
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
+    let posts = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::new(world, &posts);
+    run.idle(30);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = Stage::line(run.walk(&road));
+    let pocket = Stage::pocket(run.at((7, 0)));
+    run.attack(vec![road, pocket]);
+    let start = run.state.tick;
+    while run.army().stages.len() == 2 {
+        run.idle(1);
+        assert!(run.state.tick - start < 400);
+    }
+    // 다음 단계의 구역은 다음 틱의 2.2a에서 정한다.
+    run.idle(1);
+    assert!(run.army().attacking());
+    // 길의 칸 가운데 우리 사단이 떠났고 위(갇힌 땅)와 아래(본토)가 아직 적의 땅인 칸을 적이
+    // 되찾았다고 둔다(이 판에는 적 사단이 없다). 그러면 갇힌 땅이 본토와 다시 이어진다.
+    let gap = loop {
+        let free = (5..10).find(|&x| {
+            let cell = run.at((x, 2));
+            run.mine((x, 2))
+                && !run.mine((x, 1))
+                && !run.mine((x, 3))
+                && !run.state.divisions.iter().any(|d| d.location == cell)
+        });
+        if let Some(x) = free {
+            break (x, 2);
+        }
+        run.idle(1);
+        assert!(run.state.tick - start < 600, "no road cell to open");
+    };
+    let cell = run.at(gap);
+    run.state.provinces[cell.index()].controller = Some(faction(2));
+    // 다음 점령(어디서든)에 다시 본다.
+    let opened = run.state.tick;
+    while !run.army().waiting {
+        run.idle(1);
+        assert!(run.state.tick - opened < 40, "it never noticed");
+    }
+    assert_eq!(run.army().wait(), Some(Wait::Reopened));
+    assert!(run.army().area.is_some(), "the area stays");
+    assert_eq!(run.army().executing, Execution::Offensive);
+    // 사단 하나가 그 칸을 다시 차지하면 이어서 한다.
+    run.send(1, 1, gap);
+    let again = run.state.tick;
+    while run.army().waiting {
+        run.idle(1);
+        assert!(run.state.tick - again < 400, "never trapped again");
+    }
+    run.until_held(800);
+    assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
+}
