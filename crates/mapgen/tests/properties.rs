@@ -162,8 +162,8 @@ fn generated_maps_are_playable() {
     }
 }
 
-/// 국경이 사단보다 짧은 진영도 같은 구성으로 시작한다: 보병 21, 돌파 3, 기갑 6. 인력 풀과
-/// 장비 비축은 그 진영 군의 정원 합의 200‰(버림)이다(m2-plan.md §10).
+/// 국경이 사단보다 짧은 진영도 같은 구성으로 시작한다: 보병 21, 돌파 3, 기갑 6. 예비 병력은
+/// 그 진영 사단의 최대 병력 합의 200‰(버림)이다(m2-plan.md §10).
 #[test]
 fn every_faction_starts_with_the_same_divisions_and_reserves() {
     let map = common::make(&Options {
@@ -187,30 +187,18 @@ fn every_faction_starts_with_the_same_divisions_and_reserves() {
         assert_eq!(count(Unit::Breakthrough), BREAKTHROUGH_EACH, "faction {f}");
         assert_eq!(count(Unit::Armor), ARMOR_EACH, "faction {f}");
 
-        let complement = |unit: Unit| &rules.unit_types[unit.key()];
-        let total = |of: &dyn Fn(Unit) -> i64| {
-            map.divisions
-                .iter()
-                .filter(|d| d.faction == f)
-                .map(|d| of(d.unit))
-                .sum::<i64>()
-        };
-        let faction = &map.factions[f];
-        let manpower = total(&|u| complement(u).manpower);
-        assert_eq!(faction.manpower, manpower * RESERVE_SHARE / 1000);
-        let keys: Vec<&str> = faction.stockpile.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["artillery", "small_arms", "tanks"]);
-        for (key, &n) in &faction.stockpile {
-            let need = total(&|u| complement(u).equipment[key]);
-            assert_eq!(n, need * RESERVE_SHARE / 1000, "faction {f} {key}");
-        }
+        let full: i64 = map
+            .divisions
+            .iter()
+            .filter(|d| d.faction == f)
+            .map(|d| rules.unit_types[d.unit.key()])
+            .sum();
+        assert_eq!(map.factions[f].reserve, full * RESERVE_SHARE / 1000);
     }
-    // 기본 맵의 수치(m2-plan.md 부록 A): 인력 68,760명, 보병 화기 6,060, 포 266, 전차 240.
+    // 기본 맵의 수치: 보병 21 × 10,000 + 돌파 3 × 8,000 + 기갑 6 × 6,000 = 270,000의 20%.
     let map = common::make(&Options::default());
-    let faction = &map.factions[0];
-    assert_eq!(faction.manpower, 68_760);
-    let stockpile: Vec<i64> = faction.stockpile.values().copied().collect();
-    assert_eq!(stockpile, [266, 6060, 240]);
+    let reserves: Vec<i64> = map.factions.iter().map(|f| f.reserve).collect();
+    assert_eq!(reserves, [54_000, 54_000]);
 }
 
 /// 진영마다 군 셋이고, 군마다 보병 일곱, 돌파 하나, 기갑 둘이다(operations-plan.md §5.1,

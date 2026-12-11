@@ -20,7 +20,7 @@ pub struct Delta {
     pub removed: Vec<Removed>,
     /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순. 군은 사라지지 않는다.
     pub armies: Vec<ArmyView>,
-    /// 자기 진영의 풀과 비축. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
+    /// 자기 진영의 예비 병력. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
     pub faction: Option<FactionView>,
 }
 

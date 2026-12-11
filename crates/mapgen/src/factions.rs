@@ -2,7 +2,7 @@
 //! 가운데에 전선이 생긴다. 진영이 많으면 몫이 벌어지므로 국경의 주를 넘겨 맞춘다
 //! (land-war-plan.md §4의 7번).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::GenerateError;
 use crate::choose::first_max_by_key;
@@ -63,9 +63,8 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
             name: String::new(),
             capital: map.states[s].capital,
             states: Vec::new(),
-            // 풀과 비축은 사단을 놓은 뒤에 채운다(`divisions.rs`).
-            manpower: 0,
-            stockpile: BTreeMap::new(),
+            // 예비 병력은 사단을 놓은 뒤에 채운다(`divisions.rs`).
+            reserve: 0,
         })
         .collect();
     for (s, &f) in owner.iter().enumerate() {

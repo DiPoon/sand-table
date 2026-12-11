@@ -23,18 +23,15 @@ pub struct View {
     pub divisions: Vec<DivisionView>,
     /// 자기 진영의 군. 군 번호의 오름차순. 다른 진영의 군은 싣지 않는다(operations-plan.md §5.13).
     pub armies: Vec<ArmyView>,
-    /// 자기 진영의 인력 풀과 장비 비축. 다른 진영의 것은 싣지 않는다(m2-plan.md §8.1).
+    /// 자기 진영의 예비 병력. 다른 진영의 것은 싣지 않는다(m2-plan.md §8.1).
     pub faction: FactionView,
 }
 
-/// 자기 진영의 인력 풀과 장비 비축. 낱개(명, 개)다: 상태의 포인트를 [`sim::POINTS`]로 나누고
-/// 나머지는 버린다. 그래서 낱개 수가 그대로면 바뀌지 않은 것으로 본다.
+/// 자기 진영의 것 가운데 사단이나 군에 딸리지 않은 것. 지금은 예비 병력 하나다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactionView {
-    /// 인력 풀(명).
-    pub manpower: i64,
-    /// 장비 비축(개). 장비 종류 번호 순이고 길이는 장비 종류 수다.
-    pub stockpile: Vec<i64>,
+    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀.
+    pub reserve: i64,
 }
 
 /// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
@@ -87,7 +84,7 @@ pub struct DivisionView {
     pub name: String,
     /// 있는 프로빈스.
     pub province: ProvinceId,
-    /// 병력. 서버가 인력과 장비에서 계산한 값이다(m2-plan.md §6.3).
+    /// 병력.
     pub strength: i32,
     /// 조직력.
     pub org: i32,
@@ -116,10 +113,6 @@ pub struct OwnDetails {
     /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
     /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
     pub planning: i32,
-    /// 인력(명). 상태의 포인트를 낱개로 내림한 값이다.
-    pub manpower: i64,
-    /// 장비(개). 장비 종류 번호 순이고 길이는 장비 종류 수다. 낱개로 내림한 값이다.
-    pub equipment: Vec<i64>,
 }
 
 impl View {
@@ -140,7 +133,7 @@ impl View {
             .divisions
             .iter()
             .filter(|d| d.faction == faction || seen[d.location.index()])
-            .map(|d| DivisionView::of(world, d, d.faction == faction))
+            .map(|d| DivisionView::of(d, d.faction == faction))
             .collect();
         let armies = state
             .armies
@@ -148,19 +141,13 @@ impl View {
             .filter(|a| a.faction == faction)
             .map(ArmyView::of)
             .collect();
-        let sim::FactionState {
-            manpower,
-            stockpile,
-        } = &state.factions[faction.index()];
+        let sim::FactionState { reserve } = state.factions[faction.index()];
         View {
             tick: state.tick,
             provinces,
             divisions,
             armies,
-            faction: FactionView {
-                manpower: whole(*manpower),
-                stockpile: stockpile.iter().copied().map(whole).collect(),
-            },
+            faction: FactionView { reserve },
         }
     }
 
@@ -173,7 +160,7 @@ impl View {
 
 impl DivisionView {
     /// 사단 하나를 보이는 모양으로 바꾼다. `own`이면 자기 사단만 보는 필드를 채운다.
-    fn of(world: &World, division: &Division, own: bool) -> DivisionView {
+    fn of(division: &Division, own: bool) -> DivisionView {
         // 필드를 `..` 없이 모두 풀어 쓴다. 사단에 필드가 생기면 여기가 컴파일되지 않아,
         // 뷰에 넣을지 뺄지를 정하게 된다. 뷰에 넣지 않는 필드는 `_`로 받는다.
         let Division {
@@ -182,8 +169,7 @@ impl DivisionView {
             unit_type,
             name,
             location,
-            manpower,
-            equipment,
+            strength,
             org,
             supply,
             retreating,
@@ -201,8 +187,7 @@ impl DivisionView {
             unit_type: *unit_type,
             name: name.clone(),
             province: *location,
-            // 병력은 상태에 없고 인력과 장비에서 계산한다(m2-plan.md §6.3).
-            strength: division.strength(world),
+            strength: *strength,
             org: *org,
             retreating: *retreating,
             own: own.then(|| OwnDetails {
@@ -212,17 +197,9 @@ impl DivisionView {
                 army: *army,
                 post: *post,
                 planning: planning_percent(*planning),
-                manpower: whole(*manpower),
-                equipment: equipment.iter().copied().map(whole).collect(),
             }),
         }
     }
-}
-
-/// 인력이나 장비의 수를 상태의 단위(포인트)에서 낱개로 내림한다(m2-plan.md §6.1). 포인트에서
-/// 낱개로 바꾸는 곳은 뷰의 이 함수 하나다.
-pub fn whole(points: i64) -> i64 {
-    points / sim::POINTS
 }
 
 /// 계획 보너스를 상태의 단위(1/24‰)에서 %로 내림한다.

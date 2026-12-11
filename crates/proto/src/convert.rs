@@ -11,8 +11,8 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DivisionId, Edge, EquipmentKind, Execution, Faction, FactionId,
-    Mode, Order, Province, ProvinceId, Region, River, Terrain, UnitType, UnitTypeId, World,
+    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Order,
+    Province, ProvinceId, Region, River, Terrain, UnitType, UnitTypeId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -33,7 +33,6 @@ pub fn static_data(world: &World) -> pb::StaticData {
         rules: _,    // 규칙의 상수는 서버만 쓴다
         terrains,
         unit_types,
-        equipment,
         provinces,
         regions,
         factions,
@@ -59,16 +58,6 @@ pub fn static_data(world: &World) -> pb::StaticData {
         factions: factions.iter().map(faction_message).collect(),
         states: regions.iter().map(region_message).collect(),
         commanders: commanders.iter().map(commander_message).collect(),
-        equipment: equipment.iter().map(equipment_message).collect(),
-    }
-}
-
-fn equipment_message(kind: &EquipmentKind) -> pb::EquipmentKind {
-    let EquipmentKind { key, name, weight } = kind;
-    pb::EquipmentKind {
-        key: key.clone(),
-        name: name.clone(),
-        weight: *weight,
     }
 }
 
@@ -201,8 +190,6 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         org_recovery,
         width,
         reinforce_chance,
-        manpower,
-        equipment,
     } = unit;
     pb::UnitType {
         key: key.clone(),
@@ -215,8 +202,6 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         org_recovery: *org_recovery,
         width: *width,
         reinforce_chance: *reinforce_chance,
-        manpower: *manpower,
-        equipment: equipment.clone(),
     }
 }
 
@@ -289,10 +274,9 @@ fn faction_message(faction: &Faction) -> pb::Faction {
         key,
         name,
         capital,
-        // 처음 인력 풀과 장비 비축은 싣지 않는다. 정적 데이터는 모든 진영에 가므로, 실으면 다른
-        // 진영의 풀과 비축이 샌다. 자기 진영의 것은 뷰가 싣는다(m2-plan.md §8.1).
-        manpower: _,
-        stockpile: _,
+        // 처음 예비 병력은 싣지 않는다. 정적 데이터는 모든 진영에 가므로, 실으면 다른 진영의
+        // 예비 병력이 샌다. 자기 진영의 것은 뷰가 싣는다(m2-plan.md §8.1).
+        reserve: _,
     } = faction;
     pb::Faction {
         key: key.clone(),
@@ -330,8 +314,8 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         retreating,
         own,
     } = division;
-    // 다른 진영의 사단이면 모두 0이고 목록은 비어 있다. 인력과 장비도 그렇다(m2-plan.md §8.1).
-    let (path, progress, supply, army, post, planning, manpower, equipment) = match own {
+    // 다른 진영의 사단이면 모두 0이다.
+    let (path, progress, supply, army, post, planning) = match own {
         Some(OwnDetails {
             path,
             progress,
@@ -339,19 +323,8 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             army,
             post,
             planning,
-            manpower,
-            equipment,
-        }) => (
-            ids(path),
-            *progress,
-            *supply,
-            *army,
-            *post,
-            *planning,
-            *manpower,
-            equipment.clone(),
-        ),
-        None => (Vec::new(), 0, 0, None, None, 0, 0, Vec::new()),
+        }) => (ids(path), *progress, *supply, *army, *post, *planning),
+        None => (Vec::new(), 0, 0, None, None, 0),
     };
     pb::DivisionView {
         id: id.0,
@@ -370,21 +343,13 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         has_post: post.is_some(),
         post: post.map_or(0, |p| p.0),
         planning,
-        manpower,
-        equipment,
     }
 }
 
-/// 자기 진영의 풀과 비축.
+/// 자기 진영의 예비 병력.
 pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
-    let FactionView {
-        manpower,
-        stockpile,
-    } = faction;
-    pb::FactionView {
-        manpower: *manpower,
-        stockpile: stockpile.clone(),
-    }
+    let FactionView { reserve } = faction;
+    pb::FactionView { reserve: *reserve }
 }
 
 /// 뷰 전체(`Snapshot`).
@@ -594,8 +559,6 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         has_post,
         post,
         planning,
-        manpower,
-        equipment,
     } = message;
     Ok(DivisionView {
         id: DivisionId(*id),
@@ -613,8 +576,6 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,
-            manpower: *manpower,
-            equipment: equipment.clone(),
         }),
     })
 }
@@ -688,14 +649,8 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
 }
 
 fn faction_view_from_message(message: &pb::FactionView) -> FactionView {
-    let pb::FactionView {
-        manpower,
-        stockpile,
-    } = message;
-    FactionView {
-        manpower: *manpower,
-        stockpile: stockpile.clone(),
-    }
+    let pb::FactionView { reserve } = message;
+    FactionView { reserve: *reserve }
 }
 
 /// `Delta` 메시지를 델타로 바꾼다.
@@ -709,7 +664,7 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         faction,
     } = message;
     Ok(Delta {
-        // 없으면 "그대로"다. 풀이 0이 된 것과는 메시지가 있는지로 가린다.
+        // 없으면 "그대로"다. 예비 병력이 0이 된 것과는 메시지가 있는지로 가린다.
         faction: faction.as_ref().map(faction_view_from_message),
         armies: armies_from_messages(armies)?,
         tick: *tick,

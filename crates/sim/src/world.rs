@@ -1,13 +1,11 @@
 //! 정적 데이터: 판이 만들어진 뒤로 바뀌지 않는 것(state.md §1, §3).
 //!
 //! 모든 수치는 정수다. 비율은 천분율(‰, 1000 = 100%), 거리는 km, 속도는 km/틱이다.
-//! 인력과 장비의 수는 여기서는 낱개(명, 개)다. 상태에서는 포인트(낱개의 1/1000)로 센다([`POINTS`]).
 //! [`World`]는 보통 `data` 크레이트가 YAML 파일에서 읽어 만든다.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::POINTS;
 use crate::id::{ArmyId, CommanderId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
 
 /// 지형의 종류(rules.md §8).
@@ -50,33 +48,6 @@ pub struct UnitType {
     pub width: i64,
     /// 예비대에서 전선으로 합류할 틱당 확률(‰).
     pub reinforce_chance: i64,
-    /// 인력의 정원(명). 상태의 인력은 포인트라 `manpower × POINTS`와 견준다(m2-plan.md §6.1).
-    pub manpower: i64,
-    /// 장비 종류마다의 정원(개). 장비 종류 번호 순이고 길이는 장비 종류 수다. 쓰지 않는 장비는 0이다.
-    pub equipment: Vec<i64>,
-}
-
-impl UnitType {
-    /// 인력의 정원(포인트).
-    pub fn manpower_points(&self) -> i64 {
-        self.manpower * POINTS
-    }
-
-    /// 장비 종류 칸 `kind`의 정원(포인트).
-    pub fn equipment_points(&self, kind: usize) -> i64 {
-        self.equipment[kind] * POINTS
-    }
-}
-
-/// 장비의 종류(`rules.yaml`의 `equipment`). 진영이 함께 쓰는 정적 데이터다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EquipmentKind {
-    /// 데이터 파일의 키(`small_arms`).
-    pub key: String,
-    /// 표시용 이름.
-    pub name: String,
-    /// 병력을 셀 때의 가중치(m2-plan.md §6.3). 이 장비가 없으면 사단이 얼마나 약해지는가.
-    pub weight: i64,
 }
 
 /// 두 프로빈스의 경계를 따라 흐르는 강.
@@ -154,12 +125,9 @@ pub struct Faction {
     pub name: String,
     /// 수도. 샘플 시나리오처럼 수도가 없는 진영은 `None`이다.
     pub capital: Option<ProvinceId>,
-    /// 처음 인력 풀(명). 이 값은 바뀌지 않는다. 판 동안 증원으로 주는 것은 상태의
-    /// [`crate::FactionState`]다(m2-plan.md §6.6).
-    pub manpower: i64,
-    /// 처음 장비 비축(개). 장비 종류 번호 순이고 길이는 장비 종류 수다. 판 동안의 값은 위와
-    /// 같이 상태에 있다.
-    pub stockpile: Vec<i64>,
+    /// 처음 예비 병력: 사단이 잃은 병력을 날마다 채우는 진영의 풀(m2-plan.md §6.6). 이 값은
+    /// 바뀌지 않는다. 판 동안 줄어드는 것은 상태의 [`crate::FactionState`]다.
+    pub reserve: i64,
 }
 
 /// 규칙의 상수(`rules.yaml`). 각 값의 뜻은 rules.md의 해당 절에 있다.
@@ -185,12 +153,8 @@ pub struct Rules {
     pub supply_max_range: i64,
     /// 보급 0일 때 틱마다 잃는 병력.
     pub attrition: i64,
-    /// 병력 피해 가운데 장비가 잃는 몫(‰). 인력은 1000‰을 잃는다(m2-plan.md §6.4).
-    pub equipment_loss: i64,
-    /// 보급 100%일 때 하루에 채우는 인력, 정원 대비(‰/일). m2-plan.md §6.7.
-    pub manpower_rate: i64,
-    /// 보급 100%일 때 하루에 채우는 장비, 정원 대비(‰/일).
-    pub equipment_rate: i64,
+    /// 보급 100%일 때 사단이 하루에 채우는 병력, 최대 병력 대비(‰/일). m2-plan.md §6.7.
+    pub reinforce_rate: i64,
     /// 시야가 닿는 칸 수. rules.md §7.
     pub vision_range: i32,
     /// 작전 계층의 상수. operations-plan.md §5.1.
@@ -284,8 +248,6 @@ pub struct World {
     pub terrains: Vec<Terrain>,
     /// 유닛 타입. 키의 사전순.
     pub unit_types: Vec<UnitType>,
-    /// 장비 종류. 키의 사전순이고, 칸 번호가 장비 종류의 번호다.
-    pub equipment: Vec<EquipmentKind>,
     /// 프로빈스. 키의 사전순.
     pub provinces: Vec<Province>,
     /// 주. 키의 사전순. 주가 없는 맵이면 비어 있다.

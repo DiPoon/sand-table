@@ -170,37 +170,18 @@ fn states_rivers_railways_and_capitals() {
     assert_eq!(w.initial_divisions[0].location, b);
 }
 
-/// 장비 종류는 키의 사전순으로 번호를 받는다. 종류의 정원과 진영의 비축은 그 번호 순의
-/// 목록이고, 적지 않은 종류는 0이다(m2-plan.md §5).
+/// 진영의 예비 병력과 증원의 빠르기를 읽는다. 예비 병력을 적지 않은 진영은 0이다(m2-plan.md §5).
 #[test]
-fn equipment_and_reserves() {
+fn reserves_and_the_reinforcement_rate() {
     let scenario = BASE_SCENARIO.replace(
         "{id: west, name: West, capital: a, states: [s1]}",
-        "{id: west, name: West, capital: a, states: [s1], manpower: 500, stockpile: {tanks: 7, small_arms: 9}}",
+        "{id: west, name: West, capital: a, states: [s1], reserve: 500}",
     );
     let w = load_with(BASE_MAP, &scenario).unwrap();
-    let keys: Vec<&str> = w.equipment.iter().map(|e| e.key.as_str()).collect();
-    assert_eq!(keys, ["artillery", "small_arms", "tanks"]);
-    let weights: Vec<i64> = w.equipment.iter().map(|e| e.weight).collect();
-    assert_eq!(weights, [10, 1, 25]);
-    assert_eq!(w.rules.equipment_loss, 750);
-    assert_eq!((w.rules.manpower_rate, w.rules.equipment_rate), (100, 50));
-
-    let unit = |key: &str| w.unit_types.iter().find(|u| u.key == key).unwrap();
-    assert_eq!(unit("infantry").manpower, 12_000);
-    assert_eq!(unit("infantry").equipment, [36, 1200, 0]);
-    assert_eq!(unit("armor").equipment, [24, 500, 200]);
-
-    // 진영 번호는 키의 사전순: east가 1, west가 2. east는 풀과 비축을 적지 않았다.
-    let (east, west) = (&w.factions[0], &w.factions[1]);
-    assert_eq!(
-        (east.manpower, east.stockpile.as_slice()),
-        (0, &[0, 0, 0][..])
-    );
-    assert_eq!(
-        (west.manpower, west.stockpile.as_slice()),
-        (500, &[0, 9, 7][..])
-    );
+    assert_eq!(w.rules.reinforce_rate, 100);
+    // 진영 번호는 키의 사전순: east가 1, west가 2.
+    let reserves: Vec<i64> = w.factions.iter().map(|f| f.reserve).collect();
+    assert_eq!(reserves, [0, 500]);
 }
 
 #[test]
@@ -470,24 +451,10 @@ fn bad_maps_and_scenarios_are_refused() {
             false,
         ),
         (
-            "negative manpower pool",
+            "negative reserve",
             "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: a, states: [s1], manpower: -1}",
-            r#"faction "west": manpower = -1 out of range"#,
-            true,
-        ),
-        (
-            "unknown equipment in a stockpile",
-            "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: a, states: [s1], stockpile: {rifles: 1}}",
-            r#"faction "west": unknown equipment "rifles""#,
-            true,
-        ),
-        (
-            "stockpile out of range",
-            "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: a, states: [s1], stockpile: {tanks: 1000000001}}",
-            r#"faction "west": stockpile.tanks = 1000000001 out of range"#,
+            "{id: west, name: West, capital: a, states: [s1], reserve: -1}",
+            r#"faction "west": reserve = -1 out of range"#,
             true,
         ),
         (
@@ -562,87 +529,18 @@ fn bad_rules_are_refused() {
             "careful:    {min_org: 1800,",
             "operations.modes.careful.min_org = 1800 out of range",
         ),
+        (
+            "rules.yaml",
+            "rate: 100",
+            "rate: 1001",
+            "reinforce.rate = 1001 out of range",
+        ),
         // 범위 검사의 하한을 계산하다 넘치지 않는다(멈추지 않고 오류로 알린다).
         (
             "rules.yaml",
             "full_range: 80",
             "full_range: 9223372036854775807",
             "supply.full_range",
-        ),
-        // 인력과 장비(m2-plan.md §5.2).
-        (
-            "rules.yaml",
-            "equipment_loss: 750",
-            "equipment_loss: 1001",
-            "combat.equipment_loss = 1001 out of range",
-        ),
-        (
-            "rules.yaml",
-            "manpower_rate: 100",
-            "manpower_rate: -1",
-            "reinforce.manpower_rate = -1 out of range",
-        ),
-        (
-            "rules.yaml",
-            "equipment_rate: 50",
-            "equipment_rate: 1001",
-            "reinforce.equipment_rate = 1001 out of range",
-        ),
-        (
-            "rules.yaml",
-            "name: Artillery,  weight: 10}",
-            "name: Artillery,  weight: 0}",
-            r#"equipment "artillery": weight = 0 out of range"#,
-        ),
-        (
-            "rules.yaml",
-            "name: Tanks,      weight: 25}",
-            "name: Tanks,      weight: 25}\n  - {id: tanks, name: Again, weight: 1}",
-            r#"equipment: duplicate id "tanks""#,
-        ),
-        (
-            "rules.yaml",
-            "name: Tanks,      weight: 25}",
-            "name: Tanks,      weight: 25}\n  - {id: e4, weight: 1}\n  - {id: e5, weight: 1}\n  - {id: e6, weight: 1}\n  - {id: e7, weight: 1}\n  - {id: e8, weight: 1}\n  - {id: e9, weight: 1}",
-            "too many equipment kinds: 9, at most 8",
-        ),
-        (
-            "units.yaml",
-            "max_strength: 10000",
-            "max_strength: 1000001",
-            r#"unit type "infantry": max_strength = 1000001 out of range"#,
-        ),
-        (
-            "units.yaml",
-            "manpower: 12000",
-            "manpower: 0",
-            r#"unit type "infantry": manpower = 0 out of range"#,
-        ),
-        // 인력 정원(포인트)이 최대 병력의 배수가 아니다: 12,001,000은 10,000의 배수가 아니다.
-        (
-            "units.yaml",
-            "manpower: 12000",
-            "manpower: 12001",
-            "is not a multiple of max_strength 10000",
-        ),
-        (
-            "units.yaml",
-            "equipment: {small_arms: 1200, artillery: 36}",
-            "equipment: {small_arms: 1200, artillery: 36, rifles: 3}",
-            r#"unit type "infantry": unknown equipment "rifles""#,
-        ),
-        (
-            "units.yaml",
-            "equipment: {small_arms: 1200, artillery: 36}",
-            "equipment: {small_arms: 100001, artillery: 36}",
-            "equipment.small_arms = 100001 out of range",
-        ),
-        // 같은 장비를 두 번 적으면 YAML을 읽을 때 거부한다.
-        (
-            "units.yaml",
-            "equipment: {small_arms: 1200, artillery: 36}",
-            "equipment: {small_arms: 1200, artillery: 36, small_arms: 5}",
-            "duplicate mapping key: small_arms",
         ),
     ];
     for (file, from, to, want) in cases {

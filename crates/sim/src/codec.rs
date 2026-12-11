@@ -22,12 +22,12 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
 use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
 use crate::world::{
-    Commander, Edge, EquipmentKind, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
-/// 3에서 사단의 병력이 인력과 장비로 바뀌고 진영의 인력 풀과 장비 비축이 들어왔다(m2-plan.md §7).
+/// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7).
 const FORMAT: u32 = 3;
 
 /// SHA-256 해시 값.
@@ -341,23 +341,6 @@ pub fn mode_from_code(code: u8) -> Option<Mode> {
     }
 }
 
-/// 장비 종류마다의 수량(포인트): 길이 뒤에 `i64`들.
-fn encode_amounts(encoder: &mut Encoder, amounts: &[i64]) {
-    encoder.write_len(amounts.len());
-    for &amount in amounts {
-        encoder.i64(amount);
-    }
-}
-
-fn decode_amounts(d: &mut Decoder<'_>) -> Result<Vec<i64>, DecodeError> {
-    let len = d.read_len(8)?;
-    let mut amounts = Vec::with_capacity(len);
-    for _ in 0..len {
-        amounts.push(d.i64()?);
-    }
-    Ok(amounts)
-}
-
 /// 프로빈스의 줄: 길이 뒤에 번호들.
 fn encode_line(encoder: &mut Encoder, line: &[ProvinceId]) {
     encoder.write_len(line.len());
@@ -410,12 +393,8 @@ impl State {
         }
         encoder.write_len(factions.len());
         for faction in factions {
-            let FactionState {
-                manpower,
-                stockpile,
-            } = faction;
-            encoder.i64(*manpower);
-            encode_amounts(encoder, stockpile);
+            let FactionState { reserve } = faction;
+            encoder.i64(*reserve);
         }
     }
 
@@ -449,9 +428,9 @@ impl State {
                 in_battle: d.bool()?,
             });
         }
-        // 사단 하나는 적어도 63바이트다: 이름, 장비, 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 8 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 4).
-        let division_count = d.read_len(63)?;
+        // 사단 하나는 적어도 55바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 4).
+        let division_count = d.read_len(55)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
@@ -462,14 +441,11 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 적어도 12바이트다(인력 8 + 비축의 길이 4).
-        let faction_count = d.read_len(12)?;
+        // 진영 하나는 8바이트다(예비 병력).
+        let faction_count = d.read_len(8)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
-            factions.push(FactionState {
-                manpower: d.i64()?,
-                stockpile: decode_amounts(&mut d)?,
-            });
+            factions.push(FactionState { reserve: d.i64()? });
         }
         d.finish()?;
         Ok(State {
@@ -492,8 +468,7 @@ impl Division {
             unit_type,
             name,
             location,
-            manpower,
-            equipment,
+            strength,
             org,
             supply,
             retreating,
@@ -510,8 +485,7 @@ impl Division {
         encoder.u16(unit_type.0);
         encoder.str(name);
         encoder.u32(location.0);
-        encoder.i64(*manpower);
-        encode_amounts(encoder, equipment);
+        encoder.i32(*strength);
         encoder.i32(*org);
         encoder.i32(*supply);
         encoder.bool(*retreating);
@@ -534,8 +508,7 @@ impl Division {
         let unit_type = UnitTypeId(d.u16()?);
         let name = d.str()?;
         let location = ProvinceId(d.u32()?);
-        let manpower = d.i64()?;
-        let equipment = decode_amounts(d)?;
+        let strength = d.i32()?;
         let org = d.i32()?;
         let supply = d.i32()?;
         let retreating = d.bool()?;
@@ -562,8 +535,7 @@ impl Division {
             unit_type,
             name,
             location,
-            manpower,
-            equipment,
+            strength,
             org,
             supply,
             retreating,
@@ -741,7 +713,6 @@ impl World {
             rules,
             terrains,
             unit_types,
-            equipment,
             provinces,
             regions,
             factions,
@@ -761,13 +732,6 @@ impl World {
         e.write_len(unit_types.len());
         for unit in unit_types {
             encode_unit_type(&mut e, unit);
-        }
-        e.write_len(equipment.len());
-        for kind in equipment {
-            let EquipmentKind { key, name, weight } = kind;
-            e.str(key);
-            e.str(name);
-            e.i64(*weight);
         }
         e.write_len(provinces.len());
         for province in provinces {
@@ -792,21 +756,18 @@ impl World {
         e.bool(false);
         e.i32(0);
         e.i64(0);
-        e.write_len(0);
         for faction in factions {
             let Faction {
                 key,
                 name,
                 capital,
-                manpower,
-                stockpile,
+                reserve,
             } = faction;
             e.str(key);
             e.str(name);
             e.bool(capital.is_some());
             e.i32(capital.map_or(0, province_as_i32));
-            e.i64(*manpower);
-            encode_amounts(&mut e, stockpile);
+            e.i64(*reserve);
         }
         e.write_len(initial_control.len());
         for controller in initial_control {
@@ -865,9 +826,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         supply_full_range,
         supply_max_range,
         attrition,
-        equipment_loss,
-        manpower_rate,
-        equipment_rate,
+        reinforce_rate,
         vision_range,
         operations,
     } = rules;
@@ -882,9 +841,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         supply_full_range,
         supply_max_range,
         attrition,
-        equipment_loss,
-        manpower_rate,
-        equipment_rate,
+        reinforce_rate,
     ] {
         e.i64(*v);
     }
@@ -964,8 +921,6 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
-        manpower,
-        equipment,
     } = unit;
     e.str(key);
     e.str(name);
@@ -978,11 +933,9 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
-        manpower,
     ] {
         e.i64(*v);
     }
-    encode_amounts(e, equipment);
 }
 
 fn encode_province(e: &mut Encoder, province: &Province) {

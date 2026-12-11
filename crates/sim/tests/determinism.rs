@@ -67,7 +67,7 @@ fn trajectory_matches_go() {
             trajectory.u32(d.id.0);
             trajectory.u32(d.location.0);
             trajectory.i32(d.org);
-            trajectory.i32(d.strength(engine.world()));
+            trajectory.i32(d.strength);
             trajectory.bool(d.retreating);
         }
     }
@@ -185,9 +185,8 @@ fn every_field_survives_a_round_trip() {
         offensives: vec![vec![ProvinceId(6)], vec![ProvinceId(7), ProvinceId(8)]],
         fallback: vec![ProvinceId(9)],
     });
-    // 격자의 진영에는 풀과 비축이 없다. 0이 아닌 값을 넣는다.
-    state.factions[1].manpower = 5678;
-    state.factions[1].stockpile = vec![11, 22, 33];
+    // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
+    state.factions[1].reserve = 5678;
     let decoded = State::decode(&state.to_bytes()).unwrap();
     assert_eq!(decoded, state);
 

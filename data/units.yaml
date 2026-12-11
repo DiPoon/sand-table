@@ -1,6 +1,4 @@
 # Unit types. defense and reinforce_chance are permille, speed is km per tick.
-# manpower and equipment are the full complement (men, pieces); manpower × 1000
-# must be a multiple of max_strength.
 - id: infantry
   name: Infantry
   max_strength: 10000
@@ -11,8 +9,6 @@
   org_recovery: 10
   width: 20
   reinforce_chance: 20
-  manpower: 12000
-  equipment: {small_arms: 1200, artillery: 36}
 
 # Breaks fortified lines: heavy in artillery, hits hardest, but holds badly and moves slowly.
 - id: breakthrough
@@ -25,8 +21,6 @@
   org_recovery: 5
   width: 20
   reinforce_chance: 20
-  manpower: 9000
-  equipment: {small_arms: 700, artillery: 144}
 
 - id: armor
   name: Armor
@@ -38,5 +32,3 @@
   org_recovery: 8
   width: 20
   reinforce_chance: 40
-  manpower: 10800
-  equipment: {small_arms: 500, artillery: 24, tanks: 200}

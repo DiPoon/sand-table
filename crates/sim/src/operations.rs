@@ -466,8 +466,7 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
     let threshold = |base: i64| (base + effects.mode_shift).clamp(0, 1000);
     let unit = world.unit_type(division.unit_type);
     let org = i64::from(division.org) * 1000 / i64::from(unit.max_org);
-    // 병력은 인력과 장비가 함께 정한다(m2-plan.md §6.9).
-    let strength = i64::from(division.strength(world)) * 1000 / i64::from(unit.max_strength);
+    let strength = i64::from(division.strength) * 1000 / i64::from(unit.max_strength);
     org >= threshold(mode.min_org) && strength >= threshold(mode.min_strength)
 }
 

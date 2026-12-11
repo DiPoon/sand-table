@@ -83,7 +83,6 @@ impl Client {
             line.push_str("  RETREATING");
         }
         if let Some(own) = &d.own {
-            line.push_str(&format!("  men {}", own.manpower));
             line.push_str(&format!("  supply {}%", own.supply / 10));
             if let Some(last) = own.path.last() {
                 line.push_str(&format!("  -> {}", self.province(*last)));
@@ -99,6 +98,7 @@ impl Client {
             view.tick,
             self.faction(self.faction)
         );
+        println!("  reserve {}", view.faction.reserve);
         for (i, p) in view.provinces.iter().enumerate() {
             let id = ProvinceId::from_index(i);
             let mut mark = String::new();

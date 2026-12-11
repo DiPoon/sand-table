@@ -48,8 +48,7 @@ mod yaml;
 pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, RESERVE_SHARE};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
-    Complement, DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING,
-    Options, Rules,
+    DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING, Options, Rules,
 };
 pub use write::{WriteError, write};
 pub use yaml::{DEFAULT_DATA, GENERATED_MARK, quote_word};

@@ -38,8 +38,6 @@ fn division(id: u32, own: bool) -> DivisionView {
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
-            manpower: 35,
-            equipment: vec![36, 37, 38],
         }),
     }
 }
@@ -56,13 +54,6 @@ fn army(id: u32, executing: Execution, mode: Mode) -> ArmyView {
         front: vec![p(25), p(26)],
         offensives: vec![vec![p(27)], vec![p(28), p(29)]],
         fallback: vec![p(30), p(31)],
-    }
-}
-
-fn reserves() -> FactionView {
-    FactionView {
-        manpower: 39,
-        stockpile: vec![40, 41, 42],
     }
 }
 
@@ -84,7 +75,7 @@ fn a_view_survives_the_wire() {
             army(32, Execution::Offensive, Mode::Careful),
             army(33, Execution::Fallback, Mode::Aggressive),
         ],
-        faction: reserves(),
+        faction: FactionView { reserve: 35 },
     };
     assert_eq!(view_from_message(&snapshot_message(&view)).unwrap(), view);
 }
@@ -109,10 +100,10 @@ fn a_delta_survives_the_wire() {
             },
         ],
         armies: vec![army(34, Execution::Hold, Mode::Balanced)],
-        faction: Some(reserves()),
+        faction: Some(FactionView { reserve: 36 }),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
-    // 풀과 비축이 그대로인 델타에는 진영 부분이 없다. 0과 가린다.
+    // 예비 병력이 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
     let quiet = Delta {
         faction: None,
         ..delta
@@ -121,10 +112,7 @@ fn a_delta_survives_the_wire() {
     assert!(message.faction.is_none());
     assert_eq!(delta_from_message(&message).unwrap(), quiet);
     let empty = Delta {
-        faction: Some(FactionView {
-            manpower: 0,
-            stockpile: vec![0, 0, 0],
-        }),
+        faction: Some(FactionView { reserve: 0 }),
         ..quiet
     };
     let message = delta_message(&empty);
@@ -139,12 +127,11 @@ fn a_foreign_division_carries_no_private_fields() {
         provinces: Vec::new(),
         divisions: vec![division(1, false)],
         armies: Vec::new(),
-        faction: reserves(),
+        faction: FactionView { reserve: 1 },
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(d.manpower == 0 && d.equipment.is_empty());
 }
 
 #[test]
@@ -243,32 +230,6 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.unit_types.len(), world.unit_types.len());
     assert_eq!(message.states.len(), world.regions.len());
     assert_eq!(message.factions.len(), world.factions.len());
-    // 장비 종류와 종류의 정원(m2-plan.md §8.2). 정원의 목록은 장비 종류 번호 순이다.
-    let equipment: Vec<(&str, i64)> = message
-        .equipment
-        .iter()
-        .map(|e| (e.key.as_str(), e.weight))
-        .collect();
-    assert_eq!(
-        equipment,
-        [("artillery", 10), ("small_arms", 1), ("tanks", 25)]
-    );
-    assert_eq!(message.equipment[1].name, "Small Arms");
-    for (unit, wire) in world.unit_types.iter().zip(&message.unit_types) {
-        assert_eq!(wire.manpower, unit.manpower, "{}", unit.key);
-        assert_eq!(wire.equipment, unit.equipment, "{}", unit.key);
-    }
-    let breakthrough = message
-        .unit_types
-        .iter()
-        .find(|u| u.key == "breakthrough")
-        .unwrap();
-    assert_eq!(
-        (breakthrough.manpower, breakthrough.equipment.as_slice()),
-        (9000, &[144, 700, 0][..])
-    );
-    // 정적 데이터는 모든 진영에 간다. 진영의 처음 풀과 비축은 싣지 않는다(Faction 메시지에
-    // 그 필드가 없다). 자기 진영의 것은 뷰의 FactionView로 간다.
     // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
     let commanders: Vec<(&str, i64)> = message
         .commanders

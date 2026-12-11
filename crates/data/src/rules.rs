@@ -1,27 +1,18 @@
-//! `rules.yaml`과 `units.yaml`: 규칙의 상수, 지형, 장비 종류, 유닛 타입.
+//! `rules.yaml`과 `units.yaml`: 규칙의 상수, 지형, 유닛 타입.
 
-use std::collections::BTreeMap;
-use std::fmt;
 use std::path::Path;
 
-use sim::{
-    Commander, EquipmentKind, ModeThreshold, OperationRules, POINTS, Rules, Terrain, UnitType,
-    World,
-};
+use sim::{Commander, ModeThreshold, OperationRules, Rules, Terrain, UnitType, World};
 
 use crate::error::Problems;
-use crate::files::{CommanderFile, EquipmentFile, ModeFile, OperationsFile, RulesFile, UnitFile};
+use crate::files::{CommanderFile, ModeFile, OperationsFile, RulesFile, UnitFile};
 use crate::keys::Keys;
 use crate::{LoadError, read_yaml};
 
-/// 장비 종류는 8가지까지다. 병력의 식이 `i64`를 넘지 않게 하려는 한도다(m2-plan.md §5.2).
-pub(crate) const MAX_EQUIPMENT_KINDS: usize = 8;
-
-/// 지형, 유닛 타입, 장비 종류의 키 → 번호. 맵과 시나리오가 키로 가리키므로 함께 넘긴다.
+/// 지형과 유닛 타입의 키 → 번호. 맵과 시나리오가 키로 가리키므로 함께 넘긴다.
 pub(crate) struct RuleKeys {
     pub terrain: Keys,
     pub unit: Keys,
-    pub equipment: Keys,
 }
 
 /// 두 파일(`rules.yaml`, `units.yaml`)을 읽고 검증해, 맵이 없는 세계와 키 표를 돌려준다.
@@ -37,11 +28,6 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
     let id_limit = usize::from(u16::MAX) + 1;
     problems.at_most("terrain types", rules_file.terrain.len(), id_limit);
     problems.at_most("unit types", unit_files.len(), id_limit);
-    problems.at_most(
-        "equipment kinds",
-        rules_file.equipment.len(),
-        MAX_EQUIPMENT_KINDS,
-    );
     problems.finish("")?;
 
     let terrain = Keys::new(
@@ -49,23 +35,17 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         rules_file.terrain.iter().map(|t| t.id.as_str()).collect(),
     )?;
     let terrains = terrains_from(&rules_file, &terrain)?;
-    let equipment_keys = Keys::new(
-        "equipment",
-        rules_file.equipment.iter().map(|e| e.id.as_str()).collect(),
-    )?;
-    let equipment = equipment_from(&rules_file.equipment, &equipment_keys)?;
     let unit = Keys::new(
         "unit type",
         unit_files.iter().map(|u| u.id.as_str()).collect(),
     )?;
-    let unit_types = unit_types_from(&unit_files, &unit, &equipment_keys)?;
+    let unit_types = unit_types_from(&unit_files, &unit)?;
 
     let world = World {
         scenario: String::new(),
         rules,
         terrains,
         unit_types,
-        equipment,
         provinces: Vec::new(),
         regions: Vec::new(),
         factions: Vec::new(),
@@ -74,14 +54,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         commanders: Vec::new(),
         armies: Vec::new(),
     };
-    Ok((
-        world,
-        RuleKeys {
-            terrain,
-            unit,
-            equipment: equipment_keys,
-        },
-    ))
+    Ok((world, RuleKeys { terrain, unit }))
 }
 
 /// `commanders.yaml`을 읽어 `world.commanders`를 채우고, 지휘관의 키 표를 돌려준다.
@@ -105,8 +78,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         vision,
         operations,
         reinforce,
-        terrain: _,   // terrains_from이 읽는다
-        equipment: _, // equipment_from이 읽는다
+        terrain: _, // terrains_from이 읽는다
     } = file;
     Ok(Rules {
         roll_min: combat.roll_min,
@@ -119,9 +91,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         supply_full_range: supply.full_range,
         supply_max_range: supply.max_range,
         attrition: supply.attrition,
-        equipment_loss: combat.equipment_loss,
-        manpower_rate: reinforce.manpower_rate,
-        equipment_rate: reinforce.equipment_rate,
+        reinforce_rate: reinforce.rate,
         vision_range: vision.range,
         operations: operations_from(operations)?,
     })
@@ -184,9 +154,7 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         1_000_000,
     );
     p.range("supply.attrition", r.attrition, 0, 1_000_000);
-    p.range("combat.equipment_loss", r.equipment_loss, 0, 1000);
-    p.range("reinforce.manpower_rate", r.manpower_rate, 0, 1000);
-    p.range("reinforce.equipment_rate", r.equipment_rate, 0, 1000);
+    p.range("reinforce.rate", r.reinforce_rate, 0, 1000);
     p.range("vision.range", i64::from(r.vision_range), 0, 100);
     let o = &r.operations;
     // 군의 크기로 나누는 식이 있어 1 이상이다(operations-plan.md §5.7).
@@ -266,61 +234,11 @@ fn terrains_from(file: &RulesFile, keys: &Keys) -> Result<Vec<Terrain>, LoadErro
     Ok(terrains.into_iter().flatten().collect())
 }
 
-fn equipment_from(files: &[EquipmentFile], keys: &Keys) -> Result<Vec<EquipmentKind>, LoadError> {
-    let mut kinds: Vec<Option<EquipmentKind>> = vec![None; keys.len()];
-    for e in files {
-        let mut p = Problems::default();
-        p.range("weight", e.weight, 1, 1000);
-        p.finish(format_args!("equipment {:?}", e.id))?;
-        let index = keys.get(&e.id).expect("Keys는 이 목록에서 만들었다");
-        kinds[index] = Some(EquipmentKind {
-            key: e.id.clone(),
-            name: e.name.clone(),
-            weight: e.weight,
-        });
-    }
-    Ok(kinds.into_iter().flatten().collect())
-}
-
-/// 장비 종류의 키 → 수량 표를 장비 종류 번호 순의 목록으로 바꾼다. 적지 않은 종류는 0이다.
-/// 모르는 키나 범위 밖의 수량은 오류다. `field`는 파일의 필드 이름(`equipment`, `stockpile`),
-/// `what`은 그 필드를 가진 것(`unit type "infantry"`)이고, 둘 다 오류 문구에 쓴다.
-pub(crate) fn amounts(
-    table: &BTreeMap<String, i64>,
-    keys: &Keys,
-    limit: i64,
-    field: &str,
-    what: fmt::Arguments<'_>,
-) -> Result<Vec<i64>, LoadError> {
-    let mut list = vec![0; keys.len()];
-    let mut p = Problems::default();
-    for (key, &amount) in table {
-        match keys.get(key) {
-            Some(index) => {
-                p.range(&format!("{field}.{key}"), amount, 0, limit);
-                list[index] = amount;
-            }
-            None => {
-                return Err(LoadError::invalid(format!(
-                    "{what}: unknown equipment {key:?}"
-                )));
-            }
-        }
-    }
-    p.finish(what)?;
-    Ok(list)
-}
-
-fn unit_types_from(
-    files: &[UnitFile],
-    keys: &Keys,
-    equipment_keys: &Keys,
-) -> Result<Vec<UnitType>, LoadError> {
+fn unit_types_from(files: &[UnitFile], keys: &Keys) -> Result<Vec<UnitType>, LoadError> {
     let mut units: Vec<Option<UnitType>> = vec![None; keys.len()];
     for u in files {
         let mut p = Problems::default();
-        // 병력과 장비의 식이 i64를 넘지 않게 하는 한도다(m2-plan.md §5.2).
-        p.range("max_strength", i64::from(u.max_strength), 1, 1_000_000);
+        p.range("max_strength", i64::from(u.max_strength), 1, 1_000_000_000);
         p.range("max_org", i64::from(u.max_org), 1, 1_000_000_000);
         p.range("attack", u.attack, 0, 1_000_000);
         p.range("defense", u.defense, 0, 1000);
@@ -328,26 +246,7 @@ fn unit_types_from(
         p.range("org_recovery", u.org_recovery, 0, 1_000_000);
         p.range("width", u.width, 1, 100_000);
         p.range("reinforce_chance", u.reinforce_chance, 0, 1000);
-        p.range("manpower", u.manpower, 1, 1_000_000);
         p.finish(format_args!("unit type {:?}", u.id))?;
-        // 병력 피해 1이 인력을 정확히 정해진 포인트만큼 줄이려면 인력 정원(포인트)이 최대
-        // 병력의 배수여야 한다(m2-plan.md §6.3). 그래야 계산한 병력이 버림 없이 "최대 병력 −
-        // 받은 피해"가 된다.
-        if (u.manpower * POINTS) % i64::from(u.max_strength) != 0 {
-            return Err(LoadError::invalid(format!(
-                "unit type {:?}: manpower × {POINTS} = {} is not a multiple of max_strength {}",
-                u.id,
-                u.manpower * POINTS,
-                u.max_strength
-            )));
-        }
-        let equipment = amounts(
-            &u.equipment,
-            equipment_keys,
-            100_000,
-            "equipment",
-            format_args!("unit type {:?}", u.id),
-        )?;
 
         let index = keys.get(&u.id).expect("Keys는 이 목록에서 만들었다");
         units[index] = Some(UnitType {
@@ -361,8 +260,6 @@ fn unit_types_from(
             org_recovery: u.org_recovery,
             width: u.width,
             reinforce_chance: u.reinforce_chance,
-            manpower: u.manpower,
-            equipment,
         });
     }
     Ok(units.into_iter().flatten().collect())

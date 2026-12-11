@@ -3,7 +3,6 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use crate::POINTS;
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 use crate::front::{self, Capture, FrontScratch};
@@ -69,8 +68,8 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다. 진영의 인력 풀과 장비 비축은
-    /// 시나리오에 적힌 낱개를 포인트로 바꾼 값이다.
+    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다. 사단은 최대 병력으로 시작하고,
+    /// 진영의 예비 병력은 시나리오에 적힌 값이다(사단을 채운 몫을 빼지 않는다).
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
@@ -93,11 +92,7 @@ impl Engine {
                     unit_type: init.unit_type,
                     name: init.name.clone(),
                     location: init.location,
-                    // 처음 사단은 정원대로 가득 차 있다. 풀과 비축에서 빼지 않는다(m2-plan.md §6.6).
-                    manpower: unit.manpower_points(),
-                    equipment: (0..unit.equipment.len())
-                        .map(|kind| unit.equipment_points(kind))
-                        .collect(),
+                    strength: unit.max_strength,
                     org: unit.max_org,
                     supply: 0,
                     retreating: false,
@@ -132,10 +127,7 @@ impl Engine {
         let factions = world
             .factions
             .iter()
-            .map(|f| FactionState {
-                manpower: f.manpower * POINTS,
-                stockpile: f.stockpile.iter().map(|n| n * POINTS).collect(),
-            })
+            .map(|f| FactionState { reserve: f.reserve })
             .collect();
         let next_division_id =
             u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
@@ -264,8 +256,8 @@ impl Engine {
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
 
-        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 인력이
-        // 0이 된 사단은 되살아나지 않는다.
+        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
+        // 사단은 되살아나지 않는다.
         if reinforce::is_new_day(state.tick) {
             reinforce::run(&self.world, state);
         }

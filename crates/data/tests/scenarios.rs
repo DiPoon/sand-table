@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    Commander, Edge, Engine, EquipmentKind, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, Province, Region, River, Rules, State, Terrain, UnitType, World,
+    Commander, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, State, Terrain, UnitType, World,
 };
 
 fn repo() -> PathBuf {
@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "95382b567109415e17282abdb9d440015a9ac5560852a130a457ac376247951d"
+        "b64909146b4244ad1377e5fea0c8bab21b84eb4f48b632c99d12e3fefdd3452a"
     );
 }
 
@@ -100,19 +100,6 @@ fn every_tick_matches_the_reference_on_the_committed_scenarios() {
     assert_eq!(checked, 6);
 }
 
-/// 장비 종류 칸(번호 순: artillery, small_arms, tanks)마다의 이름. 칸이 하나라도 늘 0이면
-/// 로더가 그 칸을 읽지 않는 것이다.
-const KIND_FIELDS: [&str; 3] = [
-    "unit_type.equipment[artillery]",
-    "unit_type.equipment[small_arms]",
-    "unit_type.equipment[tanks]",
-];
-const STOCKPILE_FIELDS: [&str; 3] = [
-    "faction.stockpile[artillery]",
-    "faction.stockpile[small_arms]",
-    "faction.stockpile[tanks]",
-];
-
 /// 로더가 커밋된 두 시나리오의 모든 필드를 채운다. 두 세계를 통틀어 늘 비어 있거나 0인 필드가
 /// 있으면 로더가 그 필드를 읽지 않는 것이다(옛 Go의 `TestLoadCoversEveryField`가 보던 것).
 ///
@@ -130,7 +117,6 @@ fn committed_scenarios_fill_every_field() {
             rules,
             terrains,
             unit_types,
-            equipment,
             provinces,
             regions,
             factions,
@@ -152,9 +138,7 @@ fn committed_scenarios_fill_every_field() {
             supply_full_range,
             supply_max_range,
             attrition,
-            equipment_loss,
-            manpower_rate,
-            equipment_rate,
+            reinforce_rate,
             vision_range,
             operations,
         } = rules;
@@ -168,9 +152,7 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.supply_full_range", supply_full_range > 0);
         mark("rules.supply_max_range", supply_max_range > 0);
         mark("rules.attrition", attrition > 0);
-        mark("rules.equipment_loss", equipment_loss > 0);
-        mark("rules.manpower_rate", manpower_rate > 0);
-        mark("rules.equipment_rate", equipment_rate > 0);
+        mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
         let OperationRules {
             army_size,
@@ -267,15 +249,8 @@ fn committed_scenarios_fill_every_field() {
             org_recovery,
             width,
             reinforce_chance,
-            manpower,
-            equipment: complement,
         } in unit_types
         {
-            mark("unit_type.manpower", manpower > 0);
-            // 칸마다 한 번이라도 0이 아니어야 모든 장비 종류를 읽은 것이다.
-            for (kind, n) in complement.iter().enumerate() {
-                mark(KIND_FIELDS[kind], *n > 0);
-            }
             mark("unit_type.key", !key.is_empty());
             mark("unit_type.name", !name.is_empty());
             mark("unit_type.max_strength", max_strength > 0);
@@ -349,24 +324,13 @@ fn committed_scenarios_fill_every_field() {
             key,
             name,
             capital,
-            manpower,
-            stockpile,
+            reserve,
         } in factions
         {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
             mark("faction.capital", capital.is_some());
-            mark("faction.manpower", manpower > 0);
-            for (kind, n) in stockpile.iter().enumerate() {
-                mark(STOCKPILE_FIELDS[kind], *n > 0);
-            }
-        }
-
-        for EquipmentKind { key, name, weight } in equipment {
-            mark("equipment.key", !key.is_empty());
-            mark("equipment.name", !name.is_empty());
-            // 가중치가 모두 같으면 어느 칸을 읽었는지 가려낼 수 없다.
-            mark("equipment.weight > 1", weight > 1);
+            mark("faction.reserve", reserve > 0);
         }
 
         mark(

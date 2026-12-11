@@ -132,14 +132,6 @@ message StaticData {
   repeated Faction factions = 6;     // faction ID = index + 1
   repeated State states = 7;         // state ID = index + 1; 0 = none
   repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
-  repeated EquipmentKind equipment = 9; // index = equipment ID
-}
-
-// A kind of equipment. weight: how much it counts when strength is worked out from equipment.
-message EquipmentKind {
-  string key = 1;
-  string name = 2;
-  int64 weight = 3;
 }
 
 // Sits at the head of an army. Ratios are permille.
@@ -173,8 +165,6 @@ message UnitType {
   int64 org_recovery = 8;
   int64 width = 9;
   int64 reinforce_chance = 10;
-  int64 manpower = 11; // full manpower (men)
-  repeated int64 equipment = 12; // full equipment (pieces); index = equipment ID, one per kind
 }
 
 message Province {
@@ -238,15 +228,6 @@ message DivisionView {
   bool has_post = 14;
   uint32 post = 15; // province the server gave it to hold or reach
   int32 planning = 16; // planning bonus in percent, rounded down
-  int64 manpower = 17; // men
-  repeated int64 equipment = 18; // pieces; index = equipment ID, one per kind
-}
-
-// The viewer's own faction: its manpower pool and equipment stockpile. Other
-// factions' are never sent.
-message FactionView {
-  int64 manpower = 1; // men
-  repeated int64 stockpile = 2; // pieces; index = equipment ID, one per kind
 }
 
 // One of the player's own armies; other factions' armies are never sent.
@@ -268,6 +249,12 @@ message Snapshot {
   repeated DivisionView divisions = 3;
   repeated ArmyView armies = 4;
   FactionView faction = 5; // always set
+}
+
+// The viewer's own faction: its reserve, the strength it refills its divisions
+// from once a day. Other factions' are never sent.
+message FactionView {
+  int64 reserve = 1;
 }
 
 enum RemoveReason {

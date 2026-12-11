@@ -1,8 +1,8 @@
 //! 증원(m2-plan.md §6.7), 틱의 단계 2.7(일일 처리).
 //!
-//! 하루에 한 번, 잃은 인력과 장비를 진영의 인력 풀과 장비 비축에서 채운다. 보급이 닿는
-//! 사단만 받고, 보급이 나쁠수록 느리게 받는다. 풀과 비축에서 사단으로 옮기기만 하므로 진영의
-//! (사단들의 합 + 풀)은 바뀌지 않는다.
+//! 하루에 한 번, 사단이 잃은 병력을 진영의 예비 병력에서 채운다. 보급이 닿는 사단만 받고,
+//! 보급이 나쁠수록 느리게 받는다. 예비 병력에서 사단으로 옮기기만 하므로 진영의
+//! (사단들의 병력 합 + 예비 병력)은 바뀌지 않는다.
 
 use crate::state::State;
 use crate::world::World;
@@ -16,20 +16,17 @@ pub(crate) fn is_new_day(tick: u64) -> bool {
 }
 
 /// 사단을 번호 순으로 돌며 증원한다. 살아 있고 보급이 0보다 큰 사단만 받는다. 전투 중이거나
-/// 후퇴 중인 사단도 받는다. 풀이나 비축이 모자라면 번호가 작은 사단이 먼저 받는다.
+/// 후퇴 중인 사단도 받는다. 예비 병력이 모자라면 번호가 작은 사단이 먼저 받는다.
 ///
 /// ```text
-/// 인력:    want = 정원 − 인력
-///          cap  = 정원 × manpower_rate / 1000 × supply / 1000
-///          give = min(want, cap, 풀)
-/// 장비 k:  want = 정원[k] − 장비[k]                       (장비 종류 번호 순)
-///          cap  = 정원[k] × equipment_rate / 1000 × supply / 1000
-///          give = min(want, cap, 비축[k])
+/// want = max_strength − strength
+/// cap  = max_strength × reinforce_rate / 1000 × supply / 1000
+/// give = min(want, cap, 예비 병력)
 /// ```
 ///
-/// 식은 왼쪽부터 차례로 곱하고 나누며, 나눗셈은 버림이다. 모두 포인트로 센다.
+/// 식은 왼쪽부터 차례로 곱하고 나누며, 나눗셈은 버림이다.
 pub(crate) fn run(world: &World, state: &mut State) {
-    let rules = &world.rules;
+    let rate = world.rules.reinforce_rate;
     // 사단 목록과 진영 목록을 따로 빌린다. 한 사단을 고치면서 그 진영의 풀을 고쳐야 한다.
     let State {
         divisions,
@@ -40,27 +37,14 @@ pub(crate) fn run(world: &World, state: &mut State) {
         if !division.is_alive() || division.supply <= 0 {
             continue;
         }
-        let unit = world.unit_type(division.unit_type);
-        let supply = i64::from(division.supply);
+        let max = i64::from(world.unit_type(division.unit_type).max_strength);
         let faction = &mut factions[division.faction.index()];
-
-        let need = unit.manpower_points();
-        let cap = need * rules.manpower_rate / 1000 * supply / 1000;
-        let give = (need - division.manpower).min(cap).min(faction.manpower);
-        division.manpower += give;
-        faction.manpower -= give;
-
-        for (kind, (have, store)) in division
-            .equipment
-            .iter_mut()
-            .zip(&mut faction.stockpile)
-            .enumerate()
-        {
-            let need = unit.equipment_points(kind);
-            let cap = need * rules.equipment_rate / 1000 * supply / 1000;
-            let give = (need - *have).min(cap).min(*store);
-            *have += give;
-            *store -= give;
-        }
+        let cap = max * rate / 1000 * i64::from(division.supply) / 1000;
+        let give = (max - i64::from(division.strength))
+            .min(cap)
+            .min(faction.reserve);
+        // 병력은 최대 병력(i32)을 넘지 않으므로 더한 값도 i32에 들어간다.
+        division.strength += i32::try_from(give).expect("채우는 병력은 최대 병력보다 작다");
+        faction.reserve -= give;
     }
 }

@@ -1,8 +1,6 @@
 //! 처음 배치. 진영마다 보병과 돌파사단을 국경을 따라, 기갑을 수도 둘레에 둔다
 //! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶고
-//! (operations-plan.md §5.1), 군의 정원에서 진영의 인력 풀과 장비 비축을 센다.
-
-use std::collections::BTreeMap;
+//! (operations-plan.md §5.1), 군의 최대 병력에서 진영의 예비 병력을 센다.
 
 use crate::map::{Army, Division, Map, Unit};
 use crate::options::Rules;
@@ -15,13 +13,13 @@ pub const BREAKTHROUGH_EACH: usize = ARMIES_EACH;
 pub const ARMOR_EACH: usize = 6;
 /// 진영마다 군의 수. 국경의 사단과 기갑이 이 수로 나누어떨어진다.
 pub const ARMIES_EACH: usize = 3;
-/// 진영의 인력 풀과 장비 비축: 그 진영 군의 정원 합의 몇 ‰인가(m2-plan.md §10, 버림).
+/// 진영의 예비 병력: 그 진영 사단의 최대 병력 합의 몇 ‰인가(m2-plan.md §10, 버림).
 pub const RESERVE_SHARE: i64 = 200;
 
 /// 한 군의 국경 자리 가운데 돌파사단이 서는 자리(0부터): 넷째. 보병 사이에 선다.
 const BREAKTHROUGH_SLOT: usize = 3;
 
-/// 처음 사단을 놓고 군으로 묶은 뒤, 진영의 인력 풀과 장비 비축을 채운다. 쓰는 유닛
+/// 처음 사단을 놓고 군으로 묶은 뒤, 진영의 예비 병력을 채운다. 쓰는 유닛
 /// 타입(`infantry`, `breakthrough`, `armor`)은 `data/units.yaml`에 있어야 한다(`Rules::check`).
 ///
 /// 군은 진영마다 [`ARMIES_EACH`]개다. 국경의 사단은 서 있는 국경 프로빈스를 국경을 따라 줄
@@ -117,30 +115,17 @@ pub(crate) fn divisions(map: &mut Map, rules: &Rules) {
     reserves(map, rules);
 }
 
-/// 진영마다 인력 풀과 장비 비축을 채운다: 그 진영 사단들의 정원 합의 [`RESERVE_SHARE`]‰
-/// (버림). 처음 사단은 가득 찬 채 시작하므로 풀과 비축은 군 밖에 쌓아 둔 예비다(m2-plan.md §6.6).
+/// 진영마다 예비 병력을 채운다: 그 진영 사단들의 최대 병력 합의 [`RESERVE_SHARE`]‰(버림).
+/// 처음 사단은 가득 찬 채 시작하므로 예비 병력은 군 밖에 쌓아 둔 몫이다(m2-plan.md §6.6).
 fn reserves(map: &mut Map, rules: &Rules) {
     for (f, faction) in map.factions.iter_mut().enumerate() {
-        let mut manpower = 0;
-        // 모든 장비 종류를 0으로 넣고 시작한다. 시나리오에는 0인 종류도 쓴다.
-        let mut equipment: BTreeMap<String, i64> = rules
-            .unit_types
-            .values()
-            .flat_map(|c| c.equipment.keys())
-            .map(|key| (key.clone(), 0))
-            .collect();
-        for d in map.divisions.iter().filter(|d| d.faction == f) {
-            let complement = &rules.unit_types[d.unit.key()];
-            manpower += complement.manpower;
-            for (key, n) in &complement.equipment {
-                *equipment.entry(key.clone()).or_default() += n;
-            }
-        }
-        faction.manpower = manpower * RESERVE_SHARE / 1000;
-        faction.stockpile = equipment
-            .into_iter()
-            .map(|(key, n)| (key, n * RESERVE_SHARE / 1000))
-            .collect();
+        let full: i64 = map
+            .divisions
+            .iter()
+            .filter(|d| d.faction == f)
+            .map(|d| rules.unit_types[d.unit.key()])
+            .sum();
+        faction.reserve = full * RESERVE_SHARE / 1000;
     }
 }
 

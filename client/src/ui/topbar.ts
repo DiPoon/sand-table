@@ -19,7 +19,8 @@ export class TopBar {
   readonly root: HTMLElement;
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
-  private readonly reserves: HTMLElement;
+  private readonly reserve: HTMLElement;
+  private readonly reserveValue: HTMLElement;
   private readonly pause: HTMLButtonElement;
   private readonly speeds: HTMLButtonElement[];
   private readonly players: HTMLElement;
@@ -31,8 +32,10 @@ export class TopBar {
     el("span", "brand", this.root, S.appTitle);
     this.me = el("span", "me", this.root);
     this.clock = el("span", "clock", this.root);
-    this.reserves = el("span", "reserves", this.root);
-    this.reserves.title = S.reservesHint;
+    this.reserve = el("span", "reserve", this.root);
+    this.reserve.title = S.reserveHint;
+    el("span", "label", this.reserve, S.reserve);
+    this.reserveValue = el("span", "value", this.reserve);
 
     const controls = el("div", "controls", this.root);
     this.pause = el("button", "pause", controls);
@@ -73,17 +76,9 @@ export class TopBar {
     const tick = store.tick >= 0 ? store.tick : (status?.tick ?? 0);
     this.clock.textContent = clock(tick);
 
-    // The own faction's manpower pool and equipment stockpile, one short item each.
-    this.reserves.replaceChildren();
-    if (st && store.joined) {
-      const item = (label: string, value: number) => {
-        const span = el("span", "reserve", this.reserves);
-        el("span", "label", span, label);
-        el("span", "value", span, value.toLocaleString("ko-KR"));
-      };
-      item(S.manpower, store.reserves.manpower);
-      for (const [i, kind] of st.equipment.entries()) item(kind.name || kind.key, store.reserves.stockpile[i] ?? 0);
-    }
+    // The own faction's reserve, once joined.
+    this.reserve.hidden = !store.joined;
+    this.reserveValue.textContent = store.reserve.toLocaleString("ko-KR");
 
     const running = status?.phase === MatchPhase.RUNNING;
     const paused = !!status?.paused;

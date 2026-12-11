@@ -4,7 +4,7 @@ use crate::state::State;
 use crate::world::World;
 
 /// 전투에 참가하지 않았고 후퇴 중도 아닌 사단의 조직력을 보급에 비례해 되찾게 한다.
-/// 병력은 여기서 회복하지 않는다. 인력과 장비는 날이 바뀔 때 증원으로 채운다(`reinforce.rs`).
+/// 병력은 여기서 회복하지 않는다. 날이 바뀔 때 진영의 예비 병력에서 채운다(`reinforce.rs`).
 pub(crate) fn run(world: &World, state: &mut State) {
     for division in &mut state.divisions {
         let resting = division.is_alive()

@@ -155,14 +155,9 @@ describe("the check of the fields", () => {
     const missing = unnoticed(SnapshotSchema, (m: Snapshot) => [
       Number(m.tick),
       m.provinces.map((p) => [p.id, p.controller, p.visible]),
-      m.divisions.map(({ progress, path, manpower, equipment, ...rest }) => [
-        Number(progress),
-        Number(manpower),
-        equipment.map(Number),
-        rest,
-      ]),
+      m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
       m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
-      [Number(m.faction!.manpower), m.faction!.stockpile.map(Number)],
+      Number(m.faction!.reserve),
     ]);
     expect(missing).toEqual([
       "Snapshot.provinces[0].inBattle",

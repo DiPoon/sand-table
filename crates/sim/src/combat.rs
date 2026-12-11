@@ -21,7 +21,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::id::ProvinceId;
-use crate::losses;
 use crate::occupancy::Occupancy;
 use crate::operations::OperationsScratch;
 use crate::retreat;
@@ -166,7 +165,7 @@ pub(crate) fn run(
     find_battles(scratch, occupancy, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
     compute_damage(world, round, scratch, divisions, operations);
-    apply_damage(world, scratch, occupancy, divisions);
+    apply_damage(scratch, occupancy, divisions);
     break_and_retreat(world, occupancy, provinces, divisions);
     mark_ongoing_battles(occupancy, provinces, divisions);
 }
@@ -415,8 +414,7 @@ fn strike(
 
     let supply_effect =
         rules.min_supply_effect + (1000 - rules.min_supply_effect) * i64::from(a.supply) / 1000;
-    // 병력은 인력과 장비에서 계산한 값이다(m2-plan.md §6.3).
-    let power = unit.attack * 1000 * i64::from(a.strength(world)) / i64::from(unit.max_strength);
+    let power = unit.attack * 1000 * i64::from(a.strength) / i64::from(unit.max_strength);
     let power = power * supply_effect / 1000;
     let power = power * roll / 1000;
     // 작전 계층의 보정. 작전을 쓰지 않는 판에서는 둘 다 0이라 위의 식 그대로다.
@@ -442,21 +440,20 @@ fn strike(
     }
 }
 
-/// 걸음 3: 모은 피해를 적용한다. 병력 피해는 인력과 장비를 줄이고, 인력이 0이 되면
-/// 소멸한다(`losses.rs`).
-fn apply_damage(
-    world: &World,
-    scratch: &CombatScratch,
-    occupancy: &mut Occupancy,
-    divisions: &mut [Division],
-) {
+/// 걸음 3: 모은 피해를 적용한다. 병력이 0 이하가 되면 소멸한다.
+fn apply_damage(scratch: &CombatScratch, occupancy: &mut Occupancy, divisions: &mut [Division]) {
     for (division, damage) in divisions.iter_mut().zip(&scratch.damage) {
         if !division.is_alive() || (damage.org == 0 && damage.strength == 0) {
             continue;
         }
         let org = (i64::from(division.org) - damage.org).max(0);
         division.org = i32::try_from(org).expect("줄어든 조직력은 i32에 들어간다");
-        losses::take(world, occupancy, division, damage.strength);
+        if i64::from(division.strength) <= damage.strength {
+            occupancy.kill(division);
+        } else {
+            let loss = i32::try_from(damage.strength).expect("병력보다 작으므로 i32에 들어간다");
+            division.strength -= loss;
+        }
     }
 }
 

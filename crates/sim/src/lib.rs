@@ -22,7 +22,6 @@
 //!    `front`(전선의 따라가기) → `supply`(보급) → `combat`(전투) → `recovery`(회복) →
 //!    `operations`(계획 보너스) → `reinforce`(날이 바뀔 때의 증원).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `retreat`(후퇴 목적지), `path`(경로),
-//!    `losses`(병력 피해가 인력과 장비를 줄인다),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
@@ -46,7 +45,6 @@ pub mod world;
 
 mod combat;
 mod front;
-mod losses;
 mod movement;
 mod occupancy;
 mod operations;
@@ -73,20 +71,13 @@ pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 pub use rng::SplitMix64;
 pub use state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
 pub use world::{
-    Commander, Edge, EquipmentKind, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).
 ///
 /// 다른 번호로 쓴 명령 로그와 스냅샷은 재생할 수 없다. 1은 옛 Go 엔진과 같은 규칙이고,
-/// 2에서 작전 계층(operations-plan.md의 A)이, 3에서 인력과 장비, 증원(m2-plan.md)이 들어왔다.
+/// 2에서 작전 계층(operations-plan.md의 A)이, 3에서 돌파사단과 진영의 예비 병력, 날마다의
+/// 증원(m2-plan.md)이 들어왔다.
 pub const SIM_VERSION: u32 = 3;
-
-/// 낱개 하나(사람 1명, 장비 1개)의 포인트. 상태의 인력과 장비는 포인트로 센다.
-///
-/// 한 틱의 손실이 1명이나 1개에 못 미쳐도 버림으로 사라지지 않게 하려는 것이다
-/// (m2-plan.md §6.1). 데이터 파일, [`World`], 와이어는 낱개를 쓴다. 낱개에서 포인트로 바꾸는
-/// 곳은 엔진의 처음 상태와 정원 계산([`UnitType::manpower_points`])이고, 포인트에서 낱개로
-/// 바꾸는 곳은 뷰다.
-pub const POINTS: i64 = 1000;

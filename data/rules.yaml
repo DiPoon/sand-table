@@ -7,7 +7,6 @@ combat:
   max_reduction: 800          # cap for unit defense + terrain bonus
   min_supply_effect: 400      # combat power at zero supply
   extra_direction_width: 500  # extra combat width per additional attack direction
-  equipment_loss: 750         # share of strength damage that equipment loses (manpower loses all of it)
 
 supply:
   full_range: 80              # km (plains equivalent) with full supply
@@ -17,10 +16,9 @@ supply:
 vision:
   range: 1                    # provinces
 
-# Replacing losses once a day from the faction's manpower pool and equipment stockpile.
+# Once a day, divisions refill lost strength from their faction's reserve.
 reinforce:
-  manpower_rate: 100          # permille of the full manpower a division gets per day at full supply
-  equipment_rate: 50          # permille of the full equipment a division gets per day at full supply
+  rate: 100                   # permille of max strength a division gets per day at full supply
 
 # The operational layer: armies hold front lines and push to offensive lines.
 operations:
@@ -43,9 +41,3 @@ terrain:
   - {id: lake,     name: Lake,     passable: false}
   - {id: marsh,    name: Marsh,    move_cost: 2000, defense_bonus: 100, combat_width: 50}
   - {id: sea,      name: Sea,      passable: false}
-
-# Equipment kinds. weight: how much a kind counts when strength is worked out from equipment.
-equipment:
-  - {id: small_arms, name: Small Arms, weight: 1}
-  - {id: artillery,  name: Artillery,  weight: 10}
-  - {id: tanks,      name: Tanks,      weight: 25}

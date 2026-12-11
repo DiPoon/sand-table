@@ -80,8 +80,8 @@ export const S = {
   unitType: "유형",
   strength: "병력",
   org: "조직력",
-  manpower: "인력",
-  reservesHint: "진영의 인력 풀과 장비 비축. 날이 바뀔 때 보급이 닿는 사단의 손실을 채운다",
+  reserve: "예비 병력",
+  reserveHint: "진영의 예비 병력. 날이 바뀔 때 보급이 닿는 사단이 잃은 병력을 여기서 채운다",
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
     `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,

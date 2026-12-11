@@ -28,10 +28,9 @@ impl State {
     /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
     ///
     /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
-    /// 타입·위치, 사단의 인력(0 초과 정원 이하)과 장비(장비 종류 수만큼, 0 이상 정원 이하),
-    /// 진영의 수와 인력 풀·장비 비축(0 이상, 비축은 장비 종류 수만큼), 경로가 이웃한, 들어갈
-    /// 수 있는 프로빈스로만 이어지는가. 군은 세계의 군과 번호·진영이 같고, 지휘관과 선의
-    /// 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이 한도 안이며, 사단의 군과 자리가
+    /// 타입·위치·병력(0 초과 최대 병력 이하), 진영의 수와 예비 병력(0 이상), 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
+    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
+    /// 한도 안이며, 사단의 군과 자리가
     /// 세계에 있는가. 계획 보너스는 음수가 아니다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
@@ -88,13 +87,8 @@ impl State {
         if self.factions.len() != world.factions.len() {
             return fail("faction count");
         }
-        for faction in &self.factions {
-            let fits = faction.manpower >= 0
-                && faction.stockpile.len() == world.equipment.len()
-                && faction.stockpile.iter().all(|&n| n >= 0);
-            if !fits {
-                return fail("faction manpower or stockpile");
-            }
+        if self.factions.iter().any(|f| f.reserve < 0) {
+            return fail("faction reserve");
         }
 
         let mut previous_id = 0;
@@ -113,18 +107,9 @@ impl State {
             if division.location.index() >= world.provinces.len() {
                 return fail("division location");
             }
-            let unit = world.unit_type(division.unit_type);
-            if !division.is_alive() || division.manpower > unit.manpower_points() {
-                return fail("division manpower");
-            }
-            let equipment_fits = division.equipment.len() == world.equipment.len()
-                && division
-                    .equipment
-                    .iter()
-                    .enumerate()
-                    .all(|(kind, &n)| (0..=unit.equipment_points(kind)).contains(&n));
-            if !equipment_fits {
-                return fail("division equipment");
+            let max = world.unit_type(division.unit_type).max_strength;
+            if !division.is_alive() || division.strength > max {
+                return fail("division strength");
             }
             if let Some(army) = division.army {
                 let fits = self

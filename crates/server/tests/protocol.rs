@@ -355,14 +355,8 @@ async fn a_whole_match_over_the_wire() {
             .filter(|d| d.faction.get() != 1)
             .all(|d| d.own.is_none())
     );
-    // 인력과 장비, 풀과 비축은 자기 것만 온다(m2-plan.md §8.1). 샘플의 풀은 9,360명이다.
-    assert_eq!(view.faction.manpower, 9360);
-    assert_eq!(view.faction.stockpile, [26, 820, 40]);
-    let own = view.divisions[0].own.as_ref().unwrap();
-    assert_eq!(
-        (own.manpower, own.equipment.as_slice()),
-        (12_000, &[36, 1200, 0][..])
-    );
+    // 예비 병력은 자기 진영의 것만 온다(m2-plan.md §8.1). 샘플은 진영마다 7,200이다.
+    assert_eq!(view.faction.reserve, 7200);
 
     // 잡힌 진영에는 토큰 없이 들어갈 수 없다.
     let mut c = Player::dial(&url, "azure", "").await;

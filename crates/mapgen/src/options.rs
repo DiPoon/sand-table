@@ -64,18 +64,9 @@ pub struct Rules {
     pub impassable: BTreeSet<String>,
     /// 보급이 0이 되는 거리(평지로 친 km).
     pub supply_max_range: i64,
-    /// 유닛 타입의 키 → 그 종류의 정원. 진영의 인력 풀과 장비 비축을 군의 정원에서 셀 때
+    /// 유닛 타입의 키 → 그 종류의 최대 병력. 진영의 예비 병력을 군의 최대 병력 합에서 셀 때
     /// 쓴다(`divisions.rs`).
-    pub unit_types: BTreeMap<String, Complement>,
-}
-
-/// 유닛 타입 하나의 정원(`units.yaml`의 `manpower`와 `equipment`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Complement {
-    /// 인력(명).
-    pub manpower: i64,
-    /// 장비 종류의 키 → 수(개). 규칙의 장비 종류가 모두 들고, 쓰지 않는 종류는 0이다.
-    pub equipment: BTreeMap<String, i64>,
+    pub unit_types: BTreeMap<String, i64>,
 }
 
 /// 생성기가 육지에 주는 지형의 키.
@@ -121,20 +112,7 @@ impl Rules {
             unit_types: world
                 .unit_types
                 .iter()
-                .map(|u| {
-                    // 장비는 장비 종류 번호 순의 목록이다. 번호는 키의 사전순이라 키와 짝짓는다.
-                    let equipment = world
-                        .equipment
-                        .iter()
-                        .zip(&u.equipment)
-                        .map(|(kind, &n)| (kind.key.clone(), n))
-                        .collect();
-                    let complement = Complement {
-                        manpower: u.manpower,
-                        equipment,
-                    };
-                    (u.key.clone(), complement)
-                })
+                .map(|u| (u.key.clone(), i64::from(u.max_strength)))
                 .collect(),
         }
     }
