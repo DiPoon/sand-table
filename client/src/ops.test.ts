@@ -1,8 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { Execution, ExecutionMode, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Execution, ExecutionMode, LineKind, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { between, eraseLine, eraseResult, frontPick, lineAt, MAX_LINE, Plans, Stroke, withoutReached } from "./ops";
-import { type Army, StaticInfo, Store } from "./store";
+import { type Army, type Stage, StaticInfo, Store } from "./store";
 
 // A 4×2 grid, 100 km apart: faction 1 holds x = 0..1, faction 2 holds x = 2..3.
 //   0 1 | 2 3
@@ -39,12 +39,16 @@ const army = (lines: Partial<Army> = {}): Army => ({
   mode: ExecutionMode.BALANCED,
   readyTick: 0,
   front: [],
-  offensives: [],
+  stages: [],
   fallback: [],
+  area: null,
   ...lines,
 });
 
-const lines = (a: Army) => ({ front: a.front, offensives: a.offensives, fallback: a.fallback });
+const lines = (a: Army) => ({ front: a.front, stages: a.stages, fallback: a.fallback });
+
+/** Offensive-line stages through these provinces. */
+const L = (...ls: number[][]): Stage[] => ls.map((provinces) => ({ kind: "line", provinces }));
 
 /** Draws through these provinces, at their sites. */
 function draw(stroke: Stroke, provinces: number[]) {
@@ -88,21 +92,27 @@ describe("the front tool", () => {
 describe("the offensive tool", () => {
   it("takes enemy ground in the order drawn and replaces the last stage", () => {
     const s = store();
-    const a = army({ front: [1, 5], offensives: [[2], [3]] });
+    const a = army({ front: [1, 5], stages: L([2], [3]) });
     const done = draw(new Stroke("offensive", s, sites, 1, 1, lines(a), false), [1, 6, 2, 6]);
-    expect(done?.lines.offensives).toEqual([[2], [6, 2]]);
+    expect(done?.lines.stages).toEqual(L([2], [6, 2]));
     expect(done?.cmd).toEqual({
       case: "setOffensiveLines",
-      value: { armyId: 1, lines: [{ provinces: [2] }, { provinces: [6, 2] }] },
+      value: {
+        armyId: 1,
+        lines: [
+          { provinces: [2], kind: LineKind.LINE },
+          { provinces: [6, 2], kind: LineKind.LINE },
+        ],
+      },
     });
   });
 
   it("chains a new stage with Shift or the chain switch", () => {
     const s = store();
-    const a = army({ front: [1, 5], offensives: [[2]] });
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(a), true), [3, 7])?.lines.offensives).toEqual([[2], [3, 7]]);
+    const a = army({ front: [1, 5], stages: L([2]) });
+    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(a), true), [3, 7])?.lines.stages).toEqual(L([2], [3, 7]));
     const none = army({ front: [1] });
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(none), false), [2])?.lines.offensives).toEqual([[2]]);
+    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(none), false), [2])?.lines.stages).toEqual(L([2]));
   });
 });
 
@@ -115,7 +125,7 @@ describe("the fallback and erase tools", () => {
 
   it("erases the front under the stroke, and a line under a click", () => {
     const s = store();
-    const a = army({ front: [1, 5], offensives: [[2], [3, 7]], fallback: [0, 4] });
+    const a = army({ front: [1, 5], stages: L([2], [3, 7]), fallback: [0, 4] });
     expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [5])?.lines.front).toEqual([1]);
     expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [0])).toBeNull();
     // Across the border the eraser does not snap to the front: over province 2 (just in front of
@@ -124,7 +134,7 @@ describe("the fallback and erase tools", () => {
     const toScreen = (p: number) => sites[p];
     const second = lineAt({ x: 305, y: 50 }, lines(a), toScreen, 12);
     expect(second).toEqual({ kind: "offensive", index: 1 });
-    expect(eraseLine(1, lines(a), second)?.lines.offensives).toEqual([[2]]);
+    expect(eraseLine(1, lines(a), second)?.lines.stages).toEqual(L([2]));
     const back = lineAt({ x: 4, y: 60 }, lines(a), toScreen, 12);
     expect(eraseLine(1, lines(a), back)?.lines.fallback).toEqual([]);
     expect(lineAt({ x: 150, y: 150 }, lines(a), toScreen, 12)).toBeNull();
@@ -143,8 +153,8 @@ describe("the eraser's click and drag", () => {
   }
 
   it("a click on the first offensive line, just in front of the front, removes that line and keeps the front", () => {
-    const a = army({ front: [1, 5], offensives: [[2, 6]] });
-    expect(erase(a, [2], 0)?.lines).toEqual({ offensives: [] });
+    const a = army({ front: [1, 5], stages: L([2, 6]) });
+    expect(erase(a, [2], 0)?.lines).toEqual({ stages: [] });
   });
 
   it("a click on a fallback line over front cells removes the line, not the cell", () => {
@@ -160,20 +170,20 @@ describe("the eraser's click and drag", () => {
   });
 
   it("a tap that jitters more than a click still removes the line under it", () => {
-    const a = army({ front: [1, 5], offensives: [[2], [3, 7]] });
-    expect(erase(a, [2], 6)?.lines).toEqual({ offensives: [[3, 7]] });
-    expect(erase(a, [3], 12)?.lines).toEqual({ offensives: [[2]] });
+    const a = army({ front: [1, 5], stages: L([2], [3, 7]) });
+    expect(erase(a, [2], 6)?.lines).toEqual({ stages: L([3, 7]) });
+    expect(erase(a, [3], 12)?.lines).toEqual({ stages: L([2]) });
     // Even on the first line, right in front of the front: the front stays whole.
-    expect(erase(a, [2], 12)?.lines).toEqual({ offensives: [[3, 7]] });
+    expect(erase(a, [2], 12)?.lines).toEqual({ stages: L([3, 7]) });
   });
 
   it("a drag along the front takes the cells it passed over, and nothing from across the border", () => {
-    const a = army({ front: [1, 5], offensives: [[2, 6]] });
+    const a = army({ front: [1, 5], stages: L([2, 6]) });
     expect(erase(a, [1, 5], 100)?.lines).toEqual({ front: [] });
     // Across the border (over the offensive line) it takes no front cell, and a long drag that
     // missed the front erases nothing, not the line it happened to end on.
     expect(erase(a, [2, 6], 100)).toBeNull();
-    expect(erase(a, [2, 6], 20)?.lines).toEqual({ offensives: [] });
+    expect(erase(a, [2, 6], 20)?.lines).toEqual({ stages: [] });
   });
 });
 
@@ -189,16 +199,16 @@ describe("finished offensive lines", () => {
     const s = store();
     // Province 2 was taken: the first line is done, though the view still lists it.
     s.provinces[2] = { controller: 1, visible: true, inBattle: false };
-    const a = army({ front: [2, 5], offensives: [[2], [3], [7]] });
+    const a = army({ front: [2, 5], stages: L([2], [3], [7]) });
     const base = withoutReached(lines(a), s, 1);
-    expect(base.offensives).toEqual([[3], [7]]);
+    expect(base.stages).toEqual(L([3], [7]));
     // Chaining a stage, erasing a line: neither brings the finished one back.
     const chained = draw(new Stroke("offensive", s, sites, 1, 1, base, true), [6]);
-    expect(chained?.lines.offensives).toEqual([[3], [7], [6]]);
-    expect(eraseLine(1, base, { kind: "offensive", index: 1 })?.lines.offensives).toEqual([[3]]);
+    expect(chained?.lines.stages).toEqual(L([3], [7], [6]));
+    expect(eraseLine(1, base, { kind: "offensive", index: 1 })?.lines.stages).toEqual(L([3]));
     // Only lines at the front: one held whole further back stays (the server keeps it too).
-    const later = army({ offensives: [[3], [2]] });
-    expect(withoutReached(lines(later), s, 1).offensives).toEqual([[3], [2]]);
+    const later = army({ stages: L([3], [2]) });
+    expect(withoutReached(lines(later), s, 1).stages).toEqual(L([3], [2]));
   });
 });
 
@@ -234,10 +244,10 @@ describe("plans", () => {
   it("build a second stroke on the first one, not on the view", () => {
     const s = store();
     const plans = new Plans();
-    const a = army({ front: [1, 5], offensives: [[2]] });
+    const a = army({ front: [1, 5], stages: L([2]) });
     const first = draw(new Stroke("offensive", s, sites, 1, 1, plans.lines(a), true), [3]);
     plans.sent(1, 1, { lines: first!.lines });
     const second = draw(new Stroke("offensive", s, sites, 1, 1, plans.lines(a), true), [7]);
-    expect(second?.lines.offensives).toEqual([[2], [3], [7]]);
+    expect(second?.lines.stages).toEqual(L([2], [3], [7]));
   });
 });

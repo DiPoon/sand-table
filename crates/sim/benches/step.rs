@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::{Script, add_army, grid};
 use sim::{
-    ArmyId, Command, Encoder, Engine, Execution, FactionId, Mode, Order, ProvinceId, State, World,
+    ArmyId, Command, Encoder, Engine, Execution, FactionId, Mode, Order, ProvinceId, Stage, State,
+    World,
 };
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
@@ -83,7 +84,7 @@ fn operations_world() -> (World, Vec<Command>) {
             }));
             commands.push(order(Order::SetOffensiveLines {
                 army,
-                lines: vec![column(target_x)],
+                lines: vec![Stage::line(column(target_x))],
             }));
             commands.push(order(Order::SetExecution {
                 army,

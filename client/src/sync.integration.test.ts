@@ -101,7 +101,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     });
     await until("200 ticks", () => a.store.tick >= start + 200, 30_000);
     unsub();
-    expect(a.store.armies[0].front.length + a.store.armies[0].offensives.length).toBeGreaterThan(0);
+    expect(a.store.armies[0].front.length + a.store.armies[0].stages.length).toBeGreaterThan(0);
 
     a.session.send({ case: "setPause", value: { paused: true } });
     for (const p of players) {

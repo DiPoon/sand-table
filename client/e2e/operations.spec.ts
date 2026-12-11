@@ -161,7 +161,7 @@ test.describe.serial("operations", () => {
     );
     const target = chain(await sitesOf(a, across), across).slice(0, 4);
     await drag(a, await sitesOf(a, target));
-    expect(await g<number[][]>(a, `${linesExpr(1)}.offensives`)).toEqual([target]);
+    expect(await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`)).toEqual([target]);
     await shot(a, "ops-2a-offensive-line");
     // Start it; the order takes a few ticks to reach the army.
     await a.getByRole("button", { name: "공세 시작" }).click();
@@ -209,7 +209,7 @@ test.describe.serial("operations", () => {
     await drag(a, await sitesOf(a, turn));
     expect(await g<number>(a, "g.store.tick")).toBeGreaterThan(before); // it ran while drawing
     // The new line replaces the old one: from where the drag started to where it ended, with the cells passed between.
-    const turned = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
+    const turned = await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`);
     expect(turned.length).toBe(1);
     expect([turned[0][0], turned[0][turned[0].length - 1]]).toEqual(turn);
     // The first line may have been taken whole while drawing: then the army went back to holding
@@ -274,7 +274,7 @@ test.describe.serial("operations", () => {
 
     // The eraser: a click on the offensive line removes it. If the line was taken whole meanwhile
     // (it is then left out), draw one first.
-    let line = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
+    let line = await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`);
     if (line.length === 0) {
       await a.keyboard.press("g");
       const fresh = await g<number[]>(
@@ -283,14 +283,14 @@ test.describe.serial("operations", () => {
       );
       const near = (await nearOnScreen(a, fresh, aim)).slice(0, 2);
       await drag(a, await sitesOf(a, near));
-      line = await g<number[][]>(a, `${linesExpr(1)}.offensives`);
+      line = await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`);
     }
     await a.keyboard.press("x");
     expect(line.length).toBe(1);
     const frontBefore = await g<number[]>(a, `${linesExpr(1)}.front`);
     const mid = (await sitesOf(a, line[0]))[0];
     await a.mouse.click(mid.x, mid.y);
-    expect(await g<number[][]>(a, `${linesExpr(1)}.offensives`)).toEqual([]);
+    expect(await g<number[][]>(a, `${linesExpr(1)}.stages.map(s => s.provinces)`)).toEqual([]);
     // The click took the line, not a front cell next to it.
     expect(await g<number[]>(a, `${linesExpr(1)}.front`)).toEqual(frontBefore);
     await a.keyboard.press("Escape");

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId};
-use crate::state::{Execution, Mode};
+use crate::state::{Execution, Mode, Stage};
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,12 +40,13 @@ pub enum Order {
         /// 전선에 둘 프로빈스. 순서는 상관없다.
         provinces: Vec<ProvinceId>,
     },
-    /// 군의 공세선 전부를 이것으로 바꾼다. 비어 있으면 모두 지운다.
+    /// 군의 단계(공세선과 지역 점령) 전부를 이것으로 바꾼다. 비어 있으면 모두 지운다.
+    /// 와이어의 이름을 따라 이름이 "공세선"이다(attack-lines-plan.md 제안 29).
     SetOffensiveLines {
         /// 군.
         army: ArmyId,
-        /// 공세선들. 맨 앞이 먼저 갈 것이고, 줄 안은 그은 순서다.
-        lines: Vec<Vec<ProvinceId>>,
+        /// 단계들. 맨 앞이 먼저 할 것이다.
+        lines: Vec<Stage>,
     },
     /// 군의 물러날 선을 이 줄로 바꾼다. 비어 있으면 지운다.
     SetFallbackLine {
@@ -70,6 +71,12 @@ pub enum Order {
         /// 지휘관.
         commander: Option<CommanderId>,
     },
+    /// 전부 취소(attack-lines-plan.md §5.8): 군의 선과 단계를 모두 지우고, 지연이 끝나면 그
+    /// 군의 사단을 모두 멈춘다.
+    CancelOrders {
+        /// 군.
+        army: ArmyId,
+    },
 }
 
 impl Order {
@@ -82,6 +89,7 @@ impl Order {
             Self::SetFallbackLine { .. } => 4,
             Self::SetExecution { .. } => 5,
             Self::SetCommander { .. } => 6,
+            Self::CancelOrders { .. } => 7,
         }
     }
 
@@ -93,7 +101,8 @@ impl Order {
             | Self::SetOffensiveLines { army, .. }
             | Self::SetFallbackLine { army, .. }
             | Self::SetExecution { army, .. }
-            | Self::SetCommander { army, .. } => Some(*army),
+            | Self::SetCommander { army, .. }
+            | Self::CancelOrders { army } => Some(*army),
         }
     }
 }
@@ -118,10 +127,15 @@ pub enum RejectReason {
     MatchNotStarted,
     /// 군이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
     NotYourArmy,
-    /// 선에 들어갈 수 없는 프로빈스가 있거나, 한 줄에 같은 프로빈스가 두 번 있다.
+    /// 선에 들어갈 수 없는 프로빈스가 있거나, 전선이나 물러날 선에 같은 프로빈스가 두 번
+    /// 있거나, 공세선의 이웃한 두 칸이 지도에서 이웃하지 않는다.
     InvalidLine,
     /// 지휘관 번호가 없다.
     UnknownCommander,
+    /// 공세선의 끝이 전선이나 지도의 끝과 이어지지 않는다(attack-lines-plan.md §5.3).
+    OpenLine,
+    /// 지역 점령으로 지목한 땅이 걸어 둔 공세가 끝나도 갇히지 않는다(§5.3).
+    NotTrapped,
 }
 
 impl RejectReason {
@@ -138,6 +152,8 @@ impl RejectReason {
             Self::NotYourArmy => 8,
             Self::InvalidLine => 9,
             Self::UnknownCommander => 10,
+            Self::OpenLine => 11,
+            Self::NotTrapped => 12,
         }
     }
 }
@@ -155,6 +171,8 @@ impl fmt::Display for RejectReason {
             Self::NotYourArmy => "NOT_YOUR_ARMY",
             Self::InvalidLine => "INVALID_LINE",
             Self::UnknownCommander => "UNKNOWN_COMMANDER",
+            Self::OpenLine => "OPEN_LINE",
+            Self::NotTrapped => "NOT_TRAPPED",
         };
         f.write_str(text)
     }

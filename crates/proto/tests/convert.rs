@@ -14,7 +14,8 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, Execution, FactionId, Mode, Order, ProvinceId, UnitTypeId,
+    ArmyId, CommanderId, DivisionId, Execution, FactionId, Mode, Order, ProvinceId, Stage,
+    UnitTypeId,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -52,8 +53,10 @@ fn army(id: u32, executing: Execution, mode: Mode) -> ArmyView {
         mode,
         ready_tick: 24,
         front: vec![p(25), p(26)],
-        offensives: vec![vec![p(27)], vec![p(28), p(29)]],
+        stages: vec![Stage::line(vec![p(27)]), Stage::pocket(p(28))],
         fallback: vec![p(30), p(31)],
+        // 구역은 있을 때와 없을 때가 모두 와이어를 오가야 한다.
+        area: (id % 2 == 1).then(|| vec![p(32), p(33)]),
     }
 }
 
@@ -157,7 +160,7 @@ fn a_move_order_comes_off_the_wire() {
     assert_eq!(order_from_message(&empty), None);
 }
 
-/// 군에 내리는 명령 다섯이 와이어를 오간다. 실행과 실행 방식의 `UNSPECIFIED`나 모르는 값,
+/// 군에 내리는 명령 여섯이 와이어를 오간다. 실행과 실행 방식의 `UNSPECIFIED`나 모르는 값,
 /// 지휘관 번호의 폭을 넘는 값은 해석할 수 없는 명령이다.
 #[test]
 fn operation_orders_survive_the_wire() {
@@ -169,7 +172,7 @@ fn operation_orders_survive_the_wire() {
         },
         Order::SetOffensiveLines {
             army: ArmyId(4),
-            lines: vec![vec![p(5)], vec![p(6), p(7)]],
+            lines: vec![Stage::line(vec![p(5)]), Stage::pocket(p(6))],
         },
         Order::SetFallbackLine {
             army: ArmyId(8),
@@ -188,6 +191,7 @@ fn operation_orders_survive_the_wire() {
             army: ArmyId(14),
             commander: None,
         },
+        Order::CancelOrders { army: ArmyId(15) },
     ];
     for order in orders {
         let command = pb::Command {
@@ -216,6 +220,21 @@ fn operation_orders_survive_the_wire() {
         })),
     };
     assert_eq!(order_from_message(&commander), None);
+    // 단계의 종류가 UNSPECIFIED나 모르는 값이면 해석할 수 없는 명령이다(§5.11).
+    let stage = |kind| pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::SetOffensiveLines(pb::SetOffensiveLines {
+            army_id: 1,
+            lines: vec![pb::ProvinceLine {
+                provinces: vec![2],
+                kind,
+            }],
+        })),
+    };
+    assert_eq!(order_from_message(&stage(0)), None);
+    assert_eq!(order_from_message(&stage(3)), None);
+    assert!(order_from_message(&stage(1)).is_some());
+    assert!(order_from_message(&stage(2)).is_some());
 }
 
 /// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.

@@ -89,17 +89,30 @@ fn line(provinces: &[sim::ProvinceId]) -> String {
 }
 
 fn army_line(text: &mut String, a: &ArmyView) {
-    let offensives: Vec<String> = a.offensives.iter().map(|l| line(l)).collect();
+    // 공세선은 줄 그대로, 지역 점령은 앞에 `@`를 붙인다.
+    let stages: Vec<String> = a
+        .stages
+        .iter()
+        .map(|stage| match stage.kind {
+            sim::StageKind::Line => line(&stage.provinces),
+            sim::StageKind::Pocket => format!("@{}", line(&stage.provinces)),
+        })
+        .collect();
+    // 구역은 정해 둔 때만 적는다.
+    let area = a
+        .area
+        .as_ref()
+        .map_or(String::new(), |area| format!(" z{}", line(area)));
     writeln!(
         text,
-        "a {} c{} x{} m{} r{} f{} o{} b{} name={}",
+        "a {} c{} x{} m{} r{} f{} o{} b{}{area} name={}",
         a.id.0,
         a.commander.map_or(0, sim::CommanderId::get),
         sim::codec::execution_code(a.executing),
         sim::codec::mode_code(a.mode),
         a.ready_tick,
         line(&a.front),
-        offensives.join(";"),
+        stages.join(";"),
         line(&a.fallback),
         a.name
     )

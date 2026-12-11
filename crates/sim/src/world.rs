@@ -87,6 +87,9 @@ pub struct Province {
     pub y: i32,
     /// 보급 허브인가(rules.md §5). 통제하는 진영의 보급원이 된다.
     pub hub: bool,
+    /// 바다나 지도의 끝과 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은
+    /// 아니다. 공세선의 끝과 닫는 길이 쓴다.
+    pub coast: bool,
     /// 속한 주. 바다, 호수, 주가 없는 맵의 프로빈스는 `None`이다.
     pub region: Option<RegionId>,
     /// 승점.

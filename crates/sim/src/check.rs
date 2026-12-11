@@ -9,7 +9,7 @@ use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
 use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
-use crate::state::State;
+use crate::state::{StageKind, State};
 use crate::world::World;
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
@@ -31,7 +31,7 @@ impl State {
     /// 타입·위치·병력(0 초과 최대 병력 이하), 진영의 수와 예비 병력(0 이상), 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
     /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
     /// 한도 안이며, 사단의 군과 자리가
-    /// 세계에 있는가. 계획 보너스는 음수가 아니다.
+    /// 세계에 있는가. 구역은 없거나 비어 있지 않은 오름차순이다. 계획 보너스는 음수가 아니다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -63,8 +63,9 @@ impl State {
                 return fail("army commander");
             }
             let lines = core::iter::once(&army.front)
-                .chain(&army.offensives)
-                .chain(core::iter::once(&army.fallback));
+                .chain(army.stages.iter().map(|stage| &stage.provinces))
+                .chain(core::iter::once(&army.fallback))
+                .chain(army.area.as_ref());
             if lines.flatten().any(|&p| !known_province(p)) {
                 return fail("army line");
             }
@@ -73,14 +74,22 @@ impl State {
             if army.front.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return fail("army front order");
             }
-            let too_long = army
-                .offensives
-                .iter()
-                .any(|l| l.is_empty() || l.len() > MAX_LINE)
-                || army.offensives.len() > MAX_OFFENSIVE_LINES
+            let too_long = army.stages.iter().any(|stage| {
+                let len = stage.provinces.len();
+                match stage.kind {
+                    StageKind::Line => len == 0 || len > MAX_LINE,
+                    StageKind::Pocket => len != 1,
+                }
+            }) || army.stages.len() > MAX_OFFENSIVE_LINES
                 || army.fallback.len() > MAX_LINE;
             if too_long {
                 return fail("army line length");
+            }
+            // 구역은 없거나, 비어 있지 않고 번호의 오름차순이다(attack-lines-plan.md §5.4).
+            if let Some(area) = &army.area
+                && (area.is_empty() || area.windows(2).any(|pair| pair[0] >= pair[1]))
+            {
+                return fail("army area");
             }
         }
 

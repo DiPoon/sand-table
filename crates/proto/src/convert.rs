@@ -12,7 +12,7 @@ use std::fmt;
 
 use sim::{
     ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Order,
-    Province, ProvinceId, Region, River, Terrain, UnitType, UnitTypeId, World,
+    Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -138,8 +138,9 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         mode,
         ready_tick,
         front,
-        offensives,
+        stages,
         fallback,
+        area,
     } = army;
     pb::ArmyView {
         id: id.0,
@@ -149,14 +150,45 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         mode: i32::from(mode_message(*mode)),
         ready_tick: *ready_tick,
         front: ids(front),
-        offensives: offensives
-            .iter()
-            .map(|line| pb::ProvinceLine {
-                provinces: ids(line),
-            })
-            .collect(),
+        offensives: stages.iter().map(stage_message).collect(),
         fallback: ids(fallback),
+        area: area.as_deref().map(|area| pb::ProvinceLine {
+            provinces: ids(area),
+            kind: i32::from(pb::LineKind::Unspecified),
+        }),
     }
+}
+
+/// 단계의 종류를 와이어의 값으로(attack-lines-plan.md §5.10: 와이어는 1 공세선, 2 지역 점령).
+pub fn line_kind_message(kind: StageKind) -> pb::LineKind {
+    match kind {
+        StageKind::Line => pb::LineKind::Line,
+        StageKind::Pocket => pb::LineKind::Pocket,
+    }
+}
+
+/// [`line_kind_message`]의 반대. 모르는 값이나 `UNSPECIFIED`면 `None`이다.
+pub fn line_kind_from_message(value: i32) -> Option<StageKind> {
+    match pb::LineKind::try_from(value).ok()? {
+        pb::LineKind::Unspecified => None,
+        pb::LineKind::Line => Some(StageKind::Line),
+        pb::LineKind::Pocket => Some(StageKind::Pocket),
+    }
+}
+
+fn stage_message(stage: &Stage) -> pb::ProvinceLine {
+    pb::ProvinceLine {
+        provinces: ids(&stage.provinces),
+        kind: i32::from(line_kind_message(stage.kind)),
+    }
+}
+
+/// 와이어의 단계. 종류가 모르는 값이나 `UNSPECIFIED`면 `None`이다.
+fn stage_from_message(line: &pb::ProvinceLine) -> Option<Stage> {
+    Some(Stage {
+        kind: line_kind_from_message(line.kind)?,
+        provinces: provinces(&line.provinces),
+    })
 }
 
 fn terrain_message(terrain: &Terrain) -> pb::Terrain {
@@ -213,6 +245,7 @@ fn province_message(province: &Province) -> pb::Province {
         x,
         y,
         hub,
+        coast,
         region,
         victory_points,
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
@@ -226,6 +259,7 @@ fn province_message(province: &Province) -> pb::Province {
         hub: *hub,
         state: region.map_or(0, |r| u32::from(r.get())),
         vp: *victory_points,
+        coast: *coast,
     }
 }
 
@@ -433,8 +467,8 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
                 army: ArmyId(*army_id),
                 lines: lines
                     .iter()
-                    .map(|pb::ProvinceLine { provinces: line }| provinces(line))
-                    .collect(),
+                    .map(stage_from_message)
+                    .collect::<Option<_>>()?,
             }
         }
         Cmd::SetFallbackLine(pb::SetFallbackLine {
@@ -457,6 +491,9 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
         },
+        Cmd::CancelOrders(pb::CancelOrders { army_id }) => Order::CancelOrders {
+            army: ArmyId(*army_id),
+        },
     };
     Some(order)
 }
@@ -478,12 +515,7 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         }),
         Order::SetOffensiveLines { army, lines } => Cmd::SetOffensiveLines(pb::SetOffensiveLines {
             army_id: army.0,
-            lines: lines
-                .iter()
-                .map(|line| pb::ProvinceLine {
-                    provinces: ids(line),
-                })
-                .collect(),
+            lines: lines.iter().map(stage_message).collect(),
         }),
         Order::SetFallbackLine { army, provinces } => Cmd::SetFallbackLine(pb::SetFallbackLine {
             army_id: army.0,
@@ -502,6 +534,7 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),
         }),
+        Order::CancelOrders { army } => Cmd::CancelOrders(pb::CancelOrders { army_id: army.0 }),
     }
 }
 
@@ -591,6 +624,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         front,
         offensives,
         fallback,
+        area,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
     Ok(ArmyView {
@@ -601,11 +635,13 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         mode: mode_from_message(*mode).ok_or(WireError("army mode"))?,
         ready_tick: *ready_tick,
         front: provinces(front),
-        offensives: offensives
+        stages: offensives
             .iter()
-            .map(|pb::ProvinceLine { provinces: line }| provinces(line))
-            .collect(),
+            .map(stage_from_message)
+            .collect::<Option<_>>()
+            .ok_or(WireError("army stage kind"))?,
         fallback: provinces(fallback),
+        area: area.as_ref().map(|line| provinces(&line.provinces)),
     })
 }
 

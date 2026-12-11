@@ -182,8 +182,14 @@ fn every_field_survives_a_round_trip() {
         ready_tick: 99,
         redeploy: true,
         front: vec![ProvinceId(4), ProvinceId(5)],
-        offensives: vec![vec![ProvinceId(6)], vec![ProvinceId(7), ProvinceId(8)]],
+        stages: vec![
+            sim::Stage::line(vec![ProvinceId(6)]),
+            sim::Stage::pocket(ProvinceId(7)),
+            sim::Stage::line(vec![ProvinceId(7), ProvinceId(8)]),
+        ],
         fallback: vec![ProvinceId(9)],
+        area: Some(vec![ProvinceId(10), ProvinceId(11)]),
+        halt: true,
     });
     // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
     state.factions[1].reserve = 5678;
@@ -238,7 +244,7 @@ fn command_round_trip() {
     bad_kind[1] = 9;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
-    // 군에 내리는 명령 다섯도 오간다.
+    // 군에 내리는 명령 여섯도 오간다.
     let p = ProvinceId;
     let army = sim::ArmyId(5);
     let orders = [
@@ -248,7 +254,7 @@ fn command_round_trip() {
         },
         Order::SetOffensiveLines {
             army,
-            lines: vec![vec![p(3)], vec![p(4), p(5)]],
+            lines: vec![sim::Stage::line(vec![p(3)]), sim::Stage::pocket(p(4))],
         },
         Order::SetFallbackLine {
             army,
@@ -267,6 +273,7 @@ fn command_round_trip() {
             army,
             commander: None,
         },
+        Order::CancelOrders { army },
     ];
     let mut encoder = Encoder::new();
     for order in &orders {

@@ -162,6 +162,8 @@ pub(crate) struct ProvinceFile {
     /// 되어 버리므로 `Option`으로 읽고, 빠졌으면 `map` 모듈이 거부한다.
     pub pos: Option<[i32; 2]>,
     pub hub: bool,
+    /// 바다나 지도의 끝과 맞닿은 육지(attack-lines-plan.md §5.10). 적지 않으면 거짓이다.
+    pub coast: bool,
     /// 속한 주. 없으면 바다, 호수, 또는 주가 없는 맵. 빈 문자열도 없음이다([`key_or_none`]).
     pub state: Option<String>,
     pub vp: i32,

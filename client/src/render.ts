@@ -443,14 +443,14 @@ export class Renderer {
     const order = [...hl.armies].sort((a, b) => Number(a.id === hl.army) - Number(b.id === hl.army) || a.id - b.id);
     for (const army of order) {
       const selected = army.id === hl.army;
-      for (const kind of ["front", "offensives", "fallback"] as const) {
+      for (const kind of ["front", "stages", "fallback"] as const) {
         const pending = army.pending[kind] !== undefined;
         const lines: Lines = { ...army.lines, ...army.pending };
         c.save();
         // Sent but not applied: faint. Other armies than the selected one: quieter.
         c.globalAlpha = (pending ? 0.5 : 1) * (selected || hl.army === 0 ? 1 : 0.55);
         if (kind === "front") this.drawFront(store, cam, army.faction, lines.front, armyColor(army.id), selected);
-        else if (kind === "offensives") this.drawOffensives(cam, lines, armyColor(army.id), selected);
+        else if (kind === "stages") this.drawOffensives(cam, lines, armyColor(army.id), selected);
         else this.drawFallback(cam, lines.fallback, armyColor(army.id), selected);
         c.restore();
       }
@@ -499,12 +499,12 @@ export class Renderer {
    * the next.
    */
   private drawOffensives(cam: Camera, lines: Lines, color: string, selected: boolean) {
-    if (lines.offensives.length === 0) return;
+    if (lines.stages.length === 0) return;
     const geo = this.geo!;
     const c = this.ctx;
     let from = this.linePoints(cam, lines.front);
-    lines.offensives.forEach((line) => {
-      const pts = this.linePoints(cam, line);
+    lines.stages.forEach((stage) => {
+      const pts = this.linePoints(cam, stage.provinces);
       if (pts.length === 0) return;
       const poly = new Path2D();
       pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));

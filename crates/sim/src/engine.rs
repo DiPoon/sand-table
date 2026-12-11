@@ -120,8 +120,10 @@ impl Engine {
                 ready_tick: 0,
                 redeploy: false,
                 front: Vec::new(),
-                offensives: Vec::new(),
+                stages: Vec::new(),
                 fallback: Vec::new(),
+                area: None,
+                halt: false,
             })
             .collect();
         let factions = world

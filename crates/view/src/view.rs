@@ -4,8 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, ProvinceId, State,
-    UnitTypeId, World,
+    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, ProvinceId, Stage,
+    State, UnitTypeId, World,
 };
 
 use crate::sight;
@@ -54,10 +54,12 @@ pub struct ArmyView {
     pub ready_tick: u64,
     /// 전선. 번호의 오름차순.
     pub front: Vec<ProvinceId>,
-    /// 공세선들. 맨 앞이 지금 것이다.
-    pub offensives: Vec<Vec<ProvinceId>>,
+    /// 단계들(공세선과 지역 점령). 맨 앞이 지금 것이다.
+    pub stages: Vec<Stage>,
     /// 물러날 선.
     pub fallback: Vec<ProvinceId>,
+    /// 맨 앞 단계의 구역. 아직 정하지 않았으면 `None`이고, 있으면 늘 비어 있지 않다.
+    pub area: Option<Vec<ProvinceId>>,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -219,8 +221,10 @@ impl ArmyView {
             ready_tick,
             redeploy: _, // 엔진의 안쪽 표시다. 화면에 뜻이 없다
             front,
-            offensives,
+            stages,
             fallback,
+            area,
+            halt: _, // 엔진의 안쪽 표시다. 선이 이미 비어 있고 ready_tick이 보인다(§5.11)
         } = army;
         ArmyView {
             id: *id,
@@ -230,8 +234,9 @@ impl ArmyView {
             mode: *mode,
             ready_tick: *ready_tick,
             front: front.clone(),
-            offensives: offensives.clone(),
+            stages: stages.clone(),
             fallback: fallback.clone(),
+            area: area.clone(),
         }
     }
 }

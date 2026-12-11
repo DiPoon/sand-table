@@ -251,6 +251,7 @@ mod tests {
             state: None,
             victory_points: 0,
             hub: false,
+            coast: false,
         };
         let terrains = [
             Terrain::Plains,

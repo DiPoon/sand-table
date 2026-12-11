@@ -70,6 +70,9 @@ impl Map {
             if p.hub {
                 out.push_str(", hub: true");
             }
+            if p.coast {
+                out.push_str(", coast: true");
+            }
             out.push_str("}\n");
         }
         out.push_str("\n# [a, b, distance in km]\nedges:\n");

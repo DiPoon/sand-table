@@ -5,10 +5,10 @@
 // The client never works out where divisions go: it sends lines, and draws
 // the posts and paths the server sends back.
 
-import { Execution, ExecutionMode } from "./gen/sandtable/v1/sandtable_pb";
+import { Execution, ExecutionMode, LineKind } from "./gen/sandtable/v1/sandtable_pb";
 import { dist, type Point } from "./geometry";
 import type { CommandCmd } from "./net";
-import type { Army, Store } from "./store";
+import type { Army, Stage, Store } from "./store";
 
 export type Tool = "front" | "offensive" | "fallback" | "erase";
 
@@ -19,7 +19,7 @@ export const MAX_OFFENSIVE_LINES = 8;
 /** The lines of an army. */
 export interface Lines {
   front: number[];
-  offensives: number[][];
+  stages: Stage[];
   fallback: number[];
 }
 
@@ -81,7 +81,7 @@ export class Plans {
 
   /** The army's lines: the view's, with every pending change laid over them in the order sent. */
   lines(army: Army): Lines {
-    const out: Lines = { front: army.front, offensives: army.offensives, fallback: army.fallback };
+    const out: Lines = { front: army.front, stages: army.stages, fallback: army.fallback };
     for (const p of this.pending.values()) if (p.army === army.id && p.lines) Object.assign(out, p.lines);
     return out;
   }
@@ -113,11 +113,11 @@ export class Plans {
 export function withoutReached(lines: Lines, store: Store, faction: number): Lines {
   let first = 0;
   while (
-    first < lines.offensives.length &&
-    lines.offensives[first].every((p) => store.provinces[p]?.controller === faction)
+    first < lines.stages.length &&
+    lines.stages[first].provinces.every((p) => store.provinces[p]?.controller === faction)
   )
     first++;
-  return first === 0 ? lines : { ...lines, offensives: lines.offensives.slice(first) };
+  return first === 0 ? lines : { ...lines, stages: lines.stages.slice(first) };
 }
 
 // ---- Commands ----
@@ -126,8 +126,9 @@ export function frontCommand(army: number, provinces: number[]): CommandCmd {
   return { case: "setFrontLine", value: { armyId: army, provinces } };
 }
 
-export function offensiveCommand(army: number, lines: number[][]): CommandCmd {
-  return { case: "setOffensiveLines", value: { armyId: army, lines: lines.map((provinces) => ({ provinces })) } };
+export function offensiveCommand(army: number, stages: Stage[]): CommandCmd {
+  const kind = (s: Stage) => (s.kind === "pocket" ? LineKind.POCKET : LineKind.LINE);
+  return { case: "setOffensiveLines", value: { armyId: army, lines: stages.map((s) => ({ provinces: s.provinces, kind: kind(s) })) } };
 }
 
 export function fallbackCommand(army: number, provinces: number[]): CommandCmd {
@@ -257,12 +258,12 @@ export class Stroke {
       }
       case "offensive": {
         if (this.picked.length === 0) return null;
-        const line = [...this.picked];
-        let offensives: number[][];
-        if (this.extend && base.offensives.length < MAX_OFFENSIVE_LINES) offensives = [...base.offensives, line];
-        else if (base.offensives.length > 0) offensives = [...base.offensives.slice(0, -1), line];
-        else offensives = [line];
-        return { cmd: offensiveCommand(a, offensives), lines: { offensives } };
+        const line: Stage = { kind: "line", provinces: [...this.picked] };
+        let stages: Stage[];
+        if (this.extend && base.stages.length < MAX_OFFENSIVE_LINES) stages = [...base.stages, line];
+        else if (base.stages.length > 0) stages = [...base.stages.slice(0, -1), line];
+        else stages = [line];
+        return { cmd: offensiveCommand(a, stages), lines: { stages } };
       }
       case "fallback": {
         if (this.picked.length === 0) return null;
@@ -321,8 +322,8 @@ export function lineAt(
 ): { kind: "offensive"; index: number } | { kind: "fallback" } | null {
   let best: { kind: "offensive"; index: number } | { kind: "fallback" } | null = null;
   let bestDist = within;
-  lines.offensives.forEach((line, index) => {
-    const d = lineDistance(p, line.map(toScreen));
+  lines.stages.forEach((stage, index) => {
+    const d = lineDistance(p, stage.provinces.map(toScreen));
     if (d <= bestDist) {
       bestDist = d;
       best = { kind: "offensive", index };
@@ -339,8 +340,8 @@ export function lineAt(
 export function eraseLine(army: number, lines: Lines, hit: ReturnType<typeof lineAt>): { cmd: CommandCmd; lines: Partial<Lines> } | null {
   if (!hit) return null;
   if (hit.kind === "fallback") return { cmd: fallbackCommand(army, []), lines: { fallback: [] } };
-  const offensives = lines.offensives.filter((_, k) => k !== hit.index);
-  return { cmd: offensiveCommand(army, offensives), lines: { offensives } };
+  const stages = lines.stages.filter((_, k) => k !== hit.index);
+  return { cmd: offensiveCommand(army, stages), lines: { stages } };
 }
 
 /**

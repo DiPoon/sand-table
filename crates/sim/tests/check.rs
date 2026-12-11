@@ -90,11 +90,20 @@ fn broken_army_lines_are_refused() {
     let mut engine = sim::Engine::new(world.clone());
     let good = engine.initial_state(1);
     assert_eq!(good.check(&world), Ok(()));
-    let broken: [fn(&mut sim::Army); 4] = [
+    let broken: [fn(&mut sim::Army); 8] = [
         |a| a.front = vec![ProvinceId(2), ProvinceId(1)],
         |a| a.front = vec![ProvinceId(1), ProvinceId(1)],
-        |a| a.offensives = vec![vec![]],
+        |a| a.stages = vec![sim::Stage::line(vec![])],
+        |a| {
+            a.stages = vec![sim::Stage {
+                kind: sim::StageKind::Pocket,
+                provinces: vec![ProvinceId(1), ProvinceId(2)],
+            }]
+        },
         |a| a.fallback = vec![ProvinceId(0); sim::MAX_LINE + 1],
+        |a| a.area = Some(vec![]),
+        |a| a.area = Some(vec![ProvinceId(2), ProvinceId(1)]),
+        |a| a.area = Some(vec![ProvinceId(99)]),
     ];
     for (k, breaking) in broken.into_iter().enumerate() {
         let mut state = good.clone();

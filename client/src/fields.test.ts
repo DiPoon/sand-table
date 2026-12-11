@@ -104,6 +104,12 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
   }
 }
 
+/**
+ * Fields the store leaves out on purpose: an area is a ProvinceLine only to reuse the message,
+ * and its kind is always UNSPECIFIED (docs/attack-lines-plan.md section 5.11).
+ */
+const IGNORED = /\.area\.kind$/;
+
 /** The paths of the fields of a message that make no difference to what take makes of it. */
 function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
   const m = filled(desc);
@@ -113,7 +119,7 @@ function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
   let tried = 0;
   changeEach(desc, m, desc.name, (path) => {
     tried++;
-    if (result() === was) missing.push(path);
+    if (result() === was && !IGNORED.test(path)) missing.push(path);
   });
   expect(tried).toBeGreaterThan(0);
   return missing;

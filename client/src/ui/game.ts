@@ -221,14 +221,14 @@ export class Game {
     const faction = this.store.factionId;
     this.hl.armies = this.store.armies.map((a) => {
       const pending = this.plans.pendingLines(a.id);
-      if (pending.offensives) {
-        const all = { front: [], offensives: pending.offensives, fallback: [] };
-        pending.offensives = withoutReached(all, this.store, faction).offensives;
+      if (pending.stages) {
+        const all = { front: [], stages: pending.stages, fallback: [] };
+        pending.stages = withoutReached(all, this.store, faction).stages;
       }
       return {
         id: a.id,
         faction,
-        lines: withoutReached({ front: a.front, offensives: a.offensives, fallback: a.fallback }, this.store, faction),
+        lines: withoutReached({ front: a.front, stages: a.stages, fallback: a.fallback }, this.store, faction),
         pending,
       };
     });

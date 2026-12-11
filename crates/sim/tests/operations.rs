@@ -6,8 +6,8 @@
 
 use sim::testkit::{add_army, add_division, edge, empty_world, grid, province};
 use sim::{
-    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, RejectReason, State,
-    World,
+    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, RejectReason, Stage,
+    State, World,
 };
 
 fn faction(n: u8) -> FactionId {
@@ -367,18 +367,18 @@ fn operation_orders_are_checked() {
     assert_eq!(check(&mut engine, 1, lake), Err(RejectReason::InvalidLine));
     let twice = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2, 3, 2])],
+        lines: vec![Stage::line(line(&[2, 3, 2]))],
     };
     assert_eq!(check(&mut engine, 1, twice), Err(RejectReason::InvalidLine));
     // 다른 줄끼리는 겹쳐도 된다.
     let stages = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]), line(&[2, 3])],
+        lines: vec![Stage::line(line(&[2])), Stage::line(line(&[2, 3]))],
     };
     assert_eq!(check(&mut engine, 1, stages), Ok(()));
     let empty_stage = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]), vec![]],
+        lines: vec![Stage::line(line(&[2])), Stage::line(vec![])],
     };
     assert_eq!(
         check(&mut engine, 1, empty_stage),
@@ -386,7 +386,7 @@ fn operation_orders_are_checked() {
     );
     let too_many = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]); 9],
+        lines: vec![Stage::line(line(&[2])); 9],
     };
     assert_eq!(
         check(&mut engine, 1, too_many),
@@ -437,7 +437,7 @@ fn offensive(f: u8, army: ArmyId, lines: &[&[usize]]) -> Command {
             army,
             lines: lines
                 .iter()
-                .map(|line| line.iter().copied().map(p).collect())
+                .map(|line| Stage::line(line.iter().copied().map(p).collect()))
                 .collect(),
         },
     )
@@ -497,10 +497,10 @@ fn an_offensive_takes_its_line_and_stops() {
         assert_eq!(state.controller(p(q)), Some(faction(1)));
     }
     let now = army(&state, a);
-    assert_eq!(now.offensives.len(), 1, "the first line is done");
+    assert_eq!(now.stages.len(), 1, "the first line is done");
     assert_eq!(
-        now.offensives[0],
-        second.iter().copied().map(p).collect::<Vec<_>>()
+        now.stages[0],
+        Stage::line(second.iter().copied().map(p).collect())
     );
     assert_eq!(front_of(&state, a), first, "the front came along");
     // 두 번째 공세선은 아무도 차지하지 않는다.

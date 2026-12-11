@@ -69,7 +69,9 @@ pub use id::{
 pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
+pub use state::{
+    Army, Division, Execution, FactionState, Mode, ProvinceState, Role, Stage, StageKind, State,
+};
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
@@ -79,5 +81,6 @@ pub use world::{
 ///
 /// 다른 번호로 쓴 명령 로그와 스냅샷은 재생할 수 없다. 1은 옛 Go 엔진과 같은 규칙이고,
 /// 2에서 작전 계층(operations-plan.md의 A)이, 3에서 돌파사단과 진영의 예비 병력, 날마다의
-/// 증원(m2-plan.md)이 들어왔다.
-pub const SIM_VERSION: u32 = 3;
+/// 증원(m2-plan.md)이, 4에서 전선을 그 모양으로 만드는 공세선과 지역 점령, 전부 취소
+/// (attack-lines-plan.md)가 들어왔다.
+pub const SIM_VERSION: u32 = 4;

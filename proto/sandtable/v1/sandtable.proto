@@ -35,6 +35,7 @@ message Command {
     SetFallbackLine set_fallback_line = 13;
     SetExecution set_execution = 14;
     SetCommander set_commander = 15;
+    CancelOrders cancel_orders = 16;
   }
 }
 
@@ -52,12 +53,21 @@ message SetFrontLine {
   repeated uint32 provinces = 2;
 }
 
+// A stage's kind (docs/attack-lines-plan.md section 5.11).
+enum LineKind {
+  LINE_KIND_UNSPECIFIED = 0;
+  LINE_KIND_LINE = 1;   // offensive line: take the ground up to it
+  LINE_KIND_POCKET = 2; // take a pocket; provinces holds the one province pointed at
+}
+
 // Provinces in the order they were drawn.
 message ProvinceLine {
   repeated uint32 provinces = 1;
+  LineKind kind = 2; // set for a stage; UNSPECIFIED in ArmyView.area
 }
 
-// All the army's offensive lines; the first is the one to take now.
+// All the army's stages (offensive lines and pockets, still named "lines" on the
+// wire); the first is the one to carry out now.
 message SetOffensiveLines {
   uint32 army_id = 1;
   repeated ProvinceLine lines = 2;
@@ -91,6 +101,11 @@ message SetExecution {
 message SetCommander {
   uint32 army_id = 1;
   uint32 commander = 2; // commander ID, 0 = none
+}
+
+// Clear all the army's lines and stages; after the order delay its divisions stop.
+message CancelOrders {
+  uint32 army_id = 1;
 }
 
 message StartMatch {}
@@ -176,6 +191,7 @@ message Province {
   bool hub = 6; // supply hub
   uint32 state = 7; // state ID, 0 = none
   int32 vp = 8; // victory points
+  bool coast = 9; // land touching the sea or the edge of the map
 }
 
 message Edge {
@@ -239,8 +255,9 @@ message ArmyView {
   ExecutionMode mode = 5;
   uint64 ready_tick = 6; // follows its lines from this tick on
   repeated uint32 front = 7;
-  repeated ProvinceLine offensives = 8;
+  repeated ProvinceLine offensives = 8; // the stages; the first is the one carried out now
   repeated uint32 fallback = 9;
+  ProvinceLine area = 10; // the first stage's ground to take; missing until the server sets it, never empty
 }
 
 message Snapshot {
@@ -295,6 +312,8 @@ enum RejectReason {
   REJECT_REASON_NOT_YOUR_ARMY = 8;
   REJECT_REASON_INVALID_LINE = 9; // impassable province, or one province twice in a line
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
+  REJECT_REASON_OPEN_LINE = 11; // an offensive line's end touches neither the front nor the edge of the map
+  REJECT_REASON_NOT_TRAPPED = 12; // the pocket pointed at stays tied to the enemy's mainland
 }
 
 message CommandResult {

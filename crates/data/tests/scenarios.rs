@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "b64909146b4244ad1377e5fea0c8bab21b84eb4f48b632c99d12e3fefdd3452a"
+        "31687da654a741735ed0e96ef0be0d68b45a8f11bae7e53b7635e82d66b181d1"
     );
 }
 
@@ -270,6 +270,7 @@ fn committed_scenarios_fill_every_field() {
             x,
             y,
             hub,
+            coast,
             region,
             victory_points,
             edges,
@@ -283,6 +284,8 @@ fn committed_scenarios_fill_every_field() {
             mark("province.y", y > 0);
             mark("province.hub true", hub);
             mark("province.hub false", !hub);
+            mark("province.coast true", coast);
+            mark("province.coast false", !coast);
             mark("province.region", region.is_some());
             mark("province.victory_points", victory_points > 0);
             mark("province.edges", !edges.is_empty());

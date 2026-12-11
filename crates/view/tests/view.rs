@@ -144,7 +144,7 @@ fn operations(world: &World, state: &State) -> Vec<Command> {
         if !beyond.is_empty() {
             commands.push(order(Order::SetOffensiveLines {
                 army: army.id,
-                lines: vec![beyond.into_iter().take(3).collect()],
+                lines: vec![sim::Stage::line(beyond.into_iter().take(3).collect())],
             }));
         }
         let executing = if army.id.0 % 2 == 1 {

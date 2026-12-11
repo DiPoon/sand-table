@@ -85,7 +85,7 @@ impl Division {
 pub enum Execution {
     /// 전선 지키기. 처음 값이다.
     Hold,
-    /// 공세: 첫 공세선으로 나아간다.
+    /// 공격: 맨 앞 단계(공세선이나 지역 점령)를 실행한다.
     Offensive,
     /// 물러나기: 물러날 선으로 간다.
     Fallback,
@@ -134,10 +134,55 @@ pub struct Army {
     pub redeploy: bool,
     /// 전선: 맡은 접촉 프로빈스. 번호의 오름차순.
     pub front: Vec<ProvinceId>,
-    /// 공세선들. 맨 앞이 지금 것이고, 줄 안은 그은 순서다.
-    pub offensives: Vec<Vec<ProvinceId>>,
+    /// 단계들(attack-lines-plan.md §5.2): 공세선과 지역 점령이 내린 순서대로 늘어선다.
+    /// 맨 앞이 지금 것이다.
+    pub stages: Vec<Stage>,
     /// 물러날 선. 그은 순서.
     pub fallback: Vec<ProvinceId>,
+    /// 맨 앞 단계의 구역: 차지할 칸들, 번호의 오름차순(attack-lines-plan.md §5.4).
+    ///
+    /// `None`은 "아직 정하지 않음"이다. 빈 목록과 다르다: 빈 목록은 "모두 우리 땅"을 공허하게
+    /// 만족해 공세가 곧바로 끝나 버린다(§8). 정한 구역이 비면 그 단계를 건너뛰므로, 있으면
+    /// 늘 비어 있지 않다.
+    pub area: Option<Vec<ProvinceId>>,
+    /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
+    pub halt: bool,
+}
+
+/// 단계의 종류(attack-lines-plan.md §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageKind {
+    /// 공세선: 전선을 그 모양으로 만들 때까지 공격한다. 줄은 그은 칸들이다.
+    Line,
+    /// 지역 점령: 지목한 칸이 든 갇힌 땅을 모두 차지한다. 줄은 지목한 칸 하나다.
+    Pocket,
+}
+
+/// 군의 명령 하나: 종류와 프로빈스의 줄.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// 종류.
+    pub kind: StageKind,
+    /// 공세선은 그은 순서의 칸들(같은 칸이 여러 번 들 수 있다), 지역 점령은 지목한 칸 하나.
+    pub provinces: Vec<ProvinceId>,
+}
+
+impl Stage {
+    /// 공세선 단계.
+    pub fn line(provinces: Vec<ProvinceId>) -> Self {
+        Self {
+            kind: StageKind::Line,
+            provinces,
+        }
+    }
+
+    /// 지역 점령 단계.
+    pub fn pocket(province: ProvinceId) -> Self {
+        Self {
+            kind: StageKind::Pocket,
+            provinces: Vec::from([province]),
+        }
+    }
 }
 
 /// 진영 하나의 동적 상태(m2-plan.md §6.6).

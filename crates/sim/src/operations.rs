@@ -19,7 +19,7 @@ use crate::command::{Order, RejectReason};
 use crate::front;
 use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::path::Pathfinder;
-use crate::state::{Army, Division, Execution, ProvinceState, State};
+use crate::state::{Army, Division, Execution, ProvinceState, StageKind, State};
 use crate::world::World;
 
 /// 한 줄에 담을 수 있는 프로빈스의 수(§5.12).
@@ -92,37 +92,42 @@ pub(crate) fn check(
         .army(army)
         .filter(|a| a.faction == faction)
         .ok_or(RejectReason::NotYourArmy)?;
-    let lines: &[Vec<ProvinceId>] = match order {
+    let lines: Vec<&Vec<ProvinceId>> = match order {
         Order::Move { .. } => unreachable!("사단에 내리는 명령은 엔진이 따로 본다"),
         Order::SetFrontLine { provinces, .. } | Order::SetFallbackLine { provinces, .. } => {
-            core::slice::from_ref(provinces)
+            Vec::from([provinces])
         }
         Order::SetOffensiveLines { lines, .. } => {
-            if lines.len() > MAX_OFFENSIVE_LINES || lines.iter().any(Vec::is_empty) {
+            let malformed = lines.len() > MAX_OFFENSIVE_LINES
+                || lines.iter().any(|stage| match stage.kind {
+                    StageKind::Line => stage.provinces.is_empty(),
+                    StageKind::Pocket => stage.provinces.len() != 1,
+                });
+            if malformed {
                 return Err(RejectReason::Malformed);
             }
-            lines
+            lines.iter().map(|stage| &stage.provinces).collect()
         }
-        Order::SetExecution { .. } => &[],
+        Order::SetExecution { .. } | Order::CancelOrders { .. } => Vec::new(),
         Order::SetCommander { commander, .. } => {
             if commander.is_some_and(|c| c.index() >= world.commanders.len()) {
                 return Err(RejectReason::UnknownCommander);
             }
-            &[]
+            Vec::new()
         }
     };
     if lines.iter().any(|line| line.len() > MAX_LINE) {
         return Err(RejectReason::Malformed);
     }
     let count = world.provinces.len();
-    if lines.iter().flatten().any(|p| p.index() >= count) {
+    if lines.iter().copied().flatten().any(|p| p.index() >= count) {
         return Err(RejectReason::UnknownProvince);
     }
-    for line in lines {
+    for line in &lines {
         if line.iter().any(|&p| !world.passable(p)) {
             return Err(RejectReason::InvalidLine);
         }
-        let mut sorted = line.clone();
+        let mut sorted: Vec<ProvinceId> = (*line).clone();
         sorted.sort_unstable();
         if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(RejectReason::InvalidLine);
@@ -162,8 +167,8 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         }
         Order::SetOffensiveLines { lines, .. } => {
             let army = &mut armies[index];
-            let changed = *lines != army.offensives;
-            army.offensives.clone_from(lines);
+            let changed = *lines != army.stages;
+            army.stages.clone_from(lines);
             (changed, false)
         }
         Order::SetFallbackLine {
@@ -196,6 +201,8 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
             armies[index].commander = *commander;
             (false, false)
         }
+        // 전부 취소는 C4에서 채운다.
+        Order::CancelOrders { .. } => (false, false),
     };
     let army = &mut armies[index];
     if lines_or_execution {
@@ -329,9 +336,16 @@ fn candidates(world: &World, provinces: &[ProvinceState], army: &Army) -> Vec<Pr
     match army.executing {
         Execution::Hold => front::line_up_provinces(world, &army.front),
         Execution::Offensive => army
-            .offensives
+            .stages
             .first()
-            .map(|line| line.iter().filter(|p| !ours(p)).copied().collect())
+            .map(|stage| {
+                stage
+                    .provinces
+                    .iter()
+                    .filter(|p| !ours(p))
+                    .copied()
+                    .collect()
+            })
             .unwrap_or_default(),
         Execution::Fallback => army.fallback.iter().filter(ours).copied().collect(),
     }
@@ -484,14 +498,16 @@ pub(crate) fn end_offensives(state: &mut State) {
             continue;
         }
         let faction = army.faction;
-        let reached = army.offensives.first().map(|line| {
-            line.iter()
+        let reached = army.stages.first().map(|stage| {
+            stage
+                .provinces
+                .iter()
                 .all(|p| provinces[p.index()].controller == Some(faction))
         });
         match reached {
             Some(false) => continue,
             Some(true) => {
-                army.offensives.remove(0);
+                army.stages.remove(0);
             }
             None => {}
         }
@@ -529,7 +545,7 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
         let in_battle = division.attack_role.is_some() || division.defense_role.is_some();
         let mut planning = i64::from(division.planning);
         let waiting = army.executing == Execution::Hold
-            && !army.offensives.is_empty()
+            && !army.stages.is_empty()
             && division.post == Some(division.location)
             && division.path.is_empty()
             && !division.retreating

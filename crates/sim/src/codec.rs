@@ -20,15 +20,18 @@ use sha2::{Digest, Sha256};
 
 use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
-use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
+use crate::state::{
+    Army, Division, Execution, FactionState, Mode, ProvinceState, Role, Stage, StageKind, State,
+};
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
-/// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7).
-const FORMAT: u32 = 3;
+/// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
+/// 멈춤 표시가, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
+const FORMAT: u32 = 4;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -358,6 +361,46 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
     Ok(line)
 }
 
+/// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령.
+pub fn stage_kind_code(kind: StageKind) -> u8 {
+    match kind {
+        StageKind::Line => 0,
+        StageKind::Pocket => 1,
+    }
+}
+
+/// [`stage_kind_code`]의 반대. 모르는 번호면 `None`이다.
+pub fn stage_kind_from_code(code: u8) -> Option<StageKind> {
+    match code {
+        0 => Some(StageKind::Line),
+        1 => Some(StageKind::Pocket),
+        _ => None,
+    }
+}
+
+/// 단계들: 개수 뒤에 단계마다 종류와 줄.
+fn encode_stages(encoder: &mut Encoder, stages: &[Stage]) {
+    encoder.write_len(stages.len());
+    for stage in stages {
+        encoder.u8(stage_kind_code(stage.kind));
+        encode_line(encoder, &stage.provinces);
+    }
+}
+
+fn decode_stages(d: &mut Decoder<'_>, what: &'static str) -> Result<Vec<Stage>, DecodeError> {
+    // 단계 하나는 적어도 5바이트다(종류 1 + 줄의 길이 4).
+    let count = d.read_len(5)?;
+    let mut stages = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = stage_kind_from_code(d.u8()?).ok_or(DecodeError::Invalid(what))?;
+        stages.push(Stage {
+            kind,
+            provinces: decode_line(d)?,
+        });
+    }
+    Ok(stages)
+}
+
 impl State {
     /// 정규 인코딩을 `encoder`에 쓴다.
     pub fn encode(&self, encoder: &mut Encoder) {
@@ -435,8 +478,8 @@ impl State {
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군 하나는 적어도 34바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4).
-        let army_count = d.read_len(34)?;
+        // 군 하나는 적어도 36바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4 + 1 + 1).
+        let army_count = d.read_len(36)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -562,8 +605,10 @@ impl Army {
             ready_tick,
             redeploy,
             front,
-            offensives,
+            stages,
             fallback,
+            area,
+            halt,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -574,11 +619,13 @@ impl Army {
         encoder.u64(*ready_tick);
         encoder.bool(*redeploy);
         encode_line(encoder, front);
-        encoder.write_len(offensives.len());
-        for line in offensives {
-            encode_line(encoder, line);
-        }
+        encode_stages(encoder, stages);
         encode_line(encoder, fallback);
+        encoder.bool(area.is_some());
+        if let Some(area) = area {
+            encode_line(encoder, area);
+        }
+        encoder.bool(*halt);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Army, DecodeError> {
@@ -592,12 +639,14 @@ impl Army {
         let ready_tick = d.u64()?;
         let redeploy = d.bool()?;
         let front = decode_line(d)?;
-        let count = d.read_len(4)?;
-        let mut offensives = Vec::with_capacity(count);
-        for _ in 0..count {
-            offensives.push(decode_line(d)?);
-        }
+        let stages = decode_stages(d, "army stage kind")?;
         let fallback = decode_line(d)?;
+        let area = if d.bool()? {
+            Some(decode_line(d)?)
+        } else {
+            None
+        };
+        let halt = d.bool()?;
         Ok(Army {
             id,
             faction,
@@ -608,8 +657,10 @@ impl Army {
             ready_tick,
             redeploy,
             front,
-            offensives,
+            stages,
             fallback,
+            area,
+            halt,
         })
     }
 }
@@ -637,10 +688,7 @@ impl Command {
             }
             Order::SetOffensiveLines { army, lines } => {
                 encoder.u32(army.0);
-                encoder.write_len(lines.len());
-                for line in lines {
-                    encode_line(encoder, line);
-                }
+                encode_stages(encoder, lines);
             }
             Order::SetExecution {
                 army,
@@ -655,6 +703,7 @@ impl Command {
                 encoder.u32(army.0);
                 encoder.u16(commander_code(*commander));
             }
+            Order::CancelOrders { army } => encoder.u32(army.0),
         }
     }
 
@@ -670,15 +719,10 @@ impl Command {
                 army: ArmyId(d.u32()?),
                 provinces: decode_line(d)?,
             },
-            3 => {
-                let army = ArmyId(d.u32()?);
-                let count = d.read_len(4)?;
-                let mut lines = Vec::with_capacity(count);
-                for _ in 0..count {
-                    lines.push(decode_line(d)?);
-                }
-                Order::SetOffensiveLines { army, lines }
-            }
+            3 => Order::SetOffensiveLines {
+                army: ArmyId(d.u32()?),
+                lines: decode_stages(d, "command stage kind")?,
+            },
             4 => Order::SetFallbackLine {
                 army: ArmyId(d.u32()?),
                 provinces: decode_line(d)?,
@@ -692,6 +736,9 @@ impl Command {
             6 => Order::SetCommander {
                 army: ArmyId(d.u32()?),
                 commander: CommanderId::new(d.u16()?),
+            },
+            7 => Order::CancelOrders {
+                army: ArmyId(d.u32()?),
             },
             _ => return Err(DecodeError::Invalid("command kind")),
         };
@@ -946,6 +993,7 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         x,
         y,
         hub,
+        coast,
         region,
         victory_points,
         edges,
@@ -956,6 +1004,7 @@ fn encode_province(e: &mut Encoder, province: &Province) {
     e.i32(*x);
     e.i32(*y);
     e.bool(*hub);
+    e.bool(*coast);
     e.u16(region.map_or(0, RegionId::get));
     e.i32(*victory_points);
     e.write_len(edges.len());

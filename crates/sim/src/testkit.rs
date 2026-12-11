@@ -141,6 +141,7 @@ pub fn province(key: String) -> Province {
         x: 0,
         y: 0,
         hub: false,
+        coast: false,
         region: None,
         victory_points: 0,
         edges: Vec::new(),
@@ -175,6 +176,7 @@ pub fn empty_world(scenario: &str) -> World {
 }
 
 /// `width × height` 격자. 프로빈스는 40km 간격의 평지이고, 세로 띠로 진영마다 나눈다.
+/// 둘레의 칸이 해안(지도의 끝)이다.
 /// 진영마다 띠의 프로빈스 7개에 하나꼴로 보급 허브를 두고, 사단을 띠에 고루 놓는다.
 pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction: usize) -> World {
     let mut world = empty_world(&format!("grid-{width}x{height}"));
@@ -190,6 +192,8 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
             let mut p = province(format!("g{id:05}"));
             p.x = i32::try_from(x * 100).expect("격자는 작다");
             p.y = i32::try_from(y * 100).expect("격자는 작다");
+            // 둘레의 칸은 지도의 끝과 맞닿았다(attack-lines-plan.md §5.10).
+            p.coast = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
             // 이웃은 번호 순: 위, 왼쪽, 오른쪽, 아래.
             if y > 0 {
                 p.edges.push(edge(id - width));

@@ -169,7 +169,7 @@ pub(crate) fn follow(
         }
         let running_line = match army.executing {
             Execution::Hold => None,
-            Execution::Offensive => army.offensives.first(),
+            Execution::Offensive => army.stages.first().map(|stage| &stage.provinces),
             Execution::Fallback => Some(&army.fallback),
         };
         let line_touched = running_line.is_some_and(|line| {
