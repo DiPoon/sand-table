@@ -9,7 +9,7 @@ use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
 use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
-use crate::state::{Execution, StageKind, State};
+use crate::state::{Execution, Notice, StageKind, State, Wait};
 use crate::world::World;
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
@@ -91,13 +91,20 @@ impl State {
             {
                 return fail("army area");
             }
-            // 기다림은 공격 중에 맨 앞 단계가 지역 점령일 때만 선다.
-            let pocket_first = army
-                .stages
-                .first()
-                .is_some_and(|s| s.kind == StageKind::Pocket);
-            if army.waiting() && (army.executing != Execution::Offensive || !pocket_first) {
+            // 기다림은 공격 중에, 땅을 아직 정하지 않은 맨 앞 단계가 그 까닭의 종류일 때만 선다.
+            // 땅은 기다리지 않는 공격에만 있다.
+            let first = army.stages.first().map(|s| s.kind);
+            let waits_fit = match army.notice {
+                Some(Notice::Waiting(Wait::NotTrapped)) => first == Some(StageKind::Pocket),
+                Some(Notice::Waiting(Wait::LineNotReady)) => first == Some(StageKind::Line),
+                _ => true,
+            };
+            let offensive = army.executing == Execution::Offensive;
+            if !waits_fit || (army.waiting() && (!offensive || army.area.is_some())) {
                 return fail("army waiting");
+            }
+            if army.area.is_some() && (!offensive || army.stages.is_empty()) {
+                return fail("army area");
             }
         }
 

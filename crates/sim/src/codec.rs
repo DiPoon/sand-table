@@ -22,7 +22,7 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
 use crate::state::{
     Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
-    State,
+    State, Stop, Wait,
 };
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
@@ -362,25 +362,30 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
     Ok(line)
 }
 
-/// 군의 알림의 번호: 0 없음, 1 끝이 떨어짐, 2 갇히기를 기다림, 3 다시 열림.
+/// 군의 알림의 번호: 0 없음, 1 끝이 떨어져 멈춤, 2 갇히기를 기다림, 3 다시 열려 멈춤,
+/// 4 다른 군의 땅을 기다림, 5 남은 땅에 닿을 수 없어 멈춤.
 fn notice_code(notice: Option<Notice>) -> u8 {
     match notice {
         None => 0,
-        Some(Notice::LineCut) => 1,
-        Some(Notice::NotTrapped) => 2,
-        Some(Notice::Reopened) => 3,
+        Some(Notice::Stopped(Stop::LineCut)) => 1,
+        Some(Notice::Waiting(Wait::NotTrapped)) => 2,
+        Some(Notice::Stopped(Stop::Reopened)) => 3,
+        Some(Notice::Waiting(Wait::LineNotReady)) => 4,
+        Some(Notice::Stopped(Stop::CutOff)) => 5,
     }
 }
 
 /// [`notice_code`]의 반대. 모르는 번호면 `None`(바깥)이다.
 fn notice_from_code(code: u8) -> Option<Option<Notice>> {
-    match code {
-        0 => Some(None),
-        1 => Some(Some(Notice::LineCut)),
-        2 => Some(Some(Notice::NotTrapped)),
-        3 => Some(Some(Notice::Reopened)),
-        _ => None,
-    }
+    Some(match code {
+        0 => None,
+        1 => Some(Notice::Stopped(Stop::LineCut)),
+        2 => Some(Notice::Waiting(Wait::NotTrapped)),
+        3 => Some(Notice::Stopped(Stop::Reopened)),
+        4 => Some(Notice::Waiting(Wait::LineNotReady)),
+        5 => Some(Notice::Stopped(Stop::CutOff)),
+        _ => return None,
+    })
 }
 
 /// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령.

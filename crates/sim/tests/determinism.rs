@@ -190,7 +190,7 @@ fn every_field_survives_a_round_trip() {
         fallback: vec![ProvinceId(9)],
         area: Some(vec![ProvinceId(10), ProvinceId(11)]),
         halt: true,
-        notice: Some(sim::Notice::LineCut),
+        notice: Some(sim::Notice::Waiting(sim::Wait::LineNotReady)),
     });
     // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
     state.factions[1].reserve = 5678;

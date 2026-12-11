@@ -270,6 +270,8 @@ enum ArmyNotice {
   ARMY_NOTICE_STOPPED_LINE_CUT = 1; // the offensive line's end no longer touches the front or the edge of the map
   ARMY_NOTICE_WAITING_NOT_TRAPPED = 2; // the pocket pointed at is not cut off yet: it holds its front and waits
   ARMY_NOTICE_STOPPED_REOPENED = 3; // the pocket being taken is tied to the enemy's mainland again
+  ARMY_NOTICE_WAITING_LINE_NOT_READY = 4; // the line's end lies on ground another army has yet to take: it holds its front and waits
+  ARMY_NOTICE_STOPPED_CUT_OFF = 5; // none of the ground left to take touches ours: nothing can be attacked
 }
 
 message Snapshot {
@@ -322,7 +324,7 @@ enum RejectReason {
   REJECT_REASON_QUEUE_FULL = 6;
   REJECT_REASON_MATCH_NOT_STARTED = 7;
   REJECT_REASON_NOT_YOUR_ARMY = 8;
-  REJECT_REASON_INVALID_LINE = 9; // impassable province, or one province twice in a line
+  REJECT_REASON_INVALID_LINE = 9; // impassable province, one province twice in a front or fallback line, or an offensive line with a gap
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
   REJECT_REASON_OPEN_LINE = 11; // an offensive line's end touches neither the front nor the edge of the map
   REJECT_REASON_NOT_TRAPPED = 12; // the pocket pointed at stays tied to the enemy's mainland

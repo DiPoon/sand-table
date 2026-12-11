@@ -615,6 +615,10 @@ pub enum ArmyNotice {
     WaitingNotTrapped = 2,
     /// the pocket being taken is tied to the enemy's mainland again
     StoppedReopened = 3,
+    /// the line's end lies on ground another army has yet to take: it holds its front and waits
+    WaitingLineNotReady = 4,
+    /// none of the ground left to take touches ours: nothing can be attacked
+    StoppedCutOff = 5,
 }
 impl ArmyNotice {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -627,6 +631,8 @@ impl ArmyNotice {
             Self::StoppedLineCut => "ARMY_NOTICE_STOPPED_LINE_CUT",
             Self::WaitingNotTrapped => "ARMY_NOTICE_WAITING_NOT_TRAPPED",
             Self::StoppedReopened => "ARMY_NOTICE_STOPPED_REOPENED",
+            Self::WaitingLineNotReady => "ARMY_NOTICE_WAITING_LINE_NOT_READY",
+            Self::StoppedCutOff => "ARMY_NOTICE_STOPPED_CUT_OFF",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -636,6 +642,8 @@ impl ArmyNotice {
             "ARMY_NOTICE_STOPPED_LINE_CUT" => Some(Self::StoppedLineCut),
             "ARMY_NOTICE_WAITING_NOT_TRAPPED" => Some(Self::WaitingNotTrapped),
             "ARMY_NOTICE_STOPPED_REOPENED" => Some(Self::StoppedReopened),
+            "ARMY_NOTICE_WAITING_LINE_NOT_READY" => Some(Self::WaitingLineNotReady),
+            "ARMY_NOTICE_STOPPED_CUT_OFF" => Some(Self::StoppedCutOff),
             _ => None,
         }
     }
@@ -710,7 +718,7 @@ pub enum RejectReason {
     QueueFull = 6,
     MatchNotStarted = 7,
     NotYourArmy = 8,
-    /// impassable province, or one province twice in a line
+    /// impassable province, one province twice in a front or fallback line, or an offensive line with a gap
     InvalidLine = 9,
     UnknownCommander = 10,
     /// an offensive line's end touches neither the front nor the edge of the map

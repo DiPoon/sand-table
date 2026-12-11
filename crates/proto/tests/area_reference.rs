@@ -20,8 +20,8 @@ use std::path::PathBuf;
 use prost::Message;
 use sim::area::{self, OpenLine, Pocket};
 use sim::testkit::reference::REGENERATE;
-use sim::testkit::{edge, grid, province};
-use sim::{FactionId, ProvinceId, World};
+use sim::testkit::{add_army, edge, grid, province};
+use sim::{Engine, FactionId, ProvinceId, Stage, State, World};
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -97,6 +97,8 @@ struct Board {
     world: World,
     lines: Vec<(FactionId, Vec<ProvinceId>)>,
     pockets: Vec<(FactionId, ProvinceId)>,
+    /// 예상 모습을 견줄 판: 진영 1의 군들의 상태와, 볼 (군의 칸 번호, k). 없으면 `None`.
+    projections: Option<(State, Vec<(usize, usize)>)>,
 }
 
 fn ours(world: World, lines: Vec<Vec<ProvinceId>>) -> Board {
@@ -104,6 +106,7 @@ fn ours(world: World, lines: Vec<Vec<ProvinceId>>) -> Board {
         world,
         lines: lines.into_iter().map(|l| (faction(1), l)).collect(),
         pockets: Vec::new(),
+        projections: None,
     }
 }
 
@@ -228,6 +231,7 @@ fn boards() -> Vec<Board> {
     out.push(Board {
         world,
         lines: Vec::new(),
+        projections: None,
         pockets: [(7, 0), (7, 4), (2, 2), (5, 1)]
             .iter()
             .map(|&(x, y)| (faction(1), ProvinceId::from_index(y * w + x)))
@@ -317,6 +321,7 @@ fn boards() -> Vec<Board> {
     let mut board = Board {
         lines: Vec::new(),
         pockets: Vec::new(),
+        projections: None,
         world,
     };
     let world = &board.world;
@@ -342,7 +347,65 @@ fn boards() -> Vec<Board> {
         }
     }
     out.push(board);
+    out.push(projection_board());
     out
+}
+
+/// 예상 모습 P(A, k)를 견줄 판: 진영이 셋이고(진영 2의 수도는 위, 진영 3의 수도는 아래), 아무도
+/// 통제하지 않는 칸이 하나 있다. 진영 1의 군 셋: 1군은 둘째 줄의 길을 실행 중이고(땅을 정해
+/// 두었다), 2군은 다섯째 줄의 길과 가운데의 지목을 걸어 두었고, 3군은 열 7의 공세선을 걸어 두었다.
+fn projection_board() -> Board {
+    let mut world = grid(10, 6, 3, 0);
+    world.scenario = "projection".to_string();
+    let rows = [
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA.....",
+        "AAAAA..-..",
+        "AAAAACCCCC",
+        "AAAAACCCCC",
+    ];
+    for (y, row) in rows.iter().enumerate() {
+        for (x, ch) in row.chars().enumerate() {
+            world.initial_control[y * 10 + x] = match ch {
+                'A' => Some(faction(1)),
+                'C' => Some(faction(3)),
+                '-' => None,
+                _ => Some(faction(2)),
+            };
+        }
+    }
+    world.factions[1].capital = Some(ProvinceId::from_index(9));
+    world.factions[2].capital = Some(ProvinceId::from_index(59));
+    let armies: Vec<sim::ArmyId> = (0..3)
+        .map(|k| add_army(&mut world, 0, &format!("A{k}")))
+        .collect();
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(1);
+    let road = |y: usize| -> Stage {
+        let walk: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, y)).collect();
+        Stage::line(cells(10, &walk))
+    };
+    let first = road(1);
+    let control = world.initial_control.clone();
+    let ground = area::line_ground(&world, &control, faction(1), &first.provinces);
+    let a = &mut state.armies[armies[0].index().unwrap()];
+    a.stages = vec![first];
+    a.executing = sim::Execution::Offensive;
+    a.area = Some(ground);
+    state.armies[armies[1].index().unwrap()].stages =
+        vec![road(4), Stage::pocket(ProvinceId::from_index(2 * 10 + 7))];
+    let column: Vec<(usize, usize)> = (0..6).map(|y| (7, y)).collect();
+    state.armies[armies[2].index().unwrap()].stages = vec![Stage::line(cells(10, &column))];
+    Board {
+        world,
+        lines: Vec::new(),
+        pockets: Vec::new(),
+        projections: Some((
+            state,
+            vec![(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1)],
+        )),
+    }
 }
 
 fn ids(list: &[ProvinceId]) -> String {
@@ -397,7 +460,56 @@ fn board_json(board: &Board) -> String {
         )
         .unwrap();
     }
-    out.push_str("\n  ]\n}\n");
+    out.push_str("\n  ]");
+    if let Some((state, cases)) = &board.projections {
+        out.push_str(",\n  \"armies\": [");
+        for (k, army) in state.armies.iter().enumerate() {
+            let stages: Vec<String> = army
+                .stages
+                .iter()
+                .map(|stage| {
+                    let kind = match stage.kind {
+                        sim::StageKind::Line => "line",
+                        sim::StageKind::Pocket => "pocket",
+                    };
+                    format!(
+                        "{{\"kind\": \"{kind}\", \"provinces\": {}}}",
+                        ids(&stage.provinces)
+                    )
+                })
+                .collect();
+            let area = army.area.as_ref().map_or("null".to_string(), |a| ids(a));
+            let executing = i32::from(proto::convert::execution_message(army.executing));
+            let sep = if k == 0 { "\n" } else { ",\n" };
+            write!(
+                out,
+                "{sep}    {{\"id\": {}, \"faction\": {}, \"executing\": {executing}, \"stages\": [{}], \"area\": {area}}}",
+                army.id.0,
+                army.faction.get(),
+                stages.join(", ")
+            )
+            .unwrap();
+        }
+        out.push_str("\n  ],\n  \"projections\": [");
+        for (k, &(index, upto)) in cases.iter().enumerate() {
+            let army = &state.armies[index];
+            let picture = area::projection(world, state, army.faction, index, &army.stages, upto);
+            let owners: Vec<String> = picture
+                .iter()
+                .map(|c| c.map_or(0, FactionId::get).to_string())
+                .collect();
+            let sep = if k == 0 { "\n" } else { ",\n" };
+            write!(
+                out,
+                "{sep}    {{\"army\": {}, \"k\": {upto}, \"control\": [{}]}}",
+                army.id.0,
+                owners.join(",")
+            )
+            .unwrap();
+        }
+        out.push_str("\n  ]");
+    }
+    out.push_str("\n}\n");
     out
 }
 

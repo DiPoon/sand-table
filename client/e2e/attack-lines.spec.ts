@@ -4,9 +4,10 @@
 // ending in enemy land is refused with an alert; the line is taken and the
 // front ends on it; a road out to the sea and back, with the pocket beside it
 // set to follow, runs on by itself; "cancel all" stops an army; a division's
-// own order is taken back; the other side sees none of it; and a line whose
-// end is cut when its turn comes is called off and says so. Screenshots go to
-// test-results/screens.
+// own order is taken back; the other side sees none of it; a line whose end
+// the enemy cut before its turn is called off and says so; and a line whose
+// end lies on ground another army has yet to take waits for it. Screenshots go
+// to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -344,8 +345,9 @@ test.describe.serial("attack lines", () => {
     await expect(a.locator('.army[data-army="2"] .army-exec')).toHaveText("지역 점령");
     await shot(a, "attack-5a-road-taken");
     await runUntil(a, b, "g.store.army(2).executing === 1 && g.store.army(2).stages.length === 0");
-    const pocketArea = await a.evaluate((q) => (window as any).sandtable.store.static && q, plan4!.pocket);
-    expect(await g<number>(a, `g.store.provinces[${pocketArea}].controller`)).toBe(1);
+    // The road and the whole pocket are ours, and nothing was called off on the way.
+    expect(await g<boolean>(a, `${JSON.stringify(plan4!.cells)}.every(p => g.store.provinces[p].controller === 1)`)).toBe(true);
+    expect(await g<number>(a, "g.store.army(2).notice")).toBe(0);
     await shot(a, "attack-5b-pocket-taken");
 
     // ---- 6. Cancel all while it runs: the lines go at once, the divisions stop after the delay ----
@@ -408,10 +410,64 @@ test.describe.serial("attack lines", () => {
     expect(await g<number>(b, "g.areasOf(1).length + g.areasOf(2).length + g.areasOf(3).length")).toBe(0);
     await shot(b, "attack-7c-other-side");
 
-    // ---- A line whose end is cut when its turn comes is called off, and says so (issue #29's comments) ----
-    // Army 2 sets a line to the sea; army 1 sets one that starts inside the ground army 2 will take.
-    // Army 1 alone is started: its end still lies in enemy land, so the plan broke. It stops, its
-    // stages go, it holds its front, and the player is told.
+    // ---- 9. The enemy pushes the cell beside a set line's end: started, the line is called off (issue #29) ----
+    // A cell X of ours on the 2nd Army's front with no division of ours in it, an enemy cell S whose
+    // only neighbour of ours is X, and an enemy division next to X. The line goes from S to the
+    // sea. Before it is started, that enemy division takes X: S's end now lies in enemy land.
+    const theirs = await b.evaluate(() =>
+      (window as any).sandtable.store.divisions.filter((d: any) => d.own && !d.retreating).map((d: any) => ({ id: d.id, at: d.province })),
+    );
+    await a.locator('.army[data-army="2"]').click();
+    const push = await a.evaluate((theirs: { id: number; at: number }[]) => {
+      const w = window as any;
+      const g = w.sandtable;
+      const A = w.sandtableArea;
+      const st = w.t.st();
+      const f = g.store.factionId;
+      const control = w.t.control();
+      const ours = (p: number) => control[p] === f;
+      const occupied = new Set(g.store.divisions.filter((d: any) => d.own).flatMap((d: any) => [d.province, ...d.path]));
+      for (const x of g.store.army(2).front) {
+        if (occupied.has(x)) continue;
+        const enemy = theirs.find((d) => st.neighbours[x].includes(d.at) && !ours(d.at));
+        if (!enemy) continue;
+        for (const sCell of st.neighbours[x]) {
+          if (ours(sCell) || !st.passable(sCell) || st.provinces[sCell].coast) continue;
+          if (st.neighbours[sCell].filter(ours).length !== 1) continue;
+          const line = w.t.toSea(sCell, control);
+          if (!line || line.length < 3 || A.checkLine(st, control, f, line)) continue;
+          return { x, enemy: enemy.id, line };
+        }
+      }
+      return null;
+    }, theirs);
+    if (push) {
+      await clearToasts(a);
+      await focus(a, [push.x, ...push.line]);
+      await a.keyboard.press("g");
+      await drag(a, await sitesOf(a, push.line));
+      await a.keyboard.press("Escape");
+      await runUntil(a, b, "g.store.army(2).stages.length === 1", 30_000);
+      await shot(a, "attack-9a-line-set");
+      await b.evaluate(([id, x]) => (window as any).sandtable.session.move(id, x), [push.enemy, push.x]);
+      await runUntil(a, b, `g.store.provinces[${push.x}].controller !== 1`, 60_000);
+      await shot(a, "attack-9b-enemy-pushed");
+      await a.getByRole("button", { name: "공세 시작" }).click();
+      await runUntil(a, b, "g.store.army(2).notice === 1", 30_000);
+      expect(await g<number>(a, "g.store.army(2).stages.length")).toBe(0);
+      expect(await g<number>(a, "g.store.army(2).executing")).toBe(1);
+      await expect(a.locator(".toast", { hasText: "계획이 틀어졌습니다" })).toBeVisible();
+      await expect(a.locator('.army[data-army="2"] .army-wait')).toHaveText("공세 취소됨: 끝이 떨어짐");
+      await shot(a, "attack-9c-called-off");
+    } else {
+      console.log("scene 9: no cell for the enemy to push on this map and run; skipped");
+    }
+
+    // ---- 8. A line whose end lies on ground another army has yet to take waits for it (issue #29) ----
+    // Army 2 sets a line to the sea; army 1 sets one that starts inside the ground army 2 will take
+    // (taken: the end joins once army 2's line is done). Army 1 alone is started: its end still lies
+    // in enemy land, so it holds its front and waits, and says so. Once army 2 has taken the ground,
+    // army 1 goes by itself.
     await a.locator('.army[data-army="2"]').click();
     const pair = await a.evaluate(() => {
       const w = window as any;
@@ -432,13 +488,14 @@ test.describe.serial("attack lines", () => {
           if (st.provinces[e].coast || st.neighbours[e].some(ours)) continue;
           const reach = w.t.toSea(e, after);
           if (reach && reach.length >= 2 && !A.checkLine(st, after, f, [e, ...reach.slice(1)])) {
-            return { line, reach: [e, ...reach.slice(1)] };
+            return { line, area, reach: [e, ...reach.slice(1)] };
           }
         }
       }
       return null;
     });
     expect(pair, "a line for army 2 and one for army 1 that starts in its ground").not.toBeNull();
+    await withdraw(a, b, pair!.area);
     await clearToasts(a);
     await focus(a, [...pair!.line, ...pair!.reach]);
     await a.keyboard.press("g");
@@ -450,11 +507,15 @@ test.describe.serial("attack lines", () => {
     expect(await g<number>(a, "g.linesOf(1).stages.length")).toBe(1);
     await shot(a, "attack-8a-line-set-on-the-other-armys-ground");
     await a.getByRole("button", { name: "공세 시작" }).click();
-    await runUntil(a, b, "g.store.army(1).notice === 1", 30_000);
-    expect(await g<number>(a, "g.store.army(1).stages.length")).toBe(0);
-    expect(await g<number>(a, "g.store.army(1).executing")).toBe(1);
-    await expect(a.locator(".toast", { hasText: "계획이 틀어졌습니다" })).toBeVisible();
-    await expect(a.locator('.army[data-army="1"] .army-wait')).toHaveText("공세 취소됨: 끝이 떨어짐");
-    await shot(a, "attack-8b-called-off");
+    await runUntil(a, b, "g.store.army(1).notice === 4", 30_000);
+    expect(await g<number>(a, "g.store.army(1).stages.length")).toBe(1);
+    await expect(a.locator(".toast", { hasText: "다른 군이 아직 차지하지 않은 땅" })).toBeVisible();
+    await expect(a.locator('.army[data-army="1"] .army-wait')).toHaveText("다른 공세를 기다림");
+    await shot(a, "attack-8b-waits-for-the-other-army");
+    // Army 2 goes; once its ground reaches army 1's end, army 1 starts by itself.
+    await a.locator('.army[data-army="2"]').click();
+    await a.getByRole("button", { name: "공세 시작" }).click();
+    await runUntil(a, b, "g.store.army(1).notice === 0 && g.store.army(1).area !== null", 150_000);
+    await shot(a, "attack-8c-goes-once-joined");
   });
 });

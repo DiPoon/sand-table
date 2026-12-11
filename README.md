@@ -53,7 +53,7 @@ bin/sandtable-server --in-memory                                     # 파일에
 | 드래그, 휠 | 지도 이동, 확대/축소 (도구가 켜져 있으면 가운데 버튼 드래그) |
 | `Space`, `1`~`5`, `Esc` | 일시정지/재개, 배속(호스트만), 도구 끄기·선택 해제 |
 
-도구 하나하나의 동작은 [docs/README.md](docs/README.md#실행)에 있다. 공세선·지역 점령·전부 취소(PR #29의 일감) 이전 빌드로 기록한 방(`var/`)은 복구되지 않으니 옮기거나 지운다(예: `mv var var-before-attack-lines`).
+도구 하나하나의 동작은 [docs/README.md](docs/README.md#실행)에 있다. 공세선·지역 점령·전부 취소(이슈 #29) 이전 빌드로 기록한 방(`var/`)은 복구되지 않으니 옮기거나 지운다(예: `mv var var-before-attack-lines`).
 
 테스트:
 

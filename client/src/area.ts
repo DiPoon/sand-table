@@ -165,6 +165,7 @@ function search(g: Ground, start: number, goal: number | null): number[] | null 
   const n = g.st.provinces.length;
   const slot = (p: number, touched: boolean) => p * 2 + (touched ? 1 : 0);
   const best: (Cost | undefined)[] = new Array(n * 2);
+  // The state before each on the cheapest way; -1 for the start and for states not reached.
   const previous: number[] = new Array(n * 2).fill(-1);
   const queue = new Queue();
   const target = goal ?? start;
@@ -202,7 +203,7 @@ function search(g: Ground, start: number, goal: number | null): number[] | null 
   if (arrived < 0) return null;
   let at = arrived;
   const path = [at >> 1];
-  while (at !== startSlot) {
+  while (previous[at] >= 0) {
     at = previous[at];
     path.push(at >> 1);
   }

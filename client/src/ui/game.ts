@@ -288,7 +288,7 @@ export class Game {
     for (const a of this.store.armies) {
       const before = this.notices.get(a.id) ?? ArmyNotice.UNSPECIFIED;
       if (!quiet && a.notice !== ArmyNotice.UNSPECIFIED && a.notice !== before) {
-        const stopped = a.notice !== ArmyNotice.WAITING_NOT_TRAPPED;
+        const stopped = a.notice !== ArmyNotice.WAITING_NOT_TRAPPED && a.notice !== ArmyNotice.WAITING_LINE_NOT_READY;
         this.toasts.show(S.noticeToast[a.notice](a.name), stopped ? "error" : "info", stopped ? 9000 : 6000);
       }
       this.notices.set(a.id, a.notice);
@@ -488,8 +488,10 @@ export class Game {
     } else {
       done = stroke.finish();
     }
-    // An offensive line whose ends do not join is not sent: the alert says why (section 5.3).
-    const fault = done?.lines.stages ? this.stageFault(stroke.army, done.lines.stages) : null;
+    // An offensive line whose ends do not join is not sent: the alert says why (section 5.3). It
+    // comes first, before "too long" (section 5.13), so a line cut at 256 provinces is checked too.
+    const drawn = done?.lines.stages ?? (stroke.tool === "offensive" && stroke.provinces.length > 0 ? stroke.stages() : null);
+    const fault = drawn ? this.stageFault(stroke.army, drawn) : null;
     if (fault) this.toasts.show(fault, "error");
     else if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
     else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");

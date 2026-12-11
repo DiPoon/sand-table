@@ -188,7 +188,8 @@ fn search(
     let n = ground.world.provinces.len();
     let slot = |p: ProvinceId, touched: bool| p.index() * 2 + usize::from(touched);
     let mut best: Vec<Option<Cost>> = vec![None; n * 2];
-    let mut previous: Vec<usize> = vec![usize::MAX; n * 2];
+    // 상태마다 가장 싼 길에서 바로 앞의 상태. 출발 상태와 닿지 않은 상태는 `None`이다.
+    let mut previous: Vec<Option<usize>> = vec![None; n * 2];
     let mut queue: BinaryHeap<Reverse<(Cost, ProvinceId, bool)>> = BinaryHeap::new();
     let target = goal.unwrap_or(start);
 
@@ -233,17 +234,16 @@ fn search(
             let to = slot(next, flag);
             if best[to].is_none_or(|known| value < known) {
                 best[to] = Some(value);
-                previous[to] = at;
+                previous[to] = Some(at);
                 queue.push(Reverse((value, next, flag)));
             }
         }
     }
     // 도착 상태에서 출발 상태까지 거슬러 오른다.
     let mut at = arrived?;
-    let start_slot = slot(begin.0, begin.1);
     let mut path = vec![ProvinceId::from_index(at / 2)];
-    while at != start_slot {
-        at = previous[at];
+    while let Some(back) = previous[at] {
+        at = back;
         path.push(ProvinceId::from_index(at / 2));
     }
     path.reverse();
@@ -260,7 +260,7 @@ pub fn line_area(
     faction: FactionId,
     line: &[ProvinceId],
 ) -> Vec<ProvinceId> {
-    shape(world, control, faction, line, false)
+    shape(world, control, faction, line, Keep::Foreign)
 }
 
 /// 공세선을 실행할 때 서버가 정해 두는 땅: [`line_area`]에 그 안의 우리 칸(선이 지나는 칸,
@@ -275,28 +275,34 @@ pub fn line_ground(
     faction: FactionId,
     line: &[ProvinceId],
 ) -> Vec<ProvinceId> {
-    shape(world, control, faction, line, true)
+    shape(world, control, faction, line, Keep::All)
 }
 
-/// [`line_area`]와 [`line_ground`]의 몸통. `ours_too`면 선, 닫는 길, 다각형 안의 우리 칸도 넣는다.
+/// [`shape`]가 선, 닫는 길, 다각형 안에서 어떤 칸을 넣는가.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// 남의 칸만([`line_area`]).
+    Foreign,
+    /// 통행할 수 있는 칸 모두, 우리 칸도([`line_ground`]).
+    All,
+}
+
+/// [`line_area`]와 [`line_ground`]의 몸통. 매달린 칸은 어느 쪽이든 남의 칸만이다.
 fn shape(
     world: &World,
     control: &Control,
     faction: FactionId,
     line: &[ProvinceId],
-    ours_too: bool,
+    which: Keep,
 ) -> Vec<ProvinceId> {
     let ground = Ground {
         world,
         control,
         faction,
     };
-    let keep = |p: ProvinceId| {
-        if ours_too {
-            world.passable(p)
-        } else {
-            ground.foreign(p)
-        }
+    let keep = |p: ProvinceId| match which {
+        Keep::All => world.passable(p),
+        Keep::Foreign => ground.foreign(p),
     };
     let n = world.provinces.len();
     let mut taken = vec![false; n];

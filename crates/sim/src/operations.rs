@@ -21,12 +21,14 @@ use crate::command::{Order, RejectReason};
 use crate::front;
 use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::path::Pathfinder;
-use crate::state::{Army, Division, Execution, Notice, ProvinceState, Stage, StageKind, State};
+use crate::state::{
+    Army, Division, Execution, Notice, ProvinceState, Stage, StageKind, State, Stop, Wait,
+};
 use crate::world::World;
 
 /// 한 줄에 담을 수 있는 프로빈스의 수(§5.12).
 pub const MAX_LINE: usize = 256;
-/// 공세선을 이을 수 있는 단계의 수(§5.12).
+/// 군 하나가 걸어 둘 수 있는 단계(공세선과 지역 점령)의 수(§5.12).
 pub const MAX_OFFENSIVE_LINES: usize = 8;
 
 /// 지휘관이 군의 사단에 주는 다섯 수치(§5.7). 군의 사단이 `army_size`보다 많으면 비율만큼
@@ -316,7 +318,7 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
 /// 계획이 틀어져 멈췄다는 알림은 플레이어가 그 군에 단계, 실행, 전부 취소를 내리면 지운다.
 /// 기다리는 중이라는 알림(갇히기를 기다림)은 그대로 둔다: 지금도 기다리는 중이다.
 fn clear_stop_notice(army: &mut Army) {
-    if matches!(army.notice, Some(Notice::LineCut | Notice::Reopened)) {
+    if matches!(army.notice, Some(Notice::Stopped(_))) {
         army.notice = None;
     }
 }
@@ -338,13 +340,27 @@ pub(crate) fn deploy(
     }
     count_members(world, state, scratch);
     let tick = state.tick;
+    // 맨 앞 단계를 시작할 군마다 그 군의 예상 모습 P(A, 0)(끝이 이어졌는지, 받을 때의 판정).
+    // 군을 고치기 전에 상태 전체를 읽어 둔다.
+    let pictures: Vec<Option<Vec<Option<FactionId>>>> = state
+        .armies
+        .iter()
+        .enumerate()
+        .map(|(index, army)| {
+            let starting = tick >= army.ready_tick
+                && army.redeploy
+                && army.executing == Execution::Offensive
+                && army.area.is_none();
+            starting.then(|| area::projection(world, state, army.faction, index, &army.stages, 0))
+        })
+        .collect();
     let State {
         provinces,
         divisions,
         armies,
         ..
     } = state;
-    // 구역과 갇힘은 이 틱의 통제자로 정한다(§5.4). 정할 군이 있을 때만 뽑는다.
+    // 땅과 갇힘은 이 틱의 통제자로 정한다(§5.4). 정할 군이 있을 때만 뽑는다.
     let mut control: Option<Vec<Option<FactionId>>> = None;
     for (index, army) in armies.iter_mut().enumerate() {
         if tick < army.ready_tick {
@@ -363,10 +379,10 @@ pub(crate) fn deploy(
                 }
             }
         }
-        if army.redeploy && army.executing == Execution::Offensive {
+        if let Some(picture) = &pictures[index] {
             let control = control
                 .get_or_insert_with(|| provinces.iter().map(|p| p.controller).collect::<Vec<_>>());
-            settle(world, control, army);
+            settle(world, control, picture, army);
         }
         if army.redeploy {
             army.redeploy = false;
@@ -430,33 +446,46 @@ fn count_members(world: &World, state: &State, scratch: &mut OperationsScratch) 
         }));
 }
 
-/// 공격 중인 군이 맨 앞 단계를 시작할 수 있는지 보고 구역을 정한다(attack-lines-plan.md
-/// §5.2, §5.4). 2.2a에서 "다시 나눠야 함" 표시가 선 공격 중인 군마다, 자리를 나누기 전에 부른다.
-/// 구역을 이미 정한 군은 건드리지 않는다(치는 중에 틀어졌는지는 [`end_stages`]가 본다).
+/// 공격 중인 군이 맨 앞 단계를 시작할 수 있는지 보고 땅을 정한다(attack-lines-plan.md
+/// §5.2, §5.4). 2.2a에서 "다시 나눠야 함" 표시가 선 공격 중인 군 가운데 땅을 아직 정하지 않은
+/// 군마다, 자리를 나누기 전에 부른다. `picture`는 그 군의 예상 모습 P(A, 0)이다.
 ///
-/// - 공세선: 끝이 이어졌으면 그때의 통제자로 땅([`area::line_ground`])을 정한다. 끝이 떨어졌으면
-///   계획이 틀어진 것이다([`broken`]).
-/// - 지역 점령: 지목한 칸이 든 땅이 갇혔으면 그 땅이 구역이다. 아직 갇히지 않았으면 전선을
+/// - 계획이 틀어졌으면([`broken`]) [`on_broken`].
+/// - 공세선: 끝이 지금의 통제자로도 이어졌으면 그때의 통제자로 땅([`area::line_ground`])을
+///   정한다. 예상 모습에서만 이어졌으면(다른 군이 아직 차지하지 않은 땅에 끝이 닿았다) 전선을
+///   지키며 기다린다.
+/// - 지역 점령: 지목한 칸이 든 땅이 갇혔으면 그 땅이 땅이다. 아직 갇히지 않았으면 전선을
 ///   지키며 기다린다(제안 15).
 /// - 차지할 남의 칸이 없는 단계(우리 땅에 그은 선, 이미 차지한 칸의 지목)는 건너뛰고 다음
 ///   단계를 본다.
-fn settle(world: &World, control: &[Option<FactionId>], army: &mut Army) {
+fn settle(
+    world: &World,
+    control: &[Option<FactionId>],
+    picture: &[Option<FactionId>],
+    army: &mut Army,
+) {
     let faction = army.faction;
     while army.area.is_none() {
         let Some(stage) = army.stages.first() else {
             return;
         };
-        if let Some(why) = broken(world, control, army) {
+        if let Some(why) = broken(world, control, picture, army) {
             on_broken(army, why);
             return;
         }
         let area = match stage.kind {
-            StageKind::Line => area::line_ground(world, control, faction, &stage.provinces),
+            StageKind::Line => {
+                if area::check_line(world, control, faction, &stage.provinces).is_err() {
+                    army.notice = Some(Notice::Waiting(Wait::LineNotReady));
+                    return;
+                }
+                area::line_ground(world, control, faction, &stage.provinces)
+            }
             StageKind::Pocket => match area::pocket(world, control, faction, stage.provinces[0]) {
                 area::Pocket::Ours => Vec::new(),
                 area::Pocket::Trapped(area) => area,
                 area::Pocket::Mainland => {
-                    army.notice = Some(Notice::NotTrapped);
+                    army.notice = Some(Notice::Waiting(Wait::NotTrapped));
                     return;
                 }
             },
@@ -467,6 +496,10 @@ fn settle(world: &World, control: &[Option<FactionId>], army: &mut Army) {
         }
         army.area = Some(area);
         army.notice = None;
+        // 정한 땅에 칠 칸이 없으면(남은 칸이 우리 땅과 맞닿지 않는다) 그것도 틀어진 것이다.
+        if let Some(why) = broken(world, control, picture, army) {
+            on_broken(army, why);
+        }
     }
 }
 
@@ -475,30 +508,51 @@ fn settle(world: &World, control: &[Option<FactionId>], army: &mut Army) {
 // 사용자가 정했다(이슈 #29의 총괄 댓글 둘, 2026-12-11): 원래 계획과 틀어졌을 때 군은 미리 받은
 // 임무를 그대로 따르지 않고 알림을 띄우고 명령을 취소한다. 조금 밀린 것은 임무 안의 일이다(A).
 // 나중에 이 기준을 군단장의 자율성 옵션과 지휘관의 성향으로 조절할 수 있게 한다(이번에는 하지
-// 않는다). 그때 고칠 곳이 이 세 함수다.
+// 않는다, 이슈 #32). 그때 고칠 곳이 이 세 함수다.
 
-/// 맨 앞 단계의 계획이 틀어졌는가. 틀어졌으면 그 까닭이다.
+/// 맨 앞 단계의 계획이 틀어졌는가. 틀어졌으면 그 까닭이다. `control`은 지금의 통제자, `picture`는
+/// 그 군의 예상 모습 P(A, 0)이다(공세선만 쓴다).
 ///
-/// - 공세선: 실행할 차례에, 또는 치는 중에, 끝이 우리 땅(전선)이나 지도의 끝과 떨어졌다(받을
-///   때의 판정 [`area::check_line`]이 더는 서지 않는다). 선과 그 안쪽에서 우리 칸을 잃었어도
-///   끝이 이어져 있으면 틀어진 것이 아니다: 그 칸도 정해 둔 땅이라 되찾는다.
+/// - 공세선: 실행할 차례에, 또는 치는 중에, 받을 때의 판정([`area::check_line`]을 예상 모습에서)이
+///   더는 서지 않는다. 선과 그 안쪽에서 우리 칸을 잃었어도 끝이 이어져 있으면 틀어진 것이 아니다:
+///   그 칸도 정해 둔 땅이라 되찾는다.
 /// - 지역 점령: 치는 중에 그 땅의 남은 칸이 더는 갇힌 땅이 아니다. 차례가 왔는데 아직 갇히지
 ///   않은 것은 틀어진 것이 아니다(아직 때가 아니다, [`settle`]에서 기다린다).
-fn broken(world: &World, control: &[Option<FactionId>], army: &Army) -> Option<Notice> {
+/// - 땅을 정해 치는 중인데, 남은 남의 칸 가운데 우리 땅과 맞닿은 것이 하나도 없다(칠 수 있는
+///   칸이 없어 군이 그대로 서 버린다).
+fn broken(
+    world: &World,
+    control: &[Option<FactionId>],
+    picture: &[Option<FactionId>],
+    army: &Army,
+) -> Option<Stop> {
     let stage = army.stages.first()?;
     let faction = army.faction;
+    let ours = |p: ProvinceId| control[p.index()] == Some(faction);
     match (stage.kind, &army.area) {
-        (StageKind::Line, _) => area::check_line(world, control, faction, &stage.provinces)
-            .err()
-            .map(|_| Notice::LineCut),
+        (StageKind::Line, _) => {
+            if area::check_line(world, picture, faction, &stage.provinces).is_err() {
+                return Some(Stop::LineCut);
+            }
+        }
         (StageKind::Pocket, Some(area)) => {
             let lumps = area::Lumps::new(world, control, faction);
-            area.iter()
-                .any(|&p| control[p.index()] != Some(faction) && !lumps.trapped(p))
-                .then_some(Notice::Reopened)
+            if area.iter().any(|&p| !ours(p) && !lumps.trapped(p)) {
+                return Some(Stop::Reopened);
+            }
         }
-        (StageKind::Pocket, None) => None,
+        (StageKind::Pocket, None) => {}
     }
+    let area = army.area.as_ref()?;
+    let reachable = |p: ProvinceId| {
+        world
+            .province(p)
+            .edges
+            .iter()
+            .any(|e| world.passable(e.to) && ours(e.to))
+    };
+    let left: Vec<ProvinceId> = area.iter().copied().filter(|&p| !ours(p)).collect();
+    (!left.is_empty() && !left.iter().any(|&p| reachable(p))).then_some(Stop::CutOff)
 }
 
 /// 계획이 틀어졌다: 그 공세를 멈추고, 걸어 둔 공세 명령(공세선과 지역 점령의 단계)을 모두 지우고,
@@ -507,11 +561,11 @@ fn broken(world: &World, control: &[Option<FactionId>], army: &Army) -> Option<N
 ///
 /// 다른 갈래(계획서의 처음 제안 10): 그래도 실행한다(구역은 선이 지나는 칸뿐이고, 다가가기가
 /// 있어야 한다). 앞의 총괄 댓글의 갈래: 단계를 남기고 기다렸다가 끝이 이어지면 이어서 한다.
-fn on_broken(army: &mut Army, why: Notice) {
+fn on_broken(army: &mut Army, why: Stop) {
     army.stages.clear();
     army.area = None;
     army.executing = Execution::Hold;
-    army.notice = Some(why);
+    army.notice = Some(Notice::Stopped(why));
     army.redeploy = true;
 }
 
@@ -745,18 +799,32 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
 ///
 /// 1. 단계가 하나도 없으면 곧바로 끝난다.
 /// 2. 구역을 정했고 그 칸이 모두 우리 땅이면 그 단계를 목록에서 빼고 [`after_stage`]로 간다.
-/// 3. 이 틱에 통제자가 바뀐 칸이 있고(`captured`) 구역을 정해 치는 중이면, 계획이 틀어졌는지
-///    본다([`broken`]). 틀어졌으면 [`on_broken`].
+/// 3. 이 틱에 통제자가 바뀐 칸이 있고(`captured`) 땅을 정해 치는 중이면, 그 군의 예상 모습
+///    P(A, 0)과 지금의 통제자로 계획이 틀어졌는지 본다([`broken`]). 틀어졌으면 [`on_broken`].
 ///
 /// 구역을 아직 정하지 않은 동안(지연 중, 기다리는 중)은 끝났는지 보지 않는다: 빈 구역이 "모두
 /// 우리 땅"을 공허하게 만족해 공세가 곧바로 끝나 버리기 때문이다(§8). 끝나거나 멈춘 군은 자리를
 /// 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
 pub(crate) fn end_stages(world: &World, state: &mut State, captured: bool) {
-    let mut control: Option<Vec<Option<FactionId>>> = None;
+    // 치는 중인 군마다 예상 모습 P(A, 0). 통제자가 바뀐 틱에만, 군을 고치기 전에 읽어 둔다.
+    let pictures: Vec<Option<Vec<Option<FactionId>>>> = state
+        .armies
+        .iter()
+        .enumerate()
+        .map(|(index, army)| {
+            let check = captured && army.attacking();
+            check.then(|| area::projection(world, state, army.faction, index, &army.stages, 0))
+        })
+        .collect();
+    let control: Vec<Option<FactionId>> = if pictures.iter().any(Option::is_some) {
+        state.provinces.iter().map(|p| p.controller).collect()
+    } else {
+        Vec::new()
+    };
     let State {
         provinces, armies, ..
     } = state;
-    for army in armies.iter_mut() {
+    for (index, army) in armies.iter_mut().enumerate() {
         if army.executing != Execution::Offensive {
             continue;
         }
@@ -780,12 +848,10 @@ pub(crate) fn end_stages(world: &World, state: &mut State, captured: bool) {
             army.redeploy = true;
             continue;
         }
-        if captured && !army.waiting() {
-            let control = control
-                .get_or_insert_with(|| provinces.iter().map(|p| p.controller).collect::<Vec<_>>());
-            if let Some(why) = broken(world, control, army) {
-                on_broken(army, why);
-            }
+        if let Some(picture) = &pictures[index]
+            && let Some(why) = broken(world, &control, picture, army)
+        {
+            on_broken(army, why);
         }
     }
 }

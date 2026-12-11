@@ -12,8 +12,8 @@ use std::fmt;
 
 use sim::{
     ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Notice,
-    Order, Province, ProvinceId, Region, River, Stage, StageKind, Terrain, UnitType, UnitTypeId,
-    World,
+    Order, Province, ProvinceId, Region, River, Stage, StageKind, Stop, Terrain, UnitType,
+    UnitTypeId, Wait, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -166,9 +166,11 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
 pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
     match notice {
         None => pb::ArmyNotice::Unspecified,
-        Some(Notice::LineCut) => pb::ArmyNotice::StoppedLineCut,
-        Some(Notice::NotTrapped) => pb::ArmyNotice::WaitingNotTrapped,
-        Some(Notice::Reopened) => pb::ArmyNotice::StoppedReopened,
+        Some(Notice::Stopped(Stop::LineCut)) => pb::ArmyNotice::StoppedLineCut,
+        Some(Notice::Waiting(Wait::NotTrapped)) => pb::ArmyNotice::WaitingNotTrapped,
+        Some(Notice::Stopped(Stop::Reopened)) => pb::ArmyNotice::StoppedReopened,
+        Some(Notice::Waiting(Wait::LineNotReady)) => pb::ArmyNotice::WaitingLineNotReady,
+        Some(Notice::Stopped(Stop::CutOff)) => pb::ArmyNotice::StoppedCutOff,
     }
 }
 
@@ -176,9 +178,11 @@ pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
 fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
     match pb::ArmyNotice::try_from(value).map_err(|_| WireError("army notice"))? {
         pb::ArmyNotice::Unspecified => Ok(None),
-        pb::ArmyNotice::StoppedLineCut => Ok(Some(Notice::LineCut)),
-        pb::ArmyNotice::WaitingNotTrapped => Ok(Some(Notice::NotTrapped)),
-        pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Reopened)),
+        pb::ArmyNotice::StoppedLineCut => Ok(Some(Notice::Stopped(Stop::LineCut))),
+        pb::ArmyNotice::WaitingNotTrapped => Ok(Some(Notice::Waiting(Wait::NotTrapped))),
+        pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Stopped(Stop::Reopened))),
+        pb::ArmyNotice::WaitingLineNotReady => Ok(Some(Notice::Waiting(Wait::LineNotReady))),
+        pb::ArmyNotice::StoppedCutOff => Ok(Some(Notice::Stopped(Stop::CutOff))),
     }
 }
 

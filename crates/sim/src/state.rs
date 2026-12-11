@@ -147,28 +147,46 @@ pub struct Army {
     pub area: Option<Vec<ProvinceId>>,
     /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
     pub halt: bool,
-    /// 플레이어에게 알릴 것(이슈 #29의 총괄 댓글 둘, attack-lines-plan.md "계획과 달라진 점").
-    /// [`Notice::NotTrapped`]는 지금 기다리는 중이고, 나머지 둘은 계획이 틀어져 공세를 멈추고
-    /// 단계를 지웠다는 것이다. 플레이어가 그 군에 단계나 실행이나 전부 취소를 내리면 지운다.
+    /// 공세가 지금 어떤지 플레이어에게 알릴 것(이슈 #29의 총괄 댓글 둘, attack-lines-plan.md
+    /// "계획과 달라진 점"). 기다리는 중([`Notice::Waiting`])이거나, 계획이 틀어져 멈췄다
+    /// ([`Notice::Stopped`]). 멈췄다는 알림은 플레이어가 그 군에 단계나 실행이나 전부 취소를
+    /// 내리면 지운다.
     pub notice: Option<Notice>,
 }
 
 /// 군이 플레이어에게 알리는 것. 화면이 군 카드와 알림에 쓴다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    /// 공세선의 끝이 전선이나 지도의 끝과 떨어져(실행할 차례에, 또는 치는 중에) 공세를 멈추고
-    /// 걸어 둔 단계를 모두 지웠다.
-    LineCut,
-    /// 차례가 온 지역 점령의 땅이 아직 갇히지 않아, 전선을 지키며 기다린다.
+    /// 맨 앞 단계의 때가 아직 오지 않아 전선을 지키며 기다린다. 때가 오면 저절로 시작한다.
+    Waiting(Wait),
+    /// 계획이 틀어져 공세를 멈추고 걸어 둔 단계를 모두 지웠다. 저절로 다시 시작하지 않는다.
+    Stopped(Stop),
+}
+
+/// 기다리는 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 지목한 땅이 아직 갇히지 않았다(attack-lines-plan.md 제안 15).
     NotTrapped,
-    /// 점령하던 땅이 다시 적의 본토와 이어져 공세를 멈추고 걸어 둔 단계를 모두 지웠다.
+    /// 공세선의 끝이 다른 군이 아직 차지하지 않은 땅에 닿아 있다(예상 모습에서는 이어졌다).
+    LineNotReady,
+}
+
+/// 멈춘 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// 공세선의 끝이 예상 모습에서도 전선이나 지도의 끝과 떨어졌다.
+    LineCut,
+    /// 점령하던 땅이 다시 적의 본토와 이어졌다.
     Reopened,
+    /// 땅에 남은 칸이 있는데 그 어느 것도 우리 땅과 맞닿지 않아 칠 수 없다.
+    CutOff,
 }
 
 impl Army {
-    /// 지역 점령이 갇히기를 기다리는 중인가.
+    /// 맨 앞 단계의 때를 기다리는 중인가.
     pub fn waiting(&self) -> bool {
-        self.notice == Some(Notice::NotTrapped)
+        matches!(self.notice, Some(Notice::Waiting(_)))
     }
 
     /// 단계를 실제로 치고 있는가: 공격이고, 구역을 정했고, 기다리지 않는다.

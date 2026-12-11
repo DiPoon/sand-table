@@ -3,7 +3,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, refusedLine, stageAreas } from "./area";
+import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, projection, refusedLine, stageAreas } from "./area";
 import { Execution, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { type Stage, StaticInfo } from "./store";
 
@@ -15,6 +15,8 @@ interface Board {
   control: number[];
   lines: { faction: number; provinces: number[]; check: "ok" | "end" | "closing"; closing: number[] | null; area: number[] }[];
   pockets: { faction: number; province: number; kind: "ours" | "trapped" | "mainland"; area: number[] }[];
+  armies?: { id: number; faction: number; executing: number; stages: Stage[]; area: number[] | null }[];
+  projections?: { army: number; k: number; control: number[] }[];
 }
 
 const boards = readdirSync(DIR)
@@ -24,7 +26,7 @@ const boards = readdirSync(DIR)
 
 describe("the preview takes the ground the server takes", () => {
   it("has the boards", () => {
-    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "road", "tail", "wedge", "wedge-bridge"]);
+    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "projection", "road", "tail", "wedge", "wedge-bridge"]);
   });
 
   for (const name of boards) {
@@ -42,6 +44,12 @@ describe("the preview takes the ground the server takes", () => {
         const at = `${name} pocket ${p.province}`;
         expect(found.kind, at).toBe(p.kind);
         expect(found.kind === "trapped" ? found.area : [], at).toEqual(p.area);
+      }
+      // The projected picture P(A, k) over several armies (one running with its area set).
+      const armies: ArmyStages[] = (board.armies ?? []).map((a) => ({ id: a.id, executing: a.executing as Execution, stages: a.stages, area: a.area }));
+      for (const p of board.projections ?? []) {
+        const army = armies.find((a) => a.id === p.army)!;
+        expect(projection(st, board.control, 1, armies, p.army, army.stages, p.k), `${name} P(${p.army}, ${p.k})`).toEqual(p.control);
       }
     });
   }
