@@ -1,5 +1,7 @@
 //! `rules.yaml`과 `units.yaml`: 규칙의 상수, 지형, 장비 종류, 유닛 타입.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use sim::{
@@ -281,19 +283,21 @@ fn equipment_from(files: &[EquipmentFile], keys: &Keys) -> Result<Vec<EquipmentK
 }
 
 /// 장비 종류의 키 → 수량 표를 장비 종류 번호 순의 목록으로 바꾼다. 적지 않은 종류는 0이다.
-/// 모르는 키나 범위 밖의 수량은 오류다. `what`은 오류 문구에 쓴다(`unit type "infantry"`).
+/// 모르는 키나 범위 밖의 수량은 오류다. `field`는 파일의 필드 이름(`equipment`, `stockpile`),
+/// `what`은 그 필드를 가진 것(`unit type "infantry"`)이고, 둘 다 오류 문구에 쓴다.
 pub(crate) fn amounts(
-    table: &std::collections::BTreeMap<String, i64>,
+    table: &BTreeMap<String, i64>,
     keys: &Keys,
     limit: i64,
-    what: std::fmt::Arguments<'_>,
+    field: &str,
+    what: fmt::Arguments<'_>,
 ) -> Result<Vec<i64>, LoadError> {
     let mut list = vec![0; keys.len()];
     let mut p = Problems::default();
     for (key, &amount) in table {
         match keys.get(key) {
             Some(index) => {
-                p.range(&format!("equipment.{key}"), amount, 0, limit);
+                p.range(&format!("{field}.{key}"), amount, 0, limit);
                 list[index] = amount;
             }
             None => {
@@ -341,6 +345,7 @@ fn unit_types_from(
             &u.equipment,
             equipment_keys,
             100_000,
+            "equipment",
             format_args!("unit type {:?}", u.id),
         )?;
 

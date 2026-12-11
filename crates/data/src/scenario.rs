@@ -12,7 +12,7 @@ use crate::error::Problems;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
 use crate::map::MapKeys;
-use crate::rules::RuleKeys;
+use crate::rules::{RuleKeys, amounts};
 
 /// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
 pub(crate) fn build(
@@ -46,10 +46,11 @@ pub(crate) fn build(
         let mut p = Problems::default();
         p.range("manpower", f.manpower, 0, 1_000_000_000);
         p.finish(format_args!("faction {:?}", f.id))?;
-        let stockpile = crate::rules::amounts(
+        let stockpile = amounts(
             &f.stockpile,
             &rule_keys.equipment,
             1_000_000_000,
+            "stockpile",
             format_args!("faction {:?}", f.id),
         )?;
         list[index] = Some(Faction {

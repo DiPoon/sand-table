@@ -353,20 +353,39 @@ fn a_short_pool_goes_to_the_lower_number_first() {
     }
 }
 
-/// 날이 바뀌는 틱에 인력이 0이 된 사단은 되살아나지 않는다.
+/// 날이 바뀌는 틱에 인력이 0이 된 사단은 되살아나지 않는다. 보급이 닿는 사단이 틱 24의
+/// 전투로 소멸하게 한다(보급 0의 소모로 죽는 사단은 보급 조건만으로도 받지 못하므로, 그것으로는
+/// "살아 있는 사단만 받는다"를 볼 수 없다).
 #[test]
 fn a_division_that_dies_on_the_day_stays_dead() {
-    let (mut engine, mut state) = cut_off();
-    stock(&mut state, 0, PLENTY, [PLENTY; 3]);
-    for _ in 0..23 {
+    use Kind::Infantry;
+    let mut engine = Engine::new(battle_world(false, Infantry, &[Infantry]));
+    let mut state = engine.initial_state(1);
+    stock(&mut state, 1, PLENTY, [PLENTY; 3]);
+    for _ in 0..20 {
         engine.step(&mut state, &[]);
     }
-    state.divisions[0].manpower = 24_000; // 틱 24의 소모와 꼭 같다
+    // 틱 21부터 사단 2(1번 진영)가 사단 1(2번 진영)을 친다.
+    let attack = sim::Command {
+        faction: FactionId::new(1).unwrap(),
+        order: sim::Order::Move {
+            division: DivisionId(2),
+            destination: ProvinceId(1),
+        },
+    };
+    engine.step(&mut state, &[attack]);
+    engine.step(&mut state, &[]);
+    engine.step(&mut state, &[]);
+    let defender = state.division(DivisionId(1)).unwrap();
+    assert_eq!(defender.supply, 1000);
+    assert!(!defender.retreating && defender.defense_role.is_some());
+    // 틱 24의 병력 피해 한 번이면 소멸할 만큼만 남긴다.
+    state.divisions[0].manpower = 1;
     let result = engine.step(&mut state, &[]);
     assert_eq!(state.tick, 24);
-    assert_eq!(result.deaths.len(), 1);
-    assert!(state.divisions.is_empty());
-    assert_eq!(state.factions[0].manpower, PLENTY);
+    assert!(result.deaths.iter().any(|d| d.division == DivisionId(1)));
+    assert!(state.division(DivisionId(1)).is_none());
+    assert_eq!(state.factions[1].manpower, PLENTY, "the dead took men");
 }
 
 // ---- 돌파사단(m2-plan.md §6.2, 부록 B의 2번) ----

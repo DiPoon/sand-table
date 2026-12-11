@@ -154,9 +154,11 @@ pub struct Faction {
     pub name: String,
     /// 수도. 샘플 시나리오처럼 수도가 없는 진영은 `None`이다.
     pub capital: Option<ProvinceId>,
-    /// 처음 인력 풀(명). 증원으로만 준다(m2-plan.md §6.6).
+    /// 처음 인력 풀(명). 이 값은 바뀌지 않는다. 판 동안 증원으로 주는 것은 상태의
+    /// [`crate::FactionState`]다(m2-plan.md §6.6).
     pub manpower: i64,
-    /// 처음 장비 비축(개). 장비 종류 번호 순이고 길이는 장비 종류 수다.
+    /// 처음 장비 비축(개). 장비 종류 번호 순이고 길이는 장비 종류 수다. 판 동안의 값은 위와
+    /// 같이 상태에 있다.
     pub stockpile: Vec<i64>,
 }
 

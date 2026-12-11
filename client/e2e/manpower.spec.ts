@@ -147,7 +147,7 @@ test.describe.serial("manpower and equipment", () => {
     // 3. Attack across the border: an own division next to a province where an enemy stands.
     const [attacker, target] = await g<[number, number]>(
       a,
-      `g.store.divisions.filter(d => d.own && d.type === 2).flatMap(d => g.store.static.neighbours[d.province]
+      `g.store.divisions.filter(d => d.own && d.type === g.store.static.unitTypes.findIndex(u => u.key === "infantry")).flatMap(d => g.store.static.neighbours[d.province]
         .filter(n => g.store.provinces[n].controller !== 1 && g.store.divisionsIn(n).some(e => !e.own))
         .map(n => [d.id, n]))[0]`,
     );

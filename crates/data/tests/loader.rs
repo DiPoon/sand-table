@@ -487,7 +487,7 @@ fn bad_maps_and_scenarios_are_refused() {
             "stockpile out of range",
             "{id: west, name: West, capital: a, states: [s1]}",
             "{id: west, name: West, capital: a, states: [s1], stockpile: {tanks: 1000000001}}",
-            "equipment.tanks = 1000000001 out of range",
+            r#"faction "west": stockpile.tanks = 1000000001 out of range"#,
             true,
         ),
         (
