@@ -198,6 +198,9 @@ enum RejectReason {
   REJECT_REASON_NO_PATH = 5;
   REJECT_REASON_QUEUE_FULL = 6;
   REJECT_REASON_MATCH_NOT_STARTED = 7;
+  REJECT_REASON_NOT_YOUR_ARMY = 8;
+  REJECT_REASON_INVALID_LINE = 9; // impassable province, or one province twice in a line
+  REJECT_REASON_UNKNOWN_COMMANDER = 10;
 }
 
 message CommandResult {

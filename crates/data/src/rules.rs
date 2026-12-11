@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use sim::{Rules, Terrain, UnitType, World};
+use sim::{Commander, ModeThreshold, OperationRules, Rules, Terrain, UnitType, World};
 
 use crate::error::Problems;
-use crate::files::{RulesFile, UnitFile};
+use crate::files::{CommanderFile, ModeFile, OperationsFile, RulesFile, UnitFile};
 use crate::keys::Keys;
 use crate::{LoadError, read_yaml};
 
@@ -15,12 +15,12 @@ pub(crate) struct RuleKeys {
     pub unit: Keys,
 }
 
-/// 두 파일을 읽고 검증해, 맵이 없는 세계와 키 표를 돌려준다.
+/// 두 파일(`rules.yaml`, `units.yaml`)을 읽고 검증해, 맵이 없는 세계와 키 표를 돌려준다.
 pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
     let rules_file: RulesFile = read_yaml(&dir.join("rules.yaml"))?;
     let unit_files: Vec<UnitFile> = read_yaml(&dir.join("units.yaml"))?;
 
-    let rules = rules_from(&rules_file);
+    let rules = rules_from(&rules_file)?;
     check_rules(&rules)?;
 
     // 번호는 작은 정수(u16)다. 번호를 붙일 수 없을 만큼 많으면 거부한다.
@@ -51,18 +51,35 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         factions: Vec::new(),
         initial_control: Vec::new(),
         initial_divisions: Vec::new(),
+        commanders: Vec::new(),
+        armies: Vec::new(),
     };
     Ok((world, RuleKeys { terrain, unit }))
 }
 
-fn rules_from(file: &RulesFile) -> Rules {
+/// `commanders.yaml`을 읽어 `world.commanders`를 채우고, 지휘관의 키 표를 돌려준다.
+///
+/// 지휘관은 시나리오의 군이 가리킨다. 맵 생성기가 쓰는 [`crate::load_rules`]는 읽지 않는다.
+pub(crate) fn read_commanders(dir: &Path, world: &mut World) -> Result<Keys, LoadError> {
+    let files: Vec<CommanderFile> = read_yaml(&dir.join("commanders.yaml"))?;
+    let mut problems = Problems::default();
+    // 지휘관 번호 0은 "없음"이라 65,535명까지다.
+    problems.at_most("commanders", files.len(), usize::from(u16::MAX));
+    problems.finish("")?;
+    let keys = Keys::new("commander", files.iter().map(|c| c.id.as_str()).collect())?;
+    world.commanders = commanders_from(&files, &keys)?;
+    Ok(keys)
+}
+
+fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
     let RulesFile {
         combat,
         supply,
         vision,
+        operations,
         terrain: _,
     } = file;
-    Rules {
+    Ok(Rules {
         roll_min: combat.roll_min,
         roll_max: combat.roll_max,
         org_damage: combat.org_damage,
@@ -74,7 +91,41 @@ fn rules_from(file: &RulesFile) -> Rules {
         supply_max_range: supply.max_range,
         attrition: supply.attrition,
         vision_range: vision.range,
-    }
+        operations: operations_from(operations)?,
+    })
+}
+
+fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
+    let OperationsFile {
+        army_size,
+        order_delay,
+        planning_max,
+        planning_gain,
+        planning_decay,
+        modes,
+    } = file;
+    let mode = |m: &ModeFile| ModeThreshold {
+        min_org: m.min_org,
+        min_strength: m.min_strength,
+    };
+    // 지연은 틱 수라 음수일 수 없다. 범위 검사(`check_rules`) 전에 바꿔야 해서 여기서 본다.
+    let order_delay = u64::try_from(*order_delay).map_err(|_| {
+        LoadError::invalid(format!(
+            "rules.yaml: operations.order_delay = {order_delay} out of range [0, 10000]"
+        ))
+    })?;
+    Ok(OperationRules {
+        army_size: *army_size,
+        order_delay,
+        planning_max: *planning_max,
+        planning_gain: *planning_gain,
+        planning_decay: *planning_decay,
+        modes: [
+            mode(&modes.careful),
+            mode(&modes.balanced),
+            mode(&modes.aggressive),
+        ],
+    })
 }
 
 /// 규칙 상수의 범위. 한도는 옛 Go 로더와 같다.
@@ -102,7 +153,57 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
     );
     p.range("supply.attrition", r.attrition, 0, 1_000_000);
     p.range("vision.range", i64::from(r.vision_range), 0, 100);
+    let o = &r.operations;
+    // 군의 크기로 나누는 식이 있어 1 이상이다(operations-plan.md §5.7).
+    p.range("operations.army_size", o.army_size, 1, 10_000);
+    let delay = i64::try_from(o.order_delay).unwrap_or(i64::MAX);
+    p.range("operations.order_delay", delay, 0, 10_000);
+    p.range("operations.planning_max", o.planning_max, 0, 10_000);
+    p.range("operations.planning_gain", o.planning_gain, 0, 10_000);
+    p.range("operations.planning_decay", o.planning_decay, 0, 10_000);
+    for (name, mode) in ["careful", "balanced", "aggressive"]
+        .into_iter()
+        .zip(&o.modes)
+    {
+        p.range(
+            &format!("operations.modes.{name}.min_org"),
+            mode.min_org,
+            0,
+            1000,
+        );
+        p.range(
+            &format!("operations.modes.{name}.min_strength"),
+            mode.min_strength,
+            0,
+            1000,
+        );
+    }
     p.finish("rules.yaml")
+}
+
+fn commanders_from(files: &[CommanderFile], keys: &Keys) -> Result<Vec<Commander>, LoadError> {
+    let mut commanders: Vec<Option<Commander>> = vec![None; keys.len()];
+    for c in files {
+        let mut p = Problems::default();
+        p.range("attack_bonus", c.attack_bonus, -1000, 10_000);
+        p.range("defense_bonus", c.defense_bonus, -1000, 1000);
+        p.range("planning_max_bonus", c.planning_max_bonus, -10_000, 10_000);
+        p.range("planning_gain_bonus", c.planning_gain_bonus, -1000, 10_000);
+        p.range("mode_shift", c.mode_shift, -1000, 1000);
+        p.finish(format_args!("commander {:?}", c.id))?;
+
+        let index = keys.get(&c.id).expect("Keys는 이 목록에서 만들었다");
+        commanders[index] = Some(Commander {
+            key: c.id.clone(),
+            name: c.name.clone(),
+            attack_bonus: c.attack_bonus,
+            defense_bonus: c.defense_bonus,
+            planning_max_bonus: c.planning_max_bonus,
+            planning_gain_bonus: c.planning_gain_bonus,
+            mode_shift: c.mode_shift,
+        });
+    }
+    Ok(commanders.into_iter().flatten().collect())
 }
 
 fn terrains_from(file: &RulesFile, keys: &Keys) -> Result<Vec<Terrain>, LoadError> {

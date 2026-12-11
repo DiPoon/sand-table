@@ -417,6 +417,10 @@ pub enum RejectReason {
     NoPath = 5,
     QueueFull = 6,
     MatchNotStarted = 7,
+    NotYourArmy = 8,
+    /// impassable province, or one province twice in a line
+    InvalidLine = 9,
+    UnknownCommander = 10,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -433,6 +437,9 @@ impl RejectReason {
             Self::NoPath => "REJECT_REASON_NO_PATH",
             Self::QueueFull => "REJECT_REASON_QUEUE_FULL",
             Self::MatchNotStarted => "REJECT_REASON_MATCH_NOT_STARTED",
+            Self::NotYourArmy => "REJECT_REASON_NOT_YOUR_ARMY",
+            Self::InvalidLine => "REJECT_REASON_INVALID_LINE",
+            Self::UnknownCommander => "REJECT_REASON_UNKNOWN_COMMANDER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -446,6 +453,9 @@ impl RejectReason {
             "REJECT_REASON_NO_PATH" => Some(Self::NoPath),
             "REJECT_REASON_QUEUE_FULL" => Some(Self::QueueFull),
             "REJECT_REASON_MATCH_NOT_STARTED" => Some(Self::MatchNotStarted),
+            "REJECT_REASON_NOT_YOUR_ARMY" => Some(Self::NotYourArmy),
+            "REJECT_REASON_INVALID_LINE" => Some(Self::InvalidLine),
+            "REJECT_REASON_UNKNOWN_COMMANDER" => Some(Self::UnknownCommander),
             _ => None,
         }
     }

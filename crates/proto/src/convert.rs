@@ -37,6 +37,8 @@ pub fn static_data(world: &World) -> pb::StaticData {
         factions,
         initial_control: _, // 지금의 통제는 뷰가 싣는다
         initial_divisions: _,
+        commanders: _, // 작전 계층의 정적 데이터는 아직 싣지 않는다(operations-plan.md §7의 A4)
+        armies: _,     // 군은 뷰가 싣는다(A4)
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {

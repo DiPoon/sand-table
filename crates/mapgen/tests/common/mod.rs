@@ -25,10 +25,10 @@ pub fn make(options: &Options) -> Map {
     generate(options, &rules()).unwrap()
 }
 
-/// `dir`에 레포의 `rules.yaml`과 `units.yaml`을 넣는다.
+/// `dir`에 레포의 `rules.yaml`, `units.yaml`, `commanders.yaml`을 넣는다.
 pub fn copy_rules(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    for file in ["rules.yaml", "units.yaml"] {
+    for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
         fs::copy(data_dir().join(file), dir.join(file)).unwrap();
     }
 }

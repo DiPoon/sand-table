@@ -132,15 +132,26 @@ impl Map {
                 states.join(", ")
             );
         }
+        out.push_str("\n# Army IDs are assigned in this order, starting at 1.\narmies:\n");
+        for a in &self.armies {
+            let _ = writeln!(
+                out,
+                "  - {{id: {}, faction: {}, name: {}}}",
+                a.key,
+                self.factions[a.faction].key,
+                quoted(&a.name)
+            );
+        }
         out.push_str("\n# Division IDs are assigned in this order, starting at 1.\ndivisions:\n");
         for d in &self.divisions {
             let _ = writeln!(
                 out,
-                "  - {{faction: {}, type: {}, name: {}, at: {}}}",
+                "  - {{faction: {}, type: {}, name: {}, at: {}, army: {}}}",
                 self.factions[d.faction].key,
                 d.unit.key(),
                 quoted(&d.name),
-                self.provinces[d.at].key
+                self.provinces[d.at].key,
+                self.armies[d.army].key
             );
         }
         out

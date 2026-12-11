@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    Edge, Engine, Faction, InitialDivision, Province, Region, River, Rules, State, Terrain,
-    UnitType, World,
+    Commander, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, State, Terrain, UnitType, World,
 };
 
 fn repo() -> PathBuf {
@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "670d1d8a914d5f2c5ebd52184ff3bb484178e1a16ae6a2bce3950627e5a7603b"
+        "82e1f37be35c4c1a98811a4dc402780364e6f7ce1bf7e2011f7e6c8567bc0cb8"
     );
 }
 
@@ -122,6 +122,8 @@ fn committed_scenarios_fill_every_field() {
             factions,
             initial_control,
             initial_divisions,
+            commanders,
+            armies,
         } = scenario(name);
         mark("scenario", !scenario_name.is_empty());
 
@@ -137,6 +139,7 @@ fn committed_scenarios_fill_every_field() {
             supply_max_range,
             attrition,
             vision_range,
+            operations,
         } = rules;
         mark("rules.roll_min", roll_min > 0);
         mark("rules.roll_max", roll_max > 0);
@@ -149,6 +152,70 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.supply_max_range", supply_max_range > 0);
         mark("rules.attrition", attrition > 0);
         mark("rules.vision_range", vision_range > 0);
+        let OperationRules {
+            army_size,
+            order_delay,
+            planning_max,
+            planning_gain,
+            planning_decay,
+            modes,
+        } = operations;
+        mark("operations.army_size", army_size > 0);
+        mark("operations.order_delay", order_delay > 0);
+        mark("operations.planning_max", planning_max > 0);
+        mark("operations.planning_gain", planning_gain > 0);
+        mark("operations.planning_decay", planning_decay > 0);
+        // 세 방식이 서로 다른 값이어야 세 칸을 모두 읽은 것이다.
+        let [careful, balanced, aggressive] = modes;
+        for (
+            mode,
+            ModeThreshold {
+                min_org,
+                min_strength,
+            },
+        ) in [
+            ("careful", careful),
+            ("balanced", balanced),
+            ("aggressive", aggressive),
+        ] {
+            mark(mode, min_org > 0 && min_strength > 0);
+        }
+        mark(
+            "operations.modes differ",
+            careful != balanced && balanced != aggressive,
+        );
+
+        for Commander {
+            key,
+            name,
+            attack_bonus,
+            defense_bonus,
+            planning_max_bonus,
+            planning_gain_bonus,
+            mode_shift,
+        } in commanders
+        {
+            mark("commander.key", !key.is_empty());
+            mark("commander.name", !name.is_empty());
+            mark("commander.attack_bonus", attack_bonus != 0);
+            mark("commander.defense_bonus", defense_bonus != 0);
+            mark("commander.planning_max_bonus", planning_max_bonus != 0);
+            mark("commander.planning_gain_bonus", planning_gain_bonus != 0);
+            mark("commander.mode_shift", mode_shift != 0);
+        }
+
+        for InitialArmy {
+            key,
+            faction,
+            name,
+            commander,
+        } in armies
+        {
+            mark("army.key", !key.is_empty());
+            mark("army.faction", faction.get() > 1);
+            mark("army.name", !name.is_empty());
+            mark("army.commander", commander.is_some());
+        }
 
         for Terrain {
             key,
@@ -267,8 +334,10 @@ fn committed_scenarios_fill_every_field() {
             unit_type,
             name,
             location,
+            army,
         } in initial_divisions
         {
+            mark("initial_division.army", army.is_some_and(|a| a.0 > 1));
             mark("initial_division.faction", faction.get() > 1);
             mark("initial_division.unit_type", unit_type.0 > 0);
             mark("initial_division.name", !name.is_empty());

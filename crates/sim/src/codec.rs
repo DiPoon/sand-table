@@ -19,14 +19,15 @@ use core::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::command::{Command, Order};
-use crate::id::{DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
-use crate::state::{Division, ProvinceState, Role, State};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
+use crate::state::{Army, Division, Execution, Mode, ProvinceState, Role, State};
 use crate::world::{
-    Edge, Faction, InitialDivision, Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
-/// 상태와 데이터의 인코딩 형식 버전.
-const FORMAT: u32 = 1;
+/// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
+const FORMAT: u32 = 2;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -287,6 +288,75 @@ fn faction_code(faction: Option<FactionId>) -> u8 {
     faction.map_or(0, FactionId::get)
 }
 
+/// 군을 인코딩의 번호로: 0 = 없음.
+fn army_code(army: Option<ArmyId>) -> u32 {
+    army.map_or(0, |a| a.0)
+}
+
+fn decode_army(code: u32) -> Option<ArmyId> {
+    (code != 0).then_some(ArmyId(code))
+}
+
+/// 지휘관을 인코딩의 번호로: 0 = 없음.
+fn commander_code(commander: Option<CommanderId>) -> u16 {
+    commander.map_or(0, CommanderId::get)
+}
+
+/// 실행을 인코딩의 번호로: 0 = 전선 지키기, 1 = 공세, 2 = 물러나기.
+pub fn execution_code(executing: Execution) -> u8 {
+    match executing {
+        Execution::Hold => 0,
+        Execution::Offensive => 1,
+        Execution::Fallback => 2,
+    }
+}
+
+/// [`execution_code`]의 거꾸로. 모르는 번호면 `None`이다.
+pub fn execution_from_code(code: u8) -> Option<Execution> {
+    match code {
+        0 => Some(Execution::Hold),
+        1 => Some(Execution::Offensive),
+        2 => Some(Execution::Fallback),
+        _ => None,
+    }
+}
+
+/// 실행 방식을 인코딩의 번호로: 0 = 신중, 1 = 균형, 2 = 공격적.
+pub fn mode_code(mode: Mode) -> u8 {
+    match mode {
+        Mode::Careful => 0,
+        Mode::Balanced => 1,
+        Mode::Aggressive => 2,
+    }
+}
+
+/// [`mode_code`]의 거꾸로. 모르는 번호면 `None`이다.
+pub fn mode_from_code(code: u8) -> Option<Mode> {
+    match code {
+        0 => Some(Mode::Careful),
+        1 => Some(Mode::Balanced),
+        2 => Some(Mode::Aggressive),
+        _ => None,
+    }
+}
+
+/// 프로빈스의 줄: 길이 뒤에 번호들.
+fn encode_line(encoder: &mut Encoder, line: &[ProvinceId]) {
+    encoder.write_len(line.len());
+    for p in line {
+        encoder.u32(p.0);
+    }
+}
+
+fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
+    let len = d.read_len(4)?;
+    let mut line = Vec::with_capacity(len);
+    for _ in 0..len {
+        line.push(ProvinceId(d.u32()?));
+    }
+    Ok(line)
+}
+
 impl State {
     /// 정규 인코딩을 `encoder`에 쓴다.
     pub fn encode(&self, encoder: &mut Encoder) {
@@ -296,6 +366,7 @@ impl State {
             next_division_id,
             provinces,
             divisions,
+            armies,
         } = self;
         encoder.u32(FORMAT);
         encoder.u64(*tick);
@@ -313,6 +384,10 @@ impl State {
         encoder.write_len(divisions.len());
         for division in divisions {
             division.encode(encoder);
+        }
+        encoder.write_len(armies.len());
+        for army in armies {
+            army.encode(encoder);
         }
     }
 
@@ -346,12 +421,18 @@ impl State {
                 in_battle: d.bool()?,
             });
         }
-        // 사단 하나는 적어도 42바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8).
-        let division_count = d.read_len(42)?;
+        // 사단 하나는 적어도 55바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 4).
+        let division_count = d.read_len(55)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
+        }
+        // 군 하나는 적어도 34바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4).
+        let army_count = d.read_len(34)?;
+        let mut armies = Vec::with_capacity(army_count);
+        for _ in 0..army_count {
+            armies.push(Army::decode(&mut d)?);
         }
         d.finish()?;
         Ok(State {
@@ -360,6 +441,7 @@ impl State {
             next_division_id,
             provinces,
             divisions,
+            armies,
         })
     }
 }
@@ -380,6 +462,9 @@ impl Division {
             defense_role,
             path,
             progress,
+            army,
+            post,
+            planning,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -397,6 +482,10 @@ impl Division {
             encoder.u32(province.0);
         }
         encoder.i64(*progress);
+        encoder.u32(army_code(*army));
+        encoder.bool(post.is_some());
+        encoder.u32(post.map_or(0, |p| p.0));
+        encoder.i32(*planning);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Division, DecodeError> {
@@ -417,6 +506,11 @@ impl Division {
             path.push_back(ProvinceId(d.u32()?));
         }
         let progress = d.i64()?;
+        let army = decode_army(d.u32()?);
+        let has_post = d.bool()?;
+        let post = ProvinceId(d.u32()?);
+        let post = has_post.then_some(post);
+        let planning = d.i32()?;
         Ok(Division {
             id,
             faction,
@@ -431,23 +525,117 @@ impl Division {
             defense_role,
             path,
             progress,
+            army,
+            post,
+            planning,
+        })
+    }
+}
+
+impl Army {
+    fn encode(&self, encoder: &mut Encoder) {
+        let Army {
+            id,
+            faction,
+            name,
+            commander,
+            executing,
+            mode,
+            ready_tick,
+            redeploy,
+            front,
+            offensives,
+            fallback,
+        } = self;
+        encoder.u32(id.0);
+        encoder.u8(faction.get());
+        encoder.str(name);
+        encoder.u16(commander_code(*commander));
+        encoder.u8(execution_code(*executing));
+        encoder.u8(mode_code(*mode));
+        encoder.u64(*ready_tick);
+        encoder.bool(*redeploy);
+        encode_line(encoder, front);
+        encoder.write_len(offensives.len());
+        for line in offensives {
+            encode_line(encoder, line);
+        }
+        encode_line(encoder, fallback);
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Army, DecodeError> {
+        let id = ArmyId(d.u32()?);
+        let faction = FactionId::new(d.u8()?).ok_or(DecodeError::Invalid("army faction"))?;
+        let name = d.str()?;
+        let commander = CommanderId::new(d.u16()?);
+        let executing =
+            execution_from_code(d.u8()?).ok_or(DecodeError::Invalid("army execution"))?;
+        let mode = mode_from_code(d.u8()?).ok_or(DecodeError::Invalid("army mode"))?;
+        let ready_tick = d.u64()?;
+        let redeploy = d.bool()?;
+        let front = decode_line(d)?;
+        let count = d.read_len(4)?;
+        let mut offensives = Vec::with_capacity(count);
+        for _ in 0..count {
+            offensives.push(decode_line(d)?);
+        }
+        let fallback = decode_line(d)?;
+        Ok(Army {
+            id,
+            faction,
+            name,
+            commander,
+            executing,
+            mode,
+            ready_tick,
+            redeploy,
+            front,
+            offensives,
+            fallback,
         })
     }
 }
 
 impl Command {
     /// 명령 기록에 쓰는 정규 인코딩(persistence.md §3): 진영, 종류, 본문.
+    ///
+    /// 종류의 번호는 [`Order::kind`]다. 줄은 길이 뒤에 프로빈스 번호들이다.
     pub fn encode(&self, encoder: &mut Encoder) {
         let Command { faction, order } = self;
         encoder.u8(faction.get());
+        encoder.u8(order.kind());
         match order {
             Order::Move {
                 division,
                 destination,
             } => {
-                encoder.u8(1);
                 encoder.u32(division.0);
                 encoder.u32(destination.0);
+            }
+            Order::SetFrontLine { army, provinces }
+            | Order::SetFallbackLine { army, provinces } => {
+                encoder.u32(army.0);
+                encode_line(encoder, provinces);
+            }
+            Order::SetOffensiveLines { army, lines } => {
+                encoder.u32(army.0);
+                encoder.write_len(lines.len());
+                for line in lines {
+                    encode_line(encoder, line);
+                }
+            }
+            Order::SetExecution {
+                army,
+                executing,
+                mode,
+            } => {
+                encoder.u32(army.0);
+                encoder.u8(execution_code(*executing));
+                encoder.u8(mode_code(*mode));
+            }
+            Order::SetCommander { army, commander } => {
+                encoder.u32(army.0);
+                encoder.u16(commander_code(*commander));
             }
         }
     }
@@ -459,6 +647,33 @@ impl Command {
             1 => Order::Move {
                 division: DivisionId(d.u32()?),
                 destination: ProvinceId(d.u32()?),
+            },
+            2 => Order::SetFrontLine {
+                army: ArmyId(d.u32()?),
+                provinces: decode_line(d)?,
+            },
+            3 => {
+                let army = ArmyId(d.u32()?);
+                let count = d.read_len(4)?;
+                let mut lines = Vec::with_capacity(count);
+                for _ in 0..count {
+                    lines.push(decode_line(d)?);
+                }
+                Order::SetOffensiveLines { army, lines }
+            }
+            4 => Order::SetFallbackLine {
+                army: ArmyId(d.u32()?),
+                provinces: decode_line(d)?,
+            },
+            5 => Order::SetExecution {
+                army: ArmyId(d.u32()?),
+                executing: execution_from_code(d.u8()?)
+                    .ok_or(DecodeError::Invalid("command execution"))?,
+                mode: mode_from_code(d.u8()?).ok_or(DecodeError::Invalid("command mode"))?,
+            },
+            6 => Order::SetCommander {
+                army: ArmyId(d.u32()?),
+                commander: CommanderId::new(d.u16()?),
             },
             _ => return Err(DecodeError::Invalid("command kind")),
         };
@@ -485,6 +700,8 @@ impl World {
             factions,
             initial_control,
             initial_divisions,
+            commanders,
+            armies,
         } = self;
         let mut e = Encoder::new();
         e.u32(FORMAT);
@@ -538,11 +755,30 @@ impl World {
                 unit_type,
                 name,
                 location,
+                army,
             } = division;
             e.u8(faction.get());
             e.u16(unit_type.0);
             e.str(name);
             e.u32(location.0);
+            e.u32(army_code(*army));
+        }
+        e.write_len(commanders.len());
+        for commander in commanders {
+            encode_commander(&mut e, commander);
+        }
+        e.write_len(armies.len());
+        for army in armies {
+            let InitialArmy {
+                key,
+                faction,
+                name,
+                commander,
+            } = army;
+            e.str(key);
+            e.u8(faction.get());
+            e.str(name);
+            e.u16(commander_code(*commander));
         }
         Hash::of(&e.into_bytes())
     }
@@ -566,6 +802,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         supply_max_range,
         attrition,
         vision_range,
+        operations,
     } = rules;
     for v in [
         roll_min,
@@ -582,6 +819,50 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         e.i64(*v);
     }
     e.i64(i64::from(*vision_range));
+    let OperationRules {
+        army_size,
+        order_delay,
+        planning_max,
+        planning_gain,
+        planning_decay,
+        modes,
+    } = operations;
+    e.i64(*army_size);
+    e.u64(*order_delay);
+    e.i64(*planning_max);
+    e.i64(*planning_gain);
+    e.i64(*planning_decay);
+    for mode in modes {
+        let ModeThreshold {
+            min_org,
+            min_strength,
+        } = mode;
+        e.i64(*min_org);
+        e.i64(*min_strength);
+    }
+}
+
+fn encode_commander(e: &mut Encoder, commander: &Commander) {
+    let Commander {
+        key,
+        name,
+        attack_bonus,
+        defense_bonus,
+        planning_max_bonus,
+        planning_gain_bonus,
+        mode_shift,
+    } = commander;
+    e.str(key);
+    e.str(name);
+    for v in [
+        attack_bonus,
+        defense_bonus,
+        planning_max_bonus,
+        planning_gain_bonus,
+        mode_shift,
+    ] {
+        e.i64(*v);
+    }
 }
 
 fn encode_terrain(e: &mut Encoder, terrain: &Terrain) {

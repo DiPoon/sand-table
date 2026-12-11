@@ -138,6 +138,58 @@ impl RegionId {
     }
 }
 
+/// 군 번호. 시나리오에 적힌 순서로 1부터 붙인다(operations-plan.md §5.1).
+///
+/// 사단 번호처럼 와이어에서 온 명령에는 0이나 없는 번호가 들어 있을 수 있어서, 범위를
+/// 제한하지 않는 정수로 둔다. 사단이 군에 들지 않은 것은 `Option<ArmyId>`의 `None`이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ArmyId(pub u32);
+
+impl ArmyId {
+    /// `World::armies`와 `State::armies`의 칸 번호(0부터)에서 만든다. 군 번호는 칸 번호 + 1이다.
+    pub fn from_index(index: usize) -> Self {
+        Self(u32_from_index(index + 1))
+    }
+
+    /// 칸 번호(0부터). 0번 군은 없으므로 `None`이다.
+    pub fn index(self) -> Option<usize> {
+        index_from_u32(self.0).checked_sub(1)
+    }
+}
+
+/// 지휘관 번호. `World::commanders`의 키의 사전순으로 1부터 붙인다.
+///
+/// 군에 지휘관이 없는 것은 `Option<CommanderId>`의 `None`이다(인코딩에서는 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommanderId(NonZeroU16);
+
+impl CommanderId {
+    /// 번호에서 만든다. 0이면 `None`이다.
+    pub fn new(value: u16) -> Option<Self> {
+        NonZeroU16::new(value).map(Self)
+    }
+
+    /// `World::commanders`의 칸 번호(0부터)에서 만든다.
+    ///
+    /// # Panics
+    ///
+    /// 칸 번호가 65,534를 넘으면 멈춘다. 로더가 지휘관의 수를 제한한다.
+    pub fn from_index(index: usize) -> Self {
+        let value = u16::try_from(index + 1).expect("지휘관은 65,535명까지: 로더가 제한한다");
+        Self(NonZeroU16::new(value).expect("칸 번호 + 1은 0이 아니다"))
+    }
+
+    /// 번호 그대로(1부터).
+    pub fn get(self) -> u16 {
+        self.0.get()
+    }
+
+    /// `World::commanders`의 칸 번호(0부터).
+    pub fn index(self) -> usize {
+        usize::from(self.0.get()) - 1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +199,14 @@ mod tests {
     fn none_takes_no_extra_byte() {
         assert_eq!(size_of::<Option<FactionId>>(), 1);
         assert_eq!(size_of::<Option<RegionId>>(), 2);
+        assert_eq!(size_of::<Option<CommanderId>>(), 2);
+    }
+
+    #[test]
+    fn army_zero_has_no_index() {
+        assert_eq!(ArmyId(0).index(), None);
+        assert_eq!(ArmyId(3).index(), Some(2));
+        assert_eq!(ArmyId::from_index(2), ArmyId(3));
     }
 
     #[test]

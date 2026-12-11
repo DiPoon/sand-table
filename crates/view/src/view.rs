@@ -121,6 +121,9 @@ impl DivisionView {
             defense_role: _,
             path,
             progress,
+            army: _,     // 작전 계층의 뷰는 아직 없다(operations-plan.md §7의 A4)
+            post: _,     // 위와 같다
+            planning: _, // 위와 같다
         } = division;
         DivisionView {
             id: *id,

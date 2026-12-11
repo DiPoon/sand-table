@@ -9,8 +9,8 @@
 //! 1. [`load`]와 [`load_rules`]: 바깥에서 부르는 두 함수(이 파일).
 //! 2. `files`: YAML 파일의 모양. serde가 파일을 이 구조체들로 읽는다.
 //! 3. `keys`: 문자열 키에 번호를 붙인다. 키의 사전순이라 파일 안의 순서와 무관하다.
-//! 4. `rules` → `map` → `scenario`: 규칙과 유닛, 맵(프로빈스·간선·강·철도·주),
-//!    시나리오(진영·처음 통제·사단)를 차례로 검증해 `World`에 채운다.
+//! 4. `rules` → `map` → `scenario`: 규칙과 유닛과 지휘관, 맵(프로빈스·간선·강·철도·주),
+//!    시나리오(진영·처음 통제·군·사단)를 차례로 검증해 `World`에 채운다.
 //! 5. [`LoadError`]: 실패의 종류.
 
 use std::fs;
@@ -35,11 +35,13 @@ pub const MAX_STATES: usize = 65_535;
 /// 부동소수점 키로 찾는데, (2^24)²이 2^53보다 작아야 정확하다.
 pub const MAX_PROVINCES: usize = 1 << 24;
 
-/// `dir`의 `rules.yaml`, `units.yaml`과 시나리오 `scenario`, 그 시나리오의 맵을 읽는다.
+/// `dir`의 `rules.yaml`, `units.yaml`, `commanders.yaml`과 시나리오 `scenario`, 그 시나리오의
+/// 맵을 읽는다.
 ///
 /// `dir`은 보통 레포의 `data/`이고, 시나리오는 `dir/scenarios/<scenario>.yaml`이다.
 pub fn load(dir: &Path, scenario: &str) -> Result<World, LoadError> {
     let (mut world, rule_keys) = rules::read(dir)?;
+    let commander_keys = rules::read_commanders(dir, &mut world)?;
     world.scenario = scenario.to_string();
     let scenario_file: files::ScenarioFile =
         read_yaml(&dir.join("scenarios").join(format!("{scenario}.yaml")))?;
@@ -47,7 +49,13 @@ pub fn load(dir: &Path, scenario: &str) -> Result<World, LoadError> {
         read_yaml(&dir.join("maps").join(format!("{}.yaml", scenario_file.map)))?;
 
     let map_keys = map::build(&mut world, &rule_keys, map_file)?;
-    scenario::build(&mut world, &rule_keys, &map_keys, scenario_file)?;
+    scenario::build(
+        &mut world,
+        &rule_keys,
+        &commander_keys,
+        &map_keys,
+        scenario_file,
+    )?;
     Ok(world)
 }
 

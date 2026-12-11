@@ -1,17 +1,33 @@
 //! 처음 배치. 진영마다 보병을 국경을 따라, 기갑을 수도 둘레에 둔다
-//! (land-war-plan.md §4의 10번).
+//! (land-war-plan.md §4의 10번). 그리고 진영마다 군 셋으로 묶는다(operations-plan.md §5.1).
 
-use crate::map::{Division, Map, Unit};
+use crate::map::{Army, Division, Map, Unit};
 
 /// 진영마다 보병 사단의 수.
 pub const INFANTRY_EACH: usize = 24;
 /// 진영마다 기갑 사단의 수.
 pub const ARMOR_EACH: usize = 6;
+/// 진영마다 군의 수. 보병과 기갑이 이 수로 나누어떨어진다.
+pub const ARMIES_EACH: usize = 3;
 
-/// 처음 사단을 놓는다. 쓰는 유닛 타입(`infantry`, `armor`)은 `data/units.yaml`에 있어야
-/// 한다(`Rules::check`).
+/// 처음 사단을 놓고 군으로 묶는다. 쓰는 유닛 타입(`infantry`, `armor`)은
+/// `data/units.yaml`에 있어야 한다(`Rules::check`).
+///
+/// 군은 진영마다 [`ARMIES_EACH`]개다. 보병은 서 있는 국경 프로빈스를 국경을 따라 줄 세운
+/// 순서(시뮬레이션의 전선과 같은 방법, [`sim::line_up`])대로 늘어놓고 차례로 끊어 묶는다.
+/// 그래야 한 군이 국경의 이어진 구간에 선다. 국경 목록은 프로빈스 번호 순이라 지리적인
+/// 순서가 아니다(operations-plan.md §9). 기갑은 차례로 나눈다. 사단을 놓는 자리와 순서는
+/// 군이 없을 때와 같다.
 pub(crate) fn divisions(map: &mut Map) {
     for f in 0..map.factions.len() {
+        let first_army = map.armies.len();
+        for k in 0..ARMIES_EACH {
+            map.armies.push(Army {
+                key: format!("a{}", first_army + k + 1),
+                faction: f,
+                name: format!("{} Army", ordinal(k + 1)),
+            });
+        }
         // 국경: 다른 진영의 육지와 간선으로 이어진 이 진영의 육지. 번호 순.
         let border: Vec<usize> = map
             .land_provinces()
@@ -21,12 +37,33 @@ pub(crate) fn divisions(map: &mut Map) {
         // 국경을 따라 고르게 펼친다. 국경이 사단보다 짧으면 한 프로빈스에 여럿을 두어,
         // 어느 진영이나 같은 수로 시작한다.
         if !border.is_empty() {
-            for k in 0..INFANTRY_EACH {
+            let sites: Vec<usize> = (0..INFANTRY_EACH)
+                .map(|k| border[k * border.len() / INFANTRY_EACH])
+                .collect();
+            // 국경을 따라 선 순서에서 몇 번째인가.
+            let order = sim::line_up(&border, |p| {
+                map.neighbours(p).map(|(_, n)| n).collect::<Vec<_>>()
+            });
+            let rank = |p: usize| {
+                order
+                    .iter()
+                    .position(|&q| q == p)
+                    .expect("사단이 선 곳은 국경이다")
+            };
+            // 보병 번호를 (줄 세운 순번, 번호) 순으로 늘어놓고 차례로 끊는다.
+            let mut along: Vec<usize> = (0..INFANTRY_EACH).collect();
+            along.sort_by_key(|&k| (rank(sites[k]), k));
+            let mut army_of = [0; INFANTRY_EACH];
+            for (n, &k) in along.iter().enumerate() {
+                army_of[k] = first_army + n * ARMIES_EACH / INFANTRY_EACH;
+            }
+            for (k, &at) in sites.iter().enumerate() {
                 map.divisions.push(Division {
                     faction: f,
                     unit: Unit::Infantry,
                     name: format!("{} Infantry", ordinal(k + 1)),
-                    at: border[k * border.len() / INFANTRY_EACH],
+                    at,
+                    army: army_of[k],
                 });
             }
         }
@@ -44,6 +81,7 @@ pub(crate) fn divisions(map: &mut Map) {
                 unit: Unit::Armor,
                 name: format!("{} Armored", ordinal(k + 1)),
                 at: around[k % around.len()],
+                army: first_army + k * ARMIES_EACH / ARMOR_EACH,
             });
         }
     }

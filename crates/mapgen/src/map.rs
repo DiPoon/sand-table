@@ -162,6 +162,19 @@ pub struct Division {
     pub name: String,
     /// 처음 자리.
     pub at: usize,
+    /// 속한 군. [`Map::armies`]의 칸 번호다.
+    pub army: usize,
+}
+
+/// 처음 군 하나(operations-plan.md §5.1). 진영마다 [`crate::ARMIES_EACH`]개다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Army {
+    /// 키(`a1`). 시나리오 전체에서 겹치지 않는다.
+    pub key: String,
+    /// 진영.
+    pub faction: usize,
+    /// 이름(`1st Army`).
+    pub name: String,
 }
 
 /// 생성한 맵과 시나리오.
@@ -187,6 +200,8 @@ pub struct Map {
     pub states: Vec<State>,
     /// 진영.
     pub factions: Vec<Faction>,
+    /// 처음 군. 이 순서대로 군 번호가 1부터 붙는다.
+    pub armies: Vec<Army>,
     /// 처음 사단. 이 순서대로 사단 번호가 1부터 붙는다.
     pub divisions: Vec<Division>,
     /// 프로빈스마다 그 프로빈스에 닿는 간선의 번호.

@@ -1,0 +1,557 @@
+//! 작전 계층(operations-plan.md §5): 군에 내린 명령을 적용하고, 사단에 자리를 나눠 주고,
+//! 자리로 가는 경로를 주고, 공세가 끝났는지 보고, 계획 보너스를 쌓는다.
+//!
+//! 틱 안에서의 자리(tick.md §2):
+//! - 2.2 명령 적용: [`check`]가 검증하고 [`apply`]가 적용한다.
+//! - 2.2a 작전: [`deploy`]. 군 번호 순으로, 지연이 끝난 군만 자리를 다시 나누고 경로를 준다.
+//! - 2.3a 전선: `front::follow`가 전선을 따라가게 한 다음 [`end_offensives`].
+//! - 2.6a 계획 보너스: [`planning`].
+//!
+//! 군이 하나도 없는 판에서는 이 모듈이 아무것도 바꾸지 않는다. 그래서 작전을 쓰지 않는
+//! 판은 이 단계 전과 같이 흘러간다(§7의 "작전이 없으면 판이 그대로다").
+//!
+//! 사단은 `state.divisions`의 칸 번호(`usize`)로 가리킨다(combat.rs의 맨 위 주석과 같은 까닭).
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use crate::command::{Order, RejectReason};
+use crate::front;
+use crate::id::{ArmyId, FactionId, ProvinceId};
+use crate::path::Pathfinder;
+use crate::state::{Army, Division, Execution, ProvinceState, State};
+use crate::world::World;
+
+/// 한 줄에 담을 수 있는 프로빈스의 수(§5.12).
+pub const MAX_LINE: usize = 256;
+/// 공세선을 이을 수 있는 단계의 수(§5.12).
+pub const MAX_OFFENSIVE_LINES: usize = 8;
+
+/// 지휘관이 군의 사단에 주는 다섯 수치(§5.7). 군의 사단이 `army_size`보다 많으면 비율만큼
+/// 줄인 값이다. 지휘관이 없는 군과 군에 들지 않은 사단은 모두 0이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Effects {
+    /// 공격 전선에 선 사단의 공격력(‰).
+    pub attack_bonus: i64,
+    /// 방어 측으로 받는 피해의 감소(‰).
+    pub defense_bonus: i64,
+    /// 계획 보너스의 상한에 더하는 값(‰).
+    pub planning_max_bonus: i64,
+    /// 계획 보너스가 쌓이는 속도에 더하는 비율(‰).
+    pub planning_gain_bonus: i64,
+    /// 실행 방식의 문턱을 옮기는 값(‰).
+    pub mode_shift: i64,
+}
+
+/// 작전 단계의 임시 버퍼와, 틱마다 다시 세는 파생 값. 엔진이 들고 다시 쓴다.
+pub(crate) struct OperationsScratch {
+    /// 군마다 그 군의 살아 있는 사단(칸 번호, 사단 번호 순).
+    members: Vec<Vec<usize>>,
+    /// 군마다 지휘관의 효과. [`deploy`]가 그 틱의 처음에 센다.
+    pub effects: Vec<Effects>,
+    /// 자리를 나눌 때의 (비용, 사단 번호, 후보의 순번, 칸 번호).
+    pairs: Vec<(i64, u32, usize, usize)>,
+}
+
+impl OperationsScratch {
+    /// 빈 버퍼.
+    pub(crate) fn new() -> Self {
+        Self {
+            members: Vec::new(),
+            effects: Vec::new(),
+            pairs: Vec::new(),
+        }
+    }
+
+    /// 사단 하나가 받는 지휘관의 효과. 군에 들지 않았으면 모두 0이다.
+    pub(crate) fn effects_of(&self, division: &Division) -> Effects {
+        division
+            .army
+            .and_then(ArmyId::index)
+            .and_then(|index| self.effects.get(index))
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+// ---- 2.2 검증과 적용 ----
+
+/// 군에 내린 명령을 검증한다(§5.12). 사단에 내리는 명령(`Order::Move`)은 받지 않는다.
+///
+/// 검사의 순서: 군, 길이(`MALFORMED`), 없는 프로빈스, 들어갈 수 없거나 겹치는 프로빈스,
+/// 없는 지휘관. 통제자는 보지 않는다. 통제자에 따라 달라지는 것은 적용한 뒤에 걸러진다.
+pub(crate) fn check(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    order: &Order,
+) -> Result<(), RejectReason> {
+    let army = order.army().expect("군에 내린 명령이다");
+    // "없음"과 "남의 것"을 구분하지 않는다. 구분하면 보이지 않는 적 군의 있고 없음이 샌다.
+    state
+        .army(army)
+        .filter(|a| a.faction == faction)
+        .ok_or(RejectReason::NotYourArmy)?;
+    let lines: &[Vec<ProvinceId>] = match order {
+        Order::Move { .. } => unreachable!("사단에 내리는 명령은 엔진이 따로 본다"),
+        Order::SetFrontLine { provinces, .. } | Order::SetFallbackLine { provinces, .. } => {
+            core::slice::from_ref(provinces)
+        }
+        Order::SetOffensiveLines { lines, .. } => {
+            if lines.len() > MAX_OFFENSIVE_LINES || lines.iter().any(Vec::is_empty) {
+                return Err(RejectReason::Malformed);
+            }
+            lines
+        }
+        Order::SetExecution { .. } => &[],
+        Order::SetCommander { commander, .. } => {
+            if commander.is_some_and(|c| c.index() >= world.commanders.len()) {
+                return Err(RejectReason::UnknownCommander);
+            }
+            &[]
+        }
+    };
+    if lines.iter().any(|line| line.len() > MAX_LINE) {
+        return Err(RejectReason::Malformed);
+    }
+    let count = world.provinces.len();
+    if lines.iter().flatten().any(|p| p.index() >= count) {
+        return Err(RejectReason::UnknownProvince);
+    }
+    for line in lines {
+        if line.iter().any(|&p| !world.passable(p)) {
+            return Err(RejectReason::InvalidLine);
+        }
+        let mut sorted = line.clone();
+        sorted.sort_unstable();
+        if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RejectReason::InvalidLine);
+        }
+    }
+    Ok(())
+}
+
+/// 검증을 통과한 군의 명령을 적용한다.
+///
+/// 선, 실행, 실행 방식을 **실제로 바꾼** 명령은 명령 전달 지연을 건다(§5.8). 틱 1에 적용된
+/// 명령(시작하기 전에 그은 선)과 지휘관을 바꾸는 명령에는 지연이 없다. 선이나 실행이
+/// 바뀌면 자리를 다시 나눠야 한다는 표시를 세운다(§5.3).
+pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
+    let tick = state.tick;
+    let index = order
+        .army()
+        .and_then(ArmyId::index)
+        .expect("검증을 통과한 명령의 군은 있다");
+    let State {
+        provinces, armies, ..
+    } = state;
+
+    // 바뀐 것: (선이나 실행, 실행 방식)
+    let (lines_or_execution, mode) = match order {
+        Order::Move { .. } => unreachable!("사단에 내리는 명령은 엔진이 따로 적용한다"),
+        Order::SetFrontLine {
+            provinces: line, ..
+        } => {
+            let army = &mut armies[index];
+            let mut front = line.clone();
+            front.sort_unstable();
+            front.retain(|&p| front::is_contact(world, provinces, army.faction, p));
+            let changed = front != army.front;
+            army.front = front;
+            (changed, false)
+        }
+        Order::SetOffensiveLines { lines, .. } => {
+            let army = &mut armies[index];
+            let changed = *lines != army.offensives;
+            army.offensives.clone_from(lines);
+            (changed, false)
+        }
+        Order::SetFallbackLine {
+            provinces: line, ..
+        } => {
+            let army = &mut armies[index];
+            let changed = *line != army.fallback;
+            army.fallback.clone_from(line);
+            (changed, false)
+        }
+        Order::SetExecution {
+            executing, mode, ..
+        } => {
+            let army = &mut armies[index];
+            let changed = (*executing != army.executing, *mode != army.mode);
+            army.executing = *executing;
+            army.mode = *mode;
+            changed
+        }
+        Order::SetCommander { commander, .. } => {
+            // 같은 진영의 다른 군에 앉아 있던 지휘관이면 그 군에서 빠진다.
+            let faction = armies[index].faction;
+            if commander.is_some() {
+                for other in armies.iter_mut() {
+                    if other.faction == faction && other.commander == *commander {
+                        other.commander = None;
+                    }
+                }
+            }
+            armies[index].commander = *commander;
+            (false, false)
+        }
+    };
+    let army = &mut armies[index];
+    if lines_or_execution {
+        army.redeploy = true;
+    }
+    if (lines_or_execution || mode) && tick != 1 {
+        army.ready_tick = tick + world.rules.operations.order_delay;
+    }
+}
+
+// ---- 2.2a 작전 ----
+
+/// 단계 2.2a: 군마다(번호 순) 지연이 끝났으면 표시를 보고 자리를 다시 나누고, 사단에 경로를
+/// 준다. 그 전에 군마다 살아 있는 사단과 지휘관의 효과를 센다.
+pub(crate) fn deploy(
+    world: &World,
+    state: &mut State,
+    scratch: &mut OperationsScratch,
+    pathfinder: &mut Pathfinder,
+) {
+    count_members(world, state, scratch);
+    if state.armies.is_empty() {
+        return;
+    }
+    let tick = state.tick;
+    let State {
+        provinces,
+        divisions,
+        armies,
+        ..
+    } = state;
+    for (index, army) in armies.iter_mut().enumerate() {
+        if tick < army.ready_tick {
+            continue;
+        }
+        let members = &scratch.members[index];
+        if army.redeploy {
+            army.redeploy = false;
+            redeploy(
+                world,
+                provinces,
+                divisions,
+                army,
+                members,
+                &mut scratch.pairs,
+                pathfinder,
+            );
+        }
+        let effects = scratch.effects[index];
+        give_paths(
+            world, provinces, divisions, army, members, effects, pathfinder,
+        );
+    }
+}
+
+/// 군마다 살아 있는 사단을 모으고, 지휘관의 효과를 센다(§5.7). 사단 수는 이 틱의 처음
+/// (명령을 적용한 뒤)에 센다.
+fn count_members(world: &World, state: &State, scratch: &mut OperationsScratch) {
+    let armies = state.armies.len();
+    scratch.members.resize_with(armies, Vec::new);
+    for list in &mut scratch.members {
+        list.clear();
+    }
+    for (i, division) in state.divisions.iter().enumerate() {
+        if let Some(index) = division.army.and_then(ArmyId::index)
+            && division.is_alive()
+        {
+            scratch.members[index].push(i);
+        }
+    }
+    let size = world.rules.operations.army_size;
+    scratch.effects.clear();
+    scratch
+        .effects
+        .extend(state.armies.iter().enumerate().map(|(index, army)| {
+            let Some(id) = army.commander else {
+                return Effects::default();
+            };
+            let commander = world.commander(id);
+            let count = i64::try_from(scratch.members[index].len()).expect("사단 수는 작다");
+            // 군이 크면 다섯 수치에 army_size / 사단 수를 곱한다.
+            let scale = |value: i64| {
+                if count > size {
+                    value * size / count
+                } else {
+                    value
+                }
+            };
+            Effects {
+                attack_bonus: scale(commander.attack_bonus),
+                defense_bonus: scale(commander.defense_bonus),
+                planning_max_bonus: scale(commander.planning_max_bonus),
+                planning_gain_bonus: scale(commander.planning_gain_bonus),
+                mode_shift: scale(commander.mode_shift),
+            }
+        }));
+}
+
+/// 경로의 종류(§5.4): 자기가 통제하는 프로빈스만 지나는가.
+fn own_ground_only(executing: Execution) -> bool {
+    match executing {
+        Execution::Hold | Execution::Fallback => true,
+        Execution::Offensive => false,
+    }
+}
+
+/// 실행에 맞는 경로를 찾는다. 경로가 없으면 `None`이다.
+fn find(
+    world: &World,
+    provinces: &[ProvinceState],
+    pathfinder: &mut Pathfinder,
+    army: &Army,
+    from: ProvinceId,
+    to: ProvinceId,
+) -> Option<VecDeque<ProvinceId>> {
+    if own_ground_only(army.executing) {
+        let faction = army.faction;
+        pathfinder.find_within(world, from, to, |p| {
+            provinces[p.index()].controller == Some(faction)
+        })
+    } else {
+        pathfinder.find(world, from, to)
+    }
+}
+
+/// 실행에 맞는 후보의 줄(§5.4).
+fn candidates(world: &World, provinces: &[ProvinceState], army: &Army) -> Vec<ProvinceId> {
+    let ours = |p: &&ProvinceId| provinces[p.index()].controller == Some(army.faction);
+    match army.executing {
+        Execution::Hold => front::line_up_provinces(world, &army.front),
+        Execution::Offensive => army
+            .offensives
+            .first()
+            .map(|line| line.iter().filter(|p| !ours(p)).copied().collect())
+            .unwrap_or_default(),
+        Execution::Fallback => army.fallback.iter().filter(ours).copied().collect(),
+    }
+}
+
+/// 자리 나누기(§5.3).
+///
+/// 1. 정원: 줄의 `j`번째 프로빈스는 `(j+1) × D / P − j × D / P`개를 받는다.
+/// 2. 비용: 사단마다 지금 위치에서 후보들까지의 최소 이동 비용. 갈 수 없는 후보는 뺀다.
+/// 3. 짝짓기: (비용, 사단 번호, 줄에서의 순번)이 작은 쌍부터, 사단에 아직 자리가 없고
+///    프로빈스에 정원이 남았으면 그 쌍으로 정한다.
+/// 4. 자리를 받지 못한 사단은 자리가 없다.
+/// 5. 자리가 바뀐 사단 가운데 경로가 있는 사단은 새 자리로 가는 경로로 바꾼다.
+fn redeploy(
+    world: &World,
+    provinces: &[ProvinceState],
+    divisions: &mut [Division],
+    army: &Army,
+    members: &[usize],
+    pairs: &mut Vec<(i64, u32, usize, usize)>,
+    pathfinder: &mut Pathfinder,
+) {
+    let line = candidates(world, provinces, army);
+    let (d, p) = (members.len(), line.len());
+    let mut posts: Vec<Option<ProvinceId>> = alloc::vec![None; d];
+    if p > 0 && d > 0 {
+        let mut quota: Vec<usize> = (0..p).map(|j| (j + 1) * d / p - j * d / p).collect();
+        pairs.clear();
+        let own_only = own_ground_only(army.executing);
+        let faction = army.faction;
+        for (slot, &i) in members.iter().enumerate() {
+            let division = &divisions[i];
+            if own_only {
+                pathfinder.costs_from(world, division.location, |q| {
+                    provinces[q.index()].controller == Some(faction)
+                });
+            } else {
+                pathfinder.costs_from(world, division.location, |_| true);
+            }
+            for (rank, &candidate) in line.iter().enumerate() {
+                if let Some(cost) = pathfinder.cost(candidate) {
+                    pairs.push((cost, division.id.0, rank, slot));
+                }
+            }
+        }
+        // (비용, 사단 번호, 순번)은 쌍마다 다르므로 같은 값끼리의 순서가 결과에 닿지 않는다.
+        pairs.sort_unstable();
+        for &(_, _, rank, slot) in pairs.iter() {
+            if posts[slot].is_none() && quota[rank] > 0 {
+                posts[slot] = Some(line[rank]);
+                quota[rank] -= 1;
+            }
+        }
+    }
+    for (slot, &i) in members.iter().enumerate() {
+        set_post(
+            world,
+            provinces,
+            &mut divisions[i],
+            army,
+            posts[slot],
+            pathfinder,
+        );
+    }
+}
+
+/// 사단의 자리를 바꾼다. 자리가 그대로면 아무것도 하지 않는다(경로를 바꾸면 하던 공격이
+/// 끝날 수 있다). 자리가 바뀌었고 경로가 있으면 새 자리로 가는 경로로 바꾸고, 새 자리가
+/// 없거나 지금 위치면 멈춘다. 경로가 없는 사단은 경로 주기가 맡는다. 후퇴 중인 사단의
+/// 경로는 건드리지 않는다.
+fn set_post(
+    world: &World,
+    provinces: &[ProvinceState],
+    division: &mut Division,
+    army: &Army,
+    post: Option<ProvinceId>,
+    pathfinder: &mut Pathfinder,
+) {
+    if division.post == post {
+        return;
+    }
+    division.post = post;
+    if division.path.is_empty() || division.retreating {
+        return;
+    }
+    let path = match post {
+        Some(to) if to != division.location => {
+            find(world, provinces, pathfinder, army, division.location, to)
+        }
+        _ => None,
+    };
+    if path.is_none() && post.is_some_and(|to| to != division.location) {
+        // 비용을 구한 경로의 종류와 같으므로 생기지 않는다. 생기면 제자리에 있는다.
+        division.post = None;
+    }
+    crate::engine::apply_move(division, path.unwrap_or_default());
+}
+
+/// 경로 주기(§5.3): 자리가 있고, 자리에 있지 않고, 경로가 없고, 후퇴 중이 아닌 사단에
+/// 자리로 가는 경로를 준다. 공세에서는 실행 방식의 문턱을 넘을 때만 준다(§5.5). 자리로
+/// 가는 길이 없으면 자리를 없앤다. 그래서 같은 길을 틱마다 다시 찾지 않는다.
+fn give_paths(
+    world: &World,
+    provinces: &[ProvinceState],
+    divisions: &mut [Division],
+    army: &Army,
+    members: &[usize],
+    effects: Effects,
+    pathfinder: &mut Pathfinder,
+) {
+    for &i in members {
+        let division = &mut divisions[i];
+        let Some(post) = division.post else {
+            continue;
+        };
+        if division.retreating || !division.path.is_empty() || division.location == post {
+            continue;
+        }
+        if army.executing == Execution::Offensive && !ready_to_go(world, army, effects, division) {
+            continue;
+        }
+        match find(world, provinces, pathfinder, army, division.location, post) {
+            Some(path) => crate::engine::apply_move(division, path),
+            None => division.post = None,
+        }
+    }
+}
+
+/// 실행 방식의 문턱(§5.5): 조직력과 병력이 모두 문턱 이상이어야 새로 출발한다.
+fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division) -> bool {
+    let mode = world.rules.operations.modes[army.mode.index()];
+    let threshold = |base: i64| (base + effects.mode_shift).clamp(0, 1000);
+    let unit = world.unit_type(division.unit_type);
+    let org = i64::from(division.org) * 1000 / i64::from(unit.max_org);
+    let strength = i64::from(division.strength) * 1000 / i64::from(unit.max_strength);
+    org >= threshold(mode.min_org) && strength >= threshold(mode.min_strength)
+}
+
+// ---- 2.3a 공세가 끝나는 때 ----
+
+/// 공세가 끝났는지 본다(§5.4). 첫 공세선에 자기가 통제하지 않는 프로빈스가 없으면 그
+/// 공세선을 목록에서 빼고 전선 지키기로 돌아간다. 공세선이 없는데 공세 중이면 곧바로
+/// 끝난다. 끝난 군은 자리를 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
+pub(crate) fn end_offensives(state: &mut State) {
+    let State {
+        provinces, armies, ..
+    } = state;
+    for army in armies.iter_mut() {
+        if army.executing != Execution::Offensive {
+            continue;
+        }
+        let faction = army.faction;
+        let reached = army.offensives.first().map(|line| {
+            line.iter()
+                .all(|p| provinces[p.index()].controller == Some(faction))
+        });
+        match reached {
+            Some(false) => continue,
+            Some(true) => {
+                army.offensives.remove(0);
+            }
+            None => {}
+        }
+        army.executing = Execution::Hold;
+        army.redeploy = true;
+    }
+}
+
+// ---- 2.6a 계획 보너스 ----
+
+/// 단계 2.6a(§5.6). 사단마다:
+/// - 군의 실행이 전선 지키기이고, 군에 공세선이 있고, 사단이 자리에 있고, 경로가 없고,
+///   전투에 참가하지 않았으면 `planning_gain × (1000 + 속도 보정) / 1000`만큼 오른다.
+/// - 군의 실행이 공세이고, 사단에 경로가 있거나 전투에 참가했으면 `planning_decay`만큼 준다.
+///
+/// 상한은 `(planning_max + 상한 보정) × 24`, 하한은 0이다. "전투에 참가했다"는 회복 단계와
+/// 같은 판정이다.
+pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScratch) {
+    if state.armies.is_empty() {
+        return;
+    }
+    let rules = &world.rules.operations;
+    let State {
+        divisions, armies, ..
+    } = state;
+    for division in divisions.iter_mut() {
+        let Some(index) = division.army.and_then(ArmyId::index) else {
+            continue;
+        };
+        if !division.is_alive() {
+            continue;
+        }
+        let army = &armies[index];
+        let effects = scratch.effects_of(division);
+        let in_battle = division.attack_role.is_some() || division.defense_role.is_some();
+        let mut planning = i64::from(division.planning);
+        let waiting = army.executing == Execution::Hold
+            && !army.offensives.is_empty()
+            && division.post == Some(division.location)
+            && division.path.is_empty()
+            && !division.retreating
+            && !in_battle;
+        if waiting {
+            planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
+        } else if army.executing == Execution::Offensive && (!division.path.is_empty() || in_battle)
+        {
+            planning -= rules.planning_decay;
+        }
+        let cap = ((rules.planning_max + effects.planning_max_bonus) * 24).max(0);
+        division.planning = i32::try_from(planning.clamp(0, cap))
+            .expect("계획 보너스는 상한 안이라 i32에 들어간다");
+    }
+}
+
+/// 틱 동안 사단이 소멸한 군에 "다시 나눠야 함" 표시를 세운다(§5.3).
+pub(crate) fn mark_losses(state: &mut State) {
+    let State {
+        divisions, armies, ..
+    } = state;
+    for division in divisions.iter().filter(|d| !d.is_alive()) {
+        if let Some(index) = division.army.and_then(ArmyId::index) {
+            armies[index].redeploy = true;
+        }
+    }
+}

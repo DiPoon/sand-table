@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::id::{FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
+use crate::id::{ArmyId, CommanderId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
 
 /// 지형의 종류(rules.md §8).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +152,66 @@ pub struct Rules {
     pub attrition: i64,
     /// 시야가 닿는 칸 수. rules.md §7.
     pub vision_range: i32,
+    /// 작전 계층의 상수. operations-plan.md §5.1.
+    pub operations: OperationRules,
+}
+
+/// 작전 계층의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationRules {
+    /// 군 하나가 온전히 지휘하는 사단 수. 넘으면 지휘관의 효과가 비율만큼 준다(§5.7).
+    pub army_size: i64,
+    /// 선이나 실행을 바꾼 뒤 군이 따르기 시작할 때까지의 틱(§5.8).
+    pub order_delay: u64,
+    /// 계획 보너스의 상한(‰). §5.6.
+    pub planning_max: i64,
+    /// 계획 보너스가 하루에 쌓이는 양(‰/일).
+    pub planning_gain: i64,
+    /// 계획 보너스가 하루에 주는 양(‰/일).
+    pub planning_decay: i64,
+    /// 실행 방식마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
+    pub modes: [ModeThreshold; 3],
+}
+
+/// 실행 방식 하나의 문턱(‰). operations-plan.md §5.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeThreshold {
+    /// 조직력 ÷ 최대 조직력의 최솟값(‰).
+    pub min_org: i64,
+    /// 병력 ÷ 최대 병력의 최솟값(‰).
+    pub min_strength: i64,
+}
+
+/// 지휘관(`commanders.yaml`). 군에 앉아 그 군의 사단에 다섯 수치를 준다(operations-plan.md §5.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commander {
+    /// 데이터 파일의 키(`bold`).
+    pub key: String,
+    /// 표시용 이름.
+    pub name: String,
+    /// 공격 전선에 선 사단의 공격력(‰).
+    pub attack_bonus: i64,
+    /// 방어 측으로 받는 피해의 감소(‰).
+    pub defense_bonus: i64,
+    /// 계획 보너스의 상한에 더하는 값(‰).
+    pub planning_max_bonus: i64,
+    /// 계획 보너스가 쌓이는 속도에 더하는 비율(‰).
+    pub planning_gain_bonus: i64,
+    /// 실행 방식의 문턱을 옮기는 값(‰). 음수면 더 일찍 출발한다.
+    pub mode_shift: i64,
+}
+
+/// 시나리오가 정하는 군. 이 순서대로 군 번호 1, 2, …를 받는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitialArmy {
+    /// 데이터 파일의 키(`a1`).
+    pub key: String,
+    /// 진영.
+    pub faction: FactionId,
+    /// 표시용 이름.
+    pub name: String,
+    /// 처음에 앉은 지휘관. 없을 수 있다.
+    pub commander: Option<CommanderId>,
 }
 
 /// 시나리오가 처음에 놓는 사단.
@@ -165,6 +225,8 @@ pub struct InitialDivision {
     pub name: String,
     /// 처음 위치.
     pub location: ProvinceId,
+    /// 속한 군. 군에 들지 않은 사단은 `None`이다.
+    pub army: Option<ArmyId>,
 }
 
 /// 판이 만들어진 뒤로 바뀌지 않는 모든 것(state.md §1의 정적 데이터).
@@ -191,6 +253,10 @@ pub struct World {
     pub initial_control: Vec<Option<FactionId>>,
     /// 처음에 놓는 사단. 이 순서대로 사단 번호 1, 2, …를 받는다.
     pub initial_divisions: Vec<InitialDivision>,
+    /// 지휘관. 키의 사전순이고, 번호는 칸 번호 + 1이다([`CommanderId`]).
+    pub commanders: Vec<Commander>,
+    /// 시나리오의 군. 적힌 순서이고, 번호는 칸 번호 + 1이다([`ArmyId`]).
+    pub armies: Vec<InitialArmy>,
 }
 
 impl World {
@@ -225,6 +291,11 @@ impl World {
     /// `from`에서 이웃 `to`로 가는 간선. 이웃이 아니면 `None`이다.
     pub fn edge(&self, from: ProvinceId, to: ProvinceId) -> Option<&Edge> {
         self.province(from).edges.iter().find(|e| e.to == to)
+    }
+
+    /// 지휘관.
+    pub fn commander(&self, id: CommanderId) -> &Commander {
+        &self.commanders[id.index()]
     }
 
     /// 간선을 따라 이웃으로 들어가는 비용. 이웃에 들어갈 수 없으면 `None`이다.

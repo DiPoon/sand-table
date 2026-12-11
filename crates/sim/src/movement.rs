@@ -8,13 +8,22 @@
 //! 적대 사단 둘이 같은 틱에 도착하려 하면 번호가 작은 쪽이 들어가고, 다른 쪽은 그 틱부터
 //! 공격자가 된다.
 
+use crate::front::Capture;
 use crate::occupancy::Occupancy;
 use crate::retreat;
 use crate::state::State;
 use crate::world::World;
+use alloc::vec::Vec;
 
-/// 단계 2.3을 진행한다.
-pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
+/// 단계 2.3을 진행한다. 통제자가 바뀐 프로빈스와 점령한 사단의 군을 `captures`에 적는다
+/// (전선이 따라가려면 누가 점령했는지 알아야 한다. operations-plan.md §9).
+pub(crate) fn run(
+    world: &World,
+    state: &mut State,
+    occupancy: &mut Occupancy,
+    captures: &mut Vec<Capture>,
+) {
+    captures.clear();
     // `state`를 필드별로 나눠 빌린다. 사단 하나를 고치는(`&mut`) 동안 프로빈스 목록을
     // 읽어야(`&`) 하는데, `state` 전체를 두 번 빌릴 수는 없지만 서로 다른 필드는 된다.
     let State {
@@ -67,7 +76,15 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         if !division.retreating {
             occupancy.enter(next, division.faction);
             // 점령: 후퇴 중이 아닌 사단이 들어간 프로빈스는 그 진영의 것이 된다.
-            provinces[next.index()].controller = Some(division.faction);
+            let province = &mut provinces[next.index()];
+            if province.controller != Some(division.faction) {
+                captures.push(Capture {
+                    province: next,
+                    previous: province.controller,
+                    army: division.army,
+                });
+                province.controller = Some(division.faction);
+            }
         }
     }
 }

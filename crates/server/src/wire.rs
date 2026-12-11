@@ -90,6 +90,9 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::NoPath => pb::RejectReason::NoPath,
         RejectReason::QueueFull => pb::RejectReason::QueueFull,
         RejectReason::MatchNotStarted => pb::RejectReason::MatchNotStarted,
+        RejectReason::NotYourArmy => pb::RejectReason::NotYourArmy,
+        RejectReason::InvalidLine => pb::RejectReason::InvalidLine,
+        RejectReason::UnknownCommander => pb::RejectReason::UnknownCommander,
     }
 }
 

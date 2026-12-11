@@ -199,6 +199,8 @@ fn rules_are_read_like_the_server() {
         }
         fs::write(dir.path().join("rules.yaml"), rules).unwrap();
         fs::write(dir.path().join("units.yaml"), units).unwrap();
+        let commanders = common::data_dir().join("commanders.yaml");
+        fs::copy(commanders, dir.path().join("commanders.yaml")).unwrap();
         map.write(dir.path()).unwrap();
         (data::load(dir.path(), "agree"), Rules::read(dir.path()))
     };
@@ -221,6 +223,7 @@ fn rules_are_read_like_the_server() {
             "defense_bonus: 150, combat_width: 0}",
         ),
         ("units:  max_org: 1000", "  max_org: 0"),
+        ("army_size: 20", "army_size: 0"), // 작전의 상수도 규칙이다
         ("units:  speed: 4", "  speed: 4\n  morale: 3"),
     ];
     for (old, new) in refused {

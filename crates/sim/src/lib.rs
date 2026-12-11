@@ -18,7 +18,9 @@
 //! 3. [`state`]: 틱마다 바뀌는 상태.
 //! 4. [`command`]: 플레이어의 명령과 거부 사유, 한 틱의 결과.
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
-//! 6. 틱의 단계: `movement`(이동과 점령) → `supply`(보급) → `combat`(전투) → `recovery`(회복).
+//! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동과 점령) →
+//!    `front`(전선의 따라가기) → `supply`(보급) → `combat`(전투) → `recovery`(회복) →
+//!    `operations`(계획 보너스).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `retreat`(후퇴 목적지), `path`(경로),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
@@ -42,8 +44,10 @@ pub mod state;
 pub mod world;
 
 mod combat;
+mod front;
 mod movement;
 mod occupancy;
+mod operations;
 mod path;
 mod recovery;
 mod retreat;
@@ -57,15 +61,21 @@ pub use check::InvalidState;
 pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;
-pub use id::{DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
+pub use front::line_up;
+pub use id::{
+    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId,
+};
+pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use state::{Division, ProvinceState, Role, State};
+pub use state::{Army, Division, Execution, Mode, ProvinceState, Role, State};
 pub use world::{
-    Edge, Faction, InitialDivision, Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
+    Province, Region, River, Rules, Terrain, UnitType, World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).
 ///
-/// 다른 번호로 쓴 명령 로그와 스냅샷은 재생할 수 없다. 옛 Go 엔진과 같은 값이다.
-pub const SIM_VERSION: u32 = 1;
+/// 다른 번호로 쓴 명령 로그와 스냅샷은 재생할 수 없다. 1은 옛 Go 엔진과 같은 규칙이고,
+/// 2에서 작전 계층(operations-plan.md의 A)이 들어왔다.
+pub const SIM_VERSION: u32 = 2;

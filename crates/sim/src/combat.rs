@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 
 use crate::id::ProvinceId;
 use crate::occupancy::Occupancy;
+use crate::operations::OperationsScratch;
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
 use crate::state::{Division, ProvinceState, Role, State};
@@ -148,6 +149,7 @@ pub(crate) fn run(
     state: &mut State,
     scratch: &mut CombatScratch,
     occupancy: &mut Occupancy,
+    operations: &OperationsScratch,
 ) {
     let round = Round {
         seed: state.seed,
@@ -162,7 +164,7 @@ pub(crate) fn run(
 
     find_battles(scratch, occupancy, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
-    compute_damage(world, round, scratch, divisions);
+    compute_damage(world, round, scratch, divisions, operations);
     apply_damage(scratch, occupancy, divisions);
     break_and_retreat(world, occupancy, provinces, divisions);
     mark_ongoing_battles(occupancy, provinces, divisions);
@@ -313,6 +315,7 @@ fn compute_damage(
     round: Round,
     scratch: &mut CombatScratch,
     divisions: &[Division],
+    operations: &OperationsScratch,
 ) {
     scratch.damage.clear();
     scratch.damage.resize(divisions.len(), Damage::default());
@@ -331,14 +334,34 @@ fn compute_damage(
             &mut scratch.defense_front,
         );
 
-        let bonus = world.terrain_of(site).defense_bonus;
+        let terrain = world.terrain_of(site).defense_bonus;
         for &a in &scratch.attack_front {
-            let hit = strike(world, round, divisions, a, &scratch.defense_front, bonus);
+            let blow = Blow::Attack {
+                terrain_bonus: terrain,
+            };
+            let hit = strike(
+                world,
+                round,
+                divisions,
+                operations,
+                a,
+                &scratch.defense_front,
+                blow,
+            );
             scratch.damage[hit.target].add(&hit);
         }
         for &d in &scratch.defense_front {
             if divisions[d].attack_role != Some(Role::Front) {
-                let hit = strike(world, round, divisions, d, &scratch.attack_front, 0);
+                let targets = &scratch.attack_front;
+                let hit = strike(
+                    world,
+                    round,
+                    divisions,
+                    operations,
+                    d,
+                    targets,
+                    Blow::Return,
+                );
                 scratch.damage[hit.target].add(&hit);
             }
         }
@@ -356,17 +379,27 @@ fn collect_front(divisions: &[Division], members: &[usize], side: Side, front: &
     );
 }
 
+/// 공격 한 번이 어느 쪽에서 어느 쪽으로 가는가.
+#[derive(Clone, Copy)]
+enum Blow {
+    /// 공격 전선의 사단이 방어 전선을 친다. 대상이 그 전투의 방어 측이므로 지형의 방어
+    /// 보너스(`terrain_bonus`)와 지휘관의 방어 보정을 받고, 치는 쪽은 계획 보너스와 지휘관의
+    /// 공격 보정을 쓴다(operations-plan.md §5.7).
+    Attack { terrain_bonus: i64 },
+    /// 방어 전선의 사단이 자기 프로빈스를 공격하는 전선을 되받아친다. 보정이 없다.
+    Return,
+}
+
 /// 사단 `attacker`가 `targets` 가운데 하나를 친다(rules.md §2의 식). 각 줄은 곱한 뒤
 /// 나누고, 나눗셈은 버림이다. 이 순서가 규칙이다.
-///
-/// `terrain_bonus`는 대상이 그 전투의 방어 측일 때 방어 프로빈스 지형의 방어 보너스다.
 fn strike(
     world: &World,
     round: Round,
     divisions: &[Division],
+    operations: &OperationsScratch,
     attacker: usize,
     targets: &[usize],
-    terrain_bonus: i64,
+    blow: Blow,
 ) -> Hit {
     let rules = &world.rules;
     let a = &divisions[attacker];
@@ -384,9 +417,20 @@ fn strike(
     let power = unit.attack * 1000 * i64::from(a.strength) / i64::from(unit.max_strength);
     let power = power * supply_effect / 1000;
     let power = power * roll / 1000;
+    // 작전 계층의 보정. 작전을 쓰지 않는 판에서는 둘 다 0이라 위의 식 그대로다.
+    let (power, defense_bonus, terrain_bonus) = match blow {
+        Blow::Attack { terrain_bonus } => {
+            let planning = i64::from(a.planning) / 24;
+            let attack_bonus = operations.effects_of(a).attack_bonus;
+            let power = power * (1000 + planning + attack_bonus) / 1000;
+            let defense_bonus = operations.effects_of(&divisions[target]).defense_bonus;
+            (power, defense_bonus, terrain_bonus)
+        }
+        Blow::Return => (power, 0, 0),
+    };
 
     let target_unit = world.unit_type(divisions[target].unit_type);
-    let reduction = (target_unit.defense + terrain_bonus).min(rules.max_reduction);
+    let reduction = (target_unit.defense + terrain_bonus + defense_bonus).min(rules.max_reduction);
     let damage = power * (1000 - reduction) / 1000;
 
     Hit {

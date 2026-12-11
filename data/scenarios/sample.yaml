@@ -9,13 +9,18 @@ factions:
     name: Crimson Pact
     provinces: [p09, p10, p12, p13, p14, p15, p16]
 
-# Division IDs are assigned in this order, starting at 1.
+# Army IDs are assigned in this order, starting at 1. The commander is optional.
+armies:
+  - {id: a1, faction: azure,   name: 1st Army}
+  - {id: c1, faction: crimson, name: 11th Army, commander: planner}
+
+# Division IDs are assigned in this order, starting at 1. The army is optional.
 divisions:
-  - {faction: azure,   type: infantry, name: 1st Infantry,  at: p05}
-  - {faction: azure,   type: infantry, name: 2nd Infantry,  at: p06}
-  - {faction: azure,   type: infantry, name: 3rd Infantry,  at: p08}
-  - {faction: azure,   type: armor,    name: 1st Armored,   at: p02}
-  - {faction: crimson, type: infantry, name: 11th Infantry, at: p09}
-  - {faction: crimson, type: infantry, name: 12th Infantry, at: p10}
-  - {faction: crimson, type: infantry, name: 13th Infantry, at: p12}
-  - {faction: crimson, type: armor,    name: 11th Armored,  at: p15}
+  - {faction: azure,   type: infantry, name: 1st Infantry,  at: p05, army: a1}
+  - {faction: azure,   type: infantry, name: 2nd Infantry,  at: p06, army: a1}
+  - {faction: azure,   type: infantry, name: 3rd Infantry,  at: p08, army: a1}
+  - {faction: azure,   type: armor,    name: 1st Armored,   at: p02, army: a1}
+  - {faction: crimson, type: infantry, name: 11th Infantry, at: p09, army: c1}
+  - {faction: crimson, type: infantry, name: 12th Infantry, at: p10, army: c1}
+  - {faction: crimson, type: infantry, name: 13th Infantry, at: p12, army: c1}
+  - {faction: crimson, type: armor,    name: 11th Armored,  at: p15, army: c1}
