@@ -18,8 +18,9 @@ bench:
 # Write testdata/reference again with the Rust engine: the runs, the views and
 # the match directory. Only for a day the rules or the file formats change on
 # purpose; `make test` checks that the committed files are what this writes.
+# The writing tests are #[ignore]d, so a plain `cargo test` never runs them.
 reference:
-	SANDTABLE_WRITE_REFERENCE=1 cargo test --workspace --locked reference_is_current
+	cargo test --workspace --locked write_reference_ -- --ignored
 
 # Server binaries into bin/, and the web client into client/dist (served by sandtable-server at /).
 # Run them from the repository root: their default paths are data, client/dist and var.

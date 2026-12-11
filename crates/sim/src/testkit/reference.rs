@@ -2,9 +2,8 @@
 //! 넣어 틱마다 같은 결과가 나오는지 대조한다(docs/rust-plan.md §6).
 //!
 //! 기준 자료는 처음에 옛 Go 엔진으로 뽑았고(R1), Go를 지운 뒤로는 러스트 엔진이 같은 바이트로
-//! 다시 쓴다. 규칙을 일부러 바꾸는 날에만 [`REGENERATE`]로 다시 쓴다. 그 밖의 날에는
-//! `data` 크레이트의 `tests/reference.rs`가 지금의 엔진이 쓰는 글과 커밋된 파일이 바이트까지
-//! 같은지 본다.
+//! 다시 쓴다. `data` 크레이트의 `tests/reference.rs`가 지금의 엔진이 쓰는 글과 커밋된 파일이
+//! 바이트까지 같은지 늘 본다. 규칙을 일부러 바꾸는 날에만 [`REGENERATE`]로 다시 쓴다.
 //!
 //! 파일 하나가 한 세계에서 돌린 한 판이다. 한 줄에 한 항목이고, 칸은 공백 하나로 나뉜다.
 //!
@@ -30,14 +29,10 @@ use crate::id::{DivisionId, FactionId, ProvinceId};
 use crate::testkit::{Script, grid, mixed_grid};
 use crate::world::World;
 
-/// 이 환경 변수가 비어 있지 않으면 기준 자료의 테스트가 대조하지 않고 파일을 다시 쓴다.
-pub const WRITE_VAR: &str = "SANDTABLE_WRITE_REFERENCE";
-
-/// 기준 자료(엔진, 뷰, 방 디렉토리)를 모두 다시 쓰는 명령. 레포의 루트에서 돈다
-/// (docs/rust-guide.md §4. `make reference`도 같다). 이름에 `reference_is_current`가 들어간
-/// 테스트만 돈다.
-pub const REGENERATE: &str =
-    "SANDTABLE_WRITE_REFERENCE=1 cargo test --workspace --locked reference_is_current";
+/// 기준 자료(엔진, 뷰, 방 디렉토리)를 모두 다시 쓰는 명령(docs/rust-guide.md §4. `make
+/// reference`도 같다). 파일을 쓰는 테스트는 `#[ignore]`가 붙어 있어 보통의 `cargo test`에서는
+/// 돌지 않고, `--ignored`로 부를 때만 돈다. 이름이 모두 `write_reference_`로 시작한다.
+pub const REGENERATE: &str = "cargo test --workspace --locked write_reference_ -- --ignored";
 
 /// 기준 자료의 세계. 시나리오(`sample`, `generated`)는 로더가 `data/`에서 읽고, 격자 둘은
 /// [`built_in_world`]가 만든다.

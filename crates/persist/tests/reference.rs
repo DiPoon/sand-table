@@ -3,8 +3,8 @@
 //!
 //! 이 파일들은 처음에 옛 Go 서버가 썼다(R2). 러스트가 같은 판을 기록하면 바이트까지 같은 파일이
 //! 나오므로, Go를 지운 뒤에도 "저장 형식이 옛 Go 서버와 같다"가 이 파일들로 지켜진다. 형식이
-//! 바뀌는 순간 여기서 걸린다. 형식을 일부러 바꾸는 날에는 환경 변수 `SANDTABLE_WRITE_REFERENCE`를
-//! 두고 다시 쓴다(`sim::testkit::reference::REGENERATE`).
+//! 바뀌는 순간 여기서 걸린다. 형식을 일부러 바꾸는 날에는 `#[ignore]`가 붙은
+//! `write_reference_persist`로 다시 쓴다(`make reference`, `sim::testkit::reference::REGENERATE`).
 //!
 //! 판: 격자(12×8, 진영 셋, 진영마다 사단 20), 시드 42, 스크립트 시드 7, 명령 비율 30‰, 100틱,
 //! 해시는 24틱마다, 스냅샷은 48틱과 96틱. 로그는 틱 100의 명령 레코드로 끝난다.
@@ -21,7 +21,7 @@ use persist::{
     CommandLog, LOG_FILE, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files, verify_dir,
     write_snapshot,
 };
-use sim::testkit::reference::{REGENERATE, WRITE_VAR};
+use sim::testkit::reference::REGENERATE;
 
 fn reference_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/persist")
@@ -55,17 +55,6 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn persist_reference_is_current() {
     let reference = reference_dir();
-    if std::env::var_os(WRITE_VAR).is_some_and(|v| !v.is_empty()) {
-        // 쓰는 날에는 대조하지 않으므로 통과한다. 모르고 켜 둔 것이 아닌지 알 수 있게 알린다.
-        eprintln!("{WRITE_VAR} is set: wrote {}", reference.display());
-        // 옛 스냅샷이 남지 않게 통째로 지우고 다시 쓴다.
-        if reference.exists() {
-            fs::remove_dir_all(&reference).unwrap();
-        }
-        fs::create_dir_all(&reference).unwrap();
-        record_reference(&reference);
-        return;
-    }
     let fresh = tempfile::tempdir().unwrap();
     record_reference(fresh.path());
     let files = files_in(fresh.path());
@@ -84,6 +73,19 @@ fn persist_reference_is_current() {
             file.display()
         );
     }
+}
+
+/// 기준 방 디렉토리를 다시 쓴다. 형식을 일부러 바꾸는 날에만 `make reference`로 부른다.
+#[test]
+#[ignore = "writes testdata/reference/persist: run it with `make reference`"]
+fn write_reference_persist() {
+    let reference = reference_dir();
+    // 옛 스냅샷이 남지 않게 통째로 지우고 다시 쓴다.
+    if reference.exists() {
+        fs::remove_dir_all(&reference).unwrap();
+    }
+    fs::create_dir_all(&reference).unwrap();
+    record_reference(&reference);
 }
 
 #[test]

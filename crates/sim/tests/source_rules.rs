@@ -60,18 +60,126 @@ fn has_word(line: &str, word: &str) -> bool {
     })
 }
 
-/// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1.`처럼 점으로 끝나는 수, `1e9`처럼
-/// 지수가 붙은 수. 문자열 안(`"1.5"`)과 튜플 필드(`pair.0.1`), 범위(`0..1`), 정수의
-/// 메서드(`1.max(2)`)는 아니다.
+/// 소스 파일에서 코드만 남긴다: 주석(`//`, `/* */`), 문자열(`"…"`, 원시 문자열 `r#"…"#`),
+/// 문자 리터럴(`'x'`, `'\''`)을 공백으로 바꾼다. 줄의 수와 위치는 그대로라 줄 번호를 알릴 수 있다.
 ///
-/// 한계: 한 줄씩 보므로 여러 줄에 걸친 문자열과 원시 문자열(`r#"…"#`) 안은 코드로 본다. 그런 곳의
-/// 숫자가 잘못 걸리면 그 줄을 고쳐 쓴다. 걸려야 할 것을 놓치는 쪽으로는 틀리지 않는다.
+/// 이 규칙을 설명하는 주석과 오류 문구가 `f64` 같은 낱말을 쓰고, 문자열에 `"1.5"` 같은 글이
+/// 들어갈 수 있어서 그것들을 빼고 본다. 한 글자씩 훑으며 지금 문자열이나 주석 안인지를 기억하므로,
+/// 여러 줄에 걸친 문자열과 주석, 문자열 안의 `//`와 `\"`도 바르게 다룬다.
+fn code_only(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    // 지운 글자는 공백으로 바꾸되 줄바꿈은 남긴다.
+    let blank = |out: &mut String, c: char| out.push(if c == '\n' { '\n' } else { ' ' });
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let after_ident = i > 0 && ident(chars[i - 1]);
+        if c == '/' && next == Some('/') {
+            // 줄 주석: 줄 끝까지.
+            while i < chars.len() && chars[i] != '\n' {
+                blank(&mut out, chars[i]);
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            // 블록 주석. 러스트의 블록 주석은 겹칠 수 있다.
+            let mut depth = 0;
+            while i < chars.len() {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    blank(&mut out, '/');
+                    blank(&mut out, '*');
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    blank(&mut out, '*');
+                    blank(&mut out, '/');
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    blank(&mut out, chars[i]);
+                    i += 1;
+                }
+            }
+        } else if c == 'r' && !after_ident && matches!(next, Some('"' | '#')) {
+            // 원시 문자열 `r"…"`, `r#"…"#`: 같은 수의 `#`가 붙은 따옴표에서 끝난다.
+            let mut j = i + 1;
+            while chars.get(j) == Some(&'#') {
+                j += 1;
+            }
+            if chars.get(j) != Some(&'"') {
+                out.push(c); // `r#ident`(원시 식별자) 따위
+                i += 1;
+                continue;
+            }
+            let hashes = j - i - 1;
+            let mut k = j + 1;
+            while k < chars.len() {
+                if chars[k] == '"' && (1..=hashes).all(|h| chars.get(k + h) == Some(&'#')) {
+                    k += 1 + hashes;
+                    break;
+                }
+                k += 1;
+            }
+            for &skipped in &chars[i..k.min(chars.len())] {
+                blank(&mut out, skipped);
+            }
+            i = k;
+        } else if c == '"' {
+            // 보통 문자열: `\`는 다음 글자를 감춘다.
+            blank(&mut out, c);
+            i += 1;
+            while i < chars.len() {
+                let d = chars[i];
+                blank(&mut out, d);
+                i += 1;
+                if d == '\\' {
+                    if let Some(&escaped) = chars.get(i) {
+                        blank(&mut out, escaped);
+                        i += 1;
+                    }
+                } else if d == '"' {
+                    break;
+                }
+            }
+        } else if c == '\'' && (next == Some('\\') || chars.get(i + 2) == Some(&'\'')) {
+            // 문자 리터럴 `'x'`, `'\n'`, `'\''`. 수명(`'a`)은 닫는 따옴표가 없어 여기 오지 않는다.
+            blank(&mut out, c);
+            i += 1;
+            if chars.get(i) == Some(&'\\') {
+                blank(&mut out, '\\');
+                i += 1;
+            }
+            // 감춘 글자 하나(`'\''`의 `'`)를 넘긴 뒤 닫는 따옴표까지.
+            if i < chars.len() {
+                blank(&mut out, chars[i]);
+                i += 1;
+            }
+            while i < chars.len() && chars[i] != '\'' {
+                blank(&mut out, chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                blank(&mut out, '\'');
+                i += 1;
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1.`처럼 점으로 끝나는 수, `1e9`처럼
+/// 지수가 붙은 수. 튜플 필드(`pair.0.1`), 범위(`0..1`), 정수의 메서드(`1.max(2)`)는 아니다.
+/// `code`는 [`code_only`]를 거친 코드다(문자열과 주석이 없다).
 fn has_float_literal(code: &str) -> bool {
-    // 큰따옴표 사이(문자열)를 지운다. 따옴표를 짝지어 세므로, 짝에 들지 않는 따옴표(이스케이프한
-    // `\"`와 문자 리터럴 `'"'`)를 먼저 지운다.
-    let code = code.replace("\\\"", "").replace("'\"'", "");
-    let outside: String = code.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-    let chars: Vec<char> = outside.chars().collect();
+    let chars: Vec<char> = code.chars().collect();
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut i = 0;
     while i < chars.len() {
@@ -115,10 +223,8 @@ fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
     rust_files(&root.join(name).join("src"), &mut files);
     assert!(!files.is_empty(), "no sources under crates/{name}/src");
     for file in files {
-        let text = fs::read_to_string(&file).unwrap();
-        for (n, line) in text.lines().enumerate() {
-            // 주석은 설명이라 건너뛴다(이 규칙을 설명하는 주석이 이 낱말들을 쓴다).
-            let code = line.split("//").next().unwrap_or("");
+        let code = code_only(&fs::read_to_string(&file).unwrap());
+        for (n, code) in code.lines().enumerate() {
             for word in words {
                 if has_word(code, word) {
                     found.push(format!("{}:{}: {word}", file.display(), n + 1));
@@ -173,50 +279,84 @@ fn word_matching() {
     assert!(!has_word("let x = 0x1f32;", "f32"));
 }
 
+/// 한 줄을 [`code_only`]로 거른 뒤 부동소수점 리터럴이 있는지 본다.
+fn float_in(line: &str) -> bool {
+    has_float_literal(&code_only(line))
+}
+
 #[test]
 fn float_literals() {
-    assert!(has_float_literal("let r = 0.5;"));
-    assert!(has_float_literal("let r = 1_000.25;"));
-    assert!(has_float_literal("let big = 1e9;"));
-    assert!(has_float_literal("let small = 2E-3;"));
-    assert!(!has_float_literal("let x = pair.0.1;"));
-    assert!(!has_float_literal("for i in 0..10 {}"));
-    assert!(!has_float_literal("let m = 1.max(2);"));
-    assert!(!has_float_literal("let x = 0x1e5;"));
-    assert!(!has_float_literal(r#"let s = "version 1.5";"#));
-    assert!(!has_float_literal("let p2e3 = 1;"));
-    assert!(has_float_literal("let r = 1.;"));
-    assert!(has_float_literal("let r = 2. * x;"));
-    assert!(!has_float_literal("let r = 0..=9;"));
-    // 짝에 들지 않는 따옴표가 있어도 그 뒤의 코드를 본다.
-    assert!(has_float_literal(r#"let q = '"'; let r = 0.5;"#));
-    assert!(has_float_literal(r#"let s = "a\"b"; let r = 0.5;"#));
-    assert!(!has_float_literal(r#"let s = "say \"1.5\"";"#));
+    assert!(float_in("let r = 0.5;"));
+    assert!(float_in("let r = 1_000.25;"));
+    assert!(float_in("let big = 1e9;"));
+    assert!(float_in("let small = 2E-3;"));
+    assert!(float_in("let r = 1.;"));
+    assert!(float_in("let r = 2. * x;"));
+    assert!(!float_in("let x = pair.0.1;"));
+    assert!(!float_in("for i in 0..10 {}"));
+    assert!(!float_in("let r = 0..=9;"));
+    assert!(!float_in("let m = 1.max(2);"));
+    assert!(!float_in("let n = [1, 2].len();"));
+    assert!(!float_in("let x = 0x1e5;"));
+    assert!(!float_in("let p2e3 = 1;"));
+}
+
+/// 문자열, 문자 리터럴, 주석 안은 코드가 아니다. 그 뒤의 코드는 그대로 본다.
+#[test]
+fn strings_chars_and_comments_are_not_code() {
+    assert!(!float_in(r#"let s = "version 1.5";"#));
+    assert!(!float_in(r#"let s = "say \"1.5\"";"#));
+    assert!(!float_in("let r = 1; // 0.5배"));
+    assert!(!float_in("let r = 1; /* 0.5 */ let s = 2;"));
+    assert!(!float_in(r##"let s = r#"a "1.5" b"#;"##));
+    // 문자열이 끝난 뒤의 코드
+    assert!(float_in(r#"let q = '"'; let r = 0.5;"#));
+    assert!(float_in(r#"let s = "a\"b"; let r = 0.5;"#));
+    assert!(float_in(r#"let s = "a\\"; let r = 0.5;"#));
+    assert!(float_in(r#"let s = "http://x"; let r = 0.5;"#));
+    assert!(float_in(r##"let s = r#"a"b"#; let r = 0.5;"##));
+    assert!(float_in(r"let c = '\''; let r = 0.5;"));
+    // 수명은 문자 리터럴이 아니다
+    assert!(float_in("fn f<'a>(x: &'a u8) { let r = 0.5; }"));
+    // 여러 줄에 걸친 문자열과 주석: 줄 번호는 그대로다
+    let text = "let s = \"a\n1.5\"; let r = 0.5;\n/* 2.5\n*/ let t = 1;";
+    let lines: Vec<bool> = code_only(text).lines().map(has_float_literal).collect();
+    assert_eq!(lines, [false, true, false, false]);
 }
 
 /// `[dependencies]` 절의 크레이트 이름들. 개발용(`[dev-dependencies]`)은 빼고 본다.
 ///
-/// 이 함수가 읽지 못하는 모양의 의존 절(`[dependencies.이름]`, `[target.….dependencies]`,
-/// `[build-dependencies]`)이 있으면 실패한다. 조용히 건너뛰면 그 의존이 목록 검사를 빠져나간다.
+/// `[dependencies]`와 `[dev-dependencies]` 절 밖에서 `dependencies`라는 글자가 든 줄을 만나면
+/// 실패한다. 이 함수가 읽지 못하는 모양으로 적은 의존(`[dependencies.이름]`,
+/// `[target.….dependencies]`, `[build-dependencies]`, 절 머리 밖의 `dependencies.이름 = …`)이
+/// 목록 검사를 조용히 빠져나가지 못하게 하려는 것이다.
 fn dependencies(name: &str) -> Vec<String> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join(name)
         .join("Cargo.toml");
     let text = fs::read_to_string(manifest).unwrap();
-    let mut inside = false;
+    // 지금 어느 절에 있는가.
+    let mut section = String::new();
     let mut names = Vec::new();
     for line in text.lines() {
         let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
         if line.starts_with('[') {
-            inside = line == "[dependencies]";
-            assert!(
-                inside || line == "[dev-dependencies]" || !line.contains("dependencies"),
-                "crates/{name}/Cargo.toml: this test does not read `{line}`; put its crates in \
-                 [dependencies] or teach the test to read it"
-            );
-        } else if inside && !line.is_empty() && !line.starts_with('#') {
-            names.push(line.split(['=', ' ']).next().unwrap().to_string());
+            section = line.to_string();
+        }
+        match section.as_str() {
+            "[dependencies]" if !line.starts_with('[') => {
+                names.push(line.split(['=', ' ', '.']).next().unwrap().to_string());
+            }
+            "[dependencies]" | "[dev-dependencies]" => {}
+            _ => assert!(
+                !line.contains("dependencies"),
+                "crates/{name}/Cargo.toml: this test does not read `{line}`; put the crate in \
+                 [dependencies] as `name = …` or teach the test to read it"
+            ),
         }
     }
     names

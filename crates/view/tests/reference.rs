@@ -3,9 +3,9 @@
 //!
 //! 엔진의 기준 자료와 같은 12판(세계 넷 × 판 셋, 1,500틱)을 돌리며, 진영마다 틱마다의 델타와
 //! 100틱마다의 뷰 전체를 정해진 글로 적고, 그 글을 해시한 값을 파일에 적는다. 처음에는 Go
-//! 엔진으로 뽑았고(R2), Go를 지운 뒤로는 이 테스트가 같은 바이트로 다시 쓴다. 환경 변수
-//! `SANDTABLE_WRITE_REFERENCE`가 있으면 대조하지 않고 파일을 다시 쓴다
-//! (`sim::testkit::reference::REGENERATE`).
+//! 엔진으로 뽑았고(R2), Go를 지운 뒤로는 러스트가 같은 바이트로 다시 쓴다. 다시 쓰는 것은
+//! `#[ignore]`가 붙은 `write_reference_views`이고, 규칙을 일부러 바꾸는 날에만 부른다
+//! (`make reference`, `sim::testkit::reference::REGENERATE`).
 //!
 //! 파일의 형식. 한 줄에 한 항목이고, 칸은 공백 하나로 나뉜다.
 //!
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use sim::testkit::Script;
 use sim::testkit::reference::{
-    REGENERATE, SETUPS, Setup, TICKS, WORLDS, WRITE_VAR, built_in_world, first_difference,
+    REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
 };
 use sim::{Engine, FactionId, World};
 use view::{Delta, DivisionView, ProvinceView, RemoveReason, View};
@@ -162,36 +162,36 @@ fn run_text(world_name: &str, world: World, setup: Setup) -> String {
     text
 }
 
-#[test]
-fn view_reference_is_current() {
-    let writing = std::env::var_os(WRITE_VAR).is_some_and(|v| !v.is_empty());
-    let dir = reference_dir();
-    if writing {
-        fs::create_dir_all(&dir).unwrap();
-    }
-    let mut expected = Vec::new();
+/// 뷰의 기준 자료 파일들: (파일 이름, 지금의 뷰가 쓰는 글). 세계와 판의 순서다.
+fn view_files() -> Vec<(String, String)> {
+    let mut files = Vec::new();
     for name in WORLDS {
         for setup in SETUPS {
-            let file = setup.file_name(name);
-            let path = dir.join(&file);
-            let text = run_text(name, world_named(name), setup);
-            expected.push(file);
-            if writing {
-                // 쓰는 날에는 대조하지 않으므로 통과한다. 모르고 켜 둔 것이 아닌지 알 수 있게 알린다.
-                eprintln!("{WRITE_VAR} is set: wrote {}", path.display());
-                fs::write(&path, text).unwrap();
-                continue;
-            }
-            let committed = fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("{}: {e}. Write it with: {REGENERATE}", path.display()));
-            if let Some(difference) = first_difference(&text, &committed) {
-                panic!(
-                    "{} is not what the views give now ({difference}). If the rules changed \
-                     on purpose, write the reference again: {REGENERATE}",
-                    path.display()
-                );
-            }
+            files.push((
+                setup.file_name(name),
+                run_text(name, world_named(name), setup),
+            ));
         }
+    }
+    files
+}
+
+#[test]
+fn view_reference_is_current() {
+    let dir = reference_dir();
+    let mut expected = Vec::new();
+    for (file, text) in view_files() {
+        let path = dir.join(&file);
+        let committed = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}. Write it with: {REGENERATE}", path.display()));
+        if let Some(difference) = first_difference(&text, &committed) {
+            panic!(
+                "{} is not what the views give now ({difference}). If the rules changed on \
+                 purpose, write the reference again: {REGENERATE}",
+                path.display()
+            );
+        }
+        expected.push(file);
     }
     let mut found: Vec<String> = fs::read_dir(&dir)
         .unwrap()
@@ -203,4 +203,15 @@ fn view_reference_is_current() {
         found, expected,
         "testdata/reference/views has files that no world writes: remove them"
     );
+}
+
+/// 뷰의 기준 자료를 다시 쓴다. 규칙을 일부러 바꾸는 날에만 `make reference`로 부른다.
+#[test]
+#[ignore = "writes testdata/reference/views: run it with `make reference`"]
+fn write_reference_views() {
+    let dir = reference_dir();
+    fs::create_dir_all(&dir).unwrap();
+    for (file, text) in view_files() {
+        fs::write(dir.join(file), text).unwrap();
+    }
 }

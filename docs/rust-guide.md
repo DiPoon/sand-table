@@ -208,10 +208,10 @@ make reference                     # 기준 자료(testdata/reference)를 다시
 
 ```sh
 make reference
-# 같은 것: SANDTABLE_WRITE_REFERENCE=1 cargo test --workspace --locked reference_is_current
+# 같은 것: cargo test --workspace --locked write_reference_ -- --ignored
 ```
 
-환경 변수 `SANDTABLE_WRITE_REFERENCE`가 비어 있지 않으면, 이름에 `reference_is_current`가 들어간 테스트 셋(`data`, `view`, `persist`)이 대조하는 대신 파일을 쓴다. 이 변수를 셸에 `export`해 두지 않는다: 켜 둔 채 `cargo test`를 돌리면 엔진이 틀려도 기준 자료를 덮어쓰고 통과한다. 늘 명령 한 줄에만 붙인다(`make reference`가 그렇게 한다). 쓴 테스트는 `… is set: wrote …`를 찍는다(`cargo test -- --nocapture`로 보인다). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
+파일을 쓰는 테스트 셋(`data`, `view`, `persist`의 `write_reference_engine`, `write_reference_views`, `write_reference_persist`)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
 
 ## 5. 벤치: Go와 러스트
 
