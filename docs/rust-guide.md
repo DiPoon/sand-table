@@ -32,10 +32,10 @@
 3. `src/world.rs`, `src/state.rs`: 정적 데이터와 동적 상태. 구조체와 `derive`.
 4. `src/command.rs`: 명령과 거부 사유. 데이터가 딸린 `enum`.
 5. `src/engine.rs`: `Engine::step`이 틱의 단계를 차례로 부른다. 여기서 아래로 내려간다.
-6. 틱의 단계: `src/movement.rs` → `src/supply.rs` → `src/combat.rs` → `src/recovery.rs`. 함께 쓰는 것은 `src/occupancy.rs`, `src/retreat.rs`, `src/path.rs`, `src/rng.rs`.
+6. 틱의 단계: `src/operations.rs`의 `deploy`(작전: 자리 나누기와 경로) → `src/movement.rs` → `src/front.rs`(전선의 따라가기) → `src/supply.rs` → `src/combat.rs` → `src/recovery.rs` → `src/operations.rs`의 `planning`(계획 보너스). 함께 쓰는 것은 `src/occupancy.rs`, `src/retreat.rs`, `src/path.rs`, `src/rng.rs`. 작전 계층의 규칙은 [rules.md §9](rules.md#9-작전-계층)이고, `operations.rs`의 맨 위 주석이 단계마다 어느 함수인지 적는다.
 7. `src/codec.rs`: 정규 인코딩, 상태 해시, 데이터 해시.
 8. `src/testkit.rs`와 `src/testkit/reference.rs`: 테스트용 격자 세계, 명령 스크립트, 기준 자료를 쓰고 대조하는 도구.
-9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다.
+9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/operations.rs`는 작전 계층의 규칙을 같은 방식으로 확인한다.
 
 ### `data` 안의 순서
 
@@ -100,6 +100,7 @@
 | `Result<T, E>`와 `?` | 성공 또는 오류. `?`는 오류면 바로 돌려준다 | `codec.rs`의 `Decoder`, `data/src/lib.rs`의 `load` | 9장 |
 | `enum`과 `match` | 종류마다 다른 데이터를 담는 타입. `match`가 모든 종류를 다루지 않으면 컴파일되지 않는다 | `command.rs`의 `Order`, `engine.rs`의 `check` | 6장 |
 | `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 6장(6.3절) |
+| `if let` 사슬(let chains) | `if let Some(x) = … && 조건 && …`: 패턴과 조건을 `&&`로 잇는다. 2024 판(edition)부터 | `front.rs`의 `follow`(점령한 사단의 군에 전선이 있고 접촉 프로빈스면) | [참조서](https://doc.rust-lang.org/reference/expressions/if-expr.html) |
 | 새 타입(newtype) | 정수 하나를 감싼 구조체. 프로빈스 번호와 사단 번호를 섞어 쓰면 컴파일되지 않는다 | `id.rs` | 20장 |
 | `NonZeroU8` | 0이 될 수 없는 정수. `Option`이 0을 `None`의 표시로 쓸 수 있어 크기가 늘지 않는다 | `id.rs`의 `FactionId` | 표준 라이브러리 문서 |
 | 구조체와 `impl` | 데이터와 그 데이터의 메서드 | `state.rs`의 `Division`, `impl Division` | 5장 |

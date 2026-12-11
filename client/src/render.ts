@@ -15,6 +15,7 @@ import {
   stateHues,
   waterLabelCells,
 } from "./geometry";
+import type { Lines, Tool } from "./ops";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -58,6 +59,13 @@ const INK = "#1b1d21";
 const FRONT_WIDTH = 3;
 /** The state borders' width on the state map, where they matter most. */
 const STATE_WIDTH = 2;
+
+// Army colours by army ID. They stand out on any faction's fill and differ from the red of attacks.
+const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff"];
+
+export function armyColor(id: number): string {
+  return ARMY_COLORS[(Math.max(1, id) - 1) % ARMY_COLORS.length];
+}
 
 export function factionColor(id: number): string {
   return id >= 1 ? FACTION_COLORS[(id - 1) % FACTION_COLORS.length] : NEUTRAL;
@@ -198,6 +206,22 @@ export interface Highlight {
   /** Destinations of orders sent but not yet in the view: acknowledged with a ring, not a path. */
   pending: readonly number[];
   mode: MapMode;
+  /** The player's armies and their lines: the view's, and those sent but not yet applied (drawn faint). */
+  armies: readonly ArmyLines[];
+  /** The selected army, 0 for none: its lines stand out, and its divisions show their posts. */
+  army: number;
+  /** The stroke being drawn, if any. */
+  stroke: { tool: Tool; army: number; provinces: readonly number[] } | null;
+}
+
+/** One army's lines for drawing. */
+export interface ArmyLines {
+  id: number;
+  faction: number;
+  /** The lines in the view. */
+  lines: Lines;
+  /** Lines sent but not yet applied; they take the place of the view's of the same kind. */
+  pending: Partial<Lines>;
 }
 
 /** What is under a screen point: a division counter, or the "+N" box of a crowded province. */
@@ -405,8 +429,195 @@ export class Renderer {
     this.drawMarkers(cam);
     this.drawLabels(store, cam, hl.mode);
     this.drawPending(cam, hl.pending);
+    this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
     return battles;
+  }
+
+  // ---- The operational layer (docs/operations-plan.md section 5.14) ----
+
+  /** Fronts on the border, offensive lines with their arrows, fallback lines, and the stroke being drawn. */
+  private drawOperations(store: Store, cam: Camera, hl: Highlight) {
+    const c = this.ctx;
+    // The selected army last, so that it is on top.
+    const order = [...hl.armies].sort((a, b) => Number(a.id === hl.army) - Number(b.id === hl.army) || a.id - b.id);
+    for (const army of order) {
+      const selected = army.id === hl.army;
+      for (const kind of ["front", "offensives", "fallback"] as const) {
+        const pending = army.pending[kind] !== undefined;
+        const lines: Lines = { ...army.lines, ...army.pending };
+        c.save();
+        // Sent but not applied: faint. Other armies than the selected one: quieter.
+        c.globalAlpha = (pending ? 0.5 : 1) * (selected || hl.army === 0 ? 1 : 0.55);
+        if (kind === "front") this.drawFront(store, cam, army.faction, lines.front, armyColor(army.id), selected);
+        else if (kind === "offensives") this.drawOffensives(cam, lines, armyColor(army.id), selected);
+        else this.drawFallback(cam, lines.fallback, armyColor(army.id), selected);
+        c.restore();
+      }
+    }
+    if (hl.stroke && hl.stroke.provinces.length > 0) this.drawStroke(cam, hl.stroke, armyColor(hl.stroke.army));
+  }
+
+  /** A front: thick lines on the borders between its provinces and ground the faction does not hold. */
+  private drawFront(store: Store, cam: Camera, faction: number, front: readonly number[], color: string, selected: boolean) {
+    if (front.length === 0) return;
+    const geo = this.geo!;
+    const set = new Set(front);
+    const path = new Path2D();
+    for (const b of geo.borders) {
+      if (b.q < 0) continue;
+      const along =
+        (set.has(b.p) && store.provinces[b.q]?.controller !== faction && this.st!.passable(b.q)) ||
+        (set.has(b.q) && store.provinces[b.p]?.controller !== faction && this.st!.passable(b.p));
+      if (!along) continue;
+      const a = cam.toScreen(b.a);
+      const z = cam.toScreen(b.b);
+      if (this.lineOff(a, z)) continue;
+      path.moveTo(a.x, a.y);
+      path.lineTo(z.x, z.y);
+    }
+    const c = this.ctx;
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.strokeStyle = INK;
+    c.lineWidth = selected ? 10 : 7;
+    c.stroke(path);
+    c.strokeStyle = color;
+    c.lineWidth = selected ? 6 : 4;
+    c.stroke(path);
+  }
+
+  /** The sites of a line's provinces on the screen. */
+  private linePoints(cam: Camera, line: readonly number[]): Point[] {
+    const geo = this.geo!;
+    return line.filter((p) => p >= 0 && p < geo.sites.length).map((p) => cam.toScreen(geo.sites[p]));
+  }
+
+  /**
+   * Offensive lines: each a line through its provinces, and an arrow from
+   * where the army stands (its front) to the first, then from each line to
+   * the next.
+   */
+  private drawOffensives(cam: Camera, lines: Lines, color: string, selected: boolean) {
+    if (lines.offensives.length === 0) return;
+    const geo = this.geo!;
+    const c = this.ctx;
+    let from = this.linePoints(cam, lines.front);
+    lines.offensives.forEach((line) => {
+      const pts = this.linePoints(cam, line);
+      if (pts.length === 0) return;
+      const poly = new Path2D();
+      pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));
+      c.lineCap = "round";
+      c.lineJoin = "round";
+      c.strokeStyle = INK;
+      c.lineWidth = selected ? 7 : 5;
+      c.stroke(poly);
+      c.strokeStyle = color;
+      c.lineWidth = selected ? 3.5 : 2.5;
+      c.setLineDash([10, 6]);
+      c.stroke(poly);
+      c.setLineDash([]);
+      for (const q of pts) {
+        c.beginPath();
+        c.arc(q.x, q.y, selected ? 4 : 3, 0, Math.PI * 2);
+        c.fillStyle = color;
+        c.fill();
+      }
+      // The arrow: from the start point nearest the line's middle to the line's point nearest that.
+      const mid = pts[Math.floor(pts.length / 2)];
+      if (from.length > 0) {
+        const tail = nearest(from, mid);
+        const head = nearest(pts, tail);
+        this.drawArrow(tail, head, color, selected, geo.typical * cam.scale);
+      }
+      from = pts;
+    });
+  }
+
+  private drawArrow(from: Point, to: Point, color: string, selected: boolean, cell: number) {
+    const c = this.ctx;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 4) return;
+    const ux = dx / len;
+    const uy = dy / len;
+    const width = Math.max(selected ? 10 : 7, Math.min(selected ? 22 : 15, cell * 0.18));
+    const head = Math.min(len * 0.45, width * 1.8);
+    const base = { x: to.x - ux * head, y: to.y - uy * head };
+    const nx = -uy;
+    const ny = ux;
+    const shape = new Path2D();
+    shape.moveTo(from.x + (nx * width) / 4, from.y + (ny * width) / 4);
+    shape.lineTo(base.x + (nx * width) / 2, base.y + (ny * width) / 2);
+    shape.lineTo(base.x + nx * width, base.y + ny * width);
+    shape.lineTo(to.x, to.y);
+    shape.lineTo(base.x - nx * width, base.y - ny * width);
+    shape.lineTo(base.x - (nx * width) / 2, base.y - (ny * width) / 2);
+    shape.lineTo(from.x - (nx * width) / 4, from.y - (ny * width) / 4);
+    shape.closePath();
+    c.lineJoin = "round";
+    c.fillStyle = color;
+    c.globalAlpha *= 0.85;
+    c.fill(shape);
+    c.globalAlpha /= 0.85;
+    c.strokeStyle = INK;
+    c.lineWidth = 2;
+    c.stroke(shape);
+  }
+
+  /** A fallback line: a dashed line through its provinces with a bar at each end. */
+  private drawFallback(cam: Camera, line: readonly number[], color: string, selected: boolean) {
+    const pts = this.linePoints(cam, line);
+    if (pts.length === 0) return;
+    const c = this.ctx;
+    const poly = new Path2D();
+    pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));
+    c.lineCap = "butt";
+    c.lineJoin = "round";
+    c.strokeStyle = INK;
+    c.lineWidth = selected ? 6 : 4.5;
+    c.stroke(poly);
+    c.strokeStyle = color;
+    c.lineWidth = selected ? 3 : 2;
+    c.setLineDash([3, 5]);
+    c.stroke(poly);
+    c.setLineDash([]);
+    for (const q of [pts[0], pts[pts.length - 1]]) {
+      c.beginPath();
+      c.rect(q.x - 4, q.y - 4, 8, 8);
+      c.fillStyle = color;
+      c.fill();
+      c.lineWidth = 1.5;
+      c.strokeStyle = INK;
+      c.stroke();
+    }
+  }
+
+  /** The stroke being drawn: the picked cells, outlined in the army's colour. */
+  private drawStroke(cam: Camera, stroke: NonNullable<Highlight["stroke"]>, color: string) {
+    const geo = this.geo!;
+    const c = this.ctx;
+    c.save();
+    for (const p of stroke.provinces) {
+      if (p < 0 || p >= geo.cells.length) continue;
+      this.path(geo.cells[p], cam);
+      c.fillStyle = stroke.tool === "erase" ? "rgba(20, 20, 20, 0.35)" : "rgba(255, 255, 255, 0.22)";
+      c.fill();
+      c.lineWidth = 2;
+      c.strokeStyle = stroke.tool === "erase" ? "#ff5a4c" : color;
+      c.stroke();
+    }
+    if (stroke.tool === "offensive" || stroke.tool === "fallback") {
+      const pts = this.linePoints(cam, stroke.provinces);
+      const poly = new Path2D();
+      pts.forEach((q, k) => (k === 0 ? poly.moveTo(q.x, q.y) : poly.lineTo(q.x, q.y)));
+      c.lineWidth = 3;
+      c.strokeStyle = color;
+      c.stroke(poly);
+    }
+    c.restore();
   }
 
   private drawPending(cam: Camera, provinces: readonly number[]) {
@@ -514,12 +725,15 @@ export class Renderer {
       if (items > shown.length) folded.push({ province: prov, x, y, w, h, n: list.length - shown.length });
     }
 
+    // The selected army's divisions: a thin line to the post the server gave them, when they are not there.
+    if (hl.army) for (const p of placed) if (p.d.own && p.d.army === hl.army) this.drawPost(cam, p);
     for (const p of placed) if (p.d.own && p.d.path.length > 0) this.drawPath(cam, p, hl.selected.has(p.d.id));
     for (const p of placed) {
       const target = store.attackTarget(p.d);
       if (target !== undefined) this.drawAttack(cam, p, target);
     }
     for (const p of placed) {
+      if (hl.army && p.d.own && p.d.army === hl.army) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(hl.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
       this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
     }
@@ -527,6 +741,34 @@ export class Renderer {
       this.drawFolded(f.x, f.y, f.w, f.h, f.n);
       this.boxes.push({ x: f.x, y: f.y, w: f.w, h: f.h, hit: { overflow: f.province } });
     }
+  }
+
+  /** A frame in the army's colour behind the counters of the selected army. */
+  private drawArmyMark(x: number, y: number, w: number, h: number, color: string) {
+    const c = this.ctx;
+    c.fillStyle = color;
+    roundRect(c, x - 3, y - 3, w + 6, h + 6, 5);
+    c.fill();
+  }
+
+  /** From a division of the selected army to its post, if it is not there. */
+  private drawPost(cam: Camera, p: { d: Division; x: number; y: number; w: number; h: number }) {
+    const geo = this.geo!;
+    if (p.d.post < 0 || p.d.post === p.d.province || p.d.post >= geo.sites.length) return;
+    const c = this.ctx;
+    const to = cam.toScreen(geo.sites[p.d.post]);
+    c.beginPath();
+    c.moveTo(p.x + p.w / 2, p.y + p.h / 2);
+    c.lineTo(to.x, to.y);
+    c.strokeStyle = armyColor(p.d.army);
+    c.lineWidth = 1.5;
+    c.setLineDash([2, 3]);
+    c.stroke();
+    c.setLineDash([]);
+    c.beginPath();
+    c.arc(to.x, to.y, 4, 0, Math.PI * 2);
+    c.lineWidth = 1.5;
+    c.stroke();
   }
 
   /** Remaining route of an own division: counter → next → ... → destination. */
@@ -964,4 +1206,18 @@ function drawStar(c: CanvasRenderingContext2D, x: number, y: number, r: number) 
   c.lineWidth = 1.2;
   c.strokeStyle = INK;
   c.stroke();
+}
+
+/** The point of the list nearest to p. The list is not empty. */
+function nearest(points: readonly Point[], p: Point): Point {
+  let best = points[0];
+  let bestDist = Infinity;
+  for (const q of points) {
+    const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = q;
+    }
+  }
+  return best;
 }

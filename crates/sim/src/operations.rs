@@ -216,10 +216,12 @@ pub(crate) fn deploy(
     scratch: &mut OperationsScratch,
     pathfinder: &mut Pathfinder,
 ) {
-    count_members(world, state, scratch);
     if state.armies.is_empty() {
+        // 군이 없는 판: 사단을 훑지 않는다. 효과의 표도 비운다(전투가 읽는다).
+        scratch.effects.clear();
         return;
     }
+    count_members(world, state, scratch);
     let tick = state.tick;
     let State {
         provinces,
@@ -546,6 +548,9 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
 
 /// 틱 동안 사단이 소멸한 군에 "다시 나눠야 함" 표시를 세운다(§5.3).
 pub(crate) fn mark_losses(state: &mut State) {
+    if state.armies.is_empty() {
+        return;
+    }
     let State {
         divisions, armies, ..
     } = state;

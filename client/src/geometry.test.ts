@@ -136,7 +136,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], progress: 0, supply: 1000, ...d,
+    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, ...d,
   });
 
   it("is progress over distance × move cost of the next province", () => {

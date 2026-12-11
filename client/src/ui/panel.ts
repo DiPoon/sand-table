@@ -74,6 +74,12 @@ export class InfoPanel {
       this.row(t, S.supply, `${Math.round(d.supply / 10)}%`);
       const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : S.holding;
       this.row(t, S.destination, dest);
+      const army = store.army(d.army);
+      this.row(t, S.army, army ? army.name : S.noArmy);
+      if (army) {
+        this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
+        this.row(t, S.planning, `${d.planning}%`);
+      }
     }
     const state: string[] = [];
     if (d.retreating) state.push(S.retreating);

@@ -1,6 +1,6 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
-import { ErrorCode, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
+import { ErrorCode, Execution, ExecutionMode, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -88,6 +88,52 @@ export const S = {
   attacking: (name: string) => `${name} 공격 중`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "왼쪽 클릭: 선택 · Shift: 추가 · 오른쪽 클릭: 이동/공격 · Space: 일시정지 · 1–5: 배속 · Esc: 해제",
+  army: "군",
+  post: "자리",
+  planning: "계획 보너스",
+  noArmy: "군 없음",
+
+  // Army bar (docs/operations-plan.md section 5.14)
+  armies: "군",
+  armyDivisions: (n: number) => `사단 ${n}`,
+  noCommander: "지휘관 없음",
+  commander: "지휘관",
+  delay: (ticks: number) => `명령 전달 ${ticks}틱`,
+  executing: {
+    [Execution.UNSPECIFIED]: "?",
+    [Execution.HOLD]: "전선 지키기",
+    [Execution.OFFENSIVE]: "공세",
+    [Execution.FALLBACK]: "물러나기",
+  } as Record<Execution, string>,
+  mode: "실행 방식",
+  modes2: {
+    [ExecutionMode.UNSPECIFIED]: "?",
+    [ExecutionMode.CAREFUL]: "신중",
+    [ExecutionMode.BALANCED]: "균형",
+    [ExecutionMode.AGGRESSIVE]: "공격적",
+  } as Record<ExecutionMode, string>,
+  attack: "공세 시작",
+  stopAttack: "공세 멈추기",
+  fallBack: "물러나기",
+  hold: "전선 지키기",
+  tools: "도구",
+  tool: {
+    front: "전선",
+    offensive: "공세선",
+    fallback: "물러날 선",
+    erase: "지우기",
+  } as Record<"front" | "offensive" | "fallback" | "erase", string>,
+  toolKeys: { front: "F", offensive: "G", fallback: "B", erase: "X" } as Record<"front" | "offensive" | "fallback" | "erase", string>,
+  chain: "잇기",
+  chainHint: "켜면 공세선을 마지막 단계 뒤에 잇는다 (Shift도 같다)",
+  hintTool: {
+    front: "국경을 따라 끌어 전선을 긋는다 · 전선 위에서 시작하거나 Shift: 더하기 · Esc: 도구 끄기",
+    offensive: "적 영토에서 끌어 공세선을 긋는다 · 새 선은 마지막 단계를 대신한다 · 잇기나 Shift: 뒤에 잇기 · Esc: 도구 끄기",
+    fallback: "자기 영토에서 끌어 물러날 선을 긋는다 · Esc: 도구 끄기",
+    erase: "전선 위를 끌면 그 칸이 빠진다 · 공세선이나 물러날 선을 누르면 지운다 · Esc: 도구 끄기",
+  } as Record<"front" | "offensive" | "fallback" | "erase", string>,
+  needFront: "공세선은 전선이 있는 군만 그을 수 있습니다",
+  needArmy: "먼저 아래의 군 막대에서 군을 고르세요",
 
   // Notifications
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
@@ -100,6 +146,9 @@ export const S = {
     [RejectReason.NO_PATH]: "그곳으로 가는 경로가 없습니다",
     [RejectReason.QUEUE_FULL]: "대기 중인 명령이 너무 많습니다",
     [RejectReason.MATCH_NOT_STARTED]: "게임이 아직 시작되지 않았습니다",
+    [RejectReason.NOT_YOUR_ARMY]: "내 군이 아닙니다",
+    [RejectReason.INVALID_LINE]: "선에 들어갈 수 없는 칸이 있습니다",
+    [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
   } as Record<RejectReason, string>,
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",

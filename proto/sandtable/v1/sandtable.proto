@@ -30,12 +30,67 @@ message Command {
   uint32 client_seq = 1;
   oneof cmd {
     MoveDivision move_division = 10;
+    SetFrontLine set_front_line = 11;
+    SetOffensiveLines set_offensive_lines = 12;
+    SetFallbackLine set_fallback_line = 13;
+    SetExecution set_execution = 14;
+    SetCommander set_commander = 15;
   }
 }
 
 message MoveDivision {
   uint32 division_id = 1;
   uint32 destination = 2; // province ID
+}
+
+// The orders of an army carry the whole line, never a part of it
+// (docs/operations-plan.md section 5.12).
+
+// The army's front line becomes this set of provinces; empty clears it.
+message SetFrontLine {
+  uint32 army_id = 1;
+  repeated uint32 provinces = 2;
+}
+
+// Provinces in the order they were drawn.
+message ProvinceLine {
+  repeated uint32 provinces = 1;
+}
+
+// All the army's offensive lines; the first is the one to take now.
+message SetOffensiveLines {
+  uint32 army_id = 1;
+  repeated ProvinceLine lines = 2;
+}
+
+message SetFallbackLine {
+  uint32 army_id = 1;
+  repeated uint32 provinces = 2;
+}
+
+enum Execution {
+  EXECUTION_UNSPECIFIED = 0;
+  EXECUTION_HOLD = 1; // hold the front line
+  EXECUTION_OFFENSIVE = 2;
+  EXECUTION_FALLBACK = 3;
+}
+
+enum ExecutionMode {
+  EXECUTION_MODE_UNSPECIFIED = 0;
+  EXECUTION_MODE_CAREFUL = 1;
+  EXECUTION_MODE_BALANCED = 2;
+  EXECUTION_MODE_AGGRESSIVE = 3;
+}
+
+message SetExecution {
+  uint32 army_id = 1;
+  Execution executing = 2;
+  ExecutionMode mode = 3;
+}
+
+message SetCommander {
+  uint32 army_id = 1;
+  uint32 commander = 2; // commander ID, 0 = none
 }
 
 message StartMatch {}
@@ -76,6 +131,18 @@ message StaticData {
   repeated Edge edges = 5;
   repeated Faction factions = 6;     // faction ID = index + 1
   repeated State states = 7;         // state ID = index + 1; 0 = none
+  repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
+}
+
+// Sits at the head of an army. Ratios are permille.
+message Commander {
+  string key = 1;
+  string name = 2;
+  int64 attack_bonus = 3;
+  int64 defense_bonus = 4;
+  int64 planning_max_bonus = 5;
+  int64 planning_gain_bonus = 6;
+  int64 mode_shift = 7;
 }
 
 message Terrain {
@@ -157,12 +224,30 @@ message DivisionView {
   repeated uint32 path = 10;
   int64 progress = 11;
   int32 supply = 12;
+  uint32 army = 13; // army ID, 0 = none
+  bool has_post = 14;
+  uint32 post = 15; // province the server gave it to hold or reach
+  int32 planning = 16; // planning bonus in percent, rounded down
+}
+
+// One of the player's own armies; other factions' armies are never sent.
+message ArmyView {
+  uint32 id = 1;
+  string name = 2;
+  uint32 commander = 3; // commander ID, 0 = none
+  Execution executing = 4;
+  ExecutionMode mode = 5;
+  uint64 ready_tick = 6; // follows its lines from this tick on
+  repeated uint32 front = 7;
+  repeated ProvinceLine offensives = 8;
+  repeated uint32 fallback = 9;
 }
 
 message Snapshot {
   uint64 tick = 1;
   repeated ProvinceView provinces = 2;
   repeated DivisionView divisions = 3;
+  repeated ArmyView armies = 4;
 }
 
 enum RemoveReason {
@@ -181,6 +266,7 @@ message Delta {
   repeated ProvinceView provinces = 2; // changed records
   repeated DivisionView divisions = 3; // new or changed records
   repeated RemovedDivision removed = 4;
+  repeated ArmyView armies = 5; // changed records; armies are never removed
 }
 
 enum CommandStatus {

@@ -160,6 +160,13 @@ fn client_message(msg: pb::client_message::Msg) -> Message {
     Message::Binary(pb::ClientMessage { msg: Some(msg) }.encode_to_vec().into())
 }
 
+fn order(seq: u32, order: &sim::Order) -> Message {
+    client_message(pb::client_message::Msg::Command(pb::Command {
+        client_seq: seq,
+        cmd: Some(proto::convert::order_message(order)),
+    }))
+}
+
 fn move_order(seq: u32, division: u32, destination: u32) -> Message {
     client_message(pb::client_message::Msg::Command(pb::Command {
         client_seq: seq,
@@ -476,6 +483,151 @@ async fn a_whole_match_over_the_wire() {
         (recovered.state().tick, recovered.state().hash()),
         (tick, hash)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn operations_over_the_wire() {
+    use sim::{ArmyId, Execution, Mode, Order, ProvinceId};
+    let dir = tempfile::tempdir().unwrap();
+    let speeds = vec![Duration::from_millis(2)];
+    let mut server = TestServer::start(config(Some(dir.path().to_path_buf()), speeds), None).await;
+    let url = server.url();
+    let mut a = Player::dial(&url, "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&url, "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    // 군은 자기 진영의 것만 온다. 지휘관 목록은 정적 데이터에 있다.
+    let armies = |p: &Player| -> Vec<u32> {
+        p.view
+            .as_ref()
+            .unwrap()
+            .armies
+            .iter()
+            .map(|a| a.id.0)
+            .collect()
+    };
+    assert_eq!((armies(&a), armies(&b)), (vec![1], vec![2]));
+    assert_eq!(a.static_data.as_ref().unwrap().commanders.len(), 3);
+
+    let keys: Vec<String> = a
+        .static_data
+        .as_ref()
+        .unwrap()
+        .provinces
+        .iter()
+        .map(|p| p.key.clone())
+        .collect();
+    let id =
+        |key: &str| ProvinceId(u32::try_from(keys.iter().position(|k| k == key).unwrap()).unwrap());
+    let line = |names: &[&str]| names.iter().map(|k| id(k)).collect::<Vec<_>>();
+    // 시작하기 전에는 받지 않는다(지금의 방).
+    let front = Order::SetFrontLine {
+        army: ArmyId(1),
+        provinces: line(&["p05", "p06", "p07", "p08"]),
+    };
+    a.send(order(1, &front)).await;
+    assert_eq!(
+        a.result(1).await.reason,
+        i32::from(pb::RejectReason::MatchNotStarted)
+    );
+    a.send(client_message(pb::client_message::Msg::StartMatch(
+        pb::StartMatch {},
+    )))
+    .await;
+    a.pump("running", |p| p.phase() == pb::MatchPhase::Running)
+        .await;
+
+    // 남의 군에는 내릴 수 없다.
+    let theirs = Order::SetFrontLine {
+        army: ArmyId(2),
+        provinces: Vec::new(),
+    };
+    a.send(order(2, &theirs)).await;
+    assert_eq!(
+        a.result(2).await.reason,
+        i32::from(pb::RejectReason::NotYourArmy)
+    );
+
+    // 몇 틱 흐른 뒤 일시정지한 채로 전선, 공세선, 실행을 낸다. 재개하면 첫 틱에 적용되고,
+    // 틱 1이 아니므로 명령 전달 지연(4틱)이 걸린다.
+    a.pump("tick 10", |p| p.tick() >= 10).await;
+    a.send(client_message(pb::client_message::Msg::SetPause(
+        pb::SetPause { paused: true },
+    )))
+    .await;
+    a.pump("paused", |p| p.status.as_ref().unwrap().paused)
+        .await;
+    let offensive = Order::SetOffensiveLines {
+        army: ArmyId(1),
+        lines: vec![line(&["p09", "p10"])],
+    };
+    let execute = Order::SetExecution {
+        army: ArmyId(1),
+        executing: Execution::Offensive,
+        mode: Mode::Aggressive,
+    };
+    for (seq, o) in [(3, &front), (4, &offensive), (5, &execute)] {
+        a.send(order(seq, o)).await;
+        let result = a.result(seq).await;
+        assert_eq!(
+            result.status,
+            i32::from(pb::CommandStatus::Accepted),
+            "{o:?}"
+        );
+    }
+    let paused_at = a.tick();
+    assert!(a.view.as_ref().unwrap().armies[0].front.is_empty());
+    a.send(client_message(pb::client_message::Msg::SetPause(
+        pb::SetPause { paused: false },
+    )))
+    .await;
+    a.pump("the front", |p| {
+        p.view.as_ref().unwrap().armies[0].front.len() > 1
+    })
+    .await;
+    assert_eq!(
+        a.tick(),
+        paused_at + 1,
+        "applied on the first tick after resuming"
+    );
+    let army = a.view.as_ref().unwrap().armies[0].clone();
+    assert_eq!(army.executing, Execution::Offensive);
+    assert_eq!(army.ready_tick, paused_at + 1 + 4);
+    // 사단은 지연이 끝난 뒤 공세선으로 간다. 자리와 계획 보너스는 자기 사단에만 있다.
+    a.pump("posts on the offensive line", |p| {
+        let view = p.view.as_ref().unwrap();
+        view.divisions
+            .iter()
+            .filter_map(|d| d.own.as_ref())
+            .any(|own| own.post.is_some_and(|q| q == id("p09") || q == id("p10")))
+    })
+    .await;
+    b.pump("tick 200", |p| p.tick() >= 200).await;
+    for d in &b.view.as_ref().unwrap().divisions {
+        if d.faction.get() == 1 {
+            assert!(d.own.is_none(), "crimson sees no azure post or planning");
+        }
+    }
+    assert_eq!(armies(&b), vec![2], "crimson never sees the azure army");
+
+    // 멈추고 다시 열면 군과 선, 하던 실행이 그대로다. 리플레이 검증도 통과한다.
+    let room = server.stop_room().await;
+    let (tick, hash) = (room.state().tick, room.state().hash());
+    let armies_before = room.state().armies.clone();
+    let report = persist::verify_dir(sample_world(), dir.path()).unwrap();
+    assert_eq!((report.last_tick, report.final_hash), (tick, hash));
+    let recovered = tokio::task::block_in_place(|| {
+        Room::open(config(
+            Some(dir.path().to_path_buf()),
+            vec![Duration::from_secs(1)],
+        ))
+    })
+    .unwrap();
+    assert_eq!(
+        (recovered.state().tick, recovered.state().hash()),
+        (tick, hash)
+    );
+    assert_eq!(recovered.state().armies, armies_before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

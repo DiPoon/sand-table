@@ -6,7 +6,10 @@
 use std::path::Path;
 
 use sim::testkit::{Script, grid};
-use sim::{Death, DivisionId, Engine, FactionId, ProvinceId, UnitTypeId, World};
+use sim::{
+    ArmyId, Command, Death, DivisionId, Engine, Execution, FactionId, Mode, Order, ProvinceId,
+    State, UnitTypeId, World,
+};
 use view::{Delta, DivisionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
 fn sample() -> World {
@@ -66,6 +69,133 @@ fn snapshot_plus_deltas_equals_the_view() {
     }
 }
 
+/// 진영의 접촉 프로빈스(자기 것이고, 자기 것이 아닌 들어갈 수 있는 이웃이 있다)와 그 너머.
+fn contact_and_beyond(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+) -> (Vec<ProvinceId>, Vec<ProvinceId>) {
+    let (mut contact, mut beyond) = (Vec::new(), Vec::new());
+    for (i, province) in world.provinces.iter().enumerate() {
+        let p = ProvinceId::from_index(i);
+        if state.controller(p) != Some(faction) {
+            continue;
+        }
+        let across: Vec<ProvinceId> = province
+            .edges
+            .iter()
+            .map(|e| e.to)
+            .filter(|&q| world.passable(q) && state.controller(q) != Some(faction))
+            .collect();
+        if !across.is_empty() {
+            contact.push(p);
+            beyond.extend(across);
+        }
+    }
+    beyond.sort_unstable();
+    beyond.dedup();
+    (contact, beyond)
+}
+
+/// 군마다 전선과 공세선을 긋고 공세를 실행하는 명령. 군이 많은 세계에서도 짝이 맞게, 군 번호가
+/// 홀수면 공세, 짝수면 전선 지키기다.
+fn operations(world: &World, state: &State) -> Vec<Command> {
+    let mut commands = Vec::new();
+    for army in &state.armies {
+        let (front, beyond) = contact_and_beyond(world, state, army.faction);
+        let faction = army.faction;
+        let order = |order| Command { faction, order };
+        commands.push(order(Order::SetFrontLine {
+            army: army.id,
+            provinces: front,
+        }));
+        if !beyond.is_empty() {
+            commands.push(order(Order::SetOffensiveLines {
+                army: army.id,
+                lines: vec![beyond.into_iter().take(3).collect()],
+            }));
+        }
+        let executing = if army.id.0 % 2 == 1 {
+            Execution::Offensive
+        } else {
+            Execution::Hold
+        };
+        commands.push(order(Order::SetExecution {
+            army: army.id,
+            executing,
+            mode: Mode::Aggressive,
+        }));
+    }
+    commands
+}
+
+/// 작전을 쓰는 판에서도 스냅샷 + 델타 = 뷰가 군까지 성립한다. 다른 진영의 군은 어떤 뷰에도
+/// 없고, 바뀌지 않은 군은 델타에 실리지 않는다.
+#[test]
+fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
+    for name in ["sample", "generated"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let world = data::load(&dir, name).unwrap();
+        let ids = factions(&world);
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(42);
+        let mut client: Vec<View> = ids
+            .iter()
+            .map(|&f| View::build(engine.world(), &state, f))
+            .collect();
+        let mut last = client.clone();
+        let (mut sent, mut quiet) = (0, 0);
+        for tick in 0..600 {
+            let commands = if tick % 150 == 0 {
+                operations(engine.world(), &state)
+            } else {
+                Vec::new()
+            };
+            let result = engine.step(&mut state, &commands);
+            for (i, &faction) in ids.iter().enumerate() {
+                let current = View::build(engine.world(), &state, faction);
+                let own: Vec<ArmyId> = state
+                    .armies
+                    .iter()
+                    .filter(|a| a.faction == faction)
+                    .map(|a| a.id)
+                    .collect();
+                let seen: Vec<ArmyId> = current.armies.iter().map(|a| a.id).collect();
+                assert_eq!(seen, own, "{name}: only its own armies");
+                for d in current.divisions.iter().filter(|d| d.faction != faction) {
+                    assert!(d.own.is_none());
+                }
+                let delta = Delta::between(&last[i], &current, &result.deaths);
+                if delta.armies.is_empty() {
+                    quiet += 1;
+                } else {
+                    sent += 1;
+                }
+                client[i].apply(&delta);
+                assert_eq!(
+                    client[i],
+                    current,
+                    "{name}: faction {} at tick {}",
+                    faction.get(),
+                    state.tick
+                );
+                last[i] = current;
+            }
+        }
+        assert!(
+            sent > 0 && quiet > sent,
+            "{name}: army records sent {sent}, quiet {quiet}"
+        );
+        assert!(
+            state
+                .divisions
+                .iter()
+                .any(|d| d.planning > 0 || d.post.is_some()),
+            "{name}: the run used no operations"
+        );
+    }
+}
+
 /// 다른 진영의 사단은 시야 안에서만 보이고, 보여도 경로·진행도·보급은 없다.
 #[test]
 fn fog_of_war() {
@@ -118,6 +248,9 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             path: Vec::new(),
             progress: 0,
             supply: 0,
+            army: None,
+            post: None,
+            planning: 0,
         }),
     }
 }
@@ -142,11 +275,13 @@ fn a_death_out_of_sight_is_not_revealed() {
         tick: 1,
         provinces: provinces.clone(),
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
+        armies: Vec::new(),
     };
     let after = View {
         tick: 2,
         provinces,
         divisions: Vec::new(),
+        armies: Vec::new(),
     };
     let death = |id, location| Death {
         division: DivisionId(id),
