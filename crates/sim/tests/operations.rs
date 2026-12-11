@@ -742,3 +742,234 @@ fn careful_and_aggressive_differ() {
         "strength left: aggressive {aggressive_strength}, careful {careful_strength}"
     );
 }
+
+// ---- A3: 계획 보너스와 지휘관 ----
+
+use sim::CommanderId;
+use sim::testkit::sample_commanders;
+
+const BOLD: u16 = 1;
+const PLANNER: u16 = 2;
+const STEADY: u16 = 3;
+
+fn seat(f: u8, army: ArmyId, commander: Option<u16>) -> Command {
+    command(
+        f,
+        Order::SetCommander {
+            army,
+            commander: commander.and_then(CommanderId::new),
+        },
+    )
+}
+
+/// 진영 1의 군 A(사단 `size`개, 모두 프로빈스 0)와 진영 2의 군 B(사단 하나, 프로빈스 1).
+/// 사단 1이 프로빈스 1을 공격하는 첫 틱에 서로 깎은 조직력을 돌려준다:
+/// (B의 사단이 잃은 것, 사단 1이 잃은 것).
+fn first_blow(
+    size: usize,
+    a_commander: Option<u16>,
+    b_commander: Option<u16>,
+    planning: (i32, i32),
+) -> (i32, i32) {
+    let mut world = halves(2, 1);
+    world.commanders = sample_commanders();
+    // 피해가 50 안팎이면 1% 차이를 잴 수 없다. 공격력과 최대 조직력을 100배로 키운다.
+    world.unit_types[0].attack *= 100;
+    world.unit_types[0].max_org = 100_000;
+    let a = add_army(&mut world, 0, "A");
+    let b = add_army(&mut world, 1, "B");
+    for _ in 0..size {
+        add_division(&mut world, 0, 0, Some(a));
+    }
+    add_division(&mut world, 1, 1, Some(b));
+    let defender = sim::DivisionId(u32::try_from(size + 1).unwrap());
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(7);
+    state.divisions[0].planning = planning.0;
+    state.divisions[size].planning = planning.1;
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            seat(1, a, a_commander),
+            seat(2, b, b_commander),
+            move_to(1, 1, 1),
+        ],
+    );
+    let lost = |id| 100_000 - state.division(id).unwrap().org;
+    (lost(defender), lost(sim::DivisionId(1)))
+}
+
+/// 두 피해의 비(‰).
+fn ratio(with: i32, without: i32) -> i32 {
+    with * 1000 / without
+}
+
+/// 공격 전선의 사단은 계획 보너스(‰)만큼 세게 친다. 방어하며 되받아칠 때는 쓰지 않는다.
+#[test]
+fn planning_strengthens_attacks_only() {
+    let (base, back) = first_blow(1, None, None, (0, 0));
+    let (planned, _) = first_blow(1, None, None, (250 * 24, 0));
+    assert!(
+        (1245..=1255).contains(&ratio(planned, base)),
+        "{planned} / {base}"
+    );
+    // 방어하는 사단의 계획 보너스는 되받아치는 피해를 바꾸지 않는다.
+    let (_, back_planned) = first_blow(1, None, None, (0, 250 * 24));
+    assert_eq!(back_planned, back);
+}
+
+/// 지휘관 셋의 차이가 수치대로 난다(§5.7): `bold`는 공격 +60‰, `steady`는 방어 측으로 받는
+/// 피해의 감소 +50‰. 군이 `army_size`(20)를 넘으면 수치에 20 / 사단 수를 곱한다.
+#[test]
+fn commanders_change_the_blow() {
+    let (base, back) = first_blow(1, None, None, (0, 0));
+    let (bold, _) = first_blow(1, Some(BOLD), None, (0, 0));
+    assert!(
+        (1055..=1065).contains(&ratio(bold, base)),
+        "{bold} / {base}"
+    );
+    // 보병의 방어 200‰에 50‰을 더하면 받는 피해가 750 / 800이 된다.
+    let (steady, steady_back) = first_blow(1, None, Some(STEADY), (0, 0));
+    assert!(
+        (932..=943).contains(&ratio(steady, base)),
+        "{steady} / {base}"
+    );
+    assert_eq!(steady_back, back, "steady does not hit harder");
+    // planner는 전투를 바꾸지 않는다.
+    assert_eq!(
+        first_blow(1, Some(PLANNER), Some(PLANNER), (0, 0)),
+        (base, back)
+    );
+    // 사단 40개의 군: 공격 보정이 절반(30‰)이 된다.
+    let (large, _) = first_blow(40, None, None, (0, 0));
+    let (large_bold, _) = first_blow(40, Some(BOLD), None, (0, 0));
+    assert!(
+        (1025..=1035).contains(&ratio(large_bold, large)),
+        "{large_bold} / {large}"
+    );
+}
+
+/// 전선과 공세선이 있고 전선 지키기인 군 하나. 사단 둘이 전선의 자리에 설 때까지 돌린다.
+fn waiting(commander: Option<u16>) -> (Engine, State, ArmyId) {
+    let mut world = halves(6, 1);
+    world.commanders = sample_commanders();
+    let a = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, at(6, 1, 0), Some(a));
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            seat(1, a, commander),
+            front(1, a, &[at(6, 2, 0)]),
+            offensive(1, a, &[&[at(6, 4, 0)]]),
+        ],
+    );
+    while state.divisions[0].location != p(at(6, 2, 0)) {
+        assert_eq!(state.divisions[0].planning, 0, "no planning on the way");
+        idle(&mut engine, &mut state, 1);
+    }
+    (engine, state, a)
+}
+
+/// 자리에서 가만히 있을 때만 오르고(하루 30‰이라 틱마다 1/24‰ 단위로 30), 상한
+/// (250‰ × 24)에서 멈춘다. 선을 고쳐도 깎이지 않는다. 공세에서 움직이면 틱마다 15씩 준다.
+#[test]
+fn planning_builds_up_while_waiting() {
+    let (mut engine, mut state, a) = waiting(None);
+    // 도착한 틱에는 아직 경로가 있었다. 그다음 틱부터 오른다.
+    let start = state.divisions[0].planning;
+    idle(&mut engine, &mut state, 10);
+    assert_eq!(state.divisions[0].planning - start, 300);
+    idle(&mut engine, &mut state, 300);
+    assert_eq!(state.divisions[0].planning, 250 * 24);
+    // 공세선을 고쳐도 그대로다.
+    step(
+        &mut engine,
+        &mut state,
+        &[offensive(1, a, &[&[at(6, 5, 0)]])],
+    );
+    assert_eq!(state.divisions[0].planning, 250 * 24);
+    // 공세를 실행하면 지연(4틱) 뒤 움직이며 준다.
+    step(
+        &mut engine,
+        &mut state,
+        &[execute(1, a, Execution::Offensive, Mode::Balanced)],
+    );
+    idle(&mut engine, &mut state, 4);
+    let moving = state.divisions[0].planning;
+    assert!(!state.divisions[0].path.is_empty());
+    idle(&mut engine, &mut state, 5);
+    assert_eq!(moving - state.divisions[0].planning, 75);
+}
+
+/// 공세선이 없으면 쌓이지 않는다.
+#[test]
+fn no_planning_without_an_offensive_line() {
+    let (mut engine, mut state, a) = waiting(None);
+    step(&mut engine, &mut state, &[offensive(1, a, &[])]);
+    let before = state.divisions[0].planning;
+    idle(&mut engine, &mut state, 20);
+    assert_eq!(state.divisions[0].planning, before);
+}
+
+/// `bold`는 계획 속도 +200‰(틱마다 36), `planner`는 상한 +100‰(350‰ × 24).
+#[test]
+fn commanders_change_planning() {
+    let (mut engine, mut state, _) = waiting(Some(BOLD));
+    let start = state.divisions[0].planning;
+    idle(&mut engine, &mut state, 10);
+    assert_eq!(state.divisions[0].planning - start, 360);
+
+    let (mut engine, mut state, _) = waiting(Some(PLANNER));
+    idle(&mut engine, &mut state, 400);
+    assert_eq!(state.divisions[0].planning, 350 * 24);
+}
+
+/// `bold`의 문턱 보정(−100‰): 신중(조직력 800)의 문턱이 700이 된다. `steady`(+100‰)는 900.
+#[test]
+fn commanders_move_the_threshold() {
+    for (commander, sets_out) in [(None, false), (Some(BOLD), true), (Some(STEADY), false)] {
+        let (mut engine, mut state, a) = waiting(commander);
+        idle(&mut engine, &mut state, 5);
+        state.divisions[0].org = 750;
+        step(
+            &mut engine,
+            &mut state,
+            &[execute(1, a, Execution::Offensive, Mode::Careful)],
+        );
+        idle(&mut engine, &mut state, 4);
+        assert_eq!(
+            !state.divisions[0].path.is_empty(),
+            sets_out,
+            "{commander:?}"
+        );
+    }
+}
+
+/// 한 진영의 지휘관은 한 군에만 앉는다. 다른 군에 앉히면 앞의 군에서 빠진다. 지휘관을 바꾸는
+/// 명령에는 지연이 없다.
+#[test]
+fn a_commander_leads_one_army() {
+    let mut world = halves(4, 1);
+    world.commanders = sample_commanders();
+    let a = add_army(&mut world, 0, "A");
+    let b = add_army(&mut world, 0, "B");
+    let enemy = add_army(&mut world, 1, "E");
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    step(
+        &mut engine,
+        &mut state,
+        &[seat(1, a, Some(BOLD)), seat(2, enemy, Some(BOLD))],
+    );
+    idle(&mut engine, &mut state, 3);
+    step(&mut engine, &mut state, &[seat(1, b, Some(BOLD))]);
+    let leader = |id| army(&state, id).commander.map(CommanderId::get);
+    assert_eq!(leader(a), None);
+    assert_eq!(leader(b), Some(BOLD));
+    assert_eq!(leader(enemy), Some(BOLD), "the other faction keeps its own");
+    assert!(army(&state, b).ready_tick <= state.tick);
+}
