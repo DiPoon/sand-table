@@ -1,0 +1,156 @@
+//! HTTP: WebSocket 엔드포인트(`/ws`), 방 정보(`/api/match`), 웹 클라이언트의 정적 파일
+//! (protocol.md §1, §8).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::Router;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use proto::pb;
+use serde::{Deserialize, Serialize};
+use tower_http::services::ServeDir;
+
+use crate::room::ClientId;
+use crate::room_loop::RoomHandle;
+use crate::session;
+
+/// 받는 메시지 하나의 최대 크기. 클라이언트가 보내는 메시지는 모두 작다.
+const READ_LIMIT: usize = 64 << 10;
+
+/// 서버가 여는 방 하나와, 그 방의 클라이언트에 보낼 정적 데이터.
+#[derive(Debug)]
+pub struct Hosted {
+    /// 방에 말하는 통로.
+    pub handle: RoomHandle,
+    /// `Welcome.static`. 판마다 한 번 만들어 둔다.
+    pub static_data: Arc<pb::StaticData>,
+}
+
+/// 모든 요청이 함께 보는 것.
+#[derive(Debug)]
+pub struct Server {
+    /// 방 이름으로 찾는다.
+    pub rooms: BTreeMap<String, Hosted>,
+    next_client: AtomicU64,
+}
+
+impl Server {
+    /// 방들로 서버를 만든다.
+    pub fn new(rooms: BTreeMap<String, Hosted>) -> Server {
+        Server {
+            rooms,
+            next_client: AtomicU64::new(1),
+        }
+    }
+
+    /// 접속마다 새 번호.
+    pub fn new_client_id(&self) -> ClientId {
+        // 여러 접속이 동시에 번호를 받아도 겹치지 않는다. 순서는 상관없어서 가장 느슨한
+        // 순서(Relaxed)로 충분하다.
+        ClientId(self.next_client.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// 라우터를 만든다. `web`이 있는 디렉토리면 `/`에서 웹 클라이언트를 제공한다.
+pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
+    let router = Router::new()
+        .route("/ws", get(websocket))
+        .route("/api/match", get(match_info))
+        .with_state(server);
+    match web {
+        Some(dir) if dir.is_dir() => router
+            .fallback_service(ServeDir::new(dir))
+            .layer(middleware::from_fn(no_cache_page)),
+        _ => router,
+    }
+}
+
+async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> Response {
+    // 아무 출처(origin)나 받는다. 쿠키로 하는 인증이 없어서 지킬 것이 없다.
+    ws.max_message_size(READ_LIMIT)
+        .on_upgrade(move |socket| session::run(socket, server))
+}
+
+#[derive(Deserialize)]
+struct MatchQuery {
+    #[serde(default)]
+    id: String,
+}
+
+/// `GET /api/match`의 본문.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MatchInfo {
+    /// 방의 이름.
+    pub id: String,
+    /// `LOBBY` 또는 `RUNNING`.
+    pub phase: String,
+    /// 지금 틱.
+    pub tick: u64,
+    /// 진영 번호 순.
+    pub factions: Vec<FactionInfo>,
+}
+
+/// 진영 하나의 자리.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FactionInfo {
+    /// 진영의 키.
+    pub key: String,
+    /// 진영의 이름.
+    pub name: String,
+    /// 살아 있는 연결이 잡고 있는가.
+    pub taken: bool,
+    /// 잡고 있는 참가자의 이름. 비어 있으면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
+}
+
+async fn match_info(
+    Query(query): Query<MatchQuery>,
+    State(server): State<Arc<Server>>,
+) -> Response {
+    let Some(hosted) = server.rooms.get(&query.id) else {
+        return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
+    };
+    let info = hosted.handle.info();
+    let body = MatchInfo {
+        id: query.id,
+        phase: info.phase.name().into(),
+        tick: info.tick,
+        factions: info
+            .factions
+            .into_iter()
+            .map(|slot| FactionInfo {
+                key: slot.key,
+                name: slot.name,
+                taken: slot.player.is_some(),
+                player: slot.player,
+            })
+            .collect(),
+    };
+    let mut response = axum::Json(body).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// 페이지 자체(`/`, `*.html`)는 매번 다시 확인하게 해서 새 빌드가 새로고침으로 반영되게 한다.
+/// 해시가 붙은 `assets/`의 파일은 기본 캐시를 그대로 둔다.
+async fn no_cache_page(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let is_page = path == "/" || path.ends_with(".html");
+    let mut response = next.run(request).await;
+    if is_page {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    response
+}

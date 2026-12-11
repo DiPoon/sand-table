@@ -1,0 +1,119 @@
+//! 방이 접속(세션)에 보내는 메시지와 오류 코드(protocol.md §3, §7).
+//!
+//! 방은 와이어의 형식을 모른다. 이 타입들로 보내고, 세션의 쓰기 태스크가 보내기 직전에
+//! Protobuf로 바꾼다([`crate::wire`]).
+
+use sim::{FactionId, RejectReason};
+use view::{Delta, View};
+
+/// 방의 단계(tick.md §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// 진영을 고르며 기다린다. 틱이 돌지 않는다.
+    Lobby,
+    /// 시작했다.
+    Running,
+}
+
+impl Phase {
+    /// `GET /api/match`에 쓰는 이름.
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Lobby => "LOBBY",
+            Phase::Running => "RUNNING",
+        }
+    }
+}
+
+/// 프로토콜 오류의 코드. 와이어의 `ErrorCode`와 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    /// 메시지를 해석할 수 없다.
+    BadMessage,
+    /// 프로토콜의 번호가 다르다.
+    UnsupportedVersion,
+    /// 없는 방이다.
+    UnknownMatch,
+    /// 없는 진영이다.
+    UnknownFaction,
+    /// 다른 접속이 잡고 있는 진영이다.
+    FactionTaken,
+    /// `Hello`를 먼저 보내야 한다.
+    NotJoined,
+    /// 호스트만 할 수 있다.
+    NotHost,
+    /// 범위 밖의 배속이다.
+    InvalidSpeed,
+    /// 송신 큐가 넘쳤다.
+    SlowConsumer,
+    /// 서버가 멈춘다.
+    ServerShutdown,
+}
+
+/// 오류 메시지.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorMessage {
+    /// 코드.
+    pub code: ErrorCode,
+    /// 사람이 읽는 설명(영어).
+    pub message: String,
+    /// 참이면 서버가 이 메시지 뒤에 연결을 닫는다.
+    pub fatal: bool,
+}
+
+/// 접속해 있는 참가자 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerInfo {
+    /// 잡은 진영.
+    pub faction: FactionId,
+    /// 이름.
+    pub name: String,
+}
+
+/// 방의 상태(`MatchStatus`). 바뀔 때마다 모두에게 보낸다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// 단계.
+    pub phase: Phase,
+    /// 일시정지했는가.
+    pub paused: bool,
+    /// 배속(1부터).
+    pub speed: u32,
+    /// 지금 틱.
+    pub tick: u64,
+    /// 호스트의 진영. 아무도 없으면 `None`이다.
+    pub host: Option<FactionId>,
+    /// 접속해 있는 참가자. 진영 번호 순.
+    pub players: Vec<PlayerInfo>,
+}
+
+/// 방이 세션 하나에 보내는 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outgoing {
+    /// 접속 승인. 정적 데이터는 세션이 보낼 때 붙인다.
+    Welcome {
+        /// 잡은 진영.
+        faction: FactionId,
+        /// 다시 접속할 때 쓰는 토큰.
+        token: String,
+        /// 방의 상태.
+        status: Status,
+    },
+    /// 보이는 것 전체. 접속 직후에 한 번.
+    Snapshot(View),
+    /// 직전 틱과의 차이. 틱마다.
+    Delta(Delta),
+    /// 명령의 결과.
+    CommandResult {
+        /// 클라이언트가 붙인 번호.
+        seq: u32,
+        /// 받았으면 `Ok`, 거부했으면 그 이유.
+        result: Result<(), RejectReason>,
+        /// 적용하는(또는 거부한) 틱.
+        apply_tick: u64,
+    },
+    /// 방의 상태.
+    Status(Status),
+    /// 오류.
+    Error(ErrorMessage),
+}

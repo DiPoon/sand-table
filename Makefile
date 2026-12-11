@@ -12,13 +12,13 @@ test-go:
 	cd server && go vet ./... && go test -count=1 ./...
 
 # The same checks as CI's rust job: format, lints as errors, tests, docs with
-# warnings as errors, and sim built for the browser.
+# warnings as errors, and sim and view built for the browser.
 test-rust:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo test --workspace --locked
 	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
-	cargo build -p sim --target wasm32-unknown-unknown --locked
+	cargo build -p sim -p view --target wasm32-unknown-unknown --locked
 
 race:
 	cd server && go test -race -count=1 ./...
@@ -33,8 +33,18 @@ bench-rust:
 	cargo bench --workspace --locked
 
 # Server binaries into bin/, and the web client into client/dist (served by sandtable-server at /).
+# The server, sandtable-replay and sandtable-cli are the Rust ones; the map
+# generator is still Go until R4 (docs/rust-plan.md section 8). Cargo builds
+# into CARGO_TARGET_DIR when it is set, so the copy looks there too.
+CARGO_TARGET_DIR ?= $(CURDIR)/target
+EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
+RUST_BINS := sandtable-server sandtable-replay sandtable-cli
+
 build: client
-	cd server && go build -o ../bin/ ./cmd/...
+	cd server && go build -o ../bin/ ./cmd/sandtable-mapgen
+	cargo build --release --locked -p server -p tools
+	mkdir -p bin
+	for b in $(RUST_BINS); do cp "$(CARGO_TARGET_DIR)/release/$$b$(EXE)" bin/; done
 
 client/node_modules: client/package.json client/package-lock.json
 	cd client && npm ci
@@ -53,11 +63,11 @@ client-dev: client/node_modules
 # server itself, on 8093. With that port taken our server ends at once, and the
 # test would play on the other one: kill -0 fails once our server is gone.
 client-sync: client/node_modules
-	cd server && { ../bin/sandtable-server -addr 127.0.0.1:8093 -state-dir= & trap "kill $$!" EXIT; \
+	cd server && { ../bin/sandtable-server --addr 127.0.0.1:8093 --in-memory & trap "kill $$!" EXIT; \
 		sleep 1; kill -0 $$! && cd ../client && \
 		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
 
-# Regenerate server/internal/pb and client/src/gen from proto/. Generated code
+# Regenerate server/internal/pb, crates/proto/src/gen and client/src/gen from proto/. Generated code
 # is committed, so this is only needed after changing the schema.
 proto: client/node_modules
 	PATH="$(GOBIN):$(NODE_BIN):$$PATH" buf lint
@@ -66,3 +76,4 @@ proto: client/node_modules
 tools:
 	go install github.com/bufbuild/buf/cmd/buf@v1.75.0
 	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+	cargo install --locked protoc-gen-prost --version 0.5.0

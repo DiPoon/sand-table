@@ -23,6 +23,7 @@
 //!    `rng`(난수). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
+//! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -32,6 +33,7 @@
 // `no_std`에서도 힙을 쓰는 타입(Vec, String, VecDeque)은 alloc 크레이트에 있다.
 extern crate alloc;
 
+pub mod check;
 pub mod codec;
 pub mod command;
 pub mod engine;
@@ -51,6 +53,7 @@ mod supply;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use check::InvalidState;
 pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;

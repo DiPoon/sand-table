@@ -2,7 +2,15 @@
 # 공통 설정과 린트(lint)를 여기 한 곳에 둔다. 읽는 순서는 docs/rust-guide.md.
 [workspace]
 resolver = "3"
-members = ["crates/sim", "crates/data"]
+members = [
+    "crates/sim",
+    "crates/data",
+    "crates/view",
+    "crates/persist",
+    "crates/proto",
+    "crates/server",
+    "crates/tools",
+]
 
 [workspace.package]
 edition = "2024"
@@ -14,6 +22,10 @@ publish = false
 # 각 크레이트는 `serde = { workspace = true }`처럼 가져다 쓴다.
 [workspace.dependencies]
 sim = { path = "crates/sim" }
+data = { path = "crates/data" }
+view = { path = "crates/view" }
+persist = { path = "crates/persist" }
+proto = { path = "crates/proto" }
 # no_std에서 쓰려고 기본 기능(alloc, oid)을 끈다. SHA-256 계산만 쓴다.
 sha2 = { version = "0.11.3", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -21,6 +33,28 @@ serde-saphyr = "3.0.0"
 thiserror = "2.0.21"
 # 벤치는 cargo bench로만 돌리므로 그래프(plotters)와 병렬(rayon)은 끈다.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+# 명령 로그와 스냅샷의 체크섬(persistence.md §3).
+crc32c = "0.6.9"
+# 와이어 메시지(Protobuf). 생성한 코드는 crates/proto/src/gen에 커밋한다.
+prost = "0.14.6"
+# 비동기 런타임. 방의 루프, 접속, 타이머, 신호.
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+# HTTP와 WebSocket 서버.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "json", "ws"] }
+# 정적 파일(웹 클라이언트).
+tower-http = { version = "0.7.1", features = ["fs"] }
+# WebSocket의 읽기와 쓰기를 두 태스크로 나눈다(`StreamExt::split`).
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# WebSocket 클라이언트: sandtable-cli와 서버의 프로토콜 테스트.
+tokio-tungstenite = "0.30.0"
+# 세션 토큰을 운영체제의 난수로 만든다.
+getrandom = "0.4.4"
+serde_json = "1.0.157"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+tempfile = "3.27.0"
 
 # 린트는 docs/rust-plan.md §5.5. CI는 clippy를 `-D warnings`로 돌려 경고도 실패로 본다.
 [workspace.lints.rust]

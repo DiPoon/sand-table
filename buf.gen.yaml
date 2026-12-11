@@ -9,3 +9,6 @@ plugins:
   - local: protoc-gen-es
     out: client/src/gen
     opt: target=ts
+  # Installed by `make tools` (cargo install). Writes sandtable.v1.rs.
+  - local: protoc-gen-prost
+    out: crates/proto/src/gen

@@ -24,13 +24,14 @@
 
 ## 실행
 
-필요한 것: Go 1.26.5 이상, Node.js 22.12 이상과 npm, rustup(러스트로 다시 쓰는 중인 서버 코드 `crates/`를 빌드합니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다). `make test`는 러스트 테스트도 돌리므로 rustup이 없으면 실패합니다. Go 쪽만 돌리려면 `make test-go`를 씁니다.
+필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm, Go 1.26.5 이상(맵 생성기와, 러스트로 옮기는 동안 기준으로 남겨 둔 Go 서버 코드 `server/`).
 
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 서버 실행 파일(bin/)
 cd server
 ../bin/sandtable-server    # http://127.0.0.1:8080
-../bin/sandtable-server -scenario generated -state-dir var/generated   # 생성 맵으로
+../bin/sandtable-server --scenario generated --state-dir var/generated   # 생성 맵으로
+../bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
 ```
 
 브라우저로 <http://127.0.0.1:8080>에 접속해 이름과 진영을 고르면 참가합니다. 탭 두 개로 두 진영을 잡을 수 있고, 먼저 들어온 쪽(호스트)이 대기실에서 시작합니다.
@@ -46,7 +47,7 @@ cd server
 
 ```sh
 make test                  # 서버(Go와 러스트): 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end
-make test-go               # Go 서버만 (rustup이 없을 때)
+make test-rust             # 러스트만 (CI의 rust 작업과 같은 검사)
 cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 빠뜨린 필드, 좌표 계산, 재접속
 ```
 

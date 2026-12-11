@@ -1,0 +1,764 @@
+//! 방 하나: 상태, 명령 큐, 대기실, 접속한 참가자(tick.md §1~§4, protocol.md §2, §4, §6).
+//!
+//! [`Room`]은 동기 코드다. 시계도 채널을 기다리는 일도 없다. 무엇을 언제 부르는지는
+//! `room_loop` 모듈이 정하고, 이 파일은 "부르면 무엇이 바뀌는가"만 다룬다. 그래서 테스트가
+//! 런타임 없이 `tick`과 `handle`을 바로 부를 수 있다.
+//!
+//! 방은 참가자에게 메시지를 보낼 때 기다리지 않는다(`Room::send`). 송신 큐가 가득 찬
+//! 참가자는 기다리는 대신 끊는다. 느린 클라이언트 하나가 틱 루프를 멈추게 할 수 없다.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use persist::{Header, PersistError};
+use sim::{Command, Engine, FactionId, Order, RejectReason, SIM_VERSION, State, World};
+use tokio::sync::{mpsc, oneshot, watch};
+use view::{Delta, View};
+
+use crate::message::{ErrorCode, ErrorMessage, Outgoing, Phase, PlayerInfo, Status};
+use crate::storage::{OpenError, RecoveryNotes, Storage};
+
+/// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4).
+const MAX_QUEUED_PER_FACTION: usize = 256;
+
+/// 세션 하나의 송신 큐의 크기(protocol.md §7). 넘치면 그 세션을 끊는다.
+pub const OUTBOX_CAPACITY: usize = 256;
+
+/// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
+const STATS_EVERY: u32 = 500;
+
+/// 방을 여는 설정.
+#[derive(Debug)]
+pub struct RoomConfig {
+    /// 방의 이름.
+    pub id: String,
+    /// 세계.
+    pub world: World,
+    /// 새 판의 시드. 있는 판은 로그의 시드를 쓴다.
+    pub seed: u64,
+    /// 로그와 스냅샷을 두는 방의 디렉토리. `None`이면 파일에 남기지 않는다.
+    pub dir: Option<PathBuf>,
+    /// 몇 틱마다 상태 해시를 로그에 남기는가.
+    pub hash_interval: u64,
+    /// 몇 틱마다 스냅샷을 남기는가. `hash_interval`의 배수.
+    pub snapshot_interval: u64,
+    /// 배속마다의 틱 간격. 첫 칸이 배속 1이다.
+    pub speeds: Vec<Duration>,
+}
+
+/// 접속 하나를 가리키는 번호. 서버가 접속마다 새로 붙인다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClientId(pub u64);
+
+/// 세션이 방에 보내는 일.
+#[derive(Debug)]
+pub enum Event {
+    /// 진영을 잡는다(`Hello`).
+    Join {
+        /// 접속.
+        client: ClientId,
+        /// 참가자의 이름.
+        name: String,
+        /// 잡으려는 진영의 키.
+        faction: String,
+        /// 다시 접속할 때의 토큰. 처음이면 빈 문자열.
+        token: String,
+        /// 이 접속의 송신 큐. 방이 버리면 세션의 쓰기 태스크가 연결을 닫는다.
+        outbox: mpsc::Sender<Outgoing>,
+        /// 송신 큐가 넘쳐 끊을 때, 그 이유를 큐 밖으로 알리는 통로.
+        dropped: oneshot::Sender<ErrorMessage>,
+    },
+    /// 연결이 끊겼다.
+    Leave {
+        /// 접속.
+        client: ClientId,
+    },
+    /// 명령. 해석할 수 없는 명령이면 `order`가 `None`이다.
+    Command {
+        /// 접속.
+        client: ClientId,
+        /// 클라이언트가 붙인 번호.
+        seq: u32,
+        /// 명령의 내용.
+        order: Option<Order>,
+    },
+    /// 시작한다. 호스트만.
+    Start {
+        /// 접속.
+        client: ClientId,
+    },
+    /// 일시정지하거나 재개한다.
+    SetPause {
+        /// 접속.
+        client: ClientId,
+        /// 참이면 일시정지.
+        paused: bool,
+    },
+    /// 배속을 바꾼다. 호스트만.
+    SetSpeed {
+        /// 접속.
+        client: ClientId,
+        /// 배속(1부터).
+        speed: u32,
+    },
+    /// 치명적인 오류를 보내고 끊는다(해석할 수 없는 메시지를 보낸 세션).
+    Kick {
+        /// 접속.
+        client: ClientId,
+        /// 오류.
+        error: ErrorMessage,
+    },
+}
+
+/// 접속하기 전에 보여 줄 방의 요약(`GET /api/match`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Info {
+    /// 단계.
+    pub phase: Phase,
+    /// 지금 틱.
+    pub tick: u64,
+    /// 진영 번호 순.
+    pub factions: Vec<FactionSlot>,
+}
+
+/// 진영 하나의 자리.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionSlot {
+    /// 진영의 키.
+    pub key: String,
+    /// 진영의 이름.
+    pub name: String,
+    /// 잡고 있는 참가자의 이름. 비어 있으면 `None`이다.
+    pub player: Option<String>,
+}
+
+/// 진영을 잡은 참가자 하나.
+#[derive(Debug)]
+struct Player {
+    client: ClientId,
+    name: String,
+    faction: FactionId,
+    /// 들어온 순서. 가장 작은 참가자가 호스트다.
+    order: u64,
+    token: String,
+    /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
+    last_view: View,
+    outbox: mpsc::Sender<Outgoing>,
+    dropped: Option<oneshot::Sender<ErrorMessage>>,
+}
+
+/// 큐에서 다음 틱을 기다리는 명령.
+#[derive(Debug)]
+struct Queued {
+    client: ClientId,
+    seq: u32,
+    command: Command,
+}
+
+/// 틱의 소요 시간. 코어 밖에서만 시간을 잰다(tick.md §8).
+#[derive(Debug, Default)]
+struct TickStats {
+    ticks: u32,
+    step: Duration,
+    sync: Duration,
+    max_step: Duration,
+    max_total: Duration,
+}
+
+/// 방 하나.
+pub struct Room {
+    id: String,
+    engine: Engine,
+    state: State,
+    storage: Option<Storage>,
+    speeds: Vec<Duration>,
+
+    phase: Phase,
+    paused: bool,
+    speed: u32,
+    /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
+    players: Vec<Option<Player>>,
+    joins: u64,
+    queue: Vec<Queued>,
+    queued_per_faction: Vec<usize>,
+    /// 이번 일(메시지 하나나 틱 하나)에서 단계·일시정지·배속·호스트·참가자가 바뀌었는가.
+    /// [`Room::settle`]이 일이 끝난 뒤에 한 번 상태를 보낸다.
+    status_dirty: bool,
+    info: watch::Sender<Info>,
+    stats: TickStats,
+}
+
+impl Room {
+    /// 방을 연다. 디렉토리에 로그가 있으면 복구한다(persistence.md §5).
+    ///
+    /// 디스크를 읽고 쓰므로 런타임 밖에서, 또는 `block_in_place` 안에서 부른다.
+    pub fn open(config: RoomConfig) -> Result<Room, OpenError> {
+        let RoomConfig {
+            id,
+            world,
+            seed,
+            dir,
+            hash_interval,
+            snapshot_interval,
+            speeds,
+        } = config;
+        // 영속성을 끈 판도 같은 설정을 받는다(Go 서버와 같다. 검사의 순서도 같다).
+        if hash_interval == 0
+            || snapshot_interval == 0
+            || !snapshot_interval.is_multiple_of(hash_interval)
+        {
+            return Err(OpenError::Config(
+                "the snapshot interval must be a positive multiple of the hash interval",
+            ));
+        }
+        if speeds.is_empty() || speeds.contains(&Duration::ZERO) {
+            return Err(OpenError::Config(
+                "each speed level needs a tick interval of at least 1 ms",
+            ));
+        }
+        let header = Header {
+            sim_version: SIM_VERSION,
+            match_id: id.clone(),
+            scenario: world.scenario.clone(),
+            seed,
+            data_hash: world.data_hash(),
+        };
+        let factions = world.factions.len();
+        let mut engine = Engine::new(world);
+        let (storage, state, notes) = match dir {
+            None => (None, engine.initial_state(seed), RecoveryNotes::default()),
+            Some(dir) => {
+                let (storage, state, notes) =
+                    Storage::open(&dir, header, &mut engine, hash_interval, snapshot_interval)?;
+                (Some(storage), state, notes)
+            }
+        };
+        log_recovery(&id, &state, &notes);
+
+        // 복구한 판은 시작한 판의 일시정지 상태로 연다(tick.md §3).
+        let resumed = state.tick > 0;
+        let info = watch::Sender::new(Info {
+            phase: Phase::Lobby,
+            tick: 0,
+            factions: Vec::new(),
+        });
+        let mut room = Room {
+            id,
+            engine,
+            state,
+            storage,
+            speeds,
+            phase: if resumed {
+                Phase::Running
+            } else {
+                Phase::Lobby
+            },
+            paused: resumed,
+            speed: 1,
+            players: (0..factions).map(|_| None).collect(),
+            joins: 0,
+            queue: Vec::new(),
+            queued_per_faction: vec![0; factions],
+            status_dirty: false,
+            info,
+            stats: TickStats::default(),
+        };
+        room.publish_info();
+        Ok(room)
+    }
+
+    /// 방의 이름.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// 지금 상태. 읽기만 한다.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// `GET /api/match`가 읽을 요약을 받는 쪽. 방이 일을 마칠 때마다 새 값이 올라간다.
+    pub fn info(&self) -> watch::Receiver<Info> {
+        self.info.subscribe()
+    }
+
+    /// 틱이 도는 중인가: 시작했고 일시정지하지 않았다.
+    pub fn is_running(&self) -> bool {
+        self.phase == Phase::Running && !self.paused
+    }
+
+    /// 지금 배속의 틱 간격.
+    pub fn interval(&self) -> Duration {
+        self.speeds[self.speed_index()]
+    }
+
+    fn speed_index(&self) -> usize {
+        usize::try_from(self.speed - 1).expect("배속은 1 이상이고 배속 수보다 작다")
+    }
+
+    // ---- 틱 ----
+
+    /// 틱 하나(tick.md §2): 명령 확정과 기록, `step`, 해시와 스냅샷, 참가자마다 델타.
+    ///
+    /// 로그를 쓰지 못하면 오류를 돌려준다. 그때 방은 멈춰야 한다: 기록하지 못한 입력으로
+    /// 판을 이어 가면 복구한 판이 지금의 판과 달라진다.
+    pub fn tick(&mut self) -> Result<(), PersistError> {
+        let started = Instant::now();
+        // 큐를 꺼내 "누가 보냈는가"와 명령으로 나눈다. 큐는 비고, 명령은 복제하지 않는다.
+        let (senders, commands): (Vec<(ClientId, u32)>, Vec<Command>) =
+            std::mem::take(&mut self.queue)
+                .into_iter()
+                .map(|q| ((q.client, q.seq), q.command))
+                .unzip();
+        if let Some(storage) = &mut self.storage {
+            storage.before_step(self.state.tick + 1, &commands)?;
+        }
+        let result = self.engine.step(&mut self.state, &commands);
+        let stepped = Instant::now();
+
+        // 적용할 때 거부된 명령을 알리고, 진영마다의 수를 0으로 되돌린다.
+        for rejection in &result.rejections {
+            let (client, seq) = senders[rejection.index];
+            let message = Outgoing::CommandResult {
+                seq,
+                result: Err(rejection.reason),
+                apply_tick: self.state.tick,
+            };
+            self.send_to_client(client, message);
+        }
+        self.queued_per_faction.fill(0);
+
+        if let Some(storage) = &mut self.storage {
+            storage.after_step(&self.state)?;
+        }
+        let synced = Instant::now();
+        self.send_deltas(&result.deaths);
+        self.record_timing(started, stepped, synced);
+        Ok(())
+    }
+
+    /// 참가자마다 새 뷰를 만들어 직전에 보낸 뷰와의 델타를 보낸다.
+    fn send_deltas(&mut self, deaths: &[sim::Death]) {
+        for index in 0..self.players.len() {
+            let Some(player) = &mut self.players[index] else {
+                continue;
+            };
+            let current = View::build(self.engine.world(), &self.state, player.faction);
+            let delta = Delta::between(&player.last_view, &current, deaths);
+            player.last_view = current;
+            self.send(index, Outgoing::Delta(delta));
+        }
+    }
+
+    fn record_timing(&mut self, started: Instant, stepped: Instant, synced: Instant) {
+        let done = Instant::now();
+        let stats = &mut self.stats;
+        let step = stepped - started;
+        stats.ticks += 1;
+        stats.step += step;
+        stats.sync += done - synced;
+        stats.max_step = stats.max_step.max(step);
+        stats.max_total = stats.max_total.max(done - started);
+        if stats.ticks == STATS_EVERY {
+            tracing::info!(
+                room = %self.id,
+                tick = self.state.tick,
+                ticks = stats.ticks,
+                step_avg = ?stats.step / stats.ticks,
+                step_max = ?stats.max_step,
+                sync_avg = ?stats.sync / stats.ticks,
+                total_max = ?stats.max_total,
+                "tick timing"
+            );
+            *stats = TickStats::default();
+        }
+    }
+
+    /// 방을 멈춘다: 모두에게 `SERVER_SHUTDOWN`을 보내고 끊은 뒤, 마지막 틱의 스냅샷을 남긴다.
+    pub fn shutdown(&mut self) -> Result<(), PersistError> {
+        for index in 0..self.players.len() {
+            if self.players[index].is_some() {
+                self.send(
+                    index,
+                    Outgoing::Error(ErrorMessage {
+                        code: ErrorCode::ServerShutdown,
+                        message: "server is shutting down".into(),
+                        fatal: true,
+                    }),
+                );
+                self.drop_player(index);
+            }
+        }
+        self.status_dirty = false;
+        self.publish_info();
+        match self.storage.take() {
+            Some(storage) => storage.shutdown(&self.state),
+            None => Ok(()),
+        }
+    }
+
+    // ---- 참가자에게 보내기 ----
+
+    /// 진영 칸 `index`의 참가자에게 보낸다. 기다리지 않는다: 큐가 가득 찼으면 그
+    /// 참가자를 끊고, 왜 끊었는지는 큐 밖의 통로로 알린다(protocol.md §7).
+    fn send(&mut self, index: usize, message: Outgoing) {
+        let Some(player) = &mut self.players[index] else {
+            return;
+        };
+        match player.outbox.try_send(message) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                tracing::warn!(name = %player.name, faction = player.faction.get(), "dropping slow client");
+                if let Some(dropped) = player.dropped.take() {
+                    // 세션이 이미 끝났으면 받을 쪽이 없다. 알릴 곳이 없을 뿐이다.
+                    let _ = dropped.send(ErrorMessage {
+                        code: ErrorCode::SlowConsumer,
+                        message: "the send queue is full".into(),
+                        fatal: true,
+                    });
+                }
+                self.drop_player(index);
+            }
+            // 세션이 끝나 큐를 받는 쪽이 없다. 곧 올 `Leave`가 자리를 비운다.
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+
+    fn send_to_client(&mut self, client: ClientId, message: Outgoing) {
+        if let Some(index) = self.player_index(client) {
+            self.send(index, message);
+        }
+    }
+
+    /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
+    fn drop_player(&mut self, index: usize) {
+        if self.players[index].take().is_some() {
+            self.status_dirty = true;
+        }
+    }
+
+    fn player_index(&self, client: ClientId) -> Option<usize> {
+        self.players
+            .iter()
+            .position(|p| p.as_ref().is_some_and(|p| p.client == client))
+    }
+
+    /// 호스트: 접속해 있는 참가자 가운데 가장 먼저 들어온 사람(tick.md §3).
+    fn host(&self) -> Option<&Player> {
+        self.players.iter().flatten().min_by_key(|p| p.order)
+    }
+
+    fn status(&self) -> Status {
+        Status {
+            phase: self.phase,
+            paused: self.paused,
+            speed: self.speed,
+            tick: self.state.tick,
+            host: self.host().map(|p| p.faction),
+            players: self
+                .players
+                .iter()
+                .flatten()
+                .map(|p| PlayerInfo {
+                    faction: p.faction,
+                    name: p.name.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// 일(메시지 하나나 틱 하나)을 마친다. 아무도 없는 진행 중인 판은 일시정지하고, 바뀐
+    /// 상태를 모두에게 한 번 보낸다.
+    ///
+    /// 일하는 도중에는 "바뀌었다"고 표시만 한다. 참가자를 차례로 도는 중에 누가 끊기면 그
+    /// 뒤의 참가자에게 낡은 상태가 새 상태보다 늦게 갈 수 있기 때문이다. 보내다가 또 누가
+    /// 끊기면 다시 표시되므로, 표시가 남지 않을 때까지 되풀이한다.
+    pub fn settle(&mut self) {
+        while self.status_dirty {
+            self.status_dirty = false;
+            if self.host().is_none() && self.phase == Phase::Running {
+                self.paused = true;
+            }
+            let status = self.status();
+            for index in 0..self.players.len() {
+                if self.players[index].is_some() {
+                    self.send(index, Outgoing::Status(status.clone()));
+                }
+            }
+        }
+        self.publish_info();
+    }
+
+    /// `GET /api/match`가 읽을 요약을 새로 올린다.
+    fn publish_info(&mut self) {
+        let factions = self
+            .engine
+            .world()
+            .factions
+            .iter()
+            .zip(&self.players)
+            .map(|(faction, player)| FactionSlot {
+                key: faction.key.clone(),
+                name: faction.name.clone(),
+                player: player.as_ref().map(|p| p.name.clone()),
+            })
+            .collect();
+        let info = Info {
+            phase: self.phase,
+            tick: self.state.tick,
+            factions,
+        };
+        // 받는 쪽이 없어도(HTTP 서버가 없는 테스트) 값은 남겨 둔다.
+        self.info.send_replace(info);
+    }
+
+    // ---- 세션이 보낸 일 ----
+
+    /// 세션이 보낸 일 하나를 처리한다. 끝나면 [`Room::settle`]을 부른다.
+    pub fn handle(&mut self, event: Event) {
+        match event {
+            Event::Join {
+                client,
+                name,
+                faction,
+                token,
+                outbox,
+                dropped,
+            } => self.join(client, name, &faction, &token, outbox, dropped),
+            Event::Leave { client } => {
+                if let Some(index) = self.player_index(client) {
+                    if let Some(player) = &self.players[index] {
+                        tracing::info!(name = %player.name, "player left");
+                    }
+                    self.drop_player(index);
+                }
+            }
+            Event::Command { client, seq, order } => self.command(client, seq, order),
+            Event::Start { client } => self.start(client),
+            Event::SetPause { client, paused } => self.set_pause(client, paused),
+            Event::SetSpeed { client, speed } => self.set_speed(client, speed),
+            Event::Kick { client, error } => {
+                if let Some(index) = self.player_index(client) {
+                    self.send(index, Outgoing::Error(error));
+                    self.drop_player(index);
+                }
+            }
+        }
+    }
+
+    fn join(
+        &mut self,
+        client: ClientId,
+        name: String,
+        faction_key: &str,
+        token: &str,
+        outbox: mpsc::Sender<Outgoing>,
+        dropped: oneshot::Sender<ErrorMessage>,
+    ) {
+        // 거부할 때는 그 접속의 큐에 오류를 넣고 큐를 버린다. 아직 참가자가 아니므로
+        // 큐가 가득 찰 일은 없다.
+        let refuse = |code, message: String| {
+            let _ = outbox.try_send(Outgoing::Error(ErrorMessage {
+                code,
+                message,
+                fatal: true,
+            }));
+        };
+        let Some(index) = self
+            .engine
+            .world()
+            .factions
+            .iter()
+            .position(|f| f.key == faction_key)
+        else {
+            refuse(
+                ErrorCode::UnknownFaction,
+                format!("unknown faction {faction_key:?}"),
+            );
+            return;
+        };
+
+        let mut order = None;
+        if let Some(old) = &self.players[index] {
+            if token.is_empty() || token != old.token {
+                refuse(
+                    ErrorCode::FactionTaken,
+                    format!("faction {faction_key:?} is taken"),
+                );
+                return;
+            }
+            // 서버가 아직 살아 있다고 여기는 연결 위로 같은 참가자가 다시 접속했다. 들어온
+            // 순서를 이어받으므로 호스트는 그대로 호스트다.
+            order = Some(old.order);
+            self.drop_player(index);
+        }
+        let order = order.unwrap_or_else(|| {
+            self.joins += 1;
+            self.joins
+        });
+
+        let faction = FactionId::from_index(index);
+        let view = View::build(self.engine.world(), &self.state, faction);
+        let token = new_token();
+        tracing::info!(name = %name, faction = faction_key, "player joined");
+        self.players[index] = Some(Player {
+            client,
+            name,
+            faction,
+            order,
+            token: token.clone(),
+            last_view: view.clone(),
+            outbox,
+            dropped: Some(dropped),
+        });
+        let welcome = Outgoing::Welcome {
+            faction,
+            token,
+            status: self.status(),
+        };
+        self.send(index, welcome);
+        self.send(index, Outgoing::Snapshot(view));
+        self.status_dirty = true;
+    }
+
+    /// 진영을 잡은 참가자의 칸 번호. 아니면 `None`이다.
+    ///
+    /// 세션은 `Hello`를 받자마자 `Join`을 보내고, 방은 일을 받은 순서대로 처리한다. 그래서
+    /// 참가자가 아닌 접속의 일은 방이 이미 끝낸 접속이 남긴 것이다: 거부된 `Join`, 같은
+    /// 토큰의 재접속으로 밀려난 옛 연결, 쫓겨난(`Kick`) 연결, 느려서 끊긴 연결. 그 접속의
+    /// 큐는 이미 버렸으므로 알릴 곳이 없고, 무시하면 된다.
+    fn joined(&self, client: ClientId) -> Option<usize> {
+        self.player_index(client)
+    }
+
+    /// 호스트인 참가자의 칸 번호. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
+    fn as_host(&mut self, client: ClientId) -> Option<usize> {
+        let index = self.joined(client)?;
+        let host = self.host().map(|p| p.client);
+        if host != Some(client) {
+            self.send(
+                index,
+                Outgoing::Error(ErrorMessage {
+                    code: ErrorCode::NotHost,
+                    message: "only the host can do that".into(),
+                    fatal: false,
+                }),
+            );
+            return None;
+        }
+        Some(index)
+    }
+
+    fn start(&mut self, client: ClientId) {
+        if self.as_host(client).is_none() || self.phase != Phase::Lobby {
+            return;
+        }
+        self.phase = Phase::Running;
+        self.paused = false;
+        tracing::info!(room = %self.id, "match started");
+        self.status_dirty = true;
+    }
+
+    fn set_pause(&mut self, client: ClientId, paused: bool) {
+        // 대기실에서는 무시한다(protocol.md §6).
+        if self.joined(client).is_none() || self.phase != Phase::Running || self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        self.status_dirty = true;
+    }
+
+    fn set_speed(&mut self, client: ClientId, speed: u32) {
+        let Some(index) = self.as_host(client) else {
+            return;
+        };
+        let levels = self.speeds.len();
+        let in_range = usize::try_from(speed).is_ok_and(|s| (1..=levels).contains(&s));
+        if !in_range {
+            self.send(
+                index,
+                Outgoing::Error(ErrorMessage {
+                    code: ErrorCode::InvalidSpeed,
+                    message: format!("speed must be 1..{levels}"),
+                    fatal: false,
+                }),
+            );
+            return;
+        }
+        if self.speed != speed {
+            self.speed = speed;
+            self.status_dirty = true;
+        }
+    }
+
+    /// 명령을 접수한다(tick.md §4). 지금 상태로 검증해 결과를 바로 알리고, 통과하면 다음
+    /// 틱의 큐에 넣는다. 다음 틱에 엔진이 다시 검증하며, 그때의 검증이 권위다.
+    fn command(&mut self, client: ClientId, seq: u32, order: Option<Order>) {
+        let Some(index) = self.joined(client) else {
+            return;
+        };
+        let faction = FactionId::from_index(index);
+        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(Go 서버와 같다).
+        let result = match order {
+            _ if self.phase != Phase::Running => Err(RejectReason::MatchNotStarted),
+            _ if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
+                Err(RejectReason::QueueFull)
+            }
+            None => Err(RejectReason::Malformed),
+            Some(order) => {
+                let command = Command { faction, order };
+                let checked = self.engine.validate(&self.state, &command);
+                if checked.is_ok() {
+                    self.queue.push(Queued {
+                        client,
+                        seq,
+                        command,
+                    });
+                    self.queued_per_faction[index] += 1;
+                }
+                checked
+            }
+        };
+        let apply_tick = self.state.tick + 1;
+        self.send(
+            index,
+            Outgoing::CommandResult {
+                seq,
+                result,
+                apply_tick,
+            },
+        );
+    }
+}
+
+/// 세션 토큰: 운영체제의 난수 16바이트를 16진수로.
+fn new_token() -> String {
+    let mut raw = [0u8; 16];
+    // 운영체제의 난수를 읽지 못하는 기계에서는 토큰을 만들 수 없다. 그런 기계에서는
+    // 서버를 돌리지 않는다(Go 서버도 이 경우에 멈췄다).
+    getrandom::fill(&mut raw).expect("운영체제의 난수를 읽을 수 있다");
+    raw.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn log_recovery(id: &str, state: &State, notes: &RecoveryNotes) {
+    if notes.torn_bytes > 0 {
+        tracing::warn!(
+            room = id,
+            bytes = notes.torn_bytes,
+            "cut off the torn end of the command log"
+        );
+    }
+    for path in &notes.set_aside {
+        tracing::warn!(room = id, file = %path.display(), "snapshot set aside: newer than the command log");
+    }
+    for reason in &notes.skipped {
+        tracing::warn!(room = id, reason = %reason, "snapshot skipped");
+    }
+    if state.tick > 0 {
+        let from = notes.from_snapshot.map_or_else(
+            || "initial state".to_string(),
+            |t| format!("snapshot at tick {t}"),
+        );
+        tracing::info!(room = id, from = %from, tick = state.tick, records = notes.records, "recovered");
+    }
+}

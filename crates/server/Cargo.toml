@@ -1,0 +1,40 @@
+[package]
+name = "server"
+description = "방(틱 루프, 명령 큐, 접속 관리)과 전송(WebSocket, HTTP). 실행 파일 sandtable-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sandtable-server"
+path = "src/main.rs"
+
+[dependencies]
+sim = { workspace = true }
+data = { workspace = true }
+view = { workspace = true }
+persist = { workspace = true }
+proto = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true }
+axum = { workspace = true }
+tower-http = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -4,7 +4,8 @@
 //! 컴파일러와 clippy가 대부분을 막는다: `sim`은 `no_std`라 `HashMap`이 없고, clippy의
 //! `float_arithmetic`이 부동소수점 연산을, `disallowed_types`가 다른 크레이트의 해시맵을
 //! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)는 린트에 걸리지 않으므로 글자로
-//! 한 번 더 찾는다. 결정론을 지키는 크레이트가 늘면 `CRATES`에 더한다.
+//! 한 번 더 찾는다. 결정론을 지키는 크레이트가 늘면 `DETERMINISTIC`에, 그 밖의 서버
+//! 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에 부동소수점이 없다(§3).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -12,8 +13,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CRATES: [&str; 2] = ["sim", "data"];
-const FORBIDDEN: [&str; 4] = ["f32", "f64", "HashMap", "HashSet"];
+/// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
+const DETERMINISTIC: [&str; 4] = ["sim", "data", "view", "persist"];
+/// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
+const OTHERS: [&str; 3] = ["proto", "server", "tools"];
+const FLOATS: [&str; 2] = ["f32", "f64"];
+const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -50,30 +55,49 @@ fn has_word(line: &str, word: &str) -> bool {
     })
 }
 
-#[test]
-fn no_floats_or_hash_maps_in_deterministic_crates() {
+/// 크레이트 `name`의 소스에서 `words`가 나오는 곳을 `found`에 적는다.
+fn find_words(name: &str, words: &[&str], found: &mut Vec<String>) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut found = Vec::new();
-    for name in CRATES {
-        let mut files = Vec::new();
-        rust_files(&root.join(name).join("src"), &mut files);
-        assert!(!files.is_empty(), "no sources under crates/{name}/src");
-        for file in files {
-            let text = fs::read_to_string(&file).unwrap();
-            for (n, line) in text.lines().enumerate() {
-                // 주석은 설명이라 건너뛴다(이 규칙을 설명하는 주석이 이 낱말들을 쓴다).
-                let code = line.split("//").next().unwrap_or("");
-                for word in FORBIDDEN {
-                    if has_word(code, word) {
-                        found.push(format!("{}:{}: {word}", file.display(), n + 1));
-                    }
+    let mut files = Vec::new();
+    rust_files(&root.join(name).join("src"), &mut files);
+    assert!(!files.is_empty(), "no sources under crates/{name}/src");
+    for file in files {
+        let text = fs::read_to_string(&file).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            // 주석은 설명이라 건너뛴다(이 규칙을 설명하는 주석이 이 낱말들을 쓴다).
+            let code = line.split("//").next().unwrap_or("");
+            for word in words {
+                if has_word(code, word) {
+                    found.push(format!("{}:{}: {word}", file.display(), n + 1));
                 }
             }
         }
     }
+}
+
+#[test]
+fn no_floats_or_hash_maps_in_deterministic_crates() {
+    let mut found = Vec::new();
+    for name in DETERMINISTIC {
+        find_words(name, &[FLOATS, HASH_MAPS].concat(), &mut found);
+    }
     assert!(
         found.is_empty(),
         "forbidden in deterministic crates:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 생성 코드(`proto/src/gen`)도 함께 본다. 스키마에 `float`, `double`이 생기면 걸린다.
+#[test]
+fn no_floats_anywhere_on_the_server_side() {
+    let mut found = Vec::new();
+    for name in OTHERS {
+        find_words(name, &FLOATS, &mut found);
+    }
+    assert!(
+        found.is_empty(),
+        "floats on the server side:\n{}",
         found.join("\n")
     );
 }

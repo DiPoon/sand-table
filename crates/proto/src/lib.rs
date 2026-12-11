@@ -1,0 +1,33 @@
+//! # proto: 와이어 메시지
+//!
+//! 서버와 클라이언트는 WebSocket 프레임 하나에 Protobuf 메시지 하나를 주고받는다
+//! (protocol.md §1). 스키마는 `proto/sandtable/v1/sandtable.proto`이고, 이 크레이트의
+//! [`pb`] 모듈은 그 스키마에서 prost가 만든 코드다(`make proto`가 다시 만든다).
+//!
+//! 코어와 뷰의 타입은 와이어의 타입과 다르다. 번호는 새 타입이고, "없음"은 `Option`이다.
+//! 둘 사이를 바꾸는 코드가 [`convert`]에 있다.
+//!
+//! ## 읽는 순서
+//!
+//! 1. `proto/sandtable/v1/sandtable.proto`: 메시지의 모양.
+//! 2. [`pb`]: 그 모양을 러스트 구조체로 옮긴 생성 코드. 고치지 않는다.
+//! 3. [`convert`]: 코어·뷰 ↔ 와이어.
+
+pub mod convert;
+
+/// prost가 스키마에서 만든 메시지들. 손으로 고치지 않는다.
+///
+/// 생성 코드는 이 레포의 린트(문서 주석, `as` 금지 등)를 따르지 않으므로 이 모듈에서만 끈다.
+#[allow(
+    missing_docs,
+    clippy::all,
+    clippy::as_conversions,
+    clippy::unwrap_used,
+    clippy::float_arithmetic
+)]
+pub mod pb {
+    include!("gen/sandtable/v1/sandtable.v1.rs");
+}
+
+/// 이 빌드가 말하는 프로토콜의 번호(protocol.md §1). 다르면 접속을 거부한다.
+pub const PROTOCOL_VERSION: u32 = 1;

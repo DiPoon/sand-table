@@ -1,0 +1,24 @@
+[package]
+name = "view"
+description = "진영 하나에게 보이는 상태(뷰)와 두 뷰의 차이(델타)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+data = { workspace = true }
+sha2 = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "view"
+harness = false
+
+[lints]
+workspace = true

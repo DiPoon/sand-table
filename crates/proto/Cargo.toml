@@ -1,0 +1,20 @@
+[package]
+name = "proto"
+description = "와이어 메시지(prost가 만든 코드)와, 코어·뷰의 타입을 메시지로 바꾸는 코드"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+view = { workspace = true }
+prost = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+data = { workspace = true }
+
+[lints]
+workspace = true

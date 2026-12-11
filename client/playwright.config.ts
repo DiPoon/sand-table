@@ -27,7 +27,7 @@ export default defineConfig({
         ["sample", 8091],
         ["generated", 8092],
       ].map(([scenario, port]) => ({
-        command: `../bin/sandtable-server -addr 127.0.0.1:${port} -state-dir= -web ../client/dist -scenario ${scenario}`,
+        command: `../bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --web ../client/dist --scenario ${scenario}`,
         cwd: "../server",
         url: `http://127.0.0.1:${port}/api/match?id=default`,
         reuseExistingServer: false,

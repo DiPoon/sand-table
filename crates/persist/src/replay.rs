@@ -1,0 +1,186 @@
+//! 로그를 다시 돌려 해시를 대조한다(persistence.md §5, §6).
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+
+use sim::{Engine, Hash, SIM_VERSION, State, World};
+
+use crate::error::PersistError;
+use crate::log::{Header, Record, read_log};
+use crate::snapshot::{read_snapshot, snapshot_files};
+use crate::{LOG_FILE, SNAPSHOT_DIR};
+
+/// `record`가 `previous` 뒤에 올 수 있는지 본다. 틱은 줄어들지 않고, 한 틱의 `COMMANDS`는
+/// 많아야 하나이며 그 틱을 돌리기 전에 쓰므로 그 틱의 `HASH`보다 앞선다.
+fn check_order(previous: &Record, record: &Record) -> Result<(), PersistError> {
+    let goes_back = record.tick() < previous.tick();
+    let second_commands =
+        matches!(record, Record::Commands { .. }) && record.tick() == previous.tick();
+    if goes_back || second_commands {
+        return Err(PersistError::OutOfOrder {
+            kind: record.kind(),
+            tick: record.tick(),
+            previous_kind: previous.kind(),
+            previous_tick: previous.tick(),
+        });
+    }
+    Ok(())
+}
+
+/// `state`의 틱보다 뒤의 레코드를 적용하고, `state`의 틱부터의 해시를 모두 대조한다.
+/// `state`는 마지막 레코드의 틱에서 멈춘다.
+///
+/// 복구는 스냅샷의 상태를 넘긴다. 그 틱까지의 레코드는 이미 반영된 것이라 건너뛴다.
+pub fn replay(
+    engine: &mut Engine,
+    state: &mut State,
+    records: &[Record],
+) -> Result<(), PersistError> {
+    for (i, record) in records.iter().enumerate() {
+        if i > 0 {
+            check_order(&records[i - 1], record)?;
+        }
+        match record {
+            Record::Commands { tick, commands } => {
+                if *tick <= state.tick {
+                    continue;
+                }
+                // 명령이 없던 틱은 레코드가 없다. 빈 명령으로 돌려 그 틱 앞까지 온다.
+                while state.tick + 1 < *tick {
+                    engine.step(state, &[]);
+                }
+                engine.step(state, commands);
+            }
+            Record::Hash { tick, hash } => {
+                if *tick < state.tick {
+                    continue;
+                }
+                while state.tick < *tick {
+                    engine.step(state, &[]);
+                }
+                let got = state.hash();
+                if got != *hash {
+                    return Err(PersistError::Mismatch {
+                        tick: *tick,
+                        got,
+                        want: *hash,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`verify_dir`]의 결과.
+#[derive(Debug)]
+pub struct Report {
+    /// 로그의 헤더.
+    pub header: Header,
+    /// 다시 돌린 레코드의 수.
+    pub records: usize,
+    /// 다시 돌린 마지막 틱.
+    pub last_tick: u64,
+    /// 대조한 `HASH` 레코드의 수.
+    pub hashes: usize,
+    /// 대조한 스냅샷의 수.
+    pub snapshots: usize,
+    /// 마지막 틱의 상태 해시.
+    pub final_hash: Hash,
+}
+
+/// 방 디렉토리의 명령 로그를 틱 0부터 다시 돌려, 모든 `HASH` 레코드와 모든 스냅샷을
+/// 대조한다(`sandtable-replay`, persistence.md §6).
+///
+/// 틱 0부터 돌리므로 건너뛸 레코드가 없어야 한다. 이미 지난 틱의 레코드는 오류다.
+pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
+    let log = read_log(&dir.join(LOG_FILE))?;
+    if log.header.sim_version != SIM_VERSION {
+        return Err(PersistError::SimVersion {
+            log: log.header.sim_version,
+            build: SIM_VERSION,
+        });
+    }
+    if log.header.data_hash != world.data_hash() {
+        return Err(PersistError::DataHash);
+    }
+
+    // 오래된 것부터 차례로 대조하며 앞에서 뺀다.
+    let mut snapshots = Pending::new();
+    for path in snapshot_files(&dir.join(SNAPSHOT_DIR)) {
+        let (snapshot, _) = read_snapshot(&path)?;
+        snapshots.push_back((snapshot.tick, snapshot.state_hash, path));
+    }
+
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(log.header.seed);
+    let mut report = Report {
+        header: log.header,
+        records: log.records.len(),
+        last_tick: 0,
+        hashes: 0,
+        snapshots: 0,
+        final_hash: state.hash(),
+    };
+    for (i, record) in log.records.iter().enumerate() {
+        if i > 0 {
+            check_order(&log.records[i - 1], record)?;
+        }
+        let tick = record.tick();
+        let passed = match record {
+            Record::Commands { .. } => tick <= state.tick,
+            Record::Hash { .. } => tick < state.tick,
+        };
+        if passed {
+            return Err(PersistError::AlreadyReplayed {
+                kind: record.kind(),
+                tick,
+                replayed: state.tick,
+            });
+        }
+        // 레코드 사이에 있는 스냅샷의 틱에서도 멈춰 대조한다.
+        while let Some(&(snapshot_tick, _, _)) = snapshots.front() {
+            if snapshot_tick >= tick || state.tick >= snapshot_tick {
+                break;
+            }
+            engine.step(&mut state, &[]);
+            report.snapshots += check_snapshots(&state, &mut snapshots)?;
+        }
+        replay(&mut engine, &mut state, std::slice::from_ref(record))?;
+        if matches!(record, Record::Hash { .. }) {
+            report.hashes += 1;
+        }
+        report.snapshots += check_snapshots(&state, &mut snapshots)?;
+    }
+    if let Some((_, _, path)) = snapshots.front() {
+        return Err(PersistError::SnapshotAfterLog(path.clone()));
+    }
+    report.last_tick = state.tick;
+    report.final_hash = state.hash();
+    Ok(report)
+}
+
+/// 대조할 스냅샷: (틱, 상태 해시, 경로). 오래된 것부터.
+type Pending = VecDeque<(u64, Hash, PathBuf)>;
+
+/// 지금 틱의 스냅샷이 있으면 대조하고 목록에서 뺀다. 대조한 수를 돌려준다.
+fn check_snapshots(state: &State, pending: &mut Pending) -> Result<usize, PersistError> {
+    let mut checked = 0;
+    while let Some((tick, want, path)) = pending.front() {
+        if *tick != state.tick {
+            break;
+        }
+        let got = state.hash();
+        if got != *want {
+            return Err(PersistError::SnapshotMismatch {
+                path: path.clone(),
+                tick: *tick,
+                got,
+                want: *want,
+            });
+        }
+        checked += 1;
+        pending.pop_front();
+    }
+    Ok(checked)
+}
