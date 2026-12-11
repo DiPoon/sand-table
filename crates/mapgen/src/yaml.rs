@@ -123,13 +123,21 @@ impl Map {
                 .iter()
                 .map(|&s| self.states[s].key.as_str())
                 .collect();
+            // 비축은 장비 종류의 키 순(번호 순)이고 0인 종류도 쓴다.
+            let stockpile: Vec<String> = f
+                .stockpile
+                .iter()
+                .map(|(key, n)| format!("{key}: {n}"))
+                .collect();
             let _ = write!(
                 out,
-                "  - id: {}\n    name: {}\n    capital: {}\n    states: [{}]\n",
+                "  - id: {}\n    name: {}\n    capital: {}\n    states: [{}]\n    manpower: {}\n    stockpile: {{{}}}\n",
                 f.key,
                 quoted(&f.name),
                 self.provinces[f.capital].key,
-                states.join(", ")
+                states.join(", "),
+                f.manpower,
+                stockpile.join(", ")
             );
         }
         out.push_str("\n# Army IDs are assigned in this order, starting at 1.\narmies:\n");

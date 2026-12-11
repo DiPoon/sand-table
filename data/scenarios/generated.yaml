@@ -8,10 +8,14 @@ factions:
     name: "Bragiatum Union"
     capital: p0913
     states: [s01, s06, s07, s08, s11, s12, s16, s18, s19, s20, s21, s26, s27, s28, s32, s35, s38, s40, s41, s44, s46, s48, s50, s53, s54, s56, s59, s60, s61, s62, s65, s68, s69, s71, s72, s78, s79, s80, s81, s84, s85, s86, s89]
+    manpower: 68760
+    stockpile: {artillery: 266, small_arms: 6060, tanks: 240}
   - id: zekrildsta
     name: "Zekrildsta Directorate"
     capital: p0743
     states: [s02, s03, s04, s05, s09, s10, s13, s14, s15, s17, s22, s23, s24, s25, s29, s30, s31, s33, s34, s36, s37, s39, s42, s43, s45, s47, s49, s51, s52, s55, s57, s58, s63, s64, s66, s67, s70, s73, s74, s75, s76, s77, s82, s83, s87, s88]
+    manpower: 68760
+    stockpile: {artillery: 266, small_arms: 6060, tanks: 240}
 
 # Army IDs are assigned in this order, starting at 1.
 armies:
@@ -25,29 +29,29 @@ armies:
 # Division IDs are assigned in this order, starting at 1.
 divisions:
   - {faction: bragiatum, type: infantry, name: "1st Infantry", at: p0001, army: a2}
-  - {faction: bragiatum, type: infantry, name: "2nd Infantry", at: p0002, army: a2}
-  - {faction: bragiatum, type: infantry, name: "3rd Infantry", at: p0003, army: a2}
-  - {faction: bragiatum, type: infantry, name: "4th Infantry", at: p0030, army: a2}
-  - {faction: bragiatum, type: infantry, name: "5th Infantry", at: p0031, army: a2}
-  - {faction: bragiatum, type: infantry, name: "6th Infantry", at: p0054, army: a2}
-  - {faction: bragiatum, type: infantry, name: "7th Infantry", at: p0063, army: a2}
-  - {faction: bragiatum, type: infantry, name: "8th Infantry", at: p0077, army: a1}
-  - {faction: bragiatum, type: infantry, name: "9th Infantry", at: p0085, army: a1}
-  - {faction: bragiatum, type: infantry, name: "10th Infantry", at: p0099, army: a2}
-  - {faction: bragiatum, type: infantry, name: "11th Infantry", at: p0111, army: a3}
-  - {faction: bragiatum, type: infantry, name: "12th Infantry", at: p0154, army: a1}
-  - {faction: bragiatum, type: infantry, name: "13th Infantry", at: p0175, army: a3}
-  - {faction: bragiatum, type: infantry, name: "14th Infantry", at: p0186, army: a3}
-  - {faction: bragiatum, type: infantry, name: "15th Infantry", at: p0231, army: a3}
-  - {faction: bragiatum, type: infantry, name: "16th Infantry", at: p0233, army: a1}
-  - {faction: bragiatum, type: infantry, name: "17th Infantry", at: p0300, army: a3}
-  - {faction: bragiatum, type: infantry, name: "18th Infantry", at: p0338, army: a3}
-  - {faction: bragiatum, type: infantry, name: "19th Infantry", at: p0346, army: a3}
-  - {faction: bragiatum, type: infantry, name: "20th Infantry", at: p0368, army: a1}
-  - {faction: bragiatum, type: infantry, name: "21st Infantry", at: p0399, army: a1}
-  - {faction: bragiatum, type: infantry, name: "22nd Infantry", at: p0425, army: a1}
-  - {faction: bragiatum, type: infantry, name: "23rd Infantry", at: p0576, army: a1}
-  - {faction: bragiatum, type: infantry, name: "24th Infantry", at: p0578, army: a3}
+  - {faction: bragiatum, type: breakthrough, name: "1st Breakthrough", at: p0002, army: a2}
+  - {faction: bragiatum, type: infantry, name: "2nd Infantry", at: p0003, army: a2}
+  - {faction: bragiatum, type: infantry, name: "3rd Infantry", at: p0030, army: a2}
+  - {faction: bragiatum, type: infantry, name: "4th Infantry", at: p0031, army: a2}
+  - {faction: bragiatum, type: infantry, name: "5th Infantry", at: p0054, army: a2}
+  - {faction: bragiatum, type: infantry, name: "6th Infantry", at: p0063, army: a2}
+  - {faction: bragiatum, type: infantry, name: "7th Infantry", at: p0077, army: a1}
+  - {faction: bragiatum, type: infantry, name: "8th Infantry", at: p0085, army: a1}
+  - {faction: bragiatum, type: infantry, name: "9th Infantry", at: p0099, army: a2}
+  - {faction: bragiatum, type: infantry, name: "10th Infantry", at: p0111, army: a3}
+  - {faction: bragiatum, type: infantry, name: "11th Infantry", at: p0154, army: a1}
+  - {faction: bragiatum, type: breakthrough, name: "2nd Breakthrough", at: p0175, army: a3}
+  - {faction: bragiatum, type: infantry, name: "12th Infantry", at: p0186, army: a3}
+  - {faction: bragiatum, type: infantry, name: "13th Infantry", at: p0231, army: a3}
+  - {faction: bragiatum, type: infantry, name: "14th Infantry", at: p0233, army: a1}
+  - {faction: bragiatum, type: infantry, name: "15th Infantry", at: p0300, army: a3}
+  - {faction: bragiatum, type: infantry, name: "16th Infantry", at: p0338, army: a3}
+  - {faction: bragiatum, type: infantry, name: "17th Infantry", at: p0346, army: a3}
+  - {faction: bragiatum, type: breakthrough, name: "3rd Breakthrough", at: p0368, army: a1}
+  - {faction: bragiatum, type: infantry, name: "18th Infantry", at: p0399, army: a1}
+  - {faction: bragiatum, type: infantry, name: "19th Infantry", at: p0425, army: a1}
+  - {faction: bragiatum, type: infantry, name: "20th Infantry", at: p0576, army: a1}
+  - {faction: bragiatum, type: infantry, name: "21st Infantry", at: p0578, army: a3}
   - {faction: bragiatum, type: armor, name: "1st Armored", at: p0913, army: a1}
   - {faction: bragiatum, type: armor, name: "2nd Armored", at: p0897, army: a1}
   - {faction: bragiatum, type: armor, name: "3rd Armored", at: p1068, army: a2}
@@ -55,29 +59,29 @@ divisions:
   - {faction: bragiatum, type: armor, name: "5th Armored", at: p1165, army: a3}
   - {faction: bragiatum, type: armor, name: "6th Armored", at: p0913, army: a3}
   - {faction: zekrildsta, type: infantry, name: "1st Infantry", at: p0004, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "2nd Infantry", at: p0005, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "3rd Infantry", at: p0013, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "4th Infantry", at: p0016, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "5th Infantry", at: p0022, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "6th Infantry", at: p0040, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "7th Infantry", at: p0041, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "8th Infantry", at: p0050, army: a6}
-  - {faction: zekrildsta, type: infantry, name: "9th Infantry", at: p0052, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "10th Infantry", at: p0081, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "11th Infantry", at: p0127, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "12th Infantry", at: p0142, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "13th Infantry", at: p0173, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "14th Infantry", at: p0195, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "15th Infantry", at: p0210, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "16th Infantry", at: p0250, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "17th Infantry", at: p0252, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "18th Infantry", at: p0318, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "19th Infantry", at: p0324, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "20th Infantry", at: p0358, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "21st Infantry", at: p0377, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "22nd Infantry", at: p0409, army: a4}
-  - {faction: zekrildsta, type: infantry, name: "23rd Infantry", at: p0513, army: a5}
-  - {faction: zekrildsta, type: infantry, name: "24th Infantry", at: p0606, army: a4}
+  - {faction: zekrildsta, type: breakthrough, name: "1st Breakthrough", at: p0005, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "2nd Infantry", at: p0013, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "3rd Infantry", at: p0016, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "4th Infantry", at: p0022, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "5th Infantry", at: p0040, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "6th Infantry", at: p0041, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "7th Infantry", at: p0050, army: a6}
+  - {faction: zekrildsta, type: infantry, name: "8th Infantry", at: p0052, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "9th Infantry", at: p0081, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "10th Infantry", at: p0127, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "11th Infantry", at: p0142, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "12th Infantry", at: p0173, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "13th Infantry", at: p0195, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "14th Infantry", at: p0210, army: a5}
+  - {faction: zekrildsta, type: breakthrough, name: "2nd Breakthrough", at: p0250, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "15th Infantry", at: p0252, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "16th Infantry", at: p0318, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "17th Infantry", at: p0324, army: a4}
+  - {faction: zekrildsta, type: breakthrough, name: "3rd Breakthrough", at: p0358, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "18th Infantry", at: p0377, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "19th Infantry", at: p0409, army: a4}
+  - {faction: zekrildsta, type: infantry, name: "20th Infantry", at: p0513, army: a5}
+  - {faction: zekrildsta, type: infantry, name: "21st Infantry", at: p0606, army: a4}
   - {faction: zekrildsta, type: armor, name: "1st Armored", at: p0743, army: a4}
   - {faction: zekrildsta, type: armor, name: "2nd Armored", at: p0584, army: a4}
   - {faction: zekrildsta, type: armor, name: "3rd Armored", at: p0692, army: a5}

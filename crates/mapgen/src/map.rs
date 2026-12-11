@@ -4,6 +4,8 @@
 //! 번호는 이 크레이트 밖으로 나가지 않는다: 파일에 쓸 때 키(`p0001`, `s01`, 진영 이름)로
 //! 바뀌고, 서버는 그 키를 다시 읽어 자기 번호를 붙인다.
 
+use std::collections::BTreeMap;
+
 use crate::geometry::Point;
 
 /// 지형. 키는 `data/rules.yaml`의 지형 키다.
@@ -130,6 +132,10 @@ pub struct Faction {
     pub capital: usize,
     /// 처음에 가진 주. 번호 순.
     pub states: Vec<usize>,
+    /// 인력 풀(명). 처음 배치를 마친 뒤에 채운다(`divisions.rs`).
+    pub manpower: i64,
+    /// 장비 종류의 키 → 비축(개). 키의 사전순(장비 종류의 번호 순)이고, 0인 종류도 든다.
+    pub stockpile: BTreeMap<String, i64>,
 }
 
 /// 처음 사단의 유닛 타입.
@@ -137,6 +143,8 @@ pub struct Faction {
 pub enum Unit {
     /// 보병. 국경을 따라 선다.
     Infantry,
+    /// 돌파. 국경을 따라 군마다 하나, 보병 사이에 선다.
+    Breakthrough,
     /// 기갑. 수도 둘레에 선다.
     Armor,
 }
@@ -146,6 +154,7 @@ impl Unit {
     pub fn key(self) -> &'static str {
         match self {
             Unit::Infantry => "infantry",
+            Unit::Breakthrough => "breakthrough",
             Unit::Armor => "armor",
         }
     }

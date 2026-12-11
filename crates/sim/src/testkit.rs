@@ -113,6 +113,42 @@ pub fn infantry() -> UnitType {
     }
 }
 
+/// 샘플 데이터의 기갑(`data/units.yaml`).
+pub fn armor() -> UnitType {
+    UnitType {
+        key: String::from("armor"),
+        name: String::from("Armor"),
+        max_strength: 6000,
+        max_org: 800,
+        attack: 110,
+        defense: 100,
+        speed: 8,
+        org_recovery: 8,
+        width: 20,
+        reinforce_chance: 40,
+        manpower: 10_800,
+        equipment: equipment(24, 500, 200),
+    }
+}
+
+/// 샘플 데이터의 돌파사단(`data/units.yaml`, m2-plan.md §6.2).
+pub fn breakthrough() -> UnitType {
+    UnitType {
+        key: String::from("breakthrough"),
+        name: String::from("Breakthrough"),
+        max_strength: 8000,
+        max_org: 500,
+        attack: 130,
+        defense: 50,
+        speed: 3,
+        org_recovery: 5,
+        width: 20,
+        reinforce_chance: 20,
+        manpower: 9000,
+        equipment: equipment(144, 700, 0),
+    }
+}
+
 /// 평지.
 pub fn plains() -> Terrain {
     Terrain {
