@@ -8,6 +8,8 @@
 //! - `#[serde(default)]`: 빠진 필드는 0, 빈 문자열, 빈 목록이다. 지금의 데이터 파일이
 //!   그렇게 쓴다(예: 들어갈 수 없는 지형에는 `move_cost`가 없다).
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 /// 적지 않은 키와 빈 문자열(`state: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
@@ -23,7 +25,26 @@ pub(crate) struct RulesFile {
     pub supply: SupplyFile,
     pub vision: VisionFile,
     pub operations: OperationsFile,
+    pub reinforce: ReinforceFile,
     pub terrain: Vec<TerrainFile>,
+    pub equipment: Vec<EquipmentFile>,
+}
+
+/// `rules.yaml`의 `reinforce`(m2-plan.md §6.7).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ReinforceFile {
+    pub manpower_rate: i64,
+    pub equipment_rate: i64,
+}
+
+/// `rules.yaml`의 `equipment` 한 항목: 장비 종류.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct EquipmentFile {
+    pub id: String,
+    pub name: String,
+    pub weight: i64,
 }
 
 /// `rules.yaml`의 `operations`(operations-plan.md §5.1).
@@ -79,6 +100,7 @@ pub(crate) struct CombatFile {
     pub max_reduction: i64,
     pub min_supply_effect: i64,
     pub extra_direction_width: i64,
+    pub equipment_loss: i64,
 }
 
 /// `rules.yaml`의 `supply`.
@@ -124,6 +146,11 @@ pub(crate) struct UnitFile {
     pub org_recovery: i64,
     pub width: i64,
     pub reinforce_chance: i64,
+    /// 인력의 정원(명).
+    pub manpower: i64,
+    /// 장비 종류의 키 → 정원(개). 적지 않은 종류는 0이다. 순회 순서가 정해진 `BTreeMap`을
+    /// 쓴다(`HashMap`을 쓰지 않는 까닭은 keys.rs).
+    pub equipment: BTreeMap<String, i64>,
 }
 
 /// `maps/<이름>.yaml`.
@@ -212,6 +239,10 @@ pub(crate) struct FactionFile {
     pub provinces: Vec<String>,
     /// 처음에 통제하는 주. 그 주의 프로빈스를 모두 받는다.
     pub states: Vec<String>,
+    /// 인력 풀(명). 적지 않으면 0이다.
+    pub manpower: i64,
+    /// 장비 종류의 키 → 비축(개). 적지 않은 종류는 0이다.
+    pub stockpile: BTreeMap<String, i64>,
 }
 
 /// 시나리오가 처음에 놓는 사단 하나.

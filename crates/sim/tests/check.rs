@@ -56,7 +56,32 @@ fn values_outside_the_world_are_refused() {
         ("division location", |s, _| {
             s.divisions[0].location = ProvinceId(96);
         }),
-        ("division strength", |s, _| s.divisions[0].strength = 0),
+        ("division manpower", |s, _| s.divisions[0].manpower = 0),
+        // 보병의 정원은 12,000명(12,000,000포인트), 보병 화기 1,200개다.
+        ("division manpower", |s, _| {
+            s.divisions[0].manpower = 12_000_001
+        }),
+        ("division equipment", |s, _| {
+            s.divisions[0].equipment.pop();
+        }),
+        ("division equipment", |s, _| {
+            s.divisions[0].equipment[0] = -1
+        }),
+        ("division equipment", |s, _| {
+            s.divisions[0].equipment[1] = 1_200_001
+        }),
+        ("faction count", |s, _| {
+            s.factions.pop();
+        }),
+        ("faction manpower or stockpile", |s, _| {
+            s.factions[0].manpower = -1
+        }),
+        ("faction manpower or stockpile", |s, _| {
+            s.factions[0].stockpile.push(0);
+        }),
+        ("faction manpower or stockpile", |s, _| {
+            s.factions[0].stockpile[2] = -1
+        }),
         ("division path", |s, i| {
             s.divisions[i].path[1] = ProvinceId(1000)
         }),

@@ -20,11 +20,7 @@ fn line(n: usize, split: usize) -> World {
     let mut world = empty_world("line");
     world.factions = ["a", "b"]
         .iter()
-        .map(|key| sim::Faction {
-            key: key.to_string(),
-            name: key.to_uppercase(),
-            capital: None,
-        })
+        .map(|key| sim::testkit::faction(key.to_string(), key.to_uppercase()))
         .collect();
     for i in 0..n {
         let mut p = province(format!("l{i:02}"));
@@ -341,7 +337,7 @@ fn supply_is_cut_by_enemy_control() {
     assert_eq!(d.supply, 0);
     let attrition = i32::try_from(sample_rules().attrition).unwrap();
     assert_eq!(
-        d.strength,
+        d.strength(engine.world()),
         infantry().max_strength - attrition,
         "attrition not applied"
     );

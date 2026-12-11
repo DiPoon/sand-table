@@ -3,6 +3,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::POINTS;
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 use crate::front::{self, Capture, FrontScratch};
@@ -12,7 +13,7 @@ use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
 use crate::path::Pathfinder;
 use crate::recovery;
-use crate::state::{Army, Division, Execution, Mode, ProvinceState, State};
+use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, State};
 use crate::supply::{self, SupplyMap};
 use crate::world::World;
 
@@ -67,7 +68,8 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다.
+    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다. 진영의 인력 풀과 장비 비축은
+    /// 시나리오에 적힌 낱개를 포인트로 바꾼 값이다.
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
@@ -90,7 +92,11 @@ impl Engine {
                     unit_type: init.unit_type,
                     name: init.name.clone(),
                     location: init.location,
-                    strength: unit.max_strength,
+                    // 처음 사단은 정원대로 가득 차 있다. 풀과 비축에서 빼지 않는다(m2-plan.md §6.6).
+                    manpower: unit.manpower_points(),
+                    equipment: (0..unit.equipment.len())
+                        .map(|kind| unit.equipment_points(kind))
+                        .collect(),
                     org: unit.max_org,
                     supply: 0,
                     retreating: false,
@@ -122,6 +128,14 @@ impl Engine {
                 fallback: Vec::new(),
             })
             .collect();
+        let factions = world
+            .factions
+            .iter()
+            .map(|f| FactionState {
+                manpower: f.manpower * POINTS,
+                stockpile: f.stockpile.iter().map(|n| n * POINTS).collect(),
+            })
+            .collect();
         let next_division_id =
             u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
         let mut state = State {
@@ -131,6 +145,7 @@ impl Engine {
             provinces,
             divisions,
             armies,
+            factions,
         };
 
         self.supply.refresh(world, &state.provinces);

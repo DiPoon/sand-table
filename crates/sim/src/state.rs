@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
+use crate::world::World;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -42,8 +43,10 @@ pub struct Division {
     pub name: String,
     /// 지금 있는 프로빈스. 다음 프로빈스에 도착하는 순간까지 출발한 프로빈스에 있다.
     pub location: ProvinceId,
-    /// 병력. 0 이하가 되면 소멸한다.
-    pub strength: i32,
+    /// 인력(포인트, m2-plan.md §6.1). 0이 되면 소멸한다.
+    pub manpower: i64,
+    /// 장비(포인트). 장비 종류 번호 순이고 길이는 장비 종류 수다. 종류가 쓰지 않는 장비는 0이다.
+    pub equipment: Vec<i64>,
     /// 조직력.
     pub org: i32,
     /// 마지막으로 계산한 보급 수준(‰).
@@ -69,9 +72,37 @@ pub struct Division {
 }
 
 impl Division {
-    /// 살아 있는가. 소멸한 사단은 틱이 끝날 때 목록에서 빠지므로, 틱 안에서만 거짓이 된다.
+    /// 살아 있는가: 인력이 남아 있다. 소멸한 사단은 틱이 끝날 때 목록에서 빠지므로, 틱
+    /// 안에서만 거짓이 된다.
     pub fn is_alive(&self) -> bool {
-        self.strength > 0
+        self.manpower > 0
+    }
+
+    /// 병력(m2-plan.md §6.3): 인력의 비율과 (가중치를 곱한) 장비의 비율 가운데 작은 쪽에
+    /// 최대 병력을 곱한 값. 상태에 저장하지 않고 늘 이렇게 계산한다. 전투, 실행 방식의 문턱,
+    /// 뷰가 모두 이 함수를 부른다.
+    ///
+    /// ```text
+    /// s_m      = max_strength × manpower / 인력 정원
+    /// s_e      = max_strength × Σ(weight × 장비) / Σ(weight × 장비 정원)    (장비가 필요 없으면 max_strength)
+    /// strength = min(s_m, s_e)
+    /// ```
+    pub fn strength(&self, world: &World) -> i32 {
+        let unit = world.unit_type(self.unit_type);
+        let max = i64::from(unit.max_strength);
+        let from_manpower = max * self.manpower / unit.manpower_points();
+
+        // Σ는 장비 종류 번호 순이다. 곱셈과 덧셈뿐이라 순서가 결과를 바꾸지는 않는다.
+        let mut have = 0;
+        let mut need = 0;
+        for (kind, equipment) in world.equipment.iter().enumerate() {
+            have += equipment.weight * self.equipment[kind];
+            need += equipment.weight * unit.equipment_points(kind);
+        }
+        let from_equipment = if need == 0 { max } else { max * have / need };
+
+        let strength = from_manpower.min(from_equipment);
+        i32::try_from(strength).expect("병력은 최대 병력(i32)을 넘지 않는다")
     }
 
     /// 경로의 다음 프로빈스. 멈춰 있으면 `None`이다.
@@ -140,6 +171,15 @@ pub struct Army {
     pub fallback: Vec<ProvinceId>,
 }
 
+/// 진영 하나의 동적 상태(m2-plan.md §6.6): 군 밖에 쌓아 둔 예비.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactionState {
+    /// 인력 풀(포인트).
+    pub manpower: i64,
+    /// 장비 비축(포인트). 장비 종류 번호 순이고 길이는 장비 종류 수다.
+    pub stockpile: Vec<i64>,
+}
+
 /// 판의 동적 상태 전부. 이것의 정규 인코딩이 상태 해시와 스냅샷이 된다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
@@ -155,6 +195,8 @@ pub struct State {
     pub divisions: Vec<Division>,
     /// 군. 군 번호의 오름차순이고, 칸 번호는 군 번호 − 1이다. 사단이 모두 소멸해도 남는다.
     pub armies: Vec<Army>,
+    /// 진영마다 하나. 진영 번호 순이고, 칸 번호는 진영 번호 − 1이다.
+    pub factions: Vec<FactionState>,
 }
 
 impl State {

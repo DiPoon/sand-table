@@ -64,7 +64,7 @@ impl Occupancy {
         self.total[p] - self.by_faction[p * self.factions + faction.index()] > 0
     }
 
-    /// 사단을 소멸시킨다: 병력을 0으로 하고, 셈에서 뺀다.
+    /// 사단을 소멸시킨다: 인력을 0으로 하고, 셈에서 뺀다.
     ///
     /// 후퇴 중인 사단은 처음부터 세지 않았으므로 빼지 않는다. 목록에서 실제로 빼는 일은
     /// 틱이 끝날 때 한꺼번에 한다(사단의 칸 번호가 틱 안에서 바뀌지 않게).
@@ -72,6 +72,6 @@ impl Occupancy {
         if !division.retreating {
             self.leave(division.location, division.faction);
         }
-        division.strength = 0;
+        division.manpower = 0;
     }
 }

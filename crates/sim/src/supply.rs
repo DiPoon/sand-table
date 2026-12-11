@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use crate::id::{FactionId, ProvinceId};
+use crate::losses;
 use crate::occupancy::Occupancy;
 use crate::state::{ProvinceState, State};
 use crate::world::World;
@@ -139,7 +140,7 @@ impl SupplyMap {
     }
 }
 
-/// 단계 2.4: 사단마다 보급 수준을 고치고, 보급이 0이면 병력을 잃게 한다.
+/// 단계 2.4: 사단마다 보급 수준을 고치고, 보급이 0이면 병력 피해 `attrition`을 준다.
 pub(crate) fn run(
     world: &World,
     state: &mut State,
@@ -151,12 +152,8 @@ pub(crate) fn run(
     for division in state.divisions.iter_mut().filter(|d| d.is_alive()) {
         division.supply = supply.level(division.faction, division.location);
         if division.supply == 0 {
-            if i64::from(division.strength) <= attrition {
-                occupancy.kill(division);
-            } else {
-                let loss = i32::try_from(attrition).expect("병력보다 작으므로 i32에 들어간다");
-                division.strength -= loss;
-            }
+            // 소모도 병력 피해다. 인력과 장비가 함께 준다(m2-plan.md §6.4).
+            losses::take(world, occupancy, division, attrition);
         }
     }
 }

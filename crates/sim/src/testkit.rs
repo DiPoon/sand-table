@@ -14,8 +14,8 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
-    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Rules, Terrain, UnitType, World,
+    Commander, Edge, EquipmentKind, Faction, InitialArmy, InitialDivision, ModeThreshold,
+    OperationRules, Province, Rules, Terrain, UnitType, World,
 };
 
 /// 샘플 데이터의 규칙 상수(rules.md §8).
@@ -31,6 +31,9 @@ pub fn sample_rules() -> Rules {
         supply_full_range: 80,
         supply_max_range: 240,
         attrition: 20,
+        equipment_loss: 750,
+        manpower_rate: 100,
+        equipment_rate: 50,
         vision_range: 1,
         operations: sample_operations(),
     }
@@ -61,6 +64,37 @@ pub fn sample_operations() -> OperationRules {
     }
 }
 
+/// 샘플 데이터의 장비 종류 셋(`rules.yaml`의 `equipment`). 키의 사전순이라 번호는
+/// `artillery` 0, `small_arms` 1, `tanks` 2다.
+pub fn sample_equipment() -> Vec<EquipmentKind> {
+    let kind = |key: &str, name: &str, weight: i64| EquipmentKind {
+        key: String::from(key),
+        name: String::from(name),
+        weight,
+    };
+    Vec::from([
+        kind("artillery", "Artillery", 10),
+        kind("small_arms", "Small Arms", 1),
+        kind("tanks", "Tanks", 25),
+    ])
+}
+
+/// 장비 정원(낱개)을 [`sample_equipment`]의 번호 순으로 늘어놓는다.
+pub fn equipment(artillery: i64, small_arms: i64, tanks: i64) -> Vec<i64> {
+    Vec::from([artillery, small_arms, tanks])
+}
+
+/// 인력 풀과 장비 비축이 없는 진영. 증원을 받지 못한다.
+pub fn faction(key: String, name: String) -> Faction {
+    Faction {
+        key,
+        name,
+        capital: None,
+        manpower: 0,
+        stockpile: equipment(0, 0, 0),
+    }
+}
+
 /// 샘플 데이터의 보병.
 pub fn infantry() -> UnitType {
     UnitType {
@@ -74,6 +108,8 @@ pub fn infantry() -> UnitType {
         org_recovery: 10,
         width: 20,
         reinforce_chance: 20,
+        manpower: 12_000,
+        equipment: equipment(36, 1200, 0),
     }
 }
 
@@ -114,13 +150,14 @@ pub fn edge(to: usize) -> Edge {
     }
 }
 
-/// 평지와 보병 하나뿐이고 프로빈스와 진영이 없는 세계. 테스트가 이것을 고쳐 쓴다.
+/// 평지와 보병 하나, 장비 종류 셋뿐이고 프로빈스와 진영이 없는 세계. 테스트가 이것을 고쳐 쓴다.
 pub fn empty_world(scenario: &str) -> World {
     World {
         scenario: String::from(scenario),
         rules: sample_rules(),
         terrains: Vec::from([plains()]),
         unit_types: Vec::from([infantry()]),
+        equipment: sample_equipment(),
         provinces: Vec::new(),
         regions: Vec::new(),
         factions: Vec::new(),
@@ -136,11 +173,7 @@ pub fn empty_world(scenario: &str) -> World {
 pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction: usize) -> World {
     let mut world = empty_world(&format!("grid-{width}x{height}"));
     world.factions = (1..=factions)
-        .map(|f| Faction {
-            key: format!("f{f}"),
-            name: format!("Faction {f}"),
-            capital: None,
-        })
+        .map(|f| faction(format!("f{f}"), format!("Faction {f}")))
         .collect();
 
     // 진영마다 가진 프로빈스(번호 순).
@@ -210,6 +243,8 @@ pub fn mixed_grid() -> World {
         org_recovery: 9,
         width: 50,
         reinforce_chance: 300,
+        manpower: 8000,
+        equipment: equipment(0, 800, 0),
     });
     world.unit_types.push(UnitType {
         key: String::from("light"),
@@ -222,6 +257,8 @@ pub fn mixed_grid() -> World {
         org_recovery: 12,
         width: 10,
         reinforce_chance: 500,
+        manpower: 4000,
+        equipment: equipment(0, 400, 0),
     });
     for (i, division) in world.initial_divisions.iter_mut().enumerate() {
         division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));

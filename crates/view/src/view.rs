@@ -75,7 +75,7 @@ pub struct DivisionView {
     pub name: String,
     /// 있는 프로빈스.
     pub province: ProvinceId,
-    /// 병력.
+    /// 병력. 서버가 인력과 장비에서 계산한 값이다(m2-plan.md §6.3).
     pub strength: i32,
     /// 조직력.
     pub org: i32,
@@ -124,7 +124,7 @@ impl View {
             .divisions
             .iter()
             .filter(|d| d.faction == faction || seen[d.location.index()])
-            .map(|d| DivisionView::of(d, d.faction == faction))
+            .map(|d| DivisionView::of(world, d, d.faction == faction))
             .collect();
         let armies = state
             .armies
@@ -149,7 +149,7 @@ impl View {
 
 impl DivisionView {
     /// 사단 하나를 보이는 모양으로 바꾼다. `own`이면 자기 사단만 보는 필드를 채운다.
-    fn of(division: &Division, own: bool) -> DivisionView {
+    fn of(world: &World, division: &Division, own: bool) -> DivisionView {
         // 필드를 `..` 없이 모두 풀어 쓴다. 사단에 필드가 생기면 여기가 컴파일되지 않아,
         // 뷰에 넣을지 뺄지를 정하게 된다. 뷰에 넣지 않는 필드는 `_`로 받는다.
         let Division {
@@ -158,7 +158,8 @@ impl DivisionView {
             unit_type,
             name,
             location,
-            strength,
+            manpower: _,  // 병력을 계산하는 데만 쓴다(아래 `strength`)
+            equipment: _, // 위와 같다
             org,
             supply,
             retreating,
@@ -176,7 +177,8 @@ impl DivisionView {
             unit_type: *unit_type,
             name: name.clone(),
             province: *location,
-            strength: *strength,
+            // 병력은 상태에 없고 인력과 장비에서 계산한다(m2-plan.md §6.3).
+            strength: division.strength(world),
             org: *org,
             retreating: *retreating,
             own: own.then(|| OwnDetails {

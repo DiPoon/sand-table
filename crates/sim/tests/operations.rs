@@ -301,7 +301,7 @@ fn idle_armies_change_nothing() {
             trajectory.u32(d.id.0);
             trajectory.u32(d.location.0);
             trajectory.i32(d.org);
-            trajectory.i32(d.strength);
+            trajectory.i32(d.strength(engine.world()));
             trajectory.bool(d.retreating);
         }
     }
@@ -727,7 +727,7 @@ fn careful_and_aggressive_differ() {
             .divisions
             .iter()
             .filter(|d| d.army == Some(a))
-            .map(|d| d.strength)
+            .map(|d| d.strength(engine.world()))
             .sum();
         (attacking, strength)
     };

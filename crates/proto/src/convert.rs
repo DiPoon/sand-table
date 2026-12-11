@@ -33,6 +33,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         rules: _,    // 규칙의 상수는 서버만 쓴다
         terrains,
         unit_types,
+        equipment: _, // 단계 4에서 싣는다
         provinces,
         regions,
         factions,
@@ -190,6 +191,8 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         org_recovery,
         width,
         reinforce_chance,
+        manpower: _,  // 단계 4에서 싣는다
+        equipment: _, // 단계 4에서 싣는다
     } = unit;
     pb::UnitType {
         key: key.clone(),
@@ -270,7 +273,15 @@ fn region_message(region: &Region) -> pb::State {
 }
 
 fn faction_message(faction: &Faction) -> pb::Faction {
-    let Faction { key, name, capital } = faction;
+    let Faction {
+        key,
+        name,
+        capital,
+        // 처음 인력 풀과 장비 비축은 싣지 않는다. 정적 데이터는 모든 진영에 가므로, 실으면 다른
+        // 진영의 풀과 비축이 샌다. 자기 진영의 것은 뷰가 싣는다(m2-plan.md §8.1).
+        manpower: _,
+        stockpile: _,
+    } = faction;
     pb::Faction {
         key: key.clone(),
         name: name.clone(),
