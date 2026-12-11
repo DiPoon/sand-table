@@ -14,7 +14,7 @@ import { clearSession, type CommandCmd, type ConnState, defaultURL, Session, typ
 import {
   between,
   commanderCommand,
-  eraseLine,
+  eraseResult,
   executionCommand,
   lineAt,
   type Lines,
@@ -33,9 +33,6 @@ import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
 import { Toasts } from "./toast";
 import { TopBar } from "./topbar";
-
-/** A stroke that moves less than this many pixels is a click. */
-const CLICK_PX = 4;
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
@@ -90,6 +87,7 @@ export class Game {
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null; // world point of the last pointer event of the stroke
   private strokeFrom: Point | null = null; // screen point where the stroke started
+  private strokeMoved = 0; // the farthest the pointer got from strokeFrom, in pixels
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -304,6 +302,7 @@ export class Game {
     this.stroke = new Stroke(this.tool, this.store, this.geo.sites, this.army, this.store.factionId, lines, extend);
     this.strokeLast = this.world(p);
     this.strokeFrom = p;
+    this.strokeMoved = 0;
     this.stroke.add(this.geo.find(this.strokeLast), this.strokeLast);
     this.showStroke();
   }
@@ -311,6 +310,7 @@ export class Game {
   private strokeMove(p: Point) {
     if (!this.stroke || !this.geo || !this.strokeLast) return;
     const to = this.world(p);
+    if (this.strokeFrom) this.strokeMoved = Math.max(this.strokeMoved, Math.hypot(p.x - this.strokeFrom.x, p.y - this.strokeFrom.y));
     // Every cell between two pointer events, not only the cell under each.
     for (const q of between(this.strokeLast, to, this.geo.typical / 4)) this.stroke.add(this.geo.find(q), q);
     this.strokeLast = to;
@@ -321,23 +321,19 @@ export class Game {
     const stroke = this.stroke;
     if (!stroke) return;
     this.strokeMove(p);
-    const from = this.strokeFrom;
+    const moved = this.strokeMoved;
     this.stroke = null;
     this.strokeLast = null;
     this.strokeFrom = null;
     this.hl.stroke = null;
-    // A click (no drag) with the eraser removes the offensive or fallback line under it first;
-    // only when there is none does it take the front cell under the pointer off the front.
-    const click = !!from && Math.hypot(p.x - from.x, p.y - from.y) < CLICK_PX;
-    let done = null;
-    if (stroke.tool === "erase" && click && this.geo) {
-      const lines = this.linesOf(stroke.army);
-      if (lines) {
-        const hit = lineAt(p, lines, (q) => this.cam.toScreen(this.geo!.sites[q]), 12);
-        done = eraseLine(stroke.army, lines, hit);
-      }
+    let done: ReturnType<Stroke["finish"]> = null;
+    const lines = this.linesOf(stroke.army);
+    if (stroke.tool === "erase" && lines && this.geo) {
+      const hit = lineAt(p, lines, (q) => this.cam.toScreen(this.geo!.sites[q]), 12);
+      done = eraseResult(stroke, lines, hit, moved);
+    } else {
+      done = stroke.finish();
     }
-    done ??= stroke.finish();
     if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
     else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");
     this.requestDraw();

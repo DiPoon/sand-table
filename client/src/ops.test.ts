@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Execution, ExecutionMode, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { between, eraseLine, frontPick, lineAt, MAX_LINE, Plans, Stroke, withoutReached } from "./ops";
+import { between, eraseLine, eraseResult, frontPick, lineAt, MAX_LINE, Plans, Stroke, withoutReached } from "./ops";
 import { type Army, StaticInfo, Store } from "./store";
 
 // A 4×2 grid, 100 km apart: faction 1 holds x = 0..1, faction 2 holds x = 2..3.
@@ -131,19 +131,39 @@ describe("the fallback and erase tools", () => {
   });
 });
 
-describe("the eraser's click", () => {
-  it("on the first offensive line, just in front of the front, removes that line and keeps the front", () => {
+describe("the eraser's click and drag", () => {
+  const toScreen = (p: number) => sites[p];
+  /** An eraser stroke through these provinces (at their sites), ending at the last one, having moved this far. */
+  function erase(a: Army, provinces: number[], moved: number) {
     const s = store();
+    const stroke = new Stroke("erase", s, sites, 1, 1, lines(a), false);
+    for (const p of provinces) stroke.add(p, sites[p]);
+    const end = sites[provinces[provinces.length - 1]];
+    return eraseResult(stroke, lines(a), lineAt(end, lines(a), toScreen, 12), moved);
+  }
+
+  it("a click on the first offensive line, just in front of the front, removes that line and keeps the front", () => {
     const a = army({ front: [1, 5], offensives: [[2, 6]] });
-    const toScreen = (p: number) => sites[p];
-    const hit = lineAt(sites[2], lines(a), toScreen, 12);
-    expect(hit).toEqual({ kind: "offensive", index: 0 });
-    const done = eraseLine(1, lines(a), hit);
-    expect(done?.lines).toEqual({ offensives: [] });
-    // The stroke of the same click picks nothing: the front stays whole.
-    const click = new Stroke("erase", s, sites, 1, 1, lines(a), false);
-    click.add(2, sites[2]);
-    expect(click.finish()).toBeNull();
+    expect(erase(a, [2], 0)?.lines).toEqual({ offensives: [] });
+  });
+
+  it("a click on a fallback line over front cells removes the line, not the cell", () => {
+    const a = army({ front: [1, 5], fallback: [1, 5] });
+    expect(erase(a, [1], 0)?.lines).toEqual({ fallback: [] });
+  });
+
+  it("a tap that jitters more than a click still removes the line under it", () => {
+    const a = army({ front: [1, 5], offensives: [[2], [3, 7]] });
+    expect(erase(a, [2], 6)?.lines).toEqual({ offensives: [[3, 7]] });
+    expect(erase(a, [3], 12)?.lines).toEqual({ offensives: [[2]] });
+  });
+
+  it("a drag along the front takes the cells it passed, also from across the border", () => {
+    const a = army({ front: [1, 5], offensives: [[2, 6]] });
+    // Along our side of the border.
+    expect(erase(a, [1, 5], 100)?.lines).toEqual({ front: [] });
+    // Along the enemy side, where the front is drawn on the border: it snaps to front cells.
+    expect(erase(a, [6], 100)?.lines).toEqual({ front: [1] });
   });
 });
 
