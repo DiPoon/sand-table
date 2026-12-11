@@ -214,12 +214,21 @@ test.describe.serial("operations", () => {
     expect([turned[0][0], turned[0][turned[0].length - 1]]).toEqual(turn);
     // The first line may have been taken whole while drawing: then the army went back to holding
     // the front, and the new line waits for the offensive to be started again.
-    if ((await g<number>(a, "g.ordersOf(1).executing")) !== 2) await a.getByRole("button", { name: "공세 시작" }).click();
-    await a.waitForFunction(
-      (t) => (window as any).sandtable.store.armyDivisions(1).some((d: any) => t.includes(d.post)),
-      turned[0],
-      { timeout: 30_000 },
-    );
+    // Wait for the turn. The view can lag the server by a tick, so look again each time: if the
+    // army is holding (with nothing on its way), start the offensive again.
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const turnedTo = await g<boolean>(
+        a,
+        `g.store.armyDivisions(1).some(d => ${JSON.stringify(turned[0])}.includes(d.post))`,
+      );
+      if (turnedTo) break;
+      expect(Date.now()).toBeLessThan(deadline);
+      if ((await g<number>(a, "g.ordersOf(1).executing")) !== 2) {
+        await a.getByRole("button", { name: "공세 시작" }).click();
+      }
+      await a.waitForTimeout(250);
+    }
     await setPaused(a, true);
     await settled(b, true);
     await shot(a, "ops-3-new-target");
