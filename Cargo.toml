@@ -10,6 +10,7 @@ members = [
     "crates/proto",
     "crates/server",
     "crates/tools",
+    "crates/mapgen",
 ]
 
 [workspace.package]

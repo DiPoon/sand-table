@@ -1,0 +1,47 @@
+//! 통합 테스트가 함께 쓰는 도우미. `tests/` 아래의 파일은 저마다 따로 컴파일되는 크레이트라,
+//! 함께 쓰는 것은 이렇게 하위 디렉토리의 모듈로 두고 `mod common;`으로 가져온다.
+
+// 이 모듈을 가져오는 테스트 파일마다 쓰지 않는 함수가 있다.
+#![allow(dead_code, clippy::unwrap_used)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use mapgen::{Map, Options, Rules, generate};
+use sim::World;
+
+/// 레포의 `data/`.
+pub fn data_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+/// 레포의 규칙.
+pub fn rules() -> Rules {
+    Rules::read(&data_dir()).unwrap()
+}
+
+/// 레포의 규칙으로 맵을 만든다.
+pub fn make(options: &Options) -> Map {
+    generate(options, &rules()).unwrap()
+}
+
+/// `dir`에 레포의 `rules.yaml`과 `units.yaml`을 넣는다.
+pub fn copy_rules(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    for file in ["rules.yaml", "units.yaml"] {
+        fs::copy(data_dir().join(file), dir.join(file)).unwrap();
+    }
+}
+
+/// 맵을 레포의 규칙과 함께 `dir`에 쓰고 서버의 로더로 읽는다.
+pub fn load_in(map: &Map, dir: &Path) -> World {
+    copy_rules(dir);
+    map.write(dir).unwrap();
+    data::load(dir, &map.name).unwrap()
+}
+
+/// [`load_in`]을 새 임시 디렉토리에서.
+pub fn load(map: &Map) -> World {
+    let dir = tempfile::tempdir().unwrap();
+    load_in(map, dir.path())
+}

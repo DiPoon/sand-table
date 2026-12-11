@@ -9,7 +9,7 @@
 ```sh
 make test          # 서버 전체 테스트 (Go와 러스트: 결정론, 규칙, 영속성, 빠뜨린 필드, end-to-end)
 make bench         # 틱당 소요 시간 벤치마크 (Go와 러스트)
-make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm, rustup, Go가 필요하다
+make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 cd server
 ../bin/sandtable-server                       # http://127.0.0.1:8080, 상태는 server/var/default/
@@ -17,14 +17,14 @@ cd server
 ../bin/sandtable-server --in-memory           # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
 ../bin/sandtable-cli --faction azure          # 터미널 클라이언트. crimson도 같은 방식
 ../bin/sandtable-replay --dir var/default     # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
-../bin/sandtable-mapgen -seed 1               # data/maps, data/scenarios에 generated.yaml을 만든다 (아직 Go)
+../bin/sandtable-mapgen                       # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
 ```
 
-서버, `sandtable-cli`, `sandtable-replay`는 러스트(`crates/server`, `crates/tools`)이고, 옵션은 줄표가 둘이다(`--addr`). 이름과 기본값은 Go 서버 때와 같고, Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신한다. `--help`가 옵션을 모두 보여 준다. 맵 생성기는 러스트로 새로 쓸 때까지 Go이고 옵션도 줄표 하나다([rust-plan.md §8](rust-plan.md)). 러스트의 영속성은 Go 서버와 같은 파일 형식을 쓴다.
+실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). 이름과 기본값은 Go 때와 같고, Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신한다. `--help`가 옵션을 모두 보여 준다. 러스트의 영속성은 Go 서버와 같은 파일 형식을 쓴다. `server/`의 Go 코드는 러스트 전환이 끝날 때까지 기준 엔진으로 남는다([rust-plan.md §8](rust-plan.md)).
 
 **3단계 M1 이전 빌드에서 올릴 때:** 데이터 해시가 주·승점·강·철도·수도까지 담고, `rules.yaml`에 `marsh`·`sea`가 더해져 지형 ID도 다시 매겨졌다. 그래서 이전 빌드로 기록한 방은 샘플 방이라도 서버가 복구를 거부하고("written with different data ... move the directory away"), `sandtable-replay`도 해시가 맞지 않아 실패한다. 기존 상태 디렉토리(기본 `server/var/default`)를 옮기거나 지운 뒤 띄운다.
 
-맵 생성기 옵션: `-seed`(같은 시드면 같은 파일), `-land`(육지 프로빈스 수, 기본 800. 최대 20,000: 생성 시간이 육지 수의 제곱쯤으로 늘어서 20,000에 CPU 약 3초, 100,000이면 1분이 넘는다. 서버가 읽는 한도보다는 한참 작다), `-factions`(기본 2, 최대 8. 진영마다 육지를 공정한 몫의 0.75~1.3배로 맞추는데, 진영당 육지가 50쯤보다 적으면 주가 너무 굵어 못 맞출 수 있다. 그때도 맵은 쓰고, 진영별 몫과 함께 경고한다), `-spacing`(프로빈스 간격 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다. 간격이 최소에 가까우면 진영 전체가 수도의 보급 거리 안에 들어 허브가 수도뿐이고 철도가 없을 수 있다. 수도를 잃으면 보급이 끊기므로, 그런 진영이 있으면 경고한다), `-name`(파일 이름: 소문자·숫자·`-`·`_`), `-data`(기본 `../data`). 보급 허브는 `-data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙이나 생성기를 바꾸면 맵도 다시 만든다. 커밋된 파일이 첫 줄의 명령으로 지금 만드는 결과와 바이트 단위로 다르면 `TestCommittedFilesAreCurrent`가 다시 만들 명령과 함께 알린다. 다른 옵션 몇 가지의 결과는 `TestGoldenFiles`가 해시로 지킨다(CPU가 달라도 같은 파일인지 본다). 규칙이나 생성기를 일부러 바꿨다면 테스트가 출력하는 값을 붙여 넣는다. 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `--state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`).
+맵 생성기 옵션: `--seed`(같은 시드면 어느 기계에서나 바이트까지 같은 파일. 생성기는 정수만 쓴다), `--land`(육지 프로빈스 수, 기본 800. 최대 20,000: 주와 허브를 놓을 때 맵을 거듭 훑는 부분이 육지 수의 제곱으로 늘어서, 800의 25배인 20,000에 시간은 50배쯤(CPU 0.5초쯤)이다. 서버가 읽는 한도보다는 한참 작다), `--factions`(기본 2, 최대 8. 진영마다 육지를 공정한 몫의 0.75~1.3배로 맞추는데, 진영당 육지가 50쯤보다 적으면 주가 너무 굵어 못 맞출 수 있다. 그때도 맵은 쓰고, 진영별 몫과 함께 경고한다), `--spacing`(프로빈스 간격, 정수 km. 상한은 보급 거리가 프로빈스 5칸쯤은 닿게 `rules.yaml`의 `supply.max_range`에서 정해져(`max_range` ÷ 6의 버림) 지금 규칙으로 40. 기본은 40이고, 규칙의 상한이 그보다 작으면 그 상한. 상한이 최소 간격 5km보다 작아지는 보급 거리, 곧 `max_range` 30 미만으로는 맵을 만들 수 없다. 간격이 최소에 가까우면 진영 전체가 수도의 보급 거리 안에 들어 허브가 수도뿐이고 철도가 없을 수 있다. 수도를 잃으면 보급이 끊기므로, 그런 진영이 있으면 경고한다), `--name`(파일 이름: 소문자·숫자·`-`·`_`), `--data`(기본 `../data`). 보급 허브는 `--data`의 `rules.yaml`에서 읽은 이동 비용과 보급 거리에 맞춰 놓으므로, 규칙이나 생성기를 바꾸면 맵도 다시 만든다. 커밋된 파일이 첫 줄의 명령으로 지금 만드는 결과와 바이트 단위로 다르면 `crates/mapgen/tests/committed.rs`가 다시 만들 명령과 함께 알린다. 다른 옵션 몇 가지의 결과는 `crates/mapgen/tests/golden.rs`가 해시로 지킨다(CI가 x64, arm64, 윈도우에서 같은 파일인지 본다). 규칙이나 생성기를 일부러 바꿨다면 테스트가 출력하는 값을 붙여 넣는다. 생성기가 쓰지 않은 파일(샘플 맵처럼 손으로 쓴 것)은 덮어쓰지 않는다. 생성 결과는 커밋한다. 이미 그 맵으로 진행 중인 방은 데이터가 달라지면 복구를 거부하므로, 다시 만들었다면 그 방의 상태 디렉토리를 옮긴다. 방의 상태는 `--state-dir` 아래 방 이름의 디렉토리에 있다 (기본 `server/var/default`, 위 예시의 생성 맵은 `server/var/generated/default`). 생성 맵에 기대는 기준 자료(`testdata/reference/generated-*`)도 Go 엔진으로 다시 뽑는다([rust-guide.md §4](rust-guide.md#4-자주-쓰는-명령)).
 
 브라우저로 `http://127.0.0.1:8080`에 접속해 이름과 진영을 고르면 참가한다. 서버는 `--web`(기본 `../client/dist`) 디렉토리가 있으면 `/`에서 웹 클라이언트를 제공한다. 탭마다 다른 진영을 잡을 수 있고, 새로고침하면 같은 진영으로 다시 들어온다.
 
@@ -58,7 +58,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | 작업 | 어디서 | 하는 일 |
 |---|---|---|
 | `server` | Linux x64, Linux arm64, Windows x64 | `go vet`, `go test`. Linux x64에서는 `-race`, `gofmt`, `go mod tidy`도 |
-| `rust` | Linux x64, Linux arm64, Windows x64 | `cargo clippy`(경고를 오류로), `cargo test`(Go 엔진의 기준 자료와 틱마다 대조, 영속성, 프로토콜). Linux x64에서는 `cargo fmt --check`, `cargo doc`, `sim`과 `view`의 wasm32 빌드도 |
+| `rust` | Linux x64, Linux arm64, Windows x64 | `cargo clippy`(경고를 오류로), `cargo test`(Go 엔진의 기준 자료와 틱마다 대조, 영속성, 프로토콜, 맵 생성기의 골든 파일). Linux x64에서는 `cargo fmt --check`, `cargo doc`, `sim`과 `view`의 wasm32 빌드도 |
 | `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`) |
 | `e2e` | Linux x64 | `make build`(러스트 서버), `make client-sync`, `npm run e2e`. `npm run e2e`가 실패하면 화면과 기록을 아티팩트 `e2e-results`로 올린다 |
 
@@ -85,7 +85,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [land-war-plan.md](land-war-plan.md) | 3단계 계획 — 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](m2-plan.md) | 3단계 M2 상세 계획 — 편제·장비·인력 (초안) |
 | [operations-plan.md](operations-plan.md) | 상세 계획 — 작전 계층(선 긋기)과 작전 전투의 첫 판 (초안) |
-| [rust-plan.md](rust-plan.md) | 작업 계획 — 서버를 러스트로 다시 쓴다 (R1 구현, 계획과 달라진 점은 문서 끝) |
+| [rust-plan.md](rust-plan.md) | 작업 계획 — 서버를 러스트로 다시 쓴다 (R1~R4 구현, 계획과 달라진 점은 문서 끝) |
 | [rust-guide.md](rust-guide.md) | 러스트 코드 읽기 안내서 — 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
 | [ci-plan.md](ci-plan.md) | 작업 계획 — CI와 누락 방지 테스트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 
@@ -116,18 +116,19 @@ sandtable/
 │   ├── persist/               # 명령 로그, 스냅샷, 복구, 리플레이 검증
 │   ├── proto/                 # 와이어 메시지(prost 생성 코드, 커밋)와 변환
 │   ├── server/                # 방(틱 루프, 명령 큐, 세션), WebSocket, /api/match, 정적 파일. sandtable-server
-│   └── tools/                 # sandtable-replay, sandtable-cli
+│   ├── tools/                 # sandtable-replay, sandtable-cli
+│   └── mapgen/                # 맵·시나리오 생성기(정수만 쓴다). sandtable-mapgen
 ├── testdata/reference/        # Go 엔진으로 뽑은 틱별 기준 자료(views/는 뷰). 러스트가 틱마다 대조한다
-├── server/                    # Go 모듈 (sandtable/server). 러스트 전환이 끝날 때까지 기준으로 남긴다. 맵 생성기는 아직 여기
+├── server/                    # Go 모듈 (sandtable/server). 러스트 전환이 끝날 때까지 기준 엔진으로 남긴다
 │   ├── cmd/
 │   │   ├── sandtable-server/  # 서버
 │   │   ├── sandtable-cli/     # 더미 CLI 클라이언트
 │   │   ├── sandtable-replay/  # 명령 로그 리플레이 검증
-│   │   └── sandtable-mapgen/  # 맵·시나리오 생성기
+│   │   └── sandtable-mapgen/  # 옛 맵 생성기(부동소수점). 커밋된 맵은 러스트 생성기가 만든다. R5에서 지운다
 │   └── internal/
 │       ├── sim/               # 결정론 코어: 상태, Step, 규칙, 해시, 정규 인코딩
 │       ├── gamedata/          # data/ YAML 로드와 검증
-│       ├── mapgen/            # 맵 생성 (지형, 강, 주, 진영, 승점, 철도). 시뮬레이션 밖이라 부동소수점을 쓴다
+│       ├── mapgen/            # 옛 맵 생성 (부동소수점). R5에서 지운다
 │       ├── view/              # 시야 필터, 플레이어 뷰, 델타
 │       ├── match/             # 방: 틱 루프, 명령 큐, 세션
 │       ├── persist/           # 명령 로그, 스냅샷, 복구
@@ -160,7 +161,7 @@ sandtable/
 | WebSocket | `github.com/coder/websocket` |
 | Protobuf 런타임 | `google.golang.org/protobuf` |
 | YAML | `go.yaml.in/yaml/v3` |
-| Delaunay 삼각분할 (맵 생성기만) | `github.com/fogleman/delaunay`. 클라이언트의 `d3-delaunay`와 같은 delaunator 알고리즘 |
+| Delaunay 삼각분할 (옛 Go 생성기만) | `github.com/fogleman/delaunay`. 러스트 생성기는 정수 판정으로 직접 삼각분할한다(`crates/mapgen/src/delaunay.rs`) |
 | 코드 생성 (개발 시에만) | `buf` + `protoc-gen-go` + `protoc-gen-es`(client의 npm 패키지). 생성물을 커밋하므로 빌드에는 필요 없다 |
 
 웹 클라이언트 (`client/package.json`):

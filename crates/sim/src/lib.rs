@@ -20,7 +20,7 @@
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
 //! 6. 틱의 단계: `movement`(이동과 점령) → `supply`(보급) → `combat`(전투) → `recovery`(회복).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `retreat`(후퇴 목적지), `path`(경로),
-//!    `rng`(난수). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
+//!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
@@ -58,6 +58,8 @@ pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;
 pub use id::{DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
+// 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
+pub use rng::SplitMix64;
 pub use state::{Division, ProvinceState, Role, State};
 pub use world::{
     Edge, Faction, InitialDivision, Province, Region, River, Rules, Terrain, UnitType, World,

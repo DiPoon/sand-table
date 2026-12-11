@@ -1,4 +1,5 @@
-GOBIN := $(shell go env GOPATH)/bin
+# = (not :=): go runs only when a target uses GOBIN, so make build works without Go.
+GOBIN = $(shell go env GOPATH)/bin
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
 .PHONY: test test-go test-rust race bench bench-go bench-rust build client client-dev client-sync proto tools
@@ -33,16 +34,15 @@ bench-rust:
 	cargo bench --workspace --locked
 
 # Server binaries into bin/, and the web client into client/dist (served by sandtable-server at /).
-# The server, sandtable-replay and sandtable-cli are the Rust ones; the map
-# generator is still Go until R4 (docs/rust-plan.md section 8). Cargo builds
-# into CARGO_TARGET_DIR when it is set, so the copy looks there too.
+# All four are Rust; the Go code under server/ is only the reference engine
+# until R5 (docs/rust-plan.md section 8). Cargo builds into CARGO_TARGET_DIR
+# when it is set, so the copy looks there too.
 CARGO_TARGET_DIR ?= $(CURDIR)/target
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
-RUST_BINS := sandtable-server sandtable-replay sandtable-cli
+RUST_BINS := sandtable-server sandtable-replay sandtable-cli sandtable-mapgen
 
 build: client
-	cd server && go build -o ../bin/ ./cmd/sandtable-mapgen
-	cargo build --release --locked -p server -p tools
+	cargo build --release --locked -p server -p tools -p mapgen
 	mkdir -p bin
 	for b in $(RUST_BINS); do cp "$(CARGO_TARGET_DIR)/release/$$b$(EXE)" bin/; done
 

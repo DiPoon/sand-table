@@ -1,6 +1,6 @@
 # 러스트 코드 읽기 안내서
 
-> **상태: 둘째 판(2026-12-11, R2·R3).** 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`)다. 맵 생성기는 다음 PR에서 더해진다([rust-plan.md §8](rust-plan.md)).
+> **상태: 셋째 판(2026-12-11, R4).** 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`)이다. 남은 것은 Go 코드를 지우는 일이다([rust-plan.md §8](rust-plan.md)).
 
 러스트를 배우면서 이 레포를 읽는 사람을 위한 문서다. 규칙 자체는 [rules.md](rules.md), [tick.md](tick.md), [state.md](state.md)에 있고, 코드는 그 문서를 구현한다. 이 문서는 "어디서부터 어떤 순서로 읽는가"와 "이 코드에 나오는 러스트의 개념이 어디서 처음 나오는가"를 적는다.
 
@@ -19,6 +19,7 @@
 | 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰 ↔ 메시지 변환 | `sim`, `view`, `prost` |
 | 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
+| 8 | `crates/mapgen` | 가상의 맵과 시나리오를 정수만으로 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `clap`, `thiserror`, `anyhow`(실행 파일) |
 
 의존은 한 방향이다: 아래의 크레이트가 위의 것을 쓰고, 위의 것은 아래를 모른다. Cargo가 거꾸로 된 의존을 막는다. 비동기(async) 코드는 `server`와 `tools`에만 있고, 나머지는 모두 동기다.
 
@@ -73,6 +74,18 @@
 7. `src/http.rs`, `src/wire.rs`, `src/main.rs`: 라우터, 와이어 변환, 시작과 끝.
 8. `tests/room.rs`(런타임 없이 방을 바로 부른다), `tests/protocol.rs`(실제 WebSocket).
 
+### `mapgen` 안의 순서
+
+서버와 떨어진 도구라 `sim`, `data` 다음이면 언제 읽어도 된다. 알고리즘이 많아서 러스트보다 기하가 어려운 곳이 있다. 그런 곳에는 주석이 "왜"를 적는다.
+
+1. `src/lib.rs`: `generate`가 열 단계를 차례로 부른다. 단계마다 파일이 하나다.
+2. `src/options.rs`, `src/map.rs`: 옵션과 규칙, 만든 결과의 모양. 지형과 강의 크기는 `enum`, 없을 수 있는 강과 철도는 `Option`이다.
+3. 도구: `src/geometry.rs`(정수 기하: 방향 판정, 외접원 판정, 외심. `i128`), `src/delaunay.rs`(보이어-왓슨 삼각분할. 고스트 꼭짓점으로 볼록 껍질 바깥까지 같은 규칙으로 다룬다), `src/noise.rs`(고정소수점 노이즈), `src/graph.rs`(다익스트라. `BinaryHeap`과 `Reverse`), `src/choose.rs`(무작위 고르기).
+4. 단계: `src/place.rs`(포아송 원판 샘플링: 정수 오프셋을 뽑아 고리 안의 것만 받는다) → `src/land.rs` → `src/rivers.rs` → `src/states.rs` → `src/factions.rs` → `src/economy.rs` → `src/supply.rs` → `src/names.rs` → `src/divisions.rs`.
+5. 파일: `src/yaml.rs`(글과 첫 줄의 명령), `src/write.rs`(손으로 쓴 파일을 지키고, 실패해도 옛 쌍이 남게 쓰기. 테스트가 바꿔 끼우는 `Disk` 트레이트).
+6. `src/cli.rs`와 `src/bin/sandtable-mapgen.rs`: 명령줄. 옵션의 정의를 라이브러리에 두어 테스트도 같은 것으로 첫 줄의 명령을 읽는다.
+7. 테스트: `tests/properties.rs`(맵이 지키는 성질과 한 판), `tests/golden.rs`(세 플랫폼에서 같은 파일), `tests/committed.rs`(커밋된 기본 맵이 지금의 출력과 같은가), `tests/write.rs`, `tests/header.rs`, `tests/limits.rs`. 삼각분할이 옳은지는 `src/delaunay.rs` 끝의 단위 테스트가 작은 무작위 입력 3,000벌로 모두 확인한다.
+
 ## 2. 이 코드에 나오는 러스트 개념
 
 처음 나오는 곳을 적었다. 처음 나오는 곳의 주석에 짧은 설명이 있다. 더 자세한 것은 [The Rust Programming Language](https://doc.rust-lang.org/book/)(줄여서 "책")의 해당 장을 본다.
@@ -116,6 +129,14 @@
 | `block_in_place` | 비동기 태스크 안에서 디스크를 기다릴 때 다른 태스크를 굶기지 않기 | `room_loop.rs`의 맨 위 주석 | [tokio 문서](https://docs.rs/tokio/latest/tokio/task/fn.block_in_place.html) |
 | `Arc` | 여러 태스크가 함께 읽는 값 | `server/src/http.rs`의 `Arc<Server>` | 16장 |
 | 스트림 나누기 | 한 연결을 읽는 쪽과 쓰는 쪽으로 | `session.rs`의 `socket.split()` | [futures 문서](https://docs.rs/futures-util) |
+| 트레이트의 기본 메서드 | 트레이트가 메서드의 기본 구현을 주면, 구현하는 쪽은 바꿀 것만 다시 쓴다 | `mapgen/src/write.rs`의 `Disk`(테스트가 이름 바꾸기 하나만 실패시킨다) | 10장 |
+| `Drop` | 값이 버려질 때 할 일. 오류로 일찍 돌아가도 실행된다 | `mapgen/src/write.rs`의 `Leftovers`(Go의 `defer`가 하던 뒤처리) | 15장 |
+| `impl Trait` 인자 | "이 트레이트를 구현한 어떤 타입"을 받는 짧은 표기. 클로저를 받을 때 흔하다 | `mapgen/src/graph.rs`의 `components(…, inside: impl Fn(usize) -> bool)` | 10장 |
+| 이름 붙은 반복문 | `'walk: for …`와 `continue 'walk`로 안쪽에서 바깥 반복을 넘긴다 | `mapgen/src/delaunay.rs`의 `locate` | 3장(3.5절) |
+| 넓은 정수 `i128` | 64비트를 넘는 곱을 넘침 없이 계산한다 | `mapgen/src/geometry.rs`의 `in_circumcircle` | 3장 |
+| `include_str!` | 파일의 내용을 컴파일할 때 문자열로 넣는다 | `mapgen/src/names.rs`의 `real_names` | 표준 라이브러리 문서 |
+| 조건부 컴파일 `#[cfg(unix)]` | 운영체제에 따라 컴파일할 코드를 고른다 | `mapgen/src/write.rs`의 `create_temporary`(새 파일의 권한) | [참조서](https://doc.rust-lang.org/reference/conditional-compilation.html) |
+| 통합 테스트의 공통 모듈 | `tests/common/mod.rs`에 두고 `mod common;`으로 가져온다 | `mapgen/tests/common/mod.rs` | 11장(11.3절) |
 
 ## 3. 이 레포의 약속
 
@@ -143,7 +164,7 @@
 - **곱한 뒤 나눈다.** 중간값은 `i64`. 러스트의 정수 나눗셈과 나머지는 Go와 같다(0 쪽으로 버리고, 나머지의 부호는 나뉘는 수를 따른다).
 - **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, `data`에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
 - **시간, 스레드, 파일, 네트워크 금지.** `sim`이 `no_std`라 쓸 수 없다.
-- **난수.** `rng.rs`의 키 기반 SplitMix64뿐이다.
+- **난수.** `rng.rs`의 SplitMix64뿐이다. 엔진은 키에서 새로 만들어 쓰고, 맵 생성기는 시드 하나로 만든 난수열(`sim::SplitMix64`)을 이어 쓴다.
 - **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
 
 ### Go 엔진과 같다는 것
@@ -175,6 +196,7 @@ make test-rust                     # CI의 rust 작업과 같게 한 번에: 형
 cargo build -p sim -p view --target wasm32-unknown-unknown   # sim과 view가 브라우저용으로도 빌드되는지
 cargo run -p server --bin sandtable-server -- --in-memory --data data --web client/dist   # 서버를 레포 루트에서 띄운다
 cargo run -p tools --bin sandtable-replay -- --data data --dir server/var/default       # 판 하나를 다시 돌려 검증한다
+cargo run -p mapgen --bin sandtable-mapgen -- --data data --name try --land 400         # 맵을 data/maps/try.yaml, data/scenarios/try.yaml에 만든다
 ```
 
 기준 자료를 다시 뽑는 것은 Go가 있는 동안만 된다(규칙을 일부러 바꾸는 날에는 러스트 엔진으로 뽑는다, [rust-plan.md §6](rust-plan.md)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 일부러 바꾼 것이면 아래 명령으로 다시 뽑아 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
@@ -200,11 +222,13 @@ cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1
 | 틱: 샘플 시나리오(16칸, 사단 6) | 3.5µs (2.5~3.6) | 0.36µs (0.33~0.38) | 약 0.1 |
 | 틱: 격자 1천 칸(사단 500) | 310µs (281~455) | 154µs (142~197) | 약 0.5 |
 | 틱: 격자 1만 칸(사단 5,000) | 22.4ms (16.5~96) | 17.7ms (14.3~19.4) | 약 0.8 |
-| 틱: 생성 맵(1,326칸, 사단 60) | 같은 것이 없다¹ | 60µs (45~64) | |
-| 틱 + 두 진영의 뷰: 생성 맵¹ | 136µs (131~153) | 22.6µs (22.2~23.3) | 약 0.17 |
+| 틱: 생성 맵(1,315칸, 사단 60)⁴ | 같은 것이 없다¹ | 32.7µs (32.7~33.2) | |
+| 틱 + 두 진영의 뷰: 생성 맵¹ ⁴ | 148µs (141~151) | 22.0µs (21.8~22.4) | 약 0.15 |
 | 해시(상태 8.4MB) | 12.6ms (7.8~16.2) | 2.1ms (2.0~2.8) | 약 0.16 |
 | 스냅샷 인코딩(버퍼 재사용) | 0.84ms (0.83~1.28) | 1.16ms (1.02~1.16) | 약 1.4² |
 | 뷰의 델타(1만 칸 격자, 진영 하나)³ | 416µs (400~495) | 436µs (423~438) | 약 1.05 |
+| 맵 생성: 기본 맵(육지 800)⁵ | 12.3ms (11.8~12.6) | 8.8ms (8.3~9.0) | 약 0.7 |
+| 맵 생성: 육지 20,000⁵ | 1.10초 (1.10~1.14) | 0.47초 (0.47~0.50) | 약 0.4 |
 
 값은 세 번의 중앙값이고 괄호는 가장 작은 값과 큰 값이다.
 
@@ -212,3 +236,6 @@ cd server && SANDTABLE_REFERENCE_DIR=$PWD/../testdata/reference go test -count=1
 2. **스냅샷은 러스트가 느려 보이지만 잡음 범위 안이다.** 세 번의 범위가 겹치고(Go 0.83~1.28ms, 러스트 1.02~1.16ms), 따로 잰 한 번은 러스트 0.74ms였다. 원인을 찾으려 다시 재는 동안 WSL CPU 상한이 거듭 걸려 차이를 가릴 만한 측정을 얻지 못했다. 바이트의 대부분은 사단의 경로이고, 러스트는 경로를 `VecDeque`(양쪽 끝 큐)로 들고 있어 두 조각을 오가는 반복자로 쓴다. 차이가 있다면 이것이 첫 후보다. 조용한 머신에서 다시 재서 확실히 느리면 `as_slices()`로 두 조각을 따로 쓰게 고친다. 지금은 계획 §4.4(벤치가 느리다고 한 곳만 고친다)에 따라 그대로 둔다.
 
 3. **뷰의 델타는 Go와 비슷하다**(2026-12-11 측정, `crates/view/benches/view.rs`의 `delta`). 1만 칸 격자를 100틱 돌린 뒤 한 진영의 뷰를 만들고 직전 뷰와의 델타를 구한다. 러스트의 세 번(423~438µs)이 Go의 범위(400~495µs) 안에 있어 차이를 가릴 수 없다. 러스트가 Go보다 더 하는 일이 있다면 사단마다 이름을 복제(힙 할당)하는 것이다. Go의 문자열은 고칠 수 없어 복사 없이 나눠 쓴다. 줄인다면 이것이 첫 후보이지만(이름을 `Arc<str>`로), 벤치가 느리다고 하지 않으므로 그대로 둔다(계획 §4.4).
+
+4. **생성 맵의 두 줄은 R4(2026-12-11)에서 새 맵으로 다시 쟀다.** 커밋된 `generated` 맵이 러스트 생성기의 것으로 바뀌었기 때문이다. 옛 맵(1,326칸)에서는 틱 60µs(45~64), 틱 + 뷰 22.6µs였다. 틱만 잰 값이 절반으로 준 것은 맵의 차이(전선의 모양과 처음 전투의 수)와 측정한 날의 차이가 섞인 것이라 비율로 읽지 않는다. Go의 `BenchmarkTickOnGeneratedMap`은 여전히 옛 Go 생성기로 맵을 그 자리에서 만들어 재므로, 이 줄의 Go와 러스트는 크기가 같은 다른 맵이다.
+5. **맵 생성**(2026-12-11): 파일 쓰기는 빼고 맵을 만드는 시간. 러스트는 `crates/mapgen/benches/generate.rs`, Go는 같은 옵션으로 옛 생성기의 `Generate`를 재는 임시 벤치(커밋하지 않았다). 두 생성기가 만드는 맵은 다르므로(새로 썼다) 같은 일을 하는 데 드는 시간의 자릿수로만 본다.
