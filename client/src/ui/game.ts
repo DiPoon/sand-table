@@ -386,6 +386,7 @@ export class Game {
     const fault = checkStages(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
     if (!fault) return null;
     if (fault.fault.kind === "notTrapped") return S.notTrapped;
+    if (fault.fault.kind === "outOfReach") return S.outOfReach;
     return fault.fault.why === "closing" ? S.openLineCoast : S.openLine;
   }
 
@@ -399,7 +400,7 @@ export class Game {
   }
 
   /** The pocket tool over a province: what it would take if clicked (section 5.13). */
-  private pocketAt(province: number): { kind: "ours" | "trapped" | "mainland"; area: number[]; stages: Stage[] } | null {
+  private pocketAt(province: number): { kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[]; stages: Stage[] } | null {
     const st = this.store.static;
     const a = this.store.army(this.army);
     if (!st || !a || province < 0 || !st.passable(province)) return null;
@@ -414,8 +415,8 @@ export class Game {
     const province = this.geo.find(this.world(p));
     const at = this.pocketAt(province);
     if (!at || at.kind === "ours") return; // only on ground that is not ours once the lines set are done
-    if (at.kind === "mainland") {
-      this.toasts.show(S.notTrapped, "error");
+    if (at.kind === "mainland" || at.kind === "outOfReach") {
+      this.toasts.show(at.kind === "mainland" ? S.notTrapped : S.outOfReach, "error");
       return;
     }
     const stages = withStage(at.stages, { kind: "pocket", provinces: [province] }, true);
@@ -562,7 +563,7 @@ export class Game {
   }
 
   /** For tests: what the pocket tool would make of this province for the selected army. */
-  pocketPreview(province: number): { kind: "ours" | "trapped" | "mainland"; area: number[] } | null {
+  pocketPreview(province: number): { kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[] } | null {
     const at = this.pocketAt(province);
     return at ? { kind: at.kind, area: at.area } : null;
   }
@@ -733,7 +734,10 @@ export class Game {
       if (this.tool === "pocket" && this.army) {
         // The pocket tool works only on ground that is not ours once the lines set are done.
         const at = this.pocketAt(id);
-        if (at && at.kind !== "ours") this.hl.pocket = { army: this.army, province: id, area: at.kind === "trapped" ? at.area : null };
+        if (at && at.kind !== "ours") {
+          const note = at.kind === "outOfReach" ? S.outOfReachShort : S.notTrappedShort;
+          this.hl.pocket = { army: this.army, province: id, area: at.kind === "trapped" ? at.area : null, note };
+        }
       }
       this.requestDraw();
     }

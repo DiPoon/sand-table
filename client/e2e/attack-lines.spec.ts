@@ -441,27 +441,24 @@ test.describe.serial("attack lines", () => {
       }
       return null;
     }, theirs);
-    if (push) {
-      await clearToasts(a);
-      await focus(a, [push.x, ...push.line]);
-      await a.keyboard.press("g");
-      await drag(a, await sitesOf(a, push.line));
-      await a.keyboard.press("Escape");
-      await runUntil(a, b, "g.store.army(2).stages.length === 1", 30_000);
-      await shot(a, "attack-9a-line-set");
-      await b.evaluate(([id, x]) => (window as any).sandtable.session.move(id, x), [push.enemy, push.x]);
-      await runUntil(a, b, `g.store.provinces[${push.x}].controller !== 1`, 60_000);
-      await shot(a, "attack-9b-enemy-pushed");
-      await a.getByRole("button", { name: "공세 시작" }).click();
-      await runUntil(a, b, "g.store.army(2).notice === 1", 30_000);
-      expect(await g<number>(a, "g.store.army(2).stages.length")).toBe(0);
-      expect(await g<number>(a, "g.store.army(2).executing")).toBe(1);
-      await expect(a.locator(".toast", { hasText: "계획이 틀어졌습니다" })).toBeVisible();
-      await expect(a.locator('.army[data-army="2"] .army-wait')).toHaveText("공세 취소됨: 끝이 떨어짐");
-      await shot(a, "attack-9c-called-off");
-    } else {
-      console.log("scene 9: no cell for the enemy to push on this map and run; skipped");
-    }
+    expect(push, "a cell beside a line's end for the enemy to take").not.toBeNull();
+    await clearToasts(a);
+    await focus(a, [push!.x, ...push!.line]);
+    await a.keyboard.press("g");
+    await drag(a, await sitesOf(a, push!.line));
+    await a.keyboard.press("Escape");
+    await runUntil(a, b, "g.store.army(2).stages.length === 1", 30_000);
+    await shot(a, "attack-9a-line-set");
+    await b.evaluate(([id, x]) => (window as any).sandtable.session.move(id, x), [push!.enemy, push!.x]);
+    await runUntil(a, b, `g.store.provinces[${push!.x}].controller !== 1`, 60_000);
+    await shot(a, "attack-9b-enemy-pushed");
+    await a.getByRole("button", { name: "공세 시작" }).click();
+    await runUntil(a, b, "g.store.army(2).notice === 1", 30_000);
+    expect(await g<number>(a, "g.store.army(2).stages.length")).toBe(0);
+    expect(await g<number>(a, "g.store.army(2).executing")).toBe(1);
+    await expect(a.locator(".toast", { hasText: "계획이 틀어졌습니다" })).toBeVisible();
+    await expect(a.locator('.army[data-army="2"] .army-wait')).toHaveText("공세 취소됨: 끝이 떨어짐");
+    await shot(a, "attack-9c-called-off");
 
     // ---- 8. A line whose end lies on ground another army has yet to take waits for it (issue #29) ----
     // Army 2 sets a line to the sea; army 1 sets one that starts inside the ground army 2 will take

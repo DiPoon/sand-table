@@ -402,6 +402,8 @@ pub enum Pocket {
     Trapped(Vec<ProvinceId>),
     /// 적의 본토와 이어져 있다.
     Mainland,
+    /// 갇힌 땅이지만 그 어느 칸도 우리 땅과 맞닿지 않아(호수나 다른 땅에 막혔다) 칠 수 없다.
+    OutOfReach,
 }
 
 /// 남의 칸을 이웃끼리 묶은 덩어리와, 덩어리마다 본토인가(§5.12).
@@ -494,10 +496,19 @@ pub fn pocket(world: &World, control: &Control, faction: FactionId, p: ProvinceI
         return Pocket::Ours;
     }
     let lumps = Lumps::new(world, control, faction);
-    if lumps.trapped(p) {
-        Pocket::Trapped(lumps.members(p))
+    if !lumps.trapped(p) {
+        return Pocket::Mainland;
+    }
+    let members = lumps.members(p);
+    let ground = Ground {
+        world,
+        control,
+        faction,
+    };
+    if members.iter().any(|&q| ground.touches_ours(q)) {
+        Pocket::Trapped(members)
     } else {
-        Pocket::Mainland
+        Pocket::OutOfReach
     }
 }
 

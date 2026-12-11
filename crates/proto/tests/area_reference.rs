@@ -348,7 +348,35 @@ fn boards() -> Vec<Board> {
     }
     out.push(board);
     out.push(projection_board());
+    out.push(lake_board());
     out
+}
+
+/// 갇혔지만 우리 땅과 맞닿지 않는 땅: 오른쪽 위의 두 칸이 호수에 둘러싸였다.
+fn lake_board() -> Board {
+    let mut world = world_of("lake", &HALVES);
+    world.factions[1].capital = Some(ProvinceId::from_index(59));
+    world.terrains.push(sim::Terrain {
+        key: "lake".to_string(),
+        name: "Lake".to_string(),
+        move_cost: 0,
+        defense_bonus: 0,
+        combat_width: 0,
+        passable: false,
+    });
+    for p in [7, 17, 18, 19] {
+        world.provinces[p].terrain = sim::TerrainId(1);
+        world.provinces[p].coast = false;
+    }
+    Board {
+        world,
+        lines: Vec::new(),
+        pockets: vec![
+            (faction(1), ProvinceId::from_index(9)),
+            (faction(1), ProvinceId::from_index(25)),
+        ],
+        projections: None,
+    }
 }
 
 /// 예상 모습 P(A, k)를 견줄 판: 진영이 셋이고(진영 2의 수도는 위, 진영 3의 수도는 아래), 아무도
@@ -448,6 +476,7 @@ fn board_json(board: &Board) -> String {
         let (kind, taken) = match area::pocket(world, control, us, p) {
             Pocket::Ours => ("ours", Vec::new()),
             Pocket::Mainland => ("mainland", Vec::new()),
+            Pocket::OutOfReach => ("outOfReach", Vec::new()),
             Pocket::Trapped(taken) => ("trapped", taken),
         };
         let sep = if k == 0 { "\n" } else { ",\n" };

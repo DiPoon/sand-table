@@ -756,11 +756,11 @@ fn a_line_whose_end_is_cut_before_its_turn_is_called_off() {
     assert_eq!(run.army().notice, None);
 }
 
-/// 땅을 정했는데 남은 남의 칸 가운데 우리 땅과 맞닿은 것이 없으면 칠 칸이 없다: 군이 그대로
-/// 서 버리지 않게, 틀어진 것으로 멈추고 알린다(자체 리뷰 1차). 오른쪽 위의 두 칸이 호수에 둘러싸여
-/// 갇힌 땅이지만 우리 땅과 맞닿지 않는다.
+/// 갇혔지만 우리 땅과 맞닿은 칸이 없는 땅(오른쪽 위의 두 칸이 호수에 둘러싸였다)은 칠 수 없다.
+/// 받을 때 `NOT_TRAPPED`로 거부한다(자체 리뷰 2차). 받은 뒤 차례가 왔을 때 그렇게 되어 있으면 칠
+/// 칸이 없어 그대로 서 버리지 않게, 틀어진 것으로 멈추고 알린다.
 #[test]
-fn a_pocket_out_of_reach_is_called_off() {
+fn a_pocket_out_of_reach_is_refused_or_called_off() {
     let mut world = halves();
     world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
     world.terrains.push(sim::Terrain {
@@ -777,12 +777,51 @@ fn a_pocket_out_of_reach_is_called_off() {
     }
     let mut run = Run::new(world, &[(4, 0), (4, 2), (4, 4)]);
     run.idle(30);
-    run.attack(vec![Stage::pocket(run.at((9, 0)))]);
-    run.idle(4);
+    let army = run.army;
+    let pocket = Stage::pocket(run.at((9, 0)));
+    let order = command(Order::SetOffensiveLines {
+        army,
+        lines: vec![pocket.clone()],
+    });
+    assert_eq!(
+        run.engine.validate(&run.state, &order),
+        Err(sim::RejectReason::NotTrapped)
+    );
+    // 받은 뒤에 그렇게 된 판: 상태에 직접 걸어 둔다.
+    let index = army.index().unwrap();
+    run.state.armies[index].stages = vec![pocket];
+    run.state.armies[index].executing = Execution::Offensive;
+    run.state.armies[index].redeploy = true;
+    run.idle(1);
     let now = run.army();
     assert_eq!(now.notice, Some(Notice::Stopped(Stop::CutOff)));
     assert!(now.stages.is_empty());
     assert_eq!(now.executing, Execution::Hold);
+}
+
+/// 다른 군의 땅을 기다리는 군은, 그 군이 전부 취소되면 점령이 없어도 곧바로 계획이 틀어진 것을
+/// 안다(자체 리뷰 2차): 기다리는 군은 틱마다 다시 본다.
+#[test]
+fn a_wait_on_another_army_ends_when_that_army_is_cancelled() {
+    let posts_b = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::build(halves(), &[&[(3, 2), (3, 3)], &posts_b], &[]);
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let wide = Stage::line(column(&run, 6));
+    let reach = Stage::line(run.walk(&[(6, 2), (7, 2), (8, 2), (9, 2)]));
+    // B는 걸어 두기만 하고 실행하지 않는다: 아무 데서도 점령이 일어나지 않는다.
+    let mut orders = vec![Order::SetOffensiveLines {
+        army: b,
+        lines: vec![wide],
+    }];
+    orders.extend(Run::orders_for(a, vec![reach]));
+    run.step(orders);
+    run.idle(4);
+    assert_eq!(run.army().notice, Some(Notice::Waiting(Wait::LineNotReady)));
+    run.step(vec![Order::CancelOrders { army: b }]);
+    let now = run.army();
+    assert_eq!(now.notice, Some(Notice::Stopped(Stop::LineCut)));
+    assert!(now.stages.is_empty());
 }
 
 /// 치는 중에 공세선과 그 안쪽의 우리 칸을 잃어도 끝이 이어져 있으면 임무 안의 일이다: 그 칸을

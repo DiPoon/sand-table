@@ -14,7 +14,7 @@ const DIR = join(import.meta.dirname, "../../testdata/reference/area");
 interface Board {
   control: number[];
   lines: { faction: number; provinces: number[]; check: "ok" | "end" | "closing"; closing: number[] | null; area: number[] }[];
-  pockets: { faction: number; province: number; kind: "ours" | "trapped" | "mainland"; area: number[] }[];
+  pockets: { faction: number; province: number; kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[] }[];
   armies?: { id: number; faction: number; executing: number; stages: Stage[]; area: number[] | null }[];
   projections?: { army: number; k: number; control: number[] }[];
 }
@@ -26,7 +26,7 @@ const boards = readdirSync(DIR)
 
 describe("the preview takes the ground the server takes", () => {
   it("has the boards", () => {
-    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "projection", "road", "tail", "wedge", "wedge-bridge"]);
+    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "lake", "projection", "road", "tail", "wedge", "wedge-bridge"]);
   });
 
   for (const name of boards) {

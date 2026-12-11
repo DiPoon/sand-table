@@ -16,7 +16,6 @@ import {
   waterLabelCells,
 } from "./geometry";
 import type { Lines, Tool } from "./ops";
-import { S } from "./strings";
 import { type Division, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -220,7 +219,7 @@ export interface Highlight {
    * The pocket tool over a province: the trapped ground it would take, or null
    * with a note when the ground is not trapped.
    */
-  pocket: { army: number; province: number; area: readonly number[] | null } | null;
+  pocket: { army: number; province: number; area: readonly number[] | null; note: string } | null;
 }
 
 /** The ground one stage would take, for drawing (docs/attack-lines-plan.md section 5.13). */
@@ -532,7 +531,7 @@ export class Renderer {
     const c = this.ctx;
     c.save();
     c.font = "12px system-ui, sans-serif";
-    const text = S.notTrappedShort;
+    const text = hover.note;
     const w = c.measureText(text).width + 10;
     c.fillStyle = "rgba(15, 18, 24, 0.85)";
     c.fillRect(at.x + 12, at.y - 22, w, 20);

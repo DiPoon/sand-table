@@ -186,8 +186,9 @@ pub(crate) fn follow(
 ///
 /// - 단계를 치는 중: 구역의 칸이나 그 이웃의 통제자가 바뀌었을 때(후보가 바뀐다). 계획이
 ///   틀어졌는지는 2.3a의 `operations::end_stages`가 따로 본다.
-/// - 구역을 아직 정하지 않은 공격(지연 뒤 처음, 갇히기를 기다리는 중): 통제자가 바뀐 칸이 맵
-///   어디에든 있을 때. 갇혔는지는 땅에서 먼 칸의 점령으로도 바뀐다.
+/// - 구역을 아직 정하지 않은 공격(지연 뒤 처음, 기다리는 중): 통제자가 바뀐 칸이 맵 어디에든
+///   있을 때. 갇혔는지와 끝이 이어졌는지는 땅에서 먼 칸의 점령으로도 바뀐다. 기다리는 군은 이와
+///   상관없이 2.2a가 틱마다 다시 본다(`operations::deploy`).
 fn offensive_touched(world: &World, army: &Army, captures: &[Capture]) -> bool {
     let line_area = match (&army.area, army.stages.first()) {
         (Some(area), Some(_)) if !army.waiting() => area,

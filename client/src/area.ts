@@ -328,13 +328,17 @@ export class Lumps {
   }
 }
 
-export type Pocket = { kind: "ours" } | { kind: "trapped"; area: number[] } | { kind: "mainland" };
+/** A trapped lump none of whose provinces touches ours is "out of reach": nothing can be attacked. */
+export type Pocket = { kind: "ours" } | { kind: "trapped"; area: number[] } | { kind: "mainland" } | { kind: "outOfReach" };
 
 /** What the province pointed at is in this picture. */
 export function pocket(st: StaticInfo, control: Control, faction: number, p: number): Pocket {
   if (control[p] === faction || !st.passable(p)) return { kind: "ours" };
   const lumps = new Lumps(st, control, faction);
-  return lumps.trapped(p) ? { kind: "trapped", area: lumps.members(p) } : { kind: "mainland" };
+  if (!lumps.trapped(p)) return { kind: "mainland" };
+  const members = lumps.members(p);
+  const g = new Ground(st, control, faction);
+  return members.some((q) => g.touchesOurs(q)) ? { kind: "trapped", area: members } : { kind: "outOfReach" };
 }
 
 /** An army as the projection needs it. */
@@ -380,7 +384,7 @@ export function projection(
 }
 
 /** What is wrong with a stage, if anything. */
-export type StageFault = { kind: "open"; why: OpenLine } | { kind: "notTrapped" };
+export type StageFault = { kind: "open"; why: OpenLine } | { kind: "notTrapped" } | { kind: "outOfReach" };
 
 /**
  * Checks the stages an army is to get, as the server does (section 5.3): each
@@ -403,8 +407,10 @@ export function checkStages(
     if (stage.kind === "line") {
       const why = checkLine(st, picture, faction, stage.provinces);
       if (why) return { index: k, fault: { kind: "open", why } };
-    } else if (pocket(st, picture, faction, stage.provinces[0]).kind === "mainland") {
-      return { index: k, fault: { kind: "notTrapped" } };
+    } else {
+      const found = pocket(st, picture, faction, stage.provinces[0]).kind;
+      if (found === "mainland") return { index: k, fault: { kind: "notTrapped" } };
+      if (found === "outOfReach") return { index: k, fault: { kind: "outOfReach" } };
     }
   }
   return null;
