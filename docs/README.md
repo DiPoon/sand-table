@@ -23,7 +23,7 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`). 파일 형식은 그때와 같다.
 
-**R5(Go 지우기) 이전의 체크아웃에서 올릴 때:** 서버를 `server/`에서 띄웠으므로 방의 기록이 `server/var/` 아래에 있다. Git이 추적하지 않는 디렉토리라 `server/`가 지워져도 남는다. 이어서 쓰려면 루트로 옮기거나(`mv server/var var`), 그 자리를 가리킨다(`bin/sandtable-server --state-dir server/var`). 필요 없으면 지운다. `bin/`의 실행 파일은 `make build`가 새로 덮어쓴다. 예전처럼 `server/`에서 `../bin/sandtable-server`를 띄우면 새 기본 경로를 찾지 못해 `loading scenario "sample": data/rules.yaml: No such file or directory`로 멈춘다. 루트에서 띄운다.
+**R5(Go 지우기) 이전의 체크아웃에서 올릴 때:** 서버를 `server/`에서 띄웠으므로 방의 기록이 `server/var/` 아래에 있다. Git이 추적하지 않는 디렉토리라 `server/`가 지워져도 남는다. 이어서 쓰려면 루트로 옮기거나(`mv server/var var`), 그 자리를 가리킨다(`bin/sandtable-server --state-dir server/var`). 필요 없으면 지운다. `bin/`의 실행 파일은 `make build`가 새로 덮어쓴다. 예전처럼 `server/`에서 `../bin/sandtable-server`를 띄우면 새 기본 경로를 찾지 못해 `fatal error="loading scenario \"sample\": data/rules.yaml: No such file or directory (os error 2)"`를 찍고 멈춘다. 루트에서 띄운다.
 
 **3단계 M1 이전 빌드에서 올릴 때:** 데이터 해시가 주·승점·강·철도·수도까지 담고, `rules.yaml`에 `marsh`·`sea`가 더해져 지형 ID도 다시 매겨졌다. 그래서 이전 빌드로 기록한 방은 샘플 방이라도 서버가 복구를 거부하고("written with different data ... move the directory away"), `sandtable-replay`도 해시가 맞지 않아 실패한다. 기존 상태 디렉토리를 옮기거나 지운 뒤 띄운다.
 

@@ -60,10 +60,16 @@ fn has_word(line: &str, word: &str) -> bool {
     })
 }
 
-/// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1e9`처럼 지수가 붙은 수.
-/// 문자열 안(`"1.5"`)과 튜플 필드(`pair.0.1`), 범위(`0..1`), 정수의 메서드(`1.max(2)`)는 아니다.
+/// 부동소수점 리터럴이 있는가: `0.5`처럼 숫자 사이의 점, `1.`처럼 점으로 끝나는 수, `1e9`처럼
+/// 지수가 붙은 수. 문자열 안(`"1.5"`)과 튜플 필드(`pair.0.1`), 범위(`0..1`), 정수의
+/// 메서드(`1.max(2)`)는 아니다.
+///
+/// 한계: 한 줄씩 보므로 여러 줄에 걸친 문자열과 원시 문자열(`r#"…"#`) 안은 코드로 본다. 그런 곳의
+/// 숫자가 잘못 걸리면 그 줄을 고쳐 쓴다. 걸려야 할 것을 놓치는 쪽으로는 틀리지 않는다.
 fn has_float_literal(code: &str) -> bool {
-    // 큰따옴표 사이(문자열)를 지운다. 한 줄 안의 문자열만 다루면 된다.
+    // 큰따옴표 사이(문자열)를 지운다. 따옴표를 짝지어 세므로, 짝에 들지 않는 따옴표(이스케이프한
+    // `\"`와 문자 리터럴 `'"'`)를 먼저 지운다.
+    let code = code.replace("\\\"", "").replace("'\"'", "");
     let outside: String = code.split('"').step_by(2).collect::<Vec<_>>().join(" ");
     let chars: Vec<char> = outside.chars().collect();
     let ident = |c: char| c.is_alphanumeric() || c == '_';
@@ -87,7 +93,10 @@ fn has_float_literal(code: &str) -> bool {
             j += 1;
         }
         let digit_at = |k: usize| chars.get(k).is_some_and(char::is_ascii_digit);
-        let point = chars.get(j) == Some(&'.') && digit_at(j + 1);
+        // 점 뒤에 숫자가 오거나(`0.5`), 아무것도 없거나 숫자·점(범위)·식별자(메서드)가 아닌 글자가
+        // 오면(`1.;`, `2. * x`) 부동소수점이다.
+        let point = chars.get(j) == Some(&'.')
+            && (digit_at(j + 1) || chars.get(j + 1).is_none_or(|&c| !(c == '.' || ident(c))));
         let exponent = matches!(chars.get(j), Some('e' | 'E'))
             && (digit_at(j + 1)
                 || (matches!(chars.get(j + 1), Some('+' | '-')) && digit_at(j + 2)));
@@ -176,9 +185,19 @@ fn float_literals() {
     assert!(!has_float_literal("let x = 0x1e5;"));
     assert!(!has_float_literal(r#"let s = "version 1.5";"#));
     assert!(!has_float_literal("let p2e3 = 1;"));
+    assert!(has_float_literal("let r = 1.;"));
+    assert!(has_float_literal("let r = 2. * x;"));
+    assert!(!has_float_literal("let r = 0..=9;"));
+    // 짝에 들지 않는 따옴표가 있어도 그 뒤의 코드를 본다.
+    assert!(has_float_literal(r#"let q = '"'; let r = 0.5;"#));
+    assert!(has_float_literal(r#"let s = "a\"b"; let r = 0.5;"#));
+    assert!(!has_float_literal(r#"let s = "say \"1.5\"";"#));
 }
 
 /// `[dependencies]` 절의 크레이트 이름들. 개발용(`[dev-dependencies]`)은 빼고 본다.
+///
+/// 이 함수가 읽지 못하는 모양의 의존 절(`[dependencies.이름]`, `[target.….dependencies]`,
+/// `[build-dependencies]`)이 있으면 실패한다. 조용히 건너뛰면 그 의존이 목록 검사를 빠져나간다.
 fn dependencies(name: &str) -> Vec<String> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -191,6 +210,11 @@ fn dependencies(name: &str) -> Vec<String> {
         let line = line.trim();
         if line.starts_with('[') {
             inside = line == "[dependencies]";
+            assert!(
+                inside || line == "[dev-dependencies]" || !line.contains("dependencies"),
+                "crates/{name}/Cargo.toml: this test does not read `{line}`; put its crates in \
+                 [dependencies] or teach the test to read it"
+            );
         } else if inside && !line.is_empty() && !line.starts_with('#') {
             names.push(line.split(['=', ' ']).next().unwrap().to_string());
         }

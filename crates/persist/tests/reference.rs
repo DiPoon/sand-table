@@ -32,12 +32,23 @@ fn record_reference(dir: &Path) {
     common::record(dir, 100, &[48, 96]);
 }
 
-/// 디렉토리 안의 파일들: `commands.log`와 `snapshots/` 아래의 것. 이름 순서다.
+/// 디렉토리 안의 모든 파일. `dir`에서 본 상대 경로이고 이름 순서다. 하위 디렉토리(`snapshots/`)
+/// 안까지 본다. 대조할 때 남는 파일이 있으면 알아채려고 확장자를 가리지 않는다.
 fn files_in(dir: &Path) -> Vec<PathBuf> {
-    let mut files = vec![PathBuf::from(LOG_FILE)];
-    for snapshot in snapshot_files(&dir.join(SNAPSHOT_DIR)) {
-        files.push(Path::new(SNAPSHOT_DIR).join(snapshot.file_name().unwrap()));
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        for entry in fs::read_dir(dir.join(&relative)).unwrap() {
+            let entry = entry.unwrap();
+            let path = relative.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path);
+            }
+        }
     }
+    files.sort();
     files
 }
 
@@ -45,6 +56,8 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 fn persist_reference_is_current() {
     let reference = reference_dir();
     if std::env::var_os(WRITE_VAR).is_some_and(|v| !v.is_empty()) {
+        // 쓰는 날에는 대조하지 않으므로 통과한다. 모르고 켜 둔 것이 아닌지 알 수 있게 알린다.
+        eprintln!("{WRITE_VAR} is set: wrote {}", reference.display());
         // 옛 스냅샷이 남지 않게 통째로 지우고 다시 쓴다.
         if reference.exists() {
             fs::remove_dir_all(&reference).unwrap();
@@ -60,7 +73,8 @@ fn persist_reference_is_current() {
         files,
         files_in(&reference),
         "testdata/reference/persist has other files than a fresh recording. If the format \
-         changed on purpose, write the reference again: {REGENERATE}"
+         changed on purpose, write the reference again (that also removes stray files): \
+         {REGENERATE}"
     );
     for file in &files {
         assert!(

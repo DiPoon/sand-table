@@ -114,3 +114,19 @@ fn a_directory_without_a_log_is_an_error() {
     let (code, text) = replay(dir.path());
     assert_eq!(code, Some(2), "{text}");
 }
+
+/// `--data`를 주지 않으면 레포의 루트에서 띄운다고 보고 `data`를 읽는다(README의 실행 방법).
+#[test]
+fn from_the_repository_root_the_data_needs_no_option() {
+    let dir = tempfile::tempdir().unwrap();
+    write_match(dir.path(), false);
+    let output = Command::new(env!("CARGO_BIN_EXE_sandtable-replay"))
+        .current_dir(data_dir().join(".."))
+        .arg("--dir")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+}

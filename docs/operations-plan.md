@@ -8,7 +8,7 @@
 2. [product-direction.md](product-direction.md) §1~§4: 작전 전투가 중심이고, 작전은 지도에 선을 그어서 내며, 전투가 흐르는 동안 언제든 고친다.
 3. [land-war-plan.md](land-war-plan.md) §5.5, §6, §7: 군과 작전의 처음 설계. 이 문서가 그것을 구현할 수 있을 만큼 풀어 쓴다.
 4. [rules.md](rules.md) §1~§4, [tick.md](tick.md), [protocol.md](protocol.md), [state.md](state.md), [persistence.md](persistence.md): 지금의 동작. 이 단계가 고칠 문서이기도 하다.
-5. [ci-plan.md](ci-plan.md): 누락 방지 테스트. 상태, 뷰, 메시지에 필드를 더하면 이 테스트가 인코딩에 넣으라고 요구한다.
+5. [tick.md §8](tick.md#8-테스트와-측정): 누락 방지. 상태, 뷰, 메시지에 필드를 더하면 구조체를 풀어 쓴 곳(인코딩, 해시, 변환)이 컴파일되지 않는다.
 6. 코드: `crates/sim`(특히 `engine.rs`의 `Engine::step`, `movement.rs`, `recovery.rs`, `path.rs`와 `Engine::find_path`, `codec.rs`), `crates/server/src/room.rs`, `crates/view/src/view.rs`, `crates/proto/src/convert.rs`와 `crates/server/src/wire.rs`, `crates/mapgen`의 `divisions.rs`와 `Map::scenario_yaml`, `client/src/input.ts`·`render.ts`·`store.ts`·`ui/game.ts`. 읽는 순서는 [rust-guide.md](rust-guide.md).
 
 시작 전에 `make test`, `client`의 `npm test`와 `npm run e2e`가 통과하는지 확인한다.
@@ -288,7 +288,7 @@ reduction = min(max_reduction, defense(target) + terrain_bonus + defense_bonus(t
 - `World`에 지휘관 목록, 시나리오의 군, 사단의 소속을 더한다. `Rules`에 §5.1의 상수를 더한다. 모두 데이터 해시(`World::data_hash`)에 들어간다.
 - 명령 레코드가 길이가 정해지지 않은 목록을 싣게 된다. 명령의 인코딩(`Command::encode`, `Command::decode`)을 넓힌다. `Order`에 종류를 더하면 `match`가 그 종류를 다루지 않는 곳마다 컴파일되지 않는다.
 - 상태 형식, `SIM_VERSION`, `protocol_version`을 하나씩 올리고 골든 해시를 새로 만든다.
-- 누락 방지 테스트가 새 필드를 모두 요구한다. 실패하면 인코딩에 넣는 것이 답이다.
+- 새 필드는 구조체를 `..` 없이 풀어 쓴 곳마다 컴파일 오류로 요구된다. 인코딩에 넣는 것이 답이다. 일부러 싣지 않는 필드만 `_`로 받고 그 자리에 이유를 적는다.
 
 ### 5.12 명령과 검증
 

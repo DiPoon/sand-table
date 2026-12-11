@@ -166,6 +166,9 @@ fn run_text(world_name: &str, world: World, setup: Setup) -> String {
 fn view_reference_is_current() {
     let writing = std::env::var_os(WRITE_VAR).is_some_and(|v| !v.is_empty());
     let dir = reference_dir();
+    if writing {
+        fs::create_dir_all(&dir).unwrap();
+    }
     let mut expected = Vec::new();
     for name in WORLDS {
         for setup in SETUPS {
@@ -174,6 +177,8 @@ fn view_reference_is_current() {
             let text = run_text(name, world_named(name), setup);
             expected.push(file);
             if writing {
+                // 쓰는 날에는 대조하지 않으므로 통과한다. 모르고 켜 둔 것이 아닌지 알 수 있게 알린다.
+                eprintln!("{WRITE_VAR} is set: wrote {}", path.display());
                 fs::write(&path, text).unwrap();
                 continue;
             }

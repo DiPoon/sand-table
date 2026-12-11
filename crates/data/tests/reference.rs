@@ -29,6 +29,8 @@ fn writing() -> bool {
 /// 파일을 다시 쓰거나(쓰는 날), 커밋된 파일과 대조한다.
 fn check_or_write(path: &Path, text: &str) {
     if writing() {
+        // 쓰는 날에는 대조하지 않으므로 통과한다. 모르고 켜 둔 것이 아닌지 알 수 있게 알린다.
+        eprintln!("{WRITE_VAR} is set: wrote {}", path.display());
         fs::write(path, text).unwrap();
         return;
     }
@@ -46,6 +48,9 @@ fn check_or_write(path: &Path, text: &str) {
 #[test]
 fn engine_reference_is_current() {
     let dir = repo().join("testdata/reference");
+    if writing() {
+        fs::create_dir_all(&dir).unwrap();
+    }
     let mut expected = Vec::new();
     for name in WORLDS {
         for setup in SETUPS {
