@@ -80,6 +80,13 @@ export const S = {
   unitType: "유형",
   strength: "병력",
   org: "조직력",
+  manpower: "인력",
+  stockpile: "비축",
+  reserves: "예비",
+  reservesHint: "진영의 인력 풀과 장비 비축. 날이 바뀔 때 보급이 닿는 사단의 손실을 채운다",
+  unitStats: "능력",
+  statsLine: (attack: number, defense: number, speed: number) =>
+    `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,
   supply: "보급",
   location: "위치",
   destination: "목적지",

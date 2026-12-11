@@ -67,9 +67,18 @@ export class InfoPanel {
     h.append(d.name);
     const t = el("dl", "", this.root);
     this.row(t, S.unitType, type ? type.name || type.key : "?");
+    if (type) this.row(t, S.unitStats, S.statsLine(type.attack, type.defense, type.speed));
     this.row(t, S.location, this.provName(store, d.province));
     this.row(t, S.strength, this.bar(d.strength, type?.maxStrength ?? 0, "strength"));
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
+    if (d.own && type) {
+      // Manpower and equipment are sent for own divisions only (docs/m2-plan.md section 8.1).
+      this.row(t, S.manpower, this.bar(d.manpower, type.manpower, "manpower"));
+      for (const [i, kind] of st.equipment.entries()) {
+        const full = type.equipment[i] ?? 0;
+        if (full > 0) this.row(t, kind.name || kind.key, this.bar(d.equipment[i] ?? 0, full, "equipment"));
+      }
+    }
     if (d.own) {
       this.row(t, S.supply, `${Math.round(d.supply / 10)}%`);
       const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : S.holding;

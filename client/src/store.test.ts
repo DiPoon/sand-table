@@ -26,7 +26,22 @@ const welcome = wire(WelcomeSchema, {
   static: {
     dataHash: new Uint8Array([0xab, 0xcd]),
     terrains: [{ key: "plains", name: "Plains", moveCost: 1000n, passable: true }],
-    unitTypes: [{ key: "infantry", name: "Infantry", maxStrength: 10000, maxOrg: 1000, speed: 4n }],
+    unitTypes: [
+      {
+        key: "infantry",
+        name: "Infantry",
+        maxStrength: 10000,
+        maxOrg: 1000,
+        speed: 4n,
+        manpower: 12000n,
+        equipment: [36n, 1200n, 0n],
+      },
+    ],
+    equipment: [
+      { key: "artillery", name: "Artillery", weight: 10n },
+      { key: "small_arms", name: "Small Arms", weight: 1n },
+      { key: "tanks", name: "Tanks", weight: 25n },
+    ],
     provinces: [
       { key: "p0", name: "A", x: 0, y: 0 },
       { key: "p1", name: "B", x: 100, y: 0 },
@@ -54,9 +69,23 @@ function snapshot(store: Store) {
         { id: 2, controller: 2, visible: false },
       ],
       divisions: [
-        div({ id: 1, faction: 1, name: "1st", province: 0, strength: 9000, org: 800, own: true, path: [1], progress: 12000n, supply: 1000 }),
+        div({
+          id: 1,
+          faction: 1,
+          name: "1st",
+          province: 0,
+          strength: 9000,
+          org: 800,
+          own: true,
+          path: [1],
+          progress: 12000n,
+          supply: 1000,
+          manpower: 10800n,
+          equipment: [33n, 1110n, 0n],
+        }),
         div({ id: 5, faction: 2, name: "11th", province: 1, strength: 8000, org: 700 }),
       ],
+      faction: { manpower: 9360n, stockpile: [26n, 820n, 40n] },
     }),
   );
 }
@@ -90,6 +119,33 @@ describe("Store", () => {
     expect(store.divisions.map((d) => d.id)).toEqual([1, 5]);
     expect(store.division(1)?.progress).toBe(12000);
     expect(typeof store.division(1)?.progress).toBe("number");
+  });
+
+  it("keeps equipment kinds, complements, manpower and reserves as numbers", () => {
+    const st = store.static!;
+    expect(st.equipment.map((e) => [e.key, e.name, e.weight])).toEqual([
+      ["artillery", "Artillery", 10],
+      ["small_arms", "Small Arms", 1],
+      ["tanks", "Tanks", 25],
+    ]);
+    expect(st.unitTypes[0].manpower).toBe(12000);
+    expect(st.unitTypes[0].equipment).toEqual([36, 1200, 0]);
+    expect(store.division(1)?.manpower).toBe(10800);
+    expect(store.division(1)?.equipment).toEqual([33, 1110, 0]);
+    // Others' divisions carry no manpower or equipment.
+    expect(store.division(5)?.manpower).toBe(0);
+    expect(store.division(5)?.equipment).toEqual([]);
+    expect(store.reserves).toEqual({ manpower: 9360, stockpile: [26, 820, 40] });
+  });
+
+  it("changes the reserves only when a delta carries them", () => {
+    store.delta(wire(DeltaSchema, { tick: 11n }));
+    expect(store.reserves).toEqual({ manpower: 9360, stockpile: [26, 820, 40] });
+    // Refilled a division: the pool went down. An emptied pool still arrives, as zeros.
+    store.delta(wire(DeltaSchema, { tick: 12n, faction: { manpower: 8160n, stockpile: [24n, 760n, 40n] } }));
+    expect(store.reserves).toEqual({ manpower: 8160, stockpile: [24, 760, 40] });
+    store.delta(wire(DeltaSchema, { tick: 13n, faction: { manpower: 0n, stockpile: [0n, 0n, 0n] } }));
+    expect(store.reserves).toEqual({ manpower: 0, stockpile: [0, 0, 0] });
   });
 
   it("adds a newly sighted division in ID order", () => {

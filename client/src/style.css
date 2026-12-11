@@ -140,6 +140,14 @@ canvas.map {
   background: #d9a21f;
 }
 
+.manpower .meter-fill {
+  background: #5b8fd1;
+}
+
+.equipment .meter-fill {
+  background: #8f8a7e;
+}
+
 .status-line {
   margin: 10px 0 0;
   font-weight: 600;
@@ -433,6 +441,18 @@ input {
 
 .clock.paused {
   color: var(--accent);
+}
+
+.reserves {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reserve .label {
+  margin-right: 4px;
+  color: var(--muted);
 }
 
 .controls {

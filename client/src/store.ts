@@ -9,6 +9,7 @@ import type {
   ArmyView,
   Delta,
   DivisionView,
+  FactionView,
   MatchStatus,
   ProvinceView,
   Snapshot,
@@ -37,6 +38,15 @@ export interface UnitType {
   orgRecovery: number;
   width: number;
   reinforceChance: number;
+  manpower: number; // full manpower, men
+  equipment: number[]; // full equipment, pieces; index = equipment ID
+}
+
+/** A kind of equipment. weight: how much it counts towards strength. */
+export interface EquipmentKind {
+  key: string;
+  name: string;
+  weight: number;
 }
 
 export interface Province {
@@ -105,6 +115,7 @@ export class StaticInfo {
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
+  readonly equipment: EquipmentKind[];
   readonly provinces: Province[];
   readonly edges: Edge[];
   readonly factions: Faction[];
@@ -136,7 +147,10 @@ export class StaticInfo {
       orgRecovery: Number(u.orgRecovery),
       width: Number(u.width),
       reinforceChance: Number(u.reinforceChance),
+      manpower: Number(u.manpower),
+      equipment: u.equipment.map(Number),
     }));
+    this.equipment = s.equipment.map((e) => ({ key: e.key, name: e.name, weight: Number(e.weight) }));
     this.provinces = s.provinces.map((p, i) => ({
       id: i,
       key: p.key,
@@ -246,6 +260,14 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
+  manpower: number; // men
+  equipment: number[]; // pieces; index = equipment ID
+}
+
+/** The player's own manpower pool and equipment stockpile. */
+export interface Reserves {
+  manpower: number; // men
+  stockpile: number[]; // pieces; index = equipment ID
 }
 
 /** One of the player's own armies, as the server last sent it. */
@@ -300,7 +322,13 @@ function divisionFrom(d: DivisionView): Division {
     army: d.army,
     post: d.hasPost ? d.post : -1,
     planning: d.planning,
+    manpower: Number(d.manpower),
+    equipment: d.equipment.map(Number),
   };
+}
+
+function reservesFrom(f: FactionView | undefined): Reserves {
+  return { manpower: Number(f?.manpower ?? 0n), stockpile: (f?.stockpile ?? []).map(Number) };
 }
 
 function armyFrom(a: ArmyView): Army {
@@ -354,6 +382,8 @@ export class Store {
   divisions: Division[] = [];
   /** The player's own armies, ascending ID. */
   armies: Army[] = [];
+  /** The player's own manpower pool and equipment stockpile. */
+  reserves: Reserves = { manpower: 0, stockpile: [] };
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
   lastRemoved: { id: number; destroyed: boolean }[] = [];
 
@@ -394,6 +424,7 @@ export class Store {
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
     this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
+    this.reserves = reservesFrom(s.faction);
     this.tick = Number(s.tick);
     this.lastRemoved = [];
     this.emit("snapshot");
@@ -427,6 +458,8 @@ export class Store {
         this.armies.sort((a, b) => a.id - b.id);
       }
     }
+    // Present only when it changed; a missing message means "unchanged", not zero.
+    if (d.faction) this.reserves = reservesFrom(d.faction);
     this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
     return true;
