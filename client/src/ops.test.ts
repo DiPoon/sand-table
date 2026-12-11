@@ -150,6 +150,13 @@ describe("the eraser's click and drag", () => {
   it("a click on a fallback line over front cells removes the line, not the cell", () => {
     const a = army({ front: [1, 5], fallback: [1, 5] });
     expect(erase(a, [1], 0)?.lines).toEqual({ fallback: [] });
+    // Also when the tap slid a little.
+    expect(erase(a, [1], 15)?.lines).toEqual({ fallback: [] });
+  });
+
+  it("a click where there is no line takes the front cell under it", () => {
+    const a = army({ front: [1, 5] });
+    expect(erase(a, [5], 0)?.lines).toEqual({ front: [1] });
   });
 
   it("a tap that jitters more than a click still removes the line under it", () => {

@@ -343,9 +343,10 @@ export function eraseLine(army: number, lines: Lines, hit: ReturnType<typeof lin
   return { cmd: offensiveCommand(army, offensives), lines: { offensives } };
 }
 
-/** A pointer that moves at most this many pixels between down and up makes a click (a tap may jitter). */
-export const CLICK_PX = 8;
-/** A drag that moves at most this far and erases no front cell is taken for a tap that jittered. */
+/**
+ * An eraser stroke whose pointer never got farther than this many pixels from
+ * where it went down is a click: a finger's tap may slide a little.
+ */
 export const TAP_PX = 24;
 
 /**
@@ -353,12 +354,11 @@ export const TAP_PX = 24;
  * the pointer where it ended, `moved` the farthest the pointer got from where
  * it went down, in pixels.
  *
- * - A click (or a tap): the line under it first; if there is none, the front
- *   cell under it.
- * - A drag: the front cells it passed over (on our side of the border: the
- *   eraser never snaps across it). If it passed none and moved no more than
- *   TAP_PX, the line where it ended: a tap that jittered more than a click
- *   still removes the line, and a long drag that missed the front does not.
+ * - A click (moved at most TAP_PX): the line under it first; if there is none,
+ *   the front cell under it.
+ * - A longer drag: the front cells it passed over, on our side of the border
+ *   (the eraser never snaps across it, where the offensive lines lie). It
+ *   never erases a line.
  */
 export function eraseResult(
   stroke: Stroke,
@@ -366,10 +366,8 @@ export function eraseResult(
   hit: ReturnType<typeof lineAt>,
   moved: number,
 ): { cmd: CommandCmd; lines: Partial<Lines> } | null {
-  if (moved <= CLICK_PX) return eraseLine(stroke.army, lines, hit) ?? stroke.finish();
-  const done = stroke.finish();
-  if (done || stroke.tooLong || moved > TAP_PX) return done;
-  return eraseLine(stroke.army, lines, hit);
+  if (moved <= TAP_PX) return eraseLine(stroke.army, lines, hit) ?? stroke.finish();
+  return stroke.finish();
 }
 
 export { Execution, ExecutionMode };
