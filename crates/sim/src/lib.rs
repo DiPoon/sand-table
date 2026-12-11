@@ -26,6 +26,7 @@
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
+//! 9. [`area`]: 공세선과 지역 점령이 차지할 땅(구역), 끝과 갇힘의 판정, 예상 모습.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -35,6 +36,7 @@
 // `no_std`에서도 힙을 쓰는 타입(Vec, String, VecDeque)은 alloc 크레이트에 있다.
 extern crate alloc;
 
+pub mod area;
 pub mod check;
 pub mod codec;
 pub mod command;

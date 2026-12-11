@@ -15,11 +15,12 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::area;
 use crate::command::{Order, RejectReason};
 use crate::front;
 use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::path::Pathfinder;
-use crate::state::{Army, Division, Execution, ProvinceState, StageKind, State};
+use crate::state::{Army, Division, Execution, ProvinceState, Stage, StageKind, State};
 use crate::world::World;
 
 /// 한 줄에 담을 수 있는 프로빈스의 수(§5.12).
@@ -76,10 +77,13 @@ impl OperationsScratch {
 
 // ---- 2.2 검증과 적용 ----
 
-/// 군에 내린 명령을 검증한다(§5.12). 사단에 내리는 명령(`Order::Move`)은 받지 않는다.
+/// 군에 내린 명령을 검증한다(operations-plan.md §5.12, attack-lines-plan.md §5.3). 사단에
+/// 내리는 명령(`Order::Move`)은 받지 않는다.
 ///
-/// 검사의 순서: 군, 길이(`MALFORMED`), 없는 프로빈스, 들어갈 수 없거나 겹치는 프로빈스,
-/// 없는 지휘관. 통제자는 보지 않는다. 통제자에 따라 달라지는 것은 적용한 뒤에 걸러진다.
+/// 검사의 순서: 군, 길이(`MALFORMED`), 없는 프로빈스, 들어갈 수 없거나 겹치거나 끊긴 줄
+/// (`INVALID_LINE`), 없는 지휘관, 그리고 단계마다 끝과 갇힘(`OPEN_LINE`, `NOT_TRAPPED`).
+/// 통제자를 보는 것은 마지막의 끝과 갇힘뿐이다. 전선처럼 통제자에 따라 달라지는 나머지는
+/// 적용한 뒤에 걸러진다.
 pub(crate) fn check(
     world: &World,
     state: &State,
@@ -123,14 +127,72 @@ pub(crate) fn check(
     if lines.iter().copied().flatten().any(|p| p.index() >= count) {
         return Err(RejectReason::UnknownProvince);
     }
-    for line in &lines {
-        if line.iter().any(|&p| !world.passable(p)) {
-            return Err(RejectReason::InvalidLine);
+    if lines.iter().copied().flatten().any(|&p| !world.passable(p)) {
+        return Err(RejectReason::InvalidLine);
+    }
+    match order {
+        // 전선과 물러날 선에는 같은 칸이 두 번 들 수 없다.
+        Order::SetFrontLine { provinces, .. } | Order::SetFallbackLine { provinces, .. } => {
+            let mut sorted = provinces.clone();
+            sorted.sort_unstable();
+            if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(RejectReason::InvalidLine);
+            }
         }
-        let mut sorted: Vec<ProvinceId> = (*line).clone();
-        sorted.sort_unstable();
-        if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(RejectReason::InvalidLine);
+        // 공세선은 같은 칸을 다시 지나도 되지만, 이웃한 두 칸이 지도에서도 이웃해야 한다
+        // (칸 하나를 건너뛴 틈으로 구역이 샌다, §5.3).
+        Order::SetOffensiveLines { lines: stages, .. } => {
+            let broken = stages
+                .iter()
+                .filter(|stage| stage.kind == StageKind::Line)
+                .any(|stage| {
+                    stage
+                        .provinces
+                        .windows(2)
+                        .any(|pair| world.edge(pair[0], pair[1]).is_none())
+                });
+            if broken {
+                return Err(RejectReason::InvalidLine);
+            }
+            let index = army.index().expect("위에서 찾은 군이다");
+            check_stages(world, state, faction, index, stages)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// 단계마다 끝과 갇힘을 본다(attack-lines-plan.md §5.3). 그 군이 지금 가진 단계와 종류와
+/// 줄이 같은 단계는 다시 보지 않는다: 앞서 받은 명령이 그 뒤에 전황이 바뀌어도, 그것을 실은
+/// 채 다음 단계를 더하는 명령이 거부되지 않게 한다.
+///
+/// `k`번째 단계는 예상 모습 `P(A, k)`([`area::projection`])에서 본다. 그래서 앞 단계나 다른
+/// 군의 공세선이 차지할 땅에 끝을 댈 수 있고, 그 공세가 끝나면 갇힐 땅을 지목할 수 있다.
+fn check_stages(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    army: usize,
+    stages: &[Stage],
+) -> Result<(), RejectReason> {
+    let held = &state.armies[army].stages;
+    for (k, stage) in stages.iter().enumerate() {
+        if held.contains(stage) {
+            continue;
+        }
+        let control = area::projection(world, state, faction, army, stages, k);
+        match stage.kind {
+            StageKind::Line => {
+                area::check_line(world, &control, faction, &stage.provinces)
+                    .map_err(|_| RejectReason::OpenLine)?;
+            }
+            StageKind::Pocket => {
+                // 이미 우리 땅이면 받는다: 끝난 지역 점령이 다시 실려 와도 거부하지 않는다.
+                let pocket = area::pocket(world, &control, faction, stage.provinces[0]);
+                if pocket == area::Pocket::Mainland {
+                    return Err(RejectReason::NotTrapped);
+                }
+            }
         }
     }
     Ok(())

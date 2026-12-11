@@ -365,11 +365,24 @@ fn operation_orders_are_checked() {
         provinces: line(&[0, at(4, 0, 1)]),
     };
     assert_eq!(check(&mut engine, 1, lake), Err(RejectReason::InvalidLine));
-    let twice = Order::SetOffensiveLines {
+    // 전선과 물러날 선에는 같은 칸이 두 번 들 수 없다. 공세선은 같은 칸을 되짚어 와도 된다
+    // (attack-lines-plan.md §5.3).
+    let twice = Order::SetFallbackLine {
+        army: a,
+        provinces: line(&[0, 1, 0]),
+    };
+    assert_eq!(check(&mut engine, 1, twice), Err(RejectReason::InvalidLine));
+    let back = Order::SetOffensiveLines {
         army: a,
         lines: vec![Stage::line(line(&[2, 3, 2]))],
     };
-    assert_eq!(check(&mut engine, 1, twice), Err(RejectReason::InvalidLine));
+    assert_eq!(check(&mut engine, 1, back), Ok(()));
+    // 공세선의 이웃한 두 칸은 지도에서도 이웃해야 한다.
+    let gap = Order::SetOffensiveLines {
+        army: a,
+        lines: vec![Stage::line(line(&[1, 3]))],
+    };
+    assert_eq!(check(&mut engine, 1, gap), Err(RejectReason::InvalidLine));
     // 다른 줄끼리는 겹쳐도 된다.
     let stages = Order::SetOffensiveLines {
         army: a,
