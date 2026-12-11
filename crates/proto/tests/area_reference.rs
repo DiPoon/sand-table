@@ -381,7 +381,8 @@ fn lake_board() -> Board {
 
 /// 예상 모습 P(A, k)를 견줄 판: 진영이 셋이고(진영 2의 수도는 위, 진영 3의 수도는 아래), 아무도
 /// 통제하지 않는 칸이 하나 있다. 진영 1의 군 셋: 1군은 둘째 줄의 길을 실행 중이고(땅을 정해
-/// 두었다), 2군은 다섯째 줄의 길과 가운데의 지목을 걸어 두었고, 3군은 열 7의 공세선을 걸어 두었다.
+/// 두었다), 2군은 다섯째 줄의 길과 가운데의 지목을 걸어 두었고, 3군은 2군의 땅에 기대는 선과 열 7의
+/// 공세선을 걸어 두었다.
 fn projection_board() -> Board {
     let mut world = grid(10, 6, 3, 0);
     world.scenario = "projection".to_string();
@@ -423,15 +424,28 @@ fn projection_board() -> Board {
     a.area = Some(ground);
     state.armies[armies[1].index().unwrap()].stages =
         vec![road(4), Stage::pocket(ProvinceId::from_index(2 * 10 + 7))];
+    // 3군의 첫 공세선은 아무도 통제하지 않는 (7,3)에서 시작해 2군의 길 위를 지나 아래 끝까지 간다.
+    // 혼자서는 끝이 이어지지 않아(2군의 땅에 기댄다) 다른 군의 예상 모습에 칠하지 않는다.
     let column: Vec<(usize, usize)> = (0..6).map(|y| (7, y)).collect();
-    state.armies[armies[2].index().unwrap()].stages = vec![Stage::line(cells(10, &column))];
+    let leaning = Stage::line(cells(10, &[(7, 3), (7, 4), (7, 5)]));
+    state.armies[armies[2].index().unwrap()].stages =
+        vec![leaning, Stage::line(cells(10, &column))];
     Board {
         world,
         lines: Vec::new(),
         pockets: Vec::new(),
         projections: Some((
             state,
-            vec![(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1)],
+            vec![
+                (0, 0),
+                (0, 1),
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (2, 0),
+                (2, 1),
+                (2, 2),
+            ],
         )),
     }
 }

@@ -522,11 +522,17 @@ fn paints(stage: &Stage) -> bool {
 
 /// 예상 모습 `P(A, k)`(§5.3): 지금의 통제자에서 시작해, `faction`의 군을 번호 순으로 보며 군마다
 /// 공세선 단계를 순서대로 그 구역으로 칠한 모습. 군 `army`(칸 번호)는 `stages`의 `k`번째 앞의
-/// 것만, 다른 군은 상태의 단계를 모두 칠한다. 각 단계의 구역은 그 단계를 칠하기 바로 전의
-/// 모습으로 계산한다.
+/// 것만, 다른 군은 상태의 단계를 칠한다. 각 단계의 구역은 그 단계를 칠하기 바로 전의 모습으로
+/// 계산한다.
 ///
 /// 칠할 단계가 그 군의 지금 맨 앞 단계와 같고(종류와 줄), 그 군이 공격 중이고 구역을 정해
 /// 두었으면 정해 둔 구역을 쓴다.
+///
+/// **다른 군의 공세선은 혼자 서 있을 때만 칠한다**(이슈 #29의 넷째 댓글 "끝날 수 없는 기다림"):
+/// 실행 중이거나, 지금의 통제자에 그 군 자신의 앞 단계(혼자 서 있는 것)만 칠한 모습에서 끝이
+/// 이어진 단계다. 다른 군의 선에 기대는 선에 또 기대지 못하게 해서, 두 군이 서로의 땅에 끝을 대어
+/// 어느 쪽도 시작할 수 없는 선이 받아지지 않는다. 그 대신 세 군이 차례로 기대는 선(C가 B에, B가
+/// A에)도 받지 않는다.
 pub fn projection(
     world: &World,
     state: &State,
@@ -535,27 +541,44 @@ pub fn projection(
     stages: &[Stage],
     k: usize,
 ) -> Vec<Option<FactionId>> {
-    let mut control = control_of(state);
+    let now = control_of(state);
+    let mut control = now.clone();
     for (index, other) in state.armies.iter().enumerate() {
         if other.faction != faction {
             continue;
         }
-        let list: &[Stage] = if index == army {
-            &stages[..k]
-        } else {
-            &other.stages
-        };
+        let mine = index == army;
+        let list: &[Stage] = if mine { &stages[..k] } else { &other.stages };
+        // 그 군 자신의 앞 단계만 칠한 모습(혼자 서 있는가를 보는 데 쓴다).
+        let mut alone = now.clone();
         for (i, stage) in list.iter().enumerate() {
             if !paints(stage) {
                 continue;
             }
             let running = i == 0
                 && other.executing == Execution::Offensive
-                && other.stages.first() == Some(stage);
+                && other.stages.first() == Some(stage)
+                && other.area.is_some();
+            let stands =
+                mine || running || check_line(world, &alone, faction, &stage.provinces).is_ok();
+            if !stands {
+                // 기대는 단계다. 칠하지 않고, 그 뒤의 단계도 이 단계가 차지할 땅에는 기댈 수 없다.
+                continue;
+            }
             let area = match &other.area {
                 Some(area) if running => area.clone(),
                 _ => line_area(world, &control, faction, &stage.provinces),
             };
+            if !mine && i + 1 < list.len() {
+                let own = if running {
+                    area.clone()
+                } else {
+                    line_area(world, &alone, faction, &stage.provinces)
+                };
+                for p in own {
+                    alone[p.index()] = Some(faction);
+                }
+            }
             for p in area {
                 control[p.index()] = Some(faction);
             }

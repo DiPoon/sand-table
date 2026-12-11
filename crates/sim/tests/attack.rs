@@ -824,6 +824,85 @@ fn a_wait_on_another_army_ends_when_that_army_is_cancelled() {
     assert!(now.stages.is_empty());
 }
 
+/// 두 군이 서로를 기다리는 선은 받지 않는다(이슈 #29의 넷째 댓글 "끝날 수 없는 기다림"). B가
+/// 혼자 이어진 열 6의 선을, A가 그 땅의 (6,2)에서 오른쪽 끝까지 가는 선을 걸어 둔 뒤, B가 A의
+/// 땅에만 끝이 닿는 선((7,3)에서 아래 끝까지)으로 고쳐 그으면 거부한다: 다른 군의 선은 혼자
+/// 서 있을 때만 예상 모습에 칠하므로, B의 예상 모습에는 B의 열 6에 기대는 A의 선이 없다.
+#[test]
+fn two_armies_cannot_wait_on_each_other() {
+    let posts_b = [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5)];
+    let mut run = Run::build(halves(), &[&[(3, 2), (3, 3)], &posts_b], &[]);
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let wide = Stage::line(column(&run, 6));
+    let reach = Stage::line(run.walk(&[(6, 2), (7, 2), (8, 2), (9, 2)]));
+    let mut orders = vec![Order::SetOffensiveLines {
+        army: b,
+        lines: vec![wide],
+    }];
+    orders.push(Order::SetOffensiveLines {
+        army: a,
+        lines: vec![reach],
+    });
+    run.step(orders);
+    assert_eq!(
+        run.army().stages.len(),
+        1,
+        "A's line leaning on B's is taken"
+    );
+    let leaning = Stage::line(run.walk(&[(7, 3), (7, 4), (7, 5)]));
+    let order = command(Order::SetOffensiveLines {
+        army: b,
+        lines: vec![leaning],
+    });
+    assert_eq!(
+        run.engine.validate(&run.state, &order),
+        Err(sim::RejectReason::OpenLine)
+    );
+    // A의 선이 혼자 서 있으면(우리 땅 (4,2)에서 시작) B는 거기에 기댈 수 있다.
+    let standing = Stage::line(run.walk(&[(4, 2), (5, 2), (6, 2), (7, 2), (8, 2), (9, 2)]));
+    run.step(vec![Order::SetOffensiveLines {
+        army: a,
+        lines: vec![standing],
+    }]);
+    assert_eq!(run.engine.validate(&run.state, &order), Ok(()));
+}
+
+/// 걸어 둔 지역 점령을 가둘 다른 군의 공세선이 지워지면, 그 땅은 걸어 둔 공세가 다 끝나도
+/// 갇히지 않는다. 기다림은 그 일이 일어날 수 있을 때만 기다림이므로 틀어진 것이다: 멈추고, 걸어
+/// 둔 단계를 지우고, 알린다(이슈 #29의 넷째 댓글).
+#[test]
+fn a_waiting_pocket_whose_trapping_line_is_gone_is_called_off() {
+    let mut world = halves();
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
+    let mut run = Run::build(
+        world,
+        &[&[(4, 0), (4, 1)], &[(4, 2), (4, 3), (4, 4), (4, 5)]],
+        &[],
+    );
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    let road = Stage::line(run.walk(&road));
+    let pocket = Stage::pocket(run.at((7, 0)));
+    let mut orders = Run::orders_for(b, vec![road]).to_vec();
+    orders.extend(Run::orders_for(a, vec![pocket]));
+    run.step(orders);
+    run.idle(4);
+    assert_eq!(run.army().notice, Some(Notice::Waiting(Wait::NotTrapped)));
+    run.step(vec![Order::CancelOrders { army: b }]);
+    let now = run.army();
+    assert_eq!(now.notice, Some(Notice::Stopped(Stop::Untrappable)));
+    assert!(now.stages.is_empty());
+    assert_eq!((now.executing, now.area.clone()), (Execution::Hold, None));
+    run.idle(60);
+    assert_eq!(
+        run.army().executing,
+        Execution::Hold,
+        "it does not start again"
+    );
+}
+
 /// 치는 중에 공세선과 그 안쪽의 우리 칸을 잃어도 끝이 이어져 있으면 임무 안의 일이다: 그 칸을
 /// 되찾으며 계속한다. 열 7의 선의 닫는 길은 열 4의 우리 땅을 지나므로 (4,3)은 정해 둔 땅이다.
 #[test]

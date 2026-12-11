@@ -1,7 +1,17 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
 import * as area from "../area";
-import { type ArmyStages, checkLine, checkStages, lineArea, pocket, projection, refusedLine, stageAreas } from "../area";
+import {
+  type ArmyStages,
+  checkLine,
+  checkStages,
+  lineArea,
+  pocket,
+  projection,
+  refusedLine,
+  stageAreas,
+  waitingOn,
+} from "../area";
 import {
   ArmyNotice,
   CommandStatus,
@@ -98,6 +108,7 @@ export class Game {
   private pocketDown = false; // the pocket tool's click is on its way
   /** The ground of each army's stages as last worked out, and what it was worked out from. */
   private areas = { key: "", byArmy: new Map<number, StageArea[]>() };
+  private waits = { key: "", byArmy: new Map<number, number[]>() };
   /** Each army's notice at the last view, to tell the player once when a new one comes. */
   private notices = new Map<number, ArmyNotice>();
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
@@ -226,7 +237,8 @@ export class Game {
   /** The army bar and the lines drawn on the map follow the store and what was sent. */
   private updateArmies() {
     const shown = !this.armyBar.root.hidden;
-    this.armyBar.update(this.store, { selected: this.army, tool: this.tool, chain: this.chain, plans: this.plans });
+    const waits = this.waitingOn();
+    this.armyBar.update(this.store, { selected: this.army, tool: this.tool, chain: this.chain, plans: this.plans, waitingOn: waits });
     if (shown !== !this.armyBar.root.hidden) {
       // The bar takes room from the map when it appears (with the first snapshot): fit the map again.
       this.fitted = false;
@@ -277,6 +289,23 @@ export class Game {
     const byArmy = new Map<number, StageArea[]>();
     views.forEach((army, i) => byArmy.set(army.id, stageAreas(st, control, faction, views, army, lines[i])));
     this.areas = { key, byArmy };
+    return byArmy;
+  }
+
+  /** The armies each waiting army waits on, worked out again only when control or the armies change. */
+  private waitingOn(): Map<number, number[]> {
+    const st = this.store.static;
+    const waiting = this.store.armies.filter(
+      (a) => a.notice === ArmyNotice.WAITING_LINE_NOT_READY || a.notice === ArmyNotice.WAITING_NOT_TRAPPED,
+    );
+    if (!st || waiting.length === 0) return new Map();
+    const control = this.control();
+    const views = this.viewArmies();
+    const key = JSON.stringify([control, views, waiting.map((a) => a.id)]);
+    if (key === this.waits.key) return this.waits.byArmy;
+    const faction = this.store.factionId;
+    const byArmy = new Map(waiting.map((a) => [a.id, waitingOn(st, control, faction, views, a.id)]));
+    this.waits = { key, byArmy };
     return byArmy;
   }
 

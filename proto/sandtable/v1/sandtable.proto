@@ -272,6 +272,7 @@ enum ArmyNotice {
   ARMY_NOTICE_STOPPED_REOPENED = 3; // the pocket being taken is tied to the enemy's mainland again
   ARMY_NOTICE_WAITING_LINE_NOT_READY = 4; // the line's end lies on ground another army has yet to take: it holds its front and waits
   ARMY_NOTICE_STOPPED_CUT_OFF = 5; // none of the ground left to take touches ours: nothing can be attacked
+  ARMY_NOTICE_STOPPED_UNTRAPPABLE = 6; // the pocket waited for will not be cut off even once the lines set are done
 }
 
 message Snapshot {

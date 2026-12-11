@@ -372,15 +372,53 @@ export function projection(
   const out = Array.from(control);
   const ordered = [...armies].sort((a, b) => a.id - b.id);
   for (const other of ordered) {
-    const list = other.id === army ? stages.slice(0, k) : other.stages;
+    const mine = other.id === army;
+    const list = mine ? stages.slice(0, k) : other.stages;
+    // The picture with only that army's own standing stages painted.
+    const alone = Array.from(control);
     list.forEach((stage, i) => {
       if (stage.kind !== "line") return;
-      const running = i === 0 && other.executing === Exec.OFFENSIVE && sameStage(other.stages[0], stage);
+      const running =
+        i === 0 && other.executing === Exec.OFFENSIVE && sameStage(other.stages[0], stage) && other.area !== null;
+      // Another army's line is painted only when it stands on its own (issue #29, "waits that
+      // cannot end"): running, or its end joined with only that army's earlier stages painted.
+      if (!mine && !running && checkLine(st, alone, faction, stage.provinces) !== null) return;
       const area = running && other.area ? other.area : lineArea(st, out, faction, stage.provinces);
+      if (!mine && i + 1 < list.length) {
+        const own = running && other.area ? other.area : lineArea(st, alone, faction, stage.provinces);
+        for (const p of own) alone[p] = faction;
+      }
       for (const p of area) out[p] = faction;
     });
   }
   return out;
+}
+
+/**
+ * The other armies a waiting army waits on (issue #29, "waits that cannot end"):
+ * those without whose stages its first stage would no longer hold in its
+ * picture P(A, 0). Empty when it waits on no single army.
+ */
+export function waitingOn(
+  st: StaticInfo,
+  control: Control,
+  faction: number,
+  armies: readonly ArmyStages[],
+  army: number,
+): number[] {
+  const self = armies.find((a) => a.id === army);
+  const stage = self?.stages[0];
+  if (!self || !stage) return [];
+  const holds = (others: readonly ArmyStages[]) => {
+    const picture = projection(st, control, faction, others, army, self.stages, 0);
+    return stage.kind === "line"
+      ? checkLine(st, picture, faction, stage.provinces) === null
+      : pocket(st, picture, faction, stage.provinces[0]).kind === "trapped";
+  };
+  return armies
+    .filter((b) => b.id !== army && b.stages.length > 0)
+    .filter((b) => !holds(armies.filter((a) => a.id !== b.id)))
+    .map((b) => b.id);
 }
 
 /** What is wrong with a stage, if anything. */

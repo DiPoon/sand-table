@@ -109,7 +109,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림) |
 | `FactionView` (자기 진영만) | `reserve`(예비 병력) |
-| `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(단계마다 `provinces[]`와 `kind`), `fallback[]`, `area`(맨 앞 단계의 땅. 없으면 아직 정하지 않음, 있으면 비어 있지 않다. `kind`는 `UNSPECIFIED`), `notice`(`ArmyNotice`: 끝이 떨어져 멈춤, 갇히기를 기다림, 다시 열려 멈춤, 다른 공세를 기다림, 남은 땅에 닿을 수 없어 멈춤) |
+| `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(단계마다 `provinces[]`와 `kind`), `fallback[]`, `area`(맨 앞 단계의 땅. 없으면 아직 정하지 않음, 있으면 비어 있지 않다. `kind`는 `UNSPECIFIED`), `notice`(`ArmyNotice`: 끝이 떨어져 멈춤, 갇히기를 기다림, 다시 열려 멈춤, 다른 공세를 기다림, 남은 땅에 닿을 수 없어 멈춤, 갇히지 않게 되어 멈춤) |
 
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 군은 사라지지 않는다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.

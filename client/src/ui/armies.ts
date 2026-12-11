@@ -26,6 +26,7 @@ export interface ArmyBarState {
   tool: Tool | null;
   chain: boolean;
   plans: Plans;
+  waitingOn: Map<number, number[]>; // army ID → the armies it waits on
 }
 
 const TOOLS: Tool[] = ["front", "offensive", "pocket", "fallback", "erase"];
@@ -180,6 +181,10 @@ export class ArmyBar {
     const left = army.readyTick - store.tick;
     if (left > 0) el("span", "army-delay", card, S.delay(left));
     // It waits for a pocket, or the plan broke and it stopped (issue #29).
-    if (army.notice !== ArmyNotice.UNSPECIFIED) el("span", "army-wait", card, S.notice[army.notice]);
+    if (army.notice !== ArmyNotice.UNSPECIFIED) {
+      const waits = army.notice === ArmyNotice.WAITING_LINE_NOT_READY || army.notice === ArmyNotice.WAITING_NOT_TRAPPED;
+      const names = (state.waitingOn.get(army.id) ?? []).map((id) => store.armies.find((a) => a.id === id)?.name ?? "");
+      el("span", "army-wait", card, waits && names.length > 0 ? S.waitingOn(names.join(", ")) : S.notice[army.notice]);
+    }
   }
 }

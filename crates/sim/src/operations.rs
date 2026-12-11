@@ -471,10 +471,20 @@ fn start_pictures(
         .enumerate()
         .map(|(index, army)| {
             let looked = if front_only { 1 } else { army.stages.len() };
-            let cut_now = army.stages.iter().take(looked).any(|stage| {
-                stage.kind == StageKind::Line
-                    && area::check_line(world, &control, army.faction, &stage.provinces).is_err()
-            });
+            // 지역 점령은 지금의 통제자로 아직 갇히지 않았을 때 예상 모습에서 갇히는지를 본다.
+            let cut_now = army
+                .stages
+                .iter()
+                .take(looked)
+                .any(|stage| match stage.kind {
+                    StageKind::Line => {
+                        area::check_line(world, &control, army.faction, &stage.provinces).is_err()
+                    }
+                    StageKind::Pocket => {
+                        area::pocket(world, &control, army.faction, stage.provinces[0])
+                            == area::Pocket::Mainland
+                    }
+                });
             (wanted[index] && cut_now)
                 .then(|| area::projection(world, state, army.faction, index, &army.stages, 0))
         })
@@ -521,7 +531,18 @@ fn settle(
                 area::Pocket::Ours => Vec::new(),
                 area::Pocket::Trapped(area) => area,
                 area::Pocket::Mainland => {
-                    army.notice = Some(Notice::Waiting(Wait::NotTrapped));
+                    // 기다림은 그 일이 일어날 수 있을 때만 기다림이다: 걸어 둔 공세가 다 끝난
+                    // 모습(예상 모습)에서도 갇히지 않으면 틀어진 것이다(이슈 #29의 넷째 댓글).
+                    let later = picture
+                        .map(|picture| area::pocket(world, picture, faction, stage.provinces[0]));
+                    if matches!(
+                        later,
+                        None | Some(area::Pocket::Mainland | area::Pocket::OutOfReach)
+                    ) {
+                        on_broken(army, Stop::Untrappable);
+                    } else {
+                        army.notice = Some(Notice::Waiting(Wait::NotTrapped));
+                    }
                     return;
                 }
                 area::Pocket::OutOfReach => {

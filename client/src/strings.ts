@@ -133,7 +133,9 @@ export const S = {
     [ArmyNotice.STOPPED_REOPENED]: "공세 취소됨: 땅이 다시 열림",
     [ArmyNotice.WAITING_LINE_NOT_READY]: "다른 공세를 기다림",
     [ArmyNotice.STOPPED_CUT_OFF]: "공세 취소됨: 남은 땅에 닿을 수 없음",
+    [ArmyNotice.STOPPED_UNTRAPPABLE]: "공세 취소됨: 갇히지 않게 됨",
   } as Record<ArmyNotice, string>,
+  waitingOn: (armies: string) => `${armies}의 공세를 기다림`,
   noticeToast: {
     [ArmyNotice.UNSPECIFIED]: (army: string) => army,
     [ArmyNotice.STOPPED_LINE_CUT]: (army: string) =>
@@ -145,6 +147,8 @@ export const S = {
       `${army}: 공세선의 끝이 다른 군이 아직 차지하지 않은 땅에 닿아 있어, 전선을 지키며 기다립니다`,
     [ArmyNotice.STOPPED_CUT_OFF]: (army: string) =>
       `${army}: 남은 땅이 우리 땅과 맞닿지 않아 칠 수 없습니다. 공세를 멈추고 걸어 둔 공세선과 지역 점령을 모두 취소했습니다. 전선은 지킵니다.`,
+    [ArmyNotice.STOPPED_UNTRAPPABLE]: (army: string) =>
+      `${army}: 기다리던 땅이 걸어 둔 공세가 다 끝나도 갇히지 않게 되어 계획이 틀어졌습니다. 공세를 멈추고 걸어 둔 공세선과 지역 점령을 모두 취소했습니다. 전선은 지킵니다.`,
   } as Record<ArmyNotice, (army: string) => string>,
   fallBack: "물러나기",
   hold: "전선 지키기",

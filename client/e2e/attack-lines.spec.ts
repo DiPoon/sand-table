@@ -507,7 +507,9 @@ test.describe.serial("attack lines", () => {
     await runUntil(a, b, "g.store.army(1).notice === 4", 30_000);
     expect(await g<number>(a, "g.store.army(1).stages.length")).toBe(1);
     await expect(a.locator(".toast", { hasText: "다른 군이 아직 차지하지 않은 땅" })).toBeVisible();
-    await expect(a.locator('.army[data-army="1"] .army-wait')).toHaveText("다른 공세를 기다림");
+    // The card names the army it waits on (issue #29, "waits that cannot end").
+    const other = await g<string>(a, "g.store.army(2).name");
+    await expect(a.locator('.army[data-army="1"] .army-wait')).toHaveText(`${other}의 공세를 기다림`);
     await shot(a, "attack-8b-waits-for-the-other-army");
     // Army 2 goes; once its ground reaches army 1's end, army 1 starts by itself.
     await a.locator('.army[data-army="2"]').click();

@@ -363,7 +363,7 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
 }
 
 /// 군의 알림의 번호: 0 없음, 1 끝이 떨어져 멈춤, 2 갇히기를 기다림, 3 다시 열려 멈춤,
-/// 4 다른 군의 땅을 기다림, 5 남은 땅에 닿을 수 없어 멈춤.
+/// 4 다른 군의 땅을 기다림, 5 남은 땅에 닿을 수 없어 멈춤, 6 갇히지 않게 되어 멈춤.
 fn notice_code(notice: Option<Notice>) -> u8 {
     match notice {
         None => 0,
@@ -372,6 +372,7 @@ fn notice_code(notice: Option<Notice>) -> u8 {
         Some(Notice::Stopped(Stop::Reopened)) => 3,
         Some(Notice::Waiting(Wait::LineNotReady)) => 4,
         Some(Notice::Stopped(Stop::CutOff)) => 5,
+        Some(Notice::Stopped(Stop::Untrappable)) => 6,
     }
 }
 
@@ -384,6 +385,7 @@ fn notice_from_code(code: u8) -> Option<Option<Notice>> {
         3 => Some(Notice::Stopped(Stop::Reopened)),
         4 => Some(Notice::Waiting(Wait::LineNotReady)),
         5 => Some(Notice::Stopped(Stop::CutOff)),
+        6 => Some(Notice::Stopped(Stop::Untrappable)),
         _ => return None,
     })
 }

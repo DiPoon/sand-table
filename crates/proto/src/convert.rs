@@ -171,6 +171,7 @@ pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
         Some(Notice::Stopped(Stop::Reopened)) => pb::ArmyNotice::StoppedReopened,
         Some(Notice::Waiting(Wait::LineNotReady)) => pb::ArmyNotice::WaitingLineNotReady,
         Some(Notice::Stopped(Stop::CutOff)) => pb::ArmyNotice::StoppedCutOff,
+        Some(Notice::Stopped(Stop::Untrappable)) => pb::ArmyNotice::StoppedUntrappable,
     }
 }
 
@@ -183,6 +184,7 @@ fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
         pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Stopped(Stop::Reopened))),
         pb::ArmyNotice::WaitingLineNotReady => Ok(Some(Notice::Waiting(Wait::LineNotReady))),
         pb::ArmyNotice::StoppedCutOff => Ok(Some(Notice::Stopped(Stop::CutOff))),
+        pb::ArmyNotice::StoppedUntrappable => Ok(Some(Notice::Stopped(Stop::Untrappable))),
     }
 }
 

@@ -619,6 +619,8 @@ pub enum ArmyNotice {
     WaitingLineNotReady = 4,
     /// none of the ground left to take touches ours: nothing can be attacked
     StoppedCutOff = 5,
+    /// the pocket waited for will not be cut off even once the lines set are done
+    StoppedUntrappable = 6,
 }
 impl ArmyNotice {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -633,6 +635,7 @@ impl ArmyNotice {
             Self::StoppedReopened => "ARMY_NOTICE_STOPPED_REOPENED",
             Self::WaitingLineNotReady => "ARMY_NOTICE_WAITING_LINE_NOT_READY",
             Self::StoppedCutOff => "ARMY_NOTICE_STOPPED_CUT_OFF",
+            Self::StoppedUntrappable => "ARMY_NOTICE_STOPPED_UNTRAPPABLE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -644,6 +647,7 @@ impl ArmyNotice {
             "ARMY_NOTICE_STOPPED_REOPENED" => Some(Self::StoppedReopened),
             "ARMY_NOTICE_WAITING_LINE_NOT_READY" => Some(Self::WaitingLineNotReady),
             "ARMY_NOTICE_STOPPED_CUT_OFF" => Some(Self::StoppedCutOff),
+            "ARMY_NOTICE_STOPPED_UNTRAPPABLE" => Some(Self::StoppedUntrappable),
             _ => None,
         }
     }
