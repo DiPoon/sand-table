@@ -19,7 +19,7 @@
 | 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰 ↔ 메시지 변환 | `sim`, `view`, `prost` |
 | 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
-| 8 | `crates/mapgen` | 가상의 맵과 시나리오를 정수만으로 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `clap`, `thiserror` |
+| 8 | `crates/mapgen` | 가상의 맵과 시나리오를 정수만으로 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `clap`, `thiserror`, `anyhow`(실행 파일) |
 
 의존은 한 방향이다: 아래의 크레이트가 위의 것을 쓰고, 위의 것은 아래를 모른다. Cargo가 거꾸로 된 의존을 막는다. 비동기(async) 코드는 `server`와 `tools`에만 있고, 나머지는 모두 동기다.
 

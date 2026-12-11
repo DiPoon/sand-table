@@ -238,7 +238,8 @@ fn uneven_land_is_told() {
     );
 }
 
-/// 프로빈스가 아주 촘촘하면 수도의 보급 거리가 진영 전체를 덮어, 허브가 수도뿐이다.
+/// 프로빈스가 아주 촘촘하면 수도의 보급 거리가 진영 전체를 덮어, 허브가 수도뿐이다. 그 맵도
+/// 서버가 읽는다.
 #[test]
 fn lone_hubs_are_told() {
     for (land, spacing, lone) in [
@@ -252,6 +253,9 @@ fn lone_hubs_are_told() {
             ..Options::default()
         });
         let warning = mapgen::cli::lone_hub_warning(&map);
+        // 허브가 수도뿐이면 철도가 하나도 없을 수 있다. 그런 맵도 서버가 읽는다.
+        let world = common::load(&map);
+        assert_eq!(world.provinces.len(), map.provinces.len());
         assert_eq!(
             warning.is_some(),
             lone,

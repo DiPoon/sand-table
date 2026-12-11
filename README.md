@@ -24,7 +24,7 @@
 
 ## 실행
 
-필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm. Go 1.26.5 이상은 러스트로 옮기는 동안 기준으로 남겨 둔 Go 코드 `server/`를 테스트할 때만 필요합니다(`make test-go`).
+필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm. Go 1.26.5 이상은 러스트로 옮기는 동안 기준으로 남겨 둔 Go 코드 `server/`를 테스트하거나 재거나 스키마 코드를 만들 때만 필요합니다(`make test`, `make bench`, `make proto`).
 
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 실행 파일(bin/: 서버, 맵 생성기, 도구)

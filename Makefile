@@ -1,4 +1,5 @@
-GOBIN := $(shell go env GOPATH)/bin
+# = (not :=): go runs only when a target uses GOBIN, so make build works without Go.
+GOBIN = $(shell go env GOPATH)/bin
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
 .PHONY: test test-go test-rust race bench bench-go bench-rust build client client-dev client-sync proto tools

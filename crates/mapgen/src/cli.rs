@@ -6,27 +6,33 @@ use clap::Parser;
 
 use crate::{DEFAULT_DATA, Map, Options};
 
-/// 가상의 맵과 시나리오를 데이터 디렉토리에 만든다(docs/land-war-plan.md §4).
+/// 명령줄 옵션. 이름과 기본값은 Go 생성기와 같고, 줄표가 둘이다(`--seed`).
+///
+/// 필드의 문서 주석은 `--help`에 그대로 나오므로 영어로 쓴다(서버와 같다. 로그와 오류의
+/// 문구는 영어다, docs/rust-plan.md §4.2).
 #[derive(Debug, Clone, Parser)]
-#[command(name = "sandtable-mapgen")]
+#[command(
+    name = "sandtable-mapgen",
+    about = "Generates a fictional map and scenario into the data directory",
+    long_about = None
+)]
 pub struct Args {
-    /// 시드: 같은 시드면 같은 맵이다.
+    /// Seed: the same seed gives the same map
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
-    /// 맵과 시나리오의 파일 이름.
+    /// File name of the map and the scenario
     #[arg(long, default_value = "generated", value_parser = non_empty)]
     pub name: String,
-    /// 육지 프로빈스의 수(대략).
+    /// Number of land provinces, about
     #[arg(long, default_value_t = 800, value_parser = clap::value_parser!(u32).range(1..))]
     pub land: u32,
-    /// 진영의 수.
+    /// Number of factions
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..))]
     pub factions: u32,
-    /// 이웃한 프로빈스 중심 사이의 간격, 정수 km(기본 40, rules.yaml의 보급 거리가 그보다
-    /// 적게 허락하면 그만큼).
+    /// Whole km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)
     #[arg(long, value_name = "KM", value_parser = clap::value_parser!(u32).range(1..))]
     pub spacing: Option<u32>,
-    /// 데이터 디렉토리.
+    /// Data directory
     // 줄표로 시작하는 디렉토리(`--data -maps.v2`)도 받는다. 파일의 첫 줄이 이렇게 적을 수 있다.
     #[arg(long, default_value = DEFAULT_DATA, allow_hyphen_values = true)]
     pub data: PathBuf,

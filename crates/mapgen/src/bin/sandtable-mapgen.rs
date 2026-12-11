@@ -6,7 +6,8 @@
 //! ```
 //!
 //! 끝나면 요약 한 줄을 찍고, 진영의 육지가 고르지 않거나 수도 말고는 허브가 없는 진영이
-//! 있으면 경고한다. 옵션이 틀리면 2, 만들거나 쓰다가 실패하면 1로 끝난다.
+//! 있으면 경고한다. 형식이 틀린 옵션(`--land abc`, 모르는 옵션)은 2, 범위를 벗어난 값
+//! (`--land 10`, `--factions 9`, `--name Bad`)이나 만들거나 쓰다가 실패하면 1로 끝난다.
 
 use std::process::ExitCode;
 
@@ -15,7 +16,7 @@ use mapgen::cli::{Args, lone_hub_warning, summary, uneven_warning};
 use mapgen::{Map, Rules, generate};
 
 fn main() -> ExitCode {
-    // 옵션이 틀리면 clap이 까닭과 사용법을 찍고 2로 끝낸다.
+    // 형식이 틀린 옵션이면 clap이 까닭과 사용법을 찍고 2로 끝낸다.
     let args = Args::parse();
     let map = match run(&args) {
         Ok(map) => map,

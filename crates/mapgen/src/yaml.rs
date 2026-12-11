@@ -89,21 +89,26 @@ impl Map {
                 s.infrastructure
             );
         }
-        out.push_str("\n# [a, b, small | large]: a river along the border of a and b\nrivers:\n");
-        for e in &self.edges {
-            let size = match e.river {
-                None => continue,
-                Some(River::Small) => "small",
-                Some(River::Large) => "large",
-            };
-            let _ = writeln!(out, "  - [{}, {}, {size}]", key(e.a), key(e.b));
-        }
-        out.push_str("\n# [a, b, level]\nrailways:\n");
-        for e in &self.edges {
-            if let Some(level) = e.rail {
-                let _ = writeln!(out, "  - [{}, {}, {level}]", key(e.a), key(e.b));
-            }
-        }
+        let rivers: Vec<String> = self
+            .edges
+            .iter()
+            .filter_map(|e| {
+                let size = match e.river? {
+                    River::Small => "small",
+                    River::Large => "large",
+                };
+                Some(format!("[{}, {}, {size}]", key(e.a), key(e.b)))
+            })
+            .collect();
+        out.push_str("\n# [a, b, small | large]: a river along the border of a and b\n");
+        push_list(&mut out, "rivers", &rivers);
+        let railways: Vec<String> = self
+            .edges
+            .iter()
+            .filter_map(|e| Some(format!("[{}, {}, {}]", key(e.a), key(e.b), e.rail?)))
+            .collect();
+        out.push_str("\n# [a, b, level]\n");
+        push_list(&mut out, "railways", &railways);
         out
     }
 
@@ -139,6 +144,20 @@ impl Map {
             );
         }
         out
+    }
+}
+
+/// YAML 목록 `name`을 쓴다. 항목이 없으면 `name: []`이다. `name:` 뒤에 아무것도 없으면
+/// YAML에서는 목록이 아니라 null이고, 러스트 로더는 그것을 거부한다(간격이 아주 좁아 허브가
+/// 수도뿐인 맵에는 철도가 없다).
+fn push_list(out: &mut String, name: &str, items: &[String]) {
+    if items.is_empty() {
+        let _ = writeln!(out, "{name}: []");
+        return;
+    }
+    let _ = writeln!(out, "{name}:");
+    for item in items {
+        let _ = writeln!(out, "  - {item}");
     }
 }
 

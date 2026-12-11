@@ -37,7 +37,7 @@ const GOLDEN: [(u64, u32, u32, u32, &str, &str); 7] = [
         200,
         3,
         8,
-        "4dbdcc9a1fbc01221a37ec64cb4de039cedfa7d746f4d00b63067176525edbe2",
+        "f26d315df1d397c8862891341eadf25d804500614403a713852fe7a7ec83e458",
         "3f18fcadcad42387a29a5aeaffab7248f990dbfe4b409c3c13dedbe433b9ae6c",
     ),
     (

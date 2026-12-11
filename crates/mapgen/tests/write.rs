@@ -338,7 +338,7 @@ fn an_unwritable_scenario_keeps_the_old_pair() {
     );
 }
 
-/// 새 파일은 fs::write처럼 umask를 따르고(0644에서 뺀다), 바꿔 넣는 파일은 옛 권한을 그대로
+/// 새 파일은 0644에서 umask를 뺀 권한이고(옛 Go 생성기와 같다), 바꿔 넣는 파일은 옛 권한을 그대로
 /// 지닌다. umask는 셸로 바꿔서 실행 파일을 돌린다.
 #[cfg(unix)]
 #[test]
@@ -372,6 +372,12 @@ fn written_files_keep_or_follow_permissions() {
     };
     run("077");
     assert_eq!(modes(), [0o600, 0o600], "new files under umask 077");
+    for f in &files {
+        fs::remove_file(f).unwrap();
+    }
+    // 기준이 0644인지 0666인지는 umask 002가 가른다.
+    run("002");
+    assert_eq!(modes(), [0o644, 0o644], "new files under umask 002");
     for f in &files {
         fs::set_permissions(f, fs::Permissions::from_mode(0o664)).unwrap();
     }

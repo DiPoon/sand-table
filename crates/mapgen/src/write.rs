@@ -238,7 +238,7 @@ pub fn write_with(map: &Map, dir: &Path, disk: &mut impl Disk) -> Result<(), Wri
 
     let mut leftovers = Leftovers(Vec::new());
     // 새 글을 자리 옆의 새 파일에 다 써서 디스크에 내린다. 바꿔 넣는 파일은 옛 권한을 그대로
-    // 받고, 새 파일은 0644에서 umask를 뺀 권한이다(fs::write처럼).
+    // 받고, 새 파일은 0644에서 umask를 뺀 권한이다(옛 Go 생성기의 `os.WriteFile(…, 0644)`처럼).
     let mut fresh = Vec::new();
     for target in &targets {
         let (file, path) = create_temporary(&target.path)?;

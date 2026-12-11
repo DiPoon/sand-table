@@ -235,7 +235,8 @@ impl Map {
         let factions = held.len();
         held.iter()
             .map(|&h| {
-                let share = u64::try_from(h * factions * 200 / total.max(1)).unwrap_or(u64::MAX);
+                let share = u64::try_from(h * factions * 200 / total.max(1))
+                    .expect("usize는 u64에 들어간다");
                 share.div_ceil(2) // 200분의 1로 계산해 반올림
             })
             .collect()
