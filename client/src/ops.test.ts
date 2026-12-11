@@ -118,6 +118,9 @@ describe("the fallback and erase tools", () => {
     const a = army({ front: [1, 5], offensives: [[2], [3, 7]], fallback: [0, 4] });
     expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [5])?.lines.front).toEqual([1]);
     expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [0])).toBeNull();
+    // Across the border the eraser does not snap to the front: over province 2 (just in front of
+    // front cell 1) it takes nothing off the front.
+    expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [2, 6])).toBeNull();
     const toScreen = (p: number) => sites[p];
     const second = lineAt({ x: 305, y: 50 }, lines(a), toScreen, 12);
     expect(second).toEqual({ kind: "offensive", index: 1 });
@@ -125,6 +128,22 @@ describe("the fallback and erase tools", () => {
     const back = lineAt({ x: 4, y: 60 }, lines(a), toScreen, 12);
     expect(eraseLine(1, lines(a), back)?.lines.fallback).toEqual([]);
     expect(lineAt({ x: 150, y: 150 }, lines(a), toScreen, 12)).toBeNull();
+  });
+});
+
+describe("the eraser's click", () => {
+  it("on the first offensive line, just in front of the front, removes that line and keeps the front", () => {
+    const s = store();
+    const a = army({ front: [1, 5], offensives: [[2, 6]] });
+    const toScreen = (p: number) => sites[p];
+    const hit = lineAt(sites[2], lines(a), toScreen, 12);
+    expect(hit).toEqual({ kind: "offensive", index: 0 });
+    const done = eraseLine(1, lines(a), hit);
+    expect(done?.lines).toEqual({ offensives: [] });
+    // The stroke of the same click picks nothing: the front stays whole.
+    const click = new Stroke("erase", s, sites, 1, 1, lines(a), false);
+    click.add(2, sites[2]);
+    expect(click.finish()).toBeNull();
   });
 });
 

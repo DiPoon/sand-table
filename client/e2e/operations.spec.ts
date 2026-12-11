@@ -287,9 +287,12 @@ test.describe.serial("operations", () => {
     }
     await a.keyboard.press("x");
     expect(line.length).toBe(1);
+    const frontBefore = await g<number[]>(a, `${linesExpr(1)}.front`);
     const mid = (await sitesOf(a, line[0]))[0];
     await a.mouse.click(mid.x, mid.y);
     expect(await g<number[][]>(a, `${linesExpr(1)}.offensives`)).toEqual([]);
+    // The click took the line, not a front cell next to it.
+    expect(await g<number[]>(a, `${linesExpr(1)}.front`)).toEqual(frontBefore);
     await a.keyboard.press("Escape");
     expect(await g<string | null>(a, "g.tool")).toBeNull();
   });

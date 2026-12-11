@@ -218,10 +218,13 @@ export class Stroke {
     let p = -1;
     switch (this.tool) {
       case "front":
-      case "erase":
         p = frontPick(store, this.sites, this.faction, province, at);
-        if (!this.started && this.tool === "front" && p >= 0 && this.base.front.includes(p)) this.addToFront = true;
-        if (this.tool === "erase" && !this.base.front.includes(p) && this.base.front.includes(province)) p = province;
+        if (!this.started && p >= 0 && this.base.front.includes(p)) this.addToFront = true;
+        break;
+      case "erase":
+        // Only the front under the pointer. The eraser does not snap across the border as the
+        // front tool does: across the border lie the offensive lines, which it erases by a click.
+        if (this.base.front.includes(province)) p = province;
         break;
       case "offensive":
         // Enemy (or unheld) ground the army is to take.
