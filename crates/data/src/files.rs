@@ -148,8 +148,8 @@ pub(crate) struct UnitFile {
     pub reinforce_chance: i64,
     /// 인력의 정원(명).
     pub manpower: i64,
-    /// 장비 종류의 키 → 정원(개). 적지 않은 종류는 0이다. 순회 순서가 정해진 `BTreeMap`을
-    /// 쓴다(`HashMap`을 쓰지 않는 까닭은 keys.rs).
+    /// 장비 종류의 키 → 정원(개). 적지 않은 종류는 0이다. 같은 키를 두 번 적으면 serde-saphyr가
+    /// 거부한다. 순회 순서가 정해진 `BTreeMap`을 쓴다(`HashMap`을 쓰지 않는 까닭은 keys.rs).
     pub equipment: BTreeMap<String, i64>,
 }
 

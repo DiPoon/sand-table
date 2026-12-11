@@ -48,6 +48,8 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 
 **작전 계층 이전 빌드에서 올릴 때:** 상태의 형식과 `sim_version`이 2가 되고 데이터 해시가 군과 지휘관을 담는다. 그래서 그 전의 빌드로 기록한 방(`var/` 아래)은 서버가 복구를 거부한다. 상태 디렉토리를 옮기거나 지운 뒤 띄운다.
 
+**M2(인력과 장비) 이전 빌드에서 올릴 때:** 상태의 형식과 `sim_version`이 3이 되고(사단의 병력이 인력과 장비로 바뀌고 진영의 풀과 비축이 생겼다), 데이터 해시가 장비 종류와 정원을 담고, 유닛 타입 번호가 바뀌었다(돌파사단이 더해져 `infantry`가 1에서 2로). 그래서 그 전의 빌드로 기록한 방은 서버가 복구를 거부한다(`var` 아래의 상태 디렉토리를 옮기거나 지운다. 예: `mv var var-before-m2`). 프로토콜도 3이 되어 옛 클라이언트는 `UNSUPPORTED_VERSION`으로 거부된다. 브라우저는 새로 고침하면 새 클라이언트를 받는다.
+
 CLI 명령: `start`, `pause`, `resume`, `speed N`, `move 사단ID 프로빈스키`, `state`, `wait MS`, `quit`.
 
 웹 클라이언트 개발 (`client/`):
@@ -57,7 +59,7 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright: 서버를 8091(샘플 맵), 8092와 8094(생성 맵)에 새로 띄워 플레이, 지도, 작전(선 긋기)을 확인한다. 세 포트가 비어 있어야 한다. make build를 먼저 한다
+npm run e2e        # Playwright: 서버를 8091과 8096(샘플 맵), 8092·8094·8095(생성 맵)에 새로 띄워 플레이, 지도, 작전(선 긋기), 인력과 장비를 확인한다. 다섯 포트가 비어 있어야 한다. make build를 먼저 한다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방, 예: --in-memory)와 델타 동기화를 대조
 make -C .. client-sync                         # 같은 대조를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```
@@ -95,7 +97,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 | [product-direction.md](product-direction.md) | 제품 방향 — 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](land-war-plan.md) | 3단계 계획 — 한 판이 성립하는 지상전 (진행 중) |
-| [m2-plan.md](m2-plan.md) | 3단계 M2 상세 계획 — 사단 세 종류, 인력과 장비, 증원 (초안) |
+| [m2-plan.md](m2-plan.md) | 3단계 M2 상세 계획 — 사단 세 종류, 인력과 장비, 증원 (구현 완료) |
 | [operations-plan.md](operations-plan.md) | 상세 계획 — 작전 계층(선 긋기, A는 구현 완료)과 작전 전투의 첫 판 (B는 초안) |
 | [rust-plan.md](rust-plan.md) | 작업 계획 — 서버를 러스트로 다시 쓴다 (구현 완료, 계획과 달라진 점은 문서 끝) |
 | [rust-guide.md](rust-guide.md) | 러스트 코드 읽기 안내서 — 읽는 순서, 나오는 개념, 레포의 약속, 명령 |

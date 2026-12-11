@@ -637,6 +637,13 @@ fn bad_rules_are_refused() {
             "equipment: {small_arms: 100001, artillery: 36}",
             "equipment.small_arms = 100001 out of range",
         ),
+        // 같은 장비를 두 번 적으면 YAML을 읽을 때 거부한다.
+        (
+            "units.yaml",
+            "equipment: {small_arms: 1200, artillery: 36}",
+            "equipment: {small_arms: 1200, artillery: 36, small_arms: 5}",
+            "duplicate mapping key: small_arms",
+        ),
     ];
     for (file, from, to, want) in cases {
         match load_with_rules(file, from, to) {
