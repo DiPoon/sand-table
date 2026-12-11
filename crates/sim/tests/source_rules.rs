@@ -338,6 +338,8 @@ fn strings_chars_and_comments_are_not_code() {
     assert!(!float_in(r#"let s = abr"\" 0.5";"#));
     assert!(!float_in(r#"let s = scr"\" 0.5";"#));
     assert!(!float_in(r#"ar"\" 0.5";"#)); // 줄 맨 앞의 식별자 안
+    assert!(float_in(r#"(r"\"; let r = 0.5;"#)); // 줄의 둘째 글자, 앞이 식별자가 아니다
+    assert!(float_in(r#"cr"\"; let r = 0.5;"#)); // 줄 맨 앞의 C 원시 문자열
     assert!(float_in(r"let c = '\''; let r = 0.5;"));
     // 수명은 문자 리터럴이 아니다
     assert!(float_in("fn f<'a>(x: &'a u8) { let r = 0.5; }"));
