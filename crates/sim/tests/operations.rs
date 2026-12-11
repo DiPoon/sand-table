@@ -427,3 +427,318 @@ fn a_world_without_armies_steps() {
     idle(&mut engine, &mut state, 3);
     assert!(state.armies.is_empty());
 }
+
+// ---- A2: 공세와 물러나기 ----
+
+fn offensive(f: u8, army: ArmyId, lines: &[&[usize]]) -> Command {
+    command(
+        f,
+        Order::SetOffensiveLines {
+            army,
+            lines: lines
+                .iter()
+                .map(|line| line.iter().copied().map(p).collect())
+                .collect(),
+        },
+    )
+}
+
+fn execute(f: u8, army: ArmyId, executing: Execution, mode: Mode) -> Command {
+    command(
+        f,
+        Order::SetExecution {
+            army,
+            executing,
+            mode,
+        },
+    )
+}
+
+fn column(width: usize, height: usize, x: usize) -> Vec<usize> {
+    (0..height).map(|y| at(width, x, y)).collect()
+}
+
+/// 8×3 격자에 진영 1의 군 하나(사단 `n`개, 왼쪽 끝)를 두고, 전선을 x = 3에 긋는다.
+fn attacker(n: usize) -> (Engine, State, ArmyId) {
+    let mut world = halves(8, 3);
+    let a = add_army(&mut world, 0, "A");
+    for i in 0..n {
+        add_division(&mut world, 0, at(8, 0, i % 3), Some(a));
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(3);
+    step(&mut engine, &mut state, &[front(1, a, &column(8, 3, 3))]);
+    (engine, state, a)
+}
+
+/// 공세를 실행하면 첫 공세선까지 가서 차지한다. 다 차지하면 그 공세선이 목록에서 빠지고 전선
+/// 지키기로 돌아가며, 전선은 점령을 따라 거기 와 있다. 다음 공세선은 다시 실행해야 간다.
+#[test]
+fn an_offensive_takes_its_line_and_stops() {
+    let (mut engine, mut state, a) = attacker(6);
+    idle(&mut engine, &mut state, 40);
+    let first = column(8, 3, 5);
+    let second = column(8, 3, 6);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            offensive(1, a, &[&first, &second]),
+            execute(1, a, Execution::Offensive, Mode::Balanced),
+        ],
+    );
+    let mut ticks = 0;
+    while army(&state, a).executing == Execution::Offensive {
+        idle(&mut engine, &mut state, 1);
+        ticks += 1;
+        assert!(ticks < 200, "the offensive never ends");
+    }
+    for &q in &first {
+        assert_eq!(state.controller(p(q)), Some(faction(1)));
+    }
+    let now = army(&state, a);
+    assert_eq!(now.offensives.len(), 1, "the first line is done");
+    assert_eq!(
+        now.offensives[0],
+        second.iter().copied().map(p).collect::<Vec<_>>()
+    );
+    assert_eq!(front_of(&state, a), first, "the front came along");
+    // 두 번째 공세선은 아무도 차지하지 않는다.
+    idle(&mut engine, &mut state, 60);
+    for &q in &second {
+        assert_eq!(state.controller(p(q)), Some(faction(2)));
+    }
+    // 전선 지키기로 돌아가 새 전선에 선다.
+    for d in &state.divisions {
+        assert!(d.post.is_some_and(|q| first.contains(&q.index())));
+    }
+}
+
+/// 공세선이 없는데 공세를 실행하면 곧바로 끝난다.
+#[test]
+fn an_offensive_without_lines_ends_at_once() {
+    let (mut engine, mut state, a) = attacker(2);
+    step(
+        &mut engine,
+        &mut state,
+        &[execute(1, a, Execution::Offensive, Mode::Aggressive)],
+    );
+    assert_eq!(army(&state, a).executing, Execution::Hold);
+    assert_eq!(army(&state, a).mode, Mode::Aggressive);
+}
+
+/// 문턱(§5.5): 경로가 없는 사단은 조직력과 병력이 실행 방식의 문턱 이상일 때만 새로 출발한다.
+/// 신중의 조직력 문턱은 800, 공격적은 400이다.
+#[test]
+fn a_tired_division_waits_below_the_threshold() {
+    for (mode, sets_out) in [(Mode::Careful, false), (Mode::Aggressive, true)] {
+        let (mut engine, mut state, a) = attacker(1);
+        idle(&mut engine, &mut state, 80);
+        assert!(state.divisions[0].path.is_empty(), "it stands at its post");
+        state.divisions[0].org = 600;
+        let target = column(8, 3, 5);
+        step(
+            &mut engine,
+            &mut state,
+            &[
+                offensive(1, a, &[&target]),
+                execute(1, a, Execution::Offensive, mode),
+            ],
+        );
+        // 지연(4틱)이 끝나고 한 틱. 회복은 틱마다 10이라 아직 800에 닿지 않는다.
+        idle(&mut engine, &mut state, 4);
+        let d = &state.divisions[0];
+        assert!(d.post.is_some(), "{mode:?}: it has a post");
+        assert_eq!(!d.path.is_empty(), sets_out, "{mode:?}");
+    }
+}
+
+/// 명령 전달 지연(§5.8): 바꾼 명령이 적용된 틱부터 `order_delay`(4)틱 동안 군은 하던 일을
+/// 계속한다. 틱 1에 적용된 명령에는 지연이 없다.
+#[test]
+fn orders_wait_out_the_delay() {
+    let (mut engine, mut state, a) = attacker(3);
+    // 틱 1의 전선 명령은 곧바로 자리와 경로를 주었다.
+    assert_eq!(army(&state, a).ready_tick, 0);
+    assert!(state.divisions.iter().all(|d| !d.path.is_empty()));
+    idle(&mut engine, &mut state, 40);
+    let posts_before = posts(&state, a);
+
+    let target = column(8, 3, 5);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            offensive(1, a, &[&target]),
+            execute(1, a, Execution::Offensive, Mode::Balanced),
+        ],
+    );
+    let applied = state.tick;
+    assert_eq!(army(&state, a).ready_tick, applied + 4);
+    for _ in 0..3 {
+        idle(&mut engine, &mut state, 1);
+        assert_eq!(posts(&state, a), posts_before, "tick {}", state.tick);
+        assert!(state.divisions.iter().all(|d| d.path.is_empty()));
+    }
+    idle(&mut engine, &mut state, 1);
+    assert_eq!(state.tick, applied + 4);
+    assert!(state.divisions.iter().all(|d| !d.path.is_empty()));
+    for d in &state.divisions {
+        assert!(target.contains(&d.post.unwrap().index()));
+    }
+
+    // 내용이 같은 명령은 아무것도 바꾸지 않고 지연도 걸지 않는다.
+    let ready = army(&state, a).ready_tick;
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            offensive(1, a, &[&target]),
+            execute(1, a, Execution::Offensive, Mode::Balanced),
+        ],
+    );
+    assert_eq!(army(&state, a).ready_tick, ready);
+}
+
+/// 공세 중에 공세선을 바꾸면, 지연이 끝난 뒤 새 목표로 간다.
+#[test]
+fn a_new_offensive_line_turns_the_army() {
+    let (mut engine, mut state, a) = attacker(3);
+    idle(&mut engine, &mut state, 40);
+    let north = [at(8, 6, 0)];
+    let south = [at(8, 6, 2)];
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            offensive(1, a, &[&north]),
+            execute(1, a, Execution::Offensive, Mode::Balanced),
+        ],
+    );
+    idle(&mut engine, &mut state, 10);
+    assert!(state.divisions.iter().all(|d| d.post == Some(p(north[0]))));
+    step(&mut engine, &mut state, &[offensive(1, a, &[&south])]);
+    idle(&mut engine, &mut state, 4);
+    for d in &state.divisions {
+        assert_eq!(d.post, Some(p(south[0])));
+        assert_eq!(d.path.back().copied(), Some(p(south[0])), "{}", d.name);
+    }
+}
+
+/// 물러나기: 전선을 비우고 물러날 선으로 간다(자기 땅만 지나서). 전선 지키기로 돌아가면 다시
+/// 전선에 선다.
+#[test]
+fn falling_back_and_returning() {
+    let (mut engine, mut state, a) = attacker(3);
+    idle(&mut engine, &mut state, 40);
+    let rear = column(8, 3, 1);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            command(
+                1,
+                Order::SetFallbackLine {
+                    army: a,
+                    provinces: rear.iter().copied().map(p).collect(),
+                },
+            ),
+            execute(1, a, Execution::Fallback, Mode::Balanced),
+        ],
+    );
+    idle(&mut engine, &mut state, 60);
+    for d in &state.divisions {
+        assert!(rear.contains(&d.location.index()), "{} fell back", d.name);
+    }
+    assert_eq!(front_of(&state, a), column(8, 3, 3), "the front stays");
+    step(
+        &mut engine,
+        &mut state,
+        &[execute(1, a, Execution::Hold, Mode::Balanced)],
+    );
+    idle(&mut engine, &mut state, 60);
+    for d in &state.divisions {
+        assert_eq!(d.location.index(), 3 + 8 * (d.location.index() / 8));
+    }
+}
+
+/// 검증은 통제자를 보지 않는다(§5.12). 접수할 때 적의 것이던 프로빈스가 든 전선과, 적용하기
+/// 직전에 주인이 바뀐 프로빈스가 든 명령도 거부되지 않는다. 걸러지는 것은 적용한 뒤다.
+#[test]
+fn orders_survive_a_change_of_owner() {
+    let (mut engine, mut state, a) = attacker(1);
+    let line = [at(8, 3, 0), at(8, 4, 0)];
+    let order = front(1, a, &line);
+    assert_eq!(engine.validate(&state, &order), Ok(()));
+    // 접수한 뒤 적용하기 전에 (4,0)의 주인이 바뀐다.
+    state.provinces[at(8, 4, 0)].controller = Some(faction(1));
+    step(&mut engine, &mut state, &[order]);
+    assert_eq!(front_of(&state, a), [at(8, 4, 0)]);
+    let back = command(
+        1,
+        Order::SetFallbackLine {
+            army: a,
+            provinces: vec![p(at(8, 6, 1))],
+        },
+    );
+    assert_eq!(engine.validate(&state, &back), Ok(()));
+}
+
+/// 실행 방식(§5.5): 같은 공세를 신중과 공격적으로 치면 손실과 속도가 다르다. 공격적은 덜
+/// 회복하고도 다시 출발하므로 더 자주 친다(공격을 새로 시작하는 횟수가 많다). 신중은 드물게
+/// 세게 친다.
+#[test]
+fn careful_and_aggressive_differ() {
+    let run = |mode: Mode| {
+        let mut world = halves(8, 1);
+        let a = add_army(&mut world, 0, "A");
+        for _ in 0..2 {
+            add_division(&mut world, 0, at(8, 2, 0), Some(a));
+        }
+        for _ in 0..3 {
+            add_division(&mut world, 1, at(8, 4, 0), None);
+        }
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(9);
+        step(
+            &mut engine,
+            &mut state,
+            &[
+                front(1, a, &[at(8, 3, 0)]),
+                offensive(1, a, &[&[at(8, 4, 0)]]),
+                execute(1, a, Execution::Offensive, mode),
+            ],
+        );
+        let mut attacking = 0;
+        let mut before: Vec<bool> = vec![false; 2];
+        for _ in 0..400 {
+            idle(&mut engine, &mut state, 1);
+            let now: Vec<bool> = (1..=2)
+                .map(|id| {
+                    state
+                        .division(sim::DivisionId(id))
+                        .is_some_and(|d| d.attack_role.is_some())
+                })
+                .collect();
+            attacking += now.iter().zip(&before).filter(|(n, b)| **n && !**b).count();
+            before = now;
+        }
+        let strength: i32 = state
+            .divisions
+            .iter()
+            .filter(|d| d.army == Some(a))
+            .map(|d| d.strength)
+            .sum();
+        (attacking, strength)
+    };
+    let (careful_ticks, careful_strength) = run(Mode::Careful);
+    let (aggressive_ticks, aggressive_strength) = run(Mode::Aggressive);
+    assert!(
+        aggressive_ticks > careful_ticks,
+        "attacks started: aggressive {aggressive_ticks}, careful {careful_ticks}"
+    );
+    assert!(
+        aggressive_strength < careful_strength,
+        "strength left: aggressive {aggressive_strength}, careful {careful_strength}"
+    );
+}
