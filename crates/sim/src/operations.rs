@@ -179,6 +179,7 @@ fn check_stages(
     stages: &[Stage],
 ) -> Result<(), RejectReason> {
     let held = &state.armies[army].stages;
+    let stages = &as_held(held, stages);
     for (k, stage) in stages.iter().enumerate() {
         if held.contains(stage) {
             continue;
@@ -204,6 +205,24 @@ fn check_stages(
         }
     }
     Ok(())
+}
+
+/// 명령에 실린 단계를, 군이 가진 단계의 지금 종류로 읽는다: 본토의 지목으로 바뀐 단계
+/// ([`rename_pockets`])를 클라이언트가 아직 끊길 땅의 지목으로 알고 실어 보냈으면 가진 단계다.
+fn as_held(held: &[Stage], stages: &[Stage]) -> Vec<Stage> {
+    let renamed = |stage: &Stage| {
+        stage.kind == StageKind::Pocket && held.contains(&Stage::mainland(stage.provinces[0]))
+    };
+    stages
+        .iter()
+        .map(|stage| {
+            if renamed(stage) && !held.contains(stage) {
+                Stage::mainland(stage.provinces[0])
+            } else {
+                stage.clone()
+            }
+        })
+        .collect()
 }
 
 /// 검증을 통과한 군의 명령을 적용한다.
@@ -240,7 +259,8 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
         }
         Order::SetOffensiveLines { lines, .. } => {
             let army = &mut armies[index];
-            let changed = *lines != army.stages;
+            let lines = as_held(&army.stages, lines);
+            let changed = lines != army.stages;
             clear_stop_notice(army);
             // 맨 앞 단계의 내용(종류와 줄)이 바뀌었을 때만 구역을 다시 정한다. 뒤에 단계를 붙이거나
             // 뒤의 단계를 바꾸는 것으로는 구역이 그대로다(attack-lines-plan.md §5.2).
@@ -248,7 +268,7 @@ pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
                 army.area = None;
                 army.notice = None;
             }
-            army.stages.clone_from(lines);
+            army.stages = lines;
             (changed, false)
         }
         Order::SetFallbackLine {
@@ -893,8 +913,8 @@ fn rename_pockets(world: &World, state: &mut State, captures: &[Capture]) {
     {
         return;
     }
-    let now = area::control_of(state);
-    let mut before = now.clone();
+    let control = area::control_of(state);
+    let mut before = control.clone();
     for capture in captures {
         before[capture.province.index()] = capture.previous;
     }
@@ -908,15 +928,28 @@ fn rename_pockets(world: &World, state: &mut State, captures: &[Capture]) {
         if pockets.peek().is_none() {
             continue;
         }
-        let now = area::Lumps::new(world, &now, faction);
+        let now = area::Lumps::new(world, &control, faction);
         let before = area::Lumps::new(world, &before, faction);
         for army in pockets {
             for k in 0..army.stages.len() {
-                let stage = &mut army.stages[k];
-                if !waits_for_cut(stage) || !now.renamed(&before, stage.provinces[0]) {
+                if !waits_for_cut(&army.stages[k]) {
                     continue;
                 }
-                stage.kind = StageKind::Mainland;
+                // 치는 중인 단계는 정해 둔 땅에 남은 칸 모두로 본다: 지목한 칸은 이미 차지했을 수 있고,
+                // 땅이 여러 조각으로 갈렸을 수 있다([`broken`]도 남은 칸을 모두 본다).
+                let left: Vec<ProvinceId> = match &army.area {
+                    Some(area) if k == 0 => area
+                        .iter()
+                        .copied()
+                        .filter(|p| control[p.index()] != Some(faction))
+                        .collect(),
+                    _ => army.stages[k].provinces.clone(),
+                };
+                let still_cut = |&p: &ProvinceId| now.trapped(p) || now.renamed(&before, p);
+                if !left.iter().all(still_cut) || left.iter().all(|&p| now.trapped(p)) {
+                    continue;
+                }
+                army.stages[k].kind = StageKind::Mainland;
                 if k == 0 && army.waiting() {
                     // 기다리던 일이 이미 일어났다. 다음 2.2a에서 시작한다.
                     army.notice = None;

@@ -438,7 +438,10 @@ export class Game {
     if (!st || !a || province < 0 || !st.passable(province)) return null;
     const stages = this.plans.lines(a).stages;
     const views = this.viewArmies();
-    const sent = views.map((v, i) => ({ ...v, stages: this.plans.lines(this.store.armies[i]).stages }));
+    const sent = views.map((v, i) => {
+      const army = this.store.armies[i];
+      return { ...v, executing: this.plans.orders(army).executing, stages: this.plans.lines(army).stages };
+    });
     const found = pointAt(st, this.control(), this.store.factionId, views, sent, a.id, stages, province);
     return { kind: found.kind, area: "area" in found ? found.area : [], stages };
   }

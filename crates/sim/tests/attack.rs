@@ -1041,10 +1041,17 @@ fn the_pocket_left_behind_without_capitals() {
 }
 
 /// 갇힌 땅을 치는 중에 다른 군이 남은 본토(적의 수도)를 차지해도, 치던 땅이 "다시 열린" 것이 아니다.
-/// 수도가 있는 맵에서도 없는 맵에서도 그렇다.
+/// 수도가 있는 맵에서도 없는 맵에서도, 지목한 칸을 이미 차지했어도, 땅이 둘로 갈렸어도 그렇다.
 #[test]
 fn taking_the_mainland_does_not_call_off_a_running_pocket() {
-    for capital in [true, false] {
+    type Cell = (usize, usize);
+    let cases: [(bool, Cell, &[Cell]); 4] = [
+        (true, (7, 0), &[]),
+        (false, (7, 0), &[]),
+        (true, (5, 0), &[(5, 0)]),
+        (true, (9, 0), &[(8, 0), (8, 1)]),
+    ];
+    for (capital, pointed, taken) in cases {
         let mut world = if capital {
             halves_with_capital()
         } else {
@@ -1060,8 +1067,15 @@ fn taking_the_mainland_does_not_call_off_a_running_pocket() {
         run.idle(30);
         let (a, b) = (run.army, run.others[0]);
         let mut orders = Run::orders_for(b, vec![Stage::mainland(run.at((9, 5)))]).to_vec();
-        orders.extend(Run::orders_for(a, vec![Stage::pocket(run.at((7, 0)))]));
+        orders.extend(Run::orders_for(a, vec![Stage::pocket(run.at(pointed))]));
         run.step(orders);
+        run.idle(4);
+        assert_eq!(run.army().area.as_ref().map(Vec::len), Some(10));
+        // 치는 동안 먼저 차지한 칸들이라고 둔다.
+        for &cell in taken {
+            let p = run.at(cell);
+            run.state.provinces[p.index()].controller = ours;
+        }
         let start = run.state.tick;
         while !run.mine((9, 5)) {
             run.idle(1);
@@ -1069,9 +1083,30 @@ fn taking_the_mainland_does_not_call_off_a_running_pocket() {
         }
         assert!(!run.mine((9, 0)), "the pocket is still being taken");
         run.until_held(800);
-        assert_eq!(run.army().notice, None, "not called off");
+        assert_eq!(run.army().notice, None, "{pointed:?} called off");
         assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
     }
+}
+
+/// 이름만 본토가 되어 종류가 바뀐 단계를, 아직 그것을 모르는 클라이언트가 옛 종류로 실어 보내도 가진
+/// 단계로 본다: 거부하지 않고, 치던 땅을 비우지 않는다.
+#[test]
+fn a_renamed_pocket_sent_back_with_its_old_kind_is_the_held_one() {
+    let mut run = Run::build(halves_with_capital(), &[&[(4, 0), (4, 2), (4, 4)]], &[]);
+    run.idle(30);
+    let army = run.army;
+    let p = run.at((7, 4));
+    run.step(Run::orders_for(army, vec![Stage::mainland(p)]).to_vec());
+    run.idle(4);
+    let ground = run.army().area.clone();
+    assert!(ground.is_some());
+    let next = Stage::line(column(&run, 9));
+    run.step(vec![Order::SetOffensiveLines {
+        army,
+        lines: vec![Stage::pocket(p), next.clone()],
+    }]);
+    assert_eq!(run.army().stages, vec![Stage::mainland(p), next]);
+    assert_eq!(run.army().area, ground);
 }
 
 /// 적의 수도를 이미 차지했어도, 가둘 공세선이 지워진 지목은 남은 땅으로 진격하지 않고 멈춘다: 그 땅은

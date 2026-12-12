@@ -439,7 +439,8 @@ export function waitingOn(
  * done, `stages` being the army's with what was sent for it. The other armies count as the view has
  * them, as the server will see them. When orders sent to them and not applied yet (`sent`: the armies
  * with those laid over) would make it something else, it is "unsettled": ground a road just drawn is
- * to cut off must not be taken for the mainland.
+ * to cut off must not be taken for the mainland. An army whose first stage those change loses the
+ * ground set for the old one, as on the server.
  */
 export function pointAt(
   st: StaticInfo,
@@ -454,7 +455,11 @@ export function pointAt(
   const seen = (all: readonly ArmyStages[]) =>
     pocket(st, projection(st, control, faction, all, army, stages, stages.length), faction, province);
   const found = seen(armies);
-  return seen(sent).kind === found.kind ? found : { kind: "unsettled" };
+  const later = sent.map((a) => {
+    const now = armies.find((v) => v.id === a.id);
+    return sameStage(now?.stages[0], a.stages[0]) ? a : { ...a, area: null };
+  });
+  return seen(later).kind === found.kind ? found : { kind: "unsettled" };
 }
 
 /** What is wrong with a stage, if anything. */

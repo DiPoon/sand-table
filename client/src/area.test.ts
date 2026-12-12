@@ -136,6 +136,14 @@ describe("stages set one after another", () => {
     expect(point(view, sent, at(7, 2))).toEqual({ kind: "unsettled" }); // it will be ours
     expect(point(view, sent, at(7, 4)).kind).toBe("mainland"); // either way
     expect(point(sent, sent, at(7, 0)).kind).toBe("trapped");
+    // An army already attacking along another line, just given the road instead: the old line's ground does not count.
+    const other = [line(column(6)), column(5).concat(column(6))] as const;
+    const busy = [army(1), army(2, [other[0]], sorted(other[1]))];
+    const turned = [army(1), army(2, [road(2)], sorted(other[1]))];
+    expect(point(busy, turned, at(7, 0))).toEqual({ kind: "unsettled" });
+    // The same for the army pointing: its own first line changed, its old ground gone.
+    const own = (p: number) => pointAt(st, control, 1, busy, turned, 2, [road(2)], p);
+    expect(own(at(7, 0)).kind).toBe("trapped");
     // Taking the road back, sent but not applied: it would no longer be cut off.
     expect(point(sent, view, at(7, 0))).toEqual({ kind: "unsettled" });
   });
