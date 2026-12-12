@@ -5,19 +5,17 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::area::{Control, expand};
-use crate::id::{ArmyId, FactionId, ProvinceId};
+use crate::id::{FactionId, ProvinceId};
 use crate::state::{Front, FrontKind, State, Task};
 use crate::world::World;
 
 /// 이동 단계에서 통제자가 바뀐 프로빈스 하나.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Capture {
-    /// 프로빈스. 이 값으로 정렬해 번호 순으로 본다.
+    /// 통제자가 바뀐 프로빈스.
     pub province: ProvinceId,
     /// 그 전의 통제자.
     pub previous: Option<FactionId>,
-    /// 점령한 사단의 군. 군에 들지 않은 사단이 점령했으면 `None`이다.
-    pub army: Option<ArmyId>,
 }
 
 /// 한 틱 전후의 통제권. 모든 군단은 같은 판 두 개를 읽는다.
@@ -133,12 +131,18 @@ pub(crate) fn advance(
     for &p in &front.current {
         let neighbours = &world.province(p).edges;
         if after[p.index()] != Some(faction) {
+            let start = edge.len();
             edge.extend(
                 neighbours
                     .iter()
                     .map(|e| e.to)
                     .filter(|n| after[n.index()] == Some(faction) && world.passable(*n)),
             );
+            // 물러날 아군 이웃이 없는 구간도 마지막 위치를 기억한다. 이 칸은
+            // 아군이 돌아오기 전까지 배치나 공격의 출발점이 될 수 없다.
+            if edge.len() == start {
+                edge.push(p);
+            }
         } else if !contact(before, p)
             || contact(after, p)
             || !neighbours.iter().any(|e| advancing[e.to.index()])

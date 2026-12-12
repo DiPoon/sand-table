@@ -17,8 +17,7 @@ use crate::state::{Assignment, State};
 use crate::world::World;
 use alloc::vec::Vec;
 
-/// 단계 2.3을 진행한다. 통제자가 바뀐 프로빈스와 점령한 사단의 군을 `captures`에 적는다
-/// (전선이 따라가려면 누가 점령했는지 알아야 한다. operations-plan.md §9).
+/// 단계 2.3을 진행한다. 전선 갱신에 필요한 통제권 변경을 이동 순서대로 기록한다.
 pub(crate) fn run(
     world: &World,
     state: &mut State,
@@ -103,7 +102,6 @@ pub(crate) fn run(
                 captures.push(Capture {
                     province: next,
                     previous: province.controller,
-                    army: division.army,
                 });
                 province.controller = Some(division.faction);
             }

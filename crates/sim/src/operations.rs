@@ -278,9 +278,17 @@ impl RouteCheck {
             Assignment::Recover => {
                 !ours(post)
                     && lost_fixed(army, ours).is_some_and(|front| {
+                        // 같은 틱에 앞선 사단이 길을 열었다면 불필요해진 중간 적지로
+                        // 진입하지 않는다. 현재 위치와 실제 통제권으로만 다시 판정한다.
                         !captures
                             .iter()
-                            .any(|capture| front.original.binary_search(&capture.province).is_ok())
+                            .any(|c| c.previous == Some(army.faction) || ours(c.province))
+                            || placement::recovery_step(
+                                world,
+                                front,
+                                core::iter::once(division.location),
+                                ours,
+                            ) == Some(post)
                     })
             }
             Assignment::Occupy => {

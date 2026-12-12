@@ -144,8 +144,15 @@ impl Deployment<'_> {
             return (Assignment::Rally, vec![*p], false);
         }
         if let Some(front) = lost_fixed(army, ours) {
-            let origins = troops.iter().map(|&i| divisions[i].location);
-            let step = recovery_step(self.world, front, origins, ours);
+            // 병력이나 조직력이 부족한 사단의 짧은 경로가 다른 구간의 수복까지
+            // 가로막지 않게 한다. 출발 가능한 길이 없으면 회복 대기와 단절을 구별한다.
+            let origins = troops.iter().map(|&i| &divisions[i]);
+            let prepared = origins.clone().filter(|d| {
+                ready(self.world, army, self.effects, d)
+                    || (d.assignment == Assignment::Recover && !d.path.is_empty())
+            });
+            let step = recovery_step(self.world, front, prepared.map(|d| d.location), ours)
+                .or_else(|| recovery_step(self.world, front, origins.map(|d| d.location), ours));
             let paused = army.running && matches!(army.queue.first(), Some(Task::Occupy(_)));
             return (Assignment::Recover, step.into_iter().collect(), paused);
         }
@@ -377,7 +384,7 @@ fn quotas(
 /// 잃은 고정 전선까지 가는 데 필요한 첫 적지 한 칸. 모든 사단에서 동시에 다익스트라
 /// 탐색을 시작한다. 통과할 적지 수, 총 이동 비용, 프로빈스 번호 순으로 비교한다.
 /// 중간 칸은 유지 목표에 넣지 않으며 점령하면 바뀐 전황으로 다시 계산한다.
-fn recovery_step(
+pub(super) fn recovery_step(
     world: &World,
     front: &Front,
     origins: impl Iterator<Item = ProvinceId>,

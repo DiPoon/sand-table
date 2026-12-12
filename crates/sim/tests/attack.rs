@@ -716,3 +716,71 @@ fn elimination_preserves_the_plan_and_reports_no_divisions() {
     assert_eq!(game.a().queue, [occupy(&[1])]);
     assert!(game.a().front.is_some());
 }
+
+/// 고립된 한 칸을 잃어도 임무를 잊거나 그 자리를 스스로 수복하지 않는다.
+/// 같은 진영의 직접 이동으로 다시 접경이 열리면 원래 목표만 공격한다.
+#[test]
+fn isolated_tracking_section_waits_for_contact_and_resumes() {
+    let mut world = field(4, 1, &[]);
+    world.initial_control[1] = Some(enemy());
+    world.initial_control[2] = Some(ours());
+    add_division(&mut world, 1, 3, None);
+    add_division(&mut world, 0, 0, Some(A));
+    add_division(&mut world, 0, 0, None);
+    let mut game = Game::new(world);
+    game.step(&[
+        queue(A, front(FrontKind::Tracking, &[2])),
+        queue(A, occupy(&[3])),
+        start(A),
+        direct(enemy(), 1, 2),
+    ]);
+    game.step(&[direct(enemy(), 1, 3)]);
+    game.idle(10);
+    assert_eq!(game.a().wait, Some(Wait::CutOff));
+    assert!(!game.mine(1) && !game.mine(2));
+    assert_eq!(game.a().front.as_ref().unwrap().current, [p(2)]);
+    // 적 사단은 다른 전투로 사라졌다.
+    game.state.divisions.remove(0);
+    game.step(&[direct(ours(), 3, 1)]);
+    game.step(&[direct(ours(), 3, 2)]);
+    game.idle(6);
+    assert!(game.mine(3) && game.a().queue.is_empty());
+}
+
+#[test]
+fn a_depleted_division_cannot_block_another_sections_recovery() {
+    let mut world = field(4, 1, &[0, 3]);
+    world.initial_control[3] = Some(ours());
+    let mut game = Game::new(world);
+    game.state.armies[0].front = Some(Front::new(FrontKind::Fixed, &cells(&[1, 2])));
+    game.state.armies[0].redeploy = true;
+    game.state.provinces[1].controller = Some(enemy());
+    game.state.divisions[0].strength = 1;
+    game.step(&[]);
+    assert!(game.mine(2));
+    assert!(!game.mine(1));
+    game.idle(3);
+    assert!(game.mine(1));
+}
+
+#[test]
+fn newly_opened_friendly_path_prevents_a_redundant_recovery_attack() {
+    let mut world = field(3, 2, &[]);
+    world.initial_control = vec![
+        Some(ours()),
+        Some(enemy()),
+        Some(enemy()),
+        Some(enemy()),
+        Some(ours()),
+        Some(ours()),
+    ];
+    add_division(&mut world, 0, 4, None);
+    add_division(&mut world, 0, 0, Some(A));
+    let mut game = Game::new(world);
+    game.state.armies[0].front = Some(Front::new(FrontKind::Fixed, &[p(2)]));
+    game.state.armies[0].redeploy = true;
+    game.step(&[direct(ours(), 1, 3)]);
+    assert!(game.mine(3) && !game.mine(1));
+    game.idle(8);
+    assert!(game.mine(2) && !game.mine(1));
+}
