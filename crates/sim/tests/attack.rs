@@ -1107,6 +1107,24 @@ fn a_renamed_pocket_sent_back_with_its_old_kind_is_the_held_one() {
     }]);
     assert_eq!(run.army().stages, vec![Stage::mainland(p), next]);
     assert_eq!(run.army().area, ground);
+    // 같은 칸의 본토의 지목도 실려 있으면 끊길 땅의 지목은 새로 지목한 것이다: 종류를 바꾸지 않는다.
+    let list = vec![
+        Stage::mainland(p),
+        road_two(&run),
+        Stage::pocket(run.at((7, 0))),
+    ];
+    let again = [list.clone(), vec![Stage::pocket(p)]].concat();
+    let order = command(Order::SetOffensiveLines { army, lines: again });
+    assert_eq!(
+        run.engine.validate(&run.state, &order),
+        Err(sim::RejectReason::NotTrapped),
+        "not read as the mainland it holds"
+    );
+    run.step(vec![Order::SetOffensiveLines {
+        army,
+        lines: list.clone(),
+    }]);
+    assert_eq!(run.army().stages, list);
 }
 
 /// 적의 수도를 이미 차지했어도, 가둘 공세선이 지워진 지목은 남은 땅으로 진격하지 않고 멈춘다: 그 땅은

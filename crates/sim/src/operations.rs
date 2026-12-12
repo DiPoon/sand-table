@@ -209,18 +209,19 @@ fn check_stages(
 
 /// 명령에 실린 단계를, 군이 가진 단계의 지금 종류로 읽는다: 본토의 지목으로 바뀐 단계
 /// ([`rename_pockets`])를 클라이언트가 아직 끊길 땅의 지목으로 알고 실어 보냈으면 가진 단계다.
+/// 같은 칸의 본토의 지목도 함께 실려 있으면 클라이언트가 새 종류를 아는 것이므로, 끊길 땅의 지목은
+/// 새 지목이라 그대로 둔다.
 fn as_held(held: &[Stage], stages: &[Stage]) -> Vec<Stage> {
-    let renamed = |stage: &Stage| {
-        stage.kind == StageKind::Pocket && held.contains(&Stage::mainland(stage.provinces[0]))
-    };
     stages
         .iter()
         .map(|stage| {
-            if renamed(stage) && !held.contains(stage) {
-                Stage::mainland(stage.provinces[0])
-            } else {
-                stage.clone()
+            if stage.kind == StageKind::Pocket && !held.contains(stage) {
+                let renamed = Stage::mainland(stage.provinces[0]);
+                if held.contains(&renamed) && !stages.contains(&renamed) {
+                    return renamed;
+                }
             }
+            stage.clone()
         })
         .collect()
 }
