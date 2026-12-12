@@ -11,9 +11,8 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Notice,
-    Order, Province, ProvinceId, Region, River, Stage, StageKind, Stop, Terrain, UnitType,
-    UnitTypeId, Wait, World,
+    ArmyId, Commander, CommanderId, DivisionId, Edge, Faction, FactionId, Front, FrontKind, Order,
+    Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -31,7 +30,7 @@ pub fn faction_number(faction: Option<FactionId>) -> u32 {
 pub fn static_data(world: &World) -> pb::StaticData {
     let World {
         scenario: _, // 클라이언트는 시나리오의 이름을 쓰지 않는다
-        rules: _,    // 규칙의 상수는 서버만 쓴다
+        rules,       // 대기열 한도만 화면에서 쓴다
         terrains,
         unit_types,
         provinces,
@@ -59,6 +58,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         factions: factions.iter().map(faction_message).collect(),
         states: regions.iter().map(region_message).collect(),
         commanders: commanders.iter().map(commander_message).collect(),
+        max_queued: rules.operations.max_queued,
     }
 }
 
@@ -83,44 +83,6 @@ fn commander_message(commander: &Commander) -> pb::Commander {
     }
 }
 
-/// 실행을 와이어의 값으로.
-pub fn execution_message(executing: Execution) -> pb::Execution {
-    match executing {
-        Execution::Hold => pb::Execution::Hold,
-        Execution::Offensive => pb::Execution::Offensive,
-        Execution::Fallback => pb::Execution::Fallback,
-    }
-}
-
-/// 와이어의 실행. 모르는 값과 `UNSPECIFIED`는 `None`이다.
-pub fn execution_from_message(value: i32) -> Option<Execution> {
-    match pb::Execution::try_from(value).ok()? {
-        pb::Execution::Unspecified => None,
-        pb::Execution::Hold => Some(Execution::Hold),
-        pb::Execution::Offensive => Some(Execution::Offensive),
-        pb::Execution::Fallback => Some(Execution::Fallback),
-    }
-}
-
-/// 실행 방식을 와이어의 값으로.
-pub fn mode_message(mode: Mode) -> pb::ExecutionMode {
-    match mode {
-        Mode::Careful => pb::ExecutionMode::Careful,
-        Mode::Balanced => pb::ExecutionMode::Balanced,
-        Mode::Aggressive => pb::ExecutionMode::Aggressive,
-    }
-}
-
-/// 와이어의 실행 방식. 모르는 값과 `UNSPECIFIED`는 `None`이다.
-pub fn mode_from_message(value: i32) -> Option<Mode> {
-    match pb::ExecutionMode::try_from(value).ok()? {
-        pb::ExecutionMode::Unspecified => None,
-        pb::ExecutionMode::Careful => Some(Mode::Careful),
-        pb::ExecutionMode::Balanced => Some(Mode::Balanced),
-        pb::ExecutionMode::Aggressive => Some(Mode::Aggressive),
-    }
-}
-
 fn ids(line: &[ProvinceId]) -> Vec<u32> {
     line.iter().map(|p| p.0).collect()
 }
@@ -129,98 +91,134 @@ fn provinces(line: &[u32]) -> Vec<ProvinceId> {
     line.iter().copied().map(ProvinceId).collect()
 }
 
+fn front_kind(kind: FrontKind) -> pb::TaskKind {
+    match kind {
+        FrontKind::Tracking => pb::TaskKind::Tracking,
+        FrontKind::Fixed => pb::TaskKind::Fixed,
+    }
+}
+
+/// 전선은 처음 그은 칸과 현재 지킬 칸을 모두 보낸다.
+pub fn front_message(front: &Front) -> pb::Front {
+    let Front {
+        kind,
+        original,
+        current,
+    } = front;
+    pb::Front {
+        kind: i32::from(front_kind(*kind)),
+        original: ids(original),
+        current: ids(current),
+    }
+}
+
+fn front_from_message(message: &pb::Front) -> Result<Front, WireError> {
+    let pb::Front {
+        kind,
+        original,
+        current,
+    } = message;
+    let kind = match pb::TaskKind::try_from(*kind) {
+        Ok(pb::TaskKind::Tracking) => FrontKind::Tracking,
+        Ok(pb::TaskKind::Fixed) => FrontKind::Fixed,
+        _ => return Err(WireError("army front kind")),
+    };
+    Ok(Front {
+        kind,
+        original: provinces(original),
+        current: provinces(current),
+    })
+}
+
+/// 명령과 군 뷰에 공통으로 쓰는 작업 하나.
+pub fn task_message(task: &Task) -> pb::Task {
+    let (kind, provinces) = match task {
+        Task::Front { kind, provinces } => (front_kind(*kind), ids(provinces)),
+        Task::Occupy(targets) => (pb::TaskKind::Occupy, ids(targets)),
+        Task::Rally(point) => (pb::TaskKind::Rally, vec![point.0]),
+    };
+    pb::Task {
+        kind: i32::from(kind),
+        provinces,
+    }
+}
+
+/// 집결지는 한 칸이어야 한다. 프로빈스 번호 0과 비어 있는 목록을 가린다.
+fn task_from_message(message: &pb::Task) -> Option<Task> {
+    let pb::Task {
+        kind,
+        provinces: cells,
+    } = message;
+    match pb::TaskKind::try_from(*kind).ok()? {
+        pb::TaskKind::Unspecified => None,
+        pb::TaskKind::Tracking => Some(Task::Front {
+            kind: FrontKind::Tracking,
+            provinces: provinces(cells),
+        }),
+        pb::TaskKind::Fixed => Some(Task::Front {
+            kind: FrontKind::Fixed,
+            provinces: provinces(cells),
+        }),
+        pb::TaskKind::Occupy => Some(Task::Occupy(provinces(cells))),
+        pb::TaskKind::Rally => {
+            let [point] = cells.as_slice() else {
+                return None;
+            };
+            Some(Task::Rally(ProvinceId(*point)))
+        }
+    }
+}
+
+fn wait_message(wait: Option<Wait>) -> pb::Wait {
+    match wait {
+        None => pb::Wait::Unspecified,
+        Some(Wait::Start) => pb::Wait::Start,
+        Some(Wait::FrontLost) => pb::Wait::FrontLost,
+        Some(Wait::CutOff) => pb::Wait::CutOff,
+        Some(Wait::NoPath) => pb::Wait::NoPath,
+        Some(Wait::NoDivisions) => pb::Wait::NoDivisions,
+        Some(Wait::Partial) => pb::Wait::Partial,
+        Some(Wait::Recovering) => pb::Wait::Recovering,
+    }
+}
+
+fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
+    Ok(
+        match pb::Wait::try_from(value).map_err(|_| WireError("army wait"))? {
+            pb::Wait::Unspecified => None,
+            pb::Wait::Start => Some(Wait::Start),
+            pb::Wait::FrontLost => Some(Wait::FrontLost),
+            pb::Wait::CutOff => Some(Wait::CutOff),
+            pb::Wait::NoPath => Some(Wait::NoPath),
+            pb::Wait::NoDivisions => Some(Wait::NoDivisions),
+            pb::Wait::Partial => Some(Wait::Partial),
+            pb::Wait::Recovering => Some(Wait::Recovering),
+        },
+    )
+}
+
 /// 군 하나의 뷰.
 pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
     let ArmyView {
         id,
         name,
         commander,
-        executing,
-        mode,
         ready_tick,
         front,
-        stages,
-        fallback,
-        area,
-        notice,
+        queue,
+        running,
+        wait,
     } = army;
     pb::ArmyView {
         id: id.0,
         name: name.clone(),
         commander: commander.map_or(0, |c| u32::from(c.get())),
-        executing: i32::from(execution_message(*executing)),
-        mode: i32::from(mode_message(*mode)),
         ready_tick: *ready_tick,
-        front: ids(front),
-        offensives: stages.iter().map(stage_message).collect(),
-        fallback: ids(fallback),
-        area: area.as_deref().map(|area| pb::ProvinceLine {
-            provinces: ids(area),
-            kind: i32::from(pb::LineKind::Unspecified),
-        }),
-        notice: i32::from(notice_message(*notice)),
+        front: front.as_ref().map(front_message),
+        queue: queue.iter().map(task_message).collect(),
+        running: *running,
+        wait: i32::from(wait_message(*wait)),
     }
-}
-
-/// 군의 알림을 와이어의 값으로. 없으면 `UNSPECIFIED`다.
-pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
-    match notice {
-        None => pb::ArmyNotice::Unspecified,
-        Some(Notice::Stopped(Stop::LineCut)) => pb::ArmyNotice::StoppedLineCut,
-        Some(Notice::Waiting(Wait::NotTrapped)) => pb::ArmyNotice::WaitingNotTrapped,
-        Some(Notice::Stopped(Stop::Reopened)) => pb::ArmyNotice::StoppedReopened,
-        Some(Notice::Waiting(Wait::LineNotReady)) => pb::ArmyNotice::WaitingLineNotReady,
-        Some(Notice::Stopped(Stop::CutOff)) => pb::ArmyNotice::StoppedCutOff,
-        Some(Notice::Stopped(Stop::Untrappable)) => pb::ArmyNotice::StoppedUntrappable,
-    }
-}
-
-/// [`notice_message`]의 반대. 모르는 값이면 `Err`다.
-fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
-    match pb::ArmyNotice::try_from(value).map_err(|_| WireError("army notice"))? {
-        pb::ArmyNotice::Unspecified => Ok(None),
-        pb::ArmyNotice::StoppedLineCut => Ok(Some(Notice::Stopped(Stop::LineCut))),
-        pb::ArmyNotice::WaitingNotTrapped => Ok(Some(Notice::Waiting(Wait::NotTrapped))),
-        pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Stopped(Stop::Reopened))),
-        pb::ArmyNotice::WaitingLineNotReady => Ok(Some(Notice::Waiting(Wait::LineNotReady))),
-        pb::ArmyNotice::StoppedCutOff => Ok(Some(Notice::Stopped(Stop::CutOff))),
-        pb::ArmyNotice::StoppedUntrappable => Ok(Some(Notice::Stopped(Stop::Untrappable))),
-    }
-}
-
-/// 단계의 종류를 와이어의 값으로(attack-lines-plan.md §5.10: 와이어는 1 공세선, 2 지역 점령(끊길 땅),
-/// 3 지역 점령(본토)).
-pub fn line_kind_message(kind: StageKind) -> pb::LineKind {
-    match kind {
-        StageKind::Line => pb::LineKind::Line,
-        StageKind::Pocket => pb::LineKind::Pocket,
-        StageKind::Mainland => pb::LineKind::Mainland,
-    }
-}
-
-/// [`line_kind_message`]의 반대. 모르는 값이나 `UNSPECIFIED`면 `None`이다.
-pub fn line_kind_from_message(value: i32) -> Option<StageKind> {
-    match pb::LineKind::try_from(value).ok()? {
-        pb::LineKind::Unspecified => None,
-        pb::LineKind::Line => Some(StageKind::Line),
-        pb::LineKind::Pocket => Some(StageKind::Pocket),
-        pb::LineKind::Mainland => Some(StageKind::Mainland),
-    }
-}
-
-fn stage_message(stage: &Stage) -> pb::ProvinceLine {
-    pb::ProvinceLine {
-        provinces: ids(&stage.provinces),
-        kind: i32::from(line_kind_message(stage.kind)),
-    }
-}
-
-/// 와이어의 단계. 종류가 모르는 값이나 `UNSPECIFIED`면 `None`이다.
-fn stage_from_message(line: &pb::ProvinceLine) -> Option<Stage> {
-    Some(Stage {
-        kind: line_kind_from_message(line.kind)?,
-        provinces: provinces(&line.provinces),
-    })
 }
 
 fn terrain_message(terrain: &Terrain) -> pb::Terrain {
@@ -473,8 +471,7 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
 }
 
 /// 와이어의 명령을 코어의 명령 내용으로 바꾼다. 해석할 수 없으면 `None`이다: 명령의 종류가
-/// 비었거나, 실행과 실행 방식이 모르는 값이거나 `UNSPECIFIED`이거나, 지휘관 번호가 지휘관
-/// 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
+/// 비었거나, 작업이 없거나 잘못됐거나, 지휘관 번호가 지휘관 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
 ///
 /// 번호의 범위는 보지 않는다. 없는 사단, 군, 프로빈스, 지휘관은 엔진의 검증이 거부한다.
 pub fn order_from_message(command: &pb::Command) -> Option<Order> {
@@ -487,37 +484,12 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             division: DivisionId(*division_id),
             destination: ProvinceId(*destination),
         },
-        Cmd::SetFrontLine(pb::SetFrontLine {
-            army_id,
-            provinces: line,
-        }) => Order::SetFrontLine {
+        Cmd::QueueOrder(pb::QueueOrder { army_id, task }) => Order::Queue {
             army: ArmyId(*army_id),
-            provinces: provinces(line),
+            task: task_from_message(task.as_ref()?)?,
         },
-        Cmd::SetOffensiveLines(pb::SetOffensiveLines { army_id, lines }) => {
-            Order::SetOffensiveLines {
-                army: ArmyId(*army_id),
-                lines: lines
-                    .iter()
-                    .map(stage_from_message)
-                    .collect::<Option<_>>()?,
-            }
-        }
-        Cmd::SetFallbackLine(pb::SetFallbackLine {
-            army_id,
-            provinces: line,
-        }) => Order::SetFallbackLine {
+        Cmd::StartOperations(pb::StartOperations { army_id }) => Order::Start {
             army: ArmyId(*army_id),
-            provinces: provinces(line),
-        },
-        Cmd::SetExecution(pb::SetExecution {
-            army_id,
-            executing,
-            mode,
-        }) => Order::SetExecution {
-            army: ArmyId(*army_id),
-            executing: execution_from_message(*executing)?,
-            mode: mode_from_message(*mode)?,
         },
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
@@ -541,27 +513,11 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             division_id: division.0,
             destination: destination.0,
         }),
-        Order::SetFrontLine { army, provinces } => Cmd::SetFrontLine(pb::SetFrontLine {
+        Order::Queue { army, task } => Cmd::QueueOrder(pb::QueueOrder {
             army_id: army.0,
-            provinces: ids(provinces),
+            task: Some(task_message(task)),
         }),
-        Order::SetOffensiveLines { army, lines } => Cmd::SetOffensiveLines(pb::SetOffensiveLines {
-            army_id: army.0,
-            lines: lines.iter().map(stage_message).collect(),
-        }),
-        Order::SetFallbackLine { army, provinces } => Cmd::SetFallbackLine(pb::SetFallbackLine {
-            army_id: army.0,
-            provinces: ids(provinces),
-        }),
-        Order::SetExecution {
-            army,
-            executing,
-            mode,
-        } => Cmd::SetExecution(pb::SetExecution {
-            army_id: army.0,
-            executing: i32::from(execution_message(*executing)),
-            mode: i32::from(mode_message(*mode)),
-        }),
+        Order::Start { army } => Cmd::StartOperations(pb::StartOperations { army_id: army.0 }),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),
@@ -650,32 +606,26 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         id,
         name,
         commander,
-        executing,
-        mode,
         ready_tick,
         front,
-        offensives,
-        fallback,
-        area,
-        notice,
+        queue,
+        running,
+        wait,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
     Ok(ArmyView {
         id: ArmyId(*id),
         name: name.clone(),
         commander: CommanderId::new(commander),
-        executing: execution_from_message(*executing).ok_or(WireError("army execution"))?,
-        mode: mode_from_message(*mode).ok_or(WireError("army mode"))?,
         ready_tick: *ready_tick,
-        front: provinces(front),
-        stages: offensives
+        front: front.as_ref().map(front_from_message).transpose()?,
+        queue: queue
             .iter()
-            .map(stage_from_message)
+            .map(task_from_message)
             .collect::<Option<_>>()
-            .ok_or(WireError("army stage kind"))?,
-        fallback: provinces(fallback),
-        area: area.as_ref().map(|line| provinces(&line.provinces)),
-        notice: notice_from_message(*notice)?,
+            .ok_or(WireError("army task"))?,
+        running: *running,
+        wait: wait_from_message(*wait)?,
     })
 }
 

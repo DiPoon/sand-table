@@ -8,14 +8,16 @@
 
 use std::path::Path;
 
+use prost::Message as _;
+
 use proto::convert::{
     delta_from_message, delta_message, order_from_message, order_message, snapshot_message,
     static_data, view_from_message,
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, Execution, FactionId, Mode, Order, ProvinceId, Stage,
-    UnitTypeId,
+    ArmyId, CommanderId, DivisionId, FactionId, Front, FrontKind, Order, ProvinceId, Task,
+    UnitTypeId, Wait,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -43,21 +45,28 @@ fn division(id: u32, own: bool) -> DivisionView {
     }
 }
 
-fn army(id: u32, executing: Execution, mode: Mode) -> ArmyView {
+fn army(id: u32, wait: Option<Wait>) -> ArmyView {
     let p = ProvinceId;
     ArmyView {
         id: ArmyId(id),
         name: format!("Army {id}"),
         commander: CommanderId::new(23),
-        executing,
-        mode,
         ready_tick: 24,
-        front: vec![p(25), p(26)],
-        stages: vec![Stage::line(vec![p(27)]), Stage::pocket(p(28))],
-        fallback: vec![p(30), p(31)],
-        // 구역은 있을 때와 없을 때가 모두 와이어를 오가야 한다.
-        area: (id % 2 == 1).then(|| vec![p(32), p(33)]),
-        notice: (id % 2 == 1).then_some(sim::Notice::Stopped(sim::Stop::Reopened)),
+        front: (id % 2 == 1).then(|| Front {
+            kind: FrontKind::Tracking,
+            original: vec![p(25), p(26)],
+            current: vec![p(26), p(27)],
+        }),
+        queue: vec![
+            Task::Rally(p(0)),
+            Task::Front {
+                kind: FrontKind::Fixed,
+                provinces: vec![p(29), p(28)],
+            },
+            Task::Occupy(vec![p(30), p(31)]),
+        ],
+        running: id % 2 == 1,
+        wait,
     }
 }
 
@@ -75,13 +84,28 @@ fn a_view_survives_the_wire() {
         tick: 11,
         provinces: vec![province(1), province(0), province(2)],
         divisions: vec![division(12, true), division(13, false)],
-        armies: vec![
-            army(32, Execution::Offensive, Mode::Careful),
-            army(33, Execution::Fallback, Mode::Aggressive),
-        ],
+        armies: vec![army(32, None), army(33, Some(Wait::NoPath))],
         faction: FactionView { reserve: 35 },
     };
-    assert_eq!(view_from_message(&snapshot_message(&view)).unwrap(), view);
+    let bytes = snapshot_message(&view).encode_to_vec();
+    let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
+    assert_eq!(view_from_message(&snapshot).unwrap(), view);
+    for bad in [
+        0,
+        i32::from(pb::TaskKind::Occupy),
+        i32::from(pb::TaskKind::Rally),
+        99,
+    ] {
+        let mut broken = snapshot.clone();
+        broken.armies[1].front.as_mut().unwrap().kind = bad;
+        assert!(view_from_message(&broken).is_err());
+    }
+    let mut broken = snapshot.clone();
+    broken.armies[0].queue[0].provinces.clear();
+    assert!(view_from_message(&broken).is_err());
+    let mut broken = snapshot;
+    broken.armies[1].wait = 99;
+    assert!(view_from_message(&broken).is_err());
 }
 
 #[test]
@@ -103,7 +127,7 @@ fn a_delta_survives_the_wire() {
                 reason: RemoveReason::OutOfSight,
             },
         ],
-        armies: vec![army(34, Execution::Hold, Mode::Balanced)],
+        armies: vec![army(34, Some(Wait::NoDivisions))],
         faction: Some(FactionView { reserve: 36 }),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
@@ -161,29 +185,34 @@ fn a_move_order_comes_off_the_wire() {
     assert_eq!(order_from_message(&empty), None);
 }
 
-/// 군에 내리는 명령 여섯이 와이어를 오간다. 실행과 실행 방식의 `UNSPECIFIED`나 모르는 값,
-/// 지휘관 번호의 폭을 넘는 값은 해석할 수 없는 명령이다.
+/// 작업 종류와 대기열의 명령을 실제 protobuf 바이트까지 왕복시킨다.
 #[test]
 fn operation_orders_survive_the_wire() {
     let p = ProvinceId;
     let orders = [
-        Order::SetFrontLine {
+        Order::Queue {
             army: ArmyId(1),
-            provinces: vec![p(2), p(3)],
+            task: Task::Front {
+                kind: FrontKind::Tracking,
+                provinces: vec![p(3), p(2)],
+            },
         },
-        Order::SetOffensiveLines {
+        Order::Queue {
             army: ArmyId(4),
-            lines: vec![Stage::line(vec![p(5)]), Stage::pocket(p(6))],
+            task: Task::Front {
+                kind: FrontKind::Fixed,
+                provinces: vec![p(5)],
+            },
         },
-        Order::SetFallbackLine {
-            army: ArmyId(8),
-            provinces: vec![p(9), p(10)],
+        Order::Queue {
+            army: ArmyId(6),
+            task: Task::Occupy(vec![p(7), p(8)]),
         },
-        Order::SetExecution {
-            army: ArmyId(11),
-            executing: Execution::Fallback,
-            mode: Mode::Careful,
+        Order::Queue {
+            army: ArmyId(9),
+            task: Task::Rally(p(0)),
         },
+        Order::Start { army: ArmyId(11) },
         Order::SetCommander {
             army: ArmyId(12),
             commander: CommanderId::new(13),
@@ -199,20 +228,28 @@ fn operation_orders_survive_the_wire() {
             client_seq: 1,
             cmd: Some(order_message(&order)),
         };
-        assert_eq!(order_from_message(&command), Some(order));
+        let bytes = command.encode_to_vec();
+        let message = pb::Command::decode(&bytes[..]).unwrap();
+        assert_eq!(order_from_message(&message), Some(order));
     }
-    let execution = |executing, mode| pb::Command {
+}
+
+#[test]
+fn malformed_operation_orders_are_refused() {
+    let queue = |task| pb::Command {
         client_seq: 1,
-        cmd: Some(pb::command::Cmd::SetExecution(pb::SetExecution {
+        cmd: Some(pb::command::Cmd::QueueOrder(pb::QueueOrder {
             army_id: 1,
-            executing,
-            mode,
+            task,
         })),
     };
-    assert_eq!(order_from_message(&execution(0, 1)), None);
-    assert_eq!(order_from_message(&execution(1, 0)), None);
-    assert_eq!(order_from_message(&execution(9, 1)), None);
-    assert!(order_from_message(&execution(1, 1)).is_some());
+    assert_eq!(order_from_message(&queue(None)), None);
+    for (kind, provinces) in [(0, vec![0]), (5, vec![1]), (4, vec![]), (4, vec![1, 2])] {
+        assert_eq!(
+            order_from_message(&queue(Some(pb::Task { kind, provinces }))),
+            None
+        );
+    }
     let commander = pb::Command {
         client_seq: 1,
         cmd: Some(pb::command::Cmd::SetCommander(pb::SetCommander {
@@ -221,22 +258,42 @@ fn operation_orders_survive_the_wire() {
         })),
     };
     assert_eq!(order_from_message(&commander), None);
-    // 단계의 종류가 UNSPECIFIED나 모르는 값이면 해석할 수 없는 명령이다(§5.11).
-    let stage = |kind| pb::Command {
-        client_seq: 1,
-        cmd: Some(pb::command::Cmd::SetOffensiveLines(pb::SetOffensiveLines {
-            army_id: 1,
-            lines: vec![pb::ProvinceLine {
-                provinces: vec![2],
-                kind,
-            }],
-        })),
-    };
-    assert_eq!(order_from_message(&stage(0)), None);
-    assert_eq!(order_from_message(&stage(4)), None);
-    assert!(order_from_message(&stage(1)).is_some());
-    assert!(order_from_message(&stage(2)).is_some());
-    assert!(order_from_message(&stage(3)).is_some());
+}
+
+/// 서버가 보내는 거부 번호와 대기 사유를 클라이언트가 같은 이름으로 읽어야 한다.
+#[test]
+fn operation_codes_agree_with_the_schema() {
+    use sim::RejectReason as R;
+    for reason in [
+        R::InvalidLine,
+        R::UnknownCommander,
+        R::NotFriendly,
+        R::InvalidTarget,
+        R::OutOfReach,
+        R::PlanFull,
+        R::NoObjective,
+    ] {
+        let wire = pb::RejectReason::try_from(i32::from(reason.code())).unwrap();
+        assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{reason}"));
+    }
+    for wait in [
+        Wait::Start,
+        Wait::FrontLost,
+        Wait::CutOff,
+        Wait::NoPath,
+        Wait::NoDivisions,
+        Wait::Partial,
+        Wait::Recovering,
+    ] {
+        let value = army(33, Some(wait));
+        let wire = proto::convert::army_view_message(&value);
+        assert_eq!(wire.wait, i32::from(sim::codec::wait_code(Some(wait))));
+        let delta = pb::Delta {
+            armies: vec![wire],
+            ..Default::default()
+        };
+        assert_eq!(delta_from_message(&delta).unwrap().armies, [value]);
+    }
 }
 
 /// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.
@@ -246,6 +303,7 @@ fn the_static_data_of_the_generated_map() {
     let world = data::load(&dir, "generated").unwrap();
     let message = static_data(&world);
     assert_eq!(message.data_hash, world.data_hash().0.to_vec());
+    assert_eq!(message.max_queued, world.rules.operations.max_queued);
     assert_eq!(message.provinces.len(), world.provinces.len());
     assert_eq!(message.terrains.len(), world.terrains.len());
     assert_eq!(message.unit_types.len(), world.unit_types.len());

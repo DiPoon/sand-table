@@ -33,4 +33,5 @@ pub mod pb {
 ///
 /// 2에서 작전 계층의 명령과 군의 뷰가, 3에서 자기 진영의 예비 병력(`FactionView`)이,
 /// 4에서 단계의 종류와 구역, 전부 취소, 해안 표시(attack-lines-plan.md §5.11)가 들어왔다.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// 5에서 군의 명령과 뷰를 전선, 작업 대기열, 점령 개시로 바꿨다.
+pub const PROTOCOL_VERSION: u32 = 5;

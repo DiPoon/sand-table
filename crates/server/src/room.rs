@@ -707,7 +707,12 @@ impl Room {
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
-                let checked = self.engine.validate(&self.state, &command);
+                // 일시정지 중에도 같은 군단의 전선 등록 직후 그 전선에 점령을 예약할 수 있다.
+                let checked = self.engine.validate_pending(
+                    &self.state,
+                    &command,
+                    self.queue.iter().map(|queued| &queued.command),
+                );
                 if checked.is_ok() {
                     self.queue.push(Queued {
                         client,

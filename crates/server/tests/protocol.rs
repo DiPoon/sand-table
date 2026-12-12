@@ -489,7 +489,7 @@ async fn a_whole_match_over_the_wire() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn operations_over_the_wire() {
-    use sim::{ArmyId, Execution, Mode, Order, ProvinceId};
+    use sim::{ArmyId, Front, FrontKind, Order, ProvinceId, Task, Wait};
     let dir = tempfile::tempdir().unwrap();
     let speeds = vec![Duration::from_millis(2)];
     let mut server = TestServer::start(config(Some(dir.path().to_path_buf()), speeds), None).await;
@@ -510,6 +510,7 @@ async fn operations_over_the_wire() {
     };
     assert_eq!((armies(&a), armies(&b)), (vec![1], vec![2]));
     assert_eq!(a.static_data.as_ref().unwrap().commanders.len(), 3);
+    assert_eq!(a.static_data.as_ref().unwrap().max_queued, 3);
 
     let keys: Vec<String> = a
         .static_data
@@ -523,10 +524,15 @@ async fn operations_over_the_wire() {
         |key: &str| ProvinceId(u32::try_from(keys.iter().position(|k| k == key).unwrap()).unwrap());
     let line = |names: &[&str]| names.iter().map(|k| id(k)).collect::<Vec<_>>();
     // 시작하기 전에는 받지 않는다(지금의 방).
-    let front = Order::SetFrontLine {
+    let queue = |task| Order::Queue {
         army: ArmyId(1),
-        provinces: line(&["p05", "p06", "p07", "p08"]),
+        task,
     };
+    let front_cells = line(&["p05", "p06", "p07", "p08"]);
+    let front = queue(Task::Front {
+        kind: FrontKind::Tracking,
+        provinces: front_cells.clone(),
+    });
     a.send(order(1, &front)).await;
     assert_eq!(
         a.result(1).await.reason,
@@ -540,70 +546,112 @@ async fn operations_over_the_wire() {
         .await;
 
     // 남의 군에는 내릴 수 없다.
-    let theirs = Order::SetFrontLine {
-        army: ArmyId(2),
-        provinces: Vec::new(),
-    };
+    let theirs = Order::Start { army: ArmyId(2) };
     a.send(order(2, &theirs)).await;
     assert_eq!(
         a.result(2).await.reason,
         i32::from(pb::RejectReason::NotYourArmy)
     );
 
-    // 몇 틱 흐른 뒤 일시정지한 채로 전선, 공세선, 실행을 낸다. 재개하면 첫 틱에 적용되고,
-    // 틱 1이 아니므로 명령 전달 지연(4틱)이 걸린다.
+    // 같은 틱에 먼저 예약한 점령이 있어야 그 땅에 집결지와 새 전선을 둘 수 있다.
     a.pump("tick 10", |p| p.tick() >= 10).await;
-    a.send(client_message(pb::client_message::Msg::SetPause(
-        pb::SetPause { paused: true },
-    )))
-    .await;
+    let pause = |paused| client_message(pb::client_message::Msg::SetPause(pb::SetPause { paused }));
+    a.send(pause(true)).await;
     a.pump("paused", |p| p.status.as_ref().unwrap().paused)
         .await;
-    let offensive = Order::SetOffensiveLines {
-        army: ArmyId(1),
-        lines: vec![sim::Stage::line(line(&["p09", "p10"]))],
-    };
-    let execute = Order::SetExecution {
-        army: ArmyId(1),
-        executing: Execution::Offensive,
-        mode: Mode::Aggressive,
-    };
-    for (seq, o) in [(3, &front), (4, &offensive), (5, &execute)] {
-        a.send(order(seq, o)).await;
+    let paused_at = a.tick();
+    let start = Order::Start { army: ArmyId(1) };
+    let rally = Task::Rally(id("p09"));
+    a.send(order(3, &start)).await;
+    assert_eq!(
+        a.result(3).await.reason,
+        i32::from(pb::RejectReason::NoObjective)
+    );
+    a.send(order(4, &queue(rally.clone()))).await;
+    assert_eq!(
+        a.result(4).await.reason,
+        i32::from(pb::RejectReason::NotFriendly)
+    );
+    let tasks = vec![
+        Task::Occupy(line(&["p09", "p10"])),
+        rally,
+        Task::Front {
+            kind: FrontKind::Tracking,
+            provinces: line(&["p10", "p09"]),
+        },
+        Task::Occupy(line(&["p13", "p14"])),
+    ];
+    let orders = std::iter::once(front).chain(tasks.iter().cloned().map(queue));
+    for (seq, o) in (5..).zip(orders) {
+        a.send(order(seq, &o)).await;
         let result = a.result(seq).await;
         assert_eq!(
             result.status,
             i32::from(pb::CommandStatus::Accepted),
             "{o:?}"
         );
+        assert_eq!(result.apply_tick, paused_at + 1);
     }
-    let paused_at = a.tick();
-    assert!(a.view.as_ref().unwrap().armies[0].front.is_empty());
-    a.send(client_message(pb::client_message::Msg::SetPause(
-        pb::SetPause { paused: false },
-    )))
-    .await;
+    // 유지 임무와 현재 명령은 추가 예약 세 칸을 차지하지 않는다.
+    a.send(order(10, &queue(Task::Rally(id("p01"))))).await;
+    assert_eq!(
+        a.result(10).await.reason,
+        i32::from(pb::RejectReason::PlanFull)
+    );
+    assert!(a.view.as_ref().unwrap().armies[0].front.is_none());
+    a.send(pause(false)).await;
     a.pump("the front", |p| {
-        p.view.as_ref().unwrap().armies[0].front.len() > 1
+        p.view.as_ref().unwrap().armies[0].front.is_some()
     })
     .await;
+    assert_eq!(a.tick(), paused_at + 1);
+    let army = &a.view.as_ref().unwrap().armies[0];
     assert_eq!(
-        a.tick(),
-        paused_at + 1,
-        "applied on the first tick after resuming"
+        army.front,
+        Some(Front::new(FrontKind::Tracking, &front_cells))
     );
-    let army = a.view.as_ref().unwrap().armies[0].clone();
-    assert_eq!(army.executing, Execution::Offensive);
+    assert_eq!(army.queue, tasks);
     assert_eq!(army.ready_tick, paused_at + 1 + 4);
-    // 사단은 지연이 끝난 뒤 공세선으로 간다. 자리와 계획 보너스는 자기 사단에만 있다.
-    a.pump("posts on the offensive line", |p| {
-        let view = p.view.as_ref().unwrap();
-        view.divisions
+    assert!(!army.running);
+    assert_eq!(army.wait, Some(Wait::Start));
+
+    // 지연이 끝나도 개시 전에는 점령하지 않는다. 재접속하면 같은 대기열이 온다.
+    a.pump("waiting for start", |p| p.tick() >= paused_at + 10)
+        .await;
+    a.send(pause(true)).await;
+    a.pump("paused again", |p| p.status.as_ref().unwrap().paused)
+        .await;
+    assert_eq!(a.view.as_ref().unwrap().armies[0].wait, Some(Wait::Start));
+    assert!(a.battles.is_empty());
+    let mut fresh = Player::dial(&url, "azure", &a.token).await;
+    fresh
+        .pump("snapshot of waiting plan", |p| p.view.is_some())
+        .await;
+    assert_eq!(fresh.view, a.view);
+    let mut a = fresh;
+
+    a.send(order(11, &start)).await;
+    let accepted = a.result(11).await;
+    assert_eq!(accepted.status, i32::from(pb::CommandStatus::Accepted));
+    a.send(pause(false)).await;
+    a.pump("the running plan", |p| {
+        p.view.as_ref().unwrap().armies[0].running
+    })
+    .await;
+    let ready = a.view.as_ref().unwrap().armies[0].ready_tick;
+    assert_eq!(ready, accepted.apply_tick + 4);
+    // 사단은 지연이 끝난 뒤 선택한 땅으로 간다. 자리와 계획 보너스는 자기 사단에만 있다.
+    a.pump("posts on the selected ground", |p| {
+        p.view
+            .as_ref()
+            .unwrap()
+            .divisions
             .iter()
             .filter_map(|d| d.own.as_ref())
             .any(|own| own.post.is_some_and(|q| q == id("p09") || q == id("p10")))
     })
     .await;
+    assert!(a.tick() >= ready);
     b.pump("tick 200", |p| p.tick() >= 200).await;
     for d in &b.view.as_ref().unwrap().divisions {
         if d.faction.get() == 1 {
@@ -612,7 +660,7 @@ async fn operations_over_the_wire() {
     }
     assert_eq!(armies(&b), vec![2], "crimson never sees the azure army");
 
-    // 멈추고 다시 열면 군과 선, 하던 실행이 그대로다. 리플레이 검증도 통과한다.
+    // 멈추고 다시 열면 군과 전선, 작업 대기열이 그대로다. 리플레이 검증도 통과한다.
     let room = server.stop_room().await;
     let (tick, hash) = (room.state().tick, room.state().hash());
     let armies_before = room.state().armies.clone();
@@ -672,6 +720,7 @@ async fn refusals_before_joining() {
         }))
     };
     let cases = [
+        (hello(4, "m"), pb::ErrorCode::UnsupportedVersion),
         (hello(99, "m"), pb::ErrorCode::UnsupportedVersion),
         (
             hello(proto::PROTOCOL_VERSION, "nope"),

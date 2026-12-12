@@ -29,11 +29,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use sim::codec::{front_kind_code, wait_code};
 use sim::testkit::Script;
 use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
 };
-use sim::{Engine, FactionId, World};
+use sim::{Engine, FactionId, Task, World};
 use view::{ArmyView, Delta, DivisionView, ProvinceView, RemoveReason, View};
 
 fn reference_dir() -> PathBuf {
@@ -89,32 +90,35 @@ fn line(provinces: &[sim::ProvinceId]) -> String {
 }
 
 fn army_line(text: &mut String, a: &ArmyView) {
-    // 공세선은 줄 그대로, 지역 점령은 앞에 `@`(끊길 땅)나 `*`(본토)를 붙인다.
-    let stages: Vec<String> = a
-        .stages
+    // 전선은 처음과 현재를 모두 적고, 대기열은 작업 종류와 칸을 실행 순서대로 적는다.
+    let front = a.front.as_ref().map_or_else(String::new, |f| {
+        format!(
+            "{}:{}>{}",
+            front_kind_code(f.kind),
+            line(&f.original),
+            line(&f.current)
+        )
+    });
+    let tasks: Vec<String> = a
+        .queue
         .iter()
-        .map(|stage| match stage.kind {
-            sim::StageKind::Line => line(&stage.provinces),
-            sim::StageKind::Pocket => format!("@{}", line(&stage.provinces)),
-            sim::StageKind::Mainland => format!("*{}", line(&stage.provinces)),
+        .map(|task| match task {
+            Task::Front { kind, provinces } => {
+                format!("{}:{}", front_kind_code(*kind), line(provinces))
+            }
+            Task::Occupy(targets) => format!("3:{}", line(targets)),
+            Task::Rally(point) => format!("4:{}", point.0),
         })
         .collect();
-    // 구역은 정해 둔 때만 적는다.
-    let area = a
-        .area
-        .as_ref()
-        .map_or(String::new(), |area| format!(" z{}", line(area)));
     writeln!(
         text,
-        "a {} c{} x{} m{} r{} f{} o{} b{}{area} name={}",
+        "a {} c{} r{} f{front} q{} x{} w{} name={}",
         a.id.0,
         a.commander.map_or(0, sim::CommanderId::get),
-        sim::codec::execution_code(a.executing),
-        sim::codec::mode_code(a.mode),
         a.ready_tick,
-        line(&a.front),
-        stages.join(";"),
-        line(&a.fallback),
+        tasks.join(";"),
+        u8::from(a.running),
+        wait_code(a.wait),
         a.name
     )
     .unwrap();

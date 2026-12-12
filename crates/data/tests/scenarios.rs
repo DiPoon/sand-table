@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "aae79db9b6f46f17661ef1e45857f33041a4961391619d2b7d5def297a6e0066"
+        "24476328bf9d649848b210acd87b5030faa45f09cfac321547907228c88716fc"
     );
 }
 
@@ -155,6 +155,7 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
         let OperationRules {
+            max_queued,
             army_size,
             order_delay,
             planning_max,
@@ -162,6 +163,7 @@ fn committed_scenarios_fill_every_field() {
             planning_decay,
             modes,
         } = operations;
+        mark("operations.max_queued", max_queued > 0);
         mark("operations.army_size", army_size > 0);
         mark("operations.order_delay", order_delay > 0);
         mark("operations.planning_max", planning_max > 0);

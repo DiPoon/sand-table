@@ -99,6 +99,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
 
 fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
     let OperationsFile {
+        max_queued,
         army_size,
         order_delay,
         planning_max,
@@ -110,13 +111,22 @@ fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
         min_org: m.min_org,
         min_strength: m.min_strength,
     };
-    // 지연은 틱 수라 음수일 수 없다. 범위 검사(`check_rules`) 전에 바꿔야 해서 여기서 본다.
+    // 부호 없는 수로 바꾸기 전에 범위를 확인한다.
+    let max_queued = u32::try_from(*max_queued)
+        .ok()
+        .filter(|&n| n <= 16)
+        .ok_or_else(|| {
+            LoadError::invalid(format!(
+                "rules.yaml: operations.max_queued = {max_queued} out of range [0, 16]"
+            ))
+        })?;
     let order_delay = u64::try_from(*order_delay).map_err(|_| {
         LoadError::invalid(format!(
             "rules.yaml: operations.order_delay = {order_delay} out of range [0, 10000]"
         ))
     })?;
     Ok(OperationRules {
+        max_queued,
         army_size: *army_size,
         order_delay,
         planning_max: *planning_max,

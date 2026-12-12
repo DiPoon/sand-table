@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, Execution, FactionId, Mode, Order, ProvinceId,
-    State, UnitTypeId, World,
+    ArmyId, Command, Death, DivisionId, Engine, FactionId, FrontKind, Order, ProvinceId, State,
+    Task, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -101,103 +101,52 @@ fn the_reserve_is_only_for_the_owner() {
     assert!(changed, "no reserve was ever used");
 }
 
-/// 진영의 접촉 프로빈스(자기 것이고, 자기 것이 아닌 들어갈 수 있는 이웃이 있다)와 그 너머.
-fn contact_and_beyond(
-    world: &World,
-    state: &State,
-    faction: FactionId,
-) -> (Vec<ProvinceId>, Vec<ProvinceId>) {
-    let (mut contact, mut beyond) = (Vec::new(), Vec::new());
-    for (i, province) in world.provinces.iter().enumerate() {
-        let p = ProvinceId::from_index(i);
-        if state.controller(p) != Some(faction) {
-            continue;
-        }
-        let across: Vec<ProvinceId> = province
-            .edges
-            .iter()
-            .map(|e| e.to)
-            .filter(|&q| world.passable(q) && state.controller(q) != Some(faction))
-            .collect();
-        if !across.is_empty() {
-            contact.push(p);
-            beyond.extend(across);
-        }
-    }
-    beyond.sort_unstable();
-    beyond.dedup();
-    (contact, beyond)
-}
-
-/// 진영의 접촉 프로빈스 `from`에서 적의 칸만 지나 가장 가까운 적의 해안 칸까지(너비 우선 탐색,
-/// 번호가 작은 이웃부터). 끝이 이어진 공세선이라 받아진다(attack-lines-plan.md §5.3).
-fn to_the_sea(
-    world: &World,
-    state: &State,
-    faction: FactionId,
-    from: ProvinceId,
-) -> Option<Vec<ProvinceId>> {
-    let n = world.provinces.len();
-    let mut previous: Vec<Option<ProvinceId>> = vec![None; n];
-    let mut seen = vec![false; n];
-    seen[from.index()] = true;
-    let mut queue = std::collections::VecDeque::from([from]);
-    while let Some(here) = queue.pop_front() {
-        if here != from && world.province(here).coast {
-            let mut line = vec![here];
-            while let Some(back) = previous[line.last().unwrap().index()] {
-                line.push(back);
-            }
-            line.reverse();
-            return Some(line);
-        }
-        for edge in &world.province(here).edges {
-            let next = edge.to;
-            let enemy = world.passable(next) && state.controller(next) != Some(faction);
-            if !seen[next.index()] && enemy {
-                seen[next.index()] = true;
-                previous[next.index()] = Some(here);
-                queue.push_back(next);
-            }
-        }
-    }
-    None
-}
-
-/// 군마다 전선과 공세선을 긋고 공세를 실행하는 명령. 군이 많은 세계에서도 짝이 맞게, 군 번호가
-/// 홀수면 공세, 짝수면 전선 지키기다. 공세선은 군 번호째의 접촉 프로빈스에서 바다까지다.
+/// 접경 한 칸을 맡기고, 그 너머 한 칸의 점령과 아군 집결지를 예약한다.
+/// 홀수 군단만 점령을 시작해 실행 중과 대기 중을 모두 확인한다.
 fn operations(world: &World, state: &State) -> Vec<Command> {
     let mut commands = Vec::new();
     for army in &state.armies {
-        let (front, _) = contact_and_beyond(world, state, army.faction);
         let faction = army.faction;
-        let order = |order| Command { faction, order };
-        let line = front
+        let edge = world
+            .provinces
             .iter()
-            .cycle()
-            .skip(usize::try_from(army.id.0).unwrap())
-            .take(front.len())
-            .find_map(|&c| to_the_sea(world, state, faction, c));
-        commands.push(order(Order::SetFrontLine {
-            army: army.id,
-            provinces: front,
-        }));
-        if let Some(line) = line {
-            commands.push(order(Order::SetOffensiveLines {
-                army: army.id,
-                lines: vec![sim::Stage::line(line)],
-            }));
-        }
-        let executing = if army.id.0 % 2 == 1 {
-            Execution::Offensive
-        } else {
-            Execution::Hold
+            .enumerate()
+            .find_map(|(i, province)| {
+                let p = ProvinceId::from_index(i);
+                if state.controller(p) != Some(faction) {
+                    return None;
+                }
+                province
+                    .edges
+                    .iter()
+                    .map(|e| e.to)
+                    .find(|&q| world.passable(q) && state.controller(q) != Some(faction))
+                    .map(|q| (p, q))
+            });
+        let Some((front, target)) = edge else {
+            continue;
         };
-        commands.push(order(Order::SetExecution {
-            army: army.id,
-            executing,
-            mode: Mode::Aggressive,
-        }));
+        let id = army.id;
+        let start = id.0 % 2 == 1;
+        let mut push = |order| commands.push(Command { faction, order });
+        push(Order::CancelOrders { army: id });
+        for task in [
+            Task::Front {
+                kind: if start {
+                    FrontKind::Tracking
+                } else {
+                    FrontKind::Fixed
+                },
+                provinces: vec![front],
+            },
+            Task::Occupy(vec![target]),
+            Task::Rally(front),
+        ] {
+            push(Order::Queue { army: id, task });
+        }
+        if start {
+            push(Order::Start { army: id });
+        }
     }
     commands
 }
@@ -218,7 +167,7 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             .collect();
         let mut last = client.clone();
         let (mut sent, mut quiet) = (0, 0);
-        let mut areas = 0;
+        let (mut saw_running, mut saw_waiting) = (false, false);
         for tick in 0..600 {
             let commands = if tick % 150 == 0 {
                 operations(engine.world(), &state)
@@ -227,9 +176,9 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             };
             let result = engine.step(&mut state, &commands);
             if tick % 150 == 0 {
-                assert_eq!(result.rejections, [], "{name}: the lines are taken");
+                assert_eq!(result.rejections, [], "{name}: operations are accepted");
             }
-            areas += state.armies.iter().filter(|a| a.area.is_some()).count();
+            assert_eq!(state.check(engine.world()), Ok(()), "{name}: tick {tick}");
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
                 let own: Vec<ArmyId> = state
@@ -240,6 +189,15 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
                     .collect();
                 let seen: Vec<ArmyId> = current.armies.iter().map(|a| a.id).collect();
                 assert_eq!(seen, own, "{name}: only its own armies");
+                for view in &current.armies {
+                    let army = state.army(view.id).unwrap();
+                    assert_eq!(view.front, army.front);
+                    assert_eq!(view.queue, army.queue);
+                    assert_eq!(view.running, army.running);
+                    assert_eq!(view.wait, army.wait);
+                    saw_running |= view.running && view.queue.len() > 1;
+                    saw_waiting |= view.wait == Some(sim::Wait::Start);
+                }
                 for d in current.divisions.iter().filter(|d| d.faction != faction) {
                     assert!(d.own.is_none());
                 }
@@ -264,8 +222,10 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             sent > 0 && quiet > sent,
             "{name}: army records sent {sent}, quiet {quiet}"
         );
-        // 구역(ArmyView.area)도 스냅샷 + 델타로 따라온다. 그 판에 구역이 있었어야 뜻이 있다.
-        assert!(areas > 0, "{name}: no army ever set an area");
+        assert!(
+            saw_running && saw_waiting,
+            "{name}: expected running and pending plans"
+        );
         assert!(
             state
                 .divisions

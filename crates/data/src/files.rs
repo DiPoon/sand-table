@@ -39,6 +39,8 @@ pub(crate) struct ReinforceFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct OperationsFile {
+    #[serde(default = "default_max_queued")]
+    pub max_queued: i64,
     pub army_size: i64,
     pub order_delay: i64,
     pub planning_max: i64,
@@ -47,7 +49,12 @@ pub(crate) struct OperationsFile {
     pub modes: ModesFile,
 }
 
-/// `operations.modes`: 실행 방식마다의 문턱.
+// 생략하면 세 건을 더 예약할 수 있다. 명시적으로 0을 적으면 현재 명령만 받는다.
+fn default_max_queued() -> i64 {
+    3
+}
+
+/// `operations.modes`의 지휘관 성향마다 다른 문턱.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModesFile {
@@ -56,7 +63,7 @@ pub(crate) struct ModesFile {
     pub aggressive: ModeFile,
 }
 
-/// 실행 방식 하나의 문턱(‰).
+/// 지휘관 성향 하나의 문턱(‰).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModeFile {
