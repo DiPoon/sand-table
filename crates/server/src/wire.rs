@@ -93,6 +93,9 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::NotYourArmy => pb::RejectReason::NotYourArmy,
         RejectReason::InvalidLine => pb::RejectReason::InvalidLine,
         RejectReason::UnknownCommander => pb::RejectReason::UnknownCommander,
+        RejectReason::OpenLine => pb::RejectReason::OpenLine,
+        RejectReason::NotTrapped => pb::RejectReason::NotTrapped,
+        RejectReason::OutOfReach => pb::RejectReason::OutOfReach,
     }
 }
 

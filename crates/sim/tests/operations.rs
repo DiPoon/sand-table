@@ -6,8 +6,8 @@
 
 use sim::testkit::{add_army, add_division, edge, empty_world, grid, province};
 use sim::{
-    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, RejectReason, State,
-    World,
+    ArmyId, Command, Engine, Execution, FactionId, Mode, Order, ProvinceId, RejectReason, Stage,
+    State, World,
 };
 
 fn faction(n: u8) -> FactionId {
@@ -365,20 +365,33 @@ fn operation_orders_are_checked() {
         provinces: line(&[0, at(4, 0, 1)]),
     };
     assert_eq!(check(&mut engine, 1, lake), Err(RejectReason::InvalidLine));
-    let twice = Order::SetOffensiveLines {
+    // 전선과 물러날 선에는 같은 칸이 두 번 들 수 없다. 공세선은 같은 칸을 되짚어 와도 된다
+    // (attack-lines-plan.md §5.3).
+    let twice = Order::SetFallbackLine {
         army: a,
-        lines: vec![line(&[2, 3, 2])],
+        provinces: line(&[0, 1, 0]),
     };
     assert_eq!(check(&mut engine, 1, twice), Err(RejectReason::InvalidLine));
+    let back = Order::SetOffensiveLines {
+        army: a,
+        lines: vec![Stage::line(line(&[2, 3, 2]))],
+    };
+    assert_eq!(check(&mut engine, 1, back), Ok(()));
+    // 공세선의 이웃한 두 칸은 지도에서도 이웃해야 한다.
+    let gap = Order::SetOffensiveLines {
+        army: a,
+        lines: vec![Stage::line(line(&[1, 3]))],
+    };
+    assert_eq!(check(&mut engine, 1, gap), Err(RejectReason::InvalidLine));
     // 다른 줄끼리는 겹쳐도 된다.
     let stages = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]), line(&[2, 3])],
+        lines: vec![Stage::line(line(&[2])), Stage::line(line(&[2, 3]))],
     };
     assert_eq!(check(&mut engine, 1, stages), Ok(()));
     let empty_stage = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]), vec![]],
+        lines: vec![Stage::line(line(&[2])), Stage::line(vec![])],
     };
     assert_eq!(
         check(&mut engine, 1, empty_stage),
@@ -386,7 +399,7 @@ fn operation_orders_are_checked() {
     );
     let too_many = Order::SetOffensiveLines {
         army: a,
-        lines: vec![line(&[2]); 9],
+        lines: vec![Stage::line(line(&[2])); 9],
     };
     assert_eq!(
         check(&mut engine, 1, too_many),
@@ -437,7 +450,7 @@ fn offensive(f: u8, army: ArmyId, lines: &[&[usize]]) -> Command {
             army,
             lines: lines
                 .iter()
-                .map(|line| line.iter().copied().map(p).collect())
+                .map(|line| Stage::line(line.iter().copied().map(p).collect()))
                 .collect(),
         },
     )
@@ -471,10 +484,12 @@ fn attacker(n: usize) -> (Engine, State, ArmyId) {
     (engine, state, a)
 }
 
-/// 공세를 실행하면 첫 공세선까지 가서 차지한다. 다 차지하면 그 공세선이 목록에서 빠지고 전선
-/// 지키기로 돌아가며, 전선은 점령을 따라 거기 와 있다. 다음 공세선은 다시 실행해야 간다.
+/// 공세를 실행하면 전선과 첫 공세선 사이의 땅을 모두 차지한다(attack-lines-plan.md §5.4). 다
+/// 차지하면 그 단계가 목록에서 빠지고, 걸어 둔 다음 단계로 저절로 이어서 간다(제안 11의 대안,
+/// 이슈 #29의 총괄 댓글). 마지막 단계를 마치면 전선 지키기로 돌아가고, 전선은 점령을 따라
+/// 마지막 선의 자리에 와 있다.
 #[test]
-fn an_offensive_takes_its_line_and_stops() {
+fn an_offensive_takes_its_ground_and_goes_on() {
     let (mut engine, mut state, a) = attacker(6);
     idle(&mut engine, &mut state, 40);
     let first = column(8, 3, 5);
@@ -488,29 +503,42 @@ fn an_offensive_takes_its_line_and_stops() {
         ],
     );
     let mut ticks = 0;
+    while army(&state, a).stages.len() == 2 {
+        idle(&mut engine, &mut state, 1);
+        ticks += 1;
+        assert!(ticks < 300, "the first stage never ends");
+    }
+    // 첫 단계의 구역: 전선(열 3)과 첫 선(열 5) 사이의 띠.
+    for x in 4..=5 {
+        for &q in &column(8, 3, x) {
+            assert_eq!(state.controller(p(q)), Some(faction(1)), "{q}");
+        }
+    }
+    assert_eq!(
+        army(&state, a).executing,
+        Execution::Offensive,
+        "it goes on"
+    );
     while army(&state, a).executing == Execution::Offensive {
         idle(&mut engine, &mut state, 1);
         ticks += 1;
-        assert!(ticks < 200, "the offensive never ends");
-    }
-    for &q in &first {
-        assert_eq!(state.controller(p(q)), Some(faction(1)));
+        assert!(ticks < 600, "the second stage never ends");
     }
     let now = army(&state, a);
-    assert_eq!(now.offensives.len(), 1, "the first line is done");
-    assert_eq!(
-        now.offensives[0],
-        second.iter().copied().map(p).collect::<Vec<_>>()
-    );
-    assert_eq!(front_of(&state, a), first, "the front came along");
-    // 두 번째 공세선은 아무도 차지하지 않는다.
-    idle(&mut engine, &mut state, 60);
+    assert!(now.stages.is_empty());
+    assert_eq!(now.area, None);
     for &q in &second {
+        assert_eq!(state.controller(p(q)), Some(faction(1)));
+    }
+    // 구역 밖(열 7)은 차지하지 않는다.
+    for &q in &column(8, 3, 7) {
         assert_eq!(state.controller(p(q)), Some(faction(2)));
     }
+    assert_eq!(front_of(&state, a), second, "the front came along");
     // 전선 지키기로 돌아가 새 전선에 선다.
+    idle(&mut engine, &mut state, 60);
     for d in &state.divisions {
-        assert!(d.post.is_some_and(|q| first.contains(&q.index())));
+        assert!(d.post.is_some_and(|q| second.contains(&q.index())));
     }
 }
 
@@ -583,8 +611,10 @@ fn orders_wait_out_the_delay() {
     idle(&mut engine, &mut state, 1);
     assert_eq!(state.tick, applied + 4);
     assert!(state.divisions.iter().all(|d| !d.path.is_empty()));
+    // 구역(열 4~5)의 앞줄, 곧 우리 땅과 맞닿은 열 4를 친다.
+    let first_row = column(8, 3, 4);
     for d in &state.divisions {
-        assert!(target.contains(&d.post.unwrap().index()));
+        assert!(first_row.contains(&d.post.unwrap().index()));
     }
 
     // 내용이 같은 명령은 아무것도 바꾸지 않고 지연도 걸지 않는다.
@@ -600,13 +630,17 @@ fn orders_wait_out_the_delay() {
     assert_eq!(army(&state, a).ready_tick, ready);
 }
 
-/// 공세 중에 공세선을 바꾸면, 지연이 끝난 뒤 새 목표로 간다.
+/// 공세 중에 맨 앞의 공세선을 바꾸면, 지연이 끝난 뒤 땅을 다시 정하고 새 목표로 간다.
 #[test]
 fn a_new_offensive_line_turns_the_army() {
     let (mut engine, mut state, a) = attacker(3);
     idle(&mut engine, &mut state, 40);
+    // 한 칸짜리 선: 첫 칸과 마지막 칸이 같은 적의 해안 칸이라, 땅은 그 칸과 가장 가까운 우리
+    // 땅까지의 꼬리다(§5.4).
     let north = [at(8, 6, 0)];
     let south = [at(8, 6, 2)];
+    // 정해 두는 땅에는 꼬리가 닿는 우리 칸 (3, y)도 든다. 사단이 칠 자리는 그 가운데 남의 칸이다.
+    let row = |y: usize| -> Vec<ProvinceId> { (3..=6).map(|x| p(at(8, x, y))).collect() };
     step(
         &mut engine,
         &mut state,
@@ -616,12 +650,21 @@ fn a_new_offensive_line_turns_the_army() {
         ],
     );
     idle(&mut engine, &mut state, 10);
-    assert!(state.divisions.iter().all(|d| d.post == Some(p(north[0]))));
+    assert_eq!(army(&state, a).area.as_deref(), Some(&row(0)[..]));
+    assert!(
+        state
+            .divisions
+            .iter()
+            .all(|d| d.post.is_some_and(|q| row(0).contains(&q)))
+    );
     step(&mut engine, &mut state, &[offensive(1, a, &[&south])]);
+    assert_eq!(army(&state, a).area, None, "the first stage changed");
     idle(&mut engine, &mut state, 4);
+    assert_eq!(army(&state, a).area.as_deref(), Some(&row(2)[..]));
     for d in &state.divisions {
-        assert_eq!(d.post, Some(p(south[0])));
-        assert_eq!(d.path.back().copied(), Some(p(south[0])), "{}", d.name);
+        let post = d.post.unwrap();
+        assert!(row(2).contains(&post), "{}", d.name);
+        assert_eq!(d.path.back().copied(), Some(post), "{}", d.name);
     }
 }
 

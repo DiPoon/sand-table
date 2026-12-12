@@ -8,3 +8,5 @@ data/**/*.yaml text eol=lf
 testdata/** text eol=lf
 # A command log and snapshots as the server writes them: binary, byte for byte.
 testdata/reference/persist/** binary
+# The static data of the area reference boards (protobuf bytes).
+testdata/reference/area/*.bin binary

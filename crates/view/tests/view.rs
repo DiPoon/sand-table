@@ -129,22 +129,63 @@ fn contact_and_beyond(
     (contact, beyond)
 }
 
+/// 진영의 접촉 프로빈스 `from`에서 적의 칸만 지나 가장 가까운 적의 해안 칸까지(너비 우선 탐색,
+/// 번호가 작은 이웃부터). 끝이 이어진 공세선이라 받아진다(attack-lines-plan.md §5.3).
+fn to_the_sea(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    from: ProvinceId,
+) -> Option<Vec<ProvinceId>> {
+    let n = world.provinces.len();
+    let mut previous: Vec<Option<ProvinceId>> = vec![None; n];
+    let mut seen = vec![false; n];
+    seen[from.index()] = true;
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some(here) = queue.pop_front() {
+        if here != from && world.province(here).coast {
+            let mut line = vec![here];
+            while let Some(back) = previous[line.last().unwrap().index()] {
+                line.push(back);
+            }
+            line.reverse();
+            return Some(line);
+        }
+        for edge in &world.province(here).edges {
+            let next = edge.to;
+            let enemy = world.passable(next) && state.controller(next) != Some(faction);
+            if !seen[next.index()] && enemy {
+                seen[next.index()] = true;
+                previous[next.index()] = Some(here);
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
 /// 군마다 전선과 공세선을 긋고 공세를 실행하는 명령. 군이 많은 세계에서도 짝이 맞게, 군 번호가
-/// 홀수면 공세, 짝수면 전선 지키기다.
+/// 홀수면 공세, 짝수면 전선 지키기다. 공세선은 군 번호째의 접촉 프로빈스에서 바다까지다.
 fn operations(world: &World, state: &State) -> Vec<Command> {
     let mut commands = Vec::new();
     for army in &state.armies {
-        let (front, beyond) = contact_and_beyond(world, state, army.faction);
+        let (front, _) = contact_and_beyond(world, state, army.faction);
         let faction = army.faction;
         let order = |order| Command { faction, order };
+        let line = front
+            .iter()
+            .cycle()
+            .skip(usize::try_from(army.id.0).unwrap())
+            .take(front.len())
+            .find_map(|&c| to_the_sea(world, state, faction, c));
         commands.push(order(Order::SetFrontLine {
             army: army.id,
             provinces: front,
         }));
-        if !beyond.is_empty() {
+        if let Some(line) = line {
             commands.push(order(Order::SetOffensiveLines {
                 army: army.id,
-                lines: vec![beyond.into_iter().take(3).collect()],
+                lines: vec![sim::Stage::line(line)],
             }));
         }
         let executing = if army.id.0 % 2 == 1 {
@@ -177,6 +218,7 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             .collect();
         let mut last = client.clone();
         let (mut sent, mut quiet) = (0, 0);
+        let mut areas = 0;
         for tick in 0..600 {
             let commands = if tick % 150 == 0 {
                 operations(engine.world(), &state)
@@ -184,6 +226,10 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
                 Vec::new()
             };
             let result = engine.step(&mut state, &commands);
+            if tick % 150 == 0 {
+                assert_eq!(result.rejections, [], "{name}: the lines are taken");
+            }
+            areas += state.armies.iter().filter(|a| a.area.is_some()).count();
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
                 let own: Vec<ArmyId> = state
@@ -218,6 +264,8 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             sent > 0 && quiet > sent,
             "{name}: army records sent {sent}, quiet {quiet}"
         );
+        // 구역(ArmyView.area)도 스냅샷 + 델타로 따라온다. 그 판에 구역이 있었어야 뜻이 있다.
+        assert!(areas > 0, "{name}: no army ever set an area");
         assert!(
             state
                 .divisions

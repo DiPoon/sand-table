@@ -341,7 +341,7 @@ provinces:
   - {id: p0336, name: "Neikromere", terrain: mountain, pos: [880, 548], state: s27}
   - {id: p0337, name: "Kreldkae", terrain: plains, pos: [1570, 1181], state: s43}
   - {id: p0338, name: "Meifald", terrain: forest, pos: [1058, 361], state: s44}
-  - {id: p0339, name: "Boudrozer", terrain: marsh, pos: [813, 1418], state: s20}
+  - {id: p0339, name: "Boudrozer", terrain: marsh, pos: [813, 1418], state: s20, coast: true}
   - {id: p0340, name: "Draerkian", terrain: forest, pos: [703, 1228], state: s32}
   - {id: p0341, name: "Kraeastram", terrain: hills, pos: [804, 976], state: s28}
   - {id: p0342, name: "Lazouldro", terrain: forest, pos: [1682, 1053], state: s22, vp: 1, hub: true}
@@ -371,11 +371,11 @@ provinces:
   - {id: p0366, name: "Zuvarwick", terrain: urban, pos: [1652, 765], state: s13, vp: 5}
   - {id: p0367, name: "Gemaerk", terrain: marsh, pos: [893, 1379], state: s72}
   - {id: p0368, name: "Musouholm", terrain: marsh, pos: [964, 1345], state: s72}
-  - {id: p0369, name: "Poaesmar", terrain: marsh, pos: [749, 1466], state: s40}
+  - {id: p0369, name: "Poaesmar", terrain: marsh, pos: [749, 1466], state: s40, coast: true}
   - {id: p0370, name: "Nododald", terrain: forest, pos: [1121, 1396], state: s52}
   - {id: p0371, name: "Noleiun", terrain: plains, pos: [1637, 429], state: s74}
   - {id: p0372, name: "Loutirk", terrain: forest, pos: [714, 456], state: s54}
-  - {id: p0373, name: "Brenoldir", terrain: plains, pos: [1342, 248], state: s76}
+  - {id: p0373, name: "Brenoldir", terrain: plains, pos: [1342, 248], state: s76, coast: true}
   - {id: p0374, name: "Stakresein", terrain: hills, pos: [707, 1112], state: s50}
   - {id: p0375, name: "Mougost", terrain: plains, pos: [1307, 1314], state: s15}
   - {id: p0376, name: "Gitemholm", terrain: forest, pos: [1646, 837], state: s70}
@@ -408,7 +408,7 @@ provinces:
   - {id: p0403, name: "Sevaetruld", terrain: urban, pos: [931, 350], state: s44, vp: 3, hub: true}
   - {id: p0404, name: "Grothti", terrain: forest, pos: [1609, 1146], state: s67}
   - {id: p0405, name: "", terrain: sea, pos: [804, 1479]}
-  - {id: p0406, name: "Thonrol", terrain: plains, pos: [1422, 184], state: s04}
+  - {id: p0406, name: "Thonrol", terrain: plains, pos: [1422, 184], state: s04, coast: true}
   - {id: p0407, name: "Grakrund", terrain: forest, pos: [615, 1064], state: s50}
   - {id: p0408, name: "Suhilford", terrain: plains, pos: [1467, 299], state: s58}
   - {id: p0409, name: "Reigrast", terrain: forest, pos: [1094, 284], state: s30}
@@ -418,9 +418,9 @@ provinces:
   - {id: p0413, name: "Oudreim", terrain: plains, pos: [1799, 638], state: s63, vp: 1, hub: true}
   - {id: p0414, name: "Areizel", terrain: marsh, pos: [794, 319], state: s68}
   - {id: p0415, name: "Stulmigrou", terrain: forest, pos: [631, 1222], state: s32}
-  - {id: p0416, name: "Stoundkae", terrain: plains, pos: [1478, 238], state: s04}
+  - {id: p0416, name: "Stoundkae", terrain: plains, pos: [1478, 238], state: s04, coast: true}
   - {id: p0417, name: "Tharosdal", terrain: forest, pos: [1764, 478], state: s36}
-  - {id: p0418, name: "Stodrou", terrain: plains, pos: [1357, 207], state: s04}
+  - {id: p0418, name: "Stodrou", terrain: plains, pos: [1357, 207], state: s04, coast: true}
   - {id: p0419, name: "Ouldathost", terrain: plains, pos: [1531, 281], state: s58}
   - {id: p0420, name: "Grawetha", terrain: plains, pos: [1680, 795], state: s13}
   - {id: p0421, name: "Thiniavos", terrain: hills, pos: [542, 666], state: s01}
@@ -431,7 +431,7 @@ provinces:
   - {id: p0426, name: "Grinerktein", terrain: hills, pos: [617, 812], state: s62}
   - {id: p0427, name: "Theinomar", terrain: forest, pos: [653, 506], state: s54}
   - {id: p0428, name: "Themowurk", terrain: forest, pos: [1760, 990], state: s55}
-  - {id: p0429, name: "Zaebumere", terrain: forest, pos: [1278, 245], state: s76}
+  - {id: p0429, name: "Zaebumere", terrain: forest, pos: [1278, 245], state: s76, coast: true}
   - {id: p0430, name: "Podorkork", terrain: forest, pos: [1000, 323], state: s44}
   - {id: p0431, name: "", terrain: sea, pos: [708, 1492]}
   - {id: p0432, name: "Grigrekae", terrain: plains, pos: [1734, 753], state: s13}
@@ -442,7 +442,7 @@ provinces:
   - {id: p0437, name: "Tralestad", terrain: forest, pos: [579, 524], state: s54}
   - {id: p0438, name: "Rotivoun", terrain: forest, pos: [825, 434], state: s68}
   - {id: p0439, name: "Kewurk", terrain: plains, pos: [606, 1013], state: s18}
-  - {id: p0440, name: "Neiluria", terrain: forest, pos: [1149, 236], state: s30}
+  - {id: p0440, name: "Neiluria", terrain: forest, pos: [1149, 236], state: s30, coast: true}
   - {id: p0441, name: "Kugreiford", terrain: forest, pos: [1695, 498], state: s36}
   - {id: p0442, name: "Vosezer", terrain: plains, pos: [1478, 1276], state: s66}
   - {id: p0443, name: "Bruheiton", terrain: forest, pos: [1684, 887], state: s70}
@@ -456,8 +456,8 @@ provinces:
   - {id: p0451, name: "Findzounbal", terrain: marsh, pos: [721, 1356], state: s32}
   - {id: p0452, name: "Paendtoufia", terrain: hills, pos: [527, 742], state: s79}
   - {id: p0453, name: "Griarkviceim", terrain: plains, pos: [548, 962], state: s18}
-  - {id: p0454, name: "Daloust", terrain: marsh, pos: [653, 1456], state: s40}
-  - {id: p0455, name: "Vonefial", terrain: urban, pos: [1161, 280], state: s30, vp: 4, hub: true}
+  - {id: p0454, name: "Daloust", terrain: marsh, pos: [653, 1456], state: s40, coast: true}
+  - {id: p0455, name: "Vonefial", terrain: urban, pos: [1161, 280], state: s30, vp: 4, hub: true, coast: true}
   - {id: p0456, name: "Geskras", terrain: plains, pos: [1540, 1152], state: s43}
   - {id: p0457, name: "Meifivale", terrain: hills, pos: [573, 801], state: s62}
   - {id: p0458, name: "Baezae", terrain: plains, pos: [529, 804], state: s62}
@@ -477,7 +477,7 @@ provinces:
   - {id: p0472, name: "Avaroth", terrain: forest, pos: [1205, 1427], state: s52}
   - {id: p0473, name: "", terrain: sea, pos: [1196, 225]}
   - {id: p0474, name: "Briaeguth", terrain: forest, pos: [1595, 1063], state: s77}
-  - {id: p0475, name: "Drudratro", terrain: forest, pos: [1249, 300], state: s76}
+  - {id: p0475, name: "Drudratro", terrain: forest, pos: [1249, 300], state: s76, coast: true}
   - {id: p0476, name: "Cehend", terrain: plains, pos: [541, 853], state: s62}
   - {id: p0477, name: "Geeisvale", terrain: forest, pos: [1683, 1162], state: s67}
   - {id: p0478, name: "Neithtriand", terrain: plains, pos: [504, 872], state: s62}
@@ -493,7 +493,7 @@ provinces:
   - {id: p0488, name: "Noumald", terrain: plains, pos: [1732, 386], state: s57}
   - {id: p0489, name: "Staenar", terrain: forest, pos: [1696, 840], state: s13}
   - {id: p0490, name: "", terrain: sea, pos: [753, 1532]}
-  - {id: p0491, name: "Bimaefei", terrain: forest, pos: [1176, 1469], state: s03}
+  - {id: p0491, name: "Bimaefei", terrain: forest, pos: [1176, 1469], state: s03, coast: true}
   - {id: p0492, name: "Stanoue", terrain: forest, pos: [984, 1398], state: s53}
   - {id: p0493, name: "Trawost", terrain: hills, pos: [585, 627], state: s01}
   - {id: p0494, name: "Deiouth", terrain: forest, pos: [656, 431], state: s21}
@@ -510,14 +510,14 @@ provinces:
   - {id: p0505, name: "", terrain: sea, pos: [1494, 192]}
   - {id: p0506, name: "Faskros", terrain: plains, pos: [467, 914], state: s84}
   - {id: p0507, name: "Gruhold", terrain: forest, pos: [763, 401], state: s68}
-  - {id: p0508, name: "Tothedal", terrain: urban, pos: [845, 1461], state: s20, vp: 6}
-  - {id: p0509, name: "Siiahoun", terrain: plains, pos: [971, 1489], state: s53}
+  - {id: p0508, name: "Tothedal", terrain: urban, pos: [845, 1461], state: s20, vp: 6, coast: true}
+  - {id: p0509, name: "Siiahoun", terrain: plains, pos: [971, 1489], state: s53, coast: true}
   - {id: p0510, name: "Hedrulmere", terrain: forest, pos: [1237, 1387], state: s52}
   - {id: p0511, name: "Stuvist", terrain: plains, pos: [1787, 792], state: s42}
-  - {id: p0512, name: "Atherkae", terrain: urban, pos: [708, 1446], state: s40, vp: 3, hub: true}
+  - {id: p0512, name: "Atherkae", terrain: urban, pos: [708, 1446], state: s40, vp: 3, hub: true, coast: true}
   - {id: p0513, name: "Wizoerk", terrain: forest, pos: [1128, 1440], state: s03}
   - {id: p0514, name: "Brestheivan", terrain: forest, pos: [1721, 623], state: s63}
-  - {id: p0515, name: "Venarktrial", terrain: forest, pos: [1206, 273], state: s30}
+  - {id: p0515, name: "Venarktrial", terrain: forest, pos: [1206, 273], state: s30, coast: true}
   - {id: p0516, name: "Baenaeld", terrain: forest, pos: [1275, 1351], state: s52}
   - {id: p0517, name: "Febribrer", terrain: plains, pos: [1399, 1359], state: s24}
   - {id: p0518, name: "Weirzetild", terrain: forest, pos: [1758, 1161], state: s67}
@@ -525,7 +525,7 @@ provinces:
   - {id: p0520, name: "Ciagrobrer", terrain: forest, pos: [1301, 1415], state: s87}
   - {id: p0521, name: "", terrain: sea, pos: [1313, 203]}
   - {id: p0522, name: "Tugialddrul", terrain: plains, pos: [481, 837], state: s46}
-  - {id: p0523, name: "Breiloben", terrain: plains, pos: [1526, 236], state: s58}
+  - {id: p0523, name: "Breiloben", terrain: plains, pos: [1526, 236], state: s58, coast: true}
   - {id: p0524, name: "Hosbrakri", terrain: plains, pos: [1315, 1355], state: s52}
   - {id: p0525, name: "", terrain: sea, pos: [963, 1551]}
   - {id: p0526, name: "Ceilwibur", terrain: plains, pos: [1765, 1093], state: s55}
@@ -535,21 +535,21 @@ provinces:
   - {id: p0530, name: "Taldtolduld", terrain: plains, pos: [1814, 1157], state: s25}
   - {id: p0531, name: "Nedremand", terrain: plains, pos: [1630, 1309], state: s10}
   - {id: p0532, name: "Geideigo", terrain: plains, pos: [1723, 701], state: s13}
-  - {id: p0533, name: "Oszoldmar", terrain: forest, pos: [570, 1320], state: s06}
+  - {id: p0533, name: "Oszoldmar", terrain: forest, pos: [570, 1320], state: s06, coast: true}
   - {id: p0534, name: "", terrain: sea, pos: [879, 1576]}
   - {id: p0535, name: "Bekiark", terrain: urban, pos: [622, 380], state: s21, vp: 4, hub: true}
   - {id: p0536, name: "Draemiapiam", terrain: plains, pos: [1814, 1069], state: s55}
   - {id: p0537, name: "Baederk", terrain: plains, pos: [1809, 751], state: s42}
   - {id: p0538, name: "Cithteo", terrain: plains, pos: [1787, 593], state: s63}
   - {id: p0539, name: "Gindzond", terrain: urban, pos: [1513, 1323], state: s66, vp: 4}
-  - {id: p0540, name: "Zeouho", terrain: plains, pos: [1595, 257], state: s23}
+  - {id: p0540, name: "Zeouho", terrain: plains, pos: [1595, 257], state: s23, coast: true}
   - {id: p0541, name: "", terrain: sea, pos: [1028, 1513]}
   - {id: p0542, name: "Diahem", terrain: marsh, pos: [925, 1354], state: s72}
   - {id: p0543, name: "Teldkrikir", terrain: plains, pos: [1825, 678], state: s63}
   - {id: p0544, name: "Graekos", terrain: plains, pos: [1797, 1018], state: s55}
   - {id: p0545, name: "Semasmere", terrain: forest, pos: [570, 1269], state: s06}
   - {id: p0546, name: "", terrain: sea, pos: [1101, 1534]}
-  - {id: p0547, name: "Moou", terrain: plains, pos: [1575, 1378], state: s66}
+  - {id: p0547, name: "Moou", terrain: plains, pos: [1575, 1378], state: s66, coast: true}
   - {id: p0548, name: "Seikadrerk", terrain: urban, pos: [1269, 1441], state: s87, vp: 3, hub: true}
   - {id: p0549, name: "", terrain: sea, pos: [1230, 184]}
   - {id: p0550, name: "Danoundtral", terrain: plains, pos: [1642, 331], state: s23, vp: 2}
@@ -561,12 +561,12 @@ provinces:
   - {id: p0556, name: "Gavezold", terrain: plains, pos: [1521, 1375], state: s66}
   - {id: p0557, name: "Satatiam", terrain: plains, pos: [516, 1012], state: s18}
   - {id: p0558, name: "Ucothwick", terrain: plains, pos: [490, 1123], state: s61}
-  - {id: p0559, name: "Krulfaedath", terrain: urban, pos: [1010, 1454], state: s53, vp: 6, hub: true}
+  - {id: p0559, name: "Krulfaedath", terrain: urban, pos: [1010, 1454], state: s53, vp: 6, hub: true, coast: true}
   - {id: p0560, name: "", terrain: sea, pos: [1589, 148]}
   - {id: p0561, name: "Moundwest", terrain: plains, pos: [1655, 1259], state: s67}
   - {id: p0562, name: "Totheime", terrain: plains, pos: [435, 862], state: s84}
   - {id: p0563, name: "Traestreind", terrain: hills, pos: [618, 602], state: s54}
-  - {id: p0564, name: "Detouthia", terrain: forest, pos: [925, 1463], state: s53}
+  - {id: p0564, name: "Detouthia", terrain: forest, pos: [925, 1463], state: s53, coast: true}
   - {id: p0565, name: "Wetuthdal", terrain: plains, pos: [1341, 1419], state: s87}
   - {id: p0566, name: "Noumeivom", terrain: forest, pos: [600, 1158], state: s50}
   - {id: p0567, name: "Thousiastast", terrain: urban, pos: [1822, 861], state: s42, vp: 5, hub: true}
@@ -578,7 +578,7 @@ provinces:
   - {id: p0573, name: "Heidrer", terrain: forest, pos: [556, 571], state: s54}
   - {id: p0574, name: "", terrain: sea, pos: [1606, 1442]}
   - {id: p0575, name: "", terrain: sea, pos: [1640, 1381]}
-  - {id: p0576, name: "Drougugae", terrain: forest, pos: [1068, 1495], state: s53}
+  - {id: p0576, name: "Drougugae", terrain: forest, pos: [1068, 1495], state: s53, coast: true}
   - {id: p0577, name: "", terrain: sea, pos: [1623, 1519]}
   - {id: p0578, name: "Casttram", terrain: marsh, pos: [1020, 279], state: s69}
   - {id: p0579, name: "Kiatheton", terrain: forest, pos: [1434, 374], state: s58}
@@ -590,13 +590,13 @@ provinces:
   - {id: p0585, name: "", terrain: sea, pos: [752, 1573]}
   - {id: p0586, name: "Aeldcuwa", terrain: forest, pos: [1838, 469], state: s09, vp: 1, hub: true}
   - {id: p0587, name: "Tamsapeist", terrain: forest, pos: [557, 1213], state: s61}
-  - {id: p0588, name: "Heiseir", terrain: forest, pos: [859, 229], state: s07, vp: 2, hub: true}
+  - {id: p0588, name: "Heiseir", terrain: forest, pos: [859, 229], state: s07, vp: 2, hub: true, coast: true}
   - {id: p0589, name: "Naebrum", terrain: forest, pos: [1727, 1216], state: s67}
   - {id: p0590, name: "Grogaepond", terrain: marsh, pos: [837, 274], state: s07}
   - {id: p0591, name: "Saeis", terrain: plains, pos: [1566, 1255], state: s66}
   - {id: p0592, name: "", terrain: sea, pos: [645, 1566]}
   - {id: p0593, name: "", terrain: sea, pos: [1338, 170]}
-  - {id: p0594, name: "Cebefeld", terrain: plains, pos: [1644, 279], state: s23}
+  - {id: p0594, name: "Cebefeld", terrain: plains, pos: [1644, 279], state: s23, coast: true}
   - {id: p0595, name: "", terrain: sea, pos: [1119, 83]}
   - {id: p0596, name: "Curcaltheld", terrain: marsh, pos: [679, 1341], state: s32}
   - {id: p0597, name: "Driasous", terrain: forest, pos: [508, 698], state: s79}
@@ -607,45 +607,45 @@ provinces:
   - {id: p0602, name: "", terrain: sea, pos: [1637, 238]}
   - {id: p0603, name: "Krekerk", terrain: hills, pos: [507, 634], state: s79}
   - {id: p0604, name: "Thilestad", terrain: forest, pos: [1783, 947], state: s42}
-  - {id: p0605, name: "Thohiboth", terrain: forest, pos: [1229, 1508], state: s87}
-  - {id: p0606, name: "Thades", terrain: forest, pos: [1113, 1480], state: s03, vp: 2, hub: true}
+  - {id: p0605, name: "Thohiboth", terrain: forest, pos: [1229, 1508], state: s87, coast: true}
+  - {id: p0606, name: "Thades", terrain: forest, pos: [1113, 1480], state: s03, vp: 2, hub: true, coast: true}
   - {id: p0607, name: "", terrain: sea, pos: [1187, 154]}
-  - {id: p0608, name: "Iandbes", terrain: plains, pos: [1699, 283], state: s23}
+  - {id: p0608, name: "Iandbes", terrain: plains, pos: [1699, 283], state: s23, coast: true}
   - {id: p0609, name: "Vutharvale", terrain: forest, pos: [1753, 1291], state: s82}
   - {id: p0610, name: "Kreitroth", terrain: plains, pos: [1780, 388], state: s57}
   - {id: p0611, name: "Asnoukra", terrain: plains, pos: [1863, 851], state: s42}
   - {id: p0612, name: "Podriaben", terrain: plains, pos: [1864, 991], state: s55}
-  - {id: p0613, name: "Faros", terrain: plains, pos: [1845, 385], state: s57}
+  - {id: p0613, name: "Faros", terrain: plains, pos: [1845, 385], state: s57, coast: true}
   - {id: p0614, name: "", terrain: sea, pos: [1657, 178]}
   - {id: p0615, name: "Monolholm", terrain: plains, pos: [1912, 678], state: s29, vp: 1}
-  - {id: p0616, name: "Thabroril", terrain: forest, pos: [1498, 1445], state: s24}
+  - {id: p0616, name: "Thabroril", terrain: forest, pos: [1498, 1445], state: s24, coast: true}
   - {id: p0617, name: "", terrain: sea, pos: [1326, 124]}
   - {id: p0618, name: "Aevoldstad", terrain: plains, pos: [1865, 598], state: s63}
   - {id: p0619, name: "", terrain: sea, pos: [1667, 1513]}
   - {id: p0620, name: "", terrain: sea, pos: [1177, 69]}
   - {id: p0621, name: "Cukaevale", terrain: plains, pos: [1886, 1067], state: s55}
   - {id: p0622, name: "", terrain: sea, pos: [1275, 146]}
-  - {id: p0623, name: "Golethholm", terrain: forest, pos: [1157, 1512], state: s03}
-  - {id: p0624, name: "Stoucustoust", terrain: forest, pos: [1855, 1257], state: s82}
+  - {id: p0623, name: "Golethholm", terrain: forest, pos: [1157, 1512], state: s03, coast: true}
+  - {id: p0624, name: "Stoucustoust", terrain: forest, pos: [1855, 1257], state: s82, coast: true}
   - {id: p0625, name: "Denuveford", terrain: plains, pos: [454, 974], state: s84}
-  - {id: p0626, name: "Ucouldvale", terrain: urban, pos: [1802, 1270], state: s82, vp: 4}
+  - {id: p0626, name: "Ucouldvale", terrain: urban, pos: [1802, 1270], state: s82, vp: 4, coast: true}
   - {id: p0627, name: "", terrain: sea, pos: [1691, 221]}
   - {id: p0628, name: "Stiardeild", terrain: plains, pos: [1838, 1037], state: s55, vp: 2}
   - {id: p0629, name: "", terrain: sea, pos: [1270, 200]}
   - {id: p0630, name: "Zufeldmar", terrain: plains, pos: [557, 1001], state: s18, vp: 1}
-  - {id: p0631, name: "Ciainholm", terrain: plains, pos: [1601, 1345], state: s10}
+  - {id: p0631, name: "Ciainholm", terrain: plains, pos: [1601, 1345], state: s10, coast: true}
   - {id: p0632, name: "Gouko", terrain: forest, pos: [423, 782], state: s46, vp: 1}
-  - {id: p0633, name: "Walaelgaen", terrain: forest, pos: [1899, 447], state: s09}
+  - {id: p0633, name: "Walaelgaen", terrain: forest, pos: [1899, 447], state: s09, coast: true}
   - {id: p0634, name: "", terrain: sea, pos: [1741, 268]}
   - {id: p0635, name: "Stoulmiaand", terrain: forest, pos: [763, 480], state: s27}
   - {id: p0636, name: "Weravurk", terrain: plains, pos: [524, 1270], state: s06, vp: 2, hub: true}
-  - {id: p0637, name: "Walko", terrain: forest, pos: [583, 1390], state: s40}
-  - {id: p0638, name: "Otradrou", terrain: plains, pos: [1961, 683], state: s29}
+  - {id: p0637, name: "Walko", terrain: forest, pos: [583, 1390], state: s40, coast: true}
+  - {id: p0638, name: "Otradrou", terrain: plains, pos: [1961, 683], state: s29, coast: true}
   - {id: p0639, name: "Piarkehoul", terrain: forest, pos: [1813, 507], state: s09}
   - {id: p0640, name: "", terrain: sea, pos: [607, 1462]}
-  - {id: p0641, name: "Piareihus", terrain: plains, pos: [1741, 316], state: s57}
+  - {id: p0641, name: "Piareihus", terrain: plains, pos: [1741, 316], state: s57, coast: true}
   - {id: p0642, name: "", terrain: sea, pos: [1799, 258]}
-  - {id: p0643, name: "Fotraethar", terrain: plains, pos: [1536, 1431], state: s24}
+  - {id: p0643, name: "Fotraethar", terrain: plains, pos: [1536, 1431], state: s24, coast: true}
   - {id: p0644, name: "Brouhutreis", terrain: marsh, pos: [718, 412], state: s68}
   - {id: p0645, name: "", terrain: sea, pos: [1850, 327]}
   - {id: p0646, name: "", terrain: sea, pos: [1653, 1445]}
@@ -657,7 +657,7 @@ provinces:
   - {id: p0652, name: "Wiaobroul", terrain: plains, pos: [1906, 895], state: s42}
   - {id: p0653, name: "Pataend", terrain: forest, pos: [478, 669], state: s79, vp: 2, hub: true}
   - {id: p0654, name: "", terrain: sea, pos: [1689, 1474]}
-  - {id: p0655, name: "Rozelbron", terrain: forest, pos: [1274, 1487], state: s87}
+  - {id: p0655, name: "Rozelbron", terrain: forest, pos: [1274, 1487], state: s87, coast: true}
   - {id: p0656, name: "Tagianen", terrain: marsh, pos: [963, 261], state: s69}
   - {id: p0657, name: "Briavael", terrain: forest, pos: [1801, 905], state: s42}
   - {id: p0658, name: "Koduwick", terrain: plains, pos: [1848, 1108], state: s55}
@@ -666,7 +666,7 @@ provinces:
   - {id: p0661, name: "Cabandmar", terrain: forest, pos: [1713, 982], state: s22}
   - {id: p0662, name: "Liordal", terrain: plains, pos: [1890, 942], state: s02}
   - {id: p0663, name: "", terrain: sea, pos: [2036, 687]}
-  - {id: p0664, name: "Coudriandzia", terrain: forest, pos: [1054, 219], state: s69}
+  - {id: p0664, name: "Coudriandzia", terrain: forest, pos: [1054, 219], state: s69, coast: true}
   - {id: p0665, name: "", terrain: sea, pos: [1998, 740]}
   - {id: p0666, name: "Stiathnoul", terrain: forest, pos: [616, 484], state: s54}
   - {id: p0667, name: "", terrain: sea, pos: [1612, 206]}
@@ -677,11 +677,11 @@ provinces:
   - {id: p0672, name: "Douzustbron", terrain: plains, pos: [1469, 1393], state: s66}
   - {id: p0673, name: "Feivotrark", terrain: plains, pos: [538, 487], state: s35}
   - {id: p0674, name: "", terrain: sea, pos: [1837, 1307]}
-  - {id: p0675, name: "Potheeith", terrain: plains, pos: [1926, 727], state: s29}
+  - {id: p0675, name: "Potheeith", terrain: plains, pos: [1926, 727], state: s29, coast: true}
   - {id: p0676, name: "", terrain: sea, pos: [1504, 117]}
   - {id: p0677, name: "", terrain: sea, pos: [1598, 1486]}
   - {id: p0678, name: "Krustouseil", terrain: marsh, pos: [691, 322], state: s21}
-  - {id: p0679, name: "Gudraestad", terrain: forest, pos: [928, 210], state: s69}
+  - {id: p0679, name: "Gudraestad", terrain: forest, pos: [928, 210], state: s69, coast: true}
   - {id: p0680, name: "Towesgru", terrain: forest, pos: [395, 748], state: s46}
   - {id: p0681, name: "", terrain: sea, pos: [1676, 1575]}
   - {id: p0682, name: "Kethkroun", terrain: plains, pos: [1883, 1129], state: s25}
@@ -690,7 +690,7 @@ provinces:
   - {id: p0685, name: "", terrain: sea, pos: [1716, 184]}
   - {id: p0686, name: "", terrain: sea, pos: [1632, 1575]}
   - {id: p0687, name: "", terrain: sea, pos: [541, 1496]}
-  - {id: p0688, name: "Lostheaend", terrain: plains, pos: [1766, 1335], state: s82}
+  - {id: p0688, name: "Lostheaend", terrain: plains, pos: [1766, 1335], state: s82, coast: true}
   - {id: p0689, name: "", terrain: sea, pos: [566, 1462]}
   - {id: p0690, name: "Kostaedal", terrain: urban, pos: [1771, 345], state: s57, vp: 6, hub: true}
   - {id: p0691, name: "Mebrond", terrain: plains, pos: [407, 827], state: s46}
@@ -699,23 +699,23 @@ provinces:
   - {id: p0694, name: "Thotram", terrain: plains, pos: [384, 985], state: s81}
   - {id: p0695, name: "", terrain: sea, pos: [1035, 140]}
   - {id: p0696, name: "Poudaaest", terrain: plains, pos: [346, 933], state: s38}
-  - {id: p0697, name: "Thozen", terrain: plains, pos: [1430, 1460], state: s24}
+  - {id: p0697, name: "Thozen", terrain: plains, pos: [1430, 1460], state: s24, coast: true}
   - {id: p0698, name: "", terrain: sea, pos: [1238, 90]}
-  - {id: p0699, name: "Enpaedal", terrain: plains, pos: [1326, 1457], state: s87}
+  - {id: p0699, name: "Enpaedal", terrain: plains, pos: [1326, 1457], state: s87, coast: true}
   - {id: p0700, name: "", terrain: sea, pos: [1531, 1484]}
   - {id: p0701, name: "Fupoutro", terrain: plains, pos: [1566, 303], state: s23}
-  - {id: p0702, name: "Toteld", terrain: plains, pos: [1978, 642], state: s29}
+  - {id: p0702, name: "Toteld", terrain: plains, pos: [1978, 642], state: s29, coast: true}
   - {id: p0703, name: "Zouneis", terrain: plains, pos: [1824, 957], state: s55}
   - {id: p0704, name: "", terrain: sea, pos: [1695, 126]}
   - {id: p0705, name: "", terrain: sea, pos: [1040, 98]}
-  - {id: p0706, name: "Thiarbriafes", terrain: marsh, pos: [1000, 228], state: s69, vp: 1, hub: true}
+  - {id: p0706, name: "Thiarbriafes", terrain: marsh, pos: [1000, 228], state: s69, vp: 1, hub: true, coast: true}
   - {id: p0707, name: "", terrain: sea, pos: [1769, 221]}
   - {id: p0708, name: "Fedrath", terrain: forest, pos: [1220, 1469], state: s87}
   - {id: p0709, name: "", terrain: sea, pos: [1808, 1373]}
   - {id: p0710, name: "Ziagrur", terrain: urban, pos: [786, 362], state: s68, vp: 3, hub: true}
   - {id: p0711, name: "", terrain: sea, pos: [1543, 103]}
-  - {id: p0712, name: "Kradounthem", terrain: plains, pos: [1954, 779], state: s75}
-  - {id: p0713, name: "Thugoskound", terrain: plains, pos: [1706, 1323], state: s10}
+  - {id: p0712, name: "Kradounthem", terrain: plains, pos: [1954, 779], state: s75, coast: true}
+  - {id: p0713, name: "Thugoskound", terrain: plains, pos: [1706, 1323], state: s10, coast: true}
   - {id: p0714, name: "", terrain: sea, pos: [496, 1487]}
   - {id: p0715, name: "", terrain: sea, pos: [494, 1534]}
   - {id: p0716, name: "Nethkreslust", terrain: plains, pos: [316, 990], state: s38}
@@ -723,11 +723,11 @@ provinces:
   - {id: p0718, name: "", terrain: sea, pos: [1297, 1521]}
   - {id: p0719, name: "", terrain: sea, pos: [1365, 96]}
   - {id: p0720, name: "Tronokruth", terrain: marsh, pos: [719, 370], state: s68}
-  - {id: p0721, name: "Steigoves", terrain: plains, pos: [1965, 578], state: s29}
+  - {id: p0721, name: "Steigoves", terrain: plains, pos: [1965, 578], state: s29, coast: true}
   - {id: p0722, name: "", terrain: sea, pos: [1900, 366]}
-  - {id: p0723, name: "Didaeviark", terrain: forest, pos: [1866, 1211], state: s25}
+  - {id: p0723, name: "Didaeviark", terrain: forest, pos: [1866, 1211], state: s25, coast: true}
   - {id: p0724, name: "", terrain: sea, pos: [1826, 1425]}
-  - {id: p0725, name: "Trelirstad", terrain: forest, pos: [564, 336], state: s21}
+  - {id: p0725, name: "Trelirstad", terrain: forest, pos: [564, 336], state: s21, coast: true}
   - {id: p0726, name: "Trucourkwal", terrain: forest, pos: [1697, 927], state: s70}
   - {id: p0727, name: "Graevaeeld", terrain: forest, pos: [561, 1142], state: s61}
   - {id: p0728, name: "", terrain: sea, pos: [1355, 31]}
@@ -737,26 +737,26 @@ provinces:
   - {id: p0732, name: "Nuwadal", terrain: plains, pos: [390, 936], state: s84}
   - {id: p0733, name: "", terrain: sea, pos: [1819, 161]}
   - {id: p0734, name: "", terrain: sea, pos: [1698, 1366]}
-  - {id: p0735, name: "Hifeith", terrain: forest, pos: [1087, 244], state: s30}
+  - {id: p0735, name: "Hifeith", terrain: forest, pos: [1087, 244], state: s30, coast: true}
   - {id: p0736, name: "Thoaestound", terrain: forest, pos: [484, 592], state: s79}
   - {id: p0737, name: "", terrain: sea, pos: [1343, 1511]}
   - {id: p0738, name: "Pahouno", terrain: plains, pos: [522, 1151], state: s61}
-  - {id: p0739, name: "Riarkdal", terrain: plains, pos: [1962, 867], state: s75}
-  - {id: p0740, name: "Veilferk", terrain: forest, pos: [623, 1425], state: s40}
+  - {id: p0739, name: "Riarkdal", terrain: plains, pos: [1962, 867], state: s75, coast: true}
+  - {id: p0740, name: "Veilferk", terrain: forest, pos: [623, 1425], state: s40, coast: true}
   - {id: p0741, name: "", terrain: sea, pos: [457, 1473]}
   - {id: p0742, name: "", terrain: sea, pos: [1882, 1457]}
-  - {id: p0743, name: "Dreigul", terrain: urban, pos: [1986, 813], state: s75, vp: 30, hub: true}
+  - {id: p0743, name: "Dreigul", terrain: urban, pos: [1986, 813], state: s75, vp: 30, hub: true, coast: true}
   - {id: p0744, name: "", terrain: sea, pos: [1628, 98]}
   - {id: p0745, name: "", terrain: sea, pos: [2037, 848]}
   - {id: p0746, name: "Sersakiar", terrain: plains, pos: [1928, 560], state: s29}
   - {id: p0747, name: "", terrain: sea, pos: [1766, 181]}
   - {id: p0748, name: "Iagostal", terrain: plains, pos: [481, 1264], state: s06}
   - {id: p0749, name: "", terrain: sea, pos: [990, 36]}
-  - {id: p0750, name: "Houstoncun", terrain: forest, pos: [1860, 425], state: s09}
-  - {id: p0751, name: "Iarorrurk", terrain: plains, pos: [1921, 1090], state: s55}
+  - {id: p0750, name: "Houstoncun", terrain: forest, pos: [1860, 425], state: s09, coast: true}
+  - {id: p0751, name: "Iarorrurk", terrain: plains, pos: [1921, 1090], state: s55, coast: true}
   - {id: p0752, name: "Ceinadrias", terrain: plains, pos: [1920, 1008], state: s02}
   - {id: p0753, name: "", terrain: sea, pos: [1010, 178]}
-  - {id: p0754, name: "Costdreist", terrain: forest, pos: [967, 196], state: s69}
+  - {id: p0754, name: "Costdreist", terrain: forest, pos: [967, 196], state: s69, coast: true}
   - {id: p0755, name: "", terrain: sea, pos: [1779, 104]}
   - {id: p0756, name: "Reimeigru", terrain: plains, pos: [492, 1185], state: s61, vp: 2, hub: true}
   - {id: p0757, name: "", terrain: sea, pos: [984, 104]}
@@ -766,16 +766,16 @@ provinces:
   - {id: p0761, name: "", terrain: sea, pos: [1305, 64]}
   - {id: p0762, name: "", terrain: sea, pos: [1535, 62]}
   - {id: p0763, name: "Drougeweim", terrain: urban, pos: [1864, 1170], state: s25, vp: 5, hub: true}
-  - {id: p0764, name: "Breidul", terrain: marsh, pos: [788, 238], state: s89}
-  - {id: p0765, name: "Grovahou", terrain: plains, pos: [1380, 1458], state: s24}
+  - {id: p0764, name: "Breidul", terrain: marsh, pos: [788, 238], state: s89, coast: true}
+  - {id: p0765, name: "Grovahou", terrain: plains, pos: [1380, 1458], state: s24, coast: true}
   - {id: p0766, name: "", terrain: sea, pos: [1479, 13]}
   - {id: p0767, name: "Biabritrouth", terrain: plains, pos: [427, 521], state: s35}
   - {id: p0768, name: "", terrain: sea, pos: [1736, 1391]}
-  - {id: p0769, name: "Bourkgrourk", terrain: forest, pos: [1938, 480], state: s09}
+  - {id: p0769, name: "Bourkgrourk", terrain: forest, pos: [1938, 480], state: s09, coast: true}
   - {id: p0770, name: "", terrain: sea, pos: [1300, 1561]}
   - {id: p0771, name: "Biagistad", terrain: forest, pos: [573, 420], state: s21}
   - {id: p0772, name: "", terrain: sea, pos: [1244, 1556]}
-  - {id: p0773, name: "Pobaezar", terrain: plains, pos: [1906, 1205], state: s25}
+  - {id: p0773, name: "Pobaezar", terrain: plains, pos: [1906, 1205], state: s25, coast: true}
   - {id: p0774, name: "", terrain: sea, pos: [1820, 213]}
   - {id: p0775, name: "", terrain: sea, pos: [2013, 549]}
   - {id: p0776, name: "", terrain: sea, pos: [516, 1368]}
@@ -785,7 +785,7 @@ provinces:
   - {id: p0780, name: "Drekawiath", terrain: forest, pos: [399, 675], state: s79}
   - {id: p0781, name: "", terrain: sea, pos: [1712, 1435]}
   - {id: p0782, name: "", terrain: sea, pos: [2062, 789]}
-  - {id: p0783, name: "Viakrosold", terrain: plains, pos: [1809, 320], state: s57}
+  - {id: p0783, name: "Viakrosold", terrain: plains, pos: [1809, 320], state: s57, coast: true}
   - {id: p0784, name: "", terrain: sea, pos: [424, 1525]}
   - {id: p0785, name: "Filsark", terrain: forest, pos: [430, 624], state: s79}
   - {id: p0786, name: "", terrain: sea, pos: [1425, 27]}
@@ -794,7 +794,7 @@ provinces:
   - {id: p0789, name: "Trotho", terrain: plains, pos: [340, 857], state: s38}
   - {id: p0790, name: "", terrain: sea, pos: [1855, 108]}
   - {id: p0791, name: "Coummos", terrain: urban, pos: [305, 936], state: s38, vp: 5}
-  - {id: p0792, name: "Vouvild", terrain: plains, pos: [1662, 1344], state: s10}
+  - {id: p0792, name: "Vouvild", terrain: plains, pos: [1662, 1344], state: s10, coast: true}
   - {id: p0793, name: "Aweigo", terrain: plains, pos: [426, 1129], state: s61}
   - {id: p0794, name: "Peoco", terrain: forest, pos: [380, 590], state: s86}
   - {id: p0795, name: "", terrain: sea, pos: [1441, 1508]}
@@ -815,7 +815,7 @@ provinces:
   - {id: p0810, name: "", terrain: sea, pos: [795, 189]}
   - {id: p0811, name: "Moustwoth", terrain: marsh, pos: [317, 626], state: s86}
   - {id: p0812, name: "", terrain: sea, pos: [1400, 1560]}
-  - {id: p0813, name: "Perkrondpei", terrain: plains, pos: [1909, 1162], state: s25}
+  - {id: p0813, name: "Perkrondpei", terrain: plains, pos: [1909, 1162], state: s25, coast: true}
   - {id: p0814, name: "Bestmes", terrain: plains, pos: [423, 909], state: s84, vp: 2, hub: true}
   - {id: p0815, name: "", terrain: sea, pos: [1877, 286]}
   - {id: p0816, name: "", terrain: sea, pos: [1753, 1464]}
@@ -828,9 +828,9 @@ provinces:
   - {id: p0823, name: "", terrain: sea, pos: [503, 1435]}
   - {id: p0824, name: "", terrain: sea, pos: [2037, 585]}
   - {id: p0825, name: "Noreston", terrain: plains, pos: [397, 1076], state: s81}
-  - {id: p0826, name: "Kaefostdaem", terrain: forest, pos: [1948, 525], state: s09}
+  - {id: p0826, name: "Kaefostdaem", terrain: forest, pos: [1948, 525], state: s09, coast: true}
   - {id: p0827, name: "Vouwork", terrain: plains, pos: [1929, 957], state: s02, vp: 2}
-  - {id: p0828, name: "Iagralton", terrain: plains, pos: [1979, 912], state: s02}
+  - {id: p0828, name: "Iagralton", terrain: plains, pos: [1979, 912], state: s02, coast: true}
   - {id: p0829, name: "", terrain: sea, pos: [1285, 102]}
   - {id: p0830, name: "", terrain: sea, pos: [1883, 1330]}
   - {id: p0831, name: "Sobismar", terrain: forest, pos: [326, 699], state: s19}
@@ -850,11 +850,11 @@ provinces:
   - {id: p0845, name: "", terrain: sea, pos: [1056, 0]}
   - {id: p0846, name: "", terrain: sea, pos: [1951, 1146]}
   - {id: p0847, name: "", terrain: sea, pos: [1079, 75]}
-  - {id: p0848, name: "Traeith", terrain: plains, pos: [283, 1092], state: s26, vp: 2, hub: true}
+  - {id: p0848, name: "Traeith", terrain: plains, pos: [283, 1092], state: s26, vp: 2, hub: true, coast: true}
   - {id: p0849, name: "", terrain: sea, pos: [917, 27]}
   - {id: p0850, name: "Troucostad", terrain: plains, pos: [514, 443], state: s35}
   - {id: p0851, name: "", terrain: sea, pos: [1936, 1321]}
-  - {id: p0852, name: "Lagilim", terrain: plains, pos: [849, 182], state: s07}
+  - {id: p0852, name: "Lagilim", terrain: plains, pos: [849, 182], state: s07, coast: true}
   - {id: p0853, name: "", terrain: sea, pos: [1930, 311]}
   - {id: p0854, name: "", terrain: sea, pos: [1771, 45]}
   - {id: p0855, name: "Feidolo", terrain: plains, pos: [256, 1015], state: s38}
@@ -868,11 +868,11 @@ provinces:
   - {id: p0863, name: "Stiagraedras", terrain: plains, pos: [356, 1111], state: s26}
   - {id: p0864, name: "", terrain: sea, pos: [2064, 622]}
   - {id: p0865, name: "", terrain: sea, pos: [1999, 507]}
-  - {id: p0866, name: "Tegeith", terrain: plains, pos: [515, 327], state: s48}
+  - {id: p0866, name: "Tegeith", terrain: plains, pos: [515, 327], state: s48, coast: true}
   - {id: p0867, name: "", terrain: sea, pos: [1130, 1]}
   - {id: p0868, name: "", terrain: sea, pos: [2098, 550]}
   - {id: p0869, name: "", terrain: sea, pos: [1857, 230]}
-  - {id: p0870, name: "Cagiaston", terrain: plains, pos: [595, 297], state: s21}
+  - {id: p0870, name: "Cagiaston", terrain: plains, pos: [595, 297], state: s21, coast: true}
   - {id: p0871, name: "", terrain: sea, pos: [1812, 4]}
   - {id: p0872, name: "Droupaem", terrain: plains, pos: [409, 480], state: s35}
   - {id: p0873, name: "Drobrol", terrain: plains, pos: [474, 454], state: s35}
@@ -901,7 +901,7 @@ provinces:
   - {id: p0896, name: "", terrain: sea, pos: [1952, 1216]}
   - {id: p0897, name: "Kreian", terrain: forest, pos: [227, 814], state: s56}
   - {id: p0898, name: "", terrain: sea, pos: [1180, 16]}
-  - {id: p0899, name: "Krafond", terrain: plains, pos: [216, 1064], state: s26}
+  - {id: p0899, name: "Krafond", terrain: plains, pos: [216, 1064], state: s26, coast: true}
   - {id: p0900, name: "", terrain: sea, pos: [1839, 270]}
   - {id: p0901, name: "", terrain: sea, pos: [1922, 1378]}
   - {id: p0902, name: "", terrain: sea, pos: [1999, 1229]}
@@ -915,18 +915,18 @@ provinces:
   - {id: p0910, name: "Sikothholm", terrain: marsh, pos: [269, 687], state: s19, vp: 2, hub: true}
   - {id: p0911, name: "", terrain: sea, pos: [436, 1567]}
   - {id: p0912, name: "", terrain: sea, pos: [1987, 229]}
-  - {id: p0913, name: "Taeden", terrain: urban, pos: [172, 810], state: s56, vp: 30, hub: true}
-  - {id: p0914, name: "Akrirkholm", terrain: urban, pos: [744, 236], state: s89, vp: 5, hub: true}
-  - {id: p0915, name: "Zusiand", terrain: plains, pos: [1934, 1049], state: s02}
-  - {id: p0916, name: "Fageipourk", terrain: forest, pos: [654, 277], state: s89}
+  - {id: p0913, name: "Taeden", terrain: urban, pos: [172, 810], state: s56, vp: 30, hub: true, coast: true}
+  - {id: p0914, name: "Akrirkholm", terrain: urban, pos: [744, 236], state: s89, vp: 5, hub: true, coast: true}
+  - {id: p0915, name: "Zusiand", terrain: plains, pos: [1934, 1049], state: s02, coast: true}
+  - {id: p0916, name: "Fageipourk", terrain: forest, pos: [654, 277], state: s89, coast: true}
   - {id: p0917, name: "", terrain: sea, pos: [1809, 1563]}
   - {id: p0918, name: "Grathold", terrain: plains, pos: [418, 384], state: s48}
   - {id: p0919, name: "", terrain: sea, pos: [673, 1517]}
   - {id: p0920, name: "", terrain: sea, pos: [1707, 37]}
   - {id: p0921, name: "Drumvikiam", terrain: plains, pos: [372, 430], state: s35}
   - {id: p0922, name: "Thusmou", terrain: forest, pos: [272, 601], state: s86}
-  - {id: p0923, name: "Thoutho", terrain: plains, pos: [1986, 960], state: s02}
-  - {id: p0924, name: "Moubond", terrain: forest, pos: [498, 1331], state: s06}
+  - {id: p0923, name: "Thoutho", terrain: plains, pos: [1986, 960], state: s02, coast: true}
+  - {id: p0924, name: "Moubond", terrain: forest, pos: [498, 1331], state: s06, coast: true}
   - {id: p0925, name: "Haebraegrand", terrain: plains, pos: [442, 417], state: s35}
   - {id: p0926, name: "", terrain: sea, pos: [1976, 1369]}
   - {id: p0927, name: "", terrain: sea, pos: [1225, 140]}
@@ -947,13 +947,13 @@ provinces:
   - {id: p0942, name: "Boueind", terrain: urban, pos: [419, 340], state: s48, vp: 3}
   - {id: p0943, name: "Kraepeirk", terrain: plains, pos: [192, 1000], state: s08}
   - {id: p0944, name: "", terrain: sea, pos: [2100, 429]}
-  - {id: p0945, name: "Edouzaeld", terrain: plains, pos: [448, 1288], state: s06}
-  - {id: p0946, name: "Behekrom", terrain: plains, pos: [1963, 1021], state: s02}
-  - {id: p0947, name: "Stekei", terrain: marsh, pos: [715, 281], state: s89}
+  - {id: p0945, name: "Edouzaeld", terrain: plains, pos: [448, 1288], state: s06, coast: true}
+  - {id: p0946, name: "Behekrom", terrain: plains, pos: [1963, 1021], state: s02, coast: true}
+  - {id: p0947, name: "Stekei", terrain: marsh, pos: [715, 281], state: s89, coast: true}
   - {id: p0948, name: "Wiandgoum", terrain: plains, pos: [226, 945], state: s38}
   - {id: p0949, name: "", terrain: sea, pos: [1920, 1550]}
   - {id: p0950, name: "", terrain: sea, pos: [1966, 434]}
-  - {id: p0951, name: "Thociarould", terrain: plains, pos: [274, 1148], state: s26}
+  - {id: p0951, name: "Thociarould", terrain: plains, pos: [274, 1148], state: s26, coast: true}
   - {id: p0952, name: "", terrain: sea, pos: [2011, 423]}
   - {id: p0953, name: "", terrain: sea, pos: [1981, 1180]}
   - {id: p0954, name: "Cathgrom", terrain: forest, pos: [269, 794], state: s56}
@@ -969,7 +969,7 @@ provinces:
   - {id: p0964, name: "", terrain: sea, pos: [2062, 953]}
   - {id: p0965, name: "", terrain: sea, pos: [504, 249]}
   - {id: p0966, name: "Drehirk", terrain: forest, pos: [552, 376], state: s21}
-  - {id: p0967, name: "Dostouvom", terrain: plains, pos: [456, 303], state: s48}
+  - {id: p0967, name: "Dostouvom", terrain: plains, pos: [456, 303], state: s48, coast: true}
   - {id: p0968, name: "", terrain: sea, pos: [2030, 1064]}
   - {id: p0969, name: "", terrain: sea, pos: [819, 86]}
   - {id: p0970, name: "", terrain: sea, pos: [1752, 1504]}
@@ -979,7 +979,7 @@ provinces:
   - {id: p0974, name: "", terrain: sea, pos: [2016, 121]}
   - {id: p0975, name: "", terrain: sea, pos: [631, 187]}
   - {id: p0976, name: "", terrain: sea, pos: [1752, 5]}
-  - {id: p0977, name: "Liangas", terrain: plains, pos: [318, 1138], state: s26}
+  - {id: p0977, name: "Liangas", terrain: plains, pos: [318, 1138], state: s26, coast: true}
   - {id: p0978, name: "Arthokust", terrain: plains, pos: [261, 553], state: s86}
   - {id: p0979, name: "", terrain: sea, pos: [1895, 1289]}
   - {id: p0980, name: "Bethaesous", terrain: plains, pos: [324, 485], state: s86}
@@ -987,13 +987,13 @@ provinces:
   - {id: p0982, name: "", terrain: sea, pos: [2074, 283]}
   - {id: p0983, name: "Grothakald", terrain: marsh, pos: [776, 277], state: s89}
   - {id: p0984, name: "", terrain: sea, pos: [647, 145]}
-  - {id: p0985, name: "Pandmothand", terrain: plains, pos: [224, 587], state: s41}
+  - {id: p0985, name: "Pandmothand", terrain: plains, pos: [224, 587], state: s41, coast: true}
   - {id: p0986, name: "Foufend", terrain: plains, pos: [272, 513], state: s41}
   - {id: p0987, name: "", terrain: sea, pos: [2093, 1021]}
   - {id: p0988, name: "Iabrurk", terrain: forest, pos: [218, 723], state: s19}
   - {id: p0989, name: "", terrain: sea, pos: [1476, 1482]}
   - {id: p0990, name: "", terrain: sea, pos: [2005, 193]}
-  - {id: p0991, name: "Naeiamria", terrain: forest, pos: [207, 637], state: s19}
+  - {id: p0991, name: "Naeiamria", terrain: forest, pos: [207, 637], state: s19, coast: true}
   - {id: p0992, name: "", terrain: sea, pos: [2059, 343]}
   - {id: p0993, name: "", terrain: sea, pos: [1383, 1]}
   - {id: p0994, name: "", terrain: sea, pos: [1911, 167]}
@@ -1007,31 +1007,31 @@ provinces:
   - {id: p1002, name: "", terrain: sea, pos: [489, 1574]}
   - {id: p1003, name: "", terrain: sea, pos: [413, 1476]}
   - {id: p1004, name: "", terrain: sea, pos: [706, 90]}
-  - {id: p1005, name: "Lopaethgres", terrain: forest, pos: [157, 704], state: s56}
-  - {id: p1006, name: "Loumkrei", terrain: plains, pos: [283, 421], state: s11}
+  - {id: p1005, name: "Lopaethgres", terrain: forest, pos: [157, 704], state: s56, coast: true}
+  - {id: p1006, name: "Loumkrei", terrain: plains, pos: [283, 421], state: s11, coast: true}
   - {id: p1007, name: "", terrain: sea, pos: [2008, 1395]}
   - {id: p1008, name: "Brapiand", terrain: forest, pos: [238, 762], state: s19}
   - {id: p1009, name: "", terrain: sea, pos: [1951, 129]}
   - {id: p1010, name: "", terrain: sea, pos: [468, 1408]}
-  - {id: p1011, name: "Drazolton", terrain: plains, pos: [388, 311], state: s48}
+  - {id: p1011, name: "Drazolton", terrain: plains, pos: [388, 311], state: s48, coast: true}
   - {id: p1012, name: "", terrain: sea, pos: [1988, 50]}
   - {id: p1013, name: "Felobei", terrain: forest, pos: [614, 337], state: s21}
   - {id: p1014, name: "", terrain: sea, pos: [666, 84]}
   - {id: p1015, name: "", terrain: sea, pos: [2035, 984]}
   - {id: p1016, name: "", terrain: sea, pos: [2005, 463]}
   - {id: p1017, name: "", terrain: sea, pos: [162, 608]}
-  - {id: p1018, name: "Teifeman", terrain: plains, pos: [146, 1014], state: s08, vp: 2}
+  - {id: p1018, name: "Teifeman", terrain: plains, pos: [146, 1014], state: s08, vp: 2, coast: true}
   - {id: p1019, name: "", terrain: sea, pos: [516, 179]}
   - {id: p1020, name: "", terrain: sea, pos: [1920, 30]}
   - {id: p1021, name: "", terrain: sea, pos: [2012, 345]}
   - {id: p1022, name: "", terrain: sea, pos: [683, 235]}
   - {id: p1023, name: "", terrain: sea, pos: [2097, 691]}
-  - {id: p1024, name: "Nathal", terrain: plains, pos: [418, 265], state: s48}
+  - {id: p1024, name: "Nathal", terrain: plains, pos: [418, 265], state: s48, coast: true}
   - {id: p1025, name: "", terrain: sea, pos: [410, 1433]}
   - {id: p1026, name: "", terrain: sea, pos: [1982, 159]}
   - {id: p1027, name: "", terrain: sea, pos: [2019, 927]}
   - {id: p1028, name: "", terrain: sea, pos: [129, 654]}
-  - {id: p1029, name: "Gaestourkre", terrain: plains, pos: [442, 1241], state: s78}
+  - {id: p1029, name: "Gaestourkre", terrain: plains, pos: [442, 1241], state: s78, coast: true}
   - {id: p1030, name: "", terrain: sea, pos: [1955, 83]}
   - {id: p1031, name: "", terrain: sea, pos: [2036, 1468]}
   - {id: p1032, name: "", terrain: sea, pos: [2070, 1385]}
@@ -1043,12 +1043,12 @@ provinces:
   - {id: p1038, name: "", terrain: sea, pos: [443, 227]}
   - {id: p1039, name: "Bramiadis", terrain: forest, pos: [240, 864], state: s56}
   - {id: p1040, name: "", terrain: sea, pos: [1990, 1575]}
-  - {id: p1041, name: "Okriholm", terrain: urban, pos: [223, 493], state: s41, vp: 6}
+  - {id: p1041, name: "Okriholm", terrain: urban, pos: [223, 493], state: s41, vp: 6, coast: true}
   - {id: p1042, name: "Zeisbrar", terrain: plains, pos: [259, 1058], state: s26}
   - {id: p1043, name: "", terrain: sea, pos: [1151, 107]}
   - {id: p1044, name: "", terrain: sea, pos: [1774, 1538]}
   - {id: p1045, name: "", terrain: sea, pos: [2035, 62]}
-  - {id: p1046, name: "Moukewick", terrain: forest, pos: [176, 664], state: s19}
+  - {id: p1046, name: "Moukewick", terrain: forest, pos: [176, 664], state: s19, coast: true}
   - {id: p1047, name: "", terrain: sea, pos: [434, 1350]}
   - {id: p1048, name: "", terrain: sea, pos: [2052, 386]}
   - {id: p1049, name: "", terrain: sea, pos: [1591, 1575]}
@@ -1063,7 +1063,7 @@ provinces:
   - {id: p1058, name: "", terrain: sea, pos: [639, 237]}
   - {id: p1059, name: "", terrain: sea, pos: [221, 1254]}
   - {id: p1060, name: "", terrain: sea, pos: [1957, 1526]}
-  - {id: p1061, name: "Hallerk", terrain: plains, pos: [375, 1246], state: s78}
+  - {id: p1061, name: "Hallerk", terrain: plains, pos: [375, 1246], state: s78, coast: true}
   - {id: p1062, name: "", terrain: sea, pos: [361, 1519]}
   - {id: p1063, name: "", terrain: sea, pos: [844, 51]}
   - {id: p1064, name: "", terrain: sea, pos: [335, 1370]}
@@ -1084,7 +1084,7 @@ provinces:
   - {id: p1079, name: "", terrain: sea, pos: [733, 59]}
   - {id: p1080, name: "Dratouwick", terrain: plains, pos: [159, 944], state: s08}
   - {id: p1081, name: "", terrain: sea, pos: [212, 1123]}
-  - {id: p1082, name: "Resepaem", terrain: plains, pos: [184, 566], state: s41}
+  - {id: p1082, name: "Resepaem", terrain: plains, pos: [184, 566], state: s41, coast: true}
   - {id: p1083, name: "", terrain: sea, pos: [331, 1295]}
   - {id: p1084, name: "", terrain: sea, pos: [641, 23]}
   - {id: p1085, name: "", terrain: sea, pos: [2033, 1106]}
@@ -1106,8 +1106,8 @@ provinces:
   - {id: p1101, name: "", terrain: sea, pos: [2058, 1344]}
   - {id: p1102, name: "", terrain: sea, pos: [574, 122]}
   - {id: p1103, name: "", terrain: sea, pos: [183, 1240]}
-  - {id: p1104, name: "Traskruhia", terrain: plains, pos: [339, 1188], state: s78}
-  - {id: p1105, name: "Veraeld", terrain: plains, pos: [294, 349], state: s11}
+  - {id: p1104, name: "Traskruhia", terrain: plains, pos: [339, 1188], state: s78, coast: true}
+  - {id: p1105, name: "Veraeld", terrain: plains, pos: [294, 349], state: s11, coast: true}
   - {id: p1106, name: "", terrain: sea, pos: [2101, 238]}
   - {id: p1107, name: "", terrain: sea, pos: [391, 181]}
   - {id: p1108, name: "", terrain: sea, pos: [2069, 1175]}
@@ -1120,20 +1120,20 @@ provinces:
   - {id: p1115, name: "", terrain: sea, pos: [1874, 63]}
   - {id: p1116, name: "", terrain: sea, pos: [615, 120]}
   - {id: p1117, name: "", terrain: sea, pos: [760, 106]}
-  - {id: p1118, name: "Ragraeford", terrain: plains, pos: [159, 853], state: s56}
+  - {id: p1118, name: "Ragraeford", terrain: plains, pos: [159, 853], state: s56, coast: true}
   - {id: p1119, name: "Fawougraen", terrain: plains, pos: [395, 1211], state: s78, vp: 2}
   - {id: p1120, name: "", terrain: sea, pos: [136, 546]}
   - {id: p1121, name: "Mobramdal", terrain: plains, pos: [1670, 1298], state: s10, vp: 2, hub: true}
   - {id: p1122, name: "", terrain: sea, pos: [238, 1173]}
   - {id: p1123, name: "", terrain: sea, pos: [2004, 1017]}
   - {id: p1124, name: "", terrain: sea, pos: [122, 1116]}
-  - {id: p1125, name: "Drawamwick", terrain: plains, pos: [127, 919], state: s08}
+  - {id: p1125, name: "Drawamwick", terrain: plains, pos: [127, 919], state: s08, coast: true}
   - {id: p1126, name: "", terrain: sea, pos: [344, 1559]}
   - {id: p1127, name: "", terrain: sea, pos: [61, 752]}
   - {id: p1128, name: "", terrain: sea, pos: [74, 652]}
-  - {id: p1129, name: "Hodramar", terrain: plains, pos: [348, 310], state: s11}
+  - {id: p1129, name: "Hodramar", terrain: plains, pos: [348, 310], state: s11, coast: true}
   - {id: p1130, name: "", terrain: sea, pos: [2077, 3]}
-  - {id: p1131, name: "Wousevi", terrain: plains, pos: [182, 516], state: s41}
+  - {id: p1131, name: "Wousevi", terrain: plains, pos: [182, 516], state: s41, coast: true}
   - {id: p1132, name: "", terrain: sea, pos: [2037, 1527]}
   - {id: p1133, name: "", terrain: sea, pos: [228, 386]}
   - {id: p1134, name: "", terrain: sea, pos: [2026, 1192]}
@@ -1161,13 +1161,13 @@ provinces:
   - {id: p1156, name: "", terrain: sea, pos: [53, 915]}
   - {id: p1157, name: "", terrain: sea, pos: [855, 1]}
   - {id: p1158, name: "", terrain: sea, pos: [2064, 1569]}
-  - {id: p1159, name: "Kremiamvian", terrain: plains, pos: [232, 453], state: s41}
+  - {id: p1159, name: "Kremiamvian", terrain: plains, pos: [232, 453], state: s41, coast: true}
   - {id: p1160, name: "", terrain: sea, pos: [333, 1486]}
   - {id: p1161, name: "", terrain: sea, pos: [777, 14]}
   - {id: p1162, name: "", terrain: sea, pos: [572, 48]}
   - {id: p1163, name: "", terrain: sea, pos: [157, 470]}
   - {id: p1164, name: "", terrain: sea, pos: [721, 6]}
-  - {id: p1165, name: "Cuterwick", terrain: forest, pos: [169, 761], state: s56}
+  - {id: p1165, name: "Cuterwick", terrain: forest, pos: [169, 761], state: s56, coast: true}
   - {id: p1166, name: "", terrain: sea, pos: [238, 1379]}
   - {id: p1167, name: "", terrain: sea, pos: [274, 1360]}
   - {id: p1168, name: "", terrain: sea, pos: [532, 26]}
@@ -1202,7 +1202,7 @@ provinces:
   - {id: p1197, name: "", terrain: sea, pos: [272, 1528]}
   - {id: p1198, name: "", terrain: sea, pos: [118, 1233]}
   - {id: p1199, name: "", terrain: sea, pos: [433, 129]}
-  - {id: p1200, name: "Grabrouraerk", terrain: plains, pos: [109, 960], state: s08}
+  - {id: p1200, name: "Grabrouraerk", terrain: plains, pos: [109, 960], state: s08, coast: true}
   - {id: p1201, name: "", terrain: sea, pos: [64, 398]}
   - {id: p1202, name: "", terrain: sea, pos: [539, 144]}
   - {id: p1203, name: "", terrain: sea, pos: [204, 1460]}
@@ -1218,7 +1218,7 @@ provinces:
   - {id: p1213, name: "", terrain: sea, pos: [118, 782]}
   - {id: p1214, name: "", terrain: sea, pos: [65, 1030]}
   - {id: p1215, name: "", terrain: sea, pos: [252, 1440]}
-  - {id: p1216, name: "Zegrehom", terrain: plains, pos: [177, 1041], state: s08}
+  - {id: p1216, name: "Zegrehom", terrain: plains, pos: [177, 1041], state: s08, coast: true}
   - {id: p1217, name: "", terrain: sea, pos: [16, 1007]}
   - {id: p1218, name: "", terrain: sea, pos: [155, 1289]}
   - {id: p1219, name: "", terrain: sea, pos: [216, 302]}
@@ -1300,7 +1300,7 @@ provinces:
   - {id: p1295, name: "", terrain: sea, pos: [67, 153]}
   - {id: p1296, name: "", terrain: sea, pos: [8, 190]}
   - {id: p1297, name: "", terrain: sea, pos: [176, 0]}
-  - {id: p1298, name: "Athethbre", terrain: forest, pos: [134, 741], state: s56}
+  - {id: p1298, name: "Athethbre", terrain: forest, pos: [134, 741], state: s56, coast: true}
   - {id: p1299, name: "", terrain: sea, pos: [106, 1023]}
   - {id: p1300, name: "", terrain: sea, pos: [66, 38]}
   - {id: p1301, name: "", terrain: sea, pos: [37, 249]}

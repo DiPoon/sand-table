@@ -7,23 +7,25 @@
 #   p09 - p10 - p11 - p12      (p11 is a lake)
 #    |     |  \  |     |
 #   p13 - p14 - p15 - p16
+#
+# The twelve provinces on the border touch the edge of the map (coast: true).
 provinces:
-  - {id: p01, name: Ashford,      terrain: plains,   pos: [100, 100]}
-  - {id: p02, name: Brenwick,     terrain: urban,    pos: [200, 100], hub: true}
-  - {id: p03, name: Caldmoor,     terrain: plains,   pos: [300, 100]}
-  - {id: p04, name: Dunhollow,    terrain: forest,   pos: [400, 100]}
-  - {id: p05, name: Eastmere,     terrain: hills,    pos: [100, 200]}
+  - {id: p01, name: Ashford,      terrain: plains,   pos: [100, 100], coast: true}
+  - {id: p02, name: Brenwick,     terrain: urban,    pos: [200, 100], hub: true, coast: true}
+  - {id: p03, name: Caldmoor,     terrain: plains,   pos: [300, 100], coast: true}
+  - {id: p04, name: Dunhollow,    terrain: forest,   pos: [400, 100], coast: true}
+  - {id: p05, name: Eastmere,     terrain: hills,    pos: [100, 200], coast: true}
   - {id: p06, name: Fallowfield,  terrain: plains,   pos: [200, 200]}
   - {id: p07, name: Greyhaven,    terrain: forest,   pos: [300, 200]}
-  - {id: p08, name: Highmoor,     terrain: plains,   pos: [400, 200]}
-  - {id: p09, name: Ironbridge,   terrain: plains,   pos: [100, 300]}
+  - {id: p08, name: Highmoor,     terrain: plains,   pos: [400, 200], coast: true}
+  - {id: p09, name: Ironbridge,   terrain: plains,   pos: [100, 300], coast: true}
   - {id: p10, name: Jadewater,    terrain: hills,    pos: [200, 300]}
   - {id: p11, name: Kestrel Lake, terrain: lake,     pos: [300, 300]}
-  - {id: p12, name: Larkspur,     terrain: plains,   pos: [400, 300]}
-  - {id: p13, name: Marrowdale,   terrain: forest,   pos: [100, 400]}
-  - {id: p14, name: Northgate,    terrain: plains,   pos: [200, 400]}
-  - {id: p15, name: Oakhaven,     terrain: urban,    pos: [300, 400], hub: true}
-  - {id: p16, name: Pinecrest,    terrain: mountain, pos: [400, 400]}
+  - {id: p12, name: Larkspur,     terrain: plains,   pos: [400, 300], coast: true}
+  - {id: p13, name: Marrowdale,   terrain: forest,   pos: [100, 400], coast: true}
+  - {id: p14, name: Northgate,    terrain: plains,   pos: [200, 400], coast: true}
+  - {id: p15, name: Oakhaven,     terrain: urban,    pos: [300, 400], hub: true, coast: true}
+  - {id: p16, name: Pinecrest,    terrain: mountain, pos: [400, 400], coast: true}
 
 # [a, b, distance in km]. Edges are bidirectional; list each one once.
 edges:

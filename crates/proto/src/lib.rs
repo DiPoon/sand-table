@@ -31,6 +31,6 @@ pub mod pb {
 
 /// 이 빌드가 말하는 프로토콜의 번호(protocol.md §1). 다르면 접속을 거부한다.
 ///
-/// 2에서 작전 계층의 명령과 군의 뷰가, 3에서 자기 진영의 예비 병력(`FactionView`)이
-/// 들어왔다.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 2에서 작전 계층의 명령과 군의 뷰가, 3에서 자기 진영의 예비 병력(`FactionView`)이,
+/// 4에서 단계의 종류와 구역, 전부 취소, 해안 표시(attack-lines-plan.md §5.11)가 들어왔다.
+pub const PROTOCOL_VERSION: u32 = 4;

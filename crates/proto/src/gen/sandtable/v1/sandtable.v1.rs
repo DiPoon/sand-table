@@ -42,7 +42,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 11, 12, 13, 14, 15")]
+    #[prost(oneof="command::Cmd", tags="10, 11, 12, 13, 14, 15, 16")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -61,6 +61,8 @@ pub mod command {
         SetExecution(super::SetExecution),
         #[prost(message, tag="15")]
         SetCommander(super::SetCommander),
+        #[prost(message, tag="16")]
+        CancelOrders(super::CancelOrders),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -87,8 +89,12 @@ pub struct SetFrontLine {
 pub struct ProvinceLine {
     #[prost(uint32, repeated, tag="1")]
     pub provinces: ::prost::alloc::vec::Vec<u32>,
+    /// set for a stage; UNSPECIFIED in ArmyView.area
+    #[prost(enumeration="LineKind", tag="2")]
+    pub kind: i32,
 }
-/// All the army's offensive lines; the first is the one to take now.
+/// All the army's stages (offensive lines and pockets, still named "lines" on the
+/// wire); the first is the one to carry out now.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SetOffensiveLines {
     #[prost(uint32, tag="1")]
@@ -119,6 +125,12 @@ pub struct SetCommander {
     /// commander ID, 0 = none
     #[prost(uint32, tag="2")]
     pub commander: u32,
+}
+/// Clear all the army's lines and stages; after the order delay its divisions stop.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelOrders {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartMatch {
@@ -271,6 +283,9 @@ pub struct Province {
     /// victory points
     #[prost(int32, tag="8")]
     pub vp: i32,
+    /// land touching the sea or the edge of the map
+    #[prost(bool, tag="9")]
+    pub coast: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Edge {
@@ -386,10 +401,17 @@ pub struct ArmyView {
     pub ready_tick: u64,
     #[prost(uint32, repeated, tag="7")]
     pub front: ::prost::alloc::vec::Vec<u32>,
+    /// the stages; the first is the one carried out now
     #[prost(message, repeated, tag="8")]
     pub offensives: ::prost::alloc::vec::Vec<ProvinceLine>,
     #[prost(uint32, repeated, tag="9")]
     pub fallback: ::prost::alloc::vec::Vec<u32>,
+    /// the first stage's ground to take; missing until the server sets it, never empty
+    #[prost(message, optional, tag="10")]
+    pub area: ::core::option::Option<ProvinceLine>,
+    /// what the player is to be told about the army
+    #[prost(enumeration="ArmyNotice", tag="11")]
+    pub notice: i32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -481,6 +503,45 @@ pub struct Error {
     #[prost(bool, tag="3")]
     pub fatal: bool,
 }
+/// A stage's kind (docs/attack-lines-plan.md section 5.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum LineKind {
+    Unspecified = 0,
+    /// offensive line: take the ground up to it
+    Line = 1,
+    /// Both take the lump of ground the one province in provinces lies in. Which of the two is what the
+    /// player pointed at, judged once the lines set are done:
+    ///
+    /// ground cut off from the enemy's mainland: it waits until it is cut off
+    Pocket = 2,
+    /// the mainland: the whole lump as it is when its turn comes, without waiting
+    Mainland = 3,
+}
+impl LineKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "LINE_KIND_UNSPECIFIED",
+            Self::Line => "LINE_KIND_LINE",
+            Self::Pocket => "LINE_KIND_POCKET",
+            Self::Mainland => "LINE_KIND_MAINLAND",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "LINE_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "LINE_KIND_LINE" => Some(Self::Line),
+            "LINE_KIND_POCKET" => Some(Self::Pocket),
+            "LINE_KIND_MAINLAND" => Some(Self::Mainland),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Execution {
@@ -542,6 +603,58 @@ impl ExecutionMode {
             "EXECUTION_MODE_CAREFUL" => Some(Self::Careful),
             "EXECUTION_MODE_BALANCED" => Some(Self::Balanced),
             "EXECUTION_MODE_AGGRESSIVE" => Some(Self::Aggressive),
+            _ => None,
+        }
+    }
+}
+/// What an army tells the player (issue #29; docs/attack-lines-plan.md, "계획과
+/// 달라진 점"): it waits for a pocket to be cut off, or the plan broke and it
+/// stopped its offensive and dropped its stages. A new stage, execution or
+/// cancel-all order for the army clears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ArmyNotice {
+    /// nothing
+    Unspecified = 0,
+    /// the offensive line's end no longer touches the front or the edge of the map
+    StoppedLineCut = 1,
+    /// the pocket pointed at is not cut off yet: it holds its front and waits
+    WaitingNotTrapped = 2,
+    /// the pocket being taken is tied to the enemy's mainland again
+    StoppedReopened = 3,
+    /// the line's end lies on ground another army has yet to take: it holds its front and waits
+    WaitingLineNotReady = 4,
+    /// none of the ground left to take touches ours: nothing can be attacked
+    StoppedCutOff = 5,
+    /// the pocket waited for will not be cut off even once the lines set are done
+    StoppedUntrappable = 6,
+}
+impl ArmyNotice {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ARMY_NOTICE_UNSPECIFIED",
+            Self::StoppedLineCut => "ARMY_NOTICE_STOPPED_LINE_CUT",
+            Self::WaitingNotTrapped => "ARMY_NOTICE_WAITING_NOT_TRAPPED",
+            Self::StoppedReopened => "ARMY_NOTICE_STOPPED_REOPENED",
+            Self::WaitingLineNotReady => "ARMY_NOTICE_WAITING_LINE_NOT_READY",
+            Self::StoppedCutOff => "ARMY_NOTICE_STOPPED_CUT_OFF",
+            Self::StoppedUntrappable => "ARMY_NOTICE_STOPPED_UNTRAPPABLE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ARMY_NOTICE_UNSPECIFIED" => Some(Self::Unspecified),
+            "ARMY_NOTICE_STOPPED_LINE_CUT" => Some(Self::StoppedLineCut),
+            "ARMY_NOTICE_WAITING_NOT_TRAPPED" => Some(Self::WaitingNotTrapped),
+            "ARMY_NOTICE_STOPPED_REOPENED" => Some(Self::StoppedReopened),
+            "ARMY_NOTICE_WAITING_LINE_NOT_READY" => Some(Self::WaitingLineNotReady),
+            "ARMY_NOTICE_STOPPED_CUT_OFF" => Some(Self::StoppedCutOff),
+            "ARMY_NOTICE_STOPPED_UNTRAPPABLE" => Some(Self::StoppedUntrappable),
             _ => None,
         }
     }
@@ -616,9 +729,15 @@ pub enum RejectReason {
     QueueFull = 6,
     MatchNotStarted = 7,
     NotYourArmy = 8,
-    /// impassable province, or one province twice in a line
+    /// impassable province, one province twice in a front or fallback line, or an offensive line with a gap
     InvalidLine = 9,
     UnknownCommander = 10,
+    /// an offensive line's end touches neither the front nor the edge of the map
+    OpenLine = 11,
+    /// LINE_KIND_POCKET, but the lines set would no longer cut that ground off
+    NotTrapped = 12,
+    /// no province of the ground pointed at touches ours
+    OutOfReach = 13,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -638,6 +757,9 @@ impl RejectReason {
             Self::NotYourArmy => "REJECT_REASON_NOT_YOUR_ARMY",
             Self::InvalidLine => "REJECT_REASON_INVALID_LINE",
             Self::UnknownCommander => "REJECT_REASON_UNKNOWN_COMMANDER",
+            Self::OpenLine => "REJECT_REASON_OPEN_LINE",
+            Self::NotTrapped => "REJECT_REASON_NOT_TRAPPED",
+            Self::OutOfReach => "REJECT_REASON_OUT_OF_REACH",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -654,6 +776,9 @@ impl RejectReason {
             "REJECT_REASON_NOT_YOUR_ARMY" => Some(Self::NotYourArmy),
             "REJECT_REASON_INVALID_LINE" => Some(Self::InvalidLine),
             "REJECT_REASON_UNKNOWN_COMMANDER" => Some(Self::UnknownCommander),
+            "REJECT_REASON_OPEN_LINE" => Some(Self::OpenLine),
+            "REJECT_REASON_NOT_TRAPPED" => Some(Self::NotTrapped),
+            "REJECT_REASON_OUT_OF_REACH" => Some(Self::OutOfReach),
             _ => None,
         }
     }

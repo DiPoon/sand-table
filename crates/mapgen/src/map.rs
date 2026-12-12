@@ -65,6 +65,8 @@ pub struct Province {
     pub victory_points: u32,
     /// 보급 허브인가.
     pub hub: bool,
+    /// 바다와 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은 아니다.
+    pub coast: bool,
 }
 
 /// 강의 크기.

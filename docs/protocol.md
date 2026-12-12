@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- `protocol_version`이 다르면 접속을 거부한다. 지금 값은 `3`(자기 진영의 예비 병력이 들어왔다. `2`에서 작전 계층의 명령과 군의 뷰가 들어왔고, 1단계는 `1`이었다).
+- `protocol_version`이 다르면 접속을 거부한다. 지금 값은 `4`(단계의 종류, 군의 땅과 알림, 전부 취소, 해안 표시와 거부 사유 둘이 들어왔다. `3`에서 자기 진영의 예비 병력이, `2`에서 작전 계층의 명령과 군의 뷰가 들어왔고, 1단계는 `1`이었다).
 
 ## 2. 접속 흐름
 
@@ -35,7 +35,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 설명 |
 |---|---|---|
 | `Hello` | `protocol_version`, `match_id`, `faction`(키), `player_name`, `session_token`(선택) | 접속 후 첫 메시지여야 한다 |
-| `Command` | `client_seq`, `oneof { MoveDivision, SetFrontLine, SetOffensiveLines, SetFallbackLine, SetExecution, SetCommander }` | `client_seq`는 클라이언트가 붙이는 번호. 결과 회신에 그대로 돌아온다 |
+| `Command` | `client_seq`, `oneof { MoveDivision, SetFrontLine, SetOffensiveLines, SetFallbackLine, SetExecution, SetCommander, CancelOrders }` | `client_seq`는 클라이언트가 붙이는 번호. 결과 회신에 그대로 돌아온다 |
 | `StartMatch` | | `LOBBY` → `RUNNING`. 호스트만 |
 | `SetPause` | `paused` | 일시정지/재개. 누구나 |
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
@@ -44,7 +44,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status` | 접속 승인. `static`은 정적 데이터 전체 (프로빈스와 그 주·승점, 간선과 그 강·철도, 주, 지형, 유닛 타입, 진영과 그 수도, 지휘관, 데이터 해시) |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status` | 접속 승인. `static`은 정적 데이터 전체 (프로빈스와 그 주·승점·해안 표시, 간선과 그 강·철도, 주, 지형, 유닛 타입, 진영과 그 수도, 지휘관, 데이터 해시) |
 | `Snapshot` | `tick`, `provinces[]`, `divisions[]`, `armies[]`, `faction` | 접속 직후 1회. `faction`은 늘 있다 |
 | `Delta` | `tick`, `provinces[]`, `divisions[]`, `removed[]`, `armies[]`, `faction` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`은 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
@@ -78,22 +78,26 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 명령 | 필드 | 뜻 |
 |---|---|---|
 | `SetFrontLine` | `army_id`, `provinces[]` | 군의 전선을 이 집합으로 바꾼다. 비어 있으면 지운다. 접촉 프로빈스가 아닌 것은 적용할 때 걸러진다 |
-| `SetOffensiveLines` | `army_id`, `lines[]`(줄마다 `provinces[]`) | 군의 공세선 전부를 바꾼다. 맨 앞이 지금 것이다. 비어 있으면 모두 지운다 |
+| `SetOffensiveLines` | `army_id`, `lines[]`(단계마다 `provinces[]`와 `kind`: `LINE_KIND_LINE` 공세선, `LINE_KIND_POCKET` 끊길 땅을 지목한 지역 점령, `LINE_KIND_MAINLAND` 본토를 지목한 지역 점령([rules.md §9.8](rules.md)). 지역 점령의 `provinces`는 지목한 칸 하나) | 군의 단계 전부를 바꾼다. 맨 앞이 지금 것이다. 비어 있으면 모두 지운다. 이름은 단계가 생기기 전의 것 그대로다 |
 | `SetFallbackLine` | `army_id`, `provinces[]` | 군의 물러날 선을 바꾼다 |
 | `SetExecution` | `army_id`, `executing`, `mode` | 실행(전선 지키기, 공세, 물러나기)과 실행 방식(신중, 균형, 공격적) |
 | `SetCommander` | `army_id`, `commander` | 군에 지휘관을 앉힌다. 0이면 비운다. 같은 진영의 다른 군에 있던 지휘관이면 거기서 빠진다 |
+| `CancelOrders` | `army_id` | 전부 취소: 군의 선과 단계를 모두 지우고, 지연이 끝나면 그 군의 사단을 멈춘다([rules.md §9.9](rules.md)) |
 
 | 검사 (이 순서. 방의 단계와 대기 명령의 상한은 이동 명령과 같이 먼저 본다) | 거부 사유 |
 |---|---|
-| `executing`이나 `mode`가 `UNSPECIFIED`이거나 모르는 값, 지휘관 번호가 65,535를 넘음 | `MALFORMED` (서버가 메시지를 해석할 때) |
+| `executing`, `mode`, 단계의 `kind`가 `UNSPECIFIED`이거나 모르는 값, 지휘관 번호가 65,535를 넘음 | `MALFORMED` (서버가 메시지를 해석할 때) |
 | 군이 없거나 내 진영의 것이 아님 | `NOT_YOUR_ARMY` (둘을 구분하지 않는다) |
-| 한 줄이 프로빈스 256개를 넘음, 공세선이 8단계를 넘음, 빈 공세선이 있음 | `MALFORMED` |
+| 한 줄이 프로빈스 256개를 넘음, 단계가 8개를 넘음, 빈 공세선, 지역 점령의 칸이 하나가 아님 | `MALFORMED` |
 | 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
-| 통행할 수 없는 프로빈스가 들어 있음, 한 줄에 같은 프로빈스가 두 번 | `INVALID_LINE` |
+| 통행할 수 없는 프로빈스가 들어 있음, 전선이나 물러날 선에 같은 프로빈스가 두 번, 공세선의 이웃한 두 칸이 지도에서 이웃하지 않음 | `INVALID_LINE` |
 | 지휘관 ID가 없음 | `UNKNOWN_COMMANDER` |
+| 공세선의 끝이 전선이나 지도의 끝과 이어지지 않음(예상 모습에서, [rules.md §9.8](rules.md)) | `OPEN_LINE` |
+| `LINE_KIND_POCKET`으로 지목한 칸이 예상 모습에서 본토에 듦(지목한 뒤에 가둘 공세선이 바뀌었다) | `NOT_TRAPPED` |
+| 지역 점령으로 지목한 칸이 예상 모습에서 남의 칸인데, 그 덩어리의 어느 칸도 내 땅과 맞닿지 않음 | `OUT_OF_REACH` |
 
-- **검증은 통제자를 보지 않는다.** 통제자에 따라 달라지는 것(전선에 남는 프로빈스, 공세와 물러나기의 후보)은 적용한 뒤에 걸러진다. 그래서 접수한 뒤 적용하기까지의 사이에 프로빈스의 주인이 바뀌어도 명령은 살아남는다.
-- 공세선을 긋는 데 전선이 먼저 있어야 한다는 것은 클라이언트의 조작 규칙이다. 시뮬레이션은 요구하지 않는다.
+- **검증이 통제자를 보는 것은 끝과 갇힘뿐이다.** 그 군이 이미 가진 단계와 같은 단계는 다시 보지 않는다. 나머지(전선에 남는 프로빈스, 공세와 물러나기의 후보)는 적용한 뒤에 걸러진다. 그래서 접수한 뒤 적용하기까지의 사이에 프로빈스의 주인이 바뀌어도 대개 명령은 살아남는다. 끝이나 갇힘이 그사이 달라졌으면 적용할 때 `OPEN_LINE`, `NOT_TRAPPED`, `OUT_OF_REACH`로 거부된다.
+- 공세선과 지역 점령을 거는 데 전선이 먼저 있어야 한다는 것은 클라이언트의 조작 규칙이다. 시뮬레이션은 요구하지 않는다.
 - 선이나 실행을 바꾼 명령은 명령 전달 지연을 건다([rules.md §9.5](rules.md)). 군의 `ready_tick`이 뷰로 온다.
 
 ## 5. 스냅샷과 델타
@@ -106,7 +110,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림) |
 | `FactionView` (자기 진영만) | `reserve`(예비 병력) |
-| `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(줄마다 `provinces[]`), `fallback[]` |
+| `ArmyView` (자기 진영의 군만) | `id`, `name`, `commander`(0 = 없음), `executing`, `mode`, `ready_tick`, `front[]`, `offensives[]`(단계마다 `provinces[]`와 `kind`), `fallback[]`, `area`(맨 앞 단계의 땅. 없으면 아직 정하지 않음, 있으면 비어 있지 않다. `kind`는 `UNSPECIFIED`), `notice`(`ArmyNotice`: 끝이 떨어져 멈춤, 갇히기를 기다림, 다시 열려 멈춤, 다른 공세를 기다림, 남은 땅에 닿을 수 없어 멈춤, 갇히지 않게 되어 멈춤) |
 
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 군은 사라지지 않는다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.

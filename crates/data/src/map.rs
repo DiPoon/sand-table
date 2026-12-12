@@ -72,6 +72,12 @@ fn provinces(
                 f.id
             )));
         }
+        if f.coast && !passable {
+            return Err(LoadError::invalid(format!(
+                "province {:?}: only land can be coast",
+                f.id
+            )));
+        }
         let region = match key_or_none(&f.state) {
             None => None,
             Some(key) => {
@@ -105,6 +111,7 @@ fn provinces(
             x,
             y,
             hub: f.hub,
+            coast: f.coast,
             region,
             victory_points: f.vp,
             edges: Vec::new(),

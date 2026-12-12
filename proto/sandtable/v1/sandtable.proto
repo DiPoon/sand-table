@@ -35,6 +35,7 @@ message Command {
     SetFallbackLine set_fallback_line = 13;
     SetExecution set_execution = 14;
     SetCommander set_commander = 15;
+    CancelOrders cancel_orders = 16;
   }
 }
 
@@ -52,12 +53,24 @@ message SetFrontLine {
   repeated uint32 provinces = 2;
 }
 
+// A stage's kind (docs/attack-lines-plan.md section 5.11).
+enum LineKind {
+  LINE_KIND_UNSPECIFIED = 0;
+  LINE_KIND_LINE = 1;   // offensive line: take the ground up to it
+  // Both take the lump of ground the one province in provinces lies in. Which of the two is what the
+  // player pointed at, judged once the lines set are done:
+  LINE_KIND_POCKET = 2;   // ground cut off from the enemy's mainland: it waits until it is cut off
+  LINE_KIND_MAINLAND = 3; // the mainland: the whole lump as it is when its turn comes, without waiting
+}
+
 // Provinces in the order they were drawn.
 message ProvinceLine {
   repeated uint32 provinces = 1;
+  LineKind kind = 2; // set for a stage; UNSPECIFIED in ArmyView.area
 }
 
-// All the army's offensive lines; the first is the one to take now.
+// All the army's stages (offensive lines and pockets, still named "lines" on the
+// wire); the first is the one to carry out now.
 message SetOffensiveLines {
   uint32 army_id = 1;
   repeated ProvinceLine lines = 2;
@@ -91,6 +104,11 @@ message SetExecution {
 message SetCommander {
   uint32 army_id = 1;
   uint32 commander = 2; // commander ID, 0 = none
+}
+
+// Clear all the army's lines and stages; after the order delay its divisions stop.
+message CancelOrders {
+  uint32 army_id = 1;
 }
 
 message StartMatch {}
@@ -176,6 +194,7 @@ message Province {
   bool hub = 6; // supply hub
   uint32 state = 7; // state ID, 0 = none
   int32 vp = 8; // victory points
+  bool coast = 9; // land touching the sea or the edge of the map
 }
 
 message Edge {
@@ -239,8 +258,24 @@ message ArmyView {
   ExecutionMode mode = 5;
   uint64 ready_tick = 6; // follows its lines from this tick on
   repeated uint32 front = 7;
-  repeated ProvinceLine offensives = 8;
+  repeated ProvinceLine offensives = 8; // the stages; the first is the one carried out now
   repeated uint32 fallback = 9;
+  ProvinceLine area = 10; // the first stage's ground to take; missing until the server sets it, never empty
+  ArmyNotice notice = 11; // what the player is to be told about the army
+}
+
+// What an army tells the player (issue #29; docs/attack-lines-plan.md, "계획과
+// 달라진 점"): it waits for a pocket to be cut off, or the plan broke and it
+// stopped its offensive and dropped its stages. A new stage, execution or
+// cancel-all order for the army clears it.
+enum ArmyNotice {
+  ARMY_NOTICE_UNSPECIFIED = 0; // nothing
+  ARMY_NOTICE_STOPPED_LINE_CUT = 1; // the offensive line's end no longer touches the front or the edge of the map
+  ARMY_NOTICE_WAITING_NOT_TRAPPED = 2; // the pocket pointed at is not cut off yet: it holds its front and waits
+  ARMY_NOTICE_STOPPED_REOPENED = 3; // the pocket being taken is tied to the enemy's mainland again
+  ARMY_NOTICE_WAITING_LINE_NOT_READY = 4; // the line's end lies on ground another army has yet to take: it holds its front and waits
+  ARMY_NOTICE_STOPPED_CUT_OFF = 5; // none of the ground left to take touches ours: nothing can be attacked
+  ARMY_NOTICE_STOPPED_UNTRAPPABLE = 6; // the pocket waited for will not be cut off even once the lines set are done
 }
 
 message Snapshot {
@@ -293,8 +328,11 @@ enum RejectReason {
   REJECT_REASON_QUEUE_FULL = 6;
   REJECT_REASON_MATCH_NOT_STARTED = 7;
   REJECT_REASON_NOT_YOUR_ARMY = 8;
-  REJECT_REASON_INVALID_LINE = 9; // impassable province, or one province twice in a line
+  REJECT_REASON_INVALID_LINE = 9; // impassable province, one province twice in a front or fallback line, or an offensive line with a gap
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
+  REJECT_REASON_OPEN_LINE = 11; // an offensive line's end touches neither the front nor the edge of the map
+  REJECT_REASON_NOT_TRAPPED = 12; // LINE_KIND_POCKET, but the lines set would no longer cut that ground off
+  REJECT_REASON_OUT_OF_REACH = 13; // no province of the ground pointed at touches ours
 }
 
 message CommandResult {

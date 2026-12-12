@@ -561,7 +561,7 @@ async fn operations_over_the_wire() {
         .await;
     let offensive = Order::SetOffensiveLines {
         army: ArmyId(1),
-        lines: vec![line(&["p09", "p10"])],
+        lines: vec![sim::Stage::line(line(&["p09", "p10"]))],
     };
     let execute = Order::SetExecution {
         army: ArmyId(1),

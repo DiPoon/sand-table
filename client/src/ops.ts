@@ -1,25 +1,27 @@
 // The operational layer on the client: which provinces a drag picks up, the
 // command each tool sends, and the lines sent but not yet applied. No DOM.
-// The rules are in docs/operations-plan.md section 5.14.
+// The rules are in docs/operations-plan.md section 5.14 and
+// docs/attack-lines-plan.md section 5.13.
 //
 // The client never works out where divisions go: it sends lines, and draws
-// the posts and paths the server sends back.
+// the posts and paths the server sends back. The one thing it works out is
+// the ground a stage would take, to show it (area.ts).
 
-import { Execution, ExecutionMode } from "./gen/sandtable/v1/sandtable_pb";
+import { Execution, ExecutionMode, LineKind } from "./gen/sandtable/v1/sandtable_pb";
 import { dist, type Point } from "./geometry";
 import type { CommandCmd } from "./net";
-import type { Army, Store } from "./store";
+import type { Army, Stage, StaticInfo, Store } from "./store";
 
-export type Tool = "front" | "offensive" | "fallback" | "erase";
+export type Tool = "front" | "offensive" | "pocket" | "fallback" | "erase";
 
-/** A line holds at most this many provinces, and an army at most this many offensive lines (section 5.12). */
+/** A line holds at most this many provinces, and an army at most this many stages (section 5.12). */
 export const MAX_LINE = 256;
 export const MAX_OFFENSIVE_LINES = 8;
 
 /** The lines of an army. */
 export interface Lines {
   front: number[];
-  offensives: number[][];
+  stages: Stage[];
   fallback: number[];
 }
 
@@ -58,9 +60,12 @@ export class Plans {
     if (p) p.applyTick = applyTick;
   }
 
-  /** The server refused the command. Returns whether it was one of these. */
-  rejected(seq: number): boolean {
-    return this.pending.delete(seq);
+  /** The server refused the command. Returns what it was to change, if it was one of these. */
+  rejected(seq: number): { army: number; lines?: Partial<Lines> } | null {
+    const p = this.pending.get(seq);
+    if (!p) return null;
+    this.pending.delete(seq);
+    return { army: p.army, lines: p.lines };
   }
 
   /** The view reached this tick: commands applied by now are in it. */
@@ -81,7 +86,7 @@ export class Plans {
 
   /** The army's lines: the view's, with every pending change laid over them in the order sent. */
   lines(army: Army): Lines {
-    const out: Lines = { front: army.front, offensives: army.offensives, fallback: army.fallback };
+    const out: Lines = { front: army.front, stages: army.stages, fallback: army.fallback };
     for (const p of this.pending.values()) if (p.army === army.id && p.lines) Object.assign(out, p.lines);
     return out;
   }
@@ -101,33 +106,15 @@ export class Plans {
   }
 }
 
-/**
- * The lines to build a new command on: the army's lines with the offensive
- * lines at the front that the faction already holds whole taken off. The
- * server drops such a line when an offensive reaches it (section 5.4); the
- * view may not show that yet, and sending it again would put a finished line
- * back (section 9). Control is public, so this needs nothing hidden. A line
- * held whole that is not yet dropped would be dropped as soon as the
- * offensive runs, so leaving it out changes nothing.
- */
-export function withoutReached(lines: Lines, store: Store, faction: number): Lines {
-  let first = 0;
-  while (
-    first < lines.offensives.length &&
-    lines.offensives[first].every((p) => store.provinces[p]?.controller === faction)
-  )
-    first++;
-  return first === 0 ? lines : { ...lines, offensives: lines.offensives.slice(first) };
-}
-
 // ---- Commands ----
 
 export function frontCommand(army: number, provinces: number[]): CommandCmd {
   return { case: "setFrontLine", value: { armyId: army, provinces } };
 }
 
-export function offensiveCommand(army: number, lines: number[][]): CommandCmd {
-  return { case: "setOffensiveLines", value: { armyId: army, lines: lines.map((provinces) => ({ provinces })) } };
+export function offensiveCommand(army: number, stages: Stage[]): CommandCmd {
+  const kinds = { line: LineKind.LINE, pocket: LineKind.POCKET, mainland: LineKind.MAINLAND };
+  return { case: "setOffensiveLines", value: { armyId: army, lines: stages.map((s) => ({ provinces: s.provinces, kind: kinds[s.kind] })) } };
 }
 
 export function fallbackCommand(army: number, provinces: number[]): CommandCmd {
@@ -140,6 +127,91 @@ export function executionCommand(army: number, executing: Execution, mode: Execu
 
 export function commanderCommand(army: number, commander: number): CommandCmd {
   return { case: "setCommander", value: { armyId: army, commander } };
+}
+
+export function cancelCommand(army: number): CommandCmd {
+  return { case: "cancelOrders", value: { armyId: army } };
+}
+
+/**
+ * The stages with a new one added (section 5.2): a new offensive line takes the
+ * place of the last stage if that is an offensive line, unless it is chained
+ * (the chain switch or Shift); a pocket always goes after. Null when it would
+ * need a ninth stage.
+ */
+export function withStage(stages: readonly Stage[], stage: Stage, extend: boolean): Stage[] | null {
+  const last = stages[stages.length - 1];
+  if (stage.kind === "line" && !extend && last?.kind === "line") return [...stages.slice(0, -1), stage];
+  if (stages.length >= MAX_OFFENSIVE_LINES) return null;
+  return [...stages, stage];
+}
+
+// ---- Filling the gaps of a stroke (section 5.13) ----
+
+/**
+ * The fewest provinces from a to b through passable ones, both left out; null
+ * if there is no way. Neighbours with smaller IDs are tried first.
+ */
+export function fillGap(st: StaticInfo, a: number, b: number): number[] | null {
+  const previous = new Map<number, number>([[a, -1]]);
+  const queue = [a];
+  for (let head = 0; head < queue.length; head++) {
+    const here = queue[head];
+    if (here === b) break;
+    for (const next of st.neighbours[here]) {
+      if (!st.passable(next) || previous.has(next)) continue;
+      previous.set(next, here);
+      queue.push(next);
+    }
+  }
+  if (!previous.has(b)) return null;
+  const path: number[] = [];
+  for (let at = previous.get(b)!; at !== a; at = previous.get(at)!) path.push(at);
+  return path.reverse();
+}
+
+/**
+ * The way along the shore from a to b, both left out, for a stroke that went off
+ * the map (into the sea) and came back: through coast provinces (cost (1, 0, 1),
+ * our own counted the same) and bridges (land next to the coast, cost (3, 1, 1)),
+ * the cheapest by those three numbers, then by province ID. Null if there is none.
+ */
+export function fillAlongShore(st: StaticInfo, a: number, b: number): number[] | null {
+  const coast = (p: number) => st.provinces[p]?.coast === true && st.passable(p);
+  const bridge = (p: number) => st.passable(p) && !coast(p) && st.neighbours[p].some(coast);
+  const best = new Map<number, [number, number, number]>([[a, [0, 0, 0]]]);
+  const previous = new Map<number, number>();
+  const done = new Set<number>();
+  const key = (p: number) => [...best.get(p)!, p];
+  for (;;) {
+    let here = -1;
+    for (const p of best.keys()) {
+      if (done.has(p)) continue;
+      if (here < 0 || lessKey(key(p), key(here))) here = p;
+    }
+    if (here < 0) return null;
+    if (here === b) break;
+    done.add(here);
+    const cost = best.get(here)!;
+    for (const next of st.neighbours[here]) {
+      if (done.has(next) || !(coast(next) || bridge(next))) continue;
+      const step = coast(next) ? [1, 0, 1] : [3, 1, 1];
+      const value: [number, number, number] = [cost[0] + step[0], cost[1] + step[1], cost[2] + step[2]];
+      const known = best.get(next);
+      if (!known || lessKey(value, known)) {
+        best.set(next, value);
+        previous.set(next, here);
+      }
+    }
+  }
+  const path: number[] = [];
+  for (let at = previous.get(b)!; at !== a; at = previous.get(at)!) path.push(at);
+  return path.reverse();
+}
+
+function lessKey(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
 }
 
 // ---- Picking provinces ----
@@ -189,8 +261,14 @@ export class Stroke {
   private readonly picked: number[] = [];
   private readonly seen = new Set<number>();
   private started = false;
-  /** Set by finish when the front would hold more than MAX_LINE provinces: nothing is sent. */
+  /** The pointer left the map (over the sea or past its edge) since the last province picked. */
+  private offMap = false;
+  /** No more provinces are taken: the line is full, or a gap could not be filled. */
+  private closed = false;
+  /** Set when the line would hold more than MAX_LINE provinces (or a front more than a command carries): nothing is sent. */
   tooLong = false;
+  /** Set by finish when the army already has MAX_OFFENSIVE_LINES stages and the line would be one more. */
+  stagesFull = false;
   /** Whether the stroke adds to the current front instead of replacing it. */
   private addToFront: boolean;
 
@@ -212,9 +290,19 @@ export class Stroke {
     return this.picked;
   }
 
-  /** The pointer is over this province at this world point. */
+  /** The pointer is over this province (-1 for none: off the map) at this world point. */
   add(province: number, at: Point) {
     const store = this.store;
+    const st = store.static;
+    if (this.tool === "offensive") {
+      // Any passable province, ours too; again if it is not the one just picked (section 5.13).
+      if (!st || province < 0 || !st.passable(province)) {
+        if (this.picked.length > 0) this.offMap = true;
+        return;
+      }
+      this.addToLine(st, province);
+      return;
+    }
     let p = -1;
     switch (this.tool) {
       case "front":
@@ -226,18 +314,43 @@ export class Stroke {
         // tool does: across the border lie the offensive lines, which the eraser removes instead.
         if (this.base.front.includes(province)) p = province;
         break;
-      case "offensive":
-        // Enemy (or unheld) ground the army is to take.
-        if (province >= 0 && store.static?.passable(province) && store.provinces[province]?.controller !== this.faction) p = province;
-        break;
       case "fallback":
-        if (province >= 0 && store.static?.passable(province) && store.provinces[province]?.controller === this.faction) p = province;
+        if (province >= 0 && st?.passable(province) && store.provinces[province]?.controller === this.faction) p = province;
         break;
+      case "pocket":
+        return; // a pocket is a click, not a stroke
     }
     if (p >= 0) this.started = true;
     if (p < 0 || this.seen.has(p) || this.picked.length >= MAX_LINE) return;
     this.seen.add(p);
     this.picked.push(p);
+  }
+
+  /** Takes a province into an offensive line, filling the gap from the last one. */
+  private addToLine(st: StaticInfo, province: number) {
+    if (this.closed) return;
+    const last = this.picked[this.picked.length - 1];
+    if (last === province) {
+      this.offMap = false;
+      return;
+    }
+    let cells = [province];
+    if (last !== undefined && !st.neighbours[last].includes(province)) {
+      // Back from off the map: along the shore first; otherwise, or for any other gap, the fewest provinces.
+      const fill = (this.offMap ? fillAlongShore(st, last, province) : null) ?? fillGap(st, last, province);
+      if (!fill) {
+        this.closed = true;
+        return;
+      }
+      cells = [...fill, province];
+    }
+    this.offMap = false;
+    if (this.picked.length + cells.length > MAX_LINE) {
+      this.closed = true;
+      this.tooLong = true;
+      return;
+    }
+    this.picked.push(...cells);
   }
 
   /**
@@ -256,13 +369,13 @@ export class Stroke {
         return this.front(front);
       }
       case "offensive": {
-        if (this.picked.length === 0) return null;
-        const line = [...this.picked];
-        let offensives: number[][];
-        if (this.extend && base.offensives.length < MAX_OFFENSIVE_LINES) offensives = [...base.offensives, line];
-        else if (base.offensives.length > 0) offensives = [...base.offensives.slice(0, -1), line];
-        else offensives = [line];
-        return { cmd: offensiveCommand(a, offensives), lines: { offensives } };
+        if (this.picked.length === 0 || this.tooLong) return null;
+        const stages = this.stages();
+        if (!stages) {
+          this.stagesFull = true;
+          return null;
+        }
+        return { cmd: offensiveCommand(a, stages), lines: { stages } };
       }
       case "fallback": {
         if (this.picked.length === 0) return null;
@@ -275,7 +388,14 @@ export class Stroke {
         if (front.length === base.front.length) return null;
         return this.front(front);
       }
+      case "pocket":
+        return null;
     }
+  }
+
+  /** The army's stages with the line drawn so far in its place, or null if there is no room. */
+  stages(): Stage[] | null {
+    return withStage(this.base.stages, { kind: "line", provinces: [...this.picked] }, this.extend);
   }
 
   /**
@@ -310,8 +430,8 @@ export function lineDistance(p: Point, points: readonly Point[]): number {
 }
 
 /**
- * The offensive or fallback line under a screen point, for the erase tool's
- * click. `toScreen` maps a province to its site on the screen.
+ * The stage (offensive line or pocket) or fallback line under a screen point,
+ * for the erase tool's click. `toScreen` maps a province to its site on the screen.
  */
 export function lineAt(
   p: Point,
@@ -321,8 +441,8 @@ export function lineAt(
 ): { kind: "offensive"; index: number } | { kind: "fallback" } | null {
   let best: { kind: "offensive"; index: number } | { kind: "fallback" } | null = null;
   let bestDist = within;
-  lines.offensives.forEach((line, index) => {
-    const d = lineDistance(p, line.map(toScreen));
+  lines.stages.forEach((stage, index) => {
+    const d = lineDistance(p, stage.provinces.map(toScreen));
     if (d <= bestDist) {
       bestDist = d;
       best = { kind: "offensive", index };
@@ -339,8 +459,8 @@ export function lineAt(
 export function eraseLine(army: number, lines: Lines, hit: ReturnType<typeof lineAt>): { cmd: CommandCmd; lines: Partial<Lines> } | null {
   if (!hit) return null;
   if (hit.kind === "fallback") return { cmd: fallbackCommand(army, []), lines: { fallback: [] } };
-  const offensives = lines.offensives.filter((_, k) => k !== hit.index);
-  return { cmd: offensiveCommand(army, offensives), lines: { offensives } };
+  const stages = lines.stages.filter((_, k) => k !== hit.index);
+  return { cmd: offensiveCommand(army, stages), lines: { stages } };
 }
 
 /**

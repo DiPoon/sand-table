@@ -1,10 +1,10 @@
-// The army bar at the bottom of the map (docs/operations-plan.md section 5.14):
-// the player's armies side by side, the drawing tools, and the buttons that
-// start and stop an army's offensive, send it back, and choose its mode and
-// commander. Everything here works by clicking or tapping; the keys are
-// shortcuts only.
+// The army bar at the bottom of the map (docs/operations-plan.md section 5.14,
+// docs/attack-lines-plan.md section 5.13): the player's armies side by side,
+// the drawing tools, and the buttons that start and stop an army's offensive,
+// send it back, cancel all its orders, and choose its mode and commander.
+// Everything here works by clicking or tapping; the keys are shortcuts only.
 
-import { Execution, ExecutionMode } from "../gen/sandtable/v1/sandtable_pb";
+import { ArmyNotice, Execution, ExecutionMode } from "../gen/sandtable/v1/sandtable_pb";
 import type { Plans, Tool } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Store } from "../store";
@@ -17,6 +17,8 @@ export interface ArmyActions {
   chain(on: boolean): void;
   execute(army: number, executing: Execution, mode: ExecutionMode): void;
   commander(army: number, commander: number): void;
+  /** Cancel all the army's lines and orders. */
+  cancel(army: number): void;
 }
 
 export interface ArmyBarState {
@@ -24,9 +26,10 @@ export interface ArmyBarState {
   tool: Tool | null;
   chain: boolean;
   plans: Plans;
+  waitingOn: Map<number, number[]>; // army ID → the armies it waits on
 }
 
-const TOOLS: Tool[] = ["front", "offensive", "fallback", "erase"];
+const TOOLS: Tool[] = ["front", "offensive", "pocket", "fallback", "erase"];
 const MODES = [ExecutionMode.CAREFUL, ExecutionMode.BALANCED, ExecutionMode.AGGRESSIVE];
 
 export class ArmyBar {
@@ -37,6 +40,7 @@ export class ArmyBar {
   private readonly chainButton: HTMLButtonElement;
   private readonly attack: HTMLButtonElement;
   private readonly back: HTMLButtonElement;
+  private readonly cancel: HTMLButtonElement;
   private readonly mode: HTMLSelectElement;
   private readonly commander: HTMLSelectElement;
   private shownArmies = "";
@@ -78,6 +82,10 @@ export class ArmyBar {
     this.attack.type = "button";
     this.back = el("button", "back", run);
     this.back.type = "button";
+    // No confirmation and no key: a mistaken click is undone by drawing the lines again (proposal 19).
+    this.cancel = el("button", "cancel", run, S.cancelAll);
+    this.cancel.type = "button";
+    this.cancel.title = S.cancelAllHint;
     const modeLabel = el("label", "select", run);
     el("span", "", modeLabel, S.mode);
     this.mode = el("select", "mode", modeLabel);
@@ -134,7 +142,9 @@ export class ArmyBar {
 
     const attacking = orders.executing === Execution.OFFENSIVE;
     const fallingBack = orders.executing === Execution.FALLBACK;
-    this.attack.textContent = attacking ? S.stopAttack : S.attack;
+    // The button says what the first stage is: an offensive line, or ground to take.
+    const first = state.plans.lines(army).stages[0];
+    this.attack.textContent = attacking ? S.stopAttack : first && first.kind !== "line" ? S.takePocket : S.attack;
     this.attack.classList.toggle("active", attacking);
     this.attack.onclick = () =>
       this.actions.execute(army.id, attacking ? Execution.HOLD : Execution.OFFENSIVE, orders.mode);
@@ -142,6 +152,7 @@ export class ArmyBar {
     this.back.classList.toggle("active", fallingBack);
     this.back.onclick = () =>
       this.actions.execute(army.id, fallingBack ? Execution.HOLD : Execution.FALLBACK, orders.mode);
+    this.cancel.onclick = () => this.actions.cancel(army.id);
     if (document.activeElement !== this.mode) this.mode.value = String(orders.mode);
     this.mode.onchange = () => this.actions.execute(army.id, orders.executing, Number(this.mode.value) as ExecutionMode);
     if (document.activeElement !== this.commander) this.commander.value = String(orders.commander);
@@ -163,10 +174,18 @@ export class ArmyBar {
     el("span", "army-commander", card, c ? c.name || c.key : S.noCommander);
     const line = el("span", "army-line", card);
     el("span", "", line, S.armyDivisions(store.armyDivisions(army.id).length));
-    el("span", `army-exec exec-${orders.executing}`, line, S.executing[orders.executing]);
+    const first = state.plans.lines(army).stages[0];
+    const pocket = orders.executing === Execution.OFFENSIVE && first && first.kind !== "line";
+    el("span", `army-exec exec-${orders.executing}`, line, pocket ? S.executingPocket : S.executing[orders.executing]);
     el("span", "army-mode", line, S.modes2[orders.mode]);
     // The server sends ready_tick, not the ticks left: those change every tick (section 9).
     const left = army.readyTick - store.tick;
     if (left > 0) el("span", "army-delay", card, S.delay(left));
+    // It waits for a pocket, or the plan broke and it stopped (issue #29).
+    if (army.notice !== ArmyNotice.UNSPECIFIED) {
+      const waits = army.notice === ArmyNotice.WAITING_LINE_NOT_READY || army.notice === ArmyNotice.WAITING_NOT_TRAPPED;
+      const names = (state.waitingOn.get(army.id) ?? []).map((id) => store.armies.find((a) => a.id === id)?.name ?? "");
+      el("span", "army-wait", card, waits && names.length > 0 ? S.waitingOn(names.join(", ")) : S.notice[army.notice]);
+    }
   }
 }

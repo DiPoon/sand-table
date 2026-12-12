@@ -120,8 +120,11 @@ impl Engine {
                 ready_tick: 0,
                 redeploy: false,
                 front: Vec::new(),
-                offensives: Vec::new(),
+                stages: Vec::new(),
                 fallback: Vec::new(),
+                area: None,
+                halt: false,
+                notice: None,
             })
             .collect();
         let factions = world
@@ -240,7 +243,7 @@ impl Engine {
         movement::run(&self.world, state, &mut self.occupancy, &mut self.captures);
         self.captures.sort_unstable();
         front::follow(&self.world, state, &self.captures, &mut self.fronts);
-        operations::end_offensives(state);
+        operations::end_stages(&self.world, state, &self.captures);
 
         // 2.4 ~ 2.6
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);

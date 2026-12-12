@@ -85,7 +85,7 @@ impl Division {
 pub enum Execution {
     /// 전선 지키기. 처음 값이다.
     Hold,
-    /// 공세: 첫 공세선으로 나아간다.
+    /// 공격: 맨 앞 단계(공세선이나 지역 점령)를 실행한다.
     Offensive,
     /// 물러나기: 물러날 선으로 간다.
     Fallback,
@@ -134,10 +134,120 @@ pub struct Army {
     pub redeploy: bool,
     /// 전선: 맡은 접촉 프로빈스. 번호의 오름차순.
     pub front: Vec<ProvinceId>,
-    /// 공세선들. 맨 앞이 지금 것이고, 줄 안은 그은 순서다.
-    pub offensives: Vec<Vec<ProvinceId>>,
+    /// 단계들(attack-lines-plan.md §5.2): 공세선과 지역 점령이 내린 순서대로 늘어선다.
+    /// 맨 앞이 지금 것이다.
+    pub stages: Vec<Stage>,
     /// 물러날 선. 그은 순서.
     pub fallback: Vec<ProvinceId>,
+    /// 맨 앞 단계의 구역: 차지할 칸들, 번호의 오름차순(attack-lines-plan.md §5.4).
+    ///
+    /// `None`은 "아직 정하지 않음"이다. 빈 목록과 다르다: 빈 목록은 "모두 우리 땅"을 공허하게
+    /// 만족해 공세가 곧바로 끝나 버린다(§8). 정한 구역이 비면 그 단계를 건너뛰므로, 있으면
+    /// 늘 비어 있지 않다.
+    pub area: Option<Vec<ProvinceId>>,
+    /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
+    pub halt: bool,
+    /// 공세가 지금 어떤지 플레이어에게 알릴 것(이슈 #29의 총괄 댓글 둘, attack-lines-plan.md
+    /// "계획과 달라진 점"). 기다리는 중([`Notice::Waiting`])이거나, 계획이 틀어져 멈췄다
+    /// ([`Notice::Stopped`]). 멈췄다는 알림은 플레이어가 그 군에 단계나 실행이나 전부 취소를
+    /// 내리면 지운다.
+    pub notice: Option<Notice>,
+}
+
+/// 군이 플레이어에게 알리는 것. 화면이 군 카드와 알림에 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// 맨 앞 단계의 때가 아직 오지 않아 전선을 지키며 기다린다. 때가 오면 저절로 시작한다.
+    Waiting(Wait),
+    /// 계획이 틀어져 공세를 멈추고 걸어 둔 단계를 모두 지웠다. 저절로 다시 시작하지 않는다.
+    Stopped(Stop),
+}
+
+/// 기다리는 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 지목한 땅이 아직 갇히지 않았다(attack-lines-plan.md 제안 15).
+    NotTrapped,
+    /// 공세선의 끝이 다른 군이 아직 차지하지 않은 땅에 닿아 있다(예상 모습에서는 이어졌다).
+    LineNotReady,
+}
+
+/// 멈춘 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// 공세선의 끝이 예상 모습에서도 전선이나 지도의 끝과 떨어졌다.
+    LineCut,
+    /// 점령하던 땅이 다시 적의 본토와 이어졌다.
+    Reopened,
+    /// 땅에 남은 칸이 있는데 그 어느 것도 우리 땅과 맞닿지 않아 칠 수 없다.
+    CutOff,
+    /// 갇히기를 기다리던 땅이, 걸어 둔 공세가 다 끝나도 갇히지 않게 되었다(가둘 다른 군의
+    /// 공세선이 지워졌다 등).
+    Untrappable,
+}
+
+impl Army {
+    /// 맨 앞 단계의 때를 기다리는 중인가.
+    pub fn waiting(&self) -> bool {
+        matches!(self.notice, Some(Notice::Waiting(_)))
+    }
+
+    /// 단계를 실제로 치고 있는가: 공격이고, 구역을 정했고, 기다리지 않는다.
+    pub fn attacking(&self) -> bool {
+        self.executing == Execution::Offensive && self.area.is_some() && !self.waiting()
+    }
+}
+
+/// 단계의 종류(attack-lines-plan.md §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageKind {
+    /// 공세선: 전선을 그 모양으로 만들 때까지 공격한다. 줄은 그은 칸들이다.
+    Line,
+    /// 지역 점령, 끊길 땅의 지목: 지목한 칸이 든 갇힌 땅을 모두 차지한다. 아직 갇히지 않았으면
+    /// 기다린다. 줄은 지목한 칸 하나다.
+    Pocket,
+    /// 지역 점령, 본토의 지목: 지목한 칸이 든 덩어리를, 차례가 왔을 때의 모습 그대로 모두
+    /// 차지한다. 끊기를 기다리지 않는다. 줄은 지목한 칸 하나다.
+    ///
+    /// 플레이어에게는 [`StageKind::Pocket`]과 같은 명령이다. 지목할 때의 뜻을 종류로 기억해, 가둘
+    /// 공세선이 지워진 지목이 본토로 진격하는 명령으로 바뀌지 않게 한다(이슈 #29의 다섯째 댓글).
+    /// 이미 갇힌 땅이 이름만 본토가 되면, 끊길 땅의 지목이 이것으로 바뀐다(2.3a).
+    Mainland,
+}
+
+/// 군의 명령 하나: 종류와 프로빈스의 줄.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// 종류.
+    pub kind: StageKind,
+    /// 공세선은 그은 순서의 칸들(같은 칸이 여러 번 들 수 있다), 지역 점령은 지목한 칸 하나.
+    pub provinces: Vec<ProvinceId>,
+}
+
+impl Stage {
+    /// 공세선 단계.
+    pub fn line(provinces: Vec<ProvinceId>) -> Self {
+        Self {
+            kind: StageKind::Line,
+            provinces,
+        }
+    }
+
+    /// 끊길 땅을 지목한 지역 점령 단계.
+    pub fn pocket(province: ProvinceId) -> Self {
+        Self {
+            kind: StageKind::Pocket,
+            provinces: Vec::from([province]),
+        }
+    }
+
+    /// 본토를 지목한 지역 점령 단계.
+    pub fn mainland(province: ProvinceId) -> Self {
+        Self {
+            kind: StageKind::Mainland,
+            provinces: Vec::from([province]),
+        }
+    }
 }
 
 /// 진영 하나의 동적 상태(m2-plan.md §6.6).

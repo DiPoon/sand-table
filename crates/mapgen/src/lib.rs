@@ -126,7 +126,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
         return Err(GenerateError::EdgeTooLong(long.distance));
     }
 
-    let mut map = Map::new(options, spacing, &placement, &terrain, edges);
+    let mut map = Map::new(options, spacing, &placement, &terrain, &near, edges);
     // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
     states::states(&mut rng, &mut map, options.factions);
@@ -145,6 +145,7 @@ impl Map {
         spacing: u32,
         placement: &place::Placement,
         terrain: &[Terrain],
+        near: &[Vec<usize>],
         edges: Vec<Edge>,
     ) -> Map {
         let mut edges_of = vec![Vec::new(); placement.sites.len()];
@@ -152,11 +153,13 @@ impl Map {
             edges_of[edge.a].push(e);
             edges_of[edge.b].push(e);
         }
+        let terrain_at = |n: usize| terrain[n];
         let provinces = placement
             .sites
             .iter()
             .zip(terrain)
-            .map(|(site, &terrain)| Province {
+            .zip(near)
+            .map(|((site, &terrain), near)| Province {
                 key: String::new(),
                 name: String::new(),
                 terrain,
@@ -164,6 +167,9 @@ impl Map {
                 state: None,
                 victory_points: 0,
                 hub: false,
+                // 바다와 경계를 맞댄 육지가 해안이다. 맵에는 육지끼리의 간선만 쓰므로 간선이
+                // 아니라 셀의 이웃에서 본다(attack-lines-plan.md §8).
+                coast: terrain.is_land() && near.iter().any(|&n| terrain_at(n) == Terrain::Sea),
             })
             .collect();
         Map {

@@ -26,6 +26,7 @@
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
+//! 9. [`area`]: 공세선과 지역 점령이 차지할 땅(구역), 끝과 갇힘의 판정, 예상 모습.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -35,6 +36,7 @@
 // `no_std`에서도 힙을 쓰는 타입(Vec, String, VecDeque)은 alloc 크레이트에 있다.
 extern crate alloc;
 
+pub mod area;
 pub mod check;
 pub mod codec;
 pub mod command;
@@ -69,7 +71,10 @@ pub use id::{
 pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use state::{Army, Division, Execution, FactionState, Mode, ProvinceState, Role, State};
+pub use state::{
+    Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
+    State, Stop, Wait,
+};
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
@@ -79,5 +84,6 @@ pub use world::{
 ///
 /// 다른 번호로 쓴 명령 로그와 스냅샷은 재생할 수 없다. 1은 옛 Go 엔진과 같은 규칙이고,
 /// 2에서 작전 계층(operations-plan.md의 A)이, 3에서 돌파사단과 진영의 예비 병력, 날마다의
-/// 증원(m2-plan.md)이 들어왔다.
-pub const SIM_VERSION: u32 = 3;
+/// 증원(m2-plan.md)이, 4에서 전선을 그 모양으로 만드는 공세선과 지역 점령, 전부 취소
+/// (attack-lines-plan.md)가 들어왔다.
+pub const SIM_VERSION: u32 = 4;

@@ -11,12 +11,13 @@ import type {
   DivisionView,
   FactionView,
   MatchStatus,
+  ProvinceLine,
   ProvinceView,
   Snapshot,
   StaticData,
   Welcome,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type Execution, type ExecutionMode, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { type ArmyNotice, type Execution, type ExecutionMode, LineKind, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
 
 export interface Terrain {
   key: string;
@@ -50,6 +51,7 @@ export interface Province {
   hub: boolean; // supply hub
   state: number; // state ID, 0 = none
   vp: number; // victory points
+  coast: boolean; // land touching the sea or the edge of the map
 }
 
 export const RIVER_NONE = 0;
@@ -148,6 +150,7 @@ export class StaticInfo {
       hub: p.hub,
       state: p.state,
       vp: p.vp,
+      coast: p.coast,
     }));
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river, rail: e.rail }));
     // The wire carries the capital as province ID + 1, so that a missing field means none.
@@ -258,8 +261,29 @@ export interface Army {
   mode: ExecutionMode;
   readyTick: number; // follows its lines from this tick on
   front: number[]; // ascending ID
-  offensives: number[][]; // the first is the one to take now
+  stages: Stage[]; // offensive lines and pockets; the first is the one carried out now
   fallback: number[];
+  area: number[] | null; // the first stage's ground to take, ascending ID; null until the server sets it
+  notice: ArmyNotice; // waiting for a pocket, or stopped because the plan broke; UNSPECIFIED = nothing
+}
+
+/**
+ * A stage's kind (docs/attack-lines-plan.md section 5.1): an offensive line, or ground to take whole.
+ * To the player the last two are one order; which one it is keeps what was pointed at: ground that
+ * gets cut off ("pocket", it waits for that) or the enemy's mainland ("mainland", it does not wait).
+ */
+export type StageKind = "line" | "pocket" | "mainland";
+
+/** One of an army's orders: its kind and provinces (ground to take: the one province pointed at). */
+export interface Stage {
+  kind: StageKind;
+  provinces: number[];
+}
+
+/** A stage from the wire. A kind the client does not know is read as a line. */
+export function stageFrom(l: ProvinceLine): Stage {
+  const kind = l.kind === LineKind.POCKET ? "pocket" : l.kind === LineKind.MAINLAND ? "mainland" : "line";
+  return { kind, provinces: [...l.provinces] };
 }
 
 export interface Player {
@@ -318,8 +342,10 @@ function armyFrom(a: ArmyView): Army {
     mode: a.mode,
     readyTick: Number(a.readyTick),
     front: [...a.front],
-    offensives: a.offensives.map((l) => [...l.provinces]),
+    stages: a.offensives.map(stageFrom),
     fallback: [...a.fallback],
+    area: a.area ? [...a.area.provinces] : null,
+    notice: a.notice,
   };
 }
 
