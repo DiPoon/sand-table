@@ -243,7 +243,7 @@ impl Engine {
         movement::run(&self.world, state, &mut self.occupancy, &mut self.captures);
         self.captures.sort_unstable();
         front::follow(&self.world, state, &self.captures, &mut self.fronts);
-        operations::end_stages(&self.world, state, !self.captures.is_empty());
+        operations::end_stages(&self.world, state, &self.captures);
 
         // 2.4 ~ 2.6
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);

@@ -3,7 +3,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, projection, refusedLine, stageAreas } from "./area";
+import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, pointAt, projection, refusedLine, stageAreas } from "./area";
 import { Execution, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { type Stage, StaticInfo } from "./store";
 
@@ -125,6 +125,19 @@ describe("stages set one after another", () => {
     // Behind a road: the lump on its side only.
     const [, after] = stageAreas(st, control, 1, [army(1)], army(1), [road(2), { kind: "mainland", provinces: [at(7, 4)] }]);
     expect(after.area).toEqual(sorted([3, 4, 5].flatMap((y) => [5, 6, 7, 8, 9].map((x) => at(x, y)))));
+  });
+
+  it("ground a road just sent for another army will cut off can not be pointed at until it is applied", () => {
+    const { st, control } = load("halves");
+    const view = [army(1), army(2)];
+    const sent = [army(1), army(2, [road(2)])];
+    const point = (armies: ArmyStages[], later: ArmyStages[], p: number) => pointAt(st, control, 1, armies, later, 1, [], p);
+    expect(point(view, sent, at(7, 0))).toEqual({ kind: "unsettled" }); // it will be cut off
+    expect(point(view, sent, at(7, 2))).toEqual({ kind: "unsettled" }); // it will be ours
+    expect(point(view, sent, at(7, 4)).kind).toBe("mainland"); // either way
+    expect(point(sent, sent, at(7, 0)).kind).toBe("trapped");
+    // Taking the road back, sent but not applied: it would no longer be cut off.
+    expect(point(sent, view, at(7, 0))).toEqual({ kind: "unsettled" });
   });
 
   it("a stage the army already holds is not checked again", () => {

@@ -1019,30 +1019,95 @@ fn the_mainland_then_the_pocket_left_behind() {
     assert_eq!(run.army().notice, None, "not called off");
 }
 
-/// 갇힌 땅을 치는 중에 다른 군이 적의 수도와 본토를 다 차지해도, 치던 땅이 "다시 열린" 것이 아니다.
+/// 수도가 없는 맵(본토는 가장 큰 덩어리다)에서도 같다: 본토가 갇힌 땅보다 작아져도 셋째 단계가
+/// 남는다.
 #[test]
-fn taking_the_capital_does_not_call_off_a_running_pocket() {
-    let mut world = halves_with_capital();
-    for x in 5..10 {
-        world.initial_control[2 * 10 + x] = world.initial_control[0];
-    }
-    let mut run = Run::build(world, &[&[(4, 0), (4, 1)], &[(4, 4)]], &[]);
+fn the_pocket_left_behind_without_capitals() {
+    let mut run = Run::build(halves(), &[&[(4, 0), (4, 2), (4, 4)]], &[]);
     run.idle(30);
     let army = run.army;
-    run.step(Run::orders_for(army, vec![Stage::pocket(run.at((7, 0)))]).to_vec());
-    run.idle(4);
-    assert!(run.army().attacking());
-    let ours = run.state.provinces[0].controller;
-    // 본토를 다른 군이 다 차지했다고 둔다. 그 뒤의 점령이 있는 틱마다 틀어졌는지 본다.
-    for y in 3..6 {
-        for x in 5..10 {
-            let p = run.at((x, y));
-            run.state.provinces[p.index()].controller = ours;
-        }
-    }
-    run.until_held(400);
+    let road = road_two(&run);
+    let (right, left) = (run.at((7, 4)), run.at((7, 0)));
+    run.step(
+        Run::orders_for(
+            army,
+            vec![road, Stage::mainland(right), Stage::pocket(left)],
+        )
+        .to_vec(),
+    );
+    run.until_held(2500);
     assert_eq!(run.army().notice, None, "not called off");
-    assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
+}
+
+/// 갇힌 땅을 치는 중에 다른 군이 남은 본토(적의 수도)를 차지해도, 치던 땅이 "다시 열린" 것이 아니다.
+/// 수도가 있는 맵에서도 없는 맵에서도 그렇다.
+#[test]
+fn taking_the_mainland_does_not_call_off_a_running_pocket() {
+    for capital in [true, false] {
+        let mut world = if capital {
+            halves_with_capital()
+        } else {
+            halves()
+        };
+        let ours = world.initial_control[0];
+        world.initial_control[20..60].fill(ours);
+        // 남은 본토: 수도가 있으면 수도 한 칸, 없으면 위의 갇힌 땅(10칸)보다 조금 큰 열한 칸.
+        let left = if capital { 59..60 } else { 49..60 };
+        world.initial_control[left].fill(Some(faction(2)));
+        let posts_b = [(8, 3), (9, 3), (7, 3), (6, 3), (5, 3)];
+        let mut run = Run::build(world, &[&[(4, 0)], &posts_b], &[]);
+        run.idle(30);
+        let (a, b) = (run.army, run.others[0]);
+        let mut orders = Run::orders_for(b, vec![Stage::mainland(run.at((9, 5)))]).to_vec();
+        orders.extend(Run::orders_for(a, vec![Stage::pocket(run.at((7, 0)))]));
+        run.step(orders);
+        let start = run.state.tick;
+        while !run.mine((9, 5)) {
+            run.idle(1);
+            assert!(run.state.tick - start < 400, "the mainland never fell");
+        }
+        assert!(!run.mine((9, 0)), "the pocket is still being taken");
+        run.until_held(800);
+        assert_eq!(run.army().notice, None, "not called off");
+        assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
+    }
+}
+
+/// 적의 수도를 이미 차지했어도, 가둘 공세선이 지워진 지목은 남은 땅으로 진격하지 않고 멈춘다: 그 땅은
+/// 갇힌 적이 없다(자체 리뷰 7차).
+#[test]
+fn a_pocket_never_cut_off_is_called_off_after_the_capital_fell() {
+    let mut world = halves_with_capital();
+    world.initial_control[5 * 10 + 9] = world.initial_control[0];
+    let mut run = Run::build(
+        world,
+        &[&[(4, 0), (4, 1)], &[(4, 2), (4, 3), (4, 4), (4, 5)]],
+        &[],
+    );
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    run.step(vec![
+        Order::SetOffensiveLines {
+            army: b,
+            lines: vec![road_two(&run)],
+        },
+        Order::SetOffensiveLines {
+            army: a,
+            lines: vec![Stage::pocket(run.at((7, 0)))],
+        },
+    ]);
+    assert_eq!(run.army().stages.len(), 1);
+    run.step(vec![Order::CancelOrders { army: b }]);
+    let before = run.picture();
+    run.step(vec![Order::SetExecution {
+        army: a,
+        executing: Execution::Offensive,
+        mode: Mode::Balanced,
+    }]);
+    run.idle(60);
+    assert_eq!(run.army().notice, Some(Notice::Stopped(Stop::Untrappable)));
+    assert_eq!(run.picture(), before, "it does not push into what is left");
 }
 
 /// 본토를 치는 중에 다른 군의 길이 그 땅을 갈라도, 처음 정한 땅을 계속 친다.

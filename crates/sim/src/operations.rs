@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 
 use crate::area;
 use crate::command::{Order, RejectReason};
-use crate::front;
+use crate::front::{self, Capture};
 use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::path::Pathfinder;
 use crate::state::{
@@ -543,7 +543,7 @@ fn settle(
                     area::Pocket::Ours => Vec::new(),
                     area::Pocket::Trapped(area) => area,
                     area::Pocket::Mainland(area) if stage.kind == StageKind::Mainland => area,
-                    area::Pocket::Mainland(area) => {
+                    area::Pocket::Mainland(_) => {
                         // 기다림은 그 일이 일어날 수 있을 때만 기다림이다: 걸어 둔 공세가 다 끝난
                         // 모습(예상 모습)에서도 갇히지 않으면 틀어진 것이다(이슈 #29의 넷째 댓글).
                         let later = picture.map(|picture| {
@@ -551,16 +551,10 @@ fn settle(
                         });
                         if matches!(later, Some(area::Pocket::Trapped(_) | area::Pocket::Ours)) {
                             army.notice = Some(Notice::Waiting(Wait::NotTrapped));
-                            return;
-                        }
-                        // 적의 수도를 모두 차지해, 갇혀 있던 땅이 가장 큰 덩어리로 남아 본토가 된
-                        // 것이면 그 땅을 친다(본토를 먼저 차지하고 갇힌 땅을 이어 걸어 둔 군). 기다리던
-                        // 군이면 기다리던 일이 없어진 것이니 틀어진 것이다.
-                        if army.waiting() || !area::capitals_taken(world, control, faction) {
+                        } else {
                             on_broken(army, Stop::Untrappable);
-                            return;
                         }
-                        area
+                        return;
                     }
                     area::Pocket::OutOfReach => {
                         on_broken(army, Stop::CutOff);
@@ -597,9 +591,8 @@ fn settle(
 /// - 공세선: 실행할 차례에, 또는 치는 중에, 받을 때의 판정([`area::check_line`]을 예상 모습에서)이
 ///   더는 서지 않는다. 선과 그 안쪽에서 우리 칸을 잃었어도 끝이 이어져 있으면 틀어진 것이 아니다:
 ///   그 칸도 정해 둔 땅이라 되찾는다.
-/// - 끊길 땅의 지목: 치는 중에 그 땅의 남은 칸이 더는 갇힌 땅이 아니다(적의 수도가 하나도 남지
-///   않았으면 보지 않는다, [`area::capitals_taken`]). 차례가 왔는데 아직 갇히지 않은 것은 틀어진
-///   것이 아니다(아직 때가 아니다, [`settle`]에서 기다린다).
+/// - 끊길 땅의 지목: 치는 중에 그 땅의 남은 칸이 더는 갇힌 땅이 아니다. 차례가 왔는데 아직 갇히지
+///   않은 것은 틀어진 것이 아니다(아직 때가 아니다, [`settle`]에서 기다린다).
 /// - 본토의 지목: 갇힘을 보지 않는다. 치는 중에 그 땅이 갈려도 처음 정한 땅을 계속 친다.
 /// - 땅을 정해 치는 중인데, 남은 남의 칸 가운데 우리 땅과 맞닿은 것이 하나도 없다(칠 수 있는
 ///   칸이 없어 군이 그대로 서 버린다).
@@ -626,9 +619,7 @@ fn broken(
         }
         (StageKind::Pocket, Some(area)) => {
             let lumps = area::Lumps::new(world, control, faction);
-            if area.iter().any(|&p| !ours(p) && !lumps.trapped(p))
-                && !area::capitals_taken(world, control, faction)
-            {
+            if area.iter().any(|&p| !ours(p) && !lumps.trapped(p)) {
                 return Some(Stop::Reopened);
             }
         }
@@ -885,6 +876,57 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
 
 // ---- 2.3a 단계가 끝나는 때, 틀어진 때 ----
 
+/// 걸어 둔 끊길 땅의 지목 가운데, 이미 갇힌 그 땅이 이 틱의 점령으로 이름만 본토가 된 것을
+/// ([`area::Lumps::renamed`]) 본토의 지목으로 바꾼다.
+///
+/// 끊기는 일은 이미 일어났으니 기다릴 것이 없고, 그 땅을 그대로 차지하면 된다. 바꾸지 않으면 길,
+/// 본토, 갇힌 땅을 차례로 걸어 둔 군이 본토를 다 차지한 순간 갇힌 땅의 지목이 "갇히지 않게 됨"으로,
+/// 그 땅을 치던 군은 "다시 열림"으로 멈춘다. 나중에 모습만 보고는 아직 끊기지 않은 땅과 가를 수
+/// 없으므로, 바뀌는 그 틱에 단계에 적는다. 아직 끊기지 않은 땅의 지목은 바뀌지 않는다.
+fn rename_pockets(world: &World, state: &mut State, captures: &[Capture]) {
+    let waits_for_cut = |stage: &Stage| stage.kind == StageKind::Pocket;
+    if captures.is_empty()
+        || !state
+            .armies
+            .iter()
+            .any(|army| army.stages.iter().any(waits_for_cut))
+    {
+        return;
+    }
+    let now = area::control_of(state);
+    let mut before = now.clone();
+    for capture in captures {
+        before[capture.province.index()] = capture.previous;
+    }
+    for index in 0..world.factions.len() {
+        let faction = FactionId::from_index(index);
+        let mut pockets = state
+            .armies
+            .iter_mut()
+            .filter(|army| army.faction == faction && army.stages.iter().any(waits_for_cut))
+            .peekable();
+        if pockets.peek().is_none() {
+            continue;
+        }
+        let now = area::Lumps::new(world, &now, faction);
+        let before = area::Lumps::new(world, &before, faction);
+        for army in pockets {
+            for k in 0..army.stages.len() {
+                let stage = &mut army.stages[k];
+                if !waits_for_cut(stage) || !now.renamed(&before, stage.provinces[0]) {
+                    continue;
+                }
+                stage.kind = StageKind::Mainland;
+                if k == 0 && army.waiting() {
+                    // 기다리던 일이 이미 일어났다. 다음 2.2a에서 시작한다.
+                    army.notice = None;
+                    army.redeploy = true;
+                }
+            }
+        }
+    }
+}
+
 /// 단계가 끝났는지, 치는 중에 계획이 틀어졌는지 본다(attack-lines-plan.md §5.5, 이슈 #29의 총괄
 /// 댓글). 공격 중인 군마다:
 ///
@@ -896,7 +938,9 @@ fn ready_to_go(world: &World, army: &Army, effects: Effects, division: &Division
 /// 구역을 아직 정하지 않은 동안(지연 중, 기다리는 중)은 끝났는지 보지 않는다: 빈 구역이 "모두
 /// 우리 땅"을 공허하게 만족해 공세가 곧바로 끝나 버리기 때문이다(§8). 끝나거나 멈춘 군은 자리를
 /// 다시 나눈다. 명령이 아니므로 지연은 걸지 않는다.
-pub(crate) fn end_stages(world: &World, state: &mut State, captured: bool) {
+pub(crate) fn end_stages(world: &World, state: &mut State, captures: &[Capture]) {
+    let captured = !captures.is_empty();
+    rename_pockets(world, state, captures);
     // 치는 중인 군마다 계획이 틀어졌는지 본다. 통제자가 바뀐 틱에만, 군을 고치기 전에 읽어 둔다.
     let checking: Vec<bool> = state
         .armies

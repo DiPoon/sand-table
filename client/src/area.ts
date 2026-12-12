@@ -345,15 +345,6 @@ export function pocket(st: StaticInfo, control: Control, faction: number, p: num
   return { kind: lumps.trapped(p) ? "trapped" : "mainland", area: members };
 }
 
-/**
- * Whether every other faction's capital is ours (false if none has one). No mainland is left then, but
- * the biggest lump counts as one, so ground that was cut off may turn into it as it is.
- */
-export function capitalsTaken(st: StaticInfo, control: Control, faction: number): boolean {
-  const capitals = st.factions.filter((f) => f.id !== faction && f.capital >= 0).map((f) => f.capital);
-  return capitals.length > 0 && capitals.every((c) => control[c] === faction);
-}
-
 /** An army as the projection needs it. */
 export interface ArmyStages {
   id: number;
@@ -443,6 +434,29 @@ export function waitingOn(
     .map((b) => b.id);
 }
 
+/**
+ * What the pocket tool points at (section 5.13): the province in the picture once the lines set are
+ * done, `stages` being the army's with what was sent for it. The other armies count as the view has
+ * them, as the server will see them. When orders sent to them and not applied yet (`sent`: the armies
+ * with those laid over) would make it something else, it is "unsettled": ground a road just drawn is
+ * to cut off must not be taken for the mainland.
+ */
+export function pointAt(
+  st: StaticInfo,
+  control: Control,
+  faction: number,
+  armies: readonly ArmyStages[],
+  sent: readonly ArmyStages[],
+  army: number,
+  stages: readonly Stage[],
+  province: number,
+): Pocket | { kind: "unsettled" } {
+  const seen = (all: readonly ArmyStages[]) =>
+    pocket(st, projection(st, control, faction, all, army, stages, stages.length), faction, province);
+  const found = seen(armies);
+  return seen(sent).kind === found.kind ? found : { kind: "unsettled" };
+}
+
 /** What is wrong with a stage, if anything. */
 export type StageFault = { kind: "open"; why: OpenLine } | { kind: "notTrapped" } | { kind: "outOfReach" };
 
@@ -501,9 +515,8 @@ export function stageAreas(
       return { area: lineArea(st, picture, faction, stage.provinces), computed: true };
     }
     const found = pocket(st, picture, faction, stage.provinces[0]);
-    if (found.kind === "trapped") return { area: found.area, computed: true };
-    const whole = found.kind === "mainland" && (stage.kind === "mainland" || capitalsTaken(st, control, faction));
-    return { area: whole ? found.area : [], computed: true };
+    const taken = found.kind === "trapped" || (found.kind === "mainland" && stage.kind === "mainland");
+    return { area: taken ? found.area : [], computed: true };
   });
 }
 

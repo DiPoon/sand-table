@@ -6,7 +6,7 @@ import {
   checkLine,
   checkStages,
   lineArea,
-  pocket,
+  pointAt,
   projection,
   refusedLine,
   stageAreas,
@@ -49,6 +49,9 @@ import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
 import { Toasts } from "./toast";
 import { TopBar } from "./topbar";
+
+/** What the pocket tool can point at. */
+type PointedKind = ReturnType<typeof pointAt>["kind"];
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
@@ -429,13 +432,14 @@ export class Game {
   }
 
   /** The pocket tool over a province: what it would take if clicked (section 5.13). */
-  private pocketAt(province: number): { kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[]; stages: Stage[] } | null {
+  private pocketAt(province: number): { kind: PointedKind; area: number[]; stages: Stage[] } | null {
     const st = this.store.static;
     const a = this.store.army(this.army);
     if (!st || !a || province < 0 || !st.passable(province)) return null;
     const stages = this.plans.lines(a).stages;
-    const picture = projection(st, this.control(), this.store.factionId, this.viewArmies(), a.id, stages, stages.length);
-    const found = pocket(st, picture, this.store.factionId, province);
+    const views = this.viewArmies();
+    const sent = views.map((v, i) => ({ ...v, stages: this.plans.lines(this.store.armies[i]).stages }));
+    const found = pointAt(st, this.control(), this.store.factionId, views, sent, a.id, stages, province);
     return { kind: found.kind, area: "area" in found ? found.area : [], stages };
   }
 
@@ -444,8 +448,8 @@ export class Game {
     const province = this.geo.find(this.world(p));
     const at = this.pocketAt(province);
     if (!at || at.kind === "ours") return; // only on ground that is not ours once the lines set are done
-    if (at.kind === "outOfReach") {
-      this.toasts.show(S.reject[RejectReason.OUT_OF_REACH], "error");
+    if (at.kind === "outOfReach" || at.kind === "unsettled") {
+      this.toasts.show(at.kind === "outOfReach" ? S.reject[RejectReason.OUT_OF_REACH] : S.unsettled, "error");
       return;
     }
     // The stage keeps what was pointed at: ground that gets cut off is never taken as the mainland.
@@ -594,7 +598,7 @@ export class Game {
   }
 
   /** For tests: what the pocket tool would make of this province for the selected army. */
-  pocketPreview(province: number): { kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[] } | null {
+  pocketPreview(province: number): { kind: PointedKind; area: number[] } | null {
     const at = this.pocketAt(province);
     return at ? { kind: at.kind, area: at.area } : null;
   }
@@ -765,7 +769,9 @@ export class Game {
         // The pocket tool works only on ground that is not ours once the lines set are done.
         const at = this.pocketAt(id);
         if (at && at.kind !== "ours") {
-          this.hl.pocket = { army: this.army, province: id, area: at.kind === "outOfReach" ? null : at.area, note: S.outOfReachShort };
+          const note = at.kind === "unsettled" ? S.unsettledShort : S.outOfReachShort;
+          const taken = at.kind === "trapped" || at.kind === "mainland";
+          this.hl.pocket = { army: this.army, province: id, area: taken ? at.area : null, note };
         }
       }
       this.requestDraw();

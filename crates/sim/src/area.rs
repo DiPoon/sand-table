@@ -477,6 +477,23 @@ impl Lumps {
         self.lump[p.index()].is_some_and(|id| !self.mainland[id])
     }
 
+    /// `before`에서 갇힌 땅이던 칸 `p`의 땅이, 다른 땅과 이어지지 않았는데 본토로 불리게 되었는가.
+    ///
+    /// 본토는 수도나 크기로 고르므로, 우리가 본토를 다 차지하면(수도가 없는 맵에서는 작아지게 하면)
+    /// 갇혀 있던 땅이 그대로인 채 본토가 된다. 다시 이어진 것이면 `before`의 그 땅에 없던 칸이 든다.
+    pub fn renamed(&self, before: &Lumps, p: ProvinceId) -> bool {
+        let Some(id) = self.lump[p.index()] else {
+            return false;
+        };
+        before.trapped(p)
+            && self.mainland[id]
+            && self
+                .lump
+                .iter()
+                .zip(&before.lump)
+                .all(|(now, then)| *now != Some(id) || *then == before.lump[p.index()])
+    }
+
     /// 칸이 든 덩어리의 칸들(번호 순). 남의 칸이 아니면 빈 목록이다.
     pub fn members(&self, p: ProvinceId) -> Vec<ProvinceId> {
         let Some(id) = self.lump[p.index()] else {
@@ -510,22 +527,6 @@ pub fn pocket(world: &World, control: &Control, faction: FactionId, p: ProvinceI
     } else {
         Pocket::Mainland(members)
     }
-}
-
-/// 다른 진영의 수도가 모두 `faction`의 땅이 되었는가. 수도가 있는 다른 진영이 없으면 거짓이다.
-///
-/// 그때는 본토라고 부를 땅이 남지 않았는데 [`Lumps`]는 남은 덩어리 가운데 가장 큰 것을 본토로
-/// 고른다. 그래서 갇혀 있던 땅이 그대로인 채 본토로 바뀔 수 있다. 이미 걸어 둔 지역 점령을 볼 때는
-/// 그것을 "갇힌 땅이 다시 열렸다"로 읽지 않는다.
-pub fn capitals_taken(world: &World, control: &Control, faction: FactionId) -> bool {
-    let mut capitals = world
-        .factions
-        .iter()
-        .enumerate()
-        .filter(|&(index, _)| FactionId::from_index(index) != faction)
-        .filter_map(|(_, other)| other.capital)
-        .peekable();
-    capitals.peek().is_some() && capitals.all(|c| control[c.index()] == Some(faction))
 }
 
 // ---- 예상 모습 ----

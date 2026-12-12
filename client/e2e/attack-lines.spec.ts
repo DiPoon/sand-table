@@ -499,8 +499,10 @@ test.describe.serial("attack lines", () => {
     await focus(a, [...pair!.line, ...pair!.reach]);
     await a.keyboard.press("g");
     await drag(a, await sitesOf(a, pair!.line));
-    await runUntil(a, b, "g.store.army(2).stages.length === 1", 30_000);
+    // Paused, army 2's line is on its way but not applied: what it changes can not be pointed at yet.
     await a.locator('.army[data-army="1"]').click();
+    expect(await g<string>(a, `g.pocketPreview(${pair!.reach[0]}).kind`)).toBe("unsettled");
+    await runUntil(a, b, "g.store.army(2).stages.length === 1", 30_000);
     await drag(a, await sitesOf(a, pair!.reach));
     await a.keyboard.press("Escape");
     expect(await g<number>(a, "g.linesOf(1).stages.length")).toBe(1);
