@@ -5,6 +5,8 @@ import {
   DivisionViewSchema,
   RemoveReason,
   SnapshotSchema,
+  TaskKind,
+  Wait,
   WelcomeSchema,
   type DivisionView,
 } from "./gen/sandtable/v1/sandtable_pb";
@@ -25,6 +27,7 @@ const welcome = wire(WelcomeSchema, {
   sessionToken: "tok",
   static: {
     dataHash: new Uint8Array([0xab, 0xcd]),
+    maxQueued: 2,
     terrains: [{ key: "plains", name: "Plains", moveCost: 1000n, passable: true }],
     unitTypes: [{ key: "infantry", name: "Infantry", maxStrength: 10000, maxOrg: 1000, speed: 4n }],
     provinces: [
@@ -73,6 +76,7 @@ describe("Store", () => {
   it("keeps static data with numbers, not bigints", () => {
     const st = store.static!;
     expect(st.dataHash).toBe("abcd");
+    expect(st.maxQueued).toBe(2);
     expect(st.terrains[0].moveCost).toBe(1000);
     expect(st.factions.map((f) => f.id)).toEqual([1, 2]);
     expect(st.distance(1, 0)).toBe(40);
@@ -95,6 +99,75 @@ describe("Store", () => {
 
   it("keeps the reserve as a number", () => {
     expect(store.reserve).toBe(7200);
+  });
+
+  it("keeps the original and current front distinct from the queue through snapshots and deltas", () => {
+    const front = { kind: TaskKind.TRACKING, original: [0], current: [1] };
+    const queue = [
+      { kind: TaskKind.OCCUPY, provinces: [2] },
+      { kind: TaskKind.FIXED, provinces: [2, 1] },
+      { kind: TaskKind.RALLY, provinces: [0] },
+    ];
+    const army = { id: 3, name: "Third", commander: 1, front, queue, running: true, wait: Wait.NO_DIVISIONS };
+    const view = wire(SnapshotSchema, { tick: 10n, armies: [{ ...army, readyTick: 14n }, { id: 1 }] });
+    store.snapshot(view);
+    expect(store.armies.map((a) => a.id)).toEqual([1, 3]);
+    expect(store.armyDivisions(3)).toEqual([]);
+    view.armies[0].front!.current.length = 0;
+    view.armies[0].queue[1].provinces.reverse();
+    expect(store.army(3)).toEqual({ ...army, readyTick: 14 });
+
+    store.delta(wire(DeltaSchema, { tick: 11n, armies: [{ id: 1, commander: 2 }] }));
+    expect(store.army(3)).toEqual({ ...army, readyTick: 14 });
+    store.delta(wire(DeltaSchema, { tick: 12n, armies: [{ id: 3, name: "Third", commander: 1 }] }));
+    expect(store.army(3)).toEqual({
+      id: 3, name: "Third", commander: 1, front: null, queue: [], running: false, wait: Wait.UNSPECIFIED, readyTick: 0,
+    });
+    expect(store.army(1)?.commander).toBe(2);
+  });
+
+  it("restores accepted orders while paused and retires them when the next delta arrives", () => {
+    const armyId = 1;
+    const occupy = { kind: TaskKind.OCCUPY, provinces: [2] };
+    const rally = { kind: TaskKind.RALLY, provinces: [0] };
+    const front = { kind: TaskKind.TRACKING, original: [0, 1], current: [0, 1] };
+    const orders = [
+      { id: armyId, queue: [rally], commander: 1 },
+      { id: 2, commander: 2 },
+    ];
+    store.plans.sent(1, { case: "cancelOrders", value: { armyId: 2 } });
+    store.welcome(wire(WelcomeSchema, {
+      factionId: welcome.factionId,
+      static: welcome.static,
+      status: { paused: true, tick: 20n },
+      pendingArmyCommands: [
+        { cmd: { case: "cancelOrders", value: { armyId } } },
+        { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
+        { cmd: { case: "queueOrder", value: { armyId, task: { kind: TaskKind.TRACKING, provinces: [1, 0] } } } },
+        { cmd: { case: "queueOrder", value: { armyId, task: occupy } } },
+        { cmd: { case: "startOperations", value: { armyId } } },
+      ],
+    }));
+    store.snapshot(wire(SnapshotSchema, { tick: 20n, armies: orders }));
+    const actual = store.army(armyId)!;
+    const preview = { ...actual, commander: 3, front, queue: [occupy], running: true };
+    expect(store.plans.orders(actual)).toEqual(preview);
+    expect(store.plans.orders(store.army(2)!)).toBe(store.army(2));
+    expect(actual).toMatchObject({ commander: 1, front: null, queue: [rally], running: false });
+
+    // A new page numbers commands from 1. Rejecting its first order must leave every restored order intact.
+    store.plans.sent(1, { case: "queueOrder", value: { armyId, task: rally } });
+    expect(store.plans.orders(actual).queue).toEqual([occupy, rally]);
+    expect(store.plans.rejected(1)).toBe(true);
+    expect(store.plans.orders(actual)).toEqual(preview);
+    expect(store.delta(wire(DeltaSchema, { tick: 22n }))).toBe(false);
+    expect(store.plans.orders(actual)).toEqual(preview);
+
+    const applied = { id: armyId, commander: 3, front, queue: [occupy], running: true, readyTick: 25n };
+    expect(store.delta(wire(DeltaSchema, { tick: 21n, armies: [applied] }))).toBe(true);
+    const current = store.army(armyId)!;
+    expect(current).toEqual({ ...preview, readyTick: 25 });
+    expect(store.plans.orders(current)).toBe(current);
   });
 
   it("changes the reserve only when a delta carries it", () => {

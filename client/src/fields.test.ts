@@ -19,8 +19,8 @@ type Fields = Record<string, unknown>;
 
 /**
  * A message of this type with every field set, down to the messages in it.
- * Lists have two elements, numbers count up from 1, and enums have the first
- * value after "unspecified".
+ * Lists have two elements, or one per variant for a list of commands. Numbers
+ * count up from 1, and enums have the first value after "unspecified".
  */
 function filled(desc: DescMessage): Fields {
   let n = 0;
@@ -48,8 +48,11 @@ function filled(desc: DescMessage): Fields {
       case "enum":
       case "message":
         return one(f);
-      case "list":
+      case "list": {
+        const desc = f.message;
+        if (desc?.oneofs.length === 1) return desc.oneofs[0].fields.map((member) => message(desc, member));
         return [one(f), one(f)];
+      }
     }
     throw new Error(`${f}: this test cannot fill a ${f.oneof ? "oneof" : f.fieldKind}`);
   };
@@ -59,9 +62,12 @@ function filled(desc: DescMessage): Fields {
     if (f.enum) return f.enum.values[1].number;
     return scalar(f.scalar!, f.toString());
   };
-  const message = (d: DescMessage): Fields => {
+  const message = (d: DescMessage, member?: DescField): Fields => {
     const m = create(d) as Fields;
-    for (const f of d.fields) m[f.localName] = value(f);
+    for (const f of d.fields) {
+      if (f === member && f.oneof) m[f.oneof.localName] = { case: f.localName, value: one(f) };
+      else if (!f.oneof || !member) m[f.localName] = value(f);
+    }
     return m;
   };
   return message(desc);
@@ -95,7 +101,10 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
   };
   for (const f of desc.fields) {
     const name = `${path}.${f.localName}`;
-    if (f.fieldKind === "list") {
+    if (f.oneof) {
+      const group = m[f.oneof.localName] as Fields;
+      if (group.case === f.localName) change(f, group, "value", name);
+    } else if (f.fieldKind === "list") {
       const list = m[f.localName] as Fields; // an array, by its indices
       for (const i of Object.keys(list)) change(f, list, i, `${name}[${i}]`);
     } else {
@@ -103,12 +112,6 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
     }
   }
 }
-
-/**
- * Fields the store leaves out on purpose: an area is a ProvinceLine only to reuse the message,
- * and its kind is always UNSPECIFIED (docs/attack-lines-plan.md section 5.11).
- */
-const IGNORED = /\.area\.kind$/;
 
 /** The paths of the fields of a message that make no difference to what take makes of it. */
 function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
@@ -119,7 +122,7 @@ function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
   let tried = 0;
   changeEach(desc, m, desc.name, (path) => {
     tried++;
-    if (result() === was && !IGNORED.test(path)) missing.push(path);
+    if (result() === was) missing.push(path);
   });
   expect(tried).toBeGreaterThan(0);
   return missing;
@@ -176,7 +179,7 @@ describe("the check of the fields", () => {
   });
 
   it("names what is left out of a message in a message, and enums", () => {
-    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players]);
+    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players, m.pendingArmyCommands]);
     expect(missing.filter((path) => !path.startsWith("Welcome.static."))).toEqual([
       "Welcome.factionId",
       "Welcome.sessionToken",

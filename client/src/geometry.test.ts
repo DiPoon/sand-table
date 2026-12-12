@@ -56,6 +56,21 @@ describe("MapGeometry", () => {
     expect(g.find({ x: 200, y: 460 })).toBe(-1);
   });
 
+  it("records every cell crossed by a fast pointer in either direction", () => {
+    const g = new MapGeometry(grid);
+    expect(g.crossed(grid[0], grid[11])).toEqual([0, 1, 5, 6, 10, 11]);
+    expect(g.crossed(grid[11], grid[0])).toEqual([11, 10, 6, 5, 1, 0]);
+    expect(g.crossed(grid[0], { x: 130, y: 130 })).toEqual([0]);
+    expect(g.crossed(grid[0], { x: 20, y: 100 })).toEqual([0, -1]);
+  });
+
+  it("leaves an exact corner crossing ambiguous but detects a narrow pass through a neighbour", () => {
+    const g = new MapGeometry(grid);
+    expect(g.crossed(grid[0], grid[5])).toEqual([0, 5]);
+    expect(g.crossed(grid[0], { x: 200, y: 199.99 })).toEqual([0, 1, 5]);
+    expect(g.crossed(grid[0], { x: 199.99, y: 200 })).toEqual([0, 4, 5]);
+  });
+
   it("lists each border once and only between cells that touch along a segment", () => {
     const g = new MapGeometry(grid);
     const shared = g.borders.filter((b) => b.q >= 0);

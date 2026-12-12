@@ -121,6 +121,38 @@ export class MapGeometry {
     if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) return -1;
     return this.delaunay.find(p.x, p.y);
   }
+
+  /**
+   * Cell visits along a pointer segment. At the bisector of the end sites a
+   * closer site means the stroke crosses another cell. Otherwise the two
+   * convex end cells cover the segment, including a possible corner crossing.
+   * Never guess a path between cells that meet only at a corner.
+   */
+  crossed(a: Point, b: Point): number[] {
+    const first = this.find(a);
+    const last = this.find(b);
+    if (first === last) return [first];
+    if (first < 0 || last < 0) return [first, last];
+    const out = [first];
+    const visit = (left: number, right: number) => {
+      const p = this.sites[left], q = this.sites[right];
+      const x = q.x - p.x, y = q.y - p.y;
+      const t = (((p.x + q.x) / 2 - a.x) * x + ((p.y + q.y) / 2 - a.y) * y) /
+        ((b.x - a.x) * x + (b.y - a.y) * y);
+      if (t > 0 && t < 1) {
+        const m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const mid = this.find(m);
+        if (mid >= 0 && mid !== left && mid !== right && dist(m, this.sites[mid]) < dist(m, p) - 1e-8) {
+          visit(left, mid);
+          visit(mid, right);
+          return;
+        }
+      }
+      out.push(right);
+    };
+    visit(first, last);
+    return out;
+  }
 }
 
 /** A label to place: its box, centred on x, y. */

@@ -223,7 +223,7 @@ canvas.map {
 .toasts {
   position: absolute;
   left: 50%;
-  bottom: 16px;
+  bottom: 44px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -266,6 +266,7 @@ button:hover:not(:disabled) {
 }
 
 button:focus-visible,
+select:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -642,71 +643,143 @@ input {
   padding: 4px 12px;
 }
 
-/* ---- Army bar (docs/operations-plan.md section 5.14): a strip below the map ---- */
+/* ---- Operation legend and input feedback ---- */
+.legend {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  max-width: calc(100% - 24px);
+  color: #e6edf5;
+  background: rgba(21, 25, 30, 0.93);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.legend button {
+  border: none;
+  padding: 5px 9px;
+}
+.legend button[aria-pressed="true"] {
+  color: var(--bg);
+  background: #fff3c0;
+  font-weight: 700;
+}
+.legend button:nth-child(2)[aria-pressed="true"] {
+  background: #7bfff1;
+}
+.legend span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 0 4px;
+}
+.legend .current::before,
+.legend .next::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 2px solid #ffce67;
+  background: #ffce6740;
+}
+.legend .next::before {
+  border: 2px dashed #e1bfff;
+  background: #e1bfff30;
+}
+.legend .forecast::before,
+.held-front strong::before {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  border-top: 3px dotted #7bfff1;
+}
+.legend .projection-hint {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  width: max-content;
+  max-width: 100%;
+  padding: 5px 8px;
+  color: #a1fff1;
+  background: rgba(21, 25, 30, 0.91);
+  border-radius: 4px;
+}
+.legend button:nth-child(2)[aria-pressed="true"] ~ .projection-hint {
+  display: block;
+}
+.hint {
+  color: #e6edf5;
+  background: rgba(21, 25, 30, 0.9);
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.hint.invalid {
+  background: #621f23;
+  color: #fff;
+  border-left: 4px solid #ff766f;
+}
+canvas.map.drawing {
+  cursor: crosshair;
+}
+
+/* ---- Army bar ---- */
 .armybar {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
-  gap: 6px 10px;
-  padding: 6px 12px;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 12px;
   background: var(--panel);
   border-top: 1px solid var(--line);
-}
-.armybar[hidden] {
-  display: none;
+  max-height: 44%;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
 }
 .army-cards,
-.army-actions {
+.army-actions,
+.tools,
+.run,
+.orders,
+.queue {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
   align-items: center;
+  gap: 6px;
 }
-.army-actions[hidden] {
-  display: none;
+.army-cards {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px;
 }
 .army {
   display: flex;
+  flex: none;
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
-  min-width: 112px;
-  padding: 4px 8px;
-  text-align: left;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-left: 5px solid var(--army, var(--accent));
-  border-radius: 6px;
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
+  min-width: 108px;
+  padding: 5px 9px;
+  border-left: 4px solid var(--army);
   font-size: 12px;
 }
 .army.selected {
-  border-color: var(--army, var(--accent));
-  box-shadow: 0 0 0 2px var(--army, var(--accent));
-}
-.army.waiting .army-exec::after {
-  content: " …";
+  border-color: var(--army);
+  background: #18212b;
+  box-shadow: 0 0 0 1px var(--army);
 }
 .army-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   font-weight: 700;
   font-size: 13px;
-}
-.army-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: var(--army, var(--accent));
 }
 .army-commander,
 .army-line {
   font-size: 11px;
-  color: var(--muted);
+  color: #b8c4d0;
 }
 .army-line {
   display: flex;
@@ -715,48 +788,36 @@ input {
 .army-exec {
   color: var(--text);
 }
-.army-exec.exec-2 {
-  color: #ff8a7a;
-}
-.army-exec.exec-3 {
-  color: #9fd0ff;
-}
-.army-delay {
-  font-size: 11px;
+.army.waiting .army-line::after {
+  content: "…";
   color: var(--accent);
 }
-.army-wait {
-  font-size: 11px;
-  color: #ffd27a;
-}
-.run button.cancel {
-  color: #ffb3a8;
+.army-actions {
+  flex: 1 1 390px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 .tools,
 .run {
-  display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
 }
-.run {
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
-}
-.army-actions button {
+.army-actions button,
+.army-actions select {
   padding: 5px 9px;
   border-radius: 5px;
+  font-size: 13px;
+  min-height: 30px;
 }
 .tool kbd {
   margin-left: 5px;
   padding: 0 4px;
-  font-size: 10px;
-  color: var(--muted);
-  border: 1px solid var(--line);
+  font-size: 11px;
+  color: #bac5cf;
+  border: 1px solid #576471;
   border-radius: 3px;
 }
 .tool[aria-pressed="true"],
-.run button.active {
+.tool[aria-pressed="true"]:hover {
   background: var(--accent);
   color: #1b1d21;
   border-color: var(--accent);
@@ -765,25 +826,112 @@ input {
   color: #1b1d21;
   border-color: #1b1d21;
 }
-.tool.chain[hidden] {
-  display: none;
+.army-actions select {
+  max-width: 180px;
+  font-family: inherit;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid #4b5969;
 }
-.run .select {
+.temperament {
+  color: #b4d4f2;
+  font-size: 12px;
+  margin-right: 8px;
+}
+.attack:enabled {
+  color: #ffeaa8;
+  border-color: #b59238;
+  background: #4d4125;
+}
+.run .erase {
+  color: #ffb5ac;
+}
+.orders {
+  width: 100%;
+  gap: 0;
+  align-items: stretch;
+  overflow-x: auto;
+  background: #181f27;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: #c8d1da;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.order-summary,
+.held-front,
+.task {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-height: 52px;
+  min-width: 150px;
+  padding: 6px 14px;
+}
+.orders strong {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.run select {
-  font: inherit;
-  max-width: 170px;
+  gap: 6px;
   color: var(--text);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 4px 6px;
+  font-size: 13px;
 }
-canvas.map.drawing {
-  cursor: crosshair;
+.held-front,
+.task {
+  border-left: 1px solid var(--line);
+}
+.held-front strong::before {
+  border-top: 3px solid var(--army);
+}
+.held-front strong.fixed::before {
+  border-top-style: dashed;
+}
+.queue {
+  padding: 0;
+  margin: 0;
+  gap: 0;
+}
+.task .ordinal {
+  display: inline-grid;
+  place-items: center;
+  background: #e1bfff;
+  color: #181f27;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-size: 11px;
+}
+.task:first-child .ordinal {
+  background: #ffce67;
+}
+.task:first-child .task-status,
+.pending {
+  color: #9ce5d4;
+}
+.army-delay,
+.army-wait,
+.auto-resume,
+.full {
+  color: #ffd27a;
+}
+.full {
+  font-size: 11px;
+}
+.armybar [hidden],
+.armybar[hidden],
+.legend[hidden] {
+  display: none;
+}
+@media (max-width: 800px) {
+  .legend {
+    top: 56px;
+    flex-wrap: wrap;
+  }
+  .armybar {
+    gap: 4px 10px;
+    padding: 5px;
+  }
+  .army-actions {
+    gap: 4px;
+  }
 }

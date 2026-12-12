@@ -4,9 +4,11 @@ import {
   ClientMessageSchema,
   ErrorCode,
   ServerMessageSchema,
+  TaskKind,
   type ClientMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { loadSession, Session, type SessionStorageLike } from "./net";
+import type { ArmyCommand } from "./ops";
 import { Store } from "./store";
 
 class MemoryStorage implements SessionStorageLike {
@@ -102,7 +104,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(4);
+    expect(h.protocolVersion).toBe(5);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -191,6 +193,22 @@ describe("Session", () => {
     const cmds = ws.sent.slice(1).map((m) => (m.msg.case === "command" ? m.msg.value : null));
     expect(cmds.map((c) => c?.clientSeq)).toEqual([1, 2]);
     expect(cmds[1]?.cmd).toEqual({ case: "moveDivision", value: expect.objectContaining({ divisionId: 4, destination: 9 }) });
+  });
+
+  it("preserves front order, explicit occupation targets and province zero on the wire", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    const commands: ArmyCommand[] = [
+      { case: "queueOrder", value: { armyId: 1, task: { kind: TaskKind.FIXED, provinces: [4, 0, 1] } } },
+      { case: "queueOrder", value: { armyId: 1, task: { kind: TaskKind.OCCUPY, provinces: [2, 3, 5] } } },
+      { case: "queueOrder", value: { armyId: 1, task: { kind: TaskKind.RALLY, provinces: [0] } } },
+      { case: "startOperations", value: { armyId: 1 } },
+      { case: "cancelOrders", value: { armyId: 1 } },
+    ];
+    for (const cmd of commands) session.command(cmd);
+    expect(ws.sent.slice(1).map((m) => m.msg)).toMatchObject(
+      commands.map((cmd, i) => ({ case: "command", value: { clientSeq: i + 1, cmd } })),
+    );
   });
 
   it("does not send while disconnected", () => {
