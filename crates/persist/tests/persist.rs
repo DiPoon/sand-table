@@ -426,3 +426,98 @@ fn a_header_longer_than_the_limit_is_refused() {
     ));
     assert!(!path.exists());
 }
+
+/// 격자 이동 스크립트에는 없는 군단 계획을 실제 COMMANDS 레코드로 남긴다.
+/// 실행 전, 점령 도중, 집결 이후 모두 같은 바이트로 복원되어야 한다.
+#[test]
+fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
+    use sim::testkit::{add_army, add_division, grid};
+    use sim::{Command, FactionId, FrontKind, Order, ProvinceId, Task, Wait};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut map = grid(10, 3, 2, 0);
+    let army = add_army(&mut map, 0, "A");
+    for at in [4, 14, 24, 14, 14] {
+        add_division(&mut map, 0, at, Some(army));
+    }
+    let header = header(&map);
+    let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
+    let mut engine = Engine::new(map.clone());
+    let mut live = engine.initial_state(header.seed);
+    let faction = FactionId::from_index(0);
+    let p = ProvinceId::from_index;
+    let queue = |task| Order::Queue { army, task };
+    let mut checkpoints = Vec::new();
+    for tick in 1..=180 {
+        let orders = match tick {
+            1 => vec![
+                queue(Task::Front {
+                    kind: FrontKind::Tracking,
+                    provinces: vec![p(4), p(14), p(24)],
+                }),
+                queue(Task::Occupy(vec![p(15), p(16)])),
+                queue(Task::Occupy(vec![p(17)])),
+                queue(Task::Rally(p(15))),
+                queue(Task::Front {
+                    kind: FrontKind::Fixed,
+                    provinces: vec![p(15), p(16)],
+                }),
+            ],
+            7 => vec![Order::Start { army }],
+            170 => vec![Order::CancelOrders { army }],
+            _ => Vec::new(),
+        };
+        let commands: Vec<_> = orders
+            .into_iter()
+            .map(|order| Command { faction, order })
+            .collect();
+        if !commands.is_empty() {
+            log.append_commands(tick, &commands).unwrap();
+        }
+        assert!(engine.step(&mut live, &commands).rejections.is_empty());
+        live.check(&map).unwrap();
+        log.append_hash(tick, live.hash()).unwrap();
+        let a = &live.armies[0];
+        match tick {
+            3 => assert_eq!(a.wait, Some(Wait::Start)),
+            12 => assert!(a.running && !a.queue.is_empty()),
+            160 => {
+                assert!(a.queue.is_empty(), "{a:?}");
+                assert_eq!(a.front.as_ref().unwrap().kind, FrontKind::Fixed);
+                assert_eq!(live.provinces[17].controller, Some(faction));
+            }
+            170 => assert!(a.front.is_none()),
+            _ => {}
+        }
+        if matches!(tick, 3 | 12 | 160) {
+            checkpoints.push(live.hash().to_string());
+            let snapshot = Snapshot {
+                sim_version: SIM_VERSION,
+                match_id: header.match_id.clone(),
+                data_hash: header.data_hash,
+                tick,
+                state_hash: live.hash(),
+                state: live.to_bytes(),
+            };
+            write_snapshot(&dir.path().join(SNAPSHOT_DIR), &snapshot, 3).unwrap();
+        }
+    }
+    log.sync().unwrap();
+    let report = verify_dir(map.clone(), dir.path()).unwrap();
+    assert_eq!(report.hashes, 180);
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    for snapshot in snapshot_files(&dir.path().join(SNAPSHOT_DIR)) {
+        let (_, mut state) = read_snapshot(&snapshot).unwrap();
+        replay(&mut Engine::new(map.clone()), &mut state, &log.records).unwrap();
+        assert_eq!(state.to_bytes(), live.to_bytes());
+    }
+    // 별도의 CI 환경에서도 같은 군단 상태가 되는지 확인한다.
+    assert_eq!(
+        checkpoints,
+        [
+            "0214d42eace4cf9ea4e68c44751f45ce1f351e555b2622ff9fd5b6ef4947a686",
+            "68a6bbb55884515b18cef2a28aed8c2c931ae7eabd43bac6e458d58564f65e6f",
+            "81dcb03d8c0413f70225d97d15729364f949cca532f300b5f3a97ae87eec769d",
+        ]
+    );
+}

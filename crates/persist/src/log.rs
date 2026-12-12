@@ -125,8 +125,8 @@ impl Record {
         let tick = d.u64().ok()?;
         let record = match kind {
             COMMANDS => {
-                // 명령 하나는 10바이트다: 진영 1, 종류 1, 사단 4, 목적지 4.
-                let count = d.read_len(10).ok()?;
+                // 가장 짧은 실행·초기화 명령은 진영 1, 종류 1, 군단 4바이트다.
+                let count = d.read_len(6).ok()?;
                 let commands = (0..count)
                     .map(|_| Command::decode(&mut d))
                     .collect::<Result<Vec<_>, _>>()
