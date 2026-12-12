@@ -630,3 +630,89 @@ fn pending_start_does_not_prevent_fixed_front_recovery() {
     assert_eq!(game.a().queue, [occupy(&[4])]);
     assert_eq!(game.a().wait, Some(Wait::Start));
 }
+
+/// 수복 경로의 적지 수가 같으면 이동 비용, 이마저 같으면 번호 순으로 정한다.
+/// 0-1-3과 0-2-3 모두 잃은 전선 3으로 닿는다.
+#[test]
+fn recovery_breaks_ties_by_movement_cost_then_id() {
+    for (distance, first) in [(40, 1), (80, 2)] {
+        let mut world = field(2, 2, &[0]);
+        world.unit_types[0].speed = 4;
+        world.initial_control[3] = Some(ours());
+        for (from, to) in [(0, 1), (1, 0)] {
+            world.provinces[from]
+                .edges
+                .iter_mut()
+                .find(|e| e.to == p(to))
+                .unwrap()
+                .distance = distance;
+        }
+        let mut game = Game::new(world);
+        game.step(&[queue(A, front(FrontKind::Fixed, &[3]))]);
+        for id in [2, 3] {
+            game.state.provinces[id].controller = Some(enemy());
+        }
+        game.state.armies[0].redeploy = true;
+        game.idle(1);
+        assert_eq!(game.state.divisions[0].next_province(), Some(p(first)));
+        game.idle(30);
+        assert!(game.mine(3) && game.mine(first) && !game.mine(3 - first));
+    }
+}
+
+/// 고정 전선에서도 전술적인 후퇴는 가능하다. 후퇴 도중의 저장본을 새 엔진에서
+/// 재개해도 명령과 회복, 이후의 수복까지 틱마다 같은 상태가 나온다.
+#[test]
+fn fixed_front_survives_tactical_retreat_and_snapshot_resume() {
+    let mut world = field(6, 1, &[2]);
+    add_division(&mut world, 1, 3, None);
+    let mut game = Game::new(world.clone());
+    game.state.divisions[0].org = 1;
+    game.step(&[
+        queue(A, front(FrontKind::Fixed, &[2])),
+        direct(enemy(), 2, 2),
+    ]);
+    let d = &game.state.divisions[0];
+    assert!(d.retreating && d.post.is_none());
+    assert_eq!(d.next_province(), Some(p(1)));
+    let mut resumed = Game::new(world);
+    resumed.state = State::decode(&game.state.to_bytes()).unwrap();
+    for t in 0..80 {
+        let commands = if t == 1 {
+            vec![direct(enemy(), 2, 3)]
+        } else {
+            vec![]
+        };
+        game.step(&commands);
+        resumed.step(&commands);
+        assert_eq!(game.state.hash(), resumed.state.hash(), "tick {t}");
+        if t == 1 {
+            assert_eq!(game.state.divisions[0].location, p(1));
+            assert!(!game.mine(2));
+            assert_eq!(game.a().wait, Some(Wait::Recovering));
+        }
+    }
+    assert!(game.mine(2) && !game.mine(3));
+    assert_eq!(game.state.divisions[0].location, p(2));
+    assert_eq!(game.state.divisions[0].assignment, Assignment::Hold);
+}
+
+/// 마지막 사단을 잃은 틱부터 전멸 대기를 표시하고 대기열은 그대로 둔다.
+#[test]
+fn elimination_preserves_the_plan_and_reports_no_divisions() {
+    let mut world = field(2, 1, &[0]);
+    add_division(&mut world, 1, 1, None);
+    let mut game = Game::new(world);
+    game.state.divisions[0].org = 1;
+    game.step(&[
+        queue(A, front(FrontKind::Fixed, &[0])),
+        queue(A, occupy(&[1])),
+        direct(enemy(), 2, 0),
+    ]);
+    assert!(game.state.divisions.iter().all(|d| d.army != Some(A)));
+    assert_eq!(game.a().wait, Some(Wait::NoDivisions));
+    game.idle(20);
+    assert_eq!(game.a().wait, Some(Wait::NoDivisions));
+    assert_eq!(game.a().queue, [occupy(&[1])]);
+    assert!(game.a().front.is_some());
+}

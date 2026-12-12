@@ -168,13 +168,11 @@ pub(crate) fn deploy(
         if !army.redeploy && army.wait != Some(Wait::NoDivisions) {
             // 대기 사유는 목록의 첫 명령을 가리킨다. 그 뒤에서 전선을 수복할 사단이
             // 준비되는 경우도 첫 명령의 대기 사유와 별개로 확인한다.
-            let waiting_for_recovery = matches!(
-                army.wait,
-                Some(Wait::Start | Wait::FrontLost | Wait::NoPath)
-            ) && lost_fixed(army, |p| {
-                provinces[p.index()].controller == Some(army.faction)
-            })
-            .is_some()
+            let ours = |p: ProvinceId| provinces[p.index()].controller == Some(army.faction);
+            let blocked = matches!(army.wait, Some(Wait::Start | Wait::FrontLost))
+                || matches!(army.queue.first(), Some(Task::Rally(p)) if !ours(*p));
+            let waiting_for_recovery = blocked
+                && lost_fixed(army, ours).is_some()
                 && !members
                     .iter()
                     .any(|&i| divisions[i].assignment == Assignment::Recover);
@@ -261,7 +259,11 @@ impl RouteCheck {
         let Some(post) = division.post else {
             return false;
         };
-        if !division.path.iter().all(|&p| p == post || ours(p)) {
+        // 이동 중 한 구간만 확인하면 된다. 점령이 있었다면 이후 경로가 끊겼는지도 본다.
+        if division.path.back().is_some_and(|&p| p != post)
+            || (division.path.len() > 1 && !ours(division.path[0]))
+            || (!captures.is_empty() && !division.path.iter().rev().skip(1).all(|&p| ours(p)))
+        {
             return false;
         }
         match division.assignment {
@@ -326,29 +328,31 @@ pub(crate) fn end_stages(world: &World, state: &mut State, captures: &[Capture])
     {
         return;
     }
-    let mut completed = alloc::vec![false; armies.len()];
-    for (index, army) in armies.iter_mut().enumerate() {
-        if *tick < army.ready_tick {
-            continue;
-        }
-        let ours = |p: &ProvinceId| provinces[p.index()].controller == Some(army.faction);
-        let done = match army.queue.first() {
-            Some(Task::Occupy(targets)) if army.running && !captures.is_empty() => {
-                targets.iter().all(ours)
+    // 군단마다 전체 사단을 다시 훑지 않는다. 후퇴 중인 사단도 생존자 수에는 든다.
+    let mut present = alloc::vec![false; armies.len()];
+    let mut completed = alloc::vec![true; armies.len()];
+    for division in divisions.iter().filter(|d| d.is_alive()) {
+        if let Some(index) = division.army.and_then(ArmyId::index) {
+            present[index] = true;
+            if let Some(Task::Rally(p)) = armies[index].queue.first() {
+                completed[index] &= arrived(division, *p);
             }
-            Some(Task::Rally(p)) if ours(p) => divisions
-                .iter()
-                .filter(|d| d.is_alive() && d.army == Some(army.id))
-                .all(|d| arrived(d, *p)),
-            _ => false,
-        };
-        if done
-            && divisions
-                .iter()
-                .any(|d| d.is_alive() && d.army == Some(army.id))
-        {
+        }
+    }
+    for (index, army) in armies.iter_mut().enumerate() {
+        let ours = |p: &ProvinceId| provinces[p.index()].controller == Some(army.faction);
+        completed[index] = completed[index]
+            && present[index]
+            && *tick >= army.ready_tick
+            && match army.queue.first() {
+                Some(Task::Occupy(targets)) if army.running && !captures.is_empty() => {
+                    targets.iter().all(ours)
+                }
+                Some(Task::Rally(p)) => ours(p),
+                _ => false,
+            };
+        if completed[index] {
             army.finish_task();
-            completed[index] = true;
             if !army.running && matches!(army.queue.first(), Some(Task::Occupy(_))) {
                 army.wait = Some(Wait::Start);
             }
@@ -416,9 +420,19 @@ pub(crate) fn mark_losses(state: &mut State) {
     let State {
         divisions, armies, ..
     } = state;
-    for division in divisions.iter().filter(|d| !d.is_alive()) {
+    if armies.is_empty() || divisions.iter().all(Division::is_alive) {
+        return;
+    }
+    let mut survivors = alloc::vec![false; armies.len()];
+    for division in divisions.iter() {
         if let Some(index) = division.army.and_then(ArmyId::index) {
-            armies[index].redeploy = true;
+            survivors[index] |= division.is_alive();
+            armies[index].redeploy |= !division.is_alive();
+        }
+    }
+    for (army, alive) in armies.iter_mut().zip(survivors) {
+        if !alive && (army.front.is_some() || !army.queue.is_empty()) {
+            army.wait = Some(Wait::NoDivisions);
         }
     }
 }
