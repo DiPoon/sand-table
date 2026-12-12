@@ -30,13 +30,12 @@ message Command {
   uint32 client_seq = 1;
   oneof cmd {
     MoveDivision move_division = 10;
-    SetFrontLine set_front_line = 11;
-    SetOffensiveLines set_offensive_lines = 12;
-    SetFallbackLine set_fallback_line = 13;
-    SetExecution set_execution = 14;
     SetCommander set_commander = 15;
     CancelOrders cancel_orders = 16;
+    QueueOrder queue_order = 17;
+    StartOperations start_operations = 18;
   }
+  reserved 11 to 14;
 }
 
 message MoveDivision {
@@ -44,61 +43,27 @@ message MoveDivision {
   uint32 destination = 2; // province ID
 }
 
-// The orders of an army carry the whole line, never a part of it
-// (docs/operations-plan.md section 5.12).
+enum TaskKind {
+  TASK_KIND_UNSPECIFIED = 0;
+  TASK_KIND_TRACKING = 1;
+  TASK_KIND_FIXED = 2;
+  TASK_KIND_OCCUPY = 3;
+  TASK_KIND_RALLY = 4;
+}
 
-// The army's front line becomes this set of provinces; empty clears it.
-message SetFrontLine {
-  uint32 army_id = 1;
+message Task {
+  TaskKind kind = 1;
+  // A front in drawing order, a set of targets, or a single rally point (including ID 0).
   repeated uint32 provinces = 2;
 }
 
-// A stage's kind (docs/attack-lines-plan.md section 5.11).
-enum LineKind {
-  LINE_KIND_UNSPECIFIED = 0;
-  LINE_KIND_LINE = 1;   // offensive line: take the ground up to it
-  // Both take the lump of ground the one province in provinces lies in. Which of the two is what the
-  // player pointed at, judged once the lines set are done:
-  LINE_KIND_POCKET = 2;   // ground cut off from the enemy's mainland: it waits until it is cut off
-  LINE_KIND_MAINLAND = 3; // the mainland: the whole lump as it is when its turn comes, without waiting
-}
-
-// Provinces in the order they were drawn.
-message ProvinceLine {
-  repeated uint32 provinces = 1;
-  LineKind kind = 2; // set for a stage; UNSPECIFIED in ArmyView.area
-}
-
-// All the army's stages (offensive lines and pockets, still named "lines" on the
-// wire); the first is the one to carry out now.
-message SetOffensiveLines {
+message QueueOrder {
   uint32 army_id = 1;
-  repeated ProvinceLine lines = 2;
+  Task task = 2;
 }
 
-message SetFallbackLine {
+message StartOperations {
   uint32 army_id = 1;
-  repeated uint32 provinces = 2;
-}
-
-enum Execution {
-  EXECUTION_UNSPECIFIED = 0;
-  EXECUTION_HOLD = 1; // hold the front line
-  EXECUTION_OFFENSIVE = 2;
-  EXECUTION_FALLBACK = 3;
-}
-
-enum ExecutionMode {
-  EXECUTION_MODE_UNSPECIFIED = 0;
-  EXECUTION_MODE_CAREFUL = 1;
-  EXECUTION_MODE_BALANCED = 2;
-  EXECUTION_MODE_AGGRESSIVE = 3;
-}
-
-message SetExecution {
-  uint32 army_id = 1;
-  Execution executing = 2;
-  ExecutionMode mode = 3;
 }
 
 message SetCommander {
@@ -106,7 +71,7 @@ message SetCommander {
   uint32 commander = 2; // commander ID, 0 = none
 }
 
-// Clear all the army's lines and stages; after the order delay its divisions stop.
+// Clear the front and queue, stopping all divisions except those retreating.
 message CancelOrders {
   uint32 army_id = 1;
 }
@@ -150,6 +115,7 @@ message StaticData {
   repeated Faction factions = 6;     // faction ID = index + 1
   repeated State states = 7;         // state ID = index + 1; 0 = none
   repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
+  uint32 max_queued = 9; // tasks allowed in addition to the head
 }
 
 // Sits at the head of an army. Ratios are permille.
@@ -249,33 +215,34 @@ message DivisionView {
   int32 planning = 16; // planning bonus in percent, rounded down
 }
 
-// One of the player's own armies; other factions' armies are never sent.
+message Front {
+  TaskKind kind = 1; // TRACKING or FIXED
+  repeated uint32 original = 2;
+  repeated uint32 current = 3;
+}
+
+enum Wait {
+  WAIT_UNSPECIFIED = 0;
+  WAIT_START = 1;
+  WAIT_FRONT_LOST = 2;
+  WAIT_CUT_OFF = 3;
+  WAIT_NO_PATH = 4;
+  WAIT_NO_DIVISIONS = 5;
+  WAIT_PARTIAL = 6;
+  WAIT_RECOVERING = 7;
+}
+
+// One of the player's own armies. Other factions' armies are never sent.
 message ArmyView {
   uint32 id = 1;
   string name = 2;
   uint32 commander = 3; // commander ID, 0 = none
-  Execution executing = 4;
-  ExecutionMode mode = 5;
-  uint64 ready_tick = 6; // follows its lines from this tick on
-  repeated uint32 front = 7;
-  repeated ProvinceLine offensives = 8; // the stages; the first is the one carried out now
-  repeated uint32 fallback = 9;
-  ProvinceLine area = 10; // the first stage's ground to take; missing until the server sets it, never empty
-  ArmyNotice notice = 11; // what the player is to be told about the army
-}
-
-// What an army tells the player (issue #29; docs/attack-lines-plan.md, "계획과
-// 달라진 점"): it waits for a pocket to be cut off, or the plan broke and it
-// stopped its offensive and dropped its stages. A new stage, execution or
-// cancel-all order for the army clears it.
-enum ArmyNotice {
-  ARMY_NOTICE_UNSPECIFIED = 0; // nothing
-  ARMY_NOTICE_STOPPED_LINE_CUT = 1; // the offensive line's end no longer touches the front or the edge of the map
-  ARMY_NOTICE_WAITING_NOT_TRAPPED = 2; // the pocket pointed at is not cut off yet: it holds its front and waits
-  ARMY_NOTICE_STOPPED_REOPENED = 3; // the pocket being taken is tied to the enemy's mainland again
-  ARMY_NOTICE_WAITING_LINE_NOT_READY = 4; // the line's end lies on ground another army has yet to take: it holds its front and waits
-  ARMY_NOTICE_STOPPED_CUT_OFF = 5; // none of the ground left to take touches ours: nothing can be attacked
-  ARMY_NOTICE_STOPPED_UNTRAPPABLE = 6; // the pocket waited for will not be cut off even once the lines set are done
+  reserved 4, 5, 7 to 11;
+  uint64 ready_tick = 6;
+  Front front = 12;
+  repeated Task queue = 13; // head first
+  bool running = 14; // occupation authorized until the queue empties
+  Wait wait = 15;
 }
 
 message Snapshot {
@@ -328,11 +295,13 @@ enum RejectReason {
   REJECT_REASON_QUEUE_FULL = 6;
   REJECT_REASON_MATCH_NOT_STARTED = 7;
   REJECT_REASON_NOT_YOUR_ARMY = 8;
-  REJECT_REASON_INVALID_LINE = 9; // impassable province, one province twice in a front or fallback line, or an offensive line with a gap
+  REJECT_REASON_INVALID_LINE = 9;
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
-  REJECT_REASON_OPEN_LINE = 11; // an offensive line's end touches neither the front nor the edge of the map
-  REJECT_REASON_NOT_TRAPPED = 12; // LINE_KIND_POCKET, but the lines set would no longer cut that ground off
-  REJECT_REASON_OUT_OF_REACH = 13; // no province of the ground pointed at touches ours
+  REJECT_REASON_NOT_FRIENDLY = 11;
+  REJECT_REASON_INVALID_TARGET = 12;
+  REJECT_REASON_OUT_OF_REACH = 13;
+  REJECT_REASON_PLAN_FULL = 14;
+  REJECT_REASON_NO_OBJECTIVE = 15;
 }
 
 message CommandResult {
