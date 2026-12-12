@@ -519,7 +519,7 @@ export class Renderer {
     c.stroke();
   }
 
-  /** The pocket tool over a province: the trapped ground faint, or "not trapped" beside the pointer. */
+  /** The pocket tool over a province: the ground it would take faint, or why it can not beside the pointer. */
   private drawPocketHover(cam: Camera, hover: NonNullable<Highlight["pocket"]>, color: string) {
     const geo = this.geo!;
     if (hover.area) {
@@ -588,7 +588,7 @@ export class Renderer {
     lines.stages.forEach((stage) => {
       const pts = this.linePoints(cam, stage.provinces);
       if (pts.length === 0) return;
-      if (stage.kind === "pocket") {
+      if (stage.kind !== "line") {
         if (from.length > 0) {
           const tail = nearest(from, pts[0]);
           this.drawArrow(tail, pts[0], color, selected, geo.typical * cam.scale);

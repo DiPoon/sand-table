@@ -167,7 +167,7 @@ export const S = {
     front: "국경을 따라 끌어 전선을 긋는다 · 전선 위에서 시작하거나 Shift: 더하기 · Esc: 도구 끄기",
     offensive:
       "끝을 전선이나 지도의 끝에 닿게 · 갔다가 돌아오면 좁은 길 · 새 선은 마지막 단계를 대신한다 · 잇기나 Shift: 뒤에 잇기 · Esc: 도구 끄기",
-    pocket: "갇힌 땅을 누른다 · 걸어 둔 공세가 끝난 뒤 갇힐 땅도 된다 · Esc: 도구 끄기",
+    pocket: "적의 땅을 누르면 이어진 덩어리를 모두 차지한다 · 걸어 둔 공세가 끝난 모습으로 본다 · Esc: 도구 끄기",
     fallback: "자기 영토에서 끌어 물러날 선을 긋는다 · Esc: 도구 끄기",
     erase: "전선 위를 끌면 그 칸이 빠진다 · 공세선, 지역 점령, 물러날 선을 누르면 지운다 · Esc: 도구 끄기",
   } as Record<Tool, string>,
@@ -176,9 +176,6 @@ export const S = {
     "공세선이 전선이나 지도의 끝과 이어지지 않으면 공세가 끝난 뒤 전선이 끊깁니다. 선의 끝을 전선이나 걸어 둔 공세선이 차지할 땅, 지도의 끝에 닿게 그으세요.",
   openLineCoast:
     "공세가 끝난 뒤 전선이 끊깁니다. 선의 끝이 해안을 따라 우리 땅까지 이어지지 않습니다. 끝을 전선에 닿게 그으세요.",
-  notTrapped: "갇힌 땅이 아닙니다. 걸어 둔 공세가 끝나도 적의 본토와 이어져 있습니다.",
-  notTrappedShort: "갇힌 땅이 아님",
-  outOfReach: "우리 땅과 맞닿은 칸이 없어 칠 수 없는 땅입니다.",
   outOfReachShort: "닿을 수 없는 땅",
   stagesFull: "단계는 8개까지입니다",
   needArmy: "먼저 아래의 군 막대에서 군을 고르세요",
@@ -199,7 +196,8 @@ export const S = {
     [RejectReason.INVALID_LINE]: "선에 들어갈 수 없는 칸이 있거나 선이 끊겼습니다",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
     [RejectReason.OPEN_LINE]: "공세선의 끝이 전선이나 지도의 끝과 이어지지 않습니다",
-    [RejectReason.NOT_TRAPPED]: "갇힌 땅이 아닙니다",
+    [RejectReason.NOT_TRAPPED]: "지목한 땅을 가둘 공세선이 없어졌습니다. 그 땅을 다시 지목하세요",
+    [RejectReason.OUT_OF_REACH]: "우리 땅과 맞닿은 칸이 없어 칠 수 없는 땅입니다",
   } as Record<RejectReason, string>,
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",

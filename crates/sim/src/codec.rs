@@ -390,11 +390,12 @@ fn notice_from_code(code: u8) -> Option<Option<Notice>> {
     })
 }
 
-/// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령.
+/// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령(끊길 땅), 2 지역 점령(본토).
 pub fn stage_kind_code(kind: StageKind) -> u8 {
     match kind {
         StageKind::Line => 0,
         StageKind::Pocket => 1,
+        StageKind::Mainland => 2,
     }
 }
 
@@ -403,6 +404,7 @@ pub fn stage_kind_from_code(code: u8) -> Option<StageKind> {
     match code {
         0 => Some(StageKind::Line),
         1 => Some(StageKind::Pocket),
+        2 => Some(StageKind::Mainland),
         _ => None,
     }
 }

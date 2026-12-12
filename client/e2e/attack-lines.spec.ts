@@ -5,9 +5,10 @@
 // front ends on it; a road out to the sea and back, with the pocket beside it
 // set to follow, runs on by itself; "cancel all" stops an army; a division's
 // own order is taken back; the other side sees none of it; a line whose end
-// the enemy cut before its turn is called off and says so; and a line whose
-// end lies on ground another army has yet to take waits for it. Screenshots go
-// to test-results/screens.
+// the enemy cut before its turn is called off and says so; a line whose
+// end lies on ground another army has yet to take waits for it; and the
+// enemy's mainland is pointed at and pushed into. Screenshots go to
+// test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -183,6 +184,7 @@ window.t = {
 
 test.describe.serial("attack lines", () => {
   test("lines that shape the front, roads, pockets, cancel all, and the other side sees nothing", async ({ context }) => {
+    test.setTimeout(300_000); // ten scenes on one match
     const a = await context.newPage();
     const b = await context.newPage();
     await joinAs(a, "alice", "bragiatum");
@@ -516,5 +518,48 @@ test.describe.serial("attack lines", () => {
     await a.getByRole("button", { name: "공세 시작" }).click();
     await runUntil(a, b, "g.store.army(1).notice === 0 && g.store.army(1).area !== null", 150_000);
     await shot(a, "attack-8c-goes-once-joined");
+
+    // ---- 10. The enemy's mainland is pointed at: the whole lump is filled, and the army pushes into it ----
+    await drawFront(a, 3);
+    await runUntil(a, b, "g.store.army(3).front.length > 0 && g.store.armyDivisions(3).every(d => d.post >= 0 && d.post === d.province)");
+    await clearToasts(a);
+    await a.keyboard.press("r");
+    const capital = await g<number>(a, "window.t.capitals()[0]");
+    const lump = await g<{ kind: string; area: number[] }>(a, `g.pocketPreview(${capital})`);
+    expect(lump.kind).toBe("mainland");
+    expect(lump.area.length).toBeGreaterThan(100);
+    await focus(a, lump.area);
+    // The province of the lump nearest the capital that no panel covers.
+    const at10 = await a.evaluate(
+      ([area, capital]) => {
+        const g = (window as any).sandtable;
+        const sites = g.geometry.sites;
+        const far = (p: number) => Math.hypot(sites[p].x - sites[capital as number].x, sites[p].y - sites[capital as number].y);
+        for (const p of [...(area as number[])].sort((x, y) => far(x) - far(y))) {
+          const s = g.screenOf(p);
+          if (document.elementFromPoint(s.x, s.y)?.tagName === "CANVAS") return s as { x: number; y: number };
+        }
+        return null;
+      },
+      [lump.area, capital] as [number[], number],
+    );
+    await a.mouse.move(at10!.x, at10!.y, { steps: 4 });
+    expect(await g<number>(a, "g.hl.pocket.area.length")).toBe(lump.area.length);
+    await shot(a, "attack-10a-mainland-hover");
+    await a.mouse.click(at10!.x, at10!.y);
+    expect(await g<string[]>(a, "g.linesOf(3).stages.map(s => s.kind)")).toEqual(["mainland"]);
+    await expect(a.locator(".toast.error")).toHaveCount(0);
+    await a.keyboard.press("Escape");
+    await a.getByRole("button", { name: "점령 시작" }).click();
+    // It starts as soon as the order is through: there is nothing to wait for.
+    await runUntil(a, b, "g.store.army(3).area !== null", 30_000);
+    expect(await g<number>(a, "g.store.army(3).notice")).toBe(0);
+    const ground = await g<number[]>(a, "g.store.army(3).area");
+    expect(ground).toContain(capital);
+    await withdraw(a, b, await g<number[]>(a, "g.store.army(3).front.flatMap(p => g.store.static.neighbours[p]).filter(p => g.store.provinces[p].controller !== 1)"));
+    const held = `${JSON.stringify(ground)}.filter(p => g.store.provinces[p].controller === 1).length`;
+    await runUntil(a, b, `${held} >= 15`);
+    expect(await g<number>(a, "g.store.army(3).executing")).toBe(2);
+    await shot(a, "attack-10b-pushes-into-the-mainland");
   });
 });

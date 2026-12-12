@@ -95,6 +95,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::UnknownCommander => pb::RejectReason::UnknownCommander,
         RejectReason::OpenLine => pb::RejectReason::OpenLine,
         RejectReason::NotTrapped => pb::RejectReason::NotTrapped,
+        RejectReason::OutOfReach => pb::RejectReason::OutOfReach,
     }
 }
 

@@ -113,8 +113,8 @@ export function frontCommand(army: number, provinces: number[]): CommandCmd {
 }
 
 export function offensiveCommand(army: number, stages: Stage[]): CommandCmd {
-  const kind = (s: Stage) => (s.kind === "pocket" ? LineKind.POCKET : LineKind.LINE);
-  return { case: "setOffensiveLines", value: { armyId: army, lines: stages.map((s) => ({ provinces: s.provinces, kind: kind(s) })) } };
+  const kinds = { line: LineKind.LINE, pocket: LineKind.POCKET, mainland: LineKind.MAINLAND };
+  return { case: "setOffensiveLines", value: { armyId: army, lines: stages.map((s) => ({ provinces: s.provinces, kind: kinds[s.kind] })) } };
 }
 
 export function fallbackCommand(army: number, provinces: number[]): CommandCmd {

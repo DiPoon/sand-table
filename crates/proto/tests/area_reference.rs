@@ -380,9 +380,9 @@ fn lake_board() -> Board {
 }
 
 /// 예상 모습 P(A, k)를 견줄 판: 진영이 셋이고(진영 2의 수도는 위, 진영 3의 수도는 아래), 아무도
-/// 통제하지 않는 칸이 하나 있다. 진영 1의 군 셋: 1군은 둘째 줄의 길을 실행 중이고(땅을 정해
+/// 통제하지 않는 칸이 하나 있다. 진영 1의 군 넷: 1군은 둘째 줄의 길을 실행 중이고(땅을 정해
 /// 두었다), 2군은 다섯째 줄의 길과 가운데의 지목을 걸어 두었고, 3군은 2군의 땅에 기대는 선과 열 7의
-/// 공세선을 걸어 두었다.
+/// 공세선을, 4군은 본토의 지목과 혼자 서는 짧은 공세선을 걸어 두었다.
 fn projection_board() -> Board {
     let mut world = grid(10, 6, 3, 0);
     world.scenario = "projection".to_string();
@@ -406,7 +406,7 @@ fn projection_board() -> Board {
     }
     world.factions[1].capital = Some(ProvinceId::from_index(9));
     world.factions[2].capital = Some(ProvinceId::from_index(59));
-    let armies: Vec<sim::ArmyId> = (0..3)
+    let armies: Vec<sim::ArmyId> = (0..4)
         .map(|k| add_army(&mut world, 0, &format!("A{k}")))
         .collect();
     let mut engine = Engine::new(world.clone());
@@ -431,6 +431,12 @@ fn projection_board() -> Board {
     let leaning = Stage::line(cells(10, &[(7, 3), (7, 4), (7, 5)]));
     state.armies[armies[2].index().unwrap()].stages =
         vec![leaning, Stage::line(cells(10, &column))];
+    // 4군은 본토의 지목을 기다리지 않고 마칠 수 있으므로, 그 뒤의 공세선은 다른 군의 예상 모습에
+    // 칠한다. 본토의 지목이 차지할 땅은 칠하지 않는다.
+    state.armies[armies[3].index().unwrap()].stages = vec![
+        Stage::mainland(ProvinceId::from_index(7)),
+        Stage::line(cells(10, &[(4, 0), (5, 0), (6, 0)])),
+    ];
     Board {
         world,
         lines: Vec::new(),
@@ -446,6 +452,8 @@ fn projection_board() -> Board {
                 (2, 0),
                 (2, 1),
                 (2, 2),
+                (3, 1),
+                (3, 2),
             ],
         )),
     }
@@ -490,7 +498,7 @@ fn board_json(board: &Board) -> String {
     for (k, &(us, p)) in board.pockets.iter().enumerate() {
         let (kind, taken) = match area::pocket(world, control, us, p) {
             Pocket::Ours => ("ours", Vec::new()),
-            Pocket::Mainland => ("mainland", Vec::new()),
+            Pocket::Mainland(taken) => ("mainland", taken),
             Pocket::OutOfReach => ("outOfReach", Vec::new()),
             Pocket::Trapped(taken) => ("trapped", taken),
         };
@@ -515,6 +523,7 @@ fn board_json(board: &Board) -> String {
                     let kind = match stage.kind {
                         sim::StageKind::Line => "line",
                         sim::StageKind::Pocket => "pocket",
+                        sim::StageKind::Mainland => "mainland",
                     };
                     format!(
                         "{{\"kind\": \"{kind}\", \"provinces\": {}}}",

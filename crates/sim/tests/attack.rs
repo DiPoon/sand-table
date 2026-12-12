@@ -757,7 +757,7 @@ fn a_line_whose_end_is_cut_before_its_turn_is_called_off() {
 }
 
 /// 갇혔지만 우리 땅과 맞닿은 칸이 없는 땅(오른쪽 위의 두 칸이 호수에 둘러싸였다)은 칠 수 없다.
-/// 받을 때 `NOT_TRAPPED`로 거부한다(자체 리뷰 2차). 받은 뒤 차례가 왔을 때 그렇게 되어 있으면 칠
+/// 받을 때 `OUT_OF_REACH`로 거부한다(자체 리뷰 2차). 받은 뒤 차례가 왔을 때 그렇게 되어 있으면 칠
 /// 칸이 없어 그대로 서 버리지 않게, 틀어진 것으로 멈추고 알린다.
 #[test]
 fn a_pocket_out_of_reach_is_refused_or_called_off() {
@@ -779,14 +779,16 @@ fn a_pocket_out_of_reach_is_refused_or_called_off() {
     run.idle(30);
     let army = run.army;
     let pocket = Stage::pocket(run.at((9, 0)));
-    let order = command(Order::SetOffensiveLines {
-        army,
-        lines: vec![pocket.clone()],
-    });
-    assert_eq!(
-        run.engine.validate(&run.state, &order),
-        Err(sim::RejectReason::NotTrapped)
-    );
+    for stage in [pocket.clone(), Stage::mainland(run.at((9, 0)))] {
+        let order = command(Order::SetOffensiveLines {
+            army,
+            lines: vec![stage],
+        });
+        assert_eq!(
+            run.engine.validate(&run.state, &order),
+            Err(sim::RejectReason::OutOfReach)
+        );
+    }
     // 받은 뒤에 그렇게 된 판: 상태에 직접 걸어 둔다.
     let index = army.index().unwrap();
     run.state.armies[index].stages = vec![pocket];
@@ -939,12 +941,135 @@ fn a_waiting_pocket_whose_trapping_line_is_gone_is_called_off() {
     assert_eq!(now.notice, Some(Notice::Stopped(Stop::Untrappable)));
     assert!(now.stages.is_empty());
     assert_eq!((now.executing, now.area.clone()), (Execution::Hold, None));
+    let before = run.picture();
     run.idle(60);
     assert_eq!(
         run.army().executing,
         Execution::Hold,
         "it does not start again"
     );
+    assert_eq!(run.picture(), before, "it does not push into the mainland");
+}
+
+// ---- 본토의 지목(이슈 #29의 다섯째 댓글) ----
+
+/// `halves`에 진영 2의 수도를 오른쪽 아래 끝에 둔 판.
+fn halves_with_capital() -> World {
+    let mut world = halves();
+    world.factions[1].capital = Some(ProvinceId::from_index(5 * 10 + 9));
+    world
+}
+
+/// 줄 2를 따라 오른쪽 끝까지 갔다가 되짚어 오는 좁은 길.
+fn road_two(run: &Run) -> Stage {
+    let road: Vec<(usize, usize)> = (4..10).chain((4..9).rev()).map(|x| (x, 2)).collect();
+    Stage::line(run.walk(&road))
+}
+
+/// 적의 본토를 지목하면 받고, 차례가 오면 기다리지 않고 시작한다. 땅은 지목한 칸이 든 덩어리
+/// 전체다(여기서는 적의 땅 모두, 수도도 든다).
+#[test]
+fn the_mainland_is_taken_whole_without_waiting() {
+    let mut run = Run::build(halves_with_capital(), &[&[(4, 0), (4, 2), (4, 4)]], &[]);
+    run.idle(30);
+    let army = run.army;
+    run.step(Run::orders_for(army, vec![Stage::mainland(run.at((7, 3)))]).to_vec());
+    run.idle(4);
+    assert_eq!(run.army().notice, None, "nothing to wait for");
+    assert!(run.army().attacking());
+    assert_eq!(run.army().area.as_ref().unwrap().len(), 30);
+    run.until_held(1500);
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
+    assert_eq!(run.army().notice, None);
+}
+
+/// 사용자의 그림: 길을 낸 뒤 길 너머의 본토를 지목하면 본토가 모두 우리 것이 되고, 길의 반대쪽에
+/// 갇힌 땅은 적의 것으로 남는다. 이어서 걸어 둔 그 갇힌 땅의 지목은, 본토(수도)를 다 차지해 남은
+/// 덩어리가 그 땅뿐이 되었어도 틀어지지 않고 그 땅을 친다.
+#[test]
+fn the_mainland_then_the_pocket_left_behind() {
+    let mut run = Run::build(halves_with_capital(), &[&[(4, 0), (4, 2), (4, 4)]], &[]);
+    run.idle(30);
+    let army = run.army;
+    let road = road_two(&run);
+    let (right, left) = (run.at((7, 4)), run.at((7, 0)));
+    run.step(
+        Run::orders_for(
+            army,
+            vec![road, Stage::mainland(right), Stage::pocket(left)],
+        )
+        .to_vec(),
+    );
+    let start = run.state.tick;
+    while run.army().stages.len() > 1 || run.army().stages.is_empty() {
+        run.idle(1);
+        assert!(run.state.tick - start < 2000, "the mainland never fell");
+    }
+    let picture = run.picture();
+    assert!(
+        picture[..2].iter().all(|row| row == "AAAAA....."),
+        "{picture:?}"
+    );
+    assert!(
+        picture[2..].iter().all(|row| row == "AAAAAAAAAA"),
+        "{picture:?}"
+    );
+    run.until_held(800);
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
+    assert_eq!(run.army().notice, None, "not called off");
+}
+
+/// 갇힌 땅을 치는 중에 다른 군이 적의 수도와 본토를 다 차지해도, 치던 땅이 "다시 열린" 것이 아니다.
+#[test]
+fn taking_the_capital_does_not_call_off_a_running_pocket() {
+    let mut world = halves_with_capital();
+    for x in 5..10 {
+        world.initial_control[2 * 10 + x] = world.initial_control[0];
+    }
+    let mut run = Run::build(world, &[&[(4, 0), (4, 1)], &[(4, 4)]], &[]);
+    run.idle(30);
+    let army = run.army;
+    run.step(Run::orders_for(army, vec![Stage::pocket(run.at((7, 0)))]).to_vec());
+    run.idle(4);
+    assert!(run.army().attacking());
+    let ours = run.state.provinces[0].controller;
+    // 본토를 다른 군이 다 차지했다고 둔다. 그 뒤의 점령이 있는 틱마다 틀어졌는지 본다.
+    for y in 3..6 {
+        for x in 5..10 {
+            let p = run.at((x, y));
+            run.state.provinces[p.index()].controller = ours;
+        }
+    }
+    run.until_held(400);
+    assert_eq!(run.army().notice, None, "not called off");
+    assert!(run.picture()[..2].iter().all(|row| row == "AAAAAAAAAA"));
+}
+
+/// 본토를 치는 중에 다른 군의 길이 그 땅을 갈라도, 처음 정한 땅을 계속 친다.
+#[test]
+fn a_road_cutting_the_mainland_does_not_change_its_ground() {
+    let mut run = Run::build(
+        halves_with_capital(),
+        &[&[(4, 4), (4, 5)], &[(4, 0), (4, 1), (4, 2), (4, 3)]],
+        &[],
+    );
+    run.idle(30);
+    let (a, b) = (run.army, run.others[0]);
+    let mut orders = Run::orders_for(b, vec![road_two(&run)]).to_vec();
+    orders.extend(Run::orders_for(a, vec![Stage::mainland(run.at((7, 4)))]));
+    run.step(orders);
+    run.idle(4);
+    // 다른 군의 길이 아직 나지 않았어도 기다리지 않는다: 지금 이어진 땅 전체가 땅이다.
+    let ground = run.army().area.clone().expect("it starts at once");
+    assert_eq!(ground.len(), 30);
+    let start = run.state.tick;
+    while !run.mine((9, 2)) {
+        run.idle(1);
+        assert!(run.state.tick - start < 400, "the road never got there");
+        assert_eq!(run.army().area.as_ref(), Some(&ground));
+    }
+    run.until_held(1500);
+    assert!(run.picture().iter().all(|row| row == "AAAAAAAAAA"));
 }
 
 /// 치는 중에 공세선과 그 안쪽의 우리 칸을 잃어도 끝이 이어져 있으면 임무 안의 일이다: 그 칸을

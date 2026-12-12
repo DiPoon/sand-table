@@ -434,13 +434,14 @@ fn a_pocket_is_a_lump_cut_from_the_capital() {
     let world = road_world(true);
     let control = &world.initial_control;
     let top: Vec<(usize, usize)> = (5..10).flat_map(|x| [(x, 0), (x, 1)]).collect();
+    let bottom: Vec<(usize, usize)> = (5..10).flat_map(|x| [(x, 3), (x, 4), (x, 5)]).collect();
     assert_eq!(
         area::pocket(&world, control, faction(1), at(&world, (7, 0))),
         Pocket::Trapped(set(&world, &top))
     );
     assert_eq!(
         area::pocket(&world, control, faction(1), at(&world, (7, 4))),
-        Pocket::Mainland
+        Pocket::Mainland(set(&world, &bottom))
     );
     assert_eq!(
         area::pocket(&world, control, faction(1), at(&world, (2, 2))),
@@ -456,7 +457,7 @@ fn a_pocket_is_a_lump_cut_from_the_capital() {
             faction(1),
             at(&world, (7, 4))
         ),
-        Pocket::Mainland
+        Pocket::Mainland(set(&world, &bottom))
     );
     assert!(matches!(
         area::pocket(
@@ -518,6 +519,15 @@ fn orders_with_open_lines_or_free_ground_are_refused() {
         check(&mut engine, stages(a, vec![Stage::pocket(top)])),
         Err(RejectReason::NotTrapped)
     );
+    // 같은 땅을 본토로 지목하면 받는다(이슈 #29의 다섯째 댓글). 길을 먼저 낸 뒤의 갇힌 땅도,
+    // 이미 우리 땅인 칸도 받는다.
+    for list in [
+        vec![Stage::mainland(top)],
+        vec![Stage::line(road.clone()), Stage::mainland(top)],
+        vec![Stage::mainland(at(&world, (2, 2)))],
+    ] {
+        assert_eq!(check(&mut engine, stages(a, list)), Ok(()));
+    }
     // 공세선 뒤에 걸어 둔 지목은 받는다(§3.5).
     assert_eq!(
         check(

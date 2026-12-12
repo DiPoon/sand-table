@@ -414,18 +414,9 @@ export class Game {
     if (!st || !a) return null;
     const fault = checkStages(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
     if (!fault) return null;
-    if (fault.fault.kind === "notTrapped") return S.notTrapped;
-    if (fault.fault.kind === "outOfReach") return S.outOfReach;
+    if (fault.fault.kind === "notTrapped") return S.reject[RejectReason.NOT_TRAPPED];
+    if (fault.fault.kind === "outOfReach") return S.reject[RejectReason.OUT_OF_REACH];
     return fault.fault.why === "closing" ? S.openLineCoast : S.openLine;
-  }
-
-  /**
-   * The alert for stages the server refused with NOT_TRAPPED: the server refuses a pocket out of
-   * reach (no province of it touches ours) with the same reason, so the client looks again.
-   */
-  private notTrappedMessage(army: number, stages: readonly Stage[] | undefined): string {
-    if (!stages) return S.notTrapped;
-    return this.stageFault(army, stages) === S.outOfReach ? S.outOfReach : S.notTrapped;
   }
 
   /** The alert for stages the server refused with OPEN_LINE (section 5.3). */
@@ -445,7 +436,7 @@ export class Game {
     const stages = this.plans.lines(a).stages;
     const picture = projection(st, this.control(), this.store.factionId, this.viewArmies(), a.id, stages, stages.length);
     const found = pocket(st, picture, this.store.factionId, province);
-    return { kind: found.kind, area: found.kind === "trapped" ? found.area : [], stages };
+    return { kind: found.kind, area: "area" in found ? found.area : [], stages };
   }
 
   private pocketClick(p: Point) {
@@ -453,11 +444,13 @@ export class Game {
     const province = this.geo.find(this.world(p));
     const at = this.pocketAt(province);
     if (!at || at.kind === "ours") return; // only on ground that is not ours once the lines set are done
-    if (at.kind === "mainland" || at.kind === "outOfReach") {
-      this.toasts.show(at.kind === "mainland" ? S.notTrapped : S.outOfReach, "error");
+    if (at.kind === "outOfReach") {
+      this.toasts.show(S.reject[RejectReason.OUT_OF_REACH], "error");
       return;
     }
-    const stages = withStage(at.stages, { kind: "pocket", provinces: [province] }, true);
+    // The stage keeps what was pointed at: ground that gets cut off is never taken as the mainland.
+    const kind = at.kind === "trapped" ? "pocket" : "mainland";
+    const stages = withStage(at.stages, { kind, provinces: [province] }, true);
     if (!stages) {
       this.toasts.show(S.stagesFull, "error");
       return;
@@ -697,7 +690,6 @@ export class Game {
       this.updateArmies();
       this.requestDraw();
       if (r.reason === RejectReason.OPEN_LINE) this.toasts.show(this.openLineMessage(refused.army, refused.lines?.stages), "error");
-      else if (r.reason === RejectReason.NOT_TRAPPED) this.toasts.show(this.notTrappedMessage(refused.army, refused.lines?.stages), "error");
       else this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
       return;
     }
@@ -773,8 +765,7 @@ export class Game {
         // The pocket tool works only on ground that is not ours once the lines set are done.
         const at = this.pocketAt(id);
         if (at && at.kind !== "ours") {
-          const note = at.kind === "outOfReach" ? S.outOfReachShort : S.notTrappedShort;
-          this.hl.pocket = { army: this.army, province: id, area: at.kind === "trapped" ? at.area : null, note };
+          this.hl.pocket = { army: this.army, province: id, area: at.kind === "outOfReach" ? null : at.area, note: S.outOfReachShort };
         }
       }
       this.requestDraw();

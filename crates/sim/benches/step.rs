@@ -202,6 +202,72 @@ fn operations(c: &mut Criterion) {
     });
 }
 
+/// [`operations`]의 판에서 모든 군이 공세선 대신 적의 본토를 지목한 것: 군마다 땅이 남의 칸 전부(프로빈스
+/// 600개 남짓)라, 예상 모습과 검증, 그리고 치는 동안 자리를 다시 나누는 값이 가장 크다.
+fn mainland(c: &mut Criterion) {
+    let (world, mut commands) = operations_world();
+    for command in &mut commands {
+        if let Order::SetOffensiveLines { lines, .. } = &mut command.order {
+            // 지목하는 칸은 오른쪽 이웃 진영의 땅 안(마지막 진영은 왼쪽 이웃의 땅 안)이다.
+            let column = [20, 33, 20][command.faction.index()];
+            *lines = vec![Stage::mainland(ProvinceId::from_index(12 * 40 + column))];
+        }
+    }
+    let mut engine = Engine::new(world);
+    let start = engine.initial_state(42);
+    let mut warm = start.clone();
+    let mut run = start.clone();
+    let (mut total, mut longest) = (Duration::ZERO, (Duration::ZERO, 0));
+    for tick in 0..720 {
+        let input = if tick == 0 { commands.as_slice() } else { &[] };
+        let begin = Instant::now();
+        engine.step(&mut run, input);
+        let took = begin.elapsed();
+        total += took;
+        if took > longest.0 {
+            longest = (took, run.tick);
+        }
+        if tick == 49 {
+            warm = run.clone();
+        }
+    }
+    let attacking = run.armies.iter().filter(|a| a.attacking()).count();
+    println!(
+        "operations-mainland/1k: 720 ticks, mean {:?}, longest {:?} at tick {}, {attacking} of 15 armies still attacking",
+        total / 720,
+        longest.0,
+        longest.1
+    );
+
+    let check = commands
+        .iter()
+        .find(|c| matches!(c.order, Order::SetOffensiveLines { .. }))
+        .expect("위에서 바꾼 명령이 있다")
+        .clone();
+    assert_eq!(engine.validate(&start, &check), Ok(()));
+    c.bench_function("validate/mainland-1k", |b| {
+        b.iter(|| black_box(engine.validate(&start, &check)))
+    });
+
+    let mut state = warm.clone();
+    let mut ticks = 0;
+    c.bench_function("step/operations-mainland-1k", |b| {
+        b.iter_custom(|iterations| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iterations {
+                if ticks == 200 {
+                    (state, ticks) = (warm.clone(), 0);
+                }
+                let start = Instant::now();
+                black_box(engine.step(&mut state, &[]));
+                total += start.elapsed();
+                ticks += 1;
+            }
+            total
+        });
+    });
+}
+
 /// 해시와 스냅샷을 잴 상태: 1만 칸 격자를 100틱 돌린 것.
 fn bench_state() -> State {
     let world = grid(125, 80, 4, 1250);
@@ -230,5 +296,5 @@ fn hash_and_snapshot(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, step, operations, hash_and_snapshot);
+criterion_group!(benches, step, operations, mainland, hash_and_snapshot);
 criterion_main!(benches);

@@ -142,9 +142,9 @@ export class ArmyBar {
 
     const attacking = orders.executing === Execution.OFFENSIVE;
     const fallingBack = orders.executing === Execution.FALLBACK;
-    // The button says what the first stage is: an offensive line, or a pocket to take.
+    // The button says what the first stage is: an offensive line, or ground to take.
     const first = state.plans.lines(army).stages[0];
-    this.attack.textContent = attacking ? S.stopAttack : first?.kind === "pocket" ? S.takePocket : S.attack;
+    this.attack.textContent = attacking ? S.stopAttack : first && first.kind !== "line" ? S.takePocket : S.attack;
     this.attack.classList.toggle("active", attacking);
     this.attack.onclick = () =>
       this.actions.execute(army.id, attacking ? Execution.HOLD : Execution.OFFENSIVE, orders.mode);
@@ -174,7 +174,8 @@ export class ArmyBar {
     el("span", "army-commander", card, c ? c.name || c.key : S.noCommander);
     const line = el("span", "army-line", card);
     el("span", "", line, S.armyDivisions(store.armyDivisions(army.id).length));
-    const pocket = orders.executing === Execution.OFFENSIVE && state.plans.lines(army).stages[0]?.kind === "pocket";
+    const first = state.plans.lines(army).stages[0];
+    const pocket = orders.executing === Execution.OFFENSIVE && first && first.kind !== "line";
     el("span", `army-exec exec-${orders.executing}`, line, pocket ? S.executingPocket : S.executing[orders.executing]);
     el("span", "army-mode", line, S.modes2[orders.mode]);
     // The server sends ready_tick, not the ticks left: those change every tick (section 9).

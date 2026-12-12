@@ -57,7 +57,10 @@ message SetFrontLine {
 enum LineKind {
   LINE_KIND_UNSPECIFIED = 0;
   LINE_KIND_LINE = 1;   // offensive line: take the ground up to it
-  LINE_KIND_POCKET = 2; // take a pocket; provinces holds the one province pointed at
+  // Both take the lump of ground the one province in provinces lies in. Which of the two is what the
+  // player pointed at, judged once the lines set are done:
+  LINE_KIND_POCKET = 2;   // ground cut off from the enemy's mainland: it waits until it is cut off
+  LINE_KIND_MAINLAND = 3; // the mainland: the whole lump as it is when its turn comes, without waiting
 }
 
 // Provinces in the order they were drawn.
@@ -328,7 +331,8 @@ enum RejectReason {
   REJECT_REASON_INVALID_LINE = 9; // impassable province, one province twice in a front or fallback line, or an offensive line with a gap
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
   REJECT_REASON_OPEN_LINE = 11; // an offensive line's end touches neither the front nor the edge of the map
-  REJECT_REASON_NOT_TRAPPED = 12; // the pocket pointed at stays tied to the enemy's mainland
+  REJECT_REASON_NOT_TRAPPED = 12; // LINE_KIND_POCKET, but the lines set would no longer cut that ground off
+  REJECT_REASON_OUT_OF_REACH = 13; // no province of the ground pointed at touches ours
 }
 
 message CommandResult {

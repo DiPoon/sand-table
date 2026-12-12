@@ -134,8 +134,11 @@ pub enum RejectReason {
     UnknownCommander,
     /// 공세선의 끝이 전선이나 지도의 끝과 이어지지 않는다(attack-lines-plan.md §5.3).
     OpenLine,
-    /// 지역 점령으로 지목한 땅이 걸어 둔 공세가 끝나도 갇히지 않는다(§5.3).
+    /// 끊길 땅으로 지목한 땅이 걸어 둔 공세가 끝나도 갇히지 않는다(§5.3). 지목한 뒤에 가둘
+    /// 공세선이 바뀌었을 때다.
     NotTrapped,
+    /// 지역 점령으로 지목한 땅의 어느 칸도 우리 땅과 맞닿지 않는다(§5.3).
+    OutOfReach,
 }
 
 impl RejectReason {
@@ -154,6 +157,7 @@ impl RejectReason {
             Self::UnknownCommander => 10,
             Self::OpenLine => 11,
             Self::NotTrapped => 12,
+            Self::OutOfReach => 13,
         }
     }
 }
@@ -173,6 +177,7 @@ impl fmt::Display for RejectReason {
             Self::UnknownCommander => "UNKNOWN_COMMANDER",
             Self::OpenLine => "OPEN_LINE",
             Self::NotTrapped => "NOT_TRAPPED",
+            Self::OutOfReach => "OUT_OF_REACH",
         };
         f.write_str(text)
     }

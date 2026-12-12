@@ -233,9 +233,10 @@ fn operation_orders_survive_the_wire() {
         })),
     };
     assert_eq!(order_from_message(&stage(0)), None);
-    assert_eq!(order_from_message(&stage(3)), None);
+    assert_eq!(order_from_message(&stage(4)), None);
     assert!(order_from_message(&stage(1)).is_some());
     assert!(order_from_message(&stage(2)).is_some());
+    assert!(order_from_message(&stage(3)).is_some());
 }
 
 /// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.

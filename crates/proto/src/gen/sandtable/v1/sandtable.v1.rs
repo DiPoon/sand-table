@@ -510,8 +510,13 @@ pub enum LineKind {
     Unspecified = 0,
     /// offensive line: take the ground up to it
     Line = 1,
-    /// take a pocket; provinces holds the one province pointed at
+    /// Both take the lump of ground the one province in provinces lies in. Which of the two is what the
+    /// player pointed at, judged once the lines set are done:
+    ///
+    /// ground cut off from the enemy's mainland: it waits until it is cut off
     Pocket = 2,
+    /// the mainland: the whole lump as it is when its turn comes, without waiting
+    Mainland = 3,
 }
 impl LineKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -523,6 +528,7 @@ impl LineKind {
             Self::Unspecified => "LINE_KIND_UNSPECIFIED",
             Self::Line => "LINE_KIND_LINE",
             Self::Pocket => "LINE_KIND_POCKET",
+            Self::Mainland => "LINE_KIND_MAINLAND",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -531,6 +537,7 @@ impl LineKind {
             "LINE_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "LINE_KIND_LINE" => Some(Self::Line),
             "LINE_KIND_POCKET" => Some(Self::Pocket),
+            "LINE_KIND_MAINLAND" => Some(Self::Mainland),
             _ => None,
         }
     }
@@ -727,8 +734,10 @@ pub enum RejectReason {
     UnknownCommander = 10,
     /// an offensive line's end touches neither the front nor the edge of the map
     OpenLine = 11,
-    /// the pocket pointed at stays tied to the enemy's mainland
+    /// LINE_KIND_POCKET, but the lines set would no longer cut that ground off
     NotTrapped = 12,
+    /// no province of the ground pointed at touches ours
+    OutOfReach = 13,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -750,6 +759,7 @@ impl RejectReason {
             Self::UnknownCommander => "REJECT_REASON_UNKNOWN_COMMANDER",
             Self::OpenLine => "REJECT_REASON_OPEN_LINE",
             Self::NotTrapped => "REJECT_REASON_NOT_TRAPPED",
+            Self::OutOfReach => "REJECT_REASON_OUT_OF_REACH",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -768,6 +778,7 @@ impl RejectReason {
             "REJECT_REASON_UNKNOWN_COMMANDER" => Some(Self::UnknownCommander),
             "REJECT_REASON_OPEN_LINE" => Some(Self::OpenLine),
             "REJECT_REASON_NOT_TRAPPED" => Some(Self::NotTrapped),
+            "REJECT_REASON_OUT_OF_REACH" => Some(Self::OutOfReach),
             _ => None,
         }
     }

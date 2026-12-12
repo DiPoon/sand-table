@@ -90,7 +90,7 @@ fn broken_army_lines_are_refused() {
     let mut engine = sim::Engine::new(world.clone());
     let good = engine.initial_state(1);
     assert_eq!(good.check(&world), Ok(()));
-    let broken: [fn(&mut sim::Army); 8] = [
+    let broken: [fn(&mut sim::Army); 9] = [
         |a| a.front = vec![ProvinceId(2), ProvinceId(1)],
         |a| a.front = vec![ProvinceId(1), ProvinceId(1)],
         |a| a.stages = vec![sim::Stage::line(vec![])],
@@ -98,6 +98,12 @@ fn broken_army_lines_are_refused() {
             a.stages = vec![sim::Stage {
                 kind: sim::StageKind::Pocket,
                 provinces: vec![ProvinceId(1), ProvinceId(2)],
+            }]
+        },
+        |a| {
+            a.stages = vec![sim::Stage {
+                kind: sim::StageKind::Mainland,
+                provinces: vec![],
             }]
         },
         |a| a.fallback = vec![ProvinceId(0); sim::MAX_LINE + 1],

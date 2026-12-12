@@ -188,11 +188,13 @@ fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
     }
 }
 
-/// 단계의 종류를 와이어의 값으로(attack-lines-plan.md §5.10: 와이어는 1 공세선, 2 지역 점령).
+/// 단계의 종류를 와이어의 값으로(attack-lines-plan.md §5.10: 와이어는 1 공세선, 2 지역 점령(끊길 땅),
+/// 3 지역 점령(본토)).
 pub fn line_kind_message(kind: StageKind) -> pb::LineKind {
     match kind {
         StageKind::Line => pb::LineKind::Line,
         StageKind::Pocket => pb::LineKind::Pocket,
+        StageKind::Mainland => pb::LineKind::Mainland,
     }
 }
 
@@ -202,6 +204,7 @@ pub fn line_kind_from_message(value: i32) -> Option<StageKind> {
         pb::LineKind::Unspecified => None,
         pb::LineKind::Line => Some(StageKind::Line),
         pb::LineKind::Pocket => Some(StageKind::Pocket),
+        pb::LineKind::Mainland => Some(StageKind::Mainland),
     }
 }
 

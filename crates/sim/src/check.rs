@@ -78,7 +78,7 @@ impl State {
                 let len = stage.provinces.len();
                 match stage.kind {
                     StageKind::Line => len == 0 || len > MAX_LINE,
-                    StageKind::Pocket => len != 1,
+                    StageKind::Pocket | StageKind::Mainland => len != 1,
                 }
             }) || army.stages.len() > MAX_OFFENSIVE_LINES
                 || army.fallback.len() > MAX_LINE;

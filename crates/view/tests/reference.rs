@@ -89,13 +89,14 @@ fn line(provinces: &[sim::ProvinceId]) -> String {
 }
 
 fn army_line(text: &mut String, a: &ArmyView) {
-    // 공세선은 줄 그대로, 지역 점령은 앞에 `@`를 붙인다.
+    // 공세선은 줄 그대로, 지역 점령은 앞에 `@`(끊길 땅)나 `*`(본토)를 붙인다.
     let stages: Vec<String> = a
         .stages
         .iter()
         .map(|stage| match stage.kind {
             sim::StageKind::Line => line(&stage.provinces),
             sim::StageKind::Pocket => format!("@{}", line(&stage.provinces)),
+            sim::StageKind::Mainland => format!("*{}", line(&stage.provinces)),
         })
         .collect();
     // 구역은 정해 둔 때만 적는다.

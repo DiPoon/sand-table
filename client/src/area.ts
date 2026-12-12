@@ -328,17 +328,30 @@ export class Lumps {
   }
 }
 
-/** A trapped lump none of whose provinces touches ours is "out of reach": nothing can be attacked. */
-export type Pocket = { kind: "ours" } | { kind: "trapped"; area: number[] } | { kind: "mainland" } | { kind: "outOfReach" };
+/** A lump none of whose provinces touches ours is "out of reach": nothing can be attacked. */
+export type Pocket =
+  | { kind: "ours" }
+  | { kind: "trapped"; area: number[] }
+  | { kind: "mainland"; area: number[] }
+  | { kind: "outOfReach" };
 
 /** What the province pointed at is in this picture. */
 export function pocket(st: StaticInfo, control: Control, faction: number, p: number): Pocket {
   if (control[p] === faction || !st.passable(p)) return { kind: "ours" };
   const lumps = new Lumps(st, control, faction);
-  if (!lumps.trapped(p)) return { kind: "mainland" };
   const members = lumps.members(p);
   const g = new Ground(st, control, faction);
-  return members.some((q) => g.touchesOurs(q)) ? { kind: "trapped", area: members } : { kind: "outOfReach" };
+  if (!members.some((q) => g.touchesOurs(q))) return { kind: "outOfReach" };
+  return { kind: lumps.trapped(p) ? "trapped" : "mainland", area: members };
+}
+
+/**
+ * Whether every other faction's capital is ours (false if none has one). No mainland is left then, but
+ * the biggest lump counts as one, so ground that was cut off may turn into it as it is.
+ */
+export function capitalsTaken(st: StaticInfo, control: Control, faction: number): boolean {
+  const capitals = st.factions.filter((f) => f.id !== faction && f.capital >= 0).map((f) => f.capital);
+  return capitals.length > 0 && capitals.every((c) => control[c] === faction);
 }
 
 /** An army as the projection needs it. */
@@ -399,6 +412,7 @@ export function projection(
 function standsAlone(st: StaticInfo, alone: Control, faction: number, stage: Stage): boolean {
   if (stage.kind === "line") return checkLine(st, alone, faction, stage.provinces) === null;
   const kind = pocket(st, alone, faction, stage.provinces[0]).kind;
+  if (stage.kind === "mainland") return kind !== "outOfReach";
   return kind === "ours" || kind === "trapped";
 }
 
@@ -455,7 +469,7 @@ export function checkStages(
       if (why) return { index: k, fault: { kind: "open", why } };
     } else {
       const found = pocket(st, picture, faction, stage.provinces[0]).kind;
-      if (found === "mainland") return { index: k, fault: { kind: "notTrapped" } };
+      if (found === "mainland" && stage.kind === "pocket") return { index: k, fault: { kind: "notTrapped" } };
       if (found === "outOfReach") return { index: k, fault: { kind: "outOfReach" } };
     }
   }
@@ -465,8 +479,8 @@ export function checkStages(
 /**
  * The ground each stage would take, for drawing: the part not yet ours of the
  * running first stage's ground from the server if it has one, otherwise what this stage would take once the
- * stages before it are done (a pocket: its trapped lump in that picture, or
- * nothing). `computed` tells which ones were worked out here.
+ * stages before it are done (ground to take: its lump in that picture, or
+ * nothing if it can not be taken, or was to be cut off and is not). `computed` tells which ones were worked out here.
  */
 export function stageAreas(
   st: StaticInfo,
@@ -487,7 +501,9 @@ export function stageAreas(
       return { area: lineArea(st, picture, faction, stage.provinces), computed: true };
     }
     const found = pocket(st, picture, faction, stage.provinces[0]);
-    return { area: found.kind === "trapped" ? found.area : [], computed: true };
+    if (found.kind === "trapped") return { area: found.area, computed: true };
+    const whole = found.kind === "mainland" && (stage.kind === "mainland" || capitalsTaken(st, control, faction));
+    return { area: whole ? found.area : [], computed: true };
   });
 }
 

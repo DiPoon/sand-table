@@ -400,9 +400,10 @@ pub enum Pocket {
     Ours,
     /// 갇힌 땅이다. 그 땅의 칸들, 번호의 오름차순.
     Trapped(Vec<ProvinceId>),
-    /// 적의 본토와 이어져 있다.
-    Mainland,
-    /// 갇힌 땅이지만 그 어느 칸도 우리 땅과 맞닿지 않아(호수나 다른 땅에 막혔다) 칠 수 없다.
+    /// 적의 본토다. 그 땅의 칸들, 번호의 오름차순.
+    Mainland(Vec<ProvinceId>),
+    /// 갇힌 땅이든 본토든, 그 어느 칸도 우리 땅과 맞닿지 않아(호수나 다른 땅에 막혔다) 칠 수 없다.
+    /// 우리 땅은 맞닿은 칸으로만 늘어나므로, 우리 공세가 더 나아가도 닿게 되지 않는다.
     OutOfReach,
 }
 
@@ -496,20 +497,35 @@ pub fn pocket(world: &World, control: &Control, faction: FactionId, p: ProvinceI
         return Pocket::Ours;
     }
     let lumps = Lumps::new(world, control, faction);
-    if !lumps.trapped(p) {
-        return Pocket::Mainland;
-    }
     let members = lumps.members(p);
     let ground = Ground {
         world,
         control,
         faction,
     };
-    if members.iter().any(|&q| ground.touches_ours(q)) {
+    if !members.iter().any(|&q| ground.touches_ours(q)) {
+        Pocket::OutOfReach
+    } else if lumps.trapped(p) {
         Pocket::Trapped(members)
     } else {
-        Pocket::OutOfReach
+        Pocket::Mainland(members)
     }
+}
+
+/// 다른 진영의 수도가 모두 `faction`의 땅이 되었는가. 수도가 있는 다른 진영이 없으면 거짓이다.
+///
+/// 그때는 본토라고 부를 땅이 남지 않았는데 [`Lumps`]는 남은 덩어리 가운데 가장 큰 것을 본토로
+/// 고른다. 그래서 갇혀 있던 땅이 그대로인 채 본토로 바뀔 수 있다. 이미 걸어 둔 지역 점령을 볼 때는
+/// 그것을 "갇힌 땅이 다시 열렸다"로 읽지 않는다.
+pub fn capitals_taken(world: &World, control: &Control, faction: FactionId) -> bool {
+    let mut capitals = world
+        .factions
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| FactionId::from_index(index) != faction)
+        .filter_map(|(_, other)| other.capital)
+        .peekable();
+    capitals.peek().is_some() && capitals.all(|c| control[c.index()] == Some(faction))
 }
 
 // ---- 예상 모습 ----
@@ -587,7 +603,8 @@ pub fn projection(
 }
 
 /// 그 단계가 혼자 서 있는가: `alone`(지금의 통제자에 그 군 자신의 앞 단계만 칠한 모습)에서, 공세선은
-/// 끝이 이어졌고, 지역 점령은 그 칸이 갇힌 땅이거나 이미 우리 땅이다.
+/// 끝이 이어졌고, 지역 점령은 그 칸이 칠 수 있는 갇힌 땅(본토의 지목이면 본토도)이거나 이미 우리
+/// 땅이다.
 fn stands_alone(world: &World, alone: &Control, faction: FactionId, stage: &Stage) -> bool {
     match stage.kind {
         StageKind::Line => check_line(world, alone, faction, &stage.provinces).is_ok(),
@@ -595,6 +612,9 @@ fn stands_alone(world: &World, alone: &Control, faction: FactionId, stage: &Stag
             pocket(world, alone, faction, stage.provinces[0]),
             Pocket::Ours | Pocket::Trapped(_)
         ),
+        StageKind::Mainland => {
+            pocket(world, alone, faction, stage.provinces[0]) != Pocket::OutOfReach
+        }
     }
 }
 

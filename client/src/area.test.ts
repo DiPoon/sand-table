@@ -43,7 +43,7 @@ describe("the preview takes the ground the server takes", () => {
         const found = pocket(st, board.control, p.faction, p.province);
         const at = `${name} pocket ${p.province}`;
         expect(found.kind, at).toBe(p.kind);
-        expect(found.kind === "trapped" ? found.area : [], at).toEqual(p.area);
+        expect("area" in found ? found.area : [], at).toEqual(p.area);
       }
       // The projected picture P(A, k) over several armies (one running with its area set).
       const armies: ArmyStages[] = (board.armies ?? []).map((a) => ({ id: a.id, executing: a.executing as Execution, stages: a.stages, area: a.area }));
@@ -114,6 +114,17 @@ describe("stages set one after another", () => {
     expect(checkStages(st, control, 1, [army(1), army(2, [road(2)])], 1, [], [pocket])).toBeNull();
     // Army 2's road only sent, not yet applied: it is not in the armies the picture is made of.
     expect(checkStages(st, control, 1, [army(1), army(2)], 1, [], [pocket])).toEqual({ index: 0, fault: { kind: "notTrapped" } });
+  });
+
+  it("the mainland can be pointed at: the whole lump, without anything to cut it off", () => {
+    const { st, control } = load("halves");
+    const mainland: Stage = { kind: "mainland", provinces: [at(7, 0)] };
+    expect(checkStages(st, control, 1, [army(1)], 1, [], [mainland])).toBeNull();
+    const whole = sorted([5, 6, 7, 8, 9].flatMap(column));
+    expect(stageAreas(st, control, 1, [army(1)], army(1), [mainland])).toEqual([{ area: whole, computed: true }]);
+    // Behind a road: the lump on its side only.
+    const [, after] = stageAreas(st, control, 1, [army(1)], army(1), [road(2), { kind: "mainland", provinces: [at(7, 4)] }]);
+    expect(after.area).toEqual(sorted([3, 4, 5].flatMap((y) => [5, 6, 7, 8, 9].map((x) => at(x, y)))));
   });
 
   it("a stage the army already holds is not checked again", () => {

@@ -203,8 +203,15 @@ impl Army {
 pub enum StageKind {
     /// 공세선: 전선을 그 모양으로 만들 때까지 공격한다. 줄은 그은 칸들이다.
     Line,
-    /// 지역 점령: 지목한 칸이 든 갇힌 땅을 모두 차지한다. 줄은 지목한 칸 하나다.
+    /// 지역 점령, 끊길 땅의 지목: 지목한 칸이 든 갇힌 땅을 모두 차지한다. 아직 갇히지 않았으면
+    /// 기다린다. 줄은 지목한 칸 하나다.
     Pocket,
+    /// 지역 점령, 본토의 지목: 지목한 칸이 든 덩어리를, 차례가 왔을 때의 모습 그대로 모두
+    /// 차지한다. 끊기를 기다리지 않는다. 줄은 지목한 칸 하나다.
+    ///
+    /// 플레이어에게는 [`StageKind::Pocket`]과 같은 명령이다. 지목할 때의 뜻을 종류로 기억해, 가둘
+    /// 공세선이 지워진 지목이 본토로 진격하는 명령으로 바뀌지 않게 한다(이슈 #29의 다섯째 댓글).
+    Mainland,
 }
 
 /// 군의 명령 하나: 종류와 프로빈스의 줄.
@@ -225,10 +232,18 @@ impl Stage {
         }
     }
 
-    /// 지역 점령 단계.
+    /// 끊길 땅을 지목한 지역 점령 단계.
     pub fn pocket(province: ProvinceId) -> Self {
         Self {
             kind: StageKind::Pocket,
+            provinces: Vec::from([province]),
+        }
+    }
+
+    /// 본토를 지목한 지역 점령 단계.
+    pub fn mainland(province: ProvinceId) -> Self {
+        Self {
+            kind: StageKind::Mainland,
             provinces: Vec::from([province]),
         }
     }

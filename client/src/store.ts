@@ -267,10 +267,14 @@ export interface Army {
   notice: ArmyNotice; // waiting for a pocket, or stopped because the plan broke; UNSPECIFIED = nothing
 }
 
-/** A stage's kind: an offensive line, or a pocket to take (docs/attack-lines-plan.md section 5.1). */
-export type StageKind = "line" | "pocket";
+/**
+ * A stage's kind (docs/attack-lines-plan.md section 5.1): an offensive line, or ground to take whole.
+ * To the player the last two are one order; which one it is keeps what was pointed at: ground that
+ * gets cut off ("pocket", it waits for that) or the enemy's mainland ("mainland", it does not wait).
+ */
+export type StageKind = "line" | "pocket" | "mainland";
 
-/** One of an army's orders: its kind and provinces (a pocket: the one province pointed at). */
+/** One of an army's orders: its kind and provinces (ground to take: the one province pointed at). */
 export interface Stage {
   kind: StageKind;
   provinces: number[];
@@ -278,7 +282,8 @@ export interface Stage {
 
 /** A stage from the wire. A kind the client does not know is read as a line. */
 export function stageFrom(l: ProvinceLine): Stage {
-  return { kind: l.kind === LineKind.POCKET ? "pocket" : "line", provinces: [...l.provinces] };
+  const kind = l.kind === LineKind.POCKET ? "pocket" : l.kind === LineKind.MAINLAND ? "mainland" : "line";
+  return { kind, provinces: [...l.provinces] };
 }
 
 export interface Player {
