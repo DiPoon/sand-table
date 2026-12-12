@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId};
-use crate::state::{Execution, Mode, Stage};
+use crate::state::Task;
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +20,7 @@ pub struct Command {
 /// 종류마다 필요한 데이터가 다르므로 데이터가 딸린 `enum`으로 둔다. 종류를 더하면
 /// `match`가 그 종류를 다루지 않는 곳마다 컴파일 오류가 나서 처리를 빠뜨리지 않는다.
 ///
-/// 작전 명령(군에 내리는 것)은 그 군의 그 선 **전체**를 싣는다. 고친 부분만 보내지 않는다.
-/// 그래서 아직 적용되지 않은 앞선 명령에 기대는 검증이 없다(operations-plan.md §5.12).
-/// 목록을 들고 있어 복사가 싸지 않으므로 `Copy`가 아니다.
+/// 작전 목록에는 명령 하나를 덧붙이거나 전체를 지울 수 있다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
     /// 사단을 목적지로 보낸다. 경로는 엔진이 찾는다. 목적지가 지금 위치면 멈춘다.
@@ -32,37 +30,17 @@ pub enum Order {
         /// 목적지.
         destination: ProvinceId,
     },
-    /// 군의 전선을 이 프로빈스들로 바꾼다. 비어 있으면 지운다. 접촉 프로빈스가 아닌 것은
-    /// 거부하지 않고 적용할 때 걸러 낸다(§5.2).
-    SetFrontLine {
-        /// 군.
+    /// 군단의 현재 작전 뒤에 명령을 하나 등록한다.
+    Queue {
+        /// 군단.
         army: ArmyId,
-        /// 전선에 둘 프로빈스. 순서는 상관없다.
-        provinces: Vec<ProvinceId>,
+        /// 등록할 명령.
+        task: Task,
     },
-    /// 군의 단계(공세선과 지역 점령) 전부를 이것으로 바꾼다. 비어 있으면 모두 지운다.
-    /// 와이어의 이름을 따라 이름이 "공세선"이다(attack-lines-plan.md 제안 29).
-    SetOffensiveLines {
-        /// 군.
+    /// 현재 목록의 점령 작전을 개시한다.
+    Start {
+        /// 군단.
         army: ArmyId,
-        /// 단계들. 맨 앞이 먼저 할 것이다.
-        lines: Vec<Stage>,
-    },
-    /// 군의 물러날 선을 이 줄로 바꾼다. 비어 있으면 지운다.
-    SetFallbackLine {
-        /// 군.
-        army: ArmyId,
-        /// 그은 순서의 프로빈스.
-        provinces: Vec<ProvinceId>,
-    },
-    /// 군의 실행과 실행 방식을 정한다.
-    SetExecution {
-        /// 군.
-        army: ArmyId,
-        /// 할 일.
-        executing: Execution,
-        /// 실행 방식.
-        mode: Mode,
     },
     /// 군에 지휘관을 앉힌다. `None`이면 비운다.
     SetCommander {
@@ -71,8 +49,7 @@ pub enum Order {
         /// 지휘관.
         commander: Option<CommanderId>,
     },
-    /// 전부 취소(attack-lines-plan.md §5.8): 군의 선과 단계를 모두 지우고, 지연이 끝나면 그
-    /// 군의 사단을 모두 멈춘다.
+    /// 유지 임무와 전체 작전, 사단 이동을 즉시 지운다. 전술적 후퇴는 계속한다.
     CancelOrders {
         /// 군.
         army: ArmyId,
@@ -80,27 +57,23 @@ pub enum Order {
 }
 
 impl Order {
-    /// 와이어 기록과 명령 로그에 쓰는 종류의 번호(persistence.md §3). 1은 이동이다.
+    /// 명령 로그에 쓰는 종류의 번호(persistence.md §3). 1은 이동이다.
     pub fn kind(&self) -> u8 {
         match self {
             Self::Move { .. } => 1,
-            Self::SetFrontLine { .. } => 2,
-            Self::SetOffensiveLines { .. } => 3,
-            Self::SetFallbackLine { .. } => 4,
-            Self::SetExecution { .. } => 5,
-            Self::SetCommander { .. } => 6,
-            Self::CancelOrders { .. } => 7,
+            Self::Queue { .. } => 2,
+            Self::Start { .. } => 3,
+            Self::SetCommander { .. } => 4,
+            Self::CancelOrders { .. } => 5,
         }
     }
 
-    /// 이 명령이 가리키는 군. 사단에 내리는 명령이면 `None`이다.
+    /// 군단에 내린 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
             Self::Move { .. } => None,
-            Self::SetFrontLine { army, .. }
-            | Self::SetOffensiveLines { army, .. }
-            | Self::SetFallbackLine { army, .. }
-            | Self::SetExecution { army, .. }
+            Self::Queue { army, .. }
+            | Self::Start { army }
             | Self::SetCommander { army, .. }
             | Self::CancelOrders { army } => Some(*army),
         }
@@ -110,8 +83,7 @@ impl Order {
 /// 명령을 거부한 이유. [`RejectReason::code`]가 와이어 프로토콜의 `RejectReason` 번호다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
-    /// 메시지를 해석할 수 없다. 서버가 쓰고, 엔진은 선이 너무 길거나 공세선이 너무 많을 때
-    /// 쓴다(operations-plan.md §5.12).
+    /// 잘못된 메시지 또는 입력 크기.
     Malformed,
     /// 사단이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(protocol.md §4).
     NotYourDivision,
@@ -127,18 +99,20 @@ pub enum RejectReason {
     MatchNotStarted,
     /// 군이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
     NotYourArmy,
-    /// 선에 들어갈 수 없는 프로빈스가 있거나, 전선이나 물러날 선에 같은 프로빈스가 두 번
-    /// 있거나, 공세선의 이웃한 두 칸이 지도에서 이웃하지 않는다.
+    /// 전선이 끊어졌거나 중복 또는 통행할 수 없는 칸이 있다.
     InvalidLine,
     /// 지휘관 번호가 없다.
     UnknownCommander,
-    /// 공세선의 끝이 전선이나 지도의 끝과 이어지지 않는다(attack-lines-plan.md §5.3).
-    OpenLine,
-    /// 끊길 땅으로 지목한 땅이 걸어 둔 공세가 끝나도 갇히지 않는다(§5.3). 지목한 뒤에 가둘
-    /// 공세선이 바뀌었을 때다.
-    NotTrapped,
-    /// 지역 점령으로 지목한 땅의 어느 칸도 우리 땅과 맞닿지 않는다(§5.3).
+    /// 집결지나 전선이 아군 영토가 아니다.
+    NotFriendly,
+    /// 점령할 수 없는 칸을 지정했다.
+    InvalidTarget,
+    /// 점령 목표 중 담당 전선과 연결되지 않은 구역이 있다.
     OutOfReach,
+    /// 군단별 후속 예약 한도에 닿았다.
+    PlanFull,
+    /// 실행할 점령 명령이 없다.
+    NoObjective,
 }
 
 impl RejectReason {
@@ -155,9 +129,11 @@ impl RejectReason {
             Self::NotYourArmy => 8,
             Self::InvalidLine => 9,
             Self::UnknownCommander => 10,
-            Self::OpenLine => 11,
-            Self::NotTrapped => 12,
+            Self::NotFriendly => 11,
+            Self::InvalidTarget => 12,
             Self::OutOfReach => 13,
+            Self::PlanFull => 14,
+            Self::NoObjective => 15,
         }
     }
 }
@@ -175,9 +151,11 @@ impl fmt::Display for RejectReason {
             Self::NotYourArmy => "NOT_YOUR_ARMY",
             Self::InvalidLine => "INVALID_LINE",
             Self::UnknownCommander => "UNKNOWN_COMMANDER",
-            Self::OpenLine => "OPEN_LINE",
-            Self::NotTrapped => "NOT_TRAPPED",
+            Self::NotFriendly => "NOT_FRIENDLY",
+            Self::InvalidTarget => "INVALID_TARGET",
             Self::OutOfReach => "OUT_OF_REACH",
+            Self::PlanFull => "PLAN_FULL",
+            Self::NoObjective => "NO_OBJECTIVE",
         };
         f.write_str(text)
     }

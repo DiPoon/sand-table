@@ -40,6 +40,7 @@ pub fn sample_rules() -> Rules {
 /// 샘플 데이터의 작전 상수(operations-plan.md §5.1).
 pub fn sample_operations() -> OperationRules {
     OperationRules {
+        max_queued: 3,
         army_size: 20,
         order_delay: 4,
         planning_max: 250,

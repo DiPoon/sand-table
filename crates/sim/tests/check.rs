@@ -4,7 +4,10 @@
 #![allow(clippy::unwrap_used)]
 
 use sim::testkit::{Script, grid};
-use sim::{DivisionId, Engine, FactionId, InvalidState, ProvinceId, State, UnitTypeId};
+use sim::{
+    DivisionId, Engine, FactionId, Front, FrontKind, InvalidState, ProvinceId, State, Task,
+    UnitTypeId, Wait,
+};
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
 fn running_state() -> (Engine, State) {
@@ -81,39 +84,100 @@ fn values_outside_the_world_are_refused() {
     }
 }
 
-/// 군의 선이 망가진 상태는 받지 않는다: 전선이 번호 순이 아니거나 겹친다, 빈 공세선, 한도를
-/// 넘는 줄. 따라가기는 전선이 번호 순인 것에 기댄다(이진 탐색).
 #[test]
-fn broken_army_lines_are_refused() {
-    let mut world = sim::testkit::grid(4, 2, 2, 1);
+fn broken_army_plans_are_refused() {
+    let mut world = grid(4, 2, 2, 1);
     sim::testkit::add_army(&mut world, 0, "A");
-    let mut engine = sim::Engine::new(world.clone());
-    let good = engine.initial_state(1);
+    let mut good = Engine::new(world.clone()).initial_state(1);
+    good.armies[0].front = Some(Front::new(
+        FrontKind::Tracking,
+        &[ProvinceId(1), ProvinceId(5)],
+    ));
     assert_eq!(good.check(&world), Ok(()));
-    let broken: [fn(&mut sim::Army); 9] = [
-        |a| a.front = vec![ProvinceId(2), ProvinceId(1)],
-        |a| a.front = vec![ProvinceId(1), ProvinceId(1)],
-        |a| a.stages = vec![sim::Stage::line(vec![])],
+    let broken: &[fn(&mut sim::Army)] = &[
+        |a| a.front.as_mut().unwrap().original.clear(),
+        |a| a.front.as_mut().unwrap().original.reverse(),
+        |a| a.front.as_mut().unwrap().current = vec![ProvinceId(2), ProvinceId(1)],
+        |a| a.front.as_mut().unwrap().current = vec![ProvinceId(1), ProvinceId(1)],
+        |a| a.front.as_mut().unwrap().current = vec![ProvinceId(8)],
         |a| {
-            a.stages = vec![sim::Stage {
-                kind: sim::StageKind::Pocket,
-                provinces: vec![ProvinceId(1), ProvinceId(2)],
-            }]
+            let front = a.front.as_mut().unwrap();
+            front.kind = FrontKind::Fixed;
+            front.current.pop();
         },
-        |a| {
-            a.stages = vec![sim::Stage {
-                kind: sim::StageKind::Mainland,
-                provinces: vec![],
-            }]
-        },
-        |a| a.fallback = vec![ProvinceId(0); sim::MAX_LINE + 1],
-        |a| a.area = Some(vec![]),
-        |a| a.area = Some(vec![ProvinceId(2), ProvinceId(1)]),
-        |a| a.area = Some(vec![ProvinceId(99)]),
+        |a| a.queue = vec![Task::Occupy(vec![])],
+        |a| a.queue = vec![Task::Occupy(vec![ProvinceId(1), ProvinceId(1)])],
+        |a| a.queue = vec![Task::Occupy(vec![ProvinceId(3), ProvinceId(2)])],
+        |a| a.queue = vec![Task::Occupy(vec![ProvinceId(99)])],
+        |a| a.queue = vec![Task::Rally(ProvinceId(99))],
+        |a| a.queue = vec![Task::Rally(ProvinceId(0)); 5],
+        |a| a.running = true,
+        |a| a.wait = Some(Wait::Start),
+        |a| a.wait = Some(Wait::FrontLost),
+        |a| a.wait = Some(Wait::CutOff),
     ];
-    for (k, breaking) in broken.into_iter().enumerate() {
+    for (k, breaking) in broken.iter().enumerate() {
         let mut state = good.clone();
         breaking(&mut state.armies[0]);
         assert!(state.check(&world).is_err(), "case {k}");
     }
+    for provinces in [vec![], vec![0, 1, 0], vec![1, 4], vec![8]] {
+        good.armies[0].queue = vec![Task::Front {
+            kind: FrontKind::Fixed,
+            provinces: provinces.into_iter().map(ProvinceId).collect(),
+        }];
+        assert_eq!(good.check(&world), Err(InvalidState("army task")));
+    }
+}
+
+/// 집결지를 잃고 담당 전선이 사라져도 뒤의 작업까지 모두 그대로 남겨야 한다.
+#[test]
+fn blocked_tasks_and_a_lost_front_can_be_loaded() {
+    let mut world = grid(4, 2, 2, 1);
+    sim::testkit::add_army(&mut world, 0, "A");
+    let mut state = Engine::new(world.clone()).initial_state(1);
+    let p = ProvinceId;
+    let army = &mut state.armies[0];
+    army.front = Some(Front {
+        kind: FrontKind::Tracking,
+        original: vec![p(2), p(6)],
+        current: vec![],
+    });
+    army.running = true;
+    army.wait = Some(Wait::NoPath);
+    army.queue = vec![
+        Task::Rally(p(2)),
+        Task::Front {
+            kind: FrontKind::Fixed,
+            provinces: vec![p(6), p(2), p(3)],
+        },
+        Task::Occupy(vec![p(0), p(7)]),
+        Task::Rally(p(0)),
+    ];
+    let restored = State::decode(&state.to_bytes()).unwrap();
+    assert_eq!(restored.check(&world), Ok(()));
+    assert_eq!(restored, state);
+    world.rules.operations.max_queued = 2;
+    assert_eq!(restored.check(&world), Err(InvalidState("army queue")));
+}
+
+/// 연필의 길이 한도는 점령 대상이나 추적 전선이 뻗은 범위를 제한하지 않는다.
+#[test]
+fn only_drawn_lines_have_the_pencil_limit() {
+    let mut world = grid(sim::MAX_LINE + 1, 1, 2, 1);
+    sim::testkit::add_army(&mut world, 0, "A");
+    let mut state = Engine::new(world.clone()).initial_state(1);
+    let cells: Vec<_> = (0..=sim::MAX_LINE).map(ProvinceId::from_index).collect();
+    state.armies[0].front = Some(Front {
+        kind: FrontKind::Tracking,
+        original: vec![ProvinceId(0)],
+        current: cells.clone(),
+    });
+    state.armies[0].queue = vec![Task::Occupy(cells.clone())];
+    assert_eq!(state.check(&world), Ok(()));
+    state.armies[0].queue = vec![Task::Front {
+        kind: FrontKind::Tracking,
+        provinces: cells,
+    }];
+    assert_eq!(state.check(&world), Err(InvalidState("army task")));
 }

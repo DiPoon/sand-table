@@ -1,18 +1,12 @@
-//! 전선(operations-plan.md §5.2): 접촉 프로빈스, 줄 세우기, 따라가기와 거르기.
-//!
-//! 전선은 군이 맡은 접촉 프로빈스의 집합이다. 접촉 프로빈스는 자기가 통제하고, 자기가
-//! 통제하지 않는 들어갈 수 있는 프로빈스와 맞닿은 프로빈스다. 통제자는 공개 정보라
-//! (state.md §6) 전선을 정하는 데 안개 뒤의 정보가 쓰이지 않는다.
-//!
-//! 통제자가 바뀐 틱에, 이동 단계가 끝난 다음 전선이 접촉선을 따라간다(틱의 단계 2.3a).
-//! 밀면 따라 나아가고, 밀리면 빼앗긴 칸의 바로 이웃으로 물러난다. 그 너머로 국경을 따라
-//! 번지지는 않는다. 쉬고 있는 군(전선이 없고 공세 중도 아닌 군)에는 전선이 저절로 생기지 않는다.
+//! 전선의 실제 이동과 예상 전진을 같은 규칙으로 계산한다.
+//! 추적 전선은 각 칸이 접경이 된 뒤부터 그 주변의 영토 변화를 따라간다.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::area::{Control, expand};
 use crate::id::{ArmyId, FactionId, ProvinceId};
-use crate::state::{Army, Execution, ProvinceState, State};
+use crate::state::{Front, FrontKind, State, Task};
 use crate::world::World;
 
 /// 이동 단계에서 통제자가 바뀐 프로빈스 하나.
@@ -26,74 +20,15 @@ pub(crate) struct Capture {
     pub army: Option<ArmyId>,
 }
 
-/// `faction`에게 `province`가 접촉 프로빈스인가: `faction`이 통제하고, `faction`이 통제하지
-/// 않는 들어갈 수 있는 이웃이 있다.
-pub(crate) fn is_contact(
-    world: &World,
-    provinces: &[ProvinceState],
-    faction: FactionId,
-    province: ProvinceId,
-) -> bool {
-    provinces[province.index()].controller == Some(faction)
-        && world.province(province).edges.iter().any(|edge| {
-            world.passable(edge.to) && provinces[edge.to.index()].controller != Some(faction)
-        })
-}
-
-/// 전선에서 접촉 프로빈스가 아닌 것을 뺀다. 뺀 것이 있으면 참이다.
-pub(crate) fn filter(world: &World, provinces: &[ProvinceState], army: &mut Army) -> bool {
-    let before = army.front.len();
-    let faction = army.faction;
-    army.front
-        .retain(|&p| is_contact(world, provinces, faction, p));
-    army.front.len() != before
-}
-
-/// 번호 순으로 정렬된 목록에 `p`를 넣는다. 이미 있으면 아무것도 하지 않고 거짓이다.
-fn insert_sorted(list: &mut Vec<ProvinceId>, p: ProvinceId) -> bool {
-    match list.binary_search(&p) {
-        Ok(_) => false,
-        Err(at) => {
-            list.insert(at, p);
-            true
-        }
-    }
-}
-
-/// 전선의 따라가기와 거르기에 쓰는 임시 버퍼. 엔진이 들고 다시 쓴다.
+/// 한 틱 전후의 통제권. 모든 군단은 같은 판 두 개를 읽는다.
+#[derive(Default)]
 pub(crate) struct FrontScratch {
-    factions: usize,
-    /// `[프로빈스 × 진영 수 + 진영의 칸 번호]`: 이 단계를 시작할 때 그 진영의 어느 전선에
-    /// 들어 있었는가.
-    in_front: Vec<bool>,
-    /// 군마다 이번 단계에서 전선이 바뀌었는가.
-    changed: Vec<bool>,
-    /// 군마다 점령한 곳을 전선에 넣는가: 이 단계를 시작할 때 전선이 있었거나 공세 중이었다.
-    takes_captures: Vec<bool>,
+    before: Vec<Option<FactionId>>,
+    after: Vec<Option<FactionId>>,
 }
 
-impl FrontScratch {
-    /// 프로빈스와 진영의 수에 맞춰 버퍼를 만든다.
-    pub(crate) fn new(provinces: usize, factions: usize) -> Self {
-        Self {
-            factions,
-            in_front: vec![false; provinces * factions],
-            changed: Vec::new(),
-            takes_captures: Vec::new(),
-        }
-    }
-
-    fn slot(&self, province: ProvinceId, faction: FactionId) -> usize {
-        province.index() * self.factions + faction.index()
-    }
-}
-
-/// 단계 2.3a의 앞: 통제자가 바뀐 프로빈스를 번호 순으로 보며 전선을 따라가게 하고, 모든
-/// 전선을 거른다. 전선이 바뀐 군에는 "다시 나눠야 함" 표시를 세운다. 실행 중인 물러날 선에
-/// 든 프로빈스의 통제자가 바뀐 군과, 공격의 후보나 시작 조건이 바뀌었을 수 있는 군
-/// ([`offensive_touched`])에도 세운다(§5.3).
-///
-/// `captures`는 번호 순으로 정렬되어 있어야 한다.
+/// 실제 점령 결과를 군단마다 독립적으로 반영한다. 통제권 변경은 멀리 떨어진
+/// 집결 경로나 수복 경로도 바꿀 수 있으므로, 작전이 있는 군단은 배치를 다시 본다.
 pub(crate) fn follow(
     world: &World,
     state: &mut State,
@@ -103,102 +38,117 @@ pub(crate) fn follow(
     if captures.is_empty() || state.armies.is_empty() {
         return;
     }
-    let State {
-        provinces, armies, ..
-    } = state;
-
-    // 이 단계를 시작할 때 진영마다 어느 전선에 들어 있었는가.
-    scratch.in_front.fill(false);
-    for army in armies.iter() {
-        for &p in &army.front {
-            let slot = scratch.slot(p, army.faction);
-            scratch.in_front[slot] = true;
-        }
+    scratch.after.clear();
+    scratch
+        .after
+        .extend(state.provinces.iter().map(|p| p.controller));
+    scratch.before.clone_from(&scratch.after);
+    for capture in captures.iter().rev() {
+        scratch.before[capture.province.index()] = capture.previous;
     }
-    scratch.changed.clear();
-    scratch.changed.resize(armies.len(), false);
-    scratch.takes_captures.clear();
-    scratch.takes_captures.extend(
-        armies
-            .iter()
-            .map(|a| !a.front.is_empty() || a.executing == Execution::Offensive),
-    );
-
-    for capture in captures {
-        let c = capture.province;
-        let Some(now) = provinces[c.index()].controller else {
-            continue;
-        };
-        // 1. 점령한 사단의 군: c가 접촉 프로빈스면 그 군의 전선에 넣는다. 전선이 없고 공세 중도
-        //    아니던 군에는 넣지 않는다. 넣으면 선을 긋지 않은 군(예비대, 사단에 직접 명령만
-        //    내리는 판)이 점령할 때마다 그곳에 전선이 생겨 군 전체가 몰려간다. 공세 중인 군은
-        //    전선이 없어도 넣는다: 공세가 끝나면 전선이 거기 있어야 한다(§5.4). 계획서의 규칙을
-        //    좁게 읽은 것이다(operations-plan.md 맨 아래 "계획과 달라진 점").
-        if let Some(index) = capture.army.and_then(ArmyId::index)
-            && scratch.takes_captures[index]
-            && is_contact(world, provinces, now, c)
-            && insert_sorted(&mut armies[index].front, c)
-        {
-            scratch.changed[index] = true;
-        }
-        // 2. c를 빼앗긴 진영의 전선들: c와 맞닿은 자기 프로빈스 가운데, 이 단계를 시작할 때
-        //    그 진영의 어느 전선에도 없던 것을 넣는다. 겹친 두 전선은 함께 받는다.
-        let Some(lost_by) = capture.previous else {
-            continue;
-        };
-        for (index, army) in armies.iter_mut().enumerate() {
-            if army.faction != lost_by || army.front.binary_search(&c).is_err() {
-                continue;
-            }
-            for edge in &world.province(c).edges {
-                let n = edge.to;
-                let fresh = !scratch.in_front[scratch.slot(n, lost_by)];
-                if provinces[n.index()].controller == Some(lost_by)
-                    && fresh
-                    && insert_sorted(&mut army.front, n)
-                {
-                    scratch.changed[index] = true;
-                }
-            }
-        }
-    }
-
-    // 3. 모든 전선을 거른다. 그리고 후보가 바뀐 군에 표시를 세운다.
-    for (index, army) in armies.iter_mut().enumerate() {
-        if filter(world, provinces, army) {
-            scratch.changed[index] = true;
-        }
-        let touched = match army.executing {
-            Execution::Hold => false,
-            Execution::Fallback => captures
-                .iter()
-                .any(|capture| army.fallback.contains(&capture.province)),
-            Execution::Offensive => offensive_touched(world, army, captures),
-        };
-        if scratch.changed[index] || touched {
+    for army in &mut state.armies {
+        if army.front.is_some() || !army.queue.is_empty() {
             army.redeploy = true;
         }
+        let Some(front) = &mut army.front else {
+            continue;
+        };
+        if front.kind == FrontKind::Fixed {
+            continue;
+        }
+        // 다른 군단의 점령도 현재 담당 구간에 닿거나 현재 목표에 속하면 반영한다.
+        // 멀리 떨어진 직접 이동 한 번으로 새로운 전선이 생겨서는 안 된다.
+        let mut relevant = Vec::new();
+        let targets = match army.queue.first() {
+            Some(Task::Occupy(cells)) => cells.as_slice(),
+            _ => &[],
+        };
+        let gained = |p: ProvinceId| {
+            scratch.before[p.index()] != Some(army.faction)
+                && scratch.after[p.index()] == Some(army.faction)
+        };
+        let mut seen = vec![false; scratch.after.len()];
+        for c in captures {
+            let p = c.province;
+            if gained(p)
+                && (targets.binary_search(&p).is_ok()
+                    || world
+                        .province(p)
+                        .edges
+                        .iter()
+                        .any(|e| front.current.binary_search(&e.to).is_ok()))
+            {
+                relevant.push(p);
+                seen[p.index()] = true;
+            }
+        }
+        expand(world, &mut relevant, &mut seen, gained);
+        advance(
+            world,
+            &scratch.before,
+            &scratch.after,
+            army.faction,
+            front,
+            &relevant,
+        );
     }
 }
 
-/// 공격 중인 군의 후보나 시작 조건이 이 틱의 점령으로 바뀌었을 수 있는가
-/// (attack-lines-plan.md §5.5의 "다시 나누는 때").
-///
-/// - 단계를 치는 중: 구역의 칸이나 그 이웃의 통제자가 바뀌었을 때(후보가 바뀐다). 계획이
-///   틀어졌는지는 2.3a의 `operations::end_stages`가 따로 본다.
-/// - 구역을 아직 정하지 않은 공격(지연 뒤 처음, 기다리는 중): 통제자가 바뀐 칸이 맵 어디에든
-///   있을 때. 갇혔는지와 끝이 이어졌는지는 땅에서 먼 칸의 점령으로도 바뀐다. 기다리는 군은 이와
-///   상관없이 2.2a가 틱마다 다시 본다(`operations::deploy`).
-fn offensive_touched(world: &World, army: &Army, captures: &[Capture]) -> bool {
-    let line_area = match (&army.area, army.stages.first()) {
-        (Some(area), Some(_)) if !army.waiting() => area,
-        _ => return !captures.is_empty(),
+/// 새로 확보한 땅에서 양쪽 측면을 포함한 접경을 찾는다. 새 접경에 이어지는 구간만
+/// 이전 위치에서 빼므로, 후방 구간과 마지막 적이 사라진 곳은 그대로 남는다.
+/// 빼앗긴 자리는 그 주변의 아군 칸으로 물러나며 다른 군단과 겹쳐도 된다.
+pub(crate) fn advance(
+    world: &World,
+    before: &Control,
+    after: &Control,
+    faction: FactionId,
+    front: &mut Front,
+    targets: &[ProvinceId],
+) {
+    if front.kind == FrontKind::Fixed {
+        return;
+    }
+    let contact = |control: &Control, p: ProvinceId| {
+        world
+            .province(p)
+            .edges
+            .iter()
+            .any(|e| world.passable(e.to) && control[e.to.index()] != Some(faction))
     };
-    let in_area = |p: ProvinceId| line_area.binary_search(&p).is_ok();
-    captures.iter().any(|capture| {
-        let c = capture.province;
-        in_area(c) || world.province(c).edges.iter().any(|e| in_area(e.to))
-    })
+    let mut gains = vec![false; after.len()];
+    let mut advancing = vec![false; after.len()];
+    let mut edge = Vec::new();
+    for &p in targets {
+        if before[p.index()] != Some(faction) && after[p.index()] == Some(faction) {
+            gains[p.index()] = true;
+            if contact(after, p) {
+                edge.push(p);
+                advancing[p.index()] = true;
+            }
+        }
+    }
+    let contacts = edge.len();
+    expand(world, &mut edge, &mut advancing, |p| gains[p.index()]);
+    edge.truncate(contacts);
+    for &p in &front.current {
+        let neighbours = &world.province(p).edges;
+        if after[p.index()] != Some(faction) {
+            edge.extend(
+                neighbours
+                    .iter()
+                    .map(|e| e.to)
+                    .filter(|n| after[n.index()] == Some(faction) && world.passable(*n)),
+            );
+        } else if !contact(before, p)
+            || contact(after, p)
+            || !neighbours.iter().any(|e| advancing[e.to.index()])
+        {
+            edge.push(p);
+        }
+    }
+    edge.sort_unstable();
+    edge.dedup();
+    front.current = edge;
 }
 
 /// 줄 세우기(operations-plan.md §5.2): 프로빈스의 집합에 순서를 매긴다. 사단을 고르게 놓는

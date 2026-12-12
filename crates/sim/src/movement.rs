@@ -9,9 +9,11 @@
 //! 공격자가 된다.
 
 use crate::front::Capture;
+use crate::id::ArmyId;
 use crate::occupancy::Occupancy;
+use crate::operations::{self, RouteCheck};
 use crate::retreat;
-use crate::state::State;
+use crate::state::{Assignment, State};
 use crate::world::World;
 use alloc::vec::Vec;
 
@@ -29,8 +31,10 @@ pub(crate) fn run(
     let State {
         provinces,
         divisions,
+        armies,
         ..
     } = state;
+    let mut check = RouteCheck::default();
 
     for division in divisions.iter_mut() {
         if !division.is_alive() {
@@ -39,6 +43,16 @@ pub(crate) fn run(
         let Some(mut next) = division.next_province() else {
             continue;
         };
+        let army = division.army.and_then(ArmyId::index);
+        if !division.retreating
+            && division.assignment != Assignment::Manual
+            && let Some(index) = army
+            && !check.allows(world, provinces, &armies[index], division, captures)
+        {
+            operations::stop(division);
+            armies[index].redeploy = true;
+            continue;
+        }
 
         // 후퇴하는 사단은 가는 도중에 목적지가 조건을 잃으면 다시 고르고, 없으면 소멸한다.
         if division.retreating && !retreat::is_safe(provinces, occupancy, division, next) {
@@ -68,6 +82,14 @@ pub(crate) fn run(
         division.location = next;
         division.path.pop_front();
         if division.path.is_empty() {
+            // 후퇴와 직접 이동이 끝난 다음 틱부터 군단의 배치 대상에 다시 들어간다.
+            if division.retreating || division.assignment == Assignment::Manual {
+                division.assignment = Assignment::Idle;
+                division.post = None;
+                if let Some(index) = army {
+                    armies[index].redeploy = true;
+                }
+            }
             division.retreating = false;
         }
         division.progress = 0;

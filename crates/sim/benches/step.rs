@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::{Script, add_army, grid};
 use sim::{
-    ArmyId, Command, Encoder, Engine, Execution, FactionId, Mode, Order, ProvinceId, Stage, State,
-    World,
+    ArmyId, Command, Encoder, Engine, FactionId, FrontKind, Order, ProvinceId, State, Task, World,
 };
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
@@ -60,13 +59,11 @@ fn step(c: &mut Criterion) {
 /// 군 15개(진영 셋 × 다섯)로 묶고, 모든 군이 공세 중인 판.
 ///
 /// 진영은 세로 띠 셋이다(x 0~13, 14~26, 27~39). 군마다 오른쪽 이웃 진영과의 국경 다섯 칸을 전선으로
-/// 맡고(마지막 진영은 왼쪽 이웃과), 그 다섯 줄의 첫 줄에서 네 칸 너머까지 나갔다가 그 열을 따라
-/// 내려와 마지막 줄로 돌아오는 U자의 공세선을 긋고(끝이 둘 다 전선이다, attack-lines-plan.md §5.3),
-/// 틱 1에 공세를 실행한다(틱 1의 명령에는 지연이 없다). 군마다 차지할 땅은 국경 너머의 5 × 4칸이다.
+/// 맡고 마지막 진영만 왼쪽을 향한다. 틱 1에 각 군단이 국경 너머 5 × 4칸의 점령을 시작한다.
 fn operations_world() -> (World, Vec<Command>) {
     let mut world = grid(40, 25, 3, 100);
     let mut commands = Vec::new();
-    // (진영, 전선의 열, 공세선의 열)
+    // (진영, 전선의 열, 목표의 마지막 열)
     let fronts = [(0, 13, 17), (1, 26, 30), (2, 27, 23)];
     for (f, front_x, target_x) in fronts {
         for k in 0..5 {
@@ -79,19 +76,20 @@ fn operations_world() -> (World, Vec<Command>) {
             };
             let faction = FactionId::from_index(f);
             let order = |order| Command { faction, order };
-            commands.push(order(Order::SetFrontLine {
+            commands.push(order(Order::Queue {
                 army,
-                provinces: column(front_x),
+                task: Task::Front {
+                    kind: FrontKind::Tracking,
+                    provinces: column(front_x),
+                },
             }));
-            commands.push(order(Order::SetOffensiveLines {
+            let columns = front_x.min(target_x)..=front_x.max(target_x);
+            let cells = columns.filter(|&x| x != front_x).flat_map(column).collect();
+            commands.push(order(Order::Queue {
                 army,
-                lines: vec![Stage::line(u_line(front_x, target_x, k * 5))],
+                task: Task::Occupy(cells),
             }));
-            commands.push(order(Order::SetExecution {
-                army,
-                executing: Execution::Offensive,
-                mode: Mode::Aggressive,
-            }));
+            commands.push(order(Order::Start { army }));
         }
     }
     // 진영마다 사단 100개를 번호 순으로 20개씩 다섯 군에.
@@ -103,21 +101,6 @@ fn operations_world() -> (World, Vec<Command>) {
         seen[f] += 1;
     }
     (world, commands)
-}
-
-/// 40 × 25 격자에서 열 `from`의 줄 `top`에서 열 `to`까지 나가, 그 열을 따라 다섯 줄 내려와, 줄
-/// `top + 4`를 따라 열 `from`으로 돌아오는 줄.
-fn u_line(from: usize, to: usize, top: usize) -> Vec<ProvinceId> {
-    let at = |x: usize, y: usize| ProvinceId::from_index(y * 40 + x);
-    let across: Vec<usize> = if from < to {
-        (from..=to).collect()
-    } else {
-        (to..=from).rev().collect()
-    };
-    let mut line: Vec<ProvinceId> = across.iter().map(|&x| at(x, top)).collect();
-    line.extend((top + 1..top + 5).map(|y| at(to, y)));
-    line.extend(across.iter().rev().skip(1).map(|&x| at(x, top + 4)));
-    line
 }
 
 /// 작전 계층의 틱. 공세를 실행한 판을 50틱 돌린 뒤 51~250틱을 잰다(200번마다 되돌린다).
@@ -133,7 +116,7 @@ fn operations(c: &mut Criterion) {
     for tick in 0..720 {
         let input = if tick == 0 { commands.as_slice() } else { &[] };
         let start = Instant::now();
-        engine.step(&mut run, input);
+        assert!(engine.step(&mut run, input).rejections.is_empty());
         let took = start.elapsed();
         total += took;
         if took > longest.0 {
@@ -150,13 +133,16 @@ fn operations(c: &mut Criterion) {
         longest.1
     );
 
-    // 공세선 명령 하나의 검증(예상 모습은 그 진영의 군이 걸어 둔 단계를 모두 계산한다): 같은 진영의
-    // 다섯 군이 모두 단계를 가진 판에서, 첫 군의 단계를 다른 줄로 바꾸는 명령.
+    // 현재 점령 목표 너머의 다음 한 열을 예약한다. 첫 군단의 예상 전황만 계산한다.
     let check = Command {
         faction: FactionId::from_index(0),
-        order: Order::SetOffensiveLines {
+        order: Order::Queue {
             army: ArmyId(1),
-            lines: vec![Stage::line(u_line(13, 18, 0))],
+            task: Task::Occupy(
+                (0..5)
+                    .map(|y| ProvinceId::from_index(40 * y + 18))
+                    .collect(),
+            ),
         },
     };
     let mut settled = engine.initial_state(42);
@@ -164,22 +150,21 @@ fn operations(c: &mut Criterion) {
     assert_eq!(
         engine.validate(&settled, &check),
         Ok(()),
-        "the bench's line is taken"
+        "후속 점령을 등록할 수 있다"
     );
-    c.bench_function("validate/offensive-lines-1k", |b| {
+    c.bench_function("validate/occupy-1k", |b| {
         b.iter(|| black_box(engine.validate(&settled, &check)))
     });
-    // 같은 명령을, 다른 군의 단계가 걸려 있기만 하고 실행 중이 아닌 판에서: 예상 모습이 다른 네
-    // 군의 땅을 저마다 계산한다(실행 중인 단계는 정해 둔 땅을 쓴다).
+    // 실행 버튼을 누르기 전에도 후속 예약이 가능하다.
     let mut held = engine.initial_state(42);
     let set_only: Vec<Command> = commands
         .iter()
-        .filter(|c| !matches!(c.order, Order::SetExecution { .. }))
+        .filter(|c| !matches!(c.order, Order::Start { .. }))
         .cloned()
         .collect();
     engine.step(&mut held, &set_only);
     assert_eq!(engine.validate(&held, &check), Ok(()));
-    c.bench_function("validate/offensive-lines-1k-set-not-running", |b| {
+    c.bench_function("validate/occupy-1k-set-not-running", |b| {
         b.iter(|| black_box(engine.validate(&held, &check)))
     });
 
@@ -202,15 +187,22 @@ fn operations(c: &mut Criterion) {
     });
 }
 
-/// [`operations`]의 판에서 모든 군이 공세선 대신 적의 본토를 지목한 것: 군마다 땅이 남의 칸 전부(프로빈스
-/// 600개 남짓)라, 예상 모습과 검증, 그리고 치는 동안 자리를 다시 나누는 값이 가장 크다.
+/// 모든 군단이 인접한 적지 전체를 채우기로 지정한 큰 목표 집합을 측정한다.
 fn mainland(c: &mut Criterion) {
     let (world, mut commands) = operations_world();
     for command in &mut commands {
-        if let Order::SetOffensiveLines { lines, .. } = &mut command.order {
-            // 지목하는 칸은 오른쪽 이웃 진영의 땅 안(마지막 진영은 왼쪽 이웃의 땅 안)이다.
+        if let Order::Queue {
+            task: Task::Occupy(cells),
+            ..
+        } = &mut command.order
+        {
             let column = [20, 33, 20][command.faction.index()];
-            *lines = vec![Stage::mainland(ProvinceId::from_index(12 * 40 + column))];
+            *cells = sim::area::fill(
+                &world,
+                &world.initial_control,
+                command.faction,
+                ProvinceId::from_index(12 * 40 + column),
+            );
         }
     }
     let mut engine = Engine::new(world);
@@ -221,7 +213,7 @@ fn mainland(c: &mut Criterion) {
     for tick in 0..720 {
         let input = if tick == 0 { commands.as_slice() } else { &[] };
         let begin = Instant::now();
-        engine.step(&mut run, input);
+        assert!(engine.step(&mut run, input).rejections.is_empty());
         let took = begin.elapsed();
         total += took;
         if took > longest.0 {
@@ -231,7 +223,7 @@ fn mainland(c: &mut Criterion) {
             warm = run.clone();
         }
     }
-    let attacking = run.armies.iter().filter(|a| a.attacking()).count();
+    let attacking = run.armies.iter().filter(|a| a.running).count();
     println!(
         "operations-mainland/1k: 720 ticks, mean {:?}, longest {:?} at tick {}, {attacking} of 15 armies still attacking",
         total / 720,
@@ -241,9 +233,24 @@ fn mainland(c: &mut Criterion) {
 
     let check = commands
         .iter()
-        .find(|c| matches!(c.order, Order::SetOffensiveLines { .. }))
+        .find(|c| {
+            matches!(
+                c.order,
+                Order::Queue {
+                    task: Task::Occupy(_),
+                    ..
+                }
+            )
+        })
         .expect("위에서 바꾼 명령이 있다")
         .clone();
+    let mut start = start;
+    assert!(
+        engine
+            .step(&mut start, &commands[..1])
+            .rejections
+            .is_empty()
+    );
     assert_eq!(engine.validate(&start, &check), Ok(()));
     c.bench_function("validate/mainland-1k", |b| {
         b.iter(|| black_box(engine.validate(&start, &check)))

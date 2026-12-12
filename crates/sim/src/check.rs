@@ -8,8 +8,8 @@
 use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
-use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
-use crate::state::{Execution, Notice, StageKind, State, Wait};
+use crate::orders::MAX_LINE;
+use crate::state::{Army, FrontKind, State, Task, Wait};
 use crate::world::World;
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
@@ -24,14 +24,63 @@ impl fmt::Display for InvalidState {
 
 impl core::error::Error for InvalidState {}
 
+/// 등록 당시의 소유권이나 도달 가능성을 다시 요구하지 않는다. 전선이 끊기거나 집결지를
+/// 잃으면 그 상태로 기다리며, 저장하고 불러와도 명령과 순서가 남아야 한다.
+fn check_plan(world: &World, army: &Army) -> Result<(), InvalidState> {
+    let passable = |p: ProvinceId| p.index() < world.provinces.len() && world.passable(p);
+    let valid_set = |cells: &[ProvinceId]| {
+        cells.is_sorted_by(|a, b| a < b) && cells.iter().copied().all(passable)
+    };
+    // 추적 전선은 전진하면서 늘거나, 자리를 모두 잃고 비어 있을 수 있다.
+    if let Some(front) = &army.front
+        && (front.original.is_empty()
+            || front.original.len() > MAX_LINE
+            || !valid_set(&front.original)
+            || !valid_set(&front.current)
+            || (front.kind == FrontKind::Fixed && front.current != front.original))
+    {
+        return Err(InvalidState("army front"));
+    }
+
+    let limit = usize::try_from(world.rules.operations.max_queued).expect("예약 한도는 16 이하다");
+    if army.queue.len().saturating_sub(1) > limit || (army.queue.is_empty() && army.running) {
+        return Err(InvalidState("army queue"));
+    }
+    for task in &army.queue {
+        let valid = match task {
+            // 아직 등록하지 않은 전선은 그은 순서대로 남아 있다.
+            Task::Front { provinces, .. } => {
+                provinces.iter().all(|p| p.index() < world.provinces.len())
+                    && crate::area::valid_front_shape(world, provinces)
+            }
+            Task::Occupy(targets) => !targets.is_empty() && valid_set(targets),
+            Task::Rally(point) => passable(*point),
+        };
+        if !valid {
+            return Err(InvalidState("army task"));
+        }
+    }
+
+    let head = army.queue.first();
+    let wait_fits = match army.wait {
+        None => true,
+        Some(Wait::Start) => !army.running && matches!(head, Some(Task::Occupy(_))),
+        Some(Wait::FrontLost) => matches!(head, Some(Task::Front { .. })),
+        Some(Wait::CutOff) => matches!(head, Some(Task::Occupy(_))),
+        Some(Wait::NoPath | Wait::NoDivisions | Wait::Partial | Wait::Recovering) => {
+            head.is_some() || army.front.is_some()
+        }
+    };
+    if !wait_fits {
+        return Err(InvalidState("army wait"));
+    }
+    Ok(())
+}
+
 impl State {
-    /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
+    /// 외부에서 읽은 상태를 `world`에서 이어 돌려도 되는지 본다.
     ///
-    /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
-    /// 타입·위치·병력(0 초과 최대 병력 이하), 진영의 수와 예비 병력(0 이상), 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
-    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
-    /// 한도 안이며, 사단의 군과 자리가
-    /// 세계에 있는가. 구역은 없거나 비어 있지 않은 오름차순이다. 계획 보너스는 음수가 아니다.
+    /// 세계의 번호 범위, 사단의 정렬과 경로, 예비 병력, 군의 편성과 작전 형식을 확인한다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -62,50 +111,7 @@ impl State {
             {
                 return fail("army commander");
             }
-            let lines = core::iter::once(&army.front)
-                .chain(army.stages.iter().map(|stage| &stage.provinces))
-                .chain(core::iter::once(&army.fallback))
-                .chain(army.area.as_ref());
-            if lines.flatten().any(|&p| !known_province(p)) {
-                return fail("army line");
-            }
-            // 전선은 번호의 오름차순이고 겹치지 않는다(따라가기가 이진 탐색에 기댄다). 줄의 길이와
-            // 공세선의 수는 명령이 지키는 한도 안이다. 전선은 점령을 따라 늘 수 있어 길이를 보지 않는다.
-            if army.front.windows(2).any(|pair| pair[0] >= pair[1]) {
-                return fail("army front order");
-            }
-            let too_long = army.stages.iter().any(|stage| {
-                let len = stage.provinces.len();
-                match stage.kind {
-                    StageKind::Line => len == 0 || len > MAX_LINE,
-                    StageKind::Pocket | StageKind::Mainland => len != 1,
-                }
-            }) || army.stages.len() > MAX_OFFENSIVE_LINES
-                || army.fallback.len() > MAX_LINE;
-            if too_long {
-                return fail("army line length");
-            }
-            // 구역은 없거나, 비어 있지 않고 번호의 오름차순이다(attack-lines-plan.md §5.4).
-            if let Some(area) = &army.area
-                && (area.is_empty() || area.windows(2).any(|pair| pair[0] >= pair[1]))
-            {
-                return fail("army area");
-            }
-            // 기다림은 공격 중에, 땅을 아직 정하지 않은 맨 앞 단계가 그 까닭의 종류일 때만 선다.
-            // 땅은 기다리지 않는 공격에만 있다.
-            let first = army.stages.first().map(|s| s.kind);
-            let waits_fit = match army.notice {
-                Some(Notice::Waiting(Wait::NotTrapped)) => first == Some(StageKind::Pocket),
-                Some(Notice::Waiting(Wait::LineNotReady)) => first == Some(StageKind::Line),
-                _ => true,
-            };
-            let offensive = army.executing == Execution::Offensive;
-            if !waits_fit || (army.waiting() && (!offensive || army.area.is_some())) {
-                return fail("army waiting");
-            }
-            if army.area.is_some() && (!offensive || army.stages.is_empty()) {
-                return fail("army area");
-            }
+            check_plan(world, army)?;
         }
 
         if self.factions.len() != world.factions.len() {

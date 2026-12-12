@@ -20,12 +20,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::id::ProvinceId;
+use crate::id::{ArmyId, ProvinceId};
 use crate::occupancy::Occupancy;
-use crate::operations::OperationsScratch;
+use crate::operations::{self, OperationsScratch};
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
-use crate::state::{Division, ProvinceState, Role, State};
+use crate::state::{Army, Division, ProvinceState, Role, State};
 use crate::world::World;
 
 /// 전투 단계의 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -159,6 +159,7 @@ pub(crate) fn run(
     let State {
         provinces,
         divisions,
+        armies,
         ..
     } = state;
 
@@ -166,7 +167,7 @@ pub(crate) fn run(
     choose_fronts(world, round, scratch, provinces, divisions);
     compute_damage(world, round, scratch, divisions, operations);
     apply_damage(scratch, occupancy, divisions);
-    break_and_retreat(world, occupancy, provinces, divisions);
+    break_and_retreat(world, occupancy, provinces, divisions, armies);
     mark_ongoing_battles(occupancy, provinces, divisions);
 }
 
@@ -469,6 +470,7 @@ fn break_and_retreat(
     occupancy: &mut Occupancy,
     provinces: &[ProvinceState],
     divisions: &mut [Division],
+    armies: &mut [Army],
 ) {
     for division in divisions.iter_mut() {
         if !division.is_alive() || division.org > 0 {
@@ -480,16 +482,17 @@ fn break_and_retreat(
                 continue;
             };
             occupancy.leave(division.location, division.faction);
+            operations::stop(division);
             division.retreating = true;
-            division.path.clear();
             division.path.push_back(target);
-            division.progress = 0;
-            division.attack_role = None;
             division.defense_role = None;
         } else if division.attack_role.is_some() {
-            division.path.clear();
-            division.progress = 0;
-            division.attack_role = None;
+            operations::stop(division);
+        } else {
+            continue;
+        }
+        if let Some(index) = division.army.and_then(ArmyId::index) {
+            armies[index].redeploy = true;
         }
     }
 }

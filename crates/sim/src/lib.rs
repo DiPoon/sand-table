@@ -26,7 +26,7 @@
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
-//! 9. [`area`]: 공세선과 지역 점령이 차지할 땅(구역), 끝과 갇힘의 판정, 예상 모습.
+//! 9. [`area`]: 군단별 예상 전황, 점령 목표의 연결성.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -50,6 +50,7 @@ mod front;
 mod movement;
 mod occupancy;
 mod operations;
+mod orders;
 mod path;
 mod recovery;
 mod reinforce;
@@ -68,12 +69,12 @@ pub use front::line_up;
 pub use id::{
     ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId,
 };
-pub use operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
+pub use orders::MAX_LINE;
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{
-    Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
-    State, Stop, Wait,
+    Army, Assignment, Division, FactionState, Front, FrontKind, ProvinceState, Role, State, Task,
+    Wait,
 };
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
@@ -86,4 +87,5 @@ pub use world::{
 /// 2에서 작전 계층(operations-plan.md의 A)이, 3에서 돌파사단과 진영의 예비 병력, 날마다의
 /// 증원(m2-plan.md)이, 4에서 전선을 그 모양으로 만드는 공세선과 지역 점령, 전부 취소
 /// (attack-lines-plan.md)가 들어왔다.
-pub const SIM_VERSION: u32 = 4;
+/// 5에서 군단별 전선 유지와 일회성 명령을 분리했다.
+pub const SIM_VERSION: u32 = 5;

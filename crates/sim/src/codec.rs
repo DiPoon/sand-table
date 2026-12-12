@@ -21,8 +21,8 @@ use sha2::{Digest, Sha256};
 use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
 use crate::state::{
-    Army, Division, Execution, FactionState, Mode, Notice, ProvinceState, Role, Stage, StageKind,
-    State, Stop, Wait,
+    Army, Assignment, Division, FactionState, Front, FrontKind, ProvinceState, Role, State, Task,
+    Wait,
 };
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
@@ -32,7 +32,8 @@ use crate::world::{
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
 /// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
 /// 멈춤 표시와 알림이, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
-const FORMAT: u32 = 4;
+/// 5에서 군의 전선과 작업 대기열, 사단의 배정, 규칙의 대기열 한도를 기록한다.
+const FORMAT: u32 = 5;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -307,41 +308,26 @@ fn commander_code(commander: Option<CommanderId>) -> u16 {
     commander.map_or(0, CommanderId::get)
 }
 
-/// 실행을 인코딩의 번호로: 0 = 전선 지키기, 1 = 공세, 2 = 물러나기.
-pub fn execution_code(executing: Execution) -> u8 {
-    match executing {
-        Execution::Hold => 0,
-        Execution::Offensive => 1,
-        Execution::Fallback => 2,
+fn assignment_code(assignment: Assignment) -> u8 {
+    match assignment {
+        Assignment::Idle => 0,
+        Assignment::Manual => 1,
+        Assignment::Hold => 2,
+        Assignment::Rally => 3,
+        Assignment::Occupy => 4,
+        Assignment::Recover => 5,
     }
 }
 
-/// [`execution_code`]의 거꾸로. 모르는 번호면 `None`이다.
-pub fn execution_from_code(code: u8) -> Option<Execution> {
+fn decode_assignment(code: u8) -> Result<Assignment, DecodeError> {
     match code {
-        0 => Some(Execution::Hold),
-        1 => Some(Execution::Offensive),
-        2 => Some(Execution::Fallback),
-        _ => None,
-    }
-}
-
-/// 실행 방식을 인코딩의 번호로: 0 = 신중, 1 = 균형, 2 = 공격적.
-pub fn mode_code(mode: Mode) -> u8 {
-    match mode {
-        Mode::Careful => 0,
-        Mode::Balanced => 1,
-        Mode::Aggressive => 2,
-    }
-}
-
-/// [`mode_code`]의 거꾸로. 모르는 번호면 `None`이다.
-pub fn mode_from_code(code: u8) -> Option<Mode> {
-    match code {
-        0 => Some(Mode::Careful),
-        1 => Some(Mode::Balanced),
-        2 => Some(Mode::Aggressive),
-        _ => None,
+        0 => Ok(Assignment::Idle),
+        1 => Ok(Assignment::Manual),
+        2 => Ok(Assignment::Hold),
+        3 => Ok(Assignment::Rally),
+        4 => Ok(Assignment::Occupy),
+        5 => Ok(Assignment::Recover),
+        _ => Err(DecodeError::Invalid("division assignment")),
     }
 }
 
@@ -362,74 +348,80 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
     Ok(line)
 }
 
-/// 군의 알림의 번호: 0 없음, 1 끝이 떨어져 멈춤, 2 갇히기를 기다림, 3 다시 열려 멈춤,
-/// 4 다른 군의 땅을 기다림, 5 남은 땅에 닿을 수 없어 멈춤, 6 갇히지 않게 되어 멈춤.
-fn notice_code(notice: Option<Notice>) -> u8 {
-    match notice {
+/// 대기 사유를 정규 인코딩의 번호로 바꾼다. 0은 대기 사유가 없을 때다.
+pub fn wait_code(wait: Option<Wait>) -> u8 {
+    match wait {
         None => 0,
-        Some(Notice::Stopped(Stop::LineCut)) => 1,
-        Some(Notice::Waiting(Wait::NotTrapped)) => 2,
-        Some(Notice::Stopped(Stop::Reopened)) => 3,
-        Some(Notice::Waiting(Wait::LineNotReady)) => 4,
-        Some(Notice::Stopped(Stop::CutOff)) => 5,
-        Some(Notice::Stopped(Stop::Untrappable)) => 6,
+        Some(Wait::Start) => 1,
+        Some(Wait::FrontLost) => 2,
+        Some(Wait::CutOff) => 3,
+        Some(Wait::NoPath) => 4,
+        Some(Wait::NoDivisions) => 5,
+        Some(Wait::Partial) => 6,
+        Some(Wait::Recovering) => 7,
     }
 }
 
-/// [`notice_code`]의 반대. 모르는 번호면 `None`(바깥)이다.
-fn notice_from_code(code: u8) -> Option<Option<Notice>> {
-    Some(match code {
+fn decode_wait(code: u8) -> Result<Option<Wait>, DecodeError> {
+    Ok(match code {
         0 => None,
-        1 => Some(Notice::Stopped(Stop::LineCut)),
-        2 => Some(Notice::Waiting(Wait::NotTrapped)),
-        3 => Some(Notice::Stopped(Stop::Reopened)),
-        4 => Some(Notice::Waiting(Wait::LineNotReady)),
-        5 => Some(Notice::Stopped(Stop::CutOff)),
-        6 => Some(Notice::Stopped(Stop::Untrappable)),
-        _ => return None,
+        1 => Some(Wait::Start),
+        2 => Some(Wait::FrontLost),
+        3 => Some(Wait::CutOff),
+        4 => Some(Wait::NoPath),
+        5 => Some(Wait::NoDivisions),
+        6 => Some(Wait::Partial),
+        7 => Some(Wait::Recovering),
+        _ => return Err(DecodeError::Invalid("army wait")),
     })
 }
 
-/// 단계의 종류의 번호(attack-lines-plan.md §5.10): 0 공세선, 1 지역 점령(끊길 땅), 2 지역 점령(본토).
-pub fn stage_kind_code(kind: StageKind) -> u8 {
+/// 전선의 종류는 현재 전선과 대기 중인 작업에 같은 번호로 쓴다.
+pub fn front_kind_code(kind: FrontKind) -> u8 {
     match kind {
-        StageKind::Line => 0,
-        StageKind::Pocket => 1,
-        StageKind::Mainland => 2,
+        FrontKind::Tracking => 1,
+        FrontKind::Fixed => 2,
     }
 }
 
-/// [`stage_kind_code`]의 반대. 모르는 번호면 `None`이다.
-pub fn stage_kind_from_code(code: u8) -> Option<StageKind> {
+fn decode_front_kind(code: u8) -> Result<FrontKind, DecodeError> {
     match code {
-        0 => Some(StageKind::Line),
-        1 => Some(StageKind::Pocket),
-        2 => Some(StageKind::Mainland),
-        _ => None,
+        1 => Ok(FrontKind::Tracking),
+        2 => Ok(FrontKind::Fixed),
+        _ => Err(DecodeError::Invalid("front kind")),
     }
 }
 
-/// 단계들: 개수 뒤에 단계마다 종류와 줄.
-fn encode_stages(encoder: &mut Encoder, stages: &[Stage]) {
-    encoder.write_len(stages.len());
-    for stage in stages {
-        encoder.u8(stage_kind_code(stage.kind));
-        encode_line(encoder, &stage.provinces);
+impl Task {
+    // 명령 원본과 상태의 대기열을 같은 형식으로 쓴다. 그은 순서를 보존한다.
+    fn encode(&self, e: &mut Encoder) {
+        match self {
+            Self::Front { kind, provinces } => {
+                e.u8(front_kind_code(*kind));
+                encode_line(e, provinces);
+            }
+            Self::Occupy(targets) => {
+                e.u8(3);
+                encode_line(e, targets);
+            }
+            Self::Rally(point) => {
+                e.u8(4);
+                e.u32(point.0);
+            }
+        }
     }
-}
 
-fn decode_stages(d: &mut Decoder<'_>, what: &'static str) -> Result<Vec<Stage>, DecodeError> {
-    // 단계 하나는 적어도 5바이트다(종류 1 + 줄의 길이 4).
-    let count = d.read_len(5)?;
-    let mut stages = Vec::with_capacity(count);
-    for _ in 0..count {
-        let kind = stage_kind_from_code(d.u8()?).ok_or(DecodeError::Invalid(what))?;
-        stages.push(Stage {
-            kind,
-            provinces: decode_line(d)?,
-        });
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        match d.u8()? {
+            code @ (1 | 2) => Ok(Self::Front {
+                kind: decode_front_kind(code)?,
+                provinces: decode_line(d)?,
+            }),
+            3 => Ok(Self::Occupy(decode_line(d)?)),
+            4 => Ok(Self::Rally(ProvinceId(d.u32()?))),
+            _ => Err(DecodeError::Invalid("task kind")),
+        }
     }
-    Ok(stages)
 }
 
 impl State {
@@ -502,15 +494,15 @@ impl State {
                 in_battle: d.bool()?,
             });
         }
-        // 사단 하나는 적어도 55바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 4).
-        let division_count = d.read_len(55)?;
+        // 사단 하나는 적어도 56바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
+        let division_count = d.read_len(56)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군 하나는 적어도 37바이트다(4 + 1 + 4 + 2 + 1 + 1 + 8 + 1 + 4 + 4 + 4 + 1 + 1 + 1).
-        let army_count = d.read_len(37)?;
+        // 군 하나는 전선과 작업이 없고 이름이 비었을 때 27바이트다(4 + 1 + 4 + 2 + 8 + 1 + 1 + 4 + 1 + 1).
+        let army_count = d.read_len(27)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -552,6 +544,7 @@ impl Division {
             progress,
             army,
             post,
+            assignment,
             planning,
         } = self;
         encoder.u32(id.0);
@@ -573,6 +566,7 @@ impl Division {
         encoder.u32(army_code(*army));
         encoder.bool(post.is_some());
         encoder.u32(post.map_or(0, |p| p.0));
+        encoder.u8(assignment_code(*assignment));
         encoder.i32(*planning);
     }
 
@@ -602,6 +596,7 @@ impl Division {
             return Err(DecodeError::Invalid("division post"));
         }
         let post = has_post.then_some(ProvinceId(post));
+        let assignment = decode_assignment(d.u8()?)?;
         let planning = d.i32()?;
         Ok(Division {
             id,
@@ -619,46 +614,50 @@ impl Division {
             progress,
             army,
             post,
+            assignment,
             planning,
         })
     }
 }
 
 impl Army {
-    fn encode(&self, encoder: &mut Encoder) {
+    fn encode(&self, e: &mut Encoder) {
         let Army {
             id,
             faction,
             name,
             commander,
-            executing,
-            mode,
             ready_tick,
             redeploy,
             front,
-            stages,
-            fallback,
-            area,
-            halt,
-            notice,
+            queue,
+            running,
+            wait,
         } = self;
-        encoder.u32(id.0);
-        encoder.u8(faction.get());
-        encoder.str(name);
-        encoder.u16(commander_code(*commander));
-        encoder.u8(execution_code(*executing));
-        encoder.u8(mode_code(*mode));
-        encoder.u64(*ready_tick);
-        encoder.bool(*redeploy);
-        encode_line(encoder, front);
-        encode_stages(encoder, stages);
-        encode_line(encoder, fallback);
-        encoder.bool(area.is_some());
-        if let Some(area) = area {
-            encode_line(encoder, area);
+        e.u32(id.0);
+        e.u8(faction.get());
+        e.str(name);
+        e.u16(commander_code(*commander));
+        e.u64(*ready_tick);
+        e.bool(*redeploy);
+        if let Some(Front {
+            kind,
+            original,
+            current,
+        }) = front
+        {
+            e.u8(front_kind_code(*kind));
+            encode_line(e, original);
+            encode_line(e, current);
+        } else {
+            e.u8(0);
         }
-        encoder.bool(*halt);
-        encoder.u8(notice_code(*notice));
+        e.write_len(queue.len());
+        for task in queue {
+            task.encode(e);
+        }
+        e.bool(*running);
+        e.u8(wait_code(*wait));
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Army, DecodeError> {
@@ -666,36 +665,33 @@ impl Army {
         let faction = FactionId::new(d.u8()?).ok_or(DecodeError::Invalid("army faction"))?;
         let name = d.str()?;
         let commander = CommanderId::new(d.u16()?);
-        let executing =
-            execution_from_code(d.u8()?).ok_or(DecodeError::Invalid("army execution"))?;
-        let mode = mode_from_code(d.u8()?).ok_or(DecodeError::Invalid("army mode"))?;
         let ready_tick = d.u64()?;
         let redeploy = d.bool()?;
-        let front = decode_line(d)?;
-        let stages = decode_stages(d, "army stage kind")?;
-        let fallback = decode_line(d)?;
-        let area = if d.bool()? {
-            Some(decode_line(d)?)
-        } else {
-            None
+        let front = match d.u8()? {
+            0 => None,
+            code => Some(Front {
+                kind: decode_front_kind(code)?,
+                original: decode_line(d)?,
+                current: decode_line(d)?,
+            }),
         };
-        let halt = d.bool()?;
-        let notice = notice_from_code(d.u8()?).ok_or(DecodeError::Invalid("army notice"))?;
+        // 작업마다 종류 1바이트와 칸 수 또는 집결지 4바이트가 필요하다.
+        let count = d.read_len(5)?;
+        let mut queue = Vec::with_capacity(count);
+        for _ in 0..count {
+            queue.push(Task::decode(d)?);
+        }
         Ok(Army {
             id,
             faction,
             name,
             commander,
-            executing,
-            mode,
             ready_tick,
             redeploy,
             front,
-            stages,
-            fallback,
-            area,
-            halt,
-            notice,
+            queue,
+            running: d.bool()?,
+            wait: decode_wait(d.u8()?)?,
         })
     }
 }
@@ -716,29 +712,15 @@ impl Command {
                 encoder.u32(division.0);
                 encoder.u32(destination.0);
             }
-            Order::SetFrontLine { army, provinces }
-            | Order::SetFallbackLine { army, provinces } => {
+            Order::Queue { army, task } => {
                 encoder.u32(army.0);
-                encode_line(encoder, provinces);
-            }
-            Order::SetOffensiveLines { army, lines } => {
-                encoder.u32(army.0);
-                encode_stages(encoder, lines);
-            }
-            Order::SetExecution {
-                army,
-                executing,
-                mode,
-            } => {
-                encoder.u32(army.0);
-                encoder.u8(execution_code(*executing));
-                encoder.u8(mode_code(*mode));
+                task.encode(encoder);
             }
             Order::SetCommander { army, commander } => {
                 encoder.u32(army.0);
                 encoder.u16(commander_code(*commander));
             }
-            Order::CancelOrders { army } => encoder.u32(army.0),
+            Order::Start { army } | Order::CancelOrders { army } => encoder.u32(army.0),
         }
     }
 
@@ -750,29 +732,18 @@ impl Command {
                 division: DivisionId(d.u32()?),
                 destination: ProvinceId(d.u32()?),
             },
-            2 => Order::SetFrontLine {
+            2 => Order::Queue {
                 army: ArmyId(d.u32()?),
-                provinces: decode_line(d)?,
+                task: Task::decode(d)?,
             },
-            3 => Order::SetOffensiveLines {
+            3 => Order::Start {
                 army: ArmyId(d.u32()?),
-                lines: decode_stages(d, "command stage kind")?,
             },
-            4 => Order::SetFallbackLine {
-                army: ArmyId(d.u32()?),
-                provinces: decode_line(d)?,
-            },
-            5 => Order::SetExecution {
-                army: ArmyId(d.u32()?),
-                executing: execution_from_code(d.u8()?)
-                    .ok_or(DecodeError::Invalid("command execution"))?,
-                mode: mode_from_code(d.u8()?).ok_or(DecodeError::Invalid("command mode"))?,
-            },
-            6 => Order::SetCommander {
+            4 => Order::SetCommander {
                 army: ArmyId(d.u32()?),
                 commander: CommanderId::new(d.u16()?),
             },
-            7 => Order::CancelOrders {
+            5 => Order::CancelOrders {
                 army: ArmyId(d.u32()?),
             },
             _ => return Err(DecodeError::Invalid("command kind")),
@@ -929,6 +900,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
     }
     e.i64(i64::from(*vision_range));
     let OperationRules {
+        max_queued,
         army_size,
         order_delay,
         planning_max,
@@ -936,6 +908,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         planning_decay,
         modes,
     } = operations;
+    e.u32(*max_queued);
     e.i64(*army_size);
     e.u64(*order_delay);
     e.i64(*planning_max);

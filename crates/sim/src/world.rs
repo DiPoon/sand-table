@@ -167,6 +167,8 @@ pub struct Rules {
 /// 작전 계층의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationRules {
+    /// 현재 명령을 제외한 후속 예약 한도.
+    pub max_queued: u32,
     /// 군 하나가 온전히 지휘하는 사단 수. 넘으면 지휘관의 효과가 비율만큼 준다(§5.7).
     pub army_size: i64,
     /// 선이나 실행을 바꾼 뒤 군이 따르기 시작할 때까지의 틱(§5.8).
@@ -177,11 +179,11 @@ pub struct OperationRules {
     pub planning_gain: i64,
     /// 계획 보너스가 하루에 주는 양(‰/일).
     pub planning_decay: i64,
-    /// 실행 방식마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
+    /// 지휘관 성향마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
 }
 
-/// 실행 방식 하나의 문턱(‰). operations-plan.md §5.5.
+/// 지휘관 성향 하나의 문턱(‰). operations-plan.md §5.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeThreshold {
     /// 조직력 ÷ 최대 조직력의 최솟값(‰).
