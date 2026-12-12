@@ -21,8 +21,11 @@ use crate::room::ClientId;
 use crate::room_loop::RoomHandle;
 use crate::session;
 
-/// 받는 메시지 하나의 최대 크기. 클라이언트가 보내는 메시지는 모두 작다.
-const READ_LIMIT: usize = 64 << 10;
+/// 가장 큰 지도의 전체를 한 번에 칠할 수 있게 한다. 프로빈스 ID 하나는 최대
+/// 5바이트의 varint다. 작은 지도에서는 기존 한도를 유지한다.
+fn read_limit(provinces: usize) -> usize {
+    (64 << 10).max(provinces.saturating_mul(5).saturating_add(64))
+}
 
 /// 서버가 여는 방 하나와, 그 방의 클라이언트에 보낼 정적 데이터.
 #[derive(Debug)]
@@ -74,7 +77,15 @@ pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
 
 async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> Response {
     // 아무 출처(origin)나 받는다. 쿠키로 하는 인증이 없어서 지킬 것이 없다.
-    ws.max_message_size(READ_LIMIT)
+    let provinces = server
+        .rooms
+        .values()
+        .map(|room| room.static_data.provinces.len())
+        .max()
+        .unwrap_or_default();
+    let limit = read_limit(provinces);
+    ws.max_message_size(limit)
+        .max_frame_size(limit)
         .on_upgrade(move |socket| session::run(socket, server))
 }
 
@@ -153,4 +164,26 @@ async fn no_cache_page(request: Request, next: Next) -> Response {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pb, read_limit};
+    use prost::Message;
+
+    #[test]
+    fn a_large_fill_fits_in_one_message() {
+        let order = sim::Order::Queue {
+            army: sim::ArmyId(1),
+            task: sim::Task::Occupy((25_000..50_000).map(sim::ProvinceId).collect()),
+        };
+        let msg = pb::ClientMessage {
+            msg: Some(pb::client_message::Msg::Command(pb::Command {
+                client_seq: u32::MAX,
+                cmd: Some(proto::convert::order_message(&order)),
+            })),
+        };
+        assert!(msg.encoded_len() > read_limit(100));
+        assert!(msg.encoded_len() <= read_limit(50_000));
+    }
 }

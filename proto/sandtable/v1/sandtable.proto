@@ -104,6 +104,7 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
+  repeated Command pending_army_commands = 5; // Own accepted army orders for the next tick, in receipt order. No client_seq.
 }
 
 message StaticData {

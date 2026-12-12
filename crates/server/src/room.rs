@@ -615,6 +615,13 @@ impl Room {
             faction,
             token,
             status: self.status(),
+            pending_army_commands: self
+                .queue
+                .iter()
+                .map(|q| &q.command)
+                .filter(|c| c.faction == faction && c.order.army().is_some())
+                .map(|c| c.order.clone())
+                .collect(),
         };
         self.send(index, welcome);
         self.send(index, Outgoing::Snapshot(view));

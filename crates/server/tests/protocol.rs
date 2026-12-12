@@ -147,6 +147,7 @@ struct Player {
     token: String,
     faction: u32,
     static_data: Option<pb::StaticData>,
+    pending: Vec<pb::Command>,
     view: Option<View>,
     status: Option<pb::MatchStatus>,
     results: BTreeMap<u32, pb::CommandResult>,
@@ -196,6 +197,7 @@ impl Player {
             token: String::new(),
             faction: 0,
             static_data: None,
+            pending: Vec::new(),
             view: None,
             status: None,
             results: BTreeMap::new(),
@@ -236,6 +238,7 @@ impl Player {
                 self.token = welcome.session_token;
                 self.faction = welcome.faction_id;
                 self.static_data = welcome.r#static;
+                self.pending = welcome.pending_army_commands;
                 self.status = welcome.status;
             }
             Msg::Snapshot(snapshot) => self.view = Some(view_from_message(&snapshot).unwrap()),
@@ -599,6 +602,26 @@ async fn operations_over_the_wire() {
         i32::from(pb::RejectReason::PlanFull)
     );
     assert!(a.view.as_ref().unwrap().armies[0].front.is_none());
+    // 일시정지 중 재접속해도 적용 전 계획만 따로 온다. 상대에게는 노출하지 않는다.
+    let mut other = Player::dial(&url, "crimson", &b.token).await;
+    other.pump("other snapshot", |p| p.view.is_some()).await;
+    assert!(other.pending.is_empty());
+    let mut b = other;
+    let mut fresh = Player::dial(&url, "azure", &a.token).await;
+    fresh.pump("pending snapshot", |p| p.view.is_some()).await;
+    assert_eq!(fresh.view, a.view);
+    assert_eq!(fresh.pending.len(), tasks.len() + 1);
+    assert!(fresh.pending.iter().all(|cmd| cmd.client_seq == 0));
+    let restored = fresh
+        .pending
+        .iter()
+        .map(|cmd| proto::convert::order_from_message(cmd).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        restored[1..],
+        tasks.iter().cloned().map(queue).collect::<Vec<_>>()
+    );
+    let mut a = fresh;
     a.send(pause(false)).await;
     a.pump("the front", |p| {
         p.view.as_ref().unwrap().armies[0].front.is_some()
@@ -628,6 +651,7 @@ async fn operations_over_the_wire() {
         .pump("snapshot of waiting plan", |p| p.view.is_some())
         .await;
     assert_eq!(fresh.view, a.view);
+    assert!(fresh.pending.is_empty());
     let mut a = fresh;
 
     a.send(order(11, &start)).await;
@@ -744,6 +768,7 @@ async fn refusals_before_joining() {
             token: String::new(),
             faction: 0,
             static_data: None,
+            pending: Vec::new(),
             view: None,
             status: None,
             results: BTreeMap::new(),

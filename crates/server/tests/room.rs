@@ -312,6 +312,12 @@ fn rejects_an_old_match_before_repairing_its_tail() {
         .unwrap();
     let before = std::fs::read(&path).unwrap();
     assert!(matches!(
+        persist::CommandLog::open(&path),
+        Err(persist::PersistError::SimVersion { .. })
+    ));
+    assert_eq!(persist::read_header(&path).unwrap(), header);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(matches!(
         persist::verify_dir(world.clone(), dir.path()),
         Err(persist::PersistError::SimVersion { .. })
     ));

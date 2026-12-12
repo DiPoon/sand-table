@@ -151,6 +151,9 @@ pub struct Welcome {
     pub r#static: ::core::option::Option<StaticData>,
     #[prost(message, optional, tag="4")]
     pub status: ::core::option::Option<MatchStatus>,
+    /// Own accepted army orders for the next tick, in receipt order. No client_seq.
+    #[prost(message, repeated, tag="5")]
+    pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaticData {
