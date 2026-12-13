@@ -55,6 +55,7 @@ export interface Province {
   state: number; // state ID, 0 = none
   vp: number; // victory points
   coast: boolean; // land touching the sea or the edge of the map
+  polygon: number[]; // indices into geometry.vertices, without a repeated closing vertex
 }
 
 export const RIVER_NONE = 0;
@@ -113,6 +114,8 @@ export class StaticInfo {
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
   readonly provinces: Province[];
+  /** Shared vertices and nominal spacing in km. Hand-authored maps may have sites only. */
+  readonly geometry?: { spacing: number; vertices: { x: number; y: number }[] };
   readonly edges: Edge[];
   readonly factions: Faction[];
   readonly states: MapState[];
@@ -156,7 +159,14 @@ export class StaticInfo {
       state: p.state,
       vp: p.vp,
       coast: p.coast,
+      polygon: [...p.polygon],
     }));
+    if (s.geometry) {
+      this.geometry = {
+        spacing: s.geometry.spacing,
+        vertices: s.geometry.vertices.map(({ x, y }) => ({ x: x / 1024, y: y / 1024 })),
+      };
+    }
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river, rail: e.rail }));
     // The wire carries the capital as province ID + 1, so that a missing field means none.
     this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name, capital: f.capital - 1 }));

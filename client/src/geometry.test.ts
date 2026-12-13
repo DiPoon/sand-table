@@ -1,9 +1,10 @@
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import {
   Camera,
   dist,
+  geometryFor,
   MapGeometry,
   maxCellPx,
   networkWeights,
@@ -40,7 +41,7 @@ function scatter(n: number, seed: number): Point[] {
 
 describe("MapGeometry", () => {
   it("cuts a grid into equal squares inside a margin of half the spacing", () => {
-    const g = new MapGeometry(grid);
+    const g = geometryFor(new StaticInfo(create(StaticDataSchema, { provinces: grid })));
     expect(g.bounds).toEqual({ x0: 50, y0: 50, x1: 450, y1: 450 });
     expect(g.cells).toHaveLength(16);
     for (const c of g.cells) expect(area(c)).toBeCloseTo(10000, 6);
@@ -132,6 +133,64 @@ describe("MapGeometry", () => {
     const g = new MapGeometry([{ x: 10, y: 20 }]);
     expect(g.cells[0].length).toBe(4);
     expect(g.find({ x: 10, y: 20 })).toBe(0);
+  });
+});
+
+describe("server polygons", () => {
+  // The left cell juts past the bisector at x = 4. The middle one is concave,
+  // and its right neighbour is water with no movement edge.
+  const data = create(StaticDataSchema, {
+    geometry: {
+      spacing: 5,
+      vertices: [
+        [-2049, -1024], [3072, -1024], [10240, -1024], [16384, -1024],
+        [6145, 4096],
+        [-2049, 10240], [3072, 10240], [10240, 10240], [16384, 10240],
+      ].map(([x, y]) => ({ x, y })),
+    },
+    terrains: [{ passable: true }, { passable: false }],
+    provinces: [
+      { x: 0, y: 4, polygon: [0, 1, 4, 6, 5] },
+      { x: 8, y: 4, polygon: [1, 2, 7, 6, 4] },
+      { x: 14, y: 4, polygon: [2, 3, 8, 7], terrain: 1 },
+    ],
+    edges: [{ a: 0, b: 1, distance: 8n }],
+  });
+  const st = new StaticInfo(fromBinary(StaticDataSchema, toBinary(StaticDataSchema, data)));
+  const g = geometryFor(st);
+  const tip = { x: 6 + 1 / 1024, y: 4 };
+
+  it("preserves the fixed-point vertices, polygon order and every side including the coast", () => {
+    expect(g.typical).toBe(5);
+    expect(g.bounds).toEqual({ x0: -2 - 1 / 1024, y0: -1, x1: 16, y1: 10 });
+    expect(g.cells[0]).toHaveLength(5);
+    expect(g.cells[0][2]).toEqual(tip);
+    expect(g.cells[0][2]).toBe(g.cells[1][4]);
+    expect(g.borders.filter((s) => s.q < 0)).toHaveLength(8);
+    expect(g.borders.filter((s) => s.q >= 0)).toEqual(expect.arrayContaining([
+      { p: 0, q: 1, a: { x: 3, y: -1 }, b: tip },
+      { p: 0, q: 1, a: tip, b: { x: 3, y: 10 } },
+      { p: 1, q: 2, a: { x: 10, y: -1 }, b: { x: 10, y: 10 } },
+    ]));
+    expect(g.borders).toHaveLength(11);
+  });
+
+  it("hits the displayed cell on each side of the moved border and includes the rim", () => {
+    expect(g.find({ x: 5, y: 4 })).toBe(0);
+    expect(g.find({ x: 5, y: 0 })).toBe(1);
+    expect(g.find(tip)).toBe(0);
+    expect(g.find({ x: tip.x + 1 / 1024, y: 4 })).toBe(1);
+    expect(g.find({ x: 16, y: 10 })).toBe(2);
+    expect(g.find({ x: 16, y: 10 + 1 / 1024 })).toBe(-1);
+  });
+
+  it("counts a narrow visit even when both endpoints are in one cell, skipping a mere touch", () => {
+    const up = (x: number) => g.crossed({ x, y: 9 }, { x, y: 0 });
+    expect(up(6)).toEqual([1, 0, 1]);
+    expect(up(tip.x)).toEqual([1]);
+    expect(up(10)).toEqual([1]);
+    expect(g.crossed({ x: -4, y: 4 }, { x: 18, y: 4 })).toEqual([-1, 0, 1, 2, -1]);
+    expect(g.crossed({ x: 15, y: 9 }, { x: 0, y: 0 })).toEqual([2, 1, 0]);
   });
 });
 

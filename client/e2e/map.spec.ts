@@ -18,7 +18,7 @@ async function viewDrawn(page: Page) {
   });
 }
 
-test("the client's cells touch exactly where the server's provinces are adjacent", async ({ page, request }) => {
+test("the final shared polygons match all land edges and meet the minimum border length", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("mapper");
@@ -27,28 +27,46 @@ test("the client's cells touch exactly where the server's provinces are adjacent
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
 
   const r = await page.evaluate(() => {
-    const g = (window as any).sandtable;
-    const st = g.store.static;
-    const geo = g.geometry;
-    const passable = (i: number) => st.terrains[st.provinces[i].terrain].passable;
-    const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
-    const edges = new Set<string>(st.edges.map((e: any) => key(e.a, e.b)));
-    const border = new Map<string, number>();
-    for (const b of geo.borders) {
-      if (b.q >= 0) border.set(key(b.p, b.q), Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y));
+    const st = window.sandtable.store.static!;
+    const geo = window.sandtable.geometry!;
+    if (!st.geometry) throw new Error("generated map has no polygons");
+    const { spacing, vertices } = st.geometry;
+    const vertexId = new Map(vertices.map((v, i) => [v, i]));
+    const key = (a: number, b: number) => a < b ? `${a},${b}` : `${b},${a}`;
+    const edges = new Set(st.edges.map((e) => key(e.a, e.b)));
+    const land = new Set<string>();
+    const sides = new Set<string>();
+    const invalid: string[] = [];
+    for (const p of st.provinces) {
+      const cell = geo.cells[p.id];
+      if (p.polygon.length < 3 || p.polygon.length !== cell.length ||
+          p.polygon.some((v, k) => vertices[v] !== cell[k])) invalid.push(`polygon ${p.id}`);
+      if (geo.find(p) !== p.id) invalid.push(`site ${p.id}`);
+      p.polygon.forEach((v, k, ids) => sides.add(`${p.id}:${v}-${ids[(k + 1) % ids.length]}`));
     }
-    // Every edge is a shared border on screen, and every land border longer
-    // than a corner is an edge. The generator's threshold is spacing / 40,
-    // 1 km for the committed map's 40 km; these are half and 1.5 times that.
-    const missing = [...edges].filter((k) => !((border.get(k) ?? 0) > 0.5));
-    const extra = [...border].filter(([k, len]) => {
-      const [a, b] = k.split(",").map(Number);
-      return passable(a) && passable(b) && len > 1.5 && !edges.has(k);
-    });
-    return { provinces: st.provinces.length, states: st.states.length, edges: edges.size, missing, extra: extra.map(([k]) => k) };
+    const { x0, x1, y0, y1 } = geo.bounds;
+    for (const { p, q, a, b } of geo.borders) {
+      const i = vertexId.get(a), j = vertexId.get(b);
+      if (!sides.delete(`${p}:${i}-${j}`)) invalid.push(`side ${p}:${i}-${j}`);
+      if (q < 0) {
+        if (!(a.x === b.x && (a.x === x0 || a.x === x1)) &&
+            !(a.y === b.y && (a.y === y0 || a.y === y1))) invalid.push(`rim ${i}-${j}`);
+        continue;
+      }
+      if (!sides.delete(`${q}:${j}-${i}`)) invalid.push(`side ${q}:${j}-${i}`);
+      // The final shared segment, including water, must be at least spacing / 40 km.
+      const dx = BigInt((a.x - b.x) * 1024), dy = BigInt((a.y - b.y) * 1024);
+      if (40n ** 2n * (dx * dx + dy * dy) < BigInt(spacing * 1024) ** 2n) invalid.push(`short ${i}-${j}`);
+      if (st.passable(p) && st.passable(q)) land.add(key(p, q));
+    }
+    const missing = [...edges].filter((k) => !land.has(k));
+    const extra = [...land].filter((k) => !edges.has(k));
+    return { provinces: st.provinces.length, states: st.states.length, edges: edges.size, invalid, sides: [...sides], missing, extra };
   });
   console.log(`${r.provinces} provinces, ${r.states} states, ${r.edges} edges`);
   expect(r.provinces).toBeGreaterThan(1000);
+  expect(r.invalid).toEqual([]);
+  expect(r.sides).toEqual([]);
   expect(r.missing).toEqual([]);
   expect(r.extra).toEqual([]);
 });
