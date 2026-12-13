@@ -21,12 +21,14 @@ use sim::World;
 
 mod error;
 mod files;
+mod geometry;
 mod keys;
 mod map;
 mod rules;
 mod scenario;
 
 pub use error::LoadError;
+pub use geometry::validate_geometry;
 
 /// 맵이 담을 수 있는 주의 수. 주 번호 0이 "없음"이었고 번호가 `u16`이라 65,535개다.
 pub const MAX_STATES: usize = 65_535;

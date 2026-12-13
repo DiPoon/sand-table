@@ -117,6 +117,17 @@ message StaticData {
   repeated State states = 7;         // state ID = index + 1; 0 = none
   repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
   uint32 max_queued = 9; // tasks allowed in addition to the head
+  MapGeometry geometry = 10; // present for maps with authoritative polygons
+}
+
+message Point {
+  sint32 x = 1; // 1/1024 km
+  sint32 y = 2;
+}
+
+message MapGeometry {
+  uint32 spacing = 1; // km
+  repeated Point vertices = 2;
 }
 
 // Sits at the head of an army. Ratios are permille.
@@ -161,6 +172,7 @@ message Province {
   bool hub = 6; // supply hub
   uint32 state = 7; // state ID, 0 = none
   int32 vp = 8; // victory points
+  repeated uint32 polygon = 10; // indices into MapGeometry.vertices, implicit closing edge
   bool coast = 9; // land touching the sea or the edge of the map
 }
 

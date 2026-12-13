@@ -167,6 +167,7 @@ pub fn empty_world(scenario: &str) -> World {
         terrains: Vec::from([plains()]),
         unit_types: Vec::from([infantry()]),
         provinces: Vec::new(),
+        geometry: None,
         regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),

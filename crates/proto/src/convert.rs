@@ -34,6 +34,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         terrains,
         unit_types,
         provinces,
+        geometry,
         regions,
         factions,
         initial_control: _, // 지금의 통제는 뷰가 싣는다
@@ -53,7 +54,25 @@ pub fn static_data(world: &World) -> pb::StaticData {
         data_hash: world.data_hash().0.to_vec(),
         terrains: terrains.iter().map(terrain_message).collect(),
         unit_types: unit_types.iter().map(unit_type_message).collect(),
-        provinces: provinces.iter().map(province_message).collect(),
+        geometry: geometry.as_ref().map(|shape| pb::MapGeometry {
+            spacing: shape.spacing,
+            vertices: shape
+                .vertices
+                .iter()
+                .map(|&[x, y]| pb::Point { x, y })
+                .collect(),
+        }),
+        provinces: provinces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut message = province_message(p);
+                if let Some(shape) = geometry {
+                    message.polygon.clone_from(&shape.polygons[i]);
+                }
+                message
+            })
+            .collect(),
         edges,
         factions: factions.iter().map(faction_message).collect(),
         states: regions.iter().map(region_message).collect(),
@@ -281,6 +300,7 @@ fn province_message(province: &Province) -> pb::Province {
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
     } = province;
     pb::Province {
+        polygon: Vec::new(),
         key: key.clone(),
         name: name.clone(),
         terrain: u32::from(terrain.0),

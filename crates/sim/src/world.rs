@@ -239,6 +239,24 @@ pub struct InitialDivision {
     pub army: Option<ArmyId>,
 }
 
+/// 생성기가 확정한 지도. 구형 지도에는 없으며, 시뮬레이션은 언제나 맵의 간선만 사용한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapGeometry {
+    /// 생성 간격(km).
+    pub spacing: u32,
+    /// 공유 꼭짓점 좌표(1/1024 km).
+    pub vertices: Vec<[i32; 2]>,
+    /// 프로빈스 번호 순의 다각형. 화면에서 시계 방향으로 꼭짓점 번호를 나열한다.
+    pub polygons: Vec<Vec<u32>>,
+}
+
+impl MapGeometry {
+    /// 꼭짓점 좌표에서 1km에 해당하는 단위 수.
+    pub const SUBUNITS: i64 = 1024;
+    /// 생성 간격을 이 수로 나눈 값이 공유 경계의 최소 길이다.
+    pub const BORDER_SHARE: i128 = 40;
+}
+
 /// 판이 만들어진 뒤로 바뀌지 않는 모든 것(state.md §1의 정적 데이터).
 ///
 /// 각 `Vec`은 번호로 찾는다. 프로빈스, 지형, 유닛 타입은 번호가 곧 칸 번호이고, 주와
@@ -255,6 +273,8 @@ pub struct World {
     pub unit_types: Vec<UnitType>,
     /// 프로빈스. 키의 사전순.
     pub provinces: Vec<Province>,
+    /// 생성기가 확정한 경계와 꼭짓점.
+    pub geometry: Option<MapGeometry>,
     /// 주. 키의 사전순. 주가 없는 맵이면 비어 있다.
     pub regions: Vec<Region>,
     /// 진영. 키의 사전순.

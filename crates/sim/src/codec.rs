@@ -767,6 +767,7 @@ impl World {
             terrains,
             unit_types,
             provinces,
+            geometry,
             regions,
             factions,
             initial_control,
@@ -857,6 +858,20 @@ impl World {
             e.u8(faction.get());
             e.str(name);
             e.u16(commander_code(*commander));
+        }
+        if let Some(shape) = geometry {
+            e.u32(shape.spacing);
+            e.write_len(shape.vertices.len());
+            for &[x, y] in &shape.vertices {
+                e.i32(x);
+                e.i32(y);
+            }
+            for cell in &shape.polygons {
+                e.write_len(cell.len());
+                for &v in cell {
+                    e.u32(v);
+                }
+            }
         }
         Hash::of(&e.into_bytes())
     }

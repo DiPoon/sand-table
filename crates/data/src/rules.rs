@@ -47,6 +47,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         terrains,
         unit_types,
         provinces: Vec::new(),
+        geometry: None,
         regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),

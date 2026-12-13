@@ -118,6 +118,7 @@ fn committed_scenarios_fill_every_field() {
             terrains,
             unit_types,
             provinces,
+            geometry,
             regions,
             factions,
             initial_control,
@@ -126,6 +127,9 @@ fn committed_scenarios_fill_every_field() {
             armies,
         } = scenario(name);
         mark("scenario", !scenario_name.is_empty());
+        if let Some(shape) = geometry {
+            assert_eq!(shape.polygons.len(), provinces.len());
+        }
 
         let Rules {
             roll_min,

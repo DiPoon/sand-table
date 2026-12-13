@@ -146,6 +146,7 @@ pub(crate) struct UnitFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct MapFile {
+    pub geometry: Option<GeometryFile>,
     pub provinces: Vec<ProvinceFile>,
     /// `[a, b, 거리(km)]`. 양방향 간선 하나.
     pub edges: Vec<(String, String, i64)>,
@@ -154,6 +155,14 @@ pub(crate) struct MapFile {
     pub rivers: Vec<(String, String, RiverFile)>,
     /// `[a, b, 등급]`: 간선 a-b를 따라 놓인 철도.
     pub railways: Vec<(String, String, i64)>,
+}
+
+/// 생성기가 후처리한 다각형의 공유 꼭짓점.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GeometryFile {
+    pub spacing: u32,
+    pub vertices: Vec<[i32; 2]>,
 }
 
 /// 맵의 프로빈스 하나.
@@ -168,6 +177,7 @@ pub(crate) struct ProvinceFile {
     /// 구조체의 `#[serde(default)]`는 빠진 필드를 기본값으로 채운다. 좌표는 빠지면 (0, 0)이
     /// 되어 버리므로 `Option`으로 읽고, 빠졌으면 `map` 모듈이 거부한다.
     pub pos: Option<[i32; 2]>,
+    pub polygon: Vec<u32>,
     pub hub: bool,
     /// 바다나 지도의 끝과 맞닿은 육지(attack-lines-plan.md §5.10). 적지 않으면 거짓이다.
     pub coast: bool,

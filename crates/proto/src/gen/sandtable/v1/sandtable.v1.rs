@@ -182,6 +182,25 @@ pub struct StaticData {
     /// tasks allowed in addition to the head
     #[prost(uint32, tag="9")]
     pub max_queued: u32,
+    /// present for maps with authoritative polygons
+    #[prost(message, optional, tag="10")]
+    pub geometry: ::core::option::Option<MapGeometry>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Point {
+    /// 1/1024 km
+    #[prost(sint32, tag="1")]
+    pub x: i32,
+    #[prost(sint32, tag="2")]
+    pub y: i32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MapGeometry {
+    /// km
+    #[prost(uint32, tag="1")]
+    pub spacing: u32,
+    #[prost(message, repeated, tag="2")]
+    pub vertices: ::prost::alloc::vec::Vec<Point>,
 }
 /// Sits at the head of an army. Ratios are permille.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -260,6 +279,9 @@ pub struct Province {
     /// victory points
     #[prost(int32, tag="8")]
     pub vp: i32,
+    /// indices into MapGeometry.vertices, implicit closing edge
+    #[prost(uint32, repeated, tag="10")]
+    pub polygon: ::prost::alloc::vec::Vec<u32>,
     /// land touching the sea or the edge of the map
     #[prost(bool, tag="9")]
     pub coast: bool,
