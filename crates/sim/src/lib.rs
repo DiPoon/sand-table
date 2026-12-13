@@ -42,6 +42,7 @@ pub mod codec;
 pub mod command;
 pub mod engine;
 pub mod id;
+pub mod objectives;
 pub mod state;
 pub mod world;
 
