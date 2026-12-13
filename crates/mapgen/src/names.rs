@@ -266,7 +266,11 @@ mod tests {
             name: "lakes".to_string(),
             seed: 1,
             land: 1,
-            spacing: 40,
+            geometry: sim::world::MapGeometry {
+                spacing: 40,
+                vertices: Vec::new(),
+                polygons: Vec::new(),
+            },
             width: 100,
             height: 100,
             provinces: terrains.map(province).to_vec(),

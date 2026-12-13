@@ -106,11 +106,11 @@ fn spacing_limits() {
 /// 간격을 정하지 않으면 40km, 규칙이 그보다 적게 허락하면 그만큼이다.
 #[test]
 fn default_spacing_follows_the_rules() {
-    assert_eq!(common::make(&small()).spacing, DEFAULT_SPACING);
+    assert_eq!(common::make(&small()).geometry.spacing, DEFAULT_SPACING);
     let mut short = common::rules();
     short.supply_max_range = 239; // 39.8km를 허락한다: 정수로 39
     assert_eq!(short.max_spacing(), 39);
-    assert_eq!(generate(&small(), &short).unwrap().spacing, 39);
+    assert_eq!(generate(&small(), &short).unwrap().geometry.spacing, 39);
     let error = generate(
         &Options {
             spacing: Some(DEFAULT_SPACING),

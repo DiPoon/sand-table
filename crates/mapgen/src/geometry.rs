@@ -1,4 +1,4 @@
-//! 정수 좌표의 기하: 점, 거리, 방향 판정, 외접원 판정, 외심.
+//! 정수 좌표의 기하: 점, 거리, 방향 판정, 외접원 판정.
 //!
 //! 모든 판정은 정수로 정확히 계산한다. 좌표는 km 단위의 정수이고 맵의 크기가 수십만 km를
 //! 넘지 않으므로(2^20 아래), 방향 판정은 `i64`, 외접원 판정은 `i128`에 넉넉히 들어간다.
@@ -68,46 +68,11 @@ pub fn in_circumcircle(a: Point, b: Point, c: Point, p: Point) -> bool {
     det > 0
 }
 
-/// 외심(Voronoi 꼭짓점)을 고정소수점으로 잴 때의 눈금: 1km를 1,024로 나눈다.
-pub const SUBUNITS: i64 = 1024;
-
-/// 외심의 좌표. km의 [`SUBUNITS`]분의 1 단위다. 납작한 삼각형의 외심은 맵에서 아주 멀리
-/// 있을 수 있어서 넓은 정수(`i128`)에 담는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Center {
-    /// 가로 좌표(km / [`SUBUNITS`]).
-    pub x: i128,
-    /// 세로 좌표(km / [`SUBUNITS`]).
-    pub y: i128,
-}
-
-/// 삼각형 `a, b, c`의 외심. 가장 가까운 눈금으로 반올림한다. 세 점이 한 직선 위에 있으면
-/// 외심이 없으므로 `None`이다.
-///
-/// 외심은 분자와 분모가 정수인 분수(유리수)다. 분수 그대로는 두 외심 사이의 거리를
-/// 계산할 때 수가 너무 커지므로, 1km의 1,024분의 1 눈금으로 반올림해 둔다. 쓰는 곳은
-/// "두 셀의 경계가 얼마나 긴가"를 간격의 1/40(5km 간격에서 125m)과 견주는 것뿐이라
-/// 이 눈금이면 넉넉하다.
-pub fn circumcenter(a: Point, b: Point, c: Point) -> Option<Center> {
-    let wide = i128::from;
-    let d = 2 * wide(orientation(a, b, c));
-    if d == 0 {
-        return None;
-    }
-    // 계산을 a를 원점으로 옮겨서 한다. 수가 작아지고, 마지막에 a를 더한다.
-    let (bx, by) = (wide(b.x - a.x), wide(b.y - a.y));
-    let (cx, cy) = (wide(c.x - a.x), wide(c.y - a.y));
-    let b2 = bx * bx + by * by;
-    let c2 = cx * cx + cy * cy;
-    let unit = wide(SUBUNITS);
-    Some(Center {
-        x: wide(a.x) * unit + divide_rounded((cy * b2 - by * c2) * unit, d),
-        y: wide(a.y) * unit + divide_rounded((bx * c2 - cx * b2) * unit, d),
-    })
-}
+/// 경계의 좌표를 잴 때는 1km를 1,024로 나눈다.
+pub const SUBUNITS: i64 = sim::world::MapGeometry::SUBUNITS;
 
 /// `n / d`를 가장 가까운 정수로(한가운데는 0에서 먼 쪽으로). `d`는 0이 아니어야 한다.
-fn divide_rounded(n: i128, d: i128) -> i128 {
+pub(crate) fn divide_rounded(n: i128, d: i128) -> i128 {
     let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
     if n >= 0 {
         (2 * n + d) / (2 * d)
@@ -157,29 +122,6 @@ mod tests {
             "on the circle is not inside"
         );
         assert!(!in_circumcircle(a, b, c, pt(5, 5)));
-    }
-
-    #[test]
-    fn circumcenters() {
-        let unit = i128::from(SUBUNITS);
-        let c = circumcenter(pt(0, 0), pt(4, 0), pt(0, 4)).unwrap();
-        assert_eq!(
-            c,
-            Center {
-                x: 2 * unit,
-                y: 2 * unit
-            }
-        );
-        // (0,0), (3,0), (0,1): 중심 (1.5, 0.5).
-        let c = circumcenter(pt(0, 0), pt(3, 0), pt(0, 1)).unwrap();
-        assert_eq!(
-            c,
-            Center {
-                x: 3 * unit / 2,
-                y: unit / 2
-            }
-        );
-        assert_eq!(circumcenter(pt(0, 0), pt(1, 1), pt(2, 2)), None);
     }
 
     #[test]

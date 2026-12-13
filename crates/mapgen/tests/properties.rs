@@ -204,13 +204,26 @@ fn every_faction_starts_with_the_same_divisions_and_reserves() {
 /// 진영마다 군 셋이고, 군마다 보병 일곱, 돌파 하나, 기갑 둘이다(operations-plan.md §5.1,
 /// m2-plan.md §10). 국경의 사단(보병과 돌파)은 국경을 따라 줄 세운 순서로 끊으므로, 한 군의
 /// 국경 사단은 국경의 덩어리 하나에 서고 덩어리가 끝나는 곳에서만 다음 덩어리로 넘어간다.
-/// 기본 맵에서 국경이 한 덩어리인 진영은 군마다 이어진 구간에 서고, 두 덩어리인 진영(23칸과
-/// 11칸)은 한 군이 덩어리 둘에 걸친다.
+/// 기본 맵은 두 진영 모두 국경이 한 덩어리다. 5km 간격에서는 첫 진영의 국경이 두
+/// 덩어리여서 한 군만 두 덩어리에 걸친다.
 #[test]
 fn armies_split_the_border_into_stretches() {
     let map = common::make(&Options::default());
     let world = common::load(&map);
     assert_eq!(world.armies.len(), map.factions.len() * ARMIES_EACH);
+    assert_eq!(spans_of(&map), [(1, 1); 6]);
+
+    let dense = common::make(&Options {
+        spacing: Some(5),
+        ..Options::default()
+    });
+    assert_eq!(
+        spans_of(&dense),
+        [(2, 1), (2, 1), (2, 2), (1, 1), (1, 1), (1, 1)]
+    );
+}
+
+fn spans_of(map: &mapgen::Map) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     for (a, army) in map.armies.iter().enumerate() {
         let of = |unit| {
@@ -264,7 +277,7 @@ fn armies_split_the_border_into_stretches() {
         spans.push((pieces, touched.len()));
     }
     // (국경의 덩어리 수, 그 군의 보병이 선 덩어리 수)
-    assert_eq!(spans, [(1, 1), (1, 1), (1, 1), (2, 2), (2, 1), (2, 1)]);
+    spans
 }
 
 #[test]
@@ -350,56 +363,5 @@ fn lone_hubs_are_told() {
             lone,
             "land {land}, spacing {spacing:?}: {warning:?}"
         );
-    }
-}
-
-/// 모서리보다 긴 경계를 맞댄 두 육지는 어느 간격에서나 이웃이다: 기준(간격의 1/40)이 셀의
-/// 크기를 따른다. 그리고 그보다 짧은 경계의 간선은 없다.
-#[test]
-fn borders_scale_with_spacing() {
-    use mapgen::delaunay::triangulate;
-    use mapgen::geometry::{SUBUNITS, circumcenter};
-    let top = common::rules().max_spacing();
-    for spacing in [5, 20, top] {
-        let map = common::make(&Options {
-            seed: 3,
-            land: 200,
-            spacing: Some(spacing),
-            ..Options::default()
-        });
-        let points: Vec<_> = map.provinces.iter().map(|p| p.at).collect();
-        let tri = triangulate(&points).unwrap();
-        let center = |t: usize| {
-            let [a, b, c] = tri.triangles[t].map(|i| points[i]);
-            circumcenter(a, b, c).unwrap()
-        };
-        let (mut long, mut short_but_over_a_km) = (0, 0);
-        for t in 0..tri.triangles.len() {
-            for k in 0..3 {
-                let Some(o) = tri.neighbors[t][k].filter(|&o| o > t) else {
-                    continue;
-                };
-                let (a, b) = tri.edge(t, k);
-                if !(map.provinces[a].terrain.is_land() && map.provinces[b].terrain.is_land()) {
-                    continue;
-                }
-                let (p, q) = (center(t), center(o));
-                let length2 = (p.x - q.x).pow(2) + (p.y - q.y).pow(2);
-                let threshold = i128::from(spacing) * i128::from(SUBUNITS);
-                let is_edge = map.edge_between(a, b).is_some();
-                // 길이 ≥ 간격/40 ⇔ (40 × 길이)² ≥ 간격²
-                if 1_600 * length2 >= threshold * threshold {
-                    long += 1;
-                    assert!(is_edge, "spacing {spacing}: a land border without an edge");
-                    if length2 < i128::from(SUBUNITS).pow(2) {
-                        short_but_over_a_km += 1; // 1km로 고정한 기준이었다면 빠졌을 경계
-                    }
-                } else {
-                    assert!(!is_edge, "spacing {spacing}: an edge across a corner");
-                }
-            }
-        }
-        assert_eq!(long, map.edges.len(), "spacing {spacing}");
-        eprintln!("spacing {spacing} km: {long} edges, {short_but_over_a_km} of them under 1 km");
     }
 }

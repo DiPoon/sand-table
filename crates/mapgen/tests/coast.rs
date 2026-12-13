@@ -108,5 +108,5 @@ fn targets_to_the_sea_are_valid_on_the_generated_map() {
         }
         counts.push(count);
     }
-    assert_eq!(counts, [35, 34]);
+    assert_eq!(counts, [34, 35]);
 }
