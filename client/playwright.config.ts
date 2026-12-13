@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 // serve client/dist (the sample map on 8091, the generated map on 8092 for the
 // map checks, on 8094 for the operations, and the generated map on 8095 and
 // the sample map on 8096 for the types and the daily refill, and the generated map
-// on 8097 for the attack lines), so run `make build` first. Set SANDTABLE_URL to
+// on 8097 for the drawing tools), so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 
@@ -26,7 +26,7 @@ export default defineConfig({
   // on 8094 for the operations (operations.spec.ts plays a match there), the
   // generated map on 8095 and the sample map on 8096 for the types and the daily refill
   // (reinforce.spec.ts plays a match on each), and the generated map on 8097 for the
-  // attack lines (attack-lines.spec.ts).
+  // drawing tools.
   webServer: external
     ? undefined
     : [

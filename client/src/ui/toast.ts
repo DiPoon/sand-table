@@ -20,5 +20,6 @@ export class Toasts {
       t.classList.add("leaving");
       setTimeout(() => t.remove(), 300);
     }, ms);
+    return t;
   }
 }

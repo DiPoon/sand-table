@@ -76,6 +76,7 @@ export class Game {
   private size = 1;
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null;
+  private inputError?: HTMLElement;
   /** Projection through the end of the selected army's queue, before any new stroke. */
   private picture: Picture | null = null;
   private readonly legend: HTMLElement;
@@ -277,6 +278,7 @@ export class Game {
   }
 
   private sendToArmy(cmd: ArmyCommand) {
+    this.inputError?.remove();
     const seq = this.session.command(cmd);
     if (!seq) {
       this.toasts.show(S.conn.closed, "error");
@@ -325,8 +327,13 @@ export class Game {
 
   private queue(task: Task) {
     const fault = this.fault(task);
-    if (fault) this.toasts.show(fault, "error");
-    else this.sendToArmy({ case: "queueOrder", value: { armyId: this.army, task } });
+    if (fault) {
+      // Corrections to the same drawing should not cover the map with old errors.
+      this.inputError?.remove();
+      this.inputError = this.toasts.show(fault, "error");
+      return;
+    }
+    this.sendToArmy({ case: "queueOrder", value: { armyId: this.army, task } });
   }
 
   private begin(province: number): Stroke | null {
