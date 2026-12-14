@@ -7,6 +7,7 @@ import {
   geometryFor,
   MapGeometry,
   maxCellPx,
+  movementRoute,
   networkWeights,
   placeLabels,
   progressRatio,
@@ -16,7 +17,7 @@ import {
   waterLabelCells,
   type Point,
 } from "./geometry";
-import { StaticInfo, type Division } from "./store";
+import { edgeKey, StaticInfo, type Division } from "./store";
 
 // The sample map's 4×4 grid, 100 apart.
 const grid: Point[] = [];
@@ -191,6 +192,52 @@ describe("server polygons", () => {
     expect(up(10)).toEqual([1]);
     expect(g.crossed({ x: -4, y: 4 }, { x: 18, y: 4 })).toEqual([-1, 0, 1, 2, -1]);
     expect(g.crossed({ x: 15, y: 9 }, { x: 0, y: 0 })).toEqual([2, 1, 0]);
+  });
+
+  it("selects the same shared side in both directions across a split border", () => {
+    const sides = g.borders.filter((b) => b.p === 0 && b.q === 1);
+    const segments = new Map([[edgeKey(0, 1, 3), sides]]);
+    const mid = { x: (tip.x + 3) / 2, y: 7 };
+    expect(movementRoute(g.sites, 0, [1, 0], segments)).toEqual({
+      points: [mid, g.sites[1], mid, g.sites[0]], crossing: mid,
+    });
+  });
+});
+
+describe("movement on the generated map", () => {
+  // p0050, p0052 and p0145 in data/maps/generated.yaml, with local vertex IDs.
+  const sites = [{ x: 1065, y: 688 }, { x: 1090, y: 624 }, { x: 1099, y: 664 }];
+  const g = new MapGeometry(sites, {
+    spacing: 40,
+    vertices: [
+      [1063514, 725842], [1058384, 709641], [1082728, 668743], [1088905, 666098],
+      [1089861, 666471], [1127936, 720512], [1127936, 721654], [1123106, 727354],
+      [1077645, 734216], [1139160, 616824], [1144385, 654142], [1090014, 613619],
+      [1160258, 667989],
+    ].map(([x, y]) => ({ x: x / 1024, y: y / 1024 })),
+    polygons: [[0, 1, 2, 3, 4, 5, 6, 7, 8], [9, 10, 4, 3, 11], [10, 12, 5, 4]],
+  });
+  const segments = new Map(g.borders.filter((b) => b.q >= 0).map((b) => [edgeKey(b.p, b.q, sites.length), [b]]));
+  const mid = { x: 1063.8505859375, y: 650.66845703125 };
+
+  it("keeps paths and counters out of p0145 on both approaches to the p0050–p0052 border", () => {
+    expect(g.find({ x: 1077.5, y: 656 })).toBe(2);
+    for (const [a, b] of [[0, 1], [1, 0]]) {
+      const route = movementRoute(sites, a, [b], segments);
+      expect(route.points).toEqual([mid, sites[b]]);
+      expect(route.crossing).toEqual(mid);
+      expect(g.crossed(sites[a], mid)).not.toContain(2);
+      expect(g.crossed(mid, sites[b])).not.toContain(2);
+      expect(g.find(towards(sites[a], sites[b], 0.99, route.crossing))).toBe(a);
+      expect(towards(sites[a], sites[b], 1, route.crossing)).toEqual(mid);
+    }
+  });
+
+  it("keeps the original straight route and midpoint on maps without server polygons", () => {
+    const route = movementRoute(sites, 0, [1, 2]);
+    expect(route.points).toEqual([sites[1], sites[2]]);
+    expect(route.crossing).toBeUndefined();
+    expect(towards(sites[0], sites[1], 1, route.crossing)).toEqual({ x: 1077.5, y: 656 });
   });
 });
 

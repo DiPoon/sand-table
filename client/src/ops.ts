@@ -1,55 +1,63 @@
-// Drawing tools make ordinary tasks. Nothing about a stroke, brush size or
-// fill seed is needed once a task has been sent.
+// Commands sent but not yet visible in the server's view. A preview only
+// changes the issuing organization's orders, never a province's control.
 
-import { flood, isFront, newFront, type Picture, sorted } from "./area";
+import { checkTask, designate, sorted } from "./area";
 import { type Command, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
-import type { Army, StaticInfo, Task } from "./store";
+import type { Army, Mission, StaticInfo, Store, Task } from "./store";
 
-export type Tool = "pencil" | "brush" | "fill";
-export type Pencil = TaskKind.TRACKING | TaskKind.FIXED;
+export type Tool = "front" | "occupy" | "destroy" | "sector";
 
 export type ArmyCommand =
   | { case: "queueOrder"; value: { armyId: number; task: Task } }
+  | { case: "replaceOrder"; value: { armyId: number; index: number; task: Task } }
   | { case: "startOperations"; value: { armyId: number } }
+  | { case: "stopOperations"; value: { armyId: number } }
   | { case: "cancelOrders"; value: { armyId: number } }
-  | { case: "setCommander"; value: { armyId: number; commander: number } };
+  | { case: "moveArmy"; value: { armyId: number; destination: number } }
+  | { case: "setCommander"; value: { armyId: number; commander: number } }
+  | { case: "createField"; value: { armyId: number } }
+  | { case: "disbandField"; value: { armyId: number } }
+  | { case: "attachCorps"; value: { armyId: number; field: number } }
+  | { case: "assignSector"; value: { armyId: number; province: number; corps: number } };
 
 interface Pending {
   cmd: ArmyCommand;
+  mission: Mission | null;
   applyTick: number; // -1 until accepted
 }
 
-/**
- * While paused, many commands can be sent before the next view. Replay only
- * the outstanding changes on the latest view so rejection of one command
- * never restores a stale snapshot of the queue.
- */
 export class Plans {
   private pending = new Map<number, Pending>();
 
-  /** Welcome lists accepted commands in receipt order, without their old session's sequence numbers. */
+  readonly #store: Store;
+
+  constructor(store: Store) {
+    this.#store = store;
+  }
+
+  /** The welcome lists accepted orders in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
-    this.clear();
-    const applyTick = snapshotTick + 1;
-    let key = -1; // New commands always have positive client sequences.
+    this.pending.clear();
+    let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
       if (!cmd.case || cmd.case === "moveDivision") continue;
-      if (cmd.case === "queueOrder") {
+      if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
         const { armyId, task } = cmd.value;
         if (!task) continue;
-        const order: ArmyCommand = {
-          case: "queueOrder",
-          value: { armyId, task: { kind: task.kind, provinces: [...task.provinces] } },
-        };
-        this.pending.set(key--, { cmd: order, applyTick });
-      } else {
-        this.pending.set(key--, { cmd, applyTick });
-      }
+        const input = { kind: task.kind, provinces: [...task.provinces] };
+        this.sent(key--, cmd.case === "queueOrder"
+          ? { case: cmd.case, value: { armyId, task: input } }
+          : { case: cmd.case, value: { armyId, index: cmd.value.index, task: input } }, snapshotTick + 1);
+      } else this.sent(key--, cmd, snapshotTick + 1);
     }
   }
 
-  sent(seq: number, cmd: ArmyCommand) {
-    this.pending.set(seq, { cmd, applyTick: -1 });
+  sent(seq: number, cmd: ArmyCommand, applyTick = -1) {
+    const { static: st, provinces, factionId } = this.#store;
+    const mission = st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")
+      ? designate(st, provinces.map((p) => p.controller), factionId, cmd.value.task)
+      : null;
+    this.pending.set(seq, { cmd, mission, applyTick });
   }
 
   accepted(seq: number, applyTick: number) {
@@ -65,75 +73,130 @@ export class Plans {
     for (const [seq, p] of this.pending) if (p.applyTick >= 0 && tick >= p.applyTick) this.pending.delete(seq);
   }
 
-  clear() {
-    this.pending.clear();
+  creating(id: number): boolean {
+    for (const { cmd } of this.pending.values()) if (cmd.case === "createField" && cmd.value.armyId === id) return true;
+    return false;
   }
 
+  /** Replay in receipt order so a rejected command cannot roll back subsequent changes. */
   orders(army: Army): Army {
     let out = army;
-    for (const { cmd } of this.pending.values()) {
-      if (cmd.value.armyId !== army.id) continue;
+    for (const { cmd, mission } of this.pending.values()) {
+      const detached = cmd.case === "disbandField" && cmd.value.armyId === out.parent;
+      const reassigned = cmd.case === "setCommander" && cmd.value.commander && cmd.value.commander === out.commander;
+      const leaving = cmd.case === "attachCorps" && out.field && cmd.value.field !== army.id &&
+        (out.pins.some((s) => s.corps === cmd.value.armyId) || out.sectors.some((s) => s.corps === cmd.value.armyId));
+      if (!detached && !reassigned && !leaving && cmd.value.armyId !== army.id) continue;
       if (out === army) out = { ...army, queue: [...army.queue] };
+      if (detached) {
+        out.parent = 0;
+        continue;
+      }
+      if (leaving) {
+        out.pins = out.pins.filter((s) => s.corps !== cmd.value.armyId);
+        out.sectors = out.sectors.filter((s) => s.corps !== cmd.value.armyId);
+        continue;
+      }
+      if (reassigned && cmd.value.armyId !== army.id) {
+        out.commander = 0;
+        continue;
+      }
       switch (cmd.case) {
-        case "queueOrder": {
+        case "queueOrder":
+        case "replaceOrder": {
           const { task } = cmd.value;
-          if (!out.queue.length) out.wait = task.kind === TaskKind.OCCUPY ? Wait.START : Wait.UNSPECIFIED;
-          if (isFront(task.kind) && !out.queue.length) out.front = newFront(task);
-          else out.queue.push(task);
+          const index = cmd.case === "replaceOrder" ? cmd.value.index : -1;
+          if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
+          if (!mission) {
+            if (index === 0) clearOrders(out);
+            else out.queue.splice(index, 1);
+          } else if (index < 0) {
+            if (!out.queue.length) {
+              out.destination = undefined;
+              if (!blocked(out)) out.wait = Wait.START;
+            }
+            out.queue.push(mission);
+          } else {
+            out.queue[index] = mission;
+            if (index === 0) out.pins = out.sectors = [];
+          }
+          out.sweepLost = false;
           break;
         }
         case "startOperations":
-          out.running = true;
-          if (out.wait === Wait.START) out.wait = Wait.UNSPECIFIED;
+          out.running = out.queue.length > 0;
+          out.wait = Wait.UNSPECIFIED;
+          out.sweepLost = false;
+          break;
+        case "stopOperations":
+          out.running = false;
+          out.wait = Wait.PAUSED;
           break;
         case "cancelOrders":
-          out.front = null;
-          out.queue = [];
-          out.running = false;
-          out.readyTick = 0;
-          out.wait = Wait.UNSPECIFIED;
+          clearOrders(out);
+          break;
+        case "moveArmy":
+          clearOrders(out);
+          out.destination = cmd.value.destination;
           break;
         case "setCommander":
           out.commander = cmd.value.commander;
           break;
+        case "createField":
+          // Wait for a snapshot/delta for the allocated ID.
+          break;
+        case "disbandField":
+          clearOrders(out);
+          out.dissolved = true;
+          break;
+        case "attachCorps":
+          out.parent = cmd.value.field;
+          break;
+        case "assignSector": {
+          const { province, corps } = cmd.value;
+          out.pins = out.pins.filter((pin) => pin.province !== province);
+          if (corps) {
+            out.pins.push({ province, corps });
+            out.pins.sort((a, b) => a.province - b.province);
+          }
+          break;
+        }
       }
     }
     return out;
   }
 }
 
-/**
- * A pencil records the ordered walk, including mistakes. A brush collects a
- * set of foreign provinces within size - 1 edges of each touched cell. A fill
- * locks the preview at pointer down, even if the surroundings change.
- */
+function clearOrders(army: Army) {
+  army.queue = [];
+  army.running = false;
+  army.wait = Wait.UNSPECIFIED;
+  army.readyTick = 0;
+  army.destination = undefined;
+  army.pins = [];
+  army.sectors = [];
+  army.sweepLost = false;
+}
+
+/** One occupation brush or eraser pass, starting from the existing selection. */
 export class Stroke {
-  private readonly touched = new Set<number>();
-  private readonly cells: number[] = [];
+  private readonly visited = new Set<number>();
+  private readonly cells: Set<number>;
 
   constructor(
     private readonly st: StaticInfo,
-    private readonly picture: Picture,
-    readonly tool: Tool,
-    private readonly pencil: Pencil,
+    readonly erase: boolean,
     private readonly size: number,
-  ) {}
+    initial: number[] = [],
+  ) {
+    this.cells = new Set(initial);
+  }
 
   add(province: number) {
-    if (this.tool === "pencil") {
-      if (this.cells.at(-1) !== province) this.cells.push(province);
-      return;
-    }
-    if (this.tool === "fill") {
-      if (this.touched.size) return;
-      this.touched.add(province);
-      for (const p of flood(this.st, this.picture, province)) this.cells.push(p);
-      return;
-    }
-    if (this.touched.has(province) || !this.st.passable(province)) return;
-    this.touched.add(province);
+    if (this.visited.has(province) || !this.st.passable(province)) return;
+    this.visited.add(province);
+    const footprint = new Set([province]);
     let layer = [province];
-    const footprint = new Set(layer);
     for (let i = 1; i < this.size; i++) {
       const next: number[] = [];
       for (const p of layer) {
@@ -145,12 +208,32 @@ export class Stroke {
       }
       layer = next;
     }
-    for (const p of footprint) if (this.picture.control[p] !== this.picture.faction) this.cells.push(p);
+    for (const p of footprint) {
+      if (this.erase) this.cells.delete(p);
+      else this.cells.add(p);
+    }
   }
 
   task(): Task {
-    return this.tool === "pencil"
-      ? { kind: this.pencil, provinces: [...this.cells] }
-      : { kind: TaskKind.OCCUPY, provinces: sorted(new Set(this.cells)) };
+    return { kind: TaskKind.OCCUPY, provinces: sorted(this.cells) };
   }
+}
+
+/** Responsibility covers the full front, even when a post has no division present. */
+export function unmanned(store: Store, army: Army): Set<number> {
+  const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));
+  if (!empty.size) return empty;
+  const sectors = new Map(army.sectors.map(({ province, corps }) => [province, corps]));
+  for (const d of store.divisions) {
+    if (d.own && !d.retreating && d.army === (army.field ? sectors.get(d.province) : army.id)) empty.delete(d.province);
+  }
+  return empty;
+}
+
+export function blocked(army: Army): boolean {
+  return army.wait === Wait.FAILED || army.wait === Wait.PAUSED;
+}
+
+export function independent(army: Army): boolean {
+  return !!army.queue.length || army.destination !== undefined || blocked(army);
 }

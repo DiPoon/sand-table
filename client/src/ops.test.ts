@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { checkTask, projection } from "./area";
-import { RejectReason, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
-import { Plans, Stroke, type ArmyCommand } from "./ops";
-import { type Army, StaticInfo, type Task } from "./store";
+import { designate } from "./area";
+import { MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { blocked, independent, Stroke, unmanned } from "./ops";
+import { type Army, Store, StaticInfo, type Task } from "./store";
 
 // Columns 0–1 are ours. Province 3 is unclaimed land, 9 is water.
 //   0  1 | 2  3  4  5
@@ -20,129 +20,137 @@ const st = new StaticInfo(create(StaticDataSchema, {
   edges,
   maxQueued: 3,
 }));
-const front = { kind: TaskKind.TRACKING, original: [1, 7], current: [1, 7] };
-const picture = (queue: Task[] = []) => projection(st, control, 1, { front, queue });
 const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
+const front: Task = { kind: TaskKind.FRONT, provinces: [1] };
+const armyId = 1;
 
 function draw(stroke: Stroke, ...path: number[]) {
   for (const p of path) stroke.add(p);
   return stroke.task();
 }
 
-describe("drawing tools", () => {
-  it("keeps the pencil path in drawing order and ignores repeated samples in the same cell", () => {
-    for (const kind of [TaskKind.FIXED, TaskKind.TRACKING] as const) {
-      const pencil = new Stroke(st, picture(), "pencil", kind, 3);
-      const task = draw(pencil, 7, 7, 6, 0, 0, 1);
-      expect(task).toEqual({ kind, provinces: [7, 6, 0, 1] });
-      expect(checkTask(st, picture(), 0, task)).toBeNull();
-      expect(checkTask(st, picture(), 0, draw(pencil, 0))).toBe(RejectReason.INVALID_LINE);
-      expect(task.provinces).toEqual([7, 6, 0, 1]);
-    }
+function makeStore() {
+  const store = new Store();
+  store.static = st;
+  store.factionId = 1;
+  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false }));
+  return store;
+}
+
+function corps(): Army {
+  return {
+    id: armyId, name: "A", commander: 1, readyTick: 0, queue: [], running: false, wait: Wait.UNSPECIFIED,
+    field: false, dissolved: false, parent: 0, pins: [], sectors: [], sweepLost: false,
+  };
+}
+
+describe("occupation brush", () => {
+  it("accepts disconnected land of any faction and ignores off-map samples, repeats and water", () => {
+    expect(draw(new Stroke(st, false, 1), 7, 8, 9, -1, 10, 8, 3)).toEqual(occupy(3, 7, 8, 10));
   });
 
-  it("preserves gaps, off-map samples, water and foreign cells so invalid pencil strokes are refused", () => {
-    const pencil = (...path: number[]) => draw(new Stroke(st, picture(), "pencil", TaskKind.TRACKING, 1), ...path);
-    expect(pencil(0, 7).provinces).toEqual([0, 7]);
-    expect(pencil(0, -1, 1).provinces).toEqual([0, -1, 1]);
-    expect(checkTask(st, picture(), 0, pencil(9))).toBe(RejectReason.INVALID_LINE);
-    expect(checkTask(st, picture(), 0, pencil(1, 2, 8, 7))).toBe(RejectReason.NOT_FRIENDLY);
+  it("grows in graph steps, never reaching 10 through water 9", () => {
+    expect(draw(new Stroke(st, false, 2), 8)).toEqual(occupy(2, 7, 8));
+    expect(draw(new Stroke(st, false, 3), 8)).toEqual(occupy(1, 2, 3, 6, 7, 8));
   });
 
-  it("expands the brush by passable edges, skipping friendly land and merging overlapping strokes", () => {
-    const brush = (size: number) => new Stroke(st, picture(), "brush", TaskKind.FIXED, size);
-    expect(draw(brush(1), 7, 8, 9, -1, 10, 8)).toEqual(occupy(8, 10));
-    expect(draw(brush(2), 8)).toEqual(occupy(2, 8));
-    expect(draw(brush(3), 8)).toEqual(occupy(2, 3, 8)); // 10 is two steps away only via water.
-    expect(draw(brush(2), 4, 2, 4)).toEqual(occupy(2, 3, 4, 5, 8, 10));
-  });
-
-  it("sends the same sorted target set for brush and fill across national borders and unclaimed land", () => {
-    const brush = draw(new Stroke(st, picture(), "brush", TaskKind.TRACKING, 1), 11, 10, 4, 5, 4, 3, 2, 8);
-    const fill = draw(new Stroke(st, picture(), "fill", TaskKind.FIXED, 1), 8);
-    expect(fill).toEqual(occupy(2, 3, 4, 5, 8, 10, 11));
-    expect(brush).toEqual(fill);
-    expect(checkTask(st, picture(), 0, fill)).toBeNull();
-  });
-
-  it("locks the fill to the first seed and the projected control at pointer down", () => {
-    const after = picture([occupy(2, 3)]);
-    const fill = new Stroke(st, after, "fill", TaskKind.TRACKING, 1);
-    expect(draw(fill, 4)).toEqual(occupy(4, 5, 10, 11));
-    after.control[3] = 0;
-    after.control[2] = 2;
-    expect(draw(fill, 8)).toEqual(occupy(4, 5, 10, 11));
-    for (const first of [1, 9, -1]) {
-      expect(draw(new Stroke(st, picture(), "fill", TaskKind.TRACKING, 1), first, 8)).toEqual(occupy());
-    }
+  it("erases exactly the footprint without changing the original list or previous result", () => {
+    const initial = [1, 2, 7, 8, 10];
+    const stroke = new Stroke(st, true, 2, initial);
+    const first = draw(stroke, 8);
+    expect(draw(stroke, 10, 1)).toEqual(occupy());
+    expect(first).toEqual(occupy(1, 10));
+    expect(initial).toEqual([1, 2, 7, 8, 10]);
   });
 });
 
-const army = (init: Partial<Army> = {}): Army => ({
-  id: 1,
-  name: "First",
-  commander: 1,
-  readyTick: 0,
-  front: null,
-  queue: [],
-  running: false,
-  wait: Wait.UNSPECIFIED,
-  ...init,
-});
-const queue = (task: Task): ArmyCommand => ({ case: "queueOrder", value: { armyId: 1, task } });
-
-describe("outstanding army commands", () => {
-  it("registers the first front immediately and queues later orders in send order while paused", () => {
-    const plans = new Plans();
-    const view = army();
-    plans.sent(1, queue({ kind: TaskKind.TRACKING, provinces: [7, 1] }));
-    expect(plans.orders(view)).toEqual(army({ front }));
-    const first = occupy(2);
-    const line = { kind: TaskKind.FIXED, provinces: [2, 1] };
-    plans.sent(2, queue(first));
-    plans.sent(3, queue(line));
-    const paused = plans.orders(view);
-    expect(paused).toEqual(army({ front, queue: [first, line], wait: Wait.START }));
-    const after = projection(st, control, 1, paused);
-    expect(after.front?.current).toEqual([1, 2]);
-    expect(checkTask(st, after, paused.queue.length, occupy(3))).toBe(RejectReason.PLAN_FULL);
-    plans.sent(4, { case: "startOperations", value: { armyId: 1 } });
-    expect(plans.orders(view)).toEqual(army({ front, queue: [first, line], running: true }));
-    expect(view).toEqual(army());
-    const other = army({ id: 2 });
-    expect(plans.orders(other)).toBe(other);
+describe("pending organization commands", () => {
+  it("uses actual public control across countries and unclaimed land without assuming a capital", () => {
+    const store = makeStore();
+    const army = corps();
+    const { plans } = store;
+    plans.sent(1, { case: "queueOrder", value: { armyId, task: { kind: TaskKind.DESTROY, provinces: [8] } } });
+    plans.sent(2, { case: "queueOrder", value: { armyId, task: front } });
+    const out = plans.orders(army);
+    expect(out.queue[0]).toMatchObject({ kind: MissionKind.POCKET, targets: [2, 3, 4, 5, 8, 10, 11] });
+    expect(out.queue[1].borders).toEqual([{ friendly: 1, hostile: 2 }, { friendly: 7, hostile: 8 }]);
+    expect(out.wait).toBe(Wait.START);
+    expect(out.running).toBe(false);
+    expect(army.queue).toEqual([]);
+    expect(store.provinces.map((p) => p.controller)).toEqual(control);
   });
 
-  it("replays surviving commands on the latest view after acceptance or rejection", () => {
-    const plans = new Plans();
-    const rally = { kind: TaskKind.RALLY, provinces: [0] };
-    const first = occupy(2);
-    const view = army({ front, queue: [first], wait: Wait.CUT_OFF, readyTick: 11, running: true });
-    plans.sent(7, queue(rally));
-    plans.sent(8, queue(occupy(3)));
-    plans.sent(9, { case: "setCommander", value: { armyId: 1, commander: 2 } });
-    plans.accepted(7, 12);
-    plans.reached(11);
-    expect(plans.orders(view)).toEqual({ ...view, queue: [first, rally, occupy(3)], commander: 2 });
-    expect(view.queue).toEqual([first]);
+  it("keeps editing, starting, stopping and erasing distinct", () => {
+    const { plans } = makeStore();
+    const army = corps();
+    plans.sent(1, { case: "queueOrder", value: { armyId, task: occupy(1, 2) } });
+    plans.sent(2, { case: "startOperations", value: { armyId } });
+    plans.sent(3, { case: "replaceOrder", value: { armyId, index: 0, task: occupy(1, 3) } });
+    expect(plans.orders(army)).toMatchObject({ running: true, queue: [{ targets: [1, 3] }] });
+    plans.sent(4, { case: "stopOperations", value: { armyId } });
+    plans.sent(5, { case: "replaceOrder", value: { armyId, index: 0, task: occupy(1) } });
+    expect(plans.orders(army)).toMatchObject({ running: false, wait: Wait.PAUSED, queue: [{ targets: [1] }] });
+    plans.sent(6, { case: "replaceOrder", value: { armyId, index: 0, task: occupy() } });
+    expect(independent(plans.orders(army))).toBe(false);
+  });
+
+  it("retains later commands when one is rejected and retires each at its own apply tick", () => {
+    const { plans } = makeStore();
+    const army = corps();
+    plans.sent(1, { case: "queueOrder", value: { armyId, task: front } });
+    plans.sent(2, { case: "startOperations", value: { armyId } });
+    plans.sent(3, { case: "setCommander", value: { armyId, commander: 3 } });
+    plans.accepted(1, 12);
+    plans.accepted(3, 13);
+    expect(plans.rejected(2)).toBe(true);
+    expect(plans.orders(army)).toMatchObject({ running: false, commander: 3, wait: Wait.START });
     plans.reached(12);
-    const updated = army({ front, queue: [rally], readyTick: 16 });
-    expect(plans.orders(updated).queue).toEqual([rally, occupy(3)]);
-    expect(plans.rejected(8)).toBe(true);
-    expect(plans.rejected(8)).toBe(false);
-    expect(plans.orders(updated)).toEqual({ ...updated, commander: 2 });
-    plans.clear();
-    expect(plans.orders(updated)).toBe(updated);
+    expect(plans.orders(army)).toMatchObject({ commander: 3, queue: [] });
+    plans.reached(13);
+    expect(plans.orders(army)).toBe(army);
   });
 
-  it("erases the whole plan while preserving the commander, then accepts a fresh front", () => {
-    const plans = new Plans();
-    const view = army({ front, queue: [occupy(2)], running: true, wait: Wait.PARTIAL, readyTick: 14 });
-    plans.sent(1, queue(occupy(3)));
-    plans.sent(2, { case: "cancelOrders", value: { armyId: 1 } });
-    expect(plans.orders(view)).toEqual(army());
-    plans.sent(3, queue({ kind: TaskKind.FIXED, provinces: [0] }));
-    expect(plans.orders(view)).toEqual(army({ front: { kind: TaskKind.FIXED, original: [0], current: [0] } }));
-    expect(view.queue).toEqual([occupy(2)]);
+  it("rejects a conflicting replacement and allows erasure of the queued area only", () => {
+    const { plans } = makeStore();
+    const army = { ...corps(), running: true, queue: [front, occupy(3)].map((t) => designate(st, control, 1, t)!) };
+    plans.sent(1, { case: "replaceOrder", value: { armyId, index: 0, task: occupy(2) } });
+    expect(plans.orders(army)).toEqual(army);
+    plans.sent(2, { case: "replaceOrder", value: { armyId, index: 1, task: occupy() } });
+    expect(plans.orders(army)).toMatchObject({ running: true, queue: [army.queue[0]] });
+    plans.sent(3, { case: "moveArmy", value: { armyId, destination: 0 } });
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, queue: [] });
+    expect(independent(plans.orders(army))).toBe(true);
+    expect(army.queue).toHaveLength(2);
+  });
+
+  it.each([Wait.FAILED, Wait.PAUSED])("keeps blocked corps unavailable even with an empty queue (%i)", (wait) => {
+    const { plans } = makeStore();
+    const army = { ...corps(), wait };
+    expect(blocked(army) && independent(army)).toBe(true);
+    plans.sent(1, { case: "startOperations", value: { armyId } });
+    expect(independent(plans.orders(army))).toBe(false);
+  });
+
+  it("tracks formation changes without guessing the server's next field ID", () => {
+    const store = makeStore();
+    const { plans } = store;
+    const army = corps();
+    const field = { ...corps(), id: 3, field: true, queue: [designate(st, control, 1, front)!] };
+    plans.sent(1, { case: "createField", value: { armyId } });
+    expect(plans.creating(1)).toBe(true);
+    expect(plans.orders(army).parent).toBe(0);
+    plans.rejected(1);
+    plans.sent(2, { case: "attachCorps", value: { armyId, field: 3 } });
+    plans.sent(3, { case: "assignSector", value: { armyId: 3, province: 7, corps: 1 } });
+    expect(plans.orders(army).parent).toBe(3);
+    expect(plans.orders(field).pins).toEqual([{ province: 7, corps: 1 }]);
+    expect(unmanned(store, field)).toEqual(new Set([1, 7]));
+    plans.sent(4, { case: "attachCorps", value: { armyId, field: 0 } });
+    expect(plans.orders(field).pins).toEqual([]);
+    plans.rejected(4);
+    plans.sent(5, { case: "disbandField", value: { armyId: 3 } });
+    expect(plans.orders(army).parent).toBe(0);
+    expect(plans.orders(field).dissolved).toBe(true);
+    expect(field.dissolved).toBe(false);
   });
 });

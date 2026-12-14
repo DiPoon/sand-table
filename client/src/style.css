@@ -652,25 +652,15 @@ input {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px;
-  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  max-width: calc(100% - 220px);
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.93);
   border: 1px solid var(--line);
   border-radius: 7px;
   font-size: 12px;
-}
-.legend button {
-  border: none;
-  padding: 5px 9px;
-}
-.legend button[aria-pressed="true"] {
-  color: var(--bg);
-  background: #fff3c0;
-  font-weight: 700;
-}
-.legend button:nth-child(2)[aria-pressed="true"] {
-  background: #7bfff1;
+  pointer-events: none;
+  padding: 6px;
 }
 .legend span {
   display: inline-flex;
@@ -690,28 +680,24 @@ input {
   border: 2px dashed #e1bfff;
   background: #e1bfff30;
 }
-.legend .forecast::before,
-.held-front strong::before {
+.legend .pinned::before,
+.legend .sector-key::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 1px solid #15191e;
+  background: var(--army, #fff);
+}
+.legend .preview::before,
+.legend .unmanned::before {
   content: "";
   display: inline-block;
   width: 20px;
-  border-top: 3px dotted #7bfff1;
+  border-top: 3px solid white;
 }
-.legend .projection-hint {
-  display: none;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  top: calc(100% + 5px);
-  width: max-content;
-  max-width: 100%;
-  padding: 5px 8px;
-  color: #a1fff1;
-  background: rgba(21, 25, 30, 0.91);
-  border-radius: 4px;
-}
-.legend button:nth-child(2)[aria-pressed="true"] ~ .projection-hint {
-  display: block;
+.legend .unmanned::before {
+  background: #ffce67;
+  border-top: 3px dotted #1b1d21;
 }
 .hint {
   color: #e6edf5;
@@ -746,6 +732,7 @@ canvas.map.drawing {
 .army-actions,
 .tools,
 .run,
+.formation,
 .orders,
 .queue {
   display: flex;
@@ -753,9 +740,13 @@ canvas.map.drawing {
   gap: 6px;
 }
 .army-cards {
+  flex: none;
   max-width: 100%;
   overflow-x: auto;
   padding: 2px;
+}
+.armybar:has(.army.selected) .army-cards {
+  max-width: min(50%, calc(100% - 584px));
 }
 .army {
   display: flex;
@@ -763,15 +754,25 @@ canvas.map.drawing {
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
-  min-width: 108px;
-  padding: 5px 9px;
+  width: 110px;
+  padding: 5px 7px;
   border-left: 4px solid var(--army);
   font-size: 12px;
+}
+.army.field-army {
+  border-left-style: double;
+  border-left-width: 7px;
 }
 .army.selected {
   border-color: var(--army);
   background: #18212b;
   box-shadow: 0 0 0 1px var(--army);
+}
+.army > span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .army-name {
   font-weight: 700;
@@ -794,13 +795,25 @@ canvas.map.drawing {
   color: var(--accent);
 }
 .army-actions {
-  flex: 1 1 390px;
+  flex: 1 1 540px;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 6px 12px;
 }
 .tools,
+.formation,
 .run {
   flex-wrap: wrap;
+}
+.tools {
+  flex: 1 0 100%;
+}
+.slot {
+  color: #bac5cf;
+  font-size: 12px;
+  min-width: 54px;
+}
+.slot.editing {
+  color: #ffce67;
 }
 .army-actions button,
 .army-actions select {
@@ -817,8 +830,8 @@ canvas.map.drawing {
   border: 1px solid #576471;
   border-radius: 3px;
 }
-.tool[aria-pressed="true"],
-.tool[aria-pressed="true"]:hover {
+.tools button[aria-pressed="true"],
+.tools button[aria-pressed="true"]:hover {
   background: var(--accent);
   color: #1b1d21;
   border-color: var(--accent);
@@ -828,7 +841,7 @@ canvas.map.drawing {
   border-color: #1b1d21;
 }
 .army-actions select {
-  max-width: 240px;
+  max-width: 160px;
   font-family: inherit;
   color: var(--text);
   background: #1a1f25;
@@ -844,8 +857,12 @@ canvas.map.drawing {
   border-color: #b59238;
   background: #4d4125;
 }
-.run .erase {
+.run .cancel {
   color: #ffb5ac;
+}
+.tools .erase[aria-pressed="true"] {
+  background: #ffb5ac;
+  border-color: #ffb5ac;
 }
 .orders {
   width: 100%;
@@ -860,15 +877,15 @@ canvas.map.drawing {
   white-space: nowrap;
 }
 .order-summary,
-.held-front,
-.task {
+.edit {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: flex-start;
   gap: 3px;
   min-height: 52px;
   min-width: 150px;
-  padding: 6px 14px;
+  padding: 6px 12px;
 }
 .orders strong {
   display: flex;
@@ -877,20 +894,45 @@ canvas.map.drawing {
   color: var(--text);
   font-size: 13px;
 }
-.held-front,
-.task {
+.order-summary {
+  flex: none;
+}
+.edit {
+  border: none;
+  border-radius: 0;
   border-left: 1px solid var(--line);
+  background: transparent;
 }
-.held-front strong::before {
-  border-top: 3px solid var(--army);
+.append {
+  align-self: center;
+  margin: 4px 10px;
 }
-.held-front strong.fixed::before {
-  border-top-style: dashed;
+.edit[aria-pressed="true"],
+.append[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+  background: #343332;
+}
+.edit:focus-visible {
+  outline-offset: -2px;
 }
 .queue {
+  list-style: none;
   padding: 0;
   margin: 0;
   gap: 0;
+}
+.edit-label,
+.slots .pending,
+.slots .army-delay {
+  padding: 1px 4px;
+  color: #bac5cf;
+  font-size: 11px;
+  border: 1px solid #526171;
+  border-radius: 4px;
+}
+.edit[aria-pressed="true"] .edit-label {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .task .ordinal {
   display: inline-grid;
@@ -911,7 +953,6 @@ canvas.map.drawing {
 }
 .army-delay,
 .army-wait,
-.auto-resume,
 .full {
   color: #ffd27a;
 }
@@ -928,10 +969,17 @@ canvas.map.drawing {
     gap: 6px;
   }
 }
+@media (max-width: 940px) {
+  .armybar:has(.army.selected) .army-cards {
+    max-width: 100%;
+  }
+  .army-actions {
+    flex-basis: 100%;
+  }
+}
 @media (max-width: 800px) {
   .legend {
-    top: 56px;
-    flex-wrap: wrap;
+    top: 12px;
   }
   .armybar {
     gap: 4px 10px;
@@ -939,5 +987,34 @@ canvas.map.drawing {
   }
   .army-actions {
     gap: 4px;
+  }
+}
+
+@media (max-height: 500px) {
+  .topbar {
+    gap: 5px 10px;
+    padding: 4px 8px;
+  }
+  .topbar .brand,
+  .topbar .players,
+  .army-commander,
+  .legend {
+    display: none;
+  }
+  .armybar {
+    max-height: 42%;
+    padding: 4px 6px;
+  }
+  .army-cards {
+    padding-block: 1px;
+  }
+  .army {
+    padding: 3px 6px;
+  }
+  .hint {
+    inset: auto 5px 4px;
+    font-size: 11px;
+    padding: 3px 5px;
+    width: fit-content;
   }
 }

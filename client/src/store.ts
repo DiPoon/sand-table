@@ -12,6 +12,7 @@ import type {
   DivisionView,
   FactionView,
   MatchStatus,
+  MissionKind,
   ProvinceView,
   Snapshot,
   StaticData,
@@ -267,27 +268,40 @@ export interface Division {
   planning: number; // planning bonus in percent
 }
 
-/** One of the player's own armies, as the server last sent it. */
+/** The server tracks these missions, including the ones still waiting their turn. */
+export interface Mission {
+  kind: MissionKind;
+  targets: number[];
+  territory: number[]; // friendly territory covered by a sweep
+  borders: { friendly: number; hostile: number }[];
+}
+
+export interface Sector {
+  province: number;
+  corps: number;
+}
+
 export interface Army {
   id: number;
   name: string;
   commander: number; // commander ID, 0 = none
   readyTick: number;
-  front: Front | null;
-  queue: Task[]; // current task first
-  running: boolean; // occupation authorized until the queue empties
+  queue: Mission[]; // current mission first
+  running: boolean;
   wait: Wait;
+  field: boolean;
+  dissolved: boolean;
+  parent: number; // field army, 0 = independent
+  destination?: number; // direct movement, separate from the mission queue
+  pins: Sector[];
+  sectors: Sector[];
+  sweepLost: boolean;
 }
 
-export interface Front {
-  kind: TaskKind;
-  original: number[];
-  current: number[];
-}
-
+/** The player's input. Front and destroy have one seed, occupation a set of cells. */
 export interface Task {
   kind: TaskKind;
-  provinces: number[]; // ordered stroke, sorted occupation set or single rally point
+  provinces: number[];
 }
 
 export interface Player {
@@ -343,8 +357,19 @@ function armyFrom(a: ArmyView): Army {
     name: a.name,
     commander: a.commander,
     readyTick: Number(a.readyTick),
-    front: a.front ? { kind: a.front.kind, original: [...a.front.original], current: [...a.front.current] } : null,
-    queue: a.queue.map((task) => ({ kind: task.kind, provinces: [...task.provinces] })),
+    field: a.field,
+    dissolved: a.dissolved,
+    parent: a.parent,
+    destination: a.destination,
+    pins: a.pins.map(({ province, corps }) => ({ province, corps })),
+    sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
+    sweepLost: a.sweepLost,
+    queue: a.queue.map((m) => ({
+      kind: m.kind,
+      targets: [...m.targets],
+      territory: [...m.territory],
+      borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
+    })),
     running: a.running,
     wait: a.wait,
   };
@@ -388,7 +413,7 @@ export class Store {
   /** The player's own armies, ascending ID. */
   armies: Army[] = [];
   /** Outstanding inputs are for the preview only. The armies above always match the server view. */
-  readonly plans = new Plans();
+  readonly plans = new Plans(this);
   private pendingArmyCommands: Command[] = [];
   /** The player's own faction's reserve: strength that refills its divisions once a day. */
   reserve = 0;

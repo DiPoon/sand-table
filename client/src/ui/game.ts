@@ -1,20 +1,22 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, isFront, MAX_FRONT, type Picture, projection } from "../area";
+import { checkTask, designate, persistent } from "../area";
 import {
   CommandStatus,
   type CommandResult,
   MatchPhase,
+  MissionKind,
   RejectReason,
   type Error as ServerError,
   TaskKind,
+  Wait,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import { type ArmyCommand, type Pencil, Stroke, type Tool } from "../ops";
-import { type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { type Army, type Change, type StaticInfo, Store, type Task } from "../store";
+import { type ArmyCommand, Stroke, type Tool } from "../ops";
+import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
+import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
 import { el } from "./dom";
@@ -56,7 +58,7 @@ export class Game {
   private lost = false; // the connection dropped and we are trying to get it back
   private geo: MapGeometry | null = null;
   private mapOf: StaticInfo | null = null;
-  private fitted = false;
+  private fitted: { x: number; y: number; scale: number } | null = null;
   private hl: Highlight = {
     province: -1,
     hover: -1,
@@ -66,23 +68,22 @@ export class Game {
     armies: [],
     army: 0,
     stroke: null,
-    forecast: null,
-    projected: false,
   };
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
-  private pencil: Pencil = TaskKind.TRACKING;
+  private editing = -1;
+  private editingLength = 0;
+  private painting = false; // successive occupation strokes extend a single mission
+  private erase = false;
+  private sector = 0;
   private size = 1;
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
-  /** Projection through the end of the selected army's queue, before any new stroke. */
-  private picture: Picture | null = null;
+  private control: number[] = [];
+  private alerts = new Map<number, string>();
   private readonly legend: HTMLElement;
-  private readonly actual: HTMLButtonElement;
-  private readonly projected: HTMLButtonElement;
-  private readonly forecast: HTMLElement;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -112,40 +113,21 @@ export class Game {
     this.armyBar = new ArmyBar(this.root, {
       select: (army) => this.selectArmy(army),
       tool: (tool) => this.setTool(tool),
-      pencil: (kind) => {
-        this.pencil = kind;
-        this.setTool("pencil");
-      },
-      brush: (size) => {
+      edit: (index) => this.editOrder(index),
+      brush: (erase, size) => {
+        this.erase = erase;
         this.size = size;
-        this.setTool("brush");
+        this.updateArmies();
       },
-      start: (armyId) => this.sendToArmy({ case: "startOperations", value: { armyId } }),
-      commander: (armyId, commander) => this.sendToArmy({ case: "setCommander", value: { armyId, commander } }),
-      cancel: (armyId) => {
-        this.setTool(null);
-        this.sendToArmy({ case: "cancelOrders", value: { armyId } });
+      sector: (corps) => {
+        this.sector = corps;
+        this.setTool("sector");
       },
+      send: (cmd) => this.sendToArmy(cmd),
     });
     this.legend = el("div", "legend", wrap);
     this.legend.hidden = true;
-    this.legend.setAttribute("role", "group");
     this.legend.setAttribute("aria-label", S.legend);
-    this.actual = el("button", "", this.legend, S.actual);
-    this.projected = el("button", "", this.legend, S.projected);
-    this.projected.title = S.projectionHint;
-    for (const b of [this.actual, this.projected]) {
-      b.type = "button";
-      b.addEventListener("pointerdown", (e) => e.preventDefault());
-      b.onclick = () => {
-        this.hl.projected = b === this.projected;
-        this.updateArmies();
-      };
-    }
-    el("span", "current", this.legend, S.currentTarget);
-    el("span", "next", this.legend, S.nextTarget);
-    this.forecast = el("span", "forecast", this.legend);
-    el("span", "projection-hint", this.legend, S.projectionHint);
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
@@ -183,7 +165,7 @@ export class Game {
         click: (p, shift) => this.click(p, shift),
         rightClick: (p) => this.order(p),
         key: (e) => this.key(e),
-        drawing: () => this.tool !== null && this.army !== 0,
+        drawing: () => this.tool === "occupy" && this.army !== 0,
         strokeStart: (p) => this.strokeStart(p),
         strokeCancel: () => this.resetStroke(),
         strokeMove: (p) => this.strokeMove(p),
@@ -206,7 +188,7 @@ export class Game {
       const states = this.store.static.states.length > 0;
       this.modeButtons.get("states")!.hidden = !states;
       if (!states && this.hl.mode === "states") this.setMode("political");
-      this.fitted = false;
+      this.fitted = null;
       this.layout();
     }
     if (c === "snapshot" || c === "delta") {
@@ -220,7 +202,8 @@ export class Game {
         this.resetStroke();
       }
       this.syncPending();
-      if (this.army && !this.store.army(this.army)) this.selectArmy(0);
+      this.control = this.store.provinces.map((p) => p.controller);
+      this.alertChanges();
     }
     this.updatePanel();
     this.updateChrome();
@@ -230,24 +213,50 @@ export class Game {
 
   // ---- Army orders ----
 
+  private alertChanges() {
+    for (const army of this.store.armies) {
+      const alert = army.wait === Wait.FAILED ? S.breach(army.name) : army.sweepLost ? S.sweepLost(army.name) : "";
+      if (alert && alert !== this.alerts.get(army.id)) this.toasts.show(alert, "error", 8000);
+      this.alerts.set(army.id, alert);
+    }
+  }
+
   private updateArmies() {
     const shown = !this.armyBar.root.hidden;
-    this.hl.army = this.army;
-    const plans = this.store.armies.map((a) => this.plans.orders(a));
-    this.hl.armies = plans;
-    this.armyBar.update(this.store, { selected: this.army, tool: this.tool, pencil: this.pencil, size: this.size, plans });
+    const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
     const army = plans.find((a) => a.id === this.army);
-    const st = this.store.static;
-    this.picture = army && st
-      ? projection(st, this.store.provinces.map((p) => p.controller), this.store.factionId, army)
-      : null;
-    this.legend.hidden = !army;
-    this.actual.setAttribute("aria-pressed", String(!this.hl.projected));
-    this.projected.setAttribute("aria-pressed", String(this.hl.projected));
+    if (!army) this.army = 0;
+    if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
+    // A completed order may have shifted the FIFO while a stroke was in progress.
+    if (!army || (this.editing >= 0 && this.editingLength !== army.queue.length) ||
+        (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT)) this.resetTool();
+    this.hl.army = this.army;
+    this.hl.armies = plans;
+    this.armyBar.update(this.store, {
+      selected: this.army, tool: this.tool, editing: this.editing, erase: this.erase,
+      size: this.size, sector: this.sector, plans,
+    });
+    this.legend.replaceChildren();
+    if (army) {
+      const front = army.queue[0]?.kind === MissionKind.FRONT;
+      if (front && army.field && army.sectors.length) {
+        for (const corps of plans.filter((a) => a.parent === army.id)) {
+          const n = army.sectors.filter((s) => s.corps === corps.id).length;
+          if (!n) continue;
+          const label = el("span", "sector-key", this.legend, corps.name + " · " + S.cells(n));
+          label.style.setProperty("--army", armyColor(corps.id));
+        }
+      } else if (army.queue.length) el("span", "current", this.legend, S.currentTarget);
+      if (army.queue.length > 1) el("span", "next", this.legend, S.nextTarget);
+      if (front) el("span", "unmanned", this.legend, S.unmanned);
+      if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
+      if (this.tool) el("span", "preview", this.legend, S.previewTarget);
+    }
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
     this.canvas.classList.toggle("drawing", this.tool !== null);
     this.showPreview();
     if (shown !== !this.armyBar.root.hidden) {
-      this.fitted = false;
+      this.fitted = null;
       this.layout();
     }
   }
@@ -256,9 +265,18 @@ export class Game {
     this.selected.clear();
     this.hl.province = -1;
     this.army = army;
-    if (!army) this.hl.projected = false;
+    this.sector = 0;
     this.updatePanel();
     this.setTool(null);
+  }
+
+  private resetTool() {
+    this.editing = -1;
+    this.painting = false;
+    this.erase = false;
+    this.tool = null;
+    this.stroke = null;
+    this.strokeLast = null;
   }
 
   setTool(tool: Tool | null) {
@@ -266,14 +284,36 @@ export class Game {
       this.toasts.show(S.needArmy);
       return;
     }
+    if (!tool || tool === "sector" || this.painting) this.resetTool();
     this.tool = tool;
+    this.erase = false;
     this.stroke = null;
     this.strokeLast = null;
+    if (tool) {
+      this.hl.province = -1;
+      this.updatePanel();
+    }
     this.updateArmies();
   }
 
-  ordersOf(army: number): Army | null {
-    const a = this.store.army(army);
+  private editOrder(index: number) {
+    const army = this.ordersOf(this.army);
+    if (!army) return;
+    this.resetTool();
+    const target = army.queue[index];
+    if (!target) {
+      const tail = army.queue.at(-1);
+      if (tail && persistent(tail)) this.warn(S.persistent(S.mission[tail.kind]));
+      this.updateArmies();
+      return;
+    }
+    this.editing = index;
+    this.editingLength = army.queue.length;
+    this.setTool(target.kind === MissionKind.FRONT ? "front" : target.kind === MissionKind.OCCUPY ? "occupy" : "destroy");
+  }
+
+  ordersOf(id: number): Army | null {
+    const a = this.store.army(id);
     return a ? this.plans.orders(a) : null;
   }
 
@@ -284,6 +324,7 @@ export class Game {
       this.toasts.show(S.conn.closed, "error");
       return;
     }
+    if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
     this.plans.sent(seq, cmd);
     this.updateArmies();
   }
@@ -311,40 +352,52 @@ export class Game {
     }
   }
 
-  /** The server validates again against its latest view, including earlier commands. */
-  private fault(task: Task): string | null {
-    const st = this.store.static;
-    const army = this.ordersOf(this.army);
-    if (!st || !army || !this.picture) return S.needArmy;
-    const reason = checkTask(st, this.picture, army.queue.length, task);
-    if (reason === null) return null;
-    if (reason === RejectReason.NO_OBJECTIVE) return S.needFront;
-    if (reason === RejectReason.PLAN_FULL && task.kind === TaskKind.OCCUPY &&
-        this.picture.front?.kind === TaskKind.FIXED && this.picture.hasOccupation) return S.fixedLimit;
-    if (isFront(task.kind) && task.provinces.length > MAX_FRONT) return S.lineTooLong;
-    return S.reject[reason];
+  private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null } {
+    const st = this.store.static!;
+    const mission = designate(st, this.control, this.store.factionId, task);
+    const reason = checkTask(st, army.queue, task, mission, this.editing);
+    if (reason === RejectReason.PERSISTENT) {
+      const conflict = this.editing < 0 ? army.queue.at(-1) : mission;
+      if (conflict && persistent(conflict)) return { mission, fault: S.persistent(S.mission[conflict.kind]) };
+    }
+    return { mission, fault: reason === null ? null : S.reject[reason] };
+  }
+
+  private warn(fault: string) {
+    this.inputError?.remove();
+    this.inputError = this.toasts.show(fault, "error");
   }
 
   private queue(task: Task) {
-    const fault = this.fault(task);
-    if (fault) {
-      // Corrections to the same drawing should not cover the map with old errors.
-      this.inputError?.remove();
-      this.inputError = this.toasts.show(fault, "error");
-      return;
-    }
-    this.sendToArmy({ case: "queueOrder", value: { armyId: this.army, task } });
+    const armyId = this.army;
+    const army = this.ordersOf(armyId);
+    if (!army) return;
+    const { fault } = this.preview(army, task);
+    if (fault) return this.warn(fault);
+    const index = this.editing;
+    if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
+      // A second brush stroke edits the very same area, including while paused.
+      if (index < 0) {
+        this.painting = true;
+        this.editing = army.queue.length;
+        this.editingLength = this.editing + 1;
+      }
+    } else if (index >= 0) this.resetTool();
+    this.sendToArmy(index < 0
+      ? { case: "queueOrder", value: { armyId, task } }
+      : { case: "replaceOrder", value: { armyId, index, task } });
   }
 
-  private begin(province: number): Stroke | null {
-    if (!this.tool || !this.picture || !this.store.static) return null;
-    const stroke = new Stroke(this.store.static, this.picture, this.tool, this.pencil, this.size);
+  private begin(province: number): Stroke {
+    const target = this.ordersOf(this.army)?.queue[this.editing];
+    const initial = target?.kind === MissionKind.OCCUPY ? target.targets : [];
+    const stroke = new Stroke(this.store.static!, this.erase, this.size, initial);
     stroke.add(province);
     return stroke;
   }
 
   private strokeStart(p: Point) {
-    if (!this.geo) return;
+    if (!this.geo || this.tool !== "occupy") return;
     this.strokeLast = this.cam.toWorld(p);
     this.hl.hover = this.geo.find(this.strokeLast);
     this.stroke = this.begin(this.hl.hover);
@@ -352,7 +405,7 @@ export class Game {
   }
 
   private strokeMove(p: Point) {
-    if (!this.stroke || !this.geo || !this.strokeLast || this.stroke.tool === "fill") return;
+    if (!this.stroke || !this.geo || !this.strokeLast) return;
     const to = this.cam.toWorld(p);
     for (const cell of this.geo.crossed(this.strokeLast, to)) this.stroke.add(cell);
     this.strokeLast = to;
@@ -365,6 +418,8 @@ export class Game {
     this.strokeMove(p);
     const task = this.stroke.task();
     this.resetStroke();
+    const current = this.ordersOf(this.army)?.queue[this.editing];
+    if (current?.kind === MissionKind.OCCUPY && current.targets.length === task.provinces.length) return;
     this.queue(task);
   }
 
@@ -375,21 +430,43 @@ export class Game {
     this.showPreview();
   }
 
-  /** Hover begins a tentative stroke. Once pressed, use only the locked selection. */
+  private clicked(province: number): Task {
+    return { kind: this.tool === "front" ? TaskKind.FRONT : TaskKind.DESTROY, provinces: [province] };
+  }
+
   private showPreview() {
-    const drawing = this.stroke ?? (this.hl.hover >= 0 ? this.begin(this.hl.hover) : null);
-    const task = drawing?.task();
-    const fault = task ? this.fault(task) : null;
-    this.hl.stroke = task ? { task, invalid: !!fault } : null;
-    let forecast = this.picture;
-    if (forecast && task && !fault) {
-      forecast = projection(this.store.static!, forecast.control, forecast.faction, { front: forecast.front, queue: [task] });
+    const { hover } = this.hl;
+    const army = this.hl.armies.find((a) => a.id === this.army);
+    let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
+      : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
+    let invalid = false;
+    this.hl.stroke = null;
+    if (this.tool && army && (hover >= 0 || this.stroke)) {
+      if (this.tool === "sector") {
+        const mission = army.queue[0];
+        const borders = mission.borders.filter((b) => b.friendly === hover);
+        invalid = !borders.length;
+        const name = (id: number | undefined) => this.hl.armies.find((a) => a.id === id)?.name;
+        const current = name(army.sectors.find((s) => s.province === hover)?.corps);
+        const pin = name(army.pins.find((s) => s.province === hover)?.corps);
+        text = invalid ? S.sectorInvalid : S.assignment(current || S.unassigned, pin || S.sectorAuto);
+        this.hl.stroke = { mission: { ...mission, borders }, invalid, index: -1 };
+      } else {
+        const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
+        const { mission, fault } = this.preview(army, task);
+        invalid = !!fault;
+        this.hl.stroke = { mission, invalid, index: this.editing };
+        if (fault) text = fault;
+        else if (!mission) text = S.emptyOccupation;
+        else {
+          const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
+            : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
+            : S.cells(mission.targets.length);
+          text = S.preview(S.mission[mission.kind], detail);
+        }
+      }
     }
-    this.hl.forecast = forecast;
-    this.forecast.textContent = S.forecast(forecast?.front?.current.length ?? 0);
-    this.hint.classList.toggle("invalid", !!fault);
-    const hint = this.tool ? S.hintTool[this.tool] : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
-    const text = fault ?? (task ? S.preview(S.task[task.kind], task.provinces.length) : hint);
+    this.hint.classList.toggle("invalid", invalid);
     if (this.hint.textContent !== text) this.hint.textContent = text;
     this.requestDraw();
   }
@@ -433,6 +510,17 @@ export class Game {
 
   private click(p: Point, shift: boolean) {
     if (!this.geo) return;
+    if (this.army && this.tool) {
+      const province = this.geo.find(this.cam.toWorld(p));
+      if (province < 0) return;
+      this.hl.hover = -1;
+      if (this.tool === "sector") {
+        const front = this.ordersOf(this.army)?.queue[0];
+        if (!front?.borders.some((edge) => edge.friendly === province)) return this.warn(S.sectorInvalid);
+        this.sendToArmy({ case: "assignSector", value: { armyId: this.army, province, corps: this.sector } });
+      } else if (this.tool !== "occupy") this.queue(this.clicked(province));
+      return;
+    }
     const hit = this.renderer.hit(p);
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
@@ -469,13 +557,14 @@ export class Game {
     this.selectArmy(0);
   }
 
-  /** An army rallies. Only explicitly selected counters receive manual division orders. */
+  /** Right-click replaces this organization's orders, preserving subordinate commands. */
   private order(p: Point) {
     if (!this.geo || this.stroke) return;
     const dest = this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
     if (this.army) {
-      this.queue({ kind: TaskKind.RALLY, provinces: [dest] });
+      if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
+      this.sendToArmy({ case: "moveArmy", value: { armyId: this.army, destination: dest } });
       return;
     }
     for (const id of this.selected) {
@@ -519,7 +608,7 @@ export class Game {
 
   private key(e: KeyboardEvent) {
     const status = this.store.status;
-    const tools: Record<string, Tool> = { f: "pencil", g: "brush", r: "fill" };
+    const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     if (e.key === "Escape") {
       if (this.tool) this.setTool(null);
       else this.clearSelection();
@@ -540,13 +629,18 @@ export class Game {
 
   private updatePanel() {
     this.panel.update(this.store, this.selected, this.hl.province);
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
   }
 
   private layout() {
     this.renderer.resize();
-    if (this.geo && !this.fitted && this.renderer.width > 1) {
+    // Expanding the controls changes the viewport. Refit only while the
+    // player still has the original overview, preserving every pan and zoom.
+    const fit = this.fitted;
+    const { x, y, scale } = this.cam;
+    if (this.geo && this.renderer.width > 1 && (!fit || (x === fit.x && y === fit.y && scale === fit.scale))) {
       this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
-      this.fitted = true;
+      this.fitted = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     }
     this.draw();
   }

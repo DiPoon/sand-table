@@ -34,6 +34,7 @@ function filled(desc: DescMessage): Fields {
       case ScalarType.BYTES:
         return new Uint8Array([n]);
       case ScalarType.INT32:
+      case ScalarType.SINT32:
       case ScalarType.UINT32:
         return n;
       case ScalarType.INT64:

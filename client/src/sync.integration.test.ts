@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
-import { TaskKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, TaskKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Store } from "./store";
 
@@ -89,9 +89,8 @@ describe.skipIf(!url)("sync with a live server", () => {
       case: "queueOrder",
       value: { armyId, task: { kind, provinces: keys.map((k) => key(a.store, k)) } },
     });
-    queue(TaskKind.TRACKING, "p05", "p06");
+    queue(TaskKind.FRONT, "p05");
     queue(TaskKind.OCCUPY, "p10");
-    queue(TaskKind.RALLY, "p01");
     a.session.command({ case: "startOperations", value: { armyId } });
     let sawQueue = false;
     const start = a.store.tick;
@@ -105,7 +104,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     await until("200 ticks", () => a.store.tick >= start + 200, 30_000);
     unsub();
     expect(sawQueue).toBe(true);
-    expect(a.store.armies[0].front?.kind).toBe(TaskKind.TRACKING);
+    expect(a.store.armies[0].queue[0]?.kind).toBe(MissionKind.FRONT);
 
     a.session.send({ case: "setPause", value: { paused: true } });
     for (const p of players) {

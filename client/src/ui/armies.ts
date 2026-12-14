@@ -1,32 +1,30 @@
-// Army selection, drawing tools, and a read-only list in execution order.
-// The maintained front is separate and never uses a reservation slot.
+// Select a corps or field army, assign missions, and edit the current or a queued order.
 
-import { TaskKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
-import type { Pencil, Tool } from "../ops";
+import { MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
+import { type ArmyCommand, type Tool, blocked, unmanned } from "../ops";
 import { armyColor } from "../render";
-import type { Army, Store, Task } from "../store";
+import type { Army, Mission, Store } from "../store";
 import { S } from "../strings";
 import { el } from "./dom";
 
 export interface ArmyActions {
   select(army: number): void;
   tool(tool: Tool | null): void;
-  pencil(kind: Pencil): void;
-  brush(size: number): void;
-  start(army: number): void;
-  commander(army: number, commander: number): void;
-  cancel(army: number): void;
+  edit(index: number): void; // -1 appends a new order
+  brush(erase: boolean, size: number): void;
+  sector(corps: number): void;
+  send(cmd: ArmyCommand): void;
 }
 
 interface ArmyBarState {
-  selected: number; // army ID, 0 = none
+  selected: number;
   tool: Tool | null;
-  pencil: Pencil;
+  editing: number;
+  erase: boolean;
   size: number;
-  plans: Army[]; // store order, with outstanding commands applied
+  sector: number;
+  plans: Army[];
 }
-
-const TOOLS: Tool[] = ["pencil", "brush", "fill"];
 
 function button(parent: HTMLElement, cls: string, text?: string) {
   const b = el("button", cls, parent, text);
@@ -41,20 +39,41 @@ function property(parent: HTMLElement, cls: string, label: string) {
   return field;
 }
 
+/** Leave the native dropdown in place while game ticks arrive. */
+function options(select: HTMLSelectElement, none: string, items: { id: number; name: string }[], value: number) {
+  const key = items.map((a) => a.id + ":" + a.name).join(",");
+  if (key !== select.dataset.items) {
+    select.dataset.items = key;
+    select.replaceChildren();
+    el("option", "", select, none).value = "0";
+    for (const { id, name } of items) el("option", "", select, name).value = String(id);
+  }
+  select.value = String(value);
+}
+
 export class ArmyBar {
   readonly root: HTMLElement;
   private readonly cards: HTMLElement;
   private readonly actionsRow: HTMLElement;
   private readonly orders: HTMLElement;
+  private readonly slot: HTMLElement;
+  private readonly summary: HTMLElement;
+  private readonly queue: HTMLElement;
   private readonly tools = new Map<Tool, HTMLButtonElement>();
+  private readonly append: HTMLButtonElement;
   private readonly attack: HTMLButtonElement;
+  private readonly stop: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
-  private readonly pencil: HTMLSelectElement;
+  private readonly brush: HTMLButtonElement;
+  private readonly erase: HTMLButtonElement;
   private readonly size: HTMLSelectElement;
   private readonly commander: HTMLSelectElement;
   private readonly temperament: HTMLElement;
+  private readonly parent: HTMLSelectElement;
+  private readonly create: HTMLButtonElement;
+  private readonly disband: HTMLButtonElement;
+  private readonly sector: HTMLSelectElement;
   private shownArmies = "";
-  private shownCommanders = -1;
 
   constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
     this.root = el("nav", "armybar", parent);
@@ -68,35 +87,49 @@ export class ArmyBar {
     const tools = el("div", "tools", this.actionsRow);
     tools.setAttribute("role", "group");
     tools.setAttribute("aria-label", S.tools);
-    for (const tool of TOOLS) {
+    this.slot = el("strong", "slot", tools);
+    for (const tool of ["front", "occupy", "destroy", "sector"] as const) {
       const b = button(tools, "tool", S.tool[tool]);
       b.dataset.tool = tool;
-      b.setAttribute("aria-keyshortcuts", S.toolKeys[tool]);
       b.title = S.hintTool[tool];
-      el("kbd", "", b, S.toolKeys[tool]).setAttribute("aria-hidden", "true");
-      b.addEventListener("click", () => actions.tool(b.getAttribute("aria-pressed") === "true" ? null : tool));
+      if (S.toolKeys[tool]) {
+        b.setAttribute("aria-keyshortcuts", S.toolKeys[tool]);
+        el("kbd", "", b, S.toolKeys[tool]).setAttribute("aria-hidden", "true");
+      }
+      b.onclick = () => actions.tool(b.getAttribute("aria-pressed") === "true" ? null : tool);
       this.tools.set(tool, b);
     }
-    this.pencil = property(tools, "pencil", S.frontKind);
-    for (const kind of [TaskKind.TRACKING, TaskKind.FIXED]) {
-      el("option", "", this.pencil, S.task[kind]).value = String(kind);
-    }
-    this.pencil.onchange = () => actions.pencil(Number(this.pencil.value) as Pencil);
+    this.sector = property(tools, "sector", S.sector);
+    this.sector.onchange = () => actions.sector(Number(this.sector.value));
+    this.brush = button(tools, "brush", S.brush);
+    this.erase = button(tools, "erase", S.erase);
+    this.erase.title = S.eraseHint;
     this.size = property(tools, "size", S.brushSize);
     S.sizes.forEach((size, i) => el("option", "", this.size, size).value = String(i + 1));
-    this.size.onchange = () => actions.brush(Number(this.size.value));
+    this.brush.onclick = () => actions.brush(false, Number(this.size.value));
+    this.erase.onclick = () => actions.brush(true, Number(this.size.value));
 
     const run = el("div", "run", this.actionsRow);
-    this.commander = property(run, "commander", S.commander);
-    this.temperament = el("span", "temperament", run);
-    this.attack = button(run, "attack");
+    this.attack = button(run, "attack", S.attack);
     this.attack.title = S.attackHint;
-    this.cancel = button(run, "erase", S.erase);
-    this.cancel.title = S.eraseHint;
+    this.stop = button(run, "stop", S.stop);
+    this.stop.title = S.stopHint;
+    this.cancel = button(run, "cancel", S.cancelOrders);
+    this.cancel.title = S.cancelArmyHint;
+
+    const formation = el("div", "formation", this.actionsRow);
+    this.commander = property(formation, "commander", S.commander);
+    this.temperament = el("span", "temperament", formation);
+    this.parent = property(formation, "parent", S.parent);
+    this.create = button(formation, "create-field", S.createField);
+    this.disband = button(formation, "disband-field", S.disbandField);
 
     this.orders = el("section", "orders", this.root);
     this.orders.setAttribute("aria-label", S.orders);
-    // Clicking a button leaves Space available for pausing.
+    this.summary = el("div", "order-summary", this.orders);
+    this.queue = el("ol", "queue", this.orders);
+    this.append = button(this.orders, "append", S.append);
+    this.append.onclick = () => actions.edit(-1);
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
@@ -104,121 +137,144 @@ export class ArmyBar {
 
   update(store: Store, state: ArmyBarState) {
     const st = store.static;
-    this.root.hidden = !st || store.armies.length === 0;
-    if (!st || store.armies.length === 0) return;
-    const key = store.armies.map((a) => a.id).join(",");
+    const { plans, tool, editing, erase } = state;
+    this.root.hidden = !st || !plans.length;
+    if (!st || !plans.length) return;
+    const key = plans.map((a) => a.id).join(",");
     if (key !== this.shownArmies) {
       this.shownArmies = key;
       this.cards.replaceChildren();
-      for (const a of store.armies) {
+      for (const a of plans) {
         const card = button(this.cards, "army");
         card.dataset.army = String(a.id);
         card.style.setProperty("--army", armyColor(a.id));
-        card.addEventListener("click", () => this.actions.select(a.id));
+        card.classList.toggle("field-army", a.field);
+        card.onclick = () => this.actions.select(a.id);
       }
     }
-    if (st.commanders.length !== this.shownCommanders) {
-      this.shownCommanders = st.commanders.length;
-      this.commander.replaceChildren();
-      el("option", "", this.commander, S.noCommander).value = "0";
-      for (const c of st.commanders) el("option", "", this.commander, c.name || c.key).value = String(c.id);
-    }
-
-    state.plans.forEach((army, i) => {
+    plans.forEach((army, i) => {
       const card = this.cards.children[i] as HTMLElement;
       const selected = army.id === state.selected;
       card.classList.toggle("selected", selected);
       card.setAttribute("aria-pressed", String(selected));
-      card.classList.toggle("waiting", army !== store.armies[i]);
+      card.classList.toggle("waiting", army !== store.army(army.id));
       card.replaceChildren();
       el("span", "army-name", card, army.name);
+      card.title = army.name;
+      const parent = plans.find((a) => a.id === army.parent);
+      const members = plans.filter((a) => a.parent === army.id);
       const c = st.commander(army.commander);
-      el("span", "army-commander", card, c ? c.name || c.key : S.noCommander);
+      const detail = army.field ? S.corpsCount(members.length) : parent?.name || (c ? c.name || c.key : S.noCommander);
+      el("span", "army-commander", card, detail).title = detail;
       const line = el("span", "army-line", card);
-      el("span", "", line, S.armyDivisions(store.armyDivisions(army.id).length));
-      const kind = army.queue[0]?.kind ?? army.front?.kind;
+      const count = army.field ? members.reduce((n, a) => n + store.armyDivisions(a.id).length, 0) : store.armyDivisions(army.id).length;
+      el("span", "", line, S.armyDivisions(count));
       const blocked = army.wait !== Wait.UNSPECIFIED;
-      const status = blocked ? S.idle : kind ? S.task[kind] : S.holding;
-      const note = el("span", blocked ? "army-wait" : "army-exec", line, status);
-      if (blocked) note.title = S.wait[army.wait];
+      const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
+        : parent ? S.delegated : S.holding;
+      const note = el("span", blocked ? "army-wait" : "army-exec", line, blocked ? S.idle : status);
+      note.title = blocked ? S.wait[army.wait] : status;
     });
 
-    const army = state.plans.find((a) => a.id === state.selected);
+    const army = plans.find((a) => a.id === state.selected);
     this.actionsRow.hidden = this.orders.hidden = !army;
     if (!army) return;
-    for (const [tool, b] of this.tools) b.setAttribute("aria-pressed", String(state.tool === tool));
-    this.pencil.hidden = state.tool !== "pencil";
-    this.pencil.value = String(state.pencil);
-    this.size.hidden = state.tool !== "brush";
+    const armyId = army.id;
+    const head = army.queue[0];
+    this.slot.textContent = editing >= 0 ? S.edit(editing) : head ? S.append : S.newOrder;
+    this.slot.hidden = tool === "sector";
+    this.slot.classList.toggle("editing", editing >= 0);
+    for (const [key, b] of this.tools) b.setAttribute("aria-pressed", String(tool === key));
+    this.brush.hidden = this.erase.hidden = this.size.hidden = tool !== "occupy";
+    this.erase.disabled = army.queue[editing]?.kind !== MissionKind.OCCUPY;
+    this.brush.setAttribute("aria-pressed", String(!erase));
+    this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
-    this.attack.disabled = army.running || !army.queue.some((t) => t.kind === TaskKind.OCCUPY);
-    this.attack.textContent = army.running ? S.authorized : S.attack;
-    this.attack.onclick = () => this.actions.start(army.id);
-    this.cancel.onclick = () => this.actions.cancel(army.id);
-    this.commander.value = String(army.commander);
-    this.commander.onchange = () => this.actions.commander(army.id, Number(this.commander.value));
-    const shift = st.commander(army.commander)?.modeShift ?? 0;
-    this.temperament.textContent = S.temperament(shift);
-    this.temperament.title = S.temperamentHint(shift);
-    this.showOrders(store, army);
+    this.size.onchange = () => this.actions.brush(erase, Number(this.size.value));
+    this.attack.disabled = army.running || (!head && !blocked(army));
+    this.attack.onclick = () => this.actions.send({ case: "startOperations", value: { armyId } });
+    this.stop.disabled = !army.running;
+    this.stop.onclick = () => this.actions.send({ case: "stopOperations", value: { armyId } });
+    this.cancel.disabled = !head && army.destination === undefined && army.wait === Wait.UNSPECIFIED;
+    this.cancel.onclick = () => this.actions.send({ case: "cancelOrders", value: { armyId } });
+
+    this.commander.hidden = this.temperament.hidden = this.parent.hidden = army.field;
+    this.create.hidden = army.field || !!army.parent;
+    this.disband.hidden = !army.field;
+    this.sector.hidden = this.tools.get("sector")!.hidden = !army.field || head?.kind !== MissionKind.FRONT;
+    if (army.field) {
+      const members = plans.filter((a) => a.parent === armyId);
+      options(this.sector, S.sectorAuto, members, state.sector);
+      this.disband.onclick = () => this.actions.send({ case: "disbandField", value: { armyId } });
+    } else {
+      options(this.commander, S.noCommander, st.commanders.map((c) => ({ id: c.id, name: c.name || c.key })), army.commander);
+      this.commander.onchange = () => this.actions.send({ case: "setCommander", value: { armyId, commander: Number(this.commander.value) } });
+      const shift = st.commander(army.commander)?.modeShift ?? 0;
+      this.temperament.textContent = S.temperament(shift);
+      this.temperament.title = S.temperamentHint(shift);
+      const fields = plans.filter((a) => a.field);
+      options(this.parent, S.independent, fields, army.parent);
+      this.parent.hidden = !fields.length;
+      this.parent.disabled = this.create.disabled = store.plans.creating(armyId);
+      this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
+      this.create.textContent = this.create.disabled ? S.creating : S.createField;
+      this.create.onclick = () => this.actions.send({ case: "createField", value: { armyId } });
+    }
+    this.showOrders(store, army, editing);
   }
 
-  private showOrders(store: Store, army: Army) {
-    const { queue, front, wait } = army;
+  private showOrders(store: Store, army: Army, editing: number) {
+    const { queue, wait, destination } = army;
     const actual = store.army(army.id)!;
-    const reserved = Math.max(0, queue.length - 1);
     const max = store.static!.maxQueued;
-    const full = queue.length > max;
     const delay = army.readyTick - store.tick;
-    const blocked = wait !== Wait.UNSPECIFIED && wait !== Wait.START;
+    this.summary.replaceChildren();
+    const slots = el("strong", "slots", this.summary, S.reserved(Math.max(0, queue.length - 1), max));
+    if (queue.length > max) el("span", "full", slots, S.full);
+    if (army !== actual) el("span", "pending", slots, S.pending);
+    else if (delay > 0) el("span", "army-delay", slots, S.delay(delay));
+    if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, S.wait[wait]);
+    else if (destination !== undefined) {
+      const p = store.static!.provinces[destination];
+      el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key));
+    } else if (!queue.length) el("span", "muted", this.summary, S.noTasks);
 
-    this.orders.replaceChildren();
-    this.orders.style.setProperty("--army", armyColor(army.id));
-    const info = el("div", "order-summary", this.orders);
-    const slots = el("strong", "slots", info, S.reserved(reserved, max));
-    if (full) el("span", "full", slots, S.full);
-    if (blocked) el("span", "auto-resume", info, S.autoResume);
-    else if (army !== actual) el("span", "pending", info, S.pending);
-    else if (delay > 0) el("span", "army-delay", info, S.delay(delay));
-    else if (!queue.length) el("span", "muted", info, S.noTasks);
-
-    const held = el("div", "held-front", this.orders);
-    if (front) {
-      const text = S.task[front.kind] + " · " + S.cells(front.current.length);
-      el("strong", front.kind === TaskKind.FIXED ? "fixed" : "tracking", held, text);
-      const lost = front.current.filter((p) => store.provinces[p]?.controller !== store.factionId).length;
-      let status = S.maintaining;
-      if (actual.front !== front) status = S.pending;
-      else if (!queue.length && blocked) status = S.wait[wait];
-      else if (queue[0]?.kind === TaskKind.RALLY && actual.queue[0] === queue[0]) status = S.suspended;
-      else if (front.kind === TaskKind.FIXED && lost) status = S.recoveringFront(lost);
-      el("span", status === S.maintaining ? "muted" : "army-wait", held, status);
-    } else el("span", "muted", held, S.noFront);
-
-    const list = el("ol", "queue", this.orders);
-    queue.forEach((task, i) => {
-      const item = el("li", "task", list);
-      item.setAttribute("aria-label", i ? S.nextOrder : S.currentOrder);
-      const name = el("strong", "task-name", item);
+    while (this.queue.children.length > queue.length) this.queue.lastElementChild!.remove();
+    queue.forEach((mission, i) => {
+      let item = this.queue.children[i];
+      if (!item) {
+        const li = el("li", "task", this.queue);
+        li.dataset.index = String(i);
+        li.setAttribute("aria-label", i ? S.nextOrder : S.currentOrder);
+        const edit = button(li, "edit");
+        edit.title = S.editHint;
+        edit.onclick = () => this.actions.edit(i);
+        item = li;
+      }
+      const edit = item.querySelector("button")!;
+      edit.disabled = mission.kind === MissionKind.BREACHED;
+      edit.setAttribute("aria-pressed", String(editing === i));
+      edit.replaceChildren();
+      const name = el("strong", "task-name", edit);
       el("span", "ordinal", name, String(i + 1));
-      name.append(taskLabel(store, task));
-      let status = S.running;
-      if (i > 0) status = S.waiting;
-      else if (task !== actual.queue[0]) status = S.pending;
-      else if (wait !== Wait.UNSPECIFIED) status = S.wait[wait];
-      else if (delay > 0) status = S.delay(delay);
-      el("span", i === 0 && blocked ? "army-wait" : "task-status", item, status);
+      name.append(taskLabel(store, mission));
+      if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
+      const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
+        : mission !== actual.queue[i] ? S.pending
+        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? S.wait[wait] : delay > 0 ? S.delay(delay) : S.running;
+      const coverage = !i && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
+      el("span", "task-status", edit, status + coverage);
     });
+    this.append.hidden = !queue.length;
+    this.append.setAttribute("aria-pressed", String(editing < 0));
   }
 }
 
-function taskLabel(store: Store, task: Task): string {
-  const { kind, provinces } = task;
-  const dest = store.static!.provinces[provinces[0]];
-  let detail = S.cells(provinces.length);
-  if (kind === TaskKind.RALLY) detail = dest.name || dest.key;
-  if (kind === TaskKind.OCCUPY) {
-    detail = S.progress(provinces.filter((p) => store.provinces[p]?.controller === store.factionId).length, provinces.length);
-  }
-  return S.task[kind] + " · " + detail;
+function taskLabel(store: Store, mission: Mission): string {
+  const { kind, targets, borders } = mission;
+  if (kind === MissionKind.BREACHED) return S.mission[kind];
+  const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
+    : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
+    : S.cells(targets.length);
+  return S.mission[kind] + " · " + detail;
 }

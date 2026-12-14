@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   DeltaSchema,
   DivisionViewSchema,
+  MissionKind,
   RemoveReason,
   SnapshotSchema,
   TaskKind,
@@ -101,69 +102,74 @@ describe("Store", () => {
     expect(store.reserve).toBe(7200);
   });
 
-  it("keeps the original and current front distinct from the queue through snapshots and deltas", () => {
-    const front = { kind: TaskKind.TRACKING, original: [0], current: [1] };
+  it("copies mission details, field assignments and a direct destination of zero", () => {
     const queue = [
-      { kind: TaskKind.OCCUPY, provinces: [2] },
-      { kind: TaskKind.FIXED, provinces: [2, 1] },
-      { kind: TaskKind.RALLY, provinces: [0] },
+      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 2 }], targets: [], territory: [] },
+      { kind: MissionKind.BREACHED, borders: [], targets: [], territory: [] },
+      { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [] },
     ];
-    const army = { id: 3, name: "Third", commander: 1, front, queue, running: true, wait: Wait.NO_DIVISIONS };
-    const view = wire(SnapshotSchema, { tick: 10n, armies: [{ ...army, readyTick: 14n }, { id: 1 }] });
+    const pins = [{ province: 1, corps: 1 }];
+    const field = { id: 3, name: "Third", field: true, pins, sectors: pins, queue, running: true };
+    const view = wire(SnapshotSchema, {
+      tick: 10n, armies: [{ ...field, readyTick: 14n }, { id: 1, parent: 3, destination: 0 }],
+    });
     store.snapshot(view);
     expect(store.armies.map((a) => a.id)).toEqual([1, 3]);
-    expect(store.armyDivisions(3)).toEqual([]);
-    view.armies[0].front!.current.length = 0;
-    view.armies[0].queue[1].provinces.reverse();
-    expect(store.army(3)).toEqual({ ...army, readyTick: 14 });
-
+    expect(store.army(1)).toMatchObject({ parent: 3, destination: 0 });
+    expect(store.army(3)?.destination).toBeUndefined();
+    view.armies[0].queue[0].borders[0].friendly = 0;
+    view.armies[0].queue[2].territory.reverse();
+    view.armies[0].pins[0].province = 0;
+    expect(store.army(3)).toMatchObject({ ...field, readyTick: 14 });
     store.delta(wire(DeltaSchema, { tick: 11n, armies: [{ id: 1, commander: 2 }] }));
-    expect(store.army(3)).toEqual({ ...army, readyTick: 14 });
-    store.delta(wire(DeltaSchema, { tick: 12n, armies: [{ id: 3, name: "Third", commander: 1 }] }));
-    expect(store.army(3)).toEqual({
-      id: 3, name: "Third", commander: 1, front: null, queue: [], running: false, wait: Wait.UNSPECIFIED, readyTick: 0,
+    expect(store.army(3)).toMatchObject({ ...field, readyTick: 14 });
+    expect(store.army(1)?.destination).toBeUndefined();
+    expect(store.army(1)?.parent).toBe(0);
+    store.delta(wire(DeltaSchema, { tick: 12n, armies: [{ id: 3, field: true, dissolved: true }] }));
+    expect(store.army(3)).toMatchObject({
+      dissolved: true, queue: [], pins: [], sectors: [], running: false, wait: Wait.UNSPECIFIED, readyTick: 0,
     });
     expect(store.army(1)?.commander).toBe(2);
   });
 
-  it("restores accepted orders while paused and retires them when the next delta arrives", () => {
+  it("restores accepted orders from the new snapshot and retires them on the next delta", () => {
     const armyId = 1;
+    const front = { kind: TaskKind.FRONT, provinces: [1] };
     const occupy = { kind: TaskKind.OCCUPY, provinces: [2] };
-    const rally = { kind: TaskKind.RALLY, provinces: [0] };
-    const front = { kind: TaskKind.TRACKING, original: [0, 1], current: [0, 1] };
-    const orders = [
-      { id: armyId, queue: [rally], commander: 1 },
-      { id: 2, commander: 2 },
+    const queue = [
+      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 0 }], targets: [], territory: [] },
+      { kind: MissionKind.OCCUPY, borders: [], targets: [2], territory: [] },
     ];
     store.plans.sent(1, { case: "cancelOrders", value: { armyId: 2 } });
     store.welcome(wire(WelcomeSchema, {
-      factionId: welcome.factionId,
-      static: welcome.static,
-      status: { paused: true, tick: 20n },
+      factionId: welcome.factionId, static: welcome.static, status: { paused: true, tick: 20n },
       pendingArmyCommands: [
         { cmd: { case: "cancelOrders", value: { armyId } } },
         { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
-        { cmd: { case: "queueOrder", value: { armyId, task: { kind: TaskKind.TRACKING, provinces: [1, 0] } } } },
+        { cmd: { case: "queueOrder", value: { armyId, task: front } } },
         { cmd: { case: "queueOrder", value: { armyId, task: occupy } } },
         { cmd: { case: "startOperations", value: { armyId } } },
       ],
     }));
-    store.snapshot(wire(SnapshotSchema, { tick: 20n, armies: orders }));
+    store.snapshot(wire(SnapshotSchema, {
+      tick: 20n, armies: [{ id: armyId, destination: 0, commander: 1 }, { id: 2, commander: 2 }],
+      provinces: [{ id: 0, controller: 2 }, { id: 1, controller: 1 }, { id: 2, controller: 1 }],
+    }));
     const actual = store.army(armyId)!;
-    const preview = { ...actual, commander: 3, front, queue: [occupy], running: true };
+    const preview = { ...actual, commander: 3, destination: undefined, queue, running: true };
     expect(store.plans.orders(actual)).toEqual(preview);
     expect(store.plans.orders(store.army(2)!)).toBe(store.army(2));
-    expect(actual).toMatchObject({ commander: 1, front: null, queue: [rally], running: false });
+    expect(actual).toMatchObject({ commander: 1, destination: 0, queue: [], running: false });
 
-    // A new page numbers commands from 1. Rejecting its first order must leave every restored order intact.
-    store.plans.sent(1, { case: "queueOrder", value: { armyId, task: rally } });
-    expect(store.plans.orders(actual).queue).toEqual([occupy, rally]);
+    // A new page can reuse sequence 1 without colliding with accepted inputs.
+    store.plans.sent(1, { case: "stopOperations", value: { armyId } });
+    expect(store.plans.orders(actual).wait).toBe(Wait.PAUSED);
     expect(store.plans.rejected(1)).toBe(true);
     expect(store.plans.orders(actual)).toEqual(preview);
     expect(store.delta(wire(DeltaSchema, { tick: 22n }))).toBe(false);
     expect(store.plans.orders(actual)).toEqual(preview);
 
-    const applied = { id: armyId, commander: 3, front, queue: [occupy], running: true, readyTick: 25n };
+    const applied = { id: armyId, commander: 3, queue, running: true, readyTick: 25n };
     expect(store.delta(wire(DeltaSchema, { tick: 21n, armies: [applied] }))).toBe(true);
     const current = store.army(armyId)!;
     expect(current).toEqual({ ...preview, readyTick: 25 });

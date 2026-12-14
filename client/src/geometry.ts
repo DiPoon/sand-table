@@ -288,14 +288,36 @@ export function progressRatio(st: StaticInfo, d: Division): number {
   return Math.min(1, d.progress / cost);
 }
 
-/**
- * Where to draw a division that is ratio of the way to the next province.
- * It is still in its own province until it arrives, so it moves at most to
- * the border, half way between the two sites.
- */
-export function towards(from: Point, to: Point, ratio: number): Point {
-  const t = 0.5 * Math.max(0, Math.min(1, ratio));
-  return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+/** Follow each shared polygon side on the way to the next site. The first
+ * crossing also anchors the counter and attack arrow. Site-only maps omit
+ * segments and retain the straight route between sites. */
+export function movementRoute(
+  sites: readonly Point[], from: number, path: readonly number[],
+  segments?: ReadonlyMap<number, readonly Border[]>,
+): { points: Point[]; crossing?: Point } {
+  const points: Point[] = [];
+  let crossing: Point | undefined;
+  for (const to of path) {
+    const sides = segments?.get(edgeKey(from, to, sites.length));
+    if (sides?.length) {
+      // A pair can share several sides. Use the widest opening in either direction.
+      const { a, b } = sides.reduce((best, s) => dist(s.a, s.b) > dist(best.a, best.b) ? s : best);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (!points.length) crossing = mid;
+      points.push(mid);
+    }
+    points.push(sites[to]);
+    from = to;
+  }
+  return { points, crossing };
+}
+
+/** The division stays on its side until arrival. Site-only maps approximate
+ * the crossing with the midpoint between sites. */
+export function towards(from: Point, to: Point, ratio: number, crossing?: Point): Point {
+  const end = crossing ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+  const t = Math.max(0, Math.min(1, ratio));
+  return { x: from.x + (end.x - from.x) * t, y: from.y + (end.y - from.y) * t };
 }
 
 /**
