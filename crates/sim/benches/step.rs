@@ -56,8 +56,8 @@ fn step(c: &mut Criterion) {
 /// 작전 계층의 벤치(docs/operations-plan.md §7): 프로빈스 1,000개(40 × 25 격자)에 사단 300개를
 /// 군 15개(진영 셋 × 다섯)로 묶고, 모든 군이 공세 중인 판.
 ///
-/// 진영은 세로 띠 셋이다(x 0~13, 14~26, 27~39). 군마다 오른쪽 이웃 진영과의 국경 다섯 칸을 전선으로
-/// 맡고 마지막 진영만 왼쪽을 향한다. 틱 1에 각 군단이 국경 너머 5 × 4칸의 점령을 시작한다.
+/// 진영은 세로 띠 셋이다(x 0~13, 14~26, 27~39). 틱 1에 군단마다 아군 국경 다섯 칸과
+/// 국경 너머 5 × 4칸을 한 지역 점령으로 지정한다. 마지막 진영만 왼쪽을 향한다.
 fn operations_world() -> (World, Vec<Command>) {
     let mut world = grid(40, 25, 3, 100);
     let mut commands = Vec::new();
@@ -95,7 +95,7 @@ fn operations_world() -> (World, Vec<Command>) {
 }
 
 /// 작전 계층의 틱. 공세를 실행한 판을 50틱 돌린 뒤 51~250틱을 잰다(200번마다 되돌린다).
-/// 가장 긴 틱은 criterion이 재지 않으므로, 처음 720틱(선을 처음 긋는 틱 1 포함)을 한 번 돌려
+/// 가장 긴 틱은 criterion이 재지 않으므로, 처음 720틱(작전을 지정하는 틱 1 포함)을 한 번 돌려
 /// 평균과 가장 긴 틱을 찍는다.
 fn operations(c: &mut Criterion) {
     let (world, commands) = operations_world();
@@ -179,9 +179,13 @@ fn operations(c: &mut Criterion) {
     });
 }
 
-/// 모든 군단이 인접한 적지 전체를 채우기로 지정한 큰 목표 집합을 측정한다.
+/// 모든 군단이 연결된 적 본토 전체를 섬멸할 때의 비용을 잰다.
 fn mainland(c: &mut Criterion) {
-    let (world, mut commands) = operations_world();
+    let (mut world, mut commands) = operations_world();
+    // 기본 격자는 수도가 없어 포위 지역만 생긴다. 이 벤치의 각 진영에 수도를 명시한다.
+    for (faction, column) in world.factions.iter_mut().zip([0, 20, 39]) {
+        faction.capital = Some(ProvinceId::from_index(12 * 40 + column));
+    }
     for command in &mut commands {
         if let Order::Queue { task, .. } = &mut command.order {
             let column = [20, 33, 20][command.faction.index()];
@@ -234,6 +238,10 @@ fn mainland(c: &mut Criterion) {
             .rejections
             .is_empty()
     );
+    assert!(matches!(
+        start.armies[0].queue.as_slice(),
+        [sim::Mission::Mainland(_)]
+    ));
     assert_eq!(engine.validate(&start, &check), Ok(()));
     c.bench_function("validate/mainland-1k", |b| {
         b.iter(|| black_box(engine.validate(&start, &check)))
