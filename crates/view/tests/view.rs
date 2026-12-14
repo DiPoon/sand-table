@@ -415,3 +415,36 @@ fn a_death_out_of_sight_is_not_revealed() {
         assert_eq!(got, want, "{name}");
     }
 }
+
+#[test]
+fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
+    let mut world = grid(8, 2, 2, 0);
+    let create = [0, 1].map(|index| Command {
+        faction: FactionId::from_index(index),
+        order: Order::CreateField {
+            army: sim::testkit::add_army(&mut world, index, "corps"),
+        },
+    });
+    let mut engine = Engine::new(world);
+    for (ours, other) in [(0, 1), (1, 0)] {
+        let player = create[ours].faction;
+        let mut private = engine.initial_state(7);
+        let mut control = private.clone();
+        for commands in [&create[other], &create[ours]] {
+            let out = engine.step(&mut private, std::slice::from_ref(commands));
+            assert!(out.rejections.is_empty());
+            let own = if commands.faction == player {
+                std::slice::from_ref(commands)
+            } else {
+                &[]
+            };
+            engine.step(&mut control, own);
+            private.check(engine.world()).unwrap();
+            let view = View::build(engine.world(), &private, player);
+            assert_eq!(view, View::build(engine.world(), &control, player));
+        }
+        let view = View::build(engine.world(), &private, player);
+        assert_eq!(view.armies[1].name, "제1야전군");
+        assert_eq!(view.armies[0].parent, Some(view.armies[1].id));
+    }
+}

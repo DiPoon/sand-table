@@ -148,7 +148,9 @@ impl View {
         let armies = state
             .armies
             .iter()
-            .filter(|a| a.faction == faction)
+            // 아직 쓰지 않은 야전군 번호는 감춘다. 실제로 해체한 조직은 이름과
+            // 해체 상태를 전송해야 직전 뷰에 있던 카드를 제거할 수 있다.
+            .filter(|a| a.faction == faction && !(a.dissolved && a.name.is_empty()))
             .map(ArmyView::of)
             .collect();
         let sim::FactionState { reserve } = state.factions[faction.index()];

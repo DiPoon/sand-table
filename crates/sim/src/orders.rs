@@ -14,8 +14,7 @@ pub(crate) fn check<'a>(
     order: &'a Order,
     pending: impl Iterator<Item = &'a Order>,
 ) -> Result<Vec<Army>, Reject> {
-    // 상대 진영의 동시 편성으로 새 조직의 번호가 달라질 수 있다. 아직 서버가
-    // 발급하지 않은 번호로 같은 틱의 새 야전군을 미리 지시할 수 없다.
+    // 아직 서버가 발급하지 않은 번호로 같은 틱의 새 야전군을 미리 지시할 수 없다.
     if let Some(id) = order.army() {
         own(&state.armies, id, faction)?;
     }
@@ -191,29 +190,29 @@ fn register(
             if army.field {
                 return Err(Reject::InvalidFormation);
             }
-            let slots = armies
+            // 초기 군단별로 같은 진영의 야전군 자리를 하나씩 예약한다. 번호와 이름에
+            // 다른 진영이 먼저 야전군을 만들었는지 드러나지 않도록 한다.
+            let n = world.armies.len();
+            let (ordinal, slot) = world
+                .armies
                 .iter()
-                .filter(|a| a.faction == faction && a.field && !a.dissolved)
-                .count();
-            if slots >= world.armies.iter().filter(|a| a.faction == faction).count() {
-                return Err(Reject::InvalidFormation);
+                .enumerate()
+                .filter(|(_, a)| a.faction == faction)
+                .map(|(index, _)| n + index)
+                .enumerate()
+                .find(|&(_, slot)| armies.get(slot).is_none_or(|a| a.dissolved))
+                .ok_or(Reject::InvalidFormation)?;
+            // 중간의 미발급 번호는 이름을 비워 진영 뷰에서도 숨긴다.
+            while armies.len() <= slot {
+                let index = armies.len();
+                let owner = world.armies[index - n].faction;
+                let mut vacant =
+                    Army::new(ArmyId::from_index(index), owner, Default::default(), true);
+                vacant.dissolved = true;
+                armies.push(vacant);
             }
-            let slot = armies
-                .iter()
-                .position(|a| a.dissolved && a.faction == faction)
-                .unwrap_or(armies.len());
             let field = ArmyId::from_index(slot);
-            let created = Army::new(
-                field,
-                faction,
-                format!("제{}야전군", slot - world.armies.len() + 1),
-                true,
-            );
-            if slot == armies.len() {
-                armies.push(created);
-            } else {
-                armies[slot] = created;
-            }
+            armies[slot] = Army::new(field, faction, format!("제{}야전군", ordinal + 1), true);
             attach(armies, i, Some(field));
         }
         Order::DisbandField { .. } => {

@@ -108,7 +108,13 @@ impl State {
                 || !known_faction(army.faction.index())
                 || match world.armies.get(index) {
                     Some(init) => army.faction != init.faction || army.field || army.dissolved,
-                    None => !army.field || army.parent.is_some() || army.commander.is_some(),
+                    None => {
+                        !army.field
+                            || army.parent.is_some()
+                            || army.commander.is_some()
+                            || (!army.dissolved && army.name.is_empty())
+                            || world.armies[index - world.armies.len()].faction != army.faction
+                    }
                 }
                 || army.parent.is_some_and(|p| {
                     !self
