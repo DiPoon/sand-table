@@ -516,3 +516,72 @@ fn editing_an_active_area_reuses_the_shared_route_but_stops_at_its_new_end() {
     assert_eq!(state.divisions[0].location, p(2));
     assert_ne!(state.controller(p(5)), Some(ours()));
 }
+
+/// 군단을 차출하고 복귀시키는 동안 매 틱 새 엔진으로 스냅샷을 재개한다.
+/// 저장하지 않는 배치·경로 탐색 버퍼가 다음 틱의 결과에 영향을 주지 않아야 한다.
+#[test]
+fn field_orders_survive_a_cold_restart_on_every_tick() {
+    let world = board(10, 3, &[4, 14], &[10, 24]);
+    let mut live = Engine::new(world.clone());
+    let mut state = live.initial_state(53);
+    let mut snapshot = state.to_bytes();
+    for tick in 1..=120 {
+        let orders = match tick {
+            1 => vec![Order::CreateField { army: A }],
+            2 => vec![
+                Order::AttachCorps {
+                    army: B,
+                    field: Some(FIELD),
+                },
+                Order::Queue {
+                    army: FIELD,
+                    task: Task::Front(p(4)),
+                },
+                Order::AssignSector {
+                    army: FIELD,
+                    province: p(14),
+                    corps: Some(B),
+                },
+                Order::Queue {
+                    army: FIELD,
+                    task: Task::Destroy(p(5)),
+                },
+                Order::Start { army: FIELD },
+            ],
+            4 => vec![
+                Order::Queue {
+                    army: A,
+                    task: Task::Occupy(vec![p(4), p(5), p(15)]),
+                },
+                Order::Start { army: A },
+            ],
+            8 => vec![Order::Move {
+                division: DivisionId(3),
+                destination: p(0),
+            }],
+            16 => vec![Order::Stop { army: FIELD }],
+            21 => vec![Order::Start { army: FIELD }],
+            36 => vec![Order::CancelOrders { army: A }],
+            44 => vec![Order::MoveArmy {
+                army: FIELD,
+                destination: p(6),
+            }],
+            91 => vec![Order::DisbandField { army: FIELD }],
+            92 => vec![Order::CreateField { army: B }],
+            _ => vec![],
+        };
+        let mut resumed = State::decode(&snapshot).expect("저장한 상태");
+        let mut fresh = Engine::new(world.clone());
+        step(&mut live, &mut state, &orders);
+        step(&mut fresh, &mut resumed, &orders);
+        assert_eq!(state.hash(), resumed.hash(), "tick {tick}");
+        snapshot = resumed.to_bytes();
+        if tick == 2 {
+            assert_eq!(resumed.armies[2].pins, [(p(14), B)]);
+            assert_eq!(resumed.armies[2].queue.len(), 2);
+        }
+    }
+    assert_eq!(state.controller(p(6)), Some(ours()));
+    assert_eq!(state.armies[1].parent, Some(FIELD));
+    assert!(state.armies[2].queue.is_empty());
+}
