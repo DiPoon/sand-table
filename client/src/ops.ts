@@ -219,6 +219,23 @@ export class Stroke {
   }
 }
 
+/** Keep every ordinal visible when several missions point at the same province. */
+export function orderMarkers(queue: readonly Mission[], hidden = -1) {
+  const groups = new Map<number, number[]>();
+  queue.forEach(({ borders, targets, territory }, i) => {
+    if (i === hidden) return;
+    const area = targets.length ? targets : territory;
+    const p = borders.length ? borders[borders.length >> 1].friendly : area[area.length >> 1];
+    if (p === undefined) return;
+    const group = groups.get(p);
+    if (group) group.push(i);
+    else groups.set(p, [i]);
+  });
+  return Array.from(groups, ([province, indices]) =>
+    indices.map((index, i) => ({ province, index, offset: (i - (indices.length - 1) / 2) * 24 })),
+  ).flat();
+}
+
 /** Responsibility covers the full front, even when a post has no division present. */
 export function unmanned(store: Store, army: Army): Set<number> {
   const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));

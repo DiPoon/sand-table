@@ -18,7 +18,7 @@ import {
   waterLabelCells,
 } from "./geometry";
 import { MissionKind } from "./gen/sandtable/v1/sandtable_pb";
-import { independent, unmanned } from "./ops";
+import { independent, orderMarkers, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -451,10 +451,13 @@ export class Renderer {
       c.save();
       if (!selected) c.globalAlpha = 0.75;
       if (army.destination !== undefined) this.drawPending(cam, [army.destination]);
-      army.queue.forEach((mission, i) => {
-        if (i && !selected) return;
-        if (selected && hl.stroke?.index === i && !hl.stroke.invalid) return;
-        const color = selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(army.id);
+      const hidden = selected && hl.stroke && !hl.stroke.invalid ? hl.stroke.index : -1;
+      const tint = (i: number) => selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(army.id);
+      // Draw the current order over queued areas, then draw the numbers above both.
+      for (let i = (selected ? army.queue.length : Math.min(1, army.queue.length)) - 1; i >= 0; i--) {
+        if (i === hidden) continue;
+        const mission = army.queue[i];
+        const color = tint(i);
         if (mission.kind === MissionKind.FRONT) {
           this.drawFront(cam, mission.borders, color, selected ? 5 : 3, i > 0,
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
@@ -462,8 +465,12 @@ export class Renderer {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
           this.markCells(cam, mission.targets, color, i ? 0.2 : 0.34, selected ? 2 : 1, i > 0);
         }
-        if (selected) this.numberOrder(cam, mission, i + 1, color);
-      });
+      }
+      if (selected) {
+        for (const { province, index, offset } of orderMarkers(army.queue, hidden)) {
+          this.numberOrder(cam, province, index + 1, tint(index), offset);
+        }
+      }
       c.restore();
     }
     if (hl.stroke) {
@@ -477,12 +484,9 @@ export class Renderer {
     }
   }
 
-  private numberOrder(cam: Camera, mission: Mission, order: number, color: string) {
-    const { borders, targets, territory } = mission;
-    const area = targets.length ? targets : territory;
-    const p = borders.length ? borders[borders.length >> 1].friendly : area[area.length >> 1];
-    if (p === undefined) return;
+  private numberOrder(cam: Camera, p: number, order: number, color: string, offset: number) {
     const s = cam.toScreen(this.geo!.sites[p]);
+    s.x += offset;
     if (this.offScreen(s, 40)) return;
     const y = s.y - Math.min(34, this.geo!.spacing[p] * cam.scale * 0.29);
     const c = this.ctx;

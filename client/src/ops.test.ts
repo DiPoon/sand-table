@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { designate } from "./area";
 import { MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
-import { blocked, independent, Stroke, unmanned } from "./ops";
+import { blocked, independent, orderMarkers, Stroke, unmanned } from "./ops";
 import { type Army, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
 
@@ -62,6 +62,19 @@ describe("occupation brush", () => {
     expect(draw(stroke, 10, 1)).toEqual(occupy());
     expect(first).toEqual(occupy(1, 10));
     expect(initial).toEqual([1, 2, 7, 8, 10]);
+  });
+});
+
+describe("overlapping mission markers", () => {
+  it("separates a pocket from a later sweep of the same target and preserves queue positions", () => {
+    const queue = [8, 0].map((p) => designate(st, control, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
+    const province = queue[0].targets[queue[0].targets.length >> 1];
+    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [] });
+    expect(orderMarkers(queue)).toEqual([
+      { province, index: 0, offset: -12 },
+      { province, index: 2, offset: 12 },
+    ]);
+    expect(orderMarkers(queue, 0)).toEqual([{ province, index: 2, offset: 0 }]);
   });
 });
 
