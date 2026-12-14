@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 5다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도 채우기도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 6이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -24,7 +24,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 살아 있는 연결이 있으면 `session_token`이 일치할 때만 교체한다 (기존 연결은 끊는다). 아니면 `FACTION_TAKEN`. 교체한 연결은 기존 연결의 접속 순서를 이어받으므로 호스트는 그대로 호스트다.
 - 계정·인증은 없다. 토큰은 서버 메모리에만 있어서 서버를 재시작하면 모든 슬롯이 다시 빈다.
 
-재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 군단 입력이다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 실행 전 목록이 보인다.
+재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 군단·야전군 입력이다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 실행 전 목록이 보인다.
 
 방이 `LOBBY` 단계면 접속한 사람들이 진영을 잡고 기다리다가 호스트가 `StartMatch`를 보내면 시작한다. `RUNNING` 단계의 방에도 같은 흐름으로 빈 진영에 들어갈 수 있다 (중간 참여). 서버만 시뮬레이션하므로 중간 참여에 필요한 것은 `Snapshot` 한 번뿐이다.
 
@@ -35,7 +35,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 설명 |
 |---|---|---|
 | `Hello` | `protocol_version`, `match_id`, `faction`(키), `player_name`, `session_token`(선택) | 접속 후 첫 메시지여야 한다 |
-| `Command` | `client_seq`, `oneof { MoveDivision, QueueOrder, StartOperations, SetCommander, CancelOrders }` | 명령 결과는 같은 `client_seq`로 회신한다. |
+| `Command` | `client_seq`, [명령 본문](#4-명령과-검증) 하나 | 명령 결과는 같은 `client_seq`로 회신한다. |
 | `StartMatch` | | `LOBBY` → `RUNNING`. 호스트만 |
 | `SetPause` | `paused` | 일시정지/재개. 누구나 |
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
@@ -53,9 +53,9 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 ## 4. 명령과 검증
 
-사단 직접 이동과 군단 명령 네 종류를 지원한다.
+사단 직접 이동과 군단·야전군 명령을 지원한다.
 
-**`MoveDivision{division_id, destination}`** : 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)).
+`MoveDivision{division_id, destination}`은 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)).
 
 | 검사 | 거부 사유 |
 |---|---|
@@ -73,30 +73,38 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `LOBBY` 단계에서는 명령을 받지 않는다 (`MATCH_NOT_STARTED`).
 - 접수와 적용의 흐름은 [tick.md §4](tick.md).
 
-### 군단 명령
+### 군단과 야전군
 
 | 명령 | 필드 | 동작 |
 |---|---|---|
-| `QueueOrder` | `army_id`, `task` | 일회성 명령을 끝에 붙인다. 선행 명령이 없는 전선은 즉시 등록한다. |
-| `StartOperations` | `army_id` | 목록의 점령을 승인한다. 목록이 비면 승인이 끝난다. |
-| `SetCommander` | `army_id`, `commander` | 군단장을 배정한다. 0은 해임이다. 같은 진영의 다른 군단에 배정되어 있으면 옮긴다. |
-| `CancelOrders` | `army_id` | 전술적 후퇴를 보존하고 전선과 명령, 소속 사단의 자동 배치와 직접 이동을 초기화한다. |
+| `QueueOrder` | `army_id`, `task` | 작전을 목록 끝에 붙인다. 처음에는 실행을 기다린다. |
+| `ReplaceOrder` | `army_id`, `index`, `task` | 현재(0) 또는 후속 작전의 대상을 다시 지정한다. 빈 점령 집합은 기존 점령만 지운다. |
+| `StartOperations` | `army_id` | 작전을 실행하거나 중지·실패 대기에서 재개한다. |
+| `StopOperations` | `army_id` | 목록을 보존하고 능동적인 이동과 공격을 중지한다. |
+| `CancelOrders` | `army_id` | 해당 조직의 직접 이동과 모든 작전을 지운다. 하위에 직접 내린 명령과 강제 후퇴는 유지한다. |
+| `MoveArmy` | `army_id`, `destination` | 해당 조직의 작전과 예약을 지우고 가용 부대를 목적지로 보낸다. |
+| `SetCommander` | `army_id`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
+| `CreateField` | `army_id` | 첫 군단을 지정해 야전군을 만든다. 발급된 번호는 델타에서 확인한다. |
+| `DisbandField` | `army_id` | 야전군을 해체하고 소속 군단을 독립시킨다. |
+| `AttachCorps` | `army_id`, `field` | 군단을 야전군에 편입하거나 0으로 이탈시킨다. |
+| `AssignSector` | `army_id`, `province`, `corps` | 야전군 전선의 아군 칸을 소속 군단에 배정한다. 0으로 자동 분담을 복원한다. |
 
-`Task`는 종류와 프로빈스 ID 배열을 가진다. `TRACKING`과 `FIXED`는 그린 순서, `OCCUPY`는 브러시 또는 채우기로 확정한 모든 목표, `RALLY`는 목적지 한 칸을 보낸다. 점령 입력은 저장할 때 정렬하고 중복을 제거한다.
+`Task`는 종류와 프로빈스 ID 배열을 담는다. `FRONT`와 `DESTROY`는 클릭한 칸 하나, `OCCUPY`는 브러시·지우개 적용 후의 전체 집합이다. 첫 두 종류는 실제 통제권에서 대상을 산출한다. 점령 목록의 중복을 제거하고 ID 순으로 정렬한다.
 
 | 검사 | 거부 사유 |
 |---|---|
-| 명령 본문 또는 종류 오류, 목적지 수 오류 | `MALFORMED` |
-| 자기 군단이 아님 | `NOT_YOUR_ARMY` |
-| 알 수 없는 프로빈스 또는 군단장 | `UNKNOWN_PROVINCE`, `UNKNOWN_COMMANDER` |
-| 빈 전선, 256칸 초과, 단절, 중복, 통행 불가 | `INVALID_LINE` |
-| 전선에 적지가 있거나 집결지가 통행 가능한 아군 영토가 아님 | `NOT_FRIENDLY` |
-| 점령 목표가 비었거나 아군 또는 통행 불가 칸 포함 | `INVALID_TARGET` |
-| 목표 중 담당 전선에 닿지 않는 성분이 있음 | `OUT_OF_REACH` |
-| 군단별 후속 예약 한도 초과 또는 고정 전선에서 추가 점령 예약 | `PLAN_FULL` |
-| 점령에 필요한 전선 또는 실행할 점령 명령이 없음 | `NO_OBJECTIVE` |
+| 명령 본문, 종류 또는 클릭 칸 수 오류 | `MALFORMED` |
+| 소유하지 않거나 해체된 조직 | `NOT_YOUR_ARMY` |
+| 없는 직접 이동 목적지 또는 군단장 | `UNKNOWN_PROVINCE`, `UNKNOWN_COMMANDER` |
+| 통행 불가능한 직접 이동 목적지 | `NO_PATH` |
+| 전선 입력이 아군 접경 칸이 아님 | `INVALID_LINE` |
+| 섬멸·점령 입력이 유효하지 않거나 전선 분담 칸이 현재 전선에 없음 | `INVALID_TARGET` |
+| 조직별 후속 예약 한도 초과 | `PLAN_FULL` |
+| 수행·수정할 작전이 없거나 포위 해제 확정 후 재지정 시도 | `NO_OBJECTIVE` |
+| 지속 임무 뒤에 예약이 남는 추가·수정 | `PERSISTENT` |
+| 잘못된 조직 종류, 소속 또는 편성 | `INVALID_FORMATION` |
 
-접수할 때 같은 군단의 미적용 입력을 순서대로 반영한다. [명령 작성 규칙](rules.md#94-목표-확정과-예상-전황)에 따라 새 명령을 검사하고, 틱 적용 때 재검증한다. 이미 등록된 명령의 조건이 사라지면 실행 상태에 대기 사유를 표시한다.
+같은 진영의 미적용 조직 입력을 순서대로 반영해 [작전 규칙](rules.md#9-작전-계층)에 따라 접수하고 틱 적용 때 재검증한다. 목표에 당장 닿을 수 없는 경우에는 작전을 유지하며 대기 사유를 표시한다.
 
 ## 5. 스냅샷과 델타
 
@@ -108,10 +116,13 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림) |
 | `FactionView` (자기 진영만) | `reserve`(예비 병력) |
-| `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `ready_tick`, `front`(유지 방식·최초·현재 집합), `queue`(현재부터 순서대로), `running`(점령 실행 승인), `wait`(대기 사유) |
+| `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `queue`, `running`, `wait`, `destination`, `pins`, `sectors`, `sweep_lost` |
 
+- `queue`는 서버가 추적한 `Mission` 배열이다. 전선은 방향이 있는 `borders`, 점령·포위·본토는 `targets`, 아군 소탕은 `territory`와 `targets`를 전한다. 포위 해제가 확정된 예약은 `BREACHED`다. `destination`은 선택 필드라서 목적지 0과 목적지 없음이 구분된다.
+- `pins`는 수동 분담, `sectors`는 실제 배치 계획이다. 야전군을 해체하면 해당 레코드를 `dissolved`로 갱신한다. 미발급 번호는 보내지 않는다.
+- `Welcome.static.geometry`가 있으면 `vertices`는 1/1024 km 단위의 정수 좌표, 각 `polygon`은 꼭짓점 번호의 순환 목록이다. 생성 지도의 표시와 클릭은 이 형상을 사용한다. 실제 인접은 `edges`를 따른다.
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
-- `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 군은 사라지지 않는다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.
+- `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 소속 사단이 모두 소멸해도 조직은 유지된다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.
 - `Delta.faction`은 자기 진영의 예비 병력이 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다. 0이 된 것은 0이 담긴 메시지로 온다. 정적 데이터(`Welcome.static`)의 진영에는 처음 예비 병력을 싣지 않는다.
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다
