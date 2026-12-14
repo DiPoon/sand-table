@@ -106,6 +106,8 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::OutOfReach => pb::RejectReason::OutOfReach,
         RejectReason::PlanFull => pb::RejectReason::PlanFull,
         RejectReason::NoObjective => pb::RejectReason::NoObjective,
+        RejectReason::Persistent => pb::RejectReason::Persistent,
+        RejectReason::InvalidFormation => pb::RejectReason::InvalidFormation,
     }
 }
 

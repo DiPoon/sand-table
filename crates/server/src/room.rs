@@ -714,7 +714,7 @@ impl Room {
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
-                // 일시정지 중에도 같은 군단의 전선 등록 직후 그 전선에 점령을 예약할 수 있다.
+                // 같은 틱에 먼저 받은 편성과 작전 명령을 적용한 상태로 확인한다.
                 let checked = self.engine.validate_pending(
                     &self.state,
                     &command,

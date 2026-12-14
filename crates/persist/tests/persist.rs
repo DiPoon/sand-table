@@ -432,7 +432,7 @@ fn a_header_longer_than_the_limit_is_refused() {
 #[test]
 fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     use sim::testkit::{add_army, add_division, grid};
-    use sim::{Command, FactionId, FrontKind, Order, ProvinceId, Task, Wait};
+    use sim::{Command, FactionId, Mission, Order, ProvinceId, Task, Wait};
 
     let dir = tempfile::tempdir().unwrap();
     let mut map = grid(10, 3, 2, 0);
@@ -451,19 +451,13 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     for tick in 1..=180 {
         let orders = match tick {
             1 => vec![
-                queue(Task::Front {
-                    kind: FrontKind::Tracking,
-                    provinces: vec![p(4), p(14), p(24)],
-                }),
-                queue(Task::Occupy(vec![p(15), p(16)])),
-                queue(Task::Occupy(vec![p(17)])),
-                queue(Task::Rally(p(15))),
-                queue(Task::Front {
-                    kind: FrontKind::Fixed,
-                    provinces: vec![p(15), p(16)],
-                }),
+                queue(Task::Destroy(p(15))),
+                queue(Task::Front(p(4))),
+                queue(Task::Occupy(vec![p(15), p(16), p(17)])),
             ],
             7 => vec![Order::Start { army }],
+            18 => vec![Order::Stop { army }],
+            21 => vec![Order::Start { army }],
             170 => vec![Order::CancelOrders { army }],
             _ => Vec::new(),
         };
@@ -482,11 +476,10 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
             3 => assert_eq!(a.wait, Some(Wait::Start)),
             12 => assert!(a.running && !a.queue.is_empty()),
             160 => {
-                assert!(a.queue.is_empty(), "{a:?}");
-                assert_eq!(a.front.as_ref().unwrap().kind, FrontKind::Fixed);
+                assert!(matches!(a.queue.as_slice(), [Mission::Occupy(_)]), "{a:?}");
                 assert_eq!(live.provinces[17].controller, Some(faction));
             }
-            170 => assert!(a.front.is_none()),
+            170 => assert!(a.queue.is_empty()),
             _ => {}
         }
         if matches!(tick, 3 | 12 | 160) {
@@ -515,9 +508,9 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "0214d42eace4cf9ea4e68c44751f45ce1f351e555b2622ff9fd5b6ef4947a686",
-            "68a6bbb55884515b18cef2a28aed8c2c931ae7eabd43bac6e458d58564f65e6f",
-            "81dcb03d8c0413f70225d97d15729364f949cca532f300b5f3a97ae87eec769d",
+            "534ea6814214e21e03475f5c3d19195a32d79318d628f387b3309671cb218f2e",
+            "0edcf54441bcb5285ac63bcf4cebd469fc6e3021d3b4c522fbcd3938e1ff9fe5",
+            "578d465dc3777cfc0870bdcefa82b44d612669c1b45b10ab235dfe159b5ac90b",
         ]
     );
 }

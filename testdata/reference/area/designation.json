@@ -1,0 +1,14 @@
+{
+  "control": [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+  "faction": 1,
+  "cases": [
+    {"task":{"kind":1,"provinces":[4]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":4,"hostile":5},{"friendly":14,"hostile":15},{"friendly":24,"hostile":25}]}},
+    {"task":{"kind":1,"provinces":[35]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":35,"hostile":25},{"friendly":35,"hostile":45},{"friendly":36,"hostile":26},{"friendly":36,"hostile":46},{"friendly":37,"hostile":27},{"friendly":37,"hostile":47},{"friendly":38,"hostile":28},{"friendly":38,"hostile":48},{"friendly":39,"hostile":29},{"friendly":39,"hostile":49}]}},
+    {"task":{"kind":2,"provinces":[0]},"expected":{"kind":3,"targets":[45, 46, 47, 48, 49, 55, 56, 57, 58, 59],"territory":[0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50, 51, 52, 53, 54],"borders":[]}},
+    {"task":{"kind":2,"provinces":[59]},"expected":{"kind":4,"targets":[45, 46, 47, 48, 49, 55, 56, 57, 58, 59],"territory":[],"borders":[]}},
+    {"task":{"kind":2,"provinces":[5]},"expected":{"kind":5,"targets":[5, 6, 7, 8, 9, 15, 16, 17, 18, 19, 25, 26, 27, 28, 29],"territory":[],"borders":[]}},
+    {"task":{"kind":3,"provinces":[59, 0, 59]},"expected":{"kind":2,"targets":[0, 59],"territory":[],"borders":[]}},
+    {"task":{"kind":1,"provinces":[0]},"expected":null},
+    {"task":{"kind":1,"provinces":[9]},"expected":null}
+  ]
+}

@@ -492,7 +492,7 @@ async fn a_whole_match_over_the_wire() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn operations_over_the_wire() {
-    use sim::{ArmyId, Front, FrontKind, Order, ProvinceId, Task, Wait};
+    use sim::{ArmyId, Mission, Order, ProvinceId, Task, Wait};
     let dir = tempfile::tempdir().unwrap();
     let speeds = vec![Duration::from_millis(2)];
     let mut server = TestServer::start(config(Some(dir.path().to_path_buf()), speeds), None).await;
@@ -531,11 +531,7 @@ async fn operations_over_the_wire() {
         army: ArmyId(1),
         task,
     };
-    let front_cells = line(&["p05", "p06", "p07", "p08"]);
-    let front = queue(Task::Front {
-        kind: FrontKind::Tracking,
-        provinces: front_cells.clone(),
-    });
+    let front = queue(Task::Front(id("p05")));
     a.send(order(1, &front)).await;
     assert_eq!(
         a.result(1).await.reason,
@@ -556,7 +552,7 @@ async fn operations_over_the_wire() {
         i32::from(pb::RejectReason::NotYourArmy)
     );
 
-    // 같은 틱에 먼저 예약한 점령이 있어야 그 땅에 집결지와 새 전선을 둘 수 있다.
+    // 같은 틱의 선행 입력은 대기열을 바꾼다. 임무의 대상은 현재 통제권으로 정한다.
     a.pump("tick 10", |p| p.tick() >= 10).await;
     let pause = |paused| client_message(pb::client_message::Msg::SetPause(pb::SetPause { paused }));
     a.send(pause(true)).await;
@@ -564,29 +560,24 @@ async fn operations_over_the_wire() {
         .await;
     let paused_at = a.tick();
     let start = Order::Start { army: ArmyId(1) };
-    let rally = Task::Rally(id("p09"));
     a.send(order(3, &start)).await;
     assert_eq!(
         a.result(3).await.reason,
         i32::from(pb::RejectReason::NoObjective)
     );
-    a.send(order(4, &queue(rally.clone()))).await;
+    a.send(order(4, &queue(Task::Front(id("p09"))))).await;
     assert_eq!(
         a.result(4).await.reason,
-        i32::from(pb::RejectReason::NotFriendly)
+        i32::from(pb::RejectReason::InvalidLine)
     );
-    let tasks = vec![
-        Task::Occupy(line(&["p09", "p10"])),
-        rally,
-        Task::Front {
-            kind: FrontKind::Tracking,
-            provinces: line(&["p10", "p09"]),
-        },
-        Task::Occupy(line(&["p13", "p14"])),
+    let mut orders = vec![
+        front.clone(),
+        queue(Task::Destroy(id("p09"))),
+        queue(Task::Front(id("p08"))),
+        queue(Task::Destroy(id("p10"))),
     ];
-    let orders = std::iter::once(front).chain(tasks.iter().cloned().map(queue));
-    for (seq, o) in (5..).zip(orders) {
-        a.send(order(seq, &o)).await;
+    for (seq, o) in (5..).zip(&orders) {
+        a.send(order(seq, o)).await;
         let result = a.result(seq).await;
         assert_eq!(
             result.status,
@@ -595,13 +586,30 @@ async fn operations_over_the_wire() {
         );
         assert_eq!(result.apply_tick, paused_at + 1);
     }
-    // 유지 임무와 현재 명령은 추가 예약 세 칸을 차지하지 않는다.
-    a.send(order(10, &queue(Task::Rally(id("p01"))))).await;
+    // 현재 명령 하나와 후속 명령 셋. 마지막 명령을 점령으로 바꾸면 추가할 수 없다.
+    a.send(order(9, &front)).await;
     assert_eq!(
-        a.result(10).await.reason,
+        a.result(9).await.reason,
         i32::from(pb::RejectReason::PlanFull)
     );
-    assert!(a.view.as_ref().unwrap().armies[0].front.is_none());
+    let area = line(&["p09", "p10"]);
+    let replace = Order::Replace {
+        army: ArmyId(1),
+        index: 3,
+        task: Task::Occupy(area.clone()),
+    };
+    a.send(order(10, &replace)).await;
+    assert_eq!(
+        a.result(10).await.status,
+        i32::from(pb::CommandStatus::Accepted)
+    );
+    orders.push(replace);
+    a.send(order(11, &front)).await;
+    assert_eq!(
+        a.result(11).await.reason,
+        i32::from(pb::RejectReason::Persistent)
+    );
+    assert!(a.view.as_ref().unwrap().armies[0].queue.is_empty());
     // 일시정지 중 재접속해도 적용 전 계획만 따로 온다. 상대에게는 노출하지 않는다.
     let mut other = Player::dial(&url, "crimson", &b.token).await;
     other.pump("other snapshot", |p| p.view.is_some()).await;
@@ -610,35 +618,38 @@ async fn operations_over_the_wire() {
     let mut fresh = Player::dial(&url, "azure", &a.token).await;
     fresh.pump("pending snapshot", |p| p.view.is_some()).await;
     assert_eq!(fresh.view, a.view);
-    assert_eq!(fresh.pending.len(), tasks.len() + 1);
+    assert_eq!(fresh.pending.len(), orders.len());
     assert!(fresh.pending.iter().all(|cmd| cmd.client_seq == 0));
     let restored = fresh
         .pending
         .iter()
         .map(|cmd| proto::convert::order_from_message(cmd).unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(
-        restored[1..],
-        tasks.iter().cloned().map(queue).collect::<Vec<_>>()
-    );
+    assert_eq!(restored, orders);
     let mut a = fresh;
     a.send(pause(false)).await;
     a.pump("the front", |p| {
-        p.view.as_ref().unwrap().armies[0].front.is_some()
+        !p.view.as_ref().unwrap().armies[0].queue.is_empty()
     })
     .await;
     assert_eq!(a.tick(), paused_at + 1);
     let army = &a.view.as_ref().unwrap().armies[0];
+    let front = Mission::Front(vec![
+        (id("p05"), id("p09")),
+        (id("p06"), id("p10")),
+        (id("p07"), id("p12")),
+        (id("p08"), id("p12")),
+    ]);
+    // 샘플은 수도가 없다. 호수 p11을 제외한 적 영토 전체가 포위 지역이다.
+    let pocket = Mission::Pocket(line(&["p09", "p10", "p12", "p13", "p14", "p15", "p16"]));
     assert_eq!(
-        army.front,
-        Some(Front::new(FrontKind::Tracking, &front_cells))
+        army.queue,
+        [front.clone(), pocket, front, Mission::Occupy(area.clone())]
     );
-    assert_eq!(army.queue, tasks);
-    assert_eq!(army.ready_tick, paused_at + 1 + 4);
     assert!(!army.running);
     assert_eq!(army.wait, Some(Wait::Start));
 
-    // 지연이 끝나도 개시 전에는 점령하지 않는다. 재접속하면 같은 대기열이 온다.
+    // 개시 전에는 이동하거나 공격하지 않는다. 재접속하면 같은 대기열이 온다.
     a.pump("waiting for start", |p| p.tick() >= paused_at + 10)
         .await;
     a.send(pause(true)).await;
@@ -654,8 +665,19 @@ async fn operations_over_the_wire() {
     assert!(fresh.pending.is_empty());
     let mut a = fresh;
 
-    a.send(order(11, &start)).await;
-    let accepted = a.result(11).await;
+    // 기존 전선과 예약을 지우고 같은 틱에 점령 명령을 등록해 개시한다.
+    for (seq, cmd) in [
+        (12, Order::CancelOrders { army: ArmyId(1) }),
+        (13, queue(Task::Occupy(area))),
+    ] {
+        a.send(order(seq, &cmd)).await;
+        assert_eq!(
+            a.result(seq).await.status,
+            i32::from(pb::CommandStatus::Accepted)
+        );
+    }
+    a.send(order(14, &start)).await;
+    let accepted = a.result(14).await;
     assert_eq!(accepted.status, i32::from(pb::CommandStatus::Accepted));
     a.send(pause(false)).await;
     a.pump("the running plan", |p| {
@@ -684,7 +706,21 @@ async fn operations_over_the_wire() {
     }
     assert_eq!(armies(&b), vec![2], "crimson never sees the azure army");
 
-    // 멈추고 다시 열면 군과 전선, 작업 대기열이 그대로다. 리플레이 검증도 통과한다.
+    // 작전을 중지해도 대기열은 남는다.
+    a.send(order(15, &Order::Stop { army: ArmyId(1) })).await;
+    assert_eq!(
+        a.result(15).await.status,
+        i32::from(pb::CommandStatus::Accepted)
+    );
+    a.pump("stopped operation", |p| {
+        p.view.as_ref().unwrap().armies[0].wait == Some(Wait::Paused)
+    })
+    .await;
+    let stopped = &a.view.as_ref().unwrap().armies[0];
+    assert!(!stopped.running);
+    assert_eq!(stopped.queue, [Mission::Occupy(line(&["p09", "p10"]))]);
+
+    // 방을 다시 열면 군과 작전 대기열이 그대로다. 리플레이 검증도 통과한다.
     let room = server.stop_room().await;
     let (tick, hash) = (room.state().tick, room.state().hash());
     let armies_before = room.state().armies.clone();
@@ -702,6 +738,132 @@ async fn operations_over_the_wire() {
         (tick, hash)
     );
     assert_eq!(recovered.state().armies, armies_before);
+}
+
+/// 확정된 야전군을 대상으로 일시정지 중에 접수한 전선과 수동 분담을 복원한다.
+/// 해체한 야전군은 델타로도 표시가 바뀌며, 상대에게는 편성 자체가 보이지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn field_army_sectors_remain_private_across_reconnection() {
+    use sim::{ArmyId, Order, ProvinceId, Task};
+
+    let mut server = TestServer::start(config(None, vec![Duration::from_millis(5)]), None).await;
+    let url = server.url();
+    let mut player = Player::dial(&url, "azure", "").await;
+    player.pump("snapshot", |p| p.view.is_some()).await;
+    player
+        .send(client_message(pb::client_message::Msg::StartMatch(
+            pb::StartMatch {},
+        )))
+        .await;
+    player
+        .pump("running", |p| p.phase() == pb::MatchPhase::Running)
+        .await;
+    let corps = ArmyId(1);
+    player
+        .send(order(1, &Order::CreateField { army: corps }))
+        .await;
+    assert_eq!(
+        player.result(1).await.status,
+        i32::from(pb::CommandStatus::Accepted)
+    );
+    player
+        .pump("field army", |p| {
+            p.view.as_ref().unwrap().armies[0].parent.is_some()
+        })
+        .await;
+    let army = player.view.as_ref().unwrap().armies[0].parent.unwrap();
+    let pause = |paused| client_message(pb::client_message::Msg::SetPause(pb::SetPause { paused }));
+    player.send(pause(true)).await;
+    player
+        .pump("paused", |p| p.status.as_ref().unwrap().paused)
+        .await;
+    let province = ProvinceId(player.province("p05"));
+    let pin = |corps| Order::AssignSector {
+        army,
+        province,
+        corps: Some(corps),
+    };
+    player.send(order(2, &pin(ArmyId(2)))).await;
+    assert_eq!(
+        player.result(2).await.reason,
+        i32::from(pb::RejectReason::InvalidFormation)
+    );
+    let pending = [
+        Order::Queue {
+            army,
+            task: Task::Front(province),
+        },
+        pin(corps),
+        Order::Start { army },
+    ];
+    for (seq, cmd) in (3..).zip(&pending) {
+        player.send(order(seq, cmd)).await;
+        assert_eq!(
+            player.result(seq).await.status,
+            i32::from(pb::CommandStatus::Accepted)
+        );
+    }
+    let mut enemy = Player::dial(&url, "crimson", "").await;
+    enemy.pump("other faction", |p| p.view.is_some()).await;
+    assert!(enemy.pending.is_empty());
+    let mut fresh = Player::dial(&url, "azure", &player.token).await;
+    fresh.pump("pending sectors", |p| p.view.is_some()).await;
+    let restored: Vec<_> = fresh
+        .pending
+        .iter()
+        .map(|cmd| proto::convert::order_from_message(cmd).unwrap())
+        .collect();
+    assert_eq!(restored, pending);
+    fresh.send(pause(false)).await;
+    fresh
+        .pump("assigned sectors", |p| {
+            p.view
+                .as_ref()
+                .unwrap()
+                .armies
+                .iter()
+                .any(|a| a.id == army && a.sectors.contains(&(province, corps)))
+        })
+        .await;
+    let field = fresh
+        .view
+        .as_ref()
+        .unwrap()
+        .armies
+        .iter()
+        .find(|a| a.id == army)
+        .unwrap();
+    assert!(field.field && !field.dissolved && field.running);
+    assert_eq!(field.pins, [(province, corps)]);
+    fresh.send(order(6, &Order::DisbandField { army })).await;
+    assert_eq!(
+        fresh.result(6).await.status,
+        i32::from(pb::CommandStatus::Accepted)
+    );
+    fresh
+        .pump("disbanded", |p| {
+            p.view
+                .as_ref()
+                .unwrap()
+                .armies
+                .iter()
+                .any(|a| a.id == army && a.dissolved)
+        })
+        .await;
+    assert!(fresh.view.as_ref().unwrap().armies[0].parent.is_none());
+    enemy
+        .pump("other faction after disband", |p| p.tick() >= fresh.tick())
+        .await;
+    assert!(
+        enemy
+            .view
+            .as_ref()
+            .unwrap()
+            .armies
+            .iter()
+            .all(|a| a.id == ArmyId(2))
+    );
+    server.stop_room().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -745,6 +907,7 @@ async fn refusals_before_joining() {
     };
     let cases = [
         (hello(4, "m"), pb::ErrorCode::UnsupportedVersion),
+        (hello(5, "m"), pb::ErrorCode::UnsupportedVersion),
         (hello(99, "m"), pb::ErrorCode::UnsupportedVersion),
         (
             hello(proto::PROTOCOL_VERSION, "nope"),

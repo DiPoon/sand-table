@@ -1,12 +1,13 @@
-//! Rust에서 계산한 예약 돌파와 채우기 결과를 웹 미리보기와 대조한다.
+//! 현재 통제권에서 정한 임무를 웹 미리보기와 대조한다.
 //! 정적 지도는 실제 접속과 같은 StaticData 메시지다.
 #![allow(clippy::unwrap_used)]
 
 use prost::Message;
-use sim::area;
+use proto::convert::{mission_message, static_data, task_message};
+use sim::objectives;
+use sim::testkit::grid;
 use sim::testkit::reference::REGENERATE;
-use sim::testkit::{add_army, grid};
-use sim::{Engine, FactionId, Front, FrontKind, ProvinceId, Task};
+use sim::{FactionId, ProvinceId, Task};
 use std::fs;
 use std::path::PathBuf;
 
@@ -16,50 +17,68 @@ fn area_dir() -> PathBuf {
 
 fn files() -> Vec<(String, Vec<u8>)> {
     let mut world = grid(10, 6, 2, 0);
-    add_army(&mut world, 0, "A");
-    let bytes = proto::convert::static_data(&world).encode_to_vec();
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(1);
-    let world = engine.world();
-    let front: Vec<_> = (0..6).map(|y| ProvinceId(y * 10 + 4)).collect();
-    let a = (25..30).map(ProvinceId).collect::<Vec<_>>();
-    let b = (45..50).map(ProvinceId).collect::<Vec<_>>();
-    state.armies[0].front = Some(Front::new(FrontKind::Tracking, &front));
-    state.armies[0].queue = vec![Task::Occupy(a.clone()), Task::Occupy(b.clone())];
-    let picture = area::projection(world, &state, &state.armies[0]);
-    let seed = ProvinceId(39);
-    let fill = area::fill(world, &picture.control, state.armies[0].faction, seed);
-    assert_eq!(fill, (35..40).map(ProvinceId).collect::<Vec<_>>());
-    let ids = |ps: &[ProvinceId]| ps.iter().map(|p| p.0).collect::<Vec<_>>();
-    let control = |cs: &area::Control| {
-        cs.iter()
-            .map(|p| p.map_or(0, FactionId::get))
-            .collect::<Vec<_>>()
-    };
+    let us = FactionId::from_index(0);
+    // 오른쪽 적 영토를 수도가 있는 위쪽 본토와 아래쪽 포위 지역으로 가른다.
+    world.factions[1].capital = Some(ProvinceId(9));
+    world.initial_control[35..40].fill(Some(us));
+    let control: Vec<_> = world
+        .initial_control
+        .iter()
+        .map(|c| c.map_or(0, FactionId::get))
+        .collect();
+    let mut cases = Vec::new();
+    for task in [
+        Task::Front(ProvinceId(4)),
+        Task::Front(ProvinceId(35)),
+        Task::Destroy(ProvinceId(0)),
+        Task::Destroy(ProvinceId(59)),
+        Task::Destroy(ProvinceId(5)),
+        Task::Occupy(vec![ProvinceId(59), ProvinceId(0), ProvinceId(59)]),
+        Task::Front(ProvinceId(0)),
+        Task::Front(ProvinceId(9)),
+    ] {
+        let expected = objectives::designate(&world, &world.initial_control, us, &task)
+            .map_or_else(
+                || "null".into(),
+                |mission| {
+                    let m = mission_message(&mission);
+                    let borders = m
+                        .borders
+                        .iter()
+                        .map(|e| {
+                            format!(r#"{{"friendly":{},"hostile":{}}}"#, e.friendly, e.hostile)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!(
+                        r#"{{"kind":{},"targets":{:?},"territory":{:?},"borders":[{borders}]}}"#,
+                        m.kind, m.targets, m.territory
+                    )
+                },
+            );
+        let task = task_message(&task);
+        cases.push(format!(
+            r#"    {{"task":{{"kind":{},"provinces":{:?}}},"expected":{expected}}}"#,
+            task.kind, task.provinces
+        ));
+    }
     let json = format!(
         r#"{{
-  "control": {:?},
+  "control": {control:?},
   "faction": 1,
-  "front": {{"kind":"tracking","original":{f:?},"current":{f:?}}},
-  "queue": [{{"kind":"occupy","provinces":{:?}}},{{"kind":"occupy","provinces":{:?}}}],
-  "expectedControl": {:?},
-  "expectedFront": {:?},
-  "seed": {},
-  "fill": {:?}
+  "cases": [
+{}
+  ]
 }}
 "#,
-        control(&world.initial_control),
-        ids(&a),
-        ids(&b),
-        control(&picture.control),
-        ids(&picture.front.unwrap().current),
-        seed.0,
-        ids(&fill),
-        f = ids(&front)
+        cases.join(",\n")
     );
     vec![
-        ("projection.static.bin".into(), bytes),
-        ("projection.json".into(), json.into_bytes()),
+        (
+            "designation.static.bin".into(),
+            static_data(&world).encode_to_vec(),
+        ),
+        ("designation.json".into(), json.into_bytes()),
     ]
 }
 

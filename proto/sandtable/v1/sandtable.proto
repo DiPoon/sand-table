@@ -34,6 +34,13 @@ message Command {
     CancelOrders cancel_orders = 16;
     QueueOrder queue_order = 17;
     StartOperations start_operations = 18;
+    StopOperations stop_operations = 19;
+    ReplaceOrder replace_order = 20;
+    MoveArmy move_army = 21;
+    CreateField create_field = 22;
+    DisbandField disband_field = 23;
+    AttachCorps attach_corps = 24;
+    AssignSector assign_sector = 25;
   }
   reserved 11 to 14;
 }
@@ -43,18 +50,51 @@ message MoveDivision {
   uint32 destination = 2; // province ID
 }
 
+// Player input. Front and destroy take one clicked province.
 enum TaskKind {
   TASK_KIND_UNSPECIFIED = 0;
-  TASK_KIND_TRACKING = 1;
-  TASK_KIND_FIXED = 2;
+  TASK_KIND_FRONT = 1;
+  TASK_KIND_DESTROY = 2;
   TASK_KIND_OCCUPY = 3;
-  TASK_KIND_RALLY = 4;
 }
 
 message Task {
   TaskKind kind = 1;
-  // A front in drawing order, a set of targets, or a single rally point (including ID 0).
   repeated uint32 provinces = 2;
+}
+
+message ReplaceOrder {
+  uint32 army_id = 1;
+  uint32 index = 2; // 0 for the current order
+  Task task = 3; // empty occupation deletes the final painted area
+}
+
+message StopOperations {
+  uint32 army_id = 1;
+}
+
+message MoveArmy {
+  uint32 army_id = 1;
+  uint32 destination = 2;
+}
+
+message CreateField {
+  uint32 army_id = 1; // first corps
+}
+
+message DisbandField {
+  uint32 army_id = 1; // field army
+}
+
+message AttachCorps {
+  uint32 army_id = 1; // corps
+  uint32 field = 2; // 0 to detach
+}
+
+message AssignSector {
+  uint32 army_id = 1; // field army
+  uint32 province = 2; // friendly province of the current border
+  uint32 corps = 3; // 0 to restore automatic assignment
 }
 
 message QueueOrder {
@@ -71,7 +111,7 @@ message SetCommander {
   uint32 commander = 2; // commander ID, 0 = none
 }
 
-// Clear the front and queue, stopping all divisions except those retreating.
+// Clear this organization’s orders without overriding subordinates.
 message CancelOrders {
   uint32 army_id = 1;
 }
@@ -228,34 +268,62 @@ message DivisionView {
   int32 planning = 16; // planning bonus in percent, rounded down
 }
 
-message Front {
-  TaskKind kind = 1; // TRACKING or FIXED
-  repeated uint32 original = 2;
-  repeated uint32 current = 3;
+message Border {
+  uint32 friendly = 1;
+  uint32 hostile = 2;
+}
+
+enum MissionKind {
+  MISSION_KIND_UNSPECIFIED = 0;
+  MISSION_KIND_FRONT = 1;
+  MISSION_KIND_OCCUPY = 2;
+  MISSION_KIND_SWEEP = 3;
+  MISSION_KIND_POCKET = 4;
+  MISSION_KIND_MAINLAND = 5;
+  MISSION_KIND_BREACHED = 6;
+}
+
+message Mission {
+  MissionKind kind = 1;
+  repeated uint32 targets = 2;
+  repeated uint32 territory = 3; // sweep
+  repeated Border borders = 4; // front
+}
+
+message Sector {
+  uint32 province = 1;
+  uint32 corps = 2;
 }
 
 enum Wait {
   WAIT_UNSPECIFIED = 0;
   WAIT_START = 1;
-  WAIT_FRONT_LOST = 2;
-  WAIT_CUT_OFF = 3;
+  WAIT_PAUSED = 2;
+  WAIT_FAILED = 3;
   WAIT_NO_PATH = 4;
   WAIT_NO_DIVISIONS = 5;
   WAIT_PARTIAL = 6;
   WAIT_RECOVERING = 7;
+  WAIT_NO_TARGETS = 8;
 }
 
-// One of the player's own armies. Other factions' armies are never sent.
+// Only sent to the owning faction.
 message ArmyView {
   uint32 id = 1;
   string name = 2;
-  uint32 commander = 3; // commander ID, 0 = none
-  reserved 4, 5, 7 to 11;
+  uint32 commander = 3;
+  reserved 4, 5, 7 to 12;
   uint64 ready_tick = 6;
-  Front front = 12;
-  repeated Task queue = 13; // head first
-  bool running = 14; // occupation authorized until the queue empties
+  repeated Mission queue = 13;
+  bool running = 14;
   Wait wait = 15;
+  bool field = 16;
+  bool dissolved = 17;
+  uint32 parent = 18;
+  optional uint32 destination = 19; // direct movement, including province 0
+  repeated Sector pins = 20; // manual preferences
+  repeated Sector sectors = 21; // actual allocations
+  bool sweep_lost = 22;
 }
 
 message Snapshot {
@@ -315,6 +383,8 @@ enum RejectReason {
   REJECT_REASON_OUT_OF_REACH = 13;
   REJECT_REASON_PLAN_FULL = 14;
   REJECT_REASON_NO_OBJECTIVE = 15;
+  REJECT_REASON_PERSISTENT = 16;
+  REJECT_REASON_INVALID_FORMATION = 17;
 }
 
 message CommandResult {

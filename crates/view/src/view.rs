@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Front, ProvinceId, State, Task,
+    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Mission, ProvinceId, State,
     UnitTypeId, Wait, World,
 };
 
@@ -48,14 +48,26 @@ pub struct ArmyView {
     pub commander: Option<CommanderId>,
     /// 이 틱부터 배치를 바꾼다.
     pub ready_tick: u64,
-    /// 유지 중인 전선과 처음 그은 위치.
-    pub front: Option<Front>,
-    /// 맨 앞 작업부터 실행 순서대로.
-    pub queue: Vec<Task>,
-    /// 이 대기열의 점령을 시작했는가.
+    /// 현재 전황에서 추적하는 임무를 실행 순서대로 담는다.
+    pub queue: Vec<Mission>,
+    /// 이 대기열을 실행 중인가.
     pub running: bool,
     /// 기다리거나 일부만 진행하는 까닭.
     pub wait: Option<Wait>,
+    /// 여러 군단을 지휘하는 야전군인가.
+    pub field: bool,
+    /// 해체된 부대도 델타가 이전 레코드를 갱신하도록 남긴다.
+    pub dissolved: bool,
+    /// 이 군단이 속한 야전군.
+    pub parent: Option<ArmyId>,
+    /// 직접 이동 명령의 목적지.
+    pub destination: Option<ProvinceId>,
+    /// 전선의 아군 칸마다 수동 지정한 군단.
+    pub pins: Vec<(ProvinceId, ArmyId)>,
+    /// 전선의 아군 칸마다 실제 배정된 군단.
+    pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 소탕하던 영토를 모두 잃었는가.
+    pub sweep_lost: bool,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -215,7 +227,13 @@ impl ArmyView {
             commander,
             ready_tick,
             redeploy: _, // 엔진의 안쪽 표시다. 화면에 뜻이 없다
-            front,
+            field,
+            dissolved,
+            parent,
+            destination,
+            pins,
+            sectors,
+            sweep_lost,
             queue,
             running,
             wait,
@@ -225,7 +243,13 @@ impl ArmyView {
             name: name.clone(),
             commander: *commander,
             ready_tick: *ready_tick,
-            front: front.clone(),
+            field: *field,
+            dissolved: *dissolved,
+            parent: *parent,
+            destination: *destination,
+            pins: pins.clone(),
+            sectors: sectors.clone(),
+            sweep_lost: *sweep_lost,
             queue: queue.clone(),
             running: *running,
             wait: *wait,

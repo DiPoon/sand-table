@@ -16,8 +16,7 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Front, FrontKind, Order, ProvinceId, Task,
-    UnitTypeId, Wait,
+    ArmyId, CommanderId, DivisionId, FactionId, Mission, Order, ProvinceId, Task, UnitTypeId, Wait,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -52,18 +51,23 @@ fn army(id: u32, wait: Option<Wait>) -> ArmyView {
         name: format!("Army {id}"),
         commander: CommanderId::new(23),
         ready_tick: 24,
-        front: (id % 2 == 1).then(|| Front {
-            kind: FrontKind::Tracking,
-            original: vec![p(25), p(26)],
-            current: vec![p(26), p(27)],
-        }),
+        field: id % 2 == 1,
+        dissolved: id == 34,
+        parent: (id == 32).then_some(ArmyId(33)),
+        destination: (id == 32).then_some(p(0)),
+        pins: vec![(p(21), ArmyId(22))],
+        sectors: vec![(p(0), ArmyId(24)), (p(21), ArmyId(25))],
+        sweep_lost: id == 33,
         queue: vec![
-            Task::Rally(p(0)),
-            Task::Front {
-                kind: FrontKind::Fixed,
-                provinces: vec![p(29), p(28)],
+            Mission::Front(vec![(p(25), p(26)), (p(25), p(27))]),
+            Mission::Mainland(vec![p(2), p(15)]),
+            Mission::Pocket(vec![p(5)]),
+            Mission::Breached,
+            Mission::Sweep {
+                territory: vec![p(0), p(8)],
+                targets: vec![p(9)],
             },
-            Task::Occupy(vec![p(30), p(31)]),
+            Mission::Occupy(vec![p(30), p(31)]),
         ],
         running: id % 2 == 1,
         wait,
@@ -90,18 +94,20 @@ fn a_view_survives_the_wire() {
     let bytes = snapshot_message(&view).encode_to_vec();
     let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
     assert_eq!(view_from_message(&snapshot).unwrap(), view);
+    assert_eq!(snapshot.armies[0].destination, Some(0));
+    assert_eq!(snapshot.armies[1].destination, None);
     for bad in [
         0,
-        i32::from(pb::TaskKind::Occupy),
-        i32::from(pb::TaskKind::Rally),
+        i32::from(pb::MissionKind::Occupy),
+        i32::from(pb::MissionKind::Breached),
         99,
     ] {
         let mut broken = snapshot.clone();
-        broken.armies[1].front.as_mut().unwrap().kind = bad;
+        broken.armies[1].queue[0].kind = bad;
         assert!(view_from_message(&broken).is_err());
     }
     let mut broken = snapshot.clone();
-    broken.armies[0].queue[0].provinces.clear();
+    broken.armies[0].sectors[0].corps = 0;
     assert!(view_from_message(&broken).is_err());
     let mut broken = snapshot;
     broken.armies[1].wait = 99;
@@ -192,25 +198,50 @@ fn operation_orders_survive_the_wire() {
     let orders = [
         Order::Queue {
             army: ArmyId(1),
-            task: Task::Front {
-                kind: FrontKind::Tracking,
-                provinces: vec![p(3), p(2)],
-            },
+            task: Task::Front(p(0)),
         },
         Order::Queue {
             army: ArmyId(4),
-            task: Task::Front {
-                kind: FrontKind::Fixed,
-                provinces: vec![p(5)],
-            },
+            task: Task::Destroy(p(5)),
         },
         Order::Queue {
             army: ArmyId(6),
             task: Task::Occupy(vec![p(7), p(8)]),
         },
-        Order::Queue {
+        Order::Replace {
             army: ArmyId(9),
-            task: Task::Rally(p(0)),
+            index: 0,
+            task: Task::Occupy(vec![]),
+        },
+        Order::Replace {
+            army: ArmyId(9),
+            index: 2,
+            task: Task::Destroy(p(0)),
+        },
+        Order::MoveArmy {
+            army: ArmyId(9),
+            destination: p(0),
+        },
+        Order::Stop { army: ArmyId(10) },
+        Order::CreateField { army: ArmyId(10) },
+        Order::DisbandField { army: ArmyId(32) },
+        Order::AttachCorps {
+            army: ArmyId(10),
+            field: Some(ArmyId(32)),
+        },
+        Order::AttachCorps {
+            army: ArmyId(10),
+            field: None,
+        },
+        Order::AssignSector {
+            army: ArmyId(32),
+            province: p(0),
+            corps: Some(ArmyId(10)),
+        },
+        Order::AssignSector {
+            army: ArmyId(32),
+            province: p(12),
+            corps: None,
         },
         Order::Start { army: ArmyId(11) },
         Order::SetCommander {
@@ -244,7 +275,23 @@ fn malformed_operation_orders_are_refused() {
         })),
     };
     assert_eq!(order_from_message(&queue(None)), None);
-    for (kind, provinces) in [(0, vec![0]), (5, vec![1]), (4, vec![]), (4, vec![1, 2])] {
+    let replace = pb::Command {
+        client_seq: 2,
+        cmd: Some(pb::command::Cmd::ReplaceOrder(pb::ReplaceOrder {
+            army_id: 1,
+            index: 0,
+            task: None,
+        })),
+    };
+    assert_eq!(order_from_message(&replace), None);
+    for (kind, provinces) in [
+        (0, vec![0]),
+        (5, vec![1]),
+        (1, vec![]),
+        (1, vec![1, 2]),
+        (2, vec![]),
+        (2, vec![1, 2]),
+    ] {
         assert_eq!(
             order_from_message(&queue(Some(pb::Task { kind, provinces }))),
             None
@@ -272,18 +319,21 @@ fn operation_codes_agree_with_the_schema() {
         R::OutOfReach,
         R::PlanFull,
         R::NoObjective,
+        R::Persistent,
+        R::InvalidFormation,
     ] {
         let wire = pb::RejectReason::try_from(i32::from(reason.code())).unwrap();
         assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{reason}"));
     }
     for wait in [
         Wait::Start,
-        Wait::FrontLost,
-        Wait::CutOff,
+        Wait::Paused,
+        Wait::Failed,
         Wait::NoPath,
         Wait::NoDivisions,
         Wait::Partial,
         Wait::Recovering,
+        Wait::NoTargets,
     ] {
         let value = army(33, Some(wait));
         let wire = proto::convert::army_view_message(&value);
@@ -301,7 +351,24 @@ fn operation_codes_agree_with_the_schema() {
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, "generated").unwrap();
-    let message = static_data(&world);
+    let bytes = static_data(&world).encode_to_vec();
+    let message = pb::StaticData::decode(&bytes[..]).unwrap();
+    let mesh = world.geometry.as_ref().unwrap();
+    let wire = message.geometry.as_ref().unwrap();
+    assert_eq!(wire.spacing, mesh.spacing);
+    assert!(
+        wire.vertices
+            .iter()
+            .map(|p| [p.x, p.y])
+            .eq(mesh.vertices.iter().copied())
+    );
+    assert!(
+        message
+            .provinces
+            .iter()
+            .map(|p| &p.polygon)
+            .eq(&mesh.polygons)
+    );
     assert_eq!(message.data_hash, world.data_hash().0.to_vec());
     assert_eq!(message.max_queued, world.rules.operations.max_queued);
     assert_eq!(message.provinces.len(), world.provinces.len());
@@ -378,6 +445,8 @@ fn the_static_data_without_states_or_capitals() {
     assert!(world.regions.is_empty());
     let message = static_data(&world);
     assert!(message.states.is_empty());
+    assert!(message.geometry.is_none());
+    assert!(message.provinces.iter().all(|p| p.polygon.is_empty()));
     assert_eq!(message.factions.len(), 2);
     assert!(message.factions.iter().all(|f| f.capital == 0));
     assert!(message.provinces.iter().all(|p| p.state == 0));
