@@ -36,8 +36,8 @@ export async function resume(page: Page) {
 
 export async function startMatch(page: Page) {
   const other = await page.context().newPage();
-  await join(page, "alice", "bragiatum");
-  await join(other, "bob", "zekrildsta");
+  await join(page, "alice", "starerkbom");
+  await join(other, "bob", "sotirkvale");
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
   if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
@@ -45,15 +45,15 @@ export async function startMatch(page: Page) {
   await page.locator(".speed", { hasText: "5" }).click();
   await expect(other.locator(".speed.active")).toHaveText("5");
 
-  // These two towns held by the 2nd Army border an undefended stretch
-  // of plains. Voustuwick leads to Teroundal, one step deeper inland.
+  // The 2nd Army starts near Lewothsiark. Taking the three undefended
+  // neighbours to its south cuts its last links to the enemy capital.
   await page.locator('.army[data-army="2"]').click();
   const cells = await page.evaluate(() => {
     const st = window.sandtable.store.static!;
     const id = (key: string) => st.provinces.find((p) => p.key === key)!.id;
     return {
       north: id("p0002"), south: id("p0003"), rear: id("p0006"),
-      first: id("p0015"), second: id("p0032"), west: id("p0024"), east: id("p0051"),
+      first: id("p0015"), pocket: id("p0024"), ring: [id("p0019"), id("p0051"), id("p0105")],
     };
   });
   // Centre the sector before drawing so that the panel cannot cover a destination.
@@ -97,12 +97,31 @@ export async function stroke(page: Page, start: number, ...rest: number[]) {
   for (const p of rest) await pointAt(page, p);
 }
 
-export function planned(page: Page) {
-  return page.evaluate(() => window.sandtable.ordersOf(2)!);
+export function planned(page: Page, id = 2) {
+  return page.evaluate((id) => window.sandtable.ordersOf(id)!, id);
 }
 
-export function applied(page: Page) {
-  return page.evaluate(() => window.sandtable.store.army(2)!);
+export function applied(page: Page, id = 2) {
+  return page.evaluate((id) => window.sandtable.store.army(id)!, id);
+}
+
+/** Allow next-tick commands to apply before testing the server view. */
+export async function advance(page: Page, ticks = 2) {
+  const at = await page.evaluate(() => window.sandtable.store.tick);
+  await resume(page);
+  await page.waitForFunction((tick) => window.sandtable.store.tick >= tick, at + ticks);
+  await pause(page);
+}
+
+/** All initial contacts are one connected front on this generated map. */
+export function frontier(page: Page) {
+  return page.evaluate(() => {
+    const s = window.sandtable.store;
+    const ours = (p: number) => s.provinces[p].controller === s.factionId;
+    return s.static!.edges.filter(({ a, b }) => ours(a) !== ours(b))
+      .map(({ a, b }) => ours(a) ? { friendly: a, hostile: b } : { friendly: b, hostile: a })
+      .sort((a, b) => a.friendly - b.friendly || a.hostile - b.hostile);
+  });
 }
 
 export async function shot(page: Page, name: string) {

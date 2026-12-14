@@ -1,189 +1,177 @@
-// Compose a full plan while paused, check both views, then erase in mid-rally.
-import { expect, test, type Page } from "@playwright/test";
-import { TaskKind, Wait } from "../src/gen/sandtable/v1/sandtable_pb";
-import { applied, clickCell, pause, planned, pointAt, resume, settled, shot, startMatch, stroke } from "./army-match";
+// Build orders while paused, then use a persistent occupation to cut off a real pocket.
+import { expect, test } from "@playwright/test";
+import { MissionKind, Wait } from "../src/gen/sandtable/v1/sandtable_pb";
+import { advance, applied, clickCell, frontier, pause, planned, pointAt, resume, settled, shot, startMatch, stroke } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8097" });
 
-// Read a patch of the painted province outside the order number. Sample the
-// canvas directly so the legend changing its button state cannot pass this check.
-async function land(page: Page, province: number) {
-  await settled(page);
-  return page.evaluate((p) => {
-    const canvas = document.querySelector<HTMLCanvasElement>("canvas.map")!;
-    const box = canvas.getBoundingClientRect();
-    const site = window.sandtable.screenOf(p)!;
-    const x = (site.x - box.left + 14) * canvas.width / box.width;
-    const y = (site.y - box.top) * canvas.height / box.height;
-    return Array.from(canvas.getContext("2d")!.getImageData(x, y, 5, 5).data);
-  }, province);
-}
-
-test("fixed front, brush radius, projected fill and the reservation limit", async ({ page }) => {
-  const { north, south, rear, first, second, east, west } = await startMatch(page);
-  const targets = [first, west, east];
-  // All remaining enemy land in this fixture connects to Teroundal. Derive
-  // the expected set from the initial view independently of the fill tool.
-  const mainland = await page.evaluate((taken) => {
+test("edit and restore a paused queue, then encircle and destroy a pocket", async ({ page }) => {
+  const { north, south, rear, first, pocket, ring } = await startMatch(page);
+  const tool = (kind: string) => page.locator(`.tool[data-tool="${kind}"]`);
+  const edit = (index: number) => page.locator(`.task[data-index="${index}"] .edit`);
+  const select = (id: number) => page.locator(`.army[data-army="${id}"]`).click();
+  const execute = page.getByRole("button", { name: "작전 실행", exact: true });
+  const cancel = page.locator(".army-actions .cancel");
+  const initial = await page.evaluate(() => {
     const s = window.sandtable.store;
-    return s.static!.provinces
-      .filter((p) => s.provinces[p.id].controller === 2 && !taken.includes(p.id))
-      .map((p) => p.id);
-  }, targets);
-  expect(mainland.length).toBeGreaterThan(100);
-  const front = { kind: TaskKind.FIXED, original: [north, south], current: [north, south] };
-  const queue = [
-    { kind: TaskKind.OCCUPY, provinces: targets },
-    { kind: TaskKind.RALLY, provinces: [first] },
-    { kind: TaskKind.TRACKING, provinces: [first] },
-    { kind: TaskKind.OCCUPY, provinces: mainland },
-  ];
-  const pencil = page.getByRole("button", { name: "연필" });
-  const kind = page.getByLabel("전선 유지 방식");
-  const erase = page.getByRole("button", { name: /지우개/ });
-
-  await test.step("reject a pencil stroke through foreign land and undo an unfinished stroke", async () => {
-    await pencil.click();
-    await kind.selectOption({ label: "고정 전선" });
-    await stroke(page, south, first);
-    await expect(page.locator(".hint.invalid")).toContainText("아군 영토에만 지정하세요");
-    await page.mouse.up();
-    await expect(page.locator(".toast.error")).toContainText("아군 영토에만 지정하세요");
-    await stroke(page, south, north, south);
-    await expect(page.locator(".hint.invalid")).toContainText("같은 칸을 되짚지 말고");
-    await page.mouse.up();
-    await stroke(page, north, south);
-    await expect(page.locator(".hint")).toContainText("고정 전선 2칸 미리보기");
-    await page.keyboard.press("Escape");
-    await page.mouse.up();
-    await expect(pencil).toHaveAttribute("aria-pressed", "false");
-    expect(await planned(page)).toMatchObject({ front: null, queue: [] });
-    await pencil.click();
-    await stroke(page, north, south);
-    await page.mouse.up();
-    await expect(page.locator(".held-front .fixed")).toHaveText("고정 전선 · 2칸");
+    const land = s.static!.provinces.filter((p) => s.static!.passable(p.id)).map((p) => p.id);
+    const ours = (p: number) => s.provinces[p].controller === s.factionId;
+    return { ours: land.filter(ours), enemy: land.filter((p) => !ours(p)) };
   });
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page) };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [] };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [] };
+  const targets = [south, ...ring].sort((a, b) => a - b);
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [] };
 
-  await test.step("paint only the hostile neighbours and rally on a future gain", async () => {
-    await page.getByRole("button", { name: "브러시" }).click();
-    await page.getByLabel("브러시 크기").selectOption({ label: "인접 1칸까지" });
-    await pointAt(page, south);
-    await expect(page.locator(".hint")).toContainText("점령 3칸 미리보기");
-    await clickCell(page, south);
-    expect((await planned(page)).queue).toEqual(queue.slice(0, 1));
-    await expect(page.locator(".forecast")).toHaveText("예상 전선 2칸");
-
-    const before = await land(page, first);
-    await page.getByRole("button", { name: "예상 전황" }).click();
-    await expect(page.locator(".projection-hint")).toBeVisible();
-    expect(await land(page, first)).not.toEqual(before);
-    expect(await page.evaluate((p) => window.sandtable.store.provinces[p].controller, first)).toBe(2);
-    await shot(page, "projected-gains");
-    await page.getByRole("button", { name: "실제 전황" }).click();
-    expect(await land(page, first)).toEqual(before);
-
-    // Another army cannot plan on the selected army's projected gains.
-    await page.locator('.army[data-army="1"]').click();
-    await clickCell(page, first, "right");
-    await expect(page.locator(".toast.error").last()).toContainText("아군 영토에만 지정하세요");
-    await expect(page.locator(".queue li")).toHaveCount(0);
-    await page.locator('.army[data-army="2"]').click();
-    await clickCell(page, first, "right");
-    expect((await planned(page)).queue).toEqual(queue.slice(0, 2));
-    await expect(page.locator(".task-name").last()).toContainText("집결 · Voustuwick");
-  });
-
-  await test.step("a rally keeps the fixed limit and a tracking front permits a second occupation", async () => {
+  await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
-    await expect(page.getByRole("button", { name: "채우기" })).toHaveAttribute("aria-pressed", "true");
-    await pointAt(page, second);
-    await expect(page.locator(".hint.invalid")).toContainText("고정 전선에는 점령 작전을 하나만 지정");
-    await clickCell(page, second);
-    await expect(page.locator(".toast.error").last()).toContainText("연속 작전은 추적 전선");
-    await expect(page.locator(".toast.error")).toHaveCount(1);
-    expect((await planned(page)).queue).toEqual(queue.slice(0, 2));
-    await pencil.click();
-    await kind.selectOption({ label: "추적 전선" });
+    await pointAt(page, first);
+    await expect(page.locator(".hint")).toContainText(`본토 섬멸 · ${initial.enemy.length}칸`);
     await clickCell(page, first);
-    expect((await planned(page)).queue).toEqual(queue.slice(0, 3));
-    await expect(page.locator(".forecast")).toHaveText("예상 전선 1칸");
-
-    await page.getByRole("button", { name: "채우기" }).click();
-    await pointAt(page, second);
-    const preview = `점령 ${mainland.length}칸 미리보기`;
-    await expect(page.locator(".hint")).toContainText(preview);
-    // Releasing over friendly ground still sends the set locked on pointer down.
-    await stroke(page, second, south);
-    await expect(page.locator(".hint")).toContainText(preview);
-    await expect(page.locator(".queue li")).toHaveCount(3);
-    await shot(page, "fill-preview");
-    await page.mouse.up();
-    expect((await planned(page)).queue).toEqual(queue);
-    await page.keyboard.press("Escape");
-  });
-
-  await test.step("keep the current order plus three reservations, in submission order", async () => {
+    await page.keyboard.press("f");
+    await clickCell(page, south);
+    await clickCell(page, north);
+    await page.keyboard.press("r");
+    await clickCell(page, pocket);
+    const full = [mainland, front, front, mainland];
+    expect((await planned(page)).queue).toEqual(full);
     await expect(page.getByRole("listitem", { name: "현재 명령" })).toHaveCount(1);
     await expect(page.getByRole("listitem", { name: "후속 명령" })).toHaveCount(3);
-    await expect(page.locator(".task-name")).toContainText([
-      "점령 · 0/3칸", "집결 · Voustuwick", "추적 전선 · 1칸", `점령 · 0/${mainland.length}칸`,
-    ]);
     await expect(page.locator(".slots")).toContainText("후속 예약 3 / 3");
     await expect(page.locator(".full")).toHaveText("예약 마감");
-    await clickCell(page, rear, "right");
-    await expect(page.locator(".toast.error").last()).toContainText("예약 한도에 도달");
+    await clickCell(page, first);
+    await expect(page.locator(".toast.error").last()).toContainText("예약 한도");
+    expect((await planned(page)).queue).toEqual(full);
+    await expect(page.getByRole("button", { name: "예상 전황" })).toHaveCount(0);
+
+    // Replacing an earlier slot with a friendly sweep must leave all four intact.
+    await edit(0).click();
+    await clickCell(page, rear);
+    await expect(page.locator(".toast.error").last()).toContainText("지속 임무");
+    expect((await planned(page)).queue).toEqual(full);
+    await edit(3).click();
+    await clickCell(page, rear);
+    expect((await planned(page)).queue).toEqual([mainland, front, front, sweep]);
+    await page.locator(".append").click();
+    await expect(page.locator(".toast.error").last()).toContainText("포위 지역 소탕");
+    await shot(page, "full-mission-list");
+  });
+
+  await test.step("restore accepted replacements before the next tick and track a queued front", async () => {
     await page.getByLabel("군단장", { exact: true }).selectOption({ label: "Test Commander (Bold)" });
     await expect(page.locator(".temperament")).toHaveText("공격적");
-    const pending = { commander: 1, front, queue, running: false };
+    const pending = { queue: [mainland, front, front, sweep], commander: 1, running: false };
     expect(await planned(page)).toMatchObject(pending);
-    expect(await applied(page)).toMatchObject({ commander: 0, front: null, queue: [] });
-    await shot(page, "reservations-full");
-
-    // The server has accepted the orders but no simulation tick has applied them.
+    expect(await applied(page)).toMatchObject({ commander: 0, queue: [] });
     await page.reload();
     await page.waitForFunction(() => window.sandtable?.store.joined);
     await settled(page);
-    await page.locator('.army[data-army="2"]').click();
+    await select(2);
     expect(await planned(page)).toMatchObject(pending);
-    expect(await applied(page)).toMatchObject({ commander: 0, front: null, queue: [] });
-    await expect(page.getByRole("button", { name: "작전 실행" })).toBeEnabled();
-    await expect(page.locator(".queue li")).toHaveCount(4);
-    await resume(page);
-    await page.waitForFunction(() => window.sandtable.store.army(2)!.queue.length === 4);
-    await pause(page);
+    expect(await applied(page)).toMatchObject({ commander: 0, queue: [] });
+    await advance(page);
     expect(await applied(page)).toMatchObject({ ...pending, wait: Wait.START });
     await expect(page.locator(".pending")).toHaveCount(0);
-    await expect(page.locator(".task-status").first()).toHaveText("작전 실행 대기");
+    await cancel.click();
+    await select(3);
+    await tool("destroy").click();
+    await clickCell(page, first);
+    await tool("front").click();
+    await clickCell(page, south);
+    expect((await planned(page, 3)).queue).toEqual([mainland, front]);
+    await select(2);
   });
 
-  await test.step("hold the fixed line through capture and erase during the rally", async () => {
-    await page.getByRole("button", { name: "작전 실행" }).click();
+  await test.step("paint mixed territory, cancel an unfinished stroke, and erase only the occupation", async () => {
+    await page.keyboard.press("g");
+    await stroke(page, south, first);
+    await expect(page.locator(".hint")).toContainText("지역 점령 · 2칸");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect((await planned(page)).queue).toEqual([]);
+    await tool("occupy").click();
+    await page.getByLabel("브러시 크기").selectOption("2");
+    await clickCell(page, south);
+    const nearby = await page.evaluate((p) => {
+      const st = window.sandtable.store.static!;
+      return [p, ...st.neighbours[p].filter((q) => st.passable(q))].sort((a, b) => a - b);
+    }, south);
+    expect(nearby).toContain(first);
+    expect(nearby).toContain(rear);
+    expect((await planned(page)).queue[0].targets).toEqual(nearby);
+    await page.getByRole("button", { name: "지우개" }).click();
+    await clickCell(page, south);
+    expect((await planned(page)).queue).toEqual([]);
+    expect((await planned(page, 3)).queue).toEqual([mainland, front]);
+    await tool("occupy").click();
+    await page.getByLabel("브러시 크기").selectOption("1");
+    for (const p of targets) await clickCell(page, p);
+    expect((await planned(page)).queue).toEqual([occupation]);
+    await tool("front").click();
+    await clickCell(page, south);
+    await expect(page.locator(".toast.error").last()).toContainText("지역 점령은");
+    expect((await planned(page)).queue).toEqual([occupation]);
+    await execute.click();
+    await advance(page, 6);
+    expect(await applied(page)).toMatchObject({ running: true, queue: [occupation] });
+    await edit(0).click();
+    await clickCell(page, rear);
+    expect((await planned(page)).queue[0].targets).toContain(rear);
+    await page.locator(".erase").click();
+    await clickCell(page, rear);
+    await advance(page);
+    expect(await applied(page)).toMatchObject({ running: true, queue: [occupation] });
+    await shot(page, "occupation-ring");
+  });
+
+  await test.step("cut off Lewothsiark while other missions keep tracking the real border", async () => {
     await resume(page);
-    await page.waitForFunction((p) => {
+    await page.waitForFunction((ids) => {
       const s = window.sandtable.store;
-      return s.army(2)!.queue.length === 3 && s.armyDivisions(2).some((d) => d.post === p && d.path.length > 0);
-    }, first);
+      return ids.every((id) => s.provinces[id].controller === s.factionId);
+    }, targets, { timeout: 45000 });
     await pause(page);
-    expect(await applied(page)).toMatchObject({ front, queue: queue.slice(1), running: true });
-    await expect(page.locator(".slots")).toHaveText("후속 예약 2 / 3");
-    await expect(page.locator(".held-front")).toContainText("집결 중 유지 중단");
-    await shot(page, "fixed-rally");
-    const locations = await page.evaluate(() => window.sandtable.store.armyDivisions(2).map((d) => d.province));
-    await erase.click();
-    const reset = { commander: 1, front: null, queue: [], running: false, readyTick: 0 };
-    expect(await planned(page)).toMatchObject(reset);
-    expect((await applied(page)).queue).toEqual(queue.slice(1));
-    await expect(page.locator(".held-front")).toHaveText("전선 없음");
-    await expect(page.locator(".queue li")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "작전 실행" })).toBeDisabled();
+    expect(await applied(page)).toMatchObject({ running: true, queue: [occupation] });
+    const tracked = (await applied(page, 3)).queue;
+    expect(tracked[0].kind).toBe(MissionKind.MAINLAND);
+    expect(tracked[0].targets).toContain(pocket);
+    expect(tracked[0].targets).toEqual(initial.enemy.filter((p) => !ring.includes(p)));
+    expect(tracked[1].borders).not.toEqual(front.borders);
+    expect(tracked[1].borders.some((e) => e.hostile === pocket)).toBe(true);
+    await select(1);
+    await tool("destroy").click();
+    await clickCell(page, rear);
+    expect((await planned(page, 1)).queue).toMatchObject([{ kind: MissionKind.SWEEP, targets: [pocket] }]);
+    await shot(page, "encircled");
+  });
+
+  await test.step("finish a pocket, automatically start its follow-up, and leave the friendly sweep dormant", async () => {
+    await select(2);
+    await cancel.click();
+    await tool("destroy").click();
+    await pointAt(page, pocket);
+    await expect(page.locator(".hint")).toContainText("포위 지역 섬멸 · 1칸");
+    await clickCell(page, pocket);
+    await tool("occupy").click();
+    await clickCell(page, pocket);
+    const hold = { ...occupation, targets: [pocket] };
+    expect((await planned(page)).queue).toMatchObject([{ kind: MissionKind.POCKET, targets: [pocket] }, hold]);
+    await execute.click();
     await resume(page);
-    await page.waitForFunction(() => window.sandtable.store.army(2)!.front === null);
+    // Before the next tick the server still reports the prior one-slot occupation.
+    await page.waitForFunction((id) => {
+      const s = window.sandtable.store;
+      return s.provinces[id].controller === s.factionId && s.army(2)?.queue.length === 1;
+    }, pocket, { timeout: 45000 });
     await pause(page);
-    expect(await applied(page)).toMatchObject(reset);
-    const divisions = await page.evaluate(() => window.sandtable.store.armyDivisions(2));
-    expect(divisions.map((d) => d.province)).toEqual(locations);
-    for (const d of divisions) expect(d).toMatchObject({ post: -1, path: [], progress: 0 });
-    expect(await page.evaluate((ids) => ids.map((p) => window.sandtable.store.provinces[p].controller), targets)).toEqual([1, 1, 1]);
-    await shot(page, "erased");
+    expect(await applied(page)).toMatchObject({ queue: [hold], running: true });
+    await select(1);
+    expect((await applied(page, 1)).queue).toMatchObject([{ kind: MissionKind.SWEEP, targets: [] }]);
+    await execute.click();
+    await advance(page, 6);
+    expect(await applied(page, 1)).toMatchObject({ running: true, wait: Wait.NO_TARGETS });
+    await expect(page.locator(".task-status")).toContainText("소탕할 포위 지역 없음");
+    await shot(page, "sweep-dormant");
   });
 });
