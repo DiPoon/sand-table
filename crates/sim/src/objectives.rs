@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{FactionId, ProvinceId, World};
+use crate::{Division, FactionId, ProvinceId, World};
 
 /// 플레이어가 지정한 작전. 지정한 시점의 통제권으로 [임무](Mission)를 정한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub enum Task {
 }
 
 /// 실제 전황을 따라 갱신한 임무. 모든 집합은 번호 순이고 중복이 없다.
+/// 적지 섬멸은 점령한 칸에 후퇴 중인 적이 남아 있으면 그 칸도 완료 판정에 포함한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mission {
     /// 담당하는 모든 적대 경계선. 각 쌍은 (아군 칸, 적군 칸)이다.
@@ -127,6 +128,7 @@ pub fn update(
     after: &[Option<FactionId>],
     faction: FactionId,
     mission: &mut Mission,
+    divisions: &[Division],
 ) {
     if mission.finished() {
         return;
@@ -136,19 +138,41 @@ pub fn update(
         control: after,
         faction,
     };
+    let pocket = matches!(mission, Mission::Pocket(_));
     match mission {
         Mission::Front(edges) => *edges = map.follow_front(before, edges),
         Mission::Occupy(_) | Mission::Breached => {}
         Mission::Sweep { territory, .. } => *mission = map.sweep(territory),
-        Mission::Pocket(area) => {
-            let remaining = map.enemy_area(area);
-            if map.has_capital(&remaining) {
+        Mission::Pocket(old) | Mission::Mainland(old) => {
+            // 이미 점령한 칸의 후퇴 병력은 완료 조건으로만 본다. 인접한 별개 적지로
+            // 추적을 넓히거나 우리 수도를 포위 해제로 잘못 판정해서는 안 된다.
+            let mut remaining = map.flood(
+                old.iter()
+                    .copied()
+                    .filter(|p| before[p.index()] != Some(faction)),
+                |p| !map.ours(p),
+            );
+            if pocket && map.has_capital(&remaining) {
                 *mission = Mission::Breached;
-            } else {
-                *area = remaining;
+                return;
             }
+            let land = remaining.len();
+            for d in divisions {
+                if d.retreating
+                    && d.is_alive()
+                    && d.faction != faction
+                    && map.ours(d.location)
+                    && old.binary_search(&d.location).is_ok()
+                {
+                    remaining.push(d.location);
+                }
+            }
+            if remaining.len() != land {
+                remaining.sort_unstable();
+                remaining.dedup();
+            }
+            *old = remaining;
         }
-        Mission::Mainland(area) => *area = map.enemy_area(area),
     }
 }
 
@@ -335,6 +359,7 @@ mod tests {
             &world.initial_control,
             FactionId::from_index(0),
             mission,
+            &[],
         );
     }
 

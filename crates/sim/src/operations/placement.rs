@@ -81,11 +81,18 @@ impl Deployment<'_> {
             return (self.rally(to, troops, divisions), Vec::new());
         }
         let mission = army.queue.first().expect("실행 중인 작전은 목표가 있다");
+        let ours = |p: ProvinceId| self.provinces[p.index()].controller == Some(army.faction);
         let area: Cow<'_, [ProvinceId]> = match mission {
             Mission::Front(edges) => {
                 let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
                 cells.dedup();
                 Cow::Owned(cells)
+            }
+            // 점령지에 남은 후퇴 병력은 임무 완료만 늦춘다. 경비대를 보내지 않는다.
+            Mission::Pocket(cells) | Mission::Mainland(cells)
+                if cells.iter().copied().any(ours) =>
+            {
+                Cow::Owned(cells.iter().copied().filter(|&p| !ours(p)).collect())
             }
             _ => Cow::Borrowed(mission.targets()),
         };
@@ -98,7 +105,6 @@ impl Deployment<'_> {
 
         // 아군 경로와 명령 안의 목표만 따라갔을 때에도 끊겨 있는 구간인지 본다.
         // 현재 한 걸음 뒤에 있는 목표는 앞 칸을 확보하면 닿을 수 있으므로 단절이 아니다.
-        let ours = |p: ProvinceId| self.provinces[p.index()].controller == Some(army.faction);
         let mut selected = vec![false; self.provinces.len()];
         for &p in area.iter() {
             selected[p.index()] = true;

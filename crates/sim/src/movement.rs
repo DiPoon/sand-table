@@ -27,7 +27,8 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         ..
     } = state;
 
-    for division in divisions.iter_mut() {
+    for i in 0..divisions.len() {
+        let division = &mut divisions[i];
         if !division.is_alive() {
             continue;
         }
@@ -93,7 +94,7 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
             let province = &mut provinces[next.index()];
             if province.controller != Some(division.faction) {
                 let previous = province.controller.replace(division.faction);
-                lifecycle::capture(world, armies, provinces, next, previous);
+                lifecycle::capture(world, armies, provinces, divisions, next, previous);
             }
         }
     }

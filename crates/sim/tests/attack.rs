@@ -359,3 +359,48 @@ fn a_soldier_with_direct_orders_retains_its_path_after_corps_cancel() {
     g.idle(6);
     assert!(g.mine(6));
 }
+
+#[test]
+fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
+    for capital in [None, Some(p(5))] {
+        let mut w = field(8, 1, &[]);
+        w.factions[1].capital = capital;
+        w.initial_control[3] = Some(enemy());
+        w.initial_control[4] = Some(ours());
+        w.initial_control[7] = Some(ours());
+        let mut slow = w.unit_types[0].clone();
+        slow.speed = 4;
+        w.unit_types.push(slow);
+        add_division(&mut w, 1, 5, None);
+        w.initial_divisions[0].unit_type = sim::UnitTypeId(1);
+        add_division(&mut w, 0, 4, Some(A));
+        add_division(&mut w, 0, 7, None);
+        add_division(&mut w, 1, 3, None);
+        let mut g = Game::new(w);
+        g.state.divisions[0].org = 1;
+        g.launch(&[Task::Destroy(p(5)), occupy(&[7])]);
+        assert!(g.state.divisions[0].retreating);
+        // 5·6을 확보하지만 적 사단은 아직 5에 있다. 4는 뒤늦게 열린 별개 적지다.
+        g.step(&[direct(ours(), 3, 6), direct(enemy(), 4, 4)]);
+        assert!(g.mine(5) && g.mine(6) && !g.mine(4));
+        let expected = if capital.is_some() {
+            Mission::Mainland(cells(&[5]))
+        } else {
+            Mission::Pocket(cells(&[5]))
+        };
+        assert_eq!(g.a().queue, [expected, Mission::Occupy(cells(&[7]))]);
+        g.state = State::decode(&g.state.to_bytes()).expect("defender in captured province");
+        for _ in 0..12 {
+            if !g.state.divisions[0].retreating {
+                break;
+            }
+            assert_eq!(g.a().queue.len(), 2);
+            assert_eq!(g.state.divisions[1].location, p(5));
+            g.step(&[]);
+        }
+        assert_eq!(g.state.divisions[0].location, p(4));
+        assert_eq!(g.a().queue, [Mission::Occupy(cells(&[7]))]);
+        g.idle(3);
+        assert!(g.mine(5) && !g.mine(4));
+    }
+}

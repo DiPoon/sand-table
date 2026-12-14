@@ -10,6 +10,7 @@ pub(crate) fn capture(
     world: &World,
     armies: &mut [Army],
     provinces: &[ProvinceState],
+    divisions: &[Division],
     at: ProvinceId,
     previous: Option<FactionId>,
 ) {
@@ -26,7 +27,7 @@ pub(crate) fn capture(
                 before[at.index()] = previous;
                 (before, after)
             });
-            objectives::update(world, before, after, a.faction, mission);
+            objectives::update(world, before, after, a.faction, mission, divisions);
         }
         if let Some(Mission::Front(edges)) = a.queue.first() {
             let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
@@ -143,6 +144,20 @@ fn arrivals(state: &mut State) {
 /// 사단의 이동 진행도는 배치 단계에서 새 경로를 정한 뒤에 비교한다.
 pub(crate) fn advance_orders(state: &mut State) {
     for a in &mut state.armies {
+        // 적군의 후퇴가 끝날 때는 통제권 변화가 없어도 완료 조건이 달라진다.
+        for mission in &mut a.queue {
+            if let Mission::Pocket(area) | Mission::Mainland(area) = mission {
+                area.retain(|&p| {
+                    state.provinces[p.index()].controller != Some(a.faction)
+                        || state.divisions.iter().any(|d| {
+                            d.location == p
+                                && d.faction != a.faction
+                                && d.retreating
+                                && d.is_alive()
+                        })
+                });
+            }
+        }
         advance(a);
     }
     if state.armies.iter().any(|a| a.destination.is_some()) {
