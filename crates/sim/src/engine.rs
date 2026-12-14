@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
-use crate::front::{self, Capture, FrontScratch};
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
+use crate::lifecycle;
 use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
@@ -30,9 +30,6 @@ pub struct Engine {
     supply: SupplyMap,
     combat: CombatScratch,
     operations: OperationsScratch,
-    fronts: FrontScratch,
-    /// 이번 틱의 이동 단계에서 통제자가 바뀐 프로빈스.
-    captures: Vec<Capture>,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -43,7 +40,7 @@ enum Accepted {
         path: VecDeque<ProvinceId>,
     },
     /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
-    Operation,
+    Operation(Vec<Army>),
 }
 
 impl Engine {
@@ -57,8 +54,6 @@ impl Engine {
             supply: SupplyMap::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             operations: OperationsScratch::new(),
-            fronts: FrontScratch::default(),
-            captures: Vec::new(),
             world,
         }
     }
@@ -112,17 +107,15 @@ impl Engine {
             .armies
             .iter()
             .enumerate()
-            .map(|(index, init)| Army {
-                id: ArmyId::from_index(index),
-                faction: init.faction,
-                name: init.name.clone(),
-                commander: init.commander,
-                ready_tick: 0,
-                redeploy: false,
-                front: None,
-                queue: Vec::new(),
-                running: false,
-                wait: None,
+            .map(|(index, init)| {
+                let mut army = Army::new(
+                    ArmyId::from_index(index),
+                    init.faction,
+                    init.name.clone(),
+                    false,
+                );
+                army.commander = init.commander;
+                army
             })
             .collect();
         let factions = world
@@ -175,6 +168,7 @@ impl Engine {
                 .filter(|c| c.faction == command.faction)
                 .map(|c| &c.order),
         )
+        .map(|_| ())
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -191,7 +185,7 @@ impl Engine {
                 order,
                 core::iter::empty(),
             )
-            .map(|()| Accepted::Operation),
+            .map(Accepted::Operation),
         }
     }
 
@@ -261,11 +255,12 @@ impl Engine {
                     };
                     apply_move(d, path);
                 }
-                Ok(Accepted::Operation) => orders::apply(&self.world, state, &command.order),
+                Ok(Accepted::Operation(armies)) => orders::apply(state, armies),
             }
         }
 
         // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
+        lifecycle::advance_orders(state);
         operations::deploy(
             &self.world,
             state,
@@ -275,10 +270,8 @@ impl Engine {
 
         // 2.3 이동과 점령, 2.3a 전선
         self.occupancy.recount(state);
-        movement::run(&self.world, state, &mut self.occupancy, &mut self.captures);
-        self.captures.sort_unstable();
-        front::follow(&self.world, state, &self.captures, &mut self.fronts);
-        operations::end_stages(&self.world, state, &self.captures);
+        movement::run(&self.world, state, &mut self.occupancy);
+        lifecycle::settle(state);
 
         // 2.4 ~ 2.6
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);

@@ -1,150 +1,286 @@
-//! 군단 명령의 접수와 등록. 진행 중의 판단은 operations에서 실제 전황으로 한다.
+//! 조직 명령의 접수와 적용. 같은 틱의 선행 입력만 조직 목록에 반영한다.
+//! 병력이나 영토가 미래에 어떻게 바뀔지는 가정하지 않는다.
 
-use crate::FactionId;
-use crate::area;
-use crate::command::{Order, RejectReason};
-use crate::state::{Army, Assignment, Front, FrontKind, State, Task, Wait};
-use crate::world::World;
-use alloc::collections::VecDeque;
+use crate::{
+    Army, ArmyId, Assignment, FactionId, Mission, Order, RejectReason as Reject, State, Task, Wait,
+    World, objectives, operations,
+};
+use alloc::{format, vec::Vec};
 
-/// 연필 한 획의 최대 길이. 점령 집합과 전진하면서 늘어나는 전선에는 적용하지 않는다.
-pub const MAX_LINE: usize = 256;
-
-/// 접수 시점에는 같은 틱에 아직 적용되지 않은 선행 입력이 있을 수 있다. 이 군단의
-/// 명령만 복사해 순서대로 얹는다. 방 큐에는 이미 검증한 명령만 들어 있다.
 pub(crate) fn check<'a>(
     world: &World,
     state: &State,
     faction: FactionId,
-    order: &Order,
+    order: &'a Order,
     pending: impl Iterator<Item = &'a Order>,
-) -> Result<(), RejectReason> {
-    let id = order.army().expect("군단 명령이다");
-    let army = state
-        .army(id)
-        .filter(|a| a.faction == faction)
-        .ok_or(RejectReason::NotYourArmy)?;
-    let mut shadow = None;
-    for earlier in pending.filter(|p| p.army() == Some(id)) {
-        register(
-            world,
-            state.tick + 1,
-            shadow.get_or_insert_with(|| army.clone()),
-            earlier,
-        );
+) -> Result<Vec<Army>, Reject> {
+    // 상대 진영의 동시 편성으로 새 조직의 번호가 달라질 수 있다. 아직 서버가
+    // 발급하지 않은 번호로 같은 틱의 새 야전군을 미리 지시할 수 없다.
+    if let Some(id) = order.army() {
+        own(&state.armies, id, faction)?;
     }
-    let army = shadow.as_ref().unwrap_or(army);
-    match order {
-        Order::Queue { task, .. } => {
-            if army.queue.len()
-                > usize::try_from(world.rules.operations.max_queued).expect("예약 한도")
-            {
-                return Err(RejectReason::PlanFull);
-            }
-            let picture = area::projection(world, state, army);
-            // 고정 전선에서는 직접 닿는 한 작전만 받는다. 집결을 끼우거나 같은 틱에
-            // 여러 번 제출해도 제한이 풀리지 않는다. 전선 전환은 예약 순서로 반영한다.
-            if matches!(task, Task::Occupy(_))
-                && picture
-                    .front
-                    .as_ref()
-                    .is_some_and(|f| f.kind == FrontKind::Fixed)
-                && army.queue.iter().any(|t| matches!(t, Task::Occupy(_)))
-            {
-                return Err(RejectReason::PlanFull);
-            }
-            picture.validate(world, faction, task)
-        }
-        Order::Start { .. } if !army.queue.iter().any(|t| matches!(t, Task::Occupy(_))) => {
-            Err(RejectReason::NoObjective)
-        }
-        Order::SetCommander {
-            commander: Some(c), ..
-        } if c.index() >= world.commanders.len() => Err(RejectReason::UnknownCommander),
-        _ => Ok(()),
+    if let Order::AttachCorps {
+        field: Some(field), ..
+    } = order
+    {
+        own(&state.armies, *field, faction).map_err(|_| Reject::InvalidFormation)?;
+    }
+    let mut armies = state.armies.clone();
+    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
+    for cmd in pending
+        .filter(|o| o.army().is_some())
+        .chain(core::iter::once(order))
+    {
+        register(world, state.tick, &control, &mut armies, faction, cmd)?;
+    }
+    Ok(armies)
+}
+
+fn own(armies: &[Army], id: ArmyId, faction: FactionId) -> Result<usize, Reject> {
+    id.index()
+        .filter(|&i| {
+            armies
+                .get(i)
+                .is_some_and(|a| !a.dissolved && a.faction == faction)
+        })
+        .ok_or(Reject::NotYourArmy)
+}
+
+fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
+    let id = armies[i].id;
+    if let Some(old) = armies[i].parent.and_then(ArmyId::index) {
+        let previous = &mut armies[old];
+        previous.pins.retain(|&(_, c)| c != id);
+        previous.sectors.retain(|&(_, c)| c != id);
+        previous.redeploy = true;
+    }
+    armies[i].parent = field;
+    armies[i].redeploy = true;
+    if let Some(new) = field.and_then(ArmyId::index) {
+        armies[new].redeploy = true;
     }
 }
 
-/// 등록은 한 군단에만 영향을 준다. 사단 정지 및 지휘관 이동은 실제 적용 때만 한다.
-fn register(world: &World, tick: u64, army: &mut Army, order: &Order) {
-    let ready = if tick == 1 {
-        tick
-    } else {
-        tick + world.rules.operations.order_delay
+fn register(
+    world: &World,
+    tick: u64,
+    control: &[Option<FactionId>],
+    armies: &mut Vec<Army>,
+    faction: FactionId,
+    order: &Order,
+) -> Result<(), Reject> {
+    let id = order.army().ok_or(Reject::Malformed)?;
+    let i = own(armies, id, faction)?;
+    let army = &armies[i];
+    let designate = |task: &Task| {
+        objectives::designate(world, control, faction, task).ok_or(
+            if matches!(task, Task::Front(_)) {
+                Reject::InvalidLine
+            } else {
+                Reject::InvalidTarget
+            },
+        )
     };
     match order {
         Order::Queue { task, .. } => {
-            if army.queue.is_empty() {
-                army.wait = None;
-                army.redeploy = true;
-                army.ready_tick = ready;
-                match task {
-                    Task::Front { kind, provinces } => {
-                        // 유효성은 방금 실제 전황에서 확인했다. 등록은 즉시 끝나고 배치만 지연된다.
-                        army.front = Some(Front::new(*kind, provinces));
-                        return;
-                    }
-                    Task::Occupy(_) => army.wait = Some(Wait::Start),
-                    Task::Rally(_) => {}
+            if army.queue.last().is_some_and(Mission::persistent) {
+                return Err(Reject::Persistent);
+            }
+            if army.queue.len()
+                > usize::try_from(world.rules.operations.max_queued).expect("예약 개수는 16 이하")
+            {
+                return Err(Reject::PlanFull);
+            }
+            let m = designate(task)?;
+            let a = &mut armies[i];
+            if a.queue.is_empty() {
+                a.destination = None;
+                a.redeploy = true;
+                if !a.blocked() {
+                    a.wait = Some(Wait::Start);
                 }
             }
-            let mut task = task.clone();
-            if let Task::Occupy(cells) = &mut task {
-                cells.sort_unstable();
-                cells.dedup();
-            }
-            army.queue.push(task);
+            a.sweep_lost = false;
+            a.queue.push(m);
         }
-        Order::Start { .. } if !army.running => {
-            army.running = true;
-            if matches!(army.queue.first(), Some(Task::Occupy(_))) {
-                army.ready_tick = ready;
-                army.wait = None;
-                army.redeploy = true;
+        Order::Replace { index, task, .. } => {
+            let at = usize::try_from(*index).map_err(|_| Reject::NoObjective)?;
+            let previous = army.queue.get(at).ok_or(Reject::NoObjective)?;
+            if matches!(previous, Mission::Breached) {
+                return Err(Reject::NoObjective);
+            }
+            if matches!(previous, Mission::Occupy(_))
+                && matches!(task,Task::Occupy(v) if v.is_empty())
+            {
+                if at == 0 {
+                    armies[i].clear();
+                } else {
+                    armies[i].queue.remove(at);
+                }
+            } else {
+                let m = designate(task)?;
+                if m.persistent() && at + 1 < army.queue.len() {
+                    return Err(Reject::Persistent);
+                }
+                let a = &mut armies[i];
+                if at == 0 {
+                    a.redeploy = true;
+                    a.pins.clear();
+                    a.sectors.clear();
+                }
+                a.queue[at] = m;
+                a.sweep_lost = false;
             }
         }
-        Order::CancelOrders { .. } => {
-            army.ready_tick = 0;
-            army.queue.clear();
-            army.front = None;
-            army.running = false;
-            army.wait = None;
-            army.redeploy = false;
+        Order::Start { .. } => {
+            if army.queue.is_empty() && !army.blocked() {
+                return Err(Reject::NoObjective);
+            }
+            let a = &mut armies[i];
+            if !a.running {
+                a.running = !a.queue.is_empty();
+                a.ready_tick = if tick <= 1 || !a.running {
+                    0
+                } else {
+                    tick.saturating_add(world.rules.operations.order_delay)
+                };
+                a.wait = None;
+                a.redeploy = true;
+                a.sweep_lost = false;
+            }
+        }
+        Order::Stop { .. } => {
+            if army.queue.is_empty() || army.wait == Some(Wait::Failed) {
+                return Err(Reject::NoObjective);
+            }
+            armies[i].running = false;
+            armies[i].wait = Some(Wait::Paused);
+            armies[i].redeploy = true;
+        }
+        Order::CancelOrders { .. } => armies[i].clear(),
+        Order::MoveArmy { destination, .. } => {
+            if destination.index() >= control.len() {
+                return Err(Reject::UnknownProvince);
+            }
+            if !world.passable(*destination) {
+                return Err(Reject::NoPath);
+            }
+            armies[i].clear();
+            armies[i].destination = Some(*destination);
         }
         Order::SetCommander { commander, .. } => {
-            army.redeploy |= army.commander != *commander;
-            army.commander = *commander;
-        }
-        Order::Start { .. } => {}
-        Order::Move { .. } => unreachable!("사단 명령은 엔진에서 적용한다"),
-    }
-}
-
-pub(crate) fn apply(world: &World, state: &mut State, order: &Order) {
-    let id = order.army().expect("군단 명령이다");
-    let index = id.index().expect("검증된 군단 번호다");
-    match order {
-        Order::SetCommander {
-            commander: Some(c), ..
-        } => {
-            let faction = state.armies[index].faction;
-            for other in &mut state.armies {
-                if other.id != id && other.faction == faction && other.commander == Some(*c) {
+            if army.field {
+                return Err(Reject::InvalidFormation);
+            }
+            if let Some(c) = commander {
+                if c.index() >= world.commanders.len() {
+                    return Err(Reject::UnknownCommander);
+                }
+                for other in armies
+                    .iter_mut()
+                    .filter(|a| a.faction == faction && a.commander == Some(*c))
+                {
                     other.commander = None;
                     other.redeploy = true;
                 }
             }
+            armies[i].commander = *commander;
+            armies[i].redeploy = true;
         }
-        Order::CancelOrders { .. } => {
-            for d in state.divisions.iter_mut().filter(|d| d.army == Some(id)) {
-                d.post = None;
-                d.assignment = Assignment::Idle;
-                if !d.retreating {
-                    crate::engine::apply_move(d, VecDeque::new());
-                }
+        Order::CreateField { .. } => {
+            if army.field {
+                return Err(Reject::InvalidFormation);
+            }
+            let slots = armies
+                .iter()
+                .filter(|a| a.faction == faction && a.field && !a.dissolved)
+                .count();
+            if slots >= world.armies.iter().filter(|a| a.faction == faction).count() {
+                return Err(Reject::InvalidFormation);
+            }
+            let slot = armies
+                .iter()
+                .position(|a| a.dissolved && a.faction == faction)
+                .unwrap_or(armies.len());
+            let field = ArmyId::from_index(slot);
+            let created = Army::new(
+                field,
+                faction,
+                format!("제{}야전군", slot - world.armies.len() + 1),
+                true,
+            );
+            if slot == armies.len() {
+                armies.push(created);
+            } else {
+                armies[slot] = created;
+            }
+            attach(armies, i, Some(field));
+        }
+        Order::DisbandField { .. } => {
+            if !army.field {
+                return Err(Reject::InvalidFormation);
+            }
+            for child in armies.iter_mut().filter(|a| a.parent == Some(id)) {
+                child.parent = None;
+                child.redeploy = true;
+            }
+            armies[i].clear();
+            armies[i].dissolved = true;
+        }
+        Order::AttachCorps { field, .. } => {
+            if army.field
+                || field.is_some_and(|f| !own(armies, f, faction).is_ok_and(|j| armies[j].field))
+            {
+                return Err(Reject::InvalidFormation);
+            }
+            if army.parent != *field {
+                attach(armies, i, *field);
             }
         }
-        _ => {}
+        Order::AssignSector {
+            province, corps, ..
+        } => {
+            if !army.field
+                || corps.is_some_and(|c| {
+                    !own(armies, c, faction).is_ok_and(|j| armies[j].parent == Some(id))
+                })
+            {
+                return Err(Reject::InvalidFormation);
+            }
+            if !matches!(army.queue.first(),Some(Mission::Front(edges)) if edges.binary_search_by_key(province, |e|e.0).is_ok())
+            {
+                return Err(Reject::InvalidTarget);
+            }
+            let a = &mut armies[i];
+            a.pins.retain(|&(p, _)| p != *province);
+            if let Some(c) = corps {
+                a.pins.push((*province, *c));
+                a.pins.sort_unstable();
+            }
+            a.redeploy = true;
+        }
+        Order::Move { .. } => return Err(Reject::Malformed),
     }
-    register(world, state.tick, &mut state.armies[index], order);
+    if let Some(j) = armies[i].parent.and_then(ArmyId::index) {
+        armies[j].redeploy = true;
+    }
+    Ok(())
+}
+
+/// 상위 명령이 바뀌어도 사단이 독립적으로 받은 경로와 강제 후퇴에는 손대지 않는다.
+pub(crate) fn apply(state: &mut State, armies: Vec<Army>) {
+    for d in &mut state.divisions {
+        let Some(i) = d.army.and_then(ArmyId::index) else {
+            continue;
+        };
+        if d.retreating || matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+            continue;
+        }
+        let old = Army::effective(&state.armies, i);
+        let new = Army::effective(&armies, i);
+        if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id) {
+            operations::stop(d);
+        }
+    }
+    state.armies = armies;
 }

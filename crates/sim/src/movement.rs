@@ -8,23 +8,16 @@
 //! 적대 사단 둘이 같은 틱에 도착하려 하면 번호가 작은 쪽이 들어가고, 다른 쪽은 그 틱부터
 //! 공격자가 된다.
 
-use crate::front::Capture;
 use crate::id::ArmyId;
 use crate::occupancy::Occupancy;
-use crate::operations::{self, RouteCheck};
+use crate::operations;
 use crate::retreat;
 use crate::state::{Assignment, State};
 use crate::world::World;
-use alloc::vec::Vec;
+use crate::{Army, lifecycle};
 
 /// 단계 2.3을 진행한다. 전선 갱신에 필요한 통제권 변경을 이동 순서대로 기록한다.
-pub(crate) fn run(
-    world: &World,
-    state: &mut State,
-    occupancy: &mut Occupancy,
-    captures: &mut Vec<Capture>,
-) {
-    captures.clear();
+pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
     // `state`를 필드별로 나눠 빌린다. 사단 하나를 고치는(`&mut`) 동안 프로빈스 목록을
     // 읽어야(`&`) 하는데, `state` 전체를 두 번 빌릴 수는 없지만 서로 다른 필드는 된다.
     let State {
@@ -33,7 +26,6 @@ pub(crate) fn run(
         armies,
         ..
     } = state;
-    let mut check = RouteCheck::default();
 
     for division in divisions.iter_mut() {
         if !division.is_alive() {
@@ -46,7 +38,8 @@ pub(crate) fn run(
         if !division.retreating
             && division.assignment != Assignment::Manual
             && let Some(index) = army
-            && !check.allows(world, provinces, &armies[index], division, captures)
+            && !Army::effective(armies, index)
+                .is_some_and(|a| lifecycle::permits(a, provinces, division))
         {
             operations::stop(division);
             armies[index].redeploy = true;
@@ -99,11 +92,8 @@ pub(crate) fn run(
             // 점령: 후퇴 중이 아닌 사단이 들어간 프로빈스는 그 진영의 것이 된다.
             let province = &mut provinces[next.index()];
             if province.controller != Some(division.faction) {
-                captures.push(Capture {
-                    province: next,
-                    previous: province.controller,
-                });
-                province.controller = Some(division.faction);
+                let previous = province.controller.replace(division.faction);
+                lifecycle::capture(world, armies, provinces, next, previous);
             }
         }
     }

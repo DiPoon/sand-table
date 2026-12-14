@@ -1,11 +1,8 @@
-//! 작성 중인 전황과 실제 상태의 경계. 격자 번호는 0부터 행 우선이다.
+//! 다음 틱의 미적용 입력과 권한, 예약 및 수정의 일관성.
 #![allow(clippy::unwrap_used)]
-
-use sim::area::{attack_candidates, control_of, fill, projection};
 use sim::testkit::{add_army, grid};
 use sim::{
-    ArmyId, Command, Engine, FactionId, FrontKind, Order, ProvinceId, RejectReason, State, Task,
-    TerrainId,
+    ArmyId, Command, Engine, FactionId, Mission, Order, ProvinceId, RejectReason, State, Task, Wait,
 };
 
 fn p(index: usize) -> ProvinceId {
@@ -13,15 +10,6 @@ fn p(index: usize) -> ProvinceId {
 }
 fn cells(indices: &[usize]) -> Vec<ProvinceId> {
     indices.iter().copied().map(p).collect()
-}
-fn pencil(kind: FrontKind, line: &[usize]) -> Task {
-    Task::Front {
-        kind,
-        provinces: cells(line),
-    }
-}
-fn tracking(line: &[usize]) -> Task {
-    pencil(FrontKind::Tracking, line)
 }
 fn occupy(indices: &[usize]) -> Task {
     Task::Occupy(cells(indices))
@@ -56,201 +44,102 @@ fn accept(e: &mut Engine, s: &mut State, commands: &[Command]) {
 }
 
 #[test]
-fn pencil_requires_an_unambiguous_friendly_walk() {
-    use RejectReason::{InvalidLine, NotFriendly, UnknownProvince};
-    let (mut e, s) = fixture();
-    for kind in [FrontKind::Tracking, FrontKind::Fixed] {
-        for (line, expected) in [
-            (vec![4, 14, 24], Ok(())),
-            (vec![22, 12, 2], Ok(())),
-            (vec![3], Ok(())),
-            (vec![], Err(InvalidLine)),
-            (vec![3, 14], Err(InvalidLine)),
-            (vec![3, 4, 3], Err(InvalidLine)),
-            (vec![6, 7], Err(NotFriendly)),
-            (vec![4, 5, 15, 14], Err(NotFriendly)),
-            (vec![60], Err(UnknownProvince)),
-        ] {
+fn orders_use_only_current_control_and_fully_connected_fronts() {
+    let (mut e, mut s) = fixture();
+    let army = ArmyId(1);
+    for cell in [0, 5, 60] {
+        assert_eq!(
+            e.validate(&s, &queue(1, Task::Front(p(cell)))),
+            Err(RejectReason::InvalidLine)
+        );
+    }
+    assert_eq!(
+        e.validate(&s, &queue(1, occupy(&[60]))),
+        Err(RejectReason::InvalidTarget)
+    );
+    accept(
+        &mut e,
+        &mut s,
+        &[
+            queue(1, Task::Front(p(34))),
+            queue(1, Task::Destroy(p(5))),
+            queue(1, occupy(&[59, 0, 59])),
+            cmd(Order::Start { army }),
+        ],
+    );
+    let a = &s.armies[0];
+    assert_eq!(a.wait, Some(Wait::NoDivisions));
+    assert_eq!(
+        a.queue[0],
+        Mission::Front((0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect())
+    );
+    assert!(matches!(&a.queue[1],Mission::Pocket(v) if v.len()==30));
+    assert_eq!(a.queue[2], Mission::Occupy(cells(&[0, 59])));
+    assert!(s.armies[1].queue.is_empty());
+}
+
+#[test]
+fn persistent_tail_and_replacement_are_validated_before_mutation() {
+    for last in [occupy(&[1, 5]), Task::Destroy(p(3))] {
+        let (mut e, mut s) = fixture();
+        let initial = [queue(1, Task::Destroy(p(9))), queue(1, last.clone())];
+        let more = queue(1, Task::Front(p(4)));
+        let edit = cmd(Order::Replace {
+            army: ArmyId(1),
+            index: 0,
+            task: last,
+        });
+        for c in [&more, &edit] {
             assert_eq!(
-                e.validate(&s, &queue(1, pencil(kind, &line))),
-                expected,
-                "{line:?}"
+                e.validate_pending(&s, c, initial.iter()),
+                Err(RejectReason::Persistent)
             );
         }
+        accept(&mut e, &mut s, &initial);
+        let previous = s.armies.clone();
+        let rejected = e.step(&mut s, &[edit, more]);
+        assert_eq!(rejected.rejections.len(), 2);
+        assert!(
+            rejected
+                .rejections
+                .iter()
+                .all(|r| r.reason == RejectReason::Persistent)
+        );
+        assert_eq!(s.armies, previous);
     }
 }
 
 #[test]
-fn every_selected_component_must_reach_its_own_front() {
+fn editing_a_reserved_area_and_erasing_it_preserves_the_head() {
     let (mut e, mut s) = fixture();
-    assert_eq!(
-        e.validate(&s, &queue(1, occupy(&[5]))),
-        Err(RejectReason::NoObjective)
-    );
-    accept(
-        &mut e,
-        &mut s,
-        &[queue(1, tracking(&[4, 14, 24])), queue(2, tracking(&[54]))],
-    );
-    assert!(s.armies[0].queue.is_empty());
-    for invalid in [&[6][..], &[5, 7], &[5, 55], &[55]] {
-        assert_eq!(
-            e.validate(&s, &queue(1, occupy(invalid))),
-            Err(RejectReason::OutOfReach)
-        );
-    }
-    for invalid in [&[][..], &[4, 5]] {
-        assert_eq!(
-            e.validate(&s, &queue(1, occupy(invalid))),
-            Err(RejectReason::InvalidTarget)
-        );
-    }
-    accept(&mut e, &mut s, &[queue(1, occupy(&[26, 25, 5, 26]))]);
-    assert_eq!(s.armies[0].queue, [occupy(&[5, 25, 26])]);
-}
-
-#[test]
-fn projection_is_private_pure_and_uses_the_previous_stage_only() {
-    let (mut e, mut s) = fixture();
+    let army = ArmyId(1);
+    let edit = |v: &[usize]| {
+        cmd(Order::Replace {
+            army,
+            index: 1,
+            task: occupy(v),
+        })
+    };
     accept(
         &mut e,
         &mut s,
         &[
-            queue(1, tracking(&[4, 14, 24, 34, 44])),
-            queue(2, tracking(&[4, 14, 24, 34, 44])),
-            queue(1, occupy(&[25, 26, 27])),
-            queue(2, occupy(&[25, 26, 27, 28])),
+            queue(1, Task::Front(p(4))),
+            queue(1, occupy(&[1])),
+            edit(&[2, 3]),
         ],
     );
-    let before = s.clone();
-    let projected = projection(e.world(), &s, &s.armies[0]);
-    assert_eq!(projected.control[27], Some(s.armies[0].faction));
-    assert_eq!(projected.control[28], s.provinces[28].controller);
-    let line = projected.front.unwrap();
-    // 돌파 양쪽을 지키고 위아래의 영향 없는 두 구간도 남긴다.
-    assert_eq!(line.current, cells(&[4, 14, 25, 26, 27, 34, 44]));
-    assert_eq!(line.original, cells(&[4, 14, 24, 34, 44]));
-    assert_eq!(
-        e.validate(&s, &queue(1, tracking(&[28]))),
-        Err(RejectReason::NotFriendly)
-    );
-    assert_eq!(e.validate(&s, &queue(1, Task::Rally(p(27)))), Ok(()));
-    assert_eq!(s, before);
-    accept(
-        &mut e,
-        &mut s,
-        &[queue(1, tracking(&[26, 27])), queue(1, occupy(&[28]))],
-    );
-    let after = projection(e.world(), &s, &s.armies[0]);
-    assert_eq!(after.front.unwrap().original, cells(&[26, 27]));
-    assert_eq!(s.provinces, before.provinces);
+    assert_eq!(s.armies[0].queue[1], Mission::Occupy(cells(&[2, 3])));
+    accept(&mut e, &mut s, &[edit(&[])]);
+    assert!(matches!(s.armies[0].queue.as_slice(), [Mission::Front(_)]));
+    assert_eq!(s.armies[0].wait, Some(Wait::Start));
 }
 
 #[test]
-fn projected_fill_stays_a_pocket_even_if_the_encirclement_breaks() {
+fn pause_shadow_observes_fifo_capacity_and_reset() {
     let (mut e, mut s) = fixture();
-    let f = s.armies[0].faction;
-    let mut walls: Vec<_> = (25..30).chain(45..50).map(p).collect();
-    accept(
-        &mut e,
-        &mut s,
-        &[
-            queue(1, tracking(&[24, 34, 44])),
-            queue(1, Task::Occupy(walls.clone())),
-        ],
-    );
-    let picture = projection(e.world(), &s, &s.armies[0]);
-    let pocket = fill(e.world(), &picture.control, f, p(38));
-    assert_eq!(pocket, (35..40).map(p).collect::<Vec<_>>());
-    accept(&mut e, &mut s, &[queue(1, Task::Occupy(pocket.clone()))]);
-    // 선행 목표를 달성한 뒤 포위망 한 칸이 다시 적지가 된 상태를 만든다.
-    walls.remove(2);
-    for cell in walls {
-        s.provinces[cell.index()].controller = Some(f);
-    }
-    s.armies[0].queue.remove(0);
-    s.armies[0].front = picture.front;
-    let actual = control_of(&s);
-    assert!(fill(e.world(), &actual, f, p(38)).len() > pocket.len());
-    let again = projection(e.world(), &s, &s.armies[0]);
-    assert_eq!(again.control[27], actual[27]);
-    assert_eq!(s.armies[0].queue, [Task::Occupy(pocket.clone())]);
-    assert!(
-        attack_candidates(e.world(), &actual, &s.armies[0], &pocket)
-            .0
-            .iter()
-            .all(|p| pocket.contains(p))
-    );
-}
-
-#[test]
-fn fill_crosses_borders_and_uncontrolled_land_but_stops_at_water_and_ours() {
-    let mut w = grid(12, 1, 3, 0);
-    let f = FactionId::from_index(0);
-    w.initial_control[6] = None;
-    let mut sea = w.terrains[0].clone();
-    sea.passable = false;
-    w.terrains.push(sea);
-    w.provinces[10].terrain = TerrainId(1);
-    for seed in [4, 6, 9] {
-        assert_eq!(
-            fill(&w, &w.initial_control, f, p(seed)),
-            cells(&[4, 5, 6, 7, 8, 9])
-        );
-    }
-    for seed in [0, 10, 12] {
-        assert!(fill(&w, &w.initial_control, f, p(seed)).is_empty());
-    }
-}
-
-#[test]
-fn pencil_limit_does_not_truncate_large_targets() {
-    let mut w = grid(4, 300, 2, 0);
-    add_army(&mut w, 0, "A");
-    let mut e = Engine::new(w);
-    let mut s = e.initial_state(1);
-    let line: Vec<_> = (0..300).map(|i| 4 * i + 1).collect();
-    assert_eq!(
-        e.validate(&s, &queue(1, tracking(&line))),
-        Err(RejectReason::InvalidLine)
-    );
-    accept(&mut e, &mut s, &[queue(1, tracking(&[1]))]);
-    let full = fill(e.world(), &control_of(&s), s.armies[0].faction, p(2));
-    assert_eq!(full.len(), 600);
-    accept(&mut e, &mut s, &[queue(1, Task::Occupy(full))]);
-}
-
-#[test]
-fn fixed_front_allows_one_adjacent_action_and_never_projects_a_new_position() {
-    let (mut e, mut s) = fixture();
-    let fixed = queue(1, pencil(FrontKind::Fixed, &[4, 14, 24]));
-    let first = queue(1, occupy(&[5, 6, 7]));
-    let next = queue(1, occupy(&[25]));
-    let pending = [fixed, first, queue(1, Task::Rally(p(4)))];
-    assert_eq!(
-        e.validate_pending(&s, &queue(1, occupy(&[6])), pending[..1].iter()),
-        Err(RejectReason::OutOfReach)
-    );
-    assert_eq!(
-        e.validate_pending(&s, &next, pending.iter()),
-        Err(RejectReason::PlanFull)
-    );
-    accept(&mut e, &mut s, &pending);
-    let picture = projection(e.world(), &s, &s.armies[0]);
-    assert_eq!(picture.front, s.armies[0].front);
-    assert_eq!(e.validate(&s, &next), Err(RejectReason::PlanFull));
-    let rejected = e.step(&mut s, core::slice::from_ref(&next));
-    assert_eq!(rejected.rejections.len(), 1);
-    accept(&mut e, &mut s, &[queue(1, tracking(&[4, 14, 24])), next]);
-}
-
-#[test]
-fn pause_shadow_has_the_same_capacity_and_reset_rules_as_the_tick() {
-    let (mut e, mut s) = fixture();
-    let mut commands = vec![queue(1, tracking(&[4]))];
-    for i in 5..=8 {
-        commands.push(queue(1, occupy(&[i])));
-    }
+    let army = ArmyId(1);
+    let mut commands: Vec<_> = (5..9).map(|i| queue(1, Task::Destroy(p(i)))).collect();
     for (i, c) in commands.iter().enumerate() {
         assert_eq!(e.validate_pending(&s, c, commands[..i].iter()), Ok(()));
     }
@@ -258,21 +147,84 @@ fn pause_shadow_has_the_same_capacity_and_reset_rules_as_the_tick() {
         e.validate_pending(&s, &queue(1, occupy(&[9])), commands.iter()),
         Err(RejectReason::PlanFull)
     );
-    let start = cmd(Order::Start { army: ArmyId(1) });
+    let start = cmd(Order::Start { army });
     assert_eq!(e.validate_pending(&s, &start, commands.iter()), Ok(()));
-    commands.push(cmd(Order::CancelOrders { army: ArmyId(1) }));
+    commands.push(cmd(Order::CancelOrders { army }));
     assert_eq!(
         e.validate_pending(&s, &start, commands.iter()),
         Err(RejectReason::NoObjective)
     );
-    assert_eq!(
-        e.validate_pending(&s, &queue(1, tracking(&[5])), commands.iter()),
-        Err(RejectReason::NotFriendly)
-    );
-    commands.push(queue(1, tracking(&[4])));
-    commands.push(queue(1, occupy(&[5])));
-    assert!(s.armies[0].front.is_none());
+    commands.push(queue(1, occupy(&[4, 5])));
+    assert!(s.armies[0].queue.is_empty());
     accept(&mut e, &mut s, &commands);
-    assert_eq!(s.armies[0].queue, [occupy(&[5])]);
-    assert!(!s.armies[0].running);
+    assert_eq!(s.armies[0].queue, [Mission::Occupy(cells(&[4, 5]))]);
+}
+
+#[test]
+fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
+    let (mut e, mut s) = fixture();
+    let army = ArmyId(1);
+    let field = ArmyId(3);
+    let create = cmd(Order::CreateField { army });
+    let attach = cmd(Order::AttachCorps {
+        army: ArmyId(2),
+        field: Some(field),
+    });
+    assert_eq!(
+        e.validate_pending(&s, &attach, [&create].into_iter()),
+        Err(RejectReason::InvalidFormation)
+    );
+    accept(&mut e, &mut s, std::slice::from_ref(&create));
+    accept(
+        &mut e,
+        &mut s,
+        &[
+            attach.clone(),
+            queue(3, Task::Front(p(14))),
+            cmd(Order::AssignSector {
+                army: field,
+                province: p(14),
+                corps: Some(army),
+            }),
+        ],
+    );
+    assert_eq!(s.armies[2].pins, [(p(14), army)]);
+    assert_eq!(
+        e.validate(
+            &s,
+            &cmd(Order::AttachCorps {
+                army: field,
+                field: Some(field)
+            })
+        ),
+        Err(RejectReason::InvalidFormation)
+    );
+    assert_eq!(
+        e.validate(
+            &s,
+            &cmd(Order::AttachCorps {
+                army,
+                field: Some(ArmyId(2))
+            })
+        ),
+        Err(RejectReason::InvalidFormation)
+    );
+    let other = Command {
+        faction: FactionId::from_index(1),
+        order: Order::CancelOrders { army: field },
+    };
+    assert_eq!(e.validate(&s, &other), Err(RejectReason::NotYourArmy));
+    accept(
+        &mut e,
+        &mut s,
+        &[cmd(Order::AttachCorps { army, field: None })],
+    );
+    assert!(s.armies[2].pins.is_empty());
+    accept(&mut e, &mut s, &[cmd(Order::DisbandField { army: field })]);
+    assert!(s.armies[1].parent.is_none() && s.armies[2].dissolved);
+    assert!(e.validate(&s, &attach).is_err());
+    accept(&mut e, &mut s, &[create]);
+    assert_eq!(s.armies.len(), 3);
+    assert!(s.armies[2].queue.is_empty());
+    assert_eq!(s.armies[0].parent, Some(field));
 }

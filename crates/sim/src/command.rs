@@ -3,8 +3,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::Task;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId};
-use crate::state::Task;
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,54 @@ pub enum Order {
         /// 등록할 명령.
         task: Task,
     },
-    /// 현재 목록의 점령 작전을 개시한다.
+    /// 기존 작전 대상 수정. 빈 점령으로 마지막 칸을 지울 수 있다.
+    Replace {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 0이 현재 명령이다.
+        index: u32,
+        /// 수정한 임무.
+        task: Task,
+    },
+    /// 작전 목록을 보존하고 이동·공격을 중지한다.
+    Stop {
+        /// 지휘 조직.
+        army: ArmyId,
+    },
+    /// 직접 이동·공격과 집결.
+    MoveArmy {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 이동할 칸.
+        destination: ProvinceId,
+    },
+    /// 소속 군단 하나로 야전군을 만든다.
+    CreateField {
+        /// 첫 군단.
+        army: ArmyId,
+    },
+    /// 야전군을 해체한다.
+    DisbandField {
+        /// 해체할 야전군.
+        army: ArmyId,
+    },
+    /// 군단 편입 또는 이탈.
+    AttachCorps {
+        /// 군단.
+        army: ArmyId,
+        /// 이탈은 None.
+        field: Option<ArmyId>,
+    },
+    /// 야전군 전선의 담당 군단 변경.
+    AssignSector {
+        /// 야전군.
+        army: ArmyId,
+        /// 접경 아군 칸.
+        province: ProvinceId,
+        /// 자동 배분으로 되돌리면 None.
+        corps: Option<ArmyId>,
+    },
+    /// 현재 목록의 작전을 개시하거나 재개한다.
     Start {
         /// 군단.
         army: ArmyId,
@@ -49,7 +96,7 @@ pub enum Order {
         /// 지휘관.
         commander: Option<CommanderId>,
     },
-    /// 유지 임무와 전체 작전, 사단 이동을 즉시 지운다. 전술적 후퇴는 계속한다.
+    /// 이 조직의 명령만 지운다. 하위 부대에 직접 내린 명령은 보존한다.
     CancelOrders {
         /// 군.
         army: ArmyId,
@@ -65,6 +112,13 @@ impl Order {
             Self::Start { .. } => 3,
             Self::SetCommander { .. } => 4,
             Self::CancelOrders { .. } => 5,
+            Self::Stop { .. } => 6,
+            Self::Replace { .. } => 7,
+            Self::MoveArmy { .. } => 8,
+            Self::CreateField { .. } => 9,
+            Self::DisbandField { .. } => 10,
+            Self::AttachCorps { .. } => 11,
+            Self::AssignSector { .. } => 12,
         }
     }
 
@@ -73,6 +127,13 @@ impl Order {
         match self {
             Self::Move { .. } => None,
             Self::Queue { army, .. }
+            | Self::Replace { army, .. }
+            | Self::MoveArmy { army, .. }
+            | Self::CreateField { army }
+            | Self::DisbandField { army }
+            | Self::AttachCorps { army, .. }
+            | Self::AssignSector { army, .. }
+            | Self::Stop { army }
             | Self::Start { army }
             | Self::SetCommander { army, .. }
             | Self::CancelOrders { army } => Some(*army),
@@ -111,8 +172,12 @@ pub enum RejectReason {
     OutOfReach,
     /// 군단별 후속 예약 한도에 닿았다.
     PlanFull,
-    /// 실행할 점령 명령이 없다.
+    /// 수행하거나 수정할 작전이 없다.
     NoObjective,
+    /// 지속 임무 뒤에 명령을 둘 수 없다.
+    Persistent,
+    /// 조직의 종류나 소속이 맞지 않는다.
+    InvalidFormation,
 }
 
 impl RejectReason {
@@ -134,6 +199,8 @@ impl RejectReason {
             Self::OutOfReach => 13,
             Self::PlanFull => 14,
             Self::NoObjective => 15,
+            Self::Persistent => 16,
+            Self::InvalidFormation => 17,
         }
     }
 }
@@ -156,6 +223,8 @@ impl fmt::Display for RejectReason {
             Self::OutOfReach => "OUT_OF_REACH",
             Self::PlanFull => "PLAN_FULL",
             Self::NoObjective => "NO_OBJECTIVE",
+            Self::Persistent => "PERSISTENT",
+            Self::InvalidFormation => "INVALID_FORMATION",
         };
         f.write_str(text)
     }

@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
+use crate::objectives::Mission;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -96,80 +97,30 @@ pub enum Assignment {
     Rally,
     /// 플레이어가 지정한 적지 점령.
     Occupy,
-    /// 고정 전선 수복.
-    Recover,
 }
 
-/// 연필로 정하는 전선 유지 방식.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrontKind {
-    /// 접경이 되는 구간부터 통제권 변화를 따라간다.
-    Tracking,
-    /// 처음 그린 자리로 돌아간다.
-    Fixed,
-}
-
-/// 유지 임무. 두 집합은 중복 없는 프로빈스 번호 오름차순이다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Front {
-    /// 유지 방식.
-    pub kind: FrontKind,
-    /// 처음 그린 자리.
-    pub original: Vec<ProvinceId>,
-    /// 지금 담당하는 자리. 고정 전선은 잃은 자리도 포함한다.
-    pub current: Vec<ProvinceId>,
-}
-
-impl Front {
-    /// 유효성을 검사한 입력 순서를 집합으로 바꾼다.
-    pub fn new(kind: FrontKind, provinces: &[ProvinceId]) -> Self {
-        let mut original = provinces.to_vec();
-        original.sort_unstable();
-        original.dedup();
-        Self {
-            kind,
-            current: original.clone(),
-            original,
-        }
-    }
-}
-
-/// 군단의 일회성 명령. 실행 중에도 내용은 바꾸지 않는다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Task {
-    /// 전선 등록과 동시에 완료한다. 유지 임무는 따로 남는다.
-    Front {
-        /// 추적 또는 고정.
-        kind: FrontKind,
-        /// 연필이 지나간 순서대로 이웃한 칸들.
-        provinces: Vec<ProvinceId>,
-    },
-    /// 확정한 점령 대상 전체. 군단에 저장할 때 중복 없는 번호 오름차순으로 만든다.
-    Occupy(Vec<ProvinceId>),
-    /// 소속 사단 전원이 도착하면 전선 유지를 재개한다.
-    Rally(ProvinceId),
-}
-
-/// 현재 명령의 대기 사유. 뒤의 명령은 언제나 앞 명령의 완료를 기다린다.
+/// 실행 대기와 자동 배치의 상황. 중지와 실패는 플레이어가 해제한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
-    /// 작전 실행 버튼을 아직 누르지 않았다.
+    /// 작전 실행 전.
     Start,
-    /// 예약한 전선을 실제로 등록할 수 없다.
-    FrontLost,
-    /// 담당 전선과 남은 점령 목표가 끊어졌다.
-    CutOff,
-    /// 아군 영토를 지나는 경로가 없다.
+    /// 플레이어가 중지했다.
+    Paused,
+    /// 추적하던 포위가 해제됐다. 예약은 남긴다.
+    Failed,
+    /// 접근 경로가 없다.
     NoPath,
-    /// 소속 사단이 없다.
+    /// 가용 사단이 없다.
     NoDivisions,
-    /// 일부 구역만 진행할 수 있다.
+    /// 일부 목표만 접근 가능하다.
     Partial,
     /// 출발할 사단이 준비되기를 기다린다.
     Recovering,
+    /// 담당 아군 영토 안에 소탕할 적이 없다.
+    NoTargets,
 }
 
-/// 군단 하나의 동적 상태. 유지 임무는 일회성 명령 수에 들지 않는다.
+/// 군단과 야전군은 동일한 작전 목록을 가지며 사단은 항상 군단에만 속한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Army {
     /// 번호. 1부터.
@@ -178,31 +129,92 @@ pub struct Army {
     pub faction: FactionId,
     /// 표시용 이름.
     pub name: String,
-    /// 앉은 지휘관.
+    /// 군단장.
     pub commander: Option<CommanderId>,
-    /// 새 명령을 따르기 시작할 틱.
+    /// 야전군인가.
+    pub field: bool,
+    /// 해체된 야전군 자리. 같은 진영이 다시 쓸 수 있다.
+    pub dissolved: bool,
+    /// 군단의 상위 야전군.
+    pub parent: Option<ArmyId>,
+    /// 작전을 수행할 수 있게 되는 틱.
     pub ready_tick: u64,
-    /// 다음 배치 때 자리를 다시 나눠야 하는가.
+    /// 배치를 다시 계산해야 하는가.
     pub redeploy: bool,
-    /// 지속적인 전선 유지 임무.
-    pub front: Option<Front>,
-    /// 현재 명령이 맨 앞이고, 나머지는 예약 순서다.
-    pub queue: Vec<Task>,
-    /// 이 목록의 점령 작전에 실행 승인이 내려졌는가.
+    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
+    pub queue: Vec<Mission>,
+    /// 실행 중인가. 집결은 별도다.
     pub running: bool,
-    /// 맨 앞 명령의 대기 사유.
+    /// 실제 대기 사유.
     pub wait: Option<Wait>,
+    /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
+    pub destination: Option<ProvinceId>,
+    /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
+    pub pins: Vec<(ProvinceId, ArmyId)>,
+    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
+    pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
+    pub sweep_lost: bool,
 }
 
 impl Army {
-    /// 현재 명령만 완료한다. 연속 작전은 추가 실행 입력이나 지연 없이 이어진다.
-    pub(crate) fn finish_task(&mut self) {
-        self.queue.remove(0);
-        self.wait = None;
-        self.redeploy = true;
-        if self.queue.is_empty() {
-            self.running = false;
+    pub(crate) fn new(id: ArmyId, faction: FactionId, name: String, field: bool) -> Self {
+        Self {
+            id,
+            faction,
+            name,
+            field,
+            commander: None,
+            parent: None,
+            dissolved: false,
+            ready_tick: 0,
+            redeploy: false,
+            queue: Vec::new(),
+            running: false,
+            wait: None,
+            destination: None,
+            pins: Vec::new(),
+            sectors: Vec::new(),
+            sweep_lost: false,
         }
+    }
+
+    /// 자동 복귀나 자동 실행을 막는 플레이어 중지 또는 임무 실패.
+    pub fn blocked(&self) -> bool {
+        matches!(self.wait, Some(Wait::Failed | Wait::Paused))
+    }
+    /// 상위에서 차출할 수 없는가.
+    pub fn independent(&self) -> bool {
+        !self.queue.is_empty() || self.destination.is_some() || self.blocked()
+    }
+    /// 능동적으로 병력을 운용하는가.
+    pub fn active(&self) -> bool {
+        self.destination.is_some() || self.running
+    }
+    /// 한 군단의 직접 명령 또는 그 군단을 차출한 야전군.
+    pub fn effective(armies: &[Army], index: usize) -> Option<&Army> {
+        let corps = armies.get(index)?;
+        if corps.dissolved {
+            return None;
+        }
+        if corps.independent() {
+            return Some(corps);
+        }
+        armies
+            .get(corps.parent?.index()?)
+            .filter(|a| !a.dissolved && a.independent())
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.destination = None;
+        self.queue.clear();
+        self.running = false;
+        self.wait = None;
+        self.ready_tick = 0;
+        self.redeploy = true;
+        self.pins.clear();
+        self.sectors.clear();
+        self.sweep_lost = false;
     }
 }
 

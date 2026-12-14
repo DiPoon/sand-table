@@ -5,7 +5,7 @@
 
 use sim::testkit::{add_army, add_division, edge, empty_world, grid, province};
 use sim::{
-    ArmyId, Assignment, Command, Engine, FactionId, FrontKind, Order, ProvinceId, RejectReason,
+    ArmyId, Assignment, Command, Engine, FactionId, Mission, Order, ProvinceId, RejectReason,
     State, Task, Wait, World,
 };
 
@@ -34,17 +34,18 @@ fn command(f: u8, order: Order) -> Command {
     }
 }
 
-fn front(f: u8, army: ArmyId, provinces: &[usize]) -> Command {
+fn front(f: u8, army: ArmyId, seed: usize) -> Command {
     command(
         f,
         Order::Queue {
             army,
-            task: Task::Front {
-                kind: FrontKind::Tracking,
-                provinces: provinces.iter().copied().map(p).collect(),
-            },
+            task: Task::Front(p(seed)),
         },
     )
+}
+
+fn start_order(army: ArmyId) -> Command {
+    command(1, Order::Start { army })
 }
 
 fn move_to(f: u8, division: u32, to: usize) -> Command {
@@ -78,14 +79,12 @@ fn army(state: &State, id: ArmyId) -> &sim::Army {
 }
 
 fn front_of(state: &State, id: ArmyId) -> Vec<usize> {
-    army(state, id)
-        .front
-        .as_ref()
-        .unwrap()
-        .current
-        .iter()
-        .map(|p| p.index())
-        .collect()
+    let Mission::Front(edges) = &army(state, id).queue[0] else {
+        panic!("전선 임무가 있어야 한다");
+    };
+    let mut cells: Vec<_> = edges.iter().map(|(p, _)| p.index()).collect();
+    cells.dedup();
+    cells
 }
 
 /// 군의 사단마다 자리(프로빈스 번호). 자리가 없으면 `None`.
@@ -114,7 +113,11 @@ fn posts_are_shared_evenly() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let line = [at(6, 2, 0), at(6, 2, 1), at(6, 2, 2)];
-    step(&mut engine, &mut state, &[front(1, a, &line)]);
+    step(
+        &mut engine,
+        &mut state,
+        &[front(1, a, line[0]), start_order(a)],
+    );
     assert_eq!(front_of(&state, a), line);
 
     let mut count = [0; 3];
@@ -141,7 +144,11 @@ fn few_divisions_spread_out() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let line: Vec<usize> = (0..5).map(|y| at(6, 2, y)).collect();
-    step(&mut engine, &mut state, &[front(1, a, &line)]);
+    step(
+        &mut engine,
+        &mut state,
+        &[front(1, a, line[0]), start_order(a)],
+    );
     // 정원: (j+1)·2/5 − j·2/5 = 0, 0, 1, 0, 1.
     let mut got: Vec<usize> = posts(&state, a).into_iter().flatten().collect();
     got.sort_unstable();
@@ -165,7 +172,11 @@ fn same_input_same_posts() {
         let (world, a) = build();
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(5);
-        step(&mut engine, &mut state, &[front(1, a, &line)]);
+        step(
+            &mut engine,
+            &mut state,
+            &[front(1, a, line[0]), start_order(a)],
+        );
         let mut run = Vec::new();
         for _ in 0..80 {
             engine.step(&mut state, &[]);
@@ -176,7 +187,7 @@ fn same_input_same_posts() {
     assert_eq!(hashes[0], hashes[1]);
 }
 
-/// 전선 지키기의 경로는 자기가 통제하는 프로빈스만 지난다(§5.4). 가로지르면 가까운 길이 적의
+/// 지역 점령 중 방어 위치로 가는 경로는 자기가 통제하는 프로빈스만 지난다. 가로지르면 가까운 길이 적의
 /// 땅을 지나도 돌아간다.
 #[test]
 fn holding_paths_stay_on_own_ground() {
@@ -193,7 +204,20 @@ fn holding_paths_stay_on_own_ground() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     // (3,0)은 (2,0)과 맞닿은 접촉 프로빈스다. 곧장 가면 (1,0), (2,0), (3,0)이다.
-    step(&mut engine, &mut state, &[front(1, a, &[at(5, 3, 0)])]);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            command(
+                1,
+                Order::Queue {
+                    army: a,
+                    task: Task::Occupy(vec![p(at(5, 3, 0))]),
+                },
+            ),
+            start_order(a),
+        ],
+    );
     let path: Vec<usize> = state.divisions[0].path.iter().map(|p| p.index()).collect();
     assert_eq!(
         path,
@@ -212,7 +236,7 @@ fn holding_paths_stay_on_own_ground() {
     }
 }
 
-/// 점령하면 전선이 나아가고, 빼앗기면 물러나며, 옆으로는 번지지 않는다(§5.2).
+/// 점령하면 전선이 나아가고, 빼앗기면 물러나며, 접경에서 벗어난 칸은 빠진다.
 #[test]
 fn front_follows_the_contact_line() {
     let w = 6;
@@ -225,7 +249,11 @@ fn front_follows_the_contact_line() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let line = [at(w, 2, 0), at(w, 2, 1), at(w, 2, 2)];
-    step(&mut engine, &mut state, &[front(1, a, &line)]);
+    step(
+        &mut engine,
+        &mut state,
+        &[front(1, a, line[0]), start_order(a)],
+    );
     idle(&mut engine, &mut state, 30);
 
     // 사단 2가 (3,0)을 점령한다: (3,0)이 전선에 들고, 이제 접촉이 아닌 (2,0)이 빠진다.
@@ -274,7 +302,12 @@ fn overlapping_fronts_fall_back_together() {
     step(
         &mut engine,
         &mut state,
-        &[front(1, a, &line), front(1, b, &line)],
+        &[
+            front(1, a, line[0]),
+            start_order(a),
+            front(1, b, line[0]),
+            start_order(b),
+        ],
     );
     // (2,1)을 빼앗긴다. 사단이 아직 닿지 않았으므로 비어 있다.
     step(&mut engine, &mut state, &[move_to(2, 3, at(w, 2, 1))]);
@@ -287,9 +320,9 @@ fn overlapping_fronts_fall_back_together() {
     assert_eq!(front_of(&state, b), want);
 }
 
-/// 군이 있어도 선을 긋지 않으면 판이 그대로다: 격자의 모든 사단을 진영마다 군 하나에 넣어도
+/// 작전을 주지 않은 군은 판에 영향을 주지 않는다. 격자의 모든 사단을 진영마다 군 하나에 넣어도
 /// 1,500틱의 궤적이 군이 없을 때(docs/m2-plan.md §11의 값)와 같다. 사단에 직접 내린 이동으로
-/// 점령해도 전선이 없던 군에 전선이 생기지 않는다(front.rs의 따라가기 1번).
+/// 점령해도 전선이 없던 군에 전선이 생기지 않는다.
 #[test]
 fn idle_armies_change_nothing() {
     let mut world = grid(12, 8, 3, 20);
@@ -442,7 +475,7 @@ fn commanders_change_the_blow() {
     );
 }
 
-/// 점령 명령을 등록하고 실행 전에 사단이 전선의 자리에 설 때까지 돌린다.
+/// 전선 유지 뒤에 지역 점령을 예약하고 사단이 전선의 자리에 설 때까지 돌린다.
 fn waiting(commander: Option<u16>) -> (Engine, State, ArmyId) {
     let mut world = halves(6, 1);
     world.commanders = sample_commanders();
@@ -455,7 +488,8 @@ fn waiting(commander: Option<u16>) -> (Engine, State, ArmyId) {
         &mut state,
         &[
             seat(1, a, commander),
-            front(1, a, &[at(6, 2, 0)]),
+            front(1, a, at(6, 2, 0)),
+            start_order(a),
             command(
                 1,
                 Order::Queue {
@@ -478,30 +512,41 @@ fn waiting(commander: Option<u16>) -> (Engine, State, ArmyId) {
 #[test]
 fn planning_builds_up_while_waiting() {
     let (mut engine, mut state, a) = waiting(None);
-    assert_eq!(army(&state, a).wait, Some(Wait::Start));
+    assert_eq!(army(&state, a).wait, None);
     let start = state.divisions[0].planning;
     idle(&mut engine, &mut state, 10);
     assert_eq!(state.divisions[0].planning - start, 300);
     idle(&mut engine, &mut state, 300);
     assert_eq!(state.divisions[0].planning, 250 * 24);
-    // 후속 명령을 등록해도 그대로다.
+    // 예약한 지역을 수정해도 계획 보너스를 유지한다.
     step(
         &mut engine,
         &mut state,
         &[command(
             1,
-            Order::Queue {
+            Order::Replace {
                 army: a,
-                task: Task::Occupy(vec![p(5)]),
+                index: 1,
+                task: Task::Occupy(vec![p(3), p(4), p(5)]),
             },
         )],
     );
     assert_eq!(state.divisions[0].planning, 250 * 24);
-    // 공세를 실행하면 지연(4틱) 뒤 움직이며 준다.
+    // 전선 유지를 취소하고 지역 점령을 직접 실행하면 지연(4틱) 뒤 움직이며 준다.
     step(
         &mut engine,
         &mut state,
-        &[command(1, Order::Start { army: a })],
+        &[
+            command(1, Order::CancelOrders { army: a }),
+            command(
+                1,
+                Order::Queue {
+                    army: a,
+                    task: Task::Occupy(vec![p(3), p(4)]),
+                },
+            ),
+            start_order(a),
+        ],
     );
     idle(&mut engine, &mut state, 4);
     let moving = state.divisions[0].planning;
@@ -519,7 +564,8 @@ fn no_planning_without_an_objective() {
         &mut state,
         &[
             command(1, Order::CancelOrders { army: a }),
-            front(1, a, &[2]),
+            front(1, a, 2),
+            start_order(a),
         ],
     );
     let before = state.divisions[0].planning;
@@ -567,9 +613,9 @@ fn a_commander_leads_one_army() {
 
 // ---- 리뷰에서 더한 확인 ----
 
-/// 빼앗기면 빼앗긴 칸의 바로 이웃까지만 넓어진다. 국경을 따라 그 너머로는 번지지 않는다.
+/// 중간 칸을 빼앗기면 뒤로 물러난 구간과 양끝의 기존 구간을 모두 지킨다.
 #[test]
-fn a_lost_province_widens_the_front_to_its_neighbours_only() {
+fn a_lost_province_leaves_other_segments_intact() {
     let w = 6;
     let mut world = halves(w, 5);
     let a = add_army(&mut world, 0, "A");
@@ -577,38 +623,54 @@ fn a_lost_province_widens_the_front_to_its_neighbours_only() {
     add_division(&mut world, 1, at(w, 3, 2), None);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    step(&mut engine, &mut state, &[front(1, a, &[at(w, 2, 2)])]);
-    assert_eq!(front_of(&state, a), [at(w, 2, 2)]);
+    step(
+        &mut engine,
+        &mut state,
+        &[front(1, a, at(w, 2, 2)), start_order(a)],
+    );
+    assert_eq!(front_of(&state, a), [2, 8, 14, 20, 26]);
     step(&mut engine, &mut state, &[move_to(2, 2, at(w, 2, 2))]);
     while state.controller(p(at(w, 2, 2))) != Some(faction(2)) {
         assert!(state.tick < 150);
         idle(&mut engine, &mut state, 1);
     }
-    // (2,2)의 이웃 가운데 진영 1의 것: (2,1), (1,2), (2,3). (2,0)과 (2,4)는 들지 않는다.
-    assert_eq!(front_of(&state, a), [at(w, 2, 1), at(w, 1, 2), at(w, 2, 3)]);
+    assert_eq!(front_of(&state, a), [2, 8, 13, 20, 26]);
 }
 
-/// 아군 내부의 전선은 접경 전까지 지정 위치에 머무른다. 이웃 칸이 적지가 되면 그
-/// 접경을 지키고, 이어서 전선까지 잃었을 때만 인접한 아군 쪽으로 물러난다.
+/// 후방은 전선으로 등록할 수 없다. 지역 점령으로 맡긴 뒤 접경이 되어도 범위가 바뀌지 않는다.
 #[test]
-fn a_rear_tracking_front_activates_at_contact() {
+fn rear_occupation_does_not_turn_into_a_front() {
     let mut world = halves(10, 1);
     let a = add_army(&mut world, 0, "A");
     add_division(&mut world, 1, 5, None);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(3);
+    assert_eq!(
+        engine.validate(&state, &front(1, a, 3)),
+        Err(RejectReason::InvalidLine)
+    );
     step(
         &mut engine,
         &mut state,
-        &[front(1, a, &[3]), move_to(2, 1, 3)],
+        &[
+            command(
+                1,
+                Order::Queue {
+                    army: a,
+                    task: Task::Occupy(vec![p(3)]),
+                },
+            ),
+            start_order(a),
+            move_to(2, 1, 3),
+        ],
     );
-    assert_eq!(front_of(&state, a), [3]);
     idle(&mut engine, &mut state, 9);
     assert_eq!(state.controller(p(4)), Some(faction(2)));
-    assert_eq!(front_of(&state, a), [3]);
+    assert_eq!(army(&state, a).queue, [Mission::Occupy(vec![p(3)])]);
     idle(&mut engine, &mut state, 10);
-    assert_eq!(front_of(&state, a), [2]);
-    assert_eq!(army(&state, a).front.as_ref().unwrap().original, [p(3)]);
+    assert_eq!(state.controller(p(3)), Some(faction(2)));
+    assert_eq!(army(&state, a).queue, [Mission::Occupy(vec![p(3)])]);
+    assert_eq!(army(&state, a).wait, Some(Wait::NoDivisions));
 }
 
 /// 접수 뒤 소유권이 바뀌었으면 실제 적용 직전의 검사가 거부한다. 다른 군이나 없는
@@ -620,15 +682,15 @@ fn authoritative_validation_precedes_registration() {
     let b = add_army(&mut world, 1, "B");
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(4);
-    let command = front(1, a, &[2]);
+    let command = front(1, a, 2);
     assert_eq!(engine.validate(&state, &command), Ok(()));
     state.provinces[2].controller = Some(faction(2));
     let result = engine.step(
         &mut state,
         &[
             command,
-            front(1, b, &[3]),
-            front(1, ArmyId(0), &[2]),
+            front(1, b, 3),
+            front(1, ArmyId(0), 2),
             seat(1, a, Some(BOLD)),
         ],
     );
@@ -639,13 +701,13 @@ fn authoritative_validation_precedes_registration() {
             .map(|r| r.reason)
             .collect::<Vec<_>>(),
         [
-            RejectReason::NotFriendly,
+            RejectReason::InvalidLine,
             RejectReason::NotYourArmy,
             RejectReason::NotYourArmy,
             RejectReason::UnknownCommander
         ]
     );
-    assert!(army(&state, a).front.is_none());
+    assert!(army(&state, a).queue.is_empty());
 }
 
 /// 직접 명령이 먼저 끝난 뒤에 전선으로 복귀한다. 직접 명령으로 지나가는 동안 다른
@@ -661,7 +723,12 @@ fn manual_route_has_priority_until_arrival() {
     step(
         &mut engine,
         &mut state,
-        &[front(1, a, &[1]), move_to(1, 1, 3), move_to(1, 2, 12)],
+        &[
+            front(1, a, 3),
+            start_order(a),
+            move_to(1, 1, 3),
+            move_to(1, 2, 12),
+        ],
     );
     idle(&mut engine, &mut state, 14);
     assert_eq!(state.divisions[0].assignment, Assignment::Manual);
@@ -671,12 +738,12 @@ fn manual_route_has_priority_until_arrival() {
     assert_eq!(state.divisions[0].location, p(3));
     idle(&mut engine, &mut state, 20);
     assert_eq!(state.divisions[0].assignment, Assignment::Hold);
-    assert_eq!(state.divisions[0].location, p(1));
+    assert_eq!(state.divisions[0].location, p(12));
 }
 
-/// 지우개는 지연 없이 이동·자리와 계획 전체를 지운다. 지휘관, 위치, 영토, 후퇴는 유지한다.
+/// 작전 취소는 군단의 등록 목록과 자동 이동을 지운다. 사단 직접 명령과 후퇴는 계속한다.
 #[test]
-fn eraser_stops_manual_and_automatic_routes_immediately() {
+fn cancelling_a_corps_preserves_direct_moves_and_retreats() {
     let mut world = halves(8, 1);
     world.commanders = sample_commanders();
     let a = add_army(&mut world, 0, "A");
@@ -690,7 +757,7 @@ fn eraser_stops_manual_and_automatic_routes_immediately() {
         &mut state,
         &[
             seat(1, a, Some(BOLD)),
-            front(1, a, &[3]),
+            front(1, a, 3),
             command(
                 1,
                 Order::Queue {
@@ -698,18 +765,11 @@ fn eraser_stops_manual_and_automatic_routes_immediately() {
                     task: Task::Occupy(vec![p(4)]),
                 },
             ),
-            command(
-                1,
-                Order::Queue {
-                    army: a,
-                    task: Task::Rally(p(2)),
-                },
-            ),
             command(1, Order::Start { army: a }),
             move_to(1, 2, 2),
         ],
     );
-    assert_eq!(state.divisions[0].assignment, Assignment::Occupy);
+    assert_eq!(state.divisions[0].assignment, Assignment::Hold);
     assert_eq!(state.divisions[1].assignment, Assignment::Manual);
     state.divisions[2].retreating = true;
     state.divisions[2].path = vec![p(1)].into();
@@ -721,16 +781,18 @@ fn eraser_stops_manual_and_automatic_routes_immediately() {
     );
     let now = army(&state, a);
     assert_eq!(now.commander, CommanderId::new(BOLD));
-    assert!(now.front.is_none() && now.queue.is_empty() && !now.running && now.wait.is_none());
+    assert!(now.queue.is_empty() && !now.running && now.wait.is_none());
     assert_eq!(state.provinces, provinces);
-    for d in &state.divisions[..2] {
-        assert_eq!(d.location, p(0));
-        assert_eq!(d.assignment, Assignment::Idle);
-        assert!(d.post.is_none() && d.path.is_empty() && d.progress == 0);
-    }
+    let d = &state.divisions[0];
+    assert_eq!(d.location, p(0));
+    assert_eq!(d.assignment, Assignment::Idle);
+    assert!(d.post.is_none() && d.path.is_empty() && d.progress == 0);
+    assert_eq!(state.divisions[1].assignment, Assignment::Manual);
+    assert_eq!(state.divisions[1].path.back(), Some(&p(2)));
     assert!(state.divisions[2].retreating);
     assert_eq!(state.divisions[2].next_province(), Some(p(1)));
     idle(&mut engine, &mut state, 30);
+    assert_eq!(state.divisions[1].location, p(2));
     assert_eq!(state.divisions[2].location, p(1));
     assert!(
         state

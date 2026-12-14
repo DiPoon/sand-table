@@ -1,0 +1,518 @@
+//! 실제 틱을 진행하며 야전군의 분담, 직접 명령 우선권과 임무별 사단 배치를 확인한다.
+
+use sim::testkit::{add_army, add_division, grid, sample_commanders};
+use sim::{
+    ArmyId, Assignment, Command, CommanderId, DivisionId, Engine, FactionId, Mission, Order,
+    ProvinceId, State, Task, Wait, World,
+};
+
+const A: ArmyId = ArmyId(1);
+const B: ArmyId = ArmyId(2);
+const FIELD: ArmyId = ArmyId(3);
+
+fn p(id: u32) -> ProvinceId {
+    ProvinceId(id)
+}
+
+fn ours() -> FactionId {
+    FactionId::from_index(0)
+}
+
+fn board(width: usize, height: usize, a: &[usize], b: &[usize]) -> World {
+    let mut world = grid(width, height, 2, 0);
+    world.rules.operations.order_delay = 0;
+    for (name, positions) in [("A", a), ("B", b)] {
+        let id = add_army(&mut world, 0, name);
+        for &position in positions {
+            add_division(&mut world, 0, position, Some(id));
+        }
+    }
+    world
+}
+
+fn step(engine: &mut Engine, state: &mut State, orders: &[Order]) {
+    let commands: Vec<_> = orders
+        .iter()
+        .cloned()
+        .map(|order| Command {
+            faction: ours(),
+            order,
+        })
+        .collect();
+    let result = engine.step(state, &commands);
+    assert_eq!(result.rejections, [], "tick {}", state.tick);
+    state
+        .check(engine.world())
+        .expect("배치 뒤에도 유효한 상태");
+}
+
+fn run(engine: &mut Engine, state: &mut State, ticks: usize) {
+    for _ in 0..ticks {
+        step(engine, state, &[]);
+    }
+}
+
+fn field() -> [Order; 2] {
+    [
+        Order::CreateField { army: A },
+        Order::AttachCorps {
+            army: B,
+            field: Some(FIELD),
+        },
+    ]
+}
+
+fn deploy(world: World, task: Task) -> (Engine, State) {
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(53);
+    let mut orders = field().to_vec();
+    orders.extend([
+        Order::Queue { army: FIELD, task },
+        Order::Start { army: FIELD },
+    ]);
+    step(&mut engine, &mut state, &orders);
+    (engine, state)
+}
+
+#[test]
+fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
+    let world = board(6, 4, &[0], &[18]);
+    let (mut engine, mut state) = deploy(world, Task::Front(p(2)));
+    assert_eq!(
+        state.armies[2].sectors,
+        [(p(2), A), (p(8), A), (p(14), B), (p(20), B)]
+    );
+    let pin = Order::AssignSector {
+        army: FIELD,
+        province: p(8),
+        corps: Some(B),
+    };
+    step(&mut engine, &mut state, &[pin]);
+    let adjusted = [(p(2), A), (p(8), B), (p(14), B), (p(20), B)];
+    assert_eq!(state.armies[2].sectors, adjusted);
+    assert_eq!(state.divisions[0].post, Some(p(2)));
+
+    // 독립 명령을 내린 시점부터 실행 전과 중지 중에도 이 군단은 상위에서 쓸 수 없다.
+    for order in [
+        Order::Queue {
+            army: B,
+            task: Task::Occupy(vec![p(18)]),
+        },
+        Order::Stop { army: B },
+    ] {
+        step(&mut engine, &mut state, &[order]);
+        assert_eq!(state.divisions[1].assignment, Assignment::Idle);
+        assert_eq!(state.armies[2].pins, [(p(8), B)]);
+        assert_eq!(
+            state.armies[2].sectors,
+            [(p(2), A), (p(8), A), (p(14), A), (p(20), A)]
+        );
+    }
+    step(&mut engine, &mut state, &[Order::CancelOrders { army: B }]);
+    assert_eq!(state.armies[2].sectors, adjusted);
+    assert_eq!(state.divisions[1].assignment, Assignment::Hold);
+    assert_eq!(state.divisions[1].army, Some(B));
+    assert!(state.armies[1].queue.is_empty());
+}
+
+#[test]
+fn a_manual_division_and_its_corps_return_after_arrival() {
+    let world = board(6, 4, &[0], &[18]);
+    let (mut engine, mut state) = deploy(world, Task::Front(p(2)));
+    let initial = state.armies[2].sectors.clone();
+    step(
+        &mut engine,
+        &mut state,
+        &[Order::Move {
+            division: DivisionId(1),
+            destination: p(6),
+        }],
+    );
+    assert_eq!(state.divisions[0].assignment, Assignment::Manual);
+    assert!(state.armies[2].sectors.iter().all(|&(_, id)| id == B));
+    run(&mut engine, &mut state, 10);
+    assert_eq!(state.divisions[0].assignment, Assignment::Hold);
+    assert_eq!(state.armies[2].sectors, initial);
+}
+
+#[test]
+fn a_field_waits_without_stealing_paused_or_unstarted_corps() {
+    let world = board(6, 2, &[0], &[6]);
+    let (mut engine, mut state) = deploy(world, Task::Front(p(2)));
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            Order::Queue {
+                army: A,
+                task: Task::Occupy(vec![p(2)]),
+            },
+            Order::Stop { army: A },
+            Order::Queue {
+                army: B,
+                task: Task::Occupy(vec![p(8)]),
+            },
+        ],
+    );
+    assert_eq!(state.armies[0].wait, Some(Wait::Paused));
+    assert_eq!(state.armies[1].wait, Some(Wait::Start));
+    assert_eq!(state.armies[2].wait, Some(Wait::NoDivisions));
+    assert!(state.armies[2].sectors.is_empty());
+    assert!(state.divisions.iter().all(|d| d.path.is_empty()));
+    step(&mut engine, &mut state, &[Order::CancelOrders { army: A }]);
+    assert_eq!(state.armies[2].wait, None);
+    assert_eq!(state.armies[2].sectors, [(p(2), A), (p(8), A)]);
+}
+
+#[test]
+fn field_occupation_splits_territory_and_guards_the_new_border() {
+    let world = board(6, 2, &[2, 0], &[8, 6]);
+    let targets = vec![p(2), p(3), p(8), p(9)];
+    let (mut engine, mut state) = deploy(world, Task::Occupy(targets.clone()));
+    assert_eq!(
+        state.armies[2].sectors,
+        [(p(2), A), (p(3), A), (p(8), B), (p(9), B)]
+    );
+    for (i, division) in state.divisions.iter().enumerate() {
+        let expected = if i % 2 == 0 {
+            Assignment::Occupy
+        } else {
+            Assignment::Hold
+        };
+        assert_eq!(division.assignment, expected);
+        assert!(state.armies[2].sectors.contains(&(
+            division.post.expect("배치된 자리"),
+            division.army.expect("소속 군단")
+        )));
+    }
+    run(&mut engine, &mut state, 40);
+    assert_eq!(state.armies[2].queue, [Mission::Occupy(targets)]);
+    assert_ne!(state.controller(p(4)), Some(ours()));
+    assert_ne!(state.controller(p(10)), Some(ours()));
+    for division in &state.divisions {
+        assert_eq!(division.assignment, Assignment::Hold);
+        assert_eq!(
+            division.location,
+            if division.army == Some(A) { p(3) } else { p(9) }
+        );
+        assert!(division.planning > 0);
+    }
+}
+
+#[test]
+fn separated_corps_take_the_sectors_they_can_reach() {
+    let mut world = board(8, 1, &[6], &[1]);
+    world.initial_control[6..].fill(Some(ours()));
+    let (_, state) = deploy(world, Task::Occupy(vec![p(1), p(6)]));
+    assert_eq!(state.armies[2].sectors, [(p(1), B), (p(6), A)]);
+    assert!(state.divisions.iter().all(|d| d.post == Some(d.location)));
+}
+
+#[test]
+fn an_isolated_ready_division_cannot_claim_another_corps_attack() {
+    // 5는 목표 밖의 적지다. 6에 있는 A의 온전한 사단은 4에 갈 수 없다.
+    let mut world = board(8, 1, &[3, 6], &[3]);
+    world.initial_control[6..].fill(Some(ours()));
+    world.provinces[6].hub = true;
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.divisions[0].strength = 1500;
+    let mut orders = field().to_vec();
+    orders.extend([
+        Order::Queue {
+            army: FIELD,
+            task: Task::Occupy(vec![p(4), p(7)]),
+        },
+        Order::Start { army: FIELD },
+    ]);
+    step(&mut engine, &mut state, &orders);
+    assert_eq!(state.armies[2].sectors, [(p(4), B), (p(7), A)]);
+    assert_eq!(state.divisions[2].post, Some(p(4)));
+    run(&mut engine, &mut state, 119);
+    assert_eq!(state.controller(p(4)), Some(ours()));
+    assert_ne!(state.controller(p(5)), Some(ours()));
+    assert_eq!(state.armies[2].wait, None);
+}
+
+#[test]
+fn a_depleted_attacker_can_continue_only_its_original_attack() {
+    let world = board(8, 2, &[3, 3], &[3]);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.divisions[1].strength = 1500;
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            Order::CreateField { army: A },
+            Order::Queue {
+                army: FIELD,
+                task: Task::Occupy(vec![p(4)]),
+            },
+            Order::Start { army: FIELD },
+        ],
+    );
+    assert_eq!(state.divisions[0].post, Some(p(4)));
+    let progress = state.divisions[0].progress;
+    state.divisions[0].strength = 1500;
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            Order::AttachCorps {
+                army: B,
+                field: Some(FIELD),
+            },
+            Order::Replace {
+                army: FIELD,
+                index: 0,
+                task: Task::Occupy(vec![p(4), p(12), p(13)]),
+            },
+        ],
+    );
+    assert_eq!(state.divisions[0].post, Some(p(4)));
+    assert_eq!(state.divisions[0].progress, 2 * progress);
+    assert_eq!(state.divisions[2].post, Some(p(12)));
+    assert_eq!(state.armies[2].sectors, [(p(4), A), (p(12), B), (p(13), B)]);
+}
+
+#[test]
+fn disconnected_objectives_resume_only_after_another_force_opens_the_path() {
+    let mut world = board(8, 1, &[3], &[]);
+    world.unit_types[0].speed = 40;
+    add_division(&mut world, 0, 3, None);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            Order::Queue {
+                army: A,
+                task: Task::Occupy(vec![p(4), p(6)]),
+            },
+            Order::Start { army: A },
+        ],
+    );
+    run(&mut engine, &mut state, 3);
+    assert_eq!(state.armies[0].wait, Some(Wait::Partial));
+    assert_eq!(state.controller(p(4)), Some(ours()));
+    assert_ne!(state.controller(p(5)), Some(ours()));
+    assert_ne!(state.controller(p(6)), Some(ours()));
+    assert_eq!(state.divisions[0].assignment, Assignment::Hold);
+
+    step(
+        &mut engine,
+        &mut state,
+        &[Order::Move {
+            division: DivisionId(2),
+            destination: p(5),
+        }],
+    );
+    run(&mut engine, &mut state, 5);
+    assert_eq!(state.controller(p(6)), Some(ours()));
+    assert_ne!(state.controller(p(7)), Some(ours()));
+    assert_eq!(state.armies[0].wait, None);
+}
+
+#[test]
+fn visible_defenders_draw_a_coordinated_attack_in_every_destroy_mode() {
+    for (seed, mainland) in [(0, false), (3, false), (5, true)] {
+        let mut world = board(6, 2, &[0], &[6]);
+        if mainland {
+            world.factions[1].capital = Some(p(5));
+        }
+        add_division(&mut world, 1, 3, None);
+        let (_, state) = deploy(world, Task::Destroy(p(seed)));
+        assert!(state.armies[2].sectors.is_empty());
+        for d in &state.divisions[..2] {
+            assert_eq!(d.assignment, Assignment::Occupy);
+            assert_eq!(d.post, Some(p(3)));
+            assert!(
+                d.path
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .all(|&q| state.controller(q) == Some(ours()))
+            );
+        }
+    }
+}
+
+#[test]
+fn hidden_units_do_not_change_automatic_paths() {
+    let paths = |position: usize| {
+        let mut world = board(6, 2, &[0], &[6]);
+        world.rules.vision_range = 0;
+        add_division(&mut world, 1, position, None);
+        let (_, state) = deploy(world, Task::Destroy(p(3)));
+        state.divisions[..2]
+            .iter()
+            .map(|d| d.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(3), paths(9));
+}
+
+#[test]
+fn sweeping_territory_next_to_mainland_waits_without_attacking() {
+    let mut world = board(6, 2, &[2], &[8]);
+    world.factions[1].capital = Some(p(5));
+    let (mut engine, mut state) = deploy(world, Task::Destroy(p(2)));
+    run(&mut engine, &mut state, 20);
+    assert!(state.armies[2].running);
+    assert_eq!(state.armies[2].wait, Some(Wait::NoTargets));
+    assert!(
+        state
+            .divisions
+            .iter()
+            .all(|d| d.assignment == Assignment::Idle)
+    );
+    assert_ne!(state.controller(p(3)), Some(ours()));
+}
+
+#[test]
+fn corps_commanders_control_readiness_during_a_joint_attack() {
+    let mut world = board(6, 2, &[0], &[6]);
+    world.commanders = sample_commanders();
+    world.armies[0].commander = CommanderId::new(1); // 공격적
+    world.armies[1].commander = CommanderId::new(3); // 신중
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    for d in &mut state.divisions {
+        d.org = 500;
+    }
+    let mut orders = field().to_vec();
+    orders.extend([
+        Order::Queue {
+            army: FIELD,
+            task: Task::Destroy(p(3)),
+        },
+        Order::Start { army: FIELD },
+    ]);
+    step(&mut engine, &mut state, &orders);
+    assert_eq!(state.divisions[0].assignment, Assignment::Occupy);
+    assert_eq!(state.divisions[1].assignment, Assignment::Idle);
+    state.divisions[1].org = 900;
+    step(&mut engine, &mut state, &[]);
+    assert_eq!(state.divisions[1].assignment, Assignment::Occupy);
+}
+
+#[test]
+fn rally_crosses_enemy_territory_and_includes_a_returning_corps() {
+    let mut world = board(8, 1, &[0], &[0]);
+    world.unit_types[0].speed = 40;
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let mut orders = field().to_vec();
+    orders.extend([
+        Order::MoveArmy {
+            army: B,
+            destination: p(1),
+        },
+        Order::MoveArmy {
+            army: FIELD,
+            destination: p(5),
+        },
+    ]);
+    step(&mut engine, &mut state, &orders);
+    assert_eq!(state.armies[1].destination, None);
+    assert_eq!(state.armies[2].destination, Some(p(5)));
+    step(&mut engine, &mut state, &[]);
+    assert!(
+        state
+            .divisions
+            .iter()
+            .all(|d| d.assignment == Assignment::Rally && d.post == Some(p(5)))
+    );
+    run(&mut engine, &mut state, 3);
+    assert!(
+        state
+            .divisions
+            .iter()
+            .all(|d| d.assignment == Assignment::Idle && d.location == p(5))
+    );
+    assert_eq!(state.armies[2].destination, None);
+    assert_eq!(state.controller(p(4)), Some(ours()));
+}
+
+#[test]
+fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
+    let mut world = board(8, 1, &[0], &[]);
+    world.rules.operations.order_delay = 9;
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    step(
+        &mut engine,
+        &mut state,
+        &[
+            Order::Queue {
+                army: A,
+                task: Task::Front(p(3)),
+            },
+            Order::Queue {
+                army: A,
+                task: Task::Occupy(vec![p(4)]),
+            },
+            Order::Start { army: A },
+        ],
+    );
+    let progress = state.divisions[0].progress;
+    assert!(progress > 0);
+    step(
+        &mut engine,
+        &mut state,
+        &[Order::MoveArmy {
+            army: A,
+            destination: p(6),
+        }],
+    );
+    assert_eq!(state.divisions[0].progress, progress * 2);
+    assert_eq!(state.divisions[0].assignment, Assignment::Rally);
+    assert_eq!(state.divisions[0].path.back(), Some(&p(6)));
+    assert!(state.armies[0].queue.is_empty());
+}
+
+/// 신중한 군단은 최초 배치부터 마치고 출발한다. 공격적이면 모든 사단을 보낼 수 있다.
+#[test]
+fn occupation_balances_defense_and_attack_according_to_the_corps_commander() {
+    for (commander, attackers) in [(3, 0), (2, 1), (1, 2)] {
+        let mut world = board(6, 2, &[0, 6], &[]);
+        world.commanders = sample_commanders();
+        world.armies[0].commander = CommanderId::new(commander);
+        let (mut engine, mut state) = deploy(world, Task::Occupy(vec![p(2), p(3), p(8), p(9)]));
+        let count = state
+            .divisions
+            .iter()
+            .filter(|d| d.assignment == Assignment::Occupy)
+            .count();
+        assert_eq!(count, attackers);
+        run(&mut engine, &mut state, 90);
+        for target in [3, 9] {
+            assert_eq!(state.controller(p(target)), Some(ours()));
+            assert_ne!(state.controller(p(target + 1)), Some(ours()));
+        }
+    }
+}
+
+#[test]
+fn editing_an_active_area_reuses_the_shared_route_but_stops_at_its_new_end() {
+    let world = board(10, 1, &[0], &[]);
+    let (mut engine, mut state) = deploy(world, Task::Occupy(vec![p(5)]));
+    let progress = state.divisions[0].progress;
+    assert_eq!(state.divisions[0].assignment, Assignment::Occupy);
+    step(
+        &mut engine,
+        &mut state,
+        &[Order::Replace {
+            army: FIELD,
+            index: 0,
+            task: Task::Occupy(vec![p(2)]),
+        }],
+    );
+    assert_eq!(state.divisions[0].progress, progress * 2);
+    assert_eq!(state.divisions[0].assignment, Assignment::Hold);
+    run(&mut engine, &mut state, 40);
+    assert_eq!(state.divisions[0].location, p(2));
+    assert_ne!(state.controller(p(5)), Some(ours()));
+}

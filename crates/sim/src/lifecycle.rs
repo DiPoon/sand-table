@@ -1,0 +1,171 @@
+//! 병력 배치와 별개로 실제 통제권을 추적하고 선행 작전의 종료를 처리한다.
+use crate::{
+    Army, ArmyId, Assignment, Division, FactionId, Mission, ProvinceId, ProvinceState, State, Wait,
+    World, objectives, operations,
+};
+use alloc::vec::Vec;
+
+/// 점령마다 이전·이후의 통제권을 모두 사용한다. 같은 틱에 포위가 열렸다 닫혀도 실패한다.
+pub(crate) fn capture(
+    world: &World,
+    armies: &mut [Army],
+    provinces: &[ProvinceState],
+    at: ProvinceId,
+    previous: Option<FactionId>,
+) {
+    let mut boards = None;
+    for a in armies.iter_mut().filter(|a| !a.queue.is_empty()) {
+        a.redeploy = true;
+        for mission in &mut a.queue {
+            if matches!(mission, Mission::Occupy(_) | Mission::Breached) {
+                continue;
+            }
+            let (before, after) = boards.get_or_insert_with(|| {
+                let after: Vec<_> = provinces.iter().map(|p| p.controller).collect();
+                let mut before = after.clone();
+                before[at.index()] = previous;
+                (before, after)
+            });
+            objectives::update(world, before, after, a.faction, mission);
+        }
+        if let Some(Mission::Front(edges)) = a.queue.first() {
+            let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
+            a.pins.retain(|(p, _)| present(p));
+            a.sectors.retain(|(p, _)| present(p));
+        }
+        // 취소된 아군 소탕은 예약 중이라도 제거한다. 선행 임무에는 영향이 없다.
+        if matches!(a.queue.last(),Some(Mission::Sweep{territory,..}) if territory.is_empty()) {
+            a.queue.pop();
+            if a.queue.is_empty() {
+                finish_queue(a);
+            }
+            a.sweep_lost = true;
+        }
+    }
+}
+
+// 자동 종료는 플레이어가 내린 중지나 이전 실패로 인한 대기를 해제하지 않는다.
+fn finish_queue(a: &mut Army) {
+    a.running = false;
+    a.ready_tick = 0;
+    if !a.blocked() {
+        a.wait = None;
+    }
+}
+
+fn advance(a: &mut Army) {
+    // 실패한 명령은 한 번만 꺼내고, 사용자가 재개하기 전에는 그 뒤의 실패를 넘기지 않는다.
+    if a.wait == Some(Wait::Failed) {
+        return;
+    }
+    while let Some(head) = a.queue.first() {
+        let failed = matches!(head, Mission::Breached);
+        if !failed && !head.finished() {
+            break;
+        }
+        a.queue.remove(0);
+        a.pins.clear();
+        a.sectors.clear();
+        a.redeploy = true;
+        if failed {
+            a.running = false;
+            a.wait = Some(Wait::Failed);
+            a.ready_tick = 0;
+            break;
+        }
+        if a.queue.is_empty() {
+            finish_queue(a);
+        } else if a.running {
+            a.wait = None;
+        }
+    }
+}
+
+pub(crate) fn permits(army: &Army, provinces: &[ProvinceState], d: &Division) -> bool {
+    let Some(post) = d.post else {
+        return false;
+    };
+    if !army.active() {
+        return false;
+    }
+    if d.assignment == Assignment::Rally {
+        return army.destination == Some(post);
+    }
+    let Some(mission) = army.queue.first() else {
+        return false;
+    };
+    let ours = |p: ProvinceId| provinces[p.index()].controller == Some(army.faction);
+    if d.next_province()
+        .is_some_and(|q| !ours(q) && (q != post || d.assignment != Assignment::Occupy))
+    {
+        return false;
+    }
+    match (d.assignment, mission) {
+        (Assignment::Hold, Mission::Front(edges)) => {
+            ours(post) && edges.binary_search_by_key(&post, |e| e.0).is_ok()
+        }
+        (Assignment::Hold, Mission::Occupy(cells)) => {
+            ours(post) && cells.binary_search(&post).is_ok()
+        }
+        (Assignment::Occupy, _) => !ours(post) && mission.targets().binary_search(&post).is_ok(),
+        _ => false,
+    }
+}
+
+/// 군단부터 집결을 끝낸 다음 야전군의 가용 부대를 센다. 막 복귀한 군단도 포함한다.
+fn arrivals(state: &mut State) {
+    for i in 0..state.armies.len() {
+        let Some(goal) = state.armies[i].destination else {
+            continue;
+        };
+        let mut any = false;
+        let done = state
+            .divisions
+            .iter()
+            .filter(|d| d.is_alive() && !d.retreating && d.assignment != Assignment::Manual)
+            .filter(|d| {
+                d.army
+                    .and_then(ArmyId::index)
+                    .and_then(|j| Army::effective(&state.armies, j))
+                    .is_some_and(|a| a.id == state.armies[i].id)
+            })
+            .all(|d| {
+                any = true;
+                d.location == goal && d.path.is_empty()
+            });
+        if any && done {
+            state.armies[i].clear();
+        }
+    }
+}
+
+/// 새 명령을 배치하기 전에 종료 조건만 검사한다. 같은 첫 구간을 계속 걷는
+/// 사단의 이동 진행도는 배치 단계에서 새 경로를 정한 뒤에 비교한다.
+pub(crate) fn advance_orders(state: &mut State) {
+    for a in &mut state.armies {
+        advance(a);
+    }
+    if state.armies.iter().any(|a| a.destination.is_some()) {
+        arrivals(state);
+    }
+}
+
+/// 이동 후 전투에 들어가기 전에 남은 경로가 아직 유효한지 확인한다.
+pub(crate) fn settle(state: &mut State) {
+    advance_orders(state);
+    for d in &mut state.divisions {
+        if d.retreating || matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+            continue;
+        }
+        let owner = d
+            .army
+            .and_then(ArmyId::index)
+            .and_then(|i| Army::effective(&state.armies, i));
+        if !owner.is_some_and(|a| state.tick >= a.ready_tick && permits(a, &state.provinces, d)) {
+            operations::stop(d);
+            if let Some(i) = owner.and_then(|a| a.id.index()) {
+                state.armies[i].redeploy = true;
+            }
+        }
+    }
+}

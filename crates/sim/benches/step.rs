@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::{Script, add_army, grid};
-use sim::{
-    ArmyId, Command, Encoder, Engine, FactionId, FrontKind, Order, ProvinceId, State, Task, World,
-};
+use sim::{ArmyId, Command, Encoder, Engine, FactionId, Order, ProvinceId, State, Task, World};
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
 /// 사단의 5‰에 새 명령을 주며 `step`만 잰다. 명령을 만드는 시간은 재지 않는다.
@@ -76,15 +74,8 @@ fn operations_world() -> (World, Vec<Command>) {
             };
             let faction = FactionId::from_index(f);
             let order = |order| Command { faction, order };
-            commands.push(order(Order::Queue {
-                army,
-                task: Task::Front {
-                    kind: FrontKind::Tracking,
-                    provinces: column(front_x),
-                },
-            }));
             let columns = front_x.min(target_x)..=front_x.max(target_x);
-            let cells = columns.filter(|&x| x != front_x).flat_map(column).collect();
+            let cells = columns.flat_map(column).collect();
             commands.push(order(Order::Queue {
                 army,
                 task: Task::Occupy(cells),
@@ -133,10 +124,11 @@ fn operations(c: &mut Criterion) {
         longest.1
     );
 
-    // 현재 점령 목표 너머의 다음 한 열을 예약한다. 첫 군단의 예상 전황만 계산한다.
+    // 현재 점령 목표를 옆 열로 바꿔 편집 비용을 측정한다.
     let check = Command {
         faction: FactionId::from_index(0),
-        order: Order::Queue {
+        order: Order::Replace {
+            index: 0,
             army: ArmyId(1),
             task: Task::Occupy(
                 (0..5)
@@ -150,12 +142,12 @@ fn operations(c: &mut Criterion) {
     assert_eq!(
         engine.validate(&settled, &check),
         Ok(()),
-        "후속 점령을 등록할 수 있다"
+        "점령 임무를 편집할 수 있다"
     );
     c.bench_function("validate/occupy-1k", |b| {
         b.iter(|| black_box(engine.validate(&settled, &check)))
     });
-    // 실행 버튼을 누르기 전에도 후속 예약이 가능하다.
+    // 실행 버튼을 누르기 전에도 편집할 수 있다.
     let mut held = engine.initial_state(42);
     let set_only: Vec<Command> = commands
         .iter()
@@ -191,18 +183,9 @@ fn operations(c: &mut Criterion) {
 fn mainland(c: &mut Criterion) {
     let (world, mut commands) = operations_world();
     for command in &mut commands {
-        if let Order::Queue {
-            task: Task::Occupy(cells),
-            ..
-        } = &mut command.order
-        {
+        if let Order::Queue { task, .. } = &mut command.order {
             let column = [20, 33, 20][command.faction.index()];
-            *cells = sim::area::fill(
-                &world,
-                &world.initial_control,
-                command.faction,
-                ProvinceId::from_index(12 * 40 + column),
-            );
+            *task = Task::Destroy(ProvinceId::from_index(12 * 40 + column));
         }
     }
     let mut engine = Engine::new(world);
@@ -237,7 +220,7 @@ fn mainland(c: &mut Criterion) {
             matches!(
                 c.order,
                 Order::Queue {
-                    task: Task::Occupy(_),
+                    task: Task::Destroy(_),
                     ..
                 }
             )

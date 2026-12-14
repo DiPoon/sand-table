@@ -8,9 +8,8 @@
 use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
-use crate::orders::MAX_LINE;
-use crate::state::{Army, FrontKind, State, Task, Wait};
 use crate::world::World;
+use crate::{Army, Mission, State, Wait};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,55 +23,58 @@ impl fmt::Display for InvalidState {
 
 impl core::error::Error for InvalidState {}
 
-/// 등록 당시의 소유권이나 도달 가능성을 다시 요구하지 않는다. 전선이 끊기거나 집결지를
-/// 잃으면 그 상태로 기다리며, 저장하고 불러와도 명령과 순서가 남아야 한다.
-fn check_plan(world: &World, army: &Army) -> Result<(), InvalidState> {
+/// 임무가 참조하는 칸과 조직은 파일을 읽을 때도 검증한다.
+fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidState> {
     let passable = |p: ProvinceId| p.index() < world.provinces.len() && world.passable(p);
-    let valid_set = |cells: &[ProvinceId]| {
-        cells.is_sorted_by(|a, b| a < b) && cells.iter().copied().all(passable)
-    };
-    // 추적 전선은 전진하면서 늘거나, 자리를 모두 잃고 비어 있을 수 있다.
-    if let Some(front) = &army.front
-        && (front.original.is_empty()
-            || front.original.len() > MAX_LINE
-            || !valid_set(&front.original)
-            || !valid_set(&front.current)
-            || (front.kind == FrontKind::Fixed && front.current != front.original))
+    let set = |v: &[ProvinceId]| v.is_sorted_by(|a, b| a < b) && v.iter().copied().all(passable);
+    if army.queue.len()
+        > usize::try_from(world.rules.operations.max_queued).expect("예약 개수는 16 이하") + 1
+        || (army.running
+            && (army.queue.is_empty() || army.blocked() || army.wait == Some(Wait::Start)))
+        || (army.destination.is_some() && (!army.queue.is_empty() || army.blocked()))
+        || army.destination.is_some_and(|p| !passable(p))
+        || (army.dissolved && army.independent())
     {
-        return Err(InvalidState("army front"));
-    }
-
-    let limit = usize::try_from(world.rules.operations.max_queued).expect("예약 한도는 16 이하다");
-    if army.queue.len().saturating_sub(1) > limit || (army.queue.is_empty() && army.running) {
         return Err(InvalidState("army queue"));
     }
-    for task in &army.queue {
-        let valid = match task {
-            // 아직 등록하지 않은 전선은 그은 순서대로 남아 있다.
-            Task::Front { provinces, .. } => {
-                provinces.iter().all(|p| p.index() < world.provinces.len())
-                    && crate::area::valid_front_shape(world, provinces)
+    for (i, m) in army.queue.iter().enumerate() {
+        let valid = match m {
+            Mission::Front(edges) => {
+                edges.is_sorted_by(|a, b| a < b)
+                    && edges.iter().all(|&(a, b)| {
+                        passable(a)
+                            && passable(b)
+                            && world.edge_cost(a, b).is_some()
+                            && state.controller(a) == Some(army.faction)
+                            && state.controller(b) != Some(army.faction)
+                    })
             }
-            Task::Occupy(targets) => !targets.is_empty() && valid_set(targets),
-            Task::Rally(point) => passable(*point),
+            Mission::Occupy(cells) => !cells.is_empty() && set(cells),
+            Mission::Sweep { territory, targets } => {
+                !territory.is_empty()
+                    && set(territory)
+                    && set(targets)
+                    && territory
+                        .iter()
+                        .all(|&p| state.controller(p) == Some(army.faction))
+            }
+            Mission::Pocket(cells) | Mission::Mainland(cells) => set(cells),
+            Mission::Breached => true,
         };
-        if !valid {
-            return Err(InvalidState("army task"));
+        if !valid || (m.persistent() && i + 1 != army.queue.len()) {
+            return Err(InvalidState("army mission"));
         }
     }
-
-    let head = army.queue.first();
-    let wait_fits = match army.wait {
-        None => true,
-        Some(Wait::Start) => !army.running && matches!(head, Some(Task::Occupy(_))),
-        Some(Wait::FrontLost) => matches!(head, Some(Task::Front { .. })),
-        Some(Wait::CutOff) => matches!(head, Some(Task::Occupy(_))),
-        Some(Wait::NoPath | Wait::NoDivisions | Wait::Partial | Wait::Recovering) => {
-            head.is_some() || army.front.is_some()
+    for split in [&army.sectors, &army.pins] {
+        if !split.is_sorted_by(|a, b| a.0 < b.0)
+            || split.iter().any(|&(p, id)| {
+                !passable(p)
+                    || !army.field
+                    || !state.army(id).is_some_and(|a| a.parent == Some(army.id))
+            })
+        {
+            return Err(InvalidState("army sector"));
         }
-    };
-    if !wait_fits {
-        return Err(InvalidState("army wait"));
     }
     Ok(())
 }
@@ -97,12 +99,23 @@ impl State {
             }
         }
 
-        if self.armies.len() != world.armies.len() {
+        if self.armies.len() < world.armies.len() || self.armies.len() > 2 * world.armies.len() {
             return fail("army count");
         }
         let known_province = |p: ProvinceId| p.index() < world.provinces.len();
-        for (index, (army, init)) in self.armies.iter().zip(&world.armies).enumerate() {
-            if army.id != ArmyId::from_index(index) || army.faction != init.faction {
+        for (index, army) in self.armies.iter().enumerate() {
+            if army.id != ArmyId::from_index(index)
+                || !known_faction(army.faction.index())
+                || match world.armies.get(index) {
+                    Some(init) => army.faction != init.faction || army.field || army.dissolved,
+                    None => !army.field || army.parent.is_some() || army.commander.is_some(),
+                }
+                || army.parent.is_some_and(|p| {
+                    !self
+                        .army(p)
+                        .is_some_and(|a| a.field && !a.dissolved && a.faction == army.faction)
+                })
+            {
                 return fail("army number or faction");
             }
             if army
@@ -111,7 +124,7 @@ impl State {
             {
                 return fail("army commander");
             }
-            check_plan(world, army)?;
+            check_plan(world, self, army)?;
         }
 
         if self.factions.len() != world.factions.len() {
@@ -144,7 +157,7 @@ impl State {
             if let Some(army) = division.army {
                 let fits = self
                     .army(army)
-                    .is_some_and(|a| a.faction == division.faction);
+                    .is_some_and(|a| !a.field && a.faction == division.faction);
                 if !fits {
                     return fail("division army");
                 }

@@ -3,14 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim::world::MapGeometry;
 
-const UNIT: i128 = MapGeometry::SUBUNITS as i128;
-
 /// 최종 꼭짓점에서 공유 변을 확인하고 물을 포함한 이웃 목록을 프로빈스 번호 순으로 반환한다.
 /// `sites`는 km, 꼭짓점은 1/1024 km다. 화면의 시계 방향으로 변을 순회한다.
 pub fn validate_geometry(
     geometry: &MapGeometry,
     sites: &[[i32; 2]],
 ) -> Result<Vec<Vec<usize>>, String> {
+    let unit = i128::from(MapGeometry::SUBUNITS);
     let MapGeometry {
         spacing,
         vertices,
@@ -45,18 +44,18 @@ pub fn validate_geometry(
     for (i, cell) in polygons.iter().enumerate() {
         let mut ids = BTreeSet::new();
         if cell.len() < 3
-            || cell
-                .iter()
-                .any(|&v| v as usize >= vertices.len() || !ids.insert(v))
+            || cell.iter().any(|&v| {
+                usize::try_from(v).map_or(true, |i| i >= vertices.len()) || !ids.insert(v)
+            })
         {
             return Err(format!("invalid polygon for province {i}"));
         }
-        let [x, y] = sites[i].map(|n| i128::from(n) * UNIT);
+        let [x, y] = sites[i].map(|n| i128::from(n) * unit);
         let mut positive = false;
         for (&a, &b) in cell.iter().zip(cell.iter().cycle().skip(1)) {
-            used[a as usize] = true;
-            let p = vertices[a as usize];
-            let q = vertices[b as usize];
+            used[usize::try_from(a).expect("검증한 꼭짓점 번호")] = true;
+            let p = vertices[usize::try_from(a).expect("검증한 꼭짓점 번호")];
+            let q = vertices[usize::try_from(b).expect("검증한 꼭짓점 번호")];
             let [px, py] = p.map(i128::from);
             let [qx, qy] = q.map(i128::from);
             let cross = (px - x) * (qy - y) - (py - y) * (qx - x);
@@ -72,7 +71,7 @@ pub fn validate_geometry(
                 }
             } else {
                 if MapGeometry::BORDER_SHARE.pow(2) * ((qx - px).pow(2) + (qy - py).pow(2))
-                    < (i128::from(*spacing) * UNIT).pow(2)
+                    < (i128::from(*spacing) * unit).pow(2)
                 {
                     return Err(format!("short shared edge {a}-{b} at province {i}"));
                 }
@@ -91,7 +90,7 @@ pub fn validate_geometry(
     if w == 0 || h == 0 || area2 != 2 * w * h || used.contains(&false) || rim.is_empty() {
         return Err("polygons do not cover their bounds".into());
     }
-    let mut v = *rim.keys().next().unwrap();
+    let mut v = *rim.keys().next().expect("외곽을 검사했다");
     let start = v;
     while let Some(next) = rim.remove(&v) {
         v = next;
@@ -114,6 +113,7 @@ pub fn validate_geometry(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

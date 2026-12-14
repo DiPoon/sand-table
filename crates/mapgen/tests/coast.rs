@@ -7,9 +7,9 @@ mod common;
 use std::collections::VecDeque;
 
 use mapgen::Options;
-use sim::area::Projection;
+use sim::objectives::designate;
 use sim::{FactionId, ProvinceId, World};
-use sim::{Front, FrontKind, Task};
+use sim::{Mission, Task};
 
 #[test]
 fn coast_and_bridges_are_one_piece() {
@@ -94,17 +94,19 @@ fn targets_to_the_sea_are_valid_on_the_generated_map() {
             let Some(line) = to_the_sea(&world, us, from) else {
                 continue;
             };
-            let picture = Projection {
-                control: control.clone(),
-                front: Some(Front::new(FrontKind::Tracking, &[from])),
+            let Some(Mission::Front(edges)) = designate(&world, control, us, &Task::Front(from))
+            else {
+                panic!("expected a border")
             };
+            assert_eq!(edges.len(), 68);
+            assert!(designate(&world, control, us, &Task::Occupy(line[1..].to_vec())).is_some());
+            let Some(Mission::Mainland(fill)) =
+                designate(&world, control, us, &Task::Destroy(line[1]))
+            else {
+                panic!("expected a mainland")
+            };
+            assert!(fill.len() > 256);
             count += 1;
-            picture
-                .validate(&world, us, &Task::Occupy(line[1..].to_vec()))
-                .unwrap();
-            let fill = sim::area::fill(&world, control, us, line[1]);
-            assert!(fill.len() > sim::MAX_LINE);
-            picture.validate(&world, us, &Task::Occupy(fill)).unwrap();
         }
         counts.push(count);
     }

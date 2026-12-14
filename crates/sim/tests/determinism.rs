@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
-    Assignment, Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Front,
-    FrontKind, Hash, Order, ProvinceId, State, Task, Wait, World,
+    Assignment, Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash,
+    Mission, Order, ProvinceId, State, Task, Wait, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -146,12 +146,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 5u32.to_le_bytes());
+    assert_eq!(bytes[..4], 6u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 4;
+    other_format[0] = 5;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(4))
+        Err(DecodeError::UnknownFormat(5))
     );
 }
 
@@ -181,18 +181,23 @@ fn every_field_survives_a_round_trip() {
         commander: sim::CommanderId::new(3),
         ready_tick: 99,
         redeploy: true,
-        front: Some(Front {
-            kind: FrontKind::Tracking,
-            original: vec![ProvinceId(4), ProvinceId(5)],
-            current: vec![ProvinceId(6)],
-        }),
+        field: true,
+        dissolved: true,
+        parent: Some(sim::ArmyId(9)),
+        destination: Some(ProvinceId(0)),
+        pins: vec![(ProvinceId(8), sim::ArmyId(2))],
+        sectors: vec![(ProvinceId(6), sim::ArmyId(1))],
+        sweep_lost: true,
         queue: vec![
-            Task::Occupy(vec![ProvinceId(7), ProvinceId(8)]),
-            Task::Rally(ProvinceId(0)),
-            Task::Front {
-                kind: FrontKind::Fixed,
-                provinces: vec![ProvinceId(10), ProvinceId(9)],
+            Mission::Front(vec![(ProvinceId(4), ProvinceId(5))]),
+            Mission::Pocket(vec![ProvinceId(7), ProvinceId(8)]),
+            Mission::Breached,
+            Mission::Mainland(vec![ProvinceId(9)]),
+            Mission::Sweep {
+                territory: vec![ProvinceId(10)],
+                targets: vec![ProvinceId(11)],
             },
+            Mission::Occupy(vec![ProvinceId(0)]),
         ],
         running: true,
         wait: Some(Wait::Partial),
@@ -208,10 +213,10 @@ fn every_field_survives_a_round_trip() {
     reordered.armies[0].queue.swap(1, 2);
     assert_ne!(state.hash(), reordered.hash());
 
-    // 마지막 군의 대기 사유 뒤에는 진영의 수와 진영마다 예비 병력만 남는다.
+    // 대기 사유 뒤의 목적지(5), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
     let mut invalid = bytes;
-    let wait = invalid.len() - 4 - state.factions.len() * 8 - 1;
-    invalid[wait] = 8;
+    let wait = invalid.len() - 4 - state.factions.len() * 8 - 31;
+    invalid[wait] = 9;
     assert_eq!(
         State::decode(&invalid),
         Err(DecodeError::Invalid("army wait"))
@@ -268,35 +273,47 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     let mut bad_kind = bytes.clone();
-    bad_kind[1] = 9;
+    bad_kind[1] = 13;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
-    // 명령을 하나씩 끊지 않고 잇는다. 전선은 그은 순서를, 집결지는 0도 보존한다.
+    // 모든 명령을 이어서 읽는다. 목적지 0과 편입 해제를 별도로 확인한다.
     let p = ProvinceId;
     let army = sim::ArmyId(5);
     let orders = [
         Order::Queue {
             army,
-            task: Task::Front {
-                kind: FrontKind::Tracking,
-                provinces: vec![p(2), p(1)],
-            },
+            task: Task::Front(p(1)),
         },
         Order::Queue {
             army,
-            task: Task::Front {
-                kind: FrontKind::Fixed,
-                provinces: vec![p(3), p(4)],
-            },
+            task: Task::Destroy(p(0)),
         },
         Order::Queue {
             army,
-            task: Task::Occupy(vec![p(5), p(6)]),
+            task: Task::Occupy(vec![p(2), p(4)]),
         },
-        Order::Queue {
+        Order::Replace {
             army,
-            task: Task::Rally(p(0)),
+            index: 2,
+            task: Task::Occupy(vec![]),
         },
+        Order::CreateField { army },
+        Order::DisbandField { army },
+        Order::AttachCorps { army, field: None },
+        Order::AttachCorps {
+            army,
+            field: Some(sim::ArmyId(9)),
+        },
+        Order::AssignSector {
+            army,
+            province: p(0),
+            corps: Some(sim::ArmyId(3)),
+        },
+        Order::MoveArmy {
+            army,
+            destination: p(0),
+        },
+        Order::Stop { army },
         Order::Start { army },
         Order::SetCommander {
             army,
@@ -328,7 +345,7 @@ fn command_round_trip() {
     bad_task[6] = 0;
     assert_eq!(
         Command::decode(&mut Decoder::new(&bad_task)),
-        Err(DecodeError::Invalid("task kind"))
+        Err(DecodeError::Invalid("task"))
     );
 }
 
