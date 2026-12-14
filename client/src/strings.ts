@@ -216,9 +216,7 @@ export const S = {
     [RejectReason.NOT_YOUR_ARMY]: "내 군이 아닙니다",
     [RejectReason.INVALID_LINE]: "적과 접한 아군 칸을 고르세요.",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
-    [RejectReason.NOT_FRIENDLY]: "아군이 통제하는 칸을 고르세요.",
     [RejectReason.INVALID_TARGET]: "통행 가능한 영토를 선택하세요.",
-    [RejectReason.OUT_OF_REACH]: "지금은 목표에 접근할 수 없습니다.",
     [RejectReason.PLAN_FULL]: "예약 한도에 도달했습니다. 현재 명령이 끝나면 추가할 수 있습니다.",
     [RejectReason.NO_OBJECTIVE]: "실행하거나 수정할 명령이 없습니다.",
     [RejectReason.PERSISTENT]: "지속 임무 뒤에는 후속 명령을 예약할 수 없습니다.",
@@ -239,3 +237,11 @@ export const S = {
   } as Record<ErrorCode, string>,
   destroyed: (name: string) => `${name} 소멸`,
 };
+
+/** A captured destroy target can still contain defenders who are retreating. */
+export function waitLabel(wait: Wait, kind?: MissionKind): string {
+  if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) {
+    return "대기 · 대상지에서 적이 후퇴 중";
+  }
+  return S.wait[wait];
+}

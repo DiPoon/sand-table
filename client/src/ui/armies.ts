@@ -4,7 +4,7 @@ import { MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
 import { type ArmyCommand, type Tool, blocked, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
-import { S } from "../strings";
+import { S, waitLabel } from "../strings";
 import { el } from "./dom";
 
 export interface ArmyActions {
@@ -173,7 +173,7 @@ export class ArmyBar {
       const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
         : parent ? S.delegated : S.holding;
       const note = el("span", blocked ? "army-wait" : "army-exec", line, blocked ? S.idle : status);
-      note.title = blocked ? S.wait[army.wait] : status;
+      note.title = blocked ? waitLabel(army.wait, army.queue[0]?.kind) : status;
     });
 
     const army = plans.find((a) => a.id === state.selected);
@@ -225,6 +225,7 @@ export class ArmyBar {
 
   private showOrders(store: Store, army: Army, editing: number) {
     const { queue, wait, destination } = army;
+    const reason = waitLabel(wait, queue[0]?.kind);
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
     const delay = army.readyTick - store.tick;
@@ -233,7 +234,7 @@ export class ArmyBar {
     if (queue.length > max) el("span", "full", slots, S.full);
     if (army !== actual) el("span", "pending", slots, S.pending);
     else if (delay > 0) el("span", "army-delay", slots, S.delay(delay));
-    if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, S.wait[wait]);
+    if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, reason);
     else if (destination !== undefined) {
       const p = store.static!.provinces[destination];
       el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key));
@@ -261,7 +262,7 @@ export class ArmyBar {
       if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[i] ? S.pending
-        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? S.wait[wait] : delay > 0 ? S.delay(delay) : S.running;
+        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? reason : delay > 0 ? S.delay(delay) : S.running;
       const coverage = !i && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
       el("span", "task-status", edit, status + coverage);
     });

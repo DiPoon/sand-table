@@ -20,7 +20,7 @@ pub struct Command {
 /// 종류마다 필요한 데이터가 다르므로 데이터가 딸린 `enum`으로 둔다. 종류를 더하면
 /// `match`가 그 종류를 다루지 않는 곳마다 컴파일 오류가 나서 처리를 빠뜨리지 않는다.
 ///
-/// 작전 목록에는 명령 하나를 덧붙이거나 전체를 지울 수 있다.
+/// 군단과 야전군은 같은 작전 목록 제어를 사용한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
     /// 사단을 목적지로 보낸다. 경로는 엔진이 찾는다. 목적지가 지금 위치면 멈춘다.
@@ -30,7 +30,7 @@ pub enum Order {
         /// 목적지.
         destination: ProvinceId,
     },
-    /// 군단의 현재 작전 뒤에 명령을 하나 등록한다.
+    /// 명령 하나를 목록 끝에 등록한다.
     Queue {
         /// 군단.
         army: ArmyId,
@@ -122,7 +122,7 @@ impl Order {
         }
     }
 
-    /// 군단에 내린 명령이면 그 번호를 돌려준다.
+    /// 조직에 내린 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
             Self::Move { .. } => None,
@@ -160,17 +160,13 @@ pub enum RejectReason {
     MatchNotStarted,
     /// 군이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
     NotYourArmy,
-    /// 전선이 끊어졌거나 중복 또는 통행할 수 없는 칸이 있다.
+    /// 아군 접경 칸을 선택하지 않았다.
     InvalidLine,
     /// 지휘관 번호가 없다.
     UnknownCommander,
-    /// 집결지나 전선이 아군 영토가 아니다.
-    NotFriendly,
-    /// 점령할 수 없는 칸을 지정했다.
+    /// 유효한 작전 대상을 지정하지 않았다.
     InvalidTarget,
-    /// 점령 목표 중 담당 전선과 연결되지 않은 구역이 있다.
-    OutOfReach,
-    /// 군단별 후속 예약 한도에 닿았다.
+    /// 조직별 후속 예약 한도에 닿았다.
     PlanFull,
     /// 수행하거나 수정할 작전이 없다.
     NoObjective,
@@ -194,9 +190,7 @@ impl RejectReason {
             Self::NotYourArmy => 8,
             Self::InvalidLine => 9,
             Self::UnknownCommander => 10,
-            Self::NotFriendly => 11,
             Self::InvalidTarget => 12,
-            Self::OutOfReach => 13,
             Self::PlanFull => 14,
             Self::NoObjective => 15,
             Self::Persistent => 16,
@@ -218,9 +212,7 @@ impl fmt::Display for RejectReason {
             Self::NotYourArmy => "NOT_YOUR_ARMY",
             Self::InvalidLine => "INVALID_LINE",
             Self::UnknownCommander => "UNKNOWN_COMMANDER",
-            Self::NotFriendly => "NOT_FRIENDLY",
             Self::InvalidTarget => "INVALID_TARGET",
-            Self::OutOfReach => "OUT_OF_REACH",
             Self::PlanFull => "PLAN_FULL",
             Self::NoObjective => "NO_OBJECTIVE",
             Self::Persistent => "PERSISTENT",

@@ -314,9 +314,7 @@ fn operation_codes_agree_with_the_schema() {
     for reason in [
         R::InvalidLine,
         R::UnknownCommander,
-        R::NotFriendly,
         R::InvalidTarget,
-        R::OutOfReach,
         R::PlanFull,
         R::NoObjective,
         R::Persistent,

@@ -82,7 +82,7 @@ export class Game {
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
   private control: number[] = [];
-  private alerts = new Map<number, string>();
+  private alerts = new Map<number, { failed: boolean; lost: boolean }>();
   private readonly legend: HTMLElement;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
@@ -215,9 +215,11 @@ export class Game {
 
   private alertChanges() {
     for (const army of this.store.armies) {
-      const alert = army.wait === Wait.FAILED ? S.breach(army.name) : army.sweepLost ? S.sweepLost(army.name) : "";
-      if (alert && alert !== this.alerts.get(army.id)) this.toasts.show(alert, "error", 8000);
-      this.alerts.set(army.id, alert);
+      const previous = this.alerts.get(army.id);
+      const failed = army.wait === Wait.FAILED;
+      if (failed && !previous?.failed) this.toasts.show(S.breach(army.name), "error", 8000);
+      if (army.sweepLost && !previous?.lost) this.toasts.show(S.sweepLost(army.name), "error", 8000);
+      this.alerts.set(army.id, { failed, lost: army.sweepLost });
     }
   }
 

@@ -4,6 +4,7 @@ import { designate } from "./area";
 import { MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
 import { blocked, independent, Stroke, unmanned } from "./ops";
 import { type Army, Store, StaticInfo, type Task } from "./store";
+import { waitLabel } from "./strings";
 
 // Columns 0–1 are ours. Province 3 is unclaimed land, 9 is water.
 //   0  1 | 2  3  4  5
@@ -65,6 +66,14 @@ describe("occupation brush", () => {
 });
 
 describe("pending organization commands", () => {
+  it("distinguishes retreats from a sweep with nothing to do", () => {
+    expect(waitLabel(Wait.NO_TARGETS, MissionKind.SWEEP)).toContain("포위 지역 없음");
+    for (const kind of [MissionKind.POCKET, MissionKind.MAINLAND]) {
+      expect(waitLabel(Wait.NO_TARGETS, kind)).toContain("후퇴 중");
+      expect(waitLabel(Wait.PAUSED, kind)).toContain("중지");
+    }
+  });
+
   it("uses actual public control across countries and unclaimed land without assuming a capital", () => {
     const store = makeStore();
     const army = corps();
