@@ -447,6 +447,72 @@ fn a_winner_enters_the_emptied_province_but_not_the_next() {
     }
 }
 
+/// 접경에 도착한 틱에 바로 시작한 공격도 같다. 몇 틱을 싸우든, 그 틱에 이기든 들어간다.
+#[test]
+fn a_winner_that_attacked_on_arrival_also_enters() {
+    for enemy_org in [1, 100] {
+        let mut world = board(1, &[3]);
+        world.initial_divisions[0].location = ProvinceId(1);
+        for (mut engine, mut state) in sent(&world, 1000, TARGET) {
+            while state.divisions[0].progress < 36_000 {
+                step(&mut engine, &mut state, &[]);
+            }
+            state.divisions[0].org = 260;
+            state.divisions[1].org = enemy_org;
+            while state.divisions[0].location != TARGET {
+                step(&mut engine, &mut state, &[]);
+                assert!(state.tick < 30 && !state.recovering(engine.world())[0]);
+                if state.divisions[0].location == ProvinceId(2) {
+                    state.divisions[0].org = state.divisions[0].org.min(200);
+                }
+            }
+            assert_eq!(state.controller(TARGET), Some(side(0)));
+        }
+    }
+}
+
+/// 작전으로 이긴 사단도 방금 비운 대상지에 들어간다.
+#[test]
+fn an_operations_winner_enters_too() {
+    for destroy in [false, true] {
+        let (mut engine, mut state) = operate(board(1, &[3]), destroy);
+        state.divisions[0].org = 100;
+        state.divisions[1].strength = 1;
+        step(&mut engine, &mut state, &[]);
+        assert_eq!(state.divisions.len(), 1);
+        while state.controller(TARGET) != Some(side(0)) {
+            assert!(state.tick < 20 && !state.recovering(engine.world())[0]);
+            state.divisions[0].org = 100;
+            step(&mut engine, &mut state, &[]);
+        }
+    }
+}
+
+/// 아군 칸으로 걷던 진행도로 적지에 들어가지 않는다. 그 칸을 빼앗은 적이 같은 틱의 보급
+/// 단계에서 소멸해 전투가 없었어도 같다.
+#[test]
+fn a_walk_to_friendly_land_does_not_carry_over_when_the_enemy_takes_it() {
+    let mut world = board(1, &[3]);
+    world.provinces[0].hub = false; // 뒤로 돌아온 적은 보급이 없어 소모된다.
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let one = ProvinceId(1);
+    state.divisions[1].location = ProvinceId(0);
+    state.provinces[0].controller = Some(side(1));
+    state.divisions[0].org = 10;
+    let orders = [direct(0, 1, one), direct(1, 2, one)];
+    step(&mut engine, &mut state, &orders);
+    assert!(state.divisions[0].progress > 0);
+    state.divisions[0].org = 10;
+    state.divisions[1].progress = 36_000;
+    state.divisions[1].strength = 1;
+    step(&mut engine, &mut state, &[]);
+    assert_eq!(state.divisions.len(), 1);
+    assert_eq!(state.controller(one), Some(side(1)));
+    assert!(state.recovering(engine.world())[0]);
+    assert_eq!(state.divisions[0].progress, 0);
+}
+
 /// 이긴 칸으로 걷는 사이에 다른 적이 들어오면 새 공격이다. 그 적이 싸우지 않고 떠나도
 /// 예외가 되살아나지 않는다.
 #[test]

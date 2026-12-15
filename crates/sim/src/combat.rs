@@ -20,7 +20,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::id::{ArmyId, ProvinceId};
+use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
 use crate::retreat;
@@ -160,8 +160,8 @@ fn is_fit(world: &World, division: &Division) -> bool {
 /// 다음 프로빈스가 적지이고, 거기로 들어가기 시작할 조직력이 없는가.
 ///
 /// 진행도가 있으면 이미 들어가기 시작한 것이라 막지 않는다. 기다리는 사단의 진행도는 0에
-/// 묶이고 싸우는 사단의 진행도는 쌓이므로, 이긴 사단이 방금 비운 칸에 들어가는 예외도 이
-/// 조건에 들어 있다. 그 칸에 다른 적이 오면 [`find_battles`]가 진행도를 다시 0으로 한다.
+/// 묶이고 공격에 든 사단은 진행도가 있으므로([`find_battles`]), 이긴 사단이 방금 비운 칸에
+/// 들어가는 예외도 이 조건에 들어 있다. 그 칸에 다른 적이 오면 [`enemy_entered`]가 되돌린다.
 pub(crate) fn is_held_back(
     world: &World,
     provinces: &[ProvinceState],
@@ -173,6 +173,26 @@ pub(crate) fn is_held_back(
             .next_province()
             .is_some_and(|p| provinces[p.index()].controller != Some(division.faction))
         && !is_fit(world, division)
+}
+
+/// `faction`의 사단이 프로빈스 `at`에 들어왔다. 그리로 걷던 다른 진영의 지친 사단은 진행도를
+/// 잃고, 이제부터 나아갈 조직력이 있어야 한다. 이미 그 칸을 공격하던 사단은 그대로다.
+pub(crate) fn enemy_entered(
+    world: &World,
+    divisions: &mut [Division],
+    at: ProvinceId,
+    faction: FactionId,
+) {
+    for d in divisions {
+        if d.faction != faction
+            && d.next_province() == Some(at)
+            && !d.retreating
+            && d.attack_role.is_none()
+            && !is_fit(world, d)
+        {
+            d.progress = 0;
+        }
+    }
 }
 
 /// 전투 단계 뒤에, 적지를 앞에 두고 회복을 기다리는 사단인가. 공격에 든 사단은 전선이든
@@ -236,9 +256,11 @@ fn find_battles(
         // 조직력이 모자라면 적 앞에서 기다린다. 이동이 모두 끝난 뒤 판단해야 이번 틱에
         // 도착한 적도 반영된다.
         if division.attack_role.is_none() && !is_fit(world, division) {
-            division.progress = 0;
             continue;
         }
+        // 이번 틱에 도착해 아직 걷지 않았어도, 공격을 시작했으면 들어가기 시작한 것이다.
+        // 진행도는 1,000의 배수로 쌓이므로 1을 더해도 도착하는 틱은 같다.
+        division.progress = division.progress.max(1);
         let target = division
             .next_province()
             .expect("공격자는 다음 프로빈스가 있다");

@@ -97,13 +97,15 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         division.attack_role = None;
         division.defense_role = None;
         if !division.retreating {
-            occupancy.enter(next, division.faction);
+            let faction = division.faction;
+            occupancy.enter(next, faction);
             // 점령: 후퇴 중이 아닌 사단이 들어간 프로빈스는 그 진영의 것이 된다.
             let province = &mut provinces[next.index()];
-            if province.controller != Some(division.faction) {
-                let previous = province.controller.replace(division.faction);
+            if province.controller != Some(faction) {
+                let previous = province.controller.replace(faction);
                 lifecycle::capture(world, armies, provinces, divisions, next, previous);
             }
+            combat::enemy_entered(world, divisions, next, faction);
         }
     }
 }
