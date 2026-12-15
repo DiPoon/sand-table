@@ -95,6 +95,7 @@ export class InfoPanel {
     }
     const state: string[] = [];
     if (d.retreating) state.push(S.retreating);
+    else if (d.recovering) state.push(S.recovering(this.provName(store, d.path[0])));
     else {
       const target = store.attackTarget(d);
       if (target !== undefined) state.push(S.attacking(this.provName(store, target)));

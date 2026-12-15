@@ -9,7 +9,7 @@ declare global {
   }
 }
 
-async function join(page: Page, name: string, faction: string) {
+export async function join(page: Page, name: string, faction: string) {
   await page.goto("/");
   await page.getByLabel("이름").fill(name);
   await page.locator(`.faction[data-key="${faction}"]`).click();

@@ -266,6 +266,7 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
+  recovering: boolean; // stands before an enemy until it has the organization to attack
 }
 
 /** The server tracks these missions, including the ones still waiting their turn. */
@@ -345,6 +346,7 @@ function divisionFrom(d: DivisionView): Division {
     army: d.army,
     post: d.hasPost ? d.post : -1,
     planning: d.planning,
+    recovering: d.recovering,
   };
 }
 
@@ -558,10 +560,11 @@ export class Store {
    * The province an own division is attacking: the next one on its path, if a
    * battle goes on there and the division's faction does not hold it. Control
    * changes when a division arrives, so in a province we hold the defenders
-   * are ours, and a division moving in reinforces them.
+   * are ours, and a division moving in reinforces them. A division still
+   * recovering its organization only stands there, even when others attack.
    */
   attackTarget(d: Division): number | undefined {
-    if (!d.own || d.retreating || d.path.length === 0) return undefined;
+    if (!d.own || d.retreating || d.recovering || d.path.length === 0) return undefined;
     const next = d.path[0];
     const p = this.provinces[next];
     return p?.inBattle && p.controller !== d.faction ? next : undefined;

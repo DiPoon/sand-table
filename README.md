@@ -35,11 +35,11 @@
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 실행 파일(bin/: 서버, 맵 생성기, 도구)
 bin/sandtable-server       # http://127.0.0.1:8080
-bin/sandtable-server --scenario generated --state-dir var/generated-v6   # 생성 맵으로
+bin/sandtable-server --scenario generated --state-dir var/generated-v7   # 생성 맵으로
 bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
 ```
 
-**v6 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v6에서는 v5의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v6`처럼 새 경로를 지정하세요.
+**v7 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v7에서는 v6까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v7`처럼 새 경로를 지정하세요.
 
 브라우저로 <http://127.0.0.1:8080>에 접속해 이름과 진영을 고르면 참가합니다. 탭 두 개로 두 진영을 잡을 수 있고, 먼저 들어온 쪽(호스트)이 대기실에서 시작합니다.
 
@@ -51,7 +51,7 @@ bin/sandtable-server --in-memory                                     # 파일에
 | `R` 섬멸 | 아군 칸을 클릭하면 주변 포위 지역을 계속 소탕한다. 적지를 클릭하면 해당 포위 지역이나 본토를 섬멸한다. |
 | 작전 목록 | 현재 명령과 후속 예약을 수정한다. 작전 실행으로 시작·재개하고 작전 중지로 멈춘다. 명령 취소는 선택한 조직의 명령과 예약을 모두 지운다. |
 | 왼쪽 클릭, `Shift` | 사단을 직접 선택한다. `Shift`를 누른 채 클릭하면 선택에 추가하거나 뺀다. |
-| 오른쪽 클릭 | 선택한 사단을 이동·공격시킨다. **군단이나 야전군을 선택했다면 그 조직의 작전과 예약을 지우고 즉시 이동·공격한다.** |
+| 오른쪽 클릭 | 선택한 사단을 이동·공격시킨다. **군단이나 야전군을 선택했다면 그 조직의 작전과 예약을 지우고 즉시 이동·공격한다.** 조직력이 25% 미만인 사단은 적 앞에서 기다리다가 25%가 되면 공격한다. |
 | `S` | 선택한 사단에 직접 내린 명령을 취소한다. |
 | 드래그, 휠 | 지도 이동, 확대·축소. 작전 도구 사용 중에는 가운데 버튼으로 드래그한다. |
 | `Space`, `1`~`5`, `Esc` | 일시정지·재개, 배속(호스트만), 도구 끄기·선택 해제 |
@@ -98,7 +98,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [product-direction.md](docs/product-direction.md) | 제품 방향: 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 사단 세 종류, 하루 단위의 증원 (구현 완료) |
-| [pr-36.md](docs/pr-36.md) | v6 생성 지도와 작전 명령 개편 기록 |
+| [pr-36.md](docs/pr-36.md) | v7 생성 지도와 작전 명령 개편 기록 |
 | [issue-35.md](docs/issue-35.md) | v5 그림판 작전의 합의 사항, 구현 단계와 검증 기록 |
 | [operations-plan.md](docs/operations-plan.md) | 이전 작전 계층의 설계 기록 |
 | [attack-lines-plan.md](docs/attack-lines-plan.md) | 이전 공세선과 지역 점령의 설계 기록 |

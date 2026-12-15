@@ -92,6 +92,7 @@ export const S = {
   holding: "정지",
   retreating: "후퇴 중",
   attacking: (name: string) => `${name} 공격 중`,
+  recovering: (name: string) => `${name} 앞에서 ${S.wait[Wait.RECOVERING]}`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 아래에서 군단을 선택하세요 · Space 일시정지 · 1–5 배속",
   hintDivision: "선택한 사단만 우클릭으로 이동·공격 · Shift 추가 선택 · S 명령 취소 · Esc 선택 해제",

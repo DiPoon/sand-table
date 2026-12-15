@@ -292,6 +292,7 @@ describe("Store", () => {
     const now = store.division(1)!;
     expect(store.attackTarget({ ...now, retreating: true })).toBeUndefined();
     expect(store.attackTarget({ ...now, own: false })).toBeUndefined();
+    expect(store.attackTarget({ ...now, recovering: true })).toBeUndefined(); // others attack, it only stands there
     expect(store.attackTarget({ ...now, path: [] })).toBeUndefined();
     store.delta(wire(DeltaSchema, { tick: 13n, provinces: [{ id: 1, controller: 2, visible: true }] }));
     expect(store.attackTarget(store.division(1)!)).toBeUndefined(); // the battle is over
