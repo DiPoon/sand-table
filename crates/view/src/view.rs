@@ -4,8 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, Execution, FactionId, Mode, Notice,
-    ProvinceId, Stage, State, UnitTypeId, World,
+    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Mission, ProvinceId, State,
+    UnitTypeId, Wait, World,
 };
 
 use crate::sight;
@@ -46,22 +46,32 @@ pub struct ArmyView {
     pub name: String,
     /// 앉은 지휘관.
     pub commander: Option<CommanderId>,
-    /// 지금 하는 일.
-    pub executing: Execution,
-    /// 실행 방식.
-    pub mode: Mode,
-    /// 이 틱부터 선과 실행을 따른다.
+    /// 이 틱부터 배치를 바꾼다.
     pub ready_tick: u64,
-    /// 전선. 번호의 오름차순.
-    pub front: Vec<ProvinceId>,
-    /// 단계들(공세선과 지역 점령). 맨 앞이 지금 것이다.
-    pub stages: Vec<Stage>,
-    /// 물러날 선.
-    pub fallback: Vec<ProvinceId>,
-    /// 맨 앞 단계의 구역. 아직 정하지 않았으면 `None`이고, 있으면 늘 비어 있지 않다.
-    pub area: Option<Vec<ProvinceId>>,
-    /// 플레이어에게 알릴 것: 지역 점령을 기다리는 중이거나, 계획이 틀어져 공세를 멈췄다.
-    pub notice: Option<Notice>,
+    /// 현재 전황에서 추적하는 임무를 실행 순서대로 담는다.
+    pub queue: Vec<Mission>,
+    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
+    pub last_order_id: u64,
+    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
+    pub order_ids: Vec<u64>,
+    /// 이 대기열을 실행 중인가.
+    pub running: bool,
+    /// 기다리거나 일부만 진행하는 까닭.
+    pub wait: Option<Wait>,
+    /// 여러 군단을 지휘하는 야전군인가.
+    pub field: bool,
+    /// 해체된 부대도 델타가 이전 레코드를 갱신하도록 남긴다.
+    pub dissolved: bool,
+    /// 이 군단이 속한 야전군.
+    pub parent: Option<ArmyId>,
+    /// 직접 이동 명령의 목적지.
+    pub destination: Option<ProvinceId>,
+    /// 전선의 아군 칸마다 수동 지정한 군단.
+    pub pins: Vec<(ProvinceId, ArmyId)>,
+    /// 전선의 아군 칸마다 실제 배정된 군단.
+    pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 소탕하던 영토를 모두 잃었는가.
+    pub sweep_lost: bool,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -117,6 +127,8 @@ pub struct OwnDetails {
     /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
     /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
     pub planning: i32,
+    /// 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
+    pub recovering: bool,
 }
 
 impl View {
@@ -136,13 +148,16 @@ impl View {
         let divisions = state
             .divisions
             .iter()
-            .filter(|d| d.faction == faction || seen[d.location.index()])
-            .map(|d| DivisionView::of(d, d.faction == faction))
+            .zip(state.recovering(world))
+            .filter(|(d, _)| d.faction == faction || seen[d.location.index()])
+            .map(|(d, recovering)| DivisionView::of(d, recovering, d.faction == faction))
             .collect();
         let armies = state
             .armies
             .iter()
-            .filter(|a| a.faction == faction)
+            // 아직 쓰지 않은 야전군 번호는 감춘다. 실제로 해체한 조직은 이름과
+            // 해체 상태를 전송해야 직전 뷰에 있던 카드를 제거할 수 있다.
+            .filter(|a| a.faction == faction && !(a.dissolved && a.name.is_empty()))
             .map(ArmyView::of)
             .collect();
         let sim::FactionState { reserve } = state.factions[faction.index()];
@@ -164,7 +179,7 @@ impl View {
 
 impl DivisionView {
     /// 사단 하나를 보이는 모양으로 바꾼다. `own`이면 자기 사단만 보는 필드를 채운다.
-    fn of(division: &Division, own: bool) -> DivisionView {
+    fn of(division: &Division, recovering: bool, own: bool) -> DivisionView {
         // 필드를 `..` 없이 모두 풀어 쓴다. 사단에 필드가 생기면 여기가 컴파일되지 않아,
         // 뷰에 넣을지 뺄지를 정하게 된다. 뷰에 넣지 않는 필드는 `_`로 받는다.
         let Division {
@@ -177,12 +192,13 @@ impl DivisionView {
             org,
             supply,
             retreating,
-            attack_role: _,
+            attack_role: _, // 나아가지 않고 기다리는지만 `recovering`으로 싣는다
             defense_role: _,
             path,
             progress,
             army,
             post,
+            assignment: _, // 자리와 경로의 출처는 엔진만 쓴다
             planning,
         } = division;
         DivisionView {
@@ -201,6 +217,7 @@ impl DivisionView {
                 army: *army,
                 post: *post,
                 planning: planning_percent(*planning),
+                recovering,
             }),
         }
     }
@@ -218,29 +235,38 @@ impl ArmyView {
             faction: _, // 자기 진영의 군만 실으므로 쓸 필요가 없다
             name,
             commander,
-            executing,
-            mode,
             ready_tick,
             redeploy: _, // 엔진의 안쪽 표시다. 화면에 뜻이 없다
-            front,
-            stages,
-            fallback,
-            area,
-            halt: _, // 엔진의 안쪽 표시다. 선이 이미 비어 있고 ready_tick이 보인다(§5.11)
-            notice,
+            field,
+            dissolved,
+            parent,
+            destination,
+            pins,
+            sectors,
+            sweep_lost,
+            queue,
+            last_order_id,
+            order_ids,
+            running,
+            wait,
         } = army;
         ArmyView {
             id: *id,
             name: name.clone(),
             commander: *commander,
-            executing: *executing,
-            mode: *mode,
             ready_tick: *ready_tick,
-            front: front.clone(),
-            stages: stages.clone(),
-            fallback: fallback.clone(),
-            area: area.clone(),
-            notice: *notice,
+            field: *field,
+            dissolved: *dissolved,
+            parent: *parent,
+            destination: *destination,
+            pins: pins.clone(),
+            sectors: sectors.clone(),
+            sweep_lost: *sweep_lost,
+            queue: queue.clone(),
+            last_order_id: *last_order_id,
+            order_ids: order_ids.clone(),
+            running: *running,
+            wait: *wait,
         }
     }
 }

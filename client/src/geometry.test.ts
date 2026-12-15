@@ -1,11 +1,13 @@
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import {
   Camera,
   dist,
+  geometryFor,
   MapGeometry,
   maxCellPx,
+  movementRoute,
   networkWeights,
   placeLabels,
   progressRatio,
@@ -15,7 +17,7 @@ import {
   waterLabelCells,
   type Point,
 } from "./geometry";
-import { StaticInfo, type Division } from "./store";
+import { edgeKey, StaticInfo, type Division } from "./store";
 
 // The sample map's 4×4 grid, 100 apart.
 const grid: Point[] = [];
@@ -40,7 +42,7 @@ function scatter(n: number, seed: number): Point[] {
 
 describe("MapGeometry", () => {
   it("cuts a grid into equal squares inside a margin of half the spacing", () => {
-    const g = new MapGeometry(grid);
+    const g = geometryFor(new StaticInfo(create(StaticDataSchema, { provinces: grid })));
     expect(g.bounds).toEqual({ x0: 50, y0: 50, x1: 450, y1: 450 });
     expect(g.cells).toHaveLength(16);
     for (const c of g.cells) expect(area(c)).toBeCloseTo(10000, 6);
@@ -54,6 +56,21 @@ describe("MapGeometry", () => {
     expect(g.find({ x: 420, y: 430 })).toBe(15);
     expect(g.find({ x: 30, y: 100 })).toBe(-1);
     expect(g.find({ x: 200, y: 460 })).toBe(-1);
+  });
+
+  it("records every cell crossed by a fast pointer in either direction", () => {
+    const g = new MapGeometry(grid);
+    expect(g.crossed(grid[0], grid[11])).toEqual([0, 1, 5, 6, 10, 11]);
+    expect(g.crossed(grid[11], grid[0])).toEqual([11, 10, 6, 5, 1, 0]);
+    expect(g.crossed(grid[0], { x: 130, y: 130 })).toEqual([0]);
+    expect(g.crossed(grid[0], { x: 20, y: 100 })).toEqual([0, -1]);
+  });
+
+  it("leaves an exact corner crossing ambiguous but detects a narrow pass through a neighbour", () => {
+    const g = new MapGeometry(grid);
+    expect(g.crossed(grid[0], grid[5])).toEqual([0, 5]);
+    expect(g.crossed(grid[0], { x: 200, y: 199.99 })).toEqual([0, 1, 5]);
+    expect(g.crossed(grid[0], { x: 199.99, y: 200 })).toEqual([0, 4, 5]);
   });
 
   it("lists each border once and only between cells that touch along a segment", () => {
@@ -120,6 +137,110 @@ describe("MapGeometry", () => {
   });
 });
 
+describe("server polygons", () => {
+  // The left cell juts past the bisector at x = 4. The middle one is concave,
+  // and its right neighbour is water with no movement edge.
+  const data = create(StaticDataSchema, {
+    geometry: {
+      spacing: 5,
+      vertices: [
+        [-2049, -1024], [3072, -1024], [10240, -1024], [16384, -1024],
+        [6145, 4096],
+        [-2049, 10240], [3072, 10240], [10240, 10240], [16384, 10240],
+      ].map(([x, y]) => ({ x, y })),
+    },
+    terrains: [{ passable: true }, { passable: false }],
+    provinces: [
+      { x: 0, y: 4, polygon: [0, 1, 4, 6, 5] },
+      { x: 8, y: 4, polygon: [1, 2, 7, 6, 4] },
+      { x: 14, y: 4, polygon: [2, 3, 8, 7], terrain: 1 },
+    ],
+    edges: [{ a: 0, b: 1, distance: 8n }],
+  });
+  const st = new StaticInfo(fromBinary(StaticDataSchema, toBinary(StaticDataSchema, data)));
+  const g = geometryFor(st);
+  const tip = { x: 6 + 1 / 1024, y: 4 };
+
+  it("preserves the fixed-point vertices, polygon order and every side including the coast", () => {
+    expect(g.typical).toBe(5);
+    expect(g.bounds).toEqual({ x0: -2 - 1 / 1024, y0: -1, x1: 16, y1: 10 });
+    expect(g.cells[0]).toHaveLength(5);
+    expect(g.cells[0][2]).toEqual(tip);
+    expect(g.cells[0][2]).toBe(g.cells[1][4]);
+    expect(g.borders.filter((s) => s.q < 0)).toHaveLength(8);
+    expect(g.borders.filter((s) => s.q >= 0)).toEqual(expect.arrayContaining([
+      { p: 0, q: 1, a: { x: 3, y: -1 }, b: tip },
+      { p: 0, q: 1, a: tip, b: { x: 3, y: 10 } },
+      { p: 1, q: 2, a: { x: 10, y: -1 }, b: { x: 10, y: 10 } },
+    ]));
+    expect(g.borders).toHaveLength(11);
+  });
+
+  it("hits the displayed cell on each side of the moved border and includes the rim", () => {
+    expect(g.find({ x: 5, y: 4 })).toBe(0);
+    expect(g.find({ x: 5, y: 0 })).toBe(1);
+    expect(g.find(tip)).toBe(0);
+    expect(g.find({ x: tip.x + 1 / 1024, y: 4 })).toBe(1);
+    expect(g.find({ x: 16, y: 10 })).toBe(2);
+    expect(g.find({ x: 16, y: 10 + 1 / 1024 })).toBe(-1);
+  });
+
+  it("counts a narrow visit even when both endpoints are in one cell, skipping a mere touch", () => {
+    const up = (x: number) => g.crossed({ x, y: 9 }, { x, y: 0 });
+    expect(up(6)).toEqual([1, 0, 1]);
+    expect(up(tip.x)).toEqual([1]);
+    expect(up(10)).toEqual([1]);
+    expect(g.crossed({ x: -4, y: 4 }, { x: 18, y: 4 })).toEqual([-1, 0, 1, 2, -1]);
+    expect(g.crossed({ x: 15, y: 9 }, { x: 0, y: 0 })).toEqual([2, 1, 0]);
+  });
+
+  it("selects the same shared side in both directions across a split border", () => {
+    const sides = g.borders.filter((b) => b.p === 0 && b.q === 1);
+    const segments = new Map([[edgeKey(0, 1, 3), sides]]);
+    const mid = { x: (tip.x + 3) / 2, y: 7 };
+    expect(movementRoute(g.sites, 0, [1, 0], segments)).toEqual({
+      points: [mid, g.sites[1], mid, g.sites[0]], crossing: mid,
+    });
+  });
+});
+
+describe("movement on the generated map", () => {
+  // p0050, p0052 and p0145 in data/maps/generated.yaml, with local vertex IDs.
+  const sites = [{ x: 1065, y: 688 }, { x: 1090, y: 624 }, { x: 1099, y: 664 }];
+  const g = new MapGeometry(sites, {
+    spacing: 40,
+    vertices: [
+      [1063514, 725842], [1058384, 709641], [1082728, 668743], [1088905, 666098],
+      [1089861, 666471], [1127936, 720512], [1127936, 721654], [1123106, 727354],
+      [1077645, 734216], [1139160, 616824], [1144385, 654142], [1090014, 613619],
+      [1160258, 667989],
+    ].map(([x, y]) => ({ x: x / 1024, y: y / 1024 })),
+    polygons: [[0, 1, 2, 3, 4, 5, 6, 7, 8], [9, 10, 4, 3, 11], [10, 12, 5, 4]],
+  });
+  const segments = new Map(g.borders.filter((b) => b.q >= 0).map((b) => [edgeKey(b.p, b.q, sites.length), [b]]));
+  const mid = { x: 1063.8505859375, y: 650.66845703125 };
+
+  it("keeps paths and counters out of p0145 on both approaches to the p0050–p0052 border", () => {
+    expect(g.find({ x: 1077.5, y: 656 })).toBe(2);
+    for (const [a, b] of [[0, 1], [1, 0]]) {
+      const route = movementRoute(sites, a, [b], segments);
+      expect(route.points).toEqual([mid, sites[b]]);
+      expect(route.crossing).toEqual(mid);
+      expect(g.crossed(sites[a], mid)).not.toContain(2);
+      expect(g.crossed(mid, sites[b])).not.toContain(2);
+      expect(g.find(towards(sites[a], sites[b], 0.99, route.crossing))).toBe(a);
+      expect(towards(sites[a], sites[b], 1, route.crossing)).toEqual(mid);
+    }
+  });
+
+  it("keeps the original straight route and midpoint on maps without server polygons", () => {
+    const route = movementRoute(sites, 0, [1, 2]);
+    expect(route.points).toEqual([sites[1], sites[2]]);
+    expect(route.crossing).toBeUndefined();
+    expect(towards(sites[0], sites[1], 1, route.crossing)).toEqual({ x: 1077.5, y: 656 });
+  });
+});
+
 describe("progress", () => {
   const st = new StaticInfo(
     create(StaticDataSchema, {
@@ -136,7 +257,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, ...d,
+    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, recovering: false, ...d,
   });
 
   it("is progress over distance × move cost of the next province", () => {

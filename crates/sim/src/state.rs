@@ -7,7 +7,11 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::combat;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
+use crate::objectives::Mission;
+use crate::occupancy::Occupancy;
+use crate::world::World;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -64,6 +68,8 @@ pub struct Division {
     pub army: Option<ArmyId>,
     /// 서버가 정해 준 자리: 지킬 곳이거나 향할 곳(operations-plan.md §5.3). 없을 수 있다.
     pub post: Option<ProvinceId>,
+    /// 자리와 경로의 출처. 같은 목적지라도 허용되는 이동은 임무마다 다르다.
+    pub assignment: Assignment,
     /// 계획 보너스. 단위는 1/24‰다: 하루(24틱)의 수치를 틱마다 그대로 더한다(§5.6).
     pub planning: i32,
 }
@@ -80,40 +86,47 @@ impl Division {
     }
 }
 
-/// 군이 지금 하는 일(operations-plan.md §5.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Execution {
-    /// 전선 지키기. 처음 값이다.
+/// 사단이 자리를 받은 이유. 전술적 후퇴는 이 값보다 앞선다.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Assignment {
+    /// 배치 전 또는 정지.
+    #[default]
+    Idle,
+    /// 플레이어의 직접 명령.
+    Manual,
+    /// 전선 배치.
     Hold,
-    /// 공격: 맨 앞 단계(공세선이나 지역 점령)를 실행한다.
-    Offensive,
-    /// 물러나기: 물러날 선으로 간다.
-    Fallback,
+    /// 군단 집결.
+    Rally,
+    /// 플레이어가 지정한 적지 점령.
+    Occupy,
+    /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다. 물러나는
+    /// 동안에도 남는다.
+    Recovering,
 }
 
-/// 공세에서 얼마나 몰아붙이는가(operations-plan.md §5.5).
+/// 실행 대기와 자동 배치의 상황. 중지와 실패는 플레이어가 해제한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// 신중: 충분히 회복한 뒤에 출발한다.
-    Careful,
-    /// 균형. 처음 값이다.
-    Balanced,
-    /// 공격적: 덜 회복해도 출발한다.
-    Aggressive,
+pub enum Wait {
+    /// 작전 실행 전.
+    Start,
+    /// 플레이어가 중지했다.
+    Paused,
+    /// 추적하던 포위가 해제됐다. 예약은 남긴다.
+    Failed,
+    /// 접근 경로가 없다.
+    NoPath,
+    /// 가용 사단이 없다.
+    NoDivisions,
+    /// 일부만 진행한다. 일부 목표만 접근 가능하거나, 집결하는 사단의 일부가 회복 중이다.
+    Partial,
+    /// 출발할 사단이 준비되기를 기다린다.
+    Recovering,
+    /// 담당 아군 영토 안에 소탕할 적이 없다.
+    NoTargets,
 }
 
-impl Mode {
-    /// `Rules::operations.modes`의 칸 번호.
-    pub fn index(self) -> usize {
-        match self {
-            Self::Careful => 0,
-            Self::Balanced => 1,
-            Self::Aggressive => 2,
-        }
-    }
-}
-
-/// 군 하나의 동적 상태(operations-plan.md §5.11).
+/// 군단과 야전군은 동일한 작전 목록을 가지며 사단은 항상 군단에만 속한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Army {
     /// 번호. 1부터.
@@ -122,131 +135,110 @@ pub struct Army {
     pub faction: FactionId,
     /// 표시용 이름.
     pub name: String,
-    /// 앉은 지휘관. 없을 수 있다.
+    /// 군단장.
     pub commander: Option<CommanderId>,
-    /// 지금 하는 일.
-    pub executing: Execution,
-    /// 실행 방식.
-    pub mode: Mode,
-    /// 이 틱부터 선과 실행을 따른다(명령 전달 지연, §5.8). 그 전에는 하던 일을 계속한다.
+    /// 야전군인가.
+    pub field: bool,
+    /// 해체된 야전군 자리. 같은 진영이 다시 쓸 수 있다.
+    pub dissolved: bool,
+    /// 군단의 상위 야전군.
+    pub parent: Option<ArmyId>,
+    /// 작전을 수행할 수 있게 되는 틱.
     pub ready_tick: u64,
-    /// 자리를 다시 나눠야 한다(§5.3).
+    /// 배치를 다시 계산해야 하는가.
     pub redeploy: bool,
-    /// 전선: 맡은 접촉 프로빈스. 번호의 오름차순.
-    pub front: Vec<ProvinceId>,
-    /// 단계들(attack-lines-plan.md §5.2): 공세선과 지역 점령이 내린 순서대로 늘어선다.
-    /// 맨 앞이 지금 것이다.
-    pub stages: Vec<Stage>,
-    /// 물러날 선. 그은 순서.
-    pub fallback: Vec<ProvinceId>,
-    /// 맨 앞 단계의 구역: 차지할 칸들, 번호의 오름차순(attack-lines-plan.md §5.4).
-    ///
-    /// `None`은 "아직 정하지 않음"이다. 빈 목록과 다르다: 빈 목록은 "모두 우리 땅"을 공허하게
-    /// 만족해 공세가 곧바로 끝나 버린다(§8). 정한 구역이 비면 그 단계를 건너뛰므로, 있으면
-    /// 늘 비어 있지 않다.
-    pub area: Option<Vec<ProvinceId>>,
-    /// 전부 취소를 받았다: 지연이 끝난 틱에 군의 사단을 모두 멈춘다(§5.8).
-    pub halt: bool,
-    /// 공세가 지금 어떤지 플레이어에게 알릴 것(이슈 #29의 총괄 댓글 둘, attack-lines-plan.md
-    /// "계획과 달라진 점"). 기다리는 중([`Notice::Waiting`])이거나, 계획이 틀어져 멈췄다
-    /// ([`Notice::Stopped`]). 멈췄다는 알림은 플레이어가 그 군에 단계나 실행이나 전부 취소를
-    /// 내리면 지운다.
-    pub notice: Option<Notice>,
-}
-
-/// 군이 플레이어에게 알리는 것. 화면이 군 카드와 알림에 쓴다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Notice {
-    /// 맨 앞 단계의 때가 아직 오지 않아 전선을 지키며 기다린다. 때가 오면 저절로 시작한다.
-    Waiting(Wait),
-    /// 계획이 틀어져 공세를 멈추고 걸어 둔 단계를 모두 지웠다. 저절로 다시 시작하지 않는다.
-    Stopped(Stop),
-}
-
-/// 기다리는 까닭.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// 지목한 땅이 아직 갇히지 않았다(attack-lines-plan.md 제안 15).
-    NotTrapped,
-    /// 공세선의 끝이 다른 군이 아직 차지하지 않은 땅에 닿아 있다(예상 모습에서는 이어졌다).
-    LineNotReady,
-}
-
-/// 멈춘 까닭.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// 공세선의 끝이 예상 모습에서도 전선이나 지도의 끝과 떨어졌다.
-    LineCut,
-    /// 점령하던 땅이 다시 적의 본토와 이어졌다.
-    Reopened,
-    /// 땅에 남은 칸이 있는데 그 어느 것도 우리 땅과 맞닿지 않아 칠 수 없다.
-    CutOff,
-    /// 갇히기를 기다리던 땅이, 걸어 둔 공세가 다 끝나도 갇히지 않게 되었다(가둘 다른 군의
-    /// 공세선이 지워졌다 등).
-    Untrappable,
+    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
+    pub last_order_id: u64,
+    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
+    pub order_ids: Vec<u64>,
+    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
+    pub queue: Vec<Mission>,
+    /// 실행 중인가. 집결은 별도다.
+    pub running: bool,
+    /// 실제 대기 사유.
+    pub wait: Option<Wait>,
+    /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
+    pub destination: Option<ProvinceId>,
+    /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
+    pub pins: Vec<(ProvinceId, ArmyId)>,
+    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
+    pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
+    pub sweep_lost: bool,
 }
 
 impl Army {
-    /// 맨 앞 단계의 때를 기다리는 중인가.
-    pub fn waiting(&self) -> bool {
-        matches!(self.notice, Some(Notice::Waiting(_)))
-    }
-
-    /// 단계를 실제로 치고 있는가: 공격이고, 구역을 정했고, 기다리지 않는다.
-    pub fn attacking(&self) -> bool {
-        self.executing == Execution::Offensive && self.area.is_some() && !self.waiting()
-    }
-}
-
-/// 단계의 종류(attack-lines-plan.md §5.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StageKind {
-    /// 공세선: 전선을 그 모양으로 만들 때까지 공격한다. 줄은 그은 칸들이다.
-    Line,
-    /// 지역 점령, 끊길 땅의 지목: 지목한 칸이 든 갇힌 땅을 모두 차지한다. 아직 갇히지 않았으면
-    /// 기다린다. 줄은 지목한 칸 하나다.
-    Pocket,
-    /// 지역 점령, 본토의 지목: 지목한 칸이 든 덩어리를, 차례가 왔을 때의 모습 그대로 모두
-    /// 차지한다. 끊기를 기다리지 않는다. 줄은 지목한 칸 하나다.
-    ///
-    /// 플레이어에게는 [`StageKind::Pocket`]과 같은 명령이다. 지목할 때의 뜻을 종류로 기억해, 가둘
-    /// 공세선이 지워진 지목이 본토로 진격하는 명령으로 바뀌지 않게 한다(이슈 #29의 다섯째 댓글).
-    /// 이미 갇힌 땅이 이름만 본토가 되면, 끊길 땅의 지목이 이것으로 바뀐다(2.3a).
-    Mainland,
-}
-
-/// 군의 명령 하나: 종류와 프로빈스의 줄.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stage {
-    /// 종류.
-    pub kind: StageKind,
-    /// 공세선은 그은 순서의 칸들(같은 칸이 여러 번 들 수 있다), 지역 점령은 지목한 칸 하나.
-    pub provinces: Vec<ProvinceId>,
-}
-
-impl Stage {
-    /// 공세선 단계.
-    pub fn line(provinces: Vec<ProvinceId>) -> Self {
+    pub(crate) fn new(id: ArmyId, faction: FactionId, name: String, field: bool) -> Self {
         Self {
-            kind: StageKind::Line,
-            provinces,
+            id,
+            faction,
+            name,
+            field,
+            commander: None,
+            parent: None,
+            dissolved: false,
+            ready_tick: 0,
+            redeploy: false,
+            queue: Vec::new(),
+            last_order_id: 0,
+            order_ids: Vec::new(),
+            running: false,
+            wait: None,
+            destination: None,
+            pins: Vec::new(),
+            sectors: Vec::new(),
+            sweep_lost: false,
         }
     }
 
-    /// 끊길 땅을 지목한 지역 점령 단계.
-    pub fn pocket(province: ProvinceId) -> Self {
-        Self {
-            kind: StageKind::Pocket,
-            provinces: Vec::from([province]),
+    /// 자동 복귀나 자동 실행을 막는 플레이어 중지 또는 임무 실패.
+    pub fn blocked(&self) -> bool {
+        matches!(self.wait, Some(Wait::Failed | Wait::Paused))
+    }
+    /// 상위에서 차출할 수 없는가.
+    pub fn independent(&self) -> bool {
+        !self.queue.is_empty() || self.destination.is_some() || self.blocked()
+    }
+    /// 능동적으로 병력을 운용하는가.
+    pub fn active(&self) -> bool {
+        self.destination.is_some() || self.running
+    }
+    /// 한 군단의 직접 명령 또는 그 군단을 차출한 야전군.
+    pub fn effective(armies: &[Army], index: usize) -> Option<&Army> {
+        let corps = armies.get(index)?;
+        if corps.dissolved {
+            return None;
         }
+        if corps.independent() {
+            return Some(corps);
+        }
+        armies
+            .get(corps.parent?.index()?)
+            .filter(|a| !a.dissolved && a.independent())
     }
 
-    /// 본토를 지목한 지역 점령 단계.
-    pub fn mainland(province: ProvinceId) -> Self {
-        Self {
-            kind: StageKind::Mainland,
-            provinces: Vec::from([province]),
-        }
+    pub(crate) fn push_order(&mut self, id: u64, mission: Mission) {
+        self.last_order_id = id;
+        self.order_ids.push(id);
+        self.queue.push(mission);
+    }
+
+    pub(crate) fn remove_order(&mut self, index: usize) {
+        self.order_ids.remove(index);
+        self.queue.remove(index);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.destination = None;
+        self.queue.clear();
+        self.order_ids.clear();
+        self.running = false;
+        self.wait = None;
+        self.ready_tick = 0;
+        self.redeploy = true;
+        self.pins.clear();
+        self.sectors.clear();
+        self.sweep_lost = false;
     }
 }
 
@@ -288,6 +280,17 @@ impl State {
     /// 번호로 사단의 칸 번호를 찾는다.
     pub fn division_index(&self, id: DivisionId) -> Option<usize> {
         self.divisions.binary_search_by_key(&id, |d| d.id).ok()
+    }
+
+    /// 사단마다(칸 번호 순) 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
+    /// 틱이 끝난 상태에서 나오는 파생 값이라 저장하지 않는다.
+    pub fn recovering(&self, world: &World) -> Vec<bool> {
+        let mut occupancy = Occupancy::new(self.provinces.len(), self.factions.len());
+        occupancy.recount(self);
+        self.divisions
+            .iter()
+            .map(|d| combat::is_waiting(world, &self.provinces, &occupancy, d))
+            .collect()
     }
 
     /// 번호로 군을 찾는다. 없으면 `None`이다.

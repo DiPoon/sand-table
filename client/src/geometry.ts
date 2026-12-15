@@ -1,9 +1,8 @@
-// Map geometry derived from province coordinates: Voronoi cells clipped to a
-// rectangle, borders between cells, province lookup, the camera, and where
-// to draw a division that is on its way. No DOM.
+// Province polygons, borders, hit testing, the camera and moving divisions.
+// Maps with only province sites still get clipped Voronoi cells. No DOM.
 
 import { Delaunay } from "d3-delaunay";
-import type { Division, StaticInfo } from "./store";
+import { edgeKey, type Division, type StaticInfo } from "./store";
 
 export interface Point {
   x: number;
@@ -25,6 +24,165 @@ export interface Border {
   b: Point;
 }
 
+interface PolygonMap {
+  spacing: number;
+  vertices: Point[];
+  polygons: number[][];
+}
+
+function extent(points: Point[], margin = 0): Rect {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const { x, y } of points) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { x0: x0 - margin, y0: y0 - margin, x1: x1 + margin, y1: y1 + margin };
+}
+
+/** Pair sides by their vertex IDs, including water borders absent from the movement graph. */
+function polygonMap(sites: Point[], map: PolygonMap) {
+  const { vertices, polygons } = map;
+  const cells = polygons.map((ids) => ids.map((id) => vertices[id]));
+  const unpaired = new Map<number, Border>();
+  const borders: Border[] = [];
+  const nearest = sites.map(() => Infinity);
+  polygons.forEach((ids, p) => {
+    for (let k = 0; k < ids.length; k++) {
+      const i = ids[k], j = ids[(k + 1) % ids.length];
+      const key = edgeKey(i, j, vertices.length);
+      const side = unpaired.get(key);
+      if (!side) {
+        unpaired.set(key, { p, q: -1, a: vertices[i], b: vertices[j] });
+        continue;
+      }
+      unpaired.delete(key);
+      side.q = p;
+      borders.push(side);
+      const d = dist(sites[side.p], sites[p]);
+      nearest[side.p] = Math.min(nearest[side.p], d);
+      nearest[p] = Math.min(nearest[p], d);
+    }
+  });
+  for (const side of unpaired.values()) borders.push(side);
+  const spacing = nearest.map((d) => Number.isFinite(d) ? d : map.spacing);
+  return { bounds: extent(vertices), cells, borders, spacing, typical: map.spacing };
+}
+
+/** Legacy maps, including the hand-authored sample, supply only province sites. */
+function voronoiMap(sites: Point[]) {
+  const delaunay = Delaunay.from(sites, (p) => p.x, (p) => p.y);
+  // d3-delaunay reports odd indices for degenerate inputs such as a single point.
+  const neighbors = (i: number) => [...delaunay.neighbors(i)].filter((j) => j >= 0 && j < sites.length && j !== i);
+  const spacing = sites.map((s, i) => {
+    let best = Infinity;
+    for (const j of neighbors(i)) best = Math.min(best, dist(s, sites[j]));
+    return Number.isFinite(best) ? best : 100;
+  });
+  const typical = [...spacing].sort((a, b) => a - b)[spacing.length >> 1];
+  const bounds = extent(sites, typical / 2);
+  const voronoi = delaunay.voronoi([bounds.x0, bounds.y0, bounds.x1, bounds.y1]);
+  const cells = sites.map((_, i) => {
+    const poly = voronoi.cellPolygon(i) as [number, number][] | null;
+    if (!poly) return [];
+    const pts = poly.map(([x, y]) => ({ x, y }));
+    pts.pop(); // closing vertex
+    return pts;
+  });
+
+  // For each cell edge, the cell on the other side is the neighbour whose
+  // site is as far from the edge's midpoint as this cell's site is. The
+  // candidates are the Delaunay neighbours, not voronoi.neighbors: that one
+  // pairs cells only by bit-equal vertices, and four sites on one circle can
+  // give two circumcentres a ulp apart, of which d3 keeps one per cell, so
+  // it would miss two cells that share a whole edge.
+  const shared: Border[] = [];
+  const outer: Border[] = [];
+  cells.forEach((cell, i) => {
+    const nbrs = neighbors(i);
+    for (let k = 0; k < cell.length; k++) {
+      const a = cell[k];
+      const b = cell[(k + 1) % cell.length];
+      const len = dist(a, b);
+      if (len < 1e-9) continue;
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const di = dist(m, sites[i]);
+      let q = -1;
+      let bestErr = 1e-6 * Math.max(1, di);
+      for (const j of nbrs) {
+        const err = Math.abs(dist(m, sites[j]) - di);
+        if (err < bestErr) {
+          bestErr = err;
+          q = j;
+        }
+      }
+      if (q < 0) outer.push({ p: i, q: -1, a, b });
+      else if (i < q) shared.push({ p: i, q, a, b });
+    }
+  });
+  return { bounds, cells, borders: shared.concat(outer), spacing, typical };
+}
+
+function side(a: Point, b: Point, p: Point): number {
+  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+/** Even-odd rule, counting points on the boundary as inside. */
+function contains(cell: Point[], p: Point): boolean {
+  let inside = false;
+  for (let i = 0, j = cell.length - 1; i < cell.length; j = i++) {
+    const a = cell[j], b = cell[i];
+    const d = side(a, b, p);
+    if (d === 0 && (a.x - p.x) * (b.x - p.x) <= 0 && (a.y - p.y) * (b.y - p.y) <= 0) return true;
+    if ((a.y > p.y) !== (b.y > p.y) && (d > 0) === (b.y > a.y)) inside = !inside;
+  }
+  return inside;
+}
+
+/** Index cell bounding boxes once. A pointer stroke visits only the bins it passes through. */
+class CellGrid {
+  private readonly size: number;
+  private readonly rows: number[][][];
+
+  constructor(private readonly bounds: Rect, cells: Point[][], typical: number) {
+    const { x0, y0, x1, y1 } = bounds;
+    // Keep the grid linear in the number of cells even for sparse maps.
+    this.size = Math.max(typical, Math.max(x1 - x0, y1 - y0) / Math.ceil(Math.sqrt(cells.length)));
+    this.rows = Array.from({ length: this.row(y1) + 1 }, () => Array.from({ length: this.col(x1) + 1 }, () => []));
+    cells.forEach((cell, p) => {
+      const r = extent(cell);
+      for (let y = this.row(r.y0); y <= this.row(r.y1); y++) {
+        for (let x = this.col(r.x0); x <= this.col(r.x1); x++) this.rows[y][x].push(p);
+      }
+    });
+  }
+
+  private col(x: number) { return Math.floor((x - this.bounds.x0) / this.size); }
+  private row(y: number) { return Math.floor((y - this.bounds.y0) / this.size); }
+
+  at(p: Point): number[] {
+    return this.rows[this.row(p.y)]?.[this.col(p.x)] ?? [];
+  }
+
+  along(a: Point, b: Point): Set<number> {
+    if (a.y > b.y) [a, b] = [b, a];
+    const candidates = new Set<number>();
+    const last = Math.min(this.row(b.y), this.rows.length - 1);
+    let start = this.col(a.x);
+    for (let y = Math.max(0, this.row(a.y)); y <= last; y++) {
+      // From the column where the line enters this row to where it leaves.
+      const bottom = this.bounds.y0 + (y + 1) * this.size;
+      const end = this.col(y === last ? b.x : a.x + (b.x - a.x) * (bottom - a.y) / (b.y - a.y));
+      const lo = Math.max(0, Math.min(start, end));
+      const hi = Math.min(this.rows[y].length - 1, Math.max(start, end));
+      for (let x = lo; x <= hi; x++) for (const p of this.rows[y][x]) candidates.add(p);
+      start = end;
+    }
+    return candidates;
+  }
+}
+
 export class MapGeometry {
   readonly sites: Point[];
   readonly bounds: Rect;
@@ -32,94 +190,58 @@ export class MapGeometry {
   readonly cells: Point[][];
   /** Every border once: shared ones with p < q, then the outer edge. */
   readonly borders: Border[];
-  /** Distance from each site to its nearest neighbour site. */
+  /** Distance to the closest neighbouring site, for fitting markers and labels. */
   readonly spacing: number[];
-  /** The median of spacing: how far apart provinces typically are. */
+  /** Nominal spacing in km, estimated by the median on site-only maps. */
   readonly typical: number;
-  private readonly delaunay: Delaunay<Point>;
+  private readonly grid: CellGrid;
 
-  constructor(points: Point[]) {
+  constructor(points: Point[], map?: PolygonMap) {
     if (points.length === 0) throw new Error("a map needs at least one province");
-    this.sites = points.map((p) => ({ x: p.x, y: p.y }));
-    this.delaunay = Delaunay.from(
-      this.sites,
-      (p) => p.x,
-      (p) => p.y,
-    );
-
-    // Nearest-neighbour distances; the median sets the margin around the map.
-    this.spacing = this.sites.map((s, i) => {
-      let best = Infinity;
-      for (const j of this.neighbors(i)) best = Math.min(best, dist(s, this.sites[j]));
-      return Number.isFinite(best) ? best : 100;
-    });
-    const sorted = [...this.spacing].sort((a, b) => a - b);
-    this.typical = sorted[sorted.length >> 1];
-    const margin = this.typical / 2;
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity;
-    for (const s of this.sites) {
-      x0 = Math.min(x0, s.x);
-      y0 = Math.min(y0, s.y);
-      x1 = Math.max(x1, s.x);
-      y1 = Math.max(y1, s.y);
-    }
-    this.bounds = { x0: x0 - margin, y0: y0 - margin, x1: x1 + margin, y1: y1 + margin };
-
-    const voronoi = this.delaunay.voronoi([this.bounds.x0, this.bounds.y0, this.bounds.x1, this.bounds.y1]);
-    this.cells = this.sites.map((_, i) => {
-      const poly = voronoi.cellPolygon(i) as [number, number][] | null;
-      if (!poly) return [];
-      const pts = poly.map(([x, y]) => ({ x, y }));
-      pts.pop(); // closing vertex
-      return pts;
-    });
-
-    // For each cell edge, the cell on the other side is the neighbour whose
-    // site is as far from the edge's midpoint as this cell's site is. The
-    // candidates are the Delaunay neighbours, not voronoi.neighbors: that one
-    // pairs cells only by bit-equal vertices, and four sites on one circle can
-    // give two circumcentres a ulp apart, of which d3 keeps one per cell, so
-    // it would miss two cells that share a whole edge.
-    const shared: Border[] = [];
-    const outer: Border[] = [];
-    this.cells.forEach((cell, i) => {
-      const nbrs = this.neighbors(i);
-      for (let k = 0; k < cell.length; k++) {
-        const a = cell[k];
-        const b = cell[(k + 1) % cell.length];
-        const len = dist(a, b);
-        if (len < 1e-9) continue;
-        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        const di = dist(m, this.sites[i]);
-        let q = -1;
-        let bestErr = 1e-6 * Math.max(1, di);
-        for (const j of nbrs) {
-          const err = Math.abs(dist(m, this.sites[j]) - di);
-          if (err < bestErr) {
-            bestErr = err;
-            q = j;
-          }
-        }
-        if (q < 0) outer.push({ p: i, q: -1, a, b });
-        else if (i < q) shared.push({ p: i, q, a, b });
-      }
-    });
-    this.borders = shared.concat(outer);
+    this.sites = points.map(({ x, y }) => ({ x, y }));
+    const geometry = map ? polygonMap(this.sites, map) : voronoiMap(this.sites);
+    this.bounds = geometry.bounds;
+    this.cells = geometry.cells;
+    this.borders = geometry.borders;
+    this.spacing = geometry.spacing;
+    this.typical = geometry.typical;
+    this.grid = new CellGrid(this.bounds, this.cells, this.typical);
   }
 
-  private neighbors(i: number): number[] {
-    // d3-delaunay reports odd indices for degenerate inputs such as a single point.
-    return [...this.delaunay.neighbors(i)].filter((j) => j >= 0 && j < this.sites.length && j !== i);
-  }
-
-  /** The province whose cell contains the point, or -1 outside the map. */
+  /** On shared boundaries the lower province ID wins. Outside the map returns -1. */
   find(p: Point): number {
-    const b = this.bounds;
-    if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) return -1;
-    return this.delaunay.find(p.x, p.y);
+    for (const i of this.grid.at(p)) if (contains(this.cells[i], p)) return i;
+    return -1;
+  }
+
+  /**
+   * Split at every border intersection, testing the open intervals in pointer
+   * order. A corner touch adds no visit, and a concave cell can be revisited.
+   */
+  crossed(a: Point, b: Point): number[] {
+    const out = [this.find(a)];
+    if (a.x === b.x && a.y === b.y) return out;
+    const cuts = [1];
+    for (const i of this.grid.along(a, b)) {
+      const cell = this.cells[i];
+      for (let k = 0, j = cell.length - 1; k < cell.length; j = k++) {
+        const p = cell[j], q = cell[k];
+        if (side(a, b, p) * side(a, b, q) > 0) continue;
+        const u = side(p, q, a), v = side(p, q, b);
+        if (u * v < 0) cuts.push(u / (u - v));
+      }
+    }
+    cuts.sort((x, y) => x - y);
+    const add = (p: number) => { if (p !== out.at(-1)) out.push(p); };
+    let prev = 0;
+    for (const cut of cuts) {
+      if (cut - prev < 1e-12) continue; // one vertex can give several nearly identical cuts
+      const t = (prev + cut) / 2;
+      add(this.find({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }));
+      prev = cut;
+    }
+    add(this.find(b));
+    return out;
   }
 }
 
@@ -150,7 +272,8 @@ export function dist(a: Point, b: Point): number {
 }
 
 export function geometryFor(st: StaticInfo): MapGeometry {
-  return new MapGeometry(st.provinces);
+  const map = st.geometry && { ...st.geometry, polygons: st.provinces.map((p) => p.polygon) };
+  return new MapGeometry(st.provinces, map);
 }
 
 /**
@@ -165,14 +288,36 @@ export function progressRatio(st: StaticInfo, d: Division): number {
   return Math.min(1, d.progress / cost);
 }
 
-/**
- * Where to draw a division that is ratio of the way to the next province.
- * It is still in its own province until it arrives, so it moves at most to
- * the border, half way between the two sites.
- */
-export function towards(from: Point, to: Point, ratio: number): Point {
-  const t = 0.5 * Math.max(0, Math.min(1, ratio));
-  return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+/** Follow each shared polygon side on the way to the next site. The first
+ * crossing also anchors the counter and attack arrow. Site-only maps omit
+ * segments and retain the straight route between sites. */
+export function movementRoute(
+  sites: readonly Point[], from: number, path: readonly number[],
+  segments?: ReadonlyMap<number, readonly Border[]>,
+): { points: Point[]; crossing?: Point } {
+  const points: Point[] = [];
+  let crossing: Point | undefined;
+  for (const to of path) {
+    const sides = segments?.get(edgeKey(from, to, sites.length));
+    if (sides?.length) {
+      // A pair can share several sides. Use the widest opening in either direction.
+      const { a, b } = sides.reduce((best, s) => dist(s.a, s.b) > dist(best.a, best.b) ? s : best);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (!points.length) crossing = mid;
+      points.push(mid);
+    }
+    points.push(sites[to]);
+    from = to;
+  }
+  return { points, crossing };
+}
+
+/** The division stays on its side until arrival. Site-only maps approximate
+ * the crossing with the midpoint between sites. */
+export function towards(from: Point, to: Point, ratio: number, crossing?: Point): Point {
+  const end = crossing ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+  const t = Math.max(0, Math.min(1, ratio));
+  return { x: from.x + (end.x - from.x) * t, y: from.y + (end.y - from.y) * t };
 }
 
 /**

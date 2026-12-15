@@ -87,7 +87,7 @@ async function rightClickProvince(page: Page, province: number) {
 
 /** The ID of the division with this name. */
 function named(page: Page, name: string): Promise<number> {
-  return g<number>(page, `g.store.divisions.find(d => d.name === ${JSON.stringify(name)}).id`);
+  return g<number>(page, `g.store.divisions.find(d => d.own && d.name === ${JSON.stringify(name)}).id`);
 }
 
 const panel = (page: Page) => page.locator(".panel");
@@ -99,8 +99,8 @@ test.describe.serial("types and the daily refill", () => {
   test("types in the panel, the reserve, a battle's losses and the next day's refill", async ({ context }) => {
     const a = await context.newPage();
     const b = await context.newPage();
-    await joinAs(a, "alice", "bragiatum");
-    await joinAs(b, "bob", "zekrildsta");
+    await joinAs(a, "alice", "starerkbom");
+    await joinAs(b, "bob", "sotirkvale");
     await a.locator(".lobby button.primary").click();
     await expect(a.locator(".lobby")).toBeHidden();
     await setPaused(a, true);
@@ -142,7 +142,7 @@ test.describe.serial("types and the daily refill", () => {
     const [attacker, target] = await g<[number, number]>(
       a,
       `g.store.divisions.filter(d => d.own && d.type === ${infantryType}).flatMap(d => g.store.static.neighbours[d.province]
-        .filter(n => g.store.provinces[n].controller !== 1 && g.store.divisionsIn(n).some(e => !e.own))
+        .filter(n => g.store.provinces[n].controller !== g.store.factionId && g.store.divisionsIn(n).some(e => !e.own))
         .map(n => [d.id, n]))[0]`,
     );
     const enemy = await g<number>(a, `g.store.divisionsIn(${target}).find(e => !e.own).id`);

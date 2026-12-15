@@ -283,3 +283,56 @@ fn settings_are_checked_without_persistence_too() {
     assert!(!open(2, vec![Duration::ZERO]));
     assert!(open(2, vec![second]));
 }
+
+/// 구버전의 마지막 명령을 현재 형식의 잘린 레코드로 판단해서 버리지 않는다.
+#[test]
+fn rejects_an_old_match_before_repairing_its_tail() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&data, "sample").unwrap();
+    let header = persist::Header {
+        sim_version: sim::SIM_VERSION - 1,
+        match_id: "m".into(),
+        scenario: world.scenario.clone(),
+        seed: 1,
+        data_hash: world.data_hash(),
+    };
+    persist::CommandLog::create(&path, &header)
+        .unwrap()
+        .sync()
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&[1, 2, 3])
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert!(matches!(
+        persist::CommandLog::open(&path),
+        Err(persist::PersistError::SimVersion { .. })
+    ));
+    assert_eq!(persist::read_header(&path).unwrap(), header);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(matches!(
+        persist::verify_dir(world.clone(), dir.path()),
+        Err(persist::PersistError::SimVersion { .. })
+    ));
+    let opened = Room::open(RoomConfig {
+        id: header.match_id,
+        world,
+        seed: 1,
+        dir: Some(dir.path().to_owned()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(1)],
+    });
+    assert!(matches!(
+        opened,
+        Err(server::storage::OpenError::OtherMatch { .. })
+    ));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}

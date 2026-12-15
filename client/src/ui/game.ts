@@ -1,47 +1,22 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import * as area from "../area";
+import { checkTask, designate, persistent } from "../area";
 import {
-  type ArmyStages,
-  checkLine,
-  checkStages,
-  lineArea,
-  pointAt,
-  projection,
-  refusedLine,
-  stageAreas,
-  waitingOn,
-} from "../area";
-import {
-  ArmyNotice,
   CommandStatus,
   type CommandResult,
-  Execution,
-  type ExecutionMode,
   MatchPhase,
+  MissionKind,
   RejectReason,
   type Error as ServerError,
+  TaskKind,
+  Wait,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
-import { clearSession, type CommandCmd, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import {
-  between,
-  cancelCommand,
-  commanderCommand,
-  eraseResult,
-  executionCommand,
-  lineAt,
-  type Lines,
-  offensiveCommand,
-  type Orders,
-  Plans,
-  Stroke,
-  type Tool,
-  withStage,
-} from "../ops";
-import { type Highlight, type Hit, type MapMode, Renderer, type StageArea } from "../render";
-import { type Change, type Stage, type StaticInfo, Store } from "../store";
+import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
+import { type ArmyCommand, orderCommand, Stroke, type Tool } from "../ops";
+import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
+import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
 import { el } from "./dom";
@@ -49,9 +24,6 @@ import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
 import { Toasts } from "./toast";
 import { TopBar } from "./topbar";
-
-/** What the pocket tool can point at. */
-type PointedKind = ReturnType<typeof pointAt>["kind"];
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
@@ -86,7 +58,7 @@ export class Game {
   private lost = false; // the connection dropped and we are trying to get it back
   private geo: MapGeometry | null = null;
   private mapOf: StaticInfo | null = null;
-  private fitted = false;
+  private fitted: { x: number; y: number; scale: number } | null = null;
   private hl: Highlight = {
     province: -1,
     hover: -1,
@@ -96,24 +68,21 @@ export class Game {
     armies: [],
     army: 0,
     stroke: null,
-    pocket: null,
   };
-  /** Lines and orders sent to armies and not yet in the view. */
-  readonly plans = new Plans();
-  /** The selected army (0 = none), the drawing tool, and whether new offensive lines are chained. */
+  readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
-  chain = false;
+  private editing?: bigint; // stable ID of the order being edited, undefined to append
+  private painting = false; // successive occupation strokes extend a single mission
+  private erase = false;
+  private sector = 0;
+  private size = 1;
   private stroke: Stroke | null = null;
-  private strokeLast: Point | null = null; // world point of the last pointer event of the stroke
-  private strokeFrom: Point | null = null; // screen point where the stroke started
-  private strokeMoved = 0; // the farthest the pointer got from strokeFrom, in pixels
-  private pocketDown = false; // the pocket tool's click is on its way
-  /** The ground of each army's stages as last worked out, and what it was worked out from. */
-  private areas = { key: "", byArmy: new Map<number, StageArea[]>() };
-  private waits = { key: "", byArmy: new Map<number, number[]>() };
-  /** Each army's notice at the last view, to tell the player once when a new one comes. */
-  private notices = new Map<number, ArmyNotice>();
+  private strokeLast: Point | null = null;
+  private inputError?: HTMLElement;
+  private control: number[] = [];
+  private alerts = new Map<number, { failed: boolean; lost: boolean }>();
+  private readonly legend: HTMLElement;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -143,14 +112,21 @@ export class Game {
     this.armyBar = new ArmyBar(this.root, {
       select: (army) => this.selectArmy(army),
       tool: (tool) => this.setTool(tool),
-      chain: (on) => {
-        this.chain = on;
+      edit: (orderId) => this.editOrder(orderId),
+      brush: (erase, size) => {
+        this.erase = erase;
+        this.size = size;
         this.updateArmies();
       },
-      execute: (army, executing, mode) => this.execute(army, executing, mode),
-      commander: (army, commander) => this.seat(army, commander),
-      cancel: (army) => this.cancelArmy(army),
+      sector: (corps) => {
+        this.sector = corps;
+        this.setTool("sector");
+      },
+      send: (cmd) => this.sendToArmy(cmd),
     });
+    this.legend = el("div", "legend", wrap);
+    this.legend.hidden = true;
+    this.legend.setAttribute("aria-label", S.legend);
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
@@ -188,16 +164,16 @@ export class Game {
         click: (p, shift) => this.click(p, shift),
         rightClick: (p) => this.order(p),
         key: (e) => this.key(e),
-        drawing: () => this.tool !== null && this.army !== 0,
-        strokeStart: (p, shift) => this.strokeStart(p, shift),
+        drawing: () => this.tool === "occupy" && this.army !== 0,
+        strokeStart: (p) => this.strokeStart(p),
+        strokeCancel: () => this.resetStroke(),
         strokeMove: (p) => this.strokeMove(p),
         strokeEnd: (p) => this.strokeEnd(p),
       }),
     );
 
-    // For screenshots and end-to-end checks: the game, and the rules of the ground a stage takes.
-    (window as unknown as { sandtable: unknown; sandtableArea: unknown }).sandtable = this;
-    (window as unknown as { sandtableArea: unknown }).sandtableArea = area;
+    // For screenshots and end-to-end checks.
+    (window as unknown as { sandtable: unknown }).sandtable = this;
     this.updateChrome();
     this.session.start();
   }
@@ -211,7 +187,7 @@ export class Game {
       const states = this.store.static.states.length > 0;
       this.modeButtons.get("states")!.hidden = !states;
       if (!states && this.hl.mode === "states") this.setMode("political");
-      this.fitted = false;
+      this.fitted = null;
       this.layout();
     }
     if (c === "snapshot" || c === "delta") {
@@ -222,12 +198,11 @@ export class Game {
       }
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
-        this.plans.clear();
+        this.resetStroke();
       }
-      this.plans.reached(this.store.tick);
-      this.tellNotices(c === "snapshot");
       this.syncPending();
-      if (this.army && !this.store.army(this.army)) this.selectArmy(0);
+      this.control = this.store.provinces.map((p) => p.controller);
+      this.alertChanges();
     }
     this.updatePanel();
     this.updateChrome();
@@ -235,103 +210,76 @@ export class Game {
     this.requestDraw();
   }
 
-  // ---- Armies and lines (docs/operations-plan.md section 5.14) ----
+  // ---- Army orders ----
 
-  /** The army bar and the lines drawn on the map follow the store and what was sent. */
+  private alertChanges() {
+    for (const army of this.store.armies) {
+      const previous = this.alerts.get(army.id);
+      const failed = army.wait === Wait.FAILED;
+      if (failed && !previous?.failed) this.toasts.show(S.breach(army.name), "error", 8000);
+      if (army.sweepLost && !previous?.lost) this.toasts.show(S.sweepLost(army.name), "error", 8000);
+      this.alerts.set(army.id, { failed, lost: army.sweepLost });
+    }
+  }
+
   private updateArmies() {
     const shown = !this.armyBar.root.hidden;
-    const waits = this.waitingOn();
-    this.armyBar.update(this.store, { selected: this.army, tool: this.tool, chain: this.chain, plans: this.plans, waitingOn: waits });
-    if (shown !== !this.armyBar.root.hidden) {
-      // The bar takes room from the map when it appears (with the first snapshot): fit the map again.
-      this.fitted = false;
-      this.layout();
-    }
+    const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
+    const army = plans.find((a) => a.id === this.army);
+    if (!army) this.army = 0;
+    if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
+    // A predecessor can finish during a brush stroke. Keep editing the same
+    // mission wherever it moved, and drop the stroke if that mission vanished.
+    const edited = army?.queue[this.editingIndex(army)];
+    if (!army || (this.editing !== undefined && (!edited || edited.kind === MissionKind.BREACHED)) ||
+        (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT)) this.resetTool();
     this.hl.army = this.army;
-    const faction = this.store.factionId;
-    const areas = this.stageAreas();
-    this.hl.armies = this.store.armies.map((a) => ({
-      id: a.id,
-      faction,
-      lines: { front: a.front, stages: a.stages, fallback: a.fallback },
-      pending: this.plans.pendingLines(a.id),
-      areas: areas.get(a.id) ?? [],
-    }));
-    if (this.tool !== "pocket") this.hl.pocket = null;
-    this.hint.textContent = this.tool ? S.hintTool[this.tool] : S.hintSelect;
+    this.hl.armies = plans;
+    this.armyBar.update(this.store, {
+      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erase,
+      size: this.size, sector: this.sector, plans,
+    });
+    this.legend.replaceChildren();
+    if (army) {
+      const front = army.queue[0]?.kind === MissionKind.FRONT;
+      if (front && army.field && army.sectors.length) {
+        for (const corps of plans.filter((a) => a.parent === army.id)) {
+          const n = army.sectors.filter((s) => s.corps === corps.id).length;
+          if (!n) continue;
+          const label = el("span", "sector-key", this.legend, corps.name + " · " + S.cells(n));
+          label.style.setProperty("--army", armyColor(corps.id));
+        }
+      } else if (army.queue.length) el("span", "current", this.legend, S.currentTarget);
+      if (army.queue.length > 1) el("span", "next", this.legend, S.nextTarget);
+      if (front) el("span", "unmanned", this.legend, S.unmanned);
+      if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
+      if (this.tool) el("span", "preview", this.legend, S.previewTarget);
+    }
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
     this.canvas.classList.toggle("drawing", this.tool !== null);
-  }
-
-  // ---- The ground the stages take (docs/attack-lines-plan.md section 5.13) ----
-
-  /** Who holds each province now. */
-  private control(): number[] {
-    return this.store.provinces.map((p) => p.controller);
-  }
-
-  /** The player's armies as the server has them: other armies' sent orders count only once applied. */
-  private viewArmies(): ArmyStages[] {
-    return this.store.armies.map((a) => ({ id: a.id, executing: a.executing, stages: a.stages, area: a.area }));
-  }
-
-  /**
-   * The ground of each army's stages, the pending ones laid over the view's: the
-   * running first stage's area from the server, the others worked out as if the
-   * stages before them were done. Worked out again only when control, an army's
-   * stages or what was sent changes.
-   */
-  private stageAreas(): Map<number, StageArea[]> {
-    const st = this.store.static;
-    if (!st) return new Map();
-    const control = this.control();
-    const views = this.viewArmies();
-    const lines = this.store.armies.map((a) => this.plans.lines(a).stages);
-    const key = JSON.stringify([control, views, lines]);
-    if (key === this.areas.key) return this.areas.byArmy;
-    const faction = this.store.factionId;
-    const byArmy = new Map<number, StageArea[]>();
-    views.forEach((army, i) => byArmy.set(army.id, stageAreas(st, control, faction, views, army, lines[i])));
-    this.areas = { key, byArmy };
-    return byArmy;
-  }
-
-  /** The armies each waiting army waits on, worked out again only when control or the armies change. */
-  private waitingOn(): Map<number, number[]> {
-    const st = this.store.static;
-    const waiting = this.store.armies.filter(
-      (a) => a.notice === ArmyNotice.WAITING_LINE_NOT_READY || a.notice === ArmyNotice.WAITING_NOT_TRAPPED,
-    );
-    if (!st || waiting.length === 0) return new Map();
-    const control = this.control();
-    const views = this.viewArmies();
-    const key = JSON.stringify([control, views, waiting.map((a) => a.id)]);
-    if (key === this.waits.key) return this.waits.byArmy;
-    const faction = this.store.factionId;
-    const byArmy = new Map(waiting.map((a) => [a.id, waitingOn(st, control, faction, views, a.id)]));
-    this.waits = { key, byArmy };
-    return byArmy;
-  }
-
-  /**
-   * Tells the player once when an army starts waiting for a pocket, or stops
-   * because its plan broke (issue #29). A new snapshot only remembers.
-   */
-  private tellNotices(quiet: boolean) {
-    for (const a of this.store.armies) {
-      const before = this.notices.get(a.id) ?? ArmyNotice.UNSPECIFIED;
-      if (!quiet && a.notice !== ArmyNotice.UNSPECIFIED && a.notice !== before) {
-        const stopped = a.notice !== ArmyNotice.WAITING_NOT_TRAPPED && a.notice !== ArmyNotice.WAITING_LINE_NOT_READY;
-        this.toasts.show(S.noticeToast[a.notice](a.name), stopped ? "error" : "info", stopped ? 9000 : 6000);
-      }
-      this.notices.set(a.id, a.notice);
+    this.showPreview();
+    if (shown !== !this.armyBar.root.hidden) {
+      this.fitted = null;
+      this.layout();
     }
   }
 
   selectArmy(army: number) {
+    this.selected.clear();
+    this.hl.province = -1;
     this.army = army;
-    if (!army) this.tool = null;
-    this.updateArmies();
-    this.requestDraw();
+    this.sector = 0;
+    this.updatePanel();
+    this.setTool(null);
+  }
+
+  private resetTool() {
+    this.editing = undefined;
+    this.painting = false;
+    this.erase = false;
+    this.tool = null;
+    this.stroke = null;
+    this.strokeLast = null;
   }
 
   setTool(tool: Tool | null) {
@@ -339,52 +287,65 @@ export class Game {
       this.toasts.show(S.needArmy);
       return;
     }
+    if (!tool || tool === "sector" || this.painting) this.resetTool();
     this.tool = tool;
+    this.erase = false;
+    this.stroke = null;
+    this.strokeLast = null;
+    if (tool) {
+      this.hl.province = -1;
+      this.updatePanel();
+    }
     this.updateArmies();
   }
 
-  /**
-   * The army's lines as they will be once what was sent is applied: new commands
-   * are built on these. A finished stage that comes back on a late command is
-   * not taken out: its ground is empty when its turn comes, and it is skipped
-   * (docs/attack-lines-plan.md section 5.13).
-   */
-  linesOf(army: number): Lines | null {
-    const a = this.store.army(army);
-    return a ? this.plans.lines(a) : null;
+  private editingIndex(army?: Army): number {
+    return army && this.editing !== undefined ? army.orderIds.indexOf(this.editing) : -1;
   }
 
-  /** The army's execution, mode and commander, with what was sent laid over them. */
-  ordersOf(army: number): Orders | null {
-    const a = this.store.army(army);
+  private editOrder(orderId?: bigint) {
+    const army = this.ordersOf(this.army);
+    if (!army) return;
+    this.resetTool();
+    if (orderId === undefined) {
+      const tail = army.queue.at(-1);
+      if (tail && persistent(tail)) this.warn(S.persistent(S.mission[tail.kind]));
+      this.updateArmies();
+      return;
+    }
+    const target = army.queue[army.orderIds.indexOf(orderId)];
+    if (!target || target.kind === MissionKind.BREACHED) {
+      this.warn(S.reject[RejectReason.STALE_ORDER]);
+      this.updateArmies();
+      return;
+    }
+    this.editing = orderId;
+    this.setTool(target.kind === MissionKind.FRONT ? "front" : target.kind === MissionKind.OCCUPY ? "occupy" : "destroy");
+  }
+
+  ordersOf(id: number): Army | null {
+    const a = this.store.army(id);
     return a ? this.plans.orders(a) : null;
   }
 
-  private sendToArmy(army: number, cmd: CommandCmd, change: { lines?: Partial<Lines>; orders?: Partial<Orders> }) {
+  private sendToArmy(cmd: ArmyCommand) {
+    this.inputError?.remove();
     const seq = this.session.command(cmd);
     if (!seq) {
       this.toasts.show(S.conn.closed, "error");
       return;
     }
-    this.plans.sent(seq, army, change);
+    if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
+    if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
+      const { orderId, task } = cmd.value;
+      if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
+        // Successive strokes target the same order, including while paused.
+        if (cmd.case === "queueOrder") this.painting = true;
+        this.editing = orderId;
+      } else if (this.editing !== undefined) this.resetTool();
+    }
+    this.plans.sent(seq, cmd);
     this.updateArmies();
-    this.requestDraw();
-  }
-
-  execute(army: number, executing: Execution, mode: ExecutionMode) {
-    this.sendToArmy(army, executionCommand(army, executing, mode), { orders: { executing, mode } });
-  }
-
-  seat(army: number, commander: number) {
-    this.sendToArmy(army, commanderCommand(army, commander), { orders: { commander } });
-  }
-
-  /** Cancel all: the lines go faint at once, and the divisions stop once the order arrives. */
-  cancelArmy(army: number) {
-    this.sendToArmy(army, cancelCommand(army), {
-      lines: { front: [], stages: [], fallback: [] },
-      orders: { executing: Execution.HOLD },
-    });
   }
 
   /**
@@ -410,155 +371,120 @@ export class Game {
     }
   }
 
-  /** Checks stages before sending them, as the server will (section 5.3): the message for the first fault, or null. */
-  private stageFault(army: number, stages: readonly Stage[]): string | null {
-    const st = this.store.static;
-    const a = this.store.army(army);
-    if (!st || !a) return null;
-    const fault = checkStages(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
-    if (!fault) return null;
-    if (fault.fault.kind === "notTrapped") return S.reject[RejectReason.NOT_TRAPPED];
-    if (fault.fault.kind === "outOfReach") return S.reject[RejectReason.OUT_OF_REACH];
-    return fault.fault.why === "closing" ? S.openLineCoast : S.openLine;
+  private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null } {
+    const st = this.store.static!;
+    const index = this.editingIndex(army);
+    const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
+    if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
+    const mission = designate(st, this.control, this.store.factionId, task);
+    const reason = checkTask(st, army.queue, task, mission, index);
+    if (reason === RejectReason.PERSISTENT) {
+      const conflict = index < 0 ? army.queue.at(-1) : mission;
+      if (conflict && persistent(conflict)) return { mission, fault: S.persistent(S.mission[conflict.kind]) };
+    }
+    return { mission, fault: reason === null ? null : S.reject[reason] };
   }
 
-  /** The alert for stages the server refused with OPEN_LINE (section 5.3). */
-  private openLineMessage(army: number, stages: readonly Stage[] | undefined): string {
-    const st = this.store.static;
-    const a = this.store.army(army);
-    if (!st || !a || !stages) return S.openLine;
-    const why = refusedLine(st, this.control(), this.store.factionId, this.viewArmies(), army, a.stages, stages);
-    return why === "closing" ? S.openLineCoast : S.openLine;
+  private warn(fault: string) {
+    this.inputError?.remove();
+    this.inputError = this.toasts.show(fault, "error");
   }
 
-  /** The pocket tool over a province: what it would take if clicked (section 5.13). */
-  private pocketAt(province: number): { kind: PointedKind; area: number[]; stages: Stage[] } | null {
-    const st = this.store.static;
-    const a = this.store.army(this.army);
-    if (!st || !a || province < 0 || !st.passable(province)) return null;
-    const stages = this.plans.lines(a).stages;
-    const views = this.viewArmies();
-    const sent = views.map((v, i) => {
-      const army = this.store.armies[i];
-      return { ...v, executing: this.plans.orders(army).executing, stages: this.plans.lines(army).stages };
-    });
-    const found = pointAt(st, this.control(), this.store.factionId, views, sent, a.id, stages, province);
-    return { kind: found.kind, area: "area" in found ? found.area : [], stages };
+  private queue(task: Task) {
+    const army = this.ordersOf(this.army);
+    if (!army) return;
+    const { mission, fault } = this.preview(army, task);
+    if (fault) return this.warn(fault);
+    this.sendToArmy(orderCommand(army, task, mission, this.editing));
   }
 
-  private pocketClick(p: Point) {
-    if (!this.geo || !this.army) return;
-    const province = this.geo.find(this.world(p));
-    const at = this.pocketAt(province);
-    if (!at || at.kind === "ours") return; // only on ground that is not ours once the lines set are done
-    if (at.kind === "outOfReach" || at.kind === "unsettled") {
-      this.toasts.show(at.kind === "outOfReach" ? S.reject[RejectReason.OUT_OF_REACH] : S.unsettled, "error");
-      return;
-    }
-    // The stage keeps what was pointed at: ground that gets cut off is never taken as the mainland.
-    const kind = at.kind === "trapped" ? "pocket" : "mainland";
-    const stages = withStage(at.stages, { kind, provinces: [province] }, true);
-    if (!stages) {
-      this.toasts.show(S.stagesFull, "error");
-      return;
-    }
-    const fault = this.stageFault(this.army, stages);
-    if (fault) {
-      this.toasts.show(fault, "error");
-      return;
-    }
-    this.sendToArmy(this.army, offensiveCommand(this.army, stages), { lines: { stages } });
+  private editedMission() {
+    const army = this.ordersOf(this.army);
+    return army?.queue[this.editingIndex(army)];
   }
 
-  private world(p: Point): Point {
-    return this.cam.toWorld(p);
+  private begin(province: number): Stroke {
+    const target = this.editedMission();
+    const initial = target?.kind === MissionKind.OCCUPY ? target.targets : [];
+    const stroke = new Stroke(this.store.static!, this.erase, this.size, initial);
+    stroke.add(province);
+    return stroke;
   }
 
-  private strokeStart(p: Point, shift: boolean) {
-    const lines = this.linesOf(this.army);
-    if (!this.geo || !this.tool || !lines) return;
-    // Offensive lines and pockets need a front first; one just drawn and not yet applied counts.
-    if ((this.tool === "offensive" || this.tool === "pocket") && lines.front.length === 0) {
-      this.toasts.show(S.needFront);
-      return;
-    }
-    if (this.tool === "pocket") {
-      this.pocketDown = true;
-      return;
-    }
-    const extend = shift || (this.tool === "offensive" && this.chain);
-    this.stroke = new Stroke(this.tool, this.store, this.geo.sites, this.army, this.store.factionId, lines, extend);
-    this.strokeLast = this.world(p);
-    this.strokeFrom = p;
-    this.strokeMoved = 0;
-    this.stroke.add(this.geo.find(this.strokeLast), this.strokeLast);
-    this.showStroke();
+  private strokeStart(p: Point) {
+    if (!this.geo || this.tool !== "occupy") return;
+    this.strokeLast = this.cam.toWorld(p);
+    this.hl.hover = this.geo.find(this.strokeLast);
+    this.stroke = this.begin(this.hl.hover);
+    this.showPreview();
   }
 
   private strokeMove(p: Point) {
     if (!this.stroke || !this.geo || !this.strokeLast) return;
-    const to = this.world(p);
-    if (this.strokeFrom) this.strokeMoved = Math.max(this.strokeMoved, Math.hypot(p.x - this.strokeFrom.x, p.y - this.strokeFrom.y));
-    // Every cell between two pointer events, not only the cell under each.
-    for (const q of between(this.strokeLast, to, this.geo.typical / 4)) this.stroke.add(this.geo.find(q), q);
+    const to = this.cam.toWorld(p);
+    for (const cell of this.geo.crossed(this.strokeLast, to)) this.stroke.add(cell);
     this.strokeLast = to;
-    this.showStroke();
+    this.hl.hover = this.geo.find(to);
+    this.showPreview();
   }
 
   private strokeEnd(p: Point) {
-    if (this.pocketDown) {
-      this.pocketDown = false;
-      this.pocketClick(p);
-      return;
-    }
-    const stroke = this.stroke;
-    if (!stroke) return;
+    if (!this.stroke) return;
     this.strokeMove(p);
-    const moved = this.strokeMoved;
+    const task = this.stroke.task();
+    this.resetStroke();
+    const current = this.editedMission();
+    if (current?.kind === MissionKind.OCCUPY && current.targets.length === task.provinces.length &&
+        current.targets.every((p, i) => p === task.provinces[i])) return;
+    this.queue(task);
+  }
+
+  private resetStroke() {
     this.stroke = null;
     this.strokeLast = null;
-    this.strokeFrom = null;
+    this.hl.hover = -1;
+    this.showPreview();
+  }
+
+  private clicked(province: number): Task {
+    return { kind: this.tool === "front" ? TaskKind.FRONT : TaskKind.DESTROY, provinces: [province] };
+  }
+
+  private showPreview() {
+    const { hover } = this.hl;
+    const army = this.hl.armies.find((a) => a.id === this.army);
+    let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
+      : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
+    let invalid = false;
     this.hl.stroke = null;
-    let done: ReturnType<Stroke["finish"]> = null;
-    const lines = this.linesOf(stroke.army);
-    if (stroke.tool === "erase" && lines && this.geo) {
-      const hit = lineAt(p, lines, (q) => this.cam.toScreen(this.geo!.sites[q]), 12);
-      done = eraseResult(stroke, lines, hit, moved);
-    } else {
-      done = stroke.finish();
+    if (this.tool && army && (hover >= 0 || this.stroke)) {
+      if (this.tool === "sector") {
+        const mission = army.queue[0];
+        const borders = mission.borders.filter((b) => b.friendly === hover);
+        invalid = !borders.length;
+        const name = (id: number | undefined) => this.hl.armies.find((a) => a.id === id)?.name;
+        const current = name(army.sectors.find((s) => s.province === hover)?.corps);
+        const pin = name(army.pins.find((s) => s.province === hover)?.corps);
+        text = invalid ? S.sectorInvalid : S.assignment(current || S.unassigned, pin || S.sectorAuto);
+        this.hl.stroke = { mission: { ...mission, borders }, invalid, index: -1 };
+      } else {
+        const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
+        const { mission, fault } = this.preview(army, task);
+        invalid = !!fault;
+        this.hl.stroke = { mission, invalid, index: this.editingIndex(army) };
+        if (fault) text = fault;
+        else if (!mission) text = S.emptyOccupation;
+        else {
+          const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
+            : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
+            : S.cells(mission.targets.length);
+          text = S.preview(S.mission[mission.kind], detail);
+        }
+      }
     }
-    // An offensive line whose ends do not join is not sent: the alert says why (section 5.3). It
-    // comes first, before "too long" (section 5.13), so a line cut at 256 provinces is checked too.
-    const drawn = done?.lines.stages ?? (stroke.tool === "offensive" && stroke.provinces.length > 0 ? stroke.stages() : null);
-    const fault = drawn ? this.stageFault(stroke.army, drawn) : null;
-    if (fault) this.toasts.show(fault, "error");
-    else if (done) this.sendToArmy(stroke.army, done.cmd, { lines: done.lines });
-    else if (stroke.tooLong) this.toasts.show(S.lineTooLong, "error");
-    else if (stroke.stagesFull) this.toasts.show(S.stagesFull, "error");
+    this.hint.classList.toggle("invalid", invalid);
+    if (this.hint.textContent !== text) this.hint.textContent = text;
     this.requestDraw();
-  }
-
-  private showStroke() {
-    const s = this.stroke;
-    this.hl.stroke = s ? { tool: s.tool, army: s.army, provinces: s.provinces, area: this.strokeArea(s) } : null;
-    this.requestDraw();
-  }
-
-  /**
-   * The ground an offensive line being drawn would take, in the picture of the
-   * stages before it; null while its ends do not join (section 5.13).
-   */
-  private strokeArea(s: Stroke): number[] | null {
-    const st = this.store.static;
-    if (s.tool !== "offensive" || !st || s.provinces.length === 0) return null;
-    const stages = s.stages();
-    const a = this.store.army(s.army);
-    if (!stages || !a) return null;
-    const k = stages.length - 1;
-    const faction = this.store.factionId;
-    const picture = projection(st, this.control(), faction, this.viewArmies(), s.army, stages, k);
-    if (checkLine(st, picture, faction, s.provinces)) return null;
-    return lineArea(st, picture, faction, s.provinces);
   }
 
   private onConn(s: ConnState) {
@@ -583,34 +509,6 @@ export class Game {
     this.requestDraw();
   }
 
-  /**
-   * For tests: the ground a new offensive line through these provinces would
-   * take for this army (after its stages, as the preview shows it), or null if
-   * its ends do not join.
-   */
-  previewLine(army: number, provinces: number[], extend = true): number[] | null {
-    const a = this.store.army(army);
-    const st = this.store.static;
-    if (!a || !st || provinces.length === 0) return null;
-    const stages = withStage(this.plans.lines(a).stages, { kind: "line", provinces }, extend);
-    if (!stages) return null;
-    const faction = this.store.factionId;
-    const picture = projection(st, this.control(), faction, this.viewArmies(), army, stages, stages.length - 1);
-    if (checkLine(st, picture, faction, provinces)) return null;
-    return lineArea(st, picture, faction, provinces);
-  }
-
-  /** For tests: what the pocket tool would make of this province for the selected army. */
-  pocketPreview(province: number): { kind: PointedKind; area: number[] } | null {
-    const at = this.pocketAt(province);
-    return at ? { kind: at.kind, area: at.area } : null;
-  }
-
-  /** For tests: the ground of each stage of an army as drawn. */
-  areasOf(army: number): StageArea[] {
-    return this.stageAreas().get(army) ?? [];
-  }
-
   /** The map geometry, for tests. */
   get geometry(): MapGeometry | null {
     return this.geo;
@@ -628,12 +526,21 @@ export class Game {
 
   private click(p: Point, shift: boolean) {
     if (!this.geo) return;
+    if (this.army && this.tool) {
+      const province = this.geo.find(this.cam.toWorld(p));
+      if (province < 0) return;
+      this.hl.hover = -1;
+      if (this.tool === "sector") {
+        const front = this.ordersOf(this.army)?.queue[0];
+        if (!front?.borders.some((edge) => edge.friendly === province)) return this.warn(S.sectorInvalid);
+        this.sendToArmy({ case: "assignSector", value: { armyId: this.army, province, corps: this.sector } });
+      } else if (this.tool !== "occupy") this.queue(this.clicked(province));
+      return;
+    }
     const hit = this.renderer.hit(p);
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
-      // A division of an army selects its army too.
-      const army = this.store.division(id)!.army;
-      if (army) this.selectArmy(army);
+      if (this.army) this.selectArmy(0);
       if (!shift) {
         this.selected.clear();
         this.selected.add(id);
@@ -649,30 +556,33 @@ export class Game {
       this.hl.province = this.geo.find(this.cam.toWorld(p));
     }
     this.updatePanel();
-    this.requestDraw();
+    this.showPreview();
   }
 
   selectOnly(id: number) {
     if (!this.store.division(id)?.own) return;
+    if (this.army) this.selectArmy(0);
     this.selected.clear();
     this.selected.add(id);
     this.hl.province = -1;
     this.updatePanel();
-    this.requestDraw();
+    this.showPreview();
   }
 
   clearSelection() {
-    this.selected.clear();
-    this.hl.province = -1;
-    this.updatePanel();
-    this.requestDraw();
+    this.selectArmy(0);
   }
 
-  /** Right click: send every selected division to the province under the mouse. */
+  /** Right-click replaces this organization's orders, preserving subordinate commands. */
   private order(p: Point) {
-    if (!this.geo || this.selected.size === 0) return;
+    if (!this.geo || this.stroke) return;
     const dest = this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
+    if (this.army) {
+      if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
+      this.sendToArmy({ case: "moveArmy", value: { armyId: this.army, destination: dest } });
+      return;
+    }
     for (const id of this.selected) {
       const seq = this.session.move(id, dest);
       if (!seq) {
@@ -692,14 +602,7 @@ export class Game {
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
-    const refused = this.plans.rejected(r.clientSeq);
-    if (refused) {
-      this.updateArmies();
-      this.requestDraw();
-      if (r.reason === RejectReason.OPEN_LINE) this.toasts.show(this.openLineMessage(refused.army, refused.lines?.stages), "error");
-      else this.toasts.show(S.commandRejected(S.reject[r.reason] ?? S.reject[0]), "error");
-      return;
-    }
+    if (this.plans.rejected(r.clientSeq)) this.updateArmies();
     // Rejected on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();
@@ -721,7 +624,7 @@ export class Game {
 
   private key(e: KeyboardEvent) {
     const status = this.store.status;
-    const tools: Record<string, Tool> = { f: "front", g: "offensive", r: "pocket", b: "fallback", x: "erase" };
+    const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     if (e.key === "Escape") {
       if (this.tool) this.setTool(null);
       else this.clearSelection();
@@ -742,13 +645,18 @@ export class Game {
 
   private updatePanel() {
     this.panel.update(this.store, this.selected, this.hl.province);
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
   }
 
   private layout() {
     this.renderer.resize();
-    if (this.geo && !this.fitted && this.renderer.width > 1) {
+    // Expanding the controls changes the viewport. Refit only while the
+    // player still has the original overview, preserving every pan and zoom.
+    const fit = this.fitted;
+    const { x, y, scale } = this.cam;
+    if (this.geo && this.renderer.width > 1 && (!fit || (x === fit.x && y === fit.y && scale === fit.scale))) {
       this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
-      this.fitted = true;
+      this.fitted = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     }
     this.draw();
   }
@@ -767,17 +675,7 @@ export class Game {
             : "";
     if (id !== this.hl.hover) {
       this.hl.hover = id;
-      this.hl.pocket = null;
-      if (this.tool === "pocket" && this.army) {
-        // The pocket tool works only on ground that is not ours once the lines set are done.
-        const at = this.pocketAt(id);
-        if (at && at.kind !== "ours") {
-          const note = at.kind === "unsettled" ? S.unsettledShort : S.outOfReachShort;
-          const taken = at.kind === "trapped" || at.kind === "mainland";
-          this.hl.pocket = { army: this.army, province: id, area: taken ? at.area : null, note };
-        }
-      }
-      this.requestDraw();
+      this.showPreview();
     }
   }
 

@@ -2,22 +2,26 @@
 // applying Snapshot and Delta messages exactly like View::apply on the server
 // (crates/view/src/delta.rs). It does not know about the DOM.
 //
-// Wire integers that arrive as bigint (uint64 tick, int64 costs and progress)
-// are converted to number here; everything after the store uses number only.
+// Ticks, costs and progress fit in a number. Order IDs and area hashes use
+// all 64 bits and stay bigint throughout the client.
 
 import type {
   ArmyView,
+  Command,
   Delta,
   DivisionView,
   FactionView,
   MatchStatus,
-  ProvinceLine,
+  MissionKind,
   ProvinceView,
   Snapshot,
   StaticData,
+  TaskKind,
+  Wait,
   Welcome,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type ArmyNotice, type Execution, type ExecutionMode, LineKind, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { Plans } from "./ops";
 
 export interface Terrain {
   key: string;
@@ -52,6 +56,7 @@ export interface Province {
   state: number; // state ID, 0 = none
   vp: number; // victory points
   coast: boolean; // land touching the sea or the edge of the map
+  polygon: number[]; // indices into geometry.vertices, without a repeated closing vertex
 }
 
 export const RIVER_NONE = 0;
@@ -105,10 +110,13 @@ export function edgeKey(a: number, b: number, n: number): number {
 }
 
 export class StaticInfo {
+  readonly maxQueued: number; // additional orders after the current task
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
   readonly provinces: Province[];
+  /** Shared vertices and nominal spacing in km. Hand-authored maps may have sites only. */
+  readonly geometry?: { spacing: number; vertices: { x: number; y: number }[] };
   readonly edges: Edge[];
   readonly factions: Faction[];
   readonly states: MapState[];
@@ -119,6 +127,7 @@ export class StaticInfo {
   private readonly capitals: (Faction | undefined)[] = []; // by province
 
   constructor(s: StaticData) {
+    this.maxQueued = s.maxQueued;
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
       key: t.key,
@@ -151,7 +160,14 @@ export class StaticInfo {
       state: p.state,
       vp: p.vp,
       coast: p.coast,
+      polygon: [...p.polygon],
     }));
+    if (s.geometry) {
+      this.geometry = {
+        spacing: s.geometry.spacing,
+        vertices: s.geometry.vertices.map(({ x, y }) => ({ x: x / 1024, y: y / 1024 })),
+      };
+    }
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river, rail: e.rail }));
     // The wire carries the capital as province ID + 1, so that a missing field means none.
     this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name, capital: f.capital - 1 }));
@@ -250,40 +266,45 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
+  recovering: boolean; // stands before enemy land until it has the organization to attack or enter it
 }
 
-/** One of the player's own armies, as the server last sent it. */
+/** The server tracks these missions, including the ones still waiting their turn. */
+export interface Mission {
+  kind: MissionKind;
+  targets: number[];
+  territory: number[]; // friendly territory covered by a sweep
+  borders: { friendly: number; hostile: number }[];
+}
+
+export interface Sector {
+  province: number;
+  corps: number;
+}
+
 export interface Army {
   id: number;
   name: string;
   commander: number; // commander ID, 0 = none
-  executing: Execution;
-  mode: ExecutionMode;
-  readyTick: number; // follows its lines from this tick on
-  front: number[]; // ascending ID
-  stages: Stage[]; // offensive lines and pockets; the first is the one carried out now
-  fallback: number[];
-  area: number[] | null; // the first stage's ground to take, ascending ID; null until the server sets it
-  notice: ArmyNotice; // waiting for a pocket, or stopped because the plan broke; UNSPECIFIED = nothing
+  readyTick: number;
+  queue: Mission[]; // current mission first
+  orderIds: bigint[]; // one stable ID per mission, in queue order
+  lastOrderId: bigint; // also includes missions that have ended or been removed
+  running: boolean;
+  wait: Wait;
+  field: boolean;
+  dissolved: boolean;
+  parent: number; // field army, 0 = independent
+  destination?: number; // direct movement, separate from the mission queue
+  pins: Sector[];
+  sectors: Sector[];
+  sweepLost: boolean;
 }
 
-/**
- * A stage's kind (docs/attack-lines-plan.md section 5.1): an offensive line, or ground to take whole.
- * To the player the last two are one order; which one it is keeps what was pointed at: ground that
- * gets cut off ("pocket", it waits for that) or the enemy's mainland ("mainland", it does not wait).
- */
-export type StageKind = "line" | "pocket" | "mainland";
-
-/** One of an army's orders: its kind and provinces (ground to take: the one province pointed at). */
-export interface Stage {
-  kind: StageKind;
+/** The player's input. Front and destroy have one seed, occupation a set of cells. */
+export interface Task {
+  kind: TaskKind;
   provinces: number[];
-}
-
-/** A stage from the wire. A kind the client does not know is read as a line. */
-export function stageFrom(l: ProvinceLine): Stage {
-  const kind = l.kind === LineKind.POCKET ? "pocket" : l.kind === LineKind.MAINLAND ? "mainland" : "line";
-  return { kind, provinces: [...l.provinces] };
 }
 
 export interface Player {
@@ -325,6 +346,7 @@ function divisionFrom(d: DivisionView): Division {
     army: d.army,
     post: d.hasPost ? d.post : -1,
     planning: d.planning,
+    recovering: d.recovering,
   };
 }
 
@@ -338,14 +360,24 @@ function armyFrom(a: ArmyView): Army {
     id: a.id,
     name: a.name,
     commander: a.commander,
-    executing: a.executing,
-    mode: a.mode,
     readyTick: Number(a.readyTick),
-    front: [...a.front],
-    stages: a.offensives.map(stageFrom),
-    fallback: [...a.fallback],
-    area: a.area ? [...a.area.provinces] : null,
-    notice: a.notice,
+    field: a.field,
+    dissolved: a.dissolved,
+    parent: a.parent,
+    destination: a.destination,
+    pins: a.pins.map(({ province, corps }) => ({ province, corps })),
+    sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
+    sweepLost: a.sweepLost,
+    orderIds: [...a.orderIds],
+    lastOrderId: a.lastOrderId,
+    queue: a.queue.map((m) => ({
+      kind: m.kind,
+      targets: [...m.targets],
+      territory: [...m.territory],
+      borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
+    })),
+    running: a.running,
+    wait: a.wait,
   };
 }
 
@@ -386,6 +418,9 @@ export class Store {
   divisions: Division[] = [];
   /** The player's own armies, ascending ID. */
   armies: Army[] = [];
+  /** Outstanding inputs are for the preview only. The armies above always match the server view. */
+  readonly plans = new Plans(this);
+  private pendingArmyCommands: Command[] = [];
   /** The player's own faction's reserve: strength that refills its divisions once a day. */
   reserve = 0;
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -418,6 +453,7 @@ export class Store {
     this.factionId = w.factionId;
     this.token = w.sessionToken;
     this.status = w.status ? statusFrom(w.status) : null;
+    this.pendingArmyCommands = w.pendingArmyCommands;
     // The old view stays drawn until the snapshot that always follows replaces it.
     this.emit("welcome");
   }
@@ -430,6 +466,8 @@ export class Store {
     this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
     this.reserve = reserveFrom(s.faction);
     this.tick = Number(s.tick);
+    this.plans.restore(this.pendingArmyCommands, this.tick);
+    this.pendingArmyCommands = [];
     this.lastRemoved = [];
     this.emit("snapshot");
   }
@@ -442,6 +480,7 @@ export class Store {
     const tick = Number(d.tick);
     if (this.tick < 0 || tick !== this.tick + 1) return false;
     this.tick = tick;
+    this.plans.reached(tick);
     for (const p of d.provinces) this.provinces[p.id] = provinceFrom(p);
     if (d.removed.length > 0) {
       const gone = new Set(d.removed.map((r) => r.id));
@@ -521,10 +560,11 @@ export class Store {
    * The province an own division is attacking: the next one on its path, if a
    * battle goes on there and the division's faction does not hold it. Control
    * changes when a division arrives, so in a province we hold the defenders
-   * are ours, and a division moving in reinforces them.
+   * are ours, and a division moving in reinforces them. A division still
+   * recovering its organization only stands there, even when others attack.
    */
   attackTarget(d: Division): number | undefined {
-    if (!d.own || d.retreating || d.path.length === 0) return undefined;
+    if (!d.own || d.retreating || d.recovering || d.path.length === 0) return undefined;
     const next = d.path[0];
     const p = this.provinces[next];
     return p?.inBattle && p.controller !== d.faction ? next : undefined;

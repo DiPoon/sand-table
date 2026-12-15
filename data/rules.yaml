@@ -7,6 +7,7 @@ combat:
   max_reduction: 800          # cap for unit defense + terrain bonus
   min_supply_effect: 400      # combat power at zero supply
   extra_direction_width: 500  # extra combat width per additional attack direction
+  min_advance_org: 250        # share of max organization a division needs to attack or enter land it does not hold
 
 supply:
   full_range: 80              # km (plains equivalent) with full supply
@@ -20,14 +21,15 @@ vision:
 reinforce:
   rate: 100                   # permille of max strength a division gets per day at full supply
 
-# The operational layer: armies hold front lines and push to offensive lines.
+# Armies maintain a front while following a queue of tasks.
 operations:
+  max_queued: 3               # additional tasks behind the head, from 0 to 16
   army_size: 20               # divisions an army commands in full; above it the commander's effects shrink in proportion
-  order_delay: 4              # ticks between changing an army's lines or execution and the army following them
+  order_delay: 4              # ticks before an army follows a new order
   planning_max: 250           # permille; cap of the planning bonus
   planning_gain: 30           # permille per day while waiting in place
   planning_decay: 15          # permille per day while moving or fighting on the offensive
-  modes:                      # least organization and strength (permille) to set out again on the offensive
+  modes:                      # minimum organization and strength (permille) by commander temperament
     careful:    {min_org: 800, min_strength: 650}
     balanced:   {min_org: 650, min_strength: 450}
     aggressive: {min_org: 400, min_strength: 250}

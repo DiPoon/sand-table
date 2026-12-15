@@ -37,6 +37,38 @@ pub(crate) fn build(
 
     world.provinces = provinces(world, rule_keys, &state, &province, &file.provinces)?;
     add_edges(world, &province, &file.edges)?;
+    if let Some(shape) = file.geometry {
+        let mut polygons = vec![Vec::new(); province.len()];
+        for f in file.provinces {
+            let id = province.get(&f.id).expect("검증한 키");
+            polygons[id] = f.polygon;
+        }
+        let geometry = sim::world::MapGeometry {
+            spacing: shape.spacing,
+            vertices: shape.vertices,
+            polygons,
+        };
+        let sites: Vec<_> = world.provinces.iter().map(|p| [p.x, p.y]).collect();
+        let near = crate::validate_geometry(&geometry, &sites).map_err(LoadError::invalid)?;
+        for (i, neighbours) in near.iter().enumerate() {
+            let id = ProvinceId::from_index(i);
+            let actual = world.province(id).edges.iter().map(|e| e.to);
+            let expected = neighbours
+                .iter()
+                .copied()
+                .map(ProvinceId::from_index)
+                .filter(|&q| world.passable(q) && world.passable(id));
+            if !actual.eq(expected) {
+                return Err(LoadError::invalid(format!(
+                    "province {:?}: polygon neighbours differ from edges",
+                    world.province(id).key
+                )));
+            }
+        }
+        world.geometry = Some(geometry);
+    } else if file.provinces.iter().any(|p| !p.polygon.is_empty()) {
+        return Err(LoadError::invalid("polygons require map geometry"));
+    }
     add_rivers(world, &province, &file.rivers)?;
     add_railways(world, &province, &file.railways)?;
     world.regions = regions(world, &province, &state, &file.states)?;

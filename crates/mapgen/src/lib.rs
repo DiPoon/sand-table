@@ -16,7 +16,7 @@
 //! 3. `map.rs`: 만든 결과 [`Map`]의 모양.
 //! 4. 도구: `geometry.rs`(정수 기하) → `delaunay.rs`(삼각분할) → `noise.rs`(고정소수점
 //!    노이즈) → `graph.rs`(최단 거리) → `choose.rs`(무작위 고르기).
-//! 5. 단계: `place.rs`(자리와 지세) → `land.rs`(인접, 바다와 육지, 지형, 간선) → `rivers.rs` →
+//! 5. 단계: `place.rs`(자리와 지세) → `cells.rs`(공유 경계와 인접) → `land.rs`(바다와 육지, 지형, 간선) → `rivers.rs` →
 //!    `states.rs` → `factions.rs` → `economy.rs` → `supply.rs` → `names.rs` → `divisions.rs`.
 //! 6. 파일: `yaml.rs`(글) → `write.rs`(안전하게 쓰기). 명령줄은 `cli.rs`와
 //!    `src/bin/sandtable-mapgen.rs`.
@@ -25,6 +25,7 @@ use std::path::Path;
 
 use sim::SplitMix64;
 
+mod cells;
 mod choose;
 pub mod cli;
 pub mod delaunay;
@@ -101,6 +102,9 @@ pub enum GenerateError {
     /// 자리들을 삼각분할할 수 없다.
     #[error("triangulation: {0}")]
     Triangulation(#[from] delaunay::TriangulationError),
+    /// 공유 경계를 만들거나 검사하는 데 실패했다.
+    #[error("map geometry: {0}")]
+    Geometry(String),
 }
 
 /// 로더가 받는 가장 긴 간선(km).
@@ -116,17 +120,23 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     let placement = place::place(&mut rng, options.land, spacing);
     let points: Vec<geometry::Point> = placement.sites.iter().map(|s| s.at).collect();
     let triangulation = delaunay::triangulate(&points)?;
-    let near = land::cell_neighbours(&points, &triangulation, spacing);
+    let cells = cells::build(
+        &points,
+        &triangulation,
+        placement.width,
+        placement.height,
+        spacing,
+    )?;
     // 1. 바다·육지·호수를 나누고, 4. 육지의 지형을 정하고, 3. 육지 사이에 간선을 낸다.
-    let waters = land::classify(&placement.sites, &near, options.land);
+    let waters = land::classify(&placement.sites, &cells.near, options.land);
     let mut terrain = waters.terrain;
     land::terrain(&placement.sites, &mut terrain);
-    let edges = land::edges(&points, &near, &terrain);
+    let edges = land::edges(&points, &cells.near, &terrain);
     if let Some(long) = edges.iter().find(|e| e.distance > MAX_EDGE_KM) {
         return Err(GenerateError::EdgeTooLong(long.distance));
     }
 
-    let mut map = Map::new(options, spacing, &placement, &terrain, &near, edges);
+    let mut map = Map::new(options, &placement, &terrain, cells, edges);
     // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
     states::states(&mut rng, &mut map, options.factions);
@@ -142,10 +152,9 @@ impl Map {
     /// 자리와 지형과 간선으로 맵의 뼈대를 만든다. 주, 진영, 이름은 뒤의 단계가 채운다.
     fn new(
         options: &Options,
-        spacing: u32,
         placement: &place::Placement,
         terrain: &[Terrain],
-        near: &[Vec<usize>],
+        cells: cells::Cells,
         edges: Vec<Edge>,
     ) -> Map {
         let mut edges_of = vec![Vec::new(); placement.sites.len()];
@@ -158,7 +167,7 @@ impl Map {
             .sites
             .iter()
             .zip(terrain)
-            .zip(near)
+            .zip(&cells.near)
             .map(|((site, &terrain), near)| Province {
                 key: String::new(),
                 name: String::new(),
@@ -176,7 +185,7 @@ impl Map {
             name: options.name.clone(),
             seed: options.seed,
             land: options.land,
-            spacing,
+            geometry: cells.geometry,
             width: placement.width,
             height: placement.height,
             provinces,

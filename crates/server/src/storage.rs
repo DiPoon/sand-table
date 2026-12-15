@@ -109,18 +109,20 @@ impl Storage {
             source: e,
         })?;
         let (log, header, state, last_hash, last_snapshot) = if log_exists {
-            let opened = CommandLog::open(&log_path)?;
-            notes.torn_bytes = opened.torn_bytes;
+            // 구버전 명령을 손상된 마지막 레코드로 판단해 자르지 않도록, 쓰기 전에 대조한다.
+            let existing = persist::read_header(&log_path)?;
             let expected = Header {
-                seed: opened.header.seed,
+                seed: existing.seed,
                 ..header
             };
-            if opened.header != expected {
+            if existing != expected {
                 return Err(OpenError::OtherMatch {
                     match_id: expected.match_id,
                     dir: dir.to_path_buf(),
                 });
             }
+            let opened = CommandLog::open(&log_path)?;
+            notes.torn_bytes = opened.torn_bytes;
             let header = opened.header;
             let records = opened.records;
             let last_tick = records.last().map_or(0, Record::tick);

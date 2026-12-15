@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, Execution, FactionId, Mode, Order, ProvinceId,
-    State, UnitTypeId, World,
+    ArmyId, Command, Death, DivisionId, Engine, FactionId, Mission, Order, ProvinceId, State, Task,
+    UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -101,103 +101,50 @@ fn the_reserve_is_only_for_the_owner() {
     assert!(changed, "no reserve was ever used");
 }
 
-/// 진영의 접촉 프로빈스(자기 것이고, 자기 것이 아닌 들어갈 수 있는 이웃이 있다)와 그 너머.
-fn contact_and_beyond(
-    world: &World,
-    state: &State,
-    faction: FactionId,
-) -> (Vec<ProvinceId>, Vec<ProvinceId>) {
-    let (mut contact, mut beyond) = (Vec::new(), Vec::new());
-    for (i, province) in world.provinces.iter().enumerate() {
-        let p = ProvinceId::from_index(i);
-        if state.controller(p) != Some(faction) {
-            continue;
-        }
-        let across: Vec<ProvinceId> = province
-            .edges
-            .iter()
-            .map(|e| e.to)
-            .filter(|&q| world.passable(q) && state.controller(q) != Some(faction))
-            .collect();
-        if !across.is_empty() {
-            contact.push(p);
-            beyond.extend(across);
-        }
-    }
-    beyond.sort_unstable();
-    beyond.dedup();
-    (contact, beyond)
-}
-
-/// 진영의 접촉 프로빈스 `from`에서 적의 칸만 지나 가장 가까운 적의 해안 칸까지(너비 우선 탐색,
-/// 번호가 작은 이웃부터). 끝이 이어진 공세선이라 받아진다(attack-lines-plan.md §5.3).
-fn to_the_sea(
-    world: &World,
-    state: &State,
-    faction: FactionId,
-    from: ProvinceId,
-) -> Option<Vec<ProvinceId>> {
-    let n = world.provinces.len();
-    let mut previous: Vec<Option<ProvinceId>> = vec![None; n];
-    let mut seen = vec![false; n];
-    seen[from.index()] = true;
-    let mut queue = std::collections::VecDeque::from([from]);
-    while let Some(here) = queue.pop_front() {
-        if here != from && world.province(here).coast {
-            let mut line = vec![here];
-            while let Some(back) = previous[line.last().unwrap().index()] {
-                line.push(back);
-            }
-            line.reverse();
-            return Some(line);
-        }
-        for edge in &world.province(here).edges {
-            let next = edge.to;
-            let enemy = world.passable(next) && state.controller(next) != Some(faction);
-            if !seen[next.index()] && enemy {
-                seen[next.index()] = true;
-                previous[next.index()] = Some(here);
-                queue.push_back(next);
-            }
-        }
-    }
-    None
-}
-
-/// 군마다 전선과 공세선을 긋고 공세를 실행하는 명령. 군이 많은 세계에서도 짝이 맞게, 군 번호가
-/// 홀수면 공세, 짝수면 전선 지키기다. 공세선은 군 번호째의 접촉 프로빈스에서 바다까지다.
+/// 접경에서 전선을 정하고, 그 너머의 적지 섬멸과 한 칸의 점령을 예약한다.
+/// 홀수 군단만 개시해 실행 중과 대기 중을 모두 확인한다.
 fn operations(world: &World, state: &State) -> Vec<Command> {
+    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
     let mut commands = Vec::new();
-    for army in &state.armies {
-        let (front, _) = contact_and_beyond(world, state, army.faction);
+    for army in state.armies.iter().filter(|a| !a.dissolved) {
         let faction = army.faction;
-        let order = |order| Command { faction, order };
-        let line = front
+        let edge = world
+            .provinces
             .iter()
-            .cycle()
-            .skip(usize::try_from(army.id.0).unwrap())
-            .take(front.len())
-            .find_map(|&c| to_the_sea(world, state, faction, c));
-        commands.push(order(Order::SetFrontLine {
-            army: army.id,
-            provinces: front,
-        }));
-        if let Some(line) = line {
-            commands.push(order(Order::SetOffensiveLines {
-                army: army.id,
-                lines: vec![sim::Stage::line(line)],
-            }));
-        }
-        let executing = if army.id.0 % 2 == 1 {
-            Execution::Offensive
-        } else {
-            Execution::Hold
+            .enumerate()
+            .find_map(|(i, province)| {
+                let p = ProvinceId::from_index(i);
+                if state.controller(p) != Some(faction) {
+                    return None;
+                }
+                province
+                    .edges
+                    .iter()
+                    .map(|e| e.to)
+                    .find(|&q| world.passable(q) && state.controller(q) != Some(faction))
+                    .map(|q| (p, q))
+            });
+        let Some((front, target)) = edge else {
+            continue;
         };
-        commands.push(order(Order::SetExecution {
-            army: army.id,
-            executing,
-            mode: Mode::Aggressive,
-        }));
+        let id = army.id;
+        let start = id.0 % 2 == 1;
+        let mut push = |order| commands.push(Command { faction, order });
+        push(Order::CancelOrders { army: id });
+        for (order_id, task) in (army.last_order_id + 1..).zip([
+            Task::Front(front),
+            Task::destroy(world, &control, faction, target).unwrap(),
+            Task::Occupy(vec![target]),
+        ]) {
+            push(Order::Queue {
+                army: id,
+                order_id,
+                task,
+            });
+        }
+        if start {
+            push(Order::Start { army: id });
+        }
     }
     commands
 }
@@ -218,7 +165,7 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             .collect();
         let mut last = client.clone();
         let (mut sent, mut quiet) = (0, 0);
-        let mut areas = 0;
+        let (mut saw_running, mut saw_waiting) = (false, false);
         for tick in 0..600 {
             let commands = if tick % 150 == 0 {
                 operations(engine.world(), &state)
@@ -227,9 +174,9 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             };
             let result = engine.step(&mut state, &commands);
             if tick % 150 == 0 {
-                assert_eq!(result.rejections, [], "{name}: the lines are taken");
+                assert_eq!(result.rejections, [], "{name}: operations are accepted");
             }
-            areas += state.armies.iter().filter(|a| a.area.is_some()).count();
+            assert_eq!(state.check(engine.world()), Ok(()), "{name}: tick {tick}");
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
                 let own: Vec<ArmyId> = state
@@ -240,6 +187,21 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
                     .collect();
                 let seen: Vec<ArmyId> = current.armies.iter().map(|a| a.id).collect();
                 assert_eq!(seen, own, "{name}: only its own armies");
+                for view in &current.armies {
+                    let army = state.army(view.id).unwrap();
+                    assert_eq!(view.field, army.field);
+                    assert_eq!(view.dissolved, army.dissolved);
+                    assert_eq!(view.parent, army.parent);
+                    assert_eq!(view.destination, army.destination);
+                    assert_eq!(view.pins, army.pins);
+                    assert_eq!(view.sectors, army.sectors);
+                    assert_eq!(view.sweep_lost, army.sweep_lost);
+                    assert_eq!(view.queue, army.queue);
+                    assert_eq!(view.running, army.running);
+                    assert_eq!(view.wait, army.wait);
+                    saw_running |= view.running && view.queue.len() > 1;
+                    saw_waiting |= view.wait == Some(sim::Wait::Start);
+                }
                 for d in current.divisions.iter().filter(|d| d.faction != faction) {
                     assert!(d.own.is_none());
                 }
@@ -264,8 +226,10 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             sent > 0 && quiet > sent,
             "{name}: army records sent {sent}, quiet {quiet}"
         );
-        // 구역(ArmyView.area)도 스냅샷 + 델타로 따라온다. 그 판에 구역이 있었어야 뜻이 있다.
-        assert!(areas > 0, "{name}: no army ever set an area");
+        assert!(
+            saw_running && saw_waiting,
+            "{name}: expected running and pending plans"
+        );
         assert!(
             state
                 .divisions
@@ -274,6 +238,69 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             "{name}: the run used no operations"
         );
     }
+}
+
+/// 야전군의 편성, 수동 지정과 실제 배정, 병력 소진과 해체를 소유 진영만 따라간다.
+#[test]
+fn field_sectors_and_orders_survive_losing_every_division() {
+    let mut engine = Engine::new(sample());
+    let mut state = engine.initial_state(1);
+    let corps = state.armies[0].id;
+    let us = state.armies[0].faction;
+    let them = state.armies[1].faction;
+    let mut client = View::build(engine.world(), &state, us);
+    let enemy = View::build(engine.world(), &state, them);
+    let command = |order| Command { faction: us, order };
+    let result = engine.step(&mut state, &[command(Order::CreateField { army: corps })]);
+    assert!(result.rejections.is_empty());
+    let army = state.armies[0].parent.unwrap();
+    let province = ProvinceId(4); // p05
+    let orders = [
+        Order::Queue {
+            army,
+            order_id: 1,
+            task: Task::Front(province),
+        },
+        Order::AssignSector {
+            army,
+            province,
+            corps: Some(corps),
+        },
+        Order::Start { army },
+    ]
+    .map(command);
+    let result = engine.step(&mut state, &orders);
+    assert!(result.rejections.is_empty());
+    while state.tick < state.army(army).unwrap().ready_tick {
+        engine.step(&mut state, &[]);
+    }
+    let update = |client: &mut View, engine: &Engine, state: &State| {
+        let current = View::build(engine.world(), state, us);
+        client.apply(&Delta::between(client, &current, &[]));
+        assert_eq!(*client, current);
+        let other = View::build(engine.world(), state, them);
+        assert!(Delta::between(&enemy, &other, &[]).armies.is_empty());
+        current.armies.into_iter().find(|a| a.id == army).unwrap()
+    };
+    let field = update(&mut client, &engine, &state);
+    assert!(field.field && !field.dissolved && field.running);
+    assert_eq!(field.pins, [(province, corps)]);
+    assert!(field.sectors.contains(&(province, corps)));
+    assert!(matches!(field.queue.as_slice(), [Mission::Front(_)]));
+    assert_eq!(client.armies[0].parent, Some(army));
+
+    state.divisions.retain(|d| d.faction != us);
+    engine.step(&mut state, &[]);
+    let empty = update(&mut client, &engine, &state);
+    assert_eq!(empty.wait, Some(sim::Wait::NoDivisions));
+    assert_eq!(empty.queue, field.queue);
+    assert_eq!(empty.pins, field.pins);
+    assert!(empty.sectors.is_empty());
+    let result = engine.step(&mut state, &[command(Order::DisbandField { army })]);
+    assert!(result.rejections.is_empty());
+    let dissolved = update(&mut client, &engine, &state);
+    assert!(dissolved.dissolved && dissolved.queue.is_empty());
+    assert_eq!(client.armies[0].parent, None);
 }
 
 /// 다른 진영의 사단은 시야 안에서만 보이고, 보여도 경로·진행도·보급은 없다.
@@ -331,8 +358,41 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             post: None,
             planning: 0,
+            recovering: false,
         }),
     }
+}
+
+/// 적 앞에서 회복을 기다리는 사단은 자기 진영에만 그렇다고 보인다. 같은 칸을 다른 사단이
+/// 공격해 전투가 벌어지고 있어도, 공격하는 사단과 기다리는 사단이 구별된다.
+#[test]
+fn only_the_owner_sees_who_waits_to_attack() {
+    let mut world = grid(4, 1, 2, 0);
+    for (faction, at) in [(0, 1), (0, 1), (1, 2)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.divisions[1].org = 0;
+    let orders = [1, 2].map(|id| Command {
+        faction: ids[0],
+        order: Order::Move {
+            division: DivisionId(id),
+            destination: ProvinceId(2),
+        },
+    });
+    engine.step(&mut state, &orders);
+    let own = View::build(engine.world(), &state, ids[0]);
+    assert!(own.provinces[2].in_battle);
+    let recovering: Vec<_> = own
+        .divisions
+        .iter()
+        .map(|d| d.own.as_ref().map(|o| o.recovering))
+        .collect();
+    assert_eq!(recovering, [Some(false), Some(true), None]);
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    assert!(theirs.divisions[0].own.is_none() && theirs.divisions[1].own.is_none());
 }
 
 /// 같은 틱에 시야 밖으로 나가 죽은 적은 "시야에서 벗어남"으로 알린다. 죽은 곳만 본다.
@@ -392,5 +452,38 @@ fn a_death_out_of_sight_is_not_revealed() {
         let delta = Delta::between(&before, &after, &deaths);
         let got: Vec<RemoveReason> = delta.removed.iter().map(|r| r.reason).collect();
         assert_eq!(got, want, "{name}");
+    }
+}
+
+#[test]
+fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
+    let mut world = grid(8, 2, 2, 0);
+    let create = [0, 1].map(|index| Command {
+        faction: FactionId::from_index(index),
+        order: Order::CreateField {
+            army: sim::testkit::add_army(&mut world, index, "corps"),
+        },
+    });
+    let mut engine = Engine::new(world);
+    for (ours, other) in [(0, 1), (1, 0)] {
+        let player = create[ours].faction;
+        let mut private = engine.initial_state(7);
+        let mut control = private.clone();
+        for commands in [&create[other], &create[ours]] {
+            let out = engine.step(&mut private, std::slice::from_ref(commands));
+            assert!(out.rejections.is_empty());
+            let own = if commands.faction == player {
+                std::slice::from_ref(commands)
+            } else {
+                &[]
+            };
+            engine.step(&mut control, own);
+            private.check(engine.world()).unwrap();
+            let view = View::build(engine.world(), &private, player);
+            assert_eq!(view, View::build(engine.world(), &control, player));
+        }
+        let view = View::build(engine.world(), &private, player);
+        assert_eq!(view.armies[1].name, "제1야전군");
+        assert_eq!(view.armies[0].parent, Some(view.armies[1].id));
     }
 }

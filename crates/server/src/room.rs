@@ -615,6 +615,13 @@ impl Room {
             faction,
             token,
             status: self.status(),
+            pending_army_commands: self
+                .queue
+                .iter()
+                .map(|q| &q.command)
+                .filter(|c| c.faction == faction && c.order.army().is_some())
+                .map(|c| c.order.clone())
+                .collect(),
         };
         self.send(index, welcome);
         self.send(index, Outgoing::Snapshot(view));
@@ -707,7 +714,12 @@ impl Room {
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
-                let checked = self.engine.validate(&self.state, &command);
+                // 같은 틱에 먼저 받은 편성과 작전 명령을 적용한 상태로 확인한다.
+                let checked = self.engine.validate_pending(
+                    &self.state,
+                    &command,
+                    self.queue.iter().map(|queued| &queued.command),
+                );
                 if checked.is_ok() {
                     self.queue.push(Queued {
                         client,

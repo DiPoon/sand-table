@@ -1,360 +1,279 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { ArmyNotice, Execution, ExecutionMode, LineKind, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import {
-  between,
-  cancelCommand,
-  eraseLine,
-  eraseResult,
-  fillAlongShore,
-  fillGap,
-  frontPick,
-  lineAt,
-  MAX_LINE,
-  MAX_OFFENSIVE_LINES,
-  Plans,
-  Stroke,
-  withStage,
-} from "./ops";
-import { type Army, type Stage, StaticInfo, Store } from "./store";
+import { areaHash, designate } from "./area";
+import { CommandSchema, MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { blocked, independent, orderCommand, orderMarkers, Stroke, unmanned } from "./ops";
+import { type Army, Store, StaticInfo, type Task } from "./store";
+import { waitLabel } from "./strings";
 
-// A 4×2 grid, 100 km apart: faction 1 holds x = 0..1, faction 2 holds x = 2..3.
-//   0 1 | 2 3
-//   4 5 | 6 7
-const W = 4;
-const sites = Array.from({ length: 8 }, (_, i) => ({ x: (i % W) * 100, y: Math.floor(i / W) * 100 }));
+// Columns 0–1 are ours. Province 3 is unclaimed land, 9 is water.
+//   0  1 | 2  3  4  5
+//   6  7 | 8  ~ 10 11
+const control = [1, 1, 2, 0, 3, 3, 1, 1, 2, 0, 3, 3];
+const edges: { a: number; b: number }[] = [];
+for (let a = 0; a < control.length; a++) {
+  if (a % 6 < 5) edges.push({ a, b: a + 1 });
+  if (a < 6) edges.push({ a, b: a + 6 });
+}
+const st = new StaticInfo(create(StaticDataSchema, {
+  terrains: [{ passable: true }, { passable: false }],
+  provinces: control.map((_, i) => ({ terrain: i === 9 ? 1 : 0 })),
+  edges,
+  maxQueued: 3,
+}));
+const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
+const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
+const front: Task = { kind: TaskKind.FRONT, provinces: [1] };
+const armyId = 1;
 
-function store(): Store {
-  const edges: { a: number; b: number; distance: bigint }[] = [];
-  for (let i = 0; i < 8; i++) {
-    if (i % W < W - 1) edges.push({ a: i, b: i + 1, distance: 100n });
-    if (i < 4) edges.push({ a: i, b: i + W, distance: 100n });
-  }
-  const s = new Store();
-  s.static = new StaticInfo(
-    create(StaticDataSchema, {
-      terrains: [{ key: "plains", moveCost: 1000n, passable: true }],
-      provinces: sites.map((p, i) => ({ key: `p${i}`, terrain: 0, x: p.x, y: p.y })),
-      edges,
-      factions: [{ key: "a" }, { key: "b" }],
-    }),
-  );
-  s.factionId = 1;
-  s.tick = 10;
-  s.provinces = sites.map((_, i) => ({ controller: i % W < 2 ? 1 : 2, visible: true, inBattle: false }));
-  return s;
+function draw(stroke: Stroke, ...path: number[]) {
+  for (const p of path) stroke.add(p);
+  return stroke.task();
 }
 
-const army = (lines: Partial<Army> = {}): Army => ({
-  id: 1,
-  name: "1st Army",
-  commander: 0,
-  executing: Execution.HOLD,
-  mode: ExecutionMode.BALANCED,
-  readyTick: 0,
-  front: [],
-  stages: [],
-  fallback: [],
-  area: null,
-  notice: ArmyNotice.UNSPECIFIED,
-  ...lines,
-});
-
-const lines = (a: Army) => ({ front: a.front, stages: a.stages, fallback: a.fallback });
-
-/** Offensive-line stages through these provinces. */
-const L = (...ls: number[][]): Stage[] => ls.map((provinces) => ({ kind: "line", provinces }));
-
-/** Draws through these provinces, at their sites. */
-function draw(stroke: Stroke, provinces: number[]) {
-  for (const p of provinces) stroke.add(p, sites[p]);
-  return stroke.finish();
+function makeStore() {
+  const store = new Store();
+  store.static = st;
+  store.factionId = 1;
+  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false }));
+  return store;
 }
 
-describe("the front tool", () => {
-  it("snaps to the border: a contact province is picked, across the border the nearest one, far inside nothing", () => {
-    const s = store();
-    expect(s.isContact(1, 1)).toBe(true);
-    expect(s.isContact(1, 0)).toBe(false);
-    expect(frontPick(s, sites, 1, 1, sites[1])).toBe(1);
-    // Over enemy province 2, near its lower edge: the contact neighbour of 2 is 1.
-    expect(frontPick(s, sites, 1, 2, { x: 200, y: 40 })).toBe(1);
-    // Over 6, the contact neighbour is 5.
-    expect(frontPick(s, sites, 1, 6, sites[6])).toBe(5);
-    // Deep in our own land, and outside the map.
-    expect(frontPick(s, sites, 1, 0, sites[0])).toBe(-1);
-    expect(frontPick(s, sites, 1, -1, sites[0])).toBe(-1);
-    // Far across the border: 3 has no contact neighbour of ours.
-    expect(frontPick(s, sites, 1, 3, sites[3])).toBe(-1);
+function corps(...tasks: Task[]): Army {
+  return {
+    id: armyId, name: "A", commander: 1, readyTick: 0, running: false, wait: Wait.UNSPECIFIED,
+    field: false, dissolved: false, parent: 0, pins: [], sectors: [], sweepLost: false,
+    queue: tasks.map((t) => designate(st, control, 1, t)!),
+    orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
+  };
+}
+
+function click(army: Army, task: Task, orderId?: bigint) {
+  return orderCommand(army, task, designate(st, control, 1, task), orderId);
+}
+
+describe("occupation brush", () => {
+  it("accepts disconnected land of any faction and ignores off-map samples, repeats and water", () => {
+    expect(draw(new Stroke(st, false, 1), 7, 8, 9, -1, 10, 8, 3)).toEqual(occupy(3, 7, 8, 10));
   });
 
-  it("replaces the front, or adds to it when the stroke starts on it or Shift is held", () => {
-    const s = store();
-    const a = army({ front: [1] });
-    const fresh = new Stroke("front", s, sites, 1, 1, lines(a), false);
-    expect(draw(fresh, [5, 0])?.lines.front).toEqual([5]);
-    const onFront = new Stroke("front", s, sites, 1, 1, lines(army({ front: [5] })), false);
-    expect(draw(onFront, [5, 1])?.lines.front).toEqual([1, 5]);
-    const shifted = new Stroke("front", s, sites, 1, 1, lines(army({ front: [1] })), true);
-    const done = draw(shifted, [5]);
-    expect(done?.lines.front).toEqual([1, 5]);
-    expect(done?.cmd).toEqual({ case: "setFrontLine", value: { armyId: 1, provinces: [1, 5] } });
-    // A stroke that picks nothing sends nothing.
-    expect(draw(new Stroke("front", s, sites, 1, 1, lines(a), false), [0, 4])).toBeNull();
+  it("grows in graph steps, never reaching 10 through water 9", () => {
+    expect(draw(new Stroke(st, false, 2), 8)).toEqual(occupy(2, 7, 8));
+    expect(draw(new Stroke(st, false, 3), 8)).toEqual(occupy(1, 2, 3, 6, 7, 8));
+  });
+
+  it("erases exactly the footprint without changing the original list or previous result", () => {
+    const initial = [1, 2, 7, 8, 10];
+    const stroke = new Stroke(st, true, 2, initial);
+    const first = draw(stroke, 8);
+    expect(draw(stroke, 10, 1)).toEqual(occupy());
+    expect(first).toEqual(occupy(1, 10));
+    expect(initial).toEqual([1, 2, 7, 8, 10]);
   });
 });
 
-describe("the offensive tool", () => {
-  it("takes ground in the order drawn, ours too, and replaces the last line stage", () => {
-    const s = store();
-    const a = army({ front: [1, 5], stages: L([2], [3]) });
-    const done = draw(new Stroke("offensive", s, sites, 1, 1, lines(a), false), [1, 2, 6, 5]);
-    expect(done?.lines.stages).toEqual(L([2], [1, 2, 6, 5]));
-    expect(done?.cmd).toEqual({
-      case: "setOffensiveLines",
-      value: {
-        armyId: 1,
-        lines: [
-          { provinces: [2], kind: LineKind.LINE },
-          { provinces: [1, 2, 6, 5], kind: LineKind.LINE },
-        ],
-      },
-    });
-  });
-
-  it("takes a province again unless it is the one just taken: back the same way is the narrowest road", () => {
-    const s = store();
-    const stroke = new Stroke("offensive", s, sites, 1, 1, lines(army({ front: [1] })), false);
-    for (const p of [1, 2, 2, 3, 3, 2, 1]) stroke.add(p, sites[p]);
-    expect(stroke.provinces).toEqual([1, 2, 3, 2, 1]);
-  });
-
-  it("fills a gap with the fewest provinces between", () => {
-    const s = store();
-    const stroke = new Stroke("offensive", s, sites, 1, 1, lines(army({ front: [1] })), false);
-    for (const p of [1, 3]) stroke.add(p, sites[p]);
-    expect(stroke.provinces).toEqual([1, 2, 3]);
-  });
-
-  it("chains a new stage with Shift or the chain switch", () => {
-    const s = store();
-    const a = army({ front: [1, 5], stages: L([2]) });
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(a), true), [3, 7])?.lines.stages).toEqual(L([2], [3, 7]));
-    const none = army({ front: [1] });
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(none), false), [2])?.lines.stages).toEqual(L([2]));
-  });
-
-  it("goes after a pocket instead of replacing it", () => {
-    const s = store();
-    const a = army({ front: [1, 5], stages: [{ kind: "pocket", provinces: [3] }] });
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(a), false), [2])?.lines.stages).toEqual([
-      { kind: "pocket", provinces: [3] },
-      { kind: "line", provinces: [2] },
+describe("overlapping mission markers", () => {
+  it("separates a pocket from a later sweep of the same target and preserves queue positions", () => {
+    const queue = [8, 0].map((p) => designate(st, control, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
+    const province = queue[0].targets[queue[0].targets.length >> 1];
+    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [] });
+    expect(orderMarkers(queue)).toEqual([
+      { province, index: 0, offset: -12 },
+      { province, index: 2, offset: 12 },
     ]);
-  });
-
-  it("sends nothing past eight stages, or past 256 provinces", () => {
-    const s = store();
-    const full = army({ front: [1], stages: L(...Array.from({ length: MAX_OFFENSIVE_LINES }, () => [2])) });
-    const chained = new Stroke("offensive", s, sites, 1, 1, lines(full), true);
-    expect(draw(chained, [3])).toBeNull();
-    expect(chained.stagesFull).toBe(true);
-    // Without chaining it takes the last stage's place.
-    expect(draw(new Stroke("offensive", s, sites, 1, 1, lines(full), false), [3])?.lines.stages?.length).toBe(MAX_OFFENSIVE_LINES);
-    const long = new Stroke("offensive", s, sites, 1, 1, lines(army({ front: [1] })), false);
-    for (let k = 0; k <= MAX_LINE; k++) long.add(k % 2 === 0 ? 1 : 2, sites[1]);
-    expect(long.provinces.length).toBe(MAX_LINE);
-    expect(draw(long, [])).toBeNull();
-    expect(long.tooLong).toBe(true);
+    expect(orderMarkers(queue, 0)).toEqual([{ province, index: 2, offset: 0 }]);
   });
 });
 
-/**
- * A 5×3 grid whose border is the edge of the map (coast). The middle row's
- * inner provinces touch the coast, so they are bridges.
- *   0 1 2 3 4
- *   5 6 7 8 9
- *   10 ...  14
- */
-function shore(): StaticInfo {
-  const w = 5;
-  const n = 15;
-  const edges: { a: number; b: number; distance: bigint }[] = [];
-  for (let i = 0; i < n; i++) {
-    if (i % w < w - 1) edges.push({ a: i, b: i + 1, distance: 100n });
-    if (i + w < n) edges.push({ a: i, b: i + w, distance: 100n });
-  }
-  const coast = (i: number) => i % w === 0 || i % w === w - 1 || i < w || i >= n - w;
-  return new StaticInfo(
-    create(StaticDataSchema, {
-      terrains: [{ key: "plains", moveCost: 1000n, passable: true }],
-      provinces: Array.from({ length: n }, (_, i) => ({ key: `p${i}`, terrain: 0, x: (i % w) * 100, y: Math.floor(i / w) * 100, coast: coast(i) })),
-      edges,
-      factions: [{ key: "a" }, { key: "b" }],
-    }),
-  );
-}
-
-describe("a stroke that leaves the map", () => {
-  it("comes back along the shore, coast before bridges, the smaller IDs first", () => {
-    const st = shore();
-    // From the left edge to the right edge of the middle row: across the bridges is shorter, but
-    // the shore (the top row, by the smaller IDs) costs less.
-    expect(fillAlongShore(st, 5, 9)).toEqual([0, 1, 2, 3, 4]);
-    expect(fillGap(st, 5, 9)).toEqual([6, 7, 8]);
+describe("order identity across ticks and reconnects", () => {
+  it.each([Wait.UNSPECIFIED, Wait.FAILED])("moves an edit with its mission after the predecessor leaves (%i)", (wait) => {
+    const { plans } = makeStore();
+    const before = corps(front, front, occupy(3));
+    const after = { ...before, orderIds: [2n, 3n], queue: before.queue.slice(1), wait };
+    const cmd = click(before, destroy(8), before.orderIds[1]);
+    expect(cmd).toMatchObject({ case: "replaceOrder", value: { orderId: 2n } });
+    plans.sent(1, cmd);
+    expect(plans.orders(before).queue[1].kind).toBe(MissionKind.POCKET);
+    expect(plans.orders(after)).toMatchObject({
+      orderIds: [2n, 3n], lastOrderId: 3n, queue: [{ kind: MissionKind.POCKET }, before.queue[2]], wait,
+    });
+    plans.restore([create(CommandSchema, { cmd })], 10);
+    expect(plans.orders(after).queue[0].kind).toBe(MissionKind.POCKET);
+    expect(plans.orders(after).queue[1]).toBe(before.queue[2]);
   });
 
-  it("is filled along the shore when the pointer went off the map in between", () => {
-    const s = store();
-    s.static = shore();
-    s.provinces = Array.from({ length: 15 }, (_, i) => ({ controller: i % 5 < 2 ? 1 : 2, visible: true, inBattle: false }));
-    const stroke = new Stroke("offensive", s, sites, 1, 1, lines(army({ front: [1] })), false);
-    stroke.add(5, sites[0]);
-    stroke.add(-1, sites[0]); // off the map
-    stroke.add(9, sites[0]);
-    expect(stroke.provinces).toEqual([5, 0, 1, 2, 3, 4, 9]);
-    // Without leaving the map, the fewest provinces.
-    const inside = new Stroke("offensive", s, sites, 1, 1, lines(army({ front: [1] })), false);
-    inside.add(5, sites[0]);
-    inside.add(9, sites[0]);
-    expect(inside.provinces).toEqual([5, 6, 7, 8, 9]);
-  });
-});
-
-describe("stages", () => {
-  it("a pocket always goes after; a ninth stage is refused", () => {
-    const pocket = { kind: "pocket" as const, provinces: [3] };
-    expect(withStage(L([2]), pocket, false)).toEqual([...L([2]), pocket]);
-    expect(withStage(L(...Array.from({ length: MAX_OFFENSIVE_LINES }, () => [2])), pocket, false)).toBeNull();
+  it("never applies a deleted order's edit to a successor or appends it into an empty queue", () => {
+    const { plans } = makeStore();
+    const before = corps(front, front);
+    plans.sent(1, click(before, destroy(8), before.orderIds[0]));
+    for (const next of [corps(), corps(front), corps(front, occupy(3))]) {
+      const after = { ...next, orderIds: next.orderIds.map((id) => id + 1n), lastOrderId: 3n };
+      expect(plans.orders(after)).toEqual(after);
+    }
   });
 
-  it("cancel all is one command for the army", () => {
-    expect(cancelCommand(3)).toEqual({ case: "cancelOrders", value: { armyId: 3 } });
+  it("keeps predicted IDs exact through consecutive strokes, rejected inserts and cancellation", () => {
+    const { plans } = makeStore();
+    const start = 2n ** 63n + 1n;
+    const army = { ...corps(), lastOrderId: start };
+    plans.sent(1, click(army, front));
+    const area = click(plans.orders(army), occupy(2));
+    plans.sent(2, area);
+    const id = area.value.orderId;
+    expect(id).toBe(start + 2n);
+    plans.sent(3, click(plans.orders(army), occupy(2, 3), id));
+    plans.sent(4, click(plans.orders(army), occupy(3), id));
+    expect(plans.orders(army)).toMatchObject({
+      orderIds: [start + 1n, id], lastOrderId: id, queue: [{ kind: MissionKind.FRONT }, { targets: [3] }],
+    });
+    plans.rejected(1);
+    expect(plans.orders(army)).toEqual(army); // insertion 2 and edits 3, 4 cannot slide into its place
+    plans.sent(5, click(plans.orders(army), front));
+    expect(plans.orders(army).orderIds).toEqual([start + 1n]);
+    plans.sent(6, { case: "cancelOrders", value: { armyId } });
+    expect(plans.orders(army)).toMatchObject({ queue: [], orderIds: [], lastOrderId: start + 1n });
+    plans.sent(7, click(plans.orders(army), front));
+    expect(plans.orders(army).orderIds).toEqual([id]);
+    expect(plans.orders(army).queue[0].kind).toBe(MissionKind.FRONT);
   });
 
-  it("the eraser's click takes a pocket off too", () => {
-    const a = army({ front: [1, 5], stages: [{ kind: "line", provinces: [2] }, { kind: "pocket", provinces: [7] }] });
-    const hit = lineAt(sites[7], lines(a), (p) => sites[p], 12);
-    expect(hit).toEqual({ kind: "offensive", index: 1 });
-    expect(eraseLine(1, lines(a), hit)?.lines.stages).toEqual(L([2]));
-  });
-});
-
-describe("the fallback and erase tools", () => {
-  it("draws a fallback line on our own ground", () => {
-    const s = store();
-    const done = draw(new Stroke("fallback", s, sites, 1, 1, lines(army()), false), [0, 4, 5, 6]);
-    expect(done?.lines.fallback).toEqual([0, 4, 5]);
+  it("sends only destruction tasks with the exact clicked kind and territory and target lists hashed", () => {
+    const army = corps(front);
+    for (const task of [front, occupy(8), occupy()]) expect(click(army, task, 1n).value.task).toEqual(task);
+    for (const task of [destroy(8), destroy(0)]) {
+      const mission = designate(st, control, 1, task)!;
+      for (const editing of [undefined, 1n]) expect(click(army, task, editing).value.task).toEqual({
+        ...task, expectedKind: mission.kind, areaHash: areaHash(mission),
+      });
+      expect(task).toEqual(destroy(task.provinces[0]));
+    }
   });
 
-  it("erases the front under the stroke, and a line under a click", () => {
-    const s = store();
-    const a = army({ front: [1, 5], stages: L([2], [3, 7]), fallback: [0, 4] });
-    expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [5])?.lines.front).toEqual([1]);
-    expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [0])).toBeNull();
-    // Across the border the eraser does not snap to the front: over province 2 (just in front of
-    // front cell 1) it takes nothing off the front.
-    expect(draw(new Stroke("erase", s, sites, 1, 1, lines(a), false), [2, 6])).toBeNull();
-    const toScreen = (p: number) => sites[p];
-    const second = lineAt({ x: 305, y: 50 }, lines(a), toScreen, 12);
-    expect(second).toEqual({ kind: "offensive", index: 1 });
-    expect(eraseLine(1, lines(a), second)?.lines.stages).toEqual(L([2]));
-    const back = lineAt({ x: 4, y: 60 }, lines(a), toScreen, 12);
-    expect(eraseLine(1, lines(a), back)?.lines.fallback).toEqual([]);
-    expect(lineAt({ x: 150, y: 150 }, lines(a), toScreen, 12)).toBeNull();
+  it("never reinterprets a destruction click if the kind or the area changes on reconnect", () => {
+    const store = makeStore();
+    const army = corps(front);
+    const cmd = click(army, destroy(8), 1n);
+    const restored = create(CommandSchema, { cmd });
+    store.plans.sent(1, cmd);
+    const original = store.plans.orders(army);
+    store.provinces[3].controller = 1; // the pocket shrinks but remains a pocket
+    expect(store.plans.orders(army)).toEqual(original);
+    store.plans.restore([restored], 10);
+    expect(store.plans.orders(army)).toEqual(army);
+    store.provinces[3].controller = control[3];
+    const changed = { ...cmd.value.task, expectedKind: MissionKind.MAINLAND };
+    store.plans.restore([create(CommandSchema, { cmd: { ...cmd, value: { ...cmd.value, task: changed } } })], 10);
+    expect(store.plans.orders(army)).toEqual(army);
+    store.plans.restore([restored], 10);
+    expect(store.plans.orders(army)).toEqual(original);
   });
 });
 
-describe("the eraser's click and drag", () => {
-  const toScreen = (p: number) => sites[p];
-  /** An eraser stroke through these provinces (at their sites), ending at the last one, having moved this far. */
-  function erase(a: Army, provinces: number[], moved: number) {
-    const s = store();
-    const stroke = new Stroke("erase", s, sites, 1, 1, lines(a), false);
-    for (const p of provinces) stroke.add(p, sites[p]);
-    const end = sites[provinces[provinces.length - 1]];
-    return eraseResult(stroke, lines(a), lineAt(end, lines(a), toScreen, 12), moved);
-  }
-
-  it("a click on the first offensive line, just in front of the front, removes that line and keeps the front", () => {
-    const a = army({ front: [1, 5], stages: L([2, 6]) });
-    expect(erase(a, [2], 0)?.lines).toEqual({ stages: [] });
+describe("pending organization commands", () => {
+  it("distinguishes partial direct movement from blocked mission paths", () => {
+    expect(waitLabel(Wait.PARTIAL)).toContain("회복 중");
+    expect(waitLabel(Wait.RECOVERING)).toContain("회복 중");
+    expect(waitLabel(Wait.PARTIAL, MissionKind.FRONT)).toContain("나머지 경로 차단");
   });
 
-  it("a click on a fallback line over front cells removes the line, not the cell", () => {
-    const a = army({ front: [1, 5], fallback: [1, 5] });
-    expect(erase(a, [1], 0)?.lines).toEqual({ fallback: [] });
-    // Also when the tap slid a little.
-    expect(erase(a, [1], 15)?.lines).toEqual({ fallback: [] });
+  it("distinguishes retreats from a sweep with nothing to do", () => {
+    expect(waitLabel(Wait.NO_TARGETS, MissionKind.SWEEP)).toContain("포위 지역 없음");
+    for (const kind of [MissionKind.POCKET, MissionKind.MAINLAND]) {
+      expect(waitLabel(Wait.NO_TARGETS, kind)).toContain("후퇴 중");
+      expect(waitLabel(Wait.PAUSED, kind)).toContain("중지");
+    }
   });
 
-  it("a click where there is no line takes the front cell under it", () => {
-    const a = army({ front: [1, 5] });
-    expect(erase(a, [5], 0)?.lines).toEqual({ front: [1] });
+  it("uses actual public control across countries and unclaimed land without assuming a capital", () => {
+    const store = makeStore();
+    const army = corps();
+    const { plans } = store;
+    plans.sent(1, click(army, destroy(8)));
+    plans.sent(2, click(plans.orders(army), front));
+    const out = plans.orders(army);
+    expect(out.queue[0]).toMatchObject({ kind: MissionKind.POCKET, targets: [2, 3, 4, 5, 8, 10, 11] });
+    expect(out.queue[1].borders).toEqual([{ friendly: 1, hostile: 2 }, { friendly: 7, hostile: 8 }]);
+    expect(out.wait).toBe(Wait.START);
+    expect(out.running).toBe(false);
+    expect(out.orderIds).toEqual([1n, 2n]);
+    expect(army.queue).toEqual([]);
+    expect(army.orderIds).toEqual([]);
+    expect(store.provinces.map((p) => p.controller)).toEqual(control);
   });
 
-  it("a tap that jitters more than a click still removes the line under it", () => {
-    const a = army({ front: [1, 5], stages: L([2], [3, 7]) });
-    expect(erase(a, [2], 6)?.lines).toEqual({ stages: L([3, 7]) });
-    expect(erase(a, [3], 12)?.lines).toEqual({ stages: L([2]) });
-    // Even on the first line, right in front of the front: the front stays whole.
-    expect(erase(a, [2], 12)?.lines).toEqual({ stages: L([3, 7]) });
+  it("keeps editing, starting, stopping and erasing distinct", () => {
+    const { plans } = makeStore();
+    const army = corps();
+    plans.sent(1, click(army, occupy(1, 2)));
+    plans.sent(2, { case: "startOperations", value: { armyId } });
+    plans.sent(3, click(plans.orders(army), occupy(1, 3), 1n));
+    expect(plans.orders(army)).toMatchObject({ running: true, queue: [{ targets: [1, 3] }] });
+    plans.sent(4, { case: "stopOperations", value: { armyId } });
+    plans.sent(5, click(plans.orders(army), occupy(1), 1n));
+    expect(plans.orders(army)).toMatchObject({ running: false, wait: Wait.PAUSED, queue: [{ targets: [1] }] });
+    plans.sent(6, click(plans.orders(army), occupy(), 1n));
+    expect(independent(plans.orders(army))).toBe(false);
+    expect(plans.orders(army)).toMatchObject({ orderIds: [], lastOrderId: 1n });
+    expect(click(plans.orders(army), front).value.orderId).toBe(2n);
   });
 
-  it("a drag along the front takes the cells it passed over, and nothing from across the border", () => {
-    const a = army({ front: [1, 5], stages: L([2, 6]) });
-    expect(erase(a, [1, 5], 100)?.lines).toEqual({ front: [] });
-    // Across the border (over the offensive line) it takes no front cell, and a long drag that
-    // missed the front erases nothing, not the line it happened to end on.
-    expect(erase(a, [2, 6], 100)).toBeNull();
-    expect(erase(a, [2, 6], 20)?.lines).toEqual({ stages: [] });
-  });
-});
-
-describe("a fast pointer", () => {
-  it("is followed through every point between two events", () => {
-    const pts = between({ x: 0, y: 0 }, { x: 100, y: 0 }, 25);
-    expect(pts.map((p) => p.x)).toEqual([25, 50, 75, 100]);
-  });
-});
-
-describe("a front too long for a command", () => {
-  it("is not cut down: nothing is sent", () => {
-    const s = store();
-    const big = Array.from({ length: MAX_LINE + 1 }, (_, i) => 100 + i);
-    const stroke = new Stroke("front", s, sites, 1, 1, lines(army({ front: big })), true);
-    expect(draw(stroke, [1])).toBeNull();
-    expect(stroke.tooLong).toBe(true);
-  });
-});
-
-describe("plans", () => {
-  it("lay what was sent over the view until its tick has passed, and forget refusals", () => {
-    const plans = new Plans();
-    const a = army({ front: [1] });
-    plans.sent(7, 1, { lines: { front: [1, 5] } });
-    plans.sent(8, 1, { orders: { executing: Execution.OFFENSIVE } });
-    expect(plans.lines(a).front).toEqual([1, 5]);
-    expect(plans.orders(a).executing).toBe(Execution.OFFENSIVE);
-    expect(plans.waiting(1)).toBe(true);
-    plans.accepted(7, 12);
-    plans.reached(11);
-    expect(plans.lines(a).front).toEqual([1, 5]);
+  it("retains later commands when one is rejected and retires each at its own apply tick", () => {
+    const { plans } = makeStore();
+    const army = corps();
+    plans.sent(1, click(army, front));
+    plans.sent(2, { case: "startOperations", value: { armyId } });
+    plans.sent(3, { case: "setCommander", value: { armyId, commander: 3 } });
+    plans.accepted(1, 12);
+    plans.accepted(3, 13);
+    expect(plans.rejected(2)).toBe(true);
+    expect(plans.orders(army)).toMatchObject({ running: false, commander: 3, wait: Wait.START });
     plans.reached(12);
-    expect(plans.lines(a).front).toEqual([1]);
-    expect(plans.rejected(8)).toEqual({ army: 1, lines: undefined });
-    expect(plans.rejected(8)).toBeNull();
-    expect(plans.orders(a).executing).toBe(Execution.HOLD);
-    expect(plans.waiting(1)).toBe(false);
+    expect(plans.orders(army)).toMatchObject({ commander: 3, queue: [] });
+    plans.reached(13);
+    expect(plans.orders(army)).toBe(army);
   });
 
-  it("build a second stroke on the first one, not on the view", () => {
-    const s = store();
-    const plans = new Plans();
-    const a = army({ front: [1, 5], stages: L([2]) });
-    const first = draw(new Stroke("offensive", s, sites, 1, 1, plans.lines(a), true), [3]);
-    plans.sent(1, 1, { lines: first!.lines });
-    const second = draw(new Stroke("offensive", s, sites, 1, 1, plans.lines(a), true), [7]);
-    expect(second?.lines.stages).toEqual(L([2], [3], [7]));
+  it("rejects a conflicting replacement and allows erasure of the queued area only", () => {
+    const { plans } = makeStore();
+    const army = { ...corps(front, occupy(3)), running: true };
+    plans.sent(1, click(army, occupy(2), 1n));
+    expect(plans.orders(army)).toEqual(army);
+    plans.sent(2, click(army, occupy(), 2n));
+    expect(plans.orders(army)).toMatchObject({ running: true, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
+    plans.sent(3, { case: "moveArmy", value: { armyId, destination: 0 } });
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, queue: [], orderIds: [], lastOrderId: 2n });
+    expect(independent(plans.orders(army))).toBe(true);
+    expect(army.queue).toHaveLength(2);
+  });
+
+  it.each([Wait.FAILED, Wait.PAUSED])("keeps blocked corps unavailable even with an empty queue (%i)", (wait) => {
+    const { plans } = makeStore();
+    const army = { ...corps(), wait };
+    expect(blocked(army) && independent(army)).toBe(true);
+    plans.sent(1, { case: "startOperations", value: { armyId } });
+    expect(independent(plans.orders(army))).toBe(false);
+  });
+
+  it("tracks formation changes without guessing the server's next field ID", () => {
+    const store = makeStore();
+    const { plans } = store;
+    const army = corps();
+    const field = { ...corps(front), id: 3, field: true };
+    plans.sent(1, { case: "createField", value: { armyId } });
+    expect(plans.creating(1)).toBe(true);
+    expect(plans.orders(army).parent).toBe(0);
+    plans.rejected(1);
+    plans.sent(2, { case: "attachCorps", value: { armyId, field: 3 } });
+    plans.sent(3, { case: "assignSector", value: { armyId: 3, province: 7, corps: 1 } });
+    expect(plans.orders(army).parent).toBe(3);
+    expect(plans.orders(field).pins).toEqual([{ province: 7, corps: 1 }]);
+    expect(unmanned(store, field)).toEqual(new Set([1, 7]));
+    plans.sent(4, { case: "attachCorps", value: { armyId, field: 0 } });
+    expect(plans.orders(field).pins).toEqual([]);
+    plans.rejected(4);
+    plans.sent(5, { case: "disbandField", value: { armyId: 3 } });
+    expect(plans.orders(army).parent).toBe(0);
+    expect(plans.orders(field).dissolved).toBe(true);
+    expect(field.dissolved).toBe(false);
   });
 });

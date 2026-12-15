@@ -22,6 +22,7 @@ export interface InputHandlers {
   strokeStart?(p: Point, shift: boolean): void;
   strokeMove?(p: Point): void;
   strokeEnd?(p: Point): void;
+  strokeCancel?(): void;
 }
 
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
@@ -35,7 +36,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 && e.button !== 1) return;
+    if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing };
@@ -77,8 +78,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const cancel = (e: PointerEvent) => {
-    // A cancelled drawing stroke (the browser took the touch) still ends: what was drawn is kept.
-    if (press?.drawing && press.id === e.pointerId) h.strokeEnd?.(local(e));
+    if (press?.id !== e.pointerId) return;
+    if (press.drawing) h.strokeCancel?.();
     press = null;
     canvas.style.cursor = "";
   };
@@ -102,7 +103,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;

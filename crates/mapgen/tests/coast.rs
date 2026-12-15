@@ -1,8 +1,4 @@
-//! 생성 맵의 해안과 공세선(attack-lines-plan.md §5.4, §6의 C2).
-//!
-//! 생성기의 이웃은 경계가 아주 짧은 두 칸을 이웃으로 치지 않아, 해안 칸만으로는 바닷가가 한
-//! 줄로 이어지지 않는다. 닫는 길은 그 틈을 다리 칸(해안과 맞닿은 육지)으로 건넌다. 그래서
-//! 해안 칸과 다리 칸이 함께 한 덩어리여야 바닷가까지 그은 선이 닫힌다.
+//! 생성 맵의 해안 연결과 해안까지의 점령 목표 검사.
 
 #![allow(clippy::unwrap_used)]
 
@@ -11,8 +7,9 @@ mod common;
 use std::collections::VecDeque;
 
 use mapgen::Options;
-use sim::area::{self, Lumps};
+use sim::objectives::designate;
 use sim::{FactionId, ProvinceId, World};
+use sim::{Mission, Task};
 
 #[test]
 fn coast_and_bridges_are_one_piece() {
@@ -80,11 +77,9 @@ fn to_the_sea(world: &World, us: FactionId, from: ProvinceId) -> Option<Vec<Prov
     None
 }
 
-/// 시드 1의 생성 맵에서, 두 진영의 접촉 프로빈스마다 가장 가까운 적의 바닷가까지 그은 선이
-/// 모두 닫히고, 구역에 적의 수도가 들지 않으며, 구역을 차지한 뒤 적의 수도와 끊기는 적의 칸이
-/// 없다(계획서 부록 A: 첫째 진영 35개, 둘째 진영 34개).
+/// 실제 생성 지도에서 국경부터 바다까지의 좁은 돌파와 본토 전체 채우기를 검증한다.
 #[test]
-fn lines_to_the_sea_close_on_the_generated_map() {
+fn targets_to_the_sea_are_valid_on_the_generated_map() {
     let world = data::load(&common::data_dir(), "generated").unwrap();
     let mut counts = Vec::new();
     for index in 0..world.factions.len() {
@@ -93,56 +88,26 @@ fn lines_to_the_sea_close_on_the_generated_map() {
         let mut count = 0;
         for p in 0..world.provinces.len() {
             let from = ProvinceId::from_index(p);
-            let contact = control[p] == Some(us)
-                && world
-                    .province(from)
-                    .edges
-                    .iter()
-                    .any(|e| world.passable(e.to) && control[e.to.index()] != Some(us));
-            if !contact {
+            if control[p] != Some(us) {
                 continue;
             }
             let Some(line) = to_the_sea(&world, us, from) else {
                 continue;
             };
+            let Some(Mission::Front(edges)) = designate(&world, control, us, &Task::Front(from))
+            else {
+                panic!("expected a border")
+            };
+            assert_eq!(edges.len(), 68);
+            assert!(designate(&world, control, us, &Task::Occupy(line[1..].to_vec())).is_some());
+            let task = Task::destroy(&world, control, us, line[1]).unwrap();
+            let Some(Mission::Mainland(fill)) = designate(&world, control, us, &task) else {
+                panic!("expected a mainland")
+            };
+            assert!(fill.len() > 256);
             count += 1;
-            assert_eq!(
-                area::check_line(&world, control, us, &line),
-                Ok(()),
-                "{}: {line:?}",
-                world.province(from).key
-            );
-            assert!(
-                area::closing_path(&world, control, us, &line).is_some(),
-                "{}",
-                world.province(from).key
-            );
-            let taken = area::line_area(&world, control, us, &line);
-            let capitals: Vec<ProvinceId> = world
-                .factions
-                .iter()
-                .enumerate()
-                .filter(|&(f, _)| f != index)
-                .filter_map(|(_, f)| f.capital)
-                .collect();
-            assert!(taken.iter().all(|p| !capitals.contains(p)));
-            let mut after = control.clone();
-            for q in &taken {
-                after[q.index()] = Some(us);
-            }
-            let lumps = Lumps::new(&world, &after, us);
-            let cut: Vec<&str> = (0..world.provinces.len())
-                .map(ProvinceId::from_index)
-                .filter(|&q| lumps.trapped(q))
-                .map(|q| world.province(q).key.as_str())
-                .collect();
-            assert!(
-                cut.is_empty(),
-                "{}: cut off {cut:?}",
-                world.province(from).key
-            );
         }
         counts.push(count);
     }
-    assert_eq!(counts, [35, 34]);
+    assert_eq!(counts, [34, 35]);
 }

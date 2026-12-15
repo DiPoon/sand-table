@@ -125,8 +125,8 @@ impl Record {
         let tick = d.u64().ok()?;
         let record = match kind {
             COMMANDS => {
-                // 명령 하나는 10바이트다: 진영 1, 종류 1, 사단 4, 목적지 4.
-                let count = d.read_len(10).ok()?;
+                // 가장 짧은 실행·초기화 명령은 진영 1, 종류 1, 군단 4바이트다.
+                let count = d.read_len(6).ok()?;
                 let commands = (0..count)
                     .map(|_| Command::decode(&mut d))
                     .collect::<Result<Vec<_>, _>>()
@@ -228,6 +228,14 @@ fn split_header<'a>(path: &Path, bytes: &'a [u8]) -> Result<(Header, &'a [u8]), 
 pub fn read_log(path: &Path) -> Result<LogContents, PersistError> {
     let bytes = fs::read(path).map_err(|e| PersistError::io(path, e))?;
     let (header, mut rest) = split_header(path, &bytes)?;
+    // 구버전 명령의 본문은 현재 인코딩으로 읽을 수 없다. open이 정상 레코드를
+    // 잘린 꼬리로 처리해 버리기 전에 거부한다. 헤더만 읽는 read_header는 허용한다.
+    if header.sim_version != sim::SIM_VERSION {
+        return Err(PersistError::SimVersion {
+            log: header.sim_version,
+            build: sim::SIM_VERSION,
+        });
+    }
     let mut records = Vec::new();
     while !rest.is_empty() {
         let Some((record, next)) = read_record(rest) else {

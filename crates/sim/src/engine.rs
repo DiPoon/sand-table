@@ -5,15 +5,16 @@ use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
-use crate::front::{self, Capture, FrontScratch};
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
+use crate::lifecycle;
 use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
+use crate::orders;
 use crate::path::Pathfinder;
 use crate::recovery;
 use crate::reinforce;
-use crate::state::{Army, Division, Execution, FactionState, Mode, ProvinceState, State};
+use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, State};
 use crate::supply::{self, SupplyMap};
 use crate::world::World;
 
@@ -29,9 +30,6 @@ pub struct Engine {
     supply: SupplyMap,
     combat: CombatScratch,
     operations: OperationsScratch,
-    fronts: FrontScratch,
-    /// 이번 틱의 이동 단계에서 통제자가 바뀐 프로빈스.
-    captures: Vec<Capture>,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -41,8 +39,8 @@ enum Accepted {
         division: usize,
         path: VecDeque<ProvinceId>,
     },
-    /// 군에 내린 명령. 명령 그대로 [`operations::apply`]가 적용한다.
-    Operation,
+    /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
+    Operation(Vec<Army>),
 }
 
 impl Engine {
@@ -56,8 +54,6 @@ impl Engine {
             supply: SupplyMap::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             operations: OperationsScratch::new(),
-            fronts: FrontScratch::new(provinces, factions),
-            captures: Vec::new(),
             world,
         }
     }
@@ -68,7 +64,7 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군은 전선 지키기, 균형으로 시작하고 선이 없다. 사단은 최대 병력으로 시작하고,
+    /// 받는다. 군단에는 처음에 명령이 없다. 사단은 최대 병력으로 시작하고,
     /// 진영의 예비 병력은 시나리오에 적힌 값이다(사단을 채운 몫을 빼지 않는다).
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
@@ -102,6 +98,7 @@ impl Engine {
                     progress: 0,
                     army: init.army,
                     post: None,
+                    assignment: Assignment::Idle,
                     planning: 0,
                 }
             })
@@ -110,21 +107,15 @@ impl Engine {
             .armies
             .iter()
             .enumerate()
-            .map(|(index, init)| Army {
-                id: ArmyId::from_index(index),
-                faction: init.faction,
-                name: init.name.clone(),
-                commander: init.commander,
-                executing: Execution::Hold,
-                mode: Mode::Balanced,
-                ready_tick: 0,
-                redeploy: false,
-                front: Vec::new(),
-                stages: Vec::new(),
-                fallback: Vec::new(),
-                area: None,
-                halt: false,
-                notice: None,
+            .map(|(index, init)| {
+                let mut army = Army::new(
+                    ArmyId::from_index(index),
+                    init.faction,
+                    init.name.clone(),
+                    false,
+                );
+                army.commander = init.commander;
+                army
             })
             .collect();
         let factions = world
@@ -158,6 +149,28 @@ impl Engine {
         self.check(state, command).map(|_| ())
     }
 
+    /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 현 위치를 기준으로 한다.
+    pub fn validate_pending<'a>(
+        &mut self,
+        state: &State,
+        command: &Command,
+        pending: impl Iterator<Item = &'a Command>,
+    ) -> Result<(), RejectReason> {
+        if command.order.army().is_none() {
+            return self.validate(state, command);
+        }
+        orders::check(
+            &self.world,
+            state,
+            command.faction,
+            &command.order,
+            pending
+                .filter(|c| c.faction == command.faction)
+                .map(|c| &c.order),
+        )
+        .map(|_| ())
+    }
+
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
     fn check(&mut self, state: &State, command: &Command) -> Result<Accepted, RejectReason> {
         match &command.order {
@@ -165,8 +178,14 @@ impl Engine {
                 division,
                 destination,
             } => self.check_move(state, command.faction, division, destination),
-            order => operations::check(&self.world, state, command.faction, order)
-                .map(|()| Accepted::Operation),
+            order => orders::check(
+                &self.world,
+                state,
+                command.faction,
+                order,
+                core::iter::empty(),
+            )
+            .map(Accepted::Operation),
         }
     }
 
@@ -201,7 +220,13 @@ impl Engine {
         }
         let path = self
             .pathfinder
-            .find(&self.world, d.location, destination)
+            .find_direct(
+                &self.world,
+                &state.provinces,
+                faction,
+                d.location,
+                destination,
+            )
             .ok_or(RejectReason::NoPath)?;
         Ok(Accepted::Move {
             division: index,
@@ -224,26 +249,36 @@ impl Engine {
             match self.check(state, command) {
                 Err(reason) => result.rejections.push(Rejection { index, reason }),
                 Ok(Accepted::Move { division, path }) => {
-                    apply_move(&mut state.divisions[division], path);
+                    let d = &mut state.divisions[division];
+                    if let Some(index) = d.army.and_then(ArmyId::index) {
+                        state.armies[index].redeploy = true;
+                    }
+                    d.post = None;
+                    d.assignment = if path.is_empty() {
+                        Assignment::Idle
+                    } else {
+                        Assignment::Manual
+                    };
+                    apply_move(d, path);
                 }
-                Ok(Accepted::Operation) => operations::apply(&self.world, state, &command.order),
+                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, &command.order),
             }
         }
 
         // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
+        lifecycle::advance_orders(state);
+        self.occupancy.recount(state);
         operations::deploy(
             &self.world,
             state,
             &mut self.operations,
             &mut self.pathfinder,
+            &self.occupancy,
         );
 
         // 2.3 이동과 점령, 2.3a 전선
-        self.occupancy.recount(state);
-        movement::run(&self.world, state, &mut self.occupancy, &mut self.captures);
-        self.captures.sort_unstable();
-        front::follow(&self.world, state, &self.captures, &mut self.fronts);
-        operations::end_stages(&self.world, state, &self.captures);
+        movement::run(&self.world, state, &mut self.occupancy);
+        lifecycle::settle(state);
 
         // 2.4 ~ 2.6
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);
@@ -257,7 +292,7 @@ impl Engine {
         recovery::run(&self.world, state);
 
         // 2.6a 계획 보너스
-        operations::planning(&self.world, state, &self.operations);
+        operations::planning(&self.world, state, &self.operations, &self.occupancy);
 
         // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
         // 사단은 되살아나지 않는다.
@@ -265,12 +300,12 @@ impl Engine {
             reinforce::run(&self.world, state);
         }
 
-        operations::mark_losses(state);
+        operations::mark_losses(&self.world, state, &self.occupancy);
         remove_dead(state, &mut result.deaths);
         result
     }
 
-    /// 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나, `from`과
+    /// 통제권을 보지 않고 가장 싼 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나, `from`과
     /// `to`가 같거나, 둘 가운데 하나가 이 세계에 없는 번호면 `None`이다.
     pub fn find_path(&mut self, from: ProvinceId, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
         // 와이어에서 온 번호일 수 있다(`ProvinceId`의 설명). 범위 밖이면 경로가 없는 것이다.

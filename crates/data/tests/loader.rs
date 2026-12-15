@@ -114,6 +114,7 @@ fn armies_and_commanders() {
     // 진영은 키의 사전순이라 east가 1, west가 2다.
     assert_eq!(armies, [("wa", 2, Some(1)), ("ea", 1, None)]);
     assert_eq!(w.initial_divisions[0].army, Some(sim::ArmyId(1)));
+    assert_eq!(w.rules.operations.max_queued, 3);
     assert_eq!(w.rules.operations.army_size, 20);
     assert_eq!(w.rules.operations.modes[2].min_org, 400);
 
@@ -484,6 +485,14 @@ fn bad_maps_and_scenarios_are_refused() {
 }
 
 #[test]
+fn queued_task_limit_distinguishes_missing_and_zero() {
+    for (setting, expected) in [("", 3), ("max_queued: 0", 0), ("max_queued: 16", 16)] {
+        let world = load_with_rules("rules.yaml", "max_queued: 3", setting).unwrap();
+        assert_eq!(world.rules.operations.max_queued, expected);
+    }
+}
+
+#[test]
 fn bad_rules_are_refused() {
     let cases = [
         (
@@ -511,6 +520,18 @@ fn bad_rules_are_refused() {
             r#"unit type "infantry": speed = 0 out of range"#,
         ),
         ("units.yaml", "width: 20", "widht: 20", "unknown field"),
+        (
+            "rules.yaml",
+            "max_queued: 3",
+            "max_queued: -1",
+            "operations.max_queued = -1 out of range",
+        ),
+        (
+            "rules.yaml",
+            "max_queued: 3",
+            "max_queued: 17",
+            "operations.max_queued = 17 out of range",
+        ),
         (
             "rules.yaml",
             "army_size: 20",

@@ -27,7 +27,7 @@ impl Map {
             self.seed,
             self.land,
             self.factions.len(),
-            self.spacing
+            self.geometry.spacing
         );
         let dir = clean(dir);
         if dir != clean(Path::new(DEFAULT_DATA)) {
@@ -46,12 +46,20 @@ impl Map {
         // String에 쓰는 `write!`는 실패하지 않는다. 그래서 결과를 버린다(`let _ =`).
         let _ = writeln!(
             out,
-            "# {} provinces ({land} land), {} states. Coordinates and distances are km.\n",
+            "# {} provinces ({land} land), {} states. Positions and distances in km, vertices in 1/1024 km.\n",
             self.provinces.len(),
             self.states.len()
         );
-        out.push_str("provinces:\n");
-        for p in &self.provinces {
+        let _ = writeln!(
+            out,
+            "geometry:\n  spacing: {}\n  vertices:",
+            self.geometry.spacing
+        );
+        for [x, y] in &self.geometry.vertices {
+            let _ = writeln!(out, "    - [{x}, {y}]");
+        }
+        out.push_str("\nprovinces:\n");
+        for (i, p) in self.provinces.iter().enumerate() {
             let _ = write!(
                 out,
                 "  - {{id: {}, name: {}, terrain: {}, pos: [{}, {}]",
@@ -61,6 +69,14 @@ impl Map {
                 p.at.x,
                 p.at.y
             );
+            out.push_str(", polygon: [");
+            for (k, vertex) in self.geometry.polygons[i].iter().enumerate() {
+                if k != 0 {
+                    out.push_str(", ");
+                }
+                let _ = write!(out, "{vertex}");
+            }
+            out.push(']');
             if let Some(s) = p.state {
                 let _ = write!(out, ", state: {}", self.states[s].key);
             }

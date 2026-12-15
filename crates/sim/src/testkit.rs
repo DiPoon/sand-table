@@ -28,6 +28,7 @@ pub fn sample_rules() -> Rules {
         max_reduction: 800,
         min_supply_effect: 400,
         extra_direction_width: 500,
+        min_advance_org: 250,
         supply_full_range: 80,
         supply_max_range: 240,
         attrition: 20,
@@ -40,6 +41,7 @@ pub fn sample_rules() -> Rules {
 /// 샘플 데이터의 작전 상수(operations-plan.md §5.1).
 pub fn sample_operations() -> OperationRules {
     OperationRules {
+        max_queued: 3,
         army_size: 20,
         order_delay: 4,
         planning_max: 250,
@@ -166,6 +168,7 @@ pub fn empty_world(scenario: &str) -> World {
         terrains: Vec::from([plains()]),
         unit_types: Vec::from([infantry()]),
         provinces: Vec::new(),
+        geometry: None,
         regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),

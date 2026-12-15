@@ -20,12 +20,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::id::ProvinceId;
+use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::occupancy::Occupancy;
-use crate::operations::OperationsScratch;
+use crate::operations::{self, OperationsScratch};
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
-use crate::state::{Division, ProvinceState, Role, State};
+use crate::state::{Army, Assignment, Division, ProvinceState, Role, State};
 use crate::world::World;
 
 /// 전투 단계의 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -143,6 +143,70 @@ fn is_attacker(occupancy: &Occupancy, division: &Division) -> bool {
             .is_some_and(|next| occupancy.hostile_to(next, division.faction))
 }
 
+/// 조직력이 최대 조직력의 몇 ‰인가(버림).
+pub(crate) fn org_permille(world: &World, division: &Division) -> i64 {
+    i64::from(division.org) * 1000 / i64::from(world.unit_type(division.unit_type).max_org)
+}
+
+/// 적을 새로 공격하거나 적지에 새로 들어갈 수 있는가(rules.md §2 "나아갈 조직력").
+///
+/// 어느 명령이든 최소 조직력이 있어야 한다. 집결 중에 공격이 끊긴 사단은 군단장의 문턱까지
+/// 회복해 `Recovering`이 풀려야 다시 나선다.
+fn is_fit(world: &World, division: &Division) -> bool {
+    division.assignment != Assignment::Recovering
+        && org_permille(world, division) >= world.rules.min_advance_org
+}
+
+/// 다음 프로빈스가 적지이고, 거기로 들어가기 시작할 조직력이 없는가.
+///
+/// 진행도가 있으면 이미 들어가기 시작한 것이라 막지 않는다. 기다리는 사단의 진행도는 0에
+/// 묶이고 공격에 든 사단은 진행도가 있으므로([`find_battles`]), 이긴 사단이 방금 비운 칸에
+/// 들어가는 예외도 이 조건에 들어 있다. 그 칸에 다른 적이 오면 [`enemy_entered`]가 되돌린다.
+pub(crate) fn is_held_back(
+    world: &World,
+    provinces: &[ProvinceState],
+    division: &Division,
+) -> bool {
+    !division.retreating
+        && division.progress == 0
+        && division
+            .next_province()
+            .is_some_and(|p| provinces[p.index()].controller != Some(division.faction))
+        && !is_fit(world, division)
+}
+
+/// `faction`의 사단이 프로빈스 `at`에 들어왔다. 그리로 걷던 다른 진영의 지친 사단은 진행도를
+/// 잃고, 이제부터 나아갈 조직력이 있어야 한다. 이미 그 칸을 공격하던 사단은 그대로다.
+pub(crate) fn enemy_entered(
+    world: &World,
+    divisions: &mut [Division],
+    at: ProvinceId,
+    faction: FactionId,
+) {
+    for d in divisions {
+        if d.faction != faction
+            && d.next_province() == Some(at)
+            && !d.retreating
+            && d.attack_role.is_none()
+            && !is_fit(world, d)
+        {
+            d.progress = 0;
+        }
+    }
+}
+
+/// 전투 단계 뒤에, 적지를 앞에 두고 회복을 기다리는 사단인가. 공격에 든 사단은 전선이든
+/// 예비대든 자리를 받으므로, 앞에 적이 있는데 자리가 없으면 기다리는 것이다.
+pub(crate) fn is_waiting(
+    world: &World,
+    provinces: &[ProvinceState],
+    occupancy: &Occupancy,
+    division: &Division,
+) -> bool {
+    division.attack_role.is_none()
+        && (is_attacker(occupancy, division) || is_held_back(world, provinces, division))
+}
+
 /// 단계 2.5를 진행한다.
 pub(crate) fn run(
     world: &World,
@@ -159,29 +223,44 @@ pub(crate) fn run(
     let State {
         provinces,
         divisions,
+        armies,
         ..
     } = state;
 
-    find_battles(scratch, occupancy, divisions);
+    find_battles(world, scratch, occupancy, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
     compute_damage(world, round, scratch, divisions, operations);
     apply_damage(scratch, occupancy, divisions);
-    break_and_retreat(world, occupancy, provinces, divisions);
+    break_and_retreat(world, occupancy, provinces, divisions, armies);
     mark_ongoing_battles(occupancy, provinces, divisions);
 }
 
 /// 누가 어느 프로빈스를 공격하고 지키는지 모은다. 전투에 들지 않은 사단의 자리는 지운다.
-fn find_battles(scratch: &mut CombatScratch, occupancy: &Occupancy, divisions: &mut [Division]) {
+fn find_battles(
+    world: &World,
+    scratch: &mut CombatScratch,
+    occupancy: &Occupancy,
+    divisions: &mut [Division],
+) {
     // 지난 틱에 채운 칸만 비운다. 프로빈스 전체를 훑지 않아도 된다.
     for site in scratch.sites.drain(..) {
         scratch.attackers[site.index()].clear();
         scratch.defenders[site.index()].clear();
     }
 
-    for (index, division) in divisions.iter().enumerate() {
+    for (index, division) in divisions.iter_mut().enumerate() {
         if !is_attacker(occupancy, division) {
             continue;
         }
+        // 하던 공격(지난 틱의 자리가 남아 있다)은 조직력이 바닥날 때까지 이어진다. 새 공격에
+        // 조직력이 모자라면 적 앞에서 기다린다. 이동이 모두 끝난 뒤 판단해야 이번 틱에
+        // 도착한 적도 반영된다.
+        if division.attack_role.is_none() && !is_fit(world, division) {
+            continue;
+        }
+        // 이번 틱에 도착해 아직 걷지 않았어도, 공격을 시작했으면 들어가기 시작한 것이다.
+        // 진행도는 1,000의 배수로 쌓이므로 1을 더해도 도착하는 틱은 같다.
+        division.progress = division.progress.max(1);
         let target = division
             .next_province()
             .expect("공격자는 다음 프로빈스가 있다");
@@ -461,6 +540,8 @@ fn apply_damage(scratch: &CombatScratch, occupancy: &mut Occupancy, divisions: &
 ///
 /// - 방어 전선에 있으면 후퇴한다. 물러날 곳이 없으면 소멸한다(포위 섬멸).
 /// - 그렇지 않고 공격 측이면(예비대 포함) 공격을 멈추고 명령을 잃는다. 제자리에 남는다.
+/// - 어느 쪽이든 공격이 끊겼고 상위 조직이 집결 중이면, 군단장의 문턱까지 회복한 뒤에
+///   다시 나서도록 표시한다. 반격을 받아 물러난 사단이 더 일찍 나서지 않게 한다.
 ///
 /// 번호 순으로 하나씩 처리하고 점유를 바로 고친다. 앞의 사단이 물러나면 뒤의 사단이 보는
 /// "적이 있는가"가 바뀐다.
@@ -469,27 +550,44 @@ fn break_and_retreat(
     occupancy: &mut Occupancy,
     provinces: &[ProvinceState],
     divisions: &mut [Division],
+    armies: &mut [Army],
 ) {
     for division in divisions.iter_mut() {
         if !division.is_alive() || division.org > 0 {
             continue;
         }
+        let attacking =
+            division.attack_role.is_some() || division.assignment == Assignment::Recovering;
         if division.defense_role == Some(Role::Front) {
             let Some(target) = retreat::target(world, provinces, occupancy, division) else {
                 occupancy.kill(division);
                 continue;
             };
             occupancy.leave(division.location, division.faction);
+            operations::stop(division);
             division.retreating = true;
-            division.path.clear();
             division.path.push_back(target);
-            division.progress = 0;
-            division.attack_role = None;
             division.defense_role = None;
         } else if division.attack_role.is_some() {
-            division.path.clear();
-            division.progress = 0;
-            division.attack_role = None;
+            operations::stop(division);
+        } else {
+            continue;
+        }
+        // 직접 공격하던 사단도 중단 직후 상위 집결에 복귀한다. 이때도 같은 회복 조건을
+        // 적용하고 상위 조직의 목적지가 없으면 정지로 끝낸다.
+        if attacking
+            && let Some(to) = division
+                .army
+                .and_then(ArmyId::index)
+                .and_then(|i| Army::effective(armies, i))
+                .and_then(|army| army.destination)
+                .filter(|&to| to != division.location)
+        {
+            division.assignment = Assignment::Recovering;
+            division.post = Some(to);
+        }
+        if let Some(index) = division.army.and_then(ArmyId::index) {
+            armies[index].redeploy = true;
         }
     }
 }

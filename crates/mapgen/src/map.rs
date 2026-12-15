@@ -5,6 +5,7 @@
 //! 바뀌고, 서버는 그 키를 다시 읽어 자기 번호를 붙인다.
 
 use crate::geometry::Point;
+use sim::world::MapGeometry;
 
 /// 지형. 키는 `data/rules.yaml`의 지형 키다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -194,8 +195,8 @@ pub struct Map {
     pub seed: u64,
     /// 요청한 육지 프로빈스 수.
     pub land: u32,
-    /// 간격(km). 옵션에서 정하지 않았으면 규칙에서 채운 값이다.
-    pub spacing: u32,
+    /// 간격(km), 공유 꼭짓점(1/1024 km), 프로빈스마다 그 경계를 이루는 꼭짓점 번호.
+    pub geometry: MapGeometry,
     /// 맵의 가로 크기(km).
     pub width: i64,
     /// 맵의 세로 크기(km).

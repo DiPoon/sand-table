@@ -8,37 +8,44 @@
 //! 적대 사단 둘이 같은 틱에 도착하려 하면 번호가 작은 쪽이 들어가고, 다른 쪽은 그 틱부터
 //! 공격자가 된다.
 
-use crate::front::Capture;
+use crate::id::ArmyId;
 use crate::occupancy::Occupancy;
+use crate::operations;
 use crate::retreat;
-use crate::state::State;
+use crate::state::{Assignment, State};
 use crate::world::World;
-use alloc::vec::Vec;
+use crate::{Army, combat, lifecycle};
 
-/// 단계 2.3을 진행한다. 통제자가 바뀐 프로빈스와 점령한 사단의 군을 `captures`에 적는다
-/// (전선이 따라가려면 누가 점령했는지 알아야 한다. operations-plan.md §9).
-pub(crate) fn run(
-    world: &World,
-    state: &mut State,
-    occupancy: &mut Occupancy,
-    captures: &mut Vec<Capture>,
-) {
-    captures.clear();
+/// 단계 2.3을 진행한다. 전선 갱신에 필요한 통제권 변경을 이동 순서대로 기록한다.
+pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
     // `state`를 필드별로 나눠 빌린다. 사단 하나를 고치는(`&mut`) 동안 프로빈스 목록을
     // 읽어야(`&`) 하는데, `state` 전체를 두 번 빌릴 수는 없지만 서로 다른 필드는 된다.
     let State {
         provinces,
         divisions,
+        armies,
         ..
     } = state;
 
-    for division in divisions.iter_mut() {
+    for i in 0..divisions.len() {
+        let division = &mut divisions[i];
         if !division.is_alive() {
             continue;
         }
         let Some(mut next) = division.next_province() else {
             continue;
         };
+        let army = division.army.and_then(ArmyId::index);
+        if !division.retreating
+            && division.assignment != Assignment::Manual
+            && let Some(index) = army
+            && !Army::effective(armies, index)
+                .is_some_and(|a| lifecycle::permits(a, provinces, division))
+        {
+            operations::stop(division);
+            armies[index].redeploy = true;
+            continue;
+        }
 
         // 후퇴하는 사단은 가는 도중에 목적지가 조건을 잃으면 다시 고르고, 없으면 소멸한다.
         if division.retreating && !retreat::is_safe(provinces, occupancy, division, next) {
@@ -50,6 +57,12 @@ pub(crate) fn run(
             division.path.push_back(target);
             division.progress = 0;
             next = target;
+        }
+
+        // 지친 사단은 적지에 새로 들어가지 않고 그 앞에서 기다린다. 적이 있는지는 전투 단계가
+        // 이동이 모두 끝난 뒤에 본다.
+        if combat::is_held_back(world, provinces, division) {
+            continue;
         }
 
         let need = world
@@ -68,23 +81,31 @@ pub(crate) fn run(
         division.location = next;
         division.path.pop_front();
         if division.path.is_empty() {
+            // 후퇴와 직접 이동이 끝난 다음 틱부터 군단의 배치 대상에 다시 들어간다.
+            if division.retreating || division.assignment == Assignment::Manual {
+                if division.assignment != Assignment::Recovering {
+                    division.assignment = Assignment::Idle;
+                    division.post = None;
+                }
+                if let Some(index) = army {
+                    armies[index].redeploy = true;
+                }
+            }
             division.retreating = false;
         }
         division.progress = 0;
         division.attack_role = None;
         division.defense_role = None;
         if !division.retreating {
-            occupancy.enter(next, division.faction);
+            let faction = division.faction;
+            occupancy.enter(next, faction);
             // 점령: 후퇴 중이 아닌 사단이 들어간 프로빈스는 그 진영의 것이 된다.
             let province = &mut provinces[next.index()];
-            if province.controller != Some(division.faction) {
-                captures.push(Capture {
-                    province: next,
-                    previous: province.controller,
-                    army: division.army,
-                });
-                province.controller = Some(division.faction);
+            if province.controller != Some(faction) {
+                let previous = province.controller.replace(faction);
+                lifecycle::capture(world, armies, provinces, divisions, next, previous);
             }
+            combat::enemy_entered(world, divisions, next, faction);
         }
     }
 }

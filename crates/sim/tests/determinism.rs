@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
-    Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash, Order, ProvinceId,
-    State, World,
+    Assignment, Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash,
+    Mission, Order, ProvinceId, State, Task, Wait, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -51,18 +51,52 @@ fn seed_changes_the_result() {
     );
 }
 
+/// 이동 명령을 처음 엔진의 길(통제권을 보지 않는 최소 비용 경로)로 바꿔 사단에 직접 준다.
+fn move_by_the_old_route(engine: &mut Engine, state: &mut State, command: &Command) {
+    let Order::Move {
+        division,
+        destination,
+    } = command.order
+    else {
+        panic!("스크립트는 이동만 명령한다");
+    };
+    if engine.validate(state, command).is_err() {
+        return;
+    }
+    let index = state.division_index(division).unwrap();
+    let path = engine
+        .find_path(state.divisions[index].location, destination)
+        .unwrap_or_default();
+    let d = &mut state.divisions[index];
+    if path.is_empty() || path.front() != d.path.front() {
+        d.progress = 0;
+        d.attack_role = None;
+    }
+    d.assignment = if path.is_empty() {
+        Assignment::Idle
+    } else {
+        Assignment::Manual
+    };
+    d.path = path;
+}
+
 /// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
-/// SHA-256. 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md §11)과 같아야 한다.
+/// SHA-256. 그 뒤에 바뀐 두 규칙을 되돌리면, 곧 나아갈 최소 조직력(rules.md §2)을 0으로
+/// 두고 우클릭의 길(§1)을 처음의 것으로 주면, 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md
+/// §11)과 같아야 한다. 이동과 전투의 나머지는 달라지지 않았다는 뜻이다.
 #[test]
 fn trajectory_matches_go() {
-    let world = grid(12, 8, 3, 20);
+    let mut world = grid(12, 8, 3, 20);
+    world.rules.min_advance_org = 0;
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
     let mut trajectory = Encoder::new();
     for _ in 0..1500 {
-        let commands = script.commands(&state, 30);
-        engine.step(&mut state, &commands);
+        for command in script.commands(&state, 30) {
+            move_by_the_old_route(&mut engine, &mut state, &command);
+        }
+        engine.step(&mut state, &[]);
         for d in &state.divisions {
             trajectory.u32(d.id.0);
             trajectory.u32(d.location.0);
@@ -146,11 +180,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
+    assert_eq!(bytes[..4], 7u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 9;
+    other_format[0] = 6;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(9))
+        Err(DecodeError::UnknownFormat(6))
     );
 }
 
@@ -170,6 +205,7 @@ fn every_field_survives_a_round_trip() {
     d.progress = 1234;
     d.army = Some(sim::ArmyId(1));
     d.post = Some(ProvinceId(17));
+    d.assignment = Assignment::Occupy;
     d.planning = 4321;
     // 군도 필드마다 0이 아닌 값으로.
     state.armies.push(sim::Army {
@@ -177,25 +213,56 @@ fn every_field_survives_a_round_trip() {
         faction: FactionId::new(2).unwrap(),
         name: "Army".to_string(),
         commander: sim::CommanderId::new(3),
-        executing: sim::Execution::Fallback,
-        mode: sim::Mode::Aggressive,
         ready_tick: 99,
         redeploy: true,
-        front: vec![ProvinceId(4), ProvinceId(5)],
-        stages: vec![
-            sim::Stage::line(vec![ProvinceId(6)]),
-            sim::Stage::pocket(ProvinceId(7)),
-            sim::Stage::line(vec![ProvinceId(7), ProvinceId(8)]),
+        field: true,
+        dissolved: true,
+        parent: Some(sim::ArmyId(9)),
+        destination: Some(ProvinceId(0)),
+        pins: vec![(ProvinceId(8), sim::ArmyId(2))],
+        sectors: vec![(ProvinceId(6), sim::ArmyId(1))],
+        sweep_lost: true,
+        last_order_id: u64::MAX,
+        order_ids: vec![2, 3, 5, 7, 11, u64::MAX - 1],
+        queue: vec![
+            Mission::Front(vec![(ProvinceId(4), ProvinceId(5))]),
+            Mission::Pocket(vec![ProvinceId(7), ProvinceId(8)]),
+            Mission::Breached,
+            Mission::Mainland(vec![ProvinceId(9)]),
+            Mission::Sweep {
+                territory: vec![ProvinceId(10)],
+                targets: vec![ProvinceId(11)],
+            },
+            Mission::Occupy(vec![ProvinceId(0)]),
         ],
-        fallback: vec![ProvinceId(9)],
-        area: Some(vec![ProvinceId(10), ProvinceId(11)]),
-        halt: true,
-        notice: Some(sim::Notice::Waiting(sim::Wait::LineNotReady)),
+        running: true,
+        wait: Some(Wait::Partial),
     });
     // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
     state.factions[1].reserve = 5678;
-    let decoded = State::decode(&state.to_bytes()).unwrap();
+    let bytes = state.to_bytes();
+    let decoded = State::decode(&bytes).unwrap();
     assert_eq!(decoded, state);
+    assert_eq!(decoded.to_bytes(), bytes);
+
+    let mut reordered = state.clone();
+    reordered.armies[0].queue.swap(1, 2);
+    assert_ne!(state.hash(), reordered.hash());
+    let mut renumbered = state.clone();
+    renumbered.armies[0].order_ids[0] = 1;
+    assert_ne!(state.hash(), renumbered.hash());
+    let mut issued = state.clone();
+    issued.armies[0].last_order_id -= 1;
+    assert_ne!(state.hash(), issued.hash());
+
+    // 대기 사유 뒤의 목적지(5), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
+    let mut invalid = bytes;
+    let wait = invalid.len() - 4 - state.factions.len() * 8 - 31;
+    invalid[wait] = 9;
+    assert_eq!(
+        State::decode(&invalid),
+        Err(DecodeError::Invalid("army wait"))
+    );
 
     // 자리가 없는데 자리 번호가 0이 아닌 바이트는 정규형이 아니다: 받지 않는다.
     let mut quiet = state.clone();
@@ -208,15 +275,21 @@ fn every_field_survives_a_round_trip() {
     quiet.divisions[i].post = None;
     let mut bytes = quiet.to_bytes();
     // 그 사단의 post 번호 자리: 그 사단까지만 남기고 진영을 비운 상태를 인코딩하면 끝이
-    // [… post(4) planning(4)][군의 수(4)][진영의 수(4)]이고, 앞부분은 원래 바이트와 같다.
+    // [… post(4) assignment(1) planning(4)][군의 수(4)][진영의 수(4)]이고, 앞부분은 원래 바이트와 같다.
     let encoded_post = {
         let mut prefix = sim::Encoder::new();
         let mut copy = quiet.clone();
         copy.divisions.truncate(i + 1);
         copy.factions.clear();
         copy.encode(&mut prefix);
-        prefix.into_bytes().len() - 4 - 4 - 4 - 4
+        prefix.into_bytes().len() - 4 - 1 - 4 - 4 - 4
     };
+    bytes[encoded_post + 4] = 6;
+    assert_eq!(
+        State::decode(&bytes),
+        Err(DecodeError::Invalid("division assignment"))
+    );
+    bytes[encoded_post + 4] = 0;
     bytes[encoded_post] = 1;
     assert_eq!(
         State::decode(&bytes),
@@ -242,30 +315,55 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     let mut bad_kind = bytes.clone();
-    bad_kind[1] = 9;
+    bad_kind[1] = 13;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
-    // 군에 내리는 명령 여섯도 오간다.
+    // 모든 명령을 이어서 읽는다. 목적지 0과 편입 해제를 별도로 확인한다.
     let p = ProvinceId;
     let army = sim::ArmyId(5);
     let orders = [
-        Order::SetFrontLine {
+        Order::Queue {
+            order_id: 1,
             army,
-            provinces: vec![p(1), p(2)],
+            task: Task::Front(p(1)),
         },
-        Order::SetOffensiveLines {
+        Order::Queue {
+            order_id: 2,
             army,
-            lines: vec![sim::Stage::line(vec![p(3)]), sim::Stage::pocket(p(4))],
+            task: Task::Destroy {
+                point: p(0),
+                kind: sim::DestroyKind::Sweep,
+                area_hash: u64::MAX,
+            },
         },
-        Order::SetFallbackLine {
+        Order::Queue {
+            order_id: 3,
             army,
-            provinces: vec![p(6)],
+            task: Task::Occupy(vec![p(2), p(4)]),
         },
-        Order::SetExecution {
+        Order::Replace {
             army,
-            executing: sim::Execution::Offensive,
-            mode: sim::Mode::Careful,
+            order_id: 3,
+            task: Task::Occupy(vec![]),
         },
+        Order::CreateField { army },
+        Order::DisbandField { army },
+        Order::AttachCorps { army, field: None },
+        Order::AttachCorps {
+            army,
+            field: Some(sim::ArmyId(9)),
+        },
+        Order::AssignSector {
+            army,
+            province: p(0),
+            corps: Some(sim::ArmyId(3)),
+        },
+        Order::MoveArmy {
+            army,
+            destination: p(0),
+        },
+        Order::Stop { army },
+        Order::Start { army },
         Order::SetCommander {
             army,
             commander: sim::CommanderId::new(7),
@@ -290,6 +388,14 @@ fn command_round_trip() {
         assert_eq!(&Command::decode(&mut decoder).unwrap().order, order);
     }
     decoder.finish().unwrap();
+    // 진영, 명령 종류, 군 번호와 64비트 명령 번호 다음에 작업 종류가 온다.
+    assert_eq!(bytes[..15], [2, 2, 5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut bad_task = bytes;
+    bad_task[14] = 0;
+    assert_eq!(
+        Command::decode(&mut Decoder::new(&bad_task)),
+        Err(DecodeError::Invalid("task"))
+    );
 }
 
 /// 데이터 해시는 세계의 어느 값이 바뀌어도 바뀐다.
@@ -297,6 +403,9 @@ fn command_round_trip() {
 fn data_hash_sees_changes() {
     let world = grid(4, 3, 2, 2);
     let base = world.data_hash();
+    let mut changed = world.clone();
+    changed.rules.operations.max_queued += 1;
+    assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
     changed.rules.attrition += 1;
     assert_ne!(changed.data_hash(), base);

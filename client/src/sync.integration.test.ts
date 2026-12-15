@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
-import { Execution, ExecutionMode, LineKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, TaskKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Store } from "./store";
 
@@ -83,25 +83,30 @@ describe.skipIf(!url)("sync with a live server", () => {
     const key = (st: Store, k: string) => st.static!.provinces.findIndex((p) => p.key === k);
     a.session.move(2, key(a.store, "p10")); // attack
     b.session.move(8, key(b.store, "p14"));
-    // And an army on the offensive: its records come in deltas as its lines change.
-    const army = a.store.armies[0].id;
-    const contact = a.store.provinces.map((_, i) => i).filter((i) => a.store.isContact(a.store.factionId, i));
-    a.session.command({ case: "setFrontLine", value: { armyId: army, provinces: contact } });
-    a.session.command({ case: "setOffensiveLines", value: { armyId: army, lines: [{ provinces: [key(a.store, "p10")], kind: LineKind.LINE }] } });
-    a.session.command({
-      case: "setExecution",
-      value: { armyId: army, executing: Execution.OFFENSIVE, mode: ExecutionMode.AGGRESSIVE },
+    // A front and a queued operation must survive a delta stream and a rejoin.
+    const armyId = a.store.armies[0].id;
+    let lastOrderId = a.store.armies[0].lastOrderId;
+    const queue = (kind: TaskKind, ...keys: string[]) => a.session.command({
+      case: "queueOrder",
+      value: { armyId, orderId: ++lastOrderId, task: { kind, provinces: keys.map((k) => key(a.store, k)) } },
     });
+    queue(TaskKind.FRONT, "p05");
+    queue(TaskKind.OCCUPY, "p10");
+    a.session.command({ case: "startOperations", value: { armyId } });
+    let sawQueue = false;
     const start = a.store.tick;
     let sawBattle = false;
     let sawRemoval = false;
     const unsub = a.store.subscribe(() => {
+      if (a.store.army(armyId)?.queue.length === 2) sawQueue = true;
       if (a.store.provinces.some((p) => p.inBattle)) sawBattle = true;
       if (a.store.lastRemoved.length > 0) sawRemoval = true;
     });
     await until("200 ticks", () => a.store.tick >= start + 200, 30_000);
     unsub();
-    expect(a.store.armies[0].front.length + a.store.armies[0].stages.length).toBeGreaterThan(0);
+    expect(sawQueue).toBe(true);
+    expect(a.store.armies[0].queue[0]?.kind).toBe(MissionKind.FRONT);
+    expect(a.store.armies[0]).toMatchObject({ lastOrderId, orderIds: [lastOrderId - 1n, lastOrderId] });
 
     a.session.send({ case: "setPause", value: { paused: true } });
     for (const p of players) {

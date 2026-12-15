@@ -1,61 +1,9 @@
-//! 셀의 인접, 바다·육지·호수, 육지의 지형, 육지 사이의 간선(land-war-plan.md §4의 1·3·4번).
+//! 바다·육지·호수, 육지의 지형, 육지 사이의 간선(land-war-plan.md §4의 1·3·4번).
 
-use crate::delaunay::Triangulation;
-use crate::geometry::{Center, Point, SUBUNITS, circumcenter};
+use crate::geometry::Point;
 use crate::graph::components;
 use crate::map::{Edge, Terrain};
 use crate::place::Site;
-
-/// 경계가 간격의 이만큼(1/40) 이상 맞닿아야 이웃이다. 그보다 짧으면 모서리가 닿은 것이다.
-/// 기본 간격 40km에서 1km. 클라이언트의 종단 테스트가 이 값의 0.5배와 1.5배로 대조한다.
-const BORDER_SHARE: i128 = 40;
-
-/// 셀마다, 경계를 맞댄 셀들(육지든 물이든). 번호 순.
-///
-/// 두 셀의 경계는 둘을 잇는 삼각분할의 변 양쪽 삼각형의 외심을 잇는 선분이다. 그 길이가
-/// 간격의 1/40보다 짧으면 이웃이 아니다. 그러면 클라이언트가 모서리만 닿게 그리는 두 셀은,
-/// 클라이언트와 생성기가 (한 원 위의 네 점에서) 서로 다른 삼각분할을 골랐더라도 이웃이
-/// 아니다. 볼록 껍질의 변(맵의 가장자리)은 건너뛴다. 가장자리는 늘 바다다.
-pub(crate) fn cell_neighbours(
-    points: &[Point],
-    triangulation: &Triangulation,
-    spacing: u32,
-) -> Vec<Vec<usize>> {
-    let centers: Vec<Center> = triangulation
-        .triangles
-        .iter()
-        .map(|t| {
-            circumcenter(points[t[0]], points[t[1]], points[t[2]])
-                .expect("삼각분할의 삼각형은 납작하지 않다")
-        })
-        .collect();
-    // 길이 ≥ 간격/40 ⇔ (40 × 길이)² ≥ 간격². 길이는 km의 1/SUBUNITS 단위다.
-    let shortest = i128::from(spacing) * i128::from(SUBUNITS);
-    let mut near = vec![Vec::new(); points.len()];
-    for (t, neighbours) in triangulation.neighbors.iter().enumerate() {
-        for (k, &other) in neighbours.iter().enumerate() {
-            let Some(o) = other else { continue }; // 볼록 껍질의 변
-            if o < t {
-                continue; // 변 하나를 양쪽 삼각형에서 한 번씩 보지 않게
-            }
-            let dx = (centers[t].x - centers[o].x).abs();
-            let dy = (centers[t].y - centers[o].y).abs();
-            // 한 축만으로 이미 길면 제곱하지 않는다(먼 외심의 제곱은 i128도 넘칠 수 있다).
-            let long = BORDER_SHARE * dx.max(dy) >= shortest
-                || BORDER_SHARE * BORDER_SHARE * (dx * dx + dy * dy) >= shortest * shortest;
-            if !long {
-                continue;
-            }
-            let (a, b) = triangulation.edge(t, k);
-            near[a].push(b);
-            near[b].push(a);
-        }
-    }
-    for list in &mut near {
-        list.sort_unstable();
-    }
-    near
-}
 
 /// 바다와 육지를 나눈 결과.
 pub(crate) struct Waters {

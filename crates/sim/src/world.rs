@@ -150,6 +150,9 @@ pub struct Rules {
     pub min_supply_effect: i64,
     /// 공격 방향이 하나 늘 때마다 늘어나는 전투 폭(‰).
     pub extra_direction_width: i64,
+    /// 적을 새로 공격하거나 적지에 새로 들어가는 데 필요한 최소 조직력, 최대 조직력
+    /// 대비(‰). 어느 명령에나 같다.
+    pub min_advance_org: i64,
     /// 보급이 100%인 거리(평지 기준 km). rules.md §5.
     pub supply_full_range: i64,
     /// 보급이 0이 되는 거리(평지 기준 km).
@@ -167,6 +170,8 @@ pub struct Rules {
 /// 작전 계층의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationRules {
+    /// 현재 명령을 제외한 후속 예약 한도.
+    pub max_queued: u32,
     /// 군 하나가 온전히 지휘하는 사단 수. 넘으면 지휘관의 효과가 비율만큼 준다(§5.7).
     pub army_size: i64,
     /// 선이나 실행을 바꾼 뒤 군이 따르기 시작할 때까지의 틱(§5.8).
@@ -177,11 +182,11 @@ pub struct OperationRules {
     pub planning_gain: i64,
     /// 계획 보너스가 하루에 주는 양(‰/일).
     pub planning_decay: i64,
-    /// 실행 방식마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
+    /// 지휘관 성향마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
 }
 
-/// 실행 방식 하나의 문턱(‰). operations-plan.md §5.5.
+/// 지휘관 성향 하나의 문턱(‰). operations-plan.md §5.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeThreshold {
     /// 조직력 ÷ 최대 조직력의 최솟값(‰).
@@ -237,6 +242,24 @@ pub struct InitialDivision {
     pub army: Option<ArmyId>,
 }
 
+/// 생성기가 확정한 지도. 구형 지도에는 없으며, 시뮬레이션은 언제나 맵의 간선만 사용한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapGeometry {
+    /// 생성 간격(km).
+    pub spacing: u32,
+    /// 공유 꼭짓점 좌표(1/1024 km).
+    pub vertices: Vec<[i32; 2]>,
+    /// 프로빈스 번호 순의 다각형. 화면에서 시계 방향으로 꼭짓점 번호를 나열한다.
+    pub polygons: Vec<Vec<u32>>,
+}
+
+impl MapGeometry {
+    /// 꼭짓점 좌표에서 1km에 해당하는 단위 수.
+    pub const SUBUNITS: i64 = 1024;
+    /// 생성 간격을 이 수로 나눈 값이 공유 경계의 최소 길이다.
+    pub const BORDER_SHARE: i128 = 40;
+}
+
 /// 판이 만들어진 뒤로 바뀌지 않는 모든 것(state.md §1의 정적 데이터).
 ///
 /// 각 `Vec`은 번호로 찾는다. 프로빈스, 지형, 유닛 타입은 번호가 곧 칸 번호이고, 주와
@@ -253,6 +276,8 @@ pub struct World {
     pub unit_types: Vec<UnitType>,
     /// 프로빈스. 키의 사전순.
     pub provinces: Vec<Province>,
+    /// 생성기가 확정한 경계와 꼭짓점.
+    pub geometry: Option<MapGeometry>,
     /// 주. 키의 사전순. 주가 없는 맵이면 비어 있다.
     pub regions: Vec<Region>,
     /// 진영. 키의 사전순.

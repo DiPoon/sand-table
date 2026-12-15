@@ -14,13 +14,13 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 7;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
 export type ClientMsg = NonNullable<MessageInitShape<typeof ClientMessageSchema>["msg"]>;
 
-/** The oneof of Command, e.g. {case: "setFrontLine", value: {armyId: 1, provinces: [3, 4]}}. */
+/** The oneof of Command, e.g. {case: "startOperations", value: {armyId: 1}}. */
 export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd"]>;
 
 export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {

@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "aae79db9b6f46f17661ef1e45857f33041a4961391619d2b7d5def297a6e0066"
+        "3e6a19a0d1f1b8618b5b2fc3913cf494015b5653143ba267bb50c45f024aab61"
     );
 }
 
@@ -118,6 +118,7 @@ fn committed_scenarios_fill_every_field() {
             terrains,
             unit_types,
             provinces,
+            geometry,
             regions,
             factions,
             initial_control,
@@ -126,6 +127,9 @@ fn committed_scenarios_fill_every_field() {
             armies,
         } = scenario(name);
         mark("scenario", !scenario_name.is_empty());
+        if let Some(shape) = geometry {
+            assert_eq!(shape.polygons.len(), provinces.len());
+        }
 
         let Rules {
             roll_min,
@@ -135,6 +139,7 @@ fn committed_scenarios_fill_every_field() {
             max_reduction,
             min_supply_effect,
             extra_direction_width,
+            min_advance_org,
             supply_full_range,
             supply_max_range,
             attrition,
@@ -149,12 +154,14 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.max_reduction", max_reduction > 0);
         mark("rules.min_supply_effect", min_supply_effect > 0);
         mark("rules.extra_direction_width", extra_direction_width > 0);
+        mark("rules.min_advance_org", min_advance_org > 0);
         mark("rules.supply_full_range", supply_full_range > 0);
         mark("rules.supply_max_range", supply_max_range > 0);
         mark("rules.attrition", attrition > 0);
         mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
         let OperationRules {
+            max_queued,
             army_size,
             order_delay,
             planning_max,
@@ -162,6 +169,7 @@ fn committed_scenarios_fill_every_field() {
             planning_decay,
             modes,
         } = operations;
+        mark("operations.max_queued", max_queued > 0);
         mark("operations.army_size", army_size > 0);
         mark("operations.order_delay", order_delay > 0);
         mark("operations.planning_max", planning_max > 0);

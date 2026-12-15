@@ -1,169 +1,92 @@
 /// <reference types="node" />
 import { fromBinary } from "@bufbuild/protobuf";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ArmyStages, checkLine, checkStages, closingPath, inside, lineArea, pocket, pointAt, projection, refusedLine, stageAreas } from "./area";
-import { Execution, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { type Stage, StaticInfo } from "./store";
+import { areaHash, checkTask, designate, persistent } from "./area";
+import { MissionKind, RejectReason, StaticDataSchema, TaskKind } from "./gen/sandtable/v1/sandtable_pb";
+import { type Mission, StaticInfo, type Task } from "./store";
 
-// The server writes these boards (crates/proto/tests/area_reference.rs, `make
-// reference`): the client must take the same ground as the server.
-const DIR = join(import.meta.dirname, "../../testdata/reference/area");
-
-interface Board {
+// The Rust test in crates/proto/tests/area_reference.rs exports both the map
+// and designation results. The same click must give the same preview here.
+const dir = join(import.meta.dirname, "../../testdata/reference/area");
+const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(dir, "designation.static.bin"))));
+const board: {
   control: number[];
-  lines: { faction: number; provinces: number[]; check: "ok" | "end" | "closing"; closing: number[] | null; area: number[] }[];
-  pockets: { faction: number; province: number; kind: "ours" | "trapped" | "mainland" | "outOfReach"; area: number[] }[];
-  armies?: { id: number; faction: number; executing: number; stages: Stage[]; area: number[] | null }[];
-  projections?: { army: number; k: number; control: number[] }[];
-}
+  faction: number;
+  cases: { task: Task; expected: Mission | null; areaHash?: string }[];
+} = JSON.parse(readFileSync(join(dir, "designation.json"), "utf8"));
+const front = (seed: number): Task => ({ kind: TaskKind.FRONT, provinces: [seed] });
+const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
+const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
+const preview = (task: Task) => designate(st, board.control, board.faction, task);
+const check = (queue: Mission[], task: Task, index = -1) => checkTask(st, queue, task, preview(task), index);
 
-const boards = readdirSync(DIR)
-  .filter((f) => f.endsWith(".json"))
-  .map((f) => f.slice(0, -".json".length))
-  .sort();
-
-describe("the preview takes the ground the server takes", () => {
-  it("has the boards", () => {
-    expect(boards).toEqual(["around", "generated", "halves", "hang", "islands", "lake", "projection", "road", "tail", "wedge", "wedge-bridge"]);
+describe("designation on actual territory", () => {
+  it.each(board.cases)("matches the server for $task", ({ task, expected, areaHash: hash }) => {
+    const before = structuredClone({ control: board.control, task });
+    const mission = preview(task);
+    expect(mission).toEqual(expected);
+    if (task.kind === TaskKind.DESTROY && mission) expect(String(areaHash(mission))).toBe(hash);
+    else expect(hash).toBeUndefined();
+    expect({ control: board.control, task }).toEqual(before);
   });
 
-  for (const name of boards) {
-    it(name, () => {
-      const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(DIR, `${name}.static.bin`))));
-      const board = JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as Board;
-      for (const line of board.lines) {
-        const at = `${name} ${JSON.stringify(line.provinces)}`;
-        expect(checkLine(st, board.control, line.faction, line.provinces) ?? "ok", at).toBe(line.check);
-        expect(closingPath(st, board.control, line.faction, line.provinces), at).toEqual(line.closing);
-        expect(lineArea(st, board.control, line.faction, line.provinces), at).toEqual(line.area);
-      }
-      for (const p of board.pockets) {
-        const found = pocket(st, board.control, p.faction, p.province);
-        const at = `${name} pocket ${p.province}`;
-        expect(found.kind, at).toBe(p.kind);
-        expect("area" in found ? found.area : [], at).toEqual(p.area);
-      }
-      // The projected picture P(A, k) over several armies (one running with its area set).
-      const armies: ArmyStages[] = (board.armies ?? []).map((a) => ({ id: a.id, executing: a.executing as Execution, stages: a.stages, area: a.area }));
-      for (const p of board.projections ?? []) {
-        const army = armies.find((a) => a.id === p.army)!;
-        expect(projection(st, board.control, 1, armies, p.army, army.stages, p.k), `${name} P(${p.army}, ${p.k})`).toEqual(p.control);
-      }
-    });
-  }
-});
+  it("includes all four bytes of every province ID in the same order as the server", () => {
+    const mission = { ...preview(destroy(0))!, territory: [0, 256, 65536], targets: [65537, 0xffffffff] };
+    expect(areaHash(mission)).toBe(0x449f0c6182338d7en);
+  });
 
-describe("inside", () => {
-  it("counts a point on an edge out, as the server does", () => {
-    const square: [number, number][] = [
-      [0, 0],
-      [10, 0],
-      [10, 10],
-      [0, 10],
-    ];
-    expect(inside(square, [5, 5])).toBe(true);
-    expect(inside(square, [15, 5])).toBe(false);
-    expect(inside([[0, 0], [10, 0], [20, 0], [10, 0]], [10, 5])).toBe(false);
+  it("includes every hostile side of a friendly corridor and excludes separate fronts", () => {
+    const m = preview(front(36))!;
+    expect(m.borders).toHaveLength(10);
+    expect(m.borders.filter((b) => b.friendly === 36).map((b) => b.hostile)).toEqual([26, 46]);
+    expect(m.borders.some((b) => b.friendly === 4)).toBe(false);
+  });
+
+  it("does not give a later order any predicted conquests", () => {
+    const mainland = preview(destroy(5))!;
+    expect(mainland.kind).toBe(MissionKind.MAINLAND);
+    expect(check([mainland], front(5))).toBe(RejectReason.INVALID_LINE);
+    expect(check([mainland], front(4))).toBeNull();
+    expect(preview(destroy(59))!.kind).toBe(MissionKind.POCKET);
+    expect(preview(destroy(0))!.targets).toEqual(preview(destroy(59))!.targets);
+  });
+
+  it("requires a single click on land and accepts an explicit mixed occupation", () => {
+    for (const kind of [TaskKind.FRONT, TaskKind.DESTROY]) {
+      for (const provinces of [[], [4, 5], [-1], [60]]) expect(preview({ kind, provinces })).toBeNull();
+    }
+    expect(preview(occupy(59, 0, 0, 4))?.targets).toEqual([0, 4, 59]);
+    expect(check([], occupy())).toBe(RejectReason.INVALID_TARGET);
+    expect(check([], occupy(2, 60))).toBe(RejectReason.INVALID_TARGET);
   });
 });
 
-/** A board's static data and starting control. */
-function load(name: string): { st: StaticInfo; control: number[] } {
-  const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(DIR, `${name}.static.bin`))));
-  const board = JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as Board;
-  return { st, control: board.control };
-}
-
-/** The 10×6 board "halves": columns 0–4 are ours. Province ID is y × 10 + x. */
-const at = (x: number, y: number) => y * 10 + x;
-const column = (x: number) => [0, 1, 2, 3, 4, 5].map((y) => at(x, y));
-const line = (provinces: number[]): Stage => ({ kind: "line", provinces });
-const road = (y: number) => line([4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4].map((x) => at(x, y)));
-const army = (id: number, stages: Stage[] = [], area: number[] | null = null): ArmyStages => ({
-  id,
-  executing: area ? Execution.OFFENSIVE : Execution.HOLD,
-  stages,
-  area,
-});
-const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
-
-describe("stages set one after another", () => {
-  it("a later stage is drawn as if the ones before it were done", () => {
-    const { st, control } = load("halves");
-    const stages = [line(column(7)), line(column(8))];
-    const areas = stageAreas(st, control, 1, [army(1)], army(1), stages);
-    expect(areas[0]).toEqual({ area: sorted([5, 6, 7].flatMap(column)), computed: true });
-    expect(areas[1]).toEqual({ area: sorted(column(8)), computed: true });
+describe("queued missions", () => {
+  const line = preview(front(4))!;
+  it.each([occupy(0), destroy(1)])("keeps persistent $kind at the end even after editing", (task) => {
+    const tail = preview(task)!;
+    expect(persistent(tail)).toBe(true);
+    expect(check([line], task)).toBeNull();
+    expect(check([line, tail], front(4))).toBe(RejectReason.PERSISTENT);
+    expect(check([line, line], task, 0)).toBe(RejectReason.PERSISTENT);
+    expect(check([line, line], task, 1)).toBeNull();
+    expect(check([line, tail], destroy(5), 1)).toBeNull();
   });
 
-  it("the running first stage is drawn with the area the server set", () => {
-    const { st, control } = load("halves");
-    const first = line(column(7));
-    const running = army(1, [first], [at(4, 0), at(5, 0)]);
-    const areas = stageAreas(st, control, 1, [running], running, [first]);
-    // Only what is not ours yet is filled: (4, 0) is ours.
-    expect(areas[0]).toEqual({ area: [at(5, 0)], computed: false });
+  it("counts the current mission separately and permits edits at the limit", () => {
+    const full = Array<Mission>(st.maxQueued + 1).fill(line);
+    expect(check(full.slice(1), front(4))).toBeNull();
+    expect(check(full, front(4))).toBe(RejectReason.PLAN_FULL);
+    expect(check(full, front(35), 0)).toBeNull();
+    expect(check(full, front(35), full.length)).toBe(RejectReason.NO_OBJECTIVE);
   });
 
-  it("a pocket another army will cut off counts only once that army has the line (the view's stages, not what was sent)", () => {
-    const { st, control } = load("halves");
-    const pocket: Stage = { kind: "pocket", provinces: [at(7, 0)] };
-    // Army 2 has the road in the view: the top is cut off once it is done.
-    expect(checkStages(st, control, 1, [army(1), army(2, [road(2)])], 1, [], [pocket])).toBeNull();
-    // Army 2's road only sent, not yet applied: it is not in the armies the picture is made of.
-    expect(checkStages(st, control, 1, [army(1), army(2)], 1, [], [pocket])).toEqual({ index: 0, fault: { kind: "notTrapped" } });
-  });
-
-  it("the mainland can be pointed at: the whole lump, without anything to cut it off", () => {
-    const { st, control } = load("halves");
-    const mainland: Stage = { kind: "mainland", provinces: [at(7, 0)] };
-    expect(checkStages(st, control, 1, [army(1)], 1, [], [mainland])).toBeNull();
-    const whole = sorted([5, 6, 7, 8, 9].flatMap(column));
-    expect(stageAreas(st, control, 1, [army(1)], army(1), [mainland])).toEqual([{ area: whole, computed: true }]);
-    // Behind a road: the lump on its side only.
-    const [, after] = stageAreas(st, control, 1, [army(1)], army(1), [road(2), { kind: "mainland", provinces: [at(7, 4)] }]);
-    expect(after.area).toEqual(sorted([3, 4, 5].flatMap((y) => [5, 6, 7, 8, 9].map((x) => at(x, y)))));
-  });
-
-  it("ground a road just sent for another army will cut off can not be pointed at until it is applied", () => {
-    const { st, control } = load("halves");
-    const view = [army(1), army(2)];
-    const sent = [army(1), army(2, [road(2)])];
-    const point = (armies: ArmyStages[], later: ArmyStages[], p: number) => pointAt(st, control, 1, armies, later, 1, [], p);
-    expect(point(view, sent, at(7, 0))).toEqual({ kind: "unsettled" }); // it will be cut off
-    expect(point(view, sent, at(7, 2))).toEqual({ kind: "unsettled" }); // it will be ours
-    expect(point(view, sent, at(7, 4)).kind).toBe("mainland"); // either way
-    expect(point(sent, sent, at(7, 0)).kind).toBe("trapped");
-    // An army already attacking along another line, just given the road instead: the old line's ground does not count.
-    const other = [line(column(6)), column(5).concat(column(6))] as const;
-    const busy = [army(1), army(2, [other[0]], sorted(other[1]))];
-    const turned = [army(1), army(2, [road(2)], sorted(other[1]))];
-    expect(point(busy, turned, at(7, 0))).toEqual({ kind: "unsettled" });
-    // The same for the army pointing: its own first line changed, its old ground gone.
-    const own = (p: number) => pointAt(st, control, 1, busy, turned, 2, [road(2)], p);
-    expect(own(at(7, 0)).kind).toBe("trapped");
-    // Taking the road back, sent but not applied: it would no longer be cut off.
-    expect(point(sent, view, at(7, 0))).toEqual({ kind: "unsettled" });
-  });
-
-  it("a stage the army already holds is not checked again", () => {
-    const { st, control } = load("halves");
-    const open = line([at(4, 2), at(5, 2), at(6, 2)]);
-    expect(checkStages(st, control, 1, [army(1)], 1, [], [open])).toEqual({ index: 0, fault: { kind: "open", why: "end" } });
-    expect(checkStages(st, control, 1, [army(1, [open])], 1, [open], [open, line(column(7))])).toBeNull();
-  });
-
-  it("names why the server refused a line: the end first, then the closing path", () => {
-    const halves = load("halves");
-    const open = line([at(4, 2), at(5, 2), at(6, 2)]);
-    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [open, line(column(7))])).toBe("end");
-    // The same line after one that takes the ground beside it is fine: nothing is found.
-    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [line(column(7)), open])).toBeNull();
-    expect(refusedLine(halves.st, halves.control, 1, [army(1)], 1, [], [line(column(7))])).toBeNull();
-    const islands = load("islands");
-    const across = line([0, 1, 2, 3, 4, 5, 6, 7].map((y) => y * 10 + 5));
-    expect(refusedLine(islands.st, islands.control, 1, [army(1)], 1, [], [across])).toBe("closing");
+  it("only allows empty input when erasing an occupation and locks confirmed failures", () => {
+    expect(check([line], occupy(), 0)).toBe(RejectReason.INVALID_TARGET);
+    expect(check([line, preview(occupy(4))!], occupy(), 1)).toBeNull();
+    const failed = { ...line, kind: MissionKind.BREACHED, borders: [] };
+    expect(check([line, failed], destroy(5), 1)).toBe(RejectReason.NO_OBJECTIVE);
   });
 });

@@ -4,7 +4,9 @@
 #![allow(clippy::unwrap_used)]
 
 use sim::testkit::{Script, grid};
-use sim::{DivisionId, Engine, FactionId, InvalidState, ProvinceId, State, UnitTypeId};
+use sim::{
+    DivisionId, Engine, FactionId, InvalidState, Mission, ProvinceId, State, UnitTypeId, Wait,
+};
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
 fn running_state() -> (Engine, State) {
@@ -81,39 +83,60 @@ fn values_outside_the_world_are_refused() {
     }
 }
 
-/// 군의 선이 망가진 상태는 받지 않는다: 전선이 번호 순이 아니거나 겹친다, 빈 공세선, 한도를
-/// 넘는 줄. 따라가기는 전선이 번호 순인 것에 기댄다(이진 탐색).
 #[test]
-fn broken_army_lines_are_refused() {
-    let mut world = sim::testkit::grid(4, 2, 2, 1);
+fn broken_army_plans_are_refused() {
+    let mut world = grid(4, 2, 2, 1);
     sim::testkit::add_army(&mut world, 0, "A");
-    let mut engine = sim::Engine::new(world.clone());
-    let good = engine.initial_state(1);
-    assert_eq!(good.check(&world), Ok(()));
-    let broken: [fn(&mut sim::Army); 9] = [
-        |a| a.front = vec![ProvinceId(2), ProvinceId(1)],
-        |a| a.front = vec![ProvinceId(1), ProvinceId(1)],
-        |a| a.stages = vec![sim::Stage::line(vec![])],
-        |a| {
-            a.stages = vec![sim::Stage {
-                kind: sim::StageKind::Pocket,
-                provinces: vec![ProvinceId(1), ProvinceId(2)],
-            }]
-        },
-        |a| {
-            a.stages = vec![sim::Stage {
-                kind: sim::StageKind::Mainland,
-                provinces: vec![],
-            }]
-        },
-        |a| a.fallback = vec![ProvinceId(0); sim::MAX_LINE + 1],
-        |a| a.area = Some(vec![]),
-        |a| a.area = Some(vec![ProvinceId(2), ProvinceId(1)]),
-        |a| a.area = Some(vec![ProvinceId(99)]),
+    let mut good = Engine::new(world.clone()).initial_state(1);
+    let p = ProvinceId;
+    let front = Mission::Front(vec![(p(1), p(2)), (p(5), p(6))]);
+    good.armies[0].queue = vec![
+        front.clone(),
+        Mission::Breached,
+        Mission::Occupy(vec![p(0), p(3)]),
     ];
-    for (k, breaking) in broken.into_iter().enumerate() {
+    good.armies[0].last_order_id = 5;
+    good.armies[0].order_ids = vec![1, 3, 4];
+    good.armies[0].wait = Some(Wait::Paused);
+    assert_eq!(good.check(&world), Ok(()));
+    for bad in [
+        vec![],
+        vec![0, 1, 2],
+        vec![1, 2, 2],
+        vec![1, 3, 2],
+        vec![1, 4, 6],
+    ] {
         let mut state = good.clone();
-        breaking(&mut state.armies[0]);
-        assert!(state.check(&world).is_err(), "case {k}");
+        state.armies[0].order_ids = bad;
+        assert_eq!(state.check(&world), Err(InvalidState("army order IDs")));
     }
+    for broken in [
+        vec![Mission::Front(vec![(p(1), p(7))])],
+        vec![Mission::Front(vec![(p(2), p(1))])],
+        vec![Mission::Pocket(vec![p(9)])],
+        vec![Mission::Mainland(vec![p(2), p(2)])],
+        vec![Mission::Occupy(vec![])],
+        vec![Mission::Occupy(vec![p(3)]), front.clone()],
+        vec![
+            Mission::Sweep {
+                territory: vec![p(1)],
+                targets: vec![],
+            },
+            front.clone(),
+        ],
+        vec![front; 5],
+    ] {
+        let mut state = good.clone();
+        state.armies[0].order_ids = (1..=u64::try_from(broken.len()).unwrap()).collect();
+        state.armies[0].queue = broken;
+        assert!(state.check(&world).is_err());
+    }
+    let mut state = good.clone();
+    state.armies[0].parent = Some(sim::ArmyId(1));
+    assert!(state.check(&world).is_err());
+    state = good.clone();
+    state.armies[0].sectors.push((p(0), sim::ArmyId(1)));
+    assert!(state.check(&world).is_err());
+    good.armies[0].running = true;
+    assert!(good.check(&world).is_err());
 }

@@ -8,9 +8,8 @@
 use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
-use crate::operations::{MAX_LINE, MAX_OFFENSIVE_LINES};
-use crate::state::{Execution, Notice, StageKind, State, Wait};
 use crate::world::World;
+use crate::{Army, Mission, State, Wait};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,14 +23,76 @@ impl fmt::Display for InvalidState {
 
 impl core::error::Error for InvalidState {}
 
+/// 임무가 참조하는 칸과 조직은 파일을 읽을 때도 검증한다.
+fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidState> {
+    let passable = |p: ProvinceId| p.index() < world.provinces.len() && world.passable(p);
+    let set = |v: &[ProvinceId]| v.is_sorted_by(|a, b| a < b) && v.iter().copied().all(passable);
+    if army.order_ids.len() != army.queue.len()
+        || army.order_ids.first() == Some(&0)
+        || !army.order_ids.windows(2).all(|pair| pair[0] < pair[1])
+        || army
+            .order_ids
+            .last()
+            .is_some_and(|&id| id > army.last_order_id)
+    {
+        return Err(InvalidState("army order IDs"));
+    }
+    if army.queue.len()
+        > usize::try_from(world.rules.operations.max_queued).expect("예약 개수는 16 이하") + 1
+        || (army.running
+            && (army.queue.is_empty() || army.blocked() || army.wait == Some(Wait::Start)))
+        || (army.destination.is_some() && (!army.queue.is_empty() || army.blocked()))
+        || army.destination.is_some_and(|p| !passable(p))
+        || (army.dissolved && army.independent())
+    {
+        return Err(InvalidState("army queue"));
+    }
+    for (i, m) in army.queue.iter().enumerate() {
+        let valid = match m {
+            Mission::Front(edges) => {
+                edges.is_sorted_by(|a, b| a < b)
+                    && edges.iter().all(|&(a, b)| {
+                        passable(a)
+                            && passable(b)
+                            && world.edge_cost(a, b).is_some()
+                            && state.controller(a) == Some(army.faction)
+                            && state.controller(b) != Some(army.faction)
+                    })
+            }
+            Mission::Occupy(cells) => !cells.is_empty() && set(cells),
+            Mission::Sweep { territory, targets } => {
+                !territory.is_empty()
+                    && set(territory)
+                    && set(targets)
+                    && territory
+                        .iter()
+                        .all(|&p| state.controller(p) == Some(army.faction))
+            }
+            Mission::Pocket(cells) | Mission::Mainland(cells) => set(cells),
+            Mission::Breached => true,
+        };
+        if !valid || (m.persistent() && i + 1 != army.queue.len()) {
+            return Err(InvalidState("army mission"));
+        }
+    }
+    for split in [&army.sectors, &army.pins] {
+        if !split.is_sorted_by(|a, b| a.0 < b.0)
+            || split.iter().any(|&(p, id)| {
+                !passable(p)
+                    || !army.field
+                    || !state.army(id).is_some_and(|a| a.parent == Some(army.id))
+            })
+        {
+            return Err(InvalidState("army sector"));
+        }
+    }
+    Ok(())
+}
+
 impl State {
-    /// 이 상태를 `world`의 엔진으로 이어 돌려도 되는지 본다.
+    /// 외부에서 읽은 상태를 `world`에서 이어 돌려도 되는지 본다.
     ///
-    /// 보는 것: 프로빈스의 수, 통제 진영, 사단 번호의 순서와 다음 번호, 사단의 진영·유닛
-    /// 타입·위치·병력(0 초과 최대 병력 이하), 진영의 수와 예비 병력(0 이상), 경로가 이웃한, 들어갈 수 있는 프로빈스로만 이어지는가. 군은 세계의
-    /// 군과 번호·진영이 같고, 지휘관과 선의 프로빈스가 세계에 있고, 전선이 번호 순이고, 줄이
-    /// 한도 안이며, 사단의 군과 자리가
-    /// 세계에 있는가. 구역은 없거나 비어 있지 않은 오름차순이다. 계획 보너스는 음수가 아니다.
+    /// 세계의 번호 범위, 사단의 정렬과 경로, 예비 병력, 군의 편성과 작전 형식을 확인한다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -48,12 +109,29 @@ impl State {
             }
         }
 
-        if self.armies.len() != world.armies.len() {
+        if self.armies.len() < world.armies.len() || self.armies.len() > 2 * world.armies.len() {
             return fail("army count");
         }
         let known_province = |p: ProvinceId| p.index() < world.provinces.len();
-        for (index, (army, init)) in self.armies.iter().zip(&world.armies).enumerate() {
-            if army.id != ArmyId::from_index(index) || army.faction != init.faction {
+        for (index, army) in self.armies.iter().enumerate() {
+            if army.id != ArmyId::from_index(index)
+                || !known_faction(army.faction.index())
+                || match world.armies.get(index) {
+                    Some(init) => army.faction != init.faction || army.field || army.dissolved,
+                    None => {
+                        !army.field
+                            || army.parent.is_some()
+                            || army.commander.is_some()
+                            || (!army.dissolved && army.name.is_empty())
+                            || world.armies[index - world.armies.len()].faction != army.faction
+                    }
+                }
+                || army.parent.is_some_and(|p| {
+                    !self
+                        .army(p)
+                        .is_some_and(|a| a.field && !a.dissolved && a.faction == army.faction)
+                })
+            {
                 return fail("army number or faction");
             }
             if army
@@ -62,50 +140,7 @@ impl State {
             {
                 return fail("army commander");
             }
-            let lines = core::iter::once(&army.front)
-                .chain(army.stages.iter().map(|stage| &stage.provinces))
-                .chain(core::iter::once(&army.fallback))
-                .chain(army.area.as_ref());
-            if lines.flatten().any(|&p| !known_province(p)) {
-                return fail("army line");
-            }
-            // 전선은 번호의 오름차순이고 겹치지 않는다(따라가기가 이진 탐색에 기댄다). 줄의 길이와
-            // 공세선의 수는 명령이 지키는 한도 안이다. 전선은 점령을 따라 늘 수 있어 길이를 보지 않는다.
-            if army.front.windows(2).any(|pair| pair[0] >= pair[1]) {
-                return fail("army front order");
-            }
-            let too_long = army.stages.iter().any(|stage| {
-                let len = stage.provinces.len();
-                match stage.kind {
-                    StageKind::Line => len == 0 || len > MAX_LINE,
-                    StageKind::Pocket | StageKind::Mainland => len != 1,
-                }
-            }) || army.stages.len() > MAX_OFFENSIVE_LINES
-                || army.fallback.len() > MAX_LINE;
-            if too_long {
-                return fail("army line length");
-            }
-            // 구역은 없거나, 비어 있지 않고 번호의 오름차순이다(attack-lines-plan.md §5.4).
-            if let Some(area) = &army.area
-                && (area.is_empty() || area.windows(2).any(|pair| pair[0] >= pair[1]))
-            {
-                return fail("army area");
-            }
-            // 기다림은 공격 중에, 땅을 아직 정하지 않은 맨 앞 단계가 그 까닭의 종류일 때만 선다.
-            // 땅은 기다리지 않는 공격에만 있다.
-            let first = army.stages.first().map(|s| s.kind);
-            let waits_fit = match army.notice {
-                Some(Notice::Waiting(Wait::NotTrapped)) => first == Some(StageKind::Pocket),
-                Some(Notice::Waiting(Wait::LineNotReady)) => first == Some(StageKind::Line),
-                _ => true,
-            };
-            let offensive = army.executing == Execution::Offensive;
-            if !waits_fit || (army.waiting() && (!offensive || army.area.is_some())) {
-                return fail("army waiting");
-            }
-            if army.area.is_some() && (!offensive || army.stages.is_empty()) {
-                return fail("army area");
-            }
+            check_plan(world, self, army)?;
         }
 
         if self.factions.len() != world.factions.len() {
@@ -138,10 +173,21 @@ impl State {
             if let Some(army) = division.army {
                 let fits = self
                     .army(army)
-                    .is_some_and(|a| a.faction == division.faction);
+                    .is_some_and(|a| !a.field && a.faction == division.faction);
                 if !fits {
                     return fail("division army");
                 }
+            }
+            if division.assignment == crate::Assignment::Recovering
+                && (division.post.is_none()
+                    || division
+                        .army
+                        .and_then(crate::ArmyId::index)
+                        .and_then(|i| Army::effective(&self.armies, i))
+                        .and_then(|a| a.destination)
+                        != division.post)
+            {
+                return fail("division recovery");
             }
             if division.post.is_some_and(|p| !known_province(p)) || division.planning < 0 {
                 return fail("division post or planning");

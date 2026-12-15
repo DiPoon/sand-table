@@ -11,9 +11,8 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DivisionId, Edge, Execution, Faction, FactionId, Mode, Notice,
-    Order, Province, ProvinceId, Region, River, Stage, StageKind, Stop, Terrain, UnitType,
-    UnitTypeId, Wait, World,
+    ArmyId, Commander, CommanderId, DestroyKind, DivisionId, Edge, Faction, FactionId, Mission,
+    Order, Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -31,10 +30,11 @@ pub fn faction_number(faction: Option<FactionId>) -> u32 {
 pub fn static_data(world: &World) -> pb::StaticData {
     let World {
         scenario: _, // 클라이언트는 시나리오의 이름을 쓰지 않는다
-        rules: _,    // 규칙의 상수는 서버만 쓴다
+        rules,       // 대기열 한도만 화면에서 쓴다
         terrains,
         unit_types,
         provinces,
+        geometry,
         regions,
         factions,
         initial_control: _, // 지금의 통제는 뷰가 싣는다
@@ -54,11 +54,30 @@ pub fn static_data(world: &World) -> pb::StaticData {
         data_hash: world.data_hash().0.to_vec(),
         terrains: terrains.iter().map(terrain_message).collect(),
         unit_types: unit_types.iter().map(unit_type_message).collect(),
-        provinces: provinces.iter().map(province_message).collect(),
+        geometry: geometry.as_ref().map(|shape| pb::MapGeometry {
+            spacing: shape.spacing,
+            vertices: shape
+                .vertices
+                .iter()
+                .map(|&[x, y]| pb::Point { x, y })
+                .collect(),
+        }),
+        provinces: provinces
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut message = province_message(p);
+                if let Some(shape) = geometry {
+                    message.polygon.clone_from(&shape.polygons[i]);
+                }
+                message
+            })
+            .collect(),
         edges,
         factions: factions.iter().map(faction_message).collect(),
         states: regions.iter().map(region_message).collect(),
         commanders: commanders.iter().map(commander_message).collect(),
+        max_queued: rules.operations.max_queued,
     }
 }
 
@@ -83,44 +102,6 @@ fn commander_message(commander: &Commander) -> pb::Commander {
     }
 }
 
-/// 실행을 와이어의 값으로.
-pub fn execution_message(executing: Execution) -> pb::Execution {
-    match executing {
-        Execution::Hold => pb::Execution::Hold,
-        Execution::Offensive => pb::Execution::Offensive,
-        Execution::Fallback => pb::Execution::Fallback,
-    }
-}
-
-/// 와이어의 실행. 모르는 값과 `UNSPECIFIED`는 `None`이다.
-pub fn execution_from_message(value: i32) -> Option<Execution> {
-    match pb::Execution::try_from(value).ok()? {
-        pb::Execution::Unspecified => None,
-        pb::Execution::Hold => Some(Execution::Hold),
-        pb::Execution::Offensive => Some(Execution::Offensive),
-        pb::Execution::Fallback => Some(Execution::Fallback),
-    }
-}
-
-/// 실행 방식을 와이어의 값으로.
-pub fn mode_message(mode: Mode) -> pb::ExecutionMode {
-    match mode {
-        Mode::Careful => pb::ExecutionMode::Careful,
-        Mode::Balanced => pb::ExecutionMode::Balanced,
-        Mode::Aggressive => pb::ExecutionMode::Aggressive,
-    }
-}
-
-/// 와이어의 실행 방식. 모르는 값과 `UNSPECIFIED`는 `None`이다.
-pub fn mode_from_message(value: i32) -> Option<Mode> {
-    match pb::ExecutionMode::try_from(value).ok()? {
-        pb::ExecutionMode::Unspecified => None,
-        pb::ExecutionMode::Careful => Some(Mode::Careful),
-        pb::ExecutionMode::Balanced => Some(Mode::Balanced),
-        pb::ExecutionMode::Aggressive => Some(Mode::Aggressive),
-    }
-}
-
 fn ids(line: &[ProvinceId]) -> Vec<u32> {
     line.iter().map(|p| p.0).collect()
 }
@@ -129,98 +110,224 @@ fn provinces(line: &[u32]) -> Vec<ProvinceId> {
     line.iter().copied().map(ProvinceId).collect()
 }
 
+/// 플레이어가 지정한 작전 입력을 보낸다.
+pub fn task_message(task: &Task) -> pb::Task {
+    use pb::MissionKind as Kind;
+    let (kind, provinces, expected_kind, area_hash) = match task {
+        Task::Front(point) => (pb::TaskKind::Front, vec![point.0], Kind::Unspecified, None),
+        Task::Destroy {
+            point,
+            kind,
+            area_hash,
+        } => (
+            pb::TaskKind::Destroy,
+            vec![point.0],
+            match kind {
+                DestroyKind::Sweep => Kind::Sweep,
+                DestroyKind::Pocket => Kind::Pocket,
+                DestroyKind::Mainland => Kind::Mainland,
+            },
+            Some(*area_hash),
+        ),
+        Task::Occupy(targets) => (pb::TaskKind::Occupy, ids(targets), Kind::Unspecified, None),
+    };
+    pb::Task {
+        kind: i32::from(kind),
+        provinces,
+        expected_kind: i32::from(expected_kind),
+        area_hash,
+    }
+}
+
+/// 섬멸에는 클릭 지점, 유형과 영역 확인 값이 모두 필요하다.
+fn task_from_message(message: &pb::Task) -> Option<Task> {
+    use pb::MissionKind as Kind;
+    let pb::Task {
+        kind,
+        provinces: cells,
+        expected_kind,
+        area_hash,
+    } = message;
+    match (
+        pb::TaskKind::try_from(*kind).ok()?,
+        cells.as_slice(),
+        Kind::try_from(*expected_kind).ok()?,
+        *area_hash,
+    ) {
+        (pb::TaskKind::Front, &[point], Kind::Unspecified, None) => {
+            Some(Task::Front(ProvinceId(point)))
+        }
+        (pb::TaskKind::Destroy, &[point], kind, Some(area_hash)) => Some(Task::Destroy {
+            point: ProvinceId(point),
+            kind: match kind {
+                Kind::Sweep => DestroyKind::Sweep,
+                Kind::Pocket => DestroyKind::Pocket,
+                Kind::Mainland => DestroyKind::Mainland,
+                _ => return None,
+            },
+            area_hash,
+        }),
+        (pb::TaskKind::Occupy, _, Kind::Unspecified, None) => Some(Task::Occupy(provinces(cells))),
+        _ => None,
+    }
+}
+
+/// 입력 당시의 클릭 대신 지금 추적 중인 경계와 영역을 보낸다.
+pub fn mission_message(mission: &Mission) -> pb::Mission {
+    use pb::MissionKind as Kind;
+    let (kind, territory, borders) = match mission {
+        Mission::Front(edges) => (
+            Kind::Front,
+            Vec::new(),
+            edges
+                .iter()
+                .map(|(p, q)| pb::Border {
+                    friendly: p.0,
+                    hostile: q.0,
+                })
+                .collect(),
+        ),
+        Mission::Occupy(_) => (Kind::Occupy, Vec::new(), Vec::new()),
+        Mission::Sweep { territory, .. } => (Kind::Sweep, ids(territory), Vec::new()),
+        Mission::Pocket(_) => (Kind::Pocket, Vec::new(), Vec::new()),
+        Mission::Mainland(_) => (Kind::Mainland, Vec::new(), Vec::new()),
+        Mission::Breached => (Kind::Breached, Vec::new(), Vec::new()),
+    };
+    pb::Mission {
+        kind: i32::from(kind),
+        targets: ids(mission.targets()),
+        territory,
+        borders,
+    }
+}
+
+fn mission_from_message(message: &pb::Mission) -> Result<Mission, WireError> {
+    use pb::MissionKind as Kind;
+    let pb::Mission {
+        kind,
+        targets,
+        territory,
+        borders,
+    } = message;
+    let kind = Kind::try_from(*kind).map_err(|_| WireError("mission kind"))?;
+    match (
+        kind,
+        targets.as_slice(),
+        territory.as_slice(),
+        borders.as_slice(),
+    ) {
+        (Kind::Front, [], [], borders) => Ok(Mission::Front(
+            borders
+                .iter()
+                .map(|pb::Border { friendly, hostile }| {
+                    (ProvinceId(*friendly), ProvinceId(*hostile))
+                })
+                .collect(),
+        )),
+        (Kind::Occupy, cells, [], []) if !cells.is_empty() => Ok(Mission::Occupy(provinces(cells))),
+        (Kind::Sweep, targets, territory, []) => Ok(Mission::Sweep {
+            territory: provinces(territory),
+            targets: provinces(targets),
+        }),
+        (Kind::Pocket, cells, [], []) => Ok(Mission::Pocket(provinces(cells))),
+        (Kind::Mainland, cells, [], []) => Ok(Mission::Mainland(provinces(cells))),
+        (Kind::Breached, [], [], []) => Ok(Mission::Breached),
+        _ => Err(WireError("mission fields")),
+    }
+}
+
+fn sector_messages(assignments: &[(ProvinceId, ArmyId)]) -> Vec<pb::Sector> {
+    assignments
+        .iter()
+        .map(|(province, corps)| pb::Sector {
+            province: province.0,
+            corps: corps.0,
+        })
+        .collect()
+}
+
+fn sectors_from_messages(
+    assignments: &[pb::Sector],
+) -> Result<Vec<(ProvinceId, ArmyId)>, WireError> {
+    assignments
+        .iter()
+        .map(|&pb::Sector { province, corps }| {
+            if corps == 0 {
+                return Err(WireError("sector without a corps"));
+            }
+            Ok((ProvinceId(province), ArmyId(corps)))
+        })
+        .collect()
+}
+
+fn wait_message(wait: Option<Wait>) -> pb::Wait {
+    match wait {
+        None => pb::Wait::Unspecified,
+        Some(Wait::Start) => pb::Wait::Start,
+        Some(Wait::Paused) => pb::Wait::Paused,
+        Some(Wait::Failed) => pb::Wait::Failed,
+        Some(Wait::NoPath) => pb::Wait::NoPath,
+        Some(Wait::NoDivisions) => pb::Wait::NoDivisions,
+        Some(Wait::Partial) => pb::Wait::Partial,
+        Some(Wait::Recovering) => pb::Wait::Recovering,
+        Some(Wait::NoTargets) => pb::Wait::NoTargets,
+    }
+}
+
+fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
+    Ok(
+        match pb::Wait::try_from(value).map_err(|_| WireError("army wait"))? {
+            pb::Wait::Unspecified => None,
+            pb::Wait::Start => Some(Wait::Start),
+            pb::Wait::Paused => Some(Wait::Paused),
+            pb::Wait::Failed => Some(Wait::Failed),
+            pb::Wait::NoPath => Some(Wait::NoPath),
+            pb::Wait::NoDivisions => Some(Wait::NoDivisions),
+            pb::Wait::Partial => Some(Wait::Partial),
+            pb::Wait::Recovering => Some(Wait::Recovering),
+            pb::Wait::NoTargets => Some(Wait::NoTargets),
+        },
+    )
+}
+
 /// 군 하나의 뷰.
 pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
     let ArmyView {
         id,
         name,
         commander,
-        executing,
-        mode,
         ready_tick,
-        front,
-        stages,
-        fallback,
-        area,
-        notice,
+        field,
+        dissolved,
+        parent,
+        destination,
+        pins,
+        sectors,
+        sweep_lost,
+        last_order_id,
+        order_ids,
+        queue,
+        running,
+        wait,
     } = army;
     pb::ArmyView {
         id: id.0,
         name: name.clone(),
         commander: commander.map_or(0, |c| u32::from(c.get())),
-        executing: i32::from(execution_message(*executing)),
-        mode: i32::from(mode_message(*mode)),
         ready_tick: *ready_tick,
-        front: ids(front),
-        offensives: stages.iter().map(stage_message).collect(),
-        fallback: ids(fallback),
-        area: area.as_deref().map(|area| pb::ProvinceLine {
-            provinces: ids(area),
-            kind: i32::from(pb::LineKind::Unspecified),
-        }),
-        notice: i32::from(notice_message(*notice)),
+        field: *field,
+        dissolved: *dissolved,
+        parent: parent.map_or(0, |a| a.0),
+        destination: destination.map(|p| p.0),
+        pins: sector_messages(pins),
+        sectors: sector_messages(sectors),
+        sweep_lost: *sweep_lost,
+        last_order_id: *last_order_id,
+        order_ids: order_ids.clone(),
+        queue: queue.iter().map(mission_message).collect(),
+        running: *running,
+        wait: i32::from(wait_message(*wait)),
     }
-}
-
-/// 군의 알림을 와이어의 값으로. 없으면 `UNSPECIFIED`다.
-pub fn notice_message(notice: Option<Notice>) -> pb::ArmyNotice {
-    match notice {
-        None => pb::ArmyNotice::Unspecified,
-        Some(Notice::Stopped(Stop::LineCut)) => pb::ArmyNotice::StoppedLineCut,
-        Some(Notice::Waiting(Wait::NotTrapped)) => pb::ArmyNotice::WaitingNotTrapped,
-        Some(Notice::Stopped(Stop::Reopened)) => pb::ArmyNotice::StoppedReopened,
-        Some(Notice::Waiting(Wait::LineNotReady)) => pb::ArmyNotice::WaitingLineNotReady,
-        Some(Notice::Stopped(Stop::CutOff)) => pb::ArmyNotice::StoppedCutOff,
-        Some(Notice::Stopped(Stop::Untrappable)) => pb::ArmyNotice::StoppedUntrappable,
-    }
-}
-
-/// [`notice_message`]의 반대. 모르는 값이면 `Err`다.
-fn notice_from_message(value: i32) -> Result<Option<Notice>, WireError> {
-    match pb::ArmyNotice::try_from(value).map_err(|_| WireError("army notice"))? {
-        pb::ArmyNotice::Unspecified => Ok(None),
-        pb::ArmyNotice::StoppedLineCut => Ok(Some(Notice::Stopped(Stop::LineCut))),
-        pb::ArmyNotice::WaitingNotTrapped => Ok(Some(Notice::Waiting(Wait::NotTrapped))),
-        pb::ArmyNotice::StoppedReopened => Ok(Some(Notice::Stopped(Stop::Reopened))),
-        pb::ArmyNotice::WaitingLineNotReady => Ok(Some(Notice::Waiting(Wait::LineNotReady))),
-        pb::ArmyNotice::StoppedCutOff => Ok(Some(Notice::Stopped(Stop::CutOff))),
-        pb::ArmyNotice::StoppedUntrappable => Ok(Some(Notice::Stopped(Stop::Untrappable))),
-    }
-}
-
-/// 단계의 종류를 와이어의 값으로(attack-lines-plan.md §5.10: 와이어는 1 공세선, 2 지역 점령(끊길 땅),
-/// 3 지역 점령(본토)).
-pub fn line_kind_message(kind: StageKind) -> pb::LineKind {
-    match kind {
-        StageKind::Line => pb::LineKind::Line,
-        StageKind::Pocket => pb::LineKind::Pocket,
-        StageKind::Mainland => pb::LineKind::Mainland,
-    }
-}
-
-/// [`line_kind_message`]의 반대. 모르는 값이나 `UNSPECIFIED`면 `None`이다.
-pub fn line_kind_from_message(value: i32) -> Option<StageKind> {
-    match pb::LineKind::try_from(value).ok()? {
-        pb::LineKind::Unspecified => None,
-        pb::LineKind::Line => Some(StageKind::Line),
-        pb::LineKind::Pocket => Some(StageKind::Pocket),
-        pb::LineKind::Mainland => Some(StageKind::Mainland),
-    }
-}
-
-fn stage_message(stage: &Stage) -> pb::ProvinceLine {
-    pb::ProvinceLine {
-        provinces: ids(&stage.provinces),
-        kind: i32::from(line_kind_message(stage.kind)),
-    }
-}
-
-/// 와이어의 단계. 종류가 모르는 값이나 `UNSPECIFIED`면 `None`이다.
-fn stage_from_message(line: &pb::ProvinceLine) -> Option<Stage> {
-    Some(Stage {
-        kind: line_kind_from_message(line.kind)?,
-        provinces: provinces(&line.provinces),
-    })
 }
 
 fn terrain_message(terrain: &Terrain) -> pb::Terrain {
@@ -283,6 +390,7 @@ fn province_message(province: &Province) -> pb::Province {
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
     } = province;
     pb::Province {
+        polygon: Vec::new(),
         key: key.clone(),
         name: name.clone(),
         terrain: u32::from(terrain.0),
@@ -381,7 +489,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, army, post, planning) = match own {
+    let (path, progress, supply, army, post, planning, recovering) = match own {
         Some(OwnDetails {
             path,
             progress,
@@ -389,8 +497,17 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             army,
             post,
             planning,
-        }) => (ids(path), *progress, *supply, *army, *post, *planning),
-        None => (Vec::new(), 0, 0, None, None, 0),
+            recovering,
+        }) => (
+            ids(path),
+            *progress,
+            *supply,
+            *army,
+            *post,
+            *planning,
+            *recovering,
+        ),
+        None => (Vec::new(), 0, 0, None, None, 0, false),
     };
     pb::DivisionView {
         id: id.0,
@@ -409,6 +526,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         has_post: post.is_some(),
         post: post.map_or(0, |p| p.0),
         planning,
+        recovering,
     }
 }
 
@@ -473,8 +591,7 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
 }
 
 /// 와이어의 명령을 코어의 명령 내용으로 바꾼다. 해석할 수 없으면 `None`이다: 명령의 종류가
-/// 비었거나, 실행과 실행 방식이 모르는 값이거나 `UNSPECIFIED`이거나, 지휘관 번호가 지휘관
-/// 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
+/// 비었거나, 작업이 없거나 잘못됐거나, 지휘관 번호가 지휘관 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
 ///
 /// 번호의 범위는 보지 않는다. 없는 사단, 군, 프로빈스, 지휘관은 엔진의 검증이 거부한다.
 pub fn order_from_message(command: &pb::Command) -> Option<Order> {
@@ -487,37 +604,55 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             division: DivisionId(*division_id),
             destination: ProvinceId(*destination),
         },
-        Cmd::SetFrontLine(pb::SetFrontLine {
+        Cmd::QueueOrder(pb::QueueOrder {
             army_id,
-            provinces: line,
-        }) => Order::SetFrontLine {
+            order_id,
+            task,
+        }) => Order::Queue {
+            order_id: *order_id,
             army: ArmyId(*army_id),
-            provinces: provinces(line),
+            task: task_from_message(task.as_ref()?)?,
         },
-        Cmd::SetOffensiveLines(pb::SetOffensiveLines { army_id, lines }) => {
-            Order::SetOffensiveLines {
-                army: ArmyId(*army_id),
-                lines: lines
-                    .iter()
-                    .map(stage_from_message)
-                    .collect::<Option<_>>()?,
-            }
-        }
-        Cmd::SetFallbackLine(pb::SetFallbackLine {
-            army_id,
-            provinces: line,
-        }) => Order::SetFallbackLine {
+        Cmd::StartOperations(pb::StartOperations { army_id }) => Order::Start {
             army: ArmyId(*army_id),
-            provinces: provinces(line),
         },
-        Cmd::SetExecution(pb::SetExecution {
-            army_id,
-            executing,
-            mode,
-        }) => Order::SetExecution {
+        Cmd::StopOperations(pb::StopOperations { army_id }) => Order::Stop {
             army: ArmyId(*army_id),
-            executing: execution_from_message(*executing)?,
-            mode: mode_from_message(*mode)?,
+        },
+        Cmd::ReplaceOrder(pb::ReplaceOrder {
+            army_id,
+            order_id,
+            task,
+        }) => Order::Replace {
+            army: ArmyId(*army_id),
+            order_id: *order_id,
+            task: task_from_message(task.as_ref()?)?,
+        },
+        Cmd::MoveArmy(pb::MoveArmy {
+            army_id,
+            destination,
+        }) => Order::MoveArmy {
+            army: ArmyId(*army_id),
+            destination: ProvinceId(*destination),
+        },
+        Cmd::CreateField(pb::CreateField { army_id }) => Order::CreateField {
+            army: ArmyId(*army_id),
+        },
+        Cmd::DisbandField(pb::DisbandField { army_id }) => Order::DisbandField {
+            army: ArmyId(*army_id),
+        },
+        Cmd::AttachCorps(pb::AttachCorps { army_id, field }) => Order::AttachCorps {
+            army: ArmyId(*army_id),
+            field: (*field != 0).then_some(ArmyId(*field)),
+        },
+        Cmd::AssignSector(pb::AssignSector {
+            army_id,
+            province,
+            corps,
+        }) => Order::AssignSector {
+            army: ArmyId(*army_id),
+            province: ProvinceId(*province),
+            corps: (*corps != 0).then_some(ArmyId(*corps)),
         },
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
@@ -541,26 +676,44 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             division_id: division.0,
             destination: destination.0,
         }),
-        Order::SetFrontLine { army, provinces } => Cmd::SetFrontLine(pb::SetFrontLine {
-            army_id: army.0,
-            provinces: ids(provinces),
-        }),
-        Order::SetOffensiveLines { army, lines } => Cmd::SetOffensiveLines(pb::SetOffensiveLines {
-            army_id: army.0,
-            lines: lines.iter().map(stage_message).collect(),
-        }),
-        Order::SetFallbackLine { army, provinces } => Cmd::SetFallbackLine(pb::SetFallbackLine {
-            army_id: army.0,
-            provinces: ids(provinces),
-        }),
-        Order::SetExecution {
+        Order::Queue {
             army,
-            executing,
-            mode,
-        } => Cmd::SetExecution(pb::SetExecution {
+            order_id,
+            task,
+        } => Cmd::QueueOrder(pb::QueueOrder {
+            order_id: *order_id,
             army_id: army.0,
-            executing: i32::from(execution_message(*executing)),
-            mode: i32::from(mode_message(*mode)),
+            task: Some(task_message(task)),
+        }),
+        Order::Start { army } => Cmd::StartOperations(pb::StartOperations { army_id: army.0 }),
+        Order::Stop { army } => Cmd::StopOperations(pb::StopOperations { army_id: army.0 }),
+        Order::Replace {
+            army,
+            order_id,
+            task,
+        } => Cmd::ReplaceOrder(pb::ReplaceOrder {
+            army_id: army.0,
+            order_id: *order_id,
+            task: Some(task_message(task)),
+        }),
+        Order::MoveArmy { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
+            army_id: army.0,
+            destination: destination.0,
+        }),
+        Order::CreateField { army } => Cmd::CreateField(pb::CreateField { army_id: army.0 }),
+        Order::DisbandField { army } => Cmd::DisbandField(pb::DisbandField { army_id: army.0 }),
+        Order::AttachCorps { army, field } => Cmd::AttachCorps(pb::AttachCorps {
+            army_id: army.0,
+            field: field.map_or(0, |f| f.0),
+        }),
+        Order::AssignSector {
+            army,
+            province,
+            corps,
+        } => Cmd::AssignSector(pb::AssignSector {
+            army_id: army.0,
+            province: province.0,
+            corps: corps.map_or(0, |c| c.0),
         }),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
@@ -624,6 +777,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         has_post,
         post,
         planning,
+        recovering,
     } = message;
     Ok(DivisionView {
         id: DivisionId(*id),
@@ -641,6 +795,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,
+            recovering: *recovering,
         }),
     })
 }
@@ -650,32 +805,48 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         id,
         name,
         commander,
-        executing,
-        mode,
         ready_tick,
-        front,
-        offensives,
-        fallback,
-        area,
-        notice,
+        field,
+        dissolved,
+        parent,
+        destination,
+        pins,
+        sectors,
+        sweep_lost,
+        last_order_id,
+        order_ids,
+        queue,
+        running,
+        wait,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
+    if order_ids.len() != queue.len()
+        || order_ids.first() == Some(&0)
+        || !order_ids.windows(2).all(|pair| pair[0] < pair[1])
+        || order_ids.last().is_some_and(|&id| id > *last_order_id)
+    {
+        return Err(WireError("army order IDs"));
+    }
     Ok(ArmyView {
         id: ArmyId(*id),
         name: name.clone(),
         commander: CommanderId::new(commander),
-        executing: execution_from_message(*executing).ok_or(WireError("army execution"))?,
-        mode: mode_from_message(*mode).ok_or(WireError("army mode"))?,
         ready_tick: *ready_tick,
-        front: provinces(front),
-        stages: offensives
+        field: *field,
+        dissolved: *dissolved,
+        parent: (*parent != 0).then_some(ArmyId(*parent)),
+        destination: destination.map(ProvinceId),
+        pins: sectors_from_messages(pins)?,
+        sectors: sectors_from_messages(sectors)?,
+        sweep_lost: *sweep_lost,
+        last_order_id: *last_order_id,
+        order_ids: order_ids.clone(),
+        queue: queue
             .iter()
-            .map(stage_from_message)
-            .collect::<Option<_>>()
-            .ok_or(WireError("army stage kind"))?,
-        fallback: provinces(fallback),
-        area: area.as_ref().map(|line| provinces(&line.provinces)),
-        notice: notice_from_message(*notice)?,
+            .map(mission_from_message)
+            .collect::<Result<_, _>>()?,
+        running: *running,
+        wait: wait_from_message(*wait)?,
     })
 }
 

@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ClientMessageSchema,
   ErrorCode,
+  MissionKind,
   ServerMessageSchema,
+  TaskKind,
   type ClientMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { loadSession, Session, type SessionStorageLike } from "./net";
+import type { ArmyCommand } from "./ops";
 import { Store } from "./store";
 
 class MemoryStorage implements SessionStorageLike {
@@ -102,7 +105,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(4);
+    expect(h.protocolVersion).toBe(7);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -191,6 +194,31 @@ describe("Session", () => {
     const cmds = ws.sent.slice(1).map((m) => (m.msg.case === "command" ? m.msg.value : null));
     expect(cmds.map((c) => c?.clientSeq)).toEqual([1, 2]);
     expect(cmds[1]?.cmd).toEqual({ case: "moveDivision", value: expect.objectContaining({ divisionId: 4, destination: 9 }) });
+  });
+
+  it("preserves order IDs, clicked cells, explicit targets and optional zero hashes on the wire", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    const orderId = 2n ** 63n + 1n;
+    const destroy = { kind: TaskKind.DESTROY, provinces: [0], expectedKind: MissionKind.POCKET };
+    const commands: ArmyCommand[] = [
+      { case: "queueOrder", value: { armyId: 1, orderId, task: { kind: TaskKind.FRONT, provinces: [4] } } },
+      { case: "queueOrder", value: { armyId: 1, orderId: orderId + 1n, task: { ...destroy, areaHash: 2n ** 64n - 1n } } },
+      { case: "queueOrder", value: { armyId: 1, orderId: orderId + 2n, task: { kind: TaskKind.OCCUPY, provinces: [2, 3, 5] } } },
+      { case: "startOperations", value: { armyId: 1 } },
+      { case: "stopOperations", value: { armyId: 1 } },
+      { case: "replaceOrder", value: { armyId: 1, orderId, task: { ...destroy, areaHash: 0n } } },
+      { case: "moveArmy", value: { armyId: 1, destination: 0 } },
+      { case: "createField", value: { armyId: 1 } },
+      { case: "attachCorps", value: { armyId: 1, field: 0 } },
+      { case: "assignSector", value: { armyId: 3, province: 0, corps: 1 } },
+      { case: "disbandField", value: { armyId: 3 } },
+      { case: "cancelOrders", value: { armyId: 1 } },
+    ];
+    for (const cmd of commands) session.command(cmd);
+    expect(ws.sent.slice(1).map((m) => m.msg)).toMatchObject(
+      commands.map((cmd, i) => ({ case: "command", value: { clientSeq: i + 1, cmd } })),
+    );
   });
 
   it("does not send while disconnected", () => {

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use sim::{Engine, Hash, SIM_VERSION, State, World};
+use sim::{Engine, Hash, State, World};
 
 use crate::error::PersistError;
 use crate::log::{Header, Record, read_log};
@@ -95,12 +95,6 @@ pub struct Report {
 /// 틱 0부터 돌리므로 건너뛸 레코드가 없어야 한다. 이미 지난 틱의 레코드는 오류다.
 pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
     let log = read_log(&dir.join(LOG_FILE))?;
-    if log.header.sim_version != SIM_VERSION {
-        return Err(PersistError::SimVersion {
-            log: log.header.sim_version,
-            build: SIM_VERSION,
-        });
-    }
     if log.header.data_hash != world.data_hash() {
         return Err(PersistError::DataHash);
     }

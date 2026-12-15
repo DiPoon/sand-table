@@ -29,6 +29,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use sim::codec::{Encoder, wait_code};
 use sim::testkit::Script;
 use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
@@ -70,51 +71,48 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} path{} army{} post{} plan{}",
+            " own g{} u{} path{} army{} post{} plan{} wait{}",
             own.progress,
             own.supply,
             path.join(","),
             own.army.map_or(0, |a| a.0),
             own.post.map_or(-1, |p| i64::from(p.0)),
-            own.planning
+            own.planning,
+            u8::from(own.recovering)
         )
         .unwrap();
     }
     writeln!(text, " name={}", d.name).unwrap();
 }
 
-fn line(provinces: &[sim::ProvinceId]) -> String {
-    let ids: Vec<String> = provinces.iter().map(|p| p.0.to_string()).collect();
-    ids.join(",")
-}
-
 fn army_line(text: &mut String, a: &ArmyView) {
-    // 공세선은 줄 그대로, 지역 점령은 앞에 `@`(끊길 땅)나 `*`(본토)를 붙인다.
-    let stages: Vec<String> = a
-        .stages
-        .iter()
-        .map(|stage| match stage.kind {
-            sim::StageKind::Line => line(&stage.provinces),
-            sim::StageKind::Pocket => format!("@{}", line(&stage.provinces)),
-            sim::StageKind::Mainland => format!("*{}", line(&stage.provinces)),
-        })
-        .collect();
-    // 구역은 정해 둔 때만 적는다.
-    let area = a
-        .area
-        .as_ref()
-        .map_or(String::new(), |area| format!(" z{}", line(area)));
+    let assignments = |list: &[(sim::ProvinceId, sim::ArmyId)]| {
+        list.iter()
+            .map(|(p, c)| format!("{}:{}", p.0, c.0))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // 임무는 엔진과 같은 순서로 기록해 소탕 중인 영토와 양쪽 접경 칸까지 대조한다.
+    let mut queue = Encoder::new();
+    for mission in &a.queue {
+        mission.encode(&mut queue);
+    }
     writeln!(
         text,
-        "a {} c{} x{} m{} r{} f{} o{} b{}{area} name={}",
+        "a {} c{} r{} field{} dissolved{} parent{} dest{} pins{} sectors{} lost{} q{:02x?} x{} w{} name={}",
         a.id.0,
         a.commander.map_or(0, sim::CommanderId::get),
-        sim::codec::execution_code(a.executing),
-        sim::codec::mode_code(a.mode),
         a.ready_tick,
-        line(&a.front),
-        stages.join(";"),
-        line(&a.fallback),
+        u8::from(a.field),
+        u8::from(a.dissolved),
+        a.parent.map_or(0,|p|p.0),
+        a.destination.map_or(-1, |p|i64::from(p.0)),
+        assignments(&a.pins),
+        assignments(&a.sectors),
+        u8::from(a.sweep_lost),
+        queue.into_bytes(),
+        u8::from(a.running),
+        wait_code(a.wait),
         a.name
     )
     .unwrap();

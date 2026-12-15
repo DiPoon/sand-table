@@ -47,6 +47,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         terrains,
         unit_types,
         provinces: Vec::new(),
+        geometry: None,
         regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),
@@ -88,6 +89,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         max_reduction: combat.max_reduction,
         min_supply_effect: combat.min_supply_effect,
         extra_direction_width: combat.extra_direction_width,
+        min_advance_org: combat.min_advance_org,
         supply_full_range: supply.full_range,
         supply_max_range: supply.max_range,
         attrition: supply.attrition,
@@ -99,6 +101,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
 
 fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
     let OperationsFile {
+        max_queued,
         army_size,
         order_delay,
         planning_max,
@@ -110,13 +113,22 @@ fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
         min_org: m.min_org,
         min_strength: m.min_strength,
     };
-    // 지연은 틱 수라 음수일 수 없다. 범위 검사(`check_rules`) 전에 바꿔야 해서 여기서 본다.
+    // 부호 없는 수로 바꾸기 전에 범위를 확인한다.
+    let max_queued = u32::try_from(*max_queued)
+        .ok()
+        .filter(|&n| n <= 16)
+        .ok_or_else(|| {
+            LoadError::invalid(format!(
+                "rules.yaml: operations.max_queued = {max_queued} out of range [0, 16]"
+            ))
+        })?;
     let order_delay = u64::try_from(*order_delay).map_err(|_| {
         LoadError::invalid(format!(
             "rules.yaml: operations.order_delay = {order_delay} out of range [0, 10000]"
         ))
     })?;
     Ok(OperationRules {
+        max_queued,
         army_size: *army_size,
         order_delay,
         planning_max: *planning_max,
@@ -145,6 +157,7 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         0,
         10_000,
     );
+    p.range("combat.min_advance_org", r.min_advance_org, 0, 1000);
     p.range("supply.full_range", r.supply_full_range, 0, 100_000);
     // 보급이 0이 되는 거리는 100%인 거리보다 멀어야 한다(보급 수준의 식이 0으로 나누지 않게).
     p.range(
