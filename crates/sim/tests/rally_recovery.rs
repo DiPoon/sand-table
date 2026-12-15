@@ -350,6 +350,42 @@ fn retreating_from_a_counterattack_does_not_skip_the_commanders_threshold() {
     }
 }
 
+/// 물러나는 동안 나머지가 모두 도착해 집결이 끝나면 회복 대기도 지운다.
+#[test]
+fn a_rally_that_ends_during_the_retreat_leaves_nothing_to_wait_for() {
+    let mut world = grid(4, 1, 2, 0);
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 1, Some(army));
+    add_division(&mut world, 0, 1, Some(army));
+    add_division(&mut world, 1, 2, None);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let orders = [
+        our(Order::MoveArmy {
+            army,
+            destination: ProvinceId(0),
+        }),
+        our(Order::Move {
+            division: DivisionId(1),
+            destination: GOAL,
+        }),
+        enemy_move(3, 1),
+    ];
+    step(&mut engine, &mut state, &orders);
+    state.divisions[0].org = 1;
+    while !state.divisions[0].retreating {
+        assert!(state.tick < 9);
+        step(&mut engine, &mut state, &[]);
+    }
+    assert_eq!(state.divisions[0].assignment, Assignment::Recovering);
+    while state.armies[0].destination.is_some() {
+        step(&mut engine, &mut state, &[]);
+    }
+    let d = &state.divisions[0];
+    assert!(d.retreating && !d.path.is_empty());
+    assert_eq!((d.assignment, d.post), (Assignment::Idle, None));
+}
+
 #[test]
 fn failed_manual_attack_only_rejoins_an_active_rally_and_can_return_home() {
     let mut world = grid(4, 1, 2, 0);
