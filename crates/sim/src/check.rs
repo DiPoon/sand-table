@@ -179,8 +179,7 @@ impl State {
                 }
             }
             if division.assignment == crate::Assignment::Recovering
-                && (division.retreating
-                    || division.post.is_none()
+                && (division.post.is_none()
                     || division
                         .army
                         .and_then(crate::ArmyId::index)

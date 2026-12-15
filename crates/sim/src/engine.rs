@@ -261,15 +261,16 @@ impl Engine {
 
         // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
         lifecycle::advance_orders(state);
+        self.occupancy.recount(state);
         operations::deploy(
             &self.world,
             state,
             &mut self.operations,
             &mut self.pathfinder,
+            &self.occupancy,
         );
 
         // 2.3 이동과 점령, 2.3a 전선
-        self.occupancy.recount(state);
         movement::run(&self.world, state, &mut self.occupancy);
         lifecycle::settle(state);
 

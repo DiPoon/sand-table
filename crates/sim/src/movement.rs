@@ -77,8 +77,10 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         if division.path.is_empty() {
             // 후퇴와 직접 이동이 끝난 다음 틱부터 군단의 배치 대상에 다시 들어간다.
             if division.retreating || division.assignment == Assignment::Manual {
-                division.assignment = Assignment::Idle;
-                division.post = None;
+                if division.assignment != Assignment::Recovering {
+                    division.assignment = Assignment::Idle;
+                    division.post = None;
+                }
                 if let Some(index) = army {
                     armies[index].redeploy = true;
                 }

@@ -226,7 +226,7 @@ fn an_ongoing_attack_continues_but_the_next_province_is_a_new_one() {
             assert!(state.divisions[0].attack_role.is_some());
             step(&mut engine, &mut state, &[]);
         }
-        // 같은 적을 다시 명령해도 이어진다(위의 반복). 칸을 얻으면 25%부터 다시 센다.
+        // 칸을 얻으면 다음 칸의 적은 25%부터 새로 친다.
         let before = enemy_strength(&state);
         while state.divisions[0].location != TARGET {
             step(&mut engine, &mut state, &[]);
@@ -240,6 +240,75 @@ fn an_ongoing_attack_continues_but_the_next_province_is_a_new_one() {
         step(&mut engine, &mut state, &[]);
         assert!(enemy_strength(&state) < before);
     }
+}
+
+/// 접경의 사단들로 목표 칸을 점령하거나 섬멸하는 작전을 실행한다.
+fn operate(world: World, destroy: bool) -> (Engine, State) {
+    let task = if destroy {
+        Task::destroy(&world, &world.initial_control, side(0), TARGET).expect("섬멸 대상")
+    } else {
+        Task::Occupy(vec![ProvinceId(2), TARGET])
+    };
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let queue = Order::Queue {
+        army: A,
+        order_id: 1,
+        task,
+    };
+    step(
+        &mut engine,
+        &mut state,
+        &[give(0, queue), give(0, Order::Start { army: A })],
+    );
+    (engine, state)
+}
+
+/// 작전으로 하던 공격도 군단장의 문턱과 25% 아래에서 바닥날 때까지 이어진다.
+#[test]
+fn an_operations_attack_also_goes_on_until_it_breaks() {
+    for destroy in [false, true] {
+        let (mut engine, mut state) = operate(board(1, &[3]), destroy);
+        state.divisions[0].org = 240;
+        let mut ticks = 0;
+        while state.divisions[0].org > 0 {
+            assert!(state.divisions[0].attack_role.is_some() && state.provinces[3].in_battle);
+            let before = enemy_strength(&state);
+            step(&mut engine, &mut state, &[]);
+            assert!(enemy_strength(&state) < before, "destroy={destroy}");
+            ticks += 1;
+            if state.divisions[0].path.is_empty() {
+                break;
+            }
+        }
+        assert!(ticks >= 4);
+        // 끊긴 뒤에는 군단장의 문턱(균형 650)까지 쉰다.
+        let before = enemy_strength(&state);
+        while state.divisions[0].org < 650 {
+            step(&mut engine, &mut state, &[]);
+            assert!(enemy_strength(&state) >= before);
+        }
+        step(&mut engine, &mut state, &[]);
+        assert!(state.divisions[0].attack_role.is_some());
+    }
+}
+
+/// 작전에 나선 사단이 적 앞에서 조직력이 모자라면, 준비된 다른 사단이 그 공격을 맡는다.
+/// 기다리던 사단은 군단장의 문턱까지 쉰다.
+#[test]
+fn a_fit_division_takes_over_from_one_that_cannot_start() {
+    let (mut engine, mut state) = operate(board(2, &[3]), false);
+    let roles = |s: &State| [0, 1].map(|i| s.divisions[i].attack_role.is_some());
+    assert_eq!(roles(&state), [true, false]);
+    // 수비가 물러나 전투가 끝난 칸에 다른 적이 들어온 순간과 같은 상태다.
+    state.divisions[0].org = 100;
+    state.divisions[0].attack_role = None;
+    state.divisions[2].defense_role = None;
+    state.provinces[3].in_battle = false;
+    assert!(state.recovering()[0]);
+    step(&mut engine, &mut state, &[]);
+    assert_eq!(roles(&state), [false, true]);
+    assert_eq!(state.divisions[0].assignment, Assignment::Hold);
 }
 
 /// 같은 적을 계속 치라는 명령은 새 공격이 아니다. 야전군의 집결을 군단의 집결로 바꿔도,

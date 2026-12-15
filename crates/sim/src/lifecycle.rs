@@ -169,7 +169,7 @@ pub(crate) fn advance_orders(state: &mut State) {
 pub(crate) fn settle(state: &mut State) {
     advance_orders(state);
     for d in &mut state.divisions {
-        if d.retreating || matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+        if matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
             continue;
         }
         let owner = d
@@ -177,6 +177,11 @@ pub(crate) fn settle(state: &mut State) {
             .and_then(ArmyId::index)
             .and_then(|i| Army::effective(&state.armies, i));
         if !owner.is_some_and(|a| state.tick >= a.ready_tick && permits(a, &state.provinces, d)) {
+            // 후퇴하는 동안 집결이 끝났으면 회복 대기만 지운다.
+            if d.retreating {
+                operations::forget(d);
+                continue;
+            }
             operations::stop(d);
             if let Some(i) = owner.and_then(|a| a.id.index()) {
                 state.armies[i].redeploy = true;

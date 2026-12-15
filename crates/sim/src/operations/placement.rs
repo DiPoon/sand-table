@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use super::{Effects, stop};
 use crate::front::line_up_provinces;
+use crate::occupancy::Occupancy;
 use crate::path::Pathfinder;
 use crate::{Army, ArmyId, Assignment, Division, Mission, ProvinceId, ProvinceState, Wait, World};
 
@@ -26,6 +27,7 @@ pub(super) struct Deployment<'a> {
     pub armies: &'a [Army],
     pub effects: &'a [Effects],
     pub pathfinder: &'a mut Pathfinder,
+    pub occupancy: &'a Occupancy,
     pub pairs: &'a mut Pairs,
 }
 
@@ -247,11 +249,13 @@ impl Deployment<'_> {
     }
 
     /// 진행 중인 공격은 출발 문턱 아래로 떨어져도 기존 목표까지 계속할 수 있다.
-    /// 이동 중간에 아군 통로가 끊겼다면 새 출발로 본다.
+    /// 이동 중간에 아군 통로가 끊겼거나, 적 앞에 섰는데 공격을 시작할 조직력이 없어
+    /// 기다리고 있다면 새 출발로 본다. 그 자리는 준비된 사단이 맡을 수 있다.
     fn continuing_attack(&self, d: &Division) -> Option<ProvinceId> {
         let &target = d.path.back()?;
         (d.assignment == Assignment::Occupy
             && d.post == Some(target)
+            && !crate::combat::is_waiting(self.occupancy, d)
             && d.path
                 .iter()
                 .rev()

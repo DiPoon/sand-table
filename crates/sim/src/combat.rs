@@ -492,6 +492,8 @@ fn apply_damage(scratch: &CombatScratch, occupancy: &mut Occupancy, divisions: &
 ///
 /// - 방어 전선에 있으면 후퇴한다. 물러날 곳이 없으면 소멸한다(포위 섬멸).
 /// - 그렇지 않고 공격 측이면(예비대 포함) 공격을 멈추고 명령을 잃는다. 제자리에 남는다.
+/// - 어느 쪽이든 공격이 끊겼고 상위 조직이 집결 중이면, 군단장의 문턱까지 회복한 뒤에
+///   다시 나서도록 표시한다. 반격을 받아 물러난 사단이 더 일찍 나서지 않게 한다.
 ///
 /// 번호 순으로 하나씩 처리하고 점유를 바로 고친다. 앞의 사단이 물러나면 뒤의 사단이 보는
 /// "적이 있는가"가 바뀐다.
@@ -506,6 +508,8 @@ fn break_and_retreat(
         if !division.is_alive() || division.org > 0 {
             continue;
         }
+        let attacking =
+            division.attack_role.is_some() || division.assignment == Assignment::Recovering;
         if division.defense_role == Some(Role::Front) {
             let Some(target) = retreat::target(world, provinces, occupancy, division) else {
                 occupancy.kill(division);
@@ -518,20 +522,21 @@ fn break_and_retreat(
             division.defense_role = None;
         } else if division.attack_role.is_some() {
             operations::stop(division);
-            // 직접 공격하던 사단도 중단 직후 상위 집결에 복귀한다. 이때도 같은
-            // 회복 조건을 적용하고 상위 조직의 목적지가 없으면 정지로 끝낸다.
-            if let Some(to) = division
+        } else {
+            continue;
+        }
+        // 직접 공격하던 사단도 중단 직후 상위 집결에 복귀한다. 이때도 같은 회복 조건을
+        // 적용하고 상위 조직의 목적지가 없으면 정지로 끝낸다.
+        if attacking
+            && let Some(to) = division
                 .army
                 .and_then(ArmyId::index)
                 .and_then(|i| Army::effective(armies, i))
                 .and_then(|army| army.destination)
                 .filter(|&to| to != division.location)
-            {
-                division.assignment = Assignment::Recovering;
-                division.post = Some(to);
-            }
-        } else {
-            continue;
+        {
+            division.assignment = Assignment::Recovering;
+            division.post = Some(to);
         }
         if let Some(index) = division.army.and_then(ArmyId::index) {
             armies[index].redeploy = true;

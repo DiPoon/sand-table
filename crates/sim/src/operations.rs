@@ -126,6 +126,7 @@ pub(crate) fn deploy(
     state: &mut State,
     scratch: &mut OperationsScratch,
     pathfinder: &mut Pathfinder,
+    occupancy: &Occupancy,
 ) {
     if state.armies.is_empty() {
         scratch.effects.clear();
@@ -185,6 +186,7 @@ pub(crate) fn deploy(
             armies,
             effects: &scratch.effects,
             pathfinder,
+            occupancy,
             pairs: &mut scratch.pairs,
         };
         let (wait, sectors) = deployment.assign(army, members, divisions);
@@ -200,10 +202,15 @@ fn available(division: &Division) -> bool {
     !division.retreating && division.assignment != Assignment::Manual
 }
 
-/// 이동이나 전투의 중단으로 경로와 함께 그 근거도 사라진다.
-pub(crate) fn stop(division: &mut Division) {
+/// 조직에서 받은 자리를 지운다. 경로는 그대로라 후퇴 중인 사단에도 쓴다.
+pub(crate) fn forget(division: &mut Division) {
     division.post = None;
     division.assignment = Assignment::Idle;
+}
+
+/// 이동이나 전투의 중단으로 경로와 함께 그 근거도 사라진다.
+pub(crate) fn stop(division: &mut Division) {
+    forget(division);
     crate::engine::apply_move(division, Default::default());
 }
 
@@ -274,7 +281,9 @@ pub(crate) fn mark_losses(state: &mut State, occupancy: &Occupancy) {
     // 공격이 끊긴 틱에는 경로가 없고, 다음 틱의 배치가 다시 적 앞까지 보낸다.
     let waiting = |d: &Division| {
         combat::is_waiting(occupancy, d)
-            || (d.assignment == Assignment::Recovering && d.path.is_empty())
+            || (d.assignment == Assignment::Recovering
+                && d.path.is_empty()
+                && d.post != Some(d.location))
     };
     if armies.is_empty() || divisions.iter().all(|d| d.is_alive() && !waiting(d)) {
         return;

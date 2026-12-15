@@ -99,7 +99,8 @@ pub enum Assignment {
     Rally,
     /// 플레이어가 지정한 적지 점령.
     Occupy,
-    /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다.
+    /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다. 물러나는
+    /// 동안에도 남는다.
     Recovering,
 }
 
@@ -116,7 +117,7 @@ pub enum Wait {
     NoPath,
     /// 가용 사단이 없다.
     NoDivisions,
-    /// 일부 목표만 접근 가능하다.
+    /// 일부만 진행한다. 일부 목표만 접근 가능하거나, 집결하는 사단의 일부가 회복 중이다.
     Partial,
     /// 출발할 사단이 준비되기를 기다린다.
     Recovering,
@@ -145,12 +146,12 @@ pub struct Army {
     pub ready_tick: u64,
     /// 배치를 다시 계산해야 하는가.
     pub redeploy: bool,
-    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
-    pub queue: Vec<Mission>,
     /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
     pub last_order_id: u64,
     /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
     pub order_ids: Vec<u64>,
+    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
+    pub queue: Vec<Mission>,
     /// 실행 중인가. 집결은 별도다.
     pub running: bool,
     /// 실제 대기 사유.

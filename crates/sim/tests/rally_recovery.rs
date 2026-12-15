@@ -307,8 +307,47 @@ fn a_waiting_division_still_defends_and_retreats_when_defeated() {
     let d = &state.divisions[0];
     assert!(d.retreating);
     assert_eq!(d.next_province(), Some(ProvinceId(0)));
-    assert_eq!(d.assignment, Assignment::Idle);
-    assert_eq!(d.post, None);
+}
+
+/// 반격을 받아 물러나도 군단장의 문턱까지 쉬는 것은 같다. 물러나는 동안 새로 내린 집결은
+/// 공통의 최소 조직력으로 낮추고, 취소는 회복 대기를 지운다. 후퇴 자체는 바꾸지 않는다.
+#[test]
+fn retreating_from_a_counterattack_does_not_skip_the_commanders_threshold() {
+    for control in [Control::Corps, Control::Field, Control::ManualWithField] {
+        let (mut engine, mut state, army) = broken(control, true);
+        step(&mut engine, &mut state, &[enemy_move(2, 1)]);
+        assert!(state.divisions[0].retreating);
+        assert_eq!(state.divisions[0].assignment, Assignment::Recovering);
+        let snapshot = State::decode(&state.to_bytes()).expect("회복할 후퇴 사단의 복원");
+        assert_eq!(snapshot, state);
+        // 적은 제자리로 돌아가고, 사단은 뒤 칸으로 물러났다가 다시 온다.
+        let home = enemy_move(2, 2);
+        for (order, minimum) in [
+            (None, Some(650)),
+            (
+                Some(Order::MoveArmy {
+                    army,
+                    destination: GOAL,
+                }),
+                Some(250),
+            ),
+            (Some(Order::CancelOrders { army }), None),
+        ] {
+            let mut state = state.clone();
+            let orders: Vec<_> = order.into_iter().map(our).chain([home.clone()]).collect();
+            step(&mut engine, &mut state, &orders);
+            assert!(state.divisions[0].retreating);
+            let mut started = None;
+            while state.tick < 120 && started.is_none() {
+                let org = state.divisions[0].org;
+                step(&mut engine, &mut state, &[]);
+                if state.divisions[0].attack_role.is_some() {
+                    started = Some(org);
+                }
+            }
+            assert_eq!(started, minimum, "{control:?}");
+        }
+    }
 }
 
 #[test]

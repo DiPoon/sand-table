@@ -287,7 +287,8 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
         let Some(i) = d.army.and_then(ArmyId::index) else {
             continue;
         };
-        if d.retreating || matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+        // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
+        if matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
             continue;
         }
         let old = Army::effective(&state.armies, i);
@@ -298,12 +299,18 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
             matches!(order, Order::MoveArmy { army, .. } if new.is_some_and(|a| a.id == *army));
         if rallied {
             // 새 명령을 받으면 군단장의 문턱을 기다리지 않고 공통의 최소 조직력부터 나선다.
-            if d.assignment == Assignment::Recovering {
+            if d.retreating {
+                operations::forget(d);
+            } else if d.assignment == Assignment::Recovering {
                 d.assignment = Assignment::Rally;
             }
         } else if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id)
         {
-            operations::stop(d);
+            if d.retreating {
+                operations::forget(d);
+            } else {
+                operations::stop(d);
+            }
         }
     }
     state.armies = armies;
