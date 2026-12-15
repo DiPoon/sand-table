@@ -61,7 +61,9 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
   await test.step("restore accepted replacements before the next tick and track a queued front", async () => {
     await page.getByLabel("군단장", { exact: true }).selectOption({ label: "Test Commander (Bold)" });
     await expect(page.locator(".temperament")).toHaveText("공격적");
-    const pending = { queue: [mainland, front, front, sweep], commander: 1, running: false };
+    const pending = {
+      queue: [mainland, front, front, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, commander: 1, running: false,
+    };
     expect(await planned(page)).toMatchObject(pending);
     expect(await applied(page)).toMatchObject({ commander: 0, queue: [] });
     await page.reload();
@@ -102,12 +104,12 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     expect((await planned(page)).queue[0].targets).toEqual(nearby);
     await page.getByRole("button", { name: "지우개" }).click();
     await clickCell(page, south);
-    expect((await planned(page)).queue).toEqual([]);
+    expect(await planned(page)).toMatchObject({ queue: [], orderIds: [], lastOrderId: 5n });
     expect((await planned(page, 3)).queue).toEqual([mainland, front]);
     await tool("occupy").click();
     await page.getByLabel("브러시 크기").selectOption("1");
     for (const p of targets) await clickCell(page, p);
-    expect((await planned(page)).queue).toEqual([occupation]);
+    expect(await planned(page)).toMatchObject({ queue: [occupation], orderIds: [6n], lastOrderId: 6n });
     await tool("front").click();
     await clickCell(page, south);
     await expect(page.locator(".toast.error").last()).toContainText("지역 점령은");
@@ -156,16 +158,31 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await tool("occupy").click();
     await clickCell(page, pocket);
     const hold = { ...occupation, targets: [pocket] };
-    expect((await planned(page)).queue).toMatchObject([{ kind: MissionKind.POCKET, targets: [pocket] }, hold]);
+    expect(await planned(page)).toMatchObject({
+      queue: [{ kind: MissionKind.POCKET, targets: [pocket] }, hold], orderIds: [7n, 8n],
+    });
     await execute.click();
-    await resume(page);
+    // Begin editing the queued occupation, then let the pocket fall while
+    // holding down the brush. The original order moves from second to first.
+    await edit(1).click();
+    await stroke(page, rear);
+    await expect(page.locator(".hint")).toContainText("지역 점령 · 2칸");
+    await page.keyboard.press("Space");
+    await expect(page.locator(".pause")).toHaveAttribute("data-paused", "false");
     // Before the next tick the server still reports the prior one-slot occupation.
     await page.waitForFunction((id) => {
       const s = window.sandtable.store;
       return s.provinces[id].controller === s.factionId && s.army(2)?.queue.length === 1;
     }, pocket, { timeout: 45000 });
-    await pause(page);
-    expect(await applied(page)).toMatchObject({ queue: [hold], running: true });
+    await page.keyboard.press("Space");
+    await settled(page);
+    expect(await applied(page)).toMatchObject({ queue: [hold], orderIds: [8n], running: true });
+    await expect(edit(0)).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.up();
+    const edited = { queue: [{ ...hold, targets: [rear, pocket] }], orderIds: [8n], lastOrderId: 8n, running: true };
+    expect(await planned(page)).toMatchObject(edited);
+    await advance(page);
+    expect(await applied(page)).toMatchObject(edited);
     await select(1);
     expect((await applied(page, 1)).queue).toMatchObject([{ kind: MissionKind.SWEEP, targets: [] }]);
     await execute.click();

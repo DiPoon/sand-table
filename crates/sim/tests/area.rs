@@ -20,9 +20,10 @@ fn cmd(order: Order) -> Command {
         order,
     }
 }
-fn queue(id: u32, task: Task) -> Command {
+fn queue(id: u32, order_id: u64, task: Task) -> Command {
     cmd(Order::Queue {
         army: ArmyId(id),
+        order_id,
         task,
     })
 }
@@ -37,6 +38,16 @@ fn fixture() -> (Engine, State) {
     (e, s)
 }
 
+fn destroy(e: &Engine, i: usize) -> Task {
+    Task::destroy(
+        e.world(),
+        &e.world().initial_control,
+        FactionId::from_index(0),
+        p(i),
+    )
+    .unwrap()
+}
+
 fn accept(e: &mut Engine, s: &mut State, commands: &[Command]) {
     let out = e.step(s, commands);
     assert!(out.rejections.is_empty(), "{:?}", out.rejections);
@@ -49,21 +60,22 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
     let army = ArmyId(1);
     for cell in [0, 5, 60] {
         assert_eq!(
-            e.validate(&s, &queue(1, Task::Front(p(cell)))),
+            e.validate(&s, &queue(1, 1, Task::Front(p(cell)))),
             Err(RejectReason::InvalidLine)
         );
     }
     assert_eq!(
-        e.validate(&s, &queue(1, occupy(&[60]))),
+        e.validate(&s, &queue(1, 1, occupy(&[60]))),
         Err(RejectReason::InvalidTarget)
     );
+    let pocket = destroy(&e, 5);
     accept(
         &mut e,
         &mut s,
         &[
-            queue(1, Task::Front(p(34))),
-            queue(1, Task::Destroy(p(5))),
-            queue(1, occupy(&[59, 0, 59])),
+            queue(1, 1, Task::Front(p(34))),
+            queue(1, 2, pocket),
+            queue(1, 3, occupy(&[59, 0, 59])),
             cmd(Order::Start { army }),
         ],
     );
@@ -80,13 +92,18 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
 
 #[test]
 fn persistent_tail_and_replacement_are_validated_before_mutation() {
-    for last in [occupy(&[1, 5]), Task::Destroy(p(3))] {
+    for sweep in [false, true] {
         let (mut e, mut s) = fixture();
-        let initial = [queue(1, Task::Destroy(p(9))), queue(1, last.clone())];
-        let more = queue(1, Task::Front(p(4)));
+        let last = if sweep {
+            destroy(&e, 3)
+        } else {
+            occupy(&[1, 5])
+        };
+        let initial = [queue(1, 1, destroy(&e, 9)), queue(1, 2, last.clone())];
+        let more = queue(1, 3, Task::Front(p(4)));
         let edit = cmd(Order::Replace {
             army: ArmyId(1),
-            index: 0,
+            order_id: 1,
             task: last,
         });
         for c in [&more, &edit] {
@@ -116,7 +133,7 @@ fn editing_a_reserved_area_and_erasing_it_preserves_the_head() {
     let edit = |v: &[usize]| {
         cmd(Order::Replace {
             army,
-            index: 1,
+            order_id: 2,
             task: occupy(v),
         })
     };
@@ -124,8 +141,8 @@ fn editing_a_reserved_area_and_erasing_it_preserves_the_head() {
         &mut e,
         &mut s,
         &[
-            queue(1, Task::Front(p(4))),
-            queue(1, occupy(&[1])),
+            queue(1, 1, Task::Front(p(4))),
+            queue(1, 2, occupy(&[1])),
             edit(&[2, 3]),
         ],
     );
@@ -139,12 +156,15 @@ fn editing_a_reserved_area_and_erasing_it_preserves_the_head() {
 fn pause_shadow_observes_fifo_capacity_and_reset() {
     let (mut e, mut s) = fixture();
     let army = ArmyId(1);
-    let mut commands: Vec<_> = (5..9).map(|i| queue(1, Task::Destroy(p(i)))).collect();
+    let mut commands: Vec<_> = (1..)
+        .zip(5..9)
+        .map(|(order_id, i)| queue(1, order_id, destroy(&e, i)))
+        .collect();
     for (i, c) in commands.iter().enumerate() {
         assert_eq!(e.validate_pending(&s, c, commands[..i].iter()), Ok(()));
     }
     assert_eq!(
-        e.validate_pending(&s, &queue(1, occupy(&[9])), commands.iter()),
+        e.validate_pending(&s, &queue(1, 5, occupy(&[9])), commands.iter()),
         Err(RejectReason::PlanFull)
     );
     let start = cmd(Order::Start { army });
@@ -154,7 +174,7 @@ fn pause_shadow_observes_fifo_capacity_and_reset() {
         e.validate_pending(&s, &start, commands.iter()),
         Err(RejectReason::NoObjective)
     );
-    commands.push(queue(1, occupy(&[4, 5])));
+    commands.push(queue(1, 5, occupy(&[4, 5])));
     assert!(s.armies[0].queue.is_empty());
     accept(&mut e, &mut s, &commands);
     assert_eq!(s.armies[0].queue, [Mission::Occupy(cells(&[4, 5]))]);
@@ -180,7 +200,7 @@ fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
         &mut s,
         &[
             attach.clone(),
-            queue(3, Task::Front(p(14))),
+            queue(3, 1, Task::Front(p(14))),
             cmd(Order::AssignSector {
                 army: field,
                 province: p(14),
@@ -227,4 +247,79 @@ fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
     assert_eq!(s.armies.len(), 3);
     assert!(s.armies[2].queue.is_empty());
     assert_eq!(s.armies[0].parent, Some(field));
+    // 재편성된 야전군이 이전 야전군의 늦은 편집을 받지 않아야 한다.
+    assert_eq!(s.armies[2].last_order_id, 1);
+    accept(&mut e, &mut s, &[queue(3, 2, Task::Front(p(14)))]);
+    let stale = cmd(Order::Replace {
+        army: field,
+        order_id: 1,
+        task: occupy(&[1]),
+    });
+    assert_eq!(e.validate(&s, &stale), Err(RejectReason::StaleOrder));
+}
+
+#[test]
+fn neither_clear_nor_a_rejected_append_retargets_a_pending_edit() {
+    let (mut engine, mut state) = fixture();
+    let army = ArmyId(1);
+    let edit = |order_id| {
+        cmd(Order::Replace {
+            army,
+            order_id,
+            task: occupy(&[2]),
+        })
+    };
+    let first = queue(1, 1, occupy(&[1]));
+    let cancel = cmd(Order::CancelOrders { army });
+    let other = queue(1, 2, occupy(&[1]));
+    let pending = [first, cancel, other];
+    assert_eq!(
+        engine.validate_pending(&state, &edit(1), pending.iter()),
+        Err(RejectReason::StaleOrder)
+    );
+    assert_eq!(
+        engine.validate_pending(&state, &edit(2), pending.iter()),
+        Ok(())
+    );
+    accept(&mut engine, &mut state, &pending);
+    state = State::decode(&state.to_bytes()).unwrap();
+    assert_eq!(state.armies[0].order_ids, [2]);
+    let before = state.armies.clone();
+    let result = engine.step(&mut state, &[edit(1), edit(0)]);
+    assert_eq!(result.rejections.len(), 2);
+    assert!(
+        result
+            .rejections
+            .iter()
+            .all(|r| r.reason == RejectReason::StaleOrder)
+    );
+    assert_eq!(state.armies, before);
+
+    // 같은 틱에 앞선 등록이 거부되면 후속의 낙관적 번호를 당겨서 다른 명령에 붙이지 않는다.
+    let result = engine.step(
+        &mut state,
+        &[
+            cmd(Order::CancelOrders { army }),
+            queue(1, 3, Task::Front(p(0))),
+            queue(1, 4, Task::Front(p(4))),
+            edit(4),
+        ],
+    );
+    let reasons: Vec<_> = result.rejections.iter().map(|r| r.reason).collect();
+    assert_eq!(
+        reasons,
+        [
+            RejectReason::InvalidLine,
+            RejectReason::StaleOrder,
+            RejectReason::StaleOrder
+        ]
+    );
+    assert_eq!(state.armies[0].last_order_id, 2);
+    assert!(state.armies[0].queue.is_empty());
+    accept(
+        &mut engine,
+        &mut state,
+        &[queue(1, 3, occupy(&[3])), edit(3)],
+    );
+    assert_eq!(state.armies[0].queue, [Mission::Occupy(cells(&[2]))]);
 }

@@ -58,6 +58,8 @@ fn army(id: u32, wait: Option<Wait>) -> ArmyView {
         pins: vec![(p(21), ArmyId(22))],
         sectors: vec![(p(0), ArmyId(24)), (p(21), ArmyId(25))],
         sweep_lost: id == 33,
+        last_order_id: u64::MAX,
+        order_ids: vec![2, 3, 5, 7, 11, u64::MAX],
         queue: vec![
             Mission::Front(vec![(p(25), p(26)), (p(25), p(27))]),
             Mission::Mainland(vec![p(2), p(15)]),
@@ -106,6 +108,9 @@ fn a_view_survives_the_wire() {
         broken.armies[1].queue[0].kind = bad;
         assert!(view_from_message(&broken).is_err());
     }
+    let mut broken = snapshot.clone();
+    broken.armies[1].order_ids.pop();
+    assert!(view_from_message(&broken).is_err());
     let mut broken = snapshot.clone();
     broken.armies[0].sectors[0].corps = 0;
     assert!(view_from_message(&broken).is_err());
@@ -197,26 +202,37 @@ fn operation_orders_survive_the_wire() {
     let p = ProvinceId;
     let orders = [
         Order::Queue {
+            order_id: 1,
             army: ArmyId(1),
             task: Task::Front(p(0)),
         },
         Order::Queue {
+            order_id: 2,
             army: ArmyId(4),
-            task: Task::Destroy(p(5)),
+            task: Task::Destroy {
+                point: p(5),
+                kind: sim::DestroyKind::Pocket,
+                area_hash: 0,
+            },
         },
         Order::Queue {
+            order_id: 3,
             army: ArmyId(6),
             task: Task::Occupy(vec![p(7), p(8)]),
         },
         Order::Replace {
             army: ArmyId(9),
-            index: 0,
+            order_id: 1,
             task: Task::Occupy(vec![]),
         },
         Order::Replace {
             army: ArmyId(9),
-            index: 2,
-            task: Task::Destroy(p(0)),
+            order_id: u64::MAX,
+            task: Task::Destroy {
+                point: p(0),
+                kind: sim::DestroyKind::Sweep,
+                area_hash: u64::MAX,
+            },
         },
         Order::MoveArmy {
             army: ArmyId(9),
@@ -271,6 +287,7 @@ fn malformed_operation_orders_are_refused() {
         client_seq: 1,
         cmd: Some(pb::command::Cmd::QueueOrder(pb::QueueOrder {
             army_id: 1,
+            order_id: 1,
             task,
         })),
     };
@@ -279,7 +296,7 @@ fn malformed_operation_orders_are_refused() {
         client_seq: 2,
         cmd: Some(pb::command::Cmd::ReplaceOrder(pb::ReplaceOrder {
             army_id: 1,
-            index: 0,
+            order_id: 1,
             task: None,
         })),
     };
@@ -290,12 +307,34 @@ fn malformed_operation_orders_are_refused() {
         (1, vec![]),
         (1, vec![1, 2]),
         (2, vec![]),
+        (2, vec![0]),
         (2, vec![1, 2]),
     ] {
         assert_eq!(
-            order_from_message(&queue(Some(pb::Task { kind, provinces }))),
+            order_from_message(&queue(Some(pb::Task {
+                kind,
+                provinces,
+                ..Default::default()
+            }))),
             None
         );
+    }
+    for (kind, expected_kind, area_hash) in [
+        (2, 0, Some(0)),
+        (2, 4, None),
+        (2, 1, Some(12)),
+        (2, 6, Some(12)),
+        (2, 98, Some(1)),
+        (1, 4, None),
+        (3, 0, Some(0)),
+    ] {
+        let task = pb::Task {
+            kind,
+            provinces: vec![1],
+            expected_kind,
+            area_hash,
+        };
+        assert_eq!(order_from_message(&queue(Some(task))), None);
     }
     let commander = pb::Command {
         client_seq: 1,
@@ -319,6 +358,8 @@ fn operation_codes_agree_with_the_schema() {
         R::NoObjective,
         R::Persistent,
         R::InvalidFormation,
+        R::StaleOrder,
+        R::TargetChanged,
     ] {
         let wire = pb::RejectReason::try_from(i32::from(reason.code())).unwrap();
         assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{reason}"));

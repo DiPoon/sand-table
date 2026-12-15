@@ -446,14 +446,21 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     let mut live = engine.initial_state(header.seed);
     let faction = FactionId::from_index(0);
     let p = ProvinceId::from_index;
-    let queue = |task| Order::Queue { army, task };
+    let queue = |order_id, task| Order::Queue {
+        army,
+        order_id,
+        task,
+    };
     let mut checkpoints = Vec::new();
     for tick in 1..=180 {
         let orders = match tick {
             1 => vec![
-                queue(Task::Destroy(p(15))),
-                queue(Task::Front(p(4))),
-                queue(Task::Occupy(vec![p(15), p(16), p(17)])),
+                queue(
+                    1,
+                    Task::destroy(&map, &map.initial_control, faction, p(15)).unwrap(),
+                ),
+                queue(2, Task::Front(p(4))),
+                queue(3, Task::Occupy(vec![p(15), p(16), p(17)])),
             ],
             7 => vec![Order::Start { army }],
             18 => vec![Order::Stop { army }],
@@ -508,9 +515,9 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "534ea6814214e21e03475f5c3d19195a32d79318d628f387b3309671cb218f2e",
-            "0edcf54441bcb5285ac63bcf4cebd469fc6e3021d3b4c522fbcd3938e1ff9fe5",
-            "578d465dc3777cfc0870bdcefa82b44d612669c1b45b10ab235dfe159b5ac90b",
+            "b100750b29a0d97197f418dc000ce5fd06a1ea87cba56ef1a8eb038667a3236f",
+            "6ced5f35ed98878831bbf5494954b2fe6d784d9343c1ed2324412a9cfcae3921",
+            "61211195ffe83a2e4f4b1ecddcfba181a6af1e347ad1d341aa2d73cbffaf260c",
         ]
     );
 }

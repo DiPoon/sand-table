@@ -62,12 +62,20 @@ fn field() -> [Order; 2] {
     ]
 }
 
+fn destroy(world: &World, seed: u32) -> Task {
+    Task::destroy(world, &world.initial_control, ours(), p(seed)).expect("valid target")
+}
+
 fn deploy(world: World, task: Task) -> (Engine, State) {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(53);
     let mut orders = field().to_vec();
     orders.extend([
-        Order::Queue { army: FIELD, task },
+        Order::Queue {
+            order_id: 1,
+            army: FIELD,
+            task,
+        },
         Order::Start { army: FIELD },
     ]);
     step(&mut engine, &mut state, &orders);
@@ -95,6 +103,7 @@ fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
     // 독립 명령을 내린 시점부터 실행 전과 중지 중에도 이 군단은 상위에서 쓸 수 없다.
     for order in [
         Order::Queue {
+            order_id: 1,
             army: B,
             task: Task::Occupy(vec![p(18)]),
         },
@@ -144,11 +153,13 @@ fn a_field_waits_without_stealing_paused_or_unstarted_corps() {
         &mut state,
         &[
             Order::Queue {
+                order_id: 1,
                 army: A,
                 task: Task::Occupy(vec![p(2)]),
             },
             Order::Stop { army: A },
             Order::Queue {
+                order_id: 1,
                 army: B,
                 task: Task::Occupy(vec![p(8)]),
             },
@@ -220,6 +231,7 @@ fn an_isolated_ready_division_cannot_claim_another_corps_attack() {
     let mut orders = field().to_vec();
     orders.extend([
         Order::Queue {
+            order_id: 1,
             army: FIELD,
             task: Task::Occupy(vec![p(4), p(7)]),
         },
@@ -246,6 +258,7 @@ fn a_depleted_attacker_can_continue_only_its_original_attack() {
         &[
             Order::CreateField { army: A },
             Order::Queue {
+                order_id: 1,
                 army: FIELD,
                 task: Task::Occupy(vec![p(4)]),
             },
@@ -265,7 +278,7 @@ fn a_depleted_attacker_can_continue_only_its_original_attack() {
             },
             Order::Replace {
                 army: FIELD,
-                index: 0,
+                order_id: 1,
                 task: Task::Occupy(vec![p(4), p(12), p(13)]),
             },
         ],
@@ -288,6 +301,7 @@ fn disconnected_objectives_resume_only_after_another_force_opens_the_path() {
         &mut state,
         &[
             Order::Queue {
+                order_id: 1,
                 army: A,
                 task: Task::Occupy(vec![p(4), p(6)]),
             },
@@ -323,7 +337,8 @@ fn visible_defenders_draw_a_coordinated_attack_in_every_destroy_mode() {
             world.factions[1].capital = Some(p(5));
         }
         add_division(&mut world, 1, 3, None);
-        let (_, state) = deploy(world, Task::Destroy(p(seed)));
+        let task = destroy(&world, seed);
+        let (_, state) = deploy(world, task);
         assert!(state.armies[2].sectors.is_empty());
         for d in &state.divisions[..2] {
             assert_eq!(d.assignment, Assignment::Occupy);
@@ -345,7 +360,8 @@ fn hidden_units_do_not_change_automatic_paths() {
         let mut world = board(6, 2, &[0], &[6]);
         world.rules.vision_range = 0;
         add_division(&mut world, 1, position, None);
-        let (_, state) = deploy(world, Task::Destroy(p(3)));
+        let task = destroy(&world, 3);
+        let (_, state) = deploy(world, task);
         state.divisions[..2]
             .iter()
             .map(|d| d.path.clone())
@@ -358,7 +374,8 @@ fn hidden_units_do_not_change_automatic_paths() {
 fn sweeping_territory_next_to_mainland_waits_without_attacking() {
     let mut world = board(6, 2, &[2], &[8]);
     world.factions[1].capital = Some(p(5));
-    let (mut engine, mut state) = deploy(world, Task::Destroy(p(2)));
+    let task = destroy(&world, 2);
+    let (mut engine, mut state) = deploy(world, task);
     run(&mut engine, &mut state, 20);
     assert!(state.armies[2].running);
     assert_eq!(state.armies[2].wait, Some(Wait::NoTargets));
@@ -385,8 +402,9 @@ fn corps_commanders_control_readiness_during_a_joint_attack() {
     let mut orders = field().to_vec();
     orders.extend([
         Order::Queue {
+            order_id: 1,
             army: FIELD,
-            task: Task::Destroy(p(3)),
+            task: destroy(engine.world(), 3),
         },
         Order::Start { army: FIELD },
     ]);
@@ -447,10 +465,12 @@ fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
         &mut state,
         &[
             Order::Queue {
+                order_id: 1,
                 army: A,
                 task: Task::Front(p(3)),
             },
             Order::Queue {
+                order_id: 2,
                 army: A,
                 task: Task::Occupy(vec![p(4)]),
             },
@@ -506,7 +526,7 @@ fn editing_an_active_area_reuses_the_shared_route_but_stops_at_its_new_end() {
         &mut state,
         &[Order::Replace {
             army: FIELD,
-            index: 0,
+            order_id: 1,
             task: Task::Occupy(vec![p(2)]),
         }],
     );
@@ -534,6 +554,7 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
                     field: Some(FIELD),
                 },
                 Order::Queue {
+                    order_id: 1,
                     army: FIELD,
                     task: Task::Front(p(4)),
                 },
@@ -543,13 +564,15 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
                     corps: Some(B),
                 },
                 Order::Queue {
+                    order_id: 2,
                     army: FIELD,
-                    task: Task::Destroy(p(5)),
+                    task: destroy(&world, 5),
                 },
                 Order::Start { army: FIELD },
             ],
             4 => vec![
                 Order::Queue {
+                    order_id: 1,
                     army: A,
                     task: Task::Occupy(vec![p(4), p(5), p(15)]),
                 },

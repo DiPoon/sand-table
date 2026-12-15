@@ -1,15 +1,34 @@
 // Commands sent but not yet visible in the server's view. A preview only
 // changes the issuing organization's orders, never a province's control.
 
-import { checkTask, designate, sorted } from "./area";
-import { type Command, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { areaHash, checkTask, designate, sorted } from "./area";
+import { type Command, type MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
 import type { Army, Mission, StaticInfo, Store, Task } from "./store";
 
 export type Tool = "front" | "occupy" | "destroy" | "sector";
 
+interface OrderInput {
+  armyId: number;
+  orderId: bigint;
+  task: Task & { expectedKind?: MissionKind; areaHash?: bigint };
+}
+
+type OrderCommand =
+  | { case: "queueOrder"; value: OrderInput }
+  | { case: "replaceOrder"; value: OrderInput };
+
+/** Freeze the order ID and the destruction area at the time of the click. */
+export function orderCommand(army: Army, task: Task, mission: Mission | null, editing?: bigint): OrderCommand {
+  const value: OrderInput = { armyId: army.id, orderId: editing ?? army.lastOrderId + 1n, task };
+  if (task.kind === TaskKind.DESTROY) {
+    if (!mission) throw new Error("Missing destruction target");
+    value.task = { ...task, expectedKind: mission.kind, areaHash: areaHash(mission) };
+  }
+  return { case: editing === undefined ? "queueOrder" : "replaceOrder", value };
+}
+
 export type ArmyCommand =
-  | { case: "queueOrder"; value: { armyId: number; task: Task } }
-  | { case: "replaceOrder"; value: { armyId: number; index: number; task: Task } }
+  | OrderCommand
   | { case: "startOperations"; value: { armyId: number } }
   | { case: "stopOperations"; value: { armyId: number } }
   | { case: "cancelOrders"; value: { armyId: number } }
@@ -42,21 +61,24 @@ export class Plans {
     for (const { cmd } of commands) {
       if (!cmd.case || cmd.case === "moveDivision") continue;
       if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
-        const { armyId, task } = cmd.value;
+        const { armyId, orderId, task } = cmd.value;
         if (!task) continue;
-        const input = { kind: task.kind, provinces: [...task.provinces] };
-        this.sent(key--, cmd.case === "queueOrder"
-          ? { case: cmd.case, value: { armyId, task: input } }
-          : { case: cmd.case, value: { armyId, index: cmd.value.index, task: input } }, snapshotTick + 1);
+        this.sent(key--, { case: cmd.case, value: { armyId, orderId, task } }, snapshotTick + 1);
       } else this.sent(key--, cmd, snapshotTick + 1);
     }
   }
 
   sent(seq: number, cmd: ArmyCommand, applyTick = -1) {
     const { static: st, provinces, factionId } = this.#store;
-    const mission = st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")
-      ? designate(st, provinces.map((p) => p.controller), factionId, cmd.value.task)
-      : null;
+    let mission: Mission | null = null;
+    if (st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")) {
+      const { task } = cmd.value;
+      mission = designate(st, provinces.map((p) => p.controller), factionId, task);
+      // A reconnect must never preview a different destruction task from the
+      // one sent, even if the clicked province is still a legal seed.
+      if (task.kind === TaskKind.DESTROY && (!mission || mission.kind !== task.expectedKind ||
+          areaHash(mission) !== task.areaHash)) return;
+    }
     this.pending.set(seq, { cmd, mission, applyTick });
   }
 
@@ -87,7 +109,7 @@ export class Plans {
       const leaving = cmd.case === "attachCorps" && out.field && cmd.value.field !== army.id &&
         (out.pins.some((s) => s.corps === cmd.value.armyId) || out.sectors.some((s) => s.corps === cmd.value.armyId));
       if (!detached && !reassigned && !leaving && cmd.value.armyId !== army.id) continue;
-      if (out === army) out = { ...army, queue: [...army.queue] };
+      if (out === army) out = { ...army, queue: [...army.queue], orderIds: [...army.orderIds] };
       if (detached) {
         out.parent = 0;
         continue;
@@ -104,18 +126,26 @@ export class Plans {
       switch (cmd.case) {
         case "queueOrder":
         case "replaceOrder": {
-          const { task } = cmd.value;
-          const index = cmd.case === "replaceOrder" ? cmd.value.index : -1;
+          const { task, orderId } = cmd.value;
+          const index = cmd.case === "replaceOrder" ? out.orderIds.indexOf(orderId) : -1;
+          // A rejected insertion leaves a gap in the predicted IDs. Never
+          // renumber later commands, or turn a missing replacement into an append.
+          if (cmd.case === "queueOrder" ? orderId !== out.lastOrderId + 1n : index < 0) break;
           if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
           if (!mission) {
             if (index === 0) clearOrders(out);
-            else out.queue.splice(index, 1);
+            else {
+              out.queue.splice(index, 1);
+              out.orderIds.splice(index, 1);
+            }
           } else if (index < 0) {
             if (!out.queue.length) {
               out.destination = undefined;
               if (!blocked(out)) out.wait = Wait.START;
             }
             out.queue.push(mission);
+            out.orderIds.push(orderId);
+            out.lastOrderId = orderId;
           } else {
             out.queue[index] = mission;
             if (index === 0) out.pins = out.sectors = [];
@@ -169,6 +199,7 @@ export class Plans {
 
 function clearOrders(army: Army) {
   army.queue = [];
+  army.orderIds = [];
   army.running = false;
   army.wait = Wait.UNSPECIFIED;
   army.readyTick = 0;

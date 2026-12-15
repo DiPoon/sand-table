@@ -14,7 +14,7 @@ import {
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import { type ArmyCommand, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, orderCommand, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
@@ -72,8 +72,7 @@ export class Game {
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
-  private editing = -1;
-  private editingLength = 0;
+  private editing?: bigint; // stable ID of the order being edited, undefined to append
   private painting = false; // successive occupation strokes extend a single mission
   private erase = false;
   private sector = 0;
@@ -113,7 +112,7 @@ export class Game {
     this.armyBar = new ArmyBar(this.root, {
       select: (army) => this.selectArmy(army),
       tool: (tool) => this.setTool(tool),
-      edit: (index) => this.editOrder(index),
+      edit: (orderId) => this.editOrder(orderId),
       brush: (erase, size) => {
         this.erase = erase;
         this.size = size;
@@ -229,13 +228,15 @@ export class Game {
     const army = plans.find((a) => a.id === this.army);
     if (!army) this.army = 0;
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
-    // A completed order may have shifted the FIFO while a stroke was in progress.
-    if (!army || (this.editing >= 0 && this.editingLength !== army.queue.length) ||
+    // A predecessor can finish during a brush stroke. Keep editing the same
+    // mission wherever it moved, and drop the stroke if that mission vanished.
+    const edited = army?.queue[this.editingIndex(army)];
+    if (!army || (this.editing !== undefined && (!edited || edited.kind === MissionKind.BREACHED)) ||
         (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT)) this.resetTool();
     this.hl.army = this.army;
     this.hl.armies = plans;
     this.armyBar.update(this.store, {
-      selected: this.army, tool: this.tool, editing: this.editing, erase: this.erase,
+      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erase,
       size: this.size, sector: this.sector, plans,
     });
     this.legend.replaceChildren();
@@ -273,7 +274,7 @@ export class Game {
   }
 
   private resetTool() {
-    this.editing = -1;
+    this.editing = undefined;
     this.painting = false;
     this.erase = false;
     this.tool = null;
@@ -298,19 +299,27 @@ export class Game {
     this.updateArmies();
   }
 
-  private editOrder(index: number) {
+  private editingIndex(army?: Army): number {
+    return army && this.editing !== undefined ? army.orderIds.indexOf(this.editing) : -1;
+  }
+
+  private editOrder(orderId?: bigint) {
     const army = this.ordersOf(this.army);
     if (!army) return;
     this.resetTool();
-    const target = army.queue[index];
-    if (!target) {
+    if (orderId === undefined) {
       const tail = army.queue.at(-1);
       if (tail && persistent(tail)) this.warn(S.persistent(S.mission[tail.kind]));
       this.updateArmies();
       return;
     }
-    this.editing = index;
-    this.editingLength = army.queue.length;
+    const target = army.queue[army.orderIds.indexOf(orderId)];
+    if (!target || target.kind === MissionKind.BREACHED) {
+      this.warn(S.reject[RejectReason.STALE_ORDER]);
+      this.updateArmies();
+      return;
+    }
+    this.editing = orderId;
     this.setTool(target.kind === MissionKind.FRONT ? "front" : target.kind === MissionKind.OCCUPY ? "occupy" : "destroy");
   }
 
@@ -327,6 +336,14 @@ export class Game {
       return;
     }
     if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
+    if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
+      const { orderId, task } = cmd.value;
+      if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
+        // Successive strokes target the same order, including while paused.
+        if (cmd.case === "queueOrder") this.painting = true;
+        this.editing = orderId;
+      } else if (this.editing !== undefined) this.resetTool();
+    }
     this.plans.sent(seq, cmd);
     this.updateArmies();
   }
@@ -356,10 +373,13 @@ export class Game {
 
   private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null } {
     const st = this.store.static!;
+    const index = this.editingIndex(army);
+    const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
+    if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
     const mission = designate(st, this.control, this.store.factionId, task);
-    const reason = checkTask(st, army.queue, task, mission, this.editing);
+    const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
-      const conflict = this.editing < 0 ? army.queue.at(-1) : mission;
+      const conflict = index < 0 ? army.queue.at(-1) : mission;
       if (conflict && persistent(conflict)) return { mission, fault: S.persistent(S.mission[conflict.kind]) };
     }
     return { mission, fault: reason === null ? null : S.reject[reason] };
@@ -371,27 +391,20 @@ export class Game {
   }
 
   private queue(task: Task) {
-    const armyId = this.army;
-    const army = this.ordersOf(armyId);
+    const army = this.ordersOf(this.army);
     if (!army) return;
-    const { fault } = this.preview(army, task);
+    const { mission, fault } = this.preview(army, task);
     if (fault) return this.warn(fault);
-    const index = this.editing;
-    if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
-      // A second brush stroke edits the very same area, including while paused.
-      if (index < 0) {
-        this.painting = true;
-        this.editing = army.queue.length;
-        this.editingLength = this.editing + 1;
-      }
-    } else if (index >= 0) this.resetTool();
-    this.sendToArmy(index < 0
-      ? { case: "queueOrder", value: { armyId, task } }
-      : { case: "replaceOrder", value: { armyId, index, task } });
+    this.sendToArmy(orderCommand(army, task, mission, this.editing));
+  }
+
+  private editedMission() {
+    const army = this.ordersOf(this.army);
+    return army?.queue[this.editingIndex(army)];
   }
 
   private begin(province: number): Stroke {
-    const target = this.ordersOf(this.army)?.queue[this.editing];
+    const target = this.editedMission();
     const initial = target?.kind === MissionKind.OCCUPY ? target.targets : [];
     const stroke = new Stroke(this.store.static!, this.erase, this.size, initial);
     stroke.add(province);
@@ -420,8 +433,9 @@ export class Game {
     this.strokeMove(p);
     const task = this.stroke.task();
     this.resetStroke();
-    const current = this.ordersOf(this.army)?.queue[this.editing];
-    if (current?.kind === MissionKind.OCCUPY && current.targets.length === task.provinces.length) return;
+    const current = this.editedMission();
+    if (current?.kind === MissionKind.OCCUPY && current.targets.length === task.provinces.length &&
+        current.targets.every((p, i) => p === task.provinces[i])) return;
     this.queue(task);
   }
 
@@ -457,7 +471,7 @@ export class Game {
         const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
         const { mission, fault } = this.preview(army, task);
         invalid = !!fault;
-        this.hl.stroke = { mission, invalid, index: this.editing };
+        this.hl.stroke = { mission, invalid, index: this.editingIndex(army) };
         if (fault) text = fault;
         else if (!mission) text = S.emptyOccupation;
         else {

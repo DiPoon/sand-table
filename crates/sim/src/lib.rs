@@ -70,7 +70,7 @@ pub use front::line_up;
 pub use id::{
     ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId,
 };
-pub use objectives::{Mission, Task};
+pub use objectives::{DestroyKind, Mission, Task};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{Army, Assignment, Division, FactionState, ProvinceState, Role, State, Wait};
@@ -87,4 +87,5 @@ pub use world::{
 /// (attack-lines-plan.md)가 들어왔다.
 /// 5에서 군단별 전선 유지와 일회성 명령을 분리했다.
 /// 6에서 실제 전황을 추적하는 작전과 야전군을 추가했다.
-pub const SIM_VERSION: u32 = 6;
+/// 7에서 작전 번호, 섬멸 지정 검증과 집결 중 재공격 대기를 추가했다.
+pub const SIM_VERSION: u32 = 7;

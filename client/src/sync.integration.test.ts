@@ -85,9 +85,10 @@ describe.skipIf(!url)("sync with a live server", () => {
     b.session.move(8, key(b.store, "p14"));
     // A front and a queued operation must survive a delta stream and a rejoin.
     const armyId = a.store.armies[0].id;
+    let lastOrderId = a.store.armies[0].lastOrderId;
     const queue = (kind: TaskKind, ...keys: string[]) => a.session.command({
       case: "queueOrder",
-      value: { armyId, task: { kind, provinces: keys.map((k) => key(a.store, k)) } },
+      value: { armyId, orderId: ++lastOrderId, task: { kind, provinces: keys.map((k) => key(a.store, k)) } },
     });
     queue(TaskKind.FRONT, "p05");
     queue(TaskKind.OCCUPY, "p10");
@@ -105,6 +106,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     unsub();
     expect(sawQueue).toBe(true);
     expect(a.store.armies[0].queue[0]?.kind).toBe(MissionKind.FRONT);
+    expect(a.store.armies[0]).toMatchObject({ lastOrderId, orderIds: [lastOrderId - 1n, lastOrderId] });
 
     a.session.send({ case: "setPause", value: { paused: true } });
     for (const p of players) {

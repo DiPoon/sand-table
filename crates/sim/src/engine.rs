@@ -255,7 +255,7 @@ impl Engine {
                     };
                     apply_move(d, path);
                 }
-                Ok(Accepted::Operation(armies)) => orders::apply(state, armies),
+                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, &command.order),
             }
         }
 

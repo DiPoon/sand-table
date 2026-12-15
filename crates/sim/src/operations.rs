@@ -241,15 +241,26 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
     }
 }
 
-/// 사단을 잃은 조직은 다음 틱에 다시 배치한다. 전멸해도 편성과 명령은 유지한다.
+/// 전투 후 가용 병력과 집결 대기를 반영한다. 전멸해도 편성과 명령은 유지한다.
 pub(crate) fn mark_losses(state: &mut State) {
     let State {
         divisions, armies, ..
     } = state;
-    if armies.is_empty() || divisions.iter().all(Division::is_alive) {
+    if armies.is_empty()
+        || divisions
+            .iter()
+            .all(|d| d.is_alive() && d.assignment != Assignment::Recovering)
+    {
         return;
     }
-    let mut survivors = alloc::vec![false; armies.len()];
+    #[derive(Clone, Default)]
+    struct Status {
+        lost: bool,
+        available: bool,
+        moving: bool,
+        waiting: bool,
+    }
+    let mut status = alloc::vec![Status::default(); armies.len()];
     for division in divisions {
         let Some(index) = division.army.and_then(ArmyId::index) else {
             continue;
@@ -257,15 +268,29 @@ pub(crate) fn mark_losses(state: &mut State) {
         let Some(owner) = Army::effective(armies, index).and_then(|a| a.id.index()) else {
             continue;
         };
-        survivors[owner] |= division.is_alive() && available(division);
         if !division.is_alive() {
+            status[owner].lost = true;
             armies[owner].redeploy = true;
+        } else if available(division) {
+            let group = &mut status[owner];
+            group.available = true;
+            group.moving |= !division.path.is_empty();
+            group.waiting |= division.assignment == Assignment::Recovering
+                && division.path.is_empty()
+                && division.post != Some(division.location);
         }
     }
-    for (army, alive) in armies.iter_mut().zip(survivors) {
-        if !alive && army.active() {
+    for (army, group) in armies.iter_mut().zip(status) {
+        // 다른 조직의 손실·회복 때문에 이 조직의 대기 사유나 분담이 바뀌면 안 된다.
+        if group.lost && !group.available && army.active() {
             army.wait = Some(Wait::NoDivisions);
             army.sectors.clear();
+        } else if group.waiting && army.destination.is_some() {
+            army.wait = Some(if group.moving {
+                Wait::Partial
+            } else {
+                Wait::Recovering
+            });
         }
     }
 }

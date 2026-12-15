@@ -77,6 +77,7 @@ fn operations_world() -> (World, Vec<Command>) {
             let columns = front_x.min(target_x)..=front_x.max(target_x);
             let cells = columns.flat_map(column).collect();
             commands.push(order(Order::Queue {
+                order_id: 1,
                 army,
                 task: Task::Occupy(cells),
             }));
@@ -128,7 +129,7 @@ fn operations(c: &mut Criterion) {
     let check = Command {
         faction: FactionId::from_index(0),
         order: Order::Replace {
-            index: 0,
+            order_id: 1,
             army: ArmyId(1),
             task: Task::Occupy(
                 (0..5)
@@ -189,7 +190,13 @@ fn mainland(c: &mut Criterion) {
     for command in &mut commands {
         if let Order::Queue { task, .. } = &mut command.order {
             let column = [20, 33, 20][command.faction.index()];
-            *task = Task::Destroy(ProvinceId::from_index(12 * 40 + column));
+            *task = Task::destroy(
+                &world,
+                &world.initial_control,
+                command.faction,
+                ProvinceId::from_index(12 * 40 + column),
+            )
+            .expect("적 본토");
         }
     }
     let mut engine = Engine::new(world);
@@ -224,7 +231,7 @@ fn mainland(c: &mut Criterion) {
             matches!(
                 c.order,
                 Order::Queue {
-                    task: Task::Destroy(_),
+                    task: Task::Destroy { .. },
                     ..
                 }
             )

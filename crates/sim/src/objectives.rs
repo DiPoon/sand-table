@@ -8,6 +8,17 @@ use alloc::vec::Vec;
 
 use crate::{Division, FactionId, ProvinceId, World};
 
+/// 섬멸을 지정할 때 플레이어가 본 임무의 유형.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DestroyKind {
+    /// 아군 영토에 접한 포위 지역 소탕.
+    Sweep,
+    /// 적군 포위 지역 섬멸.
+    Pocket,
+    /// 적군 본토 섬멸.
+    Mainland,
+}
+
 /// 플레이어가 지정한 작전. 지정한 시점의 통제권으로 [임무](Mission)를 정한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
@@ -15,8 +26,43 @@ pub enum Task {
     Front(ProvinceId),
     /// 점령하고 계속 유지할 칸들. 서로 떨어져 있어도 된다.
     Occupy(Vec<ProvinceId>),
-    /// 아군 칸이면 주변 소탕, 적군 칸이면 해당 포위 지역 또는 본토의 섬멸이다.
-    Destroy(ProvinceId),
+    /// 클릭 당시의 유형과 영역이 실제 등록 시점에도 일치해야 한다.
+    Destroy {
+        /// 클릭한 프로빈스.
+        point: ProvinceId,
+        /// 미리 본 섬멸 유형.
+        kind: DestroyKind,
+        /// 미리 본 담당 영토와 목표 집합의 해시.
+        area_hash: u64,
+    },
+}
+
+impl Task {
+    /// 현재 전황에서 섬멸 명령을 만든다. 등록할 때 같은 계산으로 의도를 검증한다.
+    pub fn destroy(
+        world: &World,
+        control: &[Option<FactionId>],
+        faction: FactionId,
+        point: ProvinceId,
+    ) -> Option<Self> {
+        let map = Map::checked(world, control, faction)?;
+        let (task, _) = map.destroy(point)?;
+        Some(task)
+    }
+}
+
+// 웹 미리보기와 같은 FNV-1a 64. 두 집합 각각 길이와 오름차순 번호를 u32 LE로 쓴다.
+fn area_hash(territory: &[ProvinceId], targets: &[ProvinceId]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for cells in [territory, targets] {
+        let count = u32::try_from(cells.len()).expect("프로빈스 개수는 u32에 들어간다");
+        for word in core::iter::once(count).chain(cells.iter().map(|p| p.0)) {
+            for byte in word.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    hash
 }
 
 /// 실제 전황을 따라 갱신한 임무. 모든 집합은 번호 순이고 중복이 없다.
@@ -69,50 +115,28 @@ impl Mission {
     }
 }
 
-/// 현재 전황에서 임무를 지정한다. 유효하지 않은 위치·영역이면 `None`이다.
+/// 현재 전황에서 임무를 지정한다. 위치가 유효하지 않거나 섬멸 유형·영역이 바뀌면 `None`이다.
 pub fn designate(
     world: &World,
     control: &[Option<FactionId>],
     faction: FactionId,
     task: &Task,
 ) -> Option<Mission> {
-    if control.len() != world.provinces.len()
-        || faction.index() >= world.factions.len()
-        || control
-            .iter()
-            .flatten()
-            .any(|f| f.index() >= world.factions.len())
-    {
-        return None;
-    }
-    let map = Map {
-        world,
-        control,
-        faction,
-    };
-    let valid = |p: ProvinceId| p.index() < control.len() && world.passable(p);
+    let map = Map::checked(world, control, faction)?;
     match task {
-        Task::Front(p) if valid(*p) => {
+        Task::Front(p) if map.valid(*p) => {
             let edges = map.front([*p]);
             (!edges.is_empty()).then_some(Mission::Front(edges))
         }
-        Task::Occupy(area) if !area.is_empty() && area.iter().copied().all(valid) => {
+        Task::Occupy(area) if !area.is_empty() && area.iter().all(|&p| map.valid(p)) => {
             let mut area = area.clone();
             area.sort_unstable();
             area.dedup();
             Some(Mission::Occupy(area))
         }
-        Task::Destroy(p) if valid(*p) => {
-            if map.ours(*p) {
-                Some(map.sweep(&[*p]))
-            } else {
-                let area = map.enemy_area(&[*p]);
-                Some(if map.has_capital(&area) {
-                    Mission::Mainland(area)
-                } else {
-                    Mission::Pocket(area)
-                })
-            }
+        Task::Destroy { point, .. } => {
+            let (current, mission) = map.destroy(*point)?;
+            (current == *task).then_some(mission)
         }
         _ => None,
     }
@@ -183,7 +207,32 @@ struct Map<'a> {
     faction: FactionId,
 }
 
-impl Map<'_> {
+impl<'a> Map<'a> {
+    fn checked(
+        world: &'a World,
+        control: &'a [Option<FactionId>],
+        faction: FactionId,
+    ) -> Option<Self> {
+        if control.len() != world.provinces.len()
+            || faction.index() >= world.factions.len()
+            || control
+                .iter()
+                .flatten()
+                .any(|f| f.index() >= world.factions.len())
+        {
+            return None;
+        }
+        Some(Self {
+            world,
+            control,
+            faction,
+        })
+    }
+
+    fn valid(&self, p: ProvinceId) -> bool {
+        p.index() < self.control.len() && self.world.passable(p)
+    }
+
     fn ours(&self, p: ProvinceId) -> bool {
         self.control[p.index()] == Some(self.faction)
     }
@@ -237,8 +286,31 @@ impl Map<'_> {
         self.front(seeds)
     }
 
-    fn enemy_area(&self, previous: &[ProvinceId]) -> Vec<ProvinceId> {
-        self.flood(previous.iter().copied(), |p| !self.ours(p))
+    // 유형과 목표는 항상 실제 통제권에서 구한다. 등록 이후에는 update가 추적을 맡는다.
+    fn destroy(&self, point: ProvinceId) -> Option<(Task, Mission)> {
+        if !self.valid(point) {
+            return None;
+        }
+        let (kind, mission) = if self.ours(point) {
+            (DestroyKind::Sweep, self.sweep(&[point]))
+        } else {
+            let area = self.flood([point], |p| !self.ours(p));
+            if self.has_capital(&area) {
+                (DestroyKind::Mainland, Mission::Mainland(area))
+            } else {
+                (DestroyKind::Pocket, Mission::Pocket(area))
+            }
+        };
+        let territory = match &mission {
+            Mission::Sweep { territory, .. } => territory.as_slice(),
+            _ => &[],
+        };
+        let task = Task::Destroy {
+            point,
+            kind,
+            area_hash: area_hash(territory, mission.targets()),
+        };
+        Some((task, mission))
     }
 
     // 자기 진영이 직접 통제하는 수도만 유효하다. 다른 적 진영이 점령한 수도도 제외한다.
@@ -350,6 +422,16 @@ mod tests {
         )
     }
 
+    fn destroy(world: &World, point: u32) -> Task {
+        Task::destroy(
+            world,
+            &world.initial_control,
+            FactionId::from_index(0),
+            ProvinceId(point),
+        )
+        .expect("valid destruction target")
+    }
+
     fn capture(world: &mut World, mission: &mut Mission, p: usize, owner: usize) {
         let before = world.initial_control.clone();
         world.initial_control[p] = Some(FactionId::from_index(owner));
@@ -391,15 +473,30 @@ mod tests {
             Task::Front(ProvinceId(2)), // 적군
             Task::Front(ProvinceId(3)),
             Task::Front(ProvinceId(u32::MAX)),
-            Task::Destroy(ProvinceId(3)),
-            Task::Destroy(ProvinceId(u32::MAX)),
             Task::Occupy(vec![]),
             Task::Occupy(area(&[0, 3])),
             Task::Occupy(area(&[0, u32::MAX])),
         ] {
             assert_eq!(start(&world, task), None);
         }
-        let task = Task::Destroy(ProvinceId(1));
+        for point in [ProvinceId(3), ProvinceId(u32::MAX)] {
+            assert_eq!(
+                Task::destroy(
+                    &world,
+                    &world.initial_control,
+                    FactionId::from_index(0),
+                    point
+                ),
+                None
+            );
+            let task = Task::Destroy {
+                point,
+                kind: DestroyKind::Pocket,
+                area_hash: 0,
+            };
+            assert_eq!(start(&world, task), None);
+        }
+        let task = destroy(&world, 1);
         let invalid = [Some(FactionId::from_index(3)); 4];
         assert_eq!(
             designate(&world, &invalid, FactionId::from_index(0), &task),
@@ -477,22 +574,61 @@ mod tests {
     #[test]
     fn only_a_capital_held_by_its_faction_counts_across_mixed_enemy_territory() {
         let mut world = board(&["ab-cB#C"]);
-        let task = Task::Destroy(ProvinceId(2));
+        let task = destroy(&world, 2);
         assert_eq!(
             start(&world, task.clone()),
             Some(Mission::Mainland(area(&[1, 2, 3, 4])))
         );
         world.initial_control[4] = Some(FactionId::from_index(2));
-        let mut mission = start(&world, task).unwrap();
+        // 목표 칸이 똑같아도 유형이 바뀌면 다시 지정해야 한다.
+        assert_eq!(start(&world, task), None);
+        let mut mission = start(&world, destroy(&world, 2)).unwrap();
         assert_eq!(mission, Mission::Pocket(area(&[1, 2, 3, 4])));
         capture(&mut world, &mut mission, 4, 1);
         assert_eq!(mission, Mission::Breached);
     }
 
     #[test]
+    fn area_hash_covers_all_four_bytes_of_each_province_number() {
+        let territory = area(&[0, 256, 65_536]);
+        let targets = area(&[65_537, u32::MAX]);
+        assert_eq!(area_hash(&territory, &targets), 0x449f_0c61_8233_8d7e);
+    }
+
+    #[test]
+    fn stale_destroy_clicks_cannot_switch_sides_or_change_targets() {
+        for (before, after, point) in [
+            ("abaB", "abbB", 1),   // 포위 해제
+            ("abaB", "aaaB", 1),   // 적지에서 아군 땅으로
+            ("aaaB", "abaB", 1),   // 아군 땅에서 적지로
+            ("abaac", "abbac", 1), // 포위 영역 한 칸 증가
+            ("abbac", "bbaac", 1), // 같은 크기의 다른 포위 영역
+            ("aabB", "abbB", 2),   // 본토 확장
+            ("aaB", "abB", 0),     // 소탕의 담당 아군 땅만 변경
+            ("abCc", "abbc", 0),   // 소탕할 적지만 변경
+        ] {
+            let old = board(&[before]);
+            let task = destroy(&old, point);
+            let mut current = board(&[after]);
+            // 수도의 위치는 유지하고 통제권만 바꾼다.
+            current.factions.clone_from(&old.factions);
+            assert_eq!(start(&current, task), None, "{before} -> {after}");
+            assert!(start(&current, destroy(&current, point)).is_some());
+        }
+    }
+
+    #[test]
+    fn unrelated_captures_allow_the_same_destroy_click() {
+        let mut world = board(&["abaac"]);
+        let task = destroy(&world, 1);
+        world.initial_control[4] = Some(FactionId::from_index(0));
+        assert_eq!(start(&world, task), Some(Mission::Pocket(area(&[1]))));
+    }
+
+    #[test]
     fn a_temporary_breach_in_one_split_pocket_fails_the_entire_mission() {
         let mut world = board(&["abbbacaC"]);
-        let mut mission = start(&world, Task::Destroy(ProvinceId(2))).unwrap();
+        let mut mission = start(&world, destroy(&world, 2)).unwrap();
         capture(&mut world, &mut mission, 2, 0);
         assert_eq!(mission, Mission::Pocket(area(&[1, 3])));
         capture(&mut world, &mut mission, 4, 2);
@@ -508,7 +644,7 @@ mod tests {
     #[test]
     fn mainland_keeps_all_parts_after_capital_loss_and_expands_to_another_capital() {
         let mut world = board(&["abcBbaC"]);
-        let mut mission = start(&world, Task::Destroy(ProvinceId(3))).unwrap();
+        let mut mission = start(&world, destroy(&world, 3)).unwrap();
         assert_eq!(mission, Mission::Mainland(area(&[1, 2, 3, 4])));
         capture(&mut world, &mut mission, 3, 0);
         assert_eq!(mission, Mission::Mainland(area(&[1, 2, 4])));
@@ -520,7 +656,7 @@ mod tests {
     fn enemy_missions_finish_only_when_all_territory_is_taken_and_stay_finished() {
         for row in ["abb", "abB"] {
             let mut world = board(&[row]);
-            let mut mission = start(&world, Task::Destroy(ProvinceId(1))).unwrap();
+            let mut mission = start(&world, destroy(&world, 1)).unwrap();
             capture(&mut world, &mut mission, 1, 0);
             assert_eq!(mission.targets(), area(&[2]));
             assert!(!mission.finished());
@@ -534,7 +670,7 @@ mod tests {
     #[test]
     fn sweep_follows_both_survivors_of_a_split_and_absorbs_new_friendly_territory() {
         let mut world = board(&["baaabac"]);
-        let mut mission = start(&world, Task::Destroy(ProvinceId(2))).unwrap();
+        let mut mission = start(&world, destroy(&world, 2)).unwrap();
         assert_eq!(mission, sweep(&[1, 2, 3], &[0, 4]));
         capture(&mut world, &mut mission, 2, 1);
         assert_eq!(mission, sweep(&[1, 3], &[0, 2, 4]));
@@ -545,7 +681,7 @@ mod tests {
     #[test]
     fn sweep_drops_only_opened_pockets_and_resumes_after_waiting() {
         let mut world = board(&["baaabacC"]);
-        let mut mission = start(&world, Task::Destroy(ProvinceId(2))).unwrap();
+        let mut mission = start(&world, destroy(&world, 2)).unwrap();
         capture(&mut world, &mut mission, 5, 1);
         assert_eq!(mission.targets(), area(&[0]));
         capture(&mut world, &mut mission, 5, 0);
@@ -555,10 +691,7 @@ mod tests {
         assert!(mission.targets().is_empty());
         assert!(mission.persistent());
         assert!(!mission.finished());
-        assert_eq!(
-            start(&world, Task::Destroy(ProvinceId(0))),
-            Some(mission.clone())
-        );
+        assert_eq!(start(&world, destroy(&world, 0)), Some(mission.clone()));
         capture(&mut world, &mut mission, 0, 1);
         assert_eq!(mission.targets(), area(&[0]));
     }
@@ -566,7 +699,7 @@ mod tests {
     #[test]
     fn sweep_ends_on_total_territory_loss_even_when_other_friendly_land_remains() {
         let mut world = board(&["babac"]);
-        let mut mission = start(&world, Task::Destroy(ProvinceId(1))).unwrap();
+        let mut mission = start(&world, destroy(&world, 1)).unwrap();
         capture(&mut world, &mut mission, 1, 1);
         assert!(mission.finished());
         capture(&mut world, &mut mission, 1, 0);

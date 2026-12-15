@@ -11,8 +11,8 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DivisionId, Edge, Faction, FactionId, Mission, Order, Province,
-    ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait, World,
+    ArmyId, Commander, CommanderId, DestroyKind, DivisionId, Edge, Faction, FactionId, Mission,
+    Order, Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -112,27 +112,62 @@ fn provinces(line: &[u32]) -> Vec<ProvinceId> {
 
 /// 플레이어가 지정한 작전 입력을 보낸다.
 pub fn task_message(task: &Task) -> pb::Task {
-    let (kind, provinces) = match task {
-        Task::Front(point) => (pb::TaskKind::Front, vec![point.0]),
-        Task::Destroy(point) => (pb::TaskKind::Destroy, vec![point.0]),
-        Task::Occupy(targets) => (pb::TaskKind::Occupy, ids(targets)),
+    use pb::MissionKind as Kind;
+    let (kind, provinces, expected_kind, area_hash) = match task {
+        Task::Front(point) => (pb::TaskKind::Front, vec![point.0], Kind::Unspecified, None),
+        Task::Destroy {
+            point,
+            kind,
+            area_hash,
+        } => (
+            pb::TaskKind::Destroy,
+            vec![point.0],
+            match kind {
+                DestroyKind::Sweep => Kind::Sweep,
+                DestroyKind::Pocket => Kind::Pocket,
+                DestroyKind::Mainland => Kind::Mainland,
+            },
+            Some(*area_hash),
+        ),
+        Task::Occupy(targets) => (pb::TaskKind::Occupy, ids(targets), Kind::Unspecified, None),
     };
     pb::Task {
         kind: i32::from(kind),
         provinces,
+        expected_kind: i32::from(expected_kind),
+        area_hash,
     }
 }
 
-/// 전선과 섬멸은 한 칸만 받는다. 점령은 편집 중 마지막 칸도 지울 수 있다.
+/// 섬멸에는 클릭 지점, 유형과 영역 확인 값이 모두 필요하다.
 fn task_from_message(message: &pb::Task) -> Option<Task> {
+    use pb::MissionKind as Kind;
     let pb::Task {
         kind,
         provinces: cells,
+        expected_kind,
+        area_hash,
     } = message;
-    match (pb::TaskKind::try_from(*kind).ok()?, cells.as_slice()) {
-        (pb::TaskKind::Front, &[point]) => Some(Task::Front(ProvinceId(point))),
-        (pb::TaskKind::Destroy, &[point]) => Some(Task::Destroy(ProvinceId(point))),
-        (pb::TaskKind::Occupy, _) => Some(Task::Occupy(provinces(cells))),
+    match (
+        pb::TaskKind::try_from(*kind).ok()?,
+        cells.as_slice(),
+        Kind::try_from(*expected_kind).ok()?,
+        *area_hash,
+    ) {
+        (pb::TaskKind::Front, &[point], Kind::Unspecified, None) => {
+            Some(Task::Front(ProvinceId(point)))
+        }
+        (pb::TaskKind::Destroy, &[point], kind, Some(area_hash)) => Some(Task::Destroy {
+            point: ProvinceId(point),
+            kind: match kind {
+                Kind::Sweep => DestroyKind::Sweep,
+                Kind::Pocket => DestroyKind::Pocket,
+                Kind::Mainland => DestroyKind::Mainland,
+                _ => return None,
+            },
+            area_hash,
+        }),
+        (pb::TaskKind::Occupy, _, Kind::Unspecified, None) => Some(Task::Occupy(provinces(cells))),
         _ => None,
     }
 }
@@ -269,6 +304,8 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         pins,
         sectors,
         sweep_lost,
+        last_order_id,
+        order_ids,
         queue,
         running,
         wait,
@@ -285,6 +322,8 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         pins: sector_messages(pins),
         sectors: sector_messages(sectors),
         sweep_lost: *sweep_lost,
+        last_order_id: *last_order_id,
+        order_ids: order_ids.clone(),
         queue: queue.iter().map(mission_message).collect(),
         running: *running,
         wait: i32::from(wait_message(*wait)),
@@ -555,7 +594,12 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             division: DivisionId(*division_id),
             destination: ProvinceId(*destination),
         },
-        Cmd::QueueOrder(pb::QueueOrder { army_id, task }) => Order::Queue {
+        Cmd::QueueOrder(pb::QueueOrder {
+            army_id,
+            order_id,
+            task,
+        }) => Order::Queue {
+            order_id: *order_id,
             army: ArmyId(*army_id),
             task: task_from_message(task.as_ref()?)?,
         },
@@ -567,11 +611,11 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         },
         Cmd::ReplaceOrder(pb::ReplaceOrder {
             army_id,
-            index,
+            order_id,
             task,
         }) => Order::Replace {
             army: ArmyId(*army_id),
-            index: *index,
+            order_id: *order_id,
             task: task_from_message(task.as_ref()?)?,
         },
         Cmd::MoveArmy(pb::MoveArmy {
@@ -622,15 +666,24 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             division_id: division.0,
             destination: destination.0,
         }),
-        Order::Queue { army, task } => Cmd::QueueOrder(pb::QueueOrder {
+        Order::Queue {
+            army,
+            order_id,
+            task,
+        } => Cmd::QueueOrder(pb::QueueOrder {
+            order_id: *order_id,
             army_id: army.0,
             task: Some(task_message(task)),
         }),
         Order::Start { army } => Cmd::StartOperations(pb::StartOperations { army_id: army.0 }),
         Order::Stop { army } => Cmd::StopOperations(pb::StopOperations { army_id: army.0 }),
-        Order::Replace { army, index, task } => Cmd::ReplaceOrder(pb::ReplaceOrder {
+        Order::Replace {
+            army,
+            order_id,
+            task,
+        } => Cmd::ReplaceOrder(pb::ReplaceOrder {
             army_id: army.0,
-            index: *index,
+            order_id: *order_id,
             task: Some(task_message(task)),
         }),
         Order::MoveArmy { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
@@ -748,11 +801,20 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         pins,
         sectors,
         sweep_lost,
+        last_order_id,
+        order_ids,
         queue,
         running,
         wait,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
+    if order_ids.len() != queue.len()
+        || order_ids.first() == Some(&0)
+        || !order_ids.windows(2).all(|pair| pair[0] < pair[1])
+        || order_ids.last().is_some_and(|&id| id > *last_order_id)
+    {
+        return Err(WireError("army order IDs"));
+    }
     Ok(ArmyView {
         id: ArmyId(*id),
         name: name.clone(),
@@ -765,6 +827,8 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         pins: sectors_from_messages(pins)?,
         sectors: sectors_from_messages(sectors)?,
         sweep_lost: *sweep_lost,
+        last_order_id: *last_order_id,
+        order_ids: order_ids.clone(),
         queue: queue
             .iter()
             .map(mission_from_message)

@@ -36,7 +36,7 @@ pub(crate) fn capture(
         }
         // 취소된 아군 소탕은 예약 중이라도 제거한다. 선행 임무에는 영향이 없다.
         if matches!(a.queue.last(),Some(Mission::Sweep{territory,..}) if territory.is_empty()) {
-            a.queue.pop();
+            a.remove_order(a.queue.len() - 1);
             if a.queue.is_empty() {
                 finish_queue(a);
             }
@@ -64,7 +64,7 @@ fn advance(a: &mut Army) {
         if !failed && !head.finished() {
             break;
         }
-        a.queue.remove(0);
+        a.remove_order(0);
         a.pins.clear();
         a.sectors.clear();
         a.redeploy = true;
@@ -89,7 +89,7 @@ pub(crate) fn permits(army: &Army, provinces: &[ProvinceState], d: &Division) ->
     if !army.active() {
         return false;
     }
-    if d.assignment == Assignment::Rally {
+    if matches!(d.assignment, Assignment::Rally | Assignment::Recovering) {
         return army.destination == Some(post);
     }
     let Some(mission) = army.queue.first() else {

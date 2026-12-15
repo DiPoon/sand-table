@@ -3,7 +3,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkTask, designate, persistent } from "./area";
+import { areaHash, checkTask, designate, persistent } from "./area";
 import { MissionKind, RejectReason, StaticDataSchema, TaskKind } from "./gen/sandtable/v1/sandtable_pb";
 import { type Mission, StaticInfo, type Task } from "./store";
 
@@ -14,7 +14,7 @@ const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(dir, "d
 const board: {
   control: number[];
   faction: number;
-  cases: { task: Task; expected: Mission | null }[];
+  cases: { task: Task; expected: Mission | null; areaHash?: string }[];
 } = JSON.parse(readFileSync(join(dir, "designation.json"), "utf8"));
 const front = (seed: number): Task => ({ kind: TaskKind.FRONT, provinces: [seed] });
 const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
@@ -23,10 +23,18 @@ const preview = (task: Task) => designate(st, board.control, board.faction, task
 const check = (queue: Mission[], task: Task, index = -1) => checkTask(st, queue, task, preview(task), index);
 
 describe("designation on actual territory", () => {
-  it.each(board.cases)("matches the server for $task", ({ task, expected }) => {
+  it.each(board.cases)("matches the server for $task", ({ task, expected, areaHash: hash }) => {
     const before = structuredClone({ control: board.control, task });
-    expect(preview(task)).toEqual(expected);
+    const mission = preview(task);
+    expect(mission).toEqual(expected);
+    if (task.kind === TaskKind.DESTROY && mission) expect(String(areaHash(mission))).toBe(hash);
+    else expect(hash).toBeUndefined();
     expect({ control: board.control, task }).toEqual(before);
+  });
+
+  it("includes all four bytes of every province ID in the same order as the server", () => {
+    const mission = { ...preview(destroy(0))!, territory: [0, 256, 65536], targets: [65537, 0xffffffff] };
+    expect(areaHash(mission)).toBe(0x449f0c6182338d7en);
   });
 
   it("includes every hostile side of a friendly corridor and excludes separate fronts", () => {

@@ -27,6 +27,16 @@ impl core::error::Error for InvalidState {}
 fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidState> {
     let passable = |p: ProvinceId| p.index() < world.provinces.len() && world.passable(p);
     let set = |v: &[ProvinceId]| v.is_sorted_by(|a, b| a < b) && v.iter().copied().all(passable);
+    if army.order_ids.len() != army.queue.len()
+        || army.order_ids.first() == Some(&0)
+        || !army.order_ids.windows(2).all(|pair| pair[0] < pair[1])
+        || army
+            .order_ids
+            .last()
+            .is_some_and(|&id| id > army.last_order_id)
+    {
+        return Err(InvalidState("army order IDs"));
+    }
     if army.queue.len()
         > usize::try_from(world.rules.operations.max_queued).expect("예약 개수는 16 이하") + 1
         || (army.running
@@ -167,6 +177,18 @@ impl State {
                 if !fits {
                     return fail("division army");
                 }
+            }
+            if division.assignment == crate::Assignment::Recovering
+                && (division.retreating
+                    || division.post.is_none()
+                    || division
+                        .army
+                        .and_then(crate::ArmyId::index)
+                        .and_then(|i| Army::effective(&self.armies, i))
+                        .and_then(|a| a.destination)
+                        != division.post)
+            {
+                return fail("division recovery");
             }
             if division.post.is_some_and(|p| !known_province(p)) || division.planning < 0 {
                 return fail("division post or planning");

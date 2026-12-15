@@ -146,12 +146,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 6u32.to_le_bytes());
+    assert_eq!(bytes[..4], 7u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 5;
+    other_format[0] = 6;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(5))
+        Err(DecodeError::UnknownFormat(6))
     );
 }
 
@@ -188,6 +188,8 @@ fn every_field_survives_a_round_trip() {
         pins: vec![(ProvinceId(8), sim::ArmyId(2))],
         sectors: vec![(ProvinceId(6), sim::ArmyId(1))],
         sweep_lost: true,
+        last_order_id: u64::MAX,
+        order_ids: vec![2, 3, 5, 7, 11, u64::MAX - 1],
         queue: vec![
             Mission::Front(vec![(ProvinceId(4), ProvinceId(5))]),
             Mission::Pocket(vec![ProvinceId(7), ProvinceId(8)]),
@@ -212,6 +214,12 @@ fn every_field_survives_a_round_trip() {
     let mut reordered = state.clone();
     reordered.armies[0].queue.swap(1, 2);
     assert_ne!(state.hash(), reordered.hash());
+    let mut renumbered = state.clone();
+    renumbered.armies[0].order_ids[0] = 1;
+    assert_ne!(state.hash(), renumbered.hash());
+    let mut issued = state.clone();
+    issued.armies[0].last_order_id -= 1;
+    assert_ne!(state.hash(), issued.hash());
 
     // 대기 사유 뒤의 목적지(5), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
     let mut invalid = bytes;
@@ -281,20 +289,27 @@ fn command_round_trip() {
     let army = sim::ArmyId(5);
     let orders = [
         Order::Queue {
+            order_id: 1,
             army,
             task: Task::Front(p(1)),
         },
         Order::Queue {
+            order_id: 2,
             army,
-            task: Task::Destroy(p(0)),
+            task: Task::Destroy {
+                point: p(0),
+                kind: sim::DestroyKind::Sweep,
+                area_hash: u64::MAX,
+            },
         },
         Order::Queue {
+            order_id: 3,
             army,
             task: Task::Occupy(vec![p(2), p(4)]),
         },
         Order::Replace {
             army,
-            index: 2,
+            order_id: 3,
             task: Task::Occupy(vec![]),
         },
         Order::CreateField { army },
@@ -339,10 +354,10 @@ fn command_round_trip() {
         assert_eq!(&Command::decode(&mut decoder).unwrap().order, order);
     }
     decoder.finish().unwrap();
-    // 진영, 명령 종류, 군 번호 다음에 작업 종류가 온다.
-    assert_eq!(bytes[..7], [2, 2, 5, 0, 0, 0, 1]);
+    // 진영, 명령 종류, 군 번호와 64비트 명령 번호 다음에 작업 종류가 온다.
+    assert_eq!(bytes[..15], [2, 2, 5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     let mut bad_task = bytes;
-    bad_task[6] = 0;
+    bad_task[14] = 0;
     assert_eq!(
         Command::decode(&mut Decoder::new(&bad_task)),
         Err(DecodeError::Invalid("task"))

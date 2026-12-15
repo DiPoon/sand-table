@@ -38,6 +38,7 @@ fn front(f: u8, army: ArmyId, seed: usize) -> Command {
     command(
         f,
         Order::Queue {
+            order_id: 1,
             army,
             task: Task::Front(p(seed)),
         },
@@ -211,6 +212,7 @@ fn holding_paths_stay_on_own_ground() {
             command(
                 1,
                 Order::Queue {
+                    order_id: 1,
                     army: a,
                     task: Task::Occupy(vec![p(at(5, 3, 0))]),
                 },
@@ -493,6 +495,7 @@ fn waiting(commander: Option<u16>) -> (Engine, State, ArmyId) {
             command(
                 1,
                 Order::Queue {
+                    order_id: 2,
                     army: a,
                     task: Task::Occupy(vec![p(3), p(4)]),
                 },
@@ -526,7 +529,7 @@ fn planning_builds_up_while_waiting() {
             1,
             Order::Replace {
                 army: a,
-                index: 1,
+                order_id: 2,
                 task: Task::Occupy(vec![p(3), p(4), p(5)]),
             },
         )],
@@ -541,6 +544,7 @@ fn planning_builds_up_while_waiting() {
             command(
                 1,
                 Order::Queue {
+                    order_id: 3,
                     army: a,
                     task: Task::Occupy(vec![p(3), p(4)]),
                 },
@@ -564,7 +568,14 @@ fn no_planning_without_an_objective() {
         &mut state,
         &[
             command(1, Order::CancelOrders { army: a }),
-            front(1, a, 2),
+            command(
+                1,
+                Order::Queue {
+                    army: a,
+                    order_id: 3,
+                    task: Task::Front(p(2)),
+                },
+            ),
             start_order(a),
         ],
     );
@@ -656,6 +667,7 @@ fn rear_occupation_does_not_turn_into_a_front() {
             command(
                 1,
                 Order::Queue {
+                    order_id: 1,
                     army: a,
                     task: Task::Occupy(vec![p(3)]),
                 },
@@ -761,6 +773,7 @@ fn cancelling_a_corps_preserves_direct_moves_and_retreats() {
             command(
                 1,
                 Order::Queue {
+                    order_id: 2,
                     army: a,
                     task: Task::Occupy(vec![p(4)]),
                 },

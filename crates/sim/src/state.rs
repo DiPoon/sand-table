@@ -97,6 +97,8 @@ pub enum Assignment {
     Rally,
     /// 플레이어가 지정한 적지 점령.
     Occupy,
+    /// 집결 중 공격이 중단되어 자동 재공격을 기다린다.
+    Recovering,
 }
 
 /// 실행 대기와 자동 배치의 상황. 중지와 실패는 플레이어가 해제한다.
@@ -143,6 +145,10 @@ pub struct Army {
     pub redeploy: bool,
     /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
     pub queue: Vec<Mission>,
+    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
+    pub last_order_id: u64,
+    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
+    pub order_ids: Vec<u64>,
     /// 실행 중인가. 집결은 별도다.
     pub running: bool,
     /// 실제 대기 사유.
@@ -170,6 +176,8 @@ impl Army {
             ready_tick: 0,
             redeploy: false,
             queue: Vec::new(),
+            last_order_id: 0,
+            order_ids: Vec::new(),
             running: false,
             wait: None,
             destination: None,
@@ -205,9 +213,21 @@ impl Army {
             .filter(|a| !a.dissolved && a.independent())
     }
 
+    pub(crate) fn push_order(&mut self, id: u64, mission: Mission) {
+        self.last_order_id = id;
+        self.order_ids.push(id);
+        self.queue.push(mission);
+    }
+
+    pub(crate) fn remove_order(&mut self, index: usize) {
+        self.order_ids.remove(index);
+        self.queue.remove(index);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.destination = None;
         self.queue.clear();
+        self.order_ids.clear();
         self.running = false;
         self.wait = None;
         self.ready_tick = 0;

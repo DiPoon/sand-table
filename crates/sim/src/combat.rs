@@ -25,7 +25,7 @@ use crate::occupancy::Occupancy;
 use crate::operations::{self, OperationsScratch};
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
-use crate::state::{Army, Division, ProvinceState, Role, State};
+use crate::state::{Army, Assignment, Division, ProvinceState, Role, State};
 use crate::world::World;
 
 /// 전투 단계의 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -179,8 +179,14 @@ fn find_battles(scratch: &mut CombatScratch, occupancy: &Occupancy, divisions: &
         scratch.defenders[site.index()].clear();
     }
 
-    for (index, division) in divisions.iter().enumerate() {
+    for (index, division) in divisions.iter_mut().enumerate() {
         if !is_attacker(occupancy, division) {
+            continue;
+        }
+        // 회복 중에는 빈 칸을 지날 수 있지만 새 전투에는 들어가지 않는다.
+        // 이동이 모두 끝난 뒤 판단해야 이번 틱에 도착한 적도 반영된다.
+        if division.assignment == Assignment::Recovering {
+            crate::engine::apply_move(division, Default::default());
             continue;
         }
         let target = division
@@ -488,6 +494,18 @@ fn break_and_retreat(
             division.defense_role = None;
         } else if division.attack_role.is_some() {
             operations::stop(division);
+            // 직접 공격하던 사단도 중단 직후 상위 집결에 복귀한다. 이때도 같은
+            // 회복 조건을 적용하고 상위 조직의 목적지가 없으면 정지로 끝낸다.
+            if let Some(to) = division
+                .army
+                .and_then(ArmyId::index)
+                .and_then(|i| Army::effective(armies, i))
+                .and_then(|army| army.destination)
+                .filter(|&to| to != division.location)
+            {
+                division.assignment = Assignment::Recovering;
+                division.post = Some(to);
+            }
         } else {
             continue;
         }

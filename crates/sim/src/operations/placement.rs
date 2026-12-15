@@ -173,10 +173,24 @@ impl Deployment<'_> {
         let mut ordered = 0;
         for &i in troops {
             let d = &mut divisions[i];
-            if d.assignment == Assignment::Rally
+            // 조직력 고갈로 공격을 중단했던 사단만 소속 군단장의 출발 문턱을
+            // 다시 검사한다. 회복 중에도 실제로 적을 만나기 전까지는 이동한다.
+            let recovering = d.assignment == Assignment::Recovering
+                && d.post == Some(to)
+                && d.location != to
+                && d.army.and_then(ArmyId::index).is_some_and(|index| {
+                    !ready(self.world, &self.armies[index], self.effects[index], d)
+                });
+            let assignment = if recovering {
+                Assignment::Recovering
+            } else {
+                Assignment::Rally
+            };
+            if matches!(d.assignment, Assignment::Rally | Assignment::Recovering)
                 && d.post == Some(to)
                 && (d.location == to || d.path.back() == Some(&to))
             {
+                d.assignment = assignment;
                 ordered += 1;
                 continue;
             }
@@ -188,7 +202,7 @@ impl Deployment<'_> {
                 stop(d);
                 continue;
             };
-            d.assignment = Assignment::Rally;
+            d.assignment = assignment;
             d.post = Some(to);
             crate::engine::apply_move(d, path);
             ordered += 1;

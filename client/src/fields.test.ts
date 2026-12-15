@@ -39,6 +39,7 @@ function filled(desc: DescMessage): Fields {
         return n;
       case ScalarType.INT64:
       case ScalarType.UINT64:
+      case ScalarType.FIXED64:
         return BigInt(n);
     }
     throw new Error(`${name}: this test cannot fill a ${ScalarType[type]}`);
@@ -117,7 +118,7 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
 /** The paths of the fields of a message that make no difference to what take makes of it. */
 function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
   const m = filled(desc);
-  const result = () => JSON.stringify(take(m as T)); // it throws at a bigint: the store has only numbers
+  const result = () => JSON.stringify(take(m as T), (_, v) => typeof v === "bigint" ? String(v) : v);
   const was = result();
   const missing: string[] = [];
   let tried = 0;

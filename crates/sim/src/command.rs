@@ -34,6 +34,8 @@ pub enum Order {
     Queue {
         /// 군단.
         army: ArmyId,
+        /// 서버가 다음에 발급할 것으로 기대하는 조직별 번호. 1부터다.
+        order_id: u64,
         /// 등록할 명령.
         task: Task,
     },
@@ -41,8 +43,8 @@ pub enum Order {
     Replace {
         /// 지휘 조직.
         army: ArmyId,
-        /// 0이 현재 명령이다.
-        index: u32,
+        /// 조직 내에서 등록 이후 바뀌지 않는 번호.
+        order_id: u64,
         /// 수정한 임무.
         task: Task,
     },
@@ -174,6 +176,10 @@ pub enum RejectReason {
     Persistent,
     /// 조직의 종류나 소속이 맞지 않는다.
     InvalidFormation,
+    /// 등록할 번호가 달라졌거나 수정할 작전이 사라졌다.
+    StaleOrder,
+    /// 섬멸을 지정할 때와 유형 또는 영역이 달라졌다.
+    TargetChanged,
 }
 
 impl RejectReason {
@@ -195,6 +201,8 @@ impl RejectReason {
             Self::NoObjective => 15,
             Self::Persistent => 16,
             Self::InvalidFormation => 17,
+            Self::StaleOrder => 18,
+            Self::TargetChanged => 19,
         }
     }
 }
@@ -217,6 +225,8 @@ impl fmt::Display for RejectReason {
             Self::NoObjective => "NO_OBJECTIVE",
             Self::Persistent => "PERSISTENT",
             Self::InvalidFormation => "INVALID_FORMATION",
+            Self::StaleOrder => "STALE_ORDER",
+            Self::TargetChanged => "TARGET_CHANGED",
         };
         f.write_str(text)
     }

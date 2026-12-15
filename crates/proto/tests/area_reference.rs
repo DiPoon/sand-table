@@ -26,13 +26,14 @@ fn files() -> Vec<(String, Vec<u8>)> {
         .iter()
         .map(|c| c.map_or(0, FactionId::get))
         .collect();
+    let destroy = |p| Task::destroy(&world, &world.initial_control, us, ProvinceId(p)).unwrap();
     let mut cases = Vec::new();
     for task in [
         Task::Front(ProvinceId(4)),
         Task::Front(ProvinceId(35)),
-        Task::Destroy(ProvinceId(0)),
-        Task::Destroy(ProvinceId(59)),
-        Task::Destroy(ProvinceId(5)),
+        destroy(0),
+        destroy(59),
+        destroy(5),
         Task::Occupy(vec![ProvinceId(59), ProvinceId(0), ProvinceId(59)]),
         Task::Front(ProvinceId(0)),
         Task::Front(ProvinceId(9)),
@@ -57,8 +58,12 @@ fn files() -> Vec<(String, Vec<u8>)> {
                 },
             );
         let task = task_message(&task);
+        // u64 해시를 JSON 수로 쓰면 자바스크립트에서 정밀도를 잃는다.
+        let hash = task
+            .area_hash
+            .map_or_else(String::new, |h| format!(r#","areaHash":"{h}""#));
         cases.push(format!(
-            r#"    {{"task":{{"kind":{},"provinces":{:?}}},"expected":{expected}}}"#,
+            r#"    {{"task":{{"kind":{},"provinces":{:?}}},"expected":{expected}{hash}}}"#,
             task.kind, task.provinces
         ));
     }

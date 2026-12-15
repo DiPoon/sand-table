@@ -50,6 +50,10 @@ pub struct ArmyView {
     pub ready_tick: u64,
     /// 현재 전황에서 추적하는 임무를 실행 순서대로 담는다.
     pub queue: Vec<Mission>,
+    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
+    pub last_order_id: u64,
+    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
+    pub order_ids: Vec<u64>,
     /// 이 대기열을 실행 중인가.
     pub running: bool,
     /// 기다리거나 일부만 진행하는 까닭.
@@ -237,6 +241,8 @@ impl ArmyView {
             sectors,
             sweep_lost,
             queue,
+            last_order_id,
+            order_ids,
             running,
             wait,
         } = army;
@@ -253,6 +259,8 @@ impl ArmyView {
             sectors: sectors.clone(),
             sweep_lost: *sweep_lost,
             queue: queue.clone(),
+            last_order_id: *last_order_id,
+            order_ids: order_ids.clone(),
             running: *running,
             wait: *wait,
         }

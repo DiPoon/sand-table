@@ -61,12 +61,16 @@ enum TaskKind {
 message Task {
   TaskKind kind = 1;
   repeated uint32 provinces = 2;
+  // Destroy only. Verify the preview against the authoritative control map.
+  MissionKind expected_kind = 3;
+  optional fixed64 area_hash = 4;
 }
 
 message ReplaceOrder {
   uint32 army_id = 1;
-  uint32 index = 2; // 0 for the current order
+  reserved 2; // v6 queue index
   Task task = 3; // empty occupation deletes the final painted area
+  uint64 order_id = 4; // stable within this organization
 }
 
 message StopOperations {
@@ -100,6 +104,7 @@ message AssignSector {
 message QueueOrder {
   uint32 army_id = 1;
   Task task = 2;
+  uint64 order_id = 3; // must match the next ID allocated by the server
 }
 
 message StartOperations {
@@ -324,6 +329,8 @@ message ArmyView {
   repeated Sector pins = 20; // manual preferences
   repeated Sector sectors = 21; // actual allocations
   bool sweep_lost = 22;
+  uint64 last_order_id = 23; // never reset on clear or field slot reuse
+  repeated uint64 order_ids = 24; // one per queue entry in the same order
 }
 
 message Snapshot {
@@ -384,6 +391,8 @@ enum RejectReason {
   REJECT_REASON_NO_OBJECTIVE = 15;
   REJECT_REASON_PERSISTENT = 16;
   REJECT_REASON_INVALID_FORMATION = 17;
+  REJECT_REASON_STALE_ORDER = 18;
+  REJECT_REASON_TARGET_CHANGED = 19;
 }
 
 message CommandResult {

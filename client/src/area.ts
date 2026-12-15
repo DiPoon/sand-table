@@ -13,6 +13,22 @@ export function persistent(mission: Mission): boolean {
   return mission.kind === MissionKind.OCCUPY || mission.kind === MissionKind.SWEEP;
 }
 
+/** FNV-1a over the two sorted, length-prefixed lists as little-endian u32s. */
+export function areaHash(mission: Mission): bigint {
+  let hash = 14695981039346656037n;
+  const word = (n: number) => {
+    for (let shift = 0; shift < 32; shift += 8) {
+      const byte = (n >>> shift) & 0xff;
+      hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
+    }
+  };
+  for (const ids of [mission.territory, mission.targets]) {
+    word(ids.length);
+    for (const id of ids) word(id);
+  }
+  return hash;
+}
+
 /** Expand across passable movement edges. A corner or an impassable lake never connects two areas. */
 function flood(st: StaticInfo, seed: number, include: (p: number) => boolean): number[] {
   if (!include(seed)) return [];

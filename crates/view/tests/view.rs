@@ -104,6 +104,7 @@ fn the_reserve_is_only_for_the_owner() {
 /// 접경에서 전선을 정하고, 그 너머의 적지 섬멸과 한 칸의 점령을 예약한다.
 /// 홀수 군단만 개시해 실행 중과 대기 중을 모두 확인한다.
 fn operations(world: &World, state: &State) -> Vec<Command> {
+    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
     let mut commands = Vec::new();
     for army in state.armies.iter().filter(|a| !a.dissolved) {
         let faction = army.faction;
@@ -130,12 +131,16 @@ fn operations(world: &World, state: &State) -> Vec<Command> {
         let start = id.0 % 2 == 1;
         let mut push = |order| commands.push(Command { faction, order });
         push(Order::CancelOrders { army: id });
-        for task in [
+        for (order_id, task) in (army.last_order_id + 1..).zip([
             Task::Front(front),
-            Task::Destroy(target),
+            Task::destroy(world, &control, faction, target).unwrap(),
             Task::Occupy(vec![target]),
-        ] {
-            push(Order::Queue { army: id, task });
+        ]) {
+            push(Order::Queue {
+                army: id,
+                order_id,
+                task,
+            });
         }
         if start {
             push(Order::Start { army: id });
@@ -253,6 +258,7 @@ fn field_sectors_and_orders_survive_losing_every_division() {
     let orders = [
         Order::Queue {
             army,
+            order_id: 1,
             task: Task::Front(province),
         },
         Order::AssignSector {

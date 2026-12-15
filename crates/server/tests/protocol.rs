@@ -527,11 +527,22 @@ async fn operations_over_the_wire() {
         |key: &str| ProvinceId(u32::try_from(keys.iter().position(|k| k == key).unwrap()).unwrap());
     let line = |names: &[&str]| names.iter().map(|k| id(k)).collect::<Vec<_>>();
     // 시작하기 전에는 받지 않는다(지금의 방).
-    let queue = |task| Order::Queue {
+    let world = sample_world();
+    let destroy = |key| {
+        Task::destroy(
+            &world,
+            &world.initial_control,
+            sim::FactionId::from_index(0),
+            id(key),
+        )
+        .unwrap()
+    };
+    let queue = |order_id, task| Order::Queue {
+        order_id,
         army: ArmyId(1),
         task,
     };
-    let front = queue(Task::Front(id("p05")));
+    let front = queue(1, Task::Front(id("p05")));
     a.send(order(1, &front)).await;
     assert_eq!(
         a.result(1).await.reason,
@@ -565,16 +576,16 @@ async fn operations_over_the_wire() {
         a.result(3).await.reason,
         i32::from(pb::RejectReason::NoObjective)
     );
-    a.send(order(4, &queue(Task::Front(id("p09"))))).await;
+    a.send(order(4, &queue(1, Task::Front(id("p09"))))).await;
     assert_eq!(
         a.result(4).await.reason,
         i32::from(pb::RejectReason::InvalidLine)
     );
     let mut orders = vec![
         front.clone(),
-        queue(Task::Destroy(id("p09"))),
-        queue(Task::Front(id("p08"))),
-        queue(Task::Destroy(id("p10"))),
+        queue(2, destroy("p09")),
+        queue(3, Task::Front(id("p08"))),
+        queue(4, destroy("p10")),
     ];
     for (seq, o) in (5..).zip(&orders) {
         a.send(order(seq, o)).await;
@@ -595,7 +606,7 @@ async fn operations_over_the_wire() {
     let area = line(&["p09", "p10"]);
     let replace = Order::Replace {
         army: ArmyId(1),
-        index: 3,
+        order_id: 4,
         task: Task::Occupy(area.clone()),
     };
     a.send(order(10, &replace)).await;
@@ -668,7 +679,7 @@ async fn operations_over_the_wire() {
     // 기존 전선과 예약을 지우고 같은 틱에 점령 명령을 등록해 개시한다.
     for (seq, cmd) in [
         (12, Order::CancelOrders { army: ArmyId(1) }),
-        (13, queue(Task::Occupy(area))),
+        (13, queue(5, Task::Occupy(area))),
     ] {
         a.send(order(seq, &cmd)).await;
         assert_eq!(
@@ -791,6 +802,7 @@ async fn field_army_sectors_remain_private_across_reconnection() {
     let pending = [
         Order::Queue {
             army,
+            order_id: 1,
             task: Task::Front(province),
         },
         pin(corps),
@@ -970,4 +982,125 @@ async fn the_web_client_is_served_when_its_directory_exists() {
         TestServer::start(config(None, vec![Duration::from_secs(1)]), Some(&missing)).await;
     assert_eq!(get(server.addr, "/").await.status, 404);
     assert_eq!(server.match_info("m").await.0, 200);
+}
+
+/// 실제 WebSocket 프레임을 만들어 둔 뒤 점령으로 대기열과 섬멸 대상이 바뀐 후 전송한다.
+/// 벽시계의 지연 대신 뷰에서 통제권 변경을 확인하므로 실행 환경의 속도와 무관하다.
+#[tokio::test(flavor = "multi_thread")]
+async fn delayed_edits_and_destruction_orders_keep_the_original_intent() {
+    use sim::testkit::{add_army, add_division, grid};
+    use sim::{ArmyId, FactionId, Mission, Order, ProvinceId as P, Task, Wait};
+    let us = FactionId::from_index(0);
+    let enemy = FactionId::from_index(1);
+    // 1은 아군이 점령하고, 6과 12는 적군이 점령한다.
+    // 5는 적 수도 8과 이어진다. 11은 적 13~16과 합쳐지며 포위 상태는 유지된다.
+    let mut world = grid(17, 1, 2, 0);
+    world.initial_control.fill(Some(enemy));
+    for i in [0, 2, 3, 4, 6, 9, 10, 12] {
+        world.initial_control[i] = Some(us);
+    }
+    world.factions[1].capital = Some(P(8));
+    for name in ["A", "B", "C"] {
+        add_army(&mut world, 0, name);
+    }
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 7, None);
+    add_division(&mut world, 1, 13, None);
+    let destroy = |i| Task::destroy(&world, &world.initial_control, us, P(i)).unwrap();
+    let mut server = TestServer::start(
+        RoomConfig {
+            world: world.clone(),
+            ..config(None, vec![Duration::from_millis(5)])
+        },
+        None,
+    )
+    .await;
+    let mut a = Player::dial(&server.url(), "f1", "").await;
+    a.pump("first snapshot", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&server.url(), "f2", "").await;
+    b.pump("second snapshot", |p| p.view.is_some()).await;
+    a.send(client_message(pb::client_message::Msg::StartMatch(
+        pb::StartMatch {},
+    )))
+    .await;
+    a.pump("start", |p| p.phase() == pb::MatchPhase::Running)
+        .await;
+
+    let queue = |id, order_id, task| Order::Queue {
+        army: ArmyId(id),
+        order_id,
+        task,
+    };
+    let edit = |id, order_id, task| Order::Replace {
+        army: ArmyId(id),
+        order_id,
+        task,
+    };
+    // 첫 임무가 각각 완료, 실패하는 두 군단. 같은 종류의 명령도 구분해야 한다.
+    for (id, seed) in [(1, 1), (2, 5)] {
+        for (n, task) in (1..).zip([destroy(seed), Task::Front(P(4)), Task::Occupy(vec![P(8)])]) {
+            let seq = id * 10 + n;
+            a.send(order(seq, &queue(id, u64::from(n), task))).await;
+            assert_eq!(a.result(seq).await.status(), pb::CommandStatus::Accepted);
+        }
+        a.send(order(id * 10 + 4, &Order::Start { army: ArmyId(id) }))
+            .await;
+    }
+    a.pump("three orders", |p| {
+        p.view.as_ref().unwrap().armies[1].running
+    })
+    .await;
+    let before = &a.view.as_ref().unwrap().armies;
+    let mut delayed = vec![];
+    for (id, army) in (1..).zip(before).take(2) {
+        assert_eq!(army.order_ids, [1, 2, 3]);
+        delayed.push(order(id, &edit(id, army.order_ids[1], Task::Front(P(9)))));
+        delayed.push(order(
+            2 + id,
+            &edit(id, army.order_ids[0], Task::Front(P(4))),
+        ));
+    }
+    for (seq, point) in [(5, 5), (6, 6), (7, 1), (8, 11), (9, 8)] {
+        delayed.push(order(seq, &queue(3, 1, destroy(point))));
+    }
+    delayed.push(order(10, &edit(1, 2, destroy(5))));
+    a.send(move_order(31, 1, 1)).await;
+    b.send(move_order(32, 2, 6)).await;
+    b.send(move_order(33, 3, 12)).await;
+    a.pump("captures", |p| {
+        let v = &p.view.as_ref().unwrap().provinces;
+        v[1].controller == Some(us)
+            && v[6].controller == Some(enemy)
+            && v[12].controller == Some(enemy)
+    })
+    .await;
+    for msg in delayed {
+        a.send(msg).await;
+    }
+    for seq in 1..=10 {
+        let result = a.result(seq).await;
+        match seq {
+            1 | 2 => assert_eq!(result.status(), pb::CommandStatus::Accepted),
+            3 | 4 => assert_eq!(result.reason(), pb::RejectReason::StaleOrder),
+            _ => assert_eq!(result.reason(), pb::RejectReason::TargetChanged),
+        }
+    }
+    let applied = a.result(2).await.apply_tick;
+    a.pump("edits", |p| p.tick() >= applied).await;
+    let armies = &a.view.as_ref().unwrap().armies;
+    for army in &armies[..2] {
+        assert_eq!(army.order_ids, [2, 3]);
+        assert_eq!(
+            army.queue,
+            [
+                Mission::Front(vec![(P(9), P(8)), (P(10), P(11))]),
+                Mission::Occupy(vec![P(8)])
+            ]
+        );
+    }
+    assert!(armies[0].running);
+    assert_eq!(armies[1].wait, Some(Wait::Failed));
+    assert!(armies[2].queue.is_empty());
+    assert_eq!(armies[2].last_order_id, 0);
+    server.stop_room().await;
 }

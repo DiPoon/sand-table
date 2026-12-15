@@ -72,16 +72,18 @@ fn register(
     let i = own(armies, id, faction)?;
     let army = &armies[i];
     let designate = |task: &Task| {
-        objectives::designate(world, control, faction, task).ok_or(
-            if matches!(task, Task::Front(_)) {
-                Reject::InvalidLine
-            } else {
-                Reject::InvalidTarget
-            },
-        )
+        objectives::designate(world, control, faction, task).ok_or_else(|| match task {
+            Task::Front(_) => Reject::InvalidLine,
+            Task::Destroy { point, .. }
+                if point.index() < control.len() && world.passable(*point) =>
+            {
+                Reject::TargetChanged
+            }
+            _ => Reject::InvalidTarget,
+        })
     };
     match order {
-        Order::Queue { task, .. } => {
+        Order::Queue { order_id, task, .. } => {
             if army.queue.last().is_some_and(Mission::persistent) {
                 return Err(Reject::Persistent);
             }
@@ -89,6 +91,14 @@ fn register(
                 > usize::try_from(world.rules.operations.max_queued).expect("예약 개수는 16 이하")
             {
                 return Err(Reject::PlanFull);
+            }
+            // 미접수 입력이 먼저 거부돼도 연속 편집이 다른 임무로 옮겨가지 않게 한다.
+            let next = army
+                .last_order_id
+                .checked_add(1)
+                .ok_or(Reject::StaleOrder)?;
+            if next != *order_id {
+                return Err(Reject::StaleOrder);
             }
             let m = designate(task)?;
             let a = &mut armies[i];
@@ -100,11 +110,14 @@ fn register(
                 }
             }
             a.sweep_lost = false;
-            a.queue.push(m);
+            a.push_order(next, m);
         }
-        Order::Replace { index, task, .. } => {
-            let at = usize::try_from(*index).map_err(|_| Reject::NoObjective)?;
-            let previous = army.queue.get(at).ok_or(Reject::NoObjective)?;
+        Order::Replace { order_id, task, .. } => {
+            let at = army
+                .order_ids
+                .binary_search(order_id)
+                .map_err(|_| Reject::StaleOrder)?;
+            let previous = &army.queue[at];
             if matches!(previous, Mission::Breached) {
                 return Err(Reject::NoObjective);
             }
@@ -114,7 +127,7 @@ fn register(
                 if at == 0 {
                     armies[i].clear();
                 } else {
-                    armies[i].queue.remove(at);
+                    armies[i].remove_order(at);
                 }
             } else {
                 let m = designate(task)?;
@@ -212,7 +225,9 @@ fn register(
                 armies.push(vacant);
             }
             let field = ArmyId::from_index(slot);
-            armies[slot] = Army::new(field, faction, format!("제{}야전군", ordinal + 1), true);
+            let mut created = Army::new(field, faction, format!("제{}야전군", ordinal + 1), true);
+            created.last_order_id = armies[slot].last_order_id;
+            armies[slot] = created;
             attach(armies, i, Some(field));
         }
         Order::DisbandField { .. } => {
@@ -267,7 +282,7 @@ fn register(
 }
 
 /// 상위 명령이 바뀌어도 사단이 독립적으로 받은 경로와 강제 후퇴에는 손대지 않는다.
-pub(crate) fn apply(state: &mut State, armies: Vec<Army>) {
+pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
     for d in &mut state.divisions {
         let Some(i) = d.army.and_then(ArmyId::index) else {
             continue;
@@ -277,8 +292,13 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>) {
         }
         let old = Army::effective(&state.armies, i);
         let new = Army::effective(&armies, i);
+        // 같은 목적지로 다시 내린 명시적 이동도 회복 대기 중인 사단을 출발시킨다.
+        let reissued = d.assignment == Assignment::Recovering
+            && matches!(order, Order::MoveArmy { army, .. } if new.is_some_and(|a| a.id == *army));
         if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id) {
             operations::stop(d);
+        } else if reissued {
+            d.assignment = Assignment::Rally;
         }
     }
     state.armies = armies;

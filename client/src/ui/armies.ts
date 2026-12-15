@@ -10,7 +10,7 @@ import { el } from "./dom";
 export interface ArmyActions {
   select(army: number): void;
   tool(tool: Tool | null): void;
-  edit(index: number): void; // -1 appends a new order
+  edit(orderId?: bigint): void; // omit the ID to append
   brush(erase: boolean, size: number): void;
   sector(corps: number): void;
   send(cmd: ArmyCommand): void;
@@ -74,6 +74,7 @@ export class ArmyBar {
   private readonly disband: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
+  private shownOrders = "";
 
   constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
     this.root = el("nav", "armybar", parent);
@@ -129,7 +130,7 @@ export class ArmyBar {
     this.summary = el("div", "order-summary", this.orders);
     this.queue = el("ol", "queue", this.orders);
     this.append = button(this.orders, "append", S.append);
-    this.append.onclick = () => actions.edit(-1);
+    this.append.onclick = () => actions.edit();
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
@@ -240,16 +241,24 @@ export class ArmyBar {
       el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key));
     } else if (!queue.length) el("span", "muted", this.summary, S.noTasks);
 
-    while (this.queue.children.length > queue.length) this.queue.lastElementChild!.remove();
+    // Do not rebind a button under the pointer to another order between
+    // pointerdown and click, even if the queue length is unchanged.
+    const key = army.id + ":" + army.orderIds.join(",");
+    if (key !== this.shownOrders) {
+      this.queue.replaceChildren();
+      this.shownOrders = key;
+    }
     queue.forEach((mission, i) => {
+      const orderId = army.orderIds[i];
       let item = this.queue.children[i];
       if (!item) {
         const li = el("li", "task", this.queue);
         li.dataset.index = String(i);
+        li.dataset.orderId = String(orderId);
         li.setAttribute("aria-label", i ? S.nextOrder : S.currentOrder);
         const edit = button(li, "edit");
         edit.title = S.editHint;
-        edit.onclick = () => this.actions.edit(i);
+        edit.onclick = () => this.actions.edit(orderId);
         item = li;
       }
       const edit = item.querySelector("button")!;
@@ -261,7 +270,7 @@ export class ArmyBar {
       name.append(taskLabel(store, mission));
       if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
-        : mission !== actual.queue[i] ? S.pending
+        : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
         : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? reason : delay > 0 ? S.delay(delay) : S.running;
       const coverage = !i && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
       el("span", "task-status", edit, status + coverage);

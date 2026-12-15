@@ -95,8 +95,21 @@ fn broken_army_plans_are_refused() {
         Mission::Breached,
         Mission::Occupy(vec![p(0), p(3)]),
     ];
+    good.armies[0].last_order_id = 5;
+    good.armies[0].order_ids = vec![1, 3, 4];
     good.armies[0].wait = Some(Wait::Paused);
     assert_eq!(good.check(&world), Ok(()));
+    for bad in [
+        vec![],
+        vec![0, 1, 2],
+        vec![1, 2, 2],
+        vec![1, 3, 2],
+        vec![1, 4, 6],
+    ] {
+        let mut state = good.clone();
+        state.armies[0].order_ids = bad;
+        assert_eq!(state.check(&world), Err(InvalidState("army order IDs")));
+    }
     for broken in [
         vec![Mission::Front(vec![(p(1), p(7))])],
         vec![Mission::Front(vec![(p(2), p(1))])],
@@ -114,6 +127,7 @@ fn broken_army_plans_are_refused() {
         vec![front; 5],
     ] {
         let mut state = good.clone();
+        state.armies[0].order_ids = (1..=u64::try_from(broken.len()).unwrap()).collect();
         state.armies[0].queue = broken;
         assert!(state.check(&world).is_err());
     }

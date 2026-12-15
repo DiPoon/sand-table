@@ -221,6 +221,8 @@ export const S = {
     [RejectReason.NO_OBJECTIVE]: "실행하거나 수정할 명령이 없습니다.",
     [RejectReason.PERSISTENT]: "지속 임무 뒤에는 후속 명령을 예약할 수 없습니다.",
     [RejectReason.INVALID_FORMATION]: "조직의 소속이나 담당 구간을 확인하세요.",
+    [RejectReason.STALE_ORDER]: "명령 목록이 바뀌었습니다. 목록을 확인하고 다시 선택하세요.",
+    [RejectReason.TARGET_CHANGED]: "섬멸 대상의 유형이나 범위가 바뀌었습니다. 지도에서 대상을 다시 선택하세요.",
   } as Record<RejectReason, string>,
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",
@@ -238,8 +240,9 @@ export const S = {
   destroyed: (name: string) => `${name} 소멸`,
 };
 
-/** A captured destroy target can still contain defenders who are retreating. */
 export function waitLabel(wait: Wait, kind?: MissionKind): string {
+  if (wait === Wait.PARTIAL && kind === undefined) return "일부 이동 · 나머지는 회복 중이거나 경로 차단";
+  // A captured destroy target can still contain defenders who are retreating.
   if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) {
     return "대기 · 대상지에서 적이 후퇴 중";
   }

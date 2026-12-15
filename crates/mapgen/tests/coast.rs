@@ -100,9 +100,8 @@ fn targets_to_the_sea_are_valid_on_the_generated_map() {
             };
             assert_eq!(edges.len(), 68);
             assert!(designate(&world, control, us, &Task::Occupy(line[1..].to_vec())).is_some());
-            let Some(Mission::Mainland(fill)) =
-                designate(&world, control, us, &Task::Destroy(line[1]))
-            else {
+            let task = Task::destroy(&world, control, us, line[1]).unwrap();
+            let Some(Mission::Mainland(fill)) = designate(&world, control, us, &task) else {
                 panic!("expected a mainland")
             };
             assert!(fill.len() > 256);

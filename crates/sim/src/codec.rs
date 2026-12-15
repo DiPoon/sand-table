@@ -25,14 +25,15 @@ use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
 };
-use crate::{Mission, Task};
+use crate::{DestroyKind, Mission, Task};
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
 /// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
 /// 멈춤 표시와 알림이, 프로빈스에 해안 표시가 들어왔다(attack-lines-plan.md §5.10).
 /// 5에서 군의 전선과 작업 대기열, 사단의 배정, 규칙의 대기열 한도를 기록한다.
 /// 6에서 추적 중인 모든 작전과 야전군의 소속 및 분담을 기록한다.
-const FORMAT: u32 = 6;
+/// 7에서 조직별 명령 번호, 섬멸 지정 의도와 집결 재공격 대기를 기록한다.
+const FORMAT: u32 = 7;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -314,6 +315,7 @@ fn assignment_code(assignment: Assignment) -> u8 {
         Assignment::Hold => 2,
         Assignment::Rally => 3,
         Assignment::Occupy => 4,
+        Assignment::Recovering => 5,
     }
 }
 
@@ -324,6 +326,7 @@ fn decode_assignment(code: u8) -> Result<Assignment, DecodeError> {
         2 => Ok(Assignment::Hold),
         3 => Ok(Assignment::Rally),
         4 => Ok(Assignment::Occupy),
+        5 => Ok(Assignment::Recovering),
         _ => Err(DecodeError::Invalid("division assignment")),
     }
 }
@@ -382,9 +385,19 @@ impl Task {
                 e.u8(1);
                 e.u32(p.0);
             }
-            Self::Destroy(p) => {
+            Self::Destroy {
+                point,
+                kind,
+                area_hash,
+            } => {
                 e.u8(2);
-                e.u32(p.0);
+                e.u32(point.0);
+                e.u8(match kind {
+                    DestroyKind::Sweep => 3,
+                    DestroyKind::Pocket => 4,
+                    DestroyKind::Mainland => 5,
+                });
+                e.u64(*area_hash);
             }
             Self::Occupy(v) => {
                 e.u8(3);
@@ -395,7 +408,16 @@ impl Task {
     fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
         Ok(match d.u8()? {
             1 => Self::Front(ProvinceId(d.u32()?)),
-            2 => Self::Destroy(ProvinceId(d.u32()?)),
+            2 => Self::Destroy {
+                point: ProvinceId(d.u32()?),
+                kind: match d.u8()? {
+                    3 => DestroyKind::Sweep,
+                    4 => DestroyKind::Pocket,
+                    5 => DestroyKind::Mainland,
+                    _ => return Err(DecodeError::Invalid("destroy kind")),
+                },
+                area_hash: d.u64()?,
+            },
             3 => Self::Occupy(decode_line(d)?),
             _ => return Err(DecodeError::Invalid("task")),
         })
@@ -663,6 +685,8 @@ impl Army {
             ready_tick,
             redeploy,
             queue,
+            last_order_id,
+            order_ids,
             running,
             wait,
             destination,
@@ -679,6 +703,11 @@ impl Army {
         e.u32(army_code(*parent));
         e.u64(*ready_tick);
         e.bool(*redeploy);
+        e.u64(*last_order_id);
+        e.write_len(order_ids.len());
+        for id in order_ids {
+            e.u64(*id);
+        }
         e.write_len(queue.len());
         for m in queue {
             m.encode(e);
@@ -712,6 +741,10 @@ impl Army {
             parent: decode_army(d.u32()?),
             ready_tick: d.u64()?,
             redeploy: d.bool()?,
+            last_order_id: d.u64()?,
+            order_ids: (0..d.read_len(8)?)
+                .map(|_| d.u64())
+                .collect::<Result<_, _>>()?,
             queue: (0..d.read_len(1)?)
                 .map(|_| Mission::decode(d))
                 .collect::<Result<_, _>>()?,
@@ -745,8 +778,18 @@ impl Command {
                 encoder.u32(division.0);
                 encoder.u32(destination.0);
             }
-            Order::Queue { army, task } => {
+            Order::Queue {
+                army,
+                order_id,
+                task,
+            }
+            | Order::Replace {
+                army,
+                order_id,
+                task,
+            } => {
                 encoder.u32(army.0);
+                encoder.u64(*order_id);
                 task.encode(encoder);
             }
             Order::SetCommander { army, commander } => {
@@ -758,11 +801,6 @@ impl Command {
             | Order::Stop { army }
             | Order::CreateField { army }
             | Order::DisbandField { army } => encoder.u32(army.0),
-            Order::Replace { army, index, task } => {
-                encoder.u32(army.0);
-                encoder.u32(*index);
-                task.encode(encoder);
-            }
             Order::MoveArmy { army, destination } => {
                 encoder.u32(army.0);
                 encoder.u32(destination.0);
@@ -793,6 +831,7 @@ impl Command {
             },
             2 => Order::Queue {
                 army: ArmyId(d.u32()?),
+                order_id: d.u64()?,
                 task: Task::decode(d)?,
             },
             3 => Order::Start {
@@ -810,7 +849,7 @@ impl Command {
             },
             7 => Order::Replace {
                 army: ArmyId(d.u32()?),
-                index: d.u32()?,
+                order_id: d.u64()?,
                 task: Task::decode(d)?,
             },
             8 => Order::MoveArmy {

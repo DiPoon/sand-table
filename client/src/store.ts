@@ -2,8 +2,8 @@
 // applying Snapshot and Delta messages exactly like View::apply on the server
 // (crates/view/src/delta.rs). It does not know about the DOM.
 //
-// Wire integers that arrive as bigint (uint64 tick, int64 costs and progress)
-// are converted to number here; everything after the store uses number only.
+// Ticks, costs and progress fit in a number. Order IDs and area hashes use
+// all 64 bits and stay bigint throughout the client.
 
 import type {
   ArmyView,
@@ -287,6 +287,8 @@ export interface Army {
   commander: number; // commander ID, 0 = none
   readyTick: number;
   queue: Mission[]; // current mission first
+  orderIds: bigint[]; // one stable ID per mission, in queue order
+  lastOrderId: bigint; // also includes missions that have ended or been removed
   running: boolean;
   wait: Wait;
   field: boolean;
@@ -364,6 +366,8 @@ function armyFrom(a: ArmyView): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    orderIds: [...a.orderIds],
+    lastOrderId: a.lastOrderId,
     queue: a.queue.map((m) => ({
       kind: m.kind,
       targets: [...m.targets],

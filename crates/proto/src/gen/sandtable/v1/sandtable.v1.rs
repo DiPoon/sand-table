@@ -89,17 +89,22 @@ pub struct Task {
     pub kind: i32,
     #[prost(uint32, repeated, tag="2")]
     pub provinces: ::prost::alloc::vec::Vec<u32>,
+    /// Destroy only. Verify the preview against the authoritative control map.
+    #[prost(enumeration="MissionKind", tag="3")]
+    pub expected_kind: i32,
+    #[prost(fixed64, optional, tag="4")]
+    pub area_hash: ::core::option::Option<u64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReplaceOrder {
     #[prost(uint32, tag="1")]
     pub army_id: u32,
-    /// 0 for the current order
-    #[prost(uint32, tag="2")]
-    pub index: u32,
     /// empty occupation deletes the final painted area
     #[prost(message, optional, tag="3")]
     pub task: ::core::option::Option<Task>,
+    /// stable within this organization
+    #[prost(uint64, tag="4")]
+    pub order_id: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StopOperations {
@@ -152,6 +157,9 @@ pub struct QueueOrder {
     pub army_id: u32,
     #[prost(message, optional, tag="2")]
     pub task: ::core::option::Option<Task>,
+    /// must match the next ID allocated by the server
+    #[prost(uint64, tag="3")]
+    pub order_id: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartOperations {
@@ -511,6 +519,12 @@ pub struct ArmyView {
     pub sectors: ::prost::alloc::vec::Vec<Sector>,
     #[prost(bool, tag="22")]
     pub sweep_lost: bool,
+    /// never reset on clear or field slot reuse
+    #[prost(uint64, tag="23")]
+    pub last_order_id: u64,
+    /// one per queue entry in the same order
+    #[prost(uint64, repeated, tag="24")]
+    pub order_ids: ::prost::alloc::vec::Vec<u64>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -800,6 +814,8 @@ pub enum RejectReason {
     NoObjective = 15,
     Persistent = 16,
     InvalidFormation = 17,
+    StaleOrder = 18,
+    TargetChanged = 19,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -824,6 +840,8 @@ impl RejectReason {
             Self::NoObjective => "REJECT_REASON_NO_OBJECTIVE",
             Self::Persistent => "REJECT_REASON_PERSISTENT",
             Self::InvalidFormation => "REJECT_REASON_INVALID_FORMATION",
+            Self::StaleOrder => "REJECT_REASON_STALE_ORDER",
+            Self::TargetChanged => "REJECT_REASON_TARGET_CHANGED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -845,6 +863,8 @@ impl RejectReason {
             "REJECT_REASON_NO_OBJECTIVE" => Some(Self::NoObjective),
             "REJECT_REASON_PERSISTENT" => Some(Self::Persistent),
             "REJECT_REASON_INVALID_FORMATION" => Some(Self::InvalidFormation),
+            "REJECT_REASON_STALE_ORDER" => Some(Self::StaleOrder),
+            "REJECT_REASON_TARGET_CHANGED" => Some(Self::TargetChanged),
             _ => None,
         }
     }

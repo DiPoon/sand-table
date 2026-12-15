@@ -109,7 +109,9 @@ describe("Store", () => {
       { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [] },
     ];
     const pins = [{ province: 1, corps: 1 }];
-    const field = { id: 3, name: "Third", field: true, pins, sectors: pins, queue, running: true };
+    const lastOrderId = 2n ** 64n - 1n;
+    const orderIds = [1n, lastOrderId - 2n, lastOrderId];
+    const field = { id: 3, name: "Third", field: true, pins, sectors: pins, queue, orderIds, lastOrderId, running: true };
     const view = wire(SnapshotSchema, {
       tick: 10n, armies: [{ ...field, readyTick: 14n }, { id: 1, parent: 3, destination: 0 }],
     });
@@ -119,15 +121,16 @@ describe("Store", () => {
     expect(store.army(3)?.destination).toBeUndefined();
     view.armies[0].queue[0].borders[0].friendly = 0;
     view.armies[0].queue[2].territory.reverse();
+    view.armies[0].orderIds.reverse();
     view.armies[0].pins[0].province = 0;
     expect(store.army(3)).toMatchObject({ ...field, readyTick: 14 });
     store.delta(wire(DeltaSchema, { tick: 11n, armies: [{ id: 1, commander: 2 }] }));
     expect(store.army(3)).toMatchObject({ ...field, readyTick: 14 });
     expect(store.army(1)?.destination).toBeUndefined();
     expect(store.army(1)?.parent).toBe(0);
-    store.delta(wire(DeltaSchema, { tick: 12n, armies: [{ id: 3, field: true, dissolved: true }] }));
+    store.delta(wire(DeltaSchema, { tick: 12n, armies: [{ id: 3, field: true, dissolved: true, lastOrderId }] }));
     expect(store.army(3)).toMatchObject({
-      dissolved: true, queue: [], pins: [], sectors: [], running: false, wait: Wait.UNSPECIFIED, readyTick: 0,
+      dissolved: true, queue: [], orderIds: [], lastOrderId, pins: [], sectors: [], running: false, wait: Wait.UNSPECIFIED, readyTick: 0,
     });
     expect(store.army(1)?.commander).toBe(2);
   });
@@ -146,17 +149,19 @@ describe("Store", () => {
       pendingArmyCommands: [
         { cmd: { case: "cancelOrders", value: { armyId } } },
         { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
-        { cmd: { case: "queueOrder", value: { armyId, task: front } } },
-        { cmd: { case: "queueOrder", value: { armyId, task: occupy } } },
+        { cmd: { case: "queueOrder", value: { armyId, orderId: 9n, task: front } } },
+        { cmd: { case: "queueOrder", value: { armyId, orderId: 10n, task: front } } },
+        { cmd: { case: "replaceOrder", value: { armyId, orderId: 10n, task: occupy } } },
         { cmd: { case: "startOperations", value: { armyId } } },
       ],
     }));
     store.snapshot(wire(SnapshotSchema, {
-      tick: 20n, armies: [{ id: armyId, destination: 0, commander: 1 }, { id: 2, commander: 2 }],
+      tick: 20n, armies: [{ id: armyId, destination: 0, commander: 1, lastOrderId: 8n }, { id: 2, commander: 2 }],
       provinces: [{ id: 0, controller: 2 }, { id: 1, controller: 1 }, { id: 2, controller: 1 }],
     }));
     const actual = store.army(armyId)!;
-    const preview = { ...actual, commander: 3, destination: undefined, queue, running: true };
+    const orders = { queue, orderIds: [9n, 10n], lastOrderId: 10n };
+    const preview = { ...actual, commander: 3, destination: undefined, ...orders, running: true };
     expect(store.plans.orders(actual)).toEqual(preview);
     expect(store.plans.orders(store.army(2)!)).toBe(store.army(2));
     expect(actual).toMatchObject({ commander: 1, destination: 0, queue: [], running: false });
@@ -169,7 +174,7 @@ describe("Store", () => {
     expect(store.delta(wire(DeltaSchema, { tick: 22n }))).toBe(false);
     expect(store.plans.orders(actual)).toEqual(preview);
 
-    const applied = { id: armyId, commander: 3, queue, running: true, readyTick: 25n };
+    const applied = { id: armyId, commander: 3, ...orders, running: true, readyTick: 25n };
     expect(store.delta(wire(DeltaSchema, { tick: 21n, armies: [applied] }))).toBe(true);
     const current = store.army(armyId)!;
     expect(current).toEqual({ ...preview, readyTick: 25 });
