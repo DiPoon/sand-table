@@ -157,6 +157,36 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     expect(await planned(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
     await advance(page);
     expect(await applied(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
+    // The cheapest way back for some crosses the enemy, but all keep to our own land.
+    const routes = await page.evaluate((to) => {
+      const { static: st, provinces, factionId, armyDivisions } = window.sandtable.store;
+      const ours = (p: number) => provinces[p].controller === factionId;
+      const cheapest = (from: number) => {
+        const cost = new Map([[from, 0]]);
+        const previous = new Map<number, number>();
+        const open = new Set([from]);
+        while (open.size) {
+          const here = [...open].reduce((a, b) => (cost.get(b)! < cost.get(a)! ? b : a));
+          open.delete(here);
+          for (const next of st!.neighbours[here]) {
+            const step = st!.passable(next) ? st!.edgeCost(here, next) : undefined;
+            if (step === undefined || cost.get(here)! + step >= (cost.get(next) ?? Infinity)) continue;
+            cost.set(next, cost.get(here)! + step);
+            previous.set(next, here);
+            open.add(next);
+          }
+        }
+        const path = [to];
+        while (path[0] !== from) path.unshift(previous.get(path[0])!);
+        return path;
+      };
+      return armyDivisions.call(window.sandtable.store, 2).filter((d) => d.path.length)
+        .map((d) => ({ name: d.name, path: d.path, home: d.path.every(ours), tempted: !cheapest(d.province).every(ours) }));
+    }, rear);
+    expect(routes.length).toBeGreaterThan(0);
+    for (const route of routes) expect(route).toMatchObject({ home: true });
+    expect(routes.some((route) => route.tempted)).toBe(true);
+    await shot(page, "corps-falls-back");
     await corps(field).click();
     await page.locator(".disband-field").click();
     await advance(page);

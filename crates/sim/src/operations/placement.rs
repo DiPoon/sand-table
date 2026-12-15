@@ -164,8 +164,9 @@ impl Deployment<'_> {
         (wait, sectors)
     }
 
-    /// 우클릭 집결은 사단 직접 이동과 같은 최소 비용 경로를 쓴다. 도중에 합류한
-    /// 사단에게도 경로를 주며, 기존 사단의 같은 구간 진행도는 유지한다.
+    /// 우클릭 집결은 사단 직접 이동과 같은 경로를 쓴다. 도중에 합류한 사단에게도 경로를
+    /// 준다. 경로를 받은 사단은 새로 명령받을 때까지 그 길로 가고, 다시 찾은 길의 첫 구간이
+    /// 같으면 진행도를 유지한다.
     fn rally(
         &mut self,
         to: ProvinceId,
@@ -198,7 +199,10 @@ impl Deployment<'_> {
             }
             let path = if d.location == to {
                 Default::default()
-            } else if let Some(path) = self.pathfinder.find(self.world, d.location, to) {
+            } else if let Some(path) =
+                self.pathfinder
+                    .find_direct(self.world, self.provinces, d.faction, d.location, to)
+            {
                 path
             } else {
                 stop(d);

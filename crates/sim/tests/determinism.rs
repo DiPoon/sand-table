@@ -51,9 +51,39 @@ fn seed_changes_the_result() {
     );
 }
 
+/// 이동 명령을 처음 엔진의 길(통제권을 보지 않는 최소 비용 경로)로 바꿔 사단에 직접 준다.
+fn move_by_the_old_route(engine: &mut Engine, state: &mut State, command: &Command) {
+    let Order::Move {
+        division,
+        destination,
+    } = command.order
+    else {
+        panic!("스크립트는 이동만 명령한다");
+    };
+    if engine.validate(state, command).is_err() {
+        return;
+    }
+    let index = state.division_index(division).unwrap();
+    let path = engine
+        .find_path(state.divisions[index].location, destination)
+        .unwrap_or_default();
+    let d = &mut state.divisions[index];
+    if path.is_empty() || path.front() != d.path.front() {
+        d.progress = 0;
+        d.attack_role = None;
+    }
+    d.assignment = if path.is_empty() {
+        Assignment::Idle
+    } else {
+        Assignment::Manual
+    };
+    d.path = path;
+}
+
 /// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
-/// SHA-256. 새 공격의 최소 조직력(rules.md §2)을 0으로 두면 옛 Go 엔진에서 뽑은
-/// 값(docs/m2-plan.md §11)과 같아야 한다. 그 규칙 말고는 전투가 달라지지 않았다는 뜻이다.
+/// SHA-256. 그 뒤에 바뀐 두 규칙을 되돌리면, 곧 새 공격의 최소 조직력(rules.md §2)을 0으로
+/// 두고 우클릭의 길(§1)을 처음의 것으로 주면, 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md
+/// §11)과 같아야 한다. 이동과 전투의 나머지는 달라지지 않았다는 뜻이다.
 #[test]
 fn trajectory_matches_go() {
     let mut world = grid(12, 8, 3, 20);
@@ -63,8 +93,10 @@ fn trajectory_matches_go() {
     let mut state = engine.initial_state(42);
     let mut trajectory = Encoder::new();
     for _ in 0..1500 {
-        let commands = script.commands(&state, 30);
-        engine.step(&mut state, &commands);
+        for command in script.commands(&state, 30) {
+            move_by_the_old_route(&mut engine, &mut state, &command);
+        }
+        engine.step(&mut state, &[]);
         for d in &state.divisions {
             trajectory.u32(d.id.0);
             trajectory.u32(d.location.0);

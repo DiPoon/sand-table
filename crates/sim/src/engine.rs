@@ -220,7 +220,13 @@ impl Engine {
         }
         let path = self
             .pathfinder
-            .find(&self.world, d.location, destination)
+            .find_direct(
+                &self.world,
+                &state.provinces,
+                faction,
+                d.location,
+                destination,
+            )
             .ok_or(RejectReason::NoPath)?;
         Ok(Accepted::Move {
             division: index,
@@ -299,7 +305,7 @@ impl Engine {
         result
     }
 
-    /// 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나, `from`과
+    /// 통제권을 보지 않고 가장 싼 경로를 찾는다(rules.md §1). `from`은 빼고 `to`는 넣는다. 경로가 없거나, `from`과
     /// `to`가 같거나, 둘 가운데 하나가 이 세계에 없는 번호면 `None`이다.
     pub fn find_path(&mut self, from: ProvinceId, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
         // 와이어에서 온 번호일 수 있다(`ProvinceId`의 설명). 범위 밖이면 경로가 없는 것이다.

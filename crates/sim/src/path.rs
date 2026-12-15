@@ -1,8 +1,9 @@
 //! 경로 찾기(rules.md §1).
 //!
 //! 들어갈 수 있는 프로빈스만 지나는 가장 싼 경로를 다익스트라(Dijkstra) 알고리즘으로
-//! 찾는다. 비용은 지형과 거리만으로 정해지는 정적인 값이라, 누가 어디를 통제하는지와
-//! 무관하다. 그래서 경로를 보고 안개 뒤의 정보를 알아낼 수 없다.
+//! 찾는다. 비용은 지형과 거리만으로 정해지는 정적인 값이고, 지날 수 있는 칸을 가릴 때
+//! 쓰는 통제권은 모두에게 공개된 정보다. 그래서 경로를 보고 안개 뒤의 정보를 알아낼 수
+//! 없다.
 //!
 //! **결과가 하나로 정해지는 이유.** 비용이 같은 경로가 여럿일 수 있다. 큐에서 꺼내는
 //! 순서를 `(비용, 프로빈스 번호)`로 정해 비용이 같으면 번호가 작은 프로빈스를 먼저
@@ -14,7 +15,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use crate::id::ProvinceId;
+use crate::id::{FactionId, ProvinceId};
+use crate::state::ProvinceState;
 use crate::world::World;
 
 /// 경로 찾기에 쓰는 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -50,6 +52,22 @@ impl Pathfinder {
         to: ProvinceId,
     ) -> Option<VecDeque<ProvinceId>> {
         self.find_within(world, from, to, |_| true)
+    }
+
+    /// 직접 이동(우클릭)의 경로. 목적지가 아군 땅이면 아군 땅으로만 가는 가장 싼 길을 쓴다.
+    /// 그런 길이 없거나(포위) 목적지가 적지면 적지를 지나는 길까지 본다. 멀리 돌더라도
+    /// 아군 땅의 길이 먼저라, 물러나는 사단이 지름길의 적과 싸우지 않는다.
+    pub(crate) fn find_direct(
+        &mut self,
+        world: &World,
+        provinces: &[ProvinceState],
+        faction: FactionId,
+        from: ProvinceId,
+        to: ProvinceId,
+    ) -> Option<VecDeque<ProvinceId>> {
+        let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
+        self.find_within(world, from, to, ours)
+            .or_else(|| self.find(world, from, to))
     }
 
     /// [`Pathfinder::find`]와 같되, `allowed`가 참인 프로빈스만 지난다(도착점 포함, 출발점

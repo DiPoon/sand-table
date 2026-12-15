@@ -323,37 +323,42 @@ fn overlapping_fronts_fall_back_together() {
 }
 
 /// 작전을 주지 않은 군은 판에 영향을 주지 않는다. 격자의 모든 사단을 진영마다 군 하나에 넣어도
-/// 1,500틱의 궤적이 군이 없을 때(docs/m2-plan.md §11의 값. 새 공격의 최소 조직력은 0)와
-/// 같다. 사단에 직접 내린 이동으로 점령해도 전선이 없던 군에 전선이 생기지 않는다.
+/// 1,500틱의 궤적이 군이 없을 때와 같다. 사단에 직접 내린 이동으로 점령해도 전선이 없던 군에
+/// 전선이 생기지 않는다.
 #[test]
 fn idle_armies_change_nothing() {
-    let mut world = grid(12, 8, 3, 20);
-    world.rules.min_attack_org = 0;
+    let without = grid(12, 8, 3, 20);
+    let mut with = without.clone();
     for f in 0..3 {
-        add_army(&mut world, f, "Army");
+        add_army(&mut with, f, "Army");
     }
-    for d in &mut world.initial_divisions {
+    for d in &mut with.initial_divisions {
         d.army = Some(ArmyId(u32::from(d.faction.get())));
     }
-    let mut script = sim::testkit::Script::new(&world, 7);
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(42);
-    let mut trajectory = sim::Encoder::new();
+    let mut script = sim::testkit::Script::new(&without, 7);
+    let mut engines = [without, with].map(Engine::new);
+    let mut states = engines.each_mut().map(|e| e.initial_state(42));
     for _ in 0..1500 {
-        let commands = script.commands(&state, 30);
-        engine.step(&mut state, &commands);
-        for d in &state.divisions {
-            trajectory.u32(d.id.0);
-            trajectory.u32(d.location.0);
-            trajectory.i32(d.org);
-            trajectory.i32(d.strength);
-            trajectory.bool(d.retreating);
+        let commands = script.commands(&states[0], 30);
+        for (engine, state) in engines.iter_mut().zip(&mut states) {
+            engine.step(state, &commands);
         }
+        let seen = states.each_ref().map(|state| {
+            let division = |d: &sim::Division| {
+                (
+                    d.id,
+                    d.location,
+                    d.org,
+                    d.strength,
+                    d.retreating,
+                    d.path.clone(),
+                )
+            };
+            state.divisions.iter().map(division).collect::<Vec<_>>()
+        });
+        assert_eq!(seen[0], seen[1], "tick {}", states[0].tick);
     }
-    assert_eq!(
-        sim::Hash::of(&trajectory.into_bytes()).to_string(),
-        "47547d88c3a8116fc5142dd401208ba34e54ce21485b88da75525bfeb2164f9e"
-    );
+    assert!(states[0].divisions.len() < 60, "싸우지 않은 판이다");
 }
 
 /// 빈 세계에서도 군이 없으면 작전 단계가 아무것도 하지 않는다.

@@ -301,8 +301,12 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
             // 새 명령을 받으면 군단장의 문턱을 기다리지 않고 공통의 최소 조직력부터 나선다.
             if d.retreating {
                 operations::forget(d);
-            } else if d.assignment == Assignment::Recovering {
-                d.assignment = Assignment::Rally;
+            } else {
+                if d.assignment == Assignment::Recovering {
+                    d.assignment = Assignment::Rally;
+                }
+                // 같은 목적지를 다시 눌러도 지금의 통제권으로 길을 새로 찾는다.
+                d.post = None;
             }
         } else if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id)
         {
