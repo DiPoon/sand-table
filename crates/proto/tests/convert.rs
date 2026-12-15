@@ -40,6 +40,7 @@ fn division(id: u32, own: bool) -> DivisionView {
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
+            recovering: true,
         }),
     }
 }
@@ -171,6 +172,7 @@ fn a_foreign_division_carries_no_private_fields() {
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
+    assert!(!d.recovering);
 }
 
 #[test]

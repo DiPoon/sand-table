@@ -7,8 +7,11 @@ mod placement;
 
 use alloc::vec::Vec;
 
+use crate::occupancy::Occupancy;
 use crate::path::Pathfinder;
-use crate::{Army, ArmyId, Assignment, Division, Mission, State, Wait, World};
+use crate::{
+    Army, ArmyId, Assignment, Division, Mission, ProvinceState, State, Wait, World, combat,
+};
 
 /// 지휘관이 군의 사단에 주는 다섯 수치(§5.7). 군의 사단이 `army_size`보다 많으면 비율만큼
 /// 줄인 값이다. 지휘관이 없는 군과 군에 들지 않은 사단은 모두 0이다.
@@ -204,9 +207,33 @@ pub(crate) fn stop(division: &mut Division) {
     crate::engine::apply_move(division, Default::default());
 }
 
+/// 계획 보너스를 쓰는 중인가(rules.md §9.6). 소모의 조건은 이 함수 하나에 둔다.
+///
+/// 우클릭이든 작전이든 적을 공격하거나 아군 땅이 아닌 칸으로 나아가면 쓴다. 점령·섬멸을
+/// 맡은 사단은 아군 땅을 지나 목표로 가는 동안과 공격받는 동안에도 쓴다. 적 앞에서
+/// 조직력 회복을 기다리는 것은 이동도 공격도 아니다.
+fn spends_planning(occupancy: &Occupancy, provinces: &[ProvinceState], d: &Division) -> bool {
+    if d.retreating {
+        return false;
+    }
+    let advancing = !combat::is_waiting(occupancy, d)
+        && d.next_province().is_some_and(|next| {
+            d.assignment == Assignment::Occupy
+                || provinces[next.index()].controller != Some(d.faction)
+        });
+    d.attack_role.is_some()
+        || advancing
+        || (d.assignment == Assignment::Occupy && d.defense_role.is_some())
+}
+
 /// 2.6a. 점령 계획이 있는 조직의 방어 위치에서 대기하면 계획 보너스가 쌓인다.
-/// 점령·섬멸을 위해 이동하거나 싸우는 사단은 보너스를 소모한다.
-pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScratch) {
+/// 공격에 나선 사단은 어느 명령으로 나섰든 보너스를 같은 빠르기로 소모한다.
+pub(crate) fn planning(
+    world: &World,
+    state: &mut State,
+    scratch: &OperationsScratch,
+    occupancy: &Occupancy,
+) {
     let rules = &world.rules.operations;
     for division in &mut state.divisions {
         let Some(index) = division.army.and_then(ArmyId::index) else {
@@ -230,9 +257,7 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
             && !in_battle;
         if waiting {
             planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
-        } else if division.assignment == Assignment::Occupy
-            && (!division.path.is_empty() || in_battle)
-        {
+        } else if spends_planning(occupancy, &state.provinces, division) {
             planning -= rules.planning_decay;
         }
         let cap = ((rules.planning_max + effects.planning_max_bonus) * 24).max(0);
@@ -242,15 +267,16 @@ pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScr
 }
 
 /// 전투 후 가용 병력과 집결 대기를 반영한다. 전멸해도 편성과 명령은 유지한다.
-pub(crate) fn mark_losses(state: &mut State) {
+pub(crate) fn mark_losses(state: &mut State, occupancy: &Occupancy) {
     let State {
         divisions, armies, ..
     } = state;
-    if armies.is_empty()
-        || divisions
-            .iter()
-            .all(|d| d.is_alive() && d.assignment != Assignment::Recovering)
-    {
+    // 공격이 끊긴 틱에는 경로가 없고, 다음 틱의 배치가 다시 적 앞까지 보낸다.
+    let waiting = |d: &Division| {
+        combat::is_waiting(occupancy, d)
+            || (d.assignment == Assignment::Recovering && d.path.is_empty())
+    };
+    if armies.is_empty() || divisions.iter().all(|d| d.is_alive() && !waiting(d)) {
         return;
     }
     #[derive(Clone, Default)]
@@ -274,10 +300,9 @@ pub(crate) fn mark_losses(state: &mut State) {
         } else if available(division) {
             let group = &mut status[owner];
             group.available = true;
-            group.moving |= !division.path.is_empty();
-            group.waiting |= division.assignment == Assignment::Recovering
-                && division.path.is_empty()
-                && division.post != Some(division.location);
+            let waits = waiting(division);
+            group.moving |= !waits && !division.path.is_empty();
+            group.waiting |= waits;
         }
     }
     for (army, group) in armies.iter_mut().zip(status) {
@@ -285,7 +310,7 @@ pub(crate) fn mark_losses(state: &mut State) {
         if group.lost && !group.available && army.active() {
             army.wait = Some(Wait::NoDivisions);
             army.sectors.clear();
-        } else if group.waiting && army.destination.is_some() {
+        } else if group.waiting && (army.destination.is_some() || !group.moving) {
             army.wait = Some(if group.moving {
                 Wait::Partial
             } else {

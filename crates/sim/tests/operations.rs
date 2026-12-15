@@ -323,11 +323,12 @@ fn overlapping_fronts_fall_back_together() {
 }
 
 /// 작전을 주지 않은 군은 판에 영향을 주지 않는다. 격자의 모든 사단을 진영마다 군 하나에 넣어도
-/// 1,500틱의 궤적이 군이 없을 때(docs/m2-plan.md §11의 값)와 같다. 사단에 직접 내린 이동으로
-/// 점령해도 전선이 없던 군에 전선이 생기지 않는다.
+/// 1,500틱의 궤적이 군이 없을 때(docs/m2-plan.md §11의 값. 새 공격의 최소 조직력은 0)와
+/// 같다. 사단에 직접 내린 이동으로 점령해도 전선이 없던 군에 전선이 생기지 않는다.
 #[test]
 fn idle_armies_change_nothing() {
     let mut world = grid(12, 8, 3, 20);
+    world.rules.min_attack_org = 0;
     for f in 0..3 {
         add_army(&mut world, f, "Army");
     }
@@ -557,6 +558,79 @@ fn planning_builds_up_while_waiting() {
     assert!(!state.divisions[0].path.is_empty());
     idle(&mut engine, &mut state, 5);
     assert_eq!(moving - state.divisions[0].planning, 75);
+}
+
+/// 우클릭(사단, 군단)으로 공격해도 점령 작전과 같은 빠르기(틱마다 15)로 보너스를 쓴다.
+/// 아군 땅 안의 이동과 적 앞에서 회복을 기다리는 동안에는 줄지 않는다.
+#[test]
+fn every_attack_order_spends_planning_at_the_same_rate() {
+    let (mut engine, mut planned, a) = waiting(None);
+    idle(&mut engine, &mut planned, 300);
+    let full = 250 * 24;
+    assert_eq!(planned.divisions[0].planning, full);
+    let rally = |to| {
+        command(
+            1,
+            Order::MoveArmy {
+                army: a,
+                destination: p(to),
+            },
+        )
+    };
+    let occupy = [
+        command(1, Order::CancelOrders { army: a }),
+        command(
+            1,
+            Order::Queue {
+                order_id: 3,
+                army: a,
+                task: Task::Occupy(vec![p(3)]),
+            },
+        ),
+        start_order(a),
+    ];
+    // 적지 3이 비어 있을 때와 적 사단이 지킬 때를 모두 본다.
+    for defended in [false, true] {
+        let mut world = engine.world().clone();
+        world.rules.operations.order_delay = 0;
+        let mut engine = Engine::new(world);
+        let mut start = planned.clone();
+        if defended {
+            let mut enemy = start.divisions[0].clone();
+            enemy.id = sim::DivisionId(2);
+            enemy.faction = faction(2);
+            enemy.location = p(3);
+            (enemy.army, enemy.post) = (None, None);
+            (enemy.assignment, enemy.planning) = (Assignment::Idle, 0);
+            start.divisions.push(enemy);
+            start.next_division_id = 3;
+        }
+        for orders in [&occupy[..], &[rally(3)], &[move_to(1, 1, 3)]] {
+            let mut state = start.clone();
+            step(&mut engine, &mut state, orders);
+            for tick in 1..=8 {
+                assert_eq!(state.provinces[3].in_battle, defended);
+                let left = state.divisions[0].planning;
+                assert_eq!(full - left, 15 * tick, "{orders:?}, defended={defended}");
+                idle(&mut engine, &mut state, 1);
+            }
+        }
+        for orders in [[rally(1)], [move_to(1, 1, 1)]] {
+            let mut state = start.clone();
+            step(&mut engine, &mut state, &orders);
+            idle(&mut engine, &mut state, 5);
+            assert!(!state.divisions[0].path.is_empty());
+            assert_eq!(state.divisions[0].planning, full, "{orders:?}");
+        }
+        for orders in [[rally(3)], [move_to(1, 1, 3)]] {
+            let mut state = start.clone();
+            state.divisions[0].org = 0;
+            step(&mut engine, &mut state, &orders);
+            assert_eq!(state.recovering()[0], defended);
+            let want = if defended { full } else { full - 15 };
+            assert_eq!(state.divisions[0].planning, want, "{orders:?}");
+        }
+    }
 }
 
 /// 점령 계획이 없으면 쌓이지 않는다.

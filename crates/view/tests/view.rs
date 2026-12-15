@@ -358,8 +358,41 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             post: None,
             planning: 0,
+            recovering: false,
         }),
     }
+}
+
+/// 적 앞에서 회복을 기다리는 사단은 자기 진영에만 그렇다고 보인다. 같은 칸을 다른 사단이
+/// 공격해 전투가 벌어지고 있어도, 공격하는 사단과 기다리는 사단이 구별된다.
+#[test]
+fn only_the_owner_sees_who_waits_to_attack() {
+    let mut world = grid(4, 1, 2, 0);
+    for (faction, at) in [(0, 1), (0, 1), (1, 2)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.divisions[1].org = 0;
+    let orders = [1, 2].map(|id| Command {
+        faction: ids[0],
+        order: Order::Move {
+            division: DivisionId(id),
+            destination: ProvinceId(2),
+        },
+    });
+    engine.step(&mut state, &orders);
+    let own = View::build(engine.world(), &state, ids[0]);
+    assert!(own.provinces[2].in_battle);
+    let recovering: Vec<_> = own
+        .divisions
+        .iter()
+        .map(|d| d.own.as_ref().map(|o| o.recovering))
+        .collect();
+    assert_eq!(recovering, [Some(false), Some(true), None]);
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    assert!(theirs.divisions[0].own.is_none() && theirs.divisions[1].own.is_none());
 }
 
 /// 같은 틱에 시야 밖으로 나가 죽은 적은 "시야에서 벗어남"으로 알린다. 죽은 곳만 본다.

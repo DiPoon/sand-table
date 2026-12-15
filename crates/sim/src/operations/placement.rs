@@ -47,7 +47,7 @@ fn ready(world: &World, army: &Army, effects: Effects, division: &Division) -> b
     let mode = world.rules.operations.modes[temperament(world, army)];
     let threshold = |base: i64| (base + effects.mode_shift).clamp(0, 1000);
     let unit = world.unit_type(division.unit_type);
-    let org = i64::from(division.org) * 1000 / i64::from(unit.max_org);
+    let org = crate::combat::org_permille(world, division);
     let strength = i64::from(division.strength) * 1000 / i64::from(unit.max_strength);
     org >= threshold(mode.min_org) && strength >= threshold(mode.min_strength)
 }
@@ -174,7 +174,7 @@ impl Deployment<'_> {
         for &i in troops {
             let d = &mut divisions[i];
             // 조직력 고갈로 공격을 중단했던 사단만 소속 군단장의 출발 문턱을
-            // 다시 검사한다. 회복 중에도 실제로 적을 만나기 전까지는 이동한다.
+            // 다시 검사한다. 회복 중에도 적 앞까지는 이동한다(combat.rs의 `attacks`).
             let recovering = d.assignment == Assignment::Recovering
                 && d.post == Some(to)
                 && d.location != to

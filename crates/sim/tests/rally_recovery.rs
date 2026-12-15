@@ -1,4 +1,5 @@
-//! PR #36. 집결 명령이 남아 있어도 조직력이 바닥난 사단은 곧바로 재공격하지 않는다.
+//! PR #36. 집결 중에 공격이 끊긴 사단은 군단장의 출발 문턱까지 회복한 뒤 다시 나선다.
+//! 모든 명령에 공통인 최소 조직력은 attack_start.rs가 본다.
 use sim::testkit::{add_army, add_division, grid, sample_commanders};
 use sim::{
     ArmyId, Assignment, Command, CommanderId, DivisionId, Engine, FactionId, Order, ProvinceId,
@@ -105,7 +106,10 @@ fn rally_waits_until_ready_even_after_a_direct_attack_or_snapshot() {
                     state.army(army).expect("집결 지휘 조직").wait,
                     Some(Wait::Recovering)
                 );
-                assert!(d.path.is_empty() && d.attack_role.is_none());
+                // 적 앞까지 가서 기다린다. 공격하지 않는다는 것이 화면에 나갈 값에도 보인다.
+                assert_eq!(d.path, [GOAL]);
+                assert_eq!(d.attack_role, None);
+                assert!(state.recovering()[0] && !state.provinces[2].in_battle);
                 if tick == 30 {
                     let snapshot = State::decode(&state.to_bytes()).expect("회복 중인 상태 복원");
                     assert_eq!(snapshot, state);
@@ -140,7 +144,7 @@ fn field_checks_both_thresholds_of_the_divisions_own_commander() {
 }
 
 #[test]
-fn cancelling_clears_recovery_but_an_explicit_new_attack_takes_effect() {
+fn cancelling_clears_recovery_and_a_new_order_lowers_the_wait_to_the_common_minimum() {
     for control in [Control::Corps, Control::Field, Control::ManualWithField] {
         let (mut engine, mut state, army) = broken(control, true);
         let before = defenders(&state);
@@ -154,8 +158,15 @@ fn cancelling_clears_recovery_but_an_explicit_new_attack_takes_effect() {
                 destination: GOAL,
             },
         ] {
+            // 되풀이해 명령해도 최소 조직력(250)이 되기 전에는 적이 피해를 입지 않는다.
             let mut commanded = state.clone();
-            step(&mut engine, &mut commanded, &[our(order)]);
+            while commanded.divisions[0].org < 250 {
+                step(&mut engine, &mut commanded, &[our(order.clone())]);
+                assert_eq!(defenders(&commanded), before, "{control:?}, {order:?}");
+                assert!(commanded.recovering()[0]);
+            }
+            // 다시 명령하지 않아도 다음 틱에 공격한다.
+            step(&mut engine, &mut commanded, &[]);
             assert!(defenders(&commanded) < before);
         }
         step(
@@ -182,7 +193,6 @@ fn other_divisions_continue_their_rally_while_one_recovers() {
     add_division(&mut world, 1, 2, None);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    state.divisions[0].org = 1;
     step(
         &mut engine,
         &mut state,
@@ -191,7 +201,9 @@ fn other_divisions_continue_their_rally_while_one_recovers() {
             destination: GOAL,
         })],
     );
-    for tick in 1..=9 {
+    state.divisions[0].org = 1;
+    step(&mut engine, &mut state, &[]);
+    for tick in 2..=9 {
         assert_eq!(state.armies[0].wait, Some(Wait::Partial));
         assert_eq!(state.divisions[0].assignment, Assignment::Recovering);
         assert_eq!(state.divisions[1].progress, tick * 4000);
@@ -219,13 +231,17 @@ fn an_undefended_route_opens_even_at_zero_supply_and_reissuing_preserves_progres
         &mut state,
         &[enemy_move(2, 3), enemy_move(3, 3)],
     );
-    while state.tick < 30 {
+    // 기다리는 동안에도 진행도가 쌓인다.
+    while state.tick < 20 {
         step(&mut engine, &mut state, &[]);
     }
     let progress = state.divisions[0].progress;
-    assert!(progress > 0);
+    assert_eq!(progress, 4 * 4000);
     assert_eq!(state.divisions[0].org, 0);
-    assert_eq!(state.army(army).expect("집결 지휘 조직").wait, None);
+    assert_eq!(
+        state.army(army).expect("집결 지휘 조직").wait,
+        Some(Wait::Recovering)
+    );
     let mut reissued = State::decode(&state.to_bytes()).expect("회복 중인 상태 복원");
     step(
         &mut engine,
@@ -238,10 +254,13 @@ fn an_undefended_route_opens_even_at_zero_supply_and_reissuing_preserves_progres
     assert_eq!(reissued.divisions[0].progress, progress + 4000);
     assert_eq!(reissued.divisions[0].assignment, Assignment::Rally);
 
-    while state.tick < 36 {
+    // 수비가 떠나면 조직력이 0이어도 빈 적지로 들어간다.
+    while state.divisions[0].location != GOAL {
+        assert!(state.tick < 40);
+        assert_eq!(state.divisions[0].org, 0);
         step(&mut engine, &mut state, &[]);
     }
-    assert_eq!(state.divisions[0].location, GOAL);
+    assert_eq!(state.controller(GOAL), Some(FactionId::from_index(0)));
     assert_eq!(state.divisions[0].assignment, Assignment::Idle);
     assert_eq!(state.divisions[0].post, None);
     assert_eq!(state.army(army).expect("집결 지휘 조직").destination, None);
@@ -257,7 +276,6 @@ fn reaching_empty_ground_does_not_authorize_attacking_the_next_province() {
     add_division(&mut world, 1, 2, None);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    state.divisions[0].org = 1;
     step(
         &mut engine,
         &mut state,
@@ -266,6 +284,8 @@ fn reaching_empty_ground_does_not_authorize_attacking_the_next_province() {
             destination: ProvinceId(3),
         })],
     );
+    state.divisions[0].org = 1;
+    step(&mut engine, &mut state, &[]);
     let before = defenders(&state);
     step(&mut engine, &mut state, &[enemy_move(2, 3)]);
     while state.tick < 25 {
@@ -274,7 +294,8 @@ fn reaching_empty_ground_does_not_authorize_attacking_the_next_province() {
     let d = &state.divisions[0];
     assert_eq!(d.location, GOAL);
     assert_eq!(d.assignment, Assignment::Recovering);
-    assert!(d.path.is_empty() && d.attack_role.is_none());
+    assert_eq!(d.path, [ProvinceId(3)]);
+    assert!(d.attack_role.is_none() && state.recovering()[0]);
     assert_eq!(state.armies[0].wait, Some(Wait::Recovering));
     assert_eq!(defenders(&state), before);
 }
@@ -300,7 +321,6 @@ fn failed_manual_attack_only_rejoins_an_active_rally_and_can_return_home() {
     let home = ProvinceId(0);
     for rally in [false, true] {
         let mut state = engine.initial_state(1);
-        state.divisions[0].org = 1;
         let mut orders = Vec::new();
         if rally {
             orders.push(our(Order::MoveArmy {
@@ -313,6 +333,8 @@ fn failed_manual_attack_only_rejoins_an_active_rally_and_can_return_home() {
             destination: GOAL,
         }));
         step(&mut engine, &mut state, &orders);
+        state.divisions[0].org = 1;
+        step(&mut engine, &mut state, &[]);
         assert_eq!(state.divisions[0].post, rally.then_some(home));
         for _ in 0..10 {
             step(&mut engine, &mut state, &[]);

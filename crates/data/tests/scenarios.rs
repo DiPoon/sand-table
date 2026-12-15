@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "c20748afa025733a3c000aa1e164295d24d19f135cdbb14b02cdf3f3298f9283"
+        "26bc56441ecace2b4c32b4a10d262222a0acb93b8b8bd3508f4d96713b157492"
     );
 }
 
@@ -139,6 +139,7 @@ fn committed_scenarios_fill_every_field() {
             max_reduction,
             min_supply_effect,
             extra_direction_width,
+            min_attack_org,
             supply_full_range,
             supply_max_range,
             attrition,
@@ -153,6 +154,7 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.max_reduction", max_reduction > 0);
         mark("rules.min_supply_effect", min_supply_effect > 0);
         mark("rules.extra_direction_width", extra_direction_width > 0);
+        mark("rules.min_attack_org", min_attack_org > 0);
         mark("rules.supply_full_range", supply_full_range > 0);
         mark("rules.supply_max_range", supply_max_range > 0);
         mark("rules.attrition", attrition > 0);

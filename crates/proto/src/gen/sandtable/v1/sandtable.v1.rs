@@ -457,6 +457,9 @@ pub struct DivisionView {
     /// planning bonus in percent, rounded down
     #[prost(int32, tag="16")]
     pub planning: i32,
+    /// stands before an enemy until it has the organization to attack
+    #[prost(bool, tag="17")]
+    pub recovering: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {

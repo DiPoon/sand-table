@@ -71,13 +71,14 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} path{} army{} post{} plan{}",
+            " own g{} u{} path{} army{} post{} plan{} wait{}",
             own.progress,
             own.supply,
             path.join(","),
             own.army.map_or(0, |a| a.0),
             own.post.map_or(-1, |p| i64::from(p.0)),
-            own.planning
+            own.planning,
+            u8::from(own.recovering)
         )
         .unwrap();
     }

@@ -285,7 +285,7 @@ impl Engine {
         recovery::run(&self.world, state);
 
         // 2.6a 계획 보너스
-        operations::planning(&self.world, state, &self.operations);
+        operations::planning(&self.world, state, &self.operations, &self.occupancy);
 
         // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
         // 사단은 되살아나지 않는다.
@@ -293,7 +293,7 @@ impl Engine {
             reinforce::run(&self.world, state);
         }
 
-        operations::mark_losses(state);
+        operations::mark_losses(state, &self.occupancy);
         remove_dead(state, &mut result.deaths);
         result
     }

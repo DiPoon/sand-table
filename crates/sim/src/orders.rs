@@ -292,13 +292,18 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
         }
         let old = Army::effective(&state.armies, i);
         let new = Army::effective(&armies, i);
-        // 같은 목적지로 다시 내린 명시적 이동도 회복 대기 중인 사단을 출발시킨다.
-        let reissued = d.assignment == Assignment::Recovering
-            && matches!(order, Order::MoveArmy { army, .. } if new.is_some_and(|a| a.id == *army));
-        if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id) {
+        // 이 명령으로 집결하는 사단의 경로는 이번 틱의 배치가 새로 정한다. 여기서 세우면
+        // 같은 적을 계속 치라는 명령에도 하던 공격이 끊긴다.
+        let rallied =
+            matches!(order, Order::MoveArmy { army, .. } if new.is_some_and(|a| a.id == *army));
+        if rallied {
+            // 새 명령을 받으면 군단장의 문턱을 기다리지 않고 공통의 최소 조직력부터 나선다.
+            if d.assignment == Assignment::Recovering {
+                d.assignment = Assignment::Rally;
+            }
+        } else if new.is_none_or(|a| !a.active()) || old.zip(new).is_none_or(|(a, b)| a.id != b.id)
+        {
             operations::stop(d);
-        } else if reissued {
-            d.assignment = Assignment::Rally;
         }
     }
     state.armies = armies;

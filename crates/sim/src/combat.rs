@@ -143,6 +143,28 @@ fn is_attacker(occupancy: &Occupancy, division: &Division) -> bool {
             .is_some_and(|next| occupancy.hostile_to(next, division.faction))
 }
 
+/// 조직력이 최대 조직력의 몇 ‰인가(버림).
+pub(crate) fn org_permille(world: &World, division: &Division) -> i64 {
+    i64::from(division.org) * 1000 / i64::from(world.unit_type(division.unit_type).max_org)
+}
+
+/// 다음 프로빈스의 적을 이번 틱에 공격하는가(rules.md §2 "공격의 시작").
+///
+/// 새 공격에는 어느 명령이든 최소 조직력이 있어야 한다. 이미 하던 공격(지난 틱에 받은
+/// 공격 자리가 남아 있다)은 조직력이 바닥날 때까지 이어진다. 집결 중에 공격이 끊긴 사단은
+/// 군단장의 문턱까지 회복해 `Recovering`이 풀려야 다시 나선다.
+fn attacks(world: &World, division: &Division) -> bool {
+    division.attack_role.is_some()
+        || (division.assignment != Assignment::Recovering
+            && org_permille(world, division) >= world.rules.min_attack_org)
+}
+
+/// 전투 단계 뒤에, 적을 앞에 두고도 공격하지 않고 회복을 기다리는 사단인가. 공격에 든
+/// 사단은 전선이든 예비대든 자리를 받으므로, 자리가 없으면 기다리는 것이다.
+pub(crate) fn is_waiting(occupancy: &Occupancy, division: &Division) -> bool {
+    division.attack_role.is_none() && is_attacker(occupancy, division)
+}
+
 /// 단계 2.5를 진행한다.
 pub(crate) fn run(
     world: &World,
@@ -163,7 +185,7 @@ pub(crate) fn run(
         ..
     } = state;
 
-    find_battles(scratch, occupancy, divisions);
+    find_battles(world, scratch, occupancy, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
     compute_damage(world, round, scratch, divisions, operations);
     apply_damage(scratch, occupancy, divisions);
@@ -172,21 +194,23 @@ pub(crate) fn run(
 }
 
 /// 누가 어느 프로빈스를 공격하고 지키는지 모은다. 전투에 들지 않은 사단의 자리는 지운다.
-fn find_battles(scratch: &mut CombatScratch, occupancy: &Occupancy, divisions: &mut [Division]) {
+fn find_battles(
+    world: &World,
+    scratch: &mut CombatScratch,
+    occupancy: &Occupancy,
+    divisions: &mut [Division],
+) {
     // 지난 틱에 채운 칸만 비운다. 프로빈스 전체를 훑지 않아도 된다.
     for site in scratch.sites.drain(..) {
         scratch.attackers[site.index()].clear();
         scratch.defenders[site.index()].clear();
     }
 
-    for (index, division) in divisions.iter_mut().enumerate() {
-        if !is_attacker(occupancy, division) {
-            continue;
-        }
-        // 회복 중에는 빈 칸을 지날 수 있지만 새 전투에는 들어가지 않는다.
-        // 이동이 모두 끝난 뒤 판단해야 이번 틱에 도착한 적도 반영된다.
-        if division.assignment == Assignment::Recovering {
-            crate::engine::apply_move(division, Default::default());
+    for (index, division) in divisions.iter().enumerate() {
+        // 조직력이 모자라면 경로와 진행도를 그대로 둔 채 적 앞에서 기다린다. 막는 것은
+        // 공격뿐이라 빈 칸은 지난다. 이동이 모두 끝난 뒤 판단해야 이번 틱에 도착한 적도
+        // 반영된다.
+        if !is_attacker(occupancy, division) || !attacks(world, division) {
             continue;
         }
         let target = division

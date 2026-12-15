@@ -7,8 +7,10 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::combat;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::objectives::Mission;
+use crate::occupancy::Occupancy;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -97,7 +99,7 @@ pub enum Assignment {
     Rally,
     /// 플레이어가 지정한 적지 점령.
     Occupy,
-    /// 집결 중 공격이 중단되어 자동 재공격을 기다린다.
+    /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다.
     Recovering,
 }
 
@@ -276,6 +278,17 @@ impl State {
     /// 번호로 사단의 칸 번호를 찾는다.
     pub fn division_index(&self, id: DivisionId) -> Option<usize> {
         self.divisions.binary_search_by_key(&id, |d| d.id).ok()
+    }
+
+    /// 사단마다(칸 번호 순) 적을 앞에 두고 공격할 조직력이 차기를 기다리는가(rules.md §2).
+    /// 틱이 끝난 상태에서 나오는 파생 값이라 저장하지 않는다.
+    pub fn recovering(&self) -> Vec<bool> {
+        let mut occupancy = Occupancy::new(self.provinces.len(), self.factions.len());
+        occupancy.recount(self);
+        self.divisions
+            .iter()
+            .map(|d| combat::is_waiting(&occupancy, d))
+            .collect()
     }
 
     /// 번호로 군을 찾는다. 없으면 `None`이다.

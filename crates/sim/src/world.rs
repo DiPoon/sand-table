@@ -150,6 +150,8 @@ pub struct Rules {
     pub min_supply_effect: i64,
     /// 공격 방향이 하나 늘 때마다 늘어나는 전투 폭(‰).
     pub extra_direction_width: i64,
+    /// 새 공격을 시작하는 데 필요한 최소 조직력, 최대 조직력 대비(‰). 어느 명령에나 같다.
+    pub min_attack_org: i64,
     /// 보급이 100%인 거리(평지 기준 km). rules.md §5.
     pub supply_full_range: i64,
     /// 보급이 0이 되는 거리(평지 기준 km).

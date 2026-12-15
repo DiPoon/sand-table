@@ -7,6 +7,7 @@ combat:
   max_reduction: 800          # cap for unit defense + terrain bonus
   min_supply_effect: 400      # combat power at zero supply
   extra_direction_width: 500  # extra combat width per additional attack direction
+  min_attack_org: 250         # share of max organization a division needs to start an attack
 
 supply:
   full_range: 80              # km (plains equivalent) with full supply

@@ -489,7 +489,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, army, post, planning) = match own {
+    let (path, progress, supply, army, post, planning, recovering) = match own {
         Some(OwnDetails {
             path,
             progress,
@@ -497,8 +497,17 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             army,
             post,
             planning,
-        }) => (ids(path), *progress, *supply, *army, *post, *planning),
-        None => (Vec::new(), 0, 0, None, None, 0),
+            recovering,
+        }) => (
+            ids(path),
+            *progress,
+            *supply,
+            *army,
+            *post,
+            *planning,
+            *recovering,
+        ),
+        None => (Vec::new(), 0, 0, None, None, 0, false),
     };
     pb::DivisionView {
         id: id.0,
@@ -517,6 +526,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         has_post: post.is_some(),
         post: post.map_or(0, |p| p.0),
         planning,
+        recovering,
     }
 }
 
@@ -767,6 +777,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         has_post,
         post,
         planning,
+        recovering,
     } = message;
     Ok(DivisionView {
         id: DivisionId(*id),
@@ -784,6 +795,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,
+            recovering: *recovering,
         }),
     })
 }

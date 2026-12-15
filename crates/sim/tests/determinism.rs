@@ -52,10 +52,12 @@ fn seed_changes_the_result() {
 }
 
 /// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
-/// SHA-256. 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md §11)과 같아야 한다.
+/// SHA-256. 새 공격의 최소 조직력(rules.md §2)을 0으로 두면 옛 Go 엔진에서 뽑은
+/// 값(docs/m2-plan.md §11)과 같아야 한다. 그 규칙 말고는 전투가 달라지지 않았다는 뜻이다.
 #[test]
 fn trajectory_matches_go() {
-    let world = grid(12, 8, 3, 20);
+    let mut world = grid(12, 8, 3, 20);
+    world.rules.min_attack_org = 0;
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
