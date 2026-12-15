@@ -28,7 +28,7 @@ pub fn sample_rules() -> Rules {
         max_reduction: 800,
         min_supply_effect: 400,
         extra_direction_width: 500,
-        min_attack_org: 250,
+        min_advance_org: 250,
         supply_full_range: 80,
         supply_max_range: 240,
         attrition: 20,

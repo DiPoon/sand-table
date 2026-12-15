@@ -266,7 +266,7 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
-  recovering: boolean; // stands before an enemy until it has the organization to attack
+  recovering: boolean; // stands before enemy land until it has the organization to attack or enter it
 }
 
 /** The server tracks these missions, including the ones still waiting their turn. */

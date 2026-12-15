@@ -271,7 +271,7 @@ message DivisionView {
   bool has_post = 14;
   uint32 post = 15; // province the server gave it to hold or reach
   int32 planning = 16; // planning bonus in percent, rounded down
-  bool recovering = 17; // stands before an enemy until it has the organization to attack
+  bool recovering = 17; // stands before enemy land until it has the organization to attack or enter it
 }
 
 message Border {

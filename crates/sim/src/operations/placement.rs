@@ -177,7 +177,7 @@ impl Deployment<'_> {
         for &i in troops {
             let d = &mut divisions[i];
             // 조직력 고갈로 공격을 중단했던 사단만 소속 군단장의 출발 문턱을
-            // 다시 검사한다. 회복 중에도 적 앞까지는 이동한다(combat.rs의 `attacks`).
+            // 다시 검사한다. 회복 중에도 적지 앞까지는 이동한다(combat.rs의 `is_fit`).
             let recovering = d.assignment == Assignment::Recovering
                 && d.post == Some(to)
                 && d.location != to
@@ -253,13 +253,13 @@ impl Deployment<'_> {
     }
 
     /// 진행 중인 공격은 출발 문턱 아래로 떨어져도 기존 목표까지 계속할 수 있다.
-    /// 이동 중간에 아군 통로가 끊겼거나, 적 앞에 섰는데 공격을 시작할 조직력이 없어
+    /// 이동 중간에 아군 통로가 끊겼거나, 적지 앞에 섰는데 들어갈 조직력이 없어
     /// 기다리고 있다면 새 출발로 본다. 그 자리는 준비된 사단이 맡을 수 있다.
     fn continuing_attack(&self, d: &Division) -> Option<ProvinceId> {
         let &target = d.path.back()?;
         (d.assignment == Assignment::Occupy
             && d.post == Some(target)
-            && !crate::combat::is_waiting(self.occupancy, d)
+            && !crate::combat::is_waiting(self.world, self.provinces, self.occupancy, d)
             && d.path
                 .iter()
                 .rev()

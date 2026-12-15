@@ -11,6 +11,7 @@ use crate::combat;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::objectives::Mission;
 use crate::occupancy::Occupancy;
+use crate::world::World;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -281,14 +282,14 @@ impl State {
         self.divisions.binary_search_by_key(&id, |d| d.id).ok()
     }
 
-    /// 사단마다(칸 번호 순) 적을 앞에 두고 공격할 조직력이 차기를 기다리는가(rules.md §2).
+    /// 사단마다(칸 번호 순) 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
     /// 틱이 끝난 상태에서 나오는 파생 값이라 저장하지 않는다.
-    pub fn recovering(&self) -> Vec<bool> {
+    pub fn recovering(&self, world: &World) -> Vec<bool> {
         let mut occupancy = Occupancy::new(self.provinces.len(), self.factions.len());
         occupancy.recount(self);
         self.divisions
             .iter()
-            .map(|d| combat::is_waiting(&occupancy, d))
+            .map(|d| combat::is_waiting(world, &self.provinces, &occupancy, d))
             .collect()
     }
 

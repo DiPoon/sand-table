@@ -770,7 +770,7 @@ export class Renderer {
     c.strokeStyle = "rgba(15, 18, 24, 0.55)";
     c.lineWidth = selected ? 5 : 4;
     c.stroke(line);
-    c.strokeStyle = p.d.retreating ? "rgba(255, 255, 255, 0.6)" : selected ? "#fff6c8" : "rgba(255, 255, 255, 0.85)";
+    c.strokeStyle = p.d.retreating || p.d.recovering ? "rgba(255, 255, 255, 0.6)" : selected ? "#fff6c8" : "rgba(255, 255, 255, 0.85)";
     c.lineWidth = selected ? 2.5 : 1.75;
     c.setLineDash([7, 5]);
     c.stroke(line);

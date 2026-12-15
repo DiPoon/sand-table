@@ -300,7 +300,7 @@ impl Engine {
             reinforce::run(&self.world, state);
         }
 
-        operations::mark_losses(state, &self.occupancy);
+        operations::mark_losses(&self.world, state, &self.occupancy);
         remove_dead(state, &mut result.deaths);
         result
     }

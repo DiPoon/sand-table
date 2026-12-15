@@ -217,13 +217,18 @@ pub(crate) fn stop(division: &mut Division) {
 /// 계획 보너스를 쓰는 중인가(rules.md §9.6). 소모의 조건은 이 함수 하나에 둔다.
 ///
 /// 우클릭이든 작전이든 적을 공격하거나 아군 땅이 아닌 칸으로 나아가면 쓴다. 점령·섬멸을
-/// 맡은 사단은 아군 땅을 지나 목표로 가는 동안과 공격받는 동안에도 쓴다. 적 앞에서
+/// 맡은 사단은 아군 땅을 지나 목표로 가는 동안과 공격받는 동안에도 쓴다. 적지 앞에서
 /// 조직력 회복을 기다리는 것은 이동도 공격도 아니다.
-fn spends_planning(occupancy: &Occupancy, provinces: &[ProvinceState], d: &Division) -> bool {
+fn spends_planning(
+    world: &World,
+    provinces: &[ProvinceState],
+    occupancy: &Occupancy,
+    d: &Division,
+) -> bool {
     if d.retreating {
         return false;
     }
-    let advancing = !combat::is_waiting(occupancy, d)
+    let advancing = !combat::is_waiting(world, provinces, occupancy, d)
         && d.next_province().is_some_and(|next| {
             d.assignment == Assignment::Occupy
                 || provinces[next.index()].controller != Some(d.faction)
@@ -264,7 +269,7 @@ pub(crate) fn planning(
             && !in_battle;
         if waiting {
             planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
-        } else if spends_planning(occupancy, &state.provinces, division) {
+        } else if spends_planning(world, &state.provinces, occupancy, division) {
             planning -= rules.planning_decay;
         }
         let cap = ((rules.planning_max + effects.planning_max_bonus) * 24).max(0);
@@ -274,13 +279,16 @@ pub(crate) fn planning(
 }
 
 /// 전투 후 가용 병력과 집결 대기를 반영한다. 전멸해도 편성과 명령은 유지한다.
-pub(crate) fn mark_losses(state: &mut State, occupancy: &Occupancy) {
+pub(crate) fn mark_losses(world: &World, state: &mut State, occupancy: &Occupancy) {
     let State {
-        divisions, armies, ..
+        provinces,
+        divisions,
+        armies,
+        ..
     } = state;
-    // 공격이 끊긴 틱에는 경로가 없고, 다음 틱의 배치가 다시 적 앞까지 보낸다.
+    // 공격이 끊긴 틱에는 경로가 없고, 다음 틱의 배치가 다시 길을 준다.
     let waiting = |d: &Division| {
-        combat::is_waiting(occupancy, d)
+        combat::is_waiting(world, provinces, occupancy, d)
             || (d.assignment == Assignment::Recovering
                 && d.path.is_empty()
                 && d.post != Some(d.location))

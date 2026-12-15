@@ -100,7 +100,9 @@ fn a_worn_division_falls_back_over_friendly_land_only() {
                 assert!(d.path.iter().all(|&p| p != GAP), "{who}");
                 assert_eq!(d.attack_role, None);
             }
-            assert!(!state.recovering().contains(&true) && !state.provinces[1].in_battle);
+            assert!(
+                !state.recovering(engine.world()).contains(&true) && !state.provinces[1].in_battle
+            );
             step(&mut engine, &mut state, &[]);
         }
     }
@@ -161,6 +163,40 @@ fn repeating_the_order_finds_the_route_again() {
         assert_eq!(d.path, [3, 6, 7, 8, 5, 2].map(ProvinceId), "{who}");
         // 첫 구간이 같으므로 걸어온 만큼은 남는다.
         assert_eq!(d.progress, 3 * progress, "{who}");
+    }
+}
+
+/// 포위돼 아군 땅의 길이 없는 사단은 25%가 될 때까지 있던 칸에서 기다리고, 그 뒤에 적지를 지나
+/// 간다. 보급이 끊겨 회복하지 못하면 계속 기다린다.
+#[test]
+fn an_encircled_division_waits_and_then_breaks_out() {
+    for supplied in [true, false] {
+        let mut world = board();
+        world.provinces[START.index()].hub = supplied;
+        world.initial_control[3] = Some(side(1));
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(1);
+        for d in &mut state.divisions[..2] {
+            d.org = 200;
+        }
+        let home = Order::MoveArmy {
+            army: A,
+            destination: HOME,
+        };
+        step(&mut engine, &mut state, &[give(home)]);
+        for _ in 0..5 {
+            assert_eq!(state.recovering(engine.world()), [true, true, false]);
+            assert_eq!(state.divisions[0].path, [GAP, HOME]);
+            assert_eq!(state.divisions[0].location, START);
+            step(&mut engine, &mut state, &[]);
+        }
+        assert_eq!(state.provinces[1].in_battle, supplied);
+        if !supplied {
+            for _ in 0..40 {
+                assert_eq!(state.recovering(engine.world()), [true, true, false]);
+                step(&mut engine, &mut state, &[]);
+            }
+        }
     }
 }
 

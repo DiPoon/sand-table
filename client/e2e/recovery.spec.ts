@@ -1,6 +1,7 @@
-// A division whose organization ran out waits before the enemy until it has 25%
+// A division whose organization ran out waits before enemy land until it has 25%
 // again, whichever order sends it (docs/rules.md section 2). On the sample map
 // the 2nd Infantry attacks Jadewater, in the hills, until its attack breaks.
+// Later it stands before Northgate, which nobody defends.
 import { expect, test } from "@playwright/test";
 import { Wait } from "../src/gen/sandtable/v1/sandtable_pb";
 import { advance, applied, clickCell, join, pause, resume, shot } from "./army-match";
@@ -107,5 +108,44 @@ test("a broken division waits for its organization under every order", async ({ 
     expect(await look()).toMatchObject({ path: [], recovering: false, battle: true });
     expect((await look()).org).toBeLessThan(250);
     await shot(page, "recovery-occupation");
+  });
+
+  await test.step("a worn division does not enter undefended enemy land either", async () => {
+    const owner = (p: number) => page.evaluate((p) => window.sandtable.store.provinces[p].controller, p);
+    const ours = await page.evaluate(() => window.sandtable.store.factionId);
+    const holds = (p: number) => page.waitForFunction((p) => {
+      const s = window.sandtable.store;
+      return s.provinces[p].controller === s.factionId;
+    }, p, { timeout: 60_000 });
+    await resume(page);
+    await holds(target);
+    await pause(page);
+    await page.locator(".army-actions .cancel").click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const [ironbridge, northgate] = await page.evaluate(() => ["p09", "p14"].map((key) =>
+      window.sandtable.store.static!.provinces.find((p) => p.key === key)!.id));
+    await select(infantry);
+    await clickCell(page, target, "right");
+    await resume(page);
+    await page.waitForFunction(([id, p]) => window.sandtable.store.division(id)!.province === p, [infantry, target]);
+    await pause(page);
+    // Wear it out against the full division in Ironbridge.
+    await clickCell(page, ironbridge, "right");
+    await advance(page);
+    await resume(page);
+    await broken();
+    await pause(page);
+    await clickCell(page, northgate, "right");
+    await advance(page, 5);
+    expect(await look()).toMatchObject({ path: [northgate], recovering: true });
+    expect(await page.evaluate((id) => window.sandtable.store.division(id)!.progress, infantry)).toBe(0);
+    await expect(status).toHaveText("Northgate 앞에서 대기 · 사단 회복 중");
+    expect(await owner(northgate)).not.toBe(ours);
+    await shot(page, "recovery-empty");
+    await resume(page);
+    await holds(northgate);
+    await pause(page);
+    expect(await page.evaluate((id) => window.sandtable.store.division(id)!.province, infantry)).toBe(northgate);
   });
 });

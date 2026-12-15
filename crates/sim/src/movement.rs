@@ -14,7 +14,7 @@ use crate::operations;
 use crate::retreat;
 use crate::state::{Assignment, State};
 use crate::world::World;
-use crate::{Army, lifecycle};
+use crate::{Army, combat, lifecycle};
 
 /// 단계 2.3을 진행한다. 전선 갱신에 필요한 통제권 변경을 이동 순서대로 기록한다.
 pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
@@ -57,6 +57,12 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
             division.path.push_back(target);
             division.progress = 0;
             next = target;
+        }
+
+        // 지친 사단은 적지에 새로 들어가지 않고 그 앞에서 기다린다. 적이 있는지는 전투 단계가
+        // 이동이 모두 끝난 뒤에 본다.
+        if combat::is_held_back(world, provinces, division) {
+            continue;
         }
 
         let need = world

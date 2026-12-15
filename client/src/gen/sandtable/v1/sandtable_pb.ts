@@ -1248,7 +1248,7 @@ export type DivisionView = Message<"sandtable.v1.DivisionView"> & {
   planning: number;
 
   /**
-   * stands before an enemy until it has the organization to attack
+   * stands before enemy land until it has the organization to attack or enter it
    *
    * @generated from field: bool recovering = 17;
    */

@@ -566,7 +566,7 @@ fn planning_builds_up_while_waiting() {
 }
 
 /// 우클릭(사단, 군단)으로 공격해도 점령 작전과 같은 빠르기(틱마다 15)로 보너스를 쓴다.
-/// 아군 땅 안의 이동과 적 앞에서 회복을 기다리는 동안에는 줄지 않는다.
+/// 아군 땅 안의 이동과 적지 앞에서 회복을 기다리는 동안에는 줄지 않는다.
 #[test]
 fn every_attack_order_spends_planning_at_the_same_rate() {
     let (mut engine, mut planned, a) = waiting(None);
@@ -631,9 +631,8 @@ fn every_attack_order_spends_planning_at_the_same_rate() {
             let mut state = start.clone();
             state.divisions[0].org = 0;
             step(&mut engine, &mut state, &orders);
-            assert_eq!(state.recovering()[0], defended);
-            let want = if defended { full } else { full - 15 };
-            assert_eq!(state.divisions[0].planning, want, "{orders:?}");
+            assert!(state.recovering(engine.world())[0]);
+            assert_eq!(state.divisions[0].planning, full, "{orders:?}");
         }
     }
 }

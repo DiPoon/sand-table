@@ -1,5 +1,5 @@
-//! 새 공격의 최소 조직력(rules.md §2): 어느 명령이든 25% 미만이면 적 앞에서 기다리고,
-//! 25%가 되면 다시 명령하지 않아도 공격한다. 막는 것은 공격의 시작뿐이다.
+//! 나아갈 조직력(rules.md §2): 어느 명령이든 조직력이 25% 미만인 사단은 적을 새로 공격하지도
+//! 빈 적지에 새로 들어가지도 않고 그 앞에서 기다리며, 25%가 되면 다시 명령하지 않아도 간다.
 
 use sim::testkit::{add_army, add_division, grid, sample_commanders};
 use sim::{
@@ -88,10 +88,10 @@ fn a_direct_order_waits_at_the_enemy_and_attacks_on_its_own_at_the_minimum() {
         for tick in 1..=25 {
             let d = &state.divisions[0];
             assert_eq!(d.org, 10 * tick);
-            assert_eq!(d.progress, i64::from(4000 * tick).min(40_000));
+            assert_eq!(d.progress, 0);
             assert_eq!((d.location, d.attack_role), (ProvinceId(2), None));
             assert_eq!(d.path, [TARGET]);
-            assert_eq!(state.recovering(), [true, false]);
+            assert_eq!(state.recovering(engine.world()), [true, false]);
             assert!(!state.provinces[3].in_battle);
             assert_eq!(enemy_strength(&state), before);
             if tick == 12 {
@@ -106,7 +106,7 @@ fn a_direct_order_waits_at_the_enemy_and_attacks_on_its_own_at_the_minimum() {
             step(&mut engine, &mut state, &orders);
         }
         assert_eq!(state.divisions[0].attack_role, Some(Role::Front));
-        assert_eq!(state.recovering(), [false, false]);
+        assert_eq!(state.recovering(engine.world()), [false, false]);
         assert!(state.provinces[3].in_battle && enemy_strength(&state) < before);
     }
 }
@@ -126,7 +126,7 @@ fn the_minimum_is_a_share_of_the_units_own_organization() {
             state.provinces[3].in_battle || state.divisions.len() == 1,
             attacks
         );
-        assert_eq!(state.recovering()[0], !attacks);
+        assert_eq!(state.recovering(engine.world())[0], !attacks);
     }
 }
 
@@ -154,13 +154,13 @@ fn a_rally_attacks_with_the_fit_and_the_rest_join_one_by_one() {
             for (i, at) in joined.iter_mut().enumerate() {
                 let d = &state.divisions[i];
                 assert_eq!(d.assignment, Assignment::Rally);
-                assert_eq!(state.recovering()[i], d.attack_role.is_none());
+                assert_eq!(state.recovering(engine.world())[i], d.attack_role.is_none());
                 if *at == 0 && d.attack_role.is_some() {
                     *at = tick;
                 }
             }
             let wait = state.army(army).expect("집결 조직").wait;
-            let waits = state.recovering().contains(&true);
+            let waits = state.recovering(engine.world()).contains(&true);
             assert_eq!(wait, waits.then_some(Wait::Partial), "tick {tick}");
             step(&mut engine, &mut state, &[]);
         }
@@ -169,11 +169,12 @@ fn a_rally_attacks_with_the_fit_and_the_rest_join_one_by_one() {
     }
 }
 
-/// 지역 점령과 섬멸에서도 같다. 군단장의 보정으로 출발 문턱이 0이 되어도 25%는 지킨다.
+/// 지역 점령과 섬멸에서도, 대상지가 비어 있어도 같다. 군단장의 보정으로 출발 문턱이 0이 되어도
+/// 25%는 지킨다.
 #[test]
 fn operations_obey_the_minimum_even_when_the_commander_would_go_earlier() {
-    for destroy in [false, true] {
-        let mut world = board(1, &[3]);
+    for (destroy, defended) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut world = board(1, if defended { &[3] } else { &[] });
         world.commanders[0].mode_shift = -1000;
         world.armies[0].commander = CommanderId::new(1);
         let task = if destroy {
@@ -202,12 +203,16 @@ fn operations_obey_the_minimum_even_when_the_commander_would_go_earlier() {
         );
         for _ in 0..15 {
             assert_eq!(state.divisions[0].assignment, Assignment::Occupy);
-            assert!(state.recovering()[0]);
-            assert_eq!(state.armies[0].wait, Some(Wait::Recovering));
+            assert_eq!(state.divisions[0].progress, 0);
+            // 빈 칸 앞에서는 25%가 된 틱에 기다림이 끝난다. 적 앞에서는 싸움에 들어야 끝난다.
+            let waits = defended || state.divisions[0].org < 250;
+            assert_eq!(state.recovering(engine.world())[0], waits);
+            assert_eq!(state.armies[0].wait, waits.then_some(Wait::Recovering));
             assert_eq!(enemy_strength(&state), before);
             step(&mut engine, &mut state, &[]);
         }
-        assert!(enemy_strength(&state) < before);
+        assert_eq!(enemy_strength(&state) < before, defended);
+        assert_eq!(state.divisions[0].progress, 4000);
         assert_eq!(state.armies[0].wait, None);
     }
 }
@@ -234,7 +239,7 @@ fn an_ongoing_attack_continues_but_the_next_province_is_a_new_one() {
         state.divisions[0].org = 230;
         for _ in 0..2 {
             step(&mut engine, &mut state, &[]);
-            assert!(state.recovering()[0]);
+            assert!(state.recovering(engine.world())[0]);
             assert_eq!(enemy_strength(&state), before);
         }
         step(&mut engine, &mut state, &[]);
@@ -305,7 +310,7 @@ fn a_fit_division_takes_over_from_one_that_cannot_start() {
     state.divisions[0].attack_role = None;
     state.divisions[2].defense_role = None;
     state.provinces[3].in_battle = false;
-    assert!(state.recovering()[0]);
+    assert!(state.recovering(engine.world())[0]);
     step(&mut engine, &mut state, &[]);
     assert_eq!(roles(&state), [false, true]);
     assert_eq!(state.divisions[0].assignment, Assignment::Hold);
@@ -336,26 +341,153 @@ fn repeating_an_order_never_interrupts_the_attack() {
     step(&mut engine, &mut state, &[direct(0, 1, ProvinceId(2))]);
     let before = enemy_strength(&state);
     step(&mut engine, &mut state, &[direct(0, 1, TARGET)]);
-    assert!(state.recovering()[0]);
+    assert!(state.recovering(engine.world())[0]);
     assert_eq!(enemy_strength(&state), before);
 }
 
-/// 25% 미만이어도 아군 땅과 빈 적지로는 움직인다.
+/// 사단, 군단, 야전군의 우클릭으로 `to`에 보낸다.
+fn sent(world: &World, org: i32, to: ProvinceId) -> Vec<(Engine, State)> {
+    ["division", "corps", "field"]
+        .iter()
+        .map(|who| {
+            let mut engine = Engine::new(world.clone());
+            let mut state = engine.initial_state(1);
+            let create = give(0, Order::CreateField { army: A });
+            step(&mut engine, &mut state, &[create]);
+            let field = state.armies[0].parent.expect("야전군");
+            state.divisions[0].org = org;
+            let order = match *who {
+                "division" => direct(0, 1, to),
+                "corps" => rally(A, to),
+                _ => rally(field, to),
+            };
+            step(&mut engine, &mut state, &[order]);
+            (engine, state)
+        })
+        .collect()
+}
+
+/// 빈 적지 앞에서도 25%까지 기다리고, 그 뒤에 들어가 점령한다.
 #[test]
-fn empty_enemy_land_is_still_taken() {
+fn empty_enemy_land_also_takes_the_minimum_to_enter() {
+    for (mut engine, mut state) in sent(&board(1, &[]), 0, TARGET) {
+        for tick in 1..=25 {
+            let d = &state.divisions[0];
+            assert_eq!((d.org, d.progress), (10 * tick, 0));
+            assert_eq!(d.location, ProvinceId(2));
+            assert_eq!(state.controller(TARGET), Some(side(1)));
+            // 25%가 된 틱에는 기다림이 끝났고, 다음 틱에 걷기 시작한다.
+            assert_eq!(state.recovering(engine.world()), [tick < 25]);
+            step(&mut engine, &mut state, &[]);
+        }
+        for step_no in 1..10 {
+            assert_eq!(state.divisions[0].progress, 4000 * step_no);
+            step(&mut engine, &mut state, &[]);
+        }
+        assert_eq!(state.divisions[0].location, TARGET);
+        assert_eq!(state.controller(TARGET), Some(side(0)));
+    }
+}
+
+/// 아군 땅 안에서는 조직력과 관계없이 움직인다.
+#[test]
+fn friendly_land_needs_no_organization() {
     let mut world = board(1, &[]);
     world.provinces[0].hub = false; // 보급이 없어 조직력이 돌아오지 않는다.
     world.rules.attrition = 0;
+    for (mut engine, mut state) in sent(&world, 0, ProvinceId(0)) {
+        while state.divisions[0].location != ProvinceId(0) {
+            assert!(state.tick < 30 && !state.recovering(engine.world())[0]);
+            step(&mut engine, &mut state, &[]);
+        }
+        assert_eq!(state.divisions[0].org, 0);
+    }
+}
+
+/// 이긴 사단은 25% 아래여도 방금 비운 칸에는 들어간다. 다음 칸은 비어 있어도 25%가 필요하다.
+/// 예비대로 싸운 사단도 같고, 걷는 도중에 저장한 판을 이어도 같다.
+#[test]
+fn a_winner_enters_the_emptied_province_but_not_the_next() {
+    let mut world = board(5, &[3]);
+    world.rules.extra_direction_width = 0;
+    for (mut engine, mut state) in sent(&world, 1000, ProvinceId(4)) {
+        for id in 2..=5 {
+            step(&mut engine, &mut state, &[direct(0, id, ProvinceId(4))]);
+        }
+        let last = &state.divisions[4];
+        assert_eq!(last.attack_role, Some(Role::Reserve));
+        for d in &mut state.divisions[..5] {
+            d.org = 100;
+        }
+        state.divisions[5].strength = 1;
+        step(&mut engine, &mut state, &[]);
+        assert_eq!(state.divisions.len(), 5, "적이 소멸했다");
+        state = State::decode(&state.to_bytes()).expect("이긴 칸으로 걷는 상태의 복원");
+        engine = Engine::new(engine.world().clone());
+        while state.divisions.iter().any(|d| d.location != TARGET) {
+            assert!(state.tick < 30);
+            for d in &mut state.divisions {
+                d.org = 100; // 걷는 동안 25%를 넘지 않게
+            }
+            let held = state.recovering(engine.world());
+            for (d, held) in state.divisions.iter().zip(held) {
+                assert!(d.location == TARGET || !held, "{d:?}");
+            }
+            step(&mut engine, &mut state, &[]);
+        }
+        assert_eq!(state.controller(TARGET), Some(side(0)));
+        for _ in 0..5 {
+            for d in &mut state.divisions {
+                d.org = 100;
+            }
+            step(&mut engine, &mut state, &[]);
+            assert_eq!(state.recovering(engine.world()), [true; 5]);
+            assert_eq!(state.controller(ProvinceId(4)), Some(side(1)));
+        }
+    }
+}
+
+/// 이긴 칸으로 걷는 사이에 다른 적이 들어오면 새 공격이다. 그 적이 싸우지 않고 떠나도
+/// 예외가 되살아나지 않는다.
+#[test]
+fn another_enemy_ends_the_winners_exception() {
+    let mut world = board(1, &[3, 4]);
+    let mut fast = world.unit_types[0].clone();
+    fast.speed = 40;
+    world.unit_types.push(fast);
+    world.initial_divisions[2].unit_type = sim::UnitTypeId(1);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    state.divisions[0].org = 0;
+    step(&mut engine, &mut state, &[direct(0, 1, TARGET)]);
+    state.divisions[0].org = 100;
+    state.divisions[1].strength = 1;
+    step(&mut engine, &mut state, &[]);
+    assert_eq!(state.divisions.len(), 2);
+    assert!(state.divisions[0].progress > 0 && !state.recovering(engine.world())[0]);
+    step(&mut engine, &mut state, &[direct(1, 3, TARGET)]);
+    assert_eq!(state.divisions[1].location, TARGET);
+    assert!(state.recovering(engine.world())[0] && !state.provinces[3].in_battle);
+    step(&mut engine, &mut state, &[direct(1, 3, ProvinceId(4))]);
+    assert_eq!(state.divisions[1].location, ProvinceId(4));
+    for _ in 0..5 {
+        assert!(state.recovering(engine.world())[0]);
+        assert_eq!(state.divisions[0].progress, 0);
+        step(&mut engine, &mut state, &[]);
+    }
+}
+
+/// 25% 이상일 때 나선 걸음은 도중에 조직력이 떨어져도 이어진다.
+#[test]
+fn a_march_already_begun_goes_on_below_the_minimum() {
+    let mut engine = Engine::new(board(1, &[]));
+    let mut state = engine.initial_state(1);
     step(&mut engine, &mut state, &[direct(0, 1, TARGET)]);
     for _ in 0..9 {
-        assert!(!state.recovering()[0]);
+        state.divisions[0].org = 0;
+        assert!(!state.recovering(engine.world())[0]);
         step(&mut engine, &mut state, &[]);
     }
     assert_eq!(state.divisions[0].location, TARGET);
-    assert_eq!(state.controller(TARGET), Some(side(0)));
 }
 
 /// 기다리는 사단도 공격받으면 되받아치고, 바닥나면 후퇴한다.
@@ -367,7 +499,7 @@ fn a_waiting_division_defends_itself_and_then_retreats() {
     step(&mut engine, &mut state, &[direct(0, 1, TARGET)]);
     let before = enemy_strength(&state);
     step(&mut engine, &mut state, &[direct(1, 2, ProvinceId(2))]);
-    assert!(state.recovering()[0] && state.provinces[2].in_battle);
+    assert!(state.recovering(engine.world())[0] && state.provinces[2].in_battle);
     assert_eq!(state.divisions[0].defense_role, Some(Role::Front));
     assert!(enemy_strength(&state) < before);
     while !state.divisions[0].retreating {

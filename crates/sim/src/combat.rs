@@ -148,21 +148,43 @@ pub(crate) fn org_permille(world: &World, division: &Division) -> i64 {
     i64::from(division.org) * 1000 / i64::from(world.unit_type(division.unit_type).max_org)
 }
 
-/// 다음 프로빈스의 적을 이번 틱에 공격하는가(rules.md §2 "공격의 시작").
+/// 적을 새로 공격하거나 적지에 새로 들어갈 수 있는가(rules.md §2 "나아갈 조직력").
 ///
-/// 새 공격에는 어느 명령이든 최소 조직력이 있어야 한다. 이미 하던 공격(지난 틱에 받은
-/// 공격 자리가 남아 있다)은 조직력이 바닥날 때까지 이어진다. 집결 중에 공격이 끊긴 사단은
-/// 군단장의 문턱까지 회복해 `Recovering`이 풀려야 다시 나선다.
-fn attacks(world: &World, division: &Division) -> bool {
-    division.attack_role.is_some()
-        || (division.assignment != Assignment::Recovering
-            && org_permille(world, division) >= world.rules.min_attack_org)
+/// 어느 명령이든 최소 조직력이 있어야 한다. 집결 중에 공격이 끊긴 사단은 군단장의 문턱까지
+/// 회복해 `Recovering`이 풀려야 다시 나선다.
+fn is_fit(world: &World, division: &Division) -> bool {
+    division.assignment != Assignment::Recovering
+        && org_permille(world, division) >= world.rules.min_advance_org
 }
 
-/// 전투 단계 뒤에, 적을 앞에 두고도 공격하지 않고 회복을 기다리는 사단인가. 공격에 든
-/// 사단은 전선이든 예비대든 자리를 받으므로, 자리가 없으면 기다리는 것이다.
-pub(crate) fn is_waiting(occupancy: &Occupancy, division: &Division) -> bool {
-    division.attack_role.is_none() && is_attacker(occupancy, division)
+/// 다음 프로빈스가 적지이고, 거기로 들어가기 시작할 조직력이 없는가.
+///
+/// 진행도가 있으면 이미 들어가기 시작한 것이라 막지 않는다. 기다리는 사단의 진행도는 0에
+/// 묶이고 싸우는 사단의 진행도는 쌓이므로, 이긴 사단이 방금 비운 칸에 들어가는 예외도 이
+/// 조건에 들어 있다. 그 칸에 다른 적이 오면 [`find_battles`]가 진행도를 다시 0으로 한다.
+pub(crate) fn is_held_back(
+    world: &World,
+    provinces: &[ProvinceState],
+    division: &Division,
+) -> bool {
+    !division.retreating
+        && division.progress == 0
+        && division
+            .next_province()
+            .is_some_and(|p| provinces[p.index()].controller != Some(division.faction))
+        && !is_fit(world, division)
+}
+
+/// 전투 단계 뒤에, 적지를 앞에 두고 회복을 기다리는 사단인가. 공격에 든 사단은 전선이든
+/// 예비대든 자리를 받으므로, 앞에 적이 있는데 자리가 없으면 기다리는 것이다.
+pub(crate) fn is_waiting(
+    world: &World,
+    provinces: &[ProvinceState],
+    occupancy: &Occupancy,
+    division: &Division,
+) -> bool {
+    division.attack_role.is_none()
+        && (is_attacker(occupancy, division) || is_held_back(world, provinces, division))
 }
 
 /// 단계 2.5를 진행한다.
@@ -206,11 +228,15 @@ fn find_battles(
         scratch.defenders[site.index()].clear();
     }
 
-    for (index, division) in divisions.iter().enumerate() {
-        // 조직력이 모자라면 경로와 진행도를 그대로 둔 채 적 앞에서 기다린다. 막는 것은
-        // 공격뿐이라 빈 칸은 지난다. 이동이 모두 끝난 뒤 판단해야 이번 틱에 도착한 적도
-        // 반영된다.
-        if !is_attacker(occupancy, division) || !attacks(world, division) {
+    for (index, division) in divisions.iter_mut().enumerate() {
+        if !is_attacker(occupancy, division) {
+            continue;
+        }
+        // 하던 공격(지난 틱의 자리가 남아 있다)은 조직력이 바닥날 때까지 이어진다. 새 공격에
+        // 조직력이 모자라면 적 앞에서 기다린다. 이동이 모두 끝난 뒤 판단해야 이번 틱에
+        // 도착한 적도 반영된다.
+        if division.attack_role.is_none() && !is_fit(world, division) {
+            division.progress = 0;
             continue;
         }
         let target = division

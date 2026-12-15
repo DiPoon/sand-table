@@ -457,7 +457,7 @@ pub struct DivisionView {
     /// planning bonus in percent, rounded down
     #[prost(int32, tag="16")]
     pub planning: i32,
-    /// stands before an enemy until it has the organization to attack
+    /// stands before enemy land until it has the organization to attack or enter it
     #[prost(bool, tag="17")]
     pub recovering: bool,
 }

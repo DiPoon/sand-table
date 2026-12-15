@@ -89,7 +89,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         max_reduction: combat.max_reduction,
         min_supply_effect: combat.min_supply_effect,
         extra_direction_width: combat.extra_direction_width,
-        min_attack_org: combat.min_attack_org,
+        min_advance_org: combat.min_advance_org,
         supply_full_range: supply.full_range,
         supply_max_range: supply.max_range,
         attrition: supply.attrition,
@@ -157,7 +157,7 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         0,
         10_000,
     );
-    p.range("combat.min_attack_org", r.min_attack_org, 0, 1000);
+    p.range("combat.min_advance_org", r.min_advance_org, 0, 1000);
     p.range("supply.full_range", r.supply_full_range, 0, 100_000);
     // 보급이 0이 되는 거리는 100%인 거리보다 멀어야 한다(보급 수준의 식이 0으로 나누지 않게).
     p.range(

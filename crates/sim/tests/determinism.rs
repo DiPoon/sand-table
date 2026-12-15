@@ -87,7 +87,7 @@ fn move_by_the_old_route(engine: &mut Engine, state: &mut State, command: &Comma
 #[test]
 fn trajectory_matches_go() {
     let mut world = grid(12, 8, 3, 20);
-    world.rules.min_attack_org = 0;
+    world.rules.min_advance_org = 0;
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);

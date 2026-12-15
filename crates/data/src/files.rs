@@ -95,7 +95,7 @@ pub(crate) struct CombatFile {
     pub max_reduction: i64,
     pub min_supply_effect: i64,
     pub extra_direction_width: i64,
-    pub min_attack_org: i64,
+    pub min_advance_org: i64,
 }
 
 /// `rules.yaml`의 `supply`.

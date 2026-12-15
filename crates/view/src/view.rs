@@ -127,7 +127,7 @@ pub struct OwnDetails {
     /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
     /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
     pub planning: i32,
-    /// 적을 앞에 두고 공격할 조직력이 차기를 기다리는가(rules.md §2).
+    /// 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
     pub recovering: bool,
 }
 
@@ -148,7 +148,7 @@ impl View {
         let divisions = state
             .divisions
             .iter()
-            .zip(state.recovering())
+            .zip(state.recovering(world))
             .filter(|(d, _)| d.faction == faction || seen[d.location.index()])
             .map(|(d, recovering)| DivisionView::of(d, recovering, d.faction == faction))
             .collect();
@@ -192,7 +192,7 @@ impl DivisionView {
             org,
             supply,
             retreating,
-            attack_role: _, // 공격하지 않고 기다리는지만 `recovering`으로 싣는다
+            attack_role: _, // 나아가지 않고 기다리는지만 `recovering`으로 싣는다
             defense_role: _,
             path,
             progress,
