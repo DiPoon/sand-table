@@ -308,6 +308,7 @@ enum Shortage {
   SHORTAGE_STOCK = 3; // the hubs within reach, and those joined to them by rail, are empty
   SHORTAGE_THROUGHPUT = 4; // the hubs within reach cannot deliver more
   SHORTAGE_RAIL = 5; // other hubs have stock, but the railways cannot carry more
+  SHORTAGE_RETREATING = 6; // it retreats through enemy land, where nothing is delivered to it
 }
 
 // Why a division with a path has not set out.

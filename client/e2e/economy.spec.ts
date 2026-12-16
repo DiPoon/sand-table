@@ -106,6 +106,67 @@ const row = (page: Page, label: string) =>
 
 const economyMode = (page: Page) => page.locator('.mapmodes button[data-mode="economy"]').click();
 
+/** Every text the map draws in one frame. */
+const drawnTexts = (page: Page) =>
+  page.evaluate(() => {
+    const g = window.sandtable as any;
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const texts: string[] = [];
+    proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number) {
+      texts.push(text);
+      fillText.call(this, text, x, y);
+    };
+    try {
+      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+    }
+    return texts;
+  });
+
+/** How many of the points along a railway, away from its ends, show a colour on the map. */
+const railShows = (page: Page, from: string, to: string, color: [number, number, number]) =>
+  page.evaluate(([from, to, color]) => {
+    const g = window.sandtable as any;
+    g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    const site = (key: string) => g.cam.toScreen(g.geometry.sites[g.store.static.provinces.findIndex((p: { key: string }) => p.key === key)]);
+    const [a, z] = [site(from), site(to)];
+    let shown = 0;
+    for (let k = 0; k <= 40; k++) {
+      const t = 0.2 + (0.6 * k) / 40;
+      const at = [a.x + (z.x - a.x) * t, a.y + (z.y - a.y) * t].map((v) => Math.round(v * g.renderer.dpr));
+      // A railway is two pixels wide, and its middle can fall between them.
+      const near = g.renderer.ctx.getImageData(at[0] - 1, at[1] - 1, 3, 3).data as Uint8ClampedArray;
+      const match = (k: number) => color.every((c, i) => Math.abs(c - near[4 * k + i]) < 24);
+      if ([0, 1, 2, 3, 4, 5, 6, 7, 8].some(match)) shown++;
+    }
+    return shown;
+  }, [from, to, color] as const);
+
+/** The hubs the map frames as stopped by a battle: the keys of the provinces around those frames. */
+const stoppedHubs = (page: Page) =>
+  page.evaluate(() => {
+    const g = window.sandtable as any;
+    const proto = CanvasRenderingContext2D.prototype;
+    const { strokeRect } = proto;
+    const keys: string[] = [];
+    proto.strokeRect = function (this: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+      if (this.strokeStyle === "#a3262b") keys.push(g.store.static.provinces[g.geometry.find(g.cam.toWorld({ x: x + w / 2, y }))].key);
+      strokeRect.call(this, x, y, w, h);
+    };
+    try {
+      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.strokeRect = strokeRect;
+    }
+    return keys;
+  });
+
+const FULL: [number, number, number] = [0xe2, 0x57, 0x1e];
+const CARRYING: [number, number, number] = [0x2b, 0x6b, 0x4c];
+const CUT: [number, number, number] = [0xa3, 0x26, 0x2b];
+
 const stockOf = (page: Page, key: string) =>
   page.evaluate((key) => {
     const s = window.sandtable.store;
@@ -137,9 +198,20 @@ async function select(page: Page, name: string) {
 
 const later = async (page: Page, ticks: number) => `s.tick >= ${await page.evaluate((n) => window.sandtable.store.tick + n, ticks)}`;
 
-/** A division of the player that the server gives this reason, by name. */
-const shortBy = (page: Page, why: Shortage) =>
-  page.evaluate((why) => window.sandtable.store.divisions.find((d) => d.own && d.shortage === why)?.name, why);
+/**
+ * A division of the player that the server gives this reason, by name. The
+ * match runs on for a few ticks before a pause takes hold, and the reason can
+ * pass in them: then it runs on until it comes back.
+ */
+async function shortBy(page: Page, other: Page, why: Shortage): Promise<string> {
+  const find = () => page.evaluate((why) => window.sandtable.store.divisions.find((d) => d.own && d.shortage === why)?.name, why);
+  for (let k = 0; k < 10; k++) {
+    const name = await find();
+    if (name) return name;
+    await runUntil(page, other, "the reason again", `s.divisions.some((d) => d.own && d.shortage === ${why})`);
+  }
+  throw new Error(`no division stays short for reason ${why}`);
+}
 
 test.use({ viewport: { width: 1280, height: 760 } });
 
@@ -180,6 +252,11 @@ test.describe("stocks and railways", () => {
       await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 틱당 30");
       await expect(row(a, "보급 허브")).toHaveText("레벨 5");
       await expect(row(a, "재고")).toContainText("/ 15,000");
+      const texts = await drawnTexts(a);
+      expect(texts).toContain(await a.locator(".panel .stock").locator("xpath=preceding-sibling::*").textContent());
+      expect(texts.filter((text) => /\/ 3,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
+      expect(texts).toContain("10"); // the level of the factories
+      expect(await railShows(a, "c02", "c03", CARRYING)).toBeGreaterThan(20);
       await shot(a, "1-stocks");
       // The other side sees that the hub is there, and nothing of what it holds.
       expect(await stockOf(b, "c01")).toBeUndefined();
@@ -193,8 +270,9 @@ test.describe("stocks and railways", () => {
       await send(a, ["2nd Infantry", "3rd Infantry", "2nd Armored", "3rd Armored"], "b08");
       await runUntil(a, b, "the hub on the front runs dry",
         `at("b07").own.stock < 30 && s.railState(rail("c01", "c02")) === "full" && s.divisions.some((d) => d.own && d.shortage === ${Shortage.RAIL})`);
-      await select(a, (await shortBy(a, Shortage.RAIL))!);
+      await select(a, await shortBy(a, b, Shortage.RAIL));
       await expect(a.locator(".panel .shortage")).toContainText("철도 한도에 막힘");
+      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(20);
       await shot(a, "2-drained-front");
       await openProvince(a, "c02");
       await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
@@ -213,9 +291,12 @@ test.describe("battles and products", () => {
       await send(b, ["11th Infantry"], "c07");
       await runUntil(a, b, "a fight in c07 with the detour in use",
         `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && Math.abs(rail("a03", "a04").flow) > 0 && rail("c05", "c06").flow === 0`);
+      expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
+      expect(await railShows(a, "a03", "a04", CARRYING)).toBeGreaterThan(20);
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c05", "c06").flow) > 0 && rail("a03", "a04").flow === 0`);
+      expect(await railShows(a, "c06", "c07", CUT)).toBe(0);
       await shot(a, "3-open-again");
     });
 
@@ -228,8 +309,9 @@ test.describe("battles and products", () => {
       expect(await stockOf(a, "b07")).toBe(frozen);
       await openProvince(a, "b07");
       await expect(a.locator(".panel")).toContainText("교전으로 멈춤 · 재고는 그대로 남음");
+      expect(await stoppedHubs(a)).toEqual(["b07"]);
       await shot(a, "4-frozen-hub");
-      await select(a, (await shortBy(a, Shortage.SEVERED))!);
+      await select(a, await shortBy(a, b, Shortage.SEVERED));
       await expect(a.locator(".panel .shortage")).toContainText("교전 때문에 허브에서 오는 길이 끊김");
       // The defenders leave: the province and what is in it fall to the attackers.
       await send(a, ["2nd Infantry", "3rd Infantry"], "c07");

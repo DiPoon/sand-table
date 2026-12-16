@@ -755,8 +755,10 @@ fn a_retreat_through_enemy_land_gets_nothing() {
     let d = &mut g.state.divisions[0];
     (d.location, d.retreating, d.org) = (p(2), true, 0);
     d.path.push_back(p(1));
+    g.step();
     while g.d(1).retreating {
         assert_eq!(g.d(1).strength, 9_900);
+        assert_eq!(g.d(1).shortage, Some(Shortage::Retreating));
         g.step();
     }
     assert_eq!(g.d(1).strength, 10_000);

@@ -270,8 +270,9 @@ fn explain(
                 let calm = vec![false; state.provinces.len()];
                 Reach::of(world, &state.provinces, &calm, faction)
             });
-            let severed = can_receive(&state.provinces, d) && peace.delivery(world, d.location) > 0;
-            d.shortage = Some(if severed {
+            d.shortage = Some(if !can_receive(&state.provinces, d) {
+                Shortage::Retreating
+            } else if peace.delivery(world, d.location) > 0 {
                 Shortage::Severed
             } else {
                 Shortage::NoHub

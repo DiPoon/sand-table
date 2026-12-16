@@ -586,6 +586,7 @@ fn shortage_message(shortage: Option<Shortage>) -> pb::Shortage {
         Some(Shortage::Stock) => pb::Shortage::Stock,
         Some(Shortage::Throughput) => pb::Shortage::Throughput,
         Some(Shortage::Rail) => pb::Shortage::Rail,
+        Some(Shortage::Retreating) => pb::Shortage::Retreating,
     }
 }
 
@@ -598,6 +599,7 @@ fn shortage_from_message(shortage: i32) -> Result<Option<Shortage>, WireError> {
         pb::Shortage::Stock => Some(Shortage::Stock),
         pb::Shortage::Throughput => Some(Shortage::Throughput),
         pb::Shortage::Rail => Some(Shortage::Rail),
+        pb::Shortage::Retreating => Some(Shortage::Retreating),
     })
 }
 

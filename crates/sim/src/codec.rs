@@ -303,6 +303,7 @@ pub fn shortage_code(shortage: Option<Shortage>) -> u8 {
         Some(Shortage::Stock) => 3,
         Some(Shortage::Throughput) => 4,
         Some(Shortage::Rail) => 5,
+        Some(Shortage::Retreating) => 6,
     }
 }
 
@@ -314,6 +315,7 @@ fn decode_shortage(code: u8) -> Result<Option<Shortage>, DecodeError> {
         3 => Some(Shortage::Stock),
         4 => Some(Shortage::Throughput),
         5 => Some(Shortage::Rail),
+        6 => Some(Shortage::Retreating),
         _ => return Err(DecodeError::Invalid("division shortage")),
     })
 }

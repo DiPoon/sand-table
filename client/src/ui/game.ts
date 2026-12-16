@@ -251,7 +251,9 @@ export class Game {
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
     }
-    if (!army && this.hl.mode === "economy") {
+    const economy = !army && this.hl.mode === "economy";
+    this.legend.classList.toggle("economy-legend", economy);
+    if (economy) {
       for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
     }
     this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;

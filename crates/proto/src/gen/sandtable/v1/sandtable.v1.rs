@@ -718,6 +718,8 @@ pub enum Shortage {
     Throughput = 4,
     /// other hubs have stock, but the railways cannot carry more
     Rail = 5,
+    /// it retreats through enemy land, where nothing is delivered to it
+    Retreating = 6,
 }
 impl Shortage {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -732,6 +734,7 @@ impl Shortage {
             Self::Stock => "SHORTAGE_STOCK",
             Self::Throughput => "SHORTAGE_THROUGHPUT",
             Self::Rail => "SHORTAGE_RAIL",
+            Self::Retreating => "SHORTAGE_RETREATING",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -743,6 +746,7 @@ impl Shortage {
             "SHORTAGE_STOCK" => Some(Self::Stock),
             "SHORTAGE_THROUGHPUT" => Some(Self::Throughput),
             "SHORTAGE_RAIL" => Some(Self::Rail),
+            "SHORTAGE_RETREATING" => Some(Self::Retreating),
             _ => None,
         }
     }

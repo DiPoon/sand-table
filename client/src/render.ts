@@ -1128,12 +1128,14 @@ export class Renderer {
       if (this.offScreen(s, cell + 32)) return;
       const halted = p.inBattle;
       const y = s.y + cell * (halted ? 0.4 : 0.22); // a battle takes two rows of counters
+      const w = Math.max(16, Math.min(64, cell * 0.6));
+      const h = Math.max(5, Math.min(10, cell * 0.12));
       if (p.factory > 0 && cell >= 24) {
-        this.drawFactory(s.x + Math.max(14, cell * 0.36), s.y - cell * 0.12, Math.max(4, Math.min(8, cell * 0.09)), p.factory, halted);
+        // Beside the stock, below the row of counters.
+        const r = Math.max(4, Math.min(8, cell * 0.09));
+        this.drawFactory(s.x + w / 2 + r + 5, y + h / 2, r, p.factory, halted);
       }
       if (p.hub <= 0 || !p.own) return;
-      const w = Math.max(16, Math.min(64, cell * 0.8));
-      const h = Math.max(5, Math.min(10, cell * 0.12));
       const most = storage[p.hub - 1] ?? 0;
       const share = most > 0 ? Math.max(0, Math.min(1, p.own.stock / most)) : 0;
       c.fillStyle = "#14181d";
@@ -1233,7 +1235,7 @@ export class Renderer {
         c.fillStyle = INK;
         c.fillText(String(prov.vp), x, y);
       }
-      if (hub && cell >= 24) {
+      if (hub && (cell >= 24 || mode === "economy")) {
         const r = Math.max(3, Math.min(6, cell * 0.05));
         const hx = s.x - cell * 0.22;
         c.beginPath();

@@ -453,9 +453,13 @@ input {
   letter-spacing: 0.04em;
 }
 
-/* The numbers of the top bar come first where they would not fit in one row. */
-@media (max-width: 1400px) {
-  .brand {
+/* The numbers of the top bar come first where everything would not fit in one row. */
+@media (max-width: 1560px) {
+  .topbar {
+    column-gap: 6px;
+  }
+  .brand,
+  .topbar .label:not(.economy .label) {
     display: none;
   }
 }
@@ -490,6 +494,16 @@ input {
 .economy .label {
   margin-right: 4px;
   color: var(--muted);
+}
+
+/* The numbers change every tick: give them room, or the bar shifts and wraps under the pointer. */
+.economy .value {
+  display: inline-block;
+  min-width: 7.5ch;
+}
+
+.economy .stockpile .value {
+  min-width: 15ch;
 }
 
 .controls {
@@ -743,7 +757,14 @@ input {
 .legend .economy-none::before {
   background: #8d877c;
 }
+/* A column at the side: maps leave more room there than above them. */
+.legend.economy-legend {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
 .legend .economy-rail::before,
+.legend .economy-idle::before,
 .legend .economy-full::before,
 .legend .economy-cut::before {
   content: "";
@@ -751,8 +772,33 @@ input {
   border-top: 4px solid #2b6b4c;
   outline: 1px solid rgba(255, 255, 255, 0.75);
 }
+.legend .economy-idle::before {
+  border-top-color: #5b534a;
+}
 .legend .economy-full::before {
   border-top-color: #e2571e;
+}
+.legend .economy-stock::before {
+  content: "";
+  width: 20px;
+  height: 7px;
+  border: 1px solid #14181d;
+  background: linear-gradient(90deg, #f0c14b 60%, #59616b 60%);
+}
+.legend .economy-factory::before {
+  content: "";
+  width: 14px;
+  height: 12px;
+  background: #cfd2ea;
+  clip-path: polygon(0 100%, 0 10%, 50% 50%, 50% 10%, 100% 50%, 100% 100%);
+}
+.legend .economy-enemy::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid #ffffff;
+  background: #2f6f4f;
+  transform: rotate(45deg);
 }
 .legend .economy-cut::before {
   border-top: 4px dotted #a3262b;

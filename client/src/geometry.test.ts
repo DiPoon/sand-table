@@ -357,18 +357,18 @@ describe("zoneHues", () => {
     return Math.min(d, 360 - d);
   };
 
-  it("keeps bordering states apart in hue", () => {
+  it("keeps bordering zones apart in hue", () => {
     // 15 and 49 are 34 apart: 4.7° apart on a plain golden-angle walk.
     const plain = (id: number) => (id * 137.508) % 360;
     expect(gap(plain(15), plain(49))).toBeLessThan(5);
     const hues = zoneHues(60, [[15, 49]]);
     expect(gap(hues[15], hues[49])).toBeGreaterThanOrEqual(40);
-    // States without neighbours keep the plain walk.
+    // Zones without neighbours keep the plain walk.
     expect(hues[7]).toBeCloseTo(plain(7));
   });
 
   it("finds room on a crowded grid", () => {
-    // A 10 × 10 grid of states with diagonals: up to 8 neighbours each.
+    // A 10 × 10 grid of zones with diagonals: up to 8 neighbours each.
     const pairs: [number, number][] = [];
     const id = (r: number, c: number) => r * 10 + c + 1;
     for (let r = 0; r < 10; r++)
