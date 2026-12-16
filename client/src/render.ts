@@ -17,7 +17,7 @@ import {
   zoneHues,
   waterLabelCells,
 } from "./geometry";
-import { BAR_FRAME, FACTORY_CELL, facilityLayout, HALO, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { BAR_FRAME, facilityLayout, HALO, ICON_LINE, markerLayout, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
 import { whole } from "./ui/dom";
 import { independent, orderMarkers, unmanned } from "./ops";
@@ -1208,14 +1208,16 @@ export class Renderer {
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
-      // The economy map puts stocks and factories here, and the marker makes room for them.
-      const aside = mode === "economy" && ((view.factory > 0 && cell >= FACTORY_CELL) || (view.hub > 0 && !!view.own));
-      const hx = s.x - cell * 0.22;
-      const hy = s.y + cell * 0.3;
-      if (aside) s.x -= cell * 0.36;
-      const y = s.y + cell * (aside ? -0.12 : 0.3);
       const r = Math.max(2.5, Math.min(7, cell * 0.06));
-      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : r; // of the star or the square
+      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : prov.vp > 0 ? r : 0; // of the star or the square
+      const diamond = Math.max(3, Math.min(6, cell * 0.05));
+      // The economy map puts the stock of an own hub here, and the marker goes
+      // up and aside; next to a factory alone it only moves over.
+      const aside = mode === "economy" && view.hub > 0 && !!view.own;
+      const row = markerLayout(cell, mode === "economy" && !aside ? view.factory : 0, half, diamond);
+      const hx = s.x + row.hub;
+      s.x += aside ? -cell * 0.36 : row.marker;
+      const y = s.y + cell * (aside ? -0.12 : 0.3);
       if (capital) {
         drawStar(c, s.x, y, half);
       } else if (prov.vp > 0) {
@@ -1237,17 +1239,19 @@ export class Renderer {
         c.lineJoin = "round";
         c.lineWidth = 3;
         c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        c.strokeText(String(prov.vp), x, y);
-        c.fillStyle = INK;
-        c.fillText(String(prov.vp), x, y);
+        if (half + 3 + c.measureText(String(prov.vp)).width + HALO <= row.room) {
+          c.strokeText(String(prov.vp), x, y);
+          c.fillStyle = INK;
+          c.fillText(String(prov.vp), x, y);
+        }
       }
       if (hub && (cell >= 24 || mode === "economy")) {
-        const r = Math.max(3, Math.min(6, cell * 0.05));
+        const r = diamond;
         c.beginPath();
-        c.moveTo(hx, hy - r);
-        c.lineTo(hx + r, hy);
-        c.lineTo(hx, hy + r);
-        c.lineTo(hx - r, hy);
+        c.moveTo(hx, y - r);
+        c.lineTo(hx + r, y);
+        c.lineTo(hx, y + r);
+        c.lineTo(hx - r, y);
         c.closePath();
         c.fillStyle = "#2f6f4f";
         c.fill();
