@@ -628,7 +628,7 @@ impl Room {
                 .queue
                 .iter()
                 .map(|q| &q.command)
-                .filter(|c| c.faction == faction && c.order.organizes())
+                .filter(|c| c.faction == faction && !c.order.moves_a_division())
                 .map(|c| c.order.clone())
                 .collect(),
         };

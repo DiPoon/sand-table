@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use sim::{
-    Commander, EconomyRules, ModeThreshold, OperationRules, PRODUCT, Rules, Terrain, UnitType,
-    World,
+    BuildRules, Commander, EconomyRules, ModeThreshold, OperationRules, PRODUCT, Rules, Terrain,
+    UnitType, World,
 };
 
 use crate::error::Problems;
@@ -117,8 +117,18 @@ fn economy_from(file: &EconomyFile) -> EconomyRules {
         hub_throughput,
         rail_capacity,
         repair_cost,
+        factory_cost,
+        factory_pace,
+        hub_cost,
+        hub_pace,
+        rail_cost,
+        rail_pace,
     } = file;
-    let products = |table: &[i64]| table.iter().map(|n| n * PRODUCT).collect();
+    let products = |table: &[i64]| -> Vec<i64> { table.iter().map(|n| n * PRODUCT).collect() };
+    let build = |cost: &[i64], pace: &i64| BuildRules {
+        cost: products(cost),
+        pace: pace * PRODUCT,
+    };
     EconomyRules {
         gathering: gathering.clone(),
         delivery: delivery.clone(),
@@ -128,6 +138,9 @@ fn economy_from(file: &EconomyFile) -> EconomyRules {
         rail_capacity: products(rail_capacity),
         // 병력 1,000에 드는 생산품은 병력 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
         repair_cost: *repair_cost,
+        factory_build: build(factory_cost, factory_pace),
+        hub_build: build(hub_cost, hub_pace),
+        rail_build: build(rail_cost, rail_pace),
     }
 }
 
@@ -167,6 +180,31 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
     }
     if e.hub_storage.len() != e.hub_throughput.len() {
         p.add("economy.hub_storage and economy.hub_throughput must have the same levels".into());
+    }
+    for (name, cost, pace, levels) in [
+        (
+            "factory",
+            &e.factory_cost,
+            e.factory_pace,
+            &e.factory_output,
+        ),
+        ("hub", &e.hub_cost, e.hub_pace, &e.hub_storage),
+        ("rail", &e.rail_cost, e.rail_pace, &e.rail_capacity),
+    ] {
+        if cost.len() != levels.len() {
+            p.add(format!(
+                "economy.{name}_cost must have as many levels as the facility"
+            ));
+        }
+        for (index, &amount) in cost.iter().enumerate() {
+            p.range(
+                &format!("economy.{name}_cost[{index}]"),
+                amount,
+                1,
+                1_000_000,
+            );
+        }
+        p.range(&format!("economy.{name}_pace"), pace, 1, 1_000_000);
     }
     // 충족률을 고르게 하는 계산은 저장량의 비율을 쓴다. 너무 벌어지면 정확히 풀지 못한다.
     let smallest = e.hub_storage.iter().copied().find(|&n| n > 0).unwrap_or(0);
@@ -333,6 +371,8 @@ fn unit_types_from(files: &[UnitFile], keys: &Keys) -> Result<Vec<UnitType>, Loa
         p.range("org_recovery", u.org_recovery, 0, 1_000_000);
         p.range("width", u.width, 1, 100_000);
         p.range("reinforce_chance", u.reinforce_chance, 0, 1000);
+        p.range("raise_cost", u.raise_cost, 1, 100_000_000);
+        p.range("raise_pace", u.raise_pace, 1, 1_000_000);
         p.finish(format_args!("unit type {:?}", u.id))?;
 
         let index = keys.get(&u.id).expect("Keys는 이 목록에서 만들었다");
@@ -347,6 +387,8 @@ fn unit_types_from(files: &[UnitFile], keys: &Keys) -> Result<Vec<UnitType>, Loa
             org_recovery: u.org_recovery,
             width: u.width,
             reinforce_chance: u.reinforce_chance,
+            raise_cost: u.raise_cost * PRODUCT,
+            raise_pace: u.raise_pace * PRODUCT,
         });
     }
     Ok(units.into_iter().flatten().collect())

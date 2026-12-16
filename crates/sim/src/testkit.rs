@@ -15,8 +15,8 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
-    Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
 };
 
 /// 샘플 데이터의 규칙 상수(rules.md §8).
@@ -38,6 +38,10 @@ pub fn sample_rules() -> Rules {
 /// 샘플 데이터의 경제 상수(economy.md §9).
 pub fn sample_economy() -> EconomyRules {
     let levels = |count: i64, each: i64| (1..=count).map(|n| n * each * PRODUCT).collect();
+    let build = |count, each: i64, pace: i64| BuildRules {
+        cost: alloc::vec![each * PRODUCT; count],
+        pace: pace * PRODUCT,
+    };
     let by_hops = Vec::from([1000, 1000, 1000, 750, 500, 250]);
     EconomyRules {
         gathering: by_hops.clone(),
@@ -47,6 +51,9 @@ pub fn sample_economy() -> EconomyRules {
         hub_throughput: levels(5, 160),
         rail_capacity: levels(5, 60),
         repair_cost: PRODUCT,
+        factory_build: build(10, 1800, 30),
+        hub_build: build(5, 3000, 40),
+        rail_build: build(5, 500, 20),
     }
 }
 
@@ -89,7 +96,7 @@ pub fn faction(key: String, name: String) -> Faction {
 pub fn armor() -> UnitType {
     UnitType {
         key: String::from("armor"),
-        name: String::from("Armor"),
+        name: String::from("Armored"),
         max_strength: 6000,
         max_org: 800,
         attack: 110,
@@ -98,6 +105,8 @@ pub fn armor() -> UnitType {
         org_recovery: 8,
         width: 20,
         reinforce_chance: 40,
+        raise_cost: 11500 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -114,6 +123,8 @@ pub fn breakthrough() -> UnitType {
         org_recovery: 5,
         width: 20,
         reinforce_chance: 20,
+        raise_cost: 14500 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -130,6 +141,8 @@ pub fn infantry() -> UnitType {
         org_recovery: 10,
         width: 20,
         reinforce_chance: 20,
+        raise_cost: 13000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -287,6 +300,8 @@ pub fn mixed_grid() -> World {
         org_recovery: 9,
         width: 50,
         reinforce_chance: 300,
+        raise_cost: 12000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     });
     world.unit_types.push(UnitType {
         key: String::from("light"),
@@ -299,6 +314,8 @@ pub fn mixed_grid() -> World {
         org_recovery: 12,
         width: 10,
         reinforce_chance: 500,
+        raise_cost: 6000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     });
     for (i, division) in world.initial_divisions.iter_mut().enumerate() {
         division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));

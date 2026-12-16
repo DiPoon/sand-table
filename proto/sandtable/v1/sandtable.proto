@@ -42,6 +42,13 @@ message Command {
     AttachCorps attach_corps = 24;
     AssignSector assign_sector = 25;
     AssignDivisions assign_divisions = 26;
+    Build build = 27;
+    BuildRail build_rail = 28;
+    Raise raise = 29;
+    PauseWorks pause_works = 30;
+    CancelWorks cancel_works = 31;
+    Prioritize prioritize = 32;
+    ResetPriority reset_priority = 33;
   }
   reserved 11 to 14;
 }
@@ -111,6 +118,73 @@ message AssignDivisions {
   bool new_corps = 3; // found a corps for them instead; army_id must be 0
 }
 
+enum Facility {
+  FACILITY_UNSPECIFIED = 0;
+  FACILITY_FACTORY = 1;
+  FACILITY_HUB = 2;
+}
+
+// Build or extend a facility up to a level in each of the provinces. Those the
+// player does not control are skipped.
+message Build {
+  Facility facility = 1;
+  repeated uint32 provinces = 2;
+  uint32 level = 3;
+}
+
+// Lay or extend a railway up to a level along neighbouring provinces.
+message BuildRail {
+  repeated uint32 route = 1;
+  uint32 level = 2;
+}
+
+// Raise divisions in a province with an operating hub of the player.
+message Raise {
+  uint32 province = 1;
+  uint32 unit_type = 2;
+  uint32 army_id = 3; // corps they join, 0 = none
+  uint32 count = 4;
+}
+
+message PauseWorks {
+  repeated uint32 work_ids = 1;
+  bool paused = 2;
+}
+
+// What was spent on a facility stays in it, what was spent on a division is lost.
+message CancelWorks {
+  repeated uint32 work_ids = 1;
+}
+
+// A place in the order in which products are handed out: a whole class, or
+// something the player gave a place of its own.
+message Claimant {
+  ClaimantKind kind = 1;
+  uint32 id = 2; // of the army, division or work
+}
+
+enum ClaimantKind {
+  CLAIMANT_KIND_UNSPECIFIED = 0;
+  CLAIMANT_KIND_FIGHTING = 1; // divisions in battle
+  CLAIMANT_KIND_RESTING = 2; // the other divisions
+  CLAIMANT_KIND_RAISING = 3;
+  CLAIMANT_KIND_HUBS = 4;
+  CLAIMANT_KIND_RAILS = 5;
+  CLAIMANT_KIND_FACTORIES = 6;
+  CLAIMANT_KIND_ARMY = 7;
+  CLAIMANT_KIND_DIVISION = 8;
+  CLAIMANT_KIND_WORK = 9;
+}
+
+message Prioritize {
+  Claimant who = 1;
+  Claimant before = 2; // absent = last
+}
+
+message ResetPriority {
+  Claimant who = 1; // absent = everything back to automatic
+}
+
 message QueueOrder {
   uint32 army_id = 1;
   Task task = 2;
@@ -159,7 +233,7 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted army orders for the next tick, in receipt order. No client_seq.
+  repeated Command pending_army_commands = 5; // Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
 }
 
 message StaticData {
@@ -183,6 +257,14 @@ message EconomyRules {
   repeated int64 hub_storage = 2; // not per tick
   repeated int64 hub_throughput = 3;
   repeated int64 rail_capacity = 4; // shared by both directions
+  // What it takes to reach each level from the one below, and the most that one
+  // site takes in a tick. A railway takes this for each edge.
+  repeated int64 factory_cost = 5;
+  int64 factory_pace = 6;
+  repeated int64 hub_cost = 7;
+  int64 hub_pace = 8;
+  repeated int64 rail_cost = 9;
+  int64 rail_pace = 10;
 }
 
 message Point {
@@ -226,6 +308,8 @@ message UnitType {
   int64 org_recovery = 8;
   int64 width = 9;
   int64 reinforce_chance = 10;
+  int64 raise_cost = 11; // thousandths of a product
+  int64 raise_pace = 12; // the most it takes in a tick
 }
 
 message Province {
@@ -272,15 +356,18 @@ message OwnProvince {
   optional uint32 zone = 3;
   int32 gathering = 4; // permille of its output that arrives there
   int32 delivery = 5; // permille; the best efficiency a division here is supplied with, 0 = none
+  int64 factory_work = 6; // spent so far on the next level
+  int64 hub_work = 7;
 }
 
 message RailView {
   uint32 a = 1; // a < b
   uint32 b = 2;
-  uint32 level = 3; // public
+  uint32 level = 3; // public; 0 while the first level is under construction
   // Carried from a to b in the last tick, negative the other way. Present only
   // while the viewer's faction controls both ends.
   optional int64 flow = 4;
+  optional int64 work = 5; // spent so far on the next level, present like flow
 }
 
 message DivisionView {
@@ -407,6 +494,34 @@ message FactionView {
   int64 gathered = 3; // what arrived at its hubs
   int64 repaired = 4; // spent on the strength of divisions
   int64 wasted = 5; // lost for want of storage
+  int64 built = 6; // spent on facilities
+  int64 mustered = 7; // spent on new divisions
+  repeated Work works = 8; // in the order of their IDs
+  repeated Claimant order = 9; // who is supplied first; empty = automatic
+}
+
+enum WorkKind {
+  WORK_KIND_UNSPECIFIED = 0;
+  WORK_KIND_FACTORY = 1;
+  WORK_KIND_HUB = 2;
+  WORK_KIND_RAIL = 3;
+  WORK_KIND_RAISE = 4;
+}
+
+// A facility being built or a division being raised. What has been spent on a
+// facility is in its province or railway.
+message Work {
+  uint32 id = 1; // counted within the faction
+  WorkKind kind = 2;
+  uint32 province = 3;
+  uint32 other = 4; // the other end of a railway
+  uint32 level = 5; // to build up to
+  uint32 unit_type = 6;
+  uint32 army = 7; // corps the division joins, 0 = none
+  int64 progress = 8; // spent on the division
+  bool paused = 9;
+  int64 received = 10; // in the last tick
+  Shortage shortage = 11; // why it did not get all it could take
 }
 
 enum RemoveReason {
@@ -427,7 +542,7 @@ message Delta {
   repeated RemovedDivision removed = 4;
   repeated ArmyView armies = 5; // changed records; armies are never removed
   FactionView faction = 6; // only when it changed; missing means unchanged
-  repeated RailView rails = 7; // new or changed records; railways are never removed
+  repeated RailView rails = 7; // new or changed records; level 0 without work = nothing to see there any more
 }
 
 enum CommandStatus {
@@ -457,6 +572,12 @@ enum RejectReason {
   REJECT_REASON_STALE_ORDER = 18;
   REJECT_REASON_TARGET_CHANGED = 19;
   REJECT_REASON_CORPS_FULL = 20;
+  REJECT_REASON_INVALID_SITE = 21;
+  REJECT_REASON_MAX_LEVEL = 22;
+  REJECT_REASON_INVALID_ROUTE = 23;
+  REJECT_REASON_NO_HUB = 24;
+  REJECT_REASON_UNKNOWN_WORK = 25;
+  REJECT_REASON_WORKS_FULL = 26;
 }
 
 message CommandResult {

@@ -17,6 +17,7 @@ use crate::orders;
 use crate::path::Pathfinder;
 use crate::recovery;
 use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Rail, State};
+use crate::works;
 use crate::world::{EconomyRules, World};
 
 /// 세계 하나에서 판을 진행하는 엔진.
@@ -44,6 +45,8 @@ enum Accepted {
         division: usize,
         destination: ProvinceId,
     },
+    /// 짓고 만드는 명령을 적용한 뒤의 진영.
+    Works(FactionState),
     /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
     Operation(Vec<Army>),
 }
@@ -84,6 +87,8 @@ impl Engine {
                     in_battle: false,
                     factory: province.factory,
                     hub: province.hub,
+                    factory_work: 0,
+                    hub_work: 0,
                     stock: storage * world.initial_stock / 1000,
                     load: 0,
                 }
@@ -102,6 +107,7 @@ impl Engine {
                         a,
                         b: edge.to,
                         level: edge.rail?,
+                        work: 0,
                         flow: 0,
                     })
                 })
@@ -151,13 +157,14 @@ impl Engine {
                 army
             })
             .collect();
-        let factions = vec![FactionState::default(); world.factions.len()];
-        let next_division_id =
-            u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
+        let faction = FactionState {
+            raised: vec![0; world.unit_types.len()],
+            ..FactionState::default()
+        };
+        let factions = vec![faction; world.factions.len()];
         let mut state = State {
             tick: 0,
             seed,
-            next_division_id,
             provinces,
             rails,
             divisions,
@@ -222,6 +229,9 @@ impl Engine {
             } => {
                 let nothing = core::iter::empty();
                 self.check_next(state, command.faction, division, destination, nothing)
+            }
+            order if order.plans_works() => {
+                works::check(&self.world, state, command.faction, order).map(Accepted::Works)
             }
             order => orders::check(
                 &self.world,
@@ -350,6 +360,7 @@ impl Engine {
                         d.waypoints.push(destination);
                     }
                 }
+                Ok(Accepted::Works(faction)) => state.factions[command.faction.index()] = faction,
                 Ok(Accepted::Operation(armies)) => orders::apply(state, armies, command),
             }
         }
@@ -393,6 +404,9 @@ impl Engine {
 
         operations::mark_losses(&self.world, state);
         remove_dead(state, &mut result.deaths);
+        // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
+        works::muster(&self.world, state);
+        works::tidy_order(state);
         result
     }
 

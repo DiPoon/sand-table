@@ -1,4 +1,5 @@
-# Unit types. defense and reinforce_chance are permille, speed is km per tick.
+# Unit types. defense and reinforce_chance are permille, speed is km per tick. raise_cost is the
+# products a new division takes, raise_pace the most it takes in a tick.
 - id: infantry
   name: Infantry
   max_strength: 10000
@@ -9,6 +10,8 @@
   org_recovery: 10
   width: 20
   reinforce_chance: 20
+  raise_cost: 13000
+  raise_pace: 100
 
 # Breaks fortified lines: heavy in artillery, hits hardest, but holds badly and moves slowly.
 - id: breakthrough
@@ -21,9 +24,11 @@
   org_recovery: 5
   width: 20
   reinforce_chance: 20
+  raise_cost: 14500
+  raise_pace: 100
 
 - id: armor
-  name: Armor
+  name: Armored
   max_strength: 6000
   max_org: 800
   attack: 110
@@ -32,3 +37,5 @@
   org_recovery: 8
   width: 20
   reinforce_chance: 40
+  raise_cost: 11500
+  raise_pace: 100

@@ -14,7 +14,7 @@ pub struct Delta {
     pub tick: u64,
     /// 값이 바뀐 프로빈스. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceUpdate>,
-    /// 새로 놓였거나 값이 바뀐 철도. `(a, b)` 순. 철도는 사라지지 않는다.
+    /// 새로 보이거나 값이 바뀐 철도. `(a, b)` 순. 보이지 않게 된 것은 [`RailView::gone`]이다.
     pub rails: Vec<RailView>,
     /// 새로 보이거나 값이 바뀐 사단. 레코드를 통째로 싣는다. 사단 번호 순.
     pub divisions: Vec<DivisionView>,
@@ -81,8 +81,17 @@ impl Delta {
                     .binary_search_by_key(&(rail.a, rail.b), |r| (r.a, r.b))
                     .map_or(true, |i| previous.rails[i] != **rail)
             })
-            .copied()
+            .copied();
+        // 보이던 것이 사라졌다: 짓다 만 철도의 한쪽 끝을 잃었다.
+        let hidden = previous.rails.iter().filter(|rail| {
+            let key = (rail.a, rail.b);
+            let found = current.rails.binary_search_by_key(&key, |r| (r.a, r.b));
+            found.is_err()
+        });
+        let mut rails: Vec<RailView> = rails
+            .chain(hidden.map(|rail| RailView::gone(rail.a, rail.b)))
             .collect();
+        rails.sort_unstable_by_key(|rail| (rail.a, rail.b));
 
         let mut divisions = Vec::new();
         let mut removed = Vec::new();
@@ -187,7 +196,9 @@ impl View {
                 .rails
                 .binary_search_by_key(&(new.a, new.b), |r| (r.a, r.b));
             match at {
+                Ok(index) if new.is_gone() => drop(self.rails.remove(index)),
                 Ok(index) => self.rails[index] = *new,
+                Err(_) if new.is_gone() => {}
                 Err(index) => self.rails.insert(index, *new),
             }
         }

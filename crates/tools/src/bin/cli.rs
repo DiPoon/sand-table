@@ -108,11 +108,13 @@ impl Client {
             .map(|own| own.stock)
             .sum();
         println!(
-            "  products {}, gathered {} of {} a tick, {} spent on strength, {} wasted",
+            "  products {}, gathered {} of {} a tick, spent {} on strength, {} on facilities, {} on new divisions, {} wasted",
             stock / PRODUCT,
             view.faction.gathered / PRODUCT,
             view.faction.potential / PRODUCT,
             view.faction.repaired / PRODUCT,
+            view.faction.built / PRODUCT,
+            view.faction.mustered / PRODUCT,
             view.faction.wasted / PRODUCT
         );
         for (i, p) in view.provinces.iter().enumerate() {

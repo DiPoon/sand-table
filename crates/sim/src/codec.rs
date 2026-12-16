@@ -18,15 +18,16 @@ use core::fmt;
 
 use sha2::{Digest, Sha256};
 
-use crate::command::{Command, Membership, Order};
-use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
+use crate::command::{Build, Command, Membership, Order};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{
     Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
     Wait,
 };
+use crate::works::{Claimant, Job, Work};
 use crate::world::{
-    Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, Province, River, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, Province, River, Rules, Terrain, UnitType, World,
 };
 use crate::{DestroyKind, Mission, Task};
 
@@ -515,7 +516,6 @@ impl State {
         let State {
             tick,
             seed,
-            next_division_id,
             provinces,
             rails,
             divisions,
@@ -525,7 +525,6 @@ impl State {
         encoder.u32(FORMAT);
         encoder.u64(*tick);
         encoder.u64(*seed);
-        encoder.u32(*next_division_id);
         encoder.write_len(provinces.len());
         for province in provinces {
             let ProvinceState {
@@ -533,6 +532,8 @@ impl State {
                 in_battle,
                 factory,
                 hub,
+                factory_work,
+                hub_work,
                 stock,
                 load,
             } = province;
@@ -540,15 +541,24 @@ impl State {
             encoder.bool(*in_battle);
             encoder.u8(*factory);
             encoder.u8(*hub);
+            encoder.i64(*factory_work);
+            encoder.i64(*hub_work);
             encoder.i64(*stock);
             encoder.i64(*load);
         }
         encoder.write_len(rails.len());
         for rail in rails {
-            let Rail { a, b, level, flow } = rail;
+            let Rail {
+                a,
+                b,
+                level,
+                work,
+                flow,
+            } = rail;
             encoder.u32(a.0);
             encoder.u32(b.0);
             encoder.u8(*level);
+            encoder.i64(*work);
             encoder.i64(*flow);
         }
         encoder.write_len(divisions.len());
@@ -565,10 +575,29 @@ impl State {
                 potential,
                 gathered,
                 repaired,
+                built,
+                mustered,
                 wasted,
+                raised,
+                last_work,
+                works,
+                order,
             } = faction;
-            for v in [potential, gathered, repaired, wasted] {
+            for v in [potential, gathered, repaired, built, mustered, wasted] {
                 encoder.i64(*v);
+            }
+            encoder.write_len(raised.len());
+            for n in raised {
+                encoder.u32(*n);
+            }
+            encoder.u32(*last_work);
+            encoder.write_len(works.len());
+            for work in works {
+                work.encode(encoder);
+            }
+            encoder.write_len(order.len());
+            for claimant in order {
+                claimant.encode(encoder);
             }
         }
     }
@@ -594,9 +623,8 @@ impl State {
         }
         let tick = d.u64()?;
         let seed = d.u64()?;
-        let next_division_id = d.u32()?;
-        // 프로빈스 하나는 20바이트, 철도 하나는 17바이트다.
-        let province_count = d.read_len(20)?;
+        // 프로빈스 하나는 36바이트, 철도 하나는 25바이트다.
+        let province_count = d.read_len(36)?;
         let mut provinces = Vec::with_capacity(province_count);
         for _ in 0..province_count {
             provinces.push(ProvinceState {
@@ -604,17 +632,20 @@ impl State {
                 in_battle: d.bool()?,
                 factory: d.u8()?,
                 hub: d.u8()?,
+                factory_work: d.i64()?,
+                hub_work: d.i64()?,
                 stock: d.i64()?,
                 load: d.i64()?,
             });
         }
-        let rail_count = d.read_len(17)?;
+        let rail_count = d.read_len(25)?;
         let mut rails = Vec::with_capacity(rail_count);
         for _ in 0..rail_count {
             rails.push(Rail {
                 a: ProvinceId(d.u32()?),
                 b: ProvinceId(d.u32()?),
                 level: d.u8()?,
+                work: d.i64()?,
                 flow: d.i64()?,
             });
         }
@@ -631,22 +662,33 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 32바이트다(장부의 수 넷).
-        let faction_count = d.read_len(32)?;
+        // 진영 하나는 일과 차례가 비어 있을 때 64바이트다(장부의 수 여섯, 길이 셋, 번호 하나).
+        let faction_count = d.read_len(64)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
             factions.push(FactionState {
                 potential: d.i64()?,
                 gathered: d.i64()?,
                 repaired: d.i64()?,
+                built: d.i64()?,
+                mustered: d.i64()?,
                 wasted: d.i64()?,
+                raised: (0..d.read_len(4)?)
+                    .map(|_| d.u32())
+                    .collect::<Result<_, _>>()?,
+                last_work: d.u32()?,
+                works: (0..d.read_len(20)?)
+                    .map(|_| Work::decode(&mut d))
+                    .collect::<Result<_, _>>()?,
+                order: (0..d.read_len(1)?)
+                    .map(|_| Claimant::decode(&mut d))
+                    .collect::<Result<_, _>>()?,
             });
         }
         d.finish()?;
         Ok(State {
             tick,
             seed,
-            next_division_id,
             provinces,
             rails,
             divisions,
@@ -654,6 +696,148 @@ impl State {
             factions,
         })
     }
+}
+
+impl Work {
+    /// 번호, 종류, 본문, 멈춤, 받은 양, 까닭.
+    pub fn encode(&self, e: &mut Encoder) {
+        let Work {
+            id,
+            job,
+            paused,
+            received,
+            shortage,
+        } = self;
+        e.u32(id.0);
+        match *job {
+            Job::Factory { at, level } => {
+                e.u8(1);
+                e.u32(at.0);
+                e.u8(level);
+            }
+            Job::Hub { at, level } => {
+                e.u8(2);
+                e.u32(at.0);
+                e.u8(level);
+            }
+            Job::Rail { a, b, level } => {
+                e.u8(3);
+                e.u32(a.0);
+                e.u32(b.0);
+                e.u8(level);
+            }
+            Job::Raise {
+                at,
+                unit_type,
+                army,
+                progress,
+            } => {
+                e.u8(4);
+                e.u32(at.0);
+                e.u16(unit_type.0);
+                e.u32(army_code(army));
+                e.i64(progress);
+            }
+        }
+        e.bool(*paused);
+        e.i64(*received);
+        e.u8(shortage_code(*shortage));
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: WorkId(d.u32()?),
+            job: match d.u8()? {
+                1 => Job::Factory {
+                    at: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                2 => Job::Hub {
+                    at: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                3 => Job::Rail {
+                    a: ProvinceId(d.u32()?),
+                    b: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                4 => Job::Raise {
+                    at: ProvinceId(d.u32()?),
+                    unit_type: UnitTypeId(d.u16()?),
+                    army: decode_army(d.u32()?),
+                    progress: d.i64()?,
+                },
+                _ => return Err(DecodeError::Invalid("work kind")),
+            },
+            paused: d.bool()?,
+            received: d.i64()?,
+            shortage: decode_shortage(d.u8()?)?,
+        })
+    }
+}
+
+impl Claimant {
+    /// 종류의 번호, 그리고 하나를 가리키면 그 번호.
+    pub fn encode(self, e: &mut Encoder) {
+        match self {
+            Self::Fighting => e.u8(1),
+            Self::Resting => e.u8(2),
+            Self::Raising => e.u8(3),
+            Self::Hubs => e.u8(4),
+            Self::Rails => e.u8(5),
+            Self::Factories => e.u8(6),
+            Self::Army(id) => {
+                e.u8(7);
+                e.u32(id.0);
+            }
+            Self::Division(id) => {
+                e.u8(8);
+                e.u32(id.0);
+            }
+            Self::Work(id) => {
+                e.u8(9);
+                e.u32(id.0);
+            }
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Ok(match d.u8()? {
+            1 => Self::Fighting,
+            2 => Self::Resting,
+            3 => Self::Raising,
+            4 => Self::Hubs,
+            5 => Self::Rails,
+            6 => Self::Factories,
+            7 => Self::Army(ArmyId(d.u32()?)),
+            8 => Self::Division(DivisionId(d.u32()?)),
+            9 => Self::Work(WorkId(d.u32()?)),
+            _ => return Err(DecodeError::Invalid("claimant")),
+        })
+    }
+}
+
+/// 있을 수도 없을 수도 있는 차례의 자리: 있는가, 그리고 있으면 그 값.
+fn encode_claimant(e: &mut Encoder, claimant: Option<Claimant>) {
+    e.bool(claimant.is_some());
+    if let Some(claimant) = claimant {
+        claimant.encode(e);
+    }
+}
+
+fn decode_claimant(d: &mut Decoder<'_>) -> Result<Option<Claimant>, DecodeError> {
+    d.bool()?.then(|| Claimant::decode(d)).transpose()
+}
+
+fn encode_works(e: &mut Encoder, works: &[WorkId]) {
+    e.write_len(works.len());
+    for work in works {
+        e.u32(work.0);
+    }
+}
+
+fn decode_works(d: &mut Decoder<'_>) -> Result<Vec<WorkId>, DecodeError> {
+    (0..d.read_len(4)?).map(|_| Ok(WorkId(d.u32()?))).collect()
 }
 
 impl Division {
@@ -935,6 +1119,43 @@ impl Command {
                 encoder.u8(kind);
                 encoder.u32(army);
             }
+            Order::Build {
+                facility,
+                provinces,
+                level,
+            } => {
+                encoder.u8(match facility {
+                    Build::Factory => 1,
+                    Build::Hub => 2,
+                });
+                encode_line(encoder, provinces);
+                encoder.u8(*level);
+            }
+            Order::BuildRail { route, level } => {
+                encode_line(encoder, route);
+                encoder.u8(*level);
+            }
+            Order::Raise {
+                at,
+                unit_type,
+                army,
+                count,
+            } => {
+                encoder.u32(at.0);
+                encoder.u16(unit_type.0);
+                encoder.u32(army_code(*army));
+                encoder.u8(*count);
+            }
+            Order::PauseWorks { works, paused } => {
+                encode_works(encoder, works);
+                encoder.bool(*paused);
+            }
+            Order::CancelWorks { works } => encode_works(encoder, works),
+            Order::Prioritize { who, before } => {
+                who.encode(encoder);
+                encode_claimant(encoder, *before);
+            }
+            Order::ResetPriority { who } => encode_claimant(encoder, *who),
         }
     }
 
@@ -1006,6 +1227,39 @@ impl Command {
             15 => Order::MoveArmyNext {
                 army: ArmyId(d.u32()?),
                 destination: ProvinceId(d.u32()?),
+            },
+            16 => Order::Build {
+                facility: match d.u8()? {
+                    1 => Build::Factory,
+                    2 => Build::Hub,
+                    _ => return Err(DecodeError::Invalid("facility")),
+                },
+                provinces: decode_line(d)?,
+                level: d.u8()?,
+            },
+            17 => Order::BuildRail {
+                route: decode_line(d)?,
+                level: d.u8()?,
+            },
+            18 => Order::Raise {
+                at: ProvinceId(d.u32()?),
+                unit_type: UnitTypeId(d.u16()?),
+                army: decode_army(d.u32()?),
+                count: d.u8()?,
+            },
+            19 => Order::PauseWorks {
+                works: decode_works(d)?,
+                paused: d.bool()?,
+            },
+            20 => Order::CancelWorks {
+                works: decode_works(d)?,
+            },
+            21 => Order::Prioritize {
+                who: Claimant::decode(d)?,
+                before: decode_claimant(d)?,
+            },
+            22 => Order::ResetPriority {
+                who: decode_claimant(d)?,
             },
             _ => return Err(DecodeError::Invalid("command kind")),
         };
@@ -1181,6 +1435,9 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         hub_throughput,
         rail_capacity,
         repair_cost,
+        factory_build,
+        hub_build,
+        rail_build,
     } = economy;
     for table in [
         gathering,
@@ -1196,6 +1453,13 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         }
     }
     e.i64(*repair_cost);
+    for BuildRules { cost, pace } in [factory_build, hub_build, rail_build] {
+        e.write_len(cost.len());
+        for v in cost {
+            e.i64(*v);
+        }
+        e.i64(*pace);
+    }
 }
 
 fn encode_commander(e: &mut Encoder, commander: &Commander) {
@@ -1250,6 +1514,8 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
+        raise_cost,
+        raise_pace,
     } = unit;
     e.str(key);
     e.str(name);
@@ -1262,6 +1528,8 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
+        raise_cost,
+        raise_pace,
     ] {
         e.i64(*v);
     }

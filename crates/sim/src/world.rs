@@ -48,6 +48,10 @@ pub struct UnitType {
     pub width: i64,
     /// 예비대에서 전선으로 합류할 틱당 확률(‰).
     pub reinforce_chance: i64,
+    /// 사단 하나를 만드는 데 드는 생산품(1,000분의 1 단위).
+    pub raise_cost: i64,
+    /// 사단 하나가 틱마다 받을 수 있는 생산품(1,000분의 1 단위).
+    pub raise_pace: i64,
 }
 
 /// 두 프로빈스의 경계를 따라 흐르는 강.
@@ -155,6 +159,21 @@ pub struct EconomyRules {
     pub rail_capacity: Vec<i64>,
     /// 병력 1을 채우는 데 드는 생산품.
     pub repair_cost: i64,
+    /// 생산 시설을 짓는 값.
+    pub factory_build: BuildRules,
+    /// 허브를 짓는 값.
+    pub hub_build: BuildRules,
+    /// 철도를 놓는 값. 변 하나의 것이다.
+    pub rail_build: BuildRules,
+}
+
+/// 시설 한 종류를 짓는 값.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildRules {
+    /// 레벨마다, 바로 앞 레벨에서 그 레벨로 올리는 데 드는 생산품. 레벨 1부터다.
+    pub cost: Vec<i64>,
+    /// 한 곳이 틱마다 받을 수 있는 생산품.
+    pub pace: i64,
 }
 
 /// 생산품 1. 상태와 규칙은 생산품을 이것의 1,000분의 1 단위로 센다.

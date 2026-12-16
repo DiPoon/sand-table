@@ -136,7 +136,7 @@ fn stocks(state: &State) -> i64 {
 fn assert_conserved(before: i64, state: &State) {
     let mut expected = before;
     for book in &state.factions {
-        expected += book.gathered - book.repaired - book.wasted;
+        expected += book.gathered - book.repaired - book.built - book.mustered - book.wasted;
         assert!(book.gathered <= book.potential);
     }
     assert_eq!(stocks(state), expected, "tick {}", state.tick);
@@ -940,4 +940,61 @@ fn random_matches_never_create_or_lose_products() {
             "볼 것이 있는 판이다"
         );
     }
+}
+
+// ---- 규칙의 값마다 제자리에 쓰이는가
+
+/// 집결표와 분배표는 따로다. 둘이 다르면 모이는 칸과 받는 칸이 갈린다.
+#[test]
+fn gathering_and_delivery_have_tables_of_their_own() {
+    let mut world = line("00000001");
+    world.rules.economy.gathering = vec![1000, 500, 0];
+    world.rules.economy.delivery = vec![800, 800, 800, 400];
+    world.provinces[0].hub = 1;
+    for at in 0..5 {
+        world.provinces[at].factory = 10;
+        add_division(&mut world, 0, at, None);
+    }
+    let mut g = Game::new(world);
+    g.set_stock(0, 1000);
+    for id in 1..=5 {
+        g.hurt(id, 8);
+    }
+    g.step();
+    assert_eq!(
+        g.gathered(0),
+        30 + 15,
+        "0홉은 모두, 1홉은 절반, 그 밖은 없다"
+    );
+    let supply = [1, 2, 3, 4, 5].map(|id| g.d(id).supply);
+    assert_eq!(supply, [800, 800, 800, 400, 0]);
+    assert_eq!(g.d(4).strength, 10_000, "모이지 않는 칸의 사단도 받는다");
+    assert_eq!(g.d(5).strength, 9_992);
+    let load = g.state.provinces[0].load;
+    assert_eq!(load, (3 * 8 * 1000 / 800 + 8 * 1000 / 400) * PRODUCT);
+    let zones = [0, 1, 2].map(|at| g.zone(0, at));
+    assert_eq!(zones, [Some((0, 1000)), Some((0, 500)), None]);
+}
+
+/// 병력 1을 채우는 값이 1이 아니면 그만큼 더 들고, 모자라면 그만큼 덜 채운다.
+#[test]
+fn strength_costs_what_the_rules_say() {
+    let mut world = line("0001");
+    world.rules.economy.repair_cost = 2500;
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 0, None);
+    let healed = |stock: i64, lost: i32| {
+        let mut g = Game::new(world.clone());
+        g.set_stock(0, stock);
+        g.hurt(1, lost);
+        g.step();
+        let book = g.state.factions[0].repaired;
+        (g.d(1).strength - (10_000 - lost), book, g.d(1).shortage)
+    };
+    assert_eq!(healed(1000, 40), (40, 100 * PRODUCT, None));
+    let poor = healed(99, 40);
+    assert_eq!(poor, (39, 97_500, Some(Shortage::Stock)));
+    // 분배 능력 160으로 채우는 것은 64다.
+    let slow = healed(1000, 500);
+    assert_eq!(slow, (64, 160 * PRODUCT, Some(Shortage::Throughput)));
 }

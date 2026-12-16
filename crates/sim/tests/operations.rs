@@ -603,13 +603,14 @@ fn every_attack_order_spends_planning_at_the_same_rate() {
         let mut start = planned.clone();
         if defended {
             let mut enemy = start.divisions[0].clone();
-            enemy.id = sim::DivisionId(2);
+            // 진영 2가 판 중에 만든 사단의 번호다.
+            enemy.id = sim::DivisionId(3);
+            start.factions[1].raised[0] = 1;
             enemy.faction = faction(2);
             enemy.location = p(3);
             (enemy.army, enemy.post) = (None, None);
             (enemy.assignment, enemy.planning) = (Assignment::Idle, 0);
             start.divisions.push(enemy);
-            start.next_division_id = 3;
         }
         for orders in [&occupy[..], &[rally(3)], &[move_to(1, 1, 3)]] {
             let mut state = start.clone();

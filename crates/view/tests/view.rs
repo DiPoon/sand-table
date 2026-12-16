@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, FactionId, Halt, Membership, Mission, Order,
-    ProvinceId, State, Task, UnitTypeId, World,
+    ArmyId, Build, Claimant, Command, Death, DivisionId, Engine, FactionId, Halt, Membership,
+    Mission, Order, ProvinceId, State, Task, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -463,7 +463,11 @@ fn a_death_out_of_sight_is_not_revealed() {
         potential: 0,
         gathered: 0,
         repaired: 0,
+        built: 0,
+        mustered: 0,
         wasted: 0,
+        works: Vec::new(),
+        order: Vec::new(),
     };
     let before = View {
         tick: 1,
@@ -509,6 +513,79 @@ fn a_death_out_of_sight_is_not_revealed() {
         let got: Vec<RemoveReason> = delta.removed.iter().map(|r| r.reason).collect();
         assert_eq!(got, want, "{name}");
     }
+}
+
+/// 짓고 만드는 일, 진행량, 차례는 자기 것만 보인다. 완공된 레벨은 모두에게 보인다. 짓다 만 철도는
+/// 양 끝을 모두 가진 동안에만 보이고, 잃으면 뷰에서 사라진다.
+#[test]
+fn construction_is_private_until_it_is_done() {
+    let mut world = grid(4, 1, 2, 0);
+    for province in &mut world.provinces {
+        (province.hub, province.factory) = (0, 0);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    world.provinces[0].hub = 1;
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let order = |order| Command {
+        faction: ids[0],
+        order,
+    };
+    let p = ProvinceId;
+    let orders = [
+        Order::Build {
+            facility: Build::Factory,
+            provinces: vec![p(1)],
+            level: 1,
+        },
+        Order::BuildRail {
+            route: vec![p(0), p(1)],
+            level: 1,
+        },
+        Order::Raise {
+            at: p(0),
+            unit_type: UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+        Order::Prioritize {
+            who: Claimant::Rails,
+            before: Some(Claimant::Fighting),
+        },
+    ]
+    .map(order);
+    let quiet = View::build(engine.world(), &state, ids[1]);
+    assert!(engine.step(&mut state, &orders).rejections.is_empty());
+    let ours = View::build(engine.world(), &state, ids[0]);
+    assert_eq!((ours.faction.works.len(), ours.faction.order.len()), (3, 6));
+    assert_eq!(ours.provinces[1].own.unwrap().factory_work, 30_000);
+    assert_eq!((ours.rails[0].level, ours.rails[0].work), (0, Some(20_000)));
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    let delta = Delta::between(&quiet, &theirs, &[]);
+    assert!(delta.provinces.is_empty() && delta.rails.is_empty() && delta.armies.is_empty());
+    assert!(delta.divisions.is_empty() && delta.faction.is_none());
+
+    // 칸 1을 빼앗긴다.
+    state.provinces[1].controller = Some(ids[1]);
+    let mut client = ours.clone();
+    let lost = View::build(engine.world(), &state, ids[0]);
+    assert!(lost.rails.is_empty());
+    client.apply(&Delta::between(&ours, &lost, &[]));
+    assert_eq!(client, lost);
+    // 상대가 양 끝을 다 가지면 이어 지을 수 있는 진행량이 보인다.
+    state.provinces[0].controller = Some(ids[1]);
+    let taken = View::build(engine.world(), &state, ids[1]);
+    assert_eq!(taken.rails[0].work, Some(20_000));
+    assert_eq!(taken.provinces[1].own.unwrap().factory_work, 30_000);
+    // 완공된 레벨은 시야 밖에서도 보인다.
+    state.rails[0].level = 1;
+    state.provinces[1].factory = 2;
+    let seen = View::build(engine.world(), &state, ids[0]);
+    assert_eq!((seen.rails[0].level, seen.rails[0].work), (1, None));
+    assert_eq!(seen.provinces[1].factory, 2);
 }
 
 /// 상대는 사단의 소속이 바뀐 것도, 군단이 늘어난 것도 모른다.

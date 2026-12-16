@@ -8,8 +8,9 @@
 use core::fmt;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
-use crate::world::{EconomyRules, World};
-use crate::{Army, FactionState, MAX_WAYPOINTS, Mission, State, Wait};
+use crate::works::{Claimant, Job, MAX_WORKS};
+use crate::world::{BuildRules, EconomyRules, World};
+use crate::{Army, Division, FactionState, MAX_WAYPOINTS, Mission, State, Wait};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +93,82 @@ fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidSt
     Ok(())
 }
 
+/// 다음 레벨까지의 진행량이 그 레벨의 값보다 적은가. 가장 높은 레벨이면 쌓일 것이 없다.
+fn under_construction(rules: &BuildRules, level: u8, work: i64) -> bool {
+    let next = rules.cost.get(usize::from(level)).copied().unwrap_or(1);
+    (0..next).contains(&work)
+}
+
+/// 일과 차례는 엔진이 번호로 찾아 쓴다. 없는 칸, 군, 레벨을 가리키면 안 된다.
+fn check_works(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    book: &FactionState,
+) -> Result<(), InvalidState> {
+    let works = &book.works;
+    if works.len() > MAX_WORKS
+        || !works.is_sorted_by(|x, y| x.id < y.id)
+        || works.first().is_some_and(|w| w.id.0 == 0)
+        || works.last().is_some_and(|w| w.id.0 > book.last_work)
+    {
+        return Err(InvalidState("work numbers"));
+    }
+    let economy = &world.rules.economy;
+    for work in works {
+        let ours = |p: ProvinceId| {
+            p.index() < world.provinces.len()
+                && world.passable(p)
+                && state.controller(p) == Some(faction)
+        };
+        let goal = |built: u8, level: u8, table: &[i64]| {
+            level > built && usize::from(level) <= table.len()
+        };
+        let fits = work.received >= 0
+            && work.job.all_sites(ours)
+            && match work.job {
+                Job::Factory { at, level } => {
+                    let built = state.provinces[at.index()].factory;
+                    goal(built, level, &economy.factory_output)
+                }
+                Job::Hub { at, level } => {
+                    goal(state.provinces[at.index()].hub, level, &economy.hub_storage)
+                }
+                Job::Rail { a, b, level } => {
+                    let rail = state.rails.iter().find(|r| (r.a, r.b) == (a, b));
+                    a < b
+                        && world.edge(a, b).is_some()
+                        && goal(rail.map_or(0, |r| r.level), level, &economy.rail_capacity)
+                }
+                Job::Raise {
+                    at,
+                    unit_type,
+                    army,
+                    progress,
+                } => {
+                    let unit = world.unit_types.get(unit_type.index());
+                    state.provinces[at.index()].hub > 0
+                        && unit.is_some_and(|u| (0..u.raise_cost).contains(&progress))
+                        && army.is_none_or(|a| {
+                            state
+                                .army(a)
+                                .is_some_and(|a| a.faction == faction && !a.field && !a.dissolved)
+                        })
+                }
+            };
+        if !fits {
+            return Err(InvalidState("work"));
+        }
+    }
+    let order = &book.order;
+    let classes = Claimant::AUTOMATIC.iter().all(|c| order.contains(c));
+    let repeated = (1..order.len()).any(|i| order[..i].contains(&order[i]));
+    if !order.is_empty() && (!classes || repeated || order == &Claimant::AUTOMATIC) {
+        return Err(InvalidState("order of claimants"));
+    }
+    Ok(())
+}
+
 impl State {
     /// 외부에서 읽은 상태를 `world`에서 이어 돌려도 되는지 본다.
     ///
@@ -120,6 +197,14 @@ impl State {
             }
             let storage = EconomyRules::at_level(&economy.hub_storage, province.hub);
             let throughput = EconomyRules::at_level(&economy.hub_throughput, province.hub);
+            if !under_construction(
+                &economy.factory_build,
+                province.factory,
+                province.factory_work,
+            ) || !under_construction(&economy.hub_build, province.hub, province.hub_work)
+            {
+                return fail("construction progress");
+            }
             if !(0..=storage).contains(&province.stock)
                 || !(0..=throughput).contains(&province.load)
             {
@@ -131,11 +216,14 @@ impl State {
         }
         for rail in &self.rails {
             let table = &world.rules.economy.rail_capacity;
+            let costs = &world.rules.economy.rail_build;
             if rail.a >= rail.b
                 || rail.b.index() >= world.provinces.len()
                 || world.edge(rail.a, rail.b).is_none()
-                || rail.level == 0
                 || usize::from(rail.level) > table.len()
+                // 완공되지 않은 철도는 진행량이 있을 때만 적는다.
+                || (rail.level == 0 && rail.work == 0)
+                || !under_construction(costs, rail.level, rail.work)
                 || rail.flow.abs() > EconomyRules::at_level(table, rail.level)
             {
                 return fail("rail");
@@ -188,26 +276,43 @@ impl State {
                 potential,
                 gathered,
                 repaired,
+                built,
+                mustered,
                 wasted,
+                raised,
+                last_work: _, // 일의 번호와 함께 본다
+                works: _,
+                order: _,
             } = book;
-            if [potential, gathered, repaired, wasted]
+            if [potential, gathered, repaired, built, mustered, wasted]
                 .iter()
                 .any(|&&v| v < 0)
+                || raised.len() != world.unit_types.len()
             {
                 return fail("faction ledger");
             }
         }
+        for (index, faction) in self.factions.iter().enumerate() {
+            check_works(world, self, FactionId::from_index(index), faction)?;
+        }
 
         let mut previous_id = 0;
         for division in &self.divisions {
-            // 사단 번호는 1부터, 오름차순이고, 다음에 붙일 번호보다 작다.
-            if division.id.0 <= previous_id || division.id.0 >= self.next_division_id {
-                return fail("division numbers");
-            }
-            previous_id = division.id.0;
             if !known_faction(division.faction.index()) {
                 return fail("division faction");
             }
+            // 사단 번호는 1부터 오름차순이고, 처음 사단이거나 그 진영이 이미 만든 사단의 것이다.
+            let first = Division::raised_id(world, FactionId::from_index(0), 0).0;
+            let issued = division.id.0 < first || {
+                let slot = division.id.0 - first;
+                let factions = u32::try_from(world.factions.len()).expect("진영은 200개까지");
+                let raised = self.factions[division.faction.index()].total_raised();
+                slot % factions + 1 == u32::from(division.faction.get()) && slot / factions < raised
+            };
+            if division.id.0 <= previous_id || !issued {
+                return fail("division numbers");
+            }
+            previous_id = division.id.0;
             if division.unit_type.index() >= world.unit_types.len() {
                 return fail("division unit type");
             }

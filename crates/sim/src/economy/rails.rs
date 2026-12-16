@@ -38,7 +38,10 @@ impl Network {
         hubs: &[ProvinceId],
         open: impl Fn(ProvinceId) -> bool,
     ) -> Self {
-        let mut usable: Vec<bool> = rails.iter().map(|r| open(r.a) && open(r.b)).collect();
+        let mut usable: Vec<bool> = rails
+            .iter()
+            .map(|r| r.level > 0 && open(r.a) && open(r.b))
+            .collect();
         // 칸마다 닿은 철도를 찾을 수 있게, 철도의 두 끝을 칸 순으로 늘어놓는다.
         let mut ends: Vec<End> = Vec::with_capacity(2 * rails.len());
         for (rail, r) in rails.iter().enumerate() {

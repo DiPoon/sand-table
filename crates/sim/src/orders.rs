@@ -355,9 +355,8 @@ fn register(
             }
             a.redeploy = true;
         }
-        Order::Move { .. } | Order::MoveNext { .. } | Order::Assign { .. } => {
-            return Err(Reject::Malformed);
-        }
+        // 사단의 이동과 짓고 만드는 명령은 여기로 오지 않는다(`Order::organizes`).
+        _ => return Err(Reject::Malformed),
     }
     if let Some(j) = armies[i].parent.and_then(ArmyId::index) {
         armies[j].redeploy = true;

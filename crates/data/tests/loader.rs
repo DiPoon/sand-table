@@ -532,6 +532,30 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
+            "hub_cost:  [3000, ",
+            "hub_cost:  [",
+            "economy.hub_cost must have as many levels",
+        ),
+        (
+            "rules.yaml",
+            "rail_cost: [500, ",
+            "rail_cost: [0, ",
+            "economy.rail_cost[0] = 0 out of range",
+        ),
+        (
+            "rules.yaml",
+            "factory_pace: 30",
+            "factory_pace: 0",
+            "economy.factory_pace = 0 out of range",
+        ),
+        (
+            "units.yaml",
+            "raise_cost: 13000",
+            "raise_cost: 0",
+            r#"unit type "infantry": raise_cost = 0 out of range"#,
+        ),
+        (
+            "rules.yaml",
             "roll_min: 800",
             "roll_min: 800.5",
             "rules.yaml",

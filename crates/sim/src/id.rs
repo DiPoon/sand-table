@@ -41,11 +41,17 @@ impl ProvinceId {
     }
 }
 
-/// 사단 번호. 1부터 차례로 붙이고 다시 쓰지 않는다.
+/// 사단 번호. 처음 사단은 시나리오에 적힌 순서로 1부터, 판 중에 만든 사단은 그 뒤에 진영마다
+/// 정해진 자리를 차례로 쓴다([`crate::Division::raised_id`]). 다시 쓰지 않는다.
 ///
 /// 와이어에서 온 명령에는 0이나 없는 번호가 들어 있을 수 있어서 0도 담을 수 있게 둔다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DivisionId(pub u32);
+
+/// 짓고 만드는 일의 번호. 진영마다 1부터 차례로 붙이고 다시 쓰지 않는다. 진영마다 따로 세므로
+/// 자기 번호에서 상대가 벌인 일의 수가 드러나지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WorkId(pub u32);
 
 /// 진영 번호. 1부터 붙인다.
 ///

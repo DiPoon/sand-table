@@ -16,8 +16,8 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Halt, Membership, Mission, Order, ProvinceId,
-    Shortage, Task, UnitTypeId, Wait,
+    ArmyId, Build, Claimant, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Mission,
+    Order, ProvinceId, Shortage, Task, UnitTypeId, Wait, Work, WorkId,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -99,6 +99,8 @@ fn province(controller: u8) -> ProvinceView {
         hub: 4,
         // 프로빈스 0의 허브에 모이는 것과 모이지 않는 것이 와이어에서 갈린다.
         own: (controller > 0).then_some(OwnProvince {
+            factory_work: 61,
+            hub_work: 62,
             stock: 1_234_567,
             load: 765,
             zone: (controller == 1).then_some(ProvinceId(0)),
@@ -109,14 +111,21 @@ fn province(controller: u8) -> ProvinceView {
 }
 
 fn rails() -> Vec<RailView> {
-    let rail = |b, flow| RailView {
+    let rail = |b, level, flow, work| RailView {
         a: ProvinceId(0),
         b: ProvinceId(b),
-        level: 3,
+        level,
         flow,
+        work,
     };
-    // 나르지 않는 것(0)과 볼 수 없는 것(없음)이 갈린다.
-    vec![rail(1, Some(-4_321)), rail(2, Some(0)), rail(3, None)]
+    // 나르지 않는 것(0)과 볼 수 없는 것(없음)이 갈린다. 레벨 0은 짓는 중이거나 사라진 것이다.
+    vec![
+        rail(1, 3, Some(-4_321), Some(250)),
+        rail(2, 3, Some(0), Some(0)),
+        rail(3, 2, None, None),
+        rail(4, 0, Some(0), Some(77)),
+        RailView::gone(ProvinceId(0), ProvinceId(5)),
+    ]
 }
 
 fn books(n: i64) -> FactionView {
@@ -124,8 +133,55 @@ fn books(n: i64) -> FactionView {
         potential: 4 * n,
         gathered: 3 * n,
         repaired: 2 * n,
+        built: 5 * n,
+        mustered: 6 * n,
         wasted: n,
+        works: works(),
+        order: vec![
+            Claimant::Work(WorkId(2)),
+            Claimant::Fighting,
+            Claimant::Resting,
+            Claimant::Raising,
+            Claimant::Army(ArmyId(3)),
+            Claimant::Hubs,
+            Claimant::Rails,
+            Claimant::Division(DivisionId(4)),
+            Claimant::Factories,
+        ],
     }
+}
+
+fn works() -> Vec<Work> {
+    let p = ProvinceId;
+    let jobs = [
+        Job::Factory { at: p(0), level: 2 },
+        Job::Hub { at: p(3), level: 1 },
+        Job::Rail {
+            a: p(4),
+            b: p(5),
+            level: 3,
+        },
+        Job::Raise {
+            at: p(6),
+            unit_type: UnitTypeId(1),
+            army: Some(ArmyId(7)),
+            progress: 800,
+        },
+        Job::Raise {
+            at: p(9),
+            unit_type: UnitTypeId(0),
+            army: None,
+            progress: 0,
+        },
+    ];
+    let work = |(job, id): (Job, u32)| Work {
+        id: WorkId(id),
+        job,
+        paused: id == 2,
+        received: i64::from(id) * 10,
+        shortage: (id == 3).then_some(Shortage::Throughput),
+    };
+    jobs.into_iter().zip(1..).map(work).collect()
 }
 
 #[test]
@@ -326,6 +382,55 @@ fn operation_orders_survive_the_wire() {
             army: ArmyId(19),
             destination: p(20),
         },
+        Order::Build {
+            facility: Build::Factory,
+            provinces: vec![p(0), p(3)],
+            level: 4,
+        },
+        Order::Build {
+            facility: Build::Hub,
+            provinces: vec![p(5)],
+            level: 1,
+        },
+        Order::BuildRail {
+            route: vec![p(7), p(0), p(2)],
+            level: 2,
+        },
+        Order::Raise {
+            at: p(0),
+            unit_type: UnitTypeId(2),
+            army: Some(ArmyId(3)),
+            count: 5,
+        },
+        Order::Raise {
+            at: p(1),
+            unit_type: UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+        Order::PauseWorks {
+            works: vec![WorkId(1), WorkId(4)],
+            paused: true,
+        },
+        Order::PauseWorks {
+            works: vec![WorkId(1)],
+            paused: false,
+        },
+        Order::CancelWorks {
+            works: vec![WorkId(9)],
+        },
+        Order::Prioritize {
+            who: Claimant::Army(ArmyId(2)),
+            before: Some(Claimant::Raising),
+        },
+        Order::Prioritize {
+            who: Claimant::Factories,
+            before: None,
+        },
+        Order::ResetPriority { who: None },
+        Order::ResetPriority {
+            who: Some(Claimant::Division(DivisionId(8))),
+        },
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
             to: Membership::Corps(ArmyId(16)),
@@ -423,6 +528,34 @@ fn malformed_operation_orders_are_refused() {
         })),
     };
     assert_eq!(order_from_message(&both), None);
+    // 비어 있거나 폭을 넘는 값은 다른 뜻으로 읽지 않는다.
+    use pb::command::Cmd;
+    let before = Some(pb::Claimant { kind: 0, id: 0 });
+    let who = Some(pb::Claimant { kind: 1, id: 0 });
+    let one = |facility, level| pb::Build {
+        facility,
+        provinces: vec![1],
+        level,
+    };
+    for cmd in [
+        Cmd::Build(one(0, 1)),
+        Cmd::Build(one(1, 256)),
+        Cmd::Raise(pb::Raise {
+            province: 1,
+            unit_type: 0,
+            army_id: 0,
+            count: 256,
+        }),
+        Cmd::Prioritize(pb::Prioritize { who: None, before }),
+        Cmd::Prioritize(pb::Prioritize { who, before }),
+        Cmd::ResetPriority(pb::ResetPriority { who: before }),
+    ] {
+        let command = pb::Command {
+            client_seq: 1,
+            cmd: Some(cmd),
+        };
+        assert_eq!(order_from_message(&command), None, "{command:?}");
+    }
 }
 
 /// 서버가 보내는 거부 번호와 대기 사유를 클라이언트가 같은 이름으로 읽어야 한다.

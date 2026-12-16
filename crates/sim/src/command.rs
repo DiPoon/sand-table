@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::Task;
-use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
+use crate::works::Claimant;
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +127,66 @@ pub enum Order {
         /// 갈 곳.
         to: Membership,
     },
+    /// 생산 시설이나 허브를 목표 레벨까지 짓는다. 자기 칸이 아닌 것은 건너뛴다.
+    Build {
+        /// 무엇을.
+        facility: Build,
+        /// 어디에. 여럿이면 저마다 일이 된다.
+        provinces: Vec<ProvinceId>,
+        /// 목표 레벨.
+        level: u8,
+    },
+    /// 이웃한 칸을 차례로 잇는 길의 모든 변에 철도를 목표 레벨까지 놓는다.
+    BuildRail {
+        /// 지나는 칸.
+        route: Vec<ProvinceId>,
+        /// 목표 레벨. 이미 그만한 변은 건너뛴다.
+        level: u8,
+    },
+    /// 허브가 있는 칸에서 사단을 만든다.
+    Raise {
+        /// 허브가 있는 칸.
+        at: ProvinceId,
+        /// 유닛 타입.
+        unit_type: UnitTypeId,
+        /// 들어갈 군단. 없으면 독립 사단이다.
+        army: Option<ArmyId>,
+        /// 몇 개를.
+        count: u8,
+    },
+    /// 일을 멈추거나 이어 한다.
+    PauseWorks {
+        /// 일의 번호.
+        works: Vec<WorkId>,
+        /// 참이면 멈춘다.
+        paused: bool,
+    },
+    /// 일을 거둔다. 시설의 진행량은 남고 창설의 진행량은 사라진다. 돌려받는 것은 없다.
+    CancelWorks {
+        /// 일의 번호.
+        works: Vec<WorkId>,
+    },
+    /// 생산품을 받는 차례를 바꾼다.
+    Prioritize {
+        /// 무엇을.
+        who: Claimant,
+        /// 이것의 바로 앞으로. 없으면 맨 뒤로.
+        before: Option<Claimant>,
+    },
+    /// 차례를 자동으로 되돌린다.
+    ResetPriority {
+        /// 따로 준 자리 하나만 거둔다. 없으면 모두 되돌린다.
+        who: Option<Claimant>,
+    },
+}
+
+/// 칸에 짓는 시설.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Build {
+    /// 생산 시설.
+    Factory,
+    /// 보급 허브.
+    Hub,
 }
 
 /// 사단이 들어갈 곳.
@@ -158,19 +219,51 @@ impl Order {
             Self::Assign { .. } => 13,
             Self::MoveNext { .. } => 14,
             Self::MoveArmyNext { .. } => 15,
+            Self::Build { .. } => 16,
+            Self::BuildRail { .. } => 17,
+            Self::Raise { .. } => 18,
+            Self::PauseWorks { .. } => 19,
+            Self::CancelWorks { .. } => 20,
+            Self::Prioritize { .. } => 21,
+            Self::ResetPriority { .. } => 22,
         }
     }
 
-    /// 군단이나 야전군의 명령과 편성을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증하고,
-    /// 다시 접속한 화면에도 적용 전까지 알려 준다.
+    /// 사단에 직접 내리는 이동인가.
+    pub fn moves_a_division(&self) -> bool {
+        matches!(self, Self::Move { .. } | Self::MoveNext { .. })
+    }
+
+    /// 짓고 만드는 일과 생산품을 받는 차례를 바꾸는가.
+    pub fn plans_works(&self) -> bool {
+        matches!(
+            self,
+            Self::Build { .. }
+                | Self::BuildRail { .. }
+                | Self::Raise { .. }
+                | Self::PauseWorks { .. }
+                | Self::CancelWorks { .. }
+                | Self::Prioritize { .. }
+                | Self::ResetPriority { .. }
+        )
+    }
+
+    /// 군단이나 야전군의 명령과 편성을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
     pub fn organizes(&self) -> bool {
-        !matches!(self, Self::Move { .. } | Self::MoveNext { .. })
+        !self.moves_a_division() && !self.plans_works()
     }
 
     /// 이미 있는 조직을 가리키는 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
             Self::Move { .. } | Self::MoveNext { .. } => None,
+            Self::Build { .. }
+            | Self::BuildRail { .. }
+            | Self::Raise { .. }
+            | Self::PauseWorks { .. }
+            | Self::CancelWorks { .. }
+            | Self::Prioritize { .. }
+            | Self::ResetPriority { .. } => None,
             Self::Assign { to, .. } => match to {
                 Membership::Corps(army) => Some(*army),
                 Membership::Independent | Membership::New => None,
@@ -230,6 +323,18 @@ pub enum RejectReason {
     TargetChanged,
     /// 진영의 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
     CorpsFull,
+    /// 자기가 통제하는 칸이 아니다.
+    InvalidSite,
+    /// 이미 그 레벨이거나, 없는 레벨이다.
+    MaxLevel,
+    /// 철도가 지날 칸들이 차례로 이웃하지 않는다.
+    InvalidRoute,
+    /// 가동 중인 자기 허브가 있는 칸이 아니다.
+    NoHub,
+    /// 일이나 차례의 자리가 이미 없다.
+    UnknownWork,
+    /// 벌여 둔 일이 [`crate::works::MAX_WORKS`]개다.
+    WorksFull,
 }
 
 impl RejectReason {
@@ -254,6 +359,12 @@ impl RejectReason {
             Self::StaleOrder => 18,
             Self::TargetChanged => 19,
             Self::CorpsFull => 20,
+            Self::InvalidSite => 21,
+            Self::MaxLevel => 22,
+            Self::InvalidRoute => 23,
+            Self::NoHub => 24,
+            Self::UnknownWork => 25,
+            Self::WorksFull => 26,
         }
     }
 }
@@ -279,6 +390,12 @@ impl fmt::Display for RejectReason {
             Self::StaleOrder => "STALE_ORDER",
             Self::TargetChanged => "TARGET_CHANGED",
             Self::CorpsFull => "CORPS_FULL",
+            Self::InvalidSite => "INVALID_SITE",
+            Self::MaxLevel => "MAX_LEVEL",
+            Self::InvalidRoute => "INVALID_ROUTE",
+            Self::NoHub => "NO_HUB",
+            Self::UnknownWork => "UNKNOWN_WORK",
+            Self::WorksFull => "WORKS_FULL",
         };
         f.write_str(text)
     }

@@ -40,6 +40,13 @@ pub(crate) struct EconomyFile {
     pub rail_capacity: Vec<i64>,
     /// 병력 1,000을 채우는 데 드는 생산품.
     pub repair_cost: i64,
+    /// 레벨마다 바로 앞 레벨에서 올리는 값과, 한 곳이 틱마다 받는 한도.
+    pub factory_cost: Vec<i64>,
+    pub factory_pace: i64,
+    pub hub_cost: Vec<i64>,
+    pub hub_pace: i64,
+    pub rail_cost: Vec<i64>,
+    pub rail_pace: i64,
 }
 
 /// `rules.yaml`의 `operations`(operations-plan.md §5.1).
@@ -138,6 +145,8 @@ pub(crate) struct UnitFile {
     pub org_recovery: i64,
     pub width: i64,
     pub reinforce_chance: i64,
+    pub raise_cost: i64,
+    pub raise_pace: i64,
 }
 
 /// `maps/<이름>.yaml`.

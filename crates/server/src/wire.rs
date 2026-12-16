@@ -109,6 +109,12 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::StaleOrder => pb::RejectReason::StaleOrder,
         RejectReason::TargetChanged => pb::RejectReason::TargetChanged,
         RejectReason::CorpsFull => pb::RejectReason::CorpsFull,
+        RejectReason::InvalidSite => pb::RejectReason::InvalidSite,
+        RejectReason::MaxLevel => pb::RejectReason::MaxLevel,
+        RejectReason::InvalidRoute => pb::RejectReason::InvalidRoute,
+        RejectReason::NoHub => pb::RejectReason::NoHub,
+        RejectReason::UnknownWork => pb::RejectReason::UnknownWork,
+        RejectReason::WorksFull => pb::RejectReason::WorksFull,
     }
 }
 

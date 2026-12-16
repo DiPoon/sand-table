@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, Province, River, Rules, State, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, Province, River, Rules, State, Terrain, UnitType, World,
 };
 
 fn repo() -> PathBuf {
@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "c0fc4a7b852a4a6c56c1bbcc8a6c40de1db1df3c2ff45b4596c11ebe9bf6f75d"
+        "d14823c40cffc9c599ada9101a8dc8931d7fe6a93c42c5f8cdea1db5acd84cbb"
     );
 }
 
@@ -160,6 +160,9 @@ fn committed_scenarios_fill_every_field() {
             hub_throughput,
             rail_capacity,
             repair_cost,
+            factory_build,
+            hub_build,
+            rail_build,
         } = economy;
         for (field, table) in [
             ("economy.gathering", gathering),
@@ -172,6 +175,22 @@ fn committed_scenarios_fill_every_field() {
             mark(field, table.iter().any(|&v| v > 0));
         }
         mark("economy.repair_cost", repair_cost > 0);
+        // 세 시설의 값이 서로 다르므로, 바꿔 읽으면 아래의 비교가 실패한다.
+        let build = [factory_build, hub_build, rail_build];
+        for (name, BuildRules { cost, pace }) in [
+            "economy.factory_build",
+            "economy.hub_build",
+            "economy.rail_build",
+        ]
+        .into_iter()
+        .zip(&build)
+        {
+            mark(name, cost.iter().all(|&v| v > 0) && *pace > 0);
+        }
+        mark(
+            "economy builds differ",
+            build[0] != build[1] && build[1] != build[2] && build[0] != build[2],
+        );
         let OperationRules {
             max_queued,
             army_size,
@@ -269,6 +288,8 @@ fn committed_scenarios_fill_every_field() {
             org_recovery,
             width,
             reinforce_chance,
+            raise_cost,
+            raise_pace,
         } in unit_types
         {
             mark("unit_type.key", !key.is_empty());
@@ -281,6 +302,8 @@ fn committed_scenarios_fill_every_field() {
             mark("unit_type.org_recovery", org_recovery > 0);
             mark("unit_type.width", width > 0);
             mark("unit_type.reinforce_chance", reinforce_chance > 0);
+            mark("unit_type.raise_cost", raise_cost > raise_pace);
+            mark("unit_type.raise_pace", raise_pace > 0);
         }
 
         for Province {

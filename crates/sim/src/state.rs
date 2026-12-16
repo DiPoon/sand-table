@@ -11,6 +11,7 @@ use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitType
 use crate::movement;
 use crate::objectives::Mission;
 use crate::precedence::Claims;
+use crate::works::{Claimant, Work};
 use crate::world::World;
 
 /// 우클릭으로 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
@@ -47,6 +48,11 @@ pub struct ProvinceState {
     pub factory: u8,
     /// 보급 허브의 레벨. 없으면 0이다.
     pub hub: u8,
+    /// 생산 시설의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위). 취소하거나 주인이 바뀌어도
+    /// 남는다.
+    pub factory_work: i64,
+    /// 허브의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub hub_work: i64,
     /// 허브에 쌓인 생산품(1,000분의 1 단위). 칸의 주인이 바뀌어도 그대로 남아 새 주인의 것이 된다.
     pub stock: i64,
     /// 허브가 마지막 경제 단계에서 쓴 분배 능력(1,000분의 1 단위).
@@ -61,8 +67,10 @@ pub struct Rail {
     pub a: ProvinceId,
     /// 번호가 큰 쪽 프로빈스.
     pub b: ProvinceId,
-    /// 레벨(1부터).
+    /// 레벨(1부터). 0이면 아직 완공되지 않아 진행량만 있고 쓰지 못한다.
     pub level: u8,
+    /// 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub work: i64,
     /// 마지막 경제 단계에서 `a`에서 `b`로 나른 생산품(1,000분의 1 단위). 거꾸로면 음수다.
     pub flow: i64,
 }
@@ -117,6 +125,15 @@ pub struct Division {
 }
 
 impl Division {
+    /// 판 중에 진영이 `nth`번째(0부터)로 만드는 사단의 번호. 처음 사단들의 번호 뒤로 진영마다
+    /// 자리가 정해져 있다. 만든 순서대로 번호를 주면 자기 사단의 번호에서 상대가 몇 개를
+    /// 만들었는지 드러난다.
+    pub(crate) fn raised_id(world: &World, faction: FactionId, nth: u32) -> DivisionId {
+        let count = |n: usize| u32::try_from(n).expect("사단과 진영의 수는 u32에 들어간다");
+        let given = count(world.initial_divisions.len());
+        DivisionId(given + nth * count(world.factions.len()) + u32::from(faction.get()))
+    }
+
     /// 살아 있는가. 소멸한 사단은 틱이 끝날 때 목록에서 빠지므로, 틱 안에서만 거짓이 된다.
     pub fn is_alive(&self) -> bool {
         self.strength > 0
@@ -348,7 +365,7 @@ impl Army {
     }
 }
 
-/// 진영 하나의 마지막 경제 단계의 장부. 모두 한 틱의 양이고 1,000분의 1 단위다.
+/// 진영 하나의 경제: 마지막 경제 단계의 장부(한 틱의 양, 1,000분의 1 단위)와 벌여 둔 일.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactionState {
     /// 잠재 생산량: 가진 생산 시설이 모두 온전히 돌 때의 양.
@@ -357,8 +374,27 @@ pub struct FactionState {
     pub gathered: i64,
     /// 사단의 병력을 채우는 데 쓴 양.
     pub repaired: i64,
+    /// 시설을 짓는 데 쓴 양.
+    pub built: i64,
+    /// 사단을 만드는 데 쓴 양.
+    pub mustered: i64,
     /// 쌓을 곳이 없어 사라진 양.
     pub wasted: i64,
+    /// 유닛 타입마다 판 중에 만든 사단의 수.
+    pub raised: Vec<u32>,
+    /// 마지막으로 붙인 일의 번호.
+    pub last_work: u32,
+    /// 짓고 만드는 일. 번호 순.
+    pub works: Vec<Work>,
+    /// 플레이어가 정한, 생산품을 받는 차례. 비어 있으면 자동([`Claimant::AUTOMATIC`])이다.
+    pub order: Vec<Claimant>,
+}
+
+impl FactionState {
+    /// 판 중에 만든 사단의 수.
+    pub(crate) fn total_raised(&self) -> u32 {
+        self.raised.iter().sum()
+    }
 }
 
 /// 판의 동적 상태 전부. 이것의 정규 인코딩이 상태 해시와 스냅샷이 된다.
@@ -368,8 +404,6 @@ pub struct State {
     pub tick: u64,
     /// 방의 시드. 난수는 모두 이 값에서 나온다(tick.md §6).
     pub seed: u64,
-    /// 다음에 붙일 사단 번호.
-    pub next_division_id: u32,
     /// 프로빈스마다 하나. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceState>,
     /// 놓인 철도. `(a, b)`의 오름차순이고 겹치지 않는다.

@@ -328,6 +328,9 @@ fn capture_of_transit_cell_cannot_turn_an_automatic_path_into_an_attack() {
             w.unit_types[0].speed = 20;
             g.state.divisions[usize::try_from(hostile).expect("사단 번호") - 1].unit_type =
                 sim::UnitTypeId(1);
+            for faction in &mut g.state.factions {
+                faction.raised.push(0);
+            }
             Engine::new(w)
         };
         g.step(&[

@@ -4,21 +4,23 @@
 //!
 //! 1. **스테이트**: 칸마다 어느 허브에 모이는가([`Reach`]).
 //! 2. **집결**: 생산 시설의 생산품을 그 허브로 옮긴다. 멀수록 덜 닿는다.
-//! 3. **수요**: 병력이 준 사단이 받을 양과 순서.
+//! 3. **수요**: 병력이 준 사단과, 짓고 만드는 일이 받을 양과 순서([`crate::works`]).
 //! 4. **분배**: 누구에게 어느 허브에서 얼마나 주고, 철도로 무엇을 나를지([`crate::allocation`]).
-//! 5. **반영**: 재고, 철도의 흐름, 사단의 병력, 모자란 까닭, 진영의 장부.
+//! 5. **반영**: 재고, 철도의 흐름, 사단의 병력, 일의 진행, 모자란 까닭, 진영의 장부.
 //!
 //! 교전 중인 칸은 생산도, 저장도, 지나가기도 하지 못한다. 거기서 싸우는 사단만 받을 수 있다.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use crate::allocation::{self, Demand, Hub, Plan, Problem, Source};
-use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
+use crate::id::{FactionId, ProvinceId};
 use crate::occupancy::Occupancy;
-use crate::state::{Division, FactionState, ProvinceState, Shortage, State};
-use crate::world::{EconomyRules, World};
+use crate::state::{Division, ProvinceState, Shortage, State};
+use crate::works::{self, Claimant, Precedence, Rank};
+use crate::world::{EconomyRules, PRODUCT, World};
 
 mod rails;
 mod reach;
@@ -65,13 +67,30 @@ pub(crate) fn mark_supply(world: &World, state: &mut State) {
     }
 }
 
-/// 생산품을 받을 사단.
+/// 생산품을 받을 곳.
 struct Claim {
-    /// 순위. 작은 것이 먼저다: (쉬는가, 군에 들지 않았는가, 군, 사단).
-    rank: (bool, bool, Option<ArmyId>, DivisionId),
-    /// 사단의 칸 번호.
-    division: usize,
+    rank: Rank,
+    target: Target,
     amount: i64,
+}
+
+#[derive(Clone, Copy)]
+enum Target {
+    /// 사단의 칸 번호.
+    Division(usize),
+    /// 진영의 일의 칸 번호.
+    Work(usize),
+}
+
+/// 한 틱의 장부.
+#[derive(Default)]
+struct Book {
+    potential: i64,
+    gathered: i64,
+    repaired: i64,
+    built: i64,
+    mustered: i64,
+    wasted: i64,
 }
 
 /// 진영 하나의 한 틱. 네 목적을 모두 이룬 답을 썼으면 참이다.
@@ -103,7 +122,7 @@ fn run_faction(world: &World, state: &mut State, embattled: &[bool], faction: Fa
             .collect(),
         junctions: network.junctions,
         lines: network.lines.clone(),
-        demands: demands(world, state, &reach, &hubs, &claims),
+        demands: demands(world, state, &reach, &hubs, &claims, faction),
     };
     let plan = allocation::solve(&problem);
 
@@ -115,14 +134,52 @@ fn run_faction(world: &World, state: &mut State, embattled: &[bool], faction: Fa
     }
     network.record(&plan.flows, &mut state.rails);
     book.wasted = plan.wasted.iter().sum();
+    for work in &mut state.factions[faction.index()].works {
+        work.received = 0;
+    }
     for (claim, given) in claims.iter().zip(&plan.supplies) {
         let amount: i64 = given.iter().sum();
-        let healed = i32::try_from(amount / rules.repair_cost).expect("최대 병력을 넘지 않는다");
-        state.divisions[claim.division].strength += healed;
-        book.repaired += amount;
+        match claim.target {
+            Target::Division(index) => {
+                let healed = amount / rules.repair_cost;
+                state.divisions[index].strength +=
+                    i32::try_from(healed).expect("최대 병력을 넘지 않는다");
+                book.repaired += amount;
+            }
+            Target::Work(index) => {
+                let work = &mut state.factions[faction.index()].works[index];
+                work.received = amount;
+                if work.job.class() == Claimant::Raising {
+                    book.mustered += amount;
+                } else {
+                    book.built += amount;
+                }
+            }
+        }
     }
-    explain(world, state, &problem, &plan, &claims, faction);
-    state.factions[faction.index()] = book;
+    explain(world, state, embattled, &problem, &plan, &claims, faction);
+    let books = &mut state.factions[faction.index()];
+    let Book {
+        potential,
+        gathered,
+        repaired,
+        built,
+        mustered,
+        wasted,
+    } = book;
+    books.potential = potential;
+    books.gathered = gathered;
+    books.repaired = repaired;
+    books.built = built;
+    books.mustered = mustered;
+    books.wasted = wasted;
+    // 완공된 레벨은 다음 틱의 경제부터 쓰인다.
+    works::progress(
+        world,
+        &mut state.provinces,
+        &mut state.rails,
+        &mut books.works,
+    );
     plan.exact
 }
 
@@ -132,8 +189,8 @@ fn gather(
     provinces: &[ProvinceState],
     reach: &Reach,
     faction: FactionId,
-) -> (FactionState, Vec<i64>) {
-    let mut book = FactionState::default();
+) -> (Book, Vec<i64>) {
+    let mut book = Book::default();
     let mut incoming = vec![0; provinces.len()];
     for (index, province) in provinces.iter().enumerate() {
         if province.factory == 0 || province.controller != Some(faction) {
@@ -157,9 +214,7 @@ fn can_receive(provinces: &[ProvinceState], division: &Division) -> bool {
         || division.entry.is_some()
 }
 
-/// 병력을 채울 사단을 우선순위 순으로 늘어놓는다(economy.md §7): 싸우는 사단, 쉬는 사단. 같은
-/// 부류에서는 군 번호, 사단 번호 순이고 군에 들지 않은 사단이 마지막이다. 그래서 순위가 같은
-/// 사단은 없다.
+/// 병력을 채울 사단과 일을 우선순위 순으로 늘어놓는다(economy.md §7). 순위가 같은 것은 없다.
 ///
 /// 닿는 허브의 효율([`Division::supply`])도 여기서 고친다.
 fn claims(
@@ -171,6 +226,8 @@ fn claims(
 ) -> Vec<Claim> {
     let cost = world.rules.economy.repair_cost;
     let mut claims: Vec<Claim> = Vec::new();
+    let books = &state.factions[faction.index()];
+    let precedence = Precedence::of(books);
     for (index, d) in state.divisions.iter_mut().enumerate() {
         if d.faction != faction || !d.is_alive() {
             continue;
@@ -184,9 +241,19 @@ fn claims(
         if missing > 0 {
             let resting = d.retreating || !embattled[d.location.index()];
             claims.push(Claim {
-                rank: (resting, d.army.is_none(), d.army, d.id),
-                division: index,
+                rank: precedence.of_division(d, resting),
+                target: Target::Division(index),
                 amount: i64::from(missing) * cost,
+            });
+        }
+    }
+    for (index, work) in books.works.iter().enumerate() {
+        // 교전 중인 칸에서는 짓지도 만들지도 못한다. 진행량은 그대로 남는다.
+        if !work.paused && work.job.all_sites(|p| reach.is_open(p)) {
+            claims.push(Claim {
+                rank: precedence.of_work(work),
+                target: Target::Work(index),
+                amount: works::need(world, &state.provinces, &state.rails, &work.job),
             });
         }
     }
@@ -194,41 +261,63 @@ fn claims(
     claims
 }
 
-/// 받을 사단마다 닿는 허브들을 찾아 분배 문제의 모양으로 바꾼다.
+/// 받을 곳마다 닿는 허브들을 찾아 분배 문제의 모양으로 바꾼다.
 fn demands(
     world: &World,
     state: &State,
     reach: &Reach,
     hubs: &[ProvinceId],
     claims: &[Claim],
+    faction: FactionId,
 ) -> Vec<Demand> {
     let rules = &world.rules.economy;
-    // 같은 칸의 사단은 같은 허브들에 닿는다. 칸마다 한 번만 찾는다.
+    // 같은 칸에서는 같은 허브들에 닿는다. 칸마다 한 번만 찾는다.
     let mut known: BTreeMap<ProvinceId, Vec<Source>> = BTreeMap::new();
+    let mut around = |at: ProvinceId| -> Vec<Source> {
+        let found = known.entry(at).or_insert_with(|| {
+            let sources = reach.hubs_around(world, at).into_iter();
+            sources
+                .map(|(hub, efficiency)| Source {
+                    hub: hubs.binary_search(&hub).expect("가동 중인 허브다"),
+                    efficiency,
+                })
+                .collect()
+        });
+        found.clone()
+    };
     claims
         .iter()
         .map(|claim| {
-            let d = &state.divisions[claim.division];
-            let sources = if d.supply == 0 {
-                Vec::new()
-            } else {
-                known
-                    .entry(d.location)
-                    .or_insert_with(|| {
-                        reach
-                            .hubs_around(world, d.location)
-                            .into_iter()
-                            .map(|(hub, efficiency)| Source {
-                                hub: hubs.binary_search(&hub).expect("가동 중인 허브다"),
-                                efficiency,
-                            })
-                            .collect()
-                    })
-                    .clone()
+            let (unit, sources) = match claim.target {
+                Target::Division(index) => {
+                    let d = &state.divisions[index];
+                    let sources = if d.supply == 0 {
+                        Vec::new()
+                    } else {
+                        around(d.location)
+                    };
+                    (rules.repair_cost, sources)
+                }
+                Target::Work(index) => {
+                    let work = &state.factions[faction.index()].works[index];
+                    let (a, b) = work.job.sites();
+                    let mut sources = around(a);
+                    // 철도의 자재는 양 끝 어디로 받아도 된다. 허브마다 가까운 끝으로 받는다.
+                    for source in b.map(&mut around).unwrap_or_default() {
+                        match sources.iter_mut().find(|s| s.hub == source.hub) {
+                            Some(known) => {
+                                known.efficiency = known.efficiency.max(source.efficiency)
+                            }
+                            None => sources.push(source),
+                        }
+                    }
+                    sources.sort_by_key(|s| (Reverse(s.efficiency), s.hub));
+                    (PRODUCT, sources)
+                }
             };
             Demand {
                 amount: claim.amount,
-                unit: rules.repair_cost,
+                unit,
                 sources,
             }
         })
@@ -249,10 +338,11 @@ fn load(problem: &Problem, plan: &Plan, hub: usize) -> i64 {
     used.min(problem.hubs[hub].throughput)
 }
 
-/// 사단마다 회복이 막혔거나 모자란 까닭을 적는다(economy.md §8).
+/// 사단의 회복과 일이 막혔거나 모자란 까닭을 적는다(economy.md §8).
 fn explain(
     world: &World,
     state: &mut State,
+    embattled: &[bool],
     problem: &Problem,
     plan: &Plan,
     claims: &[Claim],
@@ -273,6 +363,31 @@ fn explain(
             d.shortage = Some(if !can_receive(&state.provinces, d) {
                 Shortage::Retreating
             } else if peace.delivery(world, d.location) > 0 {
+                Shortage::Severed
+            } else {
+                Shortage::NoHub
+            });
+        }
+    }
+
+    let works = &mut state.factions[faction.index()].works;
+    for work in works.iter_mut() {
+        // 교전 중인 칸의 일은 받으려 하지도 못했다.
+        let halted = !work.paused && !work.job.all_sites(|p| !embattled[p.index()]);
+        work.shortage = halted.then_some(Shortage::Severed);
+    }
+    for (claim, demand) in claims.iter().zip(&problem.demands) {
+        if let Target::Work(index) = claim.target
+            && demand.sources.is_empty()
+        {
+            let peace = without_battles.get_or_insert_with(|| {
+                let calm = vec![false; state.provinces.len()];
+                Reach::of(world, &state.provinces, &calm, faction)
+            });
+            let (a, b) = works[index].job.sites();
+            let reached = |p| peace.delivery(world, p) > 0;
+            let reached = reached(a) || b.is_some_and(reached);
+            works[index].shortage = Some(if reached {
                 Shortage::Severed
             } else {
                 Shortage::NoHub
@@ -312,6 +427,11 @@ fn explain(
         } else {
             Shortage::Stock
         };
-        state.divisions[claim.division].shortage = Some(shortage);
+        match claim.target {
+            Target::Division(index) => state.divisions[index].shortage = Some(shortage),
+            Target::Work(index) => {
+                state.factions[faction.index()].works[index].shortage = Some(shortage);
+            }
+        }
     }
 }

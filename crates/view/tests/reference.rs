@@ -88,9 +88,20 @@ fn faction_line(text: &mut String, f: &FactionView) {
         potential,
         gathered,
         repaired,
+        built,
+        mustered,
         wasted,
+        works,
+        order,
     } = f;
-    writeln!(text, "f p{potential} g{gathered} r{repaired} w{wasted}").unwrap();
+    write!(
+        text,
+        "f p{potential} g{gathered} r{repaired} b{built} m{mustered} w{wasted}"
+    )
+    .unwrap();
+    // 기준 자료의 스크립트는 이동만 시키므로 일과 차례는 늘 비어 있다.
+    assert!(works.is_empty() && order.is_empty());
+    writeln!(text).unwrap();
 }
 
 fn division_line(text: &mut String, d: &DivisionView) {

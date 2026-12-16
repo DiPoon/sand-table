@@ -29,7 +29,8 @@
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
 //! 9. [`objectives`]: 실제 영토 변화에 따른 전선과 섬멸 대상 추적.
-//! 10. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
+//! 10. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
+//! 11. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -48,6 +49,7 @@ pub mod engine;
 pub mod id;
 pub mod objectives;
 pub mod state;
+pub mod works;
 pub mod world;
 
 mod combat;
@@ -69,10 +71,12 @@ pub mod testkit;
 
 pub use check::InvalidState;
 pub use codec::{DecodeError, Decoder, Encoder, Hash};
-pub use command::{Command, Death, Membership, Order, RejectReason, Rejection, StepResult};
+pub use command::{Build, Command, Death, Membership, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;
 pub use front::line_up;
-pub use id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId};
+pub use id::{
+    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId, WorkId,
+};
 pub use objectives::{DestroyKind, Mission, Task};
 pub use orders::ordinal;
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
@@ -81,9 +85,10 @@ pub use state::{
     Army, Assignment, Division, Entry, FactionState, Halt, MAX_WAYPOINTS, ProvinceState, Rail,
     Role, Shortage, State, Wait,
 };
+pub use works::{Claimant, Job, Work};
 pub use world::{
-    Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,
-    OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).

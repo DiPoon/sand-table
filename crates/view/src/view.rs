@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 
 use sim::economy::Reach;
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Halt, Mission, ProvinceId, Rail,
-    Shortage, State, UnitTypeId, Wait, World,
+    Army, ArmyId, Claimant, CommanderId, Division, DivisionId, FactionId, Halt, Mission,
+    ProvinceId, Rail, Shortage, State, UnitTypeId, Wait, Work, World,
 };
 
 use crate::sight;
@@ -20,7 +20,7 @@ pub struct View {
     pub tick: u64,
     /// 프로빈스마다 하나. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceView>,
-    /// 놓인 철도 모두. `(a, b)`의 오름차순.
+    /// 완공된 철도 모두와, 자기 땅 안에 짓다 만 철도. `(a, b)`의 오름차순.
     pub rails: Vec<RailView>,
     /// 보이는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<DivisionView>,
@@ -30,7 +30,7 @@ pub struct View {
     pub faction: FactionView,
 }
 
-/// 자기 진영의 마지막 경제 단계의 장부. 한 틱의 양이고 생산품의 1,000분의 1 단위다.
+/// 자기 진영의 마지막 경제 단계의 장부(한 틱의 양, 생산품의 1,000분의 1 단위)와 벌여 둔 일.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactionView {
     /// 잠재 생산량.
@@ -39,8 +39,16 @@ pub struct FactionView {
     pub gathered: i64,
     /// 사단의 병력을 채우는 데 쓴 양.
     pub repaired: i64,
+    /// 시설을 짓는 데 쓴 양.
+    pub built: i64,
+    /// 사단을 만드는 데 쓴 양.
+    pub mustered: i64,
     /// 쌓을 곳이 없어 사라진 양.
     pub wasted: i64,
+    /// 짓고 만드는 일. 번호 순.
+    pub works: Vec<Work>,
+    /// 생산품을 받는 차례. 비어 있으면 자동이다.
+    pub order: Vec<Claimant>,
 }
 
 /// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
@@ -102,9 +110,13 @@ pub struct ProvinceView {
     pub own: Option<OwnProvince>,
 }
 
-/// 자기 칸에서만 보이는 물류.
+/// 자기 칸에서만 보이는 물류와 건설.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnProvince {
+    /// 생산 시설의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub factory_work: i64,
+    /// 허브의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub hub_work: i64,
     /// 허브에 쌓인 생산품(1,000분의 1 단위).
     pub stock: i64,
     /// 허브가 마지막 경제 단계에서 쓴 분배 능력(1,000분의 1 단위).
@@ -118,6 +130,9 @@ pub struct OwnProvince {
 }
 
 /// 철도 하나에서 보이는 것.
+///
+/// 아직 완공되지 않은 철도(레벨 0)는 양 끝을 모두 통제하는 진영에게만 보인다. 보이던 것이
+/// 보이지 않게 되면 델타가 레벨도 진행량도 없는 레코드([`RailView::gone`])를 싣는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RailView {
     /// 번호가 작은 쪽 프로빈스.
@@ -129,6 +144,26 @@ pub struct RailView {
     /// 마지막 경제 단계에서 `a`에서 `b`로 나른 양(1,000분의 1 단위, 거꾸로면 음수). 양 끝을
     /// 모두 자기 진영이 통제할 때만 보인다.
     pub flow: Option<i64>,
+    /// 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위). 역시 양 끝을 모두 통제할 때만 보인다.
+    pub work: Option<i64>,
+}
+
+impl RailView {
+    /// 이 변에는 이제 아무것도 보이지 않는다.
+    pub fn gone(a: ProvinceId, b: ProvinceId) -> Self {
+        Self {
+            a,
+            b,
+            level: 0,
+            flow: None,
+            work: None,
+        }
+    }
+
+    /// 보일 것이 없는 레코드인가.
+    pub fn is_gone(&self) -> bool {
+        self.level == 0 && self.work.is_none()
+    }
 }
 
 /// 보이는 사단 하나.
@@ -198,6 +233,8 @@ impl View {
                     in_battle,
                     factory,
                     hub,
+                    factory_work,
+                    hub_work,
                     stock,
                     load,
                 } = *province;
@@ -211,6 +248,8 @@ impl View {
                     own: (controller == Some(faction)).then(|| {
                         let zone = reach.state_of(world, id);
                         OwnProvince {
+                            factory_work,
+                            hub_work,
                             stock,
                             load,
                             zone: zone.map(|(hub, _)| hub),
@@ -225,12 +264,24 @@ impl View {
         let rails = state
             .rails
             .iter()
-            .map(|&Rail { a, b, level, flow }| RailView {
-                a,
-                b,
-                level,
-                flow: (ours(a) && ours(b)).then_some(flow),
+            .map(|rail| {
+                let &Rail {
+                    a,
+                    b,
+                    level,
+                    work,
+                    flow,
+                } = rail;
+                let own = ours(a) && ours(b);
+                RailView {
+                    a,
+                    b,
+                    level,
+                    flow: own.then_some(flow),
+                    work: own.then_some(work),
+                }
             })
+            .filter(|rail| !rail.is_gone())
             .collect();
         let divisions = state
             .divisions
@@ -251,8 +302,14 @@ impl View {
             potential,
             gathered,
             repaired,
+            built,
+            mustered,
             wasted,
-        } = state.factions[faction.index()];
+            raised: _, // 번호와 이름을 붙이는 데만 쓴다
+            last_work: _,
+            works,
+            order,
+        } = &state.factions[faction.index()];
         View {
             tick: state.tick,
             provinces,
@@ -260,10 +317,14 @@ impl View {
             divisions,
             armies,
             faction: FactionView {
-                potential,
-                gathered,
-                repaired,
-                wasted,
+                potential: *potential,
+                gathered: *gathered,
+                repaired: *repaired,
+                built: *built,
+                mustered: *mustered,
+                wasted: *wasted,
+                works: works.clone(),
+                order: order.clone(),
             },
         }
     }
