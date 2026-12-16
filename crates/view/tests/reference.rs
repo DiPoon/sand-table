@@ -19,7 +19,8 @@
 //! ```
 //!
 //! 해시는 글의 SHA-256 앞 8바이트를 16진수로 쓴 것이다. 글의 형식은 아래 `view_text`와
-//! `delta_text`가 정한다. 끝에는 자기 진영의 예비 병력의 줄(`f`)이 있다(델타에서는 바뀐 틱에만).
+//! `delta_text`가 정한다. 끝에는 철도의 줄(`t`)과 자기 진영의 장부의 줄(`f`)이
+//! 있다(델타에서는 바뀐 것만).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -29,13 +30,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use sim::codec::{Encoder, wait_code};
+use sim::codec::{Encoder, shortage_code, wait_code};
 use sim::testkit::Script;
 use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
 };
 use sim::{Engine, FactionId, World};
-use view::{ArmyView, Delta, DivisionView, ProvinceView, RemoveReason, View};
+use view::{
+    ArmyView, Delta, DivisionView, FactionView, ProvinceView, RailView, RemoveReason, View,
+};
 
 fn reference_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/views")
@@ -51,7 +54,43 @@ fn world_named(name: &str) -> World {
 fn province_line(text: &mut String, id: usize, p: &ProvinceView) {
     let controller = p.controller.map_or(0, FactionId::get);
     let (visible, in_battle) = (u8::from(p.visible), u8::from(p.in_battle));
-    writeln!(text, "p {id} {controller} {visible} {in_battle}").unwrap();
+    write!(
+        text,
+        "p {id} {controller} {visible} {in_battle} f{} h{}",
+        p.factory, p.hub
+    )
+    .unwrap();
+    if let Some(own) = &p.own {
+        write!(
+            text,
+            " own s{} l{} z{} g{} d{}",
+            own.stock,
+            own.load,
+            own.zone.map_or(-1, |p| i64::from(p.0)),
+            own.gathering,
+            own.delivery
+        )
+        .unwrap();
+    }
+    writeln!(text).unwrap();
+}
+
+fn rail_line(text: &mut String, r: &RailView) {
+    write!(text, "t {}-{} l{}", r.a.0, r.b.0, r.level).unwrap();
+    if let Some(flow) = r.flow {
+        write!(text, " {flow}").unwrap();
+    }
+    writeln!(text).unwrap();
+}
+
+fn faction_line(text: &mut String, f: &FactionView) {
+    let FactionView {
+        potential,
+        gathered,
+        repaired,
+        wasted,
+    } = f;
+    writeln!(text, "f p{potential} g{gathered} r{repaired} w{wasted}").unwrap();
 }
 
 fn division_line(text: &mut String, d: &DivisionView) {
@@ -71,9 +110,10 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} path{} army{} post{} plan{} halt{} from{}",
+            " own g{} u{} short{} path{} army{} post{} plan{} halt{} from{}",
             own.progress,
             own.supply,
+            shortage_code(own.shortage),
             path.join(","),
             own.army.map_or(0, |a| a.0),
             own.post.map_or(-1, |p| i64::from(p.0)),
@@ -134,8 +174,10 @@ fn view_text(view: &View) -> String {
     for a in &view.armies {
         army_line(&mut text, a);
     }
-    // 자기 진영의 예비 병력(m2-plan.md §8.2).
-    writeln!(text, "f r{}", view.faction.reserve).unwrap();
+    for r in &view.rails {
+        rail_line(&mut text, r);
+    }
+    faction_line(&mut text, &view.faction);
     text
 }
 
@@ -143,6 +185,9 @@ fn delta_text(delta: &Delta) -> String {
     let mut text = format!("tick {}\n", delta.tick);
     for update in &delta.provinces {
         province_line(&mut text, update.id.index(), &update.view);
+    }
+    for r in &delta.rails {
+        rail_line(&mut text, r);
     }
     for d in &delta.divisions {
         division_line(&mut text, d);
@@ -158,7 +203,7 @@ fn delta_text(delta: &Delta) -> String {
         army_line(&mut text, a);
     }
     if let Some(f) = &delta.faction {
-        writeln!(text, "f r{}", f.reserve).unwrap();
+        faction_line(&mut text, f);
     }
     text
 }

@@ -250,9 +250,6 @@ pub struct StaticData {
     /// faction ID = index + 1
     #[prost(message, repeated, tag="6")]
     pub factions: ::prost::alloc::vec::Vec<Faction>,
-    /// state ID = index + 1; 0 = none
-    #[prost(message, repeated, tag="7")]
-    pub states: ::prost::alloc::vec::Vec<State>,
     /// commander ID = index + 1; 0 = none
     #[prost(message, repeated, tag="8")]
     pub commanders: ::prost::alloc::vec::Vec<Commander>,
@@ -262,6 +259,23 @@ pub struct StaticData {
     /// present for maps with authoritative polygons
     #[prost(message, optional, tag="10")]
     pub geometry: ::core::option::Option<MapGeometry>,
+    #[prost(message, optional, tag="11")]
+    pub economy: ::core::option::Option<EconomyRules>,
+}
+/// What the levels of facilities are worth. Index = level - 1. Amounts are per
+/// tick unless noted, in thousandths of a product, as are all product amounts.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EconomyRules {
+    #[prost(int64, repeated, tag="1")]
+    pub factory_output: ::prost::alloc::vec::Vec<i64>,
+    /// not per tick
+    #[prost(int64, repeated, tag="2")]
+    pub hub_storage: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int64, repeated, tag="3")]
+    pub hub_throughput: ::prost::alloc::vec::Vec<i64>,
+    /// shared by both directions
+    #[prost(int64, repeated, tag="4")]
+    pub rail_capacity: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Point {
@@ -347,12 +361,6 @@ pub struct Province {
     pub x: i32,
     #[prost(int32, tag="5")]
     pub y: i32,
-    /// supply hub
-    #[prost(bool, tag="6")]
-    pub hub: bool,
-    /// state ID, 0 = none
-    #[prost(uint32, tag="7")]
-    pub state: u32,
     /// victory points
     #[prost(int32, tag="8")]
     pub vp: i32,
@@ -374,27 +382,6 @@ pub struct Edge {
     /// along the shared border: 0 = none, 1 = small, 2 = large
     #[prost(uint32, tag="4")]
     pub river: u32,
-    /// railway level, 0 = none
-    #[prost(uint32, tag="5")]
-    pub rail: u32,
-}
-/// A group of provinces with the industry and population of an area.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct State {
-    #[prost(string, tag="1")]
-    pub key: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub name: ::prost::alloc::string::String,
-    /// province ID
-    #[prost(uint32, tag="3")]
-    pub capital: u32,
-    #[prost(int64, tag="4")]
-    pub manpower: i64,
-    /// military factories
-    #[prost(int32, tag="5")]
-    pub factories: i32,
-    #[prost(int32, tag="6")]
-    pub infrastructure: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Faction {
@@ -418,6 +405,49 @@ pub struct ProvinceView {
     /// only meaningful when visible
     #[prost(bool, tag="4")]
     pub in_battle: bool,
+    /// level, public; 0 = none
+    #[prost(uint32, tag="5")]
+    pub factory: u32,
+    /// level, public; 0 = none
+    #[prost(uint32, tag="6")]
+    pub hub: u32,
+    /// only for provinces the viewer's faction controls
+    #[prost(message, optional, tag="7")]
+    pub own: ::core::option::Option<OwnProvince>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OwnProvince {
+    /// in the hub, thousandths of a product
+    #[prost(int64, tag="1")]
+    pub stock: i64,
+    /// throughput the hub used in the last tick
+    #[prost(int64, tag="2")]
+    pub load: i64,
+    /// The hub that gathers what this province makes. Absent when none does, so
+    /// province 0 is not mistaken for "none".
+    #[prost(uint32, optional, tag="3")]
+    pub zone: ::core::option::Option<u32>,
+    /// permille of its output that arrives there
+    #[prost(int32, tag="4")]
+    pub gathering: i32,
+    /// permille; the best efficiency a division here is supplied with, 0 = none
+    #[prost(int32, tag="5")]
+    pub delivery: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RailView {
+    /// a < b
+    #[prost(uint32, tag="1")]
+    pub a: u32,
+    #[prost(uint32, tag="2")]
+    pub b: u32,
+    /// public
+    #[prost(uint32, tag="3")]
+    pub level: u32,
+    /// Carried from a to b in the last tick, negative the other way. Present only
+    /// while the viewer's faction controls both ends.
+    #[prost(int64, optional, tag="4")]
+    pub flow: ::core::option::Option<i64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionView {
@@ -444,6 +474,7 @@ pub struct DivisionView {
     pub path: ::prost::alloc::vec::Vec<u32>,
     #[prost(int64, tag="11")]
     pub progress: i64,
+    /// permille; the best delivery efficiency it is within reach of
     #[prost(int32, tag="12")]
     pub supply: i32,
     /// army ID, 0 = none
@@ -463,6 +494,8 @@ pub struct DivisionView {
     /// control. Absent at home, so province 0 is not mistaken for "none".
     #[prost(uint32, optional, tag="19")]
     pub entered_from: ::core::option::Option<u32>,
+    #[prost(enumeration="Shortage", tag="20")]
+    pub shortage: i32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {
@@ -545,13 +578,25 @@ pub struct Snapshot {
     /// always set
     #[prost(message, optional, tag="5")]
     pub faction: ::core::option::Option<FactionView>,
+    #[prost(message, repeated, tag="6")]
+    pub rails: ::prost::alloc::vec::Vec<RailView>,
 }
-/// The viewer's own faction: its reserve, the strength it refills its divisions
-/// from once a day. Other factions' are never sent.
+/// The books of the viewer's own faction for the last tick, in thousandths of a
+/// product. Other factions' are never sent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FactionView {
-    #[prost(int64, tag="1")]
-    pub reserve: i64,
+    /// what its factories would make with all of them running
+    #[prost(int64, tag="2")]
+    pub potential: i64,
+    /// what arrived at its hubs
+    #[prost(int64, tag="3")]
+    pub gathered: i64,
+    /// spent on the strength of divisions
+    #[prost(int64, tag="4")]
+    pub repaired: i64,
+    /// lost for want of storage
+    #[prost(int64, tag="5")]
+    pub wasted: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovedDivision {
@@ -578,6 +623,9 @@ pub struct Delta {
     /// only when it changed; missing means unchanged
     #[prost(message, optional, tag="6")]
     pub faction: ::core::option::Option<FactionView>,
+    /// new or changed records; railways are never removed
+    #[prost(message, repeated, tag="7")]
+    pub rails: ::prost::alloc::vec::Vec<RailView>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {
@@ -651,6 +699,50 @@ impl TaskKind {
             "TASK_KIND_FRONT" => Some(Self::Front),
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            _ => None,
+        }
+    }
+}
+/// Why a division did not get all the products it needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Shortage {
+    Unspecified = 0,
+    /// no operating hub within reach: neither strength nor organization recovers
+    NoHub = 1,
+    /// the same, but only because of a battle at the hub or on the way
+    Severed = 2,
+    /// the hubs within reach, and those joined to them by rail, are empty
+    Stock = 3,
+    /// the hubs within reach cannot deliver more
+    Throughput = 4,
+    /// other hubs have stock, but the railways cannot carry more
+    Rail = 5,
+}
+impl Shortage {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SHORTAGE_UNSPECIFIED",
+            Self::NoHub => "SHORTAGE_NO_HUB",
+            Self::Severed => "SHORTAGE_SEVERED",
+            Self::Stock => "SHORTAGE_STOCK",
+            Self::Throughput => "SHORTAGE_THROUGHPUT",
+            Self::Rail => "SHORTAGE_RAIL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SHORTAGE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SHORTAGE_NO_HUB" => Some(Self::NoHub),
+            "SHORTAGE_SEVERED" => Some(Self::Severed),
+            "SHORTAGE_STOCK" => Some(Self::Stock),
+            "SHORTAGE_THROUGHPUT" => Some(Self::Throughput),
+            "SHORTAGE_RAIL" => Some(Self::Rail),
             _ => None,
         }
     }

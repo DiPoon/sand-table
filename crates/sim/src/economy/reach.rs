@@ -105,9 +105,10 @@ impl Reach {
 
     /// 칸의 생산품이 모이는 허브와 집결 효율(‰). 모일 곳이 없거나 효율이 0이면 `None`이고,
     /// 그 칸은 어느 스테이트에도 들지 않는다.
-    pub fn state_of(&self, world: &World, province: ProvinceId) -> Option<(ProvinceId, i64)> {
+    pub fn state_of(&self, world: &World, province: ProvinceId) -> Option<(ProvinceId, i32)> {
         let nearest = self.nearest(province)?;
         let efficiency = EconomyRules::efficiency(&world.rules.economy.gathering, nearest.hops);
+        let efficiency = i32::try_from(efficiency).expect("효율은 1000 이하다");
         (efficiency > 0).then_some((nearest.hub, efficiency))
     }
 

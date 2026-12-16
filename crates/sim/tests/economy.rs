@@ -118,7 +118,7 @@ impl Game {
     }
 
     /// 칸의 생산품이 모이는 허브와 효율.
-    fn zone(&self, side_index: usize, at: usize) -> Option<(usize, i64)> {
+    fn zone(&self, side_index: usize, at: usize) -> Option<(usize, i32)> {
         let world = self.engine.world();
         let reach = Reach::now(world, &self.state, side(side_index));
         let (hub, efficiency) = reach.state_of(world, p(at))?;
@@ -163,7 +163,7 @@ fn output_follows_level_and_gathering_follows_hops() {
         g.step();
         let book = &g.state.factions[0];
         assert_eq!(book.potential, 12 * PRODUCT);
-        assert_eq!(book.gathered, 12 * PRODUCT * percent / 100, "{hops} hops");
+        assert_eq!(book.gathered, 120 * i64::from(percent), "{hops} hops");
         assert_eq!(g.state.provinces[0].stock, book.gathered);
         let zone = (percent > 0).then_some((0, percent * 10));
         assert_eq!(g.zone(0, hops), zone, "효율이 0이면 미소속이다");

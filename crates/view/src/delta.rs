@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use sim::{Death, DivisionId, ProvinceId};
 
-use crate::view::{ArmyView, DivisionView, FactionView, ProvinceView, View};
+use crate::view::{ArmyView, DivisionView, FactionView, ProvinceView, RailView, View};
 
 /// 한 틱의 뷰를 다음 틱의 뷰로 바꾸는 차이.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,13 +14,15 @@ pub struct Delta {
     pub tick: u64,
     /// 값이 바뀐 프로빈스. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceUpdate>,
+    /// 새로 놓였거나 값이 바뀐 철도. `(a, b)` 순. 철도는 사라지지 않는다.
+    pub rails: Vec<RailView>,
     /// 새로 보이거나 값이 바뀐 사단. 레코드를 통째로 싣는다. 사단 번호 순.
     pub divisions: Vec<DivisionView>,
     /// 뷰에서 사라진 사단. 사단 번호 순.
     pub removed: Vec<Removed>,
     /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순. 군은 사라지지 않는다.
     pub armies: Vec<ArmyView>,
-    /// 자기 진영의 예비 병력. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
+    /// 자기 진영의 경제 장부. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
     pub faction: Option<FactionView>,
 }
 
@@ -68,6 +70,18 @@ impl Delta {
                 id: ProvinceId::from_index(index),
                 view,
             })
+            .collect();
+
+        let rails = current
+            .rails
+            .iter()
+            .filter(|rail| {
+                previous
+                    .rails
+                    .binary_search_by_key(&(rail.a, rail.b), |r| (r.a, r.b))
+                    .map_or(true, |i| previous.rails[i] != **rail)
+            })
+            .copied()
             .collect();
 
         let mut divisions = Vec::new();
@@ -121,6 +135,7 @@ impl Delta {
         Delta {
             tick: current.tick,
             provinces,
+            rails,
             divisions,
             removed,
             armies,
@@ -166,6 +181,15 @@ impl View {
         self.tick = delta.tick;
         for update in &delta.provinces {
             self.provinces[update.id.index()] = update.view;
+        }
+        for new in &delta.rails {
+            let at = self
+                .rails
+                .binary_search_by_key(&(new.a, new.b), |r| (r.a, r.b));
+            match at {
+                Ok(index) => self.rails[index] = *new,
+                Err(index) => self.rails.insert(index, *new),
+            }
         }
         self.divisions
             .retain(|d| !delta.removed.iter().any(|r| r.division == d.id));

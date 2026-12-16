@@ -18,7 +18,7 @@ use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use proto::convert::{delta_from_message, view_from_message};
 use proto::pb;
-use sim::{FactionId, ProvinceId};
+use sim::{FactionId, PRODUCT, ProvinceId};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_tungstenite::tungstenite::Message;
 use view::{DivisionView, RemoveReason, View};
@@ -101,7 +101,20 @@ impl Client {
             view.tick,
             self.faction(self.faction)
         );
-        println!("  reserve {}", view.faction.reserve);
+        let stock: i64 = view
+            .provinces
+            .iter()
+            .filter_map(|p| p.own)
+            .map(|own| own.stock)
+            .sum();
+        println!(
+            "  products {}, gathered {} of {} a tick, {} spent on strength, {} wasted",
+            stock / PRODUCT,
+            view.faction.gathered / PRODUCT,
+            view.faction.potential / PRODUCT,
+            view.faction.repaired / PRODUCT,
+            view.faction.wasted / PRODUCT
+        );
         for (i, p) in view.provinces.iter().enumerate() {
             let id = ProvinceId::from_index(i);
             let mut mark = String::new();

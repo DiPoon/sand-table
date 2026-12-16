@@ -358,8 +358,13 @@ async fn a_whole_match_over_the_wire() {
             .filter(|d| d.faction.get() != 1)
             .all(|d| d.own.is_none())
     );
-    // 예비 병력은 자기 진영의 것만 온다(m2-plan.md §8.1). 샘플은 진영마다 7,200이다.
-    assert_eq!(view.faction.reserve, 7200);
+    // 허브의 재고는 자기 것만 온다(economy.md §10). 샘플의 허브는 절반이 차 있다.
+    let stock = |key: &str| {
+        let province = &view.provinces[usize::try_from(a.province(key)).unwrap()];
+        (province.hub, province.own.map(|own| own.stock))
+    };
+    assert_eq!(stock("p02"), (2, Some(3_000_000)));
+    assert_eq!(stock("p15"), (2, None));
 
     // 잡힌 진영에는 토큰 없이 들어갈 수 없다.
     let mut c = Player::dial(&url, "azure", "").await;

@@ -16,12 +16,12 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Halt, Mission, Order, ProvinceId, Task, UnitTypeId,
-    Wait,
+    ArmyId, CommanderId, DivisionId, FactionId, Halt, Mission, Order, ProvinceId, Shortage, Task,
+    UnitTypeId, Wait,
 };
 use view::{
-    ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
-    RemoveReason, Removed, View,
+    ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
+    ProvinceView, RailView, RemoveReason, Removed, View,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -38,6 +38,11 @@ fn division(id: u32, own: bool) -> DivisionView {
             path: vec![ProvinceId(7), ProvinceId(8)],
             progress: 9,
             supply: 10,
+            shortage: Some(if id.is_multiple_of(2) {
+                Shortage::Rail
+            } else {
+                Shortage::NoHub
+            }),
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
@@ -88,6 +93,36 @@ fn province(controller: u8) -> ProvinceView {
         controller: FactionId::new(controller),
         visible: true,
         in_battle: true,
+        factory: 9,
+        hub: 4,
+        // 프로빈스 0의 허브에 모이는 것과 모이지 않는 것이 와이어에서 갈린다.
+        own: (controller > 0).then_some(OwnProvince {
+            stock: 1_234_567,
+            load: 765,
+            zone: (controller == 1).then_some(ProvinceId(0)),
+            gathering: 750,
+            delivery: 500,
+        }),
+    }
+}
+
+fn rails() -> Vec<RailView> {
+    let rail = |b, flow| RailView {
+        a: ProvinceId(0),
+        b: ProvinceId(b),
+        level: 3,
+        flow,
+    };
+    // 나르지 않는 것(0)과 볼 수 없는 것(없음)이 갈린다.
+    vec![rail(1, Some(-4_321)), rail(2, Some(0)), rail(3, None)]
+}
+
+fn books(n: i64) -> FactionView {
+    FactionView {
+        potential: 4 * n,
+        gathered: 3 * n,
+        repaired: 2 * n,
+        wasted: n,
     }
 }
 
@@ -98,7 +133,8 @@ fn a_view_survives_the_wire() {
         provinces: vec![province(1), province(0), province(2)],
         divisions: vec![division(12, true), division(13, false)],
         armies: vec![army(32, None), army(33, Some(Wait::NoPath))],
-        faction: FactionView { reserve: 35 },
+        rails: rails(),
+        faction: books(35),
     };
     let bytes = snapshot_message(&view).encode_to_vec();
     let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
@@ -146,10 +182,11 @@ fn a_delta_survives_the_wire() {
             },
         ],
         armies: vec![army(34, Some(Wait::NoDivisions))],
-        faction: Some(FactionView { reserve: 36 }),
+        rails: rails(),
+        faction: Some(books(36)),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
-    // 예비 병력이 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
+    // 장부가 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
     let quiet = Delta {
         faction: None,
         ..delta
@@ -158,7 +195,7 @@ fn a_delta_survives_the_wire() {
     assert!(message.faction.is_none());
     assert_eq!(delta_from_message(&message).unwrap(), quiet);
     let empty = Delta {
-        faction: Some(FactionView { reserve: 0 }),
+        faction: Some(books(0)),
         ..quiet
     };
     let message = delta_message(&empty);
@@ -173,12 +210,13 @@ fn a_foreign_division_carries_no_private_fields() {
         provinces: Vec::new(),
         divisions: vec![division(1, false)],
         armies: Vec::new(),
-        faction: FactionView { reserve: 1 },
+        rails: Vec::new(),
+        faction: books(1),
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(d.halt == 0 && d.entered_from.is_none());
+    assert!(d.halt == 0 && d.entered_from.is_none() && d.shortage == 0);
 }
 
 #[test]
@@ -393,7 +431,7 @@ fn operation_codes_agree_with_the_schema() {
     }
 }
 
-/// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.
+/// 정적 데이터: 간선은 한 번씩, 수도의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -421,7 +459,12 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.provinces.len(), world.provinces.len());
     assert_eq!(message.terrains.len(), world.terrains.len());
     assert_eq!(message.unit_types.len(), world.unit_types.len());
-    assert_eq!(message.states.len(), world.regions.len());
+    let economy = message.economy.as_ref().unwrap();
+    let rules = &world.rules.economy;
+    assert_eq!(economy.factory_output, rules.factory_output);
+    assert_eq!(economy.hub_storage, rules.hub_storage);
+    assert_eq!(economy.hub_throughput, rules.hub_throughput);
+    assert_eq!(economy.rail_capacity, rules.rail_capacity);
     assert_eq!(message.factions.len(), world.factions.len());
     // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
     let commanders: Vec<(&str, i64)> = message
@@ -439,7 +482,7 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.edges.len() * 2, edge_ends);
     assert!(message.edges.iter().all(|e| e.a < e.b));
     assert!(message.edges.iter().any(|e| e.river != 0));
-    // 강과 철도의 번호가 제 값인지, 간선마다 대조한다(작은 강 1, 큰 강 2, 없음 0).
+    // 강의 번호가 제 값인지, 간선마다 대조한다(작은 강 1, 큰 강 2, 없음 0).
     let (mut small, mut large) = (0, 0);
     for wire in &message.edges {
         let edge = world
@@ -451,7 +494,6 @@ fn the_static_data_of_the_generated_map() {
             Some(sim::River::Large) => 2,
         };
         assert_eq!(wire.river, river, "river of {}-{}", wire.a, wire.b);
-        assert_eq!(wire.rail, edge.rail.map_or(0, u32::from));
         assert_eq!(wire.distance, edge.distance);
         match river {
             1 => small += 1,
@@ -463,7 +505,6 @@ fn the_static_data_of_the_generated_map() {
         small > 0 && large > 0,
         "both river sizes appear: {small} small, {large} large"
     );
-    assert!(message.edges.iter().any(|e| e.rail != 0));
 
     for (faction, wire) in world.factions.iter().zip(&message.factions) {
         let capital = faction.capital.unwrap();
@@ -472,31 +513,20 @@ fn the_static_data_of_the_generated_map() {
     for (index, province) in world.provinces.iter().enumerate() {
         let wire = &message.provinces[index];
         assert_eq!(wire.key, province.key);
-        assert_eq!(
-            wire.state,
-            province.region.map_or(0, |r| u32::from(r.get()))
-        );
         assert_eq!(wire.vp, province.victory_points);
-    }
-    for (region, wire) in world.regions.iter().zip(&message.states) {
-        assert_eq!(wire.capital, region.capital.0);
-        assert_eq!(wire.manpower, region.manpower);
     }
 }
 
-/// 주도 수도도 없는 세계(격자)는 주를 보내지 않고, 수도는 0("없음")이다. 수도가 프로빈스 0이면
+/// 수도가 없는 세계(격자)에서 수도는 0("없음")이다. 수도가 프로빈스 0이면
 /// 와이어에는 1이 간다: 0은 "없음"의 자리라서 번호에 1을 더해 보낸다(`proto/sandtable/v1/sandtable.proto`).
 #[test]
-fn the_static_data_without_states_or_capitals() {
+fn the_static_data_without_capitals() {
     let mut world = sim::testkit::grid(4, 3, 2, 4);
-    assert!(world.regions.is_empty());
     let message = static_data(&world);
-    assert!(message.states.is_empty());
     assert!(message.geometry.is_none());
     assert!(message.provinces.iter().all(|p| p.polygon.is_empty()));
     assert_eq!(message.factions.len(), 2);
     assert!(message.factions.iter().all(|f| f.capital == 0));
-    assert!(message.provinces.iter().all(|p| p.state == 0));
 
     world.factions[0].capital = Some(ProvinceId(0));
     world.factions[1].capital = Some(ProvinceId(7));

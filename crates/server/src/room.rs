@@ -327,6 +327,15 @@ impl Room {
             self.send_to_client(client, message);
         }
         self.queued_per_faction.fill(0);
+        // 분배 계산이 한도를 넘었다(economy.md §6). 판은 대체 답으로 이어 가지만 있어서는 안 되는
+        // 일이므로 남긴다.
+        for faction in &result.approximated {
+            tracing::warn!(
+                tick = self.state.tick,
+                faction = faction.get(),
+                "the distribution of products fell back to a simpler plan"
+            );
+        }
 
         if let Some(storage) = &mut self.storage {
             storage.after_step(&self.state)?;

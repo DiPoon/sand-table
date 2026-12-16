@@ -215,7 +215,7 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     // 다른 데이터로는 복구하지 않는다.
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let mut world = data::load(&data, "sample").unwrap();
-    world.rules.attrition += 1;
+    world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
         id: "m".into(),
         world,

@@ -38,7 +38,7 @@ fn snapshot_plus_deltas_equals_the_view() {
             .collect();
         let mut last = client.clone();
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
-        let mut saw_reserve_change = false;
+        let mut saw_rail_change = false;
         for _ in 0..1500 {
             let commands = script.commands(&state, 30);
             let result = engine.step(&mut state, &commands);
@@ -51,7 +51,7 @@ fn snapshot_plus_deltas_equals_the_view() {
                         RemoveReason::OutOfSight => saw_out_of_sight = true,
                     }
                 }
-                saw_reserve_change |= delta.faction.is_some();
+                saw_rail_change |= !delta.rails.is_empty();
                 client[i].apply(&delta);
                 assert_eq!(
                     client[i],
@@ -68,37 +68,52 @@ fn snapshot_plus_deltas_equals_the_view() {
             "{name}: the run did not show both reasons (destroyed {saw_destroyed}, \
              out of sight {saw_out_of_sight})"
         );
-        // 샘플의 진영에는 예비 병력이 있어 증원으로 준다. 격자의 진영에는 없다.
-        assert_eq!(saw_reserve_change, name == "sample", "{name}");
+        assert!(saw_rail_change, "{name}: no railway ever carried anything");
     }
 }
 
-/// 예비 병력은 자기 진영의 것만 실린다(m2-plan.md §8.1). 두 진영의 값을 처음부터 다르게 두어,
-/// 다른 진영의 값이 실리면 바로 드러나게 한다.
+/// 시설의 레벨은 모두에게 보이고, 재고와 분배와 스테이트와 장부와 철도의 흐름은 자기 것만
+/// 보인다(economy.md §10). 시야 안이어도 그렇다.
 #[test]
-fn the_reserve_is_only_for_the_owner() {
+fn stocks_flows_and_books_are_only_for_the_owner() {
     let world = sample();
     let ids = factions(&world);
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
-    state.factions[1].reserve = 5000;
-    let mut changed = false;
+    let (mut own_flow, mut own_stock, mut watched) = (false, false, false);
     for _ in 0..300 {
         let commands = script.commands(&state, 30);
         engine.step(&mut state, &commands);
         for &faction in &ids {
             let view = View::build(engine.world(), &state, faction);
-            let reserve = state.factions[faction.index()].reserve;
-            assert_eq!(view.faction, FactionView { reserve });
-            assert_ne!(
-                state.factions[0].reserve, state.factions[1].reserve,
-                "the two reserves must differ for this test to mean anything"
+            let book = &state.factions[faction.index()];
+            assert_eq!(
+                (view.faction.gathered, view.faction.repaired),
+                (book.gathered, book.repaired)
             );
-            changed |= reserve != 7200 && reserve != 5000;
+            for (seen, province) in view.provinces.iter().zip(&state.provinces) {
+                assert_eq!((seen.hub, seen.factory), (province.hub, province.factory));
+                let ours = province.controller == Some(faction);
+                assert_eq!(
+                    seen.own.map(|own| own.stock),
+                    ours.then_some(province.stock)
+                );
+                own_stock |= ours && province.stock > 0;
+                watched |= !ours && seen.visible && province.stock > 0;
+            }
+            for (seen, rail) in view.rails.iter().zip(&state.rails) {
+                assert_eq!((seen.a, seen.b, seen.level), (rail.a, rail.b, rail.level));
+                let ours = [rail.a, rail.b].map(|p| state.controller(p) == Some(faction));
+                assert_eq!(seen.flow, (ours == [true; 2]).then_some(rail.flow));
+                own_flow |= seen.flow.is_some_and(|flow| flow != 0);
+            }
         }
     }
-    assert!(changed, "no reserve was ever used");
+    assert!(
+        own_flow && own_stock && watched,
+        "the run showed too little"
+    );
 }
 
 /// 접경에서 전선을 정하고, 그 너머의 적지 섬멸과 한 칸의 점령을 예약한다.
@@ -355,6 +370,7 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             path: Vec::new(),
             progress: 0,
             supply: 0,
+            shortage: None,
             army: None,
             post: None,
             planning: 0,
@@ -429,26 +445,40 @@ fn a_death_out_of_sight_is_not_revealed() {
             controller: FactionId::new(1),
             visible: true,
             in_battle: false,
+            factory: 0,
+            hub: 0,
+            own: None,
         },
         ProvinceView {
             controller: FactionId::new(2),
             visible: false,
             in_battle: false,
+            factory: 0,
+            hub: 0,
+            own: None,
         },
     ];
+    let faction = FactionView {
+        potential: 0,
+        gathered: 0,
+        repaired: 0,
+        wasted: 0,
+    };
     let before = View {
         tick: 1,
+        rails: Vec::new(),
         provinces: provinces.clone(),
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
         armies: Vec::new(),
-        faction: FactionView { reserve: 0 },
+        faction: faction.clone(),
     };
     let after = View {
         tick: 2,
+        rails: Vec::new(),
         provinces,
         divisions: Vec::new(),
         armies: Vec::new(),
-        faction: FactionView { reserve: 0 },
+        faction,
     };
     let death = |id, location| Death {
         division: DivisionId(id),
