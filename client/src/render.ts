@@ -685,15 +685,17 @@ export class Renderer {
       const fit = Math.floor((cell * 0.92 + gap) / (w + gap));
       const site = geo.sites[prov];
       const s = cam.toScreen(site);
-      // Attackers stand apart from the defenders, on the side they came in from.
-      const attackers = list.filter((d) => store.attacks(d));
-      const defenders = list.filter((d) => !store.attacks(d));
+      // While they fight, those that came in stand apart from the province's own, on the side
+      // they came from. One that retreats stays with its side.
+      const owner = store.provinces[prov]?.controller;
+      const attackers = list.filter((d) => d.faction !== owner);
+      const defenders = list.filter((d) => d.faction === owner);
       const ways = attackers.filter((d) => d.enteredFrom >= 0).map((d) => {
         const { crossing } = movementRoute(geo.sites, d.enteredFrom, [prov], segments);
         return (crossing ?? geo.sites[d.enteredFrom]).y - site.y;
       });
       const at = battleRows(h, FIGHT_GAP, ways);
-      const rows = attackers.length && defenders.length
+      const rows = list.some((d) => store.attacks(d)) && defenders.length
         ? [{ list: defenders, dy: at.defend }, { list: attackers, dy: at.attack }]
         : [{ list, dy: 0 }];
       if (rows.length > 1) fights.push({ x: s.x, from: s.y + Math.sign(at.attack) * FIGHT_GAP / 2, to: s.y - Math.sign(at.attack) * FIGHT_GAP / 2 });

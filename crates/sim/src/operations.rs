@@ -207,17 +207,17 @@ pub(crate) fn forget(division: &mut Division) {
 
 /// 이동이나 전투의 중단으로 경로와 함께 그 근거도 사라진다.
 ///
-/// 적 칸에 들어가 있는 사단은 서 있을 수 없으므로 스스로 물러난다. 길은 이동 단계가 정한다.
-/// 이미 물러나는 중이면 하던 걸음을 잇는다.
+/// 적 칸에 들어가 있는 사단은 서 있을 수 없으므로 스스로 물러난다. 이미 걸어 나오고 있으면
+/// (적 칸에서는 아군 칸으로만 나설 수 있다) 어느 명령으로 나섰든 그 걸음을 잇고, 아니면
+/// 이동 단계가 길을 정한다.
 pub(crate) fn stop(division: &mut Division) {
-    if division.entry.is_some() && division.assignment == Assignment::Withdraw {
+    forget(division);
+    if division.entry.is_none() {
+        crate::engine::apply_move(division, Default::default());
         return;
     }
-    forget(division);
-    crate::engine::apply_move(division, Default::default());
-    if division.entry.is_some() {
-        division.assignment = Assignment::Withdraw;
-    }
+    division.assignment = Assignment::Withdraw;
+    division.path.truncate(usize::from(division.progress > 0));
 }
 
 /// 계획 보너스를 쓰는 중인가(rules.md §9.6). 소모의 조건은 이 함수 하나에 둔다.

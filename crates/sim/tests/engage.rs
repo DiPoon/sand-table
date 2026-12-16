@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use sim::testkit::{Script, add_army, add_division, armor, grid, sample_commanders};
 use sim::{
     ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Order, ProvinceId,
-    Role, State, Task, Wait, World,
+    Role, SplitMix64, State, Task, Wait, World,
 };
 
 const A: ArmyId = ArmyId(1);
@@ -242,6 +242,65 @@ fn resuming_before_it_has_left_keeps_the_division_in_the_fight() {
     let d = g.d(1);
     assert_eq!((d.assignment, d.post), (Assignment::Occupy, Some(p(3))));
     assert!(d.path.is_empty() && d.progress == 0 && d.role == Some(Role::Front));
+}
+
+/// 이미 걸어 나오던 사단은 그 명령이 취소돼도 걸어온 만큼을 잃지 않는다.
+#[test]
+fn cancelling_the_order_it_leaves_by_keeps_the_way_already_walked() {
+    let mut world = line(6, &[(0, 2), (1, 3)]);
+    world.unit_types[0].attack = 6;
+    let mut g = Game::new(world);
+    g.operate(Task::Occupy(vec![p(2), p(3)]));
+    g.until("싸움", |s| s.provinces[3].in_battle);
+    let back = Order::MoveArmy {
+        army: A,
+        destination: p(0),
+    };
+    g.step(&[give(0, back)]);
+    while g.d(1).progress < 32_000 {
+        g.step(&[]);
+    }
+    g.step(&[give(0, Order::CancelOrders { army: A })]);
+    assert_eq!(g.d(1).assignment, Assignment::Withdraw);
+    assert_eq!((g.d(1).progress, g.d(1).path.len()), (36_000, 1));
+    g.step(&[]);
+    assert_eq!(g.d(1).location, p(2));
+    g.step(&[]);
+    assert!(g.d(1).path.is_empty());
+}
+
+/// 물러나라는 아군 칸까지 아군 땅이 이어지지 않아도, 이웃한 아군 칸으로 먼저 나온다. 목적지가
+/// 싸우는 칸의 너머에만 있으면 남아 싸운다.
+#[test]
+fn an_order_home_leaves_by_the_nearest_friendly_province() {
+    // 0 1 2 3 4
+    // 5 6 7 8 9   아군은 0, 4, 5. 0에서 1로 들어가 싸운다.
+    for detour in [true, false] {
+        let mut world = grid(5, if detour { 2 } else { 1 }, 2, 0);
+        world.initial_control.fill(Some(side(1)));
+        for mine in [0, 4, 5]
+            .into_iter()
+            .filter(|&at| at < world.provinces.len())
+        {
+            world.initial_control[mine] = Some(side(0));
+        }
+        world.rules.attrition = 0;
+        world.unit_types[0].attack = 1;
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 1, None);
+        let mut g = Game::new(world);
+        g.step(&[go(0, 1, 1)]);
+        g.until("싸움", |s| s.provinces[1].in_battle);
+        g.step(&[go(0, 1, 4)]);
+        let path: Vec<_> = g.d(1).path.iter().map(|p| p.0).collect();
+        let want: &[u32] = if detour {
+            &[0, 5, 6, 7, 2, 3, 4]
+        } else {
+            &[2, 3, 4]
+        };
+        assert_eq!(path, want);
+        assert_eq!(g.d(1).progress > 0, detour);
+    }
 }
 
 /// 스스로 물러날 때 떠나온 칸을 이미 빼앗겼으면 다른 아군 칸으로 간다. 갈 곳이 없으면 그
@@ -655,95 +714,215 @@ struct Track {
     crossed: Option<(ProvinceId, ProvinceId)>,
 }
 
-/// 무작위 판에서 이슈의 "끝난 조건"을 센다. 자리를 맞바꾼 적대 사단, 방어 측이 있는 칸의 통제자
-/// 변경, 두 전투에 함께 든 사단이 모두 0이다.
-///
-/// 앞의 둘은 엔진의 규칙을 다시 적지 않고 틱의 앞뒤 위치만으로 센다. 두 전투는 사단이 한 틱에
-/// 피해를 주고받는 상대가 모두 자기가 선 칸에 있는지로 본다: 싸우는 사단이 선 칸에는 전투가
-/// 벌어지고 있고 적이 함께 있다.
-#[test]
-fn random_games_never_swap_never_flip_a_defended_province() {
-    let worlds = [grid(12, 8, 3, 20), sim::testkit::mixed_grid()];
-    let (mut swapped, mut flipped, mut elsewhere) = (0, 0, 0);
-    let (mut crossings, mut captures, mut fights, mut opposed) = (0, 0, 0, 0);
-    for (world, seed) in worlds.iter().flat_map(|w| [(w, 1), (w, 2), (w, 3)]) {
-        let mut script = Script::new(world, seed + 10);
-        let mut g = Game::new(world.clone());
-        g.state.seed = seed;
-        let mut tracks: BTreeMap<DivisionId, Track> = BTreeMap::new();
-        for _ in 0..1500 {
-            let before = g.state.clone();
-            let commands = script.commands(&before, 30);
-            g.engine.step(&mut g.state, &commands);
-            let now = &g.state;
-            now.check(world).expect("유효한 상태");
-            opposed += now
-                .halts(world)
-                .iter()
-                .filter(|h| **h == Some(Halt::Opposed))
-                .count();
+/// 무작위 판에서 이슈의 "끝난 조건"을 센다. 앞의 셋이 모두 0이어야 한다.
+#[derive(Default)]
+struct Tally {
+    /// 자리를 맞바꾼 적대 사단.
+    swapped: usize,
+    /// 방어 측이 남은 칸의 통제자 변경.
+    flipped: usize,
+    /// 선 칸에 전투나 적이 없는데 전투에 든 사단. 사단은 선 칸에서만 싸우므로, 이것이 0이면
+    /// 두 전투에 함께 든 사단도 없다.
+    elsewhere: usize,
+    crossings: usize,
+    captures: usize,
+    fights: usize,
+    opposed: usize,
+    tracks: BTreeMap<DivisionId, Track>,
+}
 
-            let mut crossed = Vec::new();
-            for old in &before.divisions {
-                let Some(d) = now.division(old.id) else {
-                    tracks.remove(&old.id);
+impl Tally {
+    /// 한 틱의 앞뒤를 본다. 앞의 둘은 엔진의 규칙을 다시 적지 않고 위치와 통제자만으로 센다.
+    fn watch(&mut self, world: &World, before: &State, now: &State) {
+        now.check(world).expect("유효한 상태");
+        let halts = now.halts(world);
+        self.opposed += halts.iter().filter(|h| **h == Some(Halt::Opposed)).count();
+
+        let mut crossed = Vec::new();
+        for old in &before.divisions {
+            let Some(d) = now.division(old.id) else {
+                self.tracks.remove(&old.id);
+                continue;
+            };
+            let track = self.tracks.entry(d.id).or_insert(Track {
+                at: old.location,
+                crossed: None,
+            });
+            if d.location != track.at {
+                let edge = (track.at, d.location);
+                *track = Track {
+                    at: d.location,
+                    crossed: Some(edge),
+                };
+                // 조직력이 남은 사단만 본다. 후퇴하던 사단은 닿은 틱에 후퇴가 풀린다.
+                if !old.retreating && old.org > 0 {
+                    crossed.push((old, edge));
+                }
+            }
+        }
+        for &(d, (from, to)) in &crossed {
+            self.crossings += 1;
+            for other in &before.divisions {
+                if other.faction == d.faction || other.retreating {
+                    continue;
+                }
+                let Some(other_now) = now.division(other.id) else {
                     continue;
                 };
-                let track = tracks.entry(d.id).or_insert(Track {
-                    at: old.location,
-                    crossed: None,
-                });
-                if d.location != track.at {
-                    let edge = (track.at, d.location);
-                    *track = Track {
-                        at: d.location,
-                        crossed: Some(edge),
-                    };
-                    // 조직력이 남은 사단만 본다. 후퇴하던 사단은 닿은 틱에 후퇴가 풀린다.
-                    if !old.retreating && old.org > 0 {
-                        crossed.push((old, edge));
-                    }
-                }
+                // 방금 떠나온 칸에, 같은 변을 반대로 건너온 적이 있으면 맞바꾼 것이다.
+                // 예전에 건너와 이미 그 칸의 주인이 된 적은 지나친 상대가 아니다.
+                let there = self.tracks[&other.id];
+                let passed = there.at == from && there.crossed == Some((to, from));
+                let recent = other.location == to || other.entry.is_some();
+                self.swapped += usize::from(passed && recent && !other_now.retreating);
             }
-            for &(d, (from, to)) in &crossed {
-                crossings += 1;
-                for other in &before.divisions {
-                    let alive = now.division(other.id).is_some();
-                    if other.faction == d.faction || other.retreating || !alive {
-                        continue;
-                    }
-                    // 방금 떠나온 칸에, 같은 변을 반대로 건너온 적이 있으면 맞바꾼 것이다.
-                    // 예전에 건너와 이미 그 칸의 주인이 된 적은 지나친 상대가 아니다.
-                    let there = tracks[&other.id];
-                    let passed = there.at == from && there.crossed == Some((to, from));
-                    let held = now.division(other.id).is_some_and(|o| !o.retreating);
-                    let was_there = other.location == to || other.entry.is_some();
-                    swapped += usize::from(passed && held && was_there);
-                }
+        }
+        for (at, (old, new)) in before.provinces.iter().zip(&now.provinces).enumerate() {
+            if old.controller == new.controller {
+                continue;
             }
-            for (at, (old, new)) in before.provinces.iter().zip(&now.provinces).enumerate() {
-                let at = ProvinceId::from_index(at);
-                if old.controller == new.controller {
-                    continue;
-                }
-                captures += 1;
-                // 통제자가 바뀐 칸에 옛 주인의, 후퇴하지 않는 사단이 남아 있으면 안 된다.
-                let defended = now.divisions.iter().any(|d| {
-                    d.location == at && !d.retreating && Some(d.faction) == old.controller
-                });
-                flipped += usize::from(defended);
-            }
-            for d in now.divisions.iter().filter(|d| d.role.is_some()) {
-                fights += 1;
-                let enemy = now.divisions.iter().any(|e| {
-                    e.location == d.location && e.faction != d.faction && e.role.is_some()
-                });
-                let here = now.provinces[d.location.index()].in_battle && enemy;
-                elsewhere += usize::from(!here || d.retreating);
+            self.captures += 1;
+            // 통제자가 바뀐 칸에 옛 주인의, 후퇴하지 않는 사단이 남아 있으면 안 된다.
+            let defended = now.divisions.iter().any(|d| {
+                d.location.index() == at && !d.retreating && Some(d.faction) == old.controller
+            });
+            self.flipped += usize::from(defended);
+        }
+        for d in now.divisions.iter().filter(|d| d.role.is_some()) {
+            self.fights += 1;
+            let enemy = now
+                .divisions
+                .iter()
+                .any(|e| e.location == d.location && e.faction != d.faction && e.role.is_some());
+            let here = now.provinces[d.location.index()].in_battle && enemy;
+            self.elsewhere += usize::from(!here || d.retreating);
+        }
+    }
+
+    fn passes(&self) {
+        let broken = (self.swapped, self.flipped, self.elsewhere);
+        assert_eq!(broken, (0, 0, 0));
+        // 볼 것이 있는 판이어야 한다.
+        let seen = (self.crossings, self.captures, self.fights, self.opposed);
+        assert!(
+            seen.0 > 5000 && seen.1 > 1000 && seen.2 > 5000 && seen.3 > 100,
+            "{seen:?}"
+        );
+    }
+}
+
+/// 사단에 직접 내린 무작위 이동.
+#[test]
+fn random_moves_never_swap_never_flip_a_defended_province() {
+    let mut tally = Tally::default();
+    for world in [grid(12, 8, 3, 20), sim::testkit::mixed_grid()] {
+        for seed in [1, 2, 3] {
+            let mut script = Script::new(&world, seed + 10);
+            let mut g = Game::new(world.clone());
+            g.state.seed = seed;
+            tally.tracks.clear();
+            for _ in 0..1500 {
+                let before = g.state.clone();
+                let commands = script.commands(&before, 30);
+                g.engine.step(&mut g.state, &commands);
+                tally.watch(&world, &before, &g.state);
             }
         }
     }
-    assert_eq!((swapped, flipped, elsewhere), (0, 0, 0));
-    // 볼 것이 있는 판이어야 한다.
-    assert!(crossings > 5000 && captures > 1000 && fights > 5000 && opposed > 100);
+    tally.passes();
+}
+
+/// 군단과 야전군의 작전, 우클릭, 중지와 취소, 사단의 직접 이동을 섞은 무작위 명령.
+fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Command> {
+    let mut out = Vec::new();
+    let mut roll = |n: usize| {
+        let n = u64::try_from(n).expect("작은 수");
+        usize::try_from(rng.below(n)).expect("작은 수")
+    };
+    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
+    for a in state.armies.iter().filter(|a| !a.dissolved) {
+        if roll(40) != 0 {
+            continue;
+        }
+        let (army, faction) = (a.id, a.faction);
+        let point = ProvinceId::from_index(roll(world.provinces.len()));
+        let order_id = a.last_order_id + 1;
+        // 칠한 곳: 고른 칸과 그 둘레.
+        let mut area: Vec<_> = world.province(point).edges.iter().map(|e| e.to).collect();
+        area.push(point);
+        area.sort_unstable();
+        let task = match roll(3) {
+            0 => Some(Task::Occupy(area)),
+            1 => Some(Task::Front(point)),
+            _ => Task::destroy(world, &control, faction, point),
+        };
+        let order = match roll(8) {
+            0 => Order::Stop { army },
+            1 => Order::CancelOrders { army },
+            2 => Order::MoveArmy {
+                army,
+                destination: point,
+            },
+            3 if a.field => Order::DisbandField { army },
+            3 => Order::CreateField { army },
+            _ => match task {
+                Some(task) => Order::Queue {
+                    army,
+                    order_id,
+                    task,
+                },
+                None => continue,
+            },
+        };
+        out.push(Command { faction, order });
+        out.push(Command {
+            faction,
+            order: Order::Start { army },
+        });
+    }
+    for d in &state.divisions {
+        if roll(300) == 0 {
+            out.push(Command {
+                faction: d.faction,
+                order: Order::Move {
+                    division: d.id,
+                    destination: ProvinceId::from_index(roll(world.provinces.len())),
+                },
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn random_operations_never_swap_never_flip_a_defended_province() {
+    let mut tally = Tally::default();
+    let mut world = grid(12, 8, 3, 20);
+    world.commanders = sample_commanders();
+    world.rules.operations.order_delay = 1;
+    // 격자에는 예비 병력이 없어 판이 빨리 식는다. 오래 싸우게 넉넉히 준다.
+    for faction in &mut world.factions {
+        faction.reserve = 1_000_000;
+    }
+    for army in 0..6 {
+        let id = add_army(&mut world, army / 2, "A");
+        for (i, d) in world.initial_divisions.iter_mut().enumerate() {
+            if d.faction.index() == army / 2 && i % 2 == army % 2 {
+                d.army = Some(id);
+            }
+        }
+    }
+    for seed in 1..=8 {
+        let mut rng = SplitMix64::new(seed);
+        let mut g = Game::new(world.clone());
+        g.state.seed = seed;
+        tally.tracks.clear();
+        for _ in 0..1000 {
+            let before = g.state.clone();
+            let commands = random_orders(&mut rng, &world, &before);
+            g.engine.step(&mut g.state, &commands);
+            tally.watch(&world, &before, &g.state);
+        }
+    }
+    tally.passes();
 }

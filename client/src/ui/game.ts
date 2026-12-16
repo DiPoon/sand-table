@@ -360,8 +360,15 @@ export class Game {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
       const fighting = this.store.attacks(d);
-      const dest = fighting && d.post < 0 ? this.store.wayOut(d) : d.province;
-      if (dest === undefined || (fighting && d.post >= 0)) continue;
+      if (fighting && d.post >= 0) {
+        this.toasts.show(S.armySentIt(d.name));
+        continue;
+      }
+      const dest = fighting ? this.store.wayOut(d) : d.province;
+      if (dest === undefined) {
+        this.toasts.show(S.noWayOut(d.name));
+        continue;
+      }
       const seq = this.session.move(id, dest);
       if (!seq) {
         this.toasts.show(S.conn.closed, "error");

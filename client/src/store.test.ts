@@ -293,6 +293,7 @@ describe("Store", () => {
     expect(store.attacks(defender)).toBe(false);
     expect(store.attacks({ ...inside, retreating: true })).toBe(false);
     expect(store.wayOut(inside)).toBe(0);
+    expect(store.wayOut({ ...inside, enteredFrom: -1 })).toBe(0); // the only other province we hold
     expect(store.wayOut(d)).toBeUndefined();
     hold(12n, 1); // the 1st won: the province is ours, and the other one attacks
     expect(store.attacks(inside)).toBe(false);

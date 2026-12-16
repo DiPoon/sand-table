@@ -85,7 +85,7 @@ export class InfoPanel {
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
     if (d.own) {
       this.row(t, S.supply, `${Math.round(d.supply / 10)}%`);
-      const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : S.holding;
+      const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
       this.row(t, S.army, army ? army.name : S.noArmy);
@@ -101,7 +101,8 @@ export class InfoPanel {
         const here = this.provName(store, d.province);
         const next = d.path.at(0);
         const leaving = next !== undefined && store.provinces[next]?.controller === d.faction;
-        state.push(leaving ? S.withdrawing(here, this.provName(store, next)) : S.attacking(here));
+        if (next === undefined) state.push(S.attacking(here));
+        else state.push((leaving ? S.withdrawing : S.attackingThrough)(here, this.provName(store, next)));
       }
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
@@ -168,7 +169,9 @@ export class InfoPanel {
       const ul = el("ul", "divlist", this.root);
       for (const d of divs) this.divisionItem(store, ul, d);
     };
-    list(attackers.length ? S.defenders : S.divisionsHere, here.filter((d) => !store.attacks(d)));
+    if (attackers.length === 0) return list(S.divisionsHere, here);
+    list(S.defenders, here.filter((d) => !d.retreating && !store.attacks(d)));
     list(S.attackers, attackers);
+    list(S.retreating, here.filter((d) => d.retreating));
   }
 }

@@ -570,13 +570,20 @@ export class Store {
   }
 
   /**
-   * Where a division fighting in enemy land pulls out to: the province it came
-   * from, or another one its faction holds next to it when that one is lost.
+   * Where a division fighting in enemy land pulls out to, as the server picks
+   * it for a paused operation: on along its way out if it is walking already,
+   * else the province it came from, else the cheapest one its faction holds
+   * next to it with no enemy in it.
    */
   wayOut(d: Division): number | undefined {
+    const st = this.static;
     const ours = (p: number) => this.provinces[p]?.controller === d.faction;
-    if (!this.attacks(d)) return undefined;
+    if (!st || !this.attacks(d)) return undefined;
+    if (d.progress > 0 && d.path.length > 0 && ours(d.path[0])) return d.path[0];
     if (d.enteredFrom >= 0 && ours(d.enteredFrom)) return d.enteredFrom;
-    return this.static?.neighbours[d.province].find(ours);
+    const cost = (p: number) => st.edgeCost(d.province, p) ?? Infinity;
+    return st.neighbours[d.province]
+      .filter((p) => ours(p) && this.divisionsIn(p).every((e) => e.faction === d.faction || e.retreating))
+      .sort((p, q) => cost(p) - cost(q) || p - q)[0];
   }
 }
