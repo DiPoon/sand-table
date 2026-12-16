@@ -225,7 +225,8 @@ fn mainland(c: &mut Criterion) {
         longest.1
     );
 
-    let check = commands
+    // 아래에서 첫 명령(번호 1)을 등록한 뒤에 검증하므로, 같은 작전을 다음 번호로 붙인다.
+    let mut check = commands
         .iter()
         .find(|c| {
             matches!(
@@ -238,6 +239,9 @@ fn mainland(c: &mut Criterion) {
         })
         .expect("위에서 바꾼 명령이 있다")
         .clone();
+    if let Order::Queue { order_id, .. } = &mut check.order {
+        *order_id = 2;
+    }
     let mut start = start;
     assert!(
         engine
