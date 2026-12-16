@@ -64,8 +64,34 @@ canvas.map {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 
+.panel [hidden] {
+  display: none;
+}
+.division-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.assign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  color: var(--muted);
+}
+.assign select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  font: inherit;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid #4b5969;
+  border-radius: 5px;
+}
 .panel .cancel-orders {
-  margin-top: 8px;
   padding: 5px 9px;
   border-radius: 5px;
 }
@@ -853,12 +879,13 @@ canvas.map.drawing {
   gap: 6px;
 }
 .army-cards {
+  align-items: stretch;
   flex: none;
   max-width: 100%;
   overflow-x: auto;
   padding: 2px;
 }
-.armybar:has(.army.selected) .army-cards {
+.armybar:has(.selected) .army-cards {
   max-width: min(50%, calc(100% - 584px));
 }
 .army {
@@ -873,9 +900,91 @@ canvas.map.drawing {
   border-left: 4px solid var(--army);
   font-size: 12px;
 }
+/* A field army is the frame around the cards of its corps. */
+.field-frame {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #66727f;
+  border-radius: 8px;
+  background: #1a2028;
+}
 .army.field-army {
-  border-left-style: double;
-  border-left-width: 7px;
+  min-width: 104px;
+  border-color: transparent;
+  background: transparent;
+}
+.army.field-army:hover {
+  background: #28323d;
+}
+.field-frame.selected {
+  border-color: var(--army);
+  box-shadow: 0 0 0 1px var(--army);
+  background: #25303c;
+}
+.field-frame.drop {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.field-empty {
+  display: none;
+  align-self: center;
+  padding: 0 10px 0 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-frame.empty {
+  border-style: dashed;
+}
+.field-frame.empty .field-empty {
+  display: block;
+}
+.army-strength {
+  font-size: 11px;
+  color: #b8c4d0;
+}
+.army.under-selected,
+.army.picked {
+  border-color: var(--army);
+  background: #18212b;
+}
+.army.picked {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+/* Its own orders come before those of the field army. */
+.army.own-orders {
+  border-top-style: dashed;
+  border-right-style: dashed;
+  border-bottom-style: dashed;
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.army-own {
+  font-size: 11px;
+  color: var(--accent);
+}
+.army.founding {
+  border-style: dashed;
+  border-color: var(--muted);
+  border-radius: 6px;
+  color: var(--muted);
+}
+.army.dragging {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.army-number {
+  margin-right: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: #bac5cf;
+  border: 1px solid #576471;
+  border-radius: 3px;
 }
 .army.selected {
   border-color: var(--army);
@@ -1084,7 +1193,7 @@ canvas.map.drawing {
   }
 }
 @media (max-width: 940px) {
-  .armybar:has(.army.selected) .army-cards {
+  .armybar:has(.selected) .army-cards {
     max-width: 100%;
   }
   .army-actions {

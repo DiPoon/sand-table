@@ -141,8 +141,8 @@ export class Session {
   }
 
   /** Sends MoveDivision with the next client_seq. Returns the seq, or 0 if not sent. */
-  move(division: number, destination: number): number {
-    return this.command({ case: "moveDivision", value: { divisionId: division, destination } });
+  move(division: number, destination: number, append = false): number {
+    return this.command({ case: "moveDivision", value: { divisionId: division, destination, append } });
   }
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */

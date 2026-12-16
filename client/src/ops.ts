@@ -3,7 +3,10 @@
 
 import { areaHash, checkTask, designate, sorted } from "./area";
 import { type Command, type MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
-import type { Army, Mission, StaticInfo, Store, Task } from "./store";
+import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
+
+/** Corps of a faction, as many as there are number keys. The server has the same limit. */
+export const MAX_CORPS = 9;
 
 export type Tool = "front" | "occupy" | "destroy" | "sector";
 
@@ -32,7 +35,8 @@ export type ArmyCommand =
   | { case: "startOperations"; value: { armyId: number } }
   | { case: "stopOperations"; value: { armyId: number } }
   | { case: "cancelOrders"; value: { armyId: number } }
-  | { case: "moveArmy"; value: { armyId: number; destination: number } }
+  | { case: "moveArmy"; value: { armyId: number; destination: number; append?: boolean } }
+  | { case: "assignDivisions"; value: { divisionIds: number[]; armyId: number; newCorps: boolean } }
   | { case: "setCommander"; value: { armyId: number; commander: number } }
   | { case: "createField"; value: { armyId: number } }
   | { case: "disbandField"; value: { armyId: number } }
@@ -45,8 +49,13 @@ interface Pending {
   applyTick: number; // -1 until accepted
 }
 
+/** Where a corps the server has not numbered yet will stand: the fourth is -4. */
+const unnumbered = (number: number) => -number;
+
 export class Plans {
   private pending = new Map<number, Pending>();
+  /** Divisions for corps that are still being founded, by the number of the corps. */
+  private joining: { number: number; divisionIds: number[] }[] = [];
 
   readonly #store: Store;
 
@@ -57,6 +66,7 @@ export class Plans {
   /** The welcome lists accepted orders in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
+    this.joining = [];
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
       if (!cmd.case || cmd.case === "moveDivision") continue;
@@ -88,7 +98,45 @@ export class Plans {
   }
 
   rejected(seq: number): boolean {
+    const cmd = this.pending.get(seq)?.cmd;
+    if (cmd?.case === "assignDivisions" && cmd.value.newCorps) this.joining = [];
     return this.pending.delete(seq);
+  }
+
+  /** How many corps are ordered but not founded yet. */
+  founding(): number {
+    let n = 0;
+    for (const { cmd } of this.pending.values()) if (cmd.case === "assignDivisions" && cmd.value.newCorps) n++;
+    return n;
+  }
+
+  /** Send divisions to a corps once the server has founded it. */
+  joinLater(number: number, divisionIds: number[]) {
+    this.joining.push({ number, divisionIds });
+  }
+
+  /** Takes the divisions whose corps the server has founded by now. */
+  founded(): { armyId: number; divisionIds: number[] }[] {
+    const corps = this.#store.corps();
+    const due = this.joining.filter(({ number }) => number <= corps.length);
+    this.joining = this.joining.filter((j) => !due.includes(j));
+    return due.map(({ number, divisionIds }) => ({ armyId: corps[number - 1].id, divisionIds }));
+  }
+
+  /**
+   * The corps a division will be in once the orders sent are applied, 0 for
+   * none. A corps the server has not founded yet is minus its number to be.
+   */
+  corpsOf(d: Division): number {
+    let corps = d.army;
+    let number = this.#store.corps().length;
+    for (const { cmd } of this.pending.values()) {
+      if (cmd.case !== "assignDivisions") continue;
+      if (cmd.value.newCorps) number++;
+      if (cmd.value.divisionIds.includes(d.id)) corps = cmd.value.newCorps ? unnumbered(number) : cmd.value.armyId;
+    }
+    for (const j of this.joining) if (j.divisionIds.includes(d.id)) corps = unnumbered(j.number);
+    return corps;
   }
 
   reached(tick: number) {
@@ -104,6 +152,7 @@ export class Plans {
   orders(army: Army): Army {
     let out = army;
     for (const { cmd, mission } of this.pending.values()) {
+      if (cmd.case === "assignDivisions") continue;
       const detached = cmd.case === "disbandField" && cmd.value.armyId === out.parent;
       const reassigned = cmd.case === "setCommander" && cmd.value.commander && cmd.value.commander === out.commander;
       const leaving = cmd.case === "attachCorps" && out.field && cmd.value.field !== army.id &&
@@ -141,6 +190,7 @@ export class Plans {
           } else if (index < 0) {
             if (!out.queue.length) {
               out.destination = undefined;
+              out.waypoints = [];
               if (!blocked(out)) out.wait = Wait.START;
             }
             out.queue.push(mission);
@@ -166,6 +216,10 @@ export class Plans {
           clearOrders(out);
           break;
         case "moveArmy":
+          if (cmd.value.append && out.destination !== undefined) {
+            out.waypoints = withStop([out.destination, ...out.waypoints], cmd.value.destination).slice(1);
+            break;
+          }
           clearOrders(out);
           out.destination = cmd.value.destination;
           break;
@@ -204,9 +258,40 @@ function clearOrders(army: Army) {
   army.wait = Wait.UNSPECIFIED;
   army.readyTick = 0;
   army.destination = undefined;
+  army.waypoints = [];
   army.pins = [];
   army.sectors = [];
   army.sweepLost = false;
+}
+
+/** The stops with one more at the end, unless it is the last one already. */
+function withStop(stops: number[], to: number): number[] {
+  return stops.at(-1) === to ? stops : [...stops, to];
+}
+
+/** A move of a division sent but not applied yet. */
+export interface Move {
+  division: number;
+  dest: number;
+  append: boolean;
+}
+
+/**
+ * Where its direct orders take a division, in turn: the end of its path, what
+ * is queued after it, and the moves sent but not applied yet. Empty without a
+ * direct order. A division its corps sends somewhere has a post instead.
+ */
+export function stopsOf(store: Store, d: Division, moves: Iterable<Move> = []): number[] {
+  let stops: number[] = [];
+  if (!d.retreating && d.post < 0) {
+    const fighting = !d.path.length && store.attacks(d);
+    stops = [...(fighting ? [d.province] : d.path.slice(-1)), ...d.waypoints];
+  }
+  for (const m of moves) {
+    if (m.division !== d.id) continue;
+    stops = m.append && stops.length ? withStop(stops, m.dest) : m.dest === d.province && !store.attacks(d) ? [] : [m.dest];
+  }
+  return stops;
 }
 
 /** One occupation brush or eraser pass, starting from the existing selection. */

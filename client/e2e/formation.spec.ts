@@ -1,0 +1,291 @@
+// Corps, queued moves and field armies, all through the player's controls:
+// divisions picked with Ctrl go to a corps by the list or the number keys,
+// right clicks with Shift queue up, and a field army is the frame around the
+// cards of its corps. Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { advance, clickCell, join, pause, settled } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8099", viewport: { width: 1280, height: 760 } });
+
+const card = (page: Page, number: number) =>
+  page.locator(".army:not(.field-army)", { has: page.locator(".army-number", { hasText: new RegExp(`^${number}$`) }) });
+const provinceId = (page: Page, key: string) =>
+  page.evaluate((key) => window.sandtable.store.static!.provinces.findIndex((p) => p.key === key), key);
+
+async function clickDivision(page: Page, name: string, modifiers: ("Control" | "Shift")[] = []) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  const at = await page.evaluate((name) => {
+    const g = window.sandtable;
+    return g.counterOf(g.store.divisions.find((d) => d.own && d.name === name)!.id);
+  }, name);
+  for (const m of modifiers) await page.keyboard.down(m);
+  await page.mouse.click(at!.x, at!.y);
+  for (const m of modifiers) await page.keyboard.up(m);
+}
+
+const selected = (page: Page) =>
+  page.evaluate(() => [...window.sandtable.selected].map((id) => window.sandtable.store.division(id)!.name).sort());
+
+/** The number of the corps a division is in by the server's word, 0 for none. */
+const corpsOf = (page: Page, name: string) =>
+  page.evaluate((name) => {
+    const s = window.sandtable.store;
+    return s.corpsNumber(s.divisions.find((d) => d.name === name)!.army);
+  }, name);
+
+async function rightClick(page: Page, key: string, shift = false) {
+  if (shift) await page.keyboard.down("Shift");
+  await clickCell(page, await provinceId(page, key), "right");
+  if (shift) await page.keyboard.up("Shift");
+}
+
+/** Every text the map draws in one frame. */
+const drawnTexts = (page: Page) =>
+  page.evaluate(() => {
+    const g = window.sandtable as any;
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const texts: string[] = [];
+    proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number) {
+      texts.push(text);
+      fillText.call(this, text, x, y);
+    };
+    try {
+      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+    }
+    return texts;
+  });
+
+async function shot(page: Page, name: string) {
+  await page.mouse.move(5, 5);
+  await page.waitForFunction(() => window.sandtable.drawn);
+  await page.screenshot({ path: `test-results/screens/formation-${name}.png` });
+}
+
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, name?: string) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  if (name) await page.screenshot({ path: `test-results/screens/formation-${name}.png` });
+  await page.mouse.up();
+}
+
+async function middle(locator: ReturnType<Page["locator"]>) {
+  const b = (await locator.boundingBox())!;
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+/** The spot between the right edge of the last card and the edge of the window, outside every frame. */
+async function beside(page: Page) {
+  const b = (await page.locator(".armybar").boundingBox())!;
+  return { x: b.x + b.width - 12, y: b.y + 12 };
+}
+
+test("corps by list and by key, queued moves, and field armies as frames", async ({ context }) => {
+  const a = await context.newPage();
+  const b = await context.newPage();
+  await join(a, "alice", "azure");
+  await join(b, "bob", "crimson");
+  await a.locator(".lobby button.primary").click();
+  await expect(a.locator(".lobby")).toBeHidden();
+  if (await a.locator(".pause").getAttribute("data-paused") === "false") await pause(a);
+  await settled(b);
+
+  await test.step("plus and minus change the speed, for the host only", async () => {
+    await a.keyboard.press("+");
+    await expect(a.locator(".speed.active")).toHaveText("2");
+    for (let k = 0; k < 4; k++) await a.keyboard.press("=");
+    await expect(a.locator(".speed.active")).toHaveText("5");
+    await a.keyboard.press("-");
+    await expect(a.locator(".speed.active")).toHaveText("4");
+    await a.keyboard.press("+");
+    await expect(b.locator(".speed.active")).toHaveText("5");
+    await b.keyboard.press("-");
+    await expect(b.locator(".toast")).toContainText("호스트만");
+    await expect(b.locator(".speed.active")).toHaveText("5");
+  });
+
+  await test.step("Ctrl and Shift clicks pick divisions together, and take them out again", async () => {
+    await clickDivision(a, "2nd Infantry");
+    await clickDivision(a, "3rd Infantry", ["Control"]);
+    await clickDivision(a, "2nd Armored", ["Shift"]);
+    expect(await selected(a)).toEqual(["2nd Armored", "2nd Infantry", "3rd Infantry"]);
+    await clickDivision(a, "2nd Armored", ["Control"]);
+    expect(await selected(a)).toEqual(["2nd Infantry", "3rd Infantry"]);
+    await expect(a.locator(".panel h2")).toHaveText("사단 2개 선택");
+  });
+
+  await test.step("the panel puts them in a new corps; the cards count them at once", async () => {
+    await expect(card(a, 1)).toContainText("사단 9");
+    await a.getByLabel("군단 배치").selectOption("new");
+    await expect(card(a, 1)).toContainText("사단 7");
+    await expect(a.locator(".army.founding")).toContainText("사단 2");
+    await shot(a, "1-new-corps-ordered");
+    await advance(a);
+    await expect(card(a, 2)).toContainText("2nd Corps");
+    await expect(card(a, 2)).toContainText("사단 2");
+    await expect(card(a, 2)).toContainText("군단장 없음");
+    await expect(a.locator(".army.founding")).toHaveCount(0);
+    expect(await corpsOf(a, "3rd Infantry")).toBe(2);
+    await shot(a, "1-new-corps");
+  });
+
+  await test.step("Ctrl and a digit fill a corps, or found the next one; the digit alone selects it", async () => {
+    await clickDivision(a, "2nd Armored");
+    await a.keyboard.press("Control+2");
+    await expect(card(a, 2)).toContainText("사단 3");
+    await clickDivision(a, "4th Infantry");
+    await clickDivision(a, "2nd Breakthrough", ["Control"]);
+    await a.keyboard.press("Control+7"); // there is no 7th yet: the next one is the 3rd
+    await expect(a.locator(".army.founding")).toContainText("3");
+    await clickDivision(a, "3rd Armored");
+    await a.keyboard.press("Control+3"); // joins the corps that is being founded
+    await expect(a.locator(".army.founding")).toContainText("사단 3");
+    await advance(a, 4);
+    await expect(card(a, 3)).toContainText("사단 3");
+    await expect(card(a, 1)).toContainText("사단 3");
+    expect(await corpsOf(a, "3rd Armored")).toBe(3);
+    await a.keyboard.press("3");
+    await expect(card(a, 3)).toHaveAttribute("aria-pressed", "true");
+    await shot(a, "1-by-number");
+    await a.keyboard.press("9");
+    await expect(a.locator(".toast").last()).toContainText("9번 군단이 없습니다");
+  });
+
+  await test.step("a division can leave its corps, and nobody else learns of any of it", async () => {
+    await clickDivision(a, "3rd Armored");
+    await a.getByLabel("군단 배치").selectOption("0");
+    await advance(a);
+    expect(await corpsOf(a, "3rd Armored")).toBe(0);
+    await expect(a.locator(".panel dd", { hasText: "군단 없음" })).toBeVisible();
+    await expect(card(a, 3)).toContainText("사단 2");
+    await settled(b);
+    const seen = await b.evaluate(() => {
+      const s = window.sandtable.store;
+      return { corps: s.corps().length, armies: s.divisions.filter((d) => !d.own).map((d) => d.army) };
+    });
+    expect(seen.corps).toBe(1);
+    expect(new Set(seen.armies)).toEqual(new Set([0]));
+    await clickDivision(a, "3rd Armored");
+    await a.keyboard.press("Control+3");
+    await advance(a);
+  });
+
+  await test.step("right clicks with Shift queue up and show their numbers; the division goes round by itself", async () => {
+    await clickDivision(a, "1st Armored");
+    await rightClick(a, "a05");
+    await rightClick(a, "b05", true);
+    await rightClick(a, "b06", true);
+    for (const n of ["1", "2", "3"]) expect(await drawnTexts(a)).toContain(n);
+    await shot(a, "2-queued-while-paused");
+    await advance(a);
+    const stops = await Promise.all(["b05", "b06"].map((key) => provinceId(a, key)));
+    const division = () => a.evaluate(() => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!);
+    expect(await division()).toMatchObject({ waypoints: stops, path: [await provinceId(a, "a05")] });
+    await expect(a.locator(".panel dt", { hasText: "목적지" }).locator("+ dd")).toContainText(" → ");
+    await shot(a, "2-queued");
+    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[0]);
+    await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[1]);
+    await pause(a);
+    // A plain right click replaces the queue, and S drops all of it.
+    await rightClick(a, "a05");
+    await rightClick(a, "a04", true);
+    await rightClick(a, "c05");
+    await advance(a);
+    expect(await division()).toMatchObject({ waypoints: [] });
+    expect((await division()).path.at(-1)).toBe(await provinceId(a, "c05"));
+    await rightClick(a, "a05", true);
+    await a.keyboard.press("s");
+    await advance(a);
+    expect(await division()).toMatchObject({ waypoints: [], path: [] });
+  });
+
+  await test.step("an army queues its goals in the same way", async () => {
+    await a.keyboard.press("2");
+    await rightClick(a, "b05");
+    await rightClick(a, "b04", true);
+    expect(await drawnTexts(a)).toContain("2");
+    await expect(a.locator(".order-summary")).toContainText(" → ");
+    await advance(a);
+    await shot(a, "2-army-queue");
+    const army = () => a.evaluate(() => window.sandtable.store.corps()[1]);
+    expect(await army()).toMatchObject({ destination: await provinceId(a, "b05"), waypoints: [await provinceId(a, "b04")] });
+    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.waitForFunction((p) => window.sandtable.store.corps()[1].destination === p, await provinceId(a, "b04"));
+    await a.waitForFunction(() => window.sandtable.store.corps()[1].destination === undefined);
+    await pause(a);
+  });
+
+  const frame = a.locator(".field-frame");
+  await test.step("several corps picked with Ctrl become one field army: a frame around their cards", async () => {
+    await a.keyboard.press("Escape");
+    await card(a, 1).click();
+    await card(a, 2).click({ modifiers: ["Control"] });
+    await expect(a.locator(".create-field")).toHaveText("군단 2개로 야전군 생성");
+    await a.locator(".create-field").click();
+    await advance(a, 4);
+    await expect(frame).toHaveCount(1);
+    await expect(frame.locator(".army-name").first()).toHaveText("제1야전군");
+    await expect(frame.locator(".army-strength")).toHaveText("군단 2 · 사단 6");
+    await expect(frame.locator(".army:not(.field-army)")).toHaveCount(2);
+    await shot(a, "3-field-army");
+  });
+
+  await test.step("its head selects it with everything in it; a card inside selects that corps alone", async () => {
+    await frame.locator(".field-army").click();
+    await expect(frame).toHaveClass(/(^| )selected/);
+    await expect(frame.locator(".under-selected")).toHaveCount(2);
+    await shot(a, "3-field-army-selected");
+    await card(a, 2).click();
+    await expect(frame).not.toHaveClass(/(^| )selected/);
+    await expect(card(a, 2)).toHaveClass(/(^| )selected/);
+    await expect(card(a, 1)).not.toHaveClass(/selected/);
+  });
+
+  await test.step("cards are dragged into the frame and out of it, and keep their numbers", async () => {
+    await drag(a, await middle(card(a, 3)), await middle(frame.locator(".field-army")), "3-dragging");
+    await advance(a);
+    await expect(frame.locator(".army:not(.field-army)")).toHaveCount(3);
+    await drag(a, await middle(card(a, 1)), await beside(a));
+    await advance(a);
+    await expect(frame.locator(".army:not(.field-army)")).toHaveCount(2);
+    await expect(frame.locator(".army-number")).toHaveText(["2", "3"]);
+    expect(await a.evaluate(() => window.sandtable.store.corps()[0].parent)).toBe(0);
+  });
+
+  await test.step("a corps with orders of its own stands out from those that follow the field army", async () => {
+    await frame.locator(".field-army").click();
+    await a.keyboard.press("f");
+    await clickCell(a, await provinceId(a, "c07"));
+    await a.locator(".attack").click();
+    await a.keyboard.press("3");
+    await rightClick(a, "c05");
+    await advance(a, 6);
+    await expect(card(a, 3)).toHaveClass(/own-orders/);
+    await expect(card(a, 3)).toContainText("독자 명령");
+    await expect(card(a, 2)).not.toHaveClass(/own-orders/);
+    await expect(card(a, 2)).toContainText("야전군 작전");
+    await shot(a, "3-own-orders");
+  });
+
+  await test.step("an empty field army stays as a frame until it is disbanded", async () => {
+    for (const n of [2, 3]) {
+      await a.keyboard.press(String(n));
+      await a.getByLabel("소속 야전군").selectOption("0");
+    }
+    await advance(a);
+    await expect(frame).toHaveClass(/empty/);
+    await expect(frame).toContainText("군단을 끌어다 놓으면 편입됩니다");
+    await shot(a, "3-empty-field-army");
+    await frame.locator(".field-army").click();
+    await a.locator(".disband-field").click();
+    await advance(a);
+    await expect(frame).toHaveCount(0);
+    await expect(a.locator(".army-number")).toHaveText(["1", "2", "3"]);
+  });
+});

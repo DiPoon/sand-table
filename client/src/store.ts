@@ -280,6 +280,7 @@ export interface Division {
   // Own divisions only; empty or zero for others.
   own: boolean;
   path: number[]; // remaining provinces, path[0] is the next one
+  waypoints: number[]; // where a direct order takes it next, in turn
   progress: number;
   supply: number; // permille; the best efficiency a hub supplies it with, 0 = none reaches it
   shortage: Shortage; // why it did not get all the products it needed
@@ -317,6 +318,7 @@ export interface Army {
   dissolved: boolean;
   parent: number; // field army, 0 = independent
   destination?: number; // direct movement, separate from the mission queue
+  waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
@@ -379,6 +381,7 @@ function divisionFrom(d: DivisionView): Division {
     retreating: d.retreating,
     own: d.own,
     path: [...d.path],
+    waypoints: [...d.waypoints],
     progress: Number(d.progress),
     supply: d.supply,
     shortage: d.shortage,
@@ -409,6 +412,7 @@ function armyFrom(a: ArmyView): Army {
     dissolved: a.dissolved,
     parent: a.parent,
     destination: a.destination,
+    waypoints: [...a.waypoints],
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
@@ -574,6 +578,16 @@ export class Store {
 
   army(id: number): Army | undefined {
     return this.armies.find((a) => a.id === id);
+  }
+
+  /** The player's corps in the order they were founded. The first nine keys select them. */
+  corps(): Army[] {
+    return this.armies.filter((a) => !a.field && !a.dissolved);
+  }
+
+  /** The number of a corps on its card, from 1, or 0 for anything else. It never changes: corps are not dissolved. */
+  corpsNumber(id: number): number {
+    return this.corps().findIndex((a) => a.id === id) + 1;
   }
 
   /** Own divisions of an army that are still alive. */

@@ -198,7 +198,7 @@ test.describe.serial("web client", () => {
     expect(await g<number[]>(page, "g.store.division(2).path")).toEqual([]);
     await setPaused(page, false);
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.path[0] === p, greyhaven);
-    await page.keyboard.press("5");
+    await page.locator(".speed", { hasText: "5" }).click();
     await expect(page.locator(".speed.active")).toHaveText("5");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.province === p, greyhaven, { timeout: 30_000 });
     await expect(page.locator(".panel")).toContainText("Greyhaven");

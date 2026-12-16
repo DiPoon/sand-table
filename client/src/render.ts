@@ -20,7 +20,7 @@ import {
 import { BAR_FRAME, facilityLayout, facilityRow, HALO, ICON_LINE, markerDrop, markerLayout, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
 import { whole } from "./ui/dom";
-import { independent, orderMarkers, unmanned } from "./ops";
+import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -68,11 +68,13 @@ const ZONE_WIDTH = 2;
 // Railways on the economy map, by what the player can do with them.
 const RAIL_COLORS = { open: "#2b6b4c", idle: "#5b534a", full: "#e2571e", cut: "#a3262b" };
 
-// Army colours by army ID. They stand out on any faction's fill and differ from the red of attacks.
-const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff"];
+// Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
+const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff", "#e0b07a"];
+const FIELD_COLOR = "#cdd7e2";
 
-export function armyColor(id: number): string {
-  return ARMY_COLORS[(Math.max(1, id) - 1) % ARMY_COLORS.length];
+/** The colour of a corps, by its number. Field armies share one: their corps show in their own. */
+export function armyColor(store: Store, id: number): string {
+  return ARMY_COLORS[store.corpsNumber(id) - 1] ?? FIELD_COLOR;
 }
 
 export function factionColor(id: number): string {
@@ -212,11 +214,13 @@ export interface Highlight {
   /** Selected divisions. */
   selected: ReadonlySet<number>;
   /** Destinations of orders sent but not yet in the view: acknowledged with a ring, not a path. */
-  pending: readonly number[];
+  pending: readonly Move[];
   mode: MapMode;
   /** Own armies, with any outstanding orders applied only to this overlay. */
   armies: readonly Army[];
   army: number;
+  /** Corps picked together, to make a field army of them. */
+  picked: ReadonlySet<number>;
   /** The hovered or painted mission. index is the order it would replace, or -1. */
   stroke: { mission: Mission | null; invalid: boolean; index: number } | null;
 }
@@ -452,7 +456,7 @@ export class Renderer {
     const battles = this.drawBattles(store, cam, now);
     this.drawMarkers(store, cam, hl.mode);
     this.drawLabels(store, cam);
-    this.drawPending(cam, hl.pending);
+    this.drawPending(cam, new Set(hl.pending.map((m) => m.dest)));
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
     if (hl.mode === "economy") this.drawFacilities(store, cam);
@@ -468,16 +472,19 @@ export class Renderer {
       if (hl.army && !selected) continue;
       c.save();
       if (!selected) c.globalAlpha = 0.75;
-      if (army.destination !== undefined) this.drawPending(cam, [army.destination]);
+      if (army.destination !== undefined) {
+        this.drawPending(cam, [army.destination, ...army.waypoints]);
+        this.drawLegs(cam, [army.destination, ...army.waypoints], armyColor(store, army.id), selected);
+      }
       const hidden = selected && hl.stroke && !hl.stroke.invalid ? hl.stroke.index : -1;
-      const tint = (i: number) => selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(army.id);
+      const tint = (i: number) => selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(store, army.id);
       // Draw the current order over queued areas, then draw the numbers above both.
       for (let i = (selected ? army.queue.length : Math.min(1, army.queue.length)) - 1; i >= 0; i--) {
         if (i === hidden) continue;
         const mission = army.queue[i];
         const color = tint(i);
         if (mission.kind === MissionKind.FRONT) {
-          this.drawFront(cam, mission.borders, color, selected ? 5 : 3, i > 0,
+          this.drawFront(store, cam, mission.borders, color, selected ? 5 : 3, i > 0,
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
         } else {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
@@ -494,7 +501,7 @@ export class Renderer {
     if (hl.stroke) {
       const { mission, invalid } = hl.stroke;
       if (invalid || !mission) this.markCells(cam, [hl.hover], "#ff4d40", 0.44, 2);
-      else if (mission.kind === MissionKind.FRONT) this.drawFront(cam, mission.borders, "#ffffff", 3, false);
+      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission.borders, "#ffffff", 3, false);
       else {
         if (mission.territory.length) this.markCells(cam, mission.territory, "#ffffff", 0.12, 0);
         this.markCells(cam, mission.targets, "#ffffff", 0.27, 2);
@@ -502,11 +509,45 @@ export class Renderer {
     }
   }
 
+  /** Dashed lines between the stops of a direct order, and their numbers if it is selected. The route is only found when a leg begins. */
+  private drawLegs(cam: Camera, stops: readonly number[], color: string, numbered: boolean, from?: Point) {
+    const c = this.ctx;
+    const points = stops.map((p) => cam.toScreen(this.geo!.sites[p]));
+    if (from) points.unshift(from);
+    if (points.length > 1) {
+      c.save();
+      c.lineCap = "round";
+      c.beginPath();
+      points.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+      c.strokeStyle = "rgba(15, 18, 24, 0.55)";
+      c.lineWidth = numbered ? 4 : 3;
+      c.stroke();
+      c.setLineDash([2, 6]);
+      c.strokeStyle = color;
+      c.lineWidth = numbered ? 2.5 : 1.5;
+      c.stroke();
+      c.restore();
+    }
+    if (numbered && stops.length > 1) {
+      const at = new Map<number, number[]>();
+      stops.forEach((p, i) => at.set(p, [...(at.get(p) ?? []), i + 1]));
+      for (const [p, orders] of at) {
+        const { x, y } = cam.toScreen(this.geo!.sites[p]);
+        const cell = this.geo!.spacing[p] * cam.scale;
+        // Right below the counters, clear of the name.
+        orders.forEach((order, i) => this.numberDot({ x: x + Math.min(34, cell * 0.3) - i * 24, y: y + Math.min(34, cell * 0.33) }, order, color));
+      }
+    }
+  }
+
   private numberOrder(cam: Camera, p: number, order: number, color: string, offset: number) {
     const s = cam.toScreen(this.geo!.sites[p]);
-    s.x += offset;
+    this.numberDot({ x: s.x + offset, y: s.y - Math.min(34, this.geo!.spacing[p] * cam.scale * 0.29) }, order, color);
+  }
+
+  private numberDot(s: Point, order: number, color: string) {
     if (this.offScreen(s, 40)) return;
-    const y = s.y - Math.min(34, this.geo!.spacing[p] * cam.scale * 0.29);
+    const { y } = s;
     const c = this.ctx;
     c.save();
     c.beginPath();
@@ -555,7 +596,7 @@ export class Renderer {
   /** Draw only the mission's friendly-hostile edges. Corps colours show the
    * field army's actual allocation. Dots mark positions without troops. */
   private drawFront(
-    cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
+    store: Store, cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
     army?: Army, empty?: Set<number>,
   ) {
     const sectors = new Map(army?.sectors.map(({ province, corps }) => [province, corps]));
@@ -566,7 +607,7 @@ export class Renderer {
     for (const { friendly, hostile } of borders) {
       const key = edgeKey(friendly, hostile, this.geo!.cells.length);
       const corps = sectors.get(friendly);
-      const tint = army?.field && corps ? armyColor(corps) : color;
+      const tint = army?.field && corps ? armyColor(store, corps) : color;
       let path = paths.get(tint);
       if (!path) paths.set(tint, (path = new Path2D()));
       for (const b of this.segments.get(key) ?? []) {
@@ -610,7 +651,7 @@ export class Renderer {
     c.restore();
   }
 
-  private drawPending(cam: Camera, provinces: readonly number[]) {
+  private drawPending(cam: Camera, provinces: Iterable<number>) {
     const c = this.ctx;
     const geo = this.geo!;
     for (const id of provinces) {
@@ -742,13 +783,27 @@ export class Renderer {
     }
 
     // The selected army's divisions: a thin line to the post the server gave them, when they are not there.
-    const members = new Set(hl.armies.filter((a) => a.id === hl.army || (a.parent === hl.army && !independent(a))).map((a) => a.id));
-    if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(cam, p);
+    const members = new Set(hl.armies.filter((a) => a.id === hl.army || (hl.army && a.parent === hl.army) || hl.picked.has(a.id)).map((a) => a.id));
+    if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(store, cam, p);
     for (const p of placed) if (p.route) this.drawPath(cam, p, hl.selected.has(p.d.id));
+    // What is queued after the path, with the numbers of the selected divisions' stops.
+    const numbered = new Set<string>();
+    for (const p of placed) {
+      if (!p.d.own) continue;
+      const stops = stopsOf(store, p.d, hl.pending);
+      const selected = hl.selected.has(p.d.id);
+      const key = stops.join(",");
+      const known = !!p.route && stops[0] === p.d.path.at(-1);
+      const from = known || stops[0] === p.d.province ? undefined : { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+      if (stops.length > 1 || (from && stops.length)) {
+        this.drawLegs(cam, stops, selected ? "#fff6c8" : "rgba(255, 255, 255, 0.7)", selected && !numbered.has(key), from);
+        if (selected) numbered.add(key);
+      }
+    }
     for (const e of entries) this.drawEntry(cam, e.from, e.to, e.row);
     for (const f of fights) this.drawClash(f.x, f.from, f.to);
     for (const p of placed) {
-      if (hl.army && p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(p.d.army));
+      if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
       this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
     }
@@ -767,12 +822,12 @@ export class Renderer {
   }
 
   /** From a division of the selected army to its post, if it is not there. */
-  private drawPost(cam: Camera, p: PlacedCounter) {
+  private drawPost(store: Store, cam: Camera, p: PlacedCounter) {
     const geo = this.geo!;
     if (p.d.post < 0 || p.d.post === p.d.province || p.d.post >= geo.sites.length) return;
     const c = this.ctx;
     const to = cam.toScreen(geo.sites[p.d.post]);
-    c.strokeStyle = armyColor(p.d.army);
+    c.strokeStyle = armyColor(store, p.d.army);
     c.lineWidth = 1.5;
     c.setLineDash([2, 3]);
     if (p.route?.crossing && p.d.path.at(-1) === p.d.post) {

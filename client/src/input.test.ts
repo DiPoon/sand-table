@@ -4,7 +4,7 @@ import { attachInput } from "./input";
 
 // Node's EventTarget is enough to exercise pointer capture, cancellation and
 // event routing without a browser or the canvas renderer.
-function drawing() {
+function drawing(on = true) {
   vi.stubGlobal("window", new EventTarget());
   const canvas = Object.assign(new EventTarget(), {
     style: { cursor: "" },
@@ -13,7 +13,8 @@ function drawing() {
     getBoundingClientRect: () => ({ left: 10, top: 20 }),
   });
   const handlers = {
-    drawing: () => true,
+    drawing: () => on,
+    key: vi.fn(),
     moved: vi.fn(),
     click: vi.fn(),
     rightClick: vi.fn(),
@@ -24,13 +25,15 @@ function drawing() {
   };
   const camera = new Camera();
   const detach = attachInput(canvas as unknown as HTMLCanvasElement, camera, handlers);
-  function pointer(type: string, pointerId: number, x: number, button = 0) {
+  function pointer(type: string, pointerId: number, x: number, button = 0, held: Partial<Record<Modifier, boolean>> = {}) {
     return canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
-      pointerId, clientX: x, clientY: 30, button, shiftKey: false,
+      pointerId, clientX: x, clientY: 30, button, shiftKey: false, ctrlKey: false, metaKey: false, ...held,
     }));
   }
   return { camera, pointer, handlers, detach };
 }
+
+type Modifier = "shiftKey" | "ctrlKey" | "metaKey";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -75,9 +78,35 @@ describe("map input while drawing", () => {
     expect(camera.x).toBe(-30);
     expect(handlers.moved).toHaveBeenCalledOnce();
     expect(pointer("contextmenu", 1, 40, 2)).toBe(false);
-    expect(handlers.rightClick).toHaveBeenCalledExactlyOnceWith({ x: 30, y: 10 });
+    expect(handlers.rightClick).toHaveBeenCalledExactlyOnceWith({ x: 30, y: 10 }, false);
     detach();
     pointer("pointerdown", 1, 20);
     expect(handlers.strokeStart).not.toHaveBeenCalled();
+  });
+});
+
+describe("modifier keys on the map", () => {
+  it("adds to the selection with Shift, Ctrl or Cmd, and queues a right click with Shift only", () => {
+    const { pointer, handlers } = drawing(false);
+    for (const key of [undefined, "shiftKey", "ctrlKey", "metaKey"] as const) {
+      pointer("pointerdown", 1, 20);
+      pointer("pointerup", 1, 20, 0, key && { [key]: true });
+      expect(handlers.click, key).toHaveBeenLastCalledWith({ x: 10, y: 10 }, key !== undefined);
+      pointer("contextmenu", 1, 20, 2, key && { [key]: true });
+      expect(handlers.rightClick, key).toHaveBeenLastCalledWith({ x: 10, y: 10 }, key === "shiftKey");
+    }
+  });
+
+  it("takes the digits with Ctrl or Cmd, and leaves the browser its other shortcuts", () => {
+    const { handlers } = drawing();
+    const press = (key: string, held: object = {}) =>
+      window.dispatchEvent(Object.assign(new Event("keydown"), { key, ctrlKey: false, metaKey: false, altKey: false, ...held }));
+    for (const held of [{}, { ctrlKey: true }, { metaKey: true }]) press("3", held);
+    expect(handlers.key).toHaveBeenCalledTimes(3);
+    for (const key of ["0", "s", "+", "f"]) press(key, { ctrlKey: true });
+    press("3", { altKey: true });
+    expect(handlers.key).toHaveBeenCalledTimes(3);
+    press("+");
+    expect(handlers.key).toHaveBeenCalledTimes(4);
   });
 });

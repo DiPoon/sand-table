@@ -8,13 +8,13 @@ import type { Camera, Point } from "./geometry";
 export interface InputHandlers {
   /** The camera moved; redraw. */
   moved(): void;
-  /** Left click without dragging. */
-  click?(p: Point, shift: boolean): void;
+  /** Left click without dragging. `add` is with Shift, Ctrl or Cmd. */
+  click?(p: Point, add: boolean): void;
   /** Right click. The browser menu is suppressed on the map. */
-  rightClick?(p: Point): void;
+  rightClick?(p: Point, shift: boolean): void;
   /** Mouse over the map, or null when it left. */
   hover?(p: Point | null): void;
-  /** A key pressed while no text field has focus. */
+  /** A key pressed while no text field has focus. With Ctrl or Cmd only the digits: the rest is the browser's. */
   key?(e: KeyboardEvent): void;
   /** Whether a drawing tool is on: then a left drag draws instead of panning. */
   drawing?(): boolean;
@@ -74,7 +74,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     canvas.releasePointerCapture(e.pointerId);
     canvas.style.cursor = "";
     if (p.drawing) h.strokeEnd?.(local(e));
-    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey);
+    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey || e.ctrlKey || e.metaKey);
   };
 
   const cancel = (e: PointerEvent) => {
@@ -98,7 +98,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const menu = (e: MouseEvent) => {
     e.preventDefault();
-    h.rightClick?.(local(e));
+    h.rightClick?.(local(e), e.shiftKey);
   };
 
   const key = (e: KeyboardEvent) => {
@@ -106,7 +106,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;
     h.key?.(e);
   };
 

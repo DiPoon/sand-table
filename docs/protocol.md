@@ -55,7 +55,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 사단 직접 이동과 군단·야전군 명령을 지원한다.
 
-`MoveDivision{division_id, destination}`은 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)).
+`MoveDivision{division_id, destination, append}`은 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)). `append`면 앞의 이동을 지우지 않고 그 뒤에 쌓는다. 접수할 때는 아직 적용하지 않은 같은 사단의 이동 뒤에 쌓는 것으로 보고 검사한다.
 
 | 검사 | 거부 사유 |
 |---|---|
@@ -63,7 +63,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 사단이 없거나 내 진영 소유가 아님 | `NOT_YOUR_DIVISION` |
 | 사단이 후퇴 중 | `DIVISION_RETREATING` |
 | 목적지 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
-| 경로가 없음 (통행 불가 지형, 단절) | `NO_PATH` |
+| 경로가 없음 (통행 불가 지형, 단절). 쌓을 때는 앞의 목적지에서 땅으로 이어지지 않음 | `NO_PATH` |
+| 쌓아 둔 목적지가 이미 8개 | `PLAN_FULL` |
 | 진영의 대기 명령이 상한 초과 | `QUEUE_FULL` |
 | 방이 아직 시작하지 않음 | `MATCH_NOT_STARTED` |
 
@@ -82,7 +83,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `StartOperations` | `army_id` | 작전을 실행하거나 중지·실패 대기에서 재개한다. |
 | `StopOperations` | `army_id` | 목록을 보존하고 능동적인 이동과 공격을 중지한다. 적 칸에서 싸우던 사단은 [스스로 물러난다](rules.md#스스로-물러나기). |
 | `CancelOrders` | `army_id` | 해당 조직의 직접 이동과 모든 작전을 지운다. 하위에 직접 내린 명령과 강제 후퇴는 유지한다. |
-| `MoveArmy` | `army_id`, `destination` | 해당 조직의 작전과 예약을 지우고 가용 부대를 목적지로 보낸다. |
+| `MoveArmy` | `army_id`, `destination`, `append` | 해당 조직의 작전과 예약을 지우고 가용 부대를 목적지로 보낸다. `append`면 지금의 집결지 뒤에 쌓는다. 집결 중이 아니면 그냥 보내는 것과 같다. |
+| `AssignDivisions` | `division_ids`, `army_id`, `new_corps` | 사단들을 군단에 넣는다. `army_id`가 0이면 군단에서 빼고, `new_corps`면 새 군단을 만들어 넣는다. 자기의 살아 있는 사단이 아닌 번호는 건너뛰고, 하나도 남지 않으면 `NOT_YOUR_DIVISION`으로 거부한다. |
 | `SetCommander` | `army_id`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
 | `CreateField` | `army_id` | 첫 군단을 지정해 야전군을 만든다. 발급된 번호는 델타에서 확인한다. |
 | `DisbandField` | `army_id` | 야전군을 해체하고 소속 군단을 독립시킨다. |
@@ -99,7 +101,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 통행 불가능한 직접 이동 목적지 | `NO_PATH` |
 | 전선 입력이 아군 접경 칸이 아님 | `INVALID_LINE` |
 | 섬멸·점령 입력이 유효하지 않거나 전선 분담 칸이 현재 전선에 없음 | `INVALID_TARGET` |
-| 조직별 후속 예약 한도 초과 | `PLAN_FULL` |
+| 조직별 후속 예약이나 쌓아 둔 집결지의 한도 초과 | `PLAN_FULL` |
+| 군단이 이미 9개 | `CORPS_FULL` |
 | 수행·수정할 작전이 없거나 포위 해제 확정 후 재지정 시도 | `NO_OBJECTIVE` |
 | 지속 임무 뒤에 예약이 남는 추가·수정 | `PERSISTENT` |
 | 잘못된 조직 종류, 소속 또는 편성 | `INVALID_FORMATION` |
@@ -118,9 +121,9 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `ProvinceView.own` (자기가 통제하는 칸만) | `stock`, `load`(허브가 쓴 분배 능력), `zone`(생산품이 모이는 허브. 없으면 미소속), `gathering`과 `delivery`(‰) |
 | `RailView` | `a`, `b`(`a < b`), `level`(공개), `flow`(`a`에서 `b`로 나른 양. 양 끝을 모두 통제할 때만) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `waypoints[]`(그 다음에 갈 곳), `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
 | `FactionView` (자기 진영만) | 지난 틱의 `potential`(잠재 생산량), `gathered`(집결량), `repaired`(회복에 쓴 양), `wasted`(버린 양) |
-| `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `last_order_id`, `order_ids`, `queue`, `running`, `wait`, `destination`, `pins`, `sectors`, `sweep_lost` |
+| `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `last_order_id`, `order_ids`, `queue`, `running`, `wait`, `destination`, `waypoints`, `pins`, `sectors`, `sweep_lost` |
 
 - `queue`는 서버가 추적한 `Mission` 배열이다. 전선은 방향이 있는 `borders`, 점령·포위·본토는 `targets`, 아군 소탕은 `territory`와 `targets`를 전한다. 포위 해제가 확정된 예약은 `BREACHED`다. `order_ids`는 `queue`와 같은 순서의 명령 번호다. `destination`은 선택 필드라서 목적지 0과 목적지 없음이 구분된다.
 - `pins`는 수동 분담, `sectors`는 실제 배치 계획이다. 야전군을 해체하면 해당 레코드를 `dissolved`로 갱신한다. 미발급 번호는 보내지 않는다.

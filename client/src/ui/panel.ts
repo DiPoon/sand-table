@@ -1,6 +1,7 @@
 // Side panel: the selected divisions, or the clicked province.
 
 import { Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
+import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
@@ -11,19 +12,73 @@ export interface PanelActions {
   selectDivision(id: number): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
+  /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
+  assign(corps: number | "new"): void;
 }
+
+/** The choice shown while the selected divisions are in different corps. */
+const MIXED = "mixed";
 
 const num = (n: number) => n.toLocaleString("ko-KR");
 
 export class InfoPanel {
-  readonly root: HTMLElement;
+  /** The whole panel. */
+  readonly box: HTMLElement;
+  /** What is written anew with every view. */
+  private readonly root: HTMLElement;
+  /** Stays in place while game ticks arrive, so that an open list and a click in progress survive them. */
+  private readonly controls: HTMLElement;
+  private readonly corps: HTMLSelectElement;
 
   constructor(
     parent: HTMLElement,
     private readonly actions: PanelActions,
   ) {
-    this.root = el("aside", "panel", parent);
-    this.root.hidden = true;
+    this.box = el("aside", "panel", parent);
+    this.box.hidden = true;
+    this.root = el("div", "panel-body", this.box);
+    this.controls = el("div", "division-controls", this.box);
+    const label = el("label", "assign", this.controls, S.assign);
+    this.corps = el("select", "", label);
+    this.corps.title = S.assignHint;
+    this.corps.onchange = () => {
+      const { value } = this.corps;
+      this.corps.blur(); // the keys belong to the map again
+      if (value !== MIXED) actions.assign(value === "new" ? "new" : Number(value));
+    };
+    const b = el("button", "cancel-orders", this.controls);
+    b.type = "button";
+    b.title = S.cancelOrdersHint;
+    el("span", "", b, S.cancelOrders);
+    el("kbd", "", b, "S");
+    b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+    b.addEventListener("click", () => this.actions.cancelOrders());
+    this.cancel = b;
+  }
+
+  private readonly cancel: HTMLButtonElement;
+
+  private assignment(store: Store, divs: Division[]) {
+    const { plans } = store;
+    const corps = store.corps();
+    const founding = corps.length + plans.founding();
+    const items: [string, string][] = [["0", S.independentDivision]];
+    corps.forEach((a, i) => items.push([String(a.id), S.corpsOption(i + 1, a.name)]));
+    for (let n = corps.length + 1; n <= founding; n++) items.push([String(-n), S.corpsOption(n, S.foundingCorps)]);
+    if (founding < MAX_CORPS) items.push(["new", S.newCorps(founding + 1)]);
+    const now = new Set(divs.map((d) => plans.corpsOf(d)));
+    if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
+    const key = JSON.stringify(items);
+    if (key !== this.corps.dataset.items) {
+      this.corps.dataset.items = key;
+      this.corps.replaceChildren();
+      for (const [value, text] of items) {
+        const option = el("option", "", this.corps, text);
+        option.value = value;
+        option.disabled = value === MIXED || Number(value) < 0;
+      }
+    }
+    this.corps.value = now.size > 1 ? MIXED : String([...now][0]);
   }
 
   update(store: Store, selected: ReadonlySet<number>, province: number) {
@@ -31,22 +86,17 @@ export class InfoPanel {
     this.root.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
     if (!st || (divs.length === 0 && (province < 0 || province >= st.provinces.length))) {
-      this.root.hidden = true;
+      this.box.hidden = true;
       return;
     }
-    this.root.hidden = false;
+    this.box.hidden = false;
     if (divs.length === 1) this.division(store, divs[0]);
     else if (divs.length > 1) this.divisionList(store, divs);
     else this.province(store, province);
-    if (divs.some((d) => d.own && !d.retreating)) {
-      const b = el("button", "cancel-orders", this.root);
-      b.type = "button";
-      b.title = S.cancelOrdersHint;
-      el("span", "", b, S.cancelOrders);
-      el("kbd", "", b, "S");
-      b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
-      b.addEventListener("click", () => this.actions.cancelOrders());
-    }
+    const own = divs.filter((d) => d.own);
+    this.controls.hidden = !own.length;
+    if (own.length) this.assignment(store, own);
+    this.cancel.hidden = own.every((d) => d.retreating);
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
@@ -85,7 +135,8 @@ export class InfoPanel {
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
     if (d.own) {
       this.row(t, S.supply, `${Math.round(d.supply / 10)}%`).title = S.deliveryHint;
-      const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : store.attacks(d) ? S.inBattle : S.holding;
+      const stops = d.waypoints.length ? stopsOf(store, d) : d.path.slice(-1);
+      const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
       this.row(t, S.army, army ? army.name : S.noArmy);
