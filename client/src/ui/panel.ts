@@ -1,11 +1,14 @@
 // Side panel: the selected divisions, or the clicked province.
 
-import { Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
 import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
+import type { WorksCommand } from "../works";
 import { el, swatch, whole } from "./dom";
+import { SiteControls } from "./site";
+import { jobName, jobStatus } from "./works";
 
 export interface PanelActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
@@ -14,7 +17,14 @@ export interface PanelActions {
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
+  /** Supply the selected divisions first, or in their automatic place again. */
+  recoverFirst(first: boolean): void;
+  /** Build or raise something. */
+  works(cmds: WorksCommand[]): void;
 }
+
+/** Below this share of its strength a division that is not refilled needs the player. */
+const WORN = 0.9;
 
 /** The choice shown while the selected divisions are in different corps. */
 const MIXED = "mixed";
@@ -54,7 +64,17 @@ export class InfoPanel {
     b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
     b.addEventListener("click", () => this.actions.cancelOrders());
     this.cancel = b;
+    this.first = el("button", "recover-first", this.controls, S.work.recoverFirst);
+    this.first.type = "button";
+    this.first.title = S.work.recoverFirstHint;
+    this.first.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.first.onclick = () => actions.recoverFirst(this.first.getAttribute("aria-pressed") !== "true");
+    this.site = new SiteControls(this.box, (cmds) => actions.works(cmds));
   }
+
+  private readonly first: HTMLButtonElement;
+  private readonly site: SiteControls;
+  private selected: ReadonlySet<number> = new Set();
 
   private readonly cancel: HTMLButtonElement;
 
@@ -90,13 +110,20 @@ export class InfoPanel {
       return;
     }
     this.box.hidden = false;
-    if (divs.length === 1) this.division(store, divs[0]);
-    else if (divs.length > 1) this.divisionList(store, divs);
-    else this.province(store, province);
+    this.selected = selected;
+    // Divisions picked from the list of a province leave the list open for the next one.
+    if (province >= 0) this.province(store, province);
+    else if (divs.length === 1) this.division(store, divs[0]);
+    else this.divisionList(store, divs);
+    if (province >= 0) this.site.update(store, province);
+    else this.site.root.hidden = true;
     const own = divs.filter((d) => d.own);
     this.controls.hidden = !own.length;
     if (own.length) this.assignment(store, own);
     this.cancel.hidden = own.every((d) => d.retreating);
+    const order = store.building.order();
+    const placed = (d: Division) => order.some((c) => c.kind === ClaimantKind.DIVISION && c.id === d.id);
+    this.first.setAttribute("aria-pressed", String(own.length > 0 && own.every(placed)));
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
@@ -158,7 +185,13 @@ export class InfoPanel {
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
-    if (d.own && d.shortage !== Shortage.UNSPECIFIED) el("p", "status-line shortage", this.root, S.shortage[d.shortage]);
+    if (d.own && d.shortage !== Shortage.UNSPECIFIED) {
+      // Red only where there is something to do about it: no hub reaches it, or
+      // it is worn and stays so. A scratch, or the walk of a retreat, passes.
+      const worn = d.strength < WORN * (type?.maxStrength ?? 0);
+      const urgent = d.shortage === Shortage.NO_HUB || d.shortage === Shortage.SEVERED || (worn && d.shortage !== Shortage.RETREATING);
+      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortage[d.shortage]);
+    }
   }
 
   private divisionList(store: Store, divs: Division[]) {
@@ -178,6 +211,7 @@ export class InfoPanel {
     const o = el("span", "mini org", bars);
     o.style.width = `${type?.maxOrg ? (100 * d.org) / type.maxOrg : 0}%`;
     if (d.retreating) li.classList.add("retreating");
+    if (this.selected.has(d.id)) li.classList.add("selected");
     if (d.own) {
       li.tabIndex = 0;
       li.title = d.name;
@@ -241,10 +275,21 @@ export class InfoPanel {
       this.row(t, S.throughput, this.bar(Math.ceil(own.load), most, "load")).title = S.throughputHint;
     }
     const hub = own.zone >= 0 ? S.zoneValue(this.provName(store, own.zone), own.gathering / 10) : S.noZone;
+    const jobs = store.building.jobs(store.building.current().filter((w) => w.province === id || (w.other === id && w.other > 0)));
+    if (jobs.length) {
+      el("h3", "", this.root, S.work.works);
+      const ul = el("ul", "joblist", this.root);
+      for (const job of jobs) {
+        const li = el("li", "", ul);
+        el("span", "", li, jobName(store, job));
+        const { text, urgent } = jobStatus(store, job);
+        el("span", urgent ? "job-status shortage" : "job-status", li, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
+      }
+    }
     if (view.factory > 0 || own.zone !== id) this.row(t, S.zone, hub);
     this.row(t, S.deliveryHere, `${own.delivery / 10}%`).title = S.deliveryHint;
     for (const r of store.rails) {
-      if (r.a !== id && r.b !== id) continue;
+      if ((r.a !== id && r.b !== id) || r.level === 0) continue;
       const state = store.railState(r);
       const load = S.railLoad(whole(Math.abs(r.flow ?? 0)), whole(store.railCapacity(r)));
       const note = state ? S.railState[state] : "";

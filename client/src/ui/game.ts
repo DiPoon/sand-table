@@ -2,6 +2,7 @@
 
 import { checkTask, designate, persistent } from "../area";
 import {
+  ClaimantKind,
   CommandStatus,
   type CommandResult,
   MatchPhase,
@@ -10,11 +11,12 @@ import {
   type Error as ServerError,
   TaskKind,
   Wait,
+  WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import { type ArmyCommand, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
@@ -24,6 +26,9 @@ import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
 import { Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
+import { provinceName, WorksPanel } from "./works";
+import type { BuildTool, WorksCommand } from "../works";
+import { whole } from "./dom";
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
@@ -71,6 +76,7 @@ export class Game {
     selected: this.selected,
     pending: [],
     rings: new Set(),
+    site: null,
     mode: "political",
     armies: [],
     army: 0,
@@ -100,6 +106,13 @@ export class Game {
   private control: number[] = [];
   private alerts = new Map<number, { failed: boolean; lost: boolean }>();
   private readonly legend: HTMLElement;
+  private readonly works: WorksPanel;
+  /** The building tool in hand, on the economy map. */
+  buildTool: BuildTool | null = null;
+  /** The provinces of the stroke being drawn with it, in order. */
+  private site: number[] | null = null;
+  /** Where the railway being laid out by clicks starts. */
+  private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -121,9 +134,11 @@ export class Game {
     this.canvas = el("canvas", "map", wrap);
     this.renderer = new Renderer(this.canvas);
     this.panel = new InfoPanel(wrap, {
-      selectDivision: (id, add) => (add ? this.toggle([id]) : this.selectOnly(id)),
+      selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
+      recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
+      works: (cmds) => this.sendWorks(cmds),
     });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
@@ -131,6 +146,8 @@ export class Game {
       select: (army, add) => (add ? this.pickCorps(army) : this.selectArmy(army)),
       group: () => this.group(),
       cancel: () => this.cancelArmyOrders(),
+      run: (start) => this.run(start),
+      recoverFirst: (army, first) => this.recoverFirst([{ kind: ClaimantKind.ARMY, id: army }], first),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
       brush: (erase, size) => {
@@ -158,6 +175,11 @@ export class Game {
       b.addEventListener("click", () => this.setMode(mode));
       this.modeButtons.set(mode, b);
     }
+    this.works = new WorksPanel(wrap, {
+      tool: (tool) => this.setBuildTool(tool),
+      send: (cmds) => this.sendWorks(cmds),
+      show: (province) => this.showProvince(province),
+    });
     this.setMode("political");
     this.toasts = new Toasts(wrap);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
@@ -184,11 +206,11 @@ export class Game {
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
-        drawing: () => this.tool === "occupy" && this.army !== 0,
-        strokeStart: (p) => this.strokeStart(p),
+        drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
+        strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
         strokeCancel: () => this.resetStroke(),
-        strokeMove: (p) => this.strokeMove(p),
-        strokeEnd: (p) => this.strokeEnd(p),
+        strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
+        strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
       }),
     );
 
@@ -225,10 +247,167 @@ export class Game {
     this.updatePanel();
     this.updateChrome();
     this.updateArmies();
+    this.updateWorks();
     this.requestDraw();
   }
 
+  // ---- Building ----
+
+  private updateWorks() {
+    this.works.update(this.store, this.hl.mode === "economy", this.buildTool);
+  }
+
+  setBuildTool(tool: BuildTool | null) {
+    this.buildTool = tool;
+    this.site = null;
+    this.railFrom = -1;
+    if (tool) {
+      this.clearSelection();
+      this.hl.province = -1;
+      this.updatePanel();
+    }
+    this.canvas.classList.toggle("drawing", tool !== null);
+    this.updateWorks();
+    this.showPreview();
+  }
+
+  private sendWorks(cmds: WorksCommand[]) {
+    for (const cmd of cmds) {
+      const seq = this.session.command(cmd);
+      if (!seq) {
+        this.toasts.show(S.conn.closed, "error");
+        return;
+      }
+      this.store.building.sent(seq, cmd);
+    }
+    this.updateWorks();
+    this.updatePanel();
+    this.updateArmies();
+    this.showPreview();
+  }
+
+  /** Supplies divisions or armies before everything else, or in their automatic place again. */
+  private recoverFirst(who: { kind: ClaimantKind; id: number }[], first: boolean) {
+    const order = this.store.building.order();
+    const placed = (c: { kind: ClaimantKind; id: number }) => order.some((o) => o.kind === c.kind && o.id === c.id);
+    this.sendWorks(first
+      ? who.map((who) => ({ case: "prioritize", value: { who, before: order[0] } }))
+      : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
+  }
+
+  /** Brings a province to the middle of the map and opens its panel. */
+  private showProvince(province: number) {
+    const site = this.geo?.sites[province];
+    if (!site) return;
+    const s = this.cam.toScreen(site);
+    this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
+    this.setBuildTool(null);
+    this.clearSelection();
+    this.hl.province = province;
+    this.updatePanel();
+    this.requestDraw();
+  }
+
+  private siteStart(p: Point, shift: boolean) {
+    if (!this.geo) return;
+    const at = this.geo.find(this.cam.toWorld(p));
+    this.strokeLast = this.cam.toWorld(p);
+    this.hl.hover = at;
+    this.site = [at];
+    this.siteShift = shift;
+    this.showPreview();
+  }
+
+  private siteShift = false;
+
+  private siteMove(p: Point) {
+    if (!this.site || !this.geo || !this.strokeLast) return;
+    const to = this.cam.toWorld(p);
+    for (const cell of this.geo.crossed(this.strokeLast, to)) if (this.site.at(-1) !== cell) this.site.push(cell);
+    this.strokeLast = to;
+    this.hl.hover = this.geo.find(to);
+    this.showPreview();
+  }
+
+  private siteEnd(p: Point) {
+    if (!this.site) return;
+    this.siteMove(p);
+    const site = this.site;
+    this.site = null;
+    this.strokeLast = null;
+    const { building } = this.store;
+    if (this.buildTool !== "rail") {
+      const { cmds } = building.extend(this.buildKind(), site);
+      if (cmds.length) this.sendWorks(cmds);
+      else this.warn(this.siteFault(site[0]));
+      return;
+    }
+    // A click sets one end and then the other; a drag draws the route itself.
+    const clicked = site.length === 1;
+    if (clicked && this.railFrom < 0) {
+      if (!building.route(site)) return this.warn(S.work.notHere);
+      this.railFrom = site[0];
+      return this.showPreview();
+    }
+    const route = building.route(clicked ? [this.railFrom, ...site] : site);
+    const laid = route && building.railway(route);
+    if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
+    this.railFrom = this.siteShift ? route.at(-1)! : -1;
+    this.sendWorks([laid.cmd]);
+  }
+
+  private buildKind(): WorkKind.FACTORY | WorkKind.HUB {
+    return this.buildTool === "factory" ? WorkKind.FACTORY : WorkKind.HUB;
+  }
+
+  private siteFault(province: number): string {
+    return this.store.building.route([province]) ? S.work.noHigher : S.work.notHere;
+  }
+
+  /** What the building tool would do where the pointer is. */
+  private buildPreview(): { text: string; invalid: boolean } {
+    const { building } = this.store;
+    const tool = this.buildTool!;
+    const at = this.hl.hover;
+    const site = this.site ?? (at >= 0 ? [at] : []);
+    const name = (p: number) => provinceName(this.store, p);
+    this.hl.site = null;
+    if (!site.length || site[0] < 0) {
+      return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
+    }
+    if (tool !== "rail") {
+      const { cmds, cost, sites } = building.extend(this.buildKind(), site);
+      const what = tool === "factory" ? S.factory : S.supplyHub;
+      this.hl.site = { cells: site, route: [], invalid: !cmds.length };
+      if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
+      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)), invalid: false };
+      const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
+      return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)), invalid: false };
+    }
+    const drawn = site.length > 1;
+    if (!drawn && this.railFrom < 0) {
+      const ours = building.route(site) !== null;
+      this.hl.site = { cells: site, route: [], invalid: !ours };
+      return { text: ours ? S.work.toolHint.rail : S.work.notHere, invalid: !ours };
+    }
+    const route = building.route(drawn ? site : [this.railFrom, ...site]);
+    const laid = route && building.railway(route);
+    this.hl.site = { cells: route ? [] : site, route: route ?? [], invalid: !laid };
+    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false };
+    if (route && route.length < 2) return { text: S.work.railFrom(name(route[0])), invalid: false };
+    return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
+  }
+
   // ---- Army orders ----
+
+  /** Starts or stops the operations of every picked corps, or of the selected organization. */
+  private run(start: boolean) {
+    for (const armyId of this.commanded()) {
+      const army = this.ordersOf(armyId);
+      if (!army || (start ? army.running || (!army.queue.length && !blocked(army)) : !army.running)) continue;
+      this.sendToArmy({ case: start ? "startOperations" : "stopOperations", value: { armyId } });
+    }
+  }
 
   /** Sends what had to wait for the server to found a corps or a field army. */
   private followUp(restored: boolean) {
@@ -297,13 +476,13 @@ export class Game {
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
     }
-    const economy = !army && this.hl.mode === "economy";
+    const economy = !army && !this.buildTool && this.hl.mode === "economy";
     this.legend.classList.toggle("economy-legend", economy);
     if (economy) {
       for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
     }
     this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
-    this.canvas.classList.toggle("drawing", this.tool !== null);
+    this.canvas.classList.toggle("drawing", this.tool !== null || this.buildTool !== null);
     this.showPreview();
     if (shown !== !this.armyBar.root.hidden) {
       this.fitted = null;
@@ -312,6 +491,7 @@ export class Game {
   }
 
   selectArmy(army: number) {
+    if (army && this.buildTool) this.setBuildTool(null);
     this.selected.clear();
     this.hl.province = -1;
     this.army = army;
@@ -382,6 +562,12 @@ export class Game {
       this.toasts.show(S.needArmy);
       return;
     }
+    // Each corps would line up along the whole of the same front.
+    if (tool && this.picked.size > 1) {
+      this.toasts.show(S.groupFirst);
+      return;
+    }
+    if (tool && this.buildTool) this.setBuildTool(null);
     if (!tool || tool === "sector" || this.painting) this.resetTool();
     this.tool = tool;
     this.erase = false;
@@ -563,6 +749,7 @@ export class Game {
 
   private resetStroke() {
     this.stroke = null;
+    this.site = null;
     this.strokeLast = null;
     this.hl.hover = -1;
     this.showPreview();
@@ -576,9 +763,11 @@ export class Game {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
     let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
-      : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
+      : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
     let invalid = false;
     this.hl.stroke = null;
+    this.hl.site = null;
+    if (this.buildTool) ({ text, invalid } = this.buildPreview());
     if (this.tool && army && (hover >= 0 || this.stroke)) {
       if (this.tool === "sector") {
         const mission = army.queue[0];
@@ -628,7 +817,11 @@ export class Game {
       b.classList.toggle("active", m === mode);
       b.setAttribute("aria-pressed", String(m === mode));
     }
-    if (this.store.joined) this.updateArmies(); // the legend
+    if (mode !== "economy" && this.buildTool) this.setBuildTool(null);
+    if (this.store.joined) {
+      this.updateArmies(); // the legend
+      this.updateWorks();
+    }
     this.requestDraw();
   }
 
@@ -678,23 +871,27 @@ export class Game {
       this.hl.province = hit.overflow;
     } else {
       if (!add) this.selected.clear();
-      this.hl.province = this.geo.find(this.cam.toWorld(p));
+      this.hl.province = this.selected.size ? -1 : this.geo.find(this.cam.toWorld(p));
     }
     this.updatePanel();
     this.showPreview();
   }
 
   /** Adds own divisions to the selection, or takes them out if all of them are in it. */
-  private toggle(ids: number[]) {
+  private toggle(ids: number[], keepList = false) {
     const own = ids.filter((id) => this.store.division(id)?.own);
     if (!own.length) return;
-    if (this.army) this.selectArmy(0);
+    if (this.army) {
+      const { province } = this.hl;
+      this.selectArmy(0);
+      this.hl.province = province;
+    }
     const all = own.every((id) => this.selected.has(id));
     for (const id of own) {
       if (all) this.selected.delete(id);
       else this.selected.add(id);
     }
-    this.hl.province = -1;
+    if (!keepList) this.hl.province = -1;
     this.updatePanel();
     this.showPreview();
   }
@@ -716,6 +913,7 @@ export class Game {
   /** Right-click replaces this organization's orders, preserving subordinate commands. With Shift it goes after them. */
   private order(p: Point, append: boolean) {
     if (!this.geo || this.stroke) return;
+    if (this.buildTool) return this.setBuildTool(null);
     const dest = this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
     if (this.army) {
@@ -742,13 +940,15 @@ export class Game {
     if (r.status === CommandStatus.ACCEPTED) {
       if (p) p.applyTick = Number(r.applyTick);
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
+      this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
     const move = p ?? this.plans.command(r.clientSeq);
     const queued = move && ("append" in move ? move.append : move.case === "moveArmy" && move.value.append);
     if (this.grouping?.seq === r.clientSeq) this.grouping = null;
-    if (this.plans.rejected(r.clientSeq)) {
+    if (this.store.building.rejected(r.clientSeq) || this.plans.rejected(r.clientSeq)) {
       this.updateArmies();
+      this.updateWorks();
       this.updatePanel();
     }
     // Rejected on receipt, or (rarely) later when it was applied.
@@ -792,7 +992,11 @@ export class Game {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     if (e.key === "Escape") {
-      if (this.tool) this.setTool(null);
+      if (this.buildTool && this.railFrom >= 0) {
+        this.railFrom = -1;
+        this.showPreview();
+      } else if (this.buildTool) this.setBuildTool(null);
+      else if (this.tool) this.setTool(null);
       else this.clearSelection();
     } else if (tools[e.key.toLowerCase()]) {
       const tool = tools[e.key.toLowerCase()];
@@ -844,7 +1048,7 @@ export class Game {
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
     this.canvas.style.cursor =
-      this.tool && this.army
+      this.buildTool || (this.tool && this.army)
         ? "crosshair"
         : own || (hit && "overflow" in hit)
           ? "pointer"

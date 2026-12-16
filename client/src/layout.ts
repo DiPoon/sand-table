@@ -1,4 +1,4 @@
-// Where the economy map puts the stock bar, the factory and the markers of a
+// Where the economy map puts the stock bar, the factory and the hub marker of a
 // province: one row below the counters, in pixels from the province's site.
 // Kept apart from the drawing so that a test can go through the zooms: from
 // the one where factories show, nothing in the row leaves the province or
@@ -71,23 +71,14 @@ export function facilityRow(cell: number, inBattle: boolean) {
   return { top, h, middle: top + h / 2 };
 }
 
-/** How far below the site the markers are: in a battle next to a factory, as low as it, clear of the counters. */
-export function markerDrop(cell: number, level: number, inBattle: boolean): number {
-  const beside = facilityLayout(cell, false, level).factory !== undefined;
-  return inBattle && beside ? facilityRow(cell, true).middle : cell * 0.3;
-}
-
 /**
- * The middles of the star or square, `half` wide to each side, and of the
- * diamond of a hub (`hub` likewise), in a province without a stock bar. They
- * have their usual places, and move left as far as the factory needs. `room`
- * is how far to the right of the marker its points may reach.
+ * The middle of the diamond that marks a hub without a stock bar, `half` wide
+ * to each side. Next to a factory it moves left as far as that needs, and in
+ * a battle down to it, clear of the counters.
  */
-export function markerLayout(cell: number, level: number, half: number, hub: number) {
+export function hubMarker(cell: number, level: number, inBattle: boolean, half: number): { x: number; y: number } {
   const { factory } = facilityLayout(cell, false, level);
-  if (!factory) return { marker: 0, hub: -cell * 0.22, room: Infinity };
+  if (!factory) return { x: -cell * 0.22, y: cell * 0.3 };
   const end = factory.x - factory.r - ICON_LINE - MARKER_GAP;
-  const marker = Math.min(0, end - half);
-  const taken = half > 0 ? marker - half - MARKER_GAP : end;
-  return { marker, hub: Math.min(-cell * 0.22, taken - hub), room: end - marker };
+  return { x: Math.min(-cell * 0.22, end - half), y: inBattle ? facilityRow(cell, true).middle : cell * 0.3 };
 }

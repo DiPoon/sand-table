@@ -556,6 +556,9 @@ pub struct OwnProvince {
     /// permille; the best efficiency a division here is supplied with, 0 = none
     #[prost(int32, tag="5")]
     pub delivery: i32,
+    /// permille; the same for a division one step further out, 0 = supplies end here
+    #[prost(int32, tag="8")]
+    pub beyond: i32,
     /// spent so far on the next level
     #[prost(int64, tag="6")]
     pub factory_work: i64,

@@ -131,6 +131,15 @@ impl Reach {
         i32::try_from(efficiency).expect("효율은 1000 이하다")
     }
 
+    /// 열린 칸에서 바깥으로 한 걸음 더 나간 사단이 받을 분배 효율(‰). 0이면 이 칸이 회복이 닿는
+    /// 끝이다. 열리지 않은 칸이나 닿는 허브가 없는 칸이면 0이다.
+    pub fn beyond(&self, world: &World, province: ProvinceId) -> i32 {
+        let table = &world.rules.economy.delivery;
+        let nearest = self.nearest(province);
+        let efficiency = nearest.map_or(0, |n| EconomyRules::efficiency(table, n.hops + 1));
+        i32::try_from(efficiency).expect("효율은 1000 이하다")
+    }
+
     /// 칸에 나눠 줄 수 있는 허브와 그 분배 효율(‰). 가까운 순, 같으면 번호 순이다.
     pub(crate) fn hubs_around(
         &self,

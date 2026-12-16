@@ -225,7 +225,7 @@ test.describe("stocks and railways", () => {
       for (const [name, type, stats, strength, org] of [
         ["1st Infantry", "Infantry", "공격 60 · 방어 20% · 속도 4km/시", "10,000 / 10,000", "1,000 / 1,000"],
         ["1st Breakthrough", "Breakthrough", "공격 130 · 방어 5% · 속도 3km/시", "8,000 / 8,000", "500 / 500"],
-        ["1st Armored", "Armor", "공격 110 · 방어 10% · 속도 8km/시", "6,000 / 6,000", "800 / 800"],
+        ["1st Armored", "Armored", "공격 110 · 방어 10% · 속도 8km/시", "6,000 / 6,000", "800 / 800"],
       ]) {
         await select(a, name);
         await expect(row(a, "유형")).toHaveText(type);
@@ -244,17 +244,17 @@ test.describe("stocks and railways", () => {
       await runUntil(a, b, "ten ticks", await later(a, 10));
       const after = await held();
       const ticks = (await a.evaluate(() => window.sandtable.store.tick)) - from;
-      expect(after.stock - before.stock).toBeCloseTo(30 * ticks, 1); // the factories of c01, and nobody spends
-      expect(after.storage).toBe(18_000);
-      await expect(a.locator(".topbar .stockpile")).toContainText("/ 18,000");
-      await expect(a.locator(".topbar .gathered")).toContainText("+30/틱");
+      expect(after.stock - before.stock).toBeCloseTo(40 * ticks, 1); // the factories of c01 and b01, and nobody spends
+      expect(after.storage).toBe(12_000);
+      await expect(a.locator(".topbar .stockpile")).toContainText("/ 12,000");
+      await expect(a.locator(".topbar .gathered")).toContainText("+40/틱");
       await openProvince(a, "c01");
-      await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 틱당 30");
+      await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 틱당 20");
       await expect(row(a, "보급 허브")).toHaveText("레벨 5");
-      await expect(row(a, "재고")).toContainText("/ 15,000");
+      await expect(row(a, "재고")).toContainText("/ 10,000");
       const texts = await drawnTexts(a);
       expect(texts).toContain(await a.locator(".panel .stock").locator("xpath=preceding-sibling::*").textContent());
-      expect(texts.filter((text) => /\/ 3,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
+      expect(texts.filter((text) => /\/ 2,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
       expect(texts).toContain("10"); // the level of the factories
       expect(await railShows(a, "c02", "c03", CARRYING)).toBeGreaterThan(20);
       await shot(a, "1-stocks");
@@ -271,11 +271,18 @@ test.describe("stocks and railways", () => {
       await runUntil(a, b, "the hub on the front runs dry",
         `at("b07").own.stock < 30 && s.railState(rail("c01", "c02")) === "full" && s.divisions.some((d) => d.own && d.shortage === ${Shortage.RAIL})`);
       await select(a, await shortBy(a, b, Shortage.RAIL));
-      await expect(a.locator(".panel .shortage")).toContainText("철도 한도에 막힘");
+      await expect(a.locator(".panel .status-line", { hasText: "철도 한도에 막힘" })).toHaveCount(1);
+      // Red only once it is worn: a scratch heals by itself when products come again.
+      const [strength, most] = await a.evaluate(() => {
+        const g = window.sandtable;
+        const d = g.store.division([...g.selected][0])!;
+        return [d.strength, g.store.static!.unitTypes[d.type].maxStrength];
+      });
+      await expect(a.locator(".panel .shortage")).toHaveCount(strength < 0.9 * most ? 1 : 0);
       expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(20);
       await shot(a, "2-drained-front");
       await openProvince(a, "c02");
-      await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
+      await expect(row(a, "철도 → Dorrance")).toHaveText("30 / 30 · 한도까지 참");
       await shot(a, "2-full-railway");
     });
   });
@@ -321,7 +328,7 @@ test.describe("battles and products", () => {
       expect(await stockOf(a, "b07")).toBeUndefined();
       expect(await stockOf(b, "b07")).toBeGreaterThan(0);
       await openProvince(b, "b07");
-      await expect(row(b, "재고")).toContainText("/ 3,000");
+      await expect(row(b, "재고")).toContainText("/ 2,000");
       await shot(b, "4-captured-hub");
     });
 
@@ -347,6 +354,20 @@ test.describe("battles and products", () => {
       await select(a, worn!);
       await expect(a.locator(".panel .shortage")).toContainText("닿는 거리에 가동 중인 아군 허브가 없음");
       await expect(row(a, "분배 효율")).toHaveText("0%");
+      // The map draws where supplies end: before a05 and c07, not inside the land they reach.
+      const line = (from: string, to: string) => a.evaluate(([from, to]) => {
+        const g = window.sandtable as any;
+        g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+        const site = (key: string) => g.cam.toScreen(g.geometry.sites[g.store.static.provinces.findIndex((p: { key: string }) => p.key === key)]);
+        const [p, q] = [site(from), site(to)];
+        const dpr = g.renderer.dpr;
+        const px = g.renderer.ctx.getImageData(Math.round(((p.x + q.x) / 2 - 2) * dpr), Math.round((p.y - 30) * dpr), 5, 60).data as Uint8ClampedArray;
+        let shown = 0;
+        for (let k = 0; k < px.length; k += 4) if (Math.abs(px[k] - 0x7b) + Math.abs(px[k + 1] - 0x1f) + Math.abs(px[k + 2] - 0xa2) < 40) shown++;
+        return shown;
+      }, [from, to]);
+      expect(await line("c06", "c07")).toBeGreaterThan(20);
+      expect(await line("c05", "c06")).toBe(0);
       await shot(a, "5-cut-off");
     });
   });

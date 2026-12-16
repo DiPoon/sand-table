@@ -356,6 +356,7 @@ message OwnProvince {
   optional uint32 zone = 3;
   int32 gathering = 4; // permille of its output that arrives there
   int32 delivery = 5; // permille; the best efficiency a division here is supplied with, 0 = none
+  int32 beyond = 8; // permille; the same for a division one step further out, 0 = supplies end here
   int64 factory_work = 6; // spent so far on the next level
   int64 hub_work = 7;
 }

@@ -1,6 +1,6 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
-import { MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
 import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
@@ -14,6 +14,10 @@ export interface ArmyActions {
   group(): void;
   /** Take back all orders of the picked corps, or of the selected organization. */
   cancel(): void;
+  /** Start or stop the operations of the picked corps, or of the selected organization. */
+  run(start: boolean): void;
+  /** Supply the divisions of a corps first, or in their automatic place again. */
+  recoverFirst(army: number, first: boolean): void;
   tool(tool: Tool | null): void;
   edit(orderId?: bigint): void; // omit the ID to append
   brush(erase: boolean, size: number): void;
@@ -79,6 +83,7 @@ export class ArmyBar {
   private readonly temperament: HTMLElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
+  private readonly first: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
@@ -145,6 +150,8 @@ export class ArmyBar {
     this.commander = property(formation, "commander", S.commander);
     this.temperament = el("span", "temperament", formation);
     this.parent = property(formation, "parent", S.parent);
+    this.first = button(formation, "recover-first", S.work.recoverFirst);
+    this.first.title = S.work.recoverFirstHint;
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
@@ -350,14 +357,18 @@ export class ArmyBar {
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
     this.size.onchange = () => this.actions.brush(erase, Number(this.size.value));
-    this.attack.disabled = army.running || (!head && !blocked(army));
-    this.attack.onclick = () => this.actions.send({ case: "startOperations", value: { armyId } });
-    this.stop.disabled = !army.running;
-    this.stop.onclick = () => this.actions.send({ case: "stopOperations", value: { armyId } });
-    this.cancel.disabled = !plans.some((a) => (a === army || state.picked.has(a.id)) && independent(a));
+    const commanded = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
+    this.attack.disabled = commanded.every((a) => a.running || (!a.queue.length && !blocked(a)));
+    this.attack.onclick = () => this.actions.run(true);
+    this.stop.disabled = commanded.every((a) => !a.running);
+    this.stop.onclick = () => this.actions.run(false);
+    this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.temperament.hidden = this.parent.hidden = army.field;
+    this.commander.hidden = this.temperament.hidden = this.parent.hidden = this.first.hidden = army.field;
+    const first = store.building.order().some((c) => c.kind === ClaimantKind.ARMY && c.id === armyId);
+    this.first.setAttribute("aria-pressed", String(first));
+    this.first.onclick = () => this.actions.recoverFirst(armyId, !first);
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;

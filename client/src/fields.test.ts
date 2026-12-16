@@ -169,8 +169,8 @@ describe("the check of the fields", () => {
       m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
       m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
       m.provinces.map((p) => [p.factory, p.hub, Object.values(p.own!).map(String)]),
-      m.rails.map((r) => [r.a, r.b, r.level, Number(r.flow)]),
-      Object.values(m.faction!).map(String),
+      m.rails.map((r) => [r.a, r.b, r.level, Number(r.flow), Number(r.work)]),
+      m.faction,
     ]);
     expect(missing).toEqual([
       "Snapshot.provinces[0].inBattle",

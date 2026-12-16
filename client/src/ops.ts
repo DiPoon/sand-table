@@ -4,6 +4,7 @@
 import { areaHash, checkTask, designate, sorted } from "./area";
 import { type Command, type MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
+import type { WorksCommand } from "./works";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
 export const MAX_CORPS = 9;
@@ -51,6 +52,10 @@ interface Pending {
   applyTick: number; // -1 until accepted
 }
 
+/** The orders that works.ts keeps. */
+const WORKS: ReadonlySet<string> = new Set(
+  ["build", "buildRail", "raise", "pauseWorks", "cancelWorks", "prioritize", "resetPriority"] satisfies WorksCommand["case"][]);
+
 /** Where a corps the server has not numbered yet will stand: the fourth is -4. */
 const unnumbered = (number: number) => -number;
 
@@ -71,12 +76,12 @@ export class Plans {
     this.joining = [];
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
-      if (!cmd.case || cmd.case === "moveDivision") continue;
+      if (!cmd.case || cmd.case === "moveDivision" || WORKS.has(cmd.case)) continue;
       if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
         const { armyId, orderId, task } = cmd.value;
         if (!task) continue;
         this.sent(key--, { case: cmd.case, value: { armyId, orderId, task } }, snapshotTick + 1);
-      } else this.sent(key--, cmd, snapshotTick + 1);
+      } else this.sent(key--, cmd as ArmyCommand, snapshotTick + 1);
     }
   }
 

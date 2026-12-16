@@ -114,7 +114,7 @@ test("map modes switch and a province shows its facilities and victory points", 
   await page.mouse.click(at!.x, at!.y);
   await expect(page.locator(".panel")).toContainText("보급 허브");
   await expect(page.locator(".panel")).toContainText("생산 시설");
-  await expect(page.locator(".panel")).toContainText("1,500 / 3,000");
+  await expect(page.locator(".panel")).toContainText("1,500 / 6,000");
   await expect(page.locator(".panel")).toContainText("승점");
   await expect(page.locator(".panel")).toContainText("의 수도");
 });
@@ -424,4 +424,23 @@ test("victory points read on the map", async ({ page, request }) => {
     // With its halo drawn first, at the same place.
     expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
   }
+  // They have no part in the economy, whose map has numbers of its own: it leaves them out.
+  const drawn = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const count = (mode: string) => {
+      const texts: string[] = [];
+      proto.fillText = function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
+        texts.push(t);
+        fillText.call(this, t, x, y);
+      };
+      g.renderer.draw(g.store, g.cam, { ...g.hl, mode }, performance.now());
+      proto.fillText = fillText;
+      return texts.filter((t) => t === "30").length; // the points of a capital
+    };
+    return { political: count("political"), economy: count("economy") };
+  });
+  expect(drawn.political).toBeGreaterThan(0);
+  expect(drawn.economy).toBe(0);
 });

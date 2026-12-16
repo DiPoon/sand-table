@@ -110,8 +110,10 @@ describe("Store", () => {
   });
 
   it("counts products in whole units and tells a hub in province 0 from none", () => {
-    expect(store.books).toEqual({ potential: 9, gathered: 7.25, repaired: 5, wasted: 1 });
-    expect(store.provinces[0].own).toEqual({ stock: 1500.5, load: 10, zone: 0, gathering: 1000, delivery: 1000 });
+    expect(store.books).toEqual({ potential: 9, gathered: 7.25, repaired: 5, built: 0, mustered: 0, wasted: 1 });
+    expect(store.provinces[0].own).toEqual({
+      stock: 1500.5, load: 10, zone: 0, gathering: 1000, delivery: 1000, beyond: 0, factoryWork: 0, hubWork: 0,
+    });
     expect(store.provinces[1].own?.zone).toBe(-1);
     expect(store.stockpile()).toEqual({ stock: 1500.5, storage: 6000 });
     expect(store.static!.economy.railCapacity).toEqual([60, 120]);
@@ -136,6 +138,15 @@ describe("Store", () => {
     const rails = [{ a: 0, b: 1, level: 2, flow: 5_000n }, { a: 0, b: 2, level: 1, flow: 0n }];
     store.delta(wire(DeltaSchema, { tick: 11n, rails }));
     expect(store.rails.map((r) => [r.a, r.b, r.level, r.flow])).toEqual([[0, 1, 2, 5], [0, 2, 1, 0], [1, 2, 2, undefined]]);
+  });
+
+  it("drops a railway that was only begun once nothing of it shows any more", () => {
+    const begun = { a: 0, b: 2, level: 0, flow: 0n, work: 4_500n };
+    store.delta(wire(DeltaSchema, { tick: 11n, rails: [begun] }));
+    expect(store.rail(0, 2)).toEqual({ a: 0, b: 2, level: 0, flow: 0, work: 4.5 });
+    expect(store.railState(store.rail(0, 2)!)).toBeUndefined();
+    store.delta(wire(DeltaSchema, { tick: 12n, rails: [{ a: 0, b: 2, level: 0 }] }));
+    expect(store.rails.map((r) => [r.a, r.b])).toEqual([[0, 1], [1, 2]]);
   });
 
   it("copies mission details, field assignments and a direct destination of zero", () => {
@@ -222,7 +233,8 @@ describe("Store", () => {
     expect(store.books.gathered).toBe(7.25);
     // Books of nothing but zeros still arrive, as an empty message.
     store.delta(wire(DeltaSchema, { tick: 12n, faction: {} }));
-    expect(store.books).toEqual({ potential: 0, gathered: 0, repaired: 0, wasted: 0 });
+    expect(store.books).toEqual({ potential: 0, gathered: 0, repaired: 0, built: 0, mustered: 0, wasted: 0 });
+    expect([store.works, store.order]).toEqual([[], []]);
   });
 
   it("adds a newly sighted division in ID order", () => {

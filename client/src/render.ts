@@ -17,8 +17,8 @@ import {
   zoneHues,
   waterLabelCells,
 } from "./geometry";
-import { BAR_FRAME, facilityLayout, facilityRow, HALO, ICON_LINE, markerDrop, markerLayout, NUMBER_CELL, NUMBER_GAP } from "./layout";
-import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
+import { BAR_FRAME, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { Halt, MissionKind, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { whole } from "./ui/dom";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
@@ -66,6 +66,12 @@ const FRONT_WIDTH = 3;
 const ZONE_WIDTH = 2;
 
 // Railways on the economy map, by what the player can do with them.
+/** Work in progress on the economy map. */
+const BUILDING = "#ff9d1f";
+const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae" };
+/** The edge of what hubs can supply. */
+const REACH = "#7b1fa2";
+
 const RAIL_COLORS = { open: "#2b6b4c", idle: "#5b534a", full: "#e2571e", cut: "#a3262b" };
 
 // Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
@@ -225,6 +231,8 @@ export interface Highlight {
   picked: ReadonlySet<number>;
   /** The hovered or painted mission. index is the order it would replace, or -1. */
   stroke: { mission: Mission | null; invalid: boolean; index: number } | null;
+  /** What the building tool would build on: provinces, or the route of a railway. */
+  site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
 }
 
 /** What is under a screen point: a division counter, or the "+N" box of a crowded province. */
@@ -439,6 +447,7 @@ export class Renderer {
     const net = networkWeights(this.typical * cam.scale);
     this.drawRivers(store, cam, net.river);
     this.strokeStrongBorders(borders);
+    if (hl.mode === "economy") this.drawReach(store, cam);
     this.drawRailways(store, cam, hl.mode, net);
 
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
@@ -461,8 +470,149 @@ export class Renderer {
     this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
-    if (hl.mode === "economy") this.drawFacilities(store, cam);
+    if (hl.mode === "economy") {
+      this.drawFacilities(store, cam);
+      this.drawWorks(store, cam);
+    }
+    if (hl.site) this.drawSite(cam, hl.site);
     return battles;
+  }
+
+  // ---- Building ----
+
+  /** Where a division stops being supplied: between provinces in and out of reach, and where the next step out of our land leads out of it. */
+  private drawReach(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const edge = new Path2D();
+    const reached = (p: number) => (store.provinces[p]?.own?.delivery ?? 0) > 0;
+    const passable = (p: number) => this.st!.passable(p);
+    for (const b of this.geo!.borders) {
+      if (b.q < 0 || !passable(b.p) || !passable(b.q)) continue;
+      const [p, q] = [store.provinces[b.p], store.provinces[b.q]];
+      if (!p?.own && !q?.own) continue;
+      const ends = p?.own && q?.own ? reached(b.p) !== reached(b.q)
+        : p?.own ? reached(b.p) && p.own.beyond === 0 : reached(b.q) && q!.own!.beyond === 0;
+      if (!ends) continue;
+      const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
+      if (this.lineOff(a, z)) continue;
+      edge.moveTo(a.x, a.y);
+      edge.lineTo(z.x, z.y);
+    }
+    c.save();
+    c.lineCap = "round";
+    c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    c.lineWidth = 6;
+    c.stroke(edge);
+    c.strokeStyle = REACH;
+    c.lineWidth = 3;
+    c.setLineDash([7, 6]);
+    c.stroke(edge);
+    c.restore();
+  }
+
+  /** Railways being built, from one end as far as they have got, and a dial for each other work. */
+  private drawWorks(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const geo = this.geo!;
+    const { building } = store;
+    const works = building.current();
+    c.save();
+    c.lineCap = "round";
+    for (const w of works) {
+      if (w.kind !== WorkKind.RAIL) continue;
+      const a = cam.toScreen(geo.sites[w.province]);
+      const z = cam.toScreen(geo.sites[w.other]);
+      if (this.lineOff(a, z)) continue;
+      const [{ done, total }] = building.jobs([w]);
+      const t = total > 0 ? done / total : 0;
+      const line = (to: number, color: string, width: number, dash: number[]) => {
+        c.beginPath();
+        c.moveTo(a.x, a.y);
+        c.lineTo(a.x + (z.x - a.x) * to, a.y + (z.y - a.y) * to);
+        c.strokeStyle = color;
+        c.lineWidth = width;
+        c.setLineDash(dash);
+        c.stroke();
+      };
+      line(1, INK, 5, [2, 7]);
+      line(1, w.paused ? "#c8c2b8" : BUILDING, 3, [2, 7]);
+      if (t > 0) {
+        line(t, INK, 5, []);
+        line(t, w.paused ? "#c8c2b8" : BUILDING, 3, []);
+      }
+    }
+    c.setLineDash([]);
+    // One dial for all works of a kind in a province, on its left.
+    const dials = new Map<number, Map<number, typeof works>>();
+    for (const w of works) {
+      if (w.kind === WorkKind.RAIL) continue;
+      let kinds = dials.get(w.province);
+      if (!kinds) dials.set(w.province, (kinds = new Map()));
+      kinds.set(w.kind, [...(kinds.get(w.kind) ?? []), w]);
+    }
+    for (const [province, kinds] of dials) {
+      const cell = geo.spacing[province] * cam.scale;
+      const s = cam.toScreen(geo.sites[province]);
+      if (cell < 18 || this.offScreen(s, cell)) continue;
+      const r = Math.max(4, Math.min(9, cell * 0.09));
+      let x = s.x - cell * 0.5 + r + 4;
+      const y = s.y - cell * 0.13;
+      for (const [kind, group] of kinds) {
+        const jobs = building.jobs(group);
+        const sum = (f: (j: (typeof jobs)[number]) => number) => jobs.reduce((n, j) => n + f(j), 0);
+        const t = sum((j) => j.total) > 0 ? sum((j) => j.done) / sum((j) => j.total) : 0;
+        c.beginPath();
+        c.arc(x, y, r + 1.5, 0, Math.PI * 2);
+        c.fillStyle = "#ffffff";
+        c.fill();
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : "#f3d9b4";
+        c.fill();
+        c.beginPath();
+        c.moveTo(x, y);
+        c.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * t);
+        c.closePath();
+        c.fillStyle = BUILDING;
+        c.fill();
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.lineWidth = 2;
+        c.strokeStyle = WORK_COLORS[kind] ?? INK;
+        c.stroke();
+        if (group.length > 1 && r >= 7) {
+          c.font = `700 ${Math.round(r * 1.2)}px system-ui, sans-serif`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillStyle = INK;
+          c.fillText(String(group.length), x, y + 0.5);
+        }
+        x += 2 * r + 5;
+      }
+    }
+    c.restore();
+  }
+
+  private drawSite(cam: Camera, site: NonNullable<Highlight["site"]>) {
+    const color = site.invalid ? "#ff4d40" : "#ffffff";
+    this.markCells(cam, site.cells.filter((p) => p >= 0), color, site.invalid ? 0.44 : 0.3, 2);
+    if (site.route.length > 1) {
+      const c = this.ctx;
+      const line = new Path2D();
+      site.route.forEach((p, i) => {
+        const s = cam.toScreen(this.geo!.sites[p]);
+        if (i) line.lineTo(s.x, s.y);
+        else line.moveTo(s.x, s.y);
+      });
+      c.save();
+      c.lineCap = c.lineJoin = "round";
+      for (const [width, style] of [[10, INK], [7, color]] as const) {
+        c.lineWidth = width;
+        c.strokeStyle = style;
+        c.stroke(line);
+      }
+      c.restore();
+    } else if (site.route.length) this.markCells(cam, [...site.route], color, 0.3, 2);
   }
 
   // ---- Army orders ----
@@ -471,6 +621,7 @@ export class Renderer {
     const c = this.ctx;
     for (const army of hl.armies) {
       const selected = army.id === hl.army;
+      if (hl.mode === "economy" && !hl.army) continue; // the targets of all would cover the zones
       if (hl.army && !selected && !hl.picked.has(army.id)) continue;
       c.save();
       if (!selected) c.globalAlpha = 0.75;
@@ -1108,6 +1259,7 @@ export class Renderer {
       const z = cam.toScreen(geo.sites[rail.b]);
       if (this.lineOff(a, z)) continue;
       const state = economy ? store.railState(rail) : undefined;
+      if (rail.level === 0) continue; // drawn with the works
       const flow = rail.flow ?? 0;
       const color = state ? RAIL_COLORS[state === "open" && flow === 0 ? "idle" : state] : RAIL;
       const base = 1.2 + Math.min(rail.level, 5) * (economy && state ? 1 : 0.7);
@@ -1260,23 +1412,22 @@ export class Renderer {
       const capital = st.capitalOf(i);
       const view = store.provinces[i];
       // The economy map draws the player's own hubs itself, with what they hold.
-      const hub = view.hub > 0 && !(mode === "economy" && view.own);
-      if (!capital && prov.vp <= 0 && !hub) return;
+      const economy = mode === "economy";
+      const hub = view.hub > 0 && !(economy && view.own);
+      // Capitals and victory points have no part in the economy: its map leaves them out.
+      if (economy ? !hub : !capital && prov.vp <= 0 && !hub) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
       const r = Math.max(2.5, Math.min(7, cell * 0.06));
-      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : prov.vp > 0 ? r : 0; // of the star or the square
+      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : r; // of the star or the square
       const diamond = Math.max(3, Math.min(6, cell * 0.05));
-      // The economy map puts the stock of an own hub here, and the marker goes
-      // up and aside; next to a factory alone it only moves over.
-      const aside = mode === "economy" && view.hub > 0 && !!view.own;
-      const factory = mode === "economy" && !aside ? view.factory : 0;
-      const row = markerLayout(cell, factory, half, diamond);
-      const hx = s.x + row.hub;
-      s.x += aside ? -cell * 0.36 : row.marker;
-      const y = s.y + (aside ? -cell * 0.12 : markerDrop(cell, factory, view.inBattle));
-      if (capital) {
+      const at = hubMarker(cell, economy ? view.factory : 0, view.inBattle, diamond);
+      const hx = s.x + at.x;
+      const y = s.y + at.y;
+      if (economy) {
+        // Nothing but the hub.
+      } else if (capital) {
         drawStar(c, s.x, y, half);
       } else if (prov.vp > 0) {
         c.beginPath();
@@ -1289,7 +1440,7 @@ export class Renderer {
       }
       // The points, of a capital too: it is worth the most. With a halo, like
       // the names: they must read on fogged enemy land.
-      if (prov.vp > 0 && cell >= 70) {
+      if (prov.vp > 0 && cell >= 70 && !economy) {
         const x = s.x + half + 3;
         c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
         c.textAlign = "left";
@@ -1297,11 +1448,9 @@ export class Renderer {
         c.lineJoin = "round";
         c.lineWidth = 3;
         c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        if (half + 3 + c.measureText(String(prov.vp)).width + HALO <= row.room) {
-          c.strokeText(String(prov.vp), x, y);
-          c.fillStyle = INK;
-          c.fillText(String(prov.vp), x, y);
-        }
+        c.strokeText(String(prov.vp), x, y);
+        c.fillStyle = INK;
+        c.fillText(String(prov.vp), x, y);
       }
       if (hub && (cell >= 24 || mode === "economy")) {
         const r = diamond;

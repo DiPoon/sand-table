@@ -518,6 +518,7 @@ fn own_province_message(own: &OwnProvince) -> pb::OwnProvince {
         zone,
         gathering,
         delivery,
+        beyond,
     } = own;
     pb::OwnProvince {
         stock: *stock,
@@ -525,6 +526,7 @@ fn own_province_message(own: &OwnProvince) -> pb::OwnProvince {
         zone: zone.map(|p| p.0),
         gathering: *gathering,
         delivery: *delivery,
+        beyond: *beyond,
         factory_work: *factory_work,
         hub_work: *hub_work,
     }
@@ -1172,6 +1174,7 @@ fn province_view_from_message(
                 zone,
                 gathering,
                 delivery,
+                beyond,
                 factory_work,
                 hub_work,
             } = own;
@@ -1183,6 +1186,7 @@ fn province_view_from_message(
                 zone: zone.map(ProvinceId),
                 gathering: *gathering,
                 delivery: *delivery,
+                beyond: *beyond,
             }
         }),
     };

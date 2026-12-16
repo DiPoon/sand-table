@@ -698,6 +698,219 @@ input {
   display: none;
 }
 
+/* ---- Building and the order of supply, on the economy map ---- */
+
+.works {
+  position: absolute;
+  top: 54px;
+  left: 12px;
+  width: 300px;
+  max-height: calc(100% - 104px);
+  overflow-y: auto;
+  padding: 8px;
+  font-size: 12px;
+  background: rgba(30, 36, 44, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.works[hidden],
+.works [hidden] {
+  display: none;
+}
+.works button {
+  font-size: 12px;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.build-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.works .build-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.build-tool .cost {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.build-tool[aria-pressed="true"],
+.build-tool[aria-pressed="true"]:hover,
+.recover-first[aria-pressed="true"],
+.recover-first[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1d21;
+}
+.build-tool[aria-pressed="true"] .cost {
+  color: #1b1d21;
+}
+.order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  margin: 8px 2px 4px;
+}
+.works .fold {
+  display: flex;
+  gap: 5px;
+  padding: 2px 0;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.order-head .muted {
+  color: var(--muted);
+}
+.claims,
+.jobs,
+.joblist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.claim {
+  padding: 3px 5px;
+  background: var(--panel-2);
+  border-radius: 5px;
+}
+.claim.pinned {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.claim-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.claim-head .ordinal {
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.claim-name {
+  flex: 1;
+  font-weight: 600;
+}
+.works .up,
+.works .down {
+  padding: 1px 5px;
+  font-size: 10px;
+}
+.jobs:not(:empty) {
+  margin: 4px 0 2px;
+}
+.job {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 4px 6px;
+  background: #20272f;
+  border-radius: 4px;
+}
+.works .job-name {
+  grid-column: 1 / -1;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.works .job-name:hover {
+  background: none;
+  text-decoration: underline;
+}
+.job .meter-track {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.job .meter-fill {
+  background: #ff9d1f;
+}
+.job-status {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.job-status.shortage {
+  color: #ff9d6b;
+}
+.job-tools {
+  display: flex;
+  gap: 3px;
+}
+.works .job-tools button {
+  padding: 1px 5px;
+  font-size: 11px;
+}
+.joblist li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--panel-2);
+  border-radius: 5px;
+}
+.site-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.site-build {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.site-build button,
+.raise-button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.raise {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.panel .raise h3 {
+  margin: 2px 0 0;
+}
+.raise label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.raise label span {
+  width: 76px;
+  flex: none;
+  color: var(--muted);
+}
+.raise select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid #4b5969;
+  border-radius: 5px;
+}
+.divlist li.selected {
+  box-shadow: inset 0 0 0 2px #fff6c8;
+}
+
 /* ---- Map modes ---- */
 
 .mapmodes {
@@ -830,6 +1043,20 @@ input {
 }
 .legend .economy-cut::before {
   border-top: 4px dotted #a3262b;
+}
+.legend .economy-reach::before {
+  content: "";
+  width: 20px;
+  border-top: 3px dashed #7b1fa2;
+  outline: 1px solid rgba(255, 255, 255, 0.75);
+}
+.legend .economy-building::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #3d3a52;
+  border-radius: 50%;
+  background: conic-gradient(#ff9d1f 35%, #f3d9b4 35%);
 }
 .legend .economy-halted::before {
   content: "";

@@ -127,6 +127,8 @@ pub struct OwnProvince {
     pub gathering: i32,
     /// 이 칸에 있는 사단이 받는 가장 높은 분배 효율(‰). 닿는 허브가 없으면 0이다.
     pub delivery: i32,
+    /// 여기서 바깥으로 한 칸 더 나간 사단이 받을 효율(‰). 0이면 회복이 닿는 끝이다.
+    pub beyond: i32,
 }
 
 /// 철도 하나에서 보이는 것.
@@ -255,6 +257,7 @@ impl View {
                             zone: zone.map(|(hub, _)| hub),
                             gathering: zone.map_or(0, |(_, efficiency)| efficiency),
                             delivery: reach.delivery(world, id),
+                            beyond: reach.beyond(world, id),
                         }
                     }),
                 }

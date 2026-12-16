@@ -1,7 +1,8 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
 import type { Tool } from "./ops";
-import { ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import type { BuildTool } from "./works";
+import { ClaimantKind, ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -99,10 +100,10 @@ export const S = {
   gathered: "집결",
   spent: "소비",
   perTick: (sign: string, n: string) => `${sign}${n}/틱`,
-  stockpileHint: "허브에 쌓인 생산품과 최대 저장량. 사단의 병력을 채우는 데 쓴다",
+  stockpileHint: "허브에 쌓인 생산품과 최대 저장량. 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 쓴다",
   gatheredHint: (potential: string, wasted: string) =>
     `지난 틱에 허브에 모인 생산품. 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
-  spentHint: "지난 틱에 사단의 병력을 채우는 데 쓴 생산품",
+  spentHint: (repaired: string, built: string, mustered: string) => `지난 틱에 쓴 생산품 · 사단 회복 ${repaired} · 건설 ${built} · 사단 창설 ${mustered}`,
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
     `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,
@@ -135,7 +136,9 @@ export const S = {
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
-  hintArmy: "작전을 고르거나 목록에서 수정하세요 · 우클릭은 명령과 예약을 지우고 즉시 이동·공격, Shift+우클릭은 이어 갈 곳 쌓기 · S 명령 취소 · 카드를 Ctrl+클릭해 여럿 고르고, 끌어서 야전군에 넣고 빼기",
+  hintArmy: "작전을 고르거나 우클릭으로 이동·공격 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
+  hintArmies: "고른 군단 모두에 우클릭으로 이동·공격 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
+  groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
   post: "자리",
   planning: "계획 보너스",
@@ -155,6 +158,92 @@ export const S = {
   stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>
     `${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}개 사단이` : "이(가)"} 후퇴해 이어 갈 곳을 지웠습니다`,
+
+  // Construction, new divisions and who is supplied first
+  work: {
+    title: "짓기와 차례",
+    tools: "짓기",
+    tool: { factory: "생산 시설", hub: "허브", rail: "철도" } satisfies Record<BuildTool, string>,
+    toolHint: {
+      factory: "아군 칸을 클릭하거나 칠하면 생산 시설을 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
+      hub: "아군 칸을 클릭하거나 칠하면 보급 허브를 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
+      rail: "시작할 칸과 끝 칸을 차례로 클릭하거나, 지나갈 칸을 따라 끌면 철도를 놓습니다. Shift를 누른 채 클릭하면 이어서 놓습니다.",
+    } satisfies Record<BuildTool, string>,
+    cost: {
+      factory: (n: string) => `레벨마다 ${n}`,
+      hub: (n: string) => `레벨마다 ${n}`,
+      rail: (n: string) => `한 변에 ${n}`,
+    } satisfies Record<BuildTool, (n: string) => string>,
+    order: "생산품을 받는 차례",
+    fold: "차례를 접거나 펼칩니다",
+    orderHint: "위에 있는 것부터 받을 수 있는 만큼 받습니다. 물류 때문에 다 받지 못하면 남은 것이 아래로 갑니다.",
+    automatic: "자동",
+    reset: "자동으로",
+    resetHint: "바꾼 차례를 모두 거두고 자동의 차례로 되돌립니다",
+    claimant: {
+      [ClaimantKind.FIGHTING]: "싸우는 사단의 회복",
+      [ClaimantKind.RESTING]: "나머지 사단의 회복",
+      [ClaimantKind.RAISING]: "사단 창설",
+      [ClaimantKind.HUBS]: "허브 건설",
+      [ClaimantKind.RAILS]: "철도 건설",
+      [ClaimantKind.FACTORIES]: "생산 시설 건설",
+    },
+    recoveryOf: (name: string) => `${name}의 회복`,
+    pinned: "따로 앞세운 일",
+    up: "차례를 하나 위로",
+    down: "차례를 하나 아래로",
+    unpin: "자동",
+    unpinHint: "따로 준 자리를 거두고 자동의 차례로 되돌립니다",
+    show: "지도에서 보기",
+    first: "먼저",
+    firstHint: "맨 앞에서 받게 합니다",
+    pause: "멈춤",
+    pauseHint: "생산품을 받지 않게 멈춥니다. 지금까지 지은 것은 남습니다",
+    resume: "재개",
+    resumeHint: "이어서 합니다",
+    cancel: "취소",
+    cancelBuild: "그만 짓습니다. 지금까지 쓴 것은 시설에 남고, 다시 지으면 이어집니다",
+    cancelRaise: "그만 만듭니다. 지금까지 쓴 것은 사라집니다",
+    paused: "멈춤",
+    halted: "교전으로 멈춤",
+    starting: "차례를 기다림",
+    rate: (n: string, ticks: number) => `+${n}/틱 · 약 ${ticks.toLocaleString("ko-KR")}틱`,
+    progress: (done: string, total: string) => `${done} / ${total}`,
+    shortage: {
+      [Shortage.UNSPECIFIED]: "",
+      [Shortage.NO_HUB]: "닿는 허브가 없음",
+      [Shortage.SEVERED]: "교전으로 길이 끊김",
+      [Shortage.STOCK]: "재고 부족",
+      [Shortage.THROUGHPUT]: "허브의 분배 능력 부족",
+      [Shortage.RAIL]: "철도 한도에 막힘",
+      [Shortage.RETREATING]: "",
+    } satisfies Record<Shortage, string>,
+    facility: (what: string, at: string, from: number, to: number) => `${at} ${what} ${from} → ${to}`,
+    rail: (a: string, b: string, edges: number, level: number) =>
+      edges > 1 ? `철도 ${edges}구간 (${a} 쪽) → 레벨 ${level}` : `${a}–${b} 철도 → 레벨 ${level}`,
+    raise: (type: string, at: string, army: string) => `${type} · ${at} · ${army}`,
+    // The panel of a province
+    extend: (what: string, level: number, cost: string) => `${what} ${level}까지 (${cost})`,
+    highest: (what: string) => `${what} 최고 레벨`,
+    raiseTitle: "사단 창설",
+    raiseType: "유형",
+    raiseArmy: "들어갈 군단",
+    raiseCount: "수",
+    raiseButton: "창설",
+    raiseHint: "허브가 있는 칸에서 만듭니다. 병력 100%, 조직력 0으로 나와 고른 군단에 들어갑니다",
+    unitOption: (name: string, cost: string) => `${name} · ${cost}`,
+    works: "진행 중",
+    // What the hint says while a tool is on
+    build: (what: string, at: string, level: number, cost: string) => `${at}에 ${what} 레벨 ${level} · ${cost}`,
+    buildMany: (what: string, sites: number, cost: string) => `${what} ${sites}칸 · ${cost}`,
+    notHere: "아군이 통제하는 칸에만 지을 수 있습니다",
+    noHigher: "이미 가장 높은 레벨입니다",
+    railFrom: (name: string) => `${name}에서 시작 · 끝 칸을 클릭하세요 · Esc로 다시 고르기`,
+    railway: (edges: number, level: number, cost: string) => `철도 ${edges}구간을 레벨 ${level}로 · ${cost}`,
+    noRoute: "아군 땅으로 이어지지 않습니다",
+    recoverFirst: "회복 먼저",
+    recoverFirstHint: "생산품을 맨 앞에서 받게 합니다. 다시 누르면 자동의 차례로 돌아갑니다",
+  },
 
   // Army bar
   armies: "군단과 야전군",
@@ -264,6 +353,8 @@ export const S = {
     full: "한도까지 찬 철도",
     cut: "끊긴 철도",
     stock: "허브의 재고 · 10% 아래면 주황",
+    reach: "회복이 닿는 끝",
+    building: "짓는 중 · 만드는 중",
     halted: "교전으로 멈춘 허브",
     factory: "생산 시설 · 숫자는 레벨",
     enemy: "상대의 허브",
@@ -296,6 +387,12 @@ export const S = {
     [RejectReason.STALE_ORDER]: "명령 목록이 바뀌었습니다. 목록을 확인하고 다시 선택하세요.",
     [RejectReason.TARGET_CHANGED]: "섬멸 대상의 유형이나 범위가 바뀌었습니다. 지도에서 대상을 다시 선택하세요.",
     [RejectReason.CORPS_FULL]: "군단은 9개까지 둘 수 있습니다",
+    [RejectReason.INVALID_SITE]: "아군이 통제하는 칸에만 지을 수 있습니다",
+    [RejectReason.MAX_LEVEL]: "이미 그 레벨이거나 가장 높은 레벨입니다",
+    [RejectReason.INVALID_ROUTE]: "철도는 이웃한 칸을 따라서만 놓을 수 있습니다",
+    [RejectReason.NO_HUB]: "교전이 없는 아군 허브에서만 사단을 만들 수 있습니다",
+    [RejectReason.UNKNOWN_WORK]: "그 일이나 부대가 이미 없습니다",
+    [RejectReason.WORKS_FULL]: "벌여 둔 일이 너무 많습니다",
   } as Record<RejectReason, string>,
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",

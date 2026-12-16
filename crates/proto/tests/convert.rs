@@ -99,6 +99,7 @@ fn province(controller: u8) -> ProvinceView {
         hub: 4,
         // 프로빈스 0의 허브에 모이는 것과 모이지 않는 것이 와이어에서 갈린다.
         own: (controller > 0).then_some(OwnProvince {
+            beyond: 63,
             factory_work: 61,
             hub_work: 62,
             stock: 1_234_567,

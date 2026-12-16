@@ -237,6 +237,24 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(a.locator(".toast").last()).toHaveText("2nd Corps에 거둘 명령이 없습니다");
   });
 
+  await test.step("several picked corps start and stop their operations together", async () => {
+    for (const n of ["2", "3"]) {
+      await a.keyboard.press(n);
+      await a.keyboard.press("f");
+      await clickCell(a, await provinceId(a, "c07"));
+    }
+    await card(a, 2).click({ modifiers: ["Control"] });
+    const running = () => a.evaluate(() => window.sandtable.store.corps().map((c) => c.running));
+    await a.locator(".attack").click();
+    await advance(a);
+    expect(await running()).toEqual([false, true, true]);
+    await a.locator(".stop").click();
+    await advance(a);
+    expect(await running()).toEqual([false, false, false]);
+    await a.keyboard.press("s");
+    await advance(a);
+  });
+
   await test.step("several picked corps move, queue and stop together", async () => {
     await a.keyboard.press("Escape");
     await card(a, 2).click();
@@ -277,6 +295,16 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     expect(await selected(a)).toEqual(["1st Infantry", ...there].sort());
     await onFold("Control");
     expect(await selected(a)).toEqual(["1st Infantry"]);
+    // The list of a province stays open, to pick one after the other from it.
+    await a.keyboard.press("Escape");
+    await a.mouse.click(fold.x, fold.y);
+    const rows = a.locator(".divlist li");
+    await expect(rows).toHaveCount(there.length);
+    for (const k of [0, 1]) await rows.nth(k).click({ modifiers: ["Control"] });
+    await expect(rows).toHaveCount(there.length);
+    await expect(a.locator(".divlist li.selected")).toHaveCount(2);
+    expect(await selected(a)).toHaveLength(2);
+    await expect(a.getByLabel("군단 배치")).toBeVisible();
   });
 
   await test.step("an order refused for several divisions is told once, and S clears its rings while paused", async () => {
@@ -299,6 +327,10 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await card(a, 1).click();
     await card(a, 2).click({ modifiers: ["Control"] });
     await expect(a.locator(".create-field")).toHaveText("군단 2개로 야전군 생성");
+    // Apart, each of them would line up along the whole of the same front.
+    await a.keyboard.press("f");
+    await expect(a.locator(".toast").last()).toContainText("함께 맡기려면 야전군으로 묶으세요");
+    await expect(a.locator('.tool[data-tool="front"]')).toHaveAttribute("aria-pressed", "false");
     await a.locator(".create-field").click();
     await advance(a, 4);
     await expect(frame).toHaveCount(1);

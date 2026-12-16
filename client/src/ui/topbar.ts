@@ -44,7 +44,6 @@ export class TopBar {
     this.stockpile.parentElement!.title = S.stockpileHint;
     this.gathered = item("gathered", S.gathered);
     this.spent = item("spent", S.spent);
-    this.spent.parentElement!.title = S.spentHint;
 
     const controls = el("div", "controls", this.root);
     this.pause = el("button", "pause", controls);
@@ -88,11 +87,12 @@ export class TopBar {
     // The own faction's products, once joined.
     this.economy.hidden = !store.joined;
     const { stock, storage } = store.stockpile();
-    const { potential, gathered, repaired, wasted } = store.books;
+    const { potential, gathered, repaired, built, mustered, wasted } = store.books;
     this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
     this.gathered.textContent = S.perTick("+", whole(gathered));
     this.gathered.parentElement!.title = S.gatheredHint(whole(potential), whole(wasted));
-    this.spent.textContent = S.perTick("−", whole(repaired));
+    this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
+    this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
 
     const running = status?.phase === MatchPhase.RUNNING;
     const paused = !!status?.paused;
