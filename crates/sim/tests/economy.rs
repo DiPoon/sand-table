@@ -398,6 +398,24 @@ fn a_hub_gives_exactly_what_its_throughput_allows() {
     }
 }
 
+/// 효율들의 최소공배수가 너무 커서 능력을 정확히 쪼개 셀 수 없는 표에서도 같다.
+#[test]
+fn an_odd_table_does_not_cost_a_unit() {
+    let mut world = line("00000000001");
+    world.rules.economy.delivery = vec![997, 991, 983, 977, 971, 967, 953, 947, 941, 750];
+    world.provinces[0].hub = 1;
+    for at in [9, 0, 1, 2, 3, 4, 5, 6, 7, 8] {
+        add_division(&mut world, 0, at, None);
+    }
+    let mut g = Game::new(world);
+    g.set_stock(0, 1500);
+    for id in 1..=10 {
+        g.hurt(id, 500);
+    }
+    g.step();
+    assert_eq!(g.d(1).strength, 9_500 + 120);
+}
+
 /// 철도가 없으면 이웃한 허브끼리도 나르지 못한다.
 #[test]
 fn hubs_without_a_rail_do_not_share() {

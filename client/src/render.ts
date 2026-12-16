@@ -1136,7 +1136,9 @@ export class Renderer {
       const mid = both ? s.x - cell * 0.22 : s.x;
       if (p.factory > 0 && cell >= 24) {
         const r = Math.max(4, Math.min(8, cell * 0.09));
-        this.drawFactory(s.x + cell * (both ? 0.13 : 0.27), y + h / 2, r, p.factory, halted);
+        // The bar has a least width: on small cells the factory moves out of its way.
+        const x = both ? Math.max(s.x + cell * 0.13, mid + w / 2 + r + 3) : s.x + cell * 0.27;
+        this.drawFactory(x, y + h / 2, r, p.factory, halted);
       }
       if (!stock) return;
       const most = storage[p.hub - 1] ?? 0;

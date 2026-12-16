@@ -19,8 +19,9 @@ struct Meter {
 }
 
 impl Meter {
-    /// 최소공배수가 이보다 크면(효율이 여럿이고 서로소에 가까우면) 여기서 멈추고 올려 센다.
-    /// 줄 때마다 능력의 10^21분의 1쯤의 차이다.
+    /// 최소공배수가 이보다 크면(효율이 여럿이고 서로소에 가까우면) 여기서 멈추고 내려 센다.
+    /// 올려 세면 딱 맞는 답에서 다시 한 단위를 덜 준다. 1을 줄 때마다 능력의 10^21분의 1이 안
+    /// 되게 덜 세므로, 가장 많은 양(10^11)을 나눠 줘도 능력을 10^-10 넘게 넘기지 않는다.
     const FINEST: i128 = 1_000_000_000_000_000_000_000;
 
     fn of(problem: &Problem) -> Self {
@@ -47,8 +48,7 @@ impl Meter {
     /// 이 효율로 1을 줄 때 드는 능력.
     fn weight(&self, source: &Source) -> i128 {
         let efficiency = i128::from(source.efficiency);
-        let scaled = 1000 * self.parts;
-        scaled / efficiency + i128::from(scaled % efficiency != 0)
+        1000 * self.parts / efficiency
     }
 }
 
