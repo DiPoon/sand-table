@@ -167,7 +167,7 @@ pub fn random_problem(seed: u64, size: Size) -> Problem {
                 amount: (1 + below(9)) * size.scale,
                 unit: 1,
                 sources,
-                patient: false,
+                loose: false,
             }
         })
         .collect();

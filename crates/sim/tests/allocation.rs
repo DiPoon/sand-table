@@ -296,6 +296,70 @@ fn the_fallback_keeps_every_limit() {
     }
 }
 
+/// 모자라게 받은 곳이 닿는 허브에서, 그보다 뒤의 순위가 더 받아 가지 않는다. 풀지 않고 준 곳
+/// (`plan.solved`부터)을 본다. 모자란 곳의 수를 돌려준다.
+fn assert_served_in_order(problem: &Problem, plan: &Plan, name: &str) -> usize {
+    let mut short = 0;
+    for (index, demand) in problem.demands.iter().enumerate().skip(plan.solved) {
+        let received = plan.supplies[index].iter().sum::<i64>();
+        if received == demand.amount {
+            continue;
+        }
+        short += 1;
+        for (later, other) in problem.demands.iter().enumerate().skip(index + 1) {
+            for (source, &amount) in other.sources.iter().zip(&plan.supplies[later]) {
+                let Some(own) = demand.sources.iter().find(|s| s.hub == source.hub) else {
+                    continue;
+                };
+                // 생산품이든 분배 능력이든 한 단위를 못 채우는 자투리는 뺀다.
+                assert!(
+                    amount < demand.unit
+                        || amount * own.efficiency < demand.unit * source.efficiency,
+                    "{name}: {index}이 모자란데 {later}가 허브 {}에서 {amount}",
+                    source.hub
+                );
+            }
+        }
+    }
+    short
+}
+
+/// 풀지 않고 준 곳도 순위를 지킨다: 대체 답은 모두가, 큰 문제는 푼 뒤의 나머지가 그렇다.
+#[test]
+fn what_is_not_solved_is_served_in_order() {
+    let mut short = 0;
+    for seed in 0..1500 {
+        let problem = random_problem(seed, small(seed));
+        short += assert_served_in_order(&problem, &fallback(&problem), &format!("작은 {seed}"));
+    }
+    assert!(short > 1000, "모자란 곳이 {short}뿐이다");
+    let (mut short, mut large) = (0, 0);
+    for seed in 0..30 {
+        let size = Size {
+            hubs: 40,
+            junctions: 20,
+            extra_lines: 8,
+            demands: 400,
+            scale: 1000,
+            plenty: 3000,
+        };
+        let mut problem = random_problem(seed, size);
+        for (index, demand) in problem.demands.iter_mut().enumerate() {
+            (demand.unit, demand.loose) = (1000, true);
+            // 앞의 것은 조금씩 받아서, 허브가 바닥나지 않은 채로 짝이 쌓인다.
+            demand.amount = if index < 200 { 1000 } else { demand.amount };
+        }
+        let plan = solve(&problem);
+        assert!(plan.exact && plan.violation(&problem).is_none());
+        large += usize::from(plan.solved < 200);
+        short += assert_served_in_order(&problem, &plan, &format!("큰 {seed}"));
+    }
+    assert!(
+        short > 100 && large > 15,
+        "모자란 곳 {short}, 큰 문제 {large}"
+    );
+}
+
 /// 효율표가 이상해 분배 능력을 어림으로 셀 때도 능력을 넘겨 주지 않는다.
 #[test]
 fn odd_efficiencies_do_not_exceed_the_throughput() {
@@ -335,7 +399,7 @@ fn numbers_out_of_range_lead_to_the_fallback() {
                 hub: 1,
                 efficiency: 500,
             }],
-            patient: false,
+            loose: false,
         }],
     };
     let plan = solve(&problem);

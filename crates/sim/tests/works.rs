@@ -924,10 +924,9 @@ fn what_the_first_cannot_take_goes_to_the_next() {
     assert_eq!(g.works()[0].shortage, Some(Shortage::NoHub));
 }
 
-/// 한 틱에 다 계산하기에 너무 많은 일을 벌이면 차례의 앞에서부터 받고, 나머지는 까닭 없이 기다린다.
-/// 사단은 일보다 뒤에 있어도 기다리지 않는다.
+/// 한 번에 풀기에 너무 많은 일을 벌여도 줄 것이 있으면 모두 받는다. 일보다 뒤에 둔 사단도 같다.
 #[test]
-fn too_many_works_take_turns() {
+fn many_works_are_all_served_while_there_are_products() {
     let mut world = grid(10, 10, 2, 0);
     for province in &mut world.provinces {
         (province.hub, province.factory) = (5, 0);
@@ -944,17 +943,58 @@ fn too_many_works_take_turns() {
         build(Build::Factory, &ours, 1),
         first(Claimant::Factories, Claimant::Fighting),
     ]);
-    let received = g.received();
-    let turns = received.iter().position(|&r| r == 0).expect("기다린다");
-    assert!(turns > 3, "{received:?}");
-    assert!(received[..turns].iter().all(|&r| r == 30));
-    assert!(received[turns..].iter().all(|&r| r == 0));
-    assert!(g.works().iter().all(|w| w.shortage.is_none()));
+    assert!(g.received().iter().all(|&r| r == 30), "{:?}", g.received());
     assert_eq!(g.d(1).strength, 10_000);
-    // 앞의 것이 끝나면 차례가 온다.
-    while !g.works().is_empty() {
-        assert!(g.state.tick < 3000, "끝나지 않는 일");
-        g.step(&[]);
+}
+
+/// 받을 수 없는 일은 뒤의 일을 막지 않는다. 고립된 땅의 일 예순이 앞에 서 있어도, 멀쩡한 후방의
+/// 일이 나아간다. 고립된 곳에는 허브가 없거나, 있어도 재고나 분배 능력이 바닥나 있다.
+#[test]
+fn works_that_cannot_be_served_do_not_hold_the_others_up() {
+    for pocket in ["허브 없음", "재고 없음", "분배 능력 없음"] {
+        // 열두 열. 앞의 여섯이 고립된 땅, 가운데 둘이 적지, 뒤의 넷이 후방이다.
+        let mut world = grid(12, 6, 2, 0);
+        for at in 0..72 {
+            let column = at % 12;
+            let ours = !(6..8).contains(&column);
+            world.initial_control[at] = Some(side(usize::from(!ours)));
+            let hub = u8::from(column < 6 && pocket != "허브 없음");
+            (world.provinces[at].hub, world.provinces[at].factory) = (hub, 0);
+        }
+        world.provinces[11].hub = 5;
+        if pocket == "분배 능력 없음" {
+            world.rules.economy.hub_throughput[0] = 1;
+        }
+        let mut g = Game::new(world);
+        let isolated: Vec<_> = (0..72).filter(|at| at % 12 < 6).collect();
+        for &at in &isolated {
+            let stock = if pocket == "분배 능력 없음" {
+                3000
+            } else {
+                0
+            };
+            g.set_stock(at, if pocket == "허브 없음" { 0 } else { stock });
+        }
+        g.set_stock(11, 10_000);
+        g.step(&[
+            build(Build::Hub, &isolated[..24], 2),
+            build(Build::Factory, &isolated, 1),
+            factory(11, 1),
+        ]);
+        assert_eq!(g.works().len(), 61);
+        g.run(2);
+        assert_eq!(g.factory(11), (0, 90), "{pocket}");
+        let reason = match pocket {
+            "허브 없음" => Shortage::NoHub,
+            "재고 없음" => Shortage::Stock,
+            _ => Shortage::Throughput,
+        };
+        let stuck = g.works()[..60].iter().filter(|w| w.received == 0);
+        assert!(stuck.clone().count() > 20, "{pocket}");
+        assert!(
+            stuck.clone().all(|w| w.shortage == Some(reason)),
+            "{pocket}"
+        );
     }
 }
 

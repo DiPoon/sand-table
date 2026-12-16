@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::tableau::VALUE_ONE;
-use super::{Ideal, Plan, Problem, Source};
+use super::{Demand, Ideal, Plan, Problem, Source};
 
 /// 분배 능력을 세는 잣대. 1을 주는 데 `1 ÷ 효율`이 드는데, 나누어떨어지지 않는다고 줄 때마다
 /// 올려 세면 160을 딱 채우는 답도 160.000001이 되어 한 단위를 덜 주게 된다. 그래서 능력 1을
@@ -70,28 +70,23 @@ struct Network<'a> {
     meter: Meter,
     /// 허브마다 남은 분배 능력([`Meter`]로 센 것).
     throughput: Vec<i128>,
+    /// 허브마다, 철도로 더 끌어올 것이 없는가([`Network::serve`]).
+    dry: Vec<bool>,
 }
 
-/// 답을 정수로 옮긴다. `ideal`이 없으면 대체 답을 만든다.
+/// 답을 정수로 옮긴다. 풀지 않은 받을 곳에는 남은 것을 순위대로 준다. `ideal`이 없으면 모두 그렇게
+/// 준 대체 답이다.
 pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
     let exact = ideal.is_some();
-    let Ideal {
-        supplies,
-        waiting,
-        flows,
-    } = ideal.unwrap_or_else(|| Ideal {
-        waiting: vec![false; problem.demands.len()],
-        supplies: problem
-            .demands
-            .iter()
-            .map(|d| vec![0; d.sources.len()])
-            .collect(),
+    let Ideal { supplies, flows } = ideal.unwrap_or_else(|| Ideal {
+        supplies: Vec::new(),
         flows: vec![0; problem.lines.len()],
     });
+    let solved = supplies.len();
     let mut network = Network::new(problem, &flows);
 
     // 풀이의 정수 부분을 먼저 모두에게 준다. 그다음에 버린 나머지를 순서대로 메운다.
-    let mut given: Vec<Vec<i64>> = Vec::with_capacity(supplies.len());
+    let mut given: Vec<Vec<i64>> = Vec::with_capacity(problem.demands.len());
     for (demand, ideal) in problem.demands.iter().zip(&supplies) {
         let mut rest = demand.amount;
         let give = |(source, &x): (&Source, &i64)| {
@@ -102,12 +97,8 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         given.push(demand.sources.iter().zip(ideal).map(give).collect());
     }
     for (index, (demand, ideal)) in problem.demands.iter().zip(&supplies).enumerate() {
-        let target = if exact {
-            // 가까운 정수로, 그다음 단위의 배수로 내린다.
-            (ideal.iter().sum::<i64>() + VALUE_ONE / 2) / VALUE_ONE
-        } else {
-            demand.amount
-        };
+        // 가까운 정수로, 그다음 단위의 배수로 내린다.
+        let target = (ideal.iter().sum::<i64>() + VALUE_ONE / 2) / VALUE_ONE;
         let target = target.min(demand.amount);
         let target = target - target % demand.unit;
         // 뒤의 사람이 아니라 이 사람부터 다 채운다. 몇 단위가 모자라 앞의 순위가 덜 받으면 안 된다.
@@ -131,6 +122,9 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         let scrap = total - (total - total % demand.unit).min(target);
         network.return_goods(&demand.sources, given, scrap);
     }
+    for demand in &problem.demands[solved..] {
+        given.push(network.serve(demand));
+    }
 
     let mut stocks = network.stocks;
     let mut wasted = vec![0; stocks.len()];
@@ -143,7 +137,7 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         flows: network.flows,
         stocks,
         wasted,
-        waiting,
+        solved,
         exact,
     }
 }
@@ -168,6 +162,7 @@ impl<'a> Network<'a> {
             problem,
             links,
             flows,
+            dry: vec![false; hubs],
             stocks: balance,
             throughput: problem
                 .hubs
@@ -249,6 +244,36 @@ impl<'a> Network<'a> {
             added += amount;
         }
         added
+    }
+
+    /// 받을 곳 하나에 남은 것에서 줄 수 있는 만큼 준다. 닿는 허브에 있는 것부터 주고, 모자라면 철도로
+    /// 끌어온다. 풀지 않은 받을 곳을 순위대로 부른다.
+    fn serve(&mut self, demand: &Demand) -> Vec<i64> {
+        let sources = &demand.sources;
+        let mut short = demand.amount;
+        let mut given: Vec<i64> = sources
+            .iter()
+            .map(|source| {
+                let amount = self.give(source, short);
+                short -= amount;
+                amount
+            })
+            .collect();
+        for (given, source) in given.iter_mut().zip(sources) {
+            let wanted = short.min(self.deliverable(source));
+            if wanted <= 0 || self.dry[source.hub] {
+                continue;
+            }
+            self.pull(source.hub, wanted);
+            let amount = self.give(source, wanted);
+            // 끌어올 것이 없었으면 다음에도 없다. 남은 생산품은 줄기만 한다.
+            self.dry[source.hub] = amount < wanted;
+            *given += amount;
+            short -= amount;
+        }
+        let total = given.iter().sum::<i64>();
+        self.return_goods(sources, &mut given, total % demand.unit);
+        given
     }
 
     /// 뒤의 순위가 `sources`와 같은 허브에서 받은 것을 `short`를 메울 만큼 돌려받는다. 먼 곳에
