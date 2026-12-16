@@ -223,6 +223,55 @@ describe("divisions on their way to another corps", () => {
   });
 });
 
+describe("divisions that change their mind, and field armies of several corps", () => {
+  it("keeps only the last corps a division was sent to", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    plans.sent(1, found(1));
+    plans.joinLater(2, [2, 3]);
+    plans.sent(2, assign(1, 2));
+    expect([2, 3].map((id) => plans.corpsOf(troop(id, 0)))).toEqual([1, -2]);
+    store.armies.push({ ...corps(), id: 2 });
+    expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [3] }]);
+  });
+
+  it("goes on after a reconnect if the new corps is still coming, and forgets it if not", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    plans.sent(1, found(1));
+    plans.joinLater(2, [2]);
+    plans.restore([create(CommandSchema, { cmd: found(1) })], 10);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(2, 0))).toBe(-2);
+    plans.restore([], 10);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(2, 0))).toBe(0);
+  });
+
+  it("attaches the corps of each field army once it is made, however many are on their way", () => {
+    const store = makeStore();
+    store.armies = [1, 2, 3, 4].map((id) => ({ ...corps(), id, parent: id === 3 ? 9 : 0 }));
+    const { plans } = store;
+    const field = (seq: number, first: number, ...rest: number[]) => {
+      plans.sent(seq, { case: "createField", value: { armyId: first } });
+      plans.groupLater(first, rest);
+    };
+    field(1, 1, 2);
+    field(2, 3, 4);
+    expect([1, 2, 3, 4, 5].map((id) => plans.creating(id))).toEqual([true, true, true, true, false]);
+    expect(plans.grouped()).toEqual([]);
+    store.armies[0].parent = 11;
+    store.armies[2].parent = 12;
+    expect(plans.grouped()).toEqual([{ armyId: 2, field: 11 }, { armyId: 4, field: 12 }]);
+    expect(plans.grouped()).toEqual([]);
+    field(3, 2, 4);
+    plans.rejected(3);
+    expect(plans.creating(4)).toBe(false);
+  });
+});
+
 describe("queued moves", () => {
   it("adds the next goal of an army behind the others, and starts over without Shift", () => {
     const { plans } = makeStore();

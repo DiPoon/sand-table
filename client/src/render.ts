@@ -515,7 +515,7 @@ export class Renderer {
     const c = this.ctx;
     const geo = this.geo!;
     const { building } = store;
-    const works = building.current();
+    const works = [...building.current(), ...building.leftovers()];
     c.save();
     c.lineCap = "round";
     for (const w of works) {

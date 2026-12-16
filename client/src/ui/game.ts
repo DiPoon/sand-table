@@ -42,13 +42,7 @@ interface Pending extends Move {
   applyTick: number; // -1 until the server accepted it
 }
 
-/** A field army being made of several corps: the others join once the server has founded it with the first. */
-interface Grouping {
-  seq: number;
-  first: number;
-  parent: number; // of the first before
-  rest: number[];
-}
+const SLIP = 6; // px a press with a building tool may move and still be a click
 
 export class Game {
   readonly store = new Store();
@@ -85,7 +79,6 @@ export class Game {
   };
   /** Corps picked together with Ctrl, when there are several. */
   readonly picked = new Set<number>();
-  private grouping: Grouping | null = null;
   /** Own divisions with moves queued in the last view. */
   private queued = new Set<number>();
   /** The speed sent but not in the status yet, so that quick presses add up. 0 = none. */
@@ -241,7 +234,7 @@ export class Game {
       }
       this.syncPending();
       this.control = this.store.provinces.map((p) => p.controller);
-      this.followUp(c === "snapshot");
+      this.followUp();
       this.alertChanges();
     }
     this.updatePanel();
@@ -288,11 +281,9 @@ export class Game {
 
   /** Supplies divisions or armies before everything else, or in their automatic place again. */
   private recoverFirst(who: { kind: ClaimantKind; id: number }[], first: boolean) {
-    const order = this.store.building.order();
-    const placed = (c: { kind: ClaimantKind; id: number }) => order.some((o) => o.kind === c.kind && o.id === c.id);
-    this.sendWorks(first
-      ? who.map((who) => ({ case: "prioritize", value: { who, before: order[0] } }))
-      : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
+    const { building } = this.store;
+    const placed = (c: { kind: ClaimantKind; id: number }) => building.order().some((o) => o.kind === c.kind && o.id === c.id);
+    this.sendWorks(first ? building.first(who) : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
   }
 
   /** Brings a province to the middle of the map and opens its panel. */
@@ -315,13 +306,18 @@ export class Game {
     this.hl.hover = at;
     this.site = [at];
     this.siteShift = shift;
+    this.siteFrom = p;
     this.showPreview();
   }
 
   private siteShift = false;
+  /** Where the button went down, until the pointer has moved far enough to draw: a hand that slips is clicking. */
+  private siteFrom: Point | null = null;
 
   private siteMove(p: Point) {
     if (!this.site || !this.geo || !this.strokeLast) return;
+    if (this.siteFrom && Math.hypot(p.x - this.siteFrom.x, p.y - this.siteFrom.y) < SLIP) return;
+    this.siteFrom = null;
     const to = this.cam.toWorld(p);
     for (const cell of this.geo.crossed(this.strokeLast, to)) if (this.site.at(-1) !== cell) this.site.push(cell);
     this.strokeLast = to;
@@ -350,6 +346,7 @@ export class Game {
       return this.showPreview();
     }
     const route = building.route(clicked ? [this.railFrom, ...site] : site);
+    if (route && route.length < 2) return this.showPreview(); // the start once more
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
     this.railFrom = this.siteShift ? route.at(-1)! : -1;
@@ -410,16 +407,11 @@ export class Game {
   }
 
   /** Sends what had to wait for the server to found a corps or a field army. */
-  private followUp(restored: boolean) {
+  private followUp() {
     for (const { armyId, divisionIds } of this.plans.founded()) {
       this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } });
     }
-    if (restored) this.grouping = null; // the reply to it will not come
-    const g = this.grouping;
-    const field = g && this.store.army(g.first)?.parent;
-    if (!g || !field || field === g.parent) return;
-    this.grouping = null;
-    for (const armyId of g.rest) this.sendToArmy({ case: "attachCorps", value: { armyId, field } });
+    for (const value of this.plans.grouped()) this.sendToArmy({ case: "attachCorps", value });
   }
 
   private alertChanges() {
@@ -516,9 +508,11 @@ export class Game {
   private group() {
     const corps = [...(this.picked.size ? this.picked : [this.army])].sort((a, b) => a - b);
     const [first, ...rest] = corps;
-    const parent = this.store.army(first)?.parent ?? 0;
-    const seq = this.sendToArmy({ case: "createField", value: { armyId: first } });
-    if (seq) this.grouping = { seq, first, parent, rest };
+    if (corps.some((id) => this.plans.creating(id))) return;
+    if (this.sendToArmy({ case: "createField", value: { armyId: first } }) && rest.length) {
+      this.plans.groupLater(first, rest);
+      this.updateArmies();
+    }
   }
 
   /** Puts the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
@@ -945,7 +939,6 @@ export class Game {
     }
     const move = p ?? this.plans.command(r.clientSeq);
     const queued = move && ("append" in move ? move.append : move.case === "moveArmy" && move.value.append);
-    if (this.grouping?.seq === r.clientSeq) this.grouping = null;
     if (this.store.building.rejected(r.clientSeq) || this.plans.rejected(r.clientSeq)) {
       this.updateArmies();
       this.updateWorks();
@@ -992,8 +985,9 @@ export class Game {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     if (e.key === "Escape") {
-      if (this.buildTool && this.railFrom >= 0) {
-        this.railFrom = -1;
+      if (this.buildTool && (this.site || this.railFrom >= 0)) {
+        if (this.site) this.resetStroke(); // only what is being drawn
+        else this.railFrom = -1;
         this.showPreview();
       } else if (this.buildTool) this.setBuildTool(null);
       else if (this.tool) this.setTool(null);
@@ -1110,6 +1104,7 @@ export class Game {
 
   destroy() {
     this.session.stop();
+    this.armyBar.dropDrag();
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.blink) clearTimeout(this.blink);

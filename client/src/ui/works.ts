@@ -81,6 +81,7 @@ export function jobName(store: Store, job: Job): string {
 /** How a job is getting on, or what holds it up. */
 export function jobStatus(store: Store, job: Job): { text: string; urgent: boolean } {
   const first = job.works[0];
+  if (first.id === 0) return { text: S.work.leftOff, urgent: false };
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) return { text: S.work.paused, urgent: false };
   const halted = (w: Work) => store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle);
@@ -189,16 +190,16 @@ export class WorksPanel {
       track.title = S.work.progress(whole(job.done), whole(job.total));
       first.hidden = this.shown.some((r) => r.who.kind === ClaimantKind.WORK && r.jobs.includes(job));
       for (const b of [first, pause, cancel]) b.disabled = pending;
-      first.onclick = () => {
-        const before = this.shown[0].who;
-        this.actions.send(ids(job).map((id) => ({ case: "prioritize", value: { who: { kind: ClaimantKind.WORK, id }, before } })));
-      };
+      first.title = pending ? S.work.notYet : S.work.firstHint;
+      first.onclick = () => this.actions.send(store.building.first(ids(job).map((id) => ({ kind: ClaimantKind.WORK, id }))));
       setText(pause, paused ? S.work.resume : S.work.pause);
-      pause.title = paused ? S.work.resumeHint : S.work.pauseHint;
-      pause.setAttribute("aria-label", pause.title);
+      const pauseHint = paused ? S.work.resumeHint : S.work.pauseHint;
+      pause.title = pending ? S.work.notYet : pauseHint;
+      pause.setAttribute("aria-label", pauseHint);
       pause.onclick = () => this.actions.send([{ case: "pauseWorks", value: { workIds: ids(job), paused: !paused } }]);
-      cancel.title = kind === WorkKind.RAISE ? S.work.cancelRaise : S.work.cancelBuild;
-      cancel.setAttribute("aria-label", cancel.title);
+      const cancelHint = kind === WorkKind.RAISE ? S.work.cancelRaise : S.work.cancelBuild;
+      cancel.title = pending ? S.work.notYet : cancelHint;
+      cancel.setAttribute("aria-label", cancelHint);
       cancel.onclick = () => this.actions.send([{ case: "cancelWorks", value: { workIds: ids(job) } }]);
     };
     return { element: li, update };

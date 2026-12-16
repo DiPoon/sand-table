@@ -174,6 +174,12 @@ export class Works {
     return order.length === AUTOMATIC.length && order.every((c, i) => same(c, AUTOMATIC[i]));
   }
 
+  /** The commands that put these before everything else, in this order. */
+  first(who: readonly Claimant[]): WorksCommand[] {
+    const before = this.order().find((c) => !who.some((w) => same(w, c)));
+    return who.map((who) => ({ case: "prioritize", value: { who, before } }));
+  }
+
   /** The level a facility will have once everything ordered is built. */
   goal(kind: WorkKind.FACTORY | WorkKind.HUB, province: number): number {
     const work = this.current().find((w) => w.kind === kind && w.province === province);
@@ -183,10 +189,40 @@ export class Works {
   /** What building up to a level from what is there costs, in products. */
   cost(kind: WorkKind, a: number, b: number, level: number): number {
     const costs = this.costs(kind);
-    const spent = kind === WorkKind.RAIL ? (this.#store.rail(a, b)?.work ?? 0)
-      : kind === WorkKind.HUB ? (this.#store.provinces[a]?.own?.hubWork ?? 0) : (this.#store.provinces[a]?.own?.factoryWork ?? 0);
+    const spent = this.spent(kind, a, b);
     const from = this.level(kind, a, b);
     return Math.max(0, costs.slice(from, level).reduce((x, y) => x + y, 0) - spent);
+  }
+
+  /** Products spent so far on the level being built, or left off. */
+  private spent(kind: WorkKind, a: number, b: number): number {
+    if (kind === WorkKind.RAIL) return this.#store.rail(a, b)?.work ?? 0;
+    const own = this.#store.provinces[a]?.own;
+    return (kind === WorkKind.HUB ? own?.hubWork : own?.factoryWork) ?? 0;
+  }
+
+  /** What one more level above a goal takes: less what is there already, if that is the next to be built. */
+  private next(kind: WorkKind, a: number, b: number, goal: number): number {
+    return this.costs(kind)[goal] - (goal === this.level(kind, a, b) ? this.spent(kind, a, b) : 0);
+  }
+
+  /** Facilities left half-built: no work goes on there, and the next one will go on from what is there. Their ID is 0. */
+  leftovers(): Work[] {
+    const { provinces, rails } = this.#store;
+    const busy = new Set(this.current().map((w) => `${w.kind}:${w.province}:${w.other}`));
+    const out: Work[] = [];
+    const add = (kind: WorkKind, a: number, b: number) => {
+      if (this.spent(kind, a, b) > 0 && !busy.has(`${kind}:${a}:${b}`)) {
+        out.push({ ...newWork(0, kind, a, b, this.level(kind, a, b) + 1), paused: true });
+      }
+    };
+    provinces.forEach((p, id) => {
+      if (!p.own) return;
+      add(WorkKind.FACTORY, id, 0);
+      add(WorkKind.HUB, id, 0);
+    });
+    for (const r of rails) add(WorkKind.RAIL, r.a, r.b);
+    return out;
   }
 
   private costs(kind: WorkKind): number[] {
@@ -208,7 +244,7 @@ export class Works {
       const goal = this.goal(kind, p) + 1;
       if (!this.ours(p) || goal > this.costs(kind).length) continue;
       goals.set(goal, [...(goals.get(goal) ?? []), p]);
-      cost += this.costs(kind)[goal - 1];
+      cost += this.next(kind, p, 0, goal - 1);
       sites++;
     }
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
@@ -257,7 +293,7 @@ export class Works {
     const level = Math.min(...edges.map(goal)) + 1;
     if (level > this.costs(WorkKind.RAIL).length) return null;
     const open = edges.filter((e) => goal(e) < level);
-    const cost = open.length * this.costs(WorkKind.RAIL)[level - 1];
+    const cost = open.reduce((sum, [a, b]) => sum + this.next(WorkKind.RAIL, a, b, goal([a, b])), 0);
     return { cmd: { case: "buildRail", value: { route: [...route], level } }, level, cost, edges: open.length };
   }
 
@@ -291,7 +327,7 @@ export class Works {
     const groups: Work[][] = [];
     for (const w of works) {
       const joined = w.kind !== WorkKind.RAIL ? [] : groups.filter((g) => g.some((x) =>
-        x.kind === WorkKind.RAIL && x.level === w.level && x.paused === w.paused &&
+        x.kind === WorkKind.RAIL && x.level === w.level && x.paused === w.paused && !x.id === !w.id &&
         [x.province, x.other].some((p) => p === w.province || p === w.other)));
       const group = [...joined.flat(), w];
       const first = joined.length ? groups.indexOf(joined[0]) : groups.length;

@@ -205,6 +205,8 @@ export const S = {
     cancelBuild: "그만 짓습니다. 지금까지 쓴 것은 시설에 남고, 다시 지으면 이어집니다",
     cancelRaise: "그만 만듭니다. 지금까지 쓴 것은 사라집니다",
     paused: "멈춤",
+    leftOff: "짓다 만 것 · 다시 지으면 이어집니다",
+    notYet: "다음 틱에 적용된 뒤에 바꿀 수 있습니다",
     halted: "교전으로 멈춤",
     starting: "차례를 기다림",
     rate: (n: string, ticks: number) => `+${n}/틱 · 약 ${ticks.toLocaleString("ko-KR")}틱`,

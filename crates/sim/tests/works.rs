@@ -472,6 +472,12 @@ fn construction_orders_are_checked() {
         (rail(&[0, 1], 6), RejectReason::MaxLevel),
         (pause(1, true), RejectReason::UnknownWork),
         (cancel(1), RejectReason::UnknownWork),
+        // 같은 칸을 한없이 되풀이해 적은 것. 서버가 헛일을 하지 않는다.
+        (build(Build::Hub, &[0; 11], 5), RejectReason::Malformed),
+        (
+            rail(&[0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0], 1),
+            RejectReason::Malformed,
+        ),
     ];
     for (order, reason) in cases {
         assert_eq!(
@@ -776,6 +782,56 @@ fn the_player_moves_claimants_and_takes_it_back() {
     }
 }
 
+/// 멈춰 둔 동안 받은 명령은 앞의 것까지 적용한 뒤에 대고 검사한다. 그래서 틱이 가지 않아도
+/// 차례를 거듭 바꾸고 되돌릴 수 있고, 일의 한도도 함께 센다.
+#[test]
+fn orders_are_checked_after_those_still_pending() {
+    let mut world = line("0001");
+    world.provinces[0].hub = 5;
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 0, 0, None);
+    let mut g = Game::new(world);
+    let own = |id| Claimant::Division(DivisionId(id));
+    let command = |order| Command {
+        faction: side(0),
+        order,
+    };
+    let reset = |id| Order::ResetPriority { who: Some(own(id)) };
+    let pending = [
+        first(own(1), Claimant::Fighting),
+        first(own(2), own(1)),
+        reset(2),
+        reset(1),
+    ]
+    .map(command);
+    let check = |g: &mut Game, n: usize, order: &Command| {
+        g.engine
+            .validate_pending(&g.state, order, pending[..n].iter())
+    };
+    for (n, order) in pending.iter().enumerate() {
+        assert_eq!(check(&mut g, n, order), Ok(()), "{n}");
+    }
+    let unknown = Err(RejectReason::UnknownWork);
+    assert_eq!(check(&mut g, 3, &pending[2]), unknown);
+    assert_eq!(check(&mut g, 0, &pending[1]), unknown);
+    // 다른 진영의 명령은 세지 않는다.
+    let theirs = Command {
+        faction: side(1),
+        order: first(own(1), Claimant::Fighting),
+    };
+    let checked = g
+        .engine
+        .validate_pending(&g.state, &pending[1], [&theirs].into_iter());
+    assert_eq!(checked, unknown);
+
+    let full: Vec<_> = (0..10).map(|_| command(raise(0, None, 20))).collect();
+    let more = command(raise(0, None, 1));
+    for (n, expected) in [(9, Ok(())), (10, Err(RejectReason::WorksFull))] {
+        let checked = g.engine.validate_pending(&g.state, &more, full[..n].iter());
+        assert_eq!(checked, expected);
+    }
+}
+
 /// 손으로 정한 차례는 새 일이 생기거나 싸움이 나도 그대로다. 끝난 일과 사라진 사단의 자리만
 /// 없어진다.
 #[test]
@@ -824,10 +880,13 @@ fn what_the_first_cannot_take_goes_to_the_next() {
 // ---- 지켜야 할 것
 
 /// 짓고, 만들고, 멈추고, 차례를 바꾸고, 싸우는 무작위 판. 틱마다 생산품이 맞고, 상태가 세계에
-/// 맞고, 인코딩을 왕복한다(`try_step`이 앞의 둘을 본다).
+/// 맞고, 인코딩을 왕복한다(`try_step`이 앞의 둘을 본다). 끝난 상태의 해시는 고정해 두어, 어느
+/// 플랫폼에서나 같은 판이 되는지 본다. 규칙이나 인코딩을 일부러 바꿨으면 실패가 보여 주는 값으로
+/// 고친다.
 #[test]
 fn random_economies_hold_together() {
     let mut finished = [0; 3];
+    let mut ends = Vec::new();
     for seed in 1..=6 {
         let mut rng = SplitMix64::new(seed);
         let mut roll = |n: usize| usize::try_from(rng.below(u64::try_from(n).unwrap())).unwrap();
@@ -901,6 +960,11 @@ fn random_economies_hold_together() {
             .iter()
             .filter(|d| d.id.0 > u32::try_from(given).unwrap())
             .count();
+        ends.push(g.state.hash().to_string()[..8].to_owned());
     }
+    let expected = [
+        "d59aef08", "f21bffad", "87920988", "22e435b3", "2ee2e5e6", "35780e97",
+    ];
+    assert_eq!(ends, expected);
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
 }

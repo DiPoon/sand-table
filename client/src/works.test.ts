@@ -62,6 +62,33 @@ describe("what one more level takes", () => {
   });
 });
 
+describe("what was spent before", () => {
+  it("counts toward the next level, unless a higher one is asked for", () => {
+    const store = makeStore([rail(0, 1, 1, 25), rail(1, 2, 0, 10)]);
+    const { building } = store;
+    store.provinces[0].own = own({ factoryWork: 90, hubWork: 40 });
+    expect(building.extend(WorkKind.FACTORY, [0, 2]).cost).toBe(10 + 100);
+    expect(building.extend(WorkKind.HUB, [0]).cost).toBe(460);
+    expect(building.railway([0, 1, 2])).toMatchObject({ level: 1, cost: 20 });
+    expect(building.railway([0, 1])).toMatchObject({ level: 2, cost: 5 });
+    building.sent(1, building.extend(WorkKind.FACTORY, [0]).cmds[0]);
+    expect(building.extend(WorkKind.FACTORY, [0]).cost).toBe(200);
+  });
+
+  it("shows as half-built where no work goes on", () => {
+    const store = makeStore([rail(0, 1, 1, 25), rail(1, 2, 1)], [{ province: 2 }, { ...on(1, 2, 2), paused: true }]);
+    store.provinces[0].own = own({ hubWork: 40 });
+    store.provinces[2].own = own({ factoryWork: 5 });
+    const { building } = store;
+    const left = building.leftovers();
+    expect(left.map((w) => [w.kind, w.province, w.other, w.level])).toEqual([[WorkKind.HUB, 0, 0, 2], [WorkKind.RAIL, 0, 1, 2]]);
+    // It is not one job with the paused work next to it.
+    expect(building.jobs([...building.current(), ...left]).map((j) => j.done)).toEqual([5, 0, 40, 25]);
+    building.sent(1, building.railway([0, 1])!.cmd);
+    expect(building.leftovers()).toHaveLength(1);
+  });
+});
+
 describe("railways", () => {
   it("finds the shortest way over own land between the clicked ends, and follows a drawn one", () => {
     const { building } = makeStore();
@@ -122,6 +149,14 @@ describe("the order of supply", () => {
     expect(store.building.order().at(-1)).toEqual(rails);
     store.building.sent(3, { case: "resetPriority", value: {} });
     expect(store.building.order()).toEqual(AUTOMATIC);
+  });
+
+  it("puts several in front of everything else, also of one of them that is there already", () => {
+    const { building } = makeStore();
+    const division = (id: number) => ({ kind: ClaimantKind.DIVISION, id });
+    building.sent(1, building.first([division(1)])[0]);
+    building.first([division(1), division(2)]).forEach((cmd, i) => building.sent(2 + i, cmd));
+    expect(building.order().slice(0, 3)).toEqual([division(1), division(2), fighting]);
   });
 
   it("keeps the edges of a railway that was moved together in one row", () => {

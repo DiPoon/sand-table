@@ -63,6 +63,8 @@ export class Plans {
   private pending = new Map<number, Pending>();
   /** Divisions for corps that are still being founded, by the number of the corps. */
   private joining: { number: number; divisionIds: number[] }[] = [];
+  /** Corps for field armies that are still being made, by the corps each is made for. */
+  private groups: { first: number; parent: number; rest: number[] }[] = [];
 
   readonly #store: Store;
 
@@ -73,7 +75,6 @@ export class Plans {
   /** The welcome lists accepted orders in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
-    this.joining = [];
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
       if (!cmd.case || cmd.case === "moveDivision" || WORKS.has(cmd.case)) continue;
@@ -96,6 +97,7 @@ export class Plans {
       if (task.kind === TaskKind.DESTROY && (!mission || mission.kind !== task.expectedKind ||
           areaHash(mission) !== task.areaHash)) return;
     }
+    if (cmd.case === "assignDivisions") this.leave(cmd.value.divisionIds);
     this.pending.set(seq, { cmd, mission, applyTick });
   }
 
@@ -112,6 +114,7 @@ export class Plans {
   rejected(seq: number): boolean {
     const cmd = this.pending.get(seq)?.cmd;
     if (cmd?.case === "assignDivisions" && cmd.value.newCorps) this.joining = [];
+    if (cmd?.case === "createField") this.groups = this.groups.filter((g) => g.first !== cmd.value.armyId);
     return this.pending.delete(seq);
   }
 
@@ -124,15 +127,39 @@ export class Plans {
 
   /** Send divisions to a corps once the server has founded it. */
   joinLater(number: number, divisionIds: number[]) {
+    this.leave(divisionIds);
     this.joining.push({ number, divisionIds });
   }
 
-  /** Takes the divisions whose corps the server has founded by now. */
+  /** The last order for a division counts: it no longer waits for a corps it was sent to before. */
+  private leave(divisionIds: readonly number[]) {
+    for (const j of this.joining) j.divisionIds = j.divisionIds.filter((id) => !divisionIds.includes(id));
+    this.joining = this.joining.filter((j) => j.divisionIds.length);
+  }
+
+  /**
+   * Takes the divisions whose corps the server has founded by now. Those
+   * whose corps will not come, as after a connection lost, are forgotten.
+   */
   founded(): { armyId: number; divisionIds: number[] }[] {
     const corps = this.#store.corps();
     const due = this.joining.filter(({ number }) => number <= corps.length);
-    this.joining = this.joining.filter((j) => !due.includes(j));
+    const coming = corps.length + this.founding();
+    this.joining = this.joining.filter((j) => !due.includes(j) && j.number <= coming);
     return due.map(({ number, divisionIds }) => ({ armyId: corps[number - 1].id, divisionIds }));
+  }
+
+  /** Attach corps to the field army ordered for another one, once the server has made it. */
+  groupLater(first: number, rest: number[]) {
+    this.groups.push({ first, parent: this.#store.army(first)?.parent ?? 0, rest });
+  }
+
+  /** Takes the corps whose field army the server has made by now. */
+  grouped(): { armyId: number; field: number }[] {
+    const field = (first: number) => this.#store.army(first)?.parent ?? 0;
+    const due = this.groups.filter((g) => field(g.first) && field(g.first) !== g.parent);
+    this.groups = this.groups.filter((g) => !due.includes(g) && this.ordered(g.first));
+    return due.flatMap((g) => g.rest.map((armyId) => ({ armyId, field: field(g.first) })));
   }
 
   /**
@@ -155,7 +182,12 @@ export class Plans {
     for (const [seq, p] of this.pending) if (p.applyTick >= 0 && tick >= p.applyTick) this.pending.delete(seq);
   }
 
+  /** Whether a field army with this corps in it is ordered but not made yet. */
   creating(id: number): boolean {
+    return this.ordered(id) || this.groups.some((g) => g.rest.includes(id));
+  }
+
+  private ordered(id: number): boolean {
     for (const { cmd } of this.pending.values()) if (cmd.case === "createField" && cmd.value.armyId === id) return true;
     return false;
   }

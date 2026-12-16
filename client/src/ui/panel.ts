@@ -275,7 +275,7 @@ export class InfoPanel {
       this.row(t, S.throughput, this.bar(Math.ceil(own.load), most, "load")).title = S.throughputHint;
     }
     const hub = own.zone >= 0 ? S.zoneValue(this.provName(store, own.zone), own.gathering / 10) : S.noZone;
-    const jobs = store.building.jobs(store.building.current().filter((w) => w.province === id || (w.other === id && w.other > 0)));
+    const jobs = store.building.jobs([...store.building.current(), ...store.building.leftovers()].filter((w) => w.province === id || (w.other === id && w.other > 0)));
     if (jobs.length) {
       el("h3", "", this.root, S.work.works);
       const ul = el("ul", "joblist", this.root);

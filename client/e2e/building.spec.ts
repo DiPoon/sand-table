@@ -121,6 +121,12 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await advance(a, 4);
     expect(await works(a)).toEqual([]);
     expect((await province(a, "c02")).own!.factoryWork).toBe(before);
+    // What is left is shown, and the next order costs so much less.
+    await a.keyboard.press("Escape");
+    await open(a, "c02");
+    await expect(a.locator(".panel .joblist")).toContainText("짓다 만 것");
+    await expect(a.locator(".panel .build-factory")).toHaveText(`생산 시설 2까지 (${(1200 - Math.floor(before)).toLocaleString("ko-KR")})`);
+    await tool(a, "생산 시설").click();
     await click(a, "c02");
     await advance(a, 4);
     expect((await province(a, "c02")).own!.factoryWork).toBeGreaterThan(before);
@@ -130,6 +136,30 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.keyboard.press("Escape");
     expect(await flow(a, "c05", "c06")).toBeLessThanOrEqual(30);
     await tool(a, "철도").click();
+    // A hand that slips a little over a border is still clicking, the start once
+    // more changes nothing, and Escape gives up the stroke alone.
+    const [p, q] = [await id(a, "c01"), await id(a, "c02")];
+    const between = await a.evaluate(([p, q]) => {
+      const [s, t] = [window.sandtable.screenOf(p)!, window.sandtable.screenOf(q)!];
+      return { x: (s.x + t.x) / 2 - 1, y: s.y };
+    }, [p, q]);
+    await a.mouse.move(between.x, between.y);
+    await a.mouse.down();
+    await a.mouse.move(between.x + 3, between.y);
+    await a.mouse.up();
+    await expect(hint).toContainText("Dorrance에서 시작");
+    await click(a, "c01");
+    await expect(hint).toContainText("Dorrance에서 시작");
+    const far = await a.evaluate((p) => window.sandtable.screenOf(p)!, await id(a, "c05"));
+    await a.mouse.move(between.x - 20, between.y);
+    await a.mouse.down();
+    await a.mouse.move(far.x, far.y, { steps: 5 });
+    await a.keyboard.press("Escape");
+    await a.mouse.up();
+    await advance(a, 2);
+    expect((await works(a)).filter((w) => w.kind === WorkKind.RAIL)).toEqual([]);
+    await expect(tool(a, "철도")).toHaveAttribute("aria-pressed", "true");
+    await click(a, "c01");
     await click(a, "c01");
     await expect(hint).toContainText("Dorrance에서 시작");
     const end = await a.evaluate((p) => window.sandtable.screenOf(p)!, await id(a, "c07"));
@@ -194,6 +224,26 @@ test("build, widen, raise, order and capture", async ({ context }) => {
       "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설 1", "철도 건설", "생산 시설 건설",
     ]);
     await expect(a.locator(".works .automatic")).toBeHidden();
+
+    // Several changes while the game stands still, each on top of the last.
+    const recover = async (name: string) => {
+      await a.evaluate((name) => {
+        const g = window.sandtable;
+        g.selectOnly(g.store.divisions.find((d) => d.own && d.name === name)!.id);
+      }, name);
+      await a.locator(".panel .recover-first").click();
+    };
+    await recover("4th Infantry");
+    await recover("1st Armored");
+    await recover("4th Infantry"); // and back
+    await recover("2nd Breakthrough");
+    await job(a, "Gallowmere").getByRole("button", { name: "맨 앞에서" }).click();
+    expect((await names()).slice(0, 4)).toEqual(["따로 앞세운 일", "2nd Breakthrough의 회복", "1st Armored의 회복", "싸우는 사단의 회복"]);
+    await advance(a);
+    expect((await names()).slice(0, 4)).toEqual(["따로 앞세운 일", "2nd Breakthrough의 회복", "1st Armored의 회복", "싸우는 사단의 회복"]);
+    await expect(a.locator(".toast", { hasText: "명령 거부" })).toHaveCount(0);
+    await a.locator(".works .automatic").click();
+    await advance(a);
   });
 
   await test.step("a division is raised at a hub and joins the chosen corps at full strength and no organization", async () => {

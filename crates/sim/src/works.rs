@@ -444,23 +444,42 @@ fn normal(order: Vec<Claimant>) -> Vec<Claimant> {
 }
 
 /// 짓고 만드는 명령을 검증하고, 적용한 뒤의 일과 차례를 돌려준다. 상태는 바꾸지 않는다.
-pub(crate) fn check(
+///
+/// `pending`은 같은 진영이 먼저 접수한, 아직 적용되지 않은 명령이다. 그것까지 적용한 뒤를 보고
+/// 검사하므로, 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
+pub(crate) fn check<'a>(
     world: &World,
     state: &State,
     faction: FactionId,
-    order: &Order,
+    order: &'a Order,
+    pending: impl Iterator<Item = &'a Order>,
 ) -> Result<FactionState, Reject> {
     let mut next = state.factions[faction.index()].clone();
+    for order in pending
+        .filter(|o| o.plans_works())
+        .chain(core::iter::once(order))
+    {
+        apply(world, state, faction, &mut next, order)?;
+    }
+    Ok(next)
+}
+
+/// 명령 하나를 `next`에 적용한다. 거부하면 `next`는 쓰지 말아야 한다.
+fn apply(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    next: &mut FactionState,
+    order: &Order,
+) -> Result<(), Reject> {
     match order {
         Order::Build {
             facility,
             provinces,
             level,
-        } => build(
-            world, state, faction, &mut next, *facility, provinces, *level,
-        )?,
+        } => build(world, state, faction, next, *facility, provinces, *level)?,
         Order::BuildRail { route, level } => {
-            build_rail(world, state, faction, &mut next, route, *level)?;
+            build_rail(world, state, faction, next, route, *level)?;
         }
         Order::Raise {
             at,
@@ -496,17 +515,17 @@ pub(crate) fn check(
                     army: *army,
                     progress: 0,
                 };
-                start(&mut next, job)?;
+                start(next, job)?;
             }
         }
         Order::PauseWorks { works, paused } => {
-            known(&next, works)?;
+            known(next, works)?;
             for work in next.works.iter_mut().filter(|w| works.contains(&w.id)) {
                 work.paused = *paused;
             }
         }
         Order::CancelWorks { works } => {
-            known(&next, works)?;
+            known(next, works)?;
             next.works.retain(|w| !works.contains(&w.id));
         }
         Order::Prioritize { who, before } => {
@@ -535,11 +554,11 @@ pub(crate) fn check(
                 return Err(Reject::UnknownWork);
             }
             next.order.retain(|c| c != who);
-            next.order = normal(next.order);
+            next.order = normal(core::mem::take(&mut next.order));
         }
         _ => return Err(Reject::Malformed),
     }
-    Ok(next)
+    Ok(())
 }
 
 fn known(faction: &FactionState, works: &[WorkId]) -> Result<(), Reject> {
@@ -594,6 +613,9 @@ fn build(
         Build::Factory => &rules.factory_output,
         Build::Hub => &rules.hub_storage,
     };
+    if provinces.len() > 2 * world.provinces.len() {
+        return Err(Reject::Malformed); // 같은 칸을 되풀이해 적은 것이다
+    }
     // 그 사이에 빼앗긴 칸은 건너뛴다. 남는 칸이 없으면 거부한다.
     let ours = |p: &&ProvinceId| {
         let province = state.provinces.get(p.index());
@@ -629,6 +651,9 @@ fn build_rail(
         let province = state.provinces.get(p.index());
         province.is_some_and(|s| s.controller == Some(faction))
     };
+    if route.len() > 2 * world.provinces.len() {
+        return Err(Reject::Malformed);
+    }
     if route.len() < 2 || !route.iter().all(ours) {
         return Err(Reject::InvalidSite);
     }

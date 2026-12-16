@@ -363,7 +363,22 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await advance(a);
     await expect(frame.locator(".army:not(.field-army)")).toHaveCount(2);
     await expect(frame.locator(".army-number")).toHaveText(["2", "3"]);
-    expect(await a.evaluate(() => window.sandtable.store.corps()[0].parent)).toBe(0);
+    const parents = () => a.evaluate(() => window.sandtable.store.corps().map((c) => c.parent > 0));
+    expect(await parents()).toEqual([false, true, true]);
+    // A flick leaves the card in a single move. Nothing hangs on afterwards.
+    const [from, to, over] = [await middle(card(a, 3)), await beside(a), await middle(card(a, 2))];
+    await a.mouse.move(from.x, from.y);
+    await a.mouse.down();
+    await a.mouse.move(to.x, to.y);
+    await a.mouse.up();
+    await a.mouse.move(over.x, over.y, { steps: 3 });
+    await a.mouse.click(over.x, over.y, { button: "right" });
+    await expect(a.locator(".dragging")).toHaveCount(0);
+    await advance(a);
+    expect(await parents()).toEqual([false, true, false]);
+    await drag(a, await middle(card(a, 3)), await middle(frame.locator(".field-army")));
+    await advance(a);
+    expect(await parents()).toEqual([false, true, true]);
   });
 
   await test.step("a digit brings the card of its corps into view, and the wheel moves the cards sideways", async () => {
@@ -411,5 +426,28 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await advance(a);
     await expect(frame).toHaveCount(0);
     await expect(a.locator(".army-number")).toHaveText(["1", "2", "3"]);
+  });
+
+  await test.step("two field armies are made of two corps each before the game goes on", async () => {
+    await a.keyboard.press("Escape");
+    await a.evaluate(() => {
+      const g = window.sandtable;
+      g.selectOnly(g.store.divisions.find((d) => d.own)!.id);
+    });
+    await a.keyboard.press("Control+4");
+    await advance(a);
+    for (const [first, second] of [[1, 2], [3, 4]]) {
+      await card(a, first).click();
+      await card(a, second).click({ modifiers: ["Control"] });
+      await a.locator(".create-field").click();
+      await expect(a.locator(".create-field")).toBeDisabled(); // once is enough
+    }
+    await advance(a, 4);
+    await expect(frame).toHaveCount(2);
+    const parents = await a.evaluate(() => window.sandtable.store.corps().map((c) => c.parent));
+    expect(parents[0]).toBeGreaterThan(0);
+    expect(parents[2]).toBeGreaterThan(0);
+    expect(parents).toEqual([parents[0], parents[0], parents[2], parents[2]]);
+    expect(parents[0]).not.toBe(parents[2]);
   });
 });

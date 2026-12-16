@@ -173,7 +173,18 @@ export class ArmyBar {
   // ---- Dragging a corps into a field army or out of one ----
 
   private press(e: PointerEvent, corps: number) {
-    if (e.button === 0 && !e.ctrlKey && !e.metaKey) this.drag = { corps, x: e.clientX, y: e.clientY, id: e.pointerId };
+    this.dropDrag(); // one whose release was lost
+    if (e.button !== 0 || e.ctrlKey || e.metaKey) return;
+    this.drag = { corps, x: e.clientX, y: e.clientY, id: e.pointerId };
+    // From the start: a quick hand has left the card before it sees a move.
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  /** Forgets a drag and what it shows. */
+  dropDrag() {
+    this.drag?.ghost?.remove();
+    this.drag = null;
+    for (const box of this.boxes.values()) box.classList.remove("drop");
   }
 
   /** The field army whose frame is at a point: its ID, or 0 outside the frames. */
@@ -185,9 +196,9 @@ export class ArmyBar {
   private moveDrag(e: PointerEvent, card: HTMLElement) {
     const d = this.drag;
     if (!d || d.id !== e.pointerId) return;
+    if (!(e.buttons & 1)) return this.dropDrag(); // released where no card could see it
     if (!d.ghost) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_THRESHOLD) return;
-      card.setPointerCapture(e.pointerId);
       d.ghost = card.cloneNode(true) as HTMLElement;
       d.ghost.classList.add("dragging");
       document.body.append(d.ghost);
@@ -386,7 +397,8 @@ export class ArmyBar {
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;
-      this.parent.disabled = this.create.disabled = store.plans.creating(armyId);
+      this.parent.disabled = store.plans.creating(armyId);
+      this.create.disabled = commanded.some((a) => store.plans.creating(a.id));
       this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
       this.create.textContent = this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
     }

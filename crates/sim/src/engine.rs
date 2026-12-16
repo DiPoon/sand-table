@@ -201,19 +201,15 @@ impl Engine {
                 .check_next(state, command.faction, division, destination, pending)
                 .map(|_| ());
         }
-        if !command.order.organizes() {
+        let (faction, order) = (command.faction, &command.order);
+        let pending = pending.filter(|c| c.faction == faction).map(|c| &c.order);
+        if order.plans_works() {
+            return works::check(&self.world, state, faction, order, pending).map(|_| ());
+        }
+        if !order.organizes() {
             return self.validate(state, command);
         }
-        orders::check(
-            &self.world,
-            state,
-            command.faction,
-            &command.order,
-            pending
-                .filter(|c| c.faction == command.faction)
-                .map(|c| &c.order),
-        )
-        .map(|_| ())
+        orders::check(&self.world, state, faction, order, pending).map(|_| ())
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -231,7 +227,9 @@ impl Engine {
                 self.check_next(state, command.faction, division, destination, nothing)
             }
             order if order.plans_works() => {
-                works::check(&self.world, state, command.faction, order).map(Accepted::Works)
+                let nothing = core::iter::empty();
+                works::check(&self.world, state, command.faction, order, nothing)
+                    .map(Accepted::Works)
             }
             order => orders::check(
                 &self.world,
