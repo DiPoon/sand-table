@@ -7,7 +7,7 @@ import { defineConfig } from "@playwright/test";
 // map checks, on 8094 for the operations, and the generated map on 8095 and
 // the sample map on 8096 for the types and the daily refill, and the generated map
 // on 8097 for the drawing tools, and the sample map on 8098 for divisions that
-// recover before they attack), so run `make build` first. Set SANDTABLE_URL to
+// fight inside the province they attack), so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 
@@ -27,7 +27,7 @@ export default defineConfig({
   // on 8094 for the operations (operations.spec.ts plays a match there), the
   // generated map on 8095 and the sample map on 8096 for the types and the daily refill
   // (reinforce.spec.ts plays a match on each), the generated map on 8097 for the
-  // drawing tools, and the sample map on 8098 for recovery (recovery.spec.ts).
+  // drawing tools, and the sample map on 8098 for battles (engage.spec.ts).
   webServer: external
     ? undefined
     : [

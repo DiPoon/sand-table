@@ -137,38 +137,42 @@ test.describe.serial("types and the daily refill", () => {
     await expect(row(a, "병력")).toContainText("6,000 / 6,000");
     await shot(a, "m2-1c-armor");
 
-    // 3. Attack across the border: an own infantry division next to a province where an enemy stands.
+    // 3. Attack across the border: an own infantry division next to a province where an enemy
+    // infantry division stands, the one with the shortest way back out.
     const infantryType = await g<number>(a, `g.store.static.unitTypes.findIndex(u => u.key === "infantry")`);
     const [attacker, target] = await g<[number, number]>(
       a,
       `g.store.divisions.filter(d => d.own && d.type === ${infantryType}).flatMap(d => g.store.static.neighbours[d.province]
-        .filter(n => g.store.provinces[n].controller !== g.store.factionId && g.store.divisionsIn(n).some(e => !e.own))
-        .map(n => [d.id, n]))[0]`,
+        .filter(n => g.store.provinces[n].controller !== g.store.factionId && g.store.divisionsIn(n).some(e => !e.own) && g.store.divisionsIn(n).every(e => e.type === ${infantryType}))
+        .map(n => [d.id, n, g.store.static.edgeCost(n, d.province)])).sort((x, y) => x[2] - y[2])[0].slice(0, 2)`,
     );
     const enemy = await g<number>(a, `g.store.divisionsIn(${target}).find(e => !e.own).id`);
     await zoomTo(a, [await at(attacker), target], 2);
     await clickCounter(a, attacker);
     await expect(panel(a).locator("h2")).toHaveText(await g<string>(a, `g.store.division(${attacker}).name`));
-    await rightClickProvince(a, target);
     await a.locator(".speed", { hasText: "5" }).click();
+    // It walks in at 4 km a tick. Set out so that the fight begins just after the first day's
+    // refill: then it is back out before the second one, with the battle's losses to fill.
+    const walk = await g<number>(a, `Math.ceil(g.store.static.edgeCost(${await at(attacker)}, ${target}) / 4000)`);
+    await setPaused(a, false);
+    await a.waitForFunction((t) => (window as any).sandtable.store.tick >= t, 25 - walk, { timeout: 60_000 });
+    await setPaused(a, true);
+    await rightClickProvince(a, target);
     await setPaused(a, false);
     await a.waitForFunction(
       (id) => {
         const d = (window as any).sandtable.store.division(id);
-        return d && d.strength <= 9_850;
+        return d && d.strength <= 9_900;
       },
       attacker,
       { timeout: 60_000 },
     );
     await setPaused(a, true);
     await settled(b, true);
-    const hurt = await g<{ strength: number; tick: number }>(
-      a,
-      `({ strength: g.store.division(${attacker}).strength, tick: g.store.tick })`,
-    );
+    const hurt = await g<number>(a, `g.store.division(${attacker}).strength`);
     await zoomTo(a, [await at(attacker), target], 0);
     await clickCounter(a, attacker);
-    await expect(row(a, "병력")).toContainText(`${hurt.strength.toLocaleString("ko-KR")} / 10,000`);
+    await expect(row(a, "병력")).toContainText(`${hurt.toLocaleString("ko-KR")} / 10,000`);
     await shot(a, "m2-3a-own-after-battle");
     if (await g<boolean>(a, `!!g.store.division(${enemy})`)) {
       // An enemy division is not selected: the click opens its province, which lists it with its
@@ -179,16 +183,21 @@ test.describe.serial("types and the daily refill", () => {
       await expect(panel(a).locator(".divlist li", { hasText: name })).toBeVisible();
       await shot(a, "m2-3b-enemy-panel");
     }
-    // 4. Stop the attack and let a day pass: the division gets strength from the reserve.
-    await zoomTo(a, [await at(attacker)], 0);
+    // 4. Pull out of the attack and let a day pass: the division gets strength from the reserve.
+    const home = await g<number>(a, `g.store.division(${attacker}).enteredFrom`);
+    await zoomTo(a, [await at(attacker), home], 0);
     await clickCounter(a, attacker);
-    await rightClickProvince(a, await at(attacker));
+    await rightClickProvince(a, home);
+    await setPaused(a, false);
+    await a.waitForFunction(([id, p]) => (window as any).sandtable.store.division(id)?.province === p, [attacker, home], { timeout: 60_000 });
+    await setPaused(a, true);
+    await settled(b, true);
     const reserve = await g<number>(a, "g.store.reserve");
     const before = await g<number>(a, `g.store.division(${attacker}).strength`);
     // Strength of all our divisions: what the day adds to them is what it takes from our reserve.
     const ownTotal = `g.store.divisions.filter(d => d.own).reduce((s, d) => s + d.strength, 0)`;
     const totalBefore = await g<number>(a, ownTotal);
-    const day = Math.floor(hurt.tick / 24 + 1) * 24;
+    const day = Math.floor((await g<number>(a, "g.store.tick")) / 24 + 1) * 24;
     await setPaused(a, false);
     await a.waitForFunction((t) => (window as any).sandtable.store.tick >= t, day, { timeout: 60_000 });
     await setPaused(a, true);
@@ -232,7 +241,9 @@ test.describe.serial("an empty reserve", () => {
           const idle = s.divisions.filter(d => d.own && !d.retreating && d.path.length === 0
               && d.org * 2 >= st.unitTypes[d.type].maxOrg && enemies.length > 0)
             .map(d => [d.id, enemies.slice().sort((x, y) => dist(x.province, d.province) - dist(y.province, d.province))[0].province]);
-          const hurt = s.divisions.find(d => d.own && d.strength < st.unitTypes[d.type].maxStrength);
+          // Down, at home, and drawn: one still fighting in enemy land could be destroyed.
+          const hurt = s.divisions.find(d => d.own && d.strength < st.unitTypes[d.type].maxStrength
+            && !d.retreating && !s.attacks(d) && d.path.length === 0 && g.counterOf(d.id));
           return { reserve: s.reserve, idle, hurt: hurt ? hurt.id : null, tick: s.tick };
         })()`,
       );
@@ -247,17 +258,13 @@ test.describe.serial("an empty reserve", () => {
       await a.waitForTimeout(200);
       now = await status();
     }
-    // The reserve is empty and a division is down. Stop it and let a day pass: it gets nothing.
-    await setPaused(a, true);
+    // The reserve is empty and a division is down. Let a day pass: it gets nothing.
     const hurt = now.hurt!;
-    await clickCounter(a, hurt);
-    await rightClickProvince(a, await g<number>(a, `g.store.division(${hurt}).province`));
-    await setPaused(a, false);
     const start = await g<{ strength: number; tick: number }>(
       a,
       `({ strength: g.store.division(${hurt}).strength, tick: g.store.tick })`,
     );
-    // The second day boundary from now, so that at least one whole day passes after the stop.
+    // The second day boundary from now, so that at least one whole day passes.
     const day = Math.floor(start.tick / 24 + 2) * 24;
     await a.waitForFunction((t) => (window as any).sandtable.store.tick >= t, day, { timeout: 60_000 });
     await setPaused(a, true);
@@ -268,7 +275,7 @@ test.describe.serial("an empty reserve", () => {
     expect(await g<number>(a, "g.store.reserve")).toBe(0);
     expect(d.strength).toBeLessThanOrEqual(start.strength);
     expect(d.strength).toBeLessThan(d.max);
-    await clickCounter(a, hurt);
+    await a.evaluate((id) => (window as any).sandtable.selectOnly(id), hurt); // others may have joined it
     await expect(row(a, "병력")).toContainText(`${d.strength.toLocaleString("ko-KR")} / ${d.max.toLocaleString("ko-KR")}`);
     await expect(a.locator(".topbar .reserve")).toHaveText("예비 병력0");
     await shot(a, "m2-6-reserve-empty");

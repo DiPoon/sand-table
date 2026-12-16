@@ -713,8 +713,8 @@ export class Renderer {
             oy = t.y - s.y;
           }
           placed.push({ d, x: x + ox, y: y + oy, w, h, route });
-          if (store.attacks(d) && d.enteredFrom >= 0) {
-            // One arrow for all that came in the same way.
+          if (store.attacks(d) && d.enteredFrom >= 0 && r === 0) {
+            // One arrow for all that came in the same way. One on its way out has none.
             const entry = entries.at(-1);
             if (entry?.to === prov && entry.from === d.enteredFrom) entry.row.x1 = x + w;
             else entries.push({ from: d.enteredFrom, to: prov, row: { x0: x, y0: y, x1: x + w, y1: y + h } });
