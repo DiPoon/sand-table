@@ -206,7 +206,7 @@ impl Deployment<'_> {
                 Default::default()
             } else if let Some(path) =
                 self.pathfinder
-                    .find_direct(self.world, self.provinces, d, to)
+                    .find_direct(self.world, self.provinces, d.faction, d.location, to)
             {
                 path
             } else {

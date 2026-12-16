@@ -15,8 +15,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use crate::id::ProvinceId;
-use crate::state::{Division, ProvinceState};
+use crate::id::{FactionId, ProvinceId};
+use crate::state::ProvinceState;
 use crate::world::World;
 
 /// 경로 찾기에 쓰는 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -58,54 +58,19 @@ impl Pathfinder {
     /// 그런 길이 없거나(포위) 목적지가 적지면 적지를 지나는 길까지 본다. 멀리 돌더라도
     /// 아군 땅의 길이 먼저라, 물러나는 사단이 지름길의 적과 싸우지 않는다.
     ///
-    /// 적 칸에서 싸우는 사단은 아군 칸으로만 나올 수 있다(rules.md §1). 아군 땅의 길이 없으면
-    /// 이웃한 아군 칸으로 먼저 빠져나와 돌아가는 길을 찾는다. 그런 길도 없으면 목적지는 싸우는
-    /// 칸의 너머에 있는 것이므로, 이겨서 지나가는 길을 받는다. 이미 그 목적지로 뚫고 가던
-    /// 중이면 같은 명령을 되풀이한 것이라, 빠져나오지 않고 계속 뚫는다.
+    /// 사단이 무엇을 하던 중인지는 보지 않는다. 가장 싼 길의 뒷부분은 그 자리에서도 가장 싼
+    /// 길이므로, 가는 도중에 같은 명령을 되풀이해도 길이 뒤집히지 않는다.
     pub(crate) fn find_direct(
         &mut self,
         world: &World,
         provinces: &[ProvinceState],
-        division: &Division,
-        to: ProvinceId,
-    ) -> Option<VecDeque<ProvinceId>> {
-        let from = division.location;
-        let ours = |p: ProvinceId| provinces[p.index()].controller == Some(division.faction);
-        let breaking_through = division.path.back() == Some(&to)
-            && division.next_province().is_some_and(|next| !ours(next));
-        self.find_within(world, from, to, ours)
-            .or_else(|| {
-                (ours(to) && !ours(from) && !breaking_through)
-                    .then(|| self.find_way_out(world, from, to, ours))
-                    .flatten()
-            })
-            .or_else(|| self.find(world, from, to))
-    }
-
-    /// 첫 걸음이 `ours`인 이웃이고 `from`으로 되돌아오지 않는 가장 싼 길. 비용이 같으면 첫
-    /// 걸음의 번호가 작은 길이다.
-    fn find_way_out(
-        &mut self,
-        world: &World,
+        faction: FactionId,
         from: ProvinceId,
         to: ProvinceId,
-        ours: impl Fn(ProvinceId) -> bool,
     ) -> Option<VecDeque<ProvinceId>> {
-        let mut best: Option<(i64, VecDeque<ProvinceId>)> = None;
-        for edge in world.province(from).edges.iter().filter(|e| ours(e.to)) {
-            let Some(step) = world.cost_into(edge) else {
-                continue;
-            };
-            let Some(mut path) = self.find_within(world, edge.to, to, |p| p != from) else {
-                continue;
-            };
-            let cost = step + self.cost(to).expect("길을 찾은 목적지에는 비용이 있다");
-            if best.as_ref().is_none_or(|(known, _)| cost < *known) {
-                path.push_front(edge.to);
-                best = Some((cost, path));
-            }
-        }
-        best.map(|(_, path)| path)
+        let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
+        self.find_within(world, from, to, ours)
+            .or_else(|| self.find(world, from, to))
     }
 
     /// [`Pathfinder::find`]와 같되, `allowed`가 참인 프로빈스만 지난다(도착점 포함, 출발점

@@ -269,40 +269,6 @@ fn cancelling_the_order_it_leaves_by_keeps_the_way_already_walked() {
     assert!(g.d(1).path.is_empty());
 }
 
-/// 물러나라는 아군 칸까지 아군 땅이 이어지지 않아도, 이웃한 아군 칸으로 먼저 나온다. 목적지가
-/// 싸우는 칸의 너머에만 있으면 남아 싸운다.
-#[test]
-fn an_order_home_leaves_by_the_nearest_friendly_province() {
-    // 0 1 2 3 4
-    // 5 6 7 8 9   아군은 0, 4, 5. 0에서 1로 들어가 싸운다.
-    for detour in [true, false] {
-        let mut world = grid(5, if detour { 2 } else { 1 }, 2, 0);
-        world.initial_control.fill(Some(side(1)));
-        for mine in [0, 4, 5]
-            .into_iter()
-            .filter(|&at| at < world.provinces.len())
-        {
-            world.initial_control[mine] = Some(side(0));
-        }
-        world.rules.attrition = 0;
-        world.unit_types[0].attack = 1;
-        add_division(&mut world, 0, 0, None);
-        add_division(&mut world, 1, 1, None);
-        let mut g = Game::new(world);
-        g.step(&[go(0, 1, 1)]);
-        g.until("싸움", |s| s.provinces[1].in_battle);
-        g.step(&[go(0, 1, 4)]);
-        let path: Vec<_> = g.d(1).path.iter().map(|p| p.0).collect();
-        let want: &[u32] = if detour {
-            &[0, 5, 6, 7, 2, 3, 4]
-        } else {
-            &[2, 3, 4]
-        };
-        assert_eq!(path, want);
-        assert_eq!(g.d(1).progress > 0, detour);
-    }
-}
-
 /// 스스로 물러날 때 떠나온 칸을 이미 빼앗겼으면 다른 아군 칸으로 간다. 갈 곳이 없으면 그
 /// 자리에서 싸우다가, 길이 생기면 나온다.
 #[test]
@@ -707,10 +673,12 @@ fn direct_orders_and_rallies_end_only_when_the_province_is_won() {
     }
 }
 
-/// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 되풀이해도 하던 싸움을 버리지 않는다.
+/// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 몇 번 되풀이해도 하던 싸움을 잇고, 이웃한
+/// 아군 칸을 누르면 물러난다. 물러나는 걸음도 되풀이한 명령에 끊기지 않는다.
 #[test]
-fn repeating_the_order_to_break_through_keeps_the_fight() {
-    // 위와 같은 판에서 처음부터 4를 목적지로 준다. 사단 직접 명령과 군단의 집결이 같다.
+fn repeating_an_order_neither_breaks_off_nor_restarts_anything() {
+    // 0 1 2 3 4
+    // 5 6 7 8 9   아군은 0, 4, 5. 0의 사단을 4로 보낸다. 1에 적이 있다.
     for rally in [false, true] {
         let mut world = grid(5, 2, 2, 0);
         world.initial_control.fill(Some(side(1)));
@@ -722,32 +690,33 @@ fn repeating_the_order_to_break_through_keeps_the_fight() {
         add_army(&mut world, 0, "A");
         add_division(&mut world, 0, 0, Some(A));
         add_division(&mut world, 1, 1, None);
-        let order = if rally {
-            give(
-                0,
-                Order::MoveArmy {
-                    army: A,
-                    destination: p(4),
-                },
-            )
-        } else {
-            go(0, 1, 4)
+        let to = |at| {
+            if rally {
+                give(
+                    0,
+                    Order::MoveArmy {
+                        army: A,
+                        destination: p(at),
+                    },
+                )
+            } else {
+                go(0, 1, at)
+            }
         };
         let mut g = Game::new(world);
-        g.step(std::slice::from_ref(&order));
+        g.step(&[to(4)]);
         g.until("싸움", |s| s.provinces[1].in_battle);
         for _ in 0..3 {
-            g.step(std::slice::from_ref(&order));
+            g.step(&[to(4)]);
             assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
             assert_eq!(g.d(1).path, [2, 3, 4].map(p));
         }
-        // 떠나온 칸을 누르면 물러나고, 물러나던 중의 되풀이는 물러남을 잇는다.
-        g.step(&[go(0, 1, 0)]);
-        g.step(&[go(0, 1, 0)]);
-        assert_eq!(
-            (g.d(1).progress, g.d(1).next_province()),
-            (8000, Some(p(0)))
-        );
+        // 5는 0을 거쳐 아군 땅으로 이어진다.
+        for walked in 1..=3 {
+            g.step(&[to(5)]);
+            assert_eq!(g.d(1).progress, 4000 * walked);
+            assert_eq!(g.d(1).path, [0, 5].map(p));
+        }
     }
 }
 
@@ -915,7 +884,7 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
             3 if field.is_none() => Order::CreateField { army },
             3 | 4 if !a.field => Order::AttachCorps {
                 army,
-                field: field.map(|f| f.id),
+                field: field.map(|f| f.id).filter(|_| roll(4) != 0),
             },
             5 => Order::Start { army },
             6 => match (task, a.order_ids.first()) {
