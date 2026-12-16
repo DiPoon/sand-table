@@ -63,6 +63,17 @@ pub struct Rules {
     pub impassable: BTreeSet<String>,
     /// 유닛 타입의 키.
     pub unit_types: BTreeSet<String>,
+    /// 생산 시설과 철도의 가장 높은 레벨.
+    pub levels: Levels,
+}
+
+/// 규칙의 표에 있는 가장 높은 레벨. 생성기가 놓는 시설은 이 안에 있어야 서버가 읽는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Levels {
+    /// 생산 시설.
+    pub factory: usize,
+    /// 철도.
+    pub rail: usize,
 }
 
 /// 생성기가 육지에 주는 지형의 키.
@@ -104,10 +115,14 @@ impl Rules {
             move_cost,
             impassable,
             unit_types: world.unit_types.iter().map(|u| u.key.clone()).collect(),
+            levels: Levels {
+                factory: world.rules.economy.factory_output.len(),
+                rail: world.rules.economy.rail_capacity.len(),
+            },
         }
     }
 
-    /// 생성기가 쓰는 지형과 유닛 타입이 규칙에 있는가.
+    /// 생성기가 쓰는 지형, 유닛 타입, 시설의 레벨이 규칙에 있는가.
     pub fn check(&self) -> Result<(), GenerateError> {
         for key in LAND_TERRAINS {
             if self.move_cost.get(key).is_none_or(|&cost| cost <= 0) {
@@ -123,6 +138,14 @@ impl Rules {
             if !self.unit_types.contains(key) {
                 return Err(GenerateError::MissingUnitType(key));
             }
+        }
+        let most = crate::economy::MAX_FACTORY;
+        if self.levels.factory < usize::try_from(most).expect("작은 수") {
+            return Err(GenerateError::MissingLevel("factory_output", most));
+        }
+        let most = crate::supply::MAX_RAIL;
+        if self.levels.rail < usize::try_from(most).expect("작은 수") {
+            return Err(GenerateError::MissingLevel("rail_capacity", most));
         }
         Ok(())
     }

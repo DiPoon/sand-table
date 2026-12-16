@@ -10,6 +10,8 @@ const URBAN_PERCENT: i64 = 35;
 /// 수도의 승점과 더 받는 생산 시설의 레벨.
 const CAPITAL_VICTORY_POINTS: u32 = 30;
 const CAPITAL_EXTRA_FACTORIES: i64 = 6;
+/// 생산 시설의 가장 높은 레벨: 도시의 4에 수도의 몫을 더한 것.
+pub(crate) const MAX_FACTORY: u32 = 10;
 
 /// 주마다 주도를 도시로 할지 정하고, 주도에 승점과 생산 시설을 준다. 수도의 주도는 늘 도시다.
 pub(crate) fn economy(rng: &mut SplitMix64, map: &mut Map) {
@@ -46,6 +48,8 @@ pub(crate) fn economy(rng: &mut SplitMix64, map: &mut Map) {
             (points, factories)
         };
         map.provinces[seat].victory_points = victory_points;
-        map.provinces[seat].factory = u32::try_from(factories).expect("작은 양수");
+        let factory = u32::try_from(factories).expect("작은 양수");
+        debug_assert!(factory <= MAX_FACTORY);
+        map.provinces[seat].factory = factory;
     }
 }

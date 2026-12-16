@@ -10,6 +10,8 @@ use crate::options::{HUB_SPAN, Rules};
 
 /// 철도 하나를 이만큼 이상의 허브가 지나 쓰면 2등급이다.
 const BUSY_RAIL: u32 = 3;
+/// 철도의 가장 높은 레벨.
+pub(crate) const MAX_RAIL: u32 = 2;
 
 /// 진영마다 보급 허브와 철도를 놓는다.
 pub(crate) fn supply(map: &mut Map, rules: &Rules) {
@@ -112,7 +114,7 @@ fn lay_railways(map: &mut Map, f: usize, hubs: &[usize]) {
     }
     for (edge, &n) in map.edges.iter_mut().zip(&uses) {
         if n > 0 {
-            edge.rail = Some(if n >= BUSY_RAIL { 2 } else { 1 });
+            edge.rail = Some(if n >= BUSY_RAIL { MAX_RAIL } else { 1 });
         }
     }
 }

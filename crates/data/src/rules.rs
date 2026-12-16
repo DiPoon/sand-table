@@ -44,6 +44,15 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         unit_files.iter().map(|u| u.id.as_str()).collect(),
     )?;
     let unit_types = unit_types_from(&unit_files, &unit)?;
+    // 사단 하나를 처음부터 채우는 생산품도 분배 계산이 다루는 크기 안에 든다.
+    for u in &unit_types {
+        if i64::from(u.max_strength) * rules.economy.repair_cost > 100_000_000_000 {
+            return Err(LoadError::invalid(format!(
+                "unit type {:?}: max_strength times economy.repair_cost is more than 100000000000",
+                u.key
+            )));
+        }
+    }
 
     let world = World {
         scenario: String::new(),
@@ -158,6 +167,14 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
     }
     if e.hub_storage.len() != e.hub_throughput.len() {
         p.add("economy.hub_storage and economy.hub_throughput must have the same levels".into());
+    }
+    // 충족률을 고르게 하는 계산은 저장량의 비율을 쓴다. 너무 벌어지면 정확히 풀지 못한다.
+    let smallest = e.hub_storage.iter().copied().find(|&n| n > 0).unwrap_or(0);
+    let largest = e.hub_storage.last().copied().unwrap_or(0);
+    if largest > smallest.saturating_mul(100) {
+        p.add(format!(
+            "economy.hub_storage: {largest} is more than 100 times {smallest}"
+        ));
     }
     p.range("economy.repair_cost", e.repair_cost, 1, 1_000_000);
     p.finish("rules.yaml")

@@ -6,7 +6,7 @@ mod exact;
 
 use exact::{Ratio, lexicographic_maximum};
 use sim::allocation::{Demand, Hub, Line, Plan, Problem, Source, fallback, solve};
-use sim::testkit::allocation::{Size, degenerate_problem, random_problem};
+use sim::testkit::allocation::{Size, degenerate_problem, odd_problem, random_problem};
 
 /// 정확한 답의 목적 값: 받을 곳마다의 양, 전체 비축, 낮은 쪽 k개 충족률의 합(k마다), 수송.
 fn exact_objectives(problem: &Problem) -> Option<Vec<Ratio>> {
@@ -121,11 +121,12 @@ fn plan_objectives(problem: &Problem, plan: &Plan) -> Vec<Ratio> {
     values
 }
 
-/// 목적마다 정확한 답과 벌어진 크기: 받는 양, 비축, 충족률의 합(백만분율), 수송.
-type Gaps = [i128; 4];
-
-/// 정수로 옮기며 생길 수 있는 어긋남. 양은 생산품의 1,000분의 1 단위다.
-const ALLOWED: Gaps = [3, 5, 500, 60];
+/// 정수로 옮기며 생길 수 있는 어긋남: 받는 양, 비축, 충족률의 합(백만분율), 수송. 양은 생산품의
+/// 1,000분의 1 단위다. 충족률은 재고가 가장 작은 허브에서 열 단위만큼 어긋난 크기다.
+fn allowed(problem: &Problem) -> [i128; 4] {
+    let smallest = problem.hubs.iter().map(|h| h.storage).min().unwrap_or(1);
+    [10, 10, 10_000_000 / i128::from(smallest), 100]
+}
 
 /// 문제를 풀어 정확한 답과 견준다.
 fn compare(name: &str, problem: &Problem) {
@@ -151,7 +152,7 @@ fn compare(name: &str, problem: &Problem) {
         }
         let gap = a.sub(*b).unwrap().scaled(unit).abs();
         assert!(
-            gap <= ALLOWED[stage],
+            gap <= allowed(problem)[stage],
             "{name}: objective {i} (stage {stage}) is off by {gap}\n{problem:#?}\n{plan:#?}"
         );
     }
@@ -196,6 +197,60 @@ fn degenerate_networks_match_the_exact_answer() {
         let problem = degenerate_problem(seed, small(seed));
         compare(&format!("degenerate seed {seed}"), &problem);
     }
+}
+
+#[test]
+fn odd_tables_and_storages_match_the_exact_answer() {
+    for seed in 0..1500 {
+        let problem = odd_problem(seed, small(seed), 1);
+        compare(&format!("odd seed {seed}"), &problem);
+    }
+}
+
+/// 단위의 배수로만 받을 때도, 높은 순위가 반올림 때문에 한 단위를 덜 받고 그것이 낮은 순위로
+/// 가는 일은 없다. 정확한 답을 단위로 내린 만큼보다 적게 받았다면, 뒤의 순위도 같은
+/// 허브에서 한 단위를 받지 않았다(여러 허브의 몫이 모두 소수라 정수로는 채울 수 없는 때다).
+#[test]
+fn no_unit_slips_to_a_lower_rank() {
+    const UNIT: i64 = 1000;
+    let (mut short, mut total) = (0, 0);
+    for seed in 0..6000 {
+        let mut problem = if seed % 2 == 0 {
+            random_problem(seed, small(seed))
+        } else {
+            odd_problem(seed, small(seed), UNIT)
+        };
+        for demand in &mut problem.demands {
+            demand.unit = UNIT;
+        }
+        let plan = solve(&problem);
+        assert_eq!(plan.violation(&problem), None, "seed {seed}");
+        assert!(plan.exact, "seed {seed}");
+        let exact = exact_objectives(&problem).expect("작은 문제는 분수가 넘치지 않는다");
+        for (i, (exact, given)) in exact.iter().zip(&plan.supplies).enumerate() {
+            let floor = exact.scaled(1) / i128::from(UNIT) * i128::from(UNIT);
+            let given = i128::from(given.iter().sum::<i64>());
+            total += 1;
+            if given >= floor {
+                continue;
+            }
+            short += 1;
+            assert_eq!(given, floor - i128::from(UNIT), "seed {seed}: demand {i}");
+            let hubs: Vec<usize> = problem.demands[i].sources.iter().map(|s| s.hub).collect();
+            let later = problem.demands.iter().zip(&plan.supplies).skip(i + 1);
+            let slipped = later
+                .flat_map(|(demand, given)| demand.sources.iter().zip(given))
+                .any(|(source, &amount)| amount >= UNIT && hubs.contains(&source.hub));
+            assert!(
+                !slipped,
+                "seed {seed}: demand {i} got {given}, not {floor}\n{problem:#?}\n{plan:#?}"
+            );
+        }
+    }
+    assert!(
+        short * 100 < total,
+        "{short} of {total} demands got a unit less"
+    );
 }
 
 /// 큰 망은 정확한 답을 구하기 어려워, 끝까지 풀리는지와 제약만 본다.

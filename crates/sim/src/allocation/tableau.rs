@@ -31,10 +31,13 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// 계수 1(소수부 32비트).
-pub(super) const ONE: i64 = 1 << 32;
-/// 이보다 작은 계수는 반올림의 찌꺼기로 보고 0으로 친다.
-const NOISE: i64 = 1 << 12;
+/// 계수의 소수부의 비트 수.
+const FRACTION: u32 = 40;
+/// 계수 1.
+pub(super) const ONE: i64 = 1 << FRACTION;
+/// 이보다 작은 계수(2^−20)는 반올림의 찌꺼기로 보고 0으로 친다. 찌꺼기를 남기면 그것으로
+/// 피벗하면서 표가 망가지거나, 움직여도 되는 열까지 얼린다.
+const NOISE: i64 = ONE >> 20;
 /// 값 1(소수부 12비트).
 pub(super) const VALUE_ONE: i64 = 1 << 12;
 /// 끝이 없는 범위.
@@ -44,7 +47,7 @@ const STALL: usize = 20;
 /// 표 하나에서 걷는 걸음의 상한. 1천 칸에서 180곳이 모두 모자란 문제가 500걸음쯤이다.
 const MOST_STEPS: usize = 5_000;
 /// 계수의 크기의 한도: 2^14.
-const COEFFICIENT_LIMIT: i64 = 1 << 46;
+const COEFFICIENT_LIMIT: i64 = ONE << 14;
 /// 값의 크기의 한도: 2^48(생산품의 1,000분의 1 단위로 세어 약 280조).
 const VALUE_LIMIT: i64 = 1 << 60;
 
@@ -100,7 +103,12 @@ pub(super) struct Tableau {
 /// 한도를 넘은 값을 돌려주어, 부르는 쪽의 한도 검사에 걸리게 한다.
 fn mul(a: i64, b: i64) -> i64 {
     let product = i128::from(a) * i128::from(b) + i128::from(ONE / 2);
-    i64::try_from(product >> 32).unwrap_or(UNBOUNDED)
+    i64::try_from(product >> FRACTION).unwrap_or(UNBOUNDED)
+}
+
+/// 찌꺼기를 0으로 만든 계수.
+fn clean(entry: i64) -> i64 {
+    if entry.abs() < NOISE { 0 } else { entry }
 }
 
 /// `a ÷ b`를 계수의 소수부로. 너무 크면 끝이 없는 것으로 본다.
@@ -238,6 +246,12 @@ impl Tableau {
                 Place::Frozen => {}
             }
         }
+        // 여러 열을 더하면 서로 지워진 자리에 찌꺼기가 남을 수 있다.
+        for row in 0..self.basic.len() {
+            let cell = &mut self.cells[row * self.width + column];
+            self.broken |= cell.abs() > COEFFICIENT_LIMIT;
+            *cell = clean(*cell);
+        }
         self.variables[var].place = Place::Column(column);
         self.live.push(column);
     }
@@ -300,6 +314,10 @@ impl Tableau {
                 Place::Column(column) => total[column] -= factor,
                 Place::Frozen => {}
             }
+        }
+        for entry in &mut total {
+            self.broken |= entry.abs() > COEFFICIENT_LIMIT;
+            *entry = clean(*entry);
         }
         self.row_mut(target).copy_from_slice(&total);
         sum
@@ -508,7 +526,7 @@ impl Tableau {
                 } else {
                     mul(entry, inverse)
                 };
-                let scaled = if scaled.abs() < NOISE { 0 } else { scaled };
+                let scaled = clean(scaled);
                 self.broken |= scaled.abs() > COEFFICIENT_LIMIT;
                 self.cells[start + c] = scaled;
                 if scaled != 0 {
@@ -528,7 +546,7 @@ impl Tableau {
             for &(c, scaled) in &self.entries {
                 let entry = entries[c] - mul(factor, scaled);
                 self.broken |= entry.abs() > COEFFICIENT_LIMIT;
-                entries[c] = if entry.abs() < NOISE { 0 } else { entry };
+                entries[c] = clean(entry);
             }
         }
         let leaving = self.basic[row].expect("기저가 있는 행에서만 피벗한다");
@@ -542,5 +560,36 @@ impl Tableau {
         if v.low == v.high {
             self.freeze_column(column);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 여러 열을 더해 지워진 자리의 찌꺼기는 남지 않는다. 남으면 그것으로 피벗한다.
+    #[test]
+    fn leftovers_of_a_sum_are_cleared() {
+        let mut table = Tableau::default();
+        let basic = table.add_row(10, 0, 100);
+        let almost = -(ONE - 5);
+        table.add_column(0, 0, 100, &[(basic, ONE), (basic, almost)]);
+        assert!(!table.is_free(basic), "찌꺼기뿐인 열에 매이지 않는다");
+        let sum = table.add_sum(&[(basic, ONE)], 10, 0, 100);
+        assert!(!table.is_free(sum));
+        assert!(!table.is_broken());
+    }
+
+    /// 한도를 넘는 값과 계수는 표를 못 쓰는 것으로 표시한다.
+    #[test]
+    fn numbers_beyond_the_limits_break_the_table() {
+        let mut table = Tableau::default();
+        assert_eq!(table.whole(1 << 60), 0);
+        assert!(table.is_broken());
+
+        let mut table = Tableau::default();
+        let basic = table.add_row(0, 0, 1);
+        table.add_column(0, 0, 1, &[(basic, 2 * COEFFICIENT_LIMIT)]);
+        assert!(table.is_broken());
     }
 }

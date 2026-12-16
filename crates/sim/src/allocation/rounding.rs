@@ -57,29 +57,32 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         };
         given.push(demand.sources.iter().zip(ideal).map(give).collect());
     }
-    for ((demand, ideal), given) in problem.demands.iter().zip(&supplies).zip(&mut given) {
+    for (index, (demand, ideal)) in problem.demands.iter().zip(&supplies).enumerate() {
         let target = if exact {
-            // 가까운 정수로. 풀이가 다 준 것은 여기서도 다 준다.
+            // 가까운 정수로, 그다음 단위의 배수로 내린다.
             (ideal.iter().sum::<i64>() + VALUE_ONE / 2) / VALUE_ONE
         } else {
             demand.amount
         };
-        let mut short = target.min(demand.amount) - given.iter().sum::<i64>();
-        for (given, source) in given.iter_mut().zip(&demand.sources) {
-            let wanted = short.min(network.deliverable(source));
-            network.pull(source.hub, wanted - network.stocks[source.hub]);
-            let amount = network.give(source, wanted);
-            *given += amount;
-            short -= amount;
+        let target = target.min(demand.amount);
+        let target = target - target % demand.unit;
+        // 뒤의 사람이 아니라 이 사람부터 다 채운다. 몇 단위가 모자라 앞의 순위가 덜 받으면 안 된다.
+        let (first, later) = given.split_at_mut(index + 1);
+        let given = &mut first[index];
+        let later_demands = &problem.demands[index + 1..];
+        let mut short = target - given.iter().sum::<i64>();
+        short -= network.top_up(&demand.sources, given, short);
+        for (other, taken) in later_demands.iter().zip(later).rev() {
+            if short <= 0 {
+                break;
+            }
+            network.take_back(&demand.sources, &other.sources, taken, short);
+            short -= network.top_up(&demand.sources, given, short);
         }
-        // 단위에 못 미치는 자투리는 돌려놓는다.
-        let mut scrap = given.iter().sum::<i64>() % demand.unit;
-        for (given, source) in given.iter_mut().zip(&demand.sources) {
-            let back = scrap.min(*given);
-            *given -= back;
-            scrap -= back;
-            network.stocks[source.hub] += back;
-        }
+        // 목표보다 많거나 단위에 못 미치는 자투리는 돌려놓는다.
+        let total = given.iter().sum::<i64>();
+        let scrap = total - (total - total % demand.unit).min(target);
+        network.return_goods(&demand.sources, given, scrap);
     }
 
     let mut stocks = network.stocks;
@@ -179,6 +182,51 @@ impl<'a> Network<'a> {
         self.stocks[source.hub] -= amount;
         self.throughput[source.hub] -= load(amount, source);
         amount
+    }
+
+    /// 닿는 허브들에서 많아야 `short`를 더 준다. 허브에 없으면 철도로 끌어온다. 더 준 양을
+    /// 돌려준다.
+    fn top_up(&mut self, sources: &[Source], given: &mut [i64], short: i64) -> i64 {
+        let mut added = 0;
+        for (given, source) in given.iter_mut().zip(sources) {
+            let wanted = (short - added).min(self.deliverable(source));
+            self.pull(source.hub, wanted - self.stocks[source.hub]);
+            let amount = self.give(source, wanted);
+            *given += amount;
+            added += amount;
+        }
+        added
+    }
+
+    /// 뒤의 순위가 `sources`와 같은 허브에서 받은 것을 `short`를 메울 만큼 돌려받는다. 먼 곳에
+    /// 주는 데는 분배 능력이 더 들므로, 넉넉히 같은 양의 능력이 풀리도록 받는다.
+    fn take_back(&mut self, sources: &[Source], other: &[Source], taken: &mut [i64], short: i64) {
+        for (taken, from) in taken.iter_mut().zip(other) {
+            let Some(to) = sources.iter().find(|s| s.hub == from.hub) else {
+                continue;
+            };
+            let worth = short * from.efficiency / to.efficiency + 1;
+            self.release(from, taken, worth.max(short));
+        }
+    }
+
+    /// 준 것 가운데 많아야 `amount`를 물린다. 생산품과 분배 능력이 허브로 돌아온다. 물린 양을
+    /// 돌려준다.
+    fn release(&mut self, source: &Source, given: &mut i64, amount: i64) -> i64 {
+        let amount = amount.min(*given);
+        // 나눠 줄 때마다 올려 센 능력은 합쳐서 센 것보다 적지 않다. 그래서 합쳐서 센 차이만큼만
+        // 돌려놓으면 남은 능력을 넘겨 세지 않는다.
+        self.throughput[source.hub] += load(*given, source) - load(*given - amount, source);
+        self.stocks[source.hub] += amount;
+        *given -= amount;
+        amount
+    }
+
+    /// 준 것 가운데 `scrap`만큼을 허브에 돌려놓는다.
+    fn return_goods(&mut self, sources: &[Source], given: &mut [i64], mut scrap: i64) {
+        for (given, source) in given.iter_mut().zip(sources) {
+            scrap -= self.release(source, given, scrap);
+        }
     }
 
     /// 다른 허브의 남은 생산품을 남은 수송 능력으로 `to`에 많아야 `wanted`만큼 끌어온다.

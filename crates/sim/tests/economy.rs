@@ -4,12 +4,12 @@
 
 use sim::economy::Reach;
 use sim::testkit::{
-    Script, add_army, add_division, add_rail, edge, empty_world, faction, grid, mixed_grid,
+    Script, add_army, add_division, add_rail, edge, empty_world, faction, grid, mixed_grid, plains,
     province,
 };
 use sim::{
     Command, DivisionId, Engine, Entry, FactionId, Order, PRODUCT, ProvinceId, Shortage, State,
-    World,
+    Terrain, TerrainId, World,
 };
 
 /// 진영 0과 1.
@@ -506,6 +506,76 @@ fn armies_order_the_divisions_of_one_kind() {
         }
     }
     assert_eq!(healed, [1, 2, 3, 4], "한 틱에 하나씩 찼다");
+}
+
+/// 교전 중인 칸에 있어도 후퇴하는 사단은 싸우는 사단보다 뒤다.
+#[test]
+fn a_retreating_division_yields_to_those_who_fight() {
+    let mut world = line("00011");
+    world.provinces[0].hub = 1;
+    world.provinces[4].hub = 1;
+    add_division(&mut world, 0, 1, None); // 1: 후퇴한다
+    add_division(&mut world, 0, 1, None); // 2: 싸운다
+    add_division(&mut world, 1, 3, None);
+    let mut g = Game::new(world);
+    g.hurt(1, 80);
+    g.hurt(2, 80);
+    g.set_stock(0, 100);
+    let invader = &mut g.state.divisions[2];
+    invader.entry = Some(Entry {
+        from: p(2),
+        tick: 0,
+    });
+    invader.location = p(1);
+    let d = &mut g.state.divisions[0];
+    (d.retreating, d.org) = (true, 0);
+    d.path.push_back(p(0));
+    g.step();
+    assert_eq!(g.state.factions[0].repaired, 100 * PRODUCT);
+    assert!(g.d(2).shortage.is_none(), "싸우는 사단은 다 받았다");
+    assert_eq!(g.d(1).strength, 9_940);
+}
+
+/// 주인이 있어도 들어갈 수 없는 칸(호수)으로는 모이지도 나눠 주지도 못한다.
+#[test]
+fn products_do_not_cross_impassable_land() {
+    let mut world = line("0001");
+    world.terrains.push(Terrain {
+        key: "lake".into(),
+        name: "Lake".into(),
+        passable: false,
+        ..plains()
+    });
+    world.provinces[1].terrain = TerrainId(1);
+    world.provinces[0].hub = 1;
+    world.provinces[2].factory = 1;
+    add_division(&mut world, 0, 2, None);
+    let mut g = Game::new(world);
+    assert_eq!(g.d(1).supply, 0);
+    g.set_stock(0, 1000);
+    g.hurt(1, 100);
+    g.step();
+    assert_eq!((g.gathered(0), g.zone(0, 2)), (0, None));
+    assert_eq!((g.d(1).strength, g.d(1).supply), (9_900, 0));
+    assert_eq!(g.stock(0), 1000);
+
+    // 다른 허브가 닿아도, 호수 너머의 허브까지 더해지지는 않는다.
+    g.state.provinces[2].hub = 1;
+    g.step();
+    assert_eq!((g.d(1).strength, g.stock(0)), (9_900 + 3, 1000));
+    assert_eq!(g.d(1).shortage, Some(Shortage::Stock));
+}
+
+/// 시작할 때 이미 사단마다 닿는 허브의 효율이 적혀 있다.
+#[test]
+fn the_first_state_knows_how_well_hubs_reach() {
+    let mut world = line("00000001");
+    world.provinces[0].hub = 1;
+    for at in [0, 3, 6] {
+        add_division(&mut world, 0, at, None);
+    }
+    let g = Game::new(world);
+    assert_eq!([1, 2, 3].map(|id| g.d(id).supply), [1000, 750, 0]);
 }
 
 /// 나눠 주는 길도 적의 땅을 지나지 못한다. 가까운 허브가 비었다고 적 너머의 허브가 주지 않는다.

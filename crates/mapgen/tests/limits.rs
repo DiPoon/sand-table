@@ -48,8 +48,26 @@ fn bad_names_and_rules_are_refused() {
         move_cost: Default::default(),
         impassable: Default::default(),
         unit_types: Default::default(),
+        levels: common::rules().levels,
     };
     assert!(generate(&small(), &empty).is_err());
+}
+
+/// 생성기가 놓는 레벨이 규칙의 표에 없으면 만들지 않는다. 만들면 서버가 그 맵을 거부한다.
+#[test]
+fn facility_levels_must_be_in_the_rules() {
+    let mut few_factories = common::rules();
+    few_factories.levels.factory = 9;
+    assert!(matches!(
+        generate(&small(), &few_factories),
+        Err(GenerateError::MissingLevel("factory_output", 10))
+    ));
+    let mut few_rails = common::rules();
+    few_rails.levels.rail = 1;
+    assert!(matches!(
+        generate(&small(), &few_rails),
+        Err(GenerateError::MissingLevel("rail_capacity", 2))
+    ));
 }
 
 #[test]

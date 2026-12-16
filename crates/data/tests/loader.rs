@@ -508,6 +508,18 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
+            "hub_storage:    [3000, 6000, 9000, 12000, 15000]",
+            "hub_storage:    [0, 100, 9000, 10000, 10001]",
+            "economy.hub_storage: 10001 is more than 100 times 100",
+        ),
+        (
+            "units.yaml",
+            "max_strength: 10000",
+            "max_strength: 1000000000",
+            "max_strength times",
+        ),
+        (
+            "rules.yaml",
             "hub_throughput: [160, ",
             "hub_throughput: [",
             "must have the same levels",

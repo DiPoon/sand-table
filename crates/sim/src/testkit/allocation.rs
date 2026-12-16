@@ -22,6 +22,34 @@ pub struct Size {
     pub plenty: i64,
 }
 
+/// [`random_problem`]의 효율표와 받는 단위를 바꾼 문제. 로더가 받는 표는 기본 표만이 아니다.
+/// 효율이 3이나 7로 나누어지지 않는 수이면 1 ÷ 효율이 고정소수점으로 떨어지지 않는다.
+pub fn odd_problem(seed: u64, size: Size, unit: i64) -> Problem {
+    let table: &[i64] = match seed % 3 {
+        0 => &[1000, 800, 600, 400, 200],
+        1 => &[1000, 900, 700, 300, 100],
+        _ => &[970, 730, 410, 130, 10],
+    };
+    let mut problem = random_problem(seed, size);
+    for demand in &mut problem.demands {
+        demand.amount -= demand.amount % unit;
+        demand.unit = unit;
+        for source in &mut demand.sources {
+            let step = [1000, 750, 500, 250]
+                .iter()
+                .position(|&e| e == source.efficiency);
+            source.efficiency = table[step.map_or(0, |s| s + 1)];
+        }
+    }
+    // 허브의 저장량은 레벨에 따라 백 배까지 벌어진다(로더의 한도).
+    for (index, hub) in problem.hubs.iter_mut().enumerate() {
+        let scale = [1, 10, 100][(index + usize::try_from(seed % 3).expect("작다")) % 3];
+        hub.storage = 10 * scale * size.scale;
+        hub.stock = hub.stock.min(hub.storage * 2);
+    }
+    problem
+}
+
 /// 같은 값이 많은(퇴화된) 문제: 재고, 저장량, 분배 능력, 수송 능력, 필요한 양, 효율이 모두
 /// 0이거나 같은 값 하나다. 단체법이 나아가지 못하고 맴돌기 쉬운 모양이다.
 pub fn degenerate_problem(seed: u64, size: Size) -> Problem {

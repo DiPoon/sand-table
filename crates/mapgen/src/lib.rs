@@ -49,8 +49,8 @@ mod yaml;
 pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
-    DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MAX_SPACING, MIN_FACTIONS, MIN_LAND, MIN_SPACING,
-    Options, Rules,
+    DEFAULT_SPACING, Levels, MAX_FACTIONS, MAX_LAND, MAX_SPACING, MIN_FACTIONS, MIN_LAND,
+    MIN_SPACING, Options, Rules,
 };
 pub use write::{WriteError, write};
 pub use yaml::{DEFAULT_DATA, GENERATED_MARK, quote_word};
@@ -70,6 +70,9 @@ pub enum GenerateError {
     /// 처음 사단의 유닛 타입이 없다.
     #[error("units.yaml needs a unit type {0:?} for the first divisions")]
     MissingUnitType(&'static str),
+    /// 생성기가 놓는 시설의 레벨이 규칙의 표에 없다.
+    #[error("rules need at least {1} levels in economy.{0}")]
+    MissingLevel(&'static str, u32),
     /// 육지 수, 진영 수, 간격이 범위 밖이다.
     #[error(
         "need {MIN_LAND} to {MAX_LAND} land provinces, {MIN_FACTIONS} to {MAX_FACTIONS} factions and a spacing of {MIN_SPACING} to {MAX_SPACING} km"
