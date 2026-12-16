@@ -83,9 +83,7 @@ test.describe.serial("web client", () => {
     await shot(a, "1-join");
     await joinAs(a, "alice", "azure");
     await expect(a.locator(".lobby")).toBeVisible();
-    // The sample map has no states, so no state map.
-    await expect(a.locator('.mapmodes button[data-mode="political"]')).toBeVisible();
-    await expect(a.locator('.mapmodes button[data-mode="states"]')).toBeHidden();
+    await expect(a.locator(".mapmodes button")).toHaveText(["정치", "지형", "경제"]);
     await expect(a.locator(".lobby button.primary")).toBeVisible(); // first in: host
 
     // Tab B sees that azure is taken and by whom.
@@ -142,7 +140,7 @@ test.describe.serial("web client", () => {
     expect(await g<boolean>(a, `g.store.provinces[${marrowdale}].visible`)).toBe(false);
     // Azure's rear is in crimson's fog, and still shows azure as controller.
     const ashford = await prov(b, "p01");
-    expect(await g<object>(b, `g.store.provinces[${ashford}]`)).toEqual({ controller: 1, visible: false, inBattle: false });
+    expect(await g<object>(b, `g.store.provinces[${ashford}]`)).toMatchObject({ controller: 1, visible: false, inBattle: false, own: undefined });
 
     // Reloading a tab rejoins the same faction without the join screen.
     for (const [page, faction, name] of [

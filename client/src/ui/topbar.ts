@@ -5,7 +5,7 @@ import type { ConnState } from "../net";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S } from "../strings";
-import { el, swatch } from "./dom";
+import { el, swatch, whole } from "./dom";
 
 export interface TopBarActions {
   setPause(paused: boolean): void;
@@ -19,8 +19,10 @@ export class TopBar {
   readonly root: HTMLElement;
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
-  private readonly reserve: HTMLElement;
-  private readonly reserveValue: HTMLElement;
+  private readonly economy: HTMLElement;
+  private readonly stockpile: HTMLElement;
+  private readonly gathered: HTMLElement;
+  private readonly spent: HTMLElement;
   private readonly pause: HTMLButtonElement;
   private readonly speeds: HTMLButtonElement[];
   private readonly players: HTMLElement;
@@ -32,10 +34,17 @@ export class TopBar {
     el("span", "brand", this.root, S.appTitle);
     this.me = el("span", "me", this.root);
     this.clock = el("span", "clock", this.root);
-    this.reserve = el("span", "reserve", this.root);
-    this.reserve.title = S.reserveHint;
-    el("span", "label", this.reserve, S.reserve);
-    this.reserveValue = el("span", "value", this.reserve);
+    this.economy = el("span", "economy", this.root);
+    const item = (cls: string, label: string) => {
+      const box = el("span", cls, this.economy);
+      el("span", "label", box, label);
+      return el("span", "value", box);
+    };
+    this.stockpile = item("stockpile", S.stockpile);
+    this.stockpile.parentElement!.title = S.stockpileHint;
+    this.gathered = item("gathered", S.gathered);
+    this.spent = item("spent", S.spent);
+    this.spent.parentElement!.title = S.spentHint;
 
     const controls = el("div", "controls", this.root);
     this.pause = el("button", "pause", controls);
@@ -76,9 +85,14 @@ export class TopBar {
     const tick = store.tick >= 0 ? store.tick : (status?.tick ?? 0);
     this.clock.textContent = clock(tick);
 
-    // The own faction's reserve, once joined.
-    this.reserve.hidden = !store.joined;
-    this.reserveValue.textContent = store.reserve.toLocaleString("ko-KR");
+    // The own faction's products, once joined.
+    this.economy.hidden = !store.joined;
+    const { stock, storage } = store.stockpile();
+    const { potential, gathered, repaired, wasted } = store.books;
+    this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
+    this.gathered.textContent = S.perTick("+", whole(gathered));
+    this.gathered.parentElement!.title = S.gatheredHint(whole(potential), whole(wasted));
+    this.spent.textContent = S.perTick("−", whole(repaired));
 
     const running = status?.phase === MatchPhase.RUNNING;
     const paused = !!status?.paused;

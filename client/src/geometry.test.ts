@@ -9,11 +9,10 @@ import {
   maxCellPx,
   movementRoute,
   networkWeights,
-  placeLabels,
   progressRatio,
   shownCounters,
   battleRows,
-  stateHues,
+  zoneHues,
   towards,
   waterLabelCells,
   type Point,
@@ -258,7 +257,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, halt: 0, enteredFrom: -1, ...d,
+    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, shortage: 0, halt: 0, enteredFrom: -1, ...d,
   });
 
   it("is progress over distance × move cost of the next province", () => {
@@ -352,19 +351,7 @@ describe("shownCounters", () => {
   });
 });
 
-describe("placeLabels", () => {
-  const box = (x: number, y: number) => ({ x, y, w: 40, h: 14 });
-  it("keeps the first of two labels that overlap, in the order given", () => {
-    expect(placeLabels([box(100, 100), box(120, 105), box(200, 100)])).toEqual([true, false, true]);
-    expect(placeLabels([box(120, 105), box(100, 100)])).toEqual([true, false]);
-  });
-  it("lets labels touch, but not cross", () => {
-    expect(placeLabels([box(100, 100), box(140, 100), box(100, 114)])).toEqual([true, true, true]);
-    expect(placeLabels([box(100, 100), box(139, 113)])).toEqual([true, false]);
-  });
-});
-
-describe("stateHues", () => {
+describe("zoneHues", () => {
   const gap = (x: number, y: number) => {
     const d = Math.abs(x - y) % 360;
     return Math.min(d, 360 - d);
@@ -374,7 +361,7 @@ describe("stateHues", () => {
     // 15 and 49 are 34 apart: 4.7° apart on a plain golden-angle walk.
     const plain = (id: number) => (id * 137.508) % 360;
     expect(gap(plain(15), plain(49))).toBeLessThan(5);
-    const hues = stateHues(60, [[15, 49]]);
+    const hues = zoneHues(60, [[15, 49]]);
     expect(gap(hues[15], hues[49])).toBeGreaterThanOrEqual(40);
     // States without neighbours keep the plain walk.
     expect(hues[7]).toBeCloseTo(plain(7));
@@ -391,7 +378,7 @@ describe("stateHues", () => {
           const cc = c + dc;
           if (rr < 10 && cc >= 0 && cc < 10) pairs.push([id(r, c), id(rr, cc)]);
         }
-    const hues = stateHues(100, pairs);
+    const hues = zoneHues(100, pairs);
     for (const [a, b] of pairs) expect(gap(hues[a], hues[b])).toBeGreaterThanOrEqual(40);
   });
 });

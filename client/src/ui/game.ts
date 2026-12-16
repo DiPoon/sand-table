@@ -130,7 +130,7 @@ export class Game {
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
-    for (const mode of ["political", "terrain", "states"] as MapMode[]) {
+    for (const mode of ["political", "terrain", "economy"] as MapMode[]) {
       const b = el("button", "", modes, S.modes[mode]);
       b.type = "button";
       b.dataset.mode = mode;
@@ -183,10 +183,6 @@ export class Game {
       this.mapOf = this.store.static;
       this.geo = geometryFor(this.store.static);
       this.renderer.setMap(this.geo, this.store.static);
-      // A map without states (the sample map) has no state map: it would be all one grey.
-      const states = this.store.static.states.length > 0;
-      this.modeButtons.get("states")!.hidden = !states;
-      if (!states && this.hl.mode === "states") this.setMode("political");
       this.fitted = null;
       this.layout();
     }
@@ -254,6 +250,9 @@ export class Game {
       if (front) el("span", "unmanned", this.legend, S.unmanned);
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
+    }
+    if (!army && this.hl.mode === "economy") {
+      for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
     }
     this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
     this.canvas.classList.toggle("drawing", this.tool !== null);
@@ -518,6 +517,7 @@ export class Game {
       b.classList.toggle("active", m === mode);
       b.setAttribute("aria-pressed", String(m === mode));
     }
+    if (this.store.joined) this.updateArmies(); // the legend
     this.requestDraw();
   }
 

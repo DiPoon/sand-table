@@ -19,3 +19,6 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
   s.style.background = color;
   return s;
 }
+
+/** A number of products as the screen shows it: whole, with separators. */
+export const whole = (n: number) => Math.floor(n + 1e-6).toLocaleString("ko-KR");

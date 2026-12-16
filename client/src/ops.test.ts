@@ -35,7 +35,7 @@ function makeStore() {
   const store = new Store();
   store.static = st;
   store.factionId = 1;
-  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false }));
+  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0 }));
   return store;
 }
 

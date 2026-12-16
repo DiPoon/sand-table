@@ -1,7 +1,7 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
 import type { Tool } from "./ops";
-import { ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -61,13 +61,28 @@ export const S = {
 
   // Map modes
   mapMode: "지도",
-  modes: { political: "정치", terrain: "지형", states: "주" } as Record<"political" | "terrain" | "states", string>,
+  modes: { political: "정치", terrain: "지형", economy: "경제" } as Record<"political" | "terrain" | "economy", string>,
 
   // Panels
   province: "프로빈스",
-  state: "주",
   victoryPoints: "승점",
   supplyHub: "보급 허브",
+  factory: "생산 시설",
+  level: (n: number) => `레벨 ${n}`,
+  output: (level: number, output: string) => `레벨 ${level} · 틱당 ${output}`,
+  stockpile: "재고",
+  throughput: "분배 능력",
+  throughputHint: "이 허브가 한 틱에 나눠 줄 수 있는 양. 먼 사단에게 줄수록 더 많이 든다",
+  zone: "집결 허브",
+  zoneValue: (hub: string, percent: number) => `${hub} · ${percent}%`,
+  noZone: "없음 (미소속)",
+  deliveryHere: "분배 효율",
+  deliveryHint: "이 칸의 사단이 가장 가까운 허브에서 받는 효율. 0%면 병력도 조직력도 회복하지 못한다",
+  railTo: (name: string) => `철도 → ${name}`,
+  railLoad: (flow: string, capacity: string) => `${flow} / ${capacity}`,
+  railState: { open: "", full: "한도까지 참", cut: "끊김" } as Record<"open" | "full" | "cut", string>,
+  halted: "교전으로 멈춤 · 재고는 그대로 남음",
+  factoryHalted: "교전으로 멈춤",
   capitalOf: (faction: string) => `${faction}의 수도`,
   terrain: "지형",
   impassable: "통행 불가",
@@ -81,12 +96,25 @@ export const S = {
   unitType: "유형",
   strength: "병력",
   org: "조직력",
-  reserve: "예비 병력",
-  reserveHint: "진영의 예비 병력. 날이 바뀔 때 보급이 닿는 사단이 잃은 병력을 여기서 채운다",
+  gathered: "집결",
+  spent: "소비",
+  perTick: (sign: string, n: string) => `${sign}${n}/틱`,
+  stockpileHint: "허브에 쌓인 생산품과 최대 저장량. 사단의 병력을 채우는 데 쓴다",
+  gatheredHint: (potential: string, wasted: string) =>
+    `지난 틱에 허브에 모인 생산품. 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
+  spentHint: "지난 틱에 사단의 병력을 채우는 데 쓴 생산품",
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
     `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,
-  supply: "보급",
+  supply: "분배 효율",
+  shortage: {
+    [Shortage.UNSPECIFIED]: "",
+    [Shortage.NO_HUB]: "회복 불가 · 닿는 거리에 가동 중인 아군 허브가 없음",
+    [Shortage.SEVERED]: "회복 불가 · 교전 때문에 허브에서 오는 길이 끊김",
+    [Shortage.STOCK]: "병력 회복 부족 · 닿는 허브의 재고가 바닥남",
+    [Shortage.THROUGHPUT]: "병력 회복 부족 · 닿는 허브가 분배 능력을 다 씀",
+    [Shortage.RAIL]: "병력 회복 부족 · 허브가 비었고, 뒤의 재고는 철도 한도에 막힘",
+  } satisfies Record<Shortage, string>,
   location: "위치",
   destination: "목적지",
   holding: "정지",
@@ -208,6 +236,14 @@ export const S = {
   unassigned: "미분담",
   delegated: "위임",
   legend: "전선과 명령 표시",
+  economyLegend: {
+    zone: "같은 허브에 모이는 칸",
+    none: "모일 허브가 없는 칸",
+    rail: "철도",
+    full: "한도까지 찬 철도",
+    cut: "끊긴 철도",
+    halted: "멈춘 허브",
+  },
   currentTarget: "현재 목표",
   nextTarget: "예약 목표",
   unmanned: "사단 미배치",

@@ -4,8 +4,8 @@ import { defineConfig } from "@playwright/test";
 //
 // By default this starts its own sandtable-servers with fresh matches that
 // serve client/dist (the sample map on 8091, the generated map on 8092 for the
-// map checks, on 8094 for the operations, and the generated map on 8095 and
-// the sample map on 8096 for the types and the daily refill, and the generated map
+// map checks, on 8094 for the operations, the lifeline map on 8095 and 8096 for
+// the economy, and the generated map
 // on 8097 for the drawing tools, and the sample map on 8098 for divisions that
 // fight inside the province they attack), so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
@@ -25,8 +25,8 @@ export default defineConfig({
   },
   // The sample map on 8091 for play, the generated map on 8092 for the map checks,
   // on 8094 for the operations (operations.spec.ts plays a match there), the
-  // generated map on 8095 and the sample map on 8096 for the types and the daily refill
-  // (reinforce.spec.ts plays a match on each), the generated map on 8097 for the
+  // lifeline map on 8095 and 8096 for the economy (economy.spec.ts plays a match on
+  // each), the generated map on 8097 for the
   // drawing tools, and the sample map on 8098 for battles (engage.spec.ts).
   webServer: external
     ? undefined
@@ -34,8 +34,8 @@ export default defineConfig({
         ["sample", 8091],
         ["generated", 8092],
         ["generated", 8094],
-        ["generated", 8095],
-        ["sample", 8096],
+        ["lifeline", 8095],
+        ["lifeline", 8096],
         ["generated", 8097],
         ["sample", 8098],
       ].map(([scenario, port]) => ({

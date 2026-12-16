@@ -1,10 +1,10 @@
 // Side panel: the selected divisions, or the clicked province.
 
-import { Halt } from "../gen/sandtable/v1/sandtable_pb";
+import { Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
 import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
-import { el, swatch } from "./dom";
+import { el, swatch, whole } from "./dom";
 
 export interface PanelActions {
   /** Select only this division. */
@@ -84,7 +84,7 @@ export class InfoPanel {
     this.row(t, S.strength, this.bar(d.strength, type?.maxStrength ?? 0, "strength"));
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
     if (d.own) {
-      this.row(t, S.supply, `${Math.round(d.supply / 10)}%`);
+      this.row(t, S.supply, `${Math.round(d.supply / 10)}%`).title = S.deliveryHint;
       const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
@@ -107,6 +107,7 @@ export class InfoPanel {
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
+    if (d.own && d.shortage !== Shortage.UNSPECIFIED) el("p", "status-line shortage", this.root, S.shortage[d.shortage]);
   }
 
   private divisionList(store: Store, divs: Division[]) {
@@ -150,10 +151,8 @@ export class InfoPanel {
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
-    const state = st.state(p.state);
-    if (state) this.row(t, S.state, state.name || state.key);
     if (p.vp > 0) this.row(t, S.victoryPoints, String(p.vp));
-    if (p.hub) this.row(t, S.supplyHub, S.yes);
+    if (view) this.facilities(store, t, id);
     const capital = st.capitalOf(id);
     if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
     if (store.inFog(id)) {
@@ -173,5 +172,36 @@ export class InfoPanel {
     list(S.defenders, here.filter((d) => !d.retreating && !store.attacks(d)));
     list(S.attackers, attackers);
     list(S.retreating, here.filter((d) => d.retreating));
+  }
+
+  /** Levels are public; the rest only shows for the player's own provinces. */
+  private facilities(store: Store, t: HTMLElement, id: number) {
+    const { economy } = store.static!;
+    const view = store.provinces[id];
+    const own = view.own;
+    if (view.factory > 0) {
+      this.row(t, S.factory, S.output(view.factory, whole(economy.factoryOutput[view.factory - 1] ?? 0)));
+    }
+    if (view.hub > 0) this.row(t, S.supplyHub, S.level(view.hub));
+    if (!own) return;
+    if (view.hub > 0) {
+      this.row(t, S.stockpile, this.bar(Math.floor(own.stock), economy.hubStorage[view.hub - 1] ?? 0, "stock"));
+      const most = economy.hubThroughput[view.hub - 1] ?? 0;
+      this.row(t, S.throughput, this.bar(Math.ceil(own.load), most, "load")).title = S.throughputHint;
+    }
+    const hub = own.zone >= 0 ? S.zoneValue(this.provName(store, own.zone), own.gathering / 10) : S.noZone;
+    if (view.factory > 0 || own.zone !== id) this.row(t, S.zone, hub);
+    this.row(t, S.deliveryHere, `${own.delivery / 10}%`).title = S.deliveryHint;
+    for (const r of store.rails) {
+      if (r.a !== id && r.b !== id) continue;
+      const state = store.railState(r);
+      const load = S.railLoad(whole(Math.abs(r.flow ?? 0)), whole(store.railCapacity(r)));
+      const note = state ? S.railState[state] : "";
+      const dd = this.row(t, S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
+      if (state) dd.className = `rail-${state}`;
+    }
+    if (view.inBattle && (view.hub > 0 || view.factory > 0)) {
+      el("p", "status-line shortage", this.root, view.hub > 0 ? S.halted : S.factoryHalted);
+    }
   }
 }

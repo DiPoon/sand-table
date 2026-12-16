@@ -10,7 +10,7 @@
 #
 # The twelve provinces on the border touch the edge of the map (coast: true).
 # hub and factory are levels. Each side has a large hub with its industry behind the front and a
-# small one on the front, joined by a narrow railway.
+# small one on the front, joined by two narrow railways.
 provinces:
   - {id: p01, name: Ashford,      terrain: plains,   pos: [100, 100], factory: 1, coast: true}
   - {id: p02, name: Brenwick,     terrain: urban,    pos: [200, 100], hub: 2, factory: 3, coast: true}
@@ -59,11 +59,16 @@ edges:
   - [p07, p12, 55]
   - [p10, p15, 55]
 
-# [a, b, level]: a railway along the edge a-b.
+# [a, b, level]: a railway along the edge a-b. The short way to the hub on the front runs through a
+# province the enemy can walk into (p07, p10); the long way round behind it is the detour.
 railways:
+  - [p02, p07, 1]
+  - [p07, p08, 1]
   - [p02, p03, 1]
   - [p03, p04, 1]
   - [p04, p08, 1]
-  - [p09, p13, 1]
-  - [p13, p14, 1]
+  - [p10, p15, 1]
+  - [p09, p10, 1]
   - [p14, p15, 1]
+  - [p13, p14, 1]
+  - [p09, p13, 1]
