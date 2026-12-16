@@ -288,19 +288,26 @@ fn explain(
         if demand.sources.is_empty() || given.iter().sum::<i64>() == demand.amount {
             continue;
         }
-        // 분배 능력이 남은 허브에서 못 받았다면 재고가 없는 것이다. 그 허브에 철도로 이어진
-        // 곳에 재고가 남았으면 철도가 막힌 것이다.
-        let able = |s: &&Source| {
-            let rest = problem.hubs[s.hub].throughput - used[s.hub];
-            rest * s.efficiency / 1000 >= demand.unit
+        // 한 단위를 더 나눠 줄 능력이 남은 허브들. 재고까지 남았다면 능력이 다한 것이다: 단위로
+        // 내리고 남은 자투리 능력일 뿐이다.
+        let able: Vec<usize> = demand
+            .sources
+            .iter()
+            .filter(|s| {
+                let rest = problem.hubs[s.hub].throughput - used[s.hub];
+                rest * s.efficiency / 1000 >= demand.unit
+            })
+            .map(|s| s.hub)
+            .collect();
+        let has_stock = |&hub: &usize| plan.stocks[hub] >= demand.unit;
+        // 능력은 있는데 재고가 없다. 철도로 이어진 다른 허브에 재고가 있으면 철도가 막힌 것이다.
+        let behind = |hub: &usize| {
+            let group = groups.iter().find(|group| group.contains(hub));
+            group.is_some_and(|group| group.iter().any(has_stock))
         };
-        let mut able_hubs = demand.sources.iter().filter(able).peekable();
-        let shortage = if able_hubs.peek().is_none() {
+        let shortage = if able.is_empty() || able.iter().any(has_stock) {
             Shortage::Throughput
-        } else if able_hubs.any(|s| {
-            let group = groups.iter().find(|group| group.contains(&s.hub));
-            group.is_some_and(|group| group.iter().any(|&h| plan.stocks[h] >= demand.unit))
-        }) {
+        } else if able.iter().any(behind) {
             Shortage::Rail
         } else {
             Shortage::Stock

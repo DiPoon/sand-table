@@ -114,7 +114,7 @@ export const S = {
     [Shortage.STOCK]: "병력 회복 부족 · 닿는 허브의 재고가 바닥남",
     [Shortage.THROUGHPUT]: "병력 회복 부족 · 닿는 허브가 분배 능력을 다 씀",
     [Shortage.RAIL]: "병력 회복 부족 · 허브가 비었고, 뒤의 재고는 철도 한도에 막힘",
-    [Shortage.RETREATING]: "회복 불가 · 적의 칸을 지나 후퇴하는 중 · 아군 칸에 닿으면 다시 받음",
+    [Shortage.RETREATING]: "회복 불가 · 적의 칸을 지나 후퇴하는 중 · 아군 칸에서 허브가 닿으면 다시 받음",
   } satisfies Record<Shortage, string>,
   location: "위치",
   destination: "목적지",

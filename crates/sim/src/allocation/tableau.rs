@@ -575,8 +575,11 @@ mod tests {
         let almost = -(ONE - 5);
         table.add_column(0, 0, 100, &[(basic, ONE), (basic, almost)]);
         assert!(!table.is_free(basic), "찌꺼기뿐인 열에 매이지 않는다");
-        let sum = table.add_sum(&[(basic, ONE)], 10, 0, 100);
-        assert!(!table.is_free(sum));
+        // 행도 같다: 거의 같은 두 행의 차이는 빈 행이다.
+        let (one, other) = (table.add_row(0, 0, 100), table.add_row(0, 0, 100));
+        table.add_column(0, 0, 100, &[(one, ONE), (other, ONE - 5)]);
+        let sum = table.add_sum(&[(one, ONE), (other, -ONE)], 0, 0, 100);
+        assert!(table.is_free(one) && !table.is_free(sum));
         assert!(!table.is_broken());
     }
 

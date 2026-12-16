@@ -10,15 +10,53 @@ use alloc::vec::Vec;
 use super::tableau::VALUE_ONE;
 use super::{Ideal, Plan, Problem, Source};
 
-/// 분배 능력을 세는 단위: 1의 1,000분의 1.
-const FINE: i64 = 1000;
+/// 분배 능력을 세는 잣대. 1을 주는 데 `1 ÷ 효율`이 드는데, 나누어떨어지지 않는다고 줄 때마다
+/// 올려 세면 160을 딱 채우는 답도 160.000001이 되어 한 단위를 덜 주게 된다. 그래서 능력 1을
+/// 효율들의 최소공배수만큼으로 쪼개 센다. 그러면 어느 효율이든 정수로 떨어진다.
+struct Meter {
+    /// 능력 1을 나눈 수.
+    parts: i128,
+}
 
-/// `amount`를 줄 때 드는 분배 능력([`FINE`] 단위, 올림).
-fn load(amount: i64, source: &Source) -> i64 {
-    let scaled = i128::from(amount) * i128::from(1000 * FINE);
-    let efficiency = i128::from(source.efficiency);
-    let load = scaled / efficiency + i128::from(scaled % efficiency != 0);
-    i64::try_from(load).expect("남은 분배 능력보다 크지 않다")
+impl Meter {
+    /// 최소공배수가 이보다 크면(효율이 여럿이고 서로소에 가까우면) 여기서 멈추고 올려 센다.
+    /// 줄 때마다 능력의 10^21분의 1쯤의 차이다.
+    const FINEST: i128 = 1_000_000_000_000_000_000_000;
+
+    fn of(problem: &Problem) -> Self {
+        let mut parts: i128 = 1;
+        for source in problem.demands.iter().flat_map(|d| &d.sources) {
+            let efficiency = i128::from(source.efficiency);
+            if parts % efficiency != 0 {
+                parts *= efficiency / greatest_common_divisor(parts, efficiency);
+            }
+            if parts > Self::FINEST {
+                return Self {
+                    parts: Self::FINEST,
+                };
+            }
+        }
+        Self { parts }
+    }
+
+    /// 분배 능력 `amount`.
+    fn throughput(&self, amount: i64) -> i128 {
+        i128::from(amount) * self.parts
+    }
+
+    /// 이 효율로 1을 줄 때 드는 능력.
+    fn weight(&self, source: &Source) -> i128 {
+        let efficiency = i128::from(source.efficiency);
+        let scaled = 1000 * self.parts;
+        scaled / efficiency + i128::from(scaled % efficiency != 0)
+    }
+}
+
+fn greatest_common_divisor(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// 지금까지 정한 것. 언제나 제약을 지킨다.
@@ -29,8 +67,9 @@ struct Network<'a> {
     flows: Vec<i64>,
     /// 허브마다 남은 생산품.
     stocks: Vec<i64>,
-    /// 허브마다 남은 분배 능력([`FINE`] 단위).
-    throughput: Vec<i64>,
+    meter: Meter,
+    /// 허브마다 남은 분배 능력([`Meter`]로 센 것).
+    throughput: Vec<i128>,
 }
 
 /// 답을 정수로 옮긴다. `ideal`이 없으면 대체 답을 만든다.
@@ -76,6 +115,9 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
             if short <= 0 {
                 break;
             }
+            if taken.iter().all(|&amount| amount == 0) {
+                continue;
+            }
             network.take_back(&demand.sources, &other.sources, taken, short);
             short -= network.top_up(&demand.sources, given, short);
         }
@@ -115,12 +157,18 @@ impl<'a> Network<'a> {
             balance[line.a] -= flow;
             balance[line.b] += flow;
         }
+        let meter = Meter::of(problem);
         let mut network = Self {
             problem,
             links,
             flows,
             stocks: balance,
-            throughput: problem.hubs.iter().map(|h| h.throughput * FINE).collect(),
+            throughput: problem
+                .hubs
+                .iter()
+                .map(|h| meter.throughput(h.throughput))
+                .collect(),
+            meter,
         };
         network.settle();
         network
@@ -168,8 +216,7 @@ impl<'a> Network<'a> {
 
     /// 허브의 남은 분배 능력으로 줄 수 있는 가장 많은 양.
     fn deliverable(&self, source: &Source) -> i64 {
-        let most = i128::from(self.throughput[source.hub]) * i128::from(source.efficiency)
-            / i128::from(1000 * FINE);
+        let most = self.throughput[source.hub] / self.meter.weight(source);
         i64::try_from(most).expect("효율은 1 이하라 분배 능력을 넘지 않는다")
     }
 
@@ -180,7 +227,7 @@ impl<'a> Network<'a> {
             .min(self.deliverable(source))
             .max(0);
         self.stocks[source.hub] -= amount;
-        self.throughput[source.hub] -= load(amount, source);
+        self.throughput[source.hub] -= i128::from(amount) * self.meter.weight(source);
         amount
     }
 
@@ -214,9 +261,7 @@ impl<'a> Network<'a> {
     /// 돌려준다.
     fn release(&mut self, source: &Source, given: &mut i64, amount: i64) -> i64 {
         let amount = amount.min(*given);
-        // 나눠 줄 때마다 올려 센 능력은 합쳐서 센 것보다 적지 않다. 그래서 합쳐서 센 차이만큼만
-        // 돌려놓으면 남은 능력을 넘겨 세지 않는다.
-        self.throughput[source.hub] += load(*given, source) - load(*given - amount, source);
+        self.throughput[source.hub] += i128::from(amount) * self.meter.weight(source);
         self.stocks[source.hub] += amount;
         *given -= amount;
         amount

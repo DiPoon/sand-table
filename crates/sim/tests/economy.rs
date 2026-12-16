@@ -358,6 +358,46 @@ fn stocks_level_out_by_share_of_storage() {
     assert_eq!(g.flow(0, 1), 0);
 }
 
+/// 분배 능력이 다한 허브에 재고가 남아 있으면 까닭은 분배 능력이다. 단위로 내리고 남은 자투리
+/// 능력 때문에 있지도 않은 철도를 탓하지 않는다.
+#[test]
+fn leftover_throughput_is_not_blamed_on_a_railway() {
+    let mut world = line("0000001");
+    world.provinces[0].hub = 1;
+    for at in [3, 5, 0] {
+        add_division(&mut world, 0, at, None);
+    }
+    let mut g = Game::new(world);
+    g.set_stock(0, 1500);
+    for (id, lost) in [(1, 50), (2, 100), (3, 300)] {
+        g.hurt(id, lost);
+    }
+    g.step();
+    let why = [1, 2, 3].map(|id| g.d(id).shortage);
+    let full = Some(Shortage::Throughput);
+    assert!(g.stock(0) > 1000);
+    assert_eq!(why, [None, full, full]);
+}
+
+/// 딱 채울 수 있는 만큼은 한 단위도 덜 주지 않는다: 효율 75%의 두 사단이 120을 어떻게 나눠도
+/// 허브의 160을 딱 쓴다.
+#[test]
+fn a_hub_gives_exactly_what_its_throughput_allows() {
+    let mut world = line("00001");
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 3, None);
+    add_division(&mut world, 0, 3, None);
+    for first in 1..120 {
+        let mut g = Game::new(world.clone());
+        g.set_stock(0, 1500);
+        g.hurt(1, first);
+        g.hurt(2, 500);
+        g.step();
+        assert_eq!(g.state.factions[0].repaired, 120 * PRODUCT, "{first}");
+        assert_eq!(g.state.provinces[0].load, 160 * PRODUCT);
+    }
+}
+
 /// 철도가 없으면 이웃한 허브끼리도 나르지 못한다.
 #[test]
 fn hubs_without_a_rail_do_not_share() {

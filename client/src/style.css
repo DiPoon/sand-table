@@ -761,7 +761,9 @@ input {
 .legend.economy-legend {
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: 0;
+  padding: 4px 6px;
+  line-height: 16px;
 }
 .legend .economy-rail::before,
 .legend .economy-idle::before,

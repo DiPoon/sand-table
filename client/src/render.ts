@@ -1128,29 +1128,32 @@ export class Renderer {
       if (this.offScreen(s, cell + 32)) return;
       const halted = p.inBattle;
       const y = s.y + cell * (halted ? 0.4 : 0.22); // a battle takes two rows of counters
-      const w = Math.max(16, Math.min(64, cell * 0.6));
       const h = Math.max(5, Math.min(10, cell * 0.12));
+      const stock = p.hub > 0 && !!p.own;
+      // The stock on the left and the factory on the right share the row below the counters.
+      const both = stock && p.factory > 0 && cell >= 24;
+      const w = Math.max(16, Math.min(64, cell * (both ? 0.44 : 0.6)));
+      const mid = both ? s.x - cell * 0.22 : s.x;
       if (p.factory > 0 && cell >= 24) {
-        // Beside the stock, below the row of counters.
         const r = Math.max(4, Math.min(8, cell * 0.09));
-        this.drawFactory(s.x + w / 2 + r + 5, y + h / 2, r, p.factory, halted);
+        this.drawFactory(s.x + cell * (both ? 0.13 : 0.27), y + h / 2, r, p.factory, halted);
       }
-      if (p.hub <= 0 || !p.own) return;
+      if (!stock) return;
       const most = storage[p.hub - 1] ?? 0;
-      const share = most > 0 ? Math.max(0, Math.min(1, p.own.stock / most)) : 0;
+      const share = most > 0 ? Math.max(0, Math.min(1, p.own!.stock / most)) : 0;
       c.fillStyle = "#14181d";
-      c.fillRect(s.x - w / 2 - 1.5, y - 1.5, w + 3, h + 3);
+      c.fillRect(mid - w / 2 - 1.5, y - 1.5, w + 3, h + 3);
       c.fillStyle = "#59616b";
-      c.fillRect(s.x - w / 2, y, w, h);
+      c.fillRect(mid - w / 2, y, w, h);
       c.fillStyle = halted ? "#9aa3ad" : share < 0.1 ? "#e2571e" : "#f0c14b";
-      c.fillRect(s.x - w / 2, y, w * share, h);
+      c.fillRect(mid - w / 2, y, w * share, h);
       if (halted) {
         c.strokeStyle = RAIL_COLORS.cut;
         c.lineWidth = 2.5;
-        c.strokeRect(s.x - w / 2 - 2, y - 2, w + 4, h + 4);
+        c.strokeRect(mid - w / 2 - 2, y - 2, w + 4, h + 4);
       }
       if (cell < 52) return;
-      const text = `${whole(p.own.stock)} / ${whole(most)}`;
+      const text = `${whole(p.own!.stock)} / ${whole(most)}`;
       c.font = `700 ${Math.round(Math.max(10, Math.min(13, cell * 0.13)))}px system-ui, "Malgun Gothic", sans-serif`;
       c.textAlign = "center";
       c.textBaseline = "top";

@@ -191,6 +191,12 @@ fn random_networks_match_the_exact_answer() {
     }
 }
 
+/// 버리는 곳도 고른다: 이미 넘치는 다른 허브로 실어 가서 버리지 않는다.
+#[test]
+fn goods_are_not_carried_away_to_be_wasted() {
+    compare("seed 30287", &random_problem(30287, small(30287)));
+}
+
 #[test]
 fn degenerate_networks_match_the_exact_answer() {
     for seed in 0..1500 {
@@ -238,11 +244,13 @@ fn no_unit_slips_to_a_lower_rank() {
             assert_eq!(given, floor - i128::from(UNIT), "seed {seed}: demand {i}");
             let hubs: Vec<usize> = problem.demands[i].sources.iter().map(|s| s.hub).collect();
             let later = problem.demands.iter().zip(&plan.supplies).skip(i + 1);
-            let slipped = later
+            let slipped: i64 = later
                 .flat_map(|(demand, given)| demand.sources.iter().zip(given))
-                .any(|(source, &amount)| amount >= UNIT && hubs.contains(&source.hub));
+                .filter(|(source, _)| hubs.contains(&source.hub))
+                .map(|(_, &amount)| amount)
+                .sum();
             assert!(
-                !slipped,
+                slipped < UNIT,
                 "seed {seed}: demand {i} got {given}, not {floor}\n{problem:#?}\n{plan:#?}"
             );
         }
@@ -269,6 +277,7 @@ fn large_networks_are_solved_within_the_limits() {
             let plan = solve(&problem);
             assert_eq!(plan.violation(&problem), None, "seed {seed}");
             assert!(plan.exact, "seed {seed}");
+            assert_eq!(fallback(&problem).violation(&problem), None, "seed {seed}");
         }
     }
 }

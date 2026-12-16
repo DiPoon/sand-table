@@ -339,10 +339,17 @@ impl<'a> Solver<'a> {
     /// 목적 2: 쌓지 못하고 버리는 양의 합을 가장 작게.
     fn keep(&mut self) {
         let table = &mut self.table;
-        // 저장량을 넘는 허브마다 `남는 양 = 쌓는 양 + 버리는 양`으로 나눈다.
+        let excess = |table: &Tableau, left: Var, hub: &Hub| {
+            i128::from(table.variable(left).value)
+                - i128::from(hub.storage) * i128::from(tableau::VALUE_ONE)
+        };
+        let hubs = || self.left.iter().copied().zip(&self.problem.hubs);
+        let overflows = hubs().any(|(left, hub)| excess(table, left, hub) > 0);
+        // `남는 양 = 쌓는 양 + 버리는 양`으로 나눈다. 한 곳이라도 넘치면 모든 허브에서 나눈다: 지금
+        // 넘친 곳이 아니라 다른 곳에서 버리는 편이 덜 나르는 것일 수 있다.
         let mut wasted = Vec::new();
         let mut total: i128 = 0;
-        for (&left, hub) in self.left.iter().zip(&self.problem.hubs) {
+        for (left, hub) in hubs() {
             let storage = table.whole(hub.storage.into());
             let excess = table.variable(left).value - storage;
             table.variable_mut(left).high = storage;
@@ -350,9 +357,11 @@ impl<'a> Solver<'a> {
                 table.variable_mut(left).value = storage;
                 wasted.push((table.split(left, excess, 0, UNBOUNDED), ONE));
                 total += i128::from(excess);
+            } else if overflows && table.variable(left).place != Place::Frozen {
+                wasted.push((table.add_column(0, 0, UNBOUNDED, &[(left, ONE)]), ONE));
             }
         }
-        if !wasted.is_empty() {
+        if overflows {
             let total = table.limited(total);
             let sum = table.add_sum(&wasted, total, 0, UNBOUNDED);
             table.improve(sum, false);
