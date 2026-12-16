@@ -368,6 +368,11 @@ impl Tableau {
         self.free_columns.push(column);
     }
 
+    /// 얼지 않은 열의 수. 걸음마다 드는 시간이 이것과 행의 수에 비례한다.
+    pub(super) fn live_columns(&self) -> usize {
+        self.live.len()
+    }
+
     /// 변수들 가운데 얼지 않은 열인 것의 수.
     pub(super) fn count_columns(&self, vars: impl Iterator<Item = Var>) -> usize {
         vars.filter(|&v| matches!(self.variables[v].place, Place::Column(_)))

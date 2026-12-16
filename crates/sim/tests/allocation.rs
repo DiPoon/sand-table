@@ -335,6 +335,7 @@ fn numbers_out_of_range_lead_to_the_fallback() {
                 hub: 1,
                 efficiency: 500,
             }],
+            patient: false,
         }],
     };
     let plan = solve(&problem);

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::Script;
-use sim::{Build, Command, Engine, FactionId, Order, ProvinceId};
+use sim::{Build, Command, Engine, FactionId, Order, ProvinceId, ProvinceState, State, World};
 
 fn bench_scenario(c: &mut Criterion, scenario: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -48,37 +48,41 @@ fn step(c: &mut Criterion) {
     bench_scenario(c, "generated");
 }
 
-/// 생성 지도에서 두 진영이 한꺼번에 많은 일을 시킨 뒤의 틱. 시설의 자리는 온 나라에 고르게 흩는다.
-/// 받을 곳마다 닿는 허브가 달라 분배 계산이 가장 무거운 모양이다. 재고가 처음 그대로일 때와, 오래
-/// 쌓였을 때 시작해 60틱을 재고 평균과 가장 긴 것을 찍는다.
+/// 두 진영이 한꺼번에 시키는 일의 모양.
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    /// 온 나라에 고르게 흩은 생산 시설. 사람이 할 만한 모양이다.
+    Spread,
+    /// 번호 순으로 처음부터: 서로 붙어 있다. 같은 허브들을 다투어 풀이가 가장 무겁다.
+    Factories,
+    Hubs,
+    /// 철도. 받는 끝이 둘이라 닿는 허브가 더 많다.
+    Rails,
+}
+
+/// 생성 지도에서 두 진영이 한꺼번에 많은 일을 시킨 뒤의 틱. 재고가 처음 그대로일 때와, 오래 쌓였을
+/// 때 시작해 60틱을 재고 평균과 가장 긴 것을 찍는다. 대체 답을 쓰면 실패한다.
 fn many_works(_: &mut Criterion) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, "generated").expect("커밋된 시나리오는 읽힌다");
+    let cases = [
+        (Shape::Spread, 0),
+        (Shape::Spread, 30),
+        (Shape::Spread, 100),
+        (Shape::Factories, 200),
+        (Shape::Hubs, 200),
+        (Shape::Rails, 200),
+    ];
     for quiet in [0, 300] {
-        for works in [0, 30, 50, 100, 200] {
+        for (shape, works) in cases {
             let mut engine = Engine::new(world.clone());
             let mut state = engine.initial_state(1);
             for _ in 0..quiet {
                 engine.step(&mut state, &[]);
             }
-            let mut commands = Vec::new();
-            for side in 0..world.factions.len() {
-                let faction = FactionId::from_index(side);
-                let ours = (0..state.provinces.len()).map(ProvinceId::from_index);
-                let ours: Vec<_> = ours
-                    .filter(|&p| state.controller(p) == Some(faction))
-                    .collect();
-                let apart = (ours.len() / works.max(1)).max(1);
-                let provinces: Vec<_> = ours.into_iter().step_by(apart).take(works).collect();
-                if !provinces.is_empty() {
-                    let order = Order::Build {
-                        facility: Build::Factory,
-                        provinces,
-                        level: 10,
-                    };
-                    commands.push(Command { faction, order });
-                }
-            }
+            let commands: Vec<_> = (0..world.factions.len())
+                .flat_map(|side| orders(&world, &state, FactionId::from_index(side), shape, works))
+                .collect();
             let (mut total, mut longest) = (Duration::ZERO, Duration::ZERO);
             for tick in 0..60 {
                 let orders = if tick == 0 { &commands[..] } else { &[] };
@@ -90,11 +94,59 @@ fn many_works(_: &mut Criterion) {
                 longest = longest.max(took);
             }
             println!(
-                "generated, {works:3} works each, after {quiet:3} quiet ticks: mean {:?}, longest {longest:?}",
+                "generated, {shape:?} {works:3} each, after {quiet:3} quiet ticks: mean {:?}, longest {longest:?}",
                 total / 60
             );
         }
     }
+}
+
+/// 진영 하나가 일 `works`개를 시키는 명령들.
+fn orders(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    shape: Shape,
+    works: usize,
+) -> Vec<Command> {
+    let ours = |p: ProvinceId| state.controller(p) == Some(faction);
+    let provinces = (0..state.provinces.len()).map(ProvinceId::from_index);
+    let provinces: Vec<_> = provinces.filter(|&p| ours(p)).collect();
+    let build = |facility, provinces, level| Order::Build {
+        facility,
+        provinces,
+        level,
+    };
+    let below = |level: u8, of: fn(&ProvinceState) -> u8| {
+        let open = provinces.iter().copied();
+        open.filter(move |p| of(&state.provinces[p.index()]) < level)
+            .take(works)
+            .collect::<Vec<_>>()
+    };
+    let orders = match shape {
+        _ if works == 0 => Vec::new(),
+        Shape::Spread => {
+            let apart = (provinces.len() / works).max(1);
+            let sites = provinces.iter().copied().step_by(apart).take(works);
+            vec![build(Build::Factory, sites.collect(), 10)]
+        }
+        Shape::Factories => vec![build(Build::Factory, below(10, |p| p.factory), 10)],
+        Shape::Hubs => vec![build(Build::Hub, below(5, |p| p.hub), 5)],
+        Shape::Rails => {
+            let edges = provinces.iter().flat_map(|&a| {
+                let next = world.province(a).edges.iter().map(move |e| (a, e.to));
+                next.filter(|&(a, b)| a < b && ours(b) && world.passable(b))
+            });
+            let edges = edges.take(works);
+            let route = |(a, b)| Order::BuildRail {
+                route: vec![a, b],
+                level: 5,
+            };
+            edges.map(route).collect()
+        }
+    };
+    let command = |order| Command { faction, order };
+    orders.into_iter().map(command).collect()
 }
 
 criterion_group!(benches, step, many_works);

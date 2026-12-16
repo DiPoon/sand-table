@@ -29,7 +29,10 @@
 //!
 //! 받을 곳이 많으면 목적 3과 4에서 "누가 어느 허브에서 받는가"까지 함께 고르는 데 시간이 다 든다.
 //! 그래서 고를 것이 `MOST_CHOICES`보다 많으면 그것을 목적 2까지의 답에 고정하고, 3과 4는 철도의
-//! 흐름만으로 푼다. 받는 양과 버리는 양(목적 1과 2)은 달라지지 않는다.
+//! 흐름만으로 푼다. 받는 양과 버리는 양(목적 1과 2)은 달라지지 않는다(정수로 옮기는 반올림 말고는).
+//!
+//! 목적 1은 어림하지 않는다. 대신 짝이 `MOST_OPEN`보다 많아지면 그 뒤의, 기다려도 되는 받을 곳은 이번
+//! 틱에 나눠 주지 않는다([`Plan::waiting`]). 앞의 순위가 덜 받는 일은 없다.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -39,8 +42,15 @@ mod tableau;
 
 use tableau::{ONE, Place, Tableau, UNBOUNDED, Var, div};
 
-/// 목적 3과 4에서 함께 고르는, 받을 곳과 허브의 짝의 최대 수. 넘으면 짝마다 주는 양을 고정한다.
-/// 생성 지도에서 진영 하나의 계산이 1ms쯤에 머무는 값이다.
+/// 목적 1에서 함께 살펴보는, 받을 곳과 허브의 짝의 최대 수. 이만큼 찼으면 기다려도 되는 받을 곳
+/// ([`Demand::patient`])은 이번 틱에 나눠 주지 않는다. 허브가 바닥나
+/// 이미 정해진 짝은 세지 않는다.
+///
+/// 짝이 수천이면 걸음마다 1ms가 들고, 반올림이 쌓여 풀이가 깨지기도 한다. 생성 지도의 일 하나에
+/// 닿는 허브가 여섯쯤이라 40~55곳이 함께 받는다.
+const MOST_OPEN: usize = 300;
+
+/// 목적 3과 4에서 함께 고르는 짝의 최대 수. 넘으면 짝마다 주는 양을 고정한다.
 const MOST_CHOICES: usize = 100;
 
 /// 생산품을 쌓고 나눠 주는 허브.
@@ -85,6 +95,8 @@ pub struct Demand {
     pub unit: i64,
     /// 닿는 허브들. 어디서 받든 결과가 같으면 앞의 것에서 받는다.
     pub sources: Vec<Source>,
+    /// 문제가 너무 크면 이번 틱에는 기다려도 되는가([`Plan::waiting`]).
+    pub patient: bool,
 }
 
 /// 한 진영의 한 틱의 문제.
@@ -136,7 +148,10 @@ pub struct Plan {
     pub stocks: Vec<i64>,
     /// 허브마다 쌓지 못해 사라진 양.
     pub wasted: Vec<i64>,
-    /// 네 목적을 모두 이룬 답인가. 거짓이면 계산이 한도를 넘어 [`solve`]의 대체 답을 쓴 것이다.
+    /// 받을 곳마다, 이번 틱에는 차례가 오지 않아 나눠 주지 않았는가. 하나가 기다리면 그 뒤의, 기다려도
+    /// 되는 받을 곳은 모두 기다린다.
+    pub waiting: Vec<bool>,
+    /// 단체법으로 푼 답인가. 거짓이면 계산이 한도를 넘어 [`solve`]의 대체 답을 쓴 것이다.
     pub exact: bool,
 }
 
@@ -209,6 +224,7 @@ impl Plan {
 /// 정수로 옮기기 전의 답. 값은 [`tableau::VALUE_ONE`]을 1로 하는 고정소수점이다.
 struct Ideal {
     supplies: Vec<Vec<i64>>,
+    waiting: Vec<bool>,
     flows: Vec<i64>,
 }
 
@@ -232,6 +248,12 @@ struct Solver<'a> {
     flows: Vec<Flow>,
     /// 받을 곳마다, 허브마다 주는 양. 줄 수 없으면 `None`.
     supplies: Vec<Vec<Option<Var>>>,
+    /// 받을 곳마다, 이번에는 건너뛰었는가.
+    waiting: Vec<bool>,
+    /// 받을 곳을 놓기 전의 열의 수(철도들).
+    bare: usize,
+    /// 짝이 다 찼는가. 그 뒤로는 기다려도 되는 받을 곳을 건너뛴다.
+    full: bool,
 }
 
 impl<'a> Solver<'a> {
@@ -277,11 +299,14 @@ impl<'a> Solver<'a> {
             .collect();
         Self {
             problem,
+            bare: table.live_columns(),
             table,
             left,
             spare,
             flows,
             supplies: Vec::with_capacity(problem.demands.len()),
+            waiting: Vec::with_capacity(problem.demands.len()),
+            full: false,
         }
     }
 
@@ -313,6 +338,7 @@ impl<'a> Solver<'a> {
                 .iter()
                 .map(|given| given.iter().map(|x| x.map_or(0, value)).collect())
                 .collect(),
+            waiting: self.waiting,
             flows: self
                 .flows
                 .iter()
@@ -328,7 +354,10 @@ impl<'a> Solver<'a> {
     fn supply(&mut self, demand: &Demand) {
         let table = &mut self.table;
         let mut given = vec![None; demand.sources.len()];
-        if demand.amount > 0 && !table.is_broken() {
+        self.full |= table.live_columns() > self.bare + MOST_OPEN;
+        let wait = demand.patient && self.full;
+        self.waiting.push(wait);
+        if demand.amount > 0 && !wait && !table.is_broken() {
             let amount = table.whole(demand.amount.into());
             let missing = table.add_row(amount, 0, amount);
             for (slot, source) in given.iter_mut().zip(&demand.sources) {
@@ -469,6 +498,49 @@ mod tests {
     use super::*;
     use crate::testkit::allocation::{Size, random_problem};
 
+    /// 짝이 너무 많으면 기다려도 되는 받을 곳은 앞의 것부터 받고 나머지가 기다린다. 받은 곳의 양은
+    /// 기다린 곳이 처음부터 없을 때와 같고, 기다리면 안 되는 곳은 맨 뒤에 있어도 받는다.
+    #[test]
+    fn the_patient_wait_in_order_when_there_are_too_many() {
+        for seed in 0..20 {
+            let size = Size {
+                hubs: 40,
+                junctions: 20,
+                extra_lines: 8,
+                demands: 300,
+                scale: 1000,
+                plenty: 3000,
+            };
+            let mut problem = random_problem(seed, size);
+            let must = |index: usize| index % 10 == 9;
+            for (index, demand) in problem.demands.iter_mut().enumerate() {
+                demand.patient = !must(index);
+                demand.amount = 1000; // 허브가 바닥나지 않아 정해지지 않은 짝이 쌓인다
+            }
+            let plan = solve(&problem);
+            assert!(plan.exact);
+            let first = plan.waiting.iter().position(|&w| w).expect("기다린다");
+            assert!(first > 20, "앞의 것들은 받는다");
+            for (index, &waits) in plan.waiting.iter().enumerate().skip(first) {
+                assert_eq!(waits, !must(index));
+            }
+            let mut fewer = problem.clone();
+            let mut waiting = plan.waiting.iter();
+            fewer.demands.retain(|_| !waiting.next().unwrap_or(&false));
+            let sum = |given: &Vec<i64>| given.iter().sum::<i64>();
+            let received = |plan: &Plan| plan.supplies.iter().map(sum).collect::<Vec<_>>();
+            let served = plan.waiting.iter().zip(received(&plan));
+            let served: Vec<_> = served.filter(|&(&w, _)| !w).map(|(_, r)| r).collect();
+            assert_eq!(served, received(&solve(&fewer)));
+            assert!(
+                plan.supplies
+                    .iter()
+                    .zip(&plan.waiting)
+                    .all(|(s, &w)| !w || sum(s) == 0)
+            );
+        }
+    }
+
     /// 어림해도 받는 양과 버리는 양은 정수로 옮기는 반올림만큼만 다르고, 재고의 고르기와 나른 거리도
     /// 정확한 답에 가깝다.
     #[test]
@@ -485,7 +557,12 @@ mod tests {
             // 두 답의 (허브마다의 충족률(‰)의 차이, 나른 거리)의 합.
             let (mut gaps, mut hauls) = (0, [0, 0]);
             for seed in 0..20 {
-                let problem = random_problem(seed, size);
+                let mut problem = random_problem(seed, size);
+                // 게임에서처럼 1,000분의 1,000씩 받는다. 작은 단위(1)로도 본다.
+                let unit = if seed % 2 == 0 { 1000 } else { 1 };
+                for demand in &mut problem.demands {
+                    demand.unit = unit;
+                }
                 let answer = |choices| {
                     let ideal = Solver::new(&problem).run(choices).expect("한도 안이다");
                     rounding::realize(&problem, Some(ideal))
@@ -494,10 +571,10 @@ mod tests {
                 assert_eq!(quick.violation(&problem), None);
                 for (a, b) in exact.supplies.iter().zip(&quick.supplies) {
                     let gap = a.iter().sum::<i64>() - b.iter().sum::<i64>();
-                    assert!(gap.abs() <= 10, "받는 양이 {gap} 다르다");
+                    assert!(gap.abs() <= unit.max(10), "받는 양이 {gap} 다르다");
                 }
                 let wasted = |plan: &Plan| plan.wasted.iter().sum::<i64>();
-                assert!((wasted(&exact) - wasted(&quick)).abs() <= 10);
+                assert!((wasted(&exact) - wasted(&quick)).abs() <= 3 * unit.max(10));
                 // 충족률은 낮은 것부터 늘어놓고 견준다.
                 let shares = |plan: &Plan| {
                     let hubs = plan.stocks.iter().zip(&problem.hubs);

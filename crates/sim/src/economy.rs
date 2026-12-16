@@ -319,6 +319,7 @@ fn demands(
                 amount: claim.amount,
                 unit,
                 sources,
+                patient: matches!(claim.target, Target::Work(_)),
             }
         })
         .collect()
@@ -399,8 +400,11 @@ fn explain(
     let used: Vec<i64> = (0..problem.hubs.len())
         .map(|hub| load(problem, plan, hub))
         .collect();
-    for ((claim, demand), given) in claims.iter().zip(&problem.demands).zip(&plan.supplies) {
-        if demand.sources.is_empty() || given.iter().sum::<i64>() == demand.amount {
+    let answers = plan.supplies.iter().zip(&plan.waiting);
+    for ((claim, demand), (given, &waiting)) in claims.iter().zip(&problem.demands).zip(answers) {
+        let full = given.iter().sum::<i64>() == demand.amount;
+        // 차례를 기다리는 일에는 모자란 것이 없다.
+        if demand.sources.is_empty() || full || waiting {
             continue;
         }
         // 한 단위를 더 나눠 줄 능력이 남은 허브들. 재고까지 남았다면 능력이 다한 것이다: 단위로

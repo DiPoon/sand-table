@@ -75,7 +75,12 @@ struct Network<'a> {
 /// 답을 정수로 옮긴다. `ideal`이 없으면 대체 답을 만든다.
 pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
     let exact = ideal.is_some();
-    let Ideal { supplies, flows } = ideal.unwrap_or_else(|| Ideal {
+    let Ideal {
+        supplies,
+        waiting,
+        flows,
+    } = ideal.unwrap_or_else(|| Ideal {
+        waiting: vec![false; problem.demands.len()],
         supplies: problem
             .demands
             .iter()
@@ -138,6 +143,7 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         flows: network.flows,
         stocks,
         wasted,
+        waiting,
         exact,
     }
 }

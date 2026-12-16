@@ -924,6 +924,40 @@ fn what_the_first_cannot_take_goes_to_the_next() {
     assert_eq!(g.works()[0].shortage, Some(Shortage::NoHub));
 }
 
+/// 한 틱에 다 계산하기에 너무 많은 일을 벌이면 차례의 앞에서부터 받고, 나머지는 까닭 없이 기다린다.
+/// 사단은 일보다 뒤에 있어도 기다리지 않는다.
+#[test]
+fn too_many_works_take_turns() {
+    let mut world = grid(10, 10, 2, 0);
+    for province in &mut world.provinces {
+        (province.hub, province.factory) = (5, 0);
+    }
+    add_division(&mut world, 0, 0, None);
+    let mut g = Game::new(world);
+    let ours = (0..100).filter(|&at| g.state.controller(p(at)) == Some(side(0)));
+    let ours: Vec<_> = ours.collect();
+    for &at in &ours {
+        g.set_stock(at, 1000);
+    }
+    g.hurt(1, 50);
+    g.step(&[
+        build(Build::Factory, &ours, 1),
+        first(Claimant::Factories, Claimant::Fighting),
+    ]);
+    let received = g.received();
+    let turns = received.iter().position(|&r| r == 0).expect("기다린다");
+    assert!(turns > 3, "{received:?}");
+    assert!(received[..turns].iter().all(|&r| r == 30));
+    assert!(received[turns..].iter().all(|&r| r == 0));
+    assert!(g.works().iter().all(|w| w.shortage.is_none()));
+    assert_eq!(g.d(1).strength, 10_000);
+    // 앞의 것이 끝나면 차례가 온다.
+    while !g.works().is_empty() {
+        assert!(g.state.tick < 3000, "끝나지 않는 일");
+        g.step(&[]);
+    }
+}
+
 // ---- 지켜야 할 것
 
 /// 짓고, 만들고, 멈추고, 차례를 바꾸고, 싸우는 무작위 판. 틱마다 생산품이 맞고, 상태가 세계에
