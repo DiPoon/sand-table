@@ -50,6 +50,18 @@ pub fn odd_problem(seed: u64, size: Size, unit: i64) -> Problem {
     problem
 }
 
+/// 효율이 모두 1,000에 가까운 소수인 문제. 효율들의 최소공배수가 너무 커서 분배 능력을 정확히
+/// 쪼개 셀 수 없다. 값이 작은 앞쪽 하나(750)는 기본 표에도 있는 것이다.
+pub fn coprime_problem(seed: u64, size: Size) -> Problem {
+    const TABLE: [i64; 10] = [750, 997, 991, 983, 977, 971, 967, 953, 947, 941];
+    let mut problem = random_problem(seed, size);
+    let sources = problem.demands.iter_mut().flat_map(|d| &mut d.sources);
+    for (source, efficiency) in sources.zip(TABLE.iter().cycle()) {
+        source.efficiency = *efficiency;
+    }
+    problem
+}
+
 /// 같은 값이 많은(퇴화된) 문제: 재고, 저장량, 분배 능력, 수송 능력, 필요한 양, 효율이 모두
 /// 0이거나 같은 값 하나다. 단체법이 나아가지 못하고 맴돌기 쉬운 모양이다.
 pub fn degenerate_problem(seed: u64, size: Size) -> Problem {

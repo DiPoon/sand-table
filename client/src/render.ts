@@ -1137,8 +1137,8 @@ export class Renderer {
       if (p.factory > 0 && cell >= 24) {
         const r = Math.max(4, Math.min(8, cell * 0.09));
         // The bar has a least width: on small cells the factory moves out of its way.
-        const x = both ? Math.max(s.x + cell * 0.13, mid + w / 2 + r + 3) : s.x + cell * 0.27;
-        this.drawFactory(x, y + h / 2, r, p.factory, halted);
+        const x = both ? Math.max(s.x + cell * 0.13, mid + w / 2 + r + (halted ? 5 : 3)) : s.x + cell * 0.27;
+        this.drawFactory(x, y + h / 2, r, p.factory, halted, cell >= 52);
       }
       if (!stock) return;
       const most = storage[p.hub - 1] ?? 0;
@@ -1169,7 +1169,7 @@ export class Renderer {
   }
 
   /** A factory: a wall under a saw-tooth roof, with its level. Pale while a battle has stopped it. */
-  private drawFactory(x: number, y: number, r: number, level: number, halted: boolean) {
+  private drawFactory(x: number, y: number, r: number, level: number, halted: boolean, numbered: boolean) {
     const c = this.ctx;
     c.beginPath();
     c.moveTo(x - r, y + r);
@@ -1184,6 +1184,7 @@ export class Renderer {
     c.lineWidth = 1.2;
     c.strokeStyle = "#ffffff";
     c.stroke();
+    if (!numbered) return; // on small cells it would run into the next one
     c.font = `700 ${Math.max(9, Math.round(r * 1.7))}px system-ui, "Malgun Gothic", sans-serif`;
     c.textAlign = "left";
     c.textBaseline = "middle";

@@ -6,7 +6,9 @@ mod exact;
 
 use exact::{Ratio, lexicographic_maximum};
 use sim::allocation::{Demand, Hub, Line, Plan, Problem, Source, fallback, solve};
-use sim::testkit::allocation::{Size, degenerate_problem, odd_problem, random_problem};
+use sim::testkit::allocation::{
+    Size, coprime_problem, degenerate_problem, odd_problem, random_problem,
+};
 
 /// 정확한 답의 목적 값: 받을 곳마다의 양, 전체 비축, 낮은 쪽 k개 충족률의 합(k마다), 수송.
 fn exact_objectives(problem: &Problem) -> Option<Vec<Ratio>> {
@@ -291,6 +293,21 @@ fn the_fallback_keeps_every_limit() {
         let plan = fallback(&problem);
         assert!(!plan.exact);
         assert_eq!(plan.violation(&problem), None, "seed {seed}");
+    }
+}
+
+/// 효율표가 이상해 분배 능력을 어림으로 셀 때도 능력을 넘겨 주지 않는다.
+#[test]
+fn odd_efficiencies_do_not_exceed_the_throughput() {
+    for seed in 0..1500 {
+        let size = Size {
+            demands: 12,
+            ..small(seed)
+        };
+        let problem = coprime_problem(seed, size);
+        for plan in [solve(&problem), fallback(&problem)] {
+            assert_eq!(plan.violation(&problem), None, "seed {seed}");
+        }
     }
 }
 
