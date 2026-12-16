@@ -17,6 +17,7 @@ import {
   zoneHues,
   waterLabelCells,
 } from "./geometry";
+import { BAR_FRAME, FACTORY_CELL, facilityLayout, HALO, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
 import { whole } from "./ui/dom";
 import { independent, orderMarkers, unmanned } from "./ops";
@@ -1130,33 +1131,29 @@ export class Renderer {
       const y = s.y + cell * (halted ? 0.4 : 0.22); // a battle takes two rows of counters
       const h = Math.max(5, Math.min(10, cell * 0.12));
       const stock = p.hub > 0 && !!p.own;
-      // The stock on the left and the factory on the right share the row below the counters.
-      const both = stock && p.factory > 0 && cell >= 24;
-      const w = Math.max(16, Math.min(64, cell * (both ? 0.44 : 0.6)));
-      const mid = both ? s.x - cell * 0.22 : s.x;
-      if (p.factory > 0 && cell >= 24) {
-        const r = Math.max(4, Math.min(8, cell * 0.09));
-        // The bar has a least width: on small cells the factory moves out of its way.
-        const x = both ? Math.max(s.x + cell * 0.13, mid + w / 2 + r + (halted ? 5 : 3)) : s.x + cell * 0.27;
-        this.drawFactory(x, y + h / 2, r, p.factory, halted, cell >= 52);
-      }
-      if (!stock) return;
+      const { bar, factory } = facilityLayout(cell, stock, p.factory);
+      if (factory) this.drawFactory(s.x + factory.x, y + h / 2, factory, p.factory, halted);
+      if (!bar) return;
+      const [x, w] = [s.x + bar.left, bar.right - bar.left];
       const most = storage[p.hub - 1] ?? 0;
       const share = most > 0 ? Math.max(0, Math.min(1, p.own!.stock / most)) : 0;
       c.fillStyle = "#14181d";
-      c.fillRect(mid - w / 2 - 1.5, y - 1.5, w + 3, h + 3);
+      c.fillRect(x - 1.5, y - 1.5, w + 3, h + 3);
       c.fillStyle = "#59616b";
-      c.fillRect(mid - w / 2, y, w, h);
+      c.fillRect(x, y, w, h);
       c.fillStyle = halted ? "#9aa3ad" : share < 0.1 ? "#e2571e" : "#f0c14b";
-      c.fillRect(mid - w / 2, y, w * share, h);
+      c.fillRect(x, y, w * share, h);
       if (halted) {
         c.strokeStyle = RAIL_COLORS.cut;
         c.lineWidth = 2.5;
-        c.strokeRect(mid - w / 2 - 2, y - 2, w + 4, h + 4);
+        const out = BAR_FRAME - c.lineWidth / 2;
+        c.strokeRect(x - out, y - out, w + 2 * out, h + 2 * out);
       }
-      if (cell < 52) return;
+      if (cell < NUMBER_CELL) return;
       const text = `${whole(p.own!.stock)} / ${whole(most)}`;
       c.font = `700 ${Math.round(Math.max(10, Math.min(13, cell * 0.13)))}px system-ui, "Malgun Gothic", sans-serif`;
+      // Only where a full hub's numbers fit: they would cover the names next to it.
+      if (c.measureText(`${whole(most)} / ${whole(most)}`).width > cell * 1.2) return;
       c.textAlign = "center";
       c.textBaseline = "top";
       c.lineJoin = "round";
@@ -1169,8 +1166,9 @@ export class Renderer {
   }
 
   /** A factory: a wall under a saw-tooth roof, with its level. Pale while a battle has stopped it. */
-  private drawFactory(x: number, y: number, r: number, level: number, halted: boolean, numbered: boolean) {
+  private drawFactory(x: number, y: number, at: { r: number; font: number; numbered: boolean }, level: number, halted: boolean) {
     const c = this.ctx;
+    const { r, font, numbered } = at;
     c.beginPath();
     c.moveTo(x - r, y + r);
     c.lineTo(x - r, y - r * 0.8);
@@ -1181,19 +1179,19 @@ export class Renderer {
     c.closePath();
     c.fillStyle = halted ? "#b9b2a6" : "#3d3a52";
     c.fill();
-    c.lineWidth = 1.2;
+    c.lineWidth = 2 * ICON_LINE;
     c.strokeStyle = "#ffffff";
     c.stroke();
     if (!numbered) return; // on small cells it would run into the next one
-    c.font = `700 ${Math.max(9, Math.round(r * 1.7))}px system-ui, "Malgun Gothic", sans-serif`;
+    c.font = `700 ${font}px system-ui, "Malgun Gothic", sans-serif`;
     c.textAlign = "left";
     c.textBaseline = "middle";
     c.lineJoin = "round";
-    c.lineWidth = 3;
+    c.lineWidth = 2 * HALO;
     c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-    c.strokeText(String(level), x + r + 2, y);
+    c.strokeText(String(level), x + r + NUMBER_GAP, y);
     c.fillStyle = INK;
-    c.fillText(String(level), x + r + 2, y);
+    c.fillText(String(level), x + r + NUMBER_GAP, y);
   }
 
   /** Capitals, victory points and supply hubs, below the counters. */
@@ -1210,8 +1208,10 @@ export class Renderer {
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
-      // Where the economy map puts the stock of an own hub, the marker makes room for it.
-      const aside = mode === "economy" && view.hub > 0 && !!view.own;
+      // The economy map puts stocks and factories here, and the marker makes room for them.
+      const aside = mode === "economy" && ((view.factory > 0 && cell >= FACTORY_CELL) || (view.hub > 0 && !!view.own));
+      const hx = s.x - cell * 0.22;
+      const hy = s.y + cell * 0.3;
       if (aside) s.x -= cell * 0.36;
       const y = s.y + cell * (aside ? -0.12 : 0.3);
       const r = Math.max(2.5, Math.min(7, cell * 0.06));
@@ -1243,12 +1243,11 @@ export class Renderer {
       }
       if (hub && (cell >= 24 || mode === "economy")) {
         const r = Math.max(3, Math.min(6, cell * 0.05));
-        const hx = s.x - cell * 0.22;
         c.beginPath();
-        c.moveTo(hx, y - r);
-        c.lineTo(hx + r, y);
-        c.lineTo(hx, y + r);
-        c.lineTo(hx - r, y);
+        c.moveTo(hx, hy - r);
+        c.lineTo(hx + r, hy);
+        c.lineTo(hx, hy + r);
+        c.lineTo(hx - r, hy);
         c.closePath();
         c.fillStyle = "#2f6f4f";
         c.fill();
