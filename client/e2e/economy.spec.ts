@@ -248,15 +248,21 @@ test.describe("battles and products", () => {
       await runUntil(a, b, "crimson takes b06", `at("b06").controller === 2`);
       await send(b, ["12th Armored"], "a06");
       await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle`);
-      const look = () => a.evaluate(() => {
-        const d = window.sandtable.store.divisions.find((d) => d.name === "1st Infantry")!;
-        return { strength: d.strength, org: d.org, supply: d.supply, shortage: d.shortage };
+      // One of the defenders that fell back to a07, still short of organization.
+      const worn = await a.evaluate(() => {
+        const s = window.sandtable.store;
+        return s.divisions.find((d) => d.own && !d.retreating && s.static!.provinces[d.province].key === "a07" && d.org < s.static!.unitTypes[d.type].maxOrg)?.name;
       });
+      expect(worn, "a worn division of azure is in a07").toBeTruthy();
+      const look = () => a.evaluate((name) => {
+        const d = window.sandtable.store.divisions.find((d) => d.name === name)!;
+        return { strength: d.strength, org: d.org, supply: d.supply, shortage: d.shortage };
+      }, worn!);
       const before = await look();
       expect(before).toMatchObject({ supply: 0, shortage: Shortage.NO_HUB });
       await runUntil(a, b, "twenty ticks", await later(a, 20));
       expect(await look()).toEqual(before);
-      await select(a, "1st Infantry");
+      await select(a, worn!);
       await expect(a.locator(".panel .shortage")).toContainText("닿는 거리에 가동 중인 아군 허브가 없음");
       await expect(row(a, "분배 효율")).toHaveText("0%");
       await shot(a, "5-cut-off");

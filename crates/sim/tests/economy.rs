@@ -4,7 +4,8 @@
 
 use sim::economy::Reach;
 use sim::testkit::{
-    Script, add_division, add_rail, edge, empty_world, faction, grid, mixed_grid, province,
+    Script, add_army, add_division, add_rail, edge, empty_world, faction, grid, mixed_grid,
+    province,
 };
 use sim::{
     Command, DivisionId, Engine, Entry, FactionId, Order, PRODUCT, ProvinceId, Shortage, State,
@@ -324,6 +325,25 @@ fn rails_carry_up_to_their_level_through_provinces_without_hubs() {
     assert_eq!(g.stock(0), 60);
 }
 
+/// 흐름의 부호는 철도마다의 번호 순서를 따른다: 가운데 칸의 번호가 양 끝보다 커도 맞다.
+#[test]
+fn the_sign_of_a_flow_follows_each_rail() {
+    let mut world = world("001", &[(0, 2), (1, 2)]);
+    world.initial_control[2] = Some(side(0));
+    world.provinces[0].hub = 1;
+    world.provinces[1].hub = 1;
+    add_rail(&mut world, 0, 2, 1);
+    add_rail(&mut world, 1, 2, 1);
+    let mut g = Game::new(world);
+    g.set_stock(1, 1000);
+    g.step();
+    assert_eq!(
+        (g.flow(1, 2), g.flow(0, 2)),
+        (60, -60),
+        "1에서 2를 지나 0으로"
+    );
+}
+
 /// 재고는 양이 아니라 저장량에 대한 비율로 고르게 된다. 고르면 더 나르지 않는다.
 #[test]
 fn stocks_level_out_by_share_of_storage() {
@@ -459,6 +479,53 @@ fn fighting_divisions_come_first() {
     assert!(g.d(3).shortage.is_none(), "싸우는 사단은 다 받았다");
 }
 
+/// 같은 부류에서는 군 번호, 사단 번호 순이고 군에 들지 않은 사단이 마지막이다.
+#[test]
+fn armies_order_the_divisions_of_one_kind() {
+    let mut world = line("001");
+    world.provinces[0].hub = 1;
+    let (first, second) = (add_army(&mut world, 0, "A"), add_army(&mut world, 0, "B"));
+    for army in [None, Some(second), Some(first), Some(first)] {
+        add_division(&mut world, 0, 0, army);
+    }
+    let mut g = Game::new(world);
+    for id in 1..=4 {
+        g.hurt(id, 40);
+    }
+    let mut healed = Vec::new();
+    for _ in 0..4 {
+        g.set_stock(0, 40);
+        g.step();
+        healed.push((1..=4).filter(|&id| g.d(id).strength == 10_000).count());
+        if healed.len() == 1 {
+            assert_eq!(g.d(3).strength, 10_000, "군 1의 앞 번호가 먼저다");
+        } else if healed.len() == 2 {
+            assert_eq!(g.d(4).strength, 10_000, "그다음 군 1의 뒤 번호");
+        } else if healed.len() == 3 {
+            assert_eq!(g.d(2).strength, 10_000, "그다음 군 2");
+        }
+    }
+    assert_eq!(healed, [1, 2, 3, 4], "한 틱에 하나씩 찼다");
+}
+
+/// 나눠 주는 길도 적의 땅을 지나지 못한다. 가까운 허브가 비었다고 적 너머의 허브가 주지 않는다.
+#[test]
+fn delivery_does_not_cross_enemy_land() {
+    let mut world = line("0010");
+    world.provinces[0].hub = 1;
+    world.provinces[3].hub = 1;
+    add_division(&mut world, 0, 1, None);
+    let mut g = Game::new(world);
+    g.set_stock(3, 1000);
+    g.hurt(1, 100);
+    g.step();
+    assert_eq!((g.d(1).strength, g.stock(3)), (9_900, 1000));
+    assert_eq!(g.d(1).shortage, Some(Shortage::Stock));
+    g.state.provinces[2].controller = Some(side(0));
+    g.step();
+    assert_eq!((g.d(1).strength, g.stock(3)), (10_000, 900));
+}
+
 /// 교전 중인 허브는 들이지도 내지도 못하고 재고는 남는다. 거기서 싸우는 사단은 뒤의 허브가
 /// 먹인다. 빼앗기면 재고가 넘어간다.
 #[test]
@@ -472,6 +539,12 @@ fn a_hub_in_battle_is_frozen_and_changes_hands_with_its_stock() {
     add_division(&mut world, 1, 3, None);
     add_division(&mut world, 0, 2, None);
     let mut g = Game::new(world);
+    g.set_stock(1, 500);
+    g.set_stock(2, 900);
+    // 싸움이 나기 전에는 이 허브가 준다.
+    g.hurt(2, 50);
+    g.step();
+    assert!(g.state.provinces[2].load > 0);
     g.set_stock(1, 500);
     g.set_stock(2, 900);
     g.hurt(2, 50);
@@ -691,6 +764,18 @@ fn a_retreat_through_enemy_land_gets_nothing() {
 
 // ---- 무작위 판 (§27.4, §27.9)
 
+/// 허브가 없는 칸에는 쌓이지 않는다: 철도로 들어온 만큼 나간다.
+fn assert_relays_keep_nothing(state: &State) {
+    let mut net = vec![0; state.provinces.len()];
+    for rail in &state.rails {
+        net[rail.a.index()] -= rail.flow;
+        net[rail.b.index()] += rail.flow;
+    }
+    for (province, net) in state.provinces.iter().zip(net) {
+        assert!(province.hub > 0 || net == 0, "tick {}", state.tick);
+    }
+}
+
 /// 무작위 판에서 생산품이 생기거나 사라지지 않고, 상태가 늘 규칙 안에 있고, 대체 답을 쓰지
 /// 않는다.
 #[test]
@@ -709,6 +794,7 @@ fn random_matches_never_create_or_lose_products() {
             let result = g.engine.step(&mut g.state, &commands);
             assert_eq!(result.approximated, []);
             assert_conserved(before, &g.state);
+            assert_relays_keep_nothing(&g.state);
             g.state.check(&world).unwrap();
             repaired += g.state.factions.iter().map(|f| f.repaired).sum::<i64>();
             carried += g.state.rails.iter().map(|r| r.flow.abs()).sum::<i64>();
