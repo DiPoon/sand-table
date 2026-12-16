@@ -7,10 +7,10 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::combat;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
+use crate::movement;
 use crate::objectives::Mission;
-use crate::occupancy::Occupancy;
+use crate::precedence::Claims;
 use crate::world::World;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
@@ -24,12 +24,21 @@ pub enum Role {
     Front,
 }
 
+/// 적 칸에 들어간 자취(rules.md §2). 적 칸에서 싸우고 있는 사단, 곧 공격 측에만 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// 떠나온 칸. 공격해 온 방향이고, 물러날 때 먼저 찾는 곳이다.
+    pub from: ProvinceId,
+    /// 들어온 틱. 방어 측이 사라지면 먼저 들어온 쪽이 칸을 차지한다(§4).
+    pub tick: u64,
+}
+
 /// 프로빈스 하나의 동적 상태.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvinceState {
     /// 통제하는 진영. 아무도 통제하지 않으면 `None`이다.
     pub controller: Option<FactionId>,
-    /// 직전 전투 단계에서 공격받고 있었는가.
+    /// 직전 전투 단계에서 전투가 벌어졌고 아직 이어지는가.
     pub in_battle: bool,
 }
 
@@ -45,6 +54,7 @@ pub struct Division {
     /// 표시용 이름.
     pub name: String,
     /// 지금 있는 프로빈스. 다음 프로빈스에 도착하는 순간까지 출발한 프로빈스에 있다.
+    /// 싸우는 동안에는 적이 통제하는 칸일 수 있다.
     pub location: ProvinceId,
     /// 병력. 0 이하가 되면 소멸한다.
     pub strength: i32,
@@ -54,10 +64,11 @@ pub struct Division {
     pub supply: i32,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,
-    /// 공격하는 전투에서의 자리.
-    pub attack_role: Option<Role>,
-    /// 자기 프로빈스를 지키는 전투에서의 자리.
-    pub defense_role: Option<Role>,
+    /// 지금 있는 프로빈스의 전투에서의 자리. 사단은 한 번에 한 전투에만 든다.
+    pub role: Option<Role>,
+    /// 적 칸에 들어와 싸우고 있으면 떠나온 칸과 들어온 틱. 그 칸을 차지하거나, 후퇴하거나,
+    /// 걸어 나오면 없어진다.
+    pub entry: Option<Entry>,
     /// 남은 경유지. 맨 앞이 다음 프로빈스이고, 비어 있으면 멈춰 있다.
     ///
     /// 도착할 때마다 맨 앞을 빼므로 앞에서 빼는 일이 싼 `VecDeque`(양쪽 끝 큐)를 쓴다.
@@ -103,6 +114,17 @@ pub enum Assignment {
     /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다. 물러나는
     /// 동안에도 남는다.
     Recovering,
+    /// 적 칸에서 싸우다가 맡은 작전이 없어져 스스로 걸어 나온다(rules.md §2).
+    Withdraw,
+}
+
+/// 경로를 두고도 나서지 못하는 까닭(rules.md §1, §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Halt {
+    /// 적지를 앞에 두고 들어갈 조직력이 차기를 기다린다.
+    Organization,
+    /// 적이 같은 변을 먼저 건너오고 있거나 건너와 싸우고 있다. 길이 열리면 나선다.
+    Opposed,
 }
 
 /// 실행 대기와 자동 배치의 상황. 중지와 실패는 플레이어가 해제한다.
@@ -282,14 +304,21 @@ impl State {
         self.divisions.binary_search_by_key(&id, |d| d.id).ok()
     }
 
-    /// 사단마다(칸 번호 순) 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
-    /// 틱이 끝난 상태에서 나오는 파생 값이라 저장하지 않는다.
-    pub fn recovering(&self, world: &World) -> Vec<bool> {
-        let mut occupancy = Occupancy::new(self.provinces.len(), self.factions.len());
-        occupancy.recount(self);
+    /// 사단마다(칸 번호 순) 나서지 못하고 기다리는 까닭. 틱이 끝난 상태에서 나오는 파생
+    /// 값이라 저장하지 않는다.
+    pub fn halts(&self, world: &World) -> Vec<Option<Halt>> {
+        let claims = Claims::of(&self.divisions);
         self.divisions
             .iter()
-            .map(|d| combat::is_waiting(world, &self.provinces, &occupancy, d))
+            .map(|d| {
+                if movement::is_held_back(world, &self.provinces, d) {
+                    Some(Halt::Organization)
+                } else if d.progress == 0 && !d.retreating && claims.oppose(d) {
+                    Some(Halt::Opposed)
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 

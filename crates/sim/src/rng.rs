@@ -13,13 +13,10 @@
 pub(crate) enum Purpose {
     /// 전투에서 대상과 굴림을 고른다.
     Combat,
-    /// 방어하는 쪽의 예비대가 전선에 합류하는가.
-    ///
-    /// 사단 하나가 같은 틱에 공격하는 전투와 방어하는 전투 모두의 예비대일 수 있다.
-    /// 그래서 공격과 방어의 합류를 다른 용도로 나눈다.
-    ReinforceDefense,
-    /// 공격하는 쪽의 예비대가 전선에 합류하는가.
-    ReinforceAttack,
+    /// 예비대가 전선에 합류하는가. 사단은 한 전투에만 들므로 공격과 방어를 나누지 않는다.
+    Reinforce,
+    /// 같은 틱에 같은 빠르기로 마주 나서거나 함께 도착한 적대 사단 가운데 누가 먼저인가.
+    Precedence,
 }
 
 impl Purpose {
@@ -27,8 +24,8 @@ impl Purpose {
     fn key(self) -> u64 {
         match self {
             Self::Combat => 1,
-            Self::ReinforceDefense => 2,
-            Self::ReinforceAttack => 3,
+            Self::Reinforce => 2,
+            Self::Precedence => 3,
         }
     }
 }
@@ -126,7 +123,7 @@ mod tests {
 
     #[test]
     fn stays_below_the_bound() {
-        let mut r = Rng::new(1, 2, Purpose::ReinforceAttack, 9);
+        let mut r = Rng::new(1, 2, Purpose::Reinforce, 9);
         for n in 1..500 {
             let v = r.below(n);
             assert!((0..n).contains(&v));

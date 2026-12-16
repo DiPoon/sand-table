@@ -12,6 +12,7 @@ import {
   placeLabels,
   progressRatio,
   shownCounters,
+  battleRows,
   stateHues,
   towards,
   waterLabelCells,
@@ -257,7 +258,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, recovering: false, ...d,
+    own: true, path: [1], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, halt: 0, enteredFrom: -1, ...d,
   });
 
   it("is progress over distance × move cost of the next province", () => {
@@ -325,6 +326,15 @@ describe("Camera", () => {
     const moved = c.toScreen({ x: 10, y: 10 });
     expect(moved.x - before.x).toBeCloseTo(5);
     expect(moved.y - before.y).toBeCloseTo(-3);
+  });
+});
+
+describe("battleRows", () => {
+  it("puts the attackers on the side they came in from, below when that is not known", () => {
+    expect(battleRows(30, 12, [-40])).toEqual({ defend: 21, attack: -21 });
+    expect(battleRows(30, 12, [40])).toEqual({ defend: -21, attack: 21 });
+    expect(battleRows(30, 12, [-40, 25])).toEqual({ defend: 21, attack: -21 });
+    expect(battleRows(30, 12, [])).toEqual({ defend: -21, attack: 21 });
   });
 });
 

@@ -9,6 +9,7 @@ use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
 use crate::lifecycle;
 use crate::movement;
 use crate::occupancy::Occupancy;
+use crate::occupation;
 use crate::operations::{self, OperationsScratch};
 use crate::orders;
 use crate::path::Pathfinder;
@@ -92,8 +93,8 @@ impl Engine {
                     org: unit.max_org,
                     supply: 0,
                     retreating: false,
-                    attack_role: None,
-                    defense_role: None,
+                    role: None,
+                    entry: None,
                     path: VecDeque::new(),
                     progress: 0,
                     army: init.army,
@@ -254,7 +255,8 @@ impl Engine {
                         state.armies[index].redeploy = true;
                     }
                     d.post = None;
-                    d.assignment = if path.is_empty() {
+                    // 적 칸에서 싸우는 사단에게 멈추라는 명령은 그 칸을 계속 치라는 명령이다.
+                    d.assignment = if path.is_empty() && d.entry.is_none() {
                         Assignment::Idle
                     } else {
                         Assignment::Manual
@@ -273,14 +275,14 @@ impl Engine {
             state,
             &mut self.operations,
             &mut self.pathfinder,
-            &self.occupancy,
         );
 
-        // 2.3 이동과 점령, 2.3a 전선
+        // 2.3 이동과 점령, 2.3a 종료와 경로 검증
         movement::run(&self.world, state, &mut self.occupancy);
+        occupation::run(&self.world, state, &self.occupancy);
         lifecycle::settle(state);
 
-        // 2.4 ~ 2.6
+        // 2.4 보급, 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
         supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);
         combat::run(
             &self.world,
@@ -289,10 +291,15 @@ impl Engine {
             &mut self.occupancy,
             &self.operations,
         );
+        if occupation::run(&self.world, state, &self.occupancy) {
+            lifecycle::settle(state);
+        }
+
+        // 2.6 회복
         recovery::run(&self.world, state);
 
         // 2.6a 계획 보너스
-        operations::planning(&self.world, state, &self.operations, &self.occupancy);
+        operations::planning(&self.world, state, &self.operations);
 
         // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
         // 사단은 되살아나지 않는다.
@@ -300,7 +307,7 @@ impl Engine {
             reinforce::run(&self.world, state);
         }
 
-        operations::mark_losses(&self.world, state, &self.occupancy);
+        operations::mark_losses(&self.world, state);
         remove_dead(state, &mut result.deaths);
         result
     }
@@ -340,11 +347,11 @@ impl Engine {
 }
 
 /// 새 경로를 준다. 새 경로의 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르면(멈춤
-/// 포함) 진행도를 0으로 되돌리고 공격 자리도 지운다(rules.md §1).
+/// 포함) 진행도를 0으로 되돌린다(rules.md §1). 싸우는 사단은 떠날 때까지 그 칸에 있으므로
+/// 전투의 자리는 그대로다.
 pub(crate) fn apply_move(division: &mut Division, path: VecDeque<ProvinceId>) {
     if path.is_empty() || division.next_province() != path.front().copied() {
         division.progress = 0;
-        division.attack_role = None;
     }
     division.path = path;
 }

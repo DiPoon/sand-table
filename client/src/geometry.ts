@@ -321,6 +321,19 @@ export function towards(from: Point, to: Point, ratio: number, crossing?: Point)
 }
 
 /**
+ * The vertical centres, relative to the site, of the two rows of counters in a
+ * province where a battle goes on: its defenders and the divisions that came
+ * in. `entries` are the directions (dy of each known way in) the attackers came
+ * from; their row stands on that side, so that the arrow through the border
+ * does not cross the defenders. It is below when the side is not known.
+ */
+export function battleRows(h: number, gap: number, entries: readonly number[]): { defend: number; attack: number } {
+  const half = (h + gap) / 2;
+  const above = entries.reduce((sum, dy) => sum + dy, 0) < 0;
+  return above ? { defend: half, attack: -half } : { defend: -half, attack: half };
+}
+
+/**
  * How many of `count` counters in one province to draw when `fit` fit side by
  * side; the rest fold into a "+N" box. One counter always shows, even when the
  * box does not fit beside it, so that a zoomed-out stack can still be clicked

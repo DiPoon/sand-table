@@ -1,6 +1,6 @@
 //! 프로빈스마다 진영별로 후퇴 중이 아닌 사단이 몇 있는가.
 //!
-//! "다음 프로빈스에 적이 있는가"는 이동, 전투, 후퇴가 모두 묻는다. 매번 사단 전체를 훑지
+//! "그 프로빈스에 적이 있는가"는 점령과 후퇴가 묻는다. 매번 사단 전체를 훑지
 //! 않도록 틱의 처음에 한 번 세고, 사단이 움직이거나 소멸하거나 후퇴를 시작할 때마다
 //! 고친다. 상태에 저장하지 않는 파생 값이다(state.md §4).
 
@@ -62,6 +62,11 @@ impl Occupancy {
     pub(crate) fn hostile_to(&self, province: ProvinceId, faction: FactionId) -> bool {
         let p = province.index();
         self.total[p] - self.by_faction[p * self.factions + faction.index()] > 0
+    }
+
+    /// 프로빈스에 `faction`의 사단(후퇴 중이 아닌)이 있는가.
+    pub(crate) fn present(&self, province: ProvinceId, faction: FactionId) -> bool {
+        self.by_faction[province.index() * self.factions + faction.index()] > 0
     }
 
     /// 사단을 소멸시킨다: 병력을 0으로 하고, 셈에서 뺀다.

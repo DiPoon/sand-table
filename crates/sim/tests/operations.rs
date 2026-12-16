@@ -396,7 +396,7 @@ fn seat(f: u8, army: ArmyId, commander: Option<u16>) -> Command {
 }
 
 /// 진영 1의 군 A(사단 `size`개, 모두 프로빈스 0)와 진영 2의 군 B(사단 하나, 프로빈스 1).
-/// 사단 1이 프로빈스 1을 공격하는 첫 틱에 서로 깎은 조직력을 돌려준다:
+/// 프로빈스 1에 막 들어간 사단 1이 공격하는 첫 틱에 서로 깎은 조직력을 돌려준다:
 /// (B의 사단이 잃은 것, 사단 1이 잃은 것).
 fn first_blow(
     size: usize,
@@ -420,14 +420,15 @@ fn first_blow(
     let mut state = engine.initial_state(7);
     state.divisions[0].planning = planning.0;
     state.divisions[size].planning = planning.1;
+    state.divisions[0].location = p(1);
+    state.divisions[0].entry = Some(sim::Entry {
+        from: p(0),
+        tick: 0,
+    });
     step(
         &mut engine,
         &mut state,
-        &[
-            seat(1, a, a_commander),
-            seat(2, b, b_commander),
-            move_to(1, 1, 1),
-        ],
+        &[seat(1, a, a_commander), seat(2, b, b_commander)],
     );
     let lost = |id| 100_000 - state.division(id).unwrap().org;
     (lost(defender), lost(sim::DivisionId(1)))
@@ -613,8 +614,9 @@ fn every_attack_order_spends_planning_at_the_same_rate() {
         for orders in [&occupy[..], &[rally(3)], &[move_to(1, 1, 3)]] {
             let mut state = start.clone();
             step(&mut engine, &mut state, orders);
-            for tick in 1..=8 {
-                assert_eq!(state.provinces[3].in_battle, defended);
+            // 적지로 걷는 9틱과, 닿아서 싸우는 동안이 같다.
+            for tick in 1..=if defended { 14 } else { 9 } {
+                assert_eq!(state.provinces[3].in_battle, tick >= 10);
                 let left = state.divisions[0].planning;
                 assert_eq!(full - left, 15 * tick, "{orders:?}, defended={defended}");
                 idle(&mut engine, &mut state, 1);
@@ -631,7 +633,8 @@ fn every_attack_order_spends_planning_at_the_same_rate() {
             let mut state = start.clone();
             state.divisions[0].org = 0;
             step(&mut engine, &mut state, &orders);
-            assert!(state.recovering(engine.world())[0]);
+            let halt = state.halts(engine.world())[0];
+            assert_eq!(halt, Some(sim::Halt::Organization));
             assert_eq!(state.divisions[0].planning, full, "{orders:?}");
         }
     }

@@ -164,8 +164,8 @@ fn a_division_that_dies_on_the_day_stays_dead() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     state.factions[1].reserve = PLENTY;
-    steps(&mut engine, &mut state, 20);
-    // 틱 21부터 사단 1(진영 1)이 사단 2(진영 2)를 친다.
+    steps(&mut engine, &mut state, 11);
+    // 틱 12에 나선 사단 1(진영 1)이 틱 21부터 사단 2(진영 2)를 친다.
     let attack = Command {
         faction: FactionId::new(1).unwrap(),
         order: Order::Move {
@@ -174,10 +174,10 @@ fn a_division_that_dies_on_the_day_stays_dead() {
         },
     };
     engine.step(&mut state, &[attack]);
-    steps(&mut engine, &mut state, 2);
+    steps(&mut engine, &mut state, 11);
     let defender = state.division(DivisionId(2)).unwrap();
     assert_eq!(defender.supply, 1000);
-    assert!(!defender.retreating && defender.defense_role.is_some());
+    assert!(!defender.retreating && defender.role.is_some());
     // 틱 24의 병력 피해 한 번이면 소멸할 만큼만 남긴다.
     state.divisions[1].strength = 1;
     let result = engine.step(&mut state, &[]);

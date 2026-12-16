@@ -84,6 +84,9 @@ impl Client {
         }
         if let Some(own) = &d.own {
             line.push_str(&format!("  supply {}%", own.supply / 10));
+            if let Some(from) = own.entered_from {
+                line.push_str(&format!("  ATTACKING from {}", self.province(from)));
+            }
             if let Some(last) = own.path.last() {
                 line.push_str(&format!("  -> {}", self.province(*last)));
             }

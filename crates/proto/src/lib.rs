@@ -37,4 +37,4 @@ pub mod pb {
 /// 6에서 현재 전황에 따른 임무, 야전군과 담당 구간, 생성한 지도의 공유 경계를 보낸다.
 /// 7에서 작전 번호와 지정한 섬멸 유형 및 영역의 확인 값, 적지 앞에서 회복을 기다리는 사단의
 /// 표시를 추가했다.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;

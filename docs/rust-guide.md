@@ -32,10 +32,10 @@
 3. `src/world.rs`, `src/state.rs`: 정적 데이터와 동적 상태. 구조체와 `derive`.
 4. `src/command.rs`: 명령과 거부 사유. 데이터가 딸린 `enum`.
 5. `src/engine.rs`: `Engine::step`이 틱의 단계를 차례로 부른다. 여기서 아래로 내려간다.
-6. 틱의 단계: `src/operations.rs`의 `deploy`(작전: 자리 나누기와 경로) → `src/movement.rs` → `src/front.rs`(전선의 따라가기) → `src/supply.rs` → `src/combat.rs` → `src/recovery.rs` → `src/operations.rs`의 `planning`(계획 보너스) → `src/reinforce.rs`(날이 바뀔 때의 증원). 함께 쓰는 것은 `src/occupancy.rs`, `src/retreat.rs`, `src/path.rs`, `src/rng.rs`. 작전 계층의 규칙은 [rules.md §9](rules.md#9-작전-계층)이고, `operations.rs`의 맨 위 주석이 단계마다 어느 함수인지 적는다.
+6. 틱의 단계: `src/operations.rs`의 `deploy`(작전: 자리 나누기와 경로) → `src/movement.rs` → `src/occupation.rs`(점령) → `src/lifecycle.rs`(목표 추적과 완료) → `src/supply.rs` → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs` → `src/operations.rs`의 `planning`(계획 보너스) → `src/reinforce.rs`(날이 바뀔 때의 증원). 함께 쓰는 것은 `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/path.rs`, `src/rng.rs`. 작전 계층의 규칙은 [rules.md §9](rules.md#9-작전-계층)이고, `operations.rs`의 맨 위 주석이 단계마다 어느 함수인지 적는다.
 7. `src/codec.rs`: 정규 인코딩, 상태 해시, 데이터 해시.
 8. `src/testkit.rs`와 `src/testkit/reference.rs`: 테스트용 격자 세계, 명령 스크립트, 기준 자료를 쓰고 대조하는 도구.
-9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/operations.rs`는 작전 계층의 규칙을, `tests/attack_start.rs`는 나아갈 최소 조직력을 같은 방식으로 확인한다.
+9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/operations.rs`는 작전 계층의 규칙을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을 같은 방식으로 확인한다.
 
 ### `data` 안의 순서
 

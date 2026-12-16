@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 7이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 8이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -68,8 +68,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 방이 아직 시작하지 않음 | `MATCH_NOT_STARTED` |
 
 - `NOT_YOUR_DIVISION`은 "없음"과 "남의 것"을 일부러 구분하지 않는다. 구분하면 보이지 않는 적 사단의 생존 여부가 새어 나간다.
-- 목적지가 현재 위치면 이동 취소(정지)로 처리한다.
-- 전투 중인 사단에도 명령을 내릴 수 있다. 공격 취소와 방어 측의 이탈이 이것으로 이루어진다.
+- 목적지가 현재 위치면 이동 취소(정지)로 처리한다. 적 칸에서 싸우는 사단이면 물러나던 걸음을 거두고 그 칸을 계속 치라는 뜻이다.
+- 전투 중인 사단에도 명령을 내릴 수 있다. 공격 측과 방어 측의 이탈이 이것으로 이루어진다.
 - `LOBBY` 단계에서는 명령을 받지 않는다 (`MATCH_NOT_STARTED`).
 - 접수와 적용의 흐름은 [tick.md §4](tick.md).
 
@@ -80,7 +80,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `QueueOrder` | `army_id`, `order_id`, `task` | 작전을 목록 끝에 붙인다. `order_id`는 그 조직의 `last_order_id + 1`이어야 한다. 처음에는 실행을 기다린다. |
 | `ReplaceOrder` | `army_id`, `order_id`, `task` | 번호로 가리킨 현재 또는 후속 작전의 대상을 다시 지정한다. 번호는 명령이 끝날 때까지 바뀌지 않는다. 빈 점령 집합은 기존 점령만 지운다. |
 | `StartOperations` | `army_id` | 작전을 실행하거나 중지·실패 대기에서 재개한다. |
-| `StopOperations` | `army_id` | 목록을 보존하고 능동적인 이동과 공격을 중지한다. |
+| `StopOperations` | `army_id` | 목록을 보존하고 능동적인 이동과 공격을 중지한다. 적 칸에서 싸우던 사단은 [스스로 물러난다](rules.md#스스로-물러나기). |
 | `CancelOrders` | `army_id` | 해당 조직의 직접 이동과 모든 작전을 지운다. 하위에 직접 내린 명령과 강제 후퇴는 유지한다. |
 | `MoveArmy` | `army_id`, `destination` | 해당 조직의 작전과 예약을 지우고 가용 부대를 목적지로 보낸다. |
 | `SetCommander` | `army_id`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
@@ -116,13 +116,15 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `recovering`(적지 앞에서 나아갈 조직력이 차기를 기다림) |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`, `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
 | `FactionView` (자기 진영만) | `reserve`(예비 병력) |
 | `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `last_order_id`, `order_ids`, `queue`, `running`, `wait`, `destination`, `pins`, `sectors`, `sweep_lost` |
 
 - `queue`는 서버가 추적한 `Mission` 배열이다. 전선은 방향이 있는 `borders`, 점령·포위·본토는 `targets`, 아군 소탕은 `territory`와 `targets`를 전한다. 포위 해제가 확정된 예약은 `BREACHED`다. `order_ids`는 `queue`와 같은 순서의 명령 번호다. `destination`은 선택 필드라서 목적지 0과 목적지 없음이 구분된다.
 - `pins`는 수동 분담, `sectors`는 실제 배치 계획이다. 야전군을 해체하면 해당 레코드를 `dissolved`로 갱신한다. 미발급 번호는 보내지 않는다.
-- `recovering`인 사단은 다음 프로빈스에서 다른 사단의 전투가 벌어지고 있어도 공격에 들지 않는다. 화면은 `in_battle`만으로 공격 중이라고 그리지 않는다.
+- 공격 측은 따로 싣지 않는다. 후퇴 중이 아닌데 `province`의 `controller`가 자기 `faction`이 아닌 사단이 그 칸의 공격 측이다.
+- `halt`는 `HALT_ORGANIZATION`(적지 앞에서 나아갈 조직력이 차기를 기다림)이나 `HALT_OPPOSED`([우선권](rules.md#우선권)을 가진 적이 같은 변을 반대로 차지함)다. `HALT_OPPOSED`는 시야 안의 적이 이쪽으로 걷기 시작했다는 것을 뜻하지만, 자기 사단이 나서지 못하는 것으로 이미 드러나는 사실이다. 어느 사단이 얼마나 왔는지는 싣지 않는다.
+- `entered_from`은 선택 필드라서 프로빈스 0과 없음이 구분된다. 다른 진영의 사단에는 싣지 않으므로, 화면은 들어온 적이 어디서 왔는지 표시하지 못한다.
 - `Welcome.static.geometry`가 있으면 `vertices`는 1/1024 km 단위의 정수 좌표, 각 `polygon`은 꼭짓점 번호의 순환 목록이다. 생성 지도의 표시와 클릭은 이 형상을 사용한다. 실제 인접은 `edges`를 따른다.
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 소속 사단이 모두 소멸해도 조직은 유지된다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.

@@ -18,10 +18,12 @@
 //! 3. [`state`]: 틱마다 바뀌는 상태.
 //! 4. [`command`]: 플레이어의 명령과 거부 사유, 한 틱의 결과.
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
-//! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동과 점령) →
-//!    `lifecycle`(목표 추적과 완료) → `supply`(보급) → `combat`(전투) → `recovery`(회복) →
-//!    `operations`(계획 보너스) → `reinforce`(날이 바뀔 때의 증원).
-//!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `retreat`(후퇴 목적지), `path`(경로),
+//! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동) →
+//!    `occupation`(점령) → `lifecycle`(목표 추적과 완료) → `supply`(보급) → `combat`(전투) →
+//!    다시 `occupation`과 `lifecycle` → `recovery`(회복) → `operations`(계획 보너스) →
+//!    `reinforce`(날이 바뀔 때의 증원).
+//!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `precedence`(마주 선 사단의 우선권),
+//!    `retreat`(후퇴 목적지), `path`(경로),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
@@ -50,9 +52,11 @@ mod front;
 mod lifecycle;
 mod movement;
 mod occupancy;
+mod occupation;
 mod operations;
 mod orders;
 mod path;
+mod precedence;
 mod recovery;
 mod reinforce;
 mod retreat;
@@ -73,7 +77,9 @@ pub use id::{
 pub use objectives::{DestroyKind, Mission, Task};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use state::{Army, Assignment, Division, FactionState, ProvinceState, Role, State, Wait};
+pub use state::{
+    Army, Assignment, Division, Entry, FactionState, Halt, ProvinceState, Role, State, Wait,
+};
 pub use world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
@@ -90,4 +96,5 @@ pub use world::{
 /// 7에서 작전 번호, 섬멸 지정 검증, 공격하거나 적지로 들어가는 데 필요한
 /// 최소 조직력과 집결 중 재공격 대기를 추가하고,
 /// 계획 보너스를 어느 명령으로 공격해도 소모하게 했다.
-pub const SIM_VERSION: u32 = 7;
+/// 8에서 공격하는 사단이 목표 칸에 들어가 싸우게 했다.
+pub const SIM_VERSION: u32 = 8;

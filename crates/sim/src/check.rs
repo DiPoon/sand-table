@@ -166,6 +166,24 @@ impl State {
             if division.location.index() >= world.provinces.len() {
                 return fail("division location");
             }
+            // 후퇴 중이 아니면서 남의 칸에 있는 사단은 거기 들어와 싸우는 사단뿐이다.
+            let at_home = self.controller(division.location) == Some(division.faction);
+            let entry_fits = match division.entry {
+                Some(entry) => {
+                    !at_home
+                        && !division.retreating
+                        && entry.tick <= self.tick
+                        && known_province(entry.from)
+                        && world.edge(entry.from, division.location).is_some()
+                }
+                None => {
+                    (at_home || division.retreating)
+                        && division.assignment != crate::Assignment::Withdraw
+                }
+            };
+            if !entry_fits {
+                return fail("division entry");
+            }
             let max = world.unit_type(division.unit_type).max_strength;
             if !division.is_alive() || division.strength > max {
                 return fail("division strength");

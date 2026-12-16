@@ -51,73 +51,6 @@ fn seed_changes_the_result() {
     );
 }
 
-/// 이동 명령을 처음 엔진의 길(통제권을 보지 않는 최소 비용 경로)로 바꿔 사단에 직접 준다.
-fn move_by_the_old_route(engine: &mut Engine, state: &mut State, command: &Command) {
-    let Order::Move {
-        division,
-        destination,
-    } = command.order
-    else {
-        panic!("스크립트는 이동만 명령한다");
-    };
-    if engine.validate(state, command).is_err() {
-        return;
-    }
-    let index = state.division_index(division).unwrap();
-    let path = engine
-        .find_path(state.divisions[index].location, destination)
-        .unwrap_or_default();
-    let d = &mut state.divisions[index];
-    if path.is_empty() || path.front() != d.path.front() {
-        d.progress = 0;
-        d.attack_role = None;
-    }
-    d.assignment = if path.is_empty() {
-        Assignment::Idle
-    } else {
-        Assignment::Manual
-    };
-    d.path = path;
-}
-
-/// 1,500틱의 궤적: 틱마다 사단의 번호·위치·조직력·병력·후퇴 여부를 이어 쓴 바이트열의
-/// SHA-256. 그 뒤에 바뀐 두 규칙을 되돌리면, 곧 나아갈 최소 조직력(rules.md §2)을 0으로
-/// 두고 우클릭의 길(§1)을 처음의 것으로 주면, 옛 Go 엔진에서 뽑은 값(docs/m2-plan.md
-/// §11)과 같아야 한다. 이동과 전투의 나머지는 달라지지 않았다는 뜻이다.
-#[test]
-fn trajectory_matches_go() {
-    let mut world = grid(12, 8, 3, 20);
-    world.rules.min_advance_org = 0;
-    let mut script = Script::new(&world, 7);
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(42);
-    let mut trajectory = Encoder::new();
-    for _ in 0..1500 {
-        for command in script.commands(&state, 30) {
-            move_by_the_old_route(&mut engine, &mut state, &command);
-        }
-        engine.step(&mut state, &[]);
-        for d in &state.divisions {
-            trajectory.u32(d.id.0);
-            trajectory.u32(d.location.0);
-            trajectory.i32(d.org);
-            trajectory.i32(d.strength);
-            trajectory.bool(d.retreating);
-        }
-    }
-    let bytes = trajectory.into_bytes();
-    assert_eq!(bytes.len(), 764_082);
-    assert_eq!(
-        state.divisions.len(),
-        18,
-        "42 of 60 divisions die in this run"
-    );
-    assert_eq!(
-        Hash::of(&bytes).to_string(),
-        "47547d88c3a8116fc5142dd401208ba34e54ce21485b88da75525bfeb2164f9e"
-    );
-}
-
 /// 기준 자료(처음에 옛 Go 엔진으로 뽑았다)의 격자 판 여섯(보병뿐인 격자 셋, 폭이 섞인 격자
 /// 셋)을 틱마다 대조한다. 어긋나면 처음 어긋난 틱과 무엇(해시, 거부, 소멸)이 달랐는지 알린다.
 #[test]
@@ -180,12 +113,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 7u32.to_le_bytes());
+    assert_eq!(bytes[..4], 8u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 6;
+    other_format[0] = 7;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(6))
+        Err(DecodeError::UnknownFormat(7))
     );
 }
 
@@ -200,8 +133,11 @@ fn every_field_survives_a_round_trip() {
         .find(|d| d.path.len() >= 2)
         .expect("a moving division");
     d.retreating = true;
-    d.attack_role = Some(sim::Role::Front);
-    d.defense_role = Some(sim::Role::Reserve);
+    d.role = Some(sim::Role::Front);
+    d.entry = Some(sim::Entry {
+        from: ProvinceId(18),
+        tick: 0x0102_0304_0506_0708,
+    });
     d.progress = 1234;
     d.army = Some(sim::ArmyId(1));
     d.post = Some(ProvinceId(17));
@@ -284,7 +220,7 @@ fn every_field_survives_a_round_trip() {
         copy.encode(&mut prefix);
         prefix.into_bytes().len() - 4 - 1 - 4 - 4 - 4
     };
-    bytes[encoded_post + 4] = 6;
+    bytes[encoded_post + 4] = 7;
     assert_eq!(
         State::decode(&bytes),
         Err(DecodeError::Invalid("division assignment"))

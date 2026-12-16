@@ -20,7 +20,9 @@ use sha2::{Digest, Sha256};
 
 use crate::command::{Command, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
-use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Role, State, Wait};
+use crate::state::{
+    Army, Assignment, Division, Entry, FactionState, ProvinceState, Role, State, Wait,
+};
 use crate::world::{
     Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
     Province, Region, River, Rules, Terrain, UnitType, World,
@@ -33,7 +35,8 @@ use crate::{DestroyKind, Mission, Task};
 /// 5에서 군의 전선과 작업 대기열, 사단의 배정, 규칙의 대기열 한도를 기록한다.
 /// 6에서 추적 중인 모든 작전과 야전군의 소속 및 분담을 기록한다.
 /// 7에서 조직별 명령 번호, 섬멸 지정 의도, 집결 재공격 대기와 새 공격의 최소 조직력을 기록한다.
-const FORMAT: u32 = 7;
+/// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
+const FORMAT: u32 = 8;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -316,6 +319,7 @@ fn assignment_code(assignment: Assignment) -> u8 {
         Assignment::Rally => 3,
         Assignment::Occupy => 4,
         Assignment::Recovering => 5,
+        Assignment::Withdraw => 6,
     }
 }
 
@@ -327,6 +331,7 @@ fn decode_assignment(code: u8) -> Result<Assignment, DecodeError> {
         3 => Ok(Assignment::Rally),
         4 => Ok(Assignment::Occupy),
         5 => Ok(Assignment::Recovering),
+        6 => Ok(Assignment::Withdraw),
         _ => Err(DecodeError::Invalid("division assignment")),
     }
 }
@@ -590,8 +595,8 @@ impl Division {
             org,
             supply,
             retreating,
-            attack_role,
-            defense_role,
+            role,
+            entry,
             path,
             progress,
             army,
@@ -608,8 +613,10 @@ impl Division {
         encoder.i32(*org);
         encoder.i32(*supply);
         encoder.bool(*retreating);
-        encoder.u8(role_code(*attack_role));
-        encoder.u8(role_code(*defense_role));
+        encoder.u8(role_code(*role));
+        encoder.bool(entry.is_some());
+        encoder.u32(entry.map_or(0, |e| e.from.0));
+        encoder.u64(entry.map_or(0, |e| e.tick));
         encoder.write_len(path.len());
         for province in path {
             encoder.u32(province.0);
@@ -632,8 +639,17 @@ impl Division {
         let org = d.i32()?;
         let supply = d.i32()?;
         let retreating = d.bool()?;
-        let attack_role = decode_role(d.u8()?)?;
-        let defense_role = decode_role(d.u8()?)?;
+        let role = decode_role(d.u8()?)?;
+        let entered = d.bool()?;
+        let entry = Entry {
+            from: ProvinceId(d.u32()?),
+            tick: d.u64()?,
+        };
+        // 들어간 자취가 없으면 둘 다 0으로 쓴다(아래의 자리와 같다).
+        if !entered && (entry.from.0, entry.tick) != (0, 0) {
+            return Err(DecodeError::Invalid("division entry"));
+        }
+        let entry = entered.then_some(entry);
         let path_len = d.read_len(4)?;
         let mut path = alloc::collections::VecDeque::with_capacity(path_len);
         for _ in 0..path_len {
@@ -660,8 +676,8 @@ impl Division {
             org,
             supply,
             retreating,
-            attack_role,
-            defense_role,
+            role,
+            entry,
             path,
             progress,
             army,

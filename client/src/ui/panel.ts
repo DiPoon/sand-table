@@ -1,5 +1,6 @@
 // Side panel: the selected divisions, or the clicked province.
 
+import { Halt } from "../gen/sandtable/v1/sandtable_pb";
 import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
@@ -95,10 +96,14 @@ export class InfoPanel {
     }
     const state: string[] = [];
     if (d.retreating) state.push(S.retreating);
-    else if (d.recovering) state.push(S.recovering(this.provName(store, d.path[0])));
     else {
-      const target = store.attackTarget(d);
-      if (target !== undefined) state.push(S.attacking(this.provName(store, target)));
+      if (store.attacks(d)) {
+        const here = this.provName(store, d.province);
+        const next = d.path.at(0);
+        const leaving = next !== undefined && store.provinces[next]?.controller === d.faction;
+        state.push(leaving ? S.withdrawing(here, this.provName(store, next)) : S.attacking(here));
+      }
+      if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
   }
@@ -156,10 +161,14 @@ export class InfoPanel {
     }
     if (view?.inBattle) el("p", "status-line battle", this.root, S.inBattle);
     const here = store.divisionsIn(id);
-    if (here.length > 0) {
-      el("h3", "", this.root, `${S.divisionsHere} ${here.length}`);
+    const attackers = here.filter((d) => store.attacks(d));
+    const list = (title: string, divs: Division[]) => {
+      if (divs.length === 0) return;
+      el("h3", "", this.root, `${title} ${divs.length}`);
       const ul = el("ul", "divlist", this.root);
-      for (const d of here) this.divisionItem(store, ul, d);
-    }
+      for (const d of divs) this.divisionItem(store, ul, d);
+    };
+    list(attackers.length ? S.defenders : S.divisionsHere, here.filter((d) => !store.attacks(d)));
+    list(S.attackers, attackers);
   }
 }

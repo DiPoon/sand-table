@@ -11,6 +11,7 @@ import type {
   Delta,
   DivisionView,
   FactionView,
+  Halt,
   MatchStatus,
   MissionKind,
   ProvinceView,
@@ -266,7 +267,8 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
-  recovering: boolean; // stands before enemy land until it has the organization to attack or enter it
+  halt: Halt; // why it has not set out on its path
+  enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
 }
 
 /** The server tracks these missions, including the ones still waiting their turn. */
@@ -346,7 +348,8 @@ function divisionFrom(d: DivisionView): Division {
     army: d.army,
     post: d.hasPost ? d.post : -1,
     planning: d.planning,
-    recovering: d.recovering,
+    halt: d.halt,
+    enteredFrom: d.enteredFrom ?? -1,
   };
 }
 
@@ -557,16 +560,23 @@ export class Store {
   }
 
   /**
-   * The province an own division is attacking: the next one on its path, if a
-   * battle goes on there and the division's faction does not hold it. Control
-   * changes when a division arrives, so in a province we hold the defenders
-   * are ours, and a division moving in reinforces them. A division still
-   * recovering its organization only stands there, even when others attack.
+   * Whether a division attacks the province it is in. It walks in and fights
+   * there, and takes control only when no defender is left, so a division in a
+   * province its faction does not hold is an attacker unless it is retreating.
    */
-  attackTarget(d: Division): number | undefined {
-    if (!d.own || d.retreating || d.recovering || d.path.length === 0) return undefined;
-    const next = d.path[0];
-    const p = this.provinces[next];
-    return p?.inBattle && p.controller !== d.faction ? next : undefined;
+  attacks(d: Division): boolean {
+    const p = this.provinces[d.province];
+    return !!p && !d.retreating && p.controller !== d.faction;
+  }
+
+  /**
+   * Where a division fighting in enemy land pulls out to: the province it came
+   * from, or another one its faction holds next to it when that one is lost.
+   */
+  wayOut(d: Division): number | undefined {
+    const ours = (p: number) => this.provinces[p]?.controller === d.faction;
+    if (!this.attacks(d)) return undefined;
+    if (d.enteredFrom >= 0 && ours(d.enteredFrom)) return d.enteredFrom;
+    return this.static?.neighbours[d.province].find(ours);
   }
 }

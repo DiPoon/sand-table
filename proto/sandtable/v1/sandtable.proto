@@ -271,7 +271,18 @@ message DivisionView {
   bool has_post = 14;
   uint32 post = 15; // province the server gave it to hold or reach
   int32 planning = 16; // planning bonus in percent, rounded down
-  bool recovering = 17; // stands before enemy land until it has the organization to attack or enter it
+  reserved 17; // v7 recovering
+  Halt halt = 18;
+  // The province it came from while it fights in a province its faction does not
+  // control. Absent at home, so province 0 is not mistaken for "none".
+  optional uint32 entered_from = 19;
+}
+
+// Why a division with a path has not set out.
+enum Halt {
+  HALT_UNSPECIFIED = 0;
+  HALT_ORGANIZATION = 1; // recovers, before enemy land, the organization it takes to enter
+  HALT_OPPOSED = 2; // an enemy came first along the same edge, the other way
 }
 
 message Border {
