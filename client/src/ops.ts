@@ -97,7 +97,8 @@ export class Plans {
       if (task.kind === TaskKind.DESTROY && (!mission || mission.kind !== task.expectedKind ||
           areaHash(mission) !== task.areaHash)) return;
     }
-    if (cmd.case === "assignDivisions") this.leave(cmd.value.divisionIds);
+    // Not one that a reconnect lists again: a later wish may be waiting on top of it.
+    if (cmd.case === "assignDivisions" && applyTick < 0) this.leave(cmd.value.divisionIds);
     this.pending.set(seq, { cmd, mission, applyTick });
   }
 

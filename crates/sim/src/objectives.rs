@@ -128,7 +128,10 @@ pub fn designate(
             let edges = map.front([*p]);
             (!edges.is_empty()).then_some(Mission::Front(edges))
         }
-        Task::Occupy(area) if !area.is_empty() && area.iter().all(|&p| map.valid(p)) => {
+        // 지도의 칸 수보다 길면 같은 칸을 되풀이해 적은 것이다.
+        Task::Occupy(area)
+            if (1..=control.len()).contains(&area.len()) && area.iter().all(|&p| map.valid(p)) =>
+        {
             let mut area = area.clone();
             area.sort_unstable();
             area.dedup();
@@ -476,6 +479,7 @@ mod tests {
             Task::Occupy(vec![]),
             Task::Occupy(area(&[0, 3])),
             Task::Occupy(area(&[0, u32::MAX])),
+            Task::Occupy(vec![ProvinceId(1); 99]), // 같은 칸을 되풀이해 적은 것
         ] {
             assert_eq!(start(&world, task), None);
         }

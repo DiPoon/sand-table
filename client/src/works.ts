@@ -211,17 +211,21 @@ export class Works {
     const { provinces, rails } = this.#store;
     const busy = new Set(this.current().map((w) => `${w.kind}:${w.province}:${w.other}`));
     const out: Work[] = [];
-    const add = (kind: WorkKind, a: number, b: number) => {
-      if (this.spent(kind, a, b) > 0 && !busy.has(`${kind}:${a}:${b}`)) {
-        out.push({ ...newWork(0, kind, a, b, this.level(kind, a, b) + 1), paused: true });
+    const add = (kind: WorkKind, at: number) => {
+      if (this.spent(kind, at, 0) > 0 && !busy.has(`${kind}:${at}:0`)) {
+        out.push({ ...newWork(0, kind, at, 0, this.level(kind, at, 0) + 1), paused: true });
       }
     };
     provinces.forEach((p, id) => {
       if (!p.own) return;
-      add(WorkKind.FACTORY, id, 0);
-      add(WorkKind.HUB, id, 0);
+      add(WorkKind.FACTORY, id);
+      add(WorkKind.HUB, id);
     });
-    for (const r of rails) add(WorkKind.RAIL, r.a, r.b);
+    for (const r of rails) {
+      if ((r.work ?? 0) > 0 && !busy.has(`${WorkKind.RAIL}:${r.a}:${r.b}`)) {
+        out.push({ ...newWork(0, WorkKind.RAIL, r.a, r.b, r.level + 1), paused: true });
+      }
+    }
     return out;
   }
 
@@ -254,7 +258,8 @@ export class Works {
 
   /**
    * A route along own provinces through the given ones, in order: neighbours
-   * directly, others by the fewest steps. Null where none leads.
+   * directly, others by the fewest steps. Going back over it takes back what
+   * was beyond. Null where none leads.
    */
   route(through: readonly number[]): number[] | null {
     const st = this.#store.static;
@@ -275,7 +280,11 @@ export class Works {
       if (!previous.has(to)) return null;
       const leg = [to];
       while (leg[0] !== from) leg.unshift(previous.get(leg[0])!);
-      route.push(...leg.slice(1));
+      for (const p of leg.slice(1)) {
+        const before = route.indexOf(p);
+        if (before >= 0) route.length = before;
+        route.push(p);
+      }
     }
     return route;
   }

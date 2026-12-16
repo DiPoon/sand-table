@@ -442,6 +442,8 @@ test("corps by list and by key, queued moves, and field armies as frames", async
       await a.locator(".create-field").click();
       await expect(a.locator(".create-field")).toBeDisabled(); // once is enough
     }
+    await drag(a, await middle(card(a, 2)), await middle(card(a, 4))); // and they stay together
+    await expect(a.locator(".dragging")).toHaveCount(0);
     await advance(a, 4);
     await expect(frame).toHaveCount(2);
     const parents = await a.evaluate(() => window.sandtable.store.corps().map((c) => c.parent));

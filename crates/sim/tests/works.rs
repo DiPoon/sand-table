@@ -517,6 +517,12 @@ fn construction_orders_are_checked() {
             rail(&[0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0], 1),
             RejectReason::Malformed,
         ),
+        (
+            Order::CancelWorks {
+                works: vec![WorkId(1); 201],
+            },
+            RejectReason::Malformed,
+        ),
     ];
     for (order, reason) in cases {
         assert_eq!(
@@ -856,12 +862,14 @@ fn orders_are_checked_after_those_still_pending() {
     // 다른 진영의 명령은 세지 않는다.
     let theirs = Command {
         faction: side(1),
-        order: first(own(1), Claimant::Fighting),
+        order: first(Claimant::Factories, Claimant::Fighting),
     };
+    g.step(&[factory(0, 1)]);
+    let ours = command(cancel(1));
     let checked = g
         .engine
-        .validate_pending(&g.state, &pending[1], [&theirs].into_iter());
-    assert_eq!(checked, unknown);
+        .validate_pending(&g.state, &ours, [&theirs].into_iter());
+    assert_eq!(checked, Ok(()));
 
     let full: Vec<_> = (0..10).map(|_| command(raise(0, None, 20))).collect();
     let more = command(raise(0, None, 1));

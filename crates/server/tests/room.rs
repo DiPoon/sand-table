@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use sim::{Claimant, FactionId, Order, RejectReason, WorkId};
+use sim::{Build, Claimant, FactionId, Order, RejectReason, WorkId};
 use tokio::sync::{mpsc, oneshot};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
@@ -192,16 +192,29 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     assert_eq!(send(&mut room, &mut a, back.clone()), Ok(()));
     assert_eq!(send(&mut room, &mut a, back), unknown);
     room.tick().unwrap();
-    let cancel = || Order::CancelWorks {
-        works: vec![WorkId(1)],
+    let cancel = |id| Order::CancelWorks {
+        works: vec![WorkId(id)],
     };
-    assert_eq!(send(&mut room, &mut a, cancel()), Ok(()));
+    assert_eq!(send(&mut room, &mut a, cancel(1)), Ok(()));
     room.tick().unwrap();
-    assert_eq!(
-        send(&mut room, &mut a, cancel()),
-        unknown,
-        "틱마다 새로 본다"
-    );
+    // 접수할 때 있던 일(2번)이 그 뒤의 틱에서 끝났다. 접수한 장부가 남아 있으면 있는 줄 안다.
+    let bare = room.state().provinces.iter();
+    let bare = bare
+        .clone()
+        .position(|p| p.controller == FactionId::new(AZURE) && p.factory == 0)
+        .unwrap();
+    let build = Order::Build {
+        facility: Build::Factory,
+        provinces: vec![sim::ProvinceId::from_index(bare)],
+        level: 1,
+    };
+    assert_eq!(send(&mut room, &mut a, build), Ok(()));
+    room.tick().unwrap();
+    while !room.state().factions[0].works.is_empty() {
+        assert!(room.state().tick < 300, "끝나지 않는 일");
+        room.tick().unwrap();
+    }
+    assert_eq!(send(&mut room, &mut a, cancel(2)), unknown);
 
     let short = Order::ResetPriority { who: None };
     assert_eq!(send(&mut room, &mut a, short), Ok(()));

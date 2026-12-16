@@ -255,7 +255,10 @@ export class ArmyBar {
       for (const c of a.field ? plans.filter((c) => c.parent === a.id) : [a]) {
         const b = card(parent, c);
         this.boxes.set(c.id, b);
-        b.onpointerdown = (e) => this.press(e, c.id);
+        b.onpointerdown = (e) => {
+          // One on its way into a field army stays with the others.
+          if (!store.plans.creating(c.id)) this.press(e, c.id);
+        };
         b.onpointermove = (e) => this.moveDrag(e, b);
         b.onpointerup = (e) => this.endDrag(e, true);
         b.onpointercancel = (e) => this.endDrag(e, false);

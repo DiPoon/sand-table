@@ -95,7 +95,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 검사 | 거부 사유 |
 |---|---|
-| 명령 본문, 종류 또는 클릭 칸 수 오류 | `MALFORMED` |
+| 명령 본문, 종류 또는 클릭 칸 수 오류. 사단의 목록이 있을 수 있는 수보다 김 | `MALFORMED` |
 | 소유하지 않거나 해체된 조직 | `NOT_YOUR_ARMY` |
 | 없는 직접 이동 목적지 또는 군단장 | `UNKNOWN_PROVINCE`, `UNKNOWN_COMMANDER` |
 | 통행 불가능한 직접 이동 목적지 | `NO_PATH` |

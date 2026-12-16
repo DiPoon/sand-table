@@ -298,6 +298,9 @@ fn only_living_divisions_of_the_faction_are_moved() {
     assert_eq!(g.try_step(0, &[assign(&[2], Membership::New)]), nobody);
     assert_eq!(g.try_step(0, &[assign(&[99], Membership::New)]), nobody);
     assert_eq!(g.try_step(0, &[assign(&[], Membership::New)]), nobody);
+    // 같은 사단을 한없이 되풀이해 적은 것.
+    let again = [RejectReason::Malformed];
+    assert_eq!(g.try_step(0, &[assign(&[1; 4], Membership::New)]), again);
     assert_eq!(
         g.state.armies.len(),
         2,

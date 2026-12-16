@@ -26,12 +26,19 @@ pub(crate) fn check<'a>(
     {
         own(&state.armies, *field, faction).map_err(|_| Reject::InvalidFormation)?;
     }
-    if let Order::Assign { divisions, .. } = order
-        && !divisions
+    if let Order::Assign { divisions, .. } = order {
+        // 진영의 사단이 지금까지 받은 가장 큰 번호보다 길면 같은 사단을 되풀이해 적은 것이다.
+        let raised = state.factions[faction.index()].total_raised();
+        let DivisionId(most) = Division::raised_id(world, faction, raised);
+        if divisions.len() > usize::try_from(most).expect("u32는 usize에 들어간다") {
+            return Err(Reject::Malformed);
+        }
+        if !divisions
             .iter()
             .any(|&id| owned(state, id, faction).is_some())
-    {
-        return Err(Reject::NotYourDivision);
+        {
+            return Err(Reject::NotYourDivision);
+        }
     }
     let mut armies = state.armies.clone();
     let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();

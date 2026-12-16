@@ -94,7 +94,8 @@ describe("railways", () => {
     const { building } = makeStore();
     expect(building.route([4, 2])).toEqual([4, 0, 1, 2]);
     expect(building.route([0, 1, 2, 5])).toEqual([0, 1, 2, 5]);
-    expect(building.route([4, 5, 2])).toEqual([4, 0, 1, 2, 5, 2]);
+    expect(building.route([4, 5, 2])).toEqual([4, 0, 1, 2]); // there and back
+    expect(building.route([0, 1, 2, 1, 0, 4])).toEqual([0, 4]);
     expect(building.route([0, 6])).toBeNull();
     expect(building.route([3])).toBeNull();
     expect(edgesOf([4, 0, 1, 0])).toEqual([[0, 4], [0, 1]]);

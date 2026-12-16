@@ -240,9 +240,10 @@ describe("divisions that change their mind, and field armies of several corps", 
     const store = makeStore();
     store.armies = [corps()];
     const { plans } = store;
-    plans.sent(1, found(1));
-    plans.joinLater(2, [2]);
-    plans.restore([create(CommandSchema, { cmd: found(1) })], 10);
+    plans.sent(1, assign(1, 2));
+    plans.sent(2, found(1));
+    plans.joinLater(2, [2]); // the last word on division 2
+    plans.restore([assign(1, 2), found(1)].map((cmd) => create(CommandSchema, { cmd })), 10);
     expect(plans.founded()).toEqual([]);
     expect(plans.corpsOf(troop(2, 0))).toBe(-2);
     plans.restore([], 10);
