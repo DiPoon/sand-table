@@ -17,7 +17,7 @@ import {
   zoneHues,
   waterLabelCells,
 } from "./geometry";
-import { BAR_FRAME, facilityLayout, HALO, ICON_LINE, markerLayout, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { BAR_FRAME, facilityLayout, facilityRow, HALO, ICON_LINE, markerDrop, markerLayout, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
 import { whole } from "./ui/dom";
 import { independent, orderMarkers, unmanned } from "./ops";
@@ -1128,11 +1128,11 @@ export class Renderer {
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return;
       const halted = p.inBattle;
-      const y = s.y + cell * (halted ? 0.4 : 0.22); // a battle takes two rows of counters
-      const h = Math.max(5, Math.min(10, cell * 0.12));
+      const { top, h, middle } = facilityRow(cell, halted);
+      const y = s.y + top;
       const stock = p.hub > 0 && !!p.own;
       const { bar, factory } = facilityLayout(cell, stock, p.factory);
-      if (factory) this.drawFactory(s.x + factory.x, y + h / 2, factory, p.factory, halted);
+      if (factory) this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, halted);
       if (!bar) return;
       const [x, w] = [s.x + bar.left, bar.right - bar.left];
       const most = storage[p.hub - 1] ?? 0;
@@ -1214,10 +1214,11 @@ export class Renderer {
       // The economy map puts the stock of an own hub here, and the marker goes
       // up and aside; next to a factory alone it only moves over.
       const aside = mode === "economy" && view.hub > 0 && !!view.own;
-      const row = markerLayout(cell, mode === "economy" && !aside ? view.factory : 0, half, diamond);
+      const factory = mode === "economy" && !aside ? view.factory : 0;
+      const row = markerLayout(cell, factory, half, diamond);
       const hx = s.x + row.hub;
       s.x += aside ? -cell * 0.36 : row.marker;
-      const y = s.y + cell * (aside ? -0.12 : 0.3);
+      const y = s.y + (aside ? -cell * 0.12 : markerDrop(cell, factory, view.inBattle));
       if (capital) {
         drawStar(c, s.x, y, half);
       } else if (prov.vp > 0) {

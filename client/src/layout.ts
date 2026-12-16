@@ -64,6 +64,19 @@ export function facilityLayout(cell: number, stock: boolean, level: number): Fac
   return { bar, factory: { x, r, font, numbered: cell >= NUMBER_CELL && x + number <= half } };
 }
 
+/** The stock bar from the site down: its top and height. The factory is centred on it. A battle takes two rows of counters. */
+export function facilityRow(cell: number, inBattle: boolean) {
+  const h = Math.max(5, Math.min(10, cell * 0.12));
+  const top = cell * (inBattle ? 0.4 : 0.22);
+  return { top, h, middle: top + h / 2 };
+}
+
+/** How far below the site the markers are: in a battle next to a factory, as low as it, clear of the counters. */
+export function markerDrop(cell: number, level: number, inBattle: boolean): number {
+  const beside = facilityLayout(cell, false, level).factory !== undefined;
+  return inBattle && beside ? facilityRow(cell, true).middle : cell * 0.3;
+}
+
 /**
  * The middles of the star or square, `half` wide to each side, and of the
  * diamond of a hub (`hub` likewise), in a province without a stock bar. They

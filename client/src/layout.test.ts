@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import {
-  BAR_FRAME, FACTORY_CELL, facilityLayout, HALO, ICON_LINE, markerLayout, MIN_BAR, NUMBER_CELL, NUMBER_GAP, numberWidth,
+  BAR_FRAME, FACTORY_CELL, facilityLayout, facilityRow, HALO, ICON_LINE, markerDrop, markerLayout, MIN_BAR, NUMBER_CELL, NUMBER_GAP, numberWidth,
 } from "./layout";
 
 const LEVELS = [0, 1, 9, 10];
@@ -53,10 +53,28 @@ test("markers make room for the factory and stay in the province", () => {
         expect(row.marker, at).toBeLessThanOrEqual(0);
         expect(row.marker + half, at).toBeLessThan(left);
         expect(row.marker + row.room, at).toBeLessThanOrEqual(left);
+        expect(row.marker + row.room, at).toBeGreaterThan(left - 2); // all there is, for the points
         expect(row.hub + hub, at).toBeLessThan(Math.min(left, half > 0 ? row.marker - half : Infinity));
         expect(row.hub - hub, at).toBeGreaterThanOrEqual(-cell / 2);
       }
     }
+  }
+});
+
+test("the points of a province with a factory show when zoomed in", () => {
+  for (const cell of CELLS.filter((c) => c >= 120)) {
+    const half = Math.min(7, cell * 0.06);
+    const { room } = markerLayout(cell, 1, half, 6);
+    expect(half + 3 + width(3, 11) + HALO, `cell ${cell}`).toBeLessThanOrEqual(room);
+  }
+});
+
+test("in a battle the markers go down to the factory", () => {
+  for (const cell of CELLS) {
+    expect(markerDrop(cell, 2, true)).toBe(facilityRow(cell, true).middle);
+    expect(markerDrop(cell, 2, true)).toBeGreaterThan(markerDrop(cell, 2, false));
+    // Without a factory, and on the other maps, they stay where they always are.
+    for (const inBattle of [true, false]) expect(markerDrop(cell, 0, inBattle)).toBe(cell * 0.3);
   }
 });
 
