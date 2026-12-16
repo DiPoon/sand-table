@@ -7,9 +7,9 @@
 
 use core::fmt;
 
-use crate::id::{ArmyId, ProvinceId};
+use crate::id::{ArmyId, FactionId, ProvinceId};
 use crate::world::{EconomyRules, World};
-use crate::{Army, FactionState, Mission, State, Wait};
+use crate::{Army, FactionState, MAX_WAYPOINTS, Mission, State, Wait};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,9 @@ fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidSt
             && (army.queue.is_empty() || army.blocked() || army.wait == Some(Wait::Start)))
         || (army.destination.is_some() && (!army.queue.is_empty() || army.blocked()))
         || army.destination.is_some_and(|p| !passable(p))
+        || (army.destination.is_none() && !army.waypoints.is_empty())
+        || army.waypoints.len() > MAX_WAYPOINTS
+        || !army.waypoints.iter().copied().all(passable)
         || (army.dissolved && army.independent())
     {
         return Err(InvalidState("army queue"));
@@ -139,23 +142,20 @@ impl State {
             }
         }
 
-        if self.armies.len() < world.armies.len() || self.armies.len() > 2 * world.armies.len() {
+        // 시나리오의 군단은 늘 있고, 그 뒤로는 판 중에 만드는 자리가 이어진다.
+        let slots = 2 * Army::MAX_CORPS * world.factions.len();
+        if !(world.armies.len()..=world.armies.len() + slots).contains(&self.armies.len()) {
             return fail("army count");
         }
         let known_province = |p: ProvinceId| p.index() < world.provinces.len();
         for (index, army) in self.armies.iter().enumerate() {
+            let given = index < world.armies.len();
             if army.id != ArmyId::from_index(index)
-                || !known_faction(army.faction.index())
-                || match world.armies.get(index) {
-                    Some(init) => army.faction != init.faction || army.field || army.dissolved,
-                    None => {
-                        !army.field
-                            || army.parent.is_some()
-                            || army.commander.is_some()
-                            || (!army.dissolved && army.name.is_empty())
-                            || world.armies[index - world.armies.len()].faction != army.faction
-                    }
-                }
+                || (army.faction, army.field) != Army::slot_owner(world, index)
+                || (given && army.dissolved)
+                || (!given && !army.dissolved && army.name.is_empty())
+                || ((army.field || army.dissolved)
+                    && (army.parent.is_some() || army.commander.is_some()))
                 || army.parent.is_some_and(|p| {
                     !self
                         .army(p)
@@ -171,6 +171,13 @@ impl State {
                 return fail("army commander");
             }
             check_plan(world, self, army)?;
+        }
+
+        for faction in (0..world.factions.len()).map(FactionId::from_index) {
+            let corps = |a: &&Army| a.faction == faction && !a.field && !a.dissolved;
+            if self.armies.iter().filter(corps).count() > Army::MAX_CORPS {
+                return fail("corps count");
+            }
         }
 
         if self.factions.len() != world.factions.len() {
@@ -232,7 +239,7 @@ impl State {
             if let Some(army) = division.army {
                 let fits = self
                     .army(army)
-                    .is_some_and(|a| !a.field && a.faction == division.faction);
+                    .is_some_and(|a| !a.field && !a.dissolved && a.faction == division.faction);
                 if !fits {
                     return fail("division army");
                 }
@@ -250,6 +257,16 @@ impl State {
             }
             if division.post.is_some_and(|p| !known_province(p)) || division.planning < 0 {
                 return fail("division post or planning");
+            }
+            if division.waypoints.len() > MAX_WAYPOINTS
+                || (!division.waypoints.is_empty()
+                    && (division.assignment != crate::Assignment::Manual || division.retreating))
+                || division
+                    .waypoints
+                    .iter()
+                    .any(|&p| !known_province(p) || !world.passable(p))
+            {
+                return fail("division waypoints");
             }
             // 경로의 한 걸음마다 앞 칸에서 이웃으로 들어갈 수 있어야 한다. 이동 단계가
             // 이것을 믿고 간선 비용을 찾는다.

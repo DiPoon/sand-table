@@ -39,6 +39,11 @@ enum Accepted {
         division: usize,
         path: VecDeque<ProvinceId>,
     },
+    /// 들를 곳을 하나 더 쌓는다.
+    Append {
+        division: usize,
+        destination: ProvinceId,
+    },
     /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
     Operation(Vec<Army>),
 }
@@ -122,6 +127,7 @@ impl Engine {
                     role: None,
                     entry: None,
                     path: VecDeque::new(),
+                    waypoints: Vec::new(),
                     progress: 0,
                     army: init.army,
                     post: None,
@@ -170,14 +176,25 @@ impl Engine {
         self.check(state, command).map(|_| ())
     }
 
-    /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 현 위치를 기준으로 한다.
+    /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 현 위치를 기준으로 하고,
+    /// 쌓는 이동은 먼저 접수한 이동 뒤에 쌓는 것으로 본다.
     pub fn validate_pending<'a>(
         &mut self,
         state: &State,
         command: &Command,
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
-        if command.order.army().is_none() {
+        if let &Order::MoveNext {
+            division,
+            destination,
+        } = &command.order
+        {
+            let pending = pending.filter(|c| c.faction == command.faction);
+            return self
+                .check_next(state, command.faction, division, destination, pending)
+                .map(|_| ());
+        }
+        if !command.order.organizes() {
             return self.validate(state, command);
         }
         orders::check(
@@ -199,6 +216,13 @@ impl Engine {
                 division,
                 destination,
             } => self.check_move(state, command.faction, division, destination),
+            &Order::MoveNext {
+                division,
+                destination,
+            } => {
+                let nothing = core::iter::empty();
+                self.check_next(state, command.faction, division, destination, nothing)
+            }
             order => orders::check(
                 &self.world,
                 state,
@@ -210,6 +234,48 @@ impl Engine {
         }
     }
 
+    /// 들를 곳을 쌓는 명령. `pending`은 같은 진영이 먼저 접수한, 아직 적용되지 않은 명령이다.
+    fn check_next<'a>(
+        &mut self,
+        state: &State,
+        faction: FactionId,
+        division: DivisionId,
+        destination: ProvinceId,
+        pending: impl Iterator<Item = &'a Command>,
+    ) -> Result<Accepted, RejectReason> {
+        let index = commandable(state, faction, division)?;
+        let d = &state.divisions[index];
+        // 직접 받은 명령의 마지막 목적지와 쌓인 수. 직접 받은 명령이 없으면 `None`이다.
+        let mut route = (d.assignment == Assignment::Manual).then(|| {
+            let last = d.waypoints.last().or(d.path.back());
+            (last.copied().unwrap_or(d.location), d.waypoints.len())
+        });
+        for order in pending.map(|c| &c.order) {
+            route = match *order {
+                Order::Move {
+                    division: id,
+                    destination: to,
+                } if id == division => (to != d.location || d.entry.is_some()).then_some((to, 0)),
+                Order::MoveNext {
+                    division: id,
+                    destination: to,
+                } if id == division => Some(match route {
+                    Some((last, queued)) => (to, queued + usize::from(last != to)),
+                    None => (to, 0),
+                }),
+                _ => route,
+            };
+        }
+        let Some((last, queued)) = route else {
+            return self.check_move(state, faction, division, destination);
+        };
+        orders::check_waypoint(&self.world, last, destination, queued)?;
+        Ok(Accepted::Append {
+            division: index,
+            destination,
+        })
+    }
+
     fn check_move(
         &mut self,
         state: &State,
@@ -217,18 +283,8 @@ impl Engine {
         division: DivisionId,
         destination: ProvinceId,
     ) -> Result<Accepted, RejectReason> {
-        // "없음"과 "남의 것"을 구분하지 않는다. 구분하면 보이지 않는 적의 생존이 샌다.
-        let index = state
-            .division_index(division)
-            .filter(|&i| {
-                let d = &state.divisions[i];
-                d.faction == faction && d.is_alive()
-            })
-            .ok_or(RejectReason::NotYourDivision)?;
+        let index = commandable(state, faction, division)?;
         let d = &state.divisions[index];
-        if d.retreating {
-            return Err(RejectReason::DivisionRetreating);
-        }
         if destination.index() >= self.world.provinces.len() {
             return Err(RejectReason::UnknownProvince);
         }
@@ -275,6 +331,7 @@ impl Engine {
                         state.armies[index].redeploy = true;
                     }
                     d.post = None;
+                    d.waypoints.clear();
                     // 적 칸에서 싸우는 사단에게 멈추라는 명령은 그 칸을 계속 치라는 명령이다.
                     d.assignment = if path.is_empty() && d.entry.is_none() {
                         Assignment::Idle
@@ -283,11 +340,22 @@ impl Engine {
                     };
                     apply_move(d, path);
                 }
-                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, &command.order),
+                Ok(Accepted::Append {
+                    division,
+                    destination,
+                }) => {
+                    let d = &mut state.divisions[division];
+                    let last = d.waypoints.last().or(d.path.back()).copied();
+                    if last.unwrap_or(d.location) != destination {
+                        d.waypoints.push(destination);
+                    }
+                }
+                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, command),
             }
         }
 
-        // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
+        // 2.2a 작전: 쌓아 둔 다음 목적지로 떠나고, 자리를 다시 나누고 경로를 준다.
+        movement::start_next(&self.world, state, &mut self.pathfinder);
         lifecycle::advance_orders(state);
         self.occupancy.recount(state);
         operations::deploy(
@@ -338,6 +406,26 @@ impl Engine {
         }
         self.pathfinder.find(&self.world, from, to)
     }
+}
+
+/// 명령을 받을 수 있는 자기 사단의 칸 번호.
+fn commandable(
+    state: &State,
+    faction: FactionId,
+    division: DivisionId,
+) -> Result<usize, RejectReason> {
+    // "없음"과 "남의 것"을 구분하지 않는다. 구분하면 보이지 않는 적의 생존이 샌다.
+    let index = state
+        .division_index(division)
+        .filter(|&i| {
+            let d = &state.divisions[i];
+            d.faction == faction && d.is_alive()
+        })
+        .ok_or(RejectReason::NotYourDivision)?;
+    if state.divisions[index].retreating {
+        return Err(RejectReason::DivisionRetreating);
+    }
+    Ok(index)
 }
 
 /// 새 경로를 준다. 새 경로의 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르면(멈춤

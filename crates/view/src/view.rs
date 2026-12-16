@@ -75,6 +75,8 @@ pub struct ArmyView {
     pub parent: Option<ArmyId>,
     /// 직접 이동 명령의 목적지.
     pub destination: Option<ProvinceId>,
+    /// 거기에 다 모인 다음에 차례로 갈 곳.
+    pub waypoints: Vec<ProvinceId>,
     /// 전선의 아군 칸마다 수동 지정한 군단.
     pub pins: Vec<(ProvinceId, ArmyId)>,
     /// 전선의 아군 칸마다 실제 배정된 군단.
@@ -160,6 +162,8 @@ pub struct DivisionView {
 pub struct OwnDetails {
     /// 남은 경유지. 맨 앞이 다음 프로빈스다.
     pub path: Vec<ProvinceId>,
+    /// 그 다음에 차례로 갈 곳.
+    pub waypoints: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도.
     pub progress: i64,
     /// 가장 잘 닿는 허브의 분배 효율(‰). 0이면 병력도 조직력도 회복하지 못한다.
@@ -290,6 +294,7 @@ impl DivisionView {
             role: _, // 전선과 예비대의 구분은 아직 화면에 쓰지 않는다
             entry,
             path,
+            waypoints,
             progress,
             army,
             post,
@@ -307,6 +312,7 @@ impl DivisionView {
             retreating: *retreating,
             own: own.then(|| OwnDetails {
                 path: path.iter().copied().collect(),
+                waypoints: waypoints.clone(),
                 progress: *progress,
                 supply: *supply,
                 shortage: *shortage,
@@ -338,6 +344,7 @@ impl ArmyView {
             dissolved,
             parent,
             destination,
+            waypoints,
             pins,
             sectors,
             sweep_lost,
@@ -356,6 +363,7 @@ impl ArmyView {
             dissolved: *dissolved,
             parent: *parent,
             destination: *destination,
+            waypoints: waypoints.clone(),
             pins: pins.clone(),
             sectors: sectors.clone(),
             sweep_lost: *sweep_lost,

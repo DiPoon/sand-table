@@ -449,6 +449,8 @@ fn break_and_retreat(
         let attacking =
             division.entry.take().is_some() || division.assignment == Assignment::Recovering;
         operations::stop(division);
+        // 계획의 전제가 깨졌다. 쌓아 둔 목적지로 혼자 이어 가지 않는다.
+        division.waypoints.clear();
         division.path.push_back(target);
         // 직접 공격하던 사단도 끊기면 상위 집결에 복귀한다. 이때도 같은 회복 조건을
         // 적용하고 상위 조직의 목적지가 없으면 후퇴로 끝낸다.

@@ -108,6 +108,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::InvalidFormation => pb::RejectReason::InvalidFormation,
         RejectReason::StaleOrder => pb::RejectReason::StaleOrder,
         RejectReason::TargetChanged => pb::RejectReason::TargetChanged,
+        RejectReason::CorpsFull => pb::RejectReason::CorpsFull,
     }
 }
 

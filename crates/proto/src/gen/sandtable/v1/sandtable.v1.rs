@@ -42,7 +42,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
+    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -73,6 +73,8 @@ pub mod command {
         AttachCorps(super::AttachCorps),
         #[prost(message, tag="25")]
         AssignSector(super::AssignSector),
+        #[prost(message, tag="26")]
+        AssignDivisions(super::AssignDivisions),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -82,6 +84,9 @@ pub struct MoveDivision {
     /// province ID
     #[prost(uint32, tag="2")]
     pub destination: u32,
+    /// go there after the orders already given, instead of replacing them
+    #[prost(bool, tag="3")]
+    pub append: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Task {
@@ -117,6 +122,9 @@ pub struct MoveArmy {
     pub army_id: u32,
     #[prost(uint32, tag="2")]
     pub destination: u32,
+    /// as in MoveDivision
+    #[prost(bool, tag="3")]
+    pub append: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateField {
@@ -150,6 +158,18 @@ pub struct AssignSector {
     /// 0 to restore automatic assignment
     #[prost(uint32, tag="3")]
     pub corps: u32,
+}
+/// Change the corps of divisions. IDs that are not living divisions of the player are skipped.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignDivisions {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// corps to join, 0 = none
+    #[prost(uint32, tag="2")]
+    pub army_id: u32,
+    /// found a corps for them instead; army_id must be 0
+    #[prost(bool, tag="3")]
+    pub new_corps: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QueueOrder {
@@ -496,6 +516,9 @@ pub struct DivisionView {
     pub entered_from: ::core::option::Option<u32>,
     #[prost(enumeration="Shortage", tag="20")]
     pub shortage: i32,
+    /// provinces to go to, in turn, after the end of the path
+    #[prost(uint32, repeated, tag="21")]
+    pub waypoints: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {
@@ -564,6 +587,9 @@ pub struct ArmyView {
     /// one per queue entry in the same order
     #[prost(uint64, repeated, tag="24")]
     pub order_ids: ::prost::alloc::vec::Vec<u64>,
+    /// provinces to go to, in turn, after the destination
+    #[prost(uint32, repeated, tag="25")]
+    pub waypoints: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -950,6 +976,7 @@ pub enum RejectReason {
     InvalidFormation = 17,
     StaleOrder = 18,
     TargetChanged = 19,
+    CorpsFull = 20,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -976,6 +1003,7 @@ impl RejectReason {
             Self::InvalidFormation => "REJECT_REASON_INVALID_FORMATION",
             Self::StaleOrder => "REJECT_REASON_STALE_ORDER",
             Self::TargetChanged => "REJECT_REASON_TARGET_CHANGED",
+            Self::CorpsFull => "REJECT_REASON_CORPS_FULL",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -999,6 +1027,7 @@ impl RejectReason {
             "REJECT_REASON_INVALID_FORMATION" => Some(Self::InvalidFormation),
             "REJECT_REASON_STALE_ORDER" => Some(Self::StaleOrder),
             "REJECT_REASON_TARGET_CHANGED" => Some(Self::TargetChanged),
+            "REJECT_REASON_CORPS_FULL" => Some(Self::CorpsFull),
             _ => None,
         }
     }

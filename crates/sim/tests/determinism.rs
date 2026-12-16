@@ -11,7 +11,7 @@ use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
     Assignment, Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash,
-    Mission, Order, ProvinceId, State, Task, Wait, World,
+    Membership, Mission, Order, ProvinceId, State, Task, Wait, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -138,6 +138,7 @@ fn every_field_survives_a_round_trip() {
         from: ProvinceId(18),
         tick: 0x0102_0304_0506_0708,
     });
+    d.waypoints = vec![ProvinceId(21), ProvinceId(0)];
     d.progress = 1234;
     d.army = Some(sim::ArmyId(1));
     d.post = Some(ProvinceId(17));
@@ -155,6 +156,7 @@ fn every_field_survives_a_round_trip() {
         dissolved: true,
         parent: Some(sim::ArmyId(9)),
         destination: Some(ProvinceId(0)),
+        waypoints: vec![ProvinceId(12), ProvinceId(13)],
         pins: vec![(ProvinceId(8), sim::ArmyId(2))],
         sectors: vec![(ProvinceId(6), sim::ArmyId(1))],
         sweep_lost: true,
@@ -203,9 +205,9 @@ fn every_field_survives_a_round_trip() {
     issued.armies[0].last_order_id -= 1;
     assert_ne!(state.hash(), issued.hash());
 
-    // 대기 사유 뒤의 목적지(5), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
+    // 대기 사유 뒤의 목적지(5), 쌓아 둔 목적지 둘(12), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
     let mut invalid = bytes;
-    let wait = invalid.len() - 4 - state.factions.len() * 32 - 31;
+    let wait = invalid.len() - 4 - state.factions.len() * 32 - 43;
     invalid[wait] = 9;
     assert_eq!(
         State::decode(&invalid),
@@ -263,7 +265,7 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     let mut bad_kind = bytes.clone();
-    bad_kind[1] = 13;
+    bad_kind[1] = 16;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
     // 모든 명령을 이어서 읽는다. 목적지 0과 편입 해제를 별도로 확인한다.
@@ -321,6 +323,26 @@ fn command_round_trip() {
             commander: None,
         },
         Order::CancelOrders { army },
+        Order::Assign {
+            divisions: vec![DivisionId(3), DivisionId(1)],
+            to: Membership::Corps(army),
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(9)],
+            to: Membership::New,
+        },
+        Order::Assign {
+            divisions: vec![],
+            to: Membership::Independent,
+        },
+        Order::MoveNext {
+            division: DivisionId(6),
+            destination: p(0),
+        },
+        Order::MoveArmyNext {
+            army,
+            destination: p(7),
+        },
     ];
     let mut encoder = Encoder::new();
     for order in &orders {

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use sim::{
-    ArmyId, CommanderId, Faction, FactionId, InitialArmy, InitialDivision, ProvinceId, UnitTypeId,
-    World,
+    Army, ArmyId, CommanderId, Faction, FactionId, InitialArmy, InitialDivision, ProvinceId,
+    UnitTypeId, World,
 };
 
 use crate::LoadError;
@@ -82,6 +82,17 @@ pub(crate) fn build(
             name: a.name.clone(),
             commander,
         });
+    }
+    for (index, faction) in world.factions.iter().enumerate() {
+        let id = FactionId::from_index(index);
+        let count = world.armies.iter().filter(|a| a.faction == id).count();
+        if count > Army::MAX_CORPS {
+            return Err(LoadError::invalid(format!(
+                "faction {:?} has {count} armies, more than {}",
+                faction.key,
+                Army::MAX_CORPS
+            )));
+        }
     }
     // 한 진영의 군들이 같은 지휘관을 함께 둘 수 없다(SetCommander가 지키는 것과 같다).
     for (i, a) in world.armies.iter().enumerate() {

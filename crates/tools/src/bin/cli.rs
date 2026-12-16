@@ -353,6 +353,7 @@ async fn main() -> anyhow::Result<()> {
                     cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
                         division_id: arg(1).parse().unwrap_or(0),
                         destination,
+                        append: false,
                     })),
                 })
             }

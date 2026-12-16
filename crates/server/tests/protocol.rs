@@ -174,6 +174,7 @@ fn move_order(seq: u32, division: u32, destination: u32) -> Message {
         cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
             division_id: division,
             destination,
+            append: false,
         })),
     }))
 }

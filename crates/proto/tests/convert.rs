@@ -16,8 +16,8 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Halt, Mission, Order, ProvinceId, Shortage, Task,
-    UnitTypeId, Wait,
+    ArmyId, CommanderId, DivisionId, FactionId, Halt, Membership, Mission, Order, ProvinceId,
+    Shortage, Task, UnitTypeId, Wait,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -36,6 +36,7 @@ fn division(id: u32, own: bool) -> DivisionView {
         retreating: true,
         own: own.then(|| OwnDetails {
             path: vec![ProvinceId(7), ProvinceId(8)],
+            waypoints: vec![ProvinceId(10), ProvinceId(0)],
             progress: 9,
             supply: 10,
             shortage: Some(if id.is_multiple_of(2) {
@@ -67,6 +68,7 @@ fn army(id: u32, wait: Option<Wait>) -> ArmyView {
         dissolved: id == 34,
         parent: (id == 32).then_some(ArmyId(33)),
         destination: (id == 32).then_some(p(0)),
+        waypoints: vec![p(14), p(0)],
         pins: vec![(p(21), ArmyId(22))],
         sectors: vec![(p(0), ArmyId(24)), (p(21), ArmyId(25))],
         sweep_lost: id == 33,
@@ -226,6 +228,7 @@ fn a_move_order_comes_off_the_wire() {
         cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
             division_id: 2,
             destination: 3,
+            append: false,
         })),
     };
     assert_eq!(
@@ -315,6 +318,26 @@ fn operation_orders_survive_the_wire() {
             commander: None,
         },
         Order::CancelOrders { army: ArmyId(15) },
+        Order::MoveNext {
+            division: DivisionId(17),
+            destination: p(18),
+        },
+        Order::MoveArmyNext {
+            army: ArmyId(19),
+            destination: p(20),
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(21), DivisionId(22)],
+            to: Membership::Corps(ArmyId(16)),
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(23)],
+            to: Membership::New,
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(24)],
+            to: Membership::Independent,
+        },
     ];
     for order in orders {
         let command = pb::Command {
@@ -390,6 +413,16 @@ fn malformed_operation_orders_are_refused() {
         })),
     };
     assert_eq!(order_from_message(&commander), None);
+    // 새 군단을 만들면서 있는 군단을 가리킬 수는 없다.
+    let both = pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids: vec![1],
+            army_id: 1,
+            new_corps: true,
+        })),
+    };
+    assert_eq!(order_from_message(&both), None);
 }
 
 /// 서버가 보내는 거부 번호와 대기 사유를 클라이언트가 같은 이름으로 읽어야 한다.

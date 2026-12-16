@@ -245,20 +245,21 @@ fn spends_planning(provinces: &[ProvinceState], d: &Division) -> bool {
 pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScratch) {
     let rules = &world.rules.operations;
     for division in &mut state.divisions {
-        let Some(index) = division.army.and_then(ArmyId::index) else {
-            continue;
-        };
+        // 군단에 들지 않은 사단은 쌓지 못하지만, 군단에서 쌓아 온 것은 똑같이 쓴다.
+        let army = division.army.and_then(ArmyId::index);
         if !division.is_alive() {
             continue;
         }
         let effects = scratch.effects_of(division);
         let mut planning = i64::from(division.planning);
         let waiting = division.assignment == Assignment::Hold
-            && Army::effective(&state.armies, index).is_some_and(|army| {
-                army.queue
-                    .iter()
-                    .any(|mission| matches!(mission, Mission::Occupy(_)))
-            })
+            && army
+                .and_then(|index| Army::effective(&state.armies, index))
+                .is_some_and(|army| {
+                    army.queue
+                        .iter()
+                        .any(|mission| matches!(mission, Mission::Occupy(_)))
+                })
             && division.post == Some(division.location)
             && division.path.is_empty()
             && !division.retreating

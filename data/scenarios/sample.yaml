@@ -12,8 +12,8 @@ factions:
 
 # Army IDs are assigned in this order, starting at 1. The commander is optional.
 armies:
-  - {id: a1, faction: azure,   name: 1st Army}
-  - {id: c1, faction: crimson, name: 11th Army, commander: planner}
+  - {id: a1, faction: azure,   name: 1st Corps}
+  - {id: c1, faction: crimson, name: 1st Corps, commander: planner}
 
 # Division IDs are assigned in this order, starting at 1. The army is optional.
 divisions:

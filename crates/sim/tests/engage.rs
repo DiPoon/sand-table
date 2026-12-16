@@ -7,8 +7,8 @@ use sim::testkit::{
     Script, add_army, add_division, armor, grid, sample_commanders, without_products,
 };
 use sim::{
-    ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Order, ProvinceId,
-    Role, SplitMix64, State, Task, Wait, World,
+    ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Membership, Order,
+    ProvinceId, Role, SplitMix64, State, Task, Wait, World,
 };
 
 const A: ArmyId = ArmyId(1);
@@ -911,7 +911,11 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         let order = match roll(11) {
             0 => Order::Stop { army },
             1 => Order::CancelOrders { army },
-            2 => Order::MoveArmy {
+            2 if roll(3) == 0 => Order::MoveArmy {
+                army,
+                destination: point,
+            },
+            2 => Order::MoveArmyNext {
                 army,
                 destination: point,
             },
@@ -948,6 +952,20 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         }
     }
     for d in &state.divisions {
+        if roll(900) == 0 {
+            let corps = |a: &&sim::Army| a.faction == d.faction && !a.field && !a.dissolved;
+            let corps: Vec<_> = state.armies.iter().filter(corps).map(|a| a.id).collect();
+            let to = match roll(6) {
+                0 => Membership::Independent,
+                1 if corps.len() < sim::Army::MAX_CORPS => Membership::New,
+                _ => Membership::Corps(corps[roll(corps.len())]),
+            };
+            let divisions = vec![d.id];
+            out.push(Command {
+                faction: d.faction,
+                order: Order::Assign { divisions, to },
+            });
+        }
         if roll(300) == 0 {
             out.push(Command {
                 faction: d.faction,
@@ -956,6 +974,15 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                     destination: ProvinceId::from_index(roll(world.provinces.len())),
                 },
             });
+            for _ in 0..roll(4) {
+                out.push(Command {
+                    faction: d.faction,
+                    order: Order::MoveNext {
+                        division: d.id,
+                        destination: ProvinceId::from_index(roll(world.provinces.len())),
+                    },
+                });
+            }
         }
     }
     out

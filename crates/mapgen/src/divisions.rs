@@ -2,6 +2,8 @@
 //! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶는다
 //! (operations-plan.md §5.1).
 
+use sim::ordinal;
+
 use crate::map::{Army, Division, Map, Unit};
 
 /// 진영마다 국경에 서는 사단(보병과 돌파)의 수.
@@ -30,7 +32,7 @@ pub(crate) fn divisions(map: &mut Map) {
             map.armies.push(Army {
                 key: format!("a{}", first_army + k + 1),
                 faction: f,
-                name: format!("{} Army", ordinal(k + 1)),
+                name: format!("{} Corps", ordinal(k + 1)),
             });
         }
         // 국경: 이 진영의 것이 아닌 프로빈스(다른 진영의 육지, 바다, 호수)와 간선으로 이어진
@@ -107,37 +109,5 @@ pub(crate) fn divisions(map: &mut Map) {
                 army: first_army + k * ARMIES_EACH / ARMOR_EACH,
             });
         }
-    }
-}
-
-/// 영어 서수: 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st.
-fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ordinals() {
-        let got: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111, 112]
-            .into_iter()
-            .map(ordinal)
-            .collect();
-        assert_eq!(
-            got,
-            [
-                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st",
-                "111th", "112th"
-            ]
-        );
     }
 }

@@ -69,16 +69,17 @@ pub mod testkit;
 
 pub use check::InvalidState;
 pub use codec::{DecodeError, Decoder, Encoder, Hash};
-pub use command::{Command, Death, Order, RejectReason, Rejection, StepResult};
+pub use command::{Command, Death, Membership, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;
 pub use front::line_up;
 pub use id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 pub use objectives::{DestroyKind, Mission, Task};
+pub use orders::ordinal;
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{
-    Army, Assignment, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, Shortage,
-    State, Wait,
+    Army, Assignment, Division, Entry, FactionState, Halt, MAX_WAYPOINTS, ProvinceState, Rail,
+    Role, Shortage, State, Wait,
 };
 pub use world::{
     Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,

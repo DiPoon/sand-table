@@ -41,6 +41,7 @@ message Command {
     DisbandField disband_field = 23;
     AttachCorps attach_corps = 24;
     AssignSector assign_sector = 25;
+    AssignDivisions assign_divisions = 26;
   }
   reserved 11 to 14;
 }
@@ -48,6 +49,7 @@ message Command {
 message MoveDivision {
   uint32 division_id = 1;
   uint32 destination = 2; // province ID
+  bool append = 3; // go there after the orders already given, instead of replacing them
 }
 
 // Player input. Front and destroy take one clicked province.
@@ -80,6 +82,7 @@ message StopOperations {
 message MoveArmy {
   uint32 army_id = 1;
   uint32 destination = 2;
+  bool append = 3; // as in MoveDivision
 }
 
 message CreateField {
@@ -99,6 +102,13 @@ message AssignSector {
   uint32 army_id = 1; // field army
   uint32 province = 2; // friendly province of the current border
   uint32 corps = 3; // 0 to restore automatic assignment
+}
+
+// Change the corps of divisions. IDs that are not living divisions of the player are skipped.
+message AssignDivisions {
+  repeated uint32 division_ids = 1;
+  uint32 army_id = 2; // corps to join, 0 = none
+  bool new_corps = 3; // found a corps for them instead; army_id must be 0
 }
 
 message QueueOrder {
@@ -298,6 +308,7 @@ message DivisionView {
   // control. Absent at home, so province 0 is not mistaken for "none".
   optional uint32 entered_from = 19;
   Shortage shortage = 20;
+  repeated uint32 waypoints = 21; // provinces to go to, in turn, after the end of the path
 }
 
 // Why a division did not get all the products it needed.
@@ -376,6 +387,7 @@ message ArmyView {
   bool sweep_lost = 22;
   uint64 last_order_id = 23; // never reset on clear or field slot reuse
   repeated uint64 order_ids = 24; // one per queue entry in the same order
+  repeated uint32 waypoints = 25; // provinces to go to, in turn, after the destination
 }
 
 message Snapshot {
@@ -444,6 +456,7 @@ enum RejectReason {
   REJECT_REASON_INVALID_FORMATION = 17;
   REJECT_REASON_STALE_ORDER = 18;
   REJECT_REASON_TARGET_CHANGED = 19;
+  REJECT_REASON_CORPS_FULL = 20;
 }
 
 message CommandResult {

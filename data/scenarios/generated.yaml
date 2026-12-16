@@ -74,12 +74,12 @@ factions:
 
 # Army IDs are assigned in this order, starting at 1.
 armies:
-  - {id: a1, faction: starerkbom, name: "1st Army"}
-  - {id: a2, faction: starerkbom, name: "2nd Army"}
-  - {id: a3, faction: starerkbom, name: "3rd Army"}
-  - {id: a4, faction: sotirkvale, name: "1st Army"}
-  - {id: a5, faction: sotirkvale, name: "2nd Army"}
-  - {id: a6, faction: sotirkvale, name: "3rd Army"}
+  - {id: a1, faction: starerkbom, name: "1st Corps"}
+  - {id: a2, faction: starerkbom, name: "2nd Corps"}
+  - {id: a3, faction: starerkbom, name: "3rd Corps"}
+  - {id: a4, faction: sotirkvale, name: "1st Corps"}
+  - {id: a5, faction: sotirkvale, name: "2nd Corps"}
+  - {id: a6, faction: sotirkvale, name: "3rd Corps"}
 
 # Division IDs are assigned in this order, starting at 1.
 divisions:

@@ -13,6 +13,9 @@ use crate::objectives::Mission;
 use crate::precedence::Claims;
 use crate::world::World;
 
+/// 우클릭으로 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
+pub const MAX_WAYPOINTS: usize = 8;
+
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
 /// 전투에 참가하지 않으면 `Option<Role>`의 `None`이다.
@@ -98,6 +101,9 @@ pub struct Division {
     ///
     /// 도착할 때마다 맨 앞을 빼므로 앞에서 빼는 일이 싼 `VecDeque`(양쪽 끝 큐)를 쓴다.
     pub path: VecDeque<ProvinceId>,
+    /// 지금 가는 곳 다음에 차례로 갈 곳. 직접 받은 명령에만 쌓이고, 후퇴하면 지워진다. 길은
+    /// 그리로 떠날 때 찾는다.
+    pub waypoints: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도. 간선 비용과 같은 단위(km × ‰)다.
     pub progress: i64,
     /// 속한 군. 군에 들지 않았으면 `None`이다.
@@ -203,7 +209,7 @@ pub struct Army {
     pub commander: Option<CommanderId>,
     /// 야전군인가.
     pub field: bool,
-    /// 해체된 야전군 자리. 같은 진영이 다시 쓸 수 있다.
+    /// 해체된 야전군이나 아직 쓰지 않은 자리. 같은 진영이 쓸 수 있다.
     pub dissolved: bool,
     /// 군단의 상위 야전군.
     pub parent: Option<ArmyId>,
@@ -223,6 +229,8 @@ pub struct Army {
     pub wait: Option<Wait>,
     /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
     pub destination: Option<ProvinceId>,
+    /// 집결지에 다 모인 다음에 차례로 갈 곳.
+    pub waypoints: Vec<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
     /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
@@ -232,6 +240,38 @@ pub struct Army {
 }
 
 impl Army {
+    /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
+    pub const MAX_CORPS: usize = 9;
+
+    /// 판 중에 만드는 조직의 칸 번호. 시나리오의 군단들 뒤로 진영마다 자리가 정해져 있다:
+    /// 진영을 차례로 돌며 첫 야전군의 자리, 첫 새 군단의 자리, 둘째 야전군의 자리, …다.
+    ///
+    /// 만든 순서대로 번호를 주면 자기 조직의 번호에서 상대가 몇 개를 만들었는지 드러난다.
+    pub(crate) fn slot(world: &World, faction: FactionId, field: bool, nth: usize) -> usize {
+        let round = 2 * nth + usize::from(!field);
+        world.armies.len() + round * world.factions.len() + faction.index()
+    }
+
+    /// 칸 번호에 올 조직의 진영과, 야전군인가. [`Army::slot`]의 반대다.
+    pub(crate) fn slot_owner(world: &World, index: usize) -> (FactionId, bool) {
+        match index.checked_sub(world.armies.len()) {
+            None => (world.armies[index].faction, false),
+            Some(slot) => {
+                let factions = world.factions.len();
+                let field = (slot / factions).is_multiple_of(2);
+                (FactionId::from_index(slot % factions), field)
+            }
+        }
+    }
+
+    /// 아직 쓰지 않은 자리. 이름이 비어 있어 뷰에서도 숨긴다.
+    pub(crate) fn vacant(world: &World, index: usize) -> Self {
+        let (faction, field) = Self::slot_owner(world, index);
+        let mut army = Self::new(ArmyId::from_index(index), faction, String::new(), field);
+        army.dissolved = true;
+        army
+    }
+
     pub(crate) fn new(id: ArmyId, faction: FactionId, name: String, field: bool) -> Self {
         Self {
             id,
@@ -249,6 +289,7 @@ impl Army {
             running: false,
             wait: None,
             destination: None,
+            waypoints: Vec::new(),
             pins: Vec::new(),
             sectors: Vec::new(),
             sweep_lost: false,
@@ -294,6 +335,7 @@ impl Army {
 
     pub(crate) fn clear(&mut self) {
         self.destination = None;
+        self.waypoints.clear();
         self.queue.clear();
         self.order_ids.clear();
         self.running = false;

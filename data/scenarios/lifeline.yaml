@@ -20,8 +20,8 @@ factions:
        c08, c09, c10, c11, c12, c13, c14]
 
 armies:
-  - {id: a1, faction: azure,   name: 1st Army}
-  - {id: c1, faction: crimson, name: 11th Army}
+  - {id: a1, faction: azure,   name: 1st Corps}
+  - {id: c1, faction: crimson, name: 1st Corps}
 
 divisions:
   - {faction: azure,   type: infantry,     name: 1st Infantry,      at: a07, army: a1}

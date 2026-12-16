@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, FactionId, Halt, Mission, Order, ProvinceId, State,
-    Task, UnitTypeId, World,
+    ArmyId, Command, Death, DivisionId, Engine, FactionId, Halt, Membership, Mission, Order,
+    ProvinceId, State, Task, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -368,6 +368,7 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
         retreating: false,
         own: own.then(|| OwnDetails {
             path: Vec::new(),
+            waypoints: Vec::new(),
             progress: 0,
             supply: 0,
             shortage: None,
@@ -508,6 +509,39 @@ fn a_death_out_of_sight_is_not_revealed() {
         let got: Vec<RemoveReason> = delta.removed.iter().map(|r| r.reason).collect();
         assert_eq!(got, want, "{name}");
     }
+}
+
+/// 상대는 사단의 소속이 바뀐 것도, 군단이 늘어난 것도 모른다.
+#[test]
+fn a_transfer_is_not_sent_to_the_other_faction() {
+    let mut world = grid(2, 1, 2, 0);
+    for (faction, at) in [(0, 0), (1, 1)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let views = |engine: &Engine, state: &State| {
+        [ids[0], ids[1]].map(|f| View::build(engine.world(), state, f))
+    };
+    let before = views(&engine, &state);
+    let transfer = Command {
+        faction: ids[0],
+        order: Order::Assign {
+            divisions: vec![DivisionId(1)],
+            to: Membership::New,
+        },
+    };
+    assert!(engine.step(&mut state, &[transfer]).rejections.is_empty());
+    let after = views(&engine, &state);
+    let [ours, theirs] = [0, 1].map(|i| Delta::between(&before[i], &after[i], &[]));
+    assert_eq!(ours.divisions.len(), 1);
+    assert_eq!(
+        ours.divisions[0].own.as_ref().unwrap().army,
+        Some(ours.armies[0].id)
+    );
+    assert!(before[1].divisions.iter().any(|d| d.id == DivisionId(1)));
+    assert!(theirs.divisions.is_empty() && theirs.armies.is_empty());
 }
 
 #[test]

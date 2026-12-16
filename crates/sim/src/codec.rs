@@ -18,7 +18,7 @@ use core::fmt;
 
 use sha2::{Digest, Sha256};
 
-use crate::command::{Command, Order};
+use crate::command::{Command, Membership, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::state::{
     Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
@@ -618,15 +618,15 @@ impl State {
                 flow: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 69바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 1 + 4 + 8 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
-        let division_count = d.read_len(69)?;
+        // 사단 하나는 적어도 73바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 1 + 4 + 8 + 4 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
+        let division_count = d.read_len(73)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 조직의 가변 필드를 제외한 최소 크기는 46바이트다.
-        let army_count = d.read_len(46)?;
+        // 조직의 가변 필드를 제외한 최소 크기는 50바이트다.
+        let army_count = d.read_len(50)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -672,6 +672,7 @@ impl Division {
             role,
             entry,
             path,
+            waypoints,
             progress,
             army,
             post,
@@ -696,6 +697,7 @@ impl Division {
         for province in path {
             encoder.u32(province.0);
         }
+        encode_line(encoder, waypoints);
         encoder.i64(*progress);
         encoder.u32(army_code(*army));
         encoder.bool(post.is_some());
@@ -731,6 +733,7 @@ impl Division {
         for _ in 0..path_len {
             path.push_back(ProvinceId(d.u32()?));
         }
+        let waypoints = decode_line(d)?;
         let progress = d.i64()?;
         let army = decode_army(d.u32()?);
         let has_post = d.bool()?;
@@ -756,6 +759,7 @@ impl Division {
             role,
             entry,
             path,
+            waypoints,
             progress,
             army,
             post,
@@ -783,6 +787,7 @@ impl Army {
             running,
             wait,
             destination,
+            waypoints,
             pins,
             sectors,
             sweep_lost,
@@ -809,6 +814,7 @@ impl Army {
         e.u8(wait_code(*wait));
         e.bool(destination.is_some());
         e.u32(destination.map_or(0, |p| p.0));
+        encode_line(e, waypoints);
         for split in [pins, sectors] {
             e.write_len(split.len());
             for (p, corps) in split {
@@ -848,6 +854,7 @@ impl Army {
                 (false, 0) => None,
                 _ => return Err(DecodeError::Invalid("army destination")),
             },
+            waypoints: decode_line(d)?,
             pins: split(d)?,
             sectors: split(d)?,
             sweep_lost: d.bool()?,
@@ -865,6 +872,10 @@ impl Command {
         encoder.u8(order.kind());
         match order {
             Order::Move {
+                division,
+                destination,
+            }
+            | Order::MoveNext {
                 division,
                 destination,
             } => {
@@ -894,7 +905,7 @@ impl Command {
             | Order::Stop { army }
             | Order::CreateField { army }
             | Order::DisbandField { army } => encoder.u32(army.0),
-            Order::MoveArmy { army, destination } => {
+            Order::MoveArmy { army, destination } | Order::MoveArmyNext { army, destination } => {
                 encoder.u32(army.0);
                 encoder.u32(destination.0);
             }
@@ -910,6 +921,19 @@ impl Command {
                 encoder.u32(army.0);
                 encoder.u32(province.0);
                 encoder.u32(army_code(*corps));
+            }
+            Order::Assign { divisions, to } => {
+                encoder.write_len(divisions.len());
+                for division in divisions {
+                    encoder.u32(division.0);
+                }
+                let (kind, army) = match to {
+                    Membership::Independent => (0, 0),
+                    Membership::Corps(army) => (1, army.0),
+                    Membership::New => (2, 0),
+                };
+                encoder.u8(kind);
+                encoder.u32(army);
             }
         }
     }
@@ -963,6 +987,25 @@ impl Command {
                 army: ArmyId(d.u32()?),
                 province: ProvinceId(d.u32()?),
                 corps: decode_army(d.u32()?),
+            },
+            13 => Order::Assign {
+                divisions: (0..d.read_len(4)?)
+                    .map(|_| Ok(DivisionId(d.u32()?)))
+                    .collect::<Result<_, DecodeError>>()?,
+                to: match (d.u8()?, d.u32()?) {
+                    (0, 0) => Membership::Independent,
+                    (1, army) => Membership::Corps(ArmyId(army)),
+                    (2, 0) => Membership::New,
+                    _ => return Err(DecodeError::Invalid("membership")),
+                },
+            },
+            14 => Order::MoveNext {
+                division: DivisionId(d.u32()?),
+                destination: ProvinceId(d.u32()?),
+            },
+            15 => Order::MoveArmyNext {
+                army: ArmyId(d.u32()?),
+                destination: ProvinceId(d.u32()?),
             },
             _ => return Err(DecodeError::Invalid("command kind")),
         };

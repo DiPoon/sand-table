@@ -12,8 +12,8 @@ use std::fmt;
 
 use sim::{
     ArmyId, Commander, CommanderId, DestroyKind, DivisionId, EconomyRules, Edge, Faction,
-    FactionId, Halt, Mission, Order, Province, ProvinceId, River, Shortage, Task, Terrain,
-    UnitType, UnitTypeId, Wait, World,
+    FactionId, Halt, Membership, Mission, Order, Province, ProvinceId, River, Shortage, Task,
+    Terrain, UnitType, UnitTypeId, Wait, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -339,6 +339,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         dissolved,
         parent,
         destination,
+        waypoints,
         pins,
         sectors,
         sweep_lost,
@@ -357,6 +358,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         dissolved: *dissolved,
         parent: parent.map_or(0, |a| a.0),
         destination: destination.map(|p| p.0),
+        waypoints: ids(waypoints),
         pins: sector_messages(pins),
         sectors: sector_messages(sectors),
         sweep_lost: *sweep_lost,
@@ -531,30 +533,44 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, shortage, army, post, planning, halt, entered_from) = match own {
-        Some(OwnDetails {
-            path,
-            progress,
-            supply,
-            shortage,
-            army,
-            post,
-            planning,
-            halt,
-            entered_from,
-        }) => (
-            ids(path),
-            *progress,
-            *supply,
-            *shortage,
-            *army,
-            *post,
-            *planning,
-            *halt,
-            *entered_from,
-        ),
-        None => (Vec::new(), 0, 0, None, None, None, 0, None, None),
-    };
+    let (path, waypoints, progress, supply, shortage, army, post, planning, halt, entered_from) =
+        match own {
+            Some(OwnDetails {
+                path,
+                waypoints,
+                progress,
+                supply,
+                shortage,
+                army,
+                post,
+                planning,
+                halt,
+                entered_from,
+            }) => (
+                ids(path),
+                ids(waypoints),
+                *progress,
+                *supply,
+                *shortage,
+                *army,
+                *post,
+                *planning,
+                *halt,
+                *entered_from,
+            ),
+            None => (
+                Vec::new(),
+                Vec::new(),
+                0,
+                0,
+                None,
+                None,
+                None,
+                0,
+                None,
+                None,
+            ),
+        };
     pb::DivisionView {
         id: id.0,
         faction: u32::from(faction.get()),
@@ -566,6 +582,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         retreating: *retreating,
         own: own.is_some(),
         path,
+        waypoints,
         progress,
         supply,
         army: army.map_or(0, |a| a.0),
@@ -687,10 +704,22 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::MoveDivision(pb::MoveDivision {
             division_id,
             destination,
-        }) => Order::Move {
-            division: DivisionId(*division_id),
-            destination: ProvinceId(*destination),
-        },
+            append,
+        }) => {
+            let division = DivisionId(*division_id);
+            let destination = ProvinceId(*destination);
+            if *append {
+                Order::MoveNext {
+                    division,
+                    destination,
+                }
+            } else {
+                Order::Move {
+                    division,
+                    destination,
+                }
+            }
+        }
         Cmd::QueueOrder(pb::QueueOrder {
             army_id,
             order_id,
@@ -718,10 +747,15 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::MoveArmy(pb::MoveArmy {
             army_id,
             destination,
-        }) => Order::MoveArmy {
-            army: ArmyId(*army_id),
-            destination: ProvinceId(*destination),
-        },
+            append,
+        }) => {
+            let (army, destination) = (ArmyId(*army_id), ProvinceId(*destination));
+            if *append {
+                Order::MoveArmyNext { army, destination }
+            } else {
+                Order::MoveArmy { army, destination }
+            }
+        }
         Cmd::CreateField(pb::CreateField { army_id }) => Order::CreateField {
             army: ArmyId(*army_id),
         },
@@ -740,6 +774,19 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             army: ArmyId(*army_id),
             province: ProvinceId(*province),
             corps: (*corps != 0).then_some(ArmyId(*corps)),
+        },
+        Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids,
+            army_id,
+            new_corps,
+        }) => Order::Assign {
+            divisions: division_ids.iter().copied().map(DivisionId).collect(),
+            to: match (*new_corps, *army_id) {
+                (true, 0) => Membership::New,
+                (true, _) => return None,
+                (false, 0) => Membership::Independent,
+                (false, army) => Membership::Corps(ArmyId(army)),
+            },
         },
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
@@ -762,6 +809,15 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         } => Cmd::MoveDivision(pb::MoveDivision {
             division_id: division.0,
             destination: destination.0,
+            append: false,
+        }),
+        Order::MoveNext {
+            division,
+            destination,
+        } => Cmd::MoveDivision(pb::MoveDivision {
+            division_id: division.0,
+            destination: destination.0,
+            append: true,
         }),
         Order::Queue {
             army,
@@ -786,6 +842,12 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::MoveArmy { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
             army_id: army.0,
             destination: destination.0,
+            append: false,
+        }),
+        Order::MoveArmyNext { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
+            army_id: army.0,
+            destination: destination.0,
+            append: true,
         }),
         Order::CreateField { army } => Cmd::CreateField(pb::CreateField { army_id: army.0 }),
         Order::DisbandField { army } => Cmd::DisbandField(pb::DisbandField { army_id: army.0 }),
@@ -801,6 +863,14 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             army_id: army.0,
             province: province.0,
             corps: corps.map_or(0, |c| c.0),
+        }),
+        Order::Assign { divisions, to } => Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids: divisions.iter().map(|d| d.0).collect(),
+            army_id: match to {
+                Membership::Corps(army) => army.0,
+                Membership::Independent | Membership::New => 0,
+            },
+            new_corps: *to == Membership::New,
         }),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
@@ -898,6 +968,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating,
         own,
         path,
+        waypoints,
         progress,
         supply,
         army,
@@ -921,6 +992,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating: *retreating,
         own: own.then(|| OwnDetails {
             path: provinces(path),
+            waypoints: provinces(waypoints),
             progress: *progress,
             supply: *supply,
             shortage,
@@ -943,6 +1015,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         dissolved,
         parent,
         destination,
+        waypoints,
         pins,
         sectors,
         sweep_lost,
@@ -969,6 +1042,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         dissolved: *dissolved,
         parent: (*parent != 0).then_some(ArmyId(*parent)),
         destination: destination.map(ProvinceId),
+        waypoints: provinces(waypoints),
         pins: sectors_from_messages(pins)?,
         sectors: sectors_from_messages(sectors)?,
         sweep_lost: *sweep_lost,

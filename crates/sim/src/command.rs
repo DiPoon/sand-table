@@ -30,6 +30,14 @@ pub enum Order {
         /// 목적지.
         destination: ProvinceId,
     },
+    /// 지금 가는 곳 다음에 들를 곳을 더한다(rules.md §1). 직접 받은 명령이 없는 사단이면
+    /// [`Order::Move`]와 같다.
+    MoveNext {
+        /// 보낼 사단.
+        division: DivisionId,
+        /// 다음 목적지.
+        destination: ProvinceId,
+    },
     /// 명령 하나를 목록 끝에 등록한다.
     Queue {
         /// 군단.
@@ -58,6 +66,13 @@ pub enum Order {
         /// 지휘 조직.
         army: ArmyId,
         /// 이동할 칸.
+        destination: ProvinceId,
+    },
+    /// 집결지에 다 모인 다음에 갈 곳을 더한다. 집결 중이 아니면 [`Order::MoveArmy`]와 같다.
+    MoveArmyNext {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 다음 집결지.
         destination: ProvinceId,
     },
     /// 소속 군단 하나로 야전군을 만든다.
@@ -103,6 +118,25 @@ pub enum Order {
         /// 군.
         army: ArmyId,
     },
+    /// 사단들의 소속을 바꾼다. 목록에서 자기 사단이 아닌 번호(그 사이에 소멸한 것도)는
+    /// 건너뛴다.
+    Assign {
+        /// 옮길 사단.
+        divisions: Vec<DivisionId>,
+        /// 갈 곳.
+        to: Membership,
+    },
+}
+
+/// 사단이 들어갈 곳.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Membership {
+    /// 어느 군단에도 들지 않는다.
+    Independent,
+    /// 있는 군단.
+    Corps(ArmyId),
+    /// 이 명령으로 새로 만드는 군단.
+    New,
 }
 
 impl Order {
@@ -121,16 +155,30 @@ impl Order {
             Self::DisbandField { .. } => 10,
             Self::AttachCorps { .. } => 11,
             Self::AssignSector { .. } => 12,
+            Self::Assign { .. } => 13,
+            Self::MoveNext { .. } => 14,
+            Self::MoveArmyNext { .. } => 15,
         }
     }
 
-    /// 조직에 내린 명령이면 그 번호를 돌려준다.
+    /// 군단이나 야전군의 명령과 편성을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증하고,
+    /// 다시 접속한 화면에도 적용 전까지 알려 준다.
+    pub fn organizes(&self) -> bool {
+        !matches!(self, Self::Move { .. } | Self::MoveNext { .. })
+    }
+
+    /// 이미 있는 조직을 가리키는 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
-            Self::Move { .. } => None,
+            Self::Move { .. } | Self::MoveNext { .. } => None,
+            Self::Assign { to, .. } => match to {
+                Membership::Corps(army) => Some(*army),
+                Membership::Independent | Membership::New => None,
+            },
             Self::Queue { army, .. }
             | Self::Replace { army, .. }
             | Self::MoveArmy { army, .. }
+            | Self::MoveArmyNext { army, .. }
             | Self::CreateField { army }
             | Self::DisbandField { army }
             | Self::AttachCorps { army, .. }
@@ -168,7 +216,7 @@ pub enum RejectReason {
     UnknownCommander,
     /// 유효한 작전 대상을 지정하지 않았다.
     InvalidTarget,
-    /// 조직별 후속 예약 한도에 닿았다.
+    /// 후속 예약의 한도에 닿았다. 조직의 작전이나 우클릭으로 쌓은 목적지다.
     PlanFull,
     /// 수행하거나 수정할 작전이 없다.
     NoObjective,
@@ -180,6 +228,8 @@ pub enum RejectReason {
     StaleOrder,
     /// 섬멸을 지정할 때와 유형 또는 영역이 달라졌다.
     TargetChanged,
+    /// 진영의 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
+    CorpsFull,
 }
 
 impl RejectReason {
@@ -203,6 +253,7 @@ impl RejectReason {
             Self::InvalidFormation => 17,
             Self::StaleOrder => 18,
             Self::TargetChanged => 19,
+            Self::CorpsFull => 20,
         }
     }
 }
@@ -227,6 +278,7 @@ impl fmt::Display for RejectReason {
             Self::InvalidFormation => "INVALID_FORMATION",
             Self::StaleOrder => "STALE_ORDER",
             Self::TargetChanged => "TARGET_CHANGED",
+            Self::CorpsFull => "CORPS_FULL",
         };
         f.write_str(text)
     }
