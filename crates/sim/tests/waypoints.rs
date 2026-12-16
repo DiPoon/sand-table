@@ -310,10 +310,10 @@ fn the_queue_is_checked() {
     }
     let mut g = Game::new(world);
     let full = [RejectReason::PlanFull];
-    for (first, next) in [
-        (go(1, 1), then as fn(u32, u32) -> Order),
-        (gather(A, 1), |_, to| then_gather(A, to)),
-    ] {
+    let next_of_army = |_, to| then_gather(A, to);
+    type Next = fn(u32, u32) -> Order;
+    let cases: [(Order, Next); 2] = [(go(1, 1), then), (gather(A, 1), next_of_army)];
+    for (first, next) in cases {
         g.step(&[first]);
         assert_eq!(g.try_step(&[next(1, 3)]), [RejectReason::NoPath]);
         assert_eq!(g.try_step(&[next(1, 2)]), [RejectReason::NoPath]);
