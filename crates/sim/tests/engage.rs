@@ -589,7 +589,8 @@ fn scene_7_operations_run_through() {
 }
 
 /// 이슈 #38의 1. 쉬던 사단이 문턱까지 회복해도, 싸우고 있거나 걸어가고 있는 사단을 밀어내지
-/// 않는다.
+/// 않는다. 나선 사단의 조직력은 출발 문턱(균형 650) 아래로 둔다. 문턱 위이면 새로 나설 사단으로
+/// 다시 뽑혀, 자리를 지키는 규칙이 없어도 그대로 남기 때문이다.
 #[test]
 fn a_rested_division_does_not_push_out_the_one_that_fights() {
     for walking in [false, true] {
@@ -602,10 +603,13 @@ fn a_rested_division_does_not_push_out_the_one_that_fights() {
         assert_eq!(g.d(2).assignment, Assignment::Occupy);
         g.d_mut(1).org = 1000;
         for _ in 0..8 {
-            g.d_mut(2).org = 700;
+            g.d_mut(2).org = 400;
             g.step(&[]);
-            assert_eq!(g.d(2).assignment, Assignment::Occupy);
-            assert!(g.d(2).progress > 0 || g.d(2).location == p(3));
+            let d = g.d(2);
+            assert_eq!((d.assignment, d.post), (Assignment::Occupy, Some(p(3))));
+            // 걷던 사단은 계속 걷고, 싸우던 사단은 걸어 나오지 않는다.
+            assert_eq!(d.location, p(if walking { 2 } else { 3 }));
+            assert_eq!(d.progress > 0, walking);
             assert_eq!(g.d(1).assignment, Assignment::Hold);
         }
         assert_eq!(g.state.armies[0].wait, None);
