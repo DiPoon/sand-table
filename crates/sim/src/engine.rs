@@ -221,13 +221,7 @@ impl Engine {
         }
         let path = self
             .pathfinder
-            .find_direct(
-                &self.world,
-                &state.provinces,
-                faction,
-                d.location,
-                destination,
-            )
+            .find_direct(&self.world, &state.provinces, d, destination)
             .ok_or(RejectReason::NoPath)?;
         Ok(Accepted::Move {
             division: index,

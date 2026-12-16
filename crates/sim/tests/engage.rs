@@ -707,6 +707,50 @@ fn direct_orders_and_rallies_end_only_when_the_province_is_won() {
     }
 }
 
+/// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 되풀이해도 하던 싸움을 버리지 않는다.
+#[test]
+fn repeating_the_order_to_break_through_keeps_the_fight() {
+    // 위와 같은 판에서 처음부터 4를 목적지로 준다. 사단 직접 명령과 군단의 집결이 같다.
+    for rally in [false, true] {
+        let mut world = grid(5, 2, 2, 0);
+        world.initial_control.fill(Some(side(1)));
+        for mine in [0, 4, 5] {
+            world.initial_control[mine] = Some(side(0));
+        }
+        world.rules.attrition = 0;
+        world.unit_types[0].attack = 1;
+        add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 0, Some(A));
+        add_division(&mut world, 1, 1, None);
+        let order = if rally {
+            give(
+                0,
+                Order::MoveArmy {
+                    army: A,
+                    destination: p(4),
+                },
+            )
+        } else {
+            go(0, 1, 4)
+        };
+        let mut g = Game::new(world);
+        g.step(std::slice::from_ref(&order));
+        g.until("싸움", |s| s.provinces[1].in_battle);
+        for _ in 0..3 {
+            g.step(std::slice::from_ref(&order));
+            assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
+            assert_eq!(g.d(1).path, [2, 3, 4].map(p));
+        }
+        // 떠나온 칸을 누르면 물러나고, 물러나던 중의 되풀이는 물러남을 잇는다.
+        g.step(&[go(0, 1, 0)]);
+        g.step(&[go(0, 1, 0)]);
+        assert_eq!(
+            (g.d(1).progress, g.d(1).next_province()),
+            (8000, Some(p(0)))
+        );
+    }
+}
+
 /// 사단의 자리와 마지막으로 건넌 변.
 #[derive(Clone, Copy)]
 struct Track {
@@ -832,7 +876,7 @@ fn random_moves_never_swap_never_flip_a_defended_province() {
     tally.passes();
 }
 
-/// 군단과 야전군의 작전, 우클릭, 중지와 취소, 사단의 직접 이동을 섞은 무작위 명령.
+/// 군단과 야전군의 작전, 우클릭, 수정, 중지와 취소, 편성, 사단의 직접 이동을 섞은 무작위 명령.
 fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Command> {
     let mut out = Vec::new();
     let mut roll = |n: usize| {
@@ -856,7 +900,11 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
             1 => Some(Task::Front(point)),
             _ => Task::destroy(world, &control, faction, point),
         };
-        let order = match roll(8) {
+        let field = state
+            .armies
+            .iter()
+            .find(|f| f.field && !f.dissolved && f.faction == faction);
+        let order = match roll(11) {
             0 => Order::Stop { army },
             1 => Order::CancelOrders { army },
             2 => Order::MoveArmy {
@@ -864,7 +912,20 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 destination: point,
             },
             3 if a.field => Order::DisbandField { army },
-            3 => Order::CreateField { army },
+            3 if field.is_none() => Order::CreateField { army },
+            3 | 4 if !a.field => Order::AttachCorps {
+                army,
+                field: field.map(|f| f.id),
+            },
+            5 => Order::Start { army },
+            6 => match (task, a.order_ids.first()) {
+                (Some(task), Some(&order_id)) => Order::Replace {
+                    army,
+                    order_id,
+                    task,
+                },
+                _ => continue,
+            },
             _ => match task {
                 Some(task) => Order::Queue {
                     army,
@@ -874,11 +935,13 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 None => continue,
             },
         };
+        // 중지한 조직은 다음에 실행을 뽑을 때까지 멈춰 있다.
+        let start = matches!(order, Order::Queue { .. }) && a.wait != Some(Wait::Paused);
         out.push(Command { faction, order });
-        out.push(Command {
-            faction,
-            order: Order::Start { army },
-        });
+        if start {
+            let order = Order::Start { army };
+            out.push(Command { faction, order });
+        }
     }
     for d in &state.divisions {
         if roll(300) == 0 {
@@ -912,6 +975,7 @@ fn random_operations_never_swap_never_flip_a_defended_province() {
             }
         }
     }
+    let mut seen = [0; 3];
     for seed in 1..=8 {
         let mut rng = SplitMix64::new(seed);
         let mut g = Game::new(world.clone());
@@ -922,7 +986,17 @@ fn random_operations_never_swap_never_flip_a_defended_province() {
             let commands = random_orders(&mut rng, &world, &before);
             g.engine.step(&mut g.state, &commands);
             tally.watch(&world, &before, &g.state);
+            let armies = &g.state.armies;
+            let paused = |a: &&sim::Army| a.wait == Some(Wait::Paused);
+            seen[0] += armies.iter().filter(paused).count();
+            let pulling_out = |d: &&sim::Division| d.assignment == Assignment::Withdraw;
+            seen[1] += g.state.divisions.iter().filter(pulling_out).count();
+            let shared =
+                |f: &&sim::Army| armies.iter().filter(|a| a.parent == Some(f.id)).count() > 1;
+            seen[2] += armies.iter().filter(|f| f.running).filter(shared).count();
         }
     }
     tally.passes();
+    // 멈춘 조직, 스스로 물러나는 사단, 군단 여럿으로 싸우는 야전군이 있는 판이어야 한다.
+    assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
 }

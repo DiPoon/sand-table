@@ -15,8 +15,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use crate::id::{FactionId, ProvinceId};
-use crate::state::ProvinceState;
+use crate::id::ProvinceId;
+use crate::state::{Division, ProvinceState};
 use crate::world::World;
 
 /// 경로 찾기에 쓰는 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -60,19 +60,22 @@ impl Pathfinder {
     ///
     /// 적 칸에서 싸우는 사단은 아군 칸으로만 나올 수 있다(rules.md §1). 아군 땅의 길이 없으면
     /// 이웃한 아군 칸으로 먼저 빠져나와 돌아가는 길을 찾는다. 그런 길도 없으면 목적지는 싸우는
-    /// 칸의 너머에 있는 것이므로, 이겨서 지나가는 길을 받는다.
+    /// 칸의 너머에 있는 것이므로, 이겨서 지나가는 길을 받는다. 이미 그 목적지로 뚫고 가던
+    /// 중이면 같은 명령을 되풀이한 것이라, 빠져나오지 않고 계속 뚫는다.
     pub(crate) fn find_direct(
         &mut self,
         world: &World,
         provinces: &[ProvinceState],
-        faction: FactionId,
-        from: ProvinceId,
+        division: &Division,
         to: ProvinceId,
     ) -> Option<VecDeque<ProvinceId>> {
-        let ours = |p: ProvinceId| provinces[p.index()].controller == Some(faction);
+        let from = division.location;
+        let ours = |p: ProvinceId| provinces[p.index()].controller == Some(division.faction);
+        let breaking_through = division.path.back() == Some(&to)
+            && division.next_province().is_some_and(|next| !ours(next));
         self.find_within(world, from, to, ours)
             .or_else(|| {
-                (ours(to) && !ours(from))
+                (ours(to) && !ours(from) && !breaking_through)
                     .then(|| self.find_way_out(world, from, to, ours))
                     .flatten()
             })
