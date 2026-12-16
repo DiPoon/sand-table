@@ -63,7 +63,7 @@ pub struct Rules {
     pub impassable: BTreeSet<String>,
     /// 유닛 타입의 키.
     pub unit_types: BTreeSet<String>,
-    /// 생산 시설과 철도의 가장 높은 레벨.
+    /// 시설마다 가장 높은 레벨.
     pub levels: Levels,
 }
 
@@ -72,6 +72,8 @@ pub struct Rules {
 pub struct Levels {
     /// 생산 시설.
     pub factory: usize,
+    /// 허브.
+    pub hub: usize,
     /// 철도.
     pub rail: usize,
 }
@@ -117,6 +119,7 @@ impl Rules {
             unit_types: world.unit_types.iter().map(|u| u.key.clone()).collect(),
             levels: Levels {
                 factory: world.rules.economy.factory_output.len(),
+                hub: world.rules.economy.hub_storage.len(),
                 rail: world.rules.economy.rail_capacity.len(),
             },
         }
@@ -142,6 +145,10 @@ impl Rules {
         let most = crate::economy::MAX_FACTORY;
         if self.levels.factory < usize::try_from(most).expect("작은 수") {
             return Err(GenerateError::MissingLevel("factory_output", most));
+        }
+        let most = crate::supply::MAX_HUB;
+        if self.levels.hub < usize::try_from(most).expect("작은 수") {
+            return Err(GenerateError::MissingLevel("hub_storage", most));
         }
         let most = crate::supply::MAX_RAIL;
         if self.levels.rail < usize::try_from(most).expect("작은 수") {

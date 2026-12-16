@@ -64,8 +64,8 @@ pub struct Province {
     pub state: Option<usize>,
     /// 승점. 주도에만 있다.
     pub victory_points: u32,
-    /// 보급 허브가 있는가. 있으면 레벨 1이다.
-    pub hub: bool,
+    /// 보급 허브의 레벨. 없으면 0이다.
+    pub hub: u32,
     /// 생산 시설의 레벨. 없으면 0이다. 주도에만 있다.
     pub factory: u32,
     /// 바다와 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은 아니다.

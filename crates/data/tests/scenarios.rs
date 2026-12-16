@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "d14823c40cffc9c599ada9101a8dc8931d7fe6a93c42c5f8cdea1db5acd84cbb"
+        "23b53fb427af1b113dd93b84acd9feecfbbbd269b29ce31d7f7bd6e313672fd9"
     );
 }
 

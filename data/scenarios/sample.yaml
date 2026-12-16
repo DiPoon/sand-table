@@ -1,6 +1,6 @@
 # Two fictional factions facing each other across the middle of the sample map.
 map: sample
-stock: 500                    # permille of their storage the hubs hold at the start
+stock: 250                    # permille of their storage the hubs hold at the start
 
 factions:
   - id: azure

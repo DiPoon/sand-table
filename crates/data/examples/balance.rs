@@ -1,6 +1,6 @@
 //! 사람 없이 판을 돌려 경제의 수치를 잰다(docs/economy.md §9). 검사가 아니라 재는 도구다.
 //!
-//! `cargo run --release -p data --example balance` (레포의 루트에서)
+//! `cargo run --release -p data --example balance [데이터 디렉토리]` (레포의 루트에서. 기본은 `data`)
 //!
 //! 생성 지도에서 1,200틱(배속 2로 10분)씩 시드 셋을 돌려 평균한다. 군단은 스스로 명령을 이어
 //! 받고, 생산품은 정해 둔 방침([`Policy`])대로 쓴다.
@@ -9,8 +9,8 @@ use std::path::Path;
 
 use sim::testkit::{add_division, grid};
 use sim::{
-    Build, Command, Engine, FactionId, Job, Order, PRODUCT, ProvinceId, State, Task, UnitTypeId,
-    Wait, World,
+    Build, Command, Engine, FactionId, Job, Order, PRODUCT, ProvinceId, Shortage, State, Task,
+    UnitTypeId, Wait, World,
 };
 
 const TICKS: u64 = 1200;
@@ -57,6 +57,12 @@ struct Tally {
     potential: i64,
     /// 통제권이 바뀐 칸.
     taken: i64,
+    /// 진영 0만의 회복과 집결.
+    first: (i64, i64),
+    /// 싸우는 사단이 병력을 다 받지 못한 까닭마다의 수: 재고, 분배 능력, 철도, 끊김.
+    short: [i64; 4],
+    /// 150틱마다 두 진영의 병력의 합(1,000 단위).
+    sums: [[i64; 8]; 2],
 }
 
 fn orders(world: &World, state: &State, plan: Plan) -> Vec<Command> {
@@ -191,12 +197,27 @@ fn play(world: &World, plan: Plan, policy: Policy, seed: u64) -> Tally {
             t.mustered += f.mustered;
             t.wasted += f.wasted;
         }
+        t.first.0 += state.factions[0].repaired;
+        t.first.1 += state.factions[0].gathered;
         for d in state.divisions.iter().filter(|d| d.role.is_some()) {
+            match d.shortage {
+                Some(Shortage::Stock) => t.short[0] += 1,
+                Some(Shortage::Throughput) => t.short[1] += 1,
+                Some(Shortage::Rail) => t.short[2] += 1,
+                Some(Shortage::NoHub | Shortage::Severed) => t.short[3] += 1,
+                Some(Shortage::Retreating) | None => {}
+            }
             t.fighting.0 += percent(d);
             t.fighting.1 += 1;
         }
         let now = state.provinces.iter().map(|p| p.controller);
         t.taken += i64::try_from(now.zip(before).filter(|(a, b)| a != b).count()).unwrap_or(0);
+        if tick % 150 == 0 {
+            let slot = usize::try_from(tick / 150).unwrap_or(1) - 1;
+            for d in &state.divisions {
+                t.sums[d.faction.index()][slot] += i64::from(d.strength);
+            }
+        }
         if tick % 300 == 0 {
             let slot = usize::try_from(tick / 300).unwrap_or(1) - 1;
             t.stock[slot] = state.provinces.iter().map(|p| p.stock).sum::<i64>() / PRODUCT / 2;
@@ -230,8 +251,14 @@ fn report(world: &World, name: &str, plan: Plan, policy: Policy) {
             .collect();
         values.join(" ")
     };
+    let fights: i64 = runs.iter().map(|t| t.fighting.1).sum();
+    let short = |i: usize| runs.iter().map(|t| t.short[i]).sum::<i64>() * 100 / fights.max(1);
+    let sums = |side: usize| {
+        let at = |i: usize| runs.iter().map(|t| t.sums[side][i]).sum::<i64>() / n / 1000;
+        (0..8).map(at).collect::<Vec<_>>()
+    };
     println!(
-        "{name}\n  틱당 집결 {} · 회복 {} · 건설 {} · 창설 {} · 버림 {}%\n  재고 {} · 병력% {} · 싸우는 사단 {}% · 소멸 {} · 창설 {}개 · 바뀐 칸 {} · 마지막 생산량 {}",
+        "{name}\n  틱당 집결 {} · 회복 {} · 건설 {} · 창설 {} · 버림 {}%\n  재고 {} · 병력% {} · 싸우는 사단 {}% · 소멸 {} · 창설 {}개 · 바뀐 칸 {} · 마지막 생산량 {}\n  진영 0의 회복 {} / 집결 {} · 싸우는 사단이 모자란 까닭(%) 재고 {} 분배 {} 철도 {} 끊김 {}\n  150틱마다의 병력 합(천) {:?} 대 {:?}",
         flow(|t| t.gathered),
         flow(|t| t.repaired),
         flow(|t| t.built),
@@ -245,84 +272,98 @@ fn report(world: &World, name: &str, plan: Plan, policy: Policy) {
         sum(|t| t.raised),
         sum(|t| t.taken),
         sum(|t| t.potential) / 2,
+        sum(|t| t.first.0) / PRODUCT / ticks,
+        sum(|t| t.first.1) / PRODUCT / ticks,
+        short(0),
+        short(1),
+        short(2),
+        short(3),
+        sums(0),
+        sums(1),
     );
 }
 
-/// 보병 `n`대 `n`을 되풀이해 싸운다. 진 쪽은 조직력을 채우고 다시 온다. `cut`이면 공격하는 쪽에
-/// 허브가 닿지 않는다: 병력은 돌아오지 않고, 조직력은 여기서 채워 준다. 전투마다의 병력(%)이다.
-fn repeated_battles(world: &World, n: usize, cut: bool) -> (Vec<i64>, Vec<bool>) {
+/// 보병 셋이 지키는 칸을 보병 셋이 되풀이해 친다. `cut`인 쪽(0 공격, 1 방어)에는 허브가 닿지 않아
+/// 병력도 조직력도 돌아오지 않는다. 시드마다 (공격 측이 칸을 차지한 틱, 전투마다 끝난 뒤의 공격 측과
+/// 방어 측의 병력 %)를 잰다. 지친 쪽은 조직력의 65%까지 쉬고 다시 온다.
+fn siege(
+    world: &World,
+    cut: Option<usize>,
+    refill_org: bool,
+    seed: u64,
+) -> (Option<u64>, Vec<(i64, i64)>) {
     let mut small = grid(4, 1, 2, 0);
     small.rules = world.rules.clone();
     small.unit_types = world.unit_types.clone();
     for province in &mut small.provinces {
         (province.hub, province.factory) = (0, 0);
     }
-    small.provinces[3].hub = 5;
-    if !cut {
-        small.provinces[0].hub = 5;
-    }
-    small.initial_stock = 1000;
-    for side in [0, 1] {
-        for _ in 0..n {
+    for (side, at) in [(0, 0), (1, 3)] {
+        if cut != Some(side) {
+            small.provinces[at].hub = 5;
+        }
+        for _ in 0..3 {
             add_division(&mut small, side, 1 + side, None);
         }
     }
+    small.initial_stock = 1000;
     let infantry = small.unit_types.iter().position(|u| u.key == "infantry");
     for d in &mut small.initial_divisions {
         d.unit_type = UnitTypeId(u16::try_from(infantry.unwrap_or(0)).unwrap_or(0));
     }
-    let mut strength = Vec::new();
-    let mut won = Vec::new();
     let mut engine = Engine::new(small);
-    let mut state = engine.initial_state(1);
-    for _ in 0..4 {
-        for d in &mut state.divisions {
-            d.org = 1000;
-        }
-        let ids: Vec<_> = state
+    let mut state = engine.initial_state(seed);
+    let share = |state: &State, side: usize| {
+        let ours = state.divisions.iter().filter(|d| d.faction.index() == side);
+        ours.map(|d| i64::from(d.strength)).sum::<i64>() / 300
+    };
+    let mut fights = Vec::new();
+    let mut fought = false;
+    for tick in 1..=TICKS {
+        let mut go = Vec::new();
+        for d in state
             .divisions
-            .iter()
-            .filter(|d| d.faction.index() == 0)
-            .map(|d| d.id)
-            .collect();
-        let go = ids.iter().map(|&division| Command {
-            faction: FactionId::from_index(0),
-            order: Order::Move {
-                division,
-                destination: ProvinceId(2),
-            },
-        });
-        engine.step(&mut state, &go.collect::<Vec<_>>());
-        let mut fought = false;
-        for _ in 0..200 {
-            engine.step(&mut state, &[]);
-            let fighting = state.provinces[2].in_battle;
-            if fought && !fighting {
-                break;
+            .iter_mut()
+            .filter(|d| d.entry.is_none() && !d.retreating)
+        {
+            if refill_org && cut == Some(d.faction.index()) && d.role.is_none() {
+                d.org = (d.org + 10).min(1000); // 조직력은 이어진 것처럼 채워 병력만 본다
             }
-            fought |= fighting;
+            if d.faction.index() == 0 && d.path.is_empty() && d.org >= 650 {
+                let order = Order::Move {
+                    division: d.id,
+                    destination: ProvinceId(2),
+                };
+                go.push(Command {
+                    faction: d.faction,
+                    order,
+                });
+            }
         }
-        let ours: Vec<_> = state
-            .divisions
-            .iter()
-            .filter(|d| d.faction.index() == 0)
-            .collect();
-        let total: i64 = ours.iter().map(|d| i64::from(d.strength)).sum();
-        strength.push(total * 100 / (10_000 * i64::try_from(n).unwrap_or(1)));
-        let taken = state.provinces[2].controller == Some(FactionId::from_index(0));
-        won.push(taken);
-        if taken {
-            break;
+        engine.step(&mut state, &go);
+        let fighting = state.provinces[2].in_battle;
+        if fought && !fighting {
+            fights.push((share(&state, 0), share(&state, 1)));
         }
-        for _ in 0..40 {
-            engine.step(&mut state, &[]);
+        fought = fighting;
+        if state.provinces[2].controller == Some(FactionId::from_index(0)) {
+            return (Some(tick), fights);
         }
     }
-    (strength, won)
+    (None, fights)
+}
+
+/// `k`번째 전투까지 간 판들의, 그 전투가 끝난 뒤의 평균 병력.
+fn after(runs: &[(Option<u64>, Vec<(i64, i64)>)], k: usize) -> (i64, i64, usize) {
+    let seen: Vec<_> = runs.iter().filter_map(|r| r.1.get(k)).collect();
+    let n = i64::try_from(seen.len()).unwrap_or(1).max(1);
+    let mean = |f: fn(&(i64, i64)) -> i64| seen.iter().map(|&x| f(x)).sum::<i64>() / n;
+    (mean(|x| x.0), mean(|x| x.1), seen.len())
 }
 
 fn main() {
-    let world = data::load(Path::new("data"), "generated").expect("데이터");
+    let dir = std::env::args().nth(1).unwrap_or_else(|| "data".into());
+    let world = data::load(Path::new(&dir), "generated").expect("데이터");
     let runs = [
         ("모두 공격, 회복에만", Plan::AllAttack, Policy::Nothing),
         ("모두 공격, 창설", Plan::AllAttack, Policy::Raise),
@@ -335,10 +376,20 @@ fn main() {
     for (name, plan, policy) in runs {
         report(&world, name, plan, policy);
     }
-    for cut in [true, false] {
-        let (strength, won) = repeated_battles(&world, 3, cut);
+    for (name, cut, refill) in [
+        ("양쪽 다 이어짐", None, false),
+        ("방어 측이 끊김", Some(1), false),
+        ("방어 측이 끊김, 조직력은 채워 줌", Some(1), true),
+        ("공격 측이 끊김, 조직력은 채워 줌", Some(0), true),
+    ] {
+        let runs: Vec<_> = (1..=20).map(|s| siege(&world, cut, refill, s)).collect();
+        let mut ticks: Vec<_> = runs.iter().filter_map(|r| r.0).collect();
+        ticks.sort_unstable();
         println!(
-            "보병 3대 3을 거듭, 공격 측이 끊김={cut}: 전투 뒤 병력% {strength:?}, 이겼나 {won:?}"
+            "보병 3대 3, {name}: 20판 가운데 {}판 함락, 걸린 틱의 가운데 값 {:?}, k번째 전투 뒤의 평균 병력%(공, 방, 판의 수) {:?}",
+            ticks.len(),
+            ticks.get(ticks.len() / 2),
+            (0..4).map(|k| after(&runs, k)).collect::<Vec<_>>()
         );
     }
 }

@@ -163,7 +163,7 @@ impl Map {
                 at: site.at,
                 state: None,
                 victory_points: 0,
-                hub: false,
+                hub: 0,
                 factory: 0,
                 // 바다와 경계를 맞댄 육지가 해안이다. 맵에는 육지끼리의 간선만 쓰므로 간선이
                 // 아니라 셀의 이웃에서 본다(attack-lines-plan.md §8).

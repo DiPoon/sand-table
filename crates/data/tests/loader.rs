@@ -171,11 +171,15 @@ fn economy_tables_are_read_in_thousandths() {
     let economy = load_with(BASE_MAP, BASE_SCENARIO).unwrap().rules.economy;
     assert_eq!(economy.gathering, [1000, 1000, 1000, 750, 500, 250]);
     assert_eq!(economy.delivery.len(), 6);
-    assert_eq!(economy.factory_output[..2], [3_000, 6_000]);
-    assert_eq!(economy.hub_storage[0], 3_000_000);
+    assert_eq!(economy.factory_output[..2], [2_000, 4_000]);
+    assert_eq!(economy.hub_storage[0], 2_000_000);
     assert_eq!(economy.hub_throughput[0], 160_000);
-    assert_eq!(economy.rail_capacity[1], 120_000);
+    assert_eq!(economy.rail_capacity[1], 60_000);
     assert_eq!(economy.repair_cost, 1_000);
+    let build = |b: &sim::BuildRules| (b.cost[0], b.pace);
+    assert_eq!(build(&economy.factory_build), (1_200_000, 20_000));
+    assert_eq!(build(&economy.hub_build), (2_000_000, 25_000));
+    assert_eq!(build(&economy.rail_build), (300_000, 15_000));
 }
 
 #[test]
@@ -496,19 +500,19 @@ fn bad_rules_are_refused() {
         // 레벨이 오르면 줄지 않고, 분배 계산이 다루는 크기를 넘지 않는다.
         (
             "rules.yaml",
-            "factory_output: [3, 6,",
+            "factory_output: [2, 4,",
             "factory_output: [3, 2,",
             "economy.factory_output[1] = 2 out of range [3, 1000000]",
         ),
         (
             "rules.yaml",
-            "rail_capacity:  [60, 120, 180, 240, 300]",
-            "rail_capacity:  [60, 120, 180, 240, 1000001]",
+            "rail_capacity:  [30, 60, 90, 120, 150]",
+            "rail_capacity:  [30, 60, 90, 120, 1000001]",
             "economy.rail_capacity[4] = 1000001 out of range",
         ),
         (
             "rules.yaml",
-            "hub_storage:    [3000, 6000, 9000, 12000, 15000]",
+            "hub_storage:    [2000, 4000, 6000, 8000, 10000]",
             "hub_storage:    [0, 100, 9000, 10000, 10001]",
             "economy.hub_storage: 10001 is more than 100 times 100",
         ),
@@ -532,19 +536,19 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "hub_cost:  [3000, ",
+            "hub_cost:  [2000, ",
             "hub_cost:  [",
             "economy.hub_cost must have as many levels",
         ),
         (
             "rules.yaml",
-            "rail_cost: [500, ",
+            "rail_cost: [300, ",
             "rail_cost: [0, ",
             "economy.rail_cost[0] = 0 out of range",
         ),
         (
             "rules.yaml",
-            "factory_pace: 30",
+            "factory_pace: 20",
             "factory_pace: 0",
             "economy.factory_pace = 0 out of range",
         ),

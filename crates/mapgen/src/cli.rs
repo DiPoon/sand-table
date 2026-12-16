@@ -66,7 +66,7 @@ pub fn summary(map: &Map) -> String {
     let land = map.land_provinces().count();
     let rivers = map.edges.iter().filter(|e| e.river.is_some()).count();
     let rails = map.edges.iter().filter(|e| e.rail.is_some()).count();
-    let hubs = map.provinces.iter().filter(|p| p.hub).count();
+    let hubs = map.provinces.iter().filter(|p| p.hub > 0).count();
     format!(
         "{}: {} provinces ({land} land), {} edges, {} states, {} factions, {rivers} river borders, {rails} railway edges, {hubs} hubs, {} divisions; {}×{} km",
         map.name,
@@ -102,7 +102,7 @@ pub fn uneven_warning(map: &Map) -> Option<String> {
 pub fn lone_hub_warning(map: &Map) -> Option<String> {
     let mut hubs = vec![0; map.factions.len()];
     for (p, province) in map.provinces.iter().enumerate() {
-        if let Some(f) = map.faction_of(p).filter(|_| province.hub) {
+        if let Some(f) = map.faction_of(p).filter(|_| province.hub > 0) {
             hubs[f] += 1;
         }
     }

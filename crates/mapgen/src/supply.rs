@@ -13,6 +13,22 @@ const BUSY_RAIL: u32 = 3;
 /// 철도의 가장 높은 레벨.
 pub(crate) const MAX_RAIL: u32 = 2;
 
+/// 허브의 가장 높은 레벨: 수도의 것이다.
+pub(crate) const MAX_HUB: u32 = 3;
+/// 생산 시설이 이 레벨 이상인 칸(도시)의 허브는 레벨 2다.
+const CITY_FACTORY: u32 = 2;
+
+/// 허브의 처음 레벨. 생산품이 많이 나는 곳의 허브가 많이 쌓는다.
+fn level(map: &Map, f: usize, hub: usize) -> u32 {
+    if hub == map.factions[f].capital {
+        MAX_HUB
+    } else if map.provinces[hub].factory >= CITY_FACTORY {
+        2
+    } else {
+        1
+    }
+}
+
 /// 진영마다 보급 허브와 철도를 놓는다.
 pub(crate) fn supply(map: &mut Map, rules: &Rules) {
     // 거리는 평지로 친 km의 1,000분의 1(이동 비용이 ‰라서)이다.
@@ -20,7 +36,7 @@ pub(crate) fn supply(map: &mut Map, rules: &Rules) {
     for f in 0..map.factions.len() {
         let hubs = place_hubs(map, rules, f, reach);
         for &h in &hubs {
-            map.provinces[h].hub = true;
+            map.provinces[h].hub = level(map, f, h);
         }
         lay_railways(map, f, &hubs);
     }

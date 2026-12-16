@@ -5,7 +5,8 @@
 #   row b    .   o   .   .   .   o===h | h===o   .   .   .   o   .
 #   row c    H===o===o===o===o===o===o | .   o===o===o===o===o   .
 #
-#   H: the main hub, with all the industry (level 5). h: the hub on the front (level 1). ===: railway.
+#   H: the main hub (level 5), with all the industry in it and beside it. h: the hub on the front (level 1).
+#   ===: railway (level 1).
 #
 # The main hub is too far from the front to deliver there, so what the front needs comes by rail.
 # Everything squeezes through the first stretch (c01-c02). From there the short way runs along
@@ -26,7 +27,7 @@ provinces:
   - {id: a12, name: Lornmoor,    terrain: plains,  pos: [1200, 100], coast: true}
   - {id: a13, name: Merrow,      terrain: plains,  pos: [1300, 100], coast: true}
   - {id: a14, name: Nettlefold,  terrain: urban,   pos: [1400, 100], hub: 5, factory: 10, coast: true}
-  - {id: b01, name: Ostley,      terrain: plains,  pos: [100, 200], coast: true}
+  - {id: b01, name: Ostley,      terrain: plains,  pos: [100, 200], factory: 10, coast: true}
   - {id: b02, name: Pellmere,    terrain: hills,   pos: [200, 200]}
   - {id: b03, name: Quarrin,     terrain: plains,  pos: [300, 200]}
   - {id: b04, name: Ravensby,    terrain: forest,  pos: [400, 200]}
@@ -39,7 +40,7 @@ provinces:
   - {id: b11, name: Zellmoor,    terrain: forest,  pos: [1100, 200]}
   - {id: b12, name: Ashlund,     terrain: plains,  pos: [1200, 200]}
   - {id: b13, name: Birchmere,   terrain: hills,   pos: [1300, 200]}
-  - {id: b14, name: Coldharbor,  terrain: plains,  pos: [1400, 200], coast: true}
+  - {id: b14, name: Coldharbor,  terrain: plains,  pos: [1400, 200], factory: 10, coast: true}
   - {id: c01, name: Dorrance,    terrain: urban,   pos: [100, 300], hub: 5, factory: 10, coast: true}
   - {id: c02, name: Emberly,     terrain: plains,  pos: [200, 300], coast: true}
   - {id: c03, name: Fenwick,     terrain: plains,  pos: [300, 300], coast: true}

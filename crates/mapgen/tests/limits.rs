@@ -193,7 +193,7 @@ fn rules_are_read_like_the_server() {
     let refused = [
         ("repair_cost: 1000", "repair_cost: 0"),
         ("repair_cost: 1000", "repair_cost: 250.5"), // 정수 자리의 소수
-        ("hub_storage:    [3000,", "hub_storage: [30000,"), // 레벨이 오르면 줄지 않는다
+        ("hub_storage:    [2000,", "hub_storage: [20000,"), // 레벨이 오르면 줄지 않는다
         ("move_cost: 1000,", "move_cost: 0,"),
         ("move_cost: 1000,", "move_cost: 100001,"),
         // 평지가 둘, 둘째가 더 비싸다: 생성기가 어느 쪽 비용으로 허브를 놓을지 모른다.

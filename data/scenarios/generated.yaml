@@ -2,7 +2,7 @@
 # Regenerate it rather than editing by hand.
 
 map: "generated"
-stock: 500 # permille of their storage the hubs hold at the start
+stock: 250 # permille of their storage the hubs hold at the start
 
 factions:
   - id: starerkbom

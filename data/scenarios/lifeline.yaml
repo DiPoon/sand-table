@@ -1,7 +1,7 @@
-# Two fictional factions on the lifeline map, the same on both sides. The hubs start nearly empty:
-# a long fight drains the hub on the front, and the railway decides how fast it fills again.
+# Two fictional factions on the lifeline map, the same on both sides. A long fight drains the hub on
+# the front, and the railway decides how fast it fills again: it carries less than the rear makes.
 map: lifeline
-stock: 10  # permille of their storage the hubs hold at the start
+stock: 300 # permille of their storage the hubs hold at the start
 
 factions:
   - id: azure

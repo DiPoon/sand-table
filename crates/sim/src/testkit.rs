@@ -19,7 +19,8 @@ use crate::world::{
     ModeThreshold, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
 };
 
-/// 샘플 데이터의 규칙 상수(rules.md §8).
+/// 규칙 검사와 기준 격자가 쓰는 상수. `data/rules.yaml`의 첫 값이고, 데이터의 밸런스를 고쳐도
+/// 따라 바꾸지 않는다: 검사가 보는 것은 식이지 수치가 아니다.
 pub fn sample_rules() -> Rules {
     Rules {
         roll_min: 800,
@@ -35,7 +36,7 @@ pub fn sample_rules() -> Rules {
     }
 }
 
-/// 샘플 데이터의 경제 상수(economy.md §9).
+/// 경제의 상수. [`sample_rules`]처럼 첫 값에 머문다.
 pub fn sample_economy() -> EconomyRules {
     let levels = |count: i64, each: i64| (1..=count).map(|n| n * each * PRODUCT).collect();
     let build = |count, each: i64, pace: i64| BuildRules {
