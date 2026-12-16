@@ -368,6 +368,29 @@ impl Tableau {
         self.free_columns.push(column);
     }
 
+    /// 변수들 가운데 얼지 않은 열인 것의 수.
+    pub(super) fn count_columns(&self, vars: impl Iterator<Item = Var>) -> usize {
+        vars.filter(|&v| matches!(self.variables[v].place, Place::Column(_)))
+            .count()
+    }
+
+    /// 변수들 가운데 열인 것을 지금 값에 얼린다. 기저인 것은 그대로 둔다.
+    pub(super) fn freeze_columns(&mut self, vars: impl Iterator<Item = Var>) {
+        for var in vars {
+            if let Place::Column(column) = self.variables[var].place {
+                self.variables[var].place = Place::Frozen;
+                self.free_columns.push(column);
+            }
+        }
+        let Self {
+            live,
+            columns,
+            variables,
+            ..
+        } = self;
+        live.retain(|&c| variables[columns[c]].place != Place::Frozen);
+    }
+
     /// 변수를 될 수 있는 대로 작게(`increase`면 크게) 하고, 그 값을 지키는 데 걸린 열을
     /// 모두 얼린다. 앞서 푼 목적들은 그대로다.
     pub(super) fn improve(&mut self, var: Var, increase: bool) {

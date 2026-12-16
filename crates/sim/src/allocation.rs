@@ -24,6 +24,12 @@
 //! 4. `allocation/rounding.rs`: 고정소수점의 답을 정수로 옮긴다. 제약은 여기서 정확히 지킨다.
 //!
 //! 정확한 답(분수로 푼 것)과 같은지는 `tests/allocation.rs`가 무작위 망으로 본다.
+//!
+//! ## 어림
+//!
+//! 받을 곳이 많으면 목적 3과 4에서 "누가 어느 허브에서 받는가"까지 함께 고르는 데 시간이 다 든다.
+//! 그래서 고를 것이 `MOST_CHOICES`보다 많으면 그것을 목적 2까지의 답에 고정하고, 3과 4는 철도의
+//! 흐름만으로 푼다. 받는 양과 버리는 양(목적 1과 2)은 달라지지 않는다.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -32,6 +38,10 @@ mod rounding;
 mod tableau;
 
 use tableau::{ONE, Place, Tableau, UNBOUNDED, Var, div};
+
+/// 목적 3과 4에서 함께 고르는, 받을 곳과 허브의 짝의 최대 수. 넘으면 짝마다 주는 양을 고정한다.
+/// 생성 지도에서 진영 하나의 계산이 1ms쯤에 머무는 값이다.
+const MOST_CHOICES: usize = 100;
 
 /// 생산품을 쌓고 나눠 주는 허브.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +143,7 @@ pub struct Plan {
 /// 문제를 푼다. 계산이 걸음 수나 수의 크기의 한도를 넘으면(`allocation/tableau.rs`의 설명)
 /// 풀던 것을 버리고 [`fallback`]을 쓴다.
 pub fn solve(problem: &Problem) -> Plan {
-    let Some(ideal) = Solver::new(problem).run() else {
+    let Some(ideal) = Solver::new(problem).run(MOST_CHOICES) else {
         return fallback(problem);
     };
     let plan = rounding::realize(problem, Some(ideal));
@@ -275,12 +285,17 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// 네 목적을 차례로 푼다. 계산이 한도를 넘으면 `None`이다.
-    fn run(mut self) -> Option<Ideal> {
+    /// 네 목적을 차례로 푼다. 계산이 한도를 넘으면 `None`이다. `choices`는 [`MOST_CHOICES`]이고,
+    /// 어림하지 않은 답과 견주는 검사만 다른 값을 준다.
+    fn run(mut self, choices: usize) -> Option<Ideal> {
         for demand in &self.problem.demands {
             self.supply(demand);
         }
         self.keep();
+        let given = || self.supplies.iter().flatten().copied().flatten();
+        if self.table.count_columns(given()) > choices {
+            self.table.freeze_columns(given());
+        }
         for group in self.problem.connected_hubs() {
             if group.len() > 1 {
                 self.level(&group);
@@ -445,6 +460,63 @@ impl<'a> Solver<'a> {
             let total = table.limited(total);
             let sum = table.add_sum(&costs, total, 0, UNBOUNDED);
             table.improve(sum, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::allocation::{Size, random_problem};
+
+    /// 어림해도 받는 양과 버리는 양은 정수로 옮기는 반올림만큼만 다르고, 재고의 고르기와 나른 거리도
+    /// 정확한 답에 가깝다.
+    #[test]
+    fn settled_choices_cost_only_the_last_goals() {
+        for (demands, plenty) in [(40, 400), (40, 1000), (100, 1000), (100, 3000), (180, 3000)] {
+            let size = Size {
+                hubs: 40,
+                junctions: 20,
+                extra_lines: 8,
+                demands,
+                scale: 1000,
+                plenty,
+            };
+            // 두 답의 (허브마다의 충족률(‰)의 차이, 나른 거리)의 합.
+            let (mut gaps, mut hauls) = (0, [0, 0]);
+            for seed in 0..20 {
+                let problem = random_problem(seed, size);
+                let answer = |choices| {
+                    let ideal = Solver::new(&problem).run(choices).expect("한도 안이다");
+                    rounding::realize(&problem, Some(ideal))
+                };
+                let (exact, quick) = (answer(usize::MAX), answer(0));
+                assert_eq!(quick.violation(&problem), None);
+                for (a, b) in exact.supplies.iter().zip(&quick.supplies) {
+                    let gap = a.iter().sum::<i64>() - b.iter().sum::<i64>();
+                    assert!(gap.abs() <= 10, "받는 양이 {gap} 다르다");
+                }
+                let wasted = |plan: &Plan| plan.wasted.iter().sum::<i64>();
+                assert!((wasted(&exact) - wasted(&quick)).abs() <= 10);
+                // 충족률은 낮은 것부터 늘어놓고 견준다.
+                let shares = |plan: &Plan| {
+                    let hubs = plan.stocks.iter().zip(&problem.hubs);
+                    let mut v: Vec<i64> = hubs.map(|(s, h)| s * 1000 / h.storage).collect();
+                    v.sort_unstable();
+                    v
+                };
+                let pairs = shares(&exact).into_iter().zip(shares(&quick));
+                gaps += pairs.map(|(a, b)| (a - b).abs()).sum::<i64>();
+                for (haul, plan) in hauls.iter_mut().zip([&exact, &quick]) {
+                    let lines = plan.flows.iter().zip(&problem.lines);
+                    *haul += lines.map(|(f, l)| f.abs() * l.length).sum::<i64>();
+                }
+            }
+            assert!(gaps <= 10 * 20 * 40, "충족률의 차이가 평균 10‰ 안: {gaps}");
+            assert!(
+                hauls[1] * 10 <= hauls[0] * 11,
+                "나른 거리가 10% 안: {hauls:?}"
+            );
         }
     }
 }
