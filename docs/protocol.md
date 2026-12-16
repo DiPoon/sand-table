@@ -111,6 +111,33 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 같은 진영의 미적용 조직 입력을 순서대로 반영해 [작전 규칙](rules.md#9-작전-계층)에 따라 접수하고 틱 적용 때 재검증한다. 목표에 당장 닿을 수 없는 경우에는 작전을 유지하며 대기 사유를 표시한다.
 
+### 건설, 창설, 차례
+
+| 명령 | 필드 | 동작 |
+|---|---|---|
+| `Build` | `facility`, `provinces[]`, `level` | 칸마다 생산 시설이나 허브를 `level`까지 짓는다. 자기가 통제하지 않는 칸은 건너뛴다. 이미 짓고 있으면 목표만 바꾼다. |
+| `BuildRail` | `route[]`, `level` | 이웃한 칸을 차례로 잇는 철도를 `level`까지 짓는다. 이미 그 레벨인 변은 건너뛴다. |
+| `Raise` | `province`, `unit_type`, `army_id`, `count` | 가동 중인 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
+| `PauseWorks` | `work_ids[]`, `paused` | 일을 멈추거나 잇는다. |
+| `CancelWorks` | `work_ids[]` | 일을 거둔다. 시설의 진행량은 남고, 창설의 진행량은 사라진다. |
+| `Prioritize` | `who`, `before` | 받는 차례에서 `who`를 `before` 앞으로 옮긴다. `before`가 없으면 맨 뒤다. |
+| `ResetPriority` | `who` | `who`에 따로 준 자리를 거둔다. 없으면 모두 자동으로 되돌린다. |
+
+`Claimant`는 부류 여섯(싸우는 사단, 나머지 사단, 창설, 허브, 철도, 생산 시설)이나 군단, 사단, 일 하나다. 규칙은 [economy.md §2](economy.md#짓기)와 [§7](economy.md#7-수요와-우선순위)에 있다.
+
+| 검사 | 거부 사유 |
+|---|---|
+| 명령 본문, 유닛 타입, 사단의 수 오류 | `MALFORMED` |
+| 지을 수 있는 칸이 하나도 없음, 철도의 길에 자기가 통제하지 않는 칸이 있음 | `INVALID_SITE` |
+| 모든 칸이나 변이 이미 그 레벨이거나, 목표가 최고 레벨을 넘음 | `MAX_LEVEL` |
+| 철도의 길이 이웃한 칸으로 이어지지 않음 | `INVALID_ROUTE` |
+| 칸에 가동 중인 자기 허브가 없음 | `NO_HUB` |
+| 없는 군단, 야전군 | `NOT_YOUR_ARMY`, `INVALID_FORMATION` |
+| 없는 일, 없는 자리 | `UNKNOWN_WORK` |
+| 벌여 둔 일이 200개를 넘게 됨 | `WORKS_FULL` |
+
+상대의 일이나 차례는 어떤 거부 사유로도 드러나지 않는다.
+
 ## 5. 스냅샷과 델타
 
 서버는 세션마다 "마지막으로 보낸 뷰"를 기억하고, 틱마다 새 뷰를 계산해 **달라진 레코드만** 보낸다. 뷰의 정의는 [state.md §6](state.md).
@@ -118,11 +145,11 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 레코드 | 필드 |
 |---|---|
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음), `factory`와 `hub`(레벨, 공개) |
-| `ProvinceView.own` (자기가 통제하는 칸만) | `stock`, `load`(허브가 쓴 분배 능력), `zone`(생산품이 모이는 허브. 없으면 미소속), `gathering`과 `delivery`(‰) |
-| `RailView` | `a`, `b`(`a < b`), `level`(공개), `flow`(`a`에서 `b`로 나른 양. 양 끝을 모두 통제할 때만) |
+| `ProvinceView.own` (자기가 통제하는 칸만) | `stock`, `load`(허브가 쓴 분배 능력), `zone`(생산품이 모이는 허브. 없으면 미소속), `gathering`과 `delivery`(‰), `beyond`(한 칸 더 나간 사단이 받을 효율, 0이면 여기가 끝), `factory_work`와 `hub_work`(건설 진행량) |
+| `RailView` | `a`, `b`(`a < b`), `level`(공개. 0은 첫 레벨을 짓는 중), `flow`(`a`에서 `b`로 나른 양. 양 끝을 모두 통제할 때만), `work`(건설 진행량. 같은 조건) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `waypoints[]`(그 다음에 갈 곳), `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
-| `FactionView` (자기 진영만) | 지난 틱의 `potential`(잠재 생산량), `gathered`(집결량), `repaired`(회복에 쓴 양), `wasted`(버린 양) |
+| `FactionView` (자기 진영만) | 지난 틱의 `potential`(잠재 생산량), `gathered`(집결량), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(버린 양), 그리고 `works[]`(짓고 만드는 일)와 `order[]`(받는 차례. 비어 있으면 자동) |
 | `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `last_order_id`, `order_ids`, `queue`, `running`, `wait`, `destination`, `waypoints`, `pins`, `sectors`, `sweep_lost` |
 
 - `queue`는 서버가 추적한 `Mission` 배열이다. 전선은 방향이 있는 `borders`, 점령·포위·본토는 `targets`, 아군 소탕은 `territory`와 `targets`를 전한다. 포위 해제가 확정된 예약은 `BREACHED`다. `order_ids`는 `queue`와 같은 순서의 명령 번호다. `destination`은 선택 필드라서 목적지 0과 목적지 없음이 구분된다.
@@ -135,7 +162,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 소속 사단이 모두 소멸해도 조직은 유지된다. 남은 지연 틱은 틱마다 바뀌므로 보내지 않고 `ready_tick`을 보낸다. 클라이언트가 센다.
 - `Delta.faction`은 자기 진영의 장부가 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다. 모두 0이 된 것은 빈 메시지로 온다.
 - 생산품의 양은 모두 1,000분의 1 단위다. `zone`과 `flow`는 선택 필드라서 0과 없음이 구분된다.
-- `Delta.rails[]`에는 새로 놓였거나 값이 바뀐 철도가 통째로 들어간다. 철도는 사라지지 않는다.
+- `Delta.rails[]`에는 새로 놓였거나 값이 바뀐 철도가 통째로 들어간다. 완공된 철도는 사라지지 않는다. 짓다 만 철도는 레벨 0으로 양 끝을 통제하는 진영에게만 보이고, 더 볼 수 없게 되면 `work` 없이 레벨 0으로 한 번 더 와서 지우라는 뜻이 된다.
 - `Delta`의 프로빈스 레코드에는 재고가 들어 있어, 허브의 재고가 움직이는 동안에는 그 칸이 틱마다 온다.
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다

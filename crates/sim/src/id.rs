@@ -42,7 +42,7 @@ impl ProvinceId {
 }
 
 /// 사단 번호. 처음 사단은 시나리오에 적힌 순서로 1부터, 판 중에 만든 사단은 그 뒤에 진영마다
-/// 정해진 자리를 차례로 쓴다([`crate::Division::raised_id`]). 다시 쓰지 않는다.
+/// 정해진 자리를 차례로 쓴다(`Division::raised_id`). 다시 쓰지 않는다.
 ///
 /// 와이어에서 온 명령에는 0이나 없는 번호가 들어 있을 수 있어서 0도 담을 수 있게 둔다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

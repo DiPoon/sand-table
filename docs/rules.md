@@ -85,7 +85,7 @@ reduction = min(max_reduction, defense(target) + terrain_bonus + defense_bonus(t
 damage = power × (1000 − reduction) / 1000
 
 target.org      −= damage × org_damage      / 1_000_000     # org_damage = 1000‰
-target.strength −= damage × strength_damage / 1_000_000     # strength_damage = 400‰
+target.strength −= damage × strength_damage / 1_000_000     # strength_damage = 1500‰
 ```
 
 - 각 줄은 곱한 뒤 나누고, 나눗셈은 버림이다. 이 순서가 규칙이다.
