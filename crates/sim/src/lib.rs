@@ -38,6 +38,7 @@
 // `no_std`에서도 힙을 쓰는 타입(Vec, String, VecDeque)은 alloc 크레이트에 있다.
 extern crate alloc;
 
+pub mod allocation;
 pub mod check;
 pub mod codec;
 pub mod command;

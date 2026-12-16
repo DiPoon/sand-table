@@ -4,6 +4,7 @@
 //! 기준 자료(`testdata/reference/`)를 러스트 엔진이 같은 바이트로 다시 쓸 수 있다
 //! ([`reference`]).
 
+pub mod allocation;
 pub mod reference;
 
 use alloc::format;
