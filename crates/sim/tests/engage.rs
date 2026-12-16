@@ -673,8 +673,9 @@ fn direct_orders_and_rallies_end_only_when_the_province_is_won() {
     }
 }
 
-/// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 몇 번 되풀이해도 하던 싸움을 잇고, 이웃한
-/// 아군 칸을 누르면 물러난다. 물러나는 걸음도 되풀이한 명령에 끊기지 않는다.
+/// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 몇 번 되풀이해도 하던 싸움을 잇고, 아군 땅으로
+/// 이어진 칸을 누르면 물러난다. 물러나는 걸음도 되풀이한 명령에 끊기지 않는다. 물러나던 중에
+/// 끊긴 아군 칸을 누르면 적지를 지나는 길을 받아 남아 싸운다.
 #[test]
 fn repeating_an_order_neither_breaks_off_nor_restarts_anything() {
     // 0 1 2 3 4
@@ -717,6 +718,35 @@ fn repeating_an_order_neither_breaks_off_nor_restarts_anything() {
             assert_eq!(g.d(1).progress, 4000 * walked);
             assert_eq!(g.d(1).path, [0, 5].map(p));
         }
+        g.step(&[to(4)]);
+        assert_eq!(g.d(1).progress, 0);
+        assert_eq!(g.d(1).path, [2, 3, 4].map(p));
+        assert!(g.fighting(1));
+    }
+}
+
+/// 출발한 칸에서는 아군 땅의 길이 없었어도 싸우는 칸에서 이어지면, 다시 누를 때 그 길로
+/// 물러난다(아군 땅의 길이 먼저다). 한 번 바뀐 길은 다시 눌러도 그대로다.
+#[test]
+fn repeating_an_order_takes_a_friendly_way_that_opens_where_it_stands() {
+    // 0 1 2 3
+    // 4 5 6 7   아군은 0, 3, 5, 6, 7. 0의 사단을 3으로 보낸다. 1에 적이 있다.
+    let mut world = grid(4, 2, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for theirs in [1, 2, 4] {
+        world.initial_control[theirs] = Some(side(1));
+    }
+    world.unit_types[0].attack = 1;
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 1, None);
+    let mut g = Game::new(world);
+    g.step(&[go(0, 1, 3)]);
+    g.until("싸움", |s| s.provinces[1].in_battle);
+    assert_eq!(g.d(1).path, [2, 3].map(p));
+    for walked in 1..=3 {
+        g.step(&[go(0, 1, 3)]);
+        assert_eq!(g.d(1).path, [5, 6, 7, 3].map(p));
+        assert_eq!(g.d(1).progress, 4000 * walked);
     }
 }
 
