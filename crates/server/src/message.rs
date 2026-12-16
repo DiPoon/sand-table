@@ -98,7 +98,7 @@ pub enum Outgoing {
         token: String,
         /// 방의 상태.
         status: Status,
-        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영 군단 명령.
+        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령. 사단 이동은 빠진다.
         pending_army_commands: Vec<sim::Order>,
     },
     /// 보이는 것 전체. 접속 직후에 한 번.

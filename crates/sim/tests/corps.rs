@@ -116,6 +116,41 @@ fn a_transferred_division_follows_its_new_corps_at_once() {
     assert_eq!((g.d(2).army, g.d(2).post), (Some(A), Some(p(2))));
 }
 
+/// 이미 자리를 지키고 있는 두 군단 사이에서 옮겨도, 남은 사단은 빈자리를 메우고 온 사단은 자리를
+/// 받는다.
+#[test]
+fn both_corps_spread_again_after_a_transfer() {
+    let mut world = line(&[]);
+    let wide = grid(8, 2, 2, 0);
+    (world.provinces, world.initial_control) = (wide.provinces, wide.initial_control);
+    world.provinces[0].hub = 1;
+    world.provinces[7].hub = 1;
+    without_products(&mut world);
+    for army in [A, A, A, B] {
+        add_division(&mut world, 0, 2, Some(army));
+    }
+    let mut g = Game::new(world);
+    g.operate(A, Task::Front(p(3)));
+    g.operate(B, Task::Occupy(vec![p(2)]));
+    for _ in 0..60 {
+        g.step(&[]);
+    }
+    assert!((1..=4).all(|id| g.d(id).assignment == Assignment::Hold));
+    // 전선은 두 칸이다. A의 셋 가운데 혼자 한 칸을 지키는 사단을 옮긴다.
+    let posts: Vec<_> = (1..=3).map(|id| g.d(id).post).collect();
+    let alone = (0..3).find(|&i| posts.iter().filter(|&&q| q == posts[i]).count() == 1);
+    let alone = alone.expect("한 칸에 둘, 한 칸에 하나");
+    let id = u32::try_from(alone).unwrap() + 1;
+    g.step(&[assign(&[id], Membership::Corps(B))]);
+    assert_eq!(g.d(id).post, Some(p(2)), "새 군단의 자리");
+    let left: Vec<_> = (1..=3).filter(|&i| i != id).map(|i| g.d(i).post).collect();
+    assert!(
+        left.contains(&posts[alone]),
+        "남은 둘이 두 칸을 나눈다: {left:?}"
+    );
+    assert_ne!(left[0], left[1]);
+}
+
 /// 작전이 없는 군단으로 옮기거나 군단에서 빼면 옛 군단의 자리로 더 걷지 않는다.
 #[test]
 fn leaving_a_corps_ends_its_orders() {
@@ -202,6 +237,7 @@ fn new_corps_are_numbered_within_the_faction() {
     let mut alone = Game::new(line(&[(0, 0), (0, 1), (1, 7)]));
     assert_eq!(g.try_step(1, &[assign(&[3], Membership::New)]), []);
     alone.step(&[]);
+    assert_eq!(Army::MAX_CORPS, 9, "숫자키 1~9");
     for n in 3..=Army::MAX_CORPS {
         for game in [&mut g, &mut alone] {
             game.step(&[assign(&[1], Membership::New)]);

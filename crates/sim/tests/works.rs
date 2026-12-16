@@ -259,7 +259,11 @@ fn scarce_products_slow_construction_down() {
 #[test]
 fn sites_are_built_in_parallel_and_only_once() {
     let mut g = Game::rich("0001");
-    g.step(&[build(Build::Factory, &[0, 1, 2, 3, 1], 1), factory(1, 3)]);
+    g.step(&[
+        build(Build::Factory, &[0, 1, 3, 1], 1),
+        factory(2, 1),
+        factory(1, 3),
+    ]);
     let sites: Vec<_> = g.works().iter().map(|w| w.job.clone()).collect();
     let job = |at: usize, level| Job::Factory { at: p(at), level };
     assert_eq!(
@@ -450,6 +454,41 @@ fn a_railway_is_supplied_at_either_end() {
         "6홉인 끝은 닿지 않지만 5홉인 끝으로 받는다"
     );
     assert_eq!(g.state.provinces[0].load, 80 * PRODUCT, "5홉의 25%로 센다");
+    // 번호가 큰 쪽이 가까워도, 양 끝이 모두 닿아도 가까운 쪽이다.
+    for (hub, load) in [(7, 80), (6, 40), (5, 27), (4, 20)] {
+        let mut world = line("00000000");
+        world.provinces[hub].hub = 1;
+        let mut g = Game::new(world);
+        g.set_stock(hub, 3000);
+        g.step(&[rail(&[1, 2], 1)]);
+        assert_eq!(g.received(), [20], "허브가 {hub}");
+        let used = g.state.provinces[hub].load;
+        assert_eq!((used + PRODUCT - 1) / PRODUCT, load, "허브가 {hub}");
+    }
+}
+
+/// 일하는 칸이 조용해도 허브에서 오는 길이 교전으로 막히면 끊긴 것이다. 길이 처음부터 없으면 허브가
+/// 닿지 않는 것이다.
+#[test]
+fn a_site_behind_a_battle_is_cut_off() {
+    let mut world = line("00001");
+    world.provinces[1].edges.push(edge(4));
+    world.provinces[4].edges.push(edge(1));
+    world.provinces[0].hub = 5;
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 4, None);
+    let mut g = Game::new(world);
+    g.set_stock(0, 15_000);
+    g.step(&[factory(3, 1)]);
+    assert_eq!(g.received(), [30]);
+    g.break_in(2, 1);
+    g.step(&[]);
+    assert_eq!(g.received(), [0]);
+    assert_eq!(g.works()[0].shortage, Some(Shortage::Severed));
+    let p0 = &mut g.state.provinces[0];
+    (p0.hub, p0.stock, p0.load) = (0, 0, 0);
+    g.step(&[]);
+    assert_eq!(g.works()[0].shortage, Some(Shortage::NoHub));
 }
 
 /// 빼앗기거나 이웃하지 않는 칸, 없는 레벨은 거부한다.
@@ -473,7 +512,7 @@ fn construction_orders_are_checked() {
         (pause(1, true), RejectReason::UnknownWork),
         (cancel(1), RejectReason::UnknownWork),
         // 같은 칸을 한없이 되풀이해 적은 것. 서버가 헛일을 하지 않는다.
-        (build(Build::Hub, &[0; 11], 5), RejectReason::Malformed),
+        (build(Build::Hub, &[0; 6], 5), RejectReason::Malformed),
         (
             rail(&[0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0], 1),
             RejectReason::Malformed,

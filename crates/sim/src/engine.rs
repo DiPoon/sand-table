@@ -201,15 +201,50 @@ impl Engine {
                 .check_next(state, command.faction, division, destination, pending)
                 .map(|_| ());
         }
-        let (faction, order) = (command.faction, &command.order);
-        let pending = pending.filter(|c| c.faction == faction).map(|c| &c.order);
-        if order.plans_works() {
-            return works::check(&self.world, state, faction, order, pending).map(|_| ());
+        if command.order.plans_works() {
+            let mut planned = None;
+            let pending = pending.filter(|c| c.faction == command.faction && c.order.plans_works());
+            for earlier in pending {
+                self.plan_works(state, earlier, &mut planned)?;
+            }
+            return self.plan_works(state, command, &mut planned);
         }
-        if !order.organizes() {
+        if !command.order.organizes() {
             return self.validate(state, command);
         }
-        orders::check(&self.world, state, faction, order, pending).map(|_| ())
+        orders::check(
+            &self.world,
+            state,
+            command.faction,
+            &command.order,
+            pending
+                .filter(|c| c.faction == command.faction)
+                .map(|c| &c.order),
+        )
+        .map(|_| ())
+    }
+
+    /// 짓고 만드는 명령과 받는 차례의 명령([`Order::plans_works`])을, 같은 진영이 이 틱에 먼저
+    /// 접수한 것까지 적용한 장부에 대고 검사한다. 그래서 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
+    ///
+    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘기는 그 장부다. 통과하면 이 명령까지 적용해
+    /// 둔다. 그래서 접수할 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
+    pub fn plan_works(
+        &self,
+        state: &State,
+        command: &Command,
+        planned: &mut Option<FactionState>,
+    ) -> Result<(), RejectReason> {
+        let faction = command.faction;
+        let books = planned.as_ref().unwrap_or(&state.factions[faction.index()]);
+        *planned = Some(works::check(
+            &self.world,
+            state,
+            faction,
+            books,
+            &command.order,
+        )?);
+        Ok(())
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -227,9 +262,8 @@ impl Engine {
                 self.check_next(state, command.faction, division, destination, nothing)
             }
             order if order.plans_works() => {
-                let nothing = core::iter::empty();
-                works::check(&self.world, state, command.faction, order, nothing)
-                    .map(Accepted::Works)
+                let books = &state.factions[command.faction.index()];
+                works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
             order => orders::check(
                 &self.world,

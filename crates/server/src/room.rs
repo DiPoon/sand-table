@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use persist::{Header, PersistError};
-use sim::{Command, Engine, FactionId, Order, RejectReason, SIM_VERSION, State, World};
+use sim::{
+    Command, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State, World,
+};
 use tokio::sync::{mpsc, oneshot, watch};
 use view::{Delta, View};
 
@@ -181,6 +183,8 @@ pub struct Room {
     joins: u64,
     queue: Vec<Queued>,
     queued_per_faction: Vec<usize>,
+    /// 큐의 짓고 만드는 명령과 차례의 명령까지 적용한 장부. 틱마다 비운다([`Engine::plan_works`]).
+    planned: Vec<Option<FactionState>>,
     /// 이번 일(메시지 하나나 틱 하나)에서 단계·일시정지·배속·호스트·참가자가 바뀌었는가.
     /// [`Room::settle`]이 일이 끝난 뒤에 한 번 상태를 보낸다.
     status_dirty: bool,
@@ -259,6 +263,7 @@ impl Room {
             joins: 0,
             queue: Vec::new(),
             queued_per_faction: vec![0; factions],
+            planned: vec![None; factions],
             status_dirty: false,
             info,
             stats: TickStats::default(),
@@ -327,6 +332,7 @@ impl Room {
             self.send_to_client(client, message);
         }
         self.queued_per_faction.fill(0);
+        self.planned.fill(None);
         // 분배 계산이 한도를 넘었다(economy.md §6). 판은 대체 답으로 이어 가지만 있어서는 안 되는
         // 일이므로 남긴다.
         for faction in &result.approximated {
@@ -724,11 +730,16 @@ impl Room {
             Some(order) => {
                 let command = Command { faction, order };
                 // 같은 틱에 먼저 받은 편성과 작전 명령을 적용한 상태로 확인한다.
-                let checked = self.engine.validate_pending(
-                    &self.state,
-                    &command,
-                    self.queue.iter().map(|queued| &queued.command),
-                );
+                let checked = if command.order.plans_works() {
+                    let planned = &mut self.planned[index];
+                    self.engine.plan_works(&self.state, &command, planned)
+                } else {
+                    self.engine.validate_pending(
+                        &self.state,
+                        &command,
+                        self.queue.iter().map(|queued| &queued.command),
+                    )
+                };
                 if checked.is_ok() {
                     self.queue.push(Queued {
                         client,

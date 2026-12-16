@@ -8,7 +8,7 @@
 //! | `HASH`(2) | 틱, 상태 해시 | `hash_interval`틱마다 |
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sim::{Command, Decoder, Encoder, Hash};
@@ -125,8 +125,7 @@ impl Record {
         let tick = d.u64().ok()?;
         let record = match kind {
             COMMANDS => {
-                // 가장 짧은 실행·초기화 명령은 진영 1, 종류 1, 군단 4바이트다.
-                let count = d.read_len(6).ok()?;
+                let count = d.read_len(Command::MIN_BYTES).ok()?;
                 let commands = (0..count)
                     .map(|_| Command::decode(&mut d))
                     .collect::<Result<Vec<_>, _>>()
@@ -371,6 +370,10 @@ impl CommandLog {
     }
 
     fn append_payload(&mut self, payload: &[u8]) -> Result<(), PersistError> {
+        if payload.len() > frame::MAX_PAYLOAD {
+            // 읽을 때 망가진 레코드로 볼 것이다. 그런 기록을 남기느니 쓰지 못했다고 알린다.
+            return Err(PersistError::io(&self.path, ErrorKind::FileTooLarge.into()));
+        }
         self.buffer.clear();
         frame::append(&mut self.buffer, payload);
         // `self.file`은 고치며, `self.buffer`는 읽으며 빌린다. 서로 다른 필드라 함께 빌릴 수 있다.

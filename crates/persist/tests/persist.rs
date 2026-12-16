@@ -15,7 +15,7 @@ use persist::{
     load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
     snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{Engine, Hash, SIM_VERSION};
+use sim::{ArmyId, Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -425,6 +425,65 @@ fn a_header_longer_than_the_limit_is_refused() {
         Err(PersistError::HeaderTooLarge(_))
     ));
     assert!(!path.exists());
+}
+
+/// 한 틱에 짧은 명령 하나만 있어도 읽힌다. 종류 한둘 바이트뿐인 차례의 명령이 가장 짧다.
+#[test]
+fn the_shortest_commands_read_back_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let raising = Claimant::Raising;
+    let orders = [
+        Order::ResetPriority { who: None },
+        Order::ResetPriority { who: Some(raising) },
+        Order::Prioritize {
+            who: raising,
+            before: None,
+        },
+        Order::Prioritize {
+            who: raising,
+            before: Some(Claimant::Hubs),
+        },
+        Order::CancelWorks { works: vec![] },
+        Order::Start { army: ArmyId(1) },
+    ];
+    let written: Vec<_> = (1..)
+        .zip(orders)
+        .map(|(tick, order)| Record::Commands {
+            tick,
+            commands: vec![Command {
+                faction: FactionId::new(1).unwrap(),
+                order,
+            }],
+        })
+        .collect();
+    let mut log = CommandLog::create(&path, &header(&world())).unwrap();
+    for record in &written {
+        log.append(record).unwrap();
+    }
+    drop(log);
+    assert_eq!(read_log(&path).unwrap().records, written);
+}
+
+/// 읽을 때 거부할 만큼 큰 레코드는 쓰지 않는다.
+#[test]
+fn a_record_too_large_to_read_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let mut log = CommandLog::create(&path, &header(&world())).unwrap();
+    let before = fs::read(&path).unwrap();
+    let order = Order::CancelWorks {
+        works: vec![WorkId(1); (64 << 20) / 4],
+    };
+    let command = Command {
+        faction: FactionId::new(1).unwrap(),
+        order,
+    };
+    assert!(matches!(
+        log.append_commands(1, &[command]),
+        Err(PersistError::Io { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
 
 /// 격자 이동 스크립트에는 없는 군단 계획을 실제 COMMANDS 레코드로 남긴다.

@@ -1047,6 +1047,9 @@ impl Army {
 }
 
 impl Command {
+    /// 가장 짧은 명령의 인코딩: 진영 1, 종류 1, "모두"를 뜻하는 1바이트(차례를 모두 되돌리기).
+    pub const MIN_BYTES: usize = 3;
+
     /// 명령 기록에 쓰는 정규 인코딩(persistence.md §3): 진영, 종류, 본문.
     ///
     /// 종류의 번호는 [`Order::kind`]다. 줄은 길이 뒤에 프로빈스 번호들이다.

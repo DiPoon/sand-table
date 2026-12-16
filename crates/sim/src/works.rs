@@ -7,6 +7,7 @@
 //! **시설의 진행량은 일이 아니라 칸과 변에 남는다.** 그래서 취소하거나 빼앗겨도 사라지지 않고,
 //! 다시 짓거나 새 주인이 이어 짓는다. 창설의 진행량은 일에 딸려 있어 함께 사라진다.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
@@ -445,41 +446,25 @@ fn normal(order: Vec<Claimant>) -> Vec<Claimant> {
 
 /// 짓고 만드는 명령을 검증하고, 적용한 뒤의 일과 차례를 돌려준다. 상태는 바꾸지 않는다.
 ///
-/// `pending`은 같은 진영이 먼저 접수한, 아직 적용되지 않은 명령이다. 그것까지 적용한 뒤를 보고
-/// 검사하므로, 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
-pub(crate) fn check<'a>(
+/// `books`는 먼저 접수한 명령까지 적용한 진영의 장부다. 먼저 접수한 것이 없으면 지금 것이다.
+pub(crate) fn check(
     world: &World,
     state: &State,
     faction: FactionId,
-    order: &'a Order,
-    pending: impl Iterator<Item = &'a Order>,
-) -> Result<FactionState, Reject> {
-    let mut next = state.factions[faction.index()].clone();
-    for order in pending
-        .filter(|o| o.plans_works())
-        .chain(core::iter::once(order))
-    {
-        apply(world, state, faction, &mut next, order)?;
-    }
-    Ok(next)
-}
-
-/// 명령 하나를 `next`에 적용한다. 거부하면 `next`는 쓰지 말아야 한다.
-fn apply(
-    world: &World,
-    state: &State,
-    faction: FactionId,
-    next: &mut FactionState,
+    books: &FactionState,
     order: &Order,
-) -> Result<(), Reject> {
+) -> Result<FactionState, Reject> {
+    let mut next = books.clone();
     match order {
         Order::Build {
             facility,
             provinces,
             level,
-        } => build(world, state, faction, next, *facility, provinces, *level)?,
+        } => build(
+            world, state, faction, &mut next, *facility, provinces, *level,
+        )?,
         Order::BuildRail { route, level } => {
-            build_rail(world, state, faction, next, route, *level)?;
+            build_rail(world, state, faction, &mut next, route, *level)?;
         }
         Order::Raise {
             at,
@@ -515,17 +500,17 @@ fn apply(
                     army: *army,
                     progress: 0,
                 };
-                start(next, job)?;
+                start(&mut next, job)?;
             }
         }
         Order::PauseWorks { works, paused } => {
-            known(next, works)?;
+            known(&next, works)?;
             for work in next.works.iter_mut().filter(|w| works.contains(&w.id)) {
                 work.paused = *paused;
             }
         }
         Order::CancelWorks { works } => {
-            known(next, works)?;
+            known(&next, works)?;
             next.works.retain(|w| !works.contains(&w.id));
         }
         Order::Prioritize { who, before } => {
@@ -554,14 +539,17 @@ fn apply(
                 return Err(Reject::UnknownWork);
             }
             next.order.retain(|c| c != who);
-            next.order = normal(core::mem::take(&mut next.order));
+            next.order = normal(next.order);
         }
         _ => return Err(Reject::Malformed),
     }
-    Ok(())
+    Ok(next)
 }
 
 fn known(faction: &FactionState, works: &[WorkId]) -> Result<(), Reject> {
+    if works.len() > MAX_WORKS {
+        return Err(Reject::Malformed);
+    }
     let any = faction.works.iter().any(|w| works.contains(&w.id));
     any.then_some(()).ok_or(Reject::UnknownWork)
 }
@@ -613,9 +601,11 @@ fn build(
         Build::Factory => &rules.factory_output,
         Build::Hub => &rules.hub_storage,
     };
-    if provinces.len() > 2 * world.provinces.len() {
-        return Err(Reject::Malformed); // 같은 칸을 되풀이해 적은 것이다
+    // 같은 칸을 한없이 되풀이해 적어 서버에 헛일을 시키지 못한다.
+    if provinces.len() > world.provinces.len() {
+        return Err(Reject::Malformed);
     }
+    let mut seen = BTreeSet::new();
     // 그 사이에 빼앗긴 칸은 건너뛴다. 남는 칸이 없으면 거부한다.
     let ours = |p: &&ProvinceId| {
         let province = state.provinces.get(p.index());
@@ -629,7 +619,7 @@ fn build(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
-    for &at in sites {
+    for &at in sites.filter(|&&p| seen.insert(p)) {
         let job = match facility {
             Build::Factory => Job::Factory { at, level },
             Build::Hub => Job::Hub { at, level },
@@ -651,7 +641,7 @@ fn build_rail(
         let province = state.provinces.get(p.index());
         province.is_some_and(|s| s.controller == Some(faction))
     };
-    if route.len() > 2 * world.provinces.len() {
+    if route.len() > world.provinces.len() {
         return Err(Reject::Malformed);
     }
     if route.len() < 2 || !route.iter().all(ours) {
@@ -667,8 +657,12 @@ fn build_rail(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
+    let mut seen = BTreeSet::new();
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+        if !seen.insert((a, b)) {
+            continue;
+        }
         any |= raise_goal(state, next, Job::Rail { a, b, level }, level)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)

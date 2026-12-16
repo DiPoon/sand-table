@@ -4,7 +4,7 @@
 
 /// 틀 하나의 본문이 가질 수 있는 가장 큰 길이. 망가진 길이 칸이 큰 값을 적어도 그만큼
 /// 읽으려 들지 않는다.
-const MAX_PAYLOAD: usize = 64 << 20;
+pub(crate) const MAX_PAYLOAD: usize = 64 << 20;
 
 /// `payload`를 틀에 넣어 `out` 끝에 붙인다.
 pub(crate) fn append(out: &mut Vec<u8>, payload: &[u8]) {

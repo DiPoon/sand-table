@@ -437,13 +437,25 @@ fn command_round_trip() {
         },
     ];
     let mut encoder = Encoder::new();
+    let mut lengths = Vec::new();
     for order in &orders {
         let command = Command {
             faction: FactionId::new(2).unwrap(),
             order: order.clone(),
         };
+        let mut alone = Encoder::new();
+        command.encode(&mut alone);
+        lengths.push(alone.into_bytes().len());
         command.encode(&mut encoder);
     }
+    // 기록을 읽는 쪽이 명령의 수를 미덥게 보는 데 쓰는 값이다.
+    assert_eq!(lengths.iter().min(), Some(&Command::MIN_BYTES));
+    let kinds: std::collections::BTreeSet<_> = orders.iter().map(Order::kind).collect();
+    assert_eq!(
+        kinds.len(),
+        21,
+        "사단 이동(위에서 봤다) 말고 모든 종류가 있다"
+    );
     let bytes = encoder.into_bytes();
     let mut decoder = Decoder::new(&bytes);
     for order in &orders {

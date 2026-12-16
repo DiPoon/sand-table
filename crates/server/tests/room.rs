@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use sim::{FactionId, RejectReason};
+use sim::{Claimant, FactionId, Order, RejectReason, WorkId};
 use tokio::sync::{mpsc, oneshot};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
@@ -144,6 +144,75 @@ fn run_ticks(room: &mut Room, ticks: u64) -> Client {
         room.settle();
     }
     host
+}
+
+/// 명령 하나를 보내고 접수의 결과를 돌려준다.
+fn send(room: &mut Room, client: &mut Client, order: Order) -> Result<(), RejectReason> {
+    client.drain();
+    room.handle(Event::Command {
+        client: client.id,
+        seq: 1,
+        order: Some(order),
+    });
+    let (messages, _) = client.drain();
+    match &messages[..] {
+        [Outgoing::CommandResult { result, .. }] => *result,
+        other => panic!("one result, not {other:?}"),
+    }
+}
+
+/// 멈춘 동안 받은 차례의 명령은 앞의 것에 이어 접수한다. 틱이 지나면 그때의 상태에서 다시 본다.
+/// 그렇게 남긴 짧은 명령뿐인 기록도 다시 열린다.
+#[test]
+fn orders_for_works_follow_those_before_and_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let mut a = run_ticks(&mut room, 1);
+    let ours = room.state().provinces.iter();
+    let hub = ours
+        .clone()
+        .position(|p| p.controller == FactionId::new(AZURE) && p.hub > 0)
+        .unwrap();
+    let raise = Order::Raise {
+        at: sim::ProvinceId::from_index(hub),
+        unit_type: sim::UnitTypeId(0),
+        army: None,
+        count: 1,
+    };
+    let work = Claimant::Work(WorkId(1));
+    let first = Order::Prioritize {
+        who: work,
+        before: Some(Claimant::Fighting),
+    };
+    let back = Order::ResetPriority { who: Some(work) };
+    let unknown = Err(RejectReason::UnknownWork);
+    assert_eq!(send(&mut room, &mut a, first.clone()), unknown);
+    assert_eq!(send(&mut room, &mut a, raise), Ok(()));
+    assert_eq!(send(&mut room, &mut a, first), Ok(()));
+    assert_eq!(send(&mut room, &mut a, back.clone()), Ok(()));
+    assert_eq!(send(&mut room, &mut a, back), unknown);
+    room.tick().unwrap();
+    let cancel = || Order::CancelWorks {
+        works: vec![WorkId(1)],
+    };
+    assert_eq!(send(&mut room, &mut a, cancel()), Ok(()));
+    room.tick().unwrap();
+    assert_eq!(
+        send(&mut room, &mut a, cancel()),
+        unknown,
+        "틱마다 새로 본다"
+    );
+
+    let short = Order::ResetPriority { who: None };
+    assert_eq!(send(&mut room, &mut a, short), Ok(()));
+    for _ in 0..3 {
+        room.tick().unwrap();
+    }
+    let (tick, hash) = (room.state().tick, room.state().hash());
+    room.shutdown().unwrap();
+    drop(room);
+    let room = sample_room(Some(dir.path().to_path_buf()));
+    assert_eq!((room.state().tick, room.state().hash()), (tick, hash));
 }
 
 #[test]

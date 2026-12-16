@@ -588,6 +588,27 @@ fn construction_is_private_until_it_is_done() {
     assert_eq!(seen.provinces[1].factory, 2);
 }
 
+/// 칸마다 거기서 받는 효율과, 한 칸 더 나가면 받을 효율이 함께 보인다. 뒤의 것이 0이면 회복이 닿는
+/// 끝이다.
+#[test]
+fn the_edge_of_supply_is_in_the_view() {
+    let mut world = grid(8, 1, 2, 0);
+    for province in &mut world.provinces {
+        province.hub = 0;
+    }
+    world.provinces[0].hub = 1;
+    world.rules.economy.delivery = vec![1000, 600, 300];
+    let first = factions(&world)[0];
+    let mut engine = Engine::new(world);
+    let state = engine.initial_state(1);
+    let view = View::build(engine.world(), &state, first);
+    let seen: Vec<_> = view.provinces[..4]
+        .iter()
+        .map(|p| p.own.map(|own| (own.delivery, own.beyond)).unwrap())
+        .collect();
+    assert_eq!(seen, [(1000, 600), (600, 300), (300, 0), (0, 0)]);
+}
+
 /// 상대는 사단의 소속이 바뀐 것도, 군단이 늘어난 것도 모른다.
 #[test]
 fn a_transfer_is_not_sent_to_the_other_faction() {
