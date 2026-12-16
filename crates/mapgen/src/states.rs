@@ -60,9 +60,6 @@ pub(crate) fn states(rng: &mut SplitMix64, map: &mut Map, factions: u32) {
             name: String::new(),
             capital,
             provinces,
-            manpower: 0,
-            factories: 0,
-            infrastructure: 0,
             faction: 0,
         });
     }

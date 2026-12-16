@@ -46,10 +46,11 @@ mod supply;
 pub mod write;
 mod yaml;
 
-pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, RESERVE_SHARE};
+pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
-    DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING, Options, Rules,
+    DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MAX_SPACING, MIN_FACTIONS, MIN_LAND, MIN_SPACING,
+    Options, Rules,
 };
 pub use write::{WriteError, write};
 pub use yaml::{DEFAULT_DATA, GENERATED_MARK, quote_word};
@@ -60,9 +61,6 @@ pub enum GenerateError {
     /// 규칙 파일을 서버가 거부한다.
     #[error(transparent)]
     Rules(#[from] data::LoadError),
-    /// 보급 거리가 없다.
-    #[error("rules need supply.max_range")]
-    NoSupplyRange,
     /// 생성기가 쓰는 육지 지형이 규칙에 없다.
     #[error("rules need a passable terrain {0:?} with a move_cost")]
     MissingLandTerrain(&'static str),
@@ -72,24 +70,11 @@ pub enum GenerateError {
     /// 처음 사단의 유닛 타입이 없다.
     #[error("units.yaml needs a unit type {0:?} for the first divisions")]
     MissingUnitType(&'static str),
-    /// 보급 거리가 너무 짧아 어떤 간격도 받을 수 없다.
-    #[error(
-        "supply.max_range in rules.yaml ({max_range} km) is too short to make a map: supply must reach across several provinces, which allows them at most {top} km apart, and they must be at least {MIN_SPACING} km apart"
-    )]
-    SupplyRangeTooShort {
-        /// 규칙의 보급 거리.
-        max_range: i64,
-        /// 그 거리가 허락하는 가장 넓은 간격.
-        top: u32,
-    },
     /// 육지 수, 진영 수, 간격이 범위 밖이다.
     #[error(
-        "need {MIN_LAND} to {MAX_LAND} land provinces, {MIN_FACTIONS} to {MAX_FACTIONS} factions and a spacing of {MIN_SPACING} to {top} km (the upper bound comes from supply.max_range in rules.yaml)"
+        "need {MIN_LAND} to {MAX_LAND} land provinces, {MIN_FACTIONS} to {MAX_FACTIONS} factions and a spacing of {MIN_SPACING} to {MAX_SPACING} km"
     )]
-    OutOfRange {
-        /// 규칙이 허락하는 가장 넓은 간격.
-        top: u32,
-    },
+    OutOfRange,
     /// 파일 이름으로 쓸 수 없는 이름.
     #[error("name {0:?}: use lower case letters, digits, - and _")]
     BadName(String),
@@ -144,7 +129,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     economy::economy(&mut rng, &mut map);
     supply::supply(&mut map, rules);
     names::names(&mut rng, &mut map, &waters.lakes);
-    divisions::divisions(&mut map, rules);
+    divisions::divisions(&mut map);
     Ok(map)
 }
 
@@ -176,6 +161,7 @@ impl Map {
                 state: None,
                 victory_points: 0,
                 hub: false,
+                factory: 0,
                 // 바다와 경계를 맞댄 육지가 해안이다. 맵에는 육지끼리의 간선만 쓰므로 간선이
                 // 아니라 셀의 이웃에서 본다(attack-lines-plan.md §8).
                 coast: terrain.is_land() && near.iter().any(|&n| terrain_at(n) == Terrain::Sea),

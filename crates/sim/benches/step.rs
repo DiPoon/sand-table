@@ -277,6 +277,45 @@ fn mainland(c: &mut Criterion) {
     });
 }
 
+/// 큰 전투가 끝난 뒤: 1천 칸, 진영 둘, 진영마다 사단 150개가 모두 병력의 절반을 잃었고, 허브에는
+/// 재고가 가득하다. 받을 곳이 가장 많은 경제 단계다. 틱마다 같은 상태로 되돌려, 틱 전체의
+/// 평균과 가장 긴 것을 찍는다.
+fn mass_recovery(c: &mut Criterion) {
+    let mut world = grid(40, 25, 2, 150);
+    world.initial_stock = 1000;
+    let mut engine = Engine::new(world);
+    let mut hurt = engine.initial_state(42);
+    for d in &mut hurt.divisions {
+        d.strength /= 2;
+    }
+    let (mut total, mut longest) = (Duration::ZERO, Duration::ZERO);
+    for _ in 0..200 {
+        let mut state = hurt.clone();
+        let start = Instant::now();
+        let result = engine.step(&mut state, &[]);
+        let took = start.elapsed();
+        assert_eq!(result.approximated, []);
+        total += took;
+        longest = longest.max(took);
+    }
+    println!(
+        "mass-recovery/1k: mean {:?}, longest {longest:?}",
+        total / 200
+    );
+    c.bench_function("step/mass-recovery-1k", |b| {
+        b.iter_custom(|iterations| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iterations {
+                let mut state = hurt.clone();
+                let start = Instant::now();
+                black_box(engine.step(&mut state, &[]));
+                total += start.elapsed();
+            }
+            total
+        });
+    });
+}
+
 /// 해시와 스냅샷을 잴 상태: 1만 칸 격자를 100틱 돌린 것.
 fn bench_state() -> State {
     let world = grid(125, 80, 4, 1250);
@@ -305,5 +344,12 @@ fn hash_and_snapshot(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, step, operations, mainland, hash_and_snapshot);
+criterion_group!(
+    benches,
+    step,
+    operations,
+    mainland,
+    mass_recovery,
+    hash_and_snapshot
+);
 criterion_main!(benches);

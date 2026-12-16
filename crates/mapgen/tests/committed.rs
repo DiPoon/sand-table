@@ -14,7 +14,8 @@ use std::path::Path;
 use clap::Parser;
 use mapgen::cli::Args;
 use mapgen::{DEFAULT_DATA, GENERATED_MARK, generate};
-use sim::{Engine, ProvinceId};
+use sim::economy::Reach;
+use sim::{Engine, FactionId, ProvinceId};
 
 #[test]
 fn committed_files_are_current() {
@@ -43,25 +44,20 @@ fn committed_files_are_current() {
     );
 }
 
-/// 지금의 규칙으로 커밋된 맵의 모든 육지가 처음부터 그 통제자의 보급을 받는다. 허브는 규칙의
-/// 보급 거리로 놓으므로, 규칙을 고치고 맵을 다시 만들지 않으면 여기서 걸린다.
+/// 지금의 규칙으로 커밋된 맵의 모든 육지에 처음부터 그 통제자의 허브가 닿는다. 홉마다의 효율을
+/// 줄이면 여기서 걸린다.
 #[test]
 fn the_committed_map_is_supplied_from_the_start() {
     let world = data::load(&common::data_dir(), "generated").unwrap();
-    let mut engine = Engine::new(world.clone());
-    let state = engine.initial_state(1);
-    let mut lowest = i32::MAX;
-    for (p, controller) in world.initial_control.iter().enumerate() {
-        let Some(faction) = *controller else { continue };
-        let level = engine
-            .supply_level(&state, faction, ProvinceId::from_index(p))
-            .unwrap();
-        assert!(
-            level > 0,
-            "{} has no supply for its controller at the start; regenerate the map after changing rules.yaml",
-            world.provinces[p].key
-        );
-        lowest = lowest.min(level);
+    let state = Engine::new(world.clone()).initial_state(1);
+    for faction in (0..world.factions.len()).map(FactionId::from_index) {
+        let reach = Reach::now(&world, &state, faction);
+        for p in (0..world.provinces.len()).map(ProvinceId::from_index) {
+            assert!(
+                world.initial_control[p.index()] != Some(faction) || reach.delivery(&world, p) > 0,
+                "no hub reaches {} at the start",
+                world.province(p).key
+            );
+        }
     }
-    eprintln!("lowest supply at the start: {lowest}‰");
 }

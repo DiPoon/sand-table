@@ -5,21 +5,23 @@ combat:
   org_damage: 1000            # share of damage applied to organization
   strength_damage: 400        # share of damage applied to strength
   max_reduction: 800          # cap for unit defense + terrain bonus
-  min_supply_effect: 400      # combat power at zero supply
   extra_direction_width: 500  # extra combat width per additional attack direction
   min_advance_org: 250        # share of max organization a division needs to attack or enter land it does not hold
-
-supply:
-  full_range: 80              # km (plains equivalent) with full supply
-  max_range: 240              # km where supply reaches zero
-  attrition: 20               # strength lost per tick at zero supply
 
 vision:
   range: 1                    # provinces
 
-# Once a day, divisions refill lost strength from their faction's reserve.
-reinforce:
-  rate: 100                   # permille of max strength a division gets per day at full supply
+# Products flow from factories to the nearest hub, along railways between hubs, and from hubs to
+# divisions. Amounts are products per tick unless noted. Level tables start at level 1 and their
+# length is the highest level. docs/economy.md explains where the first values come from.
+economy:
+  gathering: [1000, 1000, 1000, 750, 500, 250]  # permille of the output that arrives, by hops from the hub (from 0); none beyond
+  delivery:  [1000, 1000, 1000, 750, 500, 250]  # permille; delivering 1 product takes 1 / efficiency of the hub's throughput
+  factory_output: [3, 6, 9, 12, 15, 18, 21, 24, 27, 30]
+  hub_storage:    [3000, 6000, 9000, 12000, 15000]  # products
+  hub_throughput: [160, 320, 480, 640, 800]
+  rail_capacity:  [60, 120, 180, 240, 300]          # shared by both directions
+  repair_cost: 1000                                 # products to restore 1000 strength
 
 # Armies maintain a front while following a queue of tasks.
 operations:

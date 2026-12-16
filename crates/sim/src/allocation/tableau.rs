@@ -145,6 +145,22 @@ impl Tableau {
         &mut self.cells[row * self.width..(row + 1) * self.width]
     }
 
+    /// 생산품의 양(의 합)을 표의 값으로 바꾼다. 한도를 넘으면 표를 못 쓰는 것으로 표시한다.
+    pub(super) fn whole(&mut self, amount: i128) -> i64 {
+        self.limited(amount * i128::from(VALUE_ONE))
+    }
+
+    /// 값이 한도 안인지 본다.
+    pub(super) fn limited(&mut self, value: i128) -> i64 {
+        match i64::try_from(value) {
+            Ok(value) if value.abs() <= VALUE_LIMIT => value,
+            _ => {
+                self.broken = true;
+                0
+            }
+        }
+    }
+
     /// 걸음 수나 수의 크기가 한도를 넘었는가.
     pub(super) fn is_broken(&self) -> bool {
         self.broken

@@ -61,6 +61,11 @@ impl Problems {
         }
     }
 
+    /// 다른 검사로 적을 수 없는 문제를 더한다.
+    pub(crate) fn add(&mut self, problem: String) {
+        self.0.push(problem);
+    }
+
     /// 개수가 한도를 넘지 않는지 본다.
     pub(crate) fn at_most(&mut self, what: &str, count: usize, limit: usize) {
         if count > limit {

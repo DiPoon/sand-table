@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 mod rounding;
 mod tableau;
 
-use tableau::{ONE, Place, Tableau, UNBOUNDED, VALUE_ONE, Var, div};
+use tableau::{ONE, Place, Tableau, UNBOUNDED, Var, div};
 
 /// 생산품을 쌓고 나눠 주는 허브.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +196,7 @@ impl Plan {
     }
 }
 
-/// 정수로 옮기기 전의 답. 값은 [`VALUE_ONE`]을 1로 하는 고정소수점이다.
+/// 정수로 옮기기 전의 답. 값은 [`tableau::VALUE_ONE`]을 1로 하는 고정소수점이다.
 struct Ideal {
     supplies: Vec<Vec<i64>>,
     flows: Vec<i64>,
@@ -224,11 +224,6 @@ struct Solver<'a> {
     supplies: Vec<Vec<Option<Var>>>,
 }
 
-/// 정수의 양을 표의 값으로.
-fn whole(amount: i64) -> i64 {
-    amount * VALUE_ONE
-}
-
 impl<'a> Solver<'a> {
     /// 아무것도 주지도 나르지도 않는 처음 답에서 시작한다. 이 답은 제약을 모두 지킨다.
     fn new(problem: &'a Problem) -> Self {
@@ -241,12 +236,18 @@ impl<'a> Solver<'a> {
         let left: Vec<Var> = problem
             .hubs
             .iter()
-            .map(|hub| table.add_row(whole(hub.stock), 0, UNBOUNDED))
+            .map(|hub| {
+                let stock = table.whole(hub.stock.into());
+                table.add_row(stock, 0, UNBOUNDED)
+            })
             .collect();
         let spare = problem
             .hubs
             .iter()
-            .map(|hub| table.add_row(whole(hub.throughput), 0, UNBOUNDED))
+            .map(|hub| {
+                let throughput = table.whole(hub.throughput.into());
+                table.add_row(throughput, 0, UNBOUNDED)
+            })
             .collect();
         // 갈림길에는 쌓을 수 없다. 들어온 만큼 나간다.
         let mut nodes = left.clone();
@@ -255,7 +256,7 @@ impl<'a> Solver<'a> {
             .lines
             .iter()
             .map(|line| {
-                let capacity = whole(line.capacity);
+                let capacity = table.whole(line.capacity.into());
                 let ends = [(nodes[line.a], ONE), (nodes[line.b], -ONE)];
                 Flow {
                     forward: table.add_column(0, -capacity, capacity, &ends),
@@ -313,7 +314,7 @@ impl<'a> Solver<'a> {
         let table = &mut self.table;
         let mut given = vec![None; demand.sources.len()];
         if demand.amount > 0 && !table.is_broken() {
-            let amount = whole(demand.amount);
+            let amount = table.whole(demand.amount.into());
             let missing = table.add_row(amount, 0, amount);
             for (slot, source) in given.iter_mut().zip(&demand.sources) {
                 let (left, spare) = (self.left[source.hub], self.spare[source.hub]);
@@ -340,18 +341,19 @@ impl<'a> Solver<'a> {
         let table = &mut self.table;
         // 저장량을 넘는 허브마다 `남는 양 = 쌓는 양 + 버리는 양`으로 나눈다.
         let mut wasted = Vec::new();
-        let mut total = 0;
+        let mut total: i128 = 0;
         for (&left, hub) in self.left.iter().zip(&self.problem.hubs) {
-            let storage = whole(hub.storage);
+            let storage = table.whole(hub.storage.into());
             let excess = table.variable(left).value - storage;
             table.variable_mut(left).high = storage;
             if excess > 0 && matches!(table.variable(left).place, Place::Row(_)) {
                 table.variable_mut(left).value = storage;
                 wasted.push((table.split(left, excess, 0, UNBOUNDED), ONE));
-                total += excess;
+                total += i128::from(excess);
             }
         }
         if !wasted.is_empty() {
+            let total = table.limited(total);
             let sum = table.add_sum(&wasted, total, 0, UNBOUNDED);
             table.improve(sum, false);
             table.release_if_fixed(sum);
@@ -411,7 +413,7 @@ impl<'a> Solver<'a> {
             return;
         }
         let mut costs = Vec::new();
-        let mut total = 0;
+        let mut total: i128 = 0;
         for (flow, line) in self.flows.iter_mut().zip(&self.problem.lines) {
             let value = table.variable(flow.forward).value;
             if !table.is_free(flow.forward) {
@@ -423,13 +425,15 @@ impl<'a> Solver<'a> {
                 flow.flipped = true;
             }
             table.variable_mut(flow.forward).low = 0;
-            let back = table.add_column(0, 0, whole(line.capacity), &[(flow.forward, -ONE)]);
+            let capacity = table.whole(line.capacity.into());
+            let back = table.add_column(0, 0, capacity, &[(flow.forward, -ONE)]);
             flow.back = Some(back);
             costs.push((flow.forward, line.length * ONE));
             costs.push((back, line.length * ONE));
-            total += value.abs() * line.length;
+            total += i128::from(value.abs()) * i128::from(line.length);
         }
         if !costs.is_empty() {
+            let total = table.limited(total);
             let sum = table.add_sum(&costs, total, 0, UNBOUNDED);
             table.improve(sum, false);
         }

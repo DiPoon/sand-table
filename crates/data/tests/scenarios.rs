@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    Commander, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Region, River, Rules, State, Terrain, UnitType, World,
+    Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold,
+    OperationRules, Province, River, Rules, State, Terrain, UnitType, World,
 };
 
 fn repo() -> PathBuf {
@@ -119,13 +119,14 @@ fn committed_scenarios_fill_every_field() {
             unit_types,
             provinces,
             geometry,
-            regions,
             factions,
             initial_control,
             initial_divisions,
             commanders,
             armies,
+            initial_stock,
         } = scenario(name);
+        mark("initial_stock", initial_stock > 0);
         mark("scenario", !scenario_name.is_empty());
         if let Some(shape) = geometry {
             assert_eq!(shape.polygons.len(), provinces.len());
@@ -137,29 +138,40 @@ fn committed_scenarios_fill_every_field() {
             org_damage,
             strength_damage,
             max_reduction,
-            min_supply_effect,
             extra_direction_width,
             min_advance_org,
-            supply_full_range,
-            supply_max_range,
-            attrition,
-            reinforce_rate,
             vision_range,
             operations,
+            economy,
         } = rules;
         mark("rules.roll_min", roll_min > 0);
         mark("rules.roll_max", roll_max > 0);
         mark("rules.org_damage", org_damage > 0);
         mark("rules.strength_damage", strength_damage > 0);
         mark("rules.max_reduction", max_reduction > 0);
-        mark("rules.min_supply_effect", min_supply_effect > 0);
         mark("rules.extra_direction_width", extra_direction_width > 0);
         mark("rules.min_advance_org", min_advance_org > 0);
-        mark("rules.supply_full_range", supply_full_range > 0);
-        mark("rules.supply_max_range", supply_max_range > 0);
-        mark("rules.attrition", attrition > 0);
-        mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
+        let EconomyRules {
+            gathering,
+            delivery,
+            factory_output,
+            hub_storage,
+            hub_throughput,
+            rail_capacity,
+            repair_cost,
+        } = economy;
+        for (field, table) in [
+            ("economy.gathering", gathering),
+            ("economy.delivery", delivery),
+            ("economy.factory_output", factory_output),
+            ("economy.hub_storage", hub_storage),
+            ("economy.hub_throughput", hub_throughput),
+            ("economy.rail_capacity", rail_capacity),
+        ] {
+            mark(field, table.iter().any(|&v| v > 0));
+        }
+        mark("economy.repair_cost", repair_cost > 0);
         let OperationRules {
             max_queued,
             army_size,
@@ -278,8 +290,8 @@ fn committed_scenarios_fill_every_field() {
             x,
             y,
             hub,
+            factory,
             coast,
-            region,
             victory_points,
             edges,
         } in provinces
@@ -290,11 +302,10 @@ fn committed_scenarios_fill_every_field() {
             mark("province.terrain", terrain.0 > 0);
             mark("province.x", x > 0);
             mark("province.y", y > 0);
-            mark("province.hub true", hub);
-            mark("province.hub false", !hub);
+            mark("province.hub", hub > 0);
+            mark("province.factory", factory > 0);
             mark("province.coast true", coast);
             mark("province.coast false", !coast);
-            mark("province.region", region.is_some());
             mark("province.victory_points", victory_points > 0);
             mark("province.edges", !edges.is_empty());
             for Edge {
@@ -312,36 +323,10 @@ fn committed_scenarios_fill_every_field() {
             }
         }
 
-        for Region {
-            key,
-            name,
-            capital,
-            provinces,
-            manpower,
-            factories,
-            infrastructure,
-        } in regions
-        {
-            mark("region.key", !key.is_empty());
-            mark("region.name", !name.is_empty());
-            mark("region.capital", capital.0 > 0);
-            mark("region.provinces", !provinces.is_empty());
-            mark("region.manpower", manpower > 0);
-            mark("region.factories", factories > 0);
-            mark("region.infrastructure", infrastructure > 0);
-        }
-
-        for Faction {
-            key,
-            name,
-            capital,
-            reserve,
-        } in factions
-        {
+        for Faction { key, name, capital } in factions {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
             mark("faction.capital", capital.is_some());
-            mark("faction.reserve", reserve > 0);
         }
 
         mark(

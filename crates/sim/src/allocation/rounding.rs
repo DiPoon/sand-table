@@ -15,8 +15,10 @@ const FINE: i64 = 1000;
 
 /// `amount`를 줄 때 드는 분배 능력([`FINE`] 단위, 올림).
 fn load(amount: i64, source: &Source) -> i64 {
-    let scaled = amount * 1000 * FINE;
-    scaled / source.efficiency + i64::from(scaled % source.efficiency != 0)
+    let scaled = i128::from(amount) * i128::from(1000 * FINE);
+    let efficiency = i128::from(source.efficiency);
+    let load = scaled / efficiency + i128::from(scaled % efficiency != 0);
+    i64::try_from(load).expect("남은 분배 능력보다 크지 않다")
 }
 
 /// 지금까지 정한 것. 언제나 제약을 지킨다.

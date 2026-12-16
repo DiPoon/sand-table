@@ -1,13 +1,12 @@
 //! 보급 허브와 철도(land-war-plan.md §4의 8번, §12의 M1 기록).
 //!
-//! 지금의 보급 규칙(rules.md §5)에서 보급은 허브에서 멀어질수록 줄어 `supply.max_range`에서
-//! 0이 된다. 그래서 진영의 어느 육지도 가장 가까운 허브에서 그 거리의 5/6보다 멀지 않게
-//! 허브를 놓고, 수도에서 허브마다 철도를 놓는다.
+//! 생산품은 허브에서 몇 칸 안에만 닿는다(economy.md §3). 그래서 진영의 어느 육지도 가장 가까운
+//! 허브에서 [`HUB_SPAN`]칸보다 멀지 않게 허브를 놓고, 수도에서 허브마다 철도를 놓는다.
 
 use crate::choose::first_max_by_key;
 use crate::graph::{Graph, Link};
 use crate::map::{Edge, Map};
-use crate::options::{HUB_SHARE, Rules};
+use crate::options::{HUB_SPAN, Rules};
 
 /// 철도 하나를 이만큼 이상의 허브가 지나 쓰면 2등급이다.
 const BUSY_RAIL: u32 = 3;
@@ -15,8 +14,7 @@ const BUSY_RAIL: u32 = 3;
 /// 진영마다 보급 허브와 철도를 놓는다.
 pub(crate) fn supply(map: &mut Map, rules: &Rules) {
     // 거리는 평지로 친 km의 1,000분의 1(이동 비용이 ‰라서)이다.
-    let reach = u64::try_from(rules.supply_max_range * 1_000 * HUB_SHARE.0 / HUB_SHARE.1)
-        .expect("보급 거리는 양수다");
+    let reach = HUB_SPAN * u64::from(map.geometry.spacing) * 1_000;
     for f in 0..map.factions.len() {
         let hubs = place_hubs(map, rules, f, reach);
         for &h in &hubs {

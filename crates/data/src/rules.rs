@@ -2,10 +2,13 @@
 
 use std::path::Path;
 
-use sim::{Commander, ModeThreshold, OperationRules, Rules, Terrain, UnitType, World};
+use sim::{
+    Commander, EconomyRules, ModeThreshold, OperationRules, PRODUCT, Rules, Terrain, UnitType,
+    World,
+};
 
 use crate::error::Problems;
-use crate::files::{CommanderFile, ModeFile, OperationsFile, RulesFile, UnitFile};
+use crate::files::{CommanderFile, EconomyFile, ModeFile, OperationsFile, RulesFile, UnitFile};
 use crate::keys::Keys;
 use crate::{LoadError, read_yaml};
 
@@ -20,6 +23,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
     let rules_file: RulesFile = read_yaml(&dir.join("rules.yaml"))?;
     let unit_files: Vec<UnitFile> = read_yaml(&dir.join("units.yaml"))?;
 
+    check_economy(&rules_file.economy)?;
     let rules = rules_from(&rules_file)?;
     check_rules(&rules)?;
 
@@ -48,12 +52,12 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         unit_types,
         provinces: Vec::new(),
         geometry: None,
-        regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),
         initial_divisions: Vec::new(),
         commanders: Vec::new(),
         armies: Vec::new(),
+        initial_stock: 0,
     };
     Ok((world, RuleKeys { terrain, unit }))
 }
@@ -75,10 +79,9 @@ pub(crate) fn read_commanders(dir: &Path, world: &mut World) -> Result<Keys, Loa
 fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
     let RulesFile {
         combat,
-        supply,
         vision,
         operations,
-        reinforce,
+        economy,
         terrain: _, // terrains_from이 읽는다
     } = file;
     Ok(Rules {
@@ -87,16 +90,81 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         org_damage: combat.org_damage,
         strength_damage: combat.strength_damage,
         max_reduction: combat.max_reduction,
-        min_supply_effect: combat.min_supply_effect,
         extra_direction_width: combat.extra_direction_width,
         min_advance_org: combat.min_advance_org,
-        supply_full_range: supply.full_range,
-        supply_max_range: supply.max_range,
-        attrition: supply.attrition,
-        reinforce_rate: reinforce.rate,
         vision_range: vision.range,
         operations: operations_from(operations)?,
+        economy: economy_from(economy),
     })
+}
+
+/// 경제의 상수. 생산품의 양을 코어의 단위(1,000분의 1)로 바꾼다.
+fn economy_from(file: &EconomyFile) -> EconomyRules {
+    let EconomyFile {
+        gathering,
+        delivery,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+        repair_cost,
+    } = file;
+    let products = |table: &[i64]| table.iter().map(|n| n * PRODUCT).collect();
+    EconomyRules {
+        gathering: gathering.clone(),
+        delivery: delivery.clone(),
+        factory_output: products(factory_output),
+        hub_storage: products(hub_storage),
+        hub_throughput: products(hub_throughput),
+        rail_capacity: products(rail_capacity),
+        // 병력 1,000에 드는 생산품은 병력 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
+        repair_cost: *repair_cost,
+    }
+}
+
+/// 경제의 상수의 범위. 분배 계산의 고정소수점이 다루는 크기 안에 둔다(economy.md §6).
+fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
+    let mut p = Problems::default();
+    for (name, table) in [("gathering", &e.gathering), ("delivery", &e.delivery)] {
+        let name = format!("economy.{name}");
+        p.range(&format!("{name} length"), length(table), 1, 100);
+        // 멀수록 높을 수 없다: 가장 가까운 허브가 늘 가장 좋은 허브여야 한다.
+        let mut ceiling = 1000;
+        for (hops, &efficiency) in table.iter().enumerate() {
+            p.range(&format!("{name}[{hops}]"), efficiency, 0, ceiling);
+            // 효율이 아주 낮으면 분배 능력의 소모(1 ÷ 효율)가 너무 커진다.
+            if (1..10).contains(&efficiency) {
+                p.add(format!(
+                    "{name}[{hops}] = {efficiency} must be 0 or at least 10"
+                ));
+            }
+            ceiling = efficiency.clamp(0, ceiling);
+        }
+    }
+    for (name, table) in [
+        ("factory_output", &e.factory_output),
+        ("hub_storage", &e.hub_storage),
+        ("hub_throughput", &e.hub_throughput),
+        ("rail_capacity", &e.rail_capacity),
+    ] {
+        let name = format!("economy.{name}");
+        p.range(&format!("{name} length"), length(table), 1, 100);
+        let mut floor = 0;
+        for (index, &amount) in table.iter().enumerate() {
+            // 레벨이 오르면 줄지 않는다.
+            p.range(&format!("{name}[{index}]"), amount, floor, 1_000_000);
+            floor = amount.clamp(floor, 1_000_000);
+        }
+    }
+    if e.hub_storage.len() != e.hub_throughput.len() {
+        p.add("economy.hub_storage and economy.hub_throughput must have the same levels".into());
+    }
+    p.range("economy.repair_cost", e.repair_cost, 1, 1_000_000);
+    p.finish("rules.yaml")
+}
+
+fn length(table: &[i64]) -> i64 {
+    i64::try_from(table.len()).expect("길이는 i64에 들어간다")
 }
 
 fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
@@ -150,7 +218,6 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
     p.range("combat.org_damage", r.org_damage, 0, 100_000);
     p.range("combat.strength_damage", r.strength_damage, 0, 100_000);
     p.range("combat.max_reduction", r.max_reduction, 0, 1000);
-    p.range("combat.min_supply_effect", r.min_supply_effect, 0, 1000);
     p.range(
         "combat.extra_direction_width",
         r.extra_direction_width,
@@ -158,16 +225,6 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         10_000,
     );
     p.range("combat.min_advance_org", r.min_advance_org, 0, 1000);
-    p.range("supply.full_range", r.supply_full_range, 0, 100_000);
-    // 보급이 0이 되는 거리는 100%인 거리보다 멀어야 한다(보급 수준의 식이 0으로 나누지 않게).
-    p.range(
-        "supply.max_range",
-        r.supply_max_range,
-        r.supply_full_range.saturating_add(1),
-        1_000_000,
-    );
-    p.range("supply.attrition", r.attrition, 0, 1_000_000);
-    p.range("reinforce.rate", r.reinforce_rate, 0, 1000);
     p.range("vision.range", i64::from(r.vision_range), 0, 100);
     let o = &r.operations;
     // 군의 크기로 나누는 식이 있어 1 이상이다(operations-plan.md §5.7).

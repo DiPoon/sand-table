@@ -19,8 +19,7 @@ pub struct Options {
     pub land: u32,
     /// 진영의 수(2~8).
     pub factions: u32,
-    /// 이웃한 프로빈스 중심 사이의 간격(km). `None`이면 40km, 규칙의 보급 거리가 그보다
-    /// 적게 허락하면 그만큼이다([`Rules::max_spacing`]).
+    /// 이웃한 프로빈스 중심 사이의 간격(km). `None`이면 [`DEFAULT_SPACING`]이다.
     pub spacing: Option<u32>,
 }
 
@@ -37,12 +36,12 @@ impl Default for Options {
     }
 }
 
-/// 간격을 정하지 않았을 때의 간격(km). 규칙이 더 적게 허락하면 그만큼이다.
+/// 간격을 정하지 않았을 때의 간격(km).
 pub const DEFAULT_SPACING: u32 = 40;
 /// 가장 좁은 간격(km).
 pub const MIN_SPACING: u32 = 5;
-/// 규칙과 무관하게 가장 넓은 간격(km). 로더가 간선을 100,000km까지 받는다.
-const SPACING_CAP: u32 = 1_000;
+/// 가장 넓은 간격(km). 이보다 넓으면 사단이 한 칸을 걷는 데 하루가 넘게 걸린다.
+pub const MAX_SPACING: u32 = 40;
 /// 가장 적은 육지 프로빈스 수.
 pub const MIN_LAND: u32 = 50;
 /// 가장 많은 육지 프로빈스 수. 주의 씨앗과 보급 허브를 하나 놓을 때마다 맵을 한 번씩 훑어서,
@@ -62,11 +61,8 @@ pub struct Rules {
     pub move_cost: BTreeMap<String, i64>,
     /// 지나갈 수 없는 지형의 키.
     pub impassable: BTreeSet<String>,
-    /// 보급이 0이 되는 거리(평지로 친 km).
-    pub supply_max_range: i64,
-    /// 유닛 타입의 키 → 그 종류의 최대 병력. 진영의 예비 병력을 그 진영 사단의 최대 병력
-    /// 합에서 셀 때 쓴다(`divisions.rs`).
-    pub unit_types: BTreeMap<String, i64>,
+    /// 유닛 타입의 키.
+    pub unit_types: BTreeSet<String>,
 }
 
 /// 생성기가 육지에 주는 지형의 키.
@@ -77,12 +73,11 @@ pub(crate) const WATER_TERRAINS: [&str; 2] = ["sea", "lake"];
 /// 처음 사단의 유닛 타입 키.
 pub(crate) const UNITS_USED: [&str; 3] = ["infantry", "breakthrough", "armor"];
 
-/// 보급 허브 하나가 맡는 거리: 보급 거리의 5/6. 어느 육지도 가장 가까운 허브에서 이보다
-/// 멀지 않게 허브를 놓는다(`supply.rs`).
-pub(crate) const HUB_SHARE: (i64, i64) = (5, 6);
-/// 허브 하나가 닿아야 할 간격의 수. 간격이 이보다 넓으면 프로빈스마다 허브가 필요해진다.
-/// 재 보니 허브가 육지 아홉에 하나꼴로 남는다.
-const HUB_SPAN: i64 = 5;
+/// 어느 육지도 가장 가까운 허브에서 평지로 친 거리로 간격의 이만큼보다 멀지 않게 허브를 놓는다
+/// (`supply.rs`). 이웃한 프로빈스는 간격보다 가깝지 않으므로 칸 수로도 이보다 멀지 않고, 홉마다의
+/// 효율(economy.md §9)이 5홉까지 있어 처음에는 모든 육지에 보급이 닿는다. 재 보니 허브가 육지
+/// 아홉에 하나꼴로 남는다.
+pub(crate) const HUB_SPAN: u64 = 5;
 
 impl Rules {
     /// `dir`의 `rules.yaml`, `units.yaml`을 서버의 로더로 읽는다. 그래서 서버가 거부하는
@@ -108,20 +103,12 @@ impl Rules {
         Rules {
             move_cost,
             impassable,
-            supply_max_range: world.rules.supply_max_range,
-            unit_types: world
-                .unit_types
-                .iter()
-                .map(|u| (u.key.clone(), i64::from(u.max_strength)))
-                .collect(),
+            unit_types: world.unit_types.iter().map(|u| u.key.clone()).collect(),
         }
     }
 
     /// 생성기가 쓰는 지형과 유닛 타입이 규칙에 있는가.
     pub fn check(&self) -> Result<(), GenerateError> {
-        if self.supply_max_range <= 0 {
-            return Err(GenerateError::NoSupplyRange);
-        }
         for key in LAND_TERRAINS {
             if self.move_cost.get(key).is_none_or(|&cost| cost <= 0) {
                 return Err(GenerateError::MissingLandTerrain(key));
@@ -133,18 +120,11 @@ impl Rules {
             }
         }
         for key in UNITS_USED {
-            if !self.unit_types.contains_key(key) {
+            if !self.unit_types.contains(key) {
                 return Err(GenerateError::MissingUnitType(key));
             }
         }
         Ok(())
-    }
-
-    /// 이 규칙에서 받는 가장 넓은 간격(km). 그보다 넓으면 보급 거리가 프로빈스 몇 개에
-    /// 못 미쳐, 거의 모든 프로빈스에 허브가, 모든 간선에 철도가 필요해진다.
-    pub fn max_spacing(&self) -> u32 {
-        let reach = self.supply_max_range * HUB_SHARE.0 / HUB_SHARE.1 / HUB_SPAN;
-        u32::try_from(reach.clamp(0, i64::from(SPACING_CAP))).expect("0..=1000은 u32에 들어간다")
     }
 
     /// 지형 `key`의 이동 비용(‰). 생성기가 쓰는 육지 지형에는 늘 있다([`Rules::check`]).
@@ -159,19 +139,12 @@ impl Rules {
 /// 옵션을 검사하고, 간격을 정하지 않았으면 채운 간격을 돌려준다.
 pub(crate) fn resolve_spacing(options: &Options, rules: &Rules) -> Result<u32, GenerateError> {
     rules.check()?;
-    let top = rules.max_spacing();
-    if top < MIN_SPACING {
-        return Err(GenerateError::SupplyRangeTooShort {
-            max_range: rules.supply_max_range,
-            top,
-        });
-    }
-    let spacing = options.spacing.unwrap_or(DEFAULT_SPACING.min(top));
+    let spacing = options.spacing.unwrap_or(DEFAULT_SPACING);
     let in_range = (MIN_LAND..=MAX_LAND).contains(&options.land)
         && (MIN_FACTIONS..=MAX_FACTIONS).contains(&options.factions)
-        && (MIN_SPACING..=top).contains(&spacing);
+        && (MIN_SPACING..=MAX_SPACING).contains(&spacing);
     if !in_range {
-        return Err(GenerateError::OutOfRange { top });
+        return Err(GenerateError::OutOfRange);
     }
     if !valid_name(&options.name) {
         return Err(GenerateError::BadName(options.name.clone()));

@@ -64,8 +64,10 @@ pub struct Province {
     pub state: Option<usize>,
     /// 승점. 주도에만 있다.
     pub victory_points: u32,
-    /// 보급 허브인가.
+    /// 보급 허브가 있는가. 있으면 레벨 1이다.
     pub hub: bool,
+    /// 생산 시설의 레벨. 없으면 0이다. 주도에만 있다.
+    pub factory: u32,
     /// 바다와 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은 아니다.
     pub coast: bool,
 }
@@ -90,7 +92,7 @@ pub struct Edge {
     pub distance: i64,
     /// 두 셀의 경계를 따라 흐르는 강.
     pub river: Option<River>,
-    /// 철도의 등급(1, 2).
+    /// 철도의 레벨(1, 2).
     pub rail: Option<u32>,
 }
 
@@ -101,7 +103,8 @@ impl Edge {
     }
 }
 
-/// 주: 이어진 육지 프로빈스 몇 개의 묶음. 시뮬레이션 코드에서는 `Region`이다.
+/// 주: 이어진 육지 프로빈스 몇 개의 묶음. 진영의 처음 영토를 나누고 도시와 생산 시설을 놓는
+/// 자리를 정하는 데만 쓰고, 파일에는 쓰지 않는다(시뮬레이션에는 고정된 주가 없다).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
     /// 키(`s01`).
@@ -112,12 +115,6 @@ pub struct State {
     pub capital: usize,
     /// 속한 프로빈스. 번호 순.
     pub provinces: Vec<usize>,
-    /// 인력.
-    pub manpower: i64,
-    /// 군수 공장 수.
-    pub factories: i64,
-    /// 기반 시설(1~4).
-    pub infrastructure: i64,
     /// 이 주를 처음에 가진 진영.
     pub faction: usize,
 }
@@ -133,9 +130,6 @@ pub struct Faction {
     pub capital: usize,
     /// 처음에 가진 주. 번호 순.
     pub states: Vec<usize>,
-    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 처음 배치를 마친 뒤에 채운다
-    /// (`divisions.rs`).
-    pub reserve: i64,
 }
 
 /// 처음 사단의 유닛 타입.

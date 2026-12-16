@@ -251,6 +251,7 @@ mod tests {
             state: None,
             victory_points: 0,
             hub: false,
+            factory: 0,
             coast: false,
         };
         let terrains = [

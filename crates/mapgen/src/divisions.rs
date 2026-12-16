@@ -1,9 +1,8 @@
 //! 처음 배치. 진영마다 보병과 돌파사단을 국경을 따라, 기갑을 수도 둘레에 둔다
-//! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶고
-//! (operations-plan.md §5.1), 진영 사단의 최대 병력 합에서 진영의 예비 병력을 센다.
+//! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶는다
+//! (operations-plan.md §5.1).
 
 use crate::map::{Army, Division, Map, Unit};
-use crate::options::Rules;
 
 /// 진영마다 국경에 서는 사단(보병과 돌파)의 수.
 pub const BORDER_EACH: usize = 24;
@@ -13,21 +12,18 @@ pub const BREAKTHROUGH_EACH: usize = ARMIES_EACH;
 pub const ARMOR_EACH: usize = 6;
 /// 진영마다 군의 수. 국경의 사단과 기갑이 이 수로 나누어떨어진다.
 pub const ARMIES_EACH: usize = 3;
-/// 진영의 예비 병력: 그 진영 사단의 최대 병력 합의 몇 ‰인가(m2-plan.md §10, 버림).
-pub const RESERVE_SHARE: i64 = 200;
 
 /// 한 군의 국경 자리 가운데 돌파사단이 서는 자리(0부터): 넷째. 보병 사이에 선다.
 const BREAKTHROUGH_SLOT: usize = 3;
 
-/// 처음 사단을 놓고 군으로 묶은 뒤, 진영의 예비 병력을 채운다. 쓰는 유닛
-/// 타입(`infantry`, `breakthrough`, `armor`)은 `data/units.yaml`에 있어야 한다(`Rules::check`).
+/// 처음 사단을 놓고 군으로 묶는다. 쓰는 유닛 타입(`infantry`, `breakthrough`, `armor`)은 `data/units.yaml`에 있어야 한다(`Rules::check`).
 ///
 /// 군은 진영마다 [`ARMIES_EACH`]개다. 국경의 사단은 서 있는 국경 프로빈스를 국경을 따라 줄
 /// 세운 순서(시뮬레이션의 전선과 같은 방법, [`sim::line_up`])대로 늘어놓고 차례로 끊어 묶는다.
 /// 그래야 한 군이 국경의 이어진 구간에 선다. 국경 목록은 프로빈스 번호 순이라 지리적인
 /// 순서가 아니다(operations-plan.md §9). 군마다 넷째 자리에는 보병 대신 돌파사단이 선다.
 /// 기갑은 차례로 나눈다. 사단을 놓는 자리와 순서는 군이 없을 때와 같다.
-pub(crate) fn divisions(map: &mut Map, rules: &Rules) {
+pub(crate) fn divisions(map: &mut Map) {
     for f in 0..map.factions.len() {
         let first_army = map.armies.len();
         for k in 0..ARMIES_EACH {
@@ -111,21 +107,6 @@ pub(crate) fn divisions(map: &mut Map, rules: &Rules) {
                 army: first_army + k * ARMIES_EACH / ARMOR_EACH,
             });
         }
-    }
-    reserves(map, rules);
-}
-
-/// 진영마다 예비 병력을 채운다: 그 진영 사단들의 최대 병력 합의 [`RESERVE_SHARE`]‰(버림).
-/// 처음 사단은 가득 찬 채 시작하므로 예비 병력은 군 밖에 쌓아 둔 몫이다(m2-plan.md §6.6).
-fn reserves(map: &mut Map, rules: &Rules) {
-    for (f, faction) in map.factions.iter_mut().enumerate() {
-        let full: i64 = map
-            .divisions
-            .iter()
-            .filter(|d| d.faction == f)
-            .map(|d| rules.unit_types[d.unit.key()])
-            .sum();
-        faction.reserve = full * RESERVE_SHARE / 1000;
     }
 }
 

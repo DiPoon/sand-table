@@ -13,19 +13,16 @@ use sim::{FactionId, ProvinceId, River, World};
 /// 줄로 놓인 프로빈스 a-b-c-d와 호수 x.
 const BASE_MAP: &str = "
 provinces:
-  - {id: a, name: A, terrain: plains, pos: [0, 0], state: s1, vp: 10, hub: true}
-  - {id: b, name: B, terrain: plains, pos: [40, 0], state: s1}
-  - {id: c, name: C, terrain: forest, pos: [80, 0], state: s2, vp: 2}
-  - {id: d, name: D, terrain: plains, pos: [120, 0], state: s2}
+  - {id: a, name: A, terrain: plains, pos: [0, 0], vp: 10, hub: 2, factory: 3}
+  - {id: b, name: B, terrain: plains, pos: [40, 0]}
+  - {id: c, name: C, terrain: forest, pos: [80, 0], vp: 2}
+  - {id: d, name: D, terrain: plains, pos: [120, 0], hub: 1}
   - {id: x, name: X, terrain: lake, pos: [60, 40]}
 edges:
   - [a, b, 40]
   - [b, c, 40]
   - [c, d, 40]
   - [c, x, 30]
-states:
-  - {id: s1, name: One, capital: a, manpower: 1000, factories: 2, infrastructure: 3}
-  - {id: s2, name: Two, capital: d, manpower: 500, factories: 0, infrastructure: 1}
 rivers:
   - [b, c, large]
 railways:
@@ -34,9 +31,10 @@ railways:
 
 const BASE_SCENARIO: &str = "
 map: m
+stock: 250
 factions:
-  - {id: west, name: West, capital: a, states: [s1]}
-  - {id: east, name: East, capital: d, states: [s2]}
+  - {id: west, name: West, capital: a, provinces: [a, b]}
+  - {id: east, name: East, capital: d, provinces: [c, d]}
 armies:
   - {id: wa, faction: west, name: West Army, commander: bold}
   - {id: ea, faction: east, name: East Army}
@@ -132,17 +130,13 @@ fn armies_and_commanders() {
 }
 
 #[test]
-fn states_rivers_railways_and_capitals() {
+fn facilities_rivers_railways_and_capitals() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let [a, b, c, d, x] = ["a", "b", "c", "d", "x"].map(|k| province(&w, k));
 
-    assert_eq!(w.regions.len(), 2);
-    assert_eq!(w.regions[0].key, "s1");
-    assert_eq!(w.regions[0].capital, a);
-    assert_eq!(w.regions[0].factories, 2);
-    assert_eq!(w.regions[0].provinces, [a, b]);
-    assert_eq!(w.province(c).region.map(|r| r.get()), Some(2));
-    assert_eq!(w.province(x).region, None);
+    let levels = |p| (w.province(p).hub, w.province(p).factory);
+    assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 0)]);
+    assert_eq!(w.initial_stock, 250);
     assert_eq!(w.province(a).victory_points, 10);
 
     let edge = |p, q| w.edge(p, q).unwrap();
@@ -171,58 +165,44 @@ fn states_rivers_railways_and_capitals() {
     assert_eq!(w.initial_divisions[0].location, b);
 }
 
-/// 진영의 예비 병력과 증원의 빠르기를 읽는다. 예비 병력을 적지 않은 진영은 0이다(m2-plan.md §5).
+/// 경제의 상수를 읽는다. 생산품의 양은 코어의 단위(1,000분의 1)가 되고, 효율과 값은 그대로다.
 #[test]
-fn reserves_and_the_reinforcement_rate() {
-    let scenario = BASE_SCENARIO.replace(
-        "{id: west, name: West, capital: a, states: [s1]}",
-        "{id: west, name: West, capital: a, states: [s1], reserve: 500}",
-    );
-    let w = load_with(BASE_MAP, &scenario).unwrap();
-    assert_eq!(w.rules.reinforce_rate, 100);
-    // 진영 번호는 키의 사전순: east가 1, west가 2.
-    let reserves: Vec<i64> = w.factions.iter().map(|f| f.reserve).collect();
-    assert_eq!(reserves, [0, 500]);
+fn economy_tables_are_read_in_thousandths() {
+    let economy = load_with(BASE_MAP, BASE_SCENARIO).unwrap().rules.economy;
+    assert_eq!(economy.gathering, [1000, 1000, 1000, 750, 500, 250]);
+    assert_eq!(economy.delivery.len(), 6);
+    assert_eq!(economy.factory_output[..2], [3_000, 6_000]);
+    assert_eq!(economy.hub_storage[0], 3_000_000);
+    assert_eq!(economy.hub_throughput[0], 160_000);
+    assert_eq!(economy.rail_capacity[1], 120_000);
+    assert_eq!(economy.repair_cost, 1_000);
 }
 
 #[test]
 fn bad_maps_and_scenarios_are_refused() {
     // (이름, 바꿀 것, 바꿀 값, 오류에 들어 있어야 할 말, 시나리오를 바꾸는가)
     let cases = [
-        // s1이 a, b, d가 된다. d는 c에만 닿는다.
+        // 표에 있는 레벨만 쓸 수 있다: 생산 시설은 10까지, 허브와 철도는 5까지다.
         (
-            "state in two pieces",
-            "{id: d, name: D, terrain: plains, pos: [120, 0], state: s2}",
-            "{id: d, name: D, terrain: plains, pos: [120, 0], state: s1}",
-            "not connected",
+            "factory above the highest level",
+            "factory: 3}",
+            "factory: 11}",
+            "factory level 11 out of range [0, 10]",
             false,
         ),
         (
-            "unknown state",
-            "state: s2, vp: 2}",
-            "state: s9, vp: 2}",
-            "unknown state",
+            "negative hub level",
+            "hub: 2,",
+            "hub: -1,",
+            "hub level -1 out of range [0, 5]",
             false,
         ),
+        ("old style hub", "hub: 2,", "hub: true,", "invalid", false),
         (
-            "water in a state",
-            "{id: x, name: X, terrain: lake, pos: [60, 40]}",
-            "{id: x, name: X, terrain: lake, pos: [60, 40], state: s1}",
-            "impassable",
-            false,
-        ),
-        (
-            "capital outside its state",
-            "capital: d, manpower: 500",
-            "capital: a, manpower: 500",
-            "another state",
-            false,
-        ),
-        (
-            "state capital in a lake",
-            "capital: d, manpower: 500",
-            "capital: x, manpower: 500",
-            r#"capital "x" belongs to no state"#,
+            "railway above the highest level",
+            "  - [a, b, 1]",
+            "  - [a, b, 6]",
+            "railway 0: level 6 out of range [1, 5]",
             false,
         ),
         (
@@ -261,30 +241,30 @@ fn bad_maps_and_scenarios_are_refused() {
             true,
         ),
         (
-            "state given to two factions",
-            "states: [s2]}",
-            "states: [s2, s1]}",
+            "province given to two factions",
+            "provinces: [c, d]}",
+            "provinces: [c, d, a]}",
             "two factions",
             true,
         ),
         (
-            "state listed twice",
-            "states: [s1]}",
-            "states: [s1, s1]}",
+            "province listed twice",
+            "provinces: [a, b]}",
+            "provinces: [a, b, a]}",
             "listed twice",
             true,
         ),
         (
-            "province listed with its state",
-            "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: a, provinces: [a], states: [s1]}",
-            "listed twice",
+            "more stock than storage",
+            "stock: 250",
+            "stock: 1001",
+            "scenario: stock = 1001 out of range",
             true,
         ),
         (
             "capital in a lake",
-            "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: x, provinces: [x], states: [s1]}",
+            "{id: west, name: West, capital: a, provinces: [a, b]}",
+            "{id: west, name: West, capital: x, provinces: [a, b, x]}",
             "passable",
             true,
         ),
@@ -404,8 +384,8 @@ fn bad_maps_and_scenarios_are_refused() {
         (
             "hub in a lake",
             "pos: [60, 40]}",
-            "pos: [60, 40], hub: true}",
-            "a hub must be passable",
+            "pos: [60, 40], hub: 1}",
+            "a hub or a factory must be passable",
             false,
         ),
         (
@@ -424,7 +404,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "one faction",
-            "  - {id: east, name: East, capital: d, states: [s2]}\n",
+            "  - {id: east, name: East, capital: d, provinces: [c, d]}\n",
             "",
             "between 2 and 200 factions",
             true,
@@ -450,13 +430,6 @@ fn bad_maps_and_scenarios_are_refused() {
             "  - [b, q, large]",
             "river 0: unknown province in [b q large]",
             false,
-        ),
-        (
-            "negative reserve",
-            "{id: west, name: West, capital: a, states: [s1]}",
-            "{id: west, name: West, capital: a, states: [s1], reserve: -1}",
-            r#"faction "west": reserve = -1 out of range"#,
-            true,
         ),
         (
             "railway to nowhere",
@@ -501,11 +474,49 @@ fn bad_rules_are_refused() {
             "roll_max: 100",
             "combat.roll_max = 100 out of range",
         ),
+        // 효율은 멀수록 높아질 수 없고, 0이 아니면 너무 낮을 수 없다.
         (
             "rules.yaml",
-            "max_range: 240",
-            "max_range: 80",
-            "supply.max_range",
+            "gathering: [1000, 1000,",
+            "gathering: [1000, 900, 1000,",
+            "economy.gathering[2] = 1000 out of range [0, 900]",
+        ),
+        (
+            "rules.yaml",
+            "500, 250]  # permille; delivering",
+            "500, 9]  # permille; delivering",
+            "economy.delivery[5] = 9 must be 0 or at least 10",
+        ),
+        (
+            "rules.yaml",
+            "delivery:  [1000, 1000, 1000, 750, 500, 250]",
+            "delivery: []",
+            "economy.delivery length = 0 out of range",
+        ),
+        // 레벨이 오르면 줄지 않고, 분배 계산이 다루는 크기를 넘지 않는다.
+        (
+            "rules.yaml",
+            "factory_output: [3, 6,",
+            "factory_output: [3, 2,",
+            "economy.factory_output[1] = 2 out of range [3, 1000000]",
+        ),
+        (
+            "rules.yaml",
+            "rail_capacity:  [60, 120, 180, 240, 300]",
+            "rail_capacity:  [60, 120, 180, 240, 1000001]",
+            "economy.rail_capacity[4] = 1000001 out of range",
+        ),
+        (
+            "rules.yaml",
+            "hub_throughput: [160, ",
+            "hub_throughput: [",
+            "must have the same levels",
+        ),
+        (
+            "rules.yaml",
+            "repair_cost: 1000",
+            "repair_cost: 0",
+            "economy.repair_cost = 0 out of range",
         ),
         (
             "rules.yaml",
@@ -550,19 +561,6 @@ fn bad_rules_are_refused() {
             "careful:    {min_org: 1800,",
             "operations.modes.careful.min_org = 1800 out of range",
         ),
-        (
-            "rules.yaml",
-            "rate: 100",
-            "rate: 1001",
-            "reinforce.rate = 1001 out of range",
-        ),
-        // 범위 검사의 하한을 계산하다 넘치지 않는다(멈추지 않고 오류로 알린다).
-        (
-            "rules.yaml",
-            "full_range: 80",
-            "full_range: 9223372036854775807",
-            "supply.full_range",
-        ),
     ];
     for (file, from, to, want) in cases {
         match load_with_rules(file, from, to) {
@@ -583,7 +581,7 @@ fn file_order_does_not_change_the_world() {
     lines[8..12].reverse();
     let reordered_map = lines.join("\n");
     let mut lines: Vec<&str> = BASE_SCENARIO.lines().collect();
-    lines.swap(3, 4);
+    lines.swap(4, 5);
     let reordered_scenario = lines.join("\n");
     let a = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let b = load_with(&reordered_map, &reordered_scenario).unwrap();
@@ -629,13 +627,14 @@ fn a_province_needs_a_position() {
     );
 }
 
-/// 빈 문자열로 적은 "없음"(`state: ""`, `capital: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
+/// 빈 문자열로 적은 "없음"(`capital: ""`, `army: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
 #[test]
 fn empty_string_means_none() {
-    let map = BASE_MAP.replacen("pos: [60, 40]}", "pos: [60, 40], state: \"\"}", 1);
-    let scenario = BASE_SCENARIO.replacen("capital: d, ", "capital: \"\", ", 1);
-    let w = load_with(&map, &scenario).unwrap();
-    assert_eq!(w.province(province(&w, "x")).region, None);
+    let scenario = BASE_SCENARIO
+        .replacen("capital: d, ", "capital: \"\", ", 1)
+        .replacen("army: wa", "army: \"\"", 1);
+    let w = load_with(BASE_MAP, &scenario).unwrap();
+    assert_eq!(w.initial_divisions[0].army, None);
     assert_eq!(w.factions[0].capital, None); // east
 }
 

@@ -30,7 +30,7 @@ pub struct Args {
     /// Number of factions
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..))]
     pub factions: u32,
-    /// Whole km between neighbouring province centres (default 40, or less if the supply range in rules.yaml needs it)
+    /// Whole km between neighbouring province centres (default 40)
     #[arg(long, value_name = "KM", value_parser = clap::value_parser!(u32).range(1..))]
     pub spacing: Option<u32>,
     /// Data directory
@@ -98,7 +98,7 @@ pub fn uneven_warning(map: &Map) -> Option<String> {
 }
 
 /// 수도 말고는 허브가 없는 진영이 있으면 알린다. 수도를 잃으면 그 진영 전체의 보급이
-/// 끊긴다. 프로빈스가 촘촘하면 진영 전체가 수도의 보급 거리 안에 들 수 있다.
+/// 끊긴다. 육지가 적으면 진영 전체가 수도에서 닿는 거리 안에 들 수 있다.
 pub fn lone_hub_warning(map: &Map) -> Option<String> {
     let mut hubs = vec![0; map.factions.len()];
     for (p, province) in map.provinces.iter().enumerate() {
@@ -109,7 +109,7 @@ pub fn lone_hub_warning(map: &Map) -> Option<String> {
     let lone = hubs.iter().filter(|&&n| n <= 1).count();
     (lone > 0).then(|| {
         format!(
-            "warning: {lone} of the {} factions have no supply hub but their capital, as all of it is within the capital's reach: losing the capital would cut off their supply. A larger --spacing or more --land gives them more.",
+            "warning: {lone} of the {} factions have no supply hub but their capital, as all of it is within the capital's reach: losing the capital would cut off their supply. More --land gives them more.",
             map.factions.len()
         )
     })

@@ -176,8 +176,8 @@ fn products_gather_at_the_nearest_hub_only() {
     let mut world = line("000001");
     world.provinces[0].hub = 1;
     world.provinces[4].hub = 1;
-    for at in 0..5 {
-        world.provinces[at].factory = 1;
+    for province in &mut world.provinces[..5] {
+        province.factory = 1;
     }
     let mut g = Game::new(world);
     g.step();
@@ -245,8 +245,8 @@ fn a_battle_stops_the_province_and_only_that() {
     let mut world = world("00001", &edges);
     world.provinces[0].hub = 1;
     world.provinces[4].hub = 1;
-    for at in 1..5 {
-        world.provinces[at].factory = 1;
+    for province in &mut world.provinces[1..5] {
+        province.factory = 1;
     }
     add_division(&mut world, 1, 4, None);
     add_division(&mut world, 0, 2, None);
