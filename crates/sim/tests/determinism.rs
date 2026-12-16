@@ -113,12 +113,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 8u32.to_le_bytes());
+    assert_eq!(bytes[..4], 9u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 7;
+    other_format[0] = 8;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(7))
+        Err(DecodeError::UnknownFormat(8))
     );
 }
 
@@ -174,8 +174,20 @@ fn every_field_survives_a_round_trip() {
         running: true,
         wait: Some(Wait::Partial),
     });
-    // 격자의 진영에는 예비 병력이 없다. 0이 아닌 값을 넣는다.
-    state.factions[1].reserve = 5678;
+    // 경제의 값은 모두 0이 아닌, 서로 다른 값을 넣는다.
+    state.factions[1] = sim::FactionState {
+        potential: 5678,
+        gathered: 4567,
+        repaired: 3456,
+        wasted: 2345,
+    };
+    state.provinces[1].factory = 7;
+    state.provinces[1].hub = 3;
+    state.provinces[1].stock = 123_456_789_012;
+    state.provinces[1].load = 98_765;
+    state.rails[0].level = 4;
+    state.rails[0].flow = -4321;
+    state.divisions[0].shortage = Some(sim::Shortage::Rail);
     let bytes = state.to_bytes();
     let decoded = State::decode(&bytes).unwrap();
     assert_eq!(decoded, state);
@@ -193,7 +205,7 @@ fn every_field_survives_a_round_trip() {
 
     // 대기 사유 뒤의 목적지(5), 수동·실제 분담(12씩), 소탕 알림(1)과 진영을 건너뛴다.
     let mut invalid = bytes;
-    let wait = invalid.len() - 4 - state.factions.len() * 8 - 31;
+    let wait = invalid.len() - 4 - state.factions.len() * 32 - 31;
     invalid[wait] = 9;
     assert_eq!(
         State::decode(&invalid),
@@ -343,10 +355,16 @@ fn data_hash_sees_changes() {
     changed.rules.operations.max_queued += 1;
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
-    changed.rules.attrition += 1;
+    changed.rules.economy.delivery[2] -= 1;
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
-    changed.provinces[5].edges[0].rail = Some(1);
+    changed.initial_stock += 1;
+    assert_ne!(changed.data_hash(), base);
+    let mut changed = world.clone();
+    changed.provinces[5].factory += 1;
+    assert_ne!(changed.data_hash(), base);
+    let mut changed = world.clone();
+    changed.provinces[5].edges[0].rail = Some(5);
     assert_ne!(changed.data_hash(), base);
     let mut changed = world;
     changed.factions[0].capital = Some(ProvinceId(0));

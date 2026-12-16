@@ -90,6 +90,31 @@ pub struct Problem {
     pub demands: Vec<Demand>,
 }
 
+impl Problem {
+    /// 철도로 이어진 허브의 무리. 이어진 곳이 없는 허브는 혼자 한 무리다.
+    pub fn connected_hubs(&self) -> Vec<Vec<usize>> {
+        // 마디마다 같은 무리의, 번호가 더 작은 마디를 가리킨다(서로소 집합, union-find).
+        let mut parent: Vec<usize> = (0..self.hubs.len() + self.junctions).collect();
+        fn root(parent: &mut [usize], mut node: usize) -> usize {
+            while parent[node] != node {
+                parent[node] = parent[parent[node]];
+                node = parent[node];
+            }
+            node
+        }
+        for line in &self.lines {
+            let (a, b) = (root(&mut parent, line.a), root(&mut parent, line.b));
+            parent[a.max(b)] = a.min(b);
+        }
+        let mut groups = vec![Vec::new(); parent.len()];
+        for hub in 0..self.hubs.len() {
+            groups[root(&mut parent, hub)].push(hub);
+        }
+        groups.retain(|group| !group.is_empty());
+        groups
+    }
+}
+
 /// [`Problem`]의 답.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
@@ -255,8 +280,10 @@ impl<'a> Solver<'a> {
             self.supply(demand);
         }
         self.keep();
-        for group in self.connected_hubs() {
-            self.level(&group);
+        for group in self.problem.connected_hubs() {
+            if group.len() > 1 {
+                self.level(&group);
+            }
         }
         self.shorten();
         if self.table.is_broken() {
@@ -329,30 +356,6 @@ impl<'a> Solver<'a> {
             table.improve(sum, false);
             table.release_if_fixed(sum);
         }
-    }
-
-    /// 철도로 이어진 허브의 무리. 허브가 하나뿐인 무리는 뺀다.
-    fn connected_hubs(&self) -> Vec<Vec<usize>> {
-        let hubs = self.problem.hubs.len();
-        // 마디마다 같은 무리의, 번호가 더 작은 마디를 가리킨다(서로소 집합, union-find).
-        let mut parent: Vec<usize> = (0..hubs + self.problem.junctions).collect();
-        fn root(parent: &mut [usize], mut node: usize) -> usize {
-            while parent[node] != node {
-                parent[node] = parent[parent[node]];
-                node = parent[node];
-            }
-            node
-        }
-        for line in &self.problem.lines {
-            let (a, b) = (root(&mut parent, line.a), root(&mut parent, line.b));
-            parent[a.max(b)] = a.min(b);
-        }
-        let mut groups = vec![Vec::new(); parent.len()];
-        for hub in 0..hubs {
-            groups[root(&mut parent, hub)].push(hub);
-        }
-        groups.retain(|group| group.len() > 1);
-        groups
     }
 
     /// 목적 3: 무리 안의 재고 충족률을 낮은 곳부터 높인다.

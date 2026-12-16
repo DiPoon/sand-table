@@ -61,7 +61,6 @@ fn direct(faction: FactionId, id: u32, to: u32) -> Command {
 fn field(width: usize, height: usize, troops: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
     world.commanders = sample_commanders();
-    world.rules.attrition = 0;
     world.unit_types[0].speed = 40;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &at in troops {
@@ -346,14 +345,10 @@ fn capture_of_transit_cell_cannot_turn_an_automatic_path_into_an_attack() {
 
 #[test]
 fn all_divisions_lost_preserves_orders_and_does_not_complete_a_direct_rally() {
-    let mut w = field(6, 1, &[0]);
-    w.rules.attrition = 100_000;
-    for tile in &mut w.provinces {
-        tile.hub = false;
-    }
-    let mut g = Game::new(w);
+    let mut g = Game::new(field(6, 1, &[0]));
     g.launch(&[Task::Front(p(2)), occupy(&[5])]);
-    assert!(g.state.divisions.is_empty());
+    g.state.divisions.clear();
+    g.idle(1);
     assert_eq!(g.a().wait, Some(Wait::NoDivisions));
     assert_eq!(g.a().queue.len(), 2);
     g.step(&[op(Order::MoveArmy {

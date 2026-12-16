@@ -1,10 +1,12 @@
 //! 엔진: 검증(`validate`)과 한 틱 진행(`step`). tick.md §1의 두 진입점이다.
 
 use alloc::collections::VecDeque;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
+use crate::economy;
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
 use crate::lifecycle;
 use crate::movement;
@@ -14,21 +16,18 @@ use crate::operations::{self, OperationsScratch};
 use crate::orders;
 use crate::path::Pathfinder;
 use crate::recovery;
-use crate::reinforce;
-use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, State};
-use crate::supply::{self, SupplyMap};
-use crate::world::World;
+use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Rail, State};
+use crate::world::{EconomyRules, World};
 
 /// 세계 하나에서 판을 진행하는 엔진.
 ///
-/// 엔진은 [`World`]를 가지고(소유하고), 틱마다 다시 쓰는 임시 버퍼와 순수한 파생 값의
-/// 캐시를 든다. 버퍼와 캐시는 결과에 영향이 없다: 같은 세계의 엔진 둘은 같은 상태에서
+/// 엔진은 [`World`]를 가지고(소유하고), 틱마다 다시 쓰는 임시 버퍼를 든다. 버퍼는 결과에
+/// 영향이 없다: 같은 세계의 엔진 둘은 같은 상태에서
 /// 늘 같은 상태를 낸다. 상태([`State`])는 엔진 밖에 있고, `step`이 `&mut`로 빌려 고친다.
 pub struct Engine {
     world: World,
     pathfinder: Pathfinder,
     occupancy: Occupancy,
-    supply: SupplyMap,
     combat: CombatScratch,
     operations: OperationsScratch,
 }
@@ -52,7 +51,6 @@ impl Engine {
         Self {
             pathfinder: Pathfinder::new(provinces),
             occupancy: Occupancy::new(provinces, factions),
-            supply: SupplyMap::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             operations: OperationsScratch::new(),
             world,
@@ -65,16 +63,43 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군단에는 처음에 명령이 없다. 사단은 최대 병력으로 시작하고,
-    /// 진영의 예비 병력은 시나리오에 적힌 값이다(사단을 채운 몫을 빼지 않는다).
+    /// 받는다. 군단에는 처음에 명령이 없다. 사단은 최대 병력으로 시작하고, 허브마다 최대 저장량에
+    /// 시나리오의 비율을 곱한 만큼 생산품이 쌓여 있다.
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
             .initial_control
             .iter()
-            .map(|&controller| ProvinceState {
-                controller,
-                in_battle: false,
+            .zip(&world.provinces)
+            .map(|(&controller, province)| {
+                let storage =
+                    EconomyRules::at_level(&world.rules.economy.hub_storage, province.hub);
+                ProvinceState {
+                    controller,
+                    in_battle: false,
+                    factory: province.factory,
+                    hub: province.hub,
+                    stock: storage * world.initial_stock / 1000,
+                    load: 0,
+                }
+            })
+            .collect();
+        // 간선은 양쪽 프로빈스에 하나씩 있다. 번호가 작은 쪽에서 한 번만 센다.
+        let rails = world
+            .provinces
+            .iter()
+            .enumerate()
+            .flat_map(|(index, province)| {
+                let a = ProvinceId::from_index(index);
+                let forward = province.edges.iter().filter(move |edge| a < edge.to);
+                forward.filter_map(move |edge| {
+                    Some(Rail {
+                        a,
+                        b: edge.to,
+                        level: edge.rail?,
+                        flow: 0,
+                    })
+                })
             })
             .collect();
         let divisions = world
@@ -92,6 +117,7 @@ impl Engine {
                     strength: unit.max_strength,
                     org: unit.max_org,
                     supply: 0,
+                    shortage: None,
                     retreating: false,
                     role: None,
                     entry: None,
@@ -119,11 +145,7 @@ impl Engine {
                 army
             })
             .collect();
-        let factions = world
-            .factions
-            .iter()
-            .map(|f| FactionState { reserve: f.reserve })
-            .collect();
+        let factions = vec![FactionState::default(); world.factions.len()];
         let next_division_id =
             u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
         let mut state = State {
@@ -131,15 +153,13 @@ impl Engine {
             seed,
             next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
         };
 
-        self.supply.refresh(world, &state.provinces);
-        for division in &mut state.divisions {
-            division.supply = self.supply.level(division.faction, division.location);
-        }
+        economy::mark_supply(world, &mut state);
         state
     }
 
@@ -235,7 +255,7 @@ impl Engine {
         })
     }
 
-    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.7).
+    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6a).
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
@@ -282,8 +302,10 @@ impl Engine {
         occupation::run(&self.world, state, &self.occupancy);
         lifecycle::settle(state);
 
-        // 2.4 보급, 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
-        supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);
+        // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
+        result.approximated = economy::run(&self.world, state, &self.occupancy);
+
+        // 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
         combat::run(
             &self.world,
             state,
@@ -295,17 +317,11 @@ impl Engine {
             lifecycle::settle(state);
         }
 
-        // 2.6 회복
+        // 2.6 조직력 회복
         recovery::run(&self.world, state);
 
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
-
-        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
-        // 사단은 되살아나지 않는다.
-        if reinforce::is_new_day(state.tick) {
-            reinforce::run(&self.world, state);
-        }
 
         operations::mark_losses(&self.world, state);
         remove_dead(state, &mut result.deaths);
@@ -321,28 +337,6 @@ impl Engine {
             return None;
         }
         self.pathfinder.find(&self.world, from, to)
-    }
-
-    /// 지금 상태에서 진영 `faction`이 프로빈스 `province`에서 받는 보급 수준(‰).
-    ///
-    /// `faction`이나 `province`가 이 세계에 없는 번호이거나, `state`의 프로빈스 수가 이
-    /// 세계와 다르면 `None`이다. 보급 표는 `[진영 × 프로빈스 수 + 프로빈스]`로 찾으므로,
-    /// 범위를 먼저 보지 않으면 범위 밖의 프로빈스가 멈추지 않고 다른 진영의 값을 읽는다.
-    pub fn supply_level(
-        &mut self,
-        state: &State,
-        faction: FactionId,
-        province: ProvinceId,
-    ) -> Option<i32> {
-        let provinces = self.world.provinces.len();
-        let in_range = faction.index() < self.world.factions.len()
-            && province.index() < provinces
-            && state.provinces.len() == provinces;
-        if !in_range {
-            return None;
-        }
-        self.supply.refresh(&self.world, &state.provinces);
-        Some(self.supply.level(faction, province))
     }
 }
 

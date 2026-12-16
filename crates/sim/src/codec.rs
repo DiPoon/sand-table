@@ -19,13 +19,14 @@ use core::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::command::{Command, Order};
-use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::state::{
-    Army, Assignment, Division, Entry, FactionState, ProvinceState, Role, State, Wait,
+    Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
+    Wait,
 };
 use crate::world::{
-    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,
+    OperationRules, Province, River, Rules, Terrain, UnitType, World,
 };
 use crate::{DestroyKind, Mission, Task};
 
@@ -36,7 +37,8 @@ use crate::{DestroyKind, Mission, Task};
 /// 6에서 추적 중인 모든 작전과 야전군의 소속 및 분담을 기록한다.
 /// 7에서 조직별 명령 번호, 섬멸 지정 의도, 집결 재공격 대기와 새 공격의 최소 조직력을 기록한다.
 /// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
-const FORMAT: u32 = 8;
+/// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수가 들어왔다.
+const FORMAT: u32 = 9;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -292,6 +294,30 @@ fn decode_role(code: u8) -> Result<Option<Role>, DecodeError> {
     }
 }
 
+/// 모자란 까닭을 정규 인코딩의 번호로 바꾼다. 0은 모자라지 않을 때다.
+pub fn shortage_code(shortage: Option<Shortage>) -> u8 {
+    match shortage {
+        None => 0,
+        Some(Shortage::NoHub) => 1,
+        Some(Shortage::Severed) => 2,
+        Some(Shortage::Stock) => 3,
+        Some(Shortage::Throughput) => 4,
+        Some(Shortage::Rail) => 5,
+    }
+}
+
+fn decode_shortage(code: u8) -> Result<Option<Shortage>, DecodeError> {
+    Ok(match code {
+        0 => None,
+        1 => Some(Shortage::NoHub),
+        2 => Some(Shortage::Severed),
+        3 => Some(Shortage::Stock),
+        4 => Some(Shortage::Throughput),
+        5 => Some(Shortage::Rail),
+        _ => return Err(DecodeError::Invalid("division shortage")),
+    })
+}
+
 /// 진영을 인코딩의 번호로: 0 = 없음.
 fn faction_code(faction: Option<FactionId>) -> u8 {
     faction.map_or(0, FactionId::get)
@@ -489,6 +515,7 @@ impl State {
             seed,
             next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
@@ -502,9 +529,25 @@ impl State {
             let ProvinceState {
                 controller,
                 in_battle,
+                factory,
+                hub,
+                stock,
+                load,
             } = province;
             encoder.u8(faction_code(*controller));
             encoder.bool(*in_battle);
+            encoder.u8(*factory);
+            encoder.u8(*hub);
+            encoder.i64(*stock);
+            encoder.i64(*load);
+        }
+        encoder.write_len(rails.len());
+        for rail in rails {
+            let Rail { a, b, level, flow } = rail;
+            encoder.u32(a.0);
+            encoder.u32(b.0);
+            encoder.u8(*level);
+            encoder.i64(*flow);
         }
         encoder.write_len(divisions.len());
         for division in divisions {
@@ -516,8 +559,15 @@ impl State {
         }
         encoder.write_len(factions.len());
         for faction in factions {
-            let FactionState { reserve } = faction;
-            encoder.i64(*reserve);
+            let FactionState {
+                potential,
+                gathered,
+                repaired,
+                wasted,
+            } = faction;
+            for v in [potential, gathered, repaired, wasted] {
+                encoder.i64(*v);
+            }
         }
     }
 
@@ -543,17 +593,32 @@ impl State {
         let tick = d.u64()?;
         let seed = d.u64()?;
         let next_division_id = d.u32()?;
-        let province_count = d.read_len(2)?;
+        // 프로빈스 하나는 20바이트, 철도 하나는 17바이트다.
+        let province_count = d.read_len(20)?;
         let mut provinces = Vec::with_capacity(province_count);
         for _ in 0..province_count {
             provinces.push(ProvinceState {
                 controller: FactionId::new(d.u8()?),
                 in_battle: d.bool()?,
+                factory: d.u8()?,
+                hub: d.u8()?,
+                stock: d.i64()?,
+                load: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 56바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
-        let division_count = d.read_len(56)?;
+        let rail_count = d.read_len(17)?;
+        let mut rails = Vec::with_capacity(rail_count);
+        for _ in 0..rail_count {
+            rails.push(Rail {
+                a: ProvinceId(d.u32()?),
+                b: ProvinceId(d.u32()?),
+                level: d.u8()?,
+                flow: d.i64()?,
+            });
+        }
+        // 사단 하나는 적어도 69바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 1 + 4 + 8 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
+        let division_count = d.read_len(69)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
@@ -564,11 +629,16 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 8바이트다(예비 병력).
-        let faction_count = d.read_len(8)?;
+        // 진영 하나는 32바이트다(장부의 수 넷).
+        let faction_count = d.read_len(32)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
-            factions.push(FactionState { reserve: d.i64()? });
+            factions.push(FactionState {
+                potential: d.i64()?,
+                gathered: d.i64()?,
+                repaired: d.i64()?,
+                wasted: d.i64()?,
+            });
         }
         d.finish()?;
         Ok(State {
@@ -576,6 +646,7 @@ impl State {
             seed,
             next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
@@ -594,6 +665,7 @@ impl Division {
             strength,
             org,
             supply,
+            shortage,
             retreating,
             role,
             entry,
@@ -612,6 +684,7 @@ impl Division {
         encoder.i32(*strength);
         encoder.i32(*org);
         encoder.i32(*supply);
+        encoder.u8(shortage_code(*shortage));
         encoder.bool(*retreating);
         encoder.u8(role_code(*role));
         encoder.bool(entry.is_some());
@@ -638,6 +711,7 @@ impl Division {
         let strength = d.i32()?;
         let org = d.i32()?;
         let supply = d.i32()?;
+        let shortage = decode_shortage(d.u8()?)?;
         let retreating = d.bool()?;
         let role = decode_role(d.u8()?)?;
         let entered = d.bool()?;
@@ -675,6 +749,7 @@ impl Division {
             strength,
             org,
             supply,
+            shortage,
             retreating,
             role,
             entry,
@@ -899,8 +974,8 @@ impl World {
     /// 파일의 바이트가 아니라 읽어서 검증한 내용을 덮는다. 주석이나 공백을 고쳐도 변하지
     /// 않고, 필드를 더하면 이 함수가 컴파일되지 않아 인코딩에 넣게 된다.
     ///
-    /// 주와 진영의 목록 앞에는 "없음"을 뜻하는 빈 항목을 하나 쓴다. 번호 0이 "없음"이던
-    /// 옛 Go 엔진의 형식에서 이어진 모양이다.
+    /// 진영의 목록 앞에는 "없음"을 뜻하는 빈 항목을 하나 쓴다. 번호 0이 "없음"이던 옛 Go
+    /// 엔진의 형식에서 이어진 모양이다.
     pub fn data_hash(&self) -> Hash {
         let World {
             scenario,
@@ -909,12 +984,12 @@ impl World {
             unit_types,
             provinces,
             geometry,
-            regions,
             factions,
             initial_control,
             initial_divisions,
             commanders,
             armies,
+            initial_stock,
         } = self;
         let mut e = Encoder::new();
         e.u32(FORMAT);
@@ -932,37 +1007,18 @@ impl World {
         for province in provinces {
             encode_province(&mut e, province);
         }
-        // 주: "없음" 항목(주도 −1, 나머지 0) 뒤에 주들.
-        e.write_len(regions.len() + 1);
-        e.str("");
-        e.str("");
-        e.i32(-1);
-        e.write_len(0);
-        e.i64(0);
-        e.i32(0);
-        e.i32(0);
-        for region in regions {
-            encode_region(&mut e, region);
-        }
         // 진영: "없음" 항목 뒤에 진영들.
         e.write_len(factions.len() + 1);
         e.str("");
         e.str("");
         e.bool(false);
         e.i32(0);
-        e.i64(0);
         for faction in factions {
-            let Faction {
-                key,
-                name,
-                capital,
-                reserve,
-            } = faction;
+            let Faction { key, name, capital } = faction;
             e.str(key);
             e.str(name);
             e.bool(capital.is_some());
             e.i32(capital.map_or(0, province_as_i32));
-            e.i64(*reserve);
         }
         e.write_len(initial_control.len());
         for controller in initial_control {
@@ -1000,6 +1056,7 @@ impl World {
             e.str(name);
             e.u16(commander_code(*commander));
         }
+        e.i64(*initial_stock);
         if let Some(shape) = geometry {
             e.u32(shape.spacing);
             e.write_len(shape.vertices.len());
@@ -1030,15 +1087,11 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         org_damage,
         strength_damage,
         max_reduction,
-        min_supply_effect,
         extra_direction_width,
         min_advance_org,
-        supply_full_range,
-        supply_max_range,
-        attrition,
-        reinforce_rate,
         vision_range,
         operations,
+        economy,
     } = rules;
     for v in [
         roll_min,
@@ -1046,13 +1099,8 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         org_damage,
         strength_damage,
         max_reduction,
-        min_supply_effect,
         extra_direction_width,
         min_advance_org,
-        supply_full_range,
-        supply_max_range,
-        attrition,
-        reinforce_rate,
     ] {
         e.i64(*v);
     }
@@ -1080,6 +1128,29 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         e.i64(*min_org);
         e.i64(*min_strength);
     }
+    let EconomyRules {
+        gathering,
+        delivery,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+        repair_cost,
+    } = economy;
+    for table in [
+        gathering,
+        delivery,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+    ] {
+        e.write_len(table.len());
+        for v in table {
+            e.i64(*v);
+        }
+    }
+    e.i64(*repair_cost);
 }
 
 fn encode_commander(e: &mut Encoder, commander: &Commander) {
@@ -1159,8 +1230,8 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         x,
         y,
         hub,
+        factory,
         coast,
-        region,
         victory_points,
         edges,
     } = province;
@@ -1169,9 +1240,9 @@ fn encode_province(e: &mut Encoder, province: &Province) {
     e.u16(terrain.0);
     e.i32(*x);
     e.i32(*y);
-    e.bool(*hub);
+    e.u8(*hub);
+    e.u8(*factory);
     e.bool(*coast);
-    e.u16(region.map_or(0, RegionId::get));
     e.i32(*victory_points);
     e.write_len(edges.len());
     for edge in edges {
@@ -1190,28 +1261,6 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         });
         e.u8(rail.unwrap_or(0));
     }
-}
-
-fn encode_region(e: &mut Encoder, region: &Region) {
-    let Region {
-        key,
-        name,
-        capital,
-        provinces,
-        manpower,
-        factories,
-        infrastructure,
-    } = region;
-    e.str(key);
-    e.str(name);
-    e.i32(province_as_i32(*capital));
-    e.write_len(provinces.len());
-    for p in provinces {
-        e.u32(p.0);
-    }
-    e.i64(*manpower);
-    e.i32(*factories);
-    e.i32(*infrastructure);
 }
 
 #[cfg(test)]

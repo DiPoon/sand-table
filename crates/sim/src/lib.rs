@@ -19,9 +19,9 @@
 //! 4. [`command`]: 플레이어의 명령과 거부 사유, 한 틱의 결과.
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
 //! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동) →
-//!    `occupation`(점령) → `lifecycle`(목표 추적과 완료) → `supply`(보급) → `combat`(전투) →
-//!    다시 `occupation`과 `lifecycle` → `recovery`(회복) → `operations`(계획 보너스) →
-//!    `reinforce`(날이 바뀔 때의 증원).
+//!    `occupation`(점령) → `lifecycle`(목표 추적과 완료) → [`economy`](생산품의 흐름: 집결, 분배, 병력 회복) →
+//!    `combat`(전투) → 다시 `occupation`과 `lifecycle` → `recovery`(조직력 회복) →
+//!    `operations`(계획 보너스).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `precedence`(마주 선 사단의 우선권),
 //!    `retreat`(후퇴 목적지), `path`(경로),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
@@ -29,6 +29,7 @@
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
 //! 9. [`objectives`]: 실제 영토 변화에 따른 전선과 섬멸 대상 추적.
+//! 10. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -42,6 +43,7 @@ pub mod allocation;
 pub mod check;
 pub mod codec;
 pub mod command;
+pub mod economy;
 pub mod engine;
 pub mod id;
 pub mod objectives;
@@ -59,10 +61,8 @@ mod orders;
 mod path;
 mod precedence;
 mod recovery;
-mod reinforce;
 mod retreat;
 mod rng;
-mod supply;
 
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -72,18 +72,17 @@ pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{Command, Death, Order, RejectReason, Rejection, StepResult};
 pub use engine::Engine;
 pub use front::line_up;
-pub use id::{
-    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId,
-};
+pub use id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 pub use objectives::{DestroyKind, Mission, Task};
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{
-    Army, Assignment, Division, Entry, FactionState, Halt, ProvinceState, Role, State, Wait,
+    Army, Assignment, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, Shortage,
+    State, Wait,
 };
 pub use world::{
-    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Region, River, Rules, Terrain, UnitType, World,
+    Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold,
+    OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).
@@ -98,4 +97,6 @@ pub use world::{
 /// 최소 조직력과 집결 중 재공격 대기를 추가하고,
 /// 계획 보너스를 어느 명령으로 공격해도 소모하게 했다.
 /// 8에서 공격하는 사단이 목표 칸에 들어가 싸우게 했다.
-pub const SIM_VERSION: u32 = 8;
+/// 9에서 거리로 정하던 보급과 예비 병력을 없애고, 생산품이 생산 시설에서 허브와 철도를 거쳐
+/// 사단의 병력을 채우게 했다(economy.md).
+pub const SIM_VERSION: u32 = 9;

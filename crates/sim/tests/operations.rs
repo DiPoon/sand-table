@@ -867,7 +867,8 @@ fn cancelling_a_corps_preserves_direct_moves_and_retreats() {
     assert_eq!(state.divisions[1].assignment, Assignment::Manual);
     state.divisions[2].retreating = true;
     state.divisions[2].path = vec![p(1)].into();
-    let provinces = state.provinces.clone();
+    let owners = |s: &State| s.provinces.iter().map(|p| p.controller).collect::<Vec<_>>();
+    let before = owners(&state);
     step(
         &mut engine,
         &mut state,
@@ -876,7 +877,7 @@ fn cancelling_a_corps_preserves_direct_moves_and_retreats() {
     let now = army(&state, a);
     assert_eq!(now.commander, CommanderId::new(BOLD));
     assert!(now.queue.is_empty() && !now.running && now.wait.is_none());
-    assert_eq!(state.provinces, provinces);
+    assert_eq!(owners(&state), before);
     let d = &state.divisions[0];
     assert_eq!(d.location, p(0));
     assert_eq!(d.assignment, Assignment::Idle);

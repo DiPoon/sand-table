@@ -8,8 +8,8 @@
 use core::fmt;
 
 use crate::id::{ArmyId, ProvinceId};
-use crate::world::World;
-use crate::{Army, Mission, State, Wait};
+use crate::world::{EconomyRules, World};
+use crate::{Army, FactionState, Mission, State, Wait};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +92,7 @@ fn check_plan(world: &World, state: &State, army: &Army) -> Result<(), InvalidSt
 impl State {
     /// 외부에서 읽은 상태를 `world`에서 이어 돌려도 되는지 본다.
     ///
-    /// 세계의 번호 범위, 사단의 정렬과 경로, 예비 병력, 군의 편성과 작전 형식을 확인한다.
+    /// 세계의 번호 범위, 사단의 정렬과 경로, 시설의 레벨과 재고, 군의 편성과 작전 형식을 확인한다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -106,6 +106,36 @@ impl State {
                 .is_some_and(|f| !known_faction(f.index()))
             {
                 return fail("province controller");
+            }
+            // 레벨은 규칙의 표를 찾는 번호로 쓴다. 표에 없는 레벨이면 엔진이 멈춘다.
+            let known_level = |table: &[i64], level: u8| usize::from(level) <= table.len();
+            let economy = &world.rules.economy;
+            if !known_level(&economy.factory_output, province.factory)
+                || !known_level(&economy.hub_storage, province.hub)
+            {
+                return fail("facility level");
+            }
+            let storage = EconomyRules::at_level(&economy.hub_storage, province.hub);
+            let throughput = EconomyRules::at_level(&economy.hub_throughput, province.hub);
+            if !(0..=storage).contains(&province.stock)
+                || !(0..=throughput).contains(&province.load)
+            {
+                return fail("hub stock or load");
+            }
+        }
+        if !self.rails.is_sorted_by(|x, y| (x.a, x.b) < (y.a, y.b)) {
+            return fail("rail order");
+        }
+        for rail in &self.rails {
+            let table = &world.rules.economy.rail_capacity;
+            if rail.a >= rail.b
+                || rail.b.index() >= world.provinces.len()
+                || world.edge(rail.a, rail.b).is_none()
+                || rail.level == 0
+                || usize::from(rail.level) > table.len()
+                || rail.flow.abs() > EconomyRules::at_level(table, rail.level)
+            {
+                return fail("rail");
             }
         }
 
@@ -146,8 +176,19 @@ impl State {
         if self.factions.len() != world.factions.len() {
             return fail("faction count");
         }
-        if self.factions.iter().any(|f| f.reserve < 0) {
-            return fail("faction reserve");
+        for book in &self.factions {
+            let FactionState {
+                potential,
+                gathered,
+                repaired,
+                wasted,
+            } = book;
+            if [potential, gathered, repaired, wasted]
+                .iter()
+                .any(|&&v| v < 0)
+            {
+                return fail("faction ledger");
+            }
         }
 
         let mut previous_id = 0;

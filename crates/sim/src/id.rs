@@ -104,40 +104,6 @@ impl TerrainId {
     }
 }
 
-/// 주(state) 번호. 1부터 붙인다. 주에 속하지 않은 프로빈스는 `Option<RegionId>`의 `None`이다.
-///
-/// 데이터 파일과 문서는 주를 state라고 부르지만, 코드에서는 [`crate::State`]가 이미 동적
-/// 상태의 이름이라 region이라고 부른다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RegionId(NonZeroU16);
-
-impl RegionId {
-    /// 번호에서 만든다. 0이면 `None`이다.
-    pub fn new(value: u16) -> Option<Self> {
-        NonZeroU16::new(value).map(Self)
-    }
-
-    /// `World::regions`의 칸 번호(0부터)에서 만든다. 주 번호는 칸 번호 + 1이다.
-    ///
-    /// # Panics
-    ///
-    /// 칸 번호가 65,534를 넘으면 멈춘다. 로더가 주의 수를 제한한다.
-    pub fn from_index(index: usize) -> Self {
-        let value = u16::try_from(index + 1).expect("주는 65,535개까지: 로더가 제한한다");
-        Self(NonZeroU16::new(value).expect("칸 번호 + 1은 0이 아니다"))
-    }
-
-    /// 번호 그대로(1부터).
-    pub fn get(self) -> u16 {
-        self.0.get()
-    }
-
-    /// `World::regions`의 칸 번호(0부터).
-    pub fn index(self) -> usize {
-        usize::from(self.0.get()) - 1
-    }
-}
-
 /// 군 번호. 시나리오에 적힌 순서로 1부터 붙인다(operations-plan.md §5.1).
 ///
 /// 사단 번호처럼 와이어에서 온 명령에는 0이나 없는 번호가 들어 있을 수 있어서, 범위를
@@ -198,7 +164,6 @@ mod tests {
     #[test]
     fn none_takes_no_extra_byte() {
         assert_eq!(size_of::<Option<FactionId>>(), 1);
-        assert_eq!(size_of::<Option<RegionId>>(), 2);
         assert_eq!(size_of::<Option<CommanderId>>(), 2);
     }
 

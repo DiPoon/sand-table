@@ -2,7 +2,7 @@
 //! 적지로 나서지 않고 그 앞에서 기다리며, 25%가 되면 다시 명령하지 않아도 간다. 나선 뒤에는
 //! 다시 묻지 않는다.
 
-use sim::testkit::{add_army, add_division, grid, sample_commanders};
+use sim::testkit::{add_army, add_division, grid, sample_commanders, without_products};
 use sim::{
     ArmyId, Assignment, Command, CommanderId, DivisionId, Engine, FactionId, Halt, Order,
     ProvinceId, Role, State, Task, Wait, World,
@@ -47,7 +47,8 @@ fn rally(army: ArmyId, to: ProvinceId) -> Command {
 /// 지형과 보급은 같고 전달 지연은 없다.
 fn board(ours: usize, enemies: &[usize]) -> World {
     let mut world = grid(6, 1, 2, 0);
-    world.provinces[5].hub = true;
+    world.provinces[5].hub = 1;
+    without_products(&mut world);
     world.rules.operations.order_delay = 0;
     world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
@@ -416,8 +417,7 @@ fn empty_enemy_land_also_takes_the_minimum_to_enter() {
 #[test]
 fn friendly_land_needs_no_organization() {
     let mut world = board(1, &[]);
-    world.provinces[0].hub = false; // 보급이 없어 조직력이 돌아오지 않는다.
-    world.rules.attrition = 0;
+    world.provinces[0].hub = 0; // 보급이 없어 조직력이 돌아오지 않는다.
     for (mut engine, mut state) in sent(&world, 0, ProvinceId(0)) {
         while state.divisions[0].location != ProvinceId(0) {
             assert!(state.tick < 30 && !recovering(&engine, &state)[0]);

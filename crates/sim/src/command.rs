@@ -260,4 +260,7 @@ pub struct StepResult {
     pub rejections: Vec<Rejection>,
     /// 소멸한 사단. 사단 번호 순.
     pub deaths: Vec<Death>,
+    /// 분배 계산이 한도를 넘어 대체 답을 쓴 진영(economy.md §6). 보통은 비어 있고, 있으면
+    /// 서버가 경고를 남긴다.
+    pub approximated: Vec<FactionId>,
 }

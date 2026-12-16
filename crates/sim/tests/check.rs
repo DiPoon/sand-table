@@ -64,7 +64,22 @@ fn values_outside_the_world_are_refused() {
         ("faction count", |s, _| {
             s.factions.pop();
         }),
-        ("faction reserve", |s, _| s.factions[0].reserve = -1),
+        ("faction ledger", |s, _| s.factions[0].gathered = -1),
+        // 표에 없는 레벨: 생산 시설은 10까지, 허브와 철도는 5까지다.
+        ("facility level", |s, _| s.provinces[0].factory = 11),
+        ("facility level", |s, _| s.provinces[0].hub = 6),
+        // 허브가 없는 칸에는 쌓을 수 없다. 레벨 1의 허브에는 3,000까지 쌓는다.
+        ("hub stock or load", |s, _| s.provinces[1].stock = 1),
+        ("hub stock or load", |s, _| s.provinces[0].stock = 3_000_001),
+        ("hub stock or load", |s, _| s.provinces[0].load = -1),
+        ("rail order", |s, _| s.rails.swap(0, 1)),
+        ("rail order", |s, _| s.rails[1] = s.rails[0].clone()),
+        ("rail", |s, _| s.rails[0].level = 0),
+        ("rail", |s, _| s.rails[0].level = 6),
+        ("rail", |s, _| s.rails[0].flow = 1_000_000),
+        ("rail", |s, _| {
+            s.rails.last_mut().unwrap().b = ProvinceId(96)
+        }),
         ("division path", |s, i| {
             s.divisions[i].path[1] = ProvinceId(1000)
         }),

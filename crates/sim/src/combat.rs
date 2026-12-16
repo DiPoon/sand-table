@@ -179,7 +179,7 @@ fn find_battles(
             scratch.defenders[at].push(index);
         }
     }
-    // 이번 틱에 보급이 끊겨 방어 측이 모두 소멸한 칸에는 전투가 없다.
+    // 지키는 사단이 없는 칸에는 전투가 없다.
     for &site in &scratch.sites {
         if scratch.defenders[site.index()].is_empty() {
             scratch.attackers[site.index()].clear();
@@ -367,10 +367,7 @@ fn strike(
     let target = targets[pick];
     let roll = rules.roll_min + rng.below(rules.roll_max - rules.roll_min + 1);
 
-    let supply_effect =
-        rules.min_supply_effect + (1000 - rules.min_supply_effect) * i64::from(a.supply) / 1000;
     let power = unit.attack * 1000 * i64::from(a.strength) / i64::from(unit.max_strength);
-    let power = power * supply_effect / 1000;
     let power = power * roll / 1000;
     // 작전 계층의 보정. 작전을 쓰지 않는 판에서는 둘 다 0이라 위의 식 그대로다.
     let (power, defense_bonus, terrain_bonus) = match blow {

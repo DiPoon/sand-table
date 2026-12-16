@@ -40,6 +40,28 @@ pub struct ProvinceState {
     pub controller: Option<FactionId>,
     /// 직전 전투 단계에서 전투가 벌어졌고 아직 이어지는가.
     pub in_battle: bool,
+    /// 생산 시설의 레벨. 없으면 0이다.
+    pub factory: u8,
+    /// 보급 허브의 레벨. 없으면 0이다.
+    pub hub: u8,
+    /// 허브에 쌓인 생산품(1,000분의 1 단위). 칸의 주인이 바뀌어도 그대로 남아 새 주인의 것이 된다.
+    pub stock: i64,
+    /// 허브가 마지막 경제 단계에서 쓴 분배 능력(1,000분의 1 단위).
+    pub load: i64,
+}
+
+/// 철도: 이웃한 두 프로빈스 사이의 시설(economy.md §5). 통제하는 진영은 따로 없고, 양쪽
+/// 프로빈스를 함께 통제하는 진영이 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rail {
+    /// 번호가 작은 쪽 프로빈스.
+    pub a: ProvinceId,
+    /// 번호가 큰 쪽 프로빈스.
+    pub b: ProvinceId,
+    /// 레벨(1부터).
+    pub level: u8,
+    /// 마지막 경제 단계에서 `a`에서 `b`로 나른 생산품(1,000분의 1 단위). 거꾸로면 음수다.
+    pub flow: i64,
 }
 
 /// 사단.
@@ -60,8 +82,11 @@ pub struct Division {
     pub strength: i32,
     /// 조직력.
     pub org: i32,
-    /// 마지막으로 계산한 보급 수준(‰).
+    /// 마지막 경제 단계에서 가장 잘 닿는 허브의 분배 효율(‰). 닿는 허브가 없으면 0이고,
+    /// 그때는 병력도 조직력도 회복하지 못한다.
     pub supply: i32,
+    /// 마지막 경제 단계에서 회복이 막혔거나 모자랐던 까닭. 다 채웠으면 `None`이다.
+    pub shortage: Option<Shortage>,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,
     /// 지금 있는 프로빈스의 전투에서의 자리. 사단은 한 번에 한 전투에만 든다.
@@ -95,6 +120,21 @@ impl Division {
     pub fn next_province(&self) -> Option<ProvinceId> {
         self.path.front().copied()
     }
+}
+
+/// 생산품을 다 받지 못한 까닭(economy.md §8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortage {
+    /// 닿는 거리에 가동 중인 아군 허브가 없다.
+    NoHub,
+    /// 교전만 아니면 허브가 닿는다: 허브나 길목에서 싸우고 있다.
+    Severed,
+    /// 닿는 허브와, 그 허브에 철도로 이어진 허브들의 재고가 바닥났다.
+    Stock,
+    /// 닿는 허브들이 분배 능력을 다 썼다.
+    Throughput,
+    /// 다른 허브에는 재고가 있지만 철도가 더 나르지 못한다.
+    Rail,
 }
 
 /// 사단이 자리를 받은 이유. 전술적 후퇴는 이 값보다 앞선다.
@@ -264,11 +304,17 @@ impl Army {
     }
 }
 
-/// 진영 하나의 동적 상태(m2-plan.md §6.6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 진영 하나의 마지막 경제 단계의 장부. 모두 한 틱의 양이고 1,000분의 1 단위다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactionState {
-    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 증원으로만 줄어든다.
-    pub reserve: i64,
+    /// 잠재 생산량: 가진 생산 시설이 모두 온전히 돌 때의 양.
+    pub potential: i64,
+    /// 실제 집결량: 허브에 모인 양.
+    pub gathered: i64,
+    /// 사단의 병력을 채우는 데 쓴 양.
+    pub repaired: i64,
+    /// 쌓을 곳이 없어 사라진 양.
+    pub wasted: i64,
 }
 
 /// 판의 동적 상태 전부. 이것의 정규 인코딩이 상태 해시와 스냅샷이 된다.
@@ -282,6 +328,8 @@ pub struct State {
     pub next_division_id: u32,
     /// 프로빈스마다 하나. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceState>,
+    /// 놓인 철도. `(a, b)`의 오름차순이고 겹치지 않는다.
+    pub rails: Vec<Rail>,
     /// 살아 있는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<Division>,
     /// 군. 군 번호의 오름차순이고, 칸 번호는 군 번호 − 1이다. 사단이 모두 소멸해도 남는다.
