@@ -946,11 +946,13 @@ canvas.map.drawing {
   color: #b8c4d0;
 }
 .army.under-selected,
-.army.picked {
+.army.picked,
+.army.picked.selected {
   border-color: var(--army);
   background: #18212b;
 }
-.army.picked {
+.army.picked,
+.army.picked.selected {
   box-shadow: 0 0 0 2px var(--accent);
 }
 /* Its own orders come before those of the field army. */
@@ -1172,6 +1174,9 @@ canvas.map.drawing {
 }
 .task:first-child .task-status,
 .pending {
+  color: #9ce5d4;
+}
+.waypoints {
   color: #9ce5d4;
 }
 .army-delay,

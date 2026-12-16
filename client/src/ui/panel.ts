@@ -8,8 +8,8 @@ import { S } from "../strings";
 import { el, swatch, whole } from "./dom";
 
 export interface PanelActions {
-  /** Select only this division. */
-  selectDivision(id: number): void;
+  /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
+  selectDivision(id: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
@@ -181,9 +181,9 @@ export class InfoPanel {
     if (d.own) {
       li.tabIndex = 0;
       li.title = d.name;
-      li.addEventListener("click", () => this.actions.selectDivision(d.id));
+      li.addEventListener("click", (e) => this.actions.selectDivision(d.id, e.shiftKey || e.ctrlKey || e.metaKey));
       li.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") this.actions.selectDivision(d.id);
+        if (e.key === "Enter") this.actions.selectDivision(d.id, false);
       });
     }
   }

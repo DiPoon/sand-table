@@ -134,8 +134,8 @@ export const S = {
   noWayOut: (name: string) => `${name} — 물러날 아군 칸이 없습니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
-  hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어서 예약 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
-  hintArmy: "작전을 고르거나 목록에서 수정하세요 · 우클릭은 명령과 예약을 지우고 즉시 이동·공격 · Shift+우클릭은 다음 목적지 예약",
+  hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
+  hintArmy: "작전을 고르거나 목록에서 수정하세요 · 우클릭은 명령과 예약을 지우고 즉시 이동·공격, Shift+우클릭은 이어 갈 곳 쌓기 · S 명령 취소 · 카드를 Ctrl+클릭해 여럿 고르고, 끌어서 야전군에 넣고 빼기",
   army: "군단",
   post: "자리",
   planning: "계획 보너스",
@@ -148,13 +148,17 @@ export const S = {
   foundingCorps: "새 군단 (적용 대기)",
   mixedCorps: "여러 소속",
   selectDivisionsFirst: "군단에 넣을 사단을 먼저 고르세요",
-  noCorps: (n: number) => `${n}번 군단이 없습니다. 사단을 고르고 Ctrl+${n}을 누르면 새로 만듭니다`,
+  noCorps: (n: number) => `${n}번 군단이 없습니다. 사단을 고르고 Ctrl+${n}을 누르면 새 군단이 생깁니다(다음 번호)`,
+  founds: (n: number) => `새 군단은 ${n}번입니다`,
+  nothingToCancel: (name: string) => `${name}에 거둘 명령이 없습니다`,
+  stops: (n: number, max: number) => `이어 갈 곳 ${n} / ${max}`,
+  stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>
-    `${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}개 사단이` : "이(가)"} 후퇴해 쌓아 둔 이동을 지웠습니다`,
+    `${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}개 사단이` : "이(가)"} 후퇴해 이어 갈 곳을 지웠습니다`,
 
   // Army bar
   armies: "군단과 야전군",
-  corpsKey: (n: number) => `숫자키 ${n}로 선택 · 사단을 고르고 Ctrl+${n}으로 배치`,
+  corpsKey: (n: number) => `숫자키 ${n}: 선택 · 사단을 고르고 Ctrl+${n}: 배치`,
   ownOrders: "독자 명령",
   followsField: "야전군 작전",
   emptyField: "군단을 끌어다 놓으면 편입됩니다",
@@ -271,6 +275,7 @@ export const S = {
   previewTarget: "미리보기",
   // Notifications
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
+  rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
   reject: {
     [RejectReason.UNSPECIFIED]: "알 수 없는 이유",
     [RejectReason.MALFORMED]: "명령을 해석할 수 없습니다",

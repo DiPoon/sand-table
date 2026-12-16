@@ -213,8 +213,10 @@ export interface Highlight {
   hover: number;
   /** Selected divisions. */
   selected: ReadonlySet<number>;
-  /** Destinations of orders sent but not yet in the view: acknowledged with a ring, not a path. */
+  /** Moves sent but not yet in the view. */
   pending: readonly Move[];
+  /** Where they lead: acknowledged with a ring, not a path. */
+  rings: ReadonlySet<number>;
   mode: MapMode;
   /** Own armies, with any outstanding orders applied only to this overlay. */
   armies: readonly Army[];
@@ -456,7 +458,7 @@ export class Renderer {
     const battles = this.drawBattles(store, cam, now);
     this.drawMarkers(store, cam, hl.mode);
     this.drawLabels(store, cam);
-    this.drawPending(cam, new Set(hl.pending.map((m) => m.dest)));
+    this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
     if (hl.mode === "economy") this.drawFacilities(store, cam);
@@ -469,7 +471,7 @@ export class Renderer {
     const c = this.ctx;
     for (const army of hl.armies) {
       const selected = army.id === hl.army;
-      if (hl.army && !selected) continue;
+      if (hl.army && !selected && !hl.picked.has(army.id)) continue;
       c.save();
       if (!selected) c.globalAlpha = 0.75;
       if (army.destination !== undefined) {

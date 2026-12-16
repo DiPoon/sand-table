@@ -1,7 +1,7 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
 import { MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
-import { type ArmyCommand, type Tool, blocked, independent, unmanned } from "../ops";
+import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
 import { S, waitLabel } from "../strings";
@@ -12,6 +12,8 @@ export interface ArmyActions {
   select(army: number, add: boolean): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
+  /** Take back all orders of the picked corps, or of the selected organization. */
+  cancel(): void;
   tool(tool: Tool | null): void;
   edit(orderId?: bigint): void; // omit the ID to append
   brush(erase: boolean, size: number): void;
@@ -87,6 +89,8 @@ export class ArmyBar {
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
+  private picking = false; // several corps are picked
+  private shownSelected = 0;
   private shownOrders = "";
 
   constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
@@ -97,6 +101,11 @@ export class ArmyBar {
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
+    this.cards.addEventListener("wheel", (e) => {
+      if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      this.cards.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    }, { passive: false });
 
     this.actionsRow = el("div", "army-actions", this.root);
     const tools = el("div", "tools", this.actionsRow);
@@ -206,7 +215,10 @@ export class ArmyBar {
       b.dataset.army = String(a.id);
       b.style.setProperty("--army", armyColor(store, a.id));
       b.onclick = (e) => {
-        if (!this.dragged) this.actions.select(a.id, !a.field && (e.ctrlKey || e.metaKey));
+        const add = e.ctrlKey || e.metaKey;
+        // The head of a field army is no corps to pick: leave the picked ones alone.
+        if (this.dragged || (add && a.field && this.picking)) return;
+        this.actions.select(a.id, add && !a.field);
       };
       return b;
     };
@@ -261,8 +273,9 @@ export class ArmyBar {
         el("kbd", "army-number", name, String(number)).title = S.corpsKey(number);
       }
       name.append(army.name);
+      const parent = plans.find((a) => a.id === army.parent);
       const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
-        : army.parent ? S.followsField : S.holding;
+        : parent && independent(parent) ? S.followsField : S.holding;
       const waits = army.wait !== Wait.UNSPECIFIED;
       const note = (parent: HTMLElement) => {
         const span = el("span", waits ? "army-wait" : "army-exec", parent, waits ? S.idle : status);
@@ -309,6 +322,7 @@ export class ArmyBar {
     this.root.hidden = !st || !plans.length;
     if (!st || !plans.length) return;
     this.latest = plans;
+    this.picking = state.picked.size > 0;
     const key = plans.map((a) => `${a.id}:${a.parent}`).join(",");
     // A drag holds on to its card: rebuild them when it is over.
     if (key !== this.shownArmies && !this.drag?.ghost) {
@@ -316,6 +330,10 @@ export class ArmyBar {
       this.buildCards(store, plans);
     }
     this.showCards(store, state);
+    if (state.selected !== this.shownSelected) {
+      this.shownSelected = state.selected;
+      this.boxes.get(state.selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
 
     const army = plans.find((a) => a.id === state.selected);
     this.actionsRow.hidden = this.orders.hidden = !army;
@@ -336,8 +354,8 @@ export class ArmyBar {
     this.attack.onclick = () => this.actions.send({ case: "startOperations", value: { armyId } });
     this.stop.disabled = !army.running;
     this.stop.onclick = () => this.actions.send({ case: "stopOperations", value: { armyId } });
-    this.cancel.disabled = !head && army.destination === undefined && army.wait === Wait.UNSPECIFIED;
-    this.cancel.onclick = () => this.actions.send({ case: "cancelOrders", value: { armyId } });
+    this.cancel.disabled = !plans.some((a) => (a === army || state.picked.has(a.id)) && independent(a));
+    this.cancel.onclick = () => this.actions.cancel();
 
     this.commander.hidden = this.temperament.hidden = this.parent.hidden = army.field;
     const several = state.picked.size;
@@ -380,6 +398,7 @@ export class ArmyBar {
       const p = store.static!.provinces[destination];
       const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
       el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key) + rest);
+      if (army.waypoints.length) el("span", "waypoints", this.summary, S.stops(army.waypoints.length, MAX_WAYPOINTS));
     } else if (!queue.length) el("span", "muted", this.summary, S.noTasks);
 
     // Do not rebind a button under the pointer to another order between

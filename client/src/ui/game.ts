@@ -14,7 +14,7 @@ import {
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import { type ArmyCommand, type Move, orderCommand, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
@@ -70,6 +70,7 @@ export class Game {
     hover: -1,
     selected: this.selected,
     pending: [],
+    rings: new Set(),
     mode: "political",
     armies: [],
     army: 0,
@@ -83,6 +84,8 @@ export class Game {
   private queued = new Set<number>();
   /** The speed sent but not in the status yet, so that quick presses add up. 0 = none. */
   private askedSpeed = 0;
+  /** Divisions whose orders the server refused just now, by the reason shown. */
+  private refused = new Map<string, string[]>();
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
@@ -118,7 +121,7 @@ export class Game {
     this.canvas = el("canvas", "map", wrap);
     this.renderer = new Renderer(this.canvas);
     this.panel = new InfoPanel(wrap, {
-      selectDivision: (id) => this.selectOnly(id),
+      selectDivision: (id, add) => (add ? this.toggle([id]) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
     });
@@ -127,6 +130,7 @@ export class Game {
     this.armyBar = new ArmyBar(this.root, {
       select: (army, add) => (add ? this.pickCorps(army) : this.selectArmy(army)),
       group: () => this.group(),
+      cancel: () => this.cancelArmyOrders(),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
       brush: (erase, size) => {
@@ -353,7 +357,10 @@ export class Game {
     const known = corps.length + this.plans.founding();
     const number = Math.min(n, known + 1); // corps are numbered in the order they are founded
     if (number <= corps.length) this.assign(corps[number - 1].id);
-    else if (number > known) this.assign("new");
+    else if (number > known) {
+      this.assign("new");
+      this.toasts.show(S.founds(number));
+    }
     else {
       this.plans.joinLater(number, [...this.selected]);
       this.updatePanel();
@@ -435,6 +442,20 @@ export class Game {
     this.plans.sent(seq, cmd);
     this.updateArmies();
     return seq;
+  }
+
+  /** The organizations that the keys and the map give orders to: the picked corps, or the selected one. */
+  private commanded(): number[] {
+    if (this.picked.size) return [...this.picked].sort((a, b) => a - b);
+    return this.army ? [this.army] : [];
+  }
+
+  /** Takes back every order of the picked corps, or of the selected organization. */
+  private cancelArmyOrders() {
+    const armies = this.commanded().map((id) => this.ordersOf(id)!);
+    const busy = armies.filter(independent);
+    for (const { id } of busy) this.sendToArmy({ case: "cancelOrders", value: { armyId: id } });
+    if (!busy.length && armies.length) this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", ")));
   }
 
   /**
@@ -649,6 +670,8 @@ export class Game {
       } else if (this.selected.has(id)) this.selected.delete(id);
       else this.selected.add(id);
       this.hl.province = -1;
+    } else if (hit && "overflow" in hit && add) {
+      return this.toggle(this.store.divisionsIn(hit.overflow).filter((d) => d.own).map((d) => d.id));
     } else if (hit && "overflow" in hit) {
       // A crowded province: its panel lists every division there.
       this.selected.clear();
@@ -657,6 +680,21 @@ export class Game {
       if (!add) this.selected.clear();
       this.hl.province = this.geo.find(this.cam.toWorld(p));
     }
+    this.updatePanel();
+    this.showPreview();
+  }
+
+  /** Adds own divisions to the selection, or takes them out if all of them are in it. */
+  private toggle(ids: number[]) {
+    const own = ids.filter((id) => this.store.division(id)?.own);
+    if (!own.length) return;
+    if (this.army) this.selectArmy(0);
+    const all = own.every((id) => this.selected.has(id));
+    for (const id of own) {
+      if (all) this.selected.delete(id);
+      else this.selected.add(id);
+    }
+    this.hl.province = -1;
     this.updatePanel();
     this.showPreview();
   }
@@ -682,7 +720,9 @@ export class Game {
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
-      this.sendToArmy({ case: "moveArmy", value: { armyId: this.army, destination: dest, append } });
+      for (const armyId of this.commanded()) {
+        this.sendToArmy({ case: "moveArmy", value: { armyId, destination: dest, append } });
+      }
       return;
     }
     for (const id of this.selected) {
@@ -704,6 +744,8 @@ export class Game {
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
+    const move = p ?? this.plans.command(r.clientSeq);
+    const queued = move && ("append" in move ? move.append : move.case === "moveArmy" && move.value.append);
     if (this.grouping?.seq === r.clientSeq) this.grouping = null;
     if (this.plans.rejected(r.clientSeq)) {
       this.updateArmies();
@@ -714,8 +756,21 @@ export class Game {
     this.syncPending();
     this.requestDraw();
     const name = p ? this.store.division(p.division)?.name : undefined;
-    const reason = S.reject[r.reason] ?? S.reject[0];
-    this.toasts.show(S.commandRejected(name ? `${name} — ${reason}` : reason), "error");
+    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS) : (S.reject[r.reason] ?? S.reject[0]);
+    if (!name) {
+      this.toasts.show(S.commandRejected(reason), "error");
+      return;
+    }
+    // An order to many divisions is refused one by one: say it once.
+    if (!this.refused.size) setTimeout(() => this.showRefused(), 60);
+    this.refused.set(reason, [...(this.refused.get(reason) ?? []), name]);
+  }
+
+  private showRefused() {
+    for (const [reason, names] of this.refused) {
+      this.toasts.show(S.commandRejected(S.rejectedDivisions([...new Set(names)], reason)), "error");
+    }
+    this.refused.clear();
   }
 
   private onServerError(e: ServerError) {
@@ -723,7 +778,12 @@ export class Game {
   }
 
   private syncPending() {
-    this.hl.pending = [...this.pending.values()];
+    const moves = [...this.pending.values()];
+    this.hl.pending = moves;
+    // Only where a division will still go: a later order can take an earlier one back.
+    const stops = new Map(moves.map((m) => [m.division, this.store.division(m.division)]));
+    this.hl.rings = new Set([...stops.values()].flatMap((d) => (d ? stopsOf(this.store, d, moves) : []))
+      .filter((p) => moves.some((m) => m.dest === p)));
   }
 
   // ---- Keys ----
@@ -738,7 +798,8 @@ export class Game {
       const tool = tools[e.key.toLowerCase()];
       this.setTool(this.tool === tool ? null : tool);
     } else if (e.key.toLowerCase() === "s") {
-      this.cancelDivisionOrders();
+      if (this.army) this.cancelArmyOrders();
+      else this.cancelDivisionOrders();
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });

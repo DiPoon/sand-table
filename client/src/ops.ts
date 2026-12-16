@@ -7,6 +7,8 @@ import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
 export const MAX_CORPS = 9;
+/** Goals of a direct order behind the current one. The server has the same limit. */
+export const MAX_WAYPOINTS = 8;
 
 export type Tool = "front" | "occupy" | "destroy" | "sector";
 
@@ -95,6 +97,11 @@ export class Plans {
   accepted(seq: number, applyTick: number) {
     const p = this.pending.get(seq);
     if (p) p.applyTick = applyTick;
+  }
+
+  /** An order the server has not applied yet. */
+  command(seq: number): ArmyCommand | undefined {
+    return this.pending.get(seq)?.cmd;
   }
 
   rejected(seq: number): boolean {
