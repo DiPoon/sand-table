@@ -410,7 +410,8 @@ fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
                 break;
             }
             assert_eq!(g.a().queue.len(), 2);
-            assert_eq!(g.state.divisions[1].location, p(5));
+            // 남은 대상지를 차지하고, 후퇴하는 적은 쫓지 않는다.
+            assert_eq!(g.state.divisions[1].location, p(6));
             g.step(&[]);
         }
         assert_eq!(g.state.divisions[0].location, p(4));

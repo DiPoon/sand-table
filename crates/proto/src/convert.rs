@@ -11,8 +11,9 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DestroyKind, DivisionId, Edge, Faction, FactionId, Mission,
-    Order, Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait, World,
+    ArmyId, Commander, CommanderId, DestroyKind, DivisionId, Edge, Faction, FactionId, Halt,
+    Mission, Order, Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait,
+    World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -274,6 +275,24 @@ fn wait_message(wait: Option<Wait>) -> pb::Wait {
     }
 }
 
+fn halt_message(halt: Option<Halt>) -> pb::Halt {
+    match halt {
+        None => pb::Halt::Unspecified,
+        Some(Halt::Organization) => pb::Halt::Organization,
+        Some(Halt::Opposed) => pb::Halt::Opposed,
+    }
+}
+
+fn halt_from_message(value: i32) -> Result<Option<Halt>, WireError> {
+    Ok(
+        match pb::Halt::try_from(value).map_err(|_| WireError("division halt"))? {
+            pb::Halt::Unspecified => None,
+            pb::Halt::Organization => Some(Halt::Organization),
+            pb::Halt::Opposed => Some(Halt::Opposed),
+        },
+    )
+}
+
 fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
     Ok(
         match pb::Wait::try_from(value).map_err(|_| WireError("army wait"))? {
@@ -489,7 +508,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, army, post, planning, recovering) = match own {
+    let (path, progress, supply, army, post, planning, halt, entered_from) = match own {
         Some(OwnDetails {
             path,
             progress,
@@ -497,7 +516,8 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             army,
             post,
             planning,
-            recovering,
+            halt,
+            entered_from,
         }) => (
             ids(path),
             *progress,
@@ -505,9 +525,10 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             *army,
             *post,
             *planning,
-            *recovering,
+            *halt,
+            *entered_from,
         ),
-        None => (Vec::new(), 0, 0, None, None, 0, false),
+        None => (Vec::new(), 0, 0, None, None, 0, None, None),
     };
     pb::DivisionView {
         id: id.0,
@@ -526,7 +547,8 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         has_post: post.is_some(),
         post: post.map_or(0, |p| p.0),
         planning,
-        recovering,
+        halt: halt_message(halt).into(),
+        entered_from: entered_from.map(|p| p.0),
     }
 }
 
@@ -777,8 +799,10 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         has_post,
         post,
         planning,
-        recovering,
+        halt,
+        entered_from,
     } = message;
+    let halt = halt_from_message(*halt)?;
     Ok(DivisionView {
         id: DivisionId(*id),
         faction: faction_from_number(*faction)?.ok_or(WireError("division without a faction"))?,
@@ -795,7 +819,8 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,
-            recovering: *recovering,
+            halt,
+            entered_from: entered_from.map(ProvinceId),
         }),
     })
 }

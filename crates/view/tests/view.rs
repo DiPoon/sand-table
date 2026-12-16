@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, FactionId, Mission, Order, ProvinceId, State, Task,
-    UnitTypeId, World,
+    ArmyId, Command, Death, DivisionId, Engine, FactionId, Halt, Mission, Order, ProvinceId, State,
+    Task, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -358,15 +358,16 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             post: None,
             planning: 0,
-            recovering: false,
+            halt: None,
+            entered_from: None,
         }),
     }
 }
 
-/// 적 앞에서 회복을 기다리는 사단은 자기 진영에만 그렇다고 보인다. 같은 칸을 다른 사단이
-/// 공격해 전투가 벌어지고 있어도, 공격하는 사단과 기다리는 사단이 구별된다.
+/// 나서지 못하는 까닭과 떠나온 칸은 자기 진영에만 보인다. 상대는 들어온 사단이 그 칸에 있다는
+/// 것만 본다.
 #[test]
-fn only_the_owner_sees_who_waits_to_attack() {
+fn only_the_owner_sees_who_waits_and_where_an_attacker_came_from() {
     let mut world = grid(4, 1, 2, 0);
     for (faction, at) in [(0, 1), (0, 1), (1, 2)] {
         sim::testkit::add_division(&mut world, faction, at, None);
@@ -382,17 +383,41 @@ fn only_the_owner_sees_who_waits_to_attack() {
             destination: ProvinceId(2),
         },
     });
+    let back = Command {
+        faction: ids[1],
+        order: Order::Move {
+            division: DivisionId(3),
+            destination: ProvinceId(1),
+        },
+    };
     engine.step(&mut state, &orders);
+    engine.step(&mut state, &[back]);
+    let halts = |view: &View| -> Vec<_> {
+        let halt = |d: &DivisionView| d.own.as_ref().map(|o| o.halt);
+        view.divisions.iter().map(halt).collect()
+    };
     let own = View::build(engine.world(), &state, ids[0]);
-    assert!(own.provinces[2].in_battle);
-    let recovering: Vec<_> = own
-        .divisions
-        .iter()
-        .map(|d| d.own.as_ref().map(|o| o.recovering))
-        .collect();
-    assert_eq!(recovering, [Some(false), Some(true), None]);
+    assert_eq!(
+        halts(&own),
+        [Some(None), Some(Some(Halt::Organization)), None]
+    );
     let theirs = View::build(engine.world(), &state, ids[1]);
-    assert!(theirs.divisions[0].own.is_none() && theirs.divisions[1].own.is_none());
+    assert_eq!(halts(&theirs), [None, None, Some(Some(Halt::Opposed))]);
+
+    while !state.provinces[2].in_battle {
+        assert!(state.tick < 20);
+        engine.step(&mut state, &[]);
+    }
+    let attacker = |faction| {
+        let view = View::build(engine.world(), &state, faction);
+        assert!(view.provinces[2].in_battle && view.provinces[2].controller == Some(ids[1]));
+        view.divisions[0].clone()
+    };
+    let seen = attacker(ids[0]);
+    assert_eq!(seen.province, ProvinceId(2));
+    assert_eq!(seen.own.unwrap().entered_from, Some(ProvinceId(1)));
+    let seen = attacker(ids[1]);
+    assert_eq!((seen.province, seen.own), (ProvinceId(2), None));
 }
 
 /// 같은 틱에 시야 밖으로 나가 죽은 적은 "시야에서 벗어남"으로 알린다. 죽은 곳만 본다.

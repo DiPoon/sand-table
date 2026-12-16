@@ -7,10 +7,7 @@ use crate::world::World;
 /// 병력은 여기서 회복하지 않는다. 날이 바뀔 때 진영의 예비 병력에서 채운다(`reinforce.rs`).
 pub(crate) fn run(world: &World, state: &mut State) {
     for division in &mut state.divisions {
-        let resting = division.is_alive()
-            && !division.retreating
-            && division.attack_role.is_none()
-            && division.defense_role.is_none();
+        let resting = division.is_alive() && !division.retreating && division.role.is_none();
         if !resting {
             continue;
         }

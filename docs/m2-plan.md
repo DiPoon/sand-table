@@ -255,7 +255,7 @@ PR #26의 커밋으로 했다. 처음의 여섯 단계(인력과 장비 → 증�
 **전에 있던 전투는 그대로다: 궤적 값.** 증원이 없으면 이 단계의 엔진은 M1의 엔진과 같은 판을 내야 한다.
 
 1. 기준 실행: `sim::testkit::grid(12, 8, 3, 20)`, 시드 42, 스크립트 시드 7(`script.commands(&state, 30)`), 1,500틱. `crates/sim/tests/determinism.rs`의 `same_input_same_hashes`가 쓰는 것과 같은 실행이다.
-2. 틱마다 `Engine::step` 뒤에 모든 사단을 번호 순으로 돌며 `Encoder`에 `u32(번호)`, `u32(위치)`, `i32(조직력)`, `i32(병력)`, `bool(후퇴 여부)`를 쓴다. `determinism.rs`의 `trajectory_matches_go`와 `operations.rs`의 `idle_armies_change_nothing`이 이 값을 지킨다. 1,500틱을 모두 쓴 바이트열의 SHA-256이 기준값이다.
+2. 틱마다 `Engine::step` 뒤에 모든 사단을 번호 순으로 돌며 `Encoder`에 `u32(번호)`, `u32(위치)`, `i32(조직력)`, `i32(병력)`, `bool(후퇴 여부)`를 쓴다. `determinism.rs`의 `trajectory_matches_go`와 `operations.rs`의 `idle_armies_change_nothing`이 이 값을 지킨다. 1,500틱을 모두 쓴 바이트열의 SHA-256이 기준값이다. (버전 8에서 교전 위치가 바뀌어 `trajectory_matches_go`는 지웠다. `idle_armies_change_nothing`은 그대로 있다.)
 3. 기준값(2026-12-08, `main` 250d377의 Go 엔진에서 뽑았다): `47547d88c3a8116fc5142dd401208ba34e54ce21485b88da75525bfeb2164f9e`(764,082바이트. 사단 60개 가운데 42개가 소멸하고 18개가 남는 실행이다).
 4. 조건: 격자의 진영은 예비 병력이 0이라 아무도 증원을 받지 못한다.
 

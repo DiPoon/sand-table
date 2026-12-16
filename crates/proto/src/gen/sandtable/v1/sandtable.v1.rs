@@ -457,9 +457,12 @@ pub struct DivisionView {
     /// planning bonus in percent, rounded down
     #[prost(int32, tag="16")]
     pub planning: i32,
-    /// stands before enemy land until it has the organization to attack or enter it
-    #[prost(bool, tag="17")]
-    pub recovering: bool,
+    #[prost(enumeration="Halt", tag="18")]
+    pub halt: i32,
+    /// The province it came from while it fights in a province its faction does not
+    /// control. Absent at home, so province 0 is not mistaken for "none".
+    #[prost(uint32, optional, tag="19")]
+    pub entered_from: ::core::option::Option<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {
@@ -648,6 +651,38 @@ impl TaskKind {
             "TASK_KIND_FRONT" => Some(Self::Front),
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            _ => None,
+        }
+    }
+}
+/// Why a division with a path has not set out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Halt {
+    Unspecified = 0,
+    /// recovers, before enemy land, the organization it takes to enter
+    Organization = 1,
+    /// an enemy came first along the same edge, the other way
+    Opposed = 2,
+}
+impl Halt {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "HALT_UNSPECIFIED",
+            Self::Organization => "HALT_ORGANIZATION",
+            Self::Opposed => "HALT_OPPOSED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "HALT_UNSPECIFIED" => Some(Self::Unspecified),
+            "HALT_ORGANIZATION" => Some(Self::Organization),
+            "HALT_OPPOSED" => Some(Self::Opposed),
             _ => None,
         }
     }

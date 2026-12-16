@@ -1,7 +1,9 @@
 //! 우클릭의 길(rules.md §1): 목적지가 아군 땅이면 아군 땅으로만 가는 길을 먼저 쓴다.
 
 use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Order, ProvinceId, State, Task, World};
+use sim::{
+    ArmyId, Command, DivisionId, Engine, FactionId, Halt, Order, ProvinceId, State, Task, World,
+};
 
 const A: ArmyId = ArmyId(1);
 /// 사단이 물러날 아군 칸.
@@ -46,6 +48,15 @@ fn step(engine: &mut Engine, state: &mut State, commands: &[Command]) {
     let result = engine.step(state, commands);
     assert_eq!(result.rejections, [], "tick {}", state.tick);
     state.check(engine.world()).expect("유효한 상태");
+}
+
+/// 사단마다 적지 앞에서 조직력이 차기를 기다리는가.
+fn recovering(engine: &Engine, state: &State) -> Vec<bool> {
+    let halts = state.halts(engine.world());
+    halts
+        .into_iter()
+        .map(|halt| halt == Some(Halt::Organization))
+        .collect()
 }
 
 /// 사단, 군단, 야전군의 우클릭. 처음 상태에서 `to`로 보낸 뒤의 엔진과 상태를 돌려준다.
@@ -98,11 +109,10 @@ fn a_worn_division_falls_back_over_friendly_land_only() {
             assert!(state.tick < 60, "{who}");
             for d in &state.divisions[..2] {
                 assert!(d.path.iter().all(|&p| p != GAP), "{who}");
-                assert_eq!(d.attack_role, None);
+                assert_eq!(d.role, None);
             }
-            assert!(
-                !state.recovering(engine.world()).contains(&true) && !state.provinces[1].in_battle
-            );
+            assert!(!recovering(&engine, &state).contains(&true));
+            assert!(!state.provinces[1].in_battle);
             step(&mut engine, &mut state, &[]);
         }
     }
@@ -184,16 +194,18 @@ fn an_encircled_division_waits_and_then_breaks_out() {
             destination: HOME,
         };
         step(&mut engine, &mut state, &[give(home)]);
-        for _ in 0..5 {
-            assert_eq!(state.recovering(engine.world()), [true, true, false]);
+        for _ in 0..4 {
+            assert_eq!(recovering(&engine, &state), [true, true, false]);
             assert_eq!(state.divisions[0].path, [GAP, HOME]);
             assert_eq!(state.divisions[0].location, START);
             step(&mut engine, &mut state, &[]);
         }
-        assert_eq!(state.provinces[1].in_battle, supplied);
+        // 25%가 된 다음 틱에 나선다.
+        step(&mut engine, &mut state, &[]);
+        assert_eq!(state.divisions[0].progress > 0, supplied);
         if !supplied {
             for _ in 0..40 {
-                assert_eq!(state.recovering(engine.world()), [true, true, false]);
+                assert_eq!(recovering(&engine, &state), [true, true, false]);
                 step(&mut engine, &mut state, &[]);
             }
         }
@@ -217,15 +229,31 @@ fn a_corps_called_off_an_operation_goes_home_over_friendly_land() {
         &mut state,
         &[give(queue), give(Order::Start { army: A })],
     );
-    assert!(state.provinces[1].in_battle);
-    state.divisions[0].org = 100;
+    while !state.provinces[1].in_battle {
+        assert!(state.tick < 20);
+        step(&mut engine, &mut state, &[]);
+    }
+    for d in &mut state.divisions[..2] {
+        d.org = 1000;
+    }
     let back = Order::MoveArmy {
         army: A,
         destination: HOME,
     };
     step(&mut engine, &mut state, &[give(back)]);
-    assert!(!state.provinces[1].in_battle);
+    // GAP은 HOME과도 이웃한다. 싸우던 사단은 바로 건너편 아군 칸으로 나오고, 떠날 때까지는
+    // 공격받는다. 아직 떠나지 않은 사단은 아군 땅으로 돌아간다.
     for d in &state.divisions[..2] {
-        assert_eq!(d.path, [3, 4, 5, 2].map(ProvinceId));
+        let fighting = d.location == GAP;
+        assert_eq!(d.role.is_some(), fighting);
+        let path: &[u32] = if fighting { &[2] } else { &[3, 4, 5, 2] };
+        assert!(d.path.iter().map(|p| p.0).eq(path.iter().copied()));
     }
+    assert!(state.divisions.iter().any(|d| d.location == GAP));
+    while state.divisions[..2].iter().any(|d| d.location == GAP) {
+        assert!(state.provinces[1].in_battle);
+        assert!(state.tick < 60);
+        step(&mut engine, &mut state, &[]);
+    }
+    assert!(!state.provinces[1].in_battle);
 }

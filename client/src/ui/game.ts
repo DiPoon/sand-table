@@ -350,19 +350,31 @@ export class Game {
 
   /**
    * Takes back the orders given to the selected divisions themselves: each is
-   * ordered to stay where it is. One in an army goes back to its post.
+   * ordered to stay where it is. One in an army goes back to its post. One that
+   * was sent to fight in enemy land cannot stay there, so it pulls out; one that
+   * its army sent there (it has a post) has no order of its own to take back.
    */
   cancelDivisionOrders() {
     let sent = false;
     for (const id of this.selected) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
-      const seq = this.session.move(id, d.province);
+      const fighting = this.store.attacks(d);
+      if (fighting && d.post >= 0) {
+        this.toasts.show(S.armySentIt(d.name));
+        continue;
+      }
+      const dest = fighting ? this.store.wayOut(d) : d.province;
+      if (dest === undefined) {
+        this.toasts.show(S.noWayOut(d.name));
+        continue;
+      }
+      const seq = this.session.move(id, dest);
       if (!seq) {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest: d.province, applyTick: -1 });
+      this.pending.set(seq, { division: id, dest, applyTick: -1 });
       sent = true;
     }
     if (sent) {

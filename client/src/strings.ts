@@ -1,7 +1,7 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
 import type { Tool } from "./ops";
-import { ErrorCode, MatchPhase, MissionKind, RejectReason, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Wait } from "./gen/sandtable/v1/sandtable_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -91,8 +91,18 @@ export const S = {
   destination: "목적지",
   holding: "정지",
   retreating: "후퇴 중",
-  attacking: (name: string) => `${name} 공격 중`,
-  recovering: (name: string) => `${name} 앞에서 ${S.wait[Wait.RECOVERING]}`,
+  attacking: (name: string) => `${name} 안에서 공격 중`,
+  attackingThrough: (here: string, to: string) => `${here} 안에서 공격 중 · 이겨야 ${to} 쪽으로 나아감`,
+  withdrawing: (from: string, to: string) => `${from}에서 물러나는 중 · 떠날 때까지 공격받음 · ${to} 방향`,
+  halt: {
+    [Halt.UNSPECIFIED]: () => "",
+    [Halt.ORGANIZATION]: (name: string): string => `${name} 앞에서 ${S.wait[Wait.RECOVERING]}`,
+    [Halt.OPPOSED]: (name: string) => `${name} 쪽 적이 먼저 나서 길이 막힘 · 열리면 출발`,
+  } satisfies Record<Halt, (name: string) => string>,
+  defenders: "방어",
+  attackers: "공격",
+  armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
+  noWayOut: (name: string) => `${name} — 물러날 아군 칸이 없습니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 아래에서 군단을 선택하세요 · Space 일시정지 · 1–5 배속",
   hintDivision: "선택한 사단만 우클릭으로 이동·공격 · Shift 추가 선택 · S 명령 취소 · Esc 선택 해제",

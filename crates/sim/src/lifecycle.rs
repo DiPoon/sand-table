@@ -132,7 +132,8 @@ fn arrivals(state: &mut State) {
             })
             .all(|d| {
                 any = true;
-                d.location == goal && d.path.is_empty()
+                // 목적지에서 아직 싸우고 있으면 닿은 것이 아니다.
+                d.location == goal && d.path.is_empty() && d.entry.is_none()
             });
         if any && done {
             state.armies[i].clear();
@@ -165,11 +166,15 @@ pub(crate) fn advance_orders(state: &mut State) {
     }
 }
 
-/// 이동 후 전투에 들어가기 전에 남은 경로가 아직 유효한지 확인한다.
+/// 통제권이 바뀐 뒤에 종료 조건과, 맡은 자리와 남은 경로가 아직 유효한지 확인한다. 맡은
+/// 자리를 잃은 사단은 멈추고, 적 칸에 있었으면 스스로 물러난다.
 pub(crate) fn settle(state: &mut State) {
     advance_orders(state);
     for d in &mut state.divisions {
-        if matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+        if matches!(
+            d.assignment,
+            Assignment::Manual | Assignment::Idle | Assignment::Withdraw
+        ) {
             continue;
         }
         let owner = d

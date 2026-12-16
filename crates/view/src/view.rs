@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Mission, ProvinceId, State,
+    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Halt, Mission, ProvinceId, State,
     UnitTypeId, Wait, World,
 };
 
@@ -127,8 +127,10 @@ pub struct OwnDetails {
     /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
     /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
     pub planning: i32,
-    /// 적지를 앞에 두고 들어갈 조직력이 차기를 기다리는가(rules.md §2).
-    pub recovering: bool,
+    /// 경로를 두고도 나서지 못하는 까닭(rules.md §1, §2).
+    pub halt: Option<Halt>,
+    /// 적 칸에 들어가 싸우고 있으면 떠나온 칸. 다른 진영에는 어디서 왔는지 알리지 않는다.
+    pub entered_from: Option<ProvinceId>,
 }
 
 impl View {
@@ -148,9 +150,9 @@ impl View {
         let divisions = state
             .divisions
             .iter()
-            .zip(state.recovering(world))
+            .zip(state.halts(world))
             .filter(|(d, _)| d.faction == faction || seen[d.location.index()])
-            .map(|(d, recovering)| DivisionView::of(d, recovering, d.faction == faction))
+            .map(|(d, halt)| DivisionView::of(d, halt, d.faction == faction))
             .collect();
         let armies = state
             .armies
@@ -179,7 +181,7 @@ impl View {
 
 impl DivisionView {
     /// 사단 하나를 보이는 모양으로 바꾼다. `own`이면 자기 사단만 보는 필드를 채운다.
-    fn of(division: &Division, recovering: bool, own: bool) -> DivisionView {
+    fn of(division: &Division, halt: Option<Halt>, own: bool) -> DivisionView {
         // 필드를 `..` 없이 모두 풀어 쓴다. 사단에 필드가 생기면 여기가 컴파일되지 않아,
         // 뷰에 넣을지 뺄지를 정하게 된다. 뷰에 넣지 않는 필드는 `_`로 받는다.
         let Division {
@@ -192,8 +194,8 @@ impl DivisionView {
             org,
             supply,
             retreating,
-            attack_role: _, // 나아가지 않고 기다리는지만 `recovering`으로 싣는다
-            defense_role: _,
+            role: _, // 전선과 예비대의 구분은 아직 화면에 쓰지 않는다
+            entry,
             path,
             progress,
             army,
@@ -217,7 +219,8 @@ impl DivisionView {
                 army: *army,
                 post: *post,
                 planning: planning_percent(*planning),
-                recovering,
+                halt,
+                entered_from: entry.map(|e| e.from),
             }),
         }
     }

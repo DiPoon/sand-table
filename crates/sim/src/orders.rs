@@ -288,7 +288,10 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, order: &Order) {
             continue;
         };
         // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
-        if matches!(d.assignment, Assignment::Manual | Assignment::Idle) {
+        if matches!(
+            d.assignment,
+            Assignment::Manual | Assignment::Idle | Assignment::Withdraw
+        ) {
             continue;
         }
         let old = Army::effective(&state.armies, i);

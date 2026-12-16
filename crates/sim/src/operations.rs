@@ -7,10 +7,9 @@ mod placement;
 
 use alloc::vec::Vec;
 
-use crate::occupancy::Occupancy;
 use crate::path::Pathfinder;
 use crate::{
-    Army, ArmyId, Assignment, Division, Mission, ProvinceState, State, Wait, World, combat,
+    Army, ArmyId, Assignment, Division, Mission, ProvinceState, State, Wait, World, movement,
 };
 
 /// 지휘관이 군의 사단에 주는 다섯 수치(§5.7). 군의 사단이 `army_size`보다 많으면 비율만큼
@@ -126,7 +125,6 @@ pub(crate) fn deploy(
     state: &mut State,
     scratch: &mut OperationsScratch,
     pathfinder: &mut Pathfinder,
-    occupancy: &Occupancy,
 ) {
     if state.armies.is_empty() {
         scratch.effects.clear();
@@ -186,7 +184,6 @@ pub(crate) fn deploy(
             armies,
             effects: &scratch.effects,
             pathfinder,
-            occupancy,
             pairs: &mut scratch.pairs,
         };
         let (wait, sectors) = deployment.assign(army, members, divisions);
@@ -209,43 +206,43 @@ pub(crate) fn forget(division: &mut Division) {
 }
 
 /// 이동이나 전투의 중단으로 경로와 함께 그 근거도 사라진다.
+///
+/// 적 칸에 들어가 있는 사단은 서 있을 수 없으므로 스스로 물러난다. 이미 걸어 나오고 있으면
+/// (적 칸에서는 아군 칸으로만 나설 수 있다) 어느 명령으로 나섰든 그 걸음을 잇고, 아니면
+/// 이동 단계가 길을 정한다.
 pub(crate) fn stop(division: &mut Division) {
     forget(division);
-    crate::engine::apply_move(division, Default::default());
+    if division.entry.is_none() {
+        crate::engine::apply_move(division, Default::default());
+        return;
+    }
+    division.assignment = Assignment::Withdraw;
+    division.path.truncate(usize::from(division.progress > 0));
 }
 
 /// 계획 보너스를 쓰는 중인가(rules.md §9.6). 소모의 조건은 이 함수 하나에 둔다.
 ///
 /// 우클릭이든 작전이든 적을 공격하거나 아군 땅이 아닌 칸으로 나아가면 쓴다. 점령·섬멸을
 /// 맡은 사단은 아군 땅을 지나 목표로 가는 동안과 공격받는 동안에도 쓴다. 적지 앞에서
-/// 조직력 회복을 기다리는 것은 이동도 공격도 아니다.
-fn spends_planning(
-    world: &World,
-    provinces: &[ProvinceState],
-    occupancy: &Occupancy,
-    d: &Division,
-) -> bool {
+/// 조직력이 차거나 길이 열리기를 기다리는 것은 이동도 공격도 아니다.
+fn spends_planning(provinces: &[ProvinceState], d: &Division) -> bool {
     if d.retreating {
         return false;
     }
-    let advancing = !combat::is_waiting(world, provinces, occupancy, d)
-        && d.next_province().is_some_and(|next| {
+    let advancing = d.next_province().is_some_and(|next| {
+        if provinces[next.index()].controller == Some(d.faction) {
             d.assignment == Assignment::Occupy
-                || provinces[next.index()].controller != Some(d.faction)
-        });
-    d.attack_role.is_some()
-        || advancing
-        || (d.assignment == Assignment::Occupy && d.defense_role.is_some())
+        } else {
+            // 적지 앞에서 기다리는 사단은 진행도가 0이다.
+            d.progress > 0
+        }
+    });
+    d.entry.is_some() || advancing || (d.assignment == Assignment::Occupy && d.role.is_some())
 }
 
 /// 2.6a. 점령 계획이 있는 조직의 방어 위치에서 대기하면 계획 보너스가 쌓인다.
 /// 공격에 나선 사단은 어느 명령으로 나섰든 보너스를 같은 빠르기로 소모한다.
-pub(crate) fn planning(
-    world: &World,
-    state: &mut State,
-    scratch: &OperationsScratch,
-    occupancy: &Occupancy,
-) {
+pub(crate) fn planning(world: &World, state: &mut State, scratch: &OperationsScratch) {
     let rules = &world.rules.operations;
     for division in &mut state.divisions {
         let Some(index) = division.army.and_then(ArmyId::index) else {
@@ -255,7 +252,6 @@ pub(crate) fn planning(
             continue;
         }
         let effects = scratch.effects_of(division);
-        let in_battle = division.attack_role.is_some() || division.defense_role.is_some();
         let mut planning = i64::from(division.planning);
         let waiting = division.assignment == Assignment::Hold
             && Army::effective(&state.armies, index).is_some_and(|army| {
@@ -266,10 +262,10 @@ pub(crate) fn planning(
             && division.post == Some(division.location)
             && division.path.is_empty()
             && !division.retreating
-            && !in_battle;
+            && division.role.is_none();
         if waiting {
             planning += rules.planning_gain * (1000 + effects.planning_gain_bonus) / 1000;
-        } else if spends_planning(world, &state.provinces, occupancy, division) {
+        } else if spends_planning(&state.provinces, division) {
             planning -= rules.planning_decay;
         }
         let cap = ((rules.planning_max + effects.planning_max_bonus) * 24).max(0);
@@ -279,7 +275,7 @@ pub(crate) fn planning(
 }
 
 /// 전투 후 가용 병력과 집결 대기를 반영한다. 전멸해도 편성과 명령은 유지한다.
-pub(crate) fn mark_losses(world: &World, state: &mut State, occupancy: &Occupancy) {
+pub(crate) fn mark_losses(world: &World, state: &mut State) {
     let State {
         provinces,
         divisions,
@@ -288,7 +284,7 @@ pub(crate) fn mark_losses(world: &World, state: &mut State, occupancy: &Occupanc
     } = state;
     // 공격이 끊긴 틱에는 경로가 없고, 다음 틱의 배치가 다시 길을 준다.
     let waiting = |d: &Division| {
-        combat::is_waiting(world, provinces, occupancy, d)
+        movement::is_held_back(world, provinces, d)
             || (d.assignment == Assignment::Recovering
                 && d.path.is_empty()
                 && d.post != Some(d.location))
@@ -318,7 +314,8 @@ pub(crate) fn mark_losses(world: &World, state: &mut State, occupancy: &Occupanc
             let group = &mut status[owner];
             group.available = true;
             let waits = waiting(division);
-            group.moving |= !waits && !division.path.is_empty();
+            // 적 칸에서 싸우는 사단은 경로가 없어도 하던 일을 하고 있다.
+            group.moving |= !waits && (!division.path.is_empty() || division.entry.is_some());
             group.waiting |= waits;
         }
     }

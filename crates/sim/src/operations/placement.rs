@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 
 use super::{Effects, stop};
 use crate::front::line_up_provinces;
-use crate::occupancy::Occupancy;
 use crate::path::Pathfinder;
 use crate::{Army, ArmyId, Assignment, Division, Mission, ProvinceId, ProvinceState, Wait, World};
 
@@ -27,7 +26,6 @@ pub(super) struct Deployment<'a> {
     pub armies: &'a [Army],
     pub effects: &'a [Effects],
     pub pathfinder: &'a mut Pathfinder,
-    pub occupancy: &'a Occupancy,
     pub pairs: &'a mut Pairs,
 }
 
@@ -128,10 +126,10 @@ impl Deployment<'_> {
                         .iter()
                         .filter_map(|&(p, id)| (Some(id) == corps).then_some(p))
                         .collect();
-                    self.place(group, &cells, divisions, None, &mut counts);
+                    self.place(group, &cells, mission, divisions, None, &mut counts);
                 }
             } else {
-                self.place(troops, &area, divisions, None, &mut counts);
+                self.place(troops, &area, mission, divisions, None, &mut counts);
             }
         } else {
             // 실제 공격 후보는 아군과 맞닿은 적지뿐이다. 한 칸 앞도 보이지 않는
@@ -150,7 +148,14 @@ impl Deployment<'_> {
                     }
                 }
             }
-            self.place(troops, &area, divisions, Some(&defended), &mut counts);
+            self.place(
+                troops,
+                &area,
+                mission,
+                divisions,
+                Some(&defended),
+                &mut counts,
+            );
         }
         let wait = if counts.can_reach_enemy && counts.attacking == 0 {
             Some(Wait::Recovering)
@@ -252,14 +257,28 @@ impl Deployment<'_> {
         seen
     }
 
+    /// 목표인 적 칸으로 이미 걷고 있거나 거기서 싸우는 사단의 목표. 이런 사단은 그 칸이
+    /// 임무의 대상으로 남아 있는 한 다른 곳으로 돌리지 않는다(rules.md §9.5).
+    fn committed(&self, d: &Division) -> Option<ProvinceId> {
+        let target = d.post?;
+        let walking = d.next_province() == Some(target) && d.progress > 0;
+        (d.assignment == Assignment::Occupy
+            && self.provinces[target.index()].controller != Some(d.faction)
+            && (walking || d.location == target))
+            .then_some(target)
+    }
+
     /// 진행 중인 공격은 출발 문턱 아래로 떨어져도 기존 목표까지 계속할 수 있다.
     /// 이동 중간에 아군 통로가 끊겼거나, 적지 앞에 섰는데 들어갈 조직력이 없어
     /// 기다리고 있다면 새 출발로 본다. 그 자리는 준비된 사단이 맡을 수 있다.
     fn continuing_attack(&self, d: &Division) -> Option<ProvinceId> {
+        if let Some(target) = self.committed(d) {
+            return Some(target);
+        }
         let &target = d.path.back()?;
         (d.assignment == Assignment::Occupy
             && d.post == Some(target)
-            && !crate::combat::is_waiting(self.world, self.provinces, self.occupancy, d)
+            && !crate::movement::is_held_back(self.world, self.provinces, d)
             && d.path
                 .iter()
                 .rev()
@@ -375,10 +394,13 @@ impl Deployment<'_> {
         posts
     }
 
+    /// 군단 하나(섬멸이면 가용 병력 전부)를 `area`의 자리에 나눠 보낸다. 이미 적 칸으로
+    /// 걷고 있거나 거기서 싸우는 사단은 그대로 두고, 공격에 나갈 정원에서 먼저 센다.
     fn place(
         &mut self,
         troops: &[usize],
         area: &[ProvinceId],
+        mission: &Mission,
         divisions: &mut [Division],
         defended: Option<&[bool]>,
         counts: &mut ResultCounts,
@@ -388,21 +410,37 @@ impl Deployment<'_> {
             .and_then(ArmyId::index)
             .expect("가용 사단에는 군단이 있다")];
         let positions = self.positions(corps, area, defended);
-        counts.can_reach_enemy |= self.costs(divisions, troops, &positions);
+        let mut posts = vec![None; troops.len()];
+        let mut committed = 0;
+        let mut taken = vec![0; positions.attack.len()];
+        for (post, &i) in posts.iter_mut().zip(troops) {
+            let target = self
+                .committed(&divisions[i])
+                .filter(|p| mission.targets().binary_search(p).is_ok());
+            if let Some(target) = target {
+                *post = Some((Assignment::Occupy, target));
+                committed += 1;
+                if let Some(rank) = positions.attack.iter().position(|&p| p == target) {
+                    taken[rank] += 1;
+                }
+            }
+        }
+        counts.can_reach_enemy |= self.costs(divisions, troops, &posts, &positions);
         let limit = if self.pairs.hold.is_empty() {
             troops.len()
         } else {
             self.attack_limit(corps, divisions, troops, positions.border)
         };
-        let mut posts = vec![None; troops.len()];
-        let attackers = distribute(
-            self.world,
-            &mut self.pairs.action,
-            &positions.attack,
-            Assignment::Occupy,
-            &mut posts,
-            limit,
-        );
+        let attackers = committed
+            + distribute(
+                self.world,
+                &mut self.pairs.action,
+                &positions.attack,
+                Assignment::Occupy,
+                &mut posts,
+                limit.saturating_sub(committed),
+                &taken,
+            );
         let guards = distribute(
             self.world,
             &mut self.pairs.hold,
@@ -410,6 +448,7 @@ impl Deployment<'_> {
             Assignment::Hold,
             &mut posts,
             troops.len(),
+            &vec![0; positions.hold.len()],
         );
         counts.attacking += attackers;
         counts.posted += attackers + guards;
@@ -450,7 +489,14 @@ impl Deployment<'_> {
 
     /// 사단이 서 있는 칸에서 아군 땅만 따라 비용을 계산한다. 공격은 마지막 한 걸음의
     /// 비용만 더한다. 진행 중인 공격은 후퇴하거나 중단되기 전까지 출발 문턱을 다시 적용하지 않는다.
-    fn costs(&mut self, divisions: &[Division], troops: &[usize], positions: &Positions) -> bool {
+    /// 자리가 이미 정해진(`posts`) 사단은 건너뛴다.
+    fn costs(
+        &mut self,
+        divisions: &[Division],
+        troops: &[usize],
+        posts: &[Option<Post>],
+        positions: &Positions,
+    ) -> bool {
         self.pairs.hold.clear();
         self.pairs.action.clear();
         if positions.attack.is_empty() && positions.hold.is_empty() {
@@ -459,6 +505,9 @@ impl Deployment<'_> {
         let mut reachable = false;
         let mut origin = None;
         for (slot, &i) in troops.iter().enumerate() {
+            if posts[slot].is_some() {
+                continue;
+            }
             let d = &divisions[i];
             if origin != Some(d.location) {
                 self.pathfinder.costs_from(self.world, d.location, |q| {
@@ -486,15 +535,22 @@ impl Deployment<'_> {
                 if rank == positions.defended && self.pairs.action.len() > attacks {
                     break;
                 }
-                let cost = self
-                    .world
-                    .province(p)
-                    .edges
-                    .iter()
-                    .filter_map(|edge| {
-                        Some(self.pathfinder.cost(edge.to)? + self.world.edge_cost(edge.to, p)?)
-                    })
-                    .min();
+                let cost = if d.entry.is_some() {
+                    // 물러나던 사단이 다시 맡을 수 있는 공격은 지금 싸우는 칸뿐이다.
+                    (p == d.location).then_some(0)
+                } else {
+                    self.world
+                        .province(p)
+                        .edges
+                        .iter()
+                        .filter_map(|edge| {
+                            Some(
+                                self.pathfinder.cost(edge.to)?
+                                    + self.world.edge_cost(edge.to, p)?,
+                            )
+                        })
+                        .min()
+                };
                 if let Some(cost) = cost {
                     reachable = true;
                     if ready || underway == Some(p) {
@@ -537,6 +593,7 @@ impl Deployment<'_> {
 
 /// 도달 가능한 후보에 정원을 고루 나눈 뒤 (비용, 사단 번호, 후보 순번) 순으로 짝짓는다.
 /// 아군 땅이 여럿으로 나뉘어 정원을 다 채울 수 없으면 남은 사단은 가장 가까운 곳에 보낸다.
+/// `taken`은 후보마다 이미 가 있는 사단의 수다. 그만큼을 정원에서 뺀다.
 fn distribute(
     world: &World,
     pairs: &mut [Pair],
@@ -544,6 +601,7 @@ fn distribute(
     assignment: Assignment,
     posts: &mut [Option<Post>],
     limit: usize,
+    taken: &[usize],
 ) -> usize {
     if limit == 0 || pairs.is_empty() {
         return 0;
@@ -561,7 +619,11 @@ fn distribute(
         return 0;
     }
     let ranks: Vec<_> = (0..line.len()).filter(|&rank| reachable[rank]).collect();
-    let mut quota = quotas(world, line, &ranks, total, assignment);
+    let present: usize = ranks.iter().map(|&rank| taken[rank]).sum();
+    let mut quota = quotas(world, line, &ranks, total + present, assignment);
+    for (quota, taken) in quota.iter_mut().zip(taken) {
+        *quota = quota.saturating_sub(*taken);
+    }
     pairs.sort_unstable();
     let mut count = 0;
     for strict in [true, false] {

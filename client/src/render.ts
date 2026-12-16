@@ -8,6 +8,8 @@ import {
   type LabelBox,
   type MapGeometry,
   type Point,
+  type Rect,
+  battleRows,
   movementRoute,
   placeLabels,
   progressRatio,
@@ -17,7 +19,7 @@ import {
   stateHues,
   waterLabelCells,
 } from "./geometry";
-import { MissionKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
 import { independent, orderMarkers, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
@@ -237,6 +239,8 @@ interface PlacedCounter {
 }
 
 const BLINK_MS = 450;
+/** Pixels between the rows of defenders and attackers in one province. */
+const FIGHT_GAP = 12;
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -671,43 +675,64 @@ export class Renderer {
     // Where each shown counter goes, before drawing anything, so that paths go under counters.
     const placed: PlacedCounter[] = [];
     const folded: { province: number; x: number; y: number; w: number; h: number; n: number }[] = [];
+    const entries: { from: number; to: number; row: Rect }[] = [];
+    const fights: { x: number; from: number; to: number }[] = [];
+    const segments = st.geometry ? this.segments : undefined;
     for (const [prov, list] of by) {
-      list.sort((a, b) => Number(b.own) - Number(a.own) || a.id - b.id);
+      list.sort((a, b) => Number(b.own) - Number(a.own) || a.enteredFrom - b.enteredFrom || a.id - b.id);
       const cell = geo.spacing[prov] * cam.scale;
       const { w, h, gap } = this.counterSize(cell);
       const fit = Math.floor((cell * 0.92 + gap) / (w + gap));
-      const shown = list.slice(0, shownCounters(list.length, fit));
-      const items = shown.length + (shown.length < list.length ? 1 : 0);
       const site = geo.sites[prov];
       const s = cam.toScreen(site);
-      let x = s.x - (items * w + (items - 1) * gap) / 2;
-      const y = s.y - h / 2;
-      for (const d of shown) {
-        let ox = 0;
-        let oy = 0;
-        const route = d.own && d.path.length
-          ? movementRoute(geo.sites, prov, d.path, st.geometry ? this.segments : undefined)
-          : undefined;
-        const r = progressRatio(st, d);
-        if (r > 0) {
-          const t = cam.toScreen(towards(site, geo.sites[d.path[0]], r, route?.crossing));
-          ox = t.x - s.x;
-          oy = t.y - s.y;
+      // While they fight, those that came in stand apart from the province's own, on the side
+      // they came from. One that retreats stays with its side.
+      const owner = store.provinces[prov]?.controller;
+      const attackers = list.filter((d) => d.faction !== owner);
+      const defenders = list.filter((d) => d.faction === owner);
+      const ways = attackers.filter((d) => d.enteredFrom >= 0).map((d) => {
+        const { crossing } = movementRoute(geo.sites, d.enteredFrom, [prov], segments);
+        return (crossing ?? geo.sites[d.enteredFrom]).y - site.y;
+      });
+      const at = battleRows(h, FIGHT_GAP, ways);
+      const rows = list.some((d) => store.attacks(d)) && defenders.length
+        ? [{ list: defenders, dy: at.defend }, { list: attackers, dy: at.attack }]
+        : [{ list, dy: 0 }];
+      if (rows.length > 1) fights.push({ x: s.x, from: s.y + Math.sign(at.attack) * FIGHT_GAP / 2, to: s.y - Math.sign(at.attack) * FIGHT_GAP / 2 });
+      for (const { list, dy } of rows) {
+        const shown = list.slice(0, shownCounters(list.length, fit));
+        const items = shown.length + (shown.length < list.length ? 1 : 0);
+        let x = s.x - (items * w + (items - 1) * gap) / 2;
+        const y = s.y - h / 2 + dy;
+        for (const d of shown) {
+          let ox = 0;
+          let oy = 0;
+          const route = d.own && d.path.length ? movementRoute(geo.sites, prov, d.path, segments) : undefined;
+          const r = progressRatio(st, d);
+          if (r > 0) {
+            const t = cam.toScreen(towards(site, geo.sites[d.path[0]], r, route?.crossing));
+            ox = t.x - s.x;
+            oy = t.y - s.y;
+          }
+          placed.push({ d, x: x + ox, y: y + oy, w, h, route });
+          if (store.attacks(d) && d.enteredFrom >= 0 && r === 0) {
+            // One arrow for all that came in the same way. One on its way out has none.
+            const entry = entries.at(-1);
+            if (entry?.to === prov && entry.from === d.enteredFrom) entry.row.x1 = x + w;
+            else entries.push({ from: d.enteredFrom, to: prov, row: { x0: x, y0: y, x1: x + w, y1: y + h } });
+          }
+          x += w + gap;
         }
-        placed.push({ d, x: x + ox, y: y + oy, w, h, route });
-        x += w + gap;
+        if (items > shown.length) folded.push({ province: prov, x, y, w, h, n: list.length - shown.length });
       }
-      if (items > shown.length) folded.push({ province: prov, x, y, w, h, n: list.length - shown.length });
     }
 
     // The selected army's divisions: a thin line to the post the server gave them, when they are not there.
     const members = new Set(hl.armies.filter((a) => a.id === hl.army || (a.parent === hl.army && !independent(a))).map((a) => a.id));
     if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(cam, p);
     for (const p of placed) if (p.route) this.drawPath(cam, p, hl.selected.has(p.d.id));
-    for (const p of placed) {
-      const target = store.attackTarget(p.d);
-      if (target !== undefined) this.drawAttack(cam, p, target);
-    }
+    for (const e of entries) this.drawEntry(cam, e.from, e.to, e.row);
+    for (const f of fights) this.drawClash(f.x, f.from, f.to);
     for (const p of placed) {
       if (hl.army && p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(p.d.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
@@ -770,7 +795,7 @@ export class Renderer {
     c.strokeStyle = "rgba(15, 18, 24, 0.55)";
     c.lineWidth = selected ? 5 : 4;
     c.stroke(line);
-    c.strokeStyle = p.d.retreating || p.d.recovering ? "rgba(255, 255, 255, 0.6)" : selected ? "#fff6c8" : "rgba(255, 255, 255, 0.85)";
+    c.strokeStyle = p.d.retreating || p.d.halt !== Halt.UNSPECIFIED ? "rgba(255, 255, 255, 0.6)" : selected ? "#fff6c8" : "rgba(255, 255, 255, 0.85)";
     c.lineWidth = selected ? 2.5 : 1.75;
     c.setLineDash([7, 5]);
     c.stroke(line);
@@ -785,55 +810,60 @@ export class Renderer {
     c.stroke();
   }
 
-  /** Arrow from an attacking own division into the province it attacks. */
-  private drawAttack(cam: Camera, p: PlacedCounter, target: number) {
-    const c = this.ctx;
+  /** Arrow across the border own attackers came in by, up to their counters. */
+  private drawEntry(cam: Camera, from: number, to: number, row: Rect) {
     const geo = this.geo!;
-    const crossing = p.route?.crossing;
-    const from = cam.toScreen(crossing ?? geo.sites[p.d.province]);
-    const to = cam.toScreen(geo.sites[target]);
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1) return;
-    const ux = dx / len;
-    const uy = dy / len;
-    // From the edge of the counter, which may already stand at the border, into the attacked province.
-    const cx = p.x + p.w / 2;
-    const cy = p.y + p.h / 2;
-    const edge = Math.min(Math.abs(ux) > 1e-6 ? p.w / 2 / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? p.h / 2 / Math.abs(uy) : Infinity);
-    const start = { x: cx + ux * edge, y: cy + uy * edge };
-    const head = Math.min(crossing ? len / 2 : Infinity, Math.max(10, Math.min(18, len * 0.12)));
-    const along = (start.x - from.x) * ux + (start.y - from.y) * uy;
-    const reach = crossing
-      ? Math.min(len, Math.max(len * 0.36, along + head + 14, head))
-      : Math.max(len * 0.68, along + head + 14);
-    const tip = { x: from.x + ux * reach, y: from.y + uy * reach };
-    const shaft = { x: tip.x - ux * head, y: tip.y - uy * head };
-    const arrow = new Path2D();
-    if (crossing) {
-      // The counter covers the start. Turn at the border and aim into the target.
-      arrow.moveTo(cx, cy);
-      arrow.lineTo(from.x, from.y);
-    } else arrow.moveTo(start.x, start.y);
-    arrow.lineTo(shaft.x, shaft.y);
-    const head2 = new Path2D();
-    head2.moveTo(tip.x, tip.y);
-    head2.lineTo(shaft.x - uy * head * 0.6, shaft.y + ux * head * 0.6);
-    head2.lineTo(shaft.x + uy * head * 0.6, shaft.y - ux * head * 0.6);
-    head2.closePath();
+    const home = cam.toScreen(geo.sites[from]);
+    const { crossing } = movementRoute(geo.sites, from, [to], this.st!.geometry ? this.segments : undefined);
+    const middle = { x: (geo.sites[from].x + geo.sites[to].x) / 2, y: (geo.sites[from].y + geo.sites[to].y) / 2 };
+    const border = cam.toScreen(crossing ?? middle);
+    // It starts a little before the border and ends at the nearest edge of the row.
+    const back = Math.hypot(home.x - border.x, home.y - border.y) || 1;
+    const lead = Math.min(16, back / 3);
+    const start = { x: border.x + ((home.x - border.x) / back) * lead, y: border.y + ((home.y - border.y) / back) * lead };
+    const tip = {
+      x: Math.max(row.x0 - 2, Math.min(row.x1 + 2, start.x)),
+      y: Math.max(row.y0 - 2, Math.min(row.y1 + 2, start.y)),
+    };
+    const len = Math.hypot(tip.x - start.x, tip.y - start.y);
+    if (len < 4) return; // the counters already stand at the border
+    this.drawArrow(start, tip, Math.min(len, 12), 5);
+  }
+
+  /** The arrowhead between the two rows of a battle. It points at the defenders. */
+  private drawClash(x: number, from: number, to: number) {
+    this.drawArrow({ x, y: from }, { x, y: to }, Math.abs(to - from) - 2, 0);
+  }
+
+  /** A red arrow with an ink outline. Without a width it is the head alone. */
+  private drawArrow(start: Point, tip: Point, head: number, width: number) {
+    const c = this.ctx;
+    const len = Math.hypot(tip.x - start.x, tip.y - start.y);
+    const ux = (tip.x - start.x) / len;
+    const uy = (tip.y - start.y) / len;
+    const neck = { x: tip.x - ux * head, y: tip.y - uy * head };
+    const shaft = new Path2D();
+    shaft.moveTo(start.x, start.y);
+    shaft.lineTo(neck.x, neck.y);
+    const point = new Path2D();
+    point.moveTo(tip.x, tip.y);
+    point.lineTo(neck.x - uy * head * 0.7, neck.y + ux * head * 0.7);
+    point.lineTo(neck.x + uy * head * 0.7, neck.y - ux * head * 0.7);
+    point.closePath();
+    c.save();
     c.lineCap = "round";
-    c.strokeStyle = INK;
-    c.lineWidth = 8;
-    c.stroke(arrow);
-    c.lineWidth = 3;
     c.lineJoin = "round";
-    c.stroke(head2);
+    c.strokeStyle = INK;
+    c.lineWidth = width + 3;
+    if (width) c.stroke(shaft);
+    c.lineWidth = 3;
+    c.stroke(point);
     c.strokeStyle = "#e8392b";
-    c.lineWidth = 5;
-    c.stroke(arrow);
+    c.lineWidth = width;
+    if (width) c.stroke(shaft);
     c.fillStyle = "#e8392b";
-    c.fill(head2);
+    c.fill(point);
+    c.restore();
   }
 
   private drawCounter(d: Division, x: number, y: number, w: number, h: number, selected: boolean) {

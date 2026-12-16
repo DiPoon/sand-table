@@ -16,7 +16,8 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Mission, Order, ProvinceId, Task, UnitTypeId, Wait,
+    ArmyId, CommanderId, DivisionId, FactionId, Halt, Mission, Order, ProvinceId, Task, UnitTypeId,
+    Wait,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
@@ -40,7 +41,12 @@ fn division(id: u32, own: bool) -> DivisionView {
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
-            recovering: true,
+            halt: Some(if id.is_multiple_of(2) {
+                Halt::Opposed
+            } else {
+                Halt::Organization
+            }),
+            entered_from: Some(ProvinceId(0)),
         }),
     }
 }
@@ -172,7 +178,7 @@ fn a_foreign_division_carries_no_private_fields() {
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(!d.recovering);
+    assert!(d.halt == 0 && d.entered_from.is_none());
 }
 
 #[test]

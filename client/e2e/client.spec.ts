@@ -108,7 +108,7 @@ test.describe.serial("web client", () => {
     await expect(b.locator(".lobby")).toBeHidden();
     await expect(b.locator(".speed").first()).toBeDisabled();
 
-    // Orders with the mouse: azure's 3rd Infantry attacks Larkspur, and crimson's
+    // Orders with the mouse: azure's 3rd Infantry and 1st Armored attack Larkspur, and crimson's
     // 11th Infantry falls back from Ironbridge to Marrowdale, out of azure's sight.
     // Given while paused, at the start: the battle's luck depends on the tick
     // they land on, which must not depend on how fast this machine is.
@@ -116,6 +116,7 @@ test.describe.serial("web client", () => {
     await settled(b, true);
     const larkspur = await prov(a, "p12");
     await clickCounter(a, 3);
+    await clickCounter(a, 4, true);
     await rightClickProvince(a, "p12");
     await clickCounter(b, 5);
     await rightClickProvince(b, "p13");

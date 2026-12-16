@@ -5,8 +5,8 @@
 
 use sim::testkit::{edge, empty_world, infantry, province, sample_rules};
 use sim::{
-    Command, DivisionId, Engine, FactionId, InitialDivision, Order, ProvinceId, RejectReason, Role,
-    State, Terrain, UnitTypeId, World,
+    Command, DivisionId, Engine, Entry, FactionId, InitialDivision, Order, ProvinceId,
+    RejectReason, Role, State, Terrain, UnitTypeId, World,
 };
 
 /// 진영 번호(1부터).
@@ -63,6 +63,15 @@ fn move_to(f: u8, division: u32, to: u32) -> Command {
 
 fn division(state: &State, id: u32) -> Option<&sim::Division> {
     state.division(DivisionId(id))
+}
+
+/// 명령을 내리고 첫 전투가 벌어질 때까지 돌린다.
+fn march(engine: &mut Engine, state: &mut State, orders: &[Command]) {
+    engine.step(state, orders);
+    while !state.provinces.iter().any(|p| p.in_battle) {
+        assert!(state.tick < 30, "no battle after the attack order");
+        engine.step(state, &[]);
+    }
 }
 
 #[test]
@@ -157,8 +166,8 @@ fn retreating_division_takes_no_orders() {
     panic!("defender never retreated");
 }
 
-/// 공격 측은 싸우는 동안 제자리에 있고, 방어 측은 조직력이 바닥나면 물러나며,
-/// 그 뒤 공격 측이 들어가 점령한다.
+/// 공격 측은 목표 칸까지 걸어 들어가 거기서 싸우고, 방어 측은 조직력이 바닥나면 물러나며,
+/// 그 틱에 공격 측이 칸을 차지한다.
 #[test]
 fn attack_retreat_capture() {
     let mut world = line(5, 2);
@@ -168,39 +177,31 @@ fn attack_retreat_capture() {
     place(&mut world, 2, 2); // 방어: 사단 4
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(
+    march(
+        &mut engine,
         &mut state,
         &[move_to(1, 1, 2), move_to(1, 2, 2), move_to(1, 3, 2)],
     );
-    assert!(
-        state.provinces[2].in_battle,
-        "no battle after the attack order"
-    );
-
-    let mut saw_retreat = false;
-    for _ in 0..400 {
-        if state.controller(ProvinceId(2)) == Some(faction(1)) {
-            break;
-        }
+    // 평지 40km를 10틱에 걷고, 닿은 틱부터 싸운다.
+    assert_eq!(state.tick, 10);
+    let entry = Entry {
+        from: ProvinceId(1),
+        tick: 10,
+    };
+    while state.provinces[2].in_battle {
+        assert!(state.tick < 400, "never captured");
+        assert_eq!(state.controller(ProvinceId(2)), Some(faction(2)));
         for d in &state.divisions {
-            let entered = d.faction == faction(1) && d.location != ProvinceId(1);
-            assert!(
-                !(entered && state.provinces[2].in_battle),
-                "attacker entered a defended province"
-            );
-        }
-        if let Some(d) = division(&state, 4).filter(|d| d.retreating) {
-            saw_retreat = true;
-            assert_eq!(d.path.iter().copied().collect::<Vec<_>>(), [ProvinceId(3)]);
+            assert_eq!(d.location, ProvinceId(2));
+            assert_eq!(d.entry, (d.faction == faction(1)).then_some(entry));
         }
         engine.step(&mut state, &[]);
     }
-    assert!(saw_retreat, "defender never retreated");
-    assert_eq!(
-        state.controller(ProvinceId(2)),
-        Some(faction(1)),
-        "never captured"
-    );
+    let loser = division(&state, 4).expect("defender survives");
+    assert!(loser.retreating, "defender never retreated");
+    assert_eq!(loser.path, [ProvinceId(3)]);
+    assert_eq!(state.controller(ProvinceId(2)), Some(faction(1)));
+    assert!(state.divisions[..3].iter().all(|d| d.entry.is_none()));
     assert!(
         !state.provinces[2].in_battle,
         "battle flag still set after capture"
@@ -233,9 +234,9 @@ fn surrounded_defender_is_destroyed() {
     assert_eq!(died_at, Some(ProvinceId(2)), "surrounded defender survived");
 }
 
-/// 조직력이 바닥난 공격 측은 공격을 멈추고 명령 없이 제자리에 남는다.
+/// 조직력이 바닥난 공격 측도 떠나온 칸으로 후퇴한다.
 #[test]
-fn broken_attack_stops() {
+fn broken_attack_retreats_to_where_it_came_from() {
     let mut world = line(5, 2);
     place(&mut world, 1, 1);
     for _ in 0..3 {
@@ -243,16 +244,20 @@ fn broken_attack_stops() {
     }
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 2)]);
-    for _ in 0..400 {
-        if !state.provinces[2].in_battle {
-            break;
-        }
+    march(&mut engine, &mut state, &[move_to(1, 1, 2)]);
+    while state.provinces[2].in_battle {
         engine.step(&mut state, &[]);
     }
     let d = division(&state, 1).expect("attacker survives");
-    assert_eq!(d.location, ProvinceId(1));
-    assert!(d.path.is_empty() && !d.retreating && d.attack_role.is_none());
+    assert_eq!((d.location, d.org), (ProvinceId(2), 0));
+    assert!(d.retreating && d.role.is_none() && d.entry.is_none());
+    assert_eq!(d.path, [ProvinceId(1)]);
+    assert_eq!(state.controller(ProvinceId(2)), Some(faction(2)));
+    while division(&state, 1).unwrap().retreating {
+        engine.step(&mut state, &[]);
+    }
+    let d = division(&state, 1).unwrap();
+    assert!(d.location == ProvinceId(1) && d.path.is_empty());
 }
 
 /// 전투 폭이 허락하는 만큼만 전선에 서고, 예비대는 피해를 받지 않는다.
@@ -266,12 +271,11 @@ fn combat_width_limits_the_front() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let orders: Vec<Command> = (1..=6).map(|id| move_to(1, id, 2)).collect();
-    engine.step(&mut state, &orders);
+    march(&mut engine, &mut state, &orders);
     let count = |role| {
-        state
-            .divisions
+        state.divisions[..6]
             .iter()
-            .filter(|d| d.attack_role == Some(role))
+            .filter(|d| d.role == Some(role))
             .count()
     };
     assert_eq!((count(Role::Front), count(Role::Reserve)), (4, 2));
@@ -280,7 +284,7 @@ fn combat_width_limits_the_front() {
     for d in state
         .divisions
         .iter()
-        .filter(|d| d.attack_role == Some(Role::Reserve))
+        .filter(|d| d.role == Some(Role::Reserve))
     {
         assert_eq!(
             d.org,
@@ -310,11 +314,10 @@ fn second_direction_widens_the_front() {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let orders: Vec<Command> = (1..=6).map(|id| move_to(1, id, 2)).collect();
-    engine.step(&mut state, &orders);
-    let front = state
-        .divisions
+    march(&mut engine, &mut state, &orders);
+    let front = state.divisions[..6]
         .iter()
-        .filter(|d| d.attack_role == Some(Role::Front))
+        .filter(|d| d.role == Some(Role::Front))
         .count();
     assert_eq!(
         front, 6,
@@ -436,11 +439,12 @@ fn new_front_skips_a_division_that_does_not_fit() {
     place(&mut world, 2, 2); // 방어: 사단 4
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(
+    march(
+        &mut engine,
         &mut state,
         &[move_to(1, 1, 2), move_to(1, 2, 2), move_to(1, 3, 2)],
     );
-    let role = |id| division(&state, id).unwrap().attack_role;
+    let role = |id| division(&state, id).unwrap().role;
     assert_eq!(
         [role(1), role(2), role(3)],
         [Some(Role::Front), Some(Role::Reserve), Some(Role::Front)]
@@ -463,10 +467,15 @@ fn reserves_skip_one_that_does_not_fit() {
     place(&mut world, 2, 2); // 방어: 사단 4
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 2)]); // 폭 50 혼자 전투를 연다
-    assert!(state.provinces[2].in_battle);
-    engine.step(&mut state, &[move_to(1, 2, 2), move_to(1, 3, 2)]); // 이어지는 전투에 합류
-    let role = |id| division(&state, id).unwrap().attack_role;
+    engine.step(&mut state, &[move_to(1, 1, 2)]);
+    march(
+        &mut engine,
+        &mut state,
+        &[move_to(1, 2, 2), move_to(1, 3, 2)],
+    );
+    assert_eq!(division(&state, 2).unwrap().role, None); // 폭 50 혼자 전투를 연다
+    engine.step(&mut state, &[]); // 이어지는 전투에 합류
+    let role = |id| division(&state, id).unwrap().role;
     assert_eq!(
         [role(1), role(2), role(3)],
         [Some(Role::Front), Some(Role::Reserve), Some(Role::Front)]
@@ -549,25 +558,24 @@ fn battle_world(hills: bool, defender: Kind, attackers: &[Kind]) -> World {
     world
 }
 
-/// 시드 1~40으로 한 판씩 친다. 첫 틱에 공격 측 사단마다 p1으로 가는 이동 명령을 내고, 그 뒤로는
-/// 명령 없이 돌린다. 사단 1이 후퇴하거나 없어지면 꺾인 것이고, 공격 측 사단 가운데 경로가
-/// 남은 사단이 없으면(조직력이 바닥나 멈추면) 끝이다. (꺾인 판 수, 끝난 틱의 합)을 돌려준다.
+/// 시드 1~40으로 한 판씩 친다. 공격 측 사단이 모두 p1에 막 닿은 상태에서 시작해 명령 없이
+/// 돌린다. 사단 1이 후퇴하거나 없어지면 꺾인 것이고, 공격 측 사단이 모두 후퇴하면 끝이다.
+/// (꺾인 판 수, 끝난 틱의 합)을 돌려준다.
 fn fight(hills: bool, defender: Kind, attackers: &[Kind]) -> (u32, u64) {
     let (mut broken, mut ticks) = (0, 0);
     for seed in 1..=40 {
         let mut engine = Engine::new(battle_world(hills, defender, attackers));
         let mut state = engine.initial_state(seed);
-        let orders: Vec<sim::Command> = (2..2 + attackers.len())
-            .map(|id| sim::Command {
-                faction: FactionId::new(1).unwrap(),
-                order: sim::Order::Move {
-                    division: DivisionId(u32::try_from(id).unwrap()),
-                    destination: ProvinceId(1),
-                },
-            })
-            .collect();
-        engine.step(&mut state, &orders);
+        for d in &mut state.divisions[1..] {
+            d.location = ProvinceId(1);
+            d.entry = Some(Entry {
+                from: ProvinceId(0),
+                tick: 0,
+            });
+        }
         loop {
+            assert!(state.tick < 1000, "the battle does not end");
+            engine.step(&mut state, &[]);
             let defender_broke = state.division(DivisionId(1)).is_none_or(|d| d.retreating);
             if defender_broke {
                 broken += 1;
@@ -576,12 +584,10 @@ fn fight(hills: bool, defender: Kind, attackers: &[Kind]) -> (u32, u64) {
             let attacking = state
                 .divisions
                 .iter()
-                .any(|d| d.faction == FactionId::new(1).unwrap() && !d.path.is_empty());
+                .any(|d| d.faction == faction(1) && !d.retreating);
             if !attacking {
                 break;
             }
-            assert!(state.tick < 1000, "the battle does not end");
-            engine.step(&mut state, &[]);
         }
         ticks += state.tick;
     }

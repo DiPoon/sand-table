@@ -279,23 +279,25 @@ describe("Store", () => {
     expect(fresh.delta(wire(DeltaSchema, { tick: 1n }))).toBe(false);
   });
 
-  it("tells an attack from reinforcing a province we hold", () => {
-    // The 1st (own, in A) is on its way to B, which azure holds.
-    store.delta(wire(DeltaSchema, { tick: 11n, provinces: [{ id: 1, controller: 1, visible: true, inBattle: true }] }));
+  it("tells the attackers in a province from its defenders, whoever they belong to", () => {
+    const hold = (tick: bigint, controller: number) =>
+      store.delta(wire(DeltaSchema, { tick, provinces: [{ id: 1, controller, visible: true, inBattle: true }] }));
+    hold(11n, 2);
     const d = store.division(1)!;
-    expect(d.path).toEqual([1]);
-    expect(store.attackTarget(d)).toBeUndefined(); // crimson attacks B; the 1st reinforces it
-
-    store.delta(wire(DeltaSchema, { tick: 12n, provinces: [{ id: 1, controller: 2, visible: true, inBattle: true }] }));
-    expect(store.attackTarget(store.division(1)!)).toBe(1); // crimson took B; the 1st attacks it
-
-    const now = store.division(1)!;
-    expect(store.attackTarget({ ...now, retreating: true })).toBeUndefined();
-    expect(store.attackTarget({ ...now, own: false })).toBeUndefined();
-    expect(store.attackTarget({ ...now, recovering: true })).toBeUndefined(); // others attack, it only stands there
-    expect(store.attackTarget({ ...now, path: [] })).toBeUndefined();
-    store.delta(wire(DeltaSchema, { tick: 13n, provinces: [{ id: 1, controller: 2, visible: true }] }));
-    expect(store.attackTarget(store.division(1)!)).toBeUndefined(); // the battle is over
+    expect(d.enteredFrom).toBe(-1);
+    expect(store.attacks(d)).toBe(false); // at home, on its way to B
+    // It walked in: province 0 is a real way in, not "none".
+    const inside = { ...d, province: 1, path: [], enteredFrom: 0 };
+    const defender = { ...inside, faction: 2, own: false, enteredFrom: -1 };
+    expect(store.attacks(inside)).toBe(true);
+    expect(store.attacks(defender)).toBe(false);
+    expect(store.attacks({ ...inside, retreating: true })).toBe(false);
+    expect(store.wayOut(inside)).toBe(0);
+    expect(store.wayOut({ ...inside, enteredFrom: -1 })).toBe(0); // the only other province we hold
+    expect(store.wayOut(d)).toBeUndefined();
+    hold(12n, 1); // the 1st won: the province is ours, and the other one attacks
+    expect(store.attacks(inside)).toBe(false);
+    expect(store.attacks(defender)).toBe(true);
   });
 
   it("finds capitals by province", () => {
