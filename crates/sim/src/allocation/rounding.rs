@@ -122,8 +122,16 @@ pub(super) fn realize(problem: &Problem, ideal: Option<Ideal>) -> Plan {
         let scrap = total - (total - total % demand.unit).min(target);
         network.return_goods(&demand.sources, given, scrap);
     }
+    // 단위로 내리고 남은 자투리도 모이면 한 단위가 된다. 모자란 곳에 다시 순위대로 준다.
+    for (demand, given) in problem.demands.iter().zip(&mut given) {
+        let short = demand.amount - given.iter().sum::<i64>();
+        if short >= demand.unit {
+            let more = network.serve(demand, short);
+            given.iter_mut().zip(more).for_each(|(g, m)| *g += m);
+        }
+    }
     for demand in &problem.demands[solved..] {
-        given.push(network.serve(demand));
+        given.push(network.serve(demand, demand.amount));
     }
 
     let mut stocks = network.stocks;
@@ -246,11 +254,10 @@ impl<'a> Network<'a> {
         added
     }
 
-    /// 받을 곳 하나에 남은 것에서 줄 수 있는 만큼 준다. 닿는 허브에 있는 것부터 주고, 모자라면 철도로
-    /// 끌어온다. 풀지 않은 받을 곳을 순위대로 부른다.
-    fn serve(&mut self, demand: &Demand) -> Vec<i64> {
+    /// 받을 곳 하나에 남은 것에서 많아야 `short`를 줄 수 있는 만큼 준다. 닿는 허브에 있는 것부터 주고,
+    /// 모자라면 철도로 끌어온다. 순위대로 부른다.
+    fn serve(&mut self, demand: &Demand, mut short: i64) -> Vec<i64> {
         let sources = &demand.sources;
-        let mut short = demand.amount;
         let mut given: Vec<i64> = sources
             .iter()
             .map(|source| {
@@ -266,7 +273,7 @@ impl<'a> Network<'a> {
             }
             self.pull(source.hub, wanted);
             let amount = self.give(source, wanted);
-            // 끌어올 것이 없었으면 다음에도 없다. 남은 생산품은 줄기만 한다.
+            // 끌어올 것이 없었으면 다음에도 거의 없다. 그 뒤로 허브에 느는 것은 돌려놓은 자투리뿐이다.
             self.dry[source.hub] = amount < wanted;
             *given += amount;
             short -= amount;

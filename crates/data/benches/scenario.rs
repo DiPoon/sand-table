@@ -66,7 +66,15 @@ enum Shape {
 fn many_works(_: &mut Criterion) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, "generated").expect("커밋된 시나리오는 읽힌다");
-    for (works, new_hubs) in [(0, 0), (30, 0), (100, 0), (200, 0), (0, 40), (200, 40)] {
+    for (works, new_hubs) in [
+        (0, 0),
+        (30, 0),
+        (100, 0),
+        (200, 0),
+        (0, 40),
+        (200, 40),
+        (200, 120),
+    ] {
         let (mut sum, mut games) = (Duration::ZERO, 0);
         let mut heaviest = (Duration::ZERO, String::new());
         let mut longest = heaviest.clone();
@@ -212,7 +220,7 @@ fn orders(
         Shape::Divisions => {
             let hubs: Vec<_> = ours.iter().copied().filter(|p| level(p).1 > 0).collect();
             let raise = |k: usize| Order::Raise {
-                at: hubs[k % hubs.len()],
+                at: hubs[if spread { k % hubs.len() } else { k / 20 }],
                 unit_type: UnitTypeId(0),
                 army: None,
                 count: 1,

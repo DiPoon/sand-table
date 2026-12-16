@@ -257,7 +257,8 @@ impl<'a> Solver<'a> {
         let sources: usize = problem.demands.iter().map(|d| d.sources.len()).sum();
         let mut table = Tableau::with_capacity(
             3 * hubs + problem.junctions + problem.demands.len() + 4,
-            2 * (hubs + lines) + sources + 4,
+            // 짝은 얼면 자리를 내놓으므로 다 놓을 자리를 잡지 않는다. 수천을 잡으면 그것만으로 느리다.
+            2 * (hubs + lines) + sources.min(2 * MOST_OPEN) + 4,
         );
         let left: Vec<Var> = problem
             .hubs
@@ -494,7 +495,7 @@ mod tests {
     #[test]
     fn the_rest_is_served_from_what_the_solution_leaves() {
         let (mut all, mut quick, mut large) = (0, 0, 0);
-        for seed in 0..20 {
+        for seed in 0..40 {
             let size = Size {
                 hubs: 40,
                 junctions: 20,
@@ -507,7 +508,7 @@ mod tests {
             for (index, demand) in problem.demands.iter_mut().enumerate() {
                 demand.unit = 1000;
                 // 앞의 것은 조금씩 받아서, 허브가 바닥나지 않은 채로 짝이 쌓인다.
-                demand.amount = if index < 200 { 1000 } else { demand.amount };
+                demand.amount = if index < 200 { 3000 } else { demand.amount };
             }
             let full = solve(&problem);
             assert_eq!((full.exact, full.solved), (true, 300));

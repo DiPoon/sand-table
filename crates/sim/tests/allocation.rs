@@ -306,6 +306,23 @@ fn assert_served_in_order(problem: &Problem, plan: &Plan, name: &str) -> usize {
             continue;
         }
         short += 1;
+        // 닿는 허브에 한 단위가 남아 있는데 못 받은 것이 아니다.
+        for source in &demand.sources {
+            let used = |(d, given): (&Demand, &Vec<i64>)| {
+                let pairs = d.sources.iter().zip(given);
+                let here = pairs.filter(|(s, _)| s.hub == source.hub);
+                here.map(|(s, x)| (x * 1000 + s.efficiency - 1) / s.efficiency)
+                    .sum::<i64>()
+            };
+            let used: i64 = problem.demands.iter().zip(&plan.supplies).map(used).sum();
+            let rest = problem.hubs[source.hub].throughput - used;
+            let goods = plan.stocks[source.hub] + plan.wasted[source.hub];
+            assert!(
+                goods < demand.unit || rest * source.efficiency / 1000 < demand.unit,
+                "{name}: {index}이 모자란데 허브 {}에 {goods}, 능력 {rest}가 남았다",
+                source.hub
+            );
+        }
         for (later, other) in problem.demands.iter().enumerate().skip(index + 1) {
             for (source, &amount) in other.sources.iter().zip(&plan.supplies[later]) {
                 let Some(own) = demand.sources.iter().find(|s| s.hub == source.hub) else {
