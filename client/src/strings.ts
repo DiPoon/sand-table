@@ -108,7 +108,6 @@ export const S = {
     builtRails: (edges: number) => `철도 ${edges}구간 완공`,
     builtMany: (n: number) => `시설 ${n}곳 완공`,
     empty: "허브의 재고가 바닥났습니다",
-    go: "누르면 그 자리로 갑니다",
   },
   conn: {
     connecting: "연결 중…",

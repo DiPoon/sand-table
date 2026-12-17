@@ -7,6 +7,7 @@
 ```
 <state-dir>/<match-id>/
 ├── commands.log            # 명령 + 해시. append-only
+├── match.key               # 클라이언트가 어느 판인지 가르는 이름([protocol.md](protocol.md)의 match_key). 없으면 새로 정한다
 └── snapshots/
     └── 000000000720.snap   # 파일 이름 = 틱
 <state-dir>/<match-id>.finished/

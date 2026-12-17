@@ -66,6 +66,10 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   await a.locator(".speed", { hasText: "5" }).click();
   const tool = (name: string) => a.locator(".build-tool", { hasText: name });
   const toast = (text: string) => a.locator(".toast.link", { hasText: text });
+  const follow = async (text: string) => {
+    const box = (await toast(text).boundingBox())!;
+    await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
@@ -146,7 +150,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await resume(a);
     await expect(toast("생산 시설 레벨 1 완공")).toBeVisible({ timeout: 20_000 });
     await shot(a, "3-built");
-    await toast("생산 시설 레벨 1 완공").click();
+    await follow("생산 시설 레벨 1 완공");
     await expect(a.locator(".panel h2")).toHaveText(await a.evaluate((p) => window.sandtable.store.static!.provinces[p].name, site.id));
     await expect(toast("창설 완료")).toBeVisible({ timeout: 20_000 });
     await pause(a);
@@ -162,9 +166,9 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     };
     const notice = async () => {
       await a.evaluate(() => {
-        const g = window.sandtable as unknown as { toasts: { show(text: string, kind: string, ms: number, open: object): void }; went: number };
+        const g = window.sandtable as unknown as { toasts: { show(text: string, kind: string, ms: number, go: () => void): void }; went: number };
         g.went ??= 0;
-        g.toasts.show("알림".repeat(12), "info", 60_000, { hint: "", go: () => g.went++ });
+        g.toasts.show("알림".repeat(12), "info", 60_000, () => void g.went++);
       });
       return middle();
     };
@@ -174,14 +178,19 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.keyboard.press("1");
     const p = await notice();
     const before = await mark();
+    // Again and again in the same place, and in one jump out of the notice.
+    for (const [i, steps] of [6, 6, 1].entries()) {
+      await a.mouse.move(p.x, p.y);
+      await a.mouse.down();
+      await a.mouse.move(p.x, p.y + 60, { steps });
+      await a.mouse.up();
+      await a.mouse.move(p.x + 200, p.y - 200);
+      expect((await mark()).y - before.y).toBeCloseTo(60 * (i + 1), 0);
+      expect((await mark()).x).toBeCloseTo(before.x, 0);
+    }
     await a.mouse.move(p.x, p.y);
-    await a.mouse.down();
-    await a.mouse.move(p.x + 30, p.y, { steps: 3 });
-    await a.mouse.move(p.x + 60, p.y, { steps: 3 });
-    await a.mouse.up();
-    expect((await mark()).x - before.x).toBeCloseTo(60, 0);
     await a.mouse.wheel(0, -100);
-    await expect.poll(async () => (await mark()).x - before.x).not.toBeCloseTo(60, 0);
+    await expect.poll(async () => (await mark()).y - before.y).not.toBeCloseTo(180, 0);
 
     const orders = () => a.evaluate(() => window.sandtable.ordersOf(window.sandtable.army)!.destination);
     const aim = await orders();
@@ -190,6 +199,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
 
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     await tool("생산 시설").click();
+    const works = await a.evaluate(() => window.sandtable.store.building.current().length);
     const q = await middle(); // the bar of the corps has gone, and the map is larger
     await a.mouse.move(q.x, q.y);
     await a.mouse.down();
@@ -198,8 +208,10 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.keyboard.press("Escape");
     await a.mouse.up();
     expect(await went()).toBe(0);
-    await toast("알림알림").click();
+    await follow("알림알림"); // with the tool in hand
     expect(await went()).toBe(1);
+    expect(await a.evaluate(() => (window.sandtable as unknown as { site: unknown }).site)).toBeNull();
+    expect(await a.evaluate(() => window.sandtable.store.building.current().length)).toBe(works);
     await expect(toast("알림알림")).toHaveCount(0);
     await a.keyboard.press("Escape");
   });

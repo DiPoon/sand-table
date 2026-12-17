@@ -33,6 +33,8 @@ export class Confirm {
     this.yes = el("button", "danger", row);
     this.no.type = this.yes.type = "button";
     this.no.onclick = () => this.close();
+    // The browser can close it too: the way back of a phone.
+    this.root.addEventListener("close", () => this.root.open || this.close());
     this.yes.onclick = () => {
       const then = this.question?.then;
       this.close();

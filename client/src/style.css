@@ -303,12 +303,15 @@ dd.rail-cut {
 }
 
 .toast.link {
-  pointer-events: auto;
-  cursor: pointer;
   border-color: var(--accent);
 }
-.toast.link:hover {
+.toast.link::after {
+  content: " ›";
+  color: var(--accent);
+}
+.toast.over {
   background: var(--panel-2);
+  text-decoration: underline;
 }
 
 .toast.leaving {

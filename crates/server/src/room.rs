@@ -864,7 +864,11 @@ fn new_token() -> String {
 /// 판을 가리키는 이름. 화면이 새 판과 되감긴 같은 판을 가르는 데 쓴다. 기록이 없는 방의 판은
 /// 서버가 꺼지면 사라지므로 아무 이름이나 새로 만든다.
 fn match_key(storage: Option<&Storage>) -> Result<String, PersistError> {
-    storage.map_or_else(|| Ok(new_token()), Storage::match_key)
+    let fresh = new_token();
+    match storage {
+        Some(storage) => storage.match_key(fresh),
+        None => Ok(fresh),
+    }
 }
 
 fn log_recovery(id: &str, state: &State, notes: &RecoveryNotes) {

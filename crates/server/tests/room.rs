@@ -631,6 +631,19 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     assert!(!next.exists());
     room.shutdown().unwrap();
 
+    // 끝난 판을 옮기지 못했다: 그때 새 로그는 이미 다 쓰여 있고, 끝난 판도 그대로다.
+    let shelf = home.path().join("m.finished");
+    std::fs::write(&shelf, b"in the way").unwrap();
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    room.rematch().unwrap_err();
+    drop(room);
+    let written = persist::read_header(&next.join(LOG_FILE)).unwrap();
+    assert_eq!(written.seed, 2);
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    assert_eq!(room.state().hash(), ended);
+    room.shutdown().unwrap();
+    std::fs::remove_file(&shelf).unwrap();
+
     // 끝난 판을 옮긴 다음에 꺼졌다: 시드가 하나 오른 새 판이 열린다.
     let mut room = timed_room(Some(dir.clone()), Some(3));
     room.rematch().unwrap();

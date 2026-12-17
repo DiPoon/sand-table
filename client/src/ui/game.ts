@@ -198,7 +198,7 @@ export class Game {
       show: (province) => this.showProvince(province),
     });
     this.setMode("political");
-    this.toasts = new Toasts(wrap, this.canvas);
+    this.toasts = new Toasts(wrap);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
     this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
     this.confirm = new Confirm(wrap);
@@ -223,6 +223,7 @@ export class Game {
       attachInput(this.canvas, this.cam, {
         moved: () => this.requestDraw(),
         hover: (p) => this.setHover(p),
+        over: (x, y) => this.toasts.follow(x, y),
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
@@ -339,12 +340,9 @@ export class Game {
       const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
       const economy = this.news.some((n) => n.kind !== "raised");
       this.news = [];
-      this.toasts.show(text, "info", 7000, {
-        hint: S.notice.go,
-        go: () => {
-          if (economy) this.setMode("economy");
-          if (province !== undefined) this.showProvince(province);
-        },
+      this.toasts.show(text, "info", 7000, () => {
+        if (economy) this.setMode("economy");
+        if (province !== undefined) this.showProvince(province);
       });
     }, NOTICE_MS);
   }
@@ -377,8 +375,9 @@ export class Game {
     const { building } = this.store;
     this.confirm.ask({
       title: S.work.cancelRaiseAsk,
-      // Null once it is ready or lost.
+      // Null once it is ready or lost, or the match is over.
       text: () => {
+        if (this.store.status?.phase !== MatchPhase.RUNNING) return null;
         const [now] = building.jobs(this.store.works.filter((w) => ids(job).includes(w.id)));
         return now ? S.work.cancelRaiseText(jobName(this.store, now), whole(now.done)) : null;
       },
@@ -1200,8 +1199,10 @@ export class Game {
     const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
-    this.canvas.style.cursor =
-      this.buildTool || (this.tool && this.army)
+    const { left, top } = this.canvas.getBoundingClientRect();
+    const notice = this.toasts.point(p ? left + p.x : -1, p ? top + p.y : -1);
+    this.canvas.style.cursor = notice ? "pointer"
+      : this.buildTool || (this.tool && this.army)
         ? "crosshair"
         : own || (hit && "overflow" in hit)
           ? "pointer"

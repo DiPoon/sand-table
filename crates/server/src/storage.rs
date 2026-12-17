@@ -18,6 +18,9 @@ use sim::{Command, Engine, Hash, State};
 /// 남겨 두는 스냅샷의 수(persistence.md §4).
 const KEEP_SNAPSHOTS: usize = 3;
 
+/// 판의 이름을 적어 두는 파일.
+const KEY_FILE: &str = "match.key";
+
 /// 방을 열지 못한 이유.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -233,10 +236,15 @@ impl Storage {
         ))
     }
 
-    /// 이 방의 몇째 판인가. 서버를 껐다 켜도 같은 판이면 같다.
-    pub fn match_key(&self) -> Result<String, PersistError> {
-        let kept = shelf_of(&self.dir)?;
-        Ok(kept.file_name().unwrap_or_default().display().to_string())
+    /// 판을 가리키는 이름. 판의 디렉토리에 한 번 적어 두므로, 서버를 껐다 켜도 같은 판이면 같다.
+    /// 아직 없으면 `fresh`로 정한다.
+    pub fn match_key(&self, fresh: String) -> Result<String, PersistError> {
+        let path = self.dir.join(KEY_FILE);
+        if exists(&path)? {
+            return std::fs::read_to_string(&path).map_err(io(&path));
+        }
+        std::fs::write(&path, &fresh).map_err(io(&path))?;
+        Ok(fresh)
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.
@@ -323,23 +331,18 @@ impl Storage {
 /// 방의 디렉토리를 `<디렉토리>.finished/<번호>`로 옮기고 그 자리를 돌려준다. 이름을 한 번 바꾸는
 /// 것이라, 도중에 꺼져도 판이 반만 옮겨지는 일은 없다.
 fn set_aside(dir: &Path) -> Result<PathBuf, PersistError> {
-    create_dir(&beside(dir, "finished"))?;
-    let kept = shelf_of(dir)?;
-    rename(dir, &kept)?;
-    Ok(kept)
-}
-
-/// 이 판이 끝나면 옮겨 둘 자리: 끝난 판들 다음의 번호.
-fn shelf_of(dir: &Path) -> Result<PathBuf, PersistError> {
     let shelf = beside(dir, "finished");
+    create_dir(&shelf)?;
     let mut number = 1;
-    loop {
+    let kept = loop {
         let kept = shelf.join(format!("{number:04}"));
         if !exists(&kept)? {
-            return Ok(kept);
+            break kept;
         }
         number += 1;
-    }
+    };
+    rename(dir, &kept)?;
+    Ok(kept)
 }
 
 /// 새 판의 로그를 미리 써 두는 자리. 끝난 판을 옮긴 뒤에 이름만 바꿔 방의 디렉토리로 쓴다.
