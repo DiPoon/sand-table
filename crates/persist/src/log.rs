@@ -61,6 +61,13 @@ impl Header {
         e.into_bytes()
     }
 
+    /// 새 로그 파일의 전부: 매직과 헤더의 틀.
+    fn new_file(&self) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        frame::append(&mut bytes, &self.encode());
+        bytes
+    }
+
     fn decode(bytes: &[u8]) -> Option<Header> {
         let mut d = Decoder::new(bytes);
         let header = Header {
@@ -199,6 +206,54 @@ pub fn read_header(path: &Path) -> Result<Header, PersistError> {
     Ok(split_header(path, &bytes)?.0)
 }
 
+/// 레코드가 하나도 없는 새 로그의 모양([`new_log`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewLog {
+    /// 헤더까지 다 쓰였다.
+    Whole,
+    /// 헤더를 쓰다 말았다. 뒤가 잘렸거나, 파일의 길이만 남고 내용이 0이다.
+    Torn,
+}
+
+/// `path`의 파일에 든 것이 [`CommandLog::create`]가 `header`로 쓰는 것뿐인지 본다. 시드는 달라도 된다.
+/// 레코드가 있거나 다른 판의 로그면, 또는 무엇인지 모르면 `None`이다.
+///
+/// 지워도 잃을 것이 없는 로그를 가려내는 데 쓴다. 그래서 조금이라도 다르면 `None`이다.
+pub fn new_log(path: &Path, header: &Header) -> Result<Option<NewLog>, PersistError> {
+    let io = |e| PersistError::io(path, e);
+    let size = header.new_file().len();
+    let mut bytes = Vec::new();
+    // 한 바이트 더 읽어, 헤더 뒤에 무엇이 있는지도 본다.
+    let limit = u64::try_from(size + 1).expect("헤더는 64KiB 남짓이다");
+    File::open(path)
+        .map_err(io)?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() > size {
+        return Ok(None);
+    }
+    // 시드는 파일에 적힌 대로 믿고 나머지를 견준다. 거기까지 쓰이지 않은 바이트는 0으로 본다.
+    // 시드 뒤에는 데이터 해시(32)와 체크섬(4)이 있다([`Header::encode`]).
+    let mut seed = [0; 8];
+    let seed_at = size - 4 - 32 - seed.len();
+    for (to, from) in seed.iter_mut().zip(bytes.iter().skip(seed_at)) {
+        *to = *from;
+    }
+    let seed = u64::from_le_bytes(seed);
+    let want = Header {
+        seed,
+        ..header.clone()
+    }
+    .new_file();
+    if bytes == want {
+        return Ok(Some(NewLog::Whole));
+    }
+    let zeros = bytes.iter().rev().take_while(|&&b| b == 0).count();
+    let written = &bytes[..bytes.len() - zeros];
+    Ok(want.starts_with(written).then_some(NewLog::Torn))
+}
+
 /// [`read_header`]가 읽는 앞부분의 길이: 매직, 틀의 길이 칸, 가장 긴 본문, 체크섬.
 fn header_read_limit() -> u64 {
     let len = MAGIC.len() + 4 + MAX_HEADER_LEN + 4;
@@ -310,8 +365,7 @@ impl CommandLog {
     /// 헤더의 본문이 [`MAX_HEADER_LEN`]보다 길면(방 이름이나 시나리오 이름이 터무니없이
     /// 길면) 파일을 만들지 않고 거부한다.
     pub fn create(path: &Path, header: &Header) -> Result<CommandLog, PersistError> {
-        let encoded = header.encode();
-        if encoded.len() > MAX_HEADER_LEN {
+        if header.encode().len() > MAX_HEADER_LEN {
             return Err(PersistError::HeaderTooLarge(path.to_path_buf()));
         }
         let file = OpenOptions::new()
@@ -324,10 +378,8 @@ impl CommandLog {
             path: path.to_path_buf(),
             buffer: Vec::new(),
         };
-        let mut start = MAGIC.to_vec();
-        frame::append(&mut start, &encoded);
         log.file
-            .write_all(&start)
+            .write_all(&header.new_file())
             .map_err(|e| PersistError::io(path, e))?;
         log.sync()?;
         Ok(log)

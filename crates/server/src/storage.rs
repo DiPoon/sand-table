@@ -4,14 +4,15 @@
 //! 이 파일의 함수는 디스크를 기다린다(쓰기, `fsync`). 방의 루프는 이것들을
 //! `tokio::task::block_in_place` 안에서 부른다. 이유는 `room_loop` 모듈의 주석에 있다.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    load_latest_snapshot, replay, set_aside_snapshots_after, write_snapshot,
+    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, write_snapshot,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -101,14 +102,12 @@ impl Storage {
         snapshot_interval: u64,
     ) -> Result<(Storage, State, RecoveryNotes), OpenError> {
         // 새 판을 열다가 꺼졌으면([`Storage::restart`]) 미리 써 둔 로그가 남아 있다. 끝난 판을
-        // 이미 옮겼으면 그것이 이 방의 판이고, 아직이면 버린다.
+        // 이미 옮겼으면 그것이 이 방의 판이고, 아직이거나 쓰다 만 것이면 버린다.
         let next = next_dir(dir);
-        if holds_next(&next, &header.match_id)? {
-            if exists(dir)? {
-                remove_dir(&next)?;
-            } else {
-                rename(&next, dir)?;
-            }
+        match look_at_next(&next, &header)? {
+            Some(NewLog::Whole) if !exists(dir)? => rename(&next, dir)?,
+            Some(_) => remove_next(&next)?,
+            None => {}
         }
         create_dir(dir)?;
         let log_path = dir.join(LOG_FILE);
@@ -208,8 +207,7 @@ impl Storage {
     /// (persistence.md §5). `state`는 끝난 상태다.
     ///
     /// 새 로그를 옆에 다 써 둔 다음에 끝난 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
-    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]). 새 로그의 헤더를 쓰는 도중에 꺼졌을 때만
-    /// 무엇인지 읽을 수 없는 것이 남아, 치울 때까지 열지 않는다. 끝난 판은 그대로다.
+    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]).
     pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
         let dir = self.dir.clone();
         let header = Header {
@@ -219,8 +217,8 @@ impl Storage {
         let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
         self.shutdown(state)?; // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다.
         let next = next_dir(&dir);
-        if holds_next(&next, &header.match_id)? {
-            remove_dir(&next)?;
+        if look_at_next(&next, &header)?.is_some() {
+            remove_next(&next)?;
         }
         create_dir(&next)?;
         drop(CommandLog::create(&next.join(LOG_FILE), &header)?);
@@ -351,22 +349,49 @@ fn next_dir(dir: &Path) -> PathBuf {
     beside(dir, "next")
 }
 
-/// `next`에 방 `match_id`가 미리 써 둔 새 판이 있는가. 없으면 거짓이고, 다른 방의 것이거나 무엇인지
-/// 읽을 수 없으면 오류다. 부르는 쪽이 지우거나 옮기므로, 이 방의 것이라고 적힌 것만 참이다.
-fn holds_next(next: &Path, match_id: &str) -> Result<bool, PersistError> {
-    if !exists(next)? {
-        return Ok(false);
-    }
-    let reason = match persist::read_header(&next.join(LOG_FILE)) {
-        Ok(header) if header.match_id == match_id => return Ok(true),
-        Ok(header) => format!("it belongs to match {:?}", header.match_id),
-        Err(e) => format!("its log cannot be read ({e})"),
+/// 새 판을 미리 써 두는 자리에 무엇이 있는가. 없으면 `None`이다.
+///
+/// 부르는 쪽이 지우거나 이어받으므로, 그래도 **잃을 것이 없는 것만** 돌려준다: 이 방의 헤더(시드는
+/// 달라도 된다)만 있는 새 로그와 그것을 쓰다 만 것(빈 자리도). [`Storage::restart`]가 이름을 바꾸기 전에
+/// 남기는 것은 이뿐이다. 레코드가 하나라도 있거나 모르는 것이 있으면, 같은 이름의 판이어도 오류다.
+fn look_at_next(next: &Path, header: &Header) -> Result<Option<NewLog>, PersistError> {
+    let taken = |reason: String| {
+        Err(PersistError::NextTaken {
+            dir: next.to_path_buf(),
+            match_id: header.match_id.clone(),
+            reason,
+        })
     };
-    Err(PersistError::NextTaken {
-        dir: next.to_path_buf(),
-        match_id: match_id.to_owned(),
-        reason,
-    })
+    // 링크를 따라가지 않는다. 링크는 이 방이 만든 것이 아니다.
+    match std::fs::symlink_metadata(next) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(next)(e)),
+        Ok(found) if !found.is_dir() => return taken("it is not a directory".into()),
+        Ok(_) => {}
+    }
+    let mut found = NewLog::Torn;
+    for entry in std::fs::read_dir(next).map_err(io(next))? {
+        let entry = entry.map_err(io(next))?;
+        let path = entry.path();
+        if entry.file_name() != LOG_FILE || !entry.file_type().map_err(io(&path))?.is_file() {
+            return taken(format!("it holds {:?}", entry.file_name()));
+        }
+        match new_log(&path, header)? {
+            Some(log) => found = log,
+            None => return taken("its log is not a new, empty one of this match".into()),
+        }
+    }
+    Ok(Some(found))
+}
+
+/// [`look_at_next`]가 잃을 것이 없다고 한 자리를 치운다. 본 것만 지운다: 그 사이에 다른 것이 생겼으면
+/// 디렉토리를 지우지 못하고 오류가 난다.
+fn remove_next(next: &Path) -> Result<(), PersistError> {
+    let log = next.join(LOG_FILE);
+    if exists(&log)? {
+        std::fs::remove_file(&log).map_err(io(&log))?;
+    }
+    std::fs::remove_dir(next).map_err(io(next))
 }
 
 /// `<디렉토리>.<이름>`.
@@ -398,10 +423,6 @@ fn exists(path: &Path) -> Result<bool, PersistError> {
 
 fn create_dir(path: &Path) -> Result<(), PersistError> {
     std::fs::create_dir_all(path).map_err(io(path))
-}
-
-fn remove_dir(path: &Path) -> Result<(), PersistError> {
-    std::fs::remove_dir_all(path).map_err(io(path))
 }
 
 /// 입출력 오류에 어느 파일인지를 붙인다.

@@ -29,7 +29,8 @@ pub enum PersistError {
     #[error("{0}: the log header is too long; use a shorter match ID or scenario name")]
     HeaderTooLarge(PathBuf),
 
-    /// 새 판을 미리 써 두는 자리에 그 방의 것이 아니거나 읽을 수 없는 것이 있다(persistence.md §5).
+    /// 새 판을 미리 써 두는 자리에, 지우면 잃을 것이 있거나 무엇인지 모르는 것이 있다
+    /// (persistence.md §5).
     #[error(
         "{dir}: match {match_id} writes its next match here, but {reason}; \
          move the directory away to go on"
@@ -39,7 +40,7 @@ pub enum PersistError {
         dir: PathBuf,
         /// 방의 이름.
         match_id: String,
-        /// 왜 이 방의 것으로 보지 않는가.
+        /// 왜 치울 수 없는가.
         reason: String,
     },
 
