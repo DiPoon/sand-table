@@ -2,8 +2,8 @@
 //! 다시 낸다.
 //!
 //! `equivalence.rs`는 서버의 작전 계산과 나란히 돌려야 해서 그 계산과 함께 없어진다. 이 기록은 그
-//! 뒤에도 남아, 옮긴 계산이 지우기 전과 같은지 지킨다. 기록에는 계획을 고치는 명령과 틱마다의 몸의
-//! 상태(값 하나로 줄인 것)가 있고, 참모가 낸 이동은 없다.
+//! 뒤에도 남아, 옮긴 계산이 지우기 전과 같은지 지킨다. 기록에는 계획을 고치는 명령과, 틱마다 몸의
+//! 상태와 참모들이 낸 명령을 저마다 값 하나로 줄인 것이 있다. 앞의 값은 서버의 작전이 낸 판의 것이다.
 //!
 //! 한 줄에 한 항목이고 칸은 공백으로 나뉜다. 명령은 와이어 메시지의 바이트를 16진수로 쓴 것이다.
 //!
@@ -11,7 +11,7 @@
 //! match <세계> <시드> <틱 수>
 //! o <틱> <진영> <StaffOrder>          그 틱이 시작하기 전에 계획을 고친다
 //! w <틱> <진영> <Command>             참모를 거치지 않는 명령(생산, 건설)
-//! t <틱> <값>                         그 틱이 끝난 뒤의 몸의 상태
+//! t <틱> <값> <값>                    그 틱이 끝난 뒤의 몸의 상태, 그 틱 앞에 참모들이 낸 명령
 //! ```
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
@@ -29,7 +29,7 @@ use prost::Message;
 use proto::convert::{order_from_message, order_message};
 use proto::{pb, staff as wire};
 use sha2::{Digest, Sha256};
-use sim::{Command, Engine, FactionId, State, World};
+use sim::{Command, Encoder, Engine, FactionId, State, World};
 use staff::Staff;
 use view::View;
 
@@ -89,7 +89,20 @@ fn digest(state: &State) -> String {
     for f in &state.factions {
         write!(text, "{} {};", f.gathered, f.lost).unwrap();
     }
-    Sha256::digest(text)[..6].iter().map(hex).collect()
+    short_hash(text.as_bytes())
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..6].iter().map(hex).collect()
+}
+
+/// 참모들이 한 틱에 낸 명령. 진영 번호 순이다.
+fn digest_of(commands: &[Command]) -> String {
+    let mut encoder = Encoder::new();
+    for command in commands {
+        command.encode(&mut encoder);
+    }
+    short_hash(&encoder.into_bytes())
 }
 
 fn hex(byte: &u8) -> String {
@@ -128,7 +141,8 @@ fn record(name: &str, mood: Mood, seed: u64, ticks: u64) -> String {
             writeln!(text, "w {tick} {} {message}", faction.get()).unwrap();
         }
         pair.step(&orders, &works).unwrap();
-        writeln!(text, "t {tick} {}", digest(&pair.server_state)).unwrap();
+        let given = digest_of(&pair.given);
+        writeln!(text, "t {tick} {} {given}", digest(&pair.server_state)).unwrap();
     }
     text
 }
@@ -179,15 +193,18 @@ fn replay(file: &str, text: &str) -> String {
                     order: order_from_message(&message).unwrap(),
                 });
             }
-            ["t", tick, _] => {
+            ["t", tick, ..] => {
+                let mut given = Vec::new();
                 for (staff, &faction) in staffs.iter_mut().zip(&factions) {
-                    let given = staff.commands().into_iter();
-                    commands.extend(given.map(|order| Command { faction, order }));
+                    let orders = staff.commands().into_iter();
+                    given.extend(orders.map(|order| Command { faction, order }));
                 }
+                let ordered = digest_of(&given);
+                commands.extend(given);
                 engine.step(&mut state, &commands);
                 commands.clear();
                 look(&state, &mut staffs);
-                writeln!(out, "t {tick} {}", digest(&state)).unwrap();
+                writeln!(out, "t {tick} {} {ordered}", digest(&state)).unwrap();
                 if state.is_over(&world) {
                     break;
                 }

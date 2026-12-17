@@ -192,6 +192,8 @@ pub struct Pair {
     pub state: State,
     pub staffs: Vec<Staff>,
     pub views: Vec<View>,
+    /// 지난 틱에 참모들이 낸 명령. 진영 번호 순이다.
+    pub given: Vec<Command>,
     /// 한 틱에 한 진영이 낸 명령의 최대 수.
     pub most_commands: usize,
     /// 참모가 낸 명령의 수.
@@ -265,6 +267,7 @@ impl Pair {
             state,
             staffs,
             views,
+            given: Vec::new(),
             most_commands: 0,
             commands: 0,
             rejected: 0,
@@ -302,6 +305,7 @@ impl Pair {
             self.commands += given.len();
             to_staffed.extend(given.into_iter().map(|order| Command { faction, order }));
         }
+        self.given = to_staffed[works.len()..].to_vec();
         let server = self.server.step(&mut self.server_state, &to_server);
         let staffed = self.staffed.step(&mut self.state, &to_staffed);
         self.rejected += staffed
