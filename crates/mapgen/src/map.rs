@@ -73,7 +73,7 @@ pub struct Province {
 }
 
 /// 강의 크기.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum River {
     /// 작은 강. 물줄기 한두 개가 지난다.
     Small,
@@ -189,6 +189,8 @@ pub struct Map {
     pub seed: u64,
     /// 요청한 육지 프로빈스 수.
     pub land: u32,
+    /// 두 진영의 조건이 똑같은 점대칭 지도인가.
+    pub symmetric: bool,
     /// 간격(km), 공유 꼭짓점(1/1024 km), 프로빈스마다 그 경계를 이루는 꼭짓점 번호.
     pub geometry: MapGeometry,
     /// 맵의 가로 크기(km).

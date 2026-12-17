@@ -267,6 +267,7 @@ mod tests {
             name: "lakes".to_string(),
             seed: 1,
             land: 1,
+            symmetric: false,
             geometry: sim::world::MapGeometry {
                 spacing: 40,
                 vertices: Vec::new(),

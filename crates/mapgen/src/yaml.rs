@@ -19,6 +19,8 @@ pub const DEFAULT_DATA: &str = "data";
 
 /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰). 근거는 economy.md §9다.
 const INITIAL_STOCK: u32 = 250;
+/// 대전의 제한 시간(틱): 배속 2(틱마다 0.5초)에서 10분이다.
+const MATCH_TICKS: u32 = 1_200;
 
 impl Map {
     /// 두 파일의 첫머리: 다시 만드는 명령과, 손으로 고치지 말라는 말. 데이터 디렉토리 `dir`이
@@ -32,6 +34,9 @@ impl Map {
             self.factions.len(),
             self.geometry.spacing
         );
+        if self.symmetric {
+            command.push_str(" --symmetric");
+        }
         let dir = clean(dir);
         if dir != clean(Path::new(DEFAULT_DATA)) {
             let text = dir.to_string_lossy(); // 쓰기 전에 UTF-8인지 본다(write.rs)
@@ -126,9 +131,16 @@ impl Map {
         // 따옴표로 감싼다: 감싸지 않으면 `null` 같은 이름은 이름이 없는 것으로 읽힌다.
         let _ = write!(
             out,
-            "\nmap: {}\nstock: {INITIAL_STOCK} # permille of their storage the hubs hold at the start\n\nfactions:\n",
+            "\nmap: {}\nstock: {INITIAL_STOCK} # permille of their storage the hubs hold at the start\n",
             quoted(&self.name)
         );
+        if self.symmetric {
+            let _ = writeln!(
+                out,
+                "time_limit: {MATCH_TICKS} # ticks; ten minutes at speed 2. Who gathers more then wins"
+            );
+        }
+        out.push_str("\nfactions:\n");
         for (index, f) in self.factions.iter().enumerate() {
             let _ = writeln!(
                 out,

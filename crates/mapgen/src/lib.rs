@@ -18,6 +18,7 @@
 //!    노이즈) → `graph.rs`(최단 거리) → `choose.rs`(무작위 고르기).
 //! 5. 단계: `place.rs`(자리와 지세) → `cells.rs`(공유 경계와 인접) → `land.rs`(바다와 육지, 지형, 간선) → `rivers.rs` →
 //!    `states.rs` → `factions.rs` → `economy.rs` → `supply.rs` → `names.rs` → `divisions.rs`.
+//!    두 진영의 조건이 똑같은 지도(`symmetric`)는 `symmetry.rs`가 절반을 짝에 옮겨 만든다.
 //! 6. 파일: `yaml.rs`(글) → `write.rs`(안전하게 쓰기). 명령줄은 `cli.rs`와
 //!    `src/bin/sandtable-mapgen.rs`.
 
@@ -43,6 +44,7 @@ mod place;
 mod rivers;
 mod states;
 mod supply;
+mod symmetry;
 pub mod write;
 mod yaml;
 
@@ -87,6 +89,12 @@ pub enum GenerateError {
     /// 진영마다 수도를 둘 주가 모자란다.
     #[error("not enough states for the factions")]
     NotEnoughStates,
+    /// 점대칭 지도는 두 진영의 것이다.
+    #[error("a symmetric map has two factions")]
+    SymmetricFactions,
+    /// 이 시드로는 짝이 맞는 지도가 나오지 않는다.
+    #[error("this seed gives no symmetric map (its {0} do not pair up); try another --seed")]
+    Asymmetric(String),
     /// 자리들을 삼각분할할 수 없다.
     #[error("triangulation: {0}")]
     Triangulation(#[from] delaunay::TriangulationError),
@@ -105,7 +113,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
 
     // 번호는 docs/land-war-plan.md §4의 것이다.
     // 1·2. 자리를 뿌리고 높이와 습도를 정한다. 3. 삼각분할에서 경계를 맞댄 셀을 찾는다.
-    let placement = place::place(&mut rng, options.land, spacing);
+    let placement = place::place(&mut rng, options.land, spacing, options.symmetric);
     let points: Vec<geometry::Point> = placement.sites.iter().map(|s| s.at).collect();
     let triangulation = delaunay::triangulate(&points)?;
     let cells = cells::build(
@@ -114,11 +122,23 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
         placement.width,
         placement.height,
         spacing,
+        options.symmetric,
     )?;
+    if options.symmetric {
+        symmetry::check_neighbours(&cells.near)?;
+    }
     // 1. 바다·육지·호수를 나누고, 4. 육지의 지형을 정하고, 3. 육지 사이에 간선을 낸다.
-    let waters = land::classify(&placement.sites, &cells.near, options.land);
+    let land = if options.symmetric {
+        options.land.next_multiple_of(2)
+    } else {
+        options.land
+    };
+    let waters = land::classify(&placement.sites, &cells.near, land);
     let mut terrain = waters.terrain;
     land::terrain(&placement.sites, &mut terrain);
+    if options.symmetric {
+        symmetry::pair_terrain(&mut terrain)?;
+    }
     let edges = land::edges(&points, &cells.near, &terrain);
     if let Some(long) = edges.iter().find(|e| e.distance > MAX_EDGE_KM) {
         return Err(GenerateError::EdgeTooLong(long.distance));
@@ -127,6 +147,19 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     let mut map = Map::new(options, &placement, &terrain, cells, edges);
     // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
+    if options.symmetric {
+        // 강까지 짝을 맞춘 다음, 첫 진영의 절반만 채워 둘째 진영에 옮긴다.
+        symmetry::pair_rivers(&mut map);
+        let half = symmetry::split(&map)?;
+        states::divide(&mut rng, &mut map, &half, 2);
+        factions::alone(&mut map);
+        economy::economy(&mut rng, &mut map);
+        supply::supply(&mut map, rules);
+        divisions::divisions(&mut map);
+        symmetry::complete(&mut map);
+        names::names(&mut rng, &mut map, &waters.lakes);
+        return Ok(map);
+    }
     states::states(&mut rng, &mut map, options.factions);
     factions::factions(&mut map, options.factions)?;
     economy::economy(&mut rng, &mut map);
@@ -174,6 +207,7 @@ impl Map {
             name: options.name.clone(),
             seed: options.seed,
             land: options.land,
+            symmetric: options.symmetric,
             geometry: cells.geometry,
             width: placement.width,
             height: placement.height,

@@ -35,8 +35,9 @@ const TRIES: u32 = 30;
 /// 가장자리 바다의 띠: 간격의 6/5.
 const EDGE_BAND: (i64, i64) = (6, 5);
 
-/// 육지 `land`개를 담을 맵을 정하고 자리를 뿌린다.
-pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32) -> Placement {
+/// 육지 `land`개를 담을 맵을 정하고 자리를 뿌린다. `symmetric`이면 자리마다 바로 다음 번호가 가운데
+/// 점에 대한 짝이고, 짝끼리 높이와 습도가 같다(`symmetry.rs`).
+pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32, symmetric: bool) -> Placement {
     let spacing = i64::from(spacing);
     // 자리의 수 = 육지 ÷ 육지의 몫, 넓이 = 자리의 수 ÷ 간격²마다의 자리 수 × 간격².
     // 가로:세로 = 4:3이므로 가로² = 넓이 × 4/3.
@@ -45,7 +46,7 @@ pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32) -> Placement 
     let width = round_sqrt(area * 4 / 3);
     let height = (width * 3 + 2) / 4;
 
-    let points = poisson(rng, width, height, spacing);
+    let points = poisson(rng, width, height, spacing, symmetric);
     let height_noise = Noise::new(rng.next_u64());
     let wet_noise = Noise::new(rng.next_u64());
     let band = spacing * EDGE_BAND.0 / EDGE_BAND.1;
@@ -55,16 +56,27 @@ pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32) -> Placement 
             // 가운데가 0, 가장자리가 ±ONE인 좌표.
             let nx = (2 * at.x - width) * ONE / width;
             let ny = (2 * at.y - height) * ONE / height;
-            // 노이즈의 좌표: 가로로 격자 세 칸(습도는 네 칸)에 걸친다.
-            let (hx, hy) = (at.x * 3 * ONE / width, at.y * 3 * ONE / height);
-            let (wx, wy) = (at.x * 4 * ONE / width, at.y * 4 * ONE / height);
+            // 노이즈의 좌표: 가로로 격자 세 칸(습도는 네 칸)에 걸친다. 짝을 맞출 때는 자기 자리와
+            // 짝의 자리의 값을 더한다. 둘이 같은 값을 받고, 가운데에서도 지형이 매끄럽게 이어진다.
+            // 서로 무관한 두 값의 합이라 크기가 √2배가 되므로 5/7배로 되돌린다.
+            let noise = |noise: Noise, cells: i64, octaves: u32| {
+                let sample = |at: Point| {
+                    let (x, y) = (at.x * cells * ONE / width, at.y * cells * ONE / height);
+                    noise.layered(x, y, octaves)
+                };
+                if symmetric {
+                    (sample(at) + sample(opposite(at, width, height))) * 5 / 7
+                } else {
+                    sample(at)
+                }
+            };
             // 가운데의 대륙(1 - 0.9 r²)에 노이즈를 0.55만큼 더한다.
-            let elevation = ONE - (nx * nx + ny * ny) * 9 / (10 * ONE)
-                + height_noise.layered(hx, hy, 5) * 55 / 100;
+            let elevation =
+                ONE - (nx * nx + ny * ny) * 9 / (10 * ONE) + noise(height_noise, 3, 5) * 55 / 100;
             Site {
                 at,
                 elevation,
-                moisture: wet_noise.layered(wx, wy, 4),
+                moisture: noise(wet_noise, 4, 4),
                 at_edge: at.x < band || at.y < band || at.x > width - band || at.y > height - band,
             }
         })
@@ -76,6 +88,14 @@ pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32) -> Placement 
     }
 }
 
+/// 가운데 점에 대한 짝의 자리.
+fn opposite(at: Point, width: i64, height: i64) -> Point {
+    Point {
+        x: width - at.x,
+        y: height - at.y,
+    }
+}
+
 /// `width × height`의 직사각형을 덮는, 서로 `r` 이상 떨어진 정수 좌표의 점들(브리드슨의
 /// 포아송 원판 샘플링).
 ///
@@ -83,13 +103,27 @@ pub(crate) fn place(rng: &mut SplitMix64, land: u32, spacing: u32) -> Placement 
 /// 다른 점과 `r`보다 가깝지 않으면 놓고, [`TRIES`]번 모두 실패하면 그 점은 더 활성이 아니다.
 /// 각도와 거리로 후보를 고르는 대신, 정수 오프셋 `(dx, dy)`를 뽑아 `r² ≤ dx² + dy² ≤ 4r²`인
 /// 것만 받는다. 제곱끼리 견주니 제곱근도 삼각함수도 필요 없다.
-fn poisson(rng: &mut SplitMix64, width: i64, height: i64, r: i64) -> Vec<Point> {
+///
+/// `symmetric`이면 점마다 그 짝([`opposite`])도 들어갈 수 있을 때만 둘을 함께 놓는다. 짝은 바로 다음
+/// 번호다.
+fn poisson(rng: &mut SplitMix64, width: i64, height: i64, r: i64, symmetric: bool) -> Vec<Point> {
     let mut sampler = Sampler::new(width, height, r);
-    sampler.add(Point {
-        x: width / 2,
-        y: height / 2,
-    });
     let mut active = vec![0];
+    if symmetric {
+        // 가운데 점은 자기가 자기의 짝이라 쓸 수 없다. 거기서 한 간격 왼쪽에서 시작한다.
+        let first = Point {
+            x: width / 2 - r,
+            y: height / 2,
+        };
+        sampler.add(first);
+        sampler.add(opposite(first, width, height));
+        active.push(1);
+    } else {
+        sampler.add(Point {
+            x: width / 2,
+            y: height / 2,
+        });
+    }
     while !active.is_empty() {
         let k = pick(rng, active.len());
         let center = sampler.points[active[k]];
@@ -99,12 +133,20 @@ fn poisson(rng: &mut SplitMix64, width: i64, height: i64, r: i64) -> Vec<Point> 
                 x: center.x + dx,
                 y: center.y + dy,
             };
-            sampler.is_free(candidate).then_some(candidate)
+            let other = opposite(candidate, width, height);
+            let fits = sampler.is_free(candidate)
+                && (!symmetric
+                    || (sampler.is_free(other) && candidate.distance_squared(other) >= r * r));
+            fits.then_some(candidate)
         });
         match placed {
             Some(p) => {
                 active.push(sampler.points.len());
                 sampler.add(p);
+                if symmetric {
+                    active.push(sampler.points.len());
+                    sampler.add(opposite(p, width, height));
+                }
             }
             None => {
                 active.swap_remove(k);
@@ -203,7 +245,7 @@ mod tests {
     fn points_keep_their_distance_and_fill_the_rectangle() {
         let mut rng = SplitMix64::new(3);
         let (width, height, r) = (300, 200, 12);
-        let points = poisson(&mut rng, width, height, r);
+        let points = poisson(&mut rng, width, height, r, false);
         for (i, a) in points.iter().enumerate() {
             assert!((0..width).contains(&a.x) && (0..height).contains(&a.y));
             for b in &points[i + 1..] {

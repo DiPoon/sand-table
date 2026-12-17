@@ -51,6 +51,9 @@ pub(crate) fn rivers(
 
     let land = terrain.iter().filter(|t| t.is_land()).count();
     let mut wanted = (land / LAND_PER_RIVER).max(3);
+    if map.symmetric {
+        wanted = wanted.div_ceil(2); // 짝을 맞추면 두 배가 된다
+    }
     let mut flow = vec![0u32; map.edges.len()];
     for source in sources {
         if wanted == 0 {

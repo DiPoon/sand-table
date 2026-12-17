@@ -21,6 +21,8 @@ pub struct Options {
     pub factions: u32,
     /// 이웃한 프로빈스 중심 사이의 간격(km). `None`이면 [`DEFAULT_SPACING`]이다.
     pub spacing: Option<u32>,
+    /// 두 진영의 조건이 똑같은 점대칭 지도를 만든다(`symmetry.rs`). 대전용이다.
+    pub symmetric: bool,
 }
 
 impl Default for Options {
@@ -32,6 +34,7 @@ impl Default for Options {
             land: 800,
             factions: 2,
             spacing: None,
+            symmetric: false,
         }
     }
 }
@@ -175,6 +178,9 @@ pub(crate) fn resolve_spacing(options: &Options, rules: &Rules) -> Result<u32, G
         && (MIN_SPACING..=MAX_SPACING).contains(&spacing);
     if !in_range {
         return Err(GenerateError::OutOfRange);
+    }
+    if options.symmetric && options.factions != 2 {
+        return Err(GenerateError::SymmetricFactions);
     }
     if !valid_name(&options.name) {
         return Err(GenerateError::BadName(options.name.clone()));

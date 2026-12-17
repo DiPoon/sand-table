@@ -88,6 +88,7 @@ fn the_same_files_everywhere() {
             land,
             factions,
             spacing: Some(spacing),
+            symmetric: false,
         });
         // 파일은 들어갈 디렉토리를 적지만, 기본 디렉토리면 적지 않는다.
         let dir = Path::new(DEFAULT_DATA);

@@ -33,6 +33,9 @@ pub struct Args {
     /// Whole km between neighbouring province centres (default 40)
     #[arg(long, value_name = "KM", value_parser = clap::value_parser!(u32).range(1..))]
     pub spacing: Option<u32>,
+    /// The same map and start for both of two factions, turned half around (for matches)
+    #[arg(long)]
+    pub symmetric: bool,
     /// Data directory
     // 줄표로 시작하는 디렉토리(`--data -maps.v2`)도 받는다. 파일의 첫 줄이 이렇게 적을 수 있다.
     #[arg(long, default_value = DEFAULT_DATA, allow_hyphen_values = true)]
@@ -57,6 +60,7 @@ impl Args {
             land: self.land,
             factions: self.factions,
             spacing: self.spacing,
+            symmetric: self.symmetric,
         }
     }
 }

@@ -1,0 +1,280 @@
+//! 대칭 지도 `duel`에서 규칙이 어느 진영도 편들지 않는가(이슈 #37 §22.1).
+//!
+//! 엔진은 같은 값이면 번호가 작은 쪽을 먼저 하고, 진영도 번호 순으로 돈다. 그것이 결과를 한쪽으로
+//! 기울이는지를, 난수를 없앤 판으로 본다. 양쪽이 짝지은 명령을 내리면 틱마다 상태가 자기 자신의
+//! 반 바퀴 돌린 모양이어야 한다. 한 번이라도 차례가 결과를 가르면 그 틱에 어긋난다.
+//!
+//! 여럿이 얽힌 전투에서 누구를 칠지는 사단마다의 난수라 짝이 어긋난다. 그래서 첫 그런 전투까지만
+//! 본다. 전투까지 넣은 공정함은 시드를 바꿔 가며 이긴 비율로 잰다(`examples/duel.rs`).
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use sim::{
+    ArmyId, Build, Command, Division, Engine, FactionId, Order, ProvinceId, State, Task, World,
+};
+
+fn duel() -> World {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    data::load(&dir, "duel").unwrap()
+}
+
+fn side(index: usize) -> FactionId {
+    FactionId::from_index(index)
+}
+
+/// 프로빈스, 군단, 사단마다의 짝. 수도끼리 이은 선의 가운데가 맵의 가운데다.
+struct Mirror {
+    provinces: Vec<ProvinceId>,
+    armies: BTreeMap<ArmyId, ArmyId>,
+}
+
+impl Mirror {
+    fn of(world: &World) -> Self {
+        let place = |p: ProvinceId| (world.province(p).x, world.province(p).y);
+        let [a, b] = [0, 1].map(|f: usize| place(world.factions[f].capital.unwrap()));
+        let twice = (a.0 + b.0, a.1 + b.1);
+        let ids = || (0..world.provinces.len()).map(ProvinceId::from_index);
+        let at: BTreeMap<_, _> = ids().map(|p| (place(p), p)).collect();
+        let corps = |f: usize| {
+            let armies = world.armies.iter().enumerate();
+            let own = armies.filter(move |(_, a)| a.faction == side(f));
+            own.map(|(i, _)| ArmyId::from_index(i))
+        };
+        Self {
+            provinces: ids()
+                .map(|p| at[&(twice.0 - place(p).0, twice.1 - place(p).1)])
+                .collect(),
+            armies: corps(0)
+                .zip(corps(1))
+                .flat_map(|(a, b)| [(a, b), (b, a)])
+                .collect(),
+        }
+    }
+
+    fn p(&self, p: ProvinceId) -> ProvinceId {
+        self.provinces[p.index()]
+    }
+
+    /// 진영 0의 명령에 짝지은 진영 1의 명령.
+    fn order(&self, order: &Order) -> Order {
+        let p = |p: &ProvinceId| self.p(*p);
+        match order {
+            Order::Queue {
+                army,
+                order_id,
+                task: Task::Occupy(cells),
+            } => {
+                let mut cells: Vec<_> = cells.iter().map(p).collect();
+                cells.sort_unstable();
+                Order::Queue {
+                    army: self.armies[army],
+                    order_id: *order_id,
+                    task: Task::Occupy(cells),
+                }
+            }
+            Order::Start { army } => Order::Start {
+                army: self.armies[army],
+            },
+            Order::Build {
+                facility,
+                provinces,
+                level,
+            } => Order::Build {
+                facility: *facility,
+                provinces: provinces.iter().map(p).collect(),
+                level: *level,
+            },
+            Order::Raise {
+                at,
+                unit_type,
+                army,
+                count,
+            } => Order::Raise {
+                at: p(at),
+                unit_type: *unit_type,
+                army: army.map(|a| self.armies[&a]),
+                count: *count,
+            },
+            other => panic!("짝을 정하지 않은 명령이다: {other:?}"),
+        }
+    }
+}
+
+/// 진영 `f`의 눈으로 본 사단들: 종류와 이름으로 줄을 세워, 번호 대신 내용으로 견준다.
+type Troop = (
+    String,
+    ProvinceId,
+    i32,
+    i32,
+    i32,
+    bool,
+    bool,
+    i64,
+    Vec<ProvinceId>,
+    i32,
+);
+
+fn troops(state: &State, f: usize, at: impl Fn(ProvinceId) -> ProvinceId) -> Vec<Troop> {
+    let own = state.divisions.iter().filter(|d| d.faction == side(f));
+    let mut list: Vec<_> = own
+        .map(|d: &Division| {
+            (
+                d.name.clone(),
+                at(d.location),
+                d.strength,
+                d.org,
+                d.supply,
+                d.retreating,
+                d.entry.is_some(),
+                d.progress,
+                d.path.iter().map(|&p| at(p)).collect(),
+                d.planning,
+            )
+        })
+        .collect();
+    list.sort();
+    list
+}
+
+/// 상태가 자기를 반 바퀴 돌린 것과 같은가. 다르면 무엇이 다른지 돌려준다.
+fn skew(mirror: &Mirror, state: &State) -> Option<String> {
+    let other = |f: Option<FactionId>| f.map(|f| side(1 - f.index()));
+    for (i, p) in state.provinces.iter().enumerate() {
+        let q = &state.provinces[mirror.provinces[i].index()];
+        let facts =
+            |p: &sim::ProvinceState| (p.factory, p.hub, p.factory_work, p.hub_work, p.in_battle);
+        if other(p.controller) != q.controller || facts(p) != facts(q) {
+            return Some(format!("province {i}: {p:?} and {q:?}"));
+        }
+    }
+    let (ours, theirs) = (troops(state, 0, |p| p), troops(state, 1, |p| mirror.p(p)));
+    if let Some((a, b)) = ours.iter().zip(&theirs).find(|(a, b)| a != b) {
+        return Some(format!("{a:?} and {b:?}"));
+    }
+    (ours.len() != theirs.len()).then(|| "the number of divisions".into())
+}
+
+/// 진영 0의 명령: 세 군단이 국경 너머를 깊이 네 칸까지 나눠 빼앗고, 그동안 짓고 만든다.
+///
+/// 수도에서 수도를 볼 때 왼쪽의 적만 친다. 상대도 자기의 왼쪽만 치므로, 같은 변에서 마주 나서는
+/// 일이 없다. 그런 둘의 차례는 난수로 가르는 것이 규칙이라(rules.md §1) 짝이 어긋난다.
+fn orders(world: &World, state: &State, tick: u64) -> Vec<Order> {
+    if tick != 1 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mine = |p: ProvinceId| state.controller(p) == Some(side(0));
+    let place = |p: ProvinceId| (world.province(p).x, world.province(p).y);
+    let [(ax, ay), (bx, by)] = [0, 1].map(|f: usize| place(world.factions[f].capital.unwrap()));
+    let on_the_left = |p: ProvinceId| {
+        let (x, y) = place(p);
+        let cross = (bx - ax) * (2 * y - ay - by) - (by - ay) * (2 * x - ax - bx);
+        // 가운데에서 두 간격은 떨어져 있다.
+        i64::from(cross) > 160 * i64::from((bx - ax).abs() + (by - ay).abs())
+    };
+    let corps: Vec<_> = (0..world.armies.len())
+        .filter(|&i| world.armies[i].faction == side(0))
+        .map(ArmyId::from_index)
+        .collect();
+    let mut taken = vec![false; world.provinces.len()];
+    for &army in &corps {
+        let own = state.divisions.iter().filter(|d| d.army == Some(army));
+        let mut ring: Vec<_> = own.map(|d| d.location).collect();
+        let mut cells = Vec::new();
+        for _ in 0..4 {
+            let mut wider = Vec::new();
+            for here in ring {
+                for to in world.province(here).edges.iter().map(|edge| edge.to) {
+                    let enemy = !mine(to) && world.passable(to) && on_the_left(to);
+                    if enemy && !taken[to.index()] {
+                        taken[to.index()] = true;
+                        cells.push(to);
+                        wider.push(to);
+                    }
+                }
+            }
+            ring = wider;
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        cells.sort_unstable();
+        out.push(Order::Queue {
+            army,
+            order_id: 1,
+            task: Task::Occupy(cells),
+        });
+        out.push(Order::Start { army });
+    }
+    let sites = (0..world.provinces.len()).map(ProvinceId::from_index);
+    let works: Vec<_> = sites
+        .filter(|&p| mine(p) && state.provinces[p.index()].factory > 0)
+        .take(5)
+        .collect();
+    out.push(Order::Build {
+        facility: Build::Factory,
+        provinces: works.clone(),
+        level: 5,
+    });
+    out.push(Order::Raise {
+        at: world.factions[0].capital.unwrap(),
+        unit_type: sim::UnitTypeId(1),
+        army: Some(corps[1]),
+        count: 2,
+    });
+    out
+}
+
+/// 한 칸에서 어느 쪽이든 둘 이상이 싸우는가.
+fn is_a_melee(state: &State) -> bool {
+    let mut seen = BTreeMap::new();
+    let fighting = state.divisions.iter().filter(|d| d.role.is_some());
+    for d in fighting {
+        *seen.entry((d.location, d.faction)).or_insert(0) += 1;
+    }
+    seen.values().any(|&n| n > 1)
+}
+
+#[test]
+fn nothing_in_the_engine_favours_a_side() {
+    let mut world = duel();
+    let middle = (world.rules.roll_min + world.rules.roll_max) / 2;
+    (world.rules.roll_min, world.rules.roll_max) = (middle, middle);
+    for unit in &mut world.unit_types {
+        unit.reinforce_chance = 1000;
+    }
+    let mirror = Mirror::of(&world);
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(1);
+    assert_eq!(skew(&mirror, &state), None);
+    let mut duels = 0;
+    let mut tick = 0;
+    while !is_a_melee(&state) {
+        tick += 1;
+        assert!(tick < 1000, "전투가 벌어지지 않는다");
+        let ours = orders(&world, &state, tick);
+        let commands: Vec<_> = ours
+            .iter()
+            .map(|order| (0, order.clone()))
+            .chain(ours.iter().map(|order| (1, mirror.order(order))))
+            .map(|(f, order)| Command {
+                faction: side(f),
+                order,
+            })
+            .collect();
+        let result = engine.step(&mut state, &commands);
+        assert_eq!(result.rejections, []);
+        if !is_a_melee(&state) {
+            assert_eq!(skew(&mirror, &state), None, "tick {tick}");
+        }
+        duels += state.provinces.iter().filter(|p| p.in_battle).count();
+    }
+    assert!(duels > 10, "전투가 {duels}번뿐이다");
+    let changed = state.provinces.iter().zip(&world.initial_control);
+    let changed = changed
+        .filter(|(p, before)| p.controller != **before)
+        .count();
+    assert!(changed > 20, "{changed}칸만 주인이 바뀌었다");
+}
