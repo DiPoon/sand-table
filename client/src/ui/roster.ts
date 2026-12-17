@@ -2,6 +2,7 @@
 // the card of another corps, find them on the map. A view arrives several times
 // a second, so the rows stay and only what is written in them changes.
 
+import { Halt } from "../gen/sandtable/v1/sandtable_pb";
 import { choose, doing, kindOrder, type Section, sections } from "../roster";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
@@ -32,10 +33,12 @@ export class Roster {
   private readonly press: Press;
   private readonly rows = new Map<number, HTMLElement>();
   private shown = "";
+  private corps = ""; // whose divisions are shown
   private sections: Section[] = [];
   private divisions: Division[] = []; // of all sections, in the order of the rows
   private selected: ReadonlySet<number> = new Set();
   private anchor = -1; // where Shift selects from
+  private clicked = -1; // by the first click of a double one
   private dragged = false; // the click that ends a drag selects nothing
 
   constructor(parent: HTMLElement, private readonly actions: RosterActions) {
@@ -55,12 +58,14 @@ export class Roster {
     this.list.addEventListener("pointerdown", (e) => this.down(e));
     this.list.addEventListener("click", (e) => {
       const id = this.idAt(e);
-      if (id === undefined || this.dragged) return;
+      // The first click of a double one folds the orders of the corps away. The
+      // list grows, and at its end another row may come under the second.
+      if (id === undefined || this.dragged || e.detail > 1) return;
+      this.clicked = id;
       this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
-    this.list.addEventListener("dblclick", (e) => {
-      const id = this.idAt(e);
-      if (id !== undefined) actions.find(id);
+    this.list.addEventListener("dblclick", () => {
+      if (!this.dragged) actions.find(this.clicked);
     });
     this.list.addEventListener("keydown", (e) => {
       const id = this.idAt(e);
@@ -77,6 +82,10 @@ export class Roster {
     const order = this.divisions.map((d) => d.id);
     this.actions.pick(choose(order, this.selected, this.anchor, id, { add, range }));
     if (!range || !order.includes(this.anchor)) this.anchor = id;
+  }
+
+  has(id: number): boolean {
+    return this.divisions.some((d) => d.id === id);
   }
 
   /** The card under the pointer, as ArmyBar draws them, of a corps that not all of the selected divisions are in already. */
@@ -161,9 +170,14 @@ export class Roster {
         if (list.length > 1) items.push(el("li", "roster-corps", undefined, `${name(corps)} · ${S.armyDivisions(divisions.length)}`));
         for (const { id } of divisions) items.push(this.rows.get(id) ?? this.row(id));
       }
+      // Those of other corps are read from the top.
+      const corps = list.map((s) => s.corps).join(",");
+      const same = corps === this.corps;
+      this.corps = corps;
+      if (!same) this.anchor = -1;
       const { scrollTop } = this.list;
       this.list.replaceChildren(...items);
-      this.list.scrollTop = scrollTop;
+      this.list.scrollTop = same ? scrollTop : 0;
       const kept = new Set(this.divisions.map((d) => d.id));
       for (const id of this.rows.keys()) if (!kept.has(id)) this.rows.delete(id);
     }
@@ -215,6 +229,9 @@ export class Roster {
     write(name, d.name);
     write(state, S.roster.doing[what] + (direct ? ` · ${S.roster.direct}` : ""));
     state.className = `doing ${what}`;
+    const next = store.static!.provinces[d.path[0]];
+    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : S.shortage[d.shortage];
+    if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${p ? p.name || p.key : "?"}`);
     const [strength, org] = [...bars.children] as HTMLElement[];
     strength.style.width = `${type?.maxStrength ? (100 * d.strength) / type.maxStrength : 0}%`;

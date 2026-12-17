@@ -175,12 +175,25 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
   });
 
   await test.step("a double click brings the map to the division", async () => {
-    // The lowest row in sight, with nothing picked: what comes up with the first click must not take the second.
+    // The lowest row in sight at the end of the list, from the corps itself: the
+    // first click folds its orders away, and the list grows and moves.
+    await card(page, second).click();
+    await card(page, first).click();
+    expect(await scrolled(page)).toBe(0); // another list starts at its top
+    await page.locator(".roster-list").hover();
+    await page.mouse.wheel(0, 5000);
+    await ticks(page, 3);
     const id = await page.locator(".roster-list").evaluate((l) => {
       const { bottom } = l.getBoundingClientRect();
       return Number([...l.querySelectorAll("li")].filter((r) => r.getBoundingClientRect().bottom <= bottom).at(-1)!.dataset.division);
     });
-    await row(page, id).dblclick();
+    const spot = await on(page, id);
+    await page.mouse.move(spot.x, spot.y);
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      await page.waitForTimeout(100); // the pace of a hand: the map has its new size by the second
+    }
     await page.waitForFunction(() => window.sandtable.drawn);
     const box = (await page.locator("canvas.map").boundingBox())!;
     const at = await page.evaluate((id) => window.sandtable.screenOf(window.sandtable.store.division(id)!.province)!, id);
@@ -207,6 +220,31 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await expect(row(page, id).locator(".doing")).toHaveText("이동 중 · 직접 명령");
     await page.keyboard.press("s");
     await expect(row(page, id).locator(".doing")).not.toContainText("직접 명령");
+  });
+
+  await test.step("Ctrl on the map adds to the list's own, and shows any other with them instead of the list", async () => {
+    const add = async (id: number) => {
+      await page.waitForFunction(() => window.sandtable.drawn);
+      const c = await page.evaluate((id) => window.sandtable.counterOf(id)!, id);
+      await page.keyboard.down("Control");
+      await page.mouse.click(c.x, c.y);
+      await page.keyboard.up("Control");
+    };
+    await card(page, first).click();
+    const [ours] = await listed(page);
+    await row(page, ours).dblclick();
+    await add(ours); // takes it out again
+    expect(await selected(page)).toEqual([]);
+    await expect(page.locator(".roster")).toBeVisible();
+    await card(page, third).click();
+    const [other] = await listed(page);
+    await row(page, other).dblclick();
+    await card(page, first).click();
+    await row(page, ours).click();
+    await add(other);
+    expect(await selected(page)).toEqual([ours, other]);
+    await expect(page.locator(".roster")).toBeHidden();
+    await expect(page.locator(".panel h2")).toHaveText("사단 2개 선택");
   });
 
   await test.step("divisions in no corps have a card of their own, as long as there are any", async () => {

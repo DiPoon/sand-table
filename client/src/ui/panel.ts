@@ -81,6 +81,11 @@ export class InfoPanel {
   private readonly roster: Roster;
   /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
   listing = false;
+
+  /** Whether it lists this division among those of a corps. */
+  lists(division: number): boolean {
+    return this.listing && this.roster.has(division);
+  }
   private selected: ReadonlySet<number> = new Set();
 
   private readonly cancel: HTMLButtonElement;

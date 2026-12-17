@@ -1050,11 +1050,13 @@ export class Game {
       } else if (this.tool !== "occupy") this.queue(this.clicked(province));
       return;
     }
-    if (!add && !this.army) this.listed = [];
+    if (!add && !this.army) this.unlist();
     const hit = this.renderer.hit(p);
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
-      if (this.army) this.selectArmy(0, add ? this.listed : []);
+      const keep = add && this.panel.lists(id);
+      if (this.army) this.selectArmy(0, keep ? this.listed : []);
+      else if (!keep) this.unlist(); // the panel shows what is selected together
       if (!add) {
         this.selected.clear();
         this.selected.add(id);
@@ -1079,12 +1081,12 @@ export class Game {
   private toggle(ids: number[], keepList = false) {
     const own = ids.filter((id) => this.store.division(id)?.own);
     if (!own.length) return;
+    const listed = own.every((id) => this.panel.lists(id)) ? this.listed : [];
     if (this.army) {
       const { province } = this.hl;
-      this.selectArmy(0, this.listed);
+      this.selectArmy(0, listed);
       this.hl.province = province;
-    }
-    if (keepList) this.listed = [];
+    } else if (!listed.length) this.unlist();
     const all = own.every((id) => this.selected.has(id));
     for (const id of own) {
       if (all) this.selected.delete(id);
@@ -1093,6 +1095,13 @@ export class Game {
     if (!keepList) this.hl.province = -1;
     this.updatePanel();
     this.showPreview();
+  }
+
+  /** Closes the list of divisions. */
+  private unlist() {
+    if (!this.listed.length) return;
+    this.listed = [];
+    this.updateArmies(); // the card of those in no corps
   }
 
   /** Selects these divisions from the list of a corps, which stays. */
@@ -1107,7 +1116,7 @@ export class Game {
   selectOnly(id: number) {
     if (!this.store.division(id)?.own) return;
     if (this.army) this.selectArmy(0);
-    this.listed = [];
+    else this.unlist();
     this.selected.clear();
     this.selected.add(id);
     this.hl.province = -1;

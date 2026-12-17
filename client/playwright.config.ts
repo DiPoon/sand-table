@@ -34,7 +34,7 @@ export default defineConfig({
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
-  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts).
+  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts), and Europe on 8105 (roster.spec.ts).
   webServer: external
     ? undefined
     : [
