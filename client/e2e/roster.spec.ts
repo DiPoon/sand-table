@@ -1,0 +1,255 @@
+// The list of the divisions of a corps, on the map of Europe while the match
+// runs at full speed: France puts most of its divisions in its first corps,
+// and picks, moves and finds them from the list. Every tick redraws it, which
+// must not scroll it, drop what is picked, or end a click or a drag.
+// Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { clickCell, join, pause, resume, settled } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8105", viewport: { width: 1280, height: 760 } });
+
+async function ticks(page: Page, n: number) {
+  const at = await page.evaluate(() => window.sandtable.store.tick);
+  await page.waitForFunction((t) => window.sandtable.store.tick >= t, at + n);
+}
+
+const card = (page: Page, corps: number) => page.locator(`.army[data-army="${corps}"]`);
+const row = (page: Page, id: number) => page.locator(`.roster-list li[data-division="${id}"]`);
+const listed = (page: Page) =>
+  page.locator(".roster-list li[data-division]").evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.division)));
+const selected = (page: Page) => page.evaluate(() => [...window.sandtable.selected]);
+/** The divisions the list shows as selected. */
+const marked = (page: Page) =>
+  page.locator('.roster-list li[aria-selected="true"]').evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.division)));
+const armyOf = (page: Page, ids: number[]) =>
+  page.evaluate((ids) => ids.map((id) => window.sandtable.store.division(id)!.army), ids);
+const scrolled = (page: Page) => page.locator(".roster-list").evaluate((l) => l.scrollTop);
+
+async function shot(page: Page, name: string) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  await page.screenshot({ path: `test-results/screens/roster-${name}.png` });
+}
+
+/** A point on a row that is in sight. */
+async function on(page: Page, id: number) {
+  const b = (await row(page, id).boundingBox())!;
+  return { x: b.x + 60, y: b.y + b.height / 2 };
+}
+
+test("the divisions of a corps as a list, while the match runs", async ({ page }) => {
+  await join(page, "alice", "france");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "5" }).click();
+  if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+  const [first, second, third, ...others] = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+
+  await test.step("a corps lists its divisions by type and number, with a count of each type", async () => {
+    await card(page, first).click();
+    await expect(page.locator(".roster-head strong")).toHaveText("1 · 제1군단");
+    await expect(page.locator(".roster-kinds button")).toHaveText(["보병 6", "돌파 1", "기갑 1"]);
+    const names = page.locator(".roster-list .name");
+    await expect(names.first()).toHaveText("제1보병사단");
+    await expect(names.last()).toHaveText("제1기갑사단");
+    const [at] = await listed(page);
+    const place = await page.evaluate((id) => {
+      const s = window.sandtable.store;
+      return s.static!.provinces[s.division(id)!.province].name;
+    }, at);
+    await expect(row(page, at).locator(".place")).toHaveText(`보병 · ${place}`);
+    await expect(row(page, at).locator(".doing")).toHaveText("정지");
+    await expect(row(page, at).locator(".minibars")).toHaveAttribute("title", /^병력 .* \/ .* · 조직력 .* \/ /);
+  });
+
+  await test.step("picked by type and with Ctrl, they go to a corps by the number keys and leave the list", async () => {
+    for (const corps of [...others, third, second]) {
+      await card(page, corps).click();
+      const [infantry, ...rest] = await page.locator(".roster-kinds button").all();
+      await infantry.click();
+      expect(await selected(page)).toHaveLength(6);
+      if (corps !== second) for (const kind of rest) await kind.click({ modifiers: ["Control"] });
+      const ids = await selected(page);
+      await page.keyboard.press("Control+1");
+      await expect.poll(() => listed(page)).toHaveLength(8 - ids.length);
+      expect(await selected(page)).toEqual([]);
+      await expect.poll(() => armyOf(page, ids)).toEqual(ids.map(() => first));
+    }
+    await card(page, first).click();
+    expect((await listed(page)).length).toBe(46);
+  });
+
+  await test.step("a click picks one, Ctrl adds and takes away, Shift picks all up to there; the list stays", async () => {
+    const ids = await listed(page);
+    await row(page, ids[1]).click();
+    expect(await selected(page)).toEqual([ids[1]]);
+    await row(page, ids[4]).click({ modifiers: ["Control"] });
+    await row(page, ids[6]).click({ modifiers: ["Control"] });
+    await row(page, ids[4]).click({ modifiers: ["Control"] });
+    expect(await selected(page)).toEqual([ids[1], ids[6]]);
+    await row(page, ids[2]).click();
+    await row(page, ids[5]).click({ modifiers: ["Shift"] });
+    expect(await selected(page)).toEqual(ids.slice(2, 6));
+    await ticks(page, 3);
+    expect(await marked(page)).toEqual(ids.slice(2, 6));
+    expect(await listed(page)).toEqual(ids);
+    await shot(page, "picked");
+  });
+
+  await test.step("the ticks leave the list where it was scrolled to", async () => {
+    const picked = await selected(page);
+    await page.locator(".roster-list").hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => scrolled(page)).toBe(600);
+    await ticks(page, 10);
+    expect(await scrolled(page)).toBe(600);
+    expect(await selected(page)).toEqual(picked);
+  });
+
+  /** A row in the middle of what is in sight, and the next two. */
+  const inSight = async () => {
+    const ids = await listed(page);
+    const at = await page.locator(".roster-list").evaluate((l) => {
+      const b = l.getBoundingClientRect();
+      return Number(document.elementFromPoint(b.x + 60, b.y + b.height / 2)!.closest<HTMLElement>("li")!.dataset.division);
+    });
+    return ids.slice(ids.indexOf(at), ids.indexOf(at) + 3);
+  };
+
+  await test.step("a press that lasts over several ticks is still a click", async () => {
+    const [id] = await inSight();
+    const at = await on(page, id);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await ticks(page, 5);
+    await page.mouse.up();
+    await expect.poll(() => selected(page)).toEqual([id]);
+  });
+
+  await test.step("a drag to the card of another corps moves what is picked; the list stays where it was", async () => {
+    const ids = await inSight();
+    await row(page, ids[0]).click();
+    await row(page, ids[2]).click({ modifiers: ["Shift"] });
+    const before = await listed(page);
+    const from = await on(page, ids[1]);
+    const to = (await card(page, third).boundingBox())!;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 60, from.y + 40, { steps: 3 });
+    await ticks(page, 4);
+    await expect(page.locator(".roster-drag")).toHaveText("사단 3");
+    await page.mouse.move(to.x + 30, to.y + 20, { steps: 5 });
+    await ticks(page, 4);
+    await expect(card(page, third)).toHaveClass(/drop/);
+    await shot(page, "drag");
+    await page.mouse.up();
+    await expect(page.locator(".roster-drag")).toHaveCount(0);
+    await expect(page.locator(".army.drop")).toHaveCount(0);
+    await expect.poll(() => listed(page)).toEqual(before.filter((id) => !ids.includes(id)));
+    expect(await selected(page)).toEqual([]);
+    expect(await scrolled(page)).toBe(600);
+    await expect.poll(() => armyOf(page, ids)).toEqual(ids.map(() => third));
+  });
+
+  await test.step("one that is not picked is dragged alone, and nothing moves when it is let go elsewhere", async () => {
+    const [a, b] = await inSight();
+    await row(page, a).click();
+    const before = await listed(page);
+    const drag = async (to: { x: number; y: number }) => {
+      const from = await on(page, b);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 5 });
+      await page.mouse.up();
+    };
+    const own = (await card(page, first).boundingBox())!;
+    for (const to of [{ x: 500, y: 300 }, { x: own.x + 30, y: own.y + 20 }]) {
+      await drag(to);
+      await ticks(page, 3);
+      expect(await listed(page)).toEqual(before);
+      expect(await selected(page)).toEqual([b]);
+    }
+    const to = (await card(page, second).boundingBox())!;
+    await drag({ x: to.x + 30, y: to.y + 20 });
+    await expect.poll(() => armyOf(page, [a, b])).toEqual([first, second]);
+  });
+
+  await test.step("a double click brings the map to the division", async () => {
+    // The lowest row in sight, with nothing picked: what comes up with the first click must not take the second.
+    const id = await page.locator(".roster-list").evaluate((l) => {
+      const { bottom } = l.getBoundingClientRect();
+      return Number([...l.querySelectorAll("li")].filter((r) => r.getBoundingClientRect().bottom <= bottom).at(-1)!.dataset.division);
+    });
+    await row(page, id).dblclick();
+    await page.waitForFunction(() => window.sandtable.drawn);
+    const box = (await page.locator("canvas.map").boundingBox())!;
+    const at = await page.evaluate((id) => window.sandtable.screenOf(window.sandtable.store.division(id)!.province)!, id);
+    expect(at.x).toBeCloseTo(box.x + box.width / 2, 0);
+    expect(at.y).toBeCloseTo(box.y + box.height / 2, 0);
+    // Its own counter is there to be clicked, not one of the next province lying over it.
+    expect(await page.evaluate((id) => {
+      const g = window.sandtable;
+      const c = g.counterOf(id);
+      return c && g.probe(c.x, c.y).hit;
+    }, id)).toEqual({ division: id });
+    expect(await selected(page)).toEqual([id]);
+    await shot(page, "found");
+  });
+
+  await test.step("an order by right click goes to those picked from the list, and the list says so", async () => {
+    const [id] = await selected(page);
+    const to = await page.evaluate((id) => {
+      const s = window.sandtable.store;
+      const at = s.division(id)!.province;
+      return s.static!.neighbours[at].find((p) => s.provinces[p].controller === s.factionId && s.static!.passable(p))!;
+    }, id);
+    await clickCell(page, to, "right");
+    await expect(row(page, id).locator(".doing")).toHaveText("이동 중 · 직접 명령");
+    await page.keyboard.press("s");
+    await expect(row(page, id).locator(".doing")).not.toContainText("직접 명령");
+  });
+
+  await test.step("divisions in no corps have a card of their own, as long as there are any", async () => {
+    await expect(card(page, 0)).toBeHidden();
+    await card(page, first).click();
+    const ids = (await listed(page)).slice(0, 2);
+    await row(page, ids[0]).click();
+    await row(page, ids[1]).click({ modifiers: ["Shift"] });
+    await page.getByLabel("군단 배치").selectOption("0");
+    await expect(card(page, 0)).toHaveText("군단 없음사단 2");
+    await card(page, 0).click();
+    await expect(page.locator(".roster-head strong")).toHaveText("군단 없음");
+    expect(await listed(page)).toEqual(ids);
+    await ticks(page, 3);
+    await shot(page, "loose");
+    await page.locator(".roster-kinds button").click();
+    await page.keyboard.press("Control+1");
+    await expect(card(page, 0)).toBeHidden();
+    await expect(page.locator(".panel")).toBeHidden();
+  });
+
+  await test.step("a field army lists its corps one after the other; a drawing tool puts the list away", async () => {
+    const both = ["2 · 제2군단 · 사단 3", "3 · 제3군단 · 사단 3"];
+    await card(page, second).click();
+    await card(page, third).click({ modifiers: ["Control"] });
+    await expect(page.locator(".roster-corps")).toHaveText(both); // the corps picked together
+    await page.locator(".create-field").click();
+    await expect(page.locator(".field-frame .army:not(.field-army)")).toHaveCount(2);
+    await page.locator(".field-army").click();
+    await expect(page.locator(".roster-head strong")).toHaveText("군단 2");
+    await expect(page.locator(".roster-corps")).toHaveText(both);
+    // Moved within the field army, it changes its place in the list.
+    const [id] = await listed(page);
+    await row(page, id).click();
+    await page.keyboard.press("Control+3");
+    await expect(page.locator(".roster-corps")).toHaveText(["2 · 제2군단 · 사단 2", "3 · 제3군단 · 사단 4"]);
+    expect(await selected(page)).toEqual([]);
+    await card(page, second).click();
+    await page.keyboard.press("g");
+    await expect(page.locator(".panel")).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".roster")).toBeVisible();
+  });
+  await pause(page);
+  await settled(page);
+});

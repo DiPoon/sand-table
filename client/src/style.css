@@ -1208,6 +1208,9 @@ canvas.drawing ~ .panel.listing {
   padding: 6px 2px 4px;
   font-weight: 600;
 }
+.panel.listing .division-controls {
+  flex-flow: row wrap;
+}
 .division-controls[inert] {
   opacity: 0.45;
 }

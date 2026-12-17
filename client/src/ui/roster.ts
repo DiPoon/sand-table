@@ -2,7 +2,7 @@
 // the card of another corps, find them on the map. A view arrives several times
 // a second, so the rows stay and only what is written in them changes.
 
-import { choose, doing, type Section, sections } from "../roster";
+import { choose, doing, kindOrder, type Section, sections } from "../roster";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, Press } from "./dom";
@@ -23,10 +23,6 @@ function write(e: HTMLElement, text: string) {
   if (e.textContent !== text) e.textContent = text;
 }
 
-/** The card of a corps at a point, as ArmyBar draws them. */
-const cardAt = (e: PointerEvent) =>
-  document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".army[data-army]:not(.field-army)");
-
 export class Roster {
   readonly root: HTMLElement;
   private readonly title: HTMLElement;
@@ -36,7 +32,8 @@ export class Roster {
   private readonly press: Press;
   private readonly rows = new Map<number, HTMLElement>();
   private shown = "";
-  private divisions: Division[] = []; // in the order of the rows
+  private sections: Section[] = [];
+  private divisions: Division[] = []; // of all sections, in the order of the rows
   private selected: ReadonlySet<number> = new Set();
   private anchor = -1; // where Shift selects from
   private dragged = false; // the click that ends a drag selects nothing
@@ -82,6 +79,13 @@ export class Roster {
     if (!range || !order.includes(this.anchor)) this.anchor = id;
   }
 
+  /** The card under the pointer, as ArmyBar draws them, of a corps that not all of the selected divisions are in already. */
+  private target(e: PointerEvent): HTMLElement | null {
+    const card = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".army[data-army]:not(.field-army)");
+    const there = this.sections.find((s) => s.corps === Number(card?.dataset.army))?.divisions.map((d) => d.id);
+    return card && !(there && [...this.selected].every((id) => there.includes(id))) ? card : null;
+  }
+
   /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
   private down(e: PointerEvent) {
     this.dragged = false;
@@ -118,11 +122,11 @@ export class Roster {
       }
       ghost.style.left = `${e.clientX + 10}px`;
       ghost.style.top = `${e.clientY + 10}px`;
-      aim(cardAt(e) ?? null);
+      aim(this.target(e));
     }, { signal });
     window.addEventListener("pointerup", (e) => {
       if (e.pointerId !== pointerId) return;
-      const corps = ghost && cardAt(e)?.dataset.army;
+      const corps = ghost && this.target(e)?.dataset.army;
       end();
       if (corps) this.actions.assign(Number(corps));
     }, { signal });
@@ -141,6 +145,7 @@ export class Roster {
     const st = store.static;
     if (!st) return;
     this.selected = selected;
+    this.sections = list;
     this.divisions = list.flatMap((s) => s.divisions);
     const name = (corps: number) => (corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
     write(this.title, list.length === 1 ? name(list[0].corps) : S.roster.several(list.length));
@@ -169,7 +174,7 @@ export class Roster {
   private drawKinds(store: Store) {
     const counts = new Map<number, number>();
     for (const d of this.divisions) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
-    const types = [...counts.keys()].sort((a, b) => a - b);
+    const types = [...counts.keys()].sort((a, b) => kindOrder(store, a) - kindOrder(store, b));
     const key = types.join(",");
     if (key !== this.kinds.dataset.types) {
       this.kinds.dataset.types = key;

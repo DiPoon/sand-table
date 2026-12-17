@@ -11,6 +11,15 @@ export interface Section {
   divisions: Division[];
 }
 
+/** Types in the order they are listed. One that is not here comes after them. */
+const KINDS = ["infantry", "breakthrough", "armor"];
+
+/** The place of a type in the list. */
+export function kindOrder(store: Store, type: number): number {
+  const at = KINDS.indexOf(store.static?.unitTypes[type]?.key ?? "");
+  return at >= 0 ? at : KINDS.length + type;
+}
+
 /** The number in a name. One without a number comes after the others. */
 const numberIn = (name: string) => Number(/\d+/.exec(name)?.[0] ?? Number.MAX_SAFE_INTEGER);
 
@@ -25,7 +34,8 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   if (chosen.includes(0)) by.set(0, []);
   for (const a of armies) if (!a.field && (chosen.includes(a.id) || (a.parent && chosen.includes(a.parent)))) by.set(a.id, []);
   for (const d of store.divisions) if (d.own) by.get(store.plans.corpsOf(d))?.push(d);
-  for (const list of by.values()) list.sort((a, b) => a.type - b.type || numberIn(a.name) - numberIn(b.name) || a.id - b.id);
+  const kind = (d: Division) => kindOrder(store, d.type);
+  for (const list of by.values()) list.sort((a, b) => kind(a) - kind(b) || numberIn(a.name) - numberIn(b.name) || a.id - b.id);
   if (!by.get(0)?.length) by.delete(0);
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }

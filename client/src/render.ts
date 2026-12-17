@@ -964,15 +964,18 @@ export class Renderer {
     }
     for (const e of entries) this.drawEntry(cam, e.from, e.to, e.row);
     for (const f of fights) this.drawClash(f.x, f.from, f.to);
-    for (const p of placed) {
+    const draw = (p: PlacedCounter) => {
       if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
       this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
-    }
+    };
+    for (const p of placed) if (!hl.selected.has(p.d.id)) draw(p);
     for (const f of folded) {
       this.drawFolded(f.x, f.y, f.w, f.h, f.n, f.selected);
       this.boxes.push({ x: f.x, y: f.y, w: f.w, h: f.h, hit: { overflow: f.province } });
     }
+    // Far out the provinces overlap: the selected ones stay in sight, and under the pointer.
+    for (const p of placed) if (hl.selected.has(p.d.id)) draw(p);
   }
 
   /** A frame in the army's colour behind the counters of the selected army. */

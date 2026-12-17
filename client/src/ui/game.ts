@@ -56,6 +56,8 @@ interface SiteStroke {
 /** What happens within this time is told in one notice. */
 const NOTICE_MS = 400;
 
+const ROOM = 80; // px across a province where a division is looked for, so that its counter stands apart from those next door
+
 const SLIP = 6; // px a press with a building tool may move and still be a click
 
 export class Game {
@@ -158,7 +160,7 @@ export class Game {
       recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
       works: (cmds) => this.sendWorks(cmds),
       pick: (ids) => this.pick(ids),
-      find: (id) => this.centre(this.store.division(id)?.province ?? -1),
+      find: (id) => this.centre(this.store.division(id)?.province ?? -1, ROOM),
     });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
@@ -444,11 +446,14 @@ export class Game {
     this.requestDraw();
   }
 
-  private centre(province: number): boolean {
+  /** Brings a province to the middle of the map, at least `room` pixels wide. */
+  private centre(province: number, room = 0): boolean {
     const site = this.geo?.sites[province];
     if (!site) return false;
     const s = this.cam.toScreen(site);
     this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
+    const zoom = room / (this.geo!.spacing[province] * this.cam.scale);
+    if (zoom > 1) this.cam.zoomAt({ x: this.renderer.width / 2, y: this.renderer.height / 2 }, zoom);
     this.requestDraw();
     return true;
   }

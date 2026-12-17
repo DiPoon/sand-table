@@ -50,6 +50,7 @@ export default defineConfig({
         ["lifeline", 8101],
         ["duel", 8102, FAST],
         ["duel", 8103, FAST],
+        ["europe", 8105],
       ].map(([scenario, port, speeds]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
