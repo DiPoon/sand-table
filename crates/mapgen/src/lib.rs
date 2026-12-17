@@ -136,9 +136,6 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     let waters = land::classify(&placement.sites, &cells.near, land);
     let mut terrain = waters.terrain;
     land::terrain(&placement.sites, &mut terrain);
-    if options.symmetric {
-        symmetry::pair_terrain(&mut terrain)?;
-    }
     let edges = land::edges(&points, &cells.near, &terrain);
     if let Some(long) = edges.iter().find(|e| e.distance > MAX_EDGE_KM) {
         return Err(GenerateError::EdgeTooLong(long.distance));

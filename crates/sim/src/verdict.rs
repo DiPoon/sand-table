@@ -39,11 +39,9 @@ impl State {
             .map(|(index, _)| FactionId::from_index(index))
     }
 
-    /// 판이 끝났는가: 진 진영이 있고 남은 진영이 하나 이하이거나, 제한 시간이 다 됐다.
+    /// 판이 끝났는가: 남은 진영이 하나 이하이거나, 제한 시간이 다 됐다.
     pub fn is_over(&self, world: &World) -> bool {
-        let standing = self.standing().count();
-        (standing <= 1 && standing < self.factions.len())
-            || world.time_limit.is_some_and(|limit| self.tick >= limit)
+        self.standing().count() <= 1 || world.time_limit.is_some_and(|limit| self.tick >= limit)
     }
 
     /// 끝난 판의 결과. 아직 끝나지 않았으면 `None`이다.

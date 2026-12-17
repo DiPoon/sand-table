@@ -542,6 +542,7 @@ fn the_host_opens_a_new_match() {
     room.settle();
     assert!(!room.rematch_wanted());
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    let mut views = Vec::new();
     for client in [&mut a, &mut b] {
         let (messages, closed) = client.drain();
         assert!(!closed);
@@ -558,6 +559,7 @@ fn the_host_opens_a_new_match() {
             (Phase::Lobby, 0, &None)
         );
         assert_eq!(view.tick, 0);
+        views.push(view.clone());
     }
     assert_eq!(tokens(&first).len(), 1);
 
@@ -567,14 +569,21 @@ fn the_host_opens_a_new_match() {
         room.tick().unwrap();
         room.settle();
     }
-    let (messages, _) = a.drain();
-    assert!(
-        messages
-            .iter()
-            .any(|m| matches!(m, Outgoing::Delta(d) if d.tick == 1))
-    );
-    room.shutdown().unwrap();
+    // 델타는 새 판의 스냅샷에 이어진다. 옛 판의 뷰와 견주면 안 된다.
     let world = world_of(Some(3));
+    let sides = [(&mut a, AZURE), (&mut b, CRIMSON)];
+    for ((client, side), mut view) in sides.into_iter().zip(views) {
+        let (messages, _) = client.drain();
+        for message in &messages {
+            if let Outgoing::Delta(delta) = message {
+                view.apply(delta);
+            }
+        }
+        let faction = FactionId::new(side).unwrap();
+        let now = view::View::build(&world, room.state(), faction);
+        assert_eq!(view, now);
+    }
+    room.shutdown().unwrap();
     let report = persist::verify_dir(world.clone(), &dir).unwrap();
     assert_eq!((report.last_tick, report.header.seed), (2, 2));
     let kept = home.path().join("m.finished");

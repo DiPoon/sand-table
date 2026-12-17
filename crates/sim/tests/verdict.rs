@@ -3,8 +3,8 @@
 
 use sim::testkit::{add_army, add_division, add_rail, edge, empty_world, faction, province};
 use sim::{
-    Build, Command, Defeat, DivisionId, Engine, Entry, FactionId, Order, Outcome, PRODUCT,
-    ProvinceId, RejectReason, State, StepResult, Task, UnitTypeId, World,
+    Build, Claimant, Command, Defeat, DivisionId, Engine, Entry, FactionId, Order, Outcome,
+    PRODUCT, ProvinceId, RejectReason, State, StepResult, Task, UnitTypeId, World,
 };
 
 fn side(index: usize) -> FactionId {
@@ -372,7 +372,15 @@ fn surrender_ends_the_match_at_once() {
     assert!(game.state.divisions.iter().all(|d| d.faction == side(1)));
 
     // 진 진영의 명령은 접수할 때도 거부한다.
-    for command in [go(0, 1, 1), raise(0, 0), surrender(0)] {
+    let next = Command {
+        faction: side(0),
+        order: Order::MoveNext {
+            division: DivisionId(1),
+            destination: p(1),
+        },
+    };
+    let front = commands[2].clone();
+    for command in [go(0, 1, 1), next, front, raise(0, 0), surrender(0)] {
         let got = game.engine.validate(&game.state, &command);
         assert_eq!(got, Err(RejectReason::MatchOver));
         let nothing = std::iter::empty();
@@ -421,8 +429,29 @@ fn the_others_play_on() {
     add_division(&mut world, 1, 3, Some(army));
     add_division(&mut world, 2, 4, None);
     let mut game = Game::new(world);
-    game.give(&[raise(1, 3)]);
-    assert_eq!(game.state.factions[1].works.len(), 1);
+    let order = |order| Command {
+        faction: side(1),
+        order,
+    };
+    game.give(&[
+        raise(1, 3),
+        order(Order::Prioritize {
+            who: Claimant::Factories,
+            before: None,
+        }),
+        order(Order::Prioritize {
+            who: Claimant::Hubs,
+            before: None,
+        }),
+        order(Order::Queue {
+            army,
+            order_id: 1,
+            task: Task::Front(p(2)),
+        }),
+    ]);
+    let before = &game.state.factions[1];
+    assert!(before.works.len() == 1 && !before.order.is_empty());
+    assert_eq!(game.state.armies[0].queue.len(), 1);
     let stock = game.state.provinces[3].stock;
 
     let result = game.give(&[surrender(1), go(0, 1, 2)]);
@@ -431,6 +460,7 @@ fn the_others_play_on() {
     assert_eq!(game.outcome(), None);
     let fallen = &game.state.factions[1];
     assert!(fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0);
+    assert!(fallen.order.is_empty() && game.state.armies[0].queue.is_empty());
     assert_eq!(
         game.state.provinces[3].stock, stock,
         "진 진영의 시설은 멈춘다"
@@ -489,4 +519,21 @@ fn divisions_lost_in_battle_are_counted() {
     assert_eq!(deaths, 1);
     let lost: Vec<_> = game.state.factions.iter().map(|f| f.lost).collect();
     assert_eq!(lost, [1, 0]);
+}
+
+/// 항복으로 사라진 사단과 같은 틱에 싸우다 소멸한 사단을 함께 번호 순으로 알린다.
+#[test]
+fn deaths_are_told_in_order() {
+    let mut world = line("001122");
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 2, None);
+    add_division(&mut world, 2, 5, None);
+    let mut game = Game::new(world);
+    game.break_in(1, 2);
+    game.state.divisions[0].strength = 1;
+    let result = game.give(&[surrender(2)]);
+    let gone: Vec<_> = result.deaths.iter().map(|d| d.division.0).collect();
+    assert_eq!(gone, [1, 3]);
+    let lost: Vec<_> = game.state.factions.iter().map(|f| f.lost).collect();
+    assert_eq!(lost, [1, 0, 0]);
 }

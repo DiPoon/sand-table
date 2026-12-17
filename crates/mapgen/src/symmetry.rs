@@ -9,12 +9,12 @@
 //! 짝인 둘만 빼고). 그래서 한 진영이 번호로 고른 것의 짝을 상대 진영도 고른다. 군단과 사단의
 //! 번호도 두 진영이 번갈아 받는다.
 //!
-//! 만드는 순서는 이렇다. 자리, 높이, 지형, 강은 맵 전체를 만들면서 짝을 맞춘다. 진영의 몫은
-//! 절반([`split`])만 보통의 단계로 채운 다음 짝에 그대로 옮긴다([`complete`]).
+//! 만드는 순서는 이렇다. 자리, 높이, 물과 육지, 강은 맵 전체를 만들면서 짝을 맞춘다. 진영의 몫과
+//! 육지의 지형은 절반([`split`])의 것을 짝에 그대로 옮긴다([`complete`]).
 
 use crate::GenerateError;
 use crate::choose::first_max_by_key;
-use crate::map::{Division, Edge, Faction, Map, State, Terrain};
+use crate::map::{Division, Edge, Faction, Map, State};
 use crate::states::road_graph;
 
 /// 프로빈스 `p`의 짝.
@@ -37,18 +37,6 @@ pub(crate) fn check_neighbours(near: &[Vec<usize>]) -> Result<(), GenerateError>
     matches.then_some(()).ok_or_else(|| broken("borders"))
 }
 
-/// 짝끼리 같은 지형을 준다. 높이가 같은 둘 사이에서 지형의 몫이 끊기면 한쪽만 받기 때문이다.
-/// 물과 육지는 이미 짝이 맞아야 한다: 가장 큰 육지 덩어리가 둘로 갈라진 맵은 쓰지 않는다.
-pub(crate) fn pair_terrain(terrain: &mut [Terrain]) -> Result<(), GenerateError> {
-    for [first, second] in terrain.as_chunks_mut::<2>().0 {
-        if first.is_land() != second.is_land() {
-            return Err(broken("land"));
-        }
-        *second = *first;
-    }
-    Ok(())
-}
-
 /// 강이 흐르는 변의 짝에도 강을 낸다. 크기가 다르면 큰 쪽이다.
 pub(crate) fn pair_rivers(map: &mut Map) {
     let rivers: Vec<_> = map
@@ -68,7 +56,7 @@ fn twin_edge(map: &Map, edge: &Edge) -> usize {
 }
 
 /// 첫 진영의 육지: 가운데에서 가장 먼 육지와 그 짝 가운데 앞의 것이 더 가까운 절반. 나머지는 모두
-/// 그 짝이다.
+/// 그 짝이다. 절반이 이어져 있지 않거나, 육지가 가운데에서 갈라져 짝이 바다면 오류다.
 pub(crate) fn split(map: &Map) -> Result<Vec<usize>, GenerateError> {
     let far = |p: usize| {
         let at = map.provinces[p].at;

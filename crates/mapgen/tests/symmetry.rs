@@ -112,9 +112,10 @@ fn check(world: &World, label: &str) {
 #[test]
 fn both_sides_start_the_same() {
     let rules = common::rules();
-    let mut made = 0;
-    for (land, seeds) in [(800, 1..=12), (200, 1..=12), (81, 1..=4)] {
-        for seed in seeds {
+    // 홀수인 81은 짝수로 올린다. 거기서는 지형의 몫도 홀수에서 끊긴다.
+    for (land, fewest) in [(800, 10), (200, 6), (81, 6)] {
+        let mut made = 0;
+        for seed in 1..=12 {
             let map = match generate(&symmetric(seed, land), &rules) {
                 Ok(map) => map,
                 // 육지가 가운데에서 갈라지는 시드는 거부한다.
@@ -124,8 +125,8 @@ fn both_sides_start_the_same() {
             check(&common::load(&map), &format!("seed {seed}, land {land}"));
             made += 1;
         }
+        assert!(made >= fewest, "land {land}: {made} of 12 seeds");
     }
-    assert!(made >= 20, "28개 가운데 {made}개만 만들어졌다");
 }
 
 /// 꼭짓점까지 반 바퀴 돌리면 겹친다.
