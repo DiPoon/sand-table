@@ -34,10 +34,10 @@
 3. `src/world.rs`, `src/state.rs`: 정적 데이터와 동적 상태. 구조체와 `derive`.
 4. `src/command.rs`: 명령과 거부 사유. 데이터가 딸린 `enum`.
 5. `src/engine.rs`: `Engine::step`이 틱의 단계를 차례로 부른다. 여기서 아래로 내려간다.
-6. 틱의 단계: `src/operations.rs`의 `deploy`(작전: 자리 나누기와 경로) → `src/movement.rs` → `src/occupation.rs`(점령) → `src/lifecycle.rs`(목표 추적과 완료) → `src/economy.rs`(생산품의 흐름. 분배 계산은 `src/allocation.rs`, 짓고 만드는 일과 차례는 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs` → `src/operations.rs`의 `planning`(계획 보너스). 함께 쓰는 것은 `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/path.rs`, `src/rng.rs`. 작전 계층의 규칙은 [rules.md §9](rules.md#9-작전-계층)이고, `operations.rs`의 맨 위 주석이 단계마다 어느 함수인지 적는다.
+6. 틱의 단계: `src/movement.rs` → `src/occupation.rs`(점령) → `src/economy.rs`(생산품의 흐름. 분배 계산은 `src/allocation.rs`, 짓고 만드는 일과 차례는 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs`. 함께 쓰는 것은 `src/corps.rs`(군단의 편성과 군단장의 보정), `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/rng.rs`. 길 찾기와 작전은 여기에 없고 `staff` 크레이트에 있다([operations.md](operations.md)).
 7. `src/codec.rs`: 정규 인코딩, 상태 해시, 데이터 해시.
 8. `src/testkit.rs`와 `src/testkit/reference.rs`: 테스트용 격자 세계, 명령 스크립트, 기준 자료를 쓰고 대조하는 도구.
-9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/operations.rs`는 작전 계층의 규칙을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 생산품의 흐름을, `tests/works.rs`는 건설과 창설과 차례를, `tests/corps.rs`와 `tests/waypoints.rs`는 사단의 소속과 쌓아 둔 이동을 같은 방식으로 확인한다. `tests/allocation.rs`는 분배 계산을 분수로 푼 정확한 답과 견준다.
+9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/march.rs`는 칸 목록으로 받는 이동을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 생산품의 흐름을, `tests/works.rs`는 건설과 창설과 차례를, `tests/corps.rs`는 사단의 소속과 군단장을 같은 방식으로 확인한다. `tests/allocation.rs`는 분배 계산을 분수로 푼 정확한 답과 견준다. 작전의 검사는 `crates/staff/tests`에 있다.
 
 ### `data` 안의 순서
 
@@ -117,7 +117,7 @@
 | 크레이트와 워크스페이스 | 여러 크레이트가 한 `Cargo.lock`과 한 `target/`을 나눠 쓴다 | 루트의 `Cargo.toml` | 14장 |
 | 기능(feature) | 켤 때만 컴파일되는 코드 | `sim/Cargo.toml`의 `testkit`, `lib.rs`의 `#[cfg(feature = "testkit")]` | Cargo 책 |
 | `no_std`와 `alloc` | 표준 라이브러리 가운데 운영체제에 기대는 부분을 빼고 쓴다 | `sim/src/lib.rs`의 `#![no_std]`, `extern crate alloc;` | [임베디드 책](https://docs.rust-embedded.org/book/intro/no-std.html) |
-| `VecDeque`, `BinaryHeap`, `BTreeMap` | 양쪽 끝 큐, 우선순위 큐, 정렬된 맵 | `state.rs`의 `path`, `path.rs`의 `queue`, `data/src/keys.rs` | 8장, 표준 라이브러리 문서 |
+| `VecDeque`, `BinaryHeap`, `BTreeMap` | 양쪽 끝 큐, 우선순위 큐, 정렬된 맵 | `state.rs`의 `path`, `staff/src/path.rs`의 `queue`, `data/src/keys.rs` | 8장, 표준 라이브러리 문서 |
 | 넘침 검사와 `wrapping_*` | 보통의 `+`, `*`는 넘치면 멈춘다. 감기는 것이 뜻인 곳은 `wrapping_add`, `wrapping_mul` | `rng.rs` | 3장 |
 | `From`, `TryFrom` | 잃지 않는 변환은 `i64::from(x)`, 잃을 수 있는 변환은 `i32::try_from(x)` | `recovery.rs`, `id.rs` | 표준 라이브러리 문서 |
 | serde의 `Deserialize` | `derive`로 파일을 구조체로 읽는다 | `data/src/files.rs` | [serde.rs](https://serde.rs/) |
@@ -152,7 +152,7 @@
 |---|---|---|
 | `(값, err)`, `if err != nil` | `Result`와 `?`, 크레이트마다 오류 `enum` | `data::LoadError`, `sim::DecodeError` |
 | `-1`, `0`, `HasCapital bool`로 "없음" | `Option` | `Option<FactionId>`, `Faction::capital: Option<ProvinceId>`, `Edge::river: Option<River>` |
-| `Kind` 필드와 종류마다 쓰는 필드 | 데이터가 딸린 `enum` | `Order::Move { division, destination }` |
+| `Kind` 필드와 종류마다 쓰는 필드 | 데이터가 딸린 `enum` | `Order::March { division, path, afresh }` |
 | 모두 그냥 정수인 번호 | 새 타입 | `ProvinceId`, `DivisionId`, `FactionId`, … |
 | 포인터를 넘겨 여기저기서 고침 | `World`는 엔진이 가지고 읽기만, `State`는 `step`이 `&mut`로 | `Engine::step(&mut self, state: &mut State, …)` |
 | reflection으로 "빠뜨린 필드" 테스트 | 구조체를 `..` 없이 풀어 쓴다. 필드를 더하면 컴파일되지 않는다 | `codec.rs`의 `State::encode`, `World::data_hash` |
@@ -169,7 +169,7 @@
 - **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, `data`에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
 - **시간, 스레드, 파일, 네트워크 금지.** `sim`이 `no_std`라 쓸 수 없다.
 - **난수.** `rng.rs`의 SplitMix64뿐이다. 엔진은 키에서 새로 만들어 쓰고, 맵 생성기는 시드 하나로 만든 난수열(`sim::SplitMix64`)을 이어 쓴다.
-- **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
+- **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `staff/src/path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
 
 ### 기준 자료: 처음엔 Go 엔진과, 지금은 어제의 엔진과 같다는 것
 
@@ -208,7 +208,7 @@ cargo run -p mapgen --bin sandtable-mapgen -- --name try --land 400   # 맵을 d
 make reference                     # 기준 자료(testdata/reference)를 다시 쓴다. 규칙이나 파일 형식을 일부러 바꾼 날에만
 ```
 
-**기준 자료를 다시 뽑는 날.** 테스트는 늘 커밋된 `testdata/reference/`와 지금의 엔진·뷰·영속성이 쓰는 것을 바이트까지 대조한다. 그래서 규칙을 일부러 바꾸면(작전 계층, M2처럼) 기준 자료의 테스트가 실패한다. 바꾼 것이 맞으면 레포의 루트에서 다시 쓰고, 바뀐 파일을 규칙의 변경과 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
+**기준 자료를 다시 뽑는 날.** 테스트는 늘 커밋된 `testdata/reference/`와 지금의 엔진·뷰·영속성이 쓰는 것을 바이트까지 대조한다. 그래서 규칙을 일부러 바꾸면(M2나 버전 10처럼) 기준 자료의 테스트가 실패한다. 바꾼 것이 맞으면 레포의 루트에서 다시 쓰고, 바뀐 파일을 규칙의 변경과 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
 
 ```sh
 make reference
