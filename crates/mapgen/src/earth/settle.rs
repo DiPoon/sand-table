@@ -59,22 +59,27 @@ pub(crate) fn settle(
                 })
         };
         let capital = cell(&setup.capital)?;
-        // 주의 씨앗: 수도와, 시설이 있는 도시들.
-        let mut seats = vec![capital];
+        // 주의 씨앗: 수도와, 시설이 있는 도시들. 한 칸에 둘이 들면 뒤의 시설이 앞의 것을 덮어쓰므로
+        // 거부한다.
+        let mut seats = vec![(capital, &setup.capital)];
         for (name, &level) in &setup.factories {
             let seat = cell(name)?;
-            if seat != capital && seats.contains(&seat) {
-                let text = format!("{name} shares its province with another city of the table");
-                return Err(GeoError::Setup(text).into());
-            }
-            if seat != capital {
-                seats.push(seat);
+            if name != &setup.capital {
+                if let Some((_, other)) = seats.iter().find(|&&(taken, _)| taken == seat) {
+                    let text = format!(
+                        "{}: {other} and {name} are in the same province; keep one of them",
+                        setup.id
+                    );
+                    return Err(GeoError::Setup(text).into());
+                }
+                seats.push((seat, name));
             }
             let province = &mut map.provinces[seat];
             province.terrain = Terrain::Urban;
             province.factory = level;
         }
         map.provinces[capital].victory_points = CAPITAL_VICTORY_POINTS;
+        let seats = seats.into_iter().map(|(seat, _)| seat).collect();
         let states = states(map, f, &country, seats);
         map.factions.push(Faction {
             key: setup.id.clone(),

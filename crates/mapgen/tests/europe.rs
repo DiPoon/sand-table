@@ -395,14 +395,8 @@ fn railways_join_the_hubs() {
 #[test]
 fn a_wrong_table_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let from = common::data_dir().join("geo/europe");
+    let table = common::copy_europe(dir.path());
     let to = dir.path().join("geo/europe");
-    std::fs::create_dir_all(&to).unwrap();
-    for file in std::fs::read_dir(&from).unwrap() {
-        let file = file.unwrap();
-        std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
-    }
-    let table = std::fs::read_to_string(to.join("setup.yaml")).unwrap();
     for (old, new, why) in [
         (
             "capital: Berlin",
@@ -438,4 +432,33 @@ fn a_wrong_table_is_refused() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("not a binary PGM"), "{error}");
+}
+
+/// 표의 두 도시가 한 칸에 들면, 하나가 수도여도 두 이름을 적고 거부한다. 그대로 만들면 뒤의 도시가
+/// 앞의 도시의 시설을 덮어쓴다.
+#[test]
+fn two_cities_in_one_province_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = common::copy_europe(dir.path());
+    for (old, new, why) in [
+        (
+            "{Berlin: 10",
+            "{Berlin: 10, Potsdam: 1",
+            "germany: Berlin and Potsdam are in the same province",
+        ),
+        (
+            "Rotterdam: 4",
+            "Rotterdam: 4, The Hague: 1",
+            "france: Rotterdam and The Hague are in the same province",
+        ),
+    ] {
+        assert!(table.contains(old), "{old}");
+        let setup = dir.path().join("geo/europe/setup.yaml");
+        std::fs::write(setup, table.replacen(old, new, 1)).unwrap();
+        let geo = Geography::read(dir.path(), "europe").unwrap();
+        match mapgen::earth::generate(&geo, "europe", 1, &common::rules()) {
+            Ok(_) => panic!("{new}: a map was made"),
+            Err(error) => assert!(error.to_string().contains(why), "{error}"),
+        }
+    }
 }

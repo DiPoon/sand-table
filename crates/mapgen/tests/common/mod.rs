@@ -33,6 +33,17 @@ pub fn copy_rules(dir: &Path) {
     }
 }
 
+/// `dir/geo/europe`에 레포의 유럽 자료를 넣고, 사람이 정한 표(`setup.yaml`)의 글을 돌려준다.
+pub fn copy_europe(dir: &Path) -> String {
+    let to = dir.join("geo/europe");
+    fs::create_dir_all(&to).unwrap();
+    for file in fs::read_dir(data_dir().join("geo/europe")).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+    fs::read_to_string(to.join("setup.yaml")).unwrap()
+}
+
 /// 맵을 레포의 규칙과 함께 `dir`에 쓰고 서버의 로더로 읽는다.
 pub fn load_in(map: &Map, dir: &Path) -> World {
     copy_rules(dir);
