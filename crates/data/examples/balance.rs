@@ -3,39 +3,28 @@
 //! `cargo run --release -p data --example balance [데이터 디렉토리]` (레포의 루트에서. 기본은 `data`)
 //!
 //! 생성 지도에서 1,200틱(배속 2로 10분)씩 시드 셋을 돌려 평균한다. 군단은 스스로 명령을 이어
-//! 받고, 생산품은 정해 둔 방침([`Policy`])대로 쓴다.
+//! 받고, 생산품은 정해 둔 방침([`Policy`])대로 쓴다. 대칭 지도에서 이긴 비율은 `duel` 예제가 잰다.
 
 use std::path::Path;
 
 use sim::testkit::{add_division, grid};
 use sim::{
-    Build, Command, Engine, FactionId, Job, Order, PRODUCT, ProvinceId, Shortage, State, Task,
-    UnitTypeId, Wait, World,
+    Command, Engine, FactionId, Order, PRODUCT, ProvinceId, Shortage, State, UnitTypeId, World,
 };
+
+mod bots;
+use bots::{Plan, Policy, orders, spend};
 
 const TICKS: u64 = 1200;
 const SEEDS: [u64; 3] = [1, 2, 3];
 
-/// 군단이 무엇을 하는가.
-#[derive(Clone, Copy, PartialEq)]
-enum Plan {
-    /// 여섯 군단이 모두 적 본토를 섬멸한다.
-    AllAttack,
-    /// 진영 0의 첫 군단만 공격하고 나머지는 전선을 지킨다.
-    OneAttacks,
-    /// 모두 전선을 지킨다.
-    Hold,
-}
-
-/// 남는 생산품을 어디에 쓰는가.
-#[derive(Clone, Copy, PartialEq)]
-enum Policy {
-    /// 회복에만.
-    Nothing,
-    /// 처음부터 생산 시설에 쓰고, 절반이 지나면 사단을 만든다.
-    Grow,
-    /// 사단만 만든다.
-    Raise,
+/// 진영마다의 방침.
+#[derive(Clone, Copy)]
+struct Setup {
+    /// 두 진영의 군단이 하는 일.
+    plans: [Plan; 2],
+    /// 전반과 후반에 생산품을 쓰는 곳.
+    policies: [Policy; 2],
 }
 
 /// 한 판에서 잰 것. 양은 두 진영의 평균이다.
@@ -65,118 +54,7 @@ struct Tally {
     sums: [[i64; 8]; 2],
 }
 
-fn orders(world: &World, state: &State, plan: Plan) -> Vec<Command> {
-    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-    let mut out = Vec::new();
-    for (index, army) in state.armies.iter().enumerate() {
-        let attacks = plan == Plan::AllAttack || (plan == Plan::OneAttacks && index == 0);
-        if army.dissolved || army.running {
-            continue;
-        }
-        let border = (0..control.len()).map(ProvinceId::from_index).find(|&p| {
-            control[p.index()] == Some(army.faction)
-                && world.province(p).edges.iter().any(|e| {
-                    world.passable(e.to) && control[e.to.index()].is_some_and(|c| c != army.faction)
-                })
-        });
-        let Some(border) = border else { continue };
-        let enemy = world.province(border).edges.iter().map(|e| e.to);
-        let enemy = enemy
-            .filter(|&p| world.passable(p) && control[p.index()] != Some(army.faction))
-            .find_map(|p| Task::destroy(world, &control, army.faction, p));
-        let task = if attacks {
-            enemy
-        } else {
-            Some(Task::Front(border))
-        };
-        let Some(task) = task else { continue };
-        let faction = army.faction;
-        let order = |order| Command { faction, order };
-        if army.queue.is_empty() && army.wait != Some(Wait::Paused) {
-            out.push(order(Order::Queue {
-                army: army.id,
-                order_id: army.last_order_id + 1,
-                task,
-            }));
-        }
-        out.push(order(Order::Start { army: army.id }));
-    }
-    out
-}
-
-/// 놀고 있는 재고가 있으면 일을 더 벌인다. 사람이 할 만한 만큼만: 벌여 둔 일이 틱당 집결의 두
-/// 배를 받을 수 있을 때까지.
-fn spend(world: &World, state: &State, policy: Policy) -> Vec<Command> {
-    if policy == Policy::Nothing {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for (index, book) in state.factions.iter().enumerate() {
-        let faction = FactionId::from_index(index);
-        let mut busy: i64 = book.works.iter().map(|w| pace(world, &w.job)).sum();
-        let ours = |p: &ProvinceId| state.controller(*p) == Some(faction);
-        let provinces = (0..state.provinces.len()).map(ProvinceId::from_index);
-        let mut hubs: Vec<_> = provinces
-            .clone()
-            .filter(ours)
-            .filter(|p| state.provinces[p.index()].hub > 0)
-            .collect();
-        hubs.sort_by_key(|p| -state.provinces[p.index()].stock);
-        let grow = policy == Policy::Grow && state.tick < TICKS / 2;
-        let factories = provinces
-            .filter(ours)
-            .filter(|p| (1..9).contains(&state.provinces[p.index()].factory));
-        let idle = factories.filter(|&at| {
-            let building = |j: &Job| matches!(*j, Job::Factory { at: site, .. } if site == at);
-            !book.works.iter().any(|w| building(&w.job))
-        });
-        let mut idle: Vec<_> = idle.collect();
-        idle.sort_by_key(|p| state.provinces[p.index()].factory);
-        let mut sites = if grow { idle } else { hubs }.into_iter();
-        while busy < 2 * book.gathered {
-            let Some(at) = sites.next() else { break };
-            let order = if grow {
-                Order::Build {
-                    facility: Build::Factory,
-                    provinces: vec![at],
-                    level: state.provinces[at.index()].factory + 1,
-                }
-            } else {
-                // 세 종류를 돌아가며 만든다.
-                let kind = (book.last_work + u32::try_from(out.len()).unwrap_or(0)) % 3;
-                Order::Raise {
-                    at,
-                    unit_type: UnitTypeId(u16::try_from(kind).unwrap_or(0)),
-                    army: state
-                        .armies
-                        .iter()
-                        .find(|a| a.faction == faction)
-                        .map(|a| a.id),
-                    count: 1,
-                }
-            };
-            busy += if grow {
-                world.rules.economy.factory_build.pace
-            } else {
-                world.unit_types[0].raise_pace
-            };
-            out.push(Command { faction, order });
-        }
-    }
-    out
-}
-
-fn pace(world: &World, job: &Job) -> i64 {
-    let rules = &world.rules.economy;
-    match job {
-        Job::Factory { .. } => rules.factory_build.pace,
-        Job::Hub { .. } => rules.hub_build.pace,
-        Job::Rail { .. } => rules.rail_build.pace,
-        Job::Raise { unit_type, .. } => world.unit_type(*unit_type).raise_pace,
-    }
-}
-
-fn play(world: &World, plan: Plan, policy: Policy, seed: u64) -> Tally {
+fn play(world: &World, setup: Setup, seed: u64) -> Tally {
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
     let mut t = Tally::default();
@@ -184,8 +62,13 @@ fn play(world: &World, plan: Plan, policy: Policy, seed: u64) -> Tally {
         i64::from(d.strength) * 100 / i64::from(world.unit_type(d.unit_type).max_strength)
     };
     for tick in 1..=TICKS {
-        let mut commands = orders(world, &state, plan);
-        commands.extend(spend(world, &state, policy));
+        let mut commands = Vec::new();
+        for (index, &plan) in setup.plans.iter().enumerate() {
+            let faction = FactionId::from_index(index);
+            let policy = setup.policies[usize::from(tick > TICKS / 2)];
+            commands.extend(orders(world, &state, faction, plan));
+            commands.extend(spend(world, &state, faction, policy));
+        }
         let before: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
         let result = engine.step(&mut state, &commands);
         assert!(result.approximated.is_empty(), "분배 계산이 한도를 넘었다");
@@ -235,11 +118,9 @@ fn play(world: &World, plan: Plan, policy: Policy, seed: u64) -> Tally {
     t
 }
 
-fn report(world: &World, name: &str, plan: Plan, policy: Policy) {
-    let runs: Vec<_> = SEEDS
-        .iter()
-        .map(|&s| play(world, plan, policy, s))
-        .collect();
+fn report(world: &World, name: &str, plans: [Plan; 2], policies: [Policy; 2]) {
+    let setup = Setup { plans, policies };
+    let runs: Vec<_> = SEEDS.iter().map(|&s| play(world, setup, s)).collect();
     let n = i64::try_from(runs.len()).unwrap_or(1);
     let sum = |f: fn(&Tally) -> i64| runs.iter().map(f).sum::<i64>() / n;
     let ticks = i64::try_from(TICKS).unwrap_or(1);
@@ -373,17 +254,20 @@ fn after(runs: &[Siege], k: usize) -> (i64, i64, usize) {
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or_else(|| "data".into());
     let world = data::load(Path::new(&dir), "generated").expect("데이터");
-    let runs = [
-        ("모두 공격, 회복에만", Plan::AllAttack, Policy::Nothing),
-        ("모두 공격, 창설", Plan::AllAttack, Policy::Raise),
-        ("모두 공격, 건설 뒤 창설", Plan::AllAttack, Policy::Grow),
-        ("한 군단만 공격", Plan::OneAttacks, Policy::Nothing),
-        ("싸우지 않음, 쓰지 않음", Plan::Hold, Policy::Nothing),
-        ("싸우지 않음, 창설", Plan::Hold, Policy::Raise),
-        ("싸우지 않음, 건설 뒤 창설", Plan::Hold, Policy::Grow),
-    ];
-    for (name, plan, policy) in runs {
-        report(&world, name, plan, policy);
+    let (all, hold) = ([Plan::Attack; 2], [Plan::Hold; 2]);
+    let one = [Plan::OneAttacks, Plan::Hold];
+    let (nothing, raise) = ([Policy::Nothing; 2], [Policy::Raise; 2]);
+    let grow = [Policy::Build, Policy::Raise];
+    for (name, plans, policies) in [
+        ("모두 공격, 회복에만", all, nothing),
+        ("모두 공격, 창설", all, raise),
+        ("모두 공격, 건설 뒤 창설", all, grow),
+        ("한 군단만 공격", one, nothing),
+        ("싸우지 않음, 쓰지 않음", hold, nothing),
+        ("싸우지 않음, 창설", hold, raise),
+        ("싸우지 않음, 건설 뒤 창설", hold, grow),
+    ] {
+        report(&world, name, plans, policies);
     }
     for (name, cut, refill) in [
         ("양쪽 다 이어짐", None, false),

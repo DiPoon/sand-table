@@ -243,6 +243,7 @@ fn every_field_survives_a_round_trip() {
     state.rails[0].work = 5432;
     state.rails[0].flow = -4321;
     state.divisions[0].shortage = Some(sim::Shortage::Rail);
+    state.divisions[0].received = 87_654;
     let bytes = state.to_bytes();
     let decoded = State::decode(&bytes).unwrap();
     assert_eq!(decoded, state);

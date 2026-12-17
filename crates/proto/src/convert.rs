@@ -565,44 +565,58 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, waypoints, progress, supply, shortage, army, post, planning, halt, entered_from) =
-        match own {
-            Some(OwnDetails {
-                path,
-                waypoints,
-                progress,
-                supply,
-                shortage,
-                army,
-                post,
-                planning,
-                halt,
-                entered_from,
-            }) => (
-                ids(path),
-                ids(waypoints),
-                *progress,
-                *supply,
-                *shortage,
-                *army,
-                *post,
-                *planning,
-                *halt,
-                *entered_from,
-            ),
-            None => (
-                Vec::new(),
-                Vec::new(),
-                0,
-                0,
-                None,
-                None,
-                None,
-                0,
-                None,
-                None,
-            ),
-        };
+    let (
+        path,
+        waypoints,
+        progress,
+        supply,
+        shortage,
+        received,
+        army,
+        post,
+        planning,
+        halt,
+        entered_from,
+    ) = match own {
+        Some(OwnDetails {
+            path,
+            waypoints,
+            progress,
+            supply,
+            shortage,
+            received,
+            army,
+            post,
+            planning,
+            halt,
+            entered_from,
+        }) => (
+            ids(path),
+            ids(waypoints),
+            *progress,
+            *supply,
+            *shortage,
+            *received,
+            *army,
+            *post,
+            *planning,
+            *halt,
+            *entered_from,
+        ),
+        None => (
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+            None,
+            0,
+            None,
+            None,
+            0,
+            None,
+            None,
+        ),
+    };
     pb::DivisionView {
         id: id.0,
         faction: u32::from(faction.get()),
@@ -624,6 +638,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         halt: halt_message(halt).into(),
         entered_from: entered_from.map(|p| p.0),
         shortage: shortage_message(shortage).into(),
+        received,
     }
 }
 
@@ -1245,6 +1260,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         halt,
         entered_from,
         shortage,
+        received,
     } = message;
     let halt = halt_from_message(*halt)?;
     let shortage = shortage_from_message(*shortage)?;
@@ -1263,6 +1279,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             progress: *progress,
             supply: *supply,
             shortage,
+            received: *received,
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,

@@ -673,9 +673,9 @@ impl State {
                 flow: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 73바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 1 + 4 + 8 + 4 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
-        let division_count = d.read_len(73)?;
+        // 사단 하나는 적어도 81바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
+        let division_count = d.read_len(81)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
@@ -879,6 +879,7 @@ impl Division {
             org,
             supply,
             shortage,
+            received,
             retreating,
             role,
             entry,
@@ -899,6 +900,7 @@ impl Division {
         encoder.i32(*org);
         encoder.i32(*supply);
         encoder.u8(shortage_code(*shortage));
+        encoder.i64(*received);
         encoder.bool(*retreating);
         encoder.u8(role_code(*role));
         encoder.bool(entry.is_some());
@@ -927,6 +929,7 @@ impl Division {
         let org = d.i32()?;
         let supply = d.i32()?;
         let shortage = decode_shortage(d.u8()?)?;
+        let received = d.i64()?;
         let retreating = d.bool()?;
         let role = decode_role(d.u8()?)?;
         let entered = d.bool()?;
@@ -966,6 +969,7 @@ impl Division {
             org,
             supply,
             shortage,
+            received,
             retreating,
             role,
             entry,

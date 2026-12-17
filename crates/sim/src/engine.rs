@@ -132,6 +132,7 @@ impl Engine {
                     org: unit.max_org,
                     supply: 0,
                     shortage: None,
+                    received: 0,
                     retreating: false,
                     role: None,
                     entry: None,

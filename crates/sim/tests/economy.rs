@@ -766,6 +766,7 @@ fn a_full_supply_heals_in_one_tick_and_idling_is_free() {
     g.hurt(1, 150);
     g.step();
     assert_eq!((g.d(1).strength, g.stock(0)), (10_000, 850));
+    assert_eq!(g.d(1).received, 150 * PRODUCT);
     let walk = Order::Move {
         division: DivisionId(1),
         destination: p(2),
@@ -778,6 +779,7 @@ fn a_full_supply_heals_in_one_tick_and_idling_is_free() {
         g.step();
     }
     assert_eq!((g.d(1).location, g.stock(0)), (p(2), 850));
+    assert_eq!(g.d(1).received, 0, "지난 틱의 양이다");
 }
 
 /// 조직력은 허브가 닿기만 하면 돌아온다: 재고가 없어도, 멀어도 같은 빠르기다. 끊기면 병력도

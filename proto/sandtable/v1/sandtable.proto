@@ -407,6 +407,7 @@ message DivisionView {
   optional uint32 entered_from = 19;
   Shortage shortage = 20;
   repeated uint32 waypoints = 21; // provinces to go to, in turn, after the end of the path
+  int64 received = 22; // products in the last tick, thousandths
 }
 
 // Why a division did not get all the products it needed.

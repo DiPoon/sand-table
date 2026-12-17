@@ -192,9 +192,9 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
         ("hub", &e.hub_cost, e.hub_pace, &e.hub_storage),
         ("rail", &e.rail_cost, e.rail_pace, &e.rail_capacity),
     ] {
-        if cost.len() != levels.len() {
+        if cost.is_empty() || cost.len() > levels.len() {
             p.add(format!(
-                "economy.{name}_cost must have as many levels as the facility"
+                "economy.{name}_cost needs a level, and no more of them than the facility has"
             ));
         }
         for (index, &amount) in cost.iter().enumerate() {

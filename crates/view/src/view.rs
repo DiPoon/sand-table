@@ -207,6 +207,8 @@ pub struct OwnDetails {
     pub supply: i32,
     /// 회복이 막혔거나 모자란 까닭.
     pub shortage: Option<Shortage>,
+    /// 지난 틱에 받은 생산품(1,000분의 1 단위).
+    pub received: i64,
     /// 속한 군.
     pub army: Option<ArmyId>,
     /// 서버가 정해 준 자리.
@@ -356,6 +358,7 @@ impl DivisionView {
             org,
             supply,
             shortage,
+            received,
             retreating,
             role: _, // 전선과 예비대의 구분은 아직 화면에 쓰지 않는다
             entry,
@@ -382,6 +385,7 @@ impl DivisionView {
                 progress: *progress,
                 supply: *supply,
                 shortage: *shortage,
+                received: *received,
                 army: *army,
                 post: *post,
                 planning: planning_percent(*planning),

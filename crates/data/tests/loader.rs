@@ -180,7 +180,7 @@ fn economy_tables_are_read_in_thousandths() {
     assert_eq!(economy.rail_capacity[1], 60_000);
     assert_eq!(economy.repair_cost, 1_000);
     let build = |b: &sim::BuildRules| (b.cost[0], b.pace);
-    assert_eq!(build(&economy.factory_build), (1_200_000, 20_000));
+    assert_eq!(build(&economy.factory_build), (4_000_000, 80_000));
     assert_eq!(build(&economy.hub_build), (2_000_000, 25_000));
     assert_eq!(build(&economy.rail_build), (300_000, 15_000));
 }
@@ -554,8 +554,8 @@ fn bad_rules_are_refused() {
         (
             "rules.yaml",
             "hub_cost:  [2000, ",
-            "hub_cost:  [",
-            "economy.hub_cost must have as many levels",
+            "hub_cost:  [2000, 2000, ",
+            "economy.hub_cost needs a level, and no more",
         ),
         (
             "rules.yaml",
@@ -565,7 +565,7 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "factory_pace: 20",
+            "factory_pace: 80",
             "factory_pace: 0",
             "economy.factory_pace = 0 out of range",
         ),

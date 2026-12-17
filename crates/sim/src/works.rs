@@ -409,6 +409,7 @@ fn recruit(
         org: 0,
         supply: i32::try_from(supply).expect("효율은 1000 이하다"),
         shortage: None,
+        received: 0,
         retreating: false,
         role: None,
         entry: None,
@@ -598,8 +599,8 @@ fn build(
 ) -> Result<(), Reject> {
     let rules = &world.rules.economy;
     let table = match facility {
-        Build::Factory => &rules.factory_output,
-        Build::Hub => &rules.hub_storage,
+        Build::Factory => &rules.factory_build.cost,
+        Build::Hub => &rules.hub_build.cost,
     };
     // 같은 칸을 한없이 되풀이해 적어 서버에 헛일을 시키지 못한다.
     if provinces.len() > world.provinces.len() {
@@ -653,7 +654,7 @@ fn build_rail(
     if !route.windows(2).all(joined) {
         return Err(Reject::InvalidRoute);
     }
-    if usize::from(level) > world.rules.economy.rail_capacity.len() {
+    if usize::from(level) > world.rules.economy.rail_build.cost.len() {
         return Err(Reject::MaxLevel);
     }
     let mut any = false;

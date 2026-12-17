@@ -304,6 +304,32 @@ fn a_facility_works_while_it_is_extended() {
     assert_eq!(g.stock(0), used);
 }
 
+/// 지을 수 있는 레벨은 값의 표까지다. 지도가 처음부터 놓은 더 높은 시설은 그대로 돌고, 더 넓히지는
+/// 못한다.
+#[test]
+fn what_can_be_built_ends_before_what_can_stand() {
+    let mut world = line("0001");
+    world.rules.economy.factory_build.cost.truncate(3);
+    world.provinces[0].hub = 5;
+    world.provinces[0].factory = 8;
+    let mut g = Game::new(world);
+    g.set_stock(0, 15_000);
+    for at in [0, 1] {
+        assert_eq!(
+            g.try_step(0, &[factory(at, 4)]),
+            [RejectReason::MaxLevel],
+            "{at}"
+        );
+    }
+    // 함께 시키면 더 오를 수 없는 칸만 빠진다.
+    g.step(&[build(Build::Factory, &[0, 1, 2], 3)]);
+    let sites: Vec<_> = g.works().iter().map(|w| w.job.sites().0).collect();
+    assert_eq!(sites, [p(1), p(2)]);
+    g.run(200);
+    assert_eq!((g.factory(0), g.factory(1).0), ((8, 0), 3));
+    assert_eq!(g.state.factions[0].gathered, (8 + 3 + 3) * 3 * PRODUCT);
+}
+
 /// 새 허브는 빈 채로 시작하고, 완공되면 집결 구역이 바뀐다.
 #[test]
 fn a_new_hub_starts_empty_and_redraws_the_states() {
@@ -1084,7 +1110,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "07af087b", "3e7c9745", "1fdd1760", "fd0391a4", "bc56a06e", "a02f0b3a",
+        "48291484", "c878af96", "bd896fc6", "036c71b2", "44566177", "fb542995",
     ];
     assert_eq!(ends, expected);
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");

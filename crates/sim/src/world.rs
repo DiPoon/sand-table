@@ -167,7 +167,8 @@ pub struct EconomyRules {
     pub rail_build: BuildRules,
 }
 
-/// 시설 한 종류를 짓는 값.
+/// 시설 한 종류를 짓는 값. `cost`의 길이가 지어서 올릴 수 있는 가장 높은 레벨이다. 지도가 처음부터
+/// 놓은 시설은 그보다 높을 수 있다(economy.md §2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRules {
     /// 레벨마다, 바로 앞 레벨에서 그 레벨로 올리는 데 드는 생산품. 레벨 1부터다.

@@ -372,6 +372,7 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             progress: 0,
             supply: 0,
             shortage: None,
+            received: 0,
             army: None,
             post: None,
             planning: 0,

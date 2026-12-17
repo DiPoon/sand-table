@@ -129,16 +129,17 @@ fn check_works(
             && match work.job {
                 Job::Factory { at, level } => {
                     let built = state.provinces[at.index()].factory;
-                    goal(built, level, &economy.factory_output)
+                    goal(built, level, &economy.factory_build.cost)
                 }
                 Job::Hub { at, level } => {
-                    goal(state.provinces[at.index()].hub, level, &economy.hub_storage)
+                    let built = state.provinces[at.index()].hub;
+                    goal(built, level, &economy.hub_build.cost)
                 }
                 Job::Rail { a, b, level } => {
                     let rail = state.rails.iter().find(|r| (r.a, r.b) == (a, b));
                     a < b
                         && world.edge(a, b).is_some()
-                        && goal(rail.map_or(0, |r| r.level), level, &economy.rail_capacity)
+                        && goal(rail.map_or(0, |r| r.level), level, &economy.rail_build.cost)
                 }
                 Job::Raise {
                     at,
@@ -349,6 +350,9 @@ impl State {
                 return fail("division entry");
             }
             let max = world.unit_type(division.unit_type).max_strength;
+            if division.received < 0 {
+                return fail("division ledger");
+            }
             if !division.is_alive() || division.strength > max {
                 return fail("division strength");
             }

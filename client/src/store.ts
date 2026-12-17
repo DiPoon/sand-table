@@ -336,6 +336,7 @@ export interface Division {
   progress: number;
   supply: number; // permille; the best efficiency a hub supplies it with, 0 = none reaches it
   shortage: Shortage; // why it did not get all the products it needed
+  received: number; // products in the last tick
   army: number; // army ID, 0 = none
   post: number; // province the server gave it to hold or reach, -1 = none
   planning: number; // planning bonus in percent
@@ -450,6 +451,7 @@ function divisionFrom(d: DivisionView): Division {
     progress: Number(d.progress),
     supply: d.supply,
     shortage: d.shortage,
+    received: products(d.received),
     army: d.army,
     post: d.hasPost ? d.post : -1,
     planning: d.planning,

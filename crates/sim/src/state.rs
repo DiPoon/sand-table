@@ -99,6 +99,8 @@ pub struct Division {
     pub supply: i32,
     /// 마지막 경제 단계에서 회복이 막혔거나 모자랐던 까닭. 다 채웠으면 `None`이다.
     pub shortage: Option<Shortage>,
+    /// 마지막 경제 단계에서 받은 생산품(1,000분의 1 단위).
+    pub received: i64,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,
     /// 지금 있는 프로빈스의 전투에서의 자리. 사단은 한 번에 한 전투에만 든다.

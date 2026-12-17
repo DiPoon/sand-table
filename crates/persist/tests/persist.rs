@@ -575,9 +575,9 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "9a6afb651e5d36777dc59c4e7a916db2abbe23c1be389a83a25332e5fc284e63",
-            "d51e3744aeda369e4b04695cc26edbc882750e6f51f882fd2e38d776a2872c4a",
-            "bfbe6d72175175fa739ebe99a36a0a0b3572922f3fb977d6b2d4094df0ec88d4",
+            "b7f1eec857f7f0d7e61f9870f224c16c0834c2ce6eaf4d1b5317669ca293bfad",
+            "e36b11d386c5423b6d820f4e4e56039e8d68de46468c78644bbba143067e68c1",
+            "d38e2fbc79d210d8384560bbc0b7cb27eb2421c32fe46de426953f66d52935a8",
         ]
     );
 }

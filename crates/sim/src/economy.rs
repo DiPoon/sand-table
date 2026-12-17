@@ -145,13 +145,19 @@ fn run_faction(world: &World, state: &mut State, embattled: &[bool], faction: Fa
     for work in &mut state.factions[faction.index()].works {
         work.received = 0;
     }
+    for division in &mut state.divisions {
+        if division.faction == faction {
+            division.received = 0;
+        }
+    }
     for (claim, given) in claims.iter().zip(&plan.supplies) {
         let amount: i64 = given.iter().sum();
         match claim.target {
             Target::Division(index) => {
                 let healed = amount / rules.repair_cost;
-                state.divisions[index].strength +=
-                    i32::try_from(healed).expect("최대 병력을 넘지 않는다");
+                let division = &mut state.divisions[index];
+                division.strength += i32::try_from(healed).expect("최대 병력을 넘지 않는다");
+                division.received = amount;
                 book.repaired += amount;
             }
             Target::Work(index) => {

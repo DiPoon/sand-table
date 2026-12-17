@@ -649,6 +649,9 @@ pub struct DivisionView {
     /// provinces to go to, in turn, after the end of the path
     #[prost(uint32, repeated, tag="21")]
     pub waypoints: ::prost::alloc::vec::Vec<u32>,
+    /// products in the last tick, thousandths
+    #[prost(int64, tag="22")]
+    pub received: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {

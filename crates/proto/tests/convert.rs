@@ -44,6 +44,7 @@ fn division(id: u32, own: bool) -> DivisionView {
             } else {
                 Shortage::NoHub
             }),
+            received: 23,
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
@@ -275,7 +276,7 @@ fn a_foreign_division_carries_no_private_fields() {
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(d.halt == 0 && d.entered_from.is_none() && d.shortage == 0);
+    assert!(d.halt == 0 && d.entered_from.is_none() && d.shortage == 0 && d.received == 0);
 }
 
 #[test]

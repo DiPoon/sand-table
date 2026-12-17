@@ -210,13 +210,13 @@ fn orders(world: &World, state: &State, tick: u64) -> Vec<Order> {
     }
     let sites = (0..world.provinces.len()).map(ProvinceId::from_index);
     let works: Vec<_> = sites
-        .filter(|&p| mine(p) && state.provinces[p.index()].factory > 0)
+        .filter(|&p| mine(p) && (1..3).contains(&state.provinces[p.index()].factory))
         .take(5)
         .collect();
     out.push(Order::Build {
         facility: Build::Factory,
         provinces: works.clone(),
-        level: 5,
+        level: 3,
     });
     out.push(Order::Raise {
         at: world.factions[0].capital.unwrap(),

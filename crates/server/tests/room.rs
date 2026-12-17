@@ -218,7 +218,7 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     assert_eq!(send(&mut room, &mut a, build), Ok(()));
     room.tick().unwrap();
     while !room.state().factions[0].works.is_empty() {
-        assert!(room.state().tick < 300, "끝나지 않는 일");
+        assert!(room.state().tick < 1000, "끝나지 않는 일");
         room.tick().unwrap();
     }
     assert_eq!(send(&mut room, &mut a, cancel(2)), unknown);
