@@ -321,6 +321,8 @@ fn losing_the_last_province_ends_the_match() {
     add_division(&mut world, 1, 1, None);
     let mut game = Game::new(world);
     game.break_in(2, 1); // 진영 0의 사단은 적의 칸에서 싸운다
+    game.step();
+    assert!(game.state.provinces[1].in_battle);
     game.break_in(1, 0); // 그 사이에 빈 칸을 빼앗긴다
     let result = game.step();
     assert_eq!(game.state.controller(p(0)), Some(side(1)));
@@ -330,6 +332,8 @@ fn losing_the_last_province_ends_the_match() {
     assert_eq!(result.deaths[0].division, DivisionId(2));
     assert_eq!(game.state.factions[0].lost, 0, "싸우다 잃은 것이 아니다");
     assert_eq!(game.state.divisions.len(), 2);
+    assert!(!game.state.provinces[1].in_battle, "교전도 끝난다");
+    assert!(game.state.divisions.iter().all(|d| d.role.is_none()));
 }
 
 /// 항복하면 그 틱에 끝난다. 집결량이 많아도 진다.

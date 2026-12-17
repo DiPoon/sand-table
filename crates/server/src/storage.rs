@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use persist::{
     CommandLog, Header, LOG_FILE, PersistError, Record, SNAPSHOT_DIR, Snapshot,
@@ -96,21 +97,23 @@ impl Storage {
         hash_interval: u64,
         snapshot_interval: u64,
     ) -> Result<(Storage, State, RecoveryNotes), OpenError> {
-        std::fs::create_dir_all(dir).map_err(|e| PersistError::Io {
-            path: dir.to_path_buf(),
-            source: e,
-        })?;
+        // 새 판을 열다가 꺼졌으면([`Storage::restart`]) 미리 써 둔 로그가 남아 있다. 끝난 판을
+        // 이미 옮겼으면 그것이 이 방의 판이고, 아직이면 버린다.
+        let next = next_dir(dir);
+        if exists(&next)? {
+            if exists(dir)? {
+                remove_dir(&next)?;
+            } else {
+                rename(&next, dir)?;
+            }
+        }
+        create_dir(dir)?;
         let log_path = dir.join(LOG_FILE);
         let snapshot_dir = dir.join(SNAPSHOT_DIR);
         let mut notes = RecoveryNotes::default();
 
-        // `exists`는 권한 같은 오류도 "없음"으로 본다. 정말 없을 때만 새로 만들고, 볼 수
-        // 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
-        let log_exists = log_path.try_exists().map_err(|e| PersistError::Io {
-            path: log_path.clone(),
-            source: e,
-        })?;
-        let (log, header, state, last_hash, last_snapshot) = if log_exists {
+        // 정말 없을 때만 새로 만들고, 볼 수 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
+        let (log, header, state, last_hash, last_snapshot) = if exists(&log_path)? {
             // 구버전 명령을 손상된 마지막 레코드로 판단해 자르지 않도록, 쓰기 전에 대조한다.
             let existing = persist::read_header(&log_path)?;
             let expected = Header {
@@ -200,6 +203,9 @@ impl Storage {
 
     /// 끝난 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
     /// (persistence.md §5). `state`는 끝난 상태다.
+    ///
+    /// 새 로그를 옆에 다 써 둔 다음에 끝난 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
+    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]).
     pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
         let dir = self.dir.clone();
         let header = Header {
@@ -208,13 +214,16 @@ impl Storage {
         };
         let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
         self.shutdown(state)?; // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다.
+        let next = next_dir(&dir);
+        if exists(&next)? {
+            remove_dir(&next)?;
+        }
+        create_dir(&next)?;
+        drop(CommandLog::create(&next.join(LOG_FILE), &header)?);
         let kept = set_aside(&dir)?;
         tracing::info!(dir = %kept.display(), "the finished match was kept");
-        std::fs::create_dir_all(&dir).map_err(|e| PersistError::Io {
-            path: dir.clone(),
-            source: e,
-        })?;
-        let log = CommandLog::create(&dir.join(LOG_FILE), &header)?;
+        rename(&next, &dir)?;
+        let log = CommandLog::open(&dir.join(LOG_FILE))?.log;
         Ok(Storage::start(
             &dir,
             log,
@@ -222,6 +231,12 @@ impl Storage {
             hash_interval,
             snapshot_interval,
         ))
+    }
+
+    /// 이 방의 몇째 판인가. 서버를 껐다 켜도 같은 판이면 같다.
+    pub fn match_key(&self) -> Result<String, PersistError> {
+        let kept = shelf_of(&self.dir)?;
+        Ok(kept.file_name().unwrap_or_default().display().to_string())
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.
@@ -308,22 +323,67 @@ impl Storage {
 /// 방의 디렉토리를 `<디렉토리>.finished/<번호>`로 옮기고 그 자리를 돌려준다. 이름을 한 번 바꾸는
 /// 것이라, 도중에 꺼져도 판이 반만 옮겨지는 일은 없다.
 fn set_aside(dir: &Path) -> Result<PathBuf, PersistError> {
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| PersistError::Io { path, source }
-    };
-    let mut shelf = dir.as_os_str().to_owned();
-    shelf.push(".finished");
-    let shelf = PathBuf::from(shelf);
-    std::fs::create_dir_all(&shelf).map_err(io(&shelf))?;
+    create_dir(&beside(dir, "finished"))?;
+    let kept = shelf_of(dir)?;
+    rename(dir, &kept)?;
+    Ok(kept)
+}
+
+/// 이 판이 끝나면 옮겨 둘 자리: 끝난 판들 다음의 번호.
+fn shelf_of(dir: &Path) -> Result<PathBuf, PersistError> {
+    let shelf = beside(dir, "finished");
     let mut number = 1;
-    let kept = loop {
+    loop {
         let kept = shelf.join(format!("{number:04}"));
-        if !kept.try_exists().map_err(io(&kept))? {
-            break kept;
+        if !exists(&kept)? {
+            return Ok(kept);
         }
         number += 1;
-    };
-    std::fs::rename(dir, &kept).map_err(io(dir))?;
-    Ok(kept)
+    }
+}
+
+/// 새 판의 로그를 미리 써 두는 자리. 끝난 판을 옮긴 뒤에 이름만 바꿔 방의 디렉토리로 쓴다.
+fn next_dir(dir: &Path) -> PathBuf {
+    beside(dir, "next")
+}
+
+/// `<디렉토리>.<이름>`.
+fn beside(dir: &Path, name: &str) -> PathBuf {
+    let mut path = dir.as_os_str().to_owned();
+    path.push(".");
+    path.push(name);
+    PathBuf::from(path)
+}
+
+/// 디렉토리를 옮긴다. 윈도우에서는 백신이나 탐색기가 방금 쓴 파일을 잠깐 열고 있으면 옮기지
+/// 못하므로, 1초 동안 다시 해 본다.
+fn rename(from: &Path, to: &Path) -> Result<(), PersistError> {
+    let mut tries = 10;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(_) if tries > 0 => tries -= 1,
+            Err(e) => return Err(io(from)(e)),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// 정말 없을 때만 거짓이다. `Path::exists`는 권한 같은 오류도 "없음"으로 본다.
+fn exists(path: &Path) -> Result<bool, PersistError> {
+    path.try_exists().map_err(io(path))
+}
+
+fn create_dir(path: &Path) -> Result<(), PersistError> {
+    std::fs::create_dir_all(path).map_err(io(path))
+}
+
+fn remove_dir(path: &Path) -> Result<(), PersistError> {
+    std::fs::remove_dir_all(path).map_err(io(path))
+}
+
+/// 입출력 오류에 어느 파일인지를 붙인다.
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> PersistError {
+    let path = path.to_path_buf();
+    move |source| PersistError::Io { path, source }
 }

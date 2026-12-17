@@ -3,10 +3,11 @@
 // the others play on.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { gatherings, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
-import { el, swatch, whole } from "./dom";
+import { el, swatch } from "./dom";
 
 export class ResultCard {
   readonly root: HTMLElement;
@@ -16,6 +17,7 @@ export class ResultCard {
   private readonly waiting: HTMLElement;
   private readonly fold: HTMLButtonElement;
   private shown: unknown = null; // the status the card was made from
+  private over = false;
 
   constructor(parent: HTMLElement, again: () => void) {
     this.root = el("section", "result", parent);
@@ -53,11 +55,13 @@ export class ResultCard {
     this.again.hidden = !ended || !store.isHost;
     this.waiting.hidden = !ended || store.isHost;
     if (status === this.shown) return;
-    if (!this.shown) this.open(true);
+    // Folded away by a player who was out early, it opens again for the result.
+    if (!this.shown || ended !== this.over) this.open(true);
+    this.over = ended;
     this.shown = status;
     const { result } = status;
     const name = (id: number) => st.faction(id)?.name || st.faction(id)?.key || "?";
-    const verdict = !result ? "lost" : result.winner === 0 ? "draw" : result.winner === store.factionId ? "won" : "lost";
+    const verdict = verdictOf(status, store.factionId);
     this.title.textContent = S.end[verdict];
     this.root.dataset.verdict = verdict;
     this.body.replaceChildren();
@@ -67,13 +71,15 @@ export class ResultCard {
       : standing === 0 ? S.end.nobody
       : standing === 1 && result.winner ? S.end.last(name(result.winner))
       : result.winner ? S.end.time : S.end.timeDraw;
+    if (!result && out) el("p", "why", this.body, S.end.fell(name(out.factionId), S.end.defeat[out.cause]));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);
     const head = el("tr", "", el("thead", "", table));
     for (const text of [S.end.faction, S.end.gathered, S.end.losses]) el("th", "", head, text);
     const rows = el("tbody", "", table);
-    for (const f of result.factions) {
+    const gathered = gatherings(result);
+    for (const [i, f] of result.factions.entries()) {
       const tr = el("tr", f.factionId === result.winner ? "winner" : "", rows);
       const who = el("td", "", tr);
       swatch(factionColor(f.factionId), who);
@@ -81,7 +87,7 @@ export class ResultCard {
       if (f.factionId === store.factionId) el("span", "tag self", who, S.you);
       const cause = fell.get(f.factionId);
       if (cause) el("span", "tag", who, cause);
-      el("td", "number", tr, S.perTick("", whole(f.gathered)));
+      el("td", "number", tr, S.perTick("", gathered[i]));
       el("td", "number", tr, String(f.lost));
     }
   }

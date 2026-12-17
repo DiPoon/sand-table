@@ -74,6 +74,16 @@ fn join(room: &mut Room, id: u64, faction: &str, token: &str, capacity: usize) -
     }
 }
 
+/// 첫 메시지인 `Welcome`의 토큰과 판의 이름.
+fn welcome(messages: &[Outgoing]) -> (String, String) {
+    match &messages[0] {
+        Outgoing::Welcome {
+            token, match_key, ..
+        } => (token.clone(), match_key.clone()),
+        other => panic!("the first message is {other:?}"),
+    }
+}
+
 fn last_status(messages: &[Outgoing]) -> Status {
     messages
         .iter()
@@ -527,15 +537,7 @@ fn the_host_opens_a_new_match() {
     room.settle();
     assert!(!ask(&mut room, &b), "호스트가 아니다");
     let ended = room.state().hash();
-    let tokens = |messages: &[Outgoing]| -> Vec<String> {
-        let token = |m: &Outgoing| match m {
-            Outgoing::Welcome { token, .. } => Some(token.clone()),
-            _ => None,
-        };
-        messages.iter().filter_map(token).collect()
-    };
-    let (first, _) = b.drain();
-    a.drain();
+    let first = [&mut a, &mut b].map(|client| welcome(&client.drain().0));
 
     assert!(ask(&mut room, &a));
     room.rematch().unwrap();
@@ -543,9 +545,13 @@ fn the_host_opens_a_new_match() {
     assert!(!room.rematch_wanted());
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
     let mut views = Vec::new();
-    for client in [&mut a, &mut b] {
+    let mut second = String::new();
+    for (client, first) in [&mut a, &mut b].into_iter().zip(&first) {
         let (messages, closed) = client.drain();
         assert!(!closed);
+        let (token, match_key) = welcome(&messages);
+        assert_eq!(token, first.0, "자리를 잡은 채로 넘어간다");
+        assert_ne!(match_key, first.1, "새 판이다");
         let [
             Outgoing::Welcome { status, .. },
             Outgoing::Snapshot(view),
@@ -560,8 +566,8 @@ fn the_host_opens_a_new_match() {
         );
         assert_eq!(view.tick, 0);
         views.push(view.clone());
+        second = match_key;
     }
-    assert_eq!(tokens(&first).len(), 1);
 
     // 새 판은 처음부터 돌고, 그 기록도 이어진다.
     room.handle(Event::Start { client: a.id });
@@ -590,9 +596,10 @@ fn the_host_opens_a_new_match() {
     let report = persist::verify_dir(world, &kept.join("0001")).unwrap();
     assert_eq!((report.last_tick, report.final_hash), (3, ended));
 
-    // 둘째로 끝난 판은 첫째 옆에 남는다.
+    // 다시 켠 방의 판은 같은 판이다. 둘째로 끝난 판은 첫째 옆에 남는다.
     let mut room = timed_room(Some(dir), Some(3));
-    let c = join(&mut room, 9, "azure", "", 256);
+    let mut c = join(&mut room, 9, "azure", "", 256);
+    assert_eq!(welcome(&c.drain().0).1, second);
     room.handle(Event::SetPause {
         client: c.id,
         paused: false,
@@ -603,4 +610,34 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     assert!(kept.join("0002").join(LOG_FILE).exists());
     assert_eq!(room.state().seed, 3);
+}
+
+/// 새 판을 열다가 어느 순간에 꺼져도, 다시 켜면 끝난 판이거나 온전한 새 판이다.
+#[test]
+fn a_crash_while_opening_a_new_match_loses_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let next = home.path().join("m.next");
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+    let ended = room.state().hash();
+    room.shutdown().unwrap();
+
+    // 새 로그를 쓰다 말았다: 끝난 판이 열린다.
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join(LOG_FILE), b"half").unwrap();
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    assert_eq!(room.state().hash(), ended);
+    assert!(!next.exists());
+    room.shutdown().unwrap();
+
+    // 끝난 판을 옮긴 다음에 꺼졌다: 시드가 하나 오른 새 판이 열린다.
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    room.rematch().unwrap();
+    room.shutdown().unwrap();
+    std::fs::rename(&dir, &next).unwrap();
+    let mut room = timed_room(Some(dir), Some(3));
+    assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    assert!(!next.exists());
+    room.shutdown().unwrap();
 }

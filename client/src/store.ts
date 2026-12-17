@@ -548,6 +548,8 @@ export class Store {
   static: StaticInfo | null = null;
   factionId = 0;
   token = "";
+  /** Which match this is: another value means a new one, whatever its tick. */
+  matchKey = "";
   status: Status | null = null;
   /** Tick of the current view; -1 until the first snapshot after a Welcome. */
   tick = -1;
@@ -604,6 +606,7 @@ export class Store {
     if (!this.static || this.static.dataHash !== next.dataHash) this.static = next;
     this.factionId = w.factionId;
     this.token = w.sessionToken;
+    this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
     this.pendingArmyCommands = w.pendingArmyCommands;
     // The old view stays drawn until the snapshot that always follows replaces it.

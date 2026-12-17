@@ -121,8 +121,18 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
   await test.step("a surrender is asked twice, and ends the match at once", async () => {
     await b.locator(".surrender").click();
     await expect(b.locator(".confirm")).toContainText("되돌릴 수 없습니다");
+    // A click on the text takes the focus, and the keys still do not reach the map.
+    await b.locator(".confirm p").click();
+    await b.keyboard.press("1");
+    await b.keyboard.press("Space");
     await b.keyboard.press("Escape");
     await expect(b.locator(".confirm")).toBeHidden();
+    const at = await b.evaluate(() => window.sandtable.store.tick);
+    await b.waitForFunction((tick) => window.sandtable.store.tick > tick + 2, at);
+    expect(await b.evaluate(() => window.sandtable.army)).toBe(0);
+    // The question goes when the match ends under it.
+    await a.locator(".surrender").click();
+    await expect(a.locator(".confirm")).toBeVisible();
     expect(await b.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([]);
     await b.locator(".surrender").click();
     await shot(b, "4-ask");
@@ -130,6 +140,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     for (const page of both) await ended(page);
     expect((await result(a)).winner).toBe(1);
     expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
+    await expect(a.locator(".confirm")).toBeHidden();
     await expect(a.locator(".result h2")).toHaveText("승리");
     await expect(b.locator(".result h2")).toHaveText("패배");
     await expect(b.locator(".result tbody tr").nth(1)).toContainText("항복");
@@ -150,6 +161,7 @@ test("a paused match takes the surrender when it goes on", async ({ context }) =
   await a.locator(".surrender").click();
   await a.getByRole("button", { name: "항복합니다" }).click();
   await expect(a.locator(".toast", { hasText: "다시 흐르면" })).toBeVisible();
+  await expect(a.locator(".surrender")).toBeDisabled();
   expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([]);
   await a.locator(".pause").click();
   await ended(a);

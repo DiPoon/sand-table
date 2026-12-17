@@ -33,8 +33,8 @@ fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> State {
     state
 }
 
-/// 샘플 시나리오, 시드 42, 스크립트 시드 7, 1,500틱의 마지막 상태 해시. 어느 CPU에서나
-/// 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
+/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 땅을 모두 잃어 1,088틱에
+/// 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
 #[test]
 fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);

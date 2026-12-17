@@ -71,7 +71,7 @@ export const S = {
   surrenderText: "되돌릴 수 없습니다. 사단이 모두 사라지고 이 판에서 집니다.",
   surrenderYes: "항복합니다",
   surrenderLater: "항복했습니다. 멈춘 판이 다시 흐르면 적용됩니다",
-  keep: "그만두기",
+  surrenderNo: "계속 싸웁니다",
 
   // The end of a match
   end: {
@@ -275,6 +275,7 @@ export const S = {
     cancelRaiseAsk: "그만 만드시겠습니까?",
     cancelRaiseText: (what: string, spent: string) => `${what}에 쓴 생산품 ${spent}이(가) 사라집니다. 돌려받지 못합니다.`,
     cancelRaiseYes: "그만 만듭니다",
+    cancelRaiseNo: "계속 만듭니다",
     paused: "멈춤",
     leftOff: "짓다 만 것 · 다시 지으면 이어집니다",
     notYet: "적용된 뒤에 바꿀 수 있습니다",

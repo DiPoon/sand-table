@@ -2,7 +2,7 @@
 //! §9). 검사가 아니라 재는 도구다.
 //!
 //! `cargo run --release -p data --example duel [시드 수] [데이터 디렉토리] [대진 번호…]` (레포의
-//! 루트에서. 기본은 24, `data`, 모두)
+//! 루트에서. 기본은 20, `data`, 모두)
 //!
 //! 방침이 다른 둘은 시드마다 자리를 바꿔 두 판씩 한다. 승패는 규칙 그대로 [`State::outcome`]이
 //! 정한다: 1,200틱에 실제 집결량이 큰 쪽이다.
@@ -197,7 +197,7 @@ fn report(world: &World, name: &str, strategies: [Strategy; 2], seeds: usize) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let seeds = args.next().and_then(|n| n.parse().ok()).unwrap_or(24);
+    let seeds = args.next().and_then(|n| n.parse().ok()).unwrap_or(20);
     let dir = args.next().unwrap_or_else(|| "data".into());
     let world = data::load(Path::new(&dir), "duel").expect("데이터");
 

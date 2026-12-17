@@ -243,6 +243,7 @@ message Welcome {
   StaticData static = 3;
   MatchStatus status = 4;
   repeated Command pending_army_commands = 5; // Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
+  string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
 }
 
 message StaticData {
@@ -641,7 +642,9 @@ message MatchResult {
 
 message FactionResult {
   uint32 faction_id = 1;
-  int64 gathered = 2; // per tick at the end, thousandths of a product: what time-out decides by
+  // per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
+  // faction: what its remaining land would gather
+  int64 gathered = 2;
   uint32 lost = 3; // divisions destroyed
 }
 

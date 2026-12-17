@@ -68,14 +68,7 @@ impl State {
 /// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령과 완공이 거기 들어 있지 않기
 /// 때문이다.
 fn gathered_now(world: &World, state: &State) -> Vec<i64> {
-    // 점령이 끝난 뒤이므로, 남의 칸에 사단이 있으면 지키는 사단도 있다. 후퇴하며 지나는 사단은
-    // 교전이 아니다.
-    let mut embattled = vec![false; state.provinces.len()];
-    for d in state.divisions.iter().filter(|d| !d.retreating) {
-        if state.controller(d.location) != Some(d.faction) {
-            embattled[d.location.index()] = true;
-        }
-    }
+    let embattled = embattled(state);
     (0..world.factions.len())
         .map(FactionId::from_index)
         .map(|faction| {
@@ -83,6 +76,18 @@ fn gathered_now(world: &World, state: &State) -> Vec<i64> {
             economy::gathered(&world.rules.economy, &state.provinces, &reach, faction)
         })
         .collect()
+}
+
+/// 칸마다 적이 들어와 싸우고 있는가. 점령이 끝난 뒤에 부르므로, 남의 칸에 사단이 있으면 지키는
+/// 사단도 있다. 후퇴하며 지나는 사단은 교전이 아니다.
+fn embattled(state: &State) -> Vec<bool> {
+    let mut embattled = vec![false; state.provinces.len()];
+    for d in state.divisions.iter().filter(|d| !d.retreating) {
+        if state.controller(d.location) != Some(d.faction) {
+            embattled[d.location.index()] = true;
+        }
+    }
+    embattled
 }
 
 /// 땅을 모두 잃은 진영을 판에서 뺀다. 틱의 마지막에, 점령이 모두 끝난 뒤에 한 번 본다.
@@ -116,6 +121,16 @@ pub(crate) fn drop_out(
         division: d.id,
         location: d.location,
     }));
+    // 그 사단들만 싸우던 칸의 교전도 끝난다.
+    let embattled = embattled(state);
+    for (province, embattled) in state.provinces.iter_mut().zip(embattled) {
+        province.in_battle &= embattled;
+    }
+    for d in &mut state.divisions {
+        if !state.provinces[d.location.index()].in_battle {
+            d.role = None;
+        }
+    }
     for army in state.armies.iter_mut().filter(|a| a.faction == faction) {
         army.clear();
     }

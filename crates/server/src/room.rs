@@ -179,6 +179,8 @@ pub struct Room {
     engine: Engine,
     state: State,
     storage: Option<Storage>,
+    /// 어느 판인가([`match_key`]).
+    match_key: String,
     speeds: Vec<Duration>,
 
     phase: Phase,
@@ -246,6 +248,7 @@ impl Room {
             }
         };
         log_recovery(&id, &state, &notes);
+        let match_key = match_key(storage.as_ref())?;
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
         let resumed = state.tick > 0;
@@ -260,6 +263,7 @@ impl Room {
             engine,
             state,
             storage,
+            match_key,
             speeds,
             phase: match (over, resumed) {
                 (true, _) => Phase::Ended,
@@ -674,6 +678,7 @@ impl Room {
             faction,
             token,
             status: self.status(),
+            match_key: self.match_key.clone(),
             pending_army_commands: self
                 .queue
                 .iter()
@@ -704,6 +709,7 @@ impl Room {
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
+        self.match_key = match_key(self.storage.as_ref())?;
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
         self.paused = false;
@@ -853,6 +859,12 @@ fn new_token() -> String {
     // 서버를 돌리지 않는다(옛 Go 서버도 이 경우에 멈췄다).
     getrandom::fill(&mut raw).expect("운영체제의 난수를 읽을 수 있다");
     raw.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 판을 가리키는 이름. 화면이 새 판과 되감긴 같은 판을 가르는 데 쓴다. 기록이 없는 방의 판은
+/// 서버가 꺼지면 사라지므로 아무 이름이나 새로 만든다.
+fn match_key(storage: Option<&Storage>) -> Result<String, PersistError> {
+    storage.map_or_else(|| Ok(new_token()), Storage::match_key)
 }
 
 fn log_recovery(id: &str, state: &State, notes: &RecoveryNotes) {

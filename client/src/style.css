@@ -699,36 +699,31 @@ input {
 }
 
 /* A question before something that cannot be taken back */
-.confirm {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: grid;
-  place-items: center;
+.confirm::backdrop {
   background: rgba(12, 15, 19, 0.55);
 }
-.confirm[hidden],
 .result[hidden],
 .result [hidden] {
   display: none;
 }
-.confirm-card,
+.confirm,
 .result {
+  color: var(--text);
   padding: 18px 22px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
 }
-.confirm-card {
+.confirm {
   width: min(400px, calc(100% - 32px));
 }
-.confirm-card h2,
+.confirm h2,
 .result h2 {
   margin: 0 0 8px;
   font-size: 18px;
 }
-.confirm-card p {
+.confirm p {
   margin: 0 0 16px;
   word-break: keep-all;
 }

@@ -347,6 +347,9 @@ pub struct Welcome {
     /// Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
     #[prost(message, repeated, tag="5")]
     pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
+    /// opaque; another value = another match (a rematch), not the same one sent again
+    #[prost(string, tag="6")]
+    pub match_key: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaticData {
@@ -892,7 +895,8 @@ pub struct MatchResult {
 pub struct FactionResult {
     #[prost(uint32, tag="1")]
     pub faction_id: u32,
-    /// per tick at the end, thousandths of a product: what time-out decides by
+    /// per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
+    /// faction: what its remaining land would gather
     #[prost(int64, tag="2")]
     pub gathered: i64,
     /// divisions destroyed

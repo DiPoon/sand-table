@@ -18,7 +18,7 @@ import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
 import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
+import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
@@ -198,10 +198,11 @@ export class Game {
       show: (province) => this.showProvince(province),
     });
     this.setMode("political");
-    this.toasts = new Toasts(wrap);
+    this.toasts = new Toasts(wrap, this.canvas);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
     this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
     this.confirm = new Confirm(wrap);
+    this.cleanup.push(() => this.confirm.close());
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
@@ -256,17 +257,20 @@ export class Game {
       }
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
+        this.surrender = 0;
         this.resetStroke();
-        if (this.store.tick < this.lastTick) this.startOver();
+        if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
+        this.matchKey = this.store.matchKey;
         this.watch.reset();
       }
-      this.lastTick = this.store.tick;
       this.tell(this.watch.observe(this.store));
       this.syncPending();
       this.control = this.store.provinces.map((p) => p.controller);
       this.followUp();
       this.alertChanges();
     }
+    this.tellFallen();
+    this.confirm.update();
     this.updatePanel();
     this.updateChrome();
     this.updateArmies();
@@ -274,7 +278,25 @@ export class Game {
     this.requestDraw();
   }
 
-  private lastTick = 0;
+  /** The match of the last snapshot. */
+  private matchKey = "";
+  /** The defeats already told. */
+  private fallen: Status["defeats"] | null = null;
+  /** The surrender sent and not refused: once is enough. */
+  private surrender = 0;
+
+  /** With three sides or more the others play on when one falls. */
+  private tellFallen() {
+    const { status, static: st, factionId } = this.store;
+    if (!status) return;
+    const told = this.fallen;
+    this.fallen = status.defeats;
+    if (!told || told === status.defeats || status.phase !== MatchPhase.RUNNING) return;
+    for (const d of status.defeats) {
+      if (d.factionId === factionId || told.some((t) => t.factionId === d.factionId)) continue;
+      this.toasts.show(S.end.fell(st?.faction(d.factionId)?.name ?? "?", S.end.defeat[d.cause]), "info", 7000);
+    }
+  }
 
   /** The host opened a new match: nothing the player had in hand belongs to it. */
   private startOver() {
@@ -288,9 +310,21 @@ export class Game {
   }
 
   private askSurrender() {
-    this.confirm.ask(S.surrenderAsk, S.surrenderText, S.surrenderYes, () => {
-      if (!this.session.command({ case: "surrender", value: {} })) this.toasts.show(S.conn.closed, "error");
-      else if (this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
+    const canStill = () => {
+      const { status, factionId } = this.store;
+      return status?.phase === MatchPhase.RUNNING && !status.defeats.some((d) => d.factionId === factionId);
+    };
+    this.confirm.ask({
+      title: S.surrenderAsk,
+      text: () => (canStill() ? S.surrenderText : null),
+      yes: S.surrenderYes,
+      no: S.surrenderNo,
+      then: () => {
+        this.surrender = this.session.command({ case: "surrender", value: {} });
+        if (!this.surrender) this.toasts.show(S.conn.closed, "error");
+        else if (this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
+        this.updateChrome();
+      },
     });
   }
 
@@ -340,7 +374,18 @@ export class Game {
   private cancelJob(job: Job) {
     const cancel = () => this.sendWorks([{ case: "cancelWorks", value: { workIds: ids(job) } }]);
     if (job.works[0].kind !== WorkKind.RAISE || job.done < 1) return cancel();
-    this.confirm.ask(S.work.cancelRaiseAsk, S.work.cancelRaiseText(jobName(this.store, job), whole(job.done)), S.work.cancelRaiseYes, cancel);
+    const { building } = this.store;
+    this.confirm.ask({
+      title: S.work.cancelRaiseAsk,
+      // Null once it is ready or lost.
+      text: () => {
+        const [now] = building.jobs(this.store.works.filter((w) => ids(job).includes(w.id)));
+        return now ? S.work.cancelRaiseText(jobName(this.store, now), whole(now.done)) : null;
+      },
+      yes: S.work.cancelRaiseYes,
+      no: S.work.cancelRaiseNo,
+      then: cancel,
+    });
   }
 
   private sendWorks(cmds: WorksCommand[]) {
@@ -407,7 +452,7 @@ export class Game {
     const { building } = this.store;
     if (this.buildTool === "raise") {
       const at = site.at(-1)!;
-      if (!building.raisingHubs().includes(at)) return this.warn(S.work.raiseElsewhere);
+      if (!building.raisingHubs().includes(at)) return this.warn(this.raiseFault(at));
       this.panel.raiseInto(this.raiseInto);
       this.setBuildTool(null);
       this.hl.province = at;
@@ -439,6 +484,12 @@ export class Game {
     return this.buildTool === "factory" ? WorkKind.FACTORY : WorkKind.HUB;
   }
 
+  /** Why no division can be raised here: no hub, or one that stands still in a battle. */
+  private raiseFault(province: number): string {
+    const p = this.store.provinces[province];
+    return p?.own && p.hub > 0 ? S.reject[RejectReason.NO_HUB] : S.work.raiseElsewhere;
+  }
+
   private siteFault(province: number): string {
     return this.store.building.route([province]) ? S.work.noHigher : S.work.notHere;
   }
@@ -455,7 +506,7 @@ export class Game {
       const last = site.at(-1) ?? -1;
       const hub = this.hl.offered.includes(last);
       if (last >= 0) this.hl.site = { cells: [last], route: [], invalid: !hub };
-      return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? S.work.raiseElsewhere : S.work.toolHint.raise, invalid: last >= 0 && !hub };
+      return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? this.raiseFault(last) : S.work.toolHint.raise, invalid: last >= 0 && !hub };
     }
     // A long stroke can cost more than the player meant to give.
     const costly = (cost: number) => site.length > 1 && cost > this.store.stockpile().stock / 2;
@@ -902,7 +953,7 @@ export class Game {
   }
 
   private updateChrome() {
-    this.topbar.update(this.store, this.conn);
+    this.topbar.update(this.store, this.conn, this.surrender > 0);
     this.lobby.update(this.store);
     this.result.update(this.store);
     this.banner.hidden = !this.lost;
@@ -1052,6 +1103,11 @@ export class Game {
     this.syncPending();
     this.requestDraw();
     const name = p ? this.store.division(p.division)?.name : undefined;
+    if (r.clientSeq === this.surrender) {
+      this.surrender = 0;
+      this.updateChrome();
+      if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
+    }
     const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS) : (S.reject[r.reason] ?? S.reject[0]);
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");

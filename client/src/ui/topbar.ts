@@ -86,7 +86,7 @@ export class TopBar {
     });
   }
 
-  update(store: Store, conn: ConnState) {
+  update(store: Store, conn: ConnState, surrendered: boolean) {
     const st = store.static;
     const status = store.status;
     const mine = st?.faction(store.factionId);
@@ -119,7 +119,7 @@ export class TopBar {
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);
     this.surrender.hidden = !running || !!out;
-    this.surrender.disabled = conn !== "open";
+    this.surrender.disabled = conn !== "open" || surrendered;
     const paused = !!status?.paused;
     this.pause.dataset.paused = String(paused);
     this.pause.textContent = paused ? S.resume : S.pause;

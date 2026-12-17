@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, pause, resume } from "./army-match";
+import { advance, join, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
 
@@ -12,6 +12,28 @@ async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);
   await page.screenshot({ path: `test-results/screens/news-${name}.png` });
 }
+
+/** How many solid blocks of this size and colour the map shows: a railway may have the colour, but not the width. */
+async function painted(page: Page, [r, g, b]: readonly number[], w: number, h: number) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  return page.evaluate(([r, g, b, w, h]) => {
+    const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+    const { data } = map.getContext("2d")!.getImageData(0, 0, map.width, map.height);
+    // For each pixel, the side-by-side run that ends there, and how many rows above have runs as long.
+    const rows = new Array<number>(map.width).fill(0);
+    let blocks = 0;
+    for (let y = 0, i = 0; y < map.height; y++) {
+      for (let x = 0, run = 0; x < map.width; x++, i += 4) {
+        run = data[i] === r && data[i + 1] === g && data[i + 2] === b ? run + 1 : 0;
+        rows[x] = run >= w ? rows[x] + 1 : 0;
+        if (rows[x] === h) blocks++;
+      }
+    }
+    return blocks;
+  }, [r, g, b, w, h]);
+}
+const FACTORY = [0x3d, 0x3a, 0x52] as const;
+const DRY = [0xe2, 0x57, 0x1e] as const;
 
 /** Screen position of a province, from a rule run in the page. */
 async function pick(page: Page, which: "capital" | "hub" | "bare") {
@@ -45,9 +67,35 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   const tool = (name: string) => a.locator(".build-tool", { hasText: name });
   const toast = (text: string) => a.locator(".toast.link", { hasText: text });
 
+  await test.step("the tools say when it is late or dear", async () => {
+    await a.locator('.mapmodes button[data-mode="economy"]').click();
+    // Factories pay back in 84 days, and the match lasts 50.
+    await expect(tool("생산 시설").locator(".worth")).toHaveClass(/late/);
+    await expect(tool("허브").locator(".worth")).not.toHaveClass(/late/);
+    await tool("생산 시설").click();
+    const { half, cells } = await a.evaluate(() => ({
+      half: window.sandtable.store.stockpile().stock / 2,
+      cells: window.sandtable.store.provinces.flatMap((p, id) => (p.own && !p.factory ? [id] : [])),
+    }));
+    // The preview for strokes over more and more provinces, without drawing each by hand.
+    const hint = (n: number) => a.evaluate((site) => {
+      const g = window.sandtable as unknown as { site: object | null; showPreview(): void };
+      g.site = { cells: site, last: { x: 0, y: 0 }, shift: false, from: null };
+      g.showPreview();
+      g.site = null;
+      return document.querySelector(".hint")!.className;
+    }, cells.slice(0, n));
+    const dear = Math.floor(half / 4000) + 1;
+    expect(await hint(dear - 1)).not.toContain("costly");
+    expect(await hint(dear)).toContain("costly");
+    await a.keyboard.press("Escape");
+  });
+
   await test.step("the tool shows the hubs, and the corps that was selected comes first", async () => {
     await a.keyboard.press("2");
     await a.locator('.mapmodes button[data-mode="economy"]').click();
+    expect(await painted(a, FACTORY, 2, 2), "small marks at the first zoom").toBeGreaterThan(10);
+    expect(await painted(a, DRY, 12, 3)).toBe(0);
     await tool("사단 창설").click();
     const hub = await pick(a, "hub");
     const bare = await pick(a, "bare");
@@ -106,6 +154,56 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     expect(raised).toBe(31);
   });
 
+  await test.step("a notice does not stand between the hand and the map", async () => {
+    await a.keyboard.press("Escape");
+    const middle = async () => {
+      const box = (await toast("알림알림").boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const notice = async () => {
+      await a.evaluate(() => {
+        const g = window.sandtable as unknown as { toasts: { show(text: string, kind: string, ms: number, open: object): void }; went: number };
+        g.went ??= 0;
+        g.toasts.show("알림".repeat(12), "info", 60_000, { hint: "", go: () => g.went++ });
+      });
+      return middle();
+    };
+    const went = () => a.evaluate(() => (window.sandtable as unknown as { went: number }).went);
+    const mark = () => a.evaluate(() => window.sandtable.screenOf(0)!);
+
+    await a.keyboard.press("1");
+    const p = await notice();
+    const before = await mark();
+    await a.mouse.move(p.x, p.y);
+    await a.mouse.down();
+    await a.mouse.move(p.x + 30, p.y, { steps: 3 });
+    await a.mouse.move(p.x + 60, p.y, { steps: 3 });
+    await a.mouse.up();
+    expect((await mark()).x - before.x).toBeCloseTo(60, 0);
+    await a.mouse.wheel(0, -100);
+    await expect.poll(async () => (await mark()).x - before.x).not.toBeCloseTo(60, 0);
+
+    const orders = () => a.evaluate(() => window.sandtable.ordersOf(window.sandtable.army)!.destination);
+    const aim = await orders();
+    await a.mouse.click(p.x, p.y, { button: "right" });
+    await expect.poll(orders).not.toBe(aim);
+
+    await a.locator('.mapmodes button[data-mode="economy"]').click();
+    await tool("생산 시설").click();
+    const q = await middle(); // the bar of the corps has gone, and the map is larger
+    await a.mouse.move(q.x, q.y);
+    await a.mouse.down();
+    await a.mouse.move(q.x + 30, q.y, { steps: 3 });
+    expect(await a.evaluate(() => (window.sandtable as unknown as { site: unknown }).site)).not.toBeNull();
+    await a.keyboard.press("Escape");
+    await a.mouse.up();
+    expect(await went()).toBe(0);
+    await toast("알림알림").click();
+    expect(await went()).toBe(1);
+    await expect(toast("알림알림")).toHaveCount(0);
+    await a.keyboard.press("Escape");
+  });
+
   await test.step("a division given up is asked for, with what is lost", async () => {
     const hub = await pick(a, "hub");
     await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
@@ -114,8 +212,14 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     const cancel = a.getByRole("button", { name: "그만 만듭니다" });
     await cancel.click();
     await expect(a.locator(".confirm")).toContainText(/생산품 [\d,]+이\(가\) 사라집니다/);
+    // It follows what is spent while it asks.
+    const spent = await a.locator(".confirm p").textContent();
+    await a.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
+    await expect(a.locator(".confirm p")).not.toHaveText(spent!);
+    await a.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: true } }));
+    await settled(a);
     await shot(a, "4-cancel");
-    await a.getByRole("button", { name: "그만두기" }).click();
+    await a.getByRole("button", { name: "계속 만듭니다" }).click();
     expect(await a.evaluate(() => window.sandtable.store.works.length)).toBe(1);
     await cancel.click();
     await a.locator(".confirm .danger").click();
@@ -137,6 +241,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await pause(a);
     await expect(a.locator(".claim", { hasText: "사단 창설" }).locator(".claim-received")).toHaveText(/^\+[1-9]\d*\/시간$/);
     await shot(a, "5-dry");
+    expect(await painted(a, DRY, 12, 3), "the bars of empty hubs").toBeGreaterThan(0);
     await advance(a, 60);
     await expect(toast("허브의 재고가 바닥났습니다")).toHaveCount(1);
   });
