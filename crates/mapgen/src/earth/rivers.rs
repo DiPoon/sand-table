@@ -16,7 +16,7 @@ use crate::map::{Edge, River};
 const LARGE_RANK: i64 = 5;
 /// 이 등급까지의 강을 그린다.
 const SMALL_RANK: i64 = 8;
-/// 이름이 같은 구간을 모두 합친 길이가 이보다 짧은 강은 그리지 않는다(실제 km).
+/// 작은 강은, 이름이 같은 구간을 모두 합친 길이가 이보다 짧으면 그리지 않는다(실제 km).
 const SHORTEST: i64 = 250;
 /// 중심선에서 간격의 이만큼(100분의 몇)보다 먼 변에는 강을 붙이지 않는다. 큰 호수를 건너는
 /// 중심선이 호숫가를 돌지 않게 한다.
@@ -38,14 +38,12 @@ pub(crate) fn rivers(geo: &Geography, geometry: &MapGeometry, edges: &mut [Edge]
     let stray = i64::from(geometry.spacing) * SUBUNITS * STRAY_PERCENT / 100;
     for stream in &geo.rivers {
         let (rank, name) = (stream.0, stream.1.as_str());
-        if rank > SMALL_RANK || (name.is_empty() && rank > LARGE_RANK) || length_of[name] < SHORTEST
-        {
-            continue;
-        }
         let size = if rank <= LARGE_RANK {
             River::Large
-        } else {
+        } else if rank <= SMALL_RANK && !name.is_empty() && length_of[name] >= SHORTEST {
             River::Small
+        } else {
+            continue;
         };
         let line = fine(geo.setup.scale, &points(&stream.2));
         for side in route(&sides, &spots, &line) {

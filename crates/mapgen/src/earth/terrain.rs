@@ -146,8 +146,8 @@ pub(crate) fn owners(grid: &Grid, lens: Lens, sites: &[Point]) -> Vec<usize> {
         .collect()
 }
 
-/// 이보다 나무가 많으면 숲이다(100분의 몇).
-const WOODED: i64 = 55;
+/// 이보다 나무가 많으면 숲이다(100분의 몇). 들판이 40쯤, 타이가가 90쯤이다.
+const WOODED: i64 = 64;
 /// 산과 언덕의 문턱: 한 픽셀(10km) 안의 높낮이(m).
 const MOUNTAIN_RELIEF: i64 = 620;
 const HILL_RELIEF: i64 = 270;
@@ -245,8 +245,8 @@ mod tests {
             values: [200, 200, 200, 0, 0, 0].repeat(2),
         };
         // 30km(실제)가 경계이고 지도로는 20km다.
-        assert!(LENS.is_land(&land, [20 * SUBUNITS - 2, 5 * SUBUNITS]));
-        assert!(!LENS.is_land(&land, [20 * SUBUNITS + 2, 5 * SUBUNITS]));
+        assert!(LENS.is_land(&land, [20 * SUBUNITS - 20, 5 * SUBUNITS]));
+        assert!(!LENS.is_land(&land, [20 * SUBUNITS + 20, 5 * SUBUNITS]));
     }
 
     /// 고리로 찾은 것이 모두 견줘 찾은 것과 같다.

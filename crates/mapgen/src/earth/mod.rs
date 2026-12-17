@@ -9,7 +9,8 @@
 //!
 //! ## 읽는 순서
 //!
-//! `files.rs`(자료) → [`generate`](이 파일) → `place.rs`(자리와 칸) → `terrain.rs`(지형) →
+//! `files.rs`(자료) → [`generate`](이 파일) → `place.rs`(자리와 칸)와
+//! `gaps.rs`(좁은 바다와 좁은 땅) → `terrain.rs`(지형) →
 //! `coast.rs`(해안의 모양) → `rivers.rs` → `settle.rs`(나라, 이름, 시설) → `supply.rs`(허브와
 //! 철도) → `corps.rs`(처음 사단).
 
@@ -21,6 +22,7 @@ use crate::{GenerateError, Options, Rules, land};
 mod coast;
 mod corps;
 mod files;
+mod gaps;
 mod place;
 mod rivers;
 mod settle;
@@ -56,7 +58,9 @@ pub fn generate(
     rivers::rivers(geo, &places.cells.geometry, &mut edges);
     // 해협은 땅이 이어진 것으로 보이지 않게 큰 강으로 표시한다.
     for &(a, b) in &places.straits {
-        let strait = edges.iter_mut().find(|e| (e.a, e.b) == (a, b));
+        let strait = edges
+            .iter_mut()
+            .find(|e| (e.a, e.b) == (a.min(b), a.max(b)));
         let strait = strait.ok_or_else(|| {
             GenerateError::Geometry("the two sides of a strait do not touch".into())
         })?;
@@ -74,9 +78,9 @@ pub fn generate(
     let size = [places.width, places.height];
     let mut map = Map::new(&options, &places.sites, size, &terrain, places.cells, edges);
     map.geo = Some(geo.name.clone());
-    settle::settle(geo, &places.owner, &mut map)?;
-    supply::supply(&mut map, rules);
-    corps::corps(geo, &mut map)?;
+    let city_cells = settle::settle(geo, &places.owner, &places.straits, &mut map)?;
+    supply::supply(&mut map);
+    corps::corps(geo, &city_cells, &mut map)?;
     Ok(map)
 }
 

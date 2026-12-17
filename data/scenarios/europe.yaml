@@ -10,22 +10,27 @@ factions:
     capital: p0017
     provinces:
       [p0001, p0017, p0018, p0019, p0020, p0021, p0022, p0023, p0024, p0025, p0026, p0144, p0153, p0161,
-       p0163, p0167, p0187, p0192, p0197, p0200, p0214, p0221, p0245, p0262, p0263, p0273, p0278, p0283,
-       p0304, p0316, p0322, p0345, p0360, p0367, p0374, p0382, p0386, p0390, p0403, p0431, p0439, p0460,
-       p0467, p0502, p0518, p0519, p0523, p0564, p0572, p0583, p0598, p0611, p0633, p0640, p0664, p0681,
-       p0748, p0752, p0759, p0876, p0938, p0945, p0948, p0999, p1021, p1024, p1041, p1067, p1072, p1099,
-       p1105, p1113, p1131, p1143, p1166, p1178, p1187, p1190, p1207, p1217, p1231, p1241, p1248, p1256,
-       p1303, p1312, p1314, p1327, p1331, p1337, p1339, p1359, p1364, p1369, p1370, p1372, p1377, p1395,
-       p1406, p1413, p1434, p1445, p1466, p1479, p1553, p1562, p1564, p1602, p1603, p1615, p1663, p1684,
-       p1710, p1718, p1723, p1737, p1762, p1797, p1832, p1839, p1860, p1865, p1869, p1888, p1899, p1910,
-       p1911, p1931, p1954, p1955, p1959, p1996, p2027, p2030, p2070, p2085, p2089, p2090, p2101, p2108,
-       p2112, p2131, p2148, p2153, p2156, p2169, p2178, p2181, p2183, p2209, p2221, p2278, p2280, p2310,
-       p2320, p2328, p2329, p2331, p2335, p2340, p2348, p2367, p2380, p2390, p2393, p2397, p2420, p2428,
-       p2472, p2477, p2495, p2504, p2532, p2555, p2560, p2574, p2603, p2604, p2641, p2665, p2668, p2680,
-       p2683, p2691, p2737, p2760, p2781, p2809, p2818, p2858, p2876, p2928, p2956, p2962, p2967, p3018,
-       p3020, p3034, p3053, p3073, p3109, p3113, p3155, p3156, p3160, p3162, p3179, p3180, p3183, p3189,
-       p3193, p3194, p3197, p3199, p3204, p3225, p3249, p3250, p3268, p3277, p5061, p5065, p5095, p5112,
-       p5121, p5124]
+       p0163, p0167, p0169, p0179, p0184, p0187, p0189, p0192, p0197, p0200, p0210, p0214, p0221, p0245,
+       p0249, p0257, p0262, p0263, p0273, p0278, p0280, p0283, p0304, p0316, p0322, p0345, p0360, p0365,
+       p0367, p0374, p0382, p0386, p0390, p0403, p0414, p0431, p0439, p0460, p0467, p0502, p0503, p0507,
+       p0518, p0519, p0523, p0524, p0557, p0564, p0572, p0578, p0583, p0598, p0611, p0614, p0633, p0640,
+       p0641, p0650, p0664, p0669, p0681, p0697, p0702, p0730, p0748, p0752, p0759, p0797, p0809, p0834,
+       p0862, p0868, p0876, p0884, p0919, p0938, p0945, p0946, p0948, p0999, p1021, p1024, p1025, p1041,
+       p1067, p1072, p1099, p1102, p1105, p1113, p1115, p1131, p1137, p1143, p1155, p1166, p1167, p1178,
+       p1181, p1187, p1190, p1207, p1217, p1225, p1228, p1231, p1241, p1248, p1256, p1303, p1312, p1314,
+       p1327, p1331, p1333, p1337, p1339, p1359, p1364, p1369, p1370, p1372, p1377, p1395, p1406, p1413,
+       p1434, p1445, p1466, p1472, p1478, p1479, p1534, p1553, p1562, p1564, p1602, p1603, p1615, p1663,
+       p1684, p1710, p1718, p1723, p1737, p1748, p1761, p1762, p1784, p1797, p1803, p1832, p1839, p1860,
+       p1865, p1869, p1876, p1888, p1899, p1910, p1911, p1914, p1931, p1933, p1954, p1955, p1959, p1996,
+       p2027, p2030, p2053, p2070, p2085, p2089, p2090, p2093, p2101, p2107, p2108, p2112, p2114, p2125,
+       p2131, p2136, p2137, p2148, p2153, p2156, p2170, p2179, p2182, p2184, p2195, p2210, p2214, p2222,
+       p2279, p2281, p2310, p2311, p2321, p2329, p2330, p2332, p2336, p2341, p2348, p2349, p2368, p2381,
+       p2391, p2394, p2398, p2421, p2429, p2473, p2478, p2496, p2505, p2509, p2533, p2556, p2561, p2575,
+       p2601, p2603, p2604, p2605, p2610, p2642, p2664, p2666, p2669, p2681, p2684, p2692, p2722, p2738,
+       p2749, p2761, p2782, p2798, p2810, p2819, p2859, p2877, p2897, p2929, p2945, p2957, p2963, p2968,
+       p3011, p3018, p3020, p3024, p3034, p3039, p3053, p3073, p3087, p3101, p3109, p3113, p3135, p3155,
+       p3156, p3160, p3162, p3179, p3180, p3183, p3189, p3193, p3194, p3197, p3199, p3204, p3225, p3249,
+       p3250, p3256, p3257, p3260, p3268, p3277, p3288, p5061, p5065, p5069, p5095, p5112, p5121, p5124]
   - id: danube
     name: "도나우·발칸"
     capital: p0027
@@ -40,9 +45,9 @@ factions:
        p1489, p1543, p1566, p1597, p1600, p1677, p1682, p1697, p1701, p1720, p1722, p1759, p1766, p1771,
        p1785, p1820, p1843, p1848, p1872, p1893, p1900, p1907, p1932, p1942, p1967, p1977, p1994, p2009,
        p2020, p2021, p2025, p2049, p2054, p2064, p2084, p2088, p2094, p2098, p2100, p2102, p2103, p2158,
-       p2176, p2285, p2373, p2388, p2402, p2483, p2488, p2490, p2545, p2565, p2584, p2607, p2614, p2642,
-       p2645, p2660, p2666, p2673, p2676, p2693, p2695, p2700, p2707, p2708, p2711, p2758, p2783, p2834,
-       p2856, p2861, p2872, p2873, p2878, p2940, p2952, p2961, p3007, p3016, p3022, p3057, p3065, p3082,
+       p2177, p2286, p2374, p2389, p2403, p2484, p2489, p2491, p2546, p2566, p2585, p2608, p2615, p2643,
+       p2646, p2661, p2667, p2674, p2677, p2694, p2696, p2701, p2708, p2709, p2712, p2759, p2784, p2835,
+       p2857, p2862, p2873, p2874, p2879, p2941, p2953, p2962, p3007, p3016, p3022, p3057, p3065, p3082,
        p3096, p3104, p3105, p3124, p3136, p3140, p3153, p3159, p3184, p3190, p3208, p3237, p3253, p3266,
        p3273, p3292, p3296, p5056, p5062, p5075, p5092, p5096, p5113, p5123, p5132, p5133]
   - id: france
@@ -72,18 +77,18 @@ factions:
        p1760, p1768, p1790, p1795, p1800, p1807, p1810, p1813, p1841, p1844, p1849, p1853, p1854, p1856,
        p1858, p1863, p1874, p1877, p1880, p1889, p1891, p1896, p1916, p1918, p1922, p1924, p1925, p1928,
        p1929, p1962, p1965, p1984, p1986, p1998, p2004, p2013, p2015, p2016, p2023, p2029, p2043, p2065,
-       p2066, p2072, p2073, p2095, p2106, p2115, p2119, p2123, p2165, p2166, p2168, p2172, p2185, p2196,
-       p2198, p2205, p2207, p2218, p2225, p2239, p2243, p2247, p2251, p2253, p2256, p2259, p2263, p2272,
-       p2273, p2276, p2277, p2279, p2286, p2293, p2297, p2301, p2303, p2307, p2311, p2313, p2319, p2322,
-       p2325, p2327, p2332, p2334, p2336, p2338, p2344, p2345, p2351, p2355, p2358, p2359, p2360, p2361,
-       p2378, p2379, p2381, p2395, p2401, p2404, p2410, p2415, p2422, p2423, p2426, p2435, p2442, p2455,
-       p2463, p2465, p2467, p2474, p2478, p2479, p2485, p2494, p2498, p2501, p2507, p2511, p2521, p2522,
-       p2549, p2552, p2556, p2561, p2563, p2566, p2567, p2571, p2581, p2585, p2586, p2593, p2598, p2599,
-       p2611, p2612, p2618, p2623, p2626, p2634, p2658, p2659, p2661, p2681, p2682, p2689, p2694, p2702,
-       p2705, p2720, p2726, p2727, p2757, p2759, p2771, p2774, p2778, p2788, p2793, p2801, p2803, p2804,
-       p2805, p2806, p2808, p2816, p2822, p2824, p2829, p2832, p2833, p2838, p2843, p2845, p2849, p2850,
-       p2852, p2862, p2891, p2892, p2894, p2906, p2907, p2910, p2913, p2915, p2916, p2919, p2922, p2935,
-       p2943, p2948, p2949, p2960, p2963, p2964, p2966, p2969, p2971, p2976, p2986, p2989, p3000, p3004,
+       p2066, p2072, p2073, p2095, p2106, p2115, p2119, p2123, p2165, p2166, p2168, p2173, p2186, p2197,
+       p2199, p2206, p2208, p2219, p2226, p2240, p2244, p2248, p2252, p2254, p2257, p2260, p2264, p2273,
+       p2274, p2277, p2278, p2280, p2287, p2294, p2298, p2302, p2304, p2308, p2312, p2314, p2320, p2323,
+       p2326, p2328, p2333, p2335, p2337, p2339, p2345, p2346, p2352, p2356, p2359, p2360, p2361, p2362,
+       p2379, p2380, p2382, p2396, p2402, p2405, p2411, p2416, p2423, p2424, p2427, p2436, p2443, p2456,
+       p2464, p2466, p2468, p2475, p2479, p2480, p2486, p2495, p2499, p2502, p2508, p2512, p2522, p2523,
+       p2550, p2553, p2557, p2562, p2564, p2567, p2568, p2572, p2582, p2586, p2587, p2594, p2599, p2600,
+       p2612, p2613, p2619, p2624, p2627, p2635, p2659, p2660, p2662, p2682, p2683, p2690, p2695, p2703,
+       p2706, p2721, p2727, p2728, p2758, p2760, p2772, p2775, p2779, p2789, p2794, p2802, p2804, p2805,
+       p2806, p2807, p2809, p2817, p2823, p2825, p2830, p2833, p2834, p2839, p2844, p2846, p2850, p2851,
+       p2853, p2863, p2892, p2893, p2895, p2907, p2908, p2911, p2914, p2916, p2917, p2920, p2923, p2936,
+       p2944, p2949, p2950, p2961, p2964, p2965, p2967, p2970, p2972, p2977, p2987, p2990, p3001, p3004,
        p3006, p3010, p3012, p3014, p3015, p3025, p3031, p3036, p3043, p3047, p3060, p3067, p3081, p3085,
        p3091, p3092, p3093, p3094, p3107, p3115, p3116, p3117, p3118, p3119, p3120, p3127, p3146, p3147,
        p3150, p3158, p3169, p3171, p3195, p3196, p3200, p3201, p3209, p3215, p3219, p3238, p3242, p3244,
@@ -96,8 +101,8 @@ factions:
        p0493, p0536, p0552, p0617, p0672, p0713, p0744, p0754, p0790, p0815, p0857, p0860, p0883, p0906,
        p1010, p1051, p1069, p1070, p1078, p1132, p1146, p1151, p1211, p1246, p1352, p1411, p1433, p1503,
        p1542, p1572, p1583, p1628, p1649, p1686, p1796, p1822, p1885, p1908, p1934, p1979, p2057, p2068,
-       p2138, p2154, p2195, p2270, p2316, p2443, p2459, p2510, p2515, p2516, p2619, p2644, p2646, p2654,
-       p2697, p2742, p2756, p2881, p2980, p2992, p3017, p3068, p3223, p3298, p5068, p5111, p5130, p5142]
+       p2138, p2154, p2196, p2271, p2317, p2444, p2460, p2511, p2516, p2517, p2620, p2645, p2647, p2655,
+       p2698, p2743, p2757, p2882, p2981, p2993, p3017, p3068, p3223, p3298, p5068, p5111, p5130, p5142]
   - id: iberia
     name: "이베리아"
     capital: p0058
@@ -107,9 +112,9 @@ factions:
        p0811, p0825, p0852, p0866, p0878, p0890, p0908, p0968, p0992, p1023, p1108, p1122, p1126, p1140,
        p1223, p1230, p1272, p1299, p1302, p1315, p1343, p1373, p1422, p1453, p1495, p1502, p1549, p1576,
        p1635, p1655, p1657, p1690, p1707, p1712, p1728, p1735, p1884, p1898, p1917, p1923, p1927, p1938,
-       p1953, p1971, p2006, p2033, p2046, p2143, p2173, p2187, p2188, p2236, p2245, p2258, p2288, p2290,
-       p2296, p2387, p2399, p2406, p2444, p2460, p2464, p2486, p2512, p2520, p2595, p2596, p2670, p2716,
-       p2728, p2749, p2770, p2920, p2932, p2955, p2977, p2998, p3033, p3041, p3045, p3168, p3174, p3265,
+       p1953, p1971, p2006, p2033, p2046, p2143, p2174, p2188, p2189, p2237, p2246, p2259, p2289, p2291,
+       p2297, p2388, p2400, p2407, p2445, p2461, p2465, p2487, p2513, p2521, p2596, p2597, p2671, p2717,
+       p2729, p2750, p2771, p2921, p2933, p2956, p2978, p2999, p3033, p3041, p3045, p3168, p3174, p3265,
        p3274, p3282, p3294]
   - id: italy
     name: "이탈리아"
@@ -122,10 +127,10 @@ factions:
        p1106, p1124, p1161, p1176, p1189, p1226, p1232, p1236, p1264, p1269, p1271, p1282, p1285, p1330,
        p1345, p1356, p1381, p1385, p1391, p1424, p1448, p1463, p1473, p1555, p1570, p1578, p1579, p1592,
        p1612, p1617, p1627, p1646, p1662, p1740, p1756, p1792, p1798, p1828, p1867, p1882, p1906, p1969,
-       p1975, p1995, p2037, p2045, p2086, p2099, p2110, p2126, p2132, p2200, p2219, p2224, p2231, p2255,
-       p2261, p2287, p2312, p2315, p2365, p2374, p2377, p2391, p2398, p2408, p2411, p2493, p2517, p2518,
-       p2519, p2524, p2529, p2533, p2579, p2583, p2591, p2601, p2625, p2671, p2686, p2687, p2703, p2723,
-       p2784, p2798, p2828, p2840, p2859, p2869, p2870, p2877, p2988, p3002, p3026, p3064, p3075, p3098,
+       p1975, p1995, p2037, p2045, p2086, p2099, p2110, p2126, p2132, p2169, p2201, p2220, p2225, p2232,
+       p2256, p2262, p2288, p2313, p2316, p2366, p2375, p2378, p2392, p2399, p2409, p2412, p2494, p2518,
+       p2519, p2520, p2525, p2530, p2534, p2580, p2584, p2592, p2602, p2626, p2672, p2687, p2688, p2704,
+       p2724, p2785, p2799, p2829, p2841, p2860, p2870, p2871, p2878, p2989, p3026, p3064, p3075, p3098,
        p3132, p3181, p3198, p3220, p3230, p3234, p3236, p5059]
   - id: nordic
     name: "북유럽"
@@ -140,13 +145,13 @@ factions:
        p1323, p1332, p1354, p1360, p1363, p1378, p1384, p1394, p1399, p1401, p1412, p1418, p1419, p1483,
        p1561, p1594, p1606, p1624, p1626, p1637, p1652, p1660, p1687, p1702, p1711, p1744, p1769, p1774,
        p1776, p1777, p1802, p1817, p1818, p1821, p1850, p1881, p1947, p1949, p1951, p1985, p1989, p2005,
-       p2008, p2019, p2031, p2048, p2052, p2055, p2056, p2069, p2130, p2145, p2159, p2162, p2179, p2199,
-       p2202, p2204, p2210, p2222, p2249, p2257, p2267, p2271, p2274, p2281, p2283, p2284, p2295, p2302,
-       p2306, p2323, p2341, p2366, p2394, p2437, p2439, p2457, p2461, p2475, p2482, p2523, p2528, p2546,
-       p2562, p2564, p2589, p2592, p2606, p2622, p2639, p2656, p2662, p2684, p2685, p2690, p2692, p2699,
-       p2701, p2717, p2745, p2747, p2755, p2761, p2766, p2767, p2773, p2799, p2810, p2815, p2817, p2831,
-       p2835, p2841, p2848, p2882, p2884, p2905, p2924, p2941, p2942, p2950, p2954, p2974, p2979, p2985,
-       p2996, p3003, p3021, p3042, p3046, p3049, p3102, p3112, p3148, p3157, p3165, p3166, p3182, p3188,
+       p2008, p2019, p2031, p2048, p2052, p2055, p2056, p2069, p2130, p2145, p2159, p2162, p2180, p2200,
+       p2203, p2205, p2211, p2223, p2250, p2258, p2268, p2272, p2275, p2282, p2284, p2285, p2296, p2303,
+       p2307, p2324, p2342, p2367, p2395, p2438, p2440, p2458, p2462, p2476, p2483, p2524, p2529, p2547,
+       p2563, p2565, p2590, p2593, p2607, p2623, p2640, p2657, p2663, p2685, p2686, p2691, p2693, p2700,
+       p2702, p2718, p2746, p2748, p2756, p2762, p2767, p2768, p2774, p2800, p2811, p2816, p2818, p2832,
+       p2836, p2842, p2849, p2883, p2885, p2906, p2925, p2942, p2943, p2951, p2955, p2975, p2980, p2986,
+       p2997, p3003, p3021, p3042, p3046, p3049, p3102, p3112, p3148, p3157, p3165, p3166, p3182, p3188,
        p3205, p3210, p3231, p3235, p3262, p3272, p3285, p3286, p4895, p4896, p4897, p4898, p5060, p5071,
        p5072, p5122, p5131, p5143, p5146]
   - id: poland
@@ -157,9 +162,9 @@ factions:
        p0491, p0509, p0565, p0567, p0568, p0584, p0591, p0625, p0628, p0674, p0682, p0698, p0719, p0739,
        p0757, p0799, p0841, p0889, p0962, p0988, p0990, p1005, p1134, p1159, p1162, p1183, p1290, p1342,
        p1365, p1450, p1490, p1501, p1511, p1535, p1539, p1591, p1619, p1706, p1726, p1739, p1786, p1791,
-       p1815, p1892, p1952, p1968, p1991, p1992, p1997, p2078, p2105, p2144, p2146, p2177, p2180, p2182,
-       p2193, p2206, p2228, p2264, p2275, p2324, p2389, p2433, p2471, p2480, p2491, p2530, p2551, p2631,
-       p2648, p2696, p2729, p2782, p2786, p2807, p2874, p2887, p2903, p2908, p2938, p2957, p2994, p3239,
+       p1815, p1892, p1952, p1968, p1991, p1992, p1997, p2078, p2105, p2144, p2146, p2178, p2181, p2183,
+       p2194, p2207, p2229, p2265, p2276, p2325, p2390, p2434, p2472, p2481, p2492, p2531, p2552, p2632,
+       p2649, p2697, p2730, p2783, p2787, p2808, p2875, p2888, p2904, p2909, p2939, p2958, p2995, p3239,
        p5057, p5101, p5109]
   - id: soviet
     name: "소련"
@@ -222,29 +227,29 @@ factions:
        p2017, p2018, p2022, p2024, p2026, p2028, p2032, p2034, p2038, p2039, p2040, p2042, p2044, p2047,
        p2050, p2051, p2058, p2060, p2061, p2062, p2063, p2067, p2071, p2074, p2075, p2076, p2077, p2079,
        p2080, p2082, p2083, p2091, p2096, p2097, p2113, p2116, p2117, p2118, p2121, p2122, p2127, p2128,
-       p2133, p2134, p2135, p2140, p2142, p2149, p2150, p2151, p2152, p2155, p2157, p2160, p2164, p2170,
-       p2171, p2175, p2184, p2186, p2190, p2191, p2192, p2197, p2201, p2203, p2211, p2212, p2215, p2217,
-       p2220, p2223, p2226, p2227, p2229, p2230, p2232, p2233, p2234, p2235, p2237, p2238, p2240, p2242,
-       p2244, p2248, p2250, p2252, p2260, p2262, p2265, p2266, p2268, p2269, p2282, p2289, p2291, p2292,
-       p2294, p2298, p2299, p2305, p2308, p2314, p2317, p2318, p2326, p2330, p2333, p2337, p2339, p2342,
-       p2343, p2346, p2349, p2350, p2352, p2353, p2354, p2356, p2357, p2362, p2363, p2364, p2368, p2369,
-       p2370, p2371, p2372, p2375, p2382, p2384, p2386, p2396, p2400, p2403, p2405, p2407, p2409, p2414,
-       p2418, p2419, p2421, p2425, p2427, p2429, p2431, p2432, p2434, p2436, p2438, p2441, p2445, p2446,
-       p2447, p2448, p2449, p2451, p2452, p2453, p2454, p2456, p2458, p2462, p2466, p2468, p2469, p2470,
-       p2473, p2476, p2481, p2484, p2492, p2496, p2502, p2505, p2506, p2509, p2513, p2514, p2525, p2526,
-       p2531, p2534, p2535, p2536, p2537, p2538, p2539, p2540, p2541, p2543, p2547, p2548, p2550, p2553,
-       p2554, p2557, p2558, p2570, p2572, p2573, p2578, p2580, p2582, p2587, p2590, p2594, p2608, p2610,
-       p2613, p2617, p2620, p2621, p2624, p2627, p2628, p2629, p2630, p2632, p2633, p2635, p2636, p2638,
-       p2640, p2643, p2647, p2649, p2650, p2651, p2652, p2655, p2657, p2664, p2669, p2672, p2674, p2675,
-       p2677, p2678, p2679, p2688, p2698, p2704, p2706, p2709, p2710, p2712, p2714, p2715, p2718, p2724,
-       p2725, p2730, p2731, p2732, p2733, p2734, p2735, p2738, p2739, p2740, p2741, p2743, p2744, p2746,
-       p2750, p2752, p2753, p2754, p2762, p2763, p2764, p2765, p2769, p2772, p2775, p2776, p2777, p2779,
-       p2780, p2785, p2791, p2794, p2796, p2811, p2812, p2813, p2819, p2820, p2821, p2823, p2825, p2826,
-       p2827, p2830, p2836, p2837, p2839, p2842, p2844, p2851, p2853, p2854, p2855, p2857, p2860, p2863,
-       p2864, p2865, p2866, p2867, p2871, p2875, p2879, p2883, p2885, p2886, p2890, p2895, p2898, p2899,
-       p2901, p2902, p2904, p2909, p2911, p2912, p2914, p2917, p2918, p2921, p2926, p2927, p2930, p2934,
-       p2936, p2937, p2939, p2945, p2946, p2947, p2958, p2959, p2965, p2970, p2972, p2978, p2981, p2982,
-       p2984, p2987, p2990, p2991, p2993, p2995, p2999, p3005, p3008, p3009, p3013, p3019, p3027, p3029,
+       p2133, p2134, p2135, p2140, p2142, p2149, p2150, p2151, p2152, p2155, p2157, p2160, p2164, p2171,
+       p2172, p2176, p2185, p2187, p2191, p2192, p2193, p2198, p2202, p2204, p2212, p2213, p2216, p2218,
+       p2221, p2224, p2227, p2228, p2230, p2231, p2233, p2234, p2235, p2236, p2238, p2239, p2241, p2243,
+       p2245, p2249, p2251, p2253, p2261, p2263, p2266, p2267, p2269, p2270, p2283, p2290, p2292, p2293,
+       p2295, p2299, p2300, p2306, p2309, p2315, p2318, p2319, p2327, p2331, p2334, p2338, p2340, p2343,
+       p2344, p2347, p2350, p2351, p2353, p2354, p2355, p2357, p2358, p2363, p2364, p2365, p2369, p2370,
+       p2371, p2372, p2373, p2376, p2383, p2385, p2387, p2397, p2401, p2404, p2406, p2408, p2410, p2415,
+       p2419, p2420, p2422, p2426, p2428, p2430, p2432, p2433, p2435, p2437, p2439, p2442, p2446, p2447,
+       p2448, p2449, p2450, p2452, p2453, p2454, p2455, p2457, p2459, p2463, p2467, p2469, p2470, p2471,
+       p2474, p2477, p2482, p2485, p2493, p2497, p2503, p2506, p2507, p2510, p2514, p2515, p2526, p2527,
+       p2532, p2535, p2536, p2537, p2538, p2539, p2540, p2541, p2542, p2544, p2548, p2549, p2551, p2554,
+       p2555, p2558, p2559, p2571, p2573, p2574, p2579, p2581, p2583, p2588, p2591, p2595, p2609, p2611,
+       p2614, p2618, p2621, p2622, p2625, p2628, p2629, p2630, p2631, p2633, p2634, p2636, p2637, p2639,
+       p2641, p2644, p2648, p2650, p2651, p2652, p2653, p2656, p2658, p2665, p2670, p2673, p2675, p2676,
+       p2678, p2679, p2680, p2689, p2699, p2705, p2707, p2710, p2711, p2713, p2715, p2716, p2719, p2725,
+       p2726, p2731, p2732, p2733, p2734, p2735, p2736, p2739, p2740, p2741, p2742, p2744, p2745, p2747,
+       p2751, p2753, p2754, p2755, p2763, p2764, p2765, p2766, p2770, p2773, p2776, p2777, p2778, p2780,
+       p2781, p2786, p2792, p2795, p2797, p2812, p2813, p2814, p2820, p2821, p2822, p2824, p2826, p2827,
+       p2828, p2831, p2837, p2838, p2840, p2843, p2845, p2852, p2854, p2855, p2856, p2858, p2861, p2864,
+       p2865, p2866, p2867, p2868, p2872, p2876, p2880, p2884, p2886, p2887, p2891, p2896, p2899, p2900,
+       p2902, p2903, p2905, p2910, p2912, p2913, p2915, p2918, p2919, p2922, p2927, p2928, p2931, p2935,
+       p2937, p2938, p2940, p2946, p2947, p2948, p2959, p2960, p2966, p2971, p2973, p2979, p2982, p2983,
+       p2985, p2988, p2991, p2992, p2994, p2996, p3000, p3005, p3008, p3009, p3013, p3019, p3027, p3029,
        p3030, p3032, p3035, p3037, p3040, p3044, p3048, p3050, p3056, p3058, p3059, p3061, p3066, p3069,
        p3070, p3071, p3072, p3078, p3083, p3084, p3088, p3089, p3090, p3095, p3097, p3106, p3108, p3111,
        p3114, p3121, p3122, p3123, p3125, p3126, p3128, p3129, p3133, p3134, p3137, p3138, p3139, p3141,
@@ -257,429 +262,360 @@ factions:
     name: "터키·이란"
     capital: p0104
     provinces:
-      [p0005, p0006, p0007, p0008, p0104, p0105, p0106, p0107, p0108, p0109, p0142, p0169, p0177, p0179,
-       p0184, p0189, p0193, p0202, p0210, p0239, p0249, p0250, p0255, p0257, p0280, p0340, p0341, p0347,
-       p0365, p0375, p0387, p0389, p0414, p0421, p0434, p0476, p0494, p0503, p0507, p0524, p0531, p0540,
-       p0557, p0561, p0574, p0577, p0578, p0599, p0602, p0604, p0607, p0614, p0621, p0623, p0641, p0650,
-       p0669, p0684, p0688, p0697, p0702, p0711, p0718, p0730, p0732, p0753, p0756, p0758, p0762, p0780,
-       p0793, p0797, p0800, p0804, p0809, p0810, p0823, p0828, p0830, p0834, p0839, p0862, p0867, p0868,
-       p0884, p0910, p0916, p0918, p0919, p0946, p0951, p0958, p0961, p0963, p0975, p0991, p0993, p1006,
-       p1014, p1015, p1018, p1020, p1025, p1027, p1037, p1061, p1073, p1083, p1086, p1090, p1100, p1102,
-       p1103, p1110, p1112, p1114, p1115, p1137, p1155, p1167, p1181, p1199, p1201, p1216, p1225, p1228,
-       p1234, p1237, p1243, p1244, p1254, p1293, p1316, p1329, p1333, p1335, p1361, p1375, p1376, p1379,
-       p1388, p1396, p1404, p1437, p1441, p1447, p1460, p1461, p1472, p1476, p1478, p1487, p1499, p1509,
-       p1513, p1516, p1520, p1534, p1544, p1552, p1580, p1582, p1588, p1616, p1621, p1629, p1642, p1644,
-       p1648, p1661, p1680, p1688, p1714, p1748, p1750, p1751, p1757, p1761, p1773, p1783, p1784, p1794,
-       p1803, p1805, p1812, p1819, p1862, p1870, p1871, p1876, p1878, p1895, p1901, p1905, p1914, p1920,
-       p1933, p1956, p1957, p1966, p1972, p2035, p2036, p2041, p2053, p2059, p2081, p2093, p2104, p2107,
-       p2109, p2111, p2114, p2124, p2125, p2129, p2136, p2137, p2139, p2161, p2167, p2189, p2194, p2208,
-       p2213, p2214, p2241, p2246, p2254, p2309, p2347, p2376, p2385, p2392, p2413, p2417, p2424, p2440,
-       p2450, p2487, p2489, p2500, p2508, p2527, p2542, p2544, p2559, p2568, p2575, p2577, p2588, p2597,
-       p2600, p2602, p2609, p2615, p2637, p2653, p2663, p2721, p2722, p2748, p2751, p2768, p2789, p2797,
-       p2800, p2814, p2846, p2847, p2880, p2888, p2896, p2897, p2923, p2929, p2931, p2933, p2944, p2951,
-       p2953, p2968, p2983, p2997, p3001, p3011, p3024, p3028, p3038, p3039, p3051, p3055, p3062, p3063,
-       p3074, p3076, p3077, p3087, p3099, p3101, p3103, p3110, p3131, p3135, p3167, p3187, p3211, p3212,
-       p3221, p3228, p3240, p3241, p3256, p3257, p3260, p3278, p3279, p3281, p3288, p3290, p5063, p5064,
-       p5069, p5074, p5093, p5097, p5106, p5107, p5108, p5120, p5135, p5136]
+      [p0005, p0006, p0007, p0008, p0104, p0105, p0106, p0107, p0108, p0109, p0142, p0177, p0193, p0202,
+       p0239, p0250, p0255, p0340, p0341, p0347, p0375, p0387, p0389, p0421, p0434, p0476, p0494, p0531,
+       p0540, p0561, p0574, p0577, p0599, p0602, p0604, p0607, p0621, p0623, p0684, p0688, p0711, p0718,
+       p0732, p0753, p0756, p0758, p0762, p0780, p0793, p0800, p0804, p0810, p0823, p0828, p0830, p0839,
+       p0867, p0910, p0916, p0918, p0951, p0958, p0961, p0963, p0975, p0991, p0993, p1006, p1014, p1015,
+       p1018, p1020, p1027, p1037, p1061, p1073, p1083, p1086, p1090, p1100, p1103, p1110, p1112, p1114,
+       p1199, p1201, p1216, p1234, p1237, p1243, p1244, p1254, p1293, p1316, p1329, p1335, p1361, p1375,
+       p1376, p1379, p1388, p1396, p1404, p1437, p1441, p1447, p1460, p1461, p1476, p1487, p1499, p1509,
+       p1513, p1516, p1520, p1544, p1552, p1580, p1582, p1588, p1616, p1621, p1629, p1642, p1644, p1648,
+       p1661, p1680, p1688, p1714, p1750, p1751, p1757, p1773, p1783, p1794, p1805, p1812, p1819, p1862,
+       p1870, p1871, p1878, p1895, p1901, p1905, p1920, p1956, p1957, p1966, p1972, p2035, p2036, p2041,
+       p2059, p2081, p2104, p2109, p2111, p2124, p2129, p2139, p2161, p2167, p2190, p2209, p2215, p2242,
+       p2247, p2255, p2377, p2386, p2393, p2414, p2418, p2425, p2441, p2451, p2488, p2490, p2501, p2528,
+       p2543, p2545, p2560, p2569, p2576, p2578, p2589, p2598, p2616, p2638, p2654, p2723, p2752, p2769,
+       p2790, p2801, p2815, p2847, p2848, p2881, p2889, p2898, p2924, p2930, p2932, p2934, p2952, p2954,
+       p2969, p2984, p2998, p3002, p3028, p3038, p3051, p3055, p3062, p3063, p3074, p3076, p3077, p3099,
+       p3103, p3110, p3131, p3167, p3187, p3211, p3212, p3221, p3228, p3240, p3241, p3278, p3279, p3281,
+       p3290, p5063, p5064, p5074, p5093, p5097, p5106, p5107, p5108, p5120, p5135, p5136]
 
 # Army IDs are assigned in this order, starting at 1.
 armies:
   - {id: a1, faction: britain, name: "제1군단"}
   - {id: a2, faction: britain, name: "제2군단"}
   - {id: a3, faction: britain, name: "제3군단"}
-  - {id: a4, faction: britain, name: "제4군단"}
-  - {id: a5, faction: danube, name: "제1군단"}
-  - {id: a6, faction: danube, name: "제2군단"}
-  - {id: a7, faction: danube, name: "제3군단"}
-  - {id: a8, faction: danube, name: "제4군단"}
-  - {id: a9, faction: danube, name: "제5군단"}
-  - {id: a10, faction: france, name: "제1군단"}
-  - {id: a11, faction: france, name: "제2군단"}
-  - {id: a12, faction: france, name: "제3군단"}
-  - {id: a13, faction: france, name: "제4군단"}
-  - {id: a14, faction: france, name: "제5군단"}
-  - {id: a15, faction: france, name: "제6군단"}
-  - {id: a16, faction: germany, name: "제1군단"}
-  - {id: a17, faction: germany, name: "제2군단"}
-  - {id: a18, faction: germany, name: "제3군단"}
-  - {id: a19, faction: germany, name: "제4군단"}
-  - {id: a20, faction: germany, name: "제5군단"}
-  - {id: a21, faction: germany, name: "제6군단"}
-  - {id: a22, faction: iberia, name: "제1군단"}
-  - {id: a23, faction: iberia, name: "제2군단"}
-  - {id: a24, faction: italy, name: "제1군단"}
-  - {id: a25, faction: italy, name: "제2군단"}
-  - {id: a26, faction: italy, name: "제3군단"}
-  - {id: a27, faction: italy, name: "제4군단"}
-  - {id: a28, faction: nordic, name: "제1군단"}
-  - {id: a29, faction: nordic, name: "제2군단"}
-  - {id: a30, faction: nordic, name: "제3군단"}
-  - {id: a31, faction: poland, name: "제1군단"}
-  - {id: a32, faction: poland, name: "제2군단"}
-  - {id: a33, faction: poland, name: "제3군단"}
-  - {id: a34, faction: poland, name: "제4군단"}
-  - {id: a35, faction: soviet, name: "제1군단"}
-  - {id: a36, faction: soviet, name: "제2군단"}
-  - {id: a37, faction: soviet, name: "제3군단"}
-  - {id: a38, faction: soviet, name: "제4군단"}
-  - {id: a39, faction: soviet, name: "제5군단"}
-  - {id: a40, faction: soviet, name: "제6군단"}
-  - {id: a41, faction: turkey, name: "제1군단"}
-  - {id: a42, faction: turkey, name: "제2군단"}
-  - {id: a43, faction: turkey, name: "제3군단"}
-  - {id: a44, faction: turkey, name: "제4군단"}
+  - {id: a4, faction: danube, name: "제1군단"}
+  - {id: a5, faction: danube, name: "제2군단"}
+  - {id: a6, faction: danube, name: "제3군단"}
+  - {id: a7, faction: danube, name: "제4군단"}
+  - {id: a8, faction: france, name: "제1군단"}
+  - {id: a9, faction: france, name: "제2군단"}
+  - {id: a10, faction: france, name: "제3군단"}
+  - {id: a11, faction: france, name: "제4군단"}
+  - {id: a12, faction: france, name: "제5군단"}
+  - {id: a13, faction: france, name: "제6군단"}
+  - {id: a14, faction: germany, name: "제1군단"}
+  - {id: a15, faction: germany, name: "제2군단"}
+  - {id: a16, faction: germany, name: "제3군단"}
+  - {id: a17, faction: germany, name: "제4군단"}
+  - {id: a18, faction: germany, name: "제5군단"}
+  - {id: a19, faction: germany, name: "제6군단"}
+  - {id: a20, faction: iberia, name: "제1군단"}
+  - {id: a21, faction: iberia, name: "제2군단"}
+  - {id: a22, faction: italy, name: "제1군단"}
+  - {id: a23, faction: italy, name: "제2군단"}
+  - {id: a24, faction: italy, name: "제3군단"}
+  - {id: a25, faction: nordic, name: "제1군단"}
+  - {id: a26, faction: nordic, name: "제2군단"}
+  - {id: a27, faction: poland, name: "제1군단"}
+  - {id: a28, faction: poland, name: "제2군단"}
+  - {id: a29, faction: poland, name: "제3군단"}
+  - {id: a30, faction: soviet, name: "제1군단"}
+  - {id: a31, faction: soviet, name: "제2군단"}
+  - {id: a32, faction: soviet, name: "제3군단"}
+  - {id: a33, faction: soviet, name: "제4군단"}
+  - {id: a34, faction: soviet, name: "제5군단"}
+  - {id: a35, faction: turkey, name: "제1군단"}
+  - {id: a36, faction: turkey, name: "제2군단"}
+  - {id: a37, faction: turkey, name: "제3군단"}
 
 # Division IDs are assigned in this order, starting at 1.
 divisions:
   - {faction: britain, type: infantry, name: "제1보병사단", at: p0001, army: a1}
-  - {faction: britain, type: infantry, name: "제2보병사단", at: p0759, army: a1}
-  - {faction: britain, type: infantry, name: "제3보병사단", at: p0938, army: a1}
-  - {faction: britain, type: breakthrough, name: "제1돌파사단", at: p1187, army: a1}
-  - {faction: britain, type: infantry, name: "제4보병사단", at: p2668, army: a1}
-  - {faction: britain, type: infantry, name: "제5보병사단", at: p1303, army: a1}
-  - {faction: britain, type: infantry, name: "제6보병사단", at: p1413, army: a1}
-  - {faction: britain, type: armor, name: "제1기갑사단", at: p0200, army: a1}
-  - {faction: britain, type: infantry, name: "제7보병사단", at: p1603, army: a2}
-  - {faction: britain, type: infantry, name: "제8보병사단", at: p1899, army: a2}
-  - {faction: britain, type: infantry, name: "제9보병사단", at: p1839, army: a2}
-  - {faction: britain, type: breakthrough, name: "제2돌파사단", at: p1931, army: a2}
-  - {faction: britain, type: infantry, name: "제10보병사단", at: p1615, army: a2}
-  - {faction: britain, type: infantry, name: "제11보병사단", at: p3156, army: a2}
-  - {faction: britain, type: infantry, name: "제12보병사단", at: p1797, army: a2}
-  - {faction: britain, type: armor, name: "제2기갑사단", at: p1869, army: a2}
-  - {faction: britain, type: infantry, name: "제13보병사단", at: p2320, army: a3}
-  - {faction: britain, type: infantry, name: "제14보병사단", at: p2320, army: a3}
-  - {faction: britain, type: infantry, name: "제15보병사단", at: p3193, army: a3}
-  - {faction: britain, type: breakthrough, name: "제3돌파사단", at: p3193, army: a3}
-  - {faction: britain, type: infantry, name: "제16보병사단", at: p3193, army: a3}
-  - {faction: britain, type: infantry, name: "제17보병사단", at: p2532, army: a3}
-  - {faction: britain, type: infantry, name: "제18보병사단", at: p2532, army: a3}
-  - {faction: britain, type: armor, name: "제3기갑사단", at: p0262, army: a3}
-  - {faction: britain, type: infantry, name: "제19보병사단", at: p1564, army: a4}
-  - {faction: britain, type: infantry, name: "제20보병사단", at: p3113, army: a4}
-  - {faction: britain, type: infantry, name: "제21보병사단", at: p2340, army: a4}
-  - {faction: britain, type: breakthrough, name: "제4돌파사단", at: p2956, army: a4}
-  - {faction: britain, type: infantry, name: "제22보병사단", at: p0214, army: a4}
-  - {faction: britain, type: infantry, name: "제23보병사단", at: p0161, army: a4}
-  - {faction: britain, type: infantry, name: "제24보병사단", at: p2112, army: a4}
-  - {faction: britain, type: armor, name: "제4기갑사단", at: p1955, army: a4}
-  - {faction: danube, type: infantry, name: "제1보병사단", at: p1087, army: a5}
-  - {faction: danube, type: infantry, name: "제2보병사단", at: p0716, army: a5}
-  - {faction: danube, type: infantry, name: "제3보병사단", at: p2545, army: a5}
-  - {faction: danube, type: breakthrough, name: "제1돌파사단", at: p2666, army: a5}
-  - {faction: danube, type: infantry, name: "제4보병사단", at: p0701, army: a5}
-  - {faction: danube, type: infantry, name: "제5보병사단", at: p3273, army: a5}
-  - {faction: danube, type: infantry, name: "제6보병사단", at: p0806, army: a5}
-  - {faction: danube, type: armor, name: "제1기갑사단", at: p0864, army: a5}
-  - {faction: danube, type: infantry, name: "제7보병사단", at: p0970, army: a6}
-  - {faction: danube, type: infantry, name: "제8보병사단", at: p0970, army: a6}
-  - {faction: danube, type: infantry, name: "제9보병사단", at: p0970, army: a6}
-  - {faction: danube, type: breakthrough, name: "제2돌파사단", at: p0970, army: a6}
-  - {faction: danube, type: infantry, name: "제10보병사단", at: p0970, army: a6}
-  - {faction: danube, type: infantry, name: "제11보병사단", at: p0970, army: a6}
-  - {faction: danube, type: infantry, name: "제12보병사단", at: p0970, army: a6}
-  - {faction: danube, type: armor, name: "제2기갑사단", at: p0486, army: a6}
-  - {faction: danube, type: infantry, name: "제13보병사단", at: p0671, army: a7}
-  - {faction: danube, type: infantry, name: "제14보병사단", at: p1186, army: a7}
-  - {faction: danube, type: infantry, name: "제15보병사단", at: p2084, army: a7}
-  - {faction: danube, type: breakthrough, name: "제3돌파사단", at: p2103, army: a7}
-  - {faction: danube, type: infantry, name: "제16보병사단", at: p0206, army: a7}
-  - {faction: danube, type: infantry, name: "제17보병사단", at: p0339, army: a7}
-  - {faction: danube, type: infantry, name: "제18보병사단", at: p0501, army: a7}
-  - {faction: danube, type: armor, name: "제3기갑사단", at: p0031, army: a7}
-  - {faction: danube, type: infantry, name: "제19보병사단", at: p0296, army: a8}
-  - {faction: danube, type: infantry, name: "제20보병사단", at: p0907, army: a8}
-  - {faction: danube, type: infantry, name: "제21보병사단", at: p1458, army: a8}
-  - {faction: danube, type: breakthrough, name: "제4돌파사단", at: p1203, army: a8}
-  - {faction: danube, type: infantry, name: "제22보병사단", at: p0662, army: a8}
-  - {faction: danube, type: infantry, name: "제23보병사단", at: p2100, army: a8}
-  - {faction: danube, type: infantry, name: "제24보병사단", at: p0971, army: a8}
-  - {faction: danube, type: armor, name: "제4기갑사단", at: p1843, army: a8}
-  - {faction: danube, type: infantry, name: "제25보병사단", at: p2388, army: a9}
-  - {faction: danube, type: infantry, name: "제26보병사단", at: p2388, army: a9}
-  - {faction: danube, type: infantry, name: "제27보병사단", at: p1267, army: a9}
-  - {faction: danube, type: breakthrough, name: "제5돌파사단", at: p1098, army: a9}
-  - {faction: danube, type: infantry, name: "제28보병사단", at: p1098, army: a9}
-  - {faction: danube, type: infantry, name: "제29보병사단", at: p2708, army: a9}
-  - {faction: danube, type: infantry, name: "제30보병사단", at: p2708, army: a9}
-  - {faction: danube, type: armor, name: "제5기갑사단", at: p1170, army: a9}
-  - {faction: france, type: infantry, name: "제1보병사단", at: p1358, army: a10}
-  - {faction: france, type: infantry, name: "제2보병사단", at: p3171, army: a10}
-  - {faction: france, type: infantry, name: "제3보병사단", at: p3171, army: a10}
-  - {faction: france, type: breakthrough, name: "제1돌파사단", at: p0048, army: a10}
-  - {faction: france, type: infantry, name: "제4보병사단", at: p1057, army: a10}
-  - {faction: france, type: infantry, name: "제5보병사단", at: p1057, army: a10}
-  - {faction: france, type: infantry, name: "제6보병사단", at: p0689, army: a10}
-  - {faction: france, type: armor, name: "제1기갑사단", at: p3043, army: a10}
-  - {faction: france, type: infantry, name: "제7보병사단", at: p1493, army: a11}
-  - {faction: france, type: infantry, name: "제8보병사단", at: p2612, army: a11}
-  - {faction: france, type: infantry, name: "제9보병사단", at: p2612, army: a11}
-  - {faction: france, type: breakthrough, name: "제2돌파사단", at: p2338, army: a11}
-  - {faction: france, type: infantry, name: "제10보병사단", at: p0150, army: a11}
-  - {faction: france, type: infantry, name: "제11보병사단", at: p0150, army: a11}
-  - {faction: france, type: infantry, name: "제12보병사단", at: p2023, army: a11}
-  - {faction: france, type: armor, name: "제2기갑사단", at: p0432, army: a11}
-  - {faction: france, type: infantry, name: "제13보병사단", at: p3092, army: a12}
-  - {faction: france, type: infantry, name: "제14보병사단", at: p2043, army: a12}
-  - {faction: france, type: infantry, name: "제15보병사단", at: p2043, army: a12}
-  - {faction: france, type: breakthrough, name: "제3돌파사단", at: p2585, army: a12}
-  - {faction: france, type: infantry, name: "제16보병사단", at: p0605, army: a12}
-  - {faction: france, type: infantry, name: "제17보병사단", at: p0605, army: a12}
-  - {faction: france, type: infantry, name: "제18보병사단", at: p3219, army: a12}
-  - {faction: france, type: armor, name: "제3기갑사단", at: p1198, army: a12}
-  - {faction: france, type: infantry, name: "제19보병사단", at: p0004, army: a13}
-  - {faction: france, type: infantry, name: "제20보병사단", at: p2361, army: a13}
-  - {faction: france, type: infantry, name: "제21보병사단", at: p1653, army: a13}
-  - {faction: france, type: breakthrough, name: "제4돌파사단", at: p1279, army: a13}
-  - {faction: france, type: infantry, name: "제22보병사단", at: p0362, army: a13}
-  - {faction: france, type: infantry, name: "제23보병사단", at: p0181, army: a13}
-  - {faction: france, type: infantry, name: "제24보병사단", at: p2065, army: a13}
-  - {faction: france, type: armor, name: "제4기갑사단", at: p0046, army: a13}
-  - {faction: france, type: infantry, name: "제25보병사단", at: p2862, army: a14}
-  - {faction: france, type: infantry, name: "제26보병사단", at: p0182, army: a14}
-  - {faction: france, type: infantry, name: "제27보병사단", at: p2566, army: a14}
-  - {faction: france, type: breakthrough, name: "제5돌파사단", at: p3209, army: a14}
-  - {faction: france, type: infantry, name: "제28보병사단", at: p3043, army: a14}
-  - {faction: france, type: infantry, name: "제29보병사단", at: p0931, army: a14}
-  - {faction: france, type: infantry, name: "제30보병사단", at: p0680, army: a14}
-  - {faction: france, type: armor, name: "제5기갑사단", at: p3209, army: a14}
-  - {faction: france, type: infantry, name: "제31보병사단", at: p2618, army: a15}
-  - {faction: france, type: infantry, name: "제32보병사단", at: p2556, army: a15}
-  - {faction: france, type: infantry, name: "제33보병사단", at: p2963, army: a15}
-  - {faction: france, type: breakthrough, name: "제6돌파사단", at: p1261, army: a15}
-  - {faction: france, type: infantry, name: "제34보병사단", at: p0516, army: a15}
-  - {faction: france, type: infantry, name: "제35보병사단", at: p2727, army: a15}
-  - {faction: france, type: infantry, name: "제36보병사단", at: p2659, army: a15}
-  - {faction: france, type: armor, name: "제6기갑사단", at: p1703, army: a15}
-  - {faction: germany, type: infantry, name: "제1보병사단", at: p1151, army: a16}
-  - {faction: germany, type: infantry, name: "제2보병사단", at: p1908, army: a16}
-  - {faction: germany, type: infantry, name: "제3보병사단", at: p0057, army: a16}
-  - {faction: germany, type: breakthrough, name: "제1돌파사단", at: p2881, army: a16}
-  - {faction: germany, type: infantry, name: "제4보병사단", at: p1433, army: a16}
-  - {faction: germany, type: infantry, name: "제5보병사단", at: p0300, army: a16}
-  - {faction: germany, type: infantry, name: "제6보병사단", at: p2619, army: a16}
-  - {faction: germany, type: armor, name: "제1기갑사단", at: p0906, army: a16}
-  - {faction: germany, type: infantry, name: "제7보병사단", at: p1352, army: a17}
-  - {faction: germany, type: infantry, name: "제8보병사단", at: p1649, army: a17}
-  - {faction: germany, type: infantry, name: "제9보병사단", at: p1649, army: a17}
-  - {faction: germany, type: breakthrough, name: "제2돌파사단", at: p0471, army: a17}
-  - {faction: germany, type: infantry, name: "제10보병사단", at: p0050, army: a17}
-  - {faction: germany, type: infantry, name: "제11보병사단", at: p0050, army: a17}
-  - {faction: germany, type: infantry, name: "제12보병사단", at: p0857, army: a17}
-  - {faction: germany, type: armor, name: "제2기갑사단", at: p0713, army: a17}
-  - {faction: germany, type: infantry, name: "제13보병사단", at: p1822, army: a18}
-  - {faction: germany, type: infantry, name: "제14보병사단", at: p1822, army: a18}
-  - {faction: germany, type: infantry, name: "제15보병사단", at: p0364, army: a18}
-  - {faction: germany, type: breakthrough, name: "제3돌파사단", at: p0744, army: a18}
-  - {faction: germany, type: infantry, name: "제16보병사단", at: p0744, army: a18}
-  - {faction: germany, type: infantry, name: "제17보병사단", at: p3017, army: a18}
-  - {faction: germany, type: infantry, name: "제18보병사단", at: p1070, army: a18}
-  - {faction: germany, type: armor, name: "제3기갑사단", at: p0056, army: a18}
-  - {faction: germany, type: infantry, name: "제19보병사단", at: p1070, army: a19}
-  - {faction: germany, type: infantry, name: "제20보병사단", at: p1010, army: a19}
-  - {faction: germany, type: infantry, name: "제21보병사단", at: p2756, army: a19}
-  - {faction: germany, type: breakthrough, name: "제4돌파사단", at: p2756, army: a19}
-  - {faction: germany, type: infantry, name: "제22보병사단", at: p2644, army: a19}
-  - {faction: germany, type: infantry, name: "제23보병사단", at: p1132, army: a19}
-  - {faction: germany, type: infantry, name: "제24보병사단", at: p1132, army: a19}
-  - {faction: germany, type: armor, name: "제4기갑사단", at: p2992, army: a19}
-  - {faction: germany, type: infantry, name: "제25보병사단", at: p2619, army: a20}
-  - {faction: germany, type: infantry, name: "제26보병사단", at: p2619, army: a20}
-  - {faction: germany, type: infantry, name: "제27보병사단", at: p2619, army: a20}
-  - {faction: germany, type: breakthrough, name: "제5돌파사단", at: p0049, army: a20}
-  - {faction: germany, type: infantry, name: "제28보병사단", at: p0049, army: a20}
-  - {faction: germany, type: infantry, name: "제29보병사단", at: p0049, army: a20}
-  - {faction: germany, type: infantry, name: "제30보병사단", at: p0536, army: a20}
-  - {faction: germany, type: armor, name: "제5기갑사단", at: p0790, army: a20}
-  - {faction: germany, type: infantry, name: "제31보병사단", at: p0536, army: a21}
-  - {faction: germany, type: infantry, name: "제32보병사단", at: p0754, army: a21}
-  - {faction: germany, type: infantry, name: "제33보병사단", at: p0754, army: a21}
-  - {faction: germany, type: breakthrough, name: "제6돌파사단", at: p0754, army: a21}
-  - {faction: germany, type: infantry, name: "제34보병사단", at: p3298, army: a21}
-  - {faction: germany, type: infantry, name: "제35보병사단", at: p3298, army: a21}
-  - {faction: germany, type: infantry, name: "제36보병사단", at: p3298, army: a21}
-  - {faction: germany, type: armor, name: "제6기갑사단", at: p0493, army: a21}
-  - {faction: iberia, type: infantry, name: "제1보병사단", at: p0003, army: a22}
-  - {faction: iberia, type: infantry, name: "제2보병사단", at: p0003, army: a22}
-  - {faction: iberia, type: infantry, name: "제3보병사단", at: p1917, army: a22}
-  - {faction: iberia, type: breakthrough, name: "제1돌파사단", at: p0559, army: a22}
-  - {faction: iberia, type: infantry, name: "제4보병사단", at: p0559, army: a22}
-  - {faction: iberia, type: infantry, name: "제5보병사단", at: p1302, army: a22}
-  - {faction: iberia, type: infantry, name: "제6보병사단", at: p1302, army: a22}
-  - {faction: iberia, type: armor, name: "제1기갑사단", at: p0059, army: a22}
-  - {faction: iberia, type: infantry, name: "제7보병사단", at: p0890, army: a23}
-  - {faction: iberia, type: infantry, name: "제8보병사단", at: p0890, army: a23}
-  - {faction: iberia, type: infantry, name: "제9보병사단", at: p1690, army: a23}
-  - {faction: iberia, type: breakthrough, name: "제2돌파사단", at: p0299, army: a23}
-  - {faction: iberia, type: infantry, name: "제10보병사단", at: p0299, army: a23}
-  - {faction: iberia, type: infantry, name: "제11보병사단", at: p2596, army: a23}
-  - {faction: iberia, type: infantry, name: "제12보병사단", at: p2596, army: a23}
-  - {faction: iberia, type: armor, name: "제2기갑사단", at: p1108, army: a23}
-  - {faction: italy, type: infantry, name: "제1보병사단", at: p1381, army: a24}
-  - {faction: italy, type: infantry, name: "제2보병사단", at: p2365, army: a24}
-  - {faction: italy, type: infantry, name: "제3보병사단", at: p2365, army: a24}
-  - {faction: italy, type: breakthrough, name: "제1돌파사단", at: p1578, army: a24}
-  - {faction: italy, type: infantry, name: "제4보병사단", at: p0745, army: a24}
-  - {faction: italy, type: infantry, name: "제5보병사단", at: p0745, army: a24}
-  - {faction: italy, type: infantry, name: "제6보병사단", at: p1385, army: a24}
-  - {faction: italy, type: armor, name: "제1기갑사단", at: p0409, army: a24}
-  - {faction: italy, type: infantry, name: "제7보병사단", at: p1269, army: a25}
-  - {faction: italy, type: infantry, name: "제8보병사단", at: p1269, army: a25}
-  - {faction: italy, type: infantry, name: "제9보병사단", at: p1269, army: a25}
-  - {faction: italy, type: breakthrough, name: "제2돌파사단", at: p2687, army: a25}
-  - {faction: italy, type: infantry, name: "제10보병사단", at: p2687, army: a25}
-  - {faction: italy, type: infantry, name: "제11보병사단", at: p2687, army: a25}
-  - {faction: italy, type: infantry, name: "제12보병사단", at: p2687, army: a25}
-  - {faction: italy, type: armor, name: "제2기갑사단", at: p0228, army: a25}
-  - {faction: italy, type: infantry, name: "제13보병사단", at: p2224, army: a26}
-  - {faction: italy, type: infantry, name: "제14보병사단", at: p0073, army: a26}
-  - {faction: italy, type: infantry, name: "제15보병사단", at: p3220, army: a26}
-  - {faction: italy, type: breakthrough, name: "제3돌파사단", at: p1236, army: a26}
-  - {faction: italy, type: infantry, name: "제16보병사단", at: p0143, army: a26}
-  - {faction: italy, type: infantry, name: "제17보병사단", at: p1975, army: a26}
-  - {faction: italy, type: infantry, name: "제18보병사단", at: p0647, army: a26}
-  - {faction: italy, type: armor, name: "제3기갑사단", at: p0209, army: a26}
-  - {faction: italy, type: infantry, name: "제19보병사단", at: p0875, army: a27}
-  - {faction: italy, type: infantry, name: "제20보병사단", at: p1570, army: a27}
-  - {faction: italy, type: infantry, name: "제21보병사단", at: p1570, army: a27}
-  - {faction: italy, type: breakthrough, name: "제4돌파사단", at: p1226, army: a27}
-  - {faction: italy, type: infantry, name: "제22보병사단", at: p3181, army: a27}
-  - {faction: italy, type: infantry, name: "제23보병사단", at: p3181, army: a27}
-  - {faction: italy, type: infantry, name: "제24보병사단", at: p1269, army: a27}
-  - {faction: italy, type: armor, name: "제4기갑사단", at: p0228, army: a27}
-  - {faction: nordic, type: infantry, name: "제1보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: infantry, name: "제2보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: infantry, name: "제3보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: breakthrough, name: "제1돌파사단", at: p0009, army: a28}
-  - {faction: nordic, type: infantry, name: "제4보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: infantry, name: "제5보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: infantry, name: "제6보병사단", at: p0009, army: a28}
-  - {faction: nordic, type: armor, name: "제1기갑사단", at: p0010, army: a28}
-  - {faction: nordic, type: infantry, name: "제7보병사단", at: p0220, army: a29}
-  - {faction: nordic, type: infantry, name: "제8보병사단", at: p2747, army: a29}
-  - {faction: nordic, type: infantry, name: "제9보병사단", at: p0492, army: a29}
-  - {faction: nordic, type: breakthrough, name: "제2돌파사단", at: p0205, army: a29}
-  - {faction: nordic, type: infantry, name: "제10보병사단", at: p0911, army: a29}
-  - {faction: nordic, type: infantry, name: "제11보병사단", at: p1606, army: a29}
-  - {faction: nordic, type: infantry, name: "제12보병사단", at: p1175, army: a29}
-  - {faction: nordic, type: armor, name: "제2기갑사단", at: p2766, army: a29}
-  - {faction: nordic, type: infantry, name: "제13보병사단", at: p1881, army: a30}
-  - {faction: nordic, type: infantry, name: "제14보병사단", at: p2056, army: a30}
-  - {faction: nordic, type: infantry, name: "제15보병사단", at: p1949, army: a30}
-  - {faction: nordic, type: breakthrough, name: "제3돌파사단", at: p1985, army: a30}
-  - {faction: nordic, type: infantry, name: "제16보병사단", at: p2031, army: a30}
-  - {faction: nordic, type: infantry, name: "제17보병사단", at: p2755, army: a30}
-  - {faction: nordic, type: infantry, name: "제18보병사단", at: p2974, army: a30}
-  - {faction: nordic, type: armor, name: "제3기갑사단", at: p2394, army: a30}
-  - {faction: poland, type: infantry, name: "제1보병사단", at: p0799, army: a31}
-  - {faction: poland, type: infantry, name: "제2보병사단", at: p0799, army: a31}
-  - {faction: poland, type: infantry, name: "제3보병사단", at: p0799, army: a31}
-  - {faction: poland, type: breakthrough, name: "제1돌파사단", at: p2530, army: a31}
-  - {faction: poland, type: infantry, name: "제4보병사단", at: p2530, army: a31}
-  - {faction: poland, type: infantry, name: "제5보병사단", at: p2530, army: a31}
-  - {faction: poland, type: infantry, name: "제6보병사단", at: p1992, army: a31}
-  - {faction: poland, type: armor, name: "제1기갑사단", at: p0413, army: a31}
-  - {faction: poland, type: infantry, name: "제7보병사단", at: p1992, army: a32}
-  - {faction: poland, type: infantry, name: "제8보병사단", at: p0739, army: a32}
-  - {faction: poland, type: infantry, name: "제9보병사단", at: p0739, army: a32}
-  - {faction: poland, type: breakthrough, name: "제2돌파사단", at: p0739, army: a32}
-  - {faction: poland, type: infantry, name: "제10보병사단", at: p1490, army: a32}
-  - {faction: poland, type: infantry, name: "제11보병사단", at: p1490, army: a32}
-  - {faction: poland, type: infantry, name: "제12보병사단", at: p1490, army: a32}
-  - {faction: poland, type: armor, name: "제2기갑사단", at: p1365, army: a32}
-  - {faction: poland, type: infantry, name: "제13보병사단", at: p2182, army: a33}
-  - {faction: poland, type: infantry, name: "제14보병사단", at: p0591, army: a33}
-  - {faction: poland, type: infantry, name: "제15보병사단", at: p0674, army: a33}
-  - {faction: poland, type: breakthrough, name: "제3돌파사단", at: p1159, army: a33}
-  - {faction: poland, type: infantry, name: "제16보병사단", at: p0719, army: a33}
-  - {faction: poland, type: infantry, name: "제17보병사단", at: p2105, army: a33}
-  - {faction: poland, type: infantry, name: "제18보병사단", at: p2782, army: a33}
-  - {faction: poland, type: armor, name: "제3기갑사단", at: p0260, army: a33}
-  - {faction: poland, type: infantry, name: "제19보병사단", at: p0087, army: a34}
-  - {faction: poland, type: infantry, name: "제20보병사단", at: p1991, army: a34}
-  - {faction: poland, type: infantry, name: "제21보병사단", at: p1619, army: a34}
-  - {faction: poland, type: breakthrough, name: "제4돌파사단", at: p1815, army: a34}
-  - {faction: poland, type: infantry, name: "제22보병사단", at: p2146, army: a34}
-  - {faction: poland, type: infantry, name: "제23보병사단", at: p2471, army: a34}
-  - {faction: poland, type: infantry, name: "제24보병사단", at: p2874, army: a34}
-  - {faction: poland, type: armor, name: "제4기갑사단", at: p0988, army: a34}
-  - {faction: soviet, type: infantry, name: "제1보병사단", at: p2740, army: a35}
-  - {faction: soviet, type: infantry, name: "제2보병사단", at: p2972, army: a35}
-  - {faction: soviet, type: infantry, name: "제3보병사단", at: p1567, army: a35}
-  - {faction: soviet, type: breakthrough, name: "제1돌파사단", at: p1963, army: a35}
-  - {faction: soviet, type: infantry, name: "제4보병사단", at: p1109, army: a35}
-  - {faction: soviet, type: infantry, name: "제5보병사단", at: p0149, army: a35}
-  - {faction: soviet, type: infantry, name: "제6보병사단", at: p1864, army: a35}
-  - {faction: soviet, type: armor, name: "제1기갑사단", at: p1452, army: a35}
-  - {faction: soviet, type: infantry, name: "제7보병사단", at: p1136, army: a36}
-  - {faction: soviet, type: infantry, name: "제8보병사단", at: p2709, army: a36}
-  - {faction: soviet, type: infantry, name: "제9보병사단", at: p3128, army: a36}
-  - {faction: soviet, type: breakthrough, name: "제2돌파사단", at: p1683, army: a36}
-  - {faction: soviet, type: infantry, name: "제10보병사단", at: p3192, army: a36}
-  - {faction: soviet, type: infantry, name: "제11보병사단", at: p2356, army: a36}
-  - {faction: soviet, type: infantry, name: "제12보병사단", at: p2082, army: a36}
-  - {faction: soviet, type: armor, name: "제2기갑사단", at: p0613, army: a36}
-  - {faction: soviet, type: infantry, name: "제13보병사단", at: p1355, army: a37}
-  - {faction: soviet, type: infantry, name: "제14보병사단", at: p1436, army: a37}
-  - {faction: soviet, type: infantry, name: "제15보병사단", at: p1861, army: a37}
-  - {faction: soviet, type: breakthrough, name: "제3돌파사단", at: p3170, army: a37}
-  - {faction: soviet, type: infantry, name: "제16보병사단", at: p1218, army: a37}
-  - {faction: soviet, type: infantry, name: "제17보병사단", at: p2326, army: a37}
-  - {faction: soviet, type: infantry, name: "제18보병사단", at: p1915, army: a37}
-  - {faction: soviet, type: armor, name: "제3기갑사단", at: p0989, army: a37}
-  - {faction: soviet, type: infantry, name: "제19보병사단", at: p0731, army: a38}
-  - {faction: soviet, type: infantry, name: "제20보병사단", at: p1808, army: a38}
-  - {faction: soviet, type: infantry, name: "제21보병사단", at: p2675, army: a38}
-  - {faction: soviet, type: breakthrough, name: "제4돌파사단", at: p0563, army: a38}
-  - {faction: soviet, type: infantry, name: "제22보병사단", at: p1752, army: a38}
-  - {faction: soviet, type: infantry, name: "제23보병사단", at: p0553, army: a38}
-  - {faction: soviet, type: infantry, name: "제24보병사단", at: p2526, army: a38}
-  - {faction: soviet, type: armor, name: "제4기갑사단", at: p0482, army: a38}
-  - {faction: soviet, type: infantry, name: "제25보병사단", at: p1042, army: a39}
-  - {faction: soviet, type: infantry, name: "제26보병사단", at: p0600, army: a39}
-  - {faction: soviet, type: infantry, name: "제27보병사단", at: p1835, army: a39}
-  - {faction: soviet, type: breakthrough, name: "제5돌파사단", at: p0490, army: a39}
-  - {faction: soviet, type: infantry, name: "제28보병사단", at: p1557, army: a39}
-  - {faction: soviet, type: infantry, name: "제29보병사단", at: p2537, army: a39}
-  - {faction: soviet, type: infantry, name: "제30보병사단", at: p2445, army: a39}
-  - {faction: soviet, type: armor, name: "제5기갑사단", at: p2235, army: a39}
-  - {faction: soviet, type: infantry, name: "제31보병사단", at: p2252, army: a40}
-  - {faction: soviet, type: infantry, name: "제32보병사단", at: p1944, army: a40}
-  - {faction: soviet, type: infantry, name: "제33보병사단", at: p2901, army: a40}
-  - {faction: soviet, type: breakthrough, name: "제6돌파사단", at: p0818, army: a40}
-  - {faction: soviet, type: infantry, name: "제34보병사단", at: p0242, army: a40}
-  - {faction: soviet, type: infantry, name: "제35보병사단", at: p0168, army: a40}
-  - {faction: soviet, type: infantry, name: "제36보병사단", at: p2438, army: a40}
-  - {faction: soviet, type: armor, name: "제6기갑사단", at: p0818, army: a40}
-  - {faction: turkey, type: infantry, name: "제1보병사단", at: p0007, army: a41}
-  - {faction: turkey, type: infantry, name: "제2보병사단", at: p0007, army: a41}
-  - {faction: turkey, type: infantry, name: "제3보병사단", at: p0387, army: a41}
-  - {faction: turkey, type: breakthrough, name: "제1돌파사단", at: p0387, army: a41}
-  - {faction: turkey, type: infantry, name: "제4보병사단", at: p0387, army: a41}
-  - {faction: turkey, type: infantry, name: "제5보병사단", at: p2846, army: a41}
-  - {faction: turkey, type: infantry, name: "제6보병사단", at: p2846, army: a41}
-  - {faction: turkey, type: armor, name: "제1기갑사단", at: p1520, army: a41}
-  - {faction: turkey, type: infantry, name: "제7보병사단", at: p1757, army: a42}
-  - {faction: turkey, type: infantry, name: "제8보병사단", at: p0142, army: a42}
-  - {faction: turkey, type: infantry, name: "제9보병사단", at: p0604, army: a42}
-  - {faction: turkey, type: breakthrough, name: "제2돌파사단", at: p0607, army: a42}
-  - {faction: turkey, type: infantry, name: "제10보병사단", at: p0732, army: a42}
-  - {faction: turkey, type: infantry, name: "제11보병사단", at: p2167, army: a42}
-  - {faction: turkey, type: infantry, name: "제12보병사단", at: p2597, army: a42}
-  - {faction: turkey, type: armor, name: "제2기갑사단", at: p2577, army: a42}
-  - {faction: turkey, type: infantry, name: "제13보병사단", at: p0916, army: a43}
-  - {faction: turkey, type: infantry, name: "제14보병사단", at: p2424, army: a43}
-  - {faction: turkey, type: infantry, name: "제15보병사단", at: p0910, army: a43}
-  - {faction: turkey, type: breakthrough, name: "제3돌파사단", at: p2931, army: a43}
-  - {faction: turkey, type: infantry, name: "제16보병사단", at: p3240, army: a43}
-  - {faction: turkey, type: infantry, name: "제17보병사단", at: p1083, army: a43}
-  - {faction: turkey, type: infantry, name: "제18보병사단", at: p2880, army: a43}
-  - {faction: turkey, type: armor, name: "제3기갑사단", at: p2931, army: a43}
-  - {faction: turkey, type: infantry, name: "제19보병사단", at: p2880, army: a44}
-  - {faction: turkey, type: infantry, name: "제20보병사단", at: p2104, army: a44}
-  - {faction: turkey, type: infantry, name: "제21보병사단", at: p1027, army: a44}
-  - {faction: turkey, type: breakthrough, name: "제4돌파사단", at: p1966, army: a44}
-  - {faction: turkey, type: infantry, name: "제22보병사단", at: p1812, army: a44}
-  - {faction: turkey, type: infantry, name: "제23보병사단", at: p1870, army: a44}
-  - {faction: turkey, type: infantry, name: "제24보병사단", at: p2653, army: a44}
-  - {faction: turkey, type: armor, name: "제4기갑사단", at: p1648, army: a44}
+  - {faction: britain, type: infantry, name: "제2보병사단", at: p0001, army: a1}
+  - {faction: britain, type: infantry, name: "제3보병사단", at: p0017, army: a1}
+  - {faction: britain, type: breakthrough, name: "제1돌파사단", at: p0017, army: a1}
+  - {faction: britain, type: infantry, name: "제4보병사단", at: p0017, army: a1}
+  - {faction: britain, type: infantry, name: "제5보병사단", at: p1312, army: a1}
+  - {faction: britain, type: infantry, name: "제6보병사단", at: p1312, army: a1}
+  - {faction: britain, type: armor, name: "제1기갑사단", at: p0017, army: a1}
+  - {faction: britain, type: infantry, name: "제7보병사단", at: p2321, army: a2}
+  - {faction: britain, type: infantry, name: "제8보병사단", at: p2321, army: a2}
+  - {faction: britain, type: infantry, name: "제9보병사단", at: p3193, army: a2}
+  - {faction: britain, type: breakthrough, name: "제2돌파사단", at: p3193, army: a2}
+  - {faction: britain, type: infantry, name: "제10보병사단", at: p3193, army: a2}
+  - {faction: britain, type: infantry, name: "제11보병사단", at: p2533, army: a2}
+  - {faction: britain, type: infantry, name: "제12보병사단", at: p2533, army: a2}
+  - {faction: britain, type: armor, name: "제2기갑사단", at: p0262, army: a2}
+  - {faction: britain, type: infantry, name: "제13보병사단", at: p2089, army: a3}
+  - {faction: britain, type: infantry, name: "제14보병사단", at: p1190, army: a3}
+  - {faction: britain, type: infantry, name: "제15보병사단", at: p2070, army: a3}
+  - {faction: britain, type: breakthrough, name: "제3돌파사단", at: p3113, army: a3}
+  - {faction: britain, type: infantry, name: "제16보병사단", at: p1372, army: a3}
+  - {faction: britain, type: infantry, name: "제17보병사단", at: p1959, army: a3}
+  - {faction: britain, type: infantry, name: "제18보병사단", at: p0020, army: a3}
+  - {faction: britain, type: armor, name: "제3기갑사단", at: p0019, army: a3}
+  - {faction: danube, type: infantry, name: "제1보병사단", at: p1087, army: a4}
+  - {faction: danube, type: infantry, name: "제2보병사단", at: p0716, army: a4}
+  - {faction: danube, type: infantry, name: "제3보병사단", at: p2546, army: a4}
+  - {faction: danube, type: breakthrough, name: "제1돌파사단", at: p2667, army: a4}
+  - {faction: danube, type: infantry, name: "제4보병사단", at: p0701, army: a4}
+  - {faction: danube, type: infantry, name: "제5보병사단", at: p3273, army: a4}
+  - {faction: danube, type: infantry, name: "제6보병사단", at: p0806, army: a4}
+  - {faction: danube, type: armor, name: "제1기갑사단", at: p0864, army: a4}
+  - {faction: danube, type: infantry, name: "제7보병사단", at: p0970, army: a5}
+  - {faction: danube, type: infantry, name: "제8보병사단", at: p0486, army: a5}
+  - {faction: danube, type: infantry, name: "제9보병사단", at: p0486, army: a5}
+  - {faction: danube, type: breakthrough, name: "제2돌파사단", at: p1087, army: a5}
+  - {faction: danube, type: infantry, name: "제10보병사단", at: p2643, army: a5}
+  - {faction: danube, type: infantry, name: "제11보병사단", at: p2643, army: a5}
+  - {faction: danube, type: infantry, name: "제12보병사단", at: p3153, army: a5}
+  - {faction: danube, type: armor, name: "제2기갑사단", at: p0486, army: a5}
+  - {faction: danube, type: infantry, name: "제13보병사단", at: p1186, army: a6}
+  - {faction: danube, type: infantry, name: "제14보병사단", at: p2025, army: a6}
+  - {faction: danube, type: infantry, name: "제15보병사단", at: p0206, army: a6}
+  - {faction: danube, type: breakthrough, name: "제3돌파사단", at: p0296, army: a6}
+  - {faction: danube, type: infantry, name: "제16보병사단", at: p1458, army: a6}
+  - {faction: danube, type: infantry, name: "제17보병사단", at: p1203, army: a6}
+  - {faction: danube, type: infantry, name: "제18보병사단", at: p2100, army: a6}
+  - {faction: danube, type: armor, name: "제3기갑사단", at: p0901, army: a6}
+  - {faction: danube, type: infantry, name: "제19보병사단", at: p2389, army: a7}
+  - {faction: danube, type: infantry, name: "제20보병사단", at: p2389, army: a7}
+  - {faction: danube, type: infantry, name: "제21보병사단", at: p1267, army: a7}
+  - {faction: danube, type: breakthrough, name: "제4돌파사단", at: p1098, army: a7}
+  - {faction: danube, type: infantry, name: "제22보병사단", at: p1098, army: a7}
+  - {faction: danube, type: infantry, name: "제23보병사단", at: p2709, army: a7}
+  - {faction: danube, type: infantry, name: "제24보병사단", at: p2709, army: a7}
+  - {faction: danube, type: armor, name: "제4기갑사단", at: p1170, army: a7}
+  - {faction: france, type: infantry, name: "제1보병사단", at: p1358, army: a8}
+  - {faction: france, type: infantry, name: "제2보병사단", at: p3171, army: a8}
+  - {faction: france, type: infantry, name: "제3보병사단", at: p3171, army: a8}
+  - {faction: france, type: breakthrough, name: "제1돌파사단", at: p0048, army: a8}
+  - {faction: france, type: infantry, name: "제4보병사단", at: p1057, army: a8}
+  - {faction: france, type: infantry, name: "제5보병사단", at: p1057, army: a8}
+  - {faction: france, type: infantry, name: "제6보병사단", at: p0689, army: a8}
+  - {faction: france, type: armor, name: "제1기갑사단", at: p3043, army: a8}
+  - {faction: france, type: infantry, name: "제7보병사단", at: p1493, army: a9}
+  - {faction: france, type: infantry, name: "제8보병사단", at: p2613, army: a9}
+  - {faction: france, type: infantry, name: "제9보병사단", at: p2613, army: a9}
+  - {faction: france, type: breakthrough, name: "제2돌파사단", at: p2339, army: a9}
+  - {faction: france, type: infantry, name: "제10보병사단", at: p0150, army: a9}
+  - {faction: france, type: infantry, name: "제11보병사단", at: p0150, army: a9}
+  - {faction: france, type: infantry, name: "제12보병사단", at: p2023, army: a9}
+  - {faction: france, type: armor, name: "제2기갑사단", at: p0432, army: a9}
+  - {faction: france, type: infantry, name: "제13보병사단", at: p3092, army: a10}
+  - {faction: france, type: infantry, name: "제14보병사단", at: p2043, army: a10}
+  - {faction: france, type: infantry, name: "제15보병사단", at: p2043, army: a10}
+  - {faction: france, type: breakthrough, name: "제3돌파사단", at: p2586, army: a10}
+  - {faction: france, type: infantry, name: "제16보병사단", at: p0605, army: a10}
+  - {faction: france, type: infantry, name: "제17보병사단", at: p0605, army: a10}
+  - {faction: france, type: infantry, name: "제18보병사단", at: p3219, army: a10}
+  - {faction: france, type: armor, name: "제3기갑사단", at: p1198, army: a10}
+  - {faction: france, type: infantry, name: "제19보병사단", at: p1358, army: a11}
+  - {faction: france, type: infantry, name: "제20보병사단", at: p3043, army: a11}
+  - {faction: france, type: infantry, name: "제21보병사단", at: p0722, army: a11}
+  - {faction: france, type: breakthrough, name: "제4돌파사단", at: p0931, army: a11}
+  - {faction: france, type: infantry, name: "제22보병사단", at: p0687, army: a11}
+  - {faction: france, type: infantry, name: "제23보병사단", at: p0680, army: a11}
+  - {faction: france, type: infantry, name: "제24보병사단", at: p2893, army: a11}
+  - {faction: france, type: armor, name: "제4기갑사단", at: p1438, army: a11}
+  - {faction: france, type: infantry, name: "제25보병사단", at: p2362, army: a12}
+  - {faction: france, type: infantry, name: "제26보병사단", at: p1653, army: a12}
+  - {faction: france, type: infantry, name: "제27보병사단", at: p2572, army: a12}
+  - {faction: france, type: breakthrough, name: "제5돌파사단", at: p1279, army: a12}
+  - {faction: france, type: infantry, name: "제28보병사단", at: p0362, army: a12}
+  - {faction: france, type: infantry, name: "제29보병사단", at: p0181, army: a12}
+  - {faction: france, type: infantry, name: "제30보병사단", at: p2065, army: a12}
+  - {faction: france, type: armor, name: "제5기갑사단", at: p0046, army: a12}
+  - {faction: france, type: infantry, name: "제31보병사단", at: p2619, army: a13}
+  - {faction: france, type: infantry, name: "제32보병사단", at: p2557, army: a13}
+  - {faction: france, type: infantry, name: "제33보병사단", at: p2964, army: a13}
+  - {faction: france, type: breakthrough, name: "제6돌파사단", at: p1261, army: a13}
+  - {faction: france, type: infantry, name: "제34보병사단", at: p0516, army: a13}
+  - {faction: france, type: infantry, name: "제35보병사단", at: p2728, army: a13}
+  - {faction: france, type: infantry, name: "제36보병사단", at: p2660, army: a13}
+  - {faction: france, type: armor, name: "제6기갑사단", at: p1703, army: a13}
+  - {faction: germany, type: infantry, name: "제1보병사단", at: p1352, army: a14}
+  - {faction: germany, type: infantry, name: "제2보병사단", at: p1649, army: a14}
+  - {faction: germany, type: infantry, name: "제3보병사단", at: p1649, army: a14}
+  - {faction: germany, type: breakthrough, name: "제1돌파사단", at: p0471, army: a14}
+  - {faction: germany, type: infantry, name: "제4보병사단", at: p0050, army: a14}
+  - {faction: germany, type: infantry, name: "제5보병사단", at: p0050, army: a14}
+  - {faction: germany, type: infantry, name: "제6보병사단", at: p0857, army: a14}
+  - {faction: germany, type: armor, name: "제1기갑사단", at: p0713, army: a14}
+  - {faction: germany, type: infantry, name: "제7보병사단", at: p1822, army: a15}
+  - {faction: germany, type: infantry, name: "제8보병사단", at: p1822, army: a15}
+  - {faction: germany, type: infantry, name: "제9보병사단", at: p0364, army: a15}
+  - {faction: germany, type: breakthrough, name: "제2돌파사단", at: p0744, army: a15}
+  - {faction: germany, type: infantry, name: "제10보병사단", at: p0744, army: a15}
+  - {faction: germany, type: infantry, name: "제11보병사단", at: p3017, army: a15}
+  - {faction: germany, type: infantry, name: "제12보병사단", at: p1070, army: a15}
+  - {faction: germany, type: armor, name: "제2기갑사단", at: p0056, army: a15}
+  - {faction: germany, type: infantry, name: "제13보병사단", at: p1070, army: a16}
+  - {faction: germany, type: infantry, name: "제14보병사단", at: p1010, army: a16}
+  - {faction: germany, type: infantry, name: "제15보병사단", at: p2757, army: a16}
+  - {faction: germany, type: breakthrough, name: "제3돌파사단", at: p2757, army: a16}
+  - {faction: germany, type: infantry, name: "제16보병사단", at: p2645, army: a16}
+  - {faction: germany, type: infantry, name: "제17보병사단", at: p1132, army: a16}
+  - {faction: germany, type: infantry, name: "제18보병사단", at: p1132, army: a16}
+  - {faction: germany, type: armor, name: "제3기갑사단", at: p2993, army: a16}
+  - {faction: germany, type: infantry, name: "제19보병사단", at: p2620, army: a17}
+  - {faction: germany, type: infantry, name: "제20보병사단", at: p2620, army: a17}
+  - {faction: germany, type: infantry, name: "제21보병사단", at: p2620, army: a17}
+  - {faction: germany, type: breakthrough, name: "제4돌파사단", at: p0049, army: a17}
+  - {faction: germany, type: infantry, name: "제22보병사단", at: p0049, army: a17}
+  - {faction: germany, type: infantry, name: "제23보병사단", at: p0049, army: a17}
+  - {faction: germany, type: infantry, name: "제24보병사단", at: p0536, army: a17}
+  - {faction: germany, type: armor, name: "제4기갑사단", at: p0790, army: a17}
+  - {faction: germany, type: infantry, name: "제25보병사단", at: p0536, army: a18}
+  - {faction: germany, type: infantry, name: "제26보병사단", at: p0754, army: a18}
+  - {faction: germany, type: infantry, name: "제27보병사단", at: p0754, army: a18}
+  - {faction: germany, type: breakthrough, name: "제5돌파사단", at: p0754, army: a18}
+  - {faction: germany, type: infantry, name: "제28보병사단", at: p3298, army: a18}
+  - {faction: germany, type: infantry, name: "제29보병사단", at: p3298, army: a18}
+  - {faction: germany, type: infantry, name: "제30보병사단", at: p3298, army: a18}
+  - {faction: germany, type: armor, name: "제5기갑사단", at: p0493, army: a18}
+  - {faction: germany, type: infantry, name: "제31보병사단", at: p1151, army: a19}
+  - {faction: germany, type: infantry, name: "제32보병사단", at: p1908, army: a19}
+  - {faction: germany, type: infantry, name: "제33보병사단", at: p0057, army: a19}
+  - {faction: germany, type: breakthrough, name: "제6돌파사단", at: p2882, army: a19}
+  - {faction: germany, type: infantry, name: "제34보병사단", at: p1433, army: a19}
+  - {faction: germany, type: infantry, name: "제35보병사단", at: p0300, army: a19}
+  - {faction: germany, type: infantry, name: "제36보병사단", at: p2620, army: a19}
+  - {faction: germany, type: armor, name: "제6기갑사단", at: p0906, army: a19}
+  - {faction: iberia, type: infantry, name: "제1보병사단", at: p0003, army: a20}
+  - {faction: iberia, type: infantry, name: "제2보병사단", at: p0003, army: a20}
+  - {faction: iberia, type: infantry, name: "제3보병사단", at: p1917, army: a20}
+  - {faction: iberia, type: breakthrough, name: "제1돌파사단", at: p0559, army: a20}
+  - {faction: iberia, type: infantry, name: "제4보병사단", at: p0559, army: a20}
+  - {faction: iberia, type: infantry, name: "제5보병사단", at: p1302, army: a20}
+  - {faction: iberia, type: infantry, name: "제6보병사단", at: p1302, army: a20}
+  - {faction: iberia, type: armor, name: "제1기갑사단", at: p0059, army: a20}
+  - {faction: iberia, type: infantry, name: "제7보병사단", at: p0890, army: a21}
+  - {faction: iberia, type: infantry, name: "제8보병사단", at: p0890, army: a21}
+  - {faction: iberia, type: infantry, name: "제9보병사단", at: p1690, army: a21}
+  - {faction: iberia, type: breakthrough, name: "제2돌파사단", at: p0299, army: a21}
+  - {faction: iberia, type: infantry, name: "제10보병사단", at: p0299, army: a21}
+  - {faction: iberia, type: infantry, name: "제11보병사단", at: p2597, army: a21}
+  - {faction: iberia, type: infantry, name: "제12보병사단", at: p2597, army: a21}
+  - {faction: iberia, type: armor, name: "제2기갑사단", at: p1108, army: a21}
+  - {faction: italy, type: infantry, name: "제1보병사단", at: p0875, army: a22}
+  - {faction: italy, type: infantry, name: "제2보병사단", at: p2225, army: a22}
+  - {faction: italy, type: infantry, name: "제3보병사단", at: p2225, army: a22}
+  - {faction: italy, type: breakthrough, name: "제1돌파사단", at: p0885, army: a22}
+  - {faction: italy, type: infantry, name: "제4보병사단", at: p0073, army: a22}
+  - {faction: italy, type: infantry, name: "제5보병사단", at: p0073, army: a22}
+  - {faction: italy, type: infantry, name: "제6보병사단", at: p2086, army: a22}
+  - {faction: italy, type: armor, name: "제1기갑사단", at: p0891, army: a22}
+  - {faction: italy, type: infantry, name: "제7보병사단", at: p1269, army: a23}
+  - {faction: italy, type: infantry, name: "제8보병사단", at: p2688, army: a23}
+  - {faction: italy, type: infantry, name: "제9보병사단", at: p2688, army: a23}
+  - {faction: italy, type: breakthrough, name: "제2돌파사단", at: p0228, army: a23}
+  - {faction: italy, type: infantry, name: "제10보병사단", at: p2520, army: a23}
+  - {faction: italy, type: infantry, name: "제11보병사단", at: p2520, army: a23}
+  - {faction: italy, type: infantry, name: "제12보병사단", at: p3181, army: a23}
+  - {faction: italy, type: armor, name: "제2기갑사단", at: p0228, army: a23}
+  - {faction: italy, type: infantry, name: "제13보병사단", at: p1381, army: a24}
+  - {faction: italy, type: infantry, name: "제14보병사단", at: p2366, army: a24}
+  - {faction: italy, type: infantry, name: "제15보병사단", at: p2366, army: a24}
+  - {faction: italy, type: breakthrough, name: "제3돌파사단", at: p1578, army: a24}
+  - {faction: italy, type: infantry, name: "제16보병사단", at: p0745, army: a24}
+  - {faction: italy, type: infantry, name: "제17보병사단", at: p0745, army: a24}
+  - {faction: italy, type: infantry, name: "제18보병사단", at: p1385, army: a24}
+  - {faction: italy, type: armor, name: "제3기갑사단", at: p0409, army: a24}
+  - {faction: nordic, type: infantry, name: "제1보병사단", at: p2748, army: a25}
+  - {faction: nordic, type: infantry, name: "제2보병사단", at: p0205, army: a25}
+  - {faction: nordic, type: infantry, name: "제3보병사단", at: p1606, army: a25}
+  - {faction: nordic, type: breakthrough, name: "제1돌파사단", at: p1881, army: a25}
+  - {faction: nordic, type: infantry, name: "제4보병사단", at: p1949, army: a25}
+  - {faction: nordic, type: infantry, name: "제5보병사단", at: p2031, army: a25}
+  - {faction: nordic, type: infantry, name: "제6보병사단", at: p2975, army: a25}
+  - {faction: nordic, type: armor, name: "제1기갑사단", at: p2145, army: a25}
+  - {faction: nordic, type: infantry, name: "제7보병사단", at: p0009, army: a26}
+  - {faction: nordic, type: infantry, name: "제8보병사단", at: p0009, army: a26}
+  - {faction: nordic, type: infantry, name: "제9보병사단", at: p0010, army: a26}
+  - {faction: nordic, type: breakthrough, name: "제2돌파사단", at: p0010, army: a26}
+  - {faction: nordic, type: infantry, name: "제10보병사단", at: p0010, army: a26}
+  - {faction: nordic, type: infantry, name: "제11보병사단", at: p2205, army: a26}
+  - {faction: nordic, type: infantry, name: "제12보병사단", at: p2205, army: a26}
+  - {faction: nordic, type: armor, name: "제2기갑사단", at: p0010, army: a26}
+  - {faction: poland, type: infantry, name: "제1보병사단", at: p0799, army: a27}
+  - {faction: poland, type: infantry, name: "제2보병사단", at: p0799, army: a27}
+  - {faction: poland, type: infantry, name: "제3보병사단", at: p0799, army: a27}
+  - {faction: poland, type: breakthrough, name: "제1돌파사단", at: p2531, army: a27}
+  - {faction: poland, type: infantry, name: "제4보병사단", at: p2531, army: a27}
+  - {faction: poland, type: infantry, name: "제5보병사단", at: p2531, army: a27}
+  - {faction: poland, type: infantry, name: "제6보병사단", at: p1992, army: a27}
+  - {faction: poland, type: armor, name: "제1기갑사단", at: p0413, army: a27}
+  - {faction: poland, type: infantry, name: "제7보병사단", at: p1992, army: a28}
+  - {faction: poland, type: infantry, name: "제8보병사단", at: p0739, army: a28}
+  - {faction: poland, type: infantry, name: "제9보병사단", at: p0739, army: a28}
+  - {faction: poland, type: breakthrough, name: "제2돌파사단", at: p0739, army: a28}
+  - {faction: poland, type: infantry, name: "제10보병사단", at: p1490, army: a28}
+  - {faction: poland, type: infantry, name: "제11보병사단", at: p1490, army: a28}
+  - {faction: poland, type: infantry, name: "제12보병사단", at: p1490, army: a28}
+  - {faction: poland, type: armor, name: "제2기갑사단", at: p1365, army: a28}
+  - {faction: poland, type: infantry, name: "제13보병사단", at: p2325, army: a29}
+  - {faction: poland, type: infantry, name: "제14보병사단", at: p1159, army: a29}
+  - {faction: poland, type: infantry, name: "제15보병사단", at: p0719, army: a29}
+  - {faction: poland, type: breakthrough, name: "제3돌파사단", at: p0425, army: a29}
+  - {faction: poland, type: infantry, name: "제16보병사단", at: p1619, army: a29}
+  - {faction: poland, type: infantry, name: "제17보병사단", at: p1815, army: a29}
+  - {faction: poland, type: infantry, name: "제18보병사단", at: p2649, army: a29}
+  - {faction: poland, type: armor, name: "제3기갑사단", at: p0889, army: a29}
+  - {faction: soviet, type: infantry, name: "제1보병사단", at: p1355, army: a30}
+  - {faction: soviet, type: infantry, name: "제2보병사단", at: p1861, army: a30}
+  - {faction: soviet, type: infantry, name: "제3보병사단", at: p3170, army: a30}
+  - {faction: soviet, type: breakthrough, name: "제1돌파사단", at: p2327, army: a30}
+  - {faction: soviet, type: infantry, name: "제4보병사단", at: p1915, army: a30}
+  - {faction: soviet, type: infantry, name: "제5보병사단", at: p1808, army: a30}
+  - {faction: soviet, type: infantry, name: "제6보병사단", at: p2676, army: a30}
+  - {faction: soviet, type: armor, name: "제1기갑사단", at: p0989, army: a30}
+  - {faction: soviet, type: infantry, name: "제7보병사단", at: p1752, army: a31}
+  - {faction: soviet, type: infantry, name: "제8보병사단", at: p0553, army: a31}
+  - {faction: soviet, type: infantry, name: "제9보병사단", at: p1042, army: a31}
+  - {faction: soviet, type: breakthrough, name: "제2돌파사단", at: p0600, army: a31}
+  - {faction: soviet, type: infantry, name: "제10보병사단", at: p0490, army: a31}
+  - {faction: soviet, type: infantry, name: "제11보병사단", at: p1557, army: a31}
+  - {faction: soviet, type: infantry, name: "제12보병사단", at: p2446, army: a31}
+  - {faction: soviet, type: armor, name: "제2기갑사단", at: p1887, army: a31}
+  - {faction: soviet, type: infantry, name: "제13보병사단", at: p2741, army: a32}
+  - {faction: soviet, type: infantry, name: "제14보병사단", at: p2973, army: a32}
+  - {faction: soviet, type: infantry, name: "제15보병사단", at: p1567, army: a32}
+  - {faction: soviet, type: breakthrough, name: "제3돌파사단", at: p1963, army: a32}
+  - {faction: soviet, type: infantry, name: "제16보병사단", at: p1109, army: a32}
+  - {faction: soviet, type: infantry, name: "제17보병사단", at: p0149, army: a32}
+  - {faction: soviet, type: infantry, name: "제18보병사단", at: p1864, army: a32}
+  - {faction: soviet, type: armor, name: "제3기갑사단", at: p1452, army: a32}
+  - {faction: soviet, type: infantry, name: "제19보병사단", at: p1136, army: a33}
+  - {faction: soviet, type: infantry, name: "제20보병사단", at: p2710, army: a33}
+  - {faction: soviet, type: infantry, name: "제21보병사단", at: p3128, army: a33}
+  - {faction: soviet, type: breakthrough, name: "제4돌파사단", at: p1683, army: a33}
+  - {faction: soviet, type: infantry, name: "제22보병사단", at: p3192, army: a33}
+  - {faction: soviet, type: infantry, name: "제23보병사단", at: p2357, army: a33}
+  - {faction: soviet, type: infantry, name: "제24보병사단", at: p2082, army: a33}
+  - {faction: soviet, type: armor, name: "제4기갑사단", at: p0613, army: a33}
+  - {faction: soviet, type: infantry, name: "제25보병사단", at: p2253, army: a34}
+  - {faction: soviet, type: infantry, name: "제26보병사단", at: p1944, army: a34}
+  - {faction: soviet, type: infantry, name: "제27보병사단", at: p2902, army: a34}
+  - {faction: soviet, type: breakthrough, name: "제5돌파사단", at: p0818, army: a34}
+  - {faction: soviet, type: infantry, name: "제28보병사단", at: p0242, army: a34}
+  - {faction: soviet, type: infantry, name: "제29보병사단", at: p0168, army: a34}
+  - {faction: soviet, type: infantry, name: "제30보병사단", at: p2439, army: a34}
+  - {faction: soviet, type: armor, name: "제5기갑사단", at: p0818, army: a34}
+  - {faction: turkey, type: infantry, name: "제1보병사단", at: p0916, army: a35}
+  - {faction: turkey, type: infantry, name: "제2보병사단", at: p0910, army: a35}
+  - {faction: turkey, type: infantry, name: "제3보병사단", at: p3240, army: a35}
+  - {faction: turkey, type: breakthrough, name: "제1돌파사단", at: p2881, army: a35}
+  - {faction: turkey, type: infantry, name: "제4보병사단", at: p1027, army: a35}
+  - {faction: turkey, type: infantry, name: "제5보병사단", at: p1812, army: a35}
+  - {faction: turkey, type: infantry, name: "제6보병사단", at: p2654, army: a35}
+  - {faction: turkey, type: armor, name: "제1기갑사단", at: p0108, army: a35}
+  - {faction: turkey, type: infantry, name: "제7보병사단", at: p0007, army: a36}
+  - {faction: turkey, type: infantry, name: "제8보병사단", at: p0007, army: a36}
+  - {faction: turkey, type: infantry, name: "제9보병사단", at: p0387, army: a36}
+  - {faction: turkey, type: breakthrough, name: "제2돌파사단", at: p0387, army: a36}
+  - {faction: turkey, type: infantry, name: "제10보병사단", at: p0387, army: a36}
+  - {faction: turkey, type: infantry, name: "제11보병사단", at: p2847, army: a36}
+  - {faction: turkey, type: infantry, name: "제12보병사단", at: p2847, army: a36}
+  - {faction: turkey, type: armor, name: "제2기갑사단", at: p1520, army: a36}
+  - {faction: turkey, type: infantry, name: "제13보병사단", at: p1757, army: a37}
+  - {faction: turkey, type: infantry, name: "제14보병사단", at: p0142, army: a37}
+  - {faction: turkey, type: infantry, name: "제15보병사단", at: p0604, army: a37}
+  - {faction: turkey, type: breakthrough, name: "제3돌파사단", at: p0607, army: a37}
+  - {faction: turkey, type: infantry, name: "제16보병사단", at: p0732, army: a37}
+  - {faction: turkey, type: infantry, name: "제17보병사단", at: p2167, army: a37}
+  - {faction: turkey, type: infantry, name: "제18보병사단", at: p2598, army: a37}
+  - {faction: turkey, type: armor, name: "제3기갑사단", at: p2578, army: a37}

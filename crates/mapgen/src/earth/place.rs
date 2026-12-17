@@ -1,18 +1,16 @@
 //! 칸의 자리. 땅의 자리는 땅에, 물의 자리는 물에 놓는다. 그러면 이웃한 두 자리 사이를 해안이
 //! 반드시 지나므로, 나중에 그 경계를 해안에 맞출 수 있다(`coast.rs`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use sim::SplitMix64;
-use sim::world::MapGeometry;
 
 use crate::GenerateError;
 use crate::cells::{self, Cells};
 use crate::choose::shuffle;
 use crate::delaunay::triangulate;
-use crate::earth::files::{GeoError, Geography, Grid};
+use crate::earth::files::{GeoError, Geography};
+use crate::earth::gaps::{Layout, Wedges};
 use crate::earth::terrain::{HALF, Lens, owners};
-use crate::geometry::{Point, SUBUNITS};
+use crate::geometry::Point;
 use crate::place::Sampler;
 
 /// 자리와, 그 자리로 나눈 칸.
@@ -22,7 +20,7 @@ pub(crate) struct Places {
     pub sites: Vec<Point>,
     /// 자리마다 육지인가.
     pub dry: Vec<bool>,
-    /// 해협을 사이에 두고 맞닿는 칸의 짝.
+    /// 해협을 사이에 두고 맞닿는 칸의 짝. 표에 적힌 차례다.
     pub straits: Vec<(usize, usize)>,
     /// 픽셀마다 그것을 덮는 칸.
     pub owner: Vec<usize>,
@@ -36,14 +34,8 @@ const WET: u16 = 50;
 const ISLAND: usize = 30;
 /// 이만큼(픽셀)보다 큰 호수에는 자리를 먼저 하나 놓는다. 2,000km²이다.
 const LAKE: usize = 20;
-/// 이만큼(픽셀)보다 큰 땅덩어리의 좁은 목은 끊어지지 않게 한다. 20,000km²이다.
-const BROAD: usize = 200;
-/// 바다의 번호(`region.pgm`).
-const SEA: u16 = 0;
 /// 물을 사이에 둔 두 육지 칸을 떼어 놓는 일을 되풀이하는 한도.
 const ROUNDS: usize = 40;
-/// 떼어 놓으려고 끼우는 자리가 다른 자리에서 떨어지는 거리(간격의 몇 분의 일).
-const WEDGE_GAP: i64 = 4;
 
 /// 자리를 놓고 칸을 나눈다.
 pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, GenerateError> {
@@ -74,8 +66,7 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
     } = scatter;
     let mut sites = sampler.points;
 
-    // 물을 사이에 둔 육지 칸들이 맞닿지 않게 그 물에, 땅을 사이에 둔 물 칸들이 맞닿아 좁은 땅을
-    // 끊지 않게 그 땅에 자리를 끼우고 다시 나눈다.
+    // 물을 사이에 둔 땅을 떼어 놓고 좁은 땅을 이을 때까지, 자리를 끼우고 다시 나눈다(`gaps.rs`).
     let spacing = u32::try_from(spacing).expect("읽을 때 양수인지 보았다");
     let scattered = sites.len();
     // 끼웠다가 뺀 땅의 자리. 다른 섬과 너무 가까운 곳이라 다시 끼우지 않는다.
@@ -84,8 +75,17 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         let triangulation = triangulate(&sites)?;
         let cells = cells::build(&sites, &triangulation, corner.x, corner.y, spacing, false)?;
         let owner = owners(&geo.land, lens, &sites);
-        let Wedges { mut added, crowded } =
-            wedges(geo, lens, &sites, &dry, &straits, &narrows, &cells, &owner);
+        let layout = Layout {
+            geo,
+            lens,
+            sites: &sites,
+            dry: &dry,
+            straits: &straits,
+            narrows: &narrows,
+            cells: &cells,
+            owner: &owner,
+        };
+        let Wedges { mut added, crowded } = layout.wedges();
         added.retain(|&(p, land)| !land || !given_up.contains(&p));
         if let Some(&s) = crowded.iter().next_back() {
             if s < scattered {
@@ -120,14 +120,14 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
 }
 
 /// 해협의 두 칸 사이의 원. 다른 자리가 들어오지 않으면 두 칸은 이 원의 가운데에서 맞닿는다.
-struct Narrow {
+pub(crate) struct Narrow {
     middle: Point,
     /// 반지름의 제곱.
     radius2: i64,
 }
 
 impl Narrow {
-    fn holds(&self, p: Point) -> bool {
+    pub fn holds(&self, p: Point) -> bool {
         self.middle.distance_squared(p) < self.radius2
     }
 }
@@ -175,7 +175,7 @@ impl Scatter<'_> {
             }
             let [a, b] = ends;
             let (p, q) = (self.sampler.points[a], self.sampler.points[b]);
-            self.straits.push((a.min(b), a.max(b)));
+            self.straits.push((a, b));
             self.narrows.push(Narrow {
                 middle: Point {
                     x: i64::midpoint(p.x, q.x),
@@ -268,7 +268,11 @@ impl Scatter<'_> {
 }
 
 /// 이어진 픽셀 `least`개 이상의 덩어리들.
-fn bodies(geo: &Geography, least: usize, inside: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+pub(crate) fn bodies(
+    geo: &Geography,
+    least: usize,
+    inside: impl Fn(usize) -> bool,
+) -> Vec<Vec<usize>> {
     let grid = &geo.land;
     let mut seen = vec![false; grid.values.len()];
     let mut out = Vec::new();
@@ -293,147 +297,4 @@ fn bodies(geo: &Geography, least: usize, inside: impl Fn(usize) -> bool) -> Vec<
         }
     }
     out
-}
-
-/// 칸을 떼어 놓거나 이으려고 할 일.
-struct Wedges {
-    /// 끼울 자리와, 그것이 땅의 자리인가.
-    added: Vec<(Point, bool)>,
-    /// 물을 끼울 틈이 없는 짝마다 나중에 놓은 자리.
-    crowded: BTreeSet<usize>,
-}
-
-/// 물을 사이에 두고 맞닿은 육지 칸의 짝마다 그 물에, 땅을 사이에 두고 맞닿은 물 칸의 짝마다 그
-/// 땅에 끼울 자리.
-///
-/// 두 자리에서 맞닿은 변의 가운데로 곧게 가는 길이 모두 같은 땅(물)이거나, 두 칸이 덮는 픽셀 안에서
-/// 땅(물)으로 이어져 있으면 맞닿아도 된다. 격자에서 이어져 보이는 좁은 물(10km 안쪽)은 땅으로
-/// 친다.
-#[allow(clippy::too_many_arguments)]
-fn wedges(
-    geo: &Geography,
-    lens: Lens,
-    sites: &[Point],
-    dry: &[bool],
-    straits: &[(usize, usize)],
-    narrows: &[Narrow],
-    cells: &Cells,
-    owner: &[usize],
-) -> Wedges {
-    let grid = &geo.land;
-    let mut pixels_of = vec![Vec::new(); sites.len()];
-    for (i, &s) in owner.iter().enumerate() {
-        pixels_of[s].push(i);
-    }
-    let doors = doors(&cells.geometry);
-    // 물을 끊고 이어 둘 만한 땅. 작은 섬들의 땅은 잇지 않는다.
-    let mut broad = vec![false; grid.values.len()];
-    for i in bodies(geo, BROAD, |i| grid.values[i] >= HALF)
-        .into_iter()
-        .flatten()
-    {
-        broad[i] = true;
-    }
-    let gap2 = (geo.setup.scale.map / WEDGE_GAP).pow(2);
-    let mut added: Vec<(Point, bool)> = Vec::new();
-    let mut crowded = BTreeSet::new();
-    for (a, near) in cells.near.iter().enumerate() {
-        for &b in near.iter().filter(|&&b| b > a) {
-            if dry[a] != dry[b] || straits.contains(&(a, b)) {
-                continue;
-            }
-            let land = dry[a];
-            let like = |i: usize| (grid.values[i] >= HALF) == land;
-            let through = doors[&(a, b)];
-            if [a, b]
-                .iter()
-                .all(|&s| even_path(lens, grid, land, sites[s], through))
-            {
-                continue;
-            }
-            let ends = [a, b].map(|s| lens.pixel_at(grid, sites[s]));
-            let ours = |i: usize| owner[i] == a || owner[i] == b;
-            if joined(grid, ends, |i| ours(i) && like(i)) {
-                continue;
-            }
-            let wedge = (pixels_of[a].iter().chain(&pixels_of[b]))
-                .filter(|&&i| {
-                    if land {
-                        geo.region.values[i] == SEA
-                    } else {
-                        broad[i]
-                    }
-                })
-                .map(|&i| (lens.point(grid, i), i))
-                .filter(|&(p, _)| !narrows.iter().any(|n| n.holds(p)))
-                .filter(|&(p, _)| {
-                    let mut others = near.iter().chain(&cells.near[b]).chain([&a, &b]);
-                    others.all(|&s| p.distance_squared(sites[s]) >= gap2)
-                })
-                .min_by_key(|&(p, i)| {
-                    (
-                        p.distance_squared(sites[a]) + p.distance_squared(sites[b]),
-                        i,
-                    )
-                });
-            let Some((p, _)) = wedge else {
-                // 좁은 호수와, 한 땅덩어리 안의 좁은 만은 큰 강처럼 건넌다. 너무 좁은 땅은 끊어진
-                // 채로 둔다. 서로 다른 땅덩어리는 반드시 떨어져야 한다.
-                if !land || joined(grid, ends, |i| grid.values[i] >= HALF) {
-                    continue;
-                }
-                crowded.insert(b);
-                continue;
-            };
-            if added.iter().all(|(q, _)| q.distance_squared(p) >= 4 * gap2) {
-                added.push((p, !land));
-            }
-        }
-    }
-    Wedges { added, crowded }
-}
-
-/// 맞닿은 두 칸마다 함께 가진 변의 가운데(눈금). `(작은 번호, 큰 번호)`로 찾는다.
-fn doors(geometry: &MapGeometry) -> BTreeMap<(usize, usize), [i64; 2]> {
-    let mut cell_of = BTreeMap::new();
-    let mut out = BTreeMap::new();
-    for (cell, polygon) in geometry.polygons.iter().enumerate() {
-        for (&a, &b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-            cell_of.insert((a, b), cell);
-            if let Some(&other) = cell_of.get(&(b, a)) {
-                let [a, b] =
-                    [a, b].map(|v| geometry.vertices[usize::try_from(v).expect("꼭짓점 번호")]);
-                let middle = [0, 1].map(|k| i64::midpoint(a[k].into(), b[k].into()));
-                out.insert((other, cell), middle);
-            }
-        }
-    }
-    out
-}
-
-/// 자리 `from`에서 눈금의 자리 `to`까지 곧은 길이 모두 땅(`dry`가 거짓이면 물)인가.
-fn even_path(lens: Lens, land: &Grid, dry: bool, from: Point, to: [i64; 2]) -> bool {
-    const STEPS: i64 = 32;
-    let from = [from.x * SUBUNITS, from.y * SUBUNITS];
-    (1..=STEPS).all(|n| {
-        let at = [0, 1].map(|k| from[k] + (to[k] - from[k]) * n / STEPS);
-        lens.is_land(land, at) == dry
-    })
-}
-
-/// 두 픽셀이 `inside`인 픽셀만 밟아 이어지는가. 두 끝은 늘 밟을 수 있다.
-fn joined(grid: &Grid, [from, to]: [usize; 2], inside: impl Fn(usize) -> bool) -> bool {
-    let mut seen = BTreeSet::from([from]);
-    let mut queue = VecDeque::from([from]);
-    while let Some(i) = queue.pop_front() {
-        if i == to {
-            return true;
-        }
-        for n in grid.beside(i) {
-            if (n == to || inside(n)) && seen.insert(n) {
-                queue.push_back(n);
-            }
-        }
-    }
-    false
 }

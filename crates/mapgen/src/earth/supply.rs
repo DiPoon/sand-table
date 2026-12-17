@@ -6,15 +6,17 @@
 use crate::choose::first_max_by_key;
 use crate::graph::components;
 use crate::map::Map;
-use crate::options::{HUB_SPAN, Rules};
-use crate::supply::{faction_graph, km, lay_railways, level};
+use crate::supply::{faction_graph, lay_railways, level};
+
+/// 어느 땅도 가장 가까운 허브에서 이 걸음보다 멀지 않다. 홉마다의 효율(economy.md §9)로 절반이
+/// 닿는 거리다. 허브가 많을수록 생산품을 나누는 계산이 무거워서(economy.md §11), 지어낸 지도의
+/// 생성기처럼 지형까지 치지는 않는다.
+const SPAN: u64 = 4;
 
 /// 나라마다 허브와 철도를 놓는다.
-pub(crate) fn supply(map: &mut Map, rules: &Rules) {
-    // 평지로 친 km × 1,000(이동 비용이 ‰라서).
-    let reach = HUB_SPAN * u64::from(map.geometry.spacing) * 1_000;
+pub(crate) fn supply(map: &mut Map) {
     for f in 0..map.factions.len() {
-        let hubs = place_hubs(map, rules, f, reach);
+        let hubs = place_hubs(map, f);
         for &h in &hubs {
             map.provinces[h].hub = level(map, f, h);
         }
@@ -23,12 +25,9 @@ pub(crate) fn supply(map: &mut Map, rules: &Rules) {
     }
 }
 
-/// 도시의 허브에서 시작해, 어느 땅도 허브에서 `reach`보다 멀지 않을 때까지 더한다.
-fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
-    let graph = faction_graph(map, f, |edge, into| {
-        let cost = rules.cost_of(map.provinces[into].terrain.key());
-        km(edge) * u64::try_from(cost).expect("이동 비용은 양수다")
-    });
+/// 도시의 허브에서 시작해, 어느 땅도 허브에서 [`SPAN`]걸음보다 멀지 않을 때까지 더한다.
+fn place_hubs(map: &Map, f: usize) -> Vec<usize> {
+    let graph = faction_graph(map, f, |_, _| 1);
     let own: Vec<usize> = (map.land_provinces())
         .filter(|&p| map.faction_of(p) == Some(f))
         .collect();
@@ -41,17 +40,17 @@ fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
         let Some(farthest) = first_max_by_key(own.iter().copied(), far) else {
             break;
         };
-        if far(farthest) <= reach {
+        if far(farthest) <= SPAN {
             break;
         }
         // 가장 먼 칸은 대개 바닷가나 국경의 끝이다. 거기까지 닿는 칸 가운데, 아직 닿지 않는
         // 칸을 가장 많이 덮는 곳에 둔다. 같으면 번호가 작은 것이다.
         let from_there = graph.shortest_from(&[farthest]).distance;
         let candidates =
-            (own.iter().copied()).filter(|&p| from_there[p].is_some_and(|d| d <= reach / 2));
+            (own.iter().copied()).filter(|&p| from_there[p].is_some_and(|d| d <= SPAN));
         let covers = |p: usize| {
             let from_here = graph.shortest_from(&[p]).distance;
-            let reached = |&&q: &&usize| far(q) > reach && from_here[q].is_some_and(|d| d <= reach);
+            let reached = |&&q: &&usize| far(q) > SPAN && from_here[q].is_some_and(|d| d <= SPAN);
             own.iter().filter(reached).count()
         };
         let hub = first_max_by_key(candidates, covers).expect("가장 먼 칸 자신이 있다");

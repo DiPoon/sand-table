@@ -1,6 +1,6 @@
 //! 지리 자료(`data/geo/<이름>/`)를 읽는다.
 //!
-//! 자료는 두 가지다. `data/geo/extract.py`가 공개 원자료에서 뽑은 것(격자 다섯, 도시, 강,
+//! 자료는 두 가지다. `data/geo/extract.py`가 공개 원자료에서 뽑은 것(격자 넷, 도시, 강,
 //! 경위선)과 사람이 정한 표(`setup.yaml`: 나라의 묶음, 해협, 습지, 시설, 군단)다. 뽑은 것은
 //! 이미 평면에 투영한 실제 km라, 생성기는 삼각함수 없이 정수만으로 읽는다. 사람이 쓰는 표의
 //! 위도와 경도는 경위선의 표([`Graticule`])에서 이웃한 네 점 사이를 나눠 옮긴다.
@@ -48,8 +48,6 @@ pub struct Geography {
     pub(crate) land: Grid,
     /// 0은 바다, 1은 호수, 2부터는 [`Frame::regions`]의 차례.
     pub(crate) region: Grid,
-    /// 평균 높이(20m 단위).
-    pub(crate) height: Grid,
     /// 한 칸 안의 높낮이(10m 단위).
     pub(crate) relief: Grid,
     /// 나무의 몫(100분의 몇).
@@ -152,9 +150,21 @@ pub(crate) struct Country {
     pub capital: String,
     /// 도시마다 생산 시설의 레벨. 이 도시들에는 허브도 놓인다.
     pub factories: BTreeMap<String, u32>,
-    /// 처음 군단이 서는 국경: 마주 보는 나라 → 군단의 수.
-    #[serde(default)]
-    pub corps: BTreeMap<String, usize>,
+    /// 처음 군단이 서는 국경들.
+    pub corps: Vec<Border>,
+}
+
+/// 군단이 서는 국경.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Border {
+    /// 마주 보는 나라.
+    pub facing: String,
+    /// 군단의 수.
+    pub count: usize,
+    /// 이 도시가 있는 땅덩어리의 국경이다. 적지 않으면 수도다. 바다 건너에도 땅이 있는 나라는 같은
+    /// 나라와 여러 곳에서 맞닿는다.
+    pub near: Option<String>,
 }
 
 /// 걸어서 건널 수 있는 해협. 두 자리에 칸이 하나씩 놓이고, 그 두 칸이 맞닿는다.
@@ -163,6 +173,8 @@ pub(crate) struct Country {
 pub(crate) struct Strait {
     pub name: String,
     pub between: [Degrees; 2],
+    /// 그 두 칸의 이름.
+    pub names: [String; 2],
 }
 
 /// 습지: 자리와 반지름(실제 km).
@@ -274,7 +286,6 @@ impl Geography {
             name: name.to_string(),
             land: grid("land.pgm")?,
             region: grid("region.pgm")?,
-            height: grid("height.pgm")?,
             relief: grid("relief.pgm")?,
             trees: grid("trees.pgm")?,
             cities: yaml(&dir.join("cities.yaml"))?,
@@ -321,9 +332,17 @@ impl Geography {
                     return wrong(format!("{}: no city {city:?} on this map", c.id));
                 }
             }
-            for other in c.corps.keys() {
+            for border in &c.corps {
+                let other = &border.facing;
                 if other == &c.id || !countries.iter().any(|o| &o.id == other) {
                     return wrong(format!("{}: corps face unknown {other:?}", c.id));
+                }
+                // 시설이 있는 도시는 그 나라의 땅에 있는지 나중에 본다(settle.rs).
+                if (border.near.as_ref()).is_some_and(|city| !c.factories.contains_key(city)) {
+                    return wrong(format!(
+                        "{}: corps stand near a city without a factory",
+                        c.id
+                    ));
                 }
             }
         }

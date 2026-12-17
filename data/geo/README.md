@@ -8,7 +8,7 @@
 | `frame.yaml` | 지도의 범위, 행정구역의 목록, 호수의 이름, 경위선의 자리 | `extract.py`가 쓴다 |
 | `land.pgm` | 10km 칸마다 육지의 몫(0~200) | 〃 |
 | `region.pgm` | 칸마다 행정구역의 번호. 0은 바다, 1은 호수 | 〃 |
-| `height.pgm`, `relief.pgm` | 평균 높이(20m 단위), 칸 안의 높낮이(10m 단위) | 〃 |
+| `relief.pgm` | 칸 안의 가장 낮은 곳과 높은 곳의 차이(10m 단위) | 〃 |
 | `trees.pgm` | 나무의 몫(0~100) | 〃 |
 | `cities.yaml`, `rivers.yaml` | 도시의 이름·인구·자리, 강의 중심선 | 〃 |
 
@@ -28,7 +28,7 @@ bin/sandtable-mapgen --name europe --geo europe
 |---|---|---|---|
 | [Natural Earth 벡터 1:10m](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) | 해안, 호수, 강, 행정구역, 도시와 그 한국어 이름 | 5.1.2 | [공개 영역](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/LICENSE.md) |
 | [Natural Earth I 토지 피복](https://naciscdn.org/naturalearth/10m/raster/NE1_LR_LC.zip) | 나무의 몫. 땅의 색에서 읽는다 | 2.0.0 | [공개 영역](https://www.naturalearthdata.com/about/terms-of-use/) |
-| [ETOPO 2022, 60초, 얼음 표면](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif) (NOAA NCEI, [doi:10.25921/fd45-gt74](https://doi.org/10.25921/fd45-gt74)) | 높이와 높낮이 | v1 | [CC0 1.0](https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ngdc.mgg.dem%3Aetopo_2022) |
+| [ETOPO 2022, 60초, 얼음 표면](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif) (NOAA NCEI, [doi:10.25921/fd45-gt74](https://doi.org/10.25921/fd45-gt74)) | 높낮이(산과 언덕) | v1 | [CC0 1.0](https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ngdc.mgg.dem%3Aetopo_2022) |
 
 세 자료 모두 표기가 의무는 아니다. 지도를 보일 때 권하는 문구는 "Made with Natural Earth. Elevation: NOAA NCEI, ETOPO 2022"다.
 

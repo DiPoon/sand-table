@@ -186,14 +186,14 @@ def sample_points(frame):
 
 
 def relief(raw, lat, lon, land):
-    """The mean height of a pixel's land and the height between its low and high ground, in m."""
+    """The height between the low and the high ground of every pixel, in m."""
     heights = tifffile.imread(raw / "etopo" / "ETOPO_2022_v1_60s_N90W180_surface.tif")
     rows = np.clip(((90 - lat) * 60).astype(int), 0, heights.shape[0] - 1)
     cols = ((lon + 180) * 60).astype(int) % heights.shape[1]
     # The sea is not a deep valley: below it counts as its surface. Dry land under the sea keeps its height.
     samples = np.where(land == 1, heights[rows, cols], 0).astype(float)
     samples = blocks(samples)
-    return samples.mean(axis=2), samples.max(axis=2) - samples.min(axis=2)
+    return samples.max(axis=2) - samples.min(axis=2)
 
 
 def land_cover(raw, lat, lon):
@@ -313,9 +313,7 @@ def main():
     region, names = regions(raw, frame, np.maximum(land, lakes), lakes)
     write_pgm(out / "region.pgm", region, 65535)
     lat, lon = sample_points(frame)
-    height, rough = relief(raw, lat, lon, land)
-    write_pgm(out / "height.pgm", np.clip(np.rint(height / 20), 0, 255), 255)
-    write_pgm(out / "relief.pgm", np.clip(np.rint(rough / 10), 0, 255), 255)
+    write_pgm(out / "relief.pgm", np.clip(np.rint(relief(raw, lat, lon, land) / 10), 0, 255), 255)
     write_pgm(out / "trees.pgm", np.rint(trees(land_cover(raw, lat, lon))), 100)
 
     text = [mark, "# The frame in km, and the numbers of region.pgm from 2 on: 0 is the sea and 1 a lake.\n"]

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::GenerateError;
-use crate::earth::files::{City, GeoError, Geography};
+use crate::earth::files::{GeoError, Geography};
 use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::Point;
 use crate::graph::{Graph, components};
@@ -24,10 +24,20 @@ const CITY_VICTORY_POINTS: [(i64, u32); 6] = [
     (200_000, 1),
 ];
 
-/// 칸마다 나라를 정하고 이름을 붙이고, 나라마다 주와 시설을 둔다.
-pub(crate) fn settle(geo: &Geography, owner: &[usize], map: &mut Map) -> Result<(), GenerateError> {
+/// 칸마다 나라를 정하고 이름을 붙이고, 나라마다 주와 시설을 둔다. 도시마다([`Geography::cities`]의
+/// 차례) 그것이 든 칸을 돌려준다.
+pub(crate) fn settle(
+    geo: &Geography,
+    owner: &[usize],
+    straits: &[(usize, usize)],
+    map: &mut Map,
+) -> Result<Vec<usize>, GenerateError> {
     let city_cells = city_cells(geo, owner, map);
-    name_provinces(geo, &city_cells, map);
+    // 해협의 칸은 표가 정한 이름이다.
+    let strait_names: BTreeMap<usize, &String> = (geo.setup.straits.iter().zip(straits))
+        .flat_map(|(strait, &(a, b))| [(a, &strait.names[0]), (b, &strait.names[1])])
+        .collect();
+    name_provinces(geo, &city_cells, &strait_names, map);
     let country = countries(geo, owner, map);
     // 나라가 가진 큰 도시에는 사람의 수에 따라 승점이 있다. 수도의 것은 아래에서 덮어쓴다.
     for (city, &cell) in geo.cities.iter().zip(&city_cells).rev() {
@@ -76,7 +86,7 @@ pub(crate) fn settle(geo: &Geography, owner: &[usize], map: &mut Map) -> Result<
     for (p, province) in map.provinces.iter_mut().enumerate() {
         province.key = format!("p{:04}", p + 1);
     }
-    Ok(())
+    Ok(city_cells)
 }
 
 /// 도시마다 그 도시가 든 칸. 바닷가의 도시가 물의 칸에 들면 가장 가까운 육지 칸이다.
@@ -98,17 +108,19 @@ fn city_cells(geo: &Geography, owner: &[usize], map: &Map) -> Vec<usize> {
 
 /// 육지 칸의 이름: 칸에 든 가장 큰 도시. 도시가 없으면 가장 가까운 도시에서 본 방향을 붙인다
 /// (`민스크 북동`). 호수는 자료의 이름이고, 바다에는 이름이 없다.
-fn name_provinces(geo: &Geography, city_cells: &[usize], map: &mut Map) {
+fn name_provinces(
+    geo: &Geography,
+    city_cells: &[usize],
+    strait_names: &BTreeMap<usize, &String>,
+    map: &mut Map,
+) {
     let scale = geo.setup.scale;
     // 도시는 사람이 많은 순이라, 먼저 나온 것이 칸의 이름이 된다.
-    let mut largest: BTreeMap<usize, &City> = BTreeMap::new();
+    let mut called: BTreeMap<usize, &String> = strait_names.clone();
     for (city, &cell) in geo.cities.iter().zip(city_cells) {
-        largest.entry(cell).or_insert(city);
+        called.entry(cell).or_insert(geo.shown(&city.name));
     }
-    let mut taken = BTreeSet::new();
-    for city in largest.values() {
-        taken.insert(geo.shown(&city.name).clone());
-    }
+    let mut taken: BTreeSet<String> = called.values().map(|&name| name.clone()).collect();
     for p in 0..map.provinces.len() {
         let at = map.provinces[p].at;
         let name = match map.provinces[p].terrain {
@@ -122,16 +134,16 @@ fn name_provinces(geo: &Geography, city_cells: &[usize], map: &mut Map) {
                     scale.to_map(middle).distance_squared(at)
                 })
                 .map_or_else(String::new, |lake| geo.shown(&lake.0).clone()),
-            _ => match largest.get(&p) {
-                Some(city) => geo.shown(&city.name).clone(),
+            _ => match called.get(&p) {
+                Some(&name) => name.clone(),
                 None => {
-                    let nearest = (largest.iter())
+                    let nearest = (called.iter())
                         .min_by_key(|&(&cell, _)| {
                             (map.provinces[cell].at.distance_squared(at), cell)
                         })
                         .expect("도시가 있다");
                     let from = map.provinces[*nearest.0].at;
-                    let base = format!("{} {}", geo.shown(&nearest.1.name), direction(from, at));
+                    let base = format!("{} {}", nearest.1, direction(from, at));
                     // 같은 방향에 둘째가 있으면 번호를 붙인다.
                     (1..)
                         .map(|n| match n {

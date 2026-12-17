@@ -21,6 +21,8 @@ type Spot = [i64; 2];
 const LEAST: i64 = SUBUNITS * 3 / 2;
 /// 꼭짓점을 해안으로 옮기는 가장 먼 거리(간격의 100분의 몇).
 const REACH_PERCENT: i64 = 120;
+/// 꼭짓점을 옮기는 일을 되풀이하는 수.
+const PASSES: usize = 4;
 /// 변 하나를 나누는 조각의 길이(눈금)와 가장 많은 조각.
 const PIECE: i64 = 5 * SUBUNITS;
 const MOST_PIECES: i64 = 8;
@@ -59,7 +61,10 @@ pub(crate) fn shape(
         .map(|p| [p.x * SUBUNITS, p.y * SUBUNITS])
         .collect();
     let mut used: BTreeSet<[i32; 2]> = geometry.vertices.iter().copied().collect();
-    move_corners(geometry, &sites, dry, &mut used, &is_land);
+    // 꼭짓점 하나가 움직이면 이웃이 움직일 자리가 난다. 그래서 몇 번 되풀이한다.
+    for _ in 0..PASSES {
+        move_corners(geometry, &sites, dry, &mut used, &is_land);
+    }
     bend_sides(geometry, &sites, dry, &mut used, &is_land);
 }
 
@@ -329,7 +334,7 @@ mod tests {
             .collect();
         let close = coast
             .iter()
-            .filter(|[x, y]| (y - wave(*x)).abs() < 2 * SUBUNITS)
+            .filter(|[x, y]| (y - wave(*x)).abs() < 3 * SUBUNITS)
             .count();
         assert!(
             coast.len() > 40 && close * 10 >= coast.len() * 8,

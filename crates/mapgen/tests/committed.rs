@@ -1,4 +1,4 @@
-//! 커밋된 생성 맵(기본 맵 `generated`와 대전 맵 `duel`의 `data/maps/`, `data/scenarios/`)이 지금의
+//! 커밋된 생성 맵(기본 맵 `generated`, 대전 맵 `duel`, 실제 땅의 `europe`)의 두 파일이 지금의
 //! 생성기와 지금의 규칙으로 그 파일의 첫 줄이 만드는 것과 같고, 처음부터 보급이 닿는가.
 //!
 //! 생성기나 규칙을 고치고 맵을 다시 만들지 않으면 여기서 걸린다. 그대로 두면 그 맵으로 시작한
@@ -13,11 +13,11 @@ use std::path::Path;
 
 use clap::Parser;
 use mapgen::cli::Args;
-use mapgen::{DEFAULT_DATA, GENERATED_MARK, generate};
+use mapgen::{DEFAULT_DATA, GENERATED_MARK};
 use sim::economy::Reach;
 use sim::{Engine, FactionId, ProvinceId};
 
-const COMMITTED: [&str; 2] = ["generated", "duel"];
+const COMMITTED: [&str; 3] = ["generated", "duel", "europe"];
 
 #[test]
 fn committed_files_are_current() {
@@ -44,7 +44,12 @@ fn is_current(name: &str) {
         "data/maps/{name}.yaml was made with --data: make the committed files from the repository root without --data"
     );
     let rules = mapgen::Rules::read(&data).unwrap();
-    let map = generate(&args.options(), &rules).unwrap();
+    let map = Args {
+        data: data.clone(),
+        ..args
+    }
+    .make(&rules)
+    .unwrap();
     let dir = Path::new(DEFAULT_DATA);
     assert!(
         map.map_yaml(dir) == map_file && map.scenario_yaml(dir) == scenario_file,
