@@ -175,7 +175,7 @@ fn ring_offset(rng: &mut SplitMix64, r: i64) -> (i64, i64) {
 /// 칸의 한 변은 `0.7r`이다. 그러면 칸 하나에 점이 하나뿐이다: 칸 안의 두 정수 점은 많아야
 /// `(0.7r - 1)·√2 < r` 떨어져 있다. 그리고 둘레의 두 칸(`1.4r ≥ r`, `r ≥ 5`)만 보면 거리 `r`
 /// 안의 점을 모두 본다.
-struct Sampler {
+pub(crate) struct Sampler {
     width: i64,
     height: i64,
     r: i64,
@@ -184,11 +184,11 @@ struct Sampler {
     rows: usize,
     /// 칸마다 그 칸에 놓인 점의 번호.
     grid: Vec<Option<usize>>,
-    points: Vec<Point>,
+    pub points: Vec<Point>,
 }
 
 impl Sampler {
-    fn new(width: i64, height: i64, r: i64) -> Self {
+    pub fn new(width: i64, height: i64, r: i64) -> Self {
         let cell = r * 7 / 10;
         let count =
             |length: i64| usize::try_from((length + cell - 1) / cell).expect("크기는 양수다");
@@ -213,7 +213,7 @@ impl Sampler {
     }
 
     /// `p`가 직사각형 안에 있고, 놓인 점 모두와 `r` 이상 떨어져 있는가.
-    fn is_free(&self, p: Point) -> bool {
+    pub fn is_free(&self, p: Point) -> bool {
         if p.x < 0 || p.y < 0 || p.x >= self.width || p.y >= self.height {
             return false;
         }
@@ -228,7 +228,7 @@ impl Sampler {
         })
     }
 
-    fn add(&mut self, p: Point) {
+    pub fn add(&mut self, p: Point) {
         let (column, row) = self.slot(p);
         let slot = &mut self.grid[row * self.columns + column];
         debug_assert!(slot.is_none(), "칸 하나에 점 하나");

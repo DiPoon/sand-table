@@ -17,10 +17,12 @@ bin/sandtable-server                          # http://127.0.0.1:8080, 상태는
 bin/sandtable-server --scenario generated --state-dir var/generated-v9   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
+bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
 bin/sandtable-cli --faction azure             # 터미널 클라이언트. crimson도 같은 방식
 bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
 bin/sandtable-mapgen                          # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
+bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 다시 만든다 (data/geo/europe/을 읽는다)
 ```
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
@@ -38,6 +40,7 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 | `--factions` | 2 | 진영 수. 2~8개까지 지정한다. |
 | `--spacing` | 40 km | 이웃한 프로빈스 중심 사이의 간격. 정수 km로 5~40까지 지정한다. |
 | `--symmetric` | 꺼짐 | 두 진영의 조건이 똑같은 점대칭 지도를 만든다. 진영이 둘일 때만 되고, 시나리오에 제한 시간 1,200틱을 적는다. 시드에 따라 짝이 맞지 않으면 거부하므로 다른 시드를 쓴다. 커밋된 `duel`이 이것으로 만든 지도다. |
+| `--geo` | 없음 | 지형을 지어내지 않고 `data/geo/<이름>/`의 지리 자료로 만든다. 칸의 크기와 나라는 그 폴더의 `setup.yaml`이 정하므로 `--land`, `--factions`, `--spacing`, `--symmetric`과 함께 쓸 수 없다. 드물게 해협이나 좁은 바다에 칸이 들어갈 자리가 없으면 거부하므로 다른 시드를 쓴다. |
 | `--name` | `generated` | 맵과 시나리오 파일 이름. 영문 소문자, 숫자, `-`, `_`만 쓴다. |
 | `--data` | `data` | 생성에 쓰는 `rules.yaml`과 `units.yaml`이 있는 경로. 결과는 그 아래 `maps`와 `scenarios`에 저장한다. |
 
@@ -52,6 +55,15 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 **맵을 다시 생성할 때**  생성기나 규칙이 바뀌면 생성 파일 첫 줄의 명령을 실행한다. 생성기가 작성하지 않은 수제 맵은 덮어쓰지 않는다. `crates/mapgen/tests/committed.rs`는 저장소의 파일과 다시 생성한 파일을 비교한다. `crates/mapgen/tests/golden.rs`는 여러 조건에서 생성한 결과의 해시를 검사한다. 의도한 변경인지 확인한 뒤 해시와 `make reference`로 갱신한 기준 자료를 생성 결과와 함께 커밋한다([러스트 안내 §4](rust-guide.md#4-자주-쓰는-명령)).
 
 **점대칭 지도**  맵을 가운데에서 반 바퀴 돌리면 자기 자신과 겹친다. 경계, 거리, 지형, 강, 영토, 시설, 철도, 사단과 군단이 모두 짝을 이룬다(`crates/mapgen/tests/symmetry.rs`). 짝인 두 칸은 붙은 번호를 받는다. 시뮬레이션은 같은 값이면 번호가 작은 쪽을 고르는데, 그렇게 고른 것도 짝을 이루게 하려는 것이다.
+
+**실제 땅의 지도**  `europe`은 공개된 지리 자료에서 뽑은 작은 자료(`data/geo/europe/`)로 만든다. 자료의 출처와 다시 뽑는 법은 [data/geo/README.md](../data/geo/README.md)에 있다.
+
+- **축척**: 실제 60km를 지도의 40km로 줄였다. 그래서 이웃한 칸의 간격이 다른 지도와 같고, 사단이 한 칸을 걷는 시간도 같다. 육지 한 칸은 실제로 4,900km² 안팎이다.
+- **해안**: 육지 칸의 자리는 땅에, 물 칸의 자리는 물에 놓고, 둘 사이의 변을 실제 해안에 맞춰 휜다.
+- **바다**: 표에 적힌 해협 아홉 곳에서만 걸어서 건넌다. 그 변은 큰 강으로 표시한다. 10km보다 좁은 물은 자료의 격자에 나타나지 않아 땅으로 이어진다(에우보이아, 뤼겐 따위). 물의 칸이 없는 작은 호수와 저수지도 맞은편과 맞닿을 수 있다.
+- **닿을 수 없는 섬**: 아일랜드, 사르데냐, 크레타, 키프로스 따위는 누구의 땅도 아니다. 나라는 땅이 한 칸도 없어야 지므로([rules.md §10](rules.md#10-승패)), 가질 수 없는 칸을 주면 질 수 없는 나라가 된다.
+- **지형**: 10km 칸 안의 높낮이로 산과 언덕을, 나무의 몫으로 숲을 정한다. 습지는 자료에서 가릴 수 없어 표에 적는다. 사막은 지형에 없어 평지다.
+- **사람이 정한 것**: 나라의 묶음, 시설, 군단, 해협, 습지는 `setup.yaml`에 있다. 고치면 지도를 다시 만든다.
 
 진행 중인 방은 지도 데이터가 달라지면 복구할 수 없다. 기존 지도와 방의 기록을 보관하고 새 지도에는 별도 `--state-dir`를 지정한다. 방의 상태는 그 아래 방 이름의 디렉토리에 있다. 기본 경로는 `var/default`이며 위 생성 맵 예시에서는 `var/generated-v9/default`다.
 
@@ -223,6 +235,7 @@ sandtable/
 │   │   └── ui/                # 게임 화면, 접속 화면, 상단 바, 대기실, 패널, 알림
 │   └── e2e/                   # Playwright 종단 테스트
 ├── data/                      # 규칙·유닛·맵·시나리오 (YAML)
+│   └── geo/                   # 실제 땅의 지도를 만드는 지리 자료와 출처. 서버는 읽지 않는다
 └── docs/
 ```
 

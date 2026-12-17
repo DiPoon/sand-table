@@ -3,6 +3,8 @@
 # files byte for byte: keep the data files LF in every checkout, whatever
 # core.autocrlf says.
 data/**/*.yaml text eol=lf
+# Grids of the geographic data (data/geo/README.md).
+data/**/*.pgm binary
 # The reference runs are written with LF (make reference) and checked byte for
 # byte; keep them so.
 testdata/** text eol=lf

@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use crate::{DEFAULT_DATA, Map, Options};
+use crate::earth::{self, Geography};
+use crate::{DEFAULT_DATA, GenerateError, Map, Options, Rules, generate};
 
 /// 명령줄 옵션. 이름과 기본값은 옛 Go 생성기와 같고, 줄표가 둘이다(`--seed`). 데이터
 /// 디렉토리만 다르다: 레포의 루트에서 돌린다고 보고 `data`다(Go는 `server/`에서 `../data`).
@@ -36,6 +37,11 @@ pub struct Args {
     /// The same map and start for both of two factions, turned half around (for matches)
     #[arg(long)]
     pub symmetric: bool,
+    /// Make a map of real land from the geographic data in geo/NAME/ of the data directory. Its
+    /// setup.yaml decides the countries and the spacing
+    #[arg(long, value_name = "NAME", value_parser = non_empty,
+          conflicts_with_all = ["land", "factions", "spacing", "symmetric"])]
+    pub geo: Option<String>,
     /// Data directory
     // 줄표로 시작하는 디렉토리(`--data -maps.v2`)도 받는다. 파일의 첫 줄이 이렇게 적을 수 있다.
     #[arg(long, default_value = DEFAULT_DATA, allow_hyphen_values = true)]
@@ -63,6 +69,17 @@ impl Args {
             symmetric: self.symmetric,
         }
     }
+
+    /// 규칙을(`--geo`이면 지리 자료도) 데이터 디렉토리에서 읽어 맵을 만든다. 쓰지는 않는다.
+    pub fn make(&self, rules: &Rules) -> Result<Map, GenerateError> {
+        match &self.geo {
+            Some(name) => {
+                let geo = Geography::read(&self.data, name)?;
+                earth::generate(&geo, &self.name, self.seed, rules)
+            }
+            None => generate(&self.options(), rules),
+        }
+    }
 }
 
 /// 만든 맵의 요약 한 줄: 이름, 프로빈스, 간선, 주, 진영, 강, 철도, 허브, 사단, 크기.
@@ -87,7 +104,8 @@ pub fn summary(map: &Map) -> String {
 /// 진영의 육지를 맞추지 못했으면, 얼마나 고르지 않은지와 무엇을 바꾸면 되는지. 맵은 그래도
 /// 쓰고 판도 돈다.
 pub fn uneven_warning(map: &Map) -> Option<String> {
-    if map.balanced() {
+    // 실제 나라의 크기는 저마다 다르다.
+    if map.geo.is_some() || map.balanced() {
         return None;
     }
     let shares: Vec<String> = map

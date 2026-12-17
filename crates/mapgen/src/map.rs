@@ -191,6 +191,8 @@ pub struct Map {
     pub land: u32,
     /// 두 진영의 조건이 똑같은 점대칭 지도인가.
     pub symmetric: bool,
+    /// 실제 땅의 지도이면 그 지리 자료의 이름(`data/geo/<이름>/`).
+    pub geo: Option<String>,
     /// 간격(km), 공유 꼭짓점(1/1024 km), 프로빈스마다 그 경계를 이루는 꼭짓점 번호.
     pub geometry: MapGeometry,
     /// 맵의 가로 크기(km).

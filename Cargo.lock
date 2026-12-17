@@ -746,6 +746,7 @@ dependencies = [
  "clap",
  "criterion",
  "data",
+ "serde",
  "serde-saphyr",
  "sha2",
  "sim",
