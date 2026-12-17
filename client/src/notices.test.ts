@@ -22,6 +22,21 @@ function makeStore(stock: number) {
 }
 
 describe("what is news", () => {
+  it("is a division of ours that is gone, and a facility that was taken", () => {
+    const store = makeStore(500);
+    const watch = new Watch();
+    store.provinces = store.provinces.map((p, i) => ({ ...p, factory: i === 0 ? 2 : 0 }));
+    watch.observe(store);
+    store.divisions = store.divisions.filter((d) => d.id !== 1 && d.id !== 9); // 9 is the enemy's
+    // Province 0 has a factory and a hub, 1 has nothing to lose.
+    store.provinces = store.provinces.map((p) => ({ ...p, controller: 2, own: undefined }));
+    expect(watch.observe(store)).toEqual([
+      { kind: "lost", name: "1th", province: 1 },
+      { kind: "taken", factory: true, hub: true, province: 0 },
+    ]);
+    expect(watch.observe(store)).toEqual([]);
+  });
+
   it("is a new division, a level more, and nothing of the first view", () => {
     const store = makeStore(500);
     const watch = new Watch();
@@ -73,6 +88,13 @@ it("one line tells everything at once and leads to the first place", () => {
   expect(bundle([built(WorkKind.HUB, 7)], name)).toEqual({ text: "P7 보급 허브 레벨 2 완공", province: 7 });
   expect(bundle([built(WorkKind.FACTORY, 4), raised(3), raised(5), built(WorkKind.HUB, 6), built(WorkKind.RAIL, 1), built(WorkKind.RAIL, 2), { kind: "empty" }], name))
     .toEqual({ text: "사단 2개 창설 완료 · 시설 2곳 완공 · 철도 2구간 완공 · 허브의 재고가 바닥났습니다", province: 3 });
+  const lost = (id: number): Happening => ({ kind: "lost", name: `${id}th`, province: id });
+  const taken = (province: number, factory: boolean, hub: boolean): Happening => ({ kind: "taken", factory, hub, province });
+  expect(bundle([raised(3), taken(8, true, true), lost(2)], name))
+    .toEqual({ text: "2th 소멸 · P8의 생산 시설·보급 허브 빼앗김 · 3th 창설 완료", province: 2 });
+  expect(bundle([taken(8, false, true)], name)).toEqual({ text: "P8의 보급 허브 빼앗김", province: 8 });
+  expect(bundle([lost(2), lost(4), taken(8, true, false), taken(9, true, false)], name))
+    .toEqual({ text: "사단 2개 소멸 · 시설이 있는 2칸 빼앗김", province: 2 });
   expect(bundle([{ kind: "empty" }], name)).toEqual({ text: "허브의 재고가 바닥났습니다", province: undefined });
 });
 

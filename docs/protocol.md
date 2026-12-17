@@ -46,8 +46,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 언제 |
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 예약 한도 `max_queued`, 제한 시간 `time_limit`(틱, 0은 없음), 시설의 레벨마다의 값 `economy`와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction` | `Welcome` 직후 1회. `faction`은 늘 있다 |
-| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`은 바뀐 틱에만 있다 |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `scores[]` | `Welcome` 직후 1회. `faction`은 늘 있다. `scores`는 진영마다의 지금 실제 집결량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
+| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
 | `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영과 까닭이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |

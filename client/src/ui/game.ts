@@ -271,6 +271,7 @@ export class Game {
       this.alertChanges();
     }
     this.tellFallen();
+    this.tellAim();
     this.confirm.update();
     this.updatePanel();
     this.updateChrome();
@@ -285,6 +286,16 @@ export class Game {
   private fallen: Status["defeats"] | null = null;
   /** The surrender sent and not refused: once is enough. */
   private surrender = 0;
+
+  /** The match whose aim has been told. */
+  private aimOf: string | null = null;
+
+  private tellAim() {
+    const { status, static: st, matchKey, joined } = this.store;
+    if (!joined || !st?.timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
+    this.aimOf = matchKey;
+    this.toasts.show(S.aim, "info", 10_000);
+  }
 
   /** With three sides or more the others play on when one falls. */
   private tellFallen() {
@@ -336,9 +347,14 @@ export class Game {
     if (!this.news.length || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
+      // All of it goes with the match, or with the faction: the card says so.
+      const { status, factionId } = this.store;
+      if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) this.news = [];
       if (!this.news.length) return;
       const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
-      const economy = this.news.some((n) => n.kind !== "raised");
+      // The economy map for what was built, unless it leads to something else.
+      const economy = this.news.some((n) => n.kind === "built" || n.kind === "empty")
+        && !this.news.some((n) => n.kind === "lost" || n.kind === "taken");
       this.news = [];
       this.toasts.show(text, "info", 7000, () => {
         if (economy) this.setMode("economy");
@@ -513,11 +529,12 @@ export class Game {
       return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
     }
     if (tool !== "rail") {
-      const { cmds, cost, sites, gain } = building.extend(this.buildKind(), site);
+      const more = building.extend(this.buildKind(), site);
+      const { cmds, cost, sites } = more;
       const what = tool === "factory" ? S.factory : S.supplyHub;
       this.hl.site = { cells: site, route: [], invalid: !cmds.length };
       if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
-      const worth = tool === "factory" ? ` · ${this.worth(cost, gain)}` : "";
+      const worth = tool === "factory" ? ` · ${this.worth(more)}` : "";
       if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth, invalid: false, costly: costly(cost) };
       const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
       return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)) + worth, invalid: false };
@@ -536,12 +553,12 @@ export class Game {
     return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
   }
 
-  /** What factories of this cost add, and when they have made it back. */
-  private worth(cost: number, gain: number): string {
+  /** What these factories add to the score, if there is the time to build them. */
+  private worth({ cost, gain, ticks }: { cost: number; gain: number; ticks: number }): string {
     if (gain <= 0) return S.work.unreached;
     const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
-    const late = this.store.building.inTime(cost / gain) ? "" : ` (${S.work.late})`;
-    return `${S.work.output(rounded)} · ${S.work.payback(cost / gain)}${late}`;
+    const counts = !this.store.static?.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
+    return S.work.yields(rounded) + counts;
   }
 
   // ---- Army orders ----

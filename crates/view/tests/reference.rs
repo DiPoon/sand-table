@@ -190,6 +190,8 @@ fn view_text(view: &View) -> String {
         rail_line(&mut text, r);
     }
     faction_line(&mut text, &view.faction);
+    // 기준 자료의 판에는 제한 시간이 없다.
+    assert!(view.scores.is_empty());
     text
 }
 
@@ -217,6 +219,7 @@ fn delta_text(delta: &Delta) -> String {
     if let Some(f) = &delta.faction {
         faction_line(&mut text, f);
     }
+    assert!(delta.scores.is_none());
     text
 }
 

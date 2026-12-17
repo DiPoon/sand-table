@@ -497,6 +497,9 @@ message Snapshot {
   repeated ArmyView armies = 4;
   FactionView faction = 5; // always set
   repeated RailView rails = 6;
+  // What every faction gathers now, per tick in thousandths of a product, in the order of their
+  // IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+  repeated int64 scores = 7;
 }
 
 // The books of the viewer's own faction for the last tick, in thousandths of a
@@ -556,6 +559,7 @@ message Delta {
   repeated ArmyView armies = 5; // changed records; armies are never removed
   FactionView faction = 6; // only when it changed; missing means unchanged
   repeated RailView rails = 7; // new or changed records; level 0 without work = nothing to see there any more
+  repeated int64 scores = 8; // only when one changed; empty means unchanged
 }
 
 enum CommandStatus {

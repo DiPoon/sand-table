@@ -829,8 +829,10 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
         divisions,
         armies,
         faction,
+        scores,
     } = view;
     pb::Snapshot {
+        scores: scores.clone(),
         rails: rails.iter().map(rail_view_message).collect(),
         faction: Some(faction_view_message(faction)),
         tick: *tick,
@@ -854,8 +856,10 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
         removed,
         armies,
         faction,
+        scores,
     } = delta;
     pb::Delta {
+        scores: scores.clone().unwrap_or_default(),
         rails: rails.iter().map(rail_view_message).collect(),
         faction: faction.as_ref().map(faction_view_message),
         armies: armies.iter().map(army_view_message).collect(),
@@ -1354,6 +1358,7 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
         armies,
         faction,
         rails,
+        scores,
     } = message;
     let faction = faction
         .as_ref()
@@ -1379,6 +1384,7 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
             .collect::<Result<_, _>>()?,
         armies: armies_from_messages(armies)?,
         faction: faction_view_from_message(faction)?,
+        scores: scores.clone(),
     })
 }
 
@@ -1419,8 +1425,11 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         armies,
         faction,
         rails,
+        scores,
     } = message;
     Ok(Delta {
+        // 판 도중에 비는 일은 없으므로, 비어 있으면 "그대로"다.
+        scores: (!scores.is_empty()).then(|| scores.clone()),
         rails: rails_from_messages(rails)?,
         // 없으면 "그대로"다. 장부가 모두 0이 된 것과는 메시지가 있는지로 가린다.
         faction: faction

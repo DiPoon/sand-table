@@ -179,6 +179,8 @@ describe("the check of the fields", () => {
       "Snapshot.divisions[0].path[1]",
       "Snapshot.divisions[1].path[0]",
       "Snapshot.divisions[1].path[1]",
+      "Snapshot.scores[0]",
+      "Snapshot.scores[1]",
     ]);
   });
 

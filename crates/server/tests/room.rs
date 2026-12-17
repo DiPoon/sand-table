@@ -654,3 +654,36 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     assert!(!next.exists());
     room.shutdown().unwrap();
 }
+
+/// 제한 시간이 있는 판은 배속 2로 열리고, 새 판도 그렇다. 없는 판은 1이다.
+#[test]
+fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
+    let speed = |room: &mut Room, id: u64| {
+        let mut client = join(room, id, "azure", "", 256);
+        let (messages, _) = client.drain();
+        (client.id, last_status(&messages).speed)
+    };
+    let open = |time_limit| {
+        Room::open(RoomConfig {
+            id: "m".into(),
+            world: world_of(time_limit),
+            seed: 1,
+            dir: None,
+            hash_interval: 2,
+            snapshot_interval: 4,
+            speeds: vec![Duration::from_secs(3600); 3],
+        })
+        .unwrap()
+    };
+    assert_eq!(speed(&mut open(None), 1).1, 1);
+    let mut room = open(Some(1));
+    let (client, first) = speed(&mut room, 1);
+    assert_eq!(first, 2);
+    room.handle(Event::SetSpeed { client, speed: 3 });
+    room.handle(Event::Start { client });
+    room.tick().unwrap();
+    room.rematch().unwrap();
+    room.settle();
+    room.handle(Event::Leave { client });
+    assert_eq!(speed(&mut room, 2).1, 2);
+}

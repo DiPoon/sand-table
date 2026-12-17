@@ -73,9 +73,19 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
-    // Factories pay back in 58 days, and the match lasts 50.
+    await expect(tool("생산 시설").locator(".worth")).toHaveText("집결 +2");
+    await expect(tool("생산 시설").locator(".worth")).not.toHaveClass(/late/);
+    // Orange only when there is no time left to build it: a level takes 35 hours.
+    const left = (ticks: number) => a.evaluate((ticks) => {
+      const g = window.sandtable as unknown as { store: { tick: number; static: { timeLimit: number } }; updateWorks(): void };
+      g.store.static.timeLimit = g.store.tick + ticks;
+      g.updateWorks();
+    }, ticks);
+    await left(34);
     await expect(tool("생산 시설").locator(".worth")).toHaveClass(/late/);
-    await expect(tool("허브").locator(".worth")).not.toHaveClass(/late/);
+    await left(35);
+    await expect(tool("생산 시설").locator(".worth")).not.toHaveClass(/late/);
+    await left(1200 - (await a.evaluate(() => window.sandtable.store.tick)));
     await tool("생산 시설").click();
     const { half, cells } = await a.evaluate(() => ({
       half: window.sandtable.store.stockpile().stock / 2,
@@ -96,6 +106,15 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   });
 
   await test.step("the tool shows the hubs, and the corps that was selected comes first", async () => {
+    // Without one it is the first corps, until the player says otherwise.
+    const open = await pick(a, "hub");
+    await a.mouse.click(open.x, open.y);
+    const into = a.getByLabel("들어갈 군단");
+    await expect(into).toHaveValue(String(await a.evaluate(() => window.sandtable.store.corps()[0].id)));
+    await into.selectOption("0");
+    await advance(a);
+    await expect(into).toHaveValue("0");
+    await a.keyboard.press("Escape");
     await a.keyboard.press("2");
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     expect(await painted(a, FACTORY, 2, 2), "small marks at the first zoom").toBeGreaterThan(10);

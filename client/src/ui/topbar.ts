@@ -3,6 +3,7 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
+import { gatherings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
@@ -25,6 +26,7 @@ export class TopBar {
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
   private readonly remaining: HTMLElement;
+  private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
@@ -45,6 +47,7 @@ export class TopBar {
     remaining.title = S.remainingHint;
     el("span", "label", remaining, S.remaining);
     this.remaining = el("span", "value", remaining);
+    this.score = el("span", "score", this.root);
     this.economy = el("span", "economy", this.root);
     const item = (cls: string, label: string) => {
       const box = el("span", cls, this.economy);
@@ -86,6 +89,29 @@ export class TopBar {
     });
   }
 
+  /** What every side gathers, the player's own first. */
+  private showScore(store: Store, hint: string) {
+    const { scores, static: st, factionId } = store;
+    this.score.hidden = !scores.length || !st;
+    if (this.score.hidden) return;
+    const texts = gatherings(scores);
+    const sides = st!.factions.map((f, i) => ({ ...f, text: texts[i], score: scores[i] }))
+      .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId));
+    const best = Math.max(...scores);
+    const key = sides.map((s) => s.text).join();
+    if (key === this.score.dataset.key) return;
+    this.score.dataset.key = key;
+    this.score.title = S.scoreHint(sides.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
+    this.score.replaceChildren();
+    el("span", "label", this.score, S.gathered);
+    sides.forEach((side, i) => {
+      if (i) el("span", "versus", this.score, ":");
+      const value = el("span", "value", this.score, side.text);
+      value.style.borderColor = factionColor(side.id);
+      value.classList.toggle("leads", side.score === best);
+    });
+  }
+
   update(store: Store, conn: ConnState, surrendered: boolean) {
     const st = store.static;
     const status = store.status;
@@ -112,7 +138,11 @@ export class TopBar {
     this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
     this.stockpile.classList.toggle("dry", runDry(store));
     this.gathered.textContent = S.perTick("+", whole(gathered));
-    this.gathered.parentElement!.title = S.gatheredHint(whole(potential), whole(wasted));
+    const hint = S.gatheredHint(whole(potential), whole(wasted));
+    this.gathered.parentElement!.title = hint;
+    // Where the gathering decides, it stands by the time that is left instead.
+    this.gathered.parentElement!.hidden = store.scores.length > 0;
+    this.showScore(store, hint);
     this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
     this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
 

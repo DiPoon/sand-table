@@ -565,6 +565,8 @@ export class Store {
   private pendingArmyCommands: Command[] = [];
   /** Every railway, in (a, b) order. */
   rails: Rail[] = [];
+  /** What each faction gathers now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
+  scores: number[] = [];
   /** What the player's own faction made and spent in the last tick. */
   books: Books = booksFrom(undefined);
   /** What the player's faction builds and raises, by ID. */
@@ -621,6 +623,7 @@ export class Store {
     this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
     this.rails = s.rails.map(railFrom);
     this.takeFaction(s.faction);
+    this.scores = s.scores.map(products);
     this.tick = Number(s.tick);
     this.plans.restore(this.pendingArmyCommands, this.tick);
     this.building.restore(this.pendingArmyCommands, this.tick);
@@ -670,6 +673,7 @@ export class Store {
     }
     // Present only when it changed; a missing message means "unchanged", not zero.
     if (d.faction) this.takeFaction(d.faction);
+    if (d.scores.length) this.scores = d.scores.map(products);
     this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
     return true;

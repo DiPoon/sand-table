@@ -89,7 +89,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await expect(job(a, "Emberly")).toContainText("적용 대기");
     await click(a, "c02");
     await expect(job(a, "Emberly")).toContainText("Emberly 생산 시설 0 → 2");
-    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 4,200 · +2/시간 · 본전 88일");
+    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 4,200 · 다 지으면 집결 +2");
     await click(a, "c08"); // the enemy's
     await expect(a.locator(".toast.error")).toContainText("아군이 통제하는 칸에만");
     await advance(a, 10);

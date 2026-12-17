@@ -1,6 +1,6 @@
 // How the end of a match reads to one player. Knows the status, not the DOM.
 
-import type { MatchResult, Status } from "./store";
+import type { Status } from "./store";
 
 /** A faction that fell before the end has lost, even when the others end in a draw. */
 export function verdict({ result, defeats }: Status, mine: number): "won" | "lost" | "draw" {
@@ -10,9 +10,9 @@ export function verdict({ result, defeats }: Status, mine: number): "won" | "los
   return result.winner === 0 && (allFell || !defeats.some((d) => d.factionId === mine)) ? "draw" : "lost";
 }
 
-/** What each side gathered, with the decimals that tell different amounts apart. */
-export function gatherings({ factions }: MatchResult): string[] {
-  const amounts = factions.map((f) => Math.round(f.gathered * 1000));
+/** What each side gathers, with the decimals that tell different amounts apart. */
+export function gatherings(gathered: readonly number[]): string[] {
+  const amounts = gathered.map((n) => Math.round(n * 1000));
   for (let digits = 0; ; digits++) {
     const unit = 10 ** (3 - digits);
     const cut = amounts.map((n) => Math.floor(n / unit) * unit);

@@ -24,6 +24,8 @@ pub struct Delta {
     pub armies: Vec<ArmyView>,
     /// 자기 진영의 경제 장부. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
     pub faction: Option<FactionView>,
+    /// 진영마다의 지금 실제 집결량. 바뀐 틱에만 있다.
+    pub scores: Option<Vec<i64>>,
 }
 
 /// 프로빈스 하나의 새 값.
@@ -141,7 +143,9 @@ impl Delta {
             .cloned()
             .collect();
         let faction = (current.faction != previous.faction).then(|| current.faction.clone());
+        let scores = (current.scores != previous.scores).then(|| current.scores.clone());
         Delta {
+            scores,
             tick: current.tick,
             provinces,
             rails,
@@ -219,6 +223,9 @@ impl View {
         }
         if let Some(faction) = &delta.faction {
             self.faction = faction.clone();
+        }
+        if let Some(scores) = &delta.scores {
+            self.scores.clone_from(scores);
         }
     }
 }

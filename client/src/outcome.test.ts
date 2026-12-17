@@ -26,7 +26,7 @@ test("who won, lost or drew", () => {
 });
 
 test("a close result shows what decided it", () => {
-  const shown = (...gathered: number[]) => gatherings(status(gathered, 1).result!);
+  const shown = (...gathered: number[]) => gatherings(gathered);
   expect(shown(1135.5, 134.25)).toEqual(["1,135", "134"]);
   expect(shown(135.5, 135.25)).toEqual(["135.5", "135.2"]);
   expect(shown(135.25, 135.2)).toEqual(["135.25", "135.20"]);

@@ -78,7 +78,7 @@ export class ResultCard {
     const head = el("tr", "", el("thead", "", table));
     for (const text of [S.end.faction, S.end.gathered, S.end.losses]) el("th", "", head, text);
     const rows = el("tbody", "", table);
-    const gathered = gatherings(result);
+    const gathered = gatherings(result.factions.map((f) => f.gathered));
     for (const [i, f] of result.factions.entries()) {
       const tr = el("tr", f.factionId === result.winner ? "winner" : "", rows);
       const who = el("td", "", tr);

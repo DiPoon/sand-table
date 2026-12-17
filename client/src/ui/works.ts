@@ -235,10 +235,9 @@ export class WorksPanel {
     this.root.hidden = !visible || !store.joined;
     if (this.root.hidden) return;
     const worth = store.building.worth();
-    const payback = worth.factory.cost / worth.factory.output;
-    const late = !store.building.inTime(payback);
+    const late = !store.building.inTime(Math.ceil(worth.factory.cost / worth.factory.pace), worth.factory.cost);
     const gains: Record<BuildTool, string> = {
-      factory: `${S.work.output(whole(worth.factory.output))} · ${S.work.payback(payback)}`,
+      factory: S.work.output(whole(worth.factory.output)),
       hub: S.work.storage(whole(worth.hub.storage), whole(worth.hub.throughput)),
       rail: S.work.capacity(whole(worth.rail.capacity)),
       raise: S.work.fresh,

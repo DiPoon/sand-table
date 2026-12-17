@@ -363,6 +363,42 @@ fn load(problem: &Problem, plan: &Plan, hub: usize) -> i64 {
     used.min(problem.hubs[hub].throughput)
 }
 
+/// 철도에 한도가 없다면 받을 곳마다 얼마를 받을지 어림한다. 그때는 이어진 허브들의 재고가 한
+/// 덩어리이므로, 거기서 순위대로 가져가 본다. 어느 허브의 분배 능력을 쓸지를 앞에서부터 정하는
+/// 것만 어림이다.
+fn without_rail_limits(problem: &Problem) -> Vec<i64> {
+    let groups = problem.connected_hubs();
+    let mut group_of = vec![0; problem.hubs.len()];
+    let mut pools = Vec::with_capacity(groups.len());
+    for (index, group) in groups.iter().enumerate() {
+        for &hub in group {
+            group_of[hub] = index;
+        }
+        pools.push(
+            group
+                .iter()
+                .map(|&hub| problem.hubs[hub].stock)
+                .sum::<i64>(),
+        );
+    }
+    let mut able: Vec<i64> = problem.hubs.iter().map(|hub| hub.throughput).collect();
+    let take = |demand: &Demand| {
+        let mut missing = demand.amount;
+        for source in &demand.sources {
+            let pool = &mut pools[group_of[source.hub]];
+            let most = missing
+                .min(*pool)
+                .min(able[source.hub] * source.efficiency / 1000);
+            let amount = most - most % demand.unit;
+            missing -= amount;
+            *pool -= amount;
+            able[source.hub] -= (amount * 1000 + source.efficiency - 1) / source.efficiency;
+        }
+        demand.amount - missing
+    };
+    problem.demands.iter().map(take).collect()
+}
+
 /// 사단의 회복과 일이 막혔거나 모자란 까닭을 적는다(economy.md §8).
 fn explain(
     world: &World,
@@ -420,12 +456,14 @@ fn explain(
         }
     }
 
-    let groups = problem.connected_hubs();
+    let free = without_rail_limits(problem);
     let used: Vec<i64> = (0..problem.hubs.len())
         .map(|hub| load(problem, plan, hub))
         .collect();
-    for ((claim, demand), given) in claims.iter().zip(&problem.demands).zip(&plan.supplies) {
-        if demand.sources.is_empty() || given.iter().sum::<i64>() == demand.amount {
+    let given = plan.supplies.iter().map(|given| given.iter().sum::<i64>());
+    for (((claim, demand), given), free) in claims.iter().zip(&problem.demands).zip(given).zip(free)
+    {
+        if demand.sources.is_empty() || given == demand.amount {
             continue;
         }
         // 한 단위를 더 나눠 줄 능력이 남은 허브들. 재고까지 남았다면 능력이 다한 것이다: 단위로
@@ -440,16 +478,12 @@ fn explain(
             .map(|s| s.hub)
             .collect();
         let has_stock = |&hub: &usize| plan.stocks[hub] >= demand.unit;
-        // 능력은 있는데 재고가 없다. 철도로 이어진 다른 허브에 재고가 있으면 철도가 막힌 것이다.
-        let behind = |hub: &usize| {
-            let group = groups.iter().find(|group| group.contains(hub));
-            group.is_some_and(|group| group.iter().any(has_stock))
-        };
         let shortage = if able.is_empty() || able.iter().any(has_stock) {
             Shortage::Throughput
-        } else if able.iter().any(behind) {
+        } else if free > given {
             Shortage::Rail
         } else {
+            // 철도를 넓혀도 앞의 순위가 먼저 가져간다.
             Shortage::Stock
         };
         match claim.target {

@@ -28,6 +28,10 @@ pub struct View {
     pub armies: Vec<ArmyView>,
     /// 자기 진영의 경제 장부. 다른 진영의 것은 싣지 않는다(economy.md §10).
     pub faction: FactionView,
+    /// 진영마다의 지금 실제 집결량(1,000분의 1 단위, 진영 번호 순). 시간이 다 되면 이것으로
+    /// 이기므로 제한 시간이 있는 판에서만 모두에게 공개하고, 없는 판에서는 비어 있다. 합계
+    /// 하나뿐이고, 어디서 나오는지는 싣지 않는다(economy.md §10).
+    pub scores: Vec<i64>,
 }
 
 /// 자기 진영의 마지막 경제 단계의 장부(한 틱의 양, 생산품의 1,000분의 1 단위)와 벌여 둔 일.
@@ -332,6 +336,10 @@ impl View {
                 wasted: *wasted,
                 works: works.clone(),
                 order: order.clone(),
+            },
+            scores: match world.time_limit {
+                Some(_) => state.gatherings(world),
+                None => Vec::new(),
             },
         }
     }

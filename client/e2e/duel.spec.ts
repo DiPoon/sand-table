@@ -61,6 +61,47 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await a.locator(".lobby button.primary").click();
     await expect(a.locator(".lobby")).toBeHidden();
     await expect(a.locator(".surrender")).toBeVisible();
+    for (const page of both) {
+      await expect(page.locator(".toast", { hasText: "시간이 끝날 때 집결이 많은 쪽이 이깁니다" })).toHaveCount(1);
+      await expect(page.locator(".score")).toHaveText("집결136:136");
+      await expect(page.locator(".gathered")).toBeHidden(); // it is the score now
+      await expect(page.locator(".speed.active")).toHaveText("2");
+    }
+  });
+
+  await test.step("points that decide nothing are not on the map", async () => {
+    const drawn = await a.evaluate(() => {
+      const g = window.sandtable as unknown as {
+        renderer: { width: number; height: number; draw(...args: unknown[]): void };
+        store: { static: { provinces: { vp: number }[]; timeLimit: number } };
+        geometry: { sites: { x: number; y: number }[]; spacing: number[] };
+        cam: { x: number; y: number; scale: number };
+        hl: object;
+      };
+      const st = g.store.static;
+      const { fillText } = CanvasRenderingContext2D.prototype;
+      // A province with points, in the middle of the map and large enough for the number.
+      const at = st.provinces.findIndex((p) => p.vp > 0);
+      const view = { ...g.cam };
+      g.cam.scale = 80 / g.geometry.spacing[at];
+      g.cam.x = g.geometry.sites[at].x - g.renderer.width / 2 / g.cam.scale;
+      g.cam.y = g.geometry.sites[at].y - g.renderer.height / 2 / g.cam.scale;
+      const count = (timeLimit: number) => {
+        const texts: string[] = [];
+        CanvasRenderingContext2D.prototype.fillText = function (t: string) { texts.push(t); };
+        const limit = st.timeLimit;
+        st.timeLimit = timeLimit;
+        g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+        st.timeLimit = limit;
+        CanvasRenderingContext2D.prototype.fillText = fillText;
+        return texts.filter((t) => t === String(st.provinces[at].vp)).length;
+      };
+      const counts = { timed: count(1200), untimed: count(0) };
+      Object.assign(g.cam, view);
+      return counts;
+    });
+    expect(drawn.timed).toBe(0);
+    expect(drawn.untimed).toBeGreaterThan(0);
   });
 
   await test.step("the time runs out", async () => {
@@ -70,12 +111,19 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await a.waitForFunction(() => window.sandtable.store.tick > 500);
     await expect(a.locator(".remaining .value")).toHaveText(/^\d+일( \d+시간)?$/);
     await shot(a, "1-remaining");
+    // What is lost is told while it happens.
+    await expect(a.locator(".toast.link", { hasText: /소멸|빼앗김/ }).first()).toBeVisible({ timeout: 30_000 });
+    await shot(a, "1-lost");
     for (const page of both) await ended(page);
     const [x, y] = await Promise.all(both.map(result));
     expect(x).toEqual(y);
     expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(1200);
     const [p, q] = x.factions;
     expect(x.winner).toBe(p.gathered === q.gathered ? 0 : p.gathered > q.gathered ? p.factionId : q.factionId);
+    const texts = async (page: Page) => (await page.locator(".score").textContent())!.replace("집결", "").split(":");
+    expect(await texts(b)).toEqual((await texts(a)).reverse());
+    const told = await Promise.all(both.map((page) => page.evaluate(() => window.sandtable.store.scores)));
+    expect(told).toEqual([[p.gathered, q.gathered], [p.gathered, q.gathered]]);
     const verdict = (mine: number) => (x.winner === 0 ? "무승부" : x.winner === mine ? "승리" : "패배");
     for (const [i, page] of both.entries()) {
       await expect(page.locator(".result h2")).toHaveText(verdict(i + 1));
@@ -112,6 +160,8 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
         return { tick: s.tick, own: s.divisions.filter((d) => d.own).length, orders, army: window.sandtable.army };
       });
       expect(state).toEqual({ tick: 0, own: 30, orders: 0, army: 0 });
+      await expect(page.locator(".speed.active")).toHaveText("2");
+      await expect(page.locator(".score")).toHaveText("집결136:136");
     }
     await shot(a, "3-again");
     await a.locator(".lobby button.primary").click();

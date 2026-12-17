@@ -717,6 +717,53 @@ fn a_narrow_railway_is_named_as_the_reason() {
     assert_eq!(g.d(1).shortage, Some(Shortage::Stock));
 }
 
+/// 철도를 넓히면 정말 더 받는 것에만 철도를 까닭으로 적는다. 남은 재고를 앞의 순위가 먼저 가져갈
+/// 것이면 뒤의 순위는 재고 부족이고, 낮은 순위가 가까이서 써 버린 재고를 높은 순위가 철도 때문에
+/// 받지 못했으면 철도다.
+#[test]
+fn the_railway_is_the_reason_only_if_a_wider_one_would_bring_more() {
+    // 허브 0과 4를 철도(틱당 60)가 잇는다. 허브에서 1홉까지만 닿는다.
+    let mut world = line("000001");
+    for at in [0, 4] {
+        world.provinces[at].hub = 1;
+    }
+    for at in 0..4 {
+        add_rail(&mut world, at, at + 1, 1);
+    }
+    world.rules.economy.delivery = vec![1000, 1000];
+    for at in [4, 4, 0] {
+        add_division(&mut world, 0, at, None);
+    }
+    let reasons = |near: i64, hurt: [i32; 3]| {
+        let mut g = Game::new(world.clone());
+        g.set_stock(0, near);
+        for (id, lost) in (1..).zip(hurt) {
+            g.hurt(id, lost);
+        }
+        g.step();
+        [(1, hurt[0]), (2, hurt[1]), (3, hurt[2])].map(|(id, lost)| {
+            let d = g.d(id);
+            (d.strength - (10_000 - lost), d.shortage)
+        })
+    };
+    let (rail, stock) = (Some(Shortage::Rail), Some(Shortage::Stock));
+    // 뒤에 40이 남았지만, 철도가 넓었으면 앞의 사단이 가져갔다.
+    assert_eq!(
+        reasons(100, [500, 500, 0]),
+        [(60, rail), (0, stock), (0, None)]
+    );
+    // 넓었으면 둘째도 받았다.
+    assert_eq!(
+        reasons(600, [100, 50, 0]),
+        [(60, rail), (0, rail), (0, None)]
+    );
+    // 남은 것이 없어도, 첫째가 받을 것을 셋째가 가까이서 써 버렸다.
+    assert_eq!(
+        reasons(100, [500, 0, 500]),
+        [(60, rail), (0, None), (40, stock)]
+    );
+}
+
 // ---- 비축 (§27.4)
 
 /// 처음 재고는 시나리오의 비율이고, 넘치는 것은 사라진다.

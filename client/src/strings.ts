@@ -64,6 +64,8 @@ export const S = {
   leave: "나가기",
   remaining: "남은 시간",
   remainingHint: "시간이 다 되면 그 순간의 집결이 많은 쪽이 이깁니다",
+  aim: "시간이 끝날 때 집결이 많은 쪽이 이깁니다",
+  scoreHint: (names: string, books: string) => `${names} — 시간이 다 되면 많은 쪽이 이깁니다 · ${books}`,
   ended: "끝남",
   surrender: "항복",
   surrenderHint: "판을 포기합니다. 한 번 더 묻습니다",
@@ -102,6 +104,11 @@ export const S = {
 
   // What happened on its own, at the bottom of the map
   notice: {
+    lost: (name: string) => `${name} 소멸`,
+    lostMany: (n: number) => `사단 ${n}개 소멸`,
+    taken: (what: string, at: string) => `${at}의 ${what} 빼앗김`,
+    takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
+    both: (a: string, b: string) => `${a}·${b}`,
     raised: (name: string) => `${name} 창설 완료`,
     raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
     built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
@@ -122,7 +129,6 @@ export const S = {
 
   // Panels
   province: "프로빈스",
-  victoryPoints: "승점",
   supplyHub: "보급 허브",
   factory: "생산 시설",
   level: (n: number) => `레벨 ${n}`,
@@ -158,7 +164,7 @@ export const S = {
   perTick: (sign: string, n: string) => `${sign}${n}/시간`,
   stockpileHint: "허브에 쌓인 생산품과 최대 저장량. 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 쓴다",
   gatheredHint: (potential: string, wasted: string) =>
-    `지난 한 시간에 허브에 모인 생산품. 제한 시간이 다 되면 이것으로 승패를 가린다 · 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
+    `지난 한 시간에 허브에 모인 생산품 · 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
   spentHint: (repaired: string, built: string, mustered: string) => `지난 한 시간에 쓴 생산품 · 사단 회복 ${repaired} · 건설 ${built} · 사단 창설 ${mustered}`,
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
@@ -233,12 +239,13 @@ export const S = {
       raise: (n: string) => `${n}부터`,
     } satisfies Record<BuildTool, (n: string) => string>,
     // What it is good for
-    output: (n: string) => `+${n}/시간`,
+    output: (n: string) => `집결 +${n}`,
+    yields: (n: string) => `다 지으면 집결 +${n}`,
+    counts: "끝까지 유지하면 점수에 들어감",
     storage: (stock: string, throughput: string) => `저장 +${stock} · 분배 +${throughput}`,
     capacity: (n: string) => `수송 +${n}/시간`,
-    payback: (ticks: number) => `본전 ${span(Math.ceil(ticks / 24) * 24)}`,
-    late: "남은 시간보다 김",
-    lateHint: "남은 시간 안에는 들인 만큼 만들지 못합니다. 마지막 집결만 늘립니다",
+    late: "남은 시간 안에 다 못 지음",
+    lateHint: "남은 시간 안에 한 레벨도 다 짓지 못합니다.",
     unreached: "모일 허브가 없음",
     fresh: "병력 100% · 조직력 0",
     order: "생산품을 받는 차례",

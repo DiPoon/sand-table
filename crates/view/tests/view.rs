@@ -26,7 +26,9 @@ fn factions(world: &World) -> Vec<FactionId> {
 /// 처음 뷰에 델타를 차례로 적용하면, 모든 진영에서 모든 틱의 뷰와 같다.
 #[test]
 fn snapshot_plus_deltas_equals_the_view() {
-    for world in [sample(), grid(12, 8, 3, 20)] {
+    let mut timed = grid(12, 8, 3, 20);
+    timed.time_limit = Some(100_000);
+    for world in [sample(), grid(12, 8, 3, 20), timed] {
         let name = world.scenario.clone();
         let ids = factions(&world);
         let mut script = Script::new(&world, 7);
@@ -477,6 +479,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
         armies: Vec::new(),
         faction: faction.clone(),
+        scores: Vec::new(),
     };
     let after = View {
         tick: 2,
@@ -485,6 +488,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         divisions: Vec::new(),
         armies: Vec::new(),
         faction,
+        scores: Vec::new(),
     };
     let death = |id, location| Death {
         division: DivisionId(id),
@@ -673,5 +677,76 @@ fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
         let view = View::build(engine.world(), &private, player);
         assert_eq!(view.armies[1].name, "제1야전군");
         assert_eq!(view.armies[0].parent, Some(view.armies[1].id));
+    }
+}
+
+/// 제한 시간이 있는 판에서는 진영마다의 집결량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
+/// 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
+#[test]
+fn only_the_total_gathering_of_the_others_is_public() {
+    let mut world = grid(4, 1, 2, 0);
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        (province.hub, province.factory) = (1, 1 + u8::try_from(at).unwrap());
+    }
+    let ids = factions(&world);
+    for time_limit in [None, Some(100)] {
+        world.time_limit = time_limit;
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(1);
+        engine.step(&mut state, &[]);
+        let view = View::build(&world, &state, ids[0]);
+        if time_limit.is_none() {
+            assert!(view.scores.is_empty());
+            continue;
+        }
+        assert_eq!(view.scores, state.gatherings(&world));
+        assert_eq!(view.scores, View::build(&world, &state, ids[1]).scores);
+
+        // 상대의 시설은 레벨이 공개다. 합계 말고는 아무것도 더 드러나지 않는다.
+        let mut other = state.clone();
+        let raise = Command {
+            faction: ids[1],
+            order: Order::Build {
+                facility: Build::Factory,
+                provinces: vec![ProvinceId(3)],
+                level: 5,
+            },
+        };
+        assert!(engine.step(&mut state, &[]).rejections.is_empty());
+        assert!(engine.step(&mut other, &[raise]).rejections.is_empty());
+        for province in &mut other.provinces {
+            if province.controller == Some(ids[1]) {
+                province.stock /= 3;
+                province.load += 7;
+                province.factory_work += 11;
+                province.hub_work += 13;
+            }
+        }
+        let book = &mut other.factions[ids[1].index()];
+        assert_eq!(book.works.len(), 1);
+        for amount in [
+            &mut book.potential,
+            &mut book.gathered,
+            &mut book.repaired,
+            &mut book.built,
+            &mut book.mustered,
+            &mut book.wasted,
+        ] {
+            *amount += 17;
+        }
+        book.lost += 1;
+        assert_eq!(
+            View::build(&world, &state, ids[0]),
+            View::build(&world, &other, ids[0])
+        );
+
+        // 합계가 바뀐 틱에만 델타에 실린다.
+        let before = View::build(&world, &state, ids[0]);
+        assert_eq!(Delta::between(&before, &before, &[]).scores, None);
+        state.provinces[3].factory -= 1;
+        let after = View::build(&world, &state, ids[0]);
+        let delta = Delta::between(&before, &after, &[]);
+        assert_eq!(delta.scores.as_ref(), Some(&after.scores));
+        assert!(before.scores[1] > after.scores[1] && before.scores[0] == after.scores[0]);
     }
 }

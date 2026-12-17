@@ -1428,11 +1428,13 @@ export class Renderer {
     st.provinces.forEach((prov, i) => {
       const capital = st.capitalOf(i);
       const view = store.provinces[i];
+      // They decide nothing where the time does.
+      const vp = st.timeLimit ? 0 : prov.vp;
       // The economy map draws the player's own hubs itself, with what they hold.
       const economy = mode === "economy";
       const hub = view.hub > 0 && !(economy && view.own);
       // Capitals and victory points have no part in the economy: its map leaves them out.
-      if (economy ? !hub : !capital && prov.vp <= 0 && !hub) return;
+      if (economy ? !hub : !capital && vp <= 0 && !hub) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
@@ -1446,7 +1448,7 @@ export class Renderer {
         // Nothing but the hub.
       } else if (capital) {
         drawStar(c, s.x, y, half);
-      } else if (prov.vp > 0) {
+      } else if (vp > 0) {
         c.beginPath();
         c.rect(s.x - r, y - r, 2 * r, 2 * r);
         c.fillStyle = "#ffffff";
@@ -1457,7 +1459,7 @@ export class Renderer {
       }
       // The points, of a capital too: it is worth the most. With a halo, like
       // the names: they must read on fogged enemy land.
-      if (prov.vp > 0 && cell >= 70 && !economy) {
+      if (vp > 0 && cell >= 70 && !economy) {
         const x = s.x + half + 3;
         c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
         c.textAlign = "left";
@@ -1465,9 +1467,9 @@ export class Renderer {
         c.lineJoin = "round";
         c.lineWidth = 3;
         c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        c.strokeText(String(prov.vp), x, y);
+        c.strokeText(String(vp), x, y);
         c.fillStyle = INK;
-        c.fillText(String(prov.vp), x, y);
+        c.fillText(String(vp), x, y);
       }
       if (hub && (cell >= 24 || mode === "economy")) {
         const r = diamond;

@@ -247,7 +247,6 @@ export class InfoPanel {
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
-    if (p.vp > 0) this.row(t, S.victoryPoints, String(p.vp));
     if (view) this.facilities(store, t, id);
     const capital = st.capitalOf(id);
     if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));

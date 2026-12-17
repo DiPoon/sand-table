@@ -195,6 +195,7 @@ fn a_view_survives_the_wire() {
         armies: vec![army(32, None), army(33, Some(Wait::NoPath))],
         rails: rails(),
         faction: books(35),
+        scores: vec![41, 42],
     };
     let bytes = snapshot_message(&view).encode_to_vec();
     let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
@@ -244,15 +245,17 @@ fn a_delta_survives_the_wire() {
         armies: vec![army(34, Some(Wait::NoDivisions))],
         rails: rails(),
         faction: Some(books(36)),
+        scores: Some(vec![43, 44]),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
     // 장부가 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
     let quiet = Delta {
         faction: None,
+        scores: None,
         ..delta
     };
     let message = delta_message(&quiet);
-    assert!(message.faction.is_none());
+    assert!(message.faction.is_none() && message.scores.is_empty());
     assert_eq!(delta_from_message(&message).unwrap(), quiet);
     let empty = Delta {
         faction: Some(books(0)),
@@ -272,6 +275,7 @@ fn a_foreign_division_carries_no_private_fields() {
         armies: Vec::new(),
         rails: Vec::new(),
         faction: books(1),
+        scores: Vec::new(),
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);

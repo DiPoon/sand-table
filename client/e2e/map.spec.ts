@@ -71,7 +71,7 @@ test("the final shared polygons match all land edges and meet the minimum border
   expect(r.extra).toEqual([]);
 });
 
-test("map modes switch and a province shows its facilities and victory points", async ({ page, request }) => {
+test("map modes switch and a province shows its facilities", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("mapper");
@@ -115,7 +115,7 @@ test("map modes switch and a province shows its facilities and victory points", 
   await expect(page.locator(".panel")).toContainText("보급 허브");
   await expect(page.locator(".panel")).toContainText("생산 시설");
   await expect(page.locator(".panel")).toContainText("1,500 / 6,000");
-  await expect(page.locator(".panel")).toContainText("승점");
+  await expect(page.locator(".panel")).not.toContainText("승점"); // they decide nothing
   await expect(page.locator(".panel")).toContainText("의 수도");
 });
 

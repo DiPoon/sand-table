@@ -507,7 +507,7 @@ input {
     column-gap: 6px;
   }
   .brand,
-  .topbar .label:not(.economy .label, .remaining .label) {
+  .topbar .label:not(.economy .label, .remaining .label, .score .label) {
     display: none;
   }
 }
@@ -554,6 +554,32 @@ input {
 .remaining .value.short,
 .economy .value.dry {
   color: #ff8a55;
+}
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.score[hidden],
+.economy [hidden] {
+  display: none;
+}
+.score .label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.score .value {
+  min-width: 3ch;
+  text-align: center;
+  font-weight: 600;
+  border-bottom: 3px solid;
+}
+.score .value.leads {
+  font-weight: 800;
+  color: #fff;
 }
 
 .economy {

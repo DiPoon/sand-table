@@ -52,7 +52,7 @@ impl State {
         if !self.is_over(world) {
             return None;
         }
-        let gathered = gathered_now(world, self);
+        let gathered = self.gatherings(world);
         let best = self.standing().map(|f| gathered[f.index()]).max();
         let mut leaders = self
             .standing()
@@ -60,22 +60,22 @@ impl State {
         let winner = leaders.next().filter(|_| leaders.next().is_none());
         Some(Outcome { winner, gathered })
     }
-}
 
-/// 지금의 통제권, 시설의 레벨, 교전으로 다시 센 진영마다의 실제 집결량. 상태는 바꾸지 않는다:
-/// 생산품이 생기지도 쌓이지도 않는다.
-///
-/// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령과 완공이 거기 들어 있지 않기
-/// 때문이다.
-fn gathered_now(world: &World, state: &State) -> Vec<i64> {
-    let embattled = embattled(state);
-    (0..world.factions.len())
-        .map(FactionId::from_index)
-        .map(|faction| {
-            let reach = Reach::of(world, &state.provinces, &embattled, faction);
-            economy::gathered(&world.rules.economy, &state.provinces, &reach, faction)
-        })
-        .collect()
+    /// 지금의 통제권, 시설의 레벨, 교전으로 다시 센 진영마다의 실제 집결량(1,000분의 1 단위).
+    /// 시간이 다 되면 이것을 견준다. 상태는 바꾸지 않는다: 생산품이 생기지도 쌓이지도 않는다.
+    ///
+    /// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령과 완공이 거기 들어 있지
+    /// 않기 때문이다.
+    pub fn gatherings(&self, world: &World) -> Vec<i64> {
+        let embattled = embattled(self);
+        (0..world.factions.len())
+            .map(FactionId::from_index)
+            .map(|faction| {
+                let reach = Reach::of(world, &self.provinces, &embattled, faction);
+                economy::gathered(&world.rules.economy, &self.provinces, &reach, faction)
+            })
+            .collect()
+    }
 }
 
 /// 칸마다 적이 들어와 싸우고 있는가. 점령이 끝난 뒤에 부르므로, 남의 칸에 사단이 있으면 지키는

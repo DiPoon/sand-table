@@ -742,6 +742,10 @@ pub struct Snapshot {
     pub faction: ::core::option::Option<FactionView>,
     #[prost(message, repeated, tag="6")]
     pub rails: ::prost::alloc::vec::Vec<RailView>,
+    /// What every faction gathers now, per tick in thousandths of a product, in the order of their
+    /// IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+    #[prost(int64, repeated, tag="7")]
+    pub scores: ::prost::alloc::vec::Vec<i64>,
 }
 /// The books of the viewer's own faction for the last tick, in thousandths of a
 /// product. Other factions' are never sent.
@@ -834,6 +838,9 @@ pub struct Delta {
     /// new or changed records; level 0 without work = nothing to see there any more
     #[prost(message, repeated, tag="7")]
     pub rails: ::prost::alloc::vec::Vec<RailView>,
+    /// only when one changed; empty means unchanged
+    #[prost(int64, repeated, tag="8")]
+    pub scores: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {

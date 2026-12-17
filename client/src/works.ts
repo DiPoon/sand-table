@@ -244,11 +244,14 @@ export class Works {
   }
 
   /** What one more level of a facility in these provinces takes: a command for each goal, and the cost. */
-  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number; gain: number } {
+  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number; gain: number; ticks: number } {
     const goals = new Map<number, number[]>();
     let cost = 0;
     let sites = 0;
     let gain = 0; // in what arrives at the hubs each tick
+    let ticks = 0; // at the fastest, the levels ordered before included
+    const { factoryPace, hubPace } = this.#store.static!.economy;
+    const pace = kind === WorkKind.FACTORY ? factoryPace : hubPace;
     const output = (level: number) => this.#store.static!.economy.factoryOutput[level - 1] ?? 0;
     for (const p of new Set(provinces)) {
       const goal = this.goal(kind, p) + 1;
@@ -256,11 +259,12 @@ export class Works {
       goals.set(goal, [...(goals.get(goal) ?? []), p]);
       cost += this.next(kind, p, 0, goal - 1);
       sites++;
+      ticks = Math.max(ticks, Math.ceil(this.cost(kind, p, 0, goal) / pace));
       if (kind === WorkKind.FACTORY) gain += ((output(goal) - output(goal - 1)) * (this.#store.provinces[p].own?.gathering ?? 0)) / 1000;
     }
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
     const cmds = [...goals].map(([level, provinces]): WorksCommand => ({ case: "build", value: { facility, provinces, level } }));
-    return { cmds, cost, sites, gain };
+    return { cmds, cost, sites, gain, ticks };
   }
 
   /**
@@ -364,17 +368,23 @@ export class Works {
   worth() {
     const { economy, unitTypes } = this.#store.static!;
     return {
-      factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0 },
+      factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0, pace: economy.factoryPace },
       hub: { cost: economy.hubCost[0] ?? 0, storage: economy.hubStorage[0] ?? 0, throughput: economy.hubThroughput[0] ?? 0 },
       rail: { cost: economy.railCost[0] ?? 0, capacity: economy.railCapacity[0] ?? 0 },
       raise: { cost: Math.min(...unitTypes.map((u) => u.raiseCost)) },
     };
   }
 
-  /** Whether what makes back its cost in so many ticks does so before the time is up. */
-  inTime(payback: number): boolean {
-    const { static: st, tick } = this.#store;
-    return !st?.timeLimit || payback <= st.timeLimit - tick;
+  /**
+   * Whether the time that is left is enough to build something that takes so
+   * many ticks and products, if all that comes in went to it.
+   */
+  inTime(ticks: number, cost: number): boolean {
+    const { static: st, tick, books } = this.#store;
+    if (!st?.timeLimit) return true;
+    const short = cost - this.#store.stockpile().stock;
+    const supplied = short <= 0 ? 0 : short / books.gathered; // Infinity when nothing comes in
+    return Math.max(ticks, supplied) <= st.timeLimit - tick;
   }
 
   /** The player's hubs where divisions can be raised now. */

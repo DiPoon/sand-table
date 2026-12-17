@@ -271,7 +271,7 @@ impl Room {
                 (false, false) => Phase::Lobby,
             },
             paused: resumed && !over,
-            speed: 1,
+            speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
             queue: Vec::new(),
@@ -282,6 +282,7 @@ impl Room {
             info,
             stats: TickStats::default(),
         };
+        room.speed = room.first_speed();
         room.publish_info();
         Ok(room)
     }
@@ -309,6 +310,17 @@ impl Room {
     /// 지금 배속의 틱 간격.
     pub fn interval(&self) -> Duration {
         self.speeds[self.speed_index()]
+    }
+
+    /// 판을 여는 배속. 제한 시간은 배속 2에서 알맞은 길이로 정하므로(economy.md §9), 그런 판은
+    /// 2로 연다.
+    fn first_speed(&self) -> u32 {
+        let timed = self.engine.world().time_limit.is_some();
+        if timed && self.speeds.len() >= 2 {
+            2
+        } else {
+            1
+        }
     }
 
     fn speed_index(&self) -> usize {
@@ -713,6 +725,7 @@ impl Room {
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
         self.paused = false;
+        self.speed = self.first_speed();
         self.queue.clear();
         self.queued_per_faction.fill(0);
         self.planned.fill(None);

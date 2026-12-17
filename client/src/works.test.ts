@@ -226,16 +226,22 @@ describe("what it is worth", () => {
     const store = makeStore();
     store.provinces[0].own!.gathering = 1000;
     store.provinces[1].own!.gathering = 500; // level 2 already
-    expect(store.building.extend(WorkKind.FACTORY, [0, 1, 2])).toMatchObject({ sites: 3, gain: 2 + 1 });
+    expect(store.building.extend(WorkKind.FACTORY, [0, 1, 2])).toMatchObject({ sites: 3, gain: 2 + 1, ticks: 20 });
     expect(store.building.extend(WorkKind.HUB, [4])).toMatchObject({ sites: 1, gain: 0 });
   });
 
   it("compares with the time that is left, if there is a limit", () => {
     const store = makeStore();
     store.tick = 100;
-    expect(store.building.inTime(1e9)).toBe(true);
+    expect(store.building.inTime(1e9, 0)).toBe(true);
     store.static = new StaticInfo(create(StaticDataSchema, { timeLimit: 300n }));
-    expect([200, 201].map((t) => store.building.inTime(t))).toEqual([true, false]);
+    expect([200, 201].map((t) => store.building.inTime(t, 0))).toEqual([true, false]);
+    // What is not in stock has to come in first.
+    const { stock } = store.stockpile();
+    store.books = { ...store.books, gathered: 10 };
+    expect([2000, 2001].map((short) => store.building.inTime(1, stock + short))).toEqual([true, false]);
+    store.books = { ...store.books, gathered: 0 };
+    expect([stock, stock + 1].map((cost) => store.building.inTime(1, cost))).toEqual([true, false]);
   });
 
   it("offers the hubs that no battle has stopped", () => {
