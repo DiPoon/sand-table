@@ -29,10 +29,12 @@ use prost::Message;
 use proto::convert::{order_from_message, order_message};
 use proto::{pb, staff as wire};
 use sha2::{Digest, Sha256};
-use sim::testkit::reference::REGENERATE;
 use sim::{Command, Engine, FactionId, State, World};
 use staff::Staff;
 use view::View;
+
+/// 없는 기록을 만드는 명령. `make reference`는 있는 기록의 값만 다시 쓴다.
+const RECORD: &str = "cargo test -p staff --test trajectories record_ -- --ignored";
 
 /// (파일 이름이자 세계, 각본의 방식, 시드, 틱 수).
 const MATCHES: [(&str, Mood, u64, u64); 10] = [
@@ -200,7 +202,7 @@ fn replay(file: &str, text: &str) -> String {
 
 fn read(file: &str) -> String {
     let text = fs::read_to_string(dir().join(file));
-    text.unwrap_or_else(|e| panic!("{file}: {e}. Write it with: {REGENERATE}"))
+    text.unwrap_or_else(|e| panic!("{file}: {e}. Record it with: {RECORD}"))
 }
 
 #[test]
@@ -220,7 +222,7 @@ fn the_staff_plays_the_recorded_matches_again() {
     assert_eq!(fs::read_dir(dir()).unwrap().count(), MATCHES.len());
 }
 
-/// 틱마다의 값을 참모의 판에서 다시 쓴다. 명령은 그대로 둔다. 전투나 경제의 규칙을 일부러 바꾸는
+/// 틱마다의 값을 참모의 판에서 다시 쓴다. 명령은 그대로 두되, 판이 전보다 일찍 끝나면 그 뒤는 잘린다. 전투나 경제의 규칙을 일부러 바꾸는
 /// 날에만 `make reference`로 부른다. 참모만 고쳤을 때는 부르지 않는다: 그때 달라지는 것이 이 기록이
 /// 잡으려는 것이다.
 #[test]

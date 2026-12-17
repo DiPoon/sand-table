@@ -183,7 +183,6 @@ fn a_damaged_memory_never_brings_the_staff_down() {
 /// 명령이 몇 틱 늦게 닿는 접속. 낸 순서대로 닿고, 그사이 걸어가 버린 사단의 명령은 서버가 거부한다.
 struct Slow {
     game: Match,
-    delay: usize,
     underway: std::collections::VecDeque<Vec<sim::Order>>,
     refused: usize,
 }
@@ -198,7 +197,6 @@ impl Slow {
         }
         Self {
             game: Match::new(world),
-            delay,
             underway: vec![Vec::new(); delay].into(),
             refused: 0,
         }
@@ -219,7 +217,7 @@ impl Slow {
         }
     }
 
-    fn to_front(&mut self) {
+    fn hold_front(&mut self) {
         let army = ArmyId(1);
         let order_id = self.game.staff.armies().next().unwrap().last_order_id + 1;
         self.order(&[
@@ -255,7 +253,7 @@ fn late_orders_still_get_the_divisions_there() {
                 destination: p(48),
             }]);
             slow.lead(turn);
-            slow.to_front();
+            slow.hold_front();
             slow.lead(150);
             assert!(slow.in_place(), "delay {delay}, turned at {turn}");
             refused += slow.refused;
@@ -280,11 +278,42 @@ fn late_orders_still_get_the_divisions_there() {
     );
 }
 
+/// 적 칸에서 물러나던 사단에게 그 칸을 계속 치라고 하면, 명령이 그사이 물러난 뒤에 닿아도 돌아가 친다.
+#[test]
+fn a_late_order_to_fight_on_is_not_forgotten() {
+    for delay in 0..=2 {
+        for turn in 0..=12 {
+            let mut world = grid(4, 1, 2, 0);
+            world.unit_types[0].attack = 1;
+            add_division(&mut world, 0, 1, None);
+            add_division(&mut world, 1, 2, None);
+            let mut slow = Slow {
+                game: Match::new(world),
+                underway: vec![Vec::new(); delay].into(),
+                refused: 0,
+            };
+            let go = |to| Order::Move {
+                division: DivisionId(1),
+                destination: p(to),
+            };
+            slow.order(&[go(2)]);
+            slow.lead(20);
+            assert_eq!(slow.game.state.divisions[0].location, p(2));
+            slow.order(&[go(1)]);
+            slow.lead(turn);
+            slow.order(&[go(2)]);
+            slow.lead(30);
+            let at = slow.game.state.divisions[0].location;
+            assert_eq!(at, p(2), "delay {delay}, turned at {turn}");
+        }
+    }
+}
+
 /// 오래된 기억으로 이어 해도 사단이 엉뚱한 곳에 서 있지 않는다.
 #[test]
 fn an_old_memory_sends_the_divisions_to_their_posts_again() {
     let mut slow = Slow::new(0);
-    slow.to_front();
+    slow.hold_front();
     slow.lead(12);
     let memory = slow.game.staff.save();
     let army = ArmyId(1);

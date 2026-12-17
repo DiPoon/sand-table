@@ -41,8 +41,9 @@ pub(crate) struct Desk {
 struct Followed {
     /// 이번 틱에 싸우다가 무너져 후퇴하기 시작했다.
     broken: Vec<usize>,
-    /// 참모가 준 길에 없는 칸으로 걸었다.
-    strayed: Vec<usize>,
+    /// 참모가 준 길에 없는 칸으로 걸었다. 가려던 곳과 함께 적는다. 적 칸에서 계속 싸우게 한 사단이면
+    /// 그 칸이다.
+    strayed: Vec<(usize, Option<ProvinceId>)>,
 }
 
 /// 조직력이 최대 조직력의 몇 ‰인가(버림).
@@ -154,6 +155,8 @@ impl Desk {
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;
             let left = d.location;
+            let goal = d.path.back().copied();
+            let goal = goal.or(d.entered_from.map(|_| left));
             let moved = seen.province != left;
             d.location = seen.province;
             d.strength = seen.strength;
@@ -176,7 +179,7 @@ impl Desk {
                 } else if was_retreating {
                     d.path.clear();
                 } else if !breaks {
-                    strayed.push(i);
+                    strayed.push((i, goal));
                     continue;
                 }
                 d.retreating = false;
@@ -202,11 +205,15 @@ impl Desk {
     ///
     /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 군단의 자리는 거두고 다시
     /// 나눈다.
-    fn redirect(&mut self, map: &Map, pathfinder: &mut Pathfinder, strayed: Vec<usize>) {
+    fn redirect(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        strayed: Vec<(usize, Option<ProvinceId>)>,
+    ) {
         let (control, faction) = (&self.control, Some(self.faction));
-        for i in strayed {
+        for (i, goal) in strayed {
             let d = &mut self.divisions[i];
-            let goal = d.path.back().copied();
             d.path.clear();
             match d.assignment {
                 Assignment::Manual => {
