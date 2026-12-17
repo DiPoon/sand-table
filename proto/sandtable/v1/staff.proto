@@ -25,7 +25,15 @@ message StaffOrder {
     AssignSector assign_sector = 11;
     AssignDivisions assign_divisions = 12; // also goes to the server
     SetStance set_stance = 13;
+    RecallDivision recall_division = 14;
   }
+}
+
+// Take back what was ordered to the division itself, with what was queued after it: it follows its
+// corps again. One that fights in enemy land pulls out, unless the operation of its corps is to take
+// that province.
+message RecallDivision {
+  uint32 division_id = 1;
 }
 
 message MoveDivision {

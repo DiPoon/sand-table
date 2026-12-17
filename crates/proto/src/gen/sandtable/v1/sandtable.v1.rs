@@ -1242,7 +1242,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1276,7 +1276,17 @@ pub mod staff_order {
         AssignDivisions(super::AssignDivisions),
         #[prost(message, tag="13")]
         SetStance(super::SetStance),
+        #[prost(message, tag="14")]
+        RecallDivision(super::RecallDivision),
     }
+}
+/// Take back what was ordered to the division itself, with what was queued after it: it follows its
+/// corps again. One that fights in enemy land pulls out, unless the operation of its corps is to take
+/// that province.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecallDivision {
+    #[prost(uint32, tag="1")]
+    pub division_id: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MoveDivision {

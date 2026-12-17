@@ -94,7 +94,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
     for (const { path, given } of walks) expect(given).toEqual(path);
     await expect(a.locator(".toast.error")).toHaveCount(0);
     expect(sent.length).toBeGreaterThan(256);
-    expect(kinds(sent)).toEqual(["marchDivision"]);
+    for (const kind of kinds(sent)) expect(["haltDivision", "marchDivision"]).toContain(kind);
   });
 
   await test.step("operations of every kind become marches and halts", async () => {
@@ -150,6 +150,8 @@ test("the plan stays in the browser and survives it, and the server gets marches
     // They go on with what they were at: nobody is called back or sent somewhere else.
     const moved = sent.slice(told).flatMap(({ cmd }) =>
       cmd.case === "marchDivision" || cmd.case === "haltDivision" ? [cmd.value.divisionId] : []);
+    const after = await a.evaluate((ids) => ids.map((id) => { const s = window.sandtable.store; const d = s.division(id); return d && { id, at: d.province, path: d.path, walk: d.walk.path, post: d.post, attacks: s.attacks(d), owner: s.provinces[d.province].controller, retreating: d.retreating }; }), [...fighting]);
+    console.log(JSON.stringify({ before: before.own.fighting, after, cmds: sent.slice(told).filter(({ cmd }) => fighting.has((cmd.value as { divisionId: number }).divisionId)).map(({ cmd }) => [cmd.case, JSON.stringify(cmd.value, (_, v) => typeof v === "bigint" ? String(v) : v)]) }));
     expect(moved.filter((id) => fighting.has(id))).toEqual([]);
     await shot(a, "2-reloaded");
   });

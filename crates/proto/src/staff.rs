@@ -149,6 +149,9 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
                 },
             }
         }
+        Wire::RecallDivision(pb::RecallDivision { division_id }) => Order::Recall {
+            division: DivisionId(*division_id),
+        },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -252,6 +255,9 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 division_id: division.0,
                 destination: destination.0,
                 append: true,
+            }),
+            Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
+                division_id: division.0,
             }),
             Order::Queue {
                 army,

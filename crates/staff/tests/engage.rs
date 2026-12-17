@@ -228,6 +228,85 @@ fn scene_4_pulling_out_of_a_fight() {
     }
 }
 
+/// `S`(직접 명령 거두기). 군단이 보내 싸우던 사단은 그사이 받은 직접 명령과 쌓아 둔 것을 거두면
+/// 그 싸움으로 돌아간다. 같은 틱이든 틱이 지난 뒤든, 몇 번을 누르든 같다. 군단이 치지 않는 칸에서
+/// 싸우던 사단은 물러난다.
+#[test]
+fn recalling_a_division_gives_it_back_to_what_its_corps_had_it_do() {
+    let recall = |division| {
+        give(
+            0,
+            Order::Recall {
+                division: DivisionId(division),
+            },
+        )
+    };
+    let next = |to| {
+        give(
+            0,
+            Order::MoveNext {
+                division: DivisionId(1),
+                destination: p(to),
+            },
+        )
+    };
+    for (when, orders) in [
+        ("queued", vec![next(1), next(0)]),
+        ("sent away", vec![go(0, 1, 1)]),
+        ("sent away, then queued", vec![go(0, 1, 1), next(0)]),
+    ] {
+        for later in [0, 3] {
+            let mut world = line(6, &[(0, 2), (1, 3)]);
+            world.unit_types[0].attack = 6;
+            let mut g = Game::new(world);
+            g.operate(Task::Occupy(vec![p(2), p(3)]));
+            g.until("싸움", |s| s.provinces[3].in_battle);
+            g.step(&orders);
+            assert_eq!(g.d(1).assignment, Assignment::Manual, "{when}");
+            for _ in 0..later {
+                g.step(&[]);
+            }
+            for _ in 0..2 {
+                g.step(&[recall(1)]);
+                let d = g.d(1);
+                let what = format!("{when}, {later} ticks later");
+                assert_eq!(
+                    (d.assignment, d.post, d.location),
+                    (Assignment::Occupy, Some(p(3)), p(3)),
+                    "{what}"
+                );
+                assert!(
+                    d.waypoints.is_empty() && d.path.is_empty() && d.role == Some(Role::Front),
+                    "{what}"
+                );
+                g.step(&[]);
+            }
+        }
+    }
+    // 군단의 자리로 걷던 사단은 걸음을 잃지 않는다.
+    let mut g = Game::new(line(6, &[(0, 1), (1, 3)]));
+    g.operate(Task::Occupy(vec![p(2), p(3)]));
+    g.until("걷기", |s| s.divisions[0].progress == 12_000);
+    g.step(&[recall(1)]);
+    assert_eq!(
+        (g.d(1).assignment, g.d(1).progress),
+        (Assignment::Occupy, 16_000)
+    );
+    // 직접 보낸 싸움에서는 물러난다. 직접 받은 명령이 없는 사단에게는 아무 일도 없다.
+    let mut g = Game::new(line(6, &[(0, 2), (0, 2), (1, 3)]));
+    g.step(&[go(0, 1, 3)]);
+    g.until("싸움", |s| s.provinces[3].in_battle);
+    g.step(&[recall(1), recall(2)]);
+    assert_eq!(
+        (g.d(1).assignment, &g.d(1).path),
+        (Assignment::Withdraw, &[p(2)].into())
+    );
+    assert_eq!(
+        (g.d(2).assignment, g.d(2).path.len()),
+        (Assignment::Idle, 0)
+    );
+}
+
 /// 중지한 작전을 물러나는 도중에 다시 실행하면, 아직 떠나지 않은 사단은 그 칸에서 계속 싸운다.
 #[test]
 fn resuming_before_it_has_left_keeps_the_division_in_the_fight() {

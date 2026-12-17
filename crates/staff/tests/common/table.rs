@@ -442,7 +442,10 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
             to: Membership::Corps(army),
             ..
         } => id(army),
-        Order::Move { .. } | Order::MoveNext { .. } | Order::Assign { .. } => {}
+        Order::Move { .. }
+        | Order::MoveNext { .. }
+        | Order::Recall { .. }
+        | Order::Assign { .. } => {}
         Order::AttachCorps { army, field } => {
             id(army);
             if let Some(field) = field {

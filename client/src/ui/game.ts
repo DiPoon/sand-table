@@ -126,6 +126,9 @@ export class Game {
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   /** Moves of divisions not in the plan yet, by the number of the order. */
   private pending = new Map<number, Move>();
+  /** Divisions whose orders are being taken back, by the number of the order, and those taken back since the last plan. */
+  private recalls = new Map<number, number>();
+  private recalled: number[] = [];
   private frame = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
@@ -271,6 +274,7 @@ export class Game {
       this.tell(this.watch.observe(this.store));
       this.control = this.store.provinces.map((p) => p.controller);
     }
+    if (c === "plan") this.tellRecalled(this.recalled.splice(0));
     if (c === "snapshot" || c === "delta" || c === "plan") {
       this.syncPending();
       this.followUp();
@@ -811,37 +815,33 @@ export class Game {
   }
 
   /**
-   * Takes back the orders given to the selected divisions themselves: each is
-   * ordered to stay where it is. One in an army goes back to its post. One that
-   * was sent to fight in enemy land cannot stay there, so it pulls out; one that
-   * its army sent there (it has a post) has no order of its own to take back.
+   * Takes back the orders given to the selected divisions themselves, with what was queued: each
+   * follows its corps again. One that fights in enemy land pulls out, unless its corps has it take
+   * that province; the staff decides (docs/operations.md section 5.6). What became of each is told
+   * with the plan that answers.
    */
   cancelDivisionOrders() {
-    let sent = false;
     for (const id of this.selected) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
-      const fighting = this.store.attacks(d);
-      if (fighting && d.post >= 0) {
-        this.toasts.show(S.armySentIt(d.name));
-        continue;
-      }
-      const dest = fighting ? this.store.wayOut(d) : d.province;
-      if (dest === undefined) {
-        this.toasts.show(S.noWayOut(d.name));
-        continue;
-      }
-      const seq = this.session.move(id, dest);
+      const seq = this.session.order({ case: "recallDivision", value: { divisionId: id } });
       if (!seq) {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest, append: false });
-      sent = true;
+      this.recalls.set(seq, id);
     }
-    if (sent) {
-      this.syncPending();
-      this.requestDraw();
+    this.syncPending();
+    this.requestDraw();
+  }
+
+  /** Recalled divisions that still fight: for their corps, or with no way out. */
+  private tellRecalled(ids: number[]) {
+    for (const id of ids) {
+      const d = this.store.division(id);
+      if (!d || !this.store.attacks(d) || d.retreating) continue;
+      if (d.post >= 0) this.toasts.show(S.armySentIt(d.name));
+      else if (!d.path.length) this.toasts.show(S.noWayOut(d.name));
     }
   }
 
@@ -1110,6 +1110,9 @@ export class Game {
     const p = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
       this.pending.delete(r.clientSeq); // the plan that follows has it
+      const recalled = this.recalls.get(r.clientSeq);
+      if (recalled !== undefined) this.recalled.push(recalled);
+      this.recalls.delete(r.clientSeq);
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
@@ -1121,6 +1124,7 @@ export class Game {
       this.updateWorks();
       this.updatePanel();
     }
+    this.recalls.delete(r.clientSeq);
     // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();

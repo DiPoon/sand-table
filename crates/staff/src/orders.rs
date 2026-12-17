@@ -8,6 +8,7 @@ use sim::{ArmyId, DivisionId, Membership, ProvinceId};
 use crate::army::{self, Army, Wait, find};
 use crate::desk::Desk;
 use crate::division::Assignment;
+use crate::lifecycle::redeploy_corps;
 use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
@@ -26,6 +27,7 @@ impl Desk {
                 division,
                 destination,
             } => self.send_division(map, pathfinder, division, destination),
+            &Order::Recall { division } => self.recall(division),
             &Order::MoveNext {
                 division,
                 destination,
@@ -83,6 +85,19 @@ impl Desk {
             Assignment::Manual
         };
         d.walk(path);
+        Ok(())
+    }
+
+    /// 사단의 `S`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
+    /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
+    fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
+        let index = self.commandable(id)?;
+        let d = &mut self.divisions[index];
+        if d.assignment == Assignment::Manual {
+            d.waypoints.clear();
+            d.stop();
+            redeploy_corps(&mut self.armies, d);
+        }
         Ok(())
     }
 
@@ -189,7 +204,10 @@ impl Desk {
     fn register(&self, map: &Map, armies: &mut Vec<Army>, order: &Order) -> Result<(), Refusal> {
         let id = match order {
             // 위에서 따로 다룬다.
-            Order::Move { .. } | Order::MoveNext { .. } | Order::Assign { .. } => return Ok(()),
+            Order::Move { .. }
+            | Order::MoveNext { .. }
+            | Order::Recall { .. }
+            | Order::Assign { .. } => return Ok(()),
             Order::Queue { army, .. }
             | Order::Replace { army, .. }
             | Order::Start { army }
@@ -378,7 +396,10 @@ impl Desk {
                 }
                 a.redeploy = true;
             }
-            Order::Move { .. } | Order::MoveNext { .. } | Order::Assign { .. } => {}
+            Order::Move { .. }
+            | Order::MoveNext { .. }
+            | Order::Recall { .. }
+            | Order::Assign { .. } => {}
         }
         if let Some(j) = armies[i].parent.and_then(|f| find(armies, f)) {
             armies[j].redeploy = true;
