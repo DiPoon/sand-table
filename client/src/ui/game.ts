@@ -6,17 +6,17 @@ import {
   CommandStatus,
   type CommandResult,
   MatchPhase,
-  MissionKind,
   RejectReason,
   type Error as ServerError,
-  TaskKind,
-  Wait,
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
+import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
+import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
 import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
+import { StaffThread } from "../staff-link";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
 import { S } from "../strings";
@@ -38,11 +38,6 @@ export interface GameExits {
   fatal(e: ServerError): void;
   /** The player left on purpose. */
   leave(): void;
-}
-
-/** An order sent but not yet visible in the view. */
-interface Pending extends Move {
-  applyTick: number; // -1 until the server accepted it
 }
 
 /** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
@@ -129,7 +124,8 @@ export class Game {
   /** Where the railway being laid out by clicks starts. */
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
-  private pending = new Map<number, Pending>();
+  /** Moves of divisions not in the plan yet, by the number of the order. */
+  private pending = new Map<number, Move>();
   private frame = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
@@ -207,12 +203,23 @@ export class Game {
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
 
-    this.session = new Session(this.store, join, { url: defaultURL(), storage: sessionStorage }, {
-      commandResult: (r) => this.onCommandResult(r),
-      error: (e) => this.onServerError(e),
-      state: (s) => this.onConn(s),
-      fatal: (e) => exits.fatal(e),
-    });
+    const memory = new PlanMemory(localStorage);
+    this.session = new Session(
+      this.store,
+      join,
+      { url: defaultURL(), storage: sessionStorage, staff: new StaffThread(), memory },
+      {
+        commandResult: (r) => this.onCommandResult(r),
+        error: (e) => this.onServerError(e),
+        staff: (what) => this.toasts.show(what === "broken" ? S.staffBroken : S.planForgotten, "error", 15_000),
+        state: (s) => this.onConn(s),
+        fatal: (e) => exits.fatal(e),
+      },
+    );
+    // A reload goes on from the plan as it was at the very end.
+    const leaving = () => memory.flush();
+    addEventListener("pagehide", leaving);
+    this.cleanup.push(() => removeEventListener("pagehide", leaving));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
 
     const ro = new ResizeObserver(() => this.layout());
@@ -253,9 +260,6 @@ export class Game {
     if (c === "snapshot" || c === "delta") {
       // Only own divisions that still exist stay selected.
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
-      for (const [seq, p] of this.pending) {
-        if (p.applyTick >= 0 && this.store.tick >= p.applyTick) this.pending.delete(seq);
-      }
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.surrender = 0;
@@ -265,8 +269,10 @@ export class Game {
         this.watch.reset();
       }
       this.tell(this.watch.observe(this.store));
-      this.syncPending();
       this.control = this.store.provinces.map((p) => p.controller);
+    }
+    if (c === "snapshot" || c === "delta" || c === "plan") {
+      this.syncPending();
       this.followUp();
       this.alertChanges();
     }
@@ -572,7 +578,7 @@ export class Game {
     }
   }
 
-  /** Sends what had to wait for the server to found a corps or a field army. */
+  /** Orders what had to wait for the server to found a corps, or for the staff to make a field army. */
   private followUp() {
     for (const { armyId, divisionIds } of this.plans.founded()) {
       this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } });
@@ -771,7 +777,7 @@ export class Game {
 
   private sendToArmy(cmd: ArmyCommand): number {
     this.inputError?.remove();
-    const seq = this.session.command(cmd);
+    const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
     if (!seq) {
       this.toasts.show(S.conn.closed, "error");
       return 0;
@@ -830,7 +836,7 @@ export class Game {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest, append: false, applyTick: -1 });
+      this.pending.set(seq, { division: id, dest, append: false });
       sent = true;
     }
     if (sent) {
@@ -861,9 +867,9 @@ export class Game {
   private queue(task: Task) {
     const army = this.ordersOf(this.army);
     if (!army) return;
-    const { mission, fault } = this.preview(army, task);
+    const { fault } = this.preview(army, task);
     if (fault) return this.warn(fault);
-    this.sendToArmy(orderCommand(army, task, mission, this.editing));
+    this.sendToArmy(orderCommand(army, task, this.editing));
   }
 
   private editedMission() {
@@ -1094,7 +1100,7 @@ export class Game {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest, append, applyTick: -1 });
+      this.pending.set(seq, { division: id, dest, append });
     }
     this.syncPending();
     this.requestDraw();
@@ -1103,7 +1109,7 @@ export class Game {
   private onCommandResult(r: CommandResult) {
     const p = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
-      if (p) p.applyTick = Number(r.applyTick);
+      this.pending.delete(r.clientSeq); // the plan that follows has it
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
@@ -1115,7 +1121,7 @@ export class Game {
       this.updateWorks();
       this.updatePanel();
     }
-    // Rejected on receipt, or (rarely) later when it was applied.
+    // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();
     this.requestDraw();

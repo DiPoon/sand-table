@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "make -C .. staff-wasm",
     "dev": "vite",
+    "prebuild": "make -C .. staff-wasm",
     "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && vite build",
     "preview": "vite preview",
     "pretest": "make -C .. staff-wasm",

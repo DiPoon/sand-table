@@ -1,6 +1,8 @@
 // Static data and the current view of one player. It follows the server by
 // applying Snapshot and Delta messages exactly like View::apply on the server
-// (crates/view/src/delta.rs). It does not know about the DOM.
+// (crates/view/src/delta.rs). What the player planned comes from the staff with
+// every view (StaffPlan, docs/operations.md) and is laid over it. It does not
+// know about the DOM.
 //
 // Ticks, costs and progress fit in a number. Order IDs and area hashes use
 // all 64 bits and stay bigint throughout the client.
@@ -13,21 +15,18 @@ import type {
   Delta,
   DivisionView,
   FactionView,
-  Halt,
   MatchStatus,
-  MissionKind,
   ProvinceView,
   RailView,
   Shortage,
   Snapshot,
   StaticData,
-  TaskKind,
-  Wait,
   Welcome,
   WorkKind,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { type ArmyPlan, type DivisionPlan, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -110,9 +109,6 @@ export interface Commander {
   name: string;
   attackBonus: number;
   defenseBonus: number;
-  planningMaxBonus: number;
-  planningGainBonus: number;
-  modeShift: number;
 }
 
 /**
@@ -205,9 +201,6 @@ export class StaticInfo {
       name: c.name,
       attackBonus: Number(c.attackBonus),
       defenseBonus: Number(c.defenseBonus),
-      planningMaxBonus: Number(c.planningMaxBonus),
-      planningGainBonus: Number(c.planningGainBonus),
-      modeShift: Number(c.modeShift),
     }));
     this.neighbours = this.provinces.map(() => []);
     for (const e of this.edges) {
@@ -331,20 +324,21 @@ export interface Division {
   retreating: boolean;
   // Own divisions only; empty or zero for others.
   own: boolean;
-  path: number[]; // remaining provinces, path[0] is the next one
+  path: number[]; // where the staff has it walk, path[0] is the next one; the server may not know all of it yet
   waypoints: number[]; // where a direct order takes it next, in turn
-  progress: number;
+  progress: number; // towards path[0]
   supply: number; // permille; the best efficiency a hub supplies it with, 0 = none reaches it
   shortage: Shortage; // why it did not get all the products it needed
   received: number; // products in the last tick
   army: number; // army ID, 0 = none
-  post: number; // province the server gave it to hold or reach, -1 = none
-  planning: number; // planning bonus in percent
+  post: number; // province its corps gave it to hold or reach, -1 = none
   halt: Halt; // why it has not set out on its path
   enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
+  /** What the server reported of its walk. The plan is laid over it again whenever the plan changes. */
+  walk: { path: number[]; progress: number; halt: Halt };
 }
 
-/** The server tracks these missions, including the ones still waiting their turn. */
+/** The staff tracks these missions, including the ones still waiting their turn. */
 export interface Mission {
   kind: MissionKind;
   targets: number[];
@@ -361,14 +355,14 @@ export interface Army {
   id: number;
   name: string;
   commander: number; // commander ID, 0 = none
-  readyTick: number;
+  stance: Stance; // of a corps
   queue: Mission[]; // current mission first
   orderIds: bigint[]; // one stable ID per mission, in queue order
   lastOrderId: bigint; // also includes missions that have ended or been removed
   running: boolean;
   wait: Wait;
-  field: boolean;
-  dissolved: boolean;
+  field: boolean; // the staff's own: the server knows corps only
+  dissolved: boolean; // about to be disbanded
   parent: number; // field army, 0 = independent
   destination?: number; // direct movement, separate from the mission queue
   waypoints: number[]; // where that takes it next, in turn
@@ -406,7 +400,8 @@ export interface MatchResult {
   factions: { factionId: number; gathered: number; lost: number }[]; // products per tick; divisions
 }
 
-export type Change = "welcome" | "snapshot" | "delta" | "status";
+/** "plan" is a change of the plan alone, after an order of the player. */
+export type Change = "welcome" | "snapshot" | "delta" | "status" | "plan";
 
 function provinceFrom(p: ProvinceView): ProvinceState {
   return {
@@ -436,6 +431,7 @@ function railFrom(r: RailView): Rail {
 // A record is always complete: proto3 leaves zero values off the wire, so a
 // missing field means zero, never "unchanged".
 function divisionFrom(d: DivisionView): Division {
+  const walk = { path: [...d.path], progress: Number(d.progress), halt: d.halt };
   return {
     id: d.id,
     faction: d.faction,
@@ -446,18 +442,32 @@ function divisionFrom(d: DivisionView): Division {
     org: d.org,
     retreating: d.retreating,
     own: d.own,
-    path: [...d.path],
-    waypoints: [...d.waypoints],
-    progress: Number(d.progress),
+    ...walk,
+    waypoints: [],
     supply: d.supply,
     shortage: d.shortage,
     received: products(d.received),
     army: d.army,
-    post: d.hasPost ? d.post : -1,
-    planning: d.planning,
-    halt: d.halt,
+    post: -1,
     enteredFrom: d.enteredFrom ?? -1,
+    walk,
   };
+}
+
+/** Lays the plan for a division over what the server reported. */
+function follow(d: Division, plan: DivisionPlan | undefined) {
+  const { walk } = d;
+  if (!plan) {
+    Object.assign(d, walk, { waypoints: [], post: -1 });
+    return;
+  }
+  d.path = [...plan.path];
+  d.waypoints = [...plan.waypoints];
+  d.post = plan.post ?? -1;
+  // Until the server has the new way, what it reported is about the old one.
+  const same = d.path[0] === walk.path[0];
+  d.progress = same ? walk.progress : 0;
+  d.halt = plan.resting ? Halt.ORGANIZATION : same ? walk.halt : Halt.UNSPECIFIED;
 }
 
 function booksFrom(f: FactionView | undefined): Books {
@@ -487,14 +497,43 @@ function workFrom(w: WorkMessage): Work {
   };
 }
 
-function armyFrom(a: ArmyView): Army {
+/** A corps as the server knows it. */
+interface Corps {
+  id: number;
+  name: string;
+  commander: number;
+}
+
+const corpsFrom = ({ id, name, commander }: ArmyView): Corps => ({ id, name, commander });
+
+/** A corps the staff has not seen yet, or without a staff. */
+const unplanned = ({ id, name, commander }: Corps): Army => ({
+  id,
+  name,
+  commander,
+  stance: Stance.BALANCED,
+  field: false,
+  dissolved: false,
+  parent: 0,
+  waypoints: [],
+  pins: [],
+  sectors: [],
+  sweepLost: false,
+  orderIds: [],
+  lastOrderId: 0n,
+  queue: [],
+  running: false,
+  wait: Wait.UNSPECIFIED,
+});
+
+function armyFrom(a: ArmyPlan, commander: number): Army {
   return {
     id: a.id,
     name: a.name,
-    commander: a.commander,
-    readyTick: Number(a.readyTick),
+    commander,
+    stance: a.stance,
     field: a.field,
-    dissolved: a.dissolved,
+    dissolved: false,
     parent: a.parent,
     destination: a.destination,
     waypoints: [...a.waypoints],
@@ -556,9 +595,12 @@ export class Store {
   provinces: ProvinceState[] = [];
   /** Ascending ID. */
   divisions: Division[] = [];
-  /** The player's own armies, ascending ID. */
+  /** The player's corps and then the field armies, ascending ID. */
   armies: Army[] = [];
-  /** Outstanding inputs are for the preview only. The armies above always match the server view. */
+  /** The corps as the server knows them. */
+  private corpsViews: Corps[] = [];
+  private plan: StaffPlan | undefined;
+  /** Outstanding inputs are for the preview only. The armies above are always the staff's last plan. */
   readonly plans = new Plans(this);
   /** Construction and new divisions, with the orders outstanding. */
   readonly building = new Works(this);
@@ -615,17 +657,38 @@ export class Store {
     this.emit("welcome");
   }
 
-  snapshot(s: Snapshot) {
+  /** The staff changed its plan between two views. */
+  planned(plan: StaffPlan) {
+    this.plan = plan;
+    this.layPlan();
+    this.emit("plan");
+  }
+
+  private layPlan() {
+    const plans = new Map(this.plan?.armies.map((a) => [a.id, a]));
+    this.armies = this.corpsViews.map((c) => {
+      const plan = plans.get(c.id);
+      return plan ? armyFrom(plan, c.commander) : unplanned(c);
+    });
+    for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, 0));
+    const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
+    for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
+  }
+
+  /** `unsent` numbers the changes of corps that the plan says are still to be sent. */
+  snapshot(s: Snapshot, plan?: StaffPlan, unsent: readonly number[] = []) {
     const provinces: ProvinceState[] = new Array(s.provinces.length);
     for (const p of s.provinces) provinces[p.id] = provinceFrom(p);
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
-    this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
+    this.corpsViews = s.armies.map(corpsFrom).sort((a, b) => a.id - b.id);
+    this.plan = plan;
+    this.layPlan();
     this.rails = s.rails.map(railFrom);
     this.takeFaction(s.faction);
     this.scores = s.scores.map(products);
     this.tick = Number(s.tick);
-    this.plans.restore(this.pendingArmyCommands, this.tick);
+    this.plans.restore(this.pendingArmyCommands, this.tick, (plan?.unsent ?? []).map((value, i) => ({ seq: unsent[i], value })));
     this.building.restore(this.pendingArmyCommands, this.tick);
     this.pendingArmyCommands = [];
     this.lastRemoved = [];
@@ -636,7 +699,7 @@ export class Store {
    * Applies a delta. Returns false without changing anything when the delta
    * does not follow the current tick; the caller must then reconnect.
    */
-  delta(d: Delta): boolean {
+  delta(d: Delta, plan?: StaffPlan): boolean {
     const tick = Number(d.tick);
     if (this.tick < 0 || tick !== this.tick + 1) return false;
     this.tick = tick;
@@ -663,14 +726,12 @@ export class Store {
       else this.divisions.splice(~i, 0, nd);
     }
     for (const x of d.armies) {
-      const na = armyFrom(x);
-      const i = this.armies.findIndex((a) => a.id === na.id);
-      if (i >= 0) this.armies[i] = na;
-      else {
-        this.armies.push(na);
-        this.armies.sort((a, b) => a.id - b.id);
-      }
+      const i = this.corpsViews.findIndex((a) => a.id >= x.id);
+      const at = i < 0 ? this.corpsViews.length : i;
+      this.corpsViews.splice(at, this.corpsViews[at]?.id === x.id ? 1 : 0, corpsFrom(x));
     }
+    this.plan = plan;
+    this.layPlan();
     // Present only when it changed; a missing message means "unchanged", not zero.
     if (d.faction) this.takeFaction(d.faction);
     if (d.scores.length) this.scores = d.scores.map(products);

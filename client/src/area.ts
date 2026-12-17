@@ -1,8 +1,11 @@
 // Designation previews use public, current control only. Once the order is
-// applied the server tracks its mission, even while stopped or queued.
-// See crates/sim/src/objectives.rs.
+// given the staff tracks its mission, even while stopped or queued. The staff
+// designates by the same rules (crates/staff/src/objectives.rs), but in another
+// thread: what the pointer draws cannot wait for its answer. area.test.ts holds
+// the two together.
 
-import { MissionKind, RejectReason, TaskKind } from "./gen/sandtable/v1/sandtable_pb";
+import { RejectReason } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import type { Mission, StaticInfo, Task } from "./store";
 
 export function sorted(ids: Iterable<number>): number[] {
@@ -11,22 +14,6 @@ export function sorted(ids: Iterable<number>): number[] {
 
 export function persistent(mission: Mission): boolean {
   return mission.kind === MissionKind.OCCUPY || mission.kind === MissionKind.SWEEP;
-}
-
-/** FNV-1a over the two sorted, length-prefixed lists as little-endian u32s. */
-export function areaHash(mission: Mission): bigint {
-  let hash = 14695981039346656037n;
-  const word = (n: number) => {
-    for (let shift = 0; shift < 32; shift += 8) {
-      const byte = (n >>> shift) & 0xff;
-      hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
-    }
-  };
-  for (const ids of [mission.territory, mission.targets]) {
-    word(ids.length);
-    for (const id of ids) word(id);
-  }
-  return hash;
 }
 
 /** Expand across passable movement edges. A corner or an impassable lake never connects two areas. */

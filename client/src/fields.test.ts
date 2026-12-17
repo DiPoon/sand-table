@@ -13,7 +13,8 @@ import {
   type Welcome,
   WelcomeSchema,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Store } from "./store";
+import { type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { type Division, Store } from "./store";
 
 type Fields = Record<string, unknown>;
 
@@ -116,8 +117,8 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
 }
 
 /** The paths of the fields of a message that make no difference to what take makes of it. */
-function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
-  const m = filled(desc);
+function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown, from?: T): string[] {
+  const m = (from ?? filled(desc)) as Fields;
   const result = () => JSON.stringify(take(m as T), (_, v) => typeof v === "bigint" ? String(v) : v);
   const was = result();
   const missing: string[] = [];
@@ -161,6 +162,20 @@ describe("the store takes every field of", () => {
     };
     expect(unnoticed(DeltaSchema, take)).toEqual([]);
   });
+
+  it("the plan of the staff, with its armies, divisions and what is still to be sent", () => {
+    const plan = filled(StaffPlanSchema) as unknown as StaffPlan;
+    for (const u of plan.unsent) u.newCorps = false; // else army_id means nothing
+    const ids = (list: { id: number }[]) => list.map(({ id }) => ({ id, own: true }));
+    const view = create(SnapshotSchema, { tick: 1n, armies: ids(plan.armies.map((a) => ({ id: a.id }))), divisions: ids(plan.divisions) });
+    const take = (m: StaffPlan) => {
+      const store = new Store();
+      store.snapshot(view, m, m.unsent.map((_, i) => i + 1));
+      const anyone = Array.from({ length: 200 }, (_, id) => ({ id, army: 0 }) as Division);
+      return [store.armies, store.divisions, anyone.map((d) => store.plans.corpsOf(d))];
+    };
+    expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
+  });
 });
 
 describe("the check of the fields", () => {
@@ -169,7 +184,7 @@ describe("the check of the fields", () => {
       Number(m.tick),
       m.provinces.map((p) => [p.id, p.controller, p.visible]),
       m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
-      m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
+      m.armies,
       m.provinces.map((p) => [p.factory, p.hub, Object.values(p.own!).map(String)]),
       m.rails.map((r) => [r.a, r.b, r.level, Number(r.flow), Number(r.work)]),
       m.faction,

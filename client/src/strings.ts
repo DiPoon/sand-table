@@ -2,7 +2,8 @@
 
 import type { Tool } from "./ops";
 import type { BuildTool } from "./works";
-import { ClaimantKind, DefeatCause, ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason, Shortage } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -203,7 +204,6 @@ export const S = {
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
   post: "자리",
-  planning: "계획 보너스",
   noArmy: "군단 없음",
   assign: "군단 배치",
   assignHint: "고른 사단을 이 군단에 넣습니다. 적지로 걷고 있거나 싸우는 사단은 그 일을 마친 뒤에 합류합니다. Ctrl+숫자로도 됩니다.",
@@ -338,9 +338,20 @@ export const S = {
   armyDivisions: (n: number) => `사단 ${n}`,
   noCommander: "군단장 없음",
   commander: "군단장",
-  temperament: (shift: number) => shift < 0 ? "공격적" : shift > 0 ? "신중" : "균형",
-  temperamentHint: (shift: number) => shift < 0 ? "점령 우선" : shift > 0 ? "전선 유지 우선" : "전선 유지와 점령에 병력을 나눠 배치",
-  delay: (ticks: number) => `명령 전달까지 ${span(ticks)}`,
+  commanderHint: (attack: number, defense: number) => `군단장 · 군단의 공격 +${attack}% · 방어 +${defense}%`,
+  stance: "성향",
+  stances: {
+    [Stance.UNSPECIFIED]: "",
+    [Stance.CAUTIOUS]: "신중",
+    [Stance.BALANCED]: "균형",
+    [Stance.AGGRESSIVE]: "공격적",
+  } satisfies Record<Stance, string>,
+  stanceHints: {
+    [Stance.UNSPECIFIED]: "",
+    [Stance.CAUTIOUS]: "전선 유지 우선 · 충분히 회복한 사단만 공격에 나섬",
+    [Stance.BALANCED]: "전선 유지와 점령에 병력을 나눠 배치",
+    [Stance.AGGRESSIVE]: "점령 우선 · 덜 회복한 사단도 공격에 나섬",
+  } satisfies Record<Stance, string>,
   attack: "작전 실행",
   attackHint: "현재 작전을 시작하거나 재개합니다. 정상 완료하면 예약한 순서대로 이어집니다.",
   stop: "작전 중지",
@@ -447,6 +458,8 @@ export const S = {
   pinned: "수동 지정",
   previewTarget: "미리보기",
   // Notifications
+  staffBroken: "작전 계산이 멈췄습니다. 새로고침하면 저장해 둔 작전에서 이어집니다.",
+  planForgotten: "저장해 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
   rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
   reject: {
@@ -467,7 +480,6 @@ export const S = {
     [RejectReason.PERSISTENT]: "지속 임무 뒤에는 후속 명령을 예약할 수 없습니다.",
     [RejectReason.INVALID_FORMATION]: "조직의 소속이나 담당 구간을 확인하세요.",
     [RejectReason.STALE_ORDER]: "명령 목록이 바뀌었습니다. 목록을 확인하고 다시 선택하세요.",
-    [RejectReason.TARGET_CHANGED]: "섬멸 대상의 유형이나 범위가 바뀌었습니다. 지도에서 대상을 다시 선택하세요.",
     [RejectReason.CORPS_FULL]: "군단은 9개까지 둘 수 있습니다",
     [RejectReason.INVALID_SITE]: "아군이 통제하는 칸에만 지을 수 있습니다",
     [RejectReason.MAX_LEVEL]: "이미 그 레벨이거나 가장 높은 레벨입니다",

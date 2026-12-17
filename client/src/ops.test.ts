@@ -1,7 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { areaHash, designate } from "./area";
-import { CommandSchema, MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { designate } from "./area";
+import { AssignDivisionsSchema, CommandSchema, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
@@ -41,7 +42,7 @@ function makeStore() {
 
 function corps(...tasks: Task[]): Army {
   return {
-    id: armyId, name: "A", commander: 1, readyTick: 0, running: false, wait: Wait.UNSPECIFIED,
+    id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
     queue: tasks.map((t) => designate(st, control, 1, t)!),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
@@ -49,7 +50,7 @@ function corps(...tasks: Task[]): Army {
 }
 
 function click(army: Army, task: Task, orderId?: bigint) {
-  return orderCommand(army, task, designate(st, control, 1, task), orderId);
+  return orderCommand(army, task, orderId);
 }
 
 describe("occupation brush", () => {
@@ -97,9 +98,6 @@ describe("order identity across ticks and reconnects", () => {
     expect(plans.orders(after)).toMatchObject({
       orderIds: [2n, 3n], lastOrderId: 3n, queue: [{ kind: MissionKind.POCKET }, before.queue[2]], wait,
     });
-    plans.restore([create(CommandSchema, { cmd })], 10);
-    expect(plans.orders(after).queue[0].kind).toBe(MissionKind.POCKET);
-    expect(plans.orders(after).queue[1]).toBe(before.queue[2]);
   });
 
   it("never applies a deleted order's edit to a successor or appends it into an empty queue", () => {
@@ -136,42 +134,12 @@ describe("order identity across ticks and reconnects", () => {
     expect(plans.orders(army).orderIds).toEqual([id]);
     expect(plans.orders(army).queue[0].kind).toBe(MissionKind.FRONT);
   });
-
-  it("sends only destruction tasks with the exact clicked kind and territory and target lists hashed", () => {
-    const army = corps(front);
-    for (const task of [front, occupy(8), occupy()]) expect(click(army, task, 1n).value.task).toEqual(task);
-    for (const task of [destroy(8), destroy(0)]) {
-      const mission = designate(st, control, 1, task)!;
-      for (const editing of [undefined, 1n]) expect(click(army, task, editing).value.task).toEqual({
-        ...task, expectedKind: mission.kind, areaHash: areaHash(mission),
-      });
-      expect(task).toEqual(destroy(task.provinces[0]));
-    }
-  });
-
-  it("never reinterprets a destruction click if the kind or the area changes on reconnect", () => {
-    const store = makeStore();
-    const army = corps(front);
-    const cmd = click(army, destroy(8), 1n);
-    const restored = create(CommandSchema, { cmd });
-    store.plans.sent(1, cmd);
-    const original = store.plans.orders(army);
-    store.provinces[3].controller = 1; // the pocket shrinks but remains a pocket
-    expect(store.plans.orders(army)).toEqual(original);
-    store.plans.restore([restored], 10);
-    expect(store.plans.orders(army)).toEqual(army);
-    store.provinces[3].controller = control[3];
-    const changed = { ...cmd.value.task, expectedKind: MissionKind.MAINLAND };
-    store.plans.restore([create(CommandSchema, { cmd: { ...cmd, value: { ...cmd.value, task: changed } } })], 10);
-    expect(store.plans.orders(army)).toEqual(army);
-    store.plans.restore([restored], 10);
-    expect(store.plans.orders(army)).toEqual(original);
-  });
 });
 
 const troop = (id: number, army: number, province = 1): Division => ({
   id, faction: 1, type: 0, name: `D${id}`, province, strength: 1, org: 1, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 0, shortage: 0, received: 0, army, post: -1, planning: 0, halt: 0, enteredFrom: -1,
+  path: [], waypoints: [], progress: 0, supply: 0, shortage: 0, received: 0, army, post: -1, halt: 0, enteredFrom: -1,
+  walk: { path: [], progress: 0, halt: 0 },
 });
 const assign = (armyId: number, ...divisionIds: number[]) =>
   ({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } }) as const;
@@ -194,6 +162,23 @@ describe("divisions on their way to another corps", () => {
     expect(plans.corpsOf(a)).toBe(1); // from here on the view tells
     plans.restore([create(CommandSchema, { cmd: assign(2, 1) })], 10);
     expect(plans.corpsOf(a)).toBe(2);
+  });
+
+  it("keeps what is not sent yet, as after a reload of a paused match, until the server has applied it", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    const unsent = [found(1), assign(1, 2)].map(({ value }, i) => ({ seq: 7 + i, value: create(AssignDivisionsSchema, value) }));
+    plans.restore([create(CommandSchema, { cmd: assign(0, 1, 2) })], 10, unsent);
+    const corpsOf = () => [1, 2].map((id) => plans.corpsOf(troop(id, 0)));
+    expect(corpsOf()).toEqual([-2, 1]);
+    plans.reached(11); // the one the server had
+    expect(corpsOf()).toEqual([-2, 1]);
+    plans.accepted(7, 12);
+    plans.accepted(8, 12);
+    expect(plans.founding()).toBe(1);
+    plans.reached(12);
+    expect(corpsOf()).toEqual([0, 0]);
   });
 
   it("numbers a new corps after the known ones, and sends later divisions once the server has founded it", () => {
@@ -355,18 +340,22 @@ describe("pending organization commands", () => {
     expect(click(plans.orders(army), front).value.orderId).toBe(2n);
   });
 
-  it("retains later commands when one is rejected and retires each at its own apply tick", () => {
+  it("retires an order once the staff has it in the plan, and a commander in the tick it is applied", () => {
     const { plans } = makeStore();
     const army = corps();
     plans.sent(1, click(army, front));
-    plans.sent(2, { case: "startOperations", value: { armyId } });
-    plans.sent(3, { case: "setCommander", value: { armyId, commander: 3 } });
-    plans.accepted(1, 12);
-    plans.accepted(3, 13);
-    expect(plans.rejected(2)).toBe(true);
+    plans.sent(2, { case: "setStance", value: { armyId, stance: Stance.AGGRESSIVE } });
+    plans.sent(3, { case: "startOperations", value: { armyId } });
+    plans.sent(4, { case: "setCommander", value: { armyId, commander: 3 } });
+    expect(plans.orders(army)).toMatchObject({ running: true, stance: Stance.AGGRESSIVE });
+    expect(plans.rejected(3)).toBe(true);
     expect(plans.orders(army)).toMatchObject({ running: false, commander: 3, wait: Wait.START });
+    plans.accepted(1, 0);
+    expect(plans.orders(army)).toMatchObject({ commander: 3, stance: Stance.AGGRESSIVE, queue: [] });
+    plans.accepted(2, 0);
+    plans.accepted(4, 13);
     plans.reached(12);
-    expect(plans.orders(army)).toMatchObject({ commander: 3, queue: [] });
+    expect(plans.orders(army)).toEqual({ ...army, commander: 3 });
     plans.reached(13);
     expect(plans.orders(army)).toBe(army);
   });
@@ -392,7 +381,7 @@ describe("pending organization commands", () => {
     expect(independent(plans.orders(army))).toBe(false);
   });
 
-  it("tracks formation changes without guessing the server's next field ID", () => {
+  it("tracks formation changes without guessing the ID of the next field army", () => {
     const store = makeStore();
     const { plans } = store;
     const army = corps();

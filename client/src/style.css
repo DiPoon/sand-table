@@ -1499,11 +1499,6 @@ canvas.map.drawing {
   background: #1a1f25;
   border: 1px solid #4b5969;
 }
-.temperament {
-  color: #b4d4f2;
-  font-size: 12px;
-  margin-right: 8px;
-}
 .attack:enabled {
   color: #ffeaa8;
   border-color: #b59238;
@@ -1574,8 +1569,7 @@ canvas.map.drawing {
   gap: 0;
 }
 .edit-label,
-.slots .pending,
-.slots .army-delay {
+.slots .pending {
   padding: 1px 4px;
   color: #bac5cf;
   font-size: 11px;
@@ -1606,7 +1600,6 @@ canvas.map.drawing {
 .waypoints {
   color: #9ce5d4;
 }
-.army-delay,
 .army-wait,
 .full {
   color: #ffd27a;

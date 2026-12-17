@@ -18,7 +18,8 @@ import {
   waterLabelCells,
 } from "./geometry";
 import { BAR_FRAME, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
-import { Halt, MissionKind, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { whole } from "./ui/dom";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
@@ -941,7 +942,7 @@ export class Renderer {
       }
     }
 
-    // The selected army's divisions: a thin line to the post the server gave them, when they are not there.
+    // The selected army's divisions: a thin line to the post they were given, when they are not there.
     const members = new Set(hl.armies.filter((a) => a.id === hl.army || (hl.army && a.parent === hl.army) || hl.picked.has(a.id)).map((a) => a.id));
     if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(store, cam, p);
     for (const p of placed) if (p.route) this.drawPath(cam, p, hl.selected.has(p.d.id));

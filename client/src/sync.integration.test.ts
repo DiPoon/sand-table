@@ -3,19 +3,31 @@
 //
 // Checks the store against the server's own View::apply: after a few hundred
 // ticks of deltas with movement and battle, the view built by the store must
-// equal a fresh snapshot of the same tick.
+// equal a fresh snapshot of the same tick. The staff leads both sides, so the
+// way of an order from the plan to the server and back is under test too.
 
+import { readFileSync } from "node:fs";
+import { join as path } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
-import { MissionKind, TaskKind, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { type CommandResult, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
+import { PlanMemory, type PlanStorage } from "./memory";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
-import { Store } from "./store";
+import { Staff } from "./staff";
+import { answer } from "./staff-desk";
+import { type Division, Store } from "./store";
 
-declare const process: { env: Record<string, string | undefined> };
 const url = process.env.SANDTABLE_WS;
 
-class MemoryStorage implements SessionStorageLike {
+class MemoryStorage implements SessionStorageLike, PlanStorage {
   m = new Map<string, string>();
+  get length() {
+    return this.m.size;
+  }
+  key(i: number) {
+    return [...this.m.keys()][i] ?? null;
+  }
   getItem(k: string) {
     return this.m.get(k) ?? null;
   }
@@ -26,6 +38,28 @@ class MemoryStorage implements SessionStorageLike {
     this.m.delete(k);
   }
 }
+
+/** A player as the page has it, with the staff in place instead of in a worker. */
+async function play(faction: string, storage: MemoryStorage) {
+  const store = new Store();
+  const staff = await Staff.load(readFileSync(path(import.meta.dirname, "staff.wasm")));
+  const refused: CommandResult[] = [];
+  const session = new Session(
+    store,
+    { matchId: "default", faction, playerName: faction },
+    {
+      url: url!, storage, memory: new PlanMemory(storage),
+      staff: { ask: (request, done) => done(answer(staff, request)), close: () => {} },
+    },
+    { commandResult: (r) => { if (r.reason) refused.push(r); } },
+  );
+  session.start();
+  await until(`${faction} in the match`, () => store.joined && session.state === "open");
+  return { faction, store, storage, session, refused };
+}
+
+/** What the server reported of a division, without the plan. */
+const reported = ({ path: _, waypoints: __, post: ___, progress: ____, halt: _____, ...d }: Division) => d;
 
 function until(what: string, cond: () => boolean, ms = 20_000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -65,15 +99,8 @@ async function freshView(faction: string, token: string): Promise<{ store: Store
 
 describe.skipIf(!url)("sync with a live server", () => {
   it("builds the same view from deltas as from a fresh snapshot", async () => {
-    const players = ["azure", "crimson"].map((faction) => {
-      const store = new Store();
-      const storage = new MemoryStorage();
-      const session = new Session(store, { matchId: "default", faction, playerName: faction }, { url: url!, storage });
-      session.start();
-      return { faction, store, storage, session };
-    });
+    const players = [await play("azure", new MemoryStorage()), await play("crimson", new MemoryStorage())];
     const [a, b] = players;
-    await until("both joined", () => a.store.joined && b.store.joined);
     const host = players.find((p) => p.store.isHost)!;
     if (host.store.status!.phase === MatchPhase.LOBBY) host.session.send({ case: "startMatch", value: {} });
     host.session.send({ case: "setSpeed", value: { speed: 5 } });
@@ -86,13 +113,13 @@ describe.skipIf(!url)("sync with a live server", () => {
     // A front and a queued operation must survive a delta stream and a rejoin.
     const armyId = a.store.armies[0].id;
     let lastOrderId = a.store.armies[0].lastOrderId;
-    const queue = (kind: TaskKind, ...keys: string[]) => a.session.command({
+    const queue = (kind: TaskKind, ...keys: string[]) => a.session.order({
       case: "queueOrder",
       value: { armyId, orderId: ++lastOrderId, task: { kind, provinces: keys.map((k) => key(a.store, k)) } },
     });
     queue(TaskKind.FRONT, "p05");
     queue(TaskKind.OCCUPY, "p10");
-    a.session.command({ case: "startOperations", value: { armyId } });
+    a.session.order({ case: "startOperations", value: { armyId } });
     let sawQueue = false;
     const start = a.store.tick;
     let sawBattle = false;
@@ -112,15 +139,37 @@ describe.skipIf(!url)("sync with a live server", () => {
     for (const p of players) {
       await until("paused " + p.faction, () => !!p.store.status?.paused && p.store.tick === p.store.status.tick);
     }
+    // Planned while the match stands still: on the screen at once, and not with the server.
+    const reserve = a.store.divisions.filter((d) => d.own && !d.retreating).at(-1)!.id;
+    const before = a.store.division(reserve)!;
+    const goal = key(a.store, "p01") === before.province ? key(a.store, "p02") : key(a.store, "p01");
+    a.session.move(reserve, goal);
+    expect(a.store.division(reserve)!.path.at(-1)).toBe(goal);
+    expect(a.store.division(reserve)!.walk).toEqual(before.walk);
+    expect(players.flatMap((p) => p.refused)).toEqual([]);
+    const plan = (store: Store) => ({ armies: store.armies, divisions: store.divisions.filter((d) => d.own) });
     for (const p of players) {
       const token = p.store.token;
+      const planned = structuredClone(plan(p.store));
       p.session.stop(); // the fresh connection takes the slot over with the token
       const fresh = await freshView(p.faction, token);
       expect(fresh.store.tick).toBe(p.store.tick);
       expect(fresh.store.provinces).toEqual(p.store.provinces);
-      expect(fresh.store.divisions).toEqual(p.store.divisions);
-      expect(fresh.store.armies).toEqual(p.store.armies);
+      expect(fresh.store.divisions.map(reported)).toEqual(p.store.divisions.map(reported));
+      expect(fresh.store.corps().map((c) => [c.id, c.name, c.commander])).toEqual(p.store.corps().map((c) => [c.id, c.name, c.commander]));
       fresh.ws.close();
+      await new Promise((done) => setTimeout(done, 100)); // until the server has seen it go
+      // A reload goes on with the plan as it was, and the match with what was planned.
+      const again = await play(p.faction, p.storage);
+      expect(plan(again.store)).toEqual(planned);
+      if (p !== a) continue;
+      again.session.send({ case: "setPause", value: { paused: false } });
+      await until("the reserve on its way", () => {
+        const d = again.store.division(reserve);
+        return !d || d.retreating || d.walk.path.at(-1) === goal || d.province === goal;
+      });
+      again.session.send({ case: "setPause", value: { paused: true } });
+      again.session.stop();
     }
     expect(sawBattle).toBe(true);
     console.log(`checked at tick ${a.store.tick}; azure saw a removal: ${sawRemoval}`);

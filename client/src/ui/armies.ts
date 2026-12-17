@@ -1,6 +1,7 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
-import { ClaimantKind, MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind } from "../gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Stance, Wait } from "../gen/sandtable/v1/staff_pb";
 import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
@@ -80,7 +81,7 @@ export class ArmyBar {
   private readonly erase: HTMLButtonElement;
   private readonly size: HTMLSelectElement;
   private readonly commander: HTMLSelectElement;
-  private readonly temperament: HTMLElement;
+  private readonly stance: HTMLSelectElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly first: HTMLButtonElement;
@@ -150,7 +151,12 @@ export class ArmyBar {
 
     const formation = el("div", "formation", this.actionsRow);
     this.commander = property(formation, "commander", S.commander);
-    this.temperament = el("span", "temperament", formation);
+    this.stance = property(formation, "stance", S.stance);
+    for (const stance of [Stance.CAUTIOUS, Stance.BALANCED, Stance.AGGRESSIVE] as const) {
+      const option = el("option", "", this.stance, S.stances[stance]);
+      option.value = String(stance);
+      option.title = S.stanceHints[stance];
+    }
     this.parent = property(formation, "parent", S.parent);
     this.first = button(formation, "recover-first", S.work.recoverFirst);
     this.first.title = S.work.recoverFirstHint;
@@ -385,7 +391,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.temperament.hidden = this.parent.hidden = this.first.hidden = army.field;
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.first.hidden = army.field;
     const first = store.building.order().some((c) => c.kind === ClaimantKind.ARMY && c.id === armyId);
     this.first.setAttribute("aria-pressed", String(first));
     this.first.onclick = () => this.actions.recoverFirst(armyId, !first);
@@ -400,9 +406,11 @@ export class ArmyBar {
     } else {
       options(this.commander, S.noCommander, st.commanders.map((c) => ({ id: c.id, name: c.name || c.key })), army.commander);
       this.commander.onchange = () => this.actions.send({ case: "setCommander", value: { armyId, commander: Number(this.commander.value) } });
-      const shift = st.commander(army.commander)?.modeShift ?? 0;
-      this.temperament.textContent = S.temperament(shift);
-      this.temperament.title = S.temperamentHint(shift);
+      const commander = st.commander(army.commander);
+      this.commander.title = commander ? S.commanderHint(commander.attackBonus / 10, commander.defenseBonus / 10) : S.commander;
+      if (Number(this.stance.value) !== army.stance) this.stance.value = String(army.stance);
+      this.stance.title = `${S.stance} · ${S.stanceHints[army.stance]}`;
+      this.stance.onchange = () => this.actions.send({ case: "setStance", value: { armyId, stance: Number(this.stance.value) } });
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;
@@ -419,12 +427,10 @@ export class ArmyBar {
     const reason = waitLabel(wait, queue[0]?.kind);
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
-    const delay = army.readyTick - store.tick;
     this.summary.replaceChildren();
     const slots = el("strong", "slots", this.summary, S.reserved(Math.max(0, queue.length - 1), max));
     if (queue.length > max) el("span", "full", slots, S.full);
     if (army !== actual) el("span", "pending", slots, S.pending);
-    else if (delay > 0) el("span", "army-delay", slots, S.delay(delay));
     if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, reason);
     else if (destination !== undefined) {
       const p = store.static!.provinces[destination];
@@ -463,7 +469,7 @@ export class ArmyBar {
       if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
-        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? reason : delay > 0 ? S.delay(delay) : S.running;
+        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? reason : S.running;
       const coverage = !i && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
       el("span", "task-status", edit, status + coverage);
     });

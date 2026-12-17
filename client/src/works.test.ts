@@ -183,7 +183,7 @@ describe("orders outstanding", () => {
     building.reached(5);
     expect(building.current()).toEqual([]);
     const cmds: WorksCommand[] = [raise, { case: "pauseWorks", value: { workIds: [1], paused: true } }];
-    building.restore([...cmds.map((cmd) => create(CommandSchema, { cmd })), create(CommandSchema, { cmd: { case: "cancelOrders", value: { armyId: 1 } } })], 8);
+    building.restore([...cmds.map((cmd) => create(CommandSchema, { cmd })), create(CommandSchema, { cmd: { case: "setCommander", value: { armyId: 1, commander: 1 } } })], 8);
     expect(building.current().map((w) => [w.kind, w.paused])).toEqual([[WorkKind.FACTORY, true], [WorkKind.RAISE, false], [WorkKind.RAISE, false]]);
     building.reached(9);
     expect(building.current()).toEqual(store.works);
