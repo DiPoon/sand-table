@@ -309,6 +309,93 @@ fn a_late_order_to_fight_on_is_not_forgotten() {
     }
 }
 
+/// 마지막 조작보다 먼저 저장한 기억으로 이어 해도, 그 뒤에 직접 내린 명령은 서버에 남은 길을 따라
+/// 끝까지 간다.
+#[test]
+fn an_order_newer_than_the_memory_is_carried_out() {
+    for first in [None, Some(5)] {
+        let mut slow = Slow::new(0);
+        let go = |to| Order::Move {
+            division: DivisionId(2),
+            destination: p(to),
+        };
+        if let Some(to) = first {
+            slow.order(&[go(to)]);
+        }
+        slow.lead(5);
+        let memory = slow.game.staff.save();
+        slow.order(&[go(48)]);
+        slow.lead(4);
+        slow.game.staff = Staff::load(map_of(slow.game.engine.world()), us(), &memory).unwrap();
+        slow.game.look();
+        slow.lead(60);
+        assert_eq!(slow.game.state.divisions[1].location, p(48), "{first:?}");
+    }
+}
+
+/// 창을 닫은 사이에 공격이 깨져 물러난 사단은, 다시 열어도 혼자 그 적 칸을 또 치러 가지 않는다. 계속
+/// 보고 있었을 때와 같이 물러난 곳에 선다. 집결하던 사단은 문턱까지 회복한 뒤에 나선다.
+#[test]
+fn an_attack_that_broke_unseen_is_not_resumed() {
+    // 적 칸 앞에서 막 나선 때와, 들어가 싸우는 때. 그다음에 갈 곳이 있을 때와 없을 때.
+    for saved_at in [3, 14] {
+        for rally in [false, true] {
+            for beyond in [false, true] {
+                let mut world = grid(4, 1, 2, 0);
+                world.provinces[0].hub = 1;
+                let corps = add_army(&mut world, 0, "A");
+                add_division(&mut world, 0, 1, Some(corps));
+                for _ in 0..3 {
+                    add_division(&mut world, 1, 2, None);
+                }
+                let mut game = Match::new(world);
+                let goal = p(if beyond { 3 } else { 2 });
+                let order = match rally {
+                    true => Order::MoveArmy {
+                        army: corps,
+                        destination: goal,
+                    },
+                    false => Order::Move {
+                        division: DivisionId(1),
+                        destination: goal,
+                    },
+                };
+                game.staff.order(&order).unwrap();
+                game.lead(saved_at);
+                let fighting = game.state.divisions[0].entry.is_some();
+                assert_eq!(fighting, saved_at == 14);
+                let memory = game.staff.save();
+                let mut broke = false;
+                while !broke || game.state.divisions[0].retreating {
+                    game.step(Vec::new());
+                    broke |= game.state.divisions[0].retreating;
+                }
+                assert_eq!(game.state.divisions[0].location, p(1));
+
+                let map = map_of(game.engine.world());
+                game.staff = Staff::load(map, us(), &memory).unwrap();
+                game.look();
+                // 조직력 25%(250)를 넘기고도 남는다. 균형의 문턱은 650이다.
+                game.lead(50);
+                let d = &game.state.divisions[0];
+                assert!((300..650).contains(&d.org), "{}", d.org);
+                assert_eq!(
+                    (d.location, d.progress),
+                    (p(1), 0),
+                    "{saved_at} {rally} {beyond}"
+                );
+                let plan = &game.staff.divisions()[0];
+                if rally {
+                    assert_eq!(plan.assignment, Assignment::Recovering);
+                } else {
+                    assert_eq!(plan.assignment, Assignment::Idle);
+                    assert!(plan.path.is_empty() && plan.waypoints.is_empty());
+                }
+            }
+        }
+    }
+}
+
 /// 오래된 기억으로 이어 해도 사단이 엉뚱한 곳에 서 있지 않는다.
 #[test]
 fn an_old_memory_sends_the_divisions_to_their_posts_again() {

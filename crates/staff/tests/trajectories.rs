@@ -33,7 +33,7 @@ use sim::{Command, Engine, FactionId, State, World};
 use staff::Staff;
 use view::View;
 
-/// 없는 기록을 만드는 명령. `make reference`는 있는 기록의 값만 다시 쓴다.
+/// 없는 기록을 만드는 명령(열 개를 모두 다시 쓴다). `make reference`는 있는 기록의 값만 다시 쓴다.
 const RECORD: &str = "cargo test -p staff --test trajectories record_ -- --ignored";
 
 /// (파일 이름이자 세계, 각본의 방식, 시드, 틱 수).

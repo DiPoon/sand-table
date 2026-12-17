@@ -44,6 +44,8 @@ struct Followed {
     /// 참모가 준 길에 없는 칸으로 걸었다. 가려던 곳과 함께 적는다. 적 칸에서 계속 싸우게 한 사단이면
     /// 그 칸이다.
     strayed: Vec<(usize, Option<ProvinceId>)>,
+    /// 보지 못한 사이에 서버에 남은 길이 준 길과 달라졌다. 서버에 남은 길과 함께 적는다.
+    diverged: Vec<(usize, Vec<ProvinceId>)>,
 }
 
 /// 조직력이 최대 조직력의 몇 ‰인가(버림).
@@ -96,6 +98,7 @@ impl Desk {
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
     pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
+        let missed = self.tick.is_some_and(|tick| view.tick != tick + 1);
         self.tick = Some(view.tick);
         self.founding = 0;
         self.meet_corps(view);
@@ -109,9 +112,14 @@ impl Desk {
         if self.control.len() != control.len() {
             self.control.clone_from(&control);
         }
-        let Followed { broken, strayed } = self.follow_divisions(view);
+        let Followed {
+            broken,
+            strayed,
+            diverged,
+        } = self.follow_divisions(view, missed);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
+        self.call_off(diverged);
         self.take_ground(&before);
         self.break_off(&broken);
         if before != self.control {
@@ -141,8 +149,9 @@ impl Desk {
 
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
     /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다.
-    fn follow_divisions(&mut self, view: &View) -> Followed {
-        let (mut broken, mut strayed) = (Vec::new(), Vec::new());
+    ///
+    fn follow_divisions(&mut self, view: &View, missed: bool) -> Followed {
+        let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
             let seen = view.division(self.divisions[i].id);
             let Some((seen, own)) = seen.and_then(|seen| Some((seen, seen.own.as_ref()?))) else {
@@ -178,6 +187,9 @@ impl Desk {
                     d.path.drain(..=passed);
                 } else if was_retreating {
                     d.path.clear();
+                } else if !breaks && missed {
+                    diverged.push((i, own.path.clone()));
+                    continue;
                 } else if !breaks {
                     strayed.push((i, goal));
                     continue;
@@ -196,12 +208,52 @@ impl Desk {
                 d.retreating = seen.retreating;
                 d.path = own.path.iter().copied().collect();
             }
+            if missed && !seen.retreating && !self.keeps_to(&self.divisions[i], &own.path) {
+                diverged.push((i, own.path.clone()));
+            }
         }
-        Followed { broken, strayed }
+        Followed {
+            broken,
+            strayed,
+            diverged,
+        }
+    }
+
+    /// 서버에 남은 길(`given`)이 참모가 준 길의 앞부분인가. 다 걸었으면 둘 다 비어 있다.
+    fn keeps_to(&self, d: &Division, given: &[ProvinceId]) -> bool {
+        let route = self.route(d);
+        route.starts_with(given) && (route.is_empty() || !given.is_empty())
+    }
+
+    /// 보지 못한 사이에 일이 계획과 달라진 사단. 공격이 깨져 물러났거나, 기억을 저장한 뒤에 새 명령을
+    /// 받은 것이다. 아는 대로 이어 가지 않는다.
+    ///
+    /// 직접 받은 명령은 서버에 남은 길까지만 간다. 남은 길이 없으면 세운다. 집결하던 사단은 군단의
+    /// 문턱까지 회복한 것을 보고 나서게 한다. 군단의 자리는 거두고 다시 나눈다.
+    fn call_off(&mut self, diverged: Vec<(usize, Vec<ProvinceId>)>) {
+        for (i, given) in diverged {
+            let d = &mut self.divisions[i];
+            d.path.clear();
+            match d.assignment {
+                Assignment::Manual | Assignment::Idle => {
+                    d.waypoints.clear();
+                    d.path = given.into();
+                    d.assignment = Assignment::Manual;
+                    finish_orders(&mut self.armies, d);
+                }
+                Assignment::Withdraw => finish_orders(&mut self.armies, d),
+                Assignment::Rally => d.assignment = Assignment::Recovering,
+                Assignment::Recovering => {}
+                Assignment::Hold | Assignment::Occupy => {
+                    d.post = None;
+                    redeploy_corps(&mut self.armies, d);
+                }
+            }
+        }
     }
 
     /// 참모가 준 길을 벗어난 사단에게 일을 다시 맡긴다. 새 길이 서버에 늦게 닿아 그사이에 옛 길로
-    /// 걸었거나, 오래된 기억으로 이어 하는 때다.
+    /// 걸은 것이다. 늦은 것은 바로 다음 뷰에서 드러난다.
     ///
     /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 군단의 자리는 거두고 다시
     /// 나눈다.
