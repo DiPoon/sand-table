@@ -60,7 +60,7 @@ fn broken(control: Control, supplied: bool) -> (Engine, State, ArmyId) {
 /// 위와 같되, 조직력이 막 바닥난 틱에 멈춘다. 사단은 아직 적 칸에 있다.
 fn breaking(control: Control, supplied: bool) -> (Engine, State, ArmyId) {
     let mut world = grid(4, 1, 2, 0);
-    world.provinces[0].hub = supplied;
+    world.provinces[0].hub = u8::from(supplied);
     world.commanders = sample_commanders();
     let corps = add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(corps));

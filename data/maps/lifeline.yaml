@@ -1,0 +1,160 @@
+# The lifeline: two armies face each other across the middle, and each lives off one railway.
+#
+#   column   1   2   3   4   5   6   7 | 8   9  10  11  12  13  14
+#   row a    .   o===o===o===o===o   . | o===o===o===o===o===o===H
+#   row b    .   o   .   .   .   o===h | h===o   .   .   .   o   .
+#   row c    H===o===o===o===o===o===o | .   o===o===o===o===o   .
+#
+#   H: the main hub (level 5), with all the industry in it and beside it. h: the hub on the front (level 1).
+#   ===: railway (level 1).
+#
+# The main hub is too far from the front to deliver there, so what the front needs comes by rail.
+# Everything squeezes through the first stretch (c01-c02). From there the short way runs along
+# row c into c07, where the enemy can walk in; the long way round through row a is the detour.
+# The other side is the same, turned by half a circle: every province rcNN has its twin.
+provinces:
+  - {id: a01, name: Aldmoor,     terrain: plains,  pos: [100, 100], coast: true}
+  - {id: a02, name: Brackwell,   terrain: plains,  pos: [200, 100], coast: true}
+  - {id: a03, name: Corven,      terrain: hills,   pos: [300, 100], coast: true}
+  - {id: a04, name: Dunmere,     terrain: plains,  pos: [400, 100], coast: true}
+  - {id: a05, name: Elsfield,    terrain: forest,  pos: [500, 100], coast: true}
+  - {id: a06, name: Farrow,      terrain: plains,  pos: [600, 100], coast: true}
+  - {id: a07, name: Grimsend,    terrain: plains,  pos: [700, 100], coast: true}
+  - {id: a08, name: Harrowgate,  terrain: plains,  pos: [800, 100], coast: true}
+  - {id: a09, name: Ilverton,    terrain: plains,  pos: [900, 100], coast: true}
+  - {id: a10, name: Jarnholt,    terrain: plains,  pos: [1000, 100], coast: true}
+  - {id: a11, name: Kestwick,    terrain: forest,  pos: [1100, 100], coast: true}
+  - {id: a12, name: Lornmoor,    terrain: plains,  pos: [1200, 100], coast: true}
+  - {id: a13, name: Merrow,      terrain: plains,  pos: [1300, 100], coast: true}
+  - {id: a14, name: Nettlefold,  terrain: urban,   pos: [1400, 100], hub: 5, factory: 10, coast: true}
+  - {id: b01, name: Ostley,      terrain: plains,  pos: [100, 200], factory: 10, coast: true}
+  - {id: b02, name: Pellmere,    terrain: hills,   pos: [200, 200]}
+  - {id: b03, name: Quarrin,     terrain: plains,  pos: [300, 200]}
+  - {id: b04, name: Ravensby,    terrain: forest,  pos: [400, 200]}
+  - {id: b05, name: Selwick,     terrain: plains,  pos: [500, 200]}
+  - {id: b06, name: Thornby,     terrain: plains,  pos: [600, 200]}
+  - {id: b07, name: Underhay,    terrain: plains,  pos: [700, 200], hub: 1}
+  - {id: b08, name: Varnholt,    terrain: plains,  pos: [800, 200], hub: 1}
+  - {id: b09, name: Westerby,    terrain: plains,  pos: [900, 200]}
+  - {id: b10, name: Yarrowdale,  terrain: plains,  pos: [1000, 200]}
+  - {id: b11, name: Zellmoor,    terrain: forest,  pos: [1100, 200]}
+  - {id: b12, name: Ashlund,     terrain: plains,  pos: [1200, 200]}
+  - {id: b13, name: Birchmere,   terrain: hills,   pos: [1300, 200]}
+  - {id: b14, name: Coldharbor,  terrain: plains,  pos: [1400, 200], factory: 10, coast: true}
+  - {id: c01, name: Dorrance,    terrain: urban,   pos: [100, 300], hub: 5, factory: 10, coast: true}
+  - {id: c02, name: Emberly,     terrain: plains,  pos: [200, 300], coast: true}
+  - {id: c03, name: Fenwick,     terrain: plains,  pos: [300, 300], coast: true}
+  - {id: c04, name: Gallowmere,  terrain: forest,  pos: [400, 300], coast: true}
+  - {id: c05, name: Hollin,      terrain: plains,  pos: [500, 300], coast: true}
+  - {id: c06, name: Ivesham,     terrain: plains,  pos: [600, 300], coast: true}
+  - {id: c07, name: Juddock,     terrain: plains,  pos: [700, 300], coast: true}
+  - {id: c08, name: Kelmarsh,    terrain: plains,  pos: [800, 300], coast: true}
+  - {id: c09, name: Larkhill,    terrain: plains,  pos: [900, 300], coast: true}
+  - {id: c10, name: Mossend,     terrain: forest,  pos: [1000, 300], coast: true}
+  - {id: c11, name: Norwold,     terrain: plains,  pos: [1100, 300], coast: true}
+  - {id: c12, name: Orrinsby,    terrain: hills,   pos: [1200, 300], coast: true}
+  - {id: c13, name: Penhallow,   terrain: plains,  pos: [1300, 300], coast: true}
+  - {id: c14, name: Quillby,     terrain: plains,  pos: [1400, 300], coast: true}
+
+# [a, b, distance in km]
+edges:
+  - [a01, a02, 40]
+  - [a02, a03, 40]
+  - [a03, a04, 40]
+  - [a04, a05, 40]
+  - [a05, a06, 40]
+  - [a06, a07, 40]
+  - [a07, a08, 40]
+  - [a08, a09, 40]
+  - [a09, a10, 40]
+  - [a10, a11, 40]
+  - [a11, a12, 40]
+  - [a12, a13, 40]
+  - [a13, a14, 40]
+  - [b01, b02, 40]
+  - [b02, b03, 40]
+  - [b03, b04, 40]
+  - [b04, b05, 40]
+  - [b05, b06, 40]
+  - [b06, b07, 40]
+  - [b07, b08, 40]
+  - [b08, b09, 40]
+  - [b09, b10, 40]
+  - [b10, b11, 40]
+  - [b11, b12, 40]
+  - [b12, b13, 40]
+  - [b13, b14, 40]
+  - [c01, c02, 40]
+  - [c02, c03, 40]
+  - [c03, c04, 40]
+  - [c04, c05, 40]
+  - [c05, c06, 40]
+  - [c06, c07, 40]
+  - [c07, c08, 40]
+  - [c08, c09, 40]
+  - [c09, c10, 40]
+  - [c10, c11, 40]
+  - [c11, c12, 40]
+  - [c12, c13, 40]
+  - [c13, c14, 40]
+  - [a01, b01, 40]
+  - [a02, b02, 40]
+  - [a03, b03, 40]
+  - [a04, b04, 40]
+  - [a05, b05, 40]
+  - [a06, b06, 40]
+  - [a07, b07, 40]
+  - [a08, b08, 40]
+  - [a09, b09, 40]
+  - [a10, b10, 40]
+  - [a11, b11, 40]
+  - [a12, b12, 40]
+  - [a13, b13, 40]
+  - [a14, b14, 40]
+  - [b01, c01, 40]
+  - [b02, c02, 40]
+  - [b03, c03, 40]
+  - [b04, c04, 40]
+  - [b05, c05, 40]
+  - [b06, c06, 40]
+  - [b07, c07, 40]
+  - [b08, c08, 40]
+  - [b09, c09, 40]
+  - [b10, c10, 40]
+  - [b11, c11, 40]
+  - [b12, c12, 40]
+  - [b13, c13, 40]
+  - [b14, c14, 40]
+
+# [a, b, level]
+railways:
+  - [c01, c02, 1]
+  - [c02, c03, 1]
+  - [c03, c04, 1]
+  - [c04, c05, 1]
+  - [c05, c06, 1]
+  - [c06, c07, 1]
+  - [b07, c07, 1]
+  - [b02, c02, 1]
+  - [a02, b02, 1]
+  - [a02, a03, 1]
+  - [a03, a04, 1]
+  - [a04, a05, 1]
+  - [a05, a06, 1]
+  - [a06, b06, 1]
+  - [b06, b07, 1]
+  - [a13, a14, 1]
+  - [a12, a13, 1]
+  - [a11, a12, 1]
+  - [a10, a11, 1]
+  - [a09, a10, 1]
+  - [a08, a09, 1]
+  - [a08, b08, 1]
+  - [a13, b13, 1]
+  - [b13, c13, 1]
+  - [c12, c13, 1]
+  - [c11, c12, 1]
+  - [c10, c11, 1]
+  - [c09, c10, 1]
+  - [b09, c09, 1]
+  - [b08, b09, 1]

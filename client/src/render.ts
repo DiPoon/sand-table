@@ -5,22 +5,22 @@
 import {
   type Border,
   type Camera,
-  type LabelBox,
   type MapGeometry,
   type Point,
   type Rect,
   battleRows,
   movementRoute,
-  placeLabels,
   progressRatio,
   shownCounters,
   towards,
   networkWeights,
-  stateHues,
+  zoneHues,
   waterLabelCells,
 } from "./geometry";
-import { Halt, MissionKind } from "./gen/sandtable/v1/sandtable_pb";
-import { independent, orderMarkers, unmanned } from "./ops";
+import { BAR_FRAME, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { Halt, MissionKind, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { whole } from "./ui/dom";
+import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { type Army, type Mission, type Division, edgeKey, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 // ---- Colours ----
@@ -46,7 +46,7 @@ const RIVER = "#3b7cc2";
 const RAIL = "#463d35";
 
 /** What the cells are coloured by. */
-export type MapMode = "political" | "terrain" | "states";
+export type MapMode = "political" | "terrain" | "economy";
 
 // Terrain mode colours, by terrain key. Keys not listed get NEUTRAL.
 const TERRAIN_COLORS: Record<string, string> = {
@@ -62,14 +62,28 @@ const BACKGROUND = "#1d2228";
 const INK = "#1b1d21";
 /** The front line's width, in pixels. */
 const FRONT_WIDTH = 3;
-/** The state borders' width on the state map, where they matter most. */
-const STATE_WIDTH = 2;
+/** The width of the borders between gathering zones on the economy map. */
+const ZONE_WIDTH = 2;
 
-// Army colours by army ID. They stand out on any faction's fill and differ from the red of attacks.
-const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff"];
+// Railways on the economy map, by what the player can do with them.
+/** The hubs that can raise a division, while the player chooses one. */
+const OFFERED = "#8dff7a";
+const FACTORY = "#3d3a52";
+/** Work in progress on the economy map. */
+const BUILDING = "#ff9d1f";
+const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae" };
+/** The edge of what hubs can supply. */
+const REACH = "#7b1fa2";
 
-export function armyColor(id: number): string {
-  return ARMY_COLORS[(Math.max(1, id) - 1) % ARMY_COLORS.length];
+const RAIL_COLORS = { open: "#2b6b4c", idle: "#5b534a", full: "#e2571e", cut: "#a3262b" };
+
+// Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
+const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff", "#e0b07a"];
+const FIELD_COLOR = "#cdd7e2";
+
+/** The colour of a corps, by its number. Field armies share one: their corps show in their own. */
+export function armyColor(store: Store, id: number): string {
+  return ARMY_COLORS[store.corpsNumber(id) - 1] ?? FIELD_COLOR;
 }
 
 export function factionColor(id: number): string {
@@ -208,14 +222,22 @@ export interface Highlight {
   hover: number;
   /** Selected divisions. */
   selected: ReadonlySet<number>;
-  /** Destinations of orders sent but not yet in the view: acknowledged with a ring, not a path. */
-  pending: readonly number[];
+  /** Moves sent but not yet in the view. */
+  pending: readonly Move[];
+  /** Where they lead: acknowledged with a ring, not a path. */
+  rings: ReadonlySet<number>;
   mode: MapMode;
   /** Own armies, with any outstanding orders applied only to this overlay. */
   armies: readonly Army[];
   army: number;
+  /** Corps picked together, to make a field army of them. */
+  picked: ReadonlySet<number>;
   /** The hovered or painted mission. index is the order it would replace, or -1. */
   stroke: { mission: Mission | null; invalid: boolean; index: number } | null;
+  /** What the building tool would build on: provinces, or the route of a railway. */
+  site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
+  /** The hubs to choose from for a new division. */
+  offered: readonly number[];
 }
 
 /** What is under a screen point: a division counter, or the "+N" box of a crowded province. */
@@ -254,10 +276,8 @@ export class Renderer {
   private readonly segments = new Map<number, Border[]>();
   /** Typical distance between neighbouring provinces, in world units. */
   private typical = 1;
-  /** Hue per state ID, apart from the neighbours' (see stateHues). */
-  private stateHue: number[] = [];
-  /** State indices, the largest first: the order their names claim room in. */
-  private stateOrder: number[] = [];
+  /** The gathering zones of the view they were last worked out for. */
+  private zones: { provinces: unknown; tick: number; hue: Map<number, number> } | null = null;
   /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
   private waterLabels = new Set<number>();
   /** Counters drawn in the last frame, bottom to top, for hit testing. */
@@ -272,7 +292,7 @@ export class Renderer {
     this.geo = geo;
     this.st = st;
     this.typical = geo.typical || 1;
-    const touching: [number, number][] = [];
+    this.zones = null;
     this.segments.clear();
     for (const b of geo.borders) {
       if (b.q < 0) continue;
@@ -280,14 +300,7 @@ export class Renderer {
       const segments = this.segments.get(key);
       if (segments) segments.push(b);
       else this.segments.set(key, [b]);
-      const s = st.provinces[b.p].state;
-      const t = st.provinces[b.q].state;
-      if (s && t && s !== t) touching.push([s, t]);
     }
-    this.stateHue = stateHues(st.states.length, touching);
-    const size = st.states.map(() => 0);
-    for (const p of st.provinces) if (p.state) size[p.state - 1]++;
-    this.stateOrder = st.states.map((_, k) => k).sort((a, b) => size[b] - size[a] || a - b);
     this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
     this.terrainPatterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
@@ -310,10 +323,25 @@ export class Renderer {
     return true;
   }
 
-  /** A state's colour on the state map. */
-  stateFill(id: number): string {
-    const hue = this.stateHue[id] ?? (id * 137.508) % 360;
-    return `hsl(${hue.toFixed(1)}, 38%, ${id % 2 === 0 ? 66 : 74}%)`;
+  /**
+   * The colour of the zone that gathers at a hub, apart from its neighbours'.
+   * Zones change with the front, so they are worked out again once per view;
+   * a hub keeps its place in the order, and so mostly its colour.
+   */
+  private zoneFill(store: Store, hub: number): string {
+    if (this.zones?.provinces !== store.provinces || this.zones.tick !== store.tick) {
+      const hubs = store.provinces.flatMap((p, i) => (p.hub > 0 ? [i] : []));
+      const order = new Map(hubs.map((h, k) => [h, k + 1]));
+      const zone = (i: number) => order.get(store.provinces[i].own?.zone ?? -1) ?? 0;
+      const touching = this.geo!.borders.flatMap((b): [number, number][] => (b.q < 0 ? [] : [[zone(b.p), zone(b.q)]]));
+      const hues = zoneHues(hubs.length, touching);
+      this.zones = {
+        provinces: store.provinces,
+        tick: store.tick,
+        hue: new Map(hubs.map((h, k) => [h, hues[k + 1]])),
+      };
+    }
+    return `hsl(${(this.zones.hue.get(hub) ?? 0).toFixed(1)}, 42%, 72%)`;
   }
 
   /** Whether a screen point lies more than pad pixels outside the canvas. */
@@ -356,7 +384,7 @@ export class Renderer {
     // Patterns are anchored to the map so that they pan with it.
     const anchor = new DOMMatrix().translateSelf(-cam.x * cam.scale, -cam.y * cam.scale);
 
-    // Cells: by mode the controller, terrain or state colour, or water; then
+    // Cells: by mode the controller, terrain or gathering zone, or water; then
     // the terrain pattern; then the fog over land out of sight, lighter outside the political map.
     // Cells are grouped by fill so that a thousand cells take a few dozen fills.
     const fills = new Map<string, Path2D>();
@@ -385,10 +413,14 @@ export class Renderer {
       let color: string;
       if (terrain?.passable === false) color = terrain.key === "sea" ? SEA : WATER;
       else if (hl.mode === "terrain") color = TERRAIN_COLORS[terrain?.key ?? ""] ?? NEUTRAL;
-      else if (hl.mode === "states") color = prov.state ? this.stateFill(prov.state) : NEUTRAL;
+      else if (hl.mode === "economy") {
+        const zone = view?.own?.zone ?? -1;
+        if (view?.own) color = zone >= 0 ? this.zoneFill(store, zone) : "#8d877c";
+        else color = mix(factionColor(view?.controller ?? 0), "#8a8a8a", 0.55);
+      }
       else color = fillColor(view?.controller ?? 0);
       const targets = [group(fills, color)];
-      if (hl.mode !== "states" && this.terrainPatterns[prov.terrain]) targets.push(group(patterned, prov.terrain));
+      if (hl.mode !== "economy" && this.terrainPatterns[prov.terrain]) targets.push(group(patterned, prov.terrain));
       if (store.inFog(i)) targets.push(fogged);
       for (const t of targets) {
         pts.forEach((p, k) => (k === 0 ? t.moveTo(p.x, p.y) : t.lineTo(p.x, p.y)));
@@ -414,13 +446,14 @@ export class Renderer {
     }
 
     // Rivers lie on borders: the province and coast lines go under them, the
-    // state and front lines over them, so that a front along a river shows.
-    const borders = this.borderPaths(store, cam);
+    // zone and front lines over them, so that a front along a river shows.
+    const borders = this.borderPaths(store, cam, hl.mode);
     this.strokeFineBorders(borders);
     const net = networkWeights(this.typical * cam.scale);
-    this.drawRivers(store, cam, net.river, hl.mode);
-    this.strokeStrongBorders(borders, hl.mode);
-    this.drawRailways(cam, hl.mode, net);
+    this.drawRivers(store, cam, net.river);
+    this.strokeStrongBorders(borders);
+    if (hl.mode === "economy") this.drawReach(store, cam);
+    this.drawRailways(store, cam, hl.mode, net);
 
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
       this.path(geo.cells[hl.hover], cam);
@@ -437,12 +470,155 @@ export class Renderer {
     }
 
     const battles = this.drawBattles(store, cam, now);
-    this.drawMarkers(cam);
-    this.drawLabels(store, cam, hl.mode);
-    this.drawPending(cam, hl.pending);
+    this.drawMarkers(store, cam, hl.mode);
+    this.drawLabels(store, cam);
+    this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
+    if (hl.mode === "economy") {
+      this.drawFacilities(store, cam);
+      this.drawWorks(store, cam);
+    }
+    if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
+    if (hl.site) this.drawSite(cam, hl.site);
     return battles;
+  }
+
+  // ---- Building ----
+
+  /** Where a division stops being supplied: between provinces in and out of reach, and where the next step out of our land leads out of it. */
+  private drawReach(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const edge = new Path2D();
+    const reached = (p: number) => (store.provinces[p]?.own?.delivery ?? 0) > 0;
+    const passable = (p: number) => this.st!.passable(p);
+    for (const b of this.geo!.borders) {
+      if (b.q < 0 || !passable(b.p) || !passable(b.q)) continue;
+      const [p, q] = [store.provinces[b.p], store.provinces[b.q]];
+      if (!p?.own && !q?.own) continue;
+      const ends = p?.own && q?.own ? reached(b.p) !== reached(b.q)
+        : p?.own ? reached(b.p) && p.own.beyond === 0 : reached(b.q) && q!.own!.beyond === 0;
+      if (!ends) continue;
+      const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
+      if (this.lineOff(a, z)) continue;
+      edge.moveTo(a.x, a.y);
+      edge.lineTo(z.x, z.y);
+    }
+    c.save();
+    c.lineCap = "round";
+    c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    c.lineWidth = 6;
+    c.stroke(edge);
+    c.strokeStyle = REACH;
+    c.lineWidth = 3;
+    c.setLineDash([7, 6]);
+    c.stroke(edge);
+    c.restore();
+  }
+
+  /** Railways being built, from one end as far as they have got, and a dial for each other work. */
+  private drawWorks(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const geo = this.geo!;
+    const { building } = store;
+    const works = [...building.current(), ...building.leftovers()];
+    c.save();
+    c.lineCap = "round";
+    for (const w of works) {
+      if (w.kind !== WorkKind.RAIL) continue;
+      const a = cam.toScreen(geo.sites[w.province]);
+      const z = cam.toScreen(geo.sites[w.other]);
+      if (this.lineOff(a, z)) continue;
+      const [{ done, total }] = building.jobs([w]);
+      const t = total > 0 ? done / total : 0;
+      const line = (to: number, color: string, width: number, dash: number[]) => {
+        c.beginPath();
+        c.moveTo(a.x, a.y);
+        c.lineTo(a.x + (z.x - a.x) * to, a.y + (z.y - a.y) * to);
+        c.strokeStyle = color;
+        c.lineWidth = width;
+        c.setLineDash(dash);
+        c.stroke();
+      };
+      line(1, INK, 5, [2, 7]);
+      line(1, w.paused ? "#c8c2b8" : BUILDING, 3, [2, 7]);
+      if (t > 0) {
+        line(t, INK, 5, []);
+        line(t, w.paused ? "#c8c2b8" : BUILDING, 3, []);
+      }
+    }
+    c.setLineDash([]);
+    // One dial for all works of a kind in a province, on its left.
+    const dials = new Map<number, Map<number, typeof works>>();
+    for (const w of works) {
+      if (w.kind === WorkKind.RAIL) continue;
+      let kinds = dials.get(w.province);
+      if (!kinds) dials.set(w.province, (kinds = new Map()));
+      kinds.set(w.kind, [...(kinds.get(w.kind) ?? []), w]);
+    }
+    for (const [province, kinds] of dials) {
+      const cell = geo.spacing[province] * cam.scale;
+      const s = cam.toScreen(geo.sites[province]);
+      if (cell < 18 || this.offScreen(s, cell)) continue;
+      const r = Math.max(4, Math.min(9, cell * 0.09));
+      let x = s.x - cell * 0.5 + r + 4;
+      const y = s.y - cell * 0.13;
+      for (const [kind, group] of kinds) {
+        const jobs = building.jobs(group);
+        const sum = (f: (j: (typeof jobs)[number]) => number) => jobs.reduce((n, j) => n + f(j), 0);
+        const t = sum((j) => j.total) > 0 ? sum((j) => j.done) / sum((j) => j.total) : 0;
+        c.beginPath();
+        c.arc(x, y, r + 1.5, 0, Math.PI * 2);
+        c.fillStyle = "#ffffff";
+        c.fill();
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : "#f3d9b4";
+        c.fill();
+        c.beginPath();
+        c.moveTo(x, y);
+        c.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * t);
+        c.closePath();
+        c.fillStyle = BUILDING;
+        c.fill();
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.lineWidth = 2;
+        c.strokeStyle = WORK_COLORS[kind] ?? INK;
+        c.stroke();
+        if (group.length > 1 && r >= 7) {
+          c.font = `700 ${Math.round(r * 1.2)}px system-ui, sans-serif`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillStyle = INK;
+          c.fillText(String(group.length), x, y + 0.5);
+        }
+        x += 2 * r + 5;
+      }
+    }
+    c.restore();
+  }
+
+  private drawSite(cam: Camera, site: NonNullable<Highlight["site"]>) {
+    const color = site.invalid ? "#ff4d40" : "#ffffff";
+    this.markCells(cam, site.cells.filter((p) => p >= 0), color, site.invalid ? 0.44 : 0.3, 2);
+    if (site.route.length > 1) {
+      const c = this.ctx;
+      const line = new Path2D();
+      site.route.forEach((p, i) => {
+        const s = cam.toScreen(this.geo!.sites[p]);
+        if (i) line.lineTo(s.x, s.y);
+        else line.moveTo(s.x, s.y);
+      });
+      c.save();
+      c.lineCap = c.lineJoin = "round";
+      for (const [width, style] of [[10, INK], [7, color]] as const) {
+        c.lineWidth = width;
+        c.strokeStyle = style;
+        c.stroke(line);
+      }
+      c.restore();
+    } else if (site.route.length) this.markCells(cam, [...site.route], color, 0.3, 2);
   }
 
   // ---- Army orders ----
@@ -451,19 +627,23 @@ export class Renderer {
     const c = this.ctx;
     for (const army of hl.armies) {
       const selected = army.id === hl.army;
-      if (hl.army && !selected) continue;
+      if (hl.mode === "economy" && !hl.army) continue; // the targets of all would cover the zones
+      if (hl.army && !selected && !hl.picked.has(army.id)) continue;
       c.save();
       if (!selected) c.globalAlpha = 0.75;
-      if (army.destination !== undefined) this.drawPending(cam, [army.destination]);
+      if (army.destination !== undefined) {
+        this.drawPending(cam, [army.destination, ...army.waypoints]);
+        this.drawLegs(cam, [army.destination, ...army.waypoints], armyColor(store, army.id), selected);
+      }
       const hidden = selected && hl.stroke && !hl.stroke.invalid ? hl.stroke.index : -1;
-      const tint = (i: number) => selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(army.id);
+      const tint = (i: number) => selected ? (i ? "#e1bfff" : "#ffce67") : armyColor(store, army.id);
       // Draw the current order over queued areas, then draw the numbers above both.
       for (let i = (selected ? army.queue.length : Math.min(1, army.queue.length)) - 1; i >= 0; i--) {
         if (i === hidden) continue;
         const mission = army.queue[i];
         const color = tint(i);
         if (mission.kind === MissionKind.FRONT) {
-          this.drawFront(cam, mission.borders, color, selected ? 5 : 3, i > 0,
+          this.drawFront(store, cam, mission.borders, color, selected ? 5 : 3, i > 0,
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
         } else {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
@@ -480,7 +660,7 @@ export class Renderer {
     if (hl.stroke) {
       const { mission, invalid } = hl.stroke;
       if (invalid || !mission) this.markCells(cam, [hl.hover], "#ff4d40", 0.44, 2);
-      else if (mission.kind === MissionKind.FRONT) this.drawFront(cam, mission.borders, "#ffffff", 3, false);
+      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission.borders, "#ffffff", 3, false);
       else {
         if (mission.territory.length) this.markCells(cam, mission.territory, "#ffffff", 0.12, 0);
         this.markCells(cam, mission.targets, "#ffffff", 0.27, 2);
@@ -488,11 +668,45 @@ export class Renderer {
     }
   }
 
+  /** Dashed lines between the stops of a direct order, and their numbers if it is selected. The route is only found when a leg begins. */
+  private drawLegs(cam: Camera, stops: readonly number[], color: string, numbered: boolean, from?: Point) {
+    const c = this.ctx;
+    const points = stops.map((p) => cam.toScreen(this.geo!.sites[p]));
+    if (from) points.unshift(from);
+    if (points.length > 1) {
+      c.save();
+      c.lineCap = "round";
+      c.beginPath();
+      points.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+      c.strokeStyle = "rgba(15, 18, 24, 0.55)";
+      c.lineWidth = numbered ? 4 : 3;
+      c.stroke();
+      c.setLineDash([2, 6]);
+      c.strokeStyle = color;
+      c.lineWidth = numbered ? 2.5 : 1.5;
+      c.stroke();
+      c.restore();
+    }
+    if (numbered && stops.length > 1) {
+      const at = new Map<number, number[]>();
+      stops.forEach((p, i) => at.set(p, [...(at.get(p) ?? []), i + 1]));
+      for (const [p, orders] of at) {
+        const { x, y } = cam.toScreen(this.geo!.sites[p]);
+        const cell = this.geo!.spacing[p] * cam.scale;
+        // Right below the counters, clear of the name.
+        orders.forEach((order, i) => this.numberDot({ x: x + Math.min(34, cell * 0.3) - i * 24, y: y + Math.min(34, cell * 0.33) }, order, color));
+      }
+    }
+  }
+
   private numberOrder(cam: Camera, p: number, order: number, color: string, offset: number) {
     const s = cam.toScreen(this.geo!.sites[p]);
-    s.x += offset;
+    this.numberDot({ x: s.x + offset, y: s.y - Math.min(34, this.geo!.spacing[p] * cam.scale * 0.29) }, order, color);
+  }
+
+  private numberDot(s: Point, order: number, color: string) {
     if (this.offScreen(s, 40)) return;
-    const y = s.y - Math.min(34, this.geo!.spacing[p] * cam.scale * 0.29);
+    const { y } = s;
     const c = this.ctx;
     c.save();
     c.beginPath();
@@ -541,7 +755,7 @@ export class Renderer {
   /** Draw only the mission's friendly-hostile edges. Corps colours show the
    * field army's actual allocation. Dots mark positions without troops. */
   private drawFront(
-    cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
+    store: Store, cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
     army?: Army, empty?: Set<number>,
   ) {
     const sectors = new Map(army?.sectors.map(({ province, corps }) => [province, corps]));
@@ -552,7 +766,7 @@ export class Renderer {
     for (const { friendly, hostile } of borders) {
       const key = edgeKey(friendly, hostile, this.geo!.cells.length);
       const corps = sectors.get(friendly);
-      const tint = army?.field && corps ? armyColor(corps) : color;
+      const tint = army?.field && corps ? armyColor(store, corps) : color;
       let path = paths.get(tint);
       if (!path) paths.set(tint, (path = new Path2D()));
       for (const b of this.segments.get(key) ?? []) {
@@ -596,7 +810,7 @@ export class Renderer {
     c.restore();
   }
 
-  private drawPending(cam: Camera, provinces: readonly number[]) {
+  private drawPending(cam: Camera, provinces: Iterable<number>) {
     const c = this.ctx;
     const geo = this.geo!;
     for (const id of provinces) {
@@ -728,13 +942,27 @@ export class Renderer {
     }
 
     // The selected army's divisions: a thin line to the post the server gave them, when they are not there.
-    const members = new Set(hl.armies.filter((a) => a.id === hl.army || (a.parent === hl.army && !independent(a))).map((a) => a.id));
-    if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(cam, p);
+    const members = new Set(hl.armies.filter((a) => a.id === hl.army || (hl.army && a.parent === hl.army) || hl.picked.has(a.id)).map((a) => a.id));
+    if (hl.army) for (const p of placed) if (p.d.own && members.has(p.d.army)) this.drawPost(store, cam, p);
     for (const p of placed) if (p.route) this.drawPath(cam, p, hl.selected.has(p.d.id));
+    // What is queued after the path, with the numbers of the selected divisions' stops.
+    const numbered = new Set<string>();
+    for (const p of placed) {
+      if (!p.d.own) continue;
+      const stops = stopsOf(store, p.d, hl.pending);
+      const selected = hl.selected.has(p.d.id);
+      const key = stops.join(",");
+      const known = !!p.route && stops[0] === p.d.path.at(-1);
+      const from = known || stops[0] === p.d.province ? undefined : { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+      if (stops.length > 1 || (from && stops.length)) {
+        this.drawLegs(cam, stops, selected ? "#fff6c8" : "rgba(255, 255, 255, 0.7)", selected && !numbered.has(key), from);
+        if (selected) numbered.add(key);
+      }
+    }
     for (const e of entries) this.drawEntry(cam, e.from, e.to, e.row);
     for (const f of fights) this.drawClash(f.x, f.from, f.to);
     for (const p of placed) {
-      if (hl.army && p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(p.d.army));
+      if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
       this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
     }
@@ -753,12 +981,12 @@ export class Renderer {
   }
 
   /** From a division of the selected army to its post, if it is not there. */
-  private drawPost(cam: Camera, p: PlacedCounter) {
+  private drawPost(store: Store, cam: Camera, p: PlacedCounter) {
     const geo = this.geo!;
     if (p.d.post < 0 || p.d.post === p.d.province || p.d.post >= geo.sites.length) return;
     const c = this.ctx;
     const to = cam.toScreen(geo.sites[p.d.post]);
-    c.strokeStyle = armyColor(p.d.army);
+    c.strokeStyle = armyColor(store, p.d.army);
     c.lineWidth = 1.5;
     c.setLineDash([2, 3]);
     if (p.route?.crossing && p.d.path.at(-1) === p.d.post) {
@@ -931,14 +1159,15 @@ export class Renderer {
     c.fillText(`+${n}`, x + w / 2, y + h / 2 + 1);
   }
 
-  private borderPaths(store: Store, cam: Camera): { thin: Path2D; state: Path2D; coast: Path2D; thick: Path2D } {
+  private borderPaths(store: Store, cam: Camera, mode: MapMode): { thin: Path2D; zone: Path2D; coast: Path2D; thick: Path2D } {
     const geo = this.geo!;
     const st = this.st!;
     const holder = (p: number) => store.provinces[p]?.controller;
     const thin = new Path2D();
-    const state = new Path2D();
+    const zone = new Path2D();
     const coast = new Path2D();
     const thick = new Path2D();
+    const zoneOf = (i: number) => store.provinces[i]?.own?.zone;
     const passable = (i: number) => st.terrains[st.provinces[i].terrain]?.passable !== false;
     for (const b of geo.borders) {
       const a = cam.toScreen(b.a);
@@ -954,12 +1183,12 @@ export class Renderer {
         if (st.terrains[st.provinces[b.p].terrain]?.key === st.terrains[st.provinces[b.q].terrain]?.key) continue;
         target = coast;
       } else if (holder(b.p) !== holder(b.q)) target = thick;
-      else if (st.provinces[b.p].state !== st.provinces[b.q].state) target = state;
+      else if (mode === "economy" && zoneOf(b.p) !== zoneOf(b.q)) target = zone;
       else target = thin;
       target.moveTo(a.x, a.y);
       target.lineTo(z.x, z.y);
     }
-    return { thin, state, coast, thick };
+    return { thin, zone, coast, thick };
   }
 
   private strokeFineBorders(b: { thin: Path2D; coast: Path2D }) {
@@ -973,12 +1202,12 @@ export class Renderer {
     c.stroke(b.coast);
   }
 
-  private strokeStrongBorders(b: { state: Path2D; thick: Path2D }, mode: MapMode) {
+  private strokeStrongBorders(b: { zone: Path2D; thick: Path2D }) {
     const c = this.ctx;
     c.lineCap = "round";
-    c.strokeStyle = mode === "states" ? "rgba(20, 20, 25, 0.85)" : "rgba(20, 20, 25, 0.45)";
-    c.lineWidth = mode === "states" ? STATE_WIDTH : 1.3;
-    c.stroke(b.state);
+    c.strokeStyle = "rgba(20, 20, 25, 0.6)";
+    c.lineWidth = ZONE_WIDTH;
+    c.stroke(b.zone);
     c.strokeStyle = INK;
     c.lineWidth = FRONT_WIDTH;
     c.stroke(b.thick);
@@ -986,18 +1215,16 @@ export class Renderer {
 
   /**
    * Rivers run along the borders of the two provinces they separate, under
-   * the line that marks the border. Where that line is heavy — the front, or
-   * on the state map a state border — the river is wide enough to leave a blue
-   * band on either side of it, and a large river still wider than a small one:
-   * the front is where an attack crosses it.
+   * the line that marks the border. Along the front that line is heavy, so the
+   * river is wide enough to leave a blue band on either side of it, and a large
+   * river still wider than a small one: the front is where an attack crosses it.
    */
-  private drawRivers(store: Store, cam: Camera, w: number, mode: MapMode) {
+  private drawRivers(store: Store, cam: Camera, w: number) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     const pair = () => [new Path2D(), new Path2D()]; // small, large
     const plain = pair();
-    const underState = pair();
     const underFront = pair();
     for (const b of geo.borders) {
       if (b.q < 0) continue;
@@ -1007,8 +1234,7 @@ export class Renderer {
       const z = cam.toScreen(b.b);
       if (this.lineOff(a, z)) continue;
       const front = store.provinces[b.p]?.controller !== store.provinces[b.q]?.controller;
-      const border = mode === "states" && st.provinces[b.p].state !== st.provinces[b.q].state;
-      const path = (front ? underFront : border ? underState : plain)[river === RIVER_LARGE ? 1 : 0];
+      const path = (front ? underFront : plain)[river === RIVER_LARGE ? 1 : 0];
       path.moveTo(a.x, a.y);
       path.lineTo(z.x, z.y);
     }
@@ -1021,63 +1247,208 @@ export class Renderer {
       c.stroke(large);
     };
     stroke(plain, 0, 0);
-    stroke(underState, STATE_WIDTH + 2, STATE_WIDTH + 4);
     stroke(underFront, FRONT_WIDTH + 3, FRONT_WIDTH + 6);
   }
 
   /** Railways join the centres of the provinces they connect. */
-  private drawRailways(cam: Camera, mode: MapMode, net: { zoom: number; sleepers: boolean }) {
+  private drawRailways(store: Store, cam: Camera, mode: MapMode, net: { zoom: number; sleepers: boolean }) {
     const c = this.ctx;
-    const st = this.st!;
     const geo = this.geo!;
-    const lines = [new Path2D(), new Path2D()];
-    for (const e of st.edges) {
-      if (e.rail <= 0) continue;
-      const a = cam.toScreen(geo.sites[e.a]);
-      const z = cam.toScreen(geo.sites[e.b]);
+    const zoom = net.zoom;
+    const economy = mode === "economy";
+    // By colour, width and dash: a thousand railways take a few strokes.
+    const groups = new Map<string, { path: Path2D; color: string; width: number; cut: boolean }>();
+    const arrows: { at: Point; angle: number; color: string }[] = [];
+    const all = new Path2D();
+    for (const rail of store.rails) {
+      const a = cam.toScreen(geo.sites[rail.a]);
+      const z = cam.toScreen(geo.sites[rail.b]);
       if (this.lineOff(a, z)) continue;
-      const path = lines[Math.min(1, e.rail - 1)];
-      path.moveTo(a.x, a.y);
-      path.lineTo(z.x, z.y);
+      const state = economy ? store.railState(rail) : undefined;
+      if (rail.level === 0) continue; // drawn with the works
+      const flow = rail.flow ?? 0;
+      const color = state ? RAIL_COLORS[state === "open" && flow === 0 ? "idle" : state] : RAIL;
+      const base = 1.2 + Math.min(rail.level, 5) * (economy && state ? 1 : 0.7);
+      const width = base * (economy && state ? Math.max(0.6, zoom) : zoom);
+      const key = `${color} ${rail.level} ${state === "cut"}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { path: new Path2D(), color, width, cut: state === "cut" }));
+      for (const path of [g.path, all]) {
+        path.moveTo(a.x, a.y);
+        path.lineTo(z.x, z.y);
+      }
+      if (state && state !== "cut" && flow !== 0) {
+        const angle = Math.atan2(z.y - a.y, z.x - a.x) + (flow < 0 ? Math.PI : 0);
+        arrows.push({ at: { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 }, angle, color });
+      }
     }
     c.save();
     // Quiet on the political map and when zoomed out, where the network would hide the map.
-    const zoom = net.zoom;
-    c.globalAlpha = (mode === "political" ? 0.4 : 0.8) * (0.6 + 0.4 * zoom);
+    c.globalAlpha = economy ? 1 : (mode === "political" ? 0.4 : 0.8) * (0.6 + 0.4 * zoom);
     c.lineCap = "round";
-    c.strokeStyle = RAIL;
-    lines.forEach((path, level) => {
-      c.lineWidth = (level === 0 ? 1.6 : 2.6) * zoom;
-      c.stroke(path);
-    });
+    for (const g of groups.values()) {
+      if (economy && g.color !== RAIL) {
+        c.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        c.lineWidth = g.width + 2;
+        c.stroke(g.path);
+      }
+      if (g.cut) c.setLineDash([2, 6]);
+      c.strokeStyle = g.color;
+      c.lineWidth = g.width;
+      c.stroke(g.path);
+      c.setLineDash([]);
+    }
     // Sleepers, once there is room to see them.
-    if (net.sleepers) {
+    if (net.sleepers && !economy) {
       c.strokeStyle = "rgba(255, 250, 240, 0.8)";
       c.lineWidth = 1;
       c.setLineDash([2, 5]);
-      lines.forEach((path) => c.stroke(path));
+      c.stroke(all);
       c.setLineDash([]);
+    }
+    // Which way the products go, once there is room.
+    if (this.typical * cam.scale >= 30) {
+      for (const { at, angle, color } of arrows) {
+        c.save();
+        c.translate(at.x, at.y);
+        c.rotate(angle);
+        c.beginPath();
+        c.moveTo(6, 0);
+        c.lineTo(-4, 5);
+        c.lineTo(-4, -5);
+        c.closePath();
+        c.fillStyle = color;
+        c.fill();
+        c.lineWidth = 1;
+        c.strokeStyle = "#ffffff";
+        c.stroke();
+        c.restore();
+      }
     }
     c.restore();
   }
 
+  /**
+   * What the economy map shows of hubs and factories, over the counters: how
+   * full each of the player's hubs is, and which ones a battle has stopped.
+   * Other factions' hubs show only that they are there, like on every map.
+   */
+  private drawFacilities(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const geo = this.geo!;
+    const storage = this.st!.economy.hubStorage;
+    store.provinces.forEach((p, i) => {
+      if (p.hub <= 0 && p.factory <= 0) return;
+      const cell = geo.spacing[i] * cam.scale;
+      const s = cam.toScreen(geo.sites[i]);
+      if (this.offScreen(s, cell + 32)) return;
+      const halted = p.inBattle;
+      const { top, h, middle } = facilityRow(cell, halted);
+      const y = s.y + top;
+      const stock = p.hub > 0 && !!p.own;
+      const { bar, factory, dot } = facilityLayout(cell, stock, p.factory);
+      if (dot) {
+        c.fillStyle = halted ? "#b9b2a6" : FACTORY;
+        c.strokeStyle = "#ffffff";
+        c.lineWidth = 1;
+        c.beginPath();
+        c.rect(s.x + dot.x - dot.r, s.y + middle + dot.y - dot.r, 2 * dot.r, 2 * dot.r);
+        c.fill();
+        c.stroke();
+      }
+      if (factory) this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, halted);
+      if (!bar) return;
+      const [x, w] = [s.x + bar.left, bar.right - bar.left];
+      const most = storage[p.hub - 1] ?? 0;
+      const share = most > 0 ? Math.max(0, Math.min(1, p.own!.stock / most)) : 0;
+      c.fillStyle = "#14181d";
+      c.fillRect(x - 1.5, y - 1.5, w + 3, h + 3);
+      // A hub below a tenth is orange all over: a sliver of it would not show.
+      const low = !halted && share < 0.1;
+      c.fillStyle = low ? "#e2571e" : "#59616b";
+      c.fillRect(x, y, w, h);
+      c.fillStyle = halted ? "#9aa3ad" : "#f0c14b";
+      if (!low) c.fillRect(x, y, w * share, h);
+      if (halted) {
+        c.strokeStyle = RAIL_COLORS.cut;
+        c.lineWidth = 2.5;
+        const out = BAR_FRAME - c.lineWidth / 2;
+        c.strokeRect(x - out, y - out, w + 2 * out, h + 2 * out);
+      }
+      if (cell < NUMBER_CELL) return;
+      const text = `${whole(p.own!.stock)} / ${whole(most)}`;
+      c.font = `700 ${Math.round(Math.max(10, Math.min(13, cell * 0.13)))}px system-ui, "Malgun Gothic", sans-serif`;
+      // Only where a full hub's numbers fit: they would cover the names next to it.
+      if (c.measureText(`${whole(most)} / ${whole(most)}`).width > cell * 1.2) return;
+      c.textAlign = "center";
+      c.textBaseline = "top";
+      c.lineJoin = "round";
+      c.lineWidth = 3;
+      c.strokeStyle = "rgba(255, 255, 255, 0.9)";
+      c.strokeText(text, s.x, y + h + 3);
+      c.fillStyle = halted ? RAIL_COLORS.cut : INK;
+      c.fillText(text, s.x, y + h + 3);
+    });
+  }
+
+  /** A factory: a wall under a saw-tooth roof, with its level. Pale while a battle has stopped it. */
+  private drawFactory(x: number, y: number, at: { r: number; font: number; numbered: boolean }, level: number, halted: boolean) {
+    const c = this.ctx;
+    const { r, font, numbered } = at;
+    c.beginPath();
+    c.moveTo(x - r, y + r);
+    c.lineTo(x - r, y - r * 0.8);
+    c.lineTo(x, y);
+    c.lineTo(x, y - r * 0.8);
+    c.lineTo(x + r, y);
+    c.lineTo(x + r, y + r);
+    c.closePath();
+    c.fillStyle = halted ? "#b9b2a6" : FACTORY;
+    c.fill();
+    c.lineWidth = 2 * ICON_LINE;
+    c.strokeStyle = "#ffffff";
+    c.stroke();
+    if (!numbered) return; // on small cells it would run into the next one
+    c.font = `700 ${font}px system-ui, "Malgun Gothic", sans-serif`;
+    c.textAlign = "left";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+    c.lineWidth = 2 * HALO;
+    c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    c.strokeText(String(level), x + r + NUMBER_GAP, y);
+    c.fillStyle = INK;
+    c.fillText(String(level), x + r + NUMBER_GAP, y);
+  }
+
   /** Capitals, victory points and supply hubs, below the counters. */
-  private drawMarkers(cam: Camera) {
+  private drawMarkers(store: Store, cam: Camera, mode: MapMode) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     st.provinces.forEach((prov, i) => {
       const capital = st.capitalOf(i);
-      if (!capital && prov.vp <= 0 && !prov.hub) return;
+      const view = store.provinces[i];
+      // They decide nothing where the time does.
+      const vp = st.timeLimit ? 0 : prov.vp;
+      // The economy map draws the player's own hubs itself, with what they hold.
+      const economy = mode === "economy";
+      const hub = view.hub > 0 && !(economy && view.own);
+      // Capitals and victory points have no part in the economy: its map leaves them out.
+      if (economy ? !hub : !capital && vp <= 0 && !hub) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
-      const y = s.y + cell * 0.3;
       const r = Math.max(2.5, Math.min(7, cell * 0.06));
       const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : r; // of the star or the square
-      if (capital) {
+      const diamond = Math.max(3, Math.min(6, cell * 0.05));
+      const at = hubMarker(cell, economy ? view.factory : 0, view.inBattle, diamond);
+      const hx = s.x + at.x;
+      const y = s.y + at.y;
+      if (economy) {
+        // Nothing but the hub.
+      } else if (capital) {
         drawStar(c, s.x, y, half);
-      } else if (prov.vp > 0) {
+      } else if (vp > 0) {
         c.beginPath();
         c.rect(s.x - r, y - r, 2 * r, 2 * r);
         c.fillStyle = "#ffffff";
@@ -1088,7 +1459,7 @@ export class Renderer {
       }
       // The points, of a capital too: it is worth the most. With a halo, like
       // the names: they must read on fogged enemy land.
-      if (prov.vp > 0 && cell >= 70) {
+      if (vp > 0 && cell >= 70 && !economy) {
         const x = s.x + half + 3;
         c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
         c.textAlign = "left";
@@ -1096,13 +1467,12 @@ export class Renderer {
         c.lineJoin = "round";
         c.lineWidth = 3;
         c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        c.strokeText(String(prov.vp), x, y);
+        c.strokeText(String(vp), x, y);
         c.fillStyle = INK;
-        c.fillText(String(prov.vp), x, y);
+        c.fillText(String(vp), x, y);
       }
-      if (prov.hub && cell >= 24) {
-        const r = Math.max(3, Math.min(6, cell * 0.05));
-        const hx = s.x - cell * 0.22;
+      if (hub && (cell >= 24 || mode === "economy")) {
+        const r = diamond;
         c.beginPath();
         c.moveTo(hx, y - r);
         c.lineTo(hx + r, y);
@@ -1118,40 +1488,13 @@ export class Renderer {
     });
   }
 
-  private drawLabels(store: Store, cam: Camera, mode: MapMode) {
+  private drawLabels(store: Store, cam: Camera) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.lineJoin = "round";
-    // On the state map, state names until provinces are big enough to name.
-    const cell = this.typical * cam.scale;
-    if (mode === "states" && st.states.length > 0 && cell < 70) {
-      const size = Math.round(Math.max(10, Math.min(16, cell * 0.45)));
-      c.font = `700 ${size}px system-ui, "Malgun Gothic", sans-serif`;
-      c.lineWidth = 3;
-      c.strokeStyle = "rgba(255, 255, 255, 0.8)";
-      c.fillStyle = INK;
-      // No name over a larger state's: zoomed out on a big map, fewer show.
-      const names: string[] = [];
-      const boxes: LabelBox[] = [];
-      for (const k of this.stateOrder) {
-        const state = st.states[k];
-        const s = cam.toScreen(geo.sites[state.capital]);
-        if (this.offScreen(s, 200)) continue; // wider than any state name at these sizes
-        const name = state.name || state.key;
-        const w = c.measureText(name).width + c.lineWidth; // with the halo
-        names.push(name);
-        boxes.push({ x: s.x, y: s.y, w, h: size * 1.3 });
-      }
-      placeLabels(boxes).forEach((shown, n) => {
-        if (!shown) return;
-        c.strokeText(names[n], boxes[n].x, boxes[n].y);
-        c.fillText(names[n], boxes[n].x, boxes[n].y);
-      });
-      return;
-    }
     st.provinces.forEach((prov, i) => {
       const cell = geo.spacing[i] * cam.scale;
       const passable = st.terrains[prov.terrain]?.passable !== false;

@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use sim::testkit::{Script, add_army, add_division, armor, grid, sample_commanders};
+use sim::testkit::{
+    Script, add_army, add_division, add_island, armor, grid, sample_commanders, without_products,
+};
 use sim::{
-    ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Order, ProvinceId,
-    Role, SplitMix64, State, Task, Wait, World,
+    ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Membership, Order,
+    ProvinceId, Role, SplitMix64, State, Task, Wait, World,
 };
 
 const A: ArmyId = ArmyId(1);
@@ -102,8 +104,9 @@ impl Game {
 /// (진영, 칸) 순서대로 번호 1, 2, …를 받고, 진영 0의 사단은 군단 A에 든다.
 fn line(n: usize, troops: &[(usize, usize)]) -> World {
     let mut world = grid(n, 1, 2, 0);
-    world.provinces[0].hub = true;
-    world.provinces[n - 1].hub = true;
+    world.provinces[0].hub = 1;
+    world.provinces[n - 1].hub = 1;
+    without_products(&mut world);
     world.rules.operations.order_delay = 0;
     world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
@@ -278,12 +281,12 @@ fn a_withdrawal_finds_another_way_out() {
     for mine in [1, 3] {
         world.initial_control[mine] = Some(side(0));
     }
-    world.rules.attrition = 0;
     world.rules.operations.order_delay = 0;
     world.unit_types[0].attack = 1;
     add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(A));
     add_division(&mut world, 1, 4, None);
+    add_island(&mut world, 0);
     let mut g = Game::new(world);
     g.operate(Task::Occupy(vec![p(4)]));
     g.until("싸움", |s| s.provinces[4].in_battle);
@@ -457,7 +460,7 @@ fn the_first_to_arrive_takes_it_and_the_other_attacks_on() {
         // 진영 0 | 진영 1 | 진영 2가 한 칸씩 가진 세 칸에서 가운데를 양쪽이 친다.
         let mut world = grid(3, 1, 3, 0);
         for hub in &mut world.provinces {
-            hub.hub = true;
+            hub.hub = 1;
         }
         add_division(&mut world, 0, 0, None);
         add_division(&mut world, 1, 1, None);
@@ -510,8 +513,7 @@ fn defenders_walking_out_give_the_province_away_unless_relieved() {
 #[test]
 fn an_exhausted_division_retreats_only_from_a_fight() {
     let mut world = line(6, &[(0, 2), (1, 3)]);
-    world.provinces[0].hub = false; // 보급이 없어 조직력이 돌아오지 않는다.
-    world.rules.attrition = 0;
+    world.provinces[0].hub = 0; // 보급이 없어 조직력이 돌아오지 않는다.
     let mut g = Game::new(world);
     g.d_mut(1).org = 0;
     for _ in 0..5 {
@@ -525,21 +527,22 @@ fn an_exhausted_division_retreats_only_from_a_fight() {
     assert_eq!(g.owner(2), 1);
 }
 
-/// 공격 사단의 보급은 싸우는 칸에서 센다(§5). 떠나온 칸까지의 길이 끊기면 보급도 끊긴다.
+/// 공격 사단의 보급은 싸우는 칸에서 센다(economy.md §3). 떠나온 칸까지의 길이 끊기면 보급도
+/// 끊긴다.
 #[test]
 fn supply_is_counted_where_the_fight_is() {
     let mut world = grid(6, 1, 2, 0);
     for province in &mut world.provinces {
-        province.hub = false;
+        province.hub = 0;
     }
-    world.provinces[0].hub = true;
+    world.provinces[0].hub = 1;
     add_division(&mut world, 0, 2, None);
     add_division(&mut world, 1, 3, None);
     let mut g = Game::new(world);
-    assert_eq!(g.d(1).supply, 1000); // 80km
+    assert_eq!(g.d(1).supply, 1000); // 2홉
     g.step(&[go(0, 1, 3)]);
     g.until("싸움", |s| s.provinces[3].in_battle);
-    assert_eq!(g.d(1).supply, 750); // 120km
+    assert_eq!(g.d(1).supply, 750); // 3홉
     g.state.provinces[2].controller = Some(side(1));
     g.step(&[]);
     assert_eq!(g.d(1).supply, 0);
@@ -549,7 +552,8 @@ fn supply_is_counted_where_the_fight_is() {
 #[test]
 fn scene_7_operations_run_through() {
     for field in [false, true] {
-        let world = line(8, &[(0, 1), (0, 2), (0, 3), (1, 4), (1, 6)]);
+        let mut world = line(8, &[(0, 1), (0, 2), (0, 3), (1, 4), (1, 6)]);
+        add_island(&mut world, 1);
         let mut g = Game::new(world);
         let mut army = A;
         if field {
@@ -690,7 +694,6 @@ fn repeating_an_order_neither_breaks_off_nor_restarts_anything() {
         for mine in [0, 4, 5] {
             world.initial_control[mine] = Some(side(0));
         }
-        world.rules.attrition = 0;
         world.unit_types[0].attack = 1;
         add_army(&mut world, 0, "A");
         add_division(&mut world, 0, 0, Some(A));
@@ -910,7 +913,11 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         let order = match roll(11) {
             0 => Order::Stop { army },
             1 => Order::CancelOrders { army },
-            2 => Order::MoveArmy {
+            2 if roll(3) == 0 => Order::MoveArmy {
+                army,
+                destination: point,
+            },
+            2 => Order::MoveArmyNext {
                 army,
                 destination: point,
             },
@@ -947,6 +954,20 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         }
     }
     for d in &state.divisions {
+        if roll(900) == 0 {
+            let corps = |a: &&sim::Army| a.faction == d.faction && !a.field && !a.dissolved;
+            let corps: Vec<_> = state.armies.iter().filter(corps).map(|a| a.id).collect();
+            let to = match roll(6) {
+                0 => Membership::Independent,
+                1 if corps.len() < sim::Army::MAX_CORPS => Membership::New,
+                _ => Membership::Corps(corps[roll(corps.len())]),
+            };
+            let divisions = vec![d.id];
+            out.push(Command {
+                faction: d.faction,
+                order: Order::Assign { divisions, to },
+            });
+        }
         if roll(300) == 0 {
             out.push(Command {
                 faction: d.faction,
@@ -955,6 +976,15 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                     destination: ProvinceId::from_index(roll(world.provinces.len())),
                 },
             });
+            for _ in 0..roll(4) {
+                out.push(Command {
+                    faction: d.faction,
+                    order: Order::MoveNext {
+                        division: d.id,
+                        destination: ProvinceId::from_index(roll(world.provinces.len())),
+                    },
+                });
+            }
         }
     }
     out
@@ -966,9 +996,9 @@ fn random_operations_never_swap_never_flip_a_defended_province() {
     let mut world = grid(12, 8, 3, 20);
     world.commanders = sample_commanders();
     world.rules.operations.order_delay = 1;
-    // 격자에는 예비 병력이 없어 판이 빨리 식는다. 오래 싸우게 넉넉히 준다.
-    for faction in &mut world.factions {
-        faction.reserve = 1_000_000;
+    // 판이 빨리 식지 않고 오래 싸우게 생산품을 넉넉히 준다.
+    for output in &mut world.rules.economy.factory_output {
+        *output *= 10;
     }
     for army in 0..6 {
         let id = add_army(&mut world, army / 2, "A");

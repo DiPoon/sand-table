@@ -1,32 +1,24 @@
-//! `maps/<이름>.yaml`: 프로빈스, 간선, 강, 철도, 주.
+//! `maps/<이름>.yaml`: 프로빈스(생산 시설과 허브 포함), 간선, 강, 철도.
 
-use sim::{Edge, Province, ProvinceId, Region, RegionId, River, TerrainId, World};
+use sim::{Edge, Province, ProvinceId, River, TerrainId, World};
 
 use crate::error::Problems;
-use crate::files::{MapFile, ProvinceFile, RiverFile, StateFile, key_or_none};
+use crate::files::{MapFile, ProvinceFile, RiverFile};
 use crate::keys::Keys;
 use crate::rules::RuleKeys;
-use crate::{LoadError, MAX_PROVINCES, MAX_STATES};
+use crate::{LoadError, MAX_PROVINCES};
 
-/// 프로빈스와 주의 키 → 번호. 시나리오가 키로 가리키므로 넘긴다.
-pub(crate) struct MapKeys {
-    pub province: Keys,
-    pub state: Keys,
-}
-
-/// 맵 파일을 검증해 `world`의 프로빈스와 주를 채운다.
+/// 맵 파일을 검증해 `world`의 프로빈스를 채운다. 프로빈스의 키 → 번호를 돌려준다. 시나리오가
+/// 키로 가리키기 때문이다.
 pub(crate) fn build(
     world: &mut World,
     rule_keys: &RuleKeys,
     file: MapFile,
-) -> Result<MapKeys, LoadError> {
+) -> Result<Keys, LoadError> {
     let mut p = Problems::default();
-    p.at_most("states", file.states.len(), MAX_STATES);
     p.at_most("provinces", file.provinces.len(), MAX_PROVINCES);
     p.finish("")?;
 
-    // 주의 번호를 먼저 정한다. 프로빈스가 주를 가리키기 때문이다.
-    let state = Keys::new("state", file.states.iter().map(|s| s.id.as_str()).collect())?;
     let province = Keys::new(
         "province",
         file.provinces.iter().map(|p| p.id.as_str()).collect(),
@@ -35,7 +27,7 @@ pub(crate) fn build(
         return Err(LoadError::invalid("map has no provinces"));
     }
 
-    world.provinces = provinces(world, rule_keys, &state, &province, &file.provinces)?;
+    world.provinces = provinces(world, rule_keys, &province, &file.provinces)?;
     add_edges(world, &province, &file.edges)?;
     if let Some(shape) = file.geometry {
         let mut polygons = vec![Vec::new(); province.len()];
@@ -71,15 +63,13 @@ pub(crate) fn build(
     }
     add_rivers(world, &province, &file.rivers)?;
     add_railways(world, &province, &file.railways)?;
-    world.regions = regions(world, &province, &state, &file.states)?;
-    Ok(MapKeys { province, state })
+    Ok(province)
 }
 
 /// 프로빈스를 검증해 번호 순의 목록을 만든다. 간선은 아직 없다.
 fn provinces(
     world: &World,
     rule_keys: &RuleKeys,
-    states: &Keys,
     keys: &Keys,
     files: &[ProvinceFile],
 ) -> Result<Vec<Province>, LoadError> {
@@ -98,9 +88,12 @@ fn provinces(
             )));
         };
         let passable = world.terrains[terrain].passable;
-        if f.hub && !passable {
+        let economy = &world.rules.economy;
+        let hub = level(f, "hub", f.hub, economy.hub_storage.len())?;
+        let factory = level(f, "factory", f.factory, economy.factory_output.len())?;
+        if (hub > 0 || factory > 0) && !passable {
             return Err(LoadError::invalid(format!(
-                "province {:?}: a hub must be passable",
+                "province {:?}: a hub or a factory must be passable",
                 f.id
             )));
         }
@@ -110,21 +103,6 @@ fn provinces(
                 f.id
             )));
         }
-        let region = match key_or_none(&f.state) {
-            None => None,
-            Some(key) => {
-                let index = states.get(key).ok_or_else(|| {
-                    LoadError::invalid(format!("province {:?}: unknown state {key:?}", f.id))
-                })?;
-                if !passable {
-                    return Err(LoadError::invalid(format!(
-                        "province {:?}: an impassable province cannot belong to a state",
-                        f.id
-                    )));
-                }
-                Some(RegionId::from_index(index))
-            }
-        };
         let mut p = Problems::default();
         p.range("vp", i64::from(f.vp), 0, 1_000_000);
         p.finish(format_args!("province {:?}", f.id))?;
@@ -142,14 +120,27 @@ fn provinces(
             terrain: TerrainId(u16::try_from(terrain).expect("지형 수는 위에서 제한했다")),
             x,
             y,
-            hub: f.hub,
+            hub,
+            factory,
             coast: f.coast,
-            region,
             victory_points: f.vp,
             edges: Vec::new(),
         });
     }
     Ok(provinces.into_iter().flatten().collect())
+}
+
+/// 시설의 레벨. 0은 시설이 없다는 뜻이고, `most`는 규칙의 표에 있는 가장 높은 레벨이다.
+fn level(f: &ProvinceFile, what: &str, level: i64, most: usize) -> Result<u8, LoadError> {
+    u8::try_from(level)
+        .ok()
+        .filter(|&l| usize::from(l) <= most)
+        .ok_or_else(|| {
+            LoadError::invalid(format!(
+                "province {:?}: {what} level {level} out of range [0, {most}]",
+                f.id
+            ))
+        })
 }
 
 /// 간선을 양쪽 프로빈스에 하나씩 더하고, 프로빈스마다 이웃의 번호 순으로 정렬한다.
@@ -263,11 +254,14 @@ fn add_railways(
 ) -> Result<(), LoadError> {
     for (n, (a_key, b_key, level)) in railways.iter().enumerate() {
         let (a, b) = find_pair(world, keys, "railway", n, a_key, b_key, &level.to_string())?;
+        let most = world.rules.economy.rail_capacity.len();
         let level = u8::try_from(*level)
             .ok()
-            .filter(|l| (1..=10).contains(l))
+            .filter(|&l| l > 0 && usize::from(l) <= most)
             .ok_or_else(|| {
-                LoadError::invalid(format!("railway {n}: level must be 1..10, not {level}"))
+                LoadError::invalid(format!(
+                    "railway {n}: level {level} out of range [1, {most}]"
+                ))
             })?;
         if world.edge(a, b).is_some_and(|e| e.rail.is_some()) {
             return Err(LoadError::invalid(format!(
@@ -280,111 +274,6 @@ fn add_railways(
             )));
         }
         edit_edge(world, a, b, |e| e.rail = Some(level));
-    }
-    Ok(())
-}
-
-/// 주를 검증해 번호 순의 목록을 만든다. 주는 비어 있지 않고 한 덩어리여야 하며,
-/// 주도가 그 주 안에 있어야 한다.
-fn regions(
-    world: &World,
-    provinces: &Keys,
-    keys: &Keys,
-    files: &[StateFile],
-) -> Result<Vec<Region>, LoadError> {
-    let mut regions: Vec<Option<Region>> = vec![None; keys.len()];
-    for f in files {
-        let capital = provinces.get(&f.capital).ok_or_else(|| {
-            LoadError::invalid(format!("state {:?}: unknown capital {:?}", f.id, f.capital))
-        })?;
-        let mut p = Problems::default();
-        p.range("manpower", f.manpower, 0, 1_000_000_000_000);
-        p.range("factories", i64::from(f.factories), 0, 100_000);
-        p.range("infrastructure", i64::from(f.infrastructure), 0, 100);
-        p.finish(format_args!("state {:?}", f.id))?;
-
-        let index = keys.get(&f.id).expect("Keys는 이 목록에서 만들었다");
-        regions[index] = Some(Region {
-            key: f.id.clone(),
-            name: f.name.clone(),
-            capital: ProvinceId::from_index(capital),
-            provinces: Vec::new(),
-            manpower: f.manpower,
-            factories: f.factories,
-            infrastructure: f.infrastructure,
-        });
-    }
-    let mut regions: Vec<Region> = regions.into_iter().flatten().collect();
-
-    for (index, province) in world.provinces.iter().enumerate() {
-        if let Some(region) = province.region {
-            regions[region.index()]
-                .provinces
-                .push(ProvinceId::from_index(index));
-        }
-    }
-    // 연결 검사의 "가 본 곳" 표는 한 번만 만들어 주마다 다시 쓴다. 주마다 맵 크기의 표를
-    // 새로 만들면 주가 많은 큰 맵에서 검사가 (주의 수 × 프로빈스의 수)가 된다.
-    let mut seen = vec![false; world.provinces.len()];
-    for (index, region) in regions.iter().enumerate() {
-        check_region(world, RegionId::from_index(index), region, &mut seen)?;
-    }
-    Ok(regions)
-}
-
-/// 주 하나를 검사한다. `seen`은 모두 `false`인 채로 받고, 모두 `false`로 되돌려 놓는다.
-fn check_region(
-    world: &World,
-    id: RegionId,
-    region: &Region,
-    seen: &mut [bool],
-) -> Result<(), LoadError> {
-    if region.provinces.is_empty() {
-        return Err(LoadError::invalid(format!(
-            "state {:?} has no provinces",
-            region.key
-        )));
-    }
-    let capital = world.province(region.capital);
-    match capital.region {
-        Some(r) if r == id => {}
-        None => {
-            return Err(LoadError::invalid(format!(
-                "state {:?}: capital {:?} belongs to no state",
-                region.key, capital.key
-            )));
-        }
-        Some(_) => {
-            return Err(LoadError::invalid(format!(
-                "state {:?}: capital {:?} lies in another state",
-                region.key, capital.key
-            )));
-        }
-    }
-
-    // 한 덩어리인가: 주도에서 주 안으로만 걸어 모든 프로빈스에 닿는가(너비 우선 탐색).
-    seen[region.capital.index()] = true;
-    let mut queue = std::collections::VecDeque::from([region.capital]);
-    let mut reached = 1;
-    while let Some(p) = queue.pop_front() {
-        for edge in &world.province(p).edges {
-            let inside = world.province(edge.to).region == Some(id);
-            if inside && !seen[edge.to.index()] {
-                seen[edge.to.index()] = true;
-                reached += 1;
-                queue.push_back(edge.to);
-            }
-        }
-    }
-    // 걸어 본 곳은 모두 이 주의 프로빈스다. 그 칸만 되돌리면 표 전체가 다시 비어 있다.
-    for p in &region.provinces {
-        seen[p.index()] = false;
-    }
-    if reached != region.provinces.len() {
-        return Err(LoadError::invalid(format!(
-            "state {:?} is not connected",
-            region.key
-        )));
     }
     Ok(())
 }

@@ -105,9 +105,13 @@ struct Corner {
 }
 
 impl Corner {
-    fn rounded(self) -> Result<[i32; 2], GenerateError> {
-        let scale = |n| coordinate(divide_rounded(n * i128::from(SUBUNITS), self.d));
-        Ok([scale(self.x)?, scale(self.y)?])
+    /// 1/1024 km 눈금으로 반올림한다. 한가운데 값은 `origin`(눈금 단위)에서 먼 쪽으로 간다.
+    fn rounded(self, origin: [i128; 2]) -> Result<[i32; 2], GenerateError> {
+        let scale = |n: i128, from: i128| {
+            let offset = n * i128::from(SUBUNITS) - from * self.d;
+            coordinate(divide_rounded(offset, self.d) + from)
+        };
+        Ok([scale(self.x, origin[0])?, scale(self.y, origin[1])?])
     }
 }
 
@@ -121,6 +125,7 @@ pub(crate) fn build(
     width: i64,
     height: i64,
     spacing: u32,
+    symmetric: bool,
 ) -> Result<Cells, GenerateError> {
     let mut neighbours = vec![Vec::new(); points.len()];
     for (t, next) in tri.neighbors.iter().enumerate() {
@@ -132,6 +137,12 @@ pub(crate) fn build(
             }
         }
     }
+    // 짝을 이루는 꼭짓점이 반올림한 뒤에도 짝이 되도록 맵의 가운데에서 잰다.
+    let origin = if symmetric {
+        [width, height].map(|n| i128::from(n) * i128::from(SUBUNITS) / 2)
+    } else {
+        [0, 0]
+    };
     let left = Line::outer(-1, 0, 0);
     let top = Line::outer(0, -1, 0);
     let right = Line::outer(1, 0, i128::from(width));
@@ -159,7 +170,7 @@ pub(crate) fn build(
         }
         let mut polygon = Vec::with_capacity(cell.len());
         for &corner in &cell {
-            let xy = corner.rounded()?;
+            let xy = corner.rounded(origin)?;
             let id = *ids.entry(xy).or_insert_with(|| {
                 let id = u32::try_from(geometry.vertices.len()).expect("맵의 꼭짓점 수는 u32 이하");
                 geometry.vertices.push(xy);
@@ -281,7 +292,7 @@ mod tests {
     #[test]
     fn corners_do_not_become_borders() {
         let points = [[10, 10], [30, 10], [30, 30], [10, 30]].map(|[x, y]| Point { x, y });
-        let cells = build(&points, &triangulate(&points).unwrap(), 40, 40, 20).unwrap();
+        let cells = build(&points, &triangulate(&points).unwrap(), 40, 40, 20, false).unwrap();
         assert_eq!(cells.geometry.vertices.len(), 9);
         assert_eq!(cells.near, [vec![1, 3], vec![0, 2], vec![1, 3], vec![0, 2]]);
         assert!(cells.geometry.polygons.iter().all(|p| p.len() == 4));
@@ -309,10 +320,10 @@ mod tests {
     #[test]
     fn shared_borders_survive_many_seeds() {
         for seed in 1..=30 {
-            let placement = place(&mut SplitMix64::new(seed), 800, 40);
+            let placement = place(&mut SplitMix64::new(seed), 800, 40, false);
             let points: Vec<_> = placement.sites.iter().map(|s| s.at).collect();
             let tri = triangulate(&points).unwrap();
-            build(&points, &tri, placement.width, placement.height, 40)
+            build(&points, &tri, placement.width, placement.height, 40, false)
                 .unwrap_or_else(|err| panic!("seed {seed}: {err}"));
         }
     }

@@ -2,6 +2,7 @@
 
 import { checkTask, designate, persistent } from "../area";
 import {
+  ClaimantKind,
   CommandStatus,
   type CommandResult,
   MatchPhase,
@@ -10,20 +11,27 @@ import {
   type Error as ServerError,
   TaskKind,
   Wait,
+  WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
-import { type ArmyCommand, orderCommand, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
+import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
+import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
+import { ResultCard } from "./result";
 import { Toasts } from "./toast";
-import { TopBar } from "./topbar";
+import { SPEEDS, TopBar } from "./topbar";
+import { ids, jobName, provinceName, WorksPanel } from "./works";
+import { bundle, type Happening, Watch } from "../notices";
+import type { BuildTool, Job, WorksCommand } from "../works";
+import { whole } from "./dom";
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
@@ -33,11 +41,22 @@ export interface GameExits {
 }
 
 /** An order sent but not yet visible in the view. */
-interface Pending {
-  division: number;
-  dest: number;
+interface Pending extends Move {
   applyTick: number; // -1 until the server accepted it
 }
+
+/** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
+interface SiteStroke {
+  cells: number[]; // the provinces it crossed, in order
+  last: Point; // where the pointer was, on the map
+  shift: boolean;
+  from: Point | null; // where the button went down, until the pointer has moved far enough to draw: a hand that slips is clicking
+}
+
+/** What happens within this time is told in one notice. */
+const NOTICE_MS = 400;
+
+const SLIP = 6; // px a press with a building tool may move and still be a click
 
 export class Game {
   readonly store = new Store();
@@ -51,6 +70,12 @@ export class Game {
   private readonly panel: InfoPanel;
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
+  private readonly result: ResultCard;
+  private readonly confirm: Confirm;
+  private readonly watch = new Watch();
+  /** What happened since the last notice. */
+  private news: Happening[] = [];
+  private telling: ReturnType<typeof setTimeout> | null = null;
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
   private readonly banner: HTMLElement;
@@ -64,11 +89,23 @@ export class Game {
     hover: -1,
     selected: this.selected,
     pending: [],
+    rings: new Set(),
+    site: null,
+    offered: [],
     mode: "political",
     armies: [],
     army: 0,
+    picked: new Set(),
     stroke: null,
   };
+  /** Corps picked together with Ctrl, when there are several. */
+  readonly picked = new Set<number>();
+  /** Own divisions with moves queued in the last view. */
+  private queued = new Set<number>();
+  /** The speed sent but not in the status yet, so that quick presses add up. 0 = none. */
+  private askedSpeed = 0;
+  /** Divisions whose orders the server refused just now, by the reason shown. */
+  private refused = new Map<string, string[]>();
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
@@ -83,6 +120,14 @@ export class Game {
   private control: number[] = [];
   private alerts = new Map<number, { failed: boolean; lost: boolean }>();
   private readonly legend: HTMLElement;
+  private readonly works: WorksPanel;
+  /** The building tool in hand, on the economy map. */
+  buildTool: BuildTool | null = null;
+  private site: SiteStroke | null = null;
+  /** The corps that was selected when the player turned to raising divisions: they join it. */
+  private raiseInto = 0;
+  /** Where the railway being laid out by clicks starts. */
+  private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private pending = new Map<number, Pending>();
   private frame = 0;
@@ -94,6 +139,7 @@ export class Game {
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
+      surrender: () => this.askSurrender(),
       leave: () => {
         this.session.stop();
         clearSession(sessionStorage);
@@ -104,13 +150,20 @@ export class Game {
     this.canvas = el("canvas", "map", wrap);
     this.renderer = new Renderer(this.canvas);
     this.panel = new InfoPanel(wrap, {
-      selectDivision: (id) => this.selectOnly(id),
+      selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
+      assign: (corps) => this.assign(corps),
+      recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
+      works: (cmds) => this.sendWorks(cmds),
     });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
     this.armyBar = new ArmyBar(this.root, {
-      select: (army) => this.selectArmy(army),
+      select: (army, add) => (add ? this.pickCorps(army) : this.selectArmy(army)),
+      group: () => this.group(),
+      cancel: () => this.cancelArmyOrders(),
+      run: (start) => this.run(start),
+      recoverFirst: (army, first) => this.recoverFirst([{ kind: ClaimantKind.ARMY, id: army }], first),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
       brush: (erase, size) => {
@@ -130,7 +183,7 @@ export class Game {
     const modes = el("div", "mapmodes", wrap);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
-    for (const mode of ["political", "terrain", "states"] as MapMode[]) {
+    for (const mode of ["political", "terrain", "economy"] as MapMode[]) {
       const b = el("button", "", modes, S.modes[mode]);
       b.type = "button";
       b.dataset.mode = mode;
@@ -138,9 +191,18 @@ export class Game {
       b.addEventListener("click", () => this.setMode(mode));
       this.modeButtons.set(mode, b);
     }
+    this.works = new WorksPanel(wrap, {
+      tool: (tool) => this.setBuildTool(tool),
+      send: (cmds) => this.sendWorks(cmds),
+      cancel: (job) => this.cancelJob(job),
+      show: (province) => this.showProvince(province),
+    });
     this.setMode("political");
     this.toasts = new Toasts(wrap);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
+    this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
+    this.confirm = new Confirm(wrap);
+    this.cleanup.push(() => this.confirm.close());
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
@@ -161,14 +223,15 @@ export class Game {
       attachInput(this.canvas, this.cam, {
         moved: () => this.requestDraw(),
         hover: (p) => this.setHover(p),
-        click: (p, shift) => this.click(p, shift),
-        rightClick: (p) => this.order(p),
+        over: (x, y) => this.toasts.follow(x, y),
+        click: (p, add) => this.click(p, add),
+        rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
-        drawing: () => this.tool === "occupy" && this.army !== 0,
-        strokeStart: (p) => this.strokeStart(p),
+        drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
+        strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
         strokeCancel: () => this.resetStroke(),
-        strokeMove: (p) => this.strokeMove(p),
-        strokeEnd: (p) => this.strokeEnd(p),
+        strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
+        strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
       }),
     );
 
@@ -179,14 +242,11 @@ export class Game {
   }
 
   private onChange(c: Change) {
+    if (c === "snapshot" || this.store.status?.speed === this.askedSpeed) this.askedSpeed = 0;
     if (c === "welcome" && this.store.static && this.store.static !== this.mapOf) {
       this.mapOf = this.store.static;
       this.geo = geometryFor(this.store.static);
       this.renderer.setMap(this.geo, this.store.static);
-      // A map without states (the sample map) has no state map: it would be all one grey.
-      const states = this.store.static.states.length > 0;
-      this.modeButtons.get("states")!.hidden = !states;
-      if (!states && this.hl.mode === "states") this.setMode("political");
       this.fitted = null;
       this.layout();
     }
@@ -198,21 +258,338 @@ export class Game {
       }
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
+        this.surrender = 0;
         this.resetStroke();
+        if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
+        this.matchKey = this.store.matchKey;
+        this.watch.reset();
       }
+      this.tell(this.watch.observe(this.store));
       this.syncPending();
       this.control = this.store.provinces.map((p) => p.controller);
+      this.followUp();
       this.alertChanges();
     }
+    this.tellFallen();
+    this.tellAim();
+    this.confirm.update();
     this.updatePanel();
     this.updateChrome();
     this.updateArmies();
+    this.updateWorks();
     this.requestDraw();
+  }
+
+  /** The match of the last snapshot. */
+  private matchKey = "";
+  /** The defeats already told. */
+  private fallen: Status["defeats"] | null = null;
+  /** The surrender sent and not refused: once is enough. */
+  private surrender = 0;
+
+  /** The match whose aim has been told. */
+  private aimOf: string | null = null;
+
+  private tellAim() {
+    const { status, static: st, matchKey, joined } = this.store;
+    if (!joined || !st?.timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
+    this.aimOf = matchKey;
+    this.toasts.show(S.aim, "info", 10_000);
+  }
+
+  /** With three sides or more the others play on when one falls. */
+  private tellFallen() {
+    const { status, static: st, factionId } = this.store;
+    if (!status) return;
+    const told = this.fallen;
+    this.fallen = status.defeats;
+    if (!told || told === status.defeats || status.phase !== MatchPhase.RUNNING) return;
+    for (const d of status.defeats) {
+      if (d.factionId === factionId || told.some((t) => t.factionId === d.factionId)) continue;
+      this.toasts.show(S.end.fell(st?.faction(d.factionId)?.name ?? "?", S.end.defeat[d.cause]), "info", 7000);
+    }
+  }
+
+  /** The host opened a new match: nothing the player had in hand belongs to it. */
+  private startOver() {
+    this.setBuildTool(null);
+    this.clearSelection();
+    this.confirm.close();
+    this.queued.clear();
+    this.alerts.clear();
+    this.news = [];
+    this.toasts.show(S.end.newMatch);
+  }
+
+  private askSurrender() {
+    const canStill = () => {
+      const { status, factionId } = this.store;
+      return status?.phase === MatchPhase.RUNNING && !status.defeats.some((d) => d.factionId === factionId);
+    };
+    this.confirm.ask({
+      title: S.surrenderAsk,
+      text: () => (canStill() ? S.surrenderText : null),
+      yes: S.surrenderYes,
+      no: S.surrenderNo,
+      then: () => {
+        this.surrender = this.session.command({ case: "surrender", value: {} });
+        if (!this.surrender) this.toasts.show(S.conn.closed, "error");
+        else if (this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
+        this.updateChrome();
+      },
+    });
+  }
+
+  // ---- What happened on its own ----
+
+  private tell(news: Happening[]) {
+    this.news.push(...news);
+    if (!this.news.length || this.telling) return;
+    this.telling = setTimeout(() => {
+      this.telling = null;
+      // All of it goes with the match, or with the faction: the card says so.
+      const { status, factionId } = this.store;
+      if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) this.news = [];
+      if (!this.news.length) return;
+      const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
+      // The economy map for what was built, unless it leads to something else.
+      const economy = this.news.some((n) => n.kind === "built" || n.kind === "empty")
+        && !this.news.some((n) => n.kind === "lost" || n.kind === "taken");
+      this.news = [];
+      this.toasts.show(text, "info", 7000, () => {
+        if (economy) this.setMode("economy");
+        if (province !== undefined) this.showProvince(province);
+      });
+    }, NOTICE_MS);
+  }
+
+  // ---- Building ----
+
+  private updateWorks() {
+    this.works.update(this.store, this.hl.mode === "economy", this.buildTool);
+  }
+
+  setBuildTool(tool: BuildTool | null) {
+    if (tool === "raise") this.raiseInto = this.store.army(this.army)?.field === false ? this.army : 0;
+    this.buildTool = tool;
+    this.site = null;
+    this.railFrom = -1;
+    if (tool) {
+      this.clearSelection();
+      this.hl.province = -1;
+      this.updatePanel();
+    }
+    this.canvas.classList.toggle("drawing", tool !== null);
+    this.updateWorks();
+    this.showPreview();
+  }
+
+  /** What was spent on a division is lost with it: that is worth a question. A facility keeps it. */
+  private cancelJob(job: Job) {
+    const cancel = () => this.sendWorks([{ case: "cancelWorks", value: { workIds: ids(job) } }]);
+    if (job.works[0].kind !== WorkKind.RAISE || job.done < 1) return cancel();
+    const { building } = this.store;
+    this.confirm.ask({
+      title: S.work.cancelRaiseAsk,
+      // Null once it is ready or lost, or the match is over.
+      text: () => {
+        if (this.store.status?.phase !== MatchPhase.RUNNING) return null;
+        const [now] = building.jobs(this.store.works.filter((w) => ids(job).includes(w.id)));
+        return now ? S.work.cancelRaiseText(jobName(this.store, now), whole(now.done)) : null;
+      },
+      yes: S.work.cancelRaiseYes,
+      no: S.work.cancelRaiseNo,
+      then: cancel,
+    });
+  }
+
+  private sendWorks(cmds: WorksCommand[]) {
+    for (const cmd of cmds) {
+      const seq = this.session.command(cmd);
+      if (!seq) {
+        this.toasts.show(S.conn.closed, "error");
+        return;
+      }
+      this.store.building.sent(seq, cmd);
+    }
+    this.updateWorks();
+    this.updatePanel();
+    this.updateArmies();
+    this.showPreview();
+  }
+
+  /** Supplies divisions or armies before everything else, or in their automatic place again. */
+  private recoverFirst(who: { kind: ClaimantKind; id: number }[], first: boolean) {
+    const { building } = this.store;
+    const placed = (c: { kind: ClaimantKind; id: number }) => building.order().some((o) => o.kind === c.kind && o.id === c.id);
+    this.sendWorks(first ? building.first(who) : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
+  }
+
+  /** Brings a province to the middle of the map and opens its panel. */
+  private showProvince(province: number) {
+    const site = this.geo?.sites[province];
+    if (!site) return;
+    const s = this.cam.toScreen(site);
+    this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
+    this.setBuildTool(null);
+    this.clearSelection();
+    this.raiseInto = 0;
+    this.hl.province = province;
+    this.updatePanel();
+    this.requestDraw();
+  }
+
+  private siteStart(p: Point, shift: boolean) {
+    if (!this.geo) return;
+    const last = this.cam.toWorld(p);
+    const at = this.geo.find(last);
+    this.hl.hover = at;
+    this.site = { cells: [at], last, shift, from: p };
+    this.showPreview();
+  }
+
+  private siteMove(p: Point) {
+    const { site } = this;
+    if (!site || !this.geo) return;
+    if (site.from && Math.hypot(p.x - site.from.x, p.y - site.from.y) < SLIP) return;
+    site.from = null;
+    const to = this.cam.toWorld(p);
+    for (const cell of this.geo.crossed(site.last, to)) if (site.cells.at(-1) !== cell) site.cells.push(cell);
+    site.last = to;
+    this.hl.hover = this.geo.find(to);
+    this.showPreview();
+  }
+
+  private siteEnd(p: Point) {
+    if (!this.site) return;
+    this.siteMove(p);
+    const { cells: site, shift } = this.site;
+    this.site = null;
+    const { building } = this.store;
+    if (this.buildTool === "raise") {
+      const at = site.at(-1)!;
+      if (!building.raisingHubs().includes(at)) return this.warn(this.raiseFault(at));
+      this.setBuildTool(null);
+      this.hl.province = at;
+      this.updatePanel();
+      return;
+    }
+    if (this.buildTool !== "rail") {
+      const { cmds } = building.extend(this.buildKind(), site);
+      if (cmds.length) this.sendWorks(cmds);
+      else this.warn(this.siteFault(site[0]));
+      return;
+    }
+    // A click sets one end and then the other; a drag draws the route itself.
+    const clicked = site.length === 1;
+    if (clicked && this.railFrom < 0) {
+      if (!building.route(site)) return this.warn(S.work.notHere);
+      this.railFrom = site[0];
+      return this.showPreview();
+    }
+    const route = building.route(clicked ? [this.railFrom, ...site] : site);
+    if (route && route.length < 2) return this.showPreview(); // the start once more
+    const laid = route && building.railway(route);
+    if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
+    this.railFrom = shift ? route.at(-1)! : -1;
+    this.sendWorks([laid.cmd]);
+  }
+
+  private buildKind(): WorkKind.FACTORY | WorkKind.HUB {
+    return this.buildTool === "factory" ? WorkKind.FACTORY : WorkKind.HUB;
+  }
+
+  /** Why no division can be raised here: no hub, or one that stands still in a battle. */
+  private raiseFault(province: number): string {
+    const p = this.store.provinces[province];
+    return p?.own && p.hub > 0 ? S.reject[RejectReason.NO_HUB] : S.work.raiseElsewhere;
+  }
+
+  private siteFault(province: number): string {
+    return this.store.building.route([province]) ? S.work.noHigher : S.work.notHere;
+  }
+
+  /** What the building tool would do where the pointer is. */
+  private buildPreview(): { text: string; invalid: boolean; costly?: boolean } {
+    const { building } = this.store;
+    const tool = this.buildTool!;
+    const at = this.hl.hover;
+    const site = this.site?.cells ?? (at >= 0 ? [at] : []);
+    const name = (p: number) => provinceName(this.store, p);
+    this.hl.site = null;
+    if (tool === "raise") {
+      const last = site.at(-1) ?? -1;
+      const hub = this.hl.offered.includes(last);
+      if (last >= 0) this.hl.site = { cells: [last], route: [], invalid: !hub };
+      return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? this.raiseFault(last) : S.work.toolHint.raise, invalid: last >= 0 && !hub };
+    }
+    // A long stroke can cost more than the player meant to give.
+    const costly = (cost: number) => site.length > 1 && cost > this.store.stockpile().stock / 2;
+    if (!site.length || site[0] < 0) {
+      return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
+    }
+    if (tool !== "rail") {
+      const more = building.extend(this.buildKind(), site);
+      const { cmds, cost, sites } = more;
+      const what = tool === "factory" ? S.factory : S.supplyHub;
+      this.hl.site = { cells: site, route: [], invalid: !cmds.length };
+      if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
+      const worth = tool === "factory" ? ` · ${this.worth(more)}` : "";
+      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth, invalid: false, costly: costly(cost) };
+      const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
+      return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)) + worth, invalid: false };
+    }
+    const drawn = site.length > 1;
+    if (!drawn && this.railFrom < 0) {
+      const ours = building.route(site) !== null;
+      this.hl.site = { cells: site, route: [], invalid: !ours };
+      return { text: ours ? S.work.toolHint.rail : S.work.notHere, invalid: !ours };
+    }
+    const route = building.route(drawn ? site : [this.railFrom, ...site]);
+    const laid = route && building.railway(route);
+    this.hl.site = { cells: route ? [] : site, route: route ?? [], invalid: !laid };
+    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false, costly: costly(laid.cost) };
+    if (route && route.length < 2) return { text: S.work.railFrom(name(route[0])), invalid: false };
+    return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
+  }
+
+  /** What these factories add to the score, if there is the time to build them. */
+  private worth({ cost, gain, ticks }: { cost: number; gain: number; ticks: number }): string {
+    if (gain <= 0) return S.work.unreached;
+    const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+    const counts = !this.store.static?.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
+    return S.work.yields(rounded) + counts;
   }
 
   // ---- Army orders ----
 
+  /** Starts or stops the operations of every picked corps, or of the selected organization. */
+  private run(start: boolean) {
+    for (const armyId of this.commanded()) {
+      const army = this.ordersOf(armyId);
+      if (!army || (start ? army.running || (!army.queue.length && !blocked(army)) : !army.running)) continue;
+      this.sendToArmy({ case: start ? "startOperations" : "stopOperations", value: { armyId } });
+    }
+  }
+
+  /** Sends what had to wait for the server to found a corps or a field army. */
+  private followUp() {
+    for (const { armyId, divisionIds } of this.plans.founded()) {
+      this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } });
+    }
+    for (const value of this.plans.grouped()) this.sendToArmy({ case: "attachCorps", value });
+  }
+
   private alertChanges() {
+    const queued = new Set<number>();
+    const dropped: string[] = [];
+    for (const d of this.store.divisions) {
+      if (!d.own) continue;
+      if (d.waypoints.length) queued.add(d.id);
+      else if (d.retreating && this.queued.has(d.id)) dropped.push(d.name);
+    }
+    this.queued = queued;
+    if (dropped.length) this.toasts.show(S.queueDropped(dropped), "error");
     for (const army of this.store.armies) {
       const previous = this.alerts.get(army.id);
       const failed = army.wait === Wait.FAILED;
@@ -227,6 +604,7 @@ export class Game {
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
     const army = plans.find((a) => a.id === this.army);
     if (!army) this.army = 0;
+    for (const id of this.picked) if (!plans.some((a) => a.id === id)) this.picked.delete(id);
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
     // A predecessor can finish during a brush stroke. Keep editing the same
     // mission wherever it moved, and drop the stroke if that mission vanished.
@@ -235,9 +613,10 @@ export class Game {
         (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT)) this.resetTool();
     this.hl.army = this.army;
     this.hl.armies = plans;
+    this.hl.picked = this.picked;
     this.armyBar.update(this.store, {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erase,
-      size: this.size, sector: this.sector, plans,
+      size: this.size, sector: this.sector, plans, picked: this.picked,
     });
     this.legend.replaceChildren();
     if (army) {
@@ -247,7 +626,7 @@ export class Game {
           const n = army.sectors.filter((s) => s.corps === corps.id).length;
           if (!n) continue;
           const label = el("span", "sector-key", this.legend, corps.name + " · " + S.cells(n));
-          label.style.setProperty("--army", armyColor(corps.id));
+          label.style.setProperty("--army", armyColor(this.store, corps.id));
         }
       } else if (army.queue.length) el("span", "current", this.legend, S.currentTarget);
       if (army.queue.length > 1) el("span", "next", this.legend, S.nextTarget);
@@ -255,8 +634,13 @@ export class Game {
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
     }
-    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
-    this.canvas.classList.toggle("drawing", this.tool !== null);
+    const economy = !army && !this.buildTool && this.hl.mode === "economy";
+    this.legend.classList.toggle("economy-legend", economy);
+    if (economy) {
+      for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
+    }
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
+    this.canvas.classList.toggle("drawing", this.tool !== null || this.buildTool !== null);
     this.showPreview();
     if (shown !== !this.armyBar.root.hidden) {
       this.fitted = null;
@@ -265,12 +649,63 @@ export class Game {
   }
 
   selectArmy(army: number) {
+    if (army && this.buildTool) this.setBuildTool(null);
     this.selected.clear();
     this.hl.province = -1;
     this.army = army;
+    this.picked.clear();
     this.sector = 0;
     this.updatePanel();
     this.setTool(null);
+  }
+
+  /** Ctrl+click on a corps card adds the corps to the picked ones, or takes it out. */
+  private pickCorps(id: number) {
+    const picked = new Set(this.picked);
+    if (!picked.size && this.ordersOf(this.army)?.field === false) picked.add(this.army);
+    if (!picked.delete(id)) picked.add(id);
+    const last = [...picked].at(-1) ?? 0;
+    this.selectArmy(picked.has(id) ? id : last);
+    if (picked.size > 1) for (const p of picked) this.picked.add(p);
+    this.updateArmies();
+  }
+
+  /** Makes a field army of the picked corps, or of the selected one. */
+  private group() {
+    const corps = [...(this.picked.size ? this.picked : [this.army])].sort((a, b) => a - b);
+    const [first, ...rest] = corps;
+    if (corps.some((id) => this.plans.creating(id))) return;
+    if (this.sendToArmy({ case: "createField", value: { armyId: first } }) && rest.length) {
+      this.plans.groupLater(first, rest);
+      this.updateArmies();
+    }
+  }
+
+  /** Puts the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
+  private assign(corps: number | "new") {
+    const divisionIds = [...this.selected].sort((a, b) => a - b);
+    if (!divisionIds.length) return;
+    const newCorps = corps === "new";
+    const sent = this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId: newCorps ? 0 : corps, newCorps } });
+    if (sent) this.updatePanel();
+  }
+
+  /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
+  private assignByNumber(n: number) {
+    if (!this.selected.size) return this.toasts.show(S.selectDivisionsFirst);
+    const corps = this.store.corps();
+    const known = corps.length + this.plans.founding();
+    const number = Math.min(n, known + 1); // corps are numbered in the order they are founded
+    if (number <= corps.length) this.assign(corps[number - 1].id);
+    else if (number > known) {
+      this.assign("new");
+      this.toasts.show(S.founds(number));
+    }
+    else {
+      this.plans.joinLater(number, [...this.selected]);
+      this.updatePanel();
+      this.updateArmies();
+    }
   }
 
   private resetTool() {
@@ -287,6 +722,12 @@ export class Game {
       this.toasts.show(S.needArmy);
       return;
     }
+    // Each corps would line up along the whole of the same front.
+    if (tool && this.picked.size > 1) {
+      this.toasts.show(S.groupFirst);
+      return;
+    }
+    if (tool && this.buildTool) this.setBuildTool(null);
     if (!tool || tool === "sector" || this.painting) this.resetTool();
     this.tool = tool;
     this.erase = false;
@@ -328,12 +769,12 @@ export class Game {
     return a ? this.plans.orders(a) : null;
   }
 
-  private sendToArmy(cmd: ArmyCommand) {
+  private sendToArmy(cmd: ArmyCommand): number {
     this.inputError?.remove();
     const seq = this.session.command(cmd);
     if (!seq) {
       this.toasts.show(S.conn.closed, "error");
-      return;
+      return 0;
     }
     if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
     if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
@@ -346,6 +787,21 @@ export class Game {
     }
     this.plans.sent(seq, cmd);
     this.updateArmies();
+    return seq;
+  }
+
+  /** The organizations that the keys and the map give orders to: the picked corps, or the selected one. */
+  private commanded(): number[] {
+    if (this.picked.size) return [...this.picked].sort((a, b) => a - b);
+    return this.army ? [this.army] : [];
+  }
+
+  /** Takes back every order of the picked corps, or of the selected organization. */
+  private cancelArmyOrders() {
+    const armies = this.commanded().map((id) => this.ordersOf(id)!);
+    const busy = armies.filter(independent);
+    for (const { id } of busy) this.sendToArmy({ case: "cancelOrders", value: { armyId: id } });
+    if (!busy.length && armies.length) this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", ")));
   }
 
   /**
@@ -374,7 +830,7 @@ export class Game {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest, applyTick: -1 });
+      this.pending.set(seq, { division: id, dest, append: false, applyTick: -1 });
       sent = true;
     }
     if (sent) {
@@ -453,6 +909,7 @@ export class Game {
 
   private resetStroke() {
     this.stroke = null;
+    this.site = null;
     this.strokeLast = null;
     this.hl.hover = -1;
     this.showPreview();
@@ -466,9 +923,13 @@ export class Game {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
     let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
-      : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
+      : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
     let invalid = false;
+    let costly = false;
     this.hl.stroke = null;
+    this.hl.site = null;
+    this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
+    if (this.buildTool) ({ text, invalid, costly = false } = this.buildPreview());
     if (this.tool && army && (hover >= 0 || this.stroke)) {
       if (this.tool === "sector") {
         const mission = army.queue[0];
@@ -495,6 +956,7 @@ export class Game {
       }
     }
     this.hint.classList.toggle("invalid", invalid);
+    this.hint.classList.toggle("costly", costly);
     if (this.hint.textContent !== text) this.hint.textContent = text;
     this.requestDraw();
   }
@@ -507,8 +969,9 @@ export class Game {
   }
 
   private updateChrome() {
-    this.topbar.update(this.store, this.conn);
+    this.topbar.update(this.store, this.conn, this.surrender > 0);
     this.lobby.update(this.store);
+    this.result.update(this.store);
     this.banner.hidden = !this.lost;
   }
 
@@ -517,6 +980,11 @@ export class Game {
     for (const [m, b] of this.modeButtons) {
       b.classList.toggle("active", m === mode);
       b.setAttribute("aria-pressed", String(m === mode));
+    }
+    if (mode !== "economy" && this.buildTool) this.setBuildTool(null);
+    if (this.store.joined) {
+      this.updateArmies(); // the legend
+      this.updateWorks();
     }
     this.requestDraw();
   }
@@ -531,13 +999,14 @@ export class Game {
       this.toasts.show(S.speedHostOnly);
       return;
     }
-    this.session.send({ case: "setSpeed", value: { speed } });
+    if (this.session.send({ case: "setSpeed", value: { speed } })) this.askedSpeed = speed;
   }
 
   // ---- Selection and orders ----
 
-  private click(p: Point, shift: boolean) {
+  private click(p: Point, add: boolean) {
     if (!this.geo) return;
+    this.raiseInto = 0;
     if (this.army && this.tool) {
       const province = this.geo.find(this.cam.toWorld(p));
       if (province < 0) return;
@@ -553,20 +1022,41 @@ export class Game {
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
       if (this.army) this.selectArmy(0);
-      if (!shift) {
+      if (!add) {
         this.selected.clear();
         this.selected.add(id);
       } else if (this.selected.has(id)) this.selected.delete(id);
       else this.selected.add(id);
       this.hl.province = -1;
+    } else if (hit && "overflow" in hit && add) {
+      return this.toggle(this.store.divisionsIn(hit.overflow).filter((d) => d.own).map((d) => d.id));
     } else if (hit && "overflow" in hit) {
       // A crowded province: its panel lists every division there.
       this.selected.clear();
       this.hl.province = hit.overflow;
     } else {
-      if (!shift) this.selected.clear();
-      this.hl.province = this.geo.find(this.cam.toWorld(p));
+      if (!add) this.selected.clear();
+      this.hl.province = this.selected.size ? -1 : this.geo.find(this.cam.toWorld(p));
     }
+    this.updatePanel();
+    this.showPreview();
+  }
+
+  /** Adds own divisions to the selection, or takes them out if all of them are in it. */
+  private toggle(ids: number[], keepList = false) {
+    const own = ids.filter((id) => this.store.division(id)?.own);
+    if (!own.length) return;
+    if (this.army) {
+      const { province } = this.hl;
+      this.selectArmy(0);
+      this.hl.province = province;
+    }
+    const all = own.every((id) => this.selected.has(id));
+    for (const id of own) {
+      if (all) this.selected.delete(id);
+      else this.selected.add(id);
+    }
+    if (!keepList) this.hl.province = -1;
     this.updatePanel();
     this.showPreview();
   }
@@ -585,23 +1075,26 @@ export class Game {
     this.selectArmy(0);
   }
 
-  /** Right-click replaces this organization's orders, preserving subordinate commands. */
-  private order(p: Point) {
+  /** Right-click replaces this organization's orders, preserving subordinate commands. With Shift it goes after them. */
+  private order(p: Point, append: boolean) {
     if (!this.geo || this.stroke) return;
+    if (this.buildTool) return this.setBuildTool(null);
     const dest = this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
-      this.sendToArmy({ case: "moveArmy", value: { armyId: this.army, destination: dest } });
+      for (const armyId of this.commanded()) {
+        this.sendToArmy({ case: "moveArmy", value: { armyId, destination: dest, append } });
+      }
       return;
     }
     for (const id of this.selected) {
-      const seq = this.session.move(id, dest);
+      const seq = this.session.move(id, dest, append);
       if (!seq) {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
-      this.pending.set(seq, { division: id, dest, applyTick: -1 });
+      this.pending.set(seq, { division: id, dest, append, applyTick: -1 });
     }
     this.syncPending();
     this.requestDraw();
@@ -612,16 +1105,41 @@ export class Game {
     if (r.status === CommandStatus.ACCEPTED) {
       if (p) p.applyTick = Number(r.applyTick);
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
+      this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
-    if (this.plans.rejected(r.clientSeq)) this.updateArmies();
+    const move = p ?? this.plans.command(r.clientSeq);
+    const queued = move && ("append" in move ? move.append : move.case === "moveArmy" && move.value.append);
+    if (this.store.building.rejected(r.clientSeq) || this.plans.rejected(r.clientSeq)) {
+      this.updateArmies();
+      this.updateWorks();
+      this.updatePanel();
+    }
     // Rejected on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();
     this.requestDraw();
     const name = p ? this.store.division(p.division)?.name : undefined;
-    const reason = S.reject[r.reason] ?? S.reject[0];
-    this.toasts.show(S.commandRejected(name ? `${name} — ${reason}` : reason), "error");
+    if (r.clientSeq === this.surrender) {
+      this.surrender = 0;
+      this.updateChrome();
+      if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
+    }
+    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS) : (S.reject[r.reason] ?? S.reject[0]);
+    if (!name) {
+      this.toasts.show(S.commandRejected(reason), "error");
+      return;
+    }
+    // An order to many divisions is refused one by one: say it once.
+    if (!this.refused.size) setTimeout(() => this.showRefused(), 60);
+    this.refused.set(reason, [...(this.refused.get(reason) ?? []), name]);
+  }
+
+  private showRefused() {
+    for (const [reason, names] of this.refused) {
+      this.toasts.show(S.commandRejected(S.rejectedDivisions([...new Set(names)], reason)), "error");
+    }
+    this.refused.clear();
   }
 
   private onServerError(e: ServerError) {
@@ -629,7 +1147,12 @@ export class Game {
   }
 
   private syncPending() {
-    this.hl.pending = [...new Set([...this.pending.values()].map((p) => p.dest))];
+    const moves = [...this.pending.values()];
+    this.hl.pending = moves;
+    // Only where a division will still go: a later order can take an earlier one back.
+    const stops = new Map(moves.map((m) => [m.division, this.store.division(m.division)]));
+    this.hl.rings = new Set([...stops.values()].flatMap((d) => (d ? stopsOf(this.store, d, moves) : []))
+      .filter((p) => moves.some((m) => m.dest === p)));
   }
 
   // ---- Keys ----
@@ -638,26 +1161,44 @@ export class Game {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     if (e.key === "Escape") {
-      if (this.tool) this.setTool(null);
+      if (this.buildTool && (this.site || this.railFrom >= 0)) {
+        if (this.site) this.resetStroke(); // only what is being drawn
+        else this.railFrom = -1;
+        this.showPreview();
+      } else if (this.buildTool) this.setBuildTool(null);
+      else if (this.tool) this.setTool(null);
       else this.clearSelection();
     } else if (tools[e.key.toLowerCase()]) {
       const tool = tools[e.key.toLowerCase()];
       this.setTool(this.tool === tool ? null : tool);
     } else if (e.key.toLowerCase() === "s") {
-      this.cancelDivisionOrders();
+      if (this.army) this.cancelArmyOrders();
+      else this.cancelDivisionOrders();
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });
-    } else if (e.key.length === 1 && e.key >= "1" && e.key <= "5") {
-      this.setSpeed(Number(e.key));
+    } else if (/^[1-9]$/.test(e.key)) {
+      const n = Number(e.key);
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault(); // the browser would change tabs
+        this.assignByNumber(n);
+        return;
+      }
+      const corps = this.store.corps()[n - 1];
+      if (corps) this.selectArmy(corps.id);
+      else this.toasts.show(S.noCorps(n));
+    } else if ("+=-_".includes(e.key) && status) {
+      const speed = (this.askedSpeed || status.speed) + ("+=".includes(e.key) ? 1 : -1);
+      if (!this.store.isHost || SPEEDS.includes(speed)) this.setSpeed(speed);
     }
   }
 
   // ---- Drawing ----
 
   private updatePanel() {
-    this.panel.update(this.store, this.selected, this.hl.province);
-    this.legend.hidden = !this.legend.childElementCount || !this.panel.root.hidden;
+    const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
+    this.panel.update(this.store, this.selected, this.hl.province, corps);
+    this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
   }
 
   private layout() {
@@ -677,8 +1218,10 @@ export class Game {
     const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
-    this.canvas.style.cursor =
-      this.tool && this.army
+    const { left, top } = this.canvas.getBoundingClientRect();
+    const notice = this.toasts.point(p ? left + p.x : -1, p ? top + p.y : -1);
+    this.canvas.style.cursor = notice ? "pointer"
+      : this.buildTool || (this.tool && this.army)
         ? "crosshair"
         : own || (hit && "overflow" in hit)
           ? "pointer"
@@ -740,9 +1283,11 @@ export class Game {
 
   destroy() {
     this.session.stop();
+    this.armyBar.dropDrag();
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.blink) clearTimeout(this.blink);
+    if (this.telling) clearTimeout(this.telling);
     this.root.remove();
     const w = window as unknown as { sandtable?: unknown };
     if (w.sandtable === this) delete w.sandtable;

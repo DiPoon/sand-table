@@ -20,6 +20,7 @@ fn coast_and_bridges_are_one_piece() {
             land: 800,
             factions: 2,
             spacing: Some(40),
+            symmetric: false,
         });
         let n = map.provinces.len();
         let coast = |p: usize| map.provinces[p].coast;

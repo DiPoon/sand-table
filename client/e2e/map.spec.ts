@@ -61,9 +61,9 @@ test("the final shared polygons match all land edges and meet the minimum border
     }
     const missing = [...edges].filter((k) => !land.has(k));
     const extra = [...land].filter((k) => !edges.has(k));
-    return { provinces: st.provinces.length, states: st.states.length, edges: edges.size, invalid, sides: [...sides], missing, extra };
+    return { provinces: st.provinces.length, edges: edges.size, invalid, sides: [...sides], missing, extra };
   });
-  console.log(`${r.provinces} provinces, ${r.states} states, ${r.edges} edges`);
+  console.log(`${r.provinces} provinces, ${r.edges} edges`);
   expect(r.provinces).toBeGreaterThan(1000);
   expect(r.invalid).toEqual([]);
   expect(r.sides).toEqual([]);
@@ -71,7 +71,7 @@ test("the final shared polygons match all land edges and meet the minimum border
   expect(r.extra).toEqual([]);
 });
 
-test("map modes switch and a province shows its state and victory points", async ({ page, request }) => {
+test("map modes switch and a province shows its facilities", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("mapper");
@@ -80,7 +80,7 @@ test("map modes switch and a province shows its state and victory points", async
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
 
-  for (const label of ["지형", "주", "정치"]) {
+  for (const label of ["지형", "경제", "정치"]) {
     const button = page.locator(".mapmodes button", { hasText: label });
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -112,8 +112,10 @@ test("map modes switch and a province shows its state and victory points", async
   }, capital);
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
-  await expect(page.locator(".panel")).toContainText("주");
-  await expect(page.locator(".panel")).toContainText("승점");
+  await expect(page.locator(".panel")).toContainText("보급 허브");
+  await expect(page.locator(".panel")).toContainText("생산 시설");
+  await expect(page.locator(".panel")).toContainText("1,500 / 6,000");
+  await expect(page.locator(".panel")).not.toContainText("승점"); // they decide nothing
   await expect(page.locator(".panel")).toContainText("의 수도");
 });
 
@@ -271,7 +273,7 @@ test("on a map too big for its window, zooming in still reaches cells big enough
   expect(cells.max).toBeGreaterThanOrEqual(150);
 });
 
-test("bordering states get clearly different colours", async ({ page, request }) => {
+test("bordering gathering zones get clearly different colours", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("cartographer");
@@ -280,15 +282,15 @@ test("bordering states get clearly different colours", async ({ page, request })
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   const r = await page.evaluate(() => {
     const g = (window as any).sandtable;
-    const st = g.store.static;
-    const hue = (id: number) => Number(/hsl\(([\d.]+)/.exec(g.renderer.stateFill(id))![1]);
+    const hue = (hub: number) => Number(/hsl\(([\d.]+)/.exec(g.renderer.zoneFill(g.store, hub))![1]);
+    const zone = (p: number) => g.store.provinces[p].own?.zone ?? -1;
     let pairs = 0;
     let least = 360;
     for (const b of g.geometry.borders) {
       if (b.q < 0) continue;
-      const s = st.provinces[b.p].state;
-      const t = st.provinces[b.q].state;
-      if (!s || !t || s === t) continue;
+      const s = zone(b.p);
+      const t = zone(b.q);
+      if (s < 0 || t < 0 || s === t) continue;
       pairs++;
       const d = Math.abs(hue(s) - hue(t)) % 360;
       least = Math.min(least, d, 360 - d);
@@ -299,51 +301,7 @@ test("bordering states get clearly different colours", async ({ page, request })
   expect(r.least).toBeGreaterThanOrEqual(40);
 });
 
-test("zoomed out on the state map, state names do not run into each other", async ({ page, request }) => {
-  const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
-  await page.getByLabel("이름").fill("namer");
-  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
-  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
-  await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
-  await page.locator(".mapmodes button", { hasText: "주" }).click();
-  const r = await page.evaluate(() => {
-    const g = (window as any).sandtable;
-    const st = g.store.static;
-    const names = new Set<string>(st.states.map((s: any) => s.name || s.key));
-    // The state names drawn over one frame of the whole map, with their boxes.
-    const proto = CanvasRenderingContext2D.prototype;
-    const fill = proto.fillText;
-    const drawn: { x: number; y: number; w: number; h: number }[] = [];
-    proto.fillText = function (t: string, x: number, y: number) {
-      if (names.has(t)) {
-        const size = Number(/(\d+)px/.exec(this.font)![1]);
-        drawn.push({ x, y, w: this.measureText(t).width, h: size });
-      }
-      return fill.call(this, t, x, y);
-    };
-    try {
-      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-    } finally {
-      proto.fillText = fill;
-    }
-    let crossing = 0;
-    for (let i = 0; i < drawn.length; i++) {
-      for (let j = i + 1; j < drawn.length; j++) {
-        const a = drawn[i];
-        const b = drawn[j];
-        if (Math.abs(a.x - b.x) * 2 < a.w + b.w && Math.abs(a.y - b.y) * 2 < a.h + b.h) crossing++;
-      }
-    }
-    return { cell: g.renderer.typical * g.cam.scale, states: st.states.length, drawn: drawn.length, crossing };
-  });
-  expect(r.cell).toBeLessThan(70); // the state names, not the province names
-  expect(r.drawn).toBeGreaterThan(r.states / 2);
-  expect(r.crossing).toBe(0);
-});
-
-test("rivers show along the front, and on the state map along state borders", async ({ page, request }) => {
+test("rivers show along the front", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("rafter");
@@ -412,19 +370,11 @@ test("rivers show along the front, and on the state map along state borders", as
     const smallBeside = shows(small, 60, 1.8, 2.6); // just outside the front's 3 px
     const smallFar = shows(small, 60, 3.5, 4.2);
     const largeFar = shows(front(borders(2, () => true)[0]), 60, 3.5, 4.2);
-    g.setMode("states");
-    // Between two states of one faction; the median of the longest few, as a
-    // state's colour may be as blue as a river.
-    const state = borders(1, (b) => st.provinces[b.p].state !== st.provinces[b.q].state && holder(b.p) === holder(b.q))
-      .slice(0, 5)
-      .map((b: any) => shows(b, 40, 1.1, 1.8)) // just outside the state border's 2 px
-      .sort((x: number, y: number) => x - y)[2];
-    return { smallBeside, smallFar, largeFar, state };
+    return { smallBeside, smallFar, largeFar };
   });
   expect(r.smallBeside).toBeGreaterThan(0.6);
   expect(r.largeFar).toBeGreaterThan(0.6); // a large river is wider
   expect(r.smallFar).toBeLessThan(0.2);
-  expect(r.state).toBeGreaterThan(0.6);
 });
 
 test("victory points read on the map", async ({ page, request }) => {
@@ -474,4 +424,23 @@ test("victory points read on the map", async ({ page, request }) => {
     // With its halo drawn first, at the same place.
     expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
   }
+  // They have no part in the economy, whose map has numbers of its own: it leaves them out.
+  const drawn = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const count = (mode: string) => {
+      const texts: string[] = [];
+      proto.fillText = function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
+        texts.push(t);
+        fillText.call(this, t, x, y);
+      };
+      g.renderer.draw(g.store, g.cam, { ...g.hl, mode }, performance.now());
+      proto.fillText = fillText;
+      return texts.filter((t) => t === "30").length; // the points of a capital
+    };
+    return { political: count("political"), economy: count("economy") };
+  });
+  expect(drawn.political).toBeGreaterThan(0);
+  expect(drawn.economy).toBe(0);
 });

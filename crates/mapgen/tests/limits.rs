@@ -8,7 +8,9 @@ use std::fs;
 
 use clap::Parser;
 use mapgen::cli::Args;
-use mapgen::{DEFAULT_SPACING, GenerateError, MAX_LAND, MIN_SPACING, Options, Rules, generate};
+use mapgen::{
+    DEFAULT_SPACING, GenerateError, MAX_LAND, MAX_SPACING, MIN_SPACING, Options, Rules, generate,
+};
 
 fn small() -> Options {
     Options {
@@ -45,10 +47,27 @@ fn bad_names_and_rules_are_refused() {
     let empty = Rules {
         move_cost: Default::default(),
         impassable: Default::default(),
-        supply_max_range: 240,
         unit_types: Default::default(),
+        levels: common::rules().levels,
     };
     assert!(generate(&small(), &empty).is_err());
+}
+
+/// 생성기가 놓는 레벨이 규칙의 표에 없으면 만들지 않는다. 만들면 서버가 그 맵을 거부한다.
+#[test]
+fn facility_levels_must_be_in_the_rules() {
+    let mut few_factories = common::rules();
+    few_factories.levels.factory = 9;
+    assert!(matches!(
+        generate(&small(), &few_factories),
+        Err(GenerateError::MissingLevel("factory_output", 10))
+    ));
+    let mut few_rails = common::rules();
+    few_rails.levels.rail = 1;
+    assert!(matches!(
+        generate(&small(), &few_rails),
+        Err(GenerateError::MissingLevel("rail_capacity", 2))
+    ));
 }
 
 #[test]
@@ -68,82 +87,42 @@ fn water_terrains_must_be_impassable() {
 #[test]
 fn spacing_limits() {
     let rules = common::rules();
-    let top = rules.max_spacing();
-    assert_eq!(top, 40, "supply.max_range 240 allows 40 km");
-    for spacing in [0, 1, MIN_SPACING - 1, top + 1, 1_001, 60_000] {
+    for spacing in [0, 1, MIN_SPACING - 1, MAX_SPACING + 1, 1_001, 60_000] {
         let options = Options {
             spacing: Some(spacing),
             ..small()
         };
         assert!(
-            matches!(
-                generate(&options, &rules),
-                Err(GenerateError::OutOfRange { .. })
-            ),
+            matches!(generate(&options, &rules), Err(GenerateError::OutOfRange)),
             "spacing {spacing} was accepted"
         );
     }
-    // 가장 넓은 간격도 서버가 읽는 맵이 되고, 허브는 소수다: 보급 거리가 프로빈스 몇 개를 넘는다.
-    let map = common::make(&Options {
-        seed: 4,
-        land: 200,
-        spacing: Some(top),
-        ..Options::default()
-    });
-    let world = common::load(&map);
-    let land = world
-        .provinces
-        .iter()
-        .filter(|p| !p.edges.is_empty())
-        .count();
-    let hubs = world.provinces.iter().filter(|p| p.hub).count();
-    assert!(
-        hubs <= land / 8,
-        "spacing {top} km: {hubs} hubs for {land} land provinces"
-    );
-}
-
-/// 간격을 정하지 않으면 40km, 규칙이 그보다 적게 허락하면 그만큼이다.
-#[test]
-fn default_spacing_follows_the_rules() {
-    assert_eq!(common::make(&small()).geometry.spacing, DEFAULT_SPACING);
-    let mut short = common::rules();
-    short.supply_max_range = 239; // 39.8km를 허락한다: 정수로 39
-    assert_eq!(short.max_spacing(), 39);
-    assert_eq!(generate(&small(), &short).unwrap().geometry.spacing, 39);
-    let error = generate(
-        &Options {
-            spacing: Some(DEFAULT_SPACING),
-            ..small()
-        },
-        &short,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("5 to 39 km"), "{error}");
-}
-
-/// 어떤 간격도 받을 수 없을 만큼 짧은 보급 거리는 그것이 까닭이라고 말한다.
-#[test]
-fn too_short_supply_range() {
-    let mut rules = common::rules();
-    rules.supply_max_range = 24; // 4km를 허락한다
-    for spacing in [None, Some(MIN_SPACING)] {
-        let error = generate(&Options { spacing, ..small() }, &rules).unwrap_err();
-        let text = error.to_string();
+    // 양 끝의 간격도 서버가 읽는 맵이 되고, 허브는 소수다. 간격이 좁아도 허브는 칸 수로 놓는다.
+    for spacing in [MIN_SPACING, MAX_SPACING] {
+        let map = common::make(&Options {
+            seed: 4,
+            land: 200,
+            spacing: Some(spacing),
+            ..Options::default()
+        });
+        let world = common::load(&map);
+        let land = world.provinces.iter().filter(|p| !p.edges.is_empty());
+        let land = land.count();
+        let hubs = world.provinces.iter().filter(|p| p.hub > 0).count();
         assert!(
-            text.contains("supply.max_range in rules.yaml (24 km) is too short"),
-            "{spacing:?}: {text}"
+            (land / 40..=land / 8).contains(&hubs),
+            "spacing {spacing} km: {hubs} hubs for {land} land provinces"
         );
     }
+    assert_eq!(common::make(&small()).geometry.spacing, DEFAULT_SPACING);
 }
 
-/// 육지가 너무 많으면 만들기 전에 거부한다. 그 한도의 맵은 서버가 읽는다: 주는 많아야
-/// 육지 ÷ 9(반올림)개, 자리는 간격²마다 많아야 1.16개라 맵의 넓이에 놓이는 자리는 육지의
+/// 육지가 너무 많으면 만들기 전에 거부한다. 그 한도의 맵은 서버가 읽는다: 자리는 간격²마다 많아야 1.16개라 맵의 넓이에 놓이는 자리는 육지의
 /// 세 배를 넘지 않는다.
 #[test]
 fn land_limit_fits_the_loader() {
     let most = usize::try_from(MAX_LAND).unwrap();
-    assert!((most + 4) / 9 <= data::MAX_STATES && 3 * most <= data::MAX_PROVINCES);
+    assert!(3 * most <= data::MAX_PROVINCES);
     let error = generate(
         &Options {
             land: MAX_LAND + 1,
@@ -212,10 +191,9 @@ fn rules_are_read_like_the_server() {
     };
     // 서버가 거부하므로 생성기도 거부한다.
     let refused = [
-        ("max_range: 240", "max_range: 80"), // full_range보다 길어야 한다
-        ("max_range: 240", "max_range: 1000001"),
-        ("max_range: 240", "max_range: 250.5"), // 정수 자리의 소수
-        ("full_range: 80", "full_range: -1"),
+        ("repair_cost: 1000", "repair_cost: 0"),
+        ("repair_cost: 1000", "repair_cost: 250.5"), // 정수 자리의 소수
+        ("hub_storage:    [2000,", "hub_storage: [20000,"), // 레벨이 오르면 줄지 않는다
         ("move_cost: 1000,", "move_cost: 0,"),
         ("move_cost: 1000,", "move_cost: 100001,"),
         // 평지가 둘, 둘째가 더 비싸다: 생성기가 어느 쪽 비용으로 허브를 놓을지 모른다.
@@ -223,7 +201,7 @@ fn rules_are_read_like_the_server() {
             "move_cost: 1000,",
             "move_cost: 1000, defense_bonus: 0, combat_width: 80}\n  - {id: plains, name: Plains, move_cost: 3000,",
         ),
-        ("max_range: 240", "max_range: 240\n  railway_bonus: 2"), // 서버가 모르는 필드
+        ("repair_cost: 1000", "repair_cost: 1000\n  railway_bonus: 2"), // 서버가 모르는 필드
         (
             "defense_bonus: 150, combat_width: 70}",
             "defense_bonus: 150, combat_width: 0}",
@@ -244,9 +222,8 @@ fn rules_are_read_like_the_server() {
         );
     }
     // 서버가 받으면 같은 수치를 읽는다.
-    let (server, generator) = both("max_range: 240", "max_range: 250");
+    let (server, generator) = both("move_cost: 1500,", "move_cost: 1600,");
     let (world, rules) = (server.unwrap(), generator.unwrap());
-    assert_eq!(rules.supply_max_range, world.rules.supply_max_range);
     for terrain in world.terrains.iter().filter(|t| t.passable) {
         assert_eq!(
             rules.move_cost[&terrain.key], terrain.move_cost,

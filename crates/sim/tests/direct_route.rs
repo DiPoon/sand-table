@@ -28,7 +28,6 @@ fn board() -> World {
     let mut world = grid(3, 3, 2, 0);
     world.initial_control.fill(Some(side(0)));
     world.initial_control[GAP.index()] = Some(side(1));
-    world.rules.attrition = 0;
     world.rules.operations.order_delay = 0;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     add_division(&mut world, 0, START.index(), Some(A));
@@ -182,7 +181,7 @@ fn repeating_the_order_finds_the_route_again() {
 fn an_encircled_division_waits_and_then_breaks_out() {
     for supplied in [true, false] {
         let mut world = board();
-        world.provinces[START.index()].hub = supplied;
+        world.provinces[START.index()].hub = u8::from(supplied);
         world.initial_control[3] = Some(side(1));
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(1);

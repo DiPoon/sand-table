@@ -4,6 +4,7 @@
 //! 기준 자료(`testdata/reference/`)를 러스트 엔진이 같은 바이트로 다시 쓸 수 있다
 //! ([`reference`]).
 
+pub mod allocation;
 pub mod reference;
 
 use alloc::format;
@@ -14,11 +15,12 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
-    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
 };
 
-/// 샘플 데이터의 규칙 상수(rules.md §8).
+/// 규칙 검사와 기준 격자가 쓰는 상수. `data/rules.yaml`의 첫 값이고, 데이터의 밸런스를 고쳐도
+/// 따라 바꾸지 않는다: 검사가 보는 것은 식이지 수치가 아니다.
 pub fn sample_rules() -> Rules {
     Rules {
         roll_min: 800,
@@ -26,15 +28,33 @@ pub fn sample_rules() -> Rules {
         org_damage: 1000,
         strength_damage: 400,
         max_reduction: 800,
-        min_supply_effect: 400,
         extra_direction_width: 500,
         min_advance_org: 250,
-        supply_full_range: 80,
-        supply_max_range: 240,
-        attrition: 20,
-        reinforce_rate: 100,
         vision_range: 1,
         operations: sample_operations(),
+        economy: sample_economy(),
+    }
+}
+
+/// 경제의 상수. [`sample_rules`]처럼 첫 값에 머문다.
+pub fn sample_economy() -> EconomyRules {
+    let levels = |count: i64, each: i64| (1..=count).map(|n| n * each * PRODUCT).collect();
+    let build = |count, each: i64, pace: i64| BuildRules {
+        cost: alloc::vec![each * PRODUCT; count],
+        pace: pace * PRODUCT,
+    };
+    let by_hops = Vec::from([1000, 1000, 1000, 750, 500, 250]);
+    EconomyRules {
+        gathering: by_hops.clone(),
+        delivery: by_hops,
+        factory_output: levels(10, 3),
+        hub_storage: levels(5, 3000),
+        hub_throughput: levels(5, 160),
+        rail_capacity: levels(5, 60),
+        repair_cost: PRODUCT,
+        factory_build: build(10, 1800, 30),
+        hub_build: build(5, 3000, 40),
+        rail_build: build(5, 500, 20),
     }
 }
 
@@ -64,13 +84,12 @@ pub fn sample_operations() -> OperationRules {
     }
 }
 
-/// 예비 병력이 없는 진영. 증원을 받지 못한다.
+/// 수도가 없는 진영.
 pub fn faction(key: String, name: String) -> Faction {
     Faction {
         key,
         name,
         capital: None,
-        reserve: 0,
     }
 }
 
@@ -78,7 +97,7 @@ pub fn faction(key: String, name: String) -> Faction {
 pub fn armor() -> UnitType {
     UnitType {
         key: String::from("armor"),
-        name: String::from("Armor"),
+        name: String::from("Armored"),
         max_strength: 6000,
         max_org: 800,
         attack: 110,
@@ -87,6 +106,8 @@ pub fn armor() -> UnitType {
         org_recovery: 8,
         width: 20,
         reinforce_chance: 40,
+        raise_cost: 11500 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -103,6 +124,8 @@ pub fn breakthrough() -> UnitType {
         org_recovery: 5,
         width: 20,
         reinforce_chance: 20,
+        raise_cost: 14500 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -119,6 +142,8 @@ pub fn infantry() -> UnitType {
         org_recovery: 10,
         width: 20,
         reinforce_chance: 20,
+        raise_cost: 13000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     }
 }
 
@@ -142,9 +167,9 @@ pub fn province(key: String) -> Province {
         terrain: TerrainId(0),
         x: 0,
         y: 0,
-        hub: false,
+        hub: 0,
+        factory: 0,
         coast: false,
-        region: None,
         victory_points: 0,
         edges: Vec::new(),
     }
@@ -160,7 +185,8 @@ pub fn edge(to: usize) -> Edge {
     }
 }
 
-/// 평지와 보병 하나뿐이고 프로빈스와 진영이 없는 세계. 테스트가 이것을 고쳐 쓴다.
+/// 평지와 보병 하나뿐이고 프로빈스와 진영이 없는 세계. 허브의 처음 재고도 0이라, 허브를 놓아도
+/// 병력은 채워지지 않는다. 테스트가 이것을 고쳐 쓴다.
 pub fn empty_world(scenario: &str) -> World {
     World {
         scenario: String::from(scenario),
@@ -169,20 +195,23 @@ pub fn empty_world(scenario: &str) -> World {
         unit_types: Vec::from([infantry()]),
         provinces: Vec::new(),
         geometry: None,
-        regions: Vec::new(),
         factions: Vec::new(),
         initial_control: Vec::new(),
         initial_divisions: Vec::new(),
         commanders: Vec::new(),
         armies: Vec::new(),
+        initial_stock: 0,
+        time_limit: None,
     }
 }
 
 /// `width × height` 격자. 프로빈스는 40km 간격의 평지이고, 세로 띠로 진영마다 나눈다.
 /// 둘레의 칸이 해안(지도의 끝)이다.
-/// 진영마다 띠의 프로빈스 7개에 하나꼴로 보급 허브를 두고, 사단을 띠에 고루 놓는다.
+/// 진영마다 띠의 프로빈스 7개에 하나꼴로 보급 허브를, 5개에 하나꼴로 생산 시설을 두고, 가로줄
+/// 둘에 하나와 띠의 첫 세로줄에 철도를 놓고, 사단을 띠에 고루 놓는다.
 pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction: usize) -> World {
     let mut world = empty_world(&format!("grid-{width}x{height}"));
+    world.initial_stock = 500;
     world.factions = (1..=factions)
         .map(|f| faction(format!("f{f}"), format!("Faction {f}")))
         .collect();
@@ -220,7 +249,24 @@ pub fn grid(width: usize, height: usize, factions: usize, divisions_per_faction:
     }
     for (f, provinces) in owned.iter().enumerate() {
         for &p in provinces.iter().step_by(7) {
-            world.provinces[p].hub = true;
+            world.provinces[p].hub = 1;
+        }
+        for (n, &p) in provinces.iter().step_by(5).enumerate() {
+            world.provinces[p].factory = u8::try_from(n % 3 + 1).expect("작다");
+        }
+        // 철도의 레벨은 번호에 따라 1과 2가 섞인다.
+        for &p in provinces {
+            let first_column =
+                p % width == 0 || world.initial_control[p - 1] != world.initial_control[p];
+            let below = p + width;
+            if first_column && below < world.provinces.len() {
+                add_rail(&mut world, p, below, 1);
+            }
+            let right = p + 1;
+            let along = (p / width).is_multiple_of(2) && right % width != 0;
+            if along && world.initial_control[p] == world.initial_control[right] {
+                add_rail(&mut world, p, right, u8::try_from(p % 2 + 1).expect("작다"));
+            }
         }
         for i in 0..divisions_per_faction {
             world.initial_divisions.push(InitialDivision {
@@ -256,6 +302,8 @@ pub fn mixed_grid() -> World {
         org_recovery: 9,
         width: 50,
         reinforce_chance: 300,
+        raise_cost: 12000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     });
     world.unit_types.push(UnitType {
         key: String::from("light"),
@@ -268,11 +316,41 @@ pub fn mixed_grid() -> World {
         org_recovery: 12,
         width: 10,
         reinforce_chance: 500,
+        raise_cost: 6000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
     });
     for (i, division) in world.initial_divisions.iter_mut().enumerate() {
         division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));
     }
     world
+}
+
+/// 생산 시설과 처음 재고를 없앤다. 병력이 채워지지 않으므로 전투의 피해만 볼 수 있다. 허브는
+/// 그대로라 조직력은 회복한다.
+pub fn without_products(world: &mut World) {
+    world.initial_stock = 0;
+    for province in &mut world.provinces {
+        province.factory = 0;
+    }
+}
+
+/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 다른 땅을 모두 잃어도 판이
+/// 끝나지 않는다(rules.md §10).
+pub fn add_island(world: &mut World, faction: usize) {
+    world.provinces.push(province(String::from("island")));
+    world
+        .initial_control
+        .push(Some(FactionId::from_index(faction)));
+}
+
+/// 이웃한 두 프로빈스 사이에 철도를 놓는다.
+pub fn add_rail(world: &mut World, a: usize, b: usize, level: u8) {
+    for (from, to) in [(a, b), (b, a)] {
+        let to = ProvinceId::from_index(to);
+        let edges = &mut world.provinces[from].edges;
+        let edge = edges.iter_mut().find(|e| e.to == to).expect("이웃이다");
+        edge.rail = Some(level);
+    }
 }
 
 /// 진영(칸 번호 `faction`)에 지휘관 없는 군을 하나 더하고 그 번호를 돌려준다.

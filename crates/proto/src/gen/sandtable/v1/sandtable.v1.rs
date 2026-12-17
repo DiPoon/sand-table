@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -21,6 +21,8 @@ pub mod client_message {
         SetPause(super::SetPause),
         #[prost(message, tag="5")]
         SetSpeed(super::SetSpeed),
+        #[prost(message, tag="6")]
+        Rematch(super::Rematch),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -42,7 +44,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
+    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -73,6 +75,24 @@ pub mod command {
         AttachCorps(super::AttachCorps),
         #[prost(message, tag="25")]
         AssignSector(super::AssignSector),
+        #[prost(message, tag="26")]
+        AssignDivisions(super::AssignDivisions),
+        #[prost(message, tag="27")]
+        Build(super::Build),
+        #[prost(message, tag="28")]
+        BuildRail(super::BuildRail),
+        #[prost(message, tag="29")]
+        Raise(super::Raise),
+        #[prost(message, tag="30")]
+        PauseWorks(super::PauseWorks),
+        #[prost(message, tag="31")]
+        CancelWorks(super::CancelWorks),
+        #[prost(message, tag="32")]
+        Prioritize(super::Prioritize),
+        #[prost(message, tag="33")]
+        ResetPriority(super::ResetPriority),
+        #[prost(message, tag="34")]
+        Surrender(super::Surrender),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -82,6 +102,9 @@ pub struct MoveDivision {
     /// province ID
     #[prost(uint32, tag="2")]
     pub destination: u32,
+    /// go there after the orders already given, instead of replacing them
+    #[prost(bool, tag="3")]
+    pub append: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Task {
@@ -117,6 +140,9 @@ pub struct MoveArmy {
     pub army_id: u32,
     #[prost(uint32, tag="2")]
     pub destination: u32,
+    /// as in MoveDivision
+    #[prost(bool, tag="3")]
+    pub append: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateField {
@@ -150,6 +176,91 @@ pub struct AssignSector {
     /// 0 to restore automatic assignment
     #[prost(uint32, tag="3")]
     pub corps: u32,
+}
+/// Change the corps of divisions. IDs that are not living divisions of the player are skipped.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignDivisions {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// corps to join, 0 = none
+    #[prost(uint32, tag="2")]
+    pub army_id: u32,
+    /// found a corps for them instead; army_id must be 0
+    #[prost(bool, tag="3")]
+    pub new_corps: bool,
+}
+/// Build or extend a facility up to a level in each of the provinces. Those the
+/// player does not control are skipped.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Build {
+    #[prost(enumeration="Facility", tag="1")]
+    pub facility: i32,
+    #[prost(uint32, repeated, tag="2")]
+    pub provinces: ::prost::alloc::vec::Vec<u32>,
+    #[prost(uint32, tag="3")]
+    pub level: u32,
+}
+/// Lay or extend a railway up to a level along neighbouring provinces.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BuildRail {
+    #[prost(uint32, repeated, tag="1")]
+    pub route: ::prost::alloc::vec::Vec<u32>,
+    #[prost(uint32, tag="2")]
+    pub level: u32,
+}
+/// Raise divisions in a province with an operating hub of the player.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Raise {
+    #[prost(uint32, tag="1")]
+    pub province: u32,
+    #[prost(uint32, tag="2")]
+    pub unit_type: u32,
+    /// corps they join, 0 = none
+    #[prost(uint32, tag="3")]
+    pub army_id: u32,
+    #[prost(uint32, tag="4")]
+    pub count: u32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PauseWorks {
+    #[prost(uint32, repeated, tag="1")]
+    pub work_ids: ::prost::alloc::vec::Vec<u32>,
+    #[prost(bool, tag="2")]
+    pub paused: bool,
+}
+/// What was spent on a facility stays in it, what was spent on a division is lost.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelWorks {
+    #[prost(uint32, repeated, tag="1")]
+    pub work_ids: ::prost::alloc::vec::Vec<u32>,
+}
+/// A place in the order in which products are handed out: a whole class, or
+/// something the player gave a place of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Claimant {
+    #[prost(enumeration="ClaimantKind", tag="1")]
+    pub kind: i32,
+    /// of the army, division or work
+    #[prost(uint32, tag="2")]
+    pub id: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Prioritize {
+    #[prost(message, optional, tag="1")]
+    pub who: ::core::option::Option<Claimant>,
+    /// absent = last
+    #[prost(message, optional, tag="2")]
+    pub before: ::core::option::Option<Claimant>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResetPriority {
+    /// absent = everything back to automatic
+    #[prost(message, optional, tag="1")]
+    pub who: ::core::option::Option<Claimant>,
+}
+/// Give up the match for good.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Surrender {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QueueOrder {
@@ -193,6 +304,11 @@ pub struct SetSpeed {
     #[prost(uint32, tag="1")]
     pub speed: u32,
 }
+/// Open a new match of the same scenario once this one has ended. Host only.
+/// Everybody gets a new Welcome and Snapshot on the same connection.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Rematch {
+}
 // ---- Server to client ----
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -228,9 +344,12 @@ pub struct Welcome {
     pub r#static: ::core::option::Option<StaticData>,
     #[prost(message, optional, tag="4")]
     pub status: ::core::option::Option<MatchStatus>,
-    /// Own accepted army orders for the next tick, in receipt order. No client_seq.
+    /// Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
     #[prost(message, repeated, tag="5")]
     pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
+    /// opaque; another value = another match (a rematch), not the same one sent again
+    #[prost(string, tag="6")]
+    pub match_key: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaticData {
@@ -250,9 +369,6 @@ pub struct StaticData {
     /// faction ID = index + 1
     #[prost(message, repeated, tag="6")]
     pub factions: ::prost::alloc::vec::Vec<Faction>,
-    /// state ID = index + 1; 0 = none
-    #[prost(message, repeated, tag="7")]
-    pub states: ::prost::alloc::vec::Vec<State>,
     /// commander ID = index + 1; 0 = none
     #[prost(message, repeated, tag="8")]
     pub commanders: ::prost::alloc::vec::Vec<Commander>,
@@ -262,6 +378,40 @@ pub struct StaticData {
     /// present for maps with authoritative polygons
     #[prost(message, optional, tag="10")]
     pub geometry: ::core::option::Option<MapGeometry>,
+    #[prost(message, optional, tag="11")]
+    pub economy: ::core::option::Option<EconomyRules>,
+    /// the match ends with this tick, 0 = no limit
+    #[prost(uint64, tag="12")]
+    pub time_limit: u64,
+}
+/// What the levels of facilities are worth. Index = level - 1. Amounts are per
+/// tick unless noted, in thousandths of a product, as are all product amounts.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EconomyRules {
+    #[prost(int64, repeated, tag="1")]
+    pub factory_output: ::prost::alloc::vec::Vec<i64>,
+    /// not per tick
+    #[prost(int64, repeated, tag="2")]
+    pub hub_storage: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int64, repeated, tag="3")]
+    pub hub_throughput: ::prost::alloc::vec::Vec<i64>,
+    /// shared by both directions
+    #[prost(int64, repeated, tag="4")]
+    pub rail_capacity: ::prost::alloc::vec::Vec<i64>,
+    /// What it takes to reach each level from the one below, and the most that one
+    /// site takes in a tick. A railway takes this for each edge.
+    #[prost(int64, repeated, tag="5")]
+    pub factory_cost: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int64, tag="6")]
+    pub factory_pace: i64,
+    #[prost(int64, repeated, tag="7")]
+    pub hub_cost: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int64, tag="8")]
+    pub hub_pace: i64,
+    #[prost(int64, repeated, tag="9")]
+    pub rail_cost: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int64, tag="10")]
+    pub rail_pace: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Point {
@@ -334,6 +484,12 @@ pub struct UnitType {
     pub width: i64,
     #[prost(int64, tag="10")]
     pub reinforce_chance: i64,
+    /// thousandths of a product
+    #[prost(int64, tag="11")]
+    pub raise_cost: i64,
+    /// the most it takes in a tick
+    #[prost(int64, tag="12")]
+    pub raise_pace: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Province {
@@ -347,12 +503,6 @@ pub struct Province {
     pub x: i32,
     #[prost(int32, tag="5")]
     pub y: i32,
-    /// supply hub
-    #[prost(bool, tag="6")]
-    pub hub: bool,
-    /// state ID, 0 = none
-    #[prost(uint32, tag="7")]
-    pub state: u32,
     /// victory points
     #[prost(int32, tag="8")]
     pub vp: i32,
@@ -374,27 +524,6 @@ pub struct Edge {
     /// along the shared border: 0 = none, 1 = small, 2 = large
     #[prost(uint32, tag="4")]
     pub river: u32,
-    /// railway level, 0 = none
-    #[prost(uint32, tag="5")]
-    pub rail: u32,
-}
-/// A group of provinces with the industry and population of an area.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct State {
-    #[prost(string, tag="1")]
-    pub key: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub name: ::prost::alloc::string::String,
-    /// province ID
-    #[prost(uint32, tag="3")]
-    pub capital: u32,
-    #[prost(int64, tag="4")]
-    pub manpower: i64,
-    /// military factories
-    #[prost(int32, tag="5")]
-    pub factories: i32,
-    #[prost(int32, tag="6")]
-    pub infrastructure: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Faction {
@@ -418,6 +547,60 @@ pub struct ProvinceView {
     /// only meaningful when visible
     #[prost(bool, tag="4")]
     pub in_battle: bool,
+    /// level, public; 0 = none
+    #[prost(uint32, tag="5")]
+    pub factory: u32,
+    /// level, public; 0 = none
+    #[prost(uint32, tag="6")]
+    pub hub: u32,
+    /// only for provinces the viewer's faction controls
+    #[prost(message, optional, tag="7")]
+    pub own: ::core::option::Option<OwnProvince>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OwnProvince {
+    /// in the hub, thousandths of a product
+    #[prost(int64, tag="1")]
+    pub stock: i64,
+    /// throughput the hub used in the last tick
+    #[prost(int64, tag="2")]
+    pub load: i64,
+    /// The hub that gathers what this province makes. Absent when none does, so
+    /// province 0 is not mistaken for "none".
+    #[prost(uint32, optional, tag="3")]
+    pub zone: ::core::option::Option<u32>,
+    /// permille of its output that arrives there
+    #[prost(int32, tag="4")]
+    pub gathering: i32,
+    /// permille; the best efficiency a division here is supplied with, 0 = none
+    #[prost(int32, tag="5")]
+    pub delivery: i32,
+    /// permille; the same for a division one step further out, 0 = supplies end here
+    #[prost(int32, tag="8")]
+    pub beyond: i32,
+    /// spent so far on the next level
+    #[prost(int64, tag="6")]
+    pub factory_work: i64,
+    #[prost(int64, tag="7")]
+    pub hub_work: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RailView {
+    /// a < b
+    #[prost(uint32, tag="1")]
+    pub a: u32,
+    #[prost(uint32, tag="2")]
+    pub b: u32,
+    /// public; 0 while the first level is under construction
+    #[prost(uint32, tag="3")]
+    pub level: u32,
+    /// Carried from a to b in the last tick, negative the other way. Present only
+    /// while the viewer's faction controls both ends.
+    #[prost(int64, optional, tag="4")]
+    pub flow: ::core::option::Option<i64>,
+    /// spent so far on the next level, present like flow
+    #[prost(int64, optional, tag="5")]
+    pub work: ::core::option::Option<i64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionView {
@@ -444,6 +627,7 @@ pub struct DivisionView {
     pub path: ::prost::alloc::vec::Vec<u32>,
     #[prost(int64, tag="11")]
     pub progress: i64,
+    /// permille; the best delivery efficiency it is within reach of
     #[prost(int32, tag="12")]
     pub supply: i32,
     /// army ID, 0 = none
@@ -463,6 +647,14 @@ pub struct DivisionView {
     /// control. Absent at home, so province 0 is not mistaken for "none".
     #[prost(uint32, optional, tag="19")]
     pub entered_from: ::core::option::Option<u32>,
+    #[prost(enumeration="Shortage", tag="20")]
+    pub shortage: i32,
+    /// provinces to go to, in turn, after the end of the path
+    #[prost(uint32, repeated, tag="21")]
+    pub waypoints: ::prost::alloc::vec::Vec<u32>,
+    /// products in the last tick, thousandths
+    #[prost(int64, tag="22")]
+    pub received: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {
@@ -531,6 +723,9 @@ pub struct ArmyView {
     /// one per queue entry in the same order
     #[prost(uint64, repeated, tag="24")]
     pub order_ids: ::prost::alloc::vec::Vec<u64>,
+    /// provinces to go to, in turn, after the destination
+    #[prost(uint32, repeated, tag="25")]
+    pub waypoints: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -545,13 +740,75 @@ pub struct Snapshot {
     /// always set
     #[prost(message, optional, tag="5")]
     pub faction: ::core::option::Option<FactionView>,
+    #[prost(message, repeated, tag="6")]
+    pub rails: ::prost::alloc::vec::Vec<RailView>,
+    /// What every faction gathers now, per tick in thousandths of a product, in the order of their
+    /// IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+    #[prost(int64, repeated, tag="7")]
+    pub scores: ::prost::alloc::vec::Vec<i64>,
 }
-/// The viewer's own faction: its reserve, the strength it refills its divisions
-/// from once a day. Other factions' are never sent.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+/// The books of the viewer's own faction for the last tick, in thousandths of a
+/// product. Other factions' are never sent.
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct FactionView {
-    #[prost(int64, tag="1")]
-    pub reserve: i64,
+    /// what its factories would make with all of them running
+    #[prost(int64, tag="2")]
+    pub potential: i64,
+    /// what arrived at its hubs
+    #[prost(int64, tag="3")]
+    pub gathered: i64,
+    /// spent on the strength of divisions
+    #[prost(int64, tag="4")]
+    pub repaired: i64,
+    /// lost for want of storage
+    #[prost(int64, tag="5")]
+    pub wasted: i64,
+    /// spent on facilities
+    #[prost(int64, tag="6")]
+    pub built: i64,
+    /// spent on new divisions
+    #[prost(int64, tag="7")]
+    pub mustered: i64,
+    /// in the order of their IDs
+    #[prost(message, repeated, tag="8")]
+    pub works: ::prost::alloc::vec::Vec<Work>,
+    /// who is supplied first; empty = automatic
+    #[prost(message, repeated, tag="9")]
+    pub order: ::prost::alloc::vec::Vec<Claimant>,
+}
+/// A facility being built or a division being raised. What has been spent on a
+/// facility is in its province or railway.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Work {
+    /// counted within the faction
+    #[prost(uint32, tag="1")]
+    pub id: u32,
+    #[prost(enumeration="WorkKind", tag="2")]
+    pub kind: i32,
+    #[prost(uint32, tag="3")]
+    pub province: u32,
+    /// the other end of a railway
+    #[prost(uint32, tag="4")]
+    pub other: u32,
+    /// to build up to
+    #[prost(uint32, tag="5")]
+    pub level: u32,
+    #[prost(uint32, tag="6")]
+    pub unit_type: u32,
+    /// corps the division joins, 0 = none
+    #[prost(uint32, tag="7")]
+    pub army: u32,
+    /// spent on the division
+    #[prost(int64, tag="8")]
+    pub progress: i64,
+    #[prost(bool, tag="9")]
+    pub paused: bool,
+    /// in the last tick
+    #[prost(int64, tag="10")]
+    pub received: i64,
+    /// why it did not get all it could take
+    #[prost(enumeration="Shortage", tag="11")]
+    pub shortage: i32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovedDivision {
@@ -578,6 +835,12 @@ pub struct Delta {
     /// only when it changed; missing means unchanged
     #[prost(message, optional, tag="6")]
     pub faction: ::core::option::Option<FactionView>,
+    /// new or changed records; level 0 without work = nothing to see there any more
+    #[prost(message, repeated, tag="7")]
+    pub rails: ::prost::alloc::vec::Vec<RailView>,
+    /// only when one changed; empty means unchanged
+    #[prost(int64, repeated, tag="8")]
+    pub scores: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {
@@ -612,6 +875,40 @@ pub struct MatchStatus {
     pub host_faction: u32,
     #[prost(message, repeated, tag="6")]
     pub players: ::prost::alloc::vec::Vec<Player>,
+    /// factions out of the match, public
+    #[prost(message, repeated, tag="7")]
+    pub defeats: ::prost::alloc::vec::Vec<Defeat>,
+    /// only once it has ended
+    #[prost(message, optional, tag="8")]
+    pub result: ::core::option::Option<MatchResult>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Defeat {
+    #[prost(uint32, tag="1")]
+    pub faction_id: u32,
+    #[prost(enumeration="DefeatCause", tag="2")]
+    pub cause: i32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MatchResult {
+    /// faction ID, 0 = draw
+    #[prost(uint32, tag="1")]
+    pub winner: u32,
+    /// in the order of their IDs
+    #[prost(message, repeated, tag="2")]
+    pub factions: ::prost::alloc::vec::Vec<FactionResult>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FactionResult {
+    #[prost(uint32, tag="1")]
+    pub faction_id: u32,
+    /// per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
+    /// faction: what its remaining land would gather
+    #[prost(int64, tag="2")]
+    pub gathered: i64,
+    /// divisions destroyed
+    #[prost(uint32, tag="3")]
+    pub lost: u32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Error {
@@ -651,6 +948,135 @@ impl TaskKind {
             "TASK_KIND_FRONT" => Some(Self::Front),
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Facility {
+    Unspecified = 0,
+    Factory = 1,
+    Hub = 2,
+}
+impl Facility {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FACILITY_UNSPECIFIED",
+            Self::Factory => "FACILITY_FACTORY",
+            Self::Hub => "FACILITY_HUB",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FACILITY_UNSPECIFIED" => Some(Self::Unspecified),
+            "FACILITY_FACTORY" => Some(Self::Factory),
+            "FACILITY_HUB" => Some(Self::Hub),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ClaimantKind {
+    Unspecified = 0,
+    /// divisions in battle
+    Fighting = 1,
+    /// the other divisions
+    Resting = 2,
+    Raising = 3,
+    Hubs = 4,
+    Rails = 5,
+    Factories = 6,
+    Army = 7,
+    Division = 8,
+    Work = 9,
+}
+impl ClaimantKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "CLAIMANT_KIND_UNSPECIFIED",
+            Self::Fighting => "CLAIMANT_KIND_FIGHTING",
+            Self::Resting => "CLAIMANT_KIND_RESTING",
+            Self::Raising => "CLAIMANT_KIND_RAISING",
+            Self::Hubs => "CLAIMANT_KIND_HUBS",
+            Self::Rails => "CLAIMANT_KIND_RAILS",
+            Self::Factories => "CLAIMANT_KIND_FACTORIES",
+            Self::Army => "CLAIMANT_KIND_ARMY",
+            Self::Division => "CLAIMANT_KIND_DIVISION",
+            Self::Work => "CLAIMANT_KIND_WORK",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CLAIMANT_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "CLAIMANT_KIND_FIGHTING" => Some(Self::Fighting),
+            "CLAIMANT_KIND_RESTING" => Some(Self::Resting),
+            "CLAIMANT_KIND_RAISING" => Some(Self::Raising),
+            "CLAIMANT_KIND_HUBS" => Some(Self::Hubs),
+            "CLAIMANT_KIND_RAILS" => Some(Self::Rails),
+            "CLAIMANT_KIND_FACTORIES" => Some(Self::Factories),
+            "CLAIMANT_KIND_ARMY" => Some(Self::Army),
+            "CLAIMANT_KIND_DIVISION" => Some(Self::Division),
+            "CLAIMANT_KIND_WORK" => Some(Self::Work),
+            _ => None,
+        }
+    }
+}
+/// Why a division did not get all the products it needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Shortage {
+    Unspecified = 0,
+    /// no operating hub within reach: neither strength nor organization recovers
+    NoHub = 1,
+    /// the same, but only because of a battle at the hub or on the way
+    Severed = 2,
+    /// the hubs within reach, and those joined to them by rail, are empty
+    Stock = 3,
+    /// the hubs within reach cannot deliver more
+    Throughput = 4,
+    /// other hubs have stock, but the railways cannot carry more
+    Rail = 5,
+    /// it retreats through enemy land, where nothing is delivered to it
+    Retreating = 6,
+}
+impl Shortage {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SHORTAGE_UNSPECIFIED",
+            Self::NoHub => "SHORTAGE_NO_HUB",
+            Self::Severed => "SHORTAGE_SEVERED",
+            Self::Stock => "SHORTAGE_STOCK",
+            Self::Throughput => "SHORTAGE_THROUGHPUT",
+            Self::Rail => "SHORTAGE_RAIL",
+            Self::Retreating => "SHORTAGE_RETREATING",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SHORTAGE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SHORTAGE_NO_HUB" => Some(Self::NoHub),
+            "SHORTAGE_SEVERED" => Some(Self::Severed),
+            "SHORTAGE_STOCK" => Some(Self::Stock),
+            "SHORTAGE_THROUGHPUT" => Some(Self::Throughput),
+            "SHORTAGE_RAIL" => Some(Self::Rail),
+            "SHORTAGE_RETREATING" => Some(Self::Retreating),
             _ => None,
         }
     }
@@ -777,6 +1203,41 @@ impl Wait {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
+pub enum WorkKind {
+    Unspecified = 0,
+    Factory = 1,
+    Hub = 2,
+    Rail = 3,
+    Raise = 4,
+}
+impl WorkKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WORK_KIND_UNSPECIFIED",
+            Self::Factory => "WORK_KIND_FACTORY",
+            Self::Hub => "WORK_KIND_HUB",
+            Self::Rail => "WORK_KIND_RAIL",
+            Self::Raise => "WORK_KIND_RAISE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WORK_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "WORK_KIND_FACTORY" => Some(Self::Factory),
+            "WORK_KIND_HUB" => Some(Self::Hub),
+            "WORK_KIND_RAIL" => Some(Self::Rail),
+            "WORK_KIND_RAISE" => Some(Self::Raise),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
 pub enum RemoveReason {
     Unspecified = 0,
     Destroyed = 1,
@@ -854,6 +1315,14 @@ pub enum RejectReason {
     InvalidFormation = 17,
     StaleOrder = 18,
     TargetChanged = 19,
+    CorpsFull = 20,
+    InvalidSite = 21,
+    MaxLevel = 22,
+    InvalidRoute = 23,
+    NoHub = 24,
+    UnknownWork = 25,
+    WorksFull = 26,
+    MatchOver = 27,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -880,6 +1349,14 @@ impl RejectReason {
             Self::InvalidFormation => "REJECT_REASON_INVALID_FORMATION",
             Self::StaleOrder => "REJECT_REASON_STALE_ORDER",
             Self::TargetChanged => "REJECT_REASON_TARGET_CHANGED",
+            Self::CorpsFull => "REJECT_REASON_CORPS_FULL",
+            Self::InvalidSite => "REJECT_REASON_INVALID_SITE",
+            Self::MaxLevel => "REJECT_REASON_MAX_LEVEL",
+            Self::InvalidRoute => "REJECT_REASON_INVALID_ROUTE",
+            Self::NoHub => "REJECT_REASON_NO_HUB",
+            Self::UnknownWork => "REJECT_REASON_UNKNOWN_WORK",
+            Self::WorksFull => "REJECT_REASON_WORKS_FULL",
+            Self::MatchOver => "REJECT_REASON_MATCH_OVER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -903,6 +1380,14 @@ impl RejectReason {
             "REJECT_REASON_INVALID_FORMATION" => Some(Self::InvalidFormation),
             "REJECT_REASON_STALE_ORDER" => Some(Self::StaleOrder),
             "REJECT_REASON_TARGET_CHANGED" => Some(Self::TargetChanged),
+            "REJECT_REASON_CORPS_FULL" => Some(Self::CorpsFull),
+            "REJECT_REASON_INVALID_SITE" => Some(Self::InvalidSite),
+            "REJECT_REASON_MAX_LEVEL" => Some(Self::MaxLevel),
+            "REJECT_REASON_INVALID_ROUTE" => Some(Self::InvalidRoute),
+            "REJECT_REASON_NO_HUB" => Some(Self::NoHub),
+            "REJECT_REASON_UNKNOWN_WORK" => Some(Self::UnknownWork),
+            "REJECT_REASON_WORKS_FULL" => Some(Self::WorksFull),
+            "REJECT_REASON_MATCH_OVER" => Some(Self::MatchOver),
             _ => None,
         }
     }
@@ -913,6 +1398,7 @@ pub enum MatchPhase {
     Unspecified = 0,
     Lobby = 1,
     Running = 2,
+    Ended = 3,
 }
 impl MatchPhase {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -924,6 +1410,7 @@ impl MatchPhase {
             Self::Unspecified => "MATCH_PHASE_UNSPECIFIED",
             Self::Lobby => "MATCH_PHASE_LOBBY",
             Self::Running => "MATCH_PHASE_RUNNING",
+            Self::Ended => "MATCH_PHASE_ENDED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -932,6 +1419,36 @@ impl MatchPhase {
             "MATCH_PHASE_UNSPECIFIED" => Some(Self::Unspecified),
             "MATCH_PHASE_LOBBY" => Some(Self::Lobby),
             "MATCH_PHASE_RUNNING" => Some(Self::Running),
+            "MATCH_PHASE_ENDED" => Some(Self::Ended),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum DefeatCause {
+    Unspecified = 0,
+    Surrendered = 1,
+    NoLand = 2,
+}
+impl DefeatCause {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "DEFEAT_CAUSE_UNSPECIFIED",
+            Self::Surrendered => "DEFEAT_CAUSE_SURRENDERED",
+            Self::NoLand => "DEFEAT_CAUSE_NO_LAND",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "DEFEAT_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
+            "DEFEAT_CAUSE_SURRENDERED" => Some(Self::Surrendered),
+            "DEFEAT_CAUSE_NO_LAND" => Some(Self::NoLand),
             _ => None,
         }
     }

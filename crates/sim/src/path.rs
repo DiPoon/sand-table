@@ -32,6 +32,29 @@ pub(crate) struct Pathfinder {
     queue: BinaryHeap<Reverse<(i64, ProvinceId)>>,
 }
 
+/// 들어갈 수 있는 땅으로 이어져 있는가. 통제권을 보지 않으므로 판이 도는 동안 바뀌지 않는다.
+/// 이어져 있으면 직접 이동의 길([`Pathfinder::find_direct`])이 언제나 있다.
+pub(crate) fn connected(world: &World, from: ProvinceId, to: ProvinceId) -> bool {
+    if !world.passable(to) {
+        return false;
+    }
+    let mut seen = vec![false; world.provinces.len()];
+    seen[from.index()] = true;
+    let mut queue = vec![from];
+    while let Some(here) = queue.pop() {
+        if here == to {
+            return true;
+        }
+        for edge in &world.province(here).edges {
+            if !seen[edge.to.index()] && world.passable(edge.to) {
+                seen[edge.to.index()] = true;
+                queue.push(edge.to);
+            }
+        }
+    }
+    false
+}
+
 impl Pathfinder {
     /// 프로빈스 수에 맞춰 버퍼를 만든다.
     pub(crate) fn new(provinces: usize) -> Self {

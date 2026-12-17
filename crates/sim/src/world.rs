@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::id::{ArmyId, CommanderId, FactionId, ProvinceId, RegionId, TerrainId, UnitTypeId};
+use crate::id::{ArmyId, CommanderId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 
 /// 지형의 종류(rules.md §8).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,12 +42,16 @@ pub struct UnitType {
     pub defense: i64,
     /// 이동 속도(km/틱).
     pub speed: i64,
-    /// 보급 100%일 때 틱당 조직력 회복량.
+    /// 싸우지 않고 허브가 닿을 때 틱당 조직력 회복량.
     pub org_recovery: i64,
     /// 전투 폭에서 차지하는 너비.
     pub width: i64,
     /// 예비대에서 전선으로 합류할 틱당 확률(‰).
     pub reinforce_chance: i64,
+    /// 사단 하나를 만드는 데 드는 생산품(1,000분의 1 단위).
+    pub raise_cost: i64,
+    /// 사단 하나가 틱마다 받을 수 있는 생산품(1,000분의 1 단위).
+    pub raise_pace: i64,
 }
 
 /// 두 프로빈스의 경계를 따라 흐르는 강.
@@ -68,7 +72,7 @@ pub struct Edge {
     pub distance: i64,
     /// 경계를 따라 흐르는 강. 시뮬레이션은 아직 쓰지 않는다.
     pub river: Option<River>,
-    /// 간선을 따라 놓인 철도의 등급(1~10). 시뮬레이션은 아직 쓰지 않는다.
+    /// 간선을 따라 처음에 놓인 철도의 레벨(1부터). 판이 시작되면 상태의 [`crate::Rail`]이 된다.
     pub rail: Option<u8>,
 }
 
@@ -85,38 +89,17 @@ pub struct Province {
     pub x: i32,
     /// 지도 위의 y 좌표(km).
     pub y: i32,
-    /// 보급 허브인가(rules.md §5). 통제하는 진영의 보급원이 된다.
-    pub hub: bool,
+    /// 처음 보급 허브의 레벨(1부터). 허브가 없으면 0이다.
+    pub hub: u8,
+    /// 처음 생산 시설의 레벨(1부터). 생산 시설이 없으면 0이다.
+    pub factory: u8,
     /// 바다나 지도의 끝과 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은
     /// 아니다. 공세선의 끝과 닫는 길이 쓴다.
     pub coast: bool,
-    /// 속한 주. 바다, 호수, 주가 없는 맵의 프로빈스는 `None`이다.
-    pub region: Option<RegionId>,
     /// 승점.
     pub victory_points: i32,
     /// 이웃으로 가는 간선. 이웃의 번호 순으로 정렬되어 있다.
     pub edges: Vec<Edge>,
-}
-
-/// 주(state): 프로빈스 몇 개를 묶은 지역. 인구와 공업을 가진다.
-///
-/// 시뮬레이션은 아직 쓰지 않는다(state.md §3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Region {
-    /// 데이터 파일의 키(`s19`).
-    pub key: String,
-    /// 표시용 이름.
-    pub name: String,
-    /// 주도. 이 주에 속한 프로빈스다.
-    pub capital: ProvinceId,
-    /// 이 주에 속한 프로빈스. 번호 순.
-    pub provinces: Vec<ProvinceId>,
-    /// 모집할 수 있는 인구.
-    pub manpower: i64,
-    /// 군수 공장 수.
-    pub factories: i32,
-    /// 기반 시설 수준.
-    pub infrastructure: i32,
 }
 
 /// 진영.
@@ -128,9 +111,6 @@ pub struct Faction {
     pub name: String,
     /// 수도. 샘플 시나리오처럼 수도가 없는 진영은 `None`이다.
     pub capital: Option<ProvinceId>,
-    /// 처음 예비 병력: 사단이 잃은 병력을 날마다 채우는 진영의 풀(m2-plan.md §6.6). 이 값은
-    /// 바뀌지 않는다. 판 동안 줄어드는 것은 상태의 [`crate::FactionState`]다.
-    pub reserve: i64,
 }
 
 /// 규칙의 상수(`rules.yaml`). 각 값의 뜻은 rules.md의 해당 절에 있다.
@@ -146,25 +126,73 @@ pub struct Rules {
     pub strength_damage: i64,
     /// 피해 감소의 상한(‰).
     pub max_reduction: i64,
-    /// 보급 0일 때의 전투력(‰).
-    pub min_supply_effect: i64,
     /// 공격 방향이 하나 늘 때마다 늘어나는 전투 폭(‰).
     pub extra_direction_width: i64,
     /// 적을 새로 공격하거나 적지에 새로 들어가는 데 필요한 최소 조직력, 최대 조직력
     /// 대비(‰). 어느 명령에나 같다.
     pub min_advance_org: i64,
-    /// 보급이 100%인 거리(평지 기준 km). rules.md §5.
-    pub supply_full_range: i64,
-    /// 보급이 0이 되는 거리(평지 기준 km).
-    pub supply_max_range: i64,
-    /// 보급 0일 때 틱마다 잃는 병력.
-    pub attrition: i64,
-    /// 보급 100%일 때 사단이 하루에 채우는 병력, 최대 병력 대비(‰/일). m2-plan.md §6.7.
-    pub reinforce_rate: i64,
     /// 시야가 닿는 칸 수. rules.md §7.
     pub vision_range: i32,
     /// 작전 계층의 상수. operations-plan.md §5.1.
     pub operations: OperationRules,
+    /// 생산품의 흐름의 상수. economy.md.
+    pub economy: EconomyRules,
+}
+
+/// 생산품의 흐름의 상수(`rules.yaml`의 `economy`). 뜻과 근거는 economy.md에 있다.
+///
+/// 레벨마다의 표는 레벨 1부터 적는다. 표의 길이가 그 시설의 최대 레벨이다. 생산품의 양은
+/// 데이터 파일에서는 1 단위이고, 여기서는 상태와 같은 1,000분의 1 단위([`PRODUCT`])다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EconomyRules {
+    /// 홉 수(0부터)마다의 집결 효율(‰). 표를 벗어난 홉은 0이다.
+    pub gathering: Vec<i64>,
+    /// 홉 수(0부터)마다의 분배 효율(‰). 표를 벗어난 홉은 0이다.
+    pub delivery: Vec<i64>,
+    /// 생산 시설의 레벨마다 틱당 생산량.
+    pub factory_output: Vec<i64>,
+    /// 허브의 레벨마다 최대 저장량.
+    pub hub_storage: Vec<i64>,
+    /// 허브의 레벨마다 틱당 분배 능력.
+    pub hub_throughput: Vec<i64>,
+    /// 철도의 레벨마다 틱당 수송 능력.
+    pub rail_capacity: Vec<i64>,
+    /// 병력 1을 채우는 데 드는 생산품.
+    pub repair_cost: i64,
+    /// 생산 시설을 짓는 값.
+    pub factory_build: BuildRules,
+    /// 허브를 짓는 값.
+    pub hub_build: BuildRules,
+    /// 철도를 놓는 값. 변 하나의 것이다.
+    pub rail_build: BuildRules,
+}
+
+/// 시설 한 종류를 짓는 값. `cost`의 길이가 지어서 올릴 수 있는 가장 높은 레벨이다. 지도가 처음부터
+/// 놓은 시설은 그보다 높을 수 있다(economy.md §2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildRules {
+    /// 레벨마다, 바로 앞 레벨에서 그 레벨로 올리는 데 드는 생산품. 레벨 1부터다.
+    pub cost: Vec<i64>,
+    /// 한 곳이 틱마다 받을 수 있는 생산품.
+    pub pace: i64,
+}
+
+/// 생산품 1. 상태와 규칙은 생산품을 이것의 1,000분의 1 단위로 센다.
+pub const PRODUCT: i64 = 1000;
+
+impl EconomyRules {
+    /// 홉 수가 `hops`인 곳에서의 효율(‰).
+    pub fn efficiency(table: &[i64], hops: usize) -> i64 {
+        table.get(hops).copied().unwrap_or(0)
+    }
+
+    /// 레벨 `level`의 값. 시설이 없으면(0) 0이다.
+    pub fn at_level(table: &[i64], level: u8) -> i64 {
+        let Some(index) = usize::from(level).checked_sub(1) else {
+            return 0;
+        };
+        table[index]
+    }
 }
 
 /// 작전 계층의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
@@ -262,8 +290,8 @@ impl MapGeometry {
 
 /// 판이 만들어진 뒤로 바뀌지 않는 모든 것(state.md §1의 정적 데이터).
 ///
-/// 각 `Vec`은 번호로 찾는다. 프로빈스, 지형, 유닛 타입은 번호가 곧 칸 번호이고, 주와
-/// 진영은 번호가 1부터라 칸 번호는 번호 − 1이다([`FactionId::index`]).
+/// 각 `Vec`은 번호로 찾는다. 프로빈스, 지형, 유닛 타입은 번호가 곧 칸 번호이고, 진영은
+/// 번호가 1부터라 칸 번호는 번호 − 1이다([`FactionId::index`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
     /// 시나리오의 이름(`sample`).
@@ -278,8 +306,6 @@ pub struct World {
     pub provinces: Vec<Province>,
     /// 생성기가 확정한 경계와 꼭짓점.
     pub geometry: Option<MapGeometry>,
-    /// 주. 키의 사전순. 주가 없는 맵이면 비어 있다.
-    pub regions: Vec<Region>,
     /// 진영. 키의 사전순.
     pub factions: Vec<Faction>,
     /// 프로빈스마다 처음의 통제 진영. `provinces`와 길이가 같다.
@@ -290,6 +316,11 @@ pub struct World {
     pub commanders: Vec<Commander>,
     /// 시나리오의 군. 적힌 순서이고, 번호는 칸 번호 + 1이다([`ArmyId`]).
     pub armies: Vec<InitialArmy>,
+    /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰).
+    pub initial_stock: i64,
+    /// 제한 시간(틱). 이 틱을 마치면 판이 끝나고 실제 집결량을 견준다(rules.md §10). 없으면
+    /// 시간으로는 끝나지 않는다.
+    pub time_limit: Option<u64>,
 }
 
 impl World {

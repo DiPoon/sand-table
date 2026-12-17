@@ -10,7 +10,7 @@
 
 use serde::Deserialize;
 
-/// 적지 않은 키와 빈 문자열(`state: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
+/// 적지 않은 키와 빈 문자열(`capital: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
 pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
     key.as_deref().filter(|k| !k.is_empty())
 }
@@ -20,19 +20,33 @@ pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct RulesFile {
     pub combat: CombatFile,
-    pub supply: SupplyFile,
     pub vision: VisionFile,
     pub operations: OperationsFile,
-    pub reinforce: ReinforceFile,
+    pub economy: EconomyFile,
     pub terrain: Vec<TerrainFile>,
 }
 
-/// `rules.yaml`의 `reinforce`(m2-plan.md §6.7).
+/// `rules.yaml`의 `economy`(economy.md §9). 생산품의 양은 1 단위다.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct ReinforceFile {
-    /// 보급 100%일 때 사단이 하루에 채우는 병력, 최대 병력 대비(‰/일).
-    pub rate: i64,
+pub(crate) struct EconomyFile {
+    /// 홉마다의 효율(‰). 0홉부터.
+    pub gathering: Vec<i64>,
+    pub delivery: Vec<i64>,
+    /// 레벨마다의 값. 레벨 1부터.
+    pub factory_output: Vec<i64>,
+    pub hub_storage: Vec<i64>,
+    pub hub_throughput: Vec<i64>,
+    pub rail_capacity: Vec<i64>,
+    /// 병력 1,000을 채우는 데 드는 생산품.
+    pub repair_cost: i64,
+    /// 레벨마다 바로 앞 레벨에서 올리는 값과, 한 곳이 틱마다 받는 한도.
+    pub factory_cost: Vec<i64>,
+    pub factory_pace: i64,
+    pub hub_cost: Vec<i64>,
+    pub hub_pace: i64,
+    pub rail_cost: Vec<i64>,
+    pub rail_pace: i64,
 }
 
 /// `rules.yaml`의 `operations`(operations-plan.md §5.1).
@@ -93,18 +107,8 @@ pub(crate) struct CombatFile {
     pub org_damage: i64,
     pub strength_damage: i64,
     pub max_reduction: i64,
-    pub min_supply_effect: i64,
     pub extra_direction_width: i64,
     pub min_advance_org: i64,
-}
-
-/// `rules.yaml`의 `supply`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct SupplyFile {
-    pub full_range: i64,
-    pub max_range: i64,
-    pub attrition: i64,
 }
 
 /// `rules.yaml`의 `vision`.
@@ -141,6 +145,8 @@ pub(crate) struct UnitFile {
     pub org_recovery: i64,
     pub width: i64,
     pub reinforce_chance: i64,
+    pub raise_cost: i64,
+    pub raise_pace: i64,
 }
 
 /// `maps/<이름>.yaml`.
@@ -151,10 +157,9 @@ pub(crate) struct MapFile {
     pub provinces: Vec<ProvinceFile>,
     /// `[a, b, 거리(km)]`. 양방향 간선 하나.
     pub edges: Vec<(String, String, i64)>,
-    pub states: Vec<StateFile>,
     /// `[a, b, small | large]`: a와 b의 경계를 따라 흐르는 강.
     pub rivers: Vec<(String, String, RiverFile)>,
-    /// `[a, b, 등급]`: 간선 a-b를 따라 놓인 철도.
+    /// `[a, b, 레벨]`: 간선 a-b를 따라 놓인 철도.
     pub railways: Vec<(String, String, i64)>,
 }
 
@@ -179,24 +184,13 @@ pub(crate) struct ProvinceFile {
     /// 되어 버리므로 `Option`으로 읽고, 빠졌으면 `map` 모듈이 거부한다.
     pub pos: Option<[i32; 2]>,
     pub polygon: Vec<u32>,
-    pub hub: bool,
+    /// 보급 허브의 레벨. 적지 않으면 허브가 없다(0).
+    pub hub: i64,
+    /// 생산 시설의 레벨. 적지 않으면 생산 시설이 없다(0).
+    pub factory: i64,
     /// 바다나 지도의 끝과 맞닿은 육지(attack-lines-plan.md §5.10). 적지 않으면 거짓이다.
     pub coast: bool,
-    /// 속한 주. 없으면 바다, 호수, 또는 주가 없는 맵. 빈 문자열도 없음이다([`key_or_none`]).
-    pub state: Option<String>,
     pub vp: i32,
-}
-
-/// 맵의 주(state) 하나.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct StateFile {
-    pub id: String,
-    pub name: String,
-    pub capital: String,
-    pub manpower: i64,
-    pub factories: i32,
-    pub infrastructure: i32,
 }
 
 /// 강의 크기. 파일에는 `small`과 `large` 둘만 올 수 있다.
@@ -216,6 +210,10 @@ pub(crate) struct ScenarioFile {
     /// 군. 적힌 순서대로 군 번호 1, 2, …를 받는다. 없어도 된다.
     pub armies: Vec<ArmyFile>,
     pub divisions: Vec<DivisionFile>,
+    /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰). 적지 않으면 0이다.
+    pub stock: i64,
+    /// 제한 시간(틱). 적지 않으면 시간으로는 끝나지 않는다.
+    pub time_limit: Option<i64>,
 }
 
 /// 시나리오의 군 하나.
@@ -239,10 +237,6 @@ pub(crate) struct FactionFile {
     pub capital: Option<String>,
     /// 처음에 통제하는 프로빈스.
     pub provinces: Vec<String>,
-    /// 처음에 통제하는 주. 그 주의 프로빈스를 모두 받는다.
-    pub states: Vec<String>,
-    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 적지 않으면 0이다.
-    pub reserve: i64,
 }
 
 /// 시나리오가 처음에 놓는 사단 하나.

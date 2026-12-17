@@ -18,14 +18,17 @@ use core::fmt;
 
 use sha2::{Digest, Sha256};
 
-use crate::command::{Command, Order};
-use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, RegionId, UnitTypeId};
+use crate::command::{Build, Command, Membership, Order};
+use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{
-    Army, Assignment, Division, Entry, FactionState, ProvinceState, Role, State, Wait,
+    Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
+    Wait,
 };
+use crate::verdict::Defeat;
+use crate::works::{Claimant, Job, Work};
 use crate::world::{
-    Commander, Edge, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Region, River, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, Province, River, Rules, Terrain, UnitType, World,
 };
 use crate::{DestroyKind, Mission, Task};
 
@@ -36,7 +39,9 @@ use crate::{DestroyKind, Mission, Task};
 /// 6에서 추적 중인 모든 작전과 야전군의 소속 및 분담을 기록한다.
 /// 7에서 조직별 명령 번호, 섬멸 지정 의도, 집결 재공격 대기와 새 공격의 최소 조직력을 기록한다.
 /// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
-const FORMAT: u32 = 8;
+/// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수, 잃은 사단의 수와
+/// 진 까닭, 제한 시간이 들어왔다.
+const FORMAT: u32 = 9;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -292,6 +297,50 @@ fn decode_role(code: u8) -> Result<Option<Role>, DecodeError> {
     }
 }
 
+/// 모자란 까닭을 정규 인코딩의 번호로 바꾼다. 0은 모자라지 않을 때다.
+pub fn shortage_code(shortage: Option<Shortage>) -> u8 {
+    match shortage {
+        None => 0,
+        Some(Shortage::NoHub) => 1,
+        Some(Shortage::Severed) => 2,
+        Some(Shortage::Stock) => 3,
+        Some(Shortage::Throughput) => 4,
+        Some(Shortage::Rail) => 5,
+        Some(Shortage::Retreating) => 6,
+    }
+}
+
+fn decode_shortage(code: u8) -> Result<Option<Shortage>, DecodeError> {
+    Ok(match code {
+        0 => None,
+        1 => Some(Shortage::NoHub),
+        2 => Some(Shortage::Severed),
+        3 => Some(Shortage::Stock),
+        4 => Some(Shortage::Throughput),
+        5 => Some(Shortage::Rail),
+        6 => Some(Shortage::Retreating),
+        _ => return Err(DecodeError::Invalid("division shortage")),
+    })
+}
+
+/// 진영이 진 까닭을 정규 인코딩의 번호로 바꾼다. 0은 지지 않았을 때다.
+fn defeat_code(defeat: Option<Defeat>) -> u8 {
+    match defeat {
+        None => 0,
+        Some(Defeat::Surrendered) => 1,
+        Some(Defeat::NoLand) => 2,
+    }
+}
+
+fn decode_defeat(code: u8) -> Result<Option<Defeat>, DecodeError> {
+    Ok(match code {
+        0 => None,
+        1 => Some(Defeat::Surrendered),
+        2 => Some(Defeat::NoLand),
+        _ => return Err(DecodeError::Invalid("faction defeat")),
+    })
+}
+
 /// 진영을 인코딩의 번호로: 0 = 없음.
 fn faction_code(faction: Option<FactionId>) -> u8 {
     faction.map_or(0, FactionId::get)
@@ -487,8 +536,8 @@ impl State {
         let State {
             tick,
             seed,
-            next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
@@ -496,15 +545,41 @@ impl State {
         encoder.u32(FORMAT);
         encoder.u64(*tick);
         encoder.u64(*seed);
-        encoder.u32(*next_division_id);
         encoder.write_len(provinces.len());
         for province in provinces {
             let ProvinceState {
                 controller,
                 in_battle,
+                factory,
+                hub,
+                factory_work,
+                hub_work,
+                stock,
+                load,
             } = province;
             encoder.u8(faction_code(*controller));
             encoder.bool(*in_battle);
+            encoder.u8(*factory);
+            encoder.u8(*hub);
+            encoder.i64(*factory_work);
+            encoder.i64(*hub_work);
+            encoder.i64(*stock);
+            encoder.i64(*load);
+        }
+        encoder.write_len(rails.len());
+        for rail in rails {
+            let Rail {
+                a,
+                b,
+                level,
+                work,
+                flow,
+            } = rail;
+            encoder.u32(a.0);
+            encoder.u32(b.0);
+            encoder.u8(*level);
+            encoder.i64(*work);
+            encoder.i64(*flow);
         }
         encoder.write_len(divisions.len());
         for division in divisions {
@@ -516,8 +591,38 @@ impl State {
         }
         encoder.write_len(factions.len());
         for faction in factions {
-            let FactionState { reserve } = faction;
-            encoder.i64(*reserve);
+            let FactionState {
+                potential,
+                gathered,
+                repaired,
+                built,
+                mustered,
+                wasted,
+                raised,
+                last_work,
+                works,
+                order,
+                lost,
+                defeat,
+            } = faction;
+            for v in [potential, gathered, repaired, built, mustered, wasted] {
+                encoder.i64(*v);
+            }
+            encoder.write_len(raised.len());
+            for n in raised {
+                encoder.u32(*n);
+            }
+            encoder.u32(*last_work);
+            encoder.write_len(works.len());
+            for work in works {
+                work.encode(encoder);
+            }
+            encoder.write_len(order.len());
+            for claimant in order {
+                claimant.encode(encoder);
+            }
+            encoder.u32(*lost);
+            encoder.u8(defeat_code(*defeat));
         }
     }
 
@@ -542,45 +647,224 @@ impl State {
         }
         let tick = d.u64()?;
         let seed = d.u64()?;
-        let next_division_id = d.u32()?;
-        let province_count = d.read_len(2)?;
+        // 프로빈스 하나는 36바이트, 철도 하나는 25바이트다.
+        let province_count = d.read_len(36)?;
         let mut provinces = Vec::with_capacity(province_count);
         for _ in 0..province_count {
             provinces.push(ProvinceState {
                 controller: FactionId::new(d.u8()?),
                 in_battle: d.bool()?,
+                factory: d.u8()?,
+                hub: d.u8()?,
+                factory_work: d.i64()?,
+                hub_work: d.i64()?,
+                stock: d.i64()?,
+                load: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 56바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
-        let division_count = d.read_len(56)?;
+        let rail_count = d.read_len(25)?;
+        let mut rails = Vec::with_capacity(rail_count);
+        for _ in 0..rail_count {
+            rails.push(Rail {
+                a: ProvinceId(d.u32()?),
+                b: ProvinceId(d.u32()?),
+                level: d.u8()?,
+                work: d.i64()?,
+                flow: d.i64()?,
+            });
+        }
+        // 사단 하나는 적어도 81바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
+        let division_count = d.read_len(81)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 조직의 가변 필드를 제외한 최소 크기는 46바이트다.
-        let army_count = d.read_len(46)?;
+        // 조직의 가변 필드를 제외한 최소 크기는 50바이트다.
+        let army_count = d.read_len(50)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 8바이트다(예비 병력).
-        let faction_count = d.read_len(8)?;
+        // 진영 하나는 일과 차례가 비어 있을 때 69바이트다(장부의 수 여섯, 길이 셋, 일의 번호, 잃은
+        // 사단의 수, 진 까닭).
+        let faction_count = d.read_len(69)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
-            factions.push(FactionState { reserve: d.i64()? });
+            factions.push(FactionState {
+                potential: d.i64()?,
+                gathered: d.i64()?,
+                repaired: d.i64()?,
+                built: d.i64()?,
+                mustered: d.i64()?,
+                wasted: d.i64()?,
+                raised: (0..d.read_len(4)?)
+                    .map(|_| d.u32())
+                    .collect::<Result<_, _>>()?,
+                last_work: d.u32()?,
+                works: (0..d.read_len(20)?)
+                    .map(|_| Work::decode(&mut d))
+                    .collect::<Result<_, _>>()?,
+                order: (0..d.read_len(1)?)
+                    .map(|_| Claimant::decode(&mut d))
+                    .collect::<Result<_, _>>()?,
+                lost: d.u32()?,
+                defeat: decode_defeat(d.u8()?)?,
+            });
         }
         d.finish()?;
         Ok(State {
             tick,
             seed,
-            next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
         })
     }
+}
+
+impl Work {
+    /// 번호, 종류, 본문, 멈춤, 받은 양, 까닭.
+    pub fn encode(&self, e: &mut Encoder) {
+        let Work {
+            id,
+            job,
+            paused,
+            received,
+            shortage,
+        } = self;
+        e.u32(id.0);
+        match *job {
+            Job::Factory { at, level } => {
+                e.u8(1);
+                e.u32(at.0);
+                e.u8(level);
+            }
+            Job::Hub { at, level } => {
+                e.u8(2);
+                e.u32(at.0);
+                e.u8(level);
+            }
+            Job::Rail { a, b, level } => {
+                e.u8(3);
+                e.u32(a.0);
+                e.u32(b.0);
+                e.u8(level);
+            }
+            Job::Raise {
+                at,
+                unit_type,
+                army,
+                progress,
+            } => {
+                e.u8(4);
+                e.u32(at.0);
+                e.u16(unit_type.0);
+                e.u32(army_code(army));
+                e.i64(progress);
+            }
+        }
+        e.bool(*paused);
+        e.i64(*received);
+        e.u8(shortage_code(*shortage));
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: WorkId(d.u32()?),
+            job: match d.u8()? {
+                1 => Job::Factory {
+                    at: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                2 => Job::Hub {
+                    at: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                3 => Job::Rail {
+                    a: ProvinceId(d.u32()?),
+                    b: ProvinceId(d.u32()?),
+                    level: d.u8()?,
+                },
+                4 => Job::Raise {
+                    at: ProvinceId(d.u32()?),
+                    unit_type: UnitTypeId(d.u16()?),
+                    army: decode_army(d.u32()?),
+                    progress: d.i64()?,
+                },
+                _ => return Err(DecodeError::Invalid("work kind")),
+            },
+            paused: d.bool()?,
+            received: d.i64()?,
+            shortage: decode_shortage(d.u8()?)?,
+        })
+    }
+}
+
+impl Claimant {
+    /// 종류의 번호, 그리고 하나를 가리키면 그 번호.
+    pub fn encode(self, e: &mut Encoder) {
+        match self {
+            Self::Fighting => e.u8(1),
+            Self::Resting => e.u8(2),
+            Self::Raising => e.u8(3),
+            Self::Hubs => e.u8(4),
+            Self::Rails => e.u8(5),
+            Self::Factories => e.u8(6),
+            Self::Army(id) => {
+                e.u8(7);
+                e.u32(id.0);
+            }
+            Self::Division(id) => {
+                e.u8(8);
+                e.u32(id.0);
+            }
+            Self::Work(id) => {
+                e.u8(9);
+                e.u32(id.0);
+            }
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Ok(match d.u8()? {
+            1 => Self::Fighting,
+            2 => Self::Resting,
+            3 => Self::Raising,
+            4 => Self::Hubs,
+            5 => Self::Rails,
+            6 => Self::Factories,
+            7 => Self::Army(ArmyId(d.u32()?)),
+            8 => Self::Division(DivisionId(d.u32()?)),
+            9 => Self::Work(WorkId(d.u32()?)),
+            _ => return Err(DecodeError::Invalid("claimant")),
+        })
+    }
+}
+
+/// 있을 수도 없을 수도 있는 차례의 자리: 있는가, 그리고 있으면 그 값.
+fn encode_claimant(e: &mut Encoder, claimant: Option<Claimant>) {
+    e.bool(claimant.is_some());
+    if let Some(claimant) = claimant {
+        claimant.encode(e);
+    }
+}
+
+fn decode_claimant(d: &mut Decoder<'_>) -> Result<Option<Claimant>, DecodeError> {
+    d.bool()?.then(|| Claimant::decode(d)).transpose()
+}
+
+fn encode_works(e: &mut Encoder, works: &[WorkId]) {
+    e.write_len(works.len());
+    for work in works {
+        e.u32(work.0);
+    }
+}
+
+fn decode_works(d: &mut Decoder<'_>) -> Result<Vec<WorkId>, DecodeError> {
+    (0..d.read_len(4)?).map(|_| Ok(WorkId(d.u32()?))).collect()
 }
 
 impl Division {
@@ -594,10 +878,13 @@ impl Division {
             strength,
             org,
             supply,
+            shortage,
+            received,
             retreating,
             role,
             entry,
             path,
+            waypoints,
             progress,
             army,
             post,
@@ -612,6 +899,8 @@ impl Division {
         encoder.i32(*strength);
         encoder.i32(*org);
         encoder.i32(*supply);
+        encoder.u8(shortage_code(*shortage));
+        encoder.i64(*received);
         encoder.bool(*retreating);
         encoder.u8(role_code(*role));
         encoder.bool(entry.is_some());
@@ -621,6 +910,7 @@ impl Division {
         for province in path {
             encoder.u32(province.0);
         }
+        encode_line(encoder, waypoints);
         encoder.i64(*progress);
         encoder.u32(army_code(*army));
         encoder.bool(post.is_some());
@@ -638,6 +928,8 @@ impl Division {
         let strength = d.i32()?;
         let org = d.i32()?;
         let supply = d.i32()?;
+        let shortage = decode_shortage(d.u8()?)?;
+        let received = d.i64()?;
         let retreating = d.bool()?;
         let role = decode_role(d.u8()?)?;
         let entered = d.bool()?;
@@ -655,6 +947,7 @@ impl Division {
         for _ in 0..path_len {
             path.push_back(ProvinceId(d.u32()?));
         }
+        let waypoints = decode_line(d)?;
         let progress = d.i64()?;
         let army = decode_army(d.u32()?);
         let has_post = d.bool()?;
@@ -675,10 +968,13 @@ impl Division {
             strength,
             org,
             supply,
+            shortage,
+            received,
             retreating,
             role,
             entry,
             path,
+            waypoints,
             progress,
             army,
             post,
@@ -706,6 +1002,7 @@ impl Army {
             running,
             wait,
             destination,
+            waypoints,
             pins,
             sectors,
             sweep_lost,
@@ -732,6 +1029,7 @@ impl Army {
         e.u8(wait_code(*wait));
         e.bool(destination.is_some());
         e.u32(destination.map_or(0, |p| p.0));
+        encode_line(e, waypoints);
         for split in [pins, sectors] {
             e.write_len(split.len());
             for (p, corps) in split {
@@ -771,6 +1069,7 @@ impl Army {
                 (false, 0) => None,
                 _ => return Err(DecodeError::Invalid("army destination")),
             },
+            waypoints: decode_line(d)?,
             pins: split(d)?,
             sectors: split(d)?,
             sweep_lost: d.bool()?,
@@ -779,6 +1078,9 @@ impl Army {
 }
 
 impl Command {
+    /// 가장 짧은 명령의 인코딩: 본문이 없는 명령(항복)의 진영 1, 종류 1.
+    pub const MIN_BYTES: usize = 2;
+
     /// 명령 기록에 쓰는 정규 인코딩(persistence.md §3): 진영, 종류, 본문.
     ///
     /// 종류의 번호는 [`Order::kind`]다. 줄은 길이 뒤에 프로빈스 번호들이다.
@@ -788,6 +1090,10 @@ impl Command {
         encoder.u8(order.kind());
         match order {
             Order::Move {
+                division,
+                destination,
+            }
+            | Order::MoveNext {
                 division,
                 destination,
             } => {
@@ -817,7 +1123,7 @@ impl Command {
             | Order::Stop { army }
             | Order::CreateField { army }
             | Order::DisbandField { army } => encoder.u32(army.0),
-            Order::MoveArmy { army, destination } => {
+            Order::MoveArmy { army, destination } | Order::MoveArmyNext { army, destination } => {
                 encoder.u32(army.0);
                 encoder.u32(destination.0);
             }
@@ -834,6 +1140,57 @@ impl Command {
                 encoder.u32(province.0);
                 encoder.u32(army_code(*corps));
             }
+            Order::Assign { divisions, to } => {
+                encoder.write_len(divisions.len());
+                for division in divisions {
+                    encoder.u32(division.0);
+                }
+                let (kind, army) = match to {
+                    Membership::Independent => (0, 0),
+                    Membership::Corps(army) => (1, army.0),
+                    Membership::New => (2, 0),
+                };
+                encoder.u8(kind);
+                encoder.u32(army);
+            }
+            Order::Build {
+                facility,
+                provinces,
+                level,
+            } => {
+                encoder.u8(match facility {
+                    Build::Factory => 1,
+                    Build::Hub => 2,
+                });
+                encode_line(encoder, provinces);
+                encoder.u8(*level);
+            }
+            Order::BuildRail { route, level } => {
+                encode_line(encoder, route);
+                encoder.u8(*level);
+            }
+            Order::Raise {
+                at,
+                unit_type,
+                army,
+                count,
+            } => {
+                encoder.u32(at.0);
+                encoder.u16(unit_type.0);
+                encoder.u32(army_code(*army));
+                encoder.u8(*count);
+            }
+            Order::PauseWorks { works, paused } => {
+                encode_works(encoder, works);
+                encoder.bool(*paused);
+            }
+            Order::CancelWorks { works } => encode_works(encoder, works),
+            Order::Prioritize { who, before } => {
+                who.encode(encoder);
+                encode_claimant(encoder, *before);
+            }
+            Order::ResetPriority { who } => encode_claimant(encoder, *who),
+            Order::Surrender => {}
         }
     }
 
@@ -887,6 +1244,59 @@ impl Command {
                 province: ProvinceId(d.u32()?),
                 corps: decode_army(d.u32()?),
             },
+            13 => Order::Assign {
+                divisions: (0..d.read_len(4)?)
+                    .map(|_| Ok(DivisionId(d.u32()?)))
+                    .collect::<Result<_, DecodeError>>()?,
+                to: match (d.u8()?, d.u32()?) {
+                    (0, 0) => Membership::Independent,
+                    (1, army) => Membership::Corps(ArmyId(army)),
+                    (2, 0) => Membership::New,
+                    _ => return Err(DecodeError::Invalid("membership")),
+                },
+            },
+            14 => Order::MoveNext {
+                division: DivisionId(d.u32()?),
+                destination: ProvinceId(d.u32()?),
+            },
+            15 => Order::MoveArmyNext {
+                army: ArmyId(d.u32()?),
+                destination: ProvinceId(d.u32()?),
+            },
+            16 => Order::Build {
+                facility: match d.u8()? {
+                    1 => Build::Factory,
+                    2 => Build::Hub,
+                    _ => return Err(DecodeError::Invalid("facility")),
+                },
+                provinces: decode_line(d)?,
+                level: d.u8()?,
+            },
+            17 => Order::BuildRail {
+                route: decode_line(d)?,
+                level: d.u8()?,
+            },
+            18 => Order::Raise {
+                at: ProvinceId(d.u32()?),
+                unit_type: UnitTypeId(d.u16()?),
+                army: decode_army(d.u32()?),
+                count: d.u8()?,
+            },
+            19 => Order::PauseWorks {
+                works: decode_works(d)?,
+                paused: d.bool()?,
+            },
+            20 => Order::CancelWorks {
+                works: decode_works(d)?,
+            },
+            21 => Order::Prioritize {
+                who: Claimant::decode(d)?,
+                before: decode_claimant(d)?,
+            },
+            22 => Order::ResetPriority {
+                who: decode_claimant(d)?,
+            },
+            23 => Order::Surrender,
             _ => return Err(DecodeError::Invalid("command kind")),
         };
         Ok(Command { faction, order })
@@ -899,8 +1309,8 @@ impl World {
     /// 파일의 바이트가 아니라 읽어서 검증한 내용을 덮는다. 주석이나 공백을 고쳐도 변하지
     /// 않고, 필드를 더하면 이 함수가 컴파일되지 않아 인코딩에 넣게 된다.
     ///
-    /// 주와 진영의 목록 앞에는 "없음"을 뜻하는 빈 항목을 하나 쓴다. 번호 0이 "없음"이던
-    /// 옛 Go 엔진의 형식에서 이어진 모양이다.
+    /// 진영의 목록 앞에는 "없음"을 뜻하는 빈 항목을 하나 쓴다. 번호 0이 "없음"이던 옛 Go
+    /// 엔진의 형식에서 이어진 모양이다.
     pub fn data_hash(&self) -> Hash {
         let World {
             scenario,
@@ -909,12 +1319,13 @@ impl World {
             unit_types,
             provinces,
             geometry,
-            regions,
             factions,
             initial_control,
             initial_divisions,
             commanders,
             armies,
+            initial_stock,
+            time_limit,
         } = self;
         let mut e = Encoder::new();
         e.u32(FORMAT);
@@ -932,37 +1343,18 @@ impl World {
         for province in provinces {
             encode_province(&mut e, province);
         }
-        // 주: "없음" 항목(주도 −1, 나머지 0) 뒤에 주들.
-        e.write_len(regions.len() + 1);
-        e.str("");
-        e.str("");
-        e.i32(-1);
-        e.write_len(0);
-        e.i64(0);
-        e.i32(0);
-        e.i32(0);
-        for region in regions {
-            encode_region(&mut e, region);
-        }
         // 진영: "없음" 항목 뒤에 진영들.
         e.write_len(factions.len() + 1);
         e.str("");
         e.str("");
         e.bool(false);
         e.i32(0);
-        e.i64(0);
         for faction in factions {
-            let Faction {
-                key,
-                name,
-                capital,
-                reserve,
-            } = faction;
+            let Faction { key, name, capital } = faction;
             e.str(key);
             e.str(name);
             e.bool(capital.is_some());
             e.i32(capital.map_or(0, province_as_i32));
-            e.i64(*reserve);
         }
         e.write_len(initial_control.len());
         for controller in initial_control {
@@ -1000,6 +1392,9 @@ impl World {
             e.str(name);
             e.u16(commander_code(*commander));
         }
+        e.i64(*initial_stock);
+        e.bool(time_limit.is_some());
+        e.u64(time_limit.unwrap_or(0));
         if let Some(shape) = geometry {
             e.u32(shape.spacing);
             e.write_len(shape.vertices.len());
@@ -1030,15 +1425,11 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         org_damage,
         strength_damage,
         max_reduction,
-        min_supply_effect,
         extra_direction_width,
         min_advance_org,
-        supply_full_range,
-        supply_max_range,
-        attrition,
-        reinforce_rate,
         vision_range,
         operations,
+        economy,
     } = rules;
     for v in [
         roll_min,
@@ -1046,13 +1437,8 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         org_damage,
         strength_damage,
         max_reduction,
-        min_supply_effect,
         extra_direction_width,
         min_advance_org,
-        supply_full_range,
-        supply_max_range,
-        attrition,
-        reinforce_rate,
     ] {
         e.i64(*v);
     }
@@ -1079,6 +1465,39 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         } = mode;
         e.i64(*min_org);
         e.i64(*min_strength);
+    }
+    let EconomyRules {
+        gathering,
+        delivery,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+        repair_cost,
+        factory_build,
+        hub_build,
+        rail_build,
+    } = economy;
+    for table in [
+        gathering,
+        delivery,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+    ] {
+        e.write_len(table.len());
+        for v in table {
+            e.i64(*v);
+        }
+    }
+    e.i64(*repair_cost);
+    for BuildRules { cost, pace } in [factory_build, hub_build, rail_build] {
+        e.write_len(cost.len());
+        for v in cost {
+            e.i64(*v);
+        }
+        e.i64(*pace);
     }
 }
 
@@ -1134,6 +1553,8 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
+        raise_cost,
+        raise_pace,
     } = unit;
     e.str(key);
     e.str(name);
@@ -1146,6 +1567,8 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         org_recovery,
         width,
         reinforce_chance,
+        raise_cost,
+        raise_pace,
     ] {
         e.i64(*v);
     }
@@ -1159,8 +1582,8 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         x,
         y,
         hub,
+        factory,
         coast,
-        region,
         victory_points,
         edges,
     } = province;
@@ -1169,9 +1592,9 @@ fn encode_province(e: &mut Encoder, province: &Province) {
     e.u16(terrain.0);
     e.i32(*x);
     e.i32(*y);
-    e.bool(*hub);
+    e.u8(*hub);
+    e.u8(*factory);
     e.bool(*coast);
-    e.u16(region.map_or(0, RegionId::get));
     e.i32(*victory_points);
     e.write_len(edges.len());
     for edge in edges {
@@ -1190,28 +1613,6 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         });
         e.u8(rail.unwrap_or(0));
     }
-}
-
-fn encode_region(e: &mut Encoder, region: &Region) {
-    let Region {
-        key,
-        name,
-        capital,
-        provinces,
-        manpower,
-        factories,
-        infrastructure,
-    } = region;
-    e.str(key);
-    e.str(name);
-    e.i32(province_as_i32(*capital));
-    e.write_len(provinces.len());
-    for p in provinces {
-        e.u32(p.0);
-    }
-    e.i64(*manpower);
-    e.i32(*factories);
-    e.i32(*infrastructure);
 }
 
 #[cfg(test)]

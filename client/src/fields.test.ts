@@ -168,7 +168,9 @@ describe("the check of the fields", () => {
       m.provinces.map((p) => [p.id, p.controller, p.visible]),
       m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
       m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
-      Number(m.faction!.reserve),
+      m.provinces.map((p) => [p.factory, p.hub, Object.values(p.own!).map(String)]),
+      m.rails.map((r) => [r.a, r.b, r.level, Number(r.flow), Number(r.work)]),
+      m.faction,
     ]);
     expect(missing).toEqual([
       "Snapshot.provinces[0].inBattle",
@@ -177,6 +179,8 @@ describe("the check of the fields", () => {
       "Snapshot.divisions[0].path[1]",
       "Snapshot.divisions[1].path[0]",
       "Snapshot.divisions[1].path[1]",
+      "Snapshot.scores[0]",
+      "Snapshot.scores[1]",
     ]);
   });
 
@@ -189,6 +193,10 @@ describe("the check of the fields", () => {
       "Welcome.status.speed",
       "Welcome.status.tick",
       "Welcome.status.hostFaction",
+      ...[0, 1].flatMap((i) => [`Welcome.status.defeats[${i}].factionId`, `Welcome.status.defeats[${i}].cause`]),
+      "Welcome.status.result.winner",
+      ...[0, 1].flatMap((i) => ["factionId", "gathered", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
+      "Welcome.matchKey",
     ]);
   });
 });

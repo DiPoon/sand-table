@@ -3,7 +3,7 @@
 //! 방은 와이어의 형식을 모른다. 이 타입들로 보내고, 세션의 쓰기 태스크가 보내기 직전에
 //! Protobuf로 바꾼다([`crate::wire`]).
 
-use sim::{FactionId, RejectReason};
+use sim::{Defeat, FactionId, Outcome, RejectReason};
 use view::{Delta, View};
 
 /// 방의 단계(tick.md §3).
@@ -13,6 +13,8 @@ pub enum Phase {
     Lobby,
     /// 시작했다.
     Running,
+    /// 끝났다. 틱이 멈추고 명령을 받지 않는다.
+    Ended,
 }
 
 impl Phase {
@@ -21,6 +23,7 @@ impl Phase {
         match self {
             Phase::Lobby => "LOBBY",
             Phase::Running => "RUNNING",
+            Phase::Ended => "ENDED",
         }
     }
 }
@@ -85,6 +88,19 @@ pub struct Status {
     pub host: Option<FactionId>,
     /// 접속해 있는 참가자. 진영 번호 순.
     pub players: Vec<PlayerInfo>,
+    /// 진 진영과 그 까닭. 진영 번호 순.
+    pub defeats: Vec<(FactionId, Defeat)>,
+    /// 끝난 판의 결과. 끝나기 전에는 `None`이다.
+    pub result: Option<MatchResult>,
+}
+
+/// 끝난 판의 결과. 상대의 집결량과 잃은 사단의 수는 여기서 처음 보인다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchResult {
+    /// 이긴 진영과 진영마다의 집결량.
+    pub outcome: Outcome,
+    /// 진영마다 싸우다 잃은 사단의 수. 진영 번호 순.
+    pub lost: Vec<u32>,
 }
 
 /// 방이 세션 하나에 보내는 것.
@@ -98,7 +114,9 @@ pub enum Outgoing {
         token: String,
         /// 방의 상태.
         status: Status,
-        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영 군단 명령.
+        /// 어느 판인가. 새 판이 열리면 바뀌고, 다시 접속하거나 복구한 같은 판에서는 그대로다.
+        match_key: String,
+        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령. 사단 이동은 빠진다.
         pending_army_commands: Vec<sim::Order>,
     },
     /// 보이는 것 전체. 접속 직후에 한 번.

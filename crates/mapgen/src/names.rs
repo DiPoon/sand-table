@@ -250,7 +250,8 @@ mod tests {
             at: Point { x: 0, y: 0 },
             state: None,
             victory_points: 0,
-            hub: false,
+            hub: 0,
+            factory: 0,
             coast: false,
         };
         let terrains = [
@@ -266,6 +267,7 @@ mod tests {
             name: "lakes".to_string(),
             seed: 1,
             land: 1,
+            symmetric: false,
             geometry: sim::world::MapGeometry {
                 spacing: 40,
                 vertices: Vec::new(),

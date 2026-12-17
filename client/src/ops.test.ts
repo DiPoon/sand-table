@@ -2,8 +2,8 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { areaHash, designate } from "./area";
 import { CommandSchema, MissionKind, StaticDataSchema, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
-import { blocked, independent, orderCommand, orderMarkers, Stroke, unmanned } from "./ops";
-import { type Army, Store, StaticInfo, type Task } from "./store";
+import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
+import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
 
 // Columns 0–1 are ours. Province 3 is unclaimed land, 9 is water.
@@ -35,14 +35,14 @@ function makeStore() {
   const store = new Store();
   store.static = st;
   store.factionId = 1;
-  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false }));
+  store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0 }));
   return store;
 }
 
 function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, readyTick: 0, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, pins: [], sectors: [], sweepLost: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
     queue: tasks.map((t) => designate(st, control, 1, t)!),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
   };
@@ -166,6 +166,144 @@ describe("order identity across ticks and reconnects", () => {
     expect(store.plans.orders(army)).toEqual(army);
     store.plans.restore([restored], 10);
     expect(store.plans.orders(army)).toEqual(original);
+  });
+});
+
+const troop = (id: number, army: number, province = 1): Division => ({
+  id, faction: 1, type: 0, name: `D${id}`, province, strength: 1, org: 1, retreating: false, own: true,
+  path: [], waypoints: [], progress: 0, supply: 0, shortage: 0, received: 0, army, post: -1, planning: 0, halt: 0, enteredFrom: -1,
+});
+const assign = (armyId: number, ...divisionIds: number[]) =>
+  ({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } }) as const;
+const found = (...divisionIds: number[]) =>
+  ({ case: "assignDivisions", value: { divisionIds, armyId: 0, newCorps: true } }) as const;
+
+describe("divisions on their way to another corps", () => {
+  it("shows the last corps ordered at once, and the old one again when that is rejected", () => {
+    const store = makeStore();
+    store.armies = [corps(), { ...corps(), id: 2 }];
+    const { plans } = store;
+    const [a, b] = [troop(1, 1), troop(2, 1)];
+    plans.sent(1, assign(2, 1));
+    plans.sent(2, assign(0, 1, 2));
+    expect([a, b].map((d) => plans.corpsOf(d))).toEqual([0, 0]);
+    plans.rejected(2);
+    expect([a, b].map((d) => plans.corpsOf(d))).toEqual([2, 1]);
+    plans.accepted(1, 5);
+    plans.reached(5);
+    expect(plans.corpsOf(a)).toBe(1); // from here on the view tells
+    plans.restore([create(CommandSchema, { cmd: assign(2, 1) })], 10);
+    expect(plans.corpsOf(a)).toBe(2);
+  });
+
+  it("numbers a new corps after the known ones, and sends later divisions once the server has founded it", () => {
+    const store = makeStore();
+    // A field army stands between the corps of the map and the new one.
+    store.armies = [corps(), { ...corps(), id: 3, field: true }];
+    const { plans } = store;
+    plans.sent(1, found(1));
+    plans.sent(2, found(2));
+    expect(plans.founding()).toBe(2);
+    plans.joinLater(3, [4]);
+    expect([1, 2, 4, 5].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([-2, -3, -3, 1]);
+    expect(plans.founded()).toEqual([]);
+    store.armies.push({ ...corps(), id: 5 }, { ...corps(), id: 9 });
+    expect(store.corps().map((a) => a.id)).toEqual([1, 5, 9]);
+    expect([1, 3, 9].map((id) => store.corpsNumber(id))).toEqual([1, 0, 3]);
+    expect(plans.founded()).toEqual([{ armyId: 9, divisionIds: [4] }]);
+    expect(plans.founded()).toEqual([]);
+  });
+
+  it("forgets who should join a corps that was refused", () => {
+    const { plans } = makeStore();
+    plans.sent(1, found(1));
+    plans.joinLater(1, [2]);
+    plans.rejected(1);
+    expect(plans.corpsOf(troop(2, 0))).toBe(0);
+  });
+});
+
+describe("divisions that change their mind, and field armies of several corps", () => {
+  it("keeps only the last corps a division was sent to", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    plans.sent(1, found(1));
+    plans.joinLater(2, [2, 3]);
+    plans.sent(2, assign(1, 2));
+    expect([2, 3].map((id) => plans.corpsOf(troop(id, 0)))).toEqual([1, -2]);
+    store.armies.push({ ...corps(), id: 2 });
+    expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [3] }]);
+  });
+
+  it("goes on after a reconnect if the new corps is still coming, and forgets it if not", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    plans.sent(1, assign(1, 2));
+    plans.sent(2, found(1));
+    plans.joinLater(2, [2]); // the last word on division 2
+    plans.restore([assign(1, 2), found(1)].map((cmd) => create(CommandSchema, { cmd })), 10);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(2, 0))).toBe(-2);
+    plans.restore([], 10);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(2, 0))).toBe(0);
+  });
+
+  it("attaches the corps of each field army once it is made, however many are on their way", () => {
+    const store = makeStore();
+    store.armies = [1, 2, 3, 4].map((id) => ({ ...corps(), id, parent: id === 3 ? 9 : 0 }));
+    const { plans } = store;
+    const field = (seq: number, first: number, ...rest: number[]) => {
+      plans.sent(seq, { case: "createField", value: { armyId: first } });
+      plans.groupLater(first, rest);
+    };
+    field(1, 1, 2);
+    field(2, 3, 4);
+    expect([1, 2, 3, 4, 5].map((id) => plans.creating(id))).toEqual([true, true, true, true, false]);
+    expect(plans.grouped()).toEqual([]);
+    store.armies[0].parent = 11;
+    store.armies[2].parent = 12;
+    expect(plans.grouped()).toEqual([{ armyId: 2, field: 11 }, { armyId: 4, field: 12 }]);
+    expect(plans.grouped()).toEqual([]);
+    field(3, 2, 4);
+    plans.rejected(3);
+    expect(plans.creating(4)).toBe(false);
+  });
+});
+
+describe("queued moves", () => {
+  it("adds the next goal of an army behind the others, and starts over without Shift", () => {
+    const { plans } = makeStore();
+    const army = corps(front);
+    const move = (destination: number, append: boolean) => ({ case: "moveArmy", value: { armyId, destination, append } }) as const;
+    plans.sent(1, move(2, true)); // nothing to follow: it replaces the operations
+    expect(plans.orders(army)).toMatchObject({ queue: [], destination: 2, waypoints: [] });
+    plans.sent(2, move(3, true));
+    plans.sent(3, move(3, true));
+    plans.sent(4, move(7, true));
+    expect(plans.orders(army)).toMatchObject({ destination: 2, waypoints: [3, 7] });
+    plans.sent(5, move(8, false));
+    expect(plans.orders(army)).toMatchObject({ destination: 8, waypoints: [] });
+    expect(army.waypoints).toEqual([]);
+  });
+
+  it("lists the stops of a division with the moves not applied yet", () => {
+    const store = makeStore();
+    const move = (dest: number, append: boolean, division = 1) => ({ division, dest, append });
+    const walking = { ...troop(1, 1), path: [0, 6], waypoints: [7] };
+    expect(stopsOf(store, walking)).toEqual([6, 7]);
+    expect(stopsOf(store, walking, [move(7, true), move(8, true), move(1, true, 2)])).toEqual([6, 7, 8]);
+    expect(stopsOf(store, walking, [move(8, true), move(0, false), move(6, true)])).toEqual([0, 6]);
+    expect(stopsOf(store, walking, [move(1, false)]), "stay where it is").toEqual([]);
+    // Its corps sent this one: its path is not a direct order, and the first move replaces it.
+    const posted = { ...walking, waypoints: [], post: 6 };
+    expect(stopsOf(store, posted)).toEqual([]);
+    expect(stopsOf(store, posted, [move(8, true), move(7, true)])).toEqual([8, 7]);
+    // In battle inside an enemy province: that comes first.
+    const fighting = { ...troop(1, 1, 8), waypoints: [2] };
+    expect(stopsOf(store, fighting)).toEqual([8, 2]);
   });
 });
 

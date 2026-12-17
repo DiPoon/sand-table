@@ -1,10 +1,12 @@
 //! 엔진: 검증(`validate`)과 한 틱 진행(`step`). tick.md §1의 두 진입점이다.
 
 use alloc::collections::VecDeque;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
+use crate::economy;
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
 use crate::lifecycle;
 use crate::movement;
@@ -14,21 +16,20 @@ use crate::operations::{self, OperationsScratch};
 use crate::orders;
 use crate::path::Pathfinder;
 use crate::recovery;
-use crate::reinforce;
-use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, State};
-use crate::supply::{self, SupplyMap};
-use crate::world::World;
+use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Rail, State};
+use crate::verdict::{self, Defeat};
+use crate::works;
+use crate::world::{EconomyRules, World};
 
 /// 세계 하나에서 판을 진행하는 엔진.
 ///
-/// 엔진은 [`World`]를 가지고(소유하고), 틱마다 다시 쓰는 임시 버퍼와 순수한 파생 값의
-/// 캐시를 든다. 버퍼와 캐시는 결과에 영향이 없다: 같은 세계의 엔진 둘은 같은 상태에서
+/// 엔진은 [`World`]를 가지고(소유하고), 틱마다 다시 쓰는 임시 버퍼를 든다. 버퍼는 결과에
+/// 영향이 없다: 같은 세계의 엔진 둘은 같은 상태에서
 /// 늘 같은 상태를 낸다. 상태([`State`])는 엔진 밖에 있고, `step`이 `&mut`로 빌려 고친다.
 pub struct Engine {
     world: World,
     pathfinder: Pathfinder,
     occupancy: Occupancy,
-    supply: SupplyMap,
     combat: CombatScratch,
     operations: OperationsScratch,
 }
@@ -40,8 +41,17 @@ enum Accepted {
         division: usize,
         path: VecDeque<ProvinceId>,
     },
+    /// 들를 곳을 하나 더 쌓는다.
+    Append {
+        division: usize,
+        destination: ProvinceId,
+    },
+    /// 짓고 만드는 명령을 적용한 뒤의 진영.
+    Works(FactionState),
     /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
     Operation(Vec<Army>),
+    /// 항복.
+    Surrender,
 }
 
 impl Engine {
@@ -52,7 +62,6 @@ impl Engine {
         Self {
             pathfinder: Pathfinder::new(provinces),
             occupancy: Occupancy::new(provinces, factions),
-            supply: SupplyMap::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             operations: OperationsScratch::new(),
             world,
@@ -65,16 +74,46 @@ impl Engine {
     }
 
     /// 시나리오의 처음 상태를 만든다. 사단과 군은 시나리오에 적힌 순서로 번호 1, 2, …를
-    /// 받는다. 군단에는 처음에 명령이 없다. 사단은 최대 병력으로 시작하고,
-    /// 진영의 예비 병력은 시나리오에 적힌 값이다(사단을 채운 몫을 빼지 않는다).
+    /// 받는다. 군단에는 처음에 명령이 없다. 사단은 최대 병력으로 시작하고, 허브마다 최대 저장량에
+    /// 시나리오의 비율을 곱한 만큼 생산품이 쌓여 있다.
     pub fn initial_state(&mut self, seed: u64) -> State {
         let world = &self.world;
         let provinces = world
             .initial_control
             .iter()
-            .map(|&controller| ProvinceState {
-                controller,
-                in_battle: false,
+            .zip(&world.provinces)
+            .map(|(&controller, province)| {
+                let storage =
+                    EconomyRules::at_level(&world.rules.economy.hub_storage, province.hub);
+                ProvinceState {
+                    controller,
+                    in_battle: false,
+                    factory: province.factory,
+                    hub: province.hub,
+                    factory_work: 0,
+                    hub_work: 0,
+                    stock: storage * world.initial_stock / 1000,
+                    load: 0,
+                }
+            })
+            .collect();
+        // 간선은 양쪽 프로빈스에 하나씩 있다. 번호가 작은 쪽에서 한 번만 센다.
+        let rails = world
+            .provinces
+            .iter()
+            .enumerate()
+            .flat_map(|(index, province)| {
+                let a = ProvinceId::from_index(index);
+                let forward = province.edges.iter().filter(move |edge| a < edge.to);
+                forward.filter_map(move |edge| {
+                    Some(Rail {
+                        a,
+                        b: edge.to,
+                        level: edge.rail?,
+                        work: 0,
+                        flow: 0,
+                    })
+                })
             })
             .collect();
         let divisions = world
@@ -92,10 +131,13 @@ impl Engine {
                     strength: unit.max_strength,
                     org: unit.max_org,
                     supply: 0,
+                    shortage: None,
+                    received: 0,
                     retreating: false,
                     role: None,
                     entry: None,
                     path: VecDeque::new(),
+                    waypoints: Vec::new(),
                     progress: 0,
                     army: init.army,
                     post: None,
@@ -119,27 +161,22 @@ impl Engine {
                 army
             })
             .collect();
-        let factions = world
-            .factions
-            .iter()
-            .map(|f| FactionState { reserve: f.reserve })
-            .collect();
-        let next_division_id =
-            u32::try_from(divisions.len() + 1).expect("사단 수는 u32에 들어간다");
+        let faction = FactionState {
+            raised: vec![0; world.unit_types.len()],
+            ..FactionState::default()
+        };
+        let factions = vec![faction; world.factions.len()];
         let mut state = State {
             tick: 0,
             seed,
-            next_division_id,
             provinces,
+            rails,
             divisions,
             armies,
             factions,
         };
 
-        self.supply.refresh(world, &state.provinces);
-        for division in &mut state.divisions {
-            division.supply = self.supply.level(division.faction, division.location);
-        }
+        economy::mark_supply(world, &mut state);
         state
     }
 
@@ -150,14 +187,34 @@ impl Engine {
         self.check(state, command).map(|_| ())
     }
 
-    /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 현 위치를 기준으로 한다.
+    /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 현 위치를 기준으로 하고,
+    /// 쌓는 이동은 먼저 접수한 이동 뒤에 쌓는 것으로 본다.
     pub fn validate_pending<'a>(
         &mut self,
         state: &State,
         command: &Command,
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
-        if command.order.army().is_none() {
+        still_playing(state, command.faction)?;
+        if let &Order::MoveNext {
+            division,
+            destination,
+        } = &command.order
+        {
+            let pending = pending.filter(|c| c.faction == command.faction);
+            return self
+                .check_next(state, command.faction, division, destination, pending)
+                .map(|_| ());
+        }
+        if command.order.plans_works() {
+            let mut planned = None;
+            let pending = pending.filter(|c| c.faction == command.faction && c.order.plans_works());
+            for earlier in pending {
+                self.plan_works(state, earlier, &mut planned)?;
+            }
+            return self.plan_works(state, command, &mut planned);
+        }
+        if !command.order.organizes() {
             return self.validate(state, command);
         }
         orders::check(
@@ -172,13 +229,50 @@ impl Engine {
         .map(|_| ())
     }
 
+    /// 짓고 만드는 명령과 받는 차례의 명령([`Order::plans_works`])을, 같은 진영이 이 틱에 먼저
+    /// 접수한 것까지 적용한 장부에 대고 검사한다. 그래서 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
+    ///
+    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘기는 그 장부다. 통과하면 이 명령까지 적용해
+    /// 둔다. 그래서 접수할 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
+    pub fn plan_works(
+        &self,
+        state: &State,
+        command: &Command,
+        planned: &mut Option<FactionState>,
+    ) -> Result<(), RejectReason> {
+        let faction = command.faction;
+        still_playing(state, faction)?;
+        let books = planned.as_ref().unwrap_or(&state.factions[faction.index()]);
+        *planned = Some(works::check(
+            &self.world,
+            state,
+            faction,
+            books,
+            &command.order,
+        )?);
+        Ok(())
+    }
+
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
     fn check(&mut self, state: &State, command: &Command) -> Result<Accepted, RejectReason> {
+        still_playing(state, command.faction)?;
         match &command.order {
+            Order::Surrender => Ok(Accepted::Surrender),
             &Order::Move {
                 division,
                 destination,
             } => self.check_move(state, command.faction, division, destination),
+            &Order::MoveNext {
+                division,
+                destination,
+            } => {
+                let nothing = core::iter::empty();
+                self.check_next(state, command.faction, division, destination, nothing)
+            }
+            order if order.plans_works() => {
+                let books = &state.factions[command.faction.index()];
+                works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
+            }
             order => orders::check(
                 &self.world,
                 state,
@@ -190,6 +284,48 @@ impl Engine {
         }
     }
 
+    /// 들를 곳을 쌓는 명령. `pending`은 같은 진영이 먼저 접수한, 아직 적용되지 않은 명령이다.
+    fn check_next<'a>(
+        &mut self,
+        state: &State,
+        faction: FactionId,
+        division: DivisionId,
+        destination: ProvinceId,
+        pending: impl Iterator<Item = &'a Command>,
+    ) -> Result<Accepted, RejectReason> {
+        let index = commandable(state, faction, division)?;
+        let d = &state.divisions[index];
+        // 직접 받은 명령의 마지막 목적지와 쌓인 수. 직접 받은 명령이 없으면 `None`이다.
+        let mut route = (d.assignment == Assignment::Manual).then(|| {
+            let last = d.waypoints.last().or(d.path.back());
+            (last.copied().unwrap_or(d.location), d.waypoints.len())
+        });
+        for order in pending.map(|c| &c.order) {
+            route = match *order {
+                Order::Move {
+                    division: id,
+                    destination: to,
+                } if id == division => (to != d.location || d.entry.is_some()).then_some((to, 0)),
+                Order::MoveNext {
+                    division: id,
+                    destination: to,
+                } if id == division => Some(match route {
+                    Some((last, queued)) => (to, queued + usize::from(last != to)),
+                    None => (to, 0),
+                }),
+                _ => route,
+            };
+        }
+        let Some((last, queued)) = route else {
+            return self.check_move(state, faction, division, destination);
+        };
+        orders::check_waypoint(&self.world, last, destination, queued)?;
+        Ok(Accepted::Append {
+            division: index,
+            destination,
+        })
+    }
+
     fn check_move(
         &mut self,
         state: &State,
@@ -197,18 +333,8 @@ impl Engine {
         division: DivisionId,
         destination: ProvinceId,
     ) -> Result<Accepted, RejectReason> {
-        // "없음"과 "남의 것"을 구분하지 않는다. 구분하면 보이지 않는 적의 생존이 샌다.
-        let index = state
-            .division_index(division)
-            .filter(|&i| {
-                let d = &state.divisions[i];
-                d.faction == faction && d.is_alive()
-            })
-            .ok_or(RejectReason::NotYourDivision)?;
+        let index = commandable(state, faction, division)?;
         let d = &state.divisions[index];
-        if d.retreating {
-            return Err(RejectReason::DivisionRetreating);
-        }
         if destination.index() >= self.world.provinces.len() {
             return Err(RejectReason::UnknownProvince);
         }
@@ -235,12 +361,17 @@ impl Engine {
         })
     }
 
-    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.7).
+    /// 상태를 한 틱 진행한다(tick.md §2의 2.1~2.6a).
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
+    ///
+    /// 끝난 판([`State::is_over`])은 그대로 둔다. 틱도 늘지 않는다.
     pub fn step(&mut self, state: &mut State, commands: &[Command]) -> StepResult {
         let mut result = StepResult::default();
+        if state.is_over(&self.world) {
+            return result;
+        }
 
         // 2.1 틱 증가
         state.tick += 1;
@@ -255,6 +386,7 @@ impl Engine {
                         state.armies[index].redeploy = true;
                     }
                     d.post = None;
+                    d.waypoints.clear();
                     // 적 칸에서 싸우는 사단에게 멈추라는 명령은 그 칸을 계속 치라는 명령이다.
                     d.assignment = if path.is_empty() && d.entry.is_none() {
                         Assignment::Idle
@@ -263,11 +395,29 @@ impl Engine {
                     };
                     apply_move(d, path);
                 }
-                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, &command.order),
+                Ok(Accepted::Append {
+                    division,
+                    destination,
+                }) => {
+                    let d = &mut state.divisions[division];
+                    let last = d.waypoints.last().or(d.path.back()).copied();
+                    if last.unwrap_or(d.location) != destination {
+                        d.waypoints.push(destination);
+                    }
+                }
+                Ok(Accepted::Works(faction)) => state.factions[command.faction.index()] = faction,
+                Ok(Accepted::Operation(armies)) => orders::apply(state, armies, command),
+                Ok(Accepted::Surrender) => verdict::drop_out(
+                    state,
+                    command.faction,
+                    Defeat::Surrendered,
+                    &mut result.deaths,
+                ),
             }
         }
 
-        // 2.2a 작전: 자리를 다시 나누고 경로를 준다.
+        // 2.2a 작전: 쌓아 둔 다음 목적지로 떠나고, 자리를 다시 나누고 경로를 준다.
+        movement::start_next(&self.world, state, &mut self.pathfinder);
         lifecycle::advance_orders(state);
         self.occupancy.recount(state);
         operations::deploy(
@@ -282,8 +432,10 @@ impl Engine {
         occupation::run(&self.world, state, &self.occupancy);
         lifecycle::settle(state);
 
-        // 2.4 보급, 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
-        supply::run(&self.world, state, &mut self.supply, &mut self.occupancy);
+        // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
+        result.approximated = economy::run(&self.world, state, &self.occupancy);
+
+        // 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
         combat::run(
             &self.world,
             state,
@@ -295,20 +447,21 @@ impl Engine {
             lifecycle::settle(state);
         }
 
-        // 2.6 회복
+        // 2.6 조직력 회복
         recovery::run(&self.world, state);
 
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
 
-        // 2.7 일일 처리: 날이 바뀌는 틱에만 증원한다. 살아 있는 사단만 받으므로 이 틱에 소멸한
-        // 사단은 되살아나지 않는다.
-        if reinforce::is_new_day(state.tick) {
-            reinforce::run(&self.world, state);
-        }
-
         operations::mark_losses(&self.world, state);
         remove_dead(state, &mut result.deaths);
+        // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
+        works::muster(&self.world, state);
+        works::tidy_order(state);
+
+        // 2.7 땅을 모두 잃은 진영. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        verdict::drop_landless(state, &mut result.deaths);
+        result.deaths.sort_unstable_by_key(|death| death.division);
         result
     }
 
@@ -322,28 +475,34 @@ impl Engine {
         }
         self.pathfinder.find(&self.world, from, to)
     }
+}
 
-    /// 지금 상태에서 진영 `faction`이 프로빈스 `province`에서 받는 보급 수준(‰).
-    ///
-    /// `faction`이나 `province`가 이 세계에 없는 번호이거나, `state`의 프로빈스 수가 이
-    /// 세계와 다르면 `None`이다. 보급 표는 `[진영 × 프로빈스 수 + 프로빈스]`로 찾으므로,
-    /// 범위를 먼저 보지 않으면 범위 밖의 프로빈스가 멈추지 않고 다른 진영의 값을 읽는다.
-    pub fn supply_level(
-        &mut self,
-        state: &State,
-        faction: FactionId,
-        province: ProvinceId,
-    ) -> Option<i32> {
-        let provinces = self.world.provinces.len();
-        let in_range = faction.index() < self.world.factions.len()
-            && province.index() < provinces
-            && state.provinces.len() == provinces;
-        if !in_range {
-            return None;
-        }
-        self.supply.refresh(&self.world, &state.provinces);
-        Some(self.supply.level(faction, province))
+/// 진 진영은 명령하지 못한다.
+fn still_playing(state: &State, faction: FactionId) -> Result<(), RejectReason> {
+    match state.factions[faction.index()].defeat {
+        None => Ok(()),
+        Some(_) => Err(RejectReason::MatchOver),
     }
+}
+
+/// 명령을 받을 수 있는 자기 사단의 칸 번호.
+fn commandable(
+    state: &State,
+    faction: FactionId,
+    division: DivisionId,
+) -> Result<usize, RejectReason> {
+    // "없음"과 "남의 것"을 구분하지 않는다. 구분하면 보이지 않는 적의 생존이 샌다.
+    let index = state
+        .division_index(division)
+        .filter(|&i| {
+            let d = &state.divisions[i];
+            d.faction == faction && d.is_alive()
+        })
+        .ok_or(RejectReason::NotYourDivision)?;
+    if state.divisions[index].retreating {
+        return Err(RejectReason::DivisionRetreating);
+    }
+    Ok(index)
 }
 
 /// 새 경로를 준다. 새 경로의 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르면(멈춤
@@ -356,17 +515,13 @@ pub(crate) fn apply_move(division: &mut Division, path: VecDeque<ProvinceId>) {
     division.path = path;
 }
 
-/// 틱 동안 소멸한 사단을 목록에서 빼고, 번호 순으로 `deaths`에 적는다.
+/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 수를 센다.
 fn remove_dead(state: &mut State, deaths: &mut Vec<Death>) {
-    deaths.extend(
-        state
-            .divisions
-            .iter()
-            .filter(|d| !d.is_alive())
-            .map(|d| Death {
-                division: d.id,
-                location: d.location,
-            }),
-    );
-    state.divisions.retain(Division::is_alive);
+    for d in state.divisions.extract_if(.., |d| !d.is_alive()) {
+        state.factions[d.faction.index()].lost += 1;
+        deaths.push(Death {
+            division: d.id,
+            location: d.location,
+        });
+    }
 }

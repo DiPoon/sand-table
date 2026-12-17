@@ -56,7 +56,8 @@ canvas.map {
   right: 12px;
   width: 270px;
   max-height: calc(100% - 24px);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding: 12px 14px;
   background: rgba(30, 36, 44, 0.94);
   border: 1px solid var(--line);
@@ -64,8 +65,43 @@ canvas.map {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 
+.panel [hidden] {
+  display: none;
+}
+/* What the player can do there stays in view; what there is to read scrolls above it. */
+.panel-body {
+  flex: 0 1 auto;
+  min-height: 60px;
+  overflow-y: auto;
+}
+.panel > :not(.panel-body) {
+  flex: none;
+}
+.division-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.assign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  color: var(--muted);
+}
+.assign select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  font: inherit;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid #4b5969;
+  border-radius: 5px;
+}
 .panel .cancel-orders {
-  margin-top: 8px;
   padding: 5px 9px;
   border-radius: 5px;
 }
@@ -153,6 +189,22 @@ canvas.map {
   background: #d9a21f;
 }
 
+.stock .meter-fill {
+  background: #f0c14b;
+}
+
+.load .meter-fill {
+  background: #7fb2e5;
+}
+
+dd.rail-full {
+  color: #ff8a55;
+}
+
+dd.rail-cut {
+  color: #ff6a55;
+}
+
 .status-line {
   margin: 10px 0 0;
   font-weight: 600;
@@ -160,6 +212,10 @@ canvas.map {
 
 .status-line.battle {
   color: #ff6a55;
+}
+
+.status-line.shortage {
+  color: #ff9d6b;
 }
 
 .status-line.muted {
@@ -244,6 +300,18 @@ canvas.map {
 
 .toast.error {
   border-color: var(--danger);
+}
+
+.toast.link {
+  border-color: var(--accent);
+}
+.toast.link::after {
+  content: " ›";
+  color: var(--accent);
+}
+.toast.over {
+  background: var(--panel-2);
+  text-decoration: underline;
 }
 
 .toast.leaving {
@@ -421,7 +489,7 @@ input {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 6px 10px;
   padding: 6px 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -431,6 +499,25 @@ input {
 .brand {
   font-weight: 800;
   letter-spacing: 0.04em;
+}
+
+/* The numbers of the top bar come first where everything would not fit in one row. */
+@media (max-width: 1560px) {
+  .topbar {
+    column-gap: 6px;
+  }
+  .brand,
+  .topbar .label:not(.economy .label, .remaining .label, .score .label) {
+    display: none;
+  }
+}
+@media (max-width: 1420px) {
+  .conn.open {
+    font-size: 0; /* the dot says it */
+  }
+  .me span:not(.swatch) {
+    display: none; /* the own name among the players has the same colour */
+  }
 }
 
 .me {
@@ -450,13 +537,74 @@ input {
   color: var(--accent);
 }
 
-.reserve {
+.remaining[hidden] {
+  display: none;
+}
+
+.remaining {
+  display: flex;
+  gap: 6px;
+}
+
+.remaining .value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.remaining .value.short,
+.economy .value.dry {
+  color: #ff8a55;
+}
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.score[hidden],
+.economy [hidden] {
+  display: none;
+}
+.score .label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.score .value {
+  min-width: 3ch;
+  text-align: center;
+  font-weight: 600;
+  border-bottom: 3px solid;
+}
+.score .value.leads {
+  font-weight: 800;
+  color: #fff;
+}
+
+.economy {
+  display: flex;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
 }
 
-.reserve .label {
+.economy[hidden] {
+  display: none;
+}
+
+.economy .label {
   margin-right: 4px;
   color: var(--muted);
+}
+
+/* The numbers change every tick: give them room, or the bar shifts and wraps under the pointer. */
+.economy .value {
+  display: inline-block;
+  min-width: 7.5ch;
+}
+
+.economy .stockpile .value {
+  min-width: 15ch;
 }
 
 .controls {
@@ -530,8 +678,12 @@ input {
   color: #ff8a7d;
 }
 
-.leave {
+.leave,
+.surrender {
   font-size: 12px;
+}
+.surrender[hidden] {
+  display: none;
 }
 
 /* ---- Overlays on the map ---- */
@@ -573,6 +725,103 @@ input {
   display: grid;
   place-items: center;
   background: rgba(12, 15, 19, 0.55);
+}
+
+/* A question before something that cannot be taken back */
+.confirm::backdrop {
+  background: rgba(12, 15, 19, 0.55);
+}
+.result[hidden],
+.result [hidden] {
+  display: none;
+}
+.confirm,
+.result {
+  color: var(--text);
+  padding: 18px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+.confirm {
+  width: min(400px, calc(100% - 32px));
+}
+.confirm h2,
+.result h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.confirm p {
+  margin: 0 0 16px;
+  word-break: keep-all;
+}
+.confirm-buttons,
+.result-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+/* The end of a match. The map around it can still be moved and read. */
+.result {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  width: min(440px, calc(100% - 32px));
+}
+.result h2 {
+  font-size: 26px;
+  text-align: center;
+}
+.result[data-verdict="won"] h2 {
+  color: var(--accent);
+}
+.result[data-verdict="lost"] h2 {
+  color: #ff8a80;
+}
+.result .why {
+  text-align: center;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.result table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 14px;
+}
+.result th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+.result th:first-child {
+  text-align: left;
+}
+.result td {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.result td .swatch {
+  margin-right: 8px;
+}
+.result td .tag {
+  margin-left: 6px;
+}
+.result td.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.result tr.winner td {
+  font-weight: 700;
 }
 
 .lobby-card {
@@ -623,6 +872,238 @@ input {
 
 .lobby-card button.primary[hidden] {
   display: none;
+}
+
+/* ---- Building and the order of supply, on the economy map ---- */
+
+.works {
+  position: absolute;
+  top: 54px;
+  left: 12px;
+  width: 300px;
+  max-height: calc(100% - 104px);
+  overflow-y: auto;
+  padding: 8px;
+  font-size: 12px;
+  background: rgba(30, 36, 44, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.works[hidden],
+.works [hidden] {
+  display: none;
+}
+.works button {
+  font-size: 12px;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.build-tools {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+.works .build-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 3px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.build-tool .cost,
+.build-tool .worth {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.build-tool .worth {
+  color: #a9d3a2;
+}
+.build-tool .worth.late {
+  color: #ff9d70;
+}
+.build-tool[aria-pressed="true"],
+.build-tool[aria-pressed="true"]:hover,
+.recover-first[aria-pressed="true"],
+.recover-first[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1d21;
+}
+.build-tool[aria-pressed="true"] :is(.cost, .worth, .worth.late) {
+  color: #1b1d21;
+}
+.claim-received {
+  color: #a9d3a2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.claim-received.nothing {
+  color: var(--muted);
+}
+.raise-elsewhere {
+  margin: 0;
+  font-size: 12px;
+}
+.order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  margin: 8px 2px 4px;
+}
+.works .fold {
+  display: flex;
+  gap: 5px;
+  padding: 2px 0;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.order-head .muted {
+  color: var(--muted);
+}
+.claims,
+.jobs,
+.joblist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.claim {
+  padding: 1px 5px;
+  background: var(--panel-2);
+  border-radius: 5px;
+}
+.claim.pinned {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.claim-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.claim-head .ordinal {
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.claim-name {
+  flex: 1;
+  font-weight: 600;
+}
+.works .up,
+.works .down {
+  padding: 1px 5px;
+  font-size: 10px;
+}
+.jobs:not(:empty) {
+  margin: 4px 0 2px;
+}
+.job {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 4px 6px;
+  background: #20272f;
+  border-radius: 4px;
+}
+.works .job-name {
+  grid-column: 1 / -1;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.works .job-name:hover {
+  background: none;
+  text-decoration: underline;
+}
+.job .meter-track {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.job .meter-fill {
+  background: #ff9d1f;
+}
+.job-status {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.job-status.shortage {
+  color: #ff9d6b;
+}
+.job-tools {
+  display: flex;
+  gap: 3px;
+}
+.works .job-tools button {
+  padding: 1px 5px;
+  font-size: 11px;
+}
+.joblist li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--panel-2);
+  border-radius: 5px;
+}
+.site-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.site-build {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.site-build button,
+.raise-button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.raise {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.panel .raise h3 {
+  margin: 2px 0 0;
+}
+.raise label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.raise label span {
+  width: 76px;
+  flex: none;
+  color: var(--muted);
+}
+.raise select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid #4b5969;
+  border-radius: 5px;
+}
+.divlist li.selected {
+  box-shadow: inset 0 0 0 2px #fff6c8;
 }
 
 /* ---- Map modes ---- */
@@ -699,6 +1180,86 @@ input {
   background: #ffce67;
   border-top: 3px dotted #1b1d21;
 }
+.legend .economy-zone::before,
+.legend .economy-none::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border: 1px solid #15191e;
+  background: linear-gradient(90deg, hsl(200, 42%, 72%) 50%, hsl(60, 42%, 72%) 50%);
+}
+.legend .economy-none::before {
+  background: #8d877c;
+}
+/* A column at the side: maps leave more room there than above them. */
+.legend.economy-legend {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 4px 6px;
+  line-height: 16px;
+}
+.legend .economy-rail::before,
+.legend .economy-idle::before,
+.legend .economy-full::before,
+.legend .economy-cut::before {
+  content: "";
+  width: 20px;
+  border-top: 4px solid #2b6b4c;
+  outline: 1px solid rgba(255, 255, 255, 0.75);
+}
+.legend .economy-idle::before {
+  border-top-color: #5b534a;
+}
+.legend .economy-full::before {
+  border-top-color: #e2571e;
+}
+.legend .economy-stock::before {
+  content: "";
+  width: 20px;
+  height: 7px;
+  border: 1px solid #14181d;
+  background: linear-gradient(90deg, #f0c14b 60%, #59616b 60%);
+}
+.legend .economy-factory::before {
+  content: "";
+  width: 14px;
+  height: 12px;
+  background: #cfd2ea;
+  clip-path: polygon(0 100%, 0 10%, 50% 50%, 50% 10%, 100% 50%, 100% 100%);
+}
+.legend .economy-enemy::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid #ffffff;
+  background: #2f6f4f;
+  transform: rotate(45deg);
+}
+.legend .economy-cut::before {
+  border-top: 4px dotted #a3262b;
+}
+.legend .economy-reach::before {
+  content: "";
+  width: 20px;
+  border-top: 3px dashed #7b1fa2;
+  outline: 1px solid rgba(255, 255, 255, 0.75);
+}
+.legend .economy-building::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #3d3a52;
+  border-radius: 50%;
+  background: conic-gradient(#ff9d1f 35%, #f3d9b4 35%);
+}
+.legend .economy-halted::before {
+  content: "";
+  width: 18px;
+  height: 6px;
+  border: 2px solid #a3262b;
+  background: #9aa3ad;
+}
 .hint {
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.9);
@@ -709,6 +1270,11 @@ input {
   background: #621f23;
   color: #fff;
   border-left: 4px solid #ff766f;
+}
+.hint.costly {
+  background: #5a3a12;
+  color: #fff;
+  border-left: 4px solid #ffb04d;
 }
 canvas.map.drawing {
   cursor: crosshair;
@@ -740,12 +1306,13 @@ canvas.map.drawing {
   gap: 6px;
 }
 .army-cards {
+  align-items: stretch;
   flex: none;
   max-width: 100%;
   overflow-x: auto;
   padding: 2px;
 }
-.armybar:has(.army.selected) .army-cards {
+.armybar:has(.selected) .army-cards {
   max-width: min(50%, calc(100% - 584px));
 }
 .army {
@@ -760,9 +1327,93 @@ canvas.map.drawing {
   border-left: 4px solid var(--army);
   font-size: 12px;
 }
+/* A field army is the frame around the cards of its corps. */
+.field-frame {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #66727f;
+  border-radius: 8px;
+  background: #1a2028;
+}
 .army.field-army {
-  border-left-style: double;
-  border-left-width: 7px;
+  min-width: 104px;
+  border-color: transparent;
+  background: transparent;
+}
+.army.field-army:hover {
+  background: #28323d;
+}
+.field-frame.selected {
+  border-color: var(--army);
+  box-shadow: 0 0 0 1px var(--army);
+  background: #25303c;
+}
+.field-frame.drop {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.field-empty {
+  display: none;
+  align-self: center;
+  padding: 0 10px 0 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-frame.empty {
+  border-style: dashed;
+}
+.field-frame.empty .field-empty {
+  display: block;
+}
+.army-strength {
+  font-size: 11px;
+  color: #b8c4d0;
+}
+.army.under-selected,
+.army.picked,
+.army.picked.selected {
+  border-color: var(--army);
+  background: #18212b;
+}
+.army.picked,
+.army.picked.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+/* Its own orders come before those of the field army. */
+.army.own-orders {
+  border-top-style: dashed;
+  border-right-style: dashed;
+  border-bottom-style: dashed;
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.army-own {
+  font-size: 11px;
+  color: var(--accent);
+}
+.army.founding {
+  border-style: dashed;
+  border-color: var(--muted);
+  border-radius: 6px;
+  color: var(--muted);
+}
+.army.dragging {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.army-number {
+  margin-right: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: #bac5cf;
+  border: 1px solid #576471;
+  border-radius: 3px;
 }
 .army.selected {
   border-color: var(--army);
@@ -952,6 +1603,9 @@ canvas.map.drawing {
 .pending {
   color: #9ce5d4;
 }
+.waypoints {
+  color: #9ce5d4;
+}
 .army-delay,
 .army-wait,
 .full {
@@ -971,7 +1625,7 @@ canvas.map.drawing {
   }
 }
 @media (max-width: 940px) {
-  .armybar:has(.army.selected) .army-cards {
+  .armybar:has(.selected) .army-cards {
     max-width: 100%;
   }
   .army-actions {

@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    Commander, Edge, Engine, Faction, InitialArmy, InitialDivision, ModeThreshold, OperationRules,
-    Province, Region, River, Rules, State, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision,
+    ModeThreshold, OperationRules, Province, River, Rules, State, Terrain, UnitType, World,
 };
 
 fn repo() -> PathBuf {
@@ -33,14 +33,14 @@ fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> State {
     state
 }
 
-/// 샘플 시나리오, 시드 42, 스크립트 시드 7, 1,500틱의 마지막 상태 해시. 어느 CPU에서나
-/// 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
+/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 땅을 모두 잃어 1,088틱에
+/// 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
 #[test]
 fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "18e5541446a7a9eca9f245a9aa9b3cd3d46587f91a1ad307a8dd796d43c2a1bd"
+        "7cc81cab2d6bf9d8df85e294fc4fa485c0058b85313f4fa7e62ef5b1df16c79d"
     );
 }
 
@@ -100,18 +100,18 @@ fn every_tick_matches_the_reference_on_the_committed_scenarios() {
     assert_eq!(checked, 6);
 }
 
-/// 로더가 커밋된 두 시나리오의 모든 필드를 채운다. 두 세계를 통틀어 늘 비어 있거나 0인 필드가
+/// 로더가 커밋된 시나리오의 모든 필드를 채운다. 세 세계를 통틀어 늘 비어 있거나 0인 필드가
 /// 있으면 로더가 그 필드를 읽지 않는 것이다(옛 Go의 `TestLoadCoversEveryField`가 보던 것).
 ///
 /// 구조체마다 `..` 없이 풀어 쓴다. `World`에 필드를 더하면 여기서 그 필드를 받지 않는 한
 /// 컴파일되지 않고, 받고 쓰지 않으면 쓰지 않은 변수라는 경고(CI에서는 오류)가 난다.
 #[test]
 fn committed_scenarios_fill_every_field() {
-    // 필드 이름 → 두 세계 어디서든 "채워진" 값을 한 번이라도 보았는가.
+    // 필드 이름 → 어느 세계에서든 "채워진" 값을 한 번이라도 보았는가.
     let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
     let mut mark = |field: &'static str, filled: bool| *seen.entry(field).or_default() |= filled;
 
-    for name in ["sample", "generated"] {
+    for name in ["sample", "generated", "duel"] {
         let World {
             scenario: scenario_name,
             rules,
@@ -119,13 +119,16 @@ fn committed_scenarios_fill_every_field() {
             unit_types,
             provinces,
             geometry,
-            regions,
             factions,
             initial_control,
             initial_divisions,
             commanders,
             armies,
+            initial_stock,
+            time_limit,
         } = scenario(name);
+        mark("initial_stock", initial_stock > 0);
+        mark("time_limit", time_limit.is_some());
         mark("scenario", !scenario_name.is_empty());
         if let Some(shape) = geometry {
             assert_eq!(shape.polygons.len(), provinces.len());
@@ -137,29 +140,59 @@ fn committed_scenarios_fill_every_field() {
             org_damage,
             strength_damage,
             max_reduction,
-            min_supply_effect,
             extra_direction_width,
             min_advance_org,
-            supply_full_range,
-            supply_max_range,
-            attrition,
-            reinforce_rate,
             vision_range,
             operations,
+            economy,
         } = rules;
         mark("rules.roll_min", roll_min > 0);
         mark("rules.roll_max", roll_max > 0);
         mark("rules.org_damage", org_damage > 0);
         mark("rules.strength_damage", strength_damage > 0);
         mark("rules.max_reduction", max_reduction > 0);
-        mark("rules.min_supply_effect", min_supply_effect > 0);
         mark("rules.extra_direction_width", extra_direction_width > 0);
         mark("rules.min_advance_org", min_advance_org > 0);
-        mark("rules.supply_full_range", supply_full_range > 0);
-        mark("rules.supply_max_range", supply_max_range > 0);
-        mark("rules.attrition", attrition > 0);
-        mark("rules.reinforce_rate", reinforce_rate > 0);
         mark("rules.vision_range", vision_range > 0);
+        let EconomyRules {
+            gathering,
+            delivery,
+            factory_output,
+            hub_storage,
+            hub_throughput,
+            rail_capacity,
+            repair_cost,
+            factory_build,
+            hub_build,
+            rail_build,
+        } = economy;
+        for (field, table) in [
+            ("economy.gathering", gathering),
+            ("economy.delivery", delivery),
+            ("economy.factory_output", factory_output),
+            ("economy.hub_storage", hub_storage),
+            ("economy.hub_throughput", hub_throughput),
+            ("economy.rail_capacity", rail_capacity),
+        ] {
+            mark(field, table.iter().any(|&v| v > 0));
+        }
+        mark("economy.repair_cost", repair_cost > 0);
+        // 세 시설의 값이 서로 다르므로, 바꿔 읽으면 아래의 비교가 실패한다.
+        let build = [factory_build, hub_build, rail_build];
+        for (name, BuildRules { cost, pace }) in [
+            "economy.factory_build",
+            "economy.hub_build",
+            "economy.rail_build",
+        ]
+        .into_iter()
+        .zip(&build)
+        {
+            mark(name, cost.iter().all(|&v| v > 0) && *pace > 0);
+        }
+        mark(
+            "economy builds differ",
+            build[0] != build[1] && build[1] != build[2] && build[0] != build[2],
+        );
         let OperationRules {
             max_queued,
             army_size,
@@ -257,6 +290,8 @@ fn committed_scenarios_fill_every_field() {
             org_recovery,
             width,
             reinforce_chance,
+            raise_cost,
+            raise_pace,
         } in unit_types
         {
             mark("unit_type.key", !key.is_empty());
@@ -269,6 +304,8 @@ fn committed_scenarios_fill_every_field() {
             mark("unit_type.org_recovery", org_recovery > 0);
             mark("unit_type.width", width > 0);
             mark("unit_type.reinforce_chance", reinforce_chance > 0);
+            mark("unit_type.raise_cost", raise_cost > raise_pace);
+            mark("unit_type.raise_pace", raise_pace > 0);
         }
 
         for Province {
@@ -278,8 +315,8 @@ fn committed_scenarios_fill_every_field() {
             x,
             y,
             hub,
+            factory,
             coast,
-            region,
             victory_points,
             edges,
         } in provinces
@@ -290,11 +327,10 @@ fn committed_scenarios_fill_every_field() {
             mark("province.terrain", terrain.0 > 0);
             mark("province.x", x > 0);
             mark("province.y", y > 0);
-            mark("province.hub true", hub);
-            mark("province.hub false", !hub);
+            mark("province.hub", hub > 0);
+            mark("province.factory", factory > 0);
             mark("province.coast true", coast);
             mark("province.coast false", !coast);
-            mark("province.region", region.is_some());
             mark("province.victory_points", victory_points > 0);
             mark("province.edges", !edges.is_empty());
             for Edge {
@@ -312,36 +348,10 @@ fn committed_scenarios_fill_every_field() {
             }
         }
 
-        for Region {
-            key,
-            name,
-            capital,
-            provinces,
-            manpower,
-            factories,
-            infrastructure,
-        } in regions
-        {
-            mark("region.key", !key.is_empty());
-            mark("region.name", !name.is_empty());
-            mark("region.capital", capital.0 > 0);
-            mark("region.provinces", !provinces.is_empty());
-            mark("region.manpower", manpower > 0);
-            mark("region.factories", factories > 0);
-            mark("region.infrastructure", infrastructure > 0);
-        }
-
-        for Faction {
-            key,
-            name,
-            capital,
-            reserve,
-        } in factions
-        {
+        for Faction { key, name, capital } in factions {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
             mark("faction.capital", capital.is_some());
-            mark("faction.reserve", reserve > 0);
         }
 
         mark(

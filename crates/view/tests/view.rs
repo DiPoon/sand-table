@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Command, Death, DivisionId, Engine, FactionId, Halt, Mission, Order, ProvinceId, State,
-    Task, UnitTypeId, World,
+    ArmyId, Build, Claimant, Command, Death, DivisionId, Engine, FactionId, Halt, Membership,
+    Mission, Order, ProvinceId, State, Task, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -26,7 +26,9 @@ fn factions(world: &World) -> Vec<FactionId> {
 /// 처음 뷰에 델타를 차례로 적용하면, 모든 진영에서 모든 틱의 뷰와 같다.
 #[test]
 fn snapshot_plus_deltas_equals_the_view() {
-    for world in [sample(), grid(12, 8, 3, 20)] {
+    let mut timed = grid(12, 8, 3, 20);
+    timed.time_limit = Some(100_000);
+    for world in [sample(), grid(12, 8, 3, 20), timed] {
         let name = world.scenario.clone();
         let ids = factions(&world);
         let mut script = Script::new(&world, 7);
@@ -38,7 +40,7 @@ fn snapshot_plus_deltas_equals_the_view() {
             .collect();
         let mut last = client.clone();
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
-        let mut saw_reserve_change = false;
+        let mut saw_rail_change = false;
         for _ in 0..1500 {
             let commands = script.commands(&state, 30);
             let result = engine.step(&mut state, &commands);
@@ -51,7 +53,7 @@ fn snapshot_plus_deltas_equals_the_view() {
                         RemoveReason::OutOfSight => saw_out_of_sight = true,
                     }
                 }
-                saw_reserve_change |= delta.faction.is_some();
+                saw_rail_change |= !delta.rails.is_empty();
                 client[i].apply(&delta);
                 assert_eq!(
                     client[i],
@@ -68,37 +70,52 @@ fn snapshot_plus_deltas_equals_the_view() {
             "{name}: the run did not show both reasons (destroyed {saw_destroyed}, \
              out of sight {saw_out_of_sight})"
         );
-        // 샘플의 진영에는 예비 병력이 있어 증원으로 준다. 격자의 진영에는 없다.
-        assert_eq!(saw_reserve_change, name == "sample", "{name}");
+        assert!(saw_rail_change, "{name}: no railway ever carried anything");
     }
 }
 
-/// 예비 병력은 자기 진영의 것만 실린다(m2-plan.md §8.1). 두 진영의 값을 처음부터 다르게 두어,
-/// 다른 진영의 값이 실리면 바로 드러나게 한다.
+/// 시설의 레벨은 모두에게 보이고, 재고와 분배와 스테이트와 장부와 철도의 흐름은 자기 것만
+/// 보인다(economy.md §10). 시야 안이어도 그렇다.
 #[test]
-fn the_reserve_is_only_for_the_owner() {
+fn stocks_flows_and_books_are_only_for_the_owner() {
     let world = sample();
     let ids = factions(&world);
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
-    state.factions[1].reserve = 5000;
-    let mut changed = false;
+    let (mut own_flow, mut own_stock, mut watched) = (false, false, false);
     for _ in 0..300 {
         let commands = script.commands(&state, 30);
         engine.step(&mut state, &commands);
         for &faction in &ids {
             let view = View::build(engine.world(), &state, faction);
-            let reserve = state.factions[faction.index()].reserve;
-            assert_eq!(view.faction, FactionView { reserve });
-            assert_ne!(
-                state.factions[0].reserve, state.factions[1].reserve,
-                "the two reserves must differ for this test to mean anything"
+            let book = &state.factions[faction.index()];
+            assert_eq!(
+                (view.faction.gathered, view.faction.repaired),
+                (book.gathered, book.repaired)
             );
-            changed |= reserve != 7200 && reserve != 5000;
+            for (seen, province) in view.provinces.iter().zip(&state.provinces) {
+                assert_eq!((seen.hub, seen.factory), (province.hub, province.factory));
+                let ours = province.controller == Some(faction);
+                assert_eq!(
+                    seen.own.map(|own| own.stock),
+                    ours.then_some(province.stock)
+                );
+                own_stock |= ours && province.stock > 0;
+                watched |= !ours && seen.visible && province.stock > 0;
+            }
+            for (seen, rail) in view.rails.iter().zip(&state.rails) {
+                assert_eq!((seen.a, seen.b, seen.level), (rail.a, rail.b, rail.level));
+                let ours = [rail.a, rail.b].map(|p| state.controller(p) == Some(faction));
+                assert_eq!(seen.flow, (ours == [true; 2]).then_some(rail.flow));
+                own_flow |= seen.flow.is_some_and(|flow| flow != 0);
+            }
         }
     }
-    assert!(changed, "no reserve was ever used");
+    assert!(
+        own_flow && own_stock && watched,
+        "the run showed too little"
+    );
 }
 
 /// 접경에서 전선을 정하고, 그 너머의 적지 섬멸과 한 칸의 점령을 예약한다.
@@ -353,8 +370,11 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
         retreating: false,
         own: own.then(|| OwnDetails {
             path: Vec::new(),
+            waypoints: Vec::new(),
             progress: 0,
             supply: 0,
+            shortage: None,
+            received: 0,
             army: None,
             post: None,
             planning: 0,
@@ -429,26 +449,46 @@ fn a_death_out_of_sight_is_not_revealed() {
             controller: FactionId::new(1),
             visible: true,
             in_battle: false,
+            factory: 0,
+            hub: 0,
+            own: None,
         },
         ProvinceView {
             controller: FactionId::new(2),
             visible: false,
             in_battle: false,
+            factory: 0,
+            hub: 0,
+            own: None,
         },
     ];
+    let faction = FactionView {
+        potential: 0,
+        gathered: 0,
+        repaired: 0,
+        built: 0,
+        mustered: 0,
+        wasted: 0,
+        works: Vec::new(),
+        order: Vec::new(),
+    };
     let before = View {
         tick: 1,
+        rails: Vec::new(),
         provinces: provinces.clone(),
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
         armies: Vec::new(),
-        faction: FactionView { reserve: 0 },
+        faction: faction.clone(),
+        scores: Vec::new(),
     };
     let after = View {
         tick: 2,
+        rails: Vec::new(),
         provinces,
         divisions: Vec::new(),
         armies: Vec::new(),
-        faction: FactionView { reserve: 0 },
+        faction,
+        scores: Vec::new(),
     };
     let death = |id, location| Death {
         division: DivisionId(id),
@@ -478,6 +518,133 @@ fn a_death_out_of_sight_is_not_revealed() {
         let got: Vec<RemoveReason> = delta.removed.iter().map(|r| r.reason).collect();
         assert_eq!(got, want, "{name}");
     }
+}
+
+/// 짓고 만드는 일, 진행량, 차례는 자기 것만 보인다. 완공된 레벨은 모두에게 보인다. 짓다 만 철도는
+/// 양 끝을 모두 가진 동안에만 보이고, 잃으면 뷰에서 사라진다.
+#[test]
+fn construction_is_private_until_it_is_done() {
+    let mut world = grid(4, 1, 2, 0);
+    for province in &mut world.provinces {
+        (province.hub, province.factory) = (0, 0);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    world.provinces[0].hub = 1;
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let order = |order| Command {
+        faction: ids[0],
+        order,
+    };
+    let p = ProvinceId;
+    let orders = [
+        Order::Build {
+            facility: Build::Factory,
+            provinces: vec![p(1)],
+            level: 1,
+        },
+        Order::BuildRail {
+            route: vec![p(0), p(1)],
+            level: 1,
+        },
+        Order::Raise {
+            at: p(0),
+            unit_type: UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+        Order::Prioritize {
+            who: Claimant::Rails,
+            before: Some(Claimant::Fighting),
+        },
+    ]
+    .map(order);
+    let quiet = View::build(engine.world(), &state, ids[1]);
+    assert!(engine.step(&mut state, &orders).rejections.is_empty());
+    let ours = View::build(engine.world(), &state, ids[0]);
+    assert_eq!((ours.faction.works.len(), ours.faction.order.len()), (3, 6));
+    assert_eq!(ours.provinces[1].own.unwrap().factory_work, 30_000);
+    assert_eq!((ours.rails[0].level, ours.rails[0].work), (0, Some(20_000)));
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    let delta = Delta::between(&quiet, &theirs, &[]);
+    assert!(delta.provinces.is_empty() && delta.rails.is_empty() && delta.armies.is_empty());
+    assert!(delta.divisions.is_empty() && delta.faction.is_none());
+
+    // 칸 1을 빼앗긴다.
+    state.provinces[1].controller = Some(ids[1]);
+    let mut client = ours.clone();
+    let lost = View::build(engine.world(), &state, ids[0]);
+    assert!(lost.rails.is_empty());
+    client.apply(&Delta::between(&ours, &lost, &[]));
+    assert_eq!(client, lost);
+    // 상대가 양 끝을 다 가지면 이어 지을 수 있는 진행량이 보인다.
+    state.provinces[0].controller = Some(ids[1]);
+    let taken = View::build(engine.world(), &state, ids[1]);
+    assert_eq!(taken.rails[0].work, Some(20_000));
+    assert_eq!(taken.provinces[1].own.unwrap().factory_work, 30_000);
+    // 완공된 레벨은 시야 밖에서도 보인다.
+    state.rails[0].level = 1;
+    state.provinces[1].factory = 2;
+    let seen = View::build(engine.world(), &state, ids[0]);
+    assert_eq!((seen.rails[0].level, seen.rails[0].work), (1, None));
+    assert_eq!(seen.provinces[1].factory, 2);
+}
+
+/// 칸마다 거기서 받는 효율과, 한 칸 더 나가면 받을 효율이 함께 보인다. 뒤의 것이 0이면 회복이 닿는
+/// 끝이다.
+#[test]
+fn the_edge_of_supply_is_in_the_view() {
+    let mut world = grid(8, 1, 2, 0);
+    for province in &mut world.provinces {
+        province.hub = 0;
+    }
+    world.provinces[0].hub = 1;
+    world.rules.economy.delivery = vec![1000, 600, 300];
+    let first = factions(&world)[0];
+    let mut engine = Engine::new(world);
+    let state = engine.initial_state(1);
+    let view = View::build(engine.world(), &state, first);
+    let seen: Vec<_> = view.provinces[..4]
+        .iter()
+        .map(|p| p.own.map(|own| (own.delivery, own.beyond)).unwrap())
+        .collect();
+    assert_eq!(seen, [(1000, 600), (600, 300), (300, 0), (0, 0)]);
+}
+
+/// 상대는 사단의 소속이 바뀐 것도, 군단이 늘어난 것도 모른다.
+#[test]
+fn a_transfer_is_not_sent_to_the_other_faction() {
+    let mut world = grid(2, 1, 2, 0);
+    for (faction, at) in [(0, 0), (1, 1)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let views = |engine: &Engine, state: &State| {
+        [ids[0], ids[1]].map(|f| View::build(engine.world(), state, f))
+    };
+    let before = views(&engine, &state);
+    let transfer = Command {
+        faction: ids[0],
+        order: Order::Assign {
+            divisions: vec![DivisionId(1)],
+            to: Membership::New,
+        },
+    };
+    assert!(engine.step(&mut state, &[transfer]).rejections.is_empty());
+    let after = views(&engine, &state);
+    let [ours, theirs] = [0, 1].map(|i| Delta::between(&before[i], &after[i], &[]));
+    assert_eq!(ours.divisions.len(), 1);
+    assert_eq!(
+        ours.divisions[0].own.as_ref().unwrap().army,
+        Some(ours.armies[0].id)
+    );
+    assert!(before[1].divisions.iter().any(|d| d.id == DivisionId(1)));
+    assert!(theirs.divisions.is_empty() && theirs.armies.is_empty());
 }
 
 #[test]
@@ -510,5 +677,76 @@ fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
         let view = View::build(engine.world(), &private, player);
         assert_eq!(view.armies[1].name, "제1야전군");
         assert_eq!(view.armies[0].parent, Some(view.armies[1].id));
+    }
+}
+
+/// 제한 시간이 있는 판에서는 진영마다의 집결량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
+/// 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
+#[test]
+fn only_the_total_gathering_of_the_others_is_public() {
+    let mut world = grid(4, 1, 2, 0);
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        (province.hub, province.factory) = (1, 1 + u8::try_from(at).unwrap());
+    }
+    let ids = factions(&world);
+    for time_limit in [None, Some(100)] {
+        world.time_limit = time_limit;
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(1);
+        engine.step(&mut state, &[]);
+        let view = View::build(&world, &state, ids[0]);
+        if time_limit.is_none() {
+            assert!(view.scores.is_empty());
+            continue;
+        }
+        assert_eq!(view.scores, state.gatherings(&world));
+        assert_eq!(view.scores, View::build(&world, &state, ids[1]).scores);
+
+        // 상대의 시설은 레벨이 공개다. 합계 말고는 아무것도 더 드러나지 않는다.
+        let mut other = state.clone();
+        let raise = Command {
+            faction: ids[1],
+            order: Order::Build {
+                facility: Build::Factory,
+                provinces: vec![ProvinceId(3)],
+                level: 5,
+            },
+        };
+        assert!(engine.step(&mut state, &[]).rejections.is_empty());
+        assert!(engine.step(&mut other, &[raise]).rejections.is_empty());
+        for province in &mut other.provinces {
+            if province.controller == Some(ids[1]) {
+                province.stock /= 3;
+                province.load += 7;
+                province.factory_work += 11;
+                province.hub_work += 13;
+            }
+        }
+        let book = &mut other.factions[ids[1].index()];
+        assert_eq!(book.works.len(), 1);
+        for amount in [
+            &mut book.potential,
+            &mut book.gathered,
+            &mut book.repaired,
+            &mut book.built,
+            &mut book.mustered,
+            &mut book.wasted,
+        ] {
+            *amount += 17;
+        }
+        book.lost += 1;
+        assert_eq!(
+            View::build(&world, &state, ids[0]),
+            View::build(&world, &other, ids[0])
+        );
+
+        // 합계가 바뀐 틱에만 델타에 실린다.
+        let before = View::build(&world, &state, ids[0]);
+        assert_eq!(Delta::between(&before, &before, &[]).scores, None);
+        state.provinces[3].factory -= 1;
+        let after = View::build(&world, &state, ids[0]);
+        let delta = Delta::between(&before, &after, &[]);
+        assert_eq!(delta.scores.as_ref(), Some(&after.scores));
+        assert!(before.scores[1] > after.scores[1] && before.scores[0] == after.scores[0]);
     }
 }

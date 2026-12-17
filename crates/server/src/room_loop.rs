@@ -11,7 +11,7 @@
 //! 비동기 태스크 안에서 그냥 기다리면 그 태스크를 돌리는 작업 스레드가 묶여, 같은 스레드에
 //! 있던 다른 방과 세션이 함께 멈춘다.
 //!
-//! 그래서 틱과 종료를 `tokio::task::block_in_place` 안에서 돌린다. 이 함수는 "지금부터
+//! 그래서 틱과 종료와 새 판을 여는 일을 `tokio::task::block_in_place` 안에서 돌린다. 이 함수는 "지금부터
 //! 이 스레드는 기다릴 수 있다"고 런타임에 알리고, 런타임은 이 스레드에 있던 다른 태스크를
 //! 다른 작업 스레드로 옮긴다. 방의 순서는 그대로 지키면서 다른 방을 굶기지 않는다. 대신
 //! 런타임이 여러 스레드(multi-thread)여야 한다(`main.rs`가 그렇게 만든다).
@@ -93,6 +93,13 @@ async fn run(
                 let Some(event) = event else { break };
                 let interval = room.interval();
                 room.handle(event);
+                if room.rematch_wanted()
+                    && let Err(e) = tokio::task::block_in_place(|| room.rematch())
+                {
+                    tracing::error!(room = %room.id(), error = %e, "match stopped");
+                    failure = Some(e);
+                    break;
+                }
                 room.settle();
                 // 막 돌기 시작했거나 배속이 바뀌었으면 한 간격 뒤에 다음 틱을 돌린다.
                 if room.is_running() && (!running || room.interval() != interval) {

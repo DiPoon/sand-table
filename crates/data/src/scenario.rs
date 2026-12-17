@@ -1,27 +1,40 @@
-//! `scenarios/<이름>.yaml`: 진영(예비 병력 포함), 처음 통제, 군, 처음 사단.
+//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단, 허브의 처음 재고, 제한 시간.
 
 use std::collections::BTreeMap;
 
 use sim::{
-    ArmyId, CommanderId, Faction, FactionId, InitialArmy, InitialDivision, ProvinceId, UnitTypeId,
-    World,
+    Army, ArmyId, CommanderId, Faction, FactionId, InitialArmy, InitialDivision, ProvinceId,
+    UnitTypeId, World,
 };
 
 use crate::LoadError;
 use crate::error::Problems;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
-use crate::map::MapKeys;
 use crate::rules::RuleKeys;
+
+/// 가장 긴 제한 시간(틱). 가장 빠른 배속으로도 열네 시간쯤이다.
+const MAX_TIME_LIMIT: i64 = 1_000_000;
 
 /// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
 pub(crate) fn build(
     world: &mut World,
     rule_keys: &RuleKeys,
     commander_keys: &Keys,
-    map_keys: &MapKeys,
+    provinces: &Keys,
     file: ScenarioFile,
 ) -> Result<(), LoadError> {
+    let mut p = Problems::default();
+    p.range("stock", file.stock, 0, 1000);
+    if let Some(limit) = file.time_limit {
+        p.range("time_limit", limit, 1, MAX_TIME_LIMIT);
+    }
+    p.finish("scenario")?;
+    world.initial_stock = file.stock;
+    world.time_limit = file
+        .time_limit
+        .map(|limit| u64::try_from(limit).expect("1 이상이다"));
+
     let factions = crate::keys::Keys::new(
         "faction",
         file.factions.iter().map(|f| f.id.as_str()).collect(),
@@ -37,20 +50,15 @@ pub(crate) fn build(
     for f in &file.factions {
         let index = factions.get(&f.id).expect("Keys는 이 목록에서 만들었다");
         let id = FactionId::from_index(index);
-        assign_territory(world, map_keys, f, id)?;
+        assign_territory(world, provinces, f, id)?;
         let capital = match key_or_none(&f.capital) {
             None => None,
-            Some(key) => Some(capital(world, map_keys, f, id, key)?),
+            Some(key) => Some(capital(world, provinces, f, id, key)?),
         };
-        // 예비 병력(m2-plan.md §6.6). 적지 않으면 0이다.
-        let mut p = Problems::default();
-        p.range("reserve", f.reserve, 0, 1_000_000_000_000);
-        p.finish(format_args!("faction {:?}", f.id))?;
         list[index] = Some(Faction {
             key: f.id.clone(),
             name: f.name.clone(),
             capital,
-            reserve: f.reserve,
         });
     }
     world.factions = list.into_iter().flatten().collect();
@@ -84,6 +92,17 @@ pub(crate) fn build(
             commander,
         });
     }
+    for (index, faction) in world.factions.iter().enumerate() {
+        let id = FactionId::from_index(index);
+        let count = world.armies.iter().filter(|a| a.faction == id).count();
+        if count > Army::MAX_CORPS {
+            return Err(LoadError::invalid(format!(
+                "faction {:?} has {count} armies, more than {}",
+                faction.key,
+                Army::MAX_CORPS
+            )));
+        }
+    }
     // 한 진영의 군들이 같은 지휘관을 함께 둘 수 없다(SetCommander가 지키는 것과 같다).
     for (i, a) in world.armies.iter().enumerate() {
         let shared = world.armies[..i]
@@ -101,7 +120,7 @@ pub(crate) fn build(
         let (Some(faction), Some(unit), Some(at)) = (
             factions.get(&d.faction),
             rule_keys.unit.get(&d.unit_type),
-            map_keys.province.get(&d.at),
+            provinces.get(&d.at),
         ) else {
             return Err(LoadError::invalid(format!(
                 "division {n} ({:?}): unknown faction, type or province",
@@ -148,30 +167,25 @@ pub(crate) fn build(
     Ok(())
 }
 
-/// 진영이 처음에 통제하는 프로빈스를 정한다: `provinces`에 적은 것과 `states`에 적은
-/// 주의 모든 프로빈스. 한 프로빈스는 한 진영에게 한 번만 줄 수 있다.
+/// 진영이 처음에 통제하는 프로빈스를 정한다. 한 프로빈스는 한 진영에게 한 번만 줄 수 있다.
 fn assign_territory(
     world: &mut World,
-    map_keys: &MapKeys,
+    provinces: &Keys,
     f: &FactionFile,
     id: FactionId,
 ) -> Result<(), LoadError> {
+    // 땅이 없는 진영은 첫 틱에 진다(rules.md §10).
+    if f.provinces.is_empty() {
+        return Err(LoadError::invalid(format!(
+            "faction {:?} controls no province at the start",
+            f.id
+        )));
+    }
     for key in &f.provinces {
-        let p = map_keys.province.get(key).ok_or_else(|| {
+        let p = provinces.get(key).ok_or_else(|| {
             LoadError::invalid(format!("faction {:?}: unknown province {key:?}", f.id))
         })?;
         give(world, f, id, ProvinceId::from_index(p))?;
-    }
-    for key in &f.states {
-        let region = map_keys.state.get(key).ok_or_else(|| {
-            LoadError::invalid(format!("faction {:?}: unknown state {key:?}", f.id))
-        })?;
-        // 칸 번호로 하나씩 꺼낸다. `for p in &world.regions[region].provinces`로 목록을
-        // 빌린(`&`) 채로는 `give`가 같은 `world`를 고칠(`&mut`) 수 없기 때문이다.
-        for i in 0..world.regions[region].provinces.len() {
-            let p = world.regions[region].provinces[i];
-            give(world, f, id, p)?;
-        }
     }
     Ok(())
 }
@@ -182,7 +196,7 @@ fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Res
         None => {}
         Some(owner) if owner == id => {
             return Err(LoadError::invalid(format!(
-                "faction {:?}: province {key:?} is listed twice (twice in provinces, in provinces and in one of its states, or its state twice in states)",
+                "faction {:?}: province {key:?} is listed twice",
                 f.id
             )));
         }
@@ -199,13 +213,12 @@ fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Res
 /// 수도는 그 진영이 통제하는, 들어갈 수 있는 프로빈스여야 한다.
 fn capital(
     world: &World,
-    map_keys: &MapKeys,
+    provinces: &Keys,
     f: &FactionFile,
     id: FactionId,
     key: &str,
 ) -> Result<ProvinceId, LoadError> {
-    let p = map_keys
-        .province
+    let p = provinces
         .get(key)
         .map(ProvinceId::from_index)
         .filter(|&p| world.initial_control[p.index()] == Some(id))

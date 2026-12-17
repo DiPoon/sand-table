@@ -1,52 +1,137 @@
 // Side panel: the selected divisions, or the clicked province.
 
-import { Halt } from "../gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
+import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
-import { el, swatch } from "./dom";
+import type { WorksCommand } from "../works";
+import { el, Press, swatch, whole } from "./dom";
+import { SiteControls } from "./site";
+import { jobName, jobStatus } from "./works";
 
 export interface PanelActions {
-  /** Select only this division. */
-  selectDivision(id: number): void;
+  /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
+  selectDivision(id: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
+  /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
+  assign(corps: number | "new"): void;
+  /** Supply the selected divisions first, or in their automatic place again. */
+  recoverFirst(first: boolean): void;
+  /** Build or raise something. */
+  works(cmds: WorksCommand[]): void;
 }
+
+/** Below this share of its strength a division that is not refilled needs the player. */
+const WORN = 0.9;
+
+/** The choice shown while the selected divisions are in different corps. */
+const MIXED = "mixed";
 
 const num = (n: number) => n.toLocaleString("ko-KR");
 
 export class InfoPanel {
-  readonly root: HTMLElement;
+  /** The whole panel. */
+  readonly box: HTMLElement;
+  /** What is written anew with every view. */
+  private readonly root: HTMLElement;
+  /** Stays in place while game ticks arrive, so that an open list and a click in progress survive them. */
+  private readonly controls: HTMLElement;
+  private readonly corps: HTMLSelectElement;
+  private readonly press: Press;
 
   constructor(
     parent: HTMLElement,
     private readonly actions: PanelActions,
   ) {
-    this.root = el("aside", "panel", parent);
-    this.root.hidden = true;
+    this.box = el("aside", "panel", parent);
+    this.box.hidden = true;
+    this.root = el("div", "panel-body", this.box);
+    this.press = new Press(this.root);
+    this.controls = el("div", "division-controls", this.box);
+    const label = el("label", "assign", this.controls, S.assign);
+    this.corps = el("select", "", label);
+    this.corps.title = S.assignHint;
+    this.corps.onchange = () => {
+      const { value } = this.corps;
+      this.corps.blur(); // the keys belong to the map again
+      if (value !== MIXED) actions.assign(value === "new" ? "new" : Number(value));
+    };
+    const b = el("button", "cancel-orders", this.controls);
+    b.type = "button";
+    b.title = S.cancelOrdersHint;
+    el("span", "", b, S.cancelOrders);
+    el("kbd", "", b, "S");
+    b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+    b.addEventListener("click", () => this.actions.cancelOrders());
+    this.cancel = b;
+    this.first = el("button", "recover-first", this.controls, S.work.recoverFirst);
+    this.first.type = "button";
+    this.first.title = S.work.recoverFirstHint;
+    this.first.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.first.onclick = () => actions.recoverFirst(this.first.getAttribute("aria-pressed") !== "true");
+    this.site = new SiteControls(this.box, (cmds) => actions.works(cmds));
   }
 
-  update(store: Store, selected: ReadonlySet<number>, province: number) {
+  private readonly first: HTMLButtonElement;
+  private readonly site: SiteControls;
+  private selected: ReadonlySet<number> = new Set();
+
+  private readonly cancel: HTMLButtonElement;
+
+  private assignment(store: Store, divs: Division[]) {
+    const { plans } = store;
+    const corps = store.corps();
+    const founding = corps.length + plans.founding();
+    const items: [string, string][] = [["0", S.independentDivision]];
+    corps.forEach((a, i) => items.push([String(a.id), S.corpsOption(i + 1, a.name)]));
+    for (let n = corps.length + 1; n <= founding; n++) items.push([String(-n), S.corpsOption(n, S.foundingCorps)]);
+    if (founding < MAX_CORPS) items.push(["new", S.newCorps(founding + 1)]);
+    const now = new Set(divs.map((d) => plans.corpsOf(d)));
+    if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
+    const key = JSON.stringify(items);
+    if (key !== this.corps.dataset.items) {
+      this.corps.dataset.items = key;
+      this.corps.replaceChildren();
+      for (const [value, text] of items) {
+        const option = el("option", "", this.corps, text);
+        option.value = value;
+        option.disabled = value === MIXED || Number(value) < 0;
+      }
+    }
+    this.corps.value = now.size > 1 ? MIXED : String([...now][0]);
+  }
+
+  /** `corps` is the one new divisions are offered to first, or 0. */
+  update(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
+    this.press.redraw(() => this.draw(store, selected, province, corps));
+  }
+
+  private draw(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
     const st = store.static;
     this.root.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
     if (!st || (divs.length === 0 && (province < 0 || province >= st.provinces.length))) {
-      this.root.hidden = true;
+      this.box.hidden = true;
+      this.site.hide();
       return;
     }
-    this.root.hidden = false;
-    if (divs.length === 1) this.division(store, divs[0]);
-    else if (divs.length > 1) this.divisionList(store, divs);
-    else this.province(store, province);
-    if (divs.some((d) => d.own && !d.retreating)) {
-      const b = el("button", "cancel-orders", this.root);
-      b.type = "button";
-      b.title = S.cancelOrdersHint;
-      el("span", "", b, S.cancelOrders);
-      el("kbd", "", b, "S");
-      b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
-      b.addEventListener("click", () => this.actions.cancelOrders());
-    }
+    this.box.hidden = false;
+    this.selected = selected;
+    // Divisions picked from the list of a province leave the list open for the next one.
+    if (province >= 0) this.province(store, province);
+    else if (divs.length === 1) this.division(store, divs[0]);
+    else this.divisionList(store, divs);
+    if (province >= 0) this.site.update(store, province, corps);
+    else this.site.hide();
+    const own = divs.filter((d) => d.own);
+    this.controls.hidden = !own.length;
+    if (own.length) this.assignment(store, own);
+    this.cancel.hidden = own.every((d) => d.retreating);
+    const order = store.building.order();
+    const placed = (d: Division) => order.some((c) => c.kind === ClaimantKind.DIVISION && c.id === d.id);
+    this.first.setAttribute("aria-pressed", String(own.length > 0 && own.every(placed)));
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
@@ -84,8 +169,9 @@ export class InfoPanel {
     this.row(t, S.strength, this.bar(d.strength, type?.maxStrength ?? 0, "strength"));
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
     if (d.own) {
-      this.row(t, S.supply, `${Math.round(d.supply / 10)}%`);
-      const dest = d.path.length > 0 ? this.provName(store, d.path[d.path.length - 1]) : store.attacks(d) ? S.inBattle : S.holding;
+      this.row(t, S.supply, `${Math.round(d.supply / 10)}%`).title = S.deliveryHint;
+      const stops = d.waypoints.length ? stopsOf(store, d) : d.path.slice(-1);
+      const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
       this.row(t, S.army, army ? army.name : S.noArmy);
@@ -107,6 +193,13 @@ export class InfoPanel {
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
+    if (d.own && d.shortage !== Shortage.UNSPECIFIED) {
+      // Red only where there is something to do about it: no hub reaches it, or
+      // it is worn and stays so. A scratch, or the walk of a retreat, passes.
+      const worn = d.strength < WORN * (type?.maxStrength ?? 0);
+      const urgent = d.shortage === Shortage.NO_HUB || d.shortage === Shortage.SEVERED || (worn && d.shortage !== Shortage.RETREATING);
+      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortage[d.shortage]);
+    }
   }
 
   private divisionList(store: Store, divs: Division[]) {
@@ -126,12 +219,13 @@ export class InfoPanel {
     const o = el("span", "mini org", bars);
     o.style.width = `${type?.maxOrg ? (100 * d.org) / type.maxOrg : 0}%`;
     if (d.retreating) li.classList.add("retreating");
+    if (this.selected.has(d.id)) li.classList.add("selected");
     if (d.own) {
       li.tabIndex = 0;
       li.title = d.name;
-      li.addEventListener("click", () => this.actions.selectDivision(d.id));
+      li.addEventListener("click", (e) => this.actions.selectDivision(d.id, e.shiftKey || e.ctrlKey || e.metaKey));
       li.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") this.actions.selectDivision(d.id);
+        if (e.key === "Enter") this.actions.selectDivision(d.id, false);
       });
     }
   }
@@ -150,10 +244,7 @@ export class InfoPanel {
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
-    const state = st.state(p.state);
-    if (state) this.row(t, S.state, state.name || state.key);
-    if (p.vp > 0) this.row(t, S.victoryPoints, String(p.vp));
-    if (p.hub) this.row(t, S.supplyHub, S.yes);
+    if (view) this.facilities(store, t, id);
     const capital = st.capitalOf(id);
     if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
     if (store.inFog(id)) {
@@ -173,5 +264,47 @@ export class InfoPanel {
     list(S.defenders, here.filter((d) => !d.retreating && !store.attacks(d)));
     list(S.attackers, attackers);
     list(S.retreating, here.filter((d) => d.retreating));
+  }
+
+  /** Levels are public; the rest only shows for the player's own provinces. */
+  private facilities(store: Store, t: HTMLElement, id: number) {
+    const { economy } = store.static!;
+    const view = store.provinces[id];
+    const own = view.own;
+    if (view.factory > 0) {
+      this.row(t, S.factory, S.output(view.factory, whole(economy.factoryOutput[view.factory - 1] ?? 0)));
+    }
+    if (view.hub > 0) this.row(t, S.supplyHub, S.level(view.hub));
+    if (!own) return;
+    if (view.hub > 0) {
+      this.row(t, S.stockpile, this.bar(Math.floor(own.stock), economy.hubStorage[view.hub - 1] ?? 0, "stock"));
+      const most = economy.hubThroughput[view.hub - 1] ?? 0;
+      this.row(t, S.throughput, this.bar(Math.ceil(own.load), most, "load")).title = S.throughputHint;
+    }
+    const hub = own.zone >= 0 ? S.zoneValue(this.provName(store, own.zone), own.gathering / 10) : S.noZone;
+    const jobs = store.building.jobs([...store.building.current(), ...store.building.leftovers()].filter((w) => w.province === id || (w.other === id && w.other > 0)));
+    if (jobs.length) {
+      el("h3", "", this.root, S.work.works);
+      const ul = el("ul", "joblist", this.root);
+      for (const job of jobs) {
+        const li = el("li", "", ul);
+        el("span", "", li, jobName(store, job));
+        const { text, urgent } = jobStatus(store, job);
+        el("span", urgent ? "job-status shortage" : "job-status", li, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
+      }
+    }
+    if (view.factory > 0 || own.zone !== id) this.row(t, S.zone, hub);
+    this.row(t, S.deliveryHere, `${own.delivery / 10}%`).title = S.deliveryHint;
+    for (const r of store.rails) {
+      if ((r.a !== id && r.b !== id) || r.level === 0) continue;
+      const state = store.railState(r);
+      const load = S.railLoad(whole(Math.abs(r.flow ?? 0)), whole(store.railCapacity(r)));
+      const note = state ? S.railState[state] : "";
+      const dd = this.row(t, S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
+      if (state) dd.className = `rail-${state}`;
+    }
+    if (view.inBattle && (view.hub > 0 || view.factory > 0)) {
+      el("p", "status-line shortage", this.root, view.hub > 0 ? S.halted : S.factoryHalted);
+    }
   }
 }

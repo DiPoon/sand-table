@@ -5,9 +5,9 @@
 
 use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
-use sim::RejectReason;
+use sim::{Defeat, FactionId, RejectReason};
 
-use crate::message::{ErrorCode, ErrorMessage, Outgoing, Phase, PlayerInfo, Status};
+use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
 pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::ServerMessage {
@@ -17,12 +17,14 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
             faction,
             token,
             status,
+            match_key,
             pending_army_commands,
         } => Msg::Welcome(pb::Welcome {
             faction_id: u32::from(faction.get()),
             session_token: token.clone(),
             r#static: Some(static_data.clone()),
             status: Some(status_message(status)),
+            match_key: match_key.clone(),
             pending_army_commands: pending_army_commands
                 .iter()
                 .map(|order| pb::Command {
@@ -52,11 +54,14 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         tick,
         host,
         players,
+        defeats,
+        result,
     } = status;
     pb::MatchStatus {
         phase: i32::from(match phase {
             Phase::Lobby => pb::MatchPhase::Lobby,
             Phase::Running => pb::MatchPhase::Running,
+            Phase::Ended => pb::MatchPhase::Ended,
         }),
         paused: *paused,
         speed: *speed,
@@ -67,6 +72,37 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             .map(|PlayerInfo { faction, name }| pb::Player {
                 faction_id: u32::from(faction.get()),
                 name: name.clone(),
+            })
+            .collect(),
+        defeats: defeats
+            .iter()
+            .map(|&(faction, defeat)| pb::Defeat {
+                faction_id: u32::from(faction.get()),
+                cause: i32::from(match defeat {
+                    Defeat::Surrendered => pb::DefeatCause::Surrendered,
+                    Defeat::NoLand => pb::DefeatCause::NoLand,
+                }),
+            })
+            .collect(),
+        result: result.as_ref().map(result_message),
+    }
+}
+
+fn result_message(result: &MatchResult) -> pb::MatchResult {
+    let MatchResult {
+        outcome: sim::Outcome { winner, gathered },
+        lost,
+    } = result;
+    pb::MatchResult {
+        winner: faction_number(*winner),
+        factions: gathered
+            .iter()
+            .zip(lost)
+            .enumerate()
+            .map(|(index, (&gathered, &lost))| pb::FactionResult {
+                faction_id: u32::from(FactionId::from_index(index).get()),
+                gathered,
+                lost,
             })
             .collect(),
     }
@@ -108,6 +144,14 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::InvalidFormation => pb::RejectReason::InvalidFormation,
         RejectReason::StaleOrder => pb::RejectReason::StaleOrder,
         RejectReason::TargetChanged => pb::RejectReason::TargetChanged,
+        RejectReason::CorpsFull => pb::RejectReason::CorpsFull,
+        RejectReason::InvalidSite => pb::RejectReason::InvalidSite,
+        RejectReason::MaxLevel => pb::RejectReason::MaxLevel,
+        RejectReason::InvalidRoute => pb::RejectReason::InvalidRoute,
+        RejectReason::NoHub => pb::RejectReason::NoHub,
+        RejectReason::UnknownWork => pb::RejectReason::UnknownWork,
+        RejectReason::WorksFull => pb::RejectReason::WorksFull,
+        RejectReason::MatchOver => pb::RejectReason::MatchOver,
     }
 }
 

@@ -18,6 +18,7 @@
 //!    노이즈) → `graph.rs`(최단 거리) → `choose.rs`(무작위 고르기).
 //! 5. 단계: `place.rs`(자리와 지세) → `cells.rs`(공유 경계와 인접) → `land.rs`(바다와 육지, 지형, 간선) → `rivers.rs` →
 //!    `states.rs` → `factions.rs` → `economy.rs` → `supply.rs` → `names.rs` → `divisions.rs`.
+//!    두 진영의 조건이 똑같은 지도(`symmetric`)는 `symmetry.rs`가 절반을 짝에 옮겨 만든다.
 //! 6. 파일: `yaml.rs`(글) → `write.rs`(안전하게 쓰기). 명령줄은 `cli.rs`와
 //!    `src/bin/sandtable-mapgen.rs`.
 
@@ -43,13 +44,15 @@ mod place;
 mod rivers;
 mod states;
 mod supply;
+mod symmetry;
 pub mod write;
 mod yaml;
 
-pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, RESERVE_SHARE};
+pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
-    DEFAULT_SPACING, MAX_FACTIONS, MAX_LAND, MIN_FACTIONS, MIN_LAND, MIN_SPACING, Options, Rules,
+    DEFAULT_SPACING, Levels, MAX_FACTIONS, MAX_LAND, MAX_SPACING, MIN_FACTIONS, MIN_LAND,
+    MIN_SPACING, Options, Rules,
 };
 pub use write::{WriteError, write};
 pub use yaml::{DEFAULT_DATA, GENERATED_MARK, quote_word};
@@ -60,9 +63,6 @@ pub enum GenerateError {
     /// 규칙 파일을 서버가 거부한다.
     #[error(transparent)]
     Rules(#[from] data::LoadError),
-    /// 보급 거리가 없다.
-    #[error("rules need supply.max_range")]
-    NoSupplyRange,
     /// 생성기가 쓰는 육지 지형이 규칙에 없다.
     #[error("rules need a passable terrain {0:?} with a move_cost")]
     MissingLandTerrain(&'static str),
@@ -72,24 +72,14 @@ pub enum GenerateError {
     /// 처음 사단의 유닛 타입이 없다.
     #[error("units.yaml needs a unit type {0:?} for the first divisions")]
     MissingUnitType(&'static str),
-    /// 보급 거리가 너무 짧아 어떤 간격도 받을 수 없다.
-    #[error(
-        "supply.max_range in rules.yaml ({max_range} km) is too short to make a map: supply must reach across several provinces, which allows them at most {top} km apart, and they must be at least {MIN_SPACING} km apart"
-    )]
-    SupplyRangeTooShort {
-        /// 규칙의 보급 거리.
-        max_range: i64,
-        /// 그 거리가 허락하는 가장 넓은 간격.
-        top: u32,
-    },
+    /// 생성기가 놓는 시설의 레벨이 규칙의 표에 없다.
+    #[error("rules need at least {1} levels in economy.{0}")]
+    MissingLevel(&'static str, u32),
     /// 육지 수, 진영 수, 간격이 범위 밖이다.
     #[error(
-        "need {MIN_LAND} to {MAX_LAND} land provinces, {MIN_FACTIONS} to {MAX_FACTIONS} factions and a spacing of {MIN_SPACING} to {top} km (the upper bound comes from supply.max_range in rules.yaml)"
+        "need {MIN_LAND} to {MAX_LAND} land provinces, {MIN_FACTIONS} to {MAX_FACTIONS} factions and a spacing of {MIN_SPACING} to {MAX_SPACING} km"
     )]
-    OutOfRange {
-        /// 규칙이 허락하는 가장 넓은 간격.
-        top: u32,
-    },
+    OutOfRange,
     /// 파일 이름으로 쓸 수 없는 이름.
     #[error("name {0:?}: use lower case letters, digits, - and _")]
     BadName(String),
@@ -99,6 +89,12 @@ pub enum GenerateError {
     /// 진영마다 수도를 둘 주가 모자란다.
     #[error("not enough states for the factions")]
     NotEnoughStates,
+    /// 점대칭 지도는 두 진영의 것이다.
+    #[error("a symmetric map has two factions")]
+    SymmetricFactions,
+    /// 이 시드로는 짝이 맞는 지도가 나오지 않는다.
+    #[error("this seed gives no symmetric map (its {0} do not pair up); try another --seed")]
+    Asymmetric(String),
     /// 자리들을 삼각분할할 수 없다.
     #[error("triangulation: {0}")]
     Triangulation(#[from] delaunay::TriangulationError),
@@ -117,7 +113,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
 
     // 번호는 docs/land-war-plan.md §4의 것이다.
     // 1·2. 자리를 뿌리고 높이와 습도를 정한다. 3. 삼각분할에서 경계를 맞댄 셀을 찾는다.
-    let placement = place::place(&mut rng, options.land, spacing);
+    let placement = place::place(&mut rng, options.land, spacing, options.symmetric);
     let points: Vec<geometry::Point> = placement.sites.iter().map(|s| s.at).collect();
     let triangulation = delaunay::triangulate(&points)?;
     let cells = cells::build(
@@ -126,9 +122,18 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
         placement.width,
         placement.height,
         spacing,
+        options.symmetric,
     )?;
+    if options.symmetric {
+        symmetry::check_neighbours(&cells.near)?;
+    }
     // 1. 바다·육지·호수를 나누고, 4. 육지의 지형을 정하고, 3. 육지 사이에 간선을 낸다.
-    let waters = land::classify(&placement.sites, &cells.near, options.land);
+    let land = if options.symmetric {
+        options.land.next_multiple_of(2)
+    } else {
+        options.land
+    };
+    let waters = land::classify(&placement.sites, &cells.near, land);
     let mut terrain = waters.terrain;
     land::terrain(&placement.sites, &mut terrain);
     let edges = land::edges(&points, &cells.near, &terrain);
@@ -139,12 +144,25 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     let mut map = Map::new(options, &placement, &terrain, cells, edges);
     // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
+    if options.symmetric {
+        // 강까지 짝을 맞춘 다음, 첫 진영의 절반만 채워 둘째 진영에 옮긴다.
+        symmetry::pair_rivers(&mut map);
+        let half = symmetry::split(&map)?;
+        states::divide(&mut rng, &mut map, &half, 2);
+        factions::alone(&mut map);
+        economy::economy(&mut rng, &mut map);
+        supply::supply(&mut map, rules);
+        divisions::divisions(&mut map);
+        symmetry::complete(&mut map);
+        names::names(&mut rng, &mut map, &waters.lakes);
+        return Ok(map);
+    }
     states::states(&mut rng, &mut map, options.factions);
     factions::factions(&mut map, options.factions)?;
     economy::economy(&mut rng, &mut map);
     supply::supply(&mut map, rules);
     names::names(&mut rng, &mut map, &waters.lakes);
-    divisions::divisions(&mut map, rules);
+    divisions::divisions(&mut map);
     Ok(map)
 }
 
@@ -175,7 +193,8 @@ impl Map {
                 at: site.at,
                 state: None,
                 victory_points: 0,
-                hub: false,
+                hub: 0,
+                factory: 0,
                 // 바다와 경계를 맞댄 육지가 해안이다. 맵에는 육지끼리의 간선만 쓰므로 간선이
                 // 아니라 셀의 이웃에서 본다(attack-lines-plan.md §8).
                 coast: terrain.is_land() && near.iter().any(|&n| terrain_at(n) == Terrain::Sea),
@@ -185,6 +204,7 @@ impl Map {
             name: options.name.clone(),
             seed: options.seed,
             land: options.land,
+            symmetric: options.symmetric,
             geometry: cells.geometry,
             width: placement.width,
             height: placement.height,

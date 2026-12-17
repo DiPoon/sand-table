@@ -16,7 +16,12 @@ const MIN_STATE_SIZE: usize = 3;
 pub(crate) fn states(rng: &mut SplitMix64, map: &mut Map, factions: u32) {
     let land: Vec<usize> = map.land_provinces().collect();
     let factions = usize::try_from(factions).expect("진영은 여덟까지");
-    let count = ((land.len() + STATE_SIZE / 2) / STATE_SIZE).max(2 * factions);
+    divide(rng, map, &land, 2 * factions);
+}
+
+/// 이어진 육지 `land`를 적어도 `fewest`개의 주로 나눈다.
+pub(crate) fn divide(rng: &mut SplitMix64, map: &mut Map, land: &[usize], fewest: usize) {
+    let count = ((land.len() + STATE_SIZE / 2) / STATE_SIZE).max(fewest);
 
     // 씨앗: 무작위로 하나, 그다음부터는 이미 고른 씨앗들에서 가장 먼 육지(먼 점 고르기).
     // 거리끼리 견주기만 하므로 제곱을 쓴다.
@@ -25,7 +30,7 @@ pub(crate) fn states(rng: &mut SplitMix64, map: &mut Map, factions: u32) {
     while seeds.len() < count {
         let last = map.provinces[seeds[seeds.len() - 1]].at;
         let mut farthest = land[0];
-        for &p in &land {
+        for &p in land {
             let d = map.provinces[p].at.distance_squared(last);
             nearest_seed[p] = nearest_seed[p].min(d);
             if nearest_seed[p] > nearest_seed[farthest] {
@@ -36,12 +41,19 @@ pub(crate) fn states(rng: &mut SplitMix64, map: &mut Map, factions: u32) {
     }
 
     // 씨앗마다 그 씨앗이 가장 가까운(육지 간선의 km로) 육지를 모은다.
-    let roads = road_graph(map);
+    let mut inside = vec![false; map.provinces.len()];
+    for &p in land {
+        inside[p] = true;
+    }
+    let mut roads = road_graph(map);
+    for (p, links) in roads.links.iter_mut().enumerate() {
+        links.retain(|link| inside[p] && inside[link.to]);
+    }
     let nearest = roads.shortest_from(&seeds).nearest;
     // 프로빈스마다 속한 주(씨앗의 차례). 물은 어느 주에도 속하지 않는다.
     let mut owner: Vec<Option<usize>> = vec![None; map.provinces.len()];
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for &p in &land {
+    for &p in land {
         let s = nearest[p].expect("육지는 한 덩어리라 모든 씨앗에서 닿는다");
         owner[p] = Some(s);
         members[s].push(p);
@@ -60,9 +72,6 @@ pub(crate) fn states(rng: &mut SplitMix64, map: &mut Map, factions: u32) {
             name: String::new(),
             capital,
             provinces,
-            manpower: 0,
-            factories: 0,
-            infrastructure: 0,
             faction: 0,
         });
     }
@@ -96,7 +105,9 @@ fn merge_small_states(map: &Map, owner: &mut [Option<usize>], members: &mut [Vec
             let mut smallest: Option<usize> = None;
             for &p in &members[s] {
                 for (_, n) in map.neighbours(p) {
-                    let o = owner[n].expect("간선은 육지끼리만 잇는다");
+                    let Some(o) = owner[n] else {
+                        continue; // 나누지 않는 땅
+                    };
                     if o != s && smallest.is_none_or(|b| members[o].len() < members[b].len()) {
                         smallest = Some(o);
                     }

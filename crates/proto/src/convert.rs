@@ -11,13 +11,13 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Commander, CommanderId, DestroyKind, DivisionId, Edge, Faction, FactionId, Halt,
-    Mission, Order, Province, ProvinceId, Region, River, Task, Terrain, UnitType, UnitTypeId, Wait,
-    World,
+    ArmyId, Build, BuildRules, Claimant, Commander, CommanderId, DestroyKind, DivisionId,
+    EconomyRules, Edge, Faction, FactionId, Halt, Job, Membership, Mission, Order, Province,
+    ProvinceId, River, Shortage, Task, Terrain, UnitType, UnitTypeId, Wait, Work, WorkId, World,
 };
 use view::{
-    ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
-    RemoveReason, Removed, View,
+    ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
+    ProvinceView, RailView, RemoveReason, Removed, View,
 };
 
 use crate::pb;
@@ -31,17 +31,18 @@ pub fn faction_number(faction: Option<FactionId>) -> u32 {
 pub fn static_data(world: &World) -> pb::StaticData {
     let World {
         scenario: _, // 클라이언트는 시나리오의 이름을 쓰지 않는다
-        rules,       // 대기열 한도만 화면에서 쓴다
+        rules,       // 대기열 한도와 시설의 레벨마다의 값만 화면에서 쓴다
         terrains,
         unit_types,
         provinces,
         geometry,
-        regions,
         factions,
         initial_control: _, // 지금의 통제는 뷰가 싣는다
         initial_divisions: _,
         commanders,
         armies: _, // 군은 자기 진영에만 보이므로 뷰가 싣는다
+        initial_stock: _,
+        time_limit,
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {
@@ -76,9 +77,42 @@ pub fn static_data(world: &World) -> pb::StaticData {
             .collect(),
         edges,
         factions: factions.iter().map(faction_message).collect(),
-        states: regions.iter().map(region_message).collect(),
         commanders: commanders.iter().map(commander_message).collect(),
         max_queued: rules.operations.max_queued,
+        economy: Some(economy_message(&rules.economy)),
+        time_limit: time_limit.unwrap_or(0),
+    }
+}
+
+/// 시설의 레벨마다의 값. 홉마다의 효율은 싣지 않는다: 칸마다의 효율을 뷰가 싣는다.
+fn economy_message(economy: &EconomyRules) -> pb::EconomyRules {
+    let EconomyRules {
+        gathering: _,
+        delivery: _,
+        factory_output,
+        hub_storage,
+        hub_throughput,
+        rail_capacity,
+        repair_cost: _,
+        factory_build,
+        hub_build,
+        rail_build,
+    } = economy;
+    let parts = |BuildRules { cost, pace }: &BuildRules| (cost.clone(), *pace);
+    let (factory_cost, factory_pace) = parts(factory_build);
+    let (hub_cost, hub_pace) = parts(hub_build);
+    let (rail_cost, rail_pace) = parts(rail_build);
+    pb::EconomyRules {
+        factory_output: factory_output.clone(),
+        hub_storage: hub_storage.clone(),
+        hub_throughput: hub_throughput.clone(),
+        rail_capacity: rail_capacity.clone(),
+        factory_cost,
+        factory_pace,
+        hub_cost,
+        hub_pace,
+        rail_cost,
+        rail_pace,
     }
 }
 
@@ -320,6 +354,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         dissolved,
         parent,
         destination,
+        waypoints,
         pins,
         sectors,
         sweep_lost,
@@ -338,6 +373,7 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         dissolved: *dissolved,
         parent: parent.map_or(0, |a| a.0),
         destination: destination.map(|p| p.0),
+        waypoints: ids(waypoints),
         pins: sector_messages(pins),
         sectors: sector_messages(sectors),
         sweep_lost: *sweep_lost,
@@ -380,6 +416,8 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         org_recovery,
         width,
         reinforce_chance,
+        raise_cost,
+        raise_pace,
     } = unit;
     pb::UnitType {
         key: key.clone(),
@@ -392,6 +430,8 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         org_recovery: *org_recovery,
         width: *width,
         reinforce_chance: *reinforce_chance,
+        raise_cost: *raise_cost,
+        raise_pace: *raise_pace,
     }
 }
 
@@ -402,9 +442,10 @@ fn province_message(province: &Province) -> pb::Province {
         terrain,
         x,
         y,
-        hub,
+        // 처음의 레벨이다. 지금의 레벨은 뷰가 싣는다.
+        hub: _,
+        factory: _,
         coast,
-        region,
         victory_points,
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
     } = province;
@@ -415,8 +456,6 @@ fn province_message(province: &Province) -> pb::Province {
         terrain: u32::from(terrain.0),
         x: *x,
         y: *y,
-        hub: *hub,
-        state: region.map_or(0, |r| u32::from(r.get())),
         vp: *victory_points,
         coast: *coast,
     }
@@ -427,7 +466,7 @@ fn edge_message(from: ProvinceId, edge: &Edge) -> pb::Edge {
         to,
         distance,
         river,
-        rail,
+        rail: _, // 처음의 레벨이다. 지금의 철도는 뷰가 싣는다
     } = edge;
     pb::Edge {
         a: from.0,
@@ -438,39 +477,11 @@ fn edge_message(from: ProvinceId, edge: &Edge) -> pb::Edge {
             Some(River::Small) => 1,
             Some(River::Large) => 2,
         },
-        rail: rail.map_or(0, u32::from),
-    }
-}
-
-fn region_message(region: &Region) -> pb::State {
-    let Region {
-        key,
-        name,
-        capital,
-        provinces: _, // 클라이언트는 프로빈스의 `state`로 주를 안다
-        manpower,
-        factories,
-        infrastructure,
-    } = region;
-    pb::State {
-        key: key.clone(),
-        name: name.clone(),
-        capital: capital.0,
-        manpower: *manpower,
-        factories: *factories,
-        infrastructure: *infrastructure,
     }
 }
 
 fn faction_message(faction: &Faction) -> pb::Faction {
-    let Faction {
-        key,
-        name,
-        capital,
-        // 처음 예비 병력은 싣지 않는다. 정적 데이터는 모든 진영에 가므로, 실으면 다른 진영의
-        // 예비 병력이 샌다. 자기 진영의 것은 뷰가 싣는다(m2-plan.md §8.1).
-        reserve: _,
-    } = faction;
+    let Faction { key, name, capital } = faction;
     pb::Faction {
         key: key.clone(),
         name: name.clone(),
@@ -485,12 +496,58 @@ pub fn province_view_message(id: ProvinceId, province: &ProvinceView) -> pb::Pro
         controller,
         visible,
         in_battle,
+        factory,
+        hub,
+        own,
     } = province;
     pb::ProvinceView {
         id: id.0,
         controller: faction_number(*controller),
         visible: *visible,
         in_battle: *in_battle,
+        factory: u32::from(*factory),
+        hub: u32::from(*hub),
+        own: own.as_ref().map(own_province_message),
+    }
+}
+
+fn own_province_message(own: &OwnProvince) -> pb::OwnProvince {
+    let OwnProvince {
+        factory_work,
+        hub_work,
+        stock,
+        load,
+        zone,
+        gathering,
+        delivery,
+        beyond,
+    } = own;
+    pb::OwnProvince {
+        stock: *stock,
+        load: *load,
+        zone: zone.map(|p| p.0),
+        gathering: *gathering,
+        delivery: *delivery,
+        beyond: *beyond,
+        factory_work: *factory_work,
+        hub_work: *hub_work,
+    }
+}
+
+fn rail_view_message(rail: &RailView) -> pb::RailView {
+    let RailView {
+        a,
+        b,
+        level,
+        flow,
+        work,
+    } = rail;
+    pb::RailView {
+        a: a.0,
+        b: b.0,
+        level: u32::from(*level),
+        flow: *flow,
+        work: *work,
     }
 }
 
@@ -508,11 +565,26 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, army, post, planning, halt, entered_from) = match own {
+    let (
+        path,
+        waypoints,
+        progress,
+        supply,
+        shortage,
+        received,
+        army,
+        post,
+        planning,
+        halt,
+        entered_from,
+    ) = match own {
         Some(OwnDetails {
             path,
+            waypoints,
             progress,
             supply,
+            shortage,
+            received,
             army,
             post,
             planning,
@@ -520,15 +592,30 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             entered_from,
         }) => (
             ids(path),
+            ids(waypoints),
             *progress,
             *supply,
+            *shortage,
+            *received,
             *army,
             *post,
             *planning,
             *halt,
             *entered_from,
         ),
-        None => (Vec::new(), 0, 0, None, None, 0, None, None),
+        None => (
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+            None,
+            0,
+            None,
+            None,
+            0,
+            None,
+            None,
+        ),
     };
     pb::DivisionView {
         id: id.0,
@@ -541,6 +628,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         retreating: *retreating,
         own: own.is_some(),
         path,
+        waypoints,
         progress,
         supply,
         army: army.map_or(0, |a| a.0),
@@ -549,13 +637,187 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         planning,
         halt: halt_message(halt).into(),
         entered_from: entered_from.map(|p| p.0),
+        shortage: shortage_message(shortage).into(),
+        received,
     }
 }
 
-/// 자기 진영의 예비 병력.
+fn shortage_message(shortage: Option<Shortage>) -> pb::Shortage {
+    match shortage {
+        None => pb::Shortage::Unspecified,
+        Some(Shortage::NoHub) => pb::Shortage::NoHub,
+        Some(Shortage::Severed) => pb::Shortage::Severed,
+        Some(Shortage::Stock) => pb::Shortage::Stock,
+        Some(Shortage::Throughput) => pb::Shortage::Throughput,
+        Some(Shortage::Rail) => pb::Shortage::Rail,
+        Some(Shortage::Retreating) => pb::Shortage::Retreating,
+    }
+}
+
+fn shortage_from_message(shortage: i32) -> Result<Option<Shortage>, WireError> {
+    let shortage = pb::Shortage::try_from(shortage).map_err(|_| WireError("shortage"))?;
+    Ok(match shortage {
+        pb::Shortage::Unspecified => None,
+        pb::Shortage::NoHub => Some(Shortage::NoHub),
+        pb::Shortage::Severed => Some(Shortage::Severed),
+        pb::Shortage::Stock => Some(Shortage::Stock),
+        pb::Shortage::Throughput => Some(Shortage::Throughput),
+        pb::Shortage::Rail => Some(Shortage::Rail),
+        pb::Shortage::Retreating => Some(Shortage::Retreating),
+    })
+}
+
+/// 자기 진영의 경제 장부.
 pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
-    let FactionView { reserve } = faction;
-    pb::FactionView { reserve: *reserve }
+    let FactionView {
+        potential,
+        gathered,
+        repaired,
+        built,
+        mustered,
+        wasted,
+        works,
+        order,
+    } = faction;
+    pb::FactionView {
+        potential: *potential,
+        gathered: *gathered,
+        repaired: *repaired,
+        built: *built,
+        mustered: *mustered,
+        wasted: *wasted,
+        works: works.iter().map(work_message).collect(),
+        order: order.iter().copied().map(claimant_message).collect(),
+    }
+}
+
+fn work_message(work: &Work) -> pb::Work {
+    let Work {
+        id,
+        job,
+        paused,
+        received,
+        shortage,
+    } = work;
+    let (at, other) = job.sites();
+    let (kind, level, unit_type, army, progress) = match *job {
+        Job::Factory { at: _, level } => (pb::WorkKind::Factory, level, 0, 0, 0),
+        Job::Hub { at: _, level } => (pb::WorkKind::Hub, level, 0, 0, 0),
+        Job::Rail { a: _, b: _, level } => (pb::WorkKind::Rail, level, 0, 0, 0),
+        Job::Raise {
+            at: _,
+            unit_type,
+            army,
+            progress,
+        } => {
+            let army = army.map_or(0, |a| a.0);
+            (
+                pb::WorkKind::Raise,
+                0,
+                u32::from(unit_type.0),
+                army,
+                progress,
+            )
+        }
+    };
+    pb::Work {
+        id: id.0,
+        kind: i32::from(kind),
+        province: at.0,
+        other: other.map_or(0, |p| p.0),
+        level: u32::from(level),
+        unit_type,
+        army,
+        progress,
+        paused: *paused,
+        received: *received,
+        shortage: shortage_message(*shortage).into(),
+    }
+}
+
+fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
+    let pb::Work {
+        id,
+        kind,
+        province,
+        other,
+        level,
+        unit_type,
+        army,
+        progress,
+        paused,
+        received,
+        shortage,
+    } = message;
+    let at = ProvinceId(*province);
+    let level = level_from_message(*level)?;
+    let job = match pb::WorkKind::try_from(*kind) {
+        Ok(pb::WorkKind::Factory) => Job::Factory { at, level },
+        Ok(pb::WorkKind::Hub) => Job::Hub { at, level },
+        Ok(pb::WorkKind::Rail) => Job::Rail {
+            a: at,
+            b: ProvinceId(*other),
+            level,
+        },
+        Ok(pb::WorkKind::Raise) => Job::Raise {
+            at,
+            unit_type: UnitTypeId(u16::try_from(*unit_type).map_err(|_| WireError("unit type"))?),
+            army: (*army != 0).then_some(ArmyId(*army)),
+            progress: *progress,
+        },
+        _ => return Err(WireError("work kind")),
+    };
+    Ok(Work {
+        id: WorkId(*id),
+        job,
+        paused: *paused,
+        received: *received,
+        shortage: shortage_from_message(*shortage)?,
+    })
+}
+
+fn claimant_message(claimant: Claimant) -> pb::Claimant {
+    use pb::ClaimantKind as Kind;
+    let (kind, id) = match claimant {
+        Claimant::Fighting => (Kind::Fighting, 0),
+        Claimant::Resting => (Kind::Resting, 0),
+        Claimant::Raising => (Kind::Raising, 0),
+        Claimant::Hubs => (Kind::Hubs, 0),
+        Claimant::Rails => (Kind::Rails, 0),
+        Claimant::Factories => (Kind::Factories, 0),
+        Claimant::Army(id) => (Kind::Army, id.0),
+        Claimant::Division(id) => (Kind::Division, id.0),
+        Claimant::Work(id) => (Kind::Work, id.0),
+    };
+    pb::Claimant {
+        kind: i32::from(kind),
+        id,
+    }
+}
+
+fn claimant_from_message(message: &pb::Claimant) -> Option<Claimant> {
+    use pb::ClaimantKind as Kind;
+    let pb::Claimant { kind, id } = *message;
+    Some(match Kind::try_from(kind).ok()? {
+        Kind::Unspecified => return None,
+        Kind::Fighting => Claimant::Fighting,
+        Kind::Resting => Claimant::Resting,
+        Kind::Raising => Claimant::Raising,
+        Kind::Hubs => Claimant::Hubs,
+        Kind::Rails => Claimant::Rails,
+        Kind::Factories => Claimant::Factories,
+        Kind::Army => Claimant::Army(ArmyId(id)),
+        Kind::Division => Claimant::Division(DivisionId(id)),
+        Kind::Work => Claimant::Work(WorkId(id)),
+    })
+}
+
+/// 있을 수도 없을 수도 있는 자리. 있는데 해석할 수 없으면 `None`이다.
+fn optional_claimant(message: &Option<pb::Claimant>) -> Option<Option<Claimant>> {
+    match message {
+        None => Some(None),
+        Some(message) => claimant_from_message(message).map(Some),
+    }
 }
 
 /// 뷰 전체(`Snapshot`).
@@ -563,11 +825,15 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
     let View {
         tick,
         provinces,
+        rails,
         divisions,
         armies,
         faction,
+        scores,
     } = view;
     pb::Snapshot {
+        scores: scores.clone(),
+        rails: rails.iter().map(rail_view_message).collect(),
         faction: Some(faction_view_message(faction)),
         tick: *tick,
         provinces: provinces
@@ -585,12 +851,16 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
     let Delta {
         tick,
         provinces,
+        rails,
         divisions,
         removed,
         armies,
         faction,
+        scores,
     } = delta;
     pb::Delta {
+        scores: scores.clone().unwrap_or_default(),
+        rails: rails.iter().map(rail_view_message).collect(),
         faction: faction.as_ref().map(faction_view_message),
         armies: armies.iter().map(army_view_message).collect(),
         tick: *tick,
@@ -622,10 +892,22 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::MoveDivision(pb::MoveDivision {
             division_id,
             destination,
-        }) => Order::Move {
-            division: DivisionId(*division_id),
-            destination: ProvinceId(*destination),
-        },
+            append,
+        }) => {
+            let division = DivisionId(*division_id);
+            let destination = ProvinceId(*destination);
+            if *append {
+                Order::MoveNext {
+                    division,
+                    destination,
+                }
+            } else {
+                Order::Move {
+                    division,
+                    destination,
+                }
+            }
+        }
         Cmd::QueueOrder(pb::QueueOrder {
             army_id,
             order_id,
@@ -653,10 +935,15 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::MoveArmy(pb::MoveArmy {
             army_id,
             destination,
-        }) => Order::MoveArmy {
-            army: ArmyId(*army_id),
-            destination: ProvinceId(*destination),
-        },
+            append,
+        }) => {
+            let (army, destination) = (ArmyId(*army_id), ProvinceId(*destination));
+            if *append {
+                Order::MoveArmyNext { army, destination }
+            } else {
+                Order::MoveArmy { army, destination }
+            }
+        }
         Cmd::CreateField(pb::CreateField { army_id }) => Order::CreateField {
             army: ArmyId(*army_id),
         },
@@ -676,6 +963,62 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             province: ProvinceId(*province),
             corps: (*corps != 0).then_some(ArmyId(*corps)),
         },
+        Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids,
+            army_id,
+            new_corps,
+        }) => Order::Assign {
+            divisions: division_ids.iter().copied().map(DivisionId).collect(),
+            to: match (*new_corps, *army_id) {
+                (true, 0) => Membership::New,
+                (true, _) => return None,
+                (false, 0) => Membership::Independent,
+                (false, army) => Membership::Corps(ArmyId(army)),
+            },
+        },
+        Cmd::Build(pb::Build {
+            facility,
+            provinces: cells,
+            level,
+        }) => Order::Build {
+            facility: match pb::Facility::try_from(*facility).ok()? {
+                pb::Facility::Unspecified => return None,
+                pb::Facility::Factory => Build::Factory,
+                pb::Facility::Hub => Build::Hub,
+            },
+            provinces: provinces(cells),
+            level: u8::try_from(*level).ok()?,
+        },
+        Cmd::BuildRail(pb::BuildRail { route, level }) => Order::BuildRail {
+            route: provinces(route),
+            level: u8::try_from(*level).ok()?,
+        },
+        Cmd::Raise(pb::Raise {
+            province,
+            unit_type,
+            army_id,
+            count,
+        }) => Order::Raise {
+            at: ProvinceId(*province),
+            unit_type: UnitTypeId(u16::try_from(*unit_type).ok()?),
+            army: (*army_id != 0).then_some(ArmyId(*army_id)),
+            count: u8::try_from(*count).ok()?,
+        },
+        Cmd::PauseWorks(pb::PauseWorks { work_ids, paused }) => Order::PauseWorks {
+            works: work_ids.iter().copied().map(WorkId).collect(),
+            paused: *paused,
+        },
+        Cmd::CancelWorks(pb::CancelWorks { work_ids }) => Order::CancelWorks {
+            works: work_ids.iter().copied().map(WorkId).collect(),
+        },
+        Cmd::Prioritize(pb::Prioritize { who, before }) => Order::Prioritize {
+            who: claimant_from_message(who.as_ref()?)?,
+            before: optional_claimant(before)?,
+        },
+        Cmd::ResetPriority(pb::ResetPriority { who }) => Order::ResetPriority {
+            who: optional_claimant(who)?,
+        },
+        Cmd::Surrender(pb::Surrender {}) => Order::Surrender,
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
@@ -697,6 +1040,15 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         } => Cmd::MoveDivision(pb::MoveDivision {
             division_id: division.0,
             destination: destination.0,
+            append: false,
+        }),
+        Order::MoveNext {
+            division,
+            destination,
+        } => Cmd::MoveDivision(pb::MoveDivision {
+            division_id: division.0,
+            destination: destination.0,
+            append: true,
         }),
         Order::Queue {
             army,
@@ -721,6 +1073,12 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::MoveArmy { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
             army_id: army.0,
             destination: destination.0,
+            append: false,
+        }),
+        Order::MoveArmyNext { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
+            army_id: army.0,
+            destination: destination.0,
+            append: true,
         }),
         Order::CreateField { army } => Cmd::CreateField(pb::CreateField { army_id: army.0 }),
         Order::DisbandField { army } => Cmd::DisbandField(pb::DisbandField { army_id: army.0 }),
@@ -737,6 +1095,56 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             province: province.0,
             corps: corps.map_or(0, |c| c.0),
         }),
+        Order::Assign { divisions, to } => Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids: divisions.iter().map(|d| d.0).collect(),
+            army_id: match to {
+                Membership::Corps(army) => army.0,
+                Membership::Independent | Membership::New => 0,
+            },
+            new_corps: *to == Membership::New,
+        }),
+        Order::Build {
+            facility,
+            provinces,
+            level,
+        } => Cmd::Build(pb::Build {
+            facility: i32::from(match facility {
+                Build::Factory => pb::Facility::Factory,
+                Build::Hub => pb::Facility::Hub,
+            }),
+            provinces: ids(provinces),
+            level: u32::from(*level),
+        }),
+        Order::BuildRail { route, level } => Cmd::BuildRail(pb::BuildRail {
+            route: ids(route),
+            level: u32::from(*level),
+        }),
+        Order::Raise {
+            at,
+            unit_type,
+            army,
+            count,
+        } => Cmd::Raise(pb::Raise {
+            province: at.0,
+            unit_type: u32::from(unit_type.0),
+            army_id: army.map_or(0, |a| a.0),
+            count: u32::from(*count),
+        }),
+        Order::PauseWorks { works, paused } => Cmd::PauseWorks(pb::PauseWorks {
+            work_ids: works.iter().map(|w| w.0).collect(),
+            paused: *paused,
+        }),
+        Order::CancelWorks { works } => Cmd::CancelWorks(pb::CancelWorks {
+            work_ids: works.iter().map(|w| w.0).collect(),
+        }),
+        Order::Prioritize { who, before } => Cmd::Prioritize(pb::Prioritize {
+            who: Some(claimant_message(*who)),
+            before: before.map(claimant_message),
+        }),
+        Order::ResetPriority { who } => Cmd::ResetPriority(pb::ResetPriority {
+            who: who.map(claimant_message),
+        }),
+        Order::Surrender => Cmd::Surrender(pb::Surrender {}),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),
@@ -772,13 +1180,66 @@ fn province_view_from_message(
         controller,
         visible,
         in_battle,
+        factory,
+        hub,
+        own,
     } = message;
     let view = ProvinceView {
         controller: faction_from_number(*controller)?,
         visible: *visible,
         in_battle: *in_battle,
+        factory: level_from_message(*factory)?,
+        hub: level_from_message(*hub)?,
+        own: own.as_ref().map(|own| {
+            let pb::OwnProvince {
+                stock,
+                load,
+                zone,
+                gathering,
+                delivery,
+                beyond,
+                factory_work,
+                hub_work,
+            } = own;
+            OwnProvince {
+                factory_work: *factory_work,
+                hub_work: *hub_work,
+                stock: *stock,
+                load: *load,
+                zone: zone.map(ProvinceId),
+                gathering: *gathering,
+                delivery: *delivery,
+                beyond: *beyond,
+            }
+        }),
     };
     Ok((ProvinceId(*id), view))
+}
+
+fn level_from_message(level: u32) -> Result<u8, WireError> {
+    u8::try_from(level).map_err(|_| WireError("facility level"))
+}
+
+fn rails_from_messages(messages: &[pb::RailView]) -> Result<Vec<RailView>, WireError> {
+    messages
+        .iter()
+        .map(|message| {
+            let pb::RailView {
+                a,
+                b,
+                level,
+                flow,
+                work,
+            } = message;
+            Ok(RailView {
+                a: ProvinceId(*a),
+                b: ProvinceId(*b),
+                level: level_from_message(*level)?,
+                flow: *flow,
+                work: *work,
+            })
+        })
+        .collect()
 }
 
 fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView, WireError> {
@@ -793,6 +1254,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating,
         own,
         path,
+        waypoints,
         progress,
         supply,
         army,
@@ -801,8 +1263,11 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         planning,
         halt,
         entered_from,
+        shortage,
+        received,
     } = message;
     let halt = halt_from_message(*halt)?;
+    let shortage = shortage_from_message(*shortage)?;
     Ok(DivisionView {
         id: DivisionId(*id),
         faction: faction_from_number(*faction)?.ok_or(WireError("division without a faction"))?,
@@ -814,8 +1279,11 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating: *retreating,
         own: own.then(|| OwnDetails {
             path: provinces(path),
+            waypoints: provinces(waypoints),
             progress: *progress,
             supply: *supply,
+            shortage,
+            received: *received,
             army: (*army != 0).then_some(ArmyId(*army)),
             post: has_post.then_some(ProvinceId(*post)),
             planning: *planning,
@@ -835,6 +1303,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         dissolved,
         parent,
         destination,
+        waypoints,
         pins,
         sectors,
         sweep_lost,
@@ -861,6 +1330,7 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         dissolved: *dissolved,
         parent: (*parent != 0).then_some(ArmyId(*parent)),
         destination: destination.map(ProvinceId),
+        waypoints: provinces(waypoints),
         pins: sectors_from_messages(pins)?,
         sectors: sectors_from_messages(sectors)?,
         sweep_lost: *sweep_lost,
@@ -887,6 +1357,8 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
         divisions,
         armies,
         faction,
+        rails,
+        scores,
     } = message;
     let faction = faction
         .as_ref()
@@ -905,18 +1377,42 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or(WireError("a province is missing"))?,
+        rails: rails_from_messages(rails)?,
         divisions: divisions
             .iter()
             .map(division_view_from_message)
             .collect::<Result<_, _>>()?,
         armies: armies_from_messages(armies)?,
-        faction: faction_view_from_message(faction),
+        faction: faction_view_from_message(faction)?,
+        scores: scores.clone(),
     })
 }
 
-fn faction_view_from_message(message: &pb::FactionView) -> FactionView {
-    let pb::FactionView { reserve } = message;
-    FactionView { reserve: *reserve }
+fn faction_view_from_message(message: &pb::FactionView) -> Result<FactionView, WireError> {
+    let pb::FactionView {
+        potential,
+        gathered,
+        repaired,
+        wasted,
+        built,
+        mustered,
+        works,
+        order,
+    } = message;
+    let claimant = |c| claimant_from_message(c).ok_or(WireError("claimant"));
+    Ok(FactionView {
+        potential: *potential,
+        gathered: *gathered,
+        repaired: *repaired,
+        built: *built,
+        mustered: *mustered,
+        wasted: *wasted,
+        works: works
+            .iter()
+            .map(work_from_message)
+            .collect::<Result<_, _>>()?,
+        order: order.iter().map(claimant).collect::<Result<_, _>>()?,
+    })
 }
 
 /// `Delta` 메시지를 델타로 바꾼다.
@@ -928,10 +1424,18 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         removed,
         armies,
         faction,
+        rails,
+        scores,
     } = message;
     Ok(Delta {
-        // 없으면 "그대로"다. 예비 병력이 0이 된 것과는 메시지가 있는지로 가린다.
-        faction: faction.as_ref().map(faction_view_from_message),
+        // 판 도중에 비는 일은 없으므로, 비어 있으면 "그대로"다.
+        scores: (!scores.is_empty()).then(|| scores.clone()),
+        rails: rails_from_messages(rails)?,
+        // 없으면 "그대로"다. 장부가 모두 0이 된 것과는 메시지가 있는지로 가린다.
+        faction: faction
+            .as_ref()
+            .map(faction_view_from_message)
+            .transpose()?,
         armies: armies_from_messages(armies)?,
         tick: *tick,
         provinces: updates

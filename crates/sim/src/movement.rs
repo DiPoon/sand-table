@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use crate::combat;
 use crate::id::{ArmyId, ProvinceId};
 use crate::occupancy::Occupancy;
+use crate::path::Pathfinder;
 use crate::precedence::{self, Claims};
 use crate::retreat;
 use crate::state::{Army, Assignment, Division, Entry, ProvinceState, State};
@@ -54,6 +55,28 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         division.progress = (division.progress + speed * 1000).min(need);
         if division.progress == need {
             arrive(*tick, provinces, occupancy, armies, division, next);
+        }
+    }
+}
+
+/// 직접 받은 명령을 마친 사단을 쌓아 둔 다음 목적지로 보낸다(rules.md §1). 길은 지금의 통제권으로
+/// 찾는다. 땅으로 이어진 곳만 쌓이므로 길은 늘 있다.
+pub(crate) fn start_next(world: &World, state: &mut State, pathfinder: &mut Pathfinder) {
+    let State {
+        provinces,
+        divisions,
+        armies,
+        ..
+    } = state;
+    for d in divisions.iter_mut() {
+        while !d.waypoints.is_empty() && d.path.is_empty() && d.entry.is_none() {
+            let to = d.waypoints.remove(0);
+            if let Some(path) = pathfinder.find_direct(world, provinces, d.faction, d.location, to)
+            {
+                crate::engine::apply_move(d, path);
+            }
+            // 이미 와 있는 곳이면 건너뛴다. 남은 곳이 없으면 명령을 마친 것이다.
+            finish_orders(armies, d);
         }
     }
 }
@@ -199,7 +222,8 @@ pub(crate) fn finish_orders(armies: &mut [Army], division: &mut Division) {
         division.assignment,
         Assignment::Manual | Assignment::Withdraw
     );
-    if ordered && division.path.is_empty() && division.entry.is_none() {
+    let done = division.path.is_empty() && division.waypoints.is_empty();
+    if ordered && done && division.entry.is_none() {
         rejoin(armies, division);
     }
 }

@@ -1,0 +1,44 @@
+# Two fictional factions on the lifeline map, the same on both sides. A long fight drains the hub on
+# the front, and the railway decides how fast it fills again: it carries less than the rear makes.
+map: lifeline
+stock: 300 # permille of their storage the hubs hold at the start
+
+factions:
+  - id: azure
+    name: Azure League
+    capital: c01
+    provinces:
+      [a01, a02, a03, a04, a05, a06, a07,
+       b01, b02, b03, b04, b05, b06, b07,
+       c01, c02, c03, c04, c05, c06, c07]
+  - id: crimson
+    name: Crimson Pact
+    capital: a14
+    provinces:
+      [a08, a09, a10, a11, a12, a13, a14,
+       b08, b09, b10, b11, b12, b13, b14,
+       c08, c09, c10, c11, c12, c13, c14]
+
+armies:
+  - {id: a1, faction: azure,   name: 1st Corps}
+  - {id: c1, faction: crimson, name: 1st Corps}
+
+divisions:
+  - {faction: azure,   type: infantry,     name: 1st Infantry,      at: a07, army: a1}
+  - {faction: azure,   type: breakthrough, name: 1st Breakthrough,  at: a07, army: a1}
+  - {faction: azure,   type: infantry,     name: 2nd Infantry,      at: b07, army: a1}
+  - {faction: azure,   type: infantry,     name: 3rd Infantry,      at: b07, army: a1}
+  - {faction: azure,   type: infantry,     name: 4th Infantry,      at: c07, army: a1}
+  - {faction: azure,   type: breakthrough, name: 2nd Breakthrough,  at: c07, army: a1}
+  - {faction: azure,   type: armor,        name: 1st Armored,       at: a06, army: a1}
+  - {faction: azure,   type: armor,        name: 2nd Armored,       at: b06, army: a1}
+  - {faction: azure,   type: armor,        name: 3rd Armored,       at: c06, army: a1}
+  - {faction: crimson, type: infantry,     name: 11th Infantry,     at: c08, army: c1}
+  - {faction: crimson, type: breakthrough, name: 11th Breakthrough, at: c08, army: c1}
+  - {faction: crimson, type: infantry,     name: 12th Infantry,     at: b08, army: c1}
+  - {faction: crimson, type: infantry,     name: 13th Infantry,     at: b08, army: c1}
+  - {faction: crimson, type: infantry,     name: 14th Infantry,     at: a08, army: c1}
+  - {faction: crimson, type: breakthrough, name: 12th Breakthrough, at: a08, army: c1}
+  - {faction: crimson, type: armor,        name: 11th Armored,      at: c09, army: c1}
+  - {faction: crimson, type: armor,        name: 12th Armored,      at: b09, army: c1}
+  - {faction: crimson, type: armor,        name: 13th Armored,      at: a09, army: c1}

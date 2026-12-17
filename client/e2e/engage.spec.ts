@@ -76,7 +76,7 @@ test("divisions fight inside the province they attack", async ({ page }) => {
     await page.keyboard.press("Escape");
     const enemy = await counter(page, defender);
     await page.mouse.click(enemy.x, enemy.y);
-    await expect(page.locator(".panel h3")).toHaveText(["방어 1", "공격 1"]);
+    await expect(page.locator(".panel-body h3")).toHaveText(["방어 1", "공격 1"]);
     await shot(page, "engage-panel");
   });
 

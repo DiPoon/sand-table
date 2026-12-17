@@ -3,7 +3,7 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use sim::testkit::{edge, empty_world, infantry, province, sample_rules};
+use sim::testkit::{add_island, edge, empty_world, infantry, province};
 use sim::{
     Command, DivisionId, Engine, Entry, FactionId, InitialDivision, Order, ProvinceId,
     RejectReason, Role, State, Terrain, UnitTypeId, World,
@@ -35,8 +35,11 @@ fn line(n: usize, split: usize) -> World {
             .initial_control
             .push(Some(faction(if i < split { 1 } else { 2 })));
     }
-    world.provinces[0].hub = true;
-    world.provinces[n - 1].hub = true;
+    world.provinces[0].hub = 1;
+    world.provinces[n - 1].hub = 1;
+    if split >= n {
+        add_island(&mut world, 1); // 땅이 없는 진영은 첫 틱에 진다
+    }
     world
 }
 
@@ -112,7 +115,7 @@ fn validation_reasons() {
         passable: false,
     });
     world.provinces[3].terrain = sim::TerrainId(1);
-    world.provinces[3].hub = false;
+    world.provinces[3].hub = 0;
     place(&mut world, 1, 0);
     place(&mut world, 2, 2);
     let mut engine = Engine::new(world);
@@ -212,7 +215,7 @@ fn attack_retreat_capture() {
 #[test]
 fn surrounded_defender_is_destroyed() {
     let mut world = line(3, 2);
-    world.provinces[2].hub = false;
+    world.provinces[2].hub = 0;
     for _ in 0..3 {
         place(&mut world, 1, 1);
     }
@@ -325,40 +328,6 @@ fn second_direction_widens_the_front() {
     );
 }
 
-/// 보급은 자기 진영이 통제하는 프로빈스로만 이어진다.
-#[test]
-fn supply_is_cut_by_enemy_control() {
-    let mut world = line(7, 6);
-    place(&mut world, 1, 4);
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(1);
-    // 허브에서 160km: 100%(80)와 0(240)의 가운데.
-    assert_eq!(state.divisions[0].supply, 500);
-    state.provinces[2].controller = Some(faction(2)); // 사단 뒤의 길을 끊는다
-    engine.step(&mut state, &[]);
-    let d = &state.divisions[0];
-    assert_eq!(d.supply, 0);
-    let attrition = i32::try_from(sample_rules().attrition).unwrap();
-    assert_eq!(
-        d.strength,
-        infantry().max_strength - attrition,
-        "attrition not applied"
-    );
-}
-
-/// 조직력은 전투가 없을 때 보급에 비례해 회복한다.
-#[test]
-fn organization_recovers_with_supply() {
-    let mut world = line(7, 6);
-    place(&mut world, 1, 4); // 보급 500
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(1);
-    state.divisions[0].org = 100;
-    engine.step(&mut state, &[]);
-    // org_recovery 10 × 500 / 1000 = 5
-    assert_eq!(state.divisions[0].org, 105);
-}
-
 /// 새 명령의 첫 구간이 지금과 같으면 진행도를 지키고, 다르면 0으로 되돌린다.
 #[test]
 fn new_order_keeps_progress_only_on_the_same_first_leg() {
@@ -374,26 +343,6 @@ fn new_order_keeps_progress_only_on_the_same_first_leg() {
     assert!(state.divisions[0].progress > progress);
     engine.step(&mut state, &[move_to(1, 1, 0)]); // 반대쪽
     assert_eq!(state.divisions[0].progress, 4000);
-}
-
-/// 보급 수준은 세계에 없는 번호나 다른 세계의 상태에는 값을 내지 않는다. 범위 밖의
-/// 프로빈스가 다음 진영의 값을 읽는 일도 없다.
-#[test]
-fn supply_level_out_of_range_is_none() {
-    let mut world = line(7, 6);
-    place(&mut world, 1, 4);
-    let mut engine = Engine::new(world);
-    let state = engine.initial_state(1);
-    assert_eq!(
-        engine.supply_level(&state, faction(1), ProvinceId(4)),
-        Some(500)
-    );
-    // 프로빈스 7(범위 밖)을 진영 1로 찾으면 표에서는 진영 2의 프로빈스 0 자리다.
-    assert_eq!(engine.supply_level(&state, faction(1), ProvinceId(7)), None);
-    assert_eq!(engine.supply_level(&state, faction(3), ProvinceId(4)), None);
-    let mut other = state.clone();
-    other.provinces.pop();
-    assert_eq!(engine.supply_level(&other, faction(1), ProvinceId(4)), None);
 }
 
 /// 경로 찾기는 세계에 없는 번호를 받아도 멈추지 않고 "경로 없음"이다.
@@ -537,8 +486,8 @@ fn battle_world(hills: bool, defender: Kind, attackers: &[Kind]) -> World {
         let f = if i == 0 { 0 } else { 1 };
         world.initial_control.push(Some(FactionId::from_index(f)));
     }
-    world.provinces[0].hub = true;
-    world.provinces[2].hub = true;
+    world.provinces[0].hub = 1;
+    world.provinces[2].hub = 1;
     if hills {
         world.provinces[1].terrain = sim::TerrainId(1);
     }

@@ -16,12 +16,12 @@ use proto::convert::{
 };
 use proto::pb;
 use sim::{
-    ArmyId, CommanderId, DivisionId, FactionId, Halt, Mission, Order, ProvinceId, Task, UnitTypeId,
-    Wait,
+    ArmyId, Build, Claimant, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Mission,
+    Order, ProvinceId, Shortage, Task, UnitTypeId, Wait, Work, WorkId,
 };
 use view::{
-    ArmyView, Delta, DivisionView, FactionView, OwnDetails, ProvinceUpdate, ProvinceView,
-    RemoveReason, Removed, View,
+    ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
+    ProvinceView, RailView, RemoveReason, Removed, View,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -36,8 +36,15 @@ fn division(id: u32, own: bool) -> DivisionView {
         retreating: true,
         own: own.then(|| OwnDetails {
             path: vec![ProvinceId(7), ProvinceId(8)],
+            waypoints: vec![ProvinceId(10), ProvinceId(0)],
             progress: 9,
             supply: 10,
+            shortage: Some(if id.is_multiple_of(2) {
+                Shortage::Rail
+            } else {
+                Shortage::NoHub
+            }),
+            received: 23,
             army: Some(ArmyId(20)),
             post: Some(ProvinceId(21)),
             planning: 22,
@@ -62,6 +69,7 @@ fn army(id: u32, wait: Option<Wait>) -> ArmyView {
         dissolved: id == 34,
         parent: (id == 32).then_some(ArmyId(33)),
         destination: (id == 32).then_some(p(0)),
+        waypoints: vec![p(14), p(0)],
         pins: vec![(p(21), ArmyId(22))],
         sectors: vec![(p(0), ArmyId(24)), (p(21), ArmyId(25))],
         sweep_lost: id == 33,
@@ -88,7 +96,94 @@ fn province(controller: u8) -> ProvinceView {
         controller: FactionId::new(controller),
         visible: true,
         in_battle: true,
+        factory: 9,
+        hub: 4,
+        // 프로빈스 0의 허브에 모이는 것과 모이지 않는 것이 와이어에서 갈린다.
+        own: (controller > 0).then_some(OwnProvince {
+            beyond: 63,
+            factory_work: 61,
+            hub_work: 62,
+            stock: 1_234_567,
+            load: 765,
+            zone: (controller == 1).then_some(ProvinceId(0)),
+            gathering: 750,
+            delivery: 500,
+        }),
     }
+}
+
+fn rails() -> Vec<RailView> {
+    let rail = |b, level, flow, work| RailView {
+        a: ProvinceId(0),
+        b: ProvinceId(b),
+        level,
+        flow,
+        work,
+    };
+    // 나르지 않는 것(0)과 볼 수 없는 것(없음)이 갈린다. 레벨 0은 짓는 중이거나 사라진 것이다.
+    vec![
+        rail(1, 3, Some(-4_321), Some(250)),
+        rail(2, 3, Some(0), Some(0)),
+        rail(3, 2, None, None),
+        rail(4, 0, Some(0), Some(77)),
+        RailView::gone(ProvinceId(0), ProvinceId(5)),
+    ]
+}
+
+fn books(n: i64) -> FactionView {
+    FactionView {
+        potential: 4 * n,
+        gathered: 3 * n,
+        repaired: 2 * n,
+        built: 5 * n,
+        mustered: 6 * n,
+        wasted: n,
+        works: works(),
+        order: vec![
+            Claimant::Work(WorkId(2)),
+            Claimant::Fighting,
+            Claimant::Resting,
+            Claimant::Raising,
+            Claimant::Army(ArmyId(3)),
+            Claimant::Hubs,
+            Claimant::Rails,
+            Claimant::Division(DivisionId(4)),
+            Claimant::Factories,
+        ],
+    }
+}
+
+fn works() -> Vec<Work> {
+    let p = ProvinceId;
+    let jobs = [
+        Job::Factory { at: p(0), level: 2 },
+        Job::Hub { at: p(3), level: 1 },
+        Job::Rail {
+            a: p(4),
+            b: p(5),
+            level: 3,
+        },
+        Job::Raise {
+            at: p(6),
+            unit_type: UnitTypeId(1),
+            army: Some(ArmyId(7)),
+            progress: 800,
+        },
+        Job::Raise {
+            at: p(9),
+            unit_type: UnitTypeId(0),
+            army: None,
+            progress: 0,
+        },
+    ];
+    let work = |(job, id): (Job, u32)| Work {
+        id: WorkId(id),
+        job,
+        paused: id == 2,
+        received: i64::from(id) * 10,
+        shortage: (id == 3).then_some(Shortage::Throughput),
+    };
+    jobs.into_iter().zip(1..).map(work).collect()
 }
 
 #[test]
@@ -98,7 +193,9 @@ fn a_view_survives_the_wire() {
         provinces: vec![province(1), province(0), province(2)],
         divisions: vec![division(12, true), division(13, false)],
         armies: vec![army(32, None), army(33, Some(Wait::NoPath))],
-        faction: FactionView { reserve: 35 },
+        rails: rails(),
+        faction: books(35),
+        scores: vec![41, 42],
     };
     let bytes = snapshot_message(&view).encode_to_vec();
     let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
@@ -146,19 +243,22 @@ fn a_delta_survives_the_wire() {
             },
         ],
         armies: vec![army(34, Some(Wait::NoDivisions))],
-        faction: Some(FactionView { reserve: 36 }),
+        rails: rails(),
+        faction: Some(books(36)),
+        scores: Some(vec![43, 44]),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
-    // 예비 병력이 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
+    // 장부가 그대로인 델타에는 진영 부분이 없다. 0이 된 것과 가린다.
     let quiet = Delta {
         faction: None,
+        scores: None,
         ..delta
     };
     let message = delta_message(&quiet);
-    assert!(message.faction.is_none());
+    assert!(message.faction.is_none() && message.scores.is_empty());
     assert_eq!(delta_from_message(&message).unwrap(), quiet);
     let empty = Delta {
-        faction: Some(FactionView { reserve: 0 }),
+        faction: Some(books(0)),
         ..quiet
     };
     let message = delta_message(&empty);
@@ -173,12 +273,14 @@ fn a_foreign_division_carries_no_private_fields() {
         provinces: Vec::new(),
         divisions: vec![division(1, false)],
         armies: Vec::new(),
-        faction: FactionView { reserve: 1 },
+        rails: Vec::new(),
+        faction: books(1),
+        scores: Vec::new(),
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
     assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(d.halt == 0 && d.entered_from.is_none());
+    assert!(d.halt == 0 && d.entered_from.is_none() && d.shortage == 0 && d.received == 0);
 }
 
 #[test]
@@ -188,6 +290,7 @@ fn a_move_order_comes_off_the_wire() {
         cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
             division_id: 2,
             destination: 3,
+            append: false,
         })),
     };
     assert_eq!(
@@ -277,6 +380,76 @@ fn operation_orders_survive_the_wire() {
             commander: None,
         },
         Order::CancelOrders { army: ArmyId(15) },
+        Order::MoveNext {
+            division: DivisionId(17),
+            destination: p(18),
+        },
+        Order::MoveArmyNext {
+            army: ArmyId(19),
+            destination: p(20),
+        },
+        Order::Build {
+            facility: Build::Factory,
+            provinces: vec![p(0), p(3)],
+            level: 4,
+        },
+        Order::Build {
+            facility: Build::Hub,
+            provinces: vec![p(5)],
+            level: 1,
+        },
+        Order::BuildRail {
+            route: vec![p(7), p(0), p(2)],
+            level: 2,
+        },
+        Order::Raise {
+            at: p(0),
+            unit_type: UnitTypeId(2),
+            army: Some(ArmyId(3)),
+            count: 5,
+        },
+        Order::Raise {
+            at: p(1),
+            unit_type: UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+        Order::PauseWorks {
+            works: vec![WorkId(1), WorkId(4)],
+            paused: true,
+        },
+        Order::PauseWorks {
+            works: vec![WorkId(1)],
+            paused: false,
+        },
+        Order::CancelWorks {
+            works: vec![WorkId(9)],
+        },
+        Order::Prioritize {
+            who: Claimant::Army(ArmyId(2)),
+            before: Some(Claimant::Raising),
+        },
+        Order::Prioritize {
+            who: Claimant::Factories,
+            before: None,
+        },
+        Order::ResetPriority { who: None },
+        Order::ResetPriority {
+            who: Some(Claimant::Division(DivisionId(8))),
+        },
+        Order::Surrender,
+        Order::Assign {
+            divisions: vec![DivisionId(21), DivisionId(22)],
+            to: Membership::Corps(ArmyId(16)),
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(23)],
+            to: Membership::New,
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(24)],
+            to: Membership::Independent,
+        },
     ];
     for order in orders {
         let command = pb::Command {
@@ -352,6 +525,44 @@ fn malformed_operation_orders_are_refused() {
         })),
     };
     assert_eq!(order_from_message(&commander), None);
+    // 새 군단을 만들면서 있는 군단을 가리킬 수는 없다.
+    let both = pb::Command {
+        client_seq: 1,
+        cmd: Some(pb::command::Cmd::AssignDivisions(pb::AssignDivisions {
+            division_ids: vec![1],
+            army_id: 1,
+            new_corps: true,
+        })),
+    };
+    assert_eq!(order_from_message(&both), None);
+    // 비어 있거나 폭을 넘는 값은 다른 뜻으로 읽지 않는다.
+    use pb::command::Cmd;
+    let before = Some(pb::Claimant { kind: 0, id: 0 });
+    let who = Some(pb::Claimant { kind: 1, id: 0 });
+    let one = |facility, level| pb::Build {
+        facility,
+        provinces: vec![1],
+        level,
+    };
+    for cmd in [
+        Cmd::Build(one(0, 1)),
+        Cmd::Build(one(1, 256)),
+        Cmd::Raise(pb::Raise {
+            province: 1,
+            unit_type: 0,
+            army_id: 0,
+            count: 256,
+        }),
+        Cmd::Prioritize(pb::Prioritize { who: None, before }),
+        Cmd::Prioritize(pb::Prioritize { who, before }),
+        Cmd::ResetPriority(pb::ResetPriority { who: before }),
+    ] {
+        let command = pb::Command {
+            client_seq: 1,
+            cmd: Some(cmd),
+        };
+        assert_eq!(order_from_message(&command), None, "{command:?}");
+    }
 }
 
 /// 서버가 보내는 거부 번호와 대기 사유를 클라이언트가 같은 이름으로 읽어야 한다.
@@ -393,11 +604,13 @@ fn operation_codes_agree_with_the_schema() {
     }
 }
 
-/// 정적 데이터: 간선은 한 번씩, 주와 수도의 번호는 와이어의 약속대로.
+/// 정적 데이터: 간선은 한 번씩, 수도의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let world = data::load(&dir, "generated").unwrap();
+    let mut world = data::load(&dir, "generated").unwrap();
+    assert_eq!(static_data(&world).time_limit, 0, "제한 시간이 없다");
+    world.time_limit = Some(77);
     let bytes = static_data(&world).encode_to_vec();
     let message = pb::StaticData::decode(&bytes[..]).unwrap();
     let mesh = world.geometry.as_ref().unwrap();
@@ -418,10 +631,16 @@ fn the_static_data_of_the_generated_map() {
     );
     assert_eq!(message.data_hash, world.data_hash().0.to_vec());
     assert_eq!(message.max_queued, world.rules.operations.max_queued);
+    assert_eq!(message.time_limit, 77);
     assert_eq!(message.provinces.len(), world.provinces.len());
     assert_eq!(message.terrains.len(), world.terrains.len());
     assert_eq!(message.unit_types.len(), world.unit_types.len());
-    assert_eq!(message.states.len(), world.regions.len());
+    let economy = message.economy.as_ref().unwrap();
+    let rules = &world.rules.economy;
+    assert_eq!(economy.factory_output, rules.factory_output);
+    assert_eq!(economy.hub_storage, rules.hub_storage);
+    assert_eq!(economy.hub_throughput, rules.hub_throughput);
+    assert_eq!(economy.rail_capacity, rules.rail_capacity);
     assert_eq!(message.factions.len(), world.factions.len());
     // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
     let commanders: Vec<(&str, i64)> = message
@@ -439,7 +658,7 @@ fn the_static_data_of_the_generated_map() {
     assert_eq!(message.edges.len() * 2, edge_ends);
     assert!(message.edges.iter().all(|e| e.a < e.b));
     assert!(message.edges.iter().any(|e| e.river != 0));
-    // 강과 철도의 번호가 제 값인지, 간선마다 대조한다(작은 강 1, 큰 강 2, 없음 0).
+    // 강의 번호가 제 값인지, 간선마다 대조한다(작은 강 1, 큰 강 2, 없음 0).
     let (mut small, mut large) = (0, 0);
     for wire in &message.edges {
         let edge = world
@@ -451,7 +670,6 @@ fn the_static_data_of_the_generated_map() {
             Some(sim::River::Large) => 2,
         };
         assert_eq!(wire.river, river, "river of {}-{}", wire.a, wire.b);
-        assert_eq!(wire.rail, edge.rail.map_or(0, u32::from));
         assert_eq!(wire.distance, edge.distance);
         match river {
             1 => small += 1,
@@ -463,7 +681,6 @@ fn the_static_data_of_the_generated_map() {
         small > 0 && large > 0,
         "both river sizes appear: {small} small, {large} large"
     );
-    assert!(message.edges.iter().any(|e| e.rail != 0));
 
     for (faction, wire) in world.factions.iter().zip(&message.factions) {
         let capital = faction.capital.unwrap();
@@ -472,31 +689,20 @@ fn the_static_data_of_the_generated_map() {
     for (index, province) in world.provinces.iter().enumerate() {
         let wire = &message.provinces[index];
         assert_eq!(wire.key, province.key);
-        assert_eq!(
-            wire.state,
-            province.region.map_or(0, |r| u32::from(r.get()))
-        );
         assert_eq!(wire.vp, province.victory_points);
-    }
-    for (region, wire) in world.regions.iter().zip(&message.states) {
-        assert_eq!(wire.capital, region.capital.0);
-        assert_eq!(wire.manpower, region.manpower);
     }
 }
 
-/// 주도 수도도 없는 세계(격자)는 주를 보내지 않고, 수도는 0("없음")이다. 수도가 프로빈스 0이면
+/// 수도가 없는 세계(격자)에서 수도는 0("없음")이다. 수도가 프로빈스 0이면
 /// 와이어에는 1이 간다: 0은 "없음"의 자리라서 번호에 1을 더해 보낸다(`proto/sandtable/v1/sandtable.proto`).
 #[test]
-fn the_static_data_without_states_or_capitals() {
+fn the_static_data_without_capitals() {
     let mut world = sim::testkit::grid(4, 3, 2, 4);
-    assert!(world.regions.is_empty());
     let message = static_data(&world);
-    assert!(message.states.is_empty());
     assert!(message.geometry.is_none());
     assert!(message.provinces.iter().all(|p| p.polygon.is_empty()));
     assert_eq!(message.factions.len(), 2);
     assert!(message.factions.iter().all(|f| f.capital == 0));
-    assert!(message.provinces.iter().all(|p| p.state == 0));
 
     world.factions[0].capital = Some(ProvinceId(0));
     world.factions[1].capital = Some(ProvinceId(7));

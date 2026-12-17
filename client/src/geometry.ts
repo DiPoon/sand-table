@@ -245,28 +245,6 @@ export class MapGeometry {
   }
 }
 
-/** A label to place: its box, centred on x, y. */
-export interface LabelBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/**
- * Which labels to draw, given in order of importance: one over a label
- * already placed is left out, so a crowded view shows fewer names instead of
- * a heap of letters.
- */
-export function placeLabels(labels: LabelBox[]): boolean[] {
-  const placed: LabelBox[] = [];
-  return labels.map((l) => {
-    if (placed.some((p) => Math.abs(p.x - l.x) * 2 < p.w + l.w && Math.abs(p.y - l.y) * 2 < p.h + l.h)) return false;
-    placed.push(l);
-    return true;
-  });
-}
-
 export function dist(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
@@ -409,13 +387,13 @@ export function networkWeights(cell: number): { zoom: number; river: number; sle
 export const maxCellPx = 150;
 
 /**
- * A hue in degrees for each state ID from 1 to count (index 0 is unused), at
- * least minGap apart from the states it borders where it can be. In ID order,
- * each state takes the first hue far enough from the neighbours already given
+ * A hue in degrees for each zone from 1 to count (index 0 is unused), at
+ * least minGap apart from the zones it borders where it can be. In order,
+ * each zone takes the first hue far enough from the neighbours already given
  * one, on a golden-angle walk around the circle that starts at its ID; if none
  * of the first 64 is, the farthest of them.
  */
-export function stateHues(count: number, borders: Iterable<readonly [number, number]>, minGap = 40): number[] {
+export function zoneHues(count: number, borders: Iterable<readonly [number, number]>, minGap = 40): number[] {
   const near: number[][] = Array.from({ length: count + 1 }, () => []);
   for (const [a, b] of borders) {
     if (a === b || a < 1 || b < 1 || a > count || b > count) continue;

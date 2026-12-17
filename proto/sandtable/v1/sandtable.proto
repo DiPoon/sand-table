@@ -15,6 +15,7 @@ message ClientMessage {
     StartMatch start_match = 3;
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
+    Rematch rematch = 6;
   }
 }
 
@@ -41,6 +42,15 @@ message Command {
     DisbandField disband_field = 23;
     AttachCorps attach_corps = 24;
     AssignSector assign_sector = 25;
+    AssignDivisions assign_divisions = 26;
+    Build build = 27;
+    BuildRail build_rail = 28;
+    Raise raise = 29;
+    PauseWorks pause_works = 30;
+    CancelWorks cancel_works = 31;
+    Prioritize prioritize = 32;
+    ResetPriority reset_priority = 33;
+    Surrender surrender = 34;
   }
   reserved 11 to 14;
 }
@@ -48,6 +58,7 @@ message Command {
 message MoveDivision {
   uint32 division_id = 1;
   uint32 destination = 2; // province ID
+  bool append = 3; // go there after the orders already given, instead of replacing them
 }
 
 // Player input. Front and destroy take one clicked province.
@@ -80,6 +91,7 @@ message StopOperations {
 message MoveArmy {
   uint32 army_id = 1;
   uint32 destination = 2;
+  bool append = 3; // as in MoveDivision
 }
 
 message CreateField {
@@ -100,6 +112,83 @@ message AssignSector {
   uint32 province = 2; // friendly province of the current border
   uint32 corps = 3; // 0 to restore automatic assignment
 }
+
+// Change the corps of divisions. IDs that are not living divisions of the player are skipped.
+message AssignDivisions {
+  repeated uint32 division_ids = 1;
+  uint32 army_id = 2; // corps to join, 0 = none
+  bool new_corps = 3; // found a corps for them instead; army_id must be 0
+}
+
+enum Facility {
+  FACILITY_UNSPECIFIED = 0;
+  FACILITY_FACTORY = 1;
+  FACILITY_HUB = 2;
+}
+
+// Build or extend a facility up to a level in each of the provinces. Those the
+// player does not control are skipped.
+message Build {
+  Facility facility = 1;
+  repeated uint32 provinces = 2;
+  uint32 level = 3;
+}
+
+// Lay or extend a railway up to a level along neighbouring provinces.
+message BuildRail {
+  repeated uint32 route = 1;
+  uint32 level = 2;
+}
+
+// Raise divisions in a province with an operating hub of the player.
+message Raise {
+  uint32 province = 1;
+  uint32 unit_type = 2;
+  uint32 army_id = 3; // corps they join, 0 = none
+  uint32 count = 4;
+}
+
+message PauseWorks {
+  repeated uint32 work_ids = 1;
+  bool paused = 2;
+}
+
+// What was spent on a facility stays in it, what was spent on a division is lost.
+message CancelWorks {
+  repeated uint32 work_ids = 1;
+}
+
+// A place in the order in which products are handed out: a whole class, or
+// something the player gave a place of its own.
+message Claimant {
+  ClaimantKind kind = 1;
+  uint32 id = 2; // of the army, division or work
+}
+
+enum ClaimantKind {
+  CLAIMANT_KIND_UNSPECIFIED = 0;
+  CLAIMANT_KIND_FIGHTING = 1; // divisions in battle
+  CLAIMANT_KIND_RESTING = 2; // the other divisions
+  CLAIMANT_KIND_RAISING = 3;
+  CLAIMANT_KIND_HUBS = 4;
+  CLAIMANT_KIND_RAILS = 5;
+  CLAIMANT_KIND_FACTORIES = 6;
+  CLAIMANT_KIND_ARMY = 7;
+  CLAIMANT_KIND_DIVISION = 8;
+  CLAIMANT_KIND_WORK = 9;
+}
+
+message Prioritize {
+  Claimant who = 1;
+  Claimant before = 2; // absent = last
+}
+
+message ResetPriority {
+  Claimant who = 1; // absent = everything back to automatic
+}
+
+// Give up the match for good.
+message Surrender {}
 
 message QueueOrder {
   uint32 army_id = 1;
@@ -131,6 +220,10 @@ message SetSpeed {
   uint32 speed = 1;
 }
 
+// Open a new match of the same scenario once this one has ended. Host only.
+// Everybody gets a new Welcome and Snapshot on the same connection.
+message Rematch {}
+
 // ---- Server to client ----
 
 message ServerMessage {
@@ -149,7 +242,8 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted army orders for the next tick, in receipt order. No client_seq.
+  repeated Command pending_army_commands = 5; // Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
+  string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
 }
 
 message StaticData {
@@ -159,10 +253,29 @@ message StaticData {
   repeated Province provinces = 4;   // index = province ID
   repeated Edge edges = 5;
   repeated Faction factions = 6;     // faction ID = index + 1
-  repeated State states = 7;         // state ID = index + 1; 0 = none
+  reserved 7; // v8 states
   repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
   uint32 max_queued = 9; // tasks allowed in addition to the head
   MapGeometry geometry = 10; // present for maps with authoritative polygons
+  EconomyRules economy = 11;
+  uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
+}
+
+// What the levels of facilities are worth. Index = level - 1. Amounts are per
+// tick unless noted, in thousandths of a product, as are all product amounts.
+message EconomyRules {
+  repeated int64 factory_output = 1;
+  repeated int64 hub_storage = 2; // not per tick
+  repeated int64 hub_throughput = 3;
+  repeated int64 rail_capacity = 4; // shared by both directions
+  // What it takes to reach each level from the one below, and the most that one
+  // site takes in a tick. A railway takes this for each edge.
+  repeated int64 factory_cost = 5;
+  int64 factory_pace = 6;
+  repeated int64 hub_cost = 7;
+  int64 hub_pace = 8;
+  repeated int64 rail_cost = 9;
+  int64 rail_pace = 10;
 }
 
 message Point {
@@ -206,6 +319,8 @@ message UnitType {
   int64 org_recovery = 8;
   int64 width = 9;
   int64 reinforce_chance = 10;
+  int64 raise_cost = 11; // thousandths of a product
+  int64 raise_pace = 12; // the most it takes in a tick
 }
 
 message Province {
@@ -214,8 +329,7 @@ message Province {
   uint32 terrain = 3;
   int32 x = 4;
   int32 y = 5;
-  bool hub = 6; // supply hub
-  uint32 state = 7; // state ID, 0 = none
+  reserved 6, 7; // v8 hub, state
   int32 vp = 8; // victory points
   repeated uint32 polygon = 10; // indices into MapGeometry.vertices, implicit closing edge
   bool coast = 9; // land touching the sea or the edge of the map
@@ -226,17 +340,7 @@ message Edge {
   uint32 b = 2;
   int64 distance = 3;
   uint32 river = 4; // along the shared border: 0 = none, 1 = small, 2 = large
-  uint32 rail = 5; // railway level, 0 = none
-}
-
-// A group of provinces with the industry and population of an area.
-message State {
-  string key = 1;
-  string name = 2;
-  uint32 capital = 3; // province ID
-  int64 manpower = 4;
-  int32 factories = 5; // military factories
-  int32 infrastructure = 6;
+  reserved 5; // v8 rail
 }
 
 message Faction {
@@ -250,6 +354,32 @@ message ProvinceView {
   uint32 controller = 2; // public; 0 = none
   bool visible = 3;
   bool in_battle = 4; // only meaningful when visible
+  uint32 factory = 5; // level, public; 0 = none
+  uint32 hub = 6; // level, public; 0 = none
+  OwnProvince own = 7; // only for provinces the viewer's faction controls
+}
+
+message OwnProvince {
+  int64 stock = 1; // in the hub, thousandths of a product
+  int64 load = 2; // throughput the hub used in the last tick
+  // The hub that gathers what this province makes. Absent when none does, so
+  // province 0 is not mistaken for "none".
+  optional uint32 zone = 3;
+  int32 gathering = 4; // permille of its output that arrives there
+  int32 delivery = 5; // permille; the best efficiency a division here is supplied with, 0 = none
+  int32 beyond = 8; // permille; the same for a division one step further out, 0 = supplies end here
+  int64 factory_work = 6; // spent so far on the next level
+  int64 hub_work = 7;
+}
+
+message RailView {
+  uint32 a = 1; // a < b
+  uint32 b = 2;
+  uint32 level = 3; // public; 0 while the first level is under construction
+  // Carried from a to b in the last tick, negative the other way. Present only
+  // while the viewer's faction controls both ends.
+  optional int64 flow = 4;
+  optional int64 work = 5; // spent so far on the next level, present like flow
 }
 
 message DivisionView {
@@ -266,7 +396,7 @@ message DivisionView {
   bool own = 9;
   repeated uint32 path = 10;
   int64 progress = 11;
-  int32 supply = 12;
+  int32 supply = 12; // permille; the best delivery efficiency it is within reach of
   uint32 army = 13; // army ID, 0 = none
   bool has_post = 14;
   uint32 post = 15; // province the server gave it to hold or reach
@@ -276,6 +406,20 @@ message DivisionView {
   // The province it came from while it fights in a province its faction does not
   // control. Absent at home, so province 0 is not mistaken for "none".
   optional uint32 entered_from = 19;
+  Shortage shortage = 20;
+  repeated uint32 waypoints = 21; // provinces to go to, in turn, after the end of the path
+  int64 received = 22; // products in the last tick, thousandths
+}
+
+// Why a division did not get all the products it needed.
+enum Shortage {
+  SHORTAGE_UNSPECIFIED = 0;
+  SHORTAGE_NO_HUB = 1; // no operating hub within reach: neither strength nor organization recovers
+  SHORTAGE_SEVERED = 2; // the same, but only because of a battle at the hub or on the way
+  SHORTAGE_STOCK = 3; // the hubs within reach, and those joined to them by rail, are empty
+  SHORTAGE_THROUGHPUT = 4; // the hubs within reach cannot deliver more
+  SHORTAGE_RAIL = 5; // other hubs have stock, but the railways cannot carry more
+  SHORTAGE_RETREATING = 6; // it retreats through enemy land, where nothing is delivered to it
 }
 
 // Why a division with a path has not set out.
@@ -343,6 +487,7 @@ message ArmyView {
   bool sweep_lost = 22;
   uint64 last_order_id = 23; // never reset on clear or field slot reuse
   repeated uint64 order_ids = 24; // one per queue entry in the same order
+  repeated uint32 waypoints = 25; // provinces to go to, in turn, after the destination
 }
 
 message Snapshot {
@@ -351,12 +496,48 @@ message Snapshot {
   repeated DivisionView divisions = 3;
   repeated ArmyView armies = 4;
   FactionView faction = 5; // always set
+  repeated RailView rails = 6;
+  // What every faction gathers now, per tick in thousandths of a product, in the order of their
+  // IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+  repeated int64 scores = 7;
 }
 
-// The viewer's own faction: its reserve, the strength it refills its divisions
-// from once a day. Other factions' are never sent.
+// The books of the viewer's own faction for the last tick, in thousandths of a
+// product. Other factions' are never sent.
 message FactionView {
-  int64 reserve = 1;
+  reserved 1; // v8 reserve
+  int64 potential = 2; // what its factories would make with all of them running
+  int64 gathered = 3; // what arrived at its hubs
+  int64 repaired = 4; // spent on the strength of divisions
+  int64 wasted = 5; // lost for want of storage
+  int64 built = 6; // spent on facilities
+  int64 mustered = 7; // spent on new divisions
+  repeated Work works = 8; // in the order of their IDs
+  repeated Claimant order = 9; // who is supplied first; empty = automatic
+}
+
+enum WorkKind {
+  WORK_KIND_UNSPECIFIED = 0;
+  WORK_KIND_FACTORY = 1;
+  WORK_KIND_HUB = 2;
+  WORK_KIND_RAIL = 3;
+  WORK_KIND_RAISE = 4;
+}
+
+// A facility being built or a division being raised. What has been spent on a
+// facility is in its province or railway.
+message Work {
+  uint32 id = 1; // counted within the faction
+  WorkKind kind = 2;
+  uint32 province = 3;
+  uint32 other = 4; // the other end of a railway
+  uint32 level = 5; // to build up to
+  uint32 unit_type = 6;
+  uint32 army = 7; // corps the division joins, 0 = none
+  int64 progress = 8; // spent on the division
+  bool paused = 9;
+  int64 received = 10; // in the last tick
+  Shortage shortage = 11; // why it did not get all it could take
 }
 
 enum RemoveReason {
@@ -377,6 +558,8 @@ message Delta {
   repeated RemovedDivision removed = 4;
   repeated ArmyView armies = 5; // changed records; armies are never removed
   FactionView faction = 6; // only when it changed; missing means unchanged
+  repeated RailView rails = 7; // new or changed records; level 0 without work = nothing to see there any more
+  repeated int64 scores = 8; // only when one changed; empty means unchanged
 }
 
 enum CommandStatus {
@@ -405,6 +588,14 @@ enum RejectReason {
   REJECT_REASON_INVALID_FORMATION = 17;
   REJECT_REASON_STALE_ORDER = 18;
   REJECT_REASON_TARGET_CHANGED = 19;
+  REJECT_REASON_CORPS_FULL = 20;
+  REJECT_REASON_INVALID_SITE = 21;
+  REJECT_REASON_MAX_LEVEL = 22;
+  REJECT_REASON_INVALID_ROUTE = 23;
+  REJECT_REASON_NO_HUB = 24;
+  REJECT_REASON_UNKNOWN_WORK = 25;
+  REJECT_REASON_WORKS_FULL = 26;
+  REJECT_REASON_MATCH_OVER = 27;
 }
 
 message CommandResult {
@@ -418,6 +609,7 @@ enum MatchPhase {
   MATCH_PHASE_UNSPECIFIED = 0;
   MATCH_PHASE_LOBBY = 1;
   MATCH_PHASE_RUNNING = 2;
+  MATCH_PHASE_ENDED = 3;
 }
 
 message Player {
@@ -432,6 +624,32 @@ message MatchStatus {
   uint64 tick = 4;
   uint32 host_faction = 5; // 0 = nobody connected
   repeated Player players = 6;
+  repeated Defeat defeats = 7; // factions out of the match, public
+  MatchResult result = 8; // only once it has ended
+}
+
+enum DefeatCause {
+  DEFEAT_CAUSE_UNSPECIFIED = 0;
+  DEFEAT_CAUSE_SURRENDERED = 1;
+  DEFEAT_CAUSE_NO_LAND = 2;
+}
+
+message Defeat {
+  uint32 faction_id = 1;
+  DefeatCause cause = 2;
+}
+
+message MatchResult {
+  uint32 winner = 1; // faction ID, 0 = draw
+  repeated FactionResult factions = 2; // in the order of their IDs
+}
+
+message FactionResult {
+  uint32 faction_id = 1;
+  // per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
+  // faction: what its remaining land would gather
+  int64 gathered = 2;
+  uint32 lost = 3; // divisions destroyed
 }
 
 enum ErrorCode {

@@ -174,6 +174,7 @@ fn move_order(seq: u32, division: u32, destination: u32) -> Message {
         cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
             division_id: division,
             destination,
+            append: false,
         })),
     }))
 }
@@ -358,8 +359,13 @@ async fn a_whole_match_over_the_wire() {
             .filter(|d| d.faction.get() != 1)
             .all(|d| d.own.is_none())
     );
-    // 예비 병력은 자기 진영의 것만 온다(m2-plan.md §8.1). 샘플은 진영마다 7,200이다.
-    assert_eq!(view.faction.reserve, 7200);
+    // 허브의 재고는 자기 것만 온다(economy.md §10). 샘플의 허브는 4분의 1이 차 있다.
+    let stock = |key: &str| {
+        let province = &view.provinces[usize::try_from(a.province(key)).unwrap()];
+        (province.hub, province.own.map(|own| own.stock))
+    };
+    assert_eq!(stock("p02"), (2, Some(1_000_000)));
+    assert_eq!(stock("p15"), (2, None));
 
     // 잡힌 진영에는 토큰 없이 들어갈 수 없다.
     let mut c = Player::dial(&url, "azure", "").await;
@@ -1102,5 +1108,55 @@ async fn delayed_edits_and_destruction_orders_keep_the_original_intent() {
     assert_eq!(armies[1].wait, Some(Wait::Failed));
     assert!(armies[2].queue.is_empty());
     assert_eq!(armies[2].last_order_id, 0);
+    server.stop_room().await;
+}
+
+/// 항복, 결과, 새 판이 같은 연결 위로 오간다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_surrender_and_a_rematch_over_the_wire() {
+    use pb::client_message::Msg;
+    let mut server = TestServer::start(config(None, vec![Duration::from_millis(2)]), None).await;
+    let url = server.url();
+    let mut a = Player::dial(&url, "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&url, "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("a few ticks", |p| p.tick() > 3).await;
+    b.send(order(1, &sim::Order::Surrender)).await;
+    for player in [&mut a, &mut b] {
+        player
+            .pump("the end", |p| p.phase() == pb::MatchPhase::Ended)
+            .await;
+        let status = player.status.clone().unwrap();
+        assert_eq!(player.tick(), status.tick);
+        let cause = i32::from(pb::DefeatCause::Surrendered);
+        assert_eq!(
+            status.defeats,
+            [pb::Defeat {
+                faction_id: 2,
+                cause
+            }]
+        );
+        let result = status.result.unwrap();
+        assert_eq!(result.winner, 1);
+        let ids: Vec<_> = result.factions.iter().map(|f| f.faction_id).collect();
+        assert_eq!(ids, [1, 2]);
+        assert!(result.factions.iter().all(|f| f.gathered > 0));
+    }
+
+    a.send(client_message(Msg::Rematch(pb::Rematch {}))).await;
+    for player in [&mut a, &mut b] {
+        player
+            .pump("a new match", |p| {
+                p.phase() == pb::MatchPhase::Lobby && p.tick() == 0
+            })
+            .await;
+        assert_eq!(player.status.as_ref().unwrap().result, None);
+    }
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("the new match runs", |p| p.tick() > 3).await;
     server.stop_room().await;
 }

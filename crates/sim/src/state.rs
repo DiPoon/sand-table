@@ -11,7 +11,12 @@ use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitType
 use crate::movement;
 use crate::objectives::Mission;
 use crate::precedence::Claims;
+use crate::verdict::Defeat;
+use crate::works::{Claimant, Work};
 use crate::world::World;
+
+/// 우클릭으로 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
+pub const MAX_WAYPOINTS: usize = 8;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -40,6 +45,35 @@ pub struct ProvinceState {
     pub controller: Option<FactionId>,
     /// 직전 전투 단계에서 전투가 벌어졌고 아직 이어지는가.
     pub in_battle: bool,
+    /// 생산 시설의 레벨. 없으면 0이다.
+    pub factory: u8,
+    /// 보급 허브의 레벨. 없으면 0이다.
+    pub hub: u8,
+    /// 생산 시설의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위). 취소하거나 주인이 바뀌어도
+    /// 남는다.
+    pub factory_work: i64,
+    /// 허브의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub hub_work: i64,
+    /// 허브에 쌓인 생산품(1,000분의 1 단위). 칸의 주인이 바뀌어도 그대로 남아 새 주인의 것이 된다.
+    pub stock: i64,
+    /// 허브가 마지막 경제 단계에서 쓴 분배 능력(1,000분의 1 단위).
+    pub load: i64,
+}
+
+/// 철도: 이웃한 두 프로빈스 사이의 시설(economy.md §5). 통제하는 진영은 따로 없고, 양쪽
+/// 프로빈스를 함께 통제하는 진영이 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rail {
+    /// 번호가 작은 쪽 프로빈스.
+    pub a: ProvinceId,
+    /// 번호가 큰 쪽 프로빈스.
+    pub b: ProvinceId,
+    /// 레벨(1부터). 0이면 아직 완공되지 않아 진행량만 있고 쓰지 못한다.
+    pub level: u8,
+    /// 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
+    pub work: i64,
+    /// 마지막 경제 단계에서 `a`에서 `b`로 나른 생산품(1,000분의 1 단위). 거꾸로면 음수다.
+    pub flow: i64,
 }
 
 /// 사단.
@@ -60,8 +94,13 @@ pub struct Division {
     pub strength: i32,
     /// 조직력.
     pub org: i32,
-    /// 마지막으로 계산한 보급 수준(‰).
+    /// 마지막 경제 단계에서 가장 잘 닿는 허브의 분배 효율(‰). 닿는 허브가 없으면 0이고,
+    /// 그때는 병력도 조직력도 회복하지 못한다.
     pub supply: i32,
+    /// 마지막 경제 단계에서 회복이 막혔거나 모자랐던 까닭. 다 채웠으면 `None`이다.
+    pub shortage: Option<Shortage>,
+    /// 마지막 경제 단계에서 받은 생산품(1,000분의 1 단위).
+    pub received: i64,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,
     /// 지금 있는 프로빈스의 전투에서의 자리. 사단은 한 번에 한 전투에만 든다.
@@ -73,6 +112,9 @@ pub struct Division {
     ///
     /// 도착할 때마다 맨 앞을 빼므로 앞에서 빼는 일이 싼 `VecDeque`(양쪽 끝 큐)를 쓴다.
     pub path: VecDeque<ProvinceId>,
+    /// 지금 가는 곳 다음에 차례로 갈 곳. 직접 받은 명령에만 쌓이고, 후퇴하면 지워진다. 길은
+    /// 그리로 떠날 때 찾는다.
+    pub waypoints: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도. 간선 비용과 같은 단위(km × ‰)다.
     pub progress: i64,
     /// 속한 군. 군에 들지 않았으면 `None`이다.
@@ -86,6 +128,15 @@ pub struct Division {
 }
 
 impl Division {
+    /// 판 중에 진영이 `nth`번째(0부터)로 만드는 사단의 번호. 처음 사단들의 번호 뒤로 진영마다
+    /// 자리가 정해져 있다. 만든 순서대로 번호를 주면 자기 사단의 번호에서 상대가 몇 개를
+    /// 만들었는지 드러난다.
+    pub(crate) fn raised_id(world: &World, faction: FactionId, nth: u32) -> DivisionId {
+        let count = |n: usize| u32::try_from(n).expect("사단과 진영의 수는 u32에 들어간다");
+        let given = count(world.initial_divisions.len());
+        DivisionId(given + nth * count(world.factions.len()) + u32::from(faction.get()))
+    }
+
     /// 살아 있는가. 소멸한 사단은 틱이 끝날 때 목록에서 빠지므로, 틱 안에서만 거짓이 된다.
     pub fn is_alive(&self) -> bool {
         self.strength > 0
@@ -95,6 +146,24 @@ impl Division {
     pub fn next_province(&self) -> Option<ProvinceId> {
         self.path.front().copied()
     }
+}
+
+/// 생산품을 다 받지 못한 까닭(economy.md §8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortage {
+    /// 닿는 거리에 가동 중인 아군 허브가 없다.
+    NoHub,
+    /// 교전만 아니면 허브가 닿는다: 허브나 길목에서 싸우고 있다.
+    Severed,
+    /// 닿는 허브에 재고가 없고, 철도를 넓혀도 더 받지 못한다: 이어진 허브들의 재고도 바닥났거나
+    /// 앞의 순위가 먼저 가져간다.
+    Stock,
+    /// 닿는 허브들이 분배 능력을 다 썼다.
+    Throughput,
+    /// 철도가 더 나른다면 다른 허브의 재고를 더 받는다.
+    Rail,
+    /// 적의 칸을 지나 후퇴하고 있다. 허브가 가까워도 아군 칸에 닿기 전에는 받지 못한다.
+    Retreating,
 }
 
 /// 사단이 자리를 받은 이유. 전술적 후퇴는 이 값보다 앞선다.
@@ -161,7 +230,7 @@ pub struct Army {
     pub commander: Option<CommanderId>,
     /// 야전군인가.
     pub field: bool,
-    /// 해체된 야전군 자리. 같은 진영이 다시 쓸 수 있다.
+    /// 해체된 야전군이나 아직 쓰지 않은 자리. 같은 진영이 쓸 수 있다.
     pub dissolved: bool,
     /// 군단의 상위 야전군.
     pub parent: Option<ArmyId>,
@@ -181,6 +250,8 @@ pub struct Army {
     pub wait: Option<Wait>,
     /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
     pub destination: Option<ProvinceId>,
+    /// 집결지에 다 모인 다음에 차례로 갈 곳.
+    pub waypoints: Vec<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
     /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
@@ -190,6 +261,38 @@ pub struct Army {
 }
 
 impl Army {
+    /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
+    pub const MAX_CORPS: usize = 9;
+
+    /// 판 중에 만드는 조직의 칸 번호. 시나리오의 군단들 뒤로 진영마다 자리가 정해져 있다:
+    /// 진영을 차례로 돌며 첫 야전군의 자리, 첫 새 군단의 자리, 둘째 야전군의 자리, …다.
+    ///
+    /// 만든 순서대로 번호를 주면 자기 조직의 번호에서 상대가 몇 개를 만들었는지 드러난다.
+    pub(crate) fn slot(world: &World, faction: FactionId, field: bool, nth: usize) -> usize {
+        let round = 2 * nth + usize::from(!field);
+        world.armies.len() + round * world.factions.len() + faction.index()
+    }
+
+    /// 칸 번호에 올 조직의 진영과, 야전군인가. [`Army::slot`]의 반대다.
+    pub(crate) fn slot_owner(world: &World, index: usize) -> (FactionId, bool) {
+        match index.checked_sub(world.armies.len()) {
+            None => (world.armies[index].faction, false),
+            Some(slot) => {
+                let factions = world.factions.len();
+                let field = (slot / factions).is_multiple_of(2);
+                (FactionId::from_index(slot % factions), field)
+            }
+        }
+    }
+
+    /// 아직 쓰지 않은 자리. 이름이 비어 있어 뷰에서도 숨긴다.
+    pub(crate) fn vacant(world: &World, index: usize) -> Self {
+        let (faction, field) = Self::slot_owner(world, index);
+        let mut army = Self::new(ArmyId::from_index(index), faction, String::new(), field);
+        army.dissolved = true;
+        army
+    }
+
     pub(crate) fn new(id: ArmyId, faction: FactionId, name: String, field: bool) -> Self {
         Self {
             id,
@@ -207,6 +310,7 @@ impl Army {
             running: false,
             wait: None,
             destination: None,
+            waypoints: Vec::new(),
             pins: Vec::new(),
             sectors: Vec::new(),
             sweep_lost: false,
@@ -252,6 +356,7 @@ impl Army {
 
     pub(crate) fn clear(&mut self) {
         self.destination = None;
+        self.waypoints.clear();
         self.queue.clear();
         self.order_ids.clear();
         self.running = false;
@@ -264,11 +369,50 @@ impl Army {
     }
 }
 
-/// 진영 하나의 동적 상태(m2-plan.md §6.6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 진영 하나의 경제: 마지막 경제 단계의 장부(한 틱의 양, 1,000분의 1 단위)와 벌여 둔 일.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactionState {
-    /// 예비 병력: 사단이 잃은 병력을 날마다 채우는 풀. 증원으로만 줄어든다.
-    pub reserve: i64,
+    /// 잠재 생산량: 가진 생산 시설이 모두 온전히 돌 때의 양.
+    pub potential: i64,
+    /// 실제 집결량: 허브에 모인 양.
+    pub gathered: i64,
+    /// 사단의 병력을 채우는 데 쓴 양.
+    pub repaired: i64,
+    /// 시설을 짓는 데 쓴 양.
+    pub built: i64,
+    /// 사단을 만드는 데 쓴 양.
+    pub mustered: i64,
+    /// 쌓을 곳이 없어 사라진 양.
+    pub wasted: i64,
+    /// 유닛 타입마다 판 중에 만든 사단의 수.
+    pub raised: Vec<u32>,
+    /// 마지막으로 붙인 일의 번호.
+    pub last_work: u32,
+    /// 짓고 만드는 일. 번호 순.
+    pub works: Vec<Work>,
+    /// 플레이어가 정한, 생산품을 받는 차례. 비어 있으면 자동([`Claimant::AUTOMATIC`])이다.
+    pub order: Vec<Claimant>,
+    /// 싸우다 소멸한 사단의 수. 결과 화면에 쓴다.
+    pub lost: u32,
+    /// 졌으면 그 까닭. 진 진영은 명령하지 못하고 사단도 없다(rules.md §10).
+    pub defeat: Option<Defeat>,
+}
+
+impl FactionState {
+    /// 판 중에 만든 사단의 수.
+    pub(crate) fn total_raised(&self) -> u32 {
+        self.raised.iter().sum()
+    }
+
+    /// 한 틱의 장부를 비운다. 경제가 더 돌지 않는 진영에 쓴다.
+    pub(crate) fn clear_ledger(&mut self) {
+        self.potential = 0;
+        self.gathered = 0;
+        self.repaired = 0;
+        self.built = 0;
+        self.mustered = 0;
+        self.wasted = 0;
+    }
 }
 
 /// 판의 동적 상태 전부. 이것의 정규 인코딩이 상태 해시와 스냅샷이 된다.
@@ -278,10 +422,10 @@ pub struct State {
     pub tick: u64,
     /// 방의 시드. 난수는 모두 이 값에서 나온다(tick.md §6).
     pub seed: u64,
-    /// 다음에 붙일 사단 번호.
-    pub next_division_id: u32,
     /// 프로빈스마다 하나. 프로빈스 번호 순.
     pub provinces: Vec<ProvinceState>,
+    /// 놓인 철도. `(a, b)`의 오름차순이고 겹치지 않는다.
+    pub rails: Vec<Rail>,
     /// 살아 있는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<Division>,
     /// 군. 군 번호의 오름차순이고, 칸 번호는 군 번호 − 1이다. 사단이 모두 소멸해도 남는다.

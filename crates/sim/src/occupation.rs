@@ -12,6 +12,7 @@ use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::precedence::{self, Rank};
 use crate::state::{Assignment, State};
+use crate::works;
 use crate::world::World;
 
 /// 지키는 사단이 없는 칸의 주인을 프로빈스 번호 순으로 바꾼다. 바뀐 칸이 있으면 참이다.
@@ -21,6 +22,7 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
         provinces,
         divisions,
         armies,
+        factions,
         ..
     } = state;
     let mut takers: Vec<(ProvinceId, u64, Rank, FactionId)> = divisions
@@ -58,6 +60,9 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
             movement::finish_orders(armies, d);
         }
         lifecycle::capture(world, armies, provinces, divisions, at, previous);
+    }
+    if !takers.is_empty() {
+        works::release_lost(provinces, factions);
     }
     !takers.is_empty()
 }

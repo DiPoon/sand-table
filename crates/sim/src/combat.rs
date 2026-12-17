@@ -179,7 +179,7 @@ fn find_battles(
             scratch.defenders[at].push(index);
         }
     }
-    // 이번 틱에 보급이 끊겨 방어 측이 모두 소멸한 칸에는 전투가 없다.
+    // 지키는 사단이 없는 칸에는 전투가 없다.
     for &site in &scratch.sites {
         if scratch.defenders[site.index()].is_empty() {
             scratch.attackers[site.index()].clear();
@@ -367,10 +367,7 @@ fn strike(
     let target = targets[pick];
     let roll = rules.roll_min + rng.below(rules.roll_max - rules.roll_min + 1);
 
-    let supply_effect =
-        rules.min_supply_effect + (1000 - rules.min_supply_effect) * i64::from(a.supply) / 1000;
     let power = unit.attack * 1000 * i64::from(a.strength) / i64::from(unit.max_strength);
-    let power = power * supply_effect / 1000;
     let power = power * roll / 1000;
     // 작전 계층의 보정. 작전을 쓰지 않는 판에서는 둘 다 0이라 위의 식 그대로다.
     let (power, defense_bonus, terrain_bonus) = match blow {
@@ -452,6 +449,8 @@ fn break_and_retreat(
         let attacking =
             division.entry.take().is_some() || division.assignment == Assignment::Recovering;
         operations::stop(division);
+        // 계획의 전제가 깨졌다. 쌓아 둔 목적지로 혼자 이어 가지 않는다.
+        division.waypoints.clear();
         division.path.push_back(target);
         // 직접 공격하던 사단도 끊기면 상위 집결에 복귀한다. 이때도 같은 회복 조건을
         // 적용하고 상위 조직의 목적지가 없으면 후퇴로 끝낸다.

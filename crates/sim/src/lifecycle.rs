@@ -114,8 +114,13 @@ pub(crate) fn permits(army: &Army, provinces: &[ProvinceState], d: &Division) ->
 }
 
 /// 군단부터 집결을 끝낸 다음 야전군의 가용 부대를 센다. 막 복귀한 군단도 포함한다.
+///
+/// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 직접 이동이 끝난다.
 fn arrivals(state: &mut State) {
-    for i in 0..state.armies.len() {
+    // 판 중에 만든 군단의 번호는 야전군보다 클 수 있다.
+    let mut order: Vec<usize> = (0..state.armies.len()).collect();
+    order.sort_by_key(|&i| state.armies[i].field);
+    for i in order {
         let Some(goal) = state.armies[i].destination else {
             continue;
         };
@@ -135,8 +140,26 @@ fn arrivals(state: &mut State) {
                 // 목적지에서 아직 싸우고 있으면 닿은 것이 아니다.
                 d.location == goal && d.path.is_empty() && d.entry.is_none()
             });
-        if any && done {
+        if !any || !done {
+            continue;
+        }
+        if state.armies[i].waypoints.is_empty() {
             state.armies[i].clear();
+            continue;
+        }
+        let army = &mut state.armies[i];
+        let next = army.waypoints.remove(0);
+        army.destination = Some(next);
+        army.redeploy = true;
+        // 후퇴하는 중이라 세지 않은 사단은 회복한 다음에 새 집결지로 따라간다.
+        for d in &mut state.divisions {
+            let owner = d.army.and_then(ArmyId::index);
+            let owner = owner.and_then(|j| Army::effective(&state.armies, j));
+            if d.assignment == Assignment::Recovering
+                && owner.is_some_and(|a| a.id.index() == Some(i))
+            {
+                d.post = Some(next);
+            }
         }
     }
 }

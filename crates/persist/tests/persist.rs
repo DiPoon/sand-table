@@ -15,7 +15,7 @@ use persist::{
     load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
     snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{Engine, Hash, SIM_VERSION};
+use sim::{ArmyId, Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -427,11 +427,70 @@ fn a_header_longer_than_the_limit_is_refused() {
     assert!(!path.exists());
 }
 
+/// 한 틱에 짧은 명령 하나만 있어도 읽힌다. 종류 한둘 바이트뿐인 차례의 명령이 가장 짧다.
+#[test]
+fn the_shortest_commands_read_back_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let raising = Claimant::Raising;
+    let orders = [
+        Order::ResetPriority { who: None },
+        Order::ResetPriority { who: Some(raising) },
+        Order::Prioritize {
+            who: raising,
+            before: None,
+        },
+        Order::Prioritize {
+            who: raising,
+            before: Some(Claimant::Hubs),
+        },
+        Order::CancelWorks { works: vec![] },
+        Order::Start { army: ArmyId(1) },
+    ];
+    let written: Vec<_> = (1..)
+        .zip(orders)
+        .map(|(tick, order)| Record::Commands {
+            tick,
+            commands: vec![Command {
+                faction: FactionId::new(1).unwrap(),
+                order,
+            }],
+        })
+        .collect();
+    let mut log = CommandLog::create(&path, &header(&world())).unwrap();
+    for record in &written {
+        log.append(record).unwrap();
+    }
+    drop(log);
+    assert_eq!(read_log(&path).unwrap().records, written);
+}
+
+/// 읽을 때 거부할 만큼 큰 레코드는 쓰지 않는다.
+#[test]
+fn a_record_too_large_to_read_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let mut log = CommandLog::create(&path, &header(&world())).unwrap();
+    let before = fs::read(&path).unwrap();
+    let order = Order::CancelWorks {
+        works: vec![WorkId(1); (64 << 20) / 4],
+    };
+    let command = Command {
+        faction: FactionId::new(1).unwrap(),
+        order,
+    };
+    assert!(matches!(
+        log.append_commands(1, &[command]),
+        Err(PersistError::Io { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
 /// 격자 이동 스크립트에는 없는 군단 계획을 실제 COMMANDS 레코드로 남긴다.
 /// 실행 전, 점령 도중, 집결 이후 모두 같은 바이트로 복원되어야 한다.
 #[test]
 fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
-    use sim::testkit::{add_army, add_division, grid};
+    use sim::testkit::{add_army, add_division, add_island, grid};
     use sim::{Command, FactionId, Mission, Order, ProvinceId, Task, Wait};
 
     let dir = tempfile::tempdir().unwrap();
@@ -440,6 +499,7 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     for at in [4, 14, 24, 14, 14] {
         add_division(&mut map, 0, at, Some(army));
     }
+    add_island(&mut map, 1); // 본토를 모두 차지해도 판이 이어지게 한다
     let header = header(&map);
     let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
     let mut engine = Engine::new(map.clone());
@@ -515,9 +575,47 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "93743d91f1c912e8cc4d5a86bbd47233fdac47846c9378ea302778c592f4ab3d",
-            "8fbeba1115ff60648efa7aefbdf94c8abd55000f6c7de839c813ce58d9c1f9a4",
-            "5b10f59bb40f1ef20f4d5e48d269e60eea1203e6246cfb7386d723c0c0b3829a",
+            "b7f1eec857f7f0d7e61f9870f224c16c0834c2ce6eaf4d1b5317669ca293bfad",
+            "e36b11d386c5423b6d820f4e4e56039e8d68de46468c78644bbba143067e68c1",
+            "d38e2fbc79d210d8384560bbc0b7cb27eb2421c32fe46de426953f66d52935a8",
         ]
     );
+}
+
+/// 끝난 판 뒤의 레코드는 거부한다. 끝난 판은 나아가지 않으므로, 막지 않으면 그 틱을 기다리며
+/// 영원히 돈다.
+#[test]
+fn records_after_the_end_are_refused() {
+    let mut world = world();
+    world.time_limit = Some(30);
+    let header = header(&world);
+    let after = |record: &Record| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
+        log.append(record).unwrap();
+        log.sync().unwrap();
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(header.seed);
+        let replayed = replay(&mut engine, &mut state, std::slice::from_ref(record));
+        [replayed, verify_dir(world.clone(), dir.path()).map(|_| ())]
+    };
+    let commands = |tick| Record::Commands {
+        tick,
+        commands: Vec::new(),
+    };
+    for result in after(&commands(30)) {
+        result.unwrap();
+    }
+    let hash = Record::Hash {
+        tick: 48,
+        hash: Hash([0; 32]),
+    };
+    for (record, at) in [(commands(31), 31), (commands(40), 40), (hash, 48)] {
+        for result in after(&record) {
+            assert!(
+                matches!(result, Err(PersistError::AfterTheEnd { ended: 30, tick }) if tick == at),
+                "{result:?}"
+            );
+        }
+    }
 }

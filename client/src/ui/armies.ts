@@ -1,14 +1,23 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
-import { MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
-import { type ArmyCommand, type Tool, blocked, unmanned } from "../ops";
+import { ClaimantKind, MissionKind, Wait } from "../gen/sandtable/v1/sandtable_pb";
+import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
 import { S, waitLabel } from "../strings";
-import { el } from "./dom";
+import { el, Press } from "./dom";
 
 export interface ArmyActions {
-  select(army: number): void;
+  /** `add` is with Ctrl: pick this corps together with the others. */
+  select(army: number, add: boolean): void;
+  /** Make a field army of the picked corps, or of the selected one. */
+  group(): void;
+  /** Take back all orders of the picked corps, or of the selected organization. */
+  cancel(): void;
+  /** Start or stop the operations of the picked corps, or of the selected organization. */
+  run(start: boolean): void;
+  /** Supply the divisions of a corps first, or in their automatic place again. */
+  recoverFirst(army: number, first: boolean): void;
   tool(tool: Tool | null): void;
   edit(orderId?: bigint): void; // omit the ID to append
   brush(erase: boolean, size: number): void;
@@ -24,7 +33,10 @@ interface ArmyBarState {
   size: number;
   sector: number;
   plans: Army[];
+  picked: ReadonlySet<number>;
 }
+
+const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
 
 function button(parent: HTMLElement, cls: string, text?: string) {
   const b = el("button", cls, parent, text);
@@ -71,18 +83,36 @@ export class ArmyBar {
   private readonly temperament: HTMLElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
+  private readonly first: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
+  /** The cards and frames by army ID. */
+  private readonly boxes = new Map<number, HTMLElement>();
+  /** The card of a corps ordered but not founded yet. */
+  private readonly ghost: HTMLElement;
+  private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
+  private dragged = false; // the click that ends a drag selects nothing
+  private latest: Army[] = [];
+  private picking = false; // several corps are picked
+  private shownSelected = 0;
   private shownOrders = "";
+  private readonly held: Press;
 
   constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
     this.root = el("nav", "armybar", parent);
     this.root.setAttribute("aria-label", S.armies);
     this.root.hidden = true;
+    this.held = new Press(this.root);
     this.cards = el("div", "army-cards", this.root);
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
+    this.ghost = el("div", "army founding");
+    this.cards.addEventListener("wheel", (e) => {
+      if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      this.cards.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    }, { passive: false });
 
     this.actionsRow = el("div", "army-actions", this.root);
     const tools = el("div", "tools", this.actionsRow);
@@ -122,7 +152,10 @@ export class ArmyBar {
     this.commander = property(formation, "commander", S.commander);
     this.temperament = el("span", "temperament", formation);
     this.parent = property(formation, "parent", S.parent);
+    this.first = button(formation, "recover-first", S.work.recoverFirst);
+    this.first.title = S.work.recoverFirstHint;
     this.create = button(formation, "create-field", S.createField);
+    this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
 
     this.orders = el("section", "orders", this.root);
@@ -132,50 +165,202 @@ export class ArmyBar {
     this.append = button(this.orders, "append", S.append);
     this.append.onclick = () => actions.edit();
     this.root.addEventListener("pointerdown", (e) => {
+      this.dragged = false; // the click of the last drag may have gone elsewhere
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
+    // Once something is chosen the keys belong to the map again.
+    this.root.addEventListener("change", (e) => (e.target as HTMLElement).blur());
+  }
+
+  // ---- Dragging a corps into a field army or out of one ----
+
+  private press(e: PointerEvent, corps: number) {
+    this.dropDrag(); // one whose release was lost
+    if (e.button !== 0 || e.ctrlKey || e.metaKey) return;
+    this.drag = { corps, x: e.clientX, y: e.clientY, id: e.pointerId };
+    // From the start: a quick hand has left the card before it sees a move.
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  /** Forgets a drag and what it shows. */
+  dropDrag() {
+    this.drag?.ghost?.remove();
+    this.drag = null;
+    for (const box of this.boxes.values()) box.classList.remove("drop");
+  }
+
+  /** The field army whose frame is at a point: its ID, or 0 outside the frames. */
+  private frameAt(e: PointerEvent): number {
+    const at = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".field-frame");
+    return Number(at?.dataset.field ?? 0);
+  }
+
+  private moveDrag(e: PointerEvent, card: HTMLElement) {
+    const d = this.drag;
+    if (!d || d.id !== e.pointerId) return;
+    if (!(e.buttons & 1)) return this.dropDrag(); // released where no card could see it
+    if (!d.ghost) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_THRESHOLD) return;
+      d.ghost = card.cloneNode(true) as HTMLElement;
+      d.ghost.classList.add("dragging");
+      document.body.append(d.ghost);
+    }
+    d.ghost.style.left = `${e.clientX + 8}px`;
+    d.ghost.style.top = `${e.clientY + 8}px`;
+    const over = this.frameAt(e);
+    for (const [id, box] of this.boxes) box.classList.toggle("drop", id === over);
+  }
+
+  private endDrag(e: PointerEvent, drop: boolean) {
+    const d = this.drag;
+    if (!d || d.id !== e.pointerId) return;
+    this.drag = null;
+    if (!d.ghost) return;
+    d.ghost.remove();
+    for (const box of this.boxes.values()) box.classList.remove("drop");
+    this.dragged = true;
+    const field = this.frameAt(e);
+    const parent = this.latest.find((a) => a.id === d.corps)?.parent;
+    if (drop && parent !== undefined && parent !== field) {
+      this.actions.send({ case: "attachCorps", value: { armyId: d.corps, field } });
+    }
+  }
+
+  /** Frames with the cards of their corps in them, and the cards of the others, by the number of the first corps. */
+  private buildCards(store: Store, plans: Army[]) {
+    this.cards.replaceChildren();
+    this.boxes.clear();
+    const card = (parent: HTMLElement, a: Army) => {
+      const b = button(parent, "army");
+      b.dataset.army = String(a.id);
+      b.style.setProperty("--army", armyColor(store, a.id));
+      b.onclick = (e) => {
+        const add = e.ctrlKey || e.metaKey;
+        // The head of a field army is no corps to pick: leave the picked ones alone.
+        if (this.dragged || (add && a.field && this.picking)) return;
+        this.actions.select(a.id, add && !a.field);
+      };
+      return b;
+    };
+    const first = (a: Army) => a.field ? store.corpsNumber(plans.find((c) => c.parent === a.id)?.id ?? 0) || Infinity : store.corpsNumber(a.id);
+    const tops = plans.filter((a) => !a.parent).sort((a, b) => first(a) - first(b) || a.id - b.id);
+    for (const a of tops) {
+      let parent = this.cards;
+      if (a.field) {
+        parent = el("div", "field-frame", this.cards);
+        parent.dataset.field = String(a.id);
+        parent.style.setProperty("--army", armyColor(store, a.id));
+        this.boxes.set(a.id, parent);
+        card(parent, a).classList.add("field-army");
+        el("span", "field-empty", parent, S.emptyField);
+      }
+      for (const c of a.field ? plans.filter((c) => c.parent === a.id) : [a]) {
+        const b = card(parent, c);
+        this.boxes.set(c.id, b);
+        b.onpointerdown = (e) => {
+          // One on its way into a field army stays with the others.
+          if (!store.plans.creating(c.id)) this.press(e, c.id);
+        };
+        b.onpointermove = (e) => this.moveDrag(e, b);
+        b.onpointerup = (e) => this.endDrag(e, true);
+        b.onpointercancel = (e) => this.endDrag(e, false);
+      }
+    }
+  }
+
+  private showCards(store: Store, state: ArmyBarState) {
+    const st = store.static!;
+    const { plans, picked } = state;
+    const troops = new Map<number, number>();
+    for (const d of store.divisions) {
+      if (!d.own) continue;
+      const corps = store.plans.corpsOf(d);
+      troops.set(corps, (troops.get(corps) ?? 0) + 1);
+    }
+    for (const army of plans) {
+      const box = this.boxes.get(army.id);
+      const card = army.field ? box?.querySelector<HTMLElement>(".field-army") : box;
+      if (!box || !card) continue;
+      const selected = army.id === state.selected;
+      const under = army.parent !== 0 && army.parent === state.selected;
+      box.classList.toggle("selected", selected);
+      box.classList.toggle("under-selected", under);
+      box.classList.toggle("picked", picked.has(army.id));
+      card.setAttribute("aria-pressed", String(selected || picked.has(army.id)));
+      card.classList.toggle("waiting", army !== store.army(army.id));
+      card.replaceChildren();
+      card.title = army.name;
+      const name = el("span", "army-name", card);
+      if (!army.field) {
+        const number = store.corpsNumber(army.id);
+        el("kbd", "army-number", name, String(number)).title = S.corpsKey(number);
+      }
+      name.append(army.name);
+      const parent = plans.find((a) => a.id === army.parent);
+      const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
+        : parent && independent(parent) ? S.followsField : S.holding;
+      const waits = army.wait !== Wait.UNSPECIFIED;
+      const note = (parent: HTMLElement) => {
+        const span = el("span", waits ? "army-wait" : "army-exec", parent, waits ? S.idle : status);
+        span.title = waits ? waitLabel(army.wait, army.queue[0]?.kind) : status;
+      };
+      if (army.field) {
+        const members = plans.filter((a) => a.parent === army.id);
+        const divisions = members.reduce((n, a) => n + (troops.get(a.id) ?? 0), 0);
+        el("span", "army-strength", card, S.fieldStrength(members.length, divisions));
+        const line = el("span", "army-line", card);
+        el("span", "", line, status);
+        if (waits) note(line);
+        box.classList.toggle("empty", !members.length);
+        continue;
+      }
+      // A corps with orders of its own does not take part in those of its field army.
+      const own = army.parent !== 0 && independent(army);
+      box.classList.toggle("own-orders", own);
+      const c = st.commander(army.commander);
+      const commander = c ? c.name || c.key : S.noCommander;
+      el("span", "army-commander", card, commander).title = commander;
+      const line = el("span", "army-line", card);
+      el("span", "", line, S.armyDivisions(troops.get(army.id) ?? 0));
+      note(line);
+      if (own) el("span", "army-own", card, S.ownOrders);
+    }
+    const number = store.corps().length + 1;
+    const founding = store.plans.founding();
+    this.ghost.remove();
+    if (founding) {
+      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);
+      this.ghost.replaceChildren();
+      const name = el("span", "army-name", this.ghost);
+      el("kbd", "army-number", name, founding > 1 ? `${number}–${number + founding - 1}` : String(number));
+      name.append(S.foundingCorps);
+      el("span", "army-line", this.ghost, S.armyDivisions(count));
+      this.cards.append(this.ghost);
+    }
   }
 
   update(store: Store, state: ArmyBarState) {
+    this.latest = state.plans;
+    this.held.redraw(() => this.draw(store, state));
+  }
+
+  private draw(store: Store, state: ArmyBarState) {
     const st = store.static;
     const { plans, tool, editing, erase } = state;
     this.root.hidden = !st || !plans.length;
     if (!st || !plans.length) return;
-    const key = plans.map((a) => a.id).join(",");
-    if (key !== this.shownArmies) {
+    this.picking = state.picked.size > 0;
+    const key = plans.map((a) => `${a.id}:${a.parent}`).join(",");
+    // A drag holds on to its card: rebuild them when it is over.
+    if (key !== this.shownArmies && !this.drag?.ghost) {
       this.shownArmies = key;
-      this.cards.replaceChildren();
-      for (const a of plans) {
-        const card = button(this.cards, "army");
-        card.dataset.army = String(a.id);
-        card.style.setProperty("--army", armyColor(a.id));
-        card.classList.toggle("field-army", a.field);
-        card.onclick = () => this.actions.select(a.id);
-      }
+      this.buildCards(store, plans);
     }
-    plans.forEach((army, i) => {
-      const card = this.cards.children[i] as HTMLElement;
-      const selected = army.id === state.selected;
-      card.classList.toggle("selected", selected);
-      card.setAttribute("aria-pressed", String(selected));
-      card.classList.toggle("waiting", army !== store.army(army.id));
-      card.replaceChildren();
-      el("span", "army-name", card, army.name);
-      card.title = army.name;
-      const parent = plans.find((a) => a.id === army.parent);
-      const members = plans.filter((a) => a.parent === army.id);
-      const c = st.commander(army.commander);
-      const detail = army.field ? S.corpsCount(members.length) : parent?.name || (c ? c.name || c.key : S.noCommander);
-      el("span", "army-commander", card, detail).title = detail;
-      const line = el("span", "army-line", card);
-      const count = army.field ? members.reduce((n, a) => n + store.armyDivisions(a.id).length, 0) : store.armyDivisions(army.id).length;
-      el("span", "", line, S.armyDivisions(count));
-      const blocked = army.wait !== Wait.UNSPECIFIED;
-      const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
-        : parent ? S.delegated : S.holding;
-      const note = el("span", blocked ? "army-wait" : "army-exec", line, blocked ? S.idle : status);
-      note.title = blocked ? waitLabel(army.wait, army.queue[0]?.kind) : status;
-    });
+    this.showCards(store, state);
+    if (state.selected !== this.shownSelected) {
+      this.shownSelected = state.selected;
+      this.boxes.get(state.selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
 
     const army = plans.find((a) => a.id === state.selected);
     this.actionsRow.hidden = this.orders.hidden = !army;
@@ -192,15 +377,20 @@ export class ArmyBar {
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
     this.size.onchange = () => this.actions.brush(erase, Number(this.size.value));
-    this.attack.disabled = army.running || (!head && !blocked(army));
-    this.attack.onclick = () => this.actions.send({ case: "startOperations", value: { armyId } });
-    this.stop.disabled = !army.running;
-    this.stop.onclick = () => this.actions.send({ case: "stopOperations", value: { armyId } });
-    this.cancel.disabled = !head && army.destination === undefined && army.wait === Wait.UNSPECIFIED;
-    this.cancel.onclick = () => this.actions.send({ case: "cancelOrders", value: { armyId } });
+    const commanded = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
+    this.attack.disabled = commanded.every((a) => a.running || (!a.queue.length && !blocked(a)));
+    this.attack.onclick = () => this.actions.run(true);
+    this.stop.disabled = commanded.every((a) => !a.running);
+    this.stop.onclick = () => this.actions.run(false);
+    this.cancel.disabled = !commanded.some(independent);
+    this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.temperament.hidden = this.parent.hidden = army.field;
-    this.create.hidden = army.field || !!army.parent;
+    this.commander.hidden = this.temperament.hidden = this.parent.hidden = this.first.hidden = army.field;
+    const first = store.building.order().some((c) => c.kind === ClaimantKind.ARMY && c.id === armyId);
+    this.first.setAttribute("aria-pressed", String(first));
+    this.first.onclick = () => this.actions.recoverFirst(armyId, !first);
+    const several = state.picked.size;
+    this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
     this.sector.hidden = this.tools.get("sector")!.hidden = !army.field || head?.kind !== MissionKind.FRONT;
     if (army.field) {
@@ -216,10 +406,10 @@ export class ArmyBar {
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;
-      this.parent.disabled = this.create.disabled = store.plans.creating(armyId);
+      this.parent.disabled = store.plans.creating(armyId);
+      this.create.disabled = commanded.some((a) => store.plans.creating(a.id));
       this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
-      this.create.textContent = this.create.disabled ? S.creating : S.createField;
-      this.create.onclick = () => this.actions.send({ case: "createField", value: { armyId } });
+      this.create.textContent = this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
     }
     this.showOrders(store, army, editing);
   }
@@ -238,7 +428,9 @@ export class ArmyBar {
     if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, reason);
     else if (destination !== undefined) {
       const p = store.static!.provinces[destination];
-      el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key));
+      const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
+      el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key) + rest);
+      if (army.waypoints.length) el("span", "waypoints", this.summary, S.stops(army.waypoints.length, MAX_WAYPOINTS));
     } else if (!queue.length) el("span", "muted", this.summary, S.noTasks);
 
     // Do not rebind a button under the pointer to another order between

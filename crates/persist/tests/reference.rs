@@ -92,8 +92,8 @@ fn write_reference_persist() {
 fn the_reference_command_log_is_rewritten_byte_for_byte() {
     let reference_log = reference_dir().join(LOG_FILE);
     let log = read_log(&reference_log).unwrap();
-    // 마지막 해시는 틱 96이고, 그 뒤에 틱 99의 명령 레코드가 하나 더 있다.
-    assert_eq!(log.records.last().unwrap().tick(), 99);
+    // 마지막 해시는 틱 96이고, 그 뒤에 틱 100의 명령 레코드가 하나 더 있다.
+    assert_eq!(log.records.last().unwrap().tick(), 100);
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(LOG_FILE);
@@ -132,6 +132,6 @@ fn the_reference_match_directory_verifies() {
     let report = verify_dir(common::world(), &reference_dir()).unwrap();
     assert_eq!(
         (report.last_tick, report.hashes, report.snapshots),
-        (99, 4, 2)
+        (100, 4, 2)
     );
 }

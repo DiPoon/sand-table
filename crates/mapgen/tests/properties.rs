@@ -5,9 +5,8 @@
 
 mod common;
 
-use mapgen::{
-    ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, Options, RESERVE_SHARE, Unit,
-};
+use mapgen::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, Options, Unit};
+use sim::economy::Reach;
 use sim::testkit::Script;
 use sim::{Engine, FactionId, ProvinceId, World};
 
@@ -72,19 +71,19 @@ fn generated_maps_are_playable() {
         for (p, province) in world.provinces.iter().enumerate() {
             if !passable(&world, p) {
                 assert!(
-                    province.edges.is_empty() && province.region.is_none(),
-                    "{label}: water {} has edges or a state",
+                    province.edges.is_empty() && world.initial_control[p].is_none(),
+                    "{label}: water {} has edges or an owner",
                     province.key
                 );
                 continue;
             }
             land += 1;
             assert!(
-                province.region.is_some() && world.initial_control[p].is_some(),
-                "{label}: land {} has no state or no controller",
+                world.initial_control[p].is_some(),
+                "{label}: land {} has no controller",
                 province.key
             );
-            hubs += usize::from(province.hub);
+            hubs += usize::from(province.hub > 0);
             vp += province.victory_points;
             rivers += province.edges.iter().filter(|e| e.river.is_some()).count();
             rails += province.edges.iter().filter(|e| e.rail.is_some()).count();
@@ -115,16 +114,15 @@ fn generated_maps_are_playable() {
                 .expect("every faction has a capital");
             let capital = &world.provinces[capital.index()];
             assert!(
-                capital.victory_points >= 10 && capital.hub,
+                capital.victory_points >= 10 && capital.hub > 0 && capital.factory >= 8,
                 "{label}: capital of faction {f}"
             );
         }
-        for region in &world.regions {
-            let inside = |p: usize| region.provinces.contains(&ProvinceId::from_index(p));
+        for state in &map.states {
             assert!(
-                connected(&world, inside),
+                connected(&world, |p| state.provinces.contains(&p)),
                 "{label}: state {} is not one piece",
-                region.key
+                state.key
             );
         }
         assert!(
@@ -137,18 +135,18 @@ fn generated_maps_are_playable() {
             "{label}: {hubs} hubs for {land} land provinces"
         );
 
-        // 처음부터 모든 육지에 그 통제자의 보급이 닿는다.
+        // 처음부터 모든 육지에 그 통제자의 허브가 닿고, 모든 생산 시설이 집결한다.
         let mut engine = Engine::new(world.clone());
         let mut state = engine.initial_state(1);
-        for p in 0..world.provinces.len() {
-            if let Some(f) = world.initial_control[p] {
-                let level = engine
-                    .supply_level(&state, f, ProvinceId::from_index(p))
-                    .unwrap();
+        for f in 0..factions {
+            let id = FactionId::from_index(f);
+            let reach = Reach::now(&world, &state, id);
+            for p in (0..world.provinces.len()).map(ProvinceId::from_index) {
                 assert!(
-                    level > 0,
-                    "{label}: {} has no supply at the start",
-                    world.provinces[p].key
+                    world.initial_control[p.index()] != Some(id)
+                        || (reach.delivery(&world, p) > 0 && reach.state_of(&world, p).is_some()),
+                    "{label}: no hub reaches {} at the start",
+                    world.province(p).key
                 );
             }
         }
@@ -162,16 +160,14 @@ fn generated_maps_are_playable() {
     }
 }
 
-/// 국경이 사단보다 짧은 진영도 같은 구성으로 시작한다: 보병 21, 돌파 3, 기갑 6. 예비 병력은
-/// 그 진영 사단의 최대 병력 합의 200‰(버림)이다(m2-plan.md §10).
+/// 국경이 사단보다 짧은 진영도 같은 구성으로 시작한다: 보병 21, 돌파 3, 기갑 6.
 #[test]
-fn every_faction_starts_with_the_same_divisions_and_reserves() {
+fn every_faction_starts_with_the_same_divisions() {
     let map = common::make(&Options {
         land: 400,
         factions: 8,
         ..Options::default()
     });
-    let rules = common::rules();
     for f in 0..map.factions.len() {
         let count = |unit| {
             map.divisions
@@ -186,19 +182,7 @@ fn every_faction_starts_with_the_same_divisions_and_reserves() {
         );
         assert_eq!(count(Unit::Breakthrough), BREAKTHROUGH_EACH, "faction {f}");
         assert_eq!(count(Unit::Armor), ARMOR_EACH, "faction {f}");
-
-        let full: i64 = map
-            .divisions
-            .iter()
-            .filter(|d| d.faction == f)
-            .map(|d| rules.unit_types[d.unit.key()])
-            .sum();
-        assert_eq!(map.factions[f].reserve, full * RESERVE_SHARE / 1000);
     }
-    // 기본 맵의 수치: 보병 21 × 10,000 + 돌파 3 × 8,000 + 기갑 6 × 6,000 = 270,000의 20%.
-    let map = common::make(&Options::default());
-    let reserves: Vec<i64> = map.factions.iter().map(|f| f.reserve).collect();
-    assert_eq!(reserves, [54_000, 54_000]);
 }
 
 /// 진영마다 군 셋이고, 군마다 보병 일곱, 돌파 하나, 기갑 둘이다(operations-plan.md §5.1,
@@ -340,17 +324,18 @@ fn uneven_land_is_told() {
     );
 }
 
-/// 프로빈스가 아주 촘촘하면 수도의 보급 거리가 진영 전체를 덮어, 허브가 수도뿐이다. 그 맵도
-/// 서버가 읽는다.
+/// 육지가 적으면 수도에서 닿는 칸이 진영 전체를 덮어, 허브가 수도뿐인 진영이 있다. 그 맵도
+/// 서버가 읽는다. 간격이 좁은 것과는 상관이 없다.
 #[test]
 fn lone_hubs_are_told() {
-    for (land, spacing, lone) in [
-        (800, Some(5), true),
-        (400, Some(5), true),
-        (800, None, false),
+    for (land, factions, spacing, lone) in [
+        (60, 8, None, true),
+        (800, 2, Some(5), false),
+        (800, 2, None, false),
     ] {
         let map = common::make(&Options {
             land,
+            factions,
             spacing,
             ..Options::default()
         });

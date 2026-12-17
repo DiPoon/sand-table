@@ -8,13 +8,15 @@ import type { Camera, Point } from "./geometry";
 export interface InputHandlers {
   /** The camera moved; redraw. */
   moved(): void;
-  /** Left click without dragging. */
-  click?(p: Point, shift: boolean): void;
+  /** Left click without dragging. `add` is with Shift, Ctrl or Cmd. */
+  click?(p: Point, add: boolean): void;
+  /** A left click before anything else, in window coordinates. True when something above the map took it. */
+  over?(x: number, y: number): boolean;
   /** Right click. The browser menu is suppressed on the map. */
-  rightClick?(p: Point): void;
+  rightClick?(p: Point, shift: boolean): void;
   /** Mouse over the map, or null when it left. */
   hover?(p: Point | null): void;
-  /** A key pressed while no text field has focus. */
+  /** A key pressed while no text field has focus. With Ctrl or Cmd only the digits: the rest is the browser's. */
   key?(e: KeyboardEvent): void;
   /** Whether a drawing tool is on: then a left drag draws instead of panning. */
   drawing?(): boolean;
@@ -28,7 +30,7 @@ export interface InputHandlers {
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {
-  let press: { id: number; x: number; y: number; button: number; dragging: boolean; drawing: boolean } | null = null;
+  let press: { id: number; x: number; y: number; button: number; dragging: boolean; drawing: boolean; still: boolean } | null = null;
 
   const local = (e: MouseEvent): Point => {
     const r = canvas.getBoundingClientRect();
@@ -39,12 +41,13 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing };
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing, still: true };
     canvas.setPointerCapture(e.pointerId);
     if (drawing) h.strokeStart?.(local(e), e.shiftKey);
   };
 
   const move = (e: PointerEvent) => {
+    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) press.still = false;
     if (press && press.id === e.pointerId && press.drawing) {
       h.strokeMove?.(local(e));
       return;
@@ -73,8 +76,11 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     press = null;
     canvas.releasePointerCapture(e.pointerId);
     canvas.style.cursor = "";
-    if (p.drawing) h.strokeEnd?.(local(e));
-    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey);
+    const still = p.still && Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_THRESHOLD;
+    if (p.button === 0 && still && h.over?.(e.clientX, e.clientY)) {
+      if (p.drawing) h.strokeCancel?.();
+    } else if (p.drawing) h.strokeEnd?.(local(e));
+    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey || e.ctrlKey || e.metaKey);
   };
 
   const cancel = (e: PointerEvent) => {
@@ -98,7 +104,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const menu = (e: MouseEvent) => {
     e.preventDefault();
-    h.rightClick?.(local(e));
+    h.rightClick?.(local(e), e.shiftKey);
   };
 
   const key = (e: KeyboardEvent) => {
@@ -106,7 +112,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;
     h.key?.(e);
   };
 

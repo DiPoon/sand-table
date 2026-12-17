@@ -18,15 +18,7 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
     let count = usize::try_from(count).expect("진영은 여덟까지");
     let graph = state_graph(map);
 
-    // 첫 수도: 주도가 맵의 가운데에서 가장 먼 주. 가운데는 (가로/2, 세로/2)라 정수가 아닐
-    // 수 있으므로 좌표를 두 배로 해서 견준다.
-    let from_middle = |s: usize| {
-        let at = map.provinces[map.states[s].capital].at;
-        let (dx, dy) = (2 * at.x - map.width, 2 * at.y - map.height);
-        dx * dx + dy * dy
-    };
-    let first = first_max_by_key(0..map.states.len(), from_middle);
-    let mut capitals = vec![first.expect("진영마다 주가 둘 이상이다")];
+    let mut capitals = vec![outermost(map)];
     // 그다음부터는 이미 고른 수도들에서 (주의 그래프로) 가장 먼 주.
     while capitals.len() < count {
         let distance = graph.shortest_from(&capitals).distance;
@@ -63,8 +55,6 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
             name: String::new(),
             capital: map.states[s].capital,
             states: Vec::new(),
-            // 예비 병력은 사단을 놓은 뒤에 채운다(`divisions.rs`).
-            reserve: 0,
         })
         .collect();
     for (s, &f) in owner.iter().enumerate() {
@@ -72,6 +62,27 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
         map.factions[f].states.push(s);
     }
     Ok(())
+}
+
+/// 주도가 맵의 가운데에서 가장 먼 주. 첫 수도다. 가운데는 (가로/2, 세로/2)라 정수가 아닐 수
+/// 있으므로 좌표를 두 배로 해서 견준다.
+fn outermost(map: &Map) -> usize {
+    let from_middle = |s: usize| {
+        let at = map.provinces[map.states[s].capital].at;
+        let (dx, dy) = (2 * at.x - map.width, 2 * at.y - map.height);
+        dx * dx + dy * dy
+    };
+    first_max_by_key(0..map.states.len(), from_middle).expect("주가 둘 이상이다")
+}
+
+/// 지금까지 나눈 주를 모두 가진 진영 하나를 만든다(점대칭 지도의 절반).
+pub(crate) fn alone(map: &mut Map) {
+    map.factions = vec![Faction {
+        key: String::new(),
+        name: String::new(),
+        capital: map.states[outermost(map)].capital,
+        states: (0..map.states.len()).collect(),
+    }];
 }
 
 /// 주의 그래프: 경계를 맞댄 주끼리, 두 주도 사이의 거리(km)를 비용으로 잇는다.
