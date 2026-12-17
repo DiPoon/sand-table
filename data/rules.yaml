@@ -25,7 +25,7 @@ economy:
   # Products to raise a facility from the level below to each level, and the most that one site takes
   # in a tick. A railway costs this for every edge it runs along. The length is the highest level that
   # can be built; a map may start with higher ones. Output comes from land: one province grows to level 3.
-  factory_cost: [4000, 5000, 6000]
+  factory_cost: [2800, 3500, 4200]
   factory_pace: 80
   hub_cost:  [2000, 2000, 2000, 2000, 2000]
   hub_pace:  25

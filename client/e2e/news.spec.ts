@@ -73,7 +73,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
-    // Factories pay back in 84 days, and the match lasts 50.
+    // Factories pay back in 58 days, and the match lasts 50.
     await expect(tool("생산 시설").locator(".worth")).toHaveClass(/late/);
     await expect(tool("허브").locator(".worth")).not.toHaveClass(/late/);
     await tool("생산 시설").click();
@@ -89,7 +89,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
       g.site = null;
       return document.querySelector(".hint")!.className;
     }, cells.slice(0, n));
-    const dear = Math.floor(half / 4000) + 1;
+    const dear = Math.floor(half / 2800) + 1;
     expect(await hint(dear - 1)).not.toContain("costly");
     expect(await hint(dear)).toContain("costly");
     await a.keyboard.press("Escape");

@@ -89,7 +89,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await expect(job(a, "Emberly")).toContainText("적용 대기");
     await click(a, "c02");
     await expect(job(a, "Emberly")).toContainText("Emberly 생산 시설 0 → 2");
-    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 6,000 · +2/시간 · 본전 125일");
+    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 4,200 · +2/시간 · 본전 88일");
     await click(a, "c08"); // the enemy's
     await expect(a.locator(".toast.error")).toContainText("아군이 통제하는 칸에만");
     await advance(a, 10);
@@ -125,7 +125,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.keyboard.press("Escape");
     await open(a, "c02");
     await expect(a.locator(".panel .joblist")).toContainText("짓다 만 것");
-    await expect(a.locator(".panel .build-factory")).toHaveText(`생산 시설 2까지 (${(5000 - Math.floor(before)).toLocaleString("ko-KR")})`);
+    await expect(a.locator(".panel .build-factory")).toHaveText(`생산 시설 2까지 (${(3500 - Math.floor(before)).toLocaleString("ko-KR")})`);
     await tool(a, "생산 시설").click();
     await click(a, "c02");
     await advance(a, 4);
