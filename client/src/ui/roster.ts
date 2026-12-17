@@ -1,0 +1,226 @@
+// The divisions of the chosen corps in the side panel: pick them, drag them to
+// the card of another corps, find them on the map. A view arrives several times
+// a second, so the rows stay and only what is written in them changes.
+
+import { choose, doing, type Section, sections } from "../roster";
+import type { Division, Store } from "../store";
+import { S } from "../strings";
+import { el, Press } from "./dom";
+
+export interface RosterActions {
+  /** Select exactly these divisions. The list stays. */
+  pick(ids: number[]): void;
+  /** Put the selected divisions in a corps, 0 for none. */
+  assign(corps: number): void;
+  /** Bring a division to the middle of the map. */
+  find(id: number): void;
+}
+
+const DRAG_THRESHOLD = 6; // px before a press on a row becomes a drag
+
+/** Leaves a text alone that says the same already. */
+function write(e: HTMLElement, text: string) {
+  if (e.textContent !== text) e.textContent = text;
+}
+
+/** The card of a corps at a point, as ArmyBar draws them. */
+const cardAt = (e: PointerEvent) =>
+  document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".army[data-army]:not(.field-army)");
+
+export class Roster {
+  readonly root: HTMLElement;
+  private readonly title: HTMLElement;
+  private readonly count: HTMLElement;
+  private readonly kinds: HTMLElement;
+  private readonly list: HTMLElement;
+  private readonly press: Press;
+  private readonly rows = new Map<number, HTMLElement>();
+  private shown = "";
+  private divisions: Division[] = []; // in the order of the rows
+  private selected: ReadonlySet<number> = new Set();
+  private anchor = -1; // where Shift selects from
+  private dragged = false; // the click that ends a drag selects nothing
+
+  constructor(parent: HTMLElement, private readonly actions: RosterActions) {
+    this.root = el("section", "roster", parent);
+    this.root.hidden = true;
+    this.root.setAttribute("aria-label", S.roster.title);
+    const head = el("div", "roster-head", this.root);
+    this.title = el("strong", "", head);
+    this.count = el("span", "roster-count", head);
+    this.kinds = el("div", "roster-kinds", this.root);
+    this.list = el("ul", "roster-list", this.root);
+    this.list.title = S.roster.hint;
+    this.list.setAttribute("role", "listbox");
+    this.list.setAttribute("aria-label", S.roster.title);
+    this.list.setAttribute("aria-multiselectable", "true");
+    this.press = new Press(this.root);
+    this.list.addEventListener("pointerdown", (e) => this.down(e));
+    this.list.addEventListener("click", (e) => {
+      const id = this.idAt(e);
+      if (id === undefined || this.dragged) return;
+      this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
+    });
+    this.list.addEventListener("dblclick", (e) => {
+      const id = this.idAt(e);
+      if (id !== undefined) actions.find(id);
+    });
+    this.list.addEventListener("keydown", (e) => {
+      const id = this.idAt(e);
+      if (id !== undefined && e.key === "Enter") this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
+    });
+  }
+
+  private idAt(e: Event): number | undefined {
+    const row = (e.target as HTMLElement).closest<HTMLElement>("li[data-division]");
+    return row ? Number(row.dataset.division) : undefined;
+  }
+
+  private choose(id: number, add: boolean, range: boolean) {
+    const order = this.divisions.map((d) => d.id);
+    this.actions.pick(choose(order, this.selected, this.anchor, id, { add, range }));
+    if (!range || !order.includes(this.anchor)) this.anchor = id;
+  }
+
+  /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
+  private down(e: PointerEvent) {
+    this.dragged = false;
+    const id = this.idAt(e);
+    if (id === undefined || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const { clientX: x, clientY: y, pointerId } = e;
+    let ghost: HTMLElement | null = null;
+    let over: HTMLElement | null = null;
+    const done = new AbortController();
+    const aim = (card: HTMLElement | null) => {
+      over?.classList.remove("drop");
+      over = card;
+      over?.classList.add("drop");
+    };
+    const end = () => {
+      done.abort();
+      aim(null);
+      ghost?.remove();
+    };
+    const { signal } = done;
+    window.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== pointerId) return;
+      if (!(e.buttons & 1)) return end(); // released outside the window
+      if (!ghost) {
+        if (Math.hypot(e.clientX - x, e.clientY - y) < DRAG_THRESHOLD) return;
+        this.dragged = true;
+        const ids = this.selected.has(id) ? [...this.selected] : [id];
+        if (!this.selected.has(id)) {
+          this.actions.pick(ids);
+          this.anchor = id;
+        }
+        const name = this.divisions.find((d) => d.id === id)?.name ?? "";
+        ghost = el("div", "roster-drag", document.body, ids.length > 1 ? S.armyDivisions(ids.length) : name);
+      }
+      ghost.style.left = `${e.clientX + 10}px`;
+      ghost.style.top = `${e.clientY + 10}px`;
+      aim(cardAt(e) ?? null);
+    }, { signal });
+    window.addEventListener("pointerup", (e) => {
+      if (e.pointerId !== pointerId) return;
+      const corps = ghost && cardAt(e)?.dataset.army;
+      end();
+      if (corps) this.actions.assign(Number(corps));
+    }, { signal });
+    window.addEventListener("pointercancel", end, { signal });
+  }
+
+  /** Shows the divisions of the chosen corps. False, and hidden, if there is nothing to list. */
+  update(store: Store, chosen: readonly number[], selected: ReadonlySet<number>): boolean {
+    const list = sections(store, chosen);
+    this.root.hidden = !list.length;
+    this.press.redraw(() => this.draw(store, list, selected));
+    return list.length > 0;
+  }
+
+  private draw(store: Store, list: Section[], selected: ReadonlySet<number>) {
+    const st = store.static;
+    if (!st) return;
+    this.selected = selected;
+    this.divisions = list.flatMap((s) => s.divisions);
+    const name = (corps: number) => (corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
+    write(this.title, list.length === 1 ? name(list[0].corps) : S.roster.several(list.length));
+    write(this.count, selected.size ? S.selectedCount(selected.size) : S.armyDivisions(this.divisions.length));
+    this.drawKinds(store);
+
+    // The rows again only when others are to be shown: they keep the place scrolled to and the pointer on them.
+    const key = JSON.stringify(list.map((s) => [s.corps, ...s.divisions.map((d) => d.id)]));
+    if (key !== this.shown) {
+      this.shown = key;
+      const items: HTMLElement[] = [];
+      for (const { corps, divisions } of list) {
+        if (list.length > 1) items.push(el("li", "roster-corps", undefined, `${name(corps)} · ${S.armyDivisions(divisions.length)}`));
+        for (const { id } of divisions) items.push(this.rows.get(id) ?? this.row(id));
+      }
+      const { scrollTop } = this.list;
+      this.list.replaceChildren(...items);
+      this.list.scrollTop = scrollTop;
+      const kept = new Set(this.divisions.map((d) => d.id));
+      for (const id of this.rows.keys()) if (!kept.has(id)) this.rows.delete(id);
+    }
+    for (const d of this.divisions) this.drawRow(store, d);
+  }
+
+  /** How many of each type there are. A click selects them all, with Ctrl on top of the others. */
+  private drawKinds(store: Store) {
+    const counts = new Map<number, number>();
+    for (const d of this.divisions) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
+    const types = [...counts.keys()].sort((a, b) => a - b);
+    const key = types.join(",");
+    if (key !== this.kinds.dataset.types) {
+      this.kinds.dataset.types = key;
+      this.kinds.replaceChildren();
+      for (const type of types) {
+        const b = el("button", "", this.kinds);
+        b.type = "button";
+        b.title = S.roster.kindHint;
+        b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+        b.onclick = (e) => {
+          const ids = this.divisions.filter((d) => d.type === type).map((d) => d.id);
+          this.actions.pick(e.ctrlKey || e.metaKey ? [...new Set([...this.selected, ...ids])] : ids);
+        };
+      }
+    }
+    types.forEach((type, i) => write(this.kinds.children[i] as HTMLElement, `${kindOf(store, type)} ${counts.get(type)}`));
+  }
+
+  private row(id: number): HTMLElement {
+    const li = el("li");
+    li.dataset.division = String(id);
+    li.tabIndex = 0;
+    li.setAttribute("role", "option");
+    for (const cls of ["name", "doing", "place"]) el("span", cls, li);
+    const bars = el("span", "minibars", li);
+    el("span", "mini strength", bars);
+    el("span", "mini org", bars);
+    this.rows.set(id, li);
+    return li;
+  }
+
+  private drawRow(store: Store, d: Division) {
+    const li = this.rows.get(d.id)!;
+    const [name, state, place, bars] = [...li.children] as HTMLElement[];
+    const p = store.static!.provinces[d.province];
+    const type = store.static!.unitTypes[d.type];
+    const { what, direct } = doing(store, d);
+    write(name, d.name);
+    write(state, S.roster.doing[what] + (direct ? ` · ${S.roster.direct}` : ""));
+    state.className = `doing ${what}`;
+    write(place, `${kindOf(store, d.type)} · ${p ? p.name || p.key : "?"}`);
+    const [strength, org] = [...bars.children] as HTMLElement[];
+    strength.style.width = `${type?.maxStrength ? (100 * d.strength) / type.maxStrength : 0}%`;
+    org.style.width = `${type?.maxOrg ? (100 * d.org) / type.maxOrg : 0}%`;
+    const full = S.roster.condition(d.strength, type?.maxStrength ?? 0, d.org, type?.maxOrg ?? 0);
+    if (bars.title !== full) bars.title = full;
+    li.setAttribute("aria-selected", String(this.selected.has(d.id)));
+  }
+}
+
+function kindOf(store: Store, type: number): string {
+  const t = store.static?.unitTypes[type];
+  return t ? S.roster.kind[t.key] ?? (t.name || t.key) : "?";
+}

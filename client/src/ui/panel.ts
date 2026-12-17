@@ -7,10 +7,11 @@ import type { Division, Store } from "../store";
 import { S } from "../strings";
 import type { WorksCommand } from "../works";
 import { el, Press, swatch, whole } from "./dom";
+import { Roster, type RosterActions } from "./roster";
 import { SiteControls } from "./site";
 import { jobName, jobStatus } from "./works";
 
-export interface PanelActions {
+export interface PanelActions extends RosterActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
   selectDivision(id: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
@@ -49,6 +50,7 @@ export class InfoPanel {
     this.box.hidden = true;
     this.root = el("div", "panel-body", this.box);
     this.press = new Press(this.root);
+    this.roster = new Roster(this.box, actions);
     this.controls = el("div", "division-controls", this.box);
     const label = el("label", "assign", this.controls, S.assign);
     this.corps = el("select", "", label);
@@ -76,6 +78,9 @@ export class InfoPanel {
 
   private readonly first: HTMLButtonElement;
   private readonly site: SiteControls;
+  private readonly roster: Roster;
+  /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
+  listing = false;
   private selected: ReadonlySet<number> = new Set();
 
   private readonly cancel: HTMLButtonElement;
@@ -100,11 +105,14 @@ export class InfoPanel {
         option.disabled = value === MIXED || Number(value) < 0;
       }
     }
-    this.corps.value = now.size > 1 ? MIXED : String([...now][0]);
+    this.corps.value = now.size > 1 ? MIXED : String([...now][0] ?? "");
   }
 
-  /** `corps` is the one new divisions are offered to first, or 0. */
-  update(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
+  /** `corps` is the one new divisions are offered to first, or 0. `listed` are those whose divisions to list, unless there is a province. */
+  update(store: Store, selected: ReadonlySet<number>, province: number, corps: number, listed: readonly number[]) {
+    this.listing = this.roster.update(store, province < 0 ? listed : [], selected);
+    this.box.classList.toggle("listing", this.listing);
+    this.root.hidden = this.listing;
     this.press.redraw(() => this.draw(store, selected, province, corps));
   }
 
@@ -112,7 +120,7 @@ export class InfoPanel {
     const st = store.static;
     this.root.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
-    if (!st || (divs.length === 0 && (province < 0 || province >= st.provinces.length))) {
+    if (!st || (divs.length === 0 && !this.listing && (province < 0 || province >= st.provinces.length))) {
       this.box.hidden = true;
       this.site.hide();
       return;
@@ -121,14 +129,18 @@ export class InfoPanel {
     this.selected = selected;
     // Divisions picked from the list of a province leave the list open for the next one.
     if (province >= 0) this.province(store, province);
+    else if (this.listing) this.selected = selected;
     else if (divs.length === 1) this.division(store, divs[0]);
     else this.divisionList(store, divs);
     if (province >= 0) this.site.update(store, province, corps);
     else this.site.hide();
     const own = divs.filter((d) => d.own);
-    this.controls.hidden = !own.length;
-    if (own.length) this.assignment(store, own);
-    this.cancel.hidden = own.every((d) => d.retreating);
+    // Under a list they stay: coming up with the first division picked, they
+    // would cover its row and take the second click of a double one.
+    this.controls.hidden = !own.length && !this.listing;
+    this.controls.inert = !own.length;
+    if (own.length || this.listing) this.assignment(store, own);
+    this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
     const order = store.building.order();
     const placed = (d: Division) => order.some((c) => c.kind === ClaimantKind.DIVISION && c.id === d.id);
     this.first.setAttribute("aria-pressed", String(own.length > 0 && own.every(placed)));

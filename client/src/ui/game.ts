@@ -100,6 +100,8 @@ export class Game {
   };
   /** Corps picked together with Ctrl, when there are several. */
   readonly picked = new Set<number>();
+  /** The corps or field army whose divisions are listed at the side, 0 for those in no corps. Several if several are picked. */
+  private listed: readonly number[] = [];
   /** Own divisions with moves queued in the last view. */
   private queued = new Set<number>();
   /** The speed sent but not in the status yet, so that quick presses add up. 0 = none. */
@@ -155,11 +157,17 @@ export class Game {
       assign: (corps) => this.assign(corps),
       recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
       works: (cmds) => this.sendWorks(cmds),
+      pick: (ids) => this.pick(ids),
+      find: (id) => this.centre(this.store.division(id)?.province ?? -1),
     });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
     this.armyBar = new ArmyBar(this.root, {
       select: (army, add) => (add ? this.pickCorps(army) : this.selectArmy(army)),
+      loose: () => {
+        if (this.buildTool) this.setBuildTool(null);
+        this.selectArmy(0, [0]);
+      },
       group: () => this.group(),
       cancel: () => this.cancelArmyOrders(),
       run: (start) => this.run(start),
@@ -427,16 +435,22 @@ export class Game {
 
   /** Brings a province to the middle of the map and opens its panel. */
   private showProvince(province: number) {
-    const site = this.geo?.sites[province];
-    if (!site) return;
-    const s = this.cam.toScreen(site);
-    this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
+    if (!this.centre(province)) return;
     this.setBuildTool(null);
     this.clearSelection();
     this.raiseInto = 0;
     this.hl.province = province;
     this.updatePanel();
     this.requestDraw();
+  }
+
+  private centre(province: number): boolean {
+    const site = this.geo?.sites[province];
+    if (!site) return false;
+    const s = this.cam.toScreen(site);
+    this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
+    this.requestDraw();
+    return true;
   }
 
   private siteStart(p: Point, shift: boolean) {
@@ -617,6 +631,7 @@ export class Game {
     this.armyBar.update(this.store, {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erase,
       size: this.size, sector: this.sector, plans, picked: this.picked,
+      loose: this.listed[0] === 0,
     });
     this.legend.replaceChildren();
     if (army) {
@@ -639,7 +654,7 @@ export class Game {
     if (economy) {
       for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
     }
-    this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
+    this.showLegend();
     this.canvas.classList.toggle("drawing", this.tool !== null || this.buildTool !== null);
     this.showPreview();
     if (shown !== !this.armyBar.root.hidden) {
@@ -648,8 +663,9 @@ export class Game {
     }
   }
 
-  selectArmy(army: number) {
+  selectArmy(army: number, listed: readonly number[] = army ? [army] : []) {
     if (army && this.buildTool) this.setBuildTool(null);
+    this.listed = listed;
     this.selected.clear();
     this.hl.province = -1;
     this.army = army;
@@ -666,7 +682,11 @@ export class Game {
     if (!picked.delete(id)) picked.add(id);
     const last = [...picked].at(-1) ?? 0;
     this.selectArmy(picked.has(id) ? id : last);
-    if (picked.size > 1) for (const p of picked) this.picked.add(p);
+    if (picked.size > 1) {
+      for (const p of picked) this.picked.add(p);
+      this.listed = [...picked];
+      this.updatePanel();
+    }
     this.updateArmies();
   }
 
@@ -687,7 +707,14 @@ export class Game {
     if (!divisionIds.length) return;
     const newCorps = corps === "new";
     const sent = this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId: newCorps ? 0 : corps, newCorps } });
-    if (sent) this.updatePanel();
+    if (sent) this.assigned();
+  }
+
+  /** What is moved out of a list is no longer picked: the next divisions go somewhere else. */
+  private assigned() {
+    if (this.panel.listing) this.selected.clear();
+    this.updatePanel();
+    this.showPreview();
   }
 
   /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
@@ -703,7 +730,7 @@ export class Game {
     }
     else {
       this.plans.joinLater(number, [...this.selected]);
-      this.updatePanel();
+      this.assigned();
       this.updateArmies();
     }
   }
@@ -1018,10 +1045,11 @@ export class Game {
       } else if (this.tool !== "occupy") this.queue(this.clicked(province));
       return;
     }
+    if (!add && !this.army) this.listed = [];
     const hit = this.renderer.hit(p);
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
-      if (this.army) this.selectArmy(0);
+      if (this.army) this.selectArmy(0, add ? this.listed : []);
       if (!add) {
         this.selected.clear();
         this.selected.add(id);
@@ -1048,9 +1076,10 @@ export class Game {
     if (!own.length) return;
     if (this.army) {
       const { province } = this.hl;
-      this.selectArmy(0);
+      this.selectArmy(0, this.listed);
       this.hl.province = province;
     }
+    if (keepList) this.listed = [];
     const all = own.every((id) => this.selected.has(id));
     for (const id of own) {
       if (all) this.selected.delete(id);
@@ -1061,9 +1090,19 @@ export class Game {
     this.showPreview();
   }
 
+  /** Selects these divisions from the list of a corps, which stays. */
+  private pick(ids: number[]) {
+    if (this.army) this.selectArmy(0, this.listed);
+    this.selected.clear();
+    for (const id of ids) if (this.store.division(id)?.own) this.selected.add(id);
+    this.updatePanel();
+    this.showPreview();
+  }
+
   selectOnly(id: number) {
     if (!this.store.division(id)?.own) return;
     if (this.army) this.selectArmy(0);
+    this.listed = [];
     this.selected.clear();
     this.selected.add(id);
     this.hl.province = -1;
@@ -1197,8 +1236,15 @@ export class Game {
 
   private updatePanel() {
     const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
-    this.panel.update(this.store, this.selected, this.hl.province, corps);
-    this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
+    this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
+    // Once the last one has found a corps the list is over, not waiting for the next without one.
+    if (this.listed[0] === 0 && this.hl.province < 0 && !this.panel.listing) this.listed = [];
+    this.showLegend();
+  }
+
+  /** In the same corner as the panel, but beside a list of divisions. */
+  private showLegend() {
+    this.legend.hidden = !this.legend.childElementCount || (!this.panel.box.hidden && !this.panel.listing);
   }
 
   private layout() {
