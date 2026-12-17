@@ -84,7 +84,7 @@ describe("what was spent before", () => {
     expect(left.map((w) => [w.kind, w.province, w.other, w.level])).toEqual([[WorkKind.HUB, 0, 0, 2], [WorkKind.RAIL, 0, 1, 2]]);
     // It is not one job with the paused work next to it.
     expect(building.jobs([...building.current(), ...left]).map((j) => j.done)).toEqual([5, 0, 40, 25]);
-    building.sent(1, building.railway([0, 1])!.cmd);
+    building.sent(1, building.railway([0, 1])!.cmds[0]);
     expect(building.leftovers()).toHaveLength(1);
   });
 });
@@ -109,6 +109,23 @@ describe("railways", () => {
     expect(building.railway([0])).toBeNull();
     store.rails = [rail(0, 1, 3)];
     expect(building.railway([0, 1])).toBeNull(); // as high as it goes
+  });
+
+  it("orders only the stretches below the new level, so that a higher goal stays", () => {
+    const lay = (route: number[], level: number): WorksCommand => ({ case: "buildRail", value: { route, level } });
+    const after = (store: Store, route: number[]) => {
+      const { building } = store;
+      building.railway(route)!.cmds.forEach((cmd, i) => building.sent(i + 1, cmd));
+      return building.current().map((w) => [w.province, w.other, w.level]);
+    };
+    // 0-1 was ordered up to 3, and the line is drawn on to 2.
+    let store = makeStore([], [on(0, 1, 3)]);
+    expect(store.building.railway([0, 1, 2])).toMatchObject({ cmds: [lay([1, 2], 1)], level: 1, edges: 1, cost: 30 });
+    expect(after(store, [0, 1, 2])).toEqual([[0, 1, 3], [1, 2, 1]]);
+    // In the middle of the line it leaves two pieces, also drawn the other way.
+    store = makeStore([], [on(1, 2, 3)]);
+    expect(store.building.railway([4, 0, 1, 2, 5])).toMatchObject({ cmds: [lay([4, 0, 1], 1), lay([2, 5], 1)], edges: 3, cost: 90 });
+    expect(after(store, [5, 2, 1, 0, 4])).toEqual([[1, 2, 3], [2, 5, 1], [0, 1, 1], [0, 4, 1]]);
   });
 
   it("shows alike stretches that touch as one job with the sum of their progress", () => {

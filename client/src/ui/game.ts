@@ -492,7 +492,7 @@ export class Game {
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
     this.railFrom = shift ? route.at(-1)! : -1;
-    this.sendWorks([laid.cmd]);
+    this.sendWorks(laid.cmds);
   }
 
   private buildKind(): WorkKind.FACTORY | WorkKind.HUB {
