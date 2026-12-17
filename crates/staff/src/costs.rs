@@ -8,33 +8,39 @@
 //! 저장하지도 않는다([`crate::codec`]).
 
 use alloc::collections::{BinaryHeap, VecDeque};
+use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Reverse;
+use core::cmp::Ordering;
 
 use sim::ProvinceId;
 
-use crate::map::{Map, Road};
+use crate::map::Map;
 
 /// 갈 수 없는 칸의 비용.
 const FAR: i64 = i64::MAX;
 
-/// 기억하는 비용의 수의 한도(8MiB). 칸이 3천인 지도에서 출발점 300곳 남짓이다.
-const CAPACITY: usize = 1 << 20;
+/// 기억하는 비용의 수의 한도(16MiB). 칸이 3천인 지도에서 출발점 600곳 남짓이다. 한 틱에 쓰는
+/// 출발점(사단이 선 칸)보다 넉넉해야 한다. 모자라면 틱마다 지우고 다시 구하느라 느려진다.
+const CAPACITY: usize = 1 << 21;
+
+/// 이만큼의 틱 동안 쓰지 않은 줄은 버린다. 앞의 사단이 떠난 칸에는 뒤따르는 사단이 곧 들어온다.
+const KEEP: u64 = 100;
 
 /// 한 번에 이보다 많은 칸의 주인이 바뀌었으면 고치지 않고 다시 구한다. 참모가 오래 보지 못한 때다.
-const MAX_CHANGES: usize = 64;
+const MAX_CHANGES: usize = 16;
 
 /// 출발점마다, 아군 땅만 지나 닿는 칸까지의 가장 싼 비용.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct HomeCosts {
+    roads: Roads,
     /// `rows`를 구한 땅. 프로빈스마다 아군 땅인가.
     ours: Vec<bool>,
     /// 출발점의 번호 순이다.
     rows: Vec<Row>,
-    /// 지금까지 줄을 찾은 횟수. 오래 쓰지 않은 줄을 가린다.
+    /// 땅을 따라간 횟수. 오래 쓰지 않은 줄을 가린다.
     clock: u64,
-    /// 탐색의 임시 버퍼. [`crate::path::Pathfinder`]의 것과 같다.
-    queue: BinaryHeap<Reverse<(i64, ProvinceId)>>,
+    /// 탐색의 임시 버퍼.
+    queue: BinaryHeap<Reached>,
 }
 
 /// 출발점 하나.
@@ -47,14 +53,81 @@ struct Row {
     cost: Vec<i64>,
 }
 
+/// 넓힐 차례를 기다리는 칸. 힙(`BinaryHeap`)은 가장 큰 값을 먼저 꺼내므로 비용이 싼 것을 크다고 한다.
+///
+/// 비용만 견준다. 길이 아니라 비용을 구하는 탐색이라, 비용이 같은 칸의 차례는 답에 닿지 않는다.
+#[derive(Clone, Copy)]
+struct Reached {
+    cost: i64,
+    at: ProvinceId,
+}
+
+impl Ord for Reached {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.cost.cmp(&self.cost)
+    }
+}
+
+impl PartialOrd for Reached {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Reached {
+    fn eq(&self, other: &Self) -> bool {
+        self.cost == other.cost
+    }
+}
+
+impl Eq for Reached {}
+
+/// 지도의 길을 벡터 하나에 이어 놓은 것. 탐색이 칸마다 다른 메모리를 오가지 않게 한다.
+#[derive(Clone)]
+struct Roads {
+    /// 칸마다 `all`에서 그 칸의 길이 시작하는 자리. 맨 뒤에 전체의 길이가 하나 더 있다.
+    start: Vec<usize>,
+    /// 들어갈 수 있는 이웃과, 거기로 들어가는 비용.
+    all: Vec<(ProvinceId, i64)>,
+}
+
+impl Roads {
+    fn new(map: &Map) -> Self {
+        let mut roads = Self {
+            start: vec![0],
+            all: Vec::new(),
+        };
+        for place in &map.provinces {
+            let open = place.roads.iter().filter_map(|r| Some((r.to, r.cost?)));
+            roads.all.extend(open);
+            roads.start.push(roads.all.len());
+        }
+        roads
+    }
+
+    fn of(&self, from: ProvinceId) -> &[(ProvinceId, i64)] {
+        &self.all[self.start[from.index()]..self.start[from.index() + 1]]
+    }
+}
+
 impl HomeCosts {
+    pub(crate) fn new(map: &Map) -> Self {
+        Self {
+            roads: Roads::new(map),
+            ours: vec![false; map.provinces.len()],
+            rows: Vec::new(),
+            clock: 0,
+            queue: BinaryHeap::new(),
+        }
+    }
+
     /// 아군 땅이 `ours`가 되었다. 다음에 부를 때까지의 비용은 이 땅의 것이다.
     pub(crate) fn follow(&mut self, map: &Map, ours: impl Iterator<Item = bool>) {
+        self.clock += 1;
+        self.rows.retain(|row| row.used + KEEP >= self.clock);
         let now: Vec<bool> = ours.collect();
-        let changed: Vec<usize> = (0..now.len())
-            .filter(|&i| self.ours.get(i) != Some(&now[i]))
-            .collect();
-        if self.ours.len() != now.len() || changed.len() > MAX_CHANGES {
+        let changed: Vec<usize> = (0..now.len()).filter(|&i| self.ours[i] != now[i]).collect();
+        if changed.len() > MAX_CHANGES {
             self.rows.clear();
             self.ours = now;
             return;
@@ -66,7 +139,7 @@ impl HomeCosts {
             if now[at.index()] {
                 self.gain(map, at);
             } else {
-                self.lose(map, at);
+                self.lose(at);
             }
         }
     }
@@ -79,33 +152,32 @@ impl HomeCosts {
                 continue;
             };
             row.cost[at.index()] = cost;
-            self.queue.push(Reverse((cost, at)));
-            spread(map, &self.ours, &mut row.cost, &mut self.queue);
+            self.queue.push(Reached { cost, at });
+            spread(&self.roads, &self.ours, &mut row.cost, &mut self.queue);
         }
     }
 
     /// `at`을 잃었다. 가장 싼 길이 그 칸을 지나던 곳이 있는 줄은 버린다. 그런 곳이 있으면 그 칸의
     /// 이웃 가운데에도 있다.
-    fn lose(&mut self, map: &Map, at: ProvinceId) {
+    fn lose(&mut self, at: ProvinceId) {
         self.rows.retain_mut(|row| {
             if row.from == at {
                 return true;
             }
             let cost = core::mem::replace(&mut row.cost[at.index()], FAR);
-            let passed = |road: &Road| {
-                let next = road.cost.and_then(|step| cost.checked_add(step));
-                next.is_some_and(|next| row.cost[road.to.index()] == next)
+            let passed = |&(to, step): &(ProvinceId, i64)| {
+                let next = cost.checked_add(step);
+                next.is_some_and(|next| row.cost[to.index()] == next)
             };
-            !map.roads(at).iter().any(passed)
+            !self.roads.of(at).iter().any(passed)
         });
     }
 
     /// `from`에서의 비용. 기억한 것이 없으면 구해서 기억한다.
-    pub(crate) fn from(&mut self, map: &Map, from: ProvinceId) -> Costs<'_> {
-        self.clock += 1;
+    pub(crate) fn from(&mut self, from: ProvinceId) -> Costs<'_> {
         let index = match self.rows.binary_search_by_key(&from, |row| row.from) {
             Ok(index) => index,
-            Err(_) => self.search(map, from),
+            Err(_) => self.search(from),
         };
         let row = &mut self.rows[index];
         row.used = self.clock;
@@ -114,7 +186,7 @@ impl HomeCosts {
 
     /// 출발점 하나의 비용을 구해 넣고 그 자리를 돌려준다. 한도에 닿았으면 가장 오래 쓰지 않은 줄의
     /// 자리를 쓴다.
-    fn search(&mut self, map: &Map, from: ProvinceId) -> usize {
+    fn search(&mut self, from: ProvinceId) -> usize {
         let provinces = self.ours.len();
         let full = (self.rows.len() + 1) * provinces > CAPACITY;
         let oldest = (0..self.rows.len()).min_by_key(|&i| self.rows[i].used);
@@ -125,8 +197,8 @@ impl HomeCosts {
         cost.clear();
         cost.resize(provinces, FAR);
         cost[from.index()] = 0;
-        self.queue.push(Reverse((0, from)));
-        spread(map, &self.ours, &mut cost, &mut self.queue);
+        self.queue.push(Reached { cost: 0, at: from });
+        spread(&self.roads, &self.ours, &mut cost, &mut self.queue);
         let index = self.rows.partition_point(|row| row.from < from);
         let used = self.clock;
         self.rows.insert(index, Row { from, used, cost });
@@ -153,7 +225,7 @@ impl Costs<'_> {
     ///
     /// [`crate::path::Pathfinder::find_within`]과 같은 길이다. 그 탐색은 `(비용, 번호)` 순으로 칸을
     /// 넓히고 더 싼 길을 찾았을 때만 앞 칸을 바꾸므로, 앞 칸은 가장 싼 비용을 주는 이웃 가운데
-    /// `(비용, 번호)`가 가장 작은 것이다.
+    /// `(비용, 번호)`가 가장 작은 것이다. 걸음마다의 비용이 0보다 크므로 거슬러 가면 출발점에 닿는다.
     pub(crate) fn path(&self, map: &Map, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
         let mut path = VecDeque::new();
         let mut at = to;
@@ -184,23 +256,17 @@ fn cheapest(cost: &[i64], entries: &[Entry]) -> Option<i64> {
 }
 
 /// 다익스트라 탐색. `queue`에 있는 칸에서 아군 땅으로 넓히며 싸진 비용을 고친다.
-fn spread(
-    map: &Map,
-    ours: &[bool],
-    cost: &mut [i64],
-    queue: &mut BinaryHeap<Reverse<(i64, ProvinceId)>>,
-) {
-    while let Some(Reverse((reached, here))) = queue.pop() {
+fn spread(roads: &Roads, ours: &[bool], cost: &mut [i64], queue: &mut BinaryHeap<Reached>) {
+    while let Some(Reached { cost: reached, at }) = queue.pop() {
         // 같은 칸이 더 싼 비용으로 이미 넓혀졌으면 이 항목은 낡은 것이다.
-        if cost[here.index()] != reached {
+        if cost[at.index()] != reached {
             continue;
         }
-        for road in map.roads(here).iter().filter(|road| ours[road.to.index()]) {
-            let known = &mut cost[road.to.index()];
-            let next = road.cost.map(|step| reached + step);
-            if let Some(next) = next.filter(|next| next < known) {
-                *known = next;
-                queue.push(Reverse((next, road.to)));
+        for &(to, step) in roads.of(at) {
+            let next = reached + step;
+            if next < cost[to.index()] && ours[to.index()] {
+                cost[to.index()] = next;
+                queue.push(Reached { cost: next, at: to });
             }
         }
     }
@@ -235,10 +301,10 @@ mod tests {
 
     /// 기억한 비용과 길이 지금의 땅에서 새로 찾은 것과 모두 같은가.
     fn check(map: &Map, costs: &mut HomeCosts, ours: &[bool], from: ProvinceId) {
-        let mut fresh = HomeCosts::default();
+        let mut fresh = HomeCosts::new(map);
         fresh.follow(map, ours.iter().copied());
-        let fresh = fresh.from(map, from);
-        let kept = costs.from(map, from);
+        let fresh = fresh.from(from);
+        let kept = costs.from(from);
         assert_eq!(kept.0.cost, fresh.0.cost, "{from:?}에서의 비용");
         let mut pathfinder = Pathfinder::new(ours.len());
         for to in (0..ours.len()).map(ProvinceId::from_index) {
@@ -258,7 +324,7 @@ mod tests {
             let map = board(9, 7, &mut dice);
             let n = map.provinces.len();
             let mut ours: Vec<bool> = (0..n).map(|_| roll(&mut dice, 4) > 0).collect();
-            let mut costs = HomeCosts::default();
+            let mut costs = HomeCosts::new(&map);
             for _ in 0..60 {
                 costs.follow(&map, ours.iter().copied());
                 for _ in 0..4 {
@@ -280,10 +346,10 @@ mod tests {
         let map = board(50, 30, &mut dice);
         let n = map.provinces.len();
         let mut ours: Vec<bool> = (0..n).map(|_| roll(&mut dice, 5) > 0).collect();
-        let mut costs = HomeCosts::default();
+        let mut costs = HomeCosts::new(&map);
         costs.follow(&map, ours.iter().copied());
         for from in (0..n).map(ProvinceId::from_index) {
-            costs.from(&map, from);
+            costs.from(from);
             assert!(costs.rows.len() * n <= CAPACITY);
         }
         assert!(costs.rows.len() < n, "한도에 닿지 않았다");

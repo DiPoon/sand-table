@@ -497,7 +497,7 @@ impl Deployment<'_> {
             let d = &divisions[i];
             let ready = ready(self.map, self.corps_of(d), d);
             let underway = self.continuing_attack(d);
-            let costs = self.costs.from(self.map, d.location);
+            let costs = self.costs.from(d.location);
             let held = self.pairs.hold.len();
             for (rank, &p) in positions.hold.iter().enumerate() {
                 if rank == positions.border && self.pairs.hold.len() > held {
@@ -553,7 +553,7 @@ impl Deployment<'_> {
         let path = if division.location == to {
             Default::default()
         } else {
-            let costs = self.costs.from(self.map, division.location);
+            let costs = self.costs.from(division.location);
             costs
                 .path(self.map, to)
                 .expect("같은 통제권과 이동 조건으로 비용을 계산한 자리다")

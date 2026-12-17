@@ -49,7 +49,7 @@ impl Staff {
         Self {
             pathfinder: Pathfinder::new(map.provinces.len()),
             pairs: Pairs::default(),
-            costs: HomeCosts::default(),
+            costs: HomeCosts::new(&map),
             map,
             desk,
             decided,

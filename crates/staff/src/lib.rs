@@ -26,7 +26,7 @@
 //! 2. `map.rs`, `division.rs`, `army.rs`, `order.rs`: 지도, 사단, 조직, 계획을 고치는 명령.
 //! 3. `desk.rs`: 참모가 아는 판. 뷰를 따라가고(`observe`) 할 일을 정한다(`decide`).
 //! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. `lifecycle.rs`: 작전의 완료와 실패.
-//! 5. `placement.rs`: 사단에게 자리를 나눈다. `path.rs`: 길 찾기.
+//! 5. `placement.rs`: 사단에게 자리를 나눈다. `path.rs`: 길 찾기. `costs.rs`: 기억해 두는 이동 비용.
 //! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
 //!
 //! 코어와 같은 이유로 `no_std`이고 정수만 쓴다: 같은 뷰와 같은 명령이면 어느 기계에서나 같은 명령이
