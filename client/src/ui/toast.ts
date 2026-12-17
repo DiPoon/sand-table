@@ -13,8 +13,17 @@ export class Toasts {
     this.root.setAttribute("aria-live", "polite");
   }
 
-  show(text: string, kind: ToastKind = "info", ms = 4000) {
+  /** With `open`, a click on it goes there. */
+  show(text: string, kind: ToastKind = "info", ms = 4000, open?: { hint: string; go: () => void }) {
     const t = el("div", `toast ${kind}`, this.root, text);
+    if (open) {
+      t.classList.add("link");
+      t.title = open.hint;
+      t.addEventListener("click", () => {
+        t.remove();
+        open.go();
+      });
+    }
     while (this.root.children.length > 5) this.root.firstElementChild?.remove();
     setTimeout(() => {
       t.classList.add("leaving");

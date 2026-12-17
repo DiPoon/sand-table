@@ -13,7 +13,7 @@ const st = new StaticInfo(create(StaticDataSchema, {
   terrains: [{ passable: true }, { passable: false }],
   provinces: Array.from({ length: 7 }, (_, i) => ({ name: `P${i}`, terrain: i === 3 ? 1 : 0 })),
   edges,
-  unitTypes: [{ key: "infantry", raiseCost: 13_000_000n, raisePace: 100_000n }],
+  unitTypes: [{ key: "infantry", maxStrength: 100, raiseCost: 13_000_000n, raisePace: 100_000n }],
   economy: {
     factoryOutput: [2000n, 4000n, 6000n], factoryCost: [100_000n, 200_000n, 400_000n], factoryPace: 20_000n,
     hubStorage: [1n, 1n], hubThroughput: [1n, 1n], hubCost: [500_000n, 500_000n], hubPace: 25_000n,
@@ -187,5 +187,63 @@ describe("orders outstanding", () => {
     expect(building.current().map((w) => [w.kind, w.paused])).toEqual([[WorkKind.FACTORY, true], [WorkKind.RAISE, false], [WorkKind.RAISE, false]]);
     building.reached(9);
     expect(building.current()).toEqual(store.works);
+  });
+});
+
+describe("where the products went", () => {
+  const division = (id: number, more: object) =>
+    ({ id, own: true, type: 0, province: 0, army: 0, strength: 90, received: 0, retreating: false, ...more }) as never;
+
+  it("adds up the divisions of each place and the works", () => {
+    const store = makeStore([], [{ province: 1, received: 7 }, { province: 2, received: 4 }, { province: 4, received: 0, kind: WorkKind.HUB }]);
+    store.provinces[1].inBattle = true;
+    store.divisions = [
+      division(1, { province: 1, received: 10 }), // fights
+      division(2, { province: 1, received: 20, retreating: true }), // leaves the fight
+      division(3, { received: 30 }),
+      division(4, { province: 1, received: 40, army: 1 }), // its corps has a place
+      division(5, { province: 1, received: 50, army: 1 }), // and so has it
+      division(6, { own: false, received: 99 }),
+    ];
+    store.order = [
+      { kind: ClaimantKind.DIVISION, id: 5 }, { kind: ClaimantKind.ARMY, id: 1 }, { kind: ClaimantKind.WORK, id: 2 }, ...AUTOMATIC,
+    ];
+    expect(store.building.rows().map((r) => r.received)).toEqual([50, 40, 4, 10, 50, 0, 0, 0, 7]);
+  });
+
+  it("says nothing where nobody wants any", () => {
+    const store = makeStore([], [{ province: 1, paused: true }, { province: 2, kind: WorkKind.HUB }]);
+    const strength = store.static!.unitTypes[0].maxStrength;
+    store.divisions = [division(1, { strength })];
+    expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, false, true, false, false]);
+    store.divisions = [division(1, { strength: strength - 1 })];
+    expect(store.building.rows()[1].wanting).toBe(true);
+  });
+});
+
+describe("what it is worth", () => {
+  it("counts what arrives at the hub, over all the provinces of a stroke", () => {
+    const store = makeStore();
+    store.provinces[0].own!.gathering = 1000;
+    store.provinces[1].own!.gathering = 500; // level 2 already
+    expect(store.building.extend(WorkKind.FACTORY, [0, 1, 2])).toMatchObject({ sites: 3, gain: 2 + 1 });
+    expect(store.building.extend(WorkKind.HUB, [4])).toMatchObject({ sites: 1, gain: 0 });
+  });
+
+  it("compares with the time that is left, if there is a limit", () => {
+    const store = makeStore();
+    store.tick = 100;
+    expect(store.building.inTime(1e9)).toBe(true);
+    store.static = new StaticInfo(create(StaticDataSchema, { timeLimit: 300n }));
+    expect([200, 201].map((t) => store.building.inTime(t))).toEqual([true, false]);
+  });
+
+  it("offers the hubs that no battle has stopped", () => {
+    const store = makeStore();
+    store.provinces[2].hub = 1;
+    store.provinces[6].hub = 1; // the enemy's
+    expect(store.building.raisingHubs()).toEqual([0, 2]);
+    store.provinces[0].inBattle = true;
+    expect(store.building.raisingHubs()).toEqual([2]);
   });
 });

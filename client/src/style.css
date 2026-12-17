@@ -56,7 +56,8 @@ canvas.map {
   right: 12px;
   width: 270px;
   max-height: calc(100% - 24px);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding: 12px 14px;
   background: rgba(30, 36, 44, 0.94);
   border: 1px solid var(--line);
@@ -66,6 +67,15 @@ canvas.map {
 
 .panel [hidden] {
   display: none;
+}
+/* What the player can do there stays in view; what there is to read scrolls above it. */
+.panel-body {
+  flex: 0 1 auto;
+  min-height: 60px;
+  overflow-y: auto;
+}
+.panel > :not(.panel-body) {
+  flex: none;
 }
 .division-controls {
   display: flex;
@@ -292,6 +302,15 @@ dd.rail-cut {
   border-color: var(--danger);
 }
 
+.toast.link {
+  pointer-events: auto;
+  cursor: pointer;
+  border-color: var(--accent);
+}
+.toast.link:hover {
+  background: var(--panel-2);
+}
+
 .toast.leaving {
   opacity: 0;
 }
@@ -485,8 +504,16 @@ input {
     column-gap: 6px;
   }
   .brand,
-  .topbar .label:not(.economy .label) {
+  .topbar .label:not(.economy .label, .remaining .label) {
     display: none;
+  }
+}
+@media (max-width: 1420px) {
+  .conn.open {
+    font-size: 0; /* the dot says it */
+  }
+  .me span:not(.swatch) {
+    display: none; /* the own name among the players has the same colour */
   }
 }
 
@@ -505,6 +532,25 @@ input {
 
 .clock.paused {
   color: var(--accent);
+}
+
+.remaining[hidden] {
+  display: none;
+}
+
+.remaining {
+  display: flex;
+  gap: 6px;
+}
+
+.remaining .value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.remaining .value.short,
+.economy .value.dry {
+  color: #ff8a55;
 }
 
 .economy {
@@ -603,8 +649,12 @@ input {
   color: #ff8a7d;
 }
 
-.leave {
+.leave,
+.surrender {
   font-size: 12px;
+}
+.surrender[hidden] {
+  display: none;
 }
 
 /* ---- Overlays on the map ---- */
@@ -646,6 +696,108 @@ input {
   display: grid;
   place-items: center;
   background: rgba(12, 15, 19, 0.55);
+}
+
+/* A question before something that cannot be taken back */
+.confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 15, 19, 0.55);
+}
+.confirm[hidden],
+.result[hidden],
+.result [hidden] {
+  display: none;
+}
+.confirm-card,
+.result {
+  padding: 18px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+.confirm-card {
+  width: min(400px, calc(100% - 32px));
+}
+.confirm-card h2,
+.result h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.confirm-card p {
+  margin: 0 0 16px;
+  word-break: keep-all;
+}
+.confirm-buttons,
+.result-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+/* The end of a match. The map around it can still be moved and read. */
+.result {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  width: min(440px, calc(100% - 32px));
+}
+.result h2 {
+  font-size: 26px;
+  text-align: center;
+}
+.result[data-verdict="won"] h2 {
+  color: var(--accent);
+}
+.result[data-verdict="lost"] h2 {
+  color: #ff8a80;
+}
+.result .why {
+  text-align: center;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.result table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 14px;
+}
+.result th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+.result th:first-child {
+  text-align: left;
+}
+.result td {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.result td .swatch {
+  margin-right: 8px;
+}
+.result td .tag {
+  margin-left: 6px;
+}
+.result td.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.result tr.winner td {
+  font-weight: 700;
 }
 
 .lobby-card {
@@ -725,22 +877,29 @@ input {
 }
 .build-tools {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 5px;
 }
 .works .build-tool {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1px;
-  padding: 5px 2px;
+  padding: 3px 2px;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.25;
 }
-.build-tool .cost {
+.build-tool .cost,
+.build-tool .worth {
   font-size: 11px;
   font-weight: 400;
   color: var(--muted);
+}
+.build-tool .worth {
+  color: #a9d3a2;
+}
+.build-tool .worth.late {
+  color: #ff9d70;
 }
 .build-tool[aria-pressed="true"],
 .build-tool[aria-pressed="true"]:hover,
@@ -750,8 +909,20 @@ input {
   border-color: var(--accent);
   color: #1b1d21;
 }
-.build-tool[aria-pressed="true"] .cost {
+.build-tool[aria-pressed="true"] :is(.cost, .worth, .worth.late) {
   color: #1b1d21;
+}
+.claim-received {
+  color: #a9d3a2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.claim-received.nothing {
+  color: var(--muted);
+}
+.raise-elsewhere {
+  margin: 0;
+  font-size: 12px;
 }
 .order-head {
   display: flex;
@@ -779,10 +950,10 @@ input {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 .claim {
-  padding: 3px 5px;
+  padding: 1px 5px;
   background: var(--panel-2);
   border-radius: 5px;
 }
@@ -1075,6 +1246,11 @@ input {
   background: #621f23;
   color: #fff;
   border-left: 4px solid #ff766f;
+}
+.hint.costly {
+  background: #5a3a12;
+  color: #fff;
+  border-left: 4px solid #ffb04d;
 }
 canvas.map.drawing {
   cursor: crosshair;

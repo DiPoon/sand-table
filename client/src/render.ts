@@ -66,6 +66,9 @@ const FRONT_WIDTH = 3;
 const ZONE_WIDTH = 2;
 
 // Railways on the economy map, by what the player can do with them.
+/** The hubs that can raise a division, while the player chooses one. */
+const OFFERED = "#8dff7a";
+const FACTORY = "#3d3a52";
 /** Work in progress on the economy map. */
 const BUILDING = "#ff9d1f";
 const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae" };
@@ -233,6 +236,8 @@ export interface Highlight {
   stroke: { mission: Mission | null; invalid: boolean; index: number } | null;
   /** What the building tool would build on: provinces, or the route of a railway. */
   site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
+  /** The hubs to choose from for a new division. */
+  offered: readonly number[];
 }
 
 /** What is under a screen point: a division counter, or the "+N" box of a crowded province. */
@@ -474,6 +479,7 @@ export class Renderer {
       this.drawFacilities(store, cam);
       this.drawWorks(store, cam);
     }
+    if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
   }
@@ -1340,7 +1346,16 @@ export class Renderer {
       const { top, h, middle } = facilityRow(cell, halted);
       const y = s.y + top;
       const stock = p.hub > 0 && !!p.own;
-      const { bar, factory } = facilityLayout(cell, stock, p.factory);
+      const { bar, factory, dot } = facilityLayout(cell, stock, p.factory);
+      if (dot) {
+        c.fillStyle = halted ? "#b9b2a6" : FACTORY;
+        c.strokeStyle = "#ffffff";
+        c.lineWidth = 1;
+        c.beginPath();
+        c.rect(s.x + dot.x - dot.r, s.y + middle + dot.y - dot.r, 2 * dot.r, 2 * dot.r);
+        c.fill();
+        c.stroke();
+      }
       if (factory) this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, halted);
       if (!bar) return;
       const [x, w] = [s.x + bar.left, bar.right - bar.left];
@@ -1348,10 +1363,12 @@ export class Renderer {
       const share = most > 0 ? Math.max(0, Math.min(1, p.own!.stock / most)) : 0;
       c.fillStyle = "#14181d";
       c.fillRect(x - 1.5, y - 1.5, w + 3, h + 3);
-      c.fillStyle = "#59616b";
+      // A hub below a tenth is orange all over: a sliver of it would not show.
+      const low = !halted && share < 0.1;
+      c.fillStyle = low ? "#e2571e" : "#59616b";
       c.fillRect(x, y, w, h);
-      c.fillStyle = halted ? "#9aa3ad" : share < 0.1 ? "#e2571e" : "#f0c14b";
-      c.fillRect(x, y, w * share, h);
+      c.fillStyle = halted ? "#9aa3ad" : "#f0c14b";
+      if (!low) c.fillRect(x, y, w * share, h);
       if (halted) {
         c.strokeStyle = RAIL_COLORS.cut;
         c.lineWidth = 2.5;
@@ -1386,7 +1403,7 @@ export class Renderer {
     c.lineTo(x + r, y);
     c.lineTo(x + r, y + r);
     c.closePath();
-    c.fillStyle = halted ? "#b9b2a6" : "#3d3a52";
+    c.fillStyle = halted ? "#b9b2a6" : FACTORY;
     c.fill();
     c.lineWidth = 2 * ICON_LINE;
     c.strokeStyle = "#ffffff";

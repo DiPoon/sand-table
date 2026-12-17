@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import {
-  BAR_FRAME, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, MIN_BAR, NUMBER_CELL, NUMBER_GAP, numberWidth,
+  BAR_FRAME, DOT_CELL, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, MIN_BAR, NUMBER_CELL, NUMBER_GAP, numberWidth,
 } from "./layout";
 
 const LEVELS = [0, 1, 9, 10];
@@ -68,4 +68,21 @@ test("a level shows from some zoom on, without flickering", () => {
   expect(from(true, 10)).toBeLessThan(60); // two digits next to a stock need a little more
   expect(numberWidth(10, 10)).toBeGreaterThanOrEqual(width(10, 10));
   expect(facilityLayout(FACTORY_CELL - 1, true, 3).factory).toBeUndefined();
+});
+
+test("a small cell shows a mark for the factory, inside it and off the stock bar", () => {
+  for (let cell = DOT_CELL; cell < FACTORY_CELL; cell += 0.1) {
+    for (const stock of [true, false]) {
+      const { dot, factory } = facilityLayout(cell, stock, 3);
+      const at = `cell ${cell}, stock ${stock}`;
+      expect(factory, at).toBeUndefined();
+      expect(Math.abs(dot!.x) + dot!.r, at).toBeLessThan(cell / 2);
+      const { middle, h } = facilityRow(cell, false);
+      expect(middle + dot!.y + dot!.r, at).toBeLessThan(cell / 2);
+      if (stock) expect(dot!.y + dot!.r, at).toBeLessThan(-h / 2 - 1.5);
+      expect(facilityLayout(cell, stock, 0).dot, at).toBeUndefined();
+    }
+  }
+  expect(facilityLayout(FACTORY_CELL, true, 3).dot).toBeUndefined();
+  expect(facilityLayout(DOT_CELL - 1, false, 3).dot).toBeUndefined();
 });

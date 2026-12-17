@@ -8,9 +8,12 @@ import { defineConfig } from "@playwright/test";
 // the economy, and the generated map
 // on 8097 for the drawing tools, and the sample map on 8098 for divisions that
 // fight inside the province they attack, and the lifeline map on 8099 for corps, on 8100 for building
-// and on 8101 for what the player holds down while the match runs), so run `make build` first. Set SANDTABLE_URL to
+// and on 8101 for what the player holds down while the match runs, and the symmetric map on 8102
+// for a whole match and 8103 for what the game tells the player), so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
+/** A whole match in half a minute: the last speed ticks fifty times a second. */
+const FAST = "1000,500,250,100,20";
 
 export default defineConfig({
   testDir: "e2e",
@@ -30,7 +33,8 @@ export default defineConfig({
   // each), the generated map on 8097 for the
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
-  // building and new divisions (building.spec.ts), and on 8101 (live.spec.ts).
+  // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
+  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts).
   webServer: external
     ? undefined
     : [
@@ -44,9 +48,11 @@ export default defineConfig({
         ["lifeline", 8099],
         ["lifeline", 8100],
         ["lifeline", 8101],
-      ].map(([scenario, port]) => ({
+        ["duel", 8102, FAST],
+        ["duel", 8103, FAST],
+      ].map(([scenario, port, speeds]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
-        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}`,
+        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",
         url: `http://127.0.0.1:${port}/api/match?id=default`,
         reuseExistingServer: false,

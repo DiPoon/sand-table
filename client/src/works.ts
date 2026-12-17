@@ -6,7 +6,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import type { Claimant, Store, Work } from "./store";
 
-export type BuildTool = "factory" | "hub" | "rail";
+export type BuildTool = "factory" | "hub" | "rail" | "raise";
 
 export type WorksCommand =
   | { case: "build"; value: { facility: Facility; provinces: number[]; level: number } }
@@ -49,6 +49,10 @@ export interface Job {
 export interface Row {
   who: Claimant;
   jobs: Job[];
+  /** Products that went here in the last tick. */
+  received: number;
+  /** Whether anything here could take products. */
+  wanting: boolean;
 }
 
 interface Pending {
@@ -240,20 +244,23 @@ export class Works {
   }
 
   /** What one more level of a facility in these provinces takes: a command for each goal, and the cost. */
-  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number } {
+  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number; gain: number } {
     const goals = new Map<number, number[]>();
     let cost = 0;
     let sites = 0;
+    let gain = 0; // in what arrives at the hubs each tick
+    const output = (level: number) => this.#store.static!.economy.factoryOutput[level - 1] ?? 0;
     for (const p of new Set(provinces)) {
       const goal = this.goal(kind, p) + 1;
       if (!this.ours(p) || goal > this.costs(kind).length) continue;
       goals.set(goal, [...(goals.get(goal) ?? []), p]);
       cost += this.next(kind, p, 0, goal - 1);
       sites++;
+      if (kind === WorkKind.FACTORY) gain += ((output(goal) - output(goal - 1)) * (this.#store.provinces[p].own?.gathering ?? 0)) / 1000;
     }
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
     const cmds = [...goals].map(([level, provinces]): WorksCommand => ({ case: "build", value: { facility, provinces, level } }));
-    return { cmds, cost, sites };
+    return { cmds, cost, sites, gain };
   }
 
   /**
@@ -326,9 +333,53 @@ export class Works {
           }
         }
       }
-      rows.push({ who, jobs: this.jobs(here) });
+      rows.push({ who, jobs: this.jobs(here), received: 0, wanting: false });
     }
+    this.share(rows);
     return rows;
+  }
+
+  /** Adds up what went to each row: to its jobs, or to the divisions supplied in its place. */
+  private share(rows: Row[]) {
+    const { divisions, provinces, static: st } = this.#store;
+    const rowOf = (kind: ClaimantKind, id: number) => rows.find((r) => r.who.kind === kind && r.who.id === id);
+    for (const d of divisions) {
+      if (!d.own) continue;
+      const fighting = provinces[d.province]?.inBattle && !d.retreating;
+      const row = rowOf(ClaimantKind.DIVISION, d.id) ?? (d.army ? rowOf(ClaimantKind.ARMY, d.army) : undefined) ??
+        rowOf(fighting ? ClaimantKind.FIGHTING : ClaimantKind.RESTING, 0);
+      if (!row) continue;
+      row.received += d.received;
+      row.wanting ||= d.received > 0 || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
+    }
+    for (const row of rows) {
+      for (const job of row.jobs) {
+        row.received += job.received;
+        row.wanting ||= job.works.some((w) => !w.paused);
+      }
+    }
+  }
+
+  /** What a facility of the first level is worth, and what it takes: for the tools. */
+  worth() {
+    const { economy, unitTypes } = this.#store.static!;
+    return {
+      factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0 },
+      hub: { cost: economy.hubCost[0] ?? 0, storage: economy.hubStorage[0] ?? 0, throughput: economy.hubThroughput[0] ?? 0 },
+      rail: { cost: economy.railCost[0] ?? 0, capacity: economy.railCapacity[0] ?? 0 },
+      raise: { cost: Math.min(...unitTypes.map((u) => u.raiseCost)) },
+    };
+  }
+
+  /** Whether what makes back its cost in so many ticks does so before the time is up. */
+  inTime(payback: number): boolean {
+    const { static: st, tick } = this.#store;
+    return !st?.timeLimit || payback <= st.timeLimit - tick;
+  }
+
+  /** The player's hubs where divisions can be raised now. */
+  raisingHubs(): number[] {
+    return this.#store.provinces.flatMap((p, id) => (p.own && p.hub > 0 && !p.inBattle ? [id] : []));
   }
 
   /** Works as jobs: alike railways that touch are one, the others stand alone. */

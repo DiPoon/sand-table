@@ -21,13 +21,16 @@ import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../
 import { type Army, type Change, type Mission, type StaticInfo, Store, type Task } from "../store";
 import { S } from "../strings";
 import { ArmyBar } from "./armies";
+import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
 import { InfoPanel } from "./panel";
+import { ResultCard } from "./result";
 import { Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
-import { provinceName, WorksPanel } from "./works";
-import type { BuildTool, WorksCommand } from "../works";
+import { ids, jobName, provinceName, WorksPanel } from "./works";
+import { bundle, type Happening, Watch } from "../notices";
+import type { BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
@@ -50,6 +53,9 @@ interface SiteStroke {
   from: Point | null; // where the button went down, until the pointer has moved far enough to draw: a hand that slips is clicking
 }
 
+/** What happens within this time is told in one notice. */
+const NOTICE_MS = 400;
+
 const SLIP = 6; // px a press with a building tool may move and still be a click
 
 export class Game {
@@ -64,6 +70,12 @@ export class Game {
   private readonly panel: InfoPanel;
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
+  private readonly result: ResultCard;
+  private readonly confirm: Confirm;
+  private readonly watch = new Watch();
+  /** What happened since the last notice. */
+  private news: Happening[] = [];
+  private telling: ReturnType<typeof setTimeout> | null = null;
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
   private readonly banner: HTMLElement;
@@ -79,6 +91,7 @@ export class Game {
     pending: [],
     rings: new Set(),
     site: null,
+    offered: [],
     mode: "political",
     armies: [],
     army: 0,
@@ -111,6 +124,8 @@ export class Game {
   /** The building tool in hand, on the economy map. */
   buildTool: BuildTool | null = null;
   private site: SiteStroke | null = null;
+  /** The corps that was selected when the player turned to raising divisions: they join it. */
+  private raiseInto = 0;
   /** Where the railway being laid out by clicks starts. */
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
@@ -124,6 +139,7 @@ export class Game {
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
+      surrender: () => this.askSurrender(),
       leave: () => {
         this.session.stop();
         clearSession(sessionStorage);
@@ -178,11 +194,14 @@ export class Game {
     this.works = new WorksPanel(wrap, {
       tool: (tool) => this.setBuildTool(tool),
       send: (cmds) => this.sendWorks(cmds),
+      cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
     });
     this.setMode("political");
     this.toasts = new Toasts(wrap);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
+    this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
+    this.confirm = new Confirm(wrap);
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
@@ -238,7 +257,11 @@ export class Game {
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.resetStroke();
+        if (this.store.tick < this.lastTick) this.startOver();
+        this.watch.reset();
       }
+      this.lastTick = this.store.tick;
+      this.tell(this.watch.observe(this.store));
       this.syncPending();
       this.control = this.store.provinces.map((p) => p.controller);
       this.followUp();
@@ -251,6 +274,47 @@ export class Game {
     this.requestDraw();
   }
 
+  private lastTick = 0;
+
+  /** The host opened a new match: nothing the player had in hand belongs to it. */
+  private startOver() {
+    this.setBuildTool(null);
+    this.clearSelection();
+    this.confirm.close();
+    this.queued.clear();
+    this.alerts.clear();
+    this.news = [];
+    this.toasts.show(S.end.newMatch);
+  }
+
+  private askSurrender() {
+    this.confirm.ask(S.surrenderAsk, S.surrenderText, S.surrenderYes, () => {
+      if (!this.session.command({ case: "surrender", value: {} })) this.toasts.show(S.conn.closed, "error");
+      else if (this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
+    });
+  }
+
+  // ---- What happened on its own ----
+
+  private tell(news: Happening[]) {
+    this.news.push(...news);
+    if (!this.news.length || this.telling) return;
+    this.telling = setTimeout(() => {
+      this.telling = null;
+      if (!this.news.length) return;
+      const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
+      const economy = this.news.some((n) => n.kind !== "raised");
+      this.news = [];
+      this.toasts.show(text, "info", 7000, {
+        hint: S.notice.go,
+        go: () => {
+          if (economy) this.setMode("economy");
+          if (province !== undefined) this.showProvince(province);
+        },
+      });
+    }, NOTICE_MS);
+  }
+
   // ---- Building ----
 
   private updateWorks() {
@@ -258,6 +322,7 @@ export class Game {
   }
 
   setBuildTool(tool: BuildTool | null) {
+    if (tool === "raise") this.raiseInto = this.store.army(this.army)?.field === false ? this.army : 0;
     this.buildTool = tool;
     this.site = null;
     this.railFrom = -1;
@@ -269,6 +334,13 @@ export class Game {
     this.canvas.classList.toggle("drawing", tool !== null);
     this.updateWorks();
     this.showPreview();
+  }
+
+  /** What was spent on a division is lost with it: that is worth a question. A facility keeps it. */
+  private cancelJob(job: Job) {
+    const cancel = () => this.sendWorks([{ case: "cancelWorks", value: { workIds: ids(job) } }]);
+    if (job.works[0].kind !== WorkKind.RAISE || job.done < 1) return cancel();
+    this.confirm.ask(S.work.cancelRaiseAsk, S.work.cancelRaiseText(jobName(this.store, job), whole(job.done)), S.work.cancelRaiseYes, cancel);
   }
 
   private sendWorks(cmds: WorksCommand[]) {
@@ -333,6 +405,15 @@ export class Game {
     const { cells: site, shift } = this.site;
     this.site = null;
     const { building } = this.store;
+    if (this.buildTool === "raise") {
+      const at = site.at(-1)!;
+      if (!building.raisingHubs().includes(at)) return this.warn(S.work.raiseElsewhere);
+      this.panel.raiseInto(this.raiseInto);
+      this.setBuildTool(null);
+      this.hl.province = at;
+      this.updatePanel();
+      return;
+    }
     if (this.buildTool !== "rail") {
       const { cmds } = building.extend(this.buildKind(), site);
       if (cmds.length) this.sendWorks(cmds);
@@ -363,24 +444,33 @@ export class Game {
   }
 
   /** What the building tool would do where the pointer is. */
-  private buildPreview(): { text: string; invalid: boolean } {
+  private buildPreview(): { text: string; invalid: boolean; costly?: boolean } {
     const { building } = this.store;
     const tool = this.buildTool!;
     const at = this.hl.hover;
     const site = this.site?.cells ?? (at >= 0 ? [at] : []);
     const name = (p: number) => provinceName(this.store, p);
     this.hl.site = null;
+    if (tool === "raise") {
+      const last = site.at(-1) ?? -1;
+      const hub = this.hl.offered.includes(last);
+      if (last >= 0) this.hl.site = { cells: [last], route: [], invalid: !hub };
+      return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? S.work.raiseElsewhere : S.work.toolHint.raise, invalid: last >= 0 && !hub };
+    }
+    // A long stroke can cost more than the player meant to give.
+    const costly = (cost: number) => site.length > 1 && cost > this.store.stockpile().stock / 2;
     if (!site.length || site[0] < 0) {
       return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
     }
     if (tool !== "rail") {
-      const { cmds, cost, sites } = building.extend(this.buildKind(), site);
+      const { cmds, cost, sites, gain } = building.extend(this.buildKind(), site);
       const what = tool === "factory" ? S.factory : S.supplyHub;
       this.hl.site = { cells: site, route: [], invalid: !cmds.length };
       if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
-      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)), invalid: false };
+      const worth = tool === "factory" ? ` · ${this.worth(cost, gain)}` : "";
+      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth, invalid: false, costly: costly(cost) };
       const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
-      return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)), invalid: false };
+      return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)) + worth, invalid: false };
     }
     const drawn = site.length > 1;
     if (!drawn && this.railFrom < 0) {
@@ -391,9 +481,17 @@ export class Game {
     const route = building.route(drawn ? site : [this.railFrom, ...site]);
     const laid = route && building.railway(route);
     this.hl.site = { cells: route ? [] : site, route: route ?? [], invalid: !laid };
-    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false };
+    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false, costly: costly(laid.cost) };
     if (route && route.length < 2) return { text: S.work.railFrom(name(route[0])), invalid: false };
     return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
+  }
+
+  /** What factories of this cost add, and when they have made it back. */
+  private worth(cost: number, gain: number): string {
+    if (gain <= 0) return S.work.unreached;
+    const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+    const late = this.store.building.inTime(cost / gain) ? "" : ` (${S.work.late})`;
+    return `${S.work.output(rounded)} · ${S.work.payback(cost / gain)}${late}`;
   }
 
   // ---- Army orders ----
@@ -760,9 +858,11 @@ export class Game {
     let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
       : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
     let invalid = false;
+    let costly = false;
     this.hl.stroke = null;
     this.hl.site = null;
-    if (this.buildTool) ({ text, invalid } = this.buildPreview());
+    this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
+    if (this.buildTool) ({ text, invalid, costly = false } = this.buildPreview());
     if (this.tool && army && (hover >= 0 || this.stroke)) {
       if (this.tool === "sector") {
         const mission = army.queue[0];
@@ -789,6 +889,7 @@ export class Game {
       }
     }
     this.hint.classList.toggle("invalid", invalid);
+    this.hint.classList.toggle("costly", costly);
     if (this.hint.textContent !== text) this.hint.textContent = text;
     this.requestDraw();
   }
@@ -803,6 +904,7 @@ export class Game {
   private updateChrome() {
     this.topbar.update(this.store, this.conn);
     this.lobby.update(this.store);
+    this.result.update(this.store);
     this.banner.hidden = !this.lost;
   }
 
@@ -1109,6 +1211,7 @@ export class Game {
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.blink) clearTimeout(this.blink);
+    if (this.telling) clearTimeout(this.telling);
     this.root.remove();
     const w = window as unknown as { sandtable?: unknown };
     if (w.sandtable === this) delete w.sandtable;

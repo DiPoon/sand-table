@@ -9,7 +9,7 @@ import { el, swatch } from "./dom";
 /** GET /api/match, see docs/protocol.md. */
 export interface MatchInfo {
   id: string;
-  phase: "LOBBY" | "RUNNING" | string;
+  phase: "LOBBY" | "RUNNING" | "ENDED" | string;
   tick: number;
   factions: { key: string; name: string; taken: boolean; player?: string }[];
 }
@@ -96,7 +96,7 @@ export class JoinScreen {
 
   private render() {
     const info = this.info!;
-    const phase = info.phase === "LOBBY" ? MatchPhase.LOBBY : info.phase === "RUNNING" ? MatchPhase.RUNNING : MatchPhase.UNSPECIFIED;
+    const phase = MatchPhase[info.phase as keyof typeof MatchPhase] ?? MatchPhase.UNSPECIFIED;
     this.status.classList.remove("error");
     this.status.textContent = S.matchLine(info.id, S.phase[phase], info.tick);
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";

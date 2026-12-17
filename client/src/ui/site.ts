@@ -26,6 +26,9 @@ export class SiteControls {
   private readonly army: HTMLSelectElement;
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
+  private readonly elsewhere: HTMLElement;
+  /** The corps to choose first, the next time the list shows. */
+  private wanted = 0;
 
   constructor(parent: HTMLElement, private readonly send: (cmds: WorksCommand[]) => void) {
     this.root = el("div", "site-controls", parent);
@@ -57,6 +60,12 @@ export class SiteControls {
     options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
     this.raise = button(this.form, "raise-button");
     this.raise.textContent = S.work.raiseButton;
+    this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
+  }
+
+  /** Offers this corps first for the next division. */
+  raiseInto(corps: number) {
+    this.wanted = corps;
   }
 
   update(store: Store, province: number) {
@@ -77,12 +86,17 @@ export class SiteControls {
       b.onclick = () => this.send(building.extend(kinds[key], [province]).cmds);
     }
     this.form.hidden = view.hub <= 0;
+    this.elsewhere.hidden = !this.form.hidden;
     if (this.form.hidden) return;
     options(this.type, st.unitTypes
       .map((u, i): [string, string, number] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost)), i])
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
     options(this.army, [["0", S.independentDivision], ...store.corps().map((a, i): [string, string] => [String(a.id), S.corpsOption(i + 1, a.name)])]);
+    if (this.wanted) {
+      this.army.value = String(this.wanted);
+      this.wanted = 0;
+    }
     this.raise.disabled = view.inBattle;
     this.raise.title = view.inBattle ? S.work.halted : S.work.raiseHint;
     this.raise.onclick = () => {

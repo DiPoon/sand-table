@@ -247,9 +247,9 @@ test.describe("stocks and railways", () => {
       expect(after.stock - before.stock).toBeCloseTo(40 * ticks, 1); // the factories of c01 and b01, and nobody spends
       expect(after.storage).toBe(12_000);
       await expect(a.locator(".topbar .stockpile")).toContainText("/ 12,000");
-      await expect(a.locator(".topbar .gathered")).toContainText("+40/틱");
+      await expect(a.locator(".topbar .gathered")).toContainText("+40/시간");
       await openProvince(a, "c01");
-      await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 틱당 20");
+      await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 시간당 20");
       await expect(row(a, "보급 허브")).toHaveText("레벨 5");
       await expect(row(a, "재고")).toContainText("/ 10,000");
       const texts = await drawnTexts(a);

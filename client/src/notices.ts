@@ -1,0 +1,92 @@
+// What happens on its own and the player should hear of: a division is ready,
+// a facility is built, the stocks have run dry. Compares each view with the
+// one before. Knows the store, not the DOM.
+
+import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import type { Store } from "./store";
+import { S } from "./strings";
+
+export type Happening =
+  | { kind: "raised"; name: string; province: number }
+  | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
+  | { kind: "empty" };
+
+/** Stocks at or below this share of what the hubs hold count as run dry. */
+export const DRY = 0.01;
+/** They have to come back to this share before running dry is news again. */
+export const REFILLED = 0.1;
+
+export function runDry(store: Store): boolean {
+  const { stock, storage } = store.stockpile();
+  return storage > 0 && stock <= storage * DRY;
+}
+
+interface Seen {
+  divisions: Set<number>;
+  facilities: { own: boolean; factory: number; hub: number }[];
+  rails: Map<string, number>;
+}
+
+export class Watch {
+  private seen: Seen | null = null;
+  private dry = true;
+
+  /** Starts over from a view that is not the next one: what it shows is no news. */
+  reset() {
+    this.seen = null;
+  }
+
+  observe(store: Store): Happening[] {
+    const last = this.seen;
+    const { stock, storage } = store.stockpile();
+    this.seen = {
+      divisions: new Set(store.divisions.filter((d) => d.own).map((d) => d.id)),
+      facilities: store.provinces.map((p) => ({ own: !!p.own, factory: p.factory, hub: p.hub })),
+      rails: new Map(store.rails.filter((r) => r.work !== undefined).map((r) => [`${r.a}-${r.b}`, r.level])),
+    };
+    if (!last) {
+      this.dry = stock < storage * REFILLED;
+      return [];
+    }
+    const news: Happening[] = [];
+    for (const d of store.divisions) {
+      if (d.own && !last.divisions.has(d.id)) news.push({ kind: "raised", name: d.name, province: d.province });
+    }
+    this.seen.facilities.forEach((now, province) => {
+      const before = last.facilities[province];
+      // A captured facility is no new one.
+      if (!now.own || !before?.own) return;
+      if (now.factory > before.factory) news.push({ kind: "built", facility: WorkKind.FACTORY, level: now.factory, province });
+      if (now.hub > before.hub) news.push({ kind: "built", facility: WorkKind.HUB, level: now.hub, province });
+    });
+    for (const r of store.rails) {
+      const before = last.rails.get(`${r.a}-${r.b}`);
+      // A first level shows as 0 while it is under construction.
+      if (r.work !== undefined && before !== undefined && r.level > before) {
+        news.push({ kind: "built", facility: WorkKind.RAIL, level: r.level, province: r.a });
+      }
+    }
+    if (!this.dry && runDry(store)) {
+      this.dry = true;
+      news.push({ kind: "empty" });
+    } else if (stock >= storage * REFILLED) this.dry = false;
+    return news;
+  }
+}
+
+/** One line for everything that came together, and where it leads: the first place. */
+export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; province?: number } {
+  const raised = news.filter((n) => n.kind === "raised");
+  const built = news.filter((n) => n.kind === "built");
+  const rails = built.filter((b) => b.facility === WorkKind.RAIL);
+  const sites = built.filter((b) => b.facility !== WorkKind.RAIL);
+  const parts: string[] = [];
+  if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
+  if (sites.length === 1) {
+    const [{ facility, province, level }] = sites;
+    parts.push(S.notice.built(facility === WorkKind.HUB ? S.supplyHub : S.factory, nameOf(province), level));
+  } else if (sites.length) parts.push(S.notice.builtMany(sites.length));
+  if (rails.length) parts.push(S.notice.builtRails(rails.length));
+  if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
+  return { text: parts.join(" · "), province: (raised[0] ?? sites[0] ?? rails[0])?.province };
+}

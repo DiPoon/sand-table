@@ -11,11 +11,13 @@ import { el, whole } from "./dom";
 export interface WorksActions {
   tool(tool: BuildTool | null): void;
   send(cmds: WorksCommand[]): void;
+  /** Stop a job for good. What was spent on a division is lost, so the player is asked. */
+  cancel(job: Job): void;
   /** Show where a work is. */
   show(province: number): void;
 }
 
-const TOOLS: BuildTool[] = ["factory", "hub", "rail"];
+const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise"];
 
 /** Keeps one element per key in a parent, in the order of the items. */
 class Keyed<T> {
@@ -92,7 +94,7 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   return { text: rate || S.work.starting, urgent: false };
 }
 
-const ids = (job: Job) => job.works.map((w) => w.id);
+export const ids = (job: Job) => job.works.map((w) => w.id);
 
 export class WorksPanel {
   readonly root: HTMLElement;
@@ -115,6 +117,7 @@ export class WorksPanel {
       b.dataset.build = tool;
       el("span", "", b, S.work.tool[tool]);
       el("small", "cost", b);
+      el("small", "worth", b);
       b.onclick = () => actions.tool(b.getAttribute("aria-pressed") === "true" ? null : tool);
       this.tools.set(tool, b);
     }
@@ -144,6 +147,7 @@ export class WorksPanel {
     const head = el("div", "claim-head", li);
     const number = el("span", "ordinal", head);
     const name = el("span", "claim-name", head);
+    const received = el("span", "claim-received", head);
     const up = button(head, "up", "▲", S.work.up);
     const down = button(head, "down", "▼", S.work.down);
     const reset = button(head, "unpin", S.work.unpin, S.work.unpinHint);
@@ -154,6 +158,8 @@ export class WorksPanel {
       li.classList.toggle("pinned", single);
       setText(number, String(index + 1));
       setText(name, this.claimName(row));
+      setText(received, row.wanting ? S.perTick("+", whole(row.received)) : "");
+      received.classList.toggle("nothing", row.received <= 0);
       up.disabled = index === 0;
       down.disabled = index === this.shown.length - 1;
       up.onclick = () => this.move(row, this.shown[index - 1]?.who);
@@ -200,7 +206,7 @@ export class WorksPanel {
       const cancelHint = kind === WorkKind.RAISE ? S.work.cancelRaise : S.work.cancelBuild;
       cancel.title = pending ? S.work.notYet : cancelHint;
       cancel.setAttribute("aria-label", cancelHint);
-      cancel.onclick = () => this.actions.send([{ case: "cancelWorks", value: { workIds: ids(job) } }]);
+      cancel.onclick = () => this.actions.cancel(job);
     };
     return { element: li, update };
   }
@@ -228,11 +234,22 @@ export class WorksPanel {
     this.store = store;
     this.root.hidden = !visible || !store.joined;
     if (this.root.hidden) return;
-    const { economy } = store.static!;
-    const costs = { factory: economy.factoryCost, hub: economy.hubCost, rail: economy.railCost };
+    const worth = store.building.worth();
+    const payback = worth.factory.cost / worth.factory.output;
+    const late = !store.building.inTime(payback);
+    const gains: Record<BuildTool, string> = {
+      factory: `${S.work.output(whole(worth.factory.output))} · ${S.work.payback(payback)}`,
+      hub: S.work.storage(whole(worth.hub.storage), whole(worth.hub.throughput)),
+      rail: S.work.capacity(whole(worth.rail.capacity)),
+      raise: S.work.fresh,
+    };
     for (const [key, b] of this.tools) {
       b.setAttribute("aria-pressed", String(tool === key));
-      setText(b.querySelector("small")!, S.work.cost[key](whole(costs[key][0] ?? 0)));
+      setText(b.querySelector(".cost")!, S.work.cost[key](whole(worth[key].cost)));
+      const gain = b.querySelector<HTMLElement>(".worth")!;
+      setText(gain, gains[key]);
+      gain.classList.toggle("late", key === "factory" && late);
+      if (key === "factory") b.title = late ? `${S.work.toolHint[key]} ${S.work.lateHint}` : S.work.toolHint[key];
     }
     const automatic = store.building.isAutomatic();
     this.automatic.hidden = automatic;

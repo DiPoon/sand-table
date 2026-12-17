@@ -22,9 +22,12 @@ export interface FacilityLayout {
   /** The stock bar, without its frame. */
   bar?: Span;
   factory?: Factory;
+  /** A small square in place of the factory, where the icon would not read. */
+  dot?: { x: number; y: number; r: number };
 }
 
-/** Smallest cell with factories, and with the numbers of the row. */
+/** Smallest cell with a mark for a factory, with its icon, and with the numbers of the row. */
+export const DOT_CELL = 12;
 export const FACTORY_CELL = 32;
 export const NUMBER_CELL = 52;
 export const MIN_BAR = 12;
@@ -45,8 +48,9 @@ export const numberWidth = (level: number, font: number) => String(level).length
 export function facilityLayout(cell: number, stock: boolean, level: number): FacilityLayout {
   const half = cell / 2;
   if (level <= 0 || cell < FACTORY_CELL) {
+    const dot = level > 0 && cell >= DOT_CELL ? { dot: dotFor(cell, stock) } : {};
     const w = Math.max(16, Math.min(64, cell * 0.6));
-    return stock ? { bar: { left: -w / 2, right: w / 2 } } : {};
+    return stock ? { bar: { left: -w / 2, right: w / 2 }, ...dot } : dot;
   }
   const r = Math.max(4, Math.min(8, cell * 0.09));
   const font = Math.max(9, Math.floor(r * 1.7)); // rounded up, it could outgrow the cell for a moment
@@ -62,6 +66,13 @@ export function facilityLayout(cell: number, stock: boolean, level: number): Fac
   const bar = { left, right: left + w };
   const x = Math.max(cell * 0.13, bar.right + BAR_FRAME + ICON_LINE + r);
   return { bar, factory: { x, r, font, numbered: cell >= NUMBER_CELL && x + number <= half } };
+}
+
+/** The mark of a factory on a small cell: below the middle, or on top of the stock bar. `y` is from the middle of the row. */
+function dotFor(cell: number, stock: boolean) {
+  const r = Math.max(2, Math.min(4, cell * 0.12));
+  const { h, middle } = facilityRow(cell, false);
+  return { x: 0, y: stock ? -(h / 2 + r + 2.5) : cell * 0.25 - middle, r };
 }
 
 /** The stock bar from the site down: its top and height. The factory is centred on it. A battle takes two rows of counters. */

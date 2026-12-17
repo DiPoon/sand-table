@@ -2,23 +2,30 @@
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
+import { runDry } from "../notices";
 import { factionColor } from "../render";
 import type { Store } from "../store";
-import { clock, S } from "../strings";
+import { clock, S, span } from "../strings";
 import { el, swatch, whole } from "./dom";
 
 export interface TopBarActions {
   setPause(paused: boolean): void;
   setSpeed(speed: number): void;
+  surrender(): void;
   leave(): void;
 }
 
 export const SPEEDS = [1, 2, 3, 4, 5];
 
+/** The remaining time stands out for the last five days. */
+const LAST_DAYS = 5 * 24;
+
 export class TopBar {
   readonly root: HTMLElement;
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
+  private readonly remaining: HTMLElement;
+  private readonly surrender: HTMLButtonElement;
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
   private readonly gathered: HTMLElement;
@@ -34,6 +41,10 @@ export class TopBar {
     el("span", "brand", this.root, S.appTitle);
     this.me = el("span", "me", this.root);
     this.clock = el("span", "clock", this.root);
+    const remaining = el("span", "remaining", this.root);
+    remaining.title = S.remainingHint;
+    el("span", "label", remaining, S.remaining);
+    this.remaining = el("span", "value", remaining);
     this.economy = el("span", "economy", this.root);
     const item = (cls: string, label: string) => {
       const box = el("span", cls, this.economy);
@@ -62,6 +73,10 @@ export class TopBar {
 
     this.players = el("div", "players", this.root);
     this.conn = el("span", "conn", this.root);
+    this.surrender = el("button", "surrender", this.root, S.surrender);
+    this.surrender.type = "button";
+    this.surrender.title = S.surrenderHint;
+    this.surrender.addEventListener("click", () => actions.surrender());
     const leave = el("button", "leave", this.root, S.leave);
     leave.type = "button";
     leave.addEventListener("click", () => actions.leave());
@@ -78,23 +93,33 @@ export class TopBar {
     this.me.replaceChildren();
     if (mine) {
       swatch(factionColor(mine.id), this.me);
-      this.me.append(mine.name || mine.key);
+      el("span", "", this.me, mine.name || mine.key);
+      this.me.title = mine.name || mine.key;
     }
 
     const tick = store.tick >= 0 ? store.tick : (status?.tick ?? 0);
     this.clock.textContent = clock(tick);
+    const limit = st?.timeLimit ?? 0;
+    const ended = status?.phase === MatchPhase.ENDED;
+    this.remaining.parentElement!.hidden = !limit && !ended;
+    this.remaining.textContent = ended ? S.ended : span(limit - tick);
+    this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
     // The own faction's products, once joined.
     this.economy.hidden = !store.joined;
     const { stock, storage } = store.stockpile();
     const { potential, gathered, repaired, built, mustered, wasted } = store.books;
     this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
+    this.stockpile.classList.toggle("dry", runDry(store));
     this.gathered.textContent = S.perTick("+", whole(gathered));
     this.gathered.parentElement!.title = S.gatheredHint(whole(potential), whole(wasted));
     this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
     this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
 
     const running = status?.phase === MatchPhase.RUNNING;
+    const out = status?.defeats.some((d) => d.factionId === store.factionId);
+    this.surrender.hidden = !running || !!out;
+    this.surrender.disabled = conn !== "open";
     const paused = !!status?.paused;
     this.pause.dataset.paused = String(paused);
     this.pause.textContent = paused ? S.resume : S.pause;
@@ -126,5 +151,6 @@ export class TopBar {
 
     this.conn.className = `conn ${conn}`;
     this.conn.textContent = S.conn[conn];
+    this.conn.title = S.conn[conn];
   }
 }

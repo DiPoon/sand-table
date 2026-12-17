@@ -1,0 +1,157 @@
+// The scenes of stage D of issue #37 on the symmetric map: two players play a
+// match from the lobby to the end of its time, the result says who gathers
+// more, the host opens the next match, and a surrender ends that one at once.
+// Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { DefeatCause, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
+import { join, settled } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8102", viewport: { width: 1440, height: 860 } });
+test.setTimeout(120_000);
+
+async function shot(page: Page, name: string) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  await page.screenshot({ path: `test-results/screens/duel-${name}.png` });
+}
+
+/** Every corps is sent to destroy the enemy on the mainland, with the keys and one click each. */
+async function attack(page: Page) {
+  for (const key of ["1", "2", "3"]) {
+    await page.keyboard.press(key);
+    await page.keyboard.press("r");
+    await expect(page.locator(".queue .edit")).toHaveCount(0);
+    // The bar of the corps has made the map smaller by now.
+    await page.waitForFunction(() => window.sandtable.drawn);
+    const at = await page.evaluate(() => {
+      const g = window.sandtable;
+      const { static: st, factionId } = g.store;
+      return g.screenOf(st!.factions[2 - factionId].capital)!;
+    });
+    await page.mouse.click(at.x, at.y);
+    await page.locator(".attack").click();
+  }
+  await page.keyboard.press("Escape");
+}
+
+const ended = (page: Page) =>
+  page.waitForFunction((phase) => window.sandtable.store.status?.phase === phase, MatchPhase.ENDED, { timeout: 60_000 });
+const result = (page: Page) => page.evaluate(() => window.sandtable.store.status!.result!);
+
+test("a match from the lobby to the end, another, and a surrender", async ({ context }) => {
+  const a = await context.newPage();
+  const b = await context.newPage();
+  const factions = async (page: Page) => page.locator(".faction").evaluateAll((list) => list.map((f) => (f as HTMLElement).dataset.key!));
+  await a.goto("/");
+  await expect(a.locator(".faction")).toHaveCount(2);
+  const [first, second] = await factions(a);
+  await join(a, "alice", first);
+  await join(b, "bob", second);
+  const both = [a, b];
+
+  await test.step("both start alike, and the time that is left shows in the words of the clock", async () => {
+    for (const page of both) await expect(page.locator(".remaining")).toHaveText("남은 시간50일");
+    const [x, y] = await Promise.all(both.map((page) => page.evaluate(() => {
+      const s = window.sandtable.store;
+      const own = s.divisions.filter((d) => d.own);
+      return { land: s.provinces.filter((p) => p.controller === s.factionId).length, divisions: own.length, ...s.stockpile() };
+    })));
+    expect(x).toEqual(y);
+    expect(x).toMatchObject({ land: 400, divisions: 30 });
+    await a.locator(".lobby button.primary").click();
+    await expect(a.locator(".lobby")).toBeHidden();
+    await expect(a.locator(".surrender")).toBeVisible();
+  });
+
+  await test.step("the time runs out", async () => {
+    await attack(a);
+    await attack(b);
+    await a.locator(".speed", { hasText: "5" }).click();
+    await a.waitForFunction(() => window.sandtable.store.tick > 500);
+    await expect(a.locator(".remaining .value")).toHaveText(/^\d+일( \d+시간)?$/);
+    await shot(a, "1-remaining");
+    for (const page of both) await ended(page);
+    const [x, y] = await Promise.all(both.map(result));
+    expect(x).toEqual(y);
+    expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(1200);
+    const [p, q] = x.factions;
+    expect(x.winner).toBe(p.gathered === q.gathered ? 0 : p.gathered > q.gathered ? p.factionId : q.factionId);
+    const verdict = (mine: number) => (x.winner === 0 ? "무승부" : x.winner === mine ? "승리" : "패배");
+    for (const [i, page] of both.entries()) {
+      await expect(page.locator(".result h2")).toHaveText(verdict(i + 1));
+      const gathered = Math.floor(p.gathered + 1e-6).toLocaleString("ko-KR");
+      await expect(page.locator(".result tbody tr").first()).toContainText(`${gathered}/시간${p.lost}`);
+      await expect(page.locator(".surrender")).toBeHidden();
+      await expect(page.locator(".remaining")).toContainText("끝남");
+    }
+    await shot(a, "2-result");
+    await shot(b, "2-result-other");
+    // What was sent too late does not count: the match stands still.
+    await b.keyboard.press("1");
+    await b.locator(".cancel").click({ force: true });
+    await expect.poll(() => b.evaluate(() => window.sandtable.store.tick)).toBe(1200);
+  });
+
+  await test.step("the map can be looked at behind the result, and only the host goes on", async () => {
+    await a.getByRole("button", { name: "지도 보기" }).click();
+    await expect(a.locator(".result table")).toBeHidden();
+    await a.getByRole("button", { name: "결과 보기" }).click();
+    await expect(b.locator(".result .primary")).toBeHidden();
+    await expect(b.locator(".result")).toContainText("호스트가 다시 하기를 누르면");
+  });
+
+  await test.step("the host opens a new match, with nothing left of the old one", async () => {
+    await a.keyboard.press("1");
+    await a.locator(".result .primary").click();
+    for (const page of both) {
+      await expect(page.locator(".lobby")).toBeVisible();
+      await expect(page.locator(".result")).toBeHidden();
+      const state = await page.evaluate(() => {
+        const s = window.sandtable.store;
+        const orders = s.armies.reduce((n, army) => n + army.queue.length, 0);
+        return { tick: s.tick, own: s.divisions.filter((d) => d.own).length, orders, army: window.sandtable.army };
+      });
+      expect(state).toEqual({ tick: 0, own: 30, orders: 0, army: 0 });
+    }
+    await shot(a, "3-again");
+    await a.locator(".lobby button.primary").click();
+    await b.waitForFunction(() => window.sandtable.store.tick > 5);
+  });
+
+  await test.step("a surrender is asked twice, and ends the match at once", async () => {
+    await b.locator(".surrender").click();
+    await expect(b.locator(".confirm")).toContainText("되돌릴 수 없습니다");
+    await b.keyboard.press("Escape");
+    await expect(b.locator(".confirm")).toBeHidden();
+    expect(await b.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([]);
+    await b.locator(".surrender").click();
+    await shot(b, "4-ask");
+    await b.getByRole("button", { name: "항복합니다" }).click();
+    for (const page of both) await ended(page);
+    expect((await result(a)).winner).toBe(1);
+    expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
+    await expect(a.locator(".result h2")).toHaveText("승리");
+    await expect(b.locator(".result h2")).toHaveText("패배");
+    await expect(b.locator(".result tbody tr").nth(1)).toContainText("항복");
+    await shot(b, "4-surrendered");
+  });
+});
+
+test("a paused match takes the surrender when it goes on", async ({ context }) => {
+  const a = await context.newPage();
+  await a.goto("/");
+  const key = await a.locator(".faction").first().getAttribute("data-key");
+  await join(a, "carol", key!);
+  // The match of the test before has ended; its host has left.
+  await a.locator(".result .primary").click();
+  await a.locator(".lobby button.primary").click();
+  await a.locator(".pause").click();
+  await settled(a);
+  await a.locator(".surrender").click();
+  await a.getByRole("button", { name: "항복합니다" }).click();
+  await expect(a.locator(".toast", { hasText: "다시 흐르면" })).toBeVisible();
+  expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([]);
+  await a.locator(".pause").click();
+  await ended(a);
+  await expect(a.locator(".result h2")).toHaveText("패배");
+});

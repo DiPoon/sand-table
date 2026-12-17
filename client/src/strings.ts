@@ -2,7 +2,7 @@
 
 import type { Tool } from "./ops";
 import type { BuildTool } from "./works";
-import { ClaimantKind, ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, DefeatCause, ErrorCode, Halt, MatchPhase, MissionKind, RejectReason, Shortage, Wait } from "./gen/sandtable/v1/sandtable_pb";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -10,6 +10,14 @@ export function clock(tick: number): string {
   const day = Math.floor(t / 24) + 1;
   const hour = t % 24;
   return `${day}일차 ${String(hour).padStart(2, "0")}시`;
+}
+
+/** A length of time in the words of the clock: "5일 6시간". One tick is one hour. */
+export function span(ticks: number): string {
+  const t = Math.max(0, Math.ceil(ticks));
+  const [days, hours] = [Math.floor(t / 24), t % 24];
+  const parts = [days ? `${days.toLocaleString("ko-KR")}일` : "", hours || !days ? `${hours}시간` : ""];
+  return parts.filter(Boolean).join(" ");
 }
 
 export const S = {
@@ -35,6 +43,7 @@ export const S = {
     [MatchPhase.UNSPECIFIED]: "알 수 없음",
     [MatchPhase.LOBBY]: "대기실",
     [MatchPhase.RUNNING]: "진행 중",
+    [MatchPhase.ENDED]: "끝남",
   } as Record<MatchPhase, string>,
 
   // Lobby
@@ -53,6 +62,54 @@ export const S = {
   speedHostOnly: "배속은 호스트만 바꿀 수 있습니다",
   players: "참가자",
   leave: "나가기",
+  remaining: "남은 시간",
+  remainingHint: "시간이 다 되면 그 순간의 집결이 많은 쪽이 이깁니다",
+  ended: "끝남",
+  surrender: "항복",
+  surrenderHint: "판을 포기합니다. 한 번 더 묻습니다",
+  surrenderAsk: "항복하시겠습니까?",
+  surrenderText: "되돌릴 수 없습니다. 사단이 모두 사라지고 이 판에서 집니다.",
+  surrenderYes: "항복합니다",
+  surrenderLater: "항복했습니다. 멈춘 판이 다시 흐르면 적용됩니다",
+  keep: "그만두기",
+
+  // The end of a match
+  end: {
+    won: "승리",
+    lost: "패배",
+    draw: "무승부",
+    time: "시간이 다 됐습니다. 집결이 많은 쪽이 이깁니다.",
+    timeDraw: "시간이 다 됐습니다. 집결이 같습니다.",
+    last: (name: string) => `${name}만 남았습니다.`,
+    nobody: "남은 진영이 없습니다.",
+    playOn: "나머지 진영이 판을 이어 갑니다.",
+    faction: "진영",
+    gathered: "집결",
+    losses: "잃은 사단",
+    defeat: {
+      [DefeatCause.UNSPECIFIED]: "",
+      [DefeatCause.SURRENDERED]: "항복",
+      [DefeatCause.NO_LAND]: "땅을 모두 잃음",
+    } satisfies Record<DefeatCause, string>,
+    fell: (name: string, cause: string) => `${name} — ${cause}`,
+    again: "다시 하기",
+    againHint: "같은 지도에서 새 판을 엽니다. 모두 진영을 그대로 잡고 대기실에서 시작합니다",
+    waiting: "호스트가 다시 하기를 누르면 새 판이 열립니다.",
+    fold: "지도 보기",
+    unfold: "결과 보기",
+    newMatch: "새 판이 열렸습니다",
+  },
+
+  // What happened on its own, at the bottom of the map
+  notice: {
+    raised: (name: string) => `${name} 창설 완료`,
+    raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
+    built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
+    builtRails: (edges: number) => `철도 ${edges}구간 완공`,
+    builtMany: (n: number) => `시설 ${n}곳 완공`,
+    empty: "허브의 재고가 바닥났습니다",
+    go: "누르면 그 자리로 갑니다",
+  },
   conn: {
     connecting: "연결 중…",
     open: "연결됨",
@@ -70,10 +127,10 @@ export const S = {
   supplyHub: "보급 허브",
   factory: "생산 시설",
   level: (n: number) => `레벨 ${n}`,
-  output: (level: number, output: string) => `레벨 ${level} · 틱당 ${output}`,
+  output: (level: number, output: string) => `레벨 ${level} · 시간당 ${output}`,
   stockpile: "재고",
   throughput: "분배 능력",
-  throughputHint: "이 허브가 한 틱에 나눠 줄 수 있는 양. 먼 사단에게 줄수록 더 많이 든다",
+  throughputHint: "이 허브가 한 시간에 나눠 줄 수 있는 양. 먼 사단에게 줄수록 더 많이 든다",
   zone: "집결 허브",
   zoneValue: (hub: string, percent: number) => `${hub} · ${percent}%`,
   noZone: "없음 (미소속)",
@@ -99,11 +156,11 @@ export const S = {
   org: "조직력",
   gathered: "집결",
   spent: "소비",
-  perTick: (sign: string, n: string) => `${sign}${n}/틱`,
+  perTick: (sign: string, n: string) => `${sign}${n}/시간`,
   stockpileHint: "허브에 쌓인 생산품과 최대 저장량. 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 쓴다",
   gatheredHint: (potential: string, wasted: string) =>
-    `지난 틱에 허브에 모인 생산품. 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
-  spentHint: (repaired: string, built: string, mustered: string) => `지난 틱에 쓴 생산품 · 사단 회복 ${repaired} · 건설 ${built} · 사단 창설 ${mustered}`,
+    `지난 한 시간에 허브에 모인 생산품. 제한 시간이 다 되면 이것으로 승패를 가린다 · 생산 시설이 모두 온전히 돌면 ${potential} · 쌓을 곳이 없어 버린 양 ${wasted}`,
+  spentHint: (repaired: string, built: string, mustered: string) => `지난 한 시간에 쓴 생산품 · 사단 회복 ${repaired} · 건설 ${built} · 사단 창설 ${mustered}`,
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
     `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,
@@ -163,17 +220,28 @@ export const S = {
   work: {
     title: "짓기와 차례",
     tools: "짓기",
-    tool: { factory: "생산 시설", hub: "허브", rail: "철도" } satisfies Record<BuildTool, string>,
+    tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설" } satisfies Record<BuildTool, string>,
     toolHint: {
       factory: "아군 칸을 클릭하거나 칠하면 생산 시설을 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       hub: "아군 칸을 클릭하거나 칠하면 보급 허브를 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       rail: "시작할 칸과 끝 칸을 차례로 클릭하거나, 지나갈 칸을 따라 끌면 철도를 놓습니다. Shift를 누른 채 클릭하면 이어서 놓습니다.",
+      raise: "밝게 표시한 허브를 클릭하면 유형과 군단을 고릅니다.",
     } satisfies Record<BuildTool, string>,
     cost: {
-      factory: (n: string) => `레벨마다 ${n}`,
+      factory: (n: string) => `${n}부터`,
       hub: (n: string) => `레벨마다 ${n}`,
       rail: (n: string) => `한 변에 ${n}`,
+      raise: (n: string) => `${n}부터`,
     } satisfies Record<BuildTool, (n: string) => string>,
+    // What it is good for
+    output: (n: string) => `+${n}/시간`,
+    storage: (stock: string, throughput: string) => `저장 +${stock} · 분배 +${throughput}`,
+    capacity: (n: string) => `수송 +${n}/시간`,
+    payback: (ticks: number) => `본전 ${span(Math.ceil(ticks / 24) * 24)}`,
+    late: "남은 시간보다 김",
+    lateHint: "남은 시간 안에는 들인 만큼 만들지 못합니다. 마지막 집결만 늘립니다",
+    unreached: "모일 허브가 없음",
+    fresh: "병력 100% · 조직력 0",
     order: "생산품을 받는 차례",
     fold: "차례를 접거나 펼칩니다",
     orderHint: "위에 있는 것부터 받을 수 있는 만큼 받습니다. 물류 때문에 다 받지 못하면 남은 것이 아래로 갑니다.",
@@ -204,12 +272,15 @@ export const S = {
     cancel: "취소",
     cancelBuild: "그만 짓습니다. 지금까지 쓴 것은 시설에 남고, 다시 지으면 이어집니다",
     cancelRaise: "그만 만듭니다. 지금까지 쓴 것은 사라집니다",
+    cancelRaiseAsk: "그만 만드시겠습니까?",
+    cancelRaiseText: (what: string, spent: string) => `${what}에 쓴 생산품 ${spent}이(가) 사라집니다. 돌려받지 못합니다.`,
+    cancelRaiseYes: "그만 만듭니다",
     paused: "멈춤",
     leftOff: "짓다 만 것 · 다시 지으면 이어집니다",
-    notYet: "다음 틱에 적용된 뒤에 바꿀 수 있습니다",
+    notYet: "적용된 뒤에 바꿀 수 있습니다",
     halted: "교전으로 멈춤",
     starting: "차례를 기다림",
-    rate: (n: string, ticks: number) => `+${n}/틱 · 약 ${ticks.toLocaleString("ko-KR")}틱`,
+    rate: (n: string, ticks: number) => `+${n}/시간 · 약 ${span(ticks)}`,
     progress: (done: string, total: string) => `${done} / ${total}`,
     shortage: {
       [Shortage.UNSPECIFIED]: "",
@@ -232,6 +303,8 @@ export const S = {
     raiseArmy: "들어갈 군단",
     raiseCount: "수",
     raiseButton: "창설",
+    raiseElsewhere: "사단은 허브가 있는 칸에서 만듭니다",
+    raiseAt: (name: string) => `${name}에서 사단을 만듭니다 · 클릭`,
     raiseHint: "허브가 있는 칸에서 만듭니다. 병력 100%, 조직력 0으로 나와 고른 군단에 들어갑니다",
     unitOption: (name: string, cost: string) => `${name} · ${cost}`,
     works: "진행 중",
@@ -260,7 +333,7 @@ export const S = {
   commander: "군단장",
   temperament: (shift: number) => shift < 0 ? "공격적" : shift > 0 ? "신중" : "균형",
   temperamentHint: (shift: number) => shift < 0 ? "점령 우선" : shift > 0 ? "전선 유지 우선" : "전선 유지와 점령에 병력을 나눠 배치",
-  delay: (ticks: number) => `명령 전달까지 ${ticks}틱`,
+  delay: (ticks: number) => `명령 전달까지 ${span(ticks)}`,
   attack: "작전 실행",
   attackHint: "현재 작전을 시작하거나 재개합니다. 정상 완료하면 예약한 순서대로 이어집니다.",
   stop: "작전 중지",
@@ -395,6 +468,7 @@ export const S = {
     [RejectReason.NO_HUB]: "교전이 없는 아군 허브에서만 사단을 만들 수 있습니다",
     [RejectReason.UNKNOWN_WORK]: "그 일이나 부대가 이미 없습니다",
     [RejectReason.WORKS_FULL]: "벌여 둔 일이 너무 많습니다",
+    [RejectReason.MATCH_OVER]: "판이 끝났거나 이미 졌습니다",
   } as Record<RejectReason, string>,
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",

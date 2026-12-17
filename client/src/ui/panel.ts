@@ -103,6 +103,11 @@ export class InfoPanel {
     this.corps.value = now.size > 1 ? MIXED : String([...now][0]);
   }
 
+  /** Offers this corps first for a division raised in the province shown next. */
+  raiseInto(corps: number) {
+    this.site.raiseInto(corps);
+  }
+
   update(store: Store, selected: ReadonlySet<number>, province: number) {
     this.press.redraw(() => this.draw(store, selected, province));
   }
