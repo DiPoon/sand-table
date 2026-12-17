@@ -67,6 +67,21 @@ fn f2(dx: i32, dy: i32) -> i64 {
     i64::from(dx).pow(2) + i64::from(dy).pow(2)
 }
 
+/// 알프스, 피레네, 카르파티아, 캅카스의 칸들.
+const HIGH: [&str; 11] = [
+    "시옹",
+    "볼차노",
+    "그르노블",
+    "안도라라베야 북서",
+    "페르피냥 서쪽",
+    "트르구지우",
+    "트르구무레슈 남쪽",
+    "피아트라네암츠",
+    "쿠타이시",
+    "날치크",
+    "블라디캅카스",
+];
+
 /// 큰 산맥은 산이고, 평원은 아니다.
 #[test]
 fn mountains_are_mountains() {
@@ -75,13 +90,34 @@ fn mountains_are_mountains() {
         let p = world.province(at(&world, name));
         world.terrains[usize::from(p.terrain.0)].key.as_str()
     };
-    for alpine in ["시옹", "인스브루크 남쪽", "안도라라베야"] {
-        if world.provinces.iter().any(|p| p.name == alpine) {
-            assert_eq!(terrain(alpine), "mountain", "{alpine}");
-        }
+    for high in HIGH {
+        assert_eq!(terrain(high), "mountain", "{high}");
     }
     for flat in ["오를레앙", "폴타바", "마그데부르크"] {
         assert_eq!(terrain(flat), "plains", "{flat}");
+    }
+}
+
+/// 강가의 도시에는 큰 강이 지난다: 라인, 도나우, 비스와, 드네프르, 볼가.
+#[test]
+fn rivers_pass_their_cities() {
+    let world = europe();
+    for city in [
+        "쾰른",
+        "스트라스부르",
+        "빈",
+        "부다페스트",
+        "베오그라드",
+        "바르샤바",
+        "키이우",
+        "볼고그라드",
+        "아스트라한",
+    ] {
+        let edges = &world.province(at(&world, city)).edges;
+        assert!(
+            edges.iter().any(|e| e.river == Some(River::Large)),
+            "no large river at {city}"
+        );
     }
 }
 

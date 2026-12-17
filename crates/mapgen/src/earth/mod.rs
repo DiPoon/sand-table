@@ -16,7 +16,7 @@
 
 use sim::SplitMix64;
 
-use crate::map::{Map, River};
+use crate::map::{Map, River, Terrain};
 use crate::{GenerateError, Options, Rules, land};
 
 mod coast;
@@ -44,7 +44,13 @@ pub fn generate(
     }
     let mut rng = SplitMix64::new(seed);
     let mut places = place::place(&mut rng, geo)?;
-    let terrain = terrain::terrain(geo, &places.owner, &places.dry, &places.sites);
+    let mut terrain = terrain::terrain(geo, &places.owner, &places.dry, &places.sites);
+    // 바다와 맞닿은 호수는 바다의 한 구석이다(둑으로 막은 만 따위).
+    for (cell, near) in places.cells.near.iter().enumerate() {
+        if terrain[cell] == Terrain::Lake && near.iter().any(|&n| terrain[n] == Terrain::Sea) {
+            terrain[cell] = Terrain::Sea;
+        }
+    }
     let mut edges = land::edges(&places.sites, &places.cells.near, &terrain);
 
     let lens = terrain::Lens::of(geo);
@@ -55,7 +61,7 @@ pub fn generate(
         |at| lens.is_land(&geo.land, at),
     );
     check_neighbours(&places)?;
-    rivers::rivers(geo, &places.cells.geometry, &mut edges);
+    rivers::rivers(geo, &places.cells.geometry, &places.dry, &mut edges);
     // 해협은 땅이 이어진 것으로 보이지 않게 큰 강으로 표시한다.
     for &(a, b) in &places.straits {
         let strait = edges

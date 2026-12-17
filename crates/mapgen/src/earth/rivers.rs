@@ -3,11 +3,12 @@
 //! 강은 칸의 변에 붙으므로, 중심선의 구간마다 시작과 끝에 가까운 꼭짓점을 잡고 육지 사이의 변을
 //! 따라 잇는다. 변의 비용이 중심선에서 멀수록 빠르게 커져서, 길은 강의 바로 옆을 따라간다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sim::world::MapGeometry;
 
 use crate::earth::files::{Geography, Scale};
+use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::{Point, SUBUNITS};
 use crate::graph::Graph;
 use crate::map::{Edge, River};
@@ -20,11 +21,14 @@ const SMALL_RANK: i64 = 8;
 const SHORTEST: i64 = 250;
 /// 중심선에서 간격의 이만큼(100분의 몇)보다 먼 변에는 강을 붙이지 않는다. 큰 호수를 건너는
 /// 중심선이 호숫가를 돌지 않게 한다.
-const STRAY_PERCENT: i64 = 60;
+const STRAY_PERCENT: i64 = 110;
+/// 강의 끝에서 이만큼(픽셀) 안에 물이 있으면 그 물로 나간다.
+const MOUTH: usize = 3;
 
 /// 간선마다 강을 붙인다.
-pub(crate) fn rivers(geo: &Geography, geometry: &MapGeometry, edges: &mut [Edge]) {
+pub(crate) fn rivers(geo: &Geography, geometry: &MapGeometry, dry: &[bool], edges: &mut [Edge]) {
     let sides = sides(geometry, edges);
+    let mouths = mouths(geometry, dry, &sides);
     let spots: Vec<Point> = (geometry.vertices.iter())
         .map(|v| Point {
             x: i64::from(v[0]),
@@ -35,7 +39,8 @@ pub(crate) fn rivers(geo: &Geography, geometry: &MapGeometry, edges: &mut [Edge]
     for stream in &geo.rivers {
         *length_of.entry(&stream.1).or_default() += length(&points(&stream.2));
     }
-    let stray = i64::from(geometry.spacing) * SUBUNITS * STRAY_PERCENT / 100;
+    let spacing = i64::from(geometry.spacing) * SUBUNITS;
+    let stray = spacing * STRAY_PERCENT / 100;
     for stream in &geo.rivers {
         let (rank, name) = (stream.0, stream.1.as_str());
         let size = if rank <= LARGE_RANK {
@@ -45,8 +50,11 @@ pub(crate) fn rivers(geo: &Geography, geometry: &MapGeometry, edges: &mut [Edge]
         } else {
             continue;
         };
-        let line = fine(geo.setup.scale, &points(&stream.2));
-        for side in route(&sides, &spots, &line) {
+        let course = points(&stream.2);
+        // 바다나 호수에 닿는 끝은 물가의 꼭짓점까지 간다.
+        let at_water = [course[0], course[course.len() - 1]].map(|p| near_water(geo, p));
+        let line = fine(geo.setup.scale, &course);
+        for side in route(&sides, &spots, &line, spacing, &mouths, at_water) {
             let side = &sides[side];
             if away(&line, middle(&spots, side)) <= stray {
                 let river = &mut edges[side.edge].river;
@@ -82,6 +90,30 @@ fn sides(geometry: &MapGeometry, edges: &[Edge]) -> Vec<Side> {
         }
     }
     out
+}
+
+/// 강이 물로 나갈 수 있는 꼭짓점: 육지 사이의 변과 물의 칸에 함께 든다.
+fn mouths(geometry: &MapGeometry, dry: &[bool], sides: &[Side]) -> Vec<usize> {
+    let wet: BTreeSet<usize> = (geometry.polygons.iter().zip(dry))
+        .filter(|&(_, &dry)| !dry)
+        .flat_map(|(polygon, _)| polygon)
+        .map(|&v| usize::try_from(v).expect("꼭짓점 번호"))
+        .collect();
+    let ends: BTreeSet<usize> = sides.iter().flat_map(|side| [side.a, side.b]).collect();
+    ends.intersection(&wet).copied().collect()
+}
+
+/// 실제 km의 자리 `p`에서 [`MOUTH`]픽셀 안에 물이 있는가. 강어귀의 좁은 만은 격자에 나타나지 않아,
+/// 자료의 강은 그만큼 안쪽에서 끝난다.
+fn near_water(geo: &Geography, p: Point) -> bool {
+    let land = &geo.land;
+    let at = Lens::of(geo).pixel_at(land, geo.setup.scale.to_map(p));
+    let mut around = BTreeSet::from([at]);
+    for _ in 0..MOUTH {
+        let next: Vec<usize> = around.iter().flat_map(|&i| land.beside(i)).collect();
+        around.extend(next);
+    }
+    around.iter().any(|&i| land.values[i] < HALF)
 }
 
 /// `[x, y, x, y, …]`를 점으로.
@@ -135,8 +167,15 @@ fn away(line: &[Point], p: Point) -> i64 {
         .expect("선에는 점이 둘 이상 있다")
 }
 
-/// 선의 시작에서 끝까지 가장 알맞은 변들.
-fn route(sides: &[Side], spots: &[Point], line: &[Point]) -> Vec<usize> {
+/// 선의 시작에서 끝까지 가장 알맞은 변들. `at_water`인 끝은 `mouths` 가운데 하나에서 끝난다.
+fn route(
+    sides: &[Side],
+    spots: &[Point],
+    line: &[Point],
+    spacing: i64,
+    mouths: &[usize],
+    at_water: [bool; 2],
+) -> Vec<usize> {
     let mut graph = Graph::new(spots.len());
     let mut touched: Vec<usize> = Vec::new();
     let mut by_ends = BTreeMap::new();
@@ -148,12 +187,18 @@ fn route(sides: &[Side], spots: &[Point], line: &[Point]) -> Vec<usize> {
         touched.extend([side.a, side.b]);
         by_ends.insert((side.a.min(side.b), side.a.max(side.b)), k);
     }
-    let closest = |p: Point| {
-        (touched.iter().copied())
-            .min_by_key(|&v| (spots[v].distance_squared(p), v))
+    let closest = |p: Point, at_water: bool| {
+        let nearest = |among: &[usize]| {
+            let from = |&v: &usize| (spots[v].distance_squared(p), v);
+            among.iter().copied().min_by_key(from)
+        };
+        // 한 칸보다 먼 물가는 다른 물이다(저수지 곁을 지나는 강의 중간 따위).
+        (nearest(mouths).filter(|&v| at_water && spots[v].distance(p) <= spacing))
+            .or_else(|| nearest(&touched))
             .expect("육지 칸의 변이 있다")
     };
-    let (start, end) = (closest(line[0]), closest(line[line.len() - 1]));
+    let start = closest(line[0], at_water[0]);
+    let end = closest(line[line.len() - 1], at_water[1]);
     let distance = graph.shortest_from(&[start]).distance;
     let mut out = Vec::new();
     let mut here = end;

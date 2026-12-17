@@ -148,9 +148,10 @@ pub(crate) fn owners(grid: &Grid, lens: Lens, sites: &[Point]) -> Vec<usize> {
 
 /// 이보다 나무가 많으면 숲이다(100분의 몇). 들판이 40쯤, 타이가가 90쯤이다.
 const WOODED: i64 = 64;
-/// 산과 언덕의 문턱: 한 픽셀(10km) 안의 높낮이(m).
-const MOUNTAIN_RELIEF: i64 = 620;
-const HILL_RELIEF: i64 = 270;
+/// 산과 언덕의 문턱: 한 픽셀(10km) 안의 높낮이(m). 알프스가 1,000쯤, 카르파티아가 500쯤, 독일의
+/// 중부가 200쯤이다.
+const MOUNTAIN_RELIEF: i64 = 440;
+const HILL_RELIEF: i64 = 230;
 
 /// 칸마다 지형. 칸이 덮는 땅 픽셀의 평균으로 정한다. `dry`는 그 칸이 육지인가이고, 물의 칸은
 /// 덮은 픽셀에 호수가 더 많으면 호수다. 도시는 뒤에서 정한다.
