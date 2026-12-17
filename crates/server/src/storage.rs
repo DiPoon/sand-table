@@ -68,6 +68,8 @@ pub struct RecoveryNotes {
 /// 방 하나의 명령 로그와 스냅샷.
 #[derive(Debug)]
 pub struct Storage {
+    /// 방의 디렉토리.
+    dir: PathBuf,
     log: CommandLog,
     header: Header,
     hash_interval: u64,
@@ -156,6 +158,23 @@ impl Storage {
             (log, header, state, 0, 0)
         };
 
+        let storage = Storage {
+            last_hash,
+            last_snapshot,
+            ..Storage::start(dir, log, header, hash_interval, snapshot_interval)
+        };
+        Ok((storage, state, notes))
+    }
+
+    /// 빈 로그에서 시작한다. 스냅샷을 쓰는 스레드를 띄운다.
+    fn start(
+        dir: &Path,
+        log: CommandLog,
+        header: Header,
+        hash_interval: u64,
+        snapshot_interval: u64,
+    ) -> Storage {
+        let snapshot_dir = dir.join(SNAPSHOT_DIR);
         // 스냅샷은 별도 스레드가 쓴다. 방은 메모리에 인코딩하는 데까지만 한다. 채널의 자리는
         // 둘이다. 디스크가 그보다 느리면 방이 기다린다(스냅샷이 쌓여 메모리가 늘지 않게).
         let (snapshots, queue) = sync_channel::<Snapshot>(2);
@@ -166,17 +185,43 @@ impl Storage {
                 }
             }
         });
-        let storage = Storage {
+        Storage {
+            dir: dir.to_path_buf(),
             log,
             header,
             hash_interval,
             snapshot_interval,
-            last_hash,
-            last_snapshot,
+            last_hash: 0,
+            last_snapshot: 0,
             snapshots,
             writer,
+        }
+    }
+
+    /// 끝난 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
+    /// (persistence.md §5). `state`는 끝난 상태다.
+    pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
+        let dir = self.dir.clone();
+        let header = Header {
+            seed,
+            ..self.header.clone()
         };
-        Ok((storage, state, notes))
+        let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
+        self.shutdown(state)?; // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다.
+        let kept = set_aside(&dir)?;
+        tracing::info!(dir = %kept.display(), "the finished match was kept");
+        std::fs::create_dir_all(&dir).map_err(|e| PersistError::Io {
+            path: dir.clone(),
+            source: e,
+        })?;
+        let log = CommandLog::create(&dir.join(LOG_FILE), &header)?;
+        Ok(Storage::start(
+            &dir,
+            log,
+            header,
+            hash_interval,
+            snapshot_interval,
+        ))
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.
@@ -226,18 +271,25 @@ impl Storage {
         self.last_snapshot = tick;
     }
 
-    /// 정상 종료: 마지막 틱의 스냅샷과 그 틱의 해시를 남기고(이미 있으면 다시 쓰지 않는다),
-    /// 스냅샷이 다 쓰이기를 기다린 뒤 로그를 `fsync`한다.
-    pub fn shutdown(mut self, state: &State) -> Result<(), PersistError> {
-        let mut result = Ok(());
+    /// 마지막 틱의 해시와 스냅샷을 남긴다. 이미 있으면 다시 쓰지 않는다. 판이 끝난 틱에 부르면,
+    /// 그 뒤에 서버가 꺼져도 끝난 판으로 다시 열린다.
+    pub fn seal(&mut self, state: &State) -> Result<(), PersistError> {
         if state.tick > self.last_hash {
-            result = self.persist_hash(state, true);
-        } else if state.tick > self.last_snapshot {
+            return self.persist_hash(state, true);
+        }
+        if state.tick > self.last_snapshot {
             // 이 틱의 해시는 이미 적혀 있고 디스크에 닿았다.
             let encoded = state.to_bytes();
             let hash = Hash::of(&encoded);
             self.queue_snapshot(state.tick, hash, encoded);
         }
+        Ok(())
+    }
+
+    /// 정상 종료: 마지막 틱을 남기고([`Storage::seal`]), 스냅샷이 다 쓰이기를 기다린 뒤 로그를
+    /// `fsync`한다.
+    pub fn shutdown(mut self, state: &State) -> Result<(), PersistError> {
+        let result = self.seal(state);
         // 채널을 닫으면 쓰는 스레드가 남은 스냅샷을 다 쓰고 끝난다.
         let Storage {
             mut log,
@@ -251,4 +303,27 @@ impl Storage {
         }
         result.and(log.sync())
     }
+}
+
+/// 방의 디렉토리를 `<디렉토리>.finished/<번호>`로 옮기고 그 자리를 돌려준다. 이름을 한 번 바꾸는
+/// 것이라, 도중에 꺼져도 판이 반만 옮겨지는 일은 없다.
+fn set_aside(dir: &Path) -> Result<PathBuf, PersistError> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| PersistError::Io { path, source }
+    };
+    let mut shelf = dir.as_os_str().to_owned();
+    shelf.push(".finished");
+    let shelf = PathBuf::from(shelf);
+    std::fs::create_dir_all(&shelf).map_err(io(&shelf))?;
+    let mut number = 1;
+    let kept = loop {
+        let kept = shelf.join(format!("{number:04}"));
+        if !kept.try_exists().map_err(io(&kept))? {
+            break kept;
+        }
+        number += 1;
+    };
+    std::fs::rename(dir, &kept).map_err(io(dir))?;
+    Ok(kept)
 }

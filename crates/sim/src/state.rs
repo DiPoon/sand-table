@@ -11,6 +11,7 @@ use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitType
 use crate::movement;
 use crate::objectives::Mission;
 use crate::precedence::Claims;
+use crate::verdict::Defeat;
 use crate::works::{Claimant, Work};
 use crate::world::World;
 
@@ -388,12 +389,26 @@ pub struct FactionState {
     pub works: Vec<Work>,
     /// 플레이어가 정한, 생산품을 받는 차례. 비어 있으면 자동([`Claimant::AUTOMATIC`])이다.
     pub order: Vec<Claimant>,
+    /// 싸우다 소멸한 사단의 수. 결과 화면에 쓴다.
+    pub lost: u32,
+    /// 졌으면 그 까닭. 진 진영은 명령하지 못하고 사단도 없다(rules.md §10).
+    pub defeat: Option<Defeat>,
 }
 
 impl FactionState {
     /// 판 중에 만든 사단의 수.
     pub(crate) fn total_raised(&self) -> u32 {
         self.raised.iter().sum()
+    }
+
+    /// 한 틱의 장부를 비운다. 경제가 더 돌지 않는 진영에 쓴다.
+    pub(crate) fn clear_ledger(&mut self) {
+        self.potential = 0;
+        self.gathered = 0;
+        self.repaired = 0;
+        self.built = 0;
+        self.mustered = 0;
+        self.wasted = 0;
     }
 }
 

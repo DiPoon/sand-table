@@ -1,6 +1,6 @@
 //! 실제 이동과 점령으로 군단의 대기, 재개, 사단 배치와 목표 불변성을 확인한다.
 
-use sim::testkit::{add_army, add_division, grid, sample_commanders};
+use sim::testkit::{add_army, add_division, add_island, grid, sample_commanders};
 use sim::{
     Army, ArmyId, Assignment, Command, DivisionId, Engine, FactionId, Mission, Order, ProvinceId,
     State, Task, Wait, World,
@@ -243,6 +243,7 @@ fn losing_a_sweep_does_not_release_a_blocked_corps_to_its_parent() {
 fn paused_completion_never_starts_a_successor_or_issues_orders_from_parent() {
     let mut w = field(4, 1, &[0]);
     add_division(&mut w, 0, 1, None);
+    add_island(&mut w, 1);
     let mut g = Game::new(w);
     g.step(&[op(Order::CreateField { army: A })]);
     g.step(&[

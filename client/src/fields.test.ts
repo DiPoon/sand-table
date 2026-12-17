@@ -191,6 +191,9 @@ describe("the check of the fields", () => {
       "Welcome.status.speed",
       "Welcome.status.tick",
       "Welcome.status.hostFaction",
+      ...[0, 1].flatMap((i) => [`Welcome.status.defeats[${i}].factionId`, `Welcome.status.defeats[${i}].cause`]),
+      "Welcome.status.result.winner",
+      ...[0, 1].flatMap((i) => ["factionId", "gathered", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
     ]);
   });
 });

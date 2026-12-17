@@ -212,6 +212,8 @@ pub(crate) struct ScenarioFile {
     pub divisions: Vec<DivisionFile>,
     /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰). 적지 않으면 0이다.
     pub stock: i64,
+    /// 제한 시간(틱). 적지 않으면 시간으로는 끝나지 않는다.
+    pub time_limit: Option<i64>,
 }
 
 /// 시나리오의 군 하나.

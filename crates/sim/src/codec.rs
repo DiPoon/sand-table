@@ -24,6 +24,7 @@ use crate::state::{
     Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
     Wait,
 };
+use crate::verdict::Defeat;
 use crate::works::{Claimant, Job, Work};
 use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
@@ -38,7 +39,8 @@ use crate::{DestroyKind, Mission, Task};
 /// 6에서 추적 중인 모든 작전과 야전군의 소속 및 분담을 기록한다.
 /// 7에서 조직별 명령 번호, 섬멸 지정 의도, 집결 재공격 대기와 새 공격의 최소 조직력을 기록한다.
 /// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
-/// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수가 들어왔다.
+/// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수, 잃은 사단의 수와
+/// 진 까닭, 제한 시간이 들어왔다.
 const FORMAT: u32 = 9;
 
 /// SHA-256 해시 값.
@@ -321,6 +323,24 @@ fn decode_shortage(code: u8) -> Result<Option<Shortage>, DecodeError> {
     })
 }
 
+/// 진영이 진 까닭을 정규 인코딩의 번호로 바꾼다. 0은 지지 않았을 때다.
+fn defeat_code(defeat: Option<Defeat>) -> u8 {
+    match defeat {
+        None => 0,
+        Some(Defeat::Surrendered) => 1,
+        Some(Defeat::NoLand) => 2,
+    }
+}
+
+fn decode_defeat(code: u8) -> Result<Option<Defeat>, DecodeError> {
+    Ok(match code {
+        0 => None,
+        1 => Some(Defeat::Surrendered),
+        2 => Some(Defeat::NoLand),
+        _ => return Err(DecodeError::Invalid("faction defeat")),
+    })
+}
+
 /// 진영을 인코딩의 번호로: 0 = 없음.
 fn faction_code(faction: Option<FactionId>) -> u8 {
     faction.map_or(0, FactionId::get)
@@ -582,6 +602,8 @@ impl State {
                 last_work,
                 works,
                 order,
+                lost,
+                defeat,
             } = faction;
             for v in [potential, gathered, repaired, built, mustered, wasted] {
                 encoder.i64(*v);
@@ -599,6 +621,8 @@ impl State {
             for claimant in order {
                 claimant.encode(encoder);
             }
+            encoder.u32(*lost);
+            encoder.u8(defeat_code(*defeat));
         }
     }
 
@@ -662,8 +686,9 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 일과 차례가 비어 있을 때 64바이트다(장부의 수 여섯, 길이 셋, 번호 하나).
-        let faction_count = d.read_len(64)?;
+        // 진영 하나는 일과 차례가 비어 있을 때 69바이트다(장부의 수 여섯, 길이 셋, 일의 번호, 잃은
+        // 사단의 수, 진 까닭).
+        let faction_count = d.read_len(69)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
             factions.push(FactionState {
@@ -683,6 +708,8 @@ impl State {
                 order: (0..d.read_len(1)?)
                     .map(|_| Claimant::decode(&mut d))
                     .collect::<Result<_, _>>()?,
+                lost: d.u32()?,
+                defeat: decode_defeat(d.u8()?)?,
             });
         }
         d.finish()?;
@@ -1047,8 +1074,8 @@ impl Army {
 }
 
 impl Command {
-    /// 가장 짧은 명령의 인코딩: 진영 1, 종류 1, "모두"를 뜻하는 1바이트(차례를 모두 되돌리기).
-    pub const MIN_BYTES: usize = 3;
+    /// 가장 짧은 명령의 인코딩: 본문이 없는 명령(항복)의 진영 1, 종류 1.
+    pub const MIN_BYTES: usize = 2;
 
     /// 명령 기록에 쓰는 정규 인코딩(persistence.md §3): 진영, 종류, 본문.
     ///
@@ -1159,6 +1186,7 @@ impl Command {
                 encode_claimant(encoder, *before);
             }
             Order::ResetPriority { who } => encode_claimant(encoder, *who),
+            Order::Surrender => {}
         }
     }
 
@@ -1264,6 +1292,7 @@ impl Command {
             22 => Order::ResetPriority {
                 who: decode_claimant(d)?,
             },
+            23 => Order::Surrender,
             _ => return Err(DecodeError::Invalid("command kind")),
         };
         Ok(Command { faction, order })
@@ -1292,6 +1321,7 @@ impl World {
             commanders,
             armies,
             initial_stock,
+            time_limit,
         } = self;
         let mut e = Encoder::new();
         e.u32(FORMAT);
@@ -1359,6 +1389,8 @@ impl World {
             e.u16(commander_code(*commander));
         }
         e.i64(*initial_stock);
+        e.bool(time_limit.is_some());
+        e.u64(time_limit.unwrap_or(0));
         if let Some(shape) = geometry {
             e.u32(shape.spacing);
             e.write_len(shape.vertices.len());

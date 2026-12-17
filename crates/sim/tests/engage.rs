@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use sim::testkit::{
-    Script, add_army, add_division, armor, grid, sample_commanders, without_products,
+    Script, add_army, add_division, add_island, armor, grid, sample_commanders, without_products,
 };
 use sim::{
     ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Membership, Order,
@@ -286,6 +286,7 @@ fn a_withdrawal_finds_another_way_out() {
     add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(A));
     add_division(&mut world, 1, 4, None);
+    add_island(&mut world, 0);
     let mut g = Game::new(world);
     g.operate(Task::Occupy(vec![p(4)]));
     g.until("싸움", |s| s.provinces[4].in_battle);
@@ -551,7 +552,8 @@ fn supply_is_counted_where_the_fight_is() {
 #[test]
 fn scene_7_operations_run_through() {
     for field in [false, true] {
-        let world = line(8, &[(0, 1), (0, 2), (0, 3), (1, 4), (1, 6)]);
+        let mut world = line(8, &[(0, 1), (0, 2), (0, 3), (1, 4), (1, 6)]);
+        add_island(&mut world, 1);
         let mut g = Game::new(world);
         let mut army = A;
         if field {

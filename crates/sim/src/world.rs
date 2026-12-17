@@ -317,6 +317,9 @@ pub struct World {
     pub armies: Vec<InitialArmy>,
     /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰).
     pub initial_stock: i64,
+    /// 제한 시간(틱). 이 틱을 마치면 판이 끝나고 실제 집결량을 견준다(rules.md §10). 없으면
+    /// 시간으로는 끝나지 않는다.
+    pub time_limit: Option<u64>,
 }
 
 impl World {

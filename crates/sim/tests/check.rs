@@ -73,6 +73,15 @@ fn values_outside_the_world_are_refused() {
             s.factions.pop();
         }),
         ("faction ledger", |s, _| s.factions[0].gathered = -1),
+        // 사단이 남아 있다.
+        ("defeated faction", |s, _| {
+            s.factions[0].defeat = Some(sim::Defeat::Surrendered);
+        }),
+        ("defeated faction", |s, _| {
+            s.divisions.retain(|d| d.faction.get() != 1);
+            s.factions[0].order = vec![Claimant::Fighting];
+            s.factions[0].defeat = Some(sim::Defeat::NoLand);
+        }),
         // 표에 없는 레벨: 생산 시설은 10까지, 허브와 철도는 5까지다.
         ("facility level", |s, _| s.provinces[0].factory = 11),
         ("facility level", |s, _| s.provinces[0].hub = 6),

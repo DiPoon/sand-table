@@ -490,7 +490,7 @@ fn a_record_too_large_to_read_is_not_written() {
 /// 실행 전, 점령 도중, 집결 이후 모두 같은 바이트로 복원되어야 한다.
 #[test]
 fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
-    use sim::testkit::{add_army, add_division, grid};
+    use sim::testkit::{add_army, add_division, add_island, grid};
     use sim::{Command, FactionId, Mission, Order, ProvinceId, Task, Wait};
 
     let dir = tempfile::tempdir().unwrap();
@@ -499,6 +499,7 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     for at in [4, 14, 24, 14, 14] {
         add_division(&mut map, 0, at, Some(army));
     }
+    add_island(&mut map, 1); // 본토를 모두 차지해도 판이 이어지게 한다
     let header = header(&map);
     let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
     let mut engine = Engine::new(map.clone());
@@ -574,9 +575,47 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "2e7791e31268fe85c4814510853983fc7adf9588d11999150fcef4f0be4f23bd",
-            "08711c480de65a3ab521b7bac7acd242c385f58b11e559a028a039786a32d1b8",
-            "5ef3ad8003bc30cf4c7e01acb40845154fffc27eedbb6cd0b71647a2119c5af1",
+            "9a6afb651e5d36777dc59c4e7a916db2abbe23c1be389a83a25332e5fc284e63",
+            "d51e3744aeda369e4b04695cc26edbc882750e6f51f882fd2e38d776a2872c4a",
+            "bfbe6d72175175fa739ebe99a36a0a0b3572922f3fb977d6b2d4094df0ec88d4",
         ]
     );
+}
+
+/// 끝난 판 뒤의 레코드는 거부한다. 끝난 판은 나아가지 않으므로, 막지 않으면 그 틱을 기다리며
+/// 영원히 돈다.
+#[test]
+fn records_after_the_end_are_refused() {
+    let mut world = world();
+    world.time_limit = Some(30);
+    let header = header(&world);
+    let after = |record: &Record| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
+        log.append(record).unwrap();
+        log.sync().unwrap();
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(header.seed);
+        let replayed = replay(&mut engine, &mut state, std::slice::from_ref(record));
+        [replayed, verify_dir(world.clone(), dir.path()).map(|_| ())]
+    };
+    let commands = |tick| Record::Commands {
+        tick,
+        commands: Vec::new(),
+    };
+    for result in after(&commands(30)) {
+        result.unwrap();
+    }
+    let hash = Record::Hash {
+        tick: 48,
+        hash: Hash([0; 32]),
+    };
+    for (record, at) in [(commands(31), 31), (commands(40), 40), (hash, 48)] {
+        for result in after(&record) {
+            assert!(
+                matches!(result, Err(PersistError::AfterTheEnd { ended: 30, tick }) if tick == at),
+                "{result:?}"
+            );
+        }
+    }
 }

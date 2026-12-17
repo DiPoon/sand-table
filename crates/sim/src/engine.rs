@@ -17,6 +17,7 @@ use crate::orders;
 use crate::path::Pathfinder;
 use crate::recovery;
 use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Rail, State};
+use crate::verdict::{self, Defeat};
 use crate::works;
 use crate::world::{EconomyRules, World};
 
@@ -49,6 +50,8 @@ enum Accepted {
     Works(FactionState),
     /// 군에 내린 명령. 명령 그대로 [`orders::apply`]가 적용한다.
     Operation(Vec<Army>),
+    /// 항복.
+    Surrender,
 }
 
 impl Engine {
@@ -191,6 +194,7 @@ impl Engine {
         command: &Command,
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
+        still_playing(state, command.faction)?;
         if let &Order::MoveNext {
             division,
             destination,
@@ -236,6 +240,7 @@ impl Engine {
         planned: &mut Option<FactionState>,
     ) -> Result<(), RejectReason> {
         let faction = command.faction;
+        still_playing(state, faction)?;
         let books = planned.as_ref().unwrap_or(&state.factions[faction.index()]);
         *planned = Some(works::check(
             &self.world,
@@ -249,7 +254,9 @@ impl Engine {
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
     fn check(&mut self, state: &State, command: &Command) -> Result<Accepted, RejectReason> {
+        still_playing(state, command.faction)?;
         match &command.order {
+            Order::Surrender => Ok(Accepted::Surrender),
             &Order::Move {
                 division,
                 destination,
@@ -357,8 +364,13 @@ impl Engine {
     ///
     /// 명령은 받은 순서대로 다시 검증한 뒤 적용한다. 접수할 때 통과한 명령도 그 사이에
     /// 상태가 바뀌어 여기서 거부될 수 있다. 이때의 검증이 권위다(tick.md §4).
+    ///
+    /// 끝난 판([`State::is_over`])은 그대로 둔다. 틱도 늘지 않는다.
     pub fn step(&mut self, state: &mut State, commands: &[Command]) -> StepResult {
         let mut result = StepResult::default();
+        if state.is_over(&self.world) {
+            return result;
+        }
 
         // 2.1 틱 증가
         state.tick += 1;
@@ -394,6 +406,12 @@ impl Engine {
                 }
                 Ok(Accepted::Works(faction)) => state.factions[command.faction.index()] = faction,
                 Ok(Accepted::Operation(armies)) => orders::apply(state, armies, command),
+                Ok(Accepted::Surrender) => verdict::drop_out(
+                    state,
+                    command.faction,
+                    Defeat::Surrendered,
+                    &mut result.deaths,
+                ),
             }
         }
 
@@ -439,6 +457,10 @@ impl Engine {
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
         works::muster(&self.world, state);
         works::tidy_order(state);
+
+        // 2.7 땅을 모두 잃은 진영. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        verdict::drop_landless(state, &mut result.deaths);
+        result.deaths.sort_unstable_by_key(|death| death.division);
         result
     }
 
@@ -451,6 +473,14 @@ impl Engine {
             return None;
         }
         self.pathfinder.find(&self.world, from, to)
+    }
+}
+
+/// 진 진영은 명령하지 못한다.
+fn still_playing(state: &State, faction: FactionId) -> Result<(), RejectReason> {
+    match state.factions[faction.index()].defeat {
+        None => Ok(()),
+        Some(_) => Err(RejectReason::MatchOver),
     }
 }
 
@@ -484,17 +514,13 @@ pub(crate) fn apply_move(division: &mut Division, path: VecDeque<ProvinceId>) {
     division.path = path;
 }
 
-/// 틱 동안 소멸한 사단을 목록에서 빼고, 번호 순으로 `deaths`에 적는다.
+/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 수를 센다.
 fn remove_dead(state: &mut State, deaths: &mut Vec<Death>) {
-    deaths.extend(
-        state
-            .divisions
-            .iter()
-            .filter(|d| !d.is_alive())
-            .map(|d| Death {
-                division: d.id,
-                location: d.location,
-            }),
-    );
-    state.divisions.retain(Division::is_alive);
+    for d in state.divisions.extract_if(.., |d| !d.is_alive()) {
+        state.factions[d.faction.index()].lost += 1;
+        deaths.push(Death {
+            division: d.id,
+            location: d.location,
+        });
+    }
 }

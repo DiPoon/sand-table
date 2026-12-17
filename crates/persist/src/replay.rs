@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use sim::{Engine, Hash, State, World};
+use sim::{Command, Engine, Hash, State, World};
 
 use crate::error::PersistError;
 use crate::log::{Header, Record, read_log};
@@ -27,6 +27,23 @@ fn check_order(previous: &Record, record: &Record) -> Result<(), PersistError> {
     Ok(())
 }
 
+/// `tick`으로 가는 길의 한 틱. 이미 끝난 판이면 더 갈 수 없다.
+fn advance(
+    engine: &mut Engine,
+    state: &mut State,
+    commands: &[Command],
+    tick: u64,
+) -> Result<(), PersistError> {
+    if state.is_over(engine.world()) {
+        return Err(PersistError::AfterTheEnd {
+            ended: state.tick,
+            tick,
+        });
+    }
+    engine.step(state, commands);
+    Ok(())
+}
+
 /// `state`의 틱보다 뒤의 레코드를 적용하고, `state`의 틱부터의 해시를 모두 대조한다.
 /// `state`는 마지막 레코드의 틱에서 멈춘다.
 ///
@@ -47,16 +64,16 @@ pub fn replay(
                 }
                 // 명령이 없던 틱은 레코드가 없다. 빈 명령으로 돌려 그 틱 앞까지 온다.
                 while state.tick + 1 < *tick {
-                    engine.step(state, &[]);
+                    advance(engine, state, &[], *tick)?;
                 }
-                engine.step(state, commands);
+                advance(engine, state, commands, *tick)?;
             }
             Record::Hash { tick, hash } => {
                 if *tick < state.tick {
                     continue;
                 }
                 while state.tick < *tick {
-                    engine.step(state, &[]);
+                    advance(engine, state, &[], *tick)?;
                 }
                 let got = state.hash();
                 if got != *hash {
@@ -137,7 +154,7 @@ pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
             if snapshot_tick >= tick || state.tick >= snapshot_tick {
                 break;
             }
-            engine.step(&mut state, &[]);
+            advance(&mut engine, &mut state, &[], tick)?;
             report.snapshots += check_snapshots(&state, &mut snapshots)?;
         }
         replay(&mut engine, &mut state, std::slice::from_ref(record))?;

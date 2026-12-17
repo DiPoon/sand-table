@@ -9,6 +9,7 @@ import type {
   ArmyView,
   ClaimantKind,
   Command,
+  DefeatCause,
   Delta,
   DivisionView,
   FactionView,
@@ -124,6 +125,7 @@ export function edgeKey(a: number, b: number, n: number): number {
 
 export class StaticInfo {
   readonly maxQueued: number; // additional orders after the current task
+  readonly timeLimit: number; // the match ends with this tick, 0 = no limit
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
@@ -141,6 +143,7 @@ export class StaticInfo {
 
   constructor(s: StaticData) {
     this.maxQueued = s.maxQueued;
+    this.timeLimit = Number(s.timeLimit);
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
       key: t.key,
@@ -391,6 +394,15 @@ export interface Status {
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
+  /** Factions out of the match. */
+  defeats: { factionId: number; cause: DefeatCause }[];
+  /** Only once the match has ended. */
+  result?: MatchResult;
+}
+
+export interface MatchResult {
+  winner: number; // faction ID, 0 = draw
+  factions: { factionId: number; gathered: number; lost: number }[]; // products per tick; divisions
 }
 
 export type Change = "welcome" | "snapshot" | "delta" | "status";
@@ -508,6 +520,11 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
+    defeats: s.defeats.map(({ factionId, cause }) => ({ factionId, cause })),
+    result: s.result && {
+      winner: s.result.winner,
+      factions: s.result.factions.map((f) => ({ factionId: f.factionId, gathered: products(f.gathered), lost: f.lost })),
+    },
   };
 }
 

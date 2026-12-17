@@ -201,6 +201,7 @@ pub fn empty_world(scenario: &str) -> World {
         commanders: Vec::new(),
         armies: Vec::new(),
         initial_stock: 0,
+        time_limit: None,
     }
 }
 
@@ -331,6 +332,15 @@ pub fn without_products(world: &mut World) {
     for province in &mut world.provinces {
         province.factory = 0;
     }
+}
+
+/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 다른 땅을 모두 잃어도 판이
+/// 끝나지 않는다(rules.md §10).
+pub fn add_island(world: &mut World, faction: usize) {
+    world.provinces.push(province(String::from("island")));
+    world
+        .initial_control
+        .push(Some(FactionId::from_index(faction)));
 }
 
 /// 이웃한 두 프로빈스 사이에 철도를 놓는다.

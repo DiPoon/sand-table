@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 
 use persist::{Header, PersistError};
 use sim::{
-    Command, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State, World,
+    Command, Defeat, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State,
+    World,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use view::{Delta, View};
 
-use crate::message::{ErrorCode, ErrorMessage, Outgoing, Phase, PlayerInfo, Status};
+use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
 /// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4).
@@ -102,6 +103,11 @@ pub enum Event {
         client: ClientId,
         /// 배속(1부터).
         speed: u32,
+    },
+    /// 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만.
+    Rematch {
+        /// 접속.
+        client: ClientId,
     },
     /// 치명적인 오류를 보내고 끊는다(해석할 수 없는 메시지를 보낸 세션).
     Kick {
@@ -188,6 +194,8 @@ pub struct Room {
     /// 이번 일(메시지 하나나 틱 하나)에서 단계·일시정지·배속·호스트·참가자가 바뀌었는가.
     /// [`Room::settle`]이 일이 끝난 뒤에 한 번 상태를 보낸다.
     status_dirty: bool,
+    /// 호스트가 새 판을 청했다. 디스크를 쓰는 일이라 루프가 [`Room::rematch`]를 따로 부른다.
+    rematch_wanted: bool,
     info: watch::Sender<Info>,
     stats: TickStats,
 }
@@ -239,8 +247,9 @@ impl Room {
         };
         log_recovery(&id, &state, &notes);
 
-        // 복구한 판은 시작한 판의 일시정지 상태로 연다(tick.md §3).
+        // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
         let resumed = state.tick > 0;
+        let over = state.is_over(engine.world());
         let info = watch::Sender::new(Info {
             phase: Phase::Lobby,
             tick: 0,
@@ -252,12 +261,12 @@ impl Room {
             state,
             storage,
             speeds,
-            phase: if resumed {
-                Phase::Running
-            } else {
-                Phase::Lobby
+            phase: match (over, resumed) {
+                (true, _) => Phase::Ended,
+                (false, true) => Phase::Running,
+                (false, false) => Phase::Lobby,
             },
-            paused: resumed,
+            paused: resumed && !over,
             speed: 1,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
@@ -265,6 +274,7 @@ impl Room {
             queued_per_faction: vec![0; factions],
             planned: vec![None; factions],
             status_dirty: false,
+            rematch_wanted: false,
             info,
             stats: TickStats::default(),
         };
@@ -318,6 +328,7 @@ impl Room {
         if let Some(storage) = &mut self.storage {
             storage.before_step(self.state.tick + 1, &commands)?;
         }
+        let defeated = self.defeats().count();
         let result = self.engine.step(&mut self.state, &commands);
         let stepped = Instant::now();
 
@@ -343,9 +354,18 @@ impl Room {
             );
         }
 
+        let over = self.state.is_over(self.engine.world());
         if let Some(storage) = &mut self.storage {
             storage.after_step(&self.state)?;
+            if over {
+                storage.seal(&self.state)?;
+            }
         }
+        if over {
+            self.phase = Phase::Ended;
+            tracing::info!(room = %self.id, tick = self.state.tick, "match ended");
+        }
+        self.status_dirty |= over || self.defeats().count() != defeated;
         let synced = Instant::now();
         self.send_deltas(&result.deaths);
         self.record_timing(started, stepped, synced);
@@ -479,7 +499,21 @@ impl Room {
                     name: p.name.clone(),
                 })
                 .collect(),
+            defeats: self.defeats().collect(),
+            result: self
+                .state
+                .outcome(self.engine.world())
+                .map(|outcome| MatchResult {
+                    outcome,
+                    lost: self.state.factions.iter().map(|f| f.lost).collect(),
+                }),
         }
+    }
+
+    /// 진 진영과 그 까닭.
+    fn defeats(&self) -> impl Iterator<Item = (FactionId, Defeat)> {
+        let factions = self.state.factions.iter().enumerate();
+        factions.filter_map(|(index, f)| Some((FactionId::from_index(index), f.defeat?)))
     }
 
     /// 일(메시지 하나나 틱 하나)을 마친다. 아무도 없는 진행 중인 판은 일시정지하고, 바뀐
@@ -552,6 +586,9 @@ impl Room {
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
+            Event::Rematch { client } => {
+                self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
+            }
             Event::Kick { client, error } => {
                 if let Some(index) = self.player_index(client) {
                     self.send(index, Outgoing::Error(error));
@@ -626,6 +663,13 @@ impl Room {
             outbox,
             dropped: Some(dropped),
         });
+        self.welcome(index, token, view);
+        self.status_dirty = true;
+    }
+
+    /// 참가자에게 판을 처음부터 보낸다: 접속했을 때와 새 판이 열렸을 때.
+    fn welcome(&mut self, index: usize, token: String, view: View) {
+        let faction = FactionId::from_index(index);
         let welcome = Outgoing::Welcome {
             faction,
             token,
@@ -634,13 +678,51 @@ impl Room {
                 .queue
                 .iter()
                 .map(|q| &q.command)
-                .filter(|c| c.faction == faction && !c.order.moves_a_division())
+                .filter(|c| c.faction == faction)
+                // 화면이 미리 적용해 보이는 명령만이다. 항복은 틱에 적용되면 판의 상태로 온다.
+                .filter(|c| c.order.organizes() || c.order.plans_works())
                 .map(|c| c.order.clone())
                 .collect(),
         };
         self.send(index, welcome);
         self.send(index, Outgoing::Snapshot(view));
+    }
+
+    /// 호스트가 새 판을 청했는가. 참이면 [`Room::rematch`]를 부른다.
+    pub fn rematch_wanted(&self) -> bool {
+        self.rematch_wanted
+    }
+
+    /// 끝난 판을 남겨 두고, 같은 시나리오의 새 판을 대기실에서 연다. 참가자는 진영을 잡은 채로
+    /// 새 판의 `Welcome`과 스냅샷을 받는다. 시드는 하나 올린다. 같은 시드면 같은 명령에 같은
+    /// 전투가 되풀이된다.
+    ///
+    /// 디스크를 읽고 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다.
+    pub fn rematch(&mut self) -> Result<(), PersistError> {
+        self.rematch_wanted = false;
+        let seed = self.state.seed.wrapping_add(1);
+        if let Some(storage) = self.storage.take() {
+            self.storage = Some(storage.restart(&self.state, seed)?);
+        }
+        self.state = self.engine.initial_state(seed);
+        self.phase = Phase::Lobby;
+        self.paused = false;
+        self.queue.clear();
+        self.queued_per_faction.fill(0);
+        self.planned.fill(None);
+        self.stats = TickStats::default();
+        tracing::info!(room = %self.id, seed, "a new match opened");
+        for index in 0..self.players.len() {
+            let Some(player) = &mut self.players[index] else {
+                continue;
+            };
+            let view = View::build(self.engine.world(), &self.state, player.faction);
+            player.last_view = view.clone();
+            let token = player.token.clone();
+            self.welcome(index, token, view);
+        }
         self.status_dirty = true;
+        Ok(())
     }
 
     /// 진영을 잡은 참가자의 칸 번호. 아니면 `None`이다.
@@ -722,7 +804,8 @@ impl Room {
         let faction = FactionId::from_index(index);
         // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
         let result = match order {
-            _ if self.phase != Phase::Running => Err(RejectReason::MatchNotStarted),
+            _ if self.phase == Phase::Lobby => Err(RejectReason::MatchNotStarted),
+            _ if self.phase == Phase::Ended => Err(RejectReason::MatchOver),
             _ if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
                 Err(RejectReason::QueueFull)
             }

@@ -42,6 +42,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         commanders,
         armies: _, // 군은 자기 진영에만 보이므로 뷰가 싣는다
         initial_stock: _,
+        time_limit,
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {
@@ -79,6 +80,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         commanders: commanders.iter().map(commander_message).collect(),
         max_queued: rules.operations.max_queued,
         economy: Some(economy_message(&rules.economy)),
+        time_limit: time_limit.unwrap_or(0),
     }
 }
 
@@ -997,6 +999,7 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::ResetPriority(pb::ResetPriority { who }) => Order::ResetPriority {
             who: optional_claimant(who)?,
         },
+        Cmd::Surrender(pb::Surrender {}) => Order::Surrender,
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
@@ -1122,6 +1125,7 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::ResetPriority { who } => Cmd::ResetPriority(pb::ResetPriority {
             who: who.map(claimant_message),
         }),
+        Order::Surrender => Cmd::Surrender(pb::Surrender {}),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),

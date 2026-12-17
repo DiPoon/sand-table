@@ -178,6 +178,8 @@ pub enum Order {
         /// 따로 준 자리 하나만 거둔다. 없으면 모두 되돌린다.
         who: Option<Claimant>,
     },
+    /// 항복한다. 되돌릴 수 없다(rules.md §10).
+    Surrender,
 }
 
 /// 칸에 짓는 시설.
@@ -226,6 +228,7 @@ impl Order {
             Self::CancelWorks { .. } => 20,
             Self::Prioritize { .. } => 21,
             Self::ResetPriority { .. } => 22,
+            Self::Surrender => 23,
         }
     }
 
@@ -250,13 +253,13 @@ impl Order {
 
     /// 군단이나 야전군의 명령과 편성을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
     pub fn organizes(&self) -> bool {
-        !self.moves_a_division() && !self.plans_works()
+        !self.moves_a_division() && !self.plans_works() && *self != Self::Surrender
     }
 
     /// 이미 있는 조직을 가리키는 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
-            Self::Move { .. } | Self::MoveNext { .. } => None,
+            Self::Move { .. } | Self::MoveNext { .. } | Self::Surrender => None,
             Self::Build { .. }
             | Self::BuildRail { .. }
             | Self::Raise { .. }
@@ -335,6 +338,8 @@ pub enum RejectReason {
     UnknownWork,
     /// 벌여 둔 일이 [`crate::works::MAX_WORKS`]개다.
     WorksFull,
+    /// 판이 끝났거나, 이 진영이 이미 졌다.
+    MatchOver,
 }
 
 impl RejectReason {
@@ -365,6 +370,7 @@ impl RejectReason {
             Self::NoHub => 24,
             Self::UnknownWork => 25,
             Self::WorksFull => 26,
+            Self::MatchOver => 27,
         }
     }
 }
@@ -396,6 +402,7 @@ impl fmt::Display for RejectReason {
             Self::NoHub => "NO_HUB",
             Self::UnknownWork => "UNKNOWN_WORK",
             Self::WorksFull => "WORKS_FULL",
+            Self::MatchOver => "MATCH_OVER",
         };
         f.write_str(text)
     }
@@ -427,7 +434,7 @@ pub struct Death {
 pub struct StepResult {
     /// 적용하지 못한 명령. 명령 순.
     pub rejections: Vec<Rejection>,
-    /// 소멸한 사단. 사단 번호 순.
+    /// 소멸했거나 진영이 져서 사라진 사단. 사단 번호 순.
     pub deaths: Vec<Death>,
     /// 분배 계산이 한도를 넘어 대체 답을 쓴 진영(economy.md §6). 보통은 비어 있고, 있으면
     /// 서버가 경고를 남긴다.

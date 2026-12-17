@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -21,6 +21,8 @@ pub mod client_message {
         SetPause(super::SetPause),
         #[prost(message, tag="5")]
         SetSpeed(super::SetSpeed),
+        #[prost(message, tag="6")]
+        Rematch(super::Rematch),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -42,7 +44,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33")]
+    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -89,6 +91,8 @@ pub mod command {
         Prioritize(super::Prioritize),
         #[prost(message, tag="33")]
         ResetPriority(super::ResetPriority),
+        #[prost(message, tag="34")]
+        Surrender(super::Surrender),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -254,6 +258,10 @@ pub struct ResetPriority {
     #[prost(message, optional, tag="1")]
     pub who: ::core::option::Option<Claimant>,
 }
+/// Give up the match for good.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Surrender {
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct QueueOrder {
     #[prost(uint32, tag="1")]
@@ -295,6 +303,11 @@ pub struct SetPause {
 pub struct SetSpeed {
     #[prost(uint32, tag="1")]
     pub speed: u32,
+}
+/// Open a new match of the same scenario once this one has ended. Host only.
+/// Everybody gets a new Welcome and Snapshot on the same connection.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Rematch {
 }
 // ---- Server to client ----
 
@@ -364,6 +377,9 @@ pub struct StaticData {
     pub geometry: ::core::option::Option<MapGeometry>,
     #[prost(message, optional, tag="11")]
     pub economy: ::core::option::Option<EconomyRules>,
+    /// the match ends with this tick, 0 = no limit
+    #[prost(uint64, tag="12")]
+    pub time_limit: u64,
 }
 /// What the levels of facilities are worth. Index = level - 1. Amounts are per
 /// tick unless noted, in thousandths of a product, as are all product amounts.
@@ -846,6 +862,39 @@ pub struct MatchStatus {
     pub host_faction: u32,
     #[prost(message, repeated, tag="6")]
     pub players: ::prost::alloc::vec::Vec<Player>,
+    /// factions out of the match, public
+    #[prost(message, repeated, tag="7")]
+    pub defeats: ::prost::alloc::vec::Vec<Defeat>,
+    /// only once it has ended
+    #[prost(message, optional, tag="8")]
+    pub result: ::core::option::Option<MatchResult>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Defeat {
+    #[prost(uint32, tag="1")]
+    pub faction_id: u32,
+    #[prost(enumeration="DefeatCause", tag="2")]
+    pub cause: i32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MatchResult {
+    /// faction ID, 0 = draw
+    #[prost(uint32, tag="1")]
+    pub winner: u32,
+    /// in the order of their IDs
+    #[prost(message, repeated, tag="2")]
+    pub factions: ::prost::alloc::vec::Vec<FactionResult>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FactionResult {
+    #[prost(uint32, tag="1")]
+    pub faction_id: u32,
+    /// per tick at the end, thousandths of a product: what time-out decides by
+    #[prost(int64, tag="2")]
+    pub gathered: i64,
+    /// divisions destroyed
+    #[prost(uint32, tag="3")]
+    pub lost: u32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Error {
@@ -1259,6 +1308,7 @@ pub enum RejectReason {
     NoHub = 24,
     UnknownWork = 25,
     WorksFull = 26,
+    MatchOver = 27,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1292,6 +1342,7 @@ impl RejectReason {
             Self::NoHub => "REJECT_REASON_NO_HUB",
             Self::UnknownWork => "REJECT_REASON_UNKNOWN_WORK",
             Self::WorksFull => "REJECT_REASON_WORKS_FULL",
+            Self::MatchOver => "REJECT_REASON_MATCH_OVER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1322,6 +1373,7 @@ impl RejectReason {
             "REJECT_REASON_NO_HUB" => Some(Self::NoHub),
             "REJECT_REASON_UNKNOWN_WORK" => Some(Self::UnknownWork),
             "REJECT_REASON_WORKS_FULL" => Some(Self::WorksFull),
+            "REJECT_REASON_MATCH_OVER" => Some(Self::MatchOver),
             _ => None,
         }
     }
@@ -1332,6 +1384,7 @@ pub enum MatchPhase {
     Unspecified = 0,
     Lobby = 1,
     Running = 2,
+    Ended = 3,
 }
 impl MatchPhase {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1343,6 +1396,7 @@ impl MatchPhase {
             Self::Unspecified => "MATCH_PHASE_UNSPECIFIED",
             Self::Lobby => "MATCH_PHASE_LOBBY",
             Self::Running => "MATCH_PHASE_RUNNING",
+            Self::Ended => "MATCH_PHASE_ENDED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1351,6 +1405,36 @@ impl MatchPhase {
             "MATCH_PHASE_UNSPECIFIED" => Some(Self::Unspecified),
             "MATCH_PHASE_LOBBY" => Some(Self::Lobby),
             "MATCH_PHASE_RUNNING" => Some(Self::Running),
+            "MATCH_PHASE_ENDED" => Some(Self::Ended),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum DefeatCause {
+    Unspecified = 0,
+    Surrendered = 1,
+    NoLand = 2,
+}
+impl DefeatCause {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "DEFEAT_CAUSE_UNSPECIFIED",
+            Self::Surrendered => "DEFEAT_CAUSE_SURRENDERED",
+            Self::NoLand => "DEFEAT_CAUSE_NO_LAND",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "DEFEAT_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
+            "DEFEAT_CAUSE_SURRENDERED" => Some(Self::Surrendered),
+            "DEFEAT_CAUSE_NO_LAND" => Some(Self::NoLand),
             _ => None,
         }
     }

@@ -271,7 +271,7 @@ impl State {
         if self.factions.len() != world.factions.len() {
             return fail("faction count");
         }
-        for book in &self.factions {
+        for (index, book) in self.factions.iter().enumerate() {
             let FactionState {
                 potential,
                 gathered,
@@ -281,9 +281,20 @@ impl State {
                 wasted,
                 raised,
                 last_work: _, // 일의 번호와 함께 본다
-                works: _,
-                order: _,
+                works,
+                order,
+                lost: _, // 어떤 수든 된다
+                defeat,
             } = book;
+            // 진 진영에는 사단도 일도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
+            let faction = FactionId::from_index(index);
+            if defeat.is_some()
+                && (!works.is_empty()
+                    || !order.is_empty()
+                    || self.divisions.iter().any(|d| d.faction == faction))
+            {
+                return fail("defeated faction");
+            }
             if [potential, gathered, repaired, built, mustered, wasted]
                 .iter()
                 .any(|&&v| v < 0)

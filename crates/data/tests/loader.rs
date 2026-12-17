@@ -136,7 +136,10 @@ fn facilities_rivers_railways_and_capitals() {
 
     let levels = |p| (w.province(p).hub, w.province(p).factory);
     assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 0)]);
-    assert_eq!(w.initial_stock, 250);
+    assert_eq!((w.initial_stock, w.time_limit), (250, None));
+    let timed = BASE_SCENARIO.replace("stock: 250", "stock: 250\ntime_limit: 600");
+    let w = load_with(BASE_MAP, &timed).unwrap();
+    assert_eq!(w.time_limit, Some(600));
     assert_eq!(w.province(a).victory_points, 10);
 
     let edge = |p, q| w.edge(p, q).unwrap();
@@ -263,6 +266,20 @@ fn bad_maps_and_scenarios_are_refused() {
             "stock: 250",
             "stock: 1001",
             "scenario: stock = 1001 out of range",
+            true,
+        ),
+        (
+            "a match that ends before it starts",
+            "stock: 250",
+            "stock: 250\ntime_limit: 0",
+            "scenario: time_limit = 0 out of range",
+            true,
+        ),
+        (
+            "a faction without land",
+            "{id: west, name: West, capital: a, provinces: [a, b]}",
+            "{id: west, name: West}",
+            r#"faction "west" controls no province at the start"#,
             true,
         ),
         (

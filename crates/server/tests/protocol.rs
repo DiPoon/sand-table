@@ -1110,3 +1110,53 @@ async fn delayed_edits_and_destruction_orders_keep_the_original_intent() {
     assert_eq!(armies[2].last_order_id, 0);
     server.stop_room().await;
 }
+
+/// 항복, 결과, 새 판이 같은 연결 위로 오간다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_surrender_and_a_rematch_over_the_wire() {
+    use pb::client_message::Msg;
+    let mut server = TestServer::start(config(None, vec![Duration::from_millis(2)]), None).await;
+    let url = server.url();
+    let mut a = Player::dial(&url, "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&url, "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("a few ticks", |p| p.tick() > 3).await;
+    b.send(order(1, &sim::Order::Surrender)).await;
+    for player in [&mut a, &mut b] {
+        player
+            .pump("the end", |p| p.phase() == pb::MatchPhase::Ended)
+            .await;
+        let status = player.status.clone().unwrap();
+        assert_eq!(player.tick(), status.tick);
+        let cause = i32::from(pb::DefeatCause::Surrendered);
+        assert_eq!(
+            status.defeats,
+            [pb::Defeat {
+                faction_id: 2,
+                cause
+            }]
+        );
+        let result = status.result.unwrap();
+        assert_eq!(result.winner, 1);
+        let ids: Vec<_> = result.factions.iter().map(|f| f.faction_id).collect();
+        assert_eq!(ids, [1, 2]);
+        assert!(result.factions.iter().all(|f| f.gathered > 0));
+    }
+
+    a.send(client_message(Msg::Rematch(pb::Rematch {}))).await;
+    for player in [&mut a, &mut b] {
+        player
+            .pump("a new match", |p| {
+                p.phase() == pb::MatchPhase::Lobby && p.tick() == 0
+            })
+            .await;
+        assert_eq!(player.status.as_ref().unwrap().result, None);
+    }
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("the new match runs", |p| p.tick() > 3).await;
+    server.stop_room().await;
+}

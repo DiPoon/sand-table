@@ -1,4 +1,4 @@
-//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단, 허브의 처음 재고.
+//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단, 허브의 처음 재고, 제한 시간.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,9 @@ use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
 use crate::rules::RuleKeys;
 
+/// 가장 긴 제한 시간(틱). 가장 빠른 배속으로도 열네 시간쯤이다.
+const MAX_TIME_LIMIT: i64 = 1_000_000;
+
 /// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
 pub(crate) fn build(
     world: &mut World,
@@ -23,8 +26,14 @@ pub(crate) fn build(
 ) -> Result<(), LoadError> {
     let mut p = Problems::default();
     p.range("stock", file.stock, 0, 1000);
+    if let Some(limit) = file.time_limit {
+        p.range("time_limit", limit, 1, MAX_TIME_LIMIT);
+    }
     p.finish("scenario")?;
     world.initial_stock = file.stock;
+    world.time_limit = file
+        .time_limit
+        .map(|limit| u64::try_from(limit).expect("1 이상이다"));
 
     let factions = crate::keys::Keys::new(
         "faction",
@@ -165,6 +174,13 @@ fn assign_territory(
     f: &FactionFile,
     id: FactionId,
 ) -> Result<(), LoadError> {
+    // 땅이 없는 진영은 첫 틱에 진다(rules.md §10).
+    if f.provinces.is_empty() {
+        return Err(LoadError::invalid(format!(
+            "faction {:?} controls no province at the start",
+            f.id
+        )));
+    }
     for key in &f.provinces {
         let p = provinces.get(key).ok_or_else(|| {
             LoadError::invalid(format!("faction {:?}: unknown province {key:?}", f.id))

@@ -100,7 +100,7 @@ struct MatchQuery {
 pub struct MatchInfo {
     /// 방의 이름.
     pub id: String,
-    /// `LOBBY` 또는 `RUNNING`.
+    /// `LOBBY`, `RUNNING`, `ENDED`.
     pub phase: String,
     /// 지금 틱.
     pub tick: u64,

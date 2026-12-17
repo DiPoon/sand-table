@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "23b53fb427af1b113dd93b84acd9feecfbbbd269b29ce31d7f7bd6e313672fd9"
+        "c90b64ec0be681c22e9b6d1adaa31ff30001addb330d0d30fbbaee62f7fad1bd"
     );
 }
 
@@ -100,18 +100,18 @@ fn every_tick_matches_the_reference_on_the_committed_scenarios() {
     assert_eq!(checked, 6);
 }
 
-/// 로더가 커밋된 두 시나리오의 모든 필드를 채운다. 두 세계를 통틀어 늘 비어 있거나 0인 필드가
+/// 로더가 커밋된 시나리오의 모든 필드를 채운다. 세 세계를 통틀어 늘 비어 있거나 0인 필드가
 /// 있으면 로더가 그 필드를 읽지 않는 것이다(옛 Go의 `TestLoadCoversEveryField`가 보던 것).
 ///
 /// 구조체마다 `..` 없이 풀어 쓴다. `World`에 필드를 더하면 여기서 그 필드를 받지 않는 한
 /// 컴파일되지 않고, 받고 쓰지 않으면 쓰지 않은 변수라는 경고(CI에서는 오류)가 난다.
 #[test]
 fn committed_scenarios_fill_every_field() {
-    // 필드 이름 → 두 세계 어디서든 "채워진" 값을 한 번이라도 보았는가.
+    // 필드 이름 → 어느 세계에서든 "채워진" 값을 한 번이라도 보았는가.
     let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
     let mut mark = |field: &'static str, filled: bool| *seen.entry(field).or_default() |= filled;
 
-    for name in ["sample", "generated"] {
+    for name in ["sample", "generated", "duel"] {
         let World {
             scenario: scenario_name,
             rules,
@@ -125,8 +125,10 @@ fn committed_scenarios_fill_every_field() {
             commanders,
             armies,
             initial_stock,
+            time_limit,
         } = scenario(name);
         mark("initial_stock", initial_stock > 0);
+        mark("time_limit", time_limit.is_some());
         mark("scenario", !scenario_name.is_empty());
         if let Some(shape) = geometry {
             assert_eq!(shape.polygons.len(), provinces.len());

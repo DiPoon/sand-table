@@ -15,6 +15,7 @@ message ClientMessage {
     StartMatch start_match = 3;
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
+    Rematch rematch = 6;
   }
 }
 
@@ -49,6 +50,7 @@ message Command {
     CancelWorks cancel_works = 31;
     Prioritize prioritize = 32;
     ResetPriority reset_priority = 33;
+    Surrender surrender = 34;
   }
   reserved 11 to 14;
 }
@@ -185,6 +187,9 @@ message ResetPriority {
   Claimant who = 1; // absent = everything back to automatic
 }
 
+// Give up the match for good.
+message Surrender {}
+
 message QueueOrder {
   uint32 army_id = 1;
   Task task = 2;
@@ -214,6 +219,10 @@ message SetPause {
 message SetSpeed {
   uint32 speed = 1;
 }
+
+// Open a new match of the same scenario once this one has ended. Host only.
+// Everybody gets a new Welcome and Snapshot on the same connection.
+message Rematch {}
 
 // ---- Server to client ----
 
@@ -248,6 +257,7 @@ message StaticData {
   uint32 max_queued = 9; // tasks allowed in addition to the head
   MapGeometry geometry = 10; // present for maps with authoritative polygons
   EconomyRules economy = 11;
+  uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
 }
 
 // What the levels of facilities are worth. Index = level - 1. Amounts are per
@@ -579,6 +589,7 @@ enum RejectReason {
   REJECT_REASON_NO_HUB = 24;
   REJECT_REASON_UNKNOWN_WORK = 25;
   REJECT_REASON_WORKS_FULL = 26;
+  REJECT_REASON_MATCH_OVER = 27;
 }
 
 message CommandResult {
@@ -592,6 +603,7 @@ enum MatchPhase {
   MATCH_PHASE_UNSPECIFIED = 0;
   MATCH_PHASE_LOBBY = 1;
   MATCH_PHASE_RUNNING = 2;
+  MATCH_PHASE_ENDED = 3;
 }
 
 message Player {
@@ -606,6 +618,30 @@ message MatchStatus {
   uint64 tick = 4;
   uint32 host_faction = 5; // 0 = nobody connected
   repeated Player players = 6;
+  repeated Defeat defeats = 7; // factions out of the match, public
+  MatchResult result = 8; // only once it has ended
+}
+
+enum DefeatCause {
+  DEFEAT_CAUSE_UNSPECIFIED = 0;
+  DEFEAT_CAUSE_SURRENDERED = 1;
+  DEFEAT_CAUSE_NO_LAND = 2;
+}
+
+message Defeat {
+  uint32 faction_id = 1;
+  DefeatCause cause = 2;
+}
+
+message MatchResult {
+  uint32 winner = 1; // faction ID, 0 = draw
+  repeated FactionResult factions = 2; // in the order of their IDs
+}
+
+message FactionResult {
+  uint32 faction_id = 1;
+  int64 gathered = 2; // per tick at the end, thousandths of a product: what time-out decides by
+  uint32 lost = 3; // divisions destroyed
 }
 
 enum ErrorCode {

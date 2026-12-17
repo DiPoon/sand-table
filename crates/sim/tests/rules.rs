@@ -3,7 +3,7 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use sim::testkit::{edge, empty_world, infantry, province};
+use sim::testkit::{add_island, edge, empty_world, infantry, province};
 use sim::{
     Command, DivisionId, Engine, Entry, FactionId, InitialDivision, Order, ProvinceId,
     RejectReason, Role, State, Terrain, UnitTypeId, World,
@@ -37,6 +37,9 @@ fn line(n: usize, split: usize) -> World {
     }
     world.provinces[0].hub = 1;
     world.provinces[n - 1].hub = 1;
+    if split >= n {
+        add_island(&mut world, 1); // 땅이 없는 진영은 첫 틱에 진다
+    }
     world
 }
 

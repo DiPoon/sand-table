@@ -309,6 +309,8 @@ impl View {
             mustered,
             wasted,
             raised: _, // 번호와 이름을 붙이는 데만 쓴다
+            lost: _,   // 끝난 판의 결과에만 싣는다
+            defeat: _, // 공개라서 방의 상태에 싣는다
             last_work: _,
             works,
             order,

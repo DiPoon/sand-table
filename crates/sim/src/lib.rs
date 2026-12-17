@@ -30,7 +30,8 @@
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
 //! 9. [`objectives`]: 실제 영토 변화에 따른 전선과 섬멸 대상 추적.
 //! 10. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
-//! 11. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
+//! 11. [`verdict`]: 판이 끝났는가, 누가 이겼는가.
+//! 12. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -49,6 +50,7 @@ pub mod engine;
 pub mod id;
 pub mod objectives;
 pub mod state;
+pub mod verdict;
 pub mod works;
 pub mod world;
 
@@ -85,6 +87,7 @@ pub use state::{
     Army, Assignment, Division, Entry, FactionState, Halt, MAX_WAYPOINTS, ProvinceState, Rail,
     Role, Shortage, State, Wait,
 };
+pub use verdict::{Defeat, Outcome};
 pub use works::{Claimant, Job, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,

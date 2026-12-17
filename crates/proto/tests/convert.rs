@@ -432,6 +432,7 @@ fn operation_orders_survive_the_wire() {
         Order::ResetPriority {
             who: Some(Claimant::Division(DivisionId(8))),
         },
+        Order::Surrender,
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
             to: Membership::Corps(ArmyId(16)),
@@ -602,7 +603,9 @@ fn operation_codes_agree_with_the_schema() {
 #[test]
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let world = data::load(&dir, "generated").unwrap();
+    let mut world = data::load(&dir, "generated").unwrap();
+    assert_eq!(static_data(&world).time_limit, 0, "제한 시간이 없다");
+    world.time_limit = Some(77);
     let bytes = static_data(&world).encode_to_vec();
     let message = pb::StaticData::decode(&bytes[..]).unwrap();
     let mesh = world.geometry.as_ref().unwrap();
@@ -623,6 +626,7 @@ fn the_static_data_of_the_generated_map() {
     );
     assert_eq!(message.data_hash, world.data_hash().0.to_vec());
     assert_eq!(message.max_queued, world.rules.operations.max_queued);
+    assert_eq!(message.time_limit, 77);
     assert_eq!(message.provinces.len(), world.provinces.len());
     assert_eq!(message.terrains.len(), world.terrains.len());
     assert_eq!(message.unit_types.len(), world.unit_types.len());

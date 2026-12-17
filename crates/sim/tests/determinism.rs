@@ -229,7 +229,10 @@ fn every_field_survives_a_round_trip() {
             Claimant::Rails,
             Claimant::Factories,
         ],
+        lost: 13,
+        defeat: Some(sim::Defeat::NoLand),
     };
+    state.factions[0].defeat = Some(sim::Defeat::Surrendered);
     state.provinces[1].factory = 7;
     state.provinces[1].hub = 3;
     state.provinces[1].factory_work = 7654;
@@ -318,7 +321,7 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     let mut bad_kind = bytes.clone();
-    bad_kind[1] = 23;
+    bad_kind[1] = 24;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
     // 모든 명령을 이어서 읽는다. 목적지 0과 편입 해제를 별도로 확인한다.
@@ -435,6 +438,7 @@ fn command_round_trip() {
         Order::ResetPriority {
             who: Some(Claimant::Work(WorkId(2))),
         },
+        Order::Surrender,
     ];
     let mut encoder = Encoder::new();
     let mut lengths = Vec::new();
@@ -453,7 +457,7 @@ fn command_round_trip() {
     let kinds: std::collections::BTreeSet<_> = orders.iter().map(Order::kind).collect();
     assert_eq!(
         kinds.len(),
-        21,
+        22,
         "사단 이동(위에서 봤다) 말고 모든 종류가 있다"
     );
     let bytes = encoder.into_bytes();
@@ -485,6 +489,9 @@ fn data_hash_sees_changes() {
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
     changed.initial_stock += 1;
+    assert_ne!(changed.data_hash(), base);
+    let mut changed = world.clone();
+    changed.time_limit = Some(0);
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
     changed.provinces[5].factory += 1;

@@ -47,10 +47,18 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> Ve
     for rail in &mut state.rails {
         rail.flow = 0;
     }
-    (0..world.factions.len())
-        .map(FactionId::from_index)
-        .filter(|&faction| !run_faction(world, state, &embattled, faction))
-        .collect()
+    let mut approximated = Vec::new();
+    for index in 0..world.factions.len() {
+        // 진 진영의 시설은 멈춰 있다. 땅을 차지한 쪽이 다시 돌린다.
+        if state.factions[index].defeat.is_some() {
+            continue;
+        }
+        let faction = FactionId::from_index(index);
+        if !run_faction(world, state, &embattled, faction) {
+            approximated.push(faction);
+        }
+    }
+    approximated
 }
 
 /// 처음 상태의 사단에 닿는 허브의 효율을 적는다. 생산도 분배도 하지 않는다.
@@ -206,6 +214,16 @@ fn gather(
         }
     }
     (book, incoming)
+}
+
+/// `reach`에서 실제로 모이는 양(틱당). 재고에는 더하지 않는다.
+pub(crate) fn gathered(
+    rules: &EconomyRules,
+    provinces: &[ProvinceState],
+    reach: &Reach,
+    faction: FactionId,
+) -> i64 {
+    gather(rules, provinces, reach, faction).0.gathered
 }
 
 /// 이 사단이 있는 칸에 생산품을 줄 수 있는가: 아군 칸이거나, 들어가 싸우고 있는 적의 칸이다.

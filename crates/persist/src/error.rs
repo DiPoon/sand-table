@@ -67,6 +67,15 @@ pub enum PersistError {
         replayed: u64,
     },
 
+    /// 끝난 판의 뒤에 레코드가 더 있다. 끝난 판은 나아가지 않으므로 그 틱에 닿지 못한다.
+    #[error("the match ended at tick {ended}, but the log goes on to tick {tick}")]
+    AfterTheEnd {
+        /// 판이 끝난 틱.
+        ended: u64,
+        /// 레코드의 틱.
+        tick: u64,
+    },
+
     /// 다시 돌린 상태의 해시가 기록된 해시와 다르다.
     #[error(
         "state hash mismatch at tick {tick}: got {}, log has {}",
