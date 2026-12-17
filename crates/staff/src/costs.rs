@@ -19,14 +19,12 @@ use crate::map::Map;
 /// 갈 수 없는 칸의 비용.
 const FAR: i64 = i64::MAX;
 
-/// 기억하는 비용의 수의 한도(16MiB). 칸이 3천인 지도에서 출발점 600곳 남짓이다. 한 틱에 쓰는
-/// 출발점(사단이 선 칸)보다 넉넉해야 한다. 모자라면 틱마다 지우고 다시 구하느라 느려진다.
+/// 기억하는 비용의 수의 한도(16MiB). 바다까지 4천5백 칸인 지도에서 출발점 460곳이다. 한 틱에 쓰는
+/// 출발점(사단이 선 칸)이 이보다 많으면 쓰기 전에 지워져, 기억하지 않는 것처럼 느려진다.
 const CAPACITY: usize = 1 << 21;
 
-/// 이만큼의 틱 동안 쓰지 않은 줄은 버린다. 앞의 사단이 떠난 칸에는 뒤따르는 사단이 곧 들어온다.
-const KEEP: u64 = 100;
-
-/// 한 번에 이보다 많은 칸의 주인이 바뀌었으면 고치지 않고 다시 구한다. 참모가 오래 보지 못한 때다.
+/// 한 번에 이보다 많은 칸의 주인이 바뀌었으면 고치지 않고 다시 구한다. 처음 본 뷰이거나, 참모가 오래
+/// 보지 못했거나, 땅이 한꺼번에 넘어간 때다.
 const MAX_CHANGES: usize = 16;
 
 /// 출발점마다, 아군 땅만 지나 닿는 칸까지의 가장 싼 비용.
@@ -37,8 +35,10 @@ pub(crate) struct HomeCosts {
     ours: Vec<bool>,
     /// 출발점의 번호 순이다.
     rows: Vec<Row>,
-    /// 땅을 따라간 횟수. 오래 쓰지 않은 줄을 가린다.
+    /// 땅을 따라간 횟수. 줄을 마지막으로 쓴 때를 여기에 맞춰 적는다.
     clock: u64,
+    /// 마지막으로 땅이 바뀐 때(`clock`).
+    changed: u64,
     /// 탐색의 임시 버퍼.
     queue: BinaryHeap<Reached>,
 }
@@ -117,26 +117,32 @@ impl HomeCosts {
             ours: vec![false; map.provinces.len()],
             rows: Vec::new(),
             clock: 0,
+            changed: 0,
             queue: BinaryHeap::new(),
         }
     }
 
     /// 아군 땅이 `ours`가 되었다. 다음에 부를 때까지의 비용은 이 땅의 것이다.
     pub(crate) fn follow(&mut self, map: &Map, ours: impl Iterator<Item = bool>) {
+        let changed = ours.zip(&self.ours).enumerate();
+        let changed = changed.filter_map(|(at, (now, &was))| (now != was).then_some(at));
+        let changed: Vec<usize> = changed.collect();
         self.clock += 1;
-        self.rows.retain(|row| row.used + KEEP >= self.clock);
-        let now: Vec<bool> = ours.collect();
-        let changed: Vec<usize> = (0..now.len()).filter(|&i| self.ours[i] != now[i]).collect();
+        if changed.is_empty() {
+            return;
+        }
+        // 지난번에 땅이 바뀐 뒤로 쓰지 않은 줄은 고치지 않고 버린다. 대개 사단이 이미 지나간 칸이다.
+        self.rows.retain(|row| row.used >= self.changed);
+        self.changed = self.clock;
         if changed.len() > MAX_CHANGES {
             self.rows.clear();
-            self.ours = now;
-            return;
         }
         // 한 칸씩 바꾼다. 칸마다 그 앞까지 바뀐 땅의 비용에서 시작한다.
         for at in changed {
-            self.ours[at] = now[at];
+            self.ours[at] = !self.ours[at];
+            let gained = self.ours[at];
             let at = ProvinceId::from_index(at);
-            if now[at.index()] {
+            if gained {
                 self.gain(map, at);
             } else {
                 self.lose(at);
@@ -278,7 +284,8 @@ mod tests {
     use crate::path::Pathfinder;
     use sim::{SplitMix64, TerrainId, testkit};
 
-    /// 지형 셋과 바다를 섞은 격자. 평지가 많아 비용이 같은 길이 여럿 나온다.
+    /// 지형 셋과 바다, 길이가 다른 길을 섞은 격자. 비용이 같은 길이 여럿 나오고, 그 앞 칸까지의 비용은
+    /// 서로 다르기도 하다.
     fn board(width: usize, height: usize, dice: &mut SplitMix64) -> Map {
         let mut world = testkit::grid(width, height, 1, 0);
         for move_cost in [1500, 2000] {
@@ -289,8 +296,14 @@ mod tests {
         let mut sea = testkit::plains();
         sea.passable = false;
         world.terrains.push(sea);
-        for p in &mut world.provinces {
+        let salt = dice.next_u64();
+        for (from, p) in world.provinces.iter_mut().enumerate() {
             p.terrain = TerrainId([0, 0, 0, 0, 0, 1, 2, 3][roll(dice, 8)]);
+            for edge in &mut p.edges {
+                // 길이는 양쪽에서 같다.
+                let pair = u64::try_from(from * edge.to.index() + from + edge.to.index()).unwrap();
+                edge.distance = [40, 40, 20, 60][roll(&mut SplitMix64::new(salt ^ pair), 4)];
+            }
         }
         Map::of(&world)
     }
@@ -340,6 +353,34 @@ mod tests {
         }
     }
 
+    fn origins(costs: &HomeCosts) -> Vec<u32> {
+        costs.rows.iter().map(|row| row.from.0).collect()
+    }
+
+    #[test]
+    fn rows_not_used_since_the_last_change_are_dropped() {
+        let map = board(50, 30, &mut SplitMix64::new(3));
+        let mut ours = vec![true; map.provinces.len()];
+        ours[0] = false;
+        ours[1] = false;
+        let mut costs = HomeCosts::new(&map);
+        costs.follow(&map, ours.iter().copied());
+        costs.from(ProvinceId(700));
+        costs.from(ProvinceId(800));
+        // 땅이 그대로인 동안에는 쓰지 않아도 남는다.
+        for _ in 0..5 {
+            costs.follow(&map, ours.iter().copied());
+            costs.from(ProvinceId(800));
+        }
+        ours[0] = true;
+        costs.follow(&map, ours.iter().copied());
+        assert_eq!(origins(&costs), [700, 800]);
+        costs.from(ProvinceId(800));
+        ours[1] = true;
+        costs.follow(&map, ours.iter().copied());
+        assert_eq!(origins(&costs), [800]);
+    }
+
     #[test]
     fn the_memory_has_a_limit_and_forgetting_changes_nothing() {
         let mut dice = SplitMix64::new(1);
@@ -349,12 +390,19 @@ mod tests {
         let mut costs = HomeCosts::new(&map);
         costs.follow(&map, ours.iter().copied());
         for from in (0..n).map(ProvinceId::from_index) {
+            costs.follow(&map, ours.iter().copied());
+            costs.from(ProvinceId(0));
             costs.from(from);
-            assert!(costs.rows.len() * n <= CAPACITY);
         }
-        assert!(costs.rows.len() < n, "한도에 닿지 않았다");
-        assert!(costs.rows.is_sorted_by_key(|row| row.from));
+        // 계속 쓴 0번과, 마지막에 쓴 것들이 한도만큼 남는다.
+        let limit = u32::try_from(CAPACITY / n).unwrap();
+        let last = u32::try_from(n).unwrap();
+        assert!(limit < last, "한도에 닿지 않았다");
+        let recent = last - (limit - 1)..last;
+        let expected: Vec<u32> = core::iter::once(0).chain(recent).collect();
+        assert_eq!(origins(&costs), expected);
         // 지워진 것, 남은 것, 땅이 아주 많이 바뀐 다음의 것.
+        check(&map, &mut costs, &ours, ProvinceId(1));
         check(&map, &mut costs, &ours, ProvinceId(0));
         check(&map, &mut costs, &ours, ProvinceId::from_index(n - 1));
         for at in ours.iter_mut().step_by(7) {
