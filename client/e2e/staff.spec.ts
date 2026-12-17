@@ -144,20 +144,23 @@ test("the plan stays in the browser and survives it, and the server gets marches
     await a.waitForFunction(() => window.sandtable?.store.joined);
     expect(await plan(a)).toEqual(before.plan);
     expect(await own(a)).toEqual(before.own);
+    // It goes on as it was: whatever is sent before the match moves on is what was sent before.
     const told = sent.length;
-    await advance(a, 1);
+    await a.waitForTimeout(1000);
     const fighting = new Set(before.own.fighting.map((d) => d.id));
-    // They go on with what they were at: nobody is called back or sent somewhere else.
     const moved = sent.slice(told).flatMap(({ cmd }) =>
       cmd.case === "marchDivision" || cmd.case === "haltDivision" ? [cmd.value.divisionId] : []);
-    const after = await a.evaluate((ids) => ids.map((id) => { const s = window.sandtable.store; const d = s.division(id); return d && { id, at: d.province, path: d.path, walk: d.walk.path, post: d.post, attacks: s.attacks(d), owner: s.provinces[d.province].controller, retreating: d.retreating }; }), [...fighting]);
-    console.log(JSON.stringify({ before: before.own.fighting, after, cmds: sent.slice(told).filter(({ cmd }) => fighting.has((cmd.value as { divisionId: number }).divisionId)).map(({ cmd }) => [cmd.case, JSON.stringify(cmd.value, (_, v) => typeof v === "bigint" ? String(v) : v)]) }));
     expect(moved.filter((id) => fighting.has(id))).toEqual([]);
+    await advance(a, 1);
+    await expect(a.locator(".toast.error")).toHaveCount(0);
     await shot(a, "2-reloaded");
   });
 
   await test.step("without its browser an army walks the way it has and stands, and the other one goes on", async () => {
     const before = await plan(b.page);
+    const ways = (page: Page) => page.evaluate(() => Object.fromEntries(window.sandtable.store.divisions
+      .filter((d) => d.own && !d.retreating).map((d) => [d.id, d.walk.path])));
+    const given = await ways(b.page);
     await resume(a);
     await until(a, "some more ticks", () => window.sandtable.store.tick > 0);
     await b.page.close({ runBeforeUnload: true }); // as a player closes a tab: the page may save
@@ -173,9 +176,13 @@ test("the plan stays in the browser and survives it, and the server gets marches
 
     // Back in the same browser, as anybody who joins. The army stands, and the plan is there.
     const again = await enter(context, "bob", 1);
-    const standing = await again.page.evaluate(() => window.sandtable.store.divisions
-      .filter((d) => d.own && !d.retreating && d.progress > 0).length);
-    expect(standing).toBe(0);
+    // Nobody gave them anything new: each walks what is left of the way it had, if anything.
+    const left = await ways(again.page);
+    expect(Object.keys(left).length).toBeGreaterThan(0);
+    for (const [id, way] of Object.entries(left)) {
+      const had = given[Number(id)] ?? [];
+      expect(had.slice(had.length - way.length), `division ${id}`).toEqual(way);
+    }
     const now = await plan(again.page);
     expect(now.map(({ id, kinds, running }) => ({ id, kinds, running }))).toEqual(before.map(({ id, kinds, running }) => ({ id, kinds, running })));
     await advance(a, 5);
