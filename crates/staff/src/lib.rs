@@ -53,6 +53,6 @@ mod staff;
 pub use army::{Army, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use map::{Map, Place, Road, Rules, UnitType};
-pub use objectives::{DestroyKind, Mission, Task};
+pub use objectives::{Mission, Task};
 pub use order::{MAX_WAYPOINTS, Order, Refusal};
 pub use staff::Staff;

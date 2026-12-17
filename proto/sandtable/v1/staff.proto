@@ -28,6 +28,75 @@ message StaffOrder {
   }
 }
 
+message MoveDivision {
+  uint32 division_id = 1;
+  uint32 destination = 2; // province ID
+  bool append = 3; // go there after the orders already given, instead of replacing them
+}
+
+// Player input. Front and destroy take one clicked province.
+enum TaskKind {
+  TASK_KIND_UNSPECIFIED = 0;
+  TASK_KIND_FRONT = 1;
+  TASK_KIND_DESTROY = 2;
+  TASK_KIND_OCCUPY = 3;
+}
+
+message Task {
+  TaskKind kind = 1;
+  repeated uint32 provinces = 2;
+}
+
+message ReplaceOrder {
+  uint32 army_id = 1;
+  Task task = 3; // empty occupation deletes the final painted area
+  uint64 order_id = 4; // stable within this organization
+}
+
+message StopOperations {
+  uint32 army_id = 1;
+}
+
+message MoveArmy {
+  uint32 army_id = 1;
+  uint32 destination = 2;
+  bool append = 3; // as in MoveDivision
+}
+
+message CreateField {
+  uint32 army_id = 1; // first corps
+}
+
+message DisbandField {
+  uint32 army_id = 1; // field army
+}
+
+message AttachCorps {
+  uint32 army_id = 1; // corps
+  uint32 field = 2; // 0 to detach
+}
+
+message AssignSector {
+  uint32 army_id = 1; // field army
+  uint32 province = 2; // friendly province of the current border
+  uint32 corps = 3; // 0 to restore automatic assignment
+}
+
+message QueueOrder {
+  uint32 army_id = 1;
+  Task task = 2;
+  uint64 order_id = 3; // must be the next ID of this organization
+}
+
+message StartOperations {
+  uint32 army_id = 1;
+}
+
+// Clear this organization’s orders without overriding subordinates.
+message CancelOrders {
+  uint32 army_id = 1;
+}
+
 // How soon a corps attacks, and how much of it.
 enum Stance {
   STANCE_UNSPECIFIED = 0;
@@ -50,6 +119,48 @@ message StaffCommands {
 message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
   repeated DivisionPlan divisions = 2; // in the order of their IDs
+  // Changes of corps the staff has not given out to send yet, in their order: while the match is
+  // paused they wait with the rest, and the view does not show them.
+  repeated AssignDivisions unsent = 3;
+}
+
+message Border {
+  uint32 friendly = 1;
+  uint32 hostile = 2;
+}
+
+enum MissionKind {
+  MISSION_KIND_UNSPECIFIED = 0;
+  MISSION_KIND_FRONT = 1;
+  MISSION_KIND_OCCUPY = 2;
+  MISSION_KIND_SWEEP = 3;
+  MISSION_KIND_POCKET = 4;
+  MISSION_KIND_MAINLAND = 5;
+  MISSION_KIND_BREACHED = 6;
+}
+
+message Mission {
+  MissionKind kind = 1;
+  repeated uint32 targets = 2;
+  repeated uint32 territory = 3; // sweep
+  repeated Border borders = 4; // front
+}
+
+message Sector {
+  uint32 province = 1;
+  uint32 corps = 2;
+}
+
+enum Wait {
+  WAIT_UNSPECIFIED = 0;
+  WAIT_START = 1;
+  WAIT_PAUSED = 2;
+  WAIT_FAILED = 3;
+  WAIT_NO_PATH = 4;
+  WAIT_NO_DIVISIONS = 5;
+  WAIT_PARTIAL = 6;
+  WAIT_RECOVERING = 7;
+  WAIT_NO_TARGETS = 8;
 }
 
 message ArmyPlan {

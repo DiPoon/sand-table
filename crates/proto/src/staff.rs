@@ -5,7 +5,7 @@
 
 use sim::{ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId};
 use staff::{
-    Army, DestroyKind, Division, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance,
+    Army, Division, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance,
     Task, UnitType, Wait,
 };
 
@@ -326,63 +326,29 @@ fn stance_message(stance: Stance) -> pb::Stance {
 }
 
 fn task_message(task: &Task) -> pb::Task {
-    use pb::MissionKind as Kind;
-    let (kind, provinces, expected_kind, area_hash) = match task {
-        Task::Front(point) => (pb::TaskKind::Front, vec![point.0], Kind::Unspecified, None),
-        Task::Occupy(area) => (pb::TaskKind::Occupy, ids(area), Kind::Unspecified, None),
-        Task::Destroy {
-            point,
-            kind,
-            area_hash,
-        } => {
-            let kind = match kind {
-                DestroyKind::Sweep => Kind::Sweep,
-                DestroyKind::Pocket => Kind::Pocket,
-                DestroyKind::Mainland => Kind::Mainland,
-            };
-            (pb::TaskKind::Destroy, vec![point.0], kind, Some(*area_hash))
-        }
+    let (kind, provinces) = match task {
+        Task::Front(point) => (pb::TaskKind::Front, vec![point.0]),
+        Task::Occupy(area) => (pb::TaskKind::Occupy, ids(area)),
+        Task::Destroy(point) => (pb::TaskKind::Destroy, vec![point.0]),
     };
     pb::Task {
         kind: i32::from(kind),
         provinces,
-        expected_kind: i32::from(expected_kind),
-        area_hash,
+        ..Default::default()
     }
 }
 
-/// 섬멸에는 클릭 지점, 유형과 영역 확인 값이 모두 필요하다.
+/// 전선과 섬멸은 클릭한 칸 하나를 받는다.
 fn task_from_message(message: &pb::Task) -> Option<Task> {
-    use pb::MissionKind as Kind;
     let pb::Task {
         kind,
         provinces: cells,
-        expected_kind,
-        area_hash,
+        ..
     } = message;
-    let expected = Kind::try_from(*expected_kind).ok()?;
-    match (
-        pb::TaskKind::try_from(*kind).ok()?,
-        cells.as_slice(),
-        expected,
-        *area_hash,
-    ) {
-        (pb::TaskKind::Front, &[point], Kind::Unspecified, None) => {
-            Some(Task::Front(ProvinceId(point)))
-        }
-        (pb::TaskKind::Occupy, cells, Kind::Unspecified, None) => {
-            Some(Task::Occupy(provinces(cells)))
-        }
-        (pb::TaskKind::Destroy, &[point], kind, Some(area_hash)) => Some(Task::Destroy {
-            point: ProvinceId(point),
-            kind: match kind {
-                Kind::Sweep => DestroyKind::Sweep,
-                Kind::Pocket => DestroyKind::Pocket,
-                Kind::Mainland => DestroyKind::Mainland,
-                _ => return None,
-            },
-            area_hash,
-        }),
+    match (pb::TaskKind::try_from(*kind).ok()?, cells.as_slice()) {
+        (pb::TaskKind::Front, &[point]) => Some(Task::Front(ProvinceId(point))),
+        (pb::TaskKind::Occupy, cells) => Some(Task::Occupy(provinces(cells))),
+        (pb::TaskKind::Destroy, &[point]) => Some(Task::Destroy(ProvinceId(point))),
         _ => None,
     }
 }
@@ -403,7 +369,6 @@ pub fn refusal_message(refusal: Refusal) -> pb::RejectReason {
         Refusal::Persistent => Wire::Persistent,
         Refusal::InvalidFormation => Wire::InvalidFormation,
         Refusal::StaleOrder => Wire::StaleOrder,
-        Refusal::TargetChanged => Wire::TargetChanged,
         Refusal::CorpsFull => Wire::CorpsFull,
     }
 }
@@ -431,6 +396,15 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .iter()
             .map(|d| division_message(d, resting.binary_search(&d.id).is_ok()))
             .collect(),
+        unsent: staff.postings().iter().filter_map(assignment).collect(),
+    }
+}
+
+/// 소속을 바꾸는 명령. 서버로 보낼 것과 같은 메시지다.
+fn assignment(order: &sim::Order) -> Option<pb::AssignDivisions> {
+    match order_message(order) {
+        pb::command::Cmd::AssignDivisions(message) => Some(message),
+        _ => None,
     }
 }
 

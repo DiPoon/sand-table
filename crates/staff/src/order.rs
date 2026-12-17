@@ -143,8 +143,6 @@ pub enum Refusal {
     InvalidFormation,
     /// 등록할 번호가 달라졌거나 수정할 작전이 사라졌다.
     StaleOrder,
-    /// 섬멸을 지정할 때와 유형 또는 영역이 달라졌다.
-    TargetChanged,
     /// 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
     CorpsFull,
 }

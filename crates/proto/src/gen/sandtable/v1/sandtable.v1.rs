@@ -40,41 +40,22 @@ pub struct Hello {
     #[prost(string, tag="5")]
     pub session_token: ::prost::alloc::string::String,
 }
+/// What a player does in the match. The server carries these out without a plan of its own: it
+/// finds no way for a division and knows no operations. Those are the staff's, on the player's side
+/// (staff.proto).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36")]
+    #[prost(oneof="command::Cmd", tags="15, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
 pub mod command {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Cmd {
-        #[prost(message, tag="10")]
-        MoveDivision(super::MoveDivision),
         #[prost(message, tag="15")]
         SetCommander(super::SetCommander),
-        #[prost(message, tag="16")]
-        CancelOrders(super::CancelOrders),
-        #[prost(message, tag="17")]
-        QueueOrder(super::QueueOrder),
-        #[prost(message, tag="18")]
-        StartOperations(super::StartOperations),
-        #[prost(message, tag="19")]
-        StopOperations(super::StopOperations),
-        #[prost(message, tag="20")]
-        ReplaceOrder(super::ReplaceOrder),
-        #[prost(message, tag="21")]
-        MoveArmy(super::MoveArmy),
-        #[prost(message, tag="22")]
-        CreateField(super::CreateField),
-        #[prost(message, tag="23")]
-        DisbandField(super::DisbandField),
-        #[prost(message, tag="24")]
-        AttachCorps(super::AttachCorps),
-        #[prost(message, tag="25")]
-        AssignSector(super::AssignSector),
         #[prost(message, tag="26")]
         AssignDivisions(super::AssignDivisions),
         #[prost(message, tag="27")]
@@ -99,17 +80,6 @@ pub mod command {
         HaltDivision(super::HaltDivision),
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct MoveDivision {
-    #[prost(uint32, tag="1")]
-    pub division_id: u32,
-    /// province ID
-    #[prost(uint32, tag="2")]
-    pub destination: u32,
-    /// go there after the orders already given, instead of replacing them
-    #[prost(bool, tag="3")]
-    pub append: bool,
-}
 /// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
 /// server only checks that each province can be entered from the one before it, and the length.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -125,77 +95,6 @@ pub struct MarchDivision {
 pub struct HaltDivision {
     #[prost(uint32, tag="1")]
     pub division_id: u32,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct Task {
-    #[prost(enumeration="TaskKind", tag="1")]
-    pub kind: i32,
-    #[prost(uint32, repeated, tag="2")]
-    pub provinces: ::prost::alloc::vec::Vec<u32>,
-    /// Destroy only. Verify the preview against the authoritative control map.
-    #[prost(enumeration="MissionKind", tag="3")]
-    pub expected_kind: i32,
-    #[prost(fixed64, optional, tag="4")]
-    pub area_hash: ::core::option::Option<u64>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ReplaceOrder {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    /// empty occupation deletes the final painted area
-    #[prost(message, optional, tag="3")]
-    pub task: ::core::option::Option<Task>,
-    /// stable within this organization
-    #[prost(uint64, tag="4")]
-    pub order_id: u64,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct StopOperations {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct MoveArmy {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    #[prost(uint32, tag="2")]
-    pub destination: u32,
-    /// as in MoveDivision
-    #[prost(bool, tag="3")]
-    pub append: bool,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CreateField {
-    /// first corps
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct DisbandField {
-    /// field army
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct AttachCorps {
-    /// corps
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    /// 0 to detach
-    #[prost(uint32, tag="2")]
-    pub field: u32,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct AssignSector {
-    /// field army
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    /// friendly province of the current border
-    #[prost(uint32, tag="2")]
-    pub province: u32,
-    /// 0 to restore automatic assignment
-    #[prost(uint32, tag="3")]
-    pub corps: u32,
 }
 /// Change the corps of divisions. IDs that are not living divisions of the player are skipped.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -282,21 +181,6 @@ pub struct ResetPriority {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Surrender {
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct QueueOrder {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    #[prost(message, optional, tag="2")]
-    pub task: ::core::option::Option<Task>,
-    /// must match the next ID allocated by the server
-    #[prost(uint64, tag="3")]
-    pub order_id: u64,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct StartOperations {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetCommander {
     #[prost(uint32, tag="1")]
@@ -304,12 +188,6 @@ pub struct SetCommander {
     /// commander ID, 0 = none
     #[prost(uint32, tag="2")]
     pub commander: u32,
-}
-/// Clear this organization’s orders without overriding subordinates.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CancelOrders {
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartMatch {
@@ -364,7 +242,7 @@ pub struct Welcome {
     pub r#static: ::core::option::Option<StaticData>,
     #[prost(message, optional, tag="4")]
     pub status: ::core::option::Option<MatchStatus>,
-    /// Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
+    /// Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts and the surrender.
     #[prost(message, repeated, tag="5")]
     pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
     /// opaque; another value = another match (a rematch), not the same one sent again
@@ -392,7 +270,7 @@ pub struct StaticData {
     /// commander ID = index + 1; 0 = none
     #[prost(message, repeated, tag="8")]
     pub commanders: ::prost::alloc::vec::Vec<Commander>,
-    /// tasks allowed in addition to the head
+    /// for the staff: tasks allowed in addition to the head
     #[prost(uint32, tag="9")]
     pub max_queued: u32,
     /// present for maps with authoritative polygons
@@ -484,12 +362,6 @@ pub struct Commander {
     pub attack_bonus: i64,
     #[prost(int64, tag="4")]
     pub defense_bonus: i64,
-    #[prost(int64, tag="5")]
-    pub planning_max_bonus: i64,
-    #[prost(int64, tag="6")]
-    pub planning_gain_bonus: i64,
-    #[prost(int64, tag="7")]
-    pub mode_shift: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Terrain {
@@ -677,14 +549,6 @@ pub struct DivisionView {
     /// army ID, 0 = none
     #[prost(uint32, tag="13")]
     pub army: u32,
-    #[prost(bool, tag="14")]
-    pub has_post: bool,
-    /// province the server gave it to hold or reach
-    #[prost(uint32, tag="15")]
-    pub post: u32,
-    /// planning bonus in percent, rounded down
-    #[prost(int32, tag="16")]
-    pub planning: i32,
     #[prost(enumeration="Halt", tag="18")]
     pub halt: i32,
     /// The province it came from while it fights in a province its faction does not
@@ -693,42 +557,12 @@ pub struct DivisionView {
     pub entered_from: ::core::option::Option<u32>,
     #[prost(enumeration="Shortage", tag="20")]
     pub shortage: i32,
-    /// provinces to go to, in turn, after the end of the path
-    #[prost(uint32, repeated, tag="21")]
-    pub waypoints: ::prost::alloc::vec::Vec<u32>,
     /// products in the last tick, thousandths
     #[prost(int64, tag="22")]
     pub received: i64,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct Border {
-    #[prost(uint32, tag="1")]
-    pub friendly: u32,
-    #[prost(uint32, tag="2")]
-    pub hostile: u32,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct Mission {
-    #[prost(enumeration="MissionKind", tag="1")]
-    pub kind: i32,
-    #[prost(uint32, repeated, tag="2")]
-    pub targets: ::prost::alloc::vec::Vec<u32>,
-    /// sweep
-    #[prost(uint32, repeated, tag="3")]
-    pub territory: ::prost::alloc::vec::Vec<u32>,
-    /// front
-    #[prost(message, repeated, tag="4")]
-    pub borders: ::prost::alloc::vec::Vec<Border>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct Sector {
-    #[prost(uint32, tag="1")]
-    pub province: u32,
-    #[prost(uint32, tag="2")]
-    pub corps: u32,
-}
 /// Only sent to the owning faction.
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ArmyView {
     #[prost(uint32, tag="1")]
     pub id: u32,
@@ -736,40 +570,6 @@ pub struct ArmyView {
     pub name: ::prost::alloc::string::String,
     #[prost(uint32, tag="3")]
     pub commander: u32,
-    #[prost(uint64, tag="6")]
-    pub ready_tick: u64,
-    #[prost(message, repeated, tag="13")]
-    pub queue: ::prost::alloc::vec::Vec<Mission>,
-    #[prost(bool, tag="14")]
-    pub running: bool,
-    #[prost(enumeration="Wait", tag="15")]
-    pub wait: i32,
-    #[prost(bool, tag="16")]
-    pub field: bool,
-    #[prost(bool, tag="17")]
-    pub dissolved: bool,
-    #[prost(uint32, tag="18")]
-    pub parent: u32,
-    /// direct movement, including province 0
-    #[prost(uint32, optional, tag="19")]
-    pub destination: ::core::option::Option<u32>,
-    /// manual preferences
-    #[prost(message, repeated, tag="20")]
-    pub pins: ::prost::alloc::vec::Vec<Sector>,
-    /// actual allocations
-    #[prost(message, repeated, tag="21")]
-    pub sectors: ::prost::alloc::vec::Vec<Sector>,
-    #[prost(bool, tag="22")]
-    pub sweep_lost: bool,
-    /// never reset on clear or field slot reuse
-    #[prost(uint64, tag="23")]
-    pub last_order_id: u64,
-    /// one per queue entry in the same order
-    #[prost(uint64, repeated, tag="24")]
-    pub order_ids: ::prost::alloc::vec::Vec<u64>,
-    /// provinces to go to, in turn, after the destination
-    #[prost(uint32, repeated, tag="25")]
-    pub waypoints: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -963,39 +763,6 @@ pub struct Error {
     #[prost(bool, tag="3")]
     pub fatal: bool,
 }
-/// Player input. Front and destroy take one clicked province.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum TaskKind {
-    Unspecified = 0,
-    Front = 1,
-    Destroy = 2,
-    Occupy = 3,
-}
-impl TaskKind {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "TASK_KIND_UNSPECIFIED",
-            Self::Front => "TASK_KIND_FRONT",
-            Self::Destroy => "TASK_KIND_DESTROY",
-            Self::Occupy => "TASK_KIND_OCCUPY",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "TASK_KIND_UNSPECIFIED" => Some(Self::Unspecified),
-            "TASK_KIND_FRONT" => Some(Self::Front),
-            "TASK_KIND_DESTROY" => Some(Self::Destroy),
-            "TASK_KIND_OCCUPY" => Some(Self::Occupy),
-            _ => None,
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Facility {
@@ -1159,94 +926,6 @@ impl Halt {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
-pub enum MissionKind {
-    Unspecified = 0,
-    Front = 1,
-    Occupy = 2,
-    Sweep = 3,
-    Pocket = 4,
-    Mainland = 5,
-    Breached = 6,
-}
-impl MissionKind {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "MISSION_KIND_UNSPECIFIED",
-            Self::Front => "MISSION_KIND_FRONT",
-            Self::Occupy => "MISSION_KIND_OCCUPY",
-            Self::Sweep => "MISSION_KIND_SWEEP",
-            Self::Pocket => "MISSION_KIND_POCKET",
-            Self::Mainland => "MISSION_KIND_MAINLAND",
-            Self::Breached => "MISSION_KIND_BREACHED",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "MISSION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
-            "MISSION_KIND_FRONT" => Some(Self::Front),
-            "MISSION_KIND_OCCUPY" => Some(Self::Occupy),
-            "MISSION_KIND_SWEEP" => Some(Self::Sweep),
-            "MISSION_KIND_POCKET" => Some(Self::Pocket),
-            "MISSION_KIND_MAINLAND" => Some(Self::Mainland),
-            "MISSION_KIND_BREACHED" => Some(Self::Breached),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum Wait {
-    Unspecified = 0,
-    Start = 1,
-    Paused = 2,
-    Failed = 3,
-    NoPath = 4,
-    NoDivisions = 5,
-    Partial = 6,
-    Recovering = 7,
-    NoTargets = 8,
-}
-impl Wait {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "WAIT_UNSPECIFIED",
-            Self::Start => "WAIT_START",
-            Self::Paused => "WAIT_PAUSED",
-            Self::Failed => "WAIT_FAILED",
-            Self::NoPath => "WAIT_NO_PATH",
-            Self::NoDivisions => "WAIT_NO_DIVISIONS",
-            Self::Partial => "WAIT_PARTIAL",
-            Self::Recovering => "WAIT_RECOVERING",
-            Self::NoTargets => "WAIT_NO_TARGETS",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "WAIT_UNSPECIFIED" => Some(Self::Unspecified),
-            "WAIT_START" => Some(Self::Start),
-            "WAIT_PAUSED" => Some(Self::Paused),
-            "WAIT_FAILED" => Some(Self::Failed),
-            "WAIT_NO_PATH" => Some(Self::NoPath),
-            "WAIT_NO_DIVISIONS" => Some(Self::NoDivisions),
-            "WAIT_PARTIAL" => Some(Self::Partial),
-            "WAIT_RECOVERING" => Some(Self::Recovering),
-            "WAIT_NO_TARGETS" => Some(Self::NoTargets),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
 pub enum WorkKind {
     Unspecified = 0,
     Factory = 1,
@@ -1338,6 +1017,8 @@ impl CommandStatus {
         }
     }
 }
+/// Why a command was refused. The staff answers an order of the player with the same numbers
+/// (staff.proto); those the server never gives are marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum RejectReason {
@@ -1346,19 +1027,25 @@ pub enum RejectReason {
     NotYourDivision = 2,
     DivisionRetreating = 3,
     UnknownProvince = 4,
+    /// staff only
     NoPath = 5,
     QueueFull = 6,
     MatchNotStarted = 7,
     NotYourArmy = 8,
+    /// staff only
     InvalidLine = 9,
     UnknownCommander = 10,
+    /// staff only
     InvalidTarget = 12,
+    /// staff only
     PlanFull = 14,
+    /// staff only
     NoObjective = 15,
+    /// staff only
     Persistent = 16,
     InvalidFormation = 17,
+    /// staff only
     StaleOrder = 18,
-    TargetChanged = 19,
     CorpsFull = 20,
     InvalidSite = 21,
     MaxLevel = 22,
@@ -1392,7 +1079,6 @@ impl RejectReason {
             Self::Persistent => "REJECT_REASON_PERSISTENT",
             Self::InvalidFormation => "REJECT_REASON_INVALID_FORMATION",
             Self::StaleOrder => "REJECT_REASON_STALE_ORDER",
-            Self::TargetChanged => "REJECT_REASON_TARGET_CHANGED",
             Self::CorpsFull => "REJECT_REASON_CORPS_FULL",
             Self::InvalidSite => "REJECT_REASON_INVALID_SITE",
             Self::MaxLevel => "REJECT_REASON_MAX_LEVEL",
@@ -1423,7 +1109,6 @@ impl RejectReason {
             "REJECT_REASON_PERSISTENT" => Some(Self::Persistent),
             "REJECT_REASON_INVALID_FORMATION" => Some(Self::InvalidFormation),
             "REJECT_REASON_STALE_ORDER" => Some(Self::StaleOrder),
-            "REJECT_REASON_TARGET_CHANGED" => Some(Self::TargetChanged),
             "REJECT_REASON_CORPS_FULL" => Some(Self::CorpsFull),
             "REJECT_REASON_INVALID_SITE" => Some(Self::InvalidSite),
             "REJECT_REASON_MAX_LEVEL" => Some(Self::MaxLevel),
@@ -1590,6 +1275,104 @@ pub mod staff_order {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MoveDivision {
+    #[prost(uint32, tag="1")]
+    pub division_id: u32,
+    /// province ID
+    #[prost(uint32, tag="2")]
+    pub destination: u32,
+    /// go there after the orders already given, instead of replacing them
+    #[prost(bool, tag="3")]
+    pub append: bool,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Task {
+    #[prost(enumeration="TaskKind", tag="1")]
+    pub kind: i32,
+    #[prost(uint32, repeated, tag="2")]
+    pub provinces: ::prost::alloc::vec::Vec<u32>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReplaceOrder {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    /// empty occupation deletes the final painted area
+    #[prost(message, optional, tag="3")]
+    pub task: ::core::option::Option<Task>,
+    /// stable within this organization
+    #[prost(uint64, tag="4")]
+    pub order_id: u64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StopOperations {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MoveArmy {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    #[prost(uint32, tag="2")]
+    pub destination: u32,
+    /// as in MoveDivision
+    #[prost(bool, tag="3")]
+    pub append: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateField {
+    /// first corps
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DisbandField {
+    /// field army
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AttachCorps {
+    /// corps
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    /// 0 to detach
+    #[prost(uint32, tag="2")]
+    pub field: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignSector {
+    /// field army
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    /// friendly province of the current border
+    #[prost(uint32, tag="2")]
+    pub province: u32,
+    /// 0 to restore automatic assignment
+    #[prost(uint32, tag="3")]
+    pub corps: u32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct QueueOrder {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    #[prost(message, optional, tag="2")]
+    pub task: ::core::option::Option<Task>,
+    /// must be the next ID of this organization
+    #[prost(uint64, tag="3")]
+    pub order_id: u64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StartOperations {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+}
+/// Clear this organization’s orders without overriding subordinates.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelOrders {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetStance {
     /// corps
     #[prost(uint32, tag="1")]
@@ -1612,6 +1395,37 @@ pub struct StaffPlan {
     /// in the order of their IDs
     #[prost(message, repeated, tag="2")]
     pub divisions: ::prost::alloc::vec::Vec<DivisionPlan>,
+    /// Changes of corps the staff has not given out to send yet, in their order: while the match is
+    /// paused they wait with the rest, and the view does not show them.
+    #[prost(message, repeated, tag="3")]
+    pub unsent: ::prost::alloc::vec::Vec<AssignDivisions>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Border {
+    #[prost(uint32, tag="1")]
+    pub friendly: u32,
+    #[prost(uint32, tag="2")]
+    pub hostile: u32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Mission {
+    #[prost(enumeration="MissionKind", tag="1")]
+    pub kind: i32,
+    #[prost(uint32, repeated, tag="2")]
+    pub targets: ::prost::alloc::vec::Vec<u32>,
+    /// sweep
+    #[prost(uint32, repeated, tag="3")]
+    pub territory: ::prost::alloc::vec::Vec<u32>,
+    /// front
+    #[prost(message, repeated, tag="4")]
+    pub borders: ::prost::alloc::vec::Vec<Border>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Sector {
+    #[prost(uint32, tag="1")]
+    pub province: u32,
+    #[prost(uint32, tag="2")]
+    pub corps: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ArmyPlan {
@@ -1672,6 +1486,39 @@ pub struct DivisionPlan {
     #[prost(bool, tag="5")]
     pub resting: bool,
 }
+/// Player input. Front and destroy take one clicked province.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum TaskKind {
+    Unspecified = 0,
+    Front = 1,
+    Destroy = 2,
+    Occupy = 3,
+}
+impl TaskKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "TASK_KIND_UNSPECIFIED",
+            Self::Front => "TASK_KIND_FRONT",
+            Self::Destroy => "TASK_KIND_DESTROY",
+            Self::Occupy => "TASK_KIND_OCCUPY",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "TASK_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "TASK_KIND_FRONT" => Some(Self::Front),
+            "TASK_KIND_DESTROY" => Some(Self::Destroy),
+            "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            _ => None,
+        }
+    }
+}
 /// How soon a corps attacks, and how much of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1701,6 +1548,94 @@ impl Stance {
             "STANCE_CAUTIOUS" => Some(Self::Cautious),
             "STANCE_BALANCED" => Some(Self::Balanced),
             "STANCE_AGGRESSIVE" => Some(Self::Aggressive),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum MissionKind {
+    Unspecified = 0,
+    Front = 1,
+    Occupy = 2,
+    Sweep = 3,
+    Pocket = 4,
+    Mainland = 5,
+    Breached = 6,
+}
+impl MissionKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "MISSION_KIND_UNSPECIFIED",
+            Self::Front => "MISSION_KIND_FRONT",
+            Self::Occupy => "MISSION_KIND_OCCUPY",
+            Self::Sweep => "MISSION_KIND_SWEEP",
+            Self::Pocket => "MISSION_KIND_POCKET",
+            Self::Mainland => "MISSION_KIND_MAINLAND",
+            Self::Breached => "MISSION_KIND_BREACHED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MISSION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "MISSION_KIND_FRONT" => Some(Self::Front),
+            "MISSION_KIND_OCCUPY" => Some(Self::Occupy),
+            "MISSION_KIND_SWEEP" => Some(Self::Sweep),
+            "MISSION_KIND_POCKET" => Some(Self::Pocket),
+            "MISSION_KIND_MAINLAND" => Some(Self::Mainland),
+            "MISSION_KIND_BREACHED" => Some(Self::Breached),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Wait {
+    Unspecified = 0,
+    Start = 1,
+    Paused = 2,
+    Failed = 3,
+    NoPath = 4,
+    NoDivisions = 5,
+    Partial = 6,
+    Recovering = 7,
+    NoTargets = 8,
+}
+impl Wait {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WAIT_UNSPECIFIED",
+            Self::Start => "WAIT_START",
+            Self::Paused => "WAIT_PAUSED",
+            Self::Failed => "WAIT_FAILED",
+            Self::NoPath => "WAIT_NO_PATH",
+            Self::NoDivisions => "WAIT_NO_DIVISIONS",
+            Self::Partial => "WAIT_PARTIAL",
+            Self::Recovering => "WAIT_RECOVERING",
+            Self::NoTargets => "WAIT_NO_TARGETS",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WAIT_UNSPECIFIED" => Some(Self::Unspecified),
+            "WAIT_START" => Some(Self::Start),
+            "WAIT_PAUSED" => Some(Self::Paused),
+            "WAIT_FAILED" => Some(Self::Failed),
+            "WAIT_NO_PATH" => Some(Self::NoPath),
+            "WAIT_NO_DIVISIONS" => Some(Self::NoDivisions),
+            "WAIT_PARTIAL" => Some(Self::Partial),
+            "WAIT_RECOVERING" => Some(Self::Recovering),
+            "WAIT_NO_TARGETS" => Some(Self::NoTargets),
             _ => None,
         }
     }

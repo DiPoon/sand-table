@@ -206,13 +206,11 @@ impl Desk {
         let i = own(armies, id)?;
         let army = &armies[i];
         let designate = |task: &Task| {
-            objectives::designate(map, &self.control, self.faction, task).ok_or_else(
-                || match task {
-                    Task::Front(_) => Refusal::InvalidLine,
-                    Task::Destroy { point, .. } if map.enterable(*point) => Refusal::TargetChanged,
-                    _ => Refusal::InvalidTarget,
-                },
-            )
+            let mission = objectives::designate(map, &self.control, self.faction, task);
+            mission.ok_or(match task {
+                Task::Front(_) => Refusal::InvalidLine,
+                Task::Occupy(_) | Task::Destroy(_) => Refusal::InvalidTarget,
+            })
         };
         match order {
             Order::Queue { order_id, task, .. } => {

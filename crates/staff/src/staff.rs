@@ -121,6 +121,12 @@ impl Staff {
         out
     }
 
+    /// 사단의 소속을 바꾸는 명령 가운데 아직 [`Staff::commands`]로 내지 않은 것. 낸 차례대로다. 일시정지한
+    /// 동안에는 쌓여 있으므로, 화면이 다시 접속했을 때 무엇이 걸려 있는지 여기서 안다.
+    pub fn postings(&self) -> &[sim::Order] {
+        &self.postings
+    }
+
     fn decide(&mut self) {
         if self.decided.is_none() && self.desk.tick.is_some() {
             let mut desk = self.desk.clone();
