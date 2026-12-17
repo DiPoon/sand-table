@@ -23,7 +23,7 @@ bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재
 bin/sandtable-mapgen                          # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
 ```
 
-실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
+실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. `--match`의 경기 이름은 영문자, 숫자, `-`, `_`만 받는다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
 
 **v9로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 9다. v8까지의 스냅샷과 명령 로그는 v9에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v9`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v9/default`를 쓴다.
 

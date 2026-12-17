@@ -35,7 +35,7 @@ struct Options {
     /// Scenario name
     #[arg(long, default_value = "sample")]
     scenario: String,
-    /// Match ID
+    /// Match ID: letters, digits, - and _
     #[arg(long = "match", default_value = "default")]
     match_id: String,
     /// Seed for a new match (an existing match keeps its own)

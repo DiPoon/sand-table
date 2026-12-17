@@ -10,6 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
+use server::storage::OpenError;
 use sim::{Build, Claimant, Defeat, FactionId, Order, RejectReason, WorkId};
 use tokio::sync::{mpsc, oneshot};
 
@@ -623,12 +624,15 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     let ended = room.state().hash();
     room.shutdown().unwrap();
 
-    // 새 로그를 쓰다 말았다: 끝난 판이 열린다.
+    // 새 로그를 쓰다 말았다: 무엇인지 알 수 없으니 지우지 않고 멈춘다. 치우면 끝난 판이 열린다.
     std::fs::create_dir(&next).unwrap();
     std::fs::write(next.join(LOG_FILE), b"half").unwrap();
+    let error = open_named("m", Some(dir.clone())).err().unwrap();
+    assert!(error.to_string().contains("move the directory away"));
+    assert_eq!(std::fs::read(next.join(LOG_FILE)).unwrap(), b"half");
+    std::fs::remove_dir_all(&next).unwrap();
     let mut room = timed_room(Some(dir.clone()), Some(3));
     assert_eq!(room.state().hash(), ended);
-    assert!(!next.exists());
     room.shutdown().unwrap();
 
     // 끝난 판을 옮기지 못했다: 그때 새 로그는 이미 다 쓰여 있고, 끝난 판도 그대로다.
@@ -653,6 +657,65 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
     assert!(!next.exists());
     room.shutdown().unwrap();
+}
+
+/// 새 판을 미리 써 두는 자리에 다른 방의 기록이 있으면 지우지도 이어받지도 않고 멈춘다.
+#[test]
+fn another_match_in_the_way_is_left_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let next = home.path().join("m.next");
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+
+    // 이름에 점을 받던 때의 방이다.
+    let header = persist::Header {
+        match_id: "m.next".into(),
+        ..persist::read_header(&dir.join(LOG_FILE)).unwrap()
+    };
+    std::fs::create_dir(&next).unwrap();
+    drop(persist::CommandLog::create(&next.join(LOG_FILE), &header).unwrap());
+    let before = std::fs::read(next.join(LOG_FILE)).unwrap();
+    let untouched = || std::fs::read(next.join(LOG_FILE)).unwrap() == before;
+
+    let error = room.rematch().unwrap_err();
+    assert!(error.to_string().contains("m.next"), "{error}");
+    assert!(untouched());
+    drop(room);
+    let error = open_named("m", Some(dir.clone())).err().unwrap();
+    assert!(error.to_string().contains("m.next"), "{error}");
+    assert!(untouched() && dir.join(LOG_FILE).exists());
+    // 방의 디렉토리가 없어도 남의 것을 제 것으로 삼지 않는다.
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(open_named("m", Some(dir.clone())).is_err());
+    assert!(untouched() && !dir.exists());
+}
+
+/// 방의 이름은 그대로 디렉토리의 이름이 된다. 다른 자리를 가리키거나 `.next`와 겹칠 수 없다.
+#[test]
+fn a_match_name_is_a_plain_directory_name() {
+    let home = tempfile::tempdir().unwrap();
+    let vars = home.path().join("var");
+    for name in ["", ".", "..", "../m", "a/b", "a\\b", "m.next", "m 1", "방"] {
+        for dir in [None, Some(vars.join(name))] {
+            let error = open_named(name, dir).err();
+            assert!(matches!(error, Some(OpenError::Config(_))), "{name:?}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    open_named("Winter_2-b", Some(vars.join("Winter_2-b"))).unwrap();
+}
+
+fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
+    Room::open(RoomConfig {
+        id: id.into(),
+        world: world_of(Some(3)),
+        seed: 1,
+        dir,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    })
 }
 
 /// 제한 시간이 있는 판은 배속 2로 열리고, 새 판도 그렇다. 없는 판은 1이다.

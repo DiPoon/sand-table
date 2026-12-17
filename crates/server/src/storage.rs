@@ -103,7 +103,7 @@ impl Storage {
         // 새 판을 열다가 꺼졌으면([`Storage::restart`]) 미리 써 둔 로그가 남아 있다. 끝난 판을
         // 이미 옮겼으면 그것이 이 방의 판이고, 아직이면 버린다.
         let next = next_dir(dir);
-        if exists(&next)? {
+        if holds_next(&next, &header.match_id)? {
             if exists(dir)? {
                 remove_dir(&next)?;
             } else {
@@ -208,7 +208,8 @@ impl Storage {
     /// (persistence.md §5). `state`는 끝난 상태다.
     ///
     /// 새 로그를 옆에 다 써 둔 다음에 끝난 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
-    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]).
+    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]). 새 로그의 헤더를 쓰는 도중에 꺼졌을 때만
+    /// 무엇인지 읽을 수 없는 것이 남아, 치울 때까지 열지 않는다. 끝난 판은 그대로다.
     pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
         let dir = self.dir.clone();
         let header = Header {
@@ -218,7 +219,7 @@ impl Storage {
         let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
         self.shutdown(state)?; // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다.
         let next = next_dir(&dir);
-        if exists(&next)? {
+        if holds_next(&next, &header.match_id)? {
             remove_dir(&next)?;
         }
         create_dir(&next)?;
@@ -348,6 +349,24 @@ fn set_aside(dir: &Path) -> Result<PathBuf, PersistError> {
 /// 새 판의 로그를 미리 써 두는 자리. 끝난 판을 옮긴 뒤에 이름만 바꿔 방의 디렉토리로 쓴다.
 fn next_dir(dir: &Path) -> PathBuf {
     beside(dir, "next")
+}
+
+/// `next`에 방 `match_id`가 미리 써 둔 새 판이 있는가. 없으면 거짓이고, 다른 방의 것이거나 무엇인지
+/// 읽을 수 없으면 오류다. 부르는 쪽이 지우거나 옮기므로, 이 방의 것이라고 적힌 것만 참이다.
+fn holds_next(next: &Path, match_id: &str) -> Result<bool, PersistError> {
+    if !exists(next)? {
+        return Ok(false);
+    }
+    let reason = match persist::read_header(&next.join(LOG_FILE)) {
+        Ok(header) if header.match_id == match_id => return Ok(true),
+        Ok(header) => format!("it belongs to match {:?}", header.match_id),
+        Err(e) => format!("its log cannot be read ({e})"),
+    };
+    Err(PersistError::NextTaken {
+        dir: next.to_path_buf(),
+        match_id: match_id.to_owned(),
+        reason,
+    })
 }
 
 /// `<디렉토리>.<이름>`.
