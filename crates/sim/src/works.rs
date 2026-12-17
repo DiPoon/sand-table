@@ -481,7 +481,8 @@ pub(crate) fn check(
             let operating = state
                 .provinces
                 .get(at.index())
-                .is_some_and(|p| p.controller == Some(faction) && p.hub > 0 && !p.in_battle);
+                .is_some_and(|p| p.controller == Some(faction) && p.hub > 0)
+                && !state.embattled()[at.index()];
             if !operating {
                 return Err(Reject::NoHub);
             }
