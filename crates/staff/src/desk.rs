@@ -148,8 +148,8 @@ impl Desk {
     }
 
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
-    /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다.
-    ///
+    /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다. `missed`는 지난 뷰와 이번 뷰 사이에
+    /// 보지 못한 틱이 있는가다.
     fn follow_divisions(&mut self, view: &View, missed: bool) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
