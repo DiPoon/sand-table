@@ -37,8 +37,8 @@ pub(crate) fn settle(
     let strait_names: BTreeMap<usize, &String> = (geo.setup.straits.iter().zip(straits))
         .flat_map(|(strait, &(a, b))| [(a, &strait.names[0]), (b, &strait.names[1])])
         .collect();
-    name_provinces(geo, &city_cells, &strait_names, map);
     let country = countries(geo, owner, map);
+    name_provinces(geo, &city_cells, &strait_names, &country, map);
     // 나라가 가진 큰 도시에는 사람의 수에 따라 승점이 있다. 수도의 것은 아래에서 덮어쓴다.
     for (city, &cell) in geo.cities.iter().zip(&city_cells).rev() {
         let worth = (CITY_VICTORY_POINTS.iter()).find(|&&(people, _)| city.people >= people);
@@ -106,12 +106,13 @@ fn city_cells(geo: &Geography, owner: &[usize], map: &Map) -> Vec<usize> {
         .collect()
 }
 
-/// 육지 칸의 이름: 칸에 든 가장 큰 도시. 도시가 없으면 가장 가까운 도시에서 본 방향을 붙인다
-/// (`민스크 북동`). 호수는 자료의 이름이고, 바다에는 이름이 없다.
+/// 육지 칸의 이름: 칸에 든 가장 큰 도시. 도시가 없으면 같은 나라의 가장 가까운 도시에서 본 방향을
+/// 붙인다(`민스크 북동`). 호수는 자료의 이름이고, 바다에는 이름이 없다.
 fn name_provinces(
     geo: &Geography,
     city_cells: &[usize],
     strait_names: &BTreeMap<usize, &String>,
+    country: &[Option<usize>],
     map: &mut Map,
 ) {
     let scale = geo.setup.scale;
@@ -139,7 +140,8 @@ fn name_provinces(
                 None => {
                     let nearest = (called.iter())
                         .min_by_key(|&(&cell, _)| {
-                            (map.provinces[cell].at.distance_squared(at), cell)
+                            let abroad = country[cell] != country[p];
+                            (abroad, map.provinces[cell].at.distance_squared(at), cell)
                         })
                         .expect("도시가 있다");
                     let from = map.provinces[*nearest.0].at;

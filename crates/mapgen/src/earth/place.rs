@@ -7,7 +7,7 @@ use crate::GenerateError;
 use crate::cells::{self, Cells};
 use crate::choose::shuffle;
 use crate::delaunay::triangulate;
-use crate::earth::files::{GeoError, Geography};
+use crate::earth::files::{GeoError, Geography, Grid};
 use crate::earth::gaps::{Layout, Wedges};
 use crate::earth::terrain::{HALF, Lens, owners};
 use crate::geometry::Point;
@@ -34,6 +34,8 @@ const WET: u16 = 50;
 const ISLAND: usize = 30;
 /// 이만큼(픽셀)보다 큰 호수에는 자리를 먼저 하나 놓는다. 2,000km²이다.
 const LAKE: usize = 20;
+/// 땅에서 이만큼(픽셀)보다 멀면 먼바다다. 120km이다.
+const OFFSHORE: usize = 12;
 /// 물을 사이에 둔 두 육지 칸을 떼어 놓는 일을 되풀이하는 한도.
 const ROUNDS: usize = 40;
 
@@ -251,20 +253,49 @@ impl Scatter<'_> {
     }
 
     /// 남은 땅을, 그다음 남은 물을 빈틈없이 채운다. 픽셀을 섞어 하나씩 보며, 다른 자리에서
-    /// 간격보다 먼 것에 놓는다.
+    /// 간격보다 먼 것에 놓는다. 먼바다에는 그 두 배로 성기게 놓는다: 아무 일도 일어나지 않는
+    /// 칸이라 적을수록 화면이 가볍다.
     fn fill(&mut self, rng: &mut SplitMix64) {
         let land = &self.geo.land;
         let mut pixels: Vec<usize> = (0..land.values.len()).collect();
         shuffle(rng, &mut pixels);
-        for dry in [true, false] {
-            for &i in &pixels {
-                let value = land.values[i];
-                if if dry { value >= FIRM } else { value <= WET } {
-                    self.try_add(self.lens.point(land, i), dry);
-                }
+        for &i in &pixels {
+            if land.values[i] >= FIRM {
+                self.try_add(self.lens.point(land, i), true);
+            }
+        }
+        let offshore = offshore(land);
+        for &i in &pixels {
+            if land.values[i] <= WET && !offshore[i] {
+                self.try_add(self.lens.point(land, i), false);
+            }
+        }
+        let apart = (2 * self.geo.setup.scale.map).pow(2);
+        let mut far: Vec<Point> = Vec::new();
+        for &i in pixels.iter().filter(|&&i| offshore[i]) {
+            let p = self.lens.point(land, i);
+            if far.iter().all(|q| q.distance_squared(p) >= apart) && self.try_add(p, false) {
+                far.push(p);
             }
         }
     }
+}
+
+/// 픽셀마다 먼바다인가: 어느 땅에서도 [`OFFSHORE`]걸음보다 멀다.
+fn offshore(land: &Grid) -> Vec<bool> {
+    let mut far: Vec<bool> = land.values.iter().map(|&v| v < HALF).collect();
+    let mut shore: Vec<usize> = (0..far.len()).filter(|&i| !far[i]).collect();
+    for _ in 0..OFFSHORE {
+        let mut next = Vec::new();
+        for n in shore.iter().flat_map(|&i| land.beside(i)) {
+            if far[n] {
+                far[n] = false;
+                next.push(n);
+            }
+        }
+        shore = next;
+    }
+    far
 }
 
 /// 이어진 픽셀 `least`개 이상의 덩어리들.

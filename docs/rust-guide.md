@@ -19,7 +19,7 @@
 | 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰 ↔ 메시지 변환 | `sim`, `view`, `prost` |
 | 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
-| 8 | `crates/mapgen` | 가상의 맵과 시나리오를 정수만으로 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `clap`, `thiserror`, `anyhow`(실행 파일) |
+| 8 | `crates/mapgen` | 맵과 시나리오를 정수만으로 만든다. 땅을 지어내거나 지리 자료(`data/geo/`)에서 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `serde-saphyr`(지리 자료), `clap`, `thiserror`, `anyhow`(실행 파일) |
 
 의존은 한 방향이다: 아래의 크레이트가 위의 것을 쓰고, 위의 것은 아래를 모른다. Cargo가 거꾸로 된 의존을 막는다. 비동기(async) 코드는 `server`와 `tools`에만 있고, 나머지는 모두 동기다.
 
@@ -83,8 +83,9 @@
 3. 도구: `src/geometry.rs`(정수 기하: 방향 판정, 외접원 판정, 외심. `i128`), `src/delaunay.rs`(보이어-왓슨 삼각분할. 고스트 꼭짓점으로 볼록 껍질 바깥까지 같은 규칙으로 다룬다), `src/noise.rs`(고정소수점 노이즈), `src/graph.rs`(다익스트라. `BinaryHeap`과 `Reverse`), `src/choose.rs`(무작위 고르기).
 4. 단계: `src/place.rs`(포아송 원판 샘플링: 정수 오프셋을 뽑아 고리 안의 것만 받는다) → `src/land.rs` → `src/rivers.rs` → `src/states.rs` → `src/factions.rs` → `src/economy.rs` → `src/supply.rs` → `src/names.rs` → `src/divisions.rs`.
 5. 파일: `src/yaml.rs`(글과 첫 줄의 명령), `src/write.rs`(손으로 쓴 파일을 지키고, 실패해도 옛 쌍이 남게 쓰기. 테스트가 바꿔 끼우는 `Disk` 트레이트).
-6. `src/cli.rs`와 `src/bin/sandtable-mapgen.rs`: 명령줄. 옵션의 정의를 라이브러리에 두어 테스트도 같은 것으로 첫 줄의 명령을 읽는다.
-7. 테스트: `tests/properties.rs`(맵이 지키는 성질과 한 판), `tests/golden.rs`(세 플랫폼에서 같은 파일), `tests/committed.rs`(커밋된 기본 맵이 지금의 출력과 같은가), `tests/write.rs`, `tests/header.rs`, `tests/limits.rs`. 삼각분할이 옳은지는 `src/delaunay.rs` 끝의 단위 테스트가 작은 무작위 입력 3,000벌로 모두 확인한다.
+6. `src/earth/mod.rs`: 실제 땅의 지도. 위의 도구를 그대로 쓰고, 지형을 지어내는 단계 대신 자료를 읽는다. 읽는 순서는 그 파일의 머리에 있다.
+7. `src/cli.rs`와 `src/bin/sandtable-mapgen.rs`: 명령줄. 옵션의 정의를 라이브러리에 두어 테스트도 같은 것으로 첫 줄의 명령을 읽는다.
+8. 테스트: `tests/properties.rs`(맵이 지키는 성질과 한 판), `tests/golden.rs`(세 플랫폼에서 같은 파일), `tests/committed.rs`(커밋된 맵들이 지금의 출력과 같은가), `tests/europe.rs`(유럽 지도가 실제 유럽인가), `tests/write.rs`, `tests/header.rs`, `tests/limits.rs`. 삼각분할이 옳은지는 `src/delaunay.rs` 끝의 단위 테스트가 작은 무작위 입력 3,000벌로 모두 확인한다.
 
 ## 2. 이 코드에 나오는 러스트 개념
 

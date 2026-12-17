@@ -24,7 +24,7 @@ const REACH_PERCENT: i64 = 120;
 /// 꼭짓점을 옮기는 일을 되풀이하는 수.
 const PASSES: usize = 4;
 /// 변 하나를 나누는 조각의 길이(눈금)와 가장 많은 조각.
-const PIECE: i64 = 5 * SUBUNITS;
+const PIECE: i64 = 6 * SUBUNITS;
 const MOST_PIECES: i64 = 8;
 /// 자리에서 변으로 가는 길을 이만큼으로 나눠 해안을 찾는다.
 const STEPS: i64 = 48;
