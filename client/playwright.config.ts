@@ -7,7 +7,8 @@ import { defineConfig } from "@playwright/test";
 // map checks, on 8094 for the operations, the lifeline map on 8095 and 8096 for
 // the economy, and the generated map
 // on 8097 for the drawing tools, and the sample map on 8098 for divisions that
-// fight inside the province they attack, and the lifeline map on 8099 for corps and on 8100 for building), so run `make build` first. Set SANDTABLE_URL to
+// fight inside the province they attack, and the lifeline map on 8099 for corps, on 8100 for building
+// and on 8101 for what the player holds down while the match runs), so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 
@@ -29,7 +30,7 @@ export default defineConfig({
   // each), the generated map on 8097 for the
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
-  // building and new divisions (building.spec.ts).
+  // building and new divisions (building.spec.ts), and on 8101 (live.spec.ts).
   webServer: external
     ? undefined
     : [
@@ -42,6 +43,7 @@ export default defineConfig({
         ["sample", 8098],
         ["lifeline", 8099],
         ["lifeline", 8100],
+        ["lifeline", 8101],
       ].map(([scenario, port]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}`,

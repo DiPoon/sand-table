@@ -42,6 +42,14 @@ interface Pending extends Move {
   applyTick: number; // -1 until the server accepted it
 }
 
+/** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
+interface SiteStroke {
+  cells: number[]; // the provinces it crossed, in order
+  last: Point; // where the pointer was, on the map
+  shift: boolean;
+  from: Point | null; // where the button went down, until the pointer has moved far enough to draw: a hand that slips is clicking
+}
+
 const SLIP = 6; // px a press with a building tool may move and still be a click
 
 export class Game {
@@ -102,8 +110,7 @@ export class Game {
   private readonly works: WorksPanel;
   /** The building tool in hand, on the economy map. */
   buildTool: BuildTool | null = null;
-  /** The provinces of the stroke being drawn with it, in order. */
-  private site: number[] | null = null;
+  private site: SiteStroke | null = null;
   /** Where the railway being laid out by clicks starts. */
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
@@ -301,26 +308,21 @@ export class Game {
 
   private siteStart(p: Point, shift: boolean) {
     if (!this.geo) return;
-    const at = this.geo.find(this.cam.toWorld(p));
-    this.strokeLast = this.cam.toWorld(p);
+    const last = this.cam.toWorld(p);
+    const at = this.geo.find(last);
     this.hl.hover = at;
-    this.site = [at];
-    this.siteShift = shift;
-    this.siteFrom = p;
+    this.site = { cells: [at], last, shift, from: p };
     this.showPreview();
   }
 
-  private siteShift = false;
-  /** Where the button went down, until the pointer has moved far enough to draw: a hand that slips is clicking. */
-  private siteFrom: Point | null = null;
-
   private siteMove(p: Point) {
-    if (!this.site || !this.geo || !this.strokeLast) return;
-    if (this.siteFrom && Math.hypot(p.x - this.siteFrom.x, p.y - this.siteFrom.y) < SLIP) return;
-    this.siteFrom = null;
+    const { site } = this;
+    if (!site || !this.geo) return;
+    if (site.from && Math.hypot(p.x - site.from.x, p.y - site.from.y) < SLIP) return;
+    site.from = null;
     const to = this.cam.toWorld(p);
-    for (const cell of this.geo.crossed(this.strokeLast, to)) if (this.site.at(-1) !== cell) this.site.push(cell);
-    this.strokeLast = to;
+    for (const cell of this.geo.crossed(site.last, to)) if (site.cells.at(-1) !== cell) site.cells.push(cell);
+    site.last = to;
     this.hl.hover = this.geo.find(to);
     this.showPreview();
   }
@@ -328,9 +330,8 @@ export class Game {
   private siteEnd(p: Point) {
     if (!this.site) return;
     this.siteMove(p);
-    const site = this.site;
+    const { cells: site, shift } = this.site;
     this.site = null;
-    this.strokeLast = null;
     const { building } = this.store;
     if (this.buildTool !== "rail") {
       const { cmds } = building.extend(this.buildKind(), site);
@@ -349,7 +350,7 @@ export class Game {
     if (route && route.length < 2) return this.showPreview(); // the start once more
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
-    this.railFrom = this.siteShift ? route.at(-1)! : -1;
+    this.railFrom = shift ? route.at(-1)! : -1;
     this.sendWorks([laid.cmd]);
   }
 
@@ -366,7 +367,7 @@ export class Game {
     const { building } = this.store;
     const tool = this.buildTool!;
     const at = this.hl.hover;
-    const site = this.site ?? (at >= 0 ? [at] : []);
+    const site = this.site?.cells ?? (at >= 0 ? [at] : []);
     const name = (p: number) => provinceName(this.store, p);
     this.hl.site = null;
     if (!site.length || site[0] < 0) {

@@ -22,3 +22,39 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
 
 /** A number of products as the screen shows it: whole, with separators. */
 export const whole = (n: number) => Math.floor(n + 1e-6).toLocaleString("ko-KR");
+
+/**
+ * Puts off redrawing a part of the screen while a button is down on it. A
+ * click needs its element to stay from the press to the release, and a view
+ * that arrives in between would replace it.
+ */
+export class Press {
+  private down = false;
+  /** The last update put off, unless the click itself brought a newer one. */
+  private late: (() => void) | null = null;
+
+  constructor(root: HTMLElement) {
+    root.addEventListener("pointerdown", (e) => {
+      // An open list takes the release for itself. The elements of a list stay anyway.
+      if ((e.target as HTMLElement).closest("select")) return;
+      this.down = true;
+      const over = new AbortController();
+      const release = () => {
+        over.abort();
+        this.down = false;
+        setTimeout(() => this.late?.()); // after the click
+      };
+      const { signal } = over;
+      window.addEventListener("pointerup", release, { signal });
+      window.addEventListener("pointercancel", release, { signal });
+      // Released outside the window, where nobody could see it.
+      window.addEventListener("pointermove", (e) => e.buttons || release(), { signal });
+    });
+  }
+
+  /** Redraws now, or once the button is up. */
+  redraw(update: () => void) {
+    this.late = this.down ? update : null;
+    if (!this.down) update();
+  }
+}

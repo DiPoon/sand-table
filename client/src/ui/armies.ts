@@ -5,7 +5,7 @@ import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unman
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
 import { S, waitLabel } from "../strings";
-import { el } from "./dom";
+import { el, Press } from "./dom";
 
 export interface ArmyActions {
   /** `add` is with Ctrl: pick this corps together with the others. */
@@ -97,11 +97,13 @@ export class ArmyBar {
   private picking = false; // several corps are picked
   private shownSelected = 0;
   private shownOrders = "";
+  private readonly held: Press;
 
   constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
     this.root = el("nav", "armybar", parent);
     this.root.setAttribute("aria-label", S.armies);
     this.root.hidden = true;
+    this.held = new Press(this.root);
     this.cards = el("div", "army-cards", this.root);
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
@@ -338,11 +340,15 @@ export class ArmyBar {
   }
 
   update(store: Store, state: ArmyBarState) {
+    this.latest = state.plans;
+    this.held.redraw(() => this.draw(store, state));
+  }
+
+  private draw(store: Store, state: ArmyBarState) {
     const st = store.static;
     const { plans, tool, editing, erase } = state;
     this.root.hidden = !st || !plans.length;
     if (!st || !plans.length) return;
-    this.latest = plans;
     this.picking = state.picked.size > 0;
     const key = plans.map((a) => `${a.id}:${a.parent}`).join(",");
     // A drag holds on to its card: rebuild them when it is over.

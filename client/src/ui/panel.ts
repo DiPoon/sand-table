@@ -6,7 +6,7 @@ import { factionColor } from "../render";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import type { WorksCommand } from "../works";
-import { el, swatch, whole } from "./dom";
+import { el, Press, swatch, whole } from "./dom";
 import { SiteControls } from "./site";
 import { jobName, jobStatus } from "./works";
 
@@ -39,6 +39,7 @@ export class InfoPanel {
   /** Stays in place while game ticks arrive, so that an open list and a click in progress survive them. */
   private readonly controls: HTMLElement;
   private readonly corps: HTMLSelectElement;
+  private readonly press: Press;
 
   constructor(
     parent: HTMLElement,
@@ -47,6 +48,7 @@ export class InfoPanel {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
     this.root = el("div", "panel-body", this.box);
+    this.press = new Press(this.root);
     this.controls = el("div", "division-controls", this.box);
     const label = el("label", "assign", this.controls, S.assign);
     this.corps = el("select", "", label);
@@ -102,6 +104,10 @@ export class InfoPanel {
   }
 
   update(store: Store, selected: ReadonlySet<number>, province: number) {
+    this.press.redraw(() => this.draw(store, selected, province));
+  }
+
+  private draw(store: Store, selected: ReadonlySet<number>, province: number) {
     const st = store.static;
     this.root.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
