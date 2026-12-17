@@ -276,7 +276,7 @@ fn extend_short_borders(
         }
     }
     Err(GenerateError::Geometry(
-        "cannot extend all short shared borders".into(),
+        "cannot extend all short shared borders; try another --seed".into(),
     ))
 }
 
