@@ -83,28 +83,32 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
   const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y, window.sandtable.cam.scale]);
 
   await test.step("after a move the same spot, clicked again at once, picks the row that came up; the map stays", async () => {
-    await card(page, first).click();
-    const [moved, next] = await listed(page);
-    const spot = await on(page, moved);
-    await page.mouse.move(spot.x, spot.y);
-    await page.mouse.down({ clickCount: 1 });
-    await page.mouse.up({ clickCount: 1 });
-    expect(await selected(page)).toEqual([moved]);
-    await page.keyboard.press("Control+2");
-    await expect.poll(async () => (await listed(page))[0]).toBe(next);
-    const at = await view();
-    // Within the time of a double click: the browser counts it as the second.
-    await page.mouse.down({ clickCount: 2 });
-    await page.mouse.up({ clickCount: 2 });
-    expect(await selected(page)).toEqual([next]);
-    await ticks(page, 2);
-    expect(await view()).toEqual(at);
-    await expect.poll(() => armyOf(page, [moved])).toEqual([second]);
-    // Back where it was, for the steps below.
-    await card(page, second).click();
-    await row(page, moved).click();
-    await page.keyboard.press("Control+1");
-    await expect.poll(() => armyOf(page, [moved])).toEqual([first]);
+    // Also where it stays in the list, in the section of the corps it went to.
+    for (const together of [false, true]) {
+      await card(page, first).click();
+      if (together) await card(page, second).click({ modifiers: ["Control"] });
+      const [moved, next] = await listed(page);
+      const spot = await on(page, moved);
+      await page.mouse.move(spot.x, spot.y);
+      await page.mouse.down({ clickCount: 1 });
+      await page.mouse.up({ clickCount: 1 });
+      expect(await selected(page)).toEqual([moved]);
+      await page.keyboard.press("Control+2");
+      await expect.poll(async () => (await listed(page))[0]).toBe(next);
+      const at = await view();
+      // Within the time of a double click: the browser counts it as the second.
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      expect(await selected(page)).toEqual([next]);
+      await ticks(page, 2);
+      expect(await view()).toEqual(at);
+      await expect.poll(() => armyOf(page, [moved])).toEqual([second]);
+      // Back where it was, for the steps below.
+      await card(page, second).click();
+      await row(page, moved).click();
+      await page.keyboard.press("Control+1");
+      await expect.poll(() => armyOf(page, [moved])).toEqual([first]);
+    }
   });
 
   await test.step("one picked that leaves the list another way is no longer picked", async () => {

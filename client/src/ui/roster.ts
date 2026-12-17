@@ -63,9 +63,9 @@ export class Roster {
       const id = this.idAt(e);
       // The first click of a double one folds the orders of the corps away. The
       // list grows, and at its end another row may come under the second. But
-      // once the first has gone to another corps, the next is a click of its own
-      // on the row that came up in its place.
-      this.finding = e.detail > 1 && this.has(this.clicked);
+      // once the first has been moved, the next is a click of its own on the row
+      // that came up in its place.
+      this.finding = e.detail > 1 && this.clicked >= 0;
       if (this.finding) return;
       this.clicked = this.dragged ? -1 : id ?? -1;
       if (id === undefined || this.dragged) return;
@@ -89,6 +89,11 @@ export class Roster {
     const order = this.divisions.map((d) => d.id);
     this.actions.pick(choose(order, this.selected, this.anchor, id, { add, range }));
     if (!range || !order.includes(this.anchor)) this.anchor = id;
+  }
+
+  /** What was picked has been moved: the next click is a click of its own, whenever it comes. */
+  moved() {
+    this.clicked = -1;
   }
 
   has(id: number): boolean {

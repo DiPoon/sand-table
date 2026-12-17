@@ -717,6 +717,7 @@ export class Game {
 
   /** What is moved out of a list is no longer picked: the next divisions go somewhere else. */
   private assigned() {
+    this.panel.moved();
     if (this.panel.listing) this.selected.clear();
     this.updatePanel();
     this.showPreview();
