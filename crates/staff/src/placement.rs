@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
+use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -33,6 +34,7 @@ pub(crate) struct Deployment<'a> {
     pub armies: &'a [Army],
     pub pathfinder: &'a mut Pathfinder,
     pub pairs: &'a mut Pairs,
+    pub costs: &'a mut HomeCosts,
 }
 
 /// 조직력과 병력이 모두 군단의 문턱을 넘으면 새 공격을 시작할 수 있다.
@@ -481,32 +483,32 @@ impl Deployment<'_> {
         if positions.attack.is_empty() && positions.hold.is_empty() {
             return false;
         }
+        // 적지의 자리마다 들어가는 곳을 한 번만 찾아 둔다.
+        let ways: Vec<Vec<Entry>> = positions
+            .attack
+            .iter()
+            .map(|&p| entries(self.map, p).collect())
+            .collect();
         let mut reachable = false;
-        let mut origin = None;
         for (slot, &i) in troops.iter().enumerate() {
             if posts[slot].is_some() {
                 continue;
             }
             let d = &divisions[i];
-            if origin != Some(d.location) {
-                self.pathfinder.costs_from(self.map, d.location, |q| {
-                    self.control[q.index()] == Some(self.faction)
-                });
-                origin = Some(d.location);
-            }
+            let ready = ready(self.map, self.corps_of(d), d);
+            let underway = self.continuing_attack(d);
+            let costs = self.costs.from(self.map, d.location);
             let held = self.pairs.hold.len();
             for (rank, &p) in positions.hold.iter().enumerate() {
                 if rank == positions.border && self.pairs.hold.len() > held {
                     break;
                 }
-                if let Some(cost) = self.pathfinder.cost(p) {
+                if let Some(cost) = costs.to(p) {
                     self.pairs.hold.push((cost, d.id.0, rank, slot));
                 }
             }
-            let ready = ready(self.map, self.corps_of(d), d);
-            let underway = self.continuing_attack(d);
             let attacks = self.pairs.action.len();
-            for (rank, &p) in positions.attack.iter().enumerate() {
+            for (rank, (&p, ways)) in positions.attack.iter().zip(&ways).enumerate() {
                 if rank == positions.defended && self.pairs.action.len() > attacks {
                     break;
                 }
@@ -514,13 +516,7 @@ impl Deployment<'_> {
                     // 물러나던 사단이 다시 맡을 수 있는 공격은 지금 싸우는 칸뿐이다.
                     (p == d.location).then_some(0)
                 } else {
-                    self.map
-                        .roads(p)
-                        .iter()
-                        .filter_map(|road| {
-                            Some(self.pathfinder.cost(road.to)? + self.map.step_cost(road.to, p)?)
-                        })
-                        .min()
+                    costs.through(ways)
                 };
                 if let Some(cost) = cost {
                     reachable = true;
@@ -557,8 +553,9 @@ impl Deployment<'_> {
         let path = if division.location == to {
             Default::default()
         } else {
-            self.pathfinder
-                .find_within(self.map, division.location, to, allowed)
+            let costs = self.costs.from(self.map, division.location);
+            costs
+                .path(self.map, to)
                 .expect("같은 통제권과 이동 조건으로 비용을 계산한 자리다")
         };
         division.assignment = assignment;

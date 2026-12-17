@@ -92,28 +92,11 @@ impl Pathfinder {
         if from == to || !map.passable(to) || !allowed(to) {
             return None;
         }
-        self.search(map, from, Some(to), allowed);
+        self.search(map, from, to, allowed);
         self.path_to(from, to)
     }
 
-    /// `from`에서 `allowed`가 참인 프로빈스만 지나 닿는 모든 프로빈스까지의 가장 싼 비용을
-    /// 구한다. 결과는 [`Pathfinder::cost`]로 읽는다. 자리를 나눌 때 사단마다 한 번 부른다
-    /// (§5.3: 최단 경로 계산 한 번으로 후보 모두까지의 비용이 나온다).
-    pub(crate) fn costs_from(
-        &mut self,
-        map: &Map,
-        from: ProvinceId,
-        allowed: impl Fn(ProvinceId) -> bool,
-    ) {
-        self.search(map, from, None, allowed);
-    }
-
-    /// 마지막 탐색에서 프로빈스까지의 가장 싼 비용. 닿지 않았으면 `None`이다.
-    pub(crate) fn cost(&self, to: ProvinceId) -> Option<i64> {
-        self.cost[to.index()]
-    }
-
-    /// 다익스트라. `stop`에 닿으면 멈추고, `None`이면 닿는 곳을 모두 넓힌다.
+    /// 다익스트라. `stop`에 닿으면 멈춘다.
     ///
     /// 멈추든 끝까지 가든 `stop`까지의 비용과 경로는 같다: 꺼낸 프로빈스의 비용과 이전
     /// 프로빈스는 그 뒤로 바뀌지 않는다(더 싼 경로를 찾았을 때만 바꾸므로).
@@ -121,7 +104,7 @@ impl Pathfinder {
         &mut self,
         map: &Map,
         from: ProvinceId,
-        stop: Option<ProvinceId>,
+        stop: ProvinceId,
         allowed: impl Fn(ProvinceId) -> bool,
     ) {
         self.cost.fill(None);
@@ -134,7 +117,7 @@ impl Pathfinder {
             if self.cost[here.index()] != Some(cost) {
                 continue;
             }
-            if Some(here) == stop {
+            if here == stop {
                 break;
             }
             for edge in map.roads(here) {

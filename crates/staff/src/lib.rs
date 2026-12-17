@@ -40,6 +40,7 @@ pub mod objectives;
 
 mod army;
 mod codec;
+mod costs;
 mod desk;
 mod division;
 mod lifecycle;
