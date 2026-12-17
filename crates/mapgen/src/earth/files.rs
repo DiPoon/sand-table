@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use sim::Army;
 
 use crate::economy::MAX_FACTORY;
 use crate::geometry::{Point, divide_rounded};
@@ -349,6 +350,12 @@ impl Geography {
                 if !(1..=MAX_FACTORY).contains(level) {
                     return wrong(format!("{city}: a factory is level 1 to {MAX_FACTORY}"));
                 }
+            }
+            // 큰 수를 적어도 넘치지 않게 더한다.
+            let corps = (c.corps.iter()).fold(0, |sum: usize, b| sum.saturating_add(b.count));
+            if corps > Army::MAX_CORPS {
+                let most = Army::MAX_CORPS;
+                return wrong(format!("{}: {corps} corps, more than {most}", c.id));
             }
             for border in &c.corps {
                 let other = &border.facing;

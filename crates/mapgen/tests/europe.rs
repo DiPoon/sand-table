@@ -415,18 +415,36 @@ fn a_wrong_table_is_refused() {
         ("{map: 40,", "{map: 1,", "map must be 5 to 40"),
         ("name: 독일", "name: \"독\\n일\"", "no control characters"),
         ("near: Cairo", "near: Paris", "a city without a factory"),
+        // 독일의 군단은 프랑스 쪽 셋, 폴란드 쪽 둘, 도나우 쪽 하나다.
+        (
+            "{facing: france, count: 3}",
+            "{facing: france, count: 7}",
+            "germany: 10 corps, more than 9",
+        ),
+        (
+            "{facing: france, count: 3}",
+            "{facing: france, count: 18446744073709551615}",
+            "more than 9",
+        ),
         ("at: 52.1N 27.3E", "at: 52.1N 170E", "is off the map"),
         ("at: 52.1N 27.3E", "at: 52.1 27.3", "write a place as"),
     ] {
         assert!(table.contains(old), "{old}");
         std::fs::write(to.join("setup.yaml"), table.replacen(old, new, 1)).unwrap();
-        let error = Geography::read(dir.path(), "europe")
-            .unwrap_err()
-            .to_string();
+        let read = Geography::read(dir.path(), "europe").map(|_| ()); // 자료는 찍기에 길다
+        let error = read.expect_err(why).to_string();
         assert!(error.contains(why), "{error}");
     }
-    std::fs::write(to.join("setup.yaml"), &table).unwrap();
-    assert!(Geography::read(dir.path(), "europe").is_ok());
+    // 군단이 꼭 한도만큼이면 된다.
+    let most = table.replacen(
+        "{facing: france, count: 3}",
+        "{facing: france, count: 6}",
+        1,
+    );
+    for good in [&most, &table] {
+        std::fs::write(to.join("setup.yaml"), good).unwrap();
+        assert!(Geography::read(dir.path(), "europe").is_ok());
+    }
     std::fs::write(to.join("land.pgm"), "P5\n1 1\n200\n\0").unwrap();
     let error = Geography::read(dir.path(), "europe")
         .unwrap_err()

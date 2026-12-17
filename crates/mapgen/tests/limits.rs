@@ -182,11 +182,11 @@ fn rules_are_read_like_the_server() {
                 rules = rules.replacen(old, new, 1);
             }
         }
+        // 서버가 읽지 못하는 맵은 쓰지 않으므로, 맵을 쓴 다음에 규칙을 바꾼다.
+        common::copy_rules(dir.path());
+        map.write(dir.path()).unwrap();
         fs::write(dir.path().join("rules.yaml"), rules).unwrap();
         fs::write(dir.path().join("units.yaml"), units).unwrap();
-        let commanders = common::data_dir().join("commanders.yaml");
-        fs::copy(commanders, dir.path().join("commanders.yaml")).unwrap();
-        map.write(dir.path()).unwrap();
         (data::load(dir.path(), "agree"), Rules::read(dir.path()))
     };
     // 서버가 거부하므로 생성기도 거부한다.
