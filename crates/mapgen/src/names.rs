@@ -268,6 +268,7 @@ mod tests {
             seed: 1,
             land: 1,
             symmetric: false,
+            geo: None,
             geometry: sim::world::MapGeometry {
                 spacing: 40,
                 vertices: Vec::new(),

@@ -35,6 +35,8 @@ data/
 ├── maps/sample.yaml          # 프로빈스 + 간선 (손으로 쓴 16칸)
 ├── maps/generated.yaml       # sandtable-mapgen이 만든 맵 (강, 철도, 승점 포함)
 ├── maps/lifeline.yaml        # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵 (손으로 쓴 42칸)
+├── maps/europe.yaml          # 실제 유럽. geo/europe/의 지리 자료로 만든다
+├── geo/                      # 실제 땅의 지도를 만드는 자료. 서버는 읽지 않는다 (geo/README.md)
 └── scenarios/*.yaml          # 맵 참조, 허브의 처음 재고, 진영(수도, 영토), 초기 사단
 ```
 

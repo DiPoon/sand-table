@@ -1,8 +1,10 @@
-//! `sandtable-mapgen`: 가상의 맵과 시나리오를 데이터 디렉토리에 만든다.
+//! `sandtable-mapgen`: 맵과 시나리오를 데이터 디렉토리에 만든다. 땅을 지어내거나, 실제 땅의
+//! 자료(`data/geo/`)에서 만든다.
 //!
 //! ```sh
 //! bin/sandtable-mapgen                 # 레포의 루트에서. 기본 맵(data/maps/generated.yaml)
 //! bin/sandtable-mapgen --name big --land 2000 --factions 4 --spacing 30
+//! bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽(data/geo/europe/)
 //! ```
 //!
 //! 끝나면 요약 한 줄을 찍고, 진영의 육지가 고르지 않거나 수도 말고는 허브가 없는 진영이
@@ -13,7 +15,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use mapgen::cli::{Args, lone_hub_warning, summary, uneven_warning};
-use mapgen::{Map, Rules, generate};
+use mapgen::{Map, Rules};
 
 fn main() -> ExitCode {
     // 형식이 틀린 옵션이면 clap이 까닭과 사용법을 찍고 2로 끝낸다.
@@ -39,7 +41,7 @@ fn main() -> ExitCode {
 /// 모아 돌려준다(`?`가 바꿔 준다).
 fn run(args: &Args) -> anyhow::Result<Map> {
     let rules = Rules::read(&args.data)?;
-    let map = generate(&args.options(), &rules)?;
+    let map = args.make(&rules)?;
     map.write(&args.data)?;
     Ok(map)
 }

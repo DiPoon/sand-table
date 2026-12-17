@@ -31,6 +31,7 @@ mod choose;
 pub mod cli;
 pub mod delaunay;
 mod divisions;
+pub mod earth;
 mod economy;
 mod factions;
 pub mod geometry;
@@ -98,6 +99,9 @@ pub enum GenerateError {
     /// 자리들을 삼각분할할 수 없다.
     #[error("triangulation: {0}")]
     Triangulation(#[from] delaunay::TriangulationError),
+    /// 지리 자료를 읽지 못했다.
+    #[error(transparent)]
+    Geo(#[from] earth::GeoError),
     /// 공유 경계를 만들거나 검사하는 데 실패했다.
     #[error("map geometry: {0}")]
     Geometry(String),
@@ -141,7 +145,8 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
         return Err(GenerateError::EdgeTooLong(long.distance));
     }
 
-    let mut map = Map::new(options, &placement, &terrain, cells, edges);
+    let size = [placement.width, placement.height];
+    let mut map = Map::new(options, &points, size, &terrain, cells, edges);
     // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
     if options.symmetric {
@@ -170,27 +175,27 @@ impl Map {
     /// 자리와 지형과 간선으로 맵의 뼈대를 만든다. 주, 진영, 이름은 뒤의 단계가 채운다.
     fn new(
         options: &Options,
-        placement: &place::Placement,
+        points: &[geometry::Point],
+        [width, height]: [i64; 2],
         terrain: &[Terrain],
         cells: cells::Cells,
         edges: Vec<Edge>,
     ) -> Map {
-        let mut edges_of = vec![Vec::new(); placement.sites.len()];
+        let mut edges_of = vec![Vec::new(); points.len()];
         for (e, edge) in edges.iter().enumerate() {
             edges_of[edge.a].push(e);
             edges_of[edge.b].push(e);
         }
         let terrain_at = |n: usize| terrain[n];
-        let provinces = placement
-            .sites
+        let provinces = points
             .iter()
             .zip(terrain)
             .zip(&cells.near)
-            .map(|((site, &terrain), near)| Province {
+            .map(|((&at, &terrain), near)| Province {
                 key: String::new(),
                 name: String::new(),
                 terrain,
-                at: site.at,
+                at,
                 state: None,
                 victory_points: 0,
                 hub: 0,
@@ -205,9 +210,10 @@ impl Map {
             seed: options.seed,
             land: options.land,
             symmetric: options.symmetric,
+            geo: None,
             geometry: cells.geometry,
-            width: placement.width,
-            height: placement.height,
+            width,
+            height,
             provinces,
             edges,
             states: Vec::new(),
