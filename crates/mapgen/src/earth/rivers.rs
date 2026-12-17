@@ -118,8 +118,10 @@ fn near_water(geo: &Geography, p: Point) -> bool {
 
 /// `[x, y, x, y, …]`를 점으로.
 fn points(flat: &[i64]) -> Vec<Point> {
-    flat.chunks_exact(2)
-        .map(|p| Point { x: p[0], y: p[1] })
+    flat.as_chunks()
+        .0
+        .iter()
+        .map(|&[x, y]| Point { x, y })
         .collect()
 }
 

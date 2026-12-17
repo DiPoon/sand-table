@@ -22,7 +22,7 @@ fn at(world: &World, name: &str) -> ProvinceId {
     ProvinceId::from_index(i.unwrap_or_else(|| panic!("no province is called {name}")))
 }
 
-fn holder<'a>(world: &'a World, p: ProvinceId) -> Option<&'a str> {
+fn holder(world: &World, p: ProvinceId) -> Option<&str> {
     let faction = world.initial_control[p.index()]?;
     Some(&world.factions[faction.index()].key)
 }

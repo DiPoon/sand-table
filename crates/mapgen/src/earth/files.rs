@@ -404,8 +404,10 @@ fn pgm(bytes: &[u8]) -> Option<Grid> {
     let most: u16 = line()?.parse().ok()?;
     let rest = parts.next()?;
     let values: Vec<u16> = if most > 255 {
-        rest.chunks_exact(2)
-            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        rest.as_chunks()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
             .collect()
     } else {
         rest.iter().map(|&b| u16::from(b)).collect()

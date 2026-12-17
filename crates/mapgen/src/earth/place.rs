@@ -92,7 +92,7 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         if let Some(&s) = crowded.iter().next_back() {
             if s < scattered {
                 return Err(GenerateError::Geometry(format!(
-                    "no room for water next to {:?}",
+                    "no room for water next to {:?}; try another --seed",
                     sites[s]
                 )));
             }
@@ -117,7 +117,7 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         }
     }
     Err(GenerateError::Geometry(
-        "land across water still touches".into(),
+        "land across water still touches; try another --seed".into(),
     ))
 }
 
