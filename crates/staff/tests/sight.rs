@@ -44,6 +44,9 @@ fn shadow(seed: u64, ticks: u64, mut alter: impl FnMut(&View, &Pair, FactionId) 
         for (f, (staff, shadow)) in staffs.iter_mut().zip(&mut shadows).enumerate() {
             let given = shadow.commands();
             assert_eq!(given, staff.commands(), "{f}, tick {}", pair.state.tick);
+            let plans = [&mut *shadow, staff].map(|s| s.armies().cloned().collect::<Vec<_>>());
+            assert_eq!(plans[0], plans[1], "{f}, tick {}", pair.state.tick);
+            assert_eq!(shadow.divisions(), staff.divisions());
             compared += given.len();
         }
         pair.step(&orders, &works).unwrap();

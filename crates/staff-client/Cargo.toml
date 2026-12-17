@@ -20,8 +20,13 @@ prost = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# tests/session.rs: 진짜 방(`server::room::Room`)에 접속해 한 판을 둔다.
+server = { path = "../server" }
 data = { workspace = true }
+persist = { workspace = true }
 sim = { workspace = true, features = ["testkit"] }
+tempfile = { workspace = true }
+tokio = { workspace = true }
 
 # 워크스페이스의 린트에서 unsafe_code만 다르다: 자바스크립트가 부를 이름을 내보내는 속성
 # (`#[unsafe(no_mangle)]`)도 unsafe로 치므로, exports.rs에서만 허용할 수 있게 forbid가 아니라

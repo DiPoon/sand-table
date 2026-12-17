@@ -310,6 +310,31 @@ fn a_withdrawal_finds_another_way_out() {
     assert_eq!(g.d(1).path, [p(5)]);
 }
 
+/// 떠나온 칸을 빼앗긴 사단은, 비용이 같아도 적이 들어와 싸우고 있는 아군 칸으로는 물러나지 않는다.
+#[test]
+fn a_withdrawal_avoids_a_province_under_attack() {
+    let mut world = grid(3, 3, 2, 0);
+    world.initial_control.fill(Some(side(1)));
+    for mine in [1, 3, 5] {
+        world.initial_control[mine] = Some(side(0));
+    }
+    world.unit_types[0].attack = 1;
+    add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 1, Some(A));
+    add_division(&mut world, 0, 3, None);
+    add_division(&mut world, 1, 4, None);
+    add_division(&mut world, 1, 6, None);
+    let mut g = Game::new(world);
+    g.operate(Task::Occupy(vec![p(4)]));
+    g.step(&[go(1, 4, 3)]);
+    g.until("두 싸움", |s| {
+        s.provinces[3].in_battle && s.provinces[4].in_battle
+    });
+    g.state.provinces[1].controller = Some(side(1));
+    g.step(&[give(0, Order::Stop { army: A })]);
+    assert_eq!(g.d(1).path, [p(5)]);
+}
+
 /// 장면 5. 이웃한 두 칸의 적대 사단이 서로를 향해 나서면 한쪽만 들어가고, 싸움은 상대의 칸에서
 /// 벌어진다. 진 쪽은 경로를 둔 채 기다리다가 공격자가 물러나면 나선다.
 #[test]

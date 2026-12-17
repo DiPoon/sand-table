@@ -137,7 +137,9 @@ describe("the store takes every field of", () => {
       store.welcome(m);
       return store;
     };
-    expect(unnoticed(WelcomeSchema, take)).toEqual([]);
+    // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
+    const left = unnoticed(WelcomeSchema, take).filter((path) => !path.startsWith("Welcome.static.operations."));
+    expect(left).toEqual([]);
   });
 
   it("a snapshot, with its provinces and divisions", () => {

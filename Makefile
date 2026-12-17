@@ -1,15 +1,15 @@
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
-.PHONY: test bench reference build client client-dev client-sync proto tools
+.PHONY: test bench reference build client client-dev client-sync staff-wasm proto tools
 
 # The same checks as CI's rust job: format, lints as errors, tests, docs with
-# warnings as errors, and sim and view built for the browser.
+# warnings as errors, and the crates of the browser built for it.
 test:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo test --workspace --locked
 	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
-	cargo build -p sim -p view --target wasm32-unknown-unknown --locked
+	cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown --locked
 
 # Time per tick and the costs outside the tick (docs/rust-guide.md section 5).
 bench:
@@ -40,6 +40,13 @@ client/node_modules: client/package.json client/package-lock.json
 
 client: client/node_modules
 	cd client && npm run build
+
+# The staff (docs/operations.md) for the browser. Not committed: `npm test` in client/ builds it.
+STAFF_WASM := client/src/staff.wasm
+
+staff-wasm:
+	cargo build --release --locked -p staff-client --target wasm32-unknown-unknown
+	cp "$(CARGO_TARGET_DIR)/wasm32-unknown-unknown/release/staff_client.wasm" $(STAFF_WASM)
 
 # Vite dev server on http://127.0.0.1:5173. It forwards /ws and /api to
 # sandtable-server on 8080, which must run next to it.

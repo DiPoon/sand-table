@@ -1299,11 +1299,15 @@ name = "staff-client"
 version = "0.1.0"
 dependencies = [
  "data",
+ "persist",
  "prost",
  "proto",
+ "server",
  "sim",
  "staff",
+ "tempfile",
  "thiserror",
+ "tokio",
  "view",
 ]
 
