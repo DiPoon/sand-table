@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { designate } from "./area";
-import { AssignDivisionsSchema, CommandSchema, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { CommandSchema, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
@@ -162,23 +162,6 @@ describe("divisions on their way to another corps", () => {
     expect(plans.corpsOf(a)).toBe(1); // from here on the view tells
     plans.restore([create(CommandSchema, { cmd: assign(2, 1) })], 10);
     expect(plans.corpsOf(a)).toBe(2);
-  });
-
-  it("keeps what is not sent yet, as after a reload of a paused match, until the server has applied it", () => {
-    const store = makeStore();
-    store.armies = [corps()];
-    const { plans } = store;
-    const unsent = [found(1), assign(1, 2)].map(({ value }, i) => ({ seq: 7 + i, value: create(AssignDivisionsSchema, value) }));
-    plans.restore([create(CommandSchema, { cmd: assign(0, 1, 2) })], 10, unsent);
-    const corpsOf = () => [1, 2].map((id) => plans.corpsOf(troop(id, 0)));
-    expect(corpsOf()).toEqual([-2, 1]);
-    plans.reached(11); // the one the server had
-    expect(corpsOf()).toEqual([-2, 1]);
-    plans.accepted(7, 12);
-    plans.accepted(8, 12);
-    expect(plans.founding()).toBe(1);
-    plans.reached(12);
-    expect(corpsOf()).toEqual([0, 0]);
   });
 
   it("numbers a new corps after the known ones, and sends later divisions once the server has founded it", () => {

@@ -49,7 +49,7 @@ async function play(faction: string, storage: MemoryStorage) {
     { matchId: "default", faction, playerName: faction },
     {
       url: url!, storage, memory: new PlanMemory(storage),
-      staff: { ask: (request, done) => done(answer(staff, request)), close: () => {} },
+      staff: { ask: (request, done) => done(answer(staff, request)), restart: () => { throw new Error("the staff failed"); }, close: () => {} },
     },
     { commandResult: (r) => { if (r.reason) refused.push(r); } },
   );
@@ -139,7 +139,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     for (const p of players) {
       await until("paused " + p.faction, () => !!p.store.status?.paused && p.store.tick === p.store.status.tick);
     }
-    // Planned while the match stands still: on the screen at once, and not with the server.
+    // Planned while the match stands still: on the screen at once, and walked from the next tick.
     const reserve = a.store.divisions.filter((d) => d.own && !d.retreating).at(-1)!.id;
     const before = a.store.division(reserve)!;
     const goal = key(a.store, "p01") === before.province ? key(a.store, "p02") : key(a.store, "p01");

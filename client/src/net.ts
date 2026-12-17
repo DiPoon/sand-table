@@ -15,7 +15,6 @@ import {
   CommandResultSchema,
   CommandStatus,
   MatchPhase,
-  type MatchStatus,
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffCommandsSchema, StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
@@ -36,12 +35,8 @@ export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd
 /** The oneof of StaffOrder, e.g. {case: "startOperations", value: {armyId: 1}}. */
 export type StaffCmd = NonNullable<MessageInitShape<typeof StaffOrderSchema>["order"]>;
 
-/**
- * How many commands of a player the staff fills the next tick up to. The server takes 256
- * (docs/tick.md section 4); the rest is for what the player orders without the staff. What is left
- * over comes again with the next view: the staff gives whatever the server does not know yet.
- */
-const STAFF_SHARE = 200;
+/** A staff that fails again so soon after a new start will not do better the next time. */
+const STAFF_TRIAL_MS = 10_000;
 
 export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {
   // toBinary always allocates a fresh ArrayBuffer.
@@ -112,10 +107,6 @@ export interface SessionEvents {
   message?(m: ServerMessage): void;
 }
 
-function flowing(s: MatchStatus | undefined): boolean {
-  return s?.phase === MatchPhase.RUNNING && !s.paused;
-}
-
 // Fatal errors after which joining again with the same Hello makes sense.
 const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
 
@@ -130,15 +121,11 @@ export class Session {
   private fatalError: ServerError | null = null;
   private seq = 0;
   private readonly staff: StaffPort;
+  /** When the staff last failed. */
+  private staffFailed = -Infinity;
   private staffBroken = false;
-  /** The match flows, as the last status to arrive says. While it is paused the staff keeps what it has to send. */
-  private flows = false;
-  /** Commands sent since the last tick to arrive. */
-  private sinceTick = 0;
   /** Marches and halts of the staff whose result is still to come. Nobody asked for them one by one. */
   private readonly quiet = new Set<number>();
-  /** Changes of corps the staff has taken but not given to send yet. They keep the number the player's order got. */
-  private assigned: number[] = [];
   state: ConnState = "closed";
 
   constructor(
@@ -203,13 +190,13 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    this.staff.ask({ order: bytes, send: this.flows }, (answer) => {
+    this.staff.ask({ order: bytes }, (answer) => {
       if (ws !== this.ws) return;
-      if (answer.refusal || answer.error) given(CommandStatus.REJECTED, answer.refusal);
       // A change of corps is done when the server has applied it. The rest is done with the plan.
-      else if (order.case === "assignDivisions") this.assigned.push(seq);
-      else given(CommandStatus.ACCEPTED);
-      const plan = this.take(answer);
+      const posting = order.case === "assignDivisions" && !answer.refusal && !answer.error;
+      if (answer.refusal || answer.error) given(CommandStatus.REJECTED, answer.refusal);
+      else if (!posting) given(CommandStatus.ACCEPTED);
+      const plan = this.take(answer, posting ? seq : undefined);
       if (plan) this.store.planned(plan);
     });
     return seq;
@@ -225,34 +212,46 @@ export class Session {
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
   command(cmd: CommandCmd, seq = ++this.seq): number {
-    if (!this.send({ case: "command", value: { clientSeq: seq, cmd } })) return 0;
-    this.sinceTick++;
-    return seq;
+    return this.send({ case: "command", value: { clientSeq: seq, cmd } }) ? seq : 0;
   }
 
-  /** Sends and saves what the staff gave, and returns the plan to draw. */
-  private take(answer: Answer): StaffPlan | undefined {
-    if (answer.error && !this.staffBroken) {
-      this.staffBroken = true;
-      console.error("the staff stopped:", answer.error);
-      this.events.staff?.("broken");
-    }
+  /**
+   * Sends and saves what the staff gave, and returns the plan to draw. `posting` is the number of
+   * the player's order that changed a corps: its command goes by the same number.
+   */
+  private take(answer: Answer, posting?: number): StaffPlan | undefined {
+    if (answer.error) this.staffFails(answer.error);
     if (answer.forgotten) {
       console.warn("the saved plan is of no use:", answer.forgotten);
       this.events.staff?.("forgotten");
     }
-    if (answer.commands) this.give(answer.commands);
+    if (answer.commands) {
+      for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
+        if (cmd.case === "assignDivisions") this.command(cmd, posting);
+        else if (cmd.case) this.quiet.add(this.command(cmd));
+      }
+    }
     if (answer.memory) this.opts.memory?.save(answer.memory);
     return answer.plan && fromBinary(StaffPlanSchema, answer.plan);
   }
 
-  private give(bytes: Uint8Array) {
-    for (const { cmd } of fromBinary(StaffCommandsSchema, bytes).commands) {
-      if (cmd.case === undefined) continue;
-      // The player's own doing: it goes first, and is sent whatever the count.
-      if (cmd.case === "assignDivisions") this.command(cmd, this.assigned.shift());
-      else if (this.sinceTick < STAFF_SHARE) this.quiet.add(this.command(cmd));
+  /**
+   * The staff missed a view, or stopped altogether. It must not go on from there: a new one starts
+   * from what was saved and a snapshot. If that does not help the match goes on without a staff.
+   */
+  private staffFails(error: string) {
+    if (this.staffBroken) return;
+    console.error("the staff stopped:", error);
+    const now = Date.now();
+    if (now - this.staffFailed < STAFF_TRIAL_MS) {
+      this.staffBroken = true;
+      this.events.staff?.("broken");
+      return;
     }
+    this.staffFailed = now;
+    this.staff.restart();
+    this.opts.memory?.reopen();
+    this.reconnectNow();
   }
 
   private setState(s: ConnState) {
@@ -316,17 +315,11 @@ export class Session {
     const { msg } = m;
     // These two are no news to the staff. The last error must be known before the connection closes.
     if (msg.case === "error" || msg.case === "commandResult") return this.handle(m);
-    if (msg.case === "matchStatus") this.flows = flowing(msg.value);
-    let memory: Uint8Array | undefined;
-    if (msg.case === "welcome") {
-      this.flows = flowing(msg.value.status);
-      memory = this.opts.memory?.open(msg.value.matchKey, msg.value.factionId);
-    }
-    this.staff.ask({ message: bytes, memory, send: this.flows }, (answer) => {
+    const memory = msg.case === "welcome" ? this.opts.memory?.open(msg.value.matchKey, msg.value.factionId) : undefined;
+    this.staff.ask({ message: bytes, memory }, (answer) => {
       if (ws !== this.ws) return;
-      if (msg.case === "snapshot" || msg.case === "delta") this.sinceTick = 0;
-      if (msg.case === "snapshot") this.assigned = [];
-      this.handle(m, this.take(answer));
+      const plan = this.take(answer);
+      if (ws === this.ws) this.handle(m, plan); // else the staff failed, and all of it comes again
     });
   }
 
@@ -340,9 +333,7 @@ export class Session {
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
-        // Those ordered before a reload, or before the connection broke, while the match was paused.
-        this.assigned = (plan?.unsent ?? []).map(() => ++this.seq);
-        s.snapshot(m.msg.value, plan, this.assigned);
+        s.snapshot(m.msg.value, plan);
         break;
       case "delta":
         if (!s.delta(m.msg.value, plan)) {

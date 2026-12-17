@@ -97,15 +97,18 @@ export async function stroke(page: Page, start: number, ...rest: number[]) {
   for (const p of rest) await pointAt(page, p);
 }
 
+/** The orders with those the staff has not answered yet. */
 export function planned(page: Page, id = 2) {
   return page.evaluate((id) => window.sandtable.ordersOf(id)!, id);
 }
 
-export function applied(page: Page, id = 2) {
+/** The plan of the staff, once it has answered everything. */
+export async function applied(page: Page, id = 2) {
+  await page.waitForFunction((id) => window.sandtable.store.army(id) === window.sandtable.ordersOf(id), id);
   return page.evaluate((id) => window.sandtable.store.army(id)!, id);
 }
 
-/** Allow next-tick commands to apply before testing the server view. */
+/** Lets some ticks go by: commands are applied in the next one. */
 export async function advance(page: Page, ticks = 2) {
   const at = await page.evaluate(() => window.sandtable.store.tick);
   await resume(page);

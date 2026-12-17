@@ -119,9 +119,6 @@ message StaffCommands {
 message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
   repeated DivisionPlan divisions = 2; // in the order of their IDs
-  // Changes of corps the staff has not given out to send yet, in their order: while the match is
-  // paused they wait with the rest, and the view does not show them.
-  repeated AssignDivisions unsent = 3;
 }
 
 message Border {

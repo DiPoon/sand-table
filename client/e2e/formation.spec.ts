@@ -307,15 +307,18 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(a.getByLabel("군단 배치")).toBeVisible();
   });
 
-  await test.step("an order refused for several divisions is told once, and S clears its rings while paused", async () => {
+  await test.step("an order refused for several divisions is told once, and S takes back all of it while paused", async () => {
     await clickDivision(a, "1st Infantry");
     await clickDivision(a, "1st Breakthrough", ["Control"]);
     await rightClick(a, "a05");
     for (let k = 0; k < 8; k++) await rightClick(a, k % 2 ? "a05" : "a04", true);
     await rightClick(a, "a04", true);
     await expect(a.locator(".toast").last()).toHaveText("명령 거부: 사단 2개 — 이어 갈 곳은 8개까지 쌓을 수 있습니다");
-    expect(await a.evaluate(() => (window.sandtable as any).hl.rings.size)).toBe(2);
+    const queued = () => a.evaluate(() =>
+      ["1st Infantry", "1st Breakthrough"].map((name) => window.sandtable.store.divisions.find((d) => d.name === name)!.waypoints.length));
+    expect(await queued()).toEqual([8, 8]);
     await a.keyboard.press("s");
+    await expect.poll(queued).toEqual([0, 0]);
     expect(await a.evaluate(() => (window.sandtable as any).hl.rings.size)).toBe(0);
     await advance(a);
     expect(await a.evaluate(() => window.sandtable.store.divisions.find((d) => d.name === "1st Infantry")!.path)).toEqual([]);
@@ -442,9 +445,6 @@ test("corps by list and by key, queued moves, and field armies as frames", async
       await a.locator(".create-field").click();
       await expect(a.locator(".create-field")).toBeDisabled(); // once is enough
     }
-    await drag(a, await middle(card(a, 2)), await middle(card(a, 4))); // and they stay together
-    await expect(a.locator(".dragging")).toHaveCount(0);
-    await advance(a, 4);
     await expect(frame).toHaveCount(2);
     const parents = await a.evaluate(() => window.sandtable.store.corps().map((c) => c.parent));
     expect(parents[0]).toBeGreaterThan(0);

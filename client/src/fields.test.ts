@@ -14,7 +14,7 @@ import {
   WelcomeSchema,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { type Division, Store } from "./store";
+import { Store } from "./store";
 
 type Fields = Record<string, unknown>;
 
@@ -163,16 +163,14 @@ describe("the store takes every field of", () => {
     expect(unnoticed(DeltaSchema, take)).toEqual([]);
   });
 
-  it("the plan of the staff, with its armies, divisions and what is still to be sent", () => {
+  it("the plan of the staff, with its armies and divisions", () => {
     const plan = filled(StaffPlanSchema) as unknown as StaffPlan;
-    for (const u of plan.unsent) u.newCorps = false; // else army_id means nothing
     const ids = (list: { id: number }[]) => list.map(({ id }) => ({ id, own: true }));
     const view = create(SnapshotSchema, { tick: 1n, armies: ids(plan.armies.map((a) => ({ id: a.id }))), divisions: ids(plan.divisions) });
     const take = (m: StaffPlan) => {
       const store = new Store();
-      store.snapshot(view, m, m.unsent.map((_, i) => i + 1));
-      const anyone = Array.from({ length: 200 }, (_, id) => ({ id, army: 0 }) as Division);
-      return [store.armies, store.divisions, anyone.map((d) => store.plans.corpsOf(d))];
+      store.snapshot(view, m);
+      return [store.armies, store.divisions];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });

@@ -218,9 +218,14 @@ class FakeStaff implements StaffPort {
   asked: Request[] = [];
   private waiting: ((answer: Answer) => void)[] = [];
   closed = false;
+  restarts = 0;
   ask(request: Request, done: (answer: Answer) => void) {
     this.asked.push(request);
     this.waiting.push(done);
+  }
+  restart() {
+    this.restarts++;
+    this.waiting = [];
   }
   close() {
     this.closed = true;
@@ -358,21 +363,14 @@ describe("Session with the staff", () => {
     });
   });
 
-  it("leaves everything with the staff while the match is paused, and asks for it once it flows, whoever resumed it", () => {
+  it("sends what the staff gives while the match is paused as well, for the next tick", () => {
     const ws = connect();
     enter(ws, PAUSED);
-    session.order(start);
-    session.move(1, 0);
-    expect(staff.asked.map((r) => r.send)).toEqual([false, false, false, false]);
-    staff.answer({ refusal: 0, plan: {} });
-    staff.answer({ refusal: 0, plan: {} });
-    ws.deliver({ msg: { case: "matchStatus", value: RUNNING } });
-    expect(staff.asked.at(-1)!.send).toBe(true);
-    staff.answer({ commands: [march(1)], plan: {} });
-    expect(sent(ws)).toHaveLength(1);
-    expect(store.status?.paused).toBe(false);
-    ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
-    expect(staff.asked.at(-1)!.send).toBe(false);
+    for (let i = 0; i < 300; i++) {
+      session.move(1, 0);
+      staff.answer({ refusal: 0, plan: {}, commands: [march(1)] });
+    }
+    expect(sent(ws)).toHaveLength(300); // the server keeps the last one of each division
   });
 
   it("keeps the results of marches to itself, and gives those of the player's own orders", () => {
@@ -389,32 +387,6 @@ describe("Session with the staff", () => {
     expect(results).toEqual([]);
     refuse(seq, RejectReason.CORPS_FULL);
     expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: RejectReason.CORPS_FULL }]);
-  });
-
-  it("numbers changes of corps left over from before a reload, as it will send them", () => {
-    const ws = connect();
-    enter(ws, PAUSED, "m1", { unsent: [corps(1)] });
-    expect(store.plans.founding()).toBe(1);
-    ws.deliver({ msg: { case: "matchStatus", value: RUNNING } });
-    staff.answer({ commands: [assign(1)], plan: {} });
-    const [{ clientSeq }] = sent(ws);
-    ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.REJECTED } } });
-    expect(store.plans.rejected(clientSeq)).toBe(true);
-  });
-
-  it("never fills the queue of the server, and goes on with the next tick", () => {
-    const ws = connect();
-    enter(ws, RUNNING);
-    const many = Array.from({ length: 300 }, (_, i) => march(i));
-    session.command({ case: "haltDivision", value: { divisionId: 1 } });
-    delta(ws, 6n);
-    staff.answer({ commands: many, plan: {} });
-    session.order(start);
-    staff.answer({ refusal: 0, commands: [...many, assign(1)], plan: {} });
-    expect(sent(ws)).toHaveLength(1 + 200 + 1); // a change of corps goes all the same
-    delta(ws, 7n);
-    staff.answer({ commands: many.slice(200), plan: {} });
-    expect(sent(ws)).toHaveLength(302);
   });
 
   it("goes on from what it saved of the same match and faction, and from nothing in another match", () => {
@@ -442,19 +414,29 @@ describe("Session with the staff", () => {
     expect(staff.asked.at(-2)!.memory).toBeUndefined();
   });
 
-  it("goes on showing the match when the staff breaks, and says so once", () => {
+  it("starts over from a snapshot when the staff missed a view, and goes on without it if that does not help", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const ws = connect();
+    const memory = new Uint8Array([9]);
+    let ws = connect();
     enter(ws, RUNNING);
+    delta(ws, 6n);
+    staff.answer({ plan: {}, memory });
+    delta(ws, 7n);
+    delta(ws, 8n);
+    staff.answer({ error: "the delta is of another map" });
+    expect([staff.restarts, store.tick, ws.closedWith, trouble]).toEqual([1, 6, 1000, []]);
+    ws = FakeSocket.all.at(-1)!;
+    enter(ws, RUNNING);
+    expect(staff.asked.at(-2)!.memory).toEqual(memory);
+    expect(store.tick).toBe(5);
+    // Again at once: no use trying.
     delta(ws, 6n);
     staff.answer({ error: "trap" });
     delta(ws, 7n);
     staff.answer({ error: "trap" });
     const seq = session.order(start);
     staff.answer({ error: "trap" });
-    expect(store.tick).toBe(7);
-    expect(trouble).toEqual(["broken"]);
+    expect([staff.restarts, store.tick, trouble]).toEqual([1, 7, ["broken"]]);
     expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: 0 }]);
   });
 });

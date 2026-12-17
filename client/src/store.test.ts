@@ -198,7 +198,8 @@ describe("Store", () => {
     store.planned(wire(StaffPlanSchema, { divisions: [{ id: 1, path: [1] }] })); // and back
     expect(store.division(1)).toMatchObject({ path: [1], progress: 12000, halt: Halt.OPPOSED });
     expect(see(13n, { path: [] }, { path: [2], resting: true })).toMatchObject({ path: [2], halt: Halt.ORGANIZATION });
-    expect(see(14n, walking)).toMatchObject({ path: [1], waypoints: [], post: -1, progress: 12000 }); // without a staff
+    expect(see(14n, { ...walking, retreating: true }, {})).toMatchObject({ path: [1], progress: 12000 });
+    expect(see(15n, walking)).toMatchObject({ path: [1], waypoints: [], post: -1, progress: 12000 }); // without a staff
   });
 
   it("restores accepted commands from the new snapshot and retires them on the next delta", () => {
@@ -209,12 +210,13 @@ describe("Store", () => {
       pendingArmyCommands: [
         { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
         { cmd: { case: "assignDivisions", value: { divisionIds: [1], armyId: 2 } } },
+        { cmd: { case: "assignDivisions", value: { divisionIds: [5], newCorps: true } } },
       ],
     }));
-    const plan = wire(StaffPlanSchema, { armies: [{ id: armyId }, { id: 2 }], unsent: [{ divisionIds: [5], newCorps: true }] });
+    const plan = wire(StaffPlanSchema, { armies: [{ id: armyId }, { id: 2 }] });
     store.snapshot(wire(SnapshotSchema, {
       tick: 20n, armies: [{ id: armyId, commander: 1 }, { id: 2, commander: 2 }], divisions: [div({ id: 1, own: true }), div({ id: 5, own: true })],
-    }), plan, [6]);
+    }), plan);
     const actual = store.army(armyId)!;
     const preview = { ...actual, commander: 3 };
     const corps = () => [1, 5].map((id) => store.plans.corpsOf(store.division(id)!));
@@ -234,7 +236,7 @@ describe("Store", () => {
     const current = store.army(armyId)!;
     expect(current).toEqual(preview);
     expect(store.plans.orders(current)).toBe(current);
-    expect(corps()).toEqual([0, -3]); // the corps to be founded has not been sent yet
+    expect(corps()).toEqual([0, 0]); // from here on the view tells
   });
 
   it("changes the books only when a delta carries them", () => {

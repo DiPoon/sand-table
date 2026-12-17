@@ -50,6 +50,12 @@ export class PlanMemory {
     }
   }
 
+  /** The staff lost its own memory: the next open() gives what is kept even of the same match. */
+  reopen() {
+    this.flush();
+    this.key = "";
+  }
+
   save(bytes: Uint8Array) {
     this.latest = bytes;
     this.timer ??= setTimeout(() => this.flush(), WRITE_MS);

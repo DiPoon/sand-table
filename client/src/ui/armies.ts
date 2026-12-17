@@ -415,9 +415,13 @@ export class ArmyBar {
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;
       this.parent.disabled = store.plans.creating(armyId);
-      this.create.disabled = commanded.some((a) => store.plans.creating(a.id));
+      // Once they are a field army there is nothing to make of them again.
+      const { parent } = commanded[0];
+      const together = !!parent && commanded.every((a) => a.parent === parent) &&
+        plans.filter((a) => a.parent === parent).length === commanded.length;
+      this.create.disabled = together || commanded.some((a) => store.plans.creating(a.id));
       this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
-      this.create.textContent = this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
+      this.create.textContent = !together && this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
     }
     this.showOrders(store, army, editing);
   }

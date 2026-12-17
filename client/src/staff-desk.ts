@@ -10,8 +10,6 @@ export interface Request {
   memory?: Uint8Array;
   /** A StaffOrder of the player. */
   order?: Uint8Array;
-  /** Whether the match flows. While it is paused what there is to send stays with the staff. */
-  send: boolean;
 }
 
 export interface Answer {
@@ -25,7 +23,7 @@ export interface Answer {
   refusal?: number;
   /** The saved memory was of no use. The plan starts empty. */
   forgotten?: string;
-  /** The staff is broken and answers no more. */
+  /** The staff could not follow, and answers no more. */
   error?: string;
 }
 
@@ -44,14 +42,9 @@ export function answer(staff: Staff, request: Request): Answer {
     out.refusal = staff.order(request.order);
     changed = !out.refusal;
   }
-  if (request.send) {
-    const commands = staff.commands();
-    if (commands.length) {
-      out.commands = commands;
-      changed = true;
-    }
-  }
-  if (changed) {
+  const commands = staff.commands();
+  if (commands.length) out.commands = commands;
+  if (changed || out.commands) {
     out.plan = staff.plan();
     out.memory = staff.save();
   }

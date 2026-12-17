@@ -51,9 +51,11 @@ message Command {
 
 // Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
 // server only checks that each province can be entered from the one before it, and the length.
+// Until the next tick a later march or halt of the same division takes the place of this one.
 message MarchDivision {
   uint32 division_id = 1;
   repeated uint32 path = 2; // the first one borders the province the division is in; at most 128
+  bool afresh = 3; // start the first step over, even if the division is on that step already
 }
 
 // Stop. A division that fights in an enemy province keeps attacking it.

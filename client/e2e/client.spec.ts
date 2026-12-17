@@ -191,13 +191,13 @@ test.describe.serial("web client", () => {
       return e.defaultPrevented;
     }, target);
     expect(prevented).toBe(true);
-    await shot(page, "9-order-pending");
-
-    // Orders apply on the next tick: nothing changes while paused.
-    await page.waitForTimeout(500);
-    expect(await g<number[]>(page, "g.store.division(2).path")).toEqual([]);
-    await setPaused(page, false);
+    // The way shows at once. The server hears of it when the match goes on.
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.path[0] === p, greyhaven);
+    await shot(page, "9-order-planned");
+    await page.waitForTimeout(500);
+    expect(await g<number[]>(page, "g.store.division(2).walk.path")).toEqual([]);
+    await setPaused(page, false);
+    await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.walk.path[0] === p, greyhaven);
     await page.locator(".speed", { hasText: "5" }).click();
     await expect(page.locator(".speed.active")).toHaveText("5");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.province === p, greyhaven, { timeout: 30_000 });

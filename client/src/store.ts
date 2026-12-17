@@ -461,7 +461,8 @@ function follow(d: Division, plan: DivisionPlan | undefined) {
     Object.assign(d, walk, { waypoints: [], post: -1 });
     return;
   }
-  d.path = [...plan.path];
+  // The server picks the way of a retreat. The staff hears of it like everybody else.
+  d.path = [...(d.retreating ? walk.path : plan.path)];
   d.waypoints = [...plan.waypoints];
   d.post = plan.post ?? -1;
   // Until the server has the new way, what it reported is about the old one.
@@ -675,8 +676,7 @@ export class Store {
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
   }
 
-  /** `unsent` numbers the changes of corps that the plan says are still to be sent. */
-  snapshot(s: Snapshot, plan?: StaffPlan, unsent: readonly number[] = []) {
+  snapshot(s: Snapshot, plan?: StaffPlan) {
     const provinces: ProvinceState[] = new Array(s.provinces.length);
     for (const p of s.provinces) provinces[p.id] = provinceFrom(p);
     this.provinces = provinces;
@@ -688,7 +688,7 @@ export class Store {
     this.takeFaction(s.faction);
     this.scores = s.scores.map(products);
     this.tick = Number(s.tick);
-    this.plans.restore(this.pendingArmyCommands, this.tick, (plan?.unsent ?? []).map((value, i) => ({ seq: unsent[i], value })));
+    this.plans.restore(this.pendingArmyCommands, this.tick);
     this.building.restore(this.pendingArmyCommands, this.tick);
     this.pendingArmyCommands = [];
     this.lastRemoved = [];

@@ -3,7 +3,7 @@
 // organization's orders, never a province's control.
 
 import { checkTask, designate, sorted } from "./area";
-import type { AssignDivisions, Command } from "./gen/sandtable/v1/sandtable_pb";
+import type { Command } from "./gen/sandtable/v1/sandtable_pb";
 import { type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
@@ -68,17 +68,13 @@ export class Plans {
     this.#store = store;
   }
 
-  /**
-   * The welcome lists what the server accepted for the next tick, without sequence numbers. `unsent`
-   * is what the staff keeps until the match flows, with the numbers it will be sent by.
-   */
-  restore(commands: readonly Command[], snapshotTick: number, unsent: readonly { seq: number; value: AssignDivisions }[] = []) {
+  /** The welcome lists what the server accepted for the next tick in receipt order, without sequence numbers. */
+  restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
       if (cmd.case === "assignDivisions" || cmd.case === "setCommander") this.sent(key--, cmd, snapshotTick + 1);
     }
-    for (const { seq, value } of unsent) this.pending.set(seq, { cmd: { case: "assignDivisions", value }, mission: null, applyTick: -1 });
   }
 
   sent(seq: number, cmd: ArmyCommand, applyTick = -1) {

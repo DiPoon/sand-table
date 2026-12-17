@@ -28,7 +28,7 @@ scope.onmessage = async ({ data }) => {
     try {
       out = answer(ready, data);
     } catch (e) {
-      // It may have stopped in the middle of something. Nothing it says after this can be trusted.
+      // It may have stopped in the middle of something, or missed a view. Nothing it says after this can be trusted.
       broken = String(e);
     }
   }
