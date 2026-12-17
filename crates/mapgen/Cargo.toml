@@ -14,6 +14,9 @@ path = "src/bin/sandtable-mapgen.rs"
 [dependencies]
 sim = { workspace = true }
 data = { workspace = true }
+# 지리 자료(data/geo/)를 읽는다.
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
 thiserror = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
@@ -22,7 +25,6 @@ anyhow = { workspace = true }
 # 판을 몇 틱 돌려 보는 명령 스크립트(sim::testkit::Script).
 sim = { workspace = true, features = ["testkit"] }
 sha2 = { workspace = true }
-serde-saphyr = { workspace = true }
 tempfile = { workspace = true }
 criterion = { workspace = true }
 

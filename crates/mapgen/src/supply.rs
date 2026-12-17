@@ -19,7 +19,7 @@ pub(crate) const MAX_HUB: u32 = 3;
 const CITY_FACTORY: u32 = 2;
 
 /// 허브의 처음 레벨. 생산품이 많이 나는 곳의 허브가 많이 쌓는다.
-fn level(map: &Map, f: usize, hub: usize) -> u32 {
+pub(crate) fn level(map: &Map, f: usize, hub: usize) -> u32 {
     if hub == map.factions[f].capital {
         MAX_HUB
     } else if map.provinces[hub].factory >= CITY_FACTORY {
@@ -38,13 +38,14 @@ pub(crate) fn supply(map: &mut Map, rules: &Rules) {
         for &h in &hubs {
             map.provinces[h].hub = level(map, f, h);
         }
-        lay_railways(map, f, &hubs);
+        let capital = map.factions[f].capital;
+        lay_railways(map, f, &hubs, &[capital]);
     }
 }
 
 /// 진영 `f`의 육지만 지나는 그래프. `cost(간선, 들어가는 프로빈스)`가 길의 비용이다. 길은
 /// 양쪽으로 비용이 다를 수 있다(들어가는 쪽의 지형을 따른다).
-fn faction_graph(map: &Map, f: usize, cost: impl Fn(&Edge, usize) -> u64) -> Graph {
+pub(crate) fn faction_graph(map: &Map, f: usize, cost: impl Fn(&Edge, usize) -> u64) -> Graph {
     let mut graph = Graph::new(map.provinces.len());
     for edge in &map.edges {
         if map.faction_of(edge.a) == Some(f) && map.faction_of(edge.b) == Some(f) {
@@ -62,7 +63,7 @@ fn faction_graph(map: &Map, f: usize, cost: impl Fn(&Edge, usize) -> u64) -> Gra
 }
 
 /// 간선의 km.
-fn km(edge: &Edge) -> u64 {
+pub(crate) fn km(edge: &Edge) -> u64 {
     u64::try_from(edge.distance).expect("거리는 양수다")
 }
 
@@ -104,24 +105,24 @@ fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
     hubs
 }
 
-/// 수도에서 허브마다, 진영 안의 가장 짧은 길(km)을 따라 철도를 놓는다. 길이 같으면 번호가
-/// 작은 프로빈스 쪽으로 간다. 허브 셋 이상이 지나는 구간은 2등급이다.
-fn lay_railways(map: &mut Map, f: usize, hubs: &[usize]) {
-    let capital = map.factions[f].capital;
-    let to_capital = faction_graph(map, f, |edge, _| km(edge))
-        .shortest_from(&[capital])
+/// 허브마다 가장 가까운 뿌리(`roots`. 보통 수도)까지, 진영 안의 가장 짧은 길(km)을 따라 철도를
+/// 놓는다. 길이 같으면 번호가 작은 프로빈스 쪽으로 간다. 허브 셋 이상이 지나는 구간은
+/// 2등급이다.
+pub(crate) fn lay_railways(map: &mut Map, f: usize, hubs: &[usize], roots: &[usize]) {
+    let to_root = faction_graph(map, f, |edge, _| km(edge))
+        .shortest_from(roots)
         .distance;
     let mut uses = vec![0u32; map.edges.len()];
-    for &hub in &hubs[1..] {
+    for &hub in hubs {
         let mut here = hub;
-        while here != capital {
-            // 수도 쪽으로 한 걸음: 거기까지의 거리 + 간선 = 여기까지의 거리인 이웃.
-            let Some(here_km) = to_capital[here] else {
+        while to_root[here] != Some(0) {
+            // 뿌리 쪽으로 한 걸음: 거기까지의 거리 + 간선 = 여기까지의 거리인 이웃.
+            let Some(here_km) = to_root[here] else {
                 break;
             };
             let step = map
                 .neighbours(here)
-                .filter(|&(e, n)| to_capital[n].is_some_and(|d| d + km(&map.edges[e]) == here_km))
+                .filter(|&(e, n)| to_root[n].is_some_and(|d| d + km(&map.edges[e]) == here_km))
                 .min_by_key(|&(_, n)| n);
             let Some((e, next)) = step else { break };
             uses[e] += 1;

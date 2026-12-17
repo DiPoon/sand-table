@@ -26,14 +26,18 @@ impl Map {
     /// 두 파일의 첫머리: 다시 만드는 명령과, 손으로 고치지 말라는 말. 데이터 디렉토리 `dir`이
     /// 기본값이 아니면 명령에 `--data`를 넣는다.
     fn header(&self, dir: &Path) -> String {
-        let mut command = format!(
-            "--name {} --seed {} --land {} --factions {} --spacing {}",
-            self.name,
-            self.seed,
-            self.land,
-            self.factions.len(),
-            self.geometry.spacing
-        );
+        let mut command = match &self.geo {
+            // 나머지는 자료의 `setup.yaml`이 정한다.
+            Some(geo) => format!("--name {} --seed {} --geo {geo}", self.name, self.seed),
+            None => format!(
+                "--name {} --seed {} --land {} --factions {} --spacing {}",
+                self.name,
+                self.seed,
+                self.land,
+                self.factions.len(),
+                self.geometry.spacing
+            ),
+        };
         if self.symmetric {
             command.push_str(" --symmetric");
         }
@@ -202,10 +206,10 @@ fn push_list(out: &mut String, name: &str, items: &[String]) {
     }
 }
 
-/// YAML의 큰따옴표 문자열. 생성기가 만드는 이름은 ASCII 글자, 숫자, 빈칸, `-`, `_`뿐이라
-/// 역슬래시와 큰따옴표만 막으면 된다.
+/// YAML의 큰따옴표 문자열. 이름에는 제어 문자가 없으므로(지어낸 이름은 ASCII이고, 실제 지명은
+/// 자료를 읽을 때 본다) 역슬래시와 큰따옴표만 막으면 된다.
 fn quoted(text: &str) -> String {
-    debug_assert!(text.chars().all(|c| c.is_ascii_graphic() || c == ' '));
+    debug_assert!(!text.chars().any(char::is_control));
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
