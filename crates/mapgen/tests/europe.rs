@@ -498,3 +498,32 @@ fn two_cities_in_one_province_are_refused() {
         }
     }
 }
+
+/// 지리 자료의 이름은 경로가 아니라 `geo/` 아래의 이름이고, 첫 줄의 명령에 그대로 적힌다. 그래서
+/// 지도의 이름과 같은 글자만 받는다. 그 자리에 자료가 있어도 거부한다.
+#[test]
+fn bad_geo_names_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    common::copy_rules(&data);
+    common::copy_europe(&data);
+    let mut bad = vec!["../../outside", "west europe", "Europe", "./europe", "-x"];
+    if cfg!(unix) {
+        bad.push("west\neurope"); // 윈도우는 파일 이름에 줄바꿈을 받지 않는다
+    }
+    for name in bad {
+        let there = data.join("geo").join(name);
+        if !there.exists() {
+            std::fs::create_dir_all(&there).unwrap();
+            for file in std::fs::read_dir(data.join("geo/europe")).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), there.join(file.file_name())).unwrap();
+            }
+        }
+        let read = Geography::read(&data, name).map(|_| ());
+        let error = read.expect_err(name).to_string();
+        let why = format!("--geo {name:?}: use lower case letters");
+        assert!(error.contains(&why), "{error}");
+    }
+    assert!(Geography::read(&data, "europe").is_ok());
+}

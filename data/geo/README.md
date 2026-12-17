@@ -1,6 +1,6 @@
 # 실제 땅의 자료
 
-`data/geo/<이름>/`은 실제 땅의 지도를 만드는 자료다. 서버는 읽지 않는다. 맵 생성기(`sandtable-mapgen --geo <이름>`)가 읽어 `data/maps/`와 `data/scenarios/`의 파일을 만든다. 지금은 `europe` 하나다.
+`data/geo/<이름>/`은 실제 땅의 지도를 만드는 자료다. 서버는 읽지 않는다. 맵 생성기(`sandtable-mapgen --geo <이름>`)가 읽어 `data/maps/`와 `data/scenarios/`의 파일을 만든다. 지금은 `europe` 하나다. 이름은 영문 소문자, 숫자, `-`, `_`만 쓴다.
 
 | 파일 | 내용 | 고치는 법 |
 |---|---|---|

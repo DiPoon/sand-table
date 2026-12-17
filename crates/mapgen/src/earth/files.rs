@@ -20,6 +20,9 @@ use crate::options::{MAX_SPACING, MIN_SPACING, NAME_RULE, valid_name};
 /// 지리 자료를 읽지 못한 까닭.
 #[derive(Debug, thiserror::Error)]
 pub enum GeoError {
+    /// 지리 자료의 이름이 `geo/` 아래의 이름이 아니다.
+    #[error("--geo {0:?}: {NAME_RULE}")]
+    BadName(String),
     /// 파일을 읽지 못했다.
     #[error("{}: {reason}", path.display())]
     Read {
@@ -271,8 +274,12 @@ impl Scale {
 }
 
 impl Geography {
-    /// `<data>/geo/<name>/`을 읽고, 표가 자료와 맞는지 본다.
+    /// `<data>/geo/<name>/`을 읽고, 표가 자료와 맞는지 본다. `name`은 경로가 아니라 이름이고,
+    /// 만든 파일의 첫 줄에 따옴표 없이 적힌다. 그래서 지도의 이름과 같은 글자만 받는다.
     pub fn read(data: &Path, name: &str) -> Result<Geography, GeoError> {
+        if !valid_name(name) {
+            return Err(GeoError::BadName(name.to_string()));
+        }
         let dir = data.join("geo").join(name);
         let frame: Frame = yaml(&dir.join("frame.yaml"))?;
         let grid = |file: &str| -> Result<Grid, GeoError> {
