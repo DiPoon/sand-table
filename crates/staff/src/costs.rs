@@ -122,10 +122,11 @@ impl HomeCosts {
         }
     }
 
-    /// 아군 땅이 `ours`가 되었다. 다음에 부를 때까지의 비용은 이 땅의 것이다.
-    pub(crate) fn follow(&mut self, map: &Map, ours: impl Iterator<Item = bool>) {
-        let changed = ours.zip(&self.ours).enumerate();
-        let changed = changed.filter_map(|(at, (now, &was))| (now != was).then_some(at));
+    /// 아군 땅이 `ours`가 되었다. 다음에 부를 때까지의 비용은 이 땅의 것이다. 칸 수는 지도와 같다.
+    pub(crate) fn follow(&mut self, map: &Map, ours: &[bool]) {
+        assert_eq!(ours.len(), self.ours.len(), "뷰의 칸 수는 지도와 같다");
+        let changed = ours.iter().zip(&self.ours).enumerate();
+        let changed = changed.filter_map(|(at, (now, was))| (now != was).then_some(at));
         let changed: Vec<usize> = changed.collect();
         self.clock += 1;
         if changed.is_empty() {
@@ -152,6 +153,9 @@ impl HomeCosts {
 
     /// `at`이 아군 땅이 되었다. 그 칸을 지나서 싸진 곳만 비용이 바뀐다.
     fn gain(&mut self, map: &Map, at: ProvinceId) {
+        if self.rows.is_empty() {
+            return;
+        }
         let entries: Vec<_> = entries(map, at).collect();
         for row in self.rows.iter_mut().filter(|row| row.from != at) {
             let Some(cost) = cheapest(&row.cost, &entries) else {
@@ -315,7 +319,7 @@ mod tests {
     /// 기억한 비용과 길이 지금의 땅에서 새로 찾은 것과 모두 같은가.
     fn check(map: &Map, costs: &mut HomeCosts, ours: &[bool], from: ProvinceId) {
         let mut fresh = HomeCosts::new(map);
-        fresh.follow(map, ours.iter().copied());
+        fresh.follow(map, ours);
         let fresh = fresh.from(from);
         let kept = costs.from(from);
         assert_eq!(kept.0.cost, fresh.0.cost, "{from:?}에서의 비용");
@@ -339,7 +343,7 @@ mod tests {
             let mut ours: Vec<bool> = (0..n).map(|_| roll(&mut dice, 4) > 0).collect();
             let mut costs = HomeCosts::new(&map);
             for _ in 0..60 {
-                costs.follow(&map, ours.iter().copied());
+                costs.follow(&map, &ours);
                 for _ in 0..4 {
                     let from = ProvinceId::from_index(roll(&mut dice, n));
                     check(&map, &mut costs, &ours, from);
@@ -364,20 +368,20 @@ mod tests {
         ours[0] = false;
         ours[1] = false;
         let mut costs = HomeCosts::new(&map);
-        costs.follow(&map, ours.iter().copied());
+        costs.follow(&map, &ours);
         costs.from(ProvinceId(700));
         costs.from(ProvinceId(800));
         // 땅이 그대로인 동안에는 쓰지 않아도 남는다.
         for _ in 0..5 {
-            costs.follow(&map, ours.iter().copied());
+            costs.follow(&map, &ours);
             costs.from(ProvinceId(800));
         }
         ours[0] = true;
-        costs.follow(&map, ours.iter().copied());
+        costs.follow(&map, &ours);
         assert_eq!(origins(&costs), [700, 800]);
         costs.from(ProvinceId(800));
         ours[1] = true;
-        costs.follow(&map, ours.iter().copied());
+        costs.follow(&map, &ours);
         assert_eq!(origins(&costs), [800]);
     }
 
@@ -388,9 +392,9 @@ mod tests {
         let n = map.provinces.len();
         let mut ours: Vec<bool> = (0..n).map(|_| roll(&mut dice, 5) > 0).collect();
         let mut costs = HomeCosts::new(&map);
-        costs.follow(&map, ours.iter().copied());
+        costs.follow(&map, &ours);
         for from in (0..n).map(ProvinceId::from_index) {
-            costs.follow(&map, ours.iter().copied());
+            costs.follow(&map, &ours);
             costs.from(ProvinceId(0));
             costs.from(from);
         }
@@ -408,7 +412,7 @@ mod tests {
         for at in ours.iter_mut().step_by(7) {
             *at = !*at;
         }
-        costs.follow(&map, ours.iter().copied());
+        costs.follow(&map, &ours);
         check(&map, &mut costs, &ours, ProvinceId::from_index(n - 1));
     }
 }

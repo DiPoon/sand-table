@@ -428,7 +428,12 @@ impl Desk {
 
     /// 실행 중인 첫 작전이나 집결지를 조직마다 가용 사단에 배분한다.
     fn deploy(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
-        costs.follow(map, self.control.iter().map(|&c| c == Some(self.faction)));
+        let ours: Vec<bool> = self
+            .control
+            .iter()
+            .map(|&c| c == Some(self.faction))
+            .collect();
+        costs.follow(map, &ours);
         let mut members = self.members();
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
         for i in 0..self.armies.len() {
