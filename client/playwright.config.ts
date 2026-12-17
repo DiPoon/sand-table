@@ -28,18 +28,20 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   // The sample map on 8091 for play, the generated map on 8092 for the map checks,
+  // Europe on 8105 for the list of divisions (roster.spec.ts), the generated map
   // on 8094 for the operations (operations.spec.ts plays a match there), the
   // lifeline map on 8095 and 8096 for the economy (economy.spec.ts plays a match on
   // each), the generated map on 8097 for the
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
-  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts), and Europe on 8105 (roster.spec.ts).
+  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts).
   webServer: external
     ? undefined
     : [
         ["sample", 8091],
         ["generated", 8092],
+        ["europe", 8105],
         ["generated", 8094],
         ["lifeline", 8095],
         ["lifeline", 8096],
@@ -50,7 +52,6 @@ export default defineConfig({
         ["lifeline", 8101],
         ["duel", 8102, FAST],
         ["duel", 8103, FAST],
-        ["europe", 8105],
       ].map(([scenario, port, speeds]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
