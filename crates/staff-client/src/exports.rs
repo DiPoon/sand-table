@@ -1,0 +1,120 @@
+//! 브라우저의 자바스크립트가 부르는 함수들.
+//!
+//! 바이트는 wasm의 메모리에 있는 버퍼 둘로 주고받는다. 넣을 때는 [`input`]이 돌려준 자리에 쓰고 함수를
+//! 부른다. 나온 것은 [`output`]의 자리에서 함수가 돌려준 길이만큼 읽는다. 다음 함수를 부르면 두 자리가
+//! 바뀔 수 있으므로 그 전에 읽는다. 그래서 이 파일에도 포인터를 따라가는 코드는 없다.
+//!
+//! 정수 하나를 돌려주는 함수는 0 이상이면 성공이고, −1이면 실패다. 실패하면 까닭(영어)이 `output`에
+//! 있고 길이는 [`output_len`]이다.
+
+// `#[unsafe(no_mangle)]`은 같은 이름이 둘이면 위험하다는 뜻의 unsafe다. 이름은 모두 이 파일에 있다.
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::fmt::Display;
+
+use crate::Session;
+
+/// 인스턴스 하나의 상태.
+#[derive(Default)]
+struct Instance {
+    session: Session,
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+thread_local! {
+    static INSTANCE: RefCell<Instance> = RefCell::default();
+}
+
+fn with<T>(work: impl FnOnce(&mut Instance) -> T) -> T {
+    INSTANCE.with_borrow_mut(work)
+}
+
+impl Instance {
+    fn answer(&mut self, bytes: Vec<u8>) -> usize {
+        self.output = bytes;
+        self.output.len()
+    }
+
+    fn fail(&mut self, error: impl Display) -> i32 {
+        self.output = error.to_string().into_bytes();
+        -1
+    }
+}
+
+/// 다음 함수에 넣을 `len`바이트의 자리.
+#[unsafe(no_mangle)]
+pub extern "C" fn input(len: usize) -> *mut u8 {
+    with(|i| {
+        i.input.clear();
+        i.input.resize(len, 0);
+        i.input.as_mut_ptr()
+    })
+}
+
+/// 마지막 함수가 낸 바이트의 자리.
+#[unsafe(no_mangle)]
+pub extern "C" fn output() -> *const u8 {
+    with(|i| i.output.as_ptr())
+}
+
+/// 마지막 함수가 낸 바이트의 수.
+#[unsafe(no_mangle)]
+pub extern "C" fn output_len() -> usize {
+    with(|i| i.output.len())
+}
+
+/// 서버가 보낸 메시지 하나를 넣는다. 새 뷰가 되었으면 1, 아니면 0이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn receive() -> i32 {
+    with(|i| match i.session.receive(&i.input) {
+        Ok(new_view) => i32::from(new_view),
+        Err(error) => i.fail(error),
+    })
+}
+
+/// 계획을 고치는 명령 하나(`StaffOrder`). 받았으면 0, 아니면 `RejectReason`의 번호다.
+#[unsafe(no_mangle)]
+pub extern "C" fn order() -> i32 {
+    with(|i| match i.session.order(&i.input) {
+        Ok(()) => 0,
+        Err(reason) => i32::from(reason),
+    })
+}
+
+/// 서버로 보낼 명령(`StaffCommands`)을 내고 길이를 돌려준다.
+#[unsafe(no_mangle)]
+pub extern "C" fn commands() -> usize {
+    with(|i| {
+        let bytes = i.session.commands();
+        i.answer(bytes)
+    })
+}
+
+/// 화면이 그릴 계획(`StaffPlan`)을 내고 길이를 돌려준다.
+#[unsafe(no_mangle)]
+pub extern "C" fn plan() -> usize {
+    with(|i| {
+        let bytes = i.session.plan();
+        i.answer(bytes)
+    })
+}
+
+/// 저장할 기억을 내고 길이를 돌려준다.
+#[unsafe(no_mangle)]
+pub extern "C" fn save() -> usize {
+    with(|i| {
+        let bytes = i.session.save();
+        i.answer(bytes)
+    })
+}
+
+/// 저장해 둔 기억을 되돌린다. 성공하면 0이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn restore() -> i32 {
+    with(|i| match i.session.restore(&i.input) {
+        Ok(()) => 0,
+        Err(error) => i.fail(error),
+    })
+}

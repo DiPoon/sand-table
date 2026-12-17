@@ -920,6 +920,7 @@ dependencies = [
  "data",
  "prost",
  "sim",
+ "staff",
  "view",
 ]
 
@@ -1279,6 +1280,29 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "staff"
+version = "0.1.0"
+dependencies = [
+ "data",
+ "proto",
+ "sim",
+ "view",
+]
+
+[[package]]
+name = "staff-client"
+version = "0.1.0"
+dependencies = [
+ "data",
+ "prost",
+ "proto",
+ "sim",
+ "staff",
+ "thiserror",
+ "view",
 ]
 
 [[package]]

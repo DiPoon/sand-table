@@ -1,0 +1,20 @@
+[package]
+name = "staff"
+description = "참모: 진영의 뷰와 플레이어의 계획에서 사단마다의 이동과 정지를 정한다"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+view = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+data = { workspace = true }
+proto = { workspace = true }
+
+[lints]
+workspace = true

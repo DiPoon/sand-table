@@ -32,6 +32,8 @@ pub struct Engine {
     occupancy: Occupancy,
     combat: CombatScratch,
     operations: OperationsScratch,
+    /// 작전의 대상을 칸의 주인이 바뀔 때마다 고치는가. 끄는 것은 견주는 검사뿐이다.
+    tracks_each_capture: bool,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -64,8 +66,16 @@ impl Engine {
             occupancy: Occupancy::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             operations: OperationsScratch::new(),
+            tracks_each_capture: true,
             world,
         }
+    }
+
+    /// 작전의 대상과 완료를 틱의 끝에 한 번만 고치게 한다. 틱이 끝난 전황만 보는 참모와 견주는 검사만
+    /// 쓴다(operations.md).
+    #[cfg(feature = "testkit")]
+    pub fn track_at_end_of_tick(&mut self) {
+        self.tracks_each_capture = false;
     }
 
     /// 엔진의 세계.
@@ -414,6 +424,10 @@ impl Engine {
             return result;
         }
 
+        #[cfg(feature = "testkit")]
+        let before: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
+        let track = self.tracks_each_capture;
+
         // 2.1 틱 증가
         state.tick += 1;
 
@@ -470,8 +484,10 @@ impl Engine {
 
         // 2.3 이동과 점령, 2.3a 종료와 경로 검증
         movement::run(&self.world, state, &mut self.occupancy);
-        occupation::run(&self.world, state, &self.occupancy);
-        lifecycle::settle(state);
+        occupation::run(&self.world, state, &self.occupancy, track);
+        if track {
+            lifecycle::settle(state);
+        }
 
         // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
         result.approximated = economy::run(&self.world, state, &self.occupancy);
@@ -484,7 +500,7 @@ impl Engine {
             &mut self.occupancy,
             &self.operations,
         );
-        if occupation::run(&self.world, state, &self.occupancy) {
+        if occupation::run(&self.world, state, &self.occupancy, track) && track {
             lifecycle::settle(state);
         }
 
@@ -493,6 +509,11 @@ impl Engine {
 
         // 2.6a 계획 보너스
         operations::planning(&self.world, state, &self.operations);
+
+        #[cfg(feature = "testkit")]
+        if !track {
+            lifecycle::track_tick(&self.world, state, &before);
+        }
 
         operations::mark_losses(&self.world, state);
         remove_dead(state, &mut result.deaths);

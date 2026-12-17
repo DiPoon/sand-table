@@ -1,0 +1,150 @@
+//! 플레이어가 계획을 고치는 명령과, 받지 못하는 까닭.
+
+use alloc::vec::Vec;
+
+use sim::{ArmyId, DivisionId, Membership, ProvinceId};
+
+use crate::army::Stance;
+use crate::objectives::Task;
+
+/// 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
+pub const MAX_WAYPOINTS: usize = 8;
+
+/// 계획을 고치는 명령 하나. 화면의 조작 하나가 이것 하나가 된다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    /// 사단을 목적지로 보낸다. 목적지가 지금 위치면 멈춘다.
+    Move {
+        /// 보낼 사단.
+        division: DivisionId,
+        /// 목적지.
+        destination: ProvinceId,
+    },
+    /// 지금 가는 곳 다음에 들를 곳을 더한다. 직접 받은 명령이 없는 사단이면 [`Order::Move`]와 같다.
+    MoveNext {
+        /// 보낼 사단.
+        division: DivisionId,
+        /// 다음 목적지.
+        destination: ProvinceId,
+    },
+    /// 작전 하나를 목록 끝에 등록한다.
+    Queue {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 다음에 붙을 것으로 기대하는 조직별 번호. 1부터다.
+        order_id: u64,
+        /// 등록할 작전.
+        task: Task,
+    },
+    /// 등록한 작전의 대상을 고친다. 빈 점령으로 마지막 칸을 지울 수 있다.
+    Replace {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 조직 안에서 등록 이후 바뀌지 않는 번호.
+        order_id: u64,
+        /// 고친 작전.
+        task: Task,
+    },
+    /// 현재 목록의 작전을 개시하거나 재개한다.
+    Start {
+        /// 지휘 조직.
+        army: ArmyId,
+    },
+    /// 작전 목록을 보존하고 이동과 공격을 중지한다.
+    Stop {
+        /// 지휘 조직.
+        army: ArmyId,
+    },
+    /// 이 조직의 명령만 지운다. 하위 부대에 직접 내린 명령은 보존한다.
+    Cancel {
+        /// 지휘 조직.
+        army: ArmyId,
+    },
+    /// 조직의 직접 이동·공격과 집결.
+    MoveArmy {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 목적지.
+        destination: ProvinceId,
+    },
+    /// 집결지에 다 모인 다음에 갈 곳을 더한다. 집결 중이 아니면 [`Order::MoveArmy`]와 같다.
+    MoveArmyNext {
+        /// 지휘 조직.
+        army: ArmyId,
+        /// 다음 집결지.
+        destination: ProvinceId,
+    },
+    /// 군단 하나로 야전군을 만든다.
+    CreateField {
+        /// 첫 군단.
+        army: ArmyId,
+    },
+    /// 야전군을 해체한다.
+    DisbandField {
+        /// 해체할 야전군.
+        army: ArmyId,
+    },
+    /// 군단의 편입 또는 이탈.
+    AttachCorps {
+        /// 군단.
+        army: ArmyId,
+        /// 들어갈 야전군. 이탈은 `None`이다.
+        field: Option<ArmyId>,
+    },
+    /// 야전군 전선의 담당 군단 변경.
+    AssignSector {
+        /// 야전군.
+        army: ArmyId,
+        /// 접경한 아군 칸.
+        province: ProvinceId,
+        /// 자동 배분으로 되돌리면 `None`이다.
+        corps: Option<ArmyId>,
+    },
+    /// 사단들의 소속을 바꾼다. 우리의 살아 있는 사단이 아닌 번호는 건너뛴다. 서버에도 보낸다.
+    Assign {
+        /// 옮길 사단.
+        divisions: Vec<DivisionId>,
+        /// 갈 곳.
+        to: Membership,
+    },
+    /// 군단의 성향을 고른다.
+    SetStance {
+        /// 군단.
+        army: ArmyId,
+        /// 성향.
+        stance: Stance,
+    },
+}
+
+/// 계획을 고치지 못한 까닭. 계획은 그대로다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// 우리의 살아 있는 사단이 아니다.
+    NotYourDivision,
+    /// 사단이 후퇴 중이다.
+    DivisionRetreating,
+    /// 지도에 없는 칸이다.
+    UnknownProvince,
+    /// 땅으로 이어져 있지 않다.
+    NoPath,
+    /// 우리 조직이 아니거나 해체됐다.
+    NotYourArmy,
+    /// 아군 접경 칸을 선택하지 않았다.
+    InvalidLine,
+    /// 유효한 작전 대상을 지정하지 않았다.
+    InvalidTarget,
+    /// 예약이나 쌓아 둔 목적지가 한도에 닿았다.
+    PlanFull,
+    /// 수행하거나 수정할 작전이 없다.
+    NoObjective,
+    /// 지속 임무 뒤에 명령을 둘 수 없다.
+    Persistent,
+    /// 조직의 종류나 소속이 맞지 않는다.
+    InvalidFormation,
+    /// 등록할 번호가 달라졌거나 수정할 작전이 사라졌다.
+    StaleOrder,
+    /// 섬멸을 지정할 때와 유형 또는 영역이 달라졌다.
+    TargetChanged,
+    /// 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
+    CorpsFull,
+}

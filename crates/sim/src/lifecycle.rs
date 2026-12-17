@@ -14,34 +14,62 @@ pub(crate) fn capture(
     at: ProvinceId,
     previous: Option<FactionId>,
 ) {
-    let mut boards = None;
+    if armies.iter().all(|a| a.queue.is_empty()) {
+        return;
+    }
+    let after: Vec<_> = provinces.iter().map(|p| p.controller).collect();
+    let mut before = after.clone();
+    before[at.index()] = previous;
     for a in armies.iter_mut().filter(|a| !a.queue.is_empty()) {
-        a.redeploy = true;
-        for mission in &mut a.queue {
-            if matches!(mission, Mission::Occupy(_) | Mission::Breached) {
-                continue;
-            }
-            let (before, after) = boards.get_or_insert_with(|| {
-                let after: Vec<_> = provinces.iter().map(|p| p.controller).collect();
-                let mut before = after.clone();
-                before[at.index()] = previous;
-                (before, after)
-            });
-            objectives::update(world, before, after, a.faction, mission, divisions);
+        retarget(world, a, &before, &after, divisions);
+    }
+}
+
+/// 견주는 검사만 쓴다: 한 틱의 통제권 변화를 틱의 끝에 한 번에 반영한다. `before`는 틱이 시작할
+/// 때의 통제권이다([`crate::Engine::track_at_end_of_tick`]).
+#[cfg(feature = "testkit")]
+pub(crate) fn track_tick(world: &World, state: &mut State, before: &[Option<FactionId>]) {
+    let after: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
+    // 이 틱에 땅을 모두 잃은 진영의 사단은 틱이 끝나기 전에 사라진다. 참모의 뷰에는 이미 없다.
+    let leaving = state
+        .divisions
+        .extract_if(.., |d| !after.contains(&Some(d.faction)));
+    let leaving: Vec<_> = leaving.collect();
+    if before != after {
+        let armies = state.armies.iter_mut();
+        for a in armies.filter(|a| !a.queue.is_empty()) {
+            retarget(world, a, before, &after, &state.divisions);
         }
-        if let Some(Mission::Front(edges)) = a.queue.first() {
-            let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
-            a.pins.retain(|(p, _)| present(p));
-            a.sectors.retain(|(p, _)| present(p));
+    }
+    settle(state);
+    state.divisions.extend(leaving);
+    state.divisions.sort_unstable_by_key(|d| d.id);
+}
+
+/// 조직 하나의 모든 작전을 통제권의 변화에 맞게 고친다.
+fn retarget(
+    world: &World,
+    a: &mut Army,
+    before: &[Option<FactionId>],
+    after: &[Option<FactionId>],
+    divisions: &[Division],
+) {
+    a.redeploy = true;
+    for mission in &mut a.queue {
+        objectives::update(world, before, after, a.faction, mission, divisions);
+    }
+    if let Some(Mission::Front(edges)) = a.queue.first() {
+        let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
+        a.pins.retain(|(p, _)| present(p));
+        a.sectors.retain(|(p, _)| present(p));
+    }
+    // 취소된 아군 소탕은 예약 중이라도 제거한다. 선행 임무에는 영향이 없다.
+    if matches!(a.queue.last(),Some(Mission::Sweep{territory,..}) if territory.is_empty()) {
+        a.remove_order(a.queue.len() - 1);
+        if a.queue.is_empty() {
+            finish_queue(a);
         }
-        // 취소된 아군 소탕은 예약 중이라도 제거한다. 선행 임무에는 영향이 없다.
-        if matches!(a.queue.last(),Some(Mission::Sweep{territory,..}) if territory.is_empty()) {
-            a.remove_order(a.queue.len() - 1);
-            if a.queue.is_empty() {
-                finish_queue(a);
-            }
-            a.sweep_lost = true;
-        }
+        a.sweep_lost = true;
     }
 }
 

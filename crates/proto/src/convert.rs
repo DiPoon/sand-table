@@ -12,8 +12,9 @@ use std::fmt;
 
 use sim::{
     ArmyId, Build, BuildRules, Claimant, Commander, CommanderId, DestroyKind, DivisionId,
-    EconomyRules, Edge, Faction, FactionId, Halt, Job, Membership, Mission, Order, Province,
-    ProvinceId, River, Shortage, Task, Terrain, UnitType, UnitTypeId, Wait, Work, WorkId, World,
+    EconomyRules, Edge, Faction, FactionId, Halt, Job, Membership, Mission, ModeThreshold, Order,
+    Province, ProvinceId, River, Shortage, Task, Terrain, UnitType, UnitTypeId, Wait, Work, WorkId,
+    World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -31,7 +32,7 @@ pub fn faction_number(faction: Option<FactionId>) -> u32 {
 pub fn static_data(world: &World) -> pb::StaticData {
     let World {
         scenario: _, // 클라이언트는 시나리오의 이름을 쓰지 않는다
-        rules,       // 대기열 한도와 시설의 레벨마다의 값만 화면에서 쓴다
+        rules,       // 화면과 참모가 쓰는 것만 싣는다
         terrains,
         unit_types,
         provinces,
@@ -81,6 +82,27 @@ pub fn static_data(world: &World) -> pb::StaticData {
         max_queued: rules.operations.max_queued,
         economy: Some(economy_message(&rules.economy)),
         time_limit: time_limit.unwrap_or(0),
+        operations: Some(pb::OperationRules {
+            min_advance_org: rules.min_advance_org,
+            vision_range: rules.vision_range,
+            thresholds: rules
+                .operations
+                .modes
+                .iter()
+                .map(threshold_message)
+                .collect(),
+        }),
+    }
+}
+
+fn threshold_message(mode: &ModeThreshold) -> pb::Threshold {
+    let ModeThreshold {
+        min_org,
+        min_strength,
+    } = mode;
+    pb::Threshold {
+        min_org: *min_org,
+        min_strength: *min_strength,
     }
 }
 
@@ -137,11 +159,11 @@ fn commander_message(commander: &Commander) -> pb::Commander {
     }
 }
 
-fn ids(line: &[ProvinceId]) -> Vec<u32> {
+pub(crate) fn ids(line: &[ProvinceId]) -> Vec<u32> {
     line.iter().map(|p| p.0).collect()
 }
 
-fn provinces(line: &[u32]) -> Vec<ProvinceId> {
+pub(crate) fn provinces(line: &[u32]) -> Vec<ProvinceId> {
     line.iter().copied().map(ProvinceId).collect()
 }
 

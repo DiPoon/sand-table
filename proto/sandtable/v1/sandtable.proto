@@ -273,6 +273,21 @@ message StaticData {
   MapGeometry geometry = 10; // present for maps with authoritative polygons
   EconomyRules economy = 11;
   uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
+  OperationRules operations = 13;
+}
+
+// What the staff of a player goes by (docs/operations.md).
+message OperationRules {
+  int64 min_advance_org = 1; // permille of the maximum organization it takes to enter enemy land
+  int32 vision_range = 2; // provinces
+  // What a division needs to set out to attack, by the stance of its corps: cautious, balanced,
+  // aggressive.
+  repeated Threshold thresholds = 3;
+}
+
+message Threshold {
+  int64 min_org = 1; // permille of the maximum
+  int64 min_strength = 2;
 }
 
 // What the levels of facilities are worth. Index = level - 1. Amounts are per

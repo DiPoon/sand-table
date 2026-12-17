@@ -1,0 +1,82 @@
+// What the staff and the screen of the same player tell each other. None of this reaches the
+// server: the staff turns the plan into the basic orders of sandtable.proto. Semantics are in
+// docs/operations.md.
+syntax = "proto3";
+
+package sandtable.v1;
+
+import "sandtable/v1/sandtable.proto";
+
+option go_package = "sandtable/server/internal/pb/sandtable/v1;sandtablev1";
+
+// One change of the plan.
+message StaffOrder {
+  oneof order {
+    MoveDivision move_division = 1;
+    QueueOrder queue_order = 2;
+    ReplaceOrder replace_order = 3;
+    StartOperations start_operations = 4;
+    StopOperations stop_operations = 5;
+    CancelOrders cancel_orders = 6;
+    MoveArmy move_army = 7;
+    CreateField create_field = 8;
+    DisbandField disband_field = 9;
+    AttachCorps attach_corps = 10;
+    AssignSector assign_sector = 11;
+    AssignDivisions assign_divisions = 12; // also goes to the server
+    SetStance set_stance = 13;
+  }
+}
+
+// How soon a corps attacks, and how much of it.
+enum Stance {
+  STANCE_UNSPECIFIED = 0;
+  STANCE_CAUTIOUS = 1;
+  STANCE_BALANCED = 2;
+  STANCE_AGGRESSIVE = 3;
+}
+
+message SetStance {
+  uint32 army_id = 1; // corps
+  Stance stance = 2;
+}
+
+// What to send to the server now, in this order. client_seq is left to the sender.
+message StaffCommands {
+  repeated Command commands = 1;
+}
+
+// The whole plan, as the screen draws it.
+message StaffPlan {
+  repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
+  repeated DivisionPlan divisions = 2; // in the order of their IDs
+}
+
+message ArmyPlan {
+  uint32 id = 1; // of a corps: the server's; of a field army: the staff's own
+  string name = 2;
+  bool field = 3;
+  uint32 parent = 4; // field army the corps belongs to, 0 = none
+  Stance stance = 5; // of a corps
+  repeated Mission queue = 6;
+  repeated uint64 order_ids = 7; // one per queue entry in the same order
+  uint64 last_order_id = 8; // never reset
+  bool running = 9;
+  Wait wait = 10;
+  optional uint32 destination = 11; // direct movement, including province 0
+  repeated uint32 waypoints = 12; // provinces to go to, in turn, after the destination
+  repeated Sector pins = 13; // manual preferences
+  repeated Sector sectors = 14; // actual allocations
+  bool sweep_lost = 15;
+}
+
+message DivisionPlan {
+  uint32 id = 1;
+  // Where it is to go. The path in its DivisionView ends earlier while it rests.
+  repeated uint32 path = 2;
+  repeated uint32 waypoints = 3;
+  optional uint32 post = 4; // province it holds or attacks, including province 0
+  // Its attack broke off. It stands before enemy land until it has recovered as far as the stance
+  // of its corps asks.
+  bool resting = 5;
+}

@@ -16,7 +16,8 @@ use crate::works;
 use crate::world::World;
 
 /// 지키는 사단이 없는 칸의 주인을 프로빈스 번호 순으로 바꾼다. 바뀐 칸이 있으면 참이다.
-pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bool {
+/// `track`이면 바뀔 때마다 작전의 대상을 고친다(견주는 검사만 끈다).
+pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy, track: bool) -> bool {
     let State {
         seed,
         provinces,
@@ -59,7 +60,9 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
             }
             movement::finish_orders(armies, d);
         }
-        lifecycle::capture(world, armies, provinces, divisions, at, previous);
+        if track {
+            lifecycle::capture(world, armies, provinces, divisions, at, previous);
+        }
     }
     if !takers.is_empty() {
         works::release_lost(provinces, factions);

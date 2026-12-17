@@ -1,0 +1,450 @@
+//! 참모의 책상: 지난 뷰까지에서 아는 판과 계획 전부. 저장하는 것도 이것이다([`crate::codec`]).
+//!
+//! 참모는 틱과 틱 사이만 본다. 한 틱 안에서 무슨 일이 있었는지는 앞뒤의 뷰를 견줘 알아내고
+//! ([`Desk::observe`]), 다음 틱에 사단이 할 일은 그 틱이 시작되기 전에 정한다([`Desk::deploy`]).
+
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use sim::{DivisionId, FactionId, MAX_PATH, ProvinceId};
+use view::View;
+
+use crate::army::{self, Army, Wait};
+use crate::division::{Assignment, Division};
+use crate::lifecycle::{finish_orders, redeploy_corps, rejoin};
+use crate::map::Map;
+use crate::objectives::{Enemy, Mission};
+use crate::path::Pathfinder;
+use crate::placement::{Deployment, Pairs};
+
+/// 지난 뷰까지에서 아는 판과 계획.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Desk {
+    /// 우리 진영.
+    pub faction: FactionId,
+    /// 마지막으로 본 틱. 아직 뷰를 보지 않았으면 `None`이다.
+    pub tick: Option<u64>,
+    /// 프로빈스마다 통제하는 진영.
+    pub control: Vec<Option<FactionId>>,
+    /// 시야 안의 적 사단.
+    pub enemies: Vec<Enemy>,
+    /// 우리 사단. 번호 순이다.
+    pub divisions: Vec<Division>,
+    /// 우리 조직. 번호 순이고 야전군이 군단 뒤에 온다.
+    pub armies: Vec<Army>,
+    /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
+    pub founding: u32,
+}
+
+/// 조직력이 최대 조직력의 몇 ‰인가(버림).
+pub(crate) fn org_permille(map: &Map, division: &Division) -> i64 {
+    i64::from(division.org) * 1000 / i64::from(map.unit_type(division.unit_type).max_org)
+}
+
+/// 아군 칸에 서서 적지를 앞에 두고, 들어갈 조직력이 차기를 기다리는가.
+pub(crate) fn held_back(
+    map: &Map,
+    control: &[Option<FactionId>],
+    faction: FactionId,
+    d: &Division,
+) -> bool {
+    let ours = |p: ProvinceId| control[p.index()] == Some(faction);
+    !d.retreating
+        && d.progress == 0
+        && ours(d.location)
+        && d.next_province().is_some_and(|next| !ours(next))
+        && (d.assignment == Assignment::Recovering
+            || org_permille(map, d) < map.rules.min_advance_org)
+}
+
+impl Desk {
+    pub(crate) fn new(faction: FactionId) -> Self {
+        Self {
+            faction,
+            tick: None,
+            control: Vec::new(),
+            enemies: Vec::new(),
+            divisions: Vec::new(),
+            armies: Vec::new(),
+            founding: 0,
+        }
+    }
+
+    pub(crate) fn ours(&self, p: ProvinceId) -> bool {
+        self.control[p.index()] == Some(self.faction)
+    }
+
+    pub(crate) fn find_division(&self, id: DivisionId) -> Option<usize> {
+        self.divisions.binary_search_by_key(&id, |d| d.id).ok()
+    }
+
+    // ---- 본 것 ----
+
+    /// 새 뷰를 본다. 지난 뷰와 견줘 움직임, 점령, 후퇴, 손실을 알아내고, 작전의 대상과 사단의 일을
+    /// 그에 맞게 고친다.
+    ///
+    /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
+    /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
+    pub(crate) fn observe(&mut self, map: &Map, view: &View) {
+        self.tick = Some(view.tick);
+        self.founding = 0;
+        self.meet_corps(view);
+        self.enemies.clear();
+        let enemies = view.divisions.iter().filter(|d| d.own.is_none());
+        self.enemies.extend(enemies.map(|d| Enemy {
+            location: d.province,
+            retreating: d.retreating,
+        }));
+        let control: Vec<_> = view.provinces.iter().map(|p| p.controller).collect();
+        if self.control.len() != control.len() {
+            self.control.clone_from(&control);
+        }
+        let broken = self.follow_divisions(view);
+        let before = core::mem::replace(&mut self.control, control);
+        self.take_ground(&before);
+        self.break_off(&broken);
+        if before != self.control {
+            self.retarget(map, &before);
+        }
+        self.settle();
+        self.mark_losses(map);
+        self.divisions.retain(Division::is_alive);
+        self.meet_divisions(view);
+    }
+
+    /// 서버에 있는 군단을 조직의 목록에 넣는다. 야전군은 참모의 것이라 서버의 것을 보지 않는다.
+    fn meet_corps(&mut self, view: &View) {
+        for seen in view.armies.iter().filter(|a| !a.field && !a.dissolved) {
+            match self.armies.binary_search_by_key(&seen.id, |a| a.id) {
+                Ok(i) => {
+                    if self.armies[i].name != seen.name {
+                        self.armies[i].name.clone_from(&seen.name);
+                    }
+                }
+                Err(i) => self
+                    .armies
+                    .insert(i, Army::corps(seen.id, seen.name.clone())),
+            }
+        }
+    }
+
+    /// 아는 사단마다 새 모습을 옮겨 적고, 이번 틱에 싸우다가 무너진 사단의 칸 번호를 돌려준다.
+    /// 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로 둔다. 보이지 않는 사단은 잃은
+    /// 것이고, 병력을 0으로 적는다.
+    fn follow_divisions(&mut self, view: &View) -> Vec<usize> {
+        let mut broken = Vec::new();
+        for i in 0..self.divisions.len() {
+            let seen = view.division(self.divisions[i].id);
+            let Some((seen, own)) = seen.and_then(|seen| Some((seen, seen.own.as_ref()?))) else {
+                self.divisions[i].strength = 0;
+                continue;
+            };
+            if self.divisions[i].corps != own.army {
+                self.transfer(i, own.army);
+            }
+            let d = &mut self.divisions[i];
+            let was_retreating = d.retreating;
+            let left = d.location;
+            let moved = seen.province != left;
+            d.location = seen.province;
+            d.strength = seen.strength;
+            d.org = seen.org;
+            let breaks = seen.retreating && (!was_retreating || moved);
+            if breaks {
+                // 적 칸에서 싸우고 있었는가는 틱이 시작할 때의 주인으로 안다.
+                let at_home = self.control[d.location.index()] == Some(self.faction);
+                let from = if moved { Some(left) } else { d.entered_from };
+                d.entered_from = from.filter(|_| !at_home);
+                broken.push(i);
+            } else {
+                d.entered_from = own.entered_from;
+                d.progress = own.progress;
+            }
+            if moved {
+                // 지나온 칸까지 길에서 지운다. 아는 길을 벗어났으면 그 길은 없어진 것이다.
+                let passed = d.path.iter().position(|&p| p == d.location);
+                d.path.drain(..passed.map_or(d.path.len(), |n| n + 1));
+                d.retreating = false;
+                if breaks {
+                    d.progress = 0;
+                }
+                if was_retreating {
+                    rejoin(&mut self.armies, d);
+                } else {
+                    finish_orders(&mut self.armies, d);
+                }
+            } else if was_retreating {
+                // 물러날 곳을 도중에 바꿀 수 있다.
+                d.retreating = seen.retreating;
+                d.path = own.path.iter().copied().collect();
+            }
+        }
+        broken
+    }
+
+    /// 새로 차지한 칸에 있는 사단은 그 칸을 치라는 명령을 마쳤다.
+    fn take_ground(&mut self, before: &[Option<FactionId>]) {
+        let (control, ours) = (&self.control, Some(self.faction));
+        for d in self.divisions.iter_mut().filter(|d| !d.retreating) {
+            let at = d.location.index();
+            if control[at] != ours || before[at] == ours {
+                continue;
+            }
+            // 스스로 물러나던 사단은 더 나갈 까닭이 없다.
+            if d.assignment == Assignment::Withdraw {
+                d.walk(VecDeque::new());
+            }
+            finish_orders(&mut self.armies, d);
+        }
+    }
+
+    /// 싸우다가 조직력이 바닥나 후퇴하기 시작한 사단. 하던 일을 거두고, 공격하다가 무너졌고 조직이
+    /// 집결 중이면 회복한 뒤에 다시 나서게 표시한다.
+    fn break_off(&mut self, broken: &[usize]) {
+        for &i in broken {
+            let d = &mut self.divisions[i];
+            redeploy_corps(&mut self.armies, d);
+            let attacking =
+                d.entered_from.take().is_some() || d.assignment == Assignment::Recovering;
+            d.stop();
+            // 계획의 전제가 깨졌다. 쌓아 둔 목적지로 혼자 이어 가지 않는다.
+            d.waypoints.clear();
+            d.retreating = true;
+            let owner = d
+                .corps
+                .and_then(|corps| army::effective(&self.armies, corps));
+            let to = owner.and_then(|owner| self.armies[owner].destination);
+            if attacking && let Some(to) = to {
+                d.assignment = Assignment::Recovering;
+                d.post = Some(to);
+            }
+        }
+    }
+
+    /// 가용 병력과 집결 대기를 조직에 적는다. 전멸해도 편성과 명령은 유지한다.
+    fn mark_losses(&mut self, map: &Map) {
+        // 공격이 끊긴 틱에는 길이 없고, 다음 배치가 다시 길을 준다.
+        let waiting: Vec<bool> = self
+            .divisions
+            .iter()
+            .map(|d| {
+                held_back(map, &self.control, self.faction, d)
+                    || (d.assignment == Assignment::Recovering
+                        && d.path.is_empty()
+                        && d.post != Some(d.location))
+            })
+            .collect();
+        if !waiting.contains(&true) && self.divisions.iter().all(Division::is_alive) {
+            return;
+        }
+        #[derive(Clone, Default)]
+        struct Status {
+            lost: bool,
+            available: bool,
+            moving: bool,
+            waiting: bool,
+        }
+        let mut status = vec![Status::default(); self.armies.len()];
+        for (d, waits) in self.divisions.iter().zip(waiting) {
+            let owner = d
+                .corps
+                .and_then(|corps| army::effective(&self.armies, corps));
+            let Some(owner) = owner else {
+                continue;
+            };
+            if !d.is_alive() {
+                status[owner].lost = true;
+                self.armies[owner].redeploy = true;
+            } else if d.available() {
+                let group = &mut status[owner];
+                group.available = true;
+                // 적 칸에서 싸우는 사단은 길이 없어도 하던 일을 하고 있다.
+                group.moving |= !waits && (!d.path.is_empty() || d.entered_from.is_some());
+                group.waiting |= waits;
+            }
+        }
+        for (army, group) in self.armies.iter_mut().zip(status) {
+            // 다른 조직의 손실·회복 때문에 이 조직의 대기 사유나 분담이 바뀌면 안 된다.
+            if group.lost && !group.available && army.active() {
+                army.wait = Some(Wait::NoDivisions);
+                army.sectors.clear();
+            } else if group.waiting && (army.destination.is_some() || !group.moving) {
+                army.wait = Some(if group.moving {
+                    Wait::Partial
+                } else {
+                    Wait::Recovering
+                });
+            }
+        }
+    }
+
+    /// 처음 보는 사단을 목록에 넣는다.
+    fn meet_divisions(&mut self, view: &View) {
+        for seen in &view.divisions {
+            let Some(own) = &seen.own else {
+                continue;
+            };
+            if let Err(i) = self.divisions.binary_search_by_key(&seen.id, |d| d.id) {
+                let d = Division::seen(seen, own);
+                redeploy_corps(&mut self.armies, &d);
+                self.divisions.insert(i, d);
+            }
+        }
+    }
+
+    // ---- 정하는 것 ----
+
+    /// 다음 틱에 사단마다 할 일을 정한다.
+    pub(crate) fn decide(&mut self, map: &Map, pathfinder: &mut Pathfinder, pairs: &mut Pairs) {
+        self.start_next(map, pathfinder);
+        self.advance_orders();
+        self.deploy(map, pathfinder, pairs);
+        self.withdraw(map);
+    }
+
+    /// 직접 받은 명령을 마친 사단을 쌓아 둔 다음 목적지로 보낸다. 길은 지금의 통제권으로 찾는다.
+    fn start_next(&mut self, map: &Map, pathfinder: &mut Pathfinder) {
+        let (control, faction) = (&self.control, Some(self.faction));
+        let ours = |p: ProvinceId| control[p.index()] == faction;
+        for d in &mut self.divisions {
+            while !d.waypoints.is_empty() && d.path.is_empty() && d.entered_from.is_none() {
+                let to = d.waypoints.remove(0);
+                if let Some(path) = pathfinder.find_direct(map, ours, d.location, to) {
+                    d.walk(path);
+                }
+                // 이미 와 있는 곳이면 건너뛴다. 남은 곳이 없으면 명령을 마친 것이다.
+                finish_orders(&mut self.armies, d);
+            }
+        }
+    }
+
+    /// 실행 중인 첫 작전이나 집결지를 조직마다 가용 사단에 배분한다.
+    fn deploy(&mut self, map: &Map, pathfinder: &mut Pathfinder, pairs: &mut Pairs) {
+        let mut members = self.members();
+        // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
+        for i in 0..self.armies.len() {
+            let parent = self.armies[i]
+                .parent
+                .and_then(|id| army::find(&self.armies, id));
+            if self.armies[i].redeploy
+                && let Some(parent) = parent
+            {
+                self.armies[parent].redeploy = true;
+                if !self.armies[i].independent() {
+                    self.armies[i].redeploy = false;
+                }
+            }
+        }
+        for (index, members) in members.iter_mut().enumerate() {
+            let army = &self.armies[index];
+            if army.dissolved || !army.active() {
+                continue;
+            }
+            if members.is_empty() {
+                self.armies[index].wait = Some(Wait::NoDivisions);
+                self.armies[index].sectors.clear();
+                continue;
+            }
+            // 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로
+            // 간다. 출발 대기 중이거나 섬멸할 적의 배치가 달라질 수 있으면 다시 판단한다.
+            let settled = !army.redeploy
+                && army.wait.is_none()
+                && matches!(
+                    army.queue.first(),
+                    Some(Mission::Front(_) | Mission::Occupy(_))
+                );
+            let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
+            if settled && members.iter().all(holding) {
+                continue;
+            }
+            members.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
+            let mut deployment = Deployment {
+                map,
+                faction: self.faction,
+                control: &self.control,
+                enemies: &self.enemies,
+                armies: &self.armies,
+                pathfinder,
+                pairs,
+            };
+            let (wait, sectors) = deployment.assign(army, members, &mut self.divisions);
+            let army = &mut self.armies[index];
+            army.wait = wait;
+            army.sectors = sectors;
+            army.redeploy = false;
+        }
+    }
+
+    /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을
+    /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다.
+    fn members(&mut self) -> Vec<Vec<usize>> {
+        let mut members = vec![Vec::new(); self.armies.len()];
+        for (i, d) in self.divisions.iter_mut().enumerate() {
+            let Some(corps) = d.corps.filter(|_| d.available()) else {
+                continue;
+            };
+            let owner = army::effective(&self.armies, corps);
+            if let Some(owner) = owner.filter(|&owner| self.armies[owner].active()) {
+                members[owner].push(i);
+            } else if d.assignment != Assignment::Idle {
+                d.stop();
+            }
+        }
+        members
+    }
+
+    /// 적 칸에서 스스로 물러나는 사단의 길. 떠나온 칸이 아직 아군 땅이면 그리로 가고, 빼앗겼으면
+    /// 후퇴와 같은 규칙으로 고른다(rules.md §3). 갈 곳이 없으면 생길 때까지 그 자리에서 싸운다.
+    fn withdraw(&mut self, map: &Map) {
+        for i in 0..self.divisions.len() {
+            let d = &self.divisions[i];
+            if d.assignment != Assignment::Withdraw
+                || d.next_province().is_some_and(|p| self.ours(p))
+            {
+                continue;
+            }
+            let home = d
+                .entered_from
+                .filter(|&p| self.ours(p))
+                .or_else(|| self.refuge(map, d));
+            self.divisions[i].walk(home.into_iter().collect());
+        }
+    }
+
+    /// 물러날 이웃 칸: 들어갈 수 있고, 우리가 통제하고, 후퇴 중이 아닌 적이 없는 곳 가운데 가장
+    /// 싼 곳. 비용이 같으면 번호가 작은 곳이다.
+    fn refuge(&self, map: &Map, d: &Division) -> Option<ProvinceId> {
+        let contested = |p| {
+            self.enemies
+                .iter()
+                .any(|enemy| enemy.location == p && !enemy.retreating)
+        };
+        map.roads(d.location)
+            .iter()
+            .filter(|road| self.ours(road.to) && !contested(road.to))
+            .filter_map(|road| Some((road.cost?, road.to)))
+            .min()
+            .map(|(_, to)| to)
+    }
+
+    // ---- 서버에 보내는 것 ----
+
+    /// 사단에게 실제로 걷게 할 길.
+    ///
+    /// 서버는 군단의 문턱을 모르므로, 공격이 끊겨 문턱까지 회복하기를 기다리는 사단에게는 적지 앞
+    /// 칸까지의 길만 준다. 이미 걷고 있는 걸음은 잇는다. 길이의 상한을 넘는 길은 앞부분만 주고,
+    /// 걷는 동안 나머지를 잇는다.
+    pub(crate) fn route(&self, d: &Division) -> Vec<ProvinceId> {
+        let resting = d.assignment == Assignment::Recovering;
+        let walking = usize::from(d.progress > 0);
+        let open = |&(step, &p): &(usize, &ProvinceId)| !resting || step < walking || self.ours(p);
+        d.path
+            .iter()
+            .enumerate()
+            .take_while(open)
+            .take(MAX_PATH)
+            .map(|(_, &p)| p)
+            .collect()
+    }
+}

@@ -1,0 +1,184 @@
+//! 군단과 야전군의 계획: 작전 목록, 편성, 성향(operations.md §1, §5).
+//!
+//! 군단은 서버에도 있고(사단의 소속과 군단장), 야전군은 참모만 아는 묶음이다.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use sim::{ArmyId, ProvinceId};
+
+use crate::objectives::Mission;
+
+/// 군단의 성향. 언제 사단을 내보내고 얼마나 남겨 둘지를 정한다(operations.md §6).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Stance {
+    /// 신중: 접경 한 칸에 한 사단을 남기고, 많이 회복한 뒤에 나선다.
+    Cautious,
+    /// 균형: 절반까지 내보낸다.
+    #[default]
+    Balanced,
+    /// 공격적: 전부 내보낼 수 있고, 덜 회복해도 나선다.
+    Aggressive,
+}
+
+/// 실행을 기다리거나 일부만 진행하는 까닭. 중지와 실패는 플레이어가 해제한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 작전 실행 전.
+    Start,
+    /// 플레이어가 중지했다.
+    Paused,
+    /// 추적하던 포위가 해제됐다. 예약은 남긴다.
+    Failed,
+    /// 접근 경로가 없다.
+    NoPath,
+    /// 가용 사단이 없다.
+    NoDivisions,
+    /// 일부만 진행한다. 일부 목표만 접근 가능하거나, 집결하는 사단의 일부가 회복 중이다.
+    Partial,
+    /// 출발할 사단이 준비되기를 기다린다.
+    Recovering,
+    /// 담당 아군 영토 안에 소탕할 적이 없다.
+    NoTargets,
+}
+
+/// 군단이나 야전군 하나의 계획. 둘은 같은 작전 목록을 가지며 사단은 항상 군단에만 속한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Army {
+    /// 번호. 군단은 서버의 번호 그대로이고, 야전군은 참모가 붙인다([`Army::field_id`]).
+    pub id: ArmyId,
+    /// 표시용 이름.
+    pub name: String,
+    /// 야전군인가.
+    pub field: bool,
+    /// 해체된 야전군. 다음에 만드는 야전군이 이 자리를 쓴다.
+    pub dissolved: bool,
+    /// 군단의 상위 야전군.
+    pub parent: Option<ArmyId>,
+    /// 군단의 성향. 야전군은 쓰지 않는다.
+    pub stance: Stance,
+    /// 배치를 다시 계산해야 하는가.
+    pub(crate) redeploy: bool,
+    /// 이 조직에 마지막으로 붙인 명령 번호. 취소·해체 후에도 재사용하지 않는다.
+    pub last_order_id: u64,
+    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
+    pub order_ids: Vec<u64>,
+    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
+    pub queue: Vec<Mission>,
+    /// 실행 중인가. 집결은 별도다.
+    pub running: bool,
+    /// 실제 대기 사유.
+    pub wait: Option<Wait>,
+    /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
+    pub destination: Option<ProvinceId>,
+    /// 집결지에 다 모인 다음에 차례로 갈 곳.
+    pub waypoints: Vec<ProvinceId>,
+    /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
+    pub pins: Vec<(ProvinceId, ArmyId)>,
+    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
+    pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
+    pub sweep_lost: bool,
+}
+
+impl Army {
+    /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
+    pub const MAX_CORPS: usize = 9;
+
+    /// 야전군 번호의 시작. 서버가 군단에 붙이는 번호와 겹치지 않는다.
+    const FIRST_FIELD: usize = 1 << 30;
+
+    /// `nth`번째(0부터) 야전군의 번호.
+    pub fn field_id(nth: usize) -> ArmyId {
+        ArmyId::from_index(Self::FIRST_FIELD + nth)
+    }
+
+    pub(crate) fn corps(id: ArmyId, name: String) -> Self {
+        Self::new(id, name, false)
+    }
+
+    pub(crate) fn field_army(nth: usize) -> Self {
+        let name = format!("제{}야전군", nth + 1);
+        Self::new(Self::field_id(nth), name, true)
+    }
+
+    fn new(id: ArmyId, name: String, field: bool) -> Self {
+        Self {
+            id,
+            name,
+            field,
+            dissolved: false,
+            parent: None,
+            stance: Stance::default(),
+            redeploy: false,
+            last_order_id: 0,
+            order_ids: Vec::new(),
+            queue: Vec::new(),
+            running: false,
+            wait: None,
+            destination: None,
+            waypoints: Vec::new(),
+            pins: Vec::new(),
+            sectors: Vec::new(),
+            sweep_lost: false,
+        }
+    }
+
+    /// 자동 복귀나 자동 실행을 막는 플레이어 중지 또는 임무 실패.
+    pub fn blocked(&self) -> bool {
+        matches!(self.wait, Some(Wait::Failed | Wait::Paused))
+    }
+
+    /// 상위에서 차출할 수 없는가.
+    pub fn independent(&self) -> bool {
+        !self.queue.is_empty() || self.destination.is_some() || self.blocked()
+    }
+
+    /// 능동적으로 병력을 운용하는가.
+    pub fn active(&self) -> bool {
+        self.destination.is_some() || self.running
+    }
+
+    pub(crate) fn push_order(&mut self, id: u64, mission: Mission) {
+        self.last_order_id = id;
+        self.order_ids.push(id);
+        self.queue.push(mission);
+    }
+
+    pub(crate) fn remove_order(&mut self, index: usize) {
+        self.order_ids.remove(index);
+        self.queue.remove(index);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.destination = None;
+        self.waypoints.clear();
+        self.queue.clear();
+        self.order_ids.clear();
+        self.running = false;
+        self.wait = None;
+        self.redeploy = true;
+        self.pins.clear();
+        self.sectors.clear();
+        self.sweep_lost = false;
+    }
+}
+
+/// 번호로 조직을 찾는다. 조직은 번호 순으로 늘어서 있고, 야전군은 군단 뒤에 온다.
+pub(crate) fn find(armies: &[Army], id: ArmyId) -> Option<usize> {
+    armies.binary_search_by_key(&id, |a| a.id).ok()
+}
+
+/// 군단에 속한 사단이 따를 조직: 군단이 직접 받은 명령이 있으면 그 군단, 아니면 그 군단을 차출한
+/// 야전군.
+pub(crate) fn effective(armies: &[Army], corps: ArmyId) -> Option<usize> {
+    let index = find(armies, corps)?;
+    if armies[index].dissolved {
+        return None;
+    }
+    if armies[index].independent() {
+        return Some(index);
+    }
+    find(armies, armies[index].parent?).filter(|&i| !armies[i].dissolved && armies[i].independent())
+}
