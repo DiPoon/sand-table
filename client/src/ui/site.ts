@@ -27,10 +27,8 @@ export class SiteControls {
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
   private readonly elsewhere: HTMLElement;
-  /** The corps to choose first, the next time the list shows. */
-  private wanted = 0;
-  /** Whether the player has set the corps: until then it is the first one. */
-  private chosen = false;
+  /** The province and the selected corps the list of corps was last set for. */
+  private setFor = "";
 
   constructor(parent: HTMLElement, private readonly send: (cmds: WorksCommand[]) => void) {
     this.root = el("div", "site-controls", parent);
@@ -58,7 +56,6 @@ export class SiteControls {
     };
     this.type = list(S.work.raiseType);
     this.army = list(S.work.raiseArmy);
-    this.army.addEventListener("change", () => (this.chosen = true));
     this.count = list(S.work.raiseCount);
     options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
     this.raise = button(this.form, "raise-button");
@@ -66,12 +63,13 @@ export class SiteControls {
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
   }
 
-  /** Offers this corps first for the next division. */
-  raiseInto(corps: number) {
-    this.wanted = corps;
+  hide() {
+    this.root.hidden = true;
+    this.setFor = "";
   }
 
-  update(store: Store, province: number) {
+  /** `corps` is the one that is selected, or 0. */
+  update(store: Store, province: number, corps: number) {
     const st = store.static;
     const view = store.provinces[province];
     this.root.hidden = !st?.passable(province) || !view?.own;
@@ -96,13 +94,11 @@ export class SiteControls {
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
     options(this.army, [["0", S.independentDivision], ...store.corps().map((a, i): [string, string] => [String(a.id), S.corpsOption(i + 1, a.name)])]);
-    if (this.wanted) {
-      this.army.value = String(this.wanted);
-      this.chosen = true;
-      this.wanted = 0;
-    } else if (!this.chosen) {
-      const [first] = store.corps();
-      if (first) this.army.value = String(first.id);
+    // The selected corps, or the first one. After that it is up to the player.
+    const setFor = `${province}:${corps}`;
+    if (setFor !== this.setFor) {
+      this.setFor = setFor;
+      this.army.value = String(corps || (store.corps()[0]?.id ?? 0));
     }
     this.raise.disabled = view.inBattle;
     this.raise.title = view.inBattle ? S.work.halted : S.work.raiseHint;

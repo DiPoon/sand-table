@@ -67,6 +67,12 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
       await expect(page.locator(".gathered")).toBeHidden(); // it is the score now
       await expect(page.locator(".speed.active")).toHaveText("2");
     }
+    // The books behind the score are those of now, not of the lobby.
+    await expect.poll(() => a.evaluate(() => {
+      const { potential } = window.sandtable.store.books;
+      const title = document.querySelector<HTMLElement>(".score")!.title;
+      return potential > 0 && title.includes(`온전히 돌면 ${Math.floor(potential).toLocaleString("ko-KR")}`);
+    })).toBe(true);
   });
 
   await test.step("points that decide nothing are not on the map", async () => {

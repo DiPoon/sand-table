@@ -433,6 +433,7 @@ export class Game {
     this.cam.pan(this.renderer.width / 2 - s.x, this.renderer.height / 2 - s.y);
     this.setBuildTool(null);
     this.clearSelection();
+    this.raiseInto = 0;
     this.hl.province = province;
     this.updatePanel();
     this.requestDraw();
@@ -468,7 +469,6 @@ export class Game {
     if (this.buildTool === "raise") {
       const at = site.at(-1)!;
       if (!building.raisingHubs().includes(at)) return this.warn(this.raiseFault(at));
-      this.panel.raiseInto(this.raiseInto);
       this.setBuildTool(null);
       this.hl.province = at;
       this.updatePanel();
@@ -1006,6 +1006,7 @@ export class Game {
 
   private click(p: Point, add: boolean) {
     if (!this.geo) return;
+    this.raiseInto = 0;
     if (this.army && this.tool) {
       const province = this.geo.find(this.cam.toWorld(p));
       if (province < 0) return;
@@ -1195,7 +1196,8 @@ export class Game {
   // ---- Drawing ----
 
   private updatePanel() {
-    this.panel.update(this.store, this.selected, this.hl.province);
+    const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
+    this.panel.update(this.store, this.selected, this.hl.province, corps);
     this.legend.hidden = !this.legend.childElementCount || !this.panel.box.hidden;
   }
 

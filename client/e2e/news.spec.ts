@@ -115,6 +115,15 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await advance(a);
     await expect(into).toHaveValue("0");
     await a.keyboard.press("Escape");
+    // A corps that is selected comes first on a click on the hub too, and is forgotten after that.
+    const ids = await a.evaluate(() => window.sandtable.store.corps().map((c) => String(c.id)));
+    for (const [key, value] of [["3", ids[2]], ["Escape", ids[0]]]) {
+      await a.keyboard.press(key);
+      const again = await pick(a, "hub");
+      await a.mouse.click(again.x, again.y);
+      await expect(into).toHaveValue(value);
+    }
+    await a.keyboard.press("Escape");
     await a.keyboard.press("2");
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     expect(await painted(a, FACTORY, 2, 2), "small marks at the first zoom").toBeGreaterThan(10);
@@ -132,6 +141,11 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     const corps = await a.evaluate(() => window.sandtable.store.corps()[1].id);
     await expect(a.getByLabel("들어갈 군단")).toHaveValue(String(corps));
     await shot(a, "1-raise-form");
+    // The tool is done, and so is the corps it was taken up with.
+    await a.keyboard.press("Escape");
+    await a.mouse.click(hub.x, hub.y);
+    await expect(a.getByLabel("들어갈 군단")).toHaveValue(ids[0]);
+    await a.getByLabel("들어갈 군단").selectOption(String(corps));
     await a.getByRole("button", { name: "창설", exact: true }).click();
     await advance(a);
     const works = await a.evaluate(() => window.sandtable.store.works);

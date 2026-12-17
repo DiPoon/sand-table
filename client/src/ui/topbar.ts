@@ -99,9 +99,10 @@ export class TopBar {
       .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId));
     const best = Math.max(...scores);
     const key = sides.map((s) => s.text).join();
+    const title = S.scoreHint(sides.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
+    if (title !== this.score.title) this.score.title = title;
     if (key === this.score.dataset.key) return;
     this.score.dataset.key = key;
-    this.score.title = S.scoreHint(sides.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
     this.score.replaceChildren();
     el("span", "label", this.score, S.gathered);
     sides.forEach((side, i) => {

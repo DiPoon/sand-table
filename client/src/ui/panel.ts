@@ -103,21 +103,18 @@ export class InfoPanel {
     this.corps.value = now.size > 1 ? MIXED : String([...now][0]);
   }
 
-  /** Offers this corps first for a division raised in the province shown next. */
-  raiseInto(corps: number) {
-    this.site.raiseInto(corps);
+  /** `corps` is the one new divisions are offered to first, or 0. */
+  update(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
+    this.press.redraw(() => this.draw(store, selected, province, corps));
   }
 
-  update(store: Store, selected: ReadonlySet<number>, province: number) {
-    this.press.redraw(() => this.draw(store, selected, province));
-  }
-
-  private draw(store: Store, selected: ReadonlySet<number>, province: number) {
+  private draw(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
     const st = store.static;
     this.root.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
     if (!st || (divs.length === 0 && (province < 0 || province >= st.provinces.length))) {
       this.box.hidden = true;
+      this.site.hide();
       return;
     }
     this.box.hidden = false;
@@ -126,8 +123,8 @@ export class InfoPanel {
     if (province >= 0) this.province(store, province);
     else if (divs.length === 1) this.division(store, divs[0]);
     else this.divisionList(store, divs);
-    if (province >= 0) this.site.update(store, province);
-    else this.site.root.hidden = true;
+    if (province >= 0) this.site.update(store, province, corps);
+    else this.site.hide();
     const own = divs.filter((d) => d.own);
     this.controls.hidden = !own.length;
     if (own.length) this.assignment(store, own);
