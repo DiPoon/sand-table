@@ -98,7 +98,7 @@ impl Layout<'_> {
     /// 같은 종류의 두 칸이 실제로 이어져 있는가: 두 자리에서 맞닿은 변의 가운데(`door`)로 곧게 가는
     /// 길이 모두 같은 종류(땅이나 물)이거나, 두 칸이 덮는 픽셀 안에서 이어져 있다. 격자에서 이어져
     /// 보이는 좁은 물(10km 안쪽)은 땅으로 치되 해협은 아니다. 육지 사이의 호수는 건널 수 있다: 큰
-    /// 호수에는 물의 칸이 따로 있어, 여기까지 오는 것은 큰 강만 한 저수지다.
+    /// 호수에는 물의 칸이 따로 있어(`place.rs`의 `LAKE`), 여기까지 오는 것은 물의 칸이 없는 호수다.
     fn meets(&self, a: usize, b: usize, door: [i64; 2]) -> bool {
         let (grid, land) = (&self.geo.land, self.dry[a]);
         let straight = |s: usize| self.even_path(land, self.sites[s], door);

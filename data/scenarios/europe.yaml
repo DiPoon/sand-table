@@ -346,14 +346,14 @@ divisions:
   - {faction: britain, type: infantry, name: "제17보병사단", at: p1956, army: a3}
   - {faction: britain, type: infantry, name: "제18보병사단", at: p0020, army: a3}
   - {faction: britain, type: armor, name: "제3기갑사단", at: p0019, army: a3}
-  - {faction: danube, type: infantry, name: "제1보병사단", at: p1087, army: a4}
-  - {faction: danube, type: infantry, name: "제2보병사단", at: p0716, army: a4}
-  - {faction: danube, type: infantry, name: "제3보병사단", at: p2542, army: a4}
-  - {faction: danube, type: breakthrough, name: "제1돌파사단", at: p2662, army: a4}
-  - {faction: danube, type: infantry, name: "제4보병사단", at: p0701, army: a4}
-  - {faction: danube, type: infantry, name: "제5보병사단", at: p3267, army: a4}
-  - {faction: danube, type: infantry, name: "제6보병사단", at: p0806, army: a4}
-  - {faction: danube, type: armor, name: "제1기갑사단", at: p0864, army: a4}
+  - {faction: danube, type: infantry, name: "제1보병사단", at: p1764, army: a4}
+  - {faction: danube, type: infantry, name: "제2보병사단", at: p0453, army: a4}
+  - {faction: danube, type: infantry, name: "제3보병사단", at: p1144, army: a4}
+  - {faction: danube, type: breakthrough, name: "제1돌파사단", at: p0148, army: a4}
+  - {faction: danube, type: infantry, name: "제4보병사단", at: p1757, army: a4}
+  - {faction: danube, type: infantry, name: "제5보병사단", at: p0773, army: a4}
+  - {faction: danube, type: infantry, name: "제6보병사단", at: p0970, army: a4}
+  - {faction: danube, type: armor, name: "제1기갑사단", at: p0556, army: a4}
   - {faction: danube, type: infantry, name: "제7보병사단", at: p0970, army: a5}
   - {faction: danube, type: infantry, name: "제8보병사단", at: p0486, army: a5}
   - {faction: danube, type: infantry, name: "제9보병사단", at: p0486, army: a5}
@@ -410,13 +410,13 @@ divisions:
   - {faction: france, type: infantry, name: "제23보병사단", at: p0680, army: a11}
   - {faction: france, type: infantry, name: "제24보병사단", at: p2888, army: a11}
   - {faction: france, type: armor, name: "제4기갑사단", at: p1437, army: a11}
-  - {faction: france, type: infantry, name: "제25보병사단", at: p2358, army: a12}
-  - {faction: france, type: infantry, name: "제26보병사단", at: p1652, army: a12}
-  - {faction: france, type: infantry, name: "제27보병사단", at: p2568, army: a12}
+  - {faction: france, type: infantry, name: "제25보병사단", at: p2062, army: a12}
+  - {faction: france, type: infantry, name: "제26보병사단", at: p0181, army: a12}
+  - {faction: france, type: infantry, name: "제27보병사단", at: p0362, army: a12}
   - {faction: france, type: breakthrough, name: "제5돌파사단", at: p1279, army: a12}
-  - {faction: france, type: infantry, name: "제28보병사단", at: p0362, army: a12}
-  - {faction: france, type: infantry, name: "제29보병사단", at: p0181, army: a12}
-  - {faction: france, type: infantry, name: "제30보병사단", at: p2062, army: a12}
+  - {faction: france, type: infantry, name: "제28보병사단", at: p2568, army: a12}
+  - {faction: france, type: infantry, name: "제29보병사단", at: p1652, army: a12}
+  - {faction: france, type: infantry, name: "제30보병사단", at: p2358, army: a12}
   - {faction: france, type: armor, name: "제5기갑사단", at: p0046, army: a12}
   - {faction: france, type: infantry, name: "제31보병사단", at: p2615, army: a13}
   - {faction: france, type: infantry, name: "제32보병사단", at: p2553, army: a13}
@@ -426,30 +426,30 @@ divisions:
   - {faction: france, type: infantry, name: "제35보병사단", at: p2723, army: a13}
   - {faction: france, type: infantry, name: "제36보병사단", at: p2655, army: a13}
   - {faction: france, type: armor, name: "제6기갑사단", at: p1702, army: a13}
-  - {faction: germany, type: infantry, name: "제1보병사단", at: p1352, army: a14}
-  - {faction: germany, type: infantry, name: "제2보병사단", at: p1648, army: a14}
-  - {faction: germany, type: infantry, name: "제3보병사단", at: p1648, army: a14}
-  - {faction: germany, type: breakthrough, name: "제1돌파사단", at: p0471, army: a14}
-  - {faction: germany, type: infantry, name: "제4보병사단", at: p0050, army: a14}
-  - {faction: germany, type: infantry, name: "제5보병사단", at: p0050, army: a14}
-  - {faction: germany, type: infantry, name: "제6보병사단", at: p0857, army: a14}
-  - {faction: germany, type: armor, name: "제1기갑사단", at: p0713, army: a14}
-  - {faction: germany, type: infantry, name: "제7보병사단", at: p1820, army: a15}
-  - {faction: germany, type: infantry, name: "제8보병사단", at: p1820, army: a15}
-  - {faction: germany, type: infantry, name: "제9보병사단", at: p0364, army: a15}
-  - {faction: germany, type: breakthrough, name: "제2돌파사단", at: p0744, army: a15}
-  - {faction: germany, type: infantry, name: "제10보병사단", at: p0744, army: a15}
-  - {faction: germany, type: infantry, name: "제11보병사단", at: p3012, army: a15}
-  - {faction: germany, type: infantry, name: "제12보병사단", at: p1070, army: a15}
-  - {faction: germany, type: armor, name: "제2기갑사단", at: p0056, army: a15}
-  - {faction: germany, type: infantry, name: "제13보병사단", at: p1070, army: a16}
-  - {faction: germany, type: infantry, name: "제14보병사단", at: p1010, army: a16}
-  - {faction: germany, type: infantry, name: "제15보병사단", at: p2752, army: a16}
-  - {faction: germany, type: breakthrough, name: "제3돌파사단", at: p2752, army: a16}
-  - {faction: germany, type: infantry, name: "제16보병사단", at: p2640, army: a16}
-  - {faction: germany, type: infantry, name: "제17보병사단", at: p1132, army: a16}
-  - {faction: germany, type: infantry, name: "제18보병사단", at: p1132, army: a16}
-  - {faction: germany, type: armor, name: "제3기갑사단", at: p2988, army: a16}
+  - {faction: germany, type: infantry, name: "제1보병사단", at: p1132, army: a14}
+  - {faction: germany, type: infantry, name: "제2보병사단", at: p2640, army: a14}
+  - {faction: germany, type: infantry, name: "제3보병사단", at: p2640, army: a14}
+  - {faction: germany, type: breakthrough, name: "제1돌파사단", at: p2752, army: a14}
+  - {faction: germany, type: infantry, name: "제4보병사단", at: p1010, army: a14}
+  - {faction: germany, type: infantry, name: "제5보병사단", at: p1010, army: a14}
+  - {faction: germany, type: infantry, name: "제6보병사단", at: p1070, army: a14}
+  - {faction: germany, type: armor, name: "제1기갑사단", at: p2988, army: a14}
+  - {faction: germany, type: infantry, name: "제7보병사단", at: p3012, army: a15}
+  - {faction: germany, type: infantry, name: "제8보병사단", at: p3012, army: a15}
+  - {faction: germany, type: infantry, name: "제9보병사단", at: p0744, army: a15}
+  - {faction: germany, type: breakthrough, name: "제2돌파사단", at: p0364, army: a15}
+  - {faction: germany, type: infantry, name: "제10보병사단", at: p0364, army: a15}
+  - {faction: germany, type: infantry, name: "제11보병사단", at: p1820, army: a15}
+  - {faction: germany, type: infantry, name: "제12보병사단", at: p0857, army: a15}
+  - {faction: germany, type: armor, name: "제2기갑사단", at: p2507, army: a15}
+  - {faction: germany, type: infantry, name: "제13보병사단", at: p0857, army: a16}
+  - {faction: germany, type: infantry, name: "제14보병사단", at: p0050, army: a16}
+  - {faction: germany, type: infantry, name: "제15보병사단", at: p0471, army: a16}
+  - {faction: germany, type: breakthrough, name: "제3돌파사단", at: p0471, army: a16}
+  - {faction: germany, type: infantry, name: "제16보병사단", at: p1648, army: a16}
+  - {faction: germany, type: infantry, name: "제17보병사단", at: p1352, army: a16}
+  - {faction: germany, type: infantry, name: "제18보병사단", at: p1352, army: a16}
+  - {faction: germany, type: armor, name: "제3기갑사단", at: p0713, army: a16}
   - {faction: germany, type: infantry, name: "제19보병사단", at: p2616, army: a17}
   - {faction: germany, type: infantry, name: "제20보병사단", at: p2616, army: a17}
   - {faction: germany, type: infantry, name: "제21보병사단", at: p2616, army: a17}
@@ -520,7 +520,7 @@ divisions:
   - {faction: nordic, type: breakthrough, name: "제1돌파사단", at: p2053, army: a25}
   - {faction: nordic, type: infantry, name: "제4보병사단", at: p1946, army: a25}
   - {faction: nordic, type: infantry, name: "제5보병사단", at: p2028, army: a25}
-  - {faction: nordic, type: infantry, name: "제6보병사단", at: p2970, army: a25}
+  - {faction: nordic, type: infantry, name: "제6보병사단", at: p2751, army: a25}
   - {faction: nordic, type: armor, name: "제1기갑사단", at: p2950, army: a25}
   - {faction: nordic, type: infantry, name: "제7보병사단", at: p0009, army: a26}
   - {faction: nordic, type: infantry, name: "제8보병사단", at: p0009, army: a26}
@@ -555,21 +555,21 @@ divisions:
   - {faction: poland, type: infantry, name: "제18보병사단", at: p2644, army: a29}
   - {faction: poland, type: armor, name: "제3기갑사단", at: p0889, army: a29}
   - {faction: soviet, type: infantry, name: "제1보병사단", at: p1355, army: a30}
-  - {faction: soviet, type: infantry, name: "제2보병사단", at: p1858, army: a30}
-  - {faction: soviet, type: infantry, name: "제3보병사단", at: p3165, army: a30}
-  - {faction: soviet, type: breakthrough, name: "제1돌파사단", at: p2323, army: a30}
-  - {faction: soviet, type: infantry, name: "제4보병사단", at: p1912, army: a30}
-  - {faction: soviet, type: infantry, name: "제5보병사단", at: p1806, army: a30}
-  - {faction: soviet, type: infantry, name: "제6보병사단", at: p2671, army: a30}
-  - {faction: soviet, type: armor, name: "제1기갑사단", at: p0989, army: a30}
-  - {faction: soviet, type: infantry, name: "제7보병사단", at: p1751, army: a31}
-  - {faction: soviet, type: infantry, name: "제8보병사단", at: p0553, army: a31}
-  - {faction: soviet, type: infantry, name: "제9보병사단", at: p1042, army: a31}
-  - {faction: soviet, type: breakthrough, name: "제2돌파사단", at: p0600, army: a31}
-  - {faction: soviet, type: infantry, name: "제10보병사단", at: p0490, army: a31}
-  - {faction: soviet, type: infantry, name: "제11보병사단", at: p1556, army: a31}
-  - {faction: soviet, type: infantry, name: "제12보병사단", at: p2442, army: a31}
-  - {faction: soviet, type: armor, name: "제2기갑사단", at: p1884, army: a31}
+  - {faction: soviet, type: infantry, name: "제2보병사단", at: p2534, army: a30}
+  - {faction: soviet, type: infantry, name: "제3보병사단", at: p1556, army: a30}
+  - {faction: soviet, type: breakthrough, name: "제1돌파사단", at: p1833, army: a30}
+  - {faction: soviet, type: infantry, name: "제4보병사단", at: p0600, army: a30}
+  - {faction: soviet, type: infantry, name: "제5보병사단", at: p2523, army: a30}
+  - {faction: soviet, type: infantry, name: "제6보병사단", at: p0553, army: a30}
+  - {faction: soviet, type: armor, name: "제1기갑사단", at: p2415, army: a30}
+  - {faction: soviet, type: infantry, name: "제7보병사단", at: p0563, army: a31}
+  - {faction: soviet, type: infantry, name: "제8보병사단", at: p2671, army: a31}
+  - {faction: soviet, type: infantry, name: "제9보병사단", at: p0731, army: a31}
+  - {faction: soviet, type: breakthrough, name: "제2돌파사단", at: p1912, army: a31}
+  - {faction: soviet, type: infantry, name: "제10보병사단", at: p1218, army: a31}
+  - {faction: soviet, type: infantry, name: "제11보병사단", at: p3165, army: a31}
+  - {faction: soviet, type: infantry, name: "제12보병사단", at: p1435, army: a31}
+  - {faction: soviet, type: armor, name: "제2기갑사단", at: p1280, army: a31}
   - {faction: soviet, type: infantry, name: "제13보병사단", at: p2736, army: a32}
   - {faction: soviet, type: infantry, name: "제14보병사단", at: p2968, army: a32}
   - {faction: soviet, type: infantry, name: "제15보병사단", at: p1566, army: a32}

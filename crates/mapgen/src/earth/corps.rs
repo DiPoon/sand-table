@@ -104,12 +104,56 @@ fn fronts(near: &[Vec<usize>], map: &Map, piece: &[usize], facing: usize) -> Vec
         }
     }
     components(&linked, inside)
-        .into_iter()
-        .map(|mut cells| {
-            cells.sort_unstable();
-            sim::line_up(&cells, |p| near[p].iter().copied())
+        .iter()
+        .map(|cells| {
+            // 바로 맞닿은 조각마다 줄을 세우고, 조각끼리는 가까운 끝을 맞대어 잇는다.
+            let lines = components(near, |p| cells.contains(&p))
+                .into_iter()
+                .map(|mut line| {
+                    line.sort_unstable();
+                    sim::line_up(&line, |p| near[p].iter().copied())
+                })
+                .collect();
+            chain(map, lines)
         })
         .collect()
+}
+
+/// 줄들을 한 줄로 잇는다. 어느 줄에서 시작하든 그 끝에 가장 가까운 줄을(필요하면 뒤집어) 잇고,
+/// 그렇게 이은 것 가운데 건너뛴 거리가 가장 짧은 것을 고른다.
+fn chain(map: &Map, lines: Vec<Vec<usize>>) -> Vec<usize> {
+    let apart = |a: usize, b: usize| map.provinces[a].at.distance(map.provinces[b].at);
+    let ends = |line: &[usize]| (line[0], line[line.len() - 1]);
+    let from = |start: usize, flip: bool| {
+        let mut rest = lines.clone();
+        let mut whole = rest.remove(start);
+        if flip {
+            whole.reverse();
+        }
+        let mut gaps = 0;
+        while !rest.is_empty() {
+            let last = whole[whole.len() - 1];
+            let (gap, k, flip) = (rest.iter().enumerate())
+                .flat_map(|(k, line)| {
+                    let (first, end) = ends(line);
+                    [(apart(last, first), k, false), (apart(last, end), k, true)]
+                })
+                .min()
+                .expect("남은 줄이 있다");
+            let mut next = rest.remove(k);
+            if flip {
+                next.reverse();
+            }
+            whole.append(&mut next);
+            gaps += gap;
+        }
+        (gaps, whole)
+    };
+    (0..lines.len())
+        .flat_map(|start| [from(start, false), from(start, true)])
+        .min()
+        .expect("줄이 하나는 있다")
+        .1
 }
 
 /// 군단 `count`개를 조각에 나눈다: 하나씩, 군단마다의 길이가 가장 길게 남는 조각에(같으면 앞의 것).

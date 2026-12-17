@@ -337,11 +337,12 @@ fn corps_stand_on_the_borders() {
             d.name
         );
     }
-    // 한 군단은 이어진 국경에 함께 선다: 어느 두 사단도 열다섯 걸음 안이다.
+    // 한 군단은 이어진 국경에 함께 선다: 국경을 따라 이웃한 두 사단이 여섯 걸음 안이다.
     for (army, posts) in &posts {
-        let steps = steps(&world, &BTreeSet::new(), posts[0].index());
-        let far = posts.iter().filter_map(|p| steps[p.index()]).max();
-        assert!(far <= Some(15), "{army:?} is {far:?} steps long");
+        for pair in posts.windows(2) {
+            let steps = steps(&world, &BTreeSet::new(), pair[0].index())[pair[1].index()];
+            assert!(steps <= Some(6), "{army:?} jumps {steps:?} steps");
+        }
     }
     // 바다 건너에도 땅이 있는 나라의 본토가 비지 않는다.
     assert!(standing.contains_key(&at(&world, "도버")));
