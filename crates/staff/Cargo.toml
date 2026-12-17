@@ -15,6 +15,8 @@ view = { workspace = true }
 sim = { workspace = true, features = ["testkit"] }
 data = { workspace = true }
 proto = { workspace = true }
+prost = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

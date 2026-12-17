@@ -1,0 +1,303 @@
+//! 참모의 기억: 저장한 것을 되읽기, 틱을 놓치기, 명령이 늦게 닿기.
+//!
+//! 저장했다가 바로 이어 가면 저장하지 않은 것과 똑같다는 것은 `equivalence.rs`가 모든 틱에서 본다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::script::{Mood, Script};
+use common::worlds::{self, Dice};
+use common::{comparable, map_of};
+use sim::testkit::{add_army, add_division, grid};
+use sim::{
+    Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, ProvinceId, RejectReason, State,
+    World,
+};
+use staff::{Assignment, Order, Staff, Task};
+use view::View;
+
+fn us() -> FactionId {
+    FactionId::from_index(0)
+}
+
+fn p(id: u32) -> ProvinceId {
+    ProvinceId(id)
+}
+
+/// 참모가 이끄는 진영 하나와, 명령이 없는 상대.
+struct Match {
+    engine: Engine,
+    state: State,
+    staff: Staff,
+}
+
+impl Match {
+    fn new(world: World) -> Self {
+        let world = comparable(world);
+        let staff = Staff::new(map_of(&world), us());
+        let mut engine = Engine::new(world);
+        let state = engine.initial_state(3);
+        let mut game = Self {
+            engine,
+            state,
+            staff,
+        };
+        game.look();
+        game
+    }
+
+    fn look(&mut self) {
+        let view = View::build(self.engine.world(), &self.state, us());
+        self.staff.observe(&view);
+    }
+
+    fn step(&mut self, orders: Vec<sim::Order>) -> Vec<RejectReason> {
+        let commands: Vec<_> = orders
+            .into_iter()
+            .map(|order| Command {
+                faction: us(),
+                order,
+            })
+            .collect();
+        let result = self.engine.step(&mut self.state, &commands);
+        result.rejections.iter().map(|r| r.reason).collect()
+    }
+
+    /// 참모가 보고 명령하며 `ticks`틱을 돌린다.
+    fn lead(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            let orders = self.staff.commands();
+            assert_eq!(self.step(orders), []);
+            self.look();
+        }
+    }
+}
+
+/// 12 × 3 격자에서 왼쪽 반의 군단(사단 넷)이 오른쪽의 빈 본토를 점령한다.
+fn offensive() -> Match {
+    let mut world = grid(12, 3, 2, 0);
+    let corps = add_army(&mut world, 0, "A");
+    for at in [0, 12, 24, 13] {
+        add_division(&mut world, 0, at, Some(corps));
+    }
+    add_division(&mut world, 1, 11, None);
+    let mut game = Match::new(world);
+    let area = (0..36).filter(|i| i % 12 >= 6).map(p).collect();
+    for order in [
+        Order::Queue {
+            army: corps,
+            order_id: 1,
+            task: Task::Occupy(area),
+        },
+        Order::Start { army: corps },
+    ] {
+        game.staff.order(&order).unwrap();
+    }
+    game
+}
+
+fn taken(game: &Match) -> usize {
+    let owners = game.state.provinces.iter().map(|p| p.controller);
+    owners.filter(|&f| f == Some(us())).count()
+}
+
+/// 창을 닫은 동안 군은 받은 길까지만 가고 선다. 다시 열면 저장해 둔 계획으로 이어서 나아간다.
+#[test]
+fn a_closed_window_stops_the_army_and_an_opened_one_goes_on() {
+    let mut game = offensive();
+    game.lead(80);
+    let memory = game.staff.save();
+    let held = taken(&game);
+    assert!(held > 18, "{held}");
+
+    for _ in 0..120 {
+        game.step(Vec::new());
+    }
+    let alone = taken(&game);
+    assert!(alone <= held + 4, "받은 길까지만 간다: {held} → {alone}");
+    assert!(game.state.divisions.iter().all(|d| d.path.is_empty()));
+
+    game.staff = Staff::load(map_of(game.engine.world()), us(), &memory).unwrap();
+    game.look();
+    assert!(game.staff.armies().next().unwrap().running);
+    game.lead(200);
+    assert!(taken(&game) > alone + 4, "{alone} → {}", taken(&game));
+}
+
+/// 다른 지도, 다른 진영, 다른 형식의 기억과 망가진 기억은 읽지 않는다.
+#[test]
+fn a_memory_that_is_not_ours_is_refused() {
+    let mut game = offensive();
+    game.lead(30);
+    let memory = game.staff.save();
+    let map = map_of(game.engine.world());
+    assert!(Staff::load(map.clone(), us(), &memory).is_ok());
+    assert!(Staff::load(map.clone(), FactionId::from_index(1), &memory).is_err());
+    let other = map_of(&comparable(grid(12, 4, 2, 0)));
+    assert!(Staff::load(other, us(), &memory).is_err());
+    let mut newer = memory.clone();
+    newer[4] += 1;
+    assert!(matches!(
+        Staff::load(map.clone(), us(), &newer),
+        Err(DecodeError::UnknownFormat(_))
+    ));
+    for end in 0..memory.len() {
+        assert!(Staff::load(map.clone(), us(), &memory[..end]).is_err());
+    }
+    let mut longer = memory;
+    longer.push(0);
+    assert!(Staff::load(map, us(), &longer).is_err());
+}
+
+/// 저장소의 바이트가 바뀌어도 멈추지 않는다: 거부하거나, 읽혔으면 그 뒤로도 돈다.
+#[test]
+fn a_damaged_memory_never_brings_the_staff_down() {
+    let mut game = offensive();
+    game.lead(40);
+    let memory = game.staff.save();
+    let map = map_of(game.engine.world());
+    let mut dice = Dice::new(11);
+    let mut read = 0;
+    for _ in 0..4000 {
+        let mut bytes = memory.clone();
+        for _ in 0..1 + dice.roll(3) {
+            let at = 41 + dice.roll(bytes.len() - 41);
+            bytes[at] = u8::try_from(dice.roll(256)).unwrap();
+        }
+        let Ok(mut staff) = Staff::load(map.clone(), us(), &bytes) else {
+            continue;
+        };
+        read += 1;
+        let mut view = View::build(game.engine.world(), &game.state, us());
+        staff.observe(&view);
+        staff.commands();
+        view.tick += 1;
+        staff.observe(&view);
+        staff.commands();
+    }
+    assert!(read > 500, "{read}");
+}
+
+/// 뷰를 몇 틱씩 건너뛰고 명령이 늦게 닿아도 멈추지 않고, 서버가 거부한 명령은 새 뷰에서 다시 낸다.
+#[test]
+fn missed_ticks_and_late_orders_are_survived() {
+    for seed in 0..12 {
+        let world = comparable(worlds::random(seed));
+        let map = map_of(&world);
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(seed);
+        let mut dice = Dice::new(seed);
+        let factions: Vec<_> = (0..world.factions.len())
+            .map(FactionId::from_index)
+            .collect();
+        let mut staffs: Vec<_> = factions
+            .iter()
+            .map(|&f| Staff::new(map.clone(), f))
+            .collect();
+        let mut scripts: Vec<_> = factions
+            .iter()
+            .map(|&f| Script::new(f, seed, Mood::Everything))
+            .collect();
+        // (닿는 틱, 명령).
+        let mut underway: Vec<(u64, Command)> = Vec::new();
+        for _ in 0..400 {
+            for (f, staff) in staffs.iter_mut().enumerate() {
+                if dice.roll(3) == 0 || state.factions[f].defeat.is_some() {
+                    continue;
+                }
+                let view = View::build(&world, &state, factions[f]);
+                staff.observe(&view);
+                for order in scripts[f].orders(&world, &map, &view, staff) {
+                    let _ = staff.order(&order);
+                }
+                let arrives = state.tick + u64::try_from(dice.roll(4)).unwrap();
+                let faction = factions[f];
+                let given = staff.commands().into_iter();
+                underway.extend(given.map(|order| (arrives, Command { faction, order })));
+            }
+            let (now, later): (Vec<_>, Vec<_>) =
+                underway.into_iter().partition(|(at, _)| *at <= state.tick);
+            underway = later;
+            let now: Vec<_> = now.into_iter().map(|(_, command)| command).collect();
+            engine.step(&mut state, &now);
+            state.check(&world).unwrap();
+        }
+    }
+}
+
+/// 같은 틱의 뷰를 다시 보여도(일시정지한 채 새로고침) 계획은 그대로다. 서버가 아직 모르는 명령은 다시
+/// 낸다.
+#[test]
+fn seeing_the_same_tick_again_keeps_the_plan() {
+    let mut game = offensive();
+    game.lead(20);
+    let order = Order::Move {
+        division: DivisionId(1),
+        destination: p(0),
+    };
+    game.staff.order(&order).unwrap();
+    let given = game.staff.commands();
+    assert!(!given.is_empty());
+    assert_eq!(
+        game.staff.commands(),
+        [],
+        "달라진 것이 없으면 다시 내지 않는다"
+    );
+    let memory = game.staff.save();
+    game.look();
+    assert_eq!(game.staff.save(), memory);
+    assert_eq!(game.staff.commands(), given);
+}
+
+/// 멈춘 동안 계획을 여러 번 고치면 마지막 계획 한 번과 같은 길을 낸다.
+#[test]
+fn changing_the_plan_many_times_in_one_tick_gives_the_last_one() {
+    let mut once = offensive();
+    once.lead(20);
+    let mut often = offensive();
+    often.lead(20);
+    let army = once.staff.armies().next().unwrap().id;
+    let last = [
+        Order::Cancel { army },
+        Order::MoveArmy {
+            army,
+            destination: p(1),
+        },
+    ];
+    for destination in [p(30), p(7), p(20)] {
+        let order = Order::MoveArmy { army, destination };
+        often.staff.order(&order).unwrap();
+        often.staff.commands();
+    }
+    for order in &last {
+        once.staff.order(order).unwrap();
+        often.staff.order(order).unwrap();
+    }
+    once.staff.commands();
+    often.staff.commands();
+    assert_eq!(once.staff.divisions(), often.staff.divisions());
+}
+
+/// 서버가 받는 길이를 넘는 길은 앞부분부터 주고, 걷는 동안 나머지를 잇는다.
+#[test]
+fn a_route_longer_than_the_limit_is_given_in_parts() {
+    let mut world = grid(300, 1, 2, 0);
+    world.initial_control.fill(Some(us()));
+    world.initial_control[299] = Some(FactionId::from_index(1));
+    world.unit_types[0].speed = 40;
+    add_division(&mut world, 0, 0, None);
+    let mut game = Match::new(world);
+    let order = Order::Move {
+        division: DivisionId(1),
+        destination: p(290),
+    };
+    game.staff.order(&order).unwrap();
+    assert_eq!(game.staff.divisions()[0].path.len(), 290);
+    game.lead(1);
+    assert!(game.state.divisions[0].path.len() >= MAX_PATH - 1);
+    game.lead(289);
+    assert_eq!(game.state.divisions[0].location, p(290));
+    assert_eq!(game.staff.divisions()[0].assignment, Assignment::Idle);
+}

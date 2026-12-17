@@ -204,7 +204,37 @@ pub struct Pair {
     pub late_ticks: usize,
 }
 
+/// 각본마다 이번 틱의 명령: (계획을 고치는 것, 참모를 거치지 않는 것).
+pub fn play(
+    pair: &mut Pair,
+    map: &Map,
+    scripts: &mut [script::Script],
+) -> (Vec<(FactionId, Order)>, Vec<Command>) {
+    let (mut orders, mut works) = (Vec::new(), Vec::new());
+    for (f, script) in scripts.iter_mut().enumerate() {
+        // 진 진영은 명령하지 않는다.
+        if pair.state.factions[f].defeat.is_some() {
+            continue;
+        }
+        let faction = FactionId::from_index(f);
+        let given = script.orders(&pair.world, map, &pair.views[f], &mut pair.staffs[f]);
+        orders.extend(given.into_iter().map(|order| (faction, order)));
+        works.extend(script.works(&pair.world, &pair.views[f]));
+    }
+    (orders, works)
+}
+
 impl Pair {
+    /// 새로고침: 참모마다 기억을 바이트로 저장했다가 되읽고, 같은 뷰를 다시 본다.
+    pub fn reload(&mut self, map: &Map) {
+        for (index, staff) in self.staffs.iter_mut().enumerate() {
+            let saved = staff.save();
+            *staff = Staff::load(map.clone(), FactionId::from_index(index), &saved).unwrap();
+            assert_eq!(staff.save(), saved);
+            staff.observe(&self.views[index]);
+        }
+    }
+
     pub fn new(world: World, seed: u64, tracking: Tracking) -> Self {
         let world = comparable(world);
         let mut server = Engine::new(world.clone());

@@ -38,16 +38,7 @@ fn play(world: World, mood: Mood, seed: u64, ticks: u64, tracking: Tracking) -> 
         .collect();
     let mut difference = None;
     while pair.state.tick < ticks && !pair.is_over() {
-        let (mut orders, mut works) = (Vec::new(), Vec::new());
-        for (f, script) in scripts.iter_mut().enumerate() {
-            if pair.state.factions[f].defeat.is_some() {
-                continue;
-            }
-            let faction = FactionId::from_index(f);
-            let given = script.orders(&pair.world, &map, &pair.views[f], &mut pair.staffs[f]);
-            orders.extend(given.into_iter().map(|order| (faction, order)));
-            works.extend(script.works(&pair.world, &pair.views[f]));
-        }
+        let (orders, works) = common::play(&mut pair, &map, &mut scripts);
         if let Err(found) = pair.step(&orders, &works) {
             difference = Some(found);
             break;

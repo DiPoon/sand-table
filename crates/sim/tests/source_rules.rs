@@ -14,7 +14,7 @@
 //! 그래서 주석은 처음부터 없고, 문자열 안의 `"1.5"`나 `f64`는 문자열 토큰 하나일 뿐이다.
 //!
 //! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
-//! 가져오는 것까지 막지는 않는다. 그래서 `sim`과 `view`가 기대는 크레이트의 목록도 본다
+//! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`가 기대는 크레이트의 목록도 본다
 //! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
 //! (`cargo metadata`).
 
@@ -30,9 +30,9 @@ use proc_macro2::{TokenStream, TokenTree};
 use syn::Lit;
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
-const DETERMINISTIC: [&str; 5] = ["sim", "data", "view", "persist", "mapgen"];
+const DETERMINISTIC: [&str; 6] = ["sim", "data", "view", "persist", "mapgen", "staff"];
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
-const OTHERS: [&str; 3] = ["proto", "server", "tools"];
+const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 
@@ -212,11 +212,44 @@ fn dependencies(name: &str) -> Vec<String> {
     names
 }
 
-/// 브라우저에서도 돌 수 있는 두 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
+/// 브라우저에서도 돌 수 있는 세 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
 /// 때는 그 크레이트가 시계, 스레드, 운영체제의 난수, 해시맵의 순서에 기대지 않는지 보고 여기에
 /// 더한다.
 #[test]
 fn no_std_crates_depend_only_on_what_is_allowed() {
     assert_eq!(dependencies("sim"), ["sha2"]);
     assert_eq!(dependencies("view"), ["sim"]);
+    assert_eq!(dependencies("staff"), ["sim", "view"]);
+}
+
+/// 참모(`staff`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는 공개된 것만
+/// 옮겨 담는 `map.rs`에서만 쓴다. 거기서도 상대의 처음 배치는 건드리지 않는다.
+#[test]
+fn the_staff_names_nothing_but_the_view() {
+    const STATE: [&str; 6] = [
+        "State",
+        "Engine",
+        "ProvinceState",
+        "FactionState",
+        "Reach",
+        "StepResult",
+    ];
+    const SETUP: [&str; 4] = [
+        "initial_control",
+        "initial_divisions",
+        "initial_stock",
+        "armies",
+    ];
+    let mut files = Vec::new();
+    rust_files(&crates_dir().join("staff/src"), &mut files);
+    assert!(!files.is_empty());
+    for file in files {
+        let source = fs::read_to_string(&file).unwrap();
+        // 맨 끝의 검사(`mod tests`)는 세계를 만들어 쓴다.
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        let map = file.ends_with("map.rs");
+        let names = [&STATE[..], if map { &SETUP } else { &["World"] }].concat();
+        let found = forbidden(&file, source, &names);
+        assert!(found.is_empty(), "{}: {found:?}", file.display());
+    }
 }

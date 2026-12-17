@@ -1287,7 +1287,9 @@ name = "staff"
 version = "0.1.0"
 dependencies = [
  "data",
+ "prost",
  "proto",
+ "sha2",
  "sim",
  "view",
 ]
