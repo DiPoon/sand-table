@@ -86,6 +86,9 @@ impl Army {
     /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
     pub const MAX_CORPS: usize = 9;
 
+    /// 서버가 아직 번호를 붙이지 않은 새 군단. 다음 뷰에서 진짜 번호로 바뀐다.
+    pub(crate) const FOUNDING: ArmyId = ArmyId(u32::MAX);
+
     /// 야전군 번호의 시작. 서버가 군단에 붙이는 번호와 겹치지 않는다.
     const FIRST_FIELD: usize = 1 << 30;
 

@@ -37,6 +37,14 @@ pub(crate) struct Desk {
     pub founding: u32,
 }
 
+/// 새 뷰의 사단들에게서 알아낸 것. 사단의 칸 번호로 적는다.
+struct Followed {
+    /// 이번 틱에 싸우다가 무너져 후퇴하기 시작했다.
+    broken: Vec<usize>,
+    /// 참모가 준 길에 없는 칸으로 걸었다.
+    strayed: Vec<usize>,
+}
+
 /// 조직력이 최대 조직력의 몇 ‰인가(버림).
 pub(crate) fn org_permille(map: &Map, division: &Division) -> i64 {
     i64::from(division.org) * 1000 / i64::from(map.unit_type(division.unit_type).max_org)
@@ -86,7 +94,7 @@ impl Desk {
     ///
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
-    pub(crate) fn observe(&mut self, map: &Map, view: &View) {
+    pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
         self.tick = Some(view.tick);
         self.founding = 0;
         self.meet_corps(view);
@@ -100,8 +108,9 @@ impl Desk {
         if self.control.len() != control.len() {
             self.control.clone_from(&control);
         }
-        let broken = self.follow_divisions(view);
+        let Followed { broken, strayed } = self.follow_divisions(view);
         let before = core::mem::replace(&mut self.control, control);
+        self.redirect(map, pathfinder, strayed);
         self.take_ground(&before);
         self.break_off(&broken);
         if before != self.control {
@@ -129,11 +138,10 @@ impl Desk {
         }
     }
 
-    /// 아는 사단마다 새 모습을 옮겨 적고, 이번 틱에 싸우다가 무너진 사단의 칸 번호를 돌려준다.
-    /// 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로 둔다. 보이지 않는 사단은 잃은
-    /// 것이고, 병력을 0으로 적는다.
-    fn follow_divisions(&mut self, view: &View) -> Vec<usize> {
-        let mut broken = Vec::new();
+    /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
+    /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다.
+    fn follow_divisions(&mut self, view: &View) -> Followed {
+        let (mut broken, mut strayed) = (Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
             let seen = view.division(self.divisions[i].id);
             let Some((seen, own)) = seen.and_then(|seen| Some((seen, seen.own.as_ref()?))) else {
@@ -162,9 +170,15 @@ impl Desk {
                 d.progress = own.progress;
             }
             if moved {
-                // 지나온 칸까지 길에서 지운다. 아는 길을 벗어났으면 그 길은 없어진 것이다.
-                let passed = d.path.iter().position(|&p| p == d.location);
-                d.path.drain(..passed.map_or(d.path.len(), |n| n + 1));
+                // 지나온 칸까지 길에서 지운다.
+                if let Some(passed) = d.path.iter().position(|&p| p == d.location) {
+                    d.path.drain(..=passed);
+                } else if was_retreating {
+                    d.path.clear();
+                } else if !breaks {
+                    strayed.push(i);
+                    continue;
+                }
                 d.retreating = false;
                 if breaks {
                     d.progress = 0;
@@ -180,7 +194,37 @@ impl Desk {
                 d.path = own.path.iter().copied().collect();
             }
         }
-        broken
+        Followed { broken, strayed }
+    }
+
+    /// 참모가 준 길을 벗어난 사단에게 일을 다시 맡긴다. 새 길이 서버에 늦게 닿아 그사이에 옛 길로
+    /// 걸었거나, 오래된 기억으로 이어 하는 때다.
+    ///
+    /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 군단의 자리는 거두고 다시
+    /// 나눈다.
+    fn redirect(&mut self, map: &Map, pathfinder: &mut Pathfinder, strayed: Vec<usize>) {
+        let (control, faction) = (&self.control, Some(self.faction));
+        for i in strayed {
+            let d = &mut self.divisions[i];
+            let goal = d.path.back().copied();
+            d.path.clear();
+            match d.assignment {
+                Assignment::Manual => {
+                    let ours = |p: ProvinceId| control[p.index()] == faction;
+                    let path =
+                        goal.and_then(|to| pathfinder.find_direct(map, ours, d.location, to));
+                    d.path = path.unwrap_or_default();
+                    finish_orders(&mut self.armies, d);
+                }
+                Assignment::Withdraw => finish_orders(&mut self.armies, d),
+                // 집결은 배치할 때마다 길을 다시 본다. 나머지는 자리를 지워 다시 받게 한다.
+                Assignment::Idle | Assignment::Rally | Assignment::Recovering => {}
+                Assignment::Hold | Assignment::Occupy => {
+                    d.post = None;
+                    redeploy_corps(&mut self.armies, d);
+                }
+            }
+        }
     }
 
     /// 새로 차지한 칸에 있는 사단은 그 칸을 치라는 명령을 마쳤다.

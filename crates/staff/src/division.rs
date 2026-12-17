@@ -45,7 +45,7 @@ pub struct Division {
     pub progress: i64,
     /// 적 칸에 들어가 싸우고 있으면 떠나온 칸.
     pub entered_from: Option<ProvinceId>,
-    /// 속한 군단.
+    /// 속한 군단. 방금 만들게 한 군단이면 다음 뷰까지 쓰지 않는 번호다.
     pub corps: Option<ArmyId>,
     /// 참모가 걷게 하려는 길. 서버에 보낸 길은 이보다 짧을 수 있다([`crate::Staff::commands`]).
     pub path: VecDeque<ProvinceId>,

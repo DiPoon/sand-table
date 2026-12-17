@@ -108,8 +108,8 @@ impl Desk {
         Ok(())
     }
 
-    /// 사단들을 군단에 넣거나 뺀다. 새 군단의 번호는 서버가 붙이므로, 그때까지는 군단이 없는
-    /// 사단으로 둔다.
+    /// 사단들을 군단에 넣거나 뺀다. 새 군단의 번호는 서버가 붙이므로, 다음 뷰까지는 명령이 없는
+    /// 군단([`Army::FOUNDING`])에 있는 것으로 둔다.
     fn assign(&mut self, divisions: &[DivisionId], to: Membership) -> Result<(), Refusal> {
         let corps = match to {
             Membership::Independent => None,
@@ -119,7 +119,7 @@ impl Desk {
                 if corps.saturating_add(founding) >= Army::MAX_CORPS {
                     return Err(Refusal::CorpsFull);
                 }
-                None
+                Some(Army::FOUNDING)
             }
             Membership::Corps(id) => {
                 if self.armies[self.own(id)?].field {

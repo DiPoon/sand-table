@@ -312,6 +312,31 @@ fn only_living_divisions_of_the_faction_are_moved() {
     assert_eq!(into_field, [Refusal::InvalidFormation]);
 }
 
+/// 새 군단으로 옮긴 사단에게 같은 틱에 하던 쪽으로 가라고 하면 걷던 걸음이 이어진다. 번호를 아직
+/// 모르는 군단이어도 있는 군단으로 옮길 때와 같다.
+#[test]
+fn a_division_founding_a_corps_keeps_its_step() {
+    for to in [Membership::New, Membership::Corps(B)] {
+        let mut g = Game::new(line(&[(0, 0)]));
+        let army_to = |destination| Order::MoveArmy {
+            army: A,
+            destination,
+        };
+        g.step(&[army_to(p(3))]);
+        for _ in 0..3 {
+            g.step(&[]);
+        }
+        let walked = g.d(1).progress;
+        assert!(walked > 0);
+        let order = Order::Move {
+            division: DivisionId(1),
+            destination: p(2),
+        };
+        g.step(&[assign(&[1], to), order]);
+        assert!(g.d(1).progress > walked, "{to:?}");
+    }
+}
+
 /// 같은 틱에 먼저 접수한 명령 위에서 검증한다: 멈춘 동안에도 열 번째 군단은 바로 거부된다.
 #[test]
 fn pending_corps_count_toward_the_limit() {

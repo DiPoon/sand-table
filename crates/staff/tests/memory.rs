@@ -12,8 +12,8 @@ use common::worlds::{self, Dice};
 use common::{comparable, map_of};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{
-    Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, ProvinceId, RejectReason, State,
-    World,
+    ArmyId, Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, ProvinceId,
+    RejectReason, State, World,
 };
 use staff::{Assignment, Order, Staff, Task};
 use view::View;
@@ -180,7 +180,129 @@ fn a_damaged_memory_never_brings_the_staff_down() {
     assert!(read > 500, "{read}");
 }
 
-/// 뷰를 몇 틱씩 건너뛰고 명령이 늦게 닿아도 멈추지 않고, 서버가 거부한 명령은 새 뷰에서 다시 낸다.
+/// 명령이 몇 틱 늦게 닿는 접속. 낸 순서대로 닿고, 그사이 걸어가 버린 사단의 명령은 서버가 거부한다.
+struct Slow {
+    game: Match,
+    delay: usize,
+    underway: std::collections::VecDeque<Vec<sim::Order>>,
+    refused: usize,
+}
+
+impl Slow {
+    /// 12 × 5 격자의 왼쪽 반에 사단 셋의 군단 하나. 오른쪽에는 아무도 없다.
+    fn new(delay: usize) -> Self {
+        let mut world = grid(12, 5, 2, 0);
+        let corps = add_army(&mut world, 0, "A");
+        for at in [12, 24, 36] {
+            add_division(&mut world, 0, at, Some(corps));
+        }
+        Self {
+            game: Match::new(world),
+            delay,
+            underway: vec![Vec::new(); delay].into(),
+            refused: 0,
+        }
+    }
+
+    fn order(&mut self, orders: &[Order]) {
+        for order in orders {
+            self.game.staff.order(order).unwrap();
+        }
+    }
+
+    fn lead(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.underway.push_back(self.game.staff.commands());
+            let arrived = self.underway.pop_front().unwrap();
+            self.refused += self.game.step(arrived).len();
+            self.game.look();
+        }
+    }
+
+    fn to_front(&mut self) {
+        let army = ArmyId(1);
+        let order_id = self.game.staff.armies().next().unwrap().last_order_id + 1;
+        self.order(&[
+            Order::Cancel { army },
+            Order::Queue {
+                army,
+                order_id,
+                task: Task::Front(p(5)),
+            },
+            Order::Start { army },
+        ]);
+    }
+
+    /// 모두 맡은 자리에 서 있다.
+    fn in_place(&mut self) -> bool {
+        let divisions = self.game.staff.divisions();
+        divisions.iter().all(|d| {
+            d.assignment == Assignment::Hold && d.post == Some(d.location) && d.path.is_empty()
+        })
+    }
+}
+
+/// 걷던 사단의 방향을 어느 틱에 바꾸고 명령이 얼마나 늦게 닿든, 군단은 전선의 자리에, 우클릭한 사단은
+/// 그 목적지에 선다.
+#[test]
+fn late_orders_still_get_the_divisions_there() {
+    let mut refused = 0;
+    for delay in 0..=3 {
+        for turn in 0..=24 {
+            let mut slow = Slow::new(delay);
+            slow.order(&[Order::MoveArmy {
+                army: ArmyId(1),
+                destination: p(48),
+            }]);
+            slow.lead(turn);
+            slow.to_front();
+            slow.lead(150);
+            assert!(slow.in_place(), "delay {delay}, turned at {turn}");
+            refused += slow.refused;
+
+            let mut slow = Slow::new(delay);
+            let go = |to| Order::Move {
+                division: DivisionId(2),
+                destination: p(to),
+            };
+            slow.order(&[go(29)]);
+            slow.lead(turn);
+            slow.order(&[go(48)]);
+            slow.lead(120);
+            let at = slow.game.state.divisions[1].location;
+            assert_eq!(at, p(48), "delay {delay}, turned at {turn}");
+            refused += slow.refused;
+        }
+    }
+    assert!(
+        refused > 20,
+        "늦은 명령이 거부되는 일이 있어야 한다: {refused}"
+    );
+}
+
+/// 오래된 기억으로 이어 해도 사단이 엉뚱한 곳에 서 있지 않는다.
+#[test]
+fn an_old_memory_sends_the_divisions_to_their_posts_again() {
+    let mut slow = Slow::new(0);
+    slow.to_front();
+    slow.lead(12);
+    let memory = slow.game.staff.save();
+    let army = ArmyId(1);
+    slow.order(&[
+        Order::Cancel { army },
+        Order::MoveArmy {
+            army,
+            destination: p(48),
+        },
+    ]);
+    slow.lead(15);
+    slow.game.staff = Staff::load(map_of(slow.game.engine.world()), us(), &memory).unwrap();
+    slow.game.look();
+    slow.lead(150);
+    assert!(slow.in_place());
+}
+
+/// 뷰를 몇 틱씩 건너뛰고 명령이 저마다 다르게 늦어도, 싸우는 판에서 멈추거나 상태를 망가뜨리지 않는다.
 #[test]
 fn missed_ticks_and_late_orders_are_survived() {
     for seed in 0..12 {

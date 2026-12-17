@@ -63,7 +63,7 @@ impl Staff {
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
-            self.desk.observe(&self.map, view);
+            self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
         self.marching = view
             .divisions

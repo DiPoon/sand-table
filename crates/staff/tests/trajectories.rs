@@ -131,10 +131,13 @@ fn record(name: &str, mood: Mood, seed: u64, ticks: u64) -> String {
     text
 }
 
-/// 기록한 계획을 참모에게 주고, 틱마다의 상태가 기록과 같은지 본다.
-fn replay(file: &str, text: &str) {
+/// 기록한 명령을 참모에게 주고 판을 다시 돌린다. 틱마다의 값만 새로 적은 기록을 돌려준다.
+fn replay(file: &str, text: &str) -> String {
+    let mut out = String::new();
     let mut lines = text.lines();
-    let head: Vec<_> = lines.next().unwrap().split(' ').collect();
+    let head = lines.next().unwrap();
+    writeln!(out, "{head}").unwrap();
+    let head: Vec<_> = head.split(' ').collect();
     let ["match", name, seed, _] = head[..] else {
         panic!("{file}: {head:?}")
     };
@@ -174,7 +177,7 @@ fn replay(file: &str, text: &str) {
                     order: order_from_message(&message).unwrap(),
                 });
             }
-            ["t", tick, want] => {
+            ["t", tick, _] => {
                 for (staff, &faction) in staffs.iter_mut().zip(&factions) {
                     let given = staff.commands().into_iter();
                     commands.extend(given.map(|order| Command { faction, order }));
@@ -182,11 +185,22 @@ fn replay(file: &str, text: &str) {
                 engine.step(&mut state, &commands);
                 commands.clear();
                 look(&state, &mut staffs);
-                assert_eq!(digest(&state), want, "{file}: tick {tick}");
+                writeln!(out, "t {tick} {}", digest(&state)).unwrap();
+                if state.is_over(&world) {
+                    break;
+                }
+                continue;
             }
             _ => panic!("{file}: {line}"),
         }
+        writeln!(out, "{line}").unwrap();
     }
+    out
+}
+
+fn read(file: &str) -> String {
+    let text = fs::read_to_string(dir().join(file));
+    text.unwrap_or_else(|e| panic!("{file}: {e}. Write it with: {REGENERATE}"))
 }
 
 #[test]
@@ -195,19 +209,33 @@ fn the_staff_plays_the_recorded_matches_again() {
         for (name, mood, seed, _) in MATCHES {
             scope.spawn(move || {
                 let file = file(name, mood, seed);
-                let text = fs::read_to_string(dir().join(&file))
-                    .unwrap_or_else(|e| panic!("{file}: {e}. Write it with: {REGENERATE}"));
-                replay(&file, &text);
+                let text = read(&file);
+                let now = replay(&file, &text);
+                let different = text.lines().zip(now.lines()).find(|(a, b)| a != b);
+                assert_eq!(different, None, "{file}");
+                assert_eq!(text, now, "{file}");
             });
         }
     });
     assert_eq!(fs::read_dir(dir()).unwrap().count(), MATCHES.len());
 }
 
-/// 기록을 다시 쓴다. 규칙을 일부러 바꾸는 날에만 `make reference`로 부른다.
+/// 틱마다의 값을 참모의 판에서 다시 쓴다. 명령은 그대로 둔다. 전투나 경제의 규칙을 일부러 바꾸는
+/// 날에만 `make reference`로 부른다. 참모만 고쳤을 때는 부르지 않는다: 그때 달라지는 것이 이 기록이
+/// 잡으려는 것이다.
 #[test]
 #[ignore = "writes testdata/reference/staff: run it with `make reference`"]
 fn write_reference_staff() {
+    for (name, mood, seed, _) in MATCHES {
+        let file = file(name, mood, seed);
+        fs::write(dir().join(&file), replay(&file, &read(&file))).unwrap();
+    }
+}
+
+/// 서버의 작전이 낸 판을 처음 기록한다. 서버의 계산을 지울 때 함께 지운다.
+#[test]
+#[ignore = "records the matches of the server's operations again"]
+fn record_the_matches_of_the_server() {
     fs::create_dir_all(dir()).unwrap();
     for (name, mood, seed, ticks) in MATCHES {
         let text = record(name, mood, seed, ticks);

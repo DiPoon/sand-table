@@ -356,8 +356,20 @@ impl Pair {
     /// 참모의 계획이 서버의 작전 상태와 같은가.
     fn different_plan(&self, faction: FactionId, staff: &Staff) -> Option<String> {
         let (armies, divisions) = staff.observed();
+        let theirs = self.server_state.divisions.iter();
+        let theirs = theirs.filter(|d| d.faction == faction).map(|d| d.id);
+        if !theirs.eq(divisions.iter().map(|d| d.id)) {
+            return Some(format!("{faction:?}: not the same divisions"));
+        }
+        let living = self.server_state.armies.iter();
+        let living = living.filter(|a| a.faction == faction && !a.dissolved);
+        if living.count() != armies.iter().filter(|a| !a.dissolved).count() {
+            return Some(format!("{faction:?}: not the same number of armies"));
+        }
         for d in divisions {
-            let s = self.server_state.division(d.id)?;
+            let Some(s) = self.server_state.division(d.id) else {
+                return Some(format!("{faction:?} {:?} is the staff's alone", d.id));
+            };
             if d.retreating {
                 continue;
             }
@@ -376,9 +388,10 @@ impl Pair {
             }
         }
         for a in armies {
-            let s = self
-                .server_state
-                .army(engine_army(&self.world, faction, a.id))?;
+            let id = engine_army(&self.world, faction, a.id);
+            let Some(s) = self.server_state.army(id) else {
+                return Some(format!("{faction:?} {:?} is the staff's alone", a.id));
+            };
             let queue: Vec<_> = s.queue.iter().map(mission).collect();
             if s.dissolved != a.dissolved {
                 return Some(format!("{:?} dissolved", a.id));
