@@ -1,6 +1,7 @@
 //! 처음 군단. 표가 정한 수만큼, 마주 보는 나라와의 국경을 나눠 선다.
 
 use crate::GenerateError;
+use crate::choose::first_max_by_key;
 use crate::earth::files::{GeoError, Geography};
 use crate::graph::components;
 use crate::map::{Army, Division, Map, Unit};
@@ -19,7 +20,7 @@ const LINE: [Unit; 7] = [
 /// 나라마다 군단을 놓는다. 군단은 보병 여섯과 돌파 하나가 국경에 서고, 기갑 하나가 그 뒤에 선다.
 pub(crate) fn corps(
     geo: &Geography,
-    city_cells: &[usize],
+    city_cells: &[Option<usize>],
     map: &mut Map,
 ) -> Result<(), GenerateError> {
     let near: Vec<Vec<usize>> = (0..map.provinces.len())
@@ -35,17 +36,22 @@ pub(crate) fn corps(
             let facing = facing.expect("읽을 때 확인한 나라");
             let city = border.near.as_ref().unwrap_or(&setup.capital);
             let city = (geo.cities.iter()).position(|c| &c.key == city);
-            let city = city_cells[city.expect("읽을 때 확인한 도시")];
+            let city = city_cells[city.expect("읽을 때 확인한 도시")]
+                .expect("시설이 있는 도시에는 칸이 있다(settle.rs)");
             let piece = (pieces.iter().find(|piece| piece.contains(&city)))
                 .expect("시설이 있는 도시는 제 나라의 땅에 있다");
-            let front = front(map, piece, facing);
-            if front.is_empty() {
+            let fronts = fronts(&near, map, piece, facing);
+            if fronts.is_empty() {
                 let text = format!("{} and {other} share no border", setup.id);
                 return Err(GeoError::Setup(text).into());
             }
-            let slots = count * LINE.len();
-            let line_cells = deepen(map, f, front.clone(), slots);
-            for k in 0..count {
+            // 국경의 조각과, 그 조각에 서는 군단 가운데 몇 번째인가.
+            let shares = share(&fronts, count);
+            let posts = (fronts.iter().zip(&shares))
+                .flat_map(|(front, &share)| (0..share).map(move |k| (front, share, k)));
+            for (front, count, k) in posts {
+                let slots = count * LINE.len();
+                let line_cells = deepen(map, f, front.clone(), slots);
                 nth += 1;
                 let army = map.armies.len();
                 map.armies.push(Army {
@@ -60,7 +66,7 @@ pub(crate) fn corps(
                     .iter()
                     .enumerate()
                     .map(|(n, &unit)| (unit, place(k * LINE.len() + n)));
-                let behind = (Unit::Armor, behind(map, f, &front, middle));
+                let behind = (Unit::Armor, behind(map, f, front, middle));
                 for (unit, at) in line.chain([behind]).collect::<Vec<_>>() {
                     let (number, kind) = match unit {
                         Unit::Infantry => (&mut counts[0], "보병사단"),
@@ -82,14 +88,41 @@ pub(crate) fn corps(
     Ok(())
 }
 
-/// 땅덩어리 `piece`의 칸 가운데 나라 `facing`과 맞닿은 것들. 국경을 따라 선 차례다.
-fn front(map: &Map, piece: &[usize], facing: usize) -> Vec<usize> {
-    let touches = |p: usize| (map.neighbours(p)).any(|(_, n)| map.faction_of(n) == Some(facing));
+/// 땅덩어리 `piece`의 칸 가운데 나라 `facing`과 맞닿은 것들. 이어진 조각마다 국경을 따라 선 차례다.
+/// 한 칸 건너에서 이어지는 조각은 하나로 친다.
+fn fronts(near: &[Vec<usize>], map: &Map, piece: &[usize], facing: usize) -> Vec<Vec<usize>> {
+    let touches = |p: usize| near[p].iter().any(|&n| map.faction_of(n) == Some(facing));
     let mut border: Vec<usize> = piece.iter().copied().filter(|&p| touches(p)).collect();
     border.sort_unstable();
-    sim::line_up(&border, |p| {
-        map.neighbours(p).map(|(_, n)| n).collect::<Vec<_>>()
-    })
+    let home = map.faction_of(piece[0]);
+    let inside = |p: usize| border.binary_search(&p).is_ok();
+    // 국경의 칸마다, 곧바로나 제 나라의 칸 하나를 건너 이어지는 국경의 칸들.
+    let mut linked = vec![Vec::new(); near.len()];
+    for &p in &border {
+        for &n in near[p].iter().filter(|&&n| map.faction_of(n) == home) {
+            linked[p].extend(std::iter::once(n).chain(near[n].iter().copied()));
+        }
+    }
+    components(&linked, inside)
+        .into_iter()
+        .map(|mut cells| {
+            cells.sort_unstable();
+            sim::line_up(&cells, |p| near[p].iter().copied())
+        })
+        .collect()
+}
+
+/// 군단 `count`개를 조각에 나눈다: 하나씩, 군단마다의 길이가 가장 길게 남는 조각에(같으면 앞의 것).
+/// 그래서 군단 하나가 멀리 떨어진 두 조각에 나뉘어 서지 않는다.
+fn share(fronts: &[Vec<usize>], count: usize) -> Vec<usize> {
+    let mut shares = vec![0; fronts.len()];
+    for _ in 0..count {
+        // 길이 ÷ (군단 + 1)끼리 견준다. 분수가 정확하도록 큰 수를 곱해 둔다.
+        let left = |k: usize| fronts[k].len() * 1_000 / (shares[k] + 1);
+        let longest = first_max_by_key(0..fronts.len(), left).expect("조각이 있다");
+        shares[longest] += 1;
+    }
+    shares
 }
 
 /// 해협처럼 국경이 짧아 한 칸에 셋보다 많이 서게 되면, 그 뒤의 칸들을 한 줄씩 더한다.

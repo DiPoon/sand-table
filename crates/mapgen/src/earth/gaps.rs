@@ -17,8 +17,9 @@ use crate::geometry::{Point, SUBUNITS};
 const WEDGE_GAP: i64 = 4;
 /// 이만큼(픽셀)보다 큰 땅덩어리의 좁은 목은 끊어지지 않게 한다. 20,000km²이다.
 const BROAD: usize = 200;
-/// 바다의 번호(`region.pgm`).
+/// 바다와 호수의 번호(`region.pgm`).
 const SEA: u16 = 0;
+const LAKE: u16 = 1;
 
 /// 지금까지 놓은 자리와 그것으로 나눈 칸.
 pub(crate) struct Layout<'a> {
@@ -31,14 +32,16 @@ pub(crate) struct Layout<'a> {
     pub cells: &'a Cells,
     /// 픽셀마다 그것을 덮는 칸.
     pub owner: &'a [usize],
+    /// 해협의 한가운데를 지나는 픽셀들. 격자에서는 땅으로 이어져 보여도 물이다.
+    pub channel: &'a BTreeSet<usize>,
 }
 
 /// 칸을 떼어 놓거나 이으려고 할 일.
 pub(crate) struct Wedges {
     /// 끼울 자리와, 그것이 땅의 자리인가.
     pub added: Vec<(Point, bool)>,
-    /// 물을 끼울 틈이 없는 짝마다 나중에 놓은 자리.
-    pub crowded: BTreeSet<usize>,
+    /// 떼어 놓아야 하는데 물을 끼울 틈이 없는 육지 칸의 짝.
+    pub crowded: Vec<(usize, usize)>,
 }
 
 impl Layout<'_> {
@@ -60,7 +63,7 @@ impl Layout<'_> {
         }
         let room = (self.geo.setup.scale.map / WEDGE_GAP).pow(2);
         let mut added: Vec<(Point, bool)> = Vec::new();
-        let mut crowded = BTreeSet::new();
+        let mut crowded = Vec::new();
         for (&(a, b), &door) in &doors {
             if self.dry[a] != self.dry[b]
                 || (self.straits.iter()).any(|&(p, q)| (p, q) == (a, b) || (q, p) == (a, b))
@@ -71,7 +74,7 @@ impl Layout<'_> {
             let land = self.dry[a];
             let fits = |i: usize| {
                 if land {
-                    self.geo.region.values[i] == SEA
+                    self.geo.region.values[i] == SEA || self.channel.contains(&i)
                 } else {
                     broad[i]
                 }
@@ -84,14 +87,9 @@ impl Layout<'_> {
                         added.push((p, !land));
                     }
                 }
-                // 좁은 호수와, 한 땅덩어리 안의 좁은 만은 큰 강처럼 건넌다. 너무 좁은 땅은 끊어진
-                // 채로 둔다. 서로 다른 땅덩어리는 반드시 떨어져야 한다.
-                None => {
-                    let ends = [a, b].map(|s| self.lens.pixel_at(grid, self.sites[s]));
-                    if land && !joined(grid, ends, |i| grid.values[i] >= HALF) {
-                        crowded.insert(b);
-                    }
-                }
+                // 너무 좁은 땅은 끊어진 채로 둔다.
+                None if land => crowded.push((a, b)),
+                None => {}
             }
         }
         Wedges { added, crowded }
@@ -99,16 +97,42 @@ impl Layout<'_> {
 
     /// 같은 종류의 두 칸이 실제로 이어져 있는가: 두 자리에서 맞닿은 변의 가운데(`door`)로 곧게 가는
     /// 길이 모두 같은 종류(땅이나 물)이거나, 두 칸이 덮는 픽셀 안에서 이어져 있다. 격자에서 이어져
-    /// 보이는 좁은 물(10km 안쪽)은 땅으로 친다.
+    /// 보이는 좁은 물(10km 안쪽)은 땅으로 치되 해협은 아니다. 육지 사이의 호수는 건널 수 있다: 큰
+    /// 호수에는 물의 칸이 따로 있어, 여기까지 오는 것은 큰 강만 한 저수지다.
     fn meets(&self, a: usize, b: usize, door: [i64; 2]) -> bool {
         let (grid, land) = (&self.geo.land, self.dry[a]);
-        let straight = |s: usize| even_path(self.lens, grid, land, self.sites[s], door);
+        let straight = |s: usize| self.even_path(land, self.sites[s], door);
         if straight(a) && straight(b) {
             return true;
         }
         let ends = [a, b].map(|s| self.lens.pixel_at(grid, self.sites[s]));
         joined(grid, ends, |i| {
-            (self.owner[i] == a || self.owner[i] == b) && (grid.values[i] >= HALF) == land
+            let ours = self.owner[i] == a || self.owner[i] == b;
+            let like = if land {
+                let lake = self.geo.region.values[i] == LAKE;
+                (grid.values[i] >= HALF || lake) && !self.channel.contains(&i)
+            } else {
+                grid.values[i] < HALF
+            };
+            ours && like
+        })
+    }
+
+    /// 자리 `from`에서 눈금의 자리 `to`까지 곧은 길이 모두 땅(`dry`가 거짓이면 물)인가.
+    fn even_path(&self, dry: bool, from: Point, to: [i64; 2]) -> bool {
+        const STEPS: i64 = 32;
+        let land = &self.geo.land;
+        let from = [from.x * SUBUNITS, from.y * SUBUNITS];
+        (1..=STEPS).all(|n| {
+            let at = [0, 1].map(|k| from[k] + (to[k] - from[k]) * n / STEPS);
+            let pixel = self.lens.pixel_at(
+                land,
+                Point {
+                    x: at[0] / SUBUNITS,
+                    y: at[1] / SUBUNITS,
+                },
+            );
+            self.lens.is_land(land, at) == dry && !(dry && self.channel.contains(&pixel))
         })
     }
 
@@ -152,16 +176,6 @@ fn doors(geometry: &MapGeometry) -> BTreeMap<(usize, usize), [i64; 2]> {
         }
     }
     out
-}
-
-/// 자리 `from`에서 눈금의 자리 `to`까지 곧은 길이 모두 땅(`dry`가 거짓이면 물)인가.
-fn even_path(lens: Lens, land: &Grid, dry: bool, from: Point, to: [i64; 2]) -> bool {
-    const STEPS: i64 = 32;
-    let from = [from.x * SUBUNITS, from.y * SUBUNITS];
-    (1..=STEPS).all(|n| {
-        let at = [0, 1].map(|k| from[k] + (to[k] - from[k]) * n / STEPS);
-        lens.is_land(land, at) == dry
-    })
 }
 
 /// 두 픽셀이 `inside`인 픽셀만 밟아 이어지는가. 두 끝은 늘 밟을 수 있다.

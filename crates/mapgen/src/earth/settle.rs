@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::GenerateError;
 use crate::earth::files::{GeoError, Geography};
+use crate::earth::place::bodies;
 use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::Point;
 use crate::graph::{Graph, components};
@@ -31,7 +32,7 @@ pub(crate) fn settle(
     owner: &[usize],
     straits: &[(usize, usize)],
     map: &mut Map,
-) -> Result<Vec<usize>, GenerateError> {
+) -> Result<Vec<Option<usize>>, GenerateError> {
     let city_cells = city_cells(geo, owner, map);
     // 해협의 칸은 표가 정한 이름이다.
     let strait_names: BTreeMap<usize, &String> = (geo.setup.straits.iter().zip(straits))
@@ -40,7 +41,8 @@ pub(crate) fn settle(
     let country = countries(geo, owner, map);
     name_provinces(geo, &city_cells, &strait_names, &country, map);
     // 나라가 가진 큰 도시에는 사람의 수에 따라 승점이 있다. 수도의 것은 아래에서 덮어쓴다.
-    for (city, &cell) in geo.cities.iter().zip(&city_cells).rev() {
+    for (city, cell) in geo.cities.iter().zip(&city_cells).rev() {
+        let Some(cell) = *cell else { continue };
         let worth = (CITY_VICTORY_POINTS.iter()).find(|&&(people, _)| city.people >= people);
         if let Some(&(_, points)) = worth.filter(|_| country[cell].is_some()) {
             map.provinces[cell].victory_points = points;
@@ -51,12 +53,10 @@ pub(crate) fn settle(
         let cell = |name: &String| {
             let at = geo.cities.iter().position(|c| &c.key == name);
             let cell = city_cells[at.expect("읽을 때 확인한 도시")];
-            if country[cell] == Some(f) {
-                Ok(cell)
-            } else {
-                let text = format!("{name} is not on the land of {}", setup.id);
-                Err(GeoError::Setup(text))
-            }
+            cell.filter(|&cell| country[cell] == Some(f))
+                .ok_or_else(|| {
+                    GeoError::Setup(format!("{name} is not on the land of {}", setup.id))
+                })
         };
         let capital = cell(&setup.capital)?;
         // 주의 씨앗: 수도와, 시설이 있는 도시들.
@@ -89,19 +89,43 @@ pub(crate) fn settle(
     Ok(city_cells)
 }
 
-/// 도시마다 그 도시가 든 칸. 바닷가의 도시가 물의 칸에 들면 가장 가까운 육지 칸이다.
-fn city_cells(geo: &Geography, owner: &[usize], map: &Map) -> Vec<usize> {
+/// 도시마다 그 도시가 든 육지 칸. 바닷가의 도시가 물의 칸에 들면 같은 땅덩어리의 가장 가까운 칸이다.
+/// 칸이 없는 작은 섬의 도시는 어디에도 들지 않는다(로도스가 본토의 칸이 되지 않는다).
+fn city_cells(geo: &Geography, owner: &[usize], map: &Map) -> Vec<Option<usize>> {
     let lens = Lens::of(geo);
-    let land: Vec<usize> = map.land_provinces().collect();
+    let grid = &geo.land;
+    // 픽셀마다 속한 땅덩어리.
+    let mut body = vec![None; grid.values.len()];
+    for (k, pixels) in (bodies(geo, 1, |i| grid.values[i] >= HALF).iter()).enumerate() {
+        for &i in pixels {
+            body[i] = Some(k);
+        }
+    }
+    // 자리 `at`의 땅덩어리. 바닷가라 물의 픽셀에 들면 두 걸음 안의 것을 본다.
+    let body_at = |at: Point| {
+        let mut around = vec![lens.pixel_at(grid, at)];
+        for _ in 0..2 {
+            let next: Vec<usize> = around.iter().flat_map(|&i| grid.beside(i)).collect();
+            around.extend(next);
+        }
+        around.into_iter().find_map(|i| body[i])
+    };
+    let land: Vec<(usize, Option<usize>)> = (map.land_provinces())
+        .map(|p| (p, body_at(map.provinces[p].at)))
+        .collect();
+    let body_of: BTreeMap<usize, Option<usize>> = land.iter().copied().collect();
     (geo.cities.iter())
         .map(|city| {
             let at = lens.scale.to_map(city.at);
-            let cell = owner[lens.pixel_at(&geo.land, at)];
-            if map.provinces[cell].terrain.is_land() {
-                return cell;
+            let home = body_at(at);
+            let cell = owner[lens.pixel_at(grid, at)];
+            if home.is_some() && body_of.get(&cell) == Some(&home) {
+                return Some(cell);
             }
-            let from = |&p: &usize| (map.provinces[p].at.distance_squared(at), p);
-            land.iter().copied().min_by_key(from).expect("육지가 있다")
+            (land.iter())
+                .filter(|&&(_, body)| home.is_some() && body == home)
+                .map(|&(p, _)| p)
+                .min_by_key(|&p| (map.provinces[p].at.distance_squared(at), p))
         })
         .collect()
 }
@@ -110,18 +134,29 @@ fn city_cells(geo: &Geography, owner: &[usize], map: &Map) -> Vec<usize> {
 /// 붙인다(`민스크 북동`). 호수는 자료의 이름이고, 바다에는 이름이 없다.
 fn name_provinces(
     geo: &Geography,
-    city_cells: &[usize],
+    city_cells: &[Option<usize>],
     strait_names: &BTreeMap<usize, &String>,
     country: &[Option<usize>],
     map: &mut Map,
 ) {
     let scale = geo.setup.scale;
     // 도시는 사람이 많은 순이라, 먼저 나온 것이 칸의 이름이 된다.
-    let mut called: BTreeMap<usize, &String> = strait_names.clone();
-    for (city, &cell) in geo.cities.iter().zip(city_cells) {
-        called.entry(cell).or_insert(geo.shown(&city.name));
+    let mut called: BTreeMap<usize, String> = (strait_names.iter())
+        .map(|(&cell, &name)| (cell, name.clone()))
+        .collect();
+    let mut taken: BTreeSet<String> = called.values().cloned().collect();
+    for (city, cell) in geo.cities.iter().zip(city_cells) {
+        let Some(cell) = cell.filter(|cell| !called.contains_key(cell)) else {
+            continue;
+        };
+        let mut name = geo.shown(&city.name).clone();
+        if taken.contains(&name) {
+            // 같은 이름의 더 큰 도시가 있다: `트리폴리(북부주)`.
+            name = format!("{name}({})", division(geo, city.at));
+        }
+        taken.insert(name.clone());
+        called.insert(cell, name);
     }
-    let mut taken: BTreeSet<String> = called.values().map(|&name| name.clone()).collect();
     for p in 0..map.provinces.len() {
         let at = map.provinces[p].at;
         let name = match map.provinces[p].terrain {
@@ -136,7 +171,7 @@ fn name_provinces(
                 })
                 .map_or_else(String::new, |lake| geo.shown(&lake.0).clone()),
             _ => match called.get(&p) {
-                Some(&name) => name.clone(),
+                Some(name) => name.clone(),
                 None => {
                     let nearest = (called.iter())
                         .min_by_key(|&(&cell, _)| {
@@ -160,6 +195,13 @@ fn name_provinces(
         taken.insert(name.clone());
         map.provinces[p].name = name;
     }
+}
+
+/// 실제 km의 자리 `at`이 든 행정구역의 이름.
+fn division(geo: &Geography, at: Point) -> &str {
+    let pixel = Lens::of(geo).pixel_at(&geo.region, geo.setup.scale.to_map(at));
+    let region = usize::from(geo.region.values[pixel]);
+    (region.checked_sub(2)).map_or("", |r| geo.frame.regions[r].2.as_str())
 }
 
 /// `from`에서 본 `to`의 방향. 지도의 위가 북쪽이다.

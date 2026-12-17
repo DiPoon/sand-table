@@ -1,6 +1,8 @@
 //! 칸의 자리. 땅의 자리는 땅에, 물의 자리는 물에 놓는다. 그러면 이웃한 두 자리 사이를 해안이
 //! 반드시 지나므로, 나중에 그 경계를 해안에 맞출 수 있다(`coast.rs`).
 
+use std::collections::BTreeSet;
+
 use sim::SplitMix64;
 
 use crate::GenerateError;
@@ -36,8 +38,10 @@ const ISLAND: usize = 30;
 const LAKE: usize = 20;
 /// 땅에서 이만큼(픽셀)보다 멀면 먼바다다. 120km이다.
 const OFFSHORE: usize = 12;
+/// 해협의 물길을 한쪽으로 내는 가장 먼 걸음. 64가 두 자리 사이의 거리다.
+const CHANNEL: i64 = 96;
 /// 물을 사이에 둔 두 육지 칸을 떼어 놓는 일을 되풀이하는 한도.
-const ROUNDS: usize = 40;
+const ROUNDS: usize = 80;
 
 /// 자리를 놓고 칸을 나눈다.
 pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, GenerateError> {
@@ -54,24 +58,26 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         dry: Vec::new(),
         straits: Vec::new(),
         narrows: Vec::new(),
+        channel: BTreeSet::new(),
     };
     scatter.straits()?;
     scatter.cities();
     scatter.bodies();
+    let fixed = scatter.dry.len();
     scatter.fill(rng);
     let Scatter {
         sampler,
         mut dry,
         straits,
         narrows,
+        channel,
         ..
     } = scatter;
     let mut sites = sampler.points;
 
     // 물을 사이에 둔 땅을 떼어 놓고 좁은 땅을 이을 때까지, 자리를 끼우고 다시 나눈다(`gaps.rs`).
     let spacing = u32::try_from(spacing).expect("읽을 때 양수인지 보았다");
-    let scattered = sites.len();
-    // 끼웠다가 뺀 땅의 자리. 다른 섬과 너무 가까운 곳이라 다시 끼우지 않는다.
+    // 끼웠다가 뺀 땅의 자리. 물 건너와 너무 가까운 곳이라 다시 끼우지 않는다.
     let mut given_up: Vec<Point> = Vec::new();
     for _ in 0..ROUNDS {
         let triangulation = triangulate(&sites)?;
@@ -86,21 +92,23 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
             narrows: &narrows,
             cells: &cells,
             owner: &owner,
+            channel: &channel,
         };
         let Wedges { mut added, crowded } = layout.wedges();
         added.retain(|&(p, land)| !land || !given_up.contains(&p));
-        if let Some(&s) = crowded.iter().next_back() {
-            if s < scattered {
-                return Err(GenerateError::Geometry(format!(
-                    "no room for water next to {:?}; try another --seed",
-                    sites[s]
-                )));
-            }
+        // 물을 끼울 틈이 없으면 나중에 놓은 자리를 뺀다. 해협과 도시와 섬의 자리는 남긴다.
+        let crowded: BTreeSet<usize> = crowded.into_iter().map(|(a, b)| a.max(b)).collect();
+        if let Some(&s) = crowded.iter().find(|&&s| s < fixed) {
+            return Err(GenerateError::Geometry(format!(
+                "no room for water next to {:?}; try another --seed",
+                sites[s]
+            )));
+        }
+        for &s in crowded.iter().rev() {
             given_up.push(sites.remove(s));
             dry.remove(s);
-            continue;
         }
-        if added.is_empty() {
+        if added.is_empty() && crowded.is_empty() {
             return Ok(Places {
                 width: corner.x,
                 height: corner.y,
@@ -142,6 +150,8 @@ struct Scatter<'a> {
     dry: Vec<bool>,
     straits: Vec<(usize, usize)>,
     narrows: Vec<Narrow>,
+    /// 해협의 한가운데를 지나는 픽셀들.
+    channel: BTreeSet<usize>,
 }
 
 impl Scatter<'_> {
@@ -177,6 +187,7 @@ impl Scatter<'_> {
             }
             let [a, b] = ends;
             let (p, q) = (self.sampler.points[a], self.sampler.points[b]);
+            self.cut_channel(p, q);
             self.straits.push((a, b));
             self.narrows.push(Narrow {
                 middle: Point {
@@ -201,6 +212,28 @@ impl Scatter<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 격자에서 땅으로 이어져 보이는 좁은 해협(보스포루스는 폭이 1km다)에 물길을 낸다: 두 자리의
+    /// 한가운데에서 둘을 잇는 선과 직각으로, 양쪽 모두 물에 닿을 때까지.
+    fn cut_channel(&mut self, p: Point, q: Point) {
+        let land = &self.geo.land;
+        let [x, y] = [p.x + q.x, p.y + q.y]; // 가운데의 두 배
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        for side in [1, -1] {
+            // 한 걸음은 두 자리 사이의 1/64이라 픽셀을 건너뛰지 않는다.
+            for step in 0..CHANNEL {
+                let at = Point {
+                    x: (32 * x - side * step * dy) / 64,
+                    y: (32 * y + side * step * dx) / 64,
+                };
+                let i = self.lens.pixel_at(land, at);
+                if land.values[i] < HALF {
+                    break;
+                }
+                self.channel.insert(i);
+            }
+        }
     }
 
     /// 표에 있는 도시는 저마다 제 칸의 가운데에 선다. 서로 가까우면 먼저 적힌 나라의 것이 먼저다.

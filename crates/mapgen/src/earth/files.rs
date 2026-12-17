@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::economy::MAX_FACTORY;
 use crate::geometry::{Point, divide_rounded};
+use crate::options::{MAX_SPACING, MIN_SPACING};
 
 /// 지리 자료를 읽지 못한 까닭.
 #[derive(Debug, thiserror::Error)]
@@ -305,10 +307,23 @@ impl Geography {
             countries,
             straits,
             marshes,
-            names: _,
+            names,
         } = &self.setup;
-        if scale.map <= 0 || scale.real <= 0 {
-            return wrong("scale must be positive".into());
+        // 지도와 시나리오의 한 줄에 그대로 쓰는 글이다.
+        let texts = (self.cities.iter().map(|c| &c.name))
+            .chain(self.frame.regions.iter().map(|(_, _, name)| name))
+            .chain(self.frame.lakes.iter().map(|(name, _, _)| name))
+            .chain(countries.iter().flat_map(|c| [&c.id, &c.name]))
+            .chain(straits.iter().flat_map(|s| &s.names))
+            .chain(names.values());
+        if let Some(text) = texts.into_iter().find(|t| t.chars().any(char::is_control)) {
+            return wrong(format!("{text:?}: no control characters in names"));
+        }
+        let spacings = i64::from(MIN_SPACING)..=i64::from(MAX_SPACING);
+        if !spacings.contains(&scale.map) || !(1..=10_000).contains(&scale.real) {
+            return wrong(format!(
+                "scale: map must be {MIN_SPACING} to {MAX_SPACING} and real 1 to 10000"
+            ));
         }
         let known = |code: &String| {
             let regions = &self.frame.regions;
@@ -327,9 +342,12 @@ impl Geography {
             if !c.factories.contains_key(&c.capital) {
                 return wrong(format!("{}: the capital needs a factory", c.id));
             }
-            for city in c.factories.keys() {
+            for (city, level) in &c.factories {
                 if self.city(city).is_none() {
                     return wrong(format!("{}: no city {city:?} on this map", c.id));
+                }
+                if !(1..=MAX_FACTORY).contains(level) {
+                    return wrong(format!("{city}: a factory is level 1 to {MAX_FACTORY}"));
                 }
             }
             for border in &c.corps {

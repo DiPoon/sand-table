@@ -7,7 +7,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mapgen::earth::Geography;
 use sim::{Command, Engine, FactionId, Order, ProvinceId, River, State, World};
@@ -82,6 +82,21 @@ const HIGH: [&str; 11] = [
     "블라디캅카스",
 ];
 
+/// 육지의 칸마다 이름이 하나씩이고, 섬의 도시가 본토의 칸에 붙지 않는다.
+#[test]
+fn names_are_told_apart() {
+    let world = europe();
+    let mut seen = BTreeSet::new();
+    for (i, p) in world.provinces.iter().enumerate() {
+        if world.passable(ProvinceId::from_index(i)) {
+            assert!(!p.name.is_empty() && seen.insert(&p.name), "{:?}", p.name);
+        }
+    }
+    for island in ["로도스", "이라클리오"] {
+        assert_eq!(holder(&world, at(&world, island)), None, "{island}");
+    }
+}
+
 /// 큰 산맥은 산이고, 평원은 아니다.
 #[test]
 fn mountains_are_mountains() {
@@ -143,6 +158,23 @@ fn pieces(world: &World, cut: &BTreeSet<(usize, usize)>) -> Vec<BTreeSet<usize>>
         out.push(piece);
     }
     out
+}
+
+/// `from`에서 칸마다 걸음의 수. `cut`의 짝 사이는 지나지 않는다.
+fn steps(world: &World, cut: &BTreeSet<(usize, usize)>, from: usize) -> Vec<Option<u32>> {
+    let mut steps = vec![None; world.provinces.len()];
+    steps[from] = Some(0);
+    let mut queue = VecDeque::from([from]);
+    while let Some(p) = queue.pop_front() {
+        for e in &world.province(ProvinceId::from_index(p)).edges {
+            let q = e.to.index();
+            if steps[q].is_none() && !cut.contains(&(p.min(q), p.max(q))) {
+                steps[q] = steps[p].map(|n| n + 1);
+                queue.push_back(q);
+            }
+        }
+    }
+    steps
 }
 
 /// 걸어서 건너는 해협의 양쪽 칸.
@@ -230,6 +262,16 @@ fn the_sea_is_crossed_only_at_the_straits() {
         assert_ne!(home(&shut, city), mainland, "{city}");
     }
     assert_ne!(home(&shut, "런던"), home(&shut, "코펜하겐"));
+    // 해협 곁에 다른 건널목이 없다: 해협을 막으면 맞은편까지는 멀리 돌아가야 한다.
+    for &(a, b) in &straits {
+        let steps = steps(&world, &straits, a)[b];
+        assert!(
+            steps.is_none_or(|n| n > 10),
+            "{steps:?} steps around {} - {}",
+            world.provinces[a].name,
+            world.provinces[b].name
+        );
+    }
     // 나머지 해협은 걸어서 돌아갈 수 있는 곳 사이의 지름길이다.
     for city in [
         "스톡홀름",
@@ -280,9 +322,11 @@ fn corps_stand_on_the_borders() {
     assert!((200..=300).contains(&world.initial_divisions.len()));
     let mut corps: BTreeMap<FactionId, BTreeSet<_>> = BTreeMap::new();
     let mut standing: BTreeMap<ProvinceId, usize> = BTreeMap::new();
+    let mut posts: BTreeMap<_, Vec<ProvinceId>> = BTreeMap::new();
     for d in &world.initial_divisions {
         corps.entry(d.faction).or_default().insert(d.army.unwrap());
         *standing.entry(d.location).or_default() += 1;
+        posts.entry(d.army.unwrap()).or_default().push(d.location);
         let next = |p: ProvinceId| world.province(p).edges.iter().map(|e| e.to);
         let foreign = |p: ProvinceId| {
             world.initial_control[p.index()].is_some_and(|holder| holder != d.faction)
@@ -292,6 +336,12 @@ fn corps_stand_on_the_borders() {
             "{} stands away from the border",
             d.name
         );
+    }
+    // 한 군단은 이어진 국경에 함께 선다: 어느 두 사단도 열다섯 걸음 안이다.
+    for (army, posts) in &posts {
+        let steps = steps(&world, &BTreeSet::new(), posts[0].index());
+        let far = posts.iter().filter_map(|p| steps[p.index()]).max();
+        assert!(far <= Some(15), "{army:?} is {far:?} steps long");
     }
     // 바다 건너에도 땅이 있는 나라의 본토가 비지 않는다.
     assert!(standing.contains_key(&at(&world, "도버")));
@@ -366,6 +416,9 @@ fn a_wrong_table_is_refused() {
         ("land: [DEU", "land: [FRA, DEU", "\"FRA\" is given to both"),
         ("land: [DEU", "land: [XXX, DEU", "no land \"XXX\""),
         ("{facing: danube", "{facing: atlantis", "corps face unknown"),
+        ("{Berlin: 10", "{Berlin: 11", "a factory is level 1 to 10"),
+        ("{map: 40,", "{map: 1,", "map must be 5 to 40"),
+        ("name: 독일", "name: \"독\\n일\"", "no control characters"),
         ("near: Cairo", "near: Paris", "a city without a factory"),
         ("at: 52.1N 27.3E", "at: 52.1N 170E", "is off the map"),
         ("at: 52.1N 27.3E", "at: 52.1 27.3", "write a place as"),

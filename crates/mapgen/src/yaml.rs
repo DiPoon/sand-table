@@ -207,7 +207,7 @@ fn push_list(out: &mut String, name: &str, items: &[String]) {
 }
 
 /// YAML의 큰따옴표 문자열. 이름에는 제어 문자가 없으므로(지어낸 이름은 ASCII이고, 실제 지명은
-/// 자료를 읽을 때 본다) 역슬래시와 큰따옴표만 막으면 된다.
+/// `Geography::read`가 본다) 역슬래시와 큰따옴표만 막으면 된다.
 fn quoted(text: &str) -> String {
     debug_assert!(!text.chars().any(char::is_control));
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
