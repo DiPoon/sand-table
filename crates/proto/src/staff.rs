@@ -5,8 +5,8 @@
 
 use sim::{ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId};
 use staff::{
-    Army, Division, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance,
-    Task, UnitType, Wait,
+    Army, Division, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
+    UnitType, Wait,
 };
 
 use crate::convert::{WireError, ids, order_message, provinces};
@@ -325,7 +325,8 @@ fn stance_message(stance: Stance) -> pb::Stance {
     }
 }
 
-fn task_message(task: &Task) -> pb::Task {
+/// 플레이어가 지정한 작전.
+pub fn task_message(task: &Task) -> pb::Task {
     let (kind, provinces) = match task {
         Task::Front(point) => (pb::TaskKind::Front, vec![point.0]),
         Task::Occupy(area) => (pb::TaskKind::Occupy, ids(area)),
@@ -334,7 +335,6 @@ fn task_message(task: &Task) -> pb::Task {
     pb::Task {
         kind: i32::from(kind),
         provinces,
-        ..Default::default()
     }
 }
 
@@ -343,7 +343,6 @@ fn task_from_message(message: &pb::Task) -> Option<Task> {
     let pb::Task {
         kind,
         provinces: cells,
-        ..
     } = message;
     match (pb::TaskKind::try_from(*kind).ok()?, cells.as_slice()) {
         (pb::TaskKind::Front, &[point]) => Some(Task::Front(ProvinceId(point))),
@@ -396,15 +395,6 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .iter()
             .map(|d| division_message(d, resting.binary_search(&d.id).is_ok()))
             .collect(),
-        unsent: staff.postings().iter().filter_map(assignment).collect(),
-    }
-}
-
-/// 소속을 바꾸는 명령. 서버로 보낼 것과 같은 메시지다.
-fn assignment(order: &sim::Order) -> Option<pb::AssignDivisions> {
-    match order_message(order) {
-        pb::command::Cmd::AssignDivisions(message) => Some(message),
-        _ => None,
     }
 }
 
@@ -459,7 +449,8 @@ fn wait_message(wait: Option<Wait>) -> pb::Wait {
     }
 }
 
-fn mission_message(mission: &Mission) -> pb::Mission {
+/// 지금 추적하는 작전의 대상.
+pub fn mission_message(mission: &Mission) -> pb::Mission {
     use pb::MissionKind as Kind;
     let (kind, targets, territory, borders) = match mission {
         Mission::Front(edges) => (Kind::Front, &[][..], &[][..], edges.as_slice()),

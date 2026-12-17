@@ -1,7 +1,7 @@
 //! 사람 대신 계획을 세우는 각본. 자기 뷰와 참모의 계획만 보고, 시드가 같으면 같은 명령을 낸다.
 
 use sim::{ArmyId, Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
-use staff::{Army, Map, Order, Staff, Stance, Task, Wait};
+use staff::{Army, Order, Staff, Stance, Task, Wait};
 use view::View;
 
 use super::worlds::Dice;
@@ -64,34 +64,23 @@ impl Script {
         area
     }
 
-    fn destroy(&mut self, map: &Map, view: &View, point: ProvinceId) -> Option<Task> {
-        let control: Vec<_> = view.provinces.iter().map(|p| p.controller).collect();
-        Task::destroy(map, &control, self.faction, point)
-    }
-
-    fn task(&mut self, world: &World, map: &Map, view: &View) -> Option<Task> {
+    fn task(&mut self, world: &World, view: &View) -> Option<Task> {
         let border = self.border(world, view);
         let &(ours, hostile) = self.dice.pick(&border)?;
         match (self.mood, self.dice.roll(10)) {
-            (Mood::Mainland | Mood::Field, _) => self.destroy(map, view, hostile),
+            (Mood::Mainland | Mood::Field, _) => Some(Task::Destroy(hostile)),
             (Mood::Sectors, 0..6) | (_, 0..2) => Some(Task::Front(ours)),
             (Mood::Sectors, _) | (_, 2..6) => {
                 let size = 1 + self.dice.roll(9);
                 Some(Task::Occupy(self.patch(world, hostile, size)))
             }
-            (_, 6) => self.destroy(map, view, ours),
-            _ => self.destroy(map, view, hostile),
+            (_, 6) => Some(Task::Destroy(ours)),
+            _ => Some(Task::Destroy(hostile)),
         }
     }
 
     /// 계획을 고치는 명령.
-    pub fn orders(
-        &mut self,
-        world: &World,
-        map: &Map,
-        view: &View,
-        staff: &mut Staff,
-    ) -> Vec<Order> {
+    pub fn orders(&mut self, world: &World, view: &View, staff: &mut Staff) -> Vec<Order> {
         let armies: Vec<Army> = staff.armies().cloned().collect();
         let (fields, corps): (Vec<_>, Vec<_>) = armies.into_iter().partition(|a| a.field);
         let mut out = Vec::new();
@@ -115,28 +104,28 @@ impl Script {
         for army in corps.iter().chain(&fields) {
             let led = army.parent.is_some() && self.mood != Mood::Everything;
             if !led && !army.active() && self.dice.roll(12) == 0 {
-                self.launch(world, map, view, army, &mut out);
+                self.launch(world, view, army, &mut out);
             }
         }
         if self.mood != Mood::Everything && self.dice.roll(60) != 0 {
             if self.mood == Mood::Sectors && self.dice.roll(25) == 0 {
-                self.adjust(world, map, view, &corps, &fields, &mut out);
+                self.adjust(world, view, &corps, &fields, &mut out);
             }
             return out;
         }
         // 한 틱에 여러 번 고칠 때도 있다.
         while self.dice.roll(6) == 0 {
-            self.adjust(world, map, view, &corps, &fields, &mut out);
+            self.adjust(world, view, &corps, &fields, &mut out);
         }
         out
     }
 
     /// 쉬는 조직에 작전을 걸고 실행한다.
-    fn launch(&mut self, world: &World, map: &Map, view: &View, army: &Army, out: &mut Vec<Order>) {
+    fn launch(&mut self, world: &World, view: &View, army: &Army, out: &mut Vec<Order>) {
         let id = army.id;
         if army.queue.is_empty()
             && army.wait != Some(Wait::Paused)
-            && let Some(task) = self.task(world, map, view)
+            && let Some(task) = self.task(world, view)
         {
             out.push(Order::Queue {
                 army: id,
@@ -151,7 +140,6 @@ impl Script {
     fn adjust(
         &mut self,
         world: &World,
-        map: &Map,
         view: &View,
         corps: &[Army],
         fields: &[Army],
@@ -167,7 +155,7 @@ impl Script {
         let division = self.dice.pick(&own).map(|d| d.id);
         match self.dice.roll(24) {
             0..3 => {
-                if let Some(task) = self.task(world, map, view) {
+                if let Some(task) = self.task(world, view) {
                     out.push(Order::Queue {
                         army: id,
                         order_id: army.last_order_id + 1,
@@ -177,7 +165,7 @@ impl Script {
             }
             3 => {
                 let order = self.dice.pick(&army.order_ids).copied();
-                let task = self.task(world, map, view);
+                let task = self.task(world, view);
                 if let Some((order_id, task)) = order.zip(task) {
                     out.push(Order::Replace {
                         army: id,
@@ -268,12 +256,7 @@ impl Script {
             .filter(|&p| view.provinces[p].own.is_some() && view.provinces[p].hub > 0)
             .map(ProvinceId::from_index)
             .collect();
-        let corps: Vec<ArmyId> = view
-            .armies
-            .iter()
-            .filter(|a| !a.field)
-            .map(|a| a.id)
-            .collect();
+        let corps: Vec<ArmyId> = view.armies.iter().map(|a| a.id).collect();
         let Some(&at) = self.dice.pick(&hubs) else {
             return Vec::new();
         };

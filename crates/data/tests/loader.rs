@@ -96,7 +96,7 @@ fn province(world: &World, key: &str) -> ProvinceId {
 fn armies_and_commanders() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let keys: Vec<&str> = w.commanders.iter().map(|c| c.key.as_str()).collect();
-    assert_eq!(keys, ["bold", "planner", "steady"]);
+    assert_eq!(keys, ["bold", "steady"]);
     assert_eq!(w.commanders[0].attack_bonus, 60);
     let armies: Vec<(&str, u8, Option<u16>)> = w
         .armies
@@ -114,7 +114,7 @@ fn armies_and_commanders() {
     assert_eq!(w.initial_divisions[0].army, Some(sim::ArmyId(1)));
     assert_eq!(w.rules.operations.max_queued, 3);
     assert_eq!(w.rules.operations.army_size, 20);
-    assert_eq!(w.rules.operations.modes[2].min_org, 400);
+    assert_eq!(w.rules.operations.modes[2].min_org, 300);
 
     // 군이 없는 시나리오도 읽힌다.
     let plain = BASE_SCENARIO
@@ -608,15 +608,9 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "order_delay: 4",
-            "order_delay: -1",
-            "operations.order_delay = -1 out of range",
-        ),
-        (
-            "rules.yaml",
-            "careful:    {min_org: 800,",
-            "careful:    {min_org: 1800,",
-            "operations.modes.careful.min_org = 1800 out of range",
+            "careful:    {min_org: 900,",
+            "careful:    {min_org: 1900,",
+            "operations.modes.careful.min_org = 1900 out of range",
         ),
     ];
     for (file, from, to, want) in cases {

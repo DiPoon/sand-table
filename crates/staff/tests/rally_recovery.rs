@@ -3,7 +3,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, sample_commanders};
+use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, DivisionId, FactionId, Halt, ProvinceId};
 use staff::{Assignment, Order, Wait};
 
@@ -62,7 +62,6 @@ fn broken(control: Control, supplied: bool) -> (Engine, State, ArmyId) {
 fn breaking(control: Control, supplied: bool) -> (Engine, State, ArmyId) {
     let mut world = grid(4, 1, 2, 0);
     world.provinces[0].hub = u8::from(supplied);
-    world.commanders = sample_commanders();
     let corps = add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(corps));
     add_division(&mut world, 1, 2, None);

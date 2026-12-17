@@ -11,9 +11,9 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
+use crate::corps::{self, ordinal};
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
-use crate::orders::ordinal;
-use crate::state::{Assignment, Division, FactionState, ProvinceState, Rail, Shortage, State};
+use crate::state::{Division, FactionState, ProvinceState, Rail, Shortage, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
 /// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 받을 곳의 수에 따라 커지는
@@ -164,7 +164,7 @@ impl Claimant {
         match self {
             Self::Army(id) => state
                 .army(id)
-                .is_some_and(|a| a.faction == faction && !a.field && !a.dissolved),
+                .is_some_and(|a| a.faction == faction && !a.vacant),
             Self::Division(id) => state
                 .division(id)
                 .is_some_and(|d| d.faction == faction && d.is_alive()),
@@ -371,9 +371,6 @@ pub(crate) fn muster(world: &World, state: &mut State) {
                 unit_type,
                 army,
             );
-            if let Some(index) = army.and_then(ArmyId::index) {
-                state.armies[index].redeploy = true;
-            }
             let place = state.divisions.partition_point(|d| d.id < division.id);
             state.divisions.insert(place, division);
         }
@@ -414,12 +411,8 @@ fn recruit(
         role: None,
         entry: None,
         path: Default::default(),
-        waypoints: Vec::new(),
         progress: 0,
         army,
-        post: None,
-        assignment: Assignment::Idle,
-        planning: 0,
     }
 }
 
@@ -486,13 +479,7 @@ pub(crate) fn check(
                 return Err(Reject::NoHub);
             }
             if let Some(army) = army {
-                let army = state
-                    .army(*army)
-                    .filter(|a| a.faction == faction && !a.dissolved)
-                    .ok_or(Reject::NotYourArmy)?;
-                if army.field {
-                    return Err(Reject::InvalidFormation);
-                }
+                corps::own(&state.armies, *army, faction)?;
             }
             for _ in 0..*count {
                 let job = Job::Raise {

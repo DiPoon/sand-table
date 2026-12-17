@@ -49,17 +49,14 @@ pub(crate) struct EconomyFile {
     pub rail_pace: i64,
 }
 
-/// `rules.yaml`의 `operations`(operations-plan.md §5.1).
+/// `rules.yaml`의 `operations`: 군단장의 지휘 규모(rules.md §9)와, 참모가 쓰는 예약 한도와 문턱
+/// (operations.md §5, §6).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct OperationsFile {
     #[serde(default = "default_max_queued")]
     pub max_queued: i64,
     pub army_size: i64,
-    pub order_delay: i64,
-    pub planning_max: i64,
-    pub planning_gain: i64,
-    pub planning_decay: i64,
     pub modes: ModesFile,
 }
 
@@ -68,7 +65,7 @@ fn default_max_queued() -> i64 {
     3
 }
 
-/// `operations.modes`의 지휘관 성향마다 다른 문턱.
+/// `operations.modes`의 성향마다 다른 문턱.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModesFile {
@@ -77,7 +74,7 @@ pub(crate) struct ModesFile {
     pub aggressive: ModeFile,
 }
 
-/// 지휘관 성향 하나의 문턱(‰).
+/// 성향 하나의 문턱(‰).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModeFile {
@@ -93,9 +90,6 @@ pub(crate) struct CommanderFile {
     pub name: String,
     pub attack_bonus: i64,
     pub defense_bonus: i64,
-    pub planning_max_bonus: i64,
-    pub planning_gain_bonus: i64,
-    pub mode_shift: i64,
 }
 
 /// `rules.yaml`의 `combat`.

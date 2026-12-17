@@ -3,7 +3,7 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use sim::testkit::{add_army, add_division, grid, plains};
+use sim::testkit::{add_division, grid, plains};
 use sim::{
     Command, Division, DivisionId, Engine, FactionId, Halt, MAX_PATH, Order, ProvinceId,
     RejectReason, State, TerrainId, World,
@@ -78,6 +78,7 @@ fn march(division: u32, path: &[ProvinceId]) -> Order {
     Order::March {
         division: DivisionId(division),
         path: path.to_vec(),
+        afresh: false,
     }
 }
 
@@ -167,31 +168,30 @@ fn another_factions_division_is_refused_like_a_missing_one() {
     assert_eq!(game.give(&orders), [retreating; 2]);
 }
 
-/// 우클릭과 같은 몸의 규칙을 따른다: 첫 걸음이 같으면 진행도가 이어지고, 쌓아 둔 목적지를 지우고,
-/// 세우면 진행도가 사라진다.
+/// 새 길의 첫 걸음이 지금과 같으면 진행도가 이어진다. 처음부터 걸으라고 하거나 세우면 사라진다.
 #[test]
 fn a_new_path_keeps_the_step_it_shares() {
     let mut game = Game::new(board());
-    game.obey(&[
-        Order::Move {
-            division: DivisionId(1),
-            destination: at(1, 0),
-        },
-        Order::MoveNext {
-            division: DivisionId(1),
-            destination: at(2, 0),
-        },
-    ]);
+    game.obey(&[march(1, &[at(1, 0), at(2, 0)])]);
     game.run(4);
     let walked = game.division(1).progress;
     assert!(walked > 0);
     game.obey(&[march(1, &[at(1, 0), at(1, 1)])]);
     assert!(game.division(1).progress > walked);
-    assert!(game.division(1).waypoints.is_empty());
+    assert_eq!(game.division(1).path, [at(1, 0), at(1, 1)]);
 
-    // 세웠다가 같은 길을 다시 주면 처음부터 걷는다.
-    game.obey(&[halt(1), march(1, &[at(1, 0)])]);
-    assert_eq!(game.division(1).progress, walked / 5);
+    // 처음부터 걸으라고 하면 같은 길이어도, 첫 칸만 같아도 진행도가 이어지지 않는다.
+    let tick = game.division(1).progress - walked;
+    for path in [&[at(1, 0), at(1, 1)][..], &[at(1, 0)]] {
+        game.run(2);
+        assert_eq!(game.division(1).path[0], at(1, 0));
+        game.obey(&[Order::March {
+            division: DivisionId(1),
+            path: path.to_vec(),
+            afresh: true,
+        }]);
+        assert_eq!(game.division(1).progress, tick);
+    }
     game.obey(&[halt(1)]);
     assert_eq!(game.division(1).progress, 0);
     assert!(game.division(1).path.is_empty());
@@ -199,7 +199,7 @@ fn a_new_path_keeps_the_step_it_shares() {
 
 /// 적지 앞에서는 25%가 되기를 기다리고, 들어간 뒤에는 이길 때까지 더 가지 않는다.
 #[test]
-fn it_fights_by_the_same_rules_as_any_other_move() {
+fn it_waits_before_enemy_land_and_fights_in_it() {
     let mut game = Game::new(board());
     game.state.divisions[1].org = 220;
     game.obey(&[march(2, &[at(3, 1), at(4, 1)])]);
@@ -224,54 +224,4 @@ fn it_fights_by_the_same_rules_as_any_other_move() {
     assert!(game.division(2).path.is_empty());
     game.run(2);
     assert_eq!(game.division(2).location, at(3, 1));
-}
-
-/// 작전이 있는 군단의 사단도 칸 목록으로 받은 길을 끝까지 간다. 직접 받은 다른 명령과 같다.
-#[test]
-fn it_comes_before_the_operations_of_the_corps() {
-    let mut world = board();
-    world.rules.operations.order_delay = 0;
-    let corps = add_army(&mut world, 0, "A");
-    world.initial_divisions[0].army = Some(corps);
-    let mut game = Game::new(world);
-    game.obey(&[
-        Order::Queue {
-            army: corps,
-            order_id: 1,
-            task: sim::Task::Front(at(2, 0)),
-        },
-        Order::Start { army: corps },
-        march(1, &[at(0, 1), at(0, 2)]),
-    ]);
-    game.run(19);
-    assert_eq!(game.division(1).location, at(0, 2));
-    game.run(1);
-    assert_eq!(
-        game.division(1).assignment,
-        sim::Assignment::Hold,
-        "마치면 군단으로 돌아간다"
-    );
-}
-
-/// 아직 적용되지 않은 칸 목록의 이동 뒤에 목적지를 쌓을 수 있다.
-#[test]
-fn a_destination_stacks_on_a_pending_march() {
-    let mut game = Game::new(board());
-    let command = |order| Command {
-        faction: side(0),
-        order,
-    };
-    let next = command(Order::MoveNext {
-        division: DivisionId(1),
-        destination: at(0, 1),
-    });
-    let pending = [command(march(1, &[at(1, 0)]))];
-    game.engine
-        .validate_pending(&game.state, &next, pending.iter())
-        .unwrap();
-    game.obey(&[pending[0].order.clone(), next.order]);
-    game.run(9);
-    assert_eq!(game.division(1).location, at(1, 0));
-    game.run(25);
-    assert_eq!(game.division(1).location, at(0, 1));
 }

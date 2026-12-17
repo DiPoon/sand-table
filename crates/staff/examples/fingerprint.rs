@@ -8,7 +8,6 @@
 //!
 //! 다른 판이 있으면 그 판만 틱마다 찍어 처음 갈린 틱을 찾는다: `… --example fingerprint <세계> <방식> <시드>`.
 //!
-//! 서버의 작전 계산은 쓰지 않는다. 그것을 지운 뒤에도 그대로 쓴다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -17,12 +16,12 @@
 mod common;
 
 use common::script::{Mood, Script};
-use common::{comparable, map_of, worlds};
+use common::worlds;
 use prost::Message;
 use proto::staff::{commands_message, plan_message};
 use sha2::{Digest, Sha256};
 use sim::{Command, Engine, FactionId};
-use staff::Staff;
+use staff::{Map, Staff};
 use view::View;
 
 const MOODS: [(&str, Mood); 4] = [
@@ -38,11 +37,11 @@ const MATCHES: [(&str, u64, u64); 3] =
 
 /// 한 판. `trace`면 틱마다 찍는다.
 fn play(name: &str, mood: Mood, seed: u64, ticks: u64, trace: bool) -> String {
-    let world = comparable(match name {
+    let world = match name {
         "random" => worlds::random(seed),
         _ => worlds::scenario(name),
-    });
-    let map = map_of(&world);
+    };
+    let map = Map::of(&world);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
     let mut players: Vec<_> = (0..world.factions.len())
@@ -59,7 +58,7 @@ fn play(name: &str, mood: Mood, seed: u64, ticks: u64, trace: bool) -> String {
             let faction = *faction;
             let view = View::build(&world, &state, faction);
             staff.observe(&view);
-            for order in script.orders(&world, &map, &view, staff) {
+            for order in script.orders(&world, &view, staff) {
                 let refused = staff.order(&order).err();
                 hash.update(format!("{refused:?}"));
             }

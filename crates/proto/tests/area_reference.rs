@@ -3,11 +3,12 @@
 #![allow(clippy::unwrap_used)]
 
 use prost::Message;
-use proto::convert::{mission_message, static_data, task_message};
-use sim::objectives;
+use proto::convert::static_data;
+use proto::staff::{mission_message, task_message};
 use sim::testkit::grid;
 use sim::testkit::reference::REGENERATE;
-use sim::{FactionId, ProvinceId, Task};
+use sim::{FactionId, ProvinceId};
+use staff::{Map, Task, objectives};
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,7 +27,8 @@ fn files() -> Vec<(String, Vec<u8>)> {
         .iter()
         .map(|c| c.map_or(0, FactionId::get))
         .collect();
-    let destroy = |p| Task::destroy(&world, &world.initial_control, us, ProvinceId(p)).unwrap();
+    let destroy = |p| Task::Destroy(ProvinceId(p));
+    let map = Map::of(&world);
     let mut cases = Vec::new();
     for task in [
         Task::Front(ProvinceId(4)),
@@ -38,32 +40,25 @@ fn files() -> Vec<(String, Vec<u8>)> {
         Task::Front(ProvinceId(0)),
         Task::Front(ProvinceId(9)),
     ] {
-        let expected = objectives::designate(&world, &world.initial_control, us, &task)
-            .map_or_else(
-                || "null".into(),
-                |mission| {
-                    let m = mission_message(&mission);
-                    let borders = m
-                        .borders
-                        .iter()
-                        .map(|e| {
-                            format!(r#"{{"friendly":{},"hostile":{}}}"#, e.friendly, e.hostile)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    format!(
-                        r#"{{"kind":{},"targets":{:?},"territory":{:?},"borders":[{borders}]}}"#,
-                        m.kind, m.targets, m.territory
-                    )
-                },
-            );
+        let expected = objectives::designate(&map, &world.initial_control, us, &task).map_or_else(
+            || "null".into(),
+            |mission| {
+                let m = mission_message(&mission);
+                let borders = m
+                    .borders
+                    .iter()
+                    .map(|e| format!(r#"{{"friendly":{},"hostile":{}}}"#, e.friendly, e.hostile))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    r#"{{"kind":{},"targets":{:?},"territory":{:?},"borders":[{borders}]}}"#,
+                    m.kind, m.targets, m.territory
+                )
+            },
+        );
         let task = task_message(&task);
-        // u64 해시를 JSON 수로 쓰면 자바스크립트에서 정밀도를 잃는다.
-        let hash = task
-            .area_hash
-            .map_or_else(String::new, |h| format!(r#","areaHash":"{h}""#));
         cases.push(format!(
-            r#"    {{"task":{{"kind":{},"provinces":{:?}}},"expected":{expected}{hash}}}"#,
+            r#"    {{"task":{{"kind":{},"provinces":{:?}}},"expected":{expected}}}"#,
             task.kind, task.provinces
         ));
     }
@@ -97,7 +92,7 @@ fn area_reference_is_current() {
             .unwrap_or_else(|e| panic!("{}: {e}. Write it with: {REGENERATE}", path.display()));
         assert!(
             committed == bytes,
-            "{} is not what the server writes now. If the rules changed on purpose, write the \
+            "{} is not what the staff answers now. If the rules changed on purpose, write the \
              reference again: {REGENERATE}",
             path.display()
         );

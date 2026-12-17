@@ -1,9 +1,9 @@
-//! 군단별 담당 구간과 초기 배치에 쓰는 결정론적 순서.
-use crate::{ProvinceId, World};
+//! 칸의 집합을 이웃을 따라 줄 세우는 결정론적 순서. 엔진은 쓰지 않고, 참모(`staff`)와 맵 생성기가
+//! 함께 쓴다.
 use alloc::{vec, vec::Vec};
 
-/// 줄 세우기(operations-plan.md §5.2): 프로빈스의 집합에 순서를 매긴다. 사단을 고르게 놓는
-/// 데 쓰고, 맵 생성기가 국경을 군마다 나눌 때도 쓴다(§5.1).
+/// 줄 세우기: 프로빈스의 집합에 순서를 매긴다. 사단을 고르게 놓는
+/// 데 쓰고, 맵 생성기가 국경을 군단마다 나눌 때도 쓴다.
 ///
 /// - `members`: 번호의 오름차순이고 겹치지 않는다.
 /// - `neighbours(p)`: `p`의 이웃. 집합 밖의 이웃은 이 함수가 걸러 낸다.
@@ -57,21 +57,6 @@ where
         }
     }
     order
-}
-
-/// 세계의 프로빈스 집합을 줄 세운다([`line_up`]).
-pub(crate) fn line_up_provinces(world: &World, members: &[ProvinceId]) -> Vec<ProvinceId> {
-    let indices: Vec<usize> = members.iter().map(|p| p.index()).collect();
-    line_up(&indices, |p| {
-        world
-            .province(ProvinceId::from_index(p))
-            .edges
-            .iter()
-            .map(|edge| edge.to.index())
-    })
-    .into_iter()
-    .map(ProvinceId::from_index)
-    .collect()
 }
 
 #[cfg(test)]

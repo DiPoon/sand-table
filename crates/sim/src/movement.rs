@@ -13,12 +13,11 @@
 use alloc::vec::Vec;
 
 use crate::combat;
-use crate::id::{ArmyId, ProvinceId};
+use crate::id::ProvinceId;
 use crate::occupancy::Occupancy;
-use crate::path::Pathfinder;
 use crate::precedence::{self, Claims};
 use crate::retreat;
-use crate::state::{Army, Assignment, Division, Entry, ProvinceState, State};
+use crate::state::{Division, Entry, ProvinceState, State};
 use crate::world::World;
 
 /// 모든 사단을 한 틱만큼 움직인다.
@@ -30,11 +29,9 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         seed,
         provinces,
         divisions,
-        armies,
         ..
     } = state;
 
-    plan_withdrawals(world, provinces, occupancy, divisions);
     // 물러날 곳은 아무도 움직이기 전의 전황으로 모두 정한다.
     for division in divisions.iter_mut().filter(|d| d.is_alive()) {
         check_retreat(world, provinces, occupancy, division);
@@ -54,57 +51,8 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) {
         let speed = world.unit_type(division.unit_type).speed;
         division.progress = (division.progress + speed * 1000).min(need);
         if division.progress == need {
-            arrive(*tick, provinces, occupancy, armies, division, next);
+            arrive(*tick, provinces, occupancy, division, next);
         }
-    }
-}
-
-/// 직접 받은 명령을 마친 사단을 쌓아 둔 다음 목적지로 보낸다(rules.md §1). 길은 지금의 통제권으로
-/// 찾는다. 땅으로 이어진 곳만 쌓이므로 길은 늘 있다.
-pub(crate) fn start_next(world: &World, state: &mut State, pathfinder: &mut Pathfinder) {
-    let State {
-        provinces,
-        divisions,
-        armies,
-        ..
-    } = state;
-    for d in divisions.iter_mut() {
-        while !d.waypoints.is_empty() && d.path.is_empty() && d.entry.is_none() {
-            let to = d.waypoints.remove(0);
-            if let Some(path) = pathfinder.find_direct(world, provinces, d.faction, d.location, to)
-            {
-                crate::engine::apply_move(d, path);
-            }
-            // 이미 와 있는 곳이면 건너뛴다. 남은 곳이 없으면 명령을 마친 것이다.
-            finish_orders(armies, d);
-        }
-    }
-}
-
-/// 적 칸에서 스스로 물러나는 사단([`Assignment::Withdraw`])의 길을 정한다. 떠나온 칸이 아직
-/// 아군 땅이면 그리로 가고, 빼앗겼으면 후퇴와 같은 규칙으로 고른다. 갈 곳이 없으면 생길
-/// 때까지 그 자리에서 싸운다.
-fn plan_withdrawals(
-    world: &World,
-    provinces: &[ProvinceState],
-    occupancy: &Occupancy,
-    divisions: &mut [Division],
-) {
-    for division in divisions {
-        if division.assignment != Assignment::Withdraw {
-            continue;
-        }
-        let faction = division.faction;
-        let ours = |p: &ProvinceId| provinces[p.index()].controller == Some(faction);
-        if division.next_province().as_ref().is_some_and(ours) {
-            continue;
-        }
-        let home = division
-            .entry
-            .map(|entry| entry.from)
-            .filter(ours)
-            .or_else(|| retreat::target(world, provinces, occupancy, division));
-        crate::engine::apply_move(division, home.into_iter().collect());
     }
 }
 
@@ -190,7 +138,6 @@ fn arrive(
     tick: u64,
     provinces: &[ProvinceState],
     occupancy: &mut Occupancy,
-    armies: &mut [Army],
     division: &mut Division,
     next: ProvinceId,
 ) {
@@ -206,35 +153,6 @@ fn arrive(
     let hostile = provinces[next.index()].controller != Some(division.faction);
     division.entry = hostile.then_some(Entry { from, tick });
     // 후퇴의 길은 한 칸이다.
-    let retreated = core::mem::take(&mut division.retreating);
+    division.retreating = false;
     occupancy.enter(next, division.faction);
-    if retreated {
-        rejoin(armies, division);
-    } else {
-        finish_orders(armies, division);
-    }
-}
-
-/// 직접 이동이나 물러나기를 마쳤으면 다음 틱부터 군단의 배치 대상에 다시 들어간다. 적 칸에
-/// 닿은 직접 명령은 그 칸을 차지할 때까지 끝나지 않는다.
-pub(crate) fn finish_orders(armies: &mut [Army], division: &mut Division) {
-    let ordered = matches!(
-        division.assignment,
-        Assignment::Manual | Assignment::Withdraw
-    );
-    let done = division.path.is_empty() && division.waypoints.is_empty();
-    if ordered && done && division.entry.is_none() {
-        rejoin(armies, division);
-    }
-}
-
-/// 군단의 배치 대상에 다시 넣는다. 집결 중에 끊긴 공격의 회복 대기는 남긴다.
-fn rejoin(armies: &mut [Army], division: &mut Division) {
-    if division.assignment != Assignment::Recovering {
-        division.assignment = Assignment::Idle;
-        division.post = None;
-    }
-    if let Some(index) = division.army.and_then(ArmyId::index) {
-        armies[index].redeploy = true;
-    }
 }

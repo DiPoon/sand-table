@@ -4,9 +4,9 @@
 
 mod common;
 
-use common::table::{self, Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, sample_commanders, without_products};
-use sim::{ArmyId, CommanderId, DivisionId, FactionId, Halt, ProvinceId, Role, World};
+use common::table::{Command, Engine, State};
+use sim::testkit::{add_army, add_division, grid, without_products};
+use sim::{ArmyId, DivisionId, FactionId, Halt, ProvinceId, Role, World};
 use staff::{Assignment, Order, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
@@ -50,8 +50,6 @@ fn board(ours: usize, enemies: &[usize]) -> World {
     let mut world = grid(6, 1, 2, 0);
     world.provinces[5].hub = 1;
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for _ in 0..ours {
         add_division(&mut world, 0, 2, Some(A));
@@ -187,14 +185,14 @@ fn a_rally_goes_with_the_fit_and_the_rest_follow_one_by_one() {
     }
 }
 
-/// 지역 점령과 섬멸에서도, 대상지가 비어 있어도 같다. 군단장의 보정으로 출발 문턱이 0이 되어도
-/// 25%는 지킨다.
+/// 지역 점령과 섬멸에서도, 대상지가 비어 있어도 같다. 성향의 문턱이 0이어도 25%는 지킨다.
 #[test]
-fn operations_obey_the_minimum_even_when_the_commander_would_go_earlier() {
+fn operations_obey_the_minimum_even_when_the_stance_would_go_earlier() {
     for (destroy, defended) in [(false, true), (true, true), (false, false), (true, false)] {
         let mut world = board(1, if defended { &[3] } else { &[] });
-        world.commanders[0].mode_shift = -1000;
-        world.armies[0].commander = CommanderId::new(1);
+        for mode in &mut world.rules.operations.modes {
+            (mode.min_org, mode.min_strength) = (0, 0);
+        }
         let (mut engine, mut state) = operate_with(world, destroy, |state| {
             state.divisions[0].org = 100;
         });
@@ -259,7 +257,7 @@ fn operate(world: World, destroy: bool) -> (Engine, State) {
 /// [`operate`]와 같되, 실행하기 전에 처음 상태를 `prepare`로 고친다.
 fn operate_with(world: World, destroy: bool, prepare: impl Fn(&mut State)) -> (Engine, State) {
     let task = if destroy {
-        table::destroy(&world, &world.initial_control, side(0), TARGET).expect("섬멸 대상")
+        Task::Destroy(TARGET)
     } else {
         Task::Occupy(vec![ProvinceId(2), TARGET])
     };

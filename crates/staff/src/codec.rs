@@ -28,6 +28,7 @@ pub(crate) struct Saved {
     pub desk: Desk,
     pub decided: Option<Desk>,
     pub postings: Vec<sim::Order>,
+    pub sent: Vec<DivisionId>,
 }
 
 pub(crate) fn save(
@@ -35,6 +36,7 @@ pub(crate) fn save(
     desk: &Desk,
     decided: Option<&Desk>,
     postings: &[sim::Order],
+    sent: &[DivisionId],
 ) -> Vec<u8> {
     let mut e = Encoder::new();
     for byte in MAGIC {
@@ -55,6 +57,7 @@ pub(crate) fn save(
         };
         command.encode(e);
     });
+    write_all(&mut e, sent, |e, id| e.u32(id.0));
     e.into_bytes()
 }
 
@@ -85,11 +88,13 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         Command::MIN_BYTES,
         |d| Ok(Command::decode(d)?.order),
     )?;
+    let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
     d.finish()?;
     Ok(Saved {
         desk,
         decided,
         postings,
+        sent,
     })
 }
 

@@ -30,7 +30,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use sim::codec::{Encoder, shortage_code, wait_code};
+use sim::codec::shortage_code;
 use sim::testkit::Script;
 use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
@@ -121,15 +121,13 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} short{} got{} path{} army{} post{} plan{} halt{} from{}",
+            " own g{} u{} short{} got{} path{} army{} halt{} from{}",
             own.progress,
             own.supply,
             shortage_code(own.shortage),
             own.received,
             path.join(","),
             own.army.map_or(0, |a| a.0),
-            own.post.map_or(-1, |p| i64::from(p.0)),
-            own.planning,
             match own.halt {
                 None => 0,
                 Some(sim::Halt::Organization) => 1,
@@ -143,36 +141,8 @@ fn division_line(text: &mut String, d: &DivisionView) {
 }
 
 fn army_line(text: &mut String, a: &ArmyView) {
-    let assignments = |list: &[(sim::ProvinceId, sim::ArmyId)]| {
-        list.iter()
-            .map(|(p, c)| format!("{}:{}", p.0, c.0))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    // 임무는 엔진과 같은 순서로 기록해 소탕 중인 영토와 양쪽 접경 칸까지 대조한다.
-    let mut queue = Encoder::new();
-    for mission in &a.queue {
-        mission.encode(&mut queue);
-    }
-    writeln!(
-        text,
-        "a {} c{} r{} field{} dissolved{} parent{} dest{} pins{} sectors{} lost{} q{:02x?} x{} w{} name={}",
-        a.id.0,
-        a.commander.map_or(0, sim::CommanderId::get),
-        a.ready_tick,
-        u8::from(a.field),
-        u8::from(a.dissolved),
-        a.parent.map_or(0,|p|p.0),
-        a.destination.map_or(-1, |p|i64::from(p.0)),
-        assignments(&a.pins),
-        assignments(&a.sectors),
-        u8::from(a.sweep_lost),
-        queue.into_bytes(),
-        u8::from(a.running),
-        wait_code(a.wait),
-        a.name
-    )
-    .unwrap();
+    let commander = a.commander.map_or(0, sim::CommanderId::get);
+    writeln!(text, "a {} c{commander} name={}", a.id.0, a.name).unwrap();
 }
 
 fn view_text(view: &View) -> String {
@@ -256,7 +226,7 @@ fn run_text(world_name: &str, world: World, setup: Setup) -> String {
         .collect();
     text.push_str(&views_line(0, &last));
     for _ in 0..TICKS {
-        let commands = script.commands(&state, setup.rate);
+        let commands = script.commands(engine.world(), &state, setup.rate);
         let result = engine.step(&mut state, &commands);
         let mut hashes = Vec::new();
         for (faction, last) in ids.iter().zip(&mut last) {

@@ -27,8 +27,13 @@ pub struct Staff {
     /// `desk`에서 다음 틱에 할 일까지 정한 것. 계획을 고치면 지우고 `desk`에서 다시 정한다: 한 틱에
     /// 여러 번 고쳐도 마지막 계획으로 한 번 정한 것과 같다.
     decided: Option<Desk>,
-    /// 사단마다 서버가 알고 있을 길과 진행도: 마지막 뷰에, 그 뒤에 보낸 명령을 더한 것.
+    /// 마지막 뷰에서 본, 사단마다의 길과 진행도.
     marching: BTreeMap<DivisionId, (Vec<ProvinceId>, i64)>,
+    /// 그 뒤에 사단마다 마지막으로 낸 길과, 첫 걸음을 처음부터 걷게 했는가. `None`이면 낸 것이 아직
+    /// 서버에서 틱을 기다리는지 모른다: 그런 사단에게는 바라는 것을 한 번 더 낸다.
+    sent: BTreeMap<DivisionId, Option<(Vec<ProvinceId>, bool)>>,
+    /// 마지막으로 본 뷰의 틱. 되읽은 참모는 저장할 때의 것이다.
+    seen: Option<u64>,
     /// 사단의 소속을 바꾸는 명령. 다음 [`Staff::commands`]가 맨 앞에 낸다.
     postings: Vec<sim::Order>,
     /// 탐색과 배치의 임시 버퍼. 결과에 닿지 않는다.
@@ -50,6 +55,8 @@ impl Staff {
             desk,
             decided,
             marching: BTreeMap::new(),
+            sent: BTreeMap::new(),
+            seen: None,
             postings: Vec::new(),
         }
     }
@@ -66,12 +73,33 @@ impl Staff {
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
+        self.recall(view);
         self.marching = view
             .divisions
             .iter()
             .filter_map(|d| Some((d.id, d.own.as_ref()?)))
             .map(|(id, own)| (id, (own.path.clone(), own.progress)))
             .collect();
+    }
+
+    /// 앞서 낸 명령이 새 뷰에 닿았는지 본다.
+    ///
+    /// 같은 틱의 뷰를 다시 보는 것은 다시 접속한 때다. 낸 것이 서버에 남아 있을 수도, 닿지 않았을
+    /// 수도 있다. 새 틱인데 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
+    fn recall(&mut self, view: &View) {
+        let again = self.seen == Some(view.tick);
+        self.seen = Some(view.tick);
+        self.sent.retain(|&id, sent| {
+            let applied = sent.as_ref().is_none_or(|(path, _)| {
+                view.division(id).is_none_or(|d| {
+                    let left = d.own.as_ref().map_or(&[][..], |own| &own.path);
+                    let arrived = path.last().is_none_or(|&to| to == d.province);
+                    path.ends_with(left) && (!left.is_empty() || arrived)
+                })
+            });
+            *sent = None;
+            again || !applied
+        });
     }
 
     /// 계획을 고친다. 받을 수 없으면 까닭을 돌려주고 계획은 그대로다.
@@ -89,42 +117,46 @@ impl Staff {
 
     /// 지금 서버로 보낼 기본 명령. 서버가 이미 알고 있는 것은 다시 내지 않으므로, 달라진 것이 없으면
     /// 비어 있다.
+    ///
+    /// 한 틱에 같은 사단에게 여러 번 내면 서버는 마지막 것만 남긴다. 그래서 사단마다의 명령은 앞서 낸
+    /// 것이 아니라 마지막 뷰의 걸음에 대고 정하고, 바꿨다가 되돌렸으면 뷰의 길을 그대로 다시 낸다.
     pub fn commands(&mut self) -> Vec<sim::Order> {
         self.decide();
         let desk = self.decided.as_ref().unwrap_or(&self.desk);
         let mut out = core::mem::take(&mut self.postings);
         for d in desk.divisions.iter().filter(|d| !d.retreating) {
-            let Some((path, progress)) = self.marching.get_mut(&d.id) else {
+            let Some((seen, progress)) = self.marching.get(&d.id) else {
                 continue;
             };
             let route = desk.route(d);
             // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
-            // 같으면 진행도를 이으므로 한 번 세운다.
-            let afresh = d.progress == 0 && *progress > 0 && route.first() == path.first();
-            if route == *path && !afresh {
+            // 같으면 진행도를 이으므로 그러지 말라고 적는다.
+            let afresh = d.progress == 0
+                && *progress > 0
+                && !route.is_empty()
+                && route.first() == seen.first();
+            let known = match self.sent.get(&d.id) {
+                Some(Some((path, anew))) => *path == route && *anew == afresh,
+                Some(None) => false,
+                None => *seen == route && !afresh,
+            };
+            if known {
                 continue;
             }
-            if afresh || route.is_empty() {
-                out.push(sim::Order::Halt { division: d.id });
-            }
-            if !route.is_empty() {
-                out.push(sim::Order::March {
-                    division: d.id,
-                    path: route.clone(),
-                });
-            }
-            if afresh || route.first() != path.first() {
-                *progress = 0;
-            }
-            *path = route;
+            let division = d.id;
+            out.push(if route.is_empty() {
+                sim::Order::Halt { division }
+            } else {
+                let path = route.clone();
+                sim::Order::March {
+                    division,
+                    path,
+                    afresh,
+                }
+            });
+            self.sent.insert(division, Some((route, afresh)));
         }
         out
-    }
-
-    /// 사단의 소속을 바꾸는 명령 가운데 아직 [`Staff::commands`]로 내지 않은 것. 낸 차례대로다. 일시정지한
-    /// 동안에는 쌓여 있으므로, 화면이 다시 접속했을 때 무엇이 걸려 있는지 여기서 안다.
-    pub fn postings(&self) -> &[sim::Order] {
-        &self.postings
     }
 
     fn decide(&mut self) {
@@ -176,7 +208,14 @@ impl Staff {
     /// 계획과 기억을 바이트로 쓴다. [`Staff::load`]로 되읽으면 저장하지 않은 참모와 똑같이 이어
     /// 간다. 아직 [`Staff::commands`]로 내지 않은 명령도 들어 있다.
     pub fn save(&self) -> Vec<u8> {
-        crate::codec::save(&self.map, &self.desk, self.decided.as_ref(), &self.postings)
+        let sent: Vec<_> = self.sent.keys().copied().collect();
+        crate::codec::save(
+            &self.map,
+            &self.desk,
+            self.decided.as_ref(),
+            &self.postings,
+            &sent,
+        )
     }
 
     /// 저장한 것을 되읽는다. 다른 지도나 다른 진영의 것이면 오류다. 되읽은 다음에 뷰를 보이고
@@ -185,6 +224,8 @@ impl Staff {
         let saved = crate::codec::load(&map, faction, bytes)?;
         let mut staff = Self::with(map, saved.desk, saved.decided);
         staff.postings = saved.postings;
+        staff.sent = saved.sent.into_iter().map(|id| (id, None)).collect();
+        staff.seen = staff.desk.tick;
         Ok(staff)
     }
 }

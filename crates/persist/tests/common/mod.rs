@@ -36,7 +36,7 @@ pub fn record(dir: &Path, ticks: u64, snapshot_at: &[u64]) -> Vec<Hash> {
     let mut state = engine.initial_state(header.seed);
     let mut hashes = Vec::new();
     for _ in 0..ticks {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         if !commands.is_empty() {
             log.append_commands(state.tick + 1, &commands).unwrap();
         }

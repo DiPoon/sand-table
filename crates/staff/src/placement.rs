@@ -260,7 +260,7 @@ impl Deployment<'_> {
     }
 
     /// 목표인 적 칸으로 이미 걷고 있거나 거기서 싸우는 사단의 목표. 이런 사단은 그 칸이
-    /// 임무의 대상으로 남아 있는 한 다른 곳으로 돌리지 않는다(rules.md §9.5).
+    /// 임무의 대상으로 남아 있는 한 다른 곳으로 돌리지 않는다(operations.md §5.5).
     fn committed(&self, d: &Division) -> Option<ProvinceId> {
         let target = d.post?;
         let walking = d.next_province() == Some(target) && d.progress > 0;

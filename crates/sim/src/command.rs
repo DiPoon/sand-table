@@ -3,7 +3,6 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::Task;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::works::Claimant;
 
@@ -21,27 +20,14 @@ pub const MAX_PATH: usize = 128;
 
 /// 명령의 내용.
 ///
+/// 모두 한 번 하고 끝나는 명령이다. 서버는 계획을 모르고 길을 찾지 않으므로, 명령 하나를 집행하는 데는
+/// 칸과 그 이웃만 보면 된다. 전선이나 섬멸 같은 작전은 보내는 쪽의 참모가 이것으로 바꿔 낸다
+/// (operations.md).
+///
 /// 종류마다 필요한 데이터가 다르므로 데이터가 딸린 `enum`으로 둔다. 종류를 더하면
 /// `match`가 그 종류를 다루지 않는 곳마다 컴파일 오류가 나서 처리를 빠뜨리지 않는다.
-///
-/// 군단과 야전군은 같은 작전 목록 제어를 사용한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
-    /// 사단을 목적지로 보낸다. 경로는 엔진이 찾는다. 목적지가 지금 위치면 멈춘다.
-    Move {
-        /// 보낼 사단.
-        division: DivisionId,
-        /// 목적지.
-        destination: ProvinceId,
-    },
-    /// 지금 가는 곳 다음에 들를 곳을 더한다(rules.md §1). 직접 받은 명령이 없는 사단이면
-    /// [`Order::Move`]와 같다.
-    MoveNext {
-        /// 보낼 사단.
-        division: DivisionId,
-        /// 다음 목적지.
-        destination: ProvinceId,
-    },
     /// 사단이 걸을 길을 준다. 하던 이동은 이것으로 바뀐다(rules.md §1).
     ///
     /// 길은 보내는 쪽이 정한다. 서버는 칸이 차례로 이웃하는지와 길이만 본다.
@@ -50,91 +36,20 @@ pub enum Order {
         division: DivisionId,
         /// 차례로 지날 칸. 맨 앞은 지금 있는 칸의 이웃이고, [`MAX_PATH`]칸까지다.
         path: Vec<ProvinceId>,
+        /// 첫 걸음을 처음부터 걷는가. 거짓이면 첫 칸이 지금 향하던 칸과 같을 때 걸어온 만큼을 잇는다.
+        afresh: bool,
     },
     /// 사단을 세운다. 적 칸에서 싸우고 있으면 그 칸을 계속 치라는 뜻이다.
     Halt {
         /// 세울 사단.
         division: DivisionId,
     },
-    /// 명령 하나를 목록 끝에 등록한다.
-    Queue {
-        /// 군단.
-        army: ArmyId,
-        /// 서버가 다음에 발급할 것으로 기대하는 조직별 번호. 1부터다.
-        order_id: u64,
-        /// 등록할 명령.
-        task: Task,
-    },
-    /// 기존 작전 대상 수정. 빈 점령으로 마지막 칸을 지울 수 있다.
-    Replace {
-        /// 지휘 조직.
-        army: ArmyId,
-        /// 조직 내에서 등록 이후 바뀌지 않는 번호.
-        order_id: u64,
-        /// 수정한 임무.
-        task: Task,
-    },
-    /// 작전 목록을 보존하고 이동·공격을 중지한다.
-    Stop {
-        /// 지휘 조직.
-        army: ArmyId,
-    },
-    /// 직접 이동·공격과 집결.
-    MoveArmy {
-        /// 지휘 조직.
-        army: ArmyId,
-        /// 이동할 칸.
-        destination: ProvinceId,
-    },
-    /// 집결지에 다 모인 다음에 갈 곳을 더한다. 집결 중이 아니면 [`Order::MoveArmy`]와 같다.
-    MoveArmyNext {
-        /// 지휘 조직.
-        army: ArmyId,
-        /// 다음 집결지.
-        destination: ProvinceId,
-    },
-    /// 소속 군단 하나로 야전군을 만든다.
-    CreateField {
-        /// 첫 군단.
-        army: ArmyId,
-    },
-    /// 야전군을 해체한다.
-    DisbandField {
-        /// 해체할 야전군.
-        army: ArmyId,
-    },
-    /// 군단 편입 또는 이탈.
-    AttachCorps {
-        /// 군단.
-        army: ArmyId,
-        /// 이탈은 None.
-        field: Option<ArmyId>,
-    },
-    /// 야전군 전선의 담당 군단 변경.
-    AssignSector {
-        /// 야전군.
-        army: ArmyId,
-        /// 접경 아군 칸.
-        province: ProvinceId,
-        /// 자동 배분으로 되돌리면 None.
-        corps: Option<ArmyId>,
-    },
-    /// 현재 목록의 작전을 개시하거나 재개한다.
-    Start {
-        /// 군단.
-        army: ArmyId,
-    },
-    /// 군에 지휘관을 앉힌다. `None`이면 비운다.
+    /// 군단에 군단장을 앉힌다. `None`이면 비운다.
     SetCommander {
-        /// 군.
+        /// 군단.
         army: ArmyId,
-        /// 지휘관.
+        /// 군단장.
         commander: Option<CommanderId>,
-    },
-    /// 이 조직의 명령만 지운다. 하위 부대에 직접 내린 명령은 보존한다.
-    CancelOrders {
-        /// 군.
-        army: ArmyId,
     },
     /// 사단들의 소속을 바꾼다. 목록에서 자기 사단이 아닌 번호(그 사이에 소멸한 것도)는
     /// 건너뛴다.
@@ -220,24 +135,14 @@ pub enum Membership {
 }
 
 impl Order {
-    /// 명령 로그에 쓰는 종류의 번호(persistence.md §3). 1은 이동이다.
+    /// 명령 로그에 쓰는 종류의 번호(persistence.md §3).
+    ///
+    /// 빠진 번호(1~3, 5~12, 14, 15)는 버전 10에서 없어진 명령의 것이다: 목적지로 보내는 이동과 작전.
+    /// 다시 쓰지 않는다.
     pub fn kind(&self) -> u8 {
         match self {
-            Self::Move { .. } => 1,
-            Self::Queue { .. } => 2,
-            Self::Start { .. } => 3,
             Self::SetCommander { .. } => 4,
-            Self::CancelOrders { .. } => 5,
-            Self::Stop { .. } => 6,
-            Self::Replace { .. } => 7,
-            Self::MoveArmy { .. } => 8,
-            Self::CreateField { .. } => 9,
-            Self::DisbandField { .. } => 10,
-            Self::AttachCorps { .. } => 11,
-            Self::AssignSector { .. } => 12,
             Self::Assign { .. } => 13,
-            Self::MoveNext { .. } => 14,
-            Self::MoveArmyNext { .. } => 15,
             Self::Build { .. } => 16,
             Self::BuildRail { .. } => 17,
             Self::Raise { .. } => 18,
@@ -251,12 +156,13 @@ impl Order {
         }
     }
 
-    /// 사단에 직접 내리는 이동인가.
-    pub fn moves_a_division(&self) -> bool {
-        matches!(
-            self,
-            Self::Move { .. } | Self::MoveNext { .. } | Self::March { .. } | Self::Halt { .. }
-        )
+    /// 사단에 직접 내리는 명령이면 그 사단. 같은 사단에게 한 틱에 여럿을 내리면 마지막 것만 뜻이
+    /// 있으므로, 방은 앞선 것을 버린다(tick.md §4).
+    pub fn division(&self) -> Option<DivisionId> {
+        match self {
+            Self::March { division, .. } | Self::Halt { division } => Some(*division),
+            _ => None,
+        }
     }
 
     /// 짓고 만드는 일과 생산품을 받는 차례를 바꾸는가.
@@ -273,43 +179,9 @@ impl Order {
         )
     }
 
-    /// 군단이나 야전군의 명령과 편성을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
+    /// 군단의 편성이나 군단장을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
     pub fn organizes(&self) -> bool {
-        !self.moves_a_division() && !self.plans_works() && *self != Self::Surrender
-    }
-
-    /// 이미 있는 조직을 가리키는 명령이면 그 번호를 돌려준다.
-    pub fn army(&self) -> Option<ArmyId> {
-        match self {
-            Self::Move { .. }
-            | Self::MoveNext { .. }
-            | Self::March { .. }
-            | Self::Halt { .. }
-            | Self::Surrender => None,
-            Self::Build { .. }
-            | Self::BuildRail { .. }
-            | Self::Raise { .. }
-            | Self::PauseWorks { .. }
-            | Self::CancelWorks { .. }
-            | Self::Prioritize { .. }
-            | Self::ResetPriority { .. } => None,
-            Self::Assign { to, .. } => match to {
-                Membership::Corps(army) => Some(*army),
-                Membership::Independent | Membership::New => None,
-            },
-            Self::Queue { army, .. }
-            | Self::Replace { army, .. }
-            | Self::MoveArmy { army, .. }
-            | Self::MoveArmyNext { army, .. }
-            | Self::CreateField { army }
-            | Self::DisbandField { army }
-            | Self::AttachCorps { army, .. }
-            | Self::AssignSector { army, .. }
-            | Self::Stop { army }
-            | Self::Start { army }
-            | Self::SetCommander { army, .. }
-            | Self::CancelOrders { army } => Some(*army),
-        }
+        matches!(self, Self::SetCommander { .. } | Self::Assign { .. })
     }
 }
 
@@ -322,34 +194,16 @@ pub enum RejectReason {
     NotYourDivision,
     /// 사단이 후퇴 중이다.
     DivisionRetreating,
-    /// 목적지 프로빈스가 없다.
+    /// 길에 없는 프로빈스가 들어 있다.
     UnknownProvince,
-    /// 목적지로 가는 경로가 없다.
-    NoPath,
     /// 진영의 대기 명령이 상한을 넘었다. 엔진은 내지 않고 서버가 쓴다.
     QueueFull,
     /// 방이 아직 시작하지 않았다. 엔진은 내지 않고 서버가 쓴다.
     MatchNotStarted,
-    /// 군이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
+    /// 군단이 없거나 이 진영의 것이 아니다. 둘을 일부러 구분하지 않는다(사단과 같은 까닭).
     NotYourArmy,
-    /// 아군 접경 칸을 선택하지 않았다.
-    InvalidLine,
     /// 지휘관 번호가 없다.
     UnknownCommander,
-    /// 유효한 작전 대상을 지정하지 않았다.
-    InvalidTarget,
-    /// 후속 예약의 한도에 닿았다. 조직의 작전이나 우클릭으로 쌓은 목적지다.
-    PlanFull,
-    /// 수행하거나 수정할 작전이 없다.
-    NoObjective,
-    /// 지속 임무 뒤에 명령을 둘 수 없다.
-    Persistent,
-    /// 조직의 종류나 소속이 맞지 않는다.
-    InvalidFormation,
-    /// 등록할 번호가 달라졌거나 수정할 작전이 사라졌다.
-    StaleOrder,
-    /// 섬멸을 지정할 때와 유형 또는 영역이 달라졌다.
-    TargetChanged,
     /// 진영의 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
     CorpsFull,
     /// 자기가 통제하는 칸이 아니다.
@@ -369,26 +223,18 @@ pub enum RejectReason {
 }
 
 impl RejectReason {
-    /// 와이어와 기록에 쓰는 번호.
+    /// 와이어에 쓰는 번호. 빠진 번호 가운데 5, 9, 12, 14~18은 참모가 계획을 고치지 못한 까닭에 쓴다
+    /// (operations.md §8).
     pub fn code(self) -> u8 {
         match self {
             Self::Malformed => 1,
             Self::NotYourDivision => 2,
             Self::DivisionRetreating => 3,
             Self::UnknownProvince => 4,
-            Self::NoPath => 5,
             Self::QueueFull => 6,
             Self::MatchNotStarted => 7,
             Self::NotYourArmy => 8,
-            Self::InvalidLine => 9,
             Self::UnknownCommander => 10,
-            Self::InvalidTarget => 12,
-            Self::PlanFull => 14,
-            Self::NoObjective => 15,
-            Self::Persistent => 16,
-            Self::InvalidFormation => 17,
-            Self::StaleOrder => 18,
-            Self::TargetChanged => 19,
             Self::CorpsFull => 20,
             Self::InvalidSite => 21,
             Self::MaxLevel => 22,
@@ -408,19 +254,10 @@ impl fmt::Display for RejectReason {
             Self::NotYourDivision => "NOT_YOUR_DIVISION",
             Self::DivisionRetreating => "DIVISION_RETREATING",
             Self::UnknownProvince => "UNKNOWN_PROVINCE",
-            Self::NoPath => "NO_PATH",
             Self::QueueFull => "QUEUE_FULL",
             Self::MatchNotStarted => "MATCH_NOT_STARTED",
             Self::NotYourArmy => "NOT_YOUR_ARMY",
-            Self::InvalidLine => "INVALID_LINE",
             Self::UnknownCommander => "UNKNOWN_COMMANDER",
-            Self::InvalidTarget => "INVALID_TARGET",
-            Self::PlanFull => "PLAN_FULL",
-            Self::NoObjective => "NO_OBJECTIVE",
-            Self::Persistent => "PERSISTENT",
-            Self::InvalidFormation => "INVALID_FORMATION",
-            Self::StaleOrder => "STALE_ORDER",
-            Self::TargetChanged => "TARGET_CHANGED",
             Self::CorpsFull => "CORPS_FULL",
             Self::InvalidSite => "INVALID_SITE",
             Self::MaxLevel => "MAX_LEVEL",

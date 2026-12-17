@@ -3,7 +3,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, sample_commanders, without_products};
+use sim::testkit::{add_army, add_division, grid, without_products};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
 use staff::{Assignment, MAX_WAYPOINTS, Order, Refusal, Task, Wait};
 
@@ -53,8 +53,6 @@ fn board(width: usize, height: usize, troops: &[(usize, usize)]) -> World {
         world.provinces[at].hub = 1;
     }
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &(faction, at) in troops {
         add_division(&mut world, faction, at, (faction == 0).then_some(A));
@@ -267,8 +265,8 @@ fn a_division_that_fell_back_follows_to_the_next_goal() {
     assert!(g.state.divisions.iter().all(|d| d.location == p(5)));
 }
 
-/// 판 중에 만든 군단은 야전군보다 번호가 크다. 그래도 군단의 집결을 먼저 끝내고 나서 야전군이 다
-/// 모였는지 본다: 막 복귀한 군단을 두고 야전군만 떠나지 않는다.
+/// 군단의 집결을 먼저 끝내고 나서 야전군이 다 모였는지 본다: 막 복귀한 군단을 두고 야전군만 떠나지
+/// 않는다.
 #[test]
 fn a_field_army_counts_a_new_corps_that_just_returned() {
     let mut g = Game::new(board(8, 1, &[(0, 1), (0, 2)]));
@@ -279,7 +277,6 @@ fn a_field_army_counts_a_new_corps_that_just_returned() {
     g.step(&[new, Order::CreateField { army: A }]);
     let corps = g.d(2).army.expect("새 군단");
     let field = g.state.armies[0].parent.expect("야전군");
-    assert!(corps > field);
     let attach = Order::AttachCorps {
         army: corps,
         field: Some(field),

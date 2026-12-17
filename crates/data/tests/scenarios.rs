@@ -27,7 +27,7 @@ fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> State {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(seed);
     for _ in 0..ticks {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         engine.step(&mut state, &commands);
     }
     state
@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "8656c72aa10bb395b9e05ad1ba576772f3c1023cf3b9526efacf8beb982eb669"
+        "b421c2f5d9195359306194e9f3222d33de766e97d58ff4d1dc04142f966578e7"
     );
 }
 
@@ -196,18 +196,10 @@ fn committed_scenarios_fill_every_field() {
         let OperationRules {
             max_queued,
             army_size,
-            order_delay,
-            planning_max,
-            planning_gain,
-            planning_decay,
             modes,
         } = operations;
         mark("operations.max_queued", max_queued > 0);
         mark("operations.army_size", army_size > 0);
-        mark("operations.order_delay", order_delay > 0);
-        mark("operations.planning_max", planning_max > 0);
-        mark("operations.planning_gain", planning_gain > 0);
-        mark("operations.planning_decay", planning_decay > 0);
         // 세 방식이 서로 다른 값이어야 세 칸을 모두 읽은 것이다.
         let [careful, balanced, aggressive] = modes;
         for (
@@ -233,18 +225,12 @@ fn committed_scenarios_fill_every_field() {
             name,
             attack_bonus,
             defense_bonus,
-            planning_max_bonus,
-            planning_gain_bonus,
-            mode_shift,
         } in commanders
         {
             mark("commander.key", !key.is_empty());
             mark("commander.name", !name.is_empty());
             mark("commander.attack_bonus", attack_bonus != 0);
             mark("commander.defense_bonus", defense_bonus != 0);
-            mark("commander.planning_max_bonus", planning_max_bonus != 0);
-            mark("commander.planning_gain_bonus", planning_gain_bonus != 0);
-            mark("commander.mode_shift", mode_shift != 0);
         }
 
         for InitialArmy {
@@ -257,7 +243,8 @@ fn committed_scenarios_fill_every_field() {
             mark("army.key", !key.is_empty());
             mark("army.faction", faction.get() > 1);
             mark("army.name", !name.is_empty());
-            mark("army.commander", commander.is_some());
+            // 커밋된 시나리오의 군단에는 군단장이 없다. 읽는지는 loader.rs가 본다.
+            assert!(commander.is_none());
         }
 
         for Terrain {

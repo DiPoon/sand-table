@@ -133,7 +133,7 @@ pub struct Rules {
     pub min_advance_org: i64,
     /// 시야가 닿는 칸 수. rules.md §7.
     pub vision_range: i32,
-    /// 작전 계층의 상수. operations-plan.md §5.1.
+    /// 군단과 작전의 상수. rules.md §9, operations.md.
     pub operations: OperationRules,
     /// 생산품의 흐름의 상수. economy.md.
     pub economy: EconomyRules,
@@ -195,26 +195,21 @@ impl EconomyRules {
     }
 }
 
-/// 작전 계층의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
+/// 군단과 작전의 상수(`rules.yaml`의 `operations`). 모두 직접 정한 값이다.
+///
+/// `max_queued`와 `modes`는 엔진이 쓰지 않는다. 접속할 때 정적 데이터로 나가 참모가 쓴다
+/// (operations.md §5, §6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationRules {
     /// 현재 명령을 제외한 후속 예약 한도.
     pub max_queued: u32,
-    /// 군 하나가 온전히 지휘하는 사단 수. 넘으면 지휘관의 효과가 비율만큼 준다(§5.7).
+    /// 군단장 한 사람이 온전히 지휘하는 사단 수. 넘으면 효과가 비율만큼 준다(rules.md §9).
     pub army_size: i64,
-    /// 선이나 실행을 바꾼 뒤 군이 따르기 시작할 때까지의 틱(§5.8).
-    pub order_delay: u64,
-    /// 계획 보너스의 상한(‰). §5.6.
-    pub planning_max: i64,
-    /// 계획 보너스가 하루에 쌓이는 양(‰/일).
-    pub planning_gain: i64,
-    /// 계획 보너스가 하루에 주는 양(‰/일).
-    pub planning_decay: i64,
-    /// 지휘관 성향마다 새로 출발하는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
+    /// 군단의 성향마다 새로 공격에 나서는 데 필요한 최소 조직력과 병력. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
 }
 
-/// 지휘관 성향 하나의 문턱(‰). operations-plan.md §5.5.
+/// 성향 하나의 문턱(‰). operations.md §6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeThreshold {
     /// 조직력 ÷ 최대 조직력의 최솟값(‰).
@@ -223,7 +218,7 @@ pub struct ModeThreshold {
     pub min_strength: i64,
 }
 
-/// 지휘관(`commanders.yaml`). 군에 앉아 그 군의 사단에 다섯 수치를 준다(operations-plan.md §5.7).
+/// 지휘관(`commanders.yaml`). 군단에 앉아 그 군단의 사단에 두 수치를 준다(rules.md §9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commander {
     /// 데이터 파일의 키(`bold`).
@@ -234,12 +229,6 @@ pub struct Commander {
     pub attack_bonus: i64,
     /// 방어 측으로 받는 피해의 감소(‰).
     pub defense_bonus: i64,
-    /// 계획 보너스의 상한에 더하는 값(‰).
-    pub planning_max_bonus: i64,
-    /// 계획 보너스가 쌓이는 속도에 더하는 비율(‰).
-    pub planning_gain_bonus: i64,
-    /// 실행 방식의 문턱을 옮기는 값(‰). 음수면 더 일찍 출발한다.
-    pub mode_shift: i64,
 }
 
 /// 시나리오가 정하는 군. 이 순서대로 군 번호 1, 2, …를 받는다.

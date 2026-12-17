@@ -7,13 +7,11 @@
 
 use std::path::Path;
 
-use sim::testkit::{add_division, grid};
-use sim::{
-    Command, Engine, FactionId, Order, PRODUCT, ProvinceId, Shortage, State, UnitTypeId, World,
-};
+use sim::testkit::{add_division, grid, order_to};
+use sim::{Command, Engine, FactionId, PRODUCT, ProvinceId, Shortage, State, UnitTypeId, World};
 
 mod bots;
-use bots::{Plan, Policy, orders, spend};
+use bots::{Corps, Plan, Policy, spend};
 
 const TICKS: u64 = 1200;
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -57,6 +55,7 @@ struct Tally {
 fn play(world: &World, setup: Setup, seed: u64) -> Tally {
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
+    let mut corps = [0, 1].map(|index| Corps::new(world, FactionId::from_index(index)));
     let mut t = Tally::default();
     let percent = |d: &sim::Division| {
         i64::from(d.strength) * 100 / i64::from(world.unit_type(d.unit_type).max_strength)
@@ -66,7 +65,7 @@ fn play(world: &World, setup: Setup, seed: u64) -> Tally {
         for (index, &plan) in setup.plans.iter().enumerate() {
             let faction = FactionId::from_index(index);
             let policy = setup.policies[usize::from(tick > TICKS / 2)];
-            commands.extend(orders(world, &state, faction, plan));
+            commands.extend(corps[index].orders(world, &state, plan, false));
             commands.extend(spend(world, &state, faction, policy));
         }
         let before: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
@@ -204,7 +203,6 @@ fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Sieg
     let mut fights = Vec::new();
     let mut fought = false;
     for tick in 1..=TICKS {
-        let mut go = Vec::new();
         for d in state
             .divisions
             .iter_mut()
@@ -213,17 +211,21 @@ fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Sieg
             if refill_org && cut == Some(d.faction.index()) && d.role.is_none() {
                 d.org = (d.org + 10).min(1000); // 조직력은 이어진 것처럼 채워 병력만 본다
             }
-            if d.faction.index() == 0 && d.path.is_empty() && d.org >= 650 {
-                let order = Order::Move {
-                    division: d.id,
-                    destination: ProvinceId(2),
-                };
-                go.push(Command {
-                    faction: d.faction,
-                    order,
-                });
-            }
         }
+        let ready = state.divisions.iter().filter(|d| {
+            d.faction.index() == 0
+                && d.entry.is_none()
+                && !d.retreating
+                && d.path.is_empty()
+                && d.org >= 650
+        });
+        let go: Vec<_> = ready
+            .filter_map(|d| {
+                let order = order_to(engine.world(), &state, d.id, ProvinceId(2))?;
+                let faction = d.faction;
+                Some(Command { faction, order })
+            })
+            .collect();
         engine.step(&mut state, &go);
         let fighting = state.provinces[2].in_battle;
         if fought && !fighting {

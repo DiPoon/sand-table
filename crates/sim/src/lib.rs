@@ -18,20 +18,21 @@
 //! 3. [`state`]: 틱마다 바뀌는 상태.
 //! 4. [`command`]: 플레이어의 명령과 거부 사유, 한 틱의 결과.
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
-//! 6. 틱의 단계: `operations`(작전: 자리 나누기와 경로) → `movement`(이동) →
-//!    `occupation`(점령) → `lifecycle`(목표 추적과 완료) → [`economy`](생산품의 흐름: 집결, 분배, 병력 회복) →
-//!    `combat`(전투) → 다시 `occupation`과 `lifecycle` → `recovery`(조직력 회복) →
-//!    `operations`(계획 보너스).
+//! 6. 틱의 단계: `movement`(이동) → `occupation`(점령) →
+//!    [`economy`](생산품의 흐름: 집결, 분배, 병력 회복) → `combat`(전투) → 다시 `occupation` →
+//!    `recovery`(조직력 회복).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `precedence`(마주 선 사단의 우선권),
-//!    `retreat`(후퇴 목적지), `path`(경로),
+//!    `retreat`(후퇴 목적지), `corps`(군단의 편성과 군단장),
 //!    `rng`(난수. 맵 생성기도 여기의 [`SplitMix64`]를 쓴다). 이 모듈들은 크레이트 밖에 공개하지 않으므로(`mod`, `pub mod`가 아님)
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
-//! 9. [`objectives`]: 실제 영토 변화에 따른 전선과 섬멸 대상 추적.
-//! 10. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
-//! 11. [`verdict`]: 판이 끝났는가, 누가 이겼는가.
-//! 12. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
+//! 9. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
+//! 10. [`verdict`]: 판이 끝났는가, 누가 이겼는가.
+//! 11. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
+//!
+//! 길 찾기와 작전은 여기에 없다. 서버는 판단하지 않고 기본 명령만 집행하며, 전선과 섬멸을 사단마다의
+//! 길로 바꾸는 일은 `staff` 크레이트(참모)가 한다(operations.md).
 //!
 //! 테스트와 벤치가 쓰는 격자 세계와 명령 스크립트는 `testkit` 기능을 켜면 생기는
 //! `testkit` 모듈에 있다.
@@ -48,21 +49,17 @@ pub mod command;
 pub mod economy;
 pub mod engine;
 pub mod id;
-pub mod objectives;
 pub mod state;
 pub mod verdict;
 pub mod works;
 pub mod world;
 
 mod combat;
+mod corps;
 mod front;
-mod lifecycle;
 mod movement;
 mod occupancy;
 mod occupation;
-mod operations;
-mod orders;
-mod path;
 mod precedence;
 mod recovery;
 mod retreat;
@@ -76,18 +73,16 @@ pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{
     Build, Command, Death, MAX_PATH, Membership, Order, RejectReason, Rejection, StepResult,
 };
+pub use corps::ordinal;
 pub use engine::Engine;
 pub use front::line_up;
 pub use id::{
     ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId, WorkId,
 };
-pub use objectives::{DestroyKind, Mission, Task};
-pub use orders::ordinal;
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use state::{
-    Army, Assignment, Division, Entry, FactionState, Halt, MAX_WAYPOINTS, ProvinceState, Rail,
-    Role, Shortage, State, Wait,
+    Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, Shortage, State,
 };
 pub use verdict::{Defeat, Outcome};
 pub use works::{Claimant, Job, Work};
@@ -110,5 +105,6 @@ pub use world::{
 /// 8에서 공격하는 사단이 목표 칸에 들어가 싸우게 했다.
 /// 9에서 거리로 정하던 보급과 예비 병력을 없애고, 생산품이 생산 시설에서 허브와 철도를 거쳐
 /// 사단의 병력을 채우게 했다(economy.md).
-/// 10에서 사단의 이동을 칸 목록으로 받는다. 길은 보내는 쪽이 정한다.
+/// 10에서 사단의 이동을 칸 목록으로 받고, 작전과 계획 보너스, 명령의 전달 지연을 뺐다. 길과 계획은
+/// 보내는 쪽이 정한다(operations.md).
 pub const SIM_VERSION: u32 = 10;

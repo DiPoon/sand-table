@@ -11,10 +11,9 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Build, BuildRules, Claimant, Commander, CommanderId, DestroyKind, DivisionId,
-    EconomyRules, Edge, Faction, FactionId, Halt, Job, Membership, Mission, ModeThreshold, Order,
-    Province, ProvinceId, River, Shortage, Task, Terrain, UnitType, UnitTypeId, Wait, Work, WorkId,
-    World,
+    ArmyId, Build, BuildRules, Claimant, Commander, CommanderId, DivisionId, EconomyRules, Edge,
+    Faction, FactionId, Halt, Job, Membership, ModeThreshold, Order, Province, ProvinceId, River,
+    Shortage, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -144,18 +143,12 @@ fn commander_message(commander: &Commander) -> pb::Commander {
         name,
         attack_bonus,
         defense_bonus,
-        planning_max_bonus,
-        planning_gain_bonus,
-        mode_shift,
     } = commander;
     pb::Commander {
         key: key.clone(),
         name: name.clone(),
         attack_bonus: *attack_bonus,
         defense_bonus: *defense_bonus,
-        planning_max_bonus: *planning_max_bonus,
-        planning_gain_bonus: *planning_gain_bonus,
-        mode_shift: *mode_shift,
     }
 }
 
@@ -165,170 +158,6 @@ pub(crate) fn ids(line: &[ProvinceId]) -> Vec<u32> {
 
 pub(crate) fn provinces(line: &[u32]) -> Vec<ProvinceId> {
     line.iter().copied().map(ProvinceId).collect()
-}
-
-/// 플레이어가 지정한 작전 입력을 보낸다.
-pub fn task_message(task: &Task) -> pb::Task {
-    use pb::MissionKind as Kind;
-    let (kind, provinces, expected_kind, area_hash) = match task {
-        Task::Front(point) => (pb::TaskKind::Front, vec![point.0], Kind::Unspecified, None),
-        Task::Destroy {
-            point,
-            kind,
-            area_hash,
-        } => (
-            pb::TaskKind::Destroy,
-            vec![point.0],
-            match kind {
-                DestroyKind::Sweep => Kind::Sweep,
-                DestroyKind::Pocket => Kind::Pocket,
-                DestroyKind::Mainland => Kind::Mainland,
-            },
-            Some(*area_hash),
-        ),
-        Task::Occupy(targets) => (pb::TaskKind::Occupy, ids(targets), Kind::Unspecified, None),
-    };
-    pb::Task {
-        kind: i32::from(kind),
-        provinces,
-        expected_kind: i32::from(expected_kind),
-        area_hash,
-    }
-}
-
-/// 섬멸에는 클릭 지점, 유형과 영역 확인 값이 모두 필요하다.
-fn task_from_message(message: &pb::Task) -> Option<Task> {
-    use pb::MissionKind as Kind;
-    let pb::Task {
-        kind,
-        provinces: cells,
-        expected_kind,
-        area_hash,
-    } = message;
-    match (
-        pb::TaskKind::try_from(*kind).ok()?,
-        cells.as_slice(),
-        Kind::try_from(*expected_kind).ok()?,
-        *area_hash,
-    ) {
-        (pb::TaskKind::Front, &[point], Kind::Unspecified, None) => {
-            Some(Task::Front(ProvinceId(point)))
-        }
-        (pb::TaskKind::Destroy, &[point], kind, Some(area_hash)) => Some(Task::Destroy {
-            point: ProvinceId(point),
-            kind: match kind {
-                Kind::Sweep => DestroyKind::Sweep,
-                Kind::Pocket => DestroyKind::Pocket,
-                Kind::Mainland => DestroyKind::Mainland,
-                _ => return None,
-            },
-            area_hash,
-        }),
-        (pb::TaskKind::Occupy, _, Kind::Unspecified, None) => Some(Task::Occupy(provinces(cells))),
-        _ => None,
-    }
-}
-
-/// 입력 당시의 클릭 대신 지금 추적 중인 경계와 영역을 보낸다.
-pub fn mission_message(mission: &Mission) -> pb::Mission {
-    use pb::MissionKind as Kind;
-    let (kind, territory, borders) = match mission {
-        Mission::Front(edges) => (
-            Kind::Front,
-            Vec::new(),
-            edges
-                .iter()
-                .map(|(p, q)| pb::Border {
-                    friendly: p.0,
-                    hostile: q.0,
-                })
-                .collect(),
-        ),
-        Mission::Occupy(_) => (Kind::Occupy, Vec::new(), Vec::new()),
-        Mission::Sweep { territory, .. } => (Kind::Sweep, ids(territory), Vec::new()),
-        Mission::Pocket(_) => (Kind::Pocket, Vec::new(), Vec::new()),
-        Mission::Mainland(_) => (Kind::Mainland, Vec::new(), Vec::new()),
-        Mission::Breached => (Kind::Breached, Vec::new(), Vec::new()),
-    };
-    pb::Mission {
-        kind: i32::from(kind),
-        targets: ids(mission.targets()),
-        territory,
-        borders,
-    }
-}
-
-fn mission_from_message(message: &pb::Mission) -> Result<Mission, WireError> {
-    use pb::MissionKind as Kind;
-    let pb::Mission {
-        kind,
-        targets,
-        territory,
-        borders,
-    } = message;
-    let kind = Kind::try_from(*kind).map_err(|_| WireError("mission kind"))?;
-    match (
-        kind,
-        targets.as_slice(),
-        territory.as_slice(),
-        borders.as_slice(),
-    ) {
-        (Kind::Front, [], [], borders) => Ok(Mission::Front(
-            borders
-                .iter()
-                .map(|pb::Border { friendly, hostile }| {
-                    (ProvinceId(*friendly), ProvinceId(*hostile))
-                })
-                .collect(),
-        )),
-        (Kind::Occupy, cells, [], []) if !cells.is_empty() => Ok(Mission::Occupy(provinces(cells))),
-        (Kind::Sweep, targets, territory, []) => Ok(Mission::Sweep {
-            territory: provinces(territory),
-            targets: provinces(targets),
-        }),
-        (Kind::Pocket, cells, [], []) => Ok(Mission::Pocket(provinces(cells))),
-        (Kind::Mainland, cells, [], []) => Ok(Mission::Mainland(provinces(cells))),
-        (Kind::Breached, [], [], []) => Ok(Mission::Breached),
-        _ => Err(WireError("mission fields")),
-    }
-}
-
-fn sector_messages(assignments: &[(ProvinceId, ArmyId)]) -> Vec<pb::Sector> {
-    assignments
-        .iter()
-        .map(|(province, corps)| pb::Sector {
-            province: province.0,
-            corps: corps.0,
-        })
-        .collect()
-}
-
-fn sectors_from_messages(
-    assignments: &[pb::Sector],
-) -> Result<Vec<(ProvinceId, ArmyId)>, WireError> {
-    assignments
-        .iter()
-        .map(|&pb::Sector { province, corps }| {
-            if corps == 0 {
-                return Err(WireError("sector without a corps"));
-            }
-            Ok((ProvinceId(province), ArmyId(corps)))
-        })
-        .collect()
-}
-
-fn wait_message(wait: Option<Wait>) -> pb::Wait {
-    match wait {
-        None => pb::Wait::Unspecified,
-        Some(Wait::Start) => pb::Wait::Start,
-        Some(Wait::Paused) => pb::Wait::Paused,
-        Some(Wait::Failed) => pb::Wait::Failed,
-        Some(Wait::NoPath) => pb::Wait::NoPath,
-        Some(Wait::NoDivisions) => pb::Wait::NoDivisions,
-        Some(Wait::Partial) => pb::Wait::Partial,
-        Some(Wait::Recovering) => pb::Wait::Recovering,
-        Some(Wait::NoTargets) => pb::Wait::NoTargets,
-    }
 }
 
 fn halt_message(halt: Option<Halt>) -> pb::Halt {
@@ -349,61 +178,17 @@ fn halt_from_message(value: i32) -> Result<Option<Halt>, WireError> {
     )
 }
 
-fn wait_from_message(value: i32) -> Result<Option<Wait>, WireError> {
-    Ok(
-        match pb::Wait::try_from(value).map_err(|_| WireError("army wait"))? {
-            pb::Wait::Unspecified => None,
-            pb::Wait::Start => Some(Wait::Start),
-            pb::Wait::Paused => Some(Wait::Paused),
-            pb::Wait::Failed => Some(Wait::Failed),
-            pb::Wait::NoPath => Some(Wait::NoPath),
-            pb::Wait::NoDivisions => Some(Wait::NoDivisions),
-            pb::Wait::Partial => Some(Wait::Partial),
-            pb::Wait::Recovering => Some(Wait::Recovering),
-            pb::Wait::NoTargets => Some(Wait::NoTargets),
-        },
-    )
-}
-
-/// 군 하나의 뷰.
+/// 군단 하나의 뷰.
 pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
     let ArmyView {
         id,
         name,
         commander,
-        ready_tick,
-        field,
-        dissolved,
-        parent,
-        destination,
-        waypoints,
-        pins,
-        sectors,
-        sweep_lost,
-        last_order_id,
-        order_ids,
-        queue,
-        running,
-        wait,
     } = army;
     pb::ArmyView {
         id: id.0,
         name: name.clone(),
         commander: commander.map_or(0, |c| u32::from(c.get())),
-        ready_tick: *ready_tick,
-        field: *field,
-        dissolved: *dissolved,
-        parent: parent.map_or(0, |a| a.0),
-        destination: destination.map(|p| p.0),
-        waypoints: ids(waypoints),
-        pins: sector_messages(pins),
-        sectors: sector_messages(sectors),
-        sweep_lost: *sweep_lost,
-        last_order_id: *last_order_id,
-        order_ids: order_ids.clone(),
-        queue: queue.iter().map(mission_message).collect(),
-        running: *running,
-        wait: i32::from(wait_message(*wait)),
     }
 }
 
@@ -587,57 +372,27 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (
-        path,
-        waypoints,
-        progress,
-        supply,
-        shortage,
-        received,
-        army,
-        post,
-        planning,
-        halt,
-        entered_from,
-    ) = match own {
+    let (path, progress, supply, shortage, received, army, halt, entered_from) = match own {
         Some(OwnDetails {
             path,
-            waypoints,
             progress,
             supply,
             shortage,
             received,
             army,
-            post,
-            planning,
             halt,
             entered_from,
         }) => (
             ids(path),
-            ids(waypoints),
             *progress,
             *supply,
             *shortage,
             *received,
             *army,
-            *post,
-            *planning,
             *halt,
             *entered_from,
         ),
-        None => (
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-            None,
-            0,
-            None,
-            None,
-            0,
-            None,
-            None,
-        ),
+        None => (Vec::new(), 0, 0, None, 0, None, None, None),
     };
     pb::DivisionView {
         id: id.0,
@@ -650,13 +405,9 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         retreating: *retreating,
         own: own.is_some(),
         path,
-        waypoints,
         progress,
         supply,
         army: army.map_or(0, |a| a.0),
-        has_post: post.is_some(),
-        post: post.map_or(0, |p| p.0),
-        planning,
         halt: halt_message(halt).into(),
         entered_from: entered_from.map(|p| p.0),
         shortage: shortage_message(shortage).into(),
@@ -905,86 +656,13 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
 }
 
 /// 와이어의 명령을 코어의 명령 내용으로 바꾼다. 해석할 수 없으면 `None`이다: 명령의 종류가
-/// 비었거나, 작업이 없거나 잘못됐거나, 지휘관 번호가 지휘관 번호의 폭(u16)을 넘는다. 서버는 그 명령을 `MALFORMED`로 거부한다.
+/// 비었거나, 값이 코어의 타입에 들어가지 않는다(지휘관 번호가 u16을 넘는 따위). 서버는 그 명령을
+/// `MALFORMED`로 거부한다.
 ///
 /// 번호의 범위는 보지 않는다. 없는 사단, 군, 프로빈스, 지휘관은 엔진의 검증이 거부한다.
 pub fn order_from_message(command: &pb::Command) -> Option<Order> {
     use pb::command::Cmd;
     let order = match command.cmd.as_ref()? {
-        Cmd::MoveDivision(pb::MoveDivision {
-            division_id,
-            destination,
-            append,
-        }) => {
-            let division = DivisionId(*division_id);
-            let destination = ProvinceId(*destination);
-            if *append {
-                Order::MoveNext {
-                    division,
-                    destination,
-                }
-            } else {
-                Order::Move {
-                    division,
-                    destination,
-                }
-            }
-        }
-        Cmd::QueueOrder(pb::QueueOrder {
-            army_id,
-            order_id,
-            task,
-        }) => Order::Queue {
-            order_id: *order_id,
-            army: ArmyId(*army_id),
-            task: task_from_message(task.as_ref()?)?,
-        },
-        Cmd::StartOperations(pb::StartOperations { army_id }) => Order::Start {
-            army: ArmyId(*army_id),
-        },
-        Cmd::StopOperations(pb::StopOperations { army_id }) => Order::Stop {
-            army: ArmyId(*army_id),
-        },
-        Cmd::ReplaceOrder(pb::ReplaceOrder {
-            army_id,
-            order_id,
-            task,
-        }) => Order::Replace {
-            army: ArmyId(*army_id),
-            order_id: *order_id,
-            task: task_from_message(task.as_ref()?)?,
-        },
-        Cmd::MoveArmy(pb::MoveArmy {
-            army_id,
-            destination,
-            append,
-        }) => {
-            let (army, destination) = (ArmyId(*army_id), ProvinceId(*destination));
-            if *append {
-                Order::MoveArmyNext { army, destination }
-            } else {
-                Order::MoveArmy { army, destination }
-            }
-        }
-        Cmd::CreateField(pb::CreateField { army_id }) => Order::CreateField {
-            army: ArmyId(*army_id),
-        },
-        Cmd::DisbandField(pb::DisbandField { army_id }) => Order::DisbandField {
-            army: ArmyId(*army_id),
-        },
-        Cmd::AttachCorps(pb::AttachCorps { army_id, field }) => Order::AttachCorps {
-            army: ArmyId(*army_id),
-            field: (*field != 0).then_some(ArmyId(*field)),
-        },
-        Cmd::AssignSector(pb::AssignSector {
-            army_id,
-            province,
-            corps,
-        }) => Order::AssignSector {
-            army: ArmyId(*army_id),
-            province: ProvinceId(*province),
-            corps: (*corps != 0).then_some(ArmyId(*corps)),
-        },
         Cmd::AssignDivisions(pb::AssignDivisions {
             division_ids,
             army_id,
@@ -1041,9 +719,14 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             who: optional_claimant(who)?,
         },
         Cmd::Surrender(pb::Surrender {}) => Order::Surrender,
-        Cmd::MarchDivision(pb::MarchDivision { division_id, path }) => Order::March {
+        Cmd::MarchDivision(pb::MarchDivision {
+            division_id,
+            path,
+            afresh,
+        }) => Order::March {
             division: DivisionId(*division_id),
             path: provinces(path),
+            afresh: *afresh,
         },
         Cmd::HaltDivision(pb::HaltDivision { division_id }) => Order::Halt {
             division: DivisionId(*division_id),
@@ -1051,9 +734,6 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
-        },
-        Cmd::CancelOrders(pb::CancelOrders { army_id }) => Order::CancelOrders {
-            army: ArmyId(*army_id),
         },
     };
     Some(order)
@@ -1063,67 +743,6 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
 pub fn order_message(order: &Order) -> pb::command::Cmd {
     use pb::command::Cmd;
     match order {
-        Order::Move {
-            division,
-            destination,
-        } => Cmd::MoveDivision(pb::MoveDivision {
-            division_id: division.0,
-            destination: destination.0,
-            append: false,
-        }),
-        Order::MoveNext {
-            division,
-            destination,
-        } => Cmd::MoveDivision(pb::MoveDivision {
-            division_id: division.0,
-            destination: destination.0,
-            append: true,
-        }),
-        Order::Queue {
-            army,
-            order_id,
-            task,
-        } => Cmd::QueueOrder(pb::QueueOrder {
-            order_id: *order_id,
-            army_id: army.0,
-            task: Some(task_message(task)),
-        }),
-        Order::Start { army } => Cmd::StartOperations(pb::StartOperations { army_id: army.0 }),
-        Order::Stop { army } => Cmd::StopOperations(pb::StopOperations { army_id: army.0 }),
-        Order::Replace {
-            army,
-            order_id,
-            task,
-        } => Cmd::ReplaceOrder(pb::ReplaceOrder {
-            army_id: army.0,
-            order_id: *order_id,
-            task: Some(task_message(task)),
-        }),
-        Order::MoveArmy { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
-            army_id: army.0,
-            destination: destination.0,
-            append: false,
-        }),
-        Order::MoveArmyNext { army, destination } => Cmd::MoveArmy(pb::MoveArmy {
-            army_id: army.0,
-            destination: destination.0,
-            append: true,
-        }),
-        Order::CreateField { army } => Cmd::CreateField(pb::CreateField { army_id: army.0 }),
-        Order::DisbandField { army } => Cmd::DisbandField(pb::DisbandField { army_id: army.0 }),
-        Order::AttachCorps { army, field } => Cmd::AttachCorps(pb::AttachCorps {
-            army_id: army.0,
-            field: field.map_or(0, |f| f.0),
-        }),
-        Order::AssignSector {
-            army,
-            province,
-            corps,
-        } => Cmd::AssignSector(pb::AssignSector {
-            army_id: army.0,
-            province: province.0,
-            corps: corps.map_or(0, |c| c.0),
-        }),
         Order::Assign { divisions, to } => Cmd::AssignDivisions(pb::AssignDivisions {
             division_ids: divisions.iter().map(|d| d.0).collect(),
             army_id: match to {
@@ -1174,9 +793,14 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             who: who.map(claimant_message),
         }),
         Order::Surrender => Cmd::Surrender(pb::Surrender {}),
-        Order::March { division, path } => Cmd::MarchDivision(pb::MarchDivision {
+        Order::March {
+            division,
+            path,
+            afresh,
+        } => Cmd::MarchDivision(pb::MarchDivision {
             division_id: division.0,
             path: ids(path),
+            afresh: *afresh,
         }),
         Order::Halt { division } => Cmd::HaltDivision(pb::HaltDivision {
             division_id: division.0,
@@ -1185,7 +809,6 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),
         }),
-        Order::CancelOrders { army } => Cmd::CancelOrders(pb::CancelOrders { army_id: army.0 }),
     }
 }
 
@@ -1290,13 +913,9 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating,
         own,
         path,
-        waypoints,
         progress,
         supply,
         army,
-        has_post,
-        post,
-        planning,
         halt,
         entered_from,
         shortage,
@@ -1315,14 +934,11 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         retreating: *retreating,
         own: own.then(|| OwnDetails {
             path: provinces(path),
-            waypoints: provinces(waypoints),
             progress: *progress,
             supply: *supply,
             shortage,
             received: *received,
             army: (*army != 0).then_some(ArmyId(*army)),
-            post: has_post.then_some(ProvinceId(*post)),
-            planning: *planning,
             halt,
             entered_from: entered_from.map(ProvinceId),
         }),
@@ -1334,50 +950,12 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         id,
         name,
         commander,
-        ready_tick,
-        field,
-        dissolved,
-        parent,
-        destination,
-        waypoints,
-        pins,
-        sectors,
-        sweep_lost,
-        last_order_id,
-        order_ids,
-        queue,
-        running,
-        wait,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
-    if order_ids.len() != queue.len()
-        || order_ids.first() == Some(&0)
-        || !order_ids.windows(2).all(|pair| pair[0] < pair[1])
-        || order_ids.last().is_some_and(|&id| id > *last_order_id)
-    {
-        return Err(WireError("army order IDs"));
-    }
     Ok(ArmyView {
         id: ArmyId(*id),
         name: name.clone(),
         commander: CommanderId::new(commander),
-        ready_tick: *ready_tick,
-        field: *field,
-        dissolved: *dissolved,
-        parent: (*parent != 0).then_some(ArmyId(*parent)),
-        destination: destination.map(ProvinceId),
-        waypoints: provinces(waypoints),
-        pins: sectors_from_messages(pins)?,
-        sectors: sectors_from_messages(sectors)?,
-        sweep_lost: *sweep_lost,
-        last_order_id: *last_order_id,
-        order_ids: order_ids.clone(),
-        queue: queue
-            .iter()
-            .map(mission_from_message)
-            .collect::<Result<_, _>>()?,
-        running: *running,
-        wait: wait_from_message(*wait)?,
     })
 }
 

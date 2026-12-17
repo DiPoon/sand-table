@@ -2,14 +2,14 @@
 
 mod common;
 
-use common::table::{self, Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, sample_commanders};
-use sim::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, World};
-use staff::{Assignment, Mission, Order, Task, Wait};
+use common::table::{Command, Engine, State};
+use sim::testkit::{add_army, add_division, grid};
+use sim::{ArmyId, DivisionId, FactionId, ProvinceId, World};
+use staff::{Assignment, Mission, Order, Stance, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 const B: ArmyId = ArmyId(2);
-const FIELD: ArmyId = ArmyId(3);
+const FIELD: ArmyId = ArmyId(21);
 
 fn p(id: u32) -> ProvinceId {
     ProvinceId(id)
@@ -21,7 +21,6 @@ fn ours() -> FactionId {
 
 fn board(width: usize, height: usize, a: &[usize], b: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
-    world.rules.operations.order_delay = 0;
     for (name, positions) in [("A", a), ("B", b)] {
         let id = add_army(&mut world, 0, name);
         for &position in positions {
@@ -63,12 +62,11 @@ fn field() -> [Order; 2] {
     ]
 }
 
-fn destroy(world: &World, seed: u32) -> Task {
-    table::destroy(world, &world.initial_control, ours(), p(seed)).expect("valid target")
+fn deploy(world: World, task: Task) -> (Engine, State) {
+    launch(Engine::new(world), task)
 }
 
-fn deploy(world: World, task: Task) -> (Engine, State) {
-    let mut engine = Engine::new(world);
+fn launch(mut engine: Engine, task: Task) -> (Engine, State) {
     let mut state = engine.initial_state(53);
     let mut orders = field().to_vec();
     orders.extend([
@@ -88,7 +86,7 @@ fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
     let world = board(6, 4, &[0], &[18]);
     let (mut engine, mut state) = deploy(world, Task::Front(p(2)));
     assert_eq!(
-        state.armies[2].sectors,
+        state.armies[20].sectors,
         [(p(2), A), (p(8), A), (p(14), B), (p(20), B)]
     );
     let pin = Order::AssignSector {
@@ -98,7 +96,7 @@ fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
     };
     step(&mut engine, &mut state, &[pin]);
     let adjusted = [(p(2), A), (p(8), B), (p(14), B), (p(20), B)];
-    assert_eq!(state.armies[2].sectors, adjusted);
+    assert_eq!(state.armies[20].sectors, adjusted);
     assert_eq!(state.divisions[0].post, Some(p(2)));
 
     // 독립 명령을 내린 시점부터 실행 전과 중지 중에도 이 군단은 상위에서 쓸 수 없다.
@@ -112,14 +110,14 @@ fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
     ] {
         step(&mut engine, &mut state, &[order]);
         assert_eq!(state.divisions[1].assignment, Assignment::Idle);
-        assert_eq!(state.armies[2].pins, [(p(8), B)]);
+        assert_eq!(state.armies[20].pins, [(p(8), B)]);
         assert_eq!(
-            state.armies[2].sectors,
+            state.armies[20].sectors,
             [(p(2), A), (p(8), A), (p(14), A), (p(20), A)]
         );
     }
     step(&mut engine, &mut state, &[Order::Cancel { army: B }]);
-    assert_eq!(state.armies[2].sectors, adjusted);
+    assert_eq!(state.armies[20].sectors, adjusted);
     assert_eq!(state.divisions[1].assignment, Assignment::Hold);
     assert_eq!(state.divisions[1].army, Some(B));
     assert!(state.armies[1].queue.is_empty());
@@ -129,7 +127,7 @@ fn field_front_keeps_pins_while_independent_corps_are_unavailable() {
 fn a_manual_division_and_its_corps_return_after_arrival() {
     let world = board(6, 4, &[0], &[18]);
     let (mut engine, mut state) = deploy(world, Task::Front(p(2)));
-    let initial = state.armies[2].sectors.clone();
+    let initial = state.armies[20].sectors.clone();
     step(
         &mut engine,
         &mut state,
@@ -139,10 +137,10 @@ fn a_manual_division_and_its_corps_return_after_arrival() {
         }],
     );
     assert_eq!(state.divisions[0].assignment, Assignment::Manual);
-    assert!(state.armies[2].sectors.iter().all(|&(_, id)| id == B));
+    assert!(state.armies[20].sectors.iter().all(|&(_, id)| id == B));
     run(&mut engine, &mut state, 10);
     assert_eq!(state.divisions[0].assignment, Assignment::Hold);
-    assert_eq!(state.armies[2].sectors, initial);
+    assert_eq!(state.armies[20].sectors, initial);
 }
 
 #[test]
@@ -168,12 +166,12 @@ fn a_field_waits_without_stealing_paused_or_unstarted_corps() {
     );
     assert_eq!(state.armies[0].wait, Some(Wait::Paused));
     assert_eq!(state.armies[1].wait, Some(Wait::Start));
-    assert_eq!(state.armies[2].wait, Some(Wait::NoDivisions));
-    assert!(state.armies[2].sectors.is_empty());
+    assert_eq!(state.armies[20].wait, Some(Wait::NoDivisions));
+    assert!(state.armies[20].sectors.is_empty());
     assert!(state.divisions.iter().all(|d| d.path.is_empty()));
     step(&mut engine, &mut state, &[Order::Cancel { army: A }]);
-    assert_eq!(state.armies[2].wait, None);
-    assert_eq!(state.armies[2].sectors, [(p(2), A), (p(8), A)]);
+    assert_eq!(state.armies[20].wait, None);
+    assert_eq!(state.armies[20].sectors, [(p(2), A), (p(8), A)]);
 }
 
 #[test]
@@ -182,7 +180,7 @@ fn field_occupation_splits_territory_and_guards_the_new_border() {
     let targets = vec![p(2), p(3), p(8), p(9)];
     let (mut engine, mut state) = deploy(world, Task::Occupy(targets.clone()));
     assert_eq!(
-        state.armies[2].sectors,
+        state.armies[20].sectors,
         [(p(2), A), (p(3), A), (p(8), B), (p(9), B)]
     );
     for (i, division) in state.divisions.iter().enumerate() {
@@ -192,13 +190,13 @@ fn field_occupation_splits_territory_and_guards_the_new_border() {
             Assignment::Hold
         };
         assert_eq!(division.assignment, expected);
-        assert!(state.armies[2].sectors.contains(&(
+        assert!(state.armies[20].sectors.contains(&(
             division.post.expect("배치된 자리"),
             division.army.expect("소속 군단")
         )));
     }
     run(&mut engine, &mut state, 40);
-    assert_eq!(state.armies[2].queue, [Mission::Occupy(targets)]);
+    assert_eq!(state.armies[20].queue, [Mission::Occupy(targets)]);
     assert_ne!(state.controller(p(4)), Some(ours()));
     assert_ne!(state.controller(p(10)), Some(ours()));
     for division in &state.divisions {
@@ -215,7 +213,7 @@ fn separated_corps_take_the_sectors_they_can_reach() {
     let mut world = board(8, 1, &[6], &[1]);
     world.initial_control[6..].fill(Some(ours()));
     let (_, state) = deploy(world, Task::Occupy(vec![p(1), p(6)]));
-    assert_eq!(state.armies[2].sectors, [(p(1), B), (p(6), A)]);
+    assert_eq!(state.armies[20].sectors, [(p(1), B), (p(6), A)]);
     assert!(state.divisions.iter().all(|d| d.post == Some(d.location)));
 }
 
@@ -238,12 +236,12 @@ fn an_isolated_ready_division_cannot_claim_another_corps_attack() {
         Order::Start { army: FIELD },
     ]);
     step(&mut engine, &mut state, &orders);
-    assert_eq!(state.armies[2].sectors, [(p(4), B), (p(7), A)]);
+    assert_eq!(state.armies[20].sectors, [(p(4), B), (p(7), A)]);
     assert_eq!(state.divisions[2].post, Some(p(4)));
     run(&mut engine, &mut state, 119);
     assert_eq!(state.controller(p(4)), Some(ours()));
     assert_ne!(state.controller(p(5)), Some(ours()));
-    assert_eq!(state.armies[2].wait, None);
+    assert_eq!(state.armies[20].wait, None);
 }
 
 #[test]
@@ -286,7 +284,10 @@ fn a_depleted_attacker_can_continue_only_its_original_attack() {
     assert_eq!(state.divisions[0].post, Some(p(4)));
     assert_eq!(state.divisions[0].progress, 2 * progress);
     assert_eq!(state.divisions[2].post, Some(p(12)));
-    assert_eq!(state.armies[2].sectors, [(p(4), A), (p(12), B), (p(13), B)]);
+    assert_eq!(
+        state.armies[20].sectors,
+        [(p(4), A), (p(12), B), (p(13), B)]
+    );
 }
 
 #[test]
@@ -337,9 +338,9 @@ fn visible_defenders_draw_a_coordinated_attack_in_every_destroy_mode() {
             world.factions[1].capital = Some(p(5));
         }
         add_division(&mut world, 1, 3, None);
-        let task = destroy(&world, seed);
+        let task = Task::Destroy(p(seed));
         let (_, state) = deploy(world, task);
-        assert!(state.armies[2].sectors.is_empty());
+        assert!(state.armies[20].sectors.is_empty());
         for d in &state.divisions[..2] {
             assert_eq!(d.assignment, Assignment::Occupy);
             assert_eq!(d.post, Some(p(3)));
@@ -360,7 +361,7 @@ fn hidden_units_do_not_change_automatic_paths() {
         let mut world = board(6, 2, &[0], &[6]);
         world.rules.vision_range = 0;
         add_division(&mut world, 1, position, None);
-        let task = destroy(&world, 3);
+        let task = Task::Destroy(p(3));
         let (_, state) = deploy(world, task);
         state.divisions[..2]
             .iter()
@@ -374,11 +375,11 @@ fn hidden_units_do_not_change_automatic_paths() {
 fn sweeping_territory_next_to_mainland_waits_without_attacking() {
     let mut world = board(6, 2, &[2], &[8]);
     world.factions[1].capital = Some(p(5));
-    let task = destroy(&world, 2);
+    let task = Task::Destroy(p(2));
     let (mut engine, mut state) = deploy(world, task);
     run(&mut engine, &mut state, 20);
-    assert!(state.armies[2].running);
-    assert_eq!(state.armies[2].wait, Some(Wait::NoTargets));
+    assert!(state.armies[20].running);
+    assert_eq!(state.armies[20].wait, Some(Wait::NoTargets));
     assert!(
         state
             .divisions
@@ -389,12 +390,11 @@ fn sweeping_territory_next_to_mainland_waits_without_attacking() {
 }
 
 #[test]
-fn corps_commanders_control_readiness_during_a_joint_attack() {
-    let mut world = board(6, 2, &[0], &[6]);
-    world.commanders = sample_commanders();
-    world.armies[0].commander = CommanderId::new(1); // 공격적
-    world.armies[1].commander = CommanderId::new(3); // 신중
-    let mut engine = Engine::new(world);
+fn the_stance_of_each_corps_controls_readiness_during_a_joint_attack() {
+    let world = board(6, 2, &[0], &[6]);
+    let mut engine = Engine::new(world)
+        .choose(A, Stance::Aggressive)
+        .choose(B, Stance::Cautious);
     let mut state = engine.initial_state(1);
     for d in &mut state.divisions {
         d.org = 500;
@@ -404,7 +404,7 @@ fn corps_commanders_control_readiness_during_a_joint_attack() {
         Order::Queue {
             order_id: 1,
             army: FIELD,
-            task: destroy(engine.world(), 3),
+            task: Task::Destroy(p(3)),
         },
         Order::Start { army: FIELD },
     ]);
@@ -435,7 +435,7 @@ fn rally_crosses_enemy_territory_and_includes_a_returning_corps() {
     ]);
     step(&mut engine, &mut state, &orders);
     assert_eq!(state.armies[1].destination, None);
-    assert_eq!(state.armies[2].destination, Some(p(5)));
+    assert_eq!(state.armies[20].destination, Some(p(5)));
     step(&mut engine, &mut state, &[]);
     assert!(
         state
@@ -450,14 +450,13 @@ fn rally_crosses_enemy_territory_and_includes_a_returning_corps() {
             .iter()
             .all(|d| d.assignment == Assignment::Idle && d.location == p(5))
     );
-    assert_eq!(state.armies[2].destination, None);
+    assert_eq!(state.armies[20].destination, None);
     assert_eq!(state.controller(p(4)), Some(ours()));
 }
 
 #[test]
 fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
-    let mut world = board(8, 1, &[0], &[]);
-    world.rules.operations.order_delay = 9;
+    let world = board(8, 1, &[0], &[]);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     step(
@@ -495,12 +494,15 @@ fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
 
 /// 신중한 군단은 최초 배치부터 마치고 출발한다. 공격적이면 모든 사단을 보낼 수 있다.
 #[test]
-fn occupation_balances_defense_and_attack_according_to_the_corps_commander() {
-    for (commander, attackers) in [(3, 0), (2, 1), (1, 2)] {
-        let mut world = board(6, 2, &[0, 6], &[]);
-        world.commanders = sample_commanders();
-        world.armies[0].commander = CommanderId::new(commander);
-        let (mut engine, mut state) = deploy(world, Task::Occupy(vec![p(2), p(3), p(8), p(9)]));
+fn occupation_balances_defense_and_attack_according_to_the_stance() {
+    for (stance, attackers) in [
+        (Stance::Cautious, 0),
+        (Stance::Balanced, 1),
+        (Stance::Aggressive, 2),
+    ] {
+        let engine = Engine::new(board(6, 2, &[0, 6], &[])).choose(A, stance);
+        let area = Task::Occupy(vec![p(2), p(3), p(8), p(9)]);
+        let (mut engine, mut state) = launch(engine, area);
         let count = state
             .divisions
             .iter()
@@ -566,7 +568,7 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
                 Order::Queue {
                     order_id: 2,
                     army: FIELD,
-                    task: destroy(&world, 5),
+                    task: Task::Destroy(p(5)),
                 },
                 Order::Start { army: FIELD },
             ],
@@ -600,11 +602,11 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
         assert_eq!(state.hash(), resumed.hash(), "tick {tick}");
         snapshot = resumed.reloaded();
         if tick == 2 {
-            assert_eq!(resumed.armies[2].pins, [(p(14), B)]);
-            assert_eq!(resumed.armies[2].queue.len(), 2);
+            assert_eq!(resumed.armies[20].pins, [(p(14), B)]);
+            assert_eq!(resumed.armies[20].queue.len(), 2);
         }
     }
     assert_eq!(state.controller(p(6)), Some(ours()));
     assert_eq!(state.armies[1].parent, Some(FIELD));
-    assert!(state.armies[2].queue.is_empty());
+    assert!(state.armies[20].queue.is_empty());
 }

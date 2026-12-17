@@ -91,7 +91,7 @@ fn orders(map: &Map, state: &State, faction: FactionId, kind: &str) -> Vec<Order
                 }
                 Some(Task::Occupy(area))
             }
-            "mainland" => Task::destroy(map, &control, faction, hostile),
+            "mainland" => Some(Task::Destroy(hostile)),
             other => panic!("no such operation: {other}"),
         };
         if let Some(task) = task {

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::table::{self, Command, Engine, State};
+use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, grid};
 use sim::{ArmyId, FactionId, ProvinceId};
 use staff::{Mission, Order, Refusal, Task, Wait};
@@ -40,14 +40,8 @@ fn fixture() -> (Engine, State) {
     (e, s)
 }
 
-fn destroy(e: &Engine, i: usize) -> Task {
-    table::destroy(
-        e.world(),
-        &e.world().initial_control,
-        FactionId::from_index(0),
-        p(i),
-    )
-    .unwrap()
+fn destroy(i: usize) -> Task {
+    Task::Destroy(p(i))
 }
 
 fn accept(e: &mut Engine, s: &mut State, commands: &[Command]) {
@@ -70,7 +64,7 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
         e.validate(&s, &queue(1, 1, occupy(&[60]))),
         Err(Refusal::InvalidTarget)
     );
-    let pocket = destroy(&e, 5);
+    let pocket = destroy(5);
     accept(
         &mut e,
         &mut s,
@@ -96,12 +90,8 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
 fn persistent_tail_and_replacement_are_validated_before_mutation() {
     for sweep in [false, true] {
         let (mut e, mut s) = fixture();
-        let last = if sweep {
-            destroy(&e, 3)
-        } else {
-            occupy(&[1, 5])
-        };
-        let initial = [queue(1, 1, destroy(&e, 9)), queue(1, 2, last.clone())];
+        let last = if sweep { destroy(3) } else { occupy(&[1, 5]) };
+        let initial = [queue(1, 1, destroy(9)), queue(1, 2, last.clone())];
         let more = queue(1, 3, Task::Front(p(4)));
         let edit = cmd(Order::Replace {
             army: ArmyId(1),
@@ -160,7 +150,7 @@ fn pause_shadow_observes_fifo_capacity_and_reset() {
     let army = ArmyId(1);
     let mut commands: Vec<_> = (1..)
         .zip(5..9)
-        .map(|(order_id, i)| queue(1, order_id, destroy(&e, i)))
+        .map(|(order_id, i)| queue(1, order_id, destroy(i)))
         .collect();
     for (i, c) in commands.iter().enumerate() {
         assert_eq!(e.validate_pending(&s, c, commands[..i].iter()), Ok(()));
@@ -186,7 +176,7 @@ fn pause_shadow_observes_fifo_capacity_and_reset() {
 fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
     let (mut e, mut s) = fixture();
     let army = ArmyId(1);
-    let field = ArmyId(3);
+    let field = ArmyId(21);
     let create = cmd(Order::CreateField { army });
     let attach = cmd(Order::AttachCorps {
         army: ArmyId(2),
@@ -204,7 +194,7 @@ fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
         &mut s,
         &[
             attach.clone(),
-            queue(3, 1, Task::Front(p(14))),
+            queue(21, 1, Task::Front(p(14))),
             cmd(Order::AssignSector {
                 army: field,
                 province: p(14),
@@ -212,7 +202,7 @@ fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
             }),
         ],
     );
-    assert_eq!(s.armies[2].pins, [(p(14), army)]);
+    assert_eq!(s.armies[20].pins, [(p(14), army)]);
     assert_eq!(
         e.validate(
             &s,
@@ -243,17 +233,17 @@ fn field_ids_are_authoritative_and_membership_cannot_form_cycles() {
         &mut s,
         &[cmd(Order::AttachCorps { army, field: None })],
     );
-    assert!(s.armies[2].pins.is_empty());
+    assert!(s.armies[20].pins.is_empty());
     accept(&mut e, &mut s, &[cmd(Order::DisbandField { army: field })]);
-    assert!(s.armies[1].parent.is_none() && s.armies[2].dissolved);
+    assert!(s.armies[1].parent.is_none() && s.armies[20].dissolved);
     assert!(e.validate(&s, &attach).is_err());
     accept(&mut e, &mut s, &[create]);
-    assert_eq!(s.armies.len(), 3);
-    assert!(s.armies[2].queue.is_empty());
+    assert_eq!(s.armies.iter().filter(|a| !a.dissolved).count(), 3);
+    assert!(s.armies[20].queue.is_empty());
     assert_eq!(s.armies[0].parent, Some(field));
     // 재편성된 야전군이 이전 야전군의 늦은 편집을 받지 않아야 한다.
-    assert_eq!(s.armies[2].last_order_id, 1);
-    accept(&mut e, &mut s, &[queue(3, 2, Task::Front(p(14)))]);
+    assert_eq!(s.armies[20].last_order_id, 1);
+    accept(&mut e, &mut s, &[queue(21, 2, Task::Front(p(14)))]);
     let stale = cmd(Order::Replace {
         army: field,
         order_id: 1,

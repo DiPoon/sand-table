@@ -1,9 +1,11 @@
 //! 서버가 작전을 돌리던 때의 판 몇 개를 기록한 것(`testdata/reference/staff/*.txt`)을 참모가 그대로
 //! 다시 낸다.
 //!
-//! `equivalence.rs`는 서버의 작전 계산과 나란히 돌려야 해서 그 계산과 함께 없어진다. 이 기록은 그
-//! 뒤에도 남아, 옮긴 계산이 지우기 전과 같은지 지킨다. 기록에는 계획을 고치는 명령과, 틱마다 몸의
-//! 상태와 참모들이 낸 명령을 저마다 값 하나로 줄인 것이 있다. 앞의 값은 서버의 작전이 낸 판의 것이다.
+//! 버전 10에서 서버의 작전 계산을 지우기 전에 기록했다. 옮긴 계산이 지우기 전과 같은지는 이제 이것이
+//! 지킨다. 기록에는 계획을 고치는 명령과, 틱마다 몸의 상태와 참모들이 낸 명령을 저마다 값 하나로 줄인
+//! 것이 있다. 앞의 값은 서버의 작전이 낸 판의 것이다.
+//!
+//! 기록한 뒤에 바뀐 표현은 기록을 고치지 않고 여기서 옛 모양으로 되돌려 견준다([`Old`]).
 //!
 //! 한 줄에 한 항목이고 칸은 공백으로 나뉜다. 명령은 와이어 메시지의 바이트를 16진수로 쓴 것이다.
 //!
@@ -23,31 +25,28 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use common::script::{Mood, Script};
-use common::{Pair, Tracking, comparable, map_of, worlds};
+use common::script::Mood;
+use common::worlds;
 use prost::Message;
-use proto::convert::{order_from_message, order_message};
+use proto::convert::order_from_message;
 use proto::{pb, staff as wire};
 use sha2::{Digest, Sha256};
-use sim::{Command, Encoder, Engine, FactionId, State, World};
-use staff::Staff;
+use sim::{ArmyId, Command, Encoder, Engine, FactionId, Membership, Order, State, World};
+use staff::{Map, Staff};
 use view::View;
 
-/// 없는 기록을 만드는 명령(열 개를 모두 다시 쓴다). `make reference`는 있는 기록의 값만 다시 쓴다.
-const RECORD: &str = "cargo test -p staff --test trajectories record_ -- --ignored";
-
-/// (파일 이름이자 세계, 각본의 방식, 시드, 틱 수).
-const MATCHES: [(&str, Mood, u64, u64); 10] = [
-    ("duel", Mood::Field, 3, 700),
-    ("duel", Mood::Everything, 1, 500),
-    ("generated", Mood::Mainland, 2, 500),
-    ("generated", Mood::Sectors, 4, 500),
-    ("random", Mood::Everything, 7, 400),
-    ("random", Mood::Everything, 21, 400),
-    ("random", Mood::Field, 8, 400),
-    ("random", Mood::Field, 33, 400),
-    ("random", Mood::Mainland, 12, 400),
-    ("random", Mood::Sectors, 5, 400),
+/// (파일 이름이자 세계, 각본의 방식, 시드).
+const MATCHES: [(&str, Mood, u64); 10] = [
+    ("duel", Mood::Field, 3),
+    ("duel", Mood::Everything, 1),
+    ("generated", Mood::Mainland, 2),
+    ("generated", Mood::Sectors, 4),
+    ("random", Mood::Everything, 7),
+    ("random", Mood::Everything, 21),
+    ("random", Mood::Field, 8),
+    ("random", Mood::Field, 33),
+    ("random", Mood::Mainland, 12),
+    ("random", Mood::Sectors, 5),
 ];
 
 fn dir() -> PathBuf {
@@ -59,15 +58,15 @@ fn file(name: &str, mood: Mood, seed: u64) -> String {
 }
 
 fn world(name: &str, seed: u64) -> World {
-    comparable(match name {
+    match name {
         "random" => worlds::random(seed),
         _ => worlds::scenario(name),
-    })
+    }
 }
 
 /// 작전의 표현과 관계없는 몸의 상태를 값 하나로 줄인다. 상태의 인코딩이 바뀌어도 그대로다.
 /// 진행도는 넣지 않는다: 자리를 잃은 사단을 참모는 다음 틱 앞에서 세운다.
-fn digest(state: &State) -> String {
+fn digest(state: &State, old: &Old) -> String {
     let mut text = String::new();
     for p in &state.provinces {
         let owner = p.controller.map_or(0, FactionId::get);
@@ -78,7 +77,7 @@ fn digest(state: &State) -> String {
         let entered = d.entry.map(|e| (e.from.0, e.tick));
         let (id, unit, at) = (d.id.0, d.unit_type.0, d.location.0);
         let (strength, org, retreating) = (d.strength, d.org, d.retreating);
-        let army = d.army.map(|a| a.0);
+        let army = d.army.map(|a| old.army(a).0);
         write!(
             text,
             "{id} {unit} {at} {strength} {org} {retreating} {:?} {entered:?} {army:?};",
@@ -96,13 +95,129 @@ fn short_hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)[..6].iter().map(hex).collect()
 }
 
-/// 참모들이 한 틱에 낸 명령. 진영 번호 순이다.
-fn digest_of(commands: &[Command]) -> String {
-    let mut encoder = Encoder::new();
-    for command in commands {
-        command.encode(&mut encoder);
+/// 기록할 때와 달라진 두 표현. 뜻은 같다.
+///
+/// - 서버가 야전군에도 번호를 붙이던 때라, 판 중에 만든 군단의 번호가 한 자리씩 걸러 있었다.
+/// - 걸음을 처음부터 걷게 할 때 세운 다음에 길을 주었다. 지금은 이동 하나에 표시한다.
+struct Old {
+    given: usize,
+    factions: usize,
+}
+
+impl Old {
+    fn of(world: &World) -> Self {
+        Self {
+            given: world.armies.len(),
+            factions: world.factions.len(),
+        }
     }
-    short_hash(&encoder.into_bytes())
+
+    /// 지금의 군단 번호를 옛 번호로.
+    fn army(&self, id: ArmyId) -> ArmyId {
+        let Some(slot) = id.index().unwrap().checked_sub(self.given) else {
+            return id;
+        };
+        let nth = slot / self.factions;
+        ArmyId::from_index(self.given + slot + (nth + 1) * self.factions)
+    }
+
+    /// 옛 군단 번호를 지금의 번호로. 야전군의 번호는 그때도 참모의 것이었다.
+    fn army_now(&self, id: ArmyId) -> ArmyId {
+        let corps =
+            (0..self.given + staff::Army::MAX_CORPS * self.factions).map(ArmyId::from_index);
+        corps
+            .into_iter()
+            .find(|&now| self.army(now) == id)
+            .unwrap_or(id)
+    }
+
+    /// 참모들이 한 틱에 낸 명령을 옛 모양으로 쓴 값. 진영 번호 순이다.
+    fn digest(&self, commands: &[Command]) -> String {
+        let mut e = Encoder::new();
+        for Command { faction, order } in commands {
+            match order {
+                Order::March {
+                    division,
+                    path,
+                    afresh,
+                } => {
+                    if *afresh {
+                        e.u8(faction.get());
+                        e.u8(25);
+                        e.u32(division.0);
+                    }
+                    e.u8(faction.get());
+                    e.u8(24);
+                    e.u32(division.0);
+                    e.write_len(path.len());
+                    path.iter().for_each(|p| e.u32(p.0));
+                }
+                Order::Halt { division } => {
+                    e.u8(faction.get());
+                    e.u8(25);
+                    e.u32(division.0);
+                }
+                Order::Assign { divisions, to } => {
+                    e.u8(faction.get());
+                    e.u8(13);
+                    e.write_len(divisions.len());
+                    divisions.iter().for_each(|d| e.u32(d.0));
+                    let (kind, army) = match to {
+                        Membership::Independent => (0, 0),
+                        Membership::Corps(army) => (1, self.army(*army).0),
+                        Membership::New => (2, 0),
+                    };
+                    e.u8(kind);
+                    e.u32(army);
+                }
+                _ => panic!("the staff never gives {order:?}"),
+            }
+        }
+        short_hash(&e.into_bytes())
+    }
+
+    /// 기록된 계획의 명령에 적힌 군단 번호를 지금의 것으로 바꾼다.
+    fn plan(&self, mut order: staff::Order) -> staff::Order {
+        use staff::Order as O;
+        let now = |army: &mut ArmyId| *army = self.army_now(*army);
+        match &mut order {
+            O::Move { .. } | O::MoveNext { .. } => {}
+            O::Assign { to, .. } => {
+                if let Membership::Corps(army) = to {
+                    now(army);
+                }
+            }
+            O::AttachCorps { army, field: other }
+            | O::AssignSector {
+                army, corps: other, ..
+            } => {
+                now(army);
+                other.iter_mut().for_each(now);
+            }
+            O::Queue { army, .. }
+            | O::Replace { army, .. }
+            | O::Start { army }
+            | O::Stop { army }
+            | O::Cancel { army }
+            | O::MoveArmy { army, .. }
+            | O::MoveArmyNext { army, .. }
+            | O::CreateField { army }
+            | O::DisbandField { army }
+            | O::SetStance { army, .. } => now(army),
+        }
+        order
+    }
+
+    /// 기록된, 참모를 거치지 않는 명령에 적힌 군단 번호를 지금의 것으로 바꾼다.
+    fn work(&self, mut order: Order) -> Order {
+        if let Order::Raise {
+            army: Some(army), ..
+        } = &mut order
+        {
+            *army = self.army_now(*army);
+        }
+        order
+    }
 }
 
 fn hex(byte: &u8) -> String {
@@ -114,37 +229,6 @@ fn bytes(hex: &str) -> Vec<u8> {
     digits
         .map(|two| u8::from_str_radix(std::str::from_utf8(two).unwrap(), 16).unwrap())
         .collect()
-}
-
-/// 각본대로 두 판을 나란히 돌리며 서버의 판을 적는다.
-fn record(name: &str, mood: Mood, seed: u64, ticks: u64) -> String {
-    let mut pair = Pair::new(world(name, seed), seed, Tracking::EndOfTick);
-    let map = map_of(&pair.world);
-    let mut scripts: Vec<_> = (0..pair.staffs.len())
-        .map(|f| Script::new(FactionId::from_index(f), seed, mood))
-        .collect();
-    let mut text = format!("match {name} {seed} {ticks}\n");
-    while pair.state.tick < ticks && !pair.is_over() {
-        let tick = pair.state.tick + 1;
-        let (orders, works) = common::play(&mut pair, &map, &mut scripts);
-        for (faction, order) in &orders {
-            let message = wire::staff_order_message(order).encode_to_vec();
-            let message: String = message.iter().map(hex).collect();
-            writeln!(text, "o {tick} {} {message}", faction.get()).unwrap();
-        }
-        for Command { faction, order } in &works {
-            let message = pb::Command {
-                client_seq: 0,
-                cmd: Some(order_message(order)),
-            };
-            let message: String = message.encode_to_vec().iter().map(hex).collect();
-            writeln!(text, "w {tick} {} {message}", faction.get()).unwrap();
-        }
-        pair.step(&orders, &works).unwrap();
-        let given = digest_of(&pair.given);
-        writeln!(text, "t {tick} {} {given}", digest(&pair.server_state)).unwrap();
-    }
-    text
 }
 
 /// 기록한 명령을 참모에게 주고 판을 다시 돌린다. 틱마다의 값만 새로 적은 기록을 돌려준다.
@@ -159,7 +243,8 @@ fn replay(file: &str, text: &str) -> String {
     };
     let seed = seed.parse().unwrap();
     let world = world(name, seed);
-    let map = map_of(&world);
+    let map = Map::of(&world);
+    let old = Old::of(&world);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
     let factions: Vec<_> = (0..world.factions.len())
@@ -184,13 +269,13 @@ fn replay(file: &str, text: &str) -> String {
                 let message = pb::StaffOrder::decode(&bytes(message)[..]).unwrap();
                 let order = wire::order_from_message(&message).unwrap();
                 // 각본은 받을 수 없는 명령도 낸다. 그때는 계획이 그대로다.
-                let _ = staffs[faction(id).index()].order(&order);
+                let _ = staffs[faction(id).index()].order(&old.plan(order));
             }
             ["w", _, id, message] => {
                 let message = pb::Command::decode(&bytes(message)[..]).unwrap();
                 commands.push(Command {
                     faction: faction(id),
-                    order: order_from_message(&message).unwrap(),
+                    order: old.work(order_from_message(&message).unwrap()),
                 });
             }
             ["t", tick, ..] => {
@@ -199,12 +284,12 @@ fn replay(file: &str, text: &str) -> String {
                     let orders = staff.commands().into_iter();
                     given.extend(orders.map(|order| Command { faction, order }));
                 }
-                let ordered = digest_of(&given);
+                let ordered = old.digest(&given);
                 commands.extend(given);
                 engine.step(&mut state, &commands);
                 commands.clear();
                 look(&state, &mut staffs);
-                writeln!(out, "t {tick} {} {ordered}", digest(&state)).unwrap();
+                writeln!(out, "t {tick} {} {ordered}", digest(&state, &old)).unwrap();
                 if state.is_over(&world) {
                     break;
                 }
@@ -219,13 +304,13 @@ fn replay(file: &str, text: &str) -> String {
 
 fn read(file: &str) -> String {
     let text = fs::read_to_string(dir().join(file));
-    text.unwrap_or_else(|e| panic!("{file}: {e}. Record it with: {RECORD}"))
+    text.unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
 #[test]
 fn the_staff_plays_the_recorded_matches_again() {
     std::thread::scope(|scope| {
-        for (name, mood, seed, _) in MATCHES {
+        for (name, mood, seed) in MATCHES {
             scope.spawn(move || {
                 let file = file(name, mood, seed);
                 let text = read(&file);
@@ -245,19 +330,8 @@ fn the_staff_plays_the_recorded_matches_again() {
 #[test]
 #[ignore = "writes testdata/reference/staff: run it with `make reference`"]
 fn write_reference_staff() {
-    for (name, mood, seed, _) in MATCHES {
+    for (name, mood, seed) in MATCHES {
         let file = file(name, mood, seed);
         fs::write(dir().join(&file), replay(&file, &read(&file))).unwrap();
-    }
-}
-
-/// 서버의 작전이 낸 판을 처음 기록한다. 서버의 계산을 지울 때 함께 지운다.
-#[test]
-#[ignore = "records the matches of the server's operations again"]
-fn record_the_matches_of_the_server() {
-    fs::create_dir_all(dir()).unwrap();
-    for (name, mood, seed, ticks) in MATCHES {
-        let text = record(name, mood, seed, ticks);
-        fs::write(dir().join(file(name, mood, seed)), text).unwrap();
     }
 }

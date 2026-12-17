@@ -4,17 +4,17 @@
 //! `cargo run --release -p data --example duel [시드 수] [데이터 디렉토리] [대진 번호…]` (레포의
 //! 루트에서. 기본은 20, `data`, 모두)
 //!
-//! 방침이 다른 둘은 시드마다 자리를 바꿔 두 판씩 한다. 승패는 규칙 그대로 [`State::outcome`]이
+//! 방침이 다른 둘은 시드마다 자리를 바꿔 두 판씩 한다. 승패는 규칙 그대로 `State::outcome`이
 //! 정한다: 1,200틱에 실제 집결량이 큰 쪽이다.
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use sim::{Engine, FactionId, PRODUCT, State, World};
+use sim::{Engine, FactionId, PRODUCT, World};
 
 mod bots;
-use bots::{Plan, Policy, orders, spend};
+use bots::{Corps, Plan, Policy, spend};
 
 /// 진영 하나의 한 때의 방침.
 #[derive(Clone, Copy, PartialEq)]
@@ -85,6 +85,7 @@ fn play(world: &World, strategies: [Strategy; 2], seat: usize, seed: u64) -> Pla
     let mut state = engine.initial_state(seed);
     let half = world.time_limit.expect("대전에는 제한 시간이 있다") / 2;
     let faction = |side: usize| FactionId::from_index(side ^ seat);
+    let mut corps = [0, 1].map(|side| Corps::new(world, faction(side)));
     let outcome = loop {
         if let Some(outcome) = state.outcome(world) {
             break outcome;
@@ -92,10 +93,9 @@ fn play(world: &World, strategies: [Strategy; 2], seat: usize, seed: u64) -> Pla
         let mut commands = Vec::new();
         for (side, strategy) in strategies.iter().enumerate() {
             let stance = strategy[usize::from(state.tick >= half)];
-            if state.tick == half {
-                commands.extend(cancel(&state, faction(side), strategy));
-            }
-            commands.extend(orders(world, &state, faction(side), stance.plan));
+            // 방침이 바뀌는 때에는 군단의 명령을 거둬 새로 받게 한다.
+            let anew = state.tick == half && strategy[0].plan != strategy[1].plan;
+            commands.extend(corps[side].orders(world, &state, stance.plan, anew));
             commands.extend(spend(world, &state, faction(side), stance.policy));
         }
         engine.step(&mut state, &commands);
@@ -121,20 +121,6 @@ fn play(world: &World, strategies: [Strategy; 2], seat: usize, seed: u64) -> Pla
         strength: each(&strength),
         lost: [state.factions[seat].lost, state.factions[1 - seat].lost],
     }
-}
-
-/// 방침이 바뀌는 때: 군단의 명령을 거둬 새로 받게 한다.
-fn cancel(state: &State, faction: FactionId, strategy: &Strategy) -> Vec<sim::Command> {
-    if strategy[0].plan == strategy[1].plan {
-        return Vec::new();
-    }
-    let own = state.armies.iter().filter(|a| a.faction == faction);
-    own.filter(|a| !a.dissolved)
-        .map(|a| sim::Command {
-            faction,
-            order: sim::Order::CancelOrders { army: a.id },
-        })
-        .collect()
 }
 
 /// 시드마다 자리를 바꿔 두 판씩, 여러 스레드에서 돌린다.

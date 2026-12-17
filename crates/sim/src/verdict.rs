@@ -105,7 +105,7 @@ pub(crate) fn drop_landless(state: &mut State, deaths: &mut Vec<Death>) {
     }
 }
 
-/// 진영을 판에서 뺀다: 남은 사단이 사라지고, 명령과 벌여 둔 일이 없어지고, 경제가 멈춘다. 땅과
+/// 진영을 판에서 뺀다: 남은 사단과 벌여 둔 일이 사라지고, 경제가 멈춘다. 땅과
 /// 거기 있는 시설과 재고는 그대로라, 다른 진영이 들어가 차지할 수 있다.
 ///
 /// 사라지는 사단도 `deaths`에 적는다. 뷰가 보이던 사단을 지우는 데 쓴다. 싸우다 잃은 것이
@@ -130,9 +130,6 @@ pub(crate) fn drop_out(
         if !state.provinces[d.location.index()].in_battle {
             d.role = None;
         }
-    }
-    for army in state.armies.iter_mut().filter(|a| a.faction == faction) {
-        army.clear();
     }
     let book = &mut state.factions[faction.index()];
     book.defeat = Some(defeat);

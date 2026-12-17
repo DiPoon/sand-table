@@ -15,6 +15,9 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 sim = { workspace = true, features = ["testkit"] }
+# examples/의 방침이 사람처럼 참모를 거쳐 지휘한다.
+staff = { workspace = true }
+view = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

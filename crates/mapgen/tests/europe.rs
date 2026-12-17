@@ -10,7 +10,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mapgen::earth::Geography;
-use sim::{Command, Engine, FactionId, Order, ProvinceId, River, State, World};
+use sim::testkit::order_to;
+use sim::{Command, Engine, FactionId, ProvinceId, River, State, World};
 
 fn europe() -> World {
     data::load(&common::data_dir(), "europe").unwrap()
@@ -209,20 +210,18 @@ fn divisions_walk_across_every_strait() {
         .collect();
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(1);
-    let go = |state: &State, n: usize, to: &str| Command {
-        faction: state.divisions[n].faction,
-        order: Order::Move {
-            division: state.divisions[n].id,
-            destination: at(&world, to),
-        },
+    let go = |state: &State, n: usize, to: &str| {
+        let order = order_to(&world, state, state.divisions[n].id, at(&world, to))?;
+        let faction = state.divisions[n].faction;
+        Some(Command { faction, order })
     };
-    let overseas = [go(&state, 0, "더블린"), go(&state, 1, "칼리아리")];
-    let refused = engine.step(&mut state, &overseas).rejections;
-    assert_eq!(refused.len(), 2, "{refused:?}");
+    for (n, overseas) in [(0, "더블린"), (1, "칼리아리")] {
+        assert!(go(&state, n, overseas).is_none(), "{overseas}");
+    }
     let orders: Vec<Command> = STRAITS
         .iter()
         .enumerate()
-        .map(|(n, [_, to])| go(&state, n, to))
+        .map(|(n, [_, to])| go(&state, n, to).unwrap())
         .collect();
     let refused = engine.step(&mut state, &orders).rejections;
     assert!(refused.is_empty(), "{refused:?}");

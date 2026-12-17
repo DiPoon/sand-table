@@ -2,10 +2,10 @@
 
 mod common;
 
-use common::table::{self, Command, Engine, State};
+use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, DivisionId, FactionId, Halt, ProvinceId, World};
-use staff::Order;
+use staff::{Order, Task};
 
 const A: ArmyId = ArmyId(1);
 /// 사단이 물러날 아군 칸.
@@ -30,7 +30,6 @@ fn board() -> World {
     let mut world = grid(3, 3, 2, 0);
     world.initial_control.fill(Some(side(0)));
     world.initial_control[GAP.index()] = Some(side(1));
-    world.rules.operations.order_delay = 0;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     add_division(&mut world, 0, START.index(), Some(A));
     add_division(&mut world, 0, START.index(), Some(A));
@@ -126,8 +125,7 @@ fn a_hostile_destination_keeps_the_cheapest_route() {
     // 2도 적지로 두면 0-1-2가 가장 싸다. 아군 땅으로 5까지 돌아가는 길은 쓰지 않는다.
     world.initial_control[HOME.index()] = Some(side(1));
     let mut engine = Engine::new(world);
-    let cheapest = engine.find_path(START, HOME).expect("길이 있다");
-    assert_eq!(cheapest, [GAP, HOME]);
+    let cheapest = [GAP, HOME];
     for order in [
         Order::Move {
             division: DivisionId(1),
@@ -217,7 +215,7 @@ fn an_encircled_division_waits_and_then_breaks_out() {
 #[test]
 fn a_corps_called_off_an_operation_goes_home_over_friendly_land() {
     let world = board();
-    let task = table::destroy(&world, &world.initial_control, side(0), GAP).expect("섬멸 대상");
+    let task = Task::Destroy(GAP);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     let queue = Order::Queue {

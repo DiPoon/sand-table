@@ -23,7 +23,7 @@ fn delta(c: &mut Criterion) {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
     for _ in 0..100 {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         engine.step(&mut state, &commands);
     }
     let faction = FactionId::from_index(0);
@@ -47,13 +47,13 @@ fn tick_with_views(c: &mut Criterion) {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
     for _ in 0..50 {
-        let commands = script.commands(&state, 20);
+        let commands = script.commands(engine.world(), &state, 20);
         engine.step(&mut state, &commands);
     }
     // Go와 같게, 명령을 만드는 시간까지 재고 판을 되돌리지 않는다.
     c.bench_function("tick_with_views/generated", |b| {
         b.iter(|| {
-            let commands = script.commands(&state, 20);
+            let commands = script.commands(engine.world(), &state, 20);
             let result = engine.step(&mut state, &commands);
             for &faction in &factions {
                 let current = View::build(engine.world(), &state, faction);

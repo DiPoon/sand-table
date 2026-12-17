@@ -3,10 +3,10 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use sim::testkit::{add_island, edge, empty_world, infantry, province};
+use sim::testkit::{add_island, edge, empty_world, infantry, order_to, province};
 use sim::{
     Command, DivisionId, Engine, Entry, FactionId, InitialDivision, Order, ProvinceId,
-    RejectReason, Role, State, Terrain, UnitTypeId, World,
+    RejectReason, Role, State, StepResult, UnitTypeId, World,
 };
 
 /// 진영 번호(1부터).
@@ -54,14 +54,37 @@ fn place(world: &mut World, f: u8, at: u32) {
     });
 }
 
-fn move_to(f: u8, division: u32, to: u32) -> Command {
-    Command {
-        faction: faction(f),
-        order: Order::Move {
-            division: DivisionId(division),
-            destination: ProvinceId(to),
-        },
+/// 사단을 칸으로 보낸다. 길은 명령을 내는 틱의 통제권으로 찾는다.
+#[derive(Clone, Copy)]
+struct Go {
+    faction: u8,
+    division: u32,
+    to: u32,
+}
+
+fn move_to(faction: u8, division: u32, to: u32) -> Go {
+    Go {
+        faction,
+        division,
+        to,
     }
+}
+
+fn step(engine: &mut Engine, state: &mut State, moves: &[Go]) -> StepResult {
+    let commands: Vec<_> = moves
+        .iter()
+        .map(|go| Command {
+            faction: faction(go.faction),
+            order: order_to(
+                engine.world(),
+                state,
+                DivisionId(go.division),
+                ProvinceId(go.to),
+            )
+            .unwrap(),
+        })
+        .collect();
+    engine.step(state, &commands)
 }
 
 fn division(state: &State, id: u32) -> Option<&sim::Division> {
@@ -69,11 +92,11 @@ fn division(state: &State, id: u32) -> Option<&sim::Division> {
 }
 
 /// 명령을 내리고 첫 전투가 벌어질 때까지 돌린다.
-fn march(engine: &mut Engine, state: &mut State, orders: &[Command]) {
-    engine.step(state, orders);
+fn march(engine: &mut Engine, state: &mut State, orders: &[Go]) {
+    step(engine, state, orders);
     while !state.provinces.iter().any(|p| p.in_battle) {
         assert!(state.tick < 30, "no battle after the attack order");
-        engine.step(state, &[]);
+        step(engine, state, &[]);
     }
 }
 
@@ -83,7 +106,7 @@ fn movement_takes_distance_over_speed() {
     place(&mut world, 1, 0);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 2)]);
+    step(&mut engine, &mut state, &[move_to(1, 1, 2)]);
     // 보병은 4km/틱. 평지 40km는 10틱이다.
     while state.tick < 10 {
         assert_eq!(
@@ -92,54 +115,15 @@ fn movement_takes_distance_over_speed() {
             "tick {}: left too early",
             state.tick
         );
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     assert_eq!(state.divisions[0].location, ProvinceId(1));
     while state.tick < 20 {
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     let d = &state.divisions[0];
     assert_eq!(d.location, ProvinceId(2));
     assert!(d.path.is_empty());
-}
-
-#[test]
-fn validation_reasons() {
-    let mut world = line(4, 2);
-    world.terrains.push(Terrain {
-        key: "lake".to_string(),
-        name: "Lake".to_string(),
-        move_cost: 0,
-        defense_bonus: 0,
-        combat_width: 0,
-        passable: false,
-    });
-    world.provinces[3].terrain = sim::TerrainId(1);
-    world.provinces[3].hub = 0;
-    place(&mut world, 1, 0);
-    place(&mut world, 2, 2);
-    let mut engine = Engine::new(world);
-    let mut state = engine.initial_state(1);
-
-    let cases = [
-        (move_to(1, 1, 1), Ok(())),
-        (move_to(1, 1, 0), Ok(())), // 지금 위치: 멈춤
-        (move_to(1, 2, 1), Err(RejectReason::NotYourDivision)),
-        (move_to(1, 99, 1), Err(RejectReason::NotYourDivision)),
-        (move_to(1, 1, 4), Err(RejectReason::UnknownProvince)),
-        (move_to(1, 1, u32::MAX), Err(RejectReason::UnknownProvince)),
-        (move_to(1, 1, 3), Err(RejectReason::NoPath)),
-    ];
-    let before = state.hash();
-    for (i, (command, want)) in cases.iter().enumerate() {
-        assert_eq!(engine.validate(&state, command), *want, "case {i}");
-    }
-    assert_eq!(state.hash(), before, "validate changed the state");
-
-    let commands: Vec<Command> = cases.iter().map(|(c, _)| c.clone()).collect();
-    let result = engine.step(&mut state, &commands);
-    let rejected: Vec<usize> = result.rejections.iter().map(|r| r.index).collect();
-    assert_eq!(rejected, [2, 3, 4, 5, 6]);
 }
 
 #[test]
@@ -151,20 +135,26 @@ fn retreating_division_takes_no_orders() {
     place(&mut world, 2, 2);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(
+    step(
+        &mut engine,
         &mut state,
         &[move_to(1, 1, 2), move_to(1, 2, 2), move_to(1, 3, 2)],
     );
     for _ in 0..400 {
         if division(&state, 4).is_some_and(|d| d.retreating) {
-            let order = move_to(2, 4, 4);
+            let halt = Command {
+                faction: faction(2),
+                order: Order::Halt {
+                    division: DivisionId(4),
+                },
+            };
             assert_eq!(
-                engine.validate(&state, &order),
+                engine.validate(&state, &halt),
                 Err(RejectReason::DivisionRetreating)
             );
             return;
         }
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     panic!("defender never retreated");
 }
@@ -198,7 +188,7 @@ fn attack_retreat_capture() {
             assert_eq!(d.location, ProvinceId(2));
             assert_eq!(d.entry, (d.faction == faction(1)).then_some(entry));
         }
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     let loser = division(&state, 4).expect("defender survives");
     assert!(loser.retreating, "defender never retreated");
@@ -222,13 +212,14 @@ fn surrounded_defender_is_destroyed() {
     place(&mut world, 2, 2);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(
+    step(
+        &mut engine,
         &mut state,
         &[move_to(1, 1, 2), move_to(1, 2, 2), move_to(1, 3, 2)],
     );
     let mut died_at = None;
     for _ in 0..400 {
-        let result = engine.step(&mut state, &[]);
+        let result = step(&mut engine, &mut state, &[]);
         if let Some(death) = result.deaths.iter().find(|d| d.division == DivisionId(4)) {
             died_at = Some(death.location);
             break;
@@ -249,7 +240,7 @@ fn broken_attack_retreats_to_where_it_came_from() {
     let mut state = engine.initial_state(1);
     march(&mut engine, &mut state, &[move_to(1, 1, 2)]);
     while state.provinces[2].in_battle {
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     let d = division(&state, 1).expect("attacker survives");
     assert_eq!((d.location, d.org), (ProvinceId(2), 0));
@@ -257,7 +248,7 @@ fn broken_attack_retreats_to_where_it_came_from() {
     assert_eq!(d.path, [ProvinceId(1)]);
     assert_eq!(state.controller(ProvinceId(2)), Some(faction(2)));
     while division(&state, 1).unwrap().retreating {
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     let d = division(&state, 1).unwrap();
     assert!(d.location == ProvinceId(1) && d.path.is_empty());
@@ -273,7 +264,7 @@ fn combat_width_limits_the_front() {
     place(&mut world, 2, 2);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    let orders: Vec<Command> = (1..=6).map(|id| move_to(1, id, 2)).collect();
+    let orders: Vec<Go> = (1..=6).map(|id| move_to(1, id, 2)).collect();
     march(&mut engine, &mut state, &orders);
     let count = |role| {
         state.divisions[..6]
@@ -283,7 +274,7 @@ fn combat_width_limits_the_front() {
     };
     assert_eq!((count(Role::Front), count(Role::Reserve)), (4, 2));
 
-    engine.step(&mut state, &[]);
+    step(&mut engine, &mut state, &[]);
     for d in state
         .divisions
         .iter()
@@ -316,7 +307,7 @@ fn second_direction_widens_the_front() {
     place(&mut world, 2, 2);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    let orders: Vec<Command> = (1..=6).map(|id| move_to(1, id, 2)).collect();
+    let orders: Vec<Go> = (1..=6).map(|id| move_to(1, id, 2)).collect();
     march(&mut engine, &mut state, &orders);
     let front = state.divisions[..6]
         .iter()
@@ -335,26 +326,14 @@ fn new_order_keeps_progress_only_on_the_same_first_leg() {
     place(&mut world, 1, 2);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 3)]);
-    engine.step(&mut state, &[]);
+    step(&mut engine, &mut state, &[move_to(1, 1, 3)]);
+    step(&mut engine, &mut state, &[]);
     let progress = state.divisions[0].progress;
     assert!(progress > 0);
-    engine.step(&mut state, &[move_to(1, 1, 4)]); // 같은 첫 구간 2→3
+    step(&mut engine, &mut state, &[move_to(1, 1, 4)]); // 같은 첫 구간 2→3
     assert!(state.divisions[0].progress > progress);
-    engine.step(&mut state, &[move_to(1, 1, 0)]); // 반대쪽
+    step(&mut engine, &mut state, &[move_to(1, 1, 0)]); // 반대쪽
     assert_eq!(state.divisions[0].progress, 4000);
-}
-
-/// 경로 찾기는 세계에 없는 번호를 받아도 멈추지 않고 "경로 없음"이다.
-#[test]
-fn find_path_with_an_unknown_province_is_none() {
-    let mut engine = Engine::new(line(4, 4));
-    assert_eq!(engine.find_path(ProvinceId(0), ProvinceId(999_999)), None);
-    assert_eq!(engine.find_path(ProvinceId(u32::MAX), ProvinceId(1)), None);
-    assert_eq!(
-        engine.find_path(ProvinceId(0), ProvinceId(2)),
-        Some([ProvinceId(1), ProvinceId(2)].into())
-    );
 }
 
 /// 폭 `width`, 합류 확률 `reinforce_chance`‰인 보병을 유닛 타입으로 더하고 그 번호를 준다.
@@ -416,14 +395,14 @@ fn reserves_skip_one_that_does_not_fit() {
     place(&mut world, 2, 2); // 방어: 사단 4
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 2)]);
+    step(&mut engine, &mut state, &[move_to(1, 1, 2)]);
     march(
         &mut engine,
         &mut state,
         &[move_to(1, 2, 2), move_to(1, 3, 2)],
     );
     assert_eq!(division(&state, 2).unwrap().role, None); // 폭 50 혼자 전투를 연다
-    engine.step(&mut state, &[]); // 이어지는 전투에 합류
+    step(&mut engine, &mut state, &[]); // 이어지는 전투에 합류
     let role = |id| division(&state, id).unwrap().role;
     assert_eq!(
         [role(1), role(2), role(3)],
@@ -524,7 +503,7 @@ fn fight(hills: bool, defender: Kind, attackers: &[Kind]) -> (u32, u64) {
         }
         loop {
             assert!(state.tick < 1000, "the battle does not end");
-            engine.step(&mut state, &[]);
+            step(&mut engine, &mut state, &[]);
             let defender_broke = state.division(DivisionId(1)).is_none_or(|d| d.retreating);
             if defender_broke {
                 broken += 1;
@@ -576,9 +555,9 @@ fn breakthrough_is_slow() {
     world.initial_divisions[0].unit_type = UnitTypeId(1);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    engine.step(&mut state, &[move_to(1, 1, 1)]);
+    step(&mut engine, &mut state, &[move_to(1, 1, 1)]);
     while state.divisions[0].location == ProvinceId(0) {
-        engine.step(&mut state, &[]);
+        step(&mut engine, &mut state, &[]);
     }
     assert_eq!(state.tick, 14);
 }

@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 
 use sim::economy::Reach;
 use sim::{
-    Army, ArmyId, Claimant, CommanderId, Division, DivisionId, FactionId, Halt, Mission,
-    ProvinceId, Rail, Shortage, State, UnitTypeId, Wait, Work, World,
+    Army, ArmyId, Claimant, CommanderId, Division, DivisionId, FactionId, Halt, ProvinceId, Rail,
+    Shortage, State, UnitTypeId, Work, World,
 };
 
 use crate::sight;
@@ -24,7 +24,7 @@ pub struct View {
     pub rails: Vec<RailView>,
     /// 보이는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<DivisionView>,
-    /// 자기 진영의 군. 군 번호의 오름차순. 다른 진영의 군은 싣지 않는다(operations-plan.md §5.13).
+    /// 자기 진영의 군단. 번호의 오름차순. 다른 진영의 군단은 싣지 않는다.
     pub armies: Vec<ArmyView>,
     /// 자기 진영의 경제 장부. 다른 진영의 것은 싣지 않는다(economy.md §10).
     pub faction: FactionView,
@@ -55,46 +55,15 @@ pub struct FactionView {
     pub order: Vec<Claimant>,
 }
 
-/// 자기 진영의 군 하나. 군은 다른 진영에게 보이지 않는다.
-///
-/// 남은 지연 틱은 싣지 않는다. 틱마다 바뀌어 군 레코드가 틱마다 나가게 되기 때문이다.
-/// `ready_tick`을 싣고, 남은 틱은 클라이언트가 센다(operations-plan.md §9).
+/// 자기 진영의 군단 하나. 다른 진영에게는 보이지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArmyView {
     /// 번호.
     pub id: ArmyId,
     /// 표시용 이름.
     pub name: String,
-    /// 앉은 지휘관.
+    /// 군단장.
     pub commander: Option<CommanderId>,
-    /// 이 틱부터 배치를 바꾼다.
-    pub ready_tick: u64,
-    /// 현재 전황에서 추적하는 임무를 실행 순서대로 담는다.
-    pub queue: Vec<Mission>,
-    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
-    pub last_order_id: u64,
-    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
-    pub order_ids: Vec<u64>,
-    /// 이 대기열을 실행 중인가.
-    pub running: bool,
-    /// 기다리거나 일부만 진행하는 까닭.
-    pub wait: Option<Wait>,
-    /// 여러 군단을 지휘하는 야전군인가.
-    pub field: bool,
-    /// 해체된 부대도 델타가 이전 레코드를 갱신하도록 남긴다.
-    pub dissolved: bool,
-    /// 이 군단이 속한 야전군.
-    pub parent: Option<ArmyId>,
-    /// 직접 이동 명령의 목적지.
-    pub destination: Option<ProvinceId>,
-    /// 거기에 다 모인 다음에 차례로 갈 곳.
-    pub waypoints: Vec<ProvinceId>,
-    /// 전선의 아군 칸마다 수동 지정한 군단.
-    pub pins: Vec<(ProvinceId, ArmyId)>,
-    /// 전선의 아군 칸마다 실제 배정된 군단.
-    pub sectors: Vec<(ProvinceId, ArmyId)>,
-    /// 소탕하던 영토를 모두 잃었는가.
-    pub sweep_lost: bool,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -203,8 +172,6 @@ pub struct DivisionView {
 pub struct OwnDetails {
     /// 남은 경유지. 맨 앞이 다음 프로빈스다.
     pub path: Vec<ProvinceId>,
-    /// 그 다음에 차례로 갈 곳.
-    pub waypoints: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도.
     pub progress: i64,
     /// 가장 잘 닿는 허브의 분배 효율(‰). 0이면 병력도 조직력도 회복하지 못한다.
@@ -213,13 +180,8 @@ pub struct OwnDetails {
     pub shortage: Option<Shortage>,
     /// 지난 틱에 받은 생산품(1,000분의 1 단위).
     pub received: i64,
-    /// 속한 군.
+    /// 속한 군단.
     pub army: Option<ArmyId>,
-    /// 서버가 정해 준 자리.
-    pub post: Option<ProvinceId>,
-    /// 계획 보너스(%). 내림한 값이다. 쌓이는 동안 사단 레코드가 틱마다 바뀌지 않게
-    /// 상태의 단위(1/24‰)가 아니라 %로 싣는다(operations-plan.md §5.13).
-    pub planning: i32,
     /// 경로를 두고도 나서지 못하는 까닭(rules.md §1, §2).
     pub halt: Option<Halt>,
     /// 적 칸에 들어가 싸우고 있으면 떠나온 칸. 다른 진영에는 어디서 왔는지 알리지 않는다.
@@ -302,9 +264,8 @@ impl View {
         let armies = state
             .armies
             .iter()
-            // 아직 쓰지 않은 야전군 번호는 감춘다. 실제로 해체한 조직은 이름과
-            // 해체 상태를 전송해야 직전 뷰에 있던 카드를 제거할 수 있다.
-            .filter(|a| a.faction == faction && !(a.dissolved && a.name.is_empty()))
+            // 아직 쓰지 않은 자리는 감춘다. 보이면 다른 진영이 군단을 만들었다는 것이 드러난다.
+            .filter(|a| a.faction == faction && !a.vacant)
             .map(ArmyView::of)
             .collect();
         let sim::FactionState {
@@ -371,12 +332,8 @@ impl DivisionView {
             role: _, // 전선과 예비대의 구분은 아직 화면에 쓰지 않는다
             entry,
             path,
-            waypoints,
             progress,
             army,
-            post,
-            assignment: _, // 자리와 경로의 출처는 엔진만 쓴다
-            planning,
         } = division;
         DivisionView {
             id: *id,
@@ -389,14 +346,11 @@ impl DivisionView {
             retreating: *retreating,
             own: own.then(|| OwnDetails {
                 path: path.iter().copied().collect(),
-                waypoints: waypoints.clone(),
                 progress: *progress,
                 supply: *supply,
                 shortage: *shortage,
                 received: *received,
                 army: *army,
-                post: *post,
-                planning: planning_percent(*planning),
                 halt,
                 entered_from: entry.map(|e| e.from),
             }),
@@ -404,52 +358,19 @@ impl DivisionView {
     }
 }
 
-/// 계획 보너스를 상태의 단위(1/24‰)에서 %로 내림한다.
-pub fn planning_percent(planning: i32) -> i32 {
-    planning / 240
-}
-
 impl ArmyView {
     fn of(army: &Army) -> ArmyView {
         let Army {
             id,
-            faction: _, // 자기 진영의 군만 실으므로 쓸 필요가 없다
+            faction: _, // 자기 진영의 군단만 실으므로 쓸 필요가 없다
             name,
             commander,
-            ready_tick,
-            redeploy: _, // 엔진의 안쪽 표시다. 화면에 뜻이 없다
-            field,
-            dissolved,
-            parent,
-            destination,
-            waypoints,
-            pins,
-            sectors,
-            sweep_lost,
-            queue,
-            last_order_id,
-            order_ids,
-            running,
-            wait,
+            vacant: _, // 빈 자리는 싣지 않는다
         } = army;
         ArmyView {
             id: *id,
             name: name.clone(),
             commander: *commander,
-            ready_tick: *ready_tick,
-            field: *field,
-            dissolved: *dissolved,
-            parent: *parent,
-            destination: *destination,
-            waypoints: waypoints.clone(),
-            pins: pins.clone(),
-            sectors: sectors.clone(),
-            sweep_lost: *sweep_lost,
-            queue: queue.clone(),
-            last_order_id: *last_order_id,
-            order_ids: order_ids.clone(),
-            running: *running,
-            wait: *wait,
         }
     }
 }

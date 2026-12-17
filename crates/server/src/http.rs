@@ -173,10 +173,10 @@ mod tests {
 
     #[test]
     fn a_large_fill_fits_in_one_message() {
-        let order = sim::Order::Queue {
-            order_id: 1,
-            army: sim::ArmyId(1),
-            task: sim::Task::Occupy((25_000..50_000).map(sim::ProvinceId).collect()),
+        let order = sim::Order::Build {
+            facility: sim::Build::Factory,
+            provinces: (25_000..50_000).map(sim::ProvinceId).collect(),
+            level: 1,
         };
         let msg = pb::ClientMessage {
             msg: Some(pb::client_message::Msg::Command(pb::Command {

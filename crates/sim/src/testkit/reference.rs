@@ -13,7 +13,8 @@
 //! run <시드> <스크립트 시드> <명령 비율> <틱 수>
 //! initial <처음 상태의 해시>
 //! tick <n> <해시>           n틱의 step 뒤 상태 해시. 같은 줄에 이어서:
-//!   c=<진영>:<종류>:<사단>:<목적지>   그 step에 넣은 명령, 넣은 순서대로(종류 1은 이동)
+//!   c=<진영>:<종류>:<사단>:<길>       그 step에 넣은 명령, 넣은 순서대로. 종류는 Order::kind의 번호
+//!                                     (24는 이동, 25는 정지)이고, 길은 칸의 번호를 `-`로 잇는다
 //!   r=<명령 칸>:<사유>                거부된 명령(사유는 RejectReason::code)
 //!   d=<사단>@<프로빈스>               소멸한 사단
 //! ```
@@ -112,24 +113,27 @@ pub fn run_text(world_name: &str, world: World, setup: Setup) -> String {
     let mut state = engine.initial_state(setup.seed);
     let _ = writeln!(text, "initial {}", state.hash());
     for _ in 0..TICKS {
-        let commands = script.commands(&state, setup.rate);
+        let commands = script.commands(engine.world(), &state, setup.rate);
         let result = engine.step(&mut state, &commands);
         let _ = write!(text, "tick {} {}", state.tick, state.hash());
         for command in &commands {
-            // 종류의 번호는 와이어와 로그의 것(이동 = 1)이다. 스크립트는 이동 명령만 낸다.
-            let Order::Move {
-                division,
-                destination,
-            } = command.order
-            else {
-                panic!("the script gives move orders only");
+            let (division, path) = match &command.order {
+                Order::March {
+                    division,
+                    path,
+                    afresh: false,
+                } => (division, path.as_slice()),
+                Order::Halt { division } => (division, &[][..]),
+                _ => panic!("the script only moves divisions"),
             };
+            let path: Vec<_> = path.iter().map(|p| p.0.to_string()).collect();
             let _ = write!(
                 text,
-                " c={}:1:{}:{}",
+                " c={}:{}:{}:{}",
                 command.faction.get(),
+                command.order.kind(),
                 division.0,
-                destination.0
+                path.join("-")
             );
         }
         for &Rejection { index, reason } in &result.rejections {
@@ -248,16 +252,21 @@ fn parse_tick(line: &str) -> Result<Tick, String> {
             let mut parts = c.split(':');
             let faction = FactionId::new(number(parts.next())?).ok_or("faction 0")?;
             let kind: u8 = number(parts.next())?;
-            if kind != 1 {
-                return Err(format!("unknown command kind {kind}"));
-            }
-            tick.commands.push(Command {
-                faction,
-                order: Order::Move {
-                    division: DivisionId(number(parts.next())?),
-                    destination: ProvinceId(number(parts.next())?),
+            let division = DivisionId(number(parts.next())?);
+            let path = parts.next().ok_or("missing path")?;
+            let order = match kind {
+                24 => Order::March {
+                    division,
+                    path: path
+                        .split('-')
+                        .map(|p| Ok(ProvinceId(number(Some(p))?)))
+                        .collect::<Result<_, String>>()?,
+                    afresh: false,
                 },
-            });
+                25 => Order::Halt { division },
+                _ => return Err(format!("unknown command kind {kind}")),
+            };
+            tick.commands.push(Command { faction, order });
         } else if let Some(r) = field.strip_prefix("r=") {
             let (index, reason) = r.split_once(':').ok_or("bad rejection")?;
             tick.rejections

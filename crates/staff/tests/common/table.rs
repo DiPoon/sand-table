@@ -3,26 +3,25 @@
 //! 검사가 읽기 쉽게, 엔진의 몸의 상태와 참모들의 계획을 하나의 [`State`]로 겹쳐 보인다. 검사가 사단의
 //! 조직력이나 칸의 주인을 바로 고치면 다음 틱 앞에서 엔진의 상태와 참모의 뷰에 함께 반영한다.
 //!
-//! 야전군의 번호는 참모가 붙이는 것 대신 군단 바로 뒤의 작은 번호로 보인다([`super::engine_army`]).
+//! 야전군의 번호는 참모가 붙이는 것 대신 작은 번호로 보인다([`shown`]).
 
 use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-use sim::{ArmyId, CommanderId, DivisionId, FactionId, Halt, Membership, ProvinceId, World};
+use sim::{ArmyId, DivisionId, FactionId, Halt, Membership, ProvinceId, World};
 use staff::{Assignment, Map, Order, Refusal, Staff, Stance};
 use view::View;
 
-use super::engine_army;
-
-/// 지금 통제권에서 `point`를 눌러 지정하는 섬멸.
-pub fn destroy(
-    world: &World,
-    control: &[Option<FactionId>],
-    faction: FactionId,
-    point: ProvinceId,
-) -> Option<staff::Task> {
-    staff::Task::destroy(&Map::of(world), control, faction, point)
+/// 조직의 번호를 작은 번호로 바꾼다. 군단의 번호는 그대로이고, 참모가 붙인 야전군의 번호는 군단의
+/// 자리가 모두 끝난 뒤의 번호로 보인다.
+fn shown(world: &World, faction: FactionId, id: ArmyId) -> ArmyId {
+    let max = staff::Army::MAX_CORPS;
+    let nth = (0..max).find(|&nth| staff::Army::field_id(nth) == id);
+    nth.map_or(id, |nth| {
+        let slot = (max + nth) * world.factions.len() + faction.index();
+        ArmyId::from_index(world.armies.len() + slot)
+    })
 }
 
 /// 진영 하나가 내린 명령.
@@ -75,12 +74,11 @@ impl Division {
     }
 }
 
-/// 조직의 계획. 번호는 모두 엔진의 것으로 바꿔 보인다.
+/// 조직의 계획. 번호는 [`shown`]의 것이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Army {
     plan: staff::Army,
     pub faction: FactionId,
-    pub commander: Option<CommanderId>,
 }
 
 impl Army {
@@ -264,7 +262,7 @@ impl State {
         let mut armies = std::collections::BTreeMap::new();
         for (index, (plans, _)) in plans.iter().enumerate() {
             let faction = FactionId::from_index(index);
-            let id = |id: ArmyId| engine_army(world, faction, id);
+            let id = |id: ArmyId| shown(world, faction, id);
             for plan in *plans {
                 let mut plan = plan.clone();
                 plan.id = id(plan.id);
@@ -282,15 +280,9 @@ impl State {
                 self.armies.push(Army {
                     plan: vacant,
                     faction,
-                    commander: None,
                 });
             }
-            let commander = self.body.army(id).and_then(|a| a.commander);
-            self.armies.push(Army {
-                plan,
-                faction,
-                commander,
-            });
+            self.armies.push(Army { plan, faction });
         }
     }
 }
@@ -300,24 +292,25 @@ pub struct Engine {
     engine: sim::Engine,
     world: World,
     map: Map,
+    /// 군단의 처음 성향. 없으면 균형이다.
+    stances: Vec<(ArmyId, Stance)>,
 }
 
 impl Engine {
     pub fn new(world: World) -> Self {
-        let mut map = Map::of(&world);
-        // 전에는 군단장이 성향과 문턱을 함께 정했다. 그 문턱을 성향의 문턱에 넣는다.
-        for (mode, sign) in map.rules.modes.iter_mut().zip([1, 0, -1]) {
-            let shift =
-                |c: &sim::Commander| (c.mode_shift.signum() == sign).then_some(c.mode_shift);
-            let shift = world.commanders.iter().find_map(shift).unwrap_or(0);
-            mode.min_org = (mode.min_org + shift).clamp(0, 1000);
-            mode.min_strength = (mode.min_strength + shift).clamp(0, 1000);
-        }
+        let map = Map::of(&world);
         Self {
             engine: sim::Engine::new(world.clone()),
             world,
             map,
+            stances: Vec::new(),
         }
+    }
+
+    /// 군단의 성향을 골라 둔다. 처음 상태를 만들기 전에 부른다.
+    pub fn choose(mut self, army: ArmyId, stance: Stance) -> Self {
+        self.stances.push((army, stance));
+        self
     }
 
     pub fn world(&self) -> &World {
@@ -326,10 +319,6 @@ impl Engine {
 
     pub fn map(&self) -> &Map {
         &self.map
-    }
-
-    pub fn find_path(&mut self, from: ProvinceId, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
-        self.engine.find_path(from, to)
     }
 
     pub fn initial_state(&mut self, seed: u64) -> State {
@@ -352,13 +341,9 @@ impl Engine {
         };
         state.look(&self.world);
         for (index, army) in self.world.armies.iter().enumerate() {
-            let shift = army.commander.map(|c| self.world.commander(c).mode_shift);
-            let stance = match shift.unwrap_or(0).signum() {
-                1 => Stance::Cautious,
-                -1 => Stance::Aggressive,
-                _ => continue,
-            };
             let army_id = ArmyId::from_index(index);
+            let chosen = self.stances.iter().find(|(id, _)| *id == army_id);
+            let Some(&(_, stance)) = chosen else { continue };
             let order = Order::SetStance {
                 army: army_id,
                 stance,
@@ -444,12 +429,12 @@ impl Engine {
     }
 }
 
-/// 명령에 적힌 엔진의 야전군 번호를 참모의 번호로 바꾼다.
+/// 명령에 적힌 작은 야전군 번호를 참모의 번호로 바꾼다.
 fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order {
     let id = |army: &mut ArmyId| {
         let field = (0..staff::Army::MAX_CORPS)
             .map(staff::Army::field_id)
-            .find(|&field| engine_army(world, faction, field) == *army);
+            .find(|&field| shown(world, faction, field) == *army);
         *army = field.unwrap_or(*army);
     };
     match &mut order {

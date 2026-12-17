@@ -253,3 +253,31 @@ fn the_staff_names_nothing_but_the_view() {
         assert!(found.is_empty(), "{}: {found:?}", file.display());
     }
 }
+
+/// 서버가 도는 코드에는 길 찾기와 작전이 없다: 칸 목록을 받아 걷게 할 뿐이고, 계획은 참모의 일이다
+/// (operations.md). 길 찾기에는 싼 곳부터 꺼내는 큐가 있어야 하고, 작전에는 그 이름이 있다.
+/// 시험 도구(`testkit`)는 서버의 빌드에 들어가지 않으므로 보지 않는다.
+#[test]
+fn the_server_finds_no_way_and_knows_no_plan() {
+    const PLANNING: [&str; 8] = [
+        "BinaryHeap",
+        "Pathfinder",
+        "Mission",
+        "Task",
+        "Assignment",
+        "destination",
+        "waypoints",
+        "staff",
+    ];
+    for name in ["sim", "view", "persist", "server"] {
+        let mut files = Vec::new();
+        rust_files(&crates_dir().join(name).join("src"), &mut files);
+        for file in files
+            .iter()
+            .filter(|f| !f.to_string_lossy().contains("testkit"))
+        {
+            let found = forbidden(file, &fs::read_to_string(file).unwrap(), &PLANNING);
+            assert!(found.is_empty(), "{}: {found:?}", file.display());
+        }
+    }
+}

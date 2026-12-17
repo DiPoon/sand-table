@@ -3,12 +3,10 @@
 
 mod common;
 
-use common::table::{self, Command, Engine, State};
+use common::table::{Command, Engine, State};
 use std::collections::BTreeMap;
 
-use sim::testkit::{
-    add_army, add_division, add_island, armor, grid, sample_commanders, without_products,
-};
+use sim::testkit::{add_army, add_division, add_island, armor, grid, without_products};
 use sim::{
     ArmyId, DivisionId, Entry, FactionId, Halt, Membership, ProvinceId, Role, SplitMix64, World,
 };
@@ -110,8 +108,6 @@ fn line(n: usize, troops: &[(usize, usize)]) -> World {
     world.provinces[0].hub = 1;
     world.provinces[n - 1].hub = 1;
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &(faction, at) in troops {
         add_division(&mut world, faction, at, (faction == 0).then_some(A));
@@ -284,7 +280,6 @@ fn a_withdrawal_finds_another_way_out() {
     for mine in [1, 3] {
         world.initial_control[mine] = Some(side(0));
     }
-    world.rules.operations.order_delay = 0;
     world.unit_types[0].attack = 1;
     add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(A));
@@ -588,8 +583,6 @@ fn scene_7_operations_run_through() {
             g.step(&[give(0, Order::CreateField { army: A })]);
             army = g.state.armies[0].parent.expect("야전군");
         }
-        let control = g.engine.world().initial_control.clone();
-        let destroy = table::destroy(g.engine.world(), &control, side(0), p(5)).expect("섬멸 대상");
         let queue = |order_id, task| {
             give(
                 0,
@@ -601,7 +594,7 @@ fn scene_7_operations_run_through() {
             )
         };
         g.step(&[
-            queue(1, destroy),
+            queue(1, Task::Destroy(p(5))),
             queue(2, Task::Occupy(vec![p(3), p(7)])),
             give(0, Order::Start { army }),
         ]);
@@ -896,7 +889,6 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         let n = u64::try_from(n).expect("작은 수");
         usize::try_from(rng.below(n)).expect("작은 수")
     };
-    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
     for a in state.armies.iter().filter(|a| !a.dissolved) {
         if roll(40) != 0 {
             continue;
@@ -911,7 +903,7 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         let task = match roll(3) {
             0 => Some(Task::Occupy(area)),
             1 => Some(Task::Front(point)),
-            _ => table::destroy(world, &control, faction, point),
+            _ => Some(Task::Destroy(point)),
         };
         let field = state
             .armies
@@ -1002,8 +994,6 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
 fn random_operations_never_swap_never_flip_a_defended_province() {
     let mut tally = Tally::default();
     let mut world = grid(12, 8, 3, 20);
-    world.commanders = sample_commanders();
-    world.rules.operations.order_delay = 1;
     // 판이 빨리 식지 않고 오래 싸우게 생산품을 넉넉히 준다.
     for output in &mut world.rules.economy.factory_output {
         *output *= 10;

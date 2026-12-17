@@ -227,10 +227,6 @@ fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
     let OperationsFile {
         max_queued,
         army_size,
-        order_delay,
-        planning_max,
-        planning_gain,
-        planning_decay,
         modes,
     } = file;
     let mode = |m: &ModeFile| ModeThreshold {
@@ -246,18 +242,9 @@ fn operations_from(file: &OperationsFile) -> Result<OperationRules, LoadError> {
                 "rules.yaml: operations.max_queued = {max_queued} out of range [0, 16]"
             ))
         })?;
-    let order_delay = u64::try_from(*order_delay).map_err(|_| {
-        LoadError::invalid(format!(
-            "rules.yaml: operations.order_delay = {order_delay} out of range [0, 10000]"
-        ))
-    })?;
     Ok(OperationRules {
         max_queued,
         army_size: *army_size,
-        order_delay,
-        planning_max: *planning_max,
-        planning_gain: *planning_gain,
-        planning_decay: *planning_decay,
         modes: [
             mode(&modes.careful),
             mode(&modes.balanced),
@@ -283,13 +270,8 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
     p.range("combat.min_advance_org", r.min_advance_org, 0, 1000);
     p.range("vision.range", i64::from(r.vision_range), 0, 100);
     let o = &r.operations;
-    // 군의 크기로 나누는 식이 있어 1 이상이다(operations-plan.md §5.7).
+    // 군단의 사단 수로 나누는 식이 있어 1 이상이다(rules.md §9).
     p.range("operations.army_size", o.army_size, 1, 10_000);
-    let delay = i64::try_from(o.order_delay).unwrap_or(i64::MAX);
-    p.range("operations.order_delay", delay, 0, 10_000);
-    p.range("operations.planning_max", o.planning_max, 0, 10_000);
-    p.range("operations.planning_gain", o.planning_gain, 0, 10_000);
-    p.range("operations.planning_decay", o.planning_decay, 0, 10_000);
     for (name, mode) in ["careful", "balanced", "aggressive"]
         .into_iter()
         .zip(&o.modes)
@@ -316,9 +298,6 @@ fn commanders_from(files: &[CommanderFile], keys: &Keys) -> Result<Vec<Commander
         let mut p = Problems::default();
         p.range("attack_bonus", c.attack_bonus, -1000, 10_000);
         p.range("defense_bonus", c.defense_bonus, -1000, 1000);
-        p.range("planning_max_bonus", c.planning_max_bonus, -10_000, 10_000);
-        p.range("planning_gain_bonus", c.planning_gain_bonus, -1000, 10_000);
-        p.range("mode_shift", c.mode_shift, -1000, 1000);
         p.finish(format_args!("commander {:?}", c.id))?;
 
         let index = keys.get(&c.id).expect("Keys는 이 목록에서 만들었다");
@@ -327,9 +306,6 @@ fn commanders_from(files: &[CommanderFile], keys: &Keys) -> Result<Vec<Commander
             name: c.name.clone(),
             attack_bonus: c.attack_bonus,
             defense_bonus: c.defense_bonus,
-            planning_max_bonus: c.planning_max_bonus,
-            planning_gain_bonus: c.planning_gain_bonus,
-            mode_shift: c.mode_shift,
         });
     }
     Ok(commanders.into_iter().flatten().collect())

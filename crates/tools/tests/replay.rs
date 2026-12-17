@@ -30,7 +30,7 @@ fn write_match(dir: &Path, spoil: bool) {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(header.seed);
     for _ in 0..300 {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         if !commands.is_empty() {
             log.append_commands(state.tick + 1, &commands).unwrap();
         }

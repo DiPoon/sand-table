@@ -31,5 +31,4 @@ mod view;
 pub use delta::{Delta, ProvinceUpdate, RemoveReason, Removed};
 pub use view::{
     ArmyView, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceView, RailView, View,
-    planning_percent,
 };

@@ -21,7 +21,7 @@ use view::{Delta, View};
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
-/// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4).
+/// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다.
 const MAX_QUEUED_PER_FACTION: usize = 256;
 
 /// 세션 하나의 송신 큐의 크기(protocol.md §7). 넘치면 그 세션을 끊는다.
@@ -822,12 +822,14 @@ impl Room {
         };
         let faction = FactionId::from_index(index);
         // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
+        // 사단에 직접 내리는 명령은 상한에 세지 않는다. 자기 사단의 것만 받고 사단마다 하나만 남으므로,
+        // 사단의 수보다 많이 쌓이지 않는다.
+        let moved = order.as_ref().and_then(Order::division);
+        let full = self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION;
         let result = match order {
             _ if self.phase == Phase::Lobby => Err(RejectReason::MatchNotStarted),
             _ if self.phase == Phase::Ended => Err(RejectReason::MatchOver),
-            _ if self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION => {
-                Err(RejectReason::QueueFull)
-            }
+            _ if full && moved.is_none() => Err(RejectReason::QueueFull),
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
@@ -843,12 +845,17 @@ impl Room {
                     )
                 };
                 if checked.is_ok() {
+                    if moved.is_some() {
+                        // 같은 사단의 앞선 것은 새 것이 대신한다. 사단은 한 진영의 것이다.
+                        self.queue.retain(|q| q.command.order.division() != moved);
+                    } else {
+                        self.queued_per_faction[index] += 1;
+                    }
                     self.queue.push(Queued {
                         client,
                         seq,
                         command,
                     });
-                    self.queued_per_faction[index] += 1;
                 }
                 checked
             }

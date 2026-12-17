@@ -153,7 +153,7 @@ fn generated_maps_are_playable() {
         // 판이 돈다.
         let mut script = Script::new(&world, 3);
         for _ in 0..300 {
-            let commands = script.commands(&state, 20);
+            let commands = script.commands(engine.world(), &state, 20);
             engine.step(&mut state, &commands);
         }
         assert!(!state.divisions.is_empty(), "{label}: no divisions left");

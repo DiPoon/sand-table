@@ -82,6 +82,7 @@ pub mod command {
 }
 /// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
 /// server only checks that each province can be entered from the one before it, and the length.
+/// Until the next tick a later march or halt of the same division takes the place of this one.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MarchDivision {
     #[prost(uint32, tag="1")]
@@ -89,6 +90,9 @@ pub struct MarchDivision {
     /// the first one borders the province the division is in; at most 128
     #[prost(uint32, repeated, tag="2")]
     pub path: ::prost::alloc::vec::Vec<u32>,
+    /// start the first step over, even if the division is on that step already
+    #[prost(bool, tag="3")]
+    pub afresh: bool,
 }
 /// Stop. A division that fights in an enemy province keeps attacking it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1395,10 +1399,6 @@ pub struct StaffPlan {
     /// in the order of their IDs
     #[prost(message, repeated, tag="2")]
     pub divisions: ::prost::alloc::vec::Vec<DivisionPlan>,
-    /// Changes of corps the staff has not given out to send yet, in their order: while the match is
-    /// paused they wait with the rest, and the view does not show them.
-    #[prost(message, repeated, tag="3")]
-    pub unsent: ::prost::alloc::vec::Vec<AssignDivisions>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {

@@ -21,8 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::command::{Build, Command, Membership, Order};
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{
-    Army, Assignment, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
-    Wait,
+    Army, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
 };
 use crate::verdict::Defeat;
 use crate::works::{Claimant, Job, Work};
@@ -30,7 +29,6 @@ use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
     ModeThreshold, OperationRules, Province, River, Rules, Terrain, UnitType, World,
 };
-use crate::{DestroyKind, Mission, Task};
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
 /// 3에서 진영의 예비 병력이 들어왔다(m2-plan.md §7). 4에서 군의 단계에 종류가 붙고 구역과
@@ -41,7 +39,8 @@ use crate::{DestroyKind, Mission, Task};
 /// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
 /// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수, 잃은 사단의 수와
 /// 진 까닭, 제한 시간이 들어왔다.
-/// 10에서 칸 목록으로 내리는 이동과 정지가 들어왔다.
+/// 10에서 칸 목록으로 내리는 이동과 정지가 들어오고, 작전이 모두 빠졌다: 조직의 작전과 야전군,
+/// 사단의 자리와 계획 보너스, 그것을 고치던 명령이 이제 서버에 없다(operations.md).
 const FORMAT: u32 = 10;
 
 /// SHA-256 해시 값.
@@ -361,31 +360,6 @@ fn commander_code(commander: Option<CommanderId>) -> u16 {
     commander.map_or(0, CommanderId::get)
 }
 
-fn assignment_code(assignment: Assignment) -> u8 {
-    match assignment {
-        Assignment::Idle => 0,
-        Assignment::Manual => 1,
-        Assignment::Hold => 2,
-        Assignment::Rally => 3,
-        Assignment::Occupy => 4,
-        Assignment::Recovering => 5,
-        Assignment::Withdraw => 6,
-    }
-}
-
-fn decode_assignment(code: u8) -> Result<Assignment, DecodeError> {
-    match code {
-        0 => Ok(Assignment::Idle),
-        1 => Ok(Assignment::Manual),
-        2 => Ok(Assignment::Hold),
-        3 => Ok(Assignment::Rally),
-        4 => Ok(Assignment::Occupy),
-        5 => Ok(Assignment::Recovering),
-        6 => Ok(Assignment::Withdraw),
-        _ => Err(DecodeError::Invalid("division assignment")),
-    }
-}
-
 /// 프로빈스의 줄: 길이 뒤에 번호들.
 fn encode_line(encoder: &mut Encoder, line: &[ProvinceId]) {
     encoder.write_len(line.len());
@@ -401,134 +375,6 @@ fn decode_line(d: &mut Decoder<'_>) -> Result<Vec<ProvinceId>, DecodeError> {
         line.push(ProvinceId(d.u32()?));
     }
     Ok(line)
-}
-
-/// 대기 사유를 정규 인코딩의 번호로 바꾼다. 0은 대기 사유가 없을 때다.
-pub fn wait_code(wait: Option<Wait>) -> u8 {
-    match wait {
-        None => 0,
-        Some(Wait::Start) => 1,
-        Some(Wait::Paused) => 2,
-        Some(Wait::Failed) => 3,
-        Some(Wait::NoPath) => 4,
-        Some(Wait::NoDivisions) => 5,
-        Some(Wait::Partial) => 6,
-        Some(Wait::Recovering) => 7,
-        Some(Wait::NoTargets) => 8,
-    }
-}
-
-fn decode_wait(code: u8) -> Result<Option<Wait>, DecodeError> {
-    Ok(match code {
-        0 => None,
-        1 => Some(Wait::Start),
-        2 => Some(Wait::Paused),
-        3 => Some(Wait::Failed),
-        4 => Some(Wait::NoPath),
-        5 => Some(Wait::NoDivisions),
-        6 => Some(Wait::Partial),
-        7 => Some(Wait::Recovering),
-        8 => Some(Wait::NoTargets),
-        _ => return Err(DecodeError::Invalid("army wait")),
-    })
-}
-
-impl Task {
-    fn encode(&self, e: &mut Encoder) {
-        match self {
-            Self::Front(p) => {
-                e.u8(1);
-                e.u32(p.0);
-            }
-            Self::Destroy {
-                point,
-                kind,
-                area_hash,
-            } => {
-                e.u8(2);
-                e.u32(point.0);
-                e.u8(match kind {
-                    DestroyKind::Sweep => 3,
-                    DestroyKind::Pocket => 4,
-                    DestroyKind::Mainland => 5,
-                });
-                e.u64(*area_hash);
-            }
-            Self::Occupy(v) => {
-                e.u8(3);
-                encode_line(e, v);
-            }
-        }
-    }
-    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
-        Ok(match d.u8()? {
-            1 => Self::Front(ProvinceId(d.u32()?)),
-            2 => Self::Destroy {
-                point: ProvinceId(d.u32()?),
-                kind: match d.u8()? {
-                    3 => DestroyKind::Sweep,
-                    4 => DestroyKind::Pocket,
-                    5 => DestroyKind::Mainland,
-                    _ => return Err(DecodeError::Invalid("destroy kind")),
-                },
-                area_hash: d.u64()?,
-            },
-            3 => Self::Occupy(decode_line(d)?),
-            _ => return Err(DecodeError::Invalid("task")),
-        })
-    }
-}
-
-impl Mission {
-    /// 지정 시점에 확정한 명령 유형과 지금까지 추적한 전체 집합을 기록한다.
-    pub fn encode(&self, e: &mut Encoder) {
-        match self {
-            Self::Front(edges) => {
-                e.u8(1);
-                e.write_len(edges.len());
-                for &(a, b) in edges {
-                    e.u32(a.0);
-                    e.u32(b.0);
-                }
-            }
-            Self::Occupy(v) => {
-                e.u8(2);
-                encode_line(e, v);
-            }
-            Self::Sweep { territory, targets } => {
-                e.u8(3);
-                encode_line(e, territory);
-                encode_line(e, targets);
-            }
-            Self::Pocket(v) => {
-                e.u8(4);
-                encode_line(e, v);
-            }
-            Self::Mainland(v) => {
-                e.u8(5);
-                encode_line(e, v);
-            }
-            Self::Breached => e.u8(6),
-        }
-    }
-    fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
-        Ok(match d.u8()? {
-            1 => Self::Front(
-                (0..d.read_len(8)?)
-                    .map(|_| Ok((ProvinceId(d.u32()?), ProvinceId(d.u32()?))))
-                    .collect::<Result<_, DecodeError>>()?,
-            ),
-            2 => Self::Occupy(decode_line(d)?),
-            3 => Self::Sweep {
-                territory: decode_line(d)?,
-                targets: decode_line(d)?,
-            },
-            4 => Self::Pocket(decode_line(d)?),
-            5 => Self::Mainland(decode_line(d)?),
-            6 => Self::Breached,
-            _ => return Err(DecodeError::Invalid("mission")),
-        })
-    }
 }
 
 impl State {
@@ -674,15 +520,15 @@ impl State {
                 flow: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 81바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 4 + 8 + 4 + 1 + 4 + 1 + 4).
-        let division_count = d.read_len(81)?;
+        // 사단 하나는 적어도 67바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 4 + 1 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 8 + 4).
+        let division_count = d.read_len(67)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 조직의 가변 필드를 제외한 최소 크기는 50바이트다.
-        let army_count = d.read_len(50)?;
+        // 군단 하나는 이름이 비어 있을 때 12바이트다(4 + 1 + 4 + 2 + 1).
+        let army_count = d.read_len(12)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -885,12 +731,8 @@ impl Division {
             role,
             entry,
             path,
-            waypoints,
             progress,
             army,
-            post,
-            assignment,
-            planning,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -911,13 +753,8 @@ impl Division {
         for province in path {
             encoder.u32(province.0);
         }
-        encode_line(encoder, waypoints);
         encoder.i64(*progress);
         encoder.u32(army_code(*army));
-        encoder.bool(post.is_some());
-        encoder.u32(post.map_or(0, |p| p.0));
-        encoder.u8(assignment_code(*assignment));
-        encoder.i32(*planning);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Division, DecodeError> {
@@ -938,7 +775,7 @@ impl Division {
             from: ProvinceId(d.u32()?),
             tick: d.u64()?,
         };
-        // 들어간 자취가 없으면 둘 다 0으로 쓴다(아래의 자리와 같다).
+        // 들어간 자취가 없으면 둘 다 0으로 쓴다. 다른 값을 받으면 다시 쓸 때 바이트가 달라진다.
         if !entered && (entry.from.0, entry.tick) != (0, 0) {
             return Err(DecodeError::Invalid("division entry"));
         }
@@ -948,18 +785,8 @@ impl Division {
         for _ in 0..path_len {
             path.push_back(ProvinceId(d.u32()?));
         }
-        let waypoints = decode_line(d)?;
         let progress = d.i64()?;
         let army = decode_army(d.u32()?);
-        let has_post = d.bool()?;
-        let post = d.u32()?;
-        // 자리가 없으면 번호는 0으로 쓴다. 다른 값을 받으면 다시 쓸 때 바이트가 달라진다.
-        if !has_post && post != 0 {
-            return Err(DecodeError::Invalid("division post"));
-        }
-        let post = has_post.then_some(ProvinceId(post));
-        let assignment = decode_assignment(d.u8()?)?;
-        let planning = d.i32()?;
         Ok(Division {
             id,
             faction,
@@ -975,12 +802,8 @@ impl Division {
             role,
             entry,
             path,
-            waypoints,
             progress,
             army,
-            post,
-            assignment,
-            planning,
         })
     }
 }
@@ -992,88 +815,22 @@ impl Army {
             faction,
             name,
             commander,
-            field,
-            dissolved,
-            parent,
-            ready_tick,
-            redeploy,
-            queue,
-            last_order_id,
-            order_ids,
-            running,
-            wait,
-            destination,
-            waypoints,
-            pins,
-            sectors,
-            sweep_lost,
+            vacant,
         } = self;
         e.u32(id.0);
         e.u8(faction.get());
         e.str(name);
         e.u16(commander_code(*commander));
-        e.bool(*field);
-        e.bool(*dissolved);
-        e.u32(army_code(*parent));
-        e.u64(*ready_tick);
-        e.bool(*redeploy);
-        e.u64(*last_order_id);
-        e.write_len(order_ids.len());
-        for id in order_ids {
-            e.u64(*id);
-        }
-        e.write_len(queue.len());
-        for m in queue {
-            m.encode(e);
-        }
-        e.bool(*running);
-        e.u8(wait_code(*wait));
-        e.bool(destination.is_some());
-        e.u32(destination.map_or(0, |p| p.0));
-        encode_line(e, waypoints);
-        for split in [pins, sectors] {
-            e.write_len(split.len());
-            for (p, corps) in split {
-                e.u32(p.0);
-                e.u32(corps.0);
-            }
-        }
-        e.bool(*sweep_lost);
+        e.bool(*vacant);
     }
+
     fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
-        fn split(d: &mut Decoder<'_>) -> Result<Vec<(ProvinceId, ArmyId)>, DecodeError> {
-            (0..d.read_len(8)?)
-                .map(|_| Ok((ProvinceId(d.u32()?), ArmyId(d.u32()?))))
-                .collect()
-        }
         Ok(Self {
             id: ArmyId(d.u32()?),
             faction: FactionId::new(d.u8()?).ok_or(DecodeError::Invalid("army faction"))?,
             name: d.str()?,
             commander: CommanderId::new(d.u16()?),
-            field: d.bool()?,
-            dissolved: d.bool()?,
-            parent: decode_army(d.u32()?),
-            ready_tick: d.u64()?,
-            redeploy: d.bool()?,
-            last_order_id: d.u64()?,
-            order_ids: (0..d.read_len(8)?)
-                .map(|_| d.u64())
-                .collect::<Result<_, _>>()?,
-            queue: (0..d.read_len(1)?)
-                .map(|_| Mission::decode(d))
-                .collect::<Result<_, _>>()?,
-            running: d.bool()?,
-            wait: decode_wait(d.u8()?)?,
-            destination: match (d.bool()?, d.u32()?) {
-                (true, p) => Some(ProvinceId(p)),
-                (false, 0) => None,
-                _ => return Err(DecodeError::Invalid("army destination")),
-            },
-            waypoints: decode_line(d)?,
-            pins: split(d)?,
-            sectors: split(d)?,
-            sweep_lost: d.bool()?,
+            vacant: d.bool()?,
         })
     }
 }
@@ -1090,56 +847,9 @@ impl Command {
         encoder.u8(faction.get());
         encoder.u8(order.kind());
         match order {
-            Order::Move {
-                division,
-                destination,
-            }
-            | Order::MoveNext {
-                division,
-                destination,
-            } => {
-                encoder.u32(division.0);
-                encoder.u32(destination.0);
-            }
-            Order::Queue {
-                army,
-                order_id,
-                task,
-            }
-            | Order::Replace {
-                army,
-                order_id,
-                task,
-            } => {
-                encoder.u32(army.0);
-                encoder.u64(*order_id);
-                task.encode(encoder);
-            }
             Order::SetCommander { army, commander } => {
                 encoder.u32(army.0);
                 encoder.u16(commander_code(*commander));
-            }
-            Order::Start { army }
-            | Order::CancelOrders { army }
-            | Order::Stop { army }
-            | Order::CreateField { army }
-            | Order::DisbandField { army } => encoder.u32(army.0),
-            Order::MoveArmy { army, destination } | Order::MoveArmyNext { army, destination } => {
-                encoder.u32(army.0);
-                encoder.u32(destination.0);
-            }
-            Order::AttachCorps { army, field } => {
-                encoder.u32(army.0);
-                encoder.u32(army_code(*field));
-            }
-            Order::AssignSector {
-                army,
-                province,
-                corps,
-            } => {
-                encoder.u32(army.0);
-                encoder.u32(province.0);
-                encoder.u32(army_code(*corps));
             }
             Order::Assign { divisions, to } => {
                 encoder.write_len(divisions.len());
@@ -1192,9 +902,14 @@ impl Command {
             }
             Order::ResetPriority { who } => encode_claimant(encoder, *who),
             Order::Surrender => {}
-            Order::March { division, path } => {
+            Order::March {
+                division,
+                path,
+                afresh,
+            } => {
                 encoder.u32(division.0);
                 encode_line(encoder, path);
+                encoder.bool(*afresh);
             }
             Order::Halt { division } => encoder.u32(division.0),
         }
@@ -1204,51 +919,9 @@ impl Command {
     pub fn decode(d: &mut Decoder<'_>) -> Result<Command, DecodeError> {
         let faction = FactionId::new(d.u8()?).ok_or(DecodeError::Invalid("command faction"))?;
         let order = match d.u8()? {
-            1 => Order::Move {
-                division: DivisionId(d.u32()?),
-                destination: ProvinceId(d.u32()?),
-            },
-            2 => Order::Queue {
-                army: ArmyId(d.u32()?),
-                order_id: d.u64()?,
-                task: Task::decode(d)?,
-            },
-            3 => Order::Start {
-                army: ArmyId(d.u32()?),
-            },
             4 => Order::SetCommander {
                 army: ArmyId(d.u32()?),
                 commander: CommanderId::new(d.u16()?),
-            },
-            5 => Order::CancelOrders {
-                army: ArmyId(d.u32()?),
-            },
-            6 => Order::Stop {
-                army: ArmyId(d.u32()?),
-            },
-            7 => Order::Replace {
-                army: ArmyId(d.u32()?),
-                order_id: d.u64()?,
-                task: Task::decode(d)?,
-            },
-            8 => Order::MoveArmy {
-                army: ArmyId(d.u32()?),
-                destination: ProvinceId(d.u32()?),
-            },
-            9 => Order::CreateField {
-                army: ArmyId(d.u32()?),
-            },
-            10 => Order::DisbandField {
-                army: ArmyId(d.u32()?),
-            },
-            11 => Order::AttachCorps {
-                army: ArmyId(d.u32()?),
-                field: decode_army(d.u32()?),
-            },
-            12 => Order::AssignSector {
-                army: ArmyId(d.u32()?),
-                province: ProvinceId(d.u32()?),
-                corps: decode_army(d.u32()?),
             },
             13 => Order::Assign {
                 divisions: (0..d.read_len(4)?)
@@ -1260,14 +933,6 @@ impl Command {
                     (2, 0) => Membership::New,
                     _ => return Err(DecodeError::Invalid("membership")),
                 },
-            },
-            14 => Order::MoveNext {
-                division: DivisionId(d.u32()?),
-                destination: ProvinceId(d.u32()?),
-            },
-            15 => Order::MoveArmyNext {
-                army: ArmyId(d.u32()?),
-                destination: ProvinceId(d.u32()?),
             },
             16 => Order::Build {
                 facility: match d.u8()? {
@@ -1306,6 +971,7 @@ impl Command {
             24 => Order::March {
                 division: DivisionId(d.u32()?),
                 path: decode_line(d)?,
+                afresh: d.bool()?,
             },
             25 => Order::Halt {
                 division: DivisionId(d.u32()?),
@@ -1459,18 +1125,10 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
     let OperationRules {
         max_queued,
         army_size,
-        order_delay,
-        planning_max,
-        planning_gain,
-        planning_decay,
         modes,
     } = operations;
     e.u32(*max_queued);
     e.i64(*army_size);
-    e.u64(*order_delay);
-    e.i64(*planning_max);
-    e.i64(*planning_gain);
-    e.i64(*planning_decay);
     for mode in modes {
         let ModeThreshold {
             min_org,
@@ -1520,21 +1178,11 @@ fn encode_commander(e: &mut Encoder, commander: &Commander) {
         name,
         attack_bonus,
         defense_bonus,
-        planning_max_bonus,
-        planning_gain_bonus,
-        mode_shift,
     } = commander;
     e.str(key);
     e.str(name);
-    for v in [
-        attack_bonus,
-        defense_bonus,
-        planning_max_bonus,
-        planning_gain_bonus,
-        mode_shift,
-    ] {
-        e.i64(*v);
-    }
+    e.i64(*attack_bonus);
+    e.i64(*defense_bonus);
 }
 
 fn encode_terrain(e: &mut Encoder, terrain: &Terrain) {

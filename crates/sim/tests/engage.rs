@@ -3,15 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use sim::testkit::{
-    Script, add_army, add_division, add_island, armor, grid, sample_commanders, without_products,
-};
-use sim::{
-    ArmyId, Assignment, Command, DivisionId, Engine, Entry, FactionId, Halt, Membership, Order,
-    ProvinceId, Role, SplitMix64, State, Task, Wait, World,
-};
-
-const A: ArmyId = ArmyId(1);
+use sim::testkit::{Script, add_division, armor, grid, order_to, without_products};
+use sim::{Command, DivisionId, Engine, Entry, FactionId, Halt, ProvinceId, Role, State, World};
 
 fn p(id: u32) -> ProvinceId {
     ProvinceId(id)
@@ -21,21 +14,20 @@ fn side(index: usize) -> FactionId {
     FactionId::from_index(index)
 }
 
-fn give(faction: usize, order: Order) -> Command {
-    Command {
-        faction: side(faction),
-        order,
-    }
+/// 사단을 목적지로 보낸다. 길은 명령을 내는 틱의 통제권으로 찾는다.
+#[derive(Clone, Copy)]
+struct Go {
+    faction: usize,
+    division: u32,
+    to: u32,
 }
 
-fn go(faction: usize, division: u32, to: u32) -> Command {
-    give(
+fn go(faction: usize, division: u32, to: u32) -> Go {
+    Go {
         faction,
-        Order::Move {
-            division: DivisionId(division),
-            destination: p(to),
-        },
-    )
+        division,
+        to,
+    }
 }
 
 /// 한 판. 틱마다 상태가 세계에 맞는지(`State::check`) 본다. 적 칸에 있는 사단에는 늘 떠나온
@@ -52,8 +44,17 @@ impl Game {
         Self { engine, state }
     }
 
-    fn step(&mut self, commands: &[Command]) {
-        let result = self.engine.step(&mut self.state, commands);
+    fn step(&mut self, moves: &[Go]) {
+        let world = self.engine.world();
+        let commands: Vec<_> = moves
+            .iter()
+            .map(|go| Command {
+                faction: side(go.faction),
+                order: order_to(world, &self.state, DivisionId(go.division), p(go.to))
+                    .expect("길이 있다"),
+            })
+            .collect();
+        let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "tick {}", self.state.tick);
         self.state.check(self.engine.world()).expect("유효한 상태");
     }
@@ -88,30 +89,17 @@ impl Game {
     fn fighting(&self, at: u32) -> bool {
         self.state.provinces[p(at).index()].in_battle
     }
-
-    /// 군단 A에 작전 하나를 맡기고 실행한다.
-    fn operate(&mut self, task: Task) {
-        let queue = Order::Queue {
-            army: A,
-            order_id: 1,
-            task,
-        };
-        self.step(&[give(0, queue), give(0, Order::Start { army: A })]);
-    }
 }
 
 /// 한 줄로 이은 평지 `n`칸(40km 간격). 앞의 절반이 진영 0의 것이고 양 끝이 보급 허브다. 사단은
-/// (진영, 칸) 순서대로 번호 1, 2, …를 받고, 진영 0의 사단은 군단 A에 든다.
+/// (진영, 칸) 순서대로 번호 1, 2, …를 받는다.
 fn line(n: usize, troops: &[(usize, usize)]) -> World {
     let mut world = grid(n, 1, 2, 0);
     world.provinces[0].hub = 1;
     world.provinces[n - 1].hub = 1;
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
-    assert_eq!(add_army(&mut world, 0, "A"), A);
     for &(faction, at) in troops {
-        add_division(&mut world, faction, at, (faction == 0).then_some(A));
+        add_division(&mut world, faction, at, None);
     }
     world
 }
@@ -139,7 +127,7 @@ fn scene_1_walk_in_then_fight_then_own_it() {
     }
     assert!(g.d(3).retreating);
     assert_eq!((g.owner(3), g.d(1).location), (0, p(3)));
-    assert_eq!((g.d(1).entry, g.d(1).assignment), (None, Assignment::Idle));
+    assert!(g.d(1).entry.is_none() && g.d(1).path.is_empty());
 }
 
 /// 장면 2. 모두 공격하러 들어간 칸은 비고, 다른 쪽의 적이 걸어 들어와 차지한다.
@@ -196,115 +184,25 @@ fn scene_3_the_loser_falls_back_to_where_it_came_from() {
     }
 }
 
-/// 장면 4. 싸우던 사단을 뒤로 물리면 걸어 나오고, 떠날 때까지 공격받는다. 작전을 중지하거나
-/// 취소해도 떠나온 칸으로 스스로 물러난다.
+/// 장면 4. 싸우던 사단을 뒤로 물리면 걸어 나오고, 떠날 때까지 공격받는다.
 #[test]
 fn scene_4_pulling_out_of_a_fight() {
-    for how in ["right click", "pause", "cancel"] {
-        let mut g = Game::new(line(6, &[(0, 2), (1, 3)]));
-        g.operate(Task::Occupy(vec![p(2), p(3)]));
-        g.until("싸움", |s| s.provinces[3].in_battle);
-        g.step(&[match how {
-            "right click" => go(0, 1, 1),
-            "pause" => give(0, Order::Stop { army: A }),
-            _ => give(0, Order::CancelOrders { army: A }),
-        }]);
-        for walked in 1..10 {
-            let org = g.d(1).org;
-            assert_eq!(g.d(1).progress, 4000 * walked, "{how}");
-            assert_eq!(g.d(1).next_province(), Some(p(2)));
-            assert!(g.fighting(3) && g.d(1).role == Some(Role::Front));
-            g.step(&[]);
-            assert!(g.d(1).org < org || walked == 9, "{how}: {walked}");
-        }
-        let d = g.d(1);
-        assert_eq!((d.location, d.entry, d.role), (p(2), None, None));
-        assert!(!d.retreating && !g.fighting(3));
-        assert_eq!(g.owner(3), 1);
-        if how != "right click" {
-            assert_eq!(d.assignment, Assignment::Idle);
-            g.step(&[]);
-            assert!(g.d(1).path.is_empty(), "{how}");
-        }
-    }
-}
-
-/// 중지한 작전을 물러나는 도중에 다시 실행하면, 아직 떠나지 않은 사단은 그 칸에서 계속 싸운다.
-#[test]
-fn resuming_before_it_has_left_keeps_the_division_in_the_fight() {
-    let mut world = line(6, &[(0, 2), (1, 3)]);
-    world.unit_types[0].attack = 6;
-    let mut g = Game::new(world);
-    g.operate(Task::Occupy(vec![p(2), p(3)]));
+    let mut g = Game::new(line(6, &[(0, 2), (1, 3)]));
+    g.step(&[go(0, 1, 3)]);
     g.until("싸움", |s| s.provinces[3].in_battle);
-    g.step(&[give(0, Order::Stop { army: A })]);
-    assert_eq!(g.d(1).assignment, Assignment::Withdraw);
-    assert!(g.d(1).progress > 0);
-    g.state = State::decode(&g.state.to_bytes()).expect("물러나는 상태의 복원");
-    g.step(&[give(0, Order::Start { army: A })]);
+    g.step(&[go(0, 1, 1)]);
+    for walked in 1..10 {
+        let org = g.d(1).org;
+        assert_eq!(g.d(1).progress, 4000 * walked);
+        assert_eq!(g.d(1).next_province(), Some(p(2)));
+        assert!(g.fighting(3) && g.d(1).role == Some(Role::Front));
+        g.step(&[]);
+        assert!(g.d(1).org < org || walked == 9, "{walked}");
+    }
     let d = g.d(1);
-    assert_eq!((d.assignment, d.post), (Assignment::Occupy, Some(p(3))));
-    assert!(d.path.is_empty() && d.progress == 0 && d.role == Some(Role::Front));
-}
-
-/// 이미 걸어 나오던 사단은 그 명령이 취소돼도 걸어온 만큼을 잃지 않는다.
-#[test]
-fn cancelling_the_order_it_leaves_by_keeps_the_way_already_walked() {
-    let mut world = line(6, &[(0, 2), (1, 3)]);
-    world.unit_types[0].attack = 6;
-    let mut g = Game::new(world);
-    g.operate(Task::Occupy(vec![p(2), p(3)]));
-    g.until("싸움", |s| s.provinces[3].in_battle);
-    let back = Order::MoveArmy {
-        army: A,
-        destination: p(0),
-    };
-    g.step(&[give(0, back)]);
-    while g.d(1).progress < 32_000 {
-        g.step(&[]);
-    }
-    g.step(&[give(0, Order::CancelOrders { army: A })]);
-    assert_eq!(g.d(1).assignment, Assignment::Withdraw);
-    assert_eq!((g.d(1).progress, g.d(1).path.len()), (36_000, 1));
-    g.step(&[]);
-    assert_eq!(g.d(1).location, p(2));
-    g.step(&[]);
-    assert!(g.d(1).path.is_empty());
-}
-
-/// 스스로 물러날 때 떠나온 칸을 이미 빼앗겼으면 다른 아군 칸으로 간다. 갈 곳이 없으면 그
-/// 자리에서 싸우다가, 길이 생기면 나온다.
-#[test]
-fn a_withdrawal_finds_another_way_out() {
-    let mut world = grid(3, 3, 2, 0);
-    world.initial_control.fill(Some(side(1)));
-    for mine in [1, 3] {
-        world.initial_control[mine] = Some(side(0));
-    }
-    world.rules.operations.order_delay = 0;
-    world.unit_types[0].attack = 1;
-    add_army(&mut world, 0, "A");
-    add_division(&mut world, 0, 1, Some(A));
-    add_division(&mut world, 1, 4, None);
-    add_island(&mut world, 0);
-    let mut g = Game::new(world);
-    g.operate(Task::Occupy(vec![p(4)]));
-    g.until("싸움", |s| s.provinces[4].in_battle);
-    g.state.provinces[1].controller = Some(side(1));
-    let mut cut_off = g.state.clone();
-    g.step(&[give(0, Order::Stop { army: A })]);
-    assert_eq!(g.d(1).path, [p(3)]);
-
-    cut_off.provinces[3].controller = Some(side(1));
-    g.state = cut_off;
-    g.step(&[give(0, Order::Stop { army: A })]);
-    for _ in 0..5 {
-        assert!(g.d(1).path.is_empty() && g.fighting(4));
-        g.step(&[]);
-    }
-    g.state.provinces[5].controller = Some(side(0));
-    g.step(&[]);
-    assert_eq!(g.d(1).path, [p(5)]);
+    assert_eq!((d.location, d.entry, d.role), (p(2), None, None));
+    assert!(!d.retreating && !g.fighting(3));
+    assert_eq!(g.owner(3), 1);
 }
 
 /// 장면 5. 이웃한 두 칸의 적대 사단이 서로를 향해 나서면 한쪽만 들어가고, 싸움은 상대의 칸에서
@@ -423,7 +321,6 @@ fn no_going_deeper_before_the_fight_is_won() {
     g.until("싸움", |s| s.provinces[3].in_battle);
     for _ in 0..5 {
         assert_eq!((g.d(1).progress, g.d(1).path.front()), (0, Some(&p(4))));
-        assert_eq!(g.d(1).assignment, Assignment::Manual);
         g.step(&[]);
     }
     g.d_mut(2).strength = 1;
@@ -548,139 +445,6 @@ fn supply_is_counted_where_the_fight_is() {
     assert_eq!(g.d(1).supply, 0);
 }
 
-/// 장면 7. 전선·지역 점령·섬멸·야전군이 새 규칙에서 움직이고 예약이 이어진다.
-#[test]
-fn scene_7_operations_run_through() {
-    for field in [false, true] {
-        let mut world = line(8, &[(0, 1), (0, 2), (0, 3), (1, 4), (1, 6)]);
-        add_island(&mut world, 1);
-        let mut g = Game::new(world);
-        let mut army = A;
-        if field {
-            g.step(&[give(0, Order::CreateField { army: A })]);
-            army = g.state.armies[0].parent.expect("야전군");
-        }
-        let control = g.engine.world().initial_control.clone();
-        let destroy = Task::destroy(g.engine.world(), &control, side(0), p(5)).expect("섬멸 대상");
-        let queue = |order_id, task| {
-            give(
-                0,
-                Order::Queue {
-                    army,
-                    order_id,
-                    task,
-                },
-            )
-        };
-        g.step(&[
-            queue(1, destroy),
-            queue(2, Task::Occupy(vec![p(3), p(7)])),
-            give(0, Order::Start { army }),
-        ]);
-        let mut fought = 0;
-        while g.state.armies[army.index().expect("번호")].queue.len() == 2 {
-            assert!(g.state.tick < 1500, "섬멸이 끝나지 않는다");
-            fought += usize::from(g.state.provinces.iter().any(|p| p.in_battle));
-            g.step(&[]);
-        }
-        assert!(fought > 10);
-        assert!((0..8).all(|at| g.owner(at) == 0));
-        assert!(g.state.armies[army.index().expect("번호")].running);
-        g.until("점령지의 수비", |s| {
-            s.divisions.iter().any(|d| d.assignment == Assignment::Hold)
-        });
-    }
-}
-
-/// 이슈 #38의 1. 쉬던 사단이 문턱까지 회복해도, 싸우고 있거나 걸어가고 있는 사단을 밀어내지
-/// 않는다. 나선 사단의 조직력은 출발 문턱(균형 650) 아래로 둔다. 문턱 위이면 새로 나설 사단으로
-/// 다시 뽑혀, 자리를 지키는 규칙이 없어도 그대로 남기 때문이다.
-#[test]
-fn a_rested_division_does_not_push_out_the_one_that_fights() {
-    for walking in [false, true] {
-        let mut g = Game::new(line(6, &[(0, 2), (0, 2), (1, 3)]));
-        g.d_mut(1).org = 600;
-        g.operate(Task::Occupy(vec![p(2), p(3)]));
-        if !walking {
-            g.until("싸움", |s| s.provinces[3].in_battle);
-        }
-        assert_eq!(g.d(2).assignment, Assignment::Occupy);
-        g.d_mut(1).org = 1000;
-        for _ in 0..8 {
-            g.d_mut(2).org = 400;
-            g.step(&[]);
-            let d = g.d(2);
-            assert_eq!((d.assignment, d.post), (Assignment::Occupy, Some(p(3))));
-            // 걷던 사단은 계속 걷고, 싸우던 사단은 걸어 나오지 않는다.
-            assert_eq!(d.location, p(if walking { 2 } else { 3 }));
-            assert_eq!(d.progress > 0, walking);
-            assert_eq!(g.d(1).assignment, Assignment::Hold);
-        }
-        assert_eq!(g.state.armies[0].wait, None);
-    }
-}
-
-/// 싸우는 칸을 점령 대상에서 지우면 그 사단은 물러난다.
-#[test]
-fn erasing_the_target_pulls_the_division_out() {
-    let mut g = Game::new(line(6, &[(0, 2), (1, 3)]));
-    g.operate(Task::Occupy(vec![p(2), p(3)]));
-    g.until("싸움", |s| s.provinces[3].in_battle);
-    g.step(&[give(
-        0,
-        Order::Replace {
-            army: A,
-            order_id: 1,
-            task: Task::Occupy(vec![p(2)]),
-        },
-    )]);
-    assert_eq!(g.d(1).next_province(), Some(p(2)));
-    g.until("물러남", |s| s.divisions[0].location == p(2));
-    assert!(!g.fighting(3) && g.owner(3) == 1);
-}
-
-/// 적 칸에 닿은 직접 명령은 이길 때까지 끝나지 않는다. 실행 중인 군단이 그 사단을 도로
-/// 데려가지 않고, 싸우는 칸을 다시 눌러도 같다. 집결도 이겨야 끝난다.
-#[test]
-fn direct_orders_and_rallies_end_only_when_the_province_is_won() {
-    for rally in [false, true] {
-        let mut g = Game::new(line(6, &[(0, 2), (1, 3)]));
-        if rally {
-            g.step(&[give(
-                0,
-                Order::MoveArmy {
-                    army: A,
-                    destination: p(3),
-                },
-            )]);
-        } else {
-            g.operate(Task::Front(p(2)));
-            g.step(&[go(0, 1, 3)]);
-        }
-        g.until("싸움", |s| s.provinces[3].in_battle);
-        for round in 0..6 {
-            let again = [go(0, 1, 3)];
-            g.step(if round == 3 && !rally { &again } else { &[] });
-            let want = if rally {
-                Assignment::Rally
-            } else {
-                Assignment::Manual
-            };
-            assert_eq!((g.d(1).assignment, g.d(1).location), (want, p(3)));
-            assert_eq!(g.state.armies[0].destination, rally.then_some(p(3)));
-            assert_eq!(
-                g.state.armies[0].wait,
-                (!rally).then_some(Wait::NoDivisions)
-            );
-        }
-        g.d_mut(2).strength = 1;
-        g.step(&[]);
-        assert_eq!((g.owner(3), g.d(1).assignment), (0, Assignment::Idle));
-        g.step(&[]);
-        assert_eq!(g.state.armies[0].destination, None);
-    }
-}
-
 /// 끊긴 아군 칸으로 뚫고 가는 사단은 같은 명령을 몇 번 되풀이해도 하던 싸움을 잇고, 아군 땅으로
 /// 이어진 칸을 누르면 물러난다. 물러나는 걸음도 되풀이한 명령에 끊기지 않는다. 물러나던 중에
 /// 끊긴 아군 칸을 누르면 적지를 지나는 길을 받아 남아 싸운다.
@@ -688,47 +452,54 @@ fn direct_orders_and_rallies_end_only_when_the_province_is_won() {
 fn repeating_an_order_neither_breaks_off_nor_restarts_anything() {
     // 0 1 2 3 4
     // 5 6 7 8 9   아군은 0, 4, 5. 0의 사단을 4로 보낸다. 1에 적이 있다.
-    for rally in [false, true] {
-        let mut world = grid(5, 2, 2, 0);
-        world.initial_control.fill(Some(side(1)));
-        for mine in [0, 4, 5] {
-            world.initial_control[mine] = Some(side(0));
-        }
-        world.unit_types[0].attack = 1;
-        add_army(&mut world, 0, "A");
-        add_division(&mut world, 0, 0, Some(A));
-        add_division(&mut world, 1, 1, None);
-        let to = |at| {
-            if rally {
-                give(
-                    0,
-                    Order::MoveArmy {
-                        army: A,
-                        destination: p(at),
-                    },
-                )
-            } else {
-                go(0, 1, at)
-            }
-        };
-        let mut g = Game::new(world);
-        g.step(&[to(4)]);
-        g.until("싸움", |s| s.provinces[1].in_battle);
-        for _ in 0..3 {
-            g.step(&[to(4)]);
-            assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
-            assert_eq!(g.d(1).path, [2, 3, 4].map(p));
-        }
-        // 5는 0을 거쳐 아군 땅으로 이어진다.
-        for walked in 1..=3 {
-            g.step(&[to(5)]);
-            assert_eq!(g.d(1).progress, 4000 * walked);
-            assert_eq!(g.d(1).path, [0, 5].map(p));
-        }
-        g.step(&[to(4)]);
-        assert_eq!(g.d(1).progress, 0);
+    let mut world = grid(5, 2, 2, 0);
+    world.initial_control.fill(Some(side(1)));
+    for mine in [0, 4, 5] {
+        world.initial_control[mine] = Some(side(0));
+    }
+    world.unit_types[0].attack = 1;
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 1, None);
+    let mut g = Game::new(world);
+    g.step(&[go(0, 1, 4)]);
+    g.until("싸움", |s| s.provinces[1].in_battle);
+    for _ in 0..3 {
+        g.step(&[go(0, 1, 4)]);
+        assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
         assert_eq!(g.d(1).path, [2, 3, 4].map(p));
-        assert!(g.fighting(1));
+    }
+    // 5는 0을 거쳐 아군 땅으로 이어진다.
+    for walked in 1..=3 {
+        g.step(&[go(0, 1, 5)]);
+        assert_eq!(g.d(1).progress, 4000 * walked);
+        assert_eq!(g.d(1).path, [0, 5].map(p));
+    }
+    g.step(&[go(0, 1, 4)]);
+    assert_eq!(g.d(1).progress, 0);
+    assert_eq!(g.d(1).path, [2, 3, 4].map(p));
+    assert!(g.fighting(1));
+}
+
+/// 적 칸에서 싸우는 사단을 세우면 그 칸을 계속 친다. 걸어 나오던 중이면 남아 싸운다.
+#[test]
+fn a_halt_in_the_fight_keeps_attacking() {
+    let mut world = line(6, &[(0, 2), (1, 3)]);
+    world.unit_types[0].attack = 6;
+    let mut g = Game::new(world);
+    g.step(&[go(0, 1, 3)]);
+    g.until("싸움", |s| s.provinces[3].in_battle);
+    for leaving in [false, true] {
+        if leaving {
+            g.step(&[go(0, 1, 2)]);
+            assert!(g.d(1).progress > 0);
+        }
+        // 지금 있는 칸으로 보내는 명령이 정지다.
+        g.step(&[go(0, 1, 3)]);
+        let d = g.d(1);
+        assert!(d.path.is_empty() && d.progress == 0 && d.role == Some(Role::Front));
+        let before = g.d(2).org;
+        g.step(&[]);
+        assert!(g.d(2).org < before);
     }
 }
 
@@ -873,163 +644,11 @@ fn random_moves_never_swap_never_flip_a_defended_province() {
             tally.tracks.clear();
             for _ in 0..1500 {
                 let before = g.state.clone();
-                let commands = script.commands(&before, 30);
+                let commands = script.commands(&world, &before, 30);
                 g.engine.step(&mut g.state, &commands);
                 tally.watch(&world, &before, &g.state);
             }
         }
     }
     tally.passes();
-}
-
-/// 군단과 야전군의 작전, 우클릭, 수정, 중지와 취소, 편성, 사단의 직접 이동을 섞은 무작위 명령.
-fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Command> {
-    let mut out = Vec::new();
-    let mut roll = |n: usize| {
-        let n = u64::try_from(n).expect("작은 수");
-        usize::try_from(rng.below(n)).expect("작은 수")
-    };
-    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-    for a in state.armies.iter().filter(|a| !a.dissolved) {
-        if roll(40) != 0 {
-            continue;
-        }
-        let (army, faction) = (a.id, a.faction);
-        let point = ProvinceId::from_index(roll(world.provinces.len()));
-        let order_id = a.last_order_id + 1;
-        // 칠한 곳: 고른 칸과 그 둘레.
-        let mut area: Vec<_> = world.province(point).edges.iter().map(|e| e.to).collect();
-        area.push(point);
-        area.sort_unstable();
-        let task = match roll(3) {
-            0 => Some(Task::Occupy(area)),
-            1 => Some(Task::Front(point)),
-            _ => Task::destroy(world, &control, faction, point),
-        };
-        let field = state
-            .armies
-            .iter()
-            .find(|f| f.field && !f.dissolved && f.faction == faction);
-        let order = match roll(11) {
-            0 => Order::Stop { army },
-            1 => Order::CancelOrders { army },
-            2 if roll(3) == 0 => Order::MoveArmy {
-                army,
-                destination: point,
-            },
-            2 => Order::MoveArmyNext {
-                army,
-                destination: point,
-            },
-            3 if a.field => Order::DisbandField { army },
-            3 if field.is_none() => Order::CreateField { army },
-            3 | 4 if !a.field => Order::AttachCorps {
-                army,
-                field: field.map(|f| f.id).filter(|_| roll(4) != 0),
-            },
-            5 => Order::Start { army },
-            6 => match (task, a.order_ids.first()) {
-                (Some(task), Some(&order_id)) => Order::Replace {
-                    army,
-                    order_id,
-                    task,
-                },
-                _ => continue,
-            },
-            _ => match task {
-                Some(task) => Order::Queue {
-                    army,
-                    order_id,
-                    task,
-                },
-                None => continue,
-            },
-        };
-        // 중지한 조직은 다음에 실행을 뽑을 때까지 멈춰 있다.
-        let start = matches!(order, Order::Queue { .. }) && a.wait != Some(Wait::Paused);
-        out.push(Command { faction, order });
-        if start {
-            let order = Order::Start { army };
-            out.push(Command { faction, order });
-        }
-    }
-    for d in &state.divisions {
-        if roll(900) == 0 {
-            let corps = |a: &&sim::Army| a.faction == d.faction && !a.field && !a.dissolved;
-            let corps: Vec<_> = state.armies.iter().filter(corps).map(|a| a.id).collect();
-            let to = match roll(6) {
-                0 => Membership::Independent,
-                1 if corps.len() < sim::Army::MAX_CORPS => Membership::New,
-                _ => Membership::Corps(corps[roll(corps.len())]),
-            };
-            let divisions = vec![d.id];
-            out.push(Command {
-                faction: d.faction,
-                order: Order::Assign { divisions, to },
-            });
-        }
-        if roll(300) == 0 {
-            out.push(Command {
-                faction: d.faction,
-                order: Order::Move {
-                    division: d.id,
-                    destination: ProvinceId::from_index(roll(world.provinces.len())),
-                },
-            });
-            for _ in 0..roll(4) {
-                out.push(Command {
-                    faction: d.faction,
-                    order: Order::MoveNext {
-                        division: d.id,
-                        destination: ProvinceId::from_index(roll(world.provinces.len())),
-                    },
-                });
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn random_operations_never_swap_never_flip_a_defended_province() {
-    let mut tally = Tally::default();
-    let mut world = grid(12, 8, 3, 20);
-    world.commanders = sample_commanders();
-    world.rules.operations.order_delay = 1;
-    // 판이 빨리 식지 않고 오래 싸우게 생산품을 넉넉히 준다.
-    for output in &mut world.rules.economy.factory_output {
-        *output *= 10;
-    }
-    for army in 0..6 {
-        let id = add_army(&mut world, army / 2, "A");
-        for (i, d) in world.initial_divisions.iter_mut().enumerate() {
-            if d.faction.index() == army / 2 && i % 2 == army % 2 {
-                d.army = Some(id);
-            }
-        }
-    }
-    let mut seen = [0; 3];
-    for seed in 1..=8 {
-        let mut rng = SplitMix64::new(seed);
-        let mut g = Game::new(world.clone());
-        g.state.seed = seed;
-        tally.tracks.clear();
-        for _ in 0..1000 {
-            let before = g.state.clone();
-            let commands = random_orders(&mut rng, &world, &before);
-            g.engine.step(&mut g.state, &commands);
-            tally.watch(&world, &before, &g.state);
-            let armies = &g.state.armies;
-            let paused = |a: &&sim::Army| a.wait == Some(Wait::Paused);
-            seen[0] += armies.iter().filter(paused).count();
-            let pulling_out = |d: &&sim::Division| d.assignment == Assignment::Withdraw;
-            seen[1] += g.state.divisions.iter().filter(pulling_out).count();
-            let shared =
-                |f: &&sim::Army| armies.iter().filter(|a| a.parent == Some(f.id)).count() > 1;
-            seen[2] += armies.iter().filter(|f| f.running).filter(shared).count();
-        }
-    }
-    tally.passes();
-    // 멈춘 조직, 스스로 물러나는 사단, 군단 여럿으로 싸우는 야전군이 있는 판이어야 한다.
-    assert!(seen.iter().all(|&n| n > 100), "{seen:?}");
 }

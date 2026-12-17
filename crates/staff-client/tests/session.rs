@@ -232,7 +232,7 @@ fn script(tick: u64, side: usize, map: &Map, room: &Room) -> Vec<Order> {
             Order::Start { army: corps },
         ],
         (1, 40) => {
-            let task = Task::destroy(map, &control, faction, hostile).unwrap();
+            let task = Task::Destroy(hostile);
             vec![
                 Order::Cancel { army: corps },
                 queue(corps, 2, task),

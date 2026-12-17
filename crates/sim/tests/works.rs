@@ -4,12 +4,11 @@
 
 use sim::economy::Reach;
 use sim::testkit::{
-    add_army, add_division, add_rail, edge, empty_world, faction, grid, province, sample_commanders,
+    add_army, add_division, add_rail, edge, empty_world, faction, grid, order_to, province,
 };
 use sim::{
-    ArmyId, Assignment, Build, Claimant, Command, DivisionId, Engine, Entry, FactionId, Job, Order,
-    PRODUCT, ProvinceId, RejectReason, Shortage, SplitMix64, State, UnitTypeId, Work, WorkId,
-    World,
+    ArmyId, Build, Claimant, Command, DivisionId, Engine, Entry, FactionId, Job, Order, PRODUCT,
+    ProvinceId, RejectReason, Shortage, SplitMix64, State, UnitTypeId, Work, WorkId, World,
 };
 
 fn side(index: usize) -> FactionId {
@@ -597,33 +596,22 @@ fn a_division_is_raised_at_a_hub() {
     );
 }
 
-/// 나오자마자 군단의 작전에 든다. 군단을 고르지 않으면 독립 사단이다.
+/// 군단을 고르지 않으면 독립 사단이고, 고른 군단에 들어 나온 사단도 명령이 올 때까지 그 자리에
+/// 선다.
 #[test]
-fn a_new_division_joins_the_operations_of_its_corps() {
-    let mut world = line("00001");
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
-    world.provinces[0].hub = 5;
-    let army = add_army(&mut world, 0, "A");
-    add_division(&mut world, 0, 3, Some(army));
-    let mut g = Game::new(world);
-    g.set_stock(0, 15_000);
-    let front = Order::Queue {
-        army,
-        order_id: 1,
-        task: sim::Task::Front(p(3)),
-    };
-    g.step(&[front, Order::Start { army }, raise(0, Some(army), 1)]);
-    g.run(129);
-    g.step(&[]);
-    let d = g.d(2);
-    assert_eq!((d.assignment, d.post), (Assignment::Hold, Some(p(3))));
-
-    let mut g = Game::rich("0001");
-    g.step(&[raise(0, None, 1)]);
-    g.run(130);
-    let only = &g.state.divisions[0];
-    assert_eq!((only.army, only.assignment), (None, Assignment::Idle));
+fn a_new_division_stands_where_it_was_raised() {
+    for army in [None, Some(ArmyId(1))] {
+        let mut world = line("0001");
+        world.provinces[0].hub = 5;
+        add_army(&mut world, 0, "A");
+        let mut g = Game::new(world);
+        g.set_stock(0, 15_000);
+        g.step(&[raise(0, army, 1)]);
+        g.run(135);
+        let only = &g.state.divisions[0];
+        assert_eq!((only.army, only.location), (army, p(0)));
+        assert!(only.path.is_empty() && only.entry.is_none());
+    }
 }
 
 /// 여럿을 함께 만든다. 번호는 진영마다 따로라, 자기 번호에 상대가 만든 수가 드러나지 않는다.
@@ -702,7 +690,7 @@ fn raising_orders_are_checked() {
     let mut world = line("0001");
     world.provinces[0].hub = 1;
     world.provinces[3].hub = 1;
-    let ours = add_army(&mut world, 0, "A");
+    add_army(&mut world, 0, "A");
     let theirs = add_army(&mut world, 1, "B");
     let mut g = Game::new(world);
     let unknown = Order::Raise {
@@ -727,12 +715,6 @@ fn raising_orders_are_checked() {
             "{order:?}"
         );
     }
-    g.step(&[Order::CreateField { army: ours }]);
-    let field = g.state.armies[0].parent;
-    assert_eq!(
-        g.try_step(0, &[raise(0, field, 1)]),
-        [RejectReason::InvalidFormation]
-    );
 }
 
 // ---- 차례 (§27.3)
@@ -1089,12 +1071,9 @@ fn random_economies_hold_together() {
             let mover = g.state.divisions.get(roll(g.state.divisions.len().max(1)));
             if let Some(d) = mover {
                 let (faction, division) = (d.faction.index(), d.id);
-                let destination = p(roll(54));
-                let order = Order::Move {
-                    division,
-                    destination,
-                };
-                g.try_step(faction, &[order]);
+                let order = order_to(g.engine.world(), &g.state, division, p(roll(54)));
+                let order: Vec<_> = order.into_iter().collect();
+                g.try_step(faction, &order);
             }
             let bytes = g.state.to_bytes();
             assert_eq!(State::decode(&bytes).unwrap(), g.state);
@@ -1110,7 +1089,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "b70b9f41", "10dda242", "1ba8c922", "428113ae", "e36a5dd5", "265c3718",
+        "8aaa5c2b", "8145d6fe", "92445312", "6be3a007", "a7c9eed7", "cd9198b4",
     ];
     assert_eq!(ends, expected);
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");

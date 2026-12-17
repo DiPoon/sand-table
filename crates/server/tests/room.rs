@@ -10,7 +10,10 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use sim::{Build, Claimant, Defeat, FactionId, Order, RejectReason, WorkId};
+use sim::testkit::{add_division, grid, order_to};
+use sim::{
+    Build, Claimant, Defeat, DivisionId, FactionId, Order, ProvinceId, RejectReason, WorkId, World,
+};
 use tokio::sync::{mpsc, oneshot};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
@@ -243,6 +246,123 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     drop(room);
     let room = sample_room(Some(dir.path().to_path_buf()));
     assert_eq!((room.state().tick, room.state().hash()), (tick, hash));
+}
+
+/// 사단 300개의 진영 하나와, 멀리 떨어진 상대. 로그를 남긴다.
+fn crowded(dir: &Path) -> (Room, World) {
+    let mut world = grid(20, 20, 2, 0);
+    for n in 0..300 {
+        add_division(&mut world, 0, (n % 20) * 20 + n / 20 % 8, None);
+    }
+    let room = Room::open(RoomConfig {
+        id: "m".into(),
+        world: world.clone(),
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+    .unwrap();
+    (room, world)
+}
+
+/// 한 틱에 같은 사단에게 내린 이동과 정지는 마지막 것만 남는다. 그래서 멈춘 채 모든 사단의 길을
+/// 수십 번 고쳐도 거부되지 않고, 사단 수만큼만 쌓인다. 나머지 명령의 상한은 그대로다.
+#[test]
+fn only_the_last_move_of_each_division_waits_for_the_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, world) = crowded(dir.path());
+    let host = join(&mut room, 1, "f1", "", 100_000);
+    let mut a = host;
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    let to = |room: &Room, id, at| {
+        order_to(&world, room.state(), DivisionId(id), ProvinceId(at)).unwrap()
+    };
+    let shorter = Order::ResetPriority { who: None };
+    let first_of_all = Order::Halt {
+        division: DivisionId(1),
+    };
+    assert_eq!(send(&mut room, &mut a, first_of_all), Ok(()));
+    for n in 0..256 {
+        assert_eq!(send(&mut room, &mut a, shorter.clone()), Ok(()), "{n}");
+    }
+    let full = Err(RejectReason::QueueFull);
+    assert_eq!(send(&mut room, &mut a, shorter.clone()), full);
+    for round in 0..40 {
+        for id in 1..=300 {
+            let order = to(&room, id, round * 7 % 400);
+            assert_eq!(send(&mut room, &mut a, order), Ok(()), "{round} {id}");
+        }
+    }
+    // 거부된 것은 앞선 것을 건드리지 않는다.
+    let jump = Order::March {
+        division: DivisionId(7),
+        path: vec![ProvinceId(399)],
+        afresh: false,
+    };
+    let refused = Err(RejectReason::InvalidRoute);
+    assert_eq!(send(&mut room, &mut a, jump), refused);
+    assert_eq!(send(&mut room, &mut a, shorter.clone()), full);
+    let last: Vec<_> = (1..=300).map(|id| to(&room, id, 39 * 7)).collect();
+    room.tick().unwrap();
+    assert_eq!(
+        send(&mut room, &mut a, shorter),
+        Ok(()),
+        "틱이 지나면 다시 센다"
+    );
+    room.tick().unwrap();
+    let hash = room.state().hash();
+    room.shutdown().unwrap();
+
+    // 로그에는 남은 것만, 받은 차례로 있다. 그것만으로 같은 판이 다시 흐른다.
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let Record::Commands { tick: 1, commands } = &log.records[0] else {
+        panic!("{:?}", log.records[0]);
+    };
+    let orders: Vec<_> = commands.iter().map(|c| c.order.clone()).collect();
+    assert_eq!(orders.len(), 256 + 300);
+    assert_eq!(orders[256..], last);
+    let replayed = persist::verify_dir(world, dir.path()).unwrap();
+    assert_eq!(replayed.final_hash, hash);
+}
+
+/// 걷던 사단을 같은 틱에 다른 곳으로 보냈다가 되돌리면, 걸어온 만큼을 잃지 않는다. 처음부터 걸으라는
+/// 이동을 거둔 때도 같다.
+#[test]
+fn a_move_taken_back_within_the_tick_keeps_the_way_walked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, world) = crowded(dir.path());
+    let mut a = join(&mut room, 1, "f1", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    let to = |at| order_to(&world, room.state(), DivisionId(1), ProvinceId(at)).unwrap();
+    let (there, elsewhere) = (to(3), to(60));
+    let Order::March { division, path, .. } = there.clone() else {
+        panic!("{there:?}");
+    };
+    let afresh = Order::March {
+        division,
+        path,
+        afresh: true,
+    };
+    assert_eq!(send(&mut room, &mut a, there.clone()), Ok(()));
+    for _ in 0..3 {
+        room.tick().unwrap();
+    }
+    let step = room.state().divisions[0].progress / 3;
+    assert!(step > 0);
+    let halt = Order::Halt { division };
+    for detour in [elsewhere, halt, afresh.clone()] {
+        let walked = room.state().divisions[0].progress;
+        assert_eq!(send(&mut room, &mut a, detour), Ok(()));
+        assert_eq!(send(&mut room, &mut a, there.clone()), Ok(()));
+        room.tick().unwrap();
+        assert_eq!(room.state().divisions[0].progress, walked + step);
+    }
+    assert_eq!(send(&mut room, &mut a, afresh), Ok(()));
+    room.tick().unwrap();
+    assert_eq!(room.state().divisions[0].progress, step);
 }
 
 #[test]

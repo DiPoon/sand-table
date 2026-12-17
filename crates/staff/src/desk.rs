@@ -131,9 +131,9 @@ impl Desk {
         self.meet_divisions(view);
     }
 
-    /// 서버에 있는 군단을 조직의 목록에 넣는다. 야전군은 참모의 것이라 서버의 것을 보지 않는다.
+    /// 서버에 있는 군단을 조직의 목록에 넣는다. 야전군은 서버가 모르는 참모의 것이다.
     fn meet_corps(&mut self, view: &View) {
-        for seen in view.armies.iter().filter(|a| !a.field && !a.dissolved) {
+        for seen in &view.armies {
             match self.armies.binary_search_by_key(&seen.id, |a| a.id) {
                 Ok(i) => {
                     if self.armies[i].name != seen.name {

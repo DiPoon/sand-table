@@ -1,9 +1,9 @@
-//! 사단의 소속을 바꾸고 군단을 새로 만드는 명령(rules.md §9.1).
+//! 사단의 소속을 바꾸고 군단을 새로 만드는 명령(operations.md §5.1).
 
 mod common;
 
-use common::table::{self, Army, Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, sample_commanders, without_products};
+use common::table::{Army, Command, Engine, State};
+use sim::testkit::{add_army, add_division, grid, without_products};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World, ordinal};
 use staff::{Assignment, Order, Refusal, Task};
 
@@ -32,8 +32,6 @@ fn line(troops: &[(usize, usize)]) -> World {
     world.provinces[0].hub = 1;
     world.provinces[7].hub = 1;
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
-    world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
     assert_eq!(add_army(&mut world, 0, "B"), B);
     for &(faction, at) in troops {
@@ -172,10 +170,7 @@ fn an_attack_under_way_is_finished_first() {
     for fighting in [false, true] {
         for to in [Membership::Corps(B), Membership::Independent] {
             let mut g = Game::new(line(&[(0, 3), (0, 3), (1, 4)]));
-            g.operate(
-                A,
-                table::destroy(g.engine.world(), &control(&g.state), side(0), p(4)).unwrap(),
-            );
+            g.operate(A, Task::Destroy(p(4)));
             g.until("walking or fighting", |s| {
                 s.divisions[0].entry.is_some() == fighting
                     && s.divisions[0].progress.max(i64::from(fighting)) > 0
@@ -192,10 +187,6 @@ fn an_attack_under_way_is_finished_first() {
             assert_eq!(g.d(1).post, post, "이긴 뒤에 새 군단의 전선으로");
         }
     }
-}
-
-fn control(state: &State) -> Vec<Option<FactionId>> {
-    state.provinces.iter().map(|p| p.controller).collect()
 }
 
 /// 직접 내린 명령은 끝까지 간다. 후퇴하는 사단은 마친 뒤에 합류한다.
@@ -245,10 +236,7 @@ fn new_corps_are_numbered_within_the_faction() {
             let corps = game.d(1).army.expect("새 군단");
             let army = game.state.army(corps).expect("있다");
             assert_eq!(army.name, format!("{} Corps", ordinal(n)));
-            assert_eq!(
-                (army.commander, army.parent, army.field),
-                (None, None, false)
-            );
+            assert_eq!((army.parent, army.field), (None, false));
         }
         assert_eq!(g.d(1).army, alone.d(1).army);
     }

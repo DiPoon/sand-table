@@ -2,13 +2,14 @@
 
 mod common;
 
-use common::table::{self, Army, Command, Engine, State};
-use sim::testkit::{add_army, add_division, add_island, grid, sample_commanders};
+use common::table::{Army, Command, Engine, State};
+use sim::testkit::{add_army, add_division, add_island, grid};
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, World};
 use staff::{Assignment, Mission, Order, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
-const B: ArmyId = ArmyId(2);
+/// 군단이 하나인 판에서 처음 만든 야전군.
+const FIELD: ArmyId = ArmyId(20);
 
 fn p(id: u32) -> ProvinceId {
     ProvinceId(id)
@@ -61,7 +62,6 @@ fn direct(faction: FactionId, id: u32, to: u32) -> Command {
 /// 두 진영이 반씩 가진 평지다. 기본은 틱마다 한 칸, 군단 A에 지정한 수의 사단을 둔다.
 fn field(width: usize, height: usize, troops: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
-    world.commanders = sample_commanders();
     world.unit_types[0].speed = 40;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &at in troops {
@@ -104,11 +104,6 @@ impl Game {
         self.state.controller(p(id)) == Some(ours())
     }
 
-    fn destroy(&self, seed: u32) -> Task {
-        let control: Vec<_> = self.state.provinces.iter().map(|p| p.controller).collect();
-        table::destroy(self.engine.world(), &control, ours(), p(seed)).expect("valid target")
-    }
-
     fn launch(&mut self, tasks: &[Task]) {
         let mut commands: Vec<_> = (self.a().last_order_id + 1..)
             .zip(tasks.iter().cloned())
@@ -130,7 +125,7 @@ fn op(order: Order) -> Command {
 fn automatic_fifo_skips_already_finished_front_and_preserves_occupation() {
     let mut game = Game::new(field(8, 1, &[3, 3]));
     game.step(&[
-        queue(A, 1, game.destroy(4)),
+        queue(A, 1, Task::Destroy(p(4))),
         queue(A, 2, Task::Front(p(3))),
         queue(A, 3, occupy(&[1, 6])),
     ]);
@@ -156,7 +151,7 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
     add_division(&mut w, 0, 14, None);
     add_division(&mut w, 0, 0, None);
     let mut g = Game::new(w);
-    g.launch(&[g.destroy(1), g.destroy(3), occupy(&[2])]);
+    g.launch(&[Task::Destroy(p(1)), Task::Destroy(p(3)), occupy(&[2])]);
     g.step(&[direct(enemy(), 1, 4)]);
     assert_eq!(g.a().queue[1], Mission::Breached);
     assert!(g.a().running);
@@ -178,13 +173,13 @@ fn losing_the_last_sweep_cell_cancels_only_that_order() {
     let mut w = field(6, 1, &[]);
     w.initial_control[1] = Some(enemy());
     add_division(&mut w, 1, 1, None);
-    add_army(&mut w, 0, "B");
+    let b = add_army(&mut w, 0, "B");
     let mut g = Game::new(w);
     g.step(&[
-        queue(A, 1, g.destroy(0)),
+        queue(A, 1, Task::Destroy(p(0))),
         start(A),
-        queue(B, 1, Task::Front(p(2))),
-        queue(B, 2, g.destroy(0)),
+        queue(b, 1, Task::Front(p(2))),
+        queue(b, 2, Task::Destroy(p(0))),
     ]);
     assert!(matches!(g.a().queue[0], Mission::Sweep { .. }));
     g.step(&[direct(enemy(), 1, 0)]);
@@ -207,16 +202,16 @@ fn losing_a_sweep_does_not_release_a_blocked_corps_to_its_parent() {
         let mut g = Game::new(w);
         g.step(&[op(Order::CreateField { army: A })]);
         let mut commands = vec![op(Order::MoveArmy {
-            army: B,
+            army: FIELD,
             destination: p(1),
         })];
         if wait == Wait::Failed {
-            commands.extend([queue(A, 1, g.destroy(3)), direct(enemy(), 1, 4)]);
+            commands.extend([queue(A, 1, Task::Destroy(p(3))), direct(enemy(), 1, 4)]);
         }
         commands.push(queue(
             A,
             if wait == Wait::Failed { 2 } else { 1 },
-            g.destroy(0),
+            Task::Destroy(p(0)),
         ));
         if wait == Wait::Paused {
             commands.extend([start(A), op(Order::Stop { army: A })]);
@@ -243,7 +238,7 @@ fn paused_completion_never_starts_a_successor_or_issues_orders_from_parent() {
     g.step(&[op(Order::CreateField { army: A })]);
     g.step(&[
         op(Order::MoveArmy {
-            army: B,
+            army: FIELD,
             destination: p(3),
         }),
         queue(A, 1, Task::Front(p(1))),
@@ -387,7 +382,7 @@ fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
         add_division(&mut w, 1, 3, None);
         let mut g = Game::new(w);
         g.state.divisions[0].org = 1;
-        g.launch(&[g.destroy(5), occupy(&[7])]);
+        g.launch(&[Task::Destroy(p(5)), occupy(&[7])]);
         assert!(g.state.divisions[0].retreating);
         // 5·6을 확보하지만 적 사단은 아직 5에 있다. 4는 뒤늦게 열린 별개 적지다.
         g.step(&[direct(ours(), 3, 6), direct(enemy(), 4, 4)]);

@@ -120,11 +120,6 @@ impl Map {
         self.provinces[p.index()].passable
     }
 
-    /// 지도에 있는, 들어갈 수 있는 칸인가. 밖에서 온 번호에 쓴다.
-    pub(crate) fn enterable(&self, p: ProvinceId) -> bool {
-        self.provinces.get(p.index()).is_some_and(|p| p.passable)
-    }
-
     pub(crate) fn unit_type(&self, id: UnitTypeId) -> UnitType {
         self.unit_types[id.index()]
     }

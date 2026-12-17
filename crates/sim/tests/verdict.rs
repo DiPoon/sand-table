@@ -3,8 +3,8 @@
 
 use sim::testkit::{add_army, add_division, add_rail, edge, empty_world, faction, province};
 use sim::{
-    Build, Claimant, Command, Defeat, DivisionId, Engine, Entry, FactionId, Order, Outcome,
-    PRODUCT, ProvinceId, RejectReason, State, StepResult, Task, UnitTypeId, World,
+    Build, Claimant, Command, Defeat, DivisionId, Engine, Entry, FactionId, Membership, Order,
+    Outcome, PRODUCT, ProvinceId, RejectReason, State, StepResult, UnitTypeId, World,
 };
 
 fn side(index: usize) -> FactionId {
@@ -102,12 +102,14 @@ fn surrender(faction: usize) -> Command {
     }
 }
 
+/// 사단을 이웃한 칸으로 보낸다.
 fn go(faction: usize, division: u32, to: usize) -> Command {
     Command {
         faction: side(faction),
-        order: Order::Move {
+        order: Order::March {
             division: DivisionId(division),
-            destination: p(to),
+            path: vec![p(to)],
+            afresh: false,
         },
     }
 }
@@ -352,10 +354,9 @@ fn surrender_ends_the_match_at_once() {
         go(0, 1, 1),
         Command {
             faction: side(0),
-            order: Order::Queue {
-                army,
-                order_id: 1,
-                task: Task::Front(p(1)),
+            order: Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::Corps(army),
             },
         },
         raise(0, 0),
@@ -376,15 +377,14 @@ fn surrender_ends_the_match_at_once() {
     assert!(game.state.divisions.iter().all(|d| d.faction == side(1)));
 
     // 진 진영의 명령은 접수할 때도 거부한다.
-    let next = Command {
+    let halt = Command {
         faction: side(0),
-        order: Order::MoveNext {
+        order: Order::Halt {
             division: DivisionId(1),
-            destination: p(1),
         },
     };
-    let front = commands[2].clone();
-    for command in [go(0, 1, 1), next, front, raise(0, 0), surrender(0)] {
+    let assign = commands[2].clone();
+    for command in [go(0, 1, 1), halt, assign, raise(0, 0), surrender(0)] {
         let got = game.engine.validate(&game.state, &command);
         assert_eq!(got, Err(RejectReason::MatchOver));
         let nothing = std::iter::empty();
@@ -447,15 +447,9 @@ fn the_others_play_on() {
             who: Claimant::Hubs,
             before: None,
         }),
-        order(Order::Queue {
-            army,
-            order_id: 1,
-            task: Task::Front(p(2)),
-        }),
     ]);
     let before = &game.state.factions[1];
     assert!(before.works.len() == 1 && !before.order.is_empty());
-    assert_eq!(game.state.armies[0].queue.len(), 1);
     let stock = game.state.provinces[3].stock;
 
     let result = game.give(&[surrender(1), go(0, 1, 2)]);
@@ -464,7 +458,7 @@ fn the_others_play_on() {
     assert_eq!(game.outcome(), None);
     let fallen = &game.state.factions[1];
     assert!(fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0);
-    assert!(fallen.order.is_empty() && game.state.armies[0].queue.is_empty());
+    assert!(fallen.order.is_empty());
     assert_eq!(
         game.state.provinces[3].stock, stock,
         "진 진영의 시설은 멈춘다"

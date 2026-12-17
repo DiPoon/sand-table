@@ -417,7 +417,9 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "sim",
+ "staff",
  "thiserror",
+ "view",
 ]
 
 [[package]]
@@ -750,6 +752,7 @@ dependencies = [
  "serde-saphyr",
  "sha2",
  "sim",
+ "staff",
  "tempfile",
  "thiserror",
 ]
@@ -1474,6 +1477,7 @@ dependencies = [
  "prost",
  "proto",
  "sim",
+ "staff",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
