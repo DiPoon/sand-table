@@ -1,9 +1,10 @@
 // The S key on a division that fights in enemy land and has lost its way out,
 // while the match runs. On the sample map the 2nd Infantry attacks Jadewater out
 // of Fallowfield, the only province of its side next to it, and the enemy walks
-// into Fallowfield behind it.
+// into Fallowfield behind it. Played twice: the player sends the division, and
+// in the next match its corps does.
 import { expect, type Page, test } from "@playwright/test";
-import { clickCell, join, resume } from "./army-match";
+import { clickCell, join, pause, resume } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8104" });
 
@@ -11,10 +12,13 @@ test("a division with no way out fights on, and forgets where it was to go next"
   const other = await page.context().newPage();
   await join(page, "alice", "azure");
   await join(other, "bob", "crimson");
-  await page.locator(".lobby button.primary").click();
-  await expect(page.locator(".lobby")).toBeHidden();
-  await page.locator(".speed", { hasText: "3" }).click();
-  if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+  const start = async () => {
+    await page.locator(".lobby button.primary").click();
+    await expect(page.locator(".lobby")).toBeHidden();
+    await page.locator(".speed", { hasText: "3" }).click();
+    if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+  };
+  await start();
 
   const { home, target, next, way, infantry, defender, raider } = await page.evaluate(() => {
     const { static: st, divisions } = window.sandtable.store;
@@ -51,22 +55,38 @@ test("a division with no way out fights on, and forgets where it was to go next"
   const reaches = (on: Page, id: number, p: number) =>
     on.waitForFunction(([id, p]) => window.sandtable.store.division(id)?.province === p, [id, p], { timeout: 60_000 });
 
-  await select(other, raider);
-  await clickCell(other, way, "right");
-  await reaches(other, raider, way);
-  await select(page, infantry);
-  await clickCell(page, target, "right");
-  await queue(page, next);
-  // Both walk ten ticks. The raider sets out three later, when the other has not
-  // left yet, and arrives when it has: too soon would be a battle for Fallowfield,
-  // too late the end of the one in Jadewater.
-  await ticks(3);
-  await clickCell(other, home, "right");
-  await expect.poll(look, { timeout: 60_000 }).toEqual({ at: target, path: [], waypoints: [next], attacks: true, home: 2, battle: true });
+  /** The raider waits in the next province while `attack` sends the infantry, and walks in behind it. */
+  const cutOff = async (attack: () => Promise<void>, waypoints: number[]) => {
+    await select(other, raider);
+    await clickCell(other, way, "right");
+    await reaches(other, raider, way);
+    await attack();
+    await page.waitForFunction((id) => window.sandtable.store.division(id)!.path.length > 0, infantry);
+    // Both walk ten ticks. The raider sets out three later, when the other has not
+    // left yet, and arrives when it has: too soon would be a battle for Fallowfield,
+    // too late the end of the one in Jadewater.
+    await ticks(3);
+    await clickCell(other, home, "right");
+    await expect.poll(look, { timeout: 60_000 }).toEqual({ at: target, path: [], waypoints, attacks: true, home: 2, battle: true });
+    await select(other, defender);
+  };
+  /** The defender leaves. The winner stays where it won. */
+  const winAndStay = async () => {
+    await clickCell(other, next, "right");
+    await expect.poll(async () => (await look()).attacks, { timeout: 60_000 }).toBe(false);
+    await ticks(5);
+    expect(await look()).toMatchObject({ at: target, path: [], waypoints: [] });
+  };
+  const noWayOut = page.locator(".toast", { hasText: "물러날 곳이 없어 계속 싸웁니다" });
 
-  await select(other, defender);
+  await cutOff(async () => {
+    await select(page, infantry);
+    await clickCell(page, target, "right");
+    await queue(page, next);
+  }, [next]);
+
   await page.keyboard.press("s");
-  await expect(page.locator(".toast", { hasText: "물러날 곳이 없어 계속 싸웁니다" })).toBeVisible();
+  await expect(noWayOut).toBeVisible();
   await expect.poll(async () => (await look()).waypoints).toEqual([]);
   expect(await look()).toMatchObject({ at: target, path: [], attacks: true, battle: true });
 
@@ -77,9 +97,46 @@ test("a division with no way out fights on, and forgets where it was to go next"
     return window.sandtable["pending"].size;
   })).toBe(0);
 
-  // The defender leaves. The winner stays where it won.
-  await clickCell(other, next, "right");
-  await expect.poll(async () => (await look()).attacks, { timeout: 60_000 }).toBe(false);
-  await ticks(5);
-  expect(await look()).toMatchObject({ at: target, path: [], waypoints: [] });
+  await winAndStay();
+
+  // The next match. The infantry is a corps of its own, and the corps attacks.
+  await other.locator(".surrender").click();
+  await other.getByRole("button", { name: "항복합니다" }).click();
+  await page.locator(".result .primary").click();
+  await start();
+  await cutOff(async () => {
+    await select(page, infantry);
+    await page.keyboard.press("Control+2");
+    await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
+    await clickCell(page, target, "right");
+  }, []);
+
+  // While paused, the player queues a move of its own and calls it off. The corps
+  // still has the division until the next tick, but it is the player's order that goes.
+  await pause(page);
+  await select(page, infantry);
+  await queue(page, next);
+  const waiting = () => page.evaluate(() => [...window.sandtable["pending"].values()].map((m) => [m.dest, m.applyTick >= 0]));
+  await expect.poll(waiting).toEqual([[next, true]]);
+  await page.keyboard.press("s");
+  await expect.poll(waiting).toEqual([[next, true], [target, true]]);
+  await resume(page);
+  await ticks(2);
+  expect(await look()).toEqual({ at: target, path: [], waypoints: [], attacks: true, home: 2, battle: true });
+  await winAndStay();
+
+  // The corps goes on to where the defender went. There is a way back this time,
+  // and the division still does not leave the battle its corps sent it to.
+  await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
+  await clickCell(page, next, "right");
+  await expect.poll(look, { timeout: 60_000 }).toMatchObject({ at: next, attacks: true });
+  await pause(page);
+  await select(page, infantry);
+  await queue(page, target);
+  await expect.poll(waiting).toEqual([[target, true]]);
+  await page.keyboard.press("s");
+  await expect.poll(waiting).toEqual([[target, true], [next, true]]);
+  await resume(page);
+  await ticks(2);
+  expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
 });
