@@ -14,6 +14,12 @@ use sim::{
     Build, Claimant, Command, Engine, FactionId, Order, ProvinceId, State, UnitTypeId, World,
 };
 
+// 사람 없이 두는 방침은 예제와 함께 쓴다.
+#[path = "../examples/bots/mod.rs"]
+#[allow(dead_code)]
+mod bots;
+use bots::{Plan, Policy};
+
 fn bench_scenario(c: &mut Criterion, scenario: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, scenario).expect("커밋된 시나리오는 읽힌다");
@@ -48,6 +54,40 @@ fn bench_scenario(c: &mut Criterion, scenario: &str) {
 fn step(c: &mut Criterion) {
     bench_scenario(c, "sample");
     bench_scenario(c, "generated");
+}
+
+/// 대칭 지도의 한 판(1,200틱)을 처음부터 끝까지: 양쪽이 모두 공격하며 남는 것으로 짓고 만든다.
+/// 평균과 가장 긴 틱을 찍는다.
+fn whole_match(_: &mut Criterion) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&dir, "duel").expect("커밋된 시나리오는 읽힌다");
+    let mut engine = Engine::new(world.clone());
+    let (mut total, mut longest, mut ticks) = (Duration::ZERO, Duration::ZERO, 0);
+    for seed in 1..=4 {
+        let mut state = engine.initial_state(seed);
+        while !state.is_over(&world) {
+            let mut commands = Vec::new();
+            for faction in [0, 1].map(FactionId::from_index) {
+                let policy = if state.tick < 600 {
+                    Policy::Build
+                } else {
+                    Policy::Raise
+                };
+                commands.extend(bots::orders(&world, &state, faction, Plan::Attack));
+                commands.extend(bots::spend(&world, &state, faction, policy));
+            }
+            let start = Instant::now();
+            engine.step(&mut state, &commands);
+            let took = start.elapsed();
+            total += took;
+            longest = longest.max(took);
+            ticks += 1;
+        }
+    }
+    println!(
+        "duel, whole matches: mean {:?}, longest tick {longest:?}",
+        total / ticks
+    );
 }
 
 /// 두 진영이 한꺼번에 시키는 일의 모양.
@@ -196,8 +236,14 @@ fn orders(
     let mut orders = match shape {
         _ if works == 0 => Vec::new(),
         Shape::Factories => {
-            let open = ours.iter().copied().filter(|p| level(p).0 < 10);
-            build(Build::Factory, open.collect(), 10)
+            let most = world.rules.economy.factory_build.cost.len();
+            let open = ours.iter().copied();
+            let open = open.filter(|p| usize::from(level(p).0) < most);
+            build(
+                Build::Factory,
+                open.collect(),
+                u8::try_from(most).expect("작은 수"),
+            )
         }
         Shape::Hubs => {
             let open = ours.iter().copied().filter(|p| level(p).1 < 5);
@@ -245,5 +291,5 @@ fn orders(
     orders.into_iter().map(command).collect()
 }
 
-criterion_group!(benches, step, many_works);
+criterion_group!(benches, step, whole_match, many_works);
 criterion_main!(benches);

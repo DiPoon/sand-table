@@ -24,7 +24,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 살아 있는 연결이 있으면 `session_token`이 일치할 때만 교체한다 (기존 연결은 끊는다). 아니면 `FACTION_TAKEN`. 교체한 연결은 기존 연결의 접속 순서를 이어받으므로 호스트는 그대로 호스트다.
 - 계정·인증은 없다. 토큰은 서버 메모리에만 있어서 서버를 재시작하면 모든 슬롯이 다시 빈다.
 
-재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단 이동만 빠지고 군단과 야전군, 건설과 창설, 받는 차례의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 실행 전 목록이 보인다.
+재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단 이동과 항복만 빠지고 군단과 야전군, 건설과 창설, 받는 차례의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 실행 전 목록이 보인다.
 
 방이 `LOBBY` 단계면 접속한 사람들이 진영을 잡고 기다리다가 호스트가 `StartMatch`를 보내면 시작한다. `RUNNING` 단계의 방에도 같은 흐름으로 빈 진영에 들어갈 수 있다 (중간 참여). 서버만 시뮬레이션하므로 중간 참여에 필요한 것은 `Snapshot` 한 번뿐이다.
 
@@ -39,16 +39,17 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `StartMatch` | | `LOBBY` → `RUNNING`. 호스트만 |
 | `SetPause` | `paused` | 일시정지/재개. 누구나 |
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
+| `Rematch` | | 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만, `ENDED`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
 
 서버 → 클라이언트:
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands` | 접속 승인. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 예약 한도 `max_queued`, 시설의 레벨마다의 값 `economy`와 데이터 해시를 담는다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction` | 접속 직후 1회. `faction`은 늘 있다 |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 예약 한도 `max_queued`, 제한 시간 `time_limit`(틱, 0은 없음), 시설의 레벨마다의 값 `economy`와 데이터 해시를 담는다. |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction` | `Welcome` 직후 1회. `faction`은 늘 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`은 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]` | 단계·일시정지·배속·호스트·참가자가 바뀔 때 전원에게 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영과 까닭이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
@@ -67,12 +68,17 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 쌓아 둔 목적지가 이미 8개 | `PLAN_FULL` |
 | 진영의 대기 명령이 상한 초과 | `QUEUE_FULL` |
 | 방이 아직 시작하지 않음 | `MATCH_NOT_STARTED` |
+| 판이 끝났거나 자기 진영이 이미 졌음. 모든 명령에 공통이다 | `MATCH_OVER` |
 
 - `NOT_YOUR_DIVISION`은 "없음"과 "남의 것"을 일부러 구분하지 않는다. 구분하면 보이지 않는 적 사단의 생존 여부가 새어 나간다.
 - 목적지가 현재 위치면 이동 취소(정지)로 처리한다. 적 칸에서 싸우는 사단이면 물러나던 걸음을 거두고 그 칸을 계속 치라는 뜻이다.
 - 전투 중인 사단에도 명령을 내릴 수 있다. 공격 측과 방어 측의 이탈이 이것으로 이루어진다.
 - `LOBBY` 단계에서는 명령을 받지 않는다 (`MATCH_NOT_STARTED`).
 - 접수와 적용의 흐름은 [tick.md §4](tick.md).
+
+### 항복
+
+`Surrender{}`는 적용된 틱에 자기 진영을 판에서 뺀다([rules.md §10](rules.md#10-승패)). 다른 명령처럼 로그에 남고, 일시정지 중이면 재개한 뒤의 첫 틱에 적용된다. 한 번 더 묻는 것은 화면이 한다.
 
 ### 군단과 야전군
 
@@ -148,7 +154,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `ProvinceView.own` (자기가 통제하는 칸만) | `stock`, `load`(허브가 쓴 분배 능력), `zone`(생산품이 모이는 허브. 없으면 미소속), `gathering`과 `delivery`(‰), `beyond`(한 칸 더 나간 사단이 받을 효율, 0이면 여기가 끝), `factory_work`와 `hub_work`(건설 진행량) |
 | `RailView` | `a`, `b`(`a < b`), `level`(공개. 0은 첫 레벨을 짓는 중), `flow`(`a`에서 `b`로 나른 양. 양 끝을 모두 통제할 때만), `work`(건설 진행량. 같은 조건) |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `waypoints[]`(그 다음에 갈 곳), `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `waypoints[]`(그 다음에 갈 곳), `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `received`(지난 틱에 받은 생산품), `army`(0 = 없음), `has_post`, `post`, `planning`(%, 내림), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
 | `FactionView` (자기 진영만) | 지난 틱의 `potential`(잠재 생산량), `gathered`(집결량), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(버린 양), 그리고 `works[]`(짓고 만드는 일)와 `order[]`(받는 차례. 비어 있으면 자동) |
 | `ArmyView` (자기 진영만) | `id`, `name`, `commander`, `field`, `dissolved`, `parent`, `ready_tick`, `last_order_id`, `order_ids`, `queue`, `running`, `wait`, `destination`, `waypoints`, `pins`, `sectors`, `sweep_lost` |
 
@@ -171,7 +177,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 ## 6. 방 제어
 
-- `StartMatch`, `SetPause`, `SetSpeed`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
+- `StartMatch`, `SetPause`, `SetSpeed`, `Rematch`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
 - 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 호스트가 아닌 사람의 시작/배속 요청은 `Error{NOT_HOST}` (둘 다 연결 유지).
 
 ## 7. 오류와 연결 관리
@@ -197,7 +203,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 필드 | 의미 |
 |---|---|
-| `phase` | `LOBBY` 또는 `RUNNING` |
+| `phase` | `LOBBY`, `RUNNING`, `ENDED` |
 | `tick` | 현재 틱 |
 | `factions[]` | 진영 ID 순 (`factions[i]`의 ID는 `i + 1`). `taken`이면 살아 있는 연결이 그 진영을 잡고 있고, `player`는 그 이름 |
 

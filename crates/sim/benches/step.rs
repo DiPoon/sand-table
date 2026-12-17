@@ -120,6 +120,7 @@ fn operations(c: &mut Criterion) {
             warm = run.clone();
         }
     }
+    assert_eq!(run.tick, 720, "판이 끝나면 남은 틱은 헛돈다");
     println!(
         "operations/1k: 720 ticks, mean {:?}, longest {:?} at tick {}",
         total / 720,
@@ -220,6 +221,7 @@ fn mainland(c: &mut Criterion) {
         }
     }
     let attacking = run.armies.iter().filter(|a| a.running).count();
+    assert_eq!(run.tick, 720, "판이 끝나면 남은 틱은 헛돈다");
     println!(
         "operations-mainland/1k: 720 ticks, mean {:?}, longest {:?} at tick {}, {attacking} of 15 armies still attacking",
         total / 720,
