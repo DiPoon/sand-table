@@ -1,0 +1,185 @@
+// The plan lives in the player's browser (docs/operations.md section 8): nothing but basic
+// commands leaves it, a reload goes on with it, an army without its browser walks the way it
+// has and stands, and what is planned while the match is paused shows at once and starts with it.
+
+import { fromBinary } from "@bufbuild/protobuf";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Stance } from "../src/gen/sandtable/v1/staff_pb";
+import { advance, clickCell, join, pause, resume, settled } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8106", viewport: { width: 1280, height: 760 } });
+
+/** Every command a page sends. */
+function listen(page: Page): Command[] {
+  const sent: Command[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => {
+    const { msg } = fromBinary(ClientMessageSchema, payload as Buffer);
+    if (msg.case === "command") sent.push(msg.value);
+  }));
+  return sent;
+}
+
+const kinds = (sent: Command[]) => [...new Set(sent.map((c) => c.cmd.case))].sort();
+
+async function shot(page: Page, name: string) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  await page.screenshot({ path: `test-results/screens/staff-${name}.png` });
+}
+
+/** What the player planned: everything of the armies but the land, which the match changes. */
+const plan = (page: Page) => page.evaluate(() => window.sandtable.store.armies.map((a) => ({
+  id: a.id, name: a.name, field: a.field, parent: a.parent, running: a.running, stance: a.stance,
+  kinds: a.queue.map((m) => m.kind), orderIds: a.orderIds.map(String), destination: a.destination,
+})));
+
+const own = (page: Page) => page.evaluate(() => {
+  const s = window.sandtable.store;
+  const own = s.divisions.filter((d) => d.own && !d.retreating);
+  return {
+    tick: s.tick,
+    planned: own.filter((d) => d.path.length).length,
+    served: own.filter((d) => d.walk.path.length).length,
+    fighting: own.filter((d) => s.attacks(d)).map((d) => ({ id: d.id, at: d.province })),
+  };
+});
+
+const capital = (page: Page, mine: boolean) => page.evaluate((mine) => {
+  const { static: st, factionId } = window.sandtable.store;
+  return st!.factions.find((f) => (f.id === factionId) === mine)!.capital;
+}, mine);
+
+/** Waits until something is true of the page, with the match running. */
+async function until(page: Page, what: string, cond: () => boolean) {
+  await page.waitForFunction(cond, undefined, { timeout: 60_000 }).catch(() => { throw new Error(`never: ${what}`); });
+}
+
+async function enter(context: BrowserContext, name: string, faction: number) {
+  const page = await context.newPage();
+  const sent = listen(page);
+  await page.goto("/");
+  const key = await page.locator(".faction").nth(faction).getAttribute("data-key");
+  await join(page, name, key!);
+  return { page, sent };
+}
+
+test("the plan stays in the browser and survives it, and the server gets marches", async ({ context }) => {
+  const { page: a, sent } = await enter(context, "alice", 0);
+  const b = await enter(context, "bob", 1);
+  await a.locator(".lobby button.primary").click();
+  await expect(a.locator(".lobby")).toBeHidden();
+  await pause(a);
+  await settled(b.page);
+
+  await test.step("a paused plan shows at once, however often it changes, and starts when the match does", async () => {
+    const goals = await a.evaluate(() => {
+      const { static: st, provinces, factionId } = window.sandtable.store;
+      const land = st!.provinces.filter((p) => provinces[p.id].controller === factionId && st!.passable(p.id));
+      return Array.from({ length: 12 }, (_, i) => land[i * 30].id);
+    });
+    // Thirty divisions, sent twelve times over: more than the 256 commands the server takes in a tick.
+    for (const goal of goals) {
+      for (const n of ["1", "2", "3"]) {
+        await a.keyboard.press(n);
+        await clickCell(a, goal, "right");
+      }
+      await a.waitForFunction((goal) => window.sandtable.store.corps().every((c) => c.destination === goal), goal);
+    }
+    const last = goals.at(-1)!;
+    await a.waitForFunction((goal) => window.sandtable.store.divisions.every((d) => !d.own || d.province === goal || d.path.at(-1) === goal), last);
+    expect(await own(a)).toMatchObject({ served: 0 });
+    await shot(a, "1-planned-while-paused");
+    await advance(a, 1);
+    const walks = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).map((d) => ({ path: d.path, given: d.walk.path })));
+    for (const { path, given } of walks) expect(given).toEqual(path);
+    await expect(a.locator(".toast.error")).toHaveCount(0);
+    expect(sent.length).toBeGreaterThan(256);
+    expect(kinds(sent)).toEqual(["marchDivision"]);
+  });
+
+  await test.step("operations of every kind become marches and halts", async () => {
+    await a.keyboard.press("s"); // the third corps is selected
+    for (const n of ["1", "2"]) {
+      await a.keyboard.press(n);
+      await a.keyboard.press("s");
+    }
+    const [theirs, mine] = [await capital(a, false), await capital(b.page, false)];
+    await a.keyboard.press("1");
+    await a.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
+    await a.keyboard.press("r");
+    await clickCell(a, theirs);
+    await a.locator(".attack").click();
+    // The other two as a field army, for the mainland and then a piece of it to hold.
+    await a.keyboard.press("2");
+    await a.locator('.army[data-army]:not(.field-army)', { has: a.locator(".army-number", { hasText: /^3$/ }) }).click({ modifiers: ["Control"] });
+    await a.locator(".create-field").click();
+    await a.locator(".field-army").click();
+    await a.keyboard.press("r");
+    await clickCell(a, theirs);
+    await a.keyboard.press("g");
+    await clickCell(a, theirs);
+    await a.locator(".attack").click();
+    for (const n of ["1", "2", "3"]) {
+      await b.page.keyboard.press(n);
+      await b.page.keyboard.press("r");
+      await clickCell(b.page, mine);
+      await b.page.locator(".attack").click();
+    }
+    await a.locator(".speed", { hasText: "5" }).click();
+    await resume(a);
+    await until(a, "a division of ours in battle in their land", () => {
+      const s = window.sandtable.store;
+      return s.divisions.filter((d) => d.own && s.attacks(d) && s.provinces[d.province].inBattle).length >= 2;
+    });
+    await pause(a);
+    for (const list of [sent, b.sent]) for (const kind of kinds(list)) expect(["haltDivision", "marchDivision"]).toContain(kind);
+  });
+
+  await test.step("a reload goes on with the plan, and breaks off no attack", async () => {
+    const before = { plan: await plan(a), own: await own(a) };
+    expect(before.plan).toHaveLength(4);
+    expect(before.plan[0]).toMatchObject({ stance: Stance.AGGRESSIVE, kinds: [MissionKind.MAINLAND], running: true });
+    expect(before.plan[3]).toMatchObject({ field: true, kinds: [MissionKind.MAINLAND, MissionKind.OCCUPY], running: true });
+    await a.reload();
+    await a.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await plan(a)).toEqual(before.plan);
+    expect(await own(a)).toEqual(before.own);
+    const told = sent.length;
+    await advance(a, 1);
+    const fighting = new Set(before.own.fighting.map((d) => d.id));
+    // They go on with what they were at: nobody is called back or sent somewhere else.
+    const moved = sent.slice(told).flatMap(({ cmd }) =>
+      cmd.case === "marchDivision" || cmd.case === "haltDivision" ? [cmd.value.divisionId] : []);
+    expect(moved.filter((id) => fighting.has(id))).toEqual([]);
+    await shot(a, "2-reloaded");
+  });
+
+  await test.step("without its browser an army walks the way it has and stands, and the other one goes on", async () => {
+    const before = await plan(b.page);
+    await resume(a);
+    await until(a, "some more ticks", () => window.sandtable.store.tick > 0);
+    await b.page.close({ runBeforeUnload: true }); // as a player closes a tab: the page may save
+    await expect(a.locator(".player")).toHaveCount(1);
+    const held = () => a.evaluate(() => {
+      const s = window.sandtable.store;
+      return s.provinces.filter((p) => p.controller === s.factionId).length;
+    });
+    const [at, land] = [await a.evaluate(() => window.sandtable.store.tick), await held()];
+    await a.waitForFunction((t) => window.sandtable.store.tick >= t, at + 150, { timeout: 60_000 });
+    await pause(a);
+    expect(await held()).toBeGreaterThan(land);
+
+    // Back in the same browser, as anybody who joins. The army stands, and the plan is there.
+    const again = await enter(context, "bob", 1);
+    const standing = await again.page.evaluate(() => window.sandtable.store.divisions
+      .filter((d) => d.own && !d.retreating && d.progress > 0).length);
+    expect(standing).toBe(0);
+    const now = await plan(again.page);
+    expect(now.map(({ id, kinds, running }) => ({ id, kinds, running }))).toEqual(before.map(({ id, kinds, running }) => ({ id, kinds, running })));
+    await advance(a, 5);
+    await settled(again.page);
+    const { served } = await own(again.page);
+    expect(served).toBeGreaterThan(0);
+    await shot(again.page, "3-back-in-command");
+  });
+});

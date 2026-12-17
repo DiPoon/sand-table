@@ -833,7 +833,7 @@ impl Room {
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
-                // 같은 틱에 먼저 받은 편성과 작전 명령을 적용한 상태로 확인한다.
+                // 같은 틱에 먼저 받은 편성 명령을 적용한 상태로 확인한다.
                 let checked = if command.order.plans_works() {
                     let planned = &mut self.planned[index];
                     self.engine.plan_works(&self.state, &command, planned)
