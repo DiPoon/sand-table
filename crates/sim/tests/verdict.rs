@@ -506,7 +506,7 @@ fn the_largest_of_three_wins() {
 }
 
 /// 세 진영이 허브에서 싸우다 지키던 쪽이 물러나고 둘이 남으면, 새 주인의 허브는 그 틱부터 교전 중이다:
-/// 물류의 범위도, 창설 명령도, 점수도 그렇게 본다.
+/// 물류의 범위도, 창설 명령의 접수도, 점수도 그렇게 본다.
 #[test]
 fn a_hub_taken_with_another_enemy_inside_stands_still() {
     let mut world = line("102");
@@ -539,12 +539,13 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
             count: 1,
         },
     };
+    let accept = |game: &Game| game.engine.plan_works(&game.state, &raise, &mut None);
+    assert_eq!(accept(&game), Err(RejectReason::NoHub));
+    // 전의 엔진은 접수했다. 그 기록이 전과 같이 되살아나도록, 적용할 때는 여전히 받는다.
     let mut after = game.state.clone();
-    let rejections = game
-        .engine
-        .step(&mut after, std::slice::from_ref(&raise))
-        .rejections;
-    assert_eq!(rejections[0].reason, RejectReason::NoHub);
+    let result = game.engine.step(&mut after, std::slice::from_ref(&raise));
+    assert_eq!(result.rejections, []);
+    assert_eq!(after.factions[owner.index()].works.len(), 1);
 
     // 다른 진영이 나가면 바로 돈다.
     game.state.divisions.retain(|d| d.faction == owner);
@@ -555,6 +556,7 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
         game.state.gatherings(game.engine.world()),
         scores.map(|score| score * PRODUCT)
     );
+    assert_eq!(accept(&game), Ok(()));
     assert_eq!(game.give(&[raise]).rejections, []);
 }
 
