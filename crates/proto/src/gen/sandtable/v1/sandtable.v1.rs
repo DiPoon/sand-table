@@ -44,7 +44,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34")]
+    #[prost(oneof="command::Cmd", tags="10, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -93,6 +93,10 @@ pub mod command {
         ResetPriority(super::ResetPriority),
         #[prost(message, tag="34")]
         Surrender(super::Surrender),
+        #[prost(message, tag="35")]
+        MarchDivision(super::MarchDivision),
+        #[prost(message, tag="36")]
+        HaltDivision(super::HaltDivision),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -105,6 +109,22 @@ pub struct MoveDivision {
     /// go there after the orders already given, instead of replacing them
     #[prost(bool, tag="3")]
     pub append: bool,
+}
+/// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
+/// server only checks that each province can be entered from the one before it, and the length.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MarchDivision {
+    #[prost(uint32, tag="1")]
+    pub division_id: u32,
+    /// the first one borders the province the division is in; at most 128
+    #[prost(uint32, repeated, tag="2")]
+    pub path: ::prost::alloc::vec::Vec<u32>,
+}
+/// Stop. A division that fights in an enemy province keeps attacking it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HaltDivision {
+    #[prost(uint32, tag="1")]
+    pub division_id: u32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Task {

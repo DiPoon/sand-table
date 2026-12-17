@@ -438,6 +438,13 @@ fn operation_orders_survive_the_wire() {
             who: Some(Claimant::Division(DivisionId(8))),
         },
         Order::Surrender,
+        Order::March {
+            division: DivisionId(25),
+            path: vec![p(26), p(0)],
+        },
+        Order::Halt {
+            division: DivisionId(27),
+        },
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
             to: Membership::Corps(ArmyId(16)),

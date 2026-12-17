@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::combat::{self, CombatScratch};
-use crate::command::{Command, Death, Order, RejectReason, Rejection, StepResult};
+use crate::command::{Command, Death, MAX_PATH, Order, RejectReason, Rejection, StepResult};
 use crate::economy;
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
 use crate::lifecycle;
@@ -269,6 +269,13 @@ impl Engine {
                 let nothing = core::iter::empty();
                 self.check_next(state, command.faction, division, destination, nothing)
             }
+            Order::March { division, path } => {
+                self.check_march(state, command.faction, *division, path)
+            }
+            &Order::Halt { division } => Ok(Accepted::Move {
+                division: commandable(state, command.faction, division)?,
+                path: VecDeque::new(),
+            }),
             order if order.plans_works() => {
                 let books = &state.factions[command.faction.index()];
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
@@ -301,12 +308,18 @@ impl Engine {
             (last.copied().unwrap_or(d.location), d.waypoints.len())
         });
         for order in pending.map(|c| &c.order) {
-            route = match *order {
-                Order::Move {
+            route = match order {
+                &Order::Move {
                     division: id,
                     destination: to,
                 } if id == division => (to != d.location || d.entry.is_some()).then_some((to, 0)),
-                Order::MoveNext {
+                Order::March { division: id, path } if *id == division => {
+                    path.last().map(|&to| (to, 0))
+                }
+                Order::Halt { division: id } if *id == division => {
+                    d.entry.is_some().then_some((d.location, 0))
+                }
+                &Order::MoveNext {
                     division: id,
                     destination: to,
                 } if id == division => Some(match route {
@@ -323,6 +336,34 @@ impl Engine {
         Ok(Accepted::Append {
             division: index,
             destination,
+        })
+    }
+
+    /// 칸 목록으로 받은 이동. 길을 찾지 않고, 칸마다 바로 앞 칸에서 들어갈 수 있는 이웃인지만 본다.
+    fn check_march(
+        &self,
+        state: &State,
+        faction: FactionId,
+        division: DivisionId,
+        path: &[ProvinceId],
+    ) -> Result<Accepted, RejectReason> {
+        let index = commandable(state, faction, division)?;
+        if path.is_empty() || path.len() > MAX_PATH {
+            return Err(RejectReason::Malformed);
+        }
+        if path.iter().any(|p| p.index() >= self.world.provinces.len()) {
+            return Err(RejectReason::UnknownProvince);
+        }
+        let mut here = state.divisions[index].location;
+        for &next in path {
+            if self.world.edge_cost(here, next).is_none() {
+                return Err(RejectReason::InvalidRoute);
+            }
+            here = next;
+        }
+        Ok(Accepted::Move {
+            division: index,
+            path: path.iter().copied().collect(),
         })
     }
 

@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 9다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 10이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -58,12 +58,15 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 `MoveDivision{division_id, destination, append}`은 사단을 목적지 프로빈스로 보낸다. 경로는 서버가 계산한다 ([rules.md §1](rules.md)). `append`면 앞의 이동을 지우지 않고 그 뒤에 쌓는다. 접수할 때는 아직 적용하지 않은 같은 사단의 이동 뒤에 쌓는 것으로 보고 검사한다.
 
+`MarchDivision{division_id, path[]}`은 사단이 걸을 칸을 차례로 준다. 길은 보내는 쪽이 찾는다. 첫 칸은 사단이 있는 칸의 이웃이고, 길이는 1~128이다. 서버는 이웃한 칸인지와 길이만 보므로 명령 하나의 비용이 작고 일정하다. `HaltDivision{division_id}`는 사단을 세운다. 적 칸에서 싸우는 사단이면 그 칸을 계속 치라는 뜻이다. 둘 다 쌓아 둔 목적지를 지운다. 같은 틱에 세운 다음 길을 주면 진행도가 처음부터 쌓인다.
+
 | 검사 | 거부 사유 |
 |---|---|
-| 메시지를 해석할 수 없음 | `MALFORMED` |
+| 메시지를 해석할 수 없음. 칸 목록이 비었거나 128칸보다 김 | `MALFORMED` |
 | 사단이 없거나 내 진영 소유가 아님 | `NOT_YOUR_DIVISION` |
 | 사단이 후퇴 중 | `DIVISION_RETREATING` |
-| 목적지 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
+| 목적지나 길의 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
+| 길의 칸이 바로 앞 칸에서 들어갈 수 있는 이웃이 아님 | `INVALID_ROUTE` |
 | 경로가 없음 (통행 불가 지형, 단절). 쌓을 때는 앞의 목적지에서 땅으로 이어지지 않음 | `NO_PATH` |
 | 쌓아 둔 목적지가 이미 8개 | `PLAN_FULL` |
 | 진영의 대기 명령이 상한 초과 | `QUEUE_FULL` |

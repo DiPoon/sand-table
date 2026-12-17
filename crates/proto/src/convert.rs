@@ -1019,6 +1019,13 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             who: optional_claimant(who)?,
         },
         Cmd::Surrender(pb::Surrender {}) => Order::Surrender,
+        Cmd::MarchDivision(pb::MarchDivision { division_id, path }) => Order::March {
+            division: DivisionId(*division_id),
+            path: provinces(path),
+        },
+        Cmd::HaltDivision(pb::HaltDivision { division_id }) => Order::Halt {
+            division: DivisionId(*division_id),
+        },
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
@@ -1145,6 +1152,13 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             who: who.map(claimant_message),
         }),
         Order::Surrender => Cmd::Surrender(pb::Surrender {}),
+        Order::March { division, path } => Cmd::MarchDivision(pb::MarchDivision {
+            division_id: division.0,
+            path: ids(path),
+        }),
+        Order::Halt { division } => Cmd::HaltDivision(pb::HaltDivision {
+            division_id: division.0,
+        }),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),

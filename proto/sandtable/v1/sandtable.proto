@@ -51,6 +51,8 @@ message Command {
     Prioritize prioritize = 32;
     ResetPriority reset_priority = 33;
     Surrender surrender = 34;
+    MarchDivision march_division = 35;
+    HaltDivision halt_division = 36;
   }
   reserved 11 to 14;
 }
@@ -59,6 +61,18 @@ message MoveDivision {
   uint32 division_id = 1;
   uint32 destination = 2; // province ID
   bool append = 3; // go there after the orders already given, instead of replacing them
+}
+
+// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
+// server only checks that each province can be entered from the one before it, and the length.
+message MarchDivision {
+  uint32 division_id = 1;
+  repeated uint32 path = 2; // the first one borders the province the division is in; at most 128
+}
+
+// Stop. A division that fights in an enemy province keeps attacking it.
+message HaltDivision {
+  uint32 division_id = 1;
 }
 
 // Player input. Front and destroy take one clicked province.

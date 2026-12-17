@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 9u32.to_le_bytes());
+    assert_eq!(bytes[..4], 10u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 8;
+    other_format[0] = 9;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(8))
+        Err(DecodeError::UnknownFormat(9))
     );
 }
 
@@ -322,7 +322,7 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     let mut bad_kind = bytes.clone();
-    bad_kind[1] = 24;
+    bad_kind[1] = 26;
     assert!(Command::decode(&mut Decoder::new(&bad_kind)).is_err());
 
     // 모든 명령을 이어서 읽는다. 목적지 0과 편입 해제를 별도로 확인한다.
@@ -440,6 +440,13 @@ fn command_round_trip() {
             who: Some(Claimant::Work(WorkId(2))),
         },
         Order::Surrender,
+        Order::March {
+            division: DivisionId(8),
+            path: vec![p(1), p(0)],
+        },
+        Order::Halt {
+            division: DivisionId(4),
+        },
     ];
     let mut encoder = Encoder::new();
     let mut lengths = Vec::new();
@@ -458,7 +465,7 @@ fn command_round_trip() {
     let kinds: std::collections::BTreeSet<_> = orders.iter().map(Order::kind).collect();
     assert_eq!(
         kinds.len(),
-        22,
+        24,
         "사단 이동(위에서 봤다) 말고 모든 종류가 있다"
     );
     let bytes = encoder.into_bytes();

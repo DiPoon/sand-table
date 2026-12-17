@@ -73,7 +73,9 @@ pub mod testkit;
 
 pub use check::InvalidState;
 pub use codec::{DecodeError, Decoder, Encoder, Hash};
-pub use command::{Build, Command, Death, Membership, Order, RejectReason, Rejection, StepResult};
+pub use command::{
+    Build, Command, Death, MAX_PATH, Membership, Order, RejectReason, Rejection, StepResult,
+};
 pub use engine::Engine;
 pub use front::line_up;
 pub use id::{
@@ -108,4 +110,5 @@ pub use world::{
 /// 8에서 공격하는 사단이 목표 칸에 들어가 싸우게 했다.
 /// 9에서 거리로 정하던 보급과 예비 병력을 없애고, 생산품이 생산 시설에서 허브와 철도를 거쳐
 /// 사단의 병력을 채우게 했다(economy.md).
-pub const SIM_VERSION: u32 = 9;
+/// 10에서 사단의 이동을 칸 목록으로 받는다. 길은 보내는 쪽이 정한다.
+pub const SIM_VERSION: u32 = 10;

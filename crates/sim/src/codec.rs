@@ -41,7 +41,8 @@ use crate::{DestroyKind, Mission, Task};
 /// 8에서 사단의 전투 자리를 하나로 합치고, 적 칸에 떠나온 칸과 들어온 틱을 기록한다.
 /// 9에서 예비 병력과 주(州)가 빠지고 시설, 허브의 재고, 철도, 경제의 장부와 상수, 잃은 사단의 수와
 /// 진 까닭, 제한 시간이 들어왔다.
-const FORMAT: u32 = 9;
+/// 10에서 칸 목록으로 내리는 이동과 정지가 들어왔다.
+const FORMAT: u32 = 10;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1191,6 +1192,11 @@ impl Command {
             }
             Order::ResetPriority { who } => encode_claimant(encoder, *who),
             Order::Surrender => {}
+            Order::March { division, path } => {
+                encoder.u32(division.0);
+                encode_line(encoder, path);
+            }
+            Order::Halt { division } => encoder.u32(division.0),
         }
     }
 
@@ -1297,6 +1303,13 @@ impl Command {
                 who: decode_claimant(d)?,
             },
             23 => Order::Surrender,
+            24 => Order::March {
+                division: DivisionId(d.u32()?),
+                path: decode_line(d)?,
+            },
+            25 => Order::Halt {
+                division: DivisionId(d.u32()?),
+            },
             _ => return Err(DecodeError::Invalid("command kind")),
         };
         Ok(Command { faction, order })

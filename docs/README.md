@@ -2,7 +2,7 @@
 
 서버 권위형 그랜드 스트래티지 시뮬레이션. 서버만 시뮬레이션하고, 클라이언트는 명령(의도)을 보내고 상태를 받아 그리기만 한다.
 
-> v9의 [조작 안내](#조작)와 [작전 규칙](rules.md#9-작전-계층)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 허브에서 받는 생산품으로 채운다([economy.md](economy.md)). 제한 시간이 다 되면 집결량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
+> v10의 [조작 안내](#조작)와 [작전 규칙](rules.md#9-작전-계층)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 허브에서 받는 생산품으로 채운다([economy.md](economy.md)). 제한 시간이 다 되면 집결량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
 
 ## 실행
 
@@ -14,7 +14,7 @@ make bench         # 틱당 소요 시간 등 벤치마크 (cargo bench)
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
-bin/sandtable-server --scenario generated --state-dir var/generated-v9   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
+bin/sandtable-server --scenario generated --state-dir var/generated-v10   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
@@ -25,7 +25,7 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
 
-**v9로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 9다. v8까지의 스냅샷과 명령 로그는 v9에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v9`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v9/default`를 쓴다.
+**v10으로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 10이다. v9까지의 스냅샷과 명령 로그는 v10에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v10`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v10/default`를 쓴다.
 
 ### 맵 생성
 
@@ -53,7 +53,7 @@ bin/sandtable-mapgen                          # data/maps, data/scenarios에 gen
 
 **점대칭 지도**  맵을 가운데에서 반 바퀴 돌리면 자기 자신과 겹친다. 경계, 거리, 지형, 강, 영토, 시설, 철도, 사단과 군단이 모두 짝을 이룬다(`crates/mapgen/tests/symmetry.rs`). 짝인 두 칸은 붙은 번호를 받는다. 시뮬레이션은 같은 값이면 번호가 작은 쪽을 고르는데, 그렇게 고른 것도 짝을 이루게 하려는 것이다.
 
-진행 중인 방은 지도 데이터가 달라지면 복구할 수 없다. 기존 지도와 방의 기록을 보관하고 새 지도에는 별도 `--state-dir`를 지정한다. 방의 상태는 그 아래 방 이름의 디렉토리에 있다. 기본 경로는 `var/default`이며 위 생성 맵 예시에서는 `var/generated-v9/default`다.
+진행 중인 방은 지도 데이터가 달라지면 복구할 수 없다. 기존 지도와 방의 기록을 보관하고 새 지도에는 별도 `--state-dir`를 지정한다. 방의 상태는 그 아래 방 이름의 디렉토리에 있다. 기본 경로는 `var/default`이며 위 생성 맵 예시에서는 `var/generated-v10/default`다.
 
 ### 조작
 

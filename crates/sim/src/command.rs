@@ -16,6 +16,9 @@ pub struct Command {
     pub order: Order,
 }
 
+/// [`Order::March`]의 길이의 상한(칸). 명령 하나를 집행하는 비용을 작게 묶어 둔다.
+pub const MAX_PATH: usize = 128;
+
 /// 명령의 내용.
 ///
 /// 종류마다 필요한 데이터가 다르므로 데이터가 딸린 `enum`으로 둔다. 종류를 더하면
@@ -38,6 +41,20 @@ pub enum Order {
         division: DivisionId,
         /// 다음 목적지.
         destination: ProvinceId,
+    },
+    /// 사단이 걸을 길을 준다. 하던 이동은 이것으로 바뀐다(rules.md §1).
+    ///
+    /// 길은 보내는 쪽이 정한다. 서버는 칸이 차례로 이웃하는지와 길이만 본다.
+    March {
+        /// 보낼 사단.
+        division: DivisionId,
+        /// 차례로 지날 칸. 맨 앞은 지금 있는 칸의 이웃이고, [`MAX_PATH`]칸까지다.
+        path: Vec<ProvinceId>,
+    },
+    /// 사단을 세운다. 적 칸에서 싸우고 있으면 그 칸을 계속 치라는 뜻이다.
+    Halt {
+        /// 세울 사단.
+        division: DivisionId,
     },
     /// 명령 하나를 목록 끝에 등록한다.
     Queue {
@@ -229,12 +246,17 @@ impl Order {
             Self::Prioritize { .. } => 21,
             Self::ResetPriority { .. } => 22,
             Self::Surrender => 23,
+            Self::March { .. } => 24,
+            Self::Halt { .. } => 25,
         }
     }
 
     /// 사단에 직접 내리는 이동인가.
     pub fn moves_a_division(&self) -> bool {
-        matches!(self, Self::Move { .. } | Self::MoveNext { .. })
+        matches!(
+            self,
+            Self::Move { .. } | Self::MoveNext { .. } | Self::March { .. } | Self::Halt { .. }
+        )
     }
 
     /// 짓고 만드는 일과 생산품을 받는 차례를 바꾸는가.
@@ -259,7 +281,11 @@ impl Order {
     /// 이미 있는 조직을 가리키는 명령이면 그 번호를 돌려준다.
     pub fn army(&self) -> Option<ArmyId> {
         match self {
-            Self::Move { .. } | Self::MoveNext { .. } | Self::Surrender => None,
+            Self::Move { .. }
+            | Self::MoveNext { .. }
+            | Self::March { .. }
+            | Self::Halt { .. }
+            | Self::Surrender => None,
             Self::Build { .. }
             | Self::BuildRail { .. }
             | Self::Raise { .. }
@@ -330,7 +356,7 @@ pub enum RejectReason {
     InvalidSite,
     /// 이미 그 레벨이거나, 없는 레벨이다.
     MaxLevel,
-    /// 철도가 지날 칸들이 차례로 이웃하지 않는다.
+    /// 철도가 지날 칸이나 사단이 걸을 칸이 차례로 이웃하지 않는다.
     InvalidRoute,
     /// 가동 중인 자기 허브가 있는 칸이 아니다.
     NoHub,

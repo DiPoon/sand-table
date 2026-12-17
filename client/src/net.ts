@@ -14,7 +14,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
