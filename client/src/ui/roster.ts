@@ -38,7 +38,7 @@ export class Roster {
   private divisions: Division[] = []; // of all sections, in the order of the rows
   private selected: ReadonlySet<number> = new Set();
   private anchor = -1; // where Shift selects from
-  private clicked = -1; // by the first click of a double one
+  private clicked = -1; // the row of the last click, the first of a double one; -1 beside the rows
   private dragged = false; // the click that ends a drag selects nothing
 
   constructor(parent: HTMLElement, private readonly actions: RosterActions) {
@@ -60,13 +60,12 @@ export class Roster {
       const id = this.idAt(e);
       // The first click of a double one folds the orders of the corps away. The
       // list grows, and at its end another row may come under the second.
-      if (id === undefined || this.dragged || e.detail > 1) return;
-      this.clicked = id;
+      if (e.detail > 1) return;
+      this.clicked = this.dragged ? -1 : id ?? -1;
+      if (id === undefined || this.dragged) return;
       this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
-    this.list.addEventListener("dblclick", () => {
-      if (!this.dragged) actions.find(this.clicked);
-    });
+    this.list.addEventListener("dblclick", () => actions.find(this.clicked));
     this.list.addEventListener("keydown", (e) => {
       const id = this.idAt(e);
       if (id !== undefined && e.key === "Enter") this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);

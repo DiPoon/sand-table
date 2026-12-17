@@ -38,6 +38,7 @@ async function on(page: Page, id: number) {
 }
 
 test("the divisions of a corps as a list, while the match runs", async ({ page }) => {
+  test.setTimeout(360_000); // it waits for many ticks, on the largest map
   await join(page, "alice", "france");
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
@@ -172,14 +173,36 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     const to = (await card(page, second).boundingBox())!;
     await drag({ x: to.x + 30, y: to.y + 20 });
     await expect.poll(() => armyOf(page, [a, b])).toEqual([first, second]);
+    // With nothing picked any more, what can be done with a division does not
+    // come up over the rows when the next one is.
+    const height = () => page.locator(".roster-list").evaluate((l) => l.clientHeight);
+    const tall = await height();
+    await row(page, a).click();
+    expect(await height()).toBe(tall);
+  });
+
+  await test.step("the list of other corps starts at its top", async () => {
+    await card(page, first).click();
+    await card(page, second).click({ modifiers: ["Control"] });
+    await expect(page.locator(".roster-corps")).toHaveCount(2);
+    // A heading is no division to find.
+    const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y]);
+    const at = await view();
+    await page.locator(".roster-corps").first().dblclick();
+    await ticks(page, 1);
+    expect(await view()).toEqual(at);
+    await page.locator(".roster-list").hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => scrolled(page)).toBe(600);
+    await card(page, first).click(); // long enough to stay there
+    await expect(page.locator(".roster-corps")).toHaveCount(0);
+    expect(await scrolled(page)).toBe(0);
   });
 
   await test.step("a double click brings the map to the division", async () => {
     // The lowest row in sight at the end of the list, from the corps itself: the
     // first click folds its orders away, and the list grows and moves.
-    await card(page, second).click();
     await card(page, first).click();
-    expect(await scrolled(page)).toBe(0); // another list starts at its top
     await page.locator(".roster-list").hover();
     await page.mouse.wheel(0, 5000);
     await ticks(page, 3);
