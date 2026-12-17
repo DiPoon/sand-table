@@ -435,6 +435,24 @@ fn a_wrong_table_is_refused() {
         let error = read.expect_err(why).to_string();
         assert!(error.contains(why), "{error}");
     }
+    // 나라의 ID는 시나리오가 따옴표 없이 적는 열쇠다. 가리키는 곳까지 모두 바꿔도 거부한다.
+    for bad in ["iberia: west", "Iberia", "", "-iberia", "ib\\neria"] {
+        let mut renamed = table.replace("id: iberia", &format!("id: \"{bad}\""));
+        renamed = renamed.replace("facing: iberia", &format!("facing: \"{bad}\""));
+        std::fs::write(to.join("setup.yaml"), renamed).unwrap();
+        let read = Geography::read(dir.path(), "europe").map(|_| ());
+        let error = read.expect_err(bad).to_string();
+        let why = format!("country id \"{bad}\": use lower case letters");
+        assert!(error.contains(&why), "{error}");
+    }
+    let twice = table.replacen("id: iberia", "id: danube", 1);
+    std::fs::write(to.join("setup.yaml"), twice).unwrap();
+    let read = Geography::read(dir.path(), "europe").map(|_| ());
+    let error = read.expect_err("two countries of one id").to_string();
+    assert!(
+        error.contains("two countries have the id \"danube\""),
+        "{error}"
+    );
     // 군단이 꼭 한도만큼이면 된다.
     let most = table.replacen(
         "{facing: france, count: 3}",

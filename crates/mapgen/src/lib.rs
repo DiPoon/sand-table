@@ -24,6 +24,7 @@
 
 use std::path::Path;
 
+use options::NAME_RULE;
 use sim::SplitMix64;
 
 mod cells;
@@ -82,7 +83,7 @@ pub enum GenerateError {
     )]
     OutOfRange,
     /// 파일 이름으로 쓸 수 없는 이름.
-    #[error("name {0:?}: use lower case letters, digits, - and _")]
+    #[error("name {0:?}: {NAME_RULE}")]
     BadName(String),
     /// 로더가 받는 것보다 긴 간선이 생겼다.
     #[error("an edge of {0} km is longer than the loader takes ({MAX_EDGE_KM})")]
