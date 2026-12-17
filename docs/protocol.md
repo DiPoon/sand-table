@@ -3,7 +3,7 @@
 ## 1. 전송
 
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
-- 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
+- 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
 - 현재 `protocol_version`은 10이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도의 점령 대상도 한 번에 전송할 수 있다.
 
@@ -45,7 +45,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 예약 한도 `max_queued`, 제한 시간 `time_limit`(틱, 0은 없음), 시설의 레벨마다의 값 `economy`와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 예약 한도 `max_queued`, 제한 시간 `time_limit`(틱, 0은 없음), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `scores[]` | `Welcome` 직후 1회. `faction`은 늘 있다. `scores`는 진영마다의 지금 실제 집결량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |

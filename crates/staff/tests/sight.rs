@@ -116,7 +116,7 @@ fn what_is_behind_the_fog_changes_nothing() {
                     d.progress = 0;
                     d.supply = 1;
                     if !view.provinces[d.location.index()].visible {
-                        d.location = hidden[d.id.0 as usize % hidden.len()];
+                        d.location = hidden[ProvinceId(d.id.0).index() % hidden.len()];
                         d.org = 1;
                         moved += 1;
                     }

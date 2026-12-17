@@ -245,11 +245,8 @@ impl<'a> Ground<'a> {
     }
 
     fn neighbors(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
-        self.map
-            .roads(p)
-            .iter()
-            .map(|road| road.to)
-            .filter(|&q| self.map.passable(q))
+        let open = self.map.roads(p).iter().filter(|road| road.passable());
+        open.map(|road| road.to)
     }
 
     fn front(&self, seeds: impl IntoIterator<Item = ProvinceId>) -> Vec<(ProvinceId, ProvinceId)> {

@@ -1,6 +1,6 @@
 # 러스트 코드 읽기 안내서
 
-> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`)이다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
+> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
 
 러스트를 배우면서 이 레포를 읽는 사람을 위한 문서다. 규칙 자체는 [rules.md](rules.md), [tick.md](tick.md), [state.md](state.md)에 있고, 코드는 그 문서를 구현한다. 이 문서는 "어디서부터 어떤 순서로 읽는가"와 "이 코드에 나오는 러스트의 개념이 어디서 처음 나오는가"를 적는다.
 
@@ -16,7 +16,9 @@
 | 2 | `crates/data` | `data/`의 YAML을 읽고 검증해 `sim::World`를 만든다 | `sim`, `serde`, `serde-saphyr`, `thiserror` |
 | 3 | `crates/view` | 진영마다 보이는 것(뷰)과 두 뷰의 차이(델타). `no_std` | `sim` |
 | 4 | `crates/persist` | 명령 로그와 스냅샷의 파일 형식, 복구, 리플레이 검증. 동기 | `sim`, `crc32c`, `thiserror` |
-| 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰 ↔ 메시지 변환 | `sim`, `view`, `prost` |
+| 5 | `crates/staff` | 참모: 뷰와 플레이어의 계획에서 사단마다의 이동과 정지를 정한다([operations.md](operations.md)). `no_std` | `sim`, `view` |
+| 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰·참모 ↔ 메시지 변환 | `sim`, `view`, `staff`, `prost` |
+| 6 | `crates/staff-client` | 서버가 보낸 바이트로 참모를 돌린다. 브라우저용 wasm이 이것이다 | `staff`, `proto` |
 | 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
 | 8 | `crates/mapgen` | 가상의 맵과 시나리오를 정수만으로 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `clap`, `thiserror`, `anyhow`(실행 파일) |
@@ -198,7 +200,7 @@ cargo bench -p sim                 # 벤치(criterion). 결과는 target/criteri
 cargo fmt --all                    # 형식을 맞춘다
 cargo clippy --workspace --all-targets -- -D warnings   # 린트. 경고도 실패로 본다(CI와 같다)
 make test                          # CI의 rust 작업과 같게 한 번에: 형식, 린트, 테스트, 문서, wasm32 빌드
-cargo build -p sim -p view --target wasm32-unknown-unknown   # sim과 view가 브라우저용으로도 빌드되는지
+cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown   # 브라우저용으로도 빌드되는지
 cargo run -p server --bin sandtable-server -- --in-memory    # 서버를 띄운다. 기본 경로(data, client/dist, var)는 레포 루트 기준이다
 cargo run -p tools --bin sandtable-replay -- --dir var/default   # 판 하나를 다시 돌려 검증한다
 cargo run -p mapgen --bin sandtable-mapgen -- --name try --land 400   # 맵을 data/maps/try.yaml, data/scenarios/try.yaml에 만든다
@@ -212,7 +214,7 @@ make reference
 # 같은 것: cargo test --workspace --locked write_reference_ -- --ignored
 ```
 
-파일을 쓰는 테스트 셋(`data`, `view`, `persist`의 `write_reference_engine`, `write_reference_views`, `write_reference_persist`)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
+파일을 쓰는 테스트(이름이 `write_reference_`로 시작한다. `data`, `view`, `persist`, `proto`, `staff`, `staff-client`에 있다)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
 
 ## 5. 벤치: Go와 러스트
 

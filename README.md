@@ -101,6 +101,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [protocol.md](docs/protocol.md) | 프로토콜: 메시지, 접속 흐름, 명령 검증, 스냅샷/델타, HTTP API |
 | [state.md](docs/state.md) | 상태 모델: 정적 데이터, 동적 상태, 플레이어 뷰 |
 | [rules.md](docs/rules.md) | 게임 규칙: 이동, 전투, 후퇴, 점령, 보급, 시야, 작전 계층 |
+| [operations.md](docs/operations.md) | 참모: 작전 계산을 서버 밖에서 하는 프로그램 (옮기는 중) |
 | [economy.md](docs/economy.md) | 경제: 생산품의 집결, 비축, 철도, 분배, 회복. 수치와 근거, 비용 |
 | [persistence.md](docs/persistence.md) | 영속성: 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](docs/client-plan.md) | 웹 클라이언트 계획과 구현하면서 달라진 점 |

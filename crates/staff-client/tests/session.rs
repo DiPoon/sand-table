@@ -1,6 +1,6 @@
 //! 진짜 방에 접속해, 서버가 보낸 메시지의 바이트만으로 한 판을 둔다.
 //!
-//! 그때 주고받은 바이트를 `testdata/reference/staff-session.bin`에 남긴다. 브라우저에서 쓸 wasm이 같은
+//! 그때 주고받은 바이트를 `testdata/reference/staff-client/session.bin`에 남긴다. 브라우저에서 쓸 wasm이 같은
 //! 바이트를 넣으면 같은 바이트를 내는지 `client/src/staff.test.ts`가 그 파일로 본다.
 //!
 //! 파일의 형식: 처음의 4바이트는 기록의 수(u32)이고, 기록마다 종류(u8), 결과(i32), 길이(u32), 바이트가
@@ -384,7 +384,7 @@ fn messages_out_of_order_are_errors() {
 }
 
 fn reference() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/staff-session.bin")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/staff-client/session.bin")
 }
 
 #[test]
@@ -402,9 +402,10 @@ fn the_recorded_session_is_current() {
 
 /// 기록을 다시 쓴다. 규칙이나 형식을 일부러 바꾸는 날에만 `make reference`로 부른다.
 #[test]
-#[ignore = "writes testdata/reference/staff-session.bin: run it with `make reference`"]
+#[ignore = "writes testdata/reference/staff-client/session.bin: run it with `make reference`"]
 fn write_reference_staff_session() {
     let dir = tempfile::tempdir().unwrap();
     let (_, player) = play(dir.path());
+    fs::create_dir_all(reference().parent().unwrap()).unwrap();
     fs::write(reference(), player.tape.file()).unwrap();
 }

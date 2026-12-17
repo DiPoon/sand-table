@@ -40,6 +40,13 @@ pub struct Road {
     pub cost: Option<i64>,
 }
 
+impl Road {
+    /// 이웃으로 들어갈 수 있는가.
+    pub(crate) fn passable(&self) -> bool {
+        self.cost.is_some()
+    }
+}
+
 /// 유닛 타입에서 출발 문턱을 재는 데 쓰는 것.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitType {

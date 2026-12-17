@@ -164,6 +164,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [protocol.md](protocol.md) | 명령 프로토콜 — 메시지, 접속 흐름, 명령 검증과 거부 사유, 스냅샷/델타 |
 | [state.md](state.md) | 상태 모델 — 정적 데이터 / 동적 상태 / 플레이어 뷰, 단위, 정규 인코딩 |
 | [rules.md](rules.md) | 게임 규칙 — 이동, 전투, 후퇴, 점령, 보급, 시야, 작전 계층, 승패 |
+| [operations.md](operations.md) | 참모 — 작전 계산을 서버 밖에서 하는 프로그램. 보는 것, 한 틱의 차례, 서버에 보내는 것, 저장 (옮기는 중) |
 | [economy.md](economy.md) | 경제 — 생산품의 집결, 비축, 철도, 분배, 회복, 건설, 사단 창설, 받는 차례. 수치와 근거, 비용 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
@@ -202,12 +203,14 @@ sandtable/
 │   ├── sim/                   # 결정론 코어 (no_std): 상태, step, 규칙, 해시, 정규 인코딩
 │   ├── data/                  # data/ YAML 로드와 검증
 │   ├── view/                  # 시야, 진영별 뷰, 델타 (no_std)
+│   ├── staff/                 # 참모 (no_std): 뷰와 계획 → 사단마다의 이동과 정지
+│   ├── staff-client/          # 바이트로 말하는 참모. 브라우저용 wasm
 │   ├── persist/               # 명령 로그, 스냅샷, 복구, 리플레이 검증
 │   ├── proto/                 # 와이어 메시지(prost 생성 코드, 커밋)와 변환
 │   ├── server/                # 방(틱 루프, 명령 큐, 세션), WebSocket, /api/match, 정적 파일. sandtable-server
 │   ├── tools/                 # sandtable-replay, sandtable-cli
 │   └── mapgen/                # 맵·시나리오 생성기(정수만 쓴다). sandtable-mapgen
-├── testdata/reference/        # 기준 자료: 엔진의 틱별 판(views/는 뷰, persist/는 방 디렉토리). 처음에 Go로 뽑았고, make reference가 러스트로 같은 바이트를 쓴다
+├── testdata/reference/        # 기준 자료: 엔진의 틱별 판(views/는 뷰, persist/는 방 디렉토리, staff/는 작전의 판, staff-client/는 참모가 주고받은 바이트). 처음에 Go로 뽑았고, make reference가 러스트로 같은 바이트를 쓴다
 ├── client/                    # 웹 뷰어 (TypeScript + Vite, Canvas 2D)
 │   ├── src/
 │   │   ├── main.ts            # 화면 전환: 접속 화면 → 게임
@@ -218,6 +221,7 @@ sandtable/
 │   │   ├── geometry.ts        # 다각형과 경계, 프로빈스 찾기, 진행도 → 좌표, 카메라 (DOM 없음)
 │   │   ├── area.ts            # 현재 통제권 기준 작전 대상 미리보기
 │   │   ├── ops.ts             # 서버 반영을 기다리는 명령과 예약
+│   │   ├── staff.ts           # wasm으로 빌드한 참모를 부르는 창구. 화면은 아직 쓰지 않는다
 │   │   ├── render.ts          # Canvas 그리기
 │   │   ├── input.ts           # 마우스·키보드
 │   │   └── ui/                # 게임 화면, 접속 화면, 상단 바, 대기실, 패널, 알림
@@ -226,7 +230,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `data`·`view`·`persist` ← `proto` ← `server`·`tools`. `mapgen`은 `sim`(난수)과 `data`(규칙 읽기) 위에 있다: 규칙과 유닛을 서버와 같은 코드로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. Cargo가 거꾸로 된 의존을 막는다. `sim`과 `view`는 `no_std`라 시계·스레드·파일·네트워크를 쓸 수 없고, Protobuf와 YAML을 모른다. 읽는 순서는 [rust-guide.md](rust-guide.md).
+의존 방향은 한쪽으로만 흐른다: `sim` ← `data`·`view`·`persist` ← `staff` ← `proto` ← `server`·`tools`·`staff-client`. `mapgen`은 `sim`(난수)과 `data`(규칙 읽기) 위에 있다: 규칙과 유닛을 서버와 같은 코드로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. Cargo가 거꾸로 된 의존을 막는다. `sim`, `view`, `staff`는 `no_std`라 시계·스레드·파일·네트워크를 쓸 수 없고, Protobuf와 YAML을 모른다. 읽는 순서는 [rust-guide.md](rust-guide.md).
 
 ## 의존성
 

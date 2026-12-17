@@ -10,6 +10,7 @@
 ## 깨면 안 되는 것
 
 - **결정론.** 같은 데이터, 시드, 명령이면 어느 기계에서나 상태 해시가 같다. 정수만 쓰고, 번호 순으로 돌고, `HashMap`과 시계를 쓰지 않는다. 번호가 작은 쪽이 늘 유리해지지 않게 한다([docs/tick.md §5](docs/tick.md#5-결정론-규칙-sim-크레이트)).
+- **참모(`crates/staff`)는 자기 진영의 뷰만 본다.** 판의 상태를 받는 함수를 만들지 않는다([docs/operations.md §2](docs/operations.md#2-보이는-것만-본다)).
 - **상대에게 정보가 새지 않는다.** 시야 밖의 사단, 상대의 재고·생산과 소비·건설·경로를 뷰에도, 거부 사유에도, 번호에도 드러내지 않는다. 제한 시간이 있는 판에서 실제 집결량의 합계 하나만 공개다([docs/state.md §6](docs/state.md#6-뷰-플레이어에게-보이는-상태)).
 - **공개 저장소다.** 상용 게임의 이름, 에셋, 맵 데이터를 코드, 문서, 커밋, PR 어디에도 넣지 않는다.
 
@@ -30,7 +31,7 @@
 
 ## 무엇이 기준인가
 
-- 게임 규칙은 [docs/rules.md](docs/rules.md), 생산과 물류와 그 수치의 근거는 [docs/economy.md](docs/economy.md), 틱의 순서는 [docs/tick.md](docs/tick.md).
+- 게임 규칙은 [docs/rules.md](docs/rules.md), 작전을 서버 밖에서 계산하는 참모는 [docs/operations.md](docs/operations.md), 생산과 물류와 그 수치의 근거는 [docs/economy.md](docs/economy.md), 틱의 순서는 [docs/tick.md](docs/tick.md).
 - 상태와 인코딩은 [docs/state.md](docs/state.md), 메시지는 `proto/`와 [docs/protocol.md](docs/protocol.md), 로그와 스냅샷은 [docs/persistence.md](docs/persistence.md).
 - 러스트를 쓰는 방식은 [docs/rust-guide.md](docs/rust-guide.md), 제품의 방향은 [docs/product-direction.md](docs/product-direction.md). `*-plan.md`는 지난 계획의 기록이라, 위의 문서와 다르면 위의 문서가 맞다.
 - 동작을 바꾸면 그 문서도 같은 PR에서 고친다. 문서와 러스트 주석은 한국어, 식별자·로그·오류 문구와 클라이언트의 주석은 영어다.

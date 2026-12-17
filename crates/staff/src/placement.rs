@@ -247,9 +247,9 @@ impl Deployment<'_> {
         }
         let mut next = 0;
         while next < queue.len() {
-            for edge in self.map.roads(queue[next]) {
-                let q = edge.to;
-                if !seen[q.index()] && self.map.passable(q) && allowed(q) {
+            for road in self.map.roads(queue[next]) {
+                let q = road.to;
+                if !seen[q.index()] && road.passable() && allowed(q) {
                     seen[q.index()] = true;
                     queue.push(q);
                 }

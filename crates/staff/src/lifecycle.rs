@@ -1,6 +1,8 @@
 //! 작전의 추적과 종료: 통제권이 바뀐 틱마다 대상을 고치고, 마친 작전을 빼고, 맡은 자리가 없어진
 //! 사단을 세운다(operations.md §3, §5).
 
+use alloc::vec::Vec;
+
 use sim::{FactionId, ProvinceId};
 
 use crate::army::{self, Army, Wait};
@@ -12,9 +14,16 @@ use crate::objectives::{self, Mission};
 impl Desk {
     /// 통제권이 `before`에서 지금으로 바뀌었다. 예약과 중지 중인 것까지 모든 작전의 대상을 고친다.
     pub(crate) fn retarget(&mut self, map: &Map, before: &[Option<FactionId>]) {
+        // 군단마다 같은 본토를 맡는 일이 흔하다. 같은 작전은 한 번만 구한다.
+        let mut known: Vec<(Mission, Mission)> = Vec::new();
         for a in self.armies.iter_mut().filter(|a| !a.queue.is_empty()) {
             a.redeploy = true;
             for mission in &mut a.queue {
+                if let Some((_, now)) = known.iter().find(|(old, _)| old == mission) {
+                    mission.clone_from(now);
+                    continue;
+                }
+                let old = mission.clone();
                 objectives::update(
                     map,
                     before,
@@ -23,6 +32,7 @@ impl Desk {
                     mission,
                     &self.enemies,
                 );
+                known.push((old, mission.clone()));
             }
             if let Some(Mission::Front(edges)) = a.queue.first() {
                 let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();

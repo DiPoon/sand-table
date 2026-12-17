@@ -9,7 +9,7 @@ import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff } from "./staff";
 
 const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
-const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-session.bin"));
+const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-client/session.bin"));
 
 const kinds = ["open", "receive", "order", "commands", "plan", "save", "restore"] as const;
 
