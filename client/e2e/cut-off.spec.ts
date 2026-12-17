@@ -1,0 +1,85 @@
+// The S key on a division that fights in enemy land and has lost its way out,
+// while the match runs. On the sample map the 2nd Infantry attacks Jadewater out
+// of Fallowfield, the only province of its side next to it, and the enemy walks
+// into Fallowfield behind it.
+import { expect, type Page, test } from "@playwright/test";
+import { clickCell, join, resume } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8104" });
+
+test("a division with no way out fights on, and forgets where it was to go next", async ({ page }) => {
+  const other = await page.context().newPage();
+  await join(page, "alice", "azure");
+  await join(other, "bob", "crimson");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "3" }).click();
+  if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+
+  const { home, target, next, way, infantry, defender, raider } = await page.evaluate(() => {
+    const { static: st, divisions } = window.sandtable.store;
+    const province = (key: string) => st!.provinces.find((p) => p.key === key)!.id;
+    const division = (name: string) => divisions.find((d) => d.name === name)!.id;
+    return {
+      home: province("p06"), target: province("p10"), next: province("p14"), way: province("p07"),
+      infantry: division("2nd Infantry"), defender: division("12th Infantry"), raider: division("13th Infantry"),
+    };
+  });
+  const select = async (on: Page, id: number) => {
+    const at = await on.evaluate((id) => window.sandtable.counterOf(id)!, id);
+    await on.mouse.click(at.x, at.y);
+    await expect.poll(() => on.evaluate(() => [...window.sandtable.selected])).toEqual([id]);
+  };
+  const queue = async (on: Page, province: number) => {
+    await on.keyboard.down("Shift");
+    await clickCell(on, province, "right");
+    await on.keyboard.up("Shift");
+  };
+  const look = () => page.evaluate(({ infantry, home, target }) => {
+    const s = window.sandtable.store;
+    const d = s.division(infantry)!;
+    return {
+      at: d.province, path: d.path, waypoints: d.waypoints, attacks: s.attacks(d),
+      home: s.provinces[home].controller, battle: s.provinces[target].inBattle,
+    };
+  }, { infantry, home, target });
+
+  const ticks = async (n: number) => {
+    const at = await page.evaluate(() => window.sandtable.store.tick);
+    await page.waitForFunction((t) => window.sandtable.store.tick >= t, at + n);
+  };
+  const reaches = (on: Page, id: number, p: number) =>
+    on.waitForFunction(([id, p]) => window.sandtable.store.division(id)?.province === p, [id, p], { timeout: 60_000 });
+
+  await select(other, raider);
+  await clickCell(other, way, "right");
+  await reaches(other, raider, way);
+  await select(page, infantry);
+  await clickCell(page, target, "right");
+  await queue(page, next);
+  // Both walk ten ticks. The raider sets out three later, when the other has not
+  // left yet, and arrives when it has: too soon would be a battle for Fallowfield,
+  // too late the end of the one in Jadewater.
+  await ticks(3);
+  await clickCell(other, home, "right");
+  await expect.poll(look, { timeout: 60_000 }).toEqual({ at: target, path: [], waypoints: [next], attacks: true, home: 2, battle: true });
+
+  await select(other, defender);
+  await page.keyboard.press("s");
+  await expect(page.locator(".toast", { hasText: "물러날 곳이 없어 계속 싸웁니다" })).toBeVisible();
+  await expect.poll(async () => (await look()).waypoints).toEqual([]);
+  expect(await look()).toMatchObject({ at: target, path: [], attacks: true, battle: true });
+
+  // Pressed again, there is nothing left to take back, and nothing is ordered: a
+  // division that pulls out as soon as it can must not be told to stay.
+  expect(await page.evaluate(() => {
+    window.sandtable.cancelDivisionOrders();
+    return window.sandtable["pending"].size;
+  })).toBe(0);
+
+  // The defender leaves. The winner stays where it won.
+  await clickCell(other, next, "right");
+  await expect.poll(async () => (await look()).attacks, { timeout: 60_000 }).toBe(false);
+  await ticks(5);
+  expect(await look()).toMatchObject({ at: target, path: [], waypoints: [] });
+});
