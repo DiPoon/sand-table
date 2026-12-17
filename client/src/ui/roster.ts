@@ -36,10 +36,13 @@ export class Roster {
   private corps = ""; // whose divisions are shown
   private sections: Section[] = [];
   private divisions: Division[] = []; // of all sections, in the order of the rows
+  /** Those listed by the last view, even while a press keeps the rows as they were. */
+  private listed = new Set<number>();
   private selected: ReadonlySet<number> = new Set();
   private anchor = -1; // where Shift selects from
   private clicked = -1; // the row of the last click, the first of a double one; -1 beside the rows
   private dragged = false; // the click that ends a drag selects nothing
+  private finding = false; // the last click was the second of a double one on the same division
 
   constructor(parent: HTMLElement, private readonly actions: RosterActions) {
     this.root = el("section", "roster", parent);
@@ -59,13 +62,18 @@ export class Roster {
     this.list.addEventListener("click", (e) => {
       const id = this.idAt(e);
       // The first click of a double one folds the orders of the corps away. The
-      // list grows, and at its end another row may come under the second.
-      if (e.detail > 1) return;
+      // list grows, and at its end another row may come under the second. But
+      // once the first has gone to another corps, the next is a click of its own
+      // on the row that came up in its place.
+      this.finding = e.detail > 1 && this.has(this.clicked);
+      if (this.finding) return;
       this.clicked = this.dragged ? -1 : id ?? -1;
       if (id === undefined || this.dragged) return;
       this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
-    this.list.addEventListener("dblclick", () => actions.find(this.clicked));
+    this.list.addEventListener("dblclick", () => {
+      if (this.finding) actions.find(this.clicked);
+    });
     this.list.addEventListener("keydown", (e) => {
       const id = this.idAt(e);
       if (id !== undefined && e.key === "Enter") this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
@@ -84,7 +92,7 @@ export class Roster {
   }
 
   has(id: number): boolean {
-    return this.divisions.some((d) => d.id === id);
+    return this.listed.has(id);
   }
 
   /** The card under the pointer, as ArmyBar draws them, of a corps that not all of the selected divisions are in already. */
@@ -144,6 +152,7 @@ export class Roster {
   /** Shows the divisions of the chosen corps. False, and hidden, if there is nothing to list. */
   update(store: Store, chosen: readonly number[], selected: ReadonlySet<number>): boolean {
     const list = sections(store, chosen);
+    this.listed = new Set(list.flatMap((s) => s.divisions.map((d) => d.id)));
     this.root.hidden = !list.length;
     this.press.redraw(() => this.draw(store, list, selected));
     return list.length > 0;

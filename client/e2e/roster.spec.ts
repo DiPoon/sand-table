@@ -80,6 +80,49 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     expect((await listed(page)).length).toBe(46);
   });
 
+  const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y, window.sandtable.cam.scale]);
+
+  await test.step("after a move the same spot, clicked again at once, picks the row that came up; the map stays", async () => {
+    await card(page, first).click();
+    const [moved, next] = await listed(page);
+    const spot = await on(page, moved);
+    await page.mouse.move(spot.x, spot.y);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+    expect(await selected(page)).toEqual([moved]);
+    await page.keyboard.press("Control+2");
+    await expect.poll(async () => (await listed(page))[0]).toBe(next);
+    const at = await view();
+    // Within the time of a double click: the browser counts it as the second.
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    expect(await selected(page)).toEqual([next]);
+    await ticks(page, 2);
+    expect(await view()).toEqual(at);
+    await expect.poll(() => armyOf(page, [moved])).toEqual([second]);
+    // Back where it was, for the steps below.
+    await card(page, second).click();
+    await row(page, moved).click();
+    await page.keyboard.press("Control+1");
+    await expect.poll(() => armyOf(page, [moved])).toEqual([first]);
+  });
+
+  await test.step("one picked that leaves the list another way is no longer picked", async () => {
+    await card(page, first).click();
+    const [, a, b] = await listed(page);
+    await row(page, a).click();
+    await row(page, b).click({ modifiers: ["Control"] });
+    // Not by the player's hand, as a staff or a formation of its own would one day.
+    await page.evaluate(([b, third]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [b], armyId: third, newCorps: false } }), [b, third]);
+    await expect.poll(() => armyOf(page, [b])).toEqual([third]);
+    await expect(row(page, b)).toHaveCount(0);
+    expect(await selected(page)).toEqual([a]);
+    await expect(page.locator(".roster-count")).toHaveText("사단 1개 선택");
+    await page.evaluate(([b, first]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [b], armyId: first, newCorps: false } }), [b, first]);
+    await expect(row(page, b)).toHaveCount(1);
+    expect(await selected(page)).toEqual([a]);
+  });
+
   await test.step("a click picks one, Ctrl adds and takes away, Shift picks all up to there; the list stays", async () => {
     const ids = await listed(page);
     await row(page, ids[1]).click();
@@ -186,7 +229,6 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await card(page, second).click({ modifiers: ["Control"] });
     await expect(page.locator(".roster-corps")).toHaveCount(2);
     // A heading is no division to find.
-    const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y]);
     const at = await view();
     await page.locator(".roster-corps").first().dblclick();
     await ticks(page, 1);

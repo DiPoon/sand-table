@@ -1251,6 +1251,14 @@ export class Game {
   private updatePanel() {
     const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
     this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
+    // A list shows all that is picked: one that leaves it another way than by
+    // the player's hand, unseen, must not go along with the next move.
+    const gone = [...this.selected].filter((id) => this.panel.listing && !this.panel.lists(id));
+    if (gone.length) {
+      for (const id of gone) this.selected.delete(id);
+      this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
+      this.showPreview();
+    }
     // Once the last one has found a corps the list is over, not waiting for the next without one.
     if (this.listed[0] === 0 && this.hl.province < 0 && !this.panel.listing) this.listed = [];
     this.showLegend();
