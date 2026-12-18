@@ -236,7 +236,7 @@ impl Production {
                 }
             };
             if let (true, Some(pool)) = (running, pool) {
-                let jammed = jammed(work) || self.is_starved(view, id);
+                let jammed = jammed(work);
                 judgement.left[pool] -= match jammed {
                     true => cost.min(work.received * JAMMED_FOR),
                     false => cost,
