@@ -29,6 +29,15 @@ export interface InputHandlers {
   strokeCancel?(): void;
 }
 
+/**
+ * The Latin letter of a key, in lower case, or "" for other keys. While an input method writes
+ * another script the key has no such letter, and its place on the keyboard tells.
+ */
+export function letterOf({ key, code }: Pick<KeyboardEvent, "key" | "code">): string {
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+  return /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : "";
+}
+
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {

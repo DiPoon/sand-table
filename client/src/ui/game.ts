@@ -12,7 +12,7 @@ import {
 } from "../gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
-import { attachInput } from "../input";
+import { attachInput, letterOf } from "../input";
 import { fallText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
@@ -705,6 +705,7 @@ export class Game {
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
     const army = plans.find((a) => a.id === this.army);
     if (!army) this.army = 0;
+    else this.paintOn(army);
     for (const id of this.picked) if (!plans.some((a) => a.id === id)) this.picked.delete(id);
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
     // A predecessor can finish during a brush stroke. Keep editing the same
@@ -848,7 +849,6 @@ export class Game {
     this.erase = false;
     this.stroke = null;
     this.strokeLast = null;
-    if (tool === "occupy" && this.editing === undefined) this.paintOn();
     if (tool) {
       this.hl.province = -1;
       this.updatePanel();
@@ -860,9 +860,9 @@ export class Game {
    * Nothing can follow an occupation, so more painting is for the one that stands last, as if it
    * were picked from the list. Another tool lets go of it again (`painting`).
    */
-  private paintOn() {
-    const army = this.ordersOf(this.army);
-    if (army?.queue.at(-1)?.kind !== MissionKind.OCCUPY) return;
+  private paintOn(army: Army) {
+    if (this.tool !== "occupy" || this.editing !== undefined || this.stroke) return;
+    if (army.queue.at(-1)?.kind !== MissionKind.OCCUPY) return;
     this.editing = army.orderIds.at(-1);
     this.painting = true;
   }
@@ -1377,6 +1377,9 @@ export class Game {
   private key(e: KeyboardEvent) {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
+    const letter = letterOf(e);
+    // Held down, these would swap the brush back and forth, or say again and again that nothing is left to do.
+    if (e.repeat && ["e", "v", "c", "s"].includes(letter)) return;
     if (e.key === "Escape") {
       if (this.buildTool && (this.site || this.railFrom >= 0)) {
         if (this.site) this.resetStroke(); // only what is being drawn
@@ -1385,7 +1388,7 @@ export class Game {
       } else if (this.buildTool) this.setBuildTool(null);
       else if (this.tool) this.setTool(null);
       else this.clearSelection();
-    } else if (this.tool === "occupy" && e.code === "KeyE") {
+    } else if (this.tool === "occupy" && letter === "e") {
       // While Shift holds the eraser there is nothing to swap: letting go brings back what was in hand.
       if (this.holding) return;
       if (!this.erase && !this.erasable) this.warn(S.nothingToErase);
@@ -1393,15 +1396,15 @@ export class Game {
     } else if (this.tool === "occupy" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
       const size = this.size + (e.code === "BracketLeft" ? -1 : 1);
       this.hold({ size: Math.min(S.sizes.length, Math.max(1, size)) });
-    } else if (tools[e.key.toLowerCase()]) {
-      const tool = tools[e.key.toLowerCase()];
+    } else if (tools[letter]) {
+      const tool = tools[letter];
       this.setTool(this.tool === tool ? null : tool);
-    } else if (e.key.toLowerCase() === "s") {
+    } else if (letter === "s") {
       if (this.army) this.cancelArmyOrders();
       else if (e.shiftKey && this.listedArmies().length) this.cancelListedOrders();
       else this.cancelDivisionOrders();
-    } else if (e.code === "KeyV" || e.code === "KeyC") {
-      this.run(e.code === "KeyV");
+    } else if (letter === "v" || letter === "c") {
+      this.run(letter === "v");
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });

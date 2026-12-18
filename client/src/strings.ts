@@ -211,7 +211,7 @@ export const S = {
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
-  hintListed: "Shift+S 이 목록의 군단에 내린 명령 모두 취소",
+  hintListed: "Shift+S 이 목록의 조직에 내린 명령 모두 취소",
   hintArmy: "작전을 고르거나 우클릭으로 이동·공격 · V 작전 실행 · C 작전 중지 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
   hintArmies: "고른 군단 모두에 우클릭으로 이동·공격 · V 작전 실행 · C 작전 중지 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",

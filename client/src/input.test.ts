@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Camera } from "./geometry";
-import { attachInput } from "./input";
+import { attachInput, letterOf } from "./input";
 
 // Node's EventTarget is enough to exercise pointer capture, cancellation and
 // event routing without a browser or the canvas renderer.
@@ -83,6 +83,16 @@ describe("map input while drawing", () => {
     detach();
     pointer("pointerdown", 1, 20);
     expect(handlers.strokeStart).not.toHaveBeenCalled();
+  });
+});
+
+describe("letters of the shortcuts", () => {
+  it("reads the key, and its place when an input method gives no Latin letter", () => {
+    expect(letterOf({ key: "S", code: "KeyS" })).toBe("s");
+    expect(letterOf({ key: "s", code: "KeyO" })).toBe("s"); // another layout
+    expect(letterOf({ key: "ㄴ", code: "KeyS" })).toBe("s");
+    expect(letterOf({ key: "Process", code: "KeyS" })).toBe("s");
+    for (const [key, code] of [["1", "Digit1"], ["Shift", "ShiftLeft"], ["[", "BracketLeft"]]) expect(letterOf({ key, code })).toBe("");
   });
 });
 
