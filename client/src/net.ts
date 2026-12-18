@@ -20,6 +20,7 @@ import {
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import type { LinePort, Told } from "./line";
 import type { PlanMemory } from "./memory";
+import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
@@ -153,7 +154,7 @@ export type LineMaker = (tell: (told: Told) => void) => LinePort;
  */
 export const threaded: LineMaker = (tell) =>
   new StaffThread(tell, async (tell) => {
-    const [{ Line }, { StaffDesk }, { staffLoader }] = await Promise.all([import("./line"), import("./staff-desk"), import("./staff")]);
+    const [{ Line }, { StaffDesk }] = await Promise.all([import("./line"), import("./staff-desk")]);
     // Told later, as from the thread: an order's number is known before what became of it.
     return new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told)));
   });

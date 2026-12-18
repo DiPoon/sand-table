@@ -16,6 +16,7 @@ message ClientMessage {
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
     Rematch rematch = 6;
+    SetOpponents set_opponents = 7;
   }
 }
 
@@ -159,6 +160,12 @@ message SetSpeed {
 // Open a new match of the same scenario once this one has ended. Host only.
 // Everybody gets a new Welcome and Snapshot on the same connection.
 message Rematch {}
+
+// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
+// The host, in the lobby.
+message SetOpponents {
+  bool fill = 1;
+}
 
 // ---- Server to client ----
 
@@ -533,6 +540,8 @@ message MatchStatus {
   repeated Player players = 6;
   repeated Defeat defeats = 7; // factions out of the match, public
   MatchResult result = 8; // only once it has ended
+  bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
+  repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
 }
 
 enum DefeatCause {

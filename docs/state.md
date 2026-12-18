@@ -80,7 +80,7 @@ time_limit: 1200            # 제한 시간 (틱, 1~1,000,000). 선택, 없으�
 surrender_below: 200        # 가진 생산 시설 레벨의 합이 시작할 때의 이만큼 (‰, 1~1000)보다 적으면 항복한다. 선택, 유럽에만 있다
 factions:
   - {id: azure, name: Azure League, provinces: [p01, p02, p03]}
-  - {id: aldkras, name: Aldkras League, provinces: [p0001, p0004]}
+  - {id: aldkras, name: Aldkras League, policy: defend, provinces: [p0001, p0004]}   # policy는 선택: 상대가 맡을 때의 방침(opponents.md), attack이나 defend. 없으면 attack. 세계에 넣지 않으므로 데이터 해시와 상관없다
 armies:                     # 선택. 적힌 순서대로 군 번호 1, 2, …
   - {id: a1, faction: azure, name: 1st Corps, commander: bold}   # commander는 선택
 divisions:

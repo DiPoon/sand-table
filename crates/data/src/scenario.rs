@@ -7,23 +7,24 @@ use sim::{
     UnitTypeId, World,
 };
 
-use crate::LoadError;
 use crate::error::Problems;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
 use crate::rules::RuleKeys;
+use crate::{LoadError, Policy};
 
 /// 가장 긴 제한 시간(틱). 가장 빠른 배속으로도 열네 시간쯤이다.
 const MAX_TIME_LIMIT: i64 = 1_000_000;
 
-/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
+/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다. 나라마다의 방침을 번호 순으로
+/// 돌려준다.
 pub(crate) fn build(
     world: &mut World,
     rule_keys: &RuleKeys,
     commander_keys: &Keys,
     provinces: &Keys,
     file: ScenarioFile,
-) -> Result<(), LoadError> {
+) -> Result<Vec<Policy>, LoadError> {
     let mut p = Problems::default();
     p.range("stock", file.stock, 0, 1000);
     if let Some(limit) = file.time_limit {
@@ -50,11 +51,13 @@ pub(crate) fn build(
     }
 
     let mut list: Vec<Option<Faction>> = vec![None; factions.len()];
+    let mut policies = vec![Policy::default(); factions.len()];
     world.initial_control = vec![None; world.provinces.len()];
     for f in &file.factions {
         let index = factions.get(&f.id).expect("Keys는 이 목록에서 만들었다");
         let id = FactionId::from_index(index);
         assign_territory(world, provinces, f, id)?;
+        policies[index] = f.policy;
         list[index] = Some(Faction {
             key: f.id.clone(),
             name: f.name.clone(),
@@ -163,7 +166,8 @@ pub(crate) fn build(
             army,
         });
     }
-    no_one_starts_beaten(world)
+    no_one_starts_beaten(world)?;
+    Ok(policies)
 }
 
 /// 사단도 생산 시설도 없이 시작하는 진영은 이미 진 것이다(rules.md §10).

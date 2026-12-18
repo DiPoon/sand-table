@@ -121,9 +121,9 @@ impl Mission {
 }
 
 /// `us`에게 적대인 땅인가. 전선, 섬멸, 소탕의 대상을 가리는 곳은 여기 하나다. 지금은 우리 것이 아닌 땅이
-/// 모두 적대이고, 주인 없는 땅도 그렇다. 적대가 아닌 남의 땅이 생기면 [`Ground::follow_front`]이 맡던 땅을
-/// 되찾는 근거도 다시 본다.
-fn hostile(us: FactionId, owner: Option<FactionId>) -> bool {
+/// 모두 적대이고, 주인 없는 땅도 그렇다. 적대가 아닌 남의 땅이 생기면 `Ground::follow_front`이 맡던 땅을
+/// 되찾는 근거도 다시 본다. 상대의 방침(`opponent` 크레이트)도 여기서 묻는다.
+pub fn hostile(us: FactionId, owner: Option<FactionId>) -> bool {
     owner != Some(us)
 }
 

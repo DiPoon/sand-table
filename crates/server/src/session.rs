@@ -183,6 +183,9 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             Some(Msg::StartMatch(_)) => Event::Start { client },
             Some(Msg::SetPause(pb::SetPause { paused })) => Event::SetPause { client, paused },
             Some(Msg::SetSpeed(pb::SetSpeed { speed })) => Event::SetSpeed { client, speed },
+            Some(Msg::SetOpponents(pb::SetOpponents { fill })) => {
+                Event::SetOpponents { client, fill }
+            }
             Some(Msg::Rematch(_)) => Event::Rematch { client },
             // 두 번째 `Hello`는 무시한다(옛 Go 서버와 같다). `read_message`가 빈 메시지는 거른다.
             Some(Msg::Hello(_)) | None => continue,

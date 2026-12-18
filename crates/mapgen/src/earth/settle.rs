@@ -64,6 +64,7 @@ pub(crate) fn settle(
         map.factions.push(Faction {
             key: setup.id.clone(),
             name: setup.name.clone(),
+            policy: Some(setup.policy),
             center,
             states,
         });

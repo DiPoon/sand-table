@@ -5,11 +5,14 @@
 //!
 //! - [`Session`]: 접속 하나. 서버의 메시지를 넣으면 뷰를 따라가고, 보낼 명령의 바이트를 낸다. 전역
 //!   상태가 없으므로 프로그램 하나가 여러 진영의 것을 함께 들 수 있다.
-//! - `exports`(wasm에만 있다): 브라우저의 자바스크립트가 부르는 함수들. 인스턴스 하나에 접속이 하나다.
+//! - [`Designator`]: 지도 하나. 계획을 들지 않고, 지금의 전황에서 작전의 대상만 정한다. 화면의 미리보기가 쓴다.
+//! - `exports`(wasm에만 있다): 브라우저의 자바스크립트가 부르는 함수들. 인스턴스 하나에 접속이 하나이거나 지도가 하나다.
 
+mod designator;
 mod session;
 
 #[cfg(target_arch = "wasm32")]
 mod exports;
 
+pub use designator::Designator;
 pub use session::{Error, Session};

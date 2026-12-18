@@ -1,6 +1,7 @@
 // The staff (docs/operations.md) as the browser runs it: crates/staff-client, built to
 // WebAssembly by `make staff-wasm`. It is fed the messages of the server as they came and answers
-// in messages of staff.proto. One instance follows one connection.
+// in messages of staff.proto. One instance follows one connection, in a thread of its own. Another
+// one on the page follows nothing and only says what an order would take on (area.ts).
 
 import url from "./staff.wasm?url";
 
@@ -16,6 +17,8 @@ interface Exports {
   plan(): number;
   save(): number;
   restore(): number;
+  chart(): number;
+  designate(): number;
 }
 
 export class Staff {
@@ -57,6 +60,22 @@ export class Staff {
   restore(memory: Uint8Array) {
     this.put(memory);
     this.check(this.wasm.restore());
+  }
+
+  /** Takes the map (StaticData) that designate() is about. It needs no connection. */
+  chart(data: Uint8Array) {
+    this.put(data);
+    this.check(this.wasm.chart());
+  }
+
+  /**
+   * The Mission that an order given now would take on, or nothing where it cannot be given. The
+   * question: the player's faction, who holds each province and the level of its factory, a byte
+   * each, and then the Task.
+   */
+  designate(question: Uint8Array): Uint8Array {
+    this.put(question);
+    return this.take(this.check(this.wasm.designate()));
   }
 
   private put(bytes: Uint8Array) {

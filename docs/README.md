@@ -18,6 +18,7 @@ bin/sandtable-server --scenario generated --state-dir var/generated-v12   # 생�
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
+bin/sandtable-server --no-opponents            # 빈 진영을 상대에게 맡기지 않는 것으로 시작한다(대기실에서 바꿀 수 있다)
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
 bin/sandtable-cli --faction azure             # 터미널 클라이언트. crimson도 같은 방식
 bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
@@ -163,7 +164,7 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패를 확인한다. make build를 먼저 하고 8091·8098·8104·8111(샘플 맵), 8092·8094·8097(생성 맵), 8095·8096·8099~8101(lifeline 맵), 8102·8103·8106(대칭 맵), 8105·8107~8110·8112·8116(유럽) 포트를 비워 둔다
+npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패를 확인한다. make build를 먼저 하고 8091·8098·8104·8111(샘플 맵), 8092·8094·8097(생성 맵), 8095·8096·8099~8101(lifeline 맵), 8102·8103·8106(대칭 맵), 8105·8107~8110·8112·8116·8117(유럽) 포트를 비워 둔다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방, 예: --in-memory)와 델타 동기화를 대조
 make -C .. client-sync                         # 같은 대조(와 참모의 이어 하기)를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```
@@ -198,6 +199,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [state.md](state.md) | 상태 모델 — 정적 데이터 / 동적 상태 / 플레이어 뷰, 단위, 정규 인코딩 |
 | [rules.md](rules.md) | 게임 규칙(서버가 집행하는 것) — 이동, 전투, 후퇴, 점령, 보급, 시야, 군단, 승패 |
 | [operations.md](operations.md) | 작전과 참모 — 전선, 지역 점령, 섬멸, 예약, 야전군, 집결, 성향. 그것을 브라우저에서 사단의 이동으로 바꾸는 프로그램, 저장과 이어 하기 |
+| [opponents.md](opponents.md) | 상대 — 사람이 없는 나라를 맡는 프로그램. 방침, 언제 어디를 치고 거두는가, 방에 앉는 법 |
 | [economy.md](economy.md) | 경제 — 칸마다의 재고와 보내기, 철도, 회복, 건설, 사단 창설, 참모의 자동 보급과 자동 생산 목록. 수치와 근거, 비용 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
@@ -254,7 +256,7 @@ sandtable/
 │   │   ├── line.ts            # 줄: WebSocket, 접속·재접속, 메시지를 참모에게 먼저 보이고 참모의 명령을 바로 보낸다
 │   │   ├── store.ts           # 정적 데이터 + 현재 뷰 + 참모의 계획. 스냅샷/델타 적용 (DOM 없음)
 │   │   ├── geometry.ts        # 다각형과 경계, 프로빈스 찾기, 진행도 → 좌표, 카메라 (DOM 없음)
-│   │   ├── area.ts            # 현재 통제권 기준 작전 대상 미리보기
+│   │   ├── area.ts            # 작전 대상의 미리보기: 화면에 띄운 참모의 wasm에 지금의 전황으로 묻는다
 │   │   ├── ops.ts             # 아직 계획이나 뷰에 들지 않은 명령을 미리 얹어 보이기
 │   │   ├── staff.ts           # wasm으로 빌드한 참모를 부르는 창구
 │   │   ├── staff-worker.ts, staff-desk.ts, staff-link.ts   # 줄과 참모가 도는 스레드, 참모가 요청 하나에 하는 일, 화면 쪽의 끝
@@ -309,7 +311,7 @@ sandtable/
 1. **`proto/` 최상위 디렉토리 추가.** 요청한 4개 디렉토리 외에 하나 더 생긴다. 서버와 클라이언트가 같은 스키마를 쓰기 때문이다. (대안: `crates/proto/` 안)
 2. **시간 축척.** 1틱 = 게임 1시간. 배속 5단계 = 틱 간격 1000/500/250/100/50ms. → [tick.md §3](tick.md)
 3. **방 모델.** 구조는 다중 방이지만 1단계는 서버 시작 시 설정으로 방 1개를 만든다. → [tick.md §1](tick.md)
-4. **플레이어 = 진영 1:1, 로비와 중간 참여.** 로비에서 진영을 잡고 호스트가 시작한다. 시작한 뒤에도 빈 진영으로 들어올 수 있고, 연결이 끊긴 진영은 누구나 다시 잡을 수 있다. → [protocol.md §2](protocol.md)
+4. **플레이어 = 진영 1:1, 로비와 중간 참여.** 로비에서 진영을 잡고 호스트가 시작한다. 빈 진영은 [상대](opponents.md)가 맡는다. 호스트가 그것을 끄면 시작한 뒤에도 빈 진영으로 들어올 수 있고, 연결이 끊긴 진영은 누구나 다시 잡을 수 있다. → [protocol.md §2](protocol.md)
 5. **호스트와 권한.** 가장 먼저 들어온 참가자가 호스트. 시작과 배속은 호스트만, 일시정지는 누구나. 접속자가 0명이면 자동 일시정지. → [tick.md §3](tick.md)
 6. **진영 관계.** 서로 다른 진영은 전부 적대. → [rules.md](rules.md)
 7. **시야.** 프로빈스 통제자는 전원에게 공개하고, 사단과 전투만 안개 대상이다. 시야는 자기 통제 프로빈스 + 자기 사단 위치 + 인접 1칸. → [rules.md §7](rules.md)

@@ -156,7 +156,6 @@ const stoppedHubs = (page: Page) =>
   });
 
 const FULL: [number, number, number] = [0xe2, 0x57, 0x1e];
-const CARRYING: [number, number, number] = [0x2b, 0x6b, 0x4c];
 const CUT: [number, number, number] = [0xa3, 0x26, 0x2b];
 
 const stockOf = (page: Page, key: string) =>

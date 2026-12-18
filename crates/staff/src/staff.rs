@@ -241,7 +241,7 @@ impl Staff {
     }
 
     /// 마지막 뷰까지 따라간 계획. 다음 틱에 할 일은 아직 정하지 않은 것이다. 서버가 작전을 돌린 판과
-    /// 틱의 끝에서 견주는 검사가 쓴다.
+    /// 틱의 끝에서 견주는 검사와, 지시하기 전에 계획을 읽는 상대의 방침이 쓴다. 방금 고친 계획까지 들어 있다.
     pub fn observed(&self) -> (&[Army], &[Division]) {
         (&self.desk.armies, &self.desk.divisions)
     }

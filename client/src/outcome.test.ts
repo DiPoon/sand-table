@@ -11,6 +11,8 @@ const status = (output: number[], winner: number | null, fell: number[] = []): S
   tick: 10,
   hostFaction: 1,
   players: [],
+  fillWithOpponents: false,
+  opponents: [],
   defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 })),
   result: winner === null ? undefined : { winner, factions: output.map((n, i) => ({ factionId: i + 1, output: n, lost: 0 })) },
 });

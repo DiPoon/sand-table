@@ -262,6 +262,8 @@ fn play(dir: &Path) -> (Room, Player) {
     let world = data::load(&data, "sample").unwrap();
     let map = Map::of(&world);
     let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world.clone(),
         seed: 5,
@@ -367,6 +369,8 @@ fn messages_out_of_order_are_errors() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world.clone(),
         seed: 5,

@@ -150,6 +150,8 @@ pub(crate) struct Country {
     /// 시나리오에서 이 나라를 가리키는 열쇠. 지도의 이름과 같은 글자만 쓴다([`valid_name`]).
     pub id: String,
     pub name: String,
+    /// 사람이 없을 때 상대가 이 나라를 이끄는 방침.
+    pub policy: data::Policy,
     /// 이 나라가 가진 땅: 나라의 부호(`POL`)나 행정구역의 부호(`RU-KGD`). 행정구역이 먼저다.
     pub land: Vec<String>,
     /// 중심 도시. 철도가 여기서 뻗고, 허브가 가장 크다. `factories`에 있어야 한다.

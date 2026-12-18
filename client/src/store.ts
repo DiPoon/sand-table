@@ -28,6 +28,7 @@ import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
   type TaskKind, Wait,
 } from "./gen/sandtable/v1/staff_pb";
+import { Designator, missionFrom } from "./area";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -477,6 +478,10 @@ export interface Status {
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
+  /** In the lobby: opponents take the factions nobody holds at the start. */
+  fillWithOpponents: boolean;
+  /** Factions an opponent leads, once the match has started. Never in `players`. */
+  opponents: number[];
   /** Factions out of the match. */
   defeats: Defeat[];
   /** Only once the match has ended. */
@@ -628,14 +633,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     ending: a.ending,
     orderIds: [...a.orderIds],
     lastOrderId: a.lastOrderId,
-    queue: a.queue.map((m) => ({
-      kind: m.kind,
-      targets: [...m.targets],
-      territory: [...m.territory],
-      borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
-      nations: [...m.nations],
-      everyone: m.everyone,
-    })),
+    queue: a.queue.map(missionFrom),
     running: a.running,
     wait: a.wait,
   };
@@ -649,6 +647,8 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
+    fillWithOpponents: s.fillWithOpponents,
+    opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,
@@ -688,6 +688,8 @@ export class Store {
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
+  /** Says what an order would take on. */
+  readonly designator = new Designator();
   /** Outstanding inputs are for the preview only. The armies above are always the staff's last plan. */
   readonly plans = new Plans(this);
   /** Construction and new divisions, with the orders outstanding. */
@@ -738,7 +740,10 @@ export class Store {
     if (!w.static) throw new Error("Welcome without static data");
     // Keep the object when the data is the same so that derived geometry survives a reconnect.
     const next = new StaticInfo(w.static);
-    if (!this.static || this.static.dataHash !== next.dataHash) this.static = next;
+    if (!this.static || this.static.dataHash !== next.dataHash) {
+      this.static = next;
+      this.designator.setMap(w.static);
+    }
     this.factionId = w.factionId;
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
@@ -875,6 +880,11 @@ export class Store {
     this.emit("status");
   }
 
+  /** The mission of an order given now, null where it cannot be given, undefined when that is not known ({@link Designator}). */
+  designate(task: Task): Mission | null | undefined {
+    return this.designator.designate(this.provinces, this.factionId, task);
+  }
+
   division(id: number): Division | undefined {
     const i = search(this.divisions, id);
     return i >= 0 ? this.divisions[i] : undefined;
@@ -897,17 +907,6 @@ export class Store {
   /** Own divisions of an army that are still alive. */
   armyDivisions(id: number): Division[] {
     return this.divisions.filter((d) => d.own && d.army === id);
-  }
-
-  /**
-   * Whether a province is a contact province of a faction: the faction holds
-   * it, and a passable neighbour is not the faction's (docs/operations-plan.md
-   * section 5.1). Control is public, so this needs nothing hidden.
-   */
-  isContact(faction: number, province: number): boolean {
-    const st = this.static;
-    if (!st || this.provinces[province]?.controller !== faction) return false;
-    return st.neighbours[province].some((n) => st.passable(n) && this.provinces[n]?.controller !== faction);
   }
 
   /**

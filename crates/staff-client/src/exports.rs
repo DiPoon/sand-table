@@ -13,12 +13,14 @@
 use std::cell::RefCell;
 use std::fmt::Display;
 
-use crate::Session;
+use crate::{Designator, Session};
 
 /// 인스턴스 하나의 상태.
 #[derive(Default)]
 struct Instance {
     session: Session,
+    /// 화면의 미리보기를 위한 인스턴스에만 있다.
+    designator: Option<Designator>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -116,5 +118,33 @@ pub extern "C" fn restore() -> i32 {
     with(|i| match i.session.restore(&i.input) {
         Ok(()) => 0,
         Err(error) => i.fail(error),
+    })
+}
+
+/// 대상을 정할 지도(`StaticData`)를 넣는다. 성공하면 0이다. 접속과 상관없다.
+#[unsafe(no_mangle)]
+pub extern "C" fn chart() -> i32 {
+    with(|i| match Designator::new(&i.input) {
+        Ok(designator) => {
+            i.designator = Some(designator);
+            0
+        }
+        Err(error) => i.fail(error),
+    })
+}
+
+/// 지금의 전황에서 작전의 대상을 정한다([`Designator::designate`]). `Mission`을 내고 길이를 돌려준다.
+/// 맡길 수 없는 곳이면 0이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn designate() -> i32 {
+    with(|i| {
+        let Some(designator) = &i.designator else {
+            return i.fail("no map yet");
+        };
+        match designator.designate(&i.input) {
+            // 지도의 칸과 변의 수에 묶인 크기라 넘지 않는다.
+            Ok(mission) => i32::try_from(i.answer(mission)).unwrap_or(i32::MAX),
+            Err(error) => i.fail(error),
+        }
     })
 }

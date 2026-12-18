@@ -10,6 +10,8 @@
 
 use serde::Deserialize;
 
+use crate::Policy;
+
 /// 적지 않은 키와 빈 문자열(`army: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
 pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
     key.as_deref().filter(|k| !k.is_empty())
@@ -239,6 +241,8 @@ pub(crate) struct ArmyFile {
 pub(crate) struct FactionFile {
     pub id: String,
     pub name: String,
+    /// 상대가 맡을 때의 방침. 적지 않으면 치는 나라다.
+    pub policy: Policy,
     /// 처음에 통제하는 프로빈스.
     pub provinces: Vec<String>,
 }
