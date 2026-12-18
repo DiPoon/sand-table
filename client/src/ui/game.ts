@@ -55,6 +55,13 @@ const ROOM = 80; // px across a province where a division is looked for, so that
 
 const SLIP = 6; // px a press with a building tool may move and still be a click
 
+/**
+ * A drawing that keeps the page longer than this, painting included, is followed by as long a rest
+ * while the match runs. Shorter ones follow one another at once: with drawings of 20 ms in a row,
+ * as when the map is dragged, the answers of the staff still come within a tick of 50 ms.
+ */
+const REST_FROM_MS = 25;
+
 export class Game {
   readonly store = new Store();
   readonly cam = new Camera();
@@ -137,9 +144,9 @@ export class Game {
   private recalled: number[] = [];
   private frame = 0;
   /**
-   * A drawing waits for this to start: after a slow one, the page is left free as long again, so
-   * that the answers of the staff and the player's clicks get through before the next. Where
-   * drawing is quick, the next frame comes later than this anyway.
+   * A drawing waits for this to start: after a slow one while the match runs, the page is left free
+   * as long again, so that the answers of the staff and the player's clicks get through before the
+   * next (`REST_FROM_MS`).
    */
   private calm = 0;
   /** The wait for `calm`, before the frame is asked for. */
@@ -1395,11 +1402,17 @@ export class Game {
     });
   }
 
-  /** The page is free again after a drawing: it rests as long as the drawing took, and then draws what changed meanwhile. */
+  /**
+   * The page is free again after a drawing. After a slow one while the match runs, it rests as long
+   * as the drawing took. Then it draws what changed meanwhile.
+   */
   private freed() {
     const end = performance.now();
-    note(this.session.measured.draws, end - this.drawnAt);
-    this.calm = end + (end - this.drawnAt);
+    const busy = end - this.drawnAt;
+    note(this.session.measured.draws, busy);
+    // While paused no view comes, and there is nothing for the staff to answer.
+    const running = this.store.status ? !this.store.status.paused : false;
+    this.calm = busy > REST_FROM_MS && running ? end + busy : 0;
     this.drawnAt = 0;
     if (!this.again) return;
     this.again = false;
