@@ -1,7 +1,8 @@
 // Products in the browser (docs/economy.md), the scenes of issue #37 on the
 // lifeline map, where each side lives off one railway: they pile up where they
-// are made and the staff sends them to the hubs and on to the front; a long
-// attack drains the front and the railway fills up; a battle on the railway
+// are made and the staff sends them to the hubs and on to the front, as much as
+// the railway carries; an attack outruns the railways, and the hub behind it keeps
+// what the last way is too narrow for; a battle on the railway
 // sends them round; nothing gets into a province where there is a battle, and
 // it changes hands with its stock; a division cut off recovers no strength and
 // loses nothing; and the panel says why a division goes without. Screenshots
@@ -212,7 +213,7 @@ test.use({ viewport: { width: 1280, height: 760 } });
 test.describe("stocks and railways", () => {
   test.use({ baseURL: "http://127.0.0.1:8095" });
 
-  test("products gather and show on the map; a long attack drains the front and fills the railway", async ({ context }) => {
+  test("products gather and show on the map; an attack outruns the railways", async ({ context }) => {
     const { a, b } = await start(context);
 
     await test.step("a division's panel shows its type, and nothing is amiss", async () => {
@@ -251,9 +252,12 @@ test.describe("stocks and railways", () => {
       expect(texts).toContain(await a.locator(".panel .stock").locator("xpath=preceding-sibling::*").textContent());
       expect(texts.filter((text) => /\/ 2,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
       expect(texts).toContain("10"); // the level of the factories
-      const shows = await Promise.all([CARRYING, FULL].map((color) => railShows(a, "c02", "c03", color)));
-      expect(Math.max(...shows)).toBeGreaterThan(20); // something goes along it
       await shot(a, "1-stocks");
+      // The front is being filled, and the railway carries all it can.
+      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(20);
+      await openProvince(a, "c02");
+      await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
+      await shot(a, "1-full-railway");
       // The other side sees that the hub is there, and nothing of what it holds.
       expect(await stockOf(b, "c01")).toBeUndefined();
       await openProvince(b, "c01");
@@ -261,11 +265,13 @@ test.describe("stocks and railways", () => {
       await expect(row(b, "재고")).toHaveCount(0);
     });
 
-    await test.step("a long attack drains the hub on the front; the railway is full and named as the reason", async () => {
+    await test.step("the attack goes on past the railways: the last way is too narrow, and named as the reason", async () => {
       await send(a, ["1st Infantry", "1st Breakthrough", "1st Armored"], "a08");
       await send(a, ["2nd Infantry", "3rd Infantry", "2nd Armored", "3rd Armored"], "b08");
-      await runUntil(a, b, "the hub on the front runs dry",
-        `at("b07").own.stock < 100 && s.railState(rail("c01", "c02")) === "full" && s.divisions.some((d) => d.own && d.lack === ${Lack.NARROW})`);
+      await runUntil(a, b, "the divisions in the land they took go short",
+        `at("b08").controller === s.factionId && at("b08").own.stock < 100 && s.divisions.some((d) => d.own && d.lack === ${Lack.NARROW})`);
+      // It is not that there is nothing: the hub one province behind them is far from empty.
+      expect(await stockOf(a, "b07")).toBeGreaterThan(1000);
       await select(a, await shortBy(a, b, Lack.NARROW));
       await expect(a.locator(".panel .status-line", { hasText: "오는 길이 좁아" })).toHaveCount(1);
       // Red only once it is worn: a scratch heals by itself when products come again.
@@ -275,11 +281,7 @@ test.describe("stocks and railways", () => {
         return [d.strength, g.store.static!.unitTypes[d.type].maxStrength];
       });
       await expect(a.locator(".panel .shortage")).toHaveCount(strength < 0.9 * most ? 1 : 0);
-      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(20);
-      await shot(a, "2-drained-front");
-      await openProvince(a, "c02");
-      await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
-      await shot(a, "2-full-railway");
+      await shot(a, "2-past-the-railways");
     });
   });
 });

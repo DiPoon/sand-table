@@ -4,7 +4,7 @@
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
 //! 다른 형식으로 쓴 것은 읽지 않는다. 게임의 규칙이나 데이터가 바뀌면 데이터 해시가 달라져, 옛 저장은 어차피
-//! 지금 하는 판의 것일 수 없다. 5까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
+//! 지금 하는 판의 것일 수 없다. 6까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -28,7 +28,7 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
