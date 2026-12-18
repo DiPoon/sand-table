@@ -19,7 +19,10 @@ pub fn sync_dir(dir: &Path) -> Result<(), PersistError> {
     }
     File::open(dir)
         .and_then(|dir| dir.sync_all())
-        .map_err(|e| PersistError::io(dir, e))
+        .map_err(|source| PersistError::SyncDir {
+            dir: dir.to_path_buf(),
+            source,
+        })
 }
 
 /// `path`가 든 디렉토리를 내린다([`sync_dir`]).

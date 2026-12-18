@@ -4,7 +4,8 @@
 //! 이 파일의 함수는 디스크를 기다린다(쓰기, `fsync`). 방의 루프는 이것들을
 //! `tokio::task::block_in_place` 안에서 부른다. 이유는 `room_loop` 모듈의 주석에 있다.
 
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
@@ -241,13 +242,19 @@ impl Storage {
     }
 
     /// 판을 가리키는 이름. 판의 디렉토리에 한 번 적어 두므로, 서버를 껐다 켜도 같은 판이면 같다.
-    /// 아직 없으면 `fresh`로 정한다.
+    /// 아직 없으면 `fresh`로 정하고, 그 내용과 이름이 디스크에 닿은 뒤에 돌아온다.
     pub fn match_key(&self, fresh: String) -> Result<String, PersistError> {
         let path = self.dir.join(KEY_FILE);
         if exists(&path)? {
             return std::fs::read_to_string(&path).map_err(io(&path));
         }
-        std::fs::write(&path, &fresh).map_err(io(&path))?;
+        File::create(&path)
+            .and_then(|mut file| {
+                file.write_all(fresh.as_bytes())?;
+                file.sync_all()
+            })
+            .map_err(io(&path))?;
+        sync_dir(&self.dir)?;
         Ok(fresh)
     }
 

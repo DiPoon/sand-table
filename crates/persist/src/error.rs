@@ -17,6 +17,19 @@ pub enum PersistError {
         source: io::Error,
     },
 
+    /// 디렉토리의 항목(새 파일, 바뀐 이름)을 디스크에 내리지 못했다(persistence.md §3의 "내구성").
+    #[error(
+        "{dir}: cannot sync this directory to disk, so a power cut could lose the files just made \
+         in it: {source}. If its file system cannot sync directories, keep the match records on \
+         another disk"
+    )]
+    SyncDir {
+        /// 디렉토리.
+        dir: PathBuf,
+        /// 운영체제가 알린 오류.
+        source: io::Error,
+    },
+
     /// 명령 로그의 매직이 맞지 않는다.
     #[error("{0}: not a command log")]
     NotALog(PathBuf),

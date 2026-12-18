@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use server::storage::OpenError;
+use server::storage::{OpenError, Storage};
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
     Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
@@ -809,7 +809,7 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     };
     let failed_at = |error: &persist::PersistError, dir: &Path| {
         assert!(
-            matches!(error, persist::PersistError::Io { path, .. } if path == dir),
+            matches!(error, persist::PersistError::SyncDir { dir: at, .. } if at == dir),
             "{error}"
         );
     };
@@ -853,6 +853,25 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
         Some(OpenError::Persist(error)) => failed_at(&error, home.path()),
         other => panic!("{other:?}"),
     }
+
+    // 판의 이름을 적은 파일도 그렇다.
+    let fresh = home.path().join("k");
+    let world = data::load(&data, "sample").unwrap();
+    let header = persist::Header {
+        sim_version: sim::SIM_VERSION,
+        match_id: "k".into(),
+        scenario: world.scenario.clone(),
+        seed: 1,
+        data_hash: world.data_hash(),
+    };
+    let mut engine = sim::Engine::new(world);
+    let (storage, state, _) = Storage::open(&fresh, header, &mut engine, 2, 4).unwrap();
+    readable(&fresh, false);
+    let error = storage.match_key("key".into()).unwrap_err();
+    readable(&fresh, true);
+    failed_at(&error, &fresh);
+    assert_eq!(storage.match_key("other".into()).unwrap(), "key");
+    storage.shutdown(&state).unwrap();
 }
 
 /// 방 `dir`의 헤더를 `change`로 고쳐 쓴, 레코드가 없는 새 로그의 바이트.

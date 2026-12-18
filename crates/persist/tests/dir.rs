@@ -32,12 +32,15 @@ fn unreadable<T>(dir: &Path, act: impl FnOnce() -> T) -> T {
     result
 }
 
-/// 오류가 `dir`을 다루다 난 것인가.
-fn failed_at<T: std::fmt::Debug>(result: Result<T, PersistError>, dir: &Path) {
+/// `dir`을 내리다 실패했는가. 무엇을 하다 그랬고 무엇을 하면 되는지도 적혀 있다.
+fn failed_at<T: std::fmt::Debug>(result: Result<T, PersistError>, at: &Path) {
     assert!(
-        matches!(&result, Err(PersistError::Io { path, .. }) if path == dir),
+        matches!(&result, Err(PersistError::SyncDir { dir, .. }) if dir == at),
         "{result:?}"
     );
+    let said = result.unwrap_err().to_string();
+    assert!(said.starts_with(&format!("{}: cannot sync this directory", at.display())));
+    assert!(said.ends_with("keep the match records on another disk"));
 }
 
 #[test]

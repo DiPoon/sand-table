@@ -217,6 +217,7 @@ fn no_std_crates_do_not_bring_std_back() {
             continue;
         };
         let root = TokenStream::from_str(&root).unwrap();
+        // `#![cfg_attr(…, no_std)]`로 적은 크레이트는 세지 못한다. 지금은 그런 크레이트가 없다.
         if lines_with(root, "# ! [no_std]").is_empty() {
             continue;
         }
