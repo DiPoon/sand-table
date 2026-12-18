@@ -349,6 +349,29 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
     }
 }
 
+/// 상대의 스레드가 도는 파일에는 판의 상태를 가리키는 이름이 없다. 방이 건네는 값(`Sight`)은 상태를 쥐고
+/// 있지만 제 파일에 있어 거기서는 읽히지 않는다(비공개는 모듈 단위다). 그 값을 이 파일로 옮기거나 상태를
+/// 다른 길로 들여오면 여기서 걸린다.
+#[test]
+fn the_seat_of_an_opponent_never_names_the_state() {
+    const HIDDEN: [&str; 9] = [
+        "State",
+        "state",
+        "Engine",
+        "engine",
+        "ProvinceState",
+        "FactionState",
+        "initial_divisions",
+        "initial_stock",
+        "armies",
+    ];
+    let file = crates_dir().join("server/src/seat.rs");
+    let found = forbidden(&file, &fs::read_to_string(&file).unwrap(), &HIDDEN);
+    assert!(found.is_empty(), "{}: {found:?}", file.display());
+    let sight = fs::read_to_string(crates_dir().join("server/src/sight.rs")).unwrap();
+    assert!(sight.contains("pub struct Sight"));
+}
+
 /// 서버가 도는 코드에는 길 찾기와 작전이 없다: 칸 목록을 받아 걷게 할 뿐이고, 계획은 참모의 일이다
 /// (operations.md). 길 찾기에는 싼 곳부터 꺼내는 큐가 있어야 하고, 작전에는 그 이름이 있다.
 /// 시험 도구(`testkit`)는 서버의 빌드에 들어가지 않으므로 보지 않는다.

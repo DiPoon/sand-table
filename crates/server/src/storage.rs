@@ -261,7 +261,7 @@ impl Storage {
         Ok(fresh)
     }
 
-    /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전에 부른다: 서버를 껐다 켰을 때 사람의 나라와
+    /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전과, 상대가 맡던 나라를 비워 둘 때 부른다: 서버를 껐다 켰을 때 사람의 나라와
     /// 가리는 데 쓴다. 판의 상태와 리플레이에는 쓰지 않는다.
     pub fn save_opponents(&self, keys: &[&str]) -> Result<(), PersistError> {
         let path = self.dir.join(OPPONENTS_FILE);

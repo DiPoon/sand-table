@@ -151,6 +151,12 @@ impl General {
         let Goal::Nation(target) = offensive.goal else {
             return false;
         };
+        self.pressed(target, won)
+    }
+
+    /// `target`을 치기에는 제 땅을 너무 빼앗기고 있는가. `won`은 그 나라에게서 얻은 칸이다. 공세를 고를 때와
+    /// 거둘 때 같은 것을 묻는다: 다르면 걸자마자 거둘 공세를 되풀이해 건다.
+    fn pressed(&self, target: FactionId, won: usize) -> bool {
         let by_target = self.losses.iter().filter(|l| l.by == Some(target)).count();
         let by_others = self.losses.len() - by_target;
         by_others >= tuning::ALARM_LOSSES || (by_target >= tuning::ALARM_LOSSES && by_target > won)
@@ -236,6 +242,9 @@ impl General {
             return None;
         }
         if let Some((target, last)) = self.target {
+            if self.pressed(target, 0) {
+                return None;
+            }
             if let Some(plan) = offensive::against(ground, corps, target) {
                 return Some(plan);
             }
@@ -250,6 +259,7 @@ impl General {
         });
         others
             .filter(|&n| !self.shunned.iter().any(|&(shunned, _)| shunned == n))
+            .filter(|&n| !self.pressed(n, 0))
             .filter_map(|nation| offensive::against(ground, corps, nation))
             .reduce(|a, b| if b.worth > a.worth { b } else { a })
     }

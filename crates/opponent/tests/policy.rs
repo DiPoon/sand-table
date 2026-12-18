@@ -1124,3 +1124,19 @@ fn a_vast_land_is_not_taken_on_all_at_once() {
     let (id, _) = game.offensive(1).unwrap().corps[0];
     assert!(matches!(task_of(&game, id), Mission::Occupy(_)));
 }
+
+/// 침공을 받는데 되찾을 힘이 없는 나라는 치러 나서지 않는다. 걸자마자 거둘 공세를 되풀이하지 않는다.
+#[test]
+fn a_nation_losing_land_it_cannot_retake_starts_no_offensive() {
+    let mut game = Match::new(strips([0, 24, 0]), &[None, ATTACK, None]);
+    game.run(20);
+    // 서쪽 세로줄에 강한 적이 들어선다. 동쪽에는 아무도 없다.
+    seize(&mut game, 5..6, 0, 4);
+    let lost = game.state.tick;
+    while game.state.tick < lost + tuning::ALARM_WINDOW {
+        game.tick();
+        assert_eq!(game.offensive(1), None, "틱 {}", game.state.tick);
+    }
+    // 더 빼앗기지 않으면 다시 나선다.
+    game.until_offensive(1, 3 * tuning::JUDGE_EVERY);
+}

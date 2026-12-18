@@ -107,7 +107,7 @@ impl Seats {
     /// 빈 자리를 채우고, 모두에게 온 것을 보이고, 낸 명령을 방에 넣는다. 명령의 수를 돌려준다.
     fn play(&mut self, room: &mut Room) -> usize {
         for (f, policy) in room.vacant_seats() {
-            let seat = Seat::new(room, f, policy);
+            let seat = Seat::new(room.world(), f, policy);
             let (line, news) = mpsc::channel(SEAT_CAPACITY);
             self.0.push((room.seat(f, line), news, seat));
         }
@@ -331,9 +331,12 @@ fn a_match_without_the_list_of_opponents_has_none() {
 /// 상대의 스레드가 죽으면 자리를 비워 다시 앉힌다. 거듭 죽으면 비워 두고 판은 이어 간다.
 #[test]
 fn a_seat_that_dies_is_filled_again_up_to_a_limit() {
-    let mut room = Room::open(config(world("sample"), None)).unwrap();
-    let a = Person::join(&mut room, 1, "azure");
+    let dir = tempfile::tempdir().unwrap();
+    let at = || Some(dir.path().to_path_buf());
+    let mut room = Room::open(config(world("sample"), at())).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
     start(&mut room, &a);
+    assert_eq!(a.status().opponents, [faction(CRIMSON)]);
     let mut seated = 0;
     for _ in 0..30 {
         if let [(f, _)] = room.vacant_seats()[..] {
@@ -347,6 +350,16 @@ fn a_seat_that_dies_is_filled_again_up_to_a_limit() {
     }
     assert_eq!(seated, 10);
     assert!(room.is_running());
+    // 이제 상대가 맡은 나라가 아니다: 그렇게 보이지 않고, 사람이 들어갈 수 있다. 껐다 켜도 그렇다.
+    assert!(a.status().opponents.is_empty());
+    assert!(!room.info().borrow().factions[1].opponent);
+    let mut b = Person::join(&mut room, 2, "crimson");
+    assert_eq!(b.errors(), []);
+    room.shutdown().unwrap();
+    drop(room);
+    let room = Room::open(config(world("sample"), at())).unwrap();
+    assert!(!room.info().borrow().factions[1].opponent);
+    assert_eq!(room.vacant_seats(), []);
 }
 
 /// 새 판의 대기실에는 상대가 없고, 고른 것은 남는다. 시작하면 다시 빈 나라를 맡는다.

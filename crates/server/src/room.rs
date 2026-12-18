@@ -21,7 +21,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use view::{Delta, View};
 
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
-use crate::seat::{News, Sight};
+use crate::seat::News;
+use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
 /// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다.
@@ -156,7 +157,8 @@ pub struct FactionSlot {
     pub opponent: bool,
 }
 
-/// 자리를 다시 채우는 한도. 상대의 스레드가 거듭 죽는 것은 버그라, 끝없이 되풀이하지 않고 비워 둔다.
+/// 한 나라에 상대를 앉히는 한도. 상대의 스레드가 거듭 죽는 것은 버그라, 끝없이 되풀이하지 않고 그 나라를
+/// 상대가 맡지 않는 빈 나라로 되돌린다.
 const MOST_SEATINGS: u32 = 10;
 
 /// 진영을 잡은 참가자 하나. 사람이다.
@@ -222,7 +224,8 @@ pub struct Room {
     policies: Vec<Policy>,
     /// 시작할 때 빈 진영을 상대가 맡는가.
     fill: bool,
-    /// 진영마다 상대가 맡았는가. 시작할 때 정해지고 그 판이 끝날 때까지 그대로다.
+    /// 진영마다 상대가 맡았는가. 시작할 때 정해지고 그 판이 끝날 때까지 그대로다. 앉힌 상대가 거듭 죽은
+    /// 나라([`MOST_SEATINGS`])만 빠진다.
     led: Vec<bool>,
     /// 진영마다 앉아 있는 상대. 사람의 자리([`Room::players`])와 따로다: 호스트도, 참가자의 목록도, 판을
     /// 멈출지도 여기를 보지 않는다.
@@ -414,10 +417,7 @@ impl Room {
                 .unzip();
         if let Some(storage) = &mut self.storage {
             if self.state.tick == 0 {
-                let factions = self.engine.world().factions.iter().zip(&self.led);
-                let led = factions.filter(|&(_, &led)| led);
-                let keys: Vec<_> = led.map(|(f, _)| f.key.as_str()).collect();
-                storage.save_opponents(&keys)?;
+                storage.save_opponents(&led_keys(self.engine.world(), &self.led))?;
             }
             storage.before_step(self.state.tick + 1, &commands)?;
         }
@@ -465,6 +465,7 @@ impl Room {
         let synced = Instant::now();
         self.send_deltas(&result.deaths);
         self.show_opponents();
+        self.give_up_seats()?;
         self.record_timing(started, stepped, synced);
         Ok(())
     }
@@ -505,6 +506,31 @@ impl Room {
                 *seat = None;
             }
         }
+    }
+
+    /// 상대가 거듭 죽어 더 앉히지 않는 나라는 상대가 맡은 것이 아니다. 아무도 움직이지 않는 나라를 상대가 맡고
+    /// 있다고 보이지 않게 하고, 사람이 들어올 수 있게 한다. 껐다 켜도 그렇다.
+    fn give_up_seats(&mut self) -> Result<(), PersistError> {
+        for index in 0..self.led.len() {
+            let spent = self.seatings[index] >= MOST_SEATINGS;
+            if !(self.led[index] && spent && self.seats[index].is_none()) {
+                continue;
+            }
+            if self.state.factions[index].defeat.is_some() || self.phase != Phase::Running {
+                continue; // 죽은 것이 아니라 할 일이 없어 비운 자리다
+            }
+            tracing::error!(
+                faction = %self.engine.world().factions[index].name,
+                seatings = self.seatings[index],
+                "gave the faction up: its opponents keep stopping, and it stays empty"
+            );
+            self.led[index] = false;
+            self.status_dirty = true;
+            if let Some(storage) = &self.storage {
+                storage.save_opponents(&led_keys(self.engine.world(), &self.led))?;
+            }
+        }
+        Ok(())
     }
 
     fn record_timing(&mut self, started: Instant, stepped: Instant, synced: Instant) {
@@ -830,9 +856,7 @@ impl Room {
         }
         let vacant = |f: &FactionId| {
             let index = f.index();
-            self.seats[index].is_none()
-                && self.state.factions[index].defeat.is_none()
-                && self.seatings[index] < MOST_SEATINGS
+            self.seats[index].is_none() && self.state.factions[index].defeat.is_none()
         };
         let seats = self.opponents().filter(vacant);
         seats.map(|f| (f, self.policies[f.index()])).collect()
@@ -1076,6 +1100,13 @@ impl Room {
         };
         self.send_to_client(client, message);
     }
+}
+
+/// 상대가 맡은 진영의 키. 번호 순이다.
+fn led_keys<'a>(world: &'a World, led: &[bool]) -> Vec<&'a str> {
+    let factions = world.factions.iter().zip(led);
+    let led = factions.filter(|&(_, &led)| led);
+    led.map(|(f, _)| f.key.as_str()).collect()
 }
 
 /// 세션 토큰: 운영체제의 난수 16바이트를 16진수로.

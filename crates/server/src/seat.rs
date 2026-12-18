@@ -4,17 +4,20 @@
 //! 스레드가 따로라 여러 코어에서 함께 돌고, 방은 어느 상대의 계산도 기다리지 않는다. 늦은 명령은 다음 틱에
 //! 들거나, 그사이 사단이 한 칸을 걸었으면 거부된다. 사람과 같다.
 //!
+//! 판의 상태는 이 파일에 오지 않는다. 방이 건네는 [`Sight`]에서 꺼낼 수 있는 것은 제 나라의 뷰뿐이고, 상태를
+//! 가리키는 이름이 이 파일에 없다는 것은 `crates/sim/tests/source_rules.rs`가 본다.
+//!
 //! [`Seat`]는 스레드도 채널도 모른다. 뷰를 받아 명령을 낸다. 그래서 테스트가 바로 부를 수 있다.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use opponent::{Opponent, Policy};
-use sim::{FactionId, Order, State, World};
+use sim::{FactionId, Order, World};
 use tokio::sync::mpsc;
 use view::View;
 
 use crate::room::{ClientId, Event, Room};
+use crate::sight::Sight;
 
 /// 자리로 가는 통로의 크기. 계산이 이만큼의 틱보다 늦으면 사이의 틱을 건너뛰어 본다.
 pub const SEAT_CAPACITY: usize = 64;
@@ -28,40 +31,6 @@ pub enum News {
     Refused(u32),
 }
 
-/// 한 틱의 판을 한 나라의 눈으로 본 것. 꺼낼 수 있는 것은 그 나라의 뷰뿐이고, 사람에게 보내는 것과 같은
-/// 함수([`View::build`])로 만든다.
-///
-/// 뷰 대신 이것을 보내는 까닭은 시간이다. 큰 지도에서 나라 아홉의 뷰를 방이 만들면 틱이 몇 ms 길어진다.
-/// 상태를 한 번 복제하는 것은 0.1ms가 안 되고, 뷰는 자리마다 제 스레드에서 만든다. 상태는 밖에서 꺼낼 수
-/// 없다.
-pub struct Sight {
-    world: Arc<World>,
-    state: Arc<State>,
-    faction: FactionId,
-}
-
-impl Sight {
-    pub(crate) fn new(world: Arc<World>, state: Arc<State>, faction: FactionId) -> Self {
-        Self {
-            world,
-            state,
-            faction,
-        }
-    }
-
-    /// 그 나라에게 보이는 것.
-    pub fn view(&self) -> View {
-        View::build(&self.world, &self.state, self.faction)
-    }
-}
-
-impl std::fmt::Debug for Sight {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { state, faction, .. } = self;
-        write!(f, "Sight({faction:?}, tick {})", state.tick)
-    }
-}
-
 /// 나라 하나의 자리.
 pub struct Seat {
     opponent: Opponent,
@@ -73,9 +42,9 @@ pub struct Seat {
 
 impl Seat {
     /// 자리에 앉을 준비를 한다. 세계에서 공개된 것만 옮긴다.
-    pub fn new(room: &Room, faction: FactionId, policy: Policy) -> Self {
+    pub fn new(world: &World, faction: FactionId, policy: Policy) -> Self {
         Self {
-            opponent: Opponent::of(room.world(), faction, policy),
+            opponent: Opponent::of(world, faction, policy),
             tick: 0,
             seq: 0,
             works: BTreeMap::new(),
@@ -116,7 +85,7 @@ impl Seat {
 /// `inbox`는 약한 통로다: 상대만 남은 방이 자기 자신 때문에 살아 있지 않게 한다.
 pub(crate) fn fill(room: &mut Room, inbox: &mpsc::WeakSender<Event>) {
     for (faction, policy) in room.vacant_seats() {
-        let seat = Seat::new(room, faction, policy);
+        let seat = Seat::new(room.world(), faction, policy);
         let (line, news) = mpsc::channel(SEAT_CAPACITY);
         let client = room.seat(faction, line);
         let inbox = inbox.clone();
