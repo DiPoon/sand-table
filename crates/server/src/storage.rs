@@ -11,8 +11,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, write_snapshot,
+    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot, create_dir,
+    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, sync_parent, write_snapshot,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -403,26 +403,29 @@ fn beside(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// 디렉토리를 옮긴다. 윈도우에서는 백신이나 탐색기가 방금 쓴 파일을 잠깐 열고 있으면 옮기지
-/// 못하므로, 1초 동안 다시 해 본다.
+/// 못하므로, 1초 동안 다시 해 본다. 바뀐 이름이 디스크에 닿은 뒤에 돌아온다.
 fn rename(from: &Path, to: &Path) -> Result<(), PersistError> {
     let mut tries = 10;
     loop {
         match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
+            Ok(()) => break,
             Err(_) if tries > 0 => tries -= 1,
             Err(e) => return Err(io(from)(e)),
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    // 다른 디렉토리로 옮겼으면 양쪽 모두 바뀌었다. 새 자리를 먼저 내려, 그 사이에 꺼져도 어느 한쪽에는
+    // 이름이 남게 한다.
+    sync_parent(to)?;
+    if from.parent() != to.parent() {
+        sync_parent(from)?;
+    }
+    Ok(())
 }
 
 /// 정말 없을 때만 거짓이다. `Path::exists`는 권한 같은 오류도 "없음"으로 본다.
 fn exists(path: &Path) -> Result<bool, PersistError> {
     path.try_exists().map_err(io(path))
-}
-
-fn create_dir(path: &Path) -> Result<(), PersistError> {
-    std::fs::create_dir_all(path).map_err(io(path))
 }
 
 /// 입출력 오류에 어느 파일인지를 붙인다.

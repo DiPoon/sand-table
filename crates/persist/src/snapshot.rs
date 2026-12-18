@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use sim::{Decoder, Encoder, Hash, State, World};
 
+use crate::dir::{create_dir, sync_dir};
 use crate::error::PersistError;
 use crate::frame;
 use crate::log::Header;
@@ -75,9 +76,9 @@ fn file_name(tick: u64) -> String {
 }
 
 /// 스냅샷을 쓴다. 쓰다 만 파일이 남지 않게 임시 파일에 쓰고 `fsync`한 뒤 이름을 바꾼다.
-/// 그다음 가장 새 `keep`개만 남기고 지운다.
+/// 바꾼 이름이 디스크에 닿은 다음에 가장 새 `keep`개만 남기고 지운다.
 pub fn write_snapshot(dir: &Path, snapshot: &Snapshot, keep: usize) -> Result<(), PersistError> {
-    fs::create_dir_all(dir).map_err(|e| PersistError::io(dir, e))?;
+    create_dir(dir)?;
     let mut bytes = MAGIC.to_vec();
     frame::append(&mut bytes, &snapshot.encode());
 
@@ -89,6 +90,7 @@ pub fn write_snapshot(dir: &Path, snapshot: &Snapshot, keep: usize) -> Result<()
         let _ = fs::remove_file(&temporary);
         return Err(PersistError::io(&path, e));
     }
+    sync_dir(dir)?;
 
     let files = snapshot_files(dir);
     for old in files.iter().take(files.len().saturating_sub(keep)) {

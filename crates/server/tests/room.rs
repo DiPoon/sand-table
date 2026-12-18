@@ -794,6 +794,48 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     room.shutdown().unwrap();
 }
 
+/// 미리 써 둔 새 판을 방의 자리로 옮기면 그것이 든 디렉토리도 디스크에 내린다. 내리지 못하면 방을
+/// 열지 않는다. 읽을 권한이 없는 디렉토리에서는 이름은 바꿀 수 있지만 내릴 수 없다.
+#[cfg(unix)]
+#[test]
+fn a_moved_match_syncs_the_directory_it_is_in() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let next = home.path().join("m.next");
+    timed_room(Some(dir.clone()), Some(3)).shutdown().unwrap();
+    let fresh = new_log(&dir, |_| {});
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join(LOG_FILE), fresh).unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = data::load(&data, "sample").unwrap();
+    world.time_limit = Some(3);
+    set_permissions(home.path(), Permissions::from_mode(0o300)).unwrap();
+    let opened = Room::open(RoomConfig {
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir: Some(dir.clone()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    set_permissions(home.path(), Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(
+            &opened,
+            Err(OpenError::Persist(persist::PersistError::Io { path, .. })) if path == home.path()
+        ),
+        "{:?}",
+        opened.err()
+    );
+    // 옮기는 일은 끝나 있다. 다시 켜면 그 판이다.
+    timed_room(Some(dir), Some(3)).shutdown().unwrap();
+}
+
 /// 방 `dir`의 헤더를 `change`로 고쳐 쓴, 레코드가 없는 새 로그의 바이트.
 fn new_log(dir: &Path, change: impl FnOnce(&mut persist::Header)) -> Vec<u8> {
     let mut header = persist::read_header(&dir.join(LOG_FILE)).unwrap();
