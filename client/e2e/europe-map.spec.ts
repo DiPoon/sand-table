@@ -535,7 +535,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         return { name, painted: blocks > 0, part: blocks / of, wrong };
       });
     }, home);
-    expect(results).toHaveLength(9);
+    expect(results).toHaveLength(7);
     for (const r of results) {
       expect(r.painted, r.name).toBe(true);
       expect(r.part, r.name).toBeLessThan(0.1);

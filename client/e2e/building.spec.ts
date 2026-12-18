@@ -179,8 +179,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
 
   await test.step("the hub on the front fills faster over the wider railway", async () => {
     await a.keyboard.press("Escape");
-    // Cancel the factory, let the rear fill up, and empty the front by a fight.
-    await job(a, "Emberly").getByRole("button", { name: "그만 짓습니다" }).click();
+    // Nothing is being built any more, and a fight empties the front.
+    await until(a, "the factory is done", "!s.works.length", 200);
     await a.evaluate(() => window.sandtable.clearSelection());
     const troops = ["2nd Infantry", "3rd Infantry", "2nd Armored", "1st Infantry", "1st Breakthrough"];
     for (const name of troops) {

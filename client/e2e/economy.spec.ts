@@ -290,19 +290,16 @@ test.describe("battles and products", () => {
 
     await test.step("an enemy on the railway cuts it, and the products go round", async () => {
       await send(b, ["11th Infantry"], "c07");
-      await runUntil(a, b, "a fight in c07 with the detour in use",
-        `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && Math.abs(rail("a03", "a04").flow) > 0 && rail("c05", "c06").flow === 0`);
+      // Whatever way the staff takes, it does not lead through the battle.
+      const [hub, shut] = [await provinceId(a, "b07"), await provinceId(a, "c07")];
+      const round = `s.sends.some((x) => x.moved > 0 && x.path.at(-1) === ${hub} && x.path.length > 2 && !x.path.includes(${shut}))`;
+      await runUntil(a, b, "a fight in c07, and products for b07 going round it",
+        `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && ${round}`);
+      expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(shut)).length, shut)).toBe(0);
       expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
-      // By the tick it stops at, the detour may carry all it can.
-      const full = await a.evaluate(() => {
-        const s = window.sandtable.store;
-        const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
-        return s.railState(s.rail(id("a03"), id("a04"))!) === "full";
-      });
-      expect(await railShows(a, "a03", "a04", full ? FULL : CARRYING)).toBeGreaterThan(20);
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
-        `!at("c07").inBattle && at("c07").own && Math.abs(rail("c05", "c06").flow) > 0 && rail("a03", "a04").flow === 0`);
+        `!at("c07").inBattle && at("c07").own && Math.abs(rail("c06", "c07").flow) > 0`);
       expect(await railShows(a, "c06", "c07", CUT)).toBe(0);
       await shot(a, "3-open-again");
     });

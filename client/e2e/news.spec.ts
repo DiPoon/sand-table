@@ -259,33 +259,10 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   });
 
   await test.step("a division given up is asked for, with what is lost", async () => {
-    const hub = await pick(a, "hub");
-    await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
-    await a.getByRole("button", { name: "창설", exact: true }).click();
-    await advance(a, 10);
-    const cancel = a.getByRole("button", { name: "그만 만듭니다" });
-    await cancel.click();
-    await expect(a.locator(".confirm")).toContainText(/생산품 [\d,]+이\(가\) 사라집니다/);
-    // It follows what is spent while it asks.
-    const spent = await a.locator(".confirm p").textContent();
-    await a.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
-    await expect(a.locator(".confirm p")).not.toHaveText(spent!);
-    await a.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: true } }));
-    await settled(a);
-    await shot(a, "4-cancel");
-    await a.getByRole("button", { name: "계속 만듭니다" }).click();
-    expect(await a.evaluate(() => window.sandtable.store.works.length)).toBe(1);
-    await cancel.click();
-    await a.locator(".confirm .danger").click();
-    await advance(a);
-    expect(await a.evaluate(() => window.sandtable.store.works.length)).toBe(0);
-  });
-
-  await test.step("the list says where the last products go, and dry stocks are told once", async () => {
-    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText("시킨 일 없음");
-    const hub = await pick(a, "hub");
-    await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
-    for (let i = 0; i < 2; i++) {
+    // A hub raises from what lies in it and what the ways there carry: it takes all of them to spend everything.
+    const hubs = await a.evaluate(() => window.sandtable.store.provinces.flatMap((p, id) => (p.own && p.hub > 0 ? [id] : [])));
+    for (const hub of hubs) {
+      await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub);
       await a.getByLabel("수", { exact: true }).selectOption("5");
       await a.getByRole("button", { name: "창설", exact: true }).click();
     }

@@ -98,6 +98,8 @@ const EXPECTED = new Set([
   // Works of the production list: the province or the hub was lost, the work was done or cancelled, or
   // the player ordered the same or filled the list of works meanwhile. The staff looks again.
   RejectReason.INVALID_SITE, RejectReason.NO_HUB, RejectReason.UNKNOWN_WORK, RejectReason.MAX_LEVEL, RejectReason.WORKS_FULL,
+  RejectReason.UNKNOWN_SEND, // all of it had gone already
+  RejectReason.MATCH_NOT_STARTED, // the staff supplies from the first view on, also in the lobby
 ]);
 
 // Fatal errors after which joining again with the same Hello makes sense.
@@ -205,7 +207,7 @@ export class Line implements LinePort {
     });
   }
 
-  /** Builds and raises of the staff whose results are still to come: the staff is told of those refused. */
+  /** Builds, raises and sends of the staff whose results are still to come: the staff is told of those refused. */
   private readonly works = new Map<number, Command["cmd"]>();
   /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
   private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
@@ -257,7 +259,7 @@ export class Line implements LinePort {
         else if (cmd.case) {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
-          if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise") this.works.set(seq, cmd);
+          if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise" || cmd.case === "send") this.works.set(seq, cmd);
           this.quiet.set(seq, -1);
           if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
         }

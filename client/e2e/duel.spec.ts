@@ -60,7 +60,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await expect(a.locator(".surrender")).toBeVisible();
     for (const page of both) {
       await expect(page.locator(".toast", { hasText: "시간이 끝날 때 생산이 많은 쪽이 이깁니다" })).toHaveCount(1);
-      await expect(page.locator(".score")).toHaveText("생산136:136");
+      await expect(page.locator(".score")).toHaveText("생산142:142");
       await expect(page.locator(".made")).toBeHidden(); // it is the score now
       await expect(page.locator(".speed.active")).toHaveText("2");
     }
@@ -129,7 +129,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
       });
       expect(state).toEqual({ tick: 0, own: 30, orders: 0, army: 0 });
       await expect(page.locator(".speed.active")).toHaveText("2");
-      await expect(page.locator(".score")).toHaveText("생산136:136");
+      await expect(page.locator(".score")).toHaveText("생산142:142");
     }
     await shot(a, "3-again");
     await a.locator(".lobby button.primary").click();

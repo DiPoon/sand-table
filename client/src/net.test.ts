@@ -361,6 +361,12 @@ describe("Session with the staff", () => {
     const told = dropped().length;
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.INVALID_SITE } } });
     expect(dropped()).toHaveLength(told + 1);
+    // So is a send, which it would wait for: in the lobby the server takes none.
+    staff.answer({});
+    delta(ws, 12n);
+    staff.answer({ plan: {}, commands: [{ cmd: { case: "send", value: { path: [1, 2], amount: 5n } } }] });
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_NOT_STARTED } } });
+    expect(dropped().at(-1)).toBe("send");
   });
 
   it("passes every order on as it was given", () => {
