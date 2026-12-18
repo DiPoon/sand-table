@@ -78,6 +78,15 @@ test("the plan stays in the browser and survives it, and the server gets marches
       return Array.from({ length: 12 }, (_, i) => land[i * 30].id);
     });
     // Thirty divisions, sent twelve times over: more than the 256 commands the server takes in a tick.
+    // The bar of the corps opens with the first one and the map makes room: only then is it clicked.
+    await a.keyboard.press("1");
+    await a.waitForFunction(() => {
+      const g = window.sandtable as unknown as { cam: { x: number; y: number; scale: number }; drawn: boolean; last?: string };
+      const now = `${g.cam.x},${g.cam.y},${g.cam.scale}`;
+      const still = g.last === now && g.drawn;
+      g.last = now;
+      return still;
+    }, undefined, { polling: 200 });
     for (const goal of goals) {
       for (const n of ["1", "2", "3"]) {
         await a.keyboard.press(n);
@@ -157,14 +166,15 @@ test("the plan stays in the browser and survives it, and the server gets marches
   });
 
   await test.step("without its browser an army walks the way it has and stands, and the other one goes on", async () => {
+    // Closed while the match stands still: what the staff gave up to then is all the army gets.
+    await settled(b.page);
     const before = await plan(b.page);
-    const ways = (page: Page) => page.evaluate(() => Object.fromEntries(window.sandtable.store.divisions
-      .filter((d) => d.own && !d.retreating).map((d) => [d.id, d.walk.path])));
-    const given = await ways(b.page);
-    await resume(a);
-    await until(a, "some more ticks", () => window.sandtable.store.tick > 0);
+    const ways = (page: Page, of: "path" | "walk") => page.evaluate((of) => Object.fromEntries(window.sandtable.store.divisions
+      .filter((d) => d.own && !d.retreating).map((d) => [d.id, of === "path" ? d.path : d.walk.path])), of);
+    const given = await ways(b.page, "path");
     await b.page.close({ runBeforeUnload: true }); // as a player closes a tab: the page may save
     await expect(a.locator(".player")).toHaveCount(1);
+    await resume(a);
     const held = () => a.evaluate(() => {
       const s = window.sandtable.store;
       return s.provinces.filter((p) => p.controller === s.factionId).length;
@@ -176,12 +186,13 @@ test("the plan stays in the browser and survives it, and the server gets marches
 
     // Back in the same browser, as anybody who joins. The army stands, and the plan is there.
     const again = await enter(context, "bob", 1);
-    // Nobody gave them anything new: each walks what is left of the way it had, if anything.
-    const left = await ways(again.page);
+    // Nobody gave them anything new: each walks a stretch of the way it had, if anything. (One that
+    // rests before enemy land was given its way only up to there.)
+    const left = await ways(again.page, "walk");
     expect(Object.keys(left).length).toBeGreaterThan(0);
     for (const [id, way] of Object.entries(left)) {
       const had = given[Number(id)] ?? [];
-      expect(had.slice(had.length - way.length), `division ${id}`).toEqual(way);
+      expect(`,${had.join(",")},`, `division ${id}`).toContain(`,${way.join(",")},`.replace(",,", ","));
     }
     const now = await plan(again.page);
     expect(now.map(({ id, kinds, running }) => ({ id, kinds, running }))).toEqual(before.map(({ id, kinds, running }) => ({ id, kinds, running })));
