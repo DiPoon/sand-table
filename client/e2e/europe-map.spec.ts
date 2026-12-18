@@ -259,6 +259,155 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
 
   await destroy(page, "poland");
 
+  await test.step("what a division is doing shows on its counter", async () => {
+    // The first battle, before the war is over.
+    await resume(page);
+    await page.waitForFunction(() => {
+      const s = window.sandtable.store;
+      return s.provinces.some((p) => p.visible && p.inBattle) && s.divisions.some((d) => d.own && d.path.length && d.progress > 0);
+    }, undefined, { timeout: 60_000, polling: 20 });
+    await pause(page);
+    const at = await battle(page);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const states = new Set<string>();
+    // The battle, and a division that walks or recovers somewhere else.
+    const places = await page.evaluate((battle) => {
+      const s = window.sandtable.store;
+      const type = (t: number) => s.static!.unitTypes[t];
+      const quiet = (d: typeof s.divisions[0]) => d.own && !d.retreating && !s.provinces[d.province].inBattle && !s.attacks(d);
+      const walks = s.divisions.find((d) => quiet(d) && d.path.length > 0 && d.halt === 0);
+      const rests = s.divisions.find((d) => quiet(d) && !d.path.length && d.supply > 0 && (d.org < type(d.type).maxOrg || d.strength < type(d.type).maxStrength));
+      return [battle, walks?.province, rests?.province].filter((p): p is number => p !== undefined);
+    }, at);
+    for (const p of places) {
+      await look(page, p, 110);
+      const found = await page.evaluate(() => {
+        const g = window.sandtable;
+        const s = g.store;
+        const { stamps } = window.frame();
+        const put = stamps.put;
+        const badges: { key: string; x: number; y: number }[] = [];
+        stamps.put = function (key, x, y, ...rest) {
+          if (key.startsWith("state ")) badges.push({ key: key.split(" ")[1], x, y });
+          put.call(this, key, x, y, ...rest);
+        };
+        const r = window.frame();
+        stamps.put = put;
+        const on = (x: number, y: number) => x > 0 && y > 0 && x < r.width && y < r.height;
+        return r.boxes.flatMap((b) => {
+          const d = b.hit.division === undefined ? undefined : s.division(b.hit.division);
+          if (!d || !on(b.x, b.y) || !on(b.x + b.w, b.y + b.h)) return [];
+          const badge = badges.find((m) => Math.abs(m.x - b.x - b.w) < 4 && Math.abs(m.y - b.y) < 4)?.key ?? "none";
+          const province = s.provinces[d.province];
+          const worn = d.org < s.static!.unitTypes[d.type].maxOrg || d.strength < s.static!.unitTypes[d.type].maxStrength;
+          const want = d.retreating ? "none" : province.visible && province.inBattle ? "fighting" : !d.own ? "none"
+            : d.path.length && d.halt === 0 ? "moving" : d.path.length && d.halt === 2 ? "none" : !worn ? "none" : d.supply > 0 ? "recovering" : "stranded";
+          return [{ badge, want, own: d.own }];
+        });
+      });
+      for (const f of found) {
+        expect(f.badge).toBe(f.want);
+        if (f.own) states.add(f.badge);
+      }
+      await shot(page, `6-states-${[...states].at(-1)}`);
+    }
+    for (const what of ["fighting", "moving"]) expect([...states]).toContain(what);
+  });
+
+  await test.step("nothing covers the name of a province and the swords in a battle", async () => {
+    const at = await battle(page);
+    for (const cell of [60, 100, 150]) {
+      await look(page, at, cell);
+      const r = await page.evaluate((at) => {
+        const r = window.frame();
+        const rect = (b: { x: number; y: number; w: number; h: number }) => ({ x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h });
+        const meet = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        const name = r.names.find((n) => n.id === at)!;
+        const own = new Set(window.sandtable.store.divisionsIn(at).map((d) => d.id));
+        const here = r.boxes.filter((b) => b.hit.overflow === at || own.has(b.hit.division!));
+        const parts = [...(name.text ? [rect(name)] : []), ...(name.swords ? [rect({ ...name.swords, w: 2 * name.swords.r, h: 2 * name.swords.r })] : [])];
+        return { swords: !!name.swords, over: name.over, covered: parts.filter((p) => here.some((b) => meet(p, b))).length };
+      }, at);
+      expect(r, `cells of ${cell}`).toEqual({ swords: true, over: true, covered: 0 });
+      await shot(page, `7-battle-${cell}`);
+    }
+  });
+
+  await test.step("from as far out as it goes, the names stand by their cities and not on the divisions", async () => {
+    await look(page, null);
+    await page.evaluate(() => {
+      const r = window.frame();
+      window.sandtable.cam.zoomAt({ x: r.width / 2, y: r.height / 2 }, 0.01);
+      window.sandtable.requestDraw();
+    });
+    await redrawn(page);
+    const r = await page.evaluate(() => {
+      const g = window.sandtable;
+      const r = window.frame();
+      const meet = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      return r.names.map((n) => {
+        const s = g.cam.toScreen(g.geometry!.sites[n.id]);
+        const box = { x: n.x - n.w / 2, y: n.y - n.h / 2, w: n.w, h: n.h };
+        const away = Math.hypot(Math.max(box.x - s.x, 0, s.x - box.x - box.w), Math.max(box.y - s.y, 0, s.y - box.y - box.h));
+        return { name: n.text, away, covers: r.boxes.filter((b) => meet(b, box)).length };
+      });
+    });
+    expect(r.map((n) => n.name)).toContain("베를린");
+    for (const n of r) {
+      expect(n.away, n.name).toBeLessThan(8);
+      expect(n.covers, n.name).toBe(0);
+    }
+    await shot(page, "7-farthest");
+  });
+
+  await test.step("each kind of change is painted, and only around where it is", async () => {
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+    await look(page, home, 60);
+    const results = await page.evaluate((home) => {
+      const s = window.sandtable.store;
+      const near = new Set([home, ...s.static!.neighbours[home]]);
+      const rail = s.rails.findIndex((r) => near.has(r.a) && near.has(r.b) && r.level > 0 && r.flow !== undefined);
+      const cell = (change: (p: typeof s.provinces[0]) => object) => () => {
+        const was = s.provinces[home];
+        s.provinces[home] = { ...was, ...change(was) };
+        return () => { s.provinces[home] = was; };
+      };
+      const track = (change: object | null) => () => {
+        const was = s.rails;
+        s.rails = was.flatMap((r, i) => (i !== rail ? [r] : change ? [{ ...r, ...change }] : []));
+        return () => { s.rails = was; };
+      };
+      const changes: Record<string, () => () => void> = {
+        controller: cell(() => ({ controller: 1, own: undefined })),
+        fog: cell(() => ({ visible: false })),
+        zone: cell((p) => ({ own: { ...p.own!, zone: -1 } })),
+        "out of reach": cell((p) => ({ own: { ...p.own!, delivery: 0 } })),
+        "a battle that cuts the railways": cell(() => ({ inBattle: true })),
+        "a wider railway": track({ level: s.rails[rail].level + 1 }),
+        "a railway that turns": track({ flow: s.rails[rail].flow! > 0 ? -1 : 1 }),
+        "a railway that is full": track({ flow: 1e6 }),
+        "a railway that is gone": track(null),
+      };
+      return Object.entries(changes).map(([name, change]) => {
+        window.frame();
+        const back = change();
+        const { blocks, of } = window.frame().ground.painted;
+        const wrong = window.frame().ground.wrong(s);
+        back();
+        window.frame();
+        return { name, painted: blocks > 0, part: blocks / of, wrong };
+      });
+    }, home);
+    expect(results).toHaveLength(9);
+    for (const r of results) {
+      expect(r.painted, r.name).toBe(true);
+      expect(r.part, r.name).toBeLessThan(0.1);
+      expect(r.wrong, r.name).toBeLessThan(ROUGH);
+    }
+    await page.locator('.mapmodes button[data-mode="political"]').click();
+  });
+
   await test.step("the ground is painted only where it changes, and what changes shows at that tick", async () => {
     await resume(page);
     const seen = { holders: 0, fog: 0 };
@@ -357,103 +506,4 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await page.keyboard.press("Escape");
   });
 
-  await test.step("what a division is doing shows on its counter", async () => {
-    // Wait for a moment that has all three near one battle, and stop there.
-    await page.waitForFunction(() => {
-      const s = window.sandtable.store;
-      return s.provinces.some((p) => p.visible && p.inBattle) && s.divisions.some((d) => d.own && d.path.length && d.progress > 0);
-    }, undefined, { timeout: 60_000, polling: 20 });
-    await pause(page);
-    const at = await battle(page);
-    expect(at).toBeGreaterThanOrEqual(0);
-    const states = new Set<string>();
-    // The battle, and a division that walks or recovers somewhere else.
-    const places = await page.evaluate((battle) => {
-      const s = window.sandtable.store;
-      const type = (t: number) => s.static!.unitTypes[t];
-      const quiet = (d: typeof s.divisions[0]) => d.own && !d.retreating && !s.provinces[d.province].inBattle && !s.attacks(d);
-      const walks = s.divisions.find((d) => quiet(d) && d.path.length > 0 && d.halt === 0);
-      const rests = s.divisions.find((d) => quiet(d) && !d.path.length && d.supply > 0 && (d.org < type(d.type).maxOrg || d.strength < type(d.type).maxStrength));
-      return [battle, walks?.province, rests?.province].filter((p): p is number => p !== undefined);
-    }, at);
-    for (const p of places) {
-      await look(page, p, 110);
-      const found = await page.evaluate(() => {
-        const g = window.sandtable;
-        const s = g.store;
-        const { stamps } = window.frame();
-        const put = stamps.put;
-        const badges: { key: string; x: number; y: number }[] = [];
-        stamps.put = function (key, x, y, ...rest) {
-          if (key.startsWith("state ")) badges.push({ key: key.split(" ")[1], x, y });
-          put.call(this, key, x, y, ...rest);
-        };
-        const r = window.frame();
-        stamps.put = put;
-        const on = (x: number, y: number) => x > 0 && y > 0 && x < r.width && y < r.height;
-        return r.boxes.flatMap((b) => {
-          const d = b.hit.division === undefined ? undefined : s.division(b.hit.division);
-          if (!d || !on(b.x, b.y) || !on(b.x + b.w, b.y + b.h)) return [];
-          const badge = badges.find((m) => Math.abs(m.x - b.x - b.w) < 4 && Math.abs(m.y - b.y) < 4)?.key ?? "none";
-          const province = s.provinces[d.province];
-          const worn = d.org < s.static!.unitTypes[d.type].maxOrg || d.strength < s.static!.unitTypes[d.type].maxStrength;
-          const want = d.retreating ? "none" : province.visible && province.inBattle ? "fighting" : !d.own ? "none"
-            : d.path.length && d.halt === 0 ? "moving" : d.path.length && d.halt === 2 ? "none" : !worn ? "none" : d.supply > 0 ? "recovering" : "stranded";
-          return [{ badge, want, own: d.own }];
-        });
-      });
-      for (const f of found) {
-        expect(f.badge).toBe(f.want);
-        if (f.own) states.add(f.badge);
-      }
-      await shot(page, `6-states-${[...states].at(-1)}`);
-    }
-    for (const what of ["fighting", "moving"]) expect([...states]).toContain(what);
-  });
-
-  await test.step("nothing covers the name of a province and the swords in a battle", async () => {
-    const at = await battle(page);
-    for (const cell of [60, 100, 150]) {
-      await look(page, at, cell);
-      const r = await page.evaluate((at) => {
-        const r = window.frame();
-        const rect = (b: { x: number; y: number; w: number; h: number }) => ({ x: b.x - b.w / 2, y: b.y - b.h / 2, w: b.w, h: b.h });
-        const meet = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-        const name = r.names.find((n) => n.id === at)!;
-        const own = new Set(window.sandtable.store.divisionsIn(at).map((d) => d.id));
-        const here = r.boxes.filter((b) => b.hit.overflow === at || own.has(b.hit.division!));
-        const parts = [...(name.text ? [rect(name)] : []), ...(name.swords ? [rect({ ...name.swords, w: 2 * name.swords.r, h: 2 * name.swords.r })] : [])];
-        return { swords: !!name.swords, over: name.over, covered: parts.filter((p) => here.some((b) => meet(p, b))).length };
-      }, at);
-      expect(r, `cells of ${cell}`).toEqual({ swords: true, over: true, covered: 0 });
-      await shot(page, `7-battle-${cell}`);
-    }
-  });
-
-  await test.step("from as far out as it goes, the names stand by their cities and not on the divisions", async () => {
-    await look(page, null);
-    await page.evaluate(() => {
-      const r = window.frame();
-      window.sandtable.cam.zoomAt({ x: r.width / 2, y: r.height / 2 }, 0.01);
-      window.sandtable.requestDraw();
-    });
-    await redrawn(page);
-    const r = await page.evaluate(() => {
-      const g = window.sandtable;
-      const r = window.frame();
-      const meet = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-      return r.names.map((n) => {
-        const s = g.cam.toScreen(g.geometry!.sites[n.id]);
-        const box = { x: n.x - n.w / 2, y: n.y - n.h / 2, w: n.w, h: n.h };
-        const away = Math.hypot(Math.max(box.x - s.x, 0, s.x - box.x - box.w), Math.max(box.y - s.y, 0, s.y - box.y - box.h));
-        return { name: n.text, away, covers: r.boxes.filter((b) => meet(b, box)).length };
-      });
-    });
-    expect(r.map((n) => n.name)).toContain("베를린");
-    for (const n of r) {
-      expect(n.away, n.name).toBeLessThan(8);
-      expect(n.covers, n.name).toBe(0);
-    }
-    await shot(page, "7-farthest");
-  });
 });

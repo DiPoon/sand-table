@@ -43,7 +43,7 @@ const REACHES = 8;
  * most so long (both in milliseconds) and to at most so many times its size.
  */
 const SLOW = 12;
-const STRETCHED_FOR = 1200;
+const STRETCHED_FOR = 3000;
 const STRETCHED_BY = 3;
 
 /** Borders that look the same whoever holds the land. */
@@ -239,9 +239,10 @@ export class Ground {
     }
     this.compare(store, all);
     this.paint(store);
+    sheet.show(to, cam);
+    // The browser may put off the painting until the sheet is copied.
     this.fresh = performance.now();
     if (all) this.cost = this.fresh - now;
-    sheet.show(to, cam);
   }
 
   /** The camera of the last frame, on whole pixels of the sheet: what is drawn over the ground lines up with it. */
