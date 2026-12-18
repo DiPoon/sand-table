@@ -1,6 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { Halt, StaticDataSchema, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { choose, doing, sections } from "./roster";
 import { type Army, type Division, Store, StaticInfo } from "./store";
 
@@ -13,14 +14,14 @@ const st = new StaticInfo(create(StaticDataSchema, {
 }));
 
 const army = (id: number, more: Partial<Army> = {}): Army => ({
-  id, name: `${id}`, commander: 0, readyTick: 0, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+  id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
   field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, ...more,
 });
 
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `제${id}보병사단`, province: 0, strength: 100, org: 60, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: -1, planning: 0,
-  halt: Halt.UNSPECIFIED, enteredFrom: -1, ...more,
+  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: -1,
+  halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 
 function makeStore(divisions: Division[], armies: Army[] = [army(1), army(2), army(3)]) {
