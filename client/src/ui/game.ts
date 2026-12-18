@@ -100,6 +100,8 @@ export class Game {
   private news: Happening[] = [];
   private readonly armyWatch = new ArmyWatch();
   private armyNews: ArmyEvent[] = [];
+  /** What was told before there was a view to tell the time by. */
+  private untimed: (() => void)[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
@@ -369,6 +371,7 @@ export class Game {
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
         this.matchKey = this.store.matchKey;
         this.watch.reset();
+        for (const note of this.untimed.splice(0)) note();
       }
       this.tell(this.watch.observe(this.store));
     }
@@ -453,7 +456,10 @@ export class Game {
 
   /** A notice of something that happened, which can be read again in the list of them. */
   private announce(text: string, kind: ToastKind, ms: number, go?: () => void) {
-    this.log.add(text, kind, clock(this.store.tick), go);
+    // What is told before the first view gets its time from that view.
+    const note = () => this.log.add(text, kind, clock(this.store.tick), go);
+    if (this.store.joined) note();
+    else this.untimed.push(note);
     this.toasts.show(text, kind, ms, go, () => this.log.missed());
   }
 

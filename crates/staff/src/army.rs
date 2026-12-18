@@ -56,6 +56,18 @@ pub enum Ending {
     Unknown,
 }
 
+/// 집결이 끝나면 멈춰 둔 작전을 어떻게 하는가(operations.md §5.6).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AfterRally {
+    /// 실행 중이던 작전이다. 뜻대로 다 모이면 그대로 잇는다.
+    Resume,
+    /// 아직 실행한 적이 없는 작전이다. 작전 실행을 기다린다.
+    #[default]
+    Start,
+    /// 플레이어가 중지했거나 실패한 작전이다. 중지된 채로 둔다.
+    Stopped,
+}
+
 /// 군단이나 야전군 하나의 계획. 둘은 같은 작전 목록을 가지며 사단은 항상 군단에만 속한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Army {
@@ -85,6 +97,8 @@ pub struct Army {
     pub wait: Option<Wait>,
     /// 우클릭 집결지. 있는 동안 작전은 멈춰 있고(`running`이 거짓) 목록은 그대로 남는다.
     pub destination: Option<ProvinceId>,
+    /// 집결이 끝난 뒤에 작전을 어떻게 하는가. 집결하는 동안에만 뜻이 있다.
+    pub after_rally: AfterRally,
     /// 집결지에 다 모인 다음에 차례로 갈 곳.
     pub waypoints: Vec<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
@@ -93,8 +107,7 @@ pub struct Army {
     pub sectors: Vec<(ProvinceId, ArmyId)>,
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
-    /// 집결지에 다 모였다. 작전이 남아 있으면 중지해 두었고, 플레이어가 실행하기를 기다린다. 다음 명령을
-    /// 받으면 지운다.
+    /// 집결지에 다 모였다. 하던 작전이 있었으면 이미 그것을 잇고 있다(`running`). 다음 명령을 받으면 지운다.
     pub gathered: bool,
     /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 플레이어가 이 조직에 작전을 주거나 집결시키면 지운다.
     pub ended: Option<(u64, Ending)>,
@@ -139,6 +152,7 @@ impl Army {
             running: false,
             wait: None,
             destination: None,
+            after_rally: AfterRally::default(),
             waypoints: Vec::new(),
             pins: Vec::new(),
             sectors: Vec::new(),
@@ -174,8 +188,16 @@ impl Army {
         self.queue.remove(index);
     }
 
-    /// 집결을 시작한다. 작전과 예약은 멈춰 둘 뿐 지우지 않는다.
+    /// 집결을 시작한다. 작전과 예약은 모으는 동안만 멈춰 둔다.
     pub(crate) fn rally(&mut self, to: ProvinceId) {
+        // 모으던 중에 갈 곳만 바꾸면 그 앞에 하던 것을 그대로 기억한다.
+        if self.destination.is_none() {
+            self.after_rally = match self.wait {
+                _ if self.running => AfterRally::Resume,
+                Some(Wait::Paused | Wait::Failed) if !self.queue.is_empty() => AfterRally::Stopped,
+                _ => AfterRally::Start,
+            };
+        }
         self.destination = Some(to);
         self.waypoints.clear();
         self.running = false;
@@ -192,8 +214,8 @@ impl Army {
         self.ended = None;
     }
 
-    /// 집결지에 다 모였다. 하던 작전은 저절로 다시 시작하지 않고 중지된 채로 기다린다. 남은 작전이 없으면
-    /// 명령이 없는 조직이 된다.
+    /// 집결지에 다 모였다. 집결은 뜻대로 끝났으므로 하던 작전을 그대로 잇는다. 실행한 적이 없거나 중지해 둔
+    /// 작전은 그대로 기다린다. 남은 작전이 없으면 명령이 없는 조직이 된다.
     pub(crate) fn finish_rally(&mut self) {
         // 모으는 동안, 또는 바로 이 틱에 끝난 작전도 함께 알린다.
         let (sweep_lost, ended) = (self.sweep_lost, self.ended);
@@ -201,6 +223,11 @@ impl Army {
             self.clear();
         } else {
             self.halt();
+            (self.running, self.wait) = match self.after_rally {
+                AfterRally::Resume => (true, None),
+                AfterRally::Start => (false, Some(Wait::Start)),
+                AfterRally::Stopped => (false, Some(Wait::Paused)),
+            };
         }
         (self.sweep_lost, self.ended, self.gathered) = (sweep_lost, ended, true);
     }

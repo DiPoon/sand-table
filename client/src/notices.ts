@@ -137,7 +137,10 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
 /** What became of the operations of a corps or a field army without the player's doing. */
 export type ArmyEventKind =
   | "front" | "destroy" | "unknown" // the operation is over
-  | "gathered" | "rejoined" // all are where the player sent them: they wait, or go back to their field army
+  // All are where the player sent them: they go on with their operations, with those of their field
+  // army, or stay there.
+  | "resumed" | "rejoined" | "gathered"
+  | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
 
@@ -155,6 +158,8 @@ interface ArmySeen {
   lost: boolean;
   gathered: boolean;
   ended: string;
+  /** Where it was going, with what was told of it on the way. */
+  stuck: string[];
   /** The occupation that had something left to take when last seen, and the last one that had nothing. */
   open: string;
   secured: string;
@@ -165,6 +170,12 @@ const ENDINGS: Record<Ending, ArmyEventKind | null> = {
   [Ending.FRONT]: "front",
   [Ending.DESTROY]: "destroy",
   [Ending.UNKNOWN]: "unknown",
+};
+
+const HINDRANCES: Partial<Record<Wait, ArmyEventKind>> = {
+  [Wait.NO_PATH]: "cutOff",
+  [Wait.RECOVERING]: "repelled",
+  [Wait.NO_DIVISIONS]: "nobody",
 };
 
 /** Compares the plan of the staff with the one before. */
@@ -191,9 +202,19 @@ export class ArmyWatch {
       if (why && ended !== last?.ended) tell(why);
       if (a.gathered && !last?.gathered) {
         const field = armies.find((p) => p.id === a.parent);
-        tell(!a.queue.length && field?.running ? "rejoined" : "gathered");
+        const kind = a.running ? "resumed" : !a.queue.length && field?.running ? "rejoined" : "gathered";
+        // After a reload only what still waits for the player is worth a word.
+        if (last || (kind === "gathered" && a.queue.length)) tell(kind);
       }
-      const now: ArmySeen = { failed, lost: a.sweepLost, gathered: a.gathered, ended, open: last?.open ?? "", secured: last?.secured ?? "" };
+      // Once for each place and reason: an attack can break off again and again.
+      const place = a.destination === undefined ? "" : String(a.destination);
+      const stuck = place && last?.stuck[0] === place ? last.stuck : [place];
+      const hindrance = place ? HINDRANCES[a.wait] : undefined;
+      if (hindrance && !stuck.includes(hindrance)) {
+        stuck.push(hindrance);
+        tell(hindrance);
+      }
+      const now: ArmySeen = { failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
       if (occupation) {
         const { key, targets } = occupation;
@@ -238,7 +259,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = kind === "unknown" || kind === "breach" || kind === "sweep";
+    const urgent = ["unknown", "breach", "sweep", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => e.army) };
   });
 }

@@ -45,7 +45,7 @@ function makeStore() {
 function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(t)),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
@@ -383,16 +383,21 @@ describe("pending organization commands", () => {
     plans.sent(2, click(army, occupy(), 2n));
     expect(plans.orders(army)).toMatchObject({ running: true, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
     plans.sent(3, { case: "moveArmy", value: { armyId, destination: 0 } });
-    // The front waits until the player goes back to it.
-    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
+    // The front waits until they are there, or the player goes back to it.
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, resumes: true, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
     expect(independent(plans.orders(army))).toBe(true);
     expect([startable, stoppable].map((f) => f(plans.orders(army)))).toEqual([true, true]);
     plans.sent(4, { case: "startOperations", value: { armyId } });
     expect(plans.orders(army)).toMatchObject({ destination: undefined, running: true, orderIds: [1n] });
     plans.rejected(4);
     plans.sent(5, { case: "stopOperations", value: { armyId } });
-    expect(plans.orders(army)).toMatchObject({ destination: undefined, running: false, wait: Wait.PAUSED, orderIds: [1n] });
+    // Stopped on the way it gets there all the same, and stays.
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, resumes: false, orderIds: [1n] });
     expect([startable, stoppable].map((f) => f(plans.orders(army)))).toEqual([true, false]);
+    plans.sent(6, { case: "moveArmy", value: { armyId, destination: 1 } });
+    expect(plans.orders(army)).toMatchObject({ destination: 1, resumes: false });
+    plans.sent(7, click(plans.orders(army), occupy(2)));
+    expect(plans.orders(army)).toMatchObject({ destination: 1, orderIds: [1n, 3n] });
     expect(army.queue).toHaveLength(2);
   });
 

@@ -445,12 +445,14 @@ export interface Army {
   field: boolean; // the staff's own: the server knows corps only
   dissolved: boolean; // about to be disbanded
   parent: number; // field army, 0 = independent
-  destination?: number; // direct movement; the mission queue is stopped meanwhile
+  destination?: number; // direct movement; the mission queue is stopped as long
   waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
-  /** All are at the destination it had. The mission queue waits for the player. */
+  /** It goes to its destination, and on with the mission queue once all are there. */
+  resumes: boolean;
+  /** All are at the destination it had, and nothing was ordered since. */
   gathered: boolean;
   /** The order that ended on its own last, and why; 0n and unspecified when none. */
   endedOrder: bigint;
@@ -616,6 +618,7 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   pins: [],
   sectors: [],
   sweepLost: false,
+  resumes: false,
   gathered: false,
   endedOrder: 0n,
   ending: Ending.UNSPECIFIED,
@@ -640,6 +643,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    resumes: a.resumes,
     gathered: a.gathered,
     endedOrder: a.endedOrder,
     ending: a.ending,

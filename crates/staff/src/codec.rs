@@ -21,7 +21,7 @@ use sim::{
     WorkId,
 };
 
-use crate::army::{Army, Ending, Stance, Wait};
+use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -35,7 +35,8 @@ use crate::production::{
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
 const FORMAT: u32 = 6;
-/// 집결이 작전을 지우던 때의 형식. 읽기만 한다. 다 모였다는 표시가 없고, 집결하는 조직에 작전이 없다.
+/// 집결이 작전을 지우던 때의 형식. 읽기만 한다. 다 모였다는 표시와 집결 뒤에 할 일이 없고, 집결하는 조직에
+/// 작전이 없다.
 const BEFORE_RALLY: u32 = 5;
 /// 전선이 접경 칸을 따라 이어진 구간만 맡던 때의 형식. 읽기만 한다.
 const BEFORE_LAND: u32 = 4;
@@ -51,7 +52,7 @@ type Result<T> = core::result::Result<T, DecodeError>;
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Now,
-    /// 다 모였다는 표시를 적기 전. 그 밖에는 지금과 같다.
+    /// 집결이 끝난 뒤의 일을 적기 전. 그 밖에는 지금과 같다.
     BeforeRally,
     /// 전선에 누른 땅을 적기 전. 전선은 맡은 나라들과 맞댄 구간 하나였다.
     BeforeLand,
@@ -389,6 +390,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
         running,
         wait,
         destination,
+        after_rally,
         waypoints,
         pins,
         sectors,
@@ -423,6 +425,11 @@ fn write_army(e: &mut Encoder, army: &Army) {
         Some(Wait::NoTargets) => 8,
     });
     write_place(e, *destination);
+    e.u8(match after_rally {
+        AfterRally::Resume => 0,
+        AfterRally::Start => 1,
+        AfterRally::Stopped => 2,
+    });
     write_line(e, waypoints);
     write_shares(e, pins);
     write_shares(e, sectors);
@@ -484,6 +491,15 @@ fn read_army(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Army
             _ => return Err(DecodeError::Invalid("wait")),
         },
         destination: read_place(d, map)?,
+        after_rally: match form {
+            Form::Now => match d.u8()? {
+                0 => AfterRally::Resume,
+                1 => AfterRally::Start,
+                2 => AfterRally::Stopped,
+                _ => return Err(DecodeError::Invalid("after the rally")),
+            },
+            _ => AfterRally::default(),
+        },
         waypoints: read_line(d, map)?,
         pins: read_shares(d, map)?,
         sectors: read_shares(d, map)?,
@@ -1241,6 +1257,7 @@ mod tests {
         let read = load(&map, desk.faction, &bytes).unwrap().desk;
         assert_eq!(read, desk);
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
+        assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
     }
 
@@ -1249,7 +1266,8 @@ mod tests {
     fn a_plan_from_before_a_rally_kept_the_operations_is_read_as_it_is() {
         let (map, desk) = desk(3);
         let mut bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
-        // 표시는 군단의 끝, 작전이 끝난 까닭의 앞에 있다. 끝에서 세면 정한 것·목록·명령·사단의 앞이다.
+        // 둘 다 하나뿐인 군단에 있다: 다 모였다는 표시는 작전이 끝난 까닭의 앞, 집결 뒤의 일은 빈 목록
+        // 셋(다음 집결지, 지정, 구간)의 앞이다. 끝에서부터 센다.
         let mut tail = Encoder::new();
         tail.bool(false); // 끝난 작전
         tail.u32(desk.founding);
@@ -1259,6 +1277,11 @@ mod tests {
         tail.write_len(0);
         let at = bytes.len() - tail.into_bytes().len() - 1;
         assert_eq!(bytes.remove(at), 0);
+        let mut lists = Encoder::new();
+        (0..3).for_each(|_| lists.write_len(0));
+        lists.bool(false); // 잃은 소탕
+        let at = at - lists.into_bytes().len() - 1;
+        assert_eq!(bytes.remove(at), 1);
         bytes.splice(4..8, BEFORE_RALLY.to_le_bytes());
         assert_eq!(load(&map, desk.faction, &bytes).unwrap().desk, desk);
     }

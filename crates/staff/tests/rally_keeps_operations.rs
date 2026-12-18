@@ -1,12 +1,12 @@
-//! 이슈 #42의 2번. 군단의 우클릭은 하던 작전을 지우지 않고 멈춰 둔다. 다 모이면 알리고 기다리며, 작전
-//! 실행을 받으면 하던 작전으로 돌아간다(operations.md §5.6).
+//! 이슈 #42의 2번. 군단의 우클릭은 하던 작전을 지우지 않고 모으는 동안만 멈춰 둔다. 다 모이면 그대로
+//! 잇고, 모이지 못하면 기다린다(operations.md §5.6).
 
 mod common;
 
 use common::table::{Army, Command, Engine, State};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, FactionId, ProvinceId, World};
-use staff::{Assignment, Ending, Mission, Order, Task, Wait};
+use staff::{AfterRally, Assignment, Ending, Mission, Order, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 
@@ -30,6 +30,14 @@ fn board() -> World {
     world
 }
 
+fn queue(order_id: u64, task: Task) -> Order {
+    Order::Queue {
+        army: A,
+        order_id,
+        task,
+    }
+}
+
 struct Game {
     engine: Engine,
     state: State,
@@ -38,19 +46,19 @@ struct Game {
 impl Game {
     /// 첫 명령으로 `task`를, 예약으로 5를 차지하는 지역 점령을 걸고 실행한 판.
     fn new(world: World, task: Task) -> Self {
+        Self::with(world, vec![task, Task::Occupy(vec![p(5)])])
+    }
+
+    /// 작전들을 차례로 걸고 실행한 판. 없으면 명령도 없다.
+    fn with(world: World, tasks: Vec<Task>) -> Self {
         let mut engine = Engine::new(world);
         let state = engine.initial_state(7);
         let mut game = Self { engine, state };
-        let queue = |order_id, task| Order::Queue {
-            army: A,
-            order_id,
-            task,
-        };
-        game.order(&[
-            queue(1, task),
-            queue(2, Task::Occupy(vec![p(5)])),
-            Order::Start { army: A },
-        ]);
+        let mut orders: Vec<_> = (1..).zip(tasks).map(|(id, t)| queue(id, t)).collect();
+        if !orders.is_empty() {
+            orders.push(Order::Start { army: A });
+        }
+        game.order(&orders);
         game.idle(2);
         game
     }
@@ -97,54 +105,78 @@ impl Game {
 }
 
 #[test]
-fn the_front_waits_for_the_rally_and_for_the_player() {
+fn the_front_goes_on_once_all_have_gathered() {
     let mut g = Game::new(board(), Task::Front(p(3)));
     let queue = g.a().queue.clone();
     assert_eq!(g.stand(), [3, 11]);
     g.rally(1);
     assert_eq!((g.a().destination, g.a().running), (Some(p(1)), false));
+    assert_eq!(g.a().after_rally, AfterRally::Resume);
     assert_eq!((&g.a().queue, &g.a().order_ids[..]), (&queue, &[1, 2][..]));
     assert!(!g.a().gathered);
 
-    // 다 모이면 멈춘 채로 알린다. 저절로 전선으로 돌아가지 않는다.
-    g.idle(4);
+    // 다 모인 틱에 알리고, 멈춰 둔 전선을 그대로 잇는다.
+    while g.a().destination.is_some() {
+        assert!(!g.a().running);
+        g.idle(1);
+    }
     assert_eq!(g.stand(), [1, 1]);
-    assert_eq!((g.a().destination, g.a().running), (None, false));
-    assert_eq!(g.a().wait, Some(Wait::Paused));
-    assert!(g.a().gathered);
-    assert_eq!(g.a().queue, queue);
-    g.idle(20);
-    assert_eq!(g.stand(), [1, 1]);
-
-    // 작전 실행 하나로 하던 전선에 다시 선다.
-    g.order(&[Order::Start { army: A }]);
-    assert_eq!((g.a().wait, g.a().gathered), (None, false));
-    g.idle(4);
+    assert!(g.a().gathered && g.a().running);
+    g.idle(5);
     assert_eq!(g.stand(), [3, 11]);
-    assert_eq!(g.a().order_ids, [1, 2]);
+    assert_eq!((g.a().wait, &g.a().order_ids[..]), (None, &[1, 2][..]));
 }
 
 #[test]
-fn a_rally_that_takes_a_province_stays_there_until_the_player_says() {
+fn a_rally_that_takes_a_province_goes_back_to_the_border_as_it_is_now() {
     let mut g = Game::new(board(), Task::Front(p(3)));
     g.rally(5);
-    g.idle(8);
+    while g.a().destination.is_some() {
+        g.idle(1);
+    }
     assert_eq!(g.state.controller(p(5)), Some(ours()));
-    assert_eq!(g.stand(), [5, 5]);
-    assert!(g.a().gathered);
-    // 모이는 동안에도 전선은 국경을 따라간다.
+    // 모으는 동안에도 전선은 국경을 따라간다.
     let Mission::Front { edges, .. } = &g.a().queue[0] else {
         panic!("{:?}", g.a().queue)
     };
     assert!(edges.contains(&(p(5), p(6))) && !edges.contains(&(p(3), p(4))));
+    let border: Vec<u32> = edges.iter().map(|e| e.0.0).collect();
+    g.idle(6);
+    assert!(g.stand().iter().all(|at| border.contains(at)));
+}
+
+/// 뜻대로 되지 않은 집결은 작전을 잇지 않는다. 갈 길이 없거나, 지키는 적에게 막혀 물러난다.
+#[test]
+fn a_rally_that_does_not_come_off_waits_for_the_player() {
+    let mut cut = board();
+    // 5는 아무도 걸어 닿지 못하는 땅이다.
+    for p in &mut cut.provinces {
+        p.edges.retain(|e| e.to != ProvinceId(5));
+    }
+    cut.provinces[5].edges.clear();
+    let mut held = board();
+    for _ in 0..4 {
+        add_division(&mut held, 1, 5, None);
+    }
+    for (world, task) in [(cut, "cut"), (held, "held")] {
+        let mut g = Game::with(world, vec![Task::Front(p(3))]);
+        g.rally(5);
+        g.idle(60);
+        assert_eq!(g.a().destination, Some(p(5)), "{task}");
+        assert!(!g.a().running && !g.a().gathered, "{task}");
+        assert!(g.a().wait.is_some(), "{task}");
+        // 작전 실행으로 하던 작전으로 돌아간다.
+        g.order(&[Order::Start { army: A }]);
+        assert_eq!((g.a().destination, g.a().running), (None, true));
+    }
 }
 
 #[test]
-fn start_and_stop_end_a_rally_on_the_way() {
-    for stop in [false, true] {
-        let mut world = board();
-        world.unit_types[0].speed = 20; // 두 틱에 한 칸
-        let mut g = Game::new(world, Task::Front(p(3)));
+fn starting_goes_back_on_the_way_and_stopping_stays_there() {
+    let mut world = board();
+    world.unit_types[0].speed = 20; // 두 틱에 한 칸
+    let rallied = || {
+        let mut g = Game::new(world.clone(), Task::Front(p(3)));
         g.rally(0);
         g.order(&[Order::MoveArmyNext {
             army: A,
@@ -152,37 +184,89 @@ fn start_and_stop_end_a_rally_on_the_way() {
         }]);
         g.idle(2);
         assert_ne!(g.stand(), [3, 11]);
-        let order = match stop {
-            true => Order::Stop { army: A },
-            false => Order::Start { army: A },
-        };
-        g.order(&[order]);
-        assert_eq!((g.a().destination, g.a().running), (None, !stop));
-        assert!(g.a().waypoints.is_empty());
-        assert_eq!(g.a().order_ids, [1, 2]);
-        let there = g.stand();
-        g.idle(10);
-        if stop {
-            assert_eq!(g.stand(), there);
-            assert_eq!((g.a().wait, g.a().gathered), (Some(Wait::Paused), false));
-            let idle = |d: &common::table::Division| d.assignment == Assignment::Idle;
-            assert!(g.state.divisions[..2].iter().all(idle));
-        } else {
-            assert_eq!(g.stand(), [3, 11]);
-        }
-    }
+        g
+    };
+    let mut g = rallied();
+    g.order(&[Order::Start { army: A }]);
+    assert_eq!((g.a().destination, g.a().running), (None, true));
+    assert!(g.a().waypoints.is_empty() && !g.a().gathered);
+    g.idle(10);
+    assert_eq!(g.stand(), [3, 11]);
+
+    // 도중에 중지하면 모으기는 끝까지 가고, 작전은 중지된 채로 남는다.
+    let mut g = rallied();
+    g.order(&[Order::Stop { army: A }]);
+    assert_eq!(g.a().destination, Some(p(0)));
+    g.idle(30);
+    assert_eq!(g.stand(), [1, 1]);
+    assert_eq!((g.a().destination, g.a().running), (None, false));
+    assert_eq!((g.a().wait, g.a().gathered), (Some(Wait::Paused), true));
+    assert_eq!(g.a().order_ids, [1, 2]);
+    let idle = |d: &common::table::Division| d.assignment == Assignment::Idle;
+    assert!(g.state.divisions[..2].iter().all(idle));
+    g.order(&[Order::Start { army: A }]);
+    g.idle(10);
+    assert_eq!(g.stand(), [3, 11]);
+}
+
+/// 모으기 전에 중지한 작전도, 실행한 적이 없는 작전도 집결이 시작하지 않는다.
+#[test]
+fn a_rally_starts_nothing_that_did_not_run() {
+    let mut g = Game::new(board(), Task::Front(p(3)));
+    g.order(&[Order::Stop { army: A }]);
+    g.rally(0);
+    g.rally(1); // 갈 곳을 바꿔도 같다
+    g.idle(10);
+    assert_eq!(g.stand(), [1, 1]);
+    assert_eq!((g.a().running, g.a().wait), (false, Some(Wait::Paused)));
+
+    g.order(&[Order::Cancel { army: A }]);
+    g.order(&[queue(3, Task::Front(p(3)))]);
+    g.rally(0);
+    g.idle(10);
+    assert_eq!(g.stand(), [0, 0]);
+    assert_eq!((g.a().running, g.a().wait), (false, Some(Wait::Start)));
+}
+
+/// 모으는 도중에 맡긴 작전은 목록 뒤에 붙을 뿐, 모으기를 끊지 않는다. 실행 중이던 목록이면 차례대로
+/// 잇고, 비어 있던 목록이면 실행을 기다린다.
+#[test]
+fn an_order_given_on_the_way_joins_the_list_and_does_not_stop_the_rally() {
+    let mut g = Game::with(board(), vec![Task::Front(p(3))]);
+    g.rally(0);
+    g.order(&[queue(2, Task::Occupy(vec![p(5)]))]);
+    assert_eq!(g.a().destination, Some(p(0)));
+    assert_eq!(g.a().after_rally, AfterRally::Resume);
+    g.idle(10);
+    assert!(g.a().running);
+    assert_eq!(
+        (g.stand(), &g.a().order_ids[..]),
+        (vec![3, 11], &[1, 2][..])
+    );
+
+    let mut g = Game::with(board(), Vec::new());
+    g.rally(0);
+    g.order(&[queue(1, Task::Front(p(3)))]);
+    assert_eq!(g.a().destination, Some(p(0)));
+    g.idle(10);
+    assert_eq!(g.stand(), [0, 0]);
+    assert_eq!((g.a().running, g.a().wait), (false, Some(Wait::Start)));
+    // 실행을 누르면 모으던 것을 그만두고 바로 시작한다.
+    g.rally(2);
+    g.order(&[Order::Start { army: A }]);
+    g.idle(5);
+    assert_eq!(g.stand(), [3, 11]);
 }
 
 #[test]
-fn without_operations_a_rally_ends_as_before_and_cancel_takes_everything() {
+fn without_operations_a_rally_ends_where_it_was_sent_and_cancel_takes_everything() {
     let mut g = Game::new(board(), Task::Front(p(3)));
     g.rally(1);
     g.order(&[Order::Cancel { army: A }]);
     assert!(g.a().queue.is_empty() && g.a().destination.is_none());
     assert_eq!(g.a().wait, None);
-    // 작전이 없는 군단도 모였다고 알린다. 기다릴 것은 없다.
     g.rally(1);
-    g.idle(5);
+    g.idle(10);
     assert_eq!(g.stand(), [1, 1]);
     assert_eq!((g.a().wait, g.a().running), (None, false));
     assert!(g.a().gathered);
@@ -286,4 +370,35 @@ fn an_operation_that_ends_with_the_rally_is_told_too() {
     assert_eq!(g.a().destination, None);
     assert!(g.a().gathered);
     assert_eq!(g.a().ended, Some((1, Ending::Destroy)));
+}
+
+/// 화면이 그리는 계획([`staff::Staff::armies`])에, 모이지 못하는 까닭이 보인다.
+#[test]
+fn the_plan_says_why_a_rally_does_not_come_off() {
+    let mut world = board();
+    for _ in 0..4 {
+        add_division(&mut world, 1, 5, None);
+    }
+    let mut game = common::Game::new(world, 7);
+    let plan = |game: &mut common::Game| {
+        let mut armies = game.staffs[0].armies();
+        armies.next().expect("군단 하나").clone()
+    };
+    let orders = [queue(1, Task::Front(p(3))), Order::Start { army: A }];
+    game.step(&orders.map(|order| (ours(), order)), &[]);
+    let rally = Order::MoveArmy {
+        army: A,
+        destination: p(5),
+    };
+    game.step(&[(ours(), rally)], &[]);
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        game.step(&[], &[]);
+        let army = plan(&mut game);
+        assert!(army.destination.is_some() && !army.running);
+        if let Some(wait) = army.wait.filter(|wait| !seen.contains(wait)) {
+            seen.push(wait);
+        }
+    }
+    assert!(seen.contains(&Wait::Recovering), "{seen:?}");
 }

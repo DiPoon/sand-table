@@ -222,9 +222,17 @@ impl Deployment<'_> {
             d.walk(path);
             ordered += 1;
         }
+        // 적지 앞에서 회복을 기다리는 사단과, 걷거나 싸우는 사단이 있는가.
+        let held = |&&i: &&usize| self.held_back(&divisions[i]);
+        let resting = troops.iter().filter(held).count();
+        let busy =
+            |&&i: &&usize| !divisions[i].path.is_empty() || divisions[i].entered_from.is_some();
+        let underway = troops.iter().filter(busy).count() > resting;
         if ordered == 0 {
             Some(Wait::NoPath)
-        } else if ordered < troops.len() {
+        } else if resting > 0 && !underway {
+            Some(Wait::Recovering)
+        } else if ordered < troops.len() || resting > 0 {
             Some(Wait::Partial)
         } else {
             None
@@ -291,7 +299,8 @@ impl Deployment<'_> {
     /// 요청한 군단이 그 칸에 닿을 수 있을 때 우선한다. 임시 재분담으로 요청을 지우지 않는다.
     ///
     /// 몫은 닿는 군단이 같은 칸끼리 따로 센다. 떨어진 땅이나 적지 안에 갇힌 아군 땅의 둘레까지 함께 세면,
-    /// 몫이 모두 닿지 않는 칸인 군단이 통째로 논다.
+    /// 몫이 모두 닿지 않는 칸인 군단이 통째로 논다. 앞 칸을 얻으면 닿는 깊은 칸은 닿는 것으로 친다: 그러지
+    /// 않으면 한 칸 나아갈 때마다 몫이 바뀌어 군단이 서로의 몫으로 오간다.
     fn divide(
         &self,
         army: &Army,
@@ -312,7 +321,18 @@ impl Deployment<'_> {
             .iter()
             .map(|group| self.reachable(group, divisions, ours))
             .collect();
-        let shares = shares(&line, groups, |p, group| accessible(p, &reached[group]));
+        // 전선은 아군 칸뿐이라 둘이 같다.
+        let in_time: Option<Vec<_>> = attacking.then(|| {
+            let mut wanted = vec![false; self.map.provinces.len()];
+            line.iter().for_each(|p| wanted[p.index()] = true);
+            let open = |p: ProvinceId| ours(p) || wanted[p.index()];
+            let groups = groups.iter();
+            groups
+                .map(|group| self.reachable(group, divisions, open))
+                .collect()
+        });
+        let in_time = in_time.as_ref().unwrap_or(&reached);
+        let shares = shares(&line, groups, |p, group| in_time[group][p.index()]);
         for (index, (group, reached)) in groups.iter().zip(&reached).enumerate() {
             let corps = self.corps_of(&divisions[group[0]]);
             // 군단이 갈 수 있는 곳과 그 군단의 출발 가능한 사단이 갈 수 있는 곳은

@@ -1631,10 +1631,12 @@ pub struct ArmyPlan {
     pub ended_order: u64,
     #[prost(enumeration="Ending", tag="17")]
     pub ending: i32,
-    /// All are at the destination it had. The operations it had are stopped and still in the queue.
-    /// Cleared by the next order.
+    /// All are at the destination it had: the operations that ran before go on. Cleared by the next order.
     #[prost(bool, tag="18")]
     pub gathered: bool,
+    /// It goes to a destination, and to its operations again once all are there.
+    #[prost(bool, tag="19")]
+    pub resumes: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {

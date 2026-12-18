@@ -5,9 +5,10 @@ use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, Membership, ProvinceId};
 
-use crate::army::{self, Army, Wait, find};
+use crate::army::{self, AfterRally, Army, Wait, find};
 use crate::desk::Desk;
 use crate::division::Assignment;
+use crate::lifecycle::finish_queue;
 use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
@@ -254,9 +255,8 @@ impl Desk {
                 }
                 let m = designate(task)?;
                 let a = &mut armies[i];
-                if a.queue.is_empty() {
-                    a.destination = None;
-                    a.waypoints.clear();
+                // 모으던 중이면 목록에만 더한다. 작전은 실행할 때 시작하는 것이지 맡길 때가 아니다.
+                if a.queue.is_empty() && a.destination.is_none() {
                     a.redeploy = true;
                     if !a.blocked() {
                         a.wait = Some(Wait::Start);
@@ -282,6 +282,9 @@ impl Desk {
                         armies[i].clear();
                     } else {
                         armies[i].remove_order(at);
+                        if armies[i].queue.is_empty() {
+                            finish_queue(&mut armies[i]);
+                        }
                     }
                 } else {
                     let m = designate(task)?;
@@ -317,7 +320,12 @@ impl Desk {
                 if army.queue.is_empty() || army.wait == Some(Wait::Failed) {
                     return Err(Refusal::NoObjective);
                 }
-                armies[i].halt();
+                // 모으던 중이면 모으는 것은 끝까지 가고, 그 뒤에 작전을 잇지 않는다.
+                if army.destination.is_some() {
+                    armies[i].after_rally = AfterRally::Stopped;
+                } else {
+                    armies[i].halt();
+                }
             }
             Order::Cancel { .. } => armies[i].clear(),
             Order::MoveArmy { destination, .. } => {

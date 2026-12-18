@@ -221,13 +221,11 @@ export class Plans {
             else {
               out.queue.splice(index, 1);
               out.orderIds.splice(index, 1);
+              if (!out.queue.length) out.resumes = false;
             }
           } else if (index < 0) {
-            if (!out.queue.length) {
-              out.destination = undefined;
-              out.waypoints = [];
-              if (!blocked(out)) out.wait = Wait.START;
-            }
+            // On the way somewhere it only joins the list.
+            if (!out.queue.length && out.destination === undefined && !blocked(out)) out.wait = Wait.START;
             out.queue.push(mission);
             out.orderIds.push(orderId);
             out.lastOrderId = orderId;
@@ -241,16 +239,19 @@ export class Plans {
         case "startOperations":
           out.running = out.queue.length > 0;
           out.wait = Wait.UNSPECIFIED;
+          out.resumes = false;
           out.destination = undefined;
           out.waypoints = [];
           forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
-          out.wait = Wait.PAUSED;
-          out.gathered = false;
-          out.destination = undefined;
-          out.waypoints = [];
+          out.resumes = false;
+          // On the way somewhere it gets there first, and stays.
+          if (out.destination === undefined) {
+            out.wait = Wait.PAUSED;
+            out.gathered = false;
+          }
           break;
         case "cancelOrders":
           clearOrders(out);
@@ -260,7 +261,8 @@ export class Plans {
             out.waypoints = withStop([out.destination, ...out.waypoints], cmd.value.destination).slice(1);
             break;
           }
-          // The operations stop and stay: they go on when the player starts them again.
+          // The operations stop as long, and go on after that if they were under way.
+          if (out.destination === undefined) out.resumes = out.running;
           out.destination = cmd.value.destination;
           out.waypoints = [];
           out.running = false;
@@ -305,6 +307,7 @@ function clearOrders(army: Army) {
   army.running = false;
   army.wait = Wait.UNSPECIFIED;
   army.destination = undefined;
+  army.resumes = false;
   army.waypoints = [];
   army.pins = [];
   army.sectors = [];
@@ -456,9 +459,9 @@ export function startable(army: Army): boolean {
   return !army.running && (army.queue.length > 0 || blocked(army));
 }
 
-/** Whether there are operations under way, or a direct movement that keeps them waiting. */
+/** Whether there are operations under way, or that would go on after a direct movement. */
 export function stoppable(army: Army): boolean {
-  return army.running || (army.destination !== undefined && army.queue.length > 0);
+  return army.running || army.resumes;
 }
 
 export function independent(army: Army): boolean {

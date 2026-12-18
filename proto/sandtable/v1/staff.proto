@@ -288,9 +288,10 @@ message ArmyPlan {
   // an operation or a destination.
   uint64 ended_order = 16;
   Ending ending = 17;
-  // All are at the destination it had. The operations it had are stopped and still in the queue.
-  // Cleared by the next order.
+  // All are at the destination it had: the operations that ran before go on. Cleared by the next order.
   bool gathered = 18;
+  // It goes to a destination, and to its operations again once all are there.
+  bool resumes = 19;
 }
 
 message DivisionPlan {

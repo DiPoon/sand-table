@@ -7,8 +7,8 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, Division, Economy, Ending, Line, Map, Mission, Order, Place, ProductionList,
-    Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
+    AfterRally, Against, Army, Division, Economy, Ending, Line, Map, Mission, Order, Place,
+    ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
 use crate::convert::{WireError, ids, order_message, provinces};
@@ -609,6 +609,7 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         sectors: sectors(&army.sectors),
         sweep_lost: army.sweep_lost,
         gathered: army.gathered,
+        resumes: army.destination.is_some() && army.after_rally == AfterRally::Resume,
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,

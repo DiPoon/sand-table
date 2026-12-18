@@ -1146,8 +1146,6 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 army,
                 field: field.map(|f| f.id).filter(|_| roll(4) != 0),
             },
-            // 이미 실행 중인 조직에 실행은 아무 일도 아니다. 멈추는 편이 싸우던 사단을 물러나게 한다.
-            5 if a.running => Order::Stop { army },
             5 => Order::Start { army },
             6 => match (task, a.order_ids.first()) {
                 (Some(task), Some(&order_id)) => Order::Replace {
@@ -1166,15 +1164,8 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 None => continue,
             },
         };
-        // 집결은 하던 작전을 남긴다. 절반은 먼저 모두 거두고 모은다.
-        if matches!(order, Order::MoveArmy { .. }) && roll(2) == 0 {
-            let order = Order::Cancel { army };
-            out.push(Command { faction, order });
-        }
         // 중지한 조직은 다음에 실행을 뽑을 때까지 멈춰 있다.
-        // 한곳에 모은 조직은 다음 작전을 받으면 다시 나선다.
-        let waits = a.wait == Some(Wait::Paused) && !a.gathered;
-        let start = matches!(order, Order::Queue { .. }) && !waits;
+        let start = matches!(order, Order::Queue { .. }) && a.wait != Some(Wait::Paused);
         out.push(Command { faction, order });
         if start {
             let order = Order::Start { army };

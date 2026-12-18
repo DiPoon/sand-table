@@ -54,7 +54,7 @@ mod placement;
 mod production;
 mod staff;
 
-pub use army::{Army, Ending, Stance, Wait};
+pub use army::{AfterRally, Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use map::{Economy, Map, Place, Road, Rules, UnitType};
 pub use objectives::{Against, Mission, Task};

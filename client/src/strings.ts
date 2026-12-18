@@ -266,8 +266,8 @@ export const S = {
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
   hintListed: "Shift+S 이 목록의 조직에 내린 명령 모두 취소",
-  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(작전은 멈춰 둠) · V 작전 실행 · C 작전 중지 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
-  hintArmies: "고른 군단을 모두 우클릭으로 모으기·공격(작전은 멈춰 둠) · V 작전 실행 · C 작전 중지 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
+  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
+  hintArmies: "고른 군단을 모두 우클릭으로 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
   post: "자리",
@@ -535,7 +535,8 @@ export const S = {
   pending: "적용 대기",
   waiting: "선행 명령 대기",
   running: "실행 중",
-  meanwhile: "모으는 동안 멈춤",
+  resumes: "모이면 이어 감",
+  meanwhile: "모은 뒤 작전 실행을 기다림",
   directly: (n: number) => `직접 명령 중 ${n}`,
   directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. S로 거둡니다.",
   // What an organization is at, on its card
@@ -581,7 +582,11 @@ export const S = {
     destroy: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
     unknown: (name: string, more: boolean) =>
       `${name}의 전선·섬멸을 끝냈습니다 · 지정하는 규칙이 바뀌기 전에 저장한 것이라 그대로 이을 수 없습니다. 다시 지정하세요.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
+    resumed: (name: string) => `${name} · 모두 모였습니다. 하던 작전으로 돌아갑니다.`,
     gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다." : ""}`,
+    cutOff: (name: string, more: boolean) => `${name} · 갈 길이 없어 모이지 못합니다.${waiting(more)}`,
+    repelled: (name: string, more: boolean) => `${name} · 나설 사단이 없어 모이기 전에 멈췄습니다. 회복하면 다시 나섭니다.${waiting(more)}`,
+    nobody: (name: string, more: boolean) => `${name} · 모을 사단이 없습니다.${waiting(more)}`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
@@ -714,6 +719,11 @@ export const S = {
   } as Record<ErrorCode, string>,
   destroyed: (name: string) => `${name} 소멸`,
 };
+
+/** What becomes of the operations of a corps that does not get to where it was sent. */
+function waiting(more: boolean): string {
+  return more ? " 하던 작전은 멈춰 있습니다. 작전 실행(V)을 누르면 돌아갑니다." : "";
+}
 
 function signed(n: number): string {
   return n < 0 ? String(n) : `+${n}`;

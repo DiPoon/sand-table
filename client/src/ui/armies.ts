@@ -510,7 +510,7 @@ export class ArmyBar {
       if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
-        : i > 0 ? S.waiting : destination !== undefined ? S.meanwhile : text;
+        : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
       const coverage = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
       el("span", "task-status", edit, status + coverage);
     });

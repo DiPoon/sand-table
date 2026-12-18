@@ -15,7 +15,7 @@ const st = new StaticInfo(create(StaticDataSchema, {
 
 const army = (id: number, more: Partial<Army> = {}): Army => ({
   id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 

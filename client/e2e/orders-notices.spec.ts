@@ -116,7 +116,8 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
 
   const at = (id: number) => page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.province), id);
 
-  await test.step("a right-click stops the front and gathers the corps; it waits there until the player goes back", async () => {
+  const there = `s.army(${two}).destination === undefined`;
+  await test.step("a right-click stops the front and gathers the corps; once all are there the front goes on", async () => {
     const posted = `s.divisions.filter((d) => d.own && d.army === ${two}).every((d) => !d.path.length)`;
     expect((await run(page, 400, posted)).ok).toBe(true);
     await expect(card(page, two).locator(".army-exec")).toHaveText("전선");
@@ -125,45 +126,45 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     const tall = (await page.locator(".armybar").boundingBox())!.height;
     await clickCell(page, berlin, "right");
     await expect.poll(async () => (await planned(page, two)).destination).toBe(berlin);
-    expect(await applied(page, two)).toMatchObject({ running: false, queue: [{}] });
+    expect(await applied(page, two)).toMatchObject({ running: false, resumes: true, queue: [{}] });
     await expect(card(page, two).locator(".army-exec")).toHaveText("모으는 중");
-    await expect(page.locator(".task-status").first()).toHaveText("모으는 동안 멈춤");
+    await expect(page.locator(".task-status").first()).toHaveText("모이면 이어 감");
     expect((await page.locator(".armybar").boundingBox())!.height).toBe(tall);
     await shot(page, "gathering");
-    const there = `!s.army(${two}).destination && s.army(${two}).wait !== 0`;
     expect((await run(page, 400, there)).ok).toBe(true);
-    const text = "모두 모였습니다. 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다.";
-    await expect(toast(page, text)).toBeVisible();
-    await expect(card(page, two).locator(".army-wait")).toHaveText("모임");
+    await expect(toast(page, "모두 모였습니다. 하던 작전으로 돌아갑니다.")).toBeVisible();
     expect(new Set(await at(two))).toEqual(new Set([berlin]));
-    await shot(page, "gathered");
-    await advance(page, 20);
-    expect(new Set(await at(two))).toEqual(new Set([berlin]));
-    await page.keyboard.press("v");
-    expect(await applied(page, two)).toMatchObject({ running: true, queue: [{}] });
+    expect(await planned(page, two)).toMatchObject({ running: true, queue: [{}] });
+    await shot(page, "resumed");
+    await advance(page, 2);
     expect((await run(page, 400, posted)).ok).toBe(true);
     expect((await at(two)).every((p) => front.has(p))).toBe(true);
     await expect(card(page, two).locator(".army-exec")).toHaveText("전선");
   });
 
-  await test.step("stopping ends the march, and the list of notices leads to the corps", async () => {
+  await test.step("stopped on the way it stays where it gathered, and the list of notices leads to the corps", async () => {
     await page.keyboard.press("2");
     await clickCell(page, berlin, "right");
     await applied(page, two);
     await advance(page, 3);
     await page.keyboard.press("c");
-    const army = await applied(page, two);
-    expect(army).toMatchObject({ running: false, queue: [{}] });
-    expect(army.destination).toBeUndefined();
-    await expect(card(page, two).locator(".army-wait")).toHaveText("중지됨");
+    expect(await applied(page, two)).toMatchObject({ destination: berlin, running: false, resumes: false, queue: [{}] });
+    await expect(page.locator(".task-status").first()).toHaveText("모은 뒤 작전 실행을 기다림");
+    expect((await run(page, 400, there)).ok).toBe(true);
+    await expect(toast(page, "작전 실행(V)을 누르면 남은 작전으로 돌아갑니다.")).toBeVisible();
+    await expect(card(page, two).locator(".army-wait")).toHaveText("모임");
+    await shot(page, "gathered");
+    await advance(page, 20);
+    expect(new Set(await at(two))).toEqual(new Set([berlin]));
     await page.keyboard.press("v");
+    expect(await applied(page, two)).toMatchObject({ running: true, queue: [{}] });
     await page.keyboard.press("1");
     await page.locator(".log-button").click();
     const entry = page.locator(".notice-log li", { hasText: "모두 모였습니다" });
-    await expect(entry).toHaveCount(1);
-    await expect(entry.locator("time")).toHaveText(/일차/);
+    await expect(entry).toHaveCount(2);
+    await expect(entry.last().locator("time")).toHaveText(/일차/);
     await shot(page, "log");
-    await entry.locator(".link").click();
+    await entry.last().locator(".link").click();
     expect(await page.evaluate(() => window.sandtable.army)).toBe(two);
     await page.locator(".log-button").click();
     await expect(page.locator(".notice-log")).toBeHidden();

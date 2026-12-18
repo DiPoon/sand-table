@@ -159,7 +159,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 ## 6. 방 제어
 
-- `StartMatch`, `SetPause`, `SetSpeed`, `Rematch`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
+- `StartMatch`, `SetPause`, `SetSpeed`, `SetTimeLimit`, `Rematch`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
 - 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 범위 밖 제한 시간은 `Error{INVALID_TIME_LIMIT}`, 호스트가 아닌 사람의 시작/배속/제한 시간 요청은 `Error{NOT_HOST}` (모두 연결 유지).
 
 ## 7. 오류와 연결 관리

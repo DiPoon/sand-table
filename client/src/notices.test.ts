@@ -137,7 +137,7 @@ describe("what became of operations", () => {
   const mission = (kind: MissionKind, targets: number[] = []): Mission => ({ kind, targets, territory: [], borders: [], nations: [], everyone: false });
   const army = (id: number, more: Partial<Army> = {}): Army => ({
     id, name: `제${id}군단`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   });
   const look = (watch: ArmyWatch, controllers: number[], ...armies: Army[]) =>
@@ -156,17 +156,39 @@ describe("what became of operations", () => {
     expect(look(watch, [], gathered)).toEqual(["1 gathered"]);
     // Both at once: the last of the land was taken by gathering there.
     const both = army(1, { gathered: true, ending: Ending.DESTROY, endedOrder: 3n });
-    expect(look(new ArmyWatch(), [], both)).toEqual(["1 destroy", "1 gathered"]);
+    const other = new ArmyWatch();
+    look(other, [], army(1));
+    expect(look(other, [], both)).toEqual(["1 destroy", "1 gathered"]);
   });
 
-  it("says where a corps goes that has gathered: nowhere, or back to the operations of its field army", () => {
-    const gathered = { gathered: true, parent: 9 };
-    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n], running: true };
+  it("says where a corps goes that has gathered: back to its operations, to those of its field army, or nowhere", () => {
+    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n] };
     const field = army(9, { field: true });
-    expect(look(new ArmyWatch(), [], army(1, gathered), field)).toEqual(["1 gathered"]);
-    expect(look(new ArmyWatch(), [], army(1, gathered), { ...field, ...front })).toEqual(["1 rejoined"]);
-    expect(look(new ArmyWatch(), [], army(1, gathered), { ...field, ...front, running: false })).toEqual(["1 gathered"]);
-    expect(look(new ArmyWatch(), [], army(1, { ...gathered, ...front }), { ...field, ...front })).toEqual(["1 gathered"]);
+    const told = (corps: Partial<Army>, over: Partial<Army> = {}, seen = true) => {
+      const watch = new ArmyWatch();
+      const armies = (gathered: boolean) => [army(1, { parent: 9, ...corps, gathered }), { ...field, ...over }];
+      if (seen) look(watch, [], ...armies(false));
+      return look(watch, [], ...armies(true));
+    };
+    expect(told({ ...front, running: true })).toEqual(["1 resumed"]);
+    expect(told(front)).toEqual(["1 gathered"]);
+    expect(told({}, { ...front, running: true })).toEqual(["1 rejoined"]);
+    expect(told({}, front)).toEqual(["1 gathered"]);
+    expect(told({})).toEqual(["1 gathered"]);
+    // After a reload it is old news, unless it waits for the player.
+    expect([told({ ...front, running: true }, {}, false), told({}, {}, false), told(front, {}, false)]).toEqual([[], [], ["1 gathered"]]);
+  });
+
+  it("says once for each place why a corps does not get there", () => {
+    const watch = new ArmyWatch();
+    const on = (destination: number | undefined, wait: Wait) => look(watch, [], army(1, { destination, wait }));
+    expect(on(5, Wait.UNSPECIFIED)).toEqual([]);
+    expect(on(5, Wait.RECOVERING)).toEqual(["1 repelled"]);
+    expect([on(5, Wait.PARTIAL), on(5, Wait.RECOVERING)]).toEqual([[], []]);
+    expect(on(5, Wait.NO_DIVISIONS)).toEqual(["1 nobody"]);
+    expect(on(6, Wait.NO_PATH)).toEqual(["1 cutOff"]);
+    expect(on(undefined, Wait.RECOVERING)).toEqual([]); // an operation: the card says it
+    expect(on(6, Wait.NO_PATH)).toEqual(["1 cutOff"]);
   });
 
   it("tells of an occupation that has all it was painted, once, and again when more was painted", () => {
