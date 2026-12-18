@@ -30,7 +30,7 @@ import { MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { Ground, Sheet } from "./ground";
 import { BAR_FRAME, DOT_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
-import { factionColor, type MapMode, Palette, RAIL_COLORS, TERRAIN_PATTERNS } from "./palette";
+import { factionColor, type MapMode, Palette, RAIL_COLORS, STRIPES, stripes, TERRAIN_PATTERNS } from "./palette";
 import { doing } from "./roster";
 import { type Box, freePlace, Places, separate, type Stack, stacks, stackSize } from "./stacks";
 import { Stamps } from "./stamps";
@@ -560,7 +560,7 @@ export class Renderer {
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
         } else {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
-          this.markCells(cam, mission.targets, color, i ? 0.2 : 0.34, selected ? 2 : 1, i > 0);
+          this.markTargets(cam, mission.targets, color, (selected ? 0.75 : 0.5) * (i ? 0.6 : 1), selected ? 2 : 1, i > 0);
         }
       }
       if (selected) {
@@ -576,7 +576,7 @@ export class Renderer {
       else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission.borders, "#ffffff", 3, false);
       else {
         if (mission.territory.length) this.markCells(cam, mission.territory, "#ffffff", 0.12, 0);
-        this.markCells(cam, mission.targets, "#ffffff", 0.27, 2);
+        this.markTargets(cam, mission.targets, "#ffffff", 0.85, 2);
       }
     }
   }
@@ -637,7 +637,18 @@ export class Renderer {
     c.restore();
   }
 
-  private markCells(cam: Camera, cells: number[], color: string, alpha: number, width: number, dashed = false) {
+  /** Land to be taken or held, striped so that whose it is still shows. */
+  private markTargets(cam: Camera, cells: number[], color: string, alpha: number, width: number, dashed = false) {
+    const pattern = stripes(this.ctx, color);
+    // The stripes lie on the map and move along with it.
+    const o = cam.toScreen({ x: 0, y: 0 });
+    pattern.setTransform(new DOMMatrix().translate(o.x % STRIPES, o.y % STRIPES));
+    this.markCells(cam, cells, color, alpha, width, dashed, pattern);
+  }
+
+  private markCells(
+    cam: Camera, cells: number[], color: string, alpha: number, width: number, dashed = false, fill: string | CanvasPattern = color,
+  ) {
     const c = this.ctx;
     const geo = this.geo!;
     const path = new Path2D();
@@ -651,7 +662,7 @@ export class Renderer {
       path.closePath();
     }
     c.save();
-    c.fillStyle = color;
+    c.fillStyle = fill;
     c.globalAlpha *= alpha;
     c.fill(path);
     c.restore();
