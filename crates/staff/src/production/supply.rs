@@ -30,6 +30,8 @@ const MOST_AT_ONCE: usize = 128;
 /// 그 가운데, 필요한 곳을 다 본 다음 공장의 칸에서 거두고 넘치는 허브에서 넘기는 데 남겨 두는 수. 위에서 다 쓰면
 /// 공장 곁의 허브가 가득 차 생산이 멈춘다.
 const LEFT_FOR_FACTORIES: usize = 48;
+/// 서버가 받는 보내기의 수 가운데 이만큼(몇 분의 1)은 급한 것의 자리로 남긴다.
+const URGENT_ONLY: usize = 4;
 /// 한 곳을 위해 한 번에 쓰는 길의 수.
 const MOST_WAYS: usize = 4;
 
@@ -83,7 +85,7 @@ pub enum Lack {
     Narrow,
     /// 싸우는 칸이거나 적의 칸이라 들어가지 못한다.
     Fighting,
-    /// 보내는 중이다.
+    /// 보내는 중이다. 이번에 걸 수 있는 수가 차서 다음에 따질 때 걸 것도 이렇게 본다.
     Coming,
 }
 
@@ -96,6 +98,18 @@ struct Troops {
     front: bool,
     /// 먼저 채울 군단의 사단이 있는가.
     favored: bool,
+}
+
+impl Troops {
+    /// 칸에 있어야 할 양: 채울 만큼과, 전선이면 비축.
+    fn want(&self, map: &Map) -> i64 {
+        let keep = if self.front {
+            map.economy.cell_storage * KEEP / 1000
+        } else {
+            0
+        };
+        self.missing + keep
+    }
 }
 
 /// 한 칸의 필요 하나.
@@ -125,8 +139,12 @@ struct Shipping<'a, 'n> {
     alive: BTreeSet<usize>,
     /// 새로 걸 것.
     sends: Vec<(Vec<ProvinceId>, i64)>,
-    /// 더 걸 수 있는 수.
-    left: usize,
+    /// 서버의 한도까지 더 걸 수 있는 수. 덜 급한 것은 [`Self::urgent_only`]만큼을 남긴다.
+    slots: usize,
+    /// 이번에 따질 때 더 걸 수 있는 수.
+    turns: usize,
+    /// 공장의 칸에서 거두는 차례까지 남겨 두는 `turns`.
+    for_factories: usize,
     narrow: Vec<(ProvinceId, Line)>,
     /// 다 얻지 못한 일이 있는 칸과, 그런 일 가운데 가장 앞선 줄. 그 칸에 오는 것은 모두 그 줄의 몫이다.
     /// 사단은 적지 않는다: 한 칸에서 사단이 먼저 받는 것은 서버의 규칙이다.
@@ -146,7 +164,8 @@ impl Supply {
         }
         let newest = view.sends.last().map_or(0, |s| s.id.0);
         self.last_send = self.last_send.max(newest);
-        self.asked.retain(|a| view.tick < a.tick + LATE);
+        self.asked
+            .retain(|a| view.tick < a.tick.saturating_add(LATE));
         self.rally
             .retain(|p| view.provinces[p.index()].own.is_some());
         let known = |army: &ArmyId| view.armies.iter().any(|a| a.id == *army);
@@ -170,7 +189,8 @@ impl Supply {
     }
 
     pub(super) fn due(&self, tick: u64) -> bool {
-        self.judged.is_none_or(|last| tick >= last + JUDGE_EVERY)
+        self.judged
+            .is_none_or(|last| tick >= last.saturating_add(JUDGE_EVERY))
     }
 
     /// 칸을 "먼저 모으기"로 가리키거나 거둔다.
@@ -250,6 +270,16 @@ fn pace(map: &Map, work: &Job) -> i64 {
     }
 }
 
+/// 이 레벨의 공장이 반나절 동안 만들 양.
+fn soon(map: &Map, factory: u8) -> i64 {
+    Map::at_level(&map.economy.factory_output, factory) * DAY / 2
+}
+
+/// 일하는 칸에 있어야 할 양. 이틀 치만 잡는다: 값을 모두 잡아 두면, 한참 뒤에 쓸 것 때문에 아래의 줄이 서 있게 된다.
+fn work_want(map: &Map, work: &Job, cost: i64) -> i64 {
+    cost.min(2 * pace(map, work) * DAY)
+}
+
 impl Production {
     /// 더 쓸모가 없거나 길이 막힌 보내기를 가려, 거둘 번호를 돌려준다.
     pub(super) fn stale_sends(
@@ -267,6 +297,22 @@ impl Production {
             sites.extend(b);
         }
         let province = |p: ProvinceId| &view.provinces[p.index()];
+        // 쓸 곳이 있는 칸에서 허브로 거두기로 한 것이, 그 칸의 몫을 빼고 남는 것보다 많은가.
+        let reserves = self.reserves(map, view, &troops);
+        let gathers = |s: &Send| province(s.from()).hub == 0 && province(s.to()).hub > 0;
+        let mut leaving: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+        for send in view.sends.iter().filter(|s| gathers(s)) {
+            *leaving.entry(send.from()).or_default() += send.left;
+        }
+        let needed = |from: ProvinceId| {
+            let reserve = match self.supply.rally.binary_search(&from) {
+                Ok(_) => Some(map.economy.storage(0)),
+                Err(_) => reserves.get(&from).copied(),
+            };
+            let stock = province(from).own.map_or(0, |own| own.stock);
+            let stock = stock + soon(map, province(from).factory);
+            reserve.is_some_and(|r| leaving.get(&from).is_some_and(|&l| l > (stock - r).max(0)))
+        };
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
             let lost = send.path.iter().any(|&p| province(p).own.is_none());
@@ -282,11 +328,33 @@ impl Production {
                 .own
                 .is_some_and(|o| o.stock >= map.economy.storage(hub));
             let full = send.moved == 0 && full && province(from).hub > 0;
-            // 전선이 된 칸의 비축은 내보내지 않는다.
-            let needed = province(from).hub == 0 && troops.get(&from).is_some_and(|t| t.front);
+            let needed = gathers(send) && needed(from);
             send.left > 0 && (lost || blocked || unwanted || dry || full || needed)
         };
         view.sends.iter().filter(stale).map(|s| s.id).collect()
+    }
+
+    /// 허브가 없는 칸이나 사단이 선 칸마다, 그 칸에서 쓸 몫. 다른 곳의 필요보다 먼저 떼어 두고, 공장의 칸이면 이만큼을
+    /// 남기고 내보낸다.
+    fn reserves(
+        &self,
+        map: &Map,
+        view: &View,
+        troops: &BTreeMap<ProvinceId, Troops>,
+    ) -> BTreeMap<ProvinceId, i64> {
+        let mut reserves: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+        for (&at, troops) in troops.iter().filter(|t| t.1.want(map) > 0) {
+            reserves.insert(at, troops.want(map));
+        }
+        for work in view.faction.works.iter().filter(|w| !w.paused) {
+            let want = work_want(map, &work.job, remaining(map, view, &work.job));
+            let (a, b) = work.job.sites();
+            let cells = [Some(a), b].into_iter().flatten();
+            for at in cells.filter(|p| want > 0 && view.provinces[p.index()].hub == 0) {
+                *reserves.entry(at).or_default() += want;
+            }
+        }
+        reserves
     }
 
     /// 필요한 곳을 차례로 보며 보낼 것을 정해 `out`에 더한다.
@@ -307,17 +375,21 @@ impl Production {
             .filter(|(_, p)| p.hub > 0 || p.factory > 0)
             .filter_map(|p| source(&p))
             .collect();
+        // 거두는 명령을 먼저 내므로, 서버도 그 자리에 새것을 받는다.
         let known = view.sends.len() - stale.len() + self.supply.asked.len();
-        let left = map.economy.max_sends.saturating_sub(known);
-        let left = left.min(MOST_AT_ONCE);
-        let reserved = left.min(LEFT_FOR_FACTORIES);
+        let reserves = self.reserves(map, view, &troops);
+        for (&at, &want) in &reserves {
+            net.keep(at, want);
+        }
         let mut s = Shipping {
             map,
             view,
             homes,
             alive,
             sends: Vec::new(),
-            left: left - reserved,
+            slots: map.economy.max_sends.saturating_sub(known),
+            turns: MOST_AT_ONCE,
+            for_factories: LEFT_FOR_FACTORIES,
             narrow: Vec::new(),
             short: BTreeMap::new(),
             kept: BTreeMap::new(),
@@ -379,14 +451,23 @@ impl Production {
         }
         s.net.set_patient(true);
         s.fill_front(&troops, BRIM);
-        s.left += reserved;
+        s.for_factories = 0;
+        let to_hub = |to: ProvinceId| view.provinces[to.index()].hub > 0;
         let going = view.sends.iter().filter(|s| !stale.contains(&s.id));
-        let going = going.map(Send::from);
-        let asked = self.supply.asked.iter().map(|a| a.path[0]);
-        s.gather(&troops, &going.chain(asked).collect());
+        let going = going.filter(|s| to_hub(s.to())).map(Send::from);
+        let asked = self.supply.asked.iter();
+        let asked = asked.filter(|a| a.path.last().is_some_and(|&to| to_hub(to)));
+        let going = going.chain(asked.map(|a| a.path[0])).collect();
+        let mut used: BTreeSet<ProvinceId> = reserves.into_keys().collect();
+        used.extend(&self.supply.rally);
+        s.gather(&going, &used);
         s.spread();
 
         let tick = view.tick;
+        if !stale.is_empty() {
+            let sends = stale.into_iter().collect();
+            out.push(Order::CancelSends { sends });
+        }
         let narrow = core::mem::take(&mut s.narrow);
         for (path, amount) in core::mem::take(&mut s.sends) {
             let order = Order::Send {
@@ -395,10 +476,6 @@ impl Production {
             };
             out.push(order);
             self.supply.asked.push(AskedSend { path, amount, tick });
-        }
-        if !stale.is_empty() {
-            let sends = stale.into_iter().collect();
-            out.push(Order::CancelSends { sends });
         }
         self.note_narrow(narrow, tick);
         works.sort_unstable();
@@ -559,11 +636,7 @@ impl Shipping<'_, '_> {
 
     /// 사단이 선 칸에 있어야 할 것: 채울 만큼과, 전선이면 비축.
     fn troops(&self, at: ProvinceId, troops: &Troops, line: Line) -> Need {
-        let keep = match troops.front {
-            true => self.map.economy.cell_storage * KEEP / 1000,
-            false => 0,
-        };
-        let want = troops.missing + keep;
+        let want = troops.want(self.map);
         Need {
             at,
             line,
@@ -582,12 +655,11 @@ impl Shipping<'_, '_> {
             let near = self.net.free[p.index()] + self.net.coming[p.index()];
             (-near.min(cost), self.homes.distance[p.index()], *p)
         })?;
-        // 이틀 치만 잡는다. 값을 모두 잡아 두면, 한참 뒤에 쓸 것 때문에 아래의 줄이 서 있게 된다.
         let day = pace(self.map, work) * DAY;
         Some(Need {
             at,
             line,
-            want: cost.min(2 * day),
+            want: work_want(self.map, work, cost),
             enough: cost.min(day / 2),
         })
     }
@@ -613,7 +685,11 @@ impl Shipping<'_, '_> {
         }
         for _ in 0..MOST_WAYS {
             let missing = want - got;
-            if missing <= 0 || (missing < LOT && got > 0) || self.left == 0 {
+            if missing <= 0 || (missing < LOT && got > 0) {
+                break;
+            }
+            if !self.may_send() {
+                lack = lack.or(Some(Lack::Coming));
                 break;
             }
             match self.net.nearest_spare(at) {
@@ -638,17 +714,34 @@ impl Shipping<'_, '_> {
                     lack = lack.or(Some(empty));
                     break;
                 }
-                Way::Later => break,
+                Way::Later => {
+                    lack = lack.or(Some(Lack::Coming));
+                    break;
+                }
             }
         }
         Served { got, lack }
     }
 
+    /// 하나 더 걸어도 되는가.
+    fn may_send(&self) -> bool {
+        let kept = match self.net.is_patient() {
+            true => self.map.economy.max_sends / URGENT_ONLY,
+            false => 0,
+        };
+        self.turns > self.for_factories && self.slots > kept
+    }
+
+    fn book(&mut self, path: Vec<ProvinceId>, amount: i64) {
+        self.sends.push((path, amount));
+        self.slots -= 1;
+        self.turns -= 1;
+    }
+
     fn send(&mut self, path: Vec<ProvinceId>, most: i64) -> i64 {
         let amount = self.net.dispatch(&path, most);
         if amount > 0 {
-            self.sends.push((path, amount));
-            self.left -= 1;
+            self.book(path, amount);
         }
         amount
     }
@@ -703,29 +796,33 @@ impl Shipping<'_, '_> {
         }
     }
 
-    /// 공장의 칸에서 가까운 허브로 보내는 것을 걸어 두고(`going`에는 이미 걸려 있다), 쓸 곳이 없는 칸에 남은 재고를 허브로 거둔다.
-    fn gather(&mut self, troops: &BTreeMap<ProvinceId, Troops>, going: &BTreeSet<ProvinceId>) {
+    /// 공장의 칸에서 가까운 허브로 보내는 것을 걸어 두고, 쓸 곳이 없는 칸에 남은 재고를 허브로 거둔다. 그 칸에 쓸 곳이
+    /// 있으면(`used`) 걸어 두지 않고 남는 것만 그때그때 거둔다: 걸어 두면 그 칸의 몫까지 나간다. 거두기로 한 것이
+    /// 이미 있는 칸(`going`)은 그것이 끝난 다음에 본다.
+    fn gather(&mut self, going: &BTreeSet<ProvinceId>, used: &BTreeSet<ProvinceId>) {
         for (index, province) in self.view.provinces.iter().enumerate() {
             let at = ProvinceId::from_index(index);
-            let kept = troops.get(&at).is_some_and(|t| t.front);
-            if self.left == 0 || province.hub > 0 || kept || self.homes.hub[index].is_none() {
+            if !self.may_send()
+                || province.hub > 0
+                || going.contains(&at)
+                || self.homes.hub[index].is_none()
+            {
+                continue;
+            }
+            let path = self.homes.way(at);
+            if path.len() > self.map.economy.max_route {
                 continue;
             }
             let output = Map::at_level(&self.map.economy.factory_output, province.factory);
-            let way = || self.homes.way(at);
-            if output > 0 && !going.contains(&at) {
+            if output > 0 && !used.contains(&at) {
                 let amount = (output * DAY * STANDING).min(self.map.economy.max_send);
-                let path = way();
-                if path.len() <= self.map.economy.max_route {
-                    self.net.free[index] = 0;
-                    self.sends.push((path, amount));
-                    self.left -= 1;
-                }
-            } else if output == 0 && self.net.free[index] >= 2 * LOT {
-                let path = way();
-                if path.len() <= self.map.economy.max_route {
-                    self.send(path, self.net.free[index]);
-                }
+                self.net.free[index] = 0;
+                self.book(path, amount);
+            } else if self.net.free[index] >= 2 * LOT {
+                // 나르는 동안 만들 것까지 거둔다. 아니면 다음에 따질 때까지 칸이 차 생산이 멈춘다.
+                let spare = self.net.free[index] + soon(self.map, province.factory);
+                self.net.free[index] = 0;
+                self.book(path, spare);
             }
         }
     }
@@ -738,14 +835,14 @@ impl Shipping<'_, '_> {
                 continue;
             };
             let storage = self.storage(at);
-            if self.left == 0 || own.stock * 1000 < storage * BRIM || !self.net.open[index] {
+            if !self.may_send() || own.stock * 1000 < storage * BRIM || !self.net.open[index] {
                 continue;
             }
             let (map, view) = (self.map, self.view);
             let room = |net: &Net<'_>, p: ProvinceId| {
                 let province = &view.provinces[p.index()];
                 let storage = map.economy.storage(province.hub);
-                let stock = province.own.map_or(0, |own| own.stock) + net.coming[p.index()];
+                let stock = province.own.map_or(0, |own| own.stock) + net.bound[p.index()];
                 storage * ROOMY / 1000 - stock
             };
             let roomy = |net: &Net<'_>, p: ProvinceId| {
@@ -755,8 +852,7 @@ impl Shipping<'_, '_> {
                 path.reverse();
                 let to = path[path.len() - 1];
                 let most = room(self.net, to).min(storage * (1000 - ROOMY) / 1000);
-                let amount = self.send(path, most);
-                self.net.coming[to.index()] += amount;
+                self.send(path, most);
             }
         }
     }

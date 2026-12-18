@@ -813,7 +813,7 @@ export type ProductionPlan = Message<"sandtable.v1.ProductionPlan"> & {
   works: AutoWork[];
 
   /**
-   * works the list paused until the hubs are full enough
+   * works paused until the lines above have had theirs, or the hubs are full enough
    *
    * @generated from field: repeated uint32 held = 4;
    */

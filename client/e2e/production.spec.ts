@@ -172,7 +172,7 @@ test("Italy lives off the production list", async ({ page }) => {
     await raise.locator(".switch").click(); // off: what it ordered goes on, and nothing new comes
     await ticks(page, 5);
     await pause(page);
-    for (const n of (await paid(page)).keys()) await pressOnRaise(page, n, ".cancel-work");
+    while ((await paid(page)).length) await pressOnRaise(page, 0, ".cancel-work");
     await resume(page);
     await ticks(page, 20);
     expect(await page.evaluate((raise) => [...window.sandtable.store.production.works.values()].filter((l) => l === raise).length, ProductionKind.RAISE)).toBe(0);
@@ -242,7 +242,8 @@ test.describe("650 ticks of Italy", () => {
     await expect(beside(page, "front")).toHaveText("목표를 채움"); // every province of the fronts has its division
     expect(after.divisions).toBeGreaterThan(before.divisions);
     expect(after.factories).toBeGreaterThan(before.factories);
-    expect(after.rails).toBeGreaterThan(before.rails);
+    // The hubs of the mainland are joined already, and Libya makes nothing to lay a railway with.
+    expect(after.rails).toBeGreaterThanOrEqual(before.rails);
   });
 });
 

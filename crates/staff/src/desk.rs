@@ -105,7 +105,9 @@ impl Desk {
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
     pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
-        let missed = self.tick.is_some_and(|tick| view.tick != tick + 1);
+        let missed = self
+            .tick
+            .is_some_and(|tick| view.tick != tick.saturating_add(1));
         self.tick = Some(view.tick);
         self.founding = 0;
         self.see_factories(view);

@@ -129,7 +129,7 @@ fn work(world: &World, state: &mut State, embattled: &[bool]) -> bool {
                 }
             }
         }
-        // 완공된 레벨은 다음 틱의 경제부터 쓰인다.
+        // 새 레벨은 이 틱의 보내기부터 쓰인다. 만드는 것은 이미 지났으므로 다음 틱부터다.
         razed |= works::progress(world, state, FactionId::from_index(index), embattled);
     }
     razed

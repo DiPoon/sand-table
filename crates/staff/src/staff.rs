@@ -277,7 +277,7 @@ impl Staff {
         &self.production.own
     }
 
-    /// 재고를 채우는 동안 목록이 멈춰 둔 일.
+    /// 참모가 멈춰 둔 일: 위의 줄이 그 칸의 재고를 다 쓰거나, 재고를 채우는 동안이다.
     pub fn held_works(&self) -> impl Iterator<Item = WorkId> {
         self.production.held().map(|held| held.id)
     }

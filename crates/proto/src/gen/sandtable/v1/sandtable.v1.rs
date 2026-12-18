@@ -1488,7 +1488,7 @@ pub struct ProductionPlan {
     /// what the list ordered, by the IDs the server gave
     #[prost(message, repeated, tag="3")]
     pub works: ::prost::alloc::vec::Vec<AutoWork>,
-    /// works the list paused until the hubs are full enough
+    /// works paused until the lines above have had theirs, or the hubs are full enough
     #[prost(uint32, repeated, tag="4")]
     pub held: ::prost::alloc::vec::Vec<u32>,
 }

@@ -124,7 +124,7 @@ fn pause(work: u32, paused: bool) -> Order {
 // ---- 건설
 
 /// 받은 만큼 나아가고, 넉넉해도 틱당 한도를 넘지 않는다. 다 받으면 그 레벨이 되고, 목표에 닿으면
-/// 일이 끝난다. 새 레벨은 다음 틱의 경제부터 쓰인다.
+/// 일이 끝난다. 새 레벨은 다음 틱부터 만든다.
 #[test]
 fn a_factory_grows_with_what_its_province_has() {
     let mut g = rich("0001");
@@ -330,7 +330,7 @@ fn a_railway_is_laid_along_a_route_from_either_end() {
     assert_eq!(received(&g), [20, 2]);
 }
 
-/// 완공되지 않은 철도는 구간을 넓히지 않는다. 다 지은 다음 틱부터 더 지나간다.
+/// 완공되지 않은 철도는 구간을 넓히지 않는다. 다 지은 틱의 보내기부터 더 지나간다.
 #[test]
 fn a_segment_widens_once_its_railway_is_done() {
     let mut g = rich("001");
@@ -468,6 +468,60 @@ fn building_and_demolishing_replace_each_other() {
     g.order(vec![factory(0, 2)]);
     let job = Job::Factory { at: p(0), level: 2 };
     assert_eq!(jobs(&g), [job]);
+    // 지금의 레벨까지 지으라고 하면 철거만 그만둔다.
+    g.order(vec![demolish(Build::Factory, &[0])]);
+    g.order(vec![factory(0, 1)]);
+    assert_eq!((jobs(&g), factory_at(&g, 0).0), (vec![], 1));
+    let again = Command {
+        faction: side(0),
+        order: factory(0, 1),
+    };
+    assert_eq!(g.give(&[again]), [RejectReason::MaxLevel]);
+}
+
+/// 레벨이 내려가면 짓다 만 만큼도 사라진다. 생산 시설도, 허브도, 철도도 그렇다.
+#[test]
+fn demolition_takes_the_progress_towards_the_next_level() {
+    let mut world = line("001");
+    (world.provinces[0].factory, world.provinces[0].hub) = (2, 2);
+    sim::testkit::add_rail(&mut world, 0, 1, 2);
+    let mut g = fill(world);
+    g.order(vec![
+        factory(0, 3),
+        build(Build::Hub, &[0], 3),
+        rail(&[0, 1], 3),
+    ]);
+    g.order(vec![
+        demolish(Build::Factory, &[0]),
+        demolish(Build::Hub, &[0]),
+        demolish_rail(&[0, 1]),
+    ]);
+    let site = &g.state.provinces[0];
+    assert!(site.factory_work > 0 && site.hub_work > 0 && g.state.rails[0].work > 0);
+    run(&mut g, 23);
+    let site = &g.state.provinces[0];
+    assert_eq!((site.factory, site.factory_work), (1, 0));
+    assert_eq!((site.hub, site.hub_work), (1, 0));
+    assert_eq!((g.state.rails[0].level, g.state.rails[0].work), (1, 0));
+}
+
+/// 허브가 없어지는 틱에 다 받은 사단은 나온다.
+#[test]
+fn a_division_finished_as_its_hub_goes_still_comes_out() {
+    let mut world = line("001");
+    world.provinces[0].hub = 1;
+    let mut g = fill(world);
+    g.order(vec![demolish(Build::Hub, &[0]), raise(0, None, 1)]);
+    run(&mut g, 22);
+    let work = g.state.factions[0].works.last_mut().unwrap();
+    let Job::Raise { progress, .. } = &mut work.job else {
+        panic!("창설이다")
+    };
+    *progress = 12_900 * PRODUCT;
+    g.set_stock(0, 300); // 허브가 없어도 담는 만큼이다
+    g.step();
+    assert_eq!((g.state.provinces[0].hub, g.state.divisions.len()), (0, 1));
+    assert!(jobs(&g).is_empty());
 }
 
 /// 허브가 작아져 담지 못하는 재고는 사라진다. 허브가 없어지면 거기서 만들던 사단도 사라진다.
@@ -777,7 +831,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "b0a0b160", "1e49be5b", "9db4e9e1", "c930c5be", "28337e28", "2dd046b9",
+        "b0a0b160", "1e49be5b", "9db4e9e1", "c930c5be", "996024cb", "2dd046b9",
     ];
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
     assert_eq!(ends, expected);

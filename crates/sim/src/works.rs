@@ -251,9 +251,14 @@ pub(crate) fn progress(
         }
     });
     if razed_hub {
-        // 허브가 없어진 칸에서는 더 만들지 못한다.
+        // 허브가 없어진 칸에서는 더 만들지 못한다. 이 틱에 다 받은 것은 나온다.
         works.retain(|w| match w.job {
-            Job::Raise { at, .. } => provinces[at.index()].hub > 0,
+            Job::Raise {
+                at,
+                unit_type,
+                progress,
+                ..
+            } => provinces[at.index()].hub > 0 || progress >= world.unit_type(unit_type).raise_cost,
             _ => true,
         });
     }
@@ -477,8 +482,8 @@ fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
     Ok(())
 }
 
-/// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾸고, 철거하고 있으면 그만둔다. 할 것이
-/// 없으면 거짓이다.
+/// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾸고, 철거하고 있으면 그만둔다(지금이 목표
+/// 레벨이면 그것으로 끝이다). 할 것이 없으면 거짓이다.
 fn raise_goal(
     state: &State,
     faction: &mut FactionState,
@@ -486,13 +491,17 @@ fn raise_goal(
     goal: u8,
 ) -> Result<bool, Reject> {
     let what = job.structure().expect("시설이다");
-    if facility(&state.provinces, &state.rails, what).0 >= goal {
-        return Ok(false);
-    }
     let known = faction
         .works
         .iter()
         .position(|w| w.job.structure() == Some(what));
+    let level = facility(&state.provinces, &state.rails, what).0;
+    if level >= goal {
+        let razing = |&at: &usize| matches!(faction.works[at].job, Job::Demolish { .. });
+        let razing = known.filter(razing).filter(|_| level == goal);
+        razing.map(|at| faction.works.remove(at));
+        return Ok(razing.is_some());
+    }
     match known.map(|at| (at, faction.works[at].job.goal())) {
         Some((_, Some(level))) => *level = goal,
         Some((at, None)) => {

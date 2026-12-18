@@ -311,7 +311,8 @@ impl Production {
     /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다.
     /// 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
     fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
-        self.avoided.retain(|a| view.tick < a.since + STARVED_FOR);
+        self.avoided
+            .retain(|a| view.tick < a.since.saturating_add(STARVED_FOR));
         let mut works = Vec::new();
         for own in &mut self.own {
             let held = self.held.iter().any(|h| h.id == own.id);

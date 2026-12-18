@@ -100,7 +100,7 @@ fn a_full_province_takes_only_what_fits() {
     assert_eq!(g.moved(), [10], "자리가 나면 잇는다");
 }
 
-/// 쓰는 것이 먼저고 보내기는 그다음이다. 받은 것은 다음 틱부터 쓴다.
+/// 쓰는 것이 먼저고 보내기는 그다음이다. 받은 것으로 병력을 채우는 것은 다음 틱부터다.
 #[test]
 fn a_province_spends_before_it_sends() {
     let mut world = line("001");
@@ -270,6 +270,25 @@ fn there_is_a_limit_to_the_sends_of_a_faction() {
     // 틱에 적용할 때도 같다.
     let twice = [command.clone(), command.clone()];
     assert_eq!(g.give(&twice), [Reject::SendsFull]);
+    assert_eq!(g.state.sends[0].list.len(), 3);
+
+    // 같은 틱에 먼저 거둔 자리에는 새로 건다. 거둔 것을 또 거두지는 못한다. 접수할 때와 적용할 때가 같다.
+    let cancel = Command {
+        faction: side(0),
+        order: Order::CancelSends {
+            sends: vec![SendId(1)],
+        },
+    };
+    let accepts = |g: &Game, command: &Command, pending: &[Command]| {
+        let pending = pending.iter();
+        g.engine.validate_pending(&g.state, command, pending)
+    };
+    let pending = std::slice::from_ref(&cancel);
+    assert_eq!(accepts(&g, &command, &[]), Err(Reject::SendsFull));
+    assert_eq!(accepts(&g, &command, pending), Ok(()));
+    assert_eq!(accepts(&g, &cancel, pending), Err(Reject::UnknownSend));
+    let all = [cancel.clone(), command.clone(), cancel.clone()];
+    assert_eq!(g.give(&all), [Reject::UnknownSend]);
     assert_eq!(g.state.sends[0].list.len(), 3);
 }
 

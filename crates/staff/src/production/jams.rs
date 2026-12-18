@@ -47,7 +47,7 @@ impl Production {
     /// 막힌 철도 풀기. 하루 내내 막힌 곳이 있을 때만 본다.
     pub(super) fn rails(&mut self, j: &mut Judgement<'_>, net: &Net<'_>, standing: &mut Standing) {
         self.forget_reliefs(j.view);
-        let long = |since: u64| j.view.tick >= since + FULL_FOR;
+        let long = |since: u64| j.view.tick >= since.saturating_add(FULL_FOR);
         let narrow = self.supply.narrow.iter().filter(|n| long(n.since));
         let jams: Vec<ProvinceId> = narrow.map(|n| n.at).collect();
         let mut outcome = Outcome::default();

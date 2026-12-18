@@ -1161,17 +1161,21 @@ mod tests {
         for end in 0..whole.len() {
             assert!(load(&map, desk.faction, &whole[..end]).is_err(), "{end}");
         }
-        survives(&map, desk.faction, &whole);
+        survives(&map, desk.faction, &whole, None);
     }
 
-    /// 41바이트부터 하나씩 망가뜨린다. 읽혔으면 계획을 내고 다시 저장한 것도 읽힌다.
-    fn survives(map: &Map, us: FactionId, whole: &[u8]) {
+    /// 41바이트부터 하나씩, 그리고 여덟씩 망가뜨린다. 읽혔으면 뷰를 보고 계획을 내도 멈추지 않고, 다시 저장한
+    /// 것도 읽힌다.
+    fn survives(map: &Map, us: FactionId, whole: &[u8], view: Option<&view::View>) {
         let mut read = 0;
         for at in 41..whole.len() {
-            for value in [0, 1, 2, 200] {
+            for (value, width) in [(0, 1), (1, 1), (2, 1), (200, 1), (255, 8)] {
                 let mut bytes = whole.to_vec();
-                bytes[at] = value;
+                let end = whole.len().min(at + width);
+                bytes[at..end].fill(value);
                 if let Ok(mut staff) = Staff::load(map.clone(), us, &bytes) {
+                    staff.commands();
+                    view.inspect(|view| staff.observe(view));
                     staff.commands();
                     let again = staff.save();
                     assert!(load(map, us, &again).is_ok(), "{at} {value}");
@@ -1213,6 +1217,7 @@ mod tests {
         for end in 0..whole.len() {
             assert!(load(&map, us, &whole[..end]).is_err(), "{end}");
         }
-        survives(&map, us, &whole);
+        let after = view::View::build(engine.world(), &state, us);
+        survives(&map, us, &whole, Some(&after));
     }
 }

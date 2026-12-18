@@ -216,10 +216,9 @@ describe("where the products went", () => {
 
   it("adds up the divisions of each place and the works", () => {
     const store = makeStore([], [{ province: 1, received: 7 }, { province: 2, received: 4 }, { province: 4, received: 0, kind: WorkKind.HUB }]);
-    store.provinces[1].inBattle = true;
     store.divisions = [
-      division(1, { province: 1, received: 10 }), // fights
-      division(2, { province: 1, received: 20, retreating: true }), // leaves the fight
+      division(1, { province: 2, received: 10 }), // next to the enemy
+      division(2, { province: 2, received: 20, retreating: true }), // on its way out
       division(3, { received: 30 }),
       division(6, { own: false, received: 99 }),
     ];

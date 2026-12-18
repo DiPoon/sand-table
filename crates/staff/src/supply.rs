@@ -81,11 +81,12 @@ pub(crate) struct Net<'a> {
     spare: Vec<i64>,
     /// 칸마다, 아직 쓸 곳을 정하지 않은 재고.
     pub free: Vec<i64>,
-    /// 허브가 없는 칸마다, 내보내기로 했지만 아직 칸에 있는 재고. 서버는 쓰는 것을 보내는 것보다 먼저 하므로, 그
-    /// 칸의 사단과 일은 이것도 쓴다.
-    leaving: Vec<i64>,
+    /// 칸마다, 그 칸의 사단과 일이 쓸 몫으로 떼어 둔 재고. 다른 곳의 필요가 먼저 와도 가져가지 않는다.
+    kept: Vec<i64>,
     /// 칸마다, 하루 안에 오고 있는 양 가운데 아직 쓸 곳을 정하지 않은 것.
     pub coming: Vec<i64>,
+    /// 칸마다, 걸어 둔 것과 새로 거는 것을 모두 더해 오고 있는 양.
+    pub bound: Vec<i64>,
     /// 구간마다, 하루 안에 더 지나갈 수 있는 양.
     room: Vec<i64>,
     /// 구간마다의 철도의 레벨. 없거나 짓다 말았으면 0이다.
@@ -110,9 +111,9 @@ pub(crate) enum Way {
     Found(Vec<ProvinceId>),
     /// 남는 재고는 있지만 구간이 찼다.
     Narrow,
-    /// 이어진 땅에 남는 재고가 없다.
+    /// 이어진 땅에 남는 재고가 없다. 있어도 한 번에 보낼 수 있는 길이보다 먼 것은 없는 셈이다.
     Empty,
-    /// 이번에는 더 찾지 않는다.
+    /// 이번에는 더 찾지 않는다. 다음에 따진다.
     Later,
 }
 
@@ -147,8 +148,9 @@ impl<'a> Net<'a> {
             segments,
             spare: vec![0; count],
             free: vec![0; size],
-            leaving: vec![0; size],
+            kept: vec![0; size],
             coming: vec![0; size],
+            bound: vec![0; size],
             room: rails.iter().map(|&r| economy.capacity(r) * DAY).collect(),
             rails,
             open,
@@ -188,13 +190,11 @@ impl<'a> Net<'a> {
             }
             net.carry(&send.path, amount);
             net.coming[send.to().index()] += amount;
+            net.bound[send.to().index()] += amount;
             // 앞으로 만들 것부터 내보내는 것으로 센다. 그래야 쌓인 것이 남는 것으로 보인다.
             let made = amount.min(making[from]);
             making[from] -= made;
             net.free[from] -= amount - made;
-            if view.provinces[from].hub == 0 {
-                net.leaving[from] += amount - made;
-            }
         }
         // 허브에 있는 공장이 반나절 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
         for (index, province) in view.provinces.iter().enumerate() {
@@ -218,6 +218,10 @@ impl<'a> Net<'a> {
         self.patient = patient;
     }
 
+    pub(crate) fn is_patient(&self) -> bool {
+        self.patient
+    }
+
     /// 구간에 더 걸 수 있는 양.
     fn room_in(&self, segment: usize, patient: bool) -> i64 {
         let kept = self.map.economy.capacity(self.rails[segment]) * DAY / 2;
@@ -233,13 +237,18 @@ impl<'a> Net<'a> {
         }
     }
 
-    /// 이 칸에서 쓸 것을 `most`까지 정한다. 내보내기로 한 것도 떠나기 전에는 쓴다.
-    pub(crate) fn use_here(&mut self, at: ProvinceId, most: i64) -> i64 {
+    /// 이 칸의 재고에서 `most`까지, 그 칸에서 쓸 몫으로 떼어 둔다.
+    pub(crate) fn keep(&mut self, at: ProvinceId, most: i64) {
         let taken = self.take(at, most);
-        let leaving = &mut self.leaving[at.index()];
-        let more = (most - taken).min(*leaving).max(0);
-        *leaving -= more;
-        taken + more
+        self.kept[at.index()] += taken;
+    }
+
+    /// 이 칸에서 쓸 것을 `most`까지 정한다. 떼어 둔 몫부터 쓴다.
+    pub(crate) fn use_here(&mut self, at: ProvinceId, most: i64) -> i64 {
+        let kept = &mut self.kept[at.index()];
+        let taken = most.min(*kept).max(0);
+        *kept -= taken;
+        taken + self.take(at, most - taken)
     }
 
     /// 이 칸의 남는 재고를 `most`까지 쓸 것으로 정한다. 정한 양을 돌려준다.
@@ -273,6 +282,7 @@ impl<'a> Net<'a> {
         let most = most.min(narrowest.unwrap_or(0));
         let amount = self.take(path[0], most.min(self.map.economy.max_send));
         self.carry(path, amount);
+        self.bound[path[path.len() - 1].index()] += amount;
         amount
     }
 
@@ -311,6 +321,7 @@ impl<'a> Net<'a> {
             self.cost[at.index()],
             self.hops[at.index()],
         ) = (self.stamp, 0, 1);
+        let mut too_long = false;
         while let Some(Reverse((so_far, here))) = self.queue.pop() {
             if so_far > self.cost[here.index()] {
                 continue;
@@ -329,6 +340,7 @@ impl<'a> Net<'a> {
             }
             self.patience -= 1;
             if self.hops[here.index()] >= self.map.economy.max_route {
+                too_long = true;
                 continue;
             }
             let first = self.segments.first[here.index()];
@@ -348,7 +360,7 @@ impl<'a> Net<'a> {
                 }
             }
         }
-        Way::Narrow
+        if too_long { Way::Empty } else { Way::Narrow }
     }
 
     /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼

@@ -1,6 +1,6 @@
 //! 엔진: 검증(`validate`)과 한 틱 진행(`step`). tick.md §1의 두 진입점이다.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -8,7 +8,7 @@ use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, MAX_PATH, Order, RejectReason, Rejection, StepResult};
 use crate::corps::{self, Leadership};
 use crate::economy;
-use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
+use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId, SendId};
 use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::occupation;
@@ -40,6 +40,8 @@ pub struct Planned {
     books: Option<FactionState>,
     /// 새로 건 보내기의 수.
     sends: usize,
+    /// 거둔 보내기.
+    cancelled: BTreeSet<SendId>,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -229,8 +231,15 @@ impl Engine {
         let faction = command.faction;
         still_playing(state, faction)?;
         if command.order.ships() {
-            self.check_send(state, command, planned.sends)?;
-            planned.sends += usize::from(matches!(command.order, Order::Send { .. }));
+            self.check_send(state, command, planned)?;
+            match &command.order {
+                Order::CancelSends { sends } => {
+                    let list = &state.sends[faction.index()].list;
+                    let live = list.iter().map(|s| s.id).filter(|id| sends.contains(id));
+                    planned.cancelled.extend(live);
+                }
+                _ => planned.sends += 1,
+            }
             return Ok(());
         }
         let books = planned.books.as_ref();
@@ -245,22 +254,23 @@ impl Engine {
         Ok(())
     }
 
-    /// 보내기의 명령이 맞는가. `more`는 이 틱에 먼저 접수한 새 보내기의 수다.
+    /// 보내기의 명령이 맞는가. `planned`는 이 틱에 먼저 접수한 것이다.
     fn check_send(
         &self,
         state: &State,
         command: &Command,
-        more: usize,
+        planned: &Planned,
     ) -> Result<(), RejectReason> {
         let sends = &state.sends[command.faction.index()];
         match &command.order {
             Order::Send { path, amount } => {
                 sends::check(&self.world, path, *amount)?;
-                let full = sends.list.len() + more >= self.world.rules.economy.max_sends;
+                let live = sends.list.len() - planned.cancelled.len() + planned.sends;
+                let full = live >= self.world.rules.economy.max_sends;
                 (!full).then_some(()).ok_or(RejectReason::SendsFull)
             }
             Order::CancelSends { sends: cancelled } => {
-                sends::check_cancel(&self.world, sends, cancelled)
+                sends::check_cancel(&self.world, sends, cancelled, &planned.cancelled)
             }
             _ => Err(RejectReason::Malformed),
         }
@@ -285,9 +295,11 @@ impl Engine {
                 let books = &state.factions[command.faction.index()];
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
-            Order::Send { .. } => self.check_send(state, command, 0).map(|()| Accepted::Send),
+            Order::Send { .. } => self
+                .check_send(state, command, &Planned::default())
+                .map(|()| Accepted::Send),
             Order::CancelSends { .. } => self
-                .check_send(state, command, 0)
+                .check_send(state, command, &Planned::default())
                 .map(|()| Accepted::CancelSends),
             order => corps::check(
                 &self.world,

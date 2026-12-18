@@ -285,7 +285,7 @@ pub struct AutoWork {
 impl AutoWork {
     /// 하루 내내 하나도 받지 못했는가.
     fn starved(&self, view: &View) -> bool {
-        view.tick >= self.fed + STARVED_FOR
+        view.tick >= self.fed.saturating_add(STARVED_FOR)
     }
 }
 
@@ -473,7 +473,7 @@ impl Production {
         self.seen = Some(view.tick);
         let due = self
             .judged
-            .is_none_or(|tick| view.tick >= tick + JUDGE_EVERY);
+            .is_none_or(|tick| view.tick >= tick.saturating_add(JUDGE_EVERY));
         let judging = self.engaged && (due || self.overdrawn(map, view));
         if judging || self.supply.due(view.tick) {
             let stale = self.stale_sends(map, desk.faction, view);

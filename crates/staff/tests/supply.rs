@@ -216,10 +216,9 @@ fn scene_2_a_cut_railway_is_gone_round_and_a_cut_land_starves() {
     let rear = game.stock(1);
     game.run(7);
     assert!(game.carried(12, 13) > 0, "아랫줄로 돌아간다");
-    assert!(
-        game.stock(1) < rear + 7 * 30,
-        "떠나지 않은 것은 남아 있었다"
-    );
+    // 건 것은 여럿이어도, 길이 끊긴 동안 떠나는 칸에서 사라진 것은 없다: 돌아간 만큼만 줄었다.
+    let (made, round) = (7 * 30, 7 * 10);
+    assert!(game.stock(1) >= rear - round && game.stock(1) <= rear + made);
     game.take(13, 1);
     for at in [5, 6, 7, 14, 15, 16] {
         game.set_stock(at, 0);
@@ -396,11 +395,14 @@ fn scene_7_the_upper_line_is_served_first() {
     }
 }
 
-/// 장면 8. 빼앗은 칸의 재고를 새 주인이 쓴다: 그 칸에 선 사단이 채우고, 남는 것은 허브로 거둔다.
+/// 장면 8. 빼앗은 칸의 재고를 새 주인이 쓴다: 그 칸에 선 사단이 채우고, 전선이 지나가면 남은 것을 허브로 거둔다.
 #[test]
 fn scene_8_captured_stock_serves_its_new_owner() {
     let mut world = field(9);
     world.provinces[0].factory = 0;
+    sim::testkit::add_island(&mut world, 1); // 적이 지지 않게
+    let island = world.provinces.len() - 1;
+    world.provinces[island].factory = 1;
     let mut game = Match::new(world);
     game.set_stock(8, 450);
     game.hurt(1, 200);
@@ -413,9 +415,281 @@ fn scene_8_captured_stock_serves_its_new_owner() {
     game.until("it is taken", 60, |g| {
         g.state.controller(p(8)) == Some(side(0))
     });
+    game.step(Vec::new());
+    assert_eq!((game.d(1).strength, game.stock(8)), (10_000, 250));
+    // 적의 마지막 칸과 맞대고 있는 동안은 비축으로 둔다. 적이 다 물러나 사단이 떠나면 거둔다.
+    let back = Order::Move {
+        division: DivisionId(1),
+        destination: p(3),
+    };
+    game.take(17, 0);
+    game.staffs[0].order(&back).unwrap();
+    // 100이 안 되는 자투리는 명령 하나의 값이 없어 둔다.
+    game.until("it is gathered", 60, |g| g.stock(8) < 100);
+    assert!(game.stock(6) >= 100, "{}", game.stock(6));
+}
+
+// ---- 공장의 칸과 쓸 곳이 있는 칸 ----
+
+/// 한 틱에 같은 길로 다시 거는 일이 없는지 보며 돌린다. 보급의 명령의 수를 돌려준다.
+fn orders_in(game: &mut Match, ticks: u64) -> usize {
+    let before = game.shipped;
+    game.run(ticks);
+    game.shipped - before
+}
+
+/// 전선의 칸에 선 공장도 계속 돈다: 비축을 남기고 나머지를 내보낸다. 곁의 허브가 찼으면 그 너머로 간다.
+#[test]
+fn a_factory_on_the_front_keeps_running() {
+    let mut world = field(9);
+    (world.provinces[0].factory, world.provinces[7].factory) = (0, 2); // 나가는 길(틱당 10)보다 적게 만든다
+    let mut game = Match::new(world);
+    game.set_stock(6, 2900);
+    game.look();
+    game.run(100);
+    let running = |g: &Match| g.state.output(g.world())[0] / PRODUCT;
+    for _ in 0..48 {
+        game.step(Vec::new());
+        assert_eq!(running(&game), 6);
+    }
+    assert!(game.stock(7) >= 250, "비축은 남는다: {}", game.stock(7));
+    assert!(game.stock(1) > 100, "{}", game.stock(1));
+}
+
+/// 공장의 칸에 "먼저 모으기"를 걸어도 들어온 것이 도로 나가지 않고 찬다.
+#[test]
+fn a_rally_in_a_province_with_a_factory_fills() {
+    let mut world = field(9);
+    (world.provinces[0].factory, world.provinces[4].factory) = (0, 2);
+    let mut game = Match::new(world);
+    game.set_stock(1, 4000);
+    game.look();
+    game.run(12);
+    let order = Order::Rally {
+        province: p(4),
+        on: true,
+    };
+    game.staffs[0].order(&order).unwrap();
+    game.until("it is full", 30, |g| g.stock(4) >= 480);
+    let given = orders_in(&mut game, 24);
+    assert!(game.stock(4) >= 450 && given <= 8, "{given}");
+    assert!(game.sends().iter().all(|s| s.0 != 4), "{:?}", game.sends());
+}
+
+/// 전선의 칸에서 남는 것을 다친 이웃에 보내는 일을 걸었다 거뒀다 하지 않는다.
+#[test]
+fn what_is_spare_on_the_front_is_not_sent_and_called_back() {
+    let mut world = field(9);
+    (world.provinces[0].factory, world.provinces[7].factory) = (0, 8);
+    add_division(&mut world, 0, 16, None);
+    let mut game = Match::new(world);
+    game.set_stock(7, 500);
+    game.hurt(2, 5000);
+    game.look();
+    let mut called_back = 0;
+    for _ in 0..60 {
+        let given = game.staffs[0].clone().commands();
+        let cancels = |o: &&Basic| matches!(o, Basic::CancelSends { .. });
+        called_back += given.iter().filter(cancels).count();
+        game.step(Vec::new());
+    }
+    assert!(called_back <= 1, "{called_back}");
+    assert!(game.d(2).strength > 5_300, "{}", game.d(2).strength);
+}
+
+/// 걸 수 있는 수가 덜 급한 것으로 차 있어도 급한 것의 자리는 남는다. 길이 끊겨 거두는 틱에도 거부되지 않는다.
+#[test]
+fn urgent_needs_have_room_among_the_sends_of_a_faction() {
+    let mut world = field(9);
+    world.rules.economy.max_sends = 8;
+    let army = add_army(&mut world, 0, "A");
+    world.initial_divisions[0].army = Some(army);
+    for at in [3, 5] {
+        world.provinces[at].hub = 1;
+    }
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    game.look();
+    // 여러 곳에 벌인 일이 자리를 다 쓰려 든다.
+    let sites: Vec<_> = [2, 4, 10, 11, 12, 13, 14].map(p).to_vec();
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: sites,
+        level: 3,
+    }]);
+    game.run(30);
+    assert!(game.state.sends[0].list.len() <= 6, "{:?}", game.sends());
+    game.hurt(1, 5000);
+    game.set_stock(7, 0);
+    game.set_stock(6, 3000);
+    game.until("it heals", 12, |g| g.d(1).strength > 5_000);
+    // 길을 자꾸 끊었다 잇는다. 거부가 나면 `step`이 멈춘다.
+    for _ in 0..6 {
+        game.take(5, 1);
+        game.run(7);
+        game.take(5, 0);
+        game.run(7);
+    }
+}
+
+// ---- 거두는 것 ----
+
+/// 길 가운데에서 싸움이 나면 거두고 돌아간다.
+#[test]
+fn a_battle_on_the_way_is_gone_round() {
+    let mut world = field(9);
+    add_division(&mut world, 1, 8, None);
+    add_division(&mut world, 0, 4, None);
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    game.look();
+    game.run(8);
+    assert!(game.carried(3, 4) > 0);
+    // 적이 4에 들어왔다.
+    let enemy = game.state.division_index(DivisionId(2)).unwrap();
+    let tick = game.state.tick;
+    let raider = &mut game.state.divisions[enemy];
+    (raider.entry, raider.location) = (Some(Entry { from: p(5), tick }), p(4));
+    game.run(7);
+    assert!(game.state.embattled()[4]);
+    let through = |g: &Match| {
+        let sends = g.state.sends[0].list.iter();
+        sends.filter(|s| s.path[1..].contains(&p(4))).count()
+    };
+    assert_eq!(through(&game), 0, "{:?}", game.sends());
+    assert!(game.carried(12, 13) > 0);
+}
+
+/// 받을 까닭이 없어진 것과, 받는 허브가 이미 찬 것은 거둔다.
+#[test]
+fn what_nobody_waits_for_is_called_back() {
+    let mut game = Match::new(field(9));
+    game.hurt(1, 5000);
+    game.set_stock(6, 3000);
+    game.look();
     game.run(2);
+    let to = |g: &Match, at: usize| g.sends().iter().filter(|s| s.1 == at).count();
+    assert!(to(&game, 7) > 0);
+    // 사단이 떠났다. 하루 치를 건 것이 끝나려면 아직 멀다.
+    game.state.divisions[0].location = p(5);
+    game.run(6);
+    assert_eq!(to(&game, 7), 0, "{:?}", game.sends());
+
+    let mut game = Match::new(field(9));
+    game.set_stock(1, 6000);
+    game.look();
+    game.run(2);
+    assert!(to(&game, 6) > 0);
+    game.set_stock(6, 3000);
+    game.run(8);
+    assert_eq!(to(&game, 6), 0, "{:?}", game.sends());
+}
+
+/// 참모가 이번에 새로 보내기로 한 것 가운데 이 칸으로 가는 양.
+fn bound_for(game: &Match, at: usize) -> i64 {
+    let given = game.staffs[0].clone().commands();
+    let amount = |o: &Basic| match o {
+        Basic::Send { path, amount } if path.last() == Some(&p(at)) => *amount / PRODUCT,
+        _ => 0,
+    };
+    given.iter().map(amount).sum()
+}
+
+/// 더 급한 칸이 먼저 따져도, 사단이 선 칸에서 그 사단이 쓸 몫은 가져가지 않는다.
+#[test]
+fn a_province_keeps_what_its_own_divisions_will_use() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    add_division(&mut world, 0, 16, None);
+    let mut game = Match::new(world);
+    game.set_stock(16, 500);
+    game.hurt(1, 5000);
+    game.hurt(2, 200);
+    game.look();
+    assert_eq!(bound_for(&game, 7), 0);
+    // 다치지 않았으면 비축을 넘는 것은 보낸다.
+    game.hurt(2, 0);
+    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.look();
+    assert_eq!(bound_for(&game, 7), 200);
+}
+
+/// 덜 급한 일이 구간의 반나절 치를 다 썼어도, 사단의 회복은 나머지 반을 쓴다. 회복의 줄을 아래로 옮겨도 그렇다.
+#[test]
+fn recovery_has_the_other_half_of_a_segment() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    add_division(&mut world, 0, 3, None);
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    game.look();
+    let mut list = ProductionList::standard(&Map::of(game.world()));
+    let resting = list.lines.remove(1);
+    assert_eq!(resting.0, Line::Resting);
+    list.lines.push(resting);
+    game.staffs[0].order(&Order::SetProduction(list)).unwrap();
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(3)],
+        level: 3,
+    }]);
+    game.set_stock(3, 0);
+    game.hurt(2, 9000);
+    // 걸어 둔 것이 없는 새 참모로 따진다.
+    let mut list = game.staffs[0].production().clone();
+    let resting = list.lines.iter().position(|l| l.0 == Line::Resting);
+    assert_eq!(resting, Some(8));
+    list.works = 1;
+    game.state.sends[0].list.clear();
+    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0].order(&Order::SetProduction(list)).unwrap();
+    game.look();
+    let coming = bound_for(&game, 3);
+    assert!(coming > 720, "{coming}");
+}
+
+/// 전선 뒤의 허브를 목표까지 채운 다음 끝까지 채울 때, 이미 있는 것을 다시 세어 넘치게 보내지 않는다.
+#[test]
+fn a_hub_is_not_sent_more_than_it_holds() {
+    let mut world = field(9);
+    for at in 0..6 {
+        add_rail(&mut world, at, at + 1, 5);
+    }
+    world.initial_divisions.clear();
+    add_division(&mut world, 0, 7, None);
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    game.set_stock(6, 1600);
+    game.set_stock(7, 300);
+    let mut list = ProductionList::standard(&Map::of(game.world()));
+    list.lines[6].1 = true;
+    assert_eq!(list.lines[6].0, Line::Stock);
+    game.look();
+    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0].order(&Order::SetProduction(list)).unwrap();
+    game.look();
+    assert_eq!(bound_for(&game, 6), 2700 - 1600);
+}
+
+/// 사단의 칸에 조금 모자랄 때마다 보내지 않는다.
+#[test]
+fn small_wants_wait_until_they_are_worth_an_order() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    let mut game = Match::new(world);
+    game.set_stock(6, 2900);
+    game.set_stock(7, 300);
+    game.look();
+    game.run(6);
+    // 여섯 틱마다 병력을 30씩 잃는다.
+    let mut given = 0;
+    for _ in 0..20 {
+        let lost = 10_000 - game.d(1).strength + 30;
+        game.hurt(1, lost);
+        given += orders_in(&mut game, 6);
+    }
+    assert!(given <= 8, "{given}");
     assert_eq!(game.d(1).strength, 10_000);
-    assert!(game.stock(8) <= 250);
 }
 
 // ---- 플레이어가 정하는 것 ----

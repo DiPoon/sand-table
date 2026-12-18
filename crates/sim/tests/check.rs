@@ -91,6 +91,14 @@ fn values_outside_the_world_are_refused() {
         }),
         ("faction ledger", |s, _| s.factions[0].made = -1),
         // 사단이 남아 있다.
+        ("send numbers", |s, _| {
+            // 진 진영에는 걸린 것이 없다.
+            s.factions[0].defeat = Some(fell(None, 0));
+            s.divisions
+                .retain(|d| d.faction != FactionId::from_index(0));
+            give_up_land(s);
+            ship(s, 1, &[0, 1], 1);
+        }),
         ("defeated faction", |s, _| {
             s.factions[0].defeat = Some(fell(None, 0));
             give_up_land(s);
@@ -169,6 +177,25 @@ fn values_outside_the_world_are_refused() {
         ("send numbers", |s, _| {
             ship(s, 1, &[0, 1], 1);
             s.sends[0].last = 0;
+        }),
+        ("send numbers", |s, _| {
+            for id in 1..=501 {
+                ship(s, id, &[0, 1], 1);
+            }
+        }),
+        ("send", |s, _| {
+            ship(s, 1, &[0, 1], 1);
+            s.sends[0].list[0].moved = -1;
+        }),
+        ("send", |s, _| {
+            ship(s, 1, &[0, 1], 1);
+            s.sends[0].list[0].moved = 20_000_001;
+        }),
+        ("work", |s, _| {
+            // 한 시설을 둘이 철거한다.
+            s.factions[0].last_work = 2;
+            add_work(s, 1, raze(Structure::Factory(ProvinceId(0)), 23));
+            add_work(s, 2, raze(Structure::Factory(ProvinceId(0)), 23));
         }),
         ("send", |s, _| ship(s, 1, &[0], 1)),
         ("send", |s, _| ship(s, 1, &[0, 2], 1)),

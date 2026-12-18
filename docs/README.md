@@ -14,7 +14,7 @@ make bench         # 틱당 소요 시간 등 벤치마크 (cargo bench)
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
-bin/sandtable-server --scenario generated --state-dir var/generated-v11   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
+bin/sandtable-server --scenario generated --state-dir var/generated-v12   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
@@ -44,7 +44,7 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 | `--name` | `generated` | 맵과 시나리오 파일 이름. 영문 소문자, 숫자, `-`, `_`만 쓴다. |
 | `--data` | `data` | `rules.yaml`, `units.yaml`, `commanders.yaml`이 있는 경로. 앞의 둘은 생성에 쓰고, 셋 모두 저장하기 전에 읽어 볼 때 쓴다. 결과는 그 아래 `maps`와 `scenarios`에 저장한다. |
 
-허브는 어느 육지도 가장 가까운 허브에서 5칸보다 멀지 않게 놓는다. 그래서 간격과 관계없이 처음에는 모든 육지에 보급이 닿는다([economy.md §3](economy.md#3-거리와-열린-칸)).
+허브는 어느 육지도 가장 가까운 허브에서 5칸보다 멀지 않게 놓는다. 그래서 간격과 관계없이 어느 전선이든 쌓아 둘 곳이 가까이 있다([economy.md §3](economy.md#3-칸의-재고)).
 
 진영당 육지가 50칸보다 적으면 주 단위로 땅을 나눌 때 각 진영의 몫을 균등 배분량의 0.75~1.3배로 맞추기 어려울 수 있다. 한 진영의 육지가 중심 도시에서 5칸 안에 모두 들면 보급 허브가 거기에만 있어, 그 도시를 잃으면 보급이 끊길 수 있다. 이 두 경우에는 경고와 함께 지도를 생성한다.
 
@@ -314,7 +314,7 @@ sandtable/
 6. **진영 관계.** 서로 다른 진영은 전부 적대. → [rules.md](rules.md)
 7. **시야.** 프로빈스 통제자는 전원에게 공개하고, 사단과 전투만 안개 대상이다. 시야는 자기 통제 프로빈스 + 자기 사단 위치 + 인접 1칸. → [rules.md §7](rules.md)
 8. **전투 세부.** 이동 명령이 곧 공격이고, 다 걸어 들어간 뒤에 그 칸에서 싸운다. 전투 폭과 예비대가 있고, 예비대는 틱마다 확률로 전선에 합류한다. 사단은 틱마다 한 번만 공격한다. → [rules.md §1~3](rules.md)
-9. **병력 회복 없음.** 1단계에는 증원이 없어 병력은 줄기만 하고, 조직력만 회복했다. (1단계의 기록이다. 지금은 허브에서 받은 생산품으로 채운다. → [economy.md §8](economy.md#8-회복과-까닭)) → [rules.md §6](rules.md)
+9. **병력 회복 없음.** 1단계에는 증원이 없어 병력은 줄기만 하고, 조직력만 회복했다. (1단계의 기록이다. 지금은 선 칸의 생산품으로 채운다. → [economy.md §6](economy.md#6-회복)) → [rules.md §6](rules.md)
 10. **보급 허브는 프로빈스 속성.** 점령하면 점령한 쪽의 보급 허브가 된다. → [rules.md §5](rules.md)
 11. **난수.** 상태를 가진 PRNG 대신 `(시드, 틱, 용도, 개체)` 키에서 파생하는 PRNG. → [tick.md §6](tick.md)
 12. **로그/스냅샷 인코딩.** Protobuf가 아니라 코어의 정규 바이너리 인코딩을 쓴다. Protobuf는 와이어 전용. → [persistence.md §2](persistence.md)

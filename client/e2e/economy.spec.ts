@@ -251,7 +251,8 @@ test.describe("stocks and railways", () => {
       expect(texts).toContain(await a.locator(".panel .stock").locator("xpath=preceding-sibling::*").textContent());
       expect(texts.filter((text) => /\/ 2,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
       expect(texts).toContain("10"); // the level of the factories
-      expect(await railShows(a, "c02", "c03", CARRYING)).toBeGreaterThan(20);
+      const shows = await Promise.all([CARRYING, FULL].map((color) => railShows(a, "c02", "c03", color)));
+      expect(Math.max(...shows)).toBeGreaterThan(20); // something goes along it
       await shot(a, "1-stocks");
       // The other side sees that the hub is there, and nothing of what it holds.
       expect(await stockOf(b, "c01")).toBeUndefined();

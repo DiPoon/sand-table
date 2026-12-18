@@ -48,7 +48,7 @@ test("divisions fight inside the province they attack", async ({ page }) => {
     await page.waitForFunction(([id, p]) => window.sandtable.store.division(id)!.province === p, [id, p], { timeout: 60_000 });
     await pause(page);
   };
-  const status = page.locator(".panel .status-line");
+  const status = page.locator(".panel .status-line").first();
 
   await test.step("it walks in first, and the fight is in the province it attacks", async () => {
     await select(infantry);

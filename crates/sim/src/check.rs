@@ -57,7 +57,12 @@ fn check_works(
         let goal = |built: u8, level: u8, table: &[i64]| {
             level > built && usize::from(level) <= table.len()
         };
+        // 한 시설에는 일이 하나다. 둘이 함께 철거하면 없는 레벨을 내리게 된다.
+        let what = work.job.structure();
+        let alone = |w: &&crate::Work| w.job.structure() == what;
+        let alone = what.is_none() || works.iter().filter(alone).count() == 1;
         let fits = work.received >= 0
+            && alone
             && work.job.all_sites(ours)
             && match work.job {
                 Job::Factory { at, level } => {

@@ -1,10 +1,12 @@
 //! 보내기: 한 칸의 재고를 정해 준 길을 따라 다른 칸으로 옮긴다(economy.md §4).
 //!
 //! 서버는 길을 찾지도, 누가 먼저 받을지 견주지도 않는다. 걸어 둔 보내기를 받은 차례로 보며, 저마다
-//! 가장 좁은 구간이 허락하는 만큼을 옮긴다. 한 틱의 일은 보내기의 수와 길의 길이에만 비례한다.
+//! 가장 좁은 구간이 허락하는 만큼을 옮긴다. 한 틱의 일은 보내기의 수와 길의 길이에 비례하고, 걸어 둔 것이
+//! 하나라도 있으면 구간의 남은 용량을 한 번 채운다(유럽에서 구간 1만 개를 덮어쓰는 만큼).
 //!
 //! **구간**은 이웃한 두 칸 사이다. 이번 틱에 구간마다 남은 용량은 `Roads`가 든다.
 
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -174,11 +176,13 @@ pub(crate) fn check_cancel(
     world: &World,
     sends: &Sends,
     cancelled: &[SendId],
+    gone: &BTreeSet<SendId>,
 ) -> Result<(), Reject> {
     if cancelled.len() > world.rules.economy.max_sends {
         return Err(Reject::Malformed);
     }
-    let any = sends.list.iter().any(|s| cancelled.contains(&s.id));
+    let mut live = sends.list.iter().filter(|s| !gone.contains(&s.id));
+    let any = live.any(|s| cancelled.contains(&s.id));
     any.then_some(()).ok_or(Reject::UnknownSend)
 }
 

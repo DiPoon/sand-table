@@ -217,7 +217,7 @@ message ProductionPlan {
   ProductionList list = 1;
   repeated ProductionStanding standings = 2; // one for each line, in the same order
   repeated AutoWork works = 3; // what the list ordered, by the IDs the server gave
-  repeated uint32 held = 4; // works the list paused until the hubs are full enough
+  repeated uint32 held = 4; // works paused until the lines above have had theirs, or the hubs are full enough
 }
 
 message AutoWork {

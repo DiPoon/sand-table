@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, largestFactory, pause, resume, settled } from "./army-match";
+import { advance, join, largestFactory, pause, resume } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
 

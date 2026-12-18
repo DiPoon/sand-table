@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
-use super::{AutoWork, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
+use super::{AutoWork, Cause, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
 use crate::map::Map;
 
 pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
@@ -42,12 +42,18 @@ impl Production {
             };
             own.progress = progress(&work.job);
             // 보지 못한 동안은 세지 않는다.
-            own.fed += elapsed.saturating_sub(1);
-            if work.received > 0 || work.paused {
+            own.fed = own.fed.saturating_add(elapsed.saturating_sub(1));
+            // 위의 줄을 기다리느라 멈춘 동안은 받지 못한 것으로 센다: 하루가 지나면 자리를 비켜 준다.
+            let turn = held
+                .iter()
+                .any(|h| h.id == own.id && h.cause == Cause::Turn);
+            if work.received > 0 || (work.paused && !turn) {
                 own.fed = view.tick;
             }
             // 거두라고 시킨 것이 닿지 않았으면 하던 대로 한다.
-            own.withdrawn = own.withdrawn.filter(|&tick| view.tick < tick + LATE);
+            own.withdrawn = own
+                .withdrawn
+                .filter(|&tick| view.tick < tick.saturating_add(LATE));
             let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
             let by_hand = !own.task.is(&work.job)
                 || (work.paused && hold.is_none())
@@ -141,12 +147,13 @@ impl Production {
         }
         let newest = view.faction.works.last().map(|w| w.id);
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
-        self.asked.retain(|a| view.tick < a.tick + LATE);
+        self.asked
+            .retain(|a| view.tick < a.tick.saturating_add(LATE));
     }
 
     /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.
     fn track_holds(&mut self, view: &View) {
-        let late = |tick: u64| view.tick >= tick + LATE;
+        let late = |tick: u64| view.tick >= tick.saturating_add(LATE);
         self.held.retain_mut(|held| {
             let Some(work) = find_work(view, held.id) else {
                 return false;

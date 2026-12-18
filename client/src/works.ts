@@ -336,11 +336,14 @@ export class Works {
 
   /** Adds up what went to each row: to its jobs, or to the divisions it recovers. */
   private share(rows: Row[]) {
-    const { divisions, provinces, static: st } = this.#store;
+    const { divisions, provinces, static: st, factionId } = this.#store;
+    // As the staff sorts them: those next to land of another nation come first, in a battle or not.
+    const front = (p: number) => provinces[p]?.controller === factionId && st!.neighbours[p].some((q) =>
+      st!.passable(q) && ![0, factionId].includes(provinces[q]?.controller ?? 0));
     const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
     for (const d of divisions) {
       if (!d.own) continue;
-      const fighting = provinces[d.province]?.inBattle && !d.retreating;
+      const fighting = !d.retreating && front(d.province);
       const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;

@@ -141,7 +141,7 @@ impl Map {
         if self.symmetric {
             let _ = writeln!(
                 out,
-                "time_limit: {MATCH_TICKS} # ticks; ten minutes at speed 2. Who gathers more then wins"
+                "time_limit: {MATCH_TICKS} # ticks; ten minutes at speed 2. Who makes more then wins"
             );
         }
         if self.geo.is_some() {

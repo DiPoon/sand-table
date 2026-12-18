@@ -94,10 +94,10 @@ pub struct Status {
     pub result: Option<MatchResult>,
 }
 
-/// 끝난 판의 결과. 상대의 집결량과 잃은 사단의 수는 여기서 처음 보인다.
+/// 끝난 판의 결과. 상대의 생산량과 잃은 사단의 수는 여기서 처음 보인다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchResult {
-    /// 이긴 진영과 진영마다의 집결량.
+    /// 이긴 진영과 진영마다의 생산량.
     pub outcome: Outcome,
     /// 진영마다 싸우다 잃은 사단의 수. 진영 번호 순.
     pub lost: Vec<u32>,
