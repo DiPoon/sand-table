@@ -400,7 +400,9 @@ test("the largest cities are named at every zoom, and nothing is numbered", asyn
     }
     const provinces = g.store.static.provinces as { name: string }[];
     const ids = new Map(provinces.map((p, id) => [p.name, id]));
-    return { named: texts.flatMap((t) => ids.get(t) ?? []), numbers: texts.filter((t) => /^\d+$/.test(t)) };
+    // From far every name comes after the last counter, told by its letter.
+    const counter = texts.findLastIndex((t) => /^[A-Z]$/.test(t));
+    return { named: texts.flatMap((t) => ids.get(t) ?? []), over: counter >= 0 && texts.slice(counter).some((t) => ids.has(t)) && !texts.slice(0, counter).some((t) => ids.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t)) };
   }, [about, factor]);
   const levels = await page.evaluate(() => (window as any).sandtable.store.provinces.map((p: any) => p.factory) as number[]);
 
@@ -410,6 +412,7 @@ test("the largest cities are named at every zoom, and nothing is numbered", asyn
   expect(whole.named.length).toBeLessThanOrEqual(12);
   expect(whole.named.every((id) => levels[id] > 1)).toBe(true); // a few large ones, not the towns
   expect(whole.numbers).toEqual([]);
+  expect(whole.over, "names are written over the counters").toBe(true);
   await viewDrawn(page);
   await page.screenshot({ path: "test-results/screens/map-cities.png" });
   // The name does not go on the way in, where the cells are still too small for theirs.

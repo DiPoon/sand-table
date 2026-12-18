@@ -485,8 +485,10 @@ export class Renderer {
 
     const battles = this.drawBattles(store, cam, now);
     this.drawMarkers(store, cam, hl.mode);
+    const cities = this.namedCities(store, cam);
     const far = this.typical * cam.scale < NAMED_CELL;
-    if (!far) this.drawLabels(store, cam, this.drawCities(store, cam));
+    if (!far) this.drawCities(cities);
+    this.drawLabels(store, cam, cities.shown);
     this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
@@ -495,7 +497,7 @@ export class Renderer {
       this.drawWorks(store, cam);
     }
     // From far the divisions lie in heaps that would bury the cities near a border.
-    if (far) this.drawCities(store, cam);
+    if (far) this.drawCities(cities);
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
@@ -1484,9 +1486,8 @@ export class Renderer {
     return w;
   }
 
-  /** The names of the largest cities. They show at every zoom, to read the map by. */
-  private drawCities(store: Store, cam: Camera): CityName[] {
-    const c = this.ctx;
+  /** The largest cities, and where their names go. They show at every zoom, to read the map by. */
+  private namedCities(store: Store, cam: Camera): { shown: CityName[]; font: string } {
     const geo = this.geo!;
     const st = this.st!;
     const cell = this.typical * cam.scale;
@@ -1501,7 +1502,12 @@ export class Renderer {
     });
     // As many to a screen at every zoom: the zoom out goes to a quarter of the whole map.
     const closer = cam.scale / (4 * cam.minScale);
-    const shown = shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2), CITY_GAP);
+    return { font, shown: shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2), CITY_GAP) };
+  }
+
+  private drawCities({ shown, font }: { shown: readonly CityName[]; font: string }) {
+    const c = this.ctx;
+    const st = this.st!;
     c.font = font;
     c.textAlign = "center";
     c.textBaseline = "middle";
@@ -1514,11 +1520,10 @@ export class Renderer {
       c.fillStyle = INK;
       c.fillText(st.provinces[id].name, x, y);
     }
-    return shown;
   }
 
-  /** The names of provinces where there is room, around those of the cities already drawn. */
-  private drawLabels(store: Store, cam: Camera, cities: CityName[]) {
+  /** The names of provinces where there is room, around those of the cities. */
+  private drawLabels(store: Store, cam: Camera, cities: readonly CityName[]) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
