@@ -576,6 +576,38 @@ describe("the line, as the page is told of it late", () => {
     expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
   });
 
+  it("has one socket at a time when asked to join again while it waits to retry, and none for a connection gone", () => {
+    enter(FakeSocket.all[0]);
+    FakeSocket.all[0].drop();
+    line.reconnect(1);
+    expect(FakeSocket.all).toHaveLength(2);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeSocket.all, "the retry that was due is dropped").toHaveLength(2);
+    line.reconnect(1); // the page was behind on connection 1, which is gone
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it("keeps a change of corps once more when the socket closes just as the next snapshot comes", () => {
+    enter(FakeSocket.all[0]);
+    line.order(7, order, true);
+    FakeSocket.all[0].drop();
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] }); // for a connection gone: held
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all[1];
+    next.open();
+    next.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+    next.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    next.readyState = 2;
+    staff.answer();
+    expect(sent(next)).toEqual([]);
+    next.drop();
+    vi.advanceTimersByTime(2000);
+    const third = FakeSocket.all[2];
+    enter(third);
+    expect(sent(third).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+  });
+
   it("numbers the messages of each connection apart", () => {
     enter(FakeSocket.all[0]);
     FakeSocket.all[0].drop();
@@ -596,13 +628,16 @@ describe("a page that falls behind the views", () => {
     const queue: Told[] = [];
     let page: (t: Told) => void = () => {};
     const deliver = (late = 0) => {
-      for (const t of queue.splice(0)) page(t.kind === "message" ? { ...t, at: t.at - late } : t);
+      for (const t of queue.splice(0)) page(t.kind === "message" ? { ...t, posted: t.posted - late } : t);
     };
     const queued = (tell: (t: Told) => void) => {
       page = tell;
       return new Line(NO_STAFF, (t) => queue.push(t), (u) => new FakeSocket(u) as unknown as WebSocket);
     };
-    const session = new Session(store, join, { url: "ws://x/ws", storage: new MemoryStorage(), line: queued });
+    const results: number[] = [];
+    const session = new Session(store, join, { url: "ws://x/ws", storage: new MemoryStorage(), line: queued }, {
+      commandResult: (r) => results.push(r.clientSeq),
+    });
     session.start();
     const ws = FakeSocket.all[0];
     ws.open();
@@ -615,14 +650,27 @@ describe("a page that falls behind the views", () => {
     deliver(BEHIND_MS + 1000); // the page took this long to get to tick 6
     expect(store.tick).toBe(6);
     expect(FakeSocket.all.length, "it joins again at once").toBe(2);
+    // A refusal that was on its way is told all the same: only views are of no use.
+    const refusal = toBinary(ServerMessageSchema, create(ServerMessageSchema, {
+      msg: { case: "commandResult", value: { clientSeq: 4, status: CommandStatus.REJECTED, reason: RejectReason.CORPS_FULL } },
+    }));
+    rest.push({ kind: "message", generation: 1, view: false, message: refusal, at: 0, posted: performance.timeOrigin + performance.now(), marches: 0, refused: {} });
     queue.unshift(...rest);
     deliver();
     expect(store.tick, "ticks 7 and 8 of the old connection are passed over").toBe(6);
+    expect(results).toEqual([4]);
     const next = FakeSocket.all[1];
     next.open();
     welcomeAndSnapshot(next, "t", 9n);
     deliver();
     expect([store.tick, session.state]).toEqual([9, "open"]);
+    // The next time, it waits twice as long.
+    next.deliver({ msg: { case: "delta", value: { tick: 10n } } });
+    deliver(BEHIND_MS + 1000);
+    expect(FakeSocket.all.length).toBe(2);
+    next.deliver({ msg: { case: "delta", value: { tick: 11n } } });
+    deliver(2 * BEHIND_MS + 1000);
+    expect(FakeSocket.all.length).toBe(3);
     session.stop();
     vi.useRealTimers();
   });

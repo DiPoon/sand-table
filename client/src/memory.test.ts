@@ -105,4 +105,24 @@ describe("the memory of plans", () => {
     expect(plans()).toEqual([key("m11")]);
     expect(shelf.m.has("sandtable.session")).toBe(true);
   });
+
+  it("writes when the page goes, is hidden or frozen, and no more once stopped", () => {
+    const shelf = new Shelf();
+    const memory = new PlanMemory(shelf);
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const stop = memory.writeOnLeaving(win, doc);
+    const after = (event: string, target: EventTarget) => {
+      memory.save(key("a"), new Uint8Array([shelf.writes]));
+      target.dispatchEvent(new Event(event));
+      return shelf.writes;
+    };
+    expect(after("visibilitychange", doc), "shown again: not yet").toBe(0);
+    doc.hidden = true;
+    expect(after("visibilitychange", doc)).toBe(1);
+    expect(after("freeze", doc)).toBe(2);
+    expect(after("pagehide", win)).toBe(3);
+    stop();
+    expect(after("pagehide", win)).toBe(3);
+  });
 });

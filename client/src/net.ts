@@ -128,11 +128,14 @@ export interface SessionEvents {
 }
 
 /**
- * A page this far behind the views (put in the store this long after they came in) joins again, to
- * start from a snapshot: as the server cuts off a page that does not keep up. The army does not
- * wait for it; this is for the map.
+ * A page this far behind the views (it gets to one this long after the line posted it) joins again,
+ * to start from a snapshot: as the server cut off a page that did not keep up when the page read the
+ * socket itself. The army does not wait for it; this is for the map. Each time it does, it waits
+ * twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all should
+ * not keep the line joining again.
  */
 export const BEHIND_MS = 5000;
+const BEHIND_MAX_MS = 80_000;
 
 /** Makes the line of a session, telling the session what happens on it. */
 export type LineMaker = (tell: (told: Told) => void) => LinePort;
@@ -162,8 +165,12 @@ export class Session {
   private staffBroken = false;
   /** Orders and commands that found no match joined on the line. */
   private readonly lost = new Set<number>();
-  /** Messages of connections before this one are of no use: the page fell behind and joins again. */
+  /** Views of connections before this one are of no use: the page fell behind and joins again. */
   private skipBelow = 0;
+  /** How far behind the views the page may fall before it joins again. */
+  private behindMs = BEHIND_MS;
+  /** The connection of the last message. */
+  private generation = 0;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
@@ -270,16 +277,18 @@ export class Session {
         if (t.answered !== undefined) note(this.measured.answers, t.answered);
         this.measured.marches = t.marches;
         this.measured.refused = t.refused;
-        if (t.generation < this.skipBelow) break;
-        const m = decodeServer(t.message);
-        this.handle(m, t.plan && fromBinary(StaffPlanSchema, t.plan));
-        if (m.msg.case !== "welcome" && m.msg.case !== "snapshot" && m.msg.case !== "delta") break;
-        const late = clock() - t.at;
-        note(this.measured.shown, late);
-        if (late > BEHIND_MS && !this.stopped) {
-          console.warn(`the page is ${Math.round(late)} ms behind the views: joining again`);
+        // What is not a view is passed on still: a refusal to tell, the last error before the end.
+        if (t.view && t.generation < this.skipBelow) break;
+        this.generation = t.generation;
+        this.handle(decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan));
+        if (!t.view) break;
+        note(this.measured.shown, clock() - t.at);
+        const behind = clock() - t.posted;
+        if (behind > this.behindMs && !this.stopped && t.generation >= this.skipBelow) {
+          console.warn(`the page is ${Math.round(behind)} ms behind the views: joining again`);
           this.skipBelow = t.generation + 1;
-          this.line.reconnect();
+          this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
+          this.line.reconnect(t.generation);
         }
         break;
       }
@@ -324,7 +333,7 @@ export class Session {
       case "delta":
         if (!s.delta(m.msg.value, plan)) {
           console.warn(`delta for tick ${m.msg.value.tick} after tick ${s.tick}: reconnecting`);
-          this.line.reconnect();
+          this.line.reconnect(this.generation);
           return;
         }
         break;

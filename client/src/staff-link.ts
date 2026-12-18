@@ -24,7 +24,7 @@ export type Asked =
   | { start: Begin }
   | { order: [seq: number, order: Uint8Array, posts: boolean] }
   | { send: [message: Uint8Array<ArrayBuffer>, seq?: number] }
-  | { reconnect: true }
+  | { reconnect: number }
   | { stop: true };
 
 /**
@@ -75,6 +75,7 @@ export class StaffThread implements LinePort {
         for (const asked of this.asked.splice(0)) pass(line, asked);
       },
       (e: unknown) => {
+        // No connection at all: the page says the staff did not start, and the match never shows.
         console.error("the line could not start in the page either:", e);
         this.tell({ kind: "staff", what: "unstarted" });
       },
@@ -93,8 +94,8 @@ export class StaffThread implements LinePort {
     this.post({ send: [message, seq] }, [message.buffer]);
   }
 
-  reconnect() {
-    this.post({ reconnect: true });
+  reconnect(generation: number) {
+    this.post({ reconnect: generation });
   }
 
   stop() {
@@ -114,6 +115,6 @@ export function pass(line: LinePort, asked: Asked) {
   if ("start" in asked) line.start(asked.start);
   else if ("order" in asked) line.order(...asked.order);
   else if ("send" in asked) line.send(...asked.send);
-  else if ("reconnect" in asked) line.reconnect();
+  else if ("reconnect" in asked) line.reconnect(asked.reconnect);
   else line.stop();
 }

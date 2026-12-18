@@ -106,6 +106,26 @@ export class PlanMemory {
     }
   }
 
+
+  /**
+   * Writes what is due when the page goes, when it is hidden, and when the browser freezes it: a
+   * hidden page may be thrown away, or frozen, with no other word. Returns what stops it.
+   */
+  writeOnLeaving(win: EventTarget, doc: EventTarget & { hidden: boolean }): () => void {
+    const write = () => this.flush();
+    const hidden = () => {
+      if (doc.hidden) this.flush();
+    };
+    win.addEventListener("pagehide", write);
+    doc.addEventListener("visibilitychange", hidden);
+    doc.addEventListener("freeze", write);
+    return () => {
+      win.removeEventListener("pagehide", write);
+      doc.removeEventListener("visibilitychange", hidden);
+      doc.removeEventListener("freeze", write);
+    };
+  }
+
   /** Drops the oldest plans until `kept` are left, counting the one it is on. */
   private prune(kept: number) {
     const others: string[] = [];

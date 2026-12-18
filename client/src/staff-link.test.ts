@@ -64,7 +64,7 @@ describe("the page's end of the thread", () => {
     thread.send(bytes(), 2); // while the line in the page loads
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws", "order 1", "send 2"]));
     expect(worker.terminated).toBe(true);
-    thread.reconnect();
+    thread.reconnect(1);
     expect(calls.at(-1)).toBe("reconnect");
   });
 
@@ -83,7 +83,7 @@ describe("the page's end of the thread", () => {
 describe("what the thread hands over", () => {
   it("is a message and its plan, never what is saved, which the line keeps", () => {
     const [message, plan, memory] = [bytes(), bytes(), bytes()];
-    const shown: Told = { kind: "message", generation: 1, message, plan, at: 0, marches: 0, refused: {} };
+    const shown: Told = { kind: "message", generation: 1, view: true, message, plan, at: 0, posted: 0, marches: 0, refused: {} };
     expect(handed(shown)).toEqual([message.buffer, plan.buffer]);
     expect(handed({ kind: "ordered", seq: 1, posts: false, plan })).toEqual([plan.buffer]);
     expect(handed({ kind: "save", key: "k", memory })).toEqual([]);

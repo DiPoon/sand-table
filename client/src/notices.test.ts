@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { bundle, type Happening, Watch } from "./notices";
+import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { bundle, type Happening, refusal, Watch } from "./notices";
 import { type Division, type OwnProvince, Store, StaticInfo } from "./store";
-import { span } from "./strings";
+import { S, span } from "./strings";
 
 const st = new StaticInfo(create(StaticDataSchema, { economy: { hubStorage: [1_000_000n, 2_000_000n] } }));
 const own = (stock = 0): OwnProvince =>
@@ -101,4 +101,15 @@ it("one line tells everything at once and leads to the first place", () => {
 it("a length of time reads like the clock", () => {
   expect([0, 1, 23, 24, 126, 1200, 1200.2, -5].map(span)).toEqual(
     ["0시간", "1시간", "23시간", "1일", "5일 6시간", "50일", "50일 1시간", "0시간"]);
+});
+
+describe("why an order was refused", () => {
+  const plain = { queued: false, unsent: false, staffDown: false };
+  it("says the connection was lost for an order that could not go, before anything else", () => {
+    expect(refusal(RejectReason.UNSPECIFIED, { ...plain, unsent: true, staffDown: true })).toBe(S.conn.closed);
+    expect(refusal(RejectReason.UNSPECIFIED, { ...plain, staffDown: true })).toBe(S.staffDownOrder);
+    expect(refusal(RejectReason.UNSPECIFIED, plain)).toBe(S.reject[0]);
+    expect(refusal(RejectReason.PLAN_FULL, { ...plain, queued: true })).toBe(S.stopsFull(8));
+    expect(refusal(RejectReason.CORPS_FULL, { ...plain, unsent: true })).toBe(S.reject[RejectReason.CORPS_FULL]);
+  });
 });

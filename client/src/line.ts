@@ -38,8 +38,8 @@ export interface LinePort {
   order(seq: number, order: Uint8Array, posts: boolean): void;
   /** A ClientMessage to send as it is, if connected. A command gives its number: if it cannot go, the page is told. */
   send(message: Uint8Array<ArrayBuffer>, seq?: number): void;
-  /** The page could not follow a view: join again. */
-  reconnect(): void;
+  /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
+  reconnect(generation: number): void;
   /** Closes the connection for good. */
   stop(): void;
 }
@@ -60,9 +60,13 @@ export type Told =
       kind: "message";
       /** The connection it came on: one more with each connection. */
       generation: number;
+      /** A welcome, snapshot or delta: what the page builds its view of the match from. */
+      view: boolean;
       message: Uint8Array;
       plan?: Uint8Array;
       at: number;
+      /** When it was posted to the page (ms since the epoch): from then on the wait is the page's. */
+      posted: number;
       answered?: number;
       marches: number;
       refused: Record<string, number>;
@@ -72,7 +76,10 @@ export type Told =
    * taken, and the plan. A change of corps that was taken (`posts`) went to the server by the same number.
    */
   | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
-  /** An order or command of the player that found no match joined: nothing of it went out. */
+  /**
+   * An order of the player that came when no match was joined, or a command that came when the
+   * socket was not open: nothing of it went out.
+   */
   | { kind: "unsent"; seq: number }
   /** The staff stopped for good, or could not read what was saved of the match. */
   | { kind: "staff"; what: "broken" | "unstarted" | "forgotten" }
@@ -164,8 +171,8 @@ export class Line implements LinePort {
     else if (seq) this.tell({ kind: "unsent", seq });
   }
 
-  reconnect() {
-    if (!this.stopped) this.reconnectNow();
+  reconnect(generation: number) {
+    if (!this.stopped && generation === this.generation) this.reconnectNow();
   }
 
   order(seq: number, bytes: Uint8Array, posts: boolean) {
@@ -275,6 +282,8 @@ export class Line implements LinePort {
   private connect() {
     const begin = this.begin;
     if (this.stopped || !begin) return;
+    // Joined again before the retry was due: one socket at a time.
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.fatalError = null;
     this.generation++;
@@ -347,21 +356,23 @@ export class Line implements LinePort {
       const plan = this.take(answer, key);
       if (ws !== this.ws) return; // the staff failed, and all of it comes again
       if (msg.case === "snapshot") {
-        for (const { key, cmd } of this.held.splice(0)) if (key === this.planKey) this.command(cmd);
+        for (const { key, cmd } of this.held.splice(0)) {
+          if (key === this.planKey && !this.command(cmd)) this.held.push({ key, cmd }); // the socket is closing already
+        }
       }
       if (msg.case === "delta") {
         const tick = Number(msg.value.tick);
         for (const [seq, applied] of this.quiet) if (applied >= 0 && tick >= applied) this.quiet.delete(seq);
       }
-      this.show(bytes, at, plan, clock() - at);
+      this.show(bytes, at, msg.case !== "matchStatus", plan, clock() - at);
       if (msg.case === "welcome") this.setState("open");
     });
   }
 
   /** Tells the page a message. */
-  private show(message: Uint8Array, at: number, plan?: Uint8Array, answered?: number) {
+  private show(message: Uint8Array, at: number, view = false, plan?: Uint8Array, answered?: number) {
     const { generation, marches, refused } = this;
-    this.tell({ kind: "message", generation, message, plan, at, answered, marches, refused });
+    this.tell({ kind: "message", generation, view, message, plan, at, posted: clock(), answered, marches, refused });
   }
 
   /**
