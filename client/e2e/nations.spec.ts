@@ -6,7 +6,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { applied, clickCell, join, pause, pointAt, resume } from "./army-match";
+import { applied, clickCell, join, pause, pointAt, redrawn, resume } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8107", viewport: { width: 1280, height: 760 } });
 
@@ -15,7 +15,7 @@ type Cells = Record<string, number>;
 const zoomed = new WeakSet<Page>();
 
 async function shot(page: Page, name: string) {
-  await page.waitForFunction(() => window.sandtable.drawn);
+  await redrawn(page);
   await page.screenshot({ path: `test-results/screens/nations-${name}.png` });
 }
 
@@ -43,10 +43,10 @@ async function focus(page: Page, id: number, zoom = true) {
     const scale = await page.evaluate(() => window.sandtable.cam.scale);
     await page.mouse.move(mid.x, mid.y);
     await page.mouse.wheel(0, -600);
-    await page.waitForFunction((s) => window.sandtable.cam.scale > s && window.sandtable.drawn, scale);
+    await page.waitForFunction((s) => window.sandtable.cam.scale > s, scale);
     await focus(page, id, false);
   }
-  await page.waitForFunction(() => window.sandtable.drawn);
+  await redrawn(page);
 }
 
 /** The preview the pointer draws now. */
