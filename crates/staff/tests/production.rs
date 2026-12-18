@@ -827,11 +827,19 @@ fn losing_the_land_is_not_cancelling() {
     let mut game = Match::new(world);
     game.turn_on(&[Line::Factories]);
     game.run(JUDGE_EVERY + 2);
-    let at = game.auto(Line::Factories)[0].job.sites().0;
-    game.state.provinces[at.index()].controller = Some(FactionId::from_index(1));
-    game.run(1);
-    game.state.provinces[at.index()].controller = Some(us());
-    game.run(1);
+    let lost = game.auto(Line::Factories)[0];
+    let (id, at) = (lost.id, lost.job.sites().0);
+    // 적의 사단이 빈 칸에 걸어 들어와 빼앗는다.
+    let enemy = game.state.divisions.iter_mut().find(|d| d.faction != us());
+    let enemy = enemy.unwrap();
+    enemy.location = at;
+    enemy.entry = Some(sim::Entry {
+        from: p(at.index() + 1),
+        tick: game.state.tick,
+    });
+    game.run(2);
+    assert_ne!(game.state.provinces[at.index()].controller, Some(us()));
+    assert!(game.works().iter().all(|w| w.id != id));
     assert_eq!(game.staff.given_up(Line::Factories), 0);
 }
 

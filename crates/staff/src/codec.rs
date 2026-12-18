@@ -1039,6 +1039,29 @@ mod tests {
         );
     }
 
+    /// 자동 생산 목록을 적기 전의 저장은 처음 차례의 목록으로, 모두 꺼진 채로 읽는다. 계획은 그대로다.
+    #[test]
+    fn a_plan_from_before_the_list_is_read_with_the_list_switched_off() {
+        let (map, desk) = desk(3);
+        let mut e = Encoder::new();
+        MAGIC.iter().for_each(|&byte| e.u8(byte));
+        e.u32(BEFORE_PRODUCTION);
+        e.hash(&map.data_hash);
+        e.u8(desk.faction.get());
+        write_desk(&mut e, &desk);
+        e.bool(false); // 정한 것
+        e.write_len(0); // 소속을 바꾸는 명령
+        e.write_len(0); // 낸 사단
+        let bytes = e.into_bytes();
+        let saved = load(&map, desk.faction, &bytes).unwrap();
+        assert_eq!(saved.desk, desk);
+        assert_eq!(saved.production, None);
+        let staff = crate::Staff::load(map.clone(), desk.faction, &bytes).unwrap();
+        assert_eq!(*staff.production(), ProductionList::standard(&map));
+        let on = |&(line, on): &(Line, bool)| on && line.switchable();
+        assert!(!staff.production().lines.iter().any(on));
+    }
+
     #[test]
     fn an_old_plan_of_two_nations_is_read_as_the_other_nation() {
         let (map, desk) = desk(2);
