@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use server::storage::OpenError;
+use server::storage::{OpenError, Storage};
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
     Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
@@ -802,6 +802,86 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
     assert!(!next.exists());
     room.shutdown().unwrap();
+}
+
+/// 방의 디렉토리를 열거나 옮기면 그 이름이 든 디렉토리도 디스크에 내리고, 내리지 못하면 오류다.
+/// 읽을 권한이 없는 디렉토리에서는 이름은 바꿀 수 있지만 내릴 수 없다.
+#[cfg(unix)]
+#[test]
+fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let readable = |dir: &Path, yes: bool| {
+        let mode = if yes { 0o700 } else { 0o300 };
+        set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+        assert_eq!(std::fs::File::open(dir).is_ok(), yes, "root reads all");
+    };
+    let failed_at = |error: &persist::PersistError, dir: &Path| {
+        assert!(
+            matches!(error, persist::PersistError::SyncDir { dir: at, .. } if at == dir),
+            "{error}"
+        );
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+
+    // 끝난 판을 옮긴 자리를 내리지 못했다. 새 로그는 이미 다 쓰여 있다.
+    let shelf = home.path().join("m.finished");
+    std::fs::create_dir(&shelf).unwrap();
+    readable(&shelf, false);
+    let error = room.rematch().unwrap_err();
+    readable(&shelf, true);
+    failed_at(&error, &shelf);
+    drop(room);
+    assert!(shelf.join("0001").join(LOG_FILE).exists() && !dir.exists());
+
+    // 다시 켜면 새 판이다.
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    room.shutdown().unwrap();
+
+    // 있는 판을 열 때에도 그 이름을 한 번 내린다.
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = data::load(&data, "sample").unwrap();
+    world.time_limit = Some(3);
+    readable(home.path(), false);
+    let opened = Room::open(RoomConfig {
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir: Some(dir),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    readable(home.path(), true);
+    match opened.err() {
+        Some(OpenError::Persist(error)) => failed_at(&error, home.path()),
+        other => panic!("{other:?}"),
+    }
+
+    // 판의 이름을 적은 파일도 그렇다.
+    let fresh = home.path().join("k");
+    let world = data::load(&data, "sample").unwrap();
+    let header = persist::Header {
+        sim_version: sim::SIM_VERSION,
+        match_id: "k".into(),
+        scenario: world.scenario.clone(),
+        seed: 1,
+        data_hash: world.data_hash(),
+    };
+    let mut engine = sim::Engine::new(world);
+    let (storage, state, _) = Storage::open(&fresh, header, &mut engine, 2, 4).unwrap();
+    readable(&fresh, false);
+    let error = storage.match_key("key".into()).unwrap_err();
+    readable(&fresh, true);
+    failed_at(&error, &fresh);
+    assert_eq!(storage.match_key("other".into()).unwrap(), "key");
+    storage.shutdown(&state).unwrap();
 }
 
 /// 방 `dir`의 헤더를 `change`로 고쳐 쓴, 레코드가 없는 새 로그의 바이트.

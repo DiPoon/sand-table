@@ -66,10 +66,17 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   await a.locator(".speed", { hasText: "5" }).click();
   const tool = (name: string) => a.locator(".build-tool", { hasText: name });
   const toast = (text: string) => a.locator(".toast.link", { hasText: text });
+  // While the match stands still: a notice that comes up meanwhile would move this one away.
   const follow = async (text: string) => {
     const box = (await toast(text).boundingBox())!;
     await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   };
+  // How long a notice stays is not looked at here, and a busy machine may take longer to get to it.
+  await a.evaluate(() => {
+    const { toasts } = window.sandtable as unknown as { toasts: { show(text: string, kind?: string, ms?: number, go?: () => void): unknown } };
+    const show = toasts.show.bind(toasts);
+    toasts.show = (text, kind, ms, go) => show(text, kind, go ? 120_000 : ms, go);
+  });
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
@@ -181,11 +188,13 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.mouse.click(site.x, site.y);
     await a.keyboard.press("Escape");
     await resume(a);
-    await expect(toast("생산 시설 레벨 1 완공")).toBeVisible({ timeout: 20_000 });
+    await expect(toast("생산 시설 레벨 1 완공")).toBeVisible({ timeout: 60_000 });
+    await pause(a);
     await shot(a, "3-built");
     await follow("생산 시설 레벨 1 완공");
     await expect(a.locator(".panel h2")).toHaveText(await a.evaluate((p) => window.sandtable.store.static!.provinces[p].name, site.id));
-    await expect(toast("창설 완료")).toBeVisible({ timeout: 20_000 });
+    await resume(a);
+    await expect(toast("창설 완료")).toBeVisible({ timeout: 60_000 });
     await pause(a);
     const raised = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).length);
     expect(raised).toBe(31);

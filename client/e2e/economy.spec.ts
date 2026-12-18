@@ -8,13 +8,7 @@
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { Shortage } from "../src/gen/sandtable/v1/sandtable_pb";
-import type { Game } from "../src/ui/game";
-
-declare global {
-  interface Window {
-    sandtable: Game;
-  }
-}
+import { run } from "./army-match";
 
 async function joinAs(page: Page, name: string, faction: string) {
   await page.goto("/");
@@ -41,15 +35,9 @@ async function setPaused(page: Page, paused: boolean, other?: Page) {
 
 /** Lets the match run until the condition holds in the page, then pauses it. */
 async function runUntil(page: Page, other: Page, what: string, condition: string, ticks = 400) {
-  const limit = (await page.evaluate(() => window.sandtable.store.tick)) + ticks;
-  const done = `(() => { const s = window.sandtable.store; const at = (k) => s.provinces[s.static.provinces.findIndex((p) => p.key === k)];
-    const rail = (a, b) => { const id = (k) => s.static.provinces.findIndex((p) => p.key === k); return s.rails.find((r) => r.a === id(a) && r.b === id(b)); };
-    const named = (n) => s.divisions.find((d) => d.name === n);
-    return (${condition}); })()`;
-  await setPaused(page, false);
-  await page.waitForFunction(`${done} || window.sandtable.store.tick > ${limit}`, undefined, { timeout: 90_000 });
-  await setPaused(page, true, other);
-  expect(await page.evaluate(() => window.sandtable.store.tick), `${what}: did not happen in ${ticks} ticks`).toBeLessThanOrEqual(limit);
+  const { ok } = await run(page, ticks, condition);
+  await settled(other, true);
+  expect(ok, `${what}: did not happen in ${ticks} ticks`).toBe(true);
 }
 
 const provinceId = (page: Page, key: string) =>

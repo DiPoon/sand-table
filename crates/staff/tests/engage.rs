@@ -118,6 +118,18 @@ fn line(n: usize, troops: &[(usize, usize)]) -> World {
     world
 }
 
+/// 두 줄(0~5, 6~11)의 평지. 왼쪽 세 칸씩이 진영 0의 것이다. 나머지는 [`line`]과 같다.
+fn two_rows(troops: &[(usize, usize)]) -> World {
+    let mut world = grid(6, 2, 2, 0);
+    without_products(&mut world);
+    idle_factories(&mut world, &[0, 5]);
+    assert_eq!(add_army(&mut world, 0, "A"), A);
+    for &(faction, at) in troops {
+        add_division(&mut world, faction, at, (faction == 0).then_some(A));
+    }
+    world
+}
+
 /// 장면 1. 보병이 평지 40km를 10틱에 걷고, 닿은 틱부터 그 칸에서 싸운다. 이긴 틱에 주인이 된다.
 #[test]
 fn scene_1_walk_in_then_fight_then_own_it() {
@@ -799,6 +811,54 @@ fn a_rested_division_does_not_push_out_the_one_that_fights() {
         }
         assert_eq!(g.state.armies[0].wait, None);
     }
+}
+
+/// 이슈 #38의 2. 섬멸하던 사단이 이기면, 옆에 적이 지키는 다른 대상이 있어도 싸우던 칸이 그 틱에
+/// 우리 것이 된다. 옆의 적은 그다음에 친다.
+#[test]
+fn a_destroying_winner_owns_the_province_before_it_turns_to_the_next_enemy() {
+    let mut g = Game::new(two_rows(&[(0, 2), (1, 3), (1, 9)]));
+    g.operate(Task::Destroy(p(3)));
+    let first = g.d(1).post.expect("칠 칸");
+    let (loser, next) = if first == p(3) { (2, 9) } else { (3, 3) };
+    g.until("싸움", |s| s.provinces[first.index()].in_battle);
+    g.d_mut(loser).strength = 1;
+    while g.fighting(first.0) {
+        assert_eq!((g.owner(first.0), g.d(1).post), (1, Some(first)));
+        g.step(&[]);
+    }
+    assert_eq!((g.owner(first.0), g.d(1).location), (0, first));
+    // 출발 문턱(균형 650)을 넘긴 사단이라 바로 다음 적에게 간다.
+    assert!(g.d(1).org >= 650);
+    g.until("옆의 적과의 싸움", |s| s.provinces[next].in_battle);
+    assert_eq!(g.owner(first.0), 0);
+}
+
+/// 이슈 #38의 2. 섬멸하는 사단이 빈 칸으로 걷는 동안 다른 대상 칸에 적이 나타나도, 걷던 칸에 먼저
+/// 들어가 차지한다. 옆의 적은 그다음에 친다.
+#[test]
+fn a_destroying_division_finishes_its_step_into_an_empty_province() {
+    let mut g = Game::new(two_rows(&[(0, 2), (1, 11)]));
+    g.operate(Task::Destroy(p(3)));
+    let first = g.d(1).post.expect("칠 칸");
+    let next = if first == p(3) { 9 } else { 3 };
+    g.until("걸음", |s| {
+        let d = &s.divisions[0];
+        d.next_province() == Some(first) && d.progress > 0
+    });
+    let from = g.d(1).location;
+    g.d_mut(2).location = p(next);
+    g.step(&[]);
+    assert_eq!(g.d(1).location, from, "적이 나타난 뒤에도 걷는다");
+    while g.owner(first.0) == 1 {
+        assert_eq!(g.d(1).post, Some(first));
+        g.step(&[]);
+    }
+    assert_eq!(g.d(1).location, first);
+    g.until("옆의 적과의 싸움", |s| {
+        s.provinces[p(next).index()].in_battle
+    });
+    assert_eq!(g.owner(first.0), 0);
 }
 
 /// 싸우는 칸을 점령 대상에서 지우면 그 사단은 물러난다.

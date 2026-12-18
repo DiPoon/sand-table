@@ -6,6 +6,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
 use sim::{
     ArmyId, Build, Claimant, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId,
@@ -284,6 +286,62 @@ fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
     game.run(60);
     assert_eq!((game.troops(army), game.works()), (4, &[][..]));
     assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 아군 땅을 누른 전선은 국경 전체라, 군단 셋이 저마다 맡으면 네 칸을 셋이 함께 맡는다.
+#[test]
+fn the_front_line_counts_a_province_that_several_fronts_share_once() {
+    let (mut world, a) = rich(2);
+    let others = ["B", "C"].map(|name| add_army(&mut world, 0, name));
+    for army in others {
+        add_division(&mut world, 0, 3, Some(army));
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    for army in [a, others[0], others[1]] {
+        game.hold_front(army, 0);
+    }
+    game.run(JUDGE_EVERY + 2);
+    let posts = |g: &mut Match| {
+        let divisions = g.staff.divisions().iter();
+        let posts: BTreeSet<_> = divisions.filter_map(|d| d.post).collect();
+        posts
+    };
+    // 따로 세면 2 + 3 + 3이다.
+    let empty = 4 - posts(&mut game).len();
+    assert_eq!(empty, 2);
+    assert_eq!(game.auto(Line::Front).len(), empty);
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!((standing.done, standing.goal), (2, 2));
+    game.run(400);
+    // 네 칸에 모두 서고, 거기서 그친다.
+    assert_eq!(posts(&mut game).len(), 4);
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+    let all = game.state.divisions.iter().filter(|d| d.faction == us());
+    assert_eq!(all.count(), 4 + empty);
+}
+
+/// 겹치지 않는 전선의 칸은 모두 센다.
+#[test]
+fn the_front_line_counts_the_provinces_of_separate_fronts_together() {
+    let (mut world, a) = rich(1);
+    let b = add_army(&mut world, 0, "B");
+    add_division(&mut world, 0, 19, Some(b));
+    let mut lake = world.terrains[0].clone();
+    lake.passable = false;
+    world.terrains.push(lake);
+    // 적의 땅이 위의 한 줄과 아래의 두 줄로 갈라진다.
+    for province in &mut world.provinces[12..16] {
+        province.terrain = sim::TerrainId(1);
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(a, 4);
+    game.hold_front(b, 20);
+    game.run(JUDGE_EVERY + 2);
+    let standing = game.staff.standing(Line::Front);
+    // 위는 한 칸에 사단 하나, 아래는 두 칸에 사단 하나다.
+    assert_eq!((standing.done, standing.goal), (1, 1));
 }
 
 #[test]
@@ -2011,6 +2069,41 @@ fn a_division_nothing_reaches_is_taken_back_and_raised_elsewhere() {
     let sites: Vec<_> = game.works().iter().map(|w| w.job.sites().0).collect();
     assert!(!sites.contains(&p(8)), "{sites:?}");
     game.until("it is raised there", 200, |g| g.troops(army) >= 2);
+}
+
+/// 들어간 것이 있는 사단은 하루 내내 막혀도 거두지 않는다: 취소하면 들어간 것이 사라진다. 풀리면 이어서 만든다.
+#[test]
+fn a_division_that_has_taken_something_is_never_taken_back() {
+    let (mut game, army) = far_corps(&[]);
+    game.state.provinces[8].stock = 9000 * PRODUCT;
+    game.look();
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    game.give(&list);
+    let progress = |g: &Match| match g.works()[0].job {
+        Job::Raise { progress, .. } => progress,
+        ref job => panic!("{job:?}"),
+    };
+    game.run(5);
+    assert_eq!(game.works()[0].job.sites().0, p(8));
+    crowd(&mut game);
+    wound(&mut game);
+    game.run(1);
+    let (id, spent) = (game.works()[0].id, progress(&game));
+    assert!(spent > 0);
+    for _ in 0..60 {
+        wound(&mut game);
+        game.run(1);
+        assert_eq!(game.works()[0].received, 0, "nothing reaches it");
+    }
+    let standing = game.staff.standing(Line::Raise);
+    assert_eq!((standing.starved, standing.withdrawn), (1, 0));
+    assert_eq!((game.works()[0].id, progress(&game)), (id, spent));
+    let taken_back = |o: &(u64, Basic)| matches!(o.1, Basic::CancelWorks { .. });
+    assert!(!game.log.iter().any(taken_back));
+    // 다친 사단들이 떠났다.
+    game.state.divisions.retain(|d| d.id.0 < 100);
+    game.until("it is finished", 300, |g| g.troops(army) == 2);
 }
 
 /// 거두라고 시킨 사단에 플레이어가 손대도, 그 군단을 취소한 것으로 치지 않는다.
