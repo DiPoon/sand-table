@@ -349,10 +349,6 @@ impl Desk {
 
     /// 가용 병력과 집결 대기를 조직에 적는다. 전멸해도 편성과 명령은 유지한다.
     fn mark_losses(&mut self, map: &Map) {
-        // 집결하다 회복을 기다리던 것은 이 뷰에서 다시 본다.
-        for army in self.armies.iter_mut().filter(|a| a.destination.is_some()) {
-            army.wait = army.wait.filter(|&wait| wait != Wait::Recovering);
-        }
         // 공격이 끊긴 틱에는 길이 없고, 다음 배치가 다시 길을 준다.
         let waiting: Vec<bool> = self
             .divisions

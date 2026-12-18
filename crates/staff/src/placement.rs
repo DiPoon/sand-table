@@ -244,8 +244,7 @@ impl Deployment<'_> {
             d.walk(path);
             ordered += 1;
         }
-        // 걷거나 싸우는 사단 없이, 적지 앞에서 회복을 기다리기만 하는가. 화면이 까닭으로 보이고, 다음 뷰에서
-        // 다시 정한다(`Desk::mark_losses`).
+        // 걷거나 싸우는 사단 없이, 적지 앞에서 회복을 기다리기만 하는가. 화면이 까닭으로 보인다.
         let held = |&&i: &&usize| self.held_back(&divisions[i]);
         let resting = troops.iter().filter(held).count();
         let busy =

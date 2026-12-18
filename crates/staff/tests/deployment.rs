@@ -699,3 +699,57 @@ fn land_locked_in_the_enemys_does_not_leave_a_corps_idle() {
     assert_eq!(locked.len(), 4);
     assert!(locked.iter().all(|at| (10..14).contains(&(at % 16))));
 }
+
+/// 깊이 칠한 땅으로 나아가는 동안 군단의 몫은 바뀌지 않는다. 아직 닿지 않는 칸을 따로 세면, 한 칸 얻을 때마다
+/// 몫이 바뀌어 군단이 서로의 몫으로 오간다.
+#[test]
+fn the_shares_of_an_occupation_stay_while_it_goes_on() {
+    let (width, height) = (16, 8);
+    let troops: &[&[usize]] = &[&[0, 16, 32], &[48, 64, 80], &[96, 112]];
+    let mut world = grid(width, height, 2, 0);
+    world.provinces[width * height - 1].factory = 1;
+    world.unit_types[0].speed = 40;
+    let mut corps = Vec::new();
+    for positions in troops {
+        let id = add_army(&mut world, 0, "C");
+        for &at in *positions {
+            add_division(&mut world, 0, at, Some(id));
+        }
+        corps.push(id);
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(53);
+    let create = Order::CreateField { army: corps[0] };
+    step(&mut engine, &mut state, &[create]);
+    let field = state.armies[0].parent.expect("야전군");
+    let area: Vec<_> = (0..width * height)
+        .filter(|at| (7..14).contains(&(at % width)))
+        .map(ProvinceId::from_index)
+        .collect();
+    let mut orders: Vec<_> = corps[1..]
+        .iter()
+        .map(|&army| Order::AttachCorps {
+            army,
+            field: Some(field),
+        })
+        .collect();
+    orders.push(Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Occupy(area.clone()),
+    });
+    orders.push(Order::Start { army: field });
+    step(&mut engine, &mut state, &orders);
+    let sectors = |state: &State| state.army(field).expect("야전군").sectors.clone();
+    let first = sectors(&state);
+    assert_eq!(first.len(), area.len());
+    let left = |state: &State| area.iter().any(|&at| state.controller(at) != Some(ours()));
+    for _ in 0..200 {
+        if !left(&state) {
+            return;
+        }
+        assert_eq!(sectors(&state), first);
+        step(&mut engine, &mut state, &[]);
+    }
+    panic!("칠한 땅을 다 얻지 못했다");
+}
