@@ -159,3 +159,31 @@ export function largestFactory(page: Page, faction: number): Promise<number> {
     return own.reduce((a, b) => (provinces[b].factory > provinces[a].factory ? b : a));
   }, faction);
 }
+
+/** How close the pages are that were zoomed in already: the camera stays that close until a reload. */
+const zoomed = new WeakMap<Page, number>();
+
+/** Moves the camera until the province is near the middle of the map, then zooms in once. */
+export async function focus(page: Page, id: number, zoom = true) {
+  const box = (await page.locator("canvas.map").boundingBox())!;
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (let i = 0; i < 12; i++) {
+    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), id))!;
+    const [dx, dy] = [mid.x - at.x, mid.y - at.y];
+    if (Math.abs(dx) < 40 && Math.abs(dy) < 40) break;
+    const step = (d: number) => Math.max(-250, Math.min(250, d));
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(mid.x + step(dx), mid.y + step(dy), { steps: 4 });
+    await page.mouse.up({ button: "middle" });
+  }
+  const scale = await page.evaluate(() => window.sandtable.cam.scale);
+  if (zoom && scale < (zoomed.get(page) ?? Infinity)) {
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction((s) => window.sandtable.cam.scale > s, scale);
+    zoomed.set(page, await page.evaluate(() => window.sandtable.cam.scale));
+    await focus(page, id, false);
+  }
+  await redrawn(page);
+}

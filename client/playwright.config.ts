@@ -11,7 +11,8 @@ import { defineConfig } from "@playwright/test";
 // and on 8101 for what the player holds down while the match runs, and the symmetric map on 8102
 // for a whole match, 8103 for what the game tells the player and 8106 for the staff, and the sample
 // map on 8104 for a division that is cut off and on 8111 for what the list says of one on the march,
-// and Europe on 8107 for the nations an operation takes and on 8108 for one that is beaten to the end),
+// and Europe on 8107 for the nations an operation takes, on 8108 for one that is beaten to the end
+// and on 8112 for fronts in pieces and the painting tools),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -39,7 +40,8 @@ export default defineConfig({
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
   // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts)
-  // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts) and 8108 (defeat.spec.ts).
+  // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts)
+  // and 8112 (fronts.spec.ts).
   webServer: external
     ? undefined
     : [
@@ -61,6 +63,7 @@ export default defineConfig({
         ["europe", 8107, FAST],
         ["europe", 8108, FAST],
         ["sample", 8111],
+        ["europe", 8112, FAST],
       ].map(([scenario, port, speeds]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,

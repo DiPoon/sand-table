@@ -402,7 +402,8 @@ export class ArmyBar {
     this.slot.classList.toggle("editing", editing >= 0);
     for (const [key, b] of this.tools) b.setAttribute("aria-pressed", String(tool === key));
     this.brush.hidden = this.erase.hidden = this.size.hidden = tool !== "occupy";
-    this.erase.disabled = army.queue[editing]?.kind !== MissionKind.OCCUPY;
+    // In hand by the key it may be working on the first stroke, before there is an order.
+    this.erase.disabled = !erase && army.queue[editing]?.kind !== MissionKind.OCCUPY;
     this.brush.setAttribute("aria-pressed", String(!erase));
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);

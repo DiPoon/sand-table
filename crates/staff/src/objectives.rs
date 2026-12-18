@@ -121,7 +121,7 @@ impl Mission {
 }
 
 /// `us`에게 적대인 땅인가. 전선, 섬멸, 소탕의 대상을 가리는 곳은 여기 하나다. 지금은 우리 것이 아닌 땅이
-/// 모두 적대이고, 주인 없는 땅도 그렇다. 적대가 아닌 남의 땅이 생기면 [`Ground::follow_home`]이 맡던 땅을
+/// 모두 적대이고, 주인 없는 땅도 그렇다. 적대가 아닌 남의 땅이 생기면 [`Ground::follow_front`]이 맡던 땅을
 /// 되찾는 근거도 다시 본다.
 fn hostile(us: FactionId, owner: Option<FactionId>) -> bool {
     owner != Some(us)
@@ -176,13 +176,7 @@ pub fn update(
     let ground = Ground::new(map, after, factories, faction);
     let breached = match mission {
         Mission::Front { against, edges } => {
-            *edges = match against {
-                Against::Everyone => ground.follow_home(before, edges),
-                Against::Land { nation, area } => {
-                    *area = ground.flood(area.iter().copied(), |p| ground.held(p, *nation));
-                    ground.edges_around(area)
-                }
-            };
+            *edges = ground.follow_front(before, against, edges);
             false
         }
         Mission::Occupy(_) | Mission::Breached => false,
@@ -389,17 +383,32 @@ impl<'a> Ground<'a> {
         edges
     }
 
-    /// 아군 땅의 전선을 따라간다. 맡던 땅은 따로 적어 두지 않고 지난 경계에서 되찾는다: 맡던 조각마다
-    /// 적대 경계가 있었다. 조각에 경계가 없으면 그 조각이 이어진 땅의 전부라 다른 조각도 없고, 그런 전선은
-    /// 이미 끝났다. 땅이 갈라지면 모든 조각을, 새 땅과 이어지면 그 땅까지 맡는다.
-    fn follow_home(
+    /// 전선을 따라간다. 맡던 땅에 경계에서 주인이 바뀐 칸을 더하고, 거기서 이어진 땅을 모두 맡는다. 그
+    /// 칸은 같은 틱에 잇던 칸을 잃어 떨어졌어도 든다.
+    fn follow_front(
         &self,
         before: &[Option<FactionId>],
+        against: &mut Against,
         edges: &[(ProvinceId, ProvinceId)],
     ) -> Vec<(ProvinceId, ProvinceId)> {
         let was_ours = |p: ProvinceId| before[p.index()] == Some(self.faction);
-        let land = self.flood(edges.iter().map(|&(p, _)| p), was_ours);
-        self.edges_of(&self.flood(land, |p| self.ours(p)))
+        match against {
+            // 맡던 땅은 따로 적어 두지 않고 지난 경계에서 되찾는다: 맡던 조각마다 적대 경계가 있었다.
+            // 조각에 경계가 없으면 그 조각이 이어진 땅의 전부라 다른 조각도 없고, 그런 전선은 이미 끝났다.
+            Against::Everyone => {
+                let mut land = self.flood(edges.iter().map(|&(p, _)| p), was_ours);
+                let gained = |p: ProvinceId| self.ours(p) && !was_ours(p);
+                land.extend(self.flood(edges.iter().map(|&(_, q)| q), gained));
+                self.edges_of(&self.flood(land, |p| self.ours(p)))
+            }
+            Against::Land { nation, area } => {
+                let held = |p: ProvinceId| self.held(p, *nation);
+                let lost = |p: ProvinceId| held(p) && was_ours(p);
+                area.extend(self.flood(edges.iter().map(|&(p, _)| p), lost));
+                *area = self.flood(area.iter().copied(), held);
+                self.edges_around(area)
+            }
+        }
     }
 
     // 유형과 목표는 항상 실제 통제권에서 구한다. 등록 이후에는 update가 추적을 맡는다.
@@ -567,13 +576,13 @@ mod tests {
     }
 
     fn capture(world: &mut World, mission: &mut Mission, p: usize, owner: usize) {
-        capture_all(world, mission, &[p], owner);
+        capture_all(world, mission, &[(p, owner)]);
     }
 
     /// 한 틱에 여러 칸의 주인이 바뀐다.
-    fn capture_all(world: &mut World, mission: &mut Mission, cells: &[usize], owner: usize) {
+    fn capture_all(world: &mut World, mission: &mut Mission, cells: &[(usize, usize)]) {
         let before = world.initial_control.clone();
-        for &p in cells {
+        for &(p, owner) in cells {
             world.initial_control[p] = Some(FactionId::from_index(owner));
         }
         update(
@@ -768,9 +777,9 @@ mod tests {
         let whole = home(&[(2, 0), (3, 1), (3, 5)]);
         assert_eq!(mission, whole);
         // b의 땅을 c가 빼앗아도 그 국경은 그대로 맡는다.
-        capture_all(&mut world, &mut mission, &[0, 1], 2);
+        capture_all(&mut world, &mut mission, &[(0, 2), (1, 2)]);
         assert_eq!(mission, whole);
-        capture_all(&mut world, &mut mission, &[0, 1], 0);
+        capture_all(&mut world, &mut mission, &[(0, 0), (1, 0)]);
         assert_eq!(mission, home(&[(3, 5)]));
         capture(&mut world, &mut mission, 5, 0);
         assert!(mission.finished());
@@ -793,7 +802,7 @@ mod tests {
         // 접경 칸을 한 틱에 모두 잃어도 뒤의 땅에서 이어 맡는다.
         let mut world = board(&["bbb", "aaa", "aaa"]);
         split = start(&world, front(7)).unwrap();
-        capture_all(&mut world, &mut split, &[3, 4, 5], 1);
+        capture_all(&mut world, &mut split, &[(3, 1), (4, 1), (5, 1)]);
         assert_eq!(split, home(&[(6, 3), (7, 4), (8, 5)]));
         // 떨어져 있던 내 땅과 이어지면 그 땅의 국경까지 맡는다.
         let mut world = board(&["caabac"]);
@@ -801,6 +810,18 @@ mod tests {
         assert_eq!(mission, home(&[(1, 0), (2, 3)]));
         capture(&mut world, &mut mission, 3, 0);
         assert_eq!(mission, home(&[(1, 0), (4, 5)]));
+    }
+
+    /// 한 틱에 서로 한 칸씩 엇갈려 차지했다. 얻은 칸은 우리 땅과, 잃은 칸은 적의 땅과 끊긴다.
+    #[test]
+    fn a_front_keeps_the_cells_that_change_hands_and_are_cut_off_in_the_same_tick() {
+        let edges = [(0, 1), (2, 1), (2, 3)];
+        for (point, expected) in [(0, home(&edges)), (3, facing(Some(1), &[1, 3], &edges))] {
+            let mut world = board(&["aabb"]);
+            let mut mission = start(&world, front(point)).unwrap();
+            capture_all(&mut world, &mut mission, &[(1, 1), (2, 0)]);
+            assert_eq!(mission, expected);
+        }
     }
 
     #[test]

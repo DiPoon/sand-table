@@ -1652,7 +1652,8 @@ canvas.map.drawing {
   font-size: 13px;
   min-height: 30px;
 }
-.tool kbd {
+.tool kbd,
+.tools .erase kbd {
   margin-left: 5px;
   padding: 0 4px;
   font-size: 11px;
@@ -1666,7 +1667,8 @@ canvas.map.drawing {
   color: #1b1d21;
   border-color: var(--accent);
 }
-.tool[aria-pressed="true"] kbd {
+.tool[aria-pressed="true"] kbd,
+.tools .erase[aria-pressed="true"] kbd {
   color: #1b1d21;
   border-color: #1b1d21;
 }
