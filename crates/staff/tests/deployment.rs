@@ -21,6 +21,8 @@ fn ours() -> FactionId {
 
 fn board(width: usize, height: usize, a: &[usize], b: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
+    // 적은 사단이 없어도 남은 시설로 버틴다(rules.md §10).
+    world.provinces[width * height - 1].factory = 1;
     for (name, positions) in [("A", a), ("B", b)] {
         let id = add_army(&mut world, 0, name);
         for &position in positions {
@@ -222,6 +224,7 @@ fn an_isolated_ready_division_cannot_claim_another_corps_attack() {
     // 5는 목표 밖의 적지다. 6에 있는 A의 온전한 사단은 4에 갈 수 없다.
     let mut world = board(8, 1, &[3, 6], &[3]);
     world.initial_control[6..].fill(Some(ours()));
+    world.provinces[5].factory = 1;
     world.provinces[6].hub = 1;
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);

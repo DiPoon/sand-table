@@ -31,6 +31,7 @@ fn holder(world: &World, p: ProvinceId) -> Option<&str> {
 #[test]
 fn known_cities_are_where_they_should_be() {
     let world = europe();
+    assert_eq!(world.surrender_below, Some(200), "항복하는 판이다");
     for (city, country) in [
         ("런던", "britain"),
         ("파리", "france"),
@@ -356,8 +357,7 @@ fn corps_stand_on_the_borders() {
     );
 }
 
-/// 나라마다 수도가 가장 큰 승점이고, 따로 떨어진 땅덩어리도 생산 시설과 허브가 있으면 허브마다
-/// 철도로 시설에 이어진다.
+/// 따로 떨어진 땅덩어리도 생산 시설과 허브가 있으면 허브마다 철도로 시설에 이어진다.
 #[test]
 fn railways_join_the_hubs() {
     let world = europe();
@@ -366,9 +366,6 @@ fn railways_join_the_hubs() {
         let own = |p: ProvinceId| world.initial_control[p.index()] == Some(id);
         let all = (0..world.provinces.len()).map(ProvinceId::from_index);
         let all: Vec<_> = all.filter(|&p| own(p)).collect();
-        let capital = faction.capital.unwrap();
-        let points = |p: ProvinceId| world.province(p).victory_points;
-        assert!(all.iter().all(|&p| points(p) <= points(capital)));
 
         for &hub in all.iter().filter(|&&p| world.province(p).hub > 0) {
             let mut seen = BTreeSet::from([hub]);
@@ -398,9 +395,9 @@ fn a_wrong_table_is_refused() {
     let to = dir.path().join("geo/europe");
     for (old, new, why) in [
         (
-            "capital: Berlin",
-            "capital: Atlantis",
-            "the capital needs a factory",
+            "center: Berlin",
+            "center: Atlantis",
+            "the center needs a factory",
         ),
         (
             "{Berlin: 10",
@@ -469,7 +466,7 @@ fn a_wrong_table_is_refused() {
     assert!(error.contains("not a binary PGM"), "{error}");
 }
 
-/// 표의 두 도시가 한 칸에 들면, 하나가 수도여도 두 이름을 적고 거부한다. 그대로 만들면 뒤의 도시가
+/// 표의 두 도시가 한 칸에 들면, 하나가 중심 도시여도 두 이름을 적고 거부한다. 그대로 만들면 뒤의 도시가
 /// 앞의 도시의 시설을 덮어쓴다.
 #[test]
 fn two_cities_in_one_province_are_refused() {

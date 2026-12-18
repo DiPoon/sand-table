@@ -249,7 +249,6 @@ mod tests {
             terrain,
             at: Point { x: 0, y: 0 },
             state: None,
-            victory_points: 0,
             hub: 0,
             factory: 0,
             coast: false,

@@ -13,8 +13,8 @@ use crate::state::State;
 use crate::works;
 use crate::world::World;
 
-/// 지키는 사단이 없는 칸의 주인을 프로빈스 번호 순으로 바꾼다.
-pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) {
+/// 지키는 사단이 없는 칸의 주인을 프로빈스 번호 순으로 바꾼다. 바뀐 칸이 있으면 참이다.
+pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bool {
     let State {
         seed,
         provinces,
@@ -51,7 +51,9 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) {
             }
         }
     }
-    if !takers.is_empty() {
+    let taken = !takers.is_empty();
+    if taken {
         works::release_lost(provinces, factions);
     }
+    taken
 }

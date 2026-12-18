@@ -5,7 +5,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, without_products};
+use sim::testkit::{add_army, add_division, grid, idle_factories, without_products};
 use sim::{ArmyId, DivisionId, FactionId, Halt, ProvinceId, Role, World};
 use staff::{Assignment, Order, Task, Wait};
 
@@ -50,6 +50,7 @@ fn board(ours: usize, enemies: &[usize]) -> World {
     let mut world = grid(6, 1, 2, 0);
     world.provinces[5].hub = 1;
     without_products(&mut world);
+    idle_factories(&mut world, &[0, 5]);
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for _ in 0..ours {
         add_division(&mut world, 0, 2, Some(A));

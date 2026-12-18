@@ -278,7 +278,7 @@ message Province {
   int32 x = 4;
   int32 y = 5;
   reserved 6, 7; // v8 hub, state
-  int32 vp = 8; // victory points
+  reserved 8; // v10 victory points
   repeated uint32 polygon = 10; // indices into MapGeometry.vertices, implicit closing edge
   bool coast = 9; // land touching the sea or the edge of the map
 }
@@ -294,7 +294,7 @@ message Edge {
 message Faction {
   string key = 1;
   string name = 2;
-  uint32 capital = 3; // province ID + 1, 0 = none
+  reserved 3; // v10 capital
 }
 
 message ProvinceView {
@@ -523,12 +523,16 @@ message MatchStatus {
 enum DefeatCause {
   DEFEAT_CAUSE_UNSPECIFIED = 0;
   DEFEAT_CAUSE_SURRENDERED = 1;
-  DEFEAT_CAUSE_NO_LAND = 2;
+  reserved 2; // v10 no land left
+  DEFEAT_CAUSE_DESTROYED = 3; // neither a division nor a factory left
+  DEFEAT_CAUSE_OVERRUN = 4; // too few factories left, where the scenario says so
 }
 
 message Defeat {
   uint32 faction_id = 1;
   DefeatCause cause = 2;
+  uint32 heir = 3; // faction that took over the land it had left, 0 = no one did
+  uint32 left = 4; // how many provinces that was
 }
 
 message MatchResult {
@@ -538,8 +542,8 @@ message MatchResult {
 
 message FactionResult {
   uint32 faction_id = 1;
-  // per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
-  // faction: what its remaining land would gather
+  // per tick at the end, thousandths of a product: what time-out decides by. A defeated faction
+  // has no land, so it gathers nothing
   int64 gathered = 2;
   uint32 lost = 3; // divisions destroyed
 }

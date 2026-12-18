@@ -534,7 +534,7 @@ impl Room {
         }
     }
 
-    /// 진 진영과 그 까닭.
+    /// 진 진영과 그 까닭, 남은 땅이 간 곳.
     fn defeats(&self) -> impl Iterator<Item = (FactionId, Defeat)> {
         let factions = self.state.factions.iter().enumerate();
         factions.filter_map(|(index, f)| Some((FactionId::from_index(index), f.defeat?)))

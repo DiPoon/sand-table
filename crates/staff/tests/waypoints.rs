@@ -3,7 +3,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid, without_products};
+use sim::testkit::{add_army, add_division, grid, idle_factories, without_products};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
 use staff::{Assignment, MAX_WAYPOINTS, Order, Refusal, Task, Wait};
 
@@ -53,6 +53,7 @@ fn board(width: usize, height: usize, troops: &[(usize, usize)]) -> World {
         world.provinces[at].hub = 1;
     }
     without_products(&mut world);
+    idle_factories(&mut world, &[0, width - 1]); // 사단이 없는 쪽도 판에 남는다
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &(faction, at) in troops {
         add_division(&mut world, faction, at, (faction == 0).then_some(A));

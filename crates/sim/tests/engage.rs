@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use sim::testkit::{Script, add_division, armor, grid, order_to, without_products};
+use sim::testkit::{Script, add_division, armor, grid, idle_factories, order_to, without_products};
 use sim::{Command, DivisionId, Engine, Entry, FactionId, Halt, ProvinceId, Role, State, World};
 
 fn p(id: u32) -> ProvinceId {
@@ -63,7 +63,8 @@ impl Game {
     fn until(&mut self, what: &str, done: impl Fn(&State) -> bool) {
         let limit = self.state.tick + 300;
         while !done(&self.state) {
-            assert!(self.state.tick < limit, "{what}: {:?}", self.state);
+            let over = self.state.is_over(self.engine.world());
+            assert!(!over && self.state.tick < limit, "{what}: {:?}", self.state);
             self.step(&[]);
         }
     }
@@ -98,6 +99,7 @@ fn line(n: usize, troops: &[(usize, usize)]) -> World {
     world.provinces[0].hub = 1;
     world.provinces[n - 1].hub = 1;
     without_products(&mut world);
+    idle_factories(&mut world, &[0, n - 1]);
     for &(faction, at) in troops {
         add_division(&mut world, faction, at, None);
     }

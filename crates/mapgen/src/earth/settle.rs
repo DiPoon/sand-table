@@ -13,17 +13,6 @@ use crate::supply::km;
 
 /// 국경에서 떨어져 나온 조각이 이보다 작으면 둘레의 나라에 넣는다. 격자가 굵어 생기는 것이다.
 const CRUMB: usize = 3;
-/// 수도의 승점.
-const CAPITAL_VICTORY_POINTS: u32 = 30;
-/// 다른 도시의 승점: 사람이 이만큼 이상이면 이만큼. 도시가 큰 순이다.
-const CITY_VICTORY_POINTS: [(i64, u32); 6] = [
-    (5_000_000, 10),
-    (2_000_000, 7),
-    (1_000_000, 5),
-    (700_000, 3),
-    (400_000, 2),
-    (200_000, 1),
-];
 
 /// 칸마다 나라를 정하고 이름을 붙이고, 나라마다 주와 시설을 둔다. 도시마다([`Geography::cities`]의
 /// 차례) 그것이 든 칸을 돌려준다.
@@ -40,14 +29,6 @@ pub(crate) fn settle(
         .collect();
     let country = countries(geo, owner, map);
     name_provinces(geo, &city_cells, &strait_names, &country, map);
-    // 나라가 가진 큰 도시에는 사람의 수에 따라 승점이 있다. 수도의 것은 아래에서 덮어쓴다.
-    for (city, cell) in geo.cities.iter().zip(&city_cells).rev() {
-        let Some(cell) = *cell else { continue };
-        let worth = (CITY_VICTORY_POINTS.iter()).find(|&&(people, _)| city.people >= people);
-        if let Some(&(_, points)) = worth.filter(|_| country[cell].is_some()) {
-            map.provinces[cell].victory_points = points;
-        }
-    }
 
     for (f, setup) in geo.setup.countries.iter().enumerate() {
         let cell = |name: &String| {
@@ -58,13 +39,13 @@ pub(crate) fn settle(
                     GeoError::Setup(format!("{name} is not on the land of {}", setup.id))
                 })
         };
-        let capital = cell(&setup.capital)?;
-        // 주의 씨앗: 수도와, 시설이 있는 도시들. 한 칸에 둘이 들면 뒤의 시설이 앞의 것을 덮어쓰므로
+        let center = cell(&setup.center)?;
+        // 주의 씨앗: 중심 도시와, 시설이 있는 도시들. 한 칸에 둘이 들면 뒤의 시설이 앞의 것을 덮어쓰므로
         // 거부한다.
-        let mut seats = vec![(capital, &setup.capital)];
+        let mut seats = vec![(center, &setup.center)];
         for (name, &level) in &setup.factories {
             let seat = cell(name)?;
-            if name != &setup.capital {
+            if name != &setup.center {
                 if let Some((_, other)) = seats.iter().find(|&&(taken, _)| taken == seat) {
                     let text = format!(
                         "{}: {other} and {name} are in the same province; keep one of them",
@@ -78,13 +59,12 @@ pub(crate) fn settle(
             province.terrain = Terrain::Urban;
             province.factory = level;
         }
-        map.provinces[capital].victory_points = CAPITAL_VICTORY_POINTS;
         let seats = seats.into_iter().map(|(seat, _)| seat).collect();
         let states = states(map, f, &country, seats);
         map.factions.push(Faction {
             key: setup.id.clone(),
             name: setup.name.clone(),
-            capital,
+            center,
             states,
         });
     }

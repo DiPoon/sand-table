@@ -51,7 +51,7 @@ fn check(world: &World, label: &str) {
         let id = ProvinceId::from_index(i);
         let q = world.province(twin[i]);
         assert!(twin[i] != id && twin[twin[i].index()] == id, "{label}");
-        let facts = |p: &sim::Province| (p.terrain, p.hub, p.factory, p.coast, p.victory_points);
+        let facts = |p: &sim::Province| (p.terrain, p.hub, p.factory, p.coast);
         assert_eq!(facts(p), facts(q), "{label}: {} and {}", p.key, q.key);
         let mut edges: Vec<_> = p
             .edges
@@ -80,9 +80,6 @@ fn check(world: &World, label: &str) {
             );
         }
     }
-    let capital = |f: usize| world.factions[f].capital.unwrap();
-    assert_eq!(twin[capital(0).index()], capital(1));
-
     // 사단과 군단: k번째끼리 짝이다.
     let of = |f: usize| {
         let divisions = world.initial_divisions.iter().enumerate();

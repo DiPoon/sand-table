@@ -68,6 +68,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         armies: Vec::new(),
         initial_stock: 0,
         time_limit: None,
+        surrender_below: None,
     };
     Ok((world, RuleKeys { terrain, unit }))
 }

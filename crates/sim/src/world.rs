@@ -96,8 +96,6 @@ pub struct Province {
     /// 바다나 지도의 끝과 맞닿은 육지인가(attack-lines-plan.md §5.10). 호수와 맞닿은 것은
     /// 아니다. 공세선의 끝과 닫는 길이 쓴다.
     pub coast: bool,
-    /// 승점.
-    pub victory_points: i32,
     /// 이웃으로 가는 간선. 이웃의 번호 순으로 정렬되어 있다.
     pub edges: Vec<Edge>,
 }
@@ -109,8 +107,6 @@ pub struct Faction {
     pub key: String,
     /// 표시용 이름.
     pub name: String,
-    /// 수도. 샘플 시나리오처럼 수도가 없는 진영은 `None`이다.
-    pub capital: Option<ProvinceId>,
 }
 
 /// 규칙의 상수(`rules.yaml`). 각 값의 뜻은 rules.md의 해당 절에 있다.
@@ -310,6 +306,9 @@ pub struct World {
     /// 제한 시간(틱). 이 틱을 마치면 판이 끝나고 실제 집결량을 견준다(rules.md §10). 없으면
     /// 시간으로는 끝나지 않는다.
     pub time_limit: Option<u64>,
+    /// 가진 생산 시설의 레벨을 모두 더한 것이 시작할 때의 이만큼(‰)보다 적으면 그 진영은
+    /// 항복한다(rules.md §10). 없으면 생산 시설을 빼앗긴 것만으로는 항복하지 않는다.
+    pub surrender_below: Option<i64>,
 }
 
 impl World {

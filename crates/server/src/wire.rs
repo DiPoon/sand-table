@@ -5,7 +5,7 @@
 
 use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
-use sim::{Defeat, FactionId, RejectReason};
+use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 
@@ -76,12 +76,15 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             .collect(),
         defeats: defeats
             .iter()
-            .map(|&(faction, defeat)| pb::Defeat {
+            .map(|&(faction, Defeat { cause, heir, left })| pb::Defeat {
                 faction_id: u32::from(faction.get()),
-                cause: i32::from(match defeat {
-                    Defeat::Surrendered => pb::DefeatCause::Surrendered,
-                    Defeat::NoLand => pb::DefeatCause::NoLand,
+                cause: i32::from(match cause {
+                    DefeatCause::Surrendered => pb::DefeatCause::Surrendered,
+                    DefeatCause::Destroyed => pb::DefeatCause::Destroyed,
+                    DefeatCause::Overrun => pb::DefeatCause::Overrun,
                 }),
+                heir: faction_number(heir),
+                left,
             })
             .collect(),
         result: result.as_ref().map(result_message),

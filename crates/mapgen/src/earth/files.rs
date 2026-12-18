@@ -105,17 +105,15 @@ pub(crate) struct City {
     pub key: String,
     /// 한국어 이름.
     pub name: String,
-    pub people: i64,
     /// 실제 km.
     pub at: Point,
 }
 
 impl From<(String, String, String, i64, i64, i64)> for City {
-    fn from((key, name, _country, people, x, y): (String, String, String, i64, i64, i64)) -> Self {
+    fn from((key, name, _country, _people, x, y): (String, String, String, i64, i64, i64)) -> Self {
         City {
             key,
             name,
-            people,
             at: Point { x, y },
         }
     }
@@ -154,7 +152,8 @@ pub(crate) struct Country {
     pub name: String,
     /// 이 나라가 가진 땅: 나라의 부호(`POL`)나 행정구역의 부호(`RU-KGD`). 행정구역이 먼저다.
     pub land: Vec<String>,
-    pub capital: String,
+    /// 중심 도시. 철도가 여기서 뻗고, 허브가 가장 크다. `factories`에 있어야 한다.
+    pub center: String,
     /// 도시마다 생산 시설의 레벨. 이 도시들에는 허브도 놓인다.
     pub factories: BTreeMap<String, u32>,
     /// 처음 군단이 서는 국경들.
@@ -169,7 +168,7 @@ pub(crate) struct Border {
     pub facing: String,
     /// 군단의 수.
     pub count: usize,
-    /// 이 도시가 있는 땅덩어리의 국경이다. 적지 않으면 수도다. 바다 건너에도 땅이 있는 나라는 같은
+    /// 이 도시가 있는 땅덩어리의 국경이다. 적지 않으면 중심 도시다. 바다 건너에도 땅이 있는 나라는 같은
     /// 나라와 여러 곳에서 맞닿는다.
     pub near: Option<String>,
 }
@@ -358,8 +357,8 @@ impl Geography {
                     return wrong(format!("{code:?} is given to both {other} and {}", c.id));
                 }
             }
-            if !c.factories.contains_key(&c.capital) {
-                return wrong(format!("{}: the capital needs a factory", c.id));
+            if !c.factories.contains_key(&c.center) {
+                return wrong(format!("{}: the center needs a factory", c.id));
             }
             for (city, level) in &c.factories {
                 if self.city(city).is_none() {

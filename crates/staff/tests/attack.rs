@@ -63,6 +63,8 @@ fn direct(faction: FactionId, id: u32, to: u32) -> Command {
 fn field(width: usize, height: usize, troops: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
     world.unit_types[0].speed = 40;
+    // 적은 사단이 없어도 남은 시설로 버틴다(rules.md §10).
+    world.provinces[width * height - 1].factory = 1;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &at in troops {
         add_division(&mut world, 0, at, Some(A));
@@ -171,6 +173,7 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
 fn losing_the_last_sweep_cell_cancels_only_that_order() {
     let mut w = field(6, 1, &[]);
     w.initial_control[1] = Some(enemy());
+    w.provinces[2].factory = 1; // 사단이 없는 우리도 남은 시설로 버틴다
     add_division(&mut w, 1, 1, None);
     let b = add_army(&mut w, 0, "B");
     let mut g = Game::new(w);
@@ -469,4 +472,41 @@ fn a_destroy_ends_with_its_nation_and_a_new_operation_forgets_it() {
     assert!(g.a().queue.is_empty());
     g.step(&[queue(A, 2, Task::Front(p(5)))]);
     assert_eq!(g.a().ended, None);
+}
+
+/// 항복한 나라를 맡았던 전선은 끝났다고 알린다. 넘겨받은 땅의 끝에 맞닿은 다음 나라로 옮겨 가지
+/// 않고, 사단은 서 있던 자리에 남는다(이슈 #46의 장면 8).
+#[test]
+fn operations_against_a_nation_that_surrendered_are_over() {
+    // 0~3은 우리, 4~7은 b, 8~11은 c다. b의 시설은 4에 다섯, 7에 하나라 4를 잃으면 항복한다.
+    let mut w = grid(12, 1, 3, 0);
+    w.unit_types[0].speed = 40;
+    w.surrender_below = Some(200);
+    for (at, level) in [(4, 5), (5, 0), (6, 0), (7, 1)] {
+        w.provinces[at].factory = level;
+    }
+    assert_eq!(add_army(&mut w, 0, "A"), A);
+    let b = add_army(&mut w, 0, "B");
+    add_division(&mut w, 0, 3, Some(A));
+    add_division(&mut w, 0, 2, Some(b));
+    add_division(&mut w, 0, 3, None);
+    add_division(&mut w, 1, 7, None);
+    let mut g = Game::new(w);
+    g.launch(&[Task::Front(p(3))]);
+    g.step(&[queue(b, 1, Task::Destroy(p(7))), direct(ours(), 3, 4)]);
+    let defeat = g.state.factions[enemy().index()].defeat;
+    let defeat = defeat.expect("4를 빼앗긴 틱에 항복한다");
+    assert_eq!((defeat.heir, defeat.left), (Some(ours()), 3));
+    assert!((5..8).all(|at| g.mine(at)));
+    assert_eq!(g.state.divisions.len(), 3);
+
+    g.idle(2);
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Front)));
+    assert_eq!(g.state.armies[1].ended, Some((1, staff::Ending::Destroy)));
+    assert!(g.state.armies[..2].iter().all(|a| a.queue.is_empty()));
+    let stand: Vec<_> = g.state.divisions.iter().map(|d| d.location).collect();
+    g.idle(5);
+    let still: Vec<_> = g.state.divisions.iter().map(|d| d.location).collect();
+    assert_eq!(still, stand);
+    assert_eq!((stand[0], stand[2]), (p(3), p(4)));
 }

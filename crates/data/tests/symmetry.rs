@@ -27,7 +27,14 @@ fn side(index: usize) -> FactionId {
     FactionId::from_index(index)
 }
 
-/// 프로빈스, 군단, 사단마다의 짝. 수도끼리 이은 선의 가운데가 맵의 가운데다.
+/// 생산 시설이 가장 큰 칸. 진영마다 하나뿐이다.
+fn largest_factory(world: &World, f: usize) -> ProvinceId {
+    let ids = (0..world.provinces.len()).map(ProvinceId::from_index);
+    let own = ids.filter(|p| world.initial_control[p.index()] == Some(side(f)));
+    own.max_by_key(|&p| world.province(p).factory).unwrap()
+}
+
+/// 프로빈스, 군단, 사단마다의 짝. 가장 큰 생산 시설끼리 이은 선의 가운데가 맵의 가운데다.
 struct Mirror {
     provinces: Vec<ProvinceId>,
     armies: BTreeMap<ArmyId, ArmyId>,
@@ -36,7 +43,7 @@ struct Mirror {
 impl Mirror {
     fn of(world: &World) -> Self {
         let place = |p: ProvinceId| (world.province(p).x, world.province(p).y);
-        let [a, b] = [0, 1].map(|f: usize| place(world.factions[f].capital.unwrap()));
+        let [a, b] = [0, 1].map(|f: usize| place(largest_factory(world, f)));
         let twice = (a.0 + b.0, a.1 + b.1);
         let ids = || (0..world.provinces.len()).map(ProvinceId::from_index);
         let at: BTreeMap<_, _> = ids().map(|p| (place(p), p)).collect();
@@ -163,13 +170,13 @@ fn skew(mirror: &Mirror, state: &State) -> Option<String> {
 /// 진영 0이 첫 틱에 시키는 것: 세 군단이 국경 너머를 깊이 네 칸까지 나눠 빼앗고, 그동안 짓고
 /// 만든다. 앞의 것은 참모에게 주고, 뒤의 것은 엔진에 바로 준다.
 ///
-/// 수도에서 수도를 볼 때 왼쪽의 적만 친다. 상대도 자기의 왼쪽만 치므로, 같은 변에서 마주 나서는
+/// 가장 큰 생산 시설에서 상대의 것을 볼 때 왼쪽의 적만 친다. 상대도 자기의 왼쪽만 치므로, 같은 변에서 마주 나서는
 /// 일이 없다. 그런 둘의 차례는 난수로 가르는 것이 규칙이라(rules.md §1) 짝이 어긋난다.
 fn orders(world: &World, state: &State) -> (Vec<staff::Order>, Vec<Order>) {
     let mut plans = Vec::new();
     let mine = |p: ProvinceId| state.controller(p) == Some(side(0));
     let place = |p: ProvinceId| (world.province(p).x, world.province(p).y);
-    let [(ax, ay), (bx, by)] = [0, 1].map(|f: usize| place(world.factions[f].capital.unwrap()));
+    let [(ax, ay), (bx, by)] = [0, 1].map(|f: usize| place(largest_factory(world, f)));
     let on_the_left = |p: ProvinceId| {
         let (x, y) = place(p);
         let cross = (bx - ax) * (2 * y - ay - by) - (by - ay) * (2 * x - ax - bx);
@@ -222,7 +229,7 @@ fn orders(world: &World, state: &State) -> (Vec<staff::Order>, Vec<Order>) {
         level: 3,
     });
     out.push(Order::Raise {
-        at: world.factions[0].capital.unwrap(),
+        at: largest_factory(world, 0),
         unit_type: sim::UnitTypeId(1),
         army: Some(corps[1]),
         count: 2,

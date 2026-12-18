@@ -13,10 +13,10 @@ use sim::{FactionId, ProvinceId, River, World};
 /// 줄로 놓인 프로빈스 a-b-c-d와 호수 x.
 const BASE_MAP: &str = "
 provinces:
-  - {id: a, name: A, terrain: plains, pos: [0, 0], vp: 10, hub: 2, factory: 3}
+  - {id: a, name: A, terrain: plains, pos: [0, 0], hub: 2, factory: 3}
   - {id: b, name: B, terrain: plains, pos: [40, 0]}
-  - {id: c, name: C, terrain: forest, pos: [80, 0], vp: 2}
-  - {id: d, name: D, terrain: plains, pos: [120, 0], hub: 1}
+  - {id: c, name: C, terrain: forest, pos: [80, 0]}
+  - {id: d, name: D, terrain: plains, pos: [120, 0], hub: 1, factory: 1}
   - {id: x, name: X, terrain: lake, pos: [60, 40]}
 edges:
   - [a, b, 40]
@@ -33,8 +33,8 @@ const BASE_SCENARIO: &str = "
 map: m
 stock: 250
 factions:
-  - {id: west, name: West, capital: a, provinces: [a, b]}
-  - {id: east, name: East, capital: d, provinces: [c, d]}
+  - {id: west, name: West, provinces: [a, b]}
+  - {id: east, name: East, provinces: [c, d]}
 armies:
   - {id: wa, faction: west, name: West Army, commander: bold}
   - {id: ea, faction: east, name: East Army}
@@ -130,17 +130,17 @@ fn armies_and_commanders() {
 }
 
 #[test]
-fn facilities_rivers_railways_and_capitals() {
+fn facilities_rivers_railways_and_owners() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let [a, b, c, d, x] = ["a", "b", "c", "d", "x"].map(|k| province(&w, k));
 
     let levels = |p| (w.province(p).hub, w.province(p).factory);
-    assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 0)]);
+    assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 1)]);
     assert_eq!((w.initial_stock, w.time_limit), (250, None));
-    let timed = BASE_SCENARIO.replace("stock: 250", "stock: 250\ntime_limit: 600");
-    let w = load_with(BASE_MAP, &timed).unwrap();
-    assert_eq!(w.time_limit, Some(600));
-    assert_eq!(w.province(a).victory_points, 10);
+    assert_eq!(w.surrender_below, None);
+    let ends = "stock: 250\ntime_limit: 600\nsurrender_below: 200";
+    let w = load_with(BASE_MAP, &BASE_SCENARIO.replace("stock: 250", ends)).unwrap();
+    assert_eq!((w.time_limit, w.surrender_below), (Some(600), Some(200)));
 
     let edge = |p, q| w.edge(p, q).unwrap();
     assert_eq!(edge(b, c).river, Some(River::Large));
@@ -160,8 +160,7 @@ fn facilities_rivers_railways_and_capitals() {
     // 진영 번호는 키의 사전순: east가 1, west가 2.
     let (east, west) = (FactionId::new(1).unwrap(), FactionId::new(2).unwrap());
     assert_eq!(w.factions[east.index()].key, "east");
-    assert_eq!(w.factions[east.index()].capital, Some(d));
-    assert_eq!(w.factions[west.index()].capital, Some(a));
+    assert_eq!(w.factions[west.index()].key, "west");
     assert_eq!(w.initial_control[c.index()], Some(east));
     assert_eq!(w.initial_control[b.index()], Some(west));
     assert_eq!(w.initial_control[x.index()], None);
@@ -240,11 +239,33 @@ fn bad_maps_and_scenarios_are_refused() {
             "passable",
             false,
         ),
+        // 수도와 승점은 없어졌다(이슈 #46).
         (
-            "capital the faction does not hold",
-            "{id: west, name: West, capital: a",
-            "{id: west, name: West, capital: c",
+            "a capital",
+            "{id: west, name: West, ",
+            "{id: west, name: West, capital: a, ",
             "capital",
+            true,
+        ),
+        (
+            "victory points",
+            "factory: 3}",
+            "factory: 3, vp: 10}",
+            "vp",
+            false,
+        ),
+        (
+            "a faction with nothing to fight with",
+            "hub: 1, factory: 1}",
+            "hub: 1}",
+            r#"faction "east" starts with neither a division nor a factory"#,
+            false,
+        ),
+        (
+            "surrender at more than everything",
+            "stock: 250",
+            "stock: 250\nsurrender_below: 1001",
+            "scenario: surrender_below = 1001 out of range",
             true,
         ),
         (
@@ -277,7 +298,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "a faction without land",
-            "{id: west, name: West, capital: a, provinces: [a, b]}",
+            "{id: west, name: West, provinces: [a, b]}",
             "{id: west, name: West}",
             r#"faction "west" controls no province at the start"#,
             true,
@@ -287,13 +308,6 @@ fn bad_maps_and_scenarios_are_refused() {
             "provinces: [a, b]}",
             "provinces: [a, b, x]}",
             r#"faction "west": province "x" must be passable"#,
-            true,
-        ),
-        (
-            "capital in a lake",
-            "{id: west, name: West, capital: a, provinces: [a, b]}",
-            "{id: west, name: West, capital: x, provinces: [a, b, x]}",
-            "passable",
             true,
         ),
         // 아래는 옛 Go 테스트에 없던 경우다.
@@ -417,13 +431,6 @@ fn bad_maps_and_scenarios_are_refused() {
             false,
         ),
         (
-            "negative victory points",
-            "vp: 2}",
-            "vp: -2}",
-            "vp = -2 out of range",
-            false,
-        ),
-        (
             "unknown terrain",
             "terrain: forest",
             "terrain: jungle",
@@ -432,7 +439,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "one faction",
-            "  - {id: east, name: East, capital: d, provinces: [c, d]}\n",
+            "  - {id: east, name: East, provinces: [c, d]}\n",
             "",
             "between 2 and 200 factions",
             true,
@@ -655,8 +662,9 @@ fn a_large_map_loads() {
     const N: usize = 30_000;
     let mut map = String::from("provinces:\n");
     for i in 0..N {
+        let factory = if i < 2 { ", factory: 1" } else { "" };
         map.push_str(&format!(
-            "  - {{id: p{i:05}, name: P, terrain: plains, pos: [{i}, 0]}}\n"
+            "  - {{id: p{i:05}, name: P, terrain: plains, pos: [{i}, 0]{factory}}}\n"
         ));
     }
     map.push_str("edges:\n");
@@ -685,15 +693,15 @@ fn a_province_needs_a_position() {
     );
 }
 
-/// 빈 문자열로 적은 "없음"(`capital: ""`, `army: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
+/// 빈 문자열로 적은 "없음"(`commander: ""`, `army: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
 #[test]
 fn empty_string_means_none() {
     let scenario = BASE_SCENARIO
-        .replacen("capital: d, ", "capital: \"\", ", 1)
+        .replacen("commander: bold", "commander: \"\"", 1)
         .replacen("army: wa", "army: \"\"", 1);
     let w = load_with(BASE_MAP, &scenario).unwrap();
     assert_eq!(w.initial_divisions[0].army, None);
-    assert_eq!(w.factions[0].capital, None); // east
+    assert_eq!(w.armies[0].commander, None);
 }
 
 #[test]

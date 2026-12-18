@@ -13,7 +13,8 @@ use server::room::{ClientId, Event, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
-    Build, Claimant, Defeat, DivisionId, FactionId, Order, ProvinceId, RejectReason, WorkId, World,
+    Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
+    WorkId, World,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -635,7 +636,13 @@ fn surrender_is_a_command() {
     let status = last_status(&messages);
     assert_eq!(status.phase, Phase::Ended);
     let azure = FactionId::new(AZURE).unwrap();
-    assert_eq!(status.defeats, [(azure, Defeat::Surrendered)]);
+    // 아무도 빼앗지 않은 여덟 칸은 주인 없이 남는다.
+    let defeat = Defeat {
+        cause: DefeatCause::Surrendered,
+        heir: None,
+        left: 8,
+    };
+    assert_eq!(status.defeats, [(azure, defeat)]);
     let winner = status.result.unwrap().outcome.winner;
     assert_eq!(winner, FactionId::new(CRIMSON));
 }

@@ -99,7 +99,7 @@
 | 빌림(borrow) | `&T`는 읽기만, `&mut T`는 고치기. 고치는 빌림은 한 번에 하나뿐 | `engine.rs`의 `step(&mut self, state: &mut State, commands: &[Command])` | 4장 |
 | 필드를 나눠 빌리기 | 구조체 전체는 두 번 빌릴 수 없어도 서로 다른 필드는 된다 | `movement.rs`의 `let State { provinces, divisions, .. } = state;` | 4장 |
 | 인덱스로 가리키기 | 참조를 모아 두면 나중에 고칠 수 없어서, 칸 번호를 모은다 | `combat.rs`의 맨 위 주석 | 8장 |
-| `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `Faction::capital` | 6장 |
+| `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `World::time_limit` | 6장 |
 | `Result<T, E>`와 `?` | 성공 또는 오류. `?`는 오류면 바로 돌려준다 | `codec.rs`의 `Decoder`, `data/src/lib.rs`의 `load` | 9장 |
 | `enum`과 `match` | 종류마다 다른 데이터를 담는 타입. `match`가 모든 종류를 다루지 않으면 컴파일되지 않는다 | `command.rs`의 `Order`, `engine.rs`의 `check` | 6장 |
 | `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 6장(6.3절) |
@@ -151,7 +151,7 @@
 | Go | 러스트 | 예 |
 |---|---|---|
 | `(값, err)`, `if err != nil` | `Result`와 `?`, 크레이트마다 오류 `enum` | `data::LoadError`, `sim::DecodeError` |
-| `-1`, `0`, `HasCapital bool`로 "없음" | `Option` | `Option<FactionId>`, `Faction::capital: Option<ProvinceId>`, `Edge::river: Option<River>` |
+| `-1`, `0`, `HasCapital bool`로 "없음" | `Option` | `Option<FactionId>`, `Defeat::heir: Option<FactionId>`, `Edge::river: Option<River>` |
 | `Kind` 필드와 종류마다 쓰는 필드 | 데이터가 딸린 `enum` | `Order::March { division, path, afresh }` |
 | 모두 그냥 정수인 번호 | 새 타입 | `ProvinceId`, `DivisionId`, `FactionId`, … |
 | 포인터를 넘겨 여기저기서 고침 | `World`는 엔진이 가지고 읽기만, `State`는 `step`이 `&mut`로 | `Engine::step(&mut self, state: &mut State, …)` |

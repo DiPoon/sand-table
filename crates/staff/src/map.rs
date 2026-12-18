@@ -14,7 +14,7 @@ pub struct Map {
     pub data_hash: Hash,
     /// 프로빈스. 번호가 곧 칸 번호다.
     pub provinces: Vec<Place>,
-    /// 진영의 수. 수도는 옮기지 않는다: 작전은 수도가 아니라 공장으로 본토를 가른다.
+    /// 진영의 수.
     pub factions: usize,
     /// 유닛 타입. 번호가 곧 칸 번호다.
     pub unit_types: Vec<UnitType>,

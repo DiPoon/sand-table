@@ -88,7 +88,7 @@ pub struct Status {
     pub host: Option<FactionId>,
     /// 접속해 있는 참가자. 진영 번호 순.
     pub players: Vec<PlayerInfo>,
-    /// 진 진영과 그 까닭. 진영 번호 순.
+    /// 진 진영과 그 까닭, 남은 땅이 간 곳. 진영 번호 순.
     pub defeats: Vec<(FactionId, Defeat)>,
     /// 끝난 판의 결과. 끝나기 전에는 `None`이다.
     pub result: Option<MatchResult>,

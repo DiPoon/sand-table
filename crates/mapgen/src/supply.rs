@@ -1,7 +1,7 @@
 //! 보급 허브와 철도(land-war-plan.md §4의 8번, §12의 M1 기록).
 //!
 //! 생산품은 허브에서 몇 칸 안에만 닿는다(economy.md §3). 그래서 진영의 어느 육지도 가장 가까운
-//! 허브에서 [`HUB_SPAN`]칸보다 멀지 않게 허브를 놓고, 수도에서 허브마다 철도를 놓는다.
+//! 허브에서 [`HUB_SPAN`]칸보다 멀지 않게 허브를 놓고, 중심 도시에서 허브마다 철도를 놓는다.
 
 use crate::choose::first_max_by_key;
 use crate::graph::{Graph, Link};
@@ -13,14 +13,14 @@ const BUSY_RAIL: u32 = 3;
 /// 철도의 가장 높은 레벨.
 pub(crate) const MAX_RAIL: u32 = 2;
 
-/// 허브의 가장 높은 레벨: 수도의 것이다.
+/// 허브의 가장 높은 레벨: 중심 도시의 것이다.
 pub(crate) const MAX_HUB: u32 = 3;
 /// 생산 시설이 이 레벨 이상인 칸(도시)의 허브는 레벨 2다.
 const CITY_FACTORY: u32 = 2;
 
 /// 허브의 처음 레벨. 생산품이 많이 나는 곳의 허브가 많이 쌓는다.
 pub(crate) fn level(map: &Map, f: usize, hub: usize) -> u32 {
-    if hub == map.factions[f].capital {
+    if hub == map.factions[f].center {
         MAX_HUB
     } else if map.provinces[hub].factory >= CITY_FACTORY {
         2
@@ -38,8 +38,8 @@ pub(crate) fn supply(map: &mut Map, rules: &Rules) {
         for &h in &hubs {
             map.provinces[h].hub = level(map, f, h);
         }
-        let capital = map.factions[f].capital;
-        lay_railways(map, f, &hubs, &[capital]);
+        let center = map.factions[f].center;
+        lay_railways(map, f, &hubs, &[center]);
     }
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn km(edge: &Edge) -> u64 {
     u64::try_from(edge.distance).expect("거리는 양수다")
 }
 
-/// 진영 `f`의 허브들. 첫 허브는 수도다. 그다음부터는 허브에서 가장 먼 육지가 `reach`보다
+/// 진영 `f`의 허브들. 첫 허브는 중심 도시다. 그다음부터는 허브에서 가장 먼 육지가 `reach`보다
 /// 멀면 그 육지가 속한 주의 주도에 허브를 둔다. 그 주도가 이미 허브이거나 이미 있는 허브에서
 /// `reach`의 절반 안이면, 그 육지 자체에 둔다.
 fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
@@ -80,7 +80,7 @@ fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
         .land_provinces()
         .filter(|&p| map.faction_of(p) == Some(f))
         .collect();
-    let mut hubs = vec![map.factions[f].capital];
+    let mut hubs = vec![map.factions[f].center];
     let mut distance = graph.shortest_from(&hubs).distance;
     loop {
         // 가장 먼 육지(같으면 번호가 작은 것). 닿지 않는 육지는 무엇보다 멀다.
@@ -105,7 +105,7 @@ fn place_hubs(map: &Map, rules: &Rules, f: usize, reach: u64) -> Vec<usize> {
     hubs
 }
 
-/// 허브마다 가장 가까운 뿌리(`roots`. 보통 수도)까지, 진영 안의 가장 짧은 길(km)을 따라 철도를
+/// 허브마다 가장 가까운 뿌리(`roots`. 보통 중심 도시)까지, 진영 안의 가장 짧은 길(km)을 따라 철도를
 /// 놓는다. 길이 같으면 번호가 작은 프로빈스 쪽으로 간다. 허브 셋 이상이 지나는 구간은
 /// 2등급이다.
 pub(crate) fn lay_railways(map: &mut Map, f: usize, hubs: &[usize], roots: &[usize]) {

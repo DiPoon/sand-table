@@ -28,7 +28,7 @@
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
 //! 9. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
-//! 10. [`verdict`]: 판이 끝났는가, 누가 이겼는가.
+//! 10. [`verdict`]: 누가 졌는가, 그 땅은 어디로 가는가, 판이 끝났는가, 누가 이겼는가.
 //! 11. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
 //!
 //! 길 찾기와 작전은 여기에 없다. 서버는 판단하지 않고 기본 명령만 집행하며, 전선과 섬멸을 사단마다의
@@ -84,7 +84,7 @@ pub use rng::SplitMix64;
 pub use state::{
     Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, Shortage, State,
 };
-pub use verdict::{Defeat, Outcome};
+pub use verdict::{Defeat, DefeatCause, Outcome};
 pub use works::{Claimant, Job, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
@@ -107,4 +107,6 @@ pub use world::{
 /// 사단의 병력을 채우게 했다(economy.md).
 /// 10에서 사단의 이동을 칸 목록으로 받고, 작전과 계획 보너스, 명령의 전달 지연을 뺐다. 길과 계획은
 /// 보내는 쪽이 정한다(operations.md).
-pub const SIM_VERSION: u32 = 10;
+/// 11에서 진영이 지는 때가 바뀌었다: 사단과 생산 시설이 함께 없어졌을 때와, 시나리오가 정하면 생산
+/// 시설을 거의 다 빼앗겼을 때다. 진 진영의 남은 땅은 다른 진영에 넘어간다(rules.md §10).
+pub const SIM_VERSION: u32 = 11;

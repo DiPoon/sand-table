@@ -14,7 +14,7 @@ use crate::occupancy::Occupancy;
 use crate::occupation;
 use crate::recovery;
 use crate::state::{Army, Division, FactionState, ProvinceState, Rail, State};
-use crate::verdict::{self, Defeat};
+use crate::verdict::{self, DefeatCause};
 use crate::works;
 use crate::world::{EconomyRules, World};
 
@@ -301,6 +301,7 @@ impl Engine {
         state.tick += 1;
 
         // 2.2 명령 적용
+        let mut fallen = Vec::new(); // 이 틱에 진 진영
         for (index, command) in commands.iter().enumerate() {
             match self.check(state, command) {
                 Err(reason) => result.rejections.push(Rejection { index, reason }),
@@ -313,12 +314,11 @@ impl Engine {
                 Ok(Accepted::Organization(armies)) => {
                     corps::apply(state, armies, command.faction, &command.order);
                 }
-                Ok(Accepted::Surrender) => verdict::drop_out(
-                    state,
-                    command.faction,
-                    Defeat::Surrendered,
-                    &mut result.deaths,
-                ),
+                Ok(Accepted::Surrender) => {
+                    let cause = DefeatCause::Surrendered;
+                    verdict::drop_out(state, command.faction, cause, &mut result.deaths);
+                    fallen.push(command.faction);
+                }
             }
         }
 
@@ -328,7 +328,7 @@ impl Engine {
 
         // 2.3 이동과 점령
         movement::run(&self.world, state, &mut self.occupancy);
-        occupation::run(&self.world, state, &self.occupancy);
+        let mut taken = occupation::run(&self.world, state, &self.occupancy);
 
         // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
         result.approximated = economy::run(&self.world, state, &self.occupancy);
@@ -341,7 +341,7 @@ impl Engine {
             &mut self.occupancy,
             &self.leadership,
         );
-        occupation::run(&self.world, state, &self.occupancy);
+        taken |= occupation::run(&self.world, state, &self.occupancy);
 
         // 2.6 조직력 회복
         recovery::run(&self.world, state);
@@ -351,8 +351,17 @@ impl Engine {
         works::muster(&self.world, state);
         works::tidy_order(state);
 
-        // 2.7 땅을 모두 잃은 진영. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
-        verdict::drop_landless(state, &mut result.deaths);
+        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃은 틱에만 새로 찰 수 있다. 판이
+        // 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        if taken || !result.deaths.is_empty() {
+            fallen.extend(verdict::drop_beaten(&self.world, state, &mut result.deaths));
+        }
+        if !fallen.is_empty() {
+            // 진 진영의 칸에 들어가 싸우던 사단은 그 칸을 차지한다. 나머지는 물려받을 진영의 것이 된다.
+            self.occupancy.recount(state);
+            occupation::run(&self.world, state, &self.occupancy);
+            verdict::hand_over(&self.world, state, &fallen);
+        }
         result.deaths.sort_unstable_by_key(|death| death.division);
         result
     }

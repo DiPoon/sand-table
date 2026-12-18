@@ -595,7 +595,7 @@ fn reasons_agree_with_the_schema() {
     }
 }
 
-/// 정적 데이터: 간선은 한 번씩, 수도의 번호는 와이어의 약속대로.
+/// 정적 데이터: 간선은 한 번씩, 강의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -671,33 +671,18 @@ fn the_static_data_of_the_generated_map() {
     );
 
     for (faction, wire) in world.factions.iter().zip(&message.factions) {
-        let capital = faction.capital.unwrap();
-        assert_eq!(wire.capital, capital.0 + 1, "capital is sent as ID + 1");
+        assert_eq!((&wire.key, &wire.name), (&faction.key, &faction.name));
     }
     for (index, province) in world.provinces.iter().enumerate() {
-        let wire = &message.provinces[index];
-        assert_eq!(wire.key, province.key);
-        assert_eq!(wire.vp, province.victory_points);
+        assert_eq!(message.provinces[index].key, province.key);
     }
 }
 
-/// 수도가 없는 세계(격자)에서 수도는 0("없음")이다. 수도가 프로빈스 0이면
-/// 와이어에는 1이 간다: 0은 "없음"의 자리라서 번호에 1을 더해 보낸다(`proto/sandtable/v1/sandtable.proto`).
+/// 다각형이 없는 지도(격자)에서는 경계를 싣지 않는다.
 #[test]
-fn the_static_data_without_capitals() {
-    let mut world = sim::testkit::grid(4, 3, 2, 4);
-    let message = static_data(&world);
+fn the_static_data_without_geometry() {
+    let message = static_data(&sim::testkit::grid(4, 3, 2, 4));
     assert!(message.geometry.is_none());
     assert!(message.provinces.iter().all(|p| p.polygon.is_empty()));
     assert_eq!(message.factions.len(), 2);
-    assert!(message.factions.iter().all(|f| f.capital == 0));
-
-    world.factions[0].capital = Some(ProvinceId(0));
-    world.factions[1].capital = Some(ProvinceId(7));
-    let capitals: Vec<u32> = static_data(&world)
-        .factions
-        .iter()
-        .map(|f| f.capital)
-        .collect();
-    assert_eq!(capitals, [1, 8]);
 }

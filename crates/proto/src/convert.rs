@@ -4,9 +4,6 @@
 //! 풀고, 만드는 쪽의 메시지는 `..Default::default()` 없이 모든 필드를 적는다. 어느 쪽에
 //! 필드를 더해도 이 파일이 컴파일되지 않으므로, 와이어에 싣는 것을 잊을 수 없다
 //! (docs/rust-plan.md §10). 보내지 않는 필드는 `_`로 받고 그 자리에 이유를 적는다.
-//!
-//! proto3는 0인 값을 보내지 않으므로 받는 쪽은 "없음"과 0을 가리지 못한다. 그래서 0이
-//! 뜻을 가지는 번호(진영의 수도)는 1을 더해 보낸다.
 
 use std::fmt;
 
@@ -43,6 +40,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
         armies: _, // 군은 자기 진영에만 보이므로 뷰가 싣는다
         initial_stock: _,
         time_limit,
+        surrender_below: _, // 지는지는 서버가 정해 알린다
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {
@@ -253,7 +251,6 @@ fn province_message(province: &Province) -> pb::Province {
         hub: _,
         factory: _,
         coast,
-        victory_points,
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
     } = province;
     pb::Province {
@@ -263,7 +260,6 @@ fn province_message(province: &Province) -> pb::Province {
         terrain: u32::from(terrain.0),
         x: *x,
         y: *y,
-        vp: *victory_points,
         coast: *coast,
     }
 }
@@ -288,12 +284,10 @@ fn edge_message(from: ProvinceId, edge: &Edge) -> pb::Edge {
 }
 
 fn faction_message(faction: &Faction) -> pb::Faction {
-    let Faction { key, name, capital } = faction;
+    let Faction { key, name } = faction;
     pb::Faction {
         key: key.clone(),
         name: name.clone(),
-        // 프로빈스 0도 수도일 수 있어서 1을 더한다. 0은 "수도 없음"이다.
-        capital: capital.map_or(0, |p| p.0 + 1),
     }
 }
 
