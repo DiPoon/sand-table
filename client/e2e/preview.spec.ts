@@ -143,6 +143,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
       await page.mouse.move(at.x + dx, at.y);
       await page.mouse.down();
       await page.mouse.move(at.x + dx + 4, at.y);
+      expect((await shown(page))!.targets.length, "what is painted shows while the button is down").toBeGreaterThan(0);
       await page.mouse.up();
       expect(await page.evaluate(() => window.sandtable.tool)).toBe("occupy");
     }
@@ -162,6 +163,24 @@ test("the preview is what the staff takes on", async ({ page }) => {
     await page.mouse.move(at.x + 100, at.y); // to another cell, which asks for it again
     await page.mouse.move(at.x, at.y);
     await expect.poll(() => shown(page)).toEqual(mission);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("once the staff of the army is gone the pointer says so", async () => {
+    const at = await cellOf(page, "france", "factory");
+    await page.keyboard.press("2");
+    await page.keyboard.press("r");
+    await page.mouse.move(at.x + 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    await expect(page.locator(".hint")).toContainText("본토 섬멸");
+    await page.evaluate(() => {
+      const session = window.sandtable.session as unknown as { staffBroken: boolean };
+      session.staffBroken = true;
+      window.sandtable["showPreview"]();
+    });
+    await expect(page.locator(".hint")).toHaveText("작전 계산이 멈춰 군단과 사단에 명령할 수 없습니다. 새로고침하면 다시 지휘합니다.");
+    await expect(page.locator(".hint")).toHaveClass(/invalid/);
+    await page.evaluate(() => Object.assign(window.sandtable.session, { staffBroken: false }));
     await page.keyboard.press("Escape");
   });
 

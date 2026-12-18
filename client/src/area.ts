@@ -30,6 +30,9 @@ export function missionFrom(m: MissionMessage): Mission {
   };
 }
 
+const painted = ({ provinces }: Task): Mission =>
+  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false });
+
 /** Waits this long before it asks again for a staff that did not come. */
 const AGAIN_MS = 2000;
 
@@ -104,12 +107,14 @@ export class Designator {
 
   /**
    * The mission of an order given now; null where it cannot be given. Undefined while the staff is
-   * not there: then nobody here can tell, and the order can be given all the same.
+   * not there: then nobody here can tell, and the order can be given all the same. Only an
+   * occupation shows even then, as it is the land that was painted, whoever holds it.
    */
   designate(provinces: readonly Pick<ProvinceState, "controller" | "factory">[], faction: number, task: Task): Mission | null | undefined {
     if (!task.provinces.length) return null; // all of it erased
     if (!this.staff) this.fetch();
-    if (!this.staff || !this.cells) return undefined;
+    const unasked = task.kind === TaskKind.OCCUPY ? painted(task) : undefined;
+    if (!this.staff || !this.cells) return unasked;
     const { cells } = this;
     if (!faction || provinces.length !== cells || task.provinces.some((p) => p < 0)) return null;
     const order = toBinary(TaskSchema, create(TaskSchema, task));
@@ -121,6 +126,7 @@ export class Designator {
     }
     question.set(order, 1 + 2 * cells);
     const answer = this.ask((staff) => staff.designate(question));
+    if (answer === undefined) return unasked; // it stopped on this very question
     return answer && (answer.length ? missionFrom(fromBinary(MissionSchema, answer)) : null);
   }
 }

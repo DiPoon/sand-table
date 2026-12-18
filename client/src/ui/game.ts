@@ -287,6 +287,7 @@ export class Game {
           if (what === "forgotten") return this.toasts.show(S.planForgotten, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
+          this.showPreview(); // the hint under a tool says what can still be done
         },
         behind: () => this.toasts.show(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
@@ -1059,6 +1060,7 @@ export class Game {
     const index = this.editingIndex(army);
     const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
     if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
+    if (this.session.staffDown) return { mission: null, fault: S.staffDownOrder };
     const mission = this.store.designate(task);
     const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
@@ -1168,7 +1170,7 @@ export class Game {
         this.hl.stroke = mission === undefined && !invalid ? null : { mission: mission ?? null, invalid, index: this.editingIndex(army) };
         if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
         else if (fault) text = fault;
-        else if (mission === undefined) text = this.session.staffDown ? S.staffDownOrder : S.noPreview;
+        else if (mission === undefined) text = S.noPreview;
         else if (!mission) text = S.emptyOccupation;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)

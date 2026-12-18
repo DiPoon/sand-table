@@ -4,12 +4,8 @@
 
 import { checkTask, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
-
-/** An occupation is the land that was painted, whoever holds it. */
-const painted = ({ provinces }: Task): Mission =>
-  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false });
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
 export const MAX_CORPS = 9;
@@ -185,7 +181,7 @@ export class Plans {
   /** Replay in receipt order so a rejected command cannot roll back subsequent changes. */
   orders(army: Army): Army {
     let out = army;
-    for (const { cmd, mission: known } of this.pending.values()) {
+    for (const { cmd, mission } of this.pending.values()) {
       if (cmd.case === "assignDivisions") continue;
       const detached = cmd.case === "disbandField" && cmd.value.armyId === out.parent;
       const reassigned = cmd.case === "setCommander" && cmd.value.commander && cmd.value.commander === out.commander;
@@ -210,16 +206,13 @@ export class Plans {
         case "queueOrder":
         case "replaceOrder": {
           const { task, orderId } = cmd.value;
-          // Painted land is what was painted. What another order takes on nobody here can tell while
-          // the staff on the page is not there.
-          const mission = known === undefined && task.kind === TaskKind.OCCUPY ? painted(task) : known;
           const index = cmd.case === "replaceOrder" ? out.orderIds.indexOf(orderId) : -1;
           // A rejected insertion leaves a gap in the predicted IDs. Never
           // renumber later commands, or turn a missing replacement into an append.
           if (cmd.case === "queueOrder" ? orderId !== out.lastOrderId + 1n : index < 0) break;
           if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
           if (mission === undefined) {
-            // It shows with the plan. The next order counts on its ID.
+            // Nobody here can tell what it takes on: it shows with the plan. The next order counts on its ID.
             if (index < 0) out.lastOrderId = orderId;
             break;
           }
