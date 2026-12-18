@@ -696,6 +696,7 @@ fn a_cancelled_edge_is_not_taken_for_a_railway() {
     game.step(vec![Basic::CancelWorks { works }]);
     game.run(60);
     assert_eq!(game.works(), []);
+    assert!(game.state.rails.iter().all(|r| r.level == 0), "laid again");
 
     // 플레이어가 제 변을 시켰다가 취소하면, 그 변만 피해 간다.
     let mut world = grid(6, 2, 1, 0);
@@ -748,6 +749,7 @@ fn a_new_railway_the_player_cancelled_stays_cancelled_whatever_its_goal() {
     game.step(vec![Basic::CancelWorks { works }]);
     game.run(60);
     assert_eq!(game.works(), []);
+    assert!((0..4).all(|a| game.level(a, a + 1) == 0), "laid again");
 }
 
 /// 두 길이 한 변을 함께 지나도 한 번만 시킨다.
