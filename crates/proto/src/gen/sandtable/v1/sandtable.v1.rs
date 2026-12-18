@@ -287,6 +287,10 @@ pub struct StaticData {
     pub time_limit: u64,
     #[prost(message, optional, tag="13")]
     pub operations: ::core::option::Option<OperationRules>,
+    /// A faction whose factory levels fall below this share (permille) of what it started with
+    /// (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
+    #[prost(uint32, tag="14")]
+    pub surrender_below: u32,
 }
 /// What the staff of a player goes by (docs/operations.md).
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -429,6 +433,9 @@ pub struct Province {
     /// land touching the sea or the edge of the map
     #[prost(bool, tag="9")]
     pub coast: bool,
+    /// faction ID in the scenario, whatever happened since; 0 = none
+    #[prost(uint32, tag="11")]
+    pub start_controller: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Edge {
@@ -448,6 +455,14 @@ pub struct Faction {
     pub key: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// What the scenario gives it, whatever happened since.
+    #[prost(uint32, tag="4")]
+    pub start_provinces: u32,
+    /// the sum over its provinces
+    #[prost(uint32, tag="5")]
+    pub start_factory_levels: u32,
+    #[prost(uint32, tag="6")]
+    pub start_divisions: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProvinceView {

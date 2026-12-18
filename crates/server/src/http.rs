@@ -1,4 +1,4 @@
-//! HTTP: WebSocket 엔드포인트(`/ws`), 방 정보(`/api/match`), 웹 클라이언트의 정적 파일
+//! HTTP: WebSocket 엔드포인트(`/ws`), 방 정보(`/api/match`), 지도(`/api/map`), 웹 클라이언트의 정적 파일
 //! (protocol.md §1, §8).
 
 use std::collections::BTreeMap;
@@ -13,6 +13,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use prost::Message as _;
 use proto::pb;
 use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
@@ -32,7 +33,7 @@ fn read_limit(provinces: usize) -> usize {
 pub struct Hosted {
     /// 방에 말하는 통로.
     pub handle: RoomHandle,
-    /// `Welcome.static`. 판마다 한 번 만들어 둔다.
+    /// `Welcome.static`과 `GET /api/map`. 판마다 한 번 만들어 둔다.
     pub static_data: Arc<pb::StaticData>,
 }
 
@@ -66,6 +67,7 @@ pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
     let router = Router::new()
         .route("/ws", get(websocket))
         .route("/api/match", get(match_info))
+        .route("/api/map", get(match_map))
         .with_state(server);
     match web {
         Some(dir) if dir.is_dir() => router
@@ -152,6 +154,20 @@ async fn match_info(
     response
 }
 
+/// `GET /api/map`의 본문: 참가하면 `Welcome`에 실려 올 정적 데이터를 그대로, protobuf로.
+///
+/// 방을 열 때 시나리오와 지도에서 만들어 둔 것이라 판이 어떻게 흘렀는지는 들어 있지 않다.
+async fn match_map(Query(query): Query<MatchQuery>, State(server): State<Arc<Server>>) -> Response {
+    let Some(hosted) = server.rooms.get(&query.id) else {
+        return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
+    };
+    let headers = [
+        (header::CONTENT_TYPE, "application/x-protobuf"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    (headers, hosted.static_data.encode_to_vec()).into_response()
+}
+
 /// 페이지 자체(`/`, `*.html`)는 매번 다시 확인하게 해서 새 빌드가 새로고침으로 반영되게 한다.
 /// 해시가 붙은 `assets/`의 파일은 기본 캐시를 그대로 둔다.
 async fn no_cache_page(request: Request, next: Next) -> Response {
@@ -169,7 +185,7 @@ async fn no_cache_page(request: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use super::{pb, read_limit};
-    use prost::Message;
+    use prost::Message as _;
 
     #[test]
     fn a_large_fill_fits_in_one_message() {

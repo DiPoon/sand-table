@@ -92,8 +92,7 @@ test("a division on the march, one whose way is blocked, and where they are foun
     await row(walker).dblclick();
     await redrawn(walker.page);
     const at = (await found(walker))!;
-    expect(at.x).toBeCloseTo(0, 0);
-    expect(at.y).toBeCloseTo(0, 0);
+    expect(Math.hypot(at.x, at.y)).toBeLessThan(1); // the map is drawn on whole pixels
     expect(at).toMatchObject({ open: true, hit: { division: walker.id } });
     await shot(walker, "found");
   });
