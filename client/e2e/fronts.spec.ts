@@ -159,6 +159,40 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.waitForFunction(() => !window.sandtable.store.armies.some((a) => a.field));
   });
 
+  await test.step("two corps told the whole border each make way for the other, and show the same gaps", async () => {
+    for (const key of ["1", "2"]) {
+      await page.keyboard.press(key);
+      await page.keyboard.press("f");
+      await focus(page, stockholm);
+      await clickCell(page, stockholm);
+      await applied(page, armies[Number(key) - 1]);
+      await page.locator(".attack").click();
+      await page.keyboard.press("Escape");
+    }
+    // Sixteen divisions on fifteen provinces: none is left out, and only one has two.
+    const posts = () => page.evaluate(([one, two]) => {
+      const s = window.sandtable.store;
+      const cells = new Set(s.army(one)!.queue[0].borders.map((b) => b.friendly));
+      const posts = s.divisions.filter((d) => d.own && (d.army === one || d.army === two)).map((d) => d.post);
+      return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
+    }, [first, second]);
+    await expect.poll(posts).toEqual({ cells: 15, divisions: 16, held: 15 });
+    const gaps = async (key: string) => {
+      await page.keyboard.press(key);
+      return page.locator(".task-status").first().textContent();
+    };
+    await pause(page);
+    expect(await gaps("2")).toBe(await gaps("1"));
+    await focus(page, west[2]);
+    await shot(page, "66-two-corps");
+    for (const key of ["1", "2"]) {
+      await page.keyboard.press(key);
+      await page.locator("button.cancel").click();
+    }
+    await expect.poll(async () => (await applied(page, second)).queue.length).toBe(0);
+    await resume(page);
+  });
+
   const held = page.locator(".held-tool");
   const pressed = (name: "brush" | "erase") => expect(page.locator(`button.${name}`)).toHaveAttribute("aria-pressed", "true");
 

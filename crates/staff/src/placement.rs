@@ -14,10 +14,11 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
+use crate::share::front_cells;
 
 /// (이동 비용, 사단 번호, 줄에서의 순번, 사단의 군 내 순번).
 type Pair = (i64, u32, usize, usize);
-type Post = (Assignment, ProvinceId);
+pub(crate) type Post = (Assignment, ProvinceId);
 
 #[derive(Clone, Default)]
 pub(crate) struct Pairs {
@@ -65,10 +66,12 @@ struct ResultCounts {
     can_reach_enemy: bool,
 }
 
-type Sectors = Vec<(ProvinceId, ArmyId)>;
+/// 자리를 함께 나눠 받는 사단들(칸 번호)과 그들이 맡은 칸. 군단 하나다.
+pub(crate) type Party<'a> = (&'a [usize], Vec<ProvinceId>);
+pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
 
 impl Deployment<'_> {
-    fn ours(&self, p: ProvinceId) -> bool {
+    pub(crate) fn ours(&self, p: ProvinceId) -> bool {
         self.control[p.index()] == Some(self.faction)
     }
 
@@ -90,11 +93,7 @@ impl Deployment<'_> {
         let mission = army.queue.first().expect("실행 중인 작전은 목표가 있다");
         let ours = |p: ProvinceId| self.ours(p);
         let area: Cow<'_, [ProvinceId]> = match mission {
-            Mission::Front { edges, .. } => {
-                let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
-                cells.dedup();
-                Cow::Owned(cells)
-            }
+            Mission::Front { .. } => Cow::Owned(front_cells(Some(mission)).unwrap_or_default()),
             // 점령지에 남은 후퇴 병력은 임무 완료만 늦춘다. 경비대를 보내지 않는다.
             Mission::Pocket { area: cells, .. } | Mission::Mainland { area: cells, .. }
                 if cells.iter().copied().any(ours) =>
@@ -110,33 +109,19 @@ impl Deployment<'_> {
             return (Some(Wait::NoTargets), Vec::new());
         }
 
-        // 아군 경로와 명령 안의 목표만 따라갔을 때에도 끊겨 있는 구간인지 본다.
-        // 현재 한 걸음 뒤에 있는 목표는 앞 칸을 확보하면 닿을 수 있으므로 단절이 아니다.
         let mut selected = vec![false; self.map.provinces.len()];
         for &p in area.iter() {
             selected[p.index()] = true;
         }
-        let reachable = self.reachable(troops, divisions, |p| ours(p) || selected[p.index()]);
-        let cut = area.iter().any(|p| !reachable[p.index()]);
+        let cut = self.cut_off(troops, &area, divisions, |p| ours(p) || selected[p.index()]);
 
         let mut counts = ResultCounts::default();
         let mut sectors = Vec::new();
         if matches!(mission, Mission::Front { .. } | Mission::Occupy(_)) {
-            if army.field {
-                let groups: Vec<_> = troops
-                    .chunk_by(|&a, &b| divisions[a].corps == divisions[b].corps)
-                    .collect();
-                sectors = self.divide(army, &groups, &area, divisions);
-                for group in groups {
-                    let corps = divisions[group[0]].corps;
-                    let cells: Vec<_> = sectors
-                        .iter()
-                        .filter_map(|&(p, id)| (Some(id) == corps).then_some(p))
-                        .collect();
-                    self.place(group, &cells, mission, divisions, None, &mut counts);
-                }
-            } else {
-                self.place(troops, &area, mission, divisions, None, &mut counts);
+            let parties;
+            (parties, sectors) = self.parties(army, troops, &area, divisions);
+            for (troops, cells) in parties {
+                self.place(troops, &cells, mission, divisions, None, &mut counts);
             }
         } else {
             // 실제 공격 후보는 아군과 맞닿은 적지뿐이다. 한 칸 앞도 보이지 않는
@@ -169,6 +154,43 @@ impl Deployment<'_> {
             None
         };
         (wait, sectors)
+    }
+
+    /// 자리를 따로 나눠 줄 사단들과 저마다 맡은 칸, 그리고 야전군의 담당 구간. 군단이면 하나이고,
+    /// 야전군이면 소속 군단마다 하나다.
+    pub(crate) fn parties<'a>(
+        &self,
+        army: &Army,
+        troops: &'a [usize],
+        area: &[ProvinceId],
+        divisions: &[Division],
+    ) -> (Vec<Party<'a>>, Sectors) {
+        if !army.field {
+            return (vec![(troops, area.to_vec())], Vec::new());
+        }
+        let groups: Vec<_> = troops
+            .chunk_by(|&a, &b| divisions[a].corps == divisions[b].corps)
+            .collect();
+        let sectors = self.divide(army, &groups, area, divisions);
+        let parties = groups.into_iter().map(|group| {
+            let corps = divisions[group[0]].corps;
+            let mine = sectors.iter().filter(|s| Some(s.1) == corps);
+            (group, mine.map(|s| s.0).collect())
+        });
+        (parties.collect(), sectors)
+    }
+
+    /// 아군 경로와 명령 안의 목표만(`allowed`) 따라갔을 때에도 끊겨 있는 구간이 있는가. 현재 한 걸음
+    /// 뒤에 있는 목표는 앞 칸을 확보하면 닿을 수 있으므로 단절이 아니다.
+    pub(crate) fn cut_off(
+        &self,
+        troops: &[usize],
+        area: &[ProvinceId],
+        divisions: &[Division],
+        allowed: impl Fn(ProvinceId) -> bool,
+    ) -> bool {
+        let reachable = self.reachable(troops, divisions, allowed);
+        area.iter().any(|p| !reachable[p.index()])
     }
 
     /// 우클릭 집결은 사단 직접 이동과 같은 경로를 쓴다. 도중에 합류한 사단에게도 경로를
@@ -534,7 +556,7 @@ impl Deployment<'_> {
     }
 
     /// 같은 구간을 계속 갈 때에는 진행도를 유지한다.
-    fn send(&mut self, division: &mut Division, post: Option<Post>) {
+    pub(crate) fn send(&mut self, division: &mut Division, post: Option<Post>) {
         let Some((assignment, to)) = post else {
             division.stop();
             return;
@@ -565,7 +587,7 @@ impl Deployment<'_> {
 }
 
 /// 칸의 집합을 이웃을 따라 줄 세운다([`sim::line_up`]).
-fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
+pub(crate) fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
     let indices: Vec<usize> = members.iter().map(|p| p.index()).collect();
     sim::line_up(&indices, |p| {
         let roads = map.roads(ProvinceId::from_index(p));
@@ -628,7 +650,7 @@ fn distribute(
 
 /// 전선이 갈라졌을 때 긴 구간에만 사단이 몰리지 않게 구간마다 한 자리를 먼저 배정한다.
 /// 나머지는 각 구간의 빈 칸 수에 비례해 나누고, 구간 안에서는 기존대로 균등하게 놓는다.
-fn quotas(
+pub(crate) fn quotas(
     map: &Map,
     line: &[ProvinceId],
     ranks: &[usize],

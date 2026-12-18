@@ -12,6 +12,7 @@ use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
 use crate::path::{self, Pathfinder};
+use crate::share::held_front;
 
 impl Desk {
     /// 명령 하나를 지금의 전황에서 검사하고 적용한다.
@@ -463,7 +464,33 @@ impl Desk {
                 }
             }
         }
-        self.armies = armies;
+        let before = core::mem::replace(&mut self.armies, armies);
+        self.regroup(&before);
+    }
+
+    /// 전선이 새로 서거나 없어지거나 바뀌었으면, 그 칸을 함께 맡은 다른 전선도 자리를 다시 정하게 한다.
+    fn regroup(&mut self, before: &[Army]) {
+        let old = |id| find(before, id).and_then(|i| held_front(&before[i]));
+        let mut touched = Vec::new();
+        for a in &self.armies {
+            let (then, now) = (old(a.id), held_front(a));
+            if then != now {
+                touched.extend([then, now].into_iter().flatten().flatten());
+            }
+        }
+        self.reopen(touched);
+    }
+
+    /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
+    pub(crate) fn reopen(&mut self, mut cells: Vec<ProvinceId>) {
+        if cells.is_empty() {
+            return;
+        }
+        cells.sort_unstable();
+        for a in &mut self.armies {
+            let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
+            a.redeploy |= held_front(a).is_some_and(|cells| cells.iter().any(touches));
+        }
     }
 }
 
