@@ -1,7 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it, test } from "vitest";
 import { DefeatCause, MatchPhase, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { fallText, amounts, standings, verdict } from "./outcome";
+import { amounts, endText, fallText, scoreline, standings, verdict } from "./outcome";
+import { S } from "./strings";
 import { StaticInfo, type Status } from "./store";
 
 const status = (output: number[], winner: number | null, fell: number[] = []): Status => ({
@@ -26,6 +27,27 @@ test("who won, lost or drew", () => {
   expect(verdict(status([5, 9, 5], null, [2]), 2)).toBe("lost");
   // Everybody fell in one tick.
   expect([1, 2].map((f) => verdict(status([0, 0], 0, [1, 2]), f))).toEqual(["draw", "draw"]);
+});
+
+test("how it ended is true of everybody in the table", () => {
+  const name = (id: number) => `F${id}`;
+  expect(endText(status([5, 4], 1), 2, name)).toBe(S.end.time);
+  // The second made more when it fell: only those that were left are compared.
+  expect(endText(status([5, 9, 4], 1, [2]), 3, name)).toBe(S.end.timeLeft);
+  expect(endText(status([5, 9, 5], 0, [2]), 3, name)).toBe(S.end.timeDraw);
+  expect(endText(status([5, 9], 1, [2]), 2, name)).toBe(S.end.last("F1"));
+  expect(endText(status([0, 0], 0, [1, 2]), 2, name)).toBe(S.end.nobody);
+  expect(endText(status([5, 9, 5], null, [2]), 3, name)).toBe(S.end.playOn);
+});
+
+test("the score has the own side first, and no more sides than fit", () => {
+  const line = (scores: number[], potential: number) => scoreline({ scores, factionId: 3, books: { potential } as Parameters<typeof scoreline>[0]["books"] });
+  const { sides, all, idle } = line([10, 40, 20, 30], 26);
+  expect(sides.map((s) => s.id)).toEqual([3, 2, 4]);
+  expect(all).toHaveLength(4);
+  expect(idle).toBe(26); // six stand still
+  // All of them run, or there is no word of them yet.
+  expect([line([10, 40, 20, 30], 20).idle, line([10, 40, 20, 30], 0).idle]).toEqual([0, 0]);
 });
 
 test("what became of a faction that fell", () => {

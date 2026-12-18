@@ -1,8 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack } from "./gen/sandtable/v1/staff_pb";
-import { lackText, shortIn, urgent } from "./lack";
+import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { adviceFor, lackText, shortIn, urgent } from "./lack";
 import { type Division, StaticInfo, Store } from "./store";
 import { S } from "./strings";
 
@@ -35,6 +35,11 @@ describe("why a division goes short", () => {
     expect([of(Lack.NARROW, 95), of(Lack.COMING, 10), of(Lack.FIGHTING, 10)]).toEqual([false, false, false]);
   });
 
+  it("is no promise to a division on its way out of enemy land", () => {
+    const leaving = { ...division(1, 1, Lack.FIGHTING), retreating: true };
+    expect(lackText(makeStore(leaving), leaving)).toBe(S.lackLeaving);
+  });
+
   it("is added up for a province, without the divisions of others", () => {
     const other = { ...division(9, 0, Lack.NARROW), own: false };
     const store = makeStore(division(1, 0, Lack.COMING), division(2, 0, Lack.NARROW, 50), division(3, 0, Lack.NARROW), division(4, 0, Lack.UNSPECIFIED), other);
@@ -42,5 +47,37 @@ describe("why a division goes short", () => {
       { why: S.lack[Lack.NARROW], divisions: 2, urgent: true },
       { why: S.lack[Lack.COMING], divisions: 1, urgent: false },
     ]);
+  });
+});
+
+describe("what frees a factory without room", () => {
+  // Our 0 - 1 - 2 in a row, with the factory in 0 and a hub in 2.
+  const make = () => {
+    const store = new Store();
+    store.static = new StaticInfo(create(StaticDataSchema, {
+      terrains: [{ passable: true }], provinces: [{}, {}, {}], edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
+    }));
+    store.factionId = 1;
+    store.provinces = [0, 1, 2].map((p) => ({
+      controller: 1, visible: true, inBattle: false, factory: p === 0 ? 1 : 0, hub: p === 2 ? 1 : 0, own: { stock: 0, factoryWork: 0, hubWork: 0 },
+    }));
+    return store;
+  };
+
+  it("is to use more, and to carry more away once the list does that", () => {
+    const store = make();
+    expect(adviceFor(store, 0)).toBe("use");
+    store.production.list.lines.find((l) => l.kind === ProductionKind.FACTORIES)!.on = true;
+    expect(adviceFor(store, 0)).toBe("carry");
+  });
+
+  it("is to win back the way where no hub can be reached, and to take back the order that fills it up", () => {
+    const store = make();
+    store.provinces[1].inBattle = true;
+    expect(adviceFor(store, 0)).toBe("cut");
+    store.provinces[1] = { ...store.provinces[1], inBattle: false, controller: 2, own: undefined };
+    expect(adviceFor(store, 0)).toBe("cut");
+    store.supply.rally = [0];
+    expect(adviceFor(store, 0)).toBe("rally");
   });
 });

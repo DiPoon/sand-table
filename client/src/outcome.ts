@@ -23,6 +23,37 @@ export function verdict({ result, defeats }: Status, mine: number): "won" | "los
   return result.winner === 0 && (allFell || !defeats.some((d) => d.factionId === mine)) ? "draw" : "lost";
 }
 
+/** How a match ended, for everybody. */
+export function endText({ result, defeats }: Status, factions: number, name: (id: number) => string): string {
+  if (!result) return S.end.playOn;
+  const standing = factions - defeats.length;
+  if (standing === 0) return S.end.nobody;
+  if (!result.winner) return S.end.timeDraw;
+  if (standing === 1) return S.end.last(name(result.winner));
+  // Who fell before the end is not among those compared.
+  return defeats.length ? S.end.timeLeft : S.end.time;
+}
+
+/** One side of the score in the top bar. */
+export interface Side {
+  id: number;
+  score: number;
+  text: string;
+}
+
+/**
+ * The score as the top bar shows it: the own side first, then the two that make the most, as more
+ * would take a second row. `all` has everybody. `idle` is what the own side would make with every
+ * factory running, where that is more: the player can do something about it.
+ */
+export function scoreline({ scores, factionId, books }: Pick<Store, "scores" | "factionId" | "books">): { sides: Side[]; all: Side[]; idle: number } {
+  const texts = amounts(scores);
+  const all = scores.map((score, i) => ({ id: i + 1, score, text: texts[i] }))
+    .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId) || b.score - a.score);
+  const own = all[0]?.id === factionId ? all[0].score : Infinity;
+  return { sides: all.slice(0, 3), all, idle: books.potential >= own + 1 ? books.potential : 0 };
+}
+
 /** What each side makes, with the decimals that tell different amounts apart. */
 export function amounts(products: readonly number[]): string[] {
   const rounded = products.map((n) => Math.round(n * 1000));

@@ -37,7 +37,7 @@ export function standard(list: ProductionList): ProductionList {
 export interface Job {
   key: string;
   works: Work[];
-  /** Products spent, and needed in all, from the present level to the goal. Ticks where something is torn down. */
+  /** Products spent, and needed in all, from the present level to the goal. Ticks of the level that goes now where something is torn down. */
   done: number;
   total: number;
   /** Received in the last tick, and the most it could have. */
@@ -55,6 +55,8 @@ export interface Row {
   wanting: boolean;
   /** Below a line without end: nothing is left for it. */
   unreached?: boolean;
+  /** Why most of the divisions of a line of recovery go short, if any do. */
+  lack?: Lack;
 }
 
 interface Pending {
@@ -285,7 +287,8 @@ export class Works {
       if (kind === WorkKind.FACTORY) gain += output(goal) - output(goal - 1);
     }
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
-    const cmds = [...goals].map(([level, provinces]): WorksCommand => ({ case: "build", value: { facility, provinces, level } }));
+    const cmds = [...goals].flatMap(([level, provinces]) => inParts(provinces, MAX_SITES)
+      .map((provinces): WorksCommand => ({ case: "build", value: { facility, provinces, level } })));
     return { cmds, cost, sites, gain, ticks };
   }
 
@@ -342,7 +345,8 @@ export class Works {
     route.slice(1).forEach((b, i) => {
       const a = route[i];
       if (goal([Math.min(a, b), Math.max(a, b)]) >= level) return;
-      if (pieces.at(-1)?.at(-1) === a) pieces.at(-1)!.push(b);
+      const last = pieces.at(-1);
+      if (last?.at(-1) === a && last.length <= MAX_SITES) last.push(b);
       else pieces.push([a, b]);
     });
     const cmds = pieces.map((route): WorksCommand => ({ case: "buildRail", value: { route, level } }));
@@ -368,6 +372,7 @@ export class Works {
     const front = (p: number) => st!.neighbours[p].some((q) =>
       st!.passable(q) && ![0, factionId].includes(provinces[q]?.controller ?? 0));
     const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
+    const short = new Map<Row, Map<Lack, number>>();
     for (const d of divisions) {
       // Nothing gets into land of another nation: who fights there is on neither line.
       if (!d.own || provinces[d.province]?.controller !== factionId) continue;
@@ -376,13 +381,23 @@ export class Works {
       if (!row) continue;
       row.received += d.received;
       row.wanting ||= d.received > 0 || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
+      if (d.lack !== Lack.UNSPECIFIED) {
+        const count = short.get(row) ?? new Map<Lack, number>();
+        short.set(row, count.set(d.lack, (count.get(d.lack) ?? 0) + 1));
+      }
     }
+    for (const [row, count] of short) row.lack = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
     for (const row of rows) {
       for (const job of row.jobs) {
         row.received += job.received;
-        row.wanting ||= job.works.some((w) => !w.paused);
+        row.wanting ||= job.works.some((w) => !w.paused && !tearsDown(w.kind));
       }
     }
+  }
+
+  /** Whether a facility is being torn down: ordering one more level there stops that. */
+  razing(kind: BuildKind, a: number, b = 0): boolean {
+    return this.current().some((w) => w.kind === RAZES[kind] && w.province === a && w.other === b);
   }
 
   /**
@@ -449,9 +464,9 @@ export class Works {
     for (const w of works) {
       job.received += w.received;
       if (tearsDown(w.kind)) {
-        // In ticks: it goes on level by level until nothing is left.
+        // In ticks, and of the level that goes now: one after another goes until nothing is left.
         job.done += w.progress;
-        job.total += economy.demolishTicks * this.level(w.kind, w.province, w.other);
+        job.total += economy.demolishTicks;
         continue;
       }
       if (w.kind === WorkKind.RAISE) {
@@ -469,6 +484,13 @@ export class Works {
     }
     return job;
   }
+}
+
+/** The provinces, or edges, the server takes in one command. */
+export const MAX_SITES = 200;
+
+function inParts<T>(list: T[], most: number): T[][] {
+  return Array.from({ length: Math.ceil(list.length / most) }, (_, i) => list.slice(i * most, (i + 1) * most));
 }
 
 function newWork(id: number, kind: WorkKind, province: number, other: number, level: number): Work {

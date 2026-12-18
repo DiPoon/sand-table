@@ -1,8 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema, Facility, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { Lack, ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
+import { S } from "./strings";
+import { jobStatus, lineStatus } from "./ui/works";
 import { edgesOf, moved, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
@@ -89,10 +91,11 @@ describe("tearing down", () => {
     expect(kinds()).toEqual([[WorkKind.RAIL, 3]]);
   });
 
-  it("is as far as the hours spent on the level there is, of those for all levels left", () => {
+  it("shows how far the level that goes now is, and how long all of it takes", () => {
     const store = makeStore([], [{ kind: WorkKind.DEMOLISH_FACTORY, province: 1, level: 0, progress: 6 }]);
     const [job] = store.building.jobs(store.works);
-    expect(job).toMatchObject({ done: 6, total: 48, received: 0 });
+    expect(job).toMatchObject({ done: 6, total: 24, received: 0 });
+    expect(jobStatus(store, job)).toEqual({ text: S.work.demolishing(2, 42), urgent: false });
   });
 });
 
@@ -299,5 +302,31 @@ describe("what it is worth", () => {
     expect(store.building.raisingHubs()).toEqual([0, 2]);
     store.provinces[0].inBattle = true;
     expect(store.building.raisingHubs()).toEqual([2]);
+  });
+});
+
+describe("how a line of the list is getting on", () => {
+  const status = (store: Store, kind: Line) => lineStatus(store, store.building.rows().find((r) => r.line === kind)!);
+
+  it("says why its divisions go short, and blames the lines above only where they are the reason", () => {
+    const store = makeStore();
+    const hurt = (id: number, province: number, lack: Lack) =>
+      ({ id, own: true, faction: 1, type: 0, province, strength: 50, received: 0, retreating: false, lack }) as Store["divisions"][number];
+    // 2 is next to the enemy, 0 is not.
+    store.divisions = [hurt(1, 2, Lack.NARROW), hurt(2, 2, Lack.NARROW), hurt(3, 2, Lack.EMPTY), hurt(4, 0, Lack.CUT)];
+    expect(status(store, Line.FIGHTING).text).toBe(S.lackShort[Lack.NARROW]);
+    expect(status(store, Line.RESTING).text).toBe(S.lackShort[Lack.CUT]);
+    store.divisions = [hurt(1, 2, Lack.UNSPECIFIED)];
+    expect(status(store, Line.FIGHTING).text).toBe(S.line.waiting);
+    store.divisions = [];
+    expect(status(store, Line.FIGHTING).short).toBe(S.line.met);
+  });
+
+  it("takes tearing down for what it is, and lets it hide no reason", () => {
+    const raze = { kind: WorkKind.DEMOLISH_FACTORY, province: 1, level: 0 };
+    const store = makeStore([], [raze]);
+    expect(status(store, Line.MANUAL).text).toBe(S.line.razing);
+    store.works = [...store.works, { ...store.works[0], id: 2, kind: WorkKind.FACTORY, province: 2, level: 1, lack: Lack.CUT }];
+    expect(status(store, Line.MANUAL).text).toBe(S.work.lack[Lack.CUT]);
   });
 });

@@ -103,11 +103,12 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
     const { province: at, other } = first;
     const level = first.kind === WorkKind.DEMOLISH_FACTORY ? store.provinces[at]?.factory
       : first.kind === WorkKind.DEMOLISH_HUB ? store.provinces[at]?.hub : store.rail(at, other)?.level;
-    return { text: S.work.demolishing(level ?? 0, job.total - job.done), urgent: false };
+    const each = store.static!.economy.demolishTicks;
+    return { text: S.work.demolishing(level ?? 0, each * (level ?? 0) - first.progress), urgent: false };
   }
   const reasons = job.works.map((w) => w.lack).filter((lack) => lack !== Lack.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
-  if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING };
+  if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING && reasons[0] !== Lack.WAITING };
   return { text: rate || S.work.starting, urgent: false };
 }
 
@@ -159,13 +160,15 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
 }
 
-/** What keeps products from every work of a line, if it is not that the lines above take them. */
+/** What keeps products from every work of a line, or from its divisions, if it is not that the lines above take them. */
 function heldUp(store: Store, row: Row): string {
-  const works = row.jobs.flatMap((j) => j.works).filter((w) => w.id > 0 && !w.paused);
-  if (!works.length) return "";
+  if (row.lack) return S.lackShort[row.lack];
+  const all = row.jobs.flatMap((j) => j.works).filter((w) => w.id > 0 && !w.paused);
+  const works = all.filter((w) => !tearsDown(w.kind));
+  if (!works.length) return all.length ? S.line.razing : "";
   if (works.every((w) => halted(store, w))) return S.work.halted;
   const other = (w: Work) => w.lack !== Lack.UNSPECIFIED && w.lack !== Lack.EMPTY;
-  return works.every((w) => halted(store, w) || other(w)) && works.some(other) ? S.work.lack[works.find(other)!.lack] : "";
+  return works.every((w) => halted(store, w) || other(w)) ? S.work.lack[works.find(other)!.lack] : "";
 }
 
 /** Whether a battle stops a work: where it stands, or at the other end of its railway. */

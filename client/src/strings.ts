@@ -1,6 +1,7 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
 import type { Tool } from "./ops";
+import type { Advice } from "./lack";
 import type { Doing } from "./roster";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
@@ -165,9 +166,6 @@ export const S = {
     empty: "허브의 재고가 바닥났습니다",
     stopped: (at: string) => `${at} 칸이 가득 차 공장이 멈췄습니다`,
     stoppedMany: (n: number) => `칸이 가득 차 공장 ${n}곳이 멈췄습니다`,
-    /** What to do about it: use more, or carry it away. */
-    useIt: "자동 생산 목록을 켜면 남는 생산품을 씁니다",
-    carryIt: "거기서 나가는 철도를 넓히면 더 실어 냅니다",
   },
   conn: {
     connecting: "연결 중…",
@@ -226,7 +224,14 @@ export const S = {
   trafficWaits: (left: string) => `기다림 · 남은 ${left}`,
   trafficMore: (n: number) => `외 ${n}곳`,
   roadTo: (name: string) => `길 → ${name}`,
-  fullHere: "칸이 가득 차 공장이 멈춤 · 나가는 철도를 넓히거나, 자동 생산 목록을 켜서 쓰세요",
+  fullHere: (advice: string) => `칸이 가득 차 공장이 멈춤 · ${advice}`,
+  /** What to do about a factory without room. */
+  advice: {
+    use: "자동 생산 목록을 켜면 남는 생산품을 씁니다",
+    carry: "거기서 나가는 철도를 넓히면 더 실어 냅니다",
+    cut: "허브로 나가는 길이 끊겼습니다. 길을 되찾으세요",
+    rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
+  } satisfies Record<Advice, string>,
   shortHere: (n: number, why: string) => `사단 ${n}개가 덜 받음 · ${why}`,
   rally: "여기에 먼저 모으기",
   rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 교전이 나면 들어오지 못하니 싸움이 날 곳에 미리 쌓아 두세요",
@@ -250,15 +255,18 @@ export const S = {
   } satisfies Record<Lack, string>,
   /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
   lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
+  lackLeaving: "적의 칸을 지나는 동안에는 받지 못함",
+  /** The same in a word or two, beside what it is doing. */
   lackShort: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "재고 없음",
     [Lack.CUT]: "길 끊김",
     [Lack.NARROW]: "구간 좁음",
-    [Lack.FIGHTING]: "교전 중",
+    [Lack.FIGHTING]: "비축 모자람",
     [Lack.COMING]: "오는 중",
     [Lack.WAITING]: "차례 기다림",
   } satisfies Record<Lack, string>,
+  lackShortAbroad: "적의 칸",
   location: "위치",
   destination: "목적지",
   holding: "정지",
@@ -380,7 +388,7 @@ export const S = {
     lack: {
       [Lack.UNSPECIFIED]: "",
       [Lack.EMPTY]: "보낼 재고가 없음",
-      [Lack.CUT]: "허브와 이어진 땅이 끊김",
+      [Lack.CUT]: "길이 끊김",
       [Lack.NARROW]: "오는 길이 좁음",
       [Lack.FIGHTING]: "교전으로 멈춤",
       [Lack.COMING]: "보내는 중",
@@ -395,7 +403,7 @@ export const S = {
     razeOne: (what: string, level: number) => `${what} (레벨 ${level})`,
     razeAsk: (what: string) => `${what} · 철거하시겠습니까?`,
     razeText: (level: number, all: number) => `레벨 하나에 ${span(all / level)}, 모두 ${span(all)}이 걸립니다. 돌려받는 것은 없습니다.`,
-    razeHub: "허브가 없어지면 거기서 만들던 사단도 사라지고, 칸에 다 들어가지 않는 재고도 사라집니다.",
+    razeHub: "레벨이 내려갈 때마다 다 담지 못하는 재고가 사라지고, 허브가 없어지면 거기서 만들던 사단도 사라집니다.",
     razeFactory: (limit: string) => `생산 시설이 처음의 ${limit}보다 적어지면 항복합니다.`,
     razeYes: "철거합니다",
     razeNo: "그대로 둡니다",
@@ -405,6 +413,8 @@ export const S = {
     raise: (type: string, at: string, army: string) => `${type} · ${at} · ${army}`,
     // The panel of a province
     extend: (what: string, level: number, cost: string) => `${what} ${level}까지 (${cost})`,
+    extendHint: "철거하던 것을 그만두고 짓습니다",
+    extendStops: "철거 그만",
     highest: (what: string) => `${what} 최고 레벨`,
     raiseTitle: "사단 창설",
     raiseType: "유형",
@@ -464,6 +474,7 @@ export const S = {
     offButGoing: "시킨 일은 계속합니다",
     taking: "받는 중",
     waiting: "지금은 차례가 오지 않음",
+    razing: "철거하는 중",
     unreached: "차례가 오지 않습니다",
     met: "목표를 채움",
     nothingOrdered: "시킨 일 없음",
@@ -638,6 +649,9 @@ export const S = {
     rally: "먼저 모으는 칸",
     building: "직접 시킨 일",
     bylist: "자동 생산 목록이 시킨 일",
+    razing: "철거하는 일 · 철도는 붉은 점선",
+    coming: "고른 칸으로 들어오는 길 · 점선은 기다림",
+    going: "고른 칸에서 나가는 길",
     halted: "교전으로 멈춘 허브",
     factory: "생산 시설 · 숫자는 레벨",
     stopped: "칸이 가득 차 멈춘 생산 시설",

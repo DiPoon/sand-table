@@ -94,8 +94,27 @@ test("products on their way, and what the player does about them", async ({ page
     expect([seen[COMING], seen[GOING]]).toEqual([undefined, undefined]);
   });
 
-  await test.step("a province is told to fill up first, with a press that lasts some ticks", async () => {
+  await test.step("what can be pressed keeps its place while the rows below come and go", async () => {
+    await open(page, "b01"); // a factory: its products leave in one go after another
+    const seen = page.evaluate(() => new Promise<{ places: number[]; heights: number[] }>((done) => {
+      const s = window.sandtable.store;
+      const at = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const [places, heights, last] = [new Set<number>(), new Set<number>(), s.tick + 60];
+      const off = s.subscribe(() => setTimeout(() => {
+        places.add(at(".site-controls .rally").top);
+        heights.add(at(".panel-body").height);
+        if (s.tick < last) return;
+        off();
+        done({ places: [...places], heights: [...heights] });
+      }));
+    }));
     await page.getByRole("button", { name: "재개", exact: true }).click();
+    const { places, heights } = await seen;
+    expect(heights.length, "there is something that changes").toBeGreaterThan(1);
+    expect(places).toHaveLength(1);
+  });
+
+  await test.step("a province is told to fill up first, with a press that lasts some ticks", async () => {
     await open(page, "a05");
     await expect(rally(page)).toHaveAttribute("aria-pressed", "false");
     const at = (await rally(page).boundingBox())!;

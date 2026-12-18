@@ -3,7 +3,7 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
-import { amounts, standings } from "../outcome";
+import { scoreline, standings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
@@ -99,20 +99,15 @@ export class TopBar {
 
   /** What the running factories of every side make, the player's own first. */
   private showScore(store: Store, hint: string) {
-    const { scores, static: st, factionId } = store;
+    const { scores, static: st } = store;
     this.score.hidden = !scores.length || !st;
     if (this.score.hidden) return;
-    const texts = amounts(scores);
-    const all = st!.factions.map((f, i) => ({ ...f, text: texts[i], score: scores[i] }))
-      .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId) || b.score - a.score);
-    // Where many play, the own and the two that make the most: the others would take a second row.
-    const sides = all.slice(0, 3);
+    const { sides, all, idle } = scoreline(store);
     const best = Math.max(...scores);
-    // What stands still shows beside the own score: it is what the player can do something about.
-    const { potential } = store.books;
-    const idle = all[0]?.id === factionId && potential >= all[0].score + 1 ? S.scoreOf(whole(potential)) : "";
-    const key = sides.map((s) => s.id + s.text).join() + idle;
-    const title = S.scoreHint(all.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
+    const name = (id: number) => st!.faction(id)?.name || st!.faction(id)?.key || "?";
+    const more = idle ? S.scoreOf(whole(idle)) : "";
+    const key = sides.map((s) => s.id + s.text).join() + more;
+    const title = S.scoreHint(all.map((s) => `${name(s.id)} ${s.text}`).join(", "), hint);
     if (title !== this.score.title) this.score.title = title;
     if (key === this.score.dataset.key) return;
     this.score.dataset.key = key;
@@ -123,7 +118,7 @@ export class TopBar {
       const value = el("span", "value", this.score, side.text);
       value.style.borderColor = factionColor(side.id);
       value.classList.toggle("leads", side.score === best);
-      if (!i && idle) el("span", "idle", this.score, idle);
+      if (!i && more) el("span", "idle", this.score, more);
     });
   }
 
@@ -171,7 +166,7 @@ export class TopBar {
     const elsewhere = store.provinces.reduce((n, p) => n + (p.own && p.hub <= 0 ? p.own.stock : 0), 0);
     this.stockpile.textContent = whole(stock + elsewhere);
     this.stockpile.parentElement!.title = S.stockpileHint(whole(stock), whole(storage), whole(elsewhere));
-    this.stockpile.classList.toggle("dry", runDry(store));
+    this.stockpile.classList.toggle("dry", runDry(store)); // as the news of it has it: what the hubs hold
     this.made.textContent = S.madeOf(whole(made), whole(potential));
     this.made.classList.toggle("wasting", wasted >= 1);
     const hint = S.madeHint(whole(potential), whole(wasted));

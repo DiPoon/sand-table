@@ -106,10 +106,10 @@ const EXPECTED = new Set([
 // Fatal errors after which joining again with the same Hello makes sense.
 const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
 
-/** The provinces and edges a command builds on. */
+/** The provinces and edges a command builds on, or tears down. */
 function sites(cmd: Command["cmd"]): string[] {
-  if (cmd.case === "build") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
-  if (cmd.case !== "buildRail") return [];
+  if (cmd.case === "build" || cmd.case === "demolish") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
+  if (cmd.case !== "buildRail" && cmd.case !== "demolishRail") return [];
   const { route } = cmd.value;
   return route.slice(1).map((b, i) => `rail:${Math.min(route[i], b)}:${Math.max(route[i], b)}`);
 }
@@ -259,7 +259,7 @@ export class Line implements LinePort {
         }
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
-        // Nothing moves before the match starts. The staff gives it again with the first view after that.
+        // Nothing moves before the match starts. The staff gives it again when it next looks, within six ticks of the start.
         else if (cmd.case === "send" && this.lobby) this.drop(cmd);
         else if (cmd.case) {
           const seq = this.command(cmd);

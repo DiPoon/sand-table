@@ -108,9 +108,11 @@ export class SiteControls {
       const b = this.build[key];
       const { cmds, cost } = building.extend(kinds[key], [province]);
       const what = key === "factory" ? S.factory : S.supplyHub;
-      const text = cmds.length ? S.work.extend(what, building.goal(kinds[key], province) + 1, whole(cost)) : S.work.highest(what);
+      const stops = building.razing(kinds[key], province);
+      const more = S.work.extend(what, building.goal(kinds[key], province) + 1, whole(cost));
+      const text = cmds.length ? (stops ? `${S.work.extendStops} · ${more}` : more) : S.work.highest(what);
       if (b.textContent !== text) b.textContent = text;
-      b.title = S.work.toolHint[key];
+      b.title = stops ? S.work.extendHint : S.work.toolHint[key];
       b.disabled = !cmds.length;
       b.onclick = () => this.actions.works(building.extend(kinds[key], [province]).cmds);
     }

@@ -435,24 +435,30 @@ export class Renderer {
       const c = this.ctx;
       const sends = store.sends.filter(mine);
       if (!sends.length) continue;
-      const way = new Path2D();
-      for (const { path } of sends) {
-        path.forEach((p, i) => {
-          const s = cam.toScreen(this.geo!.sites[p]);
-          if (i) way.lineTo(s.x, s.y);
-          else way.moveTo(s.x, s.y);
-        });
+      // Those that stand still are dashed, and lie below those that move.
+      for (const moves of [false, true]) {
+        const way = new Path2D();
+        for (const { path } of sends.filter((s) => s.moved > 0 === moves)) {
+          path.forEach((p, i) => {
+            const s = cam.toScreen(this.geo!.sites[p]);
+            if (i) way.lineTo(s.x, s.y);
+            else way.moveTo(s.x, s.y);
+          });
+        }
+        c.save();
+        c.lineCap = moves ? "round" : "butt";
+        c.lineJoin = "round";
+        if (!moves) c.setLineDash([6, 8]);
+        for (const [width, style] of [[9, "rgba(255, 255, 255, 0.85)"], [5, color]] as const) {
+          c.lineWidth = moves ? width : width - 2;
+          c.strokeStyle = style;
+          c.stroke(way);
+        }
+        c.restore();
       }
-      c.save();
-      c.lineCap = c.lineJoin = "round";
-      for (const [width, style] of [[9, "rgba(255, 255, 255, 0.85)"], [5, color]] as const) {
-        c.lineWidth = width;
-        c.strokeStyle = style;
-        c.stroke(way);
-      }
-      c.restore();
       // Where each of them ends.
-      for (const { path } of sends) {
+      for (const { path, moved } of sends) {
+        if (moved <= 0) continue;
         const [from, to] = [path[path.length - 2], path[path.length - 1]].map((p) => cam.toScreen(this.geo!.sites[p]));
         const at = 0.7;
         this.arrow(from.x + (to.x - from.x) * at, from.y + (to.y - from.y) * at, Math.atan2(to.y - from.y, to.x - from.x), 9, color);
@@ -479,9 +485,9 @@ export class Renderer {
       if (!this.offScreen(s, cell)) taken.push({ x: s.x, y: s.y + facilityRow(cell, p.inBattle).middle + 6, w: cell * 0.9, h: 28 });
     });
     const full = (s: Segment) => isFullWay(s.flow, s.capacity);
-    for (const s of [...store.segments].sort((x, y) => Number(full(y)) - Number(full(x)) || x.a - y.a || x.b - y.b)) {
+    const near = store.segments.filter((s) => Math.min(spacing[s.a], spacing[s.b]) * cam.scale >= AMOUNT_CELL);
+    for (const s of near.sort((x, y) => Number(full(y)) - Number(full(x)) || x.a - y.a || x.b - y.b)) {
       const cell = Math.min(spacing[s.a], spacing[s.b]) * cam.scale;
-      if (cell < AMOUNT_CELL) continue;
       const [a, z] = [cam.toScreen(sites[s.a]), cam.toScreen(sites[s.b])];
       if (this.lineOff(a, z)) continue;
       const text = `${whole(Math.abs(s.flow))}/${whole(s.capacity)}`;

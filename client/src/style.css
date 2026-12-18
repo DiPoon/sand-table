@@ -68,7 +68,7 @@ canvas.map {
 .panel [hidden] {
   display: none;
 }
-/* What the player can do there stays in view; what there is to read scrolls above it. */
+/* What the player can do there stays in view and in its place: what changes with every view is below it, and scrolls. */
 .panel-body {
   flex: 0 1 auto;
   min-height: 60px;
@@ -76,6 +76,14 @@ canvas.map {
 }
 .panel > :not(.panel-body) {
   flex: none;
+}
+/* A long list of divisions leaves room for what can be done there. */
+.panel-here {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.panel-here + .site-controls {
+  margin: 10px 0;
 }
 .division-controls {
   display: flex;
@@ -1783,6 +1791,24 @@ canvas.drawing ~ .panel.listing {
   height: 12px;
   background: #e2571e;
   clip-path: polygon(0 100%, 0 10%, 50% 50%, 50% 10%, 100% 50%, 100% 100%);
+}
+.legend .economy-razing::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #3d3a52;
+  border-radius: 50%;
+  background: conic-gradient(#c62f3b 35%, #f3c4c6 35%);
+}
+.legend .economy-coming::before,
+.legend .economy-going::before {
+  content: "";
+  width: 20px;
+  border-top: 5px solid #1f9d55;
+  outline: 1px solid rgba(255, 255, 255, 0.85);
+}
+.legend .economy-going::before {
+  border-top-color: #2f6fd6;
 }
 .legend .economy-enemy::before {
   content: "";
