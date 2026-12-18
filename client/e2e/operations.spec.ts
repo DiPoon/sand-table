@@ -12,25 +12,26 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
   const cancel = page.locator(".army-actions .cancel");
   const corps = (id: number) => page.locator(`.army[data-army="${id}"]`);
   const borders = await frontier(page);
-  // The generated map has two nations: the front takes the other one.
-  const [enemy, name] = await page.evaluate(() => {
+  // The generated map has two nations: a front told on either side is the same border.
+  const name = await page.evaluate(() => {
     const s = window.sandtable.store;
     const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
-    return [f.id, f.name || f.key] as const;
+    return f.name || f.key;
   });
-  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [enemy] };
+  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [], everyone: true };
   const posts = [...new Set(borders.map((b) => b.friendly))];
   let field = 0;
 
-  await test.step("click one contact cell to take every hostile border, including unmanned sectors", async () => {
+  await test.step("click any cell of our land, far from the border too, to take every hostile border, including unmanned sectors", async () => {
     await page.keyboard.press("f");
     await expect(page.getByRole("button", { name: "전선", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await clickCell(page, rear);
-    await expect(page.locator(".toast.error")).toContainText("적과 접한 아군 칸");
-    expect((await planned(page)).queue).toEqual([]);
-    await pointAt(page, north);
+    await pointAt(page, first);
     await expect(page.locator(".hint")).toContainText(`${name} 전선 · 경계 ${borders.length}개`);
-    await clickCell(page, north);
+    for (const p of [north, rear]) {
+      await pointAt(page, p);
+      await expect(page.locator(".hint")).toContainText(`전체 국경 전선 · 경계 ${borders.length}개`);
+    }
+    await clickCell(page, rear);
     expect((await planned(page)).queue).toEqual([front]);
     expect((await applied(page)).queue).toEqual([front]); // the plan does not wait for a tick
     expect(borders.filter((e) => e.friendly === north).length).toBeGreaterThan(1);

@@ -196,7 +196,8 @@ pub fn update(
 
 /// 접경 칸을 따라 이어진 구간 하나를 맡던 때의 전선을 지금의 전선으로 읽는다. `nations`는 그 전선이 맡던
 /// 나라이고, 비어 있으면 주인 없는 땅이다. 그 땅의 전선이 맡을 경계가 맡던 것과 똑같을 때만 잇는다:
-/// 달라지면 `None`이고, 부르는 쪽이 그 작전을 끝내고 알린다.
+/// 달라지면 `None`이고, 부르는 쪽이 그 작전을 끝내고 알린다. 나라를 여럿 적은 전선은 잇지 않는다: 아군 땅의
+/// 전선으로 읽으면 적지 않은 나라와의 경계까지 맡게 된다.
 pub(crate) fn adopt_front(
     map: &Map,
     control: &[Option<FactionId>],
@@ -204,20 +205,16 @@ pub(crate) fn adopt_front(
     nations: &[FactionId],
     edges: Vec<(ProvinceId, ProvinceId)>,
 ) -> Option<Mission> {
-    let ground = Ground::new(map, control, &[], faction);
-    let (against, now) = match nations {
-        [] | [_] => {
-            let nation = nations.first().copied();
-            let area = ground.flood(edges.iter().map(|&(_, q)| q), |q| ground.held(q, nation));
-            let now = ground.edges_around(&area);
-            (Against::Land { nation, area }, now)
-        }
-        _ => {
-            let land = ground.flood(edges.iter().map(|&(p, _)| p), |p| ground.ours(p));
-            (Against::Everyone, ground.edges_of(&land))
-        }
+    let nation = match nations {
+        [] => None,
+        &[nation] => Some(nation),
+        _ => return None,
     };
-    (now == edges).then_some(Mission::Front { against, edges })
+    let ground = Ground::new(map, control, &[], faction);
+    let area = ground.flood(edges.iter().map(|&(_, q)| q), |q| ground.held(q, nation));
+    let same = ground.edges_around(&area) == edges;
+    let against = Against::Land { nation, area };
+    same.then_some(Mission::Front { against, edges })
 }
 
 /// 시야 안의 적 사단 하나.

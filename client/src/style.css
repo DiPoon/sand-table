@@ -1653,6 +1653,7 @@ canvas.map.drawing {
   min-height: 30px;
 }
 .tool kbd,
+.run kbd,
 .tools .erase kbd {
   margin-left: 5px;
   padding: 0 4px;

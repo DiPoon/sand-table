@@ -236,8 +236,26 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.keyboard.press("[");
     await page.keyboard.press("[");
     await expect(held).toHaveText("브러시 · 한 칸");
+    // E under Shift does not outlast it.
+    await page.keyboard.down("Shift");
+    await page.keyboard.press("e");
+    await pressed("erase");
+    await page.keyboard.up("Shift");
+    await pressed("brush");
     // The speed stays with + and -.
     expect(await page.evaluate(() => window.sandtable.store.status!.speed)).toBe(5);
+  });
+
+  await test.step("the brush is still in hand after the last province was erased", async () => {
+    await page.keyboard.down("Shift");
+    await stroke(page, west[0], west[1], west[2], west[3]);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(async () => (await applied(page, first)).queue.length).toBe(0);
+    await expect(held).toHaveText("브러시 · 한 칸");
+    await stroke(page, west[4]);
+    await page.mouse.up();
+    expect((await applied(page, first)).queue).toMatchObject([{ targets: [west[4]] }]);
   });
 
   await test.step("the eraser has nothing to do without an occupation, and says so", async () => {
@@ -255,6 +273,41 @@ test("a front takes every piece of the border, and painting changes tools on the
     expect((await applied(page, first)).queue).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(held).toBeHidden();
+  });
+
+  await test.step("V starts, C stops, S takes back all; Shift+S does from the list of divisions", async () => {
+    const now = () => applied(page, first);
+    for (const [name, key] of [["attack", "V"], ["stop", "C"], ["cancel", "S"]]) {
+      await expect(page.locator(`.run .${name} kbd`)).toHaveText(key);
+    }
+    const front = async () => {
+      await page.keyboard.press("1");
+      await page.keyboard.press("f");
+      await focus(page, moscow);
+      await clickCell(page, moscow);
+      await page.keyboard.press("Escape");
+      expect((await now()).queue).toHaveLength(1);
+      await page.keyboard.press("1");
+    };
+    await page.keyboard.press("v");
+    await expect(page.locator(".toast", { hasText: "실행할 작전이 없습니다" })).toBeVisible();
+    await front();
+    await page.keyboard.press("v");
+    await expect.poll(async () => (await now()).running).toBe(true);
+    await page.keyboard.press("c");
+    await expect.poll(async () => (await now()).running).toBe(false);
+    expect((await now()).queue).toHaveLength(1);
+    await page.keyboard.press("s");
+    await expect.poll(async () => (await now()).queue.length).toBe(0);
+    await front();
+    await page.locator(".panel .roster [data-division]").first().click();
+    await expect(page.locator(".hint")).toContainText("Shift+S");
+    await page.keyboard.press("s"); // the division alone
+    expect((await now()).queue).toHaveLength(1);
+    await page.keyboard.press("Shift+S");
+    await expect.poll(async () => (await now()).queue.length).toBe(0);
+    await expect(page.locator(".toast", { hasText: "명령을 모두 취소했습니다" })).toBeVisible();
+    await shot(page, "70-cancel-from-list");
     await pause(page);
   });
 });

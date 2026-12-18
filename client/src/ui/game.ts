@@ -654,11 +654,16 @@ export class Game {
 
   /** Starts or stops the operations of every picked corps, or of the selected organization. */
   private run(start: boolean) {
-    for (const armyId of this.commanded()) {
+    const armies = this.commanded();
+    if (!armies.length) return this.toasts.show(S.needArmy);
+    let sent = 0;
+    for (const armyId of armies) {
       const army = this.ordersOf(armyId);
       if (!army || (start ? army.running || (!army.queue.length && !blocked(army)) : !army.running)) continue;
       this.sendToArmy({ case: start ? "startOperations" : "stopOperations", value: { armyId } });
+      sent++;
     }
+    if (!sent) this.toasts.show(start ? S.nothingToRun : S.nothingToStop);
   }
 
   /** Orders what had to wait for the server to found a corps, or for the staff to make a field army. */
@@ -935,6 +940,10 @@ export class Game {
         // Successive strokes target the same order, including while paused.
         if (cmd.case === "queueOrder") this.painting = true;
         this.editing = orderId;
+      } else if (task.kind === TaskKind.OCCUPY) {
+        // The last province is gone and the order with it. The brush stays, to paint a new one.
+        this.editing = undefined;
+        this.painting = this.erase = false;
       } else if (this.editing !== undefined) this.resetTool();
     }
     this.plans.sent(seq, cmd);
@@ -951,11 +960,23 @@ export class Game {
   }
 
   /** Takes back every order of the picked corps, or of the selected organization. */
-  private cancelArmyOrders() {
-    const armies = this.commanded().map((id) => this.ordersOf(id)!);
+  private cancelArmyOrders(ids = this.commanded()): Army[] {
+    const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null);
     const busy = armies.filter(independent);
-    for (const { id } of busy) this.sendToArmy({ case: "cancelOrders", value: { armyId: id } });
+    const sent = busy.filter(({ id }) => this.sendToArmy({ case: "cancelOrders", value: { armyId: id } }));
     if (!busy.length && armies.length) this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", ")));
+    return sent;
+  }
+
+  /** The organizations whose divisions are listed while divisions are what is selected. */
+  private listedArmies(): readonly number[] {
+    return !this.army && this.panel.listing ? this.listed.filter((id) => id > 0) : [];
+  }
+
+  /** The same for the corps whose list the selected divisions were picked from. Its orders are out of sight: say so. */
+  private cancelListedOrders() {
+    const sent = this.cancelArmyOrders([...this.listedArmies()]);
+    if (sent.length) this.toasts.show(S.canceled(sent.map((a) => a.name).join(", ")));
   }
 
   /**
@@ -1077,7 +1098,8 @@ export class Game {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
     let text = this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
-      : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
+      : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy
+      : this.selected.size ? (this.listedArmies().length ? `${S.hintDivision} · ${S.hintListed}` : S.hintDivision) : S.hintSelect;
     let invalid = false;
     let costly = false;
     this.hl.stroke = null;
@@ -1364,6 +1386,8 @@ export class Game {
       else if (this.tool) this.setTool(null);
       else this.clearSelection();
     } else if (this.tool === "occupy" && e.code === "KeyE") {
+      // While Shift holds the eraser there is nothing to swap: letting go brings back what was in hand.
+      if (this.holding) return;
       if (!this.erase && !this.erasable) this.warn(S.nothingToErase);
       else this.hold({ erase: !this.erase });
     } else if (this.tool === "occupy" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
@@ -1374,7 +1398,10 @@ export class Game {
       this.setTool(this.tool === tool ? null : tool);
     } else if (e.key.toLowerCase() === "s") {
       if (this.army) this.cancelArmyOrders();
+      else if (e.shiftKey && this.listedArmies().length) this.cancelListedOrders();
       else this.cancelDivisionOrders();
+    } else if (e.code === "KeyV" || e.code === "KeyC") {
+      this.run(e.code === "KeyV");
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
       if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });

@@ -165,6 +165,11 @@ export class ArmyBar {
     this.cancel = button(run, "cancel", S.cancelOrders);
     this.cancel.title = S.cancelArmyHint;
 
+    for (const key of ["attack", "stop", "cancel"] as const) {
+      this[key].setAttribute("aria-keyshortcuts", S.runKeys[key]);
+      el("kbd", "", this[key], S.runKeys[key]).setAttribute("aria-hidden", "true");
+    }
+
     const formation = el("div", "formation", this.actionsRow);
     this.commander = property(formation, "commander", S.commander);
     this.stance = property(formation, "stance", S.stance);

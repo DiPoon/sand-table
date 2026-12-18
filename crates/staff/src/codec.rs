@@ -595,6 +595,10 @@ fn read_mission(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<O
         1 => {
             let nations = nations(d)?;
             let edges = edges(d)?;
+            // 뷰를 보기 전의 책상에는 통제권도 조직도 없다.
+            if control.len() != map.provinces.len() {
+                return Err(DecodeError::Invalid("staff memory"));
+            }
             nations
                 .and_then(|nations| objectives::adopt_front(map, control, faction, &nations, edges))
         }
@@ -640,7 +644,8 @@ mod tests {
             Mission::Front { edges, .. } => {
                 e.u8(1);
                 if nations {
-                    let beyond = |&(_, q): &(ProvinceId, ProvinceId)| desk.control[q.index()];
+                    let owner = |q: ProvinceId| desk.control.get(q.index()).copied().flatten();
+                    let beyond = |&(_, q): &(ProvinceId, ProvinceId)| owner(q);
                     let mut beyond: Vec<_> = edges.iter().filter_map(beyond).collect();
                     beyond.sort_unstable();
                     beyond.dedup();
@@ -820,21 +825,40 @@ mod tests {
         assert_eq!(ended.order_ids, [1, 3]);
         assert_eq!(ended.ended, Some((2, Ending::Unknown)));
         assert_eq!((ended.running, ended.wait), (false, Some(Wait::Paused)));
-        // 두 나라를 함께 맡던 전선이 내 땅의 적대 경계 전부면 나라를 가리지 않는 전선이다.
+        // 두 나라를 함께 맡던 전선은 경계가 내 땅의 적대 경계 전부여도 잇지 않는다. 나라를 가리지 않는
+        // 전선은 뒤에 맞댄 다른 나라까지 맡는다.
         let mut both = desk.clone();
         both.control[3] = Some(FactionId::from_index(2));
-        let Mission::Front { edges, .. } = &desk.armies[0].queue[1] else {
-            panic!("the second order is a front")
-        };
-        let everyone = Mission::Front {
-            against: Against::Everyone,
-            edges: edges.clone(),
-        };
-        assert_eq!(read(&both).queue[1], everyone);
+        assert_eq!(read(&both).ended, Some((2, Ending::Unknown)));
         // 맡던 나라의 번호가 어긋났거나 우리 나라면 받지 않는다.
         both.control[12] = Some(desk.faction);
         let bytes = save_old(&map, &both, BEFORE_LAND);
         assert!(load(&map, desk.faction, &bytes).is_err());
+    }
+
+    /// 옛 형식은 읽으면서 통제권을 본다. 망가진 바이트여도 멈추지 않고 거부한다.
+    #[test]
+    fn damaged_old_plans_are_refused_without_a_panic() {
+        let (map, desk) = desk(2);
+        for format in [BEFORE_LAND, BEFORE_NATIONS] {
+            let whole = save_old(&map, &desk, format);
+            let mut read = 0;
+            for at in 41..whole.len() {
+                for value in [0, 1, 2, 200] {
+                    let mut bytes = whole.clone();
+                    bytes[at] = value;
+                    read += usize::from(load(&map, desk.faction, &bytes).is_ok());
+                }
+            }
+            assert!(read > 0);
+            // 뷰를 본 적이 없다면서 조직에 전선이 있다.
+            let mut unseen = desk.clone();
+            unseen.tick = None;
+            unseen.control.clear();
+            unseen.factories.clear();
+            let bytes = save_old(&map, &unseen, format);
+            assert!(load(&map, desk.faction, &bytes).is_err());
+        }
     }
 
     #[test]
