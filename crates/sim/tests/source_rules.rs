@@ -14,7 +14,7 @@
 //! 그래서 주석은 처음부터 없고, 문자열 안의 `"1.5"`나 `f64`는 문자열 토큰 하나일 뿐이다.
 //!
 //! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
-//! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`가 기대는 크레이트의 목록도 본다
+//! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`, `opponent`가 기대는 크레이트의 목록도 본다
 //! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
 //! (`cargo metadata`).
 
@@ -30,7 +30,9 @@ use proc_macro2::{TokenStream, TokenTree};
 use syn::Lit;
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
-const DETERMINISTIC: [&str; 6] = ["sim", "data", "view", "persist", "mapgen", "staff"];
+const DETERMINISTIC: [&str; 7] = [
+    "sim", "data", "view", "persist", "mapgen", "staff", "opponent",
+];
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
 const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
@@ -220,12 +222,14 @@ fn no_std_crates_depend_only_on_what_is_allowed() {
     assert_eq!(dependencies("sim"), ["sha2"]);
     assert_eq!(dependencies("view"), ["sim"]);
     assert_eq!(dependencies("staff"), ["sim", "view"]);
+    assert_eq!(dependencies("opponent"), ["sim", "staff", "view"]);
 }
 
-/// 참모(`staff`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는 공개된 것만
-/// 옮겨 담는 `map.rs`에서만 쓴다. 거기서도 상대의 처음 배치는 건드리지 않는다.
+/// 참모(`staff`)와 상대(`opponent`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는
+/// 공개된 것만 옮겨 담는 파일 하나에서만 쓴다. 거기서도 다른 나라의 처음 배치는 건드리지 않는다. 상대는
+/// 시작할 때 칸마다의 주인까지 옮긴다(모두에게 공개다).
 #[test]
-fn the_staff_names_nothing_but_the_view() {
+fn the_staff_and_the_opponent_name_nothing_but_the_view() {
     const STATE: [&str; 6] = [
         "State",
         "Engine",
@@ -234,23 +238,28 @@ fn the_staff_names_nothing_but_the_view() {
         "Reach",
         "StepResult",
     ];
-    const SETUP: [&str; 4] = [
-        "initial_control",
-        "initial_divisions",
-        "initial_stock",
-        "armies",
-    ];
-    let mut files = Vec::new();
-    rust_files(&crates_dir().join("staff/src"), &mut files);
-    assert!(!files.is_empty());
-    for file in files {
-        let source = fs::read_to_string(&file).unwrap();
-        // 맨 끝의 검사(`mod tests`)는 세계를 만들어 쓴다.
-        let source = source.split("#[cfg(test)]").next().unwrap();
-        let map = file.ends_with("map.rs");
-        let names = [&STATE[..], if map { &SETUP } else { &["World"] }].concat();
-        let found = forbidden(&file, source, &names);
-        assert!(found.is_empty(), "{}: {found:?}", file.display());
+    const DEPLOYMENT: [&str; 3] = ["initial_divisions", "initial_stock", "armies"];
+    let staff = [&DEPLOYMENT[..], &["initial_control"]].concat();
+    for (name, door, hidden) in [
+        ("staff", "map.rs", &staff[..]),
+        ("opponent", "lib.rs", &DEPLOYMENT),
+    ] {
+        let mut files = Vec::new();
+        rust_files(&crates_dir().join(name).join("src"), &mut files);
+        assert!(!files.is_empty());
+        for file in files {
+            let source = fs::read_to_string(&file).unwrap();
+            // 맨 끝의 검사(`mod tests`)는 세계를 만들어 쓴다.
+            let source = source.split("#[cfg(test)]").next().unwrap();
+            let outside: &[&str] = &["World"];
+            let names = if file.ends_with(door) {
+                hidden
+            } else {
+                outside
+            };
+            let found = forbidden(&file, source, &[&STATE[..], names].concat());
+            assert!(found.is_empty(), "{}: {found:?}", file.display());
+        }
     }
 }
 

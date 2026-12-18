@@ -18,8 +18,9 @@
 | 4 | `crates/persist` | 명령 로그와 스냅샷의 파일 형식, 복구, 리플레이 검증. 동기 | `sim`, `crc32c`, `thiserror` |
 | 5 | `crates/staff` | 참모: 뷰와 플레이어의 계획에서 사단마다의 이동과 정지를, 자동 생산 목록에서 짓고 만들 것을 정한다([operations.md](operations.md), [economy.md §12](economy.md#12-자동-생산-목록)). `no_std` | `sim`, `view` |
 | 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰·참모 ↔ 메시지 변환 | `sim`, `view`, `staff`, `prost` |
+| 6 | `crates/opponent` | 상대: 사람이 없는 나라의 방침. 뷰를 보고 참모에게 지시한다([opponents.md](opponents.md)). `no_std` | `sim`, `view`, `staff` |
 | 6 | `crates/staff-client` | 서버가 보낸 바이트로 참모를 돌린다. 브라우저용 wasm이 이것이다 | `staff`, `proto` |
-| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
+| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 상대의 자리. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
 | 8 | `crates/mapgen` | 맵과 시나리오를 정수만으로 만든다. 땅을 지어내거나 지리 자료(`data/geo/`)에서 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `serde-saphyr`(지리 자료), `clap`, `thiserror`, `anyhow`(실행 파일) |
 

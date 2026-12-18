@@ -197,6 +197,9 @@ struct TickStats {
     sync: Duration,
     max_step: Duration,
     max_total: Duration,
+    /// 상대들이 낸 명령과, 그 가운데 거부한 것. 거부는 대개 늦은 이동이다.
+    orders: u32,
+    refused: u32,
 }
 
 /// 방 하나.
@@ -524,6 +527,14 @@ impl Room {
                 total_max = ?stats.max_total,
                 "tick timing"
             );
+            if stats.orders > 0 {
+                tracing::info!(
+                    room = %self.id,
+                    orders = stats.orders,
+                    refused = stats.refused,
+                    "opponents"
+                );
+            }
             *stats = TickStats::default();
         }
     }
@@ -997,6 +1008,7 @@ impl Room {
         let Some(index) = self.joined(client).or(seat) else {
             return;
         };
+        self.stats.orders += u32::from(seat.is_some());
         let faction = FactionId::from_index(index);
         // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
         // 사단에 직접 내리는 명령은 상한에 세지 않는다. 자기 사단의 것만 받고 사단마다 하나만 남으므로,
@@ -1051,6 +1063,7 @@ impl Room {
     ) {
         if let Some(seat) = self.seats.iter().flatten().find(|s| s.client == client) {
             if result.is_err() {
+                self.stats.refused += 1;
                 // 큐가 찼으면 알리지 못한다. 참모는 시킨 일이 나타나지 않는 것으로 안다.
                 let _ = seat.line.try_send(News::Refused(seq));
             }

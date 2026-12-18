@@ -9,7 +9,7 @@ test:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo test --workspace --locked
 	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
-	cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown --locked
+	cargo build -p sim -p view -p staff -p opponent -p staff-client --target wasm32-unknown-unknown --locked
 
 # Time per tick and the costs outside the tick (docs/rust-guide.md section 5).
 bench:

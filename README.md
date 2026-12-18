@@ -92,7 +92,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 
 | 자리 | 내용 |
 |---|---|
-| `crates/` | 서버(러스트 워크스페이스): 결정론 코어 `sim`, 데이터 로더 `data`, 뷰 `view`, 참모 `staff`와 브라우저용 `staff-client`, 영속성 `persist`, 와이어 `proto`, 서버 `server`, 도구 `tools`, 맵 생성기 `mapgen`. 읽는 순서는 [rust-guide.md](docs/rust-guide.md) |
+| `crates/` | 서버(러스트 워크스페이스): 결정론 코어 `sim`, 데이터 로더 `data`, 뷰 `view`, 참모 `staff`와 브라우저용 `staff-client`, 사람이 없는 나라를 맡는 상대 `opponent`, 영속성 `persist`, 와이어 `proto`, 서버 `server`, 도구 `tools`, 맵 생성기 `mapgen`. 읽는 순서는 [rust-guide.md](docs/rust-guide.md) |
 | `client/` | 웹 클라이언트 (TypeScript, Vite) |
 | `proto/` | 와이어 스키마. 서버와 클라이언트가 같이 쓴다 (`make proto`) |
 | `data/` | 규칙, 유닛, 맵, 시나리오 (YAML) |
@@ -113,6 +113,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [state.md](docs/state.md) | 상태 모델: 정적 데이터, 동적 상태, 플레이어 뷰 |
 | [rules.md](docs/rules.md) | 게임 규칙: 서버가 집행하는 이동, 전투, 후퇴, 점령, 보급, 시야, 군단, 승패 |
 | [operations.md](docs/operations.md) | 작전과 참모: 전선, 지역 점령, 섬멸, 야전군의 규칙과, 그것을 브라우저에서 계산하는 프로그램 |
+| [opponents.md](docs/opponents.md) | 상대: 사람이 없는 나라를 맡는 프로그램의 방침과 방에 앉는 법 |
 | [economy.md](docs/economy.md) | 경제: 생산품의 집결, 비축, 철도, 분배, 회복, 자동 생산 목록. 수치와 근거, 비용 |
 | [persistence.md](docs/persistence.md) | 영속성: 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](docs/client-plan.md) | 웹 클라이언트 계획과 구현하면서 달라진 점 |
