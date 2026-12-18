@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use sim::{ArmyId, FactionId, ProvinceId};
-use staff::{Staff, Task};
+use staff::{Staff, Task, Wait};
 
 use crate::ground::{Ground, full_power, power};
 use crate::organize::{self, Corps};
@@ -37,10 +37,16 @@ pub struct Offensive {
     pub area: Vec<ProvinceId>,
     /// 시작한 틱. 이어서 칠해도 처음 시작한 때 그대로다.
     pub since: u64,
+    /// 지금의 칸과 군단을 정한 틱.
+    pub planned: u64,
     /// 마지막으로 한 칸을 얻은 틱. 처음에는 치는 곳에 닿을 것으로 보는 틱이라 지금보다 뒤일 수 있다.
     pub gained: u64,
-    /// 시작할 때의 힘.
+    /// 시작할 때 맡은 군단의 힘.
     pub(crate) power: i64,
+    /// 그 땅의 하나뿐인 군단이 국경까지 지키며 치는가. 절반만 치는 데 쓴다.
+    lone: bool,
+    /// 맡은 군단이 모두 아무 일도 하지 못한 것을 내리 본 횟수.
+    stuck: u32,
 }
 
 /// 공세의 계획. 아직 아무것도 누르지 않았다.
@@ -50,7 +56,10 @@ pub(crate) struct Plan {
     pub corps: Vec<ArmyId>,
     pub area: Vec<ProvinceId>,
     pub task: Task,
+    /// 맡은 군단의 힘.
     pub power: i64,
+    /// 그 땅의 군단이 하나뿐인가.
+    pub lone: bool,
     /// 부른 군단이 걸어갈 거리(칸). 군단마다의 평균 가운데 가장 먼 것이다.
     pub walk: u32,
     /// 얼마나 값진가. 목표가 여럿이면 큰 것을 고른다.
@@ -71,8 +80,22 @@ pub enum Course {
 /// 치는 데 쓸 군단들.
 struct Force {
     corps: Vec<ArmyId>,
+    /// 군단의 힘을 더한 것.
     power: i64,
+    /// 그 땅의 군단이 하나뿐이라 절반은 국경에 남는가.
+    lone: bool,
     walk: u32,
+}
+
+impl Force {
+    /// 치는 데 쓰는 힘.
+    fn striking(&self) -> i64 {
+        striking(self.power, self.lone)
+    }
+}
+
+fn striking(power: i64, lone: bool) -> i64 {
+    if lone { power / 2 } else { power }
 }
 
 /// 보이는 적의 힘의 몇 ‰인가. 적이 보이지 않으면 아주 크다.
@@ -81,7 +104,8 @@ fn ratio(power: i64, foes: i64) -> i64 {
 }
 
 /// `foes`가 지키는 `area`를 칠 군단을 고른다. 가까운 군단부터, 넉넉해질 때까지 부른다. 그 땅에 있는 군의
-/// `share` ‰까지만 쓰고 적어도 한 군단은 남긴다. 모자라면 `None`이다.
+/// `share` ‰까지만 쓴다. 군단은 나누지 않으므로 첫 군단만은 그것을 넘어도 되지만, 그래도 [`tuning::KEEP`]은
+/// 남아야 한다. 모자라면 `None`이다.
 fn muster(
     ground: &Ground,
     corps: &[Corps],
@@ -122,19 +146,20 @@ fn muster(
         .collect();
     near.sort_unstable();
     let total: usize = near.iter().map(|c| c.2).sum();
-    let alone = near.len() == 1;
+    let lone = near.len() == 1;
     let mut force = Force {
         corps: Vec::new(),
         power: 0,
+        lone,
         walk: 0,
     };
     let (mut sent, mut guard) = (0, 0);
-    for (nth, &(walk, id, count, now, full)) in near.iter().enumerate() {
-        let room = alone || (nth + 1 < near.len() && (sent + count) * 1000 <= total * share);
-        // 군단 둘인 나라는 하나가 절반을 넘어도 하나는 보낸다.
-        let first = force.corps.is_empty() && near.len() > 1;
+    for &(walk, id, count, now, full) in &near {
+        let within = (sent + count) * 1000 <= total * share;
+        let kept = (total - count) * 1000 >= total * tuning::KEEP;
+        let room = lone || within || (force.corps.is_empty() && kept);
         let rested = now * 1000 >= full * tuning::READY;
-        if rested && (room || first) && ratio(force.power, foes) < enough {
+        if rested && room && ratio(force.power, foes) < enough {
             force.corps.push(id);
             force.power += now;
             force.walk = force.walk.max(walk);
@@ -143,10 +168,9 @@ fn muster(
             guard += now;
         }
     }
-    if alone {
-        // 군단이 하나뿐이면 절반은 국경에 남아 지킨다(`with_border`).
-        force.power /= 2;
-        guard = force.power;
+    if lone {
+        // 절반은 국경에 남아 지킨다(`with_border`).
+        guard = force.striking();
     }
     // 남은 군이 다른 국경에 보이는 적을 견뎌야 한다.
     let others = ground.foes_at(&ground.pieces[piece].border) - foes;
@@ -199,15 +223,19 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
             .filter_map(|p| worth(&p).map(|(value, cost)| (value, cost, core::cmp::Reverse(p))))
             .max()?;
         let aim = aim.0;
-        let land: Vec<_> = ground.spread(gates.iter().copied(), theirs);
+        // 그 도시와 이어진 땅만 친다. 떨어진 조각은 섬멸에도 길에도 들지 않는다.
+        let land = ground.spread([aim], theirs);
         let mut land: Vec<_> = land.into_iter().map(|(p, _)| p).collect();
         land.sort_unstable();
-        let budget = (tuning::SHARE, tuning::OVERWHELM_RATIO);
-        let contact = ground.foes_at(&gates);
+        // 보낼 수 있는 것을 다 보냈을 때 얼마나 앞서는가.
+        let budget = (tuning::SHARE, i64::MAX);
+        let contact = gates.iter().copied();
+        let contact: Vec<_> = contact.filter(|p| land.binary_search(p).is_ok()).collect();
+        let contact = ground.foes_at(&contact);
         let (area, task, force) = match muster(ground, corps, piece, &land, budget) {
             // 크게 앞서면 땅 전체를 한꺼번에 친다. 군단이 하나뿐이면 국경이 비므로 그러지 않는다.
             Some(force)
-                if ratio(force.power, contact) >= tuning::OVERWHELM_RATIO
+                if ratio(force.striking(), contact) >= tuning::OVERWHELM_RATIO
                     && force.corps.len() > 1 =>
             {
                 (land, Task::Destroy(aim), force)
@@ -225,13 +253,14 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
                 (area, task, force)
             }
         };
-        let ahead = ratio(force.power, ground.foes_at(&area));
+        let ahead = ratio(force.striking(), ground.foes_at(&area));
         (ahead >= tuning::START_RATIO).then(|| Plan {
             goal: Goal::Nation(nation),
             corps: force.corps,
             area,
             task,
             power: force.power,
+            lone: force.lone,
             walk: force.walk,
             worth: (value + 1) * ahead.min(tuning::OVERWHELM_RATIO),
         })
@@ -256,13 +285,14 @@ pub(crate) fn recover(
         area.sort_unstable();
         let budget = (tuning::HOME_SHARE, tuning::ENOUGH_RATIO);
         let force = muster(ground, corps, piece, &area, budget)?;
-        let ahead = ratio(force.power, ground.foes_at(&area));
+        let ahead = ratio(force.striking(), ground.foes_at(&area));
         let factories: i64 = area.iter().map(|&p| ground.factory(p)).sum();
         (ahead >= tuning::HOME_RATIO).then(|| Plan {
             goal: Goal::Home,
             corps: force.corps,
             task: with_border(ground, corps, piece, &area),
             power: force.power,
+            lone: force.lone,
             walk: force.walk,
             worth: i64::try_from(area.len()).unwrap_or(i64::MAX) + factories * 10,
             area,
@@ -300,9 +330,12 @@ impl Offensive {
             corps,
             area: plan.area,
             since,
+            planned: tick,
             // 닿기 전에는 한 칸도 얻을 수 없다.
             gained: tick + u64::from(plan.walk) * tuning::WALK,
             power: plan.power,
+            lone: plan.lone,
+            stuck: 0,
         })
     }
 
@@ -350,8 +383,23 @@ impl Offensive {
         });
         let now: i64 = ours.map(|d| power(ground.map, d)).sum();
         let worn = now * 1000 < self.power * tuning::WORN;
-        let outmatched = ratio(now, ground.foes_at(&self.area)) < tuning::OUTMATCHED;
-        if worn || outmatched || tick >= self.gained + tuning::STALL {
+        let ahead = ratio(striking(now, self.lone), ground.foes_at(&self.area));
+        let outmatched = ahead < tuning::OUTMATCHED;
+        // 갈 길이나 보낼 사단이 없다고 참모가 알린다. 막 맡긴 것일 수 있으므로 두 번 이어 볼 때까지 기다린다.
+        let idle = |&(id, _): &(ArmyId, u64)| {
+            let wait = organize::army(staff, id).and_then(|a| a.wait);
+            matches!(
+                wait,
+                Some(Wait::NoPath | Wait::NoDivisions | Wait::NoTargets)
+            )
+        };
+        self.stuck = if self.corps.iter().all(idle) {
+            self.stuck + 1
+        } else {
+            0
+        };
+        if worn || outmatched || self.stuck >= tuning::STUCK || tick >= self.gained + tuning::STALL
+        {
             return Course::Beaten;
         }
         Course::Going

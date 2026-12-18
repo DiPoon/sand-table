@@ -17,6 +17,9 @@ pub const SHARE: usize = 500;
 /// 빼앗긴 제 땅을 되찾을 때는 이만큼까지 쓴다.
 pub const HOME_SHARE: usize = 700;
 
+/// 군단은 나누지 않으므로 첫 군단은 위의 몫을 넘어도 보낸다. 그래도 이만큼은 남아야 한다.
+pub const KEEP: usize = 333;
+
 /// 보이는 적의 힘의 이만큼이 되어야 친다.
 pub const START_RATIO: i64 = 1500;
 /// 빼앗긴 제 땅을 되찾을 때의 문턱.
@@ -45,10 +48,15 @@ pub const WALK: u64 = 12;
 pub const WORN: i64 = 450;
 /// 치는 힘이 앞에 보이는 적의 이만큼 아래면 꺾인 것이다.
 pub const OUTMATCHED: i64 = 600;
+/// 맡은 군단이 모두 갈 길이 없거나 사단이 없는 것을 이만큼 내리 보면 꺾인 것이다.
+pub const STUCK: u32 = 2;
 /// 꺾인 뒤 이만큼은 다시 치지 않는다.
 pub const REST: u64 = 72;
 /// 꺾인 나라는 이만큼 다시 고르지 않는다.
 pub const SHUN: u64 = 240;
+
+/// 치던 나라를 다시 칠 힘이 모이기를 이만큼 기다린다. 그동안 다른 나라로 옮겨 가지 않는다.
+pub const PATIENCE: u64 = 120;
 
 /// 침공을 받는지 볼 때 돌아보는 시간.
 pub const ALARM_WINDOW: u64 = 48;

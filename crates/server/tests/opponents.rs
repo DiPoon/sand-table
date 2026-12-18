@@ -291,6 +291,64 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
     assert_eq!((verified.last_tick, verified.final_hash), (120, last));
 }
 
+/// 첫 틱 전에 꺼진 방은 대기실로 다시 열리고, 그때 고른 자리는 남지 않는다.
+#[test]
+fn a_server_stopped_before_the_first_tick_opens_in_the_lobby() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = || Some(dir.path().to_path_buf());
+    let mut room = Room::open(config(world("sample"), at())).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    Seats::default().play(&mut room);
+    room.shutdown().unwrap();
+    drop(room);
+    // 목록을 적고 첫 틱의 기록을 남기기 전에 꺼진 것과 같다.
+    std::fs::write(dir.path().join("opponents"), "crimson\n").unwrap();
+    let mut room = Room::open(config(world("sample"), at())).unwrap();
+    assert_eq!(room.info().borrow().phase, Phase::Lobby);
+    let mut b = Person::join(&mut room, 1, "crimson");
+    assert_eq!(b.errors(), []);
+}
+
+/// 상대가 생기기 전의 판이거나 파일이 없어졌으면 아무 나라도 상대가 맡지 않는다.
+#[test]
+fn a_match_without_the_list_of_opponents_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = || Some(dir.path().to_path_buf());
+    let mut room = Room::open(config(world("sample"), at())).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    Seats::default().run(&mut room, 5);
+    room.shutdown().unwrap();
+    drop(room);
+    std::fs::remove_file(dir.path().join("opponents")).unwrap();
+    let mut room = Room::open(config(world("sample"), at())).unwrap();
+    assert_eq!(room.vacant_seats(), []);
+    let mut b = Person::join(&mut room, 1, "crimson");
+    assert_eq!(b.errors(), []);
+}
+
+/// 상대의 스레드가 죽으면 자리를 비워 다시 앉힌다. 거듭 죽으면 비워 두고 판은 이어 간다.
+#[test]
+fn a_seat_that_dies_is_filled_again_up_to_a_limit() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut seated = 0;
+    for _ in 0..30 {
+        if let [(f, _)] = room.vacant_seats()[..] {
+            let (line, news) = mpsc::channel(SEAT_CAPACITY);
+            room.seat(f, line);
+            seated += 1;
+            drop(news);
+        }
+        room.tick().unwrap();
+        room.settle();
+    }
+    assert_eq!(seated, 10);
+    assert!(room.is_running());
+}
+
 /// 새 판의 대기실에는 상대가 없고, 고른 것은 남는다. 시작하면 다시 빈 나라를 맡는다.
 #[test]
 fn a_rematch_seats_opponents_anew() {
@@ -350,6 +408,30 @@ fn a_beaten_opponent_leaves_its_seat() {
     assert_eq!(news.try_recv().unwrap_err(), closed);
     seats.run(&mut room, 3);
     assert_eq!(seats.0.len(), 2, "다시 앉지 않는다");
+}
+
+/// 방은 늦은 상대를 기다리지 않는다. 큐가 다 차도 틱은 가고, 상대는 자리에 남아 다음에 본 것에서 잇는다.
+#[test]
+fn a_slow_opponent_does_not_hold_the_room_up() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    seats.play(&mut room);
+    let unread = u64::try_from(SEAT_CAPACITY).unwrap() + 10;
+    for _ in 0..unread {
+        room.tick().unwrap();
+        room.settle();
+    }
+    assert_eq!(room.state().tick, unread);
+    assert_eq!(room.vacant_seats(), [], "늦었다고 자리를 잃지 않는다");
+    // 밀린 것을 다 본 다음에는 다시 틱마다 새 것을 본다.
+    seats.run(&mut room, 3);
+    let seen = seats.0[0].2.opponent().staff().observed().1;
+    let bodies = room.state().divisions.iter();
+    let led = bodies.filter(|d| d.faction == faction(CRIMSON)).count();
+    assert_eq!(seen.len(), led);
+    assert_eq!(seats.0.len(), 1);
 }
 
 /// 진짜 루프: 상대는 제 스레드에서 돌고, 사람이 나가면 판이 멈추고, 핸들이 사라지면 방도 끝난다.

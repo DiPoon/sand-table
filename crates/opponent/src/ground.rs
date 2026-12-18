@@ -115,6 +115,13 @@ impl<'a> Ground<'a> {
         roads.filter(|road| road.cost.is_some()).map(|road| road.to)
     }
 
+    /// 우리 땅이 그 나라의 땅과 맞닿아 있는가.
+    pub fn borders(&self, nation: FactionId) -> bool {
+        let border = self.pieces.iter().flat_map(|piece| &piece.border);
+        let mut beyond = border.flat_map(|&p| self.neighbors(p));
+        beyond.any(|q| self.owner(q) == Some(nation))
+    }
+
     /// 우리의 사단. 번호 순이다.
     pub fn troops(&self) -> impl Iterator<Item = &'a DivisionView> + '_ {
         let us = self.us;

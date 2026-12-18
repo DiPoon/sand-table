@@ -2,14 +2,15 @@
 //!
 //! **이어진 우리 땅마다 야전군 하나**가 그 땅의 국경 전체를 전선으로 맡는다. 군단 여럿에 저마다 전체
 //! 국경을 맡기면 같은 국경에 겹쳐 서지만, 야전군은 국경을 군단마다 나눈다(operations.md §5.2). 전선은
-//! 땅이 넓어지거나 줄거나 갈라지는 것을 스스로 따라가므로, 여기서는 야전군이 없는 땅에 새로 세우고 한
-//! 땅에 둘이 된 것을 합치기만 한다.
+//! 땅이 넓어지거나 줄거나 갈라지는 것을 스스로 따라가므로(갈라지면 두 조각을 한 야전군이 맡는다), 여기서는
+//! 야전군이 없는 땅에 새로 세우고 한 땅에 둘이 된 것을 합치기만 한다.
 //!
 //! 치러 나가는 군단도 야전군에서 빼지 않는다. 군단이 받은 작전이 야전군의 것보다 먼저이고, 거두면
 //! 저절로 국경으로 돌아온다.
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use sim::{ArmyId, DivisionId, Membership, ProvinceId};
 use staff::{Army, Line, Mission, Order, ProductionList, Staff, Task};
@@ -90,51 +91,117 @@ pub(crate) fn assign(staff: &mut Staff, id: ArmyId, task: Task) -> Option<u64> {
     (press(staff, queue) && press(staff, Order::Start { army: id })).then_some(order_id)
 }
 
-/// 군단이 없는 사단을 군단에 넣고, 너무 큰 군단을 나눈다. 새 군단의 번호는 다음 뷰에 있다. `busy`는 치러
-/// 나가 있는 군단인가다.
+/// 사단을 새로 넣을 수 있는 자리: 비어 있는 군단을 먼저 쓰고, 없으면 새 군단을 만든다. 군단은 사단을 다 잃어도
+/// 남고 아홉까지라, 빈 것을 두고 새로 만들면 자리가 떨어진다.
+struct Slots {
+    empty: Vec<ArmyId>,
+    new: usize,
+}
+
+impl Slots {
+    fn take(&mut self) -> Option<Membership> {
+        if !self.empty.is_empty() {
+            return Some(Membership::Corps(self.empty.remove(0)));
+        }
+        self.new = self.new.checked_sub(1)?;
+        Some(Membership::New)
+    }
+}
+
+/// 사단을 쓸 만한 크기의 군단으로 묶는다. 새 군단의 번호는 다음 뷰에 있다. `busy`는 치러 나가 있는
+/// 군단인가다: 그런 군단은 건드리지 않는다.
+///
+/// - 군단이 없는 사단과, 제 군단의 나머지와 이어지지 않은 땅에 선 사단을 그 땅의 군단에 넣는다. 군단 하나가
+///   두 땅에 걸쳐 있으면 한쪽의 사단은 맡을 자리가 없다.
+/// - 너무 큰 군단은 둘로 나누고, 한 땅의 군단끼리 크기가 많이 다르면 고르게 한다. 군단 하나가 공세의
+///   단위라, 군이 한 군단에 몰려 있으면 보낼 수 있는 만큼을 보낼 수 없다.
 pub(crate) fn enlist(
     ground: &Ground,
     corps: &[Corps],
     staff: &mut Staff,
     busy: impl Fn(ArmyId) -> bool,
 ) {
-    let mut count = corps.len();
+    let idle = || corps.iter().filter(|c| !busy(c.id));
+    let mut slots = Slots {
+        empty: idle()
+            .filter(|c| c.divisions.is_empty())
+            .map(|c| c.id)
+            .collect(),
+        new: Army::MAX_CORPS.saturating_sub(corps.len()),
+    };
     let mut loose: Vec<Vec<DivisionId>> = vec![Vec::new(); ground.pieces.len()];
     for d in ground.troops() {
-        let free = d.own.as_ref().is_some_and(|own| own.army.is_none());
-        if let (true, Some(piece)) = (free, ground.piece_of[d.province.index()]) {
+        let Some(piece) = ground.piece_of[d.province.index()] else {
+            continue;
+        };
+        let own = d.own.as_ref().and_then(|own| own.army);
+        let astray = match own {
+            None => true,
+            Some(id) => corps
+                .iter()
+                .any(|c| c.id == id && !busy(id) && c.piece != Some(piece)),
+        };
+        if astray {
             loose[piece].push(d.id);
         }
     }
-    for (piece, loose) in loose.into_iter().enumerate() {
+    for (piece, loose) in loose.iter().enumerate() {
         let here = corps.iter().filter(|c| c.piece == Some(piece));
         let smallest = here.min_by_key(|c| (c.divisions.len(), c.id));
         for divisions in loose.chunks(tuning::CORPS_SIZE) {
-            let to = match smallest {
-                Some(c) if c.divisions.len() < tuning::CORPS_MOST => Membership::Corps(c.id),
-                _ if count < Army::MAX_CORPS => {
-                    count += 1;
-                    Membership::New
-                }
-                // 군단의 자리가 다 찼다. 가장 작은 군단에 넣는다.
-                _ => match smallest.or(corps.iter().min_by_key(|c| (c.divisions.len(), c.id))) {
-                    Some(c) => Membership::Corps(c.id),
-                    None => continue,
-                },
-            };
-            let divisions = divisions.to_vec();
+            let room = smallest.filter(|c| c.divisions.len() < tuning::CORPS_MOST);
+            let to = room
+                .map(|c| Membership::Corps(c.id))
+                .or_else(|| slots.take())
+                // 자리가 다 찼다. 이 땅의 가장 작은 군단에라도 넣는다.
+                .or(smallest.map(|c| Membership::Corps(c.id)));
+            if let Some(to) = to {
+                let divisions = divisions.to_vec();
+                press(staff, Order::Assign { divisions, to });
+            }
+        }
+    }
+    if loose.iter().any(|l| !l.is_empty()) {
+        return; // 옮긴 것을 다음 뷰에서 보고 나눈다
+    }
+    // 종류가 한쪽에 몰리지 않게 하나 걸러 하나씩 옮긴다.
+    let part = |c: &Corps, count: usize| -> Vec<_> {
+        let every_other = c.divisions.iter().copied().skip(1).step_by(2);
+        every_other.take(count).collect()
+    };
+    let largest = idle().max_by_key(|c| c.divisions.len());
+    if let Some(large) = largest.filter(|c| c.divisions.len() > tuning::CORPS_MOST)
+        && let Some(to) = slots.take()
+    {
+        let divisions = part(large, large.divisions.len() / 2);
+        press(staff, Order::Assign { divisions, to });
+        return;
+    }
+    for piece in 0..ground.pieces.len() {
+        let here = || idle().filter(|c| c.piece == Some(piece));
+        let (Some(large), Some(small)) = (
+            here().max_by_key(|c| (c.divisions.len(), Reverse(c.id))),
+            here().min_by_key(|c| (c.divisions.len(), c.id)),
+        ) else {
+            continue;
+        };
+        let (most, least) = (large.divisions.len(), small.divisions.len());
+        if most > 2 * least + 2 {
+            let divisions = part(large, (most - least) / 2);
+            let to = Membership::Corps(small.id);
             press(staff, Order::Assign { divisions, to });
         }
     }
-    let large = corps
-        .iter()
-        .filter(|c| c.divisions.len() > tuning::CORPS_MOST && !busy(c.id))
-        .max_by_key(|c| c.divisions.len());
-    if let (Some(large), true) = (large, count < Army::MAX_CORPS) {
-        // 종류가 한쪽에 몰리지 않게 하나 걸러 하나씩 옮긴다.
-        let divisions = large.divisions.iter().copied().skip(1).step_by(2).collect();
-        let to = Membership::New;
-        press(staff, Order::Assign { divisions, to });
+}
+
+/// 공세에 쓰지 않는데 제 작전이나 실패를 쥐고 있는 군단을 놓아준다. 그런 군단은 야전군의 전선으로 돌아가지
+/// 않는다: 포위한 땅이 다시 이어져 섬멸이 실패하면 참모는 플레이어의 명령을 기다리며 세워 둔다.
+pub(crate) fn release(staff: &mut Staff, busy: impl Fn(ArmyId) -> bool) {
+    let armies = staff.observed().0.iter();
+    let held = armies.filter(|a| !a.field && a.independent() && !busy(a.id));
+    let held: Vec<_> = held.map(|a| a.id).collect();
+    for army in held {
+        press(staff, Order::Cancel { army });
     }
 }
 
@@ -193,7 +260,7 @@ fn fields_at(ground: &Ground, staff: &Staff, piece: usize) -> Vec<ArmyId> {
     let size = |id| armies.iter().filter(|a| a.parent == Some(id)).count();
     let here = |a: &&Army| a.field && !a.dissolved && covered(ground, a).contains(&piece);
     let mut fields: Vec<_> = armies.iter().filter(here).map(|a| a.id).collect();
-    fields.sort_by_key(|&id| (core::cmp::Reverse(size(id)), id));
+    fields.sort_by_key(|&id| (Reverse(size(id)), id));
     fields
 }
 

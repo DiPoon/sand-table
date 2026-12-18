@@ -37,8 +37,9 @@ pub struct General {
     judged: Option<u64>,
     /// 벌이고 있는 공세. 한 번에 하나다.
     offensive: Option<Offensive>,
-    /// 치고 있는 나라. 지거나 닿지 않게 될 때까지 먼저 고른다.
-    target: Option<FactionId>,
+    /// 치고 있는 나라와, 마지막으로 치던 틱. 그 나라가 지거나, 꺾이거나, 다시 치지 못한 지 오래될 때까지
+    /// 다른 나라를 고르지 않는다.
+    target: Option<(FactionId, u64)>,
     /// 이때까지는 다른 나라를 치지 않는다.
     rest: u64,
     /// 이때까지는 제 땅을 되찾으러 나서지 않는다.
@@ -85,9 +86,10 @@ impl General {
     pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) {
         let due = match self.judged {
             None => true,
+            // 따질 틱을 지났는가로 본다: 늦은 상대는 틱을 건너뛰어 보므로 꼭 그 틱을 보지 못할 수 있다.
             Some(judged) => {
-                let turn = u64::from(self.us.get());
-                judged != view.tick && (view.tick + turn).is_multiple_of(tuning::JUDGE_EVERY)
+                let turn = |tick: u64| (tick + u64::from(self.us.get())) / tuning::JUDGE_EVERY;
+                turn(view.tick) != turn(judged)
             }
         };
         if !due {
@@ -118,6 +120,9 @@ impl General {
             }
         }
         self.campaign(ground, &corps, staff, &before);
+        organize::release(staff, |id| {
+            self.offensive.as_ref().is_some_and(|o| o.uses(id))
+        });
     }
 
     /// 얼마 전에 빼앗긴 제 땅을 적는다. 되찾은 것은 지운다.
@@ -132,6 +137,13 @@ impl General {
                 self.losses.push(Loss { tick, at, by });
             }
         }
+    }
+
+    /// 되찾으러 나선 뒤에 다른 곳을 또 빼앗겼는가.
+    fn lost_elsewhere(&self, offensive: &Offensive) -> bool {
+        let new = |l: &&Loss| l.tick > offensive.planned && !offensive.area.contains(&l.at);
+        offensive.goal == Goal::Home
+            && self.losses.iter().filter(new).count() >= tuning::ALARM_LOSSES
     }
 
     /// 침공을 받고 있는가. 치고 있는 나라가 되치는 것은 얻은 것보다 많이 잃을 때만 센다.
@@ -171,7 +183,10 @@ impl General {
             } else if self.invaded(&offensive, won) {
                 offensive.call_off(staff, |_| true);
                 self.rest = tick + tuning::REST;
-            } else if course == Course::Going {
+            } else if course == Course::Going && !self.lost_elsewhere(&offensive) {
+                if let (Goal::Nation(_), Some((_, last))) = (offensive.goal, &mut self.target) {
+                    *last = tick;
+                }
                 self.offensive = Some(offensive);
                 return;
             } else {
@@ -183,7 +198,7 @@ impl General {
         match plan {
             Some(plan) => {
                 if let Goal::Nation(nation) = plan.goal {
-                    self.target = Some(nation);
+                    self.target = Some((nation, tick));
                 }
                 self.offensive = Offensive::launch(plan, carried, tick, staff);
             }
@@ -206,10 +221,13 @@ impl General {
         if self.policy == Policy::Defend || tick < self.rest {
             return None;
         }
-        if let Some(target) = self.target
-            && let Some(plan) = offensive::against(ground, corps, target)
-        {
-            return Some(plan);
+        if let Some((target, last)) = self.target {
+            if let Some(plan) = offensive::against(ground, corps, target) {
+                return Some(plan);
+            }
+            if tick < last + tuning::PATIENCE && ground.borders(target) {
+                return None;
+            }
         }
         let nations = ground.map.factions;
         let others = (1..nations).map(|step| {
