@@ -169,6 +169,40 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
     assert!(g.a().running);
 }
 
+/// 이슈 #34의 1. 다른 군단이 적의 본토를 가르는 길을 내는 중에 본토를 누르면, 그때 이어져 있는 본토
+/// 전체를 바로 친다. 화면이 칠해 보이는 것도 지금의 통제권에서 구한 이 땅이다(`client/src/area.ts`.
+/// 같은 답인지는 `area.test.ts`가 본다). 길이 난 뒤에는 갈라진 양쪽을 모두 계속 친다.
+#[test]
+fn a_mainland_clicked_while_another_corps_opens_a_way_is_hit_as_it_stands() {
+    let mut w = field(6, 5, &[2]);
+    let b = add_army(&mut w, 0, "B");
+    add_division(&mut w, 0, 14, Some(b));
+    w.unit_types[0].speed = 10;
+    let mut g = Game::new(w);
+    g.step(&[queue(b, 1, occupy(&[15, 16, 17])), start(b)]);
+    g.idle(1);
+    assert!((15..18).all(|at| !g.mine(at)), "길은 아직 나지 않았다");
+
+    let area = |g: &Game| match &g.a().queue[0] {
+        Mission::Mainland { area, .. } => area.clone(),
+        other => panic!("{other:?}"),
+    };
+    let hostile =
+        |g: &Game| -> Vec<ProvinceId> { (0..30).filter(|&at| !g.mine(at)).map(p).collect() };
+    g.launch(&[Task::Destroy(p(5))]);
+    assert_eq!(area(&g), hostile(&g));
+    assert_eq!(area(&g).len(), 15);
+    assert_eq!(g.state.divisions[0].assignment, Assignment::Occupy);
+
+    while !(15..18).all(|at| g.mine(at)) {
+        assert!(g.state.tick < 200, "길이 나지 않는다");
+        g.idle(1);
+        assert_eq!(area(&g), hostile(&g));
+    }
+    let rows: Vec<u32> = area(&g).iter().map(|at| at.0 / 6).collect();
+    assert!(rows.contains(&1) && rows.contains(&3), "{rows:?}");
+}
+
 #[test]
 fn losing_the_last_sweep_cell_cancels_only_that_order() {
     let mut w = field(6, 1, &[]);
