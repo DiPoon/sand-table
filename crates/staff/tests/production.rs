@@ -6,6 +6,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
 use sim::{
     ArmyId, Build, Claimant, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId,
@@ -284,6 +286,62 @@ fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
     game.run(60);
     assert_eq!((game.troops(army), game.works()), (4, &[][..]));
     assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 아군 땅을 누른 전선은 국경 전체라, 군단 셋이 저마다 맡으면 네 칸을 셋이 함께 맡는다.
+#[test]
+fn the_front_line_counts_a_province_that_several_fronts_share_once() {
+    let (mut world, a) = rich(2);
+    let others = ["B", "C"].map(|name| add_army(&mut world, 0, name));
+    for army in others {
+        add_division(&mut world, 0, 3, Some(army));
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    for army in [a, others[0], others[1]] {
+        game.hold_front(army, 0);
+    }
+    game.run(JUDGE_EVERY + 2);
+    let posts = |g: &mut Match| {
+        let divisions = g.staff.divisions().iter();
+        let posts: BTreeSet<_> = divisions.filter_map(|d| d.post).collect();
+        posts
+    };
+    // 따로 세면 2 + 3 + 3이다.
+    let empty = 4 - posts(&mut game).len();
+    assert_eq!(empty, 2);
+    assert_eq!(game.auto(Line::Front).len(), empty);
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!((standing.done, standing.goal), (2, 2));
+    game.run(400);
+    // 네 칸에 모두 서고, 거기서 그친다.
+    assert_eq!(posts(&mut game).len(), 4);
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+    let all = game.state.divisions.iter().filter(|d| d.faction == us());
+    assert_eq!(all.count(), 4 + empty);
+}
+
+/// 겹치지 않는 전선의 칸은 모두 센다.
+#[test]
+fn the_front_line_counts_the_provinces_of_separate_fronts_together() {
+    let (mut world, a) = rich(1);
+    let b = add_army(&mut world, 0, "B");
+    add_division(&mut world, 0, 19, Some(b));
+    let mut lake = world.terrains[0].clone();
+    lake.passable = false;
+    world.terrains.push(lake);
+    // 적의 땅이 위의 한 줄과 아래의 두 줄로 갈라진다.
+    for province in &mut world.provinces[12..16] {
+        province.terrain = sim::TerrainId(1);
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(a, 4);
+    game.hold_front(b, 20);
+    game.run(JUDGE_EVERY + 2);
+    let standing = game.staff.standing(Line::Front);
+    // 위는 한 칸에 사단 하나, 아래는 두 칸에 사단 하나다.
+    assert_eq!((standing.done, standing.goal), (1, 1));
 }
 
 #[test]
