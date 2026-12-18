@@ -150,9 +150,9 @@ describe("Store", () => {
 
   it("puts the corps of the view and the plan of the staff together", () => {
     const queue = [
-      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 2 }], targets: [], territory: [], nations: [2] },
-      { kind: MissionKind.BREACHED, borders: [], targets: [], territory: [], nations: [] },
-      { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [], nations: [] },
+      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 2 }], targets: [], territory: [], nations: [2], everyone: false },
+      { kind: MissionKind.BREACHED, borders: [], targets: [], territory: [], nations: [], everyone: false },
+      { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [], nations: [], everyone: false },
     ];
     const pins = [{ province: 1, corps: 1 }];
     const lastOrderId = 2n ** 64n - 1n;

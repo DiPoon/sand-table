@@ -25,7 +25,7 @@
 //! 1. [`Staff`](`staff.rs`): 밖에서 부르는 함수 모두.
 //! 2. `map.rs`, `division.rs`, `army.rs`, `order.rs`: 지도, 사단, 조직, 계획을 고치는 명령.
 //! 3. `desk.rs`: 참모가 아는 판. 뷰를 따라가고(`observe`) 할 일을 정한다(`decide`).
-//! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. 누른 나라만 맡고, 본토는 공장으로 가른다. `lifecycle.rs`: 작전의 완료와 실패.
+//! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. 누른 칸에서 이어진 땅을 맡고, 본토는 공장으로 가른다. `lifecycle.rs`: 작전의 완료와 실패.
 //! 5. `placement.rs`: 사단에게 자리를 나눈다. `path.rs`: 길 찾기. `costs.rs`: 기억해 두는 이동 비용.
 //! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
 //!
@@ -54,6 +54,6 @@ mod staff;
 pub use army::{Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use map::{Map, Place, Road, Rules, UnitType};
-pub use objectives::{Mission, Task};
+pub use objectives::{Against, Mission, Task};
 pub use order::{MAX_WAYPOINTS, Order, Refusal};
 pub use staff::Staff;

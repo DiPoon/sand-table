@@ -199,8 +199,8 @@ fn advance(a: &mut Army) {
         if !failed && !head.finished() {
             break;
         }
-        // 맡은 나라와의 국경이 없어진 전선과 그 나라의 땅이 남지 않은 섬멸. 다른 나라로 옮겨 가지 않고
-        // 끝났다고 알린다.
+        // 맡은 국경이 없어진 전선과 그 나라의 땅이 남지 않은 섬멸. 다른 땅으로 옮겨 가지 않고 끝났다고
+        // 알린다.
         let ending = match head {
             Mission::Front { .. } => Some(Ending::Front),
             Mission::Pocket { .. } | Mission::Mainland { .. } => Some(Ending::Destroy),
@@ -257,6 +257,7 @@ pub(crate) fn redeploy_corps(armies: &mut [Army], d: &Division) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::objectives::Against;
     use alloc::string::String;
     use alloc::vec;
     use sim::ArmyId;
@@ -268,7 +269,7 @@ mod tests {
         a.push_order(
             1,
             Mission::Front {
-                nations: vec![FactionId::from_index(1)],
+                against: Against::Everyone,
                 edges: Vec::new(),
             },
         );

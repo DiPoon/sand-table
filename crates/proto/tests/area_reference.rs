@@ -42,8 +42,8 @@ fn board(name: &str, world: &World, tasks: &[Task]) -> Vec<(String, Vec<u8>)> {
                         .collect::<Vec<_>>()
                         .join(",");
                     format!(
-                        r#"{{"kind":{},"targets":{:?},"territory":{:?},"borders":[{borders}],"nations":{:?}}}"#,
-                        m.kind, m.targets, m.territory, m.nations
+                        r#"{{"kind":{},"targets":{:?},"territory":{:?},"borders":[{borders}],"nations":{:?},"everyone":{}}}"#,
+                        m.kind, m.targets, m.territory, m.nations, m.everyone
                     )
                 },
             );
@@ -95,13 +95,14 @@ fn files() -> Vec<(String, Vec<u8>)> {
             Task::Occupy(vec![ProvinceId(59), ProvinceId(0), ProvinceId(59)]),
             Task::Front(ProvinceId(0)),
             Task::Front(ProvinceId(9)),
+            Task::Front(ProvinceId(59)),
         ],
     );
     // 나라가 셋인 판(12×6). 왼쪽 넷째 줄까지가 우리, 가운데가 b, 오른쪽이 c다.
     // - 7은 b와 c를 함께 맞댄 우리 칸이다.
     // - 25는 우리 땅에 갇힌 b의 땅이고, 26은 그 옆에 붙은 c의 땅이다.
     // - 48·49는 우리 땅에 갇힌 c의 땅인데 공장이 가장 많아 c의 본토다.
-    // - 61은 c의 본토 옆에 붙은 주인 없는 칸이다.
+    // - 61은 c의 본토 옆에 붙은 주인 없는 칸이고, 62는 그 칸과 맞댄 우리 칸이다.
     let mut world = grid(12, 6, 3, 0);
     let (b, c) = (FactionId::from_index(1), FactionId::from_index(2));
     world.initial_control[7] = Some(us);
@@ -120,10 +121,13 @@ fn files() -> Vec<(String, Vec<u8>)> {
         "nations",
         &world,
         &[
-            Task::Front(ProvinceId(3)),
+            Task::Front(ProvinceId(0)),
             Task::Front(ProvinceId(7)),
-            Task::Front(ProvinceId(51)),
-            Task::Front(ProvinceId(62)),
+            Task::Front(ProvinceId(5)),
+            Task::Front(ProvinceId(10)),
+            Task::Front(ProvinceId(25)),
+            Task::Front(ProvinceId(48)),
+            Task::Front(ProvinceId(61)),
             destroy(5),
             destroy(10),
             destroy(25),

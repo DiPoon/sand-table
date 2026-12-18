@@ -42,7 +42,7 @@ message MoveDivision {
   bool append = 3; // go there after the orders already given, instead of replacing them
 }
 
-// Player input. Front and destroy take one clicked province.
+// Player input. Front and destroy take one clicked province, and from it the land it is connected to.
 enum TaskKind {
   TASK_KIND_UNSPECIFIED = 0;
   TASK_KIND_FRONT = 1;
@@ -149,16 +149,18 @@ message Mission {
   repeated uint32 targets = 2;
   repeated uint32 territory = 3; // sweep
   repeated Border borders = 4; // front
-  // Faction IDs a front or a destroy is about, in order. Empty for an occupation, a sweep and a
-  // failure, and for a front or a destroy of unclaimed land, which is then all it takes.
+  // Faction IDs a front or a destroy is about. Empty for an occupation, a sweep, a failure and a
+  // front with everyone, and for a front or a destroy of unclaimed land, which is then all it takes.
   repeated uint32 nations = 5;
+  // A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
+  bool everyone = 6;
 }
 
 // Why an operation ended on its own.
 enum Ending {
   ENDING_UNSPECIFIED = 0;
-  ENDING_FRONT = 1; // no border with the nations of the front is left
-  ENDING_UNKNOWN = 2; // saved before the plan named nations; with more than two, its target is unknown
+  ENDING_FRONT = 1; // none of the borders of the front is left
+  ENDING_UNKNOWN = 2; // saved under older rules of designation: what it would take now is not what it took
   ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
 }
 

@@ -364,7 +364,8 @@ fn a_lost_province_leaves_other_segments_intact() {
     assert_eq!(front_of(&state, a), [2, 8, 13, 20, 26]);
 }
 
-/// 후방은 전선으로 등록할 수 없다. 지역 점령으로 맡긴 뒤 접경이 되어도 범위가 바뀌지 않는다.
+/// 후방의 칸을 지역 점령으로 맡긴 뒤 접경이 되어도 범위가 바뀌지 않는다. 같은 칸을 전선으로 누르면 이어진
+/// 땅의 국경을 맡는 것과 다르다.
 #[test]
 fn rear_occupation_does_not_turn_into_a_front() {
     let mut world = halves(10, 1);
@@ -372,10 +373,7 @@ fn rear_occupation_does_not_turn_into_a_front() {
     add_division(&mut world, 1, 5, None);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(3);
-    assert_eq!(
-        engine.validate(&state, &front(1, a, 3)),
-        Err(Refusal::InvalidLine)
-    );
+    assert_eq!(engine.validate(&state, &front(1, a, 3)), Ok(()));
     step(
         &mut engine,
         &mut state,
@@ -412,7 +410,10 @@ fn authoritative_validation_precedes_registration() {
     let mut state = engine.initial_state(4);
     let command = front(1, a, 2);
     assert_eq!(engine.validate(&state, &command), Ok(()));
-    state.provinces[2].controller = Some(faction(2));
+    // 그사이 땅이 모두 넘어가, 누른 칸에서 이어진 땅에 우리와의 국경이 없다.
+    for p in &mut state.provinces {
+        p.controller = Some(faction(2));
+    }
     let result = engine.step(
         &mut state,
         &[command, front(1, b, 3), front(1, ArmyId(0), 2)],

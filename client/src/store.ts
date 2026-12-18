@@ -331,7 +331,8 @@ export interface Mission {
   targets: number[];
   territory: number[]; // friendly territory covered by a sweep
   borders: { friendly: number; hostile: number }[];
-  nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land
+  nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land, or everyone's
+  everyone: boolean; // a front along every hostile border of the own land that was clicked
 }
 
 export interface Sector {
@@ -553,6 +554,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
       territory: [...m.territory],
       borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
       nations: [...m.nations],
+      everyone: m.everyone,
     })),
     running: a.running,
     wait: a.wait,
