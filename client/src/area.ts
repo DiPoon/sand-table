@@ -50,12 +50,13 @@ export class Designator {
   private loading = false;
   private asked = -Infinity;
   private load: (() => Promise<Staff>) | null = null;
-  private loaded: () => void = () => {};
+  private changed: () => void = () => {};
+  private down = false;
 
-  /** Starts it. `loaded` is called once it is there. */
-  start(load: () => Promise<Staff>, loaded: () => void) {
+  /** Starts it. `changed` is called once it is there, or did not come. */
+  start(load: () => Promise<Staff>, changed: () => void) {
     this.load = load;
-    this.loaded = loaded;
+    this.changed = changed;
     this.fetch();
   }
 
@@ -72,6 +73,11 @@ export class Designator {
     this.chart();
   }
 
+  /** Whether the last one did not come, or failed, rather than being on its way for the first time. It is asked for again. */
+  get failed(): boolean {
+    return this.down;
+  }
+
   private fetch() {
     if (!this.load || this.loading || performance.now() - this.asked < AGAIN_MS) return;
     this.loading = true;
@@ -80,18 +86,23 @@ export class Designator {
       (staff) => {
         this.loading = false;
         this.use(staff);
-        this.loaded();
+        this.changed();
       },
       (e: unknown) => {
         this.loading = false;
+        this.down = true;
         console.warn("no preview of orders:", e);
+        this.changed();
       },
     );
   }
 
   private chart() {
     this.cells = 0;
-    if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) this.cells = this.size;
+    if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
+      this.cells = this.size;
+      this.down = false;
+    }
   }
 
   /** One that failed may have stopped in the middle of something: another one takes its place. */
@@ -101,6 +112,7 @@ export class Designator {
     } catch (e) {
       console.warn("the preview of orders failed:", e);
       this.staff = null;
+      this.down = true;
       return undefined;
     }
   }

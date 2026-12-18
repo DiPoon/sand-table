@@ -40,6 +40,35 @@ async function cellOf(page: Page, key: string, pick: "factory" | "border") {
   return { id, ...at };
 }
 
+/**
+ * Points at a province of a nation with a tool and clicks: what the pointer showed has to be the
+ * mission in that place of the plan, and the missions around it stay.
+ */
+async function give(page: Page, army: number, [key, tool, pick]: readonly [string, "r" | "f", "factory" | "border"], place = 0) {
+  const before = (await applied(page, army)).queue;
+  const at = await cellOf(page, key, pick);
+  if (await page.evaluate(() => window.sandtable.tool) !== { r: "destroy", f: "front" }[tool]) await page.keyboard.press(tool);
+  await page.mouse.move(at.x + 3, at.y);
+  await page.mouse.move(at.x, at.y);
+  const preview = await shown(page);
+  expect(preview, `${tool} ${key}`).not.toBeNull();
+  await page.mouse.click(at.x, at.y);
+  const after = (await applied(page, army)).queue;
+  expect(after[place], `${tool} ${key}`).toEqual(preview);
+  expect(after.toSpliced(place, 1)).toEqual(before.toSpliced(place, 1));
+  return after;
+}
+
+/** Takes a corps in hand with nothing to do. */
+async function idle(page: Page, digit: string) {
+  await page.keyboard.press("Escape");
+  await page.keyboard.press(digit);
+  await page.keyboard.press("s");
+  const army = await page.evaluate(() => window.sandtable.army);
+  expect((await applied(page, army)).queue).toEqual([]);
+  return army;
+}
+
 test("the preview is what the staff takes on", async ({ page }) => {
   test.setTimeout(240_000);
   await join(page, "alice", "germany");
@@ -49,24 +78,23 @@ test("the preview is what the staff takes on", async ({ page }) => {
   await page.locator(".speed", { hasText: "5" }).click();
 
   await test.step("a click gives what the pointer showed", async () => {
-    await page.keyboard.press("1");
-    const army = await page.evaluate(() => window.sandtable.army);
-    for (const [key, tool, pick] of [
+    for (const what of [
       ["poland", "r", "factory"], ["poland", "f", "border"], ["germany", "f", "factory"], ["germany", "r", "factory"], ["france", "r", "factory"], ["soviet", "r", "factory"],
     ] as const) {
-      const at = await cellOf(page, key, pick);
-      await page.keyboard.press(tool);
-      await page.mouse.move(at.x + 3, at.y);
-      await page.mouse.move(at.x, at.y);
-      const preview = await shown(page);
-      expect(preview, `${tool} ${key}`).not.toBeNull();
-      await page.mouse.click(at.x, at.y);
-      expect((await applied(page, army)).queue, `${tool} ${key}`).toEqual([preview]);
-      await page.keyboard.press("Escape");
-      await page.keyboard.press("1");
-      await page.keyboard.press("s");
-      expect((await applied(page, army)).queue).toEqual([]);
+      expect(await give(page, await idle(page, "1"), what)).toHaveLength(1);
     }
+  });
+
+  await test.step("so does one that goes after another, and one that takes its place", async () => {
+    const army = await idle(page, "1");
+    await give(page, army, ["germany", "f", "factory"]);
+    await give(page, army, ["poland", "r", "factory"], 1);
+    expect(await give(page, army, ["france", "f", "border"], 2)).toHaveLength(3);
+    await page.locator(".queue .edit").nth(1).click();
+    expect(await give(page, army, ["danube", "r", "factory"], 1)).toHaveLength(3);
+    await page.locator(".queue .edit").nth(0).click();
+    expect(await give(page, army, ["poland", "f", "border"], 0)).toHaveLength(3);
+    await idle(page, "1");
   });
 
   await test.step("under a pointer that rests it follows the land as it changes hands", async () => {
@@ -107,11 +135,15 @@ test("the preview is what the staff takes on", async ({ page }) => {
     expect((await shown(page))!.targets).toContain(target.id);
     await page.keyboard.press("Space"); // the pointer stays where it is
     await expect(page.locator(".pause")).toHaveAttribute("data-paused", "false");
-    await run(page, 400, "window.seen_.changes >= 12");
+    // On to the end of the nation: its land goes over to ours at once.
+    expect((await run(page, 1500, "s.status.defeats.length > 0")).ok).toBe(true);
     const seen = await page.evaluate(() => (window as unknown as { seen_: { views: number; changes: number; wrong: string[] } }).seen_);
     expect(seen.changes).toBeGreaterThanOrEqual(12);
     expect(seen.views).toBeGreaterThan(10);
     expect(seen.wrong).toEqual([]);
+    for (const what of [["germany", "f", "factory"], ["germany", "r", "factory"], ["danube", "f", "border"], ["soviet", "r", "border"]] as const) {
+      expect(await give(page, await idle(page, "1"), what)).toHaveLength(1);
+    }
     await page.keyboard.press("Escape");
   });
 
@@ -129,7 +161,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
     await page.mouse.move(at.x + 3, at.y);
     await page.mouse.move(at.x, at.y);
     expect(await shown(page)).toBeNull();
-    await expect(page.locator(".hint")).toHaveText("미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.");
+    await expect(page.locator(".hint")).toHaveText("미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.");
     await page.mouse.click(at.x, at.y);
     const [mission] = (await applied(page, army)).queue;
     expect(mission.targets).toContain(at.id);
@@ -154,7 +186,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
     expect((await applied(page, army)).queue).toEqual([]);
     await page.keyboard.press("r");
     await page.mouse.move(at.x, at.y);
-    await expect(page.locator(".hint")).toHaveText("미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.");
+    await expect(page.locator(".hint")).toHaveText("미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.");
     // Once it is there again the preview shows.
     await page.evaluate(() => {
       const d = window.sandtable.store.designator as unknown as { kept: [unknown, unknown]; load: unknown; asked: number };
