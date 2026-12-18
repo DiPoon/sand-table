@@ -459,24 +459,26 @@ export class ArmyBar {
     const { text, waits } = standing(store, army, plans);
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
+    // Always two lines: another would change the size of the map, and move what lies on it.
     this.summary.replaceChildren();
     const slots = el("strong", "slots", this.summary, S.reserved(Math.max(0, queue.length - 1), max));
     if (queue.length > max) el("span", "full", slots, S.full);
     if (army !== actual) el("span", "pending", slots, S.pending);
-    if (destination !== undefined) {
-      const p = store.static!.provinces[destination];
-      const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
-      el("span", "destination", this.summary, S.standing.gathering + " · " + (p.name || p.key) + rest);
-      if (army.waypoints.length) el("span", "waypoints", this.summary, S.stops(army.waypoints.length, MAX_WAYPOINTS));
-    }
-    if (waits) el("span", "army-wait", this.summary, text);
-    else if (destination === undefined && !queue.length) el("span", "muted", this.summary, S.noTasks);
     const led = directlyLed(store, army, plans);
     if (led.length) {
-      const b = button(this.summary, "directly-led", S.directly(led.length));
+      const b = button(slots, "directly-led", S.directly(led.length));
       b.title = S.directlyHint;
       b.onclick = () => this.actions.pick(led);
     }
+    const line = el("span", "summary-line", this.summary);
+    if (destination !== undefined) {
+      const p = store.static!.provinces[destination];
+      const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
+      el("span", "destination", line, S.standing.gathering + " · " + (p.name || p.key) + rest);
+      if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
+    }
+    if (waits) el("span", "army-wait", line, text);
+    else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);
 
     // Do not rebind a button under the pointer to another order between
     // pointerdown and click, even if the queue length is unchanged.

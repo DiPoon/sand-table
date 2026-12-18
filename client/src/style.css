@@ -2198,6 +2198,20 @@ canvas.map.drawing {
   gap: 0;
 }
 .edit-label,
+.summary-line {
+  min-height: 1.3em;
+}
+.summary-line > * + *::before {
+  content: " · ";
+  color: var(--muted);
+}
+.slots .directly-led {
+  margin: -2px 0;
+  padding: 1px 7px;
+  font-size: 12px;
+  line-height: 1.2;
+  border-radius: 4px;
+}
 .slots .pending {
   padding: 1px 4px;
   color: #bac5cf;

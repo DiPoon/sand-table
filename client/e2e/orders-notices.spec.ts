@@ -122,11 +122,13 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await expect(card(page, two).locator(".army-exec")).toHaveText("전선");
     const front = new Set((await planned(page, two)).queue[0].borders.map((b) => b.friendly));
     expect((await at(two)).every((p) => front.has(p))).toBe(true);
+    const tall = (await page.locator(".armybar").boundingBox())!.height;
     await clickCell(page, berlin, "right");
     await expect.poll(async () => (await planned(page, two)).destination).toBe(berlin);
     expect(await applied(page, two)).toMatchObject({ running: false, queue: [{}] });
     await expect(card(page, two).locator(".army-exec")).toHaveText("모으는 중");
     await expect(page.locator(".task-status").first()).toHaveText("모으는 동안 멈춤");
+    expect((await page.locator(".armybar").boundingBox())!.height).toBe(tall);
     await shot(page, "gathering");
     const there = `!s.army(${two}).destination && s.army(${two}).wait !== 0`;
     expect((await run(page, 400, there)).ok).toBe(true);
@@ -169,6 +171,10 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
 
   await test.step("divisions under direct orders are counted in the panel, and picked from there", async () => {
     const own = await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).slice(0, 2).map((d) => d.id), one);
+    // The bar keeps its height, and the map and the notices on it their places.
+    const height = async () => (await page.locator(".armybar").boundingBox())!.height;
+    await page.keyboard.press("1");
+    const before = await height();
     for (const id of own) {
       await page.evaluate((id) => window.sandtable.selectOnly(id), id);
       await clickCell(page, berlin, "right");
@@ -176,6 +182,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await page.keyboard.press("1");
     const led = page.locator(".directly-led");
     await expect(led).toHaveText("직접 명령 중 2");
+    expect(await height()).toBe(before);
     await shot(page, "direct");
     await led.click();
     expect(await page.evaluate(() => [...window.sandtable.selected].sort((a, b) => a - b))).toEqual(own);
