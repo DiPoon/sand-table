@@ -6,7 +6,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause } from "../src/gen/sandtable/v1/sandtable_pb";
-import { applied, clickCell, join, pause, redrawn, resume, stroke } from "./army-match";
+import { applied, clickCell, join, pause, redrawn, resume, stroke, written } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8108", viewport: { width: 1280, height: 760 } });
 
@@ -21,25 +21,14 @@ const holdings = (page: Page, faction: number) => page.evaluate((faction) => {
   return { land: own.length, factories: own.reduce((n, p) => n + p.factory, 0) };
 }, faction);
 
-/** What one frame writes on the map: names of provinces, and bare numbers. */
-function written(page: Page) {
-  return page.evaluate(() => {
-    const g = window.sandtable as unknown as { store: typeof window.sandtable.store; cam: unknown; hl: unknown; renderer: { draw(...args: unknown[]): void } };
-    const names = new Set(g.store.static!.provinces.map((p) => p.name));
-    const proto = CanvasRenderingContext2D.prototype;
-    const { fillText } = proto;
-    const texts: string[] = [];
-    proto.fillText = function (t: string, x: number, y: number) {
-      texts.push(t);
-      fillText.call(this, t, x, y);
-    };
-    try {
-      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-    } finally {
-      proto.fillText = fillText;
-    }
-    return { names: texts.filter((t) => names.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t)) };
-  });
+/** What one frame writes on the map: names of provinces, and bare numbers that are not of divisions. */
+async function onMap(page: Page) {
+  const known = new Set(await page.evaluate(() => window.sandtable.store.static!.provinces.map((p) => p.name)));
+  const texts = await written(page);
+  return {
+    names: texts.filter(({ text }) => known.has(text)).map(({ text }) => text),
+    numbers: texts.filter(({ text, of }) => of !== "stack" && /^\d+$/.test(text)),
+  };
 }
 
 test("a nation that lost most of its factories surrenders, and its last corner changes hands", async ({ page }) => {
@@ -58,7 +47,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
   const start = { germany: await holdings(page, id.germany), poland: await holdings(page, id.poland) };
 
   await test.step("the whole map names its largest cities and numbers nothing", async () => {
-    const { names, numbers } = await written(page);
+    const { names, numbers } = await onMap(page);
     expect(numbers).toEqual([]);
     for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(names).toContain(city);
     expect(names.length).toBeLessThanOrEqual(12);
@@ -70,7 +59,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
       cam.zoomAt({ x: 640, y: 320 }, 0.01);
       return before;
     });
-    const far = await written(page);
+    const far = await onMap(page);
     for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(far.names).toContain(city);
     const least = await page.evaluate((names) => {
       const { static: st, provinces } = window.sandtable.store;
@@ -123,14 +112,38 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await danube.keyboard.press("g");
     await redrawn(danube);
     await stroke(danube, painted[0], painted[1]);
+    // How far Poland is from that is told all the way, and never that it is there before it is.
+    await page.locator(".standing").click();
+    const line = page.locator('.nations li[data-key="poland"]');
+    await expect(line).toContainText("100%");
+    await page.evaluate(() => {
+      const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+      const list = document.querySelector(".nations ul")!;
+      new MutationObserver(() => {
+        const text = list.querySelector('[data-key="poland"]')?.textContent ?? "";
+        if (text !== seen.at(-1)) seen.push(text);
+      }).observe(list, { childList: true, subtree: true });
+    });
     await resume(page);
     await page.waitForFunction((poland) => window.sandtable.store.status!.defeats.some((d) => d.factionId === poland), id.poland, { timeout: 240_000 });
     await pause(page);
+    await expect(line).toContainText("졌습니다");
+    await expect(page.locator(".standing .value")).toHaveText(/^\d{3}%$/); // Germany's own, with what it took
+    const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+    const shares = seen.flatMap((text) => /(\d+)%항복까지 (\d+)레벨/.exec(text)?.slice(1).map(Number) ?? []);
+    expect(shares.length).toBeGreaterThan(4);
+    for (let i = 0; i < shares.length; i += 2) {
+      expect(shares[i]).toBeGreaterThanOrEqual(20);
+      expect(shares[i + 1]).toBeGreaterThan(0);
+    }
+    await shot(page, "3-nations");
+    await page.locator(".nations-close").click();
     const [fall] = await page.evaluate(() => window.sandtable.store.status!.defeats);
     expect(fall).toMatchObject({ factionId: id.poland, heir: id.germany });
     // As a rule too few factories are left first. The war goes a little differently with each tick an
     // order takes, and the last cities can fall together with the last divisions.
     expect([DefeatCause.OVERRUN, DefeatCause.DESTROYED]).toContain(fall.cause);
+    if (fall.cause === DefeatCause.OVERRUN) expect(shares.at(-2)).toBeLessThan(45);
     why = fall.cause === DefeatCause.OVERRUN ? "생산 시설을 거의 다 잃고 항복했습니다." : "사단과 생산 시설을 모두 잃었습니다.";
     expect(fall.left).toBeGreaterThan(0);
     console.log(`Poland fell at tick ${await page.evaluate(() => window.sandtable.store.tick)} with ${fall.left} of ${start.poland.land} provinces left`);
