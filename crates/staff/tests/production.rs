@@ -471,6 +471,158 @@ fn a_line_held_up_by_a_railway_lets_the_railway_be_widened() {
     assert_eq!(game.auto(Line::Raise)[0].job.sites().0, p(8));
 }
 
+/// 두 줄짜리 땅. 윗줄 양 끝(0, `width - 1`)에 레벨 3 허브가 있고, 0의 것은 가득, 다른 것은 비어 있다.
+/// `rails`에 레벨 1 철도를 놓는다.
+fn detour(width: usize, rails: &[(usize, usize)]) -> Match {
+    let mut world = grid(width, 2, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 0 { 10 } else { 0 };
+        province.hub = if index == 0 || index == width - 1 {
+            3
+        } else {
+            0
+        };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    for &(a, b) in rails {
+        add_rail(&mut world, a.min(b), a.max(b), 1);
+    }
+    let full = world.rules.economy.hub_storage[2];
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = full;
+    game.state.provinces[width - 1].stock = 0;
+    game.look();
+    game
+}
+
+/// 아랫줄로 돌아가는 철도: 0–w–…–(2w-1)–(w-1).
+fn round(width: usize) -> Vec<(usize, usize)> {
+    let mut rails = vec![(0, width)];
+    rails.extend((width..2 * width - 1).map(|a| (a, a + 1)));
+    rails.push((2 * width - 1, width - 1));
+    rails
+}
+
+/// 목록이 막힌 철도를 푸느라 시킨 변과 레벨.
+fn relief(game: &Match) -> Vec<(usize, usize, u8)> {
+    let works = game.auto(Line::Rails).into_iter();
+    let mut edges: Vec<_> = works
+        .map(|w| match w.job {
+            Job::Rail { a, b, level } => (a.index(), b.index(), level),
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    edges.sort_unstable();
+    edges
+}
+
+/// 돌아가는 철도가 막혔고, 질러가는 새 철도가 그것을 모두 넓히는 것보다 싸다.
+#[test]
+fn a_shortcut_is_laid_when_it_costs_less_than_widening() {
+    let mut game = detour(5, &round(5));
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR - 4);
+    assert_eq!(game.works(), [], "not a day yet");
+    game.run(2 * JUDGE_EVERY);
+    assert_eq!(relief(&game), [0, 1, 2, 3].map(|a| (a, a + 1, 1)));
+    let standing = game.staff.standing(Line::Rails);
+    assert_eq!((standing.goal, standing.done), (6, 6));
+    game.until("the shortcut is there", 200, |g| {
+        (0..4).all(|a| g.level(a, a + 1) == 1)
+    });
+    game.run(3);
+    let carried = game.state.rails.iter().find(|r| (r.a, r.b) == (p(3), p(4)));
+    assert!(carried.unwrap().flow > 0, "and it is used");
+    assert_eq!(game.level(5, 6), 1, "the way round is not widened too");
+}
+
+/// 막힌 철도가 가장 짧은 길이면 넓힌다.
+#[test]
+fn the_railway_is_widened_when_no_shortcut_costs_less() {
+    let straight: Vec<_> = (0..4).map(|a| (a, a + 1)).collect();
+    let mut game = detour(5, &straight);
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR + 2 * JUDGE_EVERY);
+    assert_eq!(relief(&game), [0, 1, 2, 3].map(|a| (a, a + 1, 2)));
+}
+
+/// 넓히기와 새로 놓기를 섞은 길이 가장 싸면 그렇게 한다.
+#[test]
+fn a_way_out_may_be_part_shortcut_and_part_widening() {
+    // 0–1–2는 곧게 가고, 2에서 4까지만 아랫줄로 돌아간다.
+    let mut game = detour(5, &[(0, 1), (1, 2), (2, 7), (7, 8), (8, 9), (9, 4)]);
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR + 2 * JUDGE_EVERY);
+    let want = [(0, 1, 2), (1, 2, 2), (2, 3, 1), (3, 4, 1)];
+    assert_eq!(relief(&game), want);
+}
+
+/// 막힌 것이 없으면 질러갈 데가 있어도 놓지 않는다.
+#[test]
+fn no_shortcut_is_laid_where_nothing_is_jammed() {
+    let mut game = detour(5, &round(5));
+    game.state.provinces[4].stock = game.state.provinces[0].stock;
+    game.look();
+    game.turn_on(&[Line::Rails]);
+    game.run(200);
+    let laid = game.state.rails.iter().filter(|r| r.level > 0).count();
+    assert_eq!((game.works(), laid), (&[][..], 6));
+    assert_eq!(game.progress(Line::Rails), Progress::Met);
+}
+
+/// 지름길을 취소하면 그 옆으로 또 놓지도, 돌아가는 철도를 대신 넓히지도 않는다.
+#[test]
+fn a_cancelled_shortcut_is_not_replaced_by_another_way() {
+    let mut game = detour(5, &round(5));
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR + 2 * JUDGE_EVERY);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(works.len(), 4);
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(40);
+    let built = |g: &Match| {
+        g.state
+            .rails
+            .iter()
+            .map(|r| u32::from(r.level))
+            .sum::<u32>()
+    };
+    assert_eq!((game.works(), built(&game)), (&[][..], 6));
+    assert_eq!(game.staff.given_up(Line::Rails), 1);
+    assert_eq!(game.progress(Line::Rails), Progress::GivenUp);
+    game.turn_on(&[]);
+    game.turn_on(&[Line::Rails]);
+    game.run(2);
+    assert_eq!(relief(&game).len(), 4);
+}
+
+/// 허브의 재고가 고르면 견줄 것이 없다. 그때도 막힌 변은 넓힌다.
+#[test]
+fn a_jam_between_hubs_equally_empty_is_still_widened() {
+    let straight: Vec<_> = (0..4).map(|a| (a, a + 1)).collect();
+    let mut game = detour(5, &straight);
+    for hub in [0, 4] {
+        game.state.provinces[hub].stock = 0;
+    }
+    game.look();
+    game.turn_on(&[Line::Rails]);
+    let mut jammed = false;
+    for _ in 0..FULL_FOR + 3 * JUDGE_EVERY {
+        // 닿는 대로 양쪽에서 모두 써 버린다. 0에 모이는 것은 철도가 나르는 것보다 많다.
+        game.state.provinces[0].stock = 200 * PRODUCT;
+        game.state.provinces[4].stock = 0;
+        game.run(1);
+        jammed |= !game.auto(Line::Rails).is_empty();
+    }
+    assert!(jammed);
+}
+
 // ---- 허브 잇기 ----
 
 /// `width`칸 한 줄을 모두 우리 땅으로 하고, 적은 바다 건너에 둔다. `hubs`에 레벨 3 허브를, `rails`에 레벨 1
@@ -1612,6 +1764,37 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
     let (straight, again) = (play(false), play(true));
     assert!(straight.1.len() > 20);
     assert_eq!(straight, again);
+}
+
+/// 철도의 두 줄이 기억하는 것(무엇을 풀고 이으려던 변인지, 취소한 길)도 새로고침을 견딘다.
+#[test]
+fn a_reloaded_staff_remembers_what_its_railways_were_for() {
+    let play = |reload: bool| {
+        let mut game = detour(5, &round(5));
+        game.state.provinces[7].hub = 1; // 떨어진 허브는 아니지만, 아랫줄 가운데도 받는다
+        game.look();
+        game.turn_on(&[Line::Connect, Line::Rails]);
+        for tick in 0..200 {
+            let by_hand = match tick {
+                34 => vec![Basic::CancelWorks {
+                    works: game.works().iter().map(|w| w.id).collect(),
+                }],
+                _ => Vec::new(),
+            };
+            game.step(by_hand);
+            if reload {
+                let saved = game.staff.save();
+                let map = Map::of(game.world());
+                game.staff = Staff::load(map, us(), &saved).unwrap();
+                assert_eq!(game.staff.save(), saved);
+                game.look();
+            }
+        }
+        let skipped = game.staff.given_up(Line::Rails);
+        assert!(skipped > 0);
+        (game.state.clone(), game.log, skipped)
+    };
+    assert_eq!(play(false), play(true));
 }
 
 /// 다른 브라우저로 들어오면 목록이 무엇을 시켰는지 모른다. 그 일들은 직접 시킨 일이 되고, 싸우는 사단의

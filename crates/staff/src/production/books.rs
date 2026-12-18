@@ -91,6 +91,11 @@ impl Books {
         self.stock.len()
     }
 
+    pub(super) fn hubs_of(&self, pool: Pool) -> Vec<ProvinceId> {
+        let own = self.hubs.iter().filter(|h| h.1 == pool);
+        own.map(|h| h.0).collect()
+    }
+
     pub(super) fn pool(&self, p: ProvinceId) -> Option<Pool> {
         self.pools[p.index()]
     }

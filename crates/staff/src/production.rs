@@ -7,7 +7,8 @@
 //! 두 가지를 나눠 두었다. 물류의 계산이 바뀌면 뒤의 것만 갈아 끼운다.
 //!
 //! - **무엇을 어디에 시킬지**: `choose.rs`. 위의 줄부터 재고를 떼어 가며 고른다. 재고를 세는 것은
-//!   `books.rs`고, 떨어진 허브를 이을 길을 고르는 것은 `connect.rs`다.
+//!   `books.rs`고, 떨어진 허브를 이을 길을 고르는 것은 `connect.rs`, 막힌
+//!   철도를 풀 길을 고르는 것은 `jams.rs`다.
 //! - **누가 먼저 받는지**: `supply.rs`. 서버의 "받는 차례"에 줄의 차례를 옮겨 적는다.
 //!
 //! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
@@ -25,6 +26,7 @@ mod books;
 mod choose;
 mod connect;
 mod follow;
+mod jams;
 mod supply;
 
 /// 목록을 다시 따지는 간격(틱). 목록을 고치면 다음 뷰에서 바로 따진다.
@@ -55,7 +57,7 @@ pub enum Line {
     Front,
     /// 허브 잇기: 철도망에서 떨어진 우리 허브를 새 철도로 잇는다.
     Connect,
-    /// 막힌 철도 넓히기.
+    /// 막힌 철도 풀기: 넓히거나 지름길을 놓는다.
     Rails,
     /// 재고 채우기. 찰 때까지 아래의 줄은 생산품을 쓰지 않는다.
     Stock,
@@ -157,7 +159,7 @@ pub struct Standing {
     /// 뷰에 있다.
     pub received: i64,
     /// 채운 것과 목표. 전선 채우기는 (만드는 중인 사단, 빈 칸), 허브 잇기는 (잇는 중, 이을 곳), 막힌
-    /// 철도는 (넓히는 중, 막힌 것), 재고는
+    /// 막힌 철도는 (푸는 중, 막힌 것), 재고는
     /// (재고, 목표 재고), 사단 창설은 (모자라는 군단에 만드는 중인 사단, 모자라는 사단)이다.
     pub done: i64,
     /// 목표. `done`의 설명을 본다.
@@ -325,6 +327,15 @@ pub(crate) struct RefusedLink {
     pub edges: Vec<(ProvinceId, ProvinceId)>,
 }
 
+/// 플레이어가 취소한, 막힌 철도를 푸는 길. 이 허브들로는 더 나르지 않는다. 줄을 껐다 켜면 잊는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefusedRelief {
+    /// 더 받으려던 허브와, 거기로 저절로 가는 허브.
+    pub hubs: Vec<ProvinceId>,
+    /// 취소한 변.
+    pub edges: Vec<(ProvinceId, ProvinceId)>,
+}
+
 /// 한도까지 찬 철도와, 언제부터 차 있었는가.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FullRail {
@@ -355,6 +366,9 @@ pub(crate) struct Production {
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
     pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
     pub refused: Vec<RefusedLink>,
+    /// 막힌 철도를 푸느라 짓고 있는 변마다, 더 받게 될 허브.
+    pub relieving: Vec<((ProvinceId, ProvinceId), ProvinceId)>,
+    pub unrelieved: Vec<RefusedRelief>,
     /// 허브가 적어도 이만큼의 걸음까지는 나눠 준다. 뷰에서 본 가장 큰 값이다: 규칙은 판 안에서 바뀌지 않는다.
     pub steps: usize,
     /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
@@ -380,6 +394,8 @@ impl Production {
             given_up: Vec::new(),
             joining: Vec::new(),
             refused: Vec::new(),
+            relieving: Vec::new(),
+            unrelieved: Vec::new(),
             steps: 0,
             released: Vec::new(),
             full: Vec::new(),
@@ -395,6 +411,9 @@ impl Production {
         self.given_up.retain(|g| !turned_on(g.line()));
         if turned_on(Line::Connect) {
             self.refused.clear();
+        }
+        if turned_on(Line::Rails) {
+            self.unrelieved.clear();
         }
         self.engaged = true;
         self.judged = None;
@@ -445,6 +464,7 @@ impl Production {
     pub(crate) fn given_up(&self, line: Line) -> usize {
         let links = match line {
             Line::Connect => self.refused.len(),
+            Line::Rails => self.unrelieved.len(),
             _ => 0,
         };
         links + self.given_up.iter().filter(|g| g.line() == line).count()

@@ -96,6 +96,12 @@ impl Production {
                 self.refuse(view, (a, b));
                 continue;
             }
+            // 막힌 철도를 푸는 변이면 그 길이 더 나르려던 허브로는 더 나르지 않는다.
+            if let GivenUp::Rail(Line::Rails, a, b) = what
+                && self.refuse_relief(map, view, (a, b))
+            {
+                continue;
+            }
             if !self.given_up.contains(&what) {
                 self.given_up.push(what);
             }
@@ -111,7 +117,7 @@ impl Production {
         let lines: &[Line] = match task {
             Task::Factory { .. } => &[Line::Factories],
             Task::Rail { a, b, .. } if find_rail(view, a, b).is_none_or(|r| r.level == 0) => {
-                &[Line::Connect]
+                &[Line::Connect, Line::Rails]
             }
             Task::Rail { .. } => &[Line::Rails],
             Task::Raise { .. } => &[Line::Front, Line::Raise],

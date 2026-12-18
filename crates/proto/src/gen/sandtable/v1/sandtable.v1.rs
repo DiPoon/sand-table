@@ -1491,7 +1491,7 @@ pub struct ProductionStanding {
     /// below a line without end
     #[prost(bool, tag="2")]
     pub unreached: bool,
-    /// FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being widened, full. STOCK: products held
+    /// FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
     /// and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
     #[prost(int64, tag="3")]
     pub done: i64,
@@ -1610,7 +1610,7 @@ pub enum ProductionKind {
     Manual = 3,
     /// divisions for the empty provinces of the fronts
     Front = 4,
-    /// widen the railways that carry all they can
+    /// bring more past the railways that carry all they can: widen them, or lay a shortcut
     Rails = 5,
     /// fill the hubs; the lines below wait for it
     Stock = 6,
@@ -1744,7 +1744,7 @@ pub enum ProductionProgress {
     Crowded = 8,
     /// all that is left is what the player cancelled
     GivenUp = 9,
-    /// hubs are left to join, and no products reach the way
+    /// there are railways to lay, and no products reach them
     Barren = 10,
 }
 impl ProductionProgress {

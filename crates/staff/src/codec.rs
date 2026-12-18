@@ -23,7 +23,7 @@ use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::production::{
     Asked, AutoWork, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
-    RefusedLink, Stage, Standing, Task as Job, TheirWork,
+    RefusedLink, RefusedRelief, Stage, Standing, Task as Job, TheirWork,
 };
 
 /// 맨 앞의 네 글자.
@@ -635,6 +635,8 @@ fn write_production(e: &mut Encoder, production: &Production) {
         given_up,
         joining,
         refused,
+        relieving,
+        unrelieved,
         steps,
         released,
         full,
@@ -720,6 +722,18 @@ fn write_production(e: &mut Encoder, production: &Production) {
     write_all(e, refused, |e, RefusedLink { sides, edges }| {
         write_all(e, &sides.0, |e, p| e.u32(p.0));
         write_all(e, &sides.1, |e, p| e.u32(p.0));
+        write_all(e, edges, |e, (a, b)| {
+            e.u32(a.0);
+            e.u32(b.0);
+        });
+    });
+    write_all(e, relieving, |e, ((a, b), end)| {
+        for p in [a, b, end] {
+            e.u32(p.0);
+        }
+    });
+    write_all(e, unrelieved, |e, RefusedRelief { hubs, edges }| {
+        write_all(e, hubs, |e, p| e.u32(p.0));
         write_all(e, edges, |e, (a, b)| {
             e.u32(a.0);
             e.u32(b.0);
@@ -841,6 +855,18 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                     read_all(d, 4, |d| read_province(d, map))?,
                     read_all(d, 4, |d| read_province(d, map))?,
                 ),
+                edges: read_all(d, 8, |d| {
+                    Ok((read_province(d, map)?, read_province(d, map)?))
+                })?,
+            })
+        })?,
+        relieving: read_all(d, 12, |d| {
+            let edge = (read_province(d, map)?, read_province(d, map)?);
+            Ok((edge, read_province(d, map)?))
+        })?,
+        unrelieved: read_all(d, 8, |d| {
+            Ok(RefusedRelief {
+                hubs: read_all(d, 4, |d| read_province(d, map))?,
                 edges: read_all(d, 8, |d| {
                     Ok((read_province(d, map)?, read_province(d, map)?))
                 })?,

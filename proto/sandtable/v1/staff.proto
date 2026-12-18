@@ -39,7 +39,7 @@ enum ProductionKind {
   PRODUCTION_KIND_RESTING = 2; // recovery of the others
   PRODUCTION_KIND_MANUAL = 3; // what the player ordered one by one
   PRODUCTION_KIND_FRONT = 4; // divisions for the empty provinces of the fronts
-  PRODUCTION_KIND_RAILS = 5; // widen the railways that carry all they can
+  PRODUCTION_KIND_RAILS = 5; // bring more past the railways that carry all they can: widen them, or lay a shortcut
   PRODUCTION_KIND_STOCK = 6; // fill the hubs; the lines below wait for it
   PRODUCTION_KIND_FACTORIES = 7;
   PRODUCTION_KIND_RAISE = 8; // new divisions, without end unless per_corps is set
@@ -199,13 +199,13 @@ enum ProductionProgress {
   PRODUCTION_PROGRESS_NO_FRONT = 7; // no corps holds a front
   PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
   PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
-  PRODUCTION_PROGRESS_BARREN = 10; // hubs are left to join, and no products reach the way
+  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
 }
 
 message ProductionStanding {
   ProductionProgress progress = 1;
   bool unreached = 2; // below a line without end
-  // FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being widened, full. STOCK: products held
+  // FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
   // and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
   int64 done = 3;
   int64 goal = 4;

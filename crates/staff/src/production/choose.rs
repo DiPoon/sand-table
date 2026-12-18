@@ -6,7 +6,7 @@
 //!
 //! 철도나 허브의 분배 능력에 막혀 다 받지 못하는 일은 생산품이 모자란 것이 아니다. 그런 일은 하루에
 //! 받는 만큼만 떼고, 그 허브의 둘레에는 더 벌이지 않는다. 남는 것은 모아 두지 않고 아래의 줄로 보낸다:
-//! 거기에 막힌 철도를 넓히는 줄이 있다.
+//! 거기에 막힌 철도를 푸는 줄이 있다.
 
 use alloc::collections::BTreeSet;
 use alloc::vec;
@@ -17,10 +17,8 @@ use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId
 use view::View;
 
 use super::books::{Books, Pool, remaining};
-use super::follow::{find_rail, find_work as view_work, put_first};
-use super::{
-    Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, Stage, Standing, Task,
-};
+use super::follow::{find_work as view_work, put_first};
+use super::{Asked, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, Stage, Standing, Task};
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
@@ -56,7 +54,7 @@ pub(super) struct Judgement<'a> {
     jammed: BTreeSet<ProvinceId>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
-    /// 무리마다, 벌여 둔 허브 잇기의 일에 남겨 둘 재고. 생산품이 모이지 않는 무리만 적는다: 다른 일이 먼저
+    /// 무리마다, 벌여 둔 철도의 일에 남겨 둘 재고. 생산품이 모이지 않는 무리만 적는다: 다른 일이 먼저
     /// 쓰면 그 일은 끝나지 못한다.
     pub reserved: Vec<i64>,
     /// 새로 시킨 것.
@@ -278,7 +276,7 @@ impl Production {
         let low = |p: Pool| books.stock[p] < books.storage[p] * self.list.stock / 1000;
         running.any(|w| match self.line_of(w.id) {
             // 여러 무리에서 받을 수 있다. 목표를 넘은 것이 하나라도 있으면 간다([`Judgement::giver`]).
-            Line::Connect => {
+            line if lays_rails(line) => {
                 let pools = books.around(map, view, self.steps, &w.job);
                 !pools.is_empty() && pools.into_iter().all(low)
             }
@@ -332,54 +330,6 @@ impl Production {
                 } else {
                     corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
                 }
-            }
-        }
-        outcome.tell(j, standing);
-    }
-
-    /// 막힌 철도 넓히기: 하루 내내 한도까지 찬 철도를 한 단계씩 넓힌다. 이어진 것은 함께 넓힌다: 한
-    /// 변만 넓히면 남은 변이 그대로 막는다.
-    fn rails(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
-        let mut outcome = Outcome::default();
-        let mut jammed: Vec<(ProvinceId, ProvinceId, u8)> = Vec::new();
-        for full in &self.full {
-            let level = find_rail(j.view, full.a, full.b).map_or(0, |r| r.level);
-            let highest = usize::from(level) >= j.map.economy.rail_cost.len();
-            if j.view.tick < full.since + FULL_FOR || highest {
-                continue;
-            }
-            standing.goal += 1;
-            if j.sites.contains(&(full.a, Some(full.b))) {
-                standing.done += 1;
-            } else if self.gave_up(GivenUp::Rail(Line::Rails, full.a, full.b)) {
-                outcome.given_up = true;
-            } else {
-                jammed.push((full.a, full.b, level));
-            }
-        }
-        let mut lines: Vec<(i64, Vec<Task>)> = chains(jammed)
-            .into_iter()
-            .map(|chain| {
-                let tasks: Vec<Task> = chain
-                    .into_iter()
-                    .map(|(a, b, level)| Task::Rail {
-                        a,
-                        b,
-                        level: level + 1,
-                    })
-                    .take(j.line_room.min(j.room).max(1)) // 긴 것은 나눠서 넓힌다
-                    .collect();
-                (tasks.iter().map(|&t| j.cost(t)).sum(), tasks)
-            })
-            .collect();
-        // 싼 것부터. 값이 같으면 칸 번호 순으로 남는다.
-        lines.sort_by_key(|&(cost, _)| cost);
-        for (cost, tasks) in lines {
-            // 변마다 함께 지으므로, 한 변에 걸리는 동안 들어올 것을 센다.
-            let each = cost / count(tasks.len()).max(1);
-            let ticks = each / j.map.economy.rail_pace;
-            if !outcome.add(j.start(Line::Rails, &tasks, cost, ticks)) {
-                break;
             }
         }
         outcome.tell(j, standing);
@@ -499,10 +449,10 @@ impl Judgement<'_> {
 
     /// 이 줄의 일에 값을 대는 무리.
     ///
-    /// 다른 줄은 허브의 둘레에만 시키므로 가장 가까운 허브의 무리다. 허브 잇기는 빈 허브로도 길을 내므로
-    /// 닿는 무리를 모두 본다: 값을 다 댈 수 있는 것, 없으면 생산품이 모이고 있는 것이다.
+    /// 다른 줄은 허브의 둘레에만 시키므로 가장 가까운 허브의 무리다. 철도를 놓는 두 줄은 빈 허브로도 길을
+    /// 내므로 닿는 무리를 모두 본다: 값을 다 댈 수 있는 것, 없으면 생산품이 모이고 있는 것이다.
     pub(super) fn giver(&self, line: Line, job: &Job, cost: i64) -> Option<Pool> {
-        if line != Line::Connect {
+        if !lays_rails(line) {
             return self.books.pool_of(job);
         }
         let pools = self.reaching(job);
@@ -522,7 +472,7 @@ impl Judgement<'_> {
     }
 
     pub(super) fn reserve(&mut self, line: Line, pool: Pool, cost: i64) {
-        if line == Line::Connect && self.books.income[pool] == 0 {
+        if lays_rails(line) && self.books.income[pool] == 0 {
             self.reserved[pool] += cost;
         }
     }
@@ -600,7 +550,7 @@ impl Judgement<'_> {
     }
 
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
-    /// 모아도 닿지 않고, 막힌 철도는 아래의 줄이 넓힌다.
+    /// 모아도 닿지 않고, 막힌 철도는 아래의 줄이 푼다.
     pub(super) fn save_up(&mut self, pool: Pool) {
         self.dry[pool] |= !self.choked[pool];
     }
@@ -701,6 +651,11 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
+    /// 플레이어가 취소해 건너뛰는 것이 있으면 적는다.
+    pub(super) fn give_up(&mut self, given_up: bool) {
+        self.given_up |= given_up;
+    }
+
     /// 처음 상태. `given_up`이면 플레이어가 취소해 건너뛰는 것이 있다.
     pub(super) fn refused(given_up: bool) -> Self {
         Self {
@@ -924,30 +879,9 @@ fn depth(map: &Map, desk: &Desk) -> Vec<Option<usize>> {
     depth
 }
 
-/// 레벨이 같고 이어진 변을 한 줄로 묶는다.
-fn chains(edges: Vec<(ProvinceId, ProvinceId, u8)>) -> Vec<Vec<(ProvinceId, ProvinceId, u8)>> {
-    let mut chains: Vec<Vec<(ProvinceId, ProvinceId, u8)>> = Vec::new();
-    for edge in edges {
-        let touches = |chain: &Vec<(ProvinceId, ProvinceId, u8)>| {
-            chain.iter().any(|&(a, b, level)| {
-                level == edge.2 && [a, b].iter().any(|&p| p == edge.0 || p == edge.1)
-            })
-        };
-        // 이 변이 여러 줄을 이으면 하나로 합친다.
-        let mut joined = Vec::new();
-        let mut apart = Vec::new();
-        for chain in chains {
-            if touches(&chain) {
-                joined.extend(chain);
-            } else {
-                apart.push(chain);
-            }
-        }
-        joined.push(edge);
-        apart.push(joined);
-        chains = apart;
-    }
-    chains
+/// 철도를 놓는 줄인가.
+fn lays_rails(line: Line) -> bool {
+    matches!(line, Line::Connect | Line::Rails)
 }
 
 pub(super) fn job(task: Task) -> Job {

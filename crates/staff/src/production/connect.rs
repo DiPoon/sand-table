@@ -43,7 +43,7 @@ impl Production {
         let mut outcome = Outcome::refused(refused);
         for link in links {
             let hubs = link.hubs;
-            let (tried, laid) = j.lay(link);
+            let (tried, laid) = j.lay(Line::Connect, j.richer_first(link));
             let laid = laid.into_iter().map(|edge| (edge, hubs));
             self.joining.extend(laid);
             if !outcome.add(tried.map(Raised::from)) {
@@ -280,35 +280,44 @@ impl Production {
 }
 
 impl Judgement<'_> {
-    /// 길 하나를 놓는다. 재고가 넉넉한 쪽에서 시작해, 한 번에 벌일 수 있는 만큼씩 이어 간다. 나머지는 거기까지
-    /// 이은 다음에 잇는다. 새로 놓은 변도 함께 돌려준다.
+    /// 이을 변을 재고가 넉넉한 쪽부터 늘어놓는다.
+    fn richer_first(&self, link: Link) -> Vec<Task> {
+        let task = |(a, b): (ProvinceId, ProvinceId)| Task::Rail {
+            a: a.min(b),
+            b: a.max(b),
+            level: 1,
+        };
+        let mut tasks: Vec<Task> = link.edges.into_iter().map(task).collect();
+        let stock = |p: ProvinceId| self.books.pool(p).map(|pool| self.books.stock[pool]);
+        if stock(link.hubs.1) > stock(link.hubs.0) {
+            tasks.reverse();
+        }
+        tasks
+    }
+
+    /// 길 하나를 놓거나 넓힌다. `tasks`의 앞에서부터 한 번에 벌일 수 있는 만큼씩 이어 간다. 나머지는 그것이
+    /// 끝난 다음에 다시 따진다. 새로 시킨 변도 함께 돌려준다.
     ///
     /// 변마다 값을 대는 무리가 다를 수 있다. 길의 모든 변에 댈 수 있는 무리가 있어야 시작한다: 없으면 짓다 만
     /// 채 자리만 차지한다.
     ///
     /// 생산품이 모이지 않는 허브만 닿는 변이 있으면 그것부터 놓는다. 서버는 다른 변에도 그 허브의 재고를 쓸 수
     /// 있으므로, 함께 놓으면 그 변이 끝나기 전에 바닥난다.
-    fn lay(&mut self, link: Link) -> (Option<Try>, Vec<(ProvinceId, ProvinceId)>) {
+    pub(super) fn lay(
+        &mut self,
+        line: Line,
+        mut tasks: Vec<Task>,
+    ) -> (Option<Try>, Vec<(ProvinceId, ProvinceId)>) {
         let nothing = |tried| (Some(tried), Vec::new());
-        let task = |(a, b): (ProvinceId, ProvinceId)| Task::Rail {
-            a: a.min(b),
-            b: a.max(b),
-            level: 1,
-        };
         // 앞의 길과 함께 쓰는 변은 이미 시켰다.
-        let mut tasks: Vec<Task> = link.edges.into_iter().map(task).collect();
         tasks.retain(|&t| !self.sites.contains(&site(t)));
         let whole: i64 = tasks.iter().map(|&t| self.cost(t)).sum();
         let mut paid: Vec<(Task, Pool)> = Vec::new();
         for task in tasks {
-            let Some(pool) = self.giver(Line::Connect, &job(task), whole) else {
+            let Some(pool) = self.giver(line, &job(task), whole) else {
                 return nothing(Try::Barren);
             };
             paid.push((task, pool));
-        }
-        let stock = |p: ProvinceId| self.books.pool(p).map(|pool| self.books.stock[pool]);
-        if stock(link.hubs.1) > stock(link.hubs.0) {
-            paid.reverse();
         }
         let first = self.safe_first(&paid);
         if first.is_empty() && !paid.is_empty() {
@@ -334,8 +343,9 @@ impl Judgement<'_> {
         if now == 0 && !paid.is_empty() {
             return (None, Vec::new());
         }
-        let economy = &self.map.economy;
-        let ticks = economy.rail_cost.first().copied().unwrap_or(0) / economy.rail_pace;
+        // 변마다 함께 지으므로, 한 변에 걸리는 동안 들어올 것을 센다.
+        let longest = first.iter().map(|&(task, _)| self.cost(task)).max();
+        let ticks = longest.unwrap_or(0) / self.map.economy.rail_pace;
         let short = shares
             .iter()
             .find(|&(&pool, &(_, cost))| cost > 0 && !self.affords(pool, cost, ticks));
@@ -346,8 +356,8 @@ impl Judgement<'_> {
         }
         let mut laid = Vec::new();
         for &(task, pool) in &first[..now] {
-            self.reserve(Line::Connect, pool, self.cost(task));
-            self.begin(Line::Connect, task, pool);
+            self.reserve(line, pool, self.cost(task));
+            self.begin(line, task, pool);
             if let (a, Some(b)) = site(task) {
                 laid.push((a, b));
             }

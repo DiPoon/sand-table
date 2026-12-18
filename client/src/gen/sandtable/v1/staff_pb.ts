@@ -734,7 +734,7 @@ export type ProductionStanding = Message<"sandtable.v1.ProductionStanding"> & {
   unreached: boolean;
 
   /**
-   * FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being widened, full. STOCK: products held
+   * FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
    * and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
    *
    * @generated from field: int64 done = 3;
@@ -1051,7 +1051,7 @@ export enum ProductionKind {
   FRONT = 4,
 
   /**
-   * widen the railways that carry all they can
+   * bring more past the railways that carry all they can: widen them, or lay a shortcut
    *
    * @generated from enum value: PRODUCTION_KIND_RAILS = 5;
    */
@@ -1229,7 +1229,7 @@ export enum ProductionProgress {
   GIVEN_UP = 9,
 
   /**
-   * hubs are left to join, and no products reach the way
+   * there are railways to lay, and no products reach them
    *
    * @generated from enum value: PRODUCTION_PROGRESS_BARREN = 10;
    */
