@@ -135,6 +135,9 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await queue(page, target);
   await expect.poll(waiting).toEqual([[target, true]]);
   await page.keyboard.press("s");
+  // From here the division fights on an order of the player's own, and says so.
+  await expect(page.locator(".toast", { hasText: "쌓은 이동을 거뒀습니다" })).toBeVisible();
+  await expect(page.locator(".toast", { hasText: "군단의 작전으로 싸우는 중" })).toHaveCount(0);
   await expect.poll(waiting).toEqual([[target, true], [next, true]]);
   await resume(page);
   await ticks(2);

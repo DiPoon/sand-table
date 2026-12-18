@@ -821,7 +821,7 @@ export class Game {
       const ordered = [...this.pending.values()].some((m) => m.division === id);
       const sentByArmy = fighting && d.post >= 0;
       if (sentByArmy) {
-        this.toasts.show(S.armySentIt(d.name));
+        this.toasts.show(ordered ? S.queueTakenBack(d.name) : S.armySentIt(d.name));
         if (!ordered) continue;
       }
       const out = fighting && !sentByArmy ? this.store.wayOut(d) : d.province;
