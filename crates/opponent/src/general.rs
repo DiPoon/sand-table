@@ -125,6 +125,11 @@ impl General {
         });
     }
 
+    /// 빼앗기고 있어 `target`을 치러 나서지 못하는가. 거두는 문턱보다 낮다([`tuning::CALM`]).
+    fn unsafe_to_strike(&self, target: FactionId) -> bool {
+        self.pressed(target, 0, tuning::CALM)
+    }
+
     /// 얼마 전에 빼앗긴 제 땅을 적는다. 되찾은 것은 지운다.
     fn note_losses(&mut self, ground: &Ground, before: &[Option<FactionId>]) {
         let tick = ground.view.tick;
@@ -151,15 +156,14 @@ impl General {
         let Goal::Nation(target) = offensive.goal else {
             return false;
         };
-        self.pressed(target, won)
+        self.pressed(target, won, tuning::ALARM_LOSSES)
     }
 
-    /// `target`을 치기에는 제 땅을 너무 빼앗기고 있는가. `won`은 그 나라에게서 얻은 칸이다. 공세를 고를 때와
-    /// 거둘 때 같은 것을 묻는다: 다르면 걸자마자 거둘 공세를 되풀이해 건다.
-    fn pressed(&self, target: FactionId, won: usize) -> bool {
+    /// `target`을 치기에는 제 땅을 너무(`limit`칸) 빼앗기고 있는가. `won`은 그 나라에게서 얻은 칸이다.
+    fn pressed(&self, target: FactionId, won: usize, limit: usize) -> bool {
         let by_target = self.losses.iter().filter(|l| l.by == Some(target)).count();
         let by_others = self.losses.len() - by_target;
-        by_others >= tuning::ALARM_LOSSES || (by_target >= tuning::ALARM_LOSSES && by_target > won)
+        by_others >= limit || (by_target >= limit && by_target > won)
     }
 
     /// 공세를 거두거나, 잇거나, 새로 벌인다.
@@ -242,7 +246,7 @@ impl General {
             return None;
         }
         if let Some((target, last)) = self.target {
-            if self.pressed(target, 0) {
+            if self.unsafe_to_strike(target) {
                 return None;
             }
             if let Some(plan) = offensive::against(ground, corps, target) {
@@ -259,7 +263,7 @@ impl General {
         });
         others
             .filter(|&n| !self.shunned.iter().any(|&(shunned, _)| shunned == n))
-            .filter(|&n| !self.pressed(n, 0))
+            .filter(|&n| !self.unsafe_to_strike(n))
             .filter_map(|nation| offensive::against(ground, corps, nation))
             .reduce(|a, b| if b.worth > a.worth { b } else { a })
     }

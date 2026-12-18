@@ -939,6 +939,11 @@ fn seize(
     let cells: Vec<_> = (0..6)
         .flat_map(|y| columns.clone().map(move |x| y * 15 + x))
         .collect();
+    seize_cells(game, &cells, to, guards);
+    cells
+}
+
+fn seize_cells(game: &mut Match, cells: &[usize], to: usize, guards: usize) {
     let template = game.state.divisions[0].clone();
     for d in &mut game.state.divisions {
         if cells.contains(&d.location.index()) {
@@ -948,7 +953,7 @@ fn seize(
             d.entry = None;
         }
     }
-    game.give(&cells, to);
+    game.give(cells, to);
     for i in 0..cells.len() * guards {
         let mut d = template.clone();
         let next = game.state.divisions.iter().map(|d| d.id.0).max().unwrap() + 1;
@@ -962,7 +967,6 @@ fn seize(
         (d.strength, d.org) = (10_000, 1000);
         game.state.divisions.push(d);
     }
-    cells
 }
 
 /// 되찾으러 나선 뒤에 더 넓은 곳을 또 빼앗기면 그쪽으로 돌린다.
@@ -1139,4 +1143,25 @@ fn a_nation_losing_land_it_cannot_retake_starts_no_offensive() {
     }
     // 더 빼앗기지 않으면 다시 나선다.
     game.until_offensive(1, 3 * tuning::JUDGE_EVERY);
+}
+
+/// 조금씩 계속 밀리는 나라도 그렇다: 거두는 문턱 바로 아래에서 공세를 걸고 다음에 거두기를 되풀이하지
+/// 않는다.
+#[test]
+fn a_nation_pushed_back_cell_by_cell_does_not_start_and_stop() {
+    let mut game = Match::new(strips([0, 24, 0]), &[None, ATTACK, None]);
+    game.run(20);
+    let mut launched = 0;
+    for step in 0..12 {
+        // 열여덟 틱에 한 칸씩이면 돌아보는 이틀 안에 두 칸과 세 칸을 오간다. 강한 적이 서쪽에서 들어온다.
+        let p = step % 6 * 15 + 5 + step / 6;
+        seize_cells(&mut game, &[p], 0, 3);
+        for _ in 0..18 {
+            let before = game.offensive(1).is_some();
+            game.tick();
+            let now = game.offensive(1).map(|o| o.goal);
+            launched += usize::from(!before && matches!(now, Some(Goal::Nation(_))));
+        }
+    }
+    assert_eq!(launched, 0);
 }

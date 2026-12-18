@@ -65,6 +65,9 @@ pub const PATIENCE: u64 = 120;
 pub const ALARM_WINDOW: u64 = 48;
 /// 그동안 제 땅을 이만큼 잃었으면 침공을 받는 것이다.
 pub const ALARM_LOSSES: usize = 3;
+/// 그동안 이만큼 잃었으면 다른 나라를 치러 나서지 않는다. 위와 같으면, 조금씩 밀리는 나라가 문턱 바로 아래에서
+/// 공세를 걸고 한 칸을 더 잃자마자 거두기를 되풀이한다.
+pub const CALM: usize = 2;
 
 /// 자동 생산 목록을 다시 정하는 간격.
 pub const LIST_EVERY: u64 = 240;
