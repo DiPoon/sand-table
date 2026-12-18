@@ -13,7 +13,7 @@ export interface MatchInfo {
   id: string;
   phase: "LOBBY" | "RUNNING" | "ENDED" | string;
   tick: number;
-  factions: { key: string; name: string; taken: boolean; player?: string }[];
+  factions: { key: string; name: string; taken: boolean; player?: string; opponent?: boolean }[];
 }
 
 export async function fetchMatch(id: string, signal?: AbortSignal): Promise<MatchInfo> {
@@ -195,7 +195,7 @@ export class JoinScreen {
       const { button, state } = this.buttons[i];
       button.disabled = f.taken;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.taken ? S.takenBy(f.player || "?") : S.free;
+      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : S.free;
     });
     this.highlight();
     if (this.mapOf !== keys && !this.loading) void this.loadMap(keys);

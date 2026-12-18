@@ -57,7 +57,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: The crates of the browser build for it
         if: matrix.os == 'ubuntu-24.04'
-        run: cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown --locked
+        run: cargo build -p sim -p view -p staff -p opponent -p staff-client --target wasm32-unknown-unknown --locked
       # The day the rules change, `make reference` writes testdata/reference
       # again. Writing it now must change nothing, and leave no new file.
       - name: Writing testdata/reference again changes nothing

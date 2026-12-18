@@ -262,7 +262,11 @@ export class Game {
     this.setMode("political");
     this.toasts = new Toasts(wrap);
     this.nations = new Nations(wrap, () => this.showNations(false));
-    this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
+    this.lobby = new Lobby(
+      wrap,
+      () => this.session.send({ case: "startMatch", value: {} }),
+      (fill) => this.session.send({ case: "setOpponents", value: { fill } }),
+    );
     this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());

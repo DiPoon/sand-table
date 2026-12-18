@@ -479,6 +479,10 @@ export interface Status {
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
+  /** In the lobby: opponents take the factions nobody holds at the start. */
+  fillWithOpponents: boolean;
+  /** Factions an opponent leads, once the match has started. Never in `players`. */
+  opponents: number[];
   /** Factions out of the match. */
   defeats: Defeat[];
   /** Only once the match has ended. */
@@ -651,6 +655,8 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
+    fillWithOpponents: s.fillWithOpponents,
+    opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,

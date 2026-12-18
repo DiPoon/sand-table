@@ -1,0 +1,20 @@
+[package]
+name = "opponent"
+description = "상대: 사람이 없는 나라의 자리에 앉아, 뷰를 보고 방침에 따라 참모에게 지시한다"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { workspace = true }
+view = { workspace = true }
+staff = { workspace = true }
+
+[dev-dependencies]
+sim = { workspace = true, features = ["testkit"] }
+data = { workspace = true }
+
+[lints]
+workspace = true

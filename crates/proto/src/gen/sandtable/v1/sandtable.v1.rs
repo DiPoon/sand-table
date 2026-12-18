@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -23,6 +23,8 @@ pub mod client_message {
         SetSpeed(super::SetSpeed),
         #[prost(message, tag="6")]
         Rematch(super::Rematch),
+        #[prost(message, tag="7")]
+        SetOpponents(super::SetOpponents),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -210,6 +212,13 @@ pub struct SetSpeed {
 /// Everybody gets a new Welcome and Snapshot on the same connection.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Rematch {
+}
+/// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
+/// The host, in the lobby.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetOpponents {
+    #[prost(bool, tag="1")]
+    pub fill: bool,
 }
 // ---- Server to client ----
 
@@ -738,6 +747,12 @@ pub struct MatchStatus {
     /// only once it has ended
     #[prost(message, optional, tag="8")]
     pub result: ::core::option::Option<MatchResult>,
+    /// in the lobby: the start gives the factions nobody holds to opponents
+    #[prost(bool, tag="9")]
+    pub fill_with_opponents: bool,
+    /// factions led by an opponent, in order; never in players
+    #[prost(uint32, repeated, tag="10")]
+    pub opponents: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {

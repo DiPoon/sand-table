@@ -24,6 +24,9 @@ const KEEP_SNAPSHOTS: usize = 3;
 /// 판의 이름을 적어 두는 파일.
 const KEY_FILE: &str = "match.key";
 
+/// 상대가 맡은 진영의 키를 한 줄에 하나씩 적어 두는 파일.
+const OPPONENTS_FILE: &str = "opponents";
+
 /// 방을 열지 못한 이유.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -256,6 +259,27 @@ impl Storage {
             .map_err(io(&path))?;
         sync_dir(&self.dir)?;
         Ok(fresh)
+    }
+
+    /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전과, 상대가 맡던 나라를 비워 둘 때 부른다: 서버를 껐다 켰을 때 사람의 나라와
+    /// 가리는 데 쓴다. 판의 상태와 리플레이에는 쓰지 않는다.
+    pub fn save_opponents(&self, keys: &[&str]) -> Result<(), PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
+        let mut file = File::create(&path).map_err(io(&path))?;
+        file.write_all(lines.as_bytes()).map_err(io(&path))?;
+        file.sync_all().map_err(io(&path))?;
+        sync_dir(&self.dir)
+    }
+
+    /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.
+    pub fn opponents(&self) -> Result<Vec<String>, PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        if !exists(&path)? {
+            return Ok(Vec::new());
+        }
+        let lines = std::fs::read_to_string(&path).map_err(io(&path))?;
+        Ok(lines.lines().map(str::to_owned).collect())
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

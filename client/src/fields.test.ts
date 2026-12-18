@@ -212,6 +212,9 @@ describe("the check of the fields", () => {
       ...[0, 1].flatMap((i) => ["factionId", "cause", "heir", "left"].map((f) => `Welcome.status.defeats[${i}].${f}`)),
       "Welcome.status.result.winner",
       ...[0, 1].flatMap((i) => ["factionId", "gathered", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
+      "Welcome.status.fillWithOpponents",
+      "Welcome.status.opponents[0]",
+      "Welcome.status.opponents[1]",
       "Welcome.matchKey",
     ]);
   });

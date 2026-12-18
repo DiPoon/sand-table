@@ -1,0 +1,270 @@
+//! 방침: 무엇을 기억하고, 언제 무엇을 따지는가.
+
+use alloc::vec::Vec;
+
+use sim::{FactionId, ProvinceId};
+use staff::{Map, Order, Staff};
+use view::View;
+
+use crate::ground::Ground;
+use crate::offensive::{self, Course, Goal, Offensive, Plan};
+use crate::organize::{self, Corps};
+use crate::tuning;
+use crate::{Policy, Start};
+
+/// 빼앗긴 제 땅 한 칸.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Loss {
+    tick: u64,
+    at: ProvinceId,
+    by: Option<FactionId>,
+}
+
+/// 나라 하나의 방침과 기억. 참모에게 지시만 하고, 서버로는 아무것도 보내지 않는다.
+///
+/// 저장하지 않는다. 서버를 껐다 켜면 그때의 상황에서 다시 시작한다: 국경을 다시 세우고, 하던 공세는 잊는다.
+#[derive(Debug, Clone)]
+pub struct General {
+    us: FactionId,
+    policy: Policy,
+    /// 판을 시작할 때 칸마다 우리 땅이었는가.
+    home: Vec<bool>,
+    /// 그때 우리 생산 시설의 레벨을 더한 것.
+    home_factories: i64,
+    /// 지난번에 따질 때의 통제권.
+    control: Vec<Option<FactionId>>,
+    /// 지난번에 따진 틱.
+    judged: Option<u64>,
+    /// 벌이고 있는 공세. 한 번에 하나다.
+    offensive: Option<Offensive>,
+    /// 치고 있는 나라와, 마지막으로 치던 틱. 그 나라가 지거나, 꺾이거나, 다시 치지 못한 지 오래될 때까지
+    /// 다른 나라를 고르지 않는다.
+    target: Option<(FactionId, u64)>,
+    /// 이때까지는 다른 나라를 치지 않는다.
+    rest: u64,
+    /// 이때까지는 제 땅을 되찾으러 나서지 않는다.
+    home_rest: u64,
+    /// 꺾인 나라와, 다시 고를 수 있는 틱.
+    shunned: Vec<(FactionId, u64)>,
+    /// 얼마 전에 빼앗긴 제 땅.
+    losses: Vec<Loss>,
+    /// 자동 생산 목록을 다시 정할 틱.
+    list_due: u64,
+}
+
+impl General {
+    /// 새로 앉는다.
+    pub fn new(us: FactionId, policy: Policy, start: &Start) -> Self {
+        let home: Vec<_> = start.owners.iter().map(|&o| o == Some(us)).collect();
+        let factories = start.factories.iter().zip(&home);
+        Self {
+            us,
+            policy,
+            home_factories: factories
+                .filter(|&(_, &home)| home)
+                .map(|(&level, _)| i64::from(level))
+                .sum(),
+            home,
+            control: Vec::new(),
+            judged: None,
+            offensive: None,
+            target: None,
+            rest: 0,
+            home_rest: 0,
+            shunned: Vec::new(),
+            losses: Vec::new(),
+            list_due: 0,
+        }
+    }
+
+    /// 벌이고 있는 공세.
+    pub fn offensive(&self) -> Option<&Offensive> {
+        self.offensive.as_ref()
+    }
+
+    /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않는다.
+    pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) {
+        let due = match self.judged {
+            None => true,
+            // 따질 틱을 지났는가로 본다: 늦은 상대는 틱을 건너뛰어 보므로 꼭 그 틱을 보지 못할 수 있다.
+            Some(judged) => {
+                let turn = |tick: u64| (tick + u64::from(self.us.get())) / tuning::JUDGE_EVERY;
+                turn(view.tick) != turn(judged)
+            }
+        };
+        if !due {
+            return;
+        }
+        if self.judged.is_none() {
+            self.rest = view.tick + tuning::SETTLE;
+        }
+        self.judged = Some(view.tick);
+        self.judge(&Ground::new(map, view, self.us), staff);
+    }
+
+    fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
+        let control: Vec<_> = ground.view.provinces.iter().map(|p| p.controller).collect();
+        let before = core::mem::replace(&mut self.control, control);
+        self.note_losses(ground, &before);
+
+        let mut corps = organize::corps(ground);
+        organize::enlist(ground, &mut corps, staff, |id| {
+            self.offensive.as_ref().is_some_and(|o| o.uses(id))
+        });
+        organize::hold_borders(ground, &corps, staff);
+        if ground.view.tick >= self.list_due {
+            self.list_due = ground.view.tick + tuning::LIST_EVERY;
+            let list = organize::production(ground, staff, self.home_factories);
+            if *staff.production() != list {
+                organize::press(staff, Order::SetProduction(list));
+            }
+        }
+        self.campaign(ground, &corps, staff, &before);
+        organize::release(staff, |id| {
+            self.offensive.as_ref().is_some_and(|o| o.uses(id))
+        });
+    }
+
+    /// 빼앗기고 있어 `target`을 치러 나서지 못하는가. 거두는 문턱보다 낮다([`tuning::CALM`]).
+    fn unsafe_to_strike(&self, target: FactionId) -> bool {
+        self.pressed(target, 0, tuning::CALM)
+    }
+
+    /// 얼마 전에 빼앗긴 제 땅을 적는다. 되찾은 것은 지운다.
+    fn note_losses(&mut self, ground: &Ground, before: &[Option<FactionId>]) {
+        let tick = ground.view.tick;
+        self.losses
+            .retain(|l| tick < l.tick + tuning::ALARM_WINDOW && !ground.ours(l.at));
+        for (index, &owner) in before.iter().enumerate() {
+            let at = ProvinceId::from_index(index);
+            if owner == Some(self.us) && self.home[index] && !ground.ours(at) {
+                let by = ground.owner(at);
+                self.losses.push(Loss { tick, at, by });
+            }
+        }
+    }
+
+    /// 되찾으러 나선 뒤에 다른 곳을 또 빼앗겼는가.
+    fn lost_elsewhere(&self, offensive: &Offensive) -> bool {
+        let new = |l: &&Loss| l.tick > offensive.planned && !offensive.area.contains(&l.at);
+        offensive.goal == Goal::Home
+            && self.losses.iter().filter(new).count() >= tuning::ALARM_LOSSES
+    }
+
+    /// 침공을 받고 있는가. 치고 있는 나라가 되치는 것은 얻은 것보다 많이 잃을 때만 센다.
+    fn invaded(&self, offensive: &Offensive, won: usize) -> bool {
+        let Goal::Nation(target) = offensive.goal else {
+            return false;
+        };
+        self.pressed(target, won, tuning::ALARM_LOSSES)
+    }
+
+    /// `target`을 치기에는 제 땅을 너무(`limit`칸) 빼앗기고 있는가. `won`은 그 나라에게서 얻은 칸이다.
+    fn pressed(&self, target: FactionId, won: usize, limit: usize) -> bool {
+        let by_target = self.losses.iter().filter(|l| l.by == Some(target)).count();
+        let by_others = self.losses.len() - by_target;
+        by_others >= limit || (by_target >= limit && by_target > won)
+    }
+
+    /// 공세를 거두거나, 잇거나, 새로 벌인다.
+    fn campaign(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        before: &[Option<FactionId>],
+    ) {
+        let tick = ground.view.tick;
+        let was_ours = |p: ProvinceId| before.get(p.index()) == Some(&Some(self.us));
+        let mut carried = None;
+        if let Some(mut offensive) = self.offensive.take() {
+            let course = offensive.course(ground, staff, |p| ground.ours(p) && !was_ours(p));
+            let won = offensive.area.iter().filter(|&&p| ground.ours(p)).count();
+            if course == Course::Beaten {
+                offensive.call_off(staff, |_| true);
+                self.rest = tick + tuning::REST;
+                match offensive.goal {
+                    Goal::Nation(nation) => {
+                        self.shunned.push((nation, tick + tuning::SHUN));
+                        self.target = None;
+                    }
+                    Goal::Home => self.home_rest = tick + tuning::REST,
+                }
+            } else if self.invaded(&offensive, won) {
+                offensive.call_off(staff, |_| true);
+                self.rest = tick + tuning::REST;
+            } else if course == Course::Going {
+                // 다른 곳을 또 빼앗겼으면 어디부터 되찾을지 다시 고른다. 나은 것이 없으면 하던 것을 잇는다.
+                if self.lost_elsewhere(&offensive) {
+                    offensive.planned = tick;
+                    if let Some(plan) = self.recover(ground, corps)
+                        && plan.area != offensive.area
+                    {
+                        self.offensive = Offensive::launch(plan, Some(offensive), tick, staff);
+                        return;
+                    }
+                }
+                if let (Goal::Nation(_), Some((_, last))) = (offensive.goal, &mut self.target) {
+                    *last = tick;
+                }
+                self.offensive = Some(offensive);
+                return;
+            } else {
+                carried = Some(offensive);
+            }
+        }
+        self.shunned.retain(|&(_, until)| tick < until);
+        let plan = self.choose(ground, corps);
+        match plan {
+            Some(plan) => {
+                if let Goal::Nation(nation) = plan.goal {
+                    self.target = Some((nation, tick));
+                }
+                self.offensive = Offensive::launch(plan, carried, tick, staff);
+            }
+            None => {
+                if let Some(carried) = carried {
+                    carried.call_off(staff, |_| true);
+                }
+            }
+        }
+    }
+
+    fn recover(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
+        offensive::recover(ground, corps, |p| self.home[p.index()])
+    }
+
+    /// 다음 공세. 빼앗긴 제 땅이 먼저다.
+    fn choose(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
+        let tick = ground.view.tick;
+        if tick >= self.home_rest
+            && let Some(plan) = self.recover(ground, corps)
+        {
+            return Some(plan);
+        }
+        if self.policy == Policy::Defend || tick < self.rest {
+            return None;
+        }
+        if let Some((target, last)) = self.target {
+            if self.unsafe_to_strike(target) {
+                return None;
+            }
+            if let Some(plan) = offensive::against(ground, corps, target) {
+                return Some(plan);
+            }
+            if tick < last + tuning::PATIENCE && ground.borders(target) {
+                return None;
+            }
+        }
+        let nations = ground.map.factions;
+        let others = (1..nations).map(|step| {
+            // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
+            FactionId::from_index((self.us.index() + step) % nations)
+        });
+        others
+            .filter(|&n| !self.shunned.iter().any(|&(shunned, _)| shunned == n))
+            .filter(|&n| !self.unsafe_to_strike(n))
+            .filter_map(|nation| offensive::against(ground, corps, nation))
+            .reduce(|a, b| if b.worth > a.worth { b } else { a })
+    }
+}

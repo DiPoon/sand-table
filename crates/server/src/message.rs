@@ -86,8 +86,12 @@ pub struct Status {
     pub tick: u64,
     /// 호스트의 진영. 아무도 없으면 `None`이다.
     pub host: Option<FactionId>,
-    /// 접속해 있는 참가자. 진영 번호 순.
+    /// 접속해 있는 참가자. 진영 번호 순. 상대는 들지 않는다.
     pub players: Vec<PlayerInfo>,
+    /// 대기실에서: 시작할 때 비어 있는 진영을 상대가 맡는가.
+    pub fill: bool,
+    /// 상대가 맡은 진영. 번호 순이고, 모두에게 공개다.
+    pub opponents: Vec<FactionId>,
     /// 진 진영과 그 까닭, 남은 땅이 간 곳. 진영 번호 순.
     pub defeats: Vec<(FactionId, Defeat)>,
     /// 끝난 판의 결과. 끝나기 전에는 `None`이다.
