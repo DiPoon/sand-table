@@ -1,28 +1,27 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { designate } from "./area";
-import { CommandSchema, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { CommandSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
+import type { Staff } from "./staff";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
+import { designatorOf, gridEdges, mapOf } from "./testkit";
 
 // Columns 0–1 are ours. Province 3 is unclaimed land, 9 is water.
 //   0  1 | 2  3  4  5
 //   6  7 | 8  ~ 10 11
 const control = [1, 1, 2, 0, 3, 3, 1, 1, 2, 0, 3, 3];
-const factories = control.map(() => 0);
-const edges: { a: number; b: number }[] = [];
-for (let a = 0; a < control.length; a++) {
-  if (a % 6 < 5) edges.push({ a, b: a + 1 });
-  if (a < 6) edges.push({ a, b: a + 6 });
-}
-const st = new StaticInfo(create(StaticDataSchema, {
-  terrains: [{ passable: true }, { passable: false }],
+const map = mapOf({
+  terrains: [{ passable: true, moveCost: 1000n }, { passable: false }],
   provinces: control.map((_, i) => ({ terrain: i === 9 ? 1 : 0 })),
-  edges,
+  edges: gridEdges(6, 2),
+  factions: [{ key: "a" }, { key: "b" }, { key: "c" }],
   maxQueued: 3,
-}));
+});
+const st = new StaticInfo(map);
+const designator = await designatorOf(map);
+const designate = (task: Task) => designator.designate(control.map((controller) => ({ controller, factory: 0 })), 1, task)!;
 const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
 const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
 const front: Task = { kind: TaskKind.FRONT, provinces: [1] };
@@ -36,6 +35,8 @@ function draw(stroke: Stroke, ...path: number[]) {
 function makeStore() {
   const store = new Store();
   store.static = st;
+  store.designator.setMap(map);
+  store.designator.use((designator as unknown as { staff: Staff }).staff); // it has this map
   store.factionId = 1;
   store.provinces = control.map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0 }));
   return store;
@@ -46,7 +47,7 @@ function corps(...tasks: Task[]): Army {
     id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
-    queue: tasks.map((t) => designate(st, control, factories, 1, t)!),
+    queue: tasks.map((t) => designate(t)),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
   };
 }
@@ -97,7 +98,7 @@ describe("occupation brush", () => {
 
 describe("overlapping mission markers", () => {
   it("separates two destroys of the same land and preserves queue positions", () => {
-    const queue = [8, 2].map((p) => designate(st, control, factories, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
+    const queue = [8, 2].map((p) => designate({ kind: TaskKind.DESTROY, provinces: [p] }));
     const province = queue[0].targets[queue[0].targets.length >> 1];
     queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [], everyone: false });
     expect(orderMarkers(queue)).toEqual([
