@@ -63,9 +63,9 @@ export class Roster {
       const id = this.idAt(e);
       // The first click of a double one folds the orders of the corps away. The
       // list grows, and at its end another row may come under the second. But
-      // once the first has been moved, the next is a click of its own on the row
-      // that came up in its place.
-      this.finding = e.detail > 1 && this.clicked >= 0;
+      // once the first has been moved, or has left the list another way, the next
+      // is a click of its own on the row that came up in its place.
+      this.finding = e.detail > 1 && this.clicked >= 0 && this.has(this.clicked);
       if (this.finding) return;
       this.clicked = this.dragged ? -1 : id ?? -1;
       if (id === undefined || this.dragged) return;
