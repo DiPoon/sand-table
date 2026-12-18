@@ -282,6 +282,22 @@ fn main() {
                 }
                 println!("    {line:?}: {:?} {seen:?}", staff.standing(line));
             }
+            let economy = &world.rules.economy;
+            for (index, p) in state.provinces.iter().enumerate() {
+                let mine = p.controller == Some(*faction);
+                if mine && p.factory > 0 && p.stock >= economy.storage(p.hub) {
+                    let at = ProvinceId::from_index(index);
+                    let sends = state.sends[faction.index()].list.iter();
+                    let out: Vec<_> = sends
+                        .filter(|s| s.from() == at)
+                        .map(|s| (s.path.len(), s.left / PRODUCT, s.moved / PRODUCT))
+                        .collect();
+                    println!(
+                        "    full: {index} factory {} hub {} sends {out:?}",
+                        p.factory, p.hub
+                    );
+                }
+            }
             let sends = &state.sends[faction.index()].list;
             let moved: i64 = sends.iter().map(|s| s.moved).sum();
             let idle = sends.iter().filter(|s| s.moved == 0).count();

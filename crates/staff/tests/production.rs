@@ -699,7 +699,8 @@ fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
     // 왼쪽은 이제 찼고, 오른쪽에서 생산품을 쓴다.
     for _ in 0..FULL_FOR + 16 * JUDGE_EVERY {
         game.state.provinces[0].stock = full;
-        game.state.provinces[8].stock = 0;
+        let stock = &mut game.state.provinces[8].stock;
+        *stock = (*stock).min(100 * PRODUCT);
         game.run(1);
     }
     assert_eq!(game.staff.given_up(Line::Rails), 1);
@@ -1002,7 +1003,7 @@ fn joining_below_the_stock_spends_only_what_is_over_the_goal() {
         for hub in [0, 4] {
             world.provinces[hub].hub = 1; // 목표 위의 자리가 작아 길의 값에 못 미친다
         }
-        world.provinces[0].factory = 2; // 쓰는 것보다 느리게 만든다
+        world.provinces[0].factory = 1; // 쓰는 것보다 느리게 만든다
         let full = world.rules.economy.hub_storage[0];
         let mut game = Match::new(world);
         game.state.provinces[0].stock = full;
@@ -1010,7 +1011,7 @@ fn joining_below_the_stock_spends_only_what_is_over_the_goal() {
         game.look();
         let list = connect_below_the_stock(&game, &[]);
         game.give(&list);
-        let low = spends_nothing_below(&mut game, 900);
+        let low = spends_nothing_below(&mut game, 1800);
         assert!(low > 5, "it ran out on the way: {low}");
         assert!((0..4).all(|a| game.level(a, a + 1) == 1));
     }

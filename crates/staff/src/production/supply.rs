@@ -125,6 +125,8 @@ struct Shipping<'a, 'n> {
     /// 더 걸 수 있는 수.
     left: usize,
     narrow: Vec<(ProvinceId, Line)>,
+    /// 허브마다 비축으로 이미 잡은 양. 목표까지 채우고 나서 끝까지 채울 때 같은 재고를 두 번 잡지 않는다.
+    kept: BTreeMap<ProvinceId, i64>,
 }
 
 impl Supply {
@@ -312,6 +314,7 @@ impl Production {
                 .saturating_sub(known)
                 .min(MOST_AT_ONCE),
             narrow: Vec::new(),
+            kept: BTreeMap::new(),
             net,
         };
         let mut cells: BTreeMap<ProvinceId, Option<Lack>> = BTreeMap::new();
@@ -321,9 +324,12 @@ impl Production {
             // 이 줄을 막는 좁은 구간을 푸는 일이 먼저다.
             let ahead = self.own.iter().filter(|o| self.ahead_of(o) == Some(line));
             let ahead: Vec<WorkId> = ahead.map(|o| o.id).collect();
+            s.net.set_patient(false);
             for work in view.faction.works.iter().filter(|w| ahead.contains(&w.id)) {
                 self.feed(&mut s, work, line, &mut works, &mut pause, &mut resume);
             }
+            s.net
+                .set_patient(!matches!(line, Line::Fighting | Line::Resting));
             match line {
                 Line::Fighting | Line::Resting => {
                     let front = line == Line::Fighting;
@@ -365,6 +371,7 @@ impl Production {
                 }
             }
         }
+        s.net.set_patient(true);
         s.fill_front(&troops, BRIM);
         let going = view.sends.iter().filter(|s| !stale.contains(&s.id));
         let going = going.map(Send::from);
@@ -570,7 +577,7 @@ impl Shipping<'_, '_> {
             let lack = Some(Lack::Fighting);
             return Served { got: 0, lack };
         }
-        let here = self.net.take(at, want);
+        let here = self.net.use_here(at, want);
         let coming = self.net.claim(at, want - here);
         let mut got = here + coming;
         let mut lack = (coming > 0).then_some(Lack::Coming);
@@ -592,7 +599,7 @@ impl Shipping<'_, '_> {
                     }
                 }
                 Way::Narrow => {
-                    if missing >= 4 * LOT {
+                    if missing >= 4 * LOT && self.net.plenty(at) {
                         self.narrow.push((at, line));
                     }
                     lack = Some(Lack::Narrow);
@@ -621,14 +628,14 @@ impl Shipping<'_, '_> {
 
     /// 칸 하나를 저장량의 `permille`까지 채운다.
     fn fill(&mut self, at: ProvinceId, line: Line, permille: i64) {
-        let want = self.storage(at) * permille / 1000;
-        let enough = want - (want / 10).max(2 * LOT);
-        self.serve(&Need {
+        let goal = self.storage(at) * permille / 1000;
+        let served = self.serve(&Need {
             at,
             line,
-            want,
-            enough,
+            want: goal,
+            enough: goal - (goal / 10).max(2 * LOT),
         });
+        self.kept.insert(at, served.got);
     }
 
     /// 전선 뒤의 허브를 가장 빈 것부터 채운다. 저마다 제 재고부터 잡아 두어, 서로의 것을 가져가지 않는다.
@@ -646,21 +653,25 @@ impl Shipping<'_, '_> {
         let hubs: BTreeSet<ProvinceId> = near.collect();
         let mut wants = Vec::new();
         for at in hubs {
-            let want = self.storage(at) * permille / 1000;
-            let have = self.net.take(at, want);
-            let have = have + self.net.claim(at, want - have);
-            wants.push((have * 1000 / want.max(1), at, want - have));
+            let goal = self.storage(at) * permille / 1000;
+            let kept = self.kept.get(&at).copied().unwrap_or(0);
+            let want = (goal - kept).max(0);
+            let here = self.net.use_here(at, want);
+            let have = kept + here + self.net.claim(at, want - here);
+            self.kept.insert(at, have);
+            wants.push((have * 1000 / goal.max(1), at, goal - have));
         }
         wants.sort_unstable();
         for (fill, at, missing) in wants {
             if fill < 900 && missing >= 2 * LOT {
                 // 있는 것은 이미 잡았다. 모자란 만큼만 새로 찾는다.
-                self.serve(&Need {
+                let served = self.serve(&Need {
                     at,
                     line: Line::Stock,
                     want: missing,
                     enough: missing,
                 });
+                *self.kept.entry(at).or_default() += served.got;
             }
         }
     }

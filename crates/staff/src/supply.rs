@@ -4,8 +4,9 @@
 //! 곳을 차례로 늘어놓아 정하고, 여기는 그 하나하나에 **남는 재고가 있는 가장 가까운 칸**과 거기서 오는 길을
 //! 찾아 준다.
 //!
-//! **하루 치로 센다.** 구간마다 하루([`DAY`]틱)에 나를 수 있는 만큼까지만 걸어 둔다. 그래서 늦게 생긴 급한
-//! 것도 하루 안에 차례가 오고, 길이 찼으면 다른 길이나 다른 칸을 찾는다.
+//! **하루 치로 센다.** 구간마다 하루([`DAY`]틱)에 나를 수 있는 만큼까지만 걸어 둔다. 덜 급한 것은 반나절
+//! 치까지만이다([`Net::patient`]). 서버는 먼저 건 것부터 나르므로, 그래야 늦게 생긴 급한 것이 반나절 안에
+//! 지나간다. 길이 찼으면 다른 길이나 다른 칸을 찾는다.
 
 use alloc::collections::BinaryHeap;
 use alloc::vec;
@@ -80,6 +81,9 @@ pub(crate) struct Net<'a> {
     spare: Vec<i64>,
     /// 칸마다, 아직 쓸 곳을 정하지 않은 재고.
     pub free: Vec<i64>,
+    /// 허브가 없는 칸마다, 내보내기로 했지만 아직 칸에 있는 재고. 서버는 쓰는 것을 보내는 것보다 먼저 하므로, 그
+    /// 칸의 사단과 일은 이것도 쓴다.
+    leaving: Vec<i64>,
     /// 칸마다, 하루 안에 오고 있는 양 가운데 아직 쓸 곳을 정하지 않은 것.
     pub coming: Vec<i64>,
     /// 구간마다, 하루 안에 더 지나갈 수 있는 양.
@@ -96,6 +100,8 @@ pub(crate) struct Net<'a> {
     /// 여기서는 남는 재고에 닿지 못한다는 것을 이미 안다. 재고도 자리도 줄기만 하므로 이번에는 다시 찾지 않는다.
     barren: Vec<bool>,
     patience: usize,
+    /// 덜 급한 것을 보내는 중인가. 구간마다 하루 치의 절반은 급한 것의 자리로 남긴다.
+    patient: bool,
 }
 
 /// 길을 찾은 결과.
@@ -141,6 +147,7 @@ impl<'a> Net<'a> {
             segments,
             spare: vec![0; count],
             free: vec![0; size],
+            leaving: vec![0; size],
             coming: vec![0; size],
             room: rails.iter().map(|&r| economy.capacity(r) * DAY).collect(),
             rails,
@@ -154,6 +161,7 @@ impl<'a> Net<'a> {
             queue: BinaryHeap::new(),
             barren: vec![false; size],
             patience: PATIENCE,
+            patient: false,
         };
         for (index, province) in view.provinces.iter().enumerate() {
             if let Some(own) = province.own.filter(|_| net.open[index]) {
@@ -172,17 +180,26 @@ impl<'a> Net<'a> {
             if amount <= 0 || !send.path.iter().all(|p| net.open[p.index()]) {
                 continue;
             }
+            // 받는 칸이 차서 서 있는 것은 구간을 쓰지 않는다.
+            let to = &view.provinces[send.to().index()];
+            let full = to.own.is_some_and(|o| o.stock >= economy.storage(to.hub));
+            if full && send.moved == 0 && send.id.0 > 0 {
+                continue;
+            }
             net.carry(&send.path, amount);
             net.coming[send.to().index()] += amount;
             // 앞으로 만들 것부터 내보내는 것으로 센다. 그래야 쌓인 것이 남는 것으로 보인다.
             let made = amount.min(making[from]);
             making[from] -= made;
             net.free[from] -= amount - made;
+            if view.provinces[from].hub == 0 {
+                net.leaving[from] += amount - made;
+            }
         }
-        // 허브에 있는 공장이 하루 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
+        // 허브에 있는 공장이 반나절 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
         for (index, province) in view.provinces.iter().enumerate() {
             if province.hub > 0 && net.open[index] {
-                net.free[index] += making[index];
+                net.free[index] += making[index] / 2;
             }
         }
         for (index, &free) in net.free.iter().enumerate() {
@@ -191,6 +208,20 @@ impl<'a> Net<'a> {
             }
         }
         net
+    }
+
+    /// 이제부터 정하는 것이 덜 급한 것인가.
+    pub(crate) fn set_patient(&mut self, patient: bool) {
+        if self.patient && !patient {
+            self.barren.fill(false); // 급한 것에는 자리가 더 있다
+        }
+        self.patient = patient;
+    }
+
+    /// 구간에 더 걸 수 있는 양.
+    fn room_in(&self, segment: usize, patient: bool) -> i64 {
+        let kept = self.map.economy.capacity(self.rails[segment]) * DAY / 2;
+        self.room[segment] - if patient { kept } else { 0 }
     }
 
     /// 길의 구간마다 자리를 쓴다.
@@ -202,7 +233,16 @@ impl<'a> Net<'a> {
         }
     }
 
-    /// 이 칸의 재고를 `most`까지 쓸 것으로 정한다. 정한 양을 돌려준다.
+    /// 이 칸에서 쓸 것을 `most`까지 정한다. 내보내기로 한 것도 떠나기 전에는 쓴다.
+    pub(crate) fn use_here(&mut self, at: ProvinceId, most: i64) -> i64 {
+        let taken = self.take(at, most);
+        let leaving = &mut self.leaving[at.index()];
+        let more = (most - taken).min(*leaving).max(0);
+        *leaving -= more;
+        taken + more
+    }
+
+    /// 이 칸의 남는 재고를 `most`까지 쓸 것으로 정한다. 정한 양을 돌려준다.
     pub(crate) fn take(&mut self, at: ProvinceId, most: i64) -> i64 {
         let free = &mut self.free[at.index()];
         let taken = most.min(*free).max(0);
@@ -228,7 +268,7 @@ impl<'a> Net<'a> {
         let narrowest = path
             .windows(2)
             .filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]))
-            .map(|segment| self.room[segment])
+            .map(|segment| self.room_in(segment, self.patient))
             .min();
         let most = most.min(narrowest.unwrap_or(0));
         let amount = self.take(path[0], most.min(self.map.economy.max_send));
@@ -295,7 +335,7 @@ impl<'a> Net<'a> {
             for (nth, road) in self.map.roads(here).iter().enumerate() {
                 let to = road.to.index();
                 let segment = self.segments.of[first + nth];
-                if !self.open[to] || self.room[segment] < LOT {
+                if !self.open[to] || self.room_in(segment, self.patient) < LOT {
                     continue;
                 }
                 let total = so_far + length(self.map, self.rails[segment]);
@@ -311,6 +351,13 @@ impl<'a> Net<'a> {
         Way::Narrow
     }
 
+    /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼
+    /// 것이 없다.
+    pub(crate) fn plenty(&self, at: ProvinceId) -> bool {
+        let spare = self.pools[at.index()].map_or(0, |pool| self.spare[pool]);
+        2 * spare >= self.map.economy.capacity(1) * DAY
+    }
+
     /// 남은 재고가 있는 칸들. 번호 순이다.
     pub(crate) fn spares(&self, pool: Pool) -> Vec<ProvinceId> {
         let all = (0..self.free.len()).filter(|&p| self.pools[p] == Some(pool));
@@ -319,11 +366,11 @@ impl<'a> Net<'a> {
             .collect()
     }
 
-    /// 이 구간에 철도 한 단계의 절반만큼은 자리가 남았는가. 막힌 곳으로 더 나를 길을 낼 때 본다: 그보다 좁은
-    /// 구간으로 돌아가 봐야 거의 나아지지 않는다.
+    /// 덜 급한 것으로도 철도 한 단계의 절반만큼은 자리가 남았는가. 막힌 곳으로 더 나를 길을 낼 때 본다: 그보다
+    /// 좁은 구간으로 돌아가 봐야 거의 나아지지 않는다.
     pub(crate) fn is_loose(&self, from: ProvinceId, to: ProvinceId) -> bool {
         let segment = self.segments.between(self.map, from, to);
-        segment.is_some_and(|s| 2 * self.room[s] >= self.map.economy.capacity(1) * DAY)
+        segment.is_some_and(|s| 4 * self.room_in(s, true) >= self.map.economy.capacity(1) * DAY)
     }
 
     /// 이 구간의 철도의 레벨.
