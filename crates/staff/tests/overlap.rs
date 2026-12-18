@@ -513,7 +513,13 @@ fn three_fronts_that_meet_leave_no_gap_beside_a_crowd() {
 /// 야전군에 들었지만 따로 전선을 맡은 군단이 사단을 잃어도, 야전군의 사단은 움직이지 않는다.
 #[test]
 fn a_member_with_orders_of_its_own_moves_nobody_of_its_field_army() {
-    let mut game = Game::grid(17, &[&[0, 6, 12, 18], &[60, 66, 72, 78, 84]]);
+    // 사단이 모자랄 때와, 야전군의 사단이 한 칸에 겹쳐 설 때.
+    a_member_loses(17, &[0, 6, 12, 18], &[60, 66, 72, 78, 84]);
+    a_member_loses(5, &[0, 1, 0, 1, 0, 1], &[18, 24]);
+}
+
+fn a_member_loses(rows: usize, field: &[usize], member: &[usize]) {
+    let mut game = Game::grid(rows, &[field, member]);
     let [a, b] = game.corps()[..] else {
         panic!("군단 둘을 만들었다")
     };
@@ -527,7 +533,7 @@ fn a_member_with_orders_of_its_own_moves_nobody_of_its_field_army() {
     game.hold(field, p(0));
     game.hold(b, p(0));
     let posts = game.posts();
-    assert_eq!(posts.len(), 9);
+    assert_eq!(posts.len(), game.state.divisions.len());
     for dead in game
         .state
         .divisions

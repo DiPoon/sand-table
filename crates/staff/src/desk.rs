@@ -453,8 +453,18 @@ impl Desk {
             .collect();
         costs.follow(map, &ours);
         let mut members = self.members();
-        // 저마다 다시 정해야 하는 조직. 소속 군단의 변화를 야전군에 옮겨 적기 전에 본다.
-        let changed: Vec<_> = self.armies.iter().map(|a| a.redeploy).collect();
+        // 조직마다, 저와 제 사단에 달라진 것이 있는가. 따로 명령을 받은 소속 군단의 변화는 야전군의 것이
+        // 아니다.
+        let mut changed: Vec<_> = self.armies.iter().map(|a| a.redeploy).collect();
+        for corps in self
+            .armies
+            .iter()
+            .filter(|a| a.redeploy && !a.independent())
+        {
+            if let Some(field) = corps.parent.and_then(|id| army::find(&self.armies, id)) {
+                changed[field] = true;
+            }
+        }
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
         for i in 0..self.armies.len() {
             let parent = self.armies[i]
@@ -574,7 +584,7 @@ impl Desk {
                     costs,
                 };
                 // 길이 끊겨 기다리는 조직은 틱마다 온다. 달라진 것이 없으면 자리가 없는 사단만 본다.
-                let even = together || turn.iter().all(|&i| self.armies[i].redeploy);
+                let even = together || turn.iter().all(|&i| changed[i]);
                 let results =
                     deployment.share(&fronts, &others, !together, even, &mut self.divisions);
                 for (i, (wait, sectors)) in turn.into_iter().zip(results) {
