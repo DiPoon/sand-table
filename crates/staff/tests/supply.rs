@@ -1029,6 +1029,52 @@ fn no_factory_of_a_large_land_waits_while_a_way_and_room_are_left() {
     assert!(10 * books.wasted < books.potential, "{books:?}");
 }
 
+/// 공장에서 허브로 걸어 둔 것이 걸 수 있는 수를 거의 채우고 그 허브들이 모두 차도, 서로를 막고 서 있지 않는다.
+/// 움직이지 않는 것을 거두지 않으면, 허브의 것을 빈 곳으로 넘길 자리가 없어 모두 멈춘 채로 남는다. 큰 나라를
+/// 천 틱 넘게 돌려야 나오던 꼴이다.
+#[test]
+fn factories_waiting_for_full_hubs_do_not_take_every_send() {
+    const WIDTH: usize = 30;
+    const ROWS: usize = 10;
+    let mut world = grid(WIDTH, ROWS, 1, 0);
+    world.factions.push(faction("f2".into(), "B".into()));
+    world.initial_stock = 0;
+    world.rules.economy.max_sends = 40;
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        // 줄마다 공장 셋과 작은 허브 하나가 있고, 조금 떨어져 큰 허브 둘이 비어 있다.
+        (province.hub, province.factory) = match index % WIDTH {
+            0..=2 => (0, 2),
+            3 => (1, 0),
+            8 | 12 => (5, 0),
+            _ => (0, 0),
+        };
+        if index % WIDTH == WIDTH - 1 {
+            world.initial_control[index] = Some(side(1));
+        }
+    }
+    world.provinces[WIDTH - 1].factory = 1; // 적이 지지 않게
+    add_division(&mut world, 0, WIDTH - 2, None);
+    let mut game = Match::new(world);
+    for y in 0..ROWS {
+        let storage = game.world().rules.economy.storage(1);
+        game.state.provinces[y * WIDTH + 3].stock = storage;
+    }
+    game.look();
+    game.run(150);
+    let before = game.state.factions[0].clone();
+    let mut wasted = 0;
+    let mut potential = 0;
+    for _ in 0..100 {
+        game.step(Vec::new());
+        wasted += game.state.factions[0].wasted;
+        potential += game.state.factions[0].potential;
+    }
+    assert!(
+        4 * wasted < potential,
+        "{wasted} of {potential}: {before:?}"
+    );
+}
+
 /// 가득 차 멈춘 공장 가운데, 이번 틱에 자리가 남은 구간만 지나 반도 차지 않은 허브에 닿는 곳.
 fn stopped_for_nothing(game: &Match) -> Vec<usize> {
     let economy = &game.world().rules.economy;

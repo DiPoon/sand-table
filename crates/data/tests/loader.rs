@@ -181,7 +181,7 @@ fn economy_tables_are_read_in_thousandths() {
     assert_eq!(economy.unsupplied_recovery, 250);
     assert_eq!(economy.demolish_ticks, 24);
     let limits = (economy.max_sends, economy.max_send, economy.max_route);
-    assert_eq!(limits, (500, 20_000_000, 128));
+    assert_eq!(limits, (1000, 20_000_000, 128));
     let build = |b: &sim::BuildRules| (b.cost[0], b.pace);
     assert_eq!(build(&economy.factory_build), (2_800_000, 80_000));
     assert_eq!(build(&economy.hub_build), (2_000_000, 25_000));
@@ -546,7 +546,7 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "max_sends: 500",
+            "max_sends: 1000",
             "max_sends: 0",
             "economy.max_sends = 0 out of range",
         ),

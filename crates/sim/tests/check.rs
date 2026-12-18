@@ -179,7 +179,7 @@ fn values_outside_the_world_are_refused() {
             s.sends[0].last = 0;
         }),
         ("send numbers", |s, _| {
-            for id in 1..=501 {
+            for id in 1..=1001 {
                 ship(s, id, &[0, 1], 1);
             }
         }),

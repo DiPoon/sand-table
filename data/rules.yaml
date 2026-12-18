@@ -35,7 +35,7 @@ economy:
   rail_pace: 15
   demolish_ticks: 24                                # to tear down one level; it takes no products
   # What one faction may have on the way, so that a tick stays cheap.
-  max_sends: 500
+  max_sends: 1000
   max_send: 20000                                   # products in one
   max_route: 128                                    # provinces, with both ends
 

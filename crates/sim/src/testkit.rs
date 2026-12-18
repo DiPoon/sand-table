@@ -59,7 +59,7 @@ pub fn sample_economy() -> EconomyRules {
         hub_build: build(5, 3000, 40),
         rail_build: build(5, 500, 20),
         demolish_ticks: 24,
-        max_sends: 500,
+        max_sends: 1000,
         max_send: 20_000 * PRODUCT,
         max_route: 128,
     }

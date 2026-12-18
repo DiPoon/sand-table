@@ -273,6 +273,11 @@ fn pace(map: &Map, work: &Job) -> i64 {
     }
 }
 
+/// 걸어 둔 보내기가 서버가 받는 수의 절반을 넘는가. 그러면 움직이지 않는 것에 자리를 내주지 않는다.
+fn crowded(map: &Map, sends: usize) -> bool {
+    2 * sends > map.economy.max_sends
+}
+
 /// 이 레벨의 공장이 반나절 동안 만들 양.
 fn soon(map: &Map, factory: u8) -> i64 {
     Map::at_level(&map.economy.factory_output, factory) * DAY / 2
@@ -316,6 +321,7 @@ impl Production {
             let stock = stock + soon(map, province(from).factory);
             reserve.is_some_and(|r| leaving.get(&from).is_some_and(|&l| l > (stock - r).max(0)))
         };
+        let crowded = crowded(map, view.sends.len());
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
             let lost = send.path.iter().any(|&p| province(p).own.is_none());
@@ -325,12 +331,13 @@ impl Production {
                 province(to).hub == 0 && !sites.contains(&to) && !troops.contains_key(&to);
             let stock = province(from).own.map_or(0, |own| own.stock);
             let dry = send.moved == 0 && stock == 0 && province(from).factory == 0;
-            // 받는 허브가 다른 데서 온 것으로 이미 찼다. 공장에서 오는 것은 자리가 나면 잇는다.
+            // 받는 허브가 다른 데서 온 것으로 이미 찼다. 공장에서 오는 것은 자리가 나면 잇도록 두되, 걸어 둔 것이
+            // 많으면([`crowded`]) 거둔다: 움직이지 않는 것이 걸 수 있는 수를 다 차지하면 아무것도 새로 보내지 못한다.
             let hub = province(to).hub;
             let full = province(to)
                 .own
                 .is_some_and(|o| o.stock >= map.economy.storage(hub));
-            let full = send.moved == 0 && full && province(from).hub > 0;
+            let full = send.moved == 0 && full && (crowded || province(from).hub > 0);
             let needed = gathers(send) && needed(from);
             send.left > 0 && (lost || blocked || unwanted || dry || full || needed)
         };
@@ -469,6 +476,7 @@ impl Production {
         let going = going.chain(asked.map(|a| a.path[0])).collect();
         let mut used: BTreeSet<ProvinceId> = reserves.into_keys().collect();
         used.extend(&self.supply.rally);
+        s.offer_room();
         s.gather(&going, &used);
         s.spread();
 
@@ -829,6 +837,37 @@ impl Shipping<'_, '_> {
         }
     }
 
+    /// 허브마다 [`ROOMY`]까지 자리가 있는지 보고, 그리로 가는 길을 만든다.
+    fn offer_room(&mut self) {
+        let hubs = self.view.provinces.iter().enumerate();
+        let roomy = hubs.map(|(index, province)| {
+            let open = province.hub > 0 && self.net.open[index];
+            open && self.room(ProvinceId::from_index(index)) >= 2 * LOT
+        });
+        let roomy = roomy.collect();
+        self.net.offer_room(roomy);
+    }
+
+    /// 이 허브에 자리가 얼마 남지 않았으면, 자리가 있는 허브에서 뺀다.
+    fn close_room(&mut self, at: ProvinceId) {
+        if self.room(at) < 2 * LOT {
+            self.net.fill_up(at);
+        }
+    }
+
+    /// 허브가 없는 칸의 것을 거둘 길. 가장 가까운 허브로 가고, 거기가 찼으면 기다린다: 자리는 [`Self::spread`]가
+    /// 낸다. 먼 허브로 돌리면 그 길의 구간을 잡아먹어 오히려 더 잃는다. 걸어 둔 것이 많으면([`crowded`]) 기다리는
+    /// 것에 내줄 자리가 없으므로, 자리가 있는 가장 가까운 허브로 보내고 그런 곳이 없으면 걸지 않는다.
+    fn way_home(&mut self, at: ProvinceId) -> Option<Vec<ProvinceId>> {
+        let home = self.homes.hub[at.index()]?;
+        let full = self.stock(home) >= self.storage(home);
+        let way = match full && crowded(self.map, self.map.economy.max_sends - self.slots) {
+            true => self.net.way_to_room(at)?,
+            false => self.homes.way(at),
+        };
+        (way.len() <= self.map.economy.max_route).then_some(way)
+    }
+
     /// 공장의 칸에서 가까운 허브로 보내는 것을 걸어 두고, 쓸 곳이 없는 칸에 남은 재고를 허브로 거둔다. 그 칸에 쓸 곳이
     /// 있으면(`used`) 걸어 두지 않고 남는 것만 그때그때 거둔다: 걸어 두면 그 칸의 몫까지 나간다. 거두기로 한 것이
     /// 이미 있는 칸(`going`)은 그것이 끝난 다음에 본다.
@@ -842,10 +881,9 @@ impl Shipping<'_, '_> {
             {
                 continue;
             }
-            let path = self.homes.way(at);
-            if path.len() > self.map.economy.max_route {
+            let Some(path) = self.way_home(at) else {
                 continue;
-            }
+            };
             let output = Map::at_level(&self.map.economy.factory_output, province.factory);
             if output > 0 && !used.contains(&at) {
                 let amount = (output * DAY * STANDING).min(self.map.economy.max_send);
@@ -892,11 +930,6 @@ impl Shipping<'_, '_> {
         if brimming.is_empty() {
             return;
         }
-        let mut roomy = alloc::vec![false; self.view.provinces.len()];
-        for &at in &hubs {
-            roomy[at.index()] = self.room(at) >= 2 * LOT;
-        }
-        self.net.offer_room(roomy);
         for at in brimming {
             if !self.may_send() {
                 break;
@@ -907,9 +940,7 @@ impl Shipping<'_, '_> {
             let to = path[path.len() - 1];
             let most = self.room(to).min(self.storage(at) * (1000 - ROOMY) / 1000);
             self.send(path, most);
-            if self.room(to) < 2 * LOT {
-                self.net.fill_up(to);
-            }
+            self.close_room(to);
         }
     }
 }
