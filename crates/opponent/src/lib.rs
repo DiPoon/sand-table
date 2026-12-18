@@ -81,6 +81,8 @@ pub struct Opponent {
     map: Map,
     general: General,
     staff: Staff,
+    /// 첫 뷰를 보았는가.
+    settled: bool,
 }
 
 impl Opponent {
@@ -90,6 +92,7 @@ impl Opponent {
             general: General::new(us, policy, start),
             staff: Staff::new(map.clone(), us),
             map,
+            settled: false,
         }
     }
 
@@ -103,7 +106,12 @@ impl Opponent {
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
         self.general.decide(&self.map, view, &mut self.staff);
-        self.staff.commands()
+        let mut orders = self.staff.commands();
+        if !self.settled {
+            self.settled = true;
+            orders.extend(resume_all(view));
+        }
+        orders
     }
 
     /// 낸 명령을 서버가 거부했다. 짓기와 만들기와 보내기만 참모에게 알린다: 나머지는 참모가 다음 뷰에서
@@ -124,4 +132,15 @@ impl Opponent {
     pub fn staff(&self) -> &Staff {
         &self.staff
     }
+}
+
+/// 멈춰 있는 일을 모두 잇는다. 상대는 손으로 멈추는 일이 없으므로, 자리에 앉을 때 멈춰 있는 것은 앞서 앉았던
+/// 참모가 차례를 기다리게 한 것이다. 그 기억은 남지 않아서, 잇지 않으면 새 참모는 일부러 멈춘 일로 본다.
+fn resume_all(view: &View) -> Option<sim::Order> {
+    let paused = view.faction.works.iter().filter(|w| w.paused);
+    let works: Vec<_> = paused.map(|w| w.id).collect();
+    (!works.is_empty()).then_some(sim::Order::PauseWorks {
+        works,
+        paused: false,
+    })
 }

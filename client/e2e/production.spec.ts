@@ -196,10 +196,12 @@ test.describe("650 ticks of Italy", () => {
     if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
     await page.locator(".speed", { hasText: "5" }).click();
     const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
-    // The first corps holds the whole border of the mainland, which is more provinces than it has
-    // divisions, by a click on our side. The others click across the border nearest to them, and hold
-    // it with that nation alone.
+    // The first corps holds the whole border of the mainland, which is two provinces more than it has
+    // divisions, by a click on our side. The second stays in reserve: corps on the same border make
+    // way for each other, and with both of them there is no gap to fill. The last one clicks across
+    // the border nearest to it, and holds it with that nation alone.
     for (const [i, id] of corps.entries()) {
+      if (i === 1) continue;
       await page.keyboard.press("Escape");
       await page.keyboard.press(String(i + 1));
       await page.keyboard.press("f");

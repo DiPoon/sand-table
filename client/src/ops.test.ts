@@ -109,6 +109,43 @@ describe("overlapping mission markers", () => {
   });
 });
 
+describe("provinces of a front where nobody stands", () => {
+  const at = (province: number, army: number) => ({ own: true, retreating: false, province, army }) as Division;
+  /** Corps 1 and 2 hold the same border, provinces 1 and 7; corps 4 and 5 belong to field army 3, which holds it too. */
+  function shared() {
+    const store = makeStore();
+    const holding = (id: number) => ({ ...corps(front), id, running: true });
+    const [one, two] = [holding(1), holding(2)];
+    const field = { ...holding(3), field: true, sectors: [{ province: 1, corps: 4 }, { province: 7, corps: 5 }] };
+    const member = (id: number) => ({ ...corps(), id, parent: 3 });
+    store.armies = [one, two, field, member(4), member(5)];
+    return { store, one, two, field };
+  }
+
+  it("counts those of every front that holds the province, so that all show the same gaps", () => {
+    const { store, one, two, field } = shared();
+    store.divisions = [at(1, 2)];
+    for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([7]));
+    store.divisions = [at(1, 4)];
+    for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([7]));
+    // On its way through the sector of another corps of the field army: none of them counts it.
+    store.divisions = [at(7, 4)];
+    for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([1, 7]));
+  });
+
+  it("does not count those who are only passing, retreating, or holding something else", () => {
+    const { store, one, two } = shared();
+    store.divisions = [at(1, 0), { ...at(7, 2), retreating: true }];
+    expect(unmanned(store, one)).toEqual(new Set([1, 7]));
+    store.divisions = [at(1, 2)];
+    two.running = false;
+    expect(unmanned(store, one)).toEqual(new Set([1, 7]));
+    two.running = true;
+    two.queue = [designate(occupy(1, 7))];
+    expect(unmanned(store, one)).toEqual(new Set([1, 7]));
+  });
+});
+
 describe("order identity across ticks and reconnects", () => {
   it.each([Wait.UNSPECIFIED, Wait.FAILED])("moves an edit with its mission after the predecessor leaves (%i)", (wait) => {
     const { plans } = makeStore();
