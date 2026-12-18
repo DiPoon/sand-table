@@ -38,6 +38,15 @@ export function letterOf({ key, code }: Pick<KeyboardEvent, "key" | "code">): st
   return /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : "";
 }
 
+/** Whether a list is unfolded. A browser that cannot tell keeps its keys to the list. */
+function isOpen(list: HTMLElement): boolean {
+  try {
+    return list.matches(":open");
+  } catch {
+    return true;
+  }
+}
+
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {
@@ -128,7 +137,12 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    // A list closed without a new choice keeps the focus. The keys of the map belong to the map again;
+    // the arrows, Enter and Tab still work the list for those who came to it by the keyboard.
+    if (t?.tagName === "SELECT" && !isOpen(t) && (letterOf(e) || /^([0-9+=_[\]-]|Escape)$/.test(e.key) || e.code.startsWith("Bracket"))) {
+      t.blur();
+      e.preventDefault(); // no choice by its first letter
+    } else if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
     if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;

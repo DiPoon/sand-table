@@ -3,7 +3,7 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
-import { gatherings } from "../outcome";
+import { ending, gatherings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
@@ -25,6 +25,7 @@ export class TopBar {
   readonly root: HTMLElement;
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
+  private readonly remainingLabel: HTMLElement;
   private readonly remaining: HTMLElement;
   private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
@@ -44,8 +45,7 @@ export class TopBar {
     this.me = el("span", "me", this.root);
     this.clock = el("span", "clock", this.root);
     const remaining = el("span", "remaining", this.root);
-    remaining.title = S.remainingHint;
-    el("span", "label", remaining, S.remaining);
+    this.remainingLabel = el("span", "label", remaining);
     this.remaining = el("span", "value", remaining);
     this.score = el("span", "score", this.root);
     this.economy = el("span", "economy", this.root);
@@ -129,7 +129,9 @@ export class TopBar {
     const limit = st?.timeLimit ?? 0;
     const ended = status?.phase === MatchPhase.ENDED;
     this.remaining.parentElement!.hidden = !limit && !ended;
-    this.remaining.textContent = ended ? S.ended : span(limit - tick);
+    this.remaining.parentElement!.title = ended ? "" : S.remainingHint;
+    this.remainingLabel.textContent = ended ? S.ended : S.remaining;
+    this.remaining.textContent = ended ? whyEnded(store) : span(limit - tick);
     this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
     // The own faction's products, once joined.
@@ -184,4 +186,11 @@ export class TopBar {
     this.conn.textContent = S.conn[conn];
     this.conn.title = S.conn[conn];
   }
+}
+
+function whyEnded({ status, static: st }: Store): string {
+  const how = status && ending(status);
+  if (!how) return "";
+  const winner = st?.faction(status.result!.winner);
+  return how === "last" ? S.endedBy.last(winner?.name || winner?.key || "?") : S.endedBy[how];
 }

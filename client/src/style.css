@@ -282,7 +282,8 @@ dd.rail-cut {
   bottom: 44px;
   transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
+  /* The newest on top: those below stay where they are. */
+  flex-direction: column-reverse;
   align-items: center;
   gap: 6px;
   pointer-events: none;
@@ -316,6 +317,90 @@ dd.rail-cut {
 
 .toast.leaving {
   opacity: 0;
+}
+
+/* Its place is kept while the pointer is on the stack. */
+.toast.gone {
+  visibility: hidden;
+}
+
+/* ---- The notices that went by ---- */
+
+.log-button {
+  background: rgba(30, 36, 44, 0.9);
+}
+.log-button .badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1b1400;
+  background: var(--accent);
+}
+.notice-log[hidden],
+.notice-log [hidden],
+.log-button [hidden] {
+  display: none;
+}
+.notice-log {
+  position: absolute;
+  z-index: 1;
+  top: 54px;
+  left: 12px;
+  width: 340px;
+  max-height: calc(100% - 104px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(30, 36, 44, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+/* Beside the list of the economy map. */
+.works:not([hidden]) ~ .notice-log {
+  left: 324px;
+}
+.notice-log p {
+  margin: 0;
+  padding: 10px 12px;
+}
+.notice-log ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px;
+  overflow-y: auto;
+}
+.notice-log li {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  word-break: keep-all;
+}
+.notice-log li:first-child {
+  border-top: none;
+}
+.notice-log time {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.notice-log .error {
+  color: #ffb3ab;
+}
+.notice-log .link {
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+.notice-log .link::after {
+  content: " ›";
+  color: var(--accent);
+}
+.notice-log .link:hover {
+  text-decoration: underline;
 }
 
 /* ---- Buttons and fields ---- */
@@ -1340,10 +1425,14 @@ canvas.drawing ~ .panel.listing {
 
 /* ---- Map modes ---- */
 
-.mapmodes {
+.mapbar {
   position: absolute;
   top: 12px;
   left: 12px;
+  display: flex;
+  gap: 8px;
+}
+.mapmodes {
   display: flex;
   gap: 2px;
   padding: 3px;
@@ -1366,7 +1455,7 @@ canvas.drawing ~ .panel.listing {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  max-width: calc(100% - 220px);
+  max-width: calc(100% - 330px);
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.93);
   border: 1px solid var(--line);

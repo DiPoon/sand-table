@@ -3,8 +3,9 @@
 // one before. Knows the store, not the DOM.
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { MAX_WAYPOINTS } from "./ops";
-import type { Division, Store } from "./store";
+import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { independent, MAX_WAYPOINTS } from "./ops";
+import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
@@ -131,6 +132,114 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   if (rails.length) parts.push(S.notice.builtRails(rails.length));
   if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
   return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0])?.province };
+}
+
+/** What became of the operations of a corps or a field army without the player's doing. */
+export type ArmyEventKind =
+  | "front" | "destroy" | "unknown" // the operation is over
+  | "gathered" | "rejoined" // all are where the player sent them: they wait, or go back to their field army
+  | "secured" // an occupation holds all it was to take, and goes on holding it
+  | "breach" | "sweep"; // it failed, or lost what it was about
+
+export interface ArmyEvent {
+  kind: ArmyEventKind;
+  army: number;
+  name: string;
+  field: boolean;
+  /** Orders are left that the player has to start again. */
+  more: boolean;
+}
+
+interface ArmySeen {
+  failed: boolean;
+  lost: boolean;
+  ended: string;
+  /** The occupation that had something left to take when last seen, and the last one that had nothing. */
+  open: string;
+  secured: string;
+}
+
+const ENDINGS: Record<Ending, ArmyEventKind | null> = {
+  [Ending.UNSPECIFIED]: null,
+  [Ending.GATHERED]: "gathered",
+  [Ending.FRONT]: "front",
+  [Ending.DESTROY]: "destroy",
+  [Ending.UNKNOWN]: "unknown",
+};
+
+/** Compares the plan of the staff with the one before. */
+export class ArmyWatch {
+  private readonly seen = new Map<number, ArmySeen>();
+
+  /** Another match. */
+  reset() {
+    this.seen.clear();
+  }
+
+  observe({ armies, provinces, factionId }: Pick<Store, "armies" | "provinces" | "factionId">): ArmyEvent[] {
+    const out: ArmyEvent[] = [];
+    for (const a of armies) {
+      const last = this.seen.get(a.id);
+      const tell = (kind: ArmyEventKind) =>
+        out.push({ kind, army: a.id, name: a.name, field: a.field, more: a.queue.length > 0 });
+      const failed = a.wait === Wait.FAILED;
+      if (failed && !last?.failed) tell("breach");
+      if (a.sweepLost && !last?.lost) tell("sweep");
+      // Each operation that ends on its own is told once, by its order ID.
+      const why = ENDINGS[a.ending];
+      const ended = why ? `${why}:${a.endedOrder}` : "";
+      if (why && ended !== last?.ended) {
+        const parent = armies.find((p) => p.id === a.parent);
+        tell(why === "gathered" && !a.queue.length && parent && independent(parent) ? "rejoined" : why);
+      }
+      const now: ArmySeen = { failed, lost: a.sweepLost, ended, open: last?.open ?? "", secured: last?.secured ?? "" };
+      const occupation = underWay(a);
+      if (occupation) {
+        const { key, targets } = occupation;
+        if (targets.some((p) => provinces[p]?.controller !== factionId)) now.open = key;
+        else if (now.open === key) {
+          // Once for what was painted: a province that goes back and forth is no news every time.
+          if (now.secured !== key) tell("secured");
+          now.open = "";
+          now.secured = key;
+        }
+      }
+      this.seen.set(a.id, now);
+    }
+    return out;
+  }
+}
+
+/** The occupation a corps or a field army is at, and a key that another painting of it changes. */
+function underWay({ running, queue, orderIds }: Army): { key: string; targets: number[] } | null {
+  const [head] = queue;
+  if (!running || head?.kind !== MissionKind.OCCUPY) return null;
+  return { key: `${orderIds[0]}:${head.targets.join()}`, targets: head.targets };
+}
+
+export interface ArmyNotice {
+  text: string;
+  urgent: boolean;
+  /** Whom it is about, in the order they came. */
+  armies: number[];
+}
+
+/** One line for each kind of thing that happened, however many it happened to. */
+export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
+  const groups = new Map<string, ArmyEvent[]>();
+  for (const e of events) {
+    const key = `${e.kind}:${e.more}`;
+    const group = groups.get(key);
+    if (!group) groups.set(key, [e]);
+    else if (!group.some((o) => o.army === e.army)) group.push(e);
+  }
+  return [...groups.values()].map((group) => {
+    const [{ kind, more }] = group;
+    const fields = group.filter((e) => e.field).length;
+    const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
+    const urgent = kind === "unknown" || kind === "breach" || kind === "sweep";
+    return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => e.army) };
+  });
 }
 
 /**

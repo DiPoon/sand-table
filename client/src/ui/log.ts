@@ -1,0 +1,86 @@
+// The notices that went by: a button beside the map modes, and the list it opens. The newest is at
+// the end, so that what comes while the player reads, or is about to click, moves nothing.
+
+import { S } from "../strings";
+import { el } from "./dom";
+import type { ToastKind } from "./toast";
+
+/** How many are kept. */
+const KEPT = 60;
+
+export class NoticeLog {
+  readonly root: HTMLElement;
+  private readonly button: HTMLButtonElement;
+  private readonly badge: HTMLElement;
+  private readonly list: HTMLElement;
+  private readonly empty: HTMLElement;
+  /** How many went by before they could be read. */
+  private unread = 0;
+
+  /** The button goes into `bar`, the list over `map`. */
+  constructor(bar: HTMLElement, map: HTMLElement) {
+    this.button = el("button", "log-button", bar, S.log.title);
+    this.button.type = "button";
+    this.button.title = S.log.hint;
+    this.button.setAttribute("aria-expanded", "false");
+    this.badge = el("span", "badge", this.button);
+    this.badge.hidden = true;
+    this.button.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+    this.button.addEventListener("click", () => this.open(!!this.root.hidden));
+    this.root = el("section", "notice-log", map);
+    this.root.setAttribute("aria-label", S.log.title);
+    this.root.hidden = true;
+    this.empty = el("p", "muted", this.root, S.log.none);
+    this.list = el("ol", "", this.root);
+    this.root.addEventListener("pointerdown", (e) => {
+      if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+    });
+  }
+
+  /** `when` is the time of the match, in words. With `go`, a click leads there as it did on the notice. */
+  add(text: string, kind: ToastKind, when: string, go?: () => void) {
+    const end = this.list.scrollTop + this.list.clientHeight >= this.list.scrollHeight - 4;
+    const li = el("li", kind, this.list);
+    el("time", "", li, when);
+    if (go) {
+      const b = el("button", "link", li, text);
+      b.type = "button";
+      b.onclick = go;
+    } else el("span", "", li, text);
+    while (this.list.children.length > KEPT) this.list.firstElementChild!.remove();
+    this.empty.hidden = true;
+    // Reading further up, or with the pointer on a line, it stays where it is.
+    if (end && !this.list.matches(":hover")) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  /** One of them was pushed out by others. */
+  missed() {
+    if (!this.root.hidden) return;
+    this.unread++;
+    this.mark();
+  }
+
+  open(open: boolean) {
+    this.root.hidden = !open;
+    this.button.setAttribute("aria-expanded", String(open));
+    this.button.classList.toggle("active", open);
+    if (!open) return;
+    this.unread = 0;
+    this.mark();
+    this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  private mark() {
+    this.badge.hidden = !this.unread;
+    this.badge.textContent = String(this.unread);
+    this.button.title = this.unread ? S.log.missed(this.unread) : S.log.hint;
+  }
+
+  /** Another match: what happened in the last one leads nowhere. */
+  clear() {
+    this.list.replaceChildren();
+    this.empty.hidden = false;
+    this.unread = 0;
+    this.mark();
+  }
+}

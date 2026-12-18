@@ -15,6 +15,20 @@ export function fallStory({ cause, heir, left }: Defeat, mine: number, name: (id
   return `${S.end.why[cause]} ${land}`;
 }
 
+/** What became of several that fell at once. With one it is the whole story. */
+export function fallsText(falls: readonly Defeat[], mine: number, name: (id: number) => string): string {
+  if (falls.length === 1) return fallText(falls[0], mine, name);
+  const inherited = falls.reduce((n, f) => n + (f.heir === mine ? f.left : 0), 0);
+  return [S.end.fellMany(falls.map((f) => name(f.factionId))), inherited ? S.end.inherited(inherited) : ""].filter(Boolean).join(" ");
+}
+
+/** Why a match is over: the time was up, or one side or none is left. */
+export function ending({ result, defeats }: Status): "time" | "last" | "nobody" | null {
+  if (!result) return null;
+  const standing = result.factions.length - defeats.length;
+  return standing <= 0 ? "nobody" : standing === 1 && result.winner ? "last" : "time";
+}
+
 /** A faction that fell before the end has lost, even when the others end in a draw. */
 export function verdict({ result, defeats }: Status, mine: number): "won" | "lost" | "draw" {
   if (!result) return "lost"; // out, while the others play on

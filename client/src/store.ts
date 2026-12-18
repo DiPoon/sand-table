@@ -123,6 +123,8 @@ export function edgeKey(a: number, b: number, n: number): number {
 export class StaticInfo {
   readonly maxQueued: number; // additional orders after the current task
   readonly timeLimit: number; // the match ends with this tick, 0 = no limit
+  /** What a division needs to set out to attack, by the stance of its corps from cautious on, in permille of the maximum. */
+  readonly thresholds: { minOrg: number; minStrength: number }[];
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
@@ -140,6 +142,7 @@ export class StaticInfo {
   constructor(s: StaticData) {
     this.maxQueued = s.maxQueued;
     this.timeLimit = Number(s.timeLimit);
+    this.thresholds = (s.operations?.thresholds ?? []).map((t) => ({ minOrg: Number(t.minOrg), minStrength: Number(t.minStrength) }));
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
       key: t.key,
@@ -429,12 +432,12 @@ export interface Army {
   field: boolean; // the staff's own: the server knows corps only
   dissolved: boolean; // about to be disbanded
   parent: number; // field army, 0 = independent
-  destination?: number; // direct movement, separate from the mission queue
+  destination?: number; // direct movement; the mission queue is stopped meanwhile
   waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
-  /** The order that ended on its own last, and why; 0n and unspecified when none. */
+  /** The order that ended on its own last, and why; 0n and unspecified when none. GATHERED is the end of a direct movement. */
   endedOrder: bigint;
   ending: Ending;
 }

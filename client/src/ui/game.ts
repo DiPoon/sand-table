@@ -1,6 +1,6 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, designate, nationNames, persistent } from "../area";
+import { checkTask, covers, designate, nationNames, persistent, shared } from "../area";
 import {
   ClaimantKind,
   CommandStatus,
@@ -10,28 +10,30 @@ import {
   type Error as ServerError,
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
+import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput, letterOf } from "../input";
-import { fallText } from "../outcome";
+import { fallsText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
-import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, independent, type Move, orderCommand, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
-import { missionName, S } from "../strings";
+import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
+import { NoticeLog } from "./log";
 import { InfoPanel } from "./panel";
 import { ResultCard } from "./result";
-import { Toasts } from "./toast";
+import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
+import { sections } from "../roster";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { bundle, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -74,6 +76,7 @@ export class Game {
   readonly root: HTMLElement;
   readonly selected = new Set<number>();
   readonly toasts: Toasts;
+  private readonly log: NoticeLog;
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly panel: InfoPanel;
@@ -84,6 +87,8 @@ export class Game {
   private readonly watch = new Watch();
   /** What happened since the last notice. */
   private news: Happening[] = [];
+  private readonly armyWatch = new ArmyWatch();
+  private armyNews: ArmyEvent[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
@@ -136,7 +141,6 @@ export class Game {
   private inputError?: HTMLElement;
   private control: number[] = [];
   private factories: number[] = [];
-  private alerts = new Map<number, { failed: boolean; lost: boolean; ended: bigint }>();
   private readonly legend: HTMLElement;
   private readonly works: WorksPanel;
   /** The building tool in hand, on the economy map. */
@@ -218,6 +222,7 @@ export class Game {
         this.setTool("sector");
       },
       send: (cmd) => this.sendToArmy(cmd),
+      pick: (ids) => this.pick(ids),
     });
     this.held = el("div", "held-tool", wrap);
     this.held.hidden = true;
@@ -225,7 +230,8 @@ export class Game {
     this.legend = el("div", "legend", wrap);
     this.legend.hidden = true;
     this.legend.setAttribute("aria-label", S.legend);
-    const modes = el("div", "mapmodes", wrap);
+    const bar = el("div", "mapbar", wrap);
+    const modes = el("div", "mapmodes", bar);
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", S.mapMode);
     for (const mode of ["political", "terrain", "economy"] as MapMode[]) {
@@ -245,6 +251,7 @@ export class Game {
       show: (province) => this.showProvince(province),
     });
     this.setMode("political");
+    this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
     this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
@@ -268,11 +275,11 @@ export class Game {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
         staff: (what) => {
-          if (what === "forgotten") return this.toasts.show(S.planForgotten, "error", 15_000);
+          if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
         },
-        behind: () => this.toasts.show(S.fellBehind, "error", 15_000),
+        behind: () => this.announce(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
         fatal: (e) => exits.fatal(e),
       },
@@ -374,11 +381,9 @@ export class Game {
     const told = this.fallen;
     this.fallen = status.defeats;
     if (!told || told === status.defeats || status.phase !== MatchPhase.RUNNING) return;
-    for (const d of status.defeats) {
-      if (d.factionId === factionId || told.some((t) => t.factionId === d.factionId)) continue;
-      const name = (id: number) => st?.faction(id)?.name || st?.faction(id)?.key || "?";
-      this.toasts.show(fallText(d, factionId, name), "info", 10_000);
-    }
+    const fell = status.defeats.filter((d) => d.factionId !== factionId && !told.some((t) => t.factionId === d.factionId));
+    const name = (id: number) => st?.faction(id)?.name || st?.faction(id)?.key || "?";
+    if (fell.length) this.announce(fallsText(fell, factionId, name), "info", 10_000);
   }
 
   /** The host opened a new match: nothing the player had in hand belongs to it. */
@@ -387,8 +392,10 @@ export class Game {
     this.clearSelection();
     this.confirm.close();
     this.queued.clear();
-    this.alerts.clear();
+    this.armyWatch.reset();
     this.news = [];
+    this.armyNews = [];
+    this.log.clear();
     this.toasts.show(S.end.newMatch);
   }
 
@@ -413,25 +420,63 @@ export class Game {
 
   // ---- What happened on its own ----
 
-  private tell(news: Happening[]) {
+  /** A notice of something that happened, which can be read again in the list of them. */
+  private announce(text: string, kind: ToastKind, ms: number, go?: () => void) {
+    this.log.add(text, kind, clock(this.store.tick), go);
+    this.toasts.show(text, kind, ms, go, () => this.log.missed());
+  }
+
+  private tell(news: Happening[], armies: ArmyEvent[] = []) {
     this.news.push(...news);
-    if (!this.news.length || this.telling) return;
+    this.armyNews.push(...armies);
+    if ((!this.news.length && !this.armyNews.length) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
+      const { news, armyNews } = this;
+      this.news = [];
+      this.armyNews = [];
       // All of it goes with the match, or with the faction: the card says so.
       const { status, factionId } = this.store;
-      if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) this.news = [];
-      if (!this.news.length) return;
-      const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
-      // The economy map for what was built, unless it leads to something else.
-      const economy = this.news.some((n) => n.kind === "built" || n.kind === "empty")
-        && !this.news.some((n) => n.kind === "lost" || n.kind === "taken");
-      this.news = [];
-      this.toasts.show(text, "info", 7000, () => {
-        if (economy) this.setMode("economy");
-        if (province !== undefined) this.showProvince(province);
-      });
+      if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) return;
+      this.tellNews(news);
+      for (const { text, urgent, armies } of armyNotices(armyNews)) {
+        this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
+      }
     }, NOTICE_MS);
+  }
+
+  private tellNews(news: Happening[]) {
+    if (!news.length) return;
+    const { text, province } = bundle(news, (p) => provinceName(this.store, p));
+    // The economy map for what was built, unless it leads to something else.
+    const economy = news.some((n) => n.kind === "built" || n.kind === "empty") && !news.some((n) => n.kind === "lost" || n.kind === "taken");
+    this.announce(text, "info", 7000, () => {
+      if (economy) this.setMode("economy");
+      if (province !== undefined) this.showProvince(province);
+    });
+  }
+
+  /** Selects these organizations and brings the first to the middle of the map. Several corps are picked together. */
+  private showArmies(ids: readonly number[]) {
+    const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
+    if (!armies.length) return;
+    this.selectArmy(armies[0].id);
+    const corps = armies.filter((a) => !a.field);
+    if (corps.length > 1 && corps.length === armies.length) {
+      for (const { id } of corps) this.picked.add(id);
+      this.listed = corps.map((a) => a.id);
+      this.updatePanel();
+      this.updateArmies();
+    }
+    const divisions = sections(this.store, [armies[0].id]).flatMap((s) => s.divisions);
+    const sites = divisions.map((d) => ({ at: d.province, ...this.geo!.sites[d.province] }));
+    if (!sites.length) return;
+    // The province of a division in the thick of it: between two fronts there is nobody.
+    const mean = (of: (s: Point) => number) => sites.reduce((sum, s) => sum + of(s), 0) / sites.length;
+    const [x, y] = [mean((s) => s.x), mean((s) => s.y)];
+    const off = (s: Point) => Math.hypot(s.x - x, s.y - y);
+    this.layout(); // the bar may have grown
+    this.centre(sites.reduce((a, b) => (off(b) < off(a) ? b : a)).at);
   }
 
   // ---- Building ----
@@ -678,7 +723,7 @@ export class Game {
     let sent = 0;
     for (const armyId of armies) {
       const army = this.ordersOf(armyId);
-      if (!army || (start ? army.running || (!army.queue.length && !blocked(army)) : !army.running)) continue;
+      if (!army || !(start ? startable : stoppable)(army)) continue;
       this.sendToArmy({ case: start ? "startOperations" : "stopOperations", value: { armyId } });
       sent++;
     }
@@ -702,21 +747,8 @@ export class Game {
       else if (d.retreating && this.queued.has(d.id)) dropped.push(d.name);
     }
     this.queued = queued;
-    if (dropped.length) this.toasts.show(S.queueDropped(dropped), "error");
-    for (const army of this.store.armies) {
-      const previous = this.alerts.get(army.id);
-      const failed = army.wait === Wait.FAILED;
-      if (failed && !previous?.failed) this.toasts.show(S.breach(army.name), "error", 8000);
-      if (army.sweepLost && !previous?.lost) this.toasts.show(S.sweepLost(army.name), "error", 8000);
-      // Each operation that ends on its own is told once, by its order ID.
-      const ended = army.ending === Ending.UNSPECIFIED ? 0n : army.endedOrder;
-      if (ended && ended !== previous?.ended) {
-        if (army.ending === Ending.FRONT) this.toasts.show(S.frontEnded(army.name), "info", 8000);
-        else if (army.ending === Ending.DESTROY) this.toasts.show(S.destroyEnded(army.name), "info", 8000);
-        else this.toasts.show(S.targetUnknown(army.name, army.queue.length > 0), "error", 10000);
-      }
-      this.alerts.set(army.id, { failed, lost: army.sweepLost, ended });
-    }
+    if (dropped.length) this.announce(S.queueDropped(dropped), "error", 8000);
+    this.tell([], this.armyWatch.observe(this.store));
   }
 
   private updateArmies() {
@@ -946,13 +978,13 @@ export class Game {
   }
 
   private sendToArmy(cmd: ArmyCommand): number {
-    this.inputError?.remove();
+    this.toasts.dismiss(this.inputError);
     const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
     if (!seq) {
       this.unsent();
       return 0;
     }
-    if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
+    if (cmd.case === "cancelOrders" || cmd.case === "disbandField") this.resetTool();
     if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
       const { orderId, task } = cmd.value;
       if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
@@ -1029,12 +1061,17 @@ export class Game {
     }
   }
 
-  private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null } {
+  /** `same`: the order would only repeat the last one of the list. */
+  private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null; same?: boolean } {
     const st = this.store.static!;
     const index = this.editingIndex(army);
     const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
     if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
     const mission = designate(st, this.control, this.factories, this.store.factionId, task);
+    const last = army.queue.at(-1);
+    if (this.editing === undefined && mission && last && task.kind !== TaskKind.OCCUPY && covers(last, mission)) {
+      return { mission, fault: null, same: true };
+    }
     const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
       const conflict = index < 0 ? army.queue.at(-1) : mission;
@@ -1044,16 +1081,27 @@ export class Game {
   }
 
   private warn(fault: string) {
-    this.inputError?.remove();
+    this.toasts.dismiss(this.inputError);
     this.inputError = this.toasts.show(fault, "error");
   }
 
   private queue(task: Task) {
     const army = this.ordersOf(this.army);
     if (!army) return;
-    const { fault } = this.preview(army, task);
+    const { mission, fault, same } = this.preview(army, task);
     if (fault) return this.warn(fault);
-    this.sendToArmy(orderCommand(army, task, this.editing));
+    if (same) {
+      this.toasts.show(S.already);
+      return;
+    }
+    if (this.sendToArmy(orderCommand(army, task, this.editing)) && mission) this.tellShared(army, mission);
+  }
+
+  /** Others that hold the same border with a front of their own, rather than as one field army. */
+  private tellShared(army: Army, front: Mission) {
+    const cells = (a: Army) => Math.max(0, ...a.queue.map((m) => shared(front, m)));
+    const others = this.hl.armies.filter((a) => a.id !== army.id && cells(a) > 0);
+    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), Math.max(...others.map(cells))), "info", 10_000);
   }
 
   private editedMission() {
@@ -1137,12 +1185,13 @@ export class Game {
         this.hl.stroke = { mission: { ...mission, borders }, invalid, index: -1 };
       } else {
         const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
-        const { mission, fault } = this.preview(army, task);
+        const { mission, fault, same } = this.preview(army, task);
         invalid = !!fault;
         this.hl.stroke = { mission, invalid, index: this.editingIndex(army) };
         if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
         else if (fault) text = fault;
         else if (!mission) text = S.emptyOccupation;
+        else if (same) text = S.already;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
@@ -1307,10 +1356,15 @@ export class Game {
     this.selectArmy(0);
   }
 
-  /** Right-click replaces this organization's orders, preserving subordinate commands. With Shift it goes after them. */
+  /**
+   * Right-click sends the selected divisions to a province, or gathers the corps there: its operations
+   * stop and stay in the list. With Shift they go there after the orders they have.
+   */
   private order(p: Point, append: boolean) {
     if (!this.geo || this.stroke) return;
     if (this.buildTool) return this.setBuildTool(null);
+    // With a tool in hand it only puts the tool down: nobody sends a corps away in the middle of painting.
+    if (this.tool) return this.setTool(null);
     const dest = this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
     if (this.army) {

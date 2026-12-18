@@ -216,7 +216,7 @@ export class Plans {
           if (cmd.case === "queueOrder" ? orderId !== out.lastOrderId + 1n : index < 0) break;
           if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
           if (!mission) {
-            if (index === 0) clearOrders(out);
+            if (index === 0 && out.destination === undefined) clearOrders(out);
             else {
               out.queue.splice(index, 1);
               out.orderIds.splice(index, 1);
@@ -241,12 +241,16 @@ export class Plans {
         case "startOperations":
           out.running = out.queue.length > 0;
           out.wait = Wait.UNSPECIFIED;
+          out.destination = undefined;
+          out.waypoints = [];
           out.sweepLost = false;
           forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
           out.wait = Wait.PAUSED;
+          out.destination = undefined;
+          out.waypoints = [];
           break;
         case "cancelOrders":
           clearOrders(out);
@@ -256,8 +260,14 @@ export class Plans {
             out.waypoints = withStop([out.destination, ...out.waypoints], cmd.value.destination).slice(1);
             break;
           }
-          clearOrders(out);
+          // The operations stop and stay: they go on when the player starts them again.
           out.destination = cmd.value.destination;
+          out.waypoints = [];
+          out.running = false;
+          out.wait = Wait.UNSPECIFIED;
+          out.sectors = [];
+          out.sweepLost = false;
+          forgetEnding(out);
           break;
         case "setCommander":
           out.commander = cmd.value.commander;
@@ -424,6 +434,16 @@ export function unmanned(store: Store, army: Army): Set<number> {
 
 export function blocked(army: Army): boolean {
   return army.wait === Wait.FAILED || army.wait === Wait.PAUSED;
+}
+
+/** Whether there are operations to start or to go back to. */
+export function startable(army: Army): boolean {
+  return !army.running && (army.queue.length > 0 || blocked(army));
+}
+
+/** Whether there are operations under way, or a direct movement that keeps them waiting. */
+export function stoppable(army: Army): boolean {
+  return army.running || (army.destination !== undefined && army.queue.length > 0);
 }
 
 export function independent(army: Army): boolean {

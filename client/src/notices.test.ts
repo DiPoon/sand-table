@@ -1,8 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { bundle, type Happening, refusal, Watch } from "./notices";
-import { type Division, type OwnProvince, Store, StaticInfo } from "./store";
+import { Ending, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "./notices";
+import { type Army, type Division, type Mission, type OwnProvince, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
 
 const st = new StaticInfo(create(StaticDataSchema, { economy: { hubStorage: [1_000_000n, 2_000_000n] } }));
@@ -129,5 +130,66 @@ describe("why an order was refused", () => {
     expect(refusal(RejectReason.UNSPECIFIED, plain)).toBe(S.reject[0]);
     expect(refusal(RejectReason.PLAN_FULL, { ...plain, queued: true })).toBe(S.stopsFull(8));
     expect(refusal(RejectReason.CORPS_FULL, { ...plain, unsent: true })).toBe(S.reject[RejectReason.CORPS_FULL]);
+  });
+});
+
+describe("what became of operations", () => {
+  const mission = (kind: MissionKind, targets: number[] = []): Mission => ({ kind, targets, territory: [], borders: [], nations: [], everyone: false });
+  const army = (id: number, more: Partial<Army> = {}): Army => ({
+    id, name: `제${id}군단`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+    endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
+  });
+  const look = (watch: ArmyWatch, controllers: number[], ...armies: Army[]) =>
+    watch.observe({ armies, factionId: 1, provinces: controllers.map((controller) => ({ controller }) as Store["provinces"][number]) }).map((e) => `${e.army} ${e.kind}`);
+
+  it("is told once for each operation, rally, failure and lost sweep", () => {
+    const watch = new ArmyWatch();
+    expect(look(watch, [], army(1), army(2))).toEqual([]);
+    const over = [army(1, { ending: Ending.DESTROY, endedOrder: 3n }), army(2, { wait: Wait.FAILED, sweepLost: true })];
+    expect(look(watch, [], ...over)).toEqual(["1 destroy", "2 breach", "2 sweep"]);
+    expect(look(watch, [], ...over)).toEqual([]);
+    // The end of a rally has the number of the last order, which may be the one that ended before.
+    const gathered = army(1, { ending: Ending.GATHERED, endedOrder: 3n });
+    expect(look(watch, [], gathered)).toEqual(["1 gathered"]);
+    expect(look(watch, [], army(1))).toEqual([]);
+    expect(look(watch, [], gathered)).toEqual(["1 gathered"]);
+  });
+
+  it("says where a corps goes that has gathered: nowhere, or back to the operations of its field army", () => {
+    const gathered = { ending: Ending.GATHERED, endedOrder: 1n, parent: 9 };
+    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n] };
+    const field = army(9, { field: true });
+    expect(look(new ArmyWatch(), [], army(1, gathered), field)).toEqual(["1 gathered"]);
+    expect(look(new ArmyWatch(), [], army(1, gathered), { ...field, ...front })).toEqual(["1 rejoined"]);
+    expect(look(new ArmyWatch(), [], army(1, { ...gathered, ...front }), { ...field, ...front })).toEqual(["1 gathered"]);
+  });
+
+  it("tells of an occupation that has all it was painted, once, and again when more was painted", () => {
+    const watch = new ArmyWatch();
+    const at = (targets: number[], running = true) => army(1, { queue: [mission(MissionKind.OCCUPY, targets)], orderIds: [4n], running });
+    expect(look(watch, [1, 2, 2], at([0, 1]))).toEqual([]);
+    expect(look(watch, [1, 1, 2], at([0, 1], false))).toEqual([]); // stopped: not its doing, or not yet
+    expect(look(watch, [1, 1, 2], at([0, 1]))).toEqual(["1 secured"]);
+    expect(look(watch, [1, 1, 2], at([0, 1]))).toEqual([]);
+    for (const controllers of [[1, 2, 2], [1, 1, 2]]) expect(look(watch, controllers, at([0, 1]))).toEqual([]);
+    expect(look(watch, [1, 1, 2], at([0, 1, 2]))).toEqual([]);
+    expect(look(watch, [1, 1, 1], at([0, 1, 2]))).toEqual(["1 secured"]);
+    // All of it was ours from the start, or before the page was loaded.
+    expect(look(new ArmyWatch(), [1, 1, 1], at([0, 1]))).toEqual([]);
+  });
+
+  it("is one line for each kind of thing, however many it happened to", () => {
+    const event = (kind: ArmyEvent["kind"], id: number, more: Partial<ArmyEvent> = {}): ArmyEvent => ({ kind, army: id, name: `제${id}군단`, field: false, more: false, ...more });
+    const six = [1, 2, 3, 4, 5, 6].map((id) => event("destroy", id));
+    const [one, ...rest] = armyNotices(six);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ urgent: false, armies: [1, 2, 3, 4, 5, 6] });
+    expect(one.text).toContain("군단 6개의 섬멸이 끝났습니다");
+    const mixed = armyNotices([event("front", 1), event("gathered", 2, { more: true }), event("front", 9, { field: true }), event("breach", 3), event("front", 1)]);
+    expect(mixed.map((n) => [n.text.split(" · ")[0], n.urgent, n.armies])).toEqual([
+      ["군단 1개와 야전군 1개의 전선이 끝났습니다", false, [1, 9]], ["제2군단", false, [2]], ["제3군단의 섬멸 실패", true, [3]],
+    ]);
+    expect(mixed[1].text).toContain("작전 실행(V)을 누르면 하던 작전으로");
   });
 });

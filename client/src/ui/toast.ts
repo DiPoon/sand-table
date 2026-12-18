@@ -1,4 +1,6 @@
-// Short notifications at the bottom of the map.
+// Short notifications at the bottom of the map. New ones go on top, away from those that are up
+// already, and while the pointer is on one nothing that is up moves: what goes leaves its place
+// empty until the pointer is elsewhere.
 
 import { el } from "./dom";
 
@@ -6,10 +8,23 @@ export type ToastKind = "info" | "error";
 
 /** A notification that has just come up under the pointer is not what the player meant to click. */
 const SETTLE_MS = 500;
+/** How many are up at once. */
+const MOST = 5;
+/** One whose time is over stays for a hand that has moved on it within this time. */
+const HELD_MS = 3000;
+/** The place of one that went from under the pointer stays empty for so long: a second click must not hit the next. */
+const EMPTY_MS = 1500;
+const FADE_MS = 300;
 
 export class Toasts {
   private readonly root: HTMLElement;
   private readonly links = new Map<Element, () => void>();
+  private readonly missed = new WeakMap<Element, () => void>();
+  /** Where the pointer is, in window coordinates, and when it last moved. */
+  private pointer = { x: -1, y: -1, at: 0 };
+  /** Until when an empty place under the pointer is kept. */
+  private empty = 0;
+  private tidying: ReturnType<typeof setTimeout> | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = el("div", "toasts", parent);
@@ -20,30 +35,72 @@ export class Toasts {
   /**
    * With `go`, a click on it goes there. It takes no pointer events itself:
    * the map below has every drag and stroke, and asks `follow` about clicks.
+   * `missed` is called when others push it out before its time is over.
    */
-  show(text: string, kind: ToastKind = "info", ms = 4000, go?: () => void) {
+  show(text: string, kind: ToastKind = "info", ms = 4000, go?: () => void, missed?: () => void): HTMLElement {
     const t = el("div", `toast ${kind}`, this.root, text);
     if (go) {
       setTimeout(() => {
+        if (!up(t)) return;
         this.links.set(t, go);
         t.classList.add("link");
       }, SETTLE_MS);
     }
-    while (this.root.children.length > 5) this.root.firstElementChild?.remove();
-    setTimeout(() => {
-      t.classList.add("leaving");
-      setTimeout(() => t.remove(), 300);
-    }, ms);
+    const shown = [...this.root.children].filter(up);
+    for (const old of shown.slice(0, Math.max(0, shown.length - MOST))) {
+      this.missed.get(old)?.();
+      this.drop(old);
+    }
+    if (missed) this.missed.set(t, missed);
+    setTimeout(() => this.expire(t), ms);
     return t;
+  }
+
+  /** Takes one down before its time. */
+  dismiss(t: HTMLElement | undefined) {
+    if (t && up(t)) this.drop(t);
+  }
+
+  private expire(t: HTMLElement) {
+    if (!up(t)) return;
+    if (this.under() === t && performance.now() - this.pointer.at < HELD_MS) {
+      setTimeout(() => this.expire(t), HELD_MS / 3);
+      return;
+    }
+    t.classList.add("leaving");
+    setTimeout(() => up(t) && this.drop(t), FADE_MS);
+  }
+
+  /** Takes it away, and closes the gap unless that would move another from or to under the pointer. */
+  private drop(t: Element) {
+    if (this.under() === t) this.empty = performance.now() + EMPTY_MS;
+    this.links.delete(t);
+    t.className = "toast gone";
+    this.tidy();
+  }
+
+  /** Closes the gaps, or comes back later while the pointer holds everything in place. */
+  private tidy() {
+    if (this.tidying) clearTimeout(this.tidying);
+    this.tidying = null;
+    // At the top there is nothing to move.
+    while (this.root.lastElementChild && !up(this.root.lastElementChild)) this.root.lastElementChild.remove();
+    const gaps = [...this.root.children].filter((t) => !up(t));
+    if (!gaps.length) return;
+    const left = this.empty - performance.now();
+    if (this.under() || left > 0) this.tidying = setTimeout(() => this.tidy(), Math.max(left, FADE_MS));
+    else for (const t of gaps) t.remove();
+  }
+
+  /** The notification under the pointer, with the gap above it. */
+  private under(): Element | undefined {
+    const { x, y } = this.pointer;
+    return [...this.root.children].filter(up).find((t) => within(t, x, y, 6));
   }
 
   /** The notification to follow at this point of the window, if any. */
   private at(x: number, y: number): Element | undefined {
-    for (const t of this.links.keys()) if (!t.isConnected) this.links.delete(t);
-    return [...this.links.keys()].find((t) => {
-      const box = t.getBoundingClientRect();
-      return x >= box.left && x < box.right && y >= box.top && y < box.bottom;
-    });
+    return [...this.links.keys()].find((t) => within(t, x, y));
   }
 
   /** Whether the click was on a notification, which then went where it leads. */
@@ -51,15 +108,29 @@ export class Toasts {
     const t = this.at(x, y);
     const go = t && this.links.get(t);
     if (!go) return false;
-    t.remove();
+    this.drop(t);
     go();
     return true;
   }
 
   /** Marks the one under the pointer. */
   point(x: number, y: number): boolean {
+    this.pointer = { x, y, at: performance.now() };
+    // It has left the stack, and the empty places in it.
+    if (this.tidying && ![...this.root.children].some((t) => within(t, x, y, 6))) {
+      this.empty = 0;
+      this.tidy();
+    }
     const over = this.at(x, y);
     for (const t of this.links.keys()) t.classList.toggle("over", t === over);
     return !!over;
   }
+}
+
+/** Still to be read, rather than an empty place. */
+const up = (t: Element) => t.isConnected && !t.classList.contains("gone");
+
+function within(t: Element, x: number, y: number, above = 0): boolean {
+  const box = t.getBoundingClientRect();
+  return x >= box.left && x < box.right && y >= box.top - above && y < box.bottom;
 }

@@ -3,7 +3,7 @@
 // the others play on.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import { fallStory, fallText, gatherings, verdict as verdictOf } from "../outcome";
+import { ending, fallStory, fallText, gatherings, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
@@ -66,10 +66,10 @@ export class ResultCard {
     this.root.dataset.verdict = verdict;
     this.body.replaceChildren();
     const fell = new Map(status.defeats.map((d) => [d.factionId, d]));
-    const standing = st.factions.length - fell.size;
+    const how = ending(status);
     const why = !result ? S.end.playOn
-      : standing === 0 ? S.end.nobody
-      : standing === 1 && result.winner ? S.end.last(name(result.winner))
+      : how === "nobody" ? S.end.nobody
+      : how === "last" ? S.end.last(name(result.winner))
       : result.winner ? S.end.time : S.end.timeDraw;
     if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
