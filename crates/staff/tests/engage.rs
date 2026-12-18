@@ -255,12 +255,27 @@ fn recalling_a_division_gives_it_back_to_what_its_corps_had_it_do() {
         ("sent away", vec![go(0, 1, 1)]),
         ("sent away, then queued", vec![go(0, 1, 1), next(0)]),
     ] {
-        for later in [0, 3] {
+        for later in [None, Some(0), Some(3)] {
             let mut world = line(6, &[(0, 2), (1, 3)]);
             world.unit_types[0].attack = 6;
             let mut g = Game::new(world);
             g.operate(Task::Occupy(vec![p(2), p(3)]));
             g.until("싸움", |s| s.provinces[3].in_battle);
+            // `None`: given while paused, and taken back before the next tick.
+            let Some(later) = later else {
+                g.step(&[orders.clone(), vec![recall(1)]].concat());
+                let d = g.d(1);
+                assert_eq!(
+                    (d.assignment, d.post),
+                    (Assignment::Occupy, Some(p(3))),
+                    "{when}, paused"
+                );
+                assert!(
+                    d.waypoints.is_empty() && d.path.is_empty(),
+                    "{when}, paused"
+                );
+                continue;
+            };
             g.step(&orders);
             assert_eq!(g.d(1).assignment, Assignment::Manual, "{when}");
             for _ in 0..later {
@@ -305,6 +320,69 @@ fn recalling_a_division_gives_it_back_to_what_its_corps_had_it_do() {
         (g.d(2).assignment, g.d(2).path.len()),
         (Assignment::Idle, 0)
     );
+}
+
+/// 사단 하나짜리 군단이 직접 공격으로, 또 지역 점령으로 적 칸에서 싸운다. 멈춘 채 그 사단에 다음 목적지를
+/// 쌓고 `S`로 거둔 다음, 두 틱 뒤에 군단의 공격을 거두면 `S`를 누르지 않은 때와 똑같이 물러난다. 그사이
+/// 군단에 가용 사단이 없어지지 않는다.
+#[test]
+fn a_recall_leaves_the_fight_to_the_corps_as_if_nothing_was_ordered() {
+    let recall = give(
+        0,
+        Order::Recall {
+            division: DivisionId(1),
+        },
+    );
+    let queued = give(
+        0,
+        Order::MoveNext {
+            division: DivisionId(1),
+            destination: p(4),
+        },
+    );
+    for how in ["attack", "occupy"] {
+        let run = |touched: bool| {
+            let mut world = line(6, &[(0, 2), (1, 3)]);
+            world.unit_types[0].attack = 6;
+            let mut g = Game::new(world);
+            if how == "attack" {
+                g.step(&[give(
+                    0,
+                    Order::MoveArmy {
+                        army: A,
+                        destination: p(3),
+                    },
+                )]);
+            } else {
+                g.operate(Task::Occupy(vec![p(3)]));
+            }
+            g.until("싸움", |s| s.provinces[3].in_battle);
+            if touched {
+                g.step(&[queued.clone(), recall.clone()]);
+            } else {
+                g.step(&[]);
+            }
+            assert_ne!(g.d(1).assignment, Assignment::Manual, "{how}");
+            let wait = g.state.army(A).expect("군단").wait;
+            assert_ne!(wait, Some(Wait::NoDivisions), "{how}");
+            g.step(&[]);
+            g.step(&[give(
+                0,
+                if how == "attack" {
+                    Order::Cancel { army: A }
+                } else {
+                    Order::Stop { army: A }
+                },
+            )]);
+            g.until("물러남", |s| {
+                s.divisions[0].location == p(2) || s.divisions[0].retreating
+            });
+            let d = g.d(1);
+            (d.location, d.retreating, d.assignment, g.state.tick)
+        };
+        assert_eq!(run(true), run(false), "{how}");
+        assert_eq!(run(true).0, p(2), "{how}");
+    }
 }
 
 /// 중지한 작전을 물러나는 도중에 다시 실행하면, 아직 떠나지 않은 사단은 그 칸에서 계속 싸운다.

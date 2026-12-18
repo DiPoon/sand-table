@@ -817,7 +817,7 @@ export class Game {
   /**
    * Takes back the orders given to the selected divisions themselves, with what was queued: each
    * follows its corps again. One that fights in enemy land pulls out, unless its corps has it take
-   * that province; the staff decides (docs/operations.md section 5.6). What became of each is told
+   * that province; the staff decides (docs/operations.md section 5.6, S). What became of each is told
    * with the plan that answers.
    */
   cancelDivisionOrders() {

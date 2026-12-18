@@ -10,6 +10,7 @@ const scope = self as unknown as {
 };
 
 let broken = "";
+let unstarted = false;
 const staff = fetch(url)
   .then((r) => {
     if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -18,6 +19,7 @@ const staff = fetch(url)
   .then((bytes) => Staff.load(bytes))
   .catch((e) => {
     broken = String(e);
+    unstarted = true;
     return null;
   });
 
@@ -32,7 +34,7 @@ scope.onmessage = async ({ data }) => {
       broken = String(e);
     }
   }
-  if (broken) out = { error: broken };
+  if (broken) out = { error: broken, unstarted };
   const parts = [out.plan, out.commands, out.memory].filter((b) => b !== undefined);
   scope.postMessage(out, parts.map((b) => b.buffer as ArrayBuffer));
 };

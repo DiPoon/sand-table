@@ -21,13 +21,13 @@ export class StaffThread implements StaffPort {
     worker.onmessage = ({ data }: MessageEvent<Answer>) => this.waiting.shift()?.(data);
     worker.onerror = (e) => {
       this.broken = e.message || "the thread of the staff did not start";
-      for (const done of this.waiting.splice(0)) done({ error: this.broken });
+      for (const done of this.waiting.splice(0)) done({ error: this.broken, unstarted: true });
     };
     return worker;
   }
 
   ask(request: Request, done: (answer: Answer) => void) {
-    if (this.broken) return queueMicrotask(() => done({ error: this.broken }));
+    if (this.broken) return queueMicrotask(() => done({ error: this.broken, unstarted: true }));
     this.waiting.push(done);
     this.worker.postMessage(request);
   }

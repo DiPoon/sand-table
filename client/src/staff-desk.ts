@@ -25,6 +25,8 @@ export interface Answer {
   forgotten?: string;
   /** The staff could not follow, and answers no more. */
   error?: string;
+  /** With an error: the staff never started (its file or its thread), so what was saved is not to blame. */
+  unstarted?: boolean;
 }
 
 export function answer(staff: Staff, request: Request): Answer {

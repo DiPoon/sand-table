@@ -35,8 +35,11 @@ export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd
 /** The oneof of StaffOrder, e.g. {case: "startOperations", value: {armyId: 1}}. */
 export type StaffCmd = NonNullable<MessageInitShape<typeof StaffOrderSchema>["order"]>;
 
-/** Why a march of the staff may be refused in the normal run of things: its division broke, died, or the match ended. */
-const EXPECTED = new Set([RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER]);
+/** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
+const EXPECTED = new Set([
+  RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER,
+  RejectReason.INVALID_ROUTE, // it came late and the division had walked on: the staff gives it again from where it is
+]);
 
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
@@ -132,8 +135,10 @@ export class Session {
    * applied in, -1 until accepted. Nobody asked for them one by one.
    */
   private readonly quiet = new Map<number, number>();
-  /** Changes of corps the staff gave while the connection was being replaced: they go with the next one. */
-  private held: CommandCmd[] = [];
+  /** Changes of corps the staff gave while the connection was being replaced, with the match: they go with the next connection to it. */
+  private held: { key: string; cmd: CommandCmd }[] = [];
+  /** The tick of the last view handed to the staff, -1 before a snapshot. */
+  private fed = -1;
   /** Where the plan of the match being played is kept. */
   private planKey = "";
   state: ConnState = "closed";
@@ -232,7 +237,7 @@ export class Session {
    * goes by the same number.
    */
   private take(answer: Answer, key: string, posting?: number): StaffPlan | undefined {
-    if (answer.error) this.staffFails(answer.error);
+    if (answer.error) this.staffFails(answer.error, !answer.unstarted);
     if (answer.forgotten) {
       console.warn("the saved plan is of no use:", answer.forgotten);
       this.events.staff?.("forgotten");
@@ -249,13 +254,14 @@ export class Session {
 
   /**
    * An answer that came for a connection that is gone. The staff took it as said: what it saved
-   * stands, and the changes of corps it gave out would be lost. Its marches it gives again.
+   * stands, and the changes of corps it gave out would be lost. The marches of corps it gives again
+   * with the next view; a direct order goes as far as the server had it (docs/operations.md §8).
    */
   private keep(answer: Answer, key: string) {
     if (answer.memory) this.opts.memory?.save(key, answer.memory);
     if (!answer.commands) return;
     for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-      if (cmd.case === "assignDivisions") this.held.push(cmd);
+      if (cmd.case === "assignDivisions") this.held.push({ key, cmd });
     }
   }
 
@@ -263,14 +269,15 @@ export class Session {
    * The staff missed a view, or stopped altogether. It must not go on from there: a new one starts
    * from what was saved and a snapshot. If that does not help the match goes on without a staff.
    */
-  private staffFails(error: string) {
+  private staffFails(error: string, ran: boolean) {
     if (this.staffBroken) return;
     console.error("the staff stopped:", error);
     const now = Date.now();
     if (now - this.staffFailed < STAFF_TRIAL_MS) {
       this.staffBroken = true;
-      // What it saved may be what makes it fail: a reload starts over with an empty plan.
-      this.opts.memory?.forget();
+      // What it saved may be what makes it fail: a reload starts over with an empty plan. A staff
+      // that never started has not read it.
+      if (ran) this.opts.memory?.forget();
       this.events.staff?.("broken");
       return;
     }
@@ -342,6 +349,15 @@ export class Session {
     // These two are no news to the staff. The last error must be known before the connection closes.
     if (msg.case === "error" || msg.case === "commandResult") return this.handle(m);
     if (msg.case === "welcome") this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
+    // A view that skips one is not handed on: the staff would follow a view that went wrong.
+    if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
+    if (msg.case === "delta") {
+      if (Number(msg.value.tick) !== this.fed + 1) {
+        console.warn(`delta for tick ${msg.value.tick} after tick ${this.fed}: reconnecting`);
+        return this.reconnectNow();
+      }
+      this.fed++;
+    }
     const key = this.planKey;
     const memory = msg.case === "welcome" ? this.opts.memory?.open(key) : undefined;
     this.staff.ask({ message: bytes, memory }, (answer) => {
@@ -362,7 +378,7 @@ export class Session {
         break;
       case "snapshot":
         s.snapshot(m.msg.value, plan);
-        for (const cmd of this.held.splice(0)) this.command(cmd);
+        for (const { key, cmd } of this.held.splice(0)) if (key === this.planKey) this.command(cmd);
         break;
       case "delta":
         if (!s.delta(m.msg.value, plan)) {

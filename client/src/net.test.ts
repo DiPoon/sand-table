@@ -426,7 +426,7 @@ describe("Session with the staff", () => {
     result(a, CommandStatus.ACCEPTED);
     result(b, CommandStatus.ACCEPTED);
     result(a, CommandStatus.REJECTED, RejectReason.DIVISION_RETREATING);
-    result(b, CommandStatus.REJECTED, RejectReason.INVALID_ROUTE);
+    result(b, CommandStatus.REJECTED, RejectReason.UNKNOWN_PROVINCE);
     expect(results).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
     // Once the tick has passed, the numbers are nobody's: a late word on them is told.
@@ -478,6 +478,8 @@ describe("Session with the staff", () => {
     const seq = session.order(start);
     staff.answer({ error: "trap" });
     expect([staff.restarts, store.tick, trouble]).toEqual([1, 7, ["broken"]]);
+    session.stop();
+    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1)), "what it saved is gone").toBeUndefined();
     expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: 0 }]);
   });
 });
