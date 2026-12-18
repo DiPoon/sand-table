@@ -125,6 +125,9 @@ struct Shipping<'a, 'n> {
     /// 더 걸 수 있는 수.
     left: usize,
     narrow: Vec<(ProvinceId, Line)>,
+    /// 다 얻지 못한 일이 있는 칸과, 그런 일 가운데 가장 앞선 줄. 그 칸에 오는 것은 모두 그 줄의 몫이다.
+    /// 사단은 적지 않는다: 한 칸에서 사단이 먼저 받는 것은 서버의 규칙이다.
+    short: BTreeMap<ProvinceId, Line>,
     /// 허브마다 비축으로 이미 잡은 양. 목표까지 채우고 나서 끝까지 채울 때 같은 재고를 두 번 잡지 않는다.
     kept: BTreeMap<ProvinceId, i64>,
 }
@@ -314,6 +317,7 @@ impl Production {
                 .saturating_sub(known)
                 .min(MOST_AT_ONCE),
             narrow: Vec::new(),
+            short: BTreeMap::new(),
             kept: BTreeMap::new(),
             net,
         };
@@ -437,16 +441,25 @@ impl Production {
             works.push((work.id, Lack::Cut));
             return;
         };
-        // 칸에 재고가 있는데 하나도 얻지 못하면 위의 줄의 몫이다.
+        // 칸에 재고가 있거나 조금씩 오는데 하나도 얻지 못하면 위의 줄의 몫이다. 서버는 한 칸에서 사단
+        // 만들기를 짓기보다, 같은 일이면 먼저 시킨 것을 앞세우므로 멈춰 둬야 위의 줄이 받는다.
         let stock = s.view.provinces[need.at.index()].own.map_or(0, |o| o.stock);
+        let above = s.short.get(&need.at).is_some_and(|&l| l != line);
         let served = s.serve(&need);
+        if served.got < need.want {
+            s.short.entry(need.at).or_insert(line);
+        }
         let day = pace(s.map, &work.job) * DAY;
         if work.received < pace(s.map, &work.job).min(cost) {
             works.extend(served.lack.map(|lack| (work.id, lack)));
         }
         if turn && served.got >= need.want.min(day / 2) {
             resume.push(work.id);
-        } else if held.is_none() && !work.paused && self.engaged && served.got == 0 && stock >= LOT
+        } else if held.is_none()
+            && !work.paused
+            && self.engaged
+            && served.got == 0
+            && (above || stock >= LOT)
         {
             pause.push(work.id);
         }
@@ -500,19 +513,30 @@ impl Production {
     }
 }
 
-/// 다 차지 않았는데 칸에 쓸 것이 없는 자기 사단과 그 까닭.
+/// 다 차지 않았는데 칸에 쓸 것이 모자란 자기 사단과 그 까닭.
 fn lacking(
     map: &Map,
     faction: FactionId,
     view: &View,
     cells: &BTreeMap<ProvinceId, Option<Lack>>,
 ) -> Vec<(DivisionId, Lack)> {
+    let own = || view.divisions.iter().filter(|d| d.own.is_some());
+    let strength = |d: &DivisionView| {
+        let lost = i64::from(map.unit_type(d.unit_type).max_strength) - i64::from(d.strength);
+        lost * map.economy.repair_cost
+    };
+    // 조금씩 오는 것을 오는 대로 다 쓰는 칸에도 재고는 늘 조금 있다. 잃은 병력을 다 채울 만큼인지 본다.
+    let mut needed: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+    for d in own() {
+        *needed.entry(d.province).or_default() += strength(d);
+    }
     let mut out = Vec::new();
-    for d in view.divisions.iter().filter(|d| d.own.is_some()) {
+    for d in own() {
         let province = &view.provinces[d.province.index()];
         let home = province.controller == Some(faction);
         let stock = province.own.map_or(0, |own| own.stock);
-        if missing(map, d) == 0 || (home && stock > 0) {
+        let enough = home && stock > 0 && stock >= needed[&d.province];
+        if missing(map, d) == 0 || enough {
             continue;
         }
         let lack = match home && !province.in_battle {
