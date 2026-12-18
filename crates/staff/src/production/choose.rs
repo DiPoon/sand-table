@@ -353,8 +353,8 @@ impl Production {
             let coming = front.corps.iter().map(|c| j.coming(c.id)).sum();
             standing.done += count(fill(&mut open, front, coming));
         }
-        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 새 사단은 그 군단의 빈 자리 가운데 하나에 서므로,
-        // 겹쳐 선 군단들이 나눠 받으면 남이 이미 지키는 칸에 설 수 있다.
+        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 함께 맡은 칸이면 어느 군단에 넣어도 새 사단은 빈
+        // 칸에 선다(operations.md §4). 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다.
         fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
         let mut outcome = Outcome::default();
         for front in fronts {
