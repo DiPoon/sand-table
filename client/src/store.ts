@@ -26,7 +26,7 @@ import type {
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
-import { type ArmyPlan, type DivisionPlan, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { type ArmyPlan, type DivisionPlan, Ending, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -344,6 +344,7 @@ export interface Mission {
   targets: number[];
   territory: number[]; // friendly territory covered by a sweep
   borders: { friendly: number; hostile: number }[];
+  nations: number[]; // faction IDs a front or a destroy is about; unclaimed land goes with them
 }
 
 export interface Sector {
@@ -369,6 +370,9 @@ export interface Army {
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
+  /** The order that ended on its own last, and why; 0n and unspecified when none. */
+  endedOrder: bigint;
+  ending: Ending;
 }
 
 /** The player's input. Front and destroy have one seed, occupation a set of cells. */
@@ -520,6 +524,8 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   pins: [],
   sectors: [],
   sweepLost: false,
+  endedOrder: 0n,
+  ending: Ending.UNSPECIFIED,
   orderIds: [],
   lastOrderId: 0n,
   queue: [],
@@ -541,6 +547,8 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    endedOrder: a.endedOrder,
+    ending: a.ending,
     orderIds: [...a.orderIds],
     lastOrderId: a.lastOrderId,
     queue: a.queue.map((m) => ({
@@ -548,6 +556,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
       targets: [...m.targets],
       territory: [...m.territory],
       borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
+      nations: [...m.nations],
     })),
     running: a.running,
     wait: a.wait,

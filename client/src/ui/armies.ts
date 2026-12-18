@@ -1,11 +1,12 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
+import { nationNames } from "../area";
 import { ClaimantKind } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "../gen/sandtable/v1/staff_pb";
 import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
-import { S, waitLabel } from "../strings";
+import { missionName, S, waitLabel } from "../strings";
 import { el, Press } from "./dom";
 
 export interface ArmyActions {
@@ -505,5 +506,5 @@ function taskLabel(store: Store, mission: Mission): string {
   const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
     : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
     : S.cells(targets.length);
-  return S.mission[kind] + " · " + detail;
+  return missionName(kind, store.static ? nationNames(store.static, mission) : null) + " · " + detail;
 }

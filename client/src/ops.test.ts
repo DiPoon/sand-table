@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { designate } from "./area";
 import { CommandSchema, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
@@ -11,6 +11,7 @@ import { waitLabel } from "./strings";
 //   0  1 | 2  3  4  5
 //   6  7 | 8  ~ 10 11
 const control = [1, 1, 2, 0, 3, 3, 1, 1, 2, 0, 3, 3];
+const factories = control.map(() => 0);
 const edges: { a: number; b: number }[] = [];
 for (let a = 0; a < control.length; a++) {
   if (a % 6 < 5) edges.push({ a, b: a + 1 });
@@ -44,7 +45,8 @@ function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
-    queue: tasks.map((t) => designate(st, control, 1, t)!),
+    endedOrder: 0n, ending: Ending.UNSPECIFIED,
+    queue: tasks.map((t) => designate(st, control, factories, 1, t)!),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
   };
 }
@@ -74,10 +76,10 @@ describe("occupation brush", () => {
 });
 
 describe("overlapping mission markers", () => {
-  it("separates a pocket from a later sweep of the same target and preserves queue positions", () => {
-    const queue = [8, 0].map((p) => designate(st, control, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
+  it("separates a destroy from a later one of the unclaimed land in it and preserves queue positions", () => {
+    const queue = [8, 3].map((p) => designate(st, control, factories, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
     const province = queue[0].targets[queue[0].targets.length >> 1];
-    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [] });
+    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [] });
     expect(orderMarkers(queue)).toEqual([
       { province, index: 0, offset: -12 },
       { province, index: 2, offset: 12 },
@@ -94,9 +96,9 @@ describe("order identity across ticks and reconnects", () => {
     const cmd = click(before, destroy(8), before.orderIds[1]);
     expect(cmd).toMatchObject({ case: "replaceOrder", value: { orderId: 2n } });
     plans.sent(1, cmd);
-    expect(plans.orders(before).queue[1].kind).toBe(MissionKind.POCKET);
+    expect(plans.orders(before).queue[1].kind).toBe(MissionKind.MAINLAND);
     expect(plans.orders(after)).toMatchObject({
-      orderIds: [2n, 3n], lastOrderId: 3n, queue: [{ kind: MissionKind.POCKET }, before.queue[2]], wait,
+      orderIds: [2n, 3n], lastOrderId: 3n, queue: [{ kind: MissionKind.MAINLAND }, before.queue[2]], wait,
     });
   });
 
@@ -290,14 +292,15 @@ describe("pending organization commands", () => {
     }
   });
 
-  it("uses actual public control across countries and unclaimed land without assuming a capital", () => {
+  it("takes the clicked nation with the unclaimed land beside it, by public control", () => {
     const store = makeStore();
     const army = corps();
     const { plans } = store;
     plans.sent(1, click(army, destroy(8)));
     plans.sent(2, click(plans.orders(army), front));
     const out = plans.orders(army);
-    expect(out.queue[0]).toMatchObject({ kind: MissionKind.POCKET, targets: [2, 3, 4, 5, 8, 10, 11] });
+    // Nation 2 has one piece of land, so it is its mainland. Nation 3 beyond the unclaimed land is not taken.
+    expect(out.queue[0]).toMatchObject({ kind: MissionKind.MAINLAND, targets: [2, 3, 8], nations: [2] });
     expect(out.queue[1].borders).toEqual([{ friendly: 1, hostile: 2 }, { friendly: 7, hostile: 8 }]);
     expect(out.wait).toBe(Wait.START);
     expect(out.running).toBe(false);
@@ -305,6 +308,13 @@ describe("pending organization commands", () => {
     expect(army.queue).toEqual([]);
     expect(army.orderIds).toEqual([]);
     expect(store.provinces.map((p) => p.controller)).toEqual(control);
+  });
+
+  it("forgets the notice of an operation that ended on its own once another is given", () => {
+    const { plans } = makeStore();
+    const army = { ...corps(front), endedOrder: 7n, ending: Ending.FRONT };
+    plans.sent(1, click(army, occupy(2)));
+    expect(plans.orders(army)).toMatchObject({ endedOrder: 0n, ending: Ending.UNSPECIFIED });
   });
 
   it("keeps editing, starting, stopping and erasing distinct", () => {

@@ -1,6 +1,6 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, designate, persistent } from "../area";
+import { checkTask, designate, nationNames, persistent } from "../area";
 import {
   ClaimantKind,
   CommandStatus,
@@ -10,7 +10,7 @@ import {
   type Error as ServerError,
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
-import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { PlanMemory } from "../memory";
@@ -19,7 +19,7 @@ import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, order
 import { StaffThread } from "../staff-link";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
-import { S } from "../strings";
+import { missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
@@ -126,7 +126,8 @@ export class Game {
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
   private control: number[] = [];
-  private alerts = new Map<number, { failed: boolean; lost: boolean }>();
+  private factories: number[] = [];
+  private alerts = new Map<number, { failed: boolean; lost: boolean; ended: bigint }>();
   private readonly legend: HTMLElement;
   private readonly works: WorksPanel;
   /** The building tool in hand, on the economy map. */
@@ -319,6 +320,7 @@ export class Game {
       }
       this.tell(this.watch.observe(this.store));
       this.control = this.store.provinces.map((p) => p.controller);
+      this.factories = this.store.provinces.map((p) => p.factory);
     }
     if (c === "plan") this.tellRecalled(this.recalled.splice(0));
     if (c === "snapshot" || c === "delta" || c === "plan") {
@@ -660,7 +662,13 @@ export class Game {
       const failed = army.wait === Wait.FAILED;
       if (failed && !previous?.failed) this.toasts.show(S.breach(army.name), "error", 8000);
       if (army.sweepLost && !previous?.lost) this.toasts.show(S.sweepLost(army.name), "error", 8000);
-      this.alerts.set(army.id, { failed, lost: army.sweepLost });
+      // Each operation that ends on its own is told once, by its order ID.
+      const ended = army.ending === Ending.UNSPECIFIED ? 0n : army.endedOrder;
+      if (ended && ended !== previous?.ended) {
+        if (army.ending === Ending.FRONT) this.toasts.show(S.frontEnded(army.name), "info", 8000);
+        else this.toasts.show(S.targetUnknown(army.name), "error", 10000);
+      }
+      this.alerts.set(army.id, { failed, lost: army.sweepLost, ended });
     }
   }
 
@@ -924,7 +932,7 @@ export class Game {
     const index = this.editingIndex(army);
     const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
     if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
-    const mission = designate(st, this.control, this.store.factionId, task);
+    const mission = designate(st, this.control, this.factories, this.store.factionId, task);
     const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
       const conflict = index < 0 ? army.queue.at(-1) : mission;
@@ -1031,7 +1039,7 @@ export class Game {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
             : S.cells(mission.targets.length);
-          text = S.preview(S.mission[mission.kind], detail);
+          text = S.preview(missionName(mission.kind, nationNames(this.store.static!, mission)), detail);
         }
       }
     }
