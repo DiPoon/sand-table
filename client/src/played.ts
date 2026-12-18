@@ -1,38 +1,43 @@
 // Which matches this browser played, and for which faction: who opens a room whose match is over
 // sees the result only of a match of their own.
 
-export interface PlayedStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
+import type { PlanStorage } from "./memory";
 
-const KEY = "sandtable.played";
+/**
+ * Each has a place of its own. Tabs of one browser play in the same room, and hear of what another
+ * has written a moment late: in a list they would write over each other's.
+ */
+const PREFIX = "sandtable.played.";
 /** The oldest are forgotten. */
 const KEPT = 20;
 
 export class Played {
-  private known: string[];
+  /** What this page has marked, should there be no room to write it. */
+  private readonly own = new Set<string>();
 
-  constructor(private readonly storage: PlayedStorage) {
-    this.known = this.read();
-  }
-
-  private read(): string[] {
-    return (this.storage.getItem(KEY) ?? "").split(" ").filter(Boolean);
-  }
+  constructor(private readonly storage: PlanStorage, private readonly now: () => number = Date.now) {}
 
   has(matchKey: string, faction: number): boolean {
-    return this.known.includes(`${matchKey}.${faction}`);
+    const key = `${PREFIX}${matchKey}.${faction}`;
+    return this.own.has(key) || this.storage.getItem(key) !== null;
   }
 
   mark(matchKey: string, faction: number) {
-    if (!matchKey || this.has(matchKey, faction)) return;
-    // Another tab may have written its own since.
-    this.known = [...new Set([...this.read(), ...this.known, `${matchKey}.${faction}`])].slice(-KEPT);
+    const key = `${PREFIX}${matchKey}.${faction}`;
+    if (!matchKey || this.own.has(key)) return;
+    this.own.add(key);
     try {
-      this.storage.setItem(KEY, this.known.join(" "));
+      this.storage.setItem(key, String(this.now()));
     } catch {
       // Full: this page still knows.
     }
+    const known: string[] = [];
+    for (let i = 0; i < this.storage.length; i++) {
+      const at = this.storage.key(i);
+      if (at?.startsWith(PREFIX)) known.push(at);
+    }
+    const age = (at: string) => Number(this.storage.getItem(at)) || 0;
+    known.sort((a, b) => age(b) - age(a));
+    for (const at of known.slice(KEPT)) this.storage.removeItem(at);
   }
 }
