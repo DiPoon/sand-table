@@ -693,6 +693,8 @@ impl Room {
             if self.host().is_none() && self.phase == Phase::Running {
                 self.paused = true;
             }
+            // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
+            self.publish_info();
             let status = self.status();
             for index in 0..self.players.len() {
                 if self.players[index].is_some() {

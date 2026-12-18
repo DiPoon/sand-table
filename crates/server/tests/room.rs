@@ -5,18 +5,20 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, Room, RoomConfig};
+use server::room::{ClientId, Event, Info, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
     Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
     WorkId, World,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
     timed_room(dir, None)
@@ -124,6 +126,38 @@ fn a_dropped_client_leaves_no_stale_status() {
     let reason = a.drop_reason.try_recv().unwrap();
     assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
     assert!(b.drop_reason.try_recv().is_err());
+}
+
+/// 메시지가 닿는 순간에 깨어나, 그때 방이 올려 둔 국면을 적는다.
+struct AsksAtOnce {
+    info: watch::Receiver<Info>,
+    heard: Mutex<Vec<Phase>>,
+}
+
+impl Wake for AsksAtOnce {
+    fn wake(self: Arc<Self>) {
+        let phase = self.info.borrow().phase;
+        self.heard.lock().unwrap().push(phase);
+    }
+}
+
+/// 시작을 전해 들은 사람이 곧바로 `GET /api/match`로 물어도, 대기실이라고 답하지 않는다.
+#[test]
+fn what_anybody_can_ask_is_new_before_the_players_are_told() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    a.drain();
+    let asks = Arc::new(AsksAtOnce {
+        info: room.info(),
+        heard: Mutex::default(),
+    });
+    let waker = Waker::from(Arc::clone(&asks));
+    let nothing_yet = a.queue.poll_recv(&mut Context::from_waker(&waker));
+    assert!(nothing_yet.is_pending());
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert_eq!(last_status(&a.drain().0).phase, Phase::Running);
+    assert_eq!(*asks.heard.lock().unwrap(), [Phase::Running]);
 }
 
 #[test]
