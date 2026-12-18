@@ -1,16 +1,22 @@
-// The list at the side of the economy map: tools to build with, and who is
-// supplied first, with the works that stand at each place. Every element
-// stays in place while game ticks arrive, so that a click in progress lands.
+// The list at the side of the economy map: tools to build with, and what the
+// products go to from the top down, with the works that stand at each line. Every
+// element stays in place while game ticks arrive, so that a click or a drag in
+// progress lands.
 
 import { ClaimantKind, Shortage, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
-import type { Claimant, Store, Work } from "../store";
+import { ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
+import { type Claimant, type ProductionList, type Store, switchable, type Work } from "../store";
 import { S } from "../strings";
-import type { BuildTool, Job, Row, WorksCommand } from "../works";
+import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
 import { el, whole } from "./dom";
 
 export interface WorksActions {
   tool(tool: BuildTool | null): void;
   send(cmds: WorksCommand[]): void;
+  /** Change the list of what the products left over go to. */
+  list(list: ProductionList): void;
+  /** Put a job before everything else. One the list ordered becomes the player's own. */
+  first(job: Job): void;
   /** Stop a job for good. What was spent on a division is lost, so the player is asked. */
   cancel(job: Job): void;
   /** Show where a work is. */
@@ -85,7 +91,7 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   const first = job.works[0];
   if (first.id === 0) return { text: S.work.leftOff, urgent: false };
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
-  if (first.paused) return { text: S.work.paused, urgent: false };
+  if (first.paused) return { text: store.production.held.has(first.id) ? S.work.held : S.work.paused, urgent: false };
   const halted = (w: Work) => store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle);
   if (job.works.every(halted)) return { text: S.work.halted, urgent: true };
   const reasons = job.works.map((w) => w.shortage).filter((s) => s !== Shortage.UNSPECIFIED);
@@ -96,14 +102,62 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
 
 export const ids = (job: Job) => job.works.map((w) => w.id);
 
+/** How a line of the list is getting on, in words. What it receives is told apart from the rest. */
+export function lineStatus(store: Store, row: Row): { taking: boolean; text: string } {
+  const kind = row.line!;
+  const { list, standings } = store.production;
+  const standing = standings.find((s) => s.kind === kind);
+  const on = store.building.list().lines.find((l) => l.kind === kind)?.on ?? false;
+  const taking = kind === ProductionKind.STOCK ? on && filling(store) > 0 && standing?.progress !== ProductionProgress.MET : row.received > 0;
+  const parts: string[] = [];
+  if (taking) parts.push(S.line.taking);
+  const idle = row.jobs.length === 0;
+  if (kind === ProductionKind.FIGHTING || kind === ProductionKind.RESTING) {
+    if (!taking) parts.push(!row.wanting ? S.line.recovered : row.unreached ? S.line.unreached : S.line.waiting);
+    return { taking, text: parts.join(" · ") };
+  }
+  if (kind === ProductionKind.MANUAL) {
+    if (!taking) parts.push(idle ? S.line.nothingOrdered : row.unreached ? S.line.unreached : S.line.waiting);
+    return { taking, text: parts.join(" · ") };
+  }
+  if (!on) {
+    if (!taking) parts.push(S.line.off);
+    if (!idle) parts.push(S.line.offButGoing);
+    return { taking, text: parts.join(" · ") };
+  }
+  if (!standing) return { taking, text: "" };
+  const { progress, done, goal, givenUp } = standing;
+  if (row.unreached && !taking) return { taking, text: S.line.unreached };
+  if (!taking) {
+    // Works that stand there without getting anything wait for the lines above too.
+    const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
+    parts.push(waits ? S.line.waiting : S.line.progress[progress]);
+  }
+  if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
+  if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
+  if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
+  if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
+  if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
+  if (givenUp > 0) parts.push(S.line.givenUp(givenUp));
+  return { taking, text: parts.filter(Boolean).join(" · ") };
+}
+
+/** What the stocks grew by in the last tick. */
+const filling = ({ books: b }: Store) => b.gathered - b.repaired - b.built - b.mustered - b.wasted;
+
 export class WorksPanel {
   readonly root: HTMLElement;
   private readonly tools = new Map<BuildTool, HTMLButtonElement>();
   private readonly automatic: HTMLButtonElement;
-  private readonly state: HTMLElement;
-  private readonly rows: Keyed<Row>;
+  private readonly pins: Keyed<Row>;
+  private readonly lines: Keyed<Row>;
+  private readonly claims: HTMLElement;
   private store: Store | null = null;
   private shown: Row[] = [];
+  /** Lines whose works are listed. Those of the list itself are folded at first: there can be many. */
+  private readonly open = new Set<ProductionKind>([ProductionKind.MANUAL]);
+  /** The line being dragged, and the one it would stand before (undefined: last). */
+  private drag: { kind: ProductionKind; before: ProductionKind | undefined } | null = null;
 
   constructor(parent: HTMLElement, private readonly actions: WorksActions) {
     this.root = el("aside", "works", parent);
@@ -124,51 +178,204 @@ export class WorksPanel {
     const head = el("div", "order-head", this.root);
     const fold = button(head, "fold", "", S.work.fold);
     const arrow = el("span", "arrow", fold, "▾");
-    el("strong", "", fold, S.work.order).title = S.work.orderHint;
+    el("strong", "", fold, S.line.title).title = S.line.hint;
     fold.setAttribute("aria-expanded", "true");
+    const body = el("div", "", this.root);
     fold.onclick = () => {
       const open = fold.getAttribute("aria-expanded") !== "true";
       fold.setAttribute("aria-expanded", String(open));
       arrow.textContent = open ? "▾" : "▸";
-      claims.hidden = !open;
+      body.hidden = !open;
     };
-    this.state = el("span", "muted", head, S.work.automatic);
-    this.automatic = button(head, "automatic", S.work.reset, S.work.resetHint);
-    this.automatic.onclick = () => actions.send([{ case: "resetPriority", value: {} }]);
-    const claims = el("ol", "claims", this.root);
-    this.rows = new Keyed(claims, () => this.makeRow());
+    this.automatic = button(head, "automatic", S.line.reset, S.line.resetHint);
+    this.automatic.onclick = () => {
+      const { building } = this.store!;
+      const pins = building.pinned();
+      if (pins.length) actions.send(pins.map((who) => ({ case: "resetPriority", value: { who } })));
+      actions.list(standard(building.list()));
+    };
+    this.pins = new Keyed(el("ol", "claims pins", body), () => this.makePin());
+    this.claims = el("ol", "claims", body);
+    this.lines = new Keyed(this.claims, () => this.makeLine());
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault(); // keep Space for pausing
     });
   }
 
-  private makeRow() {
-    const li = el("li", "claim");
+  /** What the player put before the lines. */
+  private makePin() {
+    const li = el("li", "claim pinned");
     const head = el("div", "claim-head", li);
-    const number = el("span", "ordinal", head);
     const name = el("span", "claim-name", head);
     const received = el("span", "claim-received", head);
-    const up = button(head, "up", "▲", S.work.up);
-    const down = button(head, "down", "▼", S.work.down);
     const reset = button(head, "unpin", S.work.unpin, S.work.unpinHint);
     const jobs = new Keyed<Job>(el("ul", "jobs", li), () => this.makeJob());
-    const update = (row: Row, index: number) => {
-      const single = row.who.kind > ClaimantKind.FACTORIES;
-      li.dataset.claimant = `${row.who.kind}:${row.who.id}`;
-      li.classList.toggle("pinned", single);
-      setText(number, String(index + 1));
-      setText(name, this.claimName(row));
+    const update = (row: Row) => {
+      const who = row.who!;
+      li.dataset.claimant = `${who.kind}:${who.id}`;
+      setText(name, this.pinName(who));
       setText(received, row.wanting ? S.perTick("+", whole(row.received)) : "");
       received.classList.toggle("nothing", row.received <= 0);
-      up.disabled = index === 0;
-      down.disabled = index === this.shown.length - 1;
-      up.onclick = () => this.move(row, this.shown[index - 1]?.who);
-      down.onclick = () => this.move(row, this.shown[index + 2]?.who);
-      reset.hidden = !single;
       reset.onclick = () => this.actions.send(claimants(row).map((who) => ({ case: "resetPriority", value: { who } })));
       jobs.sync(row.jobs.map((item) => ({ key: item.key, item })));
     };
     return { element: li, update };
+  }
+
+  /** A line of the list: where it stands, whether it is on, how far it goes, and how it is getting on. */
+  private makeLine() {
+    const li = el("li", "claim line");
+    const head = el("div", "claim-head", li);
+    const grip = el("span", "grip", head, "⠿");
+    grip.title = S.line.grip;
+    const number = el("span", "ordinal", head);
+    const toggle = el("input", "switch", head);
+    toggle.type = "checkbox";
+    const name = el("span", "claim-name", head);
+    const received = el("span", "claim-received", head);
+    const up = button(head, "up", "▲", S.work.up);
+    const down = button(head, "down", "▼", S.work.down);
+    const status = el("div", "line-status", li);
+    const settings = el("div", "line-settings", li);
+    const fold = button(li, "line-works", "", S.line.works);
+    const list = el("ul", "jobs", li);
+    const jobs = new Keyed<Job>(list, () => this.makeJob());
+    let controls: ((list: ProductionList) => void) | null = null;
+    let kind = ProductionKind.UNSPECIFIED;
+    toggle.onchange = () => {
+      this.actions.list(switched(this.store!.building.list(), kind, toggle.checked));
+      toggle.blur(); // the keys belong to the map again
+    };
+    grip.onpointerdown = (e) => this.startDrag(e, grip, li, kind);
+    fold.onclick = () => {
+      if (!this.open.delete(kind)) this.open.add(kind);
+      this.refresh();
+    };
+    const update = (row: Row, index: number) => {
+      const store = this.store!;
+      const wanted = store.building.list();
+      kind = row.line!;
+      li.dataset.line = ProductionKind[kind].toLowerCase();
+      controls ??= this.makeSettings(settings, kind);
+      controls(wanted);
+      const { on } = wanted.lines[index];
+      const free = switchable(kind);
+      const { taking, text } = lineStatus(store, row);
+      li.classList.toggle("off", !on);
+      li.classList.toggle("unreached", !!row.unreached && !taking);
+      setText(number, String(index + 1));
+      setText(name, S.line.name[kind]);
+      name.title = S.line.nameHint[kind];
+      toggle.style.visibility = free ? "" : "hidden";
+      toggle.disabled = !free;
+      toggle.setAttribute("aria-label", S.line.toggle(S.line.name[kind]));
+      toggle.title = on ? S.line.turnOff : S.line.turnOn;
+      if (toggle.checked !== on) toggle.checked = on;
+      const amount = kind === ProductionKind.STOCK ? filling(store) : row.received;
+      setText(received, taking ? S.perTick("+", whole(amount)) : "");
+      setText(status, text);
+      up.disabled = index === 0;
+      down.disabled = index === wanted.lines.length - 1;
+      up.onclick = () => this.actions.list(moved(wanted, kind, wanted.lines[index - 1].kind));
+      down.onclick = () => this.actions.list(moved(wanted, kind, wanted.lines[index + 2]?.kind));
+      const open = this.open.has(kind);
+      fold.hidden = !row.jobs.length;
+      setText(fold, `${open ? "▾" : "▸"} ${S.line.jobs(row.jobs.length)}`);
+      fold.setAttribute("aria-expanded", String(open));
+      jobs.sync(open ? row.jobs.map((item) => ({ key: item.key, item })) : []);
+    };
+    return { element: li, update };
+  }
+
+  /** The choices of a line. They stay in place while ticks arrive, and an open list stays open. */
+  private makeSettings(parent: HTMLElement, kind: ProductionKind): (list: ProductionList) => void {
+    const choose = (label: string, items: [string, string][], pick: (value: number) => Partial<ProductionList>) => {
+      const field = el("label", "", parent);
+      el("span", "", field, label);
+      const select = el("select", "", field);
+      select.setAttribute("aria-label", label);
+      for (const [value, text] of items) el("option", "", select, text).value = value;
+      select.onchange = () => {
+        this.actions.list({ ...this.store!.building.list(), ...pick(Number(select.value)) });
+        select.blur();
+      };
+      return (value: number) => {
+        if (document.activeElement !== select && select.value !== String(value)) select.value = String(value);
+      };
+    };
+    if (kind === ProductionKind.STOCK) {
+      const shares = [10, 20, 30, 40, 50, 60, 70, 80, 90].map((n): [string, string] => [String(n * 10), S.line.share(n)]);
+      const stock = choose(S.line.stockGoal, shares, (stock) => ({ stock }));
+      return (list) => stock(list.stock);
+    }
+    if (kind === ProductionKind.RAISE) {
+      const types = this.store!.static!.unitTypes.map((u, i): [string, string] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]);
+      const type = choose(S.work.raiseType, types, (raiseType) => ({ raiseType }));
+      const counts = [0, 3, 5, 8, 10, 12, 15, 20, 30].map((n): [string, string] => [String(n), n ? S.line.upTo(n) : S.line.noEnd]);
+      const perCorps = choose(S.line.perCorps, counts, (perCorps) => ({ perCorps }));
+      return (list) => {
+        type(list.raiseType);
+        perCorps(list.perCorps);
+      };
+    }
+    return () => {};
+  }
+
+  /** A line is dragged by its grip. Where it would go shows on the way; the ticks in between change nothing of it. */
+  private startDrag(e: PointerEvent, grip: HTMLElement, li: HTMLElement, kind: ProductionKind) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const from = e.clientY;
+    this.drag = null;
+    li.classList.add("dragged");
+    const over = new AbortController();
+    const { signal } = over;
+    const lines = () => [...this.claims.children] as HTMLElement[];
+    const mark = (before: HTMLElement | null | undefined) => {
+      for (const other of lines()) {
+        other.classList.toggle("drop-before", other === before);
+        other.classList.toggle("drop-after", before === null && other === this.claims.lastElementChild);
+      }
+    };
+    const end = () => {
+      over.abort();
+      li.classList.remove("dragged");
+      li.style.transform = "";
+      mark(undefined);
+      this.drag = null;
+    };
+    grip.addEventListener("pointermove", (e) => {
+      li.style.transform = `translateY(${e.clientY - from}px)`;
+      // The line goes before the first one whose middle is below the pointer.
+      const others = lines().filter((other) => other !== li);
+      const before = others.find((other) => {
+        const box = other.getBoundingClientRect();
+        return e.clientY < box.top + box.height / 2;
+      }) ?? null;
+      const kindOf = (other: HTMLElement) => this.shownLines()[lines().indexOf(other)].line;
+      this.drag = { kind, before: before ? kindOf(before) : undefined };
+      const next = li.nextElementSibling;
+      mark(before === next || (before === null && next === null) ? undefined : before);
+    }, { signal });
+    grip.addEventListener("pointerup", () => {
+      const { drag } = this;
+      end();
+      if (!drag) return;
+      const list = this.store!.building.list();
+      const next = moved(list, drag.kind, drag.before);
+      if (next.lines.some((l, i) => l.kind !== list.lines[i].kind)) this.actions.list(next);
+    }, { signal });
+    grip.addEventListener("pointercancel", end, { signal });
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      end();
+    }, { signal, capture: true });
+  }
+
+  private shownLines(): Row[] {
+    return this.shown.filter((r) => r.line !== undefined);
   }
 
   private makeJob() {
@@ -194,10 +401,10 @@ export class WorksPanel {
       status.classList.toggle("shortage", urgent);
       fill.style.width = `${job.total > 0 ? Math.min(100, (100 * job.done) / job.total) : 0}%`;
       track.title = S.work.progress(whole(job.done), whole(job.total));
-      first.hidden = this.shown.some((r) => r.who.kind === ClaimantKind.WORK && r.jobs.includes(job));
+      first.hidden = this.shown.some((r) => r.who?.kind === ClaimantKind.WORK && r.jobs.includes(job));
       for (const b of [first, pause, cancel]) b.disabled = pending;
       first.title = pending ? S.work.notYet : S.work.firstHint;
-      first.onclick = () => this.actions.send(store.building.first(ids(job).map((id) => ({ kind: ClaimantKind.WORK, id }))));
+      first.onclick = () => this.actions.first(job);
       setText(pause, paused ? S.work.resume : S.work.pause);
       const pauseHint = paused ? S.work.resumeHint : S.work.pauseHint;
       pause.title = pending ? S.work.notYet : pauseHint;
@@ -211,23 +418,11 @@ export class WorksPanel {
     return { element: li, update };
   }
 
-  private claimName({ who, jobs }: Row): string {
+  private pinName(who: Claimant): string {
     const { store } = this;
-    switch (who.kind) {
-      case ClaimantKind.ARMY:
-        return S.work.recoveryOf(store?.army(who.id)?.name ?? "?");
-      case ClaimantKind.DIVISION:
-        return S.work.recoveryOf(store?.division(who.id)?.name ?? "?");
-      case ClaimantKind.WORK:
-        return S.work.pinned;
-      default:
-        return S.work.claimant[who.kind as keyof typeof S.work.claimant] + (jobs.length ? ` ${jobs.length}` : "");
-    }
-  }
-
-  /** Puts a row in front of another, or last. A railway in one row is several claimants. */
-  private move(row: Row, before: Claimant | undefined) {
-    this.actions.send(claimants(row).map((who) => ({ case: "prioritize", value: { who, before } })));
+    if (who.kind === ClaimantKind.ARMY) return S.work.recoveryOf(store?.army(who.id)?.name ?? "?");
+    if (who.kind === ClaimantKind.DIVISION) return S.work.recoveryOf(store?.division(who.id)?.name ?? "?");
+    return S.work.pinned;
   }
 
   update(store: Store, visible: boolean, tool: BuildTool | null) {
@@ -250,16 +445,22 @@ export class WorksPanel {
       gain.classList.toggle("late", key === "factory" && late);
       if (key === "factory") b.title = late ? `${S.work.toolHint[key]} ${S.work.lateHint}` : S.work.toolHint[key];
     }
-    const automatic = store.building.isAutomatic();
-    this.automatic.hidden = automatic;
-    this.state.hidden = !automatic;
+    this.refresh();
+  }
+
+  private refresh() {
+    const { store } = this;
+    if (!store) return;
+    this.automatic.hidden = store.building.isStandard();
     this.shown = store.building.rows();
-    this.rows.sync(this.shown.map((item) => ({ key: `${item.who.kind}:${item.who.id}`, item })));
+    const pins = this.shown.filter((r) => r.who);
+    this.pins.sync(pins.map((item) => ({ key: `${item.who!.kind}:${item.who!.id}`, item })));
+    this.lines.sync(this.shownLines().map((item) => ({ key: String(item.line), item })));
   }
 }
 
-/** The places of a row: one, or one for each edge of a railway the player moved. */
+/** The places of a row the player put first: one, or one for each edge of a railway. */
 function claimants(row: Row): Claimant[] {
-  if (row.who.kind !== ClaimantKind.WORK) return [row.who];
+  if (row.who!.kind !== ClaimantKind.WORK) return [row.who!];
   return row.jobs.flatMap(ids).map((id) => ({ kind: ClaimantKind.WORK, id }));
 }

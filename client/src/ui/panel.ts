@@ -307,7 +307,8 @@ export class InfoPanel {
       const ul = el("ul", "joblist", this.root);
       for (const job of jobs) {
         const li = el("li", "", ul);
-        el("span", "", li, jobName(store, job));
+        const name = el("span", "", li, jobName(store, job));
+        if (store.building.byList(job.works[0])) el("span", "by-list", name, S.work.byList);
         const { text, urgent } = jobStatus(store, job);
         el("span", urgent ? "job-status shortage" : "job-status", li, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
       }

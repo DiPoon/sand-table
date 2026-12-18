@@ -4,7 +4,8 @@
 import {
   type Claimant as ClaimantMessage, ClaimantKind, type Command, Facility, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import type { Claimant, Store, Work } from "./store";
+import { ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { type Claimant, LINES, type ProductionList, type Store, switchable, type Work } from "./store";
 
 export type BuildTool = "factory" | "hub" | "rail" | "raise";
 
@@ -25,13 +26,23 @@ export const AUTOMATIC: readonly Claimant[] = [
 
 export const same = (a: Claimant, b: Claimant) => a.kind === b.kind && a.id === b.id;
 
-const CLASS_OF: Record<WorkKind, ClaimantKind> = {
-  [WorkKind.UNSPECIFIED]: ClaimantKind.UNSPECIFIED,
-  [WorkKind.FACTORY]: ClaimantKind.FACTORIES,
-  [WorkKind.HUB]: ClaimantKind.HUBS,
-  [WorkKind.RAIL]: ClaimantKind.RAILS,
-  [WorkKind.RAISE]: ClaimantKind.RAISING,
-};
+/** The list with one line in front of another, or last. */
+export function moved(list: ProductionList, kind: ProductionKind, before: ProductionKind | undefined): ProductionList {
+  const line = list.lines.find((l) => l.kind === kind)!;
+  const rest = list.lines.filter((l) => l !== line);
+  const at = before === undefined ? rest.length : rest.findIndex((l) => l.kind === before);
+  return { ...list, lines: [...rest.slice(0, at), line, ...rest.slice(at)] };
+}
+
+/** The list with a line switched on or off. */
+export function switched(list: ProductionList, kind: ProductionKind, on: boolean): ProductionList {
+  return { ...list, lines: list.lines.map((l) => (l.kind === kind && switchable(kind) ? { ...l, on } : l)) };
+}
+
+/** The list in its first order, with the same lines on. */
+export function standard(list: ProductionList): ProductionList {
+  return { ...list, lines: LINES.map((kind) => list.lines.find((l) => l.kind === kind)!) };
+}
 
 /** One line of the list: a work, or the edges of a railway that go together. */
 export interface Job {
@@ -45,14 +56,21 @@ export interface Job {
   pace: number;
 }
 
-/** A place in the order with what stands there. */
+/**
+ * A line of the production list with the works that stand there, or above them all what the player
+ * put first: the recovery of a division or an army, or a work.
+ */
 export interface Row {
-  who: Claimant;
+  /** A line of the list, or what the player put first. */
+  line?: ProductionKind;
+  who?: Claimant;
   jobs: Job[];
   /** Products that went here in the last tick. */
   received: number;
   /** Whether anything here could take products. */
   wanting: boolean;
+  /** Below a line without end: nothing is left for it. */
+  unreached?: boolean;
 }
 
 interface Pending {
@@ -62,6 +80,8 @@ interface Pending {
 
 export class Works {
   private pending = new Map<number, Pending>();
+  /** The list as last changed, until the staff has it. */
+  private wish: { seq: number; list: ProductionList } | null = null;
   readonly #store: Store;
 
   constructor(store: Store) {
@@ -70,6 +90,7 @@ export class Works {
 
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
+    this.wish = null;
     let key = -1;
     const claimant = (c: ClaimantMessage | undefined) => c && { kind: c.kind, id: c.id };
     for (const { cmd } of commands) {
@@ -100,12 +121,43 @@ export class Works {
     this.pending.set(seq, { cmd, applyTick });
   }
 
+  /** The list as the player wants it now. */
+  list(): ProductionList {
+    return this.wish?.list ?? this.#store.production.list;
+  }
+
+  /** The player changed the list: shown at once, and kept until the plan has it. */
+  listSent(seq: number, list: ProductionList) {
+    this.wish = { seq, list };
+  }
+
+  /** The order of the lines as at first, and nothing put before them. */
+  isStandard(): boolean {
+    return !this.pinned().length && this.list().lines.every(({ kind }, i) => kind === LINES[i]);
+  }
+
+  /** Whether the list ordered this work. */
+  byList(work: Work): boolean {
+    return this.#store.production.works.has(work.id);
+  }
+
+  /** What the player put before the lines, from the top. */
+  pinned(): Claimant[] {
+    const { works } = this.#store.production;
+    return this.order().filter((c) => c.kind > ClaimantKind.FACTORIES && !(c.kind === ClaimantKind.WORK && works.has(c.id)));
+  }
+
   accepted(seq: number, applyTick: number) {
+    if (this.wish?.seq === seq) this.wish = null;
     const p = this.pending.get(seq);
     if (p) p.applyTick = applyTick;
   }
 
   rejected(seq: number): boolean {
+    if (this.wish?.seq === seq) {
+      this.wish = null;
+      return true;
+    }
     return this.pending.delete(seq);
   }
 
@@ -171,11 +223,6 @@ export class Works {
       }
     }
     return order;
-  }
-
-  isAutomatic(): boolean {
-    const order = this.order();
-    return order.length === AUTOMATIC.length && order.every((c, i) => same(c, AUTOMATIC[i]));
   }
 
   /** The commands that put these before everything else, in this order. */
@@ -327,19 +374,20 @@ export class Works {
     return { cmds, level, cost, edges: open.length };
   }
 
-  /** The places of the order with the works that stand at each. Railways that go together are one job. */
+  /** What the player put first, and then the lines of the list, with the works that stand at each. */
   rows(): Row[] {
-    const order = this.order();
     const works = this.current();
-    const own = new Set(order.filter((c) => c.kind === ClaimantKind.WORK).map((c) => c.id));
+    const { works: auto, standings } = this.#store.production;
+    const own = new Set<number>();
     const rows: Row[] = [];
-    for (const who of order) {
-      const here = works.filter((w) => who.kind === ClaimantKind.WORK ? w.id === who.id : CLASS_OF[w.kind] === who.kind && !own.has(w.id));
+    for (const who of this.pinned()) {
+      const here = who.kind === ClaimantKind.WORK ? works.filter((w) => w.id === who.id) : [];
       if (who.kind === ClaimantKind.WORK) {
         if (!here.length) continue; // it is being cancelled
+        own.add(who.id);
         // The edges of a railway that were moved together stay one line.
         const above = rows.at(-1);
-        if (above?.who.kind === ClaimantKind.WORK) {
+        if (above?.who?.kind === ClaimantKind.WORK) {
           const joined = this.jobs([...above.jobs.flatMap((j) => j.works), ...here]);
           if (joined.length === 1) {
             above.jobs = joined;
@@ -349,6 +397,10 @@ export class Works {
       }
       rows.push({ who, jobs: this.jobs(here), received: 0, wanting: false });
     }
+    for (const { kind } of this.list().lines) {
+      const here = works.filter((w) => !own.has(w.id) && (auto.get(w.id) ?? ProductionKind.MANUAL) === kind);
+      rows.push({ line: kind, jobs: this.jobs(here), received: 0, wanting: false, unreached: standings.find((s) => s.kind === kind)?.unreached });
+    }
     this.share(rows);
     return rows;
   }
@@ -356,12 +408,13 @@ export class Works {
   /** Adds up what went to each row: to its jobs, or to the divisions supplied in its place. */
   private share(rows: Row[]) {
     const { divisions, provinces, static: st } = this.#store;
-    const rowOf = (kind: ClaimantKind, id: number) => rows.find((r) => r.who.kind === kind && r.who.id === id);
+    const pinned = (kind: ClaimantKind, id: number) => rows.find((r) => r.who?.kind === kind && r.who.id === id);
+    const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
     for (const d of divisions) {
       if (!d.own) continue;
       const fighting = provinces[d.province]?.inBattle && !d.retreating;
-      const row = rowOf(ClaimantKind.DIVISION, d.id) ?? (d.army ? rowOf(ClaimantKind.ARMY, d.army) : undefined) ??
-        rowOf(fighting ? ClaimantKind.FIGHTING : ClaimantKind.RESTING, 0);
+      const row = pinned(ClaimantKind.DIVISION, d.id) ?? (d.army ? pinned(ClaimantKind.ARMY, d.army) : undefined) ??
+        line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;
       row.wanting ||= d.received > 0 || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);

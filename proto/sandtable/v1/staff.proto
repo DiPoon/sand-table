@@ -200,8 +200,7 @@ message ProductionStanding {
   // and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
   int64 done = 3;
   int64 goal = 4;
-  int64 received = 5; // products of the works of this line in the last tick, in thousandths
-  uint32 given_up = 6; // what the player cancelled and the line does not order again
+  uint32 given_up = 5; // what the player cancelled and the line does not order again
 }
 
 message Border {

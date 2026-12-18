@@ -93,6 +93,9 @@ export type Told =
 const EXPECTED = new Set([
   RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER,
   RejectReason.INVALID_ROUTE, // it came late and the division had walked on: the staff gives it again from where it is
+  // Works of the production list: the province or the hub was lost, the work was done or cancelled, or
+  // the player ordered the same or filled the list of works meanwhile. The staff looks again.
+  RejectReason.INVALID_SITE, RejectReason.NO_HUB, RejectReason.UNKNOWN_WORK, RejectReason.MAX_LEVEL, RejectReason.WORKS_FULL,
 ]);
 
 // Fatal errors after which joining again with the same Hello makes sense.
@@ -221,7 +224,7 @@ export class Line implements LinePort {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
           this.quiet.set(seq, -1);
-          this.marches++;
+          if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
         }
       }
     }

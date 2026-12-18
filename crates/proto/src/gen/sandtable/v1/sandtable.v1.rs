@@ -1485,11 +1485,8 @@ pub struct ProductionStanding {
     pub done: i64,
     #[prost(int64, tag="4")]
     pub goal: i64,
-    /// products of the works of this line in the last tick, in thousandths
-    #[prost(int64, tag="5")]
-    pub received: i64,
     /// what the player cancelled and the line does not order again
-    #[prost(uint32, tag="6")]
+    #[prost(uint32, tag="5")]
     pub given_up: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

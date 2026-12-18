@@ -26,7 +26,10 @@ import type {
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
-import { type ArmyPlan, type DivisionPlan, Ending, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import {
+  type ArmyPlan, type DivisionPlan, Ending, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
+  type TaskKind, Wait,
+} from "./gen/sandtable/v1/staff_pb";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -301,6 +304,69 @@ export interface Work {
 export interface Claimant {
   kind: ClaimantKind;
   id: number;
+}
+
+/** The production list as the player set it (docs/economy.md section 12). */
+export interface ProductionList {
+  /** From the top: what is left over goes down them. Each kind once. */
+  lines: { kind: ProductionKind; on: boolean }[];
+  stock: number; // permille of what the hubs can hold
+  raiseType: number; // unit type of the line RAISE
+  perCorps: number; // divisions the line RAISE gives each corps, 0 = no end
+}
+
+/** How a line of the list is getting on. */
+export interface Standing {
+  kind: ProductionKind;
+  progress: ProductionProgress;
+  unreached: boolean; // below a line without end
+  done: number; // of the goal; see ProductionStanding in staff.proto
+  goal: number;
+  givenUp: number; // what the player cancelled there
+}
+
+export interface Production {
+  list: ProductionList;
+  standings: Standing[];
+  /** Works the list ordered, by ID. The others are the player's own. */
+  works: Map<number, ProductionKind>;
+  /** Works that wait until the hubs are full enough. */
+  held: Set<number>;
+}
+
+/** The lines as they stand at first, from the top. */
+export const LINES: readonly ProductionKind[] = [
+  ProductionKind.FIGHTING, ProductionKind.RESTING, ProductionKind.MANUAL, ProductionKind.FRONT,
+  ProductionKind.RAILS, ProductionKind.STOCK, ProductionKind.FACTORIES, ProductionKind.RAISE,
+];
+
+/** Whether a line can be switched off. Recovery goes on anyhow, and the player's own works are cancelled one by one. */
+export const switchable = (kind: ProductionKind) => kind >= ProductionKind.FRONT;
+
+function productionFrom(p: ProductionPlan | undefined): Production {
+  const lines = p?.list?.lines ?? LINES.map((kind) => ({ kind, on: !switchable(kind) }));
+  return {
+    list: {
+      lines: lines.map(({ kind, on }) => ({ kind, on })),
+      stock: p?.list?.stock ?? 500,
+      raiseType: p?.list?.raiseType ?? 0,
+      perCorps: p?.list?.perCorps ?? 0,
+    },
+    standings: lines.map(({ kind }, i) => {
+      const s = p?.standings[i];
+      const amount = (n: bigint | undefined) => (kind === ProductionKind.STOCK ? products(n ?? 0n) : Number(n ?? 0n));
+      return {
+        kind,
+        progress: s?.progress ?? ProductionProgress.UNSPECIFIED,
+        unreached: s?.unreached ?? false,
+        done: amount(s?.done),
+        goal: amount(s?.goal),
+        givenUp: s?.givenUp ?? 0,
+      };
+    }),
+    works: new Map(p?.works.map((w) => [w.id, w.line])),
+    held: new Set(p?.held),
+  };
 }
 
 /** What a faction made and spent in the last tick, in products. */
@@ -623,6 +689,8 @@ export class Store {
   books: Books = booksFrom(undefined);
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
+  /** What the products left over go to, and what that has ordered. */
+  production: Production = productionFrom(undefined);
   /** The order the player gave the claimants; empty = automatic. */
   order: Claimant[] = [];
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -683,6 +751,7 @@ export class Store {
     for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, 0));
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
+    this.production = productionFrom(this.plan?.production);
   }
 
   snapshot(s: Snapshot, plan?: StaffPlan) {

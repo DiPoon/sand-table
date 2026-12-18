@@ -79,6 +79,9 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         .economy
         .as_ref()
         .ok_or(WireError("static data without economy rules"))?;
+    if economy.factory_pace <= 0 || economy.rail_pace <= 0 {
+        return Err(WireError("building without a pace"));
+    }
     let modes: Vec<_> = operations
         .thresholds
         .iter()
@@ -111,8 +114,10 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             hub_throughput: economy.hub_throughput.clone(),
             rail_capacity: economy.rail_capacity.clone(),
             factory_cost: economy.factory_cost.clone(),
+            factory_pace: economy.factory_pace,
             hub_cost: economy.hub_cost.clone(),
             rail_cost: economy.rail_cost.clone(),
+            rail_pace: economy.rail_pace,
         },
     })
 }
@@ -517,7 +522,7 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
     let standing = |&(line, _): &(Line, bool)| {
         let Standing {
             progress,
-            received,
+            received: _, // 화면은 뷰의 일에서 센다
             done,
             goal,
             unreached,
@@ -538,7 +543,6 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
             unreached,
             done,
             goal,
-            received,
             given_up: u32::try_from(staff.given_up(line)).unwrap_or(u32::MAX),
         }
     };

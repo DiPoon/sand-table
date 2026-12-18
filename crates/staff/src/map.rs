@@ -38,10 +38,14 @@ pub struct Economy {
     pub rail_capacity: Vec<i64>,
     /// 생산 시설을 바로 앞 레벨에서 올리는 값.
     pub factory_cost: Vec<i64>,
+    /// 생산 시설 한 곳이 틱마다 받을 수 있는 양. 0보다 크다.
+    pub factory_pace: i64,
     /// 허브를 올리는 값.
     pub hub_cost: Vec<i64>,
     /// 철도 한 변을 올리는 값.
     pub rail_cost: Vec<i64>,
+    /// 철도 한 변이 틱마다 받을 수 있는 양. 0보다 크다.
+    pub rail_pace: i64,
 }
 
 /// 프로빈스 하나.
@@ -140,8 +144,10 @@ impl Map {
                 hub_throughput: economy.hub_throughput.clone(),
                 rail_capacity: economy.rail_capacity.clone(),
                 factory_cost: economy.factory_build.cost.clone(),
+                factory_pace: economy.factory_build.pace,
                 hub_cost: economy.hub_build.cost.clone(),
                 rail_cost: economy.rail_build.cost.clone(),
+                rail_pace: economy.rail_build.pace,
             },
         }
     }

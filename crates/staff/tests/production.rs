@@ -391,30 +391,31 @@ fn without_a_hub_the_front_line_says_so() {
 
 // ---- 장면 4: 막힌 철도 ----
 
-/// 1 × 6: 생산 시설과 허브가 0에, 빈 허브가 4에 있고 그 사이가 레벨 1 철도다. 5는 적의 칸이다.
-fn narrow() -> World {
-    let mut world = grid(6, 1, 1, 0);
+/// 가로 한 줄: 생산 시설과 허브가 0에, 빈 허브가 `far`에 있고 그 사이가 레벨 1 철도다. 그다음 칸은 적의
+/// 것이다.
+fn narrow(far: usize) -> World {
+    let mut world = grid(far + 2, 1, 1, 0);
     world
         .factions
         .push(sim::testkit::faction("f2".into(), "B".into()));
-    world.initial_control[5] = Some(FactionId::from_index(1));
-    add_division(&mut world, 1, 5, None);
+    world.initial_control[far + 1] = Some(FactionId::from_index(1));
+    add_division(&mut world, 1, far + 1, None);
     for (index, province) in world.provinces.iter_mut().enumerate() {
         province.factory = if index == 0 { 10 } else { 0 };
         province.hub = match index {
             0 => 1,
-            4 => 5,
+            _ if index == far => 5,
             _ => 0,
         };
         for edge in &mut province.edges {
             edge.rail = None;
         }
     }
-    for a in 0..4 {
+    for a in 0..far {
         add_rail(&mut world, a, a + 1, 1);
     }
     world.rules.economy.factory_output = vec![200 * PRODUCT; 10];
-    // 4의 허브는 끝없이 받고, 0의 허브에 밀린 것은 넓힌 철도로 하루 안에 빠진다.
+    // 먼 허브는 끝없이 받고, 0의 허브에 밀린 것은 넓힌 철도로 하루 안에 빠진다.
     world.rules.economy.hub_storage[0] = 500 * PRODUCT;
     world.rules.economy.hub_storage[4] = 1_000_000 * PRODUCT;
     world.initial_stock = 20;
@@ -423,7 +424,7 @@ fn narrow() -> World {
 
 #[test]
 fn a_railway_that_is_full_for_a_day_is_widened_one_level_until_none_is_full() {
-    let mut game = Match::new(narrow());
+    let mut game = Match::new(narrow(4));
     game.turn_on(&[Line::Rails]);
     game.run(FULL_FOR - 4);
     assert_eq!(game.works(), [], "not a day yet");
@@ -446,6 +447,24 @@ fn a_railway_that_is_full_for_a_day_is_widened_one_level_until_none_is_full() {
     game.run(80);
     assert_eq!((game.level(0, 1), game.works()), (4, &[][..]));
     assert_eq!(game.progress(Line::Rails), Progress::Met);
+}
+
+/// 위의 줄이 철도에 막혀 다 받지 못하면, 생산품을 모으며 기다리지 않고 그 철도부터 넓힌다.
+#[test]
+fn a_line_held_up_by_a_railway_lets_the_railway_be_widened() {
+    let mut world = narrow(8); // 0의 허브가 바로 나눠 주기에는 멀다
+    world.rules.economy.factory_output = vec![90 * PRODUCT; 10];
+    world.initial_stock = 0;
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 8, Some(army));
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Rails, Line::Raise]);
+    list.per_corps = Some(9);
+    let raise = list.lines.remove(7);
+    list.lines.insert(3, raise); // 철도보다 위로
+    game.give(&list);
+    game.until("the railway is widened", 250, |g| g.level(7, 8) == 2);
+    assert_eq!(game.auto(Line::Raise)[0].job.sites().0, p(8));
 }
 
 // ---- 장면 5: 재고 채우기 ----
