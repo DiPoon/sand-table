@@ -4,7 +4,7 @@
 
 import { checkTask, designate, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
@@ -411,13 +411,34 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   ).flat();
 }
 
-/** Responsibility covers the full front, even when a post has no division present. */
+/** Our provinces of the front an organization is holding; none if it holds none. */
+function frontOf(army: Army): Set<number> {
+  const front = army.running && army.queue[0]?.kind === MissionKind.FRONT ? army.queue[0].borders : [];
+  return new Set(front.map((edge) => edge.friendly));
+}
+
+/**
+ * The provinces of a front where nobody stands who holds it. Corps on the same border make way for
+ * each other (docs/operations.md section 4), so a province that another front of ours holds with a
+ * division is not empty: both show the same gaps.
+ */
 export function unmanned(store: Store, army: Army): Set<number> {
   const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));
   if (!empty.size) return empty;
   const sectors = new Map(army.sectors.map(({ province, corps }) => [province, corps]));
+  const fronts = new Map<number, Set<number>>();
   for (const d of store.divisions) {
-    if (d.own && !d.retreating && d.army === (army.field ? sectors.get(d.province) : army.id)) empty.delete(d.province);
+    if (!d.own || d.retreating || !empty.has(d.province)) continue;
+    if (d.army === (army.field ? sectors.get(d.province) : army.id)) {
+      empty.delete(d.province);
+      continue;
+    }
+    const corps = store.army(d.army);
+    const holder = corps && (independent(corps) ? corps : store.army(corps.parent));
+    if (!holder || holder.id === army.id) continue;
+    let front = fronts.get(holder.id);
+    if (!front) fronts.set(holder.id, (front = frontOf(holder)));
+    if (front.has(d.province)) empty.delete(d.province);
   }
   return empty;
 }

@@ -25,7 +25,7 @@ use super::{
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
-use crate::objectives::Mission;
+use crate::share::front_cells;
 
 /// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
 const MOST_AT_ONCE: usize = 32;
@@ -822,15 +822,6 @@ pub(super) fn count(n: usize) -> i64 {
 fn members(desk: &Desk, corps: ArmyId) -> usize {
     let of = |d: &&crate::Division| d.corps == Some(corps);
     desk.divisions.iter().filter(of).count()
-}
-
-fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> {
-    let Some(Mission::Front { edges, .. }) = mission else {
-        return None;
-    };
-    let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
-    cells.dedup();
-    Some(cells)
 }
 
 /// 실행 중인 전선과 그것을 맡은 군단들. 야전군의 전선이면 따로 명령을 받지 않은 소속 군단이 맡는다.
