@@ -41,6 +41,8 @@ export class JoinScreen {
     private readonly matchId: string,
     private readonly onJoin: (j: JoinInfo) => void,
     message?: string,
+    /** After leaving a match, kept when that connection is closed: asked before, the server still counts the player in. */
+    left: Promise<void> | null = null,
   ) {
     this.root = el("div", "join", container);
     const card = el("form", "join-card", this.root);
@@ -72,11 +74,13 @@ export class JoinScreen {
       this.submit();
     });
 
-    this.refresh();
+    if (left) void left.then(() => this.refresh());
+    else this.refresh();
     if (!this.name.value) this.name.focus();
   }
 
   private async refresh() {
+    if (this.abort.signal.aborted) return; // gone while it waited
     this.timer = null;
     try {
       this.info = await fetchMatch(this.matchId, this.abort.signal);

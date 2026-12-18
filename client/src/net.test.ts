@@ -574,6 +574,8 @@ describe("the line, as the page is told of it late", () => {
     const next = FakeSocket.all[1];
     enter(next);
     expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    const counted = told.flatMap((t) => (t.kind === "message" ? [t.marches] : []));
+    expect(counted.at(-1), "the march that never went is not counted as sent").toBe(0);
   });
 
   it("has one socket at a time when asked to join again while it waits to retry, and none for a connection gone", () => {
@@ -619,59 +621,124 @@ describe("the line, as the page is told of it late", () => {
 });
 
 describe("a page that falls behind the views", () => {
-  it("joins again, and passes over what was still coming of the connection it fell behind on", () => {
+  let store: Store;
+  let session: Session;
+  let page: (t: Told) => void;
+  /** Told as across threads: in turn, when the page gets to it. */
+  let queue: Told[];
+  let results: number[];
+  let told: number;
+
+  beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     FakeSocket.all = [];
-    const store = new Store();
-    // Told as across threads: in turn, when the page gets to it.
-    const queue: Told[] = [];
-    let page: (t: Told) => void = () => {};
-    const deliver = (late = 0) => {
-      for (const t of queue.splice(0)) page(t.kind === "message" ? { ...t, posted: t.posted - late } : t);
-    };
-    const queued = (tell: (t: Told) => void) => {
-      page = tell;
-      return new Line(NO_STAFF, (t) => queue.push(t), (u) => new FakeSocket(u) as unknown as WebSocket);
-    };
-    const results: number[] = [];
-    const session = new Session(store, join, { url: "ws://x/ws", storage: new MemoryStorage(), line: queued }, {
-      commandResult: (r) => results.push(r.clientSeq),
-    });
+    store = new Store();
+    queue = [];
+    results = [];
+    told = 0;
+    session = new Session(store, join, {
+      url: "ws://x/ws", storage: new MemoryStorage(),
+      line: (tell) => {
+        page = tell;
+        return new Line(NO_STAFF, (t) => queue.push(t), (u) => new FakeSocket(u) as unknown as WebSocket);
+      },
+    }, { commandResult: (r) => results.push(r.clientSeq), behind: () => told++ });
     session.start();
-    const ws = FakeSocket.all[0];
-    ws.open();
-    welcomeAndSnapshot(ws, "t", 5n);
-    deliver();
-    expect(store.tick).toBe(5);
-    for (const tick of [6n, 7n, 8n]) ws.deliver({ msg: { case: "delta", value: { tick } } });
-    const [six, ...rest] = queue.splice(0);
-    queue.push(six);
-    deliver(BEHIND_MS + 1000); // the page took this long to get to tick 6
-    expect(store.tick).toBe(6);
-    expect(FakeSocket.all.length, "it joins again at once").toBe(2);
+    enter(5);
+  });
+  afterEach(() => {
+    void session.stop();
+    vi.useRealTimers();
+  });
+
+  const socket = () => FakeSocket.all.at(-1)!;
+  /** The page gets to the next `n` of what it was told, or to all of it. */
+  const work = (n = queue.length) => { for (const t of queue.splice(0, n)) page(t); };
+  const ticks = (from: number, to: number) => {
+    for (let tick = from; tick <= to; tick++) socket().deliver({ msg: { case: "delta", value: { tick: BigInt(tick) } } });
+  };
+  function enter(tick: number) {
+    socket().open();
+    welcomeAndSnapshot(socket(), "t", BigInt(tick));
+    work();
+    expect([store.tick, session.state]).toEqual([tick, "open"]);
+  }
+
+  it("goes on when it only stood still for a while, however long, and catches up", () => {
+    for (const ms of [BEHIND_MS + 1500, 4 * BEHIND_MS]) {
+      const at = store.tick;
+      ticks(at + 1, at + 20);
+      vi.advanceTimersByTime(ms);
+      ticks(at + 21, at + 30); // came as it worked off the others
+      work();
+      expect(store.tick).toBe(at + 30);
+    }
+    expect([FakeSocket.all.length, told]).toEqual([1, 0]);
+  });
+
+  it("joins again when it is as far behind once more after all that was waiting, says so, and passes over the old views", () => {
+    ticks(6, 8);
+    vi.advanceTimersByTime(BEHIND_MS + 1000);
+    work(1);
+    ticks(9, 10);
+    vi.advanceTimersByTime(BEHIND_MS + 1000); // the three that waited took it as long again
+    work(2);
+    expect([store.tick, FakeSocket.all.length], "not before they are done").toEqual([8, 1]);
+    work(1);
+    expect([store.tick, FakeSocket.all.length, told]).toEqual([9, 2, 1]);
     // A refusal that was on its way is told all the same: only views are of no use.
     const refusal = toBinary(ServerMessageSchema, create(ServerMessageSchema, {
       msg: { case: "commandResult", value: { clientSeq: 4, status: CommandStatus.REJECTED, reason: RejectReason.CORPS_FULL } },
     }));
-    rest.push({ kind: "message", generation: 1, view: false, message: refusal, at: 0, posted: performance.timeOrigin + performance.now(), marches: 0, refused: {} });
-    queue.unshift(...rest);
-    deliver();
-    expect(store.tick, "ticks 7 and 8 of the old connection are passed over").toBe(6);
+    queue.splice(1, 0, { kind: "message", generation: 1, view: false, message: refusal, at: 0, posted: 0, marches: 0, refused: {} });
+    work();
+    expect(store.tick, "tick 10 of the old connection is passed over").toBe(9);
     expect(results).toEqual([4]);
-    const next = FakeSocket.all[1];
-    next.open();
-    welcomeAndSnapshot(next, "t", 9n);
-    deliver();
-    expect([store.tick, session.state]).toEqual([9, "open"]);
-    // The next time, it waits twice as long.
-    next.deliver({ msg: { case: "delta", value: { tick: 10n } } });
-    deliver(BEHIND_MS + 1000);
-    expect(FakeSocket.all.length).toBe(2);
-    next.deliver({ msg: { case: "delta", value: { tick: 11n } } });
-    deliver(2 * BEHIND_MS + 1000);
-    expect(FakeSocket.all.length).toBe(3);
-    session.stop();
+    enter(12);
+    // The next time, it bears twice as much.
+    const slow = (ms: number) => {
+      const at = store.tick;
+      ticks(at + 1, at + 1);
+      vi.advanceTimersByTime(ms);
+      work();
+      ticks(at + 2, at + 2);
+      vi.advanceTimersByTime(ms);
+      work();
+    };
+    slow(BEHIND_MS + 1000);
+    expect([FakeSocket.all.length, told]).toEqual([2, 1]);
+    slow(2 * BEHIND_MS + 1000);
+    expect([FakeSocket.all.length, told]).toEqual([3, 2]);
+  });
+});
+
+describe("leaving a match", () => {
+  it("is done when the line has closed the connection, or after a while if it does not say so", async () => {
+    vi.useFakeTimers();
+    for (const answers of [true, false]) {
+      FakeSocket.all = [];
+      const queue: Told[] = [];
+      let page: (t: Told) => void = () => {};
+      const session = new Session(new Store(), join, {
+        url: "ws://x/ws", storage: new MemoryStorage(),
+        line: (tell) => {
+          page = tell;
+          return new Line(NO_STAFF, (t) => queue.push(t), (u) => new FakeSocket(u) as unknown as WebSocket);
+        },
+      });
+      session.start();
+      FakeSocket.all[0].open();
+      welcomeAndSnapshot(FakeSocket.all[0], "t", 5n);
+      for (const t of queue.splice(0)) page(t);
+      let left = false;
+      void session.stop().then(() => (left = true));
+      await vi.advanceTimersByTimeAsync(100);
+      expect([session.state, FakeSocket.all[0].closedWith, left]).toEqual(["closed", 1000, false]);
+      if (answers) for (const t of queue.splice(0)) page(t);
+      await vi.advanceTimersByTimeAsync(answers ? 0 : 1000);
+      expect(left).toBe(true);
+    }
     vi.useRealTimers();
   });
 });

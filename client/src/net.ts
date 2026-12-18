@@ -121,6 +121,8 @@ export interface SessionEvents {
   error?(e: ServerError): void;
   /** The staff stopped for good, or could not read what was saved of the match. */
   staff?(what: "broken" | "unstarted" | "forgotten"): void;
+  /** The page could not keep up with the views, and joins again. The room may have paused the match. */
+  behind?(): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
   fatal?(e: ServerError): void;
   /** Every decoded message, after the store applied it. */
@@ -128,14 +130,19 @@ export interface SessionEvents {
 }
 
 /**
- * A page this far behind the views (it gets to one this long after the line posted it) joins again,
- * to start from a snapshot: as the server cut off a page that did not keep up when the page read the
- * socket itself. The army does not wait for it; this is for the map. Each time it does, it waits
- * twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all should
- * not keep the line joining again.
+ * A page this far behind the views (it gets to one this long after the line posted it), that is as
+ * far behind again once it has put all that was waiting in the store, joins again to start from a
+ * snapshot: as the server cut off a page that did not keep up when the page read the socket itself.
+ * A page that only stood still for a while catches up at once, and goes on: to join again costs a
+ * match, which the room pauses when its last player leaves. Each time the page joins again, it
+ * waits twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all
+ * should not keep the line joining again.
  */
 export const BEHIND_MS = 5000;
 const BEHIND_MAX_MS = 80_000;
+
+/** How long a session that stops waits to hear that its connection is closed. */
+const STOP_MS = 500;
 
 /** Makes the line of a session, telling the session what happens on it. */
 export type LineMaker = (tell: (told: Told) => void) => LinePort;
@@ -158,6 +165,8 @@ export const threaded: LineMaker = (tell) =>
 export class Session {
   private readonly line: LinePort;
   private stopped = false;
+  /** Set by stop(): called when the line has closed the connection. */
+  private closed = () => {};
   private fatalError: ServerError | null = null;
   private seq = 0;
   /** Whether the socket is open: commands can go, though the match may not be joined yet. */
@@ -169,6 +178,8 @@ export class Session {
   private skipBelow = 0;
   /** How far behind the views the page may fall before it joins again. */
   private behindMs = BEHIND_MS;
+  /** When the page found itself too far behind: the views posted before this are what was waiting. 0 while it keeps up. */
+  private foundBehind = 0;
   /** The connection of the last message. */
   private generation = 0;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
@@ -195,13 +206,24 @@ export class Session {
     this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
   }
 
-  /** Closes the connection and stops reconnecting. */
-  stop() {
+  /**
+   * Closes the connection and stops reconnecting. The line does so in its own thread: the promise
+   * is kept once it has, or after `STOP_MS` should it not say so.
+   */
+  stop(): Promise<void> {
+    const closed = this.state === "closed" ? Promise.resolve() : new Promise<void>((done) => {
+      const timer = setTimeout(done, STOP_MS);
+      this.closed = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
     this.stopped = true;
     this.line.stop();
     this.opts.memory?.flush();
     this.wired = false;
     this.setState("closed");
+    return closed;
   }
 
   /** Sends a message if connected. Returns false when it could not be sent. */
@@ -267,7 +289,10 @@ export class Session {
 
   /** What the line tells, in the order it happened there. */
   private told(t: Told) {
-    if (this.stopped) return;
+    if (this.stopped) {
+      if (t.kind === "state" && t.state === "closed") this.closed();
+      return;
+    }
     switch (t.kind) {
       case "state":
         this.wired = t.state === "open" || t.wired;
@@ -283,13 +308,7 @@ export class Session {
         this.handle(decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan));
         if (!t.view) break;
         note(this.measured.shown, clock() - t.at);
-        const behind = clock() - t.posted;
-        if (behind > this.behindMs && !this.stopped && t.generation >= this.skipBelow) {
-          console.warn(`the page is ${Math.round(behind)} ms behind the views: joining again`);
-          this.skipBelow = t.generation + 1;
-          this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
-          this.line.reconnect(t.generation);
-        }
+        this.keepUp(t.posted, t.generation);
         break;
       }
       case "unsent":
@@ -317,6 +336,23 @@ export class Session {
         clearSession(this.opts.storage);
         if (this.fatalError) this.events.fatal?.(this.fatalError);
         break;
+    }
+  }
+
+  /** Joins again if the page is too far behind the views, and still is after it worked off what was waiting. */
+  private keepUp(posted: number, generation: number) {
+    const now = clock();
+    if (now - posted <= this.behindMs) {
+      this.foundBehind = 0;
+    } else if (!this.foundBehind) {
+      this.foundBehind = now;
+    } else if (posted >= this.foundBehind && !this.stopped) {
+      console.warn(`the page is ${Math.round(now - posted)} ms behind the views: joining again`);
+      this.foundBehind = 0;
+      this.skipBelow = generation + 1;
+      this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
+      this.line.reconnect(generation);
+      this.events.behind?.();
     }
   }
 
