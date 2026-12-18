@@ -810,40 +810,74 @@ fn taking_land_back_leaves_a_share_behind() {
     assert_eq!(sent(&game), 16);
 }
 
-/// 군이 한 군단에 몰려 있으면 그 군단을 통째로 보내지 않고, 곧 고르게 나눈다.
-#[test]
-fn a_nation_never_sends_nearly_everything() {
-    let mut game = against_the_east(16, 0);
-    // 칠 수 있게 된 다음의 첫 판단이 이것을 보게, 그 직전에 열넷과 둘로 몰아 놓는다.
+/// 1번의 사단을 앞의 `large`개와 나머지로 몰아 두 군단에 넣는다. 큰 군단이 치는 쪽에 가깝다. 칠 수 있게 된
+/// 다음의 첫 판단이 이것을 본다.
+fn uneven(total: usize, large: usize) -> (Match, [ArmyId; 2]) {
+    let mut game = against_the_east(total, 0);
     while game.state.tick <= tuning::SETTLE {
         assert_eq!(game.offensive(1), None);
         game.tick();
     }
-    let mut ours: Vec<_> = game.state.divisions.iter_mut().collect();
-    let corps: BTreeSet<_> = ours.iter().filter_map(|d| d.army).collect();
-    let [large, small] = [0, 1].map(|n| *corps.iter().nth(n).unwrap());
-    for (i, d) in ours.iter_mut().enumerate() {
-        d.army = Some(if i < 14 { large } else { small });
+    let corps: BTreeSet<_> = game.state.divisions.iter().filter_map(|d| d.army).collect();
+    let two = [0, 1].map(|n| *corps.iter().nth(n).unwrap());
+    for (i, d) in game.state.divisions.iter_mut().enumerate() {
+        d.army = Some(two[usize::from(i >= large)]);
+        d.location = cell(i % 6 * 15 + if i < large { 9 } else { 6 });
+        d.path.clear();
+        d.progress = 0;
     }
+    (game, two)
+}
+
+/// 가까운 군단이 군의 거의 전부면 보내지 않는다. 셋에 하나는 남는다.
+#[test]
+fn a_nation_never_sends_nearly_everything() {
+    let (mut game, _) = uneven(11, 8);
+    game.until_offensive(1, 4 * tuning::JUDGE_EVERY);
     for _ in 0..60 {
         if game.offensive(1).is_some() {
-            assert!(sent(&game) * 3 <= 16 * 2, "{}", sent(&game));
+            assert!(sent(&game) * 3 <= 11 * 2, "{}", sent(&game));
         }
         game.tick();
     }
-    let count = |id| {
-        game.state
-            .divisions
-            .iter()
-            .filter(|d| d.army == Some(id))
-            .count()
-    };
-    assert!(
-        count(large) <= 2 * count(small) + 2,
-        "{} {}",
-        count(large),
-        count(small)
-    );
+}
+
+/// 한 군단에 몰려 있으면 고르게 나눈다.
+#[test]
+fn corps_are_kept_of_like_sizes() {
+    let (mut game, two) = uneven(16, 14);
+    game.run(4 * tuning::JUDGE_EVERY);
+    let [large, small] = two.map(|id| {
+        let ours = game.state.divisions.iter();
+        ours.filter(|d| d.army == Some(id)).count()
+    });
+    assert!(large <= 2 * small + 2, "{large} {small}");
+}
+
+/// 땅이 갈라지면 조각마다 야전군이 따로 맡는다: 다른 군단의 사단 하나가 처져 있어도 거기 선 군단이 선다.
+#[test]
+fn land_that_splits_gets_a_field_army_each() {
+    let mut game = Match::new(strips([24, 2, 2]), &[DEFEND, None, None]);
+    game.run(20);
+    let fields = |game: &Match| game.armies(0).iter().filter(|a| a.field).count();
+    assert_eq!(fields(&game), 1);
+    let cut: Vec<_> = (0..5).map(|x| 3 * 15 + x).collect();
+    for d in &mut game.state.divisions {
+        if cut.contains(&d.location.index()) {
+            d.location = cell(d.location.index() - 15);
+            d.path.clear();
+            d.progress = 0;
+        }
+    }
+    game.give(&cut, 1);
+    // 갈라진 채로 두 판단을 지나게 되찾은 칸은 도로 빼앗는다.
+    for _ in 0..2 * tuning::JUDGE_EVERY {
+        game.tick();
+        game.give(&cut, 1);
+        game.assert_borders_held(0);
+    }
+    assert_eq!(game.pieces(0).len(), 2);
+    assert_eq!(fields(&game), 2);
 }
 
 /// 한 군단이 떨어진 두 땅에 걸쳐 있으면 한쪽을 다른 군단으로 옮긴다. 두 국경이 모두 맡겨진다.

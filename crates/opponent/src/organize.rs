@@ -2,8 +2,8 @@
 //!
 //! **이어진 우리 땅마다 야전군 하나**가 그 땅의 국경 전체를 전선으로 맡는다. 군단 여럿에 저마다 전체
 //! 국경을 맡기면 같은 국경에 겹쳐 서지만, 야전군은 국경을 군단마다 나눈다(operations.md §5.2). 전선은
-//! 땅이 넓어지거나 줄거나 갈라지는 것을 스스로 따라가므로(갈라지면 두 조각을 한 야전군이 맡는다), 여기서는
-//! 야전군이 없는 땅에 새로 세우고 한 땅에 둘이 된 것을 합치기만 한다.
+//! 땅이 넓어지거나 줄어드는 것을 스스로 따라가므로, 여기서는 야전군이 없는 땅에 새로 세우고, 땅이 갈라지면
+//! 나누고, 이어져 한 땅에 둘이 되면 합친다.
 //!
 //! 치러 나가는 군단도 야전군에서 빼지 않는다. 군단이 받은 작전이 야전군의 것보다 먼저이고, 거두면
 //! 저절로 국경으로 돌아온다.
@@ -240,7 +240,15 @@ pub(crate) fn hold_borders(ground: &Ground, corps: &[Corps], staff: &mut Staff) 
                 press(staff, Order::AttachCorps { army: c.id, field });
             }
         }
-        if army(staff, field).is_some_and(|a| a.queue.is_empty()) {
+        // 땅이 갈라졌고 다른 조각에도 군단이 있으면 이 땅만 다시 맡기고, 그 조각은 그 군단이 따로 맡는다. 한
+        // 야전군이 둘을 맡으면 한쪽에 처진 사단 하나가 그 땅의 칸을 다 받아 거기 선 군단이 설 자리를 잃기도
+        // 한다. 군단이 아직 없는 조각은 생길 때까지 함께 맡아 둔다.
+        let manned = |other: &usize| corps.iter().any(|c| c.piece == Some(*other));
+        let split = |a: &Army| {
+            let land = covered(ground, a);
+            !land.contains(&piece) || land.iter().any(|p| *p != piece && manned(p))
+        };
+        if army(staff, field).is_some_and(split) {
             assign(staff, field, Task::Front(at));
         }
     }
