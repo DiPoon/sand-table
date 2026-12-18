@@ -75,14 +75,17 @@ export class Staff {
   }
 }
 
-/** Loads a new staff from the file built into the client each time it is called. The file is fetched once. */
+/** Loads a new staff from the file built into the client each time it is called. The file is fetched until it comes once. */
 export function staffLoader(): () => Promise<Staff> {
   let bytes: Promise<ArrayBuffer> | null = null;
   return () => {
-    bytes ??= fetch(url).then((r) => {
+    const fetched = (bytes ??= fetch(url).then((r) => {
       if (!r.ok) throw new Error(`${url}: ${r.status}`);
       return r.arrayBuffer();
+    }));
+    fetched.catch(() => {
+      if (bytes === fetched) bytes = null; // the next start fetches it again
     });
-    return bytes.then((b) => Staff.load(b));
+    return fetched.then((b) => Staff.load(b));
   };
 }

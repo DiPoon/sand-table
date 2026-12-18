@@ -1,12 +1,14 @@
 // The staff in WebAssembly against the session that crates/staff-client/tests/session.rs recorded
-// with a real room: fed the same bytes, it must give the same bytes as the native build.
+// with a real room: fed the same bytes, it must give the same bytes as the native build. Then the
+// desk that runs it in the thread of the line.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromBinary } from "@bufbuild/protobuf";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
-import { Staff } from "./staff";
+import { Staff, staffLoader } from "./staff";
+import { type Answer, StaffDesk } from "./staff-desk";
 
 const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
 const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-client/session.bin"));
@@ -76,5 +78,60 @@ describe("the staff in WebAssembly", () => {
     expect(staff.commands().length).toBe(0);
     const welcome = calls().find((call) => call.kind === "receive");
     expect(staff.receive(welcome!.bytes)).toBe(false);
+  });
+});
+
+describe("the staff in the thread of the line", () => {
+  const welcome = () => calls().find((call) => call.kind === "receive")!.bytes;
+
+  it("answers in turn once it is loaded, and after a restart only what is asked of the new one", async () => {
+    let loaded!: (staff: Staff) => void;
+    const desk = new StaffDesk(() => new Promise((resolve) => (loaded = resolve)));
+    const answers: string[] = [];
+    desk.ask({ message: welcome() }, (a) => answers.push(`first ${a.error ?? "ok"}`));
+    desk.ask({}, () => answers.push("second"));
+    expect(answers).toEqual([]);
+    loaded(await Staff.load(wasm));
+    await vi.waitFor(() => expect(answers).toEqual(["first ok", "second"]));
+    desk.ask({}, () => answers.push("at once"));
+    expect(answers.at(-1)).toBe("at once");
+    desk.restart();
+    const old = loaded;
+    desk.ask({}, () => answers.push("never")); // waits for a staff that is given up next
+    desk.restart();
+    desk.ask({}, () => answers.push("new"));
+    loaded(await Staff.load(wasm));
+    old(await Staff.load(wasm));
+    await vi.waitFor(() => expect(answers.at(-1)).toBe("new"));
+    expect(answers).not.toContain("never");
+  });
+
+  it("answers every request with the error once it failed, or never loaded", async () => {
+    const desk = new StaffDesk(() => Staff.load(wasm));
+    const got: Answer[] = [];
+    desk.ask({ message: new Uint8Array([0xff, 0xff]) }, (a) => got.push(a));
+    desk.ask({ message: welcome() }, (a) => got.push(a));
+    await vi.waitFor(() => expect(got).toHaveLength(2));
+    expect(got.map((a) => [a.error?.includes("not a message"), a.unstarted])).toEqual([[true, false], [true, false]]);
+    const none = new StaffDesk(() => Promise.reject(new Error("404")));
+    none.ask({}, (a) => got.push(a));
+    await vi.waitFor(() => expect(got).toHaveLength(3));
+    expect(got[2]).toEqual({ error: "Error: 404", unstarted: true });
+  });
+
+  it("fetches its file again after it failed to come", async () => {
+    const fetches = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValue(new Response(wasm));
+    vi.stubGlobal("fetch", fetches);
+    try {
+      const load = staffLoader();
+      await expect(load()).rejects.toThrow("503");
+      expect(await load()).toBeInstanceOf(Staff);
+      expect(await load()).toBeInstanceOf(Staff);
+      expect(fetches).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
