@@ -458,10 +458,9 @@ fn scene_8_captured_stock_serves_its_new_owner() {
         destination: p(3),
     };
     game.take(17, 0);
-    game.state.provinces[17].factory = 0; // 여기서 나오는 것이 좁은 길을 함께 쓰지 않게
     game.staffs[0].order(&back).unwrap();
     // 100이 안 되는 자투리는 명령 하나의 값이 없어 둔다.
-    game.until("it is gathered", 120, |g| g.stock(8) < 100);
+    game.until("it is gathered", 60, |g| g.stock(8) < 100);
     assert!(game.stock(6) >= 100, "{}", game.stock(6));
 }
 
@@ -597,7 +596,7 @@ fn urgent_needs_have_room_among_the_sends_of_a_faction() {
     }
 }
 
-/// 여러 칸에서 한꺼번에 거둘 때도 길의 반은 급한 것의 자리로 남는다.
+/// 여러 칸에서 한꺼번에 거둘 때도 길의 4분의 1은 급한 것의 자리로 남는다.
 #[test]
 fn gathering_leaves_room_on_the_way_for_what_is_urgent() {
     let mut world = field(9);
@@ -614,7 +613,7 @@ fn gathering_leaves_room_on_the_way_for_what_is_urgent() {
     game.set_stock(7, 300);
     game.look();
     let total = bound_for(&game, 6);
-    assert_eq!(total, 720, "하루 치 1,440의 반");
+    assert_eq!(total, 1080, "하루 치 1,440의 4분의 3");
 }
 
 /// 사단이 선 칸에 "먼저 모으기"를 걸고 다 찬 뒤에는, 걸었다 거뒀다를 되풀이하지 않는다.

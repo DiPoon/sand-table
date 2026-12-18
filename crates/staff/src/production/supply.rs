@@ -854,8 +854,12 @@ impl Shipping<'_, '_> {
                 self.book(path, amount);
             } else if self.net.free[index] >= 2 * LOT {
                 // 나르는 동안 만들 것까지 거둔다. 아니면 다음에 따질 때까지 칸이 차 생산이 멈춘다.
+                // 같은 길을 쓰는 공장의 상시 보내기가 자리를 거의 잡고 있어도 나가도록, 다른 덜 급한 것보다
+                // 적게(하루의 4분의 1) 남긴다.
                 let soon = soon(self.map, province.factory);
-                let amount = self.net.dispatch_with(&path, self.net.free[index], soon);
+                let amount = self
+                    .net
+                    .dispatch_with(&path, self.net.free[index], soon, DAY / 4);
                 if amount >= LOT {
                     self.book(path, amount);
                 }

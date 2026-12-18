@@ -103,6 +103,8 @@ pub(crate) struct Net<'a> {
     patience: usize,
     /// 덜 급한 것을 보내는 중인가. 구간마다 하루 치의 절반은 급한 것의 자리로 남긴다.
     patient: bool,
+    /// 마지막 탐색이 이어진 땅을 끝까지 봤는가. 길이의 한도에서 잘리지 않았다.
+    whole: bool,
 }
 
 /// 길을 찾은 결과.
@@ -164,6 +166,7 @@ impl<'a> Net<'a> {
             barren: vec![false; size],
             patience: PATIENCE,
             patient: false,
+            whole: true,
         };
         for (index, province) in view.provinces.iter().enumerate() {
             if let Some(own) = province.own.filter(|_| net.open[index]) {
@@ -223,9 +226,13 @@ impl<'a> Net<'a> {
     }
 
     /// 구간에 더 걸 수 있는 양.
-    fn room_in(&self, segment: usize, patient: bool) -> i64 {
-        let kept = self.map.economy.capacity(self.rails[segment]) * DAY / 2;
-        self.room[segment] - if patient { kept } else { 0 }
+    fn room_in(&self, segment: usize, left: i64) -> i64 {
+        self.room[segment] - self.map.economy.capacity(self.rails[segment]) * left
+    }
+
+    /// 지금 따지는 것이 구간마다 급한 것에 남겨 둘 틱 수. 덜 급한 것은 하루의 반을 남긴다.
+    fn left(&self) -> i64 {
+        if self.patient { DAY / 2 } else { 0 }
     }
 
     /// 길의 구간마다 자리를 쓴다.
@@ -281,15 +288,22 @@ impl<'a> Net<'a> {
     /// 길을 따라 `most`까지 보낼 것으로 정한다. 떠나는 칸의 재고와 좁은 구간이 허락하는 만큼이다.
     pub(crate) fn dispatch(&mut self, path: &[ProvinceId], most: i64) -> i64 {
         let most = most.min(self.free[path[0].index()].max(0));
-        self.dispatch_with(path, most, 0)
+        self.dispatch_with(path, most, 0, self.left())
     }
 
     /// 떠나는 칸의 재고 `stock`에, 나르는 동안 거기서 만들 것 `soon`을 더해 보낼 것으로 정한다.
-    pub(crate) fn dispatch_with(&mut self, path: &[ProvinceId], stock: i64, soon: i64) -> i64 {
+    /// 구간마다 `left`틱 치는 남긴다.
+    pub(crate) fn dispatch_with(
+        &mut self,
+        path: &[ProvinceId],
+        stock: i64,
+        soon: i64,
+        left: i64,
+    ) -> i64 {
         let narrowest = path
             .windows(2)
             .filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]))
-            .map(|segment| self.room_in(segment, self.patient))
+            .map(|segment| self.room_in(segment, left))
             .min();
         let most = narrowest.unwrap_or(0).min(self.map.economy.max_send);
         let amount = (stock + soon).min(most).max(0);
@@ -311,7 +325,8 @@ impl<'a> Net<'a> {
             return Way::Narrow;
         }
         let way = self.nearest(at, |net, p| net.free[p.index()] >= LOT);
-        if matches!(way, Way::Narrow) {
+        // 길이의 한도에서 잘린 탐색으로는, 본 칸들이 정말 닿지 못하는지 모른다.
+        if matches!(way, Way::Narrow) && self.whole {
             for (seen, barren) in self.seen.iter().zip(&mut self.barren) {
                 *barren |= *seen == self.stamp;
             }
@@ -363,7 +378,7 @@ impl<'a> Net<'a> {
                 if !self.open[to] {
                     continue;
                 }
-                if self.room_in(segment, self.patient) < LOT {
+                if self.room_in(segment, self.left()) < LOT {
                     narrow = true;
                     continue;
                 }
@@ -377,6 +392,7 @@ impl<'a> Net<'a> {
                 }
             }
         }
+        self.whole = !too_long;
         match too_long && !narrow {
             true => Way::Empty,
             false => Way::Narrow,
@@ -402,7 +418,7 @@ impl<'a> Net<'a> {
     /// 좁은 구간으로 돌아가 봐야 거의 나아지지 않는다.
     pub(crate) fn is_loose(&self, from: ProvinceId, to: ProvinceId) -> bool {
         let segment = self.segments.between(self.map, from, to);
-        segment.is_some_and(|s| 4 * self.room_in(s, true) >= self.map.economy.capacity(1) * DAY)
+        segment.is_some_and(|s| 4 * self.room_in(s, DAY / 2) >= self.map.economy.capacity(1) * DAY)
     }
 
     /// 이 구간의 철도의 레벨.
