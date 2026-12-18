@@ -107,8 +107,8 @@ impl General {
         let before = core::mem::replace(&mut self.control, control);
         self.note_losses(ground, &before);
 
-        let corps = organize::corps(ground);
-        organize::enlist(ground, &corps, staff, |id| {
+        let mut corps = organize::corps(ground);
+        organize::enlist(ground, &mut corps, staff, |id| {
             self.offensive.as_ref().is_some_and(|o| o.uses(id))
         });
         organize::hold_borders(ground, &corps, staff);
@@ -183,7 +183,17 @@ impl General {
             } else if self.invaded(&offensive, won) {
                 offensive.call_off(staff, |_| true);
                 self.rest = tick + tuning::REST;
-            } else if course == Course::Going && !self.lost_elsewhere(&offensive) {
+            } else if course == Course::Going {
+                // 다른 곳을 또 빼앗겼으면 어디부터 되찾을지 다시 고른다. 나은 것이 없으면 하던 것을 잇는다.
+                if self.lost_elsewhere(&offensive) {
+                    offensive.planned = tick;
+                    if let Some(plan) = self.recover(ground, corps)
+                        && plan.area != offensive.area
+                    {
+                        self.offensive = Offensive::launch(plan, Some(offensive), tick, staff);
+                        return;
+                    }
+                }
                 if let (Goal::Nation(_), Some((_, last))) = (offensive.goal, &mut self.target) {
                     *last = tick;
                 }
@@ -210,11 +220,15 @@ impl General {
         }
     }
 
+    fn recover(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
+        offensive::recover(ground, corps, |p| self.home[p.index()])
+    }
+
     /// 다음 공세. 빼앗긴 제 땅이 먼저다.
     fn choose(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
         let tick = ground.view.tick;
         if tick >= self.home_rest
-            && let Some(plan) = offensive::recover(ground, corps, |p| self.home[p.index()])
+            && let Some(plan) = self.recover(ground, corps)
         {
             return Some(plan);
         }

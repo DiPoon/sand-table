@@ -929,33 +929,198 @@ fn an_opponent_that_misses_ticks_still_judges() {
     }
 }
 
-/// 되찾으러 나선 뒤에 다른 곳을 또 빼앗기면 그쪽까지 넣어 다시 정한다.
+/// 1번의 세로줄들을 빼앗는다. 거기 있던 사단은 안쪽으로 물러난다. 칸마다 새 주인의 사단 `guards`개가 선다.
+fn seize(
+    game: &mut Match,
+    columns: std::ops::Range<usize>,
+    to: usize,
+    guards: usize,
+) -> Vec<usize> {
+    let cells: Vec<_> = (0..6)
+        .flat_map(|y| columns.clone().map(move |x| y * 15 + x))
+        .collect();
+    let template = game.state.divisions[0].clone();
+    for d in &mut game.state.divisions {
+        if cells.contains(&d.location.index()) {
+            d.location = cell(d.location.index() / 15 * 15 + 7);
+            d.path.clear();
+            d.progress = 0;
+            d.entry = None;
+        }
+    }
+    game.give(&cells, to);
+    for i in 0..cells.len() * guards {
+        let mut d = template.clone();
+        let next = game.state.divisions.iter().map(|d| d.id.0).max().unwrap() + 1;
+        d.id = sim::DivisionId(next);
+        d.faction = nation(to);
+        d.army = None;
+        d.path.clear();
+        d.progress = 0;
+        d.entry = None;
+        d.location = cell(cells[i / guards]);
+        (d.strength, d.org) = (10_000, 1000);
+        game.state.divisions.push(d);
+    }
+    cells
+}
+
+/// 되찾으러 나선 뒤에 더 넓은 곳을 또 빼앗기면 그쪽으로 돌린다.
 #[test]
-fn land_lost_elsewhere_joins_the_plan_to_take_it_back() {
+fn a_larger_loss_elsewhere_turns_the_counterattack() {
     let mut game = Match::new(strips([0, 24, 0]), &[None, DEFEND, None]);
     game.run(60);
-    let strip = |game: &mut Match, column: usize, to: usize, rows: std::ops::Range<usize>| {
-        let cells: Vec<_> = rows.map(|y| y * 15 + column).collect();
-        for d in &mut game.state.divisions {
-            if cells.contains(&d.location.index()) {
-                d.location = cell(d.location.index() / 15 * 15 + 7);
-                d.path.clear();
-                d.progress = 0;
-                d.entry = None;
-            }
-        }
-        game.give(&cells, to);
-        cells
-    };
-    strip(&mut game, 9, 2, 0..6);
+    seize(&mut game, 9..10, 2, 0);
     game.until_offensive(1, 2 * tuning::JUDGE_EVERY);
-    let planned = game.offensive(1).unwrap().planned;
-    let west = strip(&mut game, 5, 0, 0..6);
+    let west = seize(&mut game, 5..7, 0, 0);
     game.run(tuning::JUDGE_EVERY);
     let now = game.offensive(1).unwrap();
-    assert!(now.planned > planned);
     assert!(
-        now.area.iter().any(|p| west.contains(&p.index())),
+        now.area.iter().all(|p| west.contains(&p.index())),
         "{now:?}"
     );
+}
+
+/// 다른 곳에 강한 적이 들어서도, 되찾을 수 있는 곳을 되찾던 것은 잇는다.
+#[test]
+fn a_stronger_enemy_elsewhere_does_not_stop_a_counterattack() {
+    let mut game = Match::new(strips([0, 24, 0]), &[None, DEFEND, None]);
+    game.run(60);
+    let east = seize(&mut game, 9..10, 2, 0);
+    game.until_offensive(1, 2 * tuning::JUDGE_EVERY);
+    seize(&mut game, 5..6, 0, 8);
+    game.run(tuning::JUDGE_EVERY);
+    let now = game.offensive(1).expect("되찾던 것을 잇는다");
+    assert!(
+        now.area.iter().all(|p| east.contains(&p.index())),
+        "{now:?}"
+    );
+}
+
+/// 한 곳이 강한 적에게 막혀 있어도 다른 곳은 되찾으러 나선다.
+#[test]
+fn each_lost_piece_is_judged_on_its_own() {
+    let mut game = Match::new(strips([0, 24, 0]), &[None, DEFEND, None]);
+    game.run(60);
+    seize(&mut game, 5..6, 0, 4);
+    let east = seize(&mut game, 9..10, 2, 0);
+    game.until_offensive(1, 2 * tuning::JUDGE_EVERY);
+    let now = game.offensive(1).unwrap();
+    assert!(
+        now.area.iter().all(|p| east.contains(&p.index())),
+        "{now:?}"
+    );
+}
+
+/// 치던 나라를 다시 칠 힘이 모자라면 한동안 기다린다. 바로 다른 나라로 옮겨 가지 않는다.
+#[test]
+fn the_target_is_kept_for_a_while() {
+    let mut game = Match::new(strips([1, 24, 1]), &[None, ATTACK, None]);
+    game.until_offensive(1, 100);
+    let Goal::Nation(target) = game.offensive(1).unwrap().goal else {
+        panic!("빼앗긴 땅이 없다")
+    };
+    // 맡은 칸을 다 얻은 순간, 그 너머에 강한 적이 선다.
+    let area: Vec<_> = game
+        .offensive(1)
+        .unwrap()
+        .area
+        .iter()
+        .map(|p| p.index())
+        .collect();
+    game.give(&area, 1);
+    let template = game.state.divisions[0].clone();
+    let ours = game.land(1);
+    let beyond = game.land(target.index()).into_iter().filter(|&p| {
+        let mut next = game.world.province(p).edges.iter();
+        next.any(|e| ours.contains(&e.to))
+    });
+    let beyond: Vec<_> = beyond.collect();
+    for i in 0..20 {
+        let mut d = template.clone();
+        d.id = sim::DivisionId(1000 + i);
+        d.faction = target;
+        d.army = None;
+        d.path.clear();
+        d.progress = 0;
+        d.entry = None;
+        d.location = beyond[usize::try_from(i).unwrap() % beyond.len()];
+        (d.strength, d.org) = (10_000, 1000);
+        game.state.divisions.push(d);
+    }
+    let done = game.state.tick;
+    let mut waited = None;
+    while game.state.tick < done + 2 * tuning::PATIENCE {
+        game.tick();
+        if let Some(o) = game.offensive(1)
+            && o.goal != Goal::Nation(target)
+        {
+            waited = Some(game.state.tick - done);
+            break;
+        }
+    }
+    let waited = waited.expect("기다린 다음에는 다른 나라를 친다");
+    assert!(waited >= tuning::PATIENCE, "{waited}");
+}
+
+/// 사단을 다 잃은 군단을 다시 쓴다. 군단의 자리가 다 찼어도 큰 군단을 나눌 수 있다.
+#[test]
+fn emptied_corps_are_used_again() {
+    let mut world = strips([0, 2, 2]);
+    let corps: Vec<_> = (0..Army::MAX_CORPS)
+        .map(|n| add_army(&mut world, 0, &format!("군단 {n}")))
+        .collect();
+    for i in 0..30 {
+        add_division(&mut world, 0, i % 6 * 15 + 1, Some(corps[0]));
+    }
+    let mut game = Match::new(world, &[DEFEND, None, None]);
+    game.run(8 * tuning::JUDGE_EVERY);
+    let mut sizes = std::collections::BTreeMap::new();
+    let ours = game.state.divisions.iter();
+    for d in ours.filter(|d| d.faction == nation(0)) {
+        *sizes.entry(d.army.unwrap()).or_insert(0) += 1;
+    }
+    assert!(
+        sizes.len() >= 3 && sizes.values().all(|&n| n <= tuning::CORPS_MOST),
+        "{sizes:?}"
+    );
+}
+
+/// 하나뿐인 군단은 절반으로 치므로, 앞의 적도 절반의 힘에 견준다.
+#[test]
+fn a_lone_corps_is_outmatched_by_half_as_many() {
+    let mut game = against_the_east(8, 0);
+    game.until_offensive(1, 100);
+    assert_eq!(game.offensive(1).unwrap().corps.len(), 1);
+    // 다 합친 힘의 0.8배면 군단 전체로는 견디지만 절반으로는 모자란다.
+    seize(&mut game, 10..11, 2, 0);
+    let template = game.state.divisions[0].clone();
+    for i in 0..10 {
+        let mut d = template.clone();
+        d.id = sim::DivisionId(1000 + i);
+        d.faction = nation(2);
+        d.army = None;
+        d.path.clear();
+        d.progress = 0;
+        d.entry = None;
+        let front = &game.offensive(1).unwrap().area;
+        d.location = front[usize::try_from(i).unwrap() % front.len()];
+        (d.strength, d.org) = (10_000, 1000);
+        game.state.divisions.push(d);
+    }
+    game.run(tuning::JUDGE_EVERY);
+    assert_eq!(game.offensive(1), None);
+}
+
+/// 보내는 군단에 견줘 너무 넓은 땅은 한꺼번에 치지 않는다.
+#[test]
+fn a_vast_land_is_not_taken_on_all_at_once() {
+    let mut world = grid(120, 6, 3, 0);
+    for i in 0..32 {
+        add_division(&mut world, 1, i % 6 * 120 + 78, None);
+    }
+    let mut game = Match::new(world, &[None, ATTACK, None]);
+    game.until_offensive(1, 100);
+    let (id, _) = game.offensive(1).unwrap().corps[0];
+    assert!(matches!(task_of(&game, id), Mission::Occupy(_)));
 }

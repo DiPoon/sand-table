@@ -28,6 +28,9 @@ pub const HOME_RATIO: i64 = 1200;
 pub const ENOUGH_RATIO: i64 = 2500;
 /// 그 나라와의 국경 전체에서 이만큼 앞서면 길을 뚫는 대신 본토 전체를 친다.
 pub const OVERWHELM_RATIO: i64 = 3000;
+/// 다만 그 땅이 보내는 사단 하나에 이 칸 수를 넘으면 너무 넓다. 길을 뚫는다: 넓은 땅의 국경에 적이 하나
+/// 보인다고 몇 군단이 흩어지면 어디를 치는지 읽히지 않는다.
+pub const BREADTH: usize = 12;
 /// 치는 군단이 빠진 국경에 남는 힘은 거기 보이는 적의 힘의 이만큼은 되어야 한다.
 pub const GUARD_RATIO: i64 = 500;
 /// 치는 군단의 힘이 다 찬 힘의 이만큼은 되어야 나선다.

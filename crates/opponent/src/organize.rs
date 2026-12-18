@@ -25,6 +25,8 @@ pub(crate) struct Corps {
     pub divisions: Vec<DivisionId>,
     /// 사단이 가장 많이 있는 이어진 우리 땅. 우리 땅에 있는 사단이 없으면 없다.
     pub piece: Option<usize>,
+    /// 이번에 사단을 옮기라고 했다. 크기와 힘이 곧 달라지므로 다음에 따질 때까지 새로 치러 보내지 않는다.
+    pub moving: bool,
 }
 
 /// 서버에 있는 군단마다 하나씩. 번호 순이다.
@@ -37,6 +39,7 @@ pub(crate) fn corps(ground: &Ground) -> Vec<Corps> {
             id: a.id,
             divisions: Vec::new(),
             piece: None,
+            moving: false,
         })
         .collect();
     let mut on = vec![vec![0; ground.pieces.len()]; all.len()];
@@ -109,18 +112,45 @@ impl Slots {
 }
 
 /// 사단을 쓸 만한 크기의 군단으로 묶는다. 새 군단의 번호는 다음 뷰에 있다. `busy`는 치러 나가 있는
-/// 군단인가다: 그런 군단은 건드리지 않는다.
+/// 군단인가다: 그런 군단에서는 빼지 않고, 달리 넣을 군단이 없을 때만 거기 넣는다.
 ///
 /// - 군단이 없는 사단과, 제 군단의 나머지와 이어지지 않은 땅에 선 사단을 그 땅의 군단에 넣는다. 군단 하나가
 ///   두 땅에 걸쳐 있으면 한쪽의 사단은 맡을 자리가 없다.
 /// - 너무 큰 군단은 둘로 나누고, 한 땅의 군단끼리 크기가 많이 다르면 고르게 한다. 군단 하나가 공세의
 ///   단위라, 군이 한 군단에 몰려 있으면 보낼 수 있는 만큼을 보낼 수 없다.
+///
+/// 사단을 옮긴 군단에는 표시([`Corps::moving`])를 남긴다.
 pub(crate) fn enlist(
+    ground: &Ground,
+    corps: &mut [Corps],
+    staff: &mut Staff,
+    busy: impl Fn(ArmyId) -> bool,
+) {
+    let moved = transfer(ground, corps, staff, busy);
+    for c in corps.iter_mut().filter(|c| moved.contains(&c.id)) {
+        c.moving = true;
+    }
+}
+
+/// 사단을 옮기게 하고, 사단이 나가거나 들어온 군단을 돌려준다.
+fn transfer(
     ground: &Ground,
     corps: &[Corps],
     staff: &mut Staff,
     busy: impl Fn(ArmyId) -> bool,
-) {
+) -> Vec<ArmyId> {
+    let mut moved = Vec::new();
+    let mut send = |divisions: Vec<DivisionId>, to: Membership| {
+        let from = corps.iter().filter(|c| {
+            let mut own = c.divisions.iter();
+            own.any(|d| divisions.contains(d))
+        });
+        moved.extend(from.map(|c| c.id));
+        if let Membership::Corps(id) = to {
+            moved.push(id);
+        }
+        press(staff, Order::Assign { divisions, to });
+    };
     let idle = || corps.iter().filter(|c| !busy(c.id));
     let mut slots = Slots {
         empty: idle()
@@ -145,24 +175,25 @@ pub(crate) fn enlist(
             loose[piece].push(d.id);
         }
     }
+    let mut placed = false;
     for (piece, loose) in loose.iter().enumerate() {
         let here = corps.iter().filter(|c| c.piece == Some(piece));
-        let smallest = here.min_by_key(|c| (c.divisions.len(), c.id));
+        let smallest = here.min_by_key(|c| (busy(c.id), c.divisions.len(), c.id));
         for divisions in loose.chunks(tuning::CORPS_SIZE) {
-            let room = smallest.filter(|c| c.divisions.len() < tuning::CORPS_MOST);
+            let room = smallest.filter(|c| !busy(c.id) && c.divisions.len() < tuning::CORPS_MOST);
             let to = room
                 .map(|c| Membership::Corps(c.id))
                 .or_else(|| slots.take())
                 // 자리가 다 찼다. 이 땅의 가장 작은 군단에라도 넣는다.
                 .or(smallest.map(|c| Membership::Corps(c.id)));
             if let Some(to) = to {
-                let divisions = divisions.to_vec();
-                press(staff, Order::Assign { divisions, to });
+                placed = true;
+                send(divisions.to_vec(), to);
             }
         }
     }
-    if loose.iter().any(|l| !l.is_empty()) {
-        return; // 옮긴 것을 다음 뷰에서 보고 나눈다
+    if placed {
+        return moved; // 옮긴 것을 다음 뷰에서 보고 나눈다
     }
     // 종류가 한쪽에 몰리지 않게 하나 걸러 하나씩 옮긴다.
     let part = |c: &Corps, count: usize| -> Vec<_> {
@@ -173,9 +204,8 @@ pub(crate) fn enlist(
     if let Some(large) = largest.filter(|c| c.divisions.len() > tuning::CORPS_MOST)
         && let Some(to) = slots.take()
     {
-        let divisions = part(large, large.divisions.len() / 2);
-        press(staff, Order::Assign { divisions, to });
-        return;
+        send(part(large, large.divisions.len() / 2), to);
+        return moved;
     }
     for piece in 0..ground.pieces.len() {
         let here = || idle().filter(|c| c.piece == Some(piece));
@@ -187,11 +217,11 @@ pub(crate) fn enlist(
         };
         let (most, least) = (large.divisions.len(), small.divisions.len());
         if most > 2 * least + 2 {
-            let divisions = part(large, (most - least) / 2);
             let to = Membership::Corps(small.id);
-            press(staff, Order::Assign { divisions, to });
+            send(part(large, (most - least) / 2), to);
         }
     }
+    moved
 }
 
 /// 공세에 쓰지 않는데 제 작전이나 실패를 쥐고 있는 군단을 놓아준다. 그런 군단은 야전군의 전선으로 돌아가지

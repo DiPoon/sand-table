@@ -85,6 +85,8 @@ struct Force {
     /// 그 땅의 군단이 하나뿐이라 절반은 국경에 남는가.
     lone: bool,
     walk: u32,
+    /// 사단의 수.
+    divisions: usize,
 }
 
 impl Force {
@@ -141,6 +143,8 @@ fn muster(
                     count += 1;
                 }
             }
+            // 사단을 옮기는 중인 군단은 지친 군단처럼 남긴다.
+            let now = if c.moving { 0 } else { now };
             (walk / count.max(1), c.id, c.divisions.len(), now, full)
         })
         .collect();
@@ -152,10 +156,11 @@ fn muster(
         power: 0,
         lone,
         walk: 0,
+        divisions: 0,
     };
-    let (mut sent, mut guard) = (0, 0);
+    let mut guard = 0;
     for &(walk, id, count, now, full) in &near {
-        let within = (sent + count) * 1000 <= total * share;
+        let within = (force.divisions + count) * 1000 <= total * share;
         let kept = (total - count) * 1000 >= total * tuning::KEEP;
         let room = lone || within || (force.corps.is_empty() && kept);
         let rested = now * 1000 >= full * tuning::READY;
@@ -163,7 +168,7 @@ fn muster(
             force.corps.push(id);
             force.power += now;
             force.walk = force.walk.max(walk);
-            sent += count;
+            force.divisions += count;
         } else {
             guard += now;
         }
@@ -236,7 +241,8 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
             // 크게 앞서면 땅 전체를 한꺼번에 친다. 군단이 하나뿐이면 국경이 비므로 그러지 않는다.
             Some(force)
                 if ratio(force.striking(), contact) >= tuning::OVERWHELM_RATIO
-                    && force.corps.len() > 1 =>
+                    && force.corps.len() > 1
+                    && land.len() <= force.divisions * tuning::BREADTH =>
             {
                 (land, Task::Destroy(aim), force)
             }
@@ -268,21 +274,31 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
     best(plans)
 }
 
-/// 빼앗긴 제 땅을 되찾을 계획. `home`은 제 땅인가다.
+/// 빼앗긴 제 땅을 되찾을 계획. `home`은 제 땅인가다. 이어진 덩어리마다 따로 따져 할 만한 것 가운데 가장 값진
+/// 것을 고른다: 한 곳에 강한 적이 들어섰다고 약한 적이 든 곳까지 내버려 두지 않는다.
 pub(crate) fn recover(
     ground: &Ground,
     corps: &[Corps],
     home: impl Fn(ProvinceId) -> bool,
 ) -> Option<Plan> {
     let lost = |p: ProvinceId| home(p) && ground.open(p) && ground.hostile(p);
-    let plans = (0..ground.pieces.len()).filter_map(|piece| {
-        let near = ground.spread(entries(ground, piece, lost), lost);
-        let near = near.into_iter().take(tuning::HOME_AREA);
-        let mut area: Vec<_> = near.map(|(p, _)| p).collect();
-        if area.is_empty() {
-            return None;
+    let groups = (0..ground.pieces.len()).flat_map(|piece| {
+        let mut gates = entries(ground, piece, lost);
+        let mut groups = Vec::new();
+        while let Some(&first) = gates.first() {
+            let group = ground.spread([first], lost);
+            let (near, rest): (Vec<_>, Vec<_>) = gates
+                .iter()
+                .partition(|&&p| group.iter().any(|&(q, _)| p == q));
+            let near = ground.spread(near, lost).into_iter();
+            let mut area: Vec<_> = near.take(tuning::HOME_AREA).map(|(p, _)| p).collect();
+            area.sort_unstable();
+            groups.push((piece, area));
+            gates = rest;
         }
-        area.sort_unstable();
+        groups
+    });
+    let plans = groups.filter_map(|(piece, area)| {
         let budget = (tuning::HOME_SHARE, tuning::ENOUGH_RATIO);
         let force = muster(ground, corps, piece, &area, budget)?;
         let ahead = ratio(force.striking(), ground.foes_at(&area));
