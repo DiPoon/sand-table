@@ -1,54 +1,51 @@
-/// <reference types="node" />
-import { fromBinary } from "@bufbuild/protobuf";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { checkTask, designate, nationNames, persistent } from "./area";
+import { describe, expect, it, vi } from "vitest";
+import { checkTask, Designator, nationNames, persistent } from "./area";
 import { missionName, S } from "./strings";
-import { RejectReason, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { RejectReason } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
+import type { Staff } from "./staff";
 import { type Mission, StaticInfo, type Task } from "./store";
+import { designatorOf, gridEdges, mapOf } from "./testkit";
 
-// The Rust test in crates/proto/tests/area_reference.rs exports both the map
-// and designation results. The same click must give the same preview here.
-const dir = join(import.meta.dirname, "../../testdata/reference/area");
-interface Board {
-  control: number[];
-  factories: number[];
-  faction: number;
-  cases: { task: Task; expected: Mission | null }[];
+// What is designated where is the business of crates/staff, and tested there. Here it is whether the
+// question and the answer come through, and what the page does with them.
+
+/** Provinces held by 1, 2, 3 or nobody (0), and the levels of the factories. */
+async function boardOf(width: number, height: number, nations: number, control: number[], factories: number[]) {
+  const map = mapOf({
+    terrains: [{ passable: true, moveCost: 1000n }],
+    provinces: control.map(() => ({})),
+    edges: gridEdges(width, height),
+    factions: Array.from({ length: nations }, (_, i) => ({ key: `f${i + 1}`, name: `Faction ${i + 1}` })),
+    maxQueued: 7,
+  });
+  const provinces = control.map((controller, i) => ({ controller, factory: factories[i] }));
+  const designator = await designatorOf(map);
+  return { st: new StaticInfo(map), control, provinces, designate: (task: Task) => designator.designate(provinces, 1, task) as Mission | null };
 }
-function load(name: string): { st: StaticInfo; board: Board } {
-  const st = new StaticInfo(fromBinary(StaticDataSchema, readFileSync(join(dir, `${name}.static.bin`))));
-  return { st, board: JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) };
-}
-const { st, board } = load("designation");
-// Three nations: 7 touches b and c, 25 and 26 are b and c shut in by us,
-// 48 and 49 are c shut in by us and its mainland, for they hold the most factories.
-const nations = load("nations");
+
+// Two nations, 10 × 6: columns 0–4 and the row of 35 are ours, which cuts the land of 2 into its
+// mainland above, with the factories, and a pocket below.
+const two = Array.from({ length: 60 }, (_, i) => (i % 10 < 5 || (i >= 35 && i < 40) ? 1 : 2));
+const board = await boardOf(10, 6, 2, two, two.map((owner, i) => Number(owner === 2 && i < 35 && i % 10 === 9)));
+// Three nations, 12 × 6: 7 touches b and c, 25 and 26 are b and c shut in by us, 48 and 49 are c
+// shut in by us and its mainland, for they hold the most factories. Nobody holds 61, beside them.
+const three = Array.from({ length: 72 }, (_, i) => 1 + Math.floor((i % 12) / 4));
+Object.assign(three, { 7: 1, 25: 2, 26: 3, 48: 3, 49: 3, 61: 0 });
+const nations = await boardOf(12, 6, 3, three, three.map((_, i) => (i === 48 || i === 49 ? 9 : i === 25 || i === 26 ? 0 : Number(i % 12 === 5 || i % 12 === 10))));
+const { st } = board;
 const front = (seed: number): Task => ({ kind: TaskKind.FRONT, provinces: [seed] });
 const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
 const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
-const preview = (task: Task) => designate(st, board.control, board.factories, board.faction, task);
+const preview = board.designate;
+const among = nations.designate;
 const check = (queue: Mission[], task: Task, index = -1) => checkTask(st, queue, task, preview(task), index);
-const among = (task: Task) =>
-  designate(nations.st, nations.board.control, nations.board.factories, nations.board.faction, task);
 
 describe("designation on actual territory", () => {
-  it.each(board.cases)("matches the staff for $task", ({ task, expected }) => {
-    const before = structuredClone({ control: board.control, task });
-    expect(preview(task)).toEqual(expected);
-    expect({ control: board.control, task }).toEqual(before);
-  });
-
-  it.each(nations.board.cases)("matches the staff among three nations for $task", ({ task, expected }) => {
-    expect(among(task)).toEqual(expected);
-  });
-
   it("takes only the clicked nation, and the mainland by its factories", () => {
     const b = among(destroy(5))!;
     expect(b.kind).toBe(MissionKind.MAINLAND);
-    expect(b.targets.every((p) => nations.board.control[p] === 2)).toBe(true);
+    expect(b.targets.every((p) => nations.control[p] === 2)).toBe(true);
     // c's land beside b is not taken, and c's mainland is the small piece with the factories.
     expect(among(destroy(10))!.kind).toBe(MissionKind.POCKET);
     expect(among(destroy(48))!.kind).toBe(MissionKind.MAINLAND);
@@ -68,7 +65,7 @@ describe("designation on actual territory", () => {
   });
 
   it("takes only the borders with the enemy land clicked, at whatever province", () => {
-    const { control } = nations.board;
+    const { control } = nations;
     const b = among(front(5))!;
     expect(b.everyone).toBe(false);
     expect(b.nations).toEqual([2]);
@@ -91,7 +88,7 @@ describe("designation on actual territory", () => {
     expect(mainland.kind).toBe(MissionKind.MAINLAND);
     // The front after it is along the border as it is now.
     expect(check([mainland], front(5))).toBeNull();
-    expect(preview(front(5))!.borders.every((b) => board.control[b.hostile] !== board.faction)).toBe(true);
+    expect(preview(front(5))!.borders.every((b) => board.control[b.hostile] !== 1)).toBe(true);
     expect(preview(destroy(59))!.kind).toBe(MissionKind.POCKET);
     expect(preview(destroy(0))!.targets).toEqual(preview(destroy(59))!.targets);
   });
@@ -103,6 +100,63 @@ describe("designation on actual territory", () => {
     expect(preview(occupy(59, 0, 0, 4))?.targets).toEqual([0, 4, 59]);
     expect(check([], occupy())).toBe(RejectReason.INVALID_TARGET);
     expect(check([], occupy(2, 60))).toBe(RejectReason.INVALID_TARGET);
+  });
+});
+
+describe("the staff on the page", () => {
+  const task = front(0);
+  const map = mapOf({ terrains: [{ passable: true, moveCost: 1000n }], provinces: [{}, {}], edges: gridEdges(2, 1), factions: [{ key: "a" }, { key: "b" }] });
+  const ground = (a: number, b: number) => [{ controller: a, factory: 0 }, { controller: b, factory: 0 }];
+
+  it("answers about the ground it is asked with, never an earlier one", async () => {
+    const designator = await designatorOf(map);
+    expect(designator.designate(ground(1, 2), 1, task)!.borders).toEqual([{ friendly: 0, hostile: 1 }]);
+    expect(designator.designate(ground(1, 1), 1, task)).toBeNull();
+    expect(designator.designate(ground(2, 1), 1, task)!.borders).toEqual([{ friendly: 1, hostile: 0 }]);
+    expect(designator.designate(ground(2, 1), 2, task)!.borders).toEqual([{ friendly: 0, hostile: 1 }]);
+    // Until somebody has joined, and while the view is of another map.
+    expect(designator.designate(ground(1, 2), 0, task)).toBeNull();
+    expect(designator.designate([], 1, task)).toBeNull();
+  });
+
+  it("cannot tell until it is there, and asks again for one that did not come or that failed", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const good = await designatorOf(map);
+      const staff = (good as unknown as { staff: Staff }).staff;
+      let tries = 0;
+      let there = 0;
+      const designator = new Designator();
+      const load = async () => {
+        if (++tries === 1) throw new Error("no file");
+        if (tries === 2) return { chart() {}, designate() { throw new Error("stopped"); } } as unknown as Staff;
+        return staff;
+      };
+      const ask = () => designator.designate(ground(1, 2), 1, task);
+      designator.setMap(map);
+      designator.start(load, () => there++);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+      expect(ask()).toBeUndefined();
+      expect(tries).toBe(1); // not at every move of the pointer
+      vi.advanceTimersByTime(2500);
+      expect(ask()).toBeUndefined();
+      await vi.waitFor(() => expect(there).toBe(1));
+      expect(ask()).toBeUndefined(); // it stops on the question
+      vi.advanceTimersByTime(2500);
+      expect(ask()).toBeUndefined();
+      await vi.waitFor(() => expect(there).toBe(2));
+      expect(ask()!.borders).toHaveLength(1); // with the map, which the new one was given again
+    } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
+  });
+
+  it("leaves the place in the plan to be looked at while it cannot tell", () => {
+    const line = preview(front(4))!;
+    expect(checkTask(st, [line], front(4), undefined)).toBeNull();
+    expect(checkTask(st, [preview(occupy(4))!], front(4), undefined)).toBe(RejectReason.PERSISTENT);
   });
 });
 

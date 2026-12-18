@@ -1,6 +1,6 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, designate, nationNames, persistent } from "../area";
+import { checkTask, nationNames, persistent } from "../area";
 import {
   ClaimantKind,
   CommandStatus,
@@ -16,6 +16,7 @@ import { attachInput, letterOf } from "../input";
 import { fallText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
+import { staffLoader } from "../staff";
 import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
@@ -141,8 +142,6 @@ export class Game {
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
-  private control: number[] = [];
-  private factories: number[] = [];
   private alerts = new Map<number, { failed: boolean; lost: boolean; ended: bigint }>();
   private readonly legend: HTMLElement;
   private readonly works: WorksPanel;
@@ -288,6 +287,7 @@ export class Game {
           if (what === "forgotten") return this.toasts.show(S.planForgotten, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
+          this.showPreview(); // the hint under a tool says what can still be done
         },
         behind: () => this.toasts.show(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
@@ -328,6 +328,8 @@ export class Game {
       }),
     );
 
+    this.store.designator.start(staffLoader(), () => this.showPreview());
+
     // For screenshots and end-to-end checks.
     (window as unknown as { sandtable: unknown }).sandtable = this;
     this.updateChrome();
@@ -355,8 +357,6 @@ export class Game {
         this.watch.reset();
       }
       this.tell(this.watch.observe(this.store));
-      this.control = this.store.provinces.map((p) => p.controller);
-      this.factories = this.store.provinces.map((p) => p.factory);
     }
     if (c === "plan") this.tellRecalled(this.recalled.splice(0));
     if (c === "snapshot" || c === "delta" || c === "plan") {
@@ -1055,12 +1055,13 @@ export class Game {
     }
   }
 
-  private preview(army: Army, task: Task): { mission: Mission | null; fault: string | null } {
+  private preview(army: Army, task: Task): { mission: Mission | null | undefined; fault: string | null } {
     const st = this.store.static!;
     const index = this.editingIndex(army);
     const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
     if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
-    const mission = designate(st, this.control, this.factories, this.store.factionId, task);
+    if (this.session.staffDown) return { mission: null, fault: S.staffDownOrder };
+    const mission = this.store.designate(task);
     const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
       const conflict = index < 0 ? army.queue.at(-1) : mission;
@@ -1165,9 +1166,11 @@ export class Game {
         const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
         const { mission, fault } = this.preview(army, task);
         invalid = !!fault;
-        this.hl.stroke = { mission, invalid, index: this.editingIndex(army) };
+        // While nobody here can tell there is nothing to draw, and it can be given all the same.
+        this.hl.stroke = mission === undefined && !invalid ? null : { mission: mission ?? null, invalid, index: this.editingIndex(army) };
         if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
         else if (fault) text = fault;
+        else if (mission === undefined) text = S.noPreview;
         else if (!mission) text = S.emptyOccupation;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
@@ -1537,6 +1540,9 @@ export class Game {
     if (this.geo && this.renderer.width > 1 && (!fit || (x === fit.x && y === fit.y && scale === fit.scale))) {
       this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
       this.fitted = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
+    } else if (this.geo && this.renderer.width > 1) {
+      // Elsewhere the view stays, but how far it can be zoomed out goes by the window as it is now.
+      this.cam.limit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
     }
     this.draw();
   }
