@@ -560,6 +560,8 @@ export const S = {
   } satisfies Record<Tool, string>,
   eraseHint: "점령 대상에서 뺄 칸을 지우세요 · Shift를 누른 동안만 쓰거나 E로 바꾸기 · 마지막 칸을 지우면 이 명령만 취소",
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
+  noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
+  previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
   needArmy: "군단이나 야전군을 먼저 고르세요.",
   append: "후속 예약",

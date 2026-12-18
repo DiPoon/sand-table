@@ -13,8 +13,8 @@ import { defineConfig } from "@playwright/test";
 // map on 8104 for a division that is cut off and on 8111 for what the list says of one on the march,
 // and Europe on 8107 for the nations an operation takes, on 8108 for one that is beaten to the end,
 // on 8109 and 8110 for the production list, on 8112 for fronts in pieces and the painting tools
-// and on 8116 for reading and drawing the map, and Europe on 8120 and the symmetric map on 8121
-// for opponents),
+// on 8116 for reading and drawing the map, on 8117 for what the pointer shows of an order, and
+// Europe on 8120 and the symmetric map on 8121 for opponents),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -45,8 +45,9 @@ export default defineConfig({
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
   // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts)
   // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts),
-  // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts) and 8116 (europe-map.spec.ts).
-  // opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
+  // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts)
+  // and 8117 (preview.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric
+  // map on 8121.
   webServer: external
     ? undefined
     : [
@@ -72,6 +73,7 @@ export default defineConfig({
         ["europe", 8110, FAST],
         ["europe", 8112, FAST],
         ["europe", 8116, FAST],
+        ["europe", 8117, FAST],
         ["europe", 8120, FAST, OPPONENTS],
         ["duel", 8121, FAST, OPPONENTS],
       ].map(([scenario, port, speeds, opponents]) => ({
