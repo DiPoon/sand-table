@@ -48,7 +48,7 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
-  if (wait === Wait.PAUSED && army.gathered) return { short: S.standing.gathered, text: S.standing.gatheredText, waits: true };
+  if (wait === Wait.PAUSED && army.gathered && army.queue.length) return { short: S.standing.gathered, text: S.standing.gatheredText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
     const text = waitLabel(wait, kind, n);

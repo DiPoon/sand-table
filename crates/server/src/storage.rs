@@ -120,6 +120,14 @@ impl Storage {
         let snapshot_dir = dir.join(SNAPSHOT_DIR);
         let mut notes = RecoveryNotes::default();
 
+        // 호스트가 고른 제한 시간은 다시 돌리기 전에 넣는다. 헤더의 데이터 해시는 시나리오의 세계로 이미
+        // 세었다. 로그만 없어진 자리에서도 넣는다: 새로 시작하는 판이 다음에 열 때와 같은 틱에 끝나게.
+        let mut world = engine.world().clone();
+        apply_time_limit(dir, &mut world)?;
+        if world != *engine.world() {
+            *engine = Engine::new(world);
+        }
+
         // 정말 없을 때만 새로 만들고, 볼 수 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
         let (log, header, state, last_hash, last_snapshot) = if exists(&log_path)? {
             // 구버전 명령을 손상된 마지막 레코드로 판단해 자르지 않도록, 쓰기 전에 대조한다.
@@ -145,12 +153,6 @@ impl Storage {
             notes.skipped = skipped;
             notes.from_snapshot = snapshot.as_ref().map(|s| s.tick);
             notes.records = records.len();
-            // 헤더는 시나리오의 세계로 대조했다. 호스트가 고른 제한 시간은 다시 돌리기 전에 넣는다.
-            let mut world = engine.world().clone();
-            apply_time_limit(dir, &mut world)?;
-            if world != *engine.world() {
-                *engine = Engine::new(world);
-            }
             let mut state = match snapshot {
                 Some(state) => state,
                 None => engine.initial_state(header.seed),

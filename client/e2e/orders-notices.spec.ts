@@ -216,8 +216,11 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
 });
 
 test("notices stay where they are under the pointer while the match runs", async ({ page }) => {
-  // The first test of this file started the match: this one takes another nation in it.
+  // Another nation in the match of the test before, or the host of a fresh one.
   await join(page, "bob", "iberia");
+  const start = page.locator(".lobby button.primary");
+  if (await start.isVisible()) await start.click();
+  await expect(page.locator(".lobby")).toBeHidden();
   const placed = (b: { x: number; y: number; width: number; height: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), width: b.width, height: b.height });
   const box = async (text: string) => placed((await toast(page, text).boundingBox())!);
   const over = async (text: string) => {
@@ -248,17 +251,32 @@ test("notices stay where they are under the pointer while the match runs", async
   });
 
   await test.step("the second of a double click hits neither the next notice nor the map", async () => {
-    await page.keyboard.press("1");
-    const corps = await page.evaluate(() => window.sandtable.army);
-    await notice(page, "두 번 누를 알림");
-    await notice(page, "그 위의 알림");
-    await expect(toast(page, "그 위의 알림")).toHaveClass(/link/);
-    const p = await over("두 번 누를 알림");
-    await page.mouse.click(p.x, p.y, { clickCount: 2 });
-    expect(await went(page)).toEqual(["둘째 알림", "두 번 누를 알림"]);
-    expect(await page.evaluate(() => window.sandtable.army)).toBe(corps);
-    await page.keyboard.press("Escape");
-    await page.mouse.move(p.x, p.y - 300);
+    // Every click that reaches the map.
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { click: (...args: unknown[]) => void; clicks: number };
+      const click = g.click.bind(g);
+      g.clicks = 0;
+      g.click = (...args) => {
+        g.clicks++;
+        click(...args);
+      };
+    });
+    const clicks = () => page.evaluate(() => (window.sandtable as unknown as { clicks: number }).clicks);
+    // With another above it, and the one at the top.
+    await notice(page, "아래 알림");
+    await notice(page, "위 알림");
+    await expect(toast(page, "위 알림")).toHaveClass(/link/);
+    for (const name of ["아래 알림", "위 알림"]) {
+      const p = await over(name);
+      await page.mouse.click(p.x, p.y, { clickCount: 2 });
+      expect((await went(page)).at(-1)).toBe(name);
+      expect(await clicks(), name).toBe(0);
+      await page.mouse.move(p.x, p.y - 300);
+      await expect(page.locator(".toast.gone")).toHaveCount(0);
+    }
+    // Elsewhere, and once the hand has been away, the map has its clicks.
+    await page.mouse.click(700, 200);
+    expect(await clicks()).toBe(1);
   });
 
   await test.step("the one under the pointer is not pushed out by the sixth", async () => {

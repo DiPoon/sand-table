@@ -75,6 +75,8 @@ describe("what a corps is at", () => {
     const partial = standing(makeStore([division(1), division(2, { halt: Halt.ORGANIZATION, path: [2] })], plans), plans[0], plans);
     expect(partial).toEqual({ short: "모으는 중", text: "일부 이동 · 사단 1개 회복 중", waits: true });
     expect(short(army(1, { ...destroy, wait: Wait.PAUSED, gathered: true }))).toBe("모임");
+    // Its front has vanished meanwhile: there is nothing to go back to.
+    expect(short(army(1, { wait: Wait.PAUSED, gathered: true }))).toBe("중지됨");
   });
 });
 

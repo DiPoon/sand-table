@@ -22,8 +22,8 @@ export class Toasts {
   private readonly missed = new WeakMap<Element, () => void>();
   /** Where the pointer is, in window coordinates, and when it last moved. */
   private pointer = { x: -1, y: -1, at: 0 };
-  /** Until when an empty place under the pointer is kept. */
-  private empty = 0;
+  /** The place of the one that went from under the pointer, and until when it stays empty. */
+  private left: { place: DOMRect; until: number } | null = null;
   private tidying: ReturnType<typeof setTimeout> | null = null;
 
   constructor(parent: HTMLElement) {
@@ -75,7 +75,7 @@ export class Toasts {
 
   /** Takes it away, and closes the gap unless that would move another from or to under the pointer. */
   private drop(t: Element) {
-    if (this.under() === t) this.empty = performance.now() + EMPTY_MS;
+    if (this.under() === t) this.left = { place: t.getBoundingClientRect(), until: performance.now() + EMPTY_MS };
     this.links.delete(t);
     t.className = "toast gone";
     this.tidy();
@@ -89,7 +89,7 @@ export class Toasts {
     while (this.root.lastElementChild && !up(this.root.lastElementChild)) this.root.lastElementChild.remove();
     const gaps = [...this.root.children].filter((t) => !up(t));
     if (!gaps.length) return;
-    const left = this.empty - performance.now();
+    const left = (this.left?.until ?? 0) - performance.now();
     if (this.under() || left > 0) this.tidying = setTimeout(() => this.tidy(), Math.max(left, FADE_MS));
     else for (const t of gaps) t.remove();
   }
@@ -110,7 +110,7 @@ export class Toasts {
    * just left does nothing: the second of a double click is not meant for the map.
    */
   follow(x: number, y: number): boolean {
-    if (performance.now() < this.empty && [...this.root.children].some((t) => !up(t) && within(t, x, y))) return true;
+    if (this.left && performance.now() < this.left.until && inside(this.left.place, x, y)) return true;
     const t = this.at(x, y);
     const go = t && this.links.get(t);
     if (!go) return false;
@@ -122,11 +122,9 @@ export class Toasts {
   /** Marks the one under the pointer. */
   point(x: number, y: number): boolean {
     this.pointer = { x, y, at: performance.now() };
+    if (this.left && !inside(this.left.place, x, y)) this.left = null;
     // It has left the stack, and the empty places in it.
-    if (this.tidying && ![...this.root.children].some((t) => within(t, x, y, 6))) {
-      this.empty = 0;
-      this.tidy();
-    }
+    if (this.tidying && ![...this.root.children].some((t) => within(t, x, y, 6))) this.tidy();
     const over = this.at(x, y);
     for (const t of this.links.keys()) t.classList.toggle("over", t === over);
     return !!over;
@@ -136,7 +134,8 @@ export class Toasts {
 /** Still to be read, rather than an empty place. */
 const up = (t: Element) => t.isConnected && !t.classList.contains("gone");
 
-function within(t: Element, x: number, y: number, above = 0): boolean {
-  const box = t.getBoundingClientRect();
+const within = (t: Element, x: number, y: number, above = 0) => inside(t.getBoundingClientRect(), x, y, above);
+
+function inside(box: DOMRect, x: number, y: number, above = 0): boolean {
   return x >= box.left && x < box.right && y >= box.top - above && y < box.bottom;
 }

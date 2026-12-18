@@ -1146,6 +1146,8 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 army,
                 field: field.map(|f| f.id).filter(|_| roll(4) != 0),
             },
+            // 이미 실행 중인 조직에 실행은 아무 일도 아니다. 멈추는 편이 싸우던 사단을 물러나게 한다.
+            5 if a.running => Order::Stop { army },
             5 => Order::Start { army },
             6 => match (task, a.order_ids.first()) {
                 (Some(task), Some(&order_id)) => Order::Replace {

@@ -499,6 +499,39 @@ async fn a_whole_match_over_the_wire() {
     );
 }
 
+/// 대기실에서 고른 제한 시간은 모두에게 가고, 방의 루프가 그 자리에서 적는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_limit_over_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = || {
+        config(
+            Some(dir.path().to_path_buf()),
+            vec![Duration::from_millis(2)],
+        )
+    };
+    let mut server = TestServer::start(config(), None).await;
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    let limit = |p: &Player| p.status.as_ref().map(|s| s.time_limit);
+    for player in [&mut a, &mut b] {
+        player.pump("snapshot", |p| p.view.is_some()).await;
+        assert_eq!(limit(player), Some(0));
+    }
+    let pick = pb::SetTimeLimit { ticks: 2400 };
+    a.send(client_message(pb::client_message::Msg::SetTimeLimit(pick)))
+        .await;
+    for player in [&mut a, &mut b] {
+        player.pump("the limit", |p| limit(p) == Some(2400)).await;
+        assert_eq!(player.view.as_ref().unwrap().scores.len(), 2);
+    }
+    server.stop_room().await;
+
+    let server = TestServer::start(config(), None).await;
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    assert_eq!(limit(&a), Some(2400));
+}
+
 /// 군단의 편성과 군단장은 자기 진영에만 오고, 멈춘 동안 접수한 것은 다시 접속해도 따로 온다. 사단의
 /// 이동과 항복은 거기에 들지 않는다.
 #[tokio::test(flavor = "multi_thread")]
