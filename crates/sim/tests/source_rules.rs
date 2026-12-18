@@ -37,7 +37,7 @@ const DETERMINISTIC: [&str; 7] = [
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
 const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
 /// `#![no_std]`인 크레이트. 소스에서 다시 세어 견준다.
-const NO_STD: [&str; 3] = ["sim", "staff", "view"];
+const NO_STD: [&str; 4] = ["opponent", "sim", "staff", "view"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 

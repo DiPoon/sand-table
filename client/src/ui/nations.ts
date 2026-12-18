@@ -34,22 +34,25 @@ export class Nations {
     if (this.root.hidden) return;
     const { factionId } = store;
     const all = standings(store).sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId));
-    const key = JSON.stringify(all);
+    const led = store.status?.opponents ?? [];
+    const key = JSON.stringify([all, led]);
     if (key === this.shown) return;
     this.shown = key;
     const limit = store.static!.surrenderBelow;
     this.line.textContent = S.nations.rule(percent(limit));
     this.root.style.setProperty("--limit", percent(limit));
     this.list.replaceChildren();
-    for (const s of all) this.row(s, store);
+    for (const s of all) this.row(s, store, led.includes(s.id));
   }
 
-  private row(s: Standing, store: Store) {
+  private row(s: Standing, store: Store, opponent: boolean) {
     const f = store.static!.faction(s.id)!;
     const li = el("li", s.id === store.factionId ? "self" : "", this.list);
     li.dataset.key = f.key;
     swatch(factionColor(s.id), li);
-    el("span", "name", li, f.name || f.key);
+    const name = el("span", "name", li);
+    el("span", "", name, f.name || f.key);
+    if (opponent) el("span", "tag", name, S.opponent);
     const track = el("span", "nation-track", li);
     const fill = el("span", "nation-fill", track);
     fill.style.width = `${Math.min(100, s.share / 10)}%`;
