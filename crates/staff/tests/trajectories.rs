@@ -185,7 +185,8 @@ impl Old {
             | O::MoveNext { .. }
             | O::Recall { .. }
             | O::SetProduction(_)
-            | O::TakeWorks { .. } => {}
+            | O::TakeWorks { .. }
+            | O::Dropped(_) => {}
             O::Assign { to, .. } => {
                 if let Membership::Corps(army) = to {
                     now(army);

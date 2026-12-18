@@ -664,10 +664,20 @@ fn write_production(e: &mut Encoder, production: &Production) {
         write_job(e, task);
         e.i64(*progress);
     });
-    write_all(e, theirs, |e, TheirWork { id, task, progress }| {
+    write_all(e, theirs, |e, work| {
+        let TheirWork {
+            id,
+            task,
+            progress,
+            from,
+        } = work;
         e.u32(id.0);
         write_job(e, task);
         e.i64(*progress);
+        e.bool(from.is_some());
+        if let Some(line) = *from {
+            write_line_of(e, line);
+        }
     });
     write_all(e, held, |e, Held { id, stage }| {
         e.u32(id.0);
@@ -764,11 +774,15 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 progress: d.i64()?,
             })
         })?,
-        theirs: read_all(d, 18, |d| {
+        theirs: read_all(d, 19, |d| {
             Ok(TheirWork {
                 id: WorkId(d.u32()?),
                 task: read_job(d, map)?,
                 progress: d.i64()?,
+                from: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
             })
         })?,
         held: read_all(d, 13, |d| {

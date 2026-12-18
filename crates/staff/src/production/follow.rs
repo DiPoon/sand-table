@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
+use sim::{Build, Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
 use view::{RailView, View};
 
 use super::{AutoWork, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
@@ -13,6 +13,13 @@ use crate::map::Map;
 
 pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
     view.faction.works.iter().find(|w| w.id == id)
+}
+
+/// 플레이어가 "먼저"로 앞세운 일인가: 부류들보다 앞에 제자리가 있다.
+pub(super) fn put_first(view: &View, id: WorkId) -> bool {
+    let order = &view.faction.order;
+    let mut front = order.iter().take_while(|c| !c.is_class());
+    front.any(|&c| c == Claimant::Work(id))
 }
 
 pub(super) fn find_rail(view: &View, a: ProvinceId, b: ProvinceId) -> Option<&RailView> {
@@ -53,24 +60,31 @@ impl Production {
                 || (work.paused && hold.is_none())
                 || hold == Some(Stage::Freed);
             if by_hand {
-                touched.push(own.id);
+                touched.push((own.id, own.line));
             }
             !by_hand
         });
-        for id in touched {
+        for &(id, _) in &touched {
             self.release(id, view.tick, out);
         }
-        for their in core::mem::take(&mut self.theirs) {
+        let before = core::mem::take(&mut self.theirs);
+        for their in &before {
             if find_work(view, their.id).is_none() && gone.cancelled(their.task, their.progress) {
-                given_up.extend(self.would_replace(map, their.task));
+                given_up.extend(match their.from {
+                    Some(line) => Vec::from([GivenUp::of(their.task, line)]),
+                    None => self.would_replace(map, their.task),
+                });
             }
         }
         for work in &view.faction.works {
             if let Some(task) = Task::of(&work.job).filter(|_| self.auto(work.id).is_none()) {
+                let known = before.iter().find(|t| t.id == work.id);
+                let just = touched.iter().find(|t| t.0 == work.id);
                 self.theirs.push(TheirWork {
                     id: work.id,
                     task,
                     progress: progress(&work.job),
+                    from: known.and_then(|t| t.from).or(just.map(|t| t.1)),
                 });
             }
         }
@@ -154,6 +168,7 @@ impl Production {
                     id,
                     task: own.task,
                     progress: own.progress,
+                    from: Some(own.line),
                 });
                 self.release(id, tick, out);
             }
@@ -163,6 +178,45 @@ impl Production {
                     works: Vec::from([id]),
                     paused: false,
                 });
+            }
+        }
+    }
+
+    /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
+    /// 것으로 알아본다.
+    pub(crate) fn forget(&mut self, dropped: &Order) {
+        let jobs: Vec<Task> = match dropped {
+            &Order::Raise {
+                at,
+                unit_type,
+                army: Some(corps),
+                ..
+            } => Vec::from([Task::Raise {
+                at,
+                unit_type,
+                corps,
+            }]),
+            Order::Build {
+                facility: Build::Factory,
+                provinces,
+                level,
+            } => {
+                let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
+                provinces.iter().map(task).collect()
+            }
+            Order::BuildRail { route, level } => {
+                let task = |pair: &[ProvinceId]| Task::Rail {
+                    a: pair[0].min(pair[1]),
+                    b: pair[0].max(pair[1]),
+                    level: *level,
+                };
+                route.windows(2).map(task).collect()
+            }
+            _ => return,
+        };
+        for job in jobs {
+            if let Some(index) = self.asked.iter().position(|a| a.task == job) {
+                self.asked.remove(index);
             }
         }
     }

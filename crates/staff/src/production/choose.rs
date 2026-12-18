@@ -17,7 +17,7 @@ use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId
 use view::View;
 
 use super::books::{Books, Pool, remaining};
-use super::follow::find_rail;
+use super::follow::{find_rail, put_first};
 use super::{
     Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, MOST_WORKS, Production, Progress, Stage,
     Standing, Task,
@@ -189,7 +189,9 @@ impl Production {
             let pool = judgement.books.pool_of(&work.job);
             let cost = remaining(judgement.map, view, &work.job);
             let stage = self.held.iter().find(|h| h.id == id).map(|h| h.stage);
-            let short = judgement.guarded && pool.is_some_and(|p| judgement.short[p]);
+            // 플레이어가 앞세운 일은 줄들보다 앞이라 재고를 기다리지 않는다.
+            let guarded = judgement.guarded && (line != Line::Manual || !put_first(view, id));
+            let short = guarded && pool.is_some_and(|p| judgement.short[p]);
             let running = match stage {
                 None if work.paused => false, // 플레이어가 멈췄다
                 None if short => {
@@ -199,7 +201,7 @@ impl Production {
                 None | Some(Stage::Resuming(_) | Stage::Freed) => true,
                 Some(Stage::Pausing(_)) => false,
                 Some(Stage::Paused) => {
-                    let go = !judgement.guarded || pool.is_none_or(|p| judgement.spares(p, cost));
+                    let go = !guarded || pool.is_none_or(|p| judgement.spares(p, cost));
                     if go {
                         resume.push(id);
                     }
@@ -246,6 +248,7 @@ impl Production {
         let loose = |w: &&Work| {
             !w.paused
                 && below.contains(&self.line_of(w.id))
+                && (self.auto(w.id).is_some() || !put_first(view, w.id))
                 && !self.held.iter().any(|h| h.id == w.id)
         };
         let mut running = view.faction.works.iter().filter(loose).peekable();

@@ -92,8 +92,7 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   if (first.id === 0) return { text: S.work.leftOff, urgent: false };
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) return { text: store.production.held.has(first.id) ? S.work.held : S.work.paused, urgent: false };
-  const halted = (w: Work) => store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle);
-  if (job.works.every(halted)) return { text: S.work.halted, urgent: true };
+  if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };
   const reasons = job.works.map((w) => w.shortage).filter((s) => s !== Shortage.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
   if (reasons.length) return { text: [S.work.shortage[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate };
@@ -142,13 +141,18 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
 }
 
-/** What keeps products from all the works of a line, if it is not that the lines above take them. */
+/** What keeps products from every work of a line, if it is not that the lines above take them. */
 function heldUp(store: Store, row: Row): string {
   const works = row.jobs.flatMap((j) => j.works).filter((w) => w.id > 0 && !w.paused);
-  const halted = works.some((w) => store.provinces[w.province]?.inBattle);
-  const why = works.map((w) => w.shortage).find((s) => s !== Shortage.UNSPECIFIED && s !== Shortage.STOCK);
-  return halted ? S.work.halted : why ? S.work.shortage[why] : "";
+  if (!works.length) return "";
+  if (works.every((w) => halted(store, w))) return S.work.halted;
+  const other = (w: Work) => w.shortage !== Shortage.UNSPECIFIED && w.shortage !== Shortage.STOCK;
+  return works.every((w) => halted(store, w) || other(w)) ? S.work.shortage[works.find(other)!.shortage] : "";
 }
+
+/** Whether a battle stops a work: where it stands, or at the other end of its railway. */
+const halted = (store: Store, w: Work) =>
+  !!(store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle));
 
 /** What the stocks grew by in the last tick. */
 const filling = ({ books: b }: Store) => b.gathered - b.repaired - b.built - b.mustered - b.wasted;

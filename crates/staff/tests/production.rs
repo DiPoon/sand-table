@@ -916,6 +916,71 @@ fn losing_the_land_is_not_cancelling() {
     assert_eq!(game.staff.given_up(Line::Factories), 0);
 }
 
+/// 목록의 사단에 손댄 뒤 취소하면, 시킨 줄만 그 군단을 건너뛴다.
+#[test]
+fn only_the_line_that_ordered_a_division_gives_the_corps_up() {
+    let (world, army) = rich(4);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front, Line::Raise]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    let id = game.auto(Line::Raise)[0].id;
+    game.order(Order::TakeWorks { works: vec![id] });
+    game.step(vec![Basic::CancelWorks { works: vec![id] }]);
+    game.run(2);
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+    assert_eq!(game.staff.given_up(Line::Front), 0);
+}
+
+/// 닿지 않았다고 들은 것은 잊는다. 플레이어가 똑같이 시킨 것은 플레이어의 것이다.
+#[test]
+fn an_order_that_was_dropped_is_not_found_in_what_the_player_orders() {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Factories]);
+    game.run(1);
+    let given = game.staff.commands();
+    let builds: Vec<_> = given.into_iter().filter(Basic::plans_works).collect();
+    assert!(builds.len() > 1);
+    for order in &builds {
+        game.order(Order::Dropped(order.clone()));
+    }
+    game.turn_on(&[]);
+    game.step(builds);
+    game.run(2);
+    assert!(!game.works().is_empty());
+    assert_eq!(game.staff.auto_works(), []);
+}
+
+/// 플레이어가 앞세운 일은 줄들보다 앞이라, 직접 시킨 일의 줄이 재고보다 아래여도 기다리지 않는다.
+#[test]
+fn what_the_player_put_first_does_not_wait_for_the_stock() {
+    let (mut world, _) = rich(1);
+    world.initial_stock = 100;
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Stock]);
+    let manual = list.lines.remove(2);
+    list.lines.push(manual);
+    game.give(&list);
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(10)],
+        level: 1,
+    }]);
+    game.run(JUDGE_EVERY + 2);
+    let id = game.works()[0].id;
+    assert!(game.works()[0].paused);
+    game.step(vec![Basic::Prioritize {
+        who: Claimant::Work(id),
+        before: Some(Claimant::Fighting),
+    }]);
+    game.run(JUDGE_EVERY + 2);
+    for _ in 0..20 {
+        assert!(!game.works()[0].paused);
+        game.run(1);
+    }
+}
+
 // ---- 저장과 결정론 ----
 
 /// 새로고침해도 목록과 시킨 일, 취소한 것이 그대로이고, 저장하지 않은 참모와 똑같이 이어 간다.

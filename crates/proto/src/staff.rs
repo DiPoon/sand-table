@@ -271,6 +271,9 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         Wire::TakeWorks(pb::TakeWorks { work_ids }) => Order::TakeWorks {
             works: work_ids.iter().copied().map(WorkId).collect(),
         },
+        Wire::DroppedCommand(pb::DroppedCommand { command }) => {
+            Order::Dropped(crate::convert::order_from_message(command.as_ref()?)?)
+        }
     })
 }
 
@@ -427,6 +430,12 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
             }),
             Order::TakeWorks { works } => Wire::TakeWorks(pb::TakeWorks {
                 work_ids: works.iter().map(|w| w.0).collect(),
+            }),
+            Order::Dropped(order) => Wire::DroppedCommand(pb::DroppedCommand {
+                command: Some(pb::Command {
+                    client_seq: 0,
+                    cmd: Some(order_message(order)),
+                }),
             }),
         }),
     }

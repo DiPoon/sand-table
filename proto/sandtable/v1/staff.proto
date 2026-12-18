@@ -28,6 +28,7 @@ message StaffOrder {
     RecallDivision recall_division = 14;
     SetProduction set_production = 15;
     TakeWorks take_works = 16;
+    DroppedCommand dropped_command = 17; // from the line, not from the player
   }
 }
 
@@ -62,6 +63,11 @@ message SetProduction {
 }
 
 // Works of the list become the player's own, as if ordered one by one.
+// A build or a raise of the staff that was not sent, or that the server refused.
+message DroppedCommand {
+  Command command = 1;
+}
+
 message TakeWorks {
   repeated uint32 work_ids = 1;
 }

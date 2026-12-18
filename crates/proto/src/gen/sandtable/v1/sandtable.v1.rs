@@ -1243,7 +1243,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1283,6 +1283,9 @@ pub mod staff_order {
         SetProduction(super::SetProduction),
         #[prost(message, tag="16")]
         TakeWorks(super::TakeWorks),
+        /// from the line, not from the player
+        #[prost(message, tag="17")]
+        DroppedCommand(super::DroppedCommand),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1314,6 +1317,12 @@ pub struct SetProduction {
     pub list: ::core::option::Option<ProductionList>,
 }
 /// Works of the list become the player's own, as if ordered one by one.
+/// A build or a raise of the staff that was not sent, or that the server refused.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DroppedCommand {
+    #[prost(message, optional, tag="1")]
+    pub command: ::core::option::Option<Command>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TakeWorks {
     #[prost(uint32, repeated, tag="1")]

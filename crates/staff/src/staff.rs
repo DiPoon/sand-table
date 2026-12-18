@@ -133,6 +133,10 @@ impl Staff {
                 self.production.take_over(works, &mut self.postings);
                 return Ok(());
             }
+            Order::Dropped(order) => {
+                self.production.forget(order);
+                return Ok(());
+            }
             _ => {}
         }
         self.desk.order(&self.map, &mut self.pathfinder, order)?;
