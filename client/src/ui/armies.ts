@@ -11,6 +11,8 @@ import { el, Press } from "./dom";
 export interface ArmyActions {
   /** `add` is with Ctrl: pick this corps together with the others. */
   select(army: number, add: boolean): void;
+  /** List the divisions that are in no corps. */
+  loose(): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
   /** Take back all orders of the picked corps, or of the selected organization. */
@@ -35,6 +37,7 @@ interface ArmyBarState {
   sector: number;
   plans: Army[];
   picked: ReadonlySet<number>;
+  loose: boolean; // the divisions in no corps are listed
 }
 
 const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
@@ -92,6 +95,8 @@ export class ArmyBar {
   private readonly boxes = new Map<number, HTMLElement>();
   /** The card of a corps ordered but not founded yet. */
   private readonly ghost: HTMLElement;
+  /** The divisions in no corps, after the cards. */
+  private readonly loose: HTMLElement;
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
@@ -109,6 +114,10 @@ export class ArmyBar {
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
+    this.loose = button(this.cards, "army loose");
+    this.loose.dataset.army = "0";
+    this.loose.title = S.roster.looseHint;
+    this.loose.onclick = () => actions.loose();
     this.cards.addEventListener("wheel", (e) => {
       if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
@@ -272,6 +281,7 @@ export class ArmyBar {
         b.onpointercancel = (e) => this.endDrag(e, false);
       }
     }
+    this.cards.append(this.loose);
   }
 
   private showCards(store: Store, state: ArmyBarState) {
@@ -341,8 +351,15 @@ export class ArmyBar {
       el("kbd", "army-number", name, founding > 1 ? `${number}–${number + founding - 1}` : String(number));
       name.append(S.foundingCorps);
       el("span", "army-line", this.ghost, S.armyDivisions(count));
-      this.cards.append(this.ghost);
+      this.loose.before(this.ghost);
     }
+    const loose = troops.get(0) ?? 0;
+    this.loose.hidden = !loose;
+    this.loose.setAttribute("aria-pressed", String(state.loose));
+    this.loose.classList.toggle("picked", state.loose);
+    this.loose.replaceChildren();
+    el("span", "army-name", this.loose, S.noArmy);
+    el("span", "army-line", this.loose, S.armyDivisions(loose));
   }
 
   update(store: Store, state: ArmyBarState) {
@@ -353,8 +370,8 @@ export class ArmyBar {
   private draw(store: Store, state: ArmyBarState) {
     const st = store.static;
     const { plans, tool, editing, erase } = state;
-    this.root.hidden = !st || !plans.length;
-    if (!st || !plans.length) return;
+    this.root.hidden = !st || (!plans.length && !store.divisions.some((d) => d.own && !store.plans.corpsOf(d)));
+    if (!st || this.root.hidden) return;
     this.picking = state.picked.size > 0;
     const key = plans.map((a) => `${a.id}:${a.parent}`).join(",");
     // A drag holds on to its card: rebuild them when it is over.

@@ -1,6 +1,7 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
 import type { Tool } from "./ops";
+import type { Doing } from "./roster";
 import type { BuildTool } from "./works";
 import { ClaimantKind, DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason, Shortage } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
@@ -221,6 +222,27 @@ export const S = {
   stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>
     `${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}개 사단이` : "이(가)"} 후퇴해 이어 갈 곳을 지웠습니다`,
+
+  // The divisions of a corps
+  roster: {
+    title: "사단 목록",
+    several: (corps: number) => `군단 ${corps}`,
+    hint: "클릭으로 고르기 · Ctrl+클릭으로 더하고 빼기 · Shift+클릭으로 거기까지 · 두 번 클릭하면 지도에서 보기 · 다른 군단의 카드로 끌어 옮기기",
+    kindHint: "이 종류만 모두 고릅니다. Ctrl+클릭하면 지금 고른 것에 더합니다",
+    looseHint: "군단에 들지 않은 사단의 목록",
+    kind: { infantry: "보병", breakthrough: "돌파", armor: "기갑" } as Record<string, string | undefined>,
+    doing: {
+      retreating: "후퇴 중",
+      fighting: "싸우는 중",
+      moving: "이동 중",
+      recovering: "회복 중",
+      stranded: "회복 불가",
+      holding: "정지",
+    } satisfies Record<Doing, string>,
+    direct: "직접 명령",
+    condition: (strength: number, maxStrength: number, org: number, maxOrg: number) =>
+      `병력 ${strength.toLocaleString("ko-KR")} / ${maxStrength.toLocaleString("ko-KR")} · 조직력 ${org.toLocaleString("ko-KR")} / ${maxOrg.toLocaleString("ko-KR")}`,
+  },
 
   // Construction, new divisions and who is supplied first
   work: {
