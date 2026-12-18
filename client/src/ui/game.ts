@@ -16,7 +16,6 @@ import { attachInput } from "../input";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
-import { StaffThread } from "../staff-link";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
 import { S } from "../strings";
@@ -250,7 +249,7 @@ export class Game {
     this.session = new Session(
       this.store,
       join,
-      { url: defaultURL(), storage: sessionStorage, staff: new StaffThread(), memory },
+      { url: defaultURL(), storage: sessionStorage, memory },
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),

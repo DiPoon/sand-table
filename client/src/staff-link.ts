@@ -1,5 +1,7 @@
-// The page's end of the thread of the staff.
+// The page's end of the thread of the staff, which holds the connection to the server as well
+// (line.ts, docs/operations.md section 8).
 
+import type { Begin, LinePort, Told } from "./line";
 import type { Answer, Request } from "./staff-desk";
 
 /** Answers requests one by one, in the order they were made. */
@@ -10,43 +12,88 @@ export interface StaffPort {
   close(): void;
 }
 
-/** The staff in a thread of its own, so that a long tick of it holds up neither the drawing nor the clicks. */
-export class StaffThread implements StaffPort {
-  private worker = this.start();
-  private waiting: ((answer: Answer) => void)[] = [];
-  private broken = "";
-
-  private start(): Worker {
-    const worker = new Worker(new URL("./staff-worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = ({ data }: MessageEvent<Answer>) => this.waiting.shift()?.(data);
-    worker.onerror = (e) => {
-      this.broken = e.message || "the thread of the staff did not start";
-      for (const done of this.waiting.splice(0)) done({ error: this.broken, unstarted: true });
-    };
-    return worker;
-  }
-
-  ask(request: Request, done: (answer: Answer) => void) {
-    if (this.broken) return queueMicrotask(() => done({ error: this.broken, unstarted: true }));
-    this.waiting.push(done);
-    this.worker.postMessage(request);
-  }
-
-  restart() {
-    this.close();
-    this.broken = "";
-    this.worker = this.start();
-  }
-
-  close() {
-    this.waiting = [];
-    this.worker.terminate();
-  }
-}
-
 /** No staff: the messages of the server go straight through. For the checks of the store. */
 export const NO_STAFF: StaffPort = {
   ask: (_, done) => done({}),
   restart: () => {},
   close: () => {},
 };
+
+/** What the page posts to the thread: a call of {@link LinePort}. */
+export type Asked =
+  | { start: Begin }
+  | { order: [seq: number, order: Uint8Array, posts: boolean] }
+  | { send: Uint8Array<ArrayBuffer> }
+  | { reconnect: true }
+  | { stop: true };
+
+/**
+ * The connection and the staff in a thread of their own (staff-worker.ts): a view is answered and
+ * its marches sent there, so that neither waits for the page to draw. If the thread does not start
+ * at all, they run in the page instead, as they did before (`fallback`).
+ */
+export class StaffThread implements LinePort {
+  private readonly worker: Worker;
+  private heard = false;
+  /** What was asked of the thread, to ask again of the fallback. */
+  private asked: Asked[] = [];
+  private here: LinePort | null = null;
+
+  constructor(
+    private readonly tell: (told: Told) => void,
+    private readonly fallback: (tell: (told: Told) => void) => Promise<LinePort>,
+  ) {
+    this.worker = new Worker(new URL("./staff-worker.ts", import.meta.url), { type: "module" });
+    this.worker.onmessage = ({ data }: MessageEvent<Told>) => {
+      this.heard = true;
+      this.asked = [];
+      this.tell(data);
+    };
+    this.worker.onerror = (e) => {
+      console.error("the thread of the staff:", e.message || e);
+      if (this.heard || this.here) return;
+      // It never started (its file, or no workers): nothing of it went out yet.
+      this.worker.terminate();
+      void this.fallback(this.tell).then((line) => {
+        this.here = line;
+        for (const asked of this.asked.splice(0)) pass(line, asked);
+      });
+    };
+  }
+
+  start(begin: Begin) {
+    this.post({ start: begin });
+  }
+
+  order(seq: number, order: Uint8Array, posts: boolean) {
+    this.post({ order: [seq, order, posts] }, [order.buffer as ArrayBuffer]);
+  }
+
+  send(message: Uint8Array<ArrayBuffer>) {
+    this.post({ send: message }, [message.buffer]);
+  }
+
+  reconnect() {
+    this.post({ reconnect: true });
+  }
+
+  stop() {
+    this.post({ stop: true });
+  }
+
+  private post(asked: Asked, transfer: ArrayBuffer[] = []) {
+    if (this.here) return pass(this.here, asked);
+    if (this.heard) return this.worker.postMessage(asked, transfer);
+    this.asked.push(asked); // kept until the thread is heard from, in case it never is
+    this.worker.postMessage(asked);
+  }
+}
+
+/** Calls the line as the page asked. */
+export function pass(line: LinePort, asked: Asked) {
+  if ("start" in asked) line.start(asked.start);
+  else if ("order" in asked) line.order(...asked.order);
+  else if ("send" in asked) line.send(asked.send);
+  else if ("reconnect" in asked) line.reconnect();
+  else line.stop();
+}

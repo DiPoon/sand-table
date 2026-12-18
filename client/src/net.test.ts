@@ -12,10 +12,11 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { PlanMemory, type PlanStorage } from "./memory";
+import { here, LINE_SEQ } from "./line";
 import { loadSession, Session, type SessionStorageLike } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
-import type { StaffPort } from "./staff-link";
+import { NO_STAFF, type StaffPort } from "./staff-link";
 import { Store } from "./store";
 
 class MemoryStorage implements SessionStorageLike, PlanStorage {
@@ -73,6 +74,9 @@ class FakeSocket {
 }
 
 const join = { matchId: "default", faction: "azure", playerName: "alice" };
+
+/** What the browser keeps of a match. */
+const stored = (storage: PlanStorage, key: string) => new PlanMemory(storage).kept().find(([k]) => k === key)?.[1];
 const staticData = { dataHash: new Uint8Array([1]), provinces: [{ key: "p0" }], factions: [{ key: "azure" }] };
 
 function welcomeAndSnapshot(ws: FakeSocket, token: string, tick: bigint) {
@@ -103,7 +107,7 @@ describe("Session", () => {
     session = new Session(
       store,
       join,
-      { url: "ws://x/ws", storage, retryMs: 2000, socket: (u) => new FakeSocket(u) as unknown as WebSocket },
+      { url: "ws://x/ws", storage, retryMs: 2000, line: here(NO_STAFF, (u) => new FakeSocket(u) as unknown as WebSocket) },
       { fatal: (e) => fatal.push(e.code), state: (s) => states.push(s) },
     );
     session.start();
@@ -269,8 +273,8 @@ describe("Session with the staff", () => {
       store,
       join,
       {
-        url: "ws://x/ws", storage, staff, memory: new PlanMemory(storage),
-        socket: (u) => new FakeSocket(u) as unknown as WebSocket,
+        url: "ws://x/ws", storage, memory: new PlanMemory(storage),
+        line: here(staff, (u) => new FakeSocket(u) as unknown as WebSocket),
       },
       { commandResult: ({ clientSeq, status, reason }) => results.push({ clientSeq, status, reason }), staff: (w) => trouble.push(w) },
     );
@@ -381,6 +385,7 @@ describe("Session with the staff", () => {
     expect(results).toEqual([]); // not done before the server has applied it
     const [posting, way] = sent(ws);
     expect(posting).toMatchObject({ clientSeq: seq, cmd: { case: "assignDivisions" } });
+    expect(way.clientSeq, "numbered apart from the player's").toBeGreaterThan(LINE_SEQ);
     const refuse = (clientSeq: number, reason: RejectReason) =>
       ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.REJECTED, reason } } });
     refuse(way.clientSeq, RejectReason.DIVISION_RETREATING);
@@ -452,7 +457,7 @@ describe("Session with the staff", () => {
     enter(next, RUNNING);
     expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
     session.stop();
-    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1))).toEqual(new Uint8Array([4]));
+    expect(stored(storage, PlanMemory.key("m1", 1))).toEqual(new Uint8Array([4]));
   });
 
   it("starts over from a snapshot when the staff missed a view, and goes on without it if that does not help", () => {
@@ -485,14 +490,13 @@ describe("Session with the staff", () => {
     expect(session.order(start)).toBe(0);
     expect(staff.asked.length).toBe(asked);
     session.stop();
-    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1)), "what it saved is gone").toBeUndefined();
+    expect(stored(storage, PlanMemory.key("m1", 1)), "what it saved is gone").toBeUndefined();
   });
 
   it("keeps what was saved when the staff could not start, and says so", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const memory = new Uint8Array([9]);
     const saved = new PlanMemory(storage);
-    saved.open(PlanMemory.key("m1", 1));
     saved.save(PlanMemory.key("m1", 1), memory);
     saved.flush();
     let ws = connect();
@@ -505,6 +509,6 @@ describe("Session with the staff", () => {
     staff.answer({ error: "no wasm", unstarted: true });
     expect([staff.restarts, trouble, session.staffDown]).toEqual([1, ["unstarted"], true]);
     session.stop();
-    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1))).toEqual(memory);
+    expect(stored(storage, PlanMemory.key("m1", 1))).toEqual(memory);
   });
 });

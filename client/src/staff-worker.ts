@@ -1,40 +1,31 @@
-// The thread of the staff (docs/operations.md section 8). It answers every request, in turn.
+// The thread of the staff (docs/operations.md section 8): the connection to the server and the
+// staff that answers it (line.ts). The page starts it and is told what to show; what the staff gives
+// goes to the server from here, however long the page takes to draw.
 
-import { Staff } from "./staff";
-import { type Answer, answer, type Request } from "./staff-desk";
-import url from "./staff.wasm?url";
+import { Line, type Told } from "./line";
+import { staffLoader } from "./staff";
+import { StaffDesk } from "./staff-desk";
+import { type Asked, pass } from "./staff-link";
 
 const scope = self as unknown as {
-  onmessage: (e: MessageEvent<Request>) => void;
-  postMessage(answer: Answer, transfer: Transferable[]): void;
+  onmessage: (e: MessageEvent<Asked>) => void;
+  postMessage(told: Told, transfer: Transferable[]): void;
+  close(): void;
 };
 
-let broken = "";
-let unstarted = false;
-const staff = fetch(url)
-  .then((r) => {
-    if (!r.ok) throw new Error(`${url}: ${r.status}`);
-    return r.arrayBuffer();
-  })
-  .then((bytes) => Staff.load(bytes))
-  .catch((e) => {
-    broken = String(e);
-    unstarted = true;
-    return null;
-  });
+/** What can be handed over rather than copied. What is saved stays with the line as well. */
+function handed(told: Told): Transferable[] {
+  if (told.kind === "message") return [told.message, told.plan].flatMap((b) => (b ? [b.buffer as ArrayBuffer] : []));
+  if (told.kind === "ordered" && told.plan) return [told.plan.buffer as ArrayBuffer];
+  return [];
+}
 
-scope.onmessage = async ({ data }) => {
-  const ready = await staff;
-  let out: Answer = {};
-  if (ready && !broken) {
-    try {
-      out = answer(ready, data);
-    } catch (e) {
-      // It may have stopped in the middle of something, or missed a view. Nothing it says after this can be trusted.
-      broken = String(e);
-    }
-  }
-  if (broken) out = { error: broken, unstarted };
-  const parts = [out.plan, out.commands, out.memory].filter((b) => b !== undefined);
-  scope.postMessage(out, parts.map((b) => b.buffer as ArrayBuffer));
+const line = new Line(
+  new StaffDesk(staffLoader()),
+  (told) => scope.postMessage(told, handed(told)),
+);
+
+scope.onmessage = ({ data }) => {
+  pass(line, data);
+  if ("stop" in data) scope.close();
 };

@@ -13,6 +13,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { type CommandResult, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { PlanMemory, type PlanStorage } from "./memory";
+import { here } from "./line";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Staff } from "./staff";
 import { answer } from "./staff-desk";
@@ -49,7 +50,7 @@ async function play(faction: string, storage: MemoryStorage) {
     { matchId: "default", faction, playerName: faction },
     {
       url: url!, storage, memory: new PlanMemory(storage),
-      staff: { ask: (request, done) => done(answer(staff, request)), restart: () => { throw new Error("the staff failed"); }, close: () => {} },
+      line: here({ ask: (request, done) => done(answer(staff, request)), restart: () => { throw new Error("the staff failed"); }, close: () => {} }),
     },
     { commandResult: (r) => { if (r.reason) refused.push(r); } },
   );

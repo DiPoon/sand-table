@@ -2,6 +2,8 @@
 // WebAssembly by `make staff-wasm`. It is fed the messages of the server as they came and answers
 // in messages of staff.proto. One instance follows one connection.
 
+import url from "./staff.wasm?url";
+
 /** What crates/staff-client/src/exports.rs exports. */
 interface Exports {
   memory: WebAssembly.Memory;
@@ -71,4 +73,16 @@ export class Staff {
     if (result < 0) throw new Error(new TextDecoder().decode(this.take(this.wasm.output_len())));
     return result;
   }
+}
+
+/** Loads a new staff from the file built into the client each time it is called. The file is fetched once. */
+export function staffLoader(): () => Promise<Staff> {
+  let bytes: Promise<ArrayBuffer> | null = null;
+  return () => {
+    bytes ??= fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`${url}: ${r.status}`);
+      return r.arrayBuffer();
+    });
+    return bytes.then((b) => Staff.load(b));
+  };
 }
