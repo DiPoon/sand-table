@@ -1,7 +1,7 @@
 //! # staff: 참모
 //!
-//! 플레이어의 계획(전선, 지역 점령, 섬멸, 집결, 야전군)을 사단마다의 이동과 정지로 바꾼다. 서버는
-//! 판단하지 않고 그 기본 명령만 집행한다(operations.md). 실시간 대전에서는 플레이어의 브라우저에서
+//! 플레이어의 계획(전선, 지역 점령, 섬멸, 집결, 야전군)을 사단마다의 이동과 정지로, 생산의 목록을
+//! 짓기와 만들기로 바꾼다. 서버는 판단하지 않고 그 기본 명령만 집행한다(operations.md). 실시간 대전에서는 플레이어의 브라우저에서
 //! 돌고, 서버가 대신 지휘하는 모드에서는 서버에서 돈다.
 //!
 //! ## 보이는 것만 본다
@@ -16,7 +16,7 @@
 //! 틱마다      staff.observe(&view)
 //! 조작마다    staff.order(&order)?
 //! 그 뒤에     for order in staff.commands() { 서버로 보낸다 }
-//! 화면은      staff.armies(), staff.divisions(), staff.resting()
+//! 화면은      staff.armies(), staff.divisions(), staff.resting(), staff.production()
 //! 저장은      staff.save()  →  Staff::load(map, faction, &bytes)
 //! ```
 //!
@@ -28,6 +28,8 @@
 //! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. 누른 나라만 맡고, 본토는 공장으로 가른다. `lifecycle.rs`: 작전의 완료와 실패.
 //! 5. `placement.rs`: 사단에게 자리를 나눈다. `path.rs`: 길 찾기. `costs.rs`: 기억해 두는 이동 비용.
 //! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
+//! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 누가
+//!    먼저 받는지(`production/supply.rs`)가 나뉘어 있다.
 //!
 //! 코어와 같은 이유로 `no_std`이고 정수만 쓴다: 같은 뷰와 같은 명령이면 어느 기계에서나 같은 명령이
 //! 나온다.
@@ -49,11 +51,15 @@ mod order;
 mod orders;
 mod path;
 mod placement;
+mod production;
 mod staff;
 
 pub use army::{Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
-pub use map::{Map, Place, Road, Rules, UnitType};
+pub use map::{Economy, Map, Place, Road, Rules, UnitType};
 pub use objectives::{Mission, Task};
 pub use order::{MAX_WAYPOINTS, Order, Refusal};
+pub use production::{
+    AutoWork, FULL_FOR, JUDGE_EVERY, Line, MOST_WORKS, ProductionList, Progress, Standing,
+};
 pub use staff::Staff;

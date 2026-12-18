@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use sim::{DecodeError, DivisionId, FactionId, ProvinceId};
+use sim::{DecodeError, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::Army;
@@ -14,6 +14,7 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
+use crate::production::{AutoWork, Line, Production, ProductionList, Standing};
 
 /// 진영 하나의 참모.
 ///
@@ -35,7 +36,9 @@ pub struct Staff {
     sent: BTreeMap<DivisionId, Option<(Vec<ProvinceId>, bool)>>,
     /// 마지막으로 본 뷰의 틱. 되읽은 참모는 저장할 때의 것이다.
     seen: Option<u64>,
-    /// 사단의 소속을 바꾸는 명령. 다음 [`Staff::commands`]가 맨 앞에 낸다.
+    /// 자동 생산 목록과 그것으로 시킨 일.
+    production: Production,
+    /// 사단의 소속을 바꾸는 명령과 목록이 낸 명령. 다음 [`Staff::commands`]가 맨 앞에 낸다.
     postings: Vec<sim::Order>,
     /// 탐색과 배치의 임시 버퍼. 결과에 닿지 않는다.
     pathfinder: Pathfinder,
@@ -55,6 +58,7 @@ impl Staff {
             pathfinder: Pathfinder::new(map.provinces.len()),
             pairs: Pairs::default(),
             costs: HomeCosts::new(&map),
+            production: Production::new(&map),
             map,
             desk,
             decided,
@@ -83,6 +87,8 @@ impl Staff {
                 decided.see_factories(view);
             }
         }
+        self.production
+            .observe(&self.map, &self.desk, view, &mut self.postings);
         self.recall(view);
         self.marching = view
             .divisions
@@ -114,6 +120,21 @@ impl Staff {
 
     /// 계획을 고친다. 받을 수 없으면 까닭을 돌려주고 계획은 그대로다.
     pub fn order(&mut self, order: &Order) -> Result<(), Refusal> {
+        // 목록은 사단의 일과 상관이 없다. 다음 틱에 할 일을 다시 정하지 않는다.
+        match order {
+            Order::SetProduction(list) if !list.sound(&self.map) => {
+                return Err(Refusal::InvalidProduction);
+            }
+            Order::SetProduction(list) => {
+                self.production.set(list);
+                return Ok(());
+            }
+            Order::TakeWorks { works } => {
+                self.production.take_over(works, &mut self.postings);
+                return Ok(());
+            }
+            _ => {}
+        }
         self.desk.order(&self.map, &mut self.pathfinder, order)?;
         if let Order::Assign { divisions, to } = order {
             self.postings.push(sim::Order::Assign {
@@ -216,6 +237,31 @@ impl Staff {
             .collect()
     }
 
+    /// 자동 생산 목록.
+    pub fn production(&self) -> &ProductionList {
+        &self.production.list
+    }
+
+    /// 목록의 줄이 지금 어떤가.
+    pub fn standing(&self, line: Line) -> Standing {
+        self.production.standings[line.index()]
+    }
+
+    /// 목록이 시켜 서버에 있는 일. 번호 순이다.
+    pub fn auto_works(&self) -> &[AutoWork] {
+        &self.production.own
+    }
+
+    /// 재고를 채우는 동안 목록이 멈춰 둔 일.
+    pub fn held_works(&self) -> impl Iterator<Item = WorkId> {
+        self.production.held().map(|held| held.id)
+    }
+
+    /// 플레이어가 취소해 이 줄이 다시 시키지 않는 것의 수.
+    pub fn given_up(&self, line: Line) -> usize {
+        self.production.given_up(line)
+    }
+
     /// 계획과 기억을 바이트로 쓴다. [`Staff::load`]로 되읽으면 저장하지 않은 참모와 똑같이 이어
     /// 간다. 아직 [`Staff::commands`]로 내지 않은 명령도 들어 있다.
     pub fn save(&self) -> Vec<u8> {
@@ -224,6 +270,7 @@ impl Staff {
             &self.map,
             &self.desk,
             self.decided.as_ref(),
+            &self.production,
             &self.postings,
             &sent,
         )
@@ -234,6 +281,9 @@ impl Staff {
     pub fn load(map: Map, faction: FactionId, bytes: &[u8]) -> Result<Self, DecodeError> {
         let saved = crate::codec::load(&map, faction, bytes)?;
         let mut staff = Self::with(map, saved.desk, saved.decided);
+        if let Some(production) = saved.production {
+            staff.production = production;
+        }
         staff.postings = saved.postings;
         staff.sent = saved.sent.into_iter().map(|id| (id, None)).collect();
         staff.seen = staff.desk.tick;

@@ -1,0 +1,404 @@
+//! 자동 생산 목록: 남는 생산품으로 무엇을 어디까지 할지(economy.md §12).
+//!
+//! 플레이어는 여덟 줄([`Line`])의 차례와 목표만 정한다([`ProductionList`]). 참모는 뷰를 보고 그 줄들이
+//! 할 일을 만들어 서버에 짓기와 만들기로 시키고, 생산품을 받는 차례를 목록의 차례에 맞춘다. 서버는
+//! 목록을 모른다.
+//!
+//! 두 가지를 나눠 두었다. 물류의 계산이 바뀌면 뒤의 것만 갈아 끼운다.
+//!
+//! - **무엇을 어디에 시킬지**: `choose.rs`. 위의 줄부터 재고를 떼어 가며 고른다. 재고를 세는 것은
+//!   `books.rs`다.
+//! - **누가 먼저 받는지**: `supply.rs`. 서버의 "받는 차례"에 줄의 차례를 옮겨 적는다.
+//!
+//! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
+//! 다시 시키지 않는다.
+
+use alloc::vec::Vec;
+
+use sim::{ArmyId, Job, ProvinceId, UnitTypeId, WorkId};
+use view::View;
+
+use crate::desk::Desk;
+use crate::map::Map;
+
+mod books;
+mod choose;
+mod follow;
+mod supply;
+
+/// 목록을 다시 따지는 간격(틱). 목록을 고치면 다음 뷰에서 바로 따진다.
+pub const JUDGE_EVERY: u64 = 6;
+/// 철도가 이만큼(틱) 내리 한도까지 차 있어야 막힌 것으로 본다. 재고를 고르게 나누는 동안 잠깐 차는 것은
+/// 넓힐 까닭이 아니다.
+pub const FULL_FOR: u64 = 24;
+/// 진영의 일이 이만큼이면 목록은 더 벌이지 않는다. 서버의 한도(200)까지 남은 것은 플레이어의 몫이다.
+pub const MOST_WORKS: usize = 150;
+
+/// 목록의 줄. 줄마다 남는 생산품으로 하는 일이 하나씩 있다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Line {
+    /// 싸우는 사단의 회복.
+    Fighting,
+    /// 나머지 사단의 회복.
+    Resting,
+    /// 플레이어가 직접 시킨 일.
+    Manual,
+    /// 전선 채우기: 지킬 칸보다 사단이 적은 군단에 지키는 사단을 만들어 넣는다.
+    Front,
+    /// 막힌 철도 넓히기.
+    Rails,
+    /// 재고 채우기. 찰 때까지 아래의 줄은 생산품을 쓰지 않는다.
+    Stock,
+    /// 생산 시설 짓기.
+    Factories,
+    /// 사단 창설. 군단마다의 수를 정하지 않으면 끝이 없다.
+    Raise,
+}
+
+impl Line {
+    /// 처음 차례. 칸 번호가 곧 [`Line::index`]다.
+    pub const STANDARD: [Self; 8] = [
+        Self::Fighting,
+        Self::Resting,
+        Self::Manual,
+        Self::Front,
+        Self::Rails,
+        Self::Stock,
+        Self::Factories,
+        Self::Raise,
+    ];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Fighting => 0,
+            Self::Resting => 1,
+            Self::Manual => 2,
+            Self::Front => 3,
+            Self::Rails => 4,
+            Self::Stock => 5,
+            Self::Factories => 6,
+            Self::Raise => 7,
+        }
+    }
+
+    /// 켜고 끌 수 있는가. 회복은 서버가 늘 하고, 직접 시킨 일은 하나씩 거둔다: 셋은 차례만 정한다.
+    pub fn switchable(self) -> bool {
+        !matches!(self, Self::Fighting | Self::Resting | Self::Manual)
+    }
+}
+
+/// 플레이어가 정한 목록.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionList {
+    /// 위에서부터의 줄과, 켜 두었는가. [`Line::switchable`]이 아닌 줄은 늘 켜져 있다.
+    pub lines: Vec<(Line, bool)>,
+    /// 재고를 채울 목표(최대 저장량 대비 ‰).
+    pub stock: i64,
+    /// 사단 창설의 줄이 만드는 종류.
+    pub raise: UnitTypeId,
+    /// 사단 창설의 줄이 군단마다 채울 수. 없으면 끝없이 만든다.
+    pub per_corps: Option<u32>,
+}
+
+impl ProductionList {
+    /// 재고 목표의 한도(‰). 가득은 목표가 되지 못한다: 닿지 않는 허브가 하나만 있어도 다 차지 않는다.
+    pub const STOCK: core::ops::RangeInclusive<i64> = 50..=900;
+
+    /// 처음의 목록: 차례는 [`Line::STANDARD`]이고, 켜고 끄는 줄은 모두 꺼져 있다.
+    pub fn standard(map: &Map) -> Self {
+        Self {
+            lines: Line::STANDARD.map(|l| (l, !l.switchable())).to_vec(),
+            stock: 500,
+            raise: map.garrison(),
+            per_corps: None,
+        }
+    }
+
+    /// 줄이 하나씩 다 있고 값이 한도 안인가.
+    pub(crate) fn sound(&self, map: &Map) -> bool {
+        let mut lines: Vec<_> = self.lines.iter().map(|&(line, _)| line).collect();
+        lines.sort_unstable();
+        lines == Line::STANDARD
+            && self.lines.iter().all(|&(line, on)| on || line.switchable())
+            && Self::STOCK.contains(&self.stock)
+            && self.raise.index() < map.unit_types.len()
+            && self.per_corps != Some(0)
+    }
+
+    pub(crate) fn on(&self, line: Line) -> bool {
+        self.lines.contains(&(line, true))
+    }
+}
+
+/// 줄 하나가 지금 어떤가. 화면이 그대로 보인다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// 어디까지 왔는가.
+    pub progress: Progress,
+    /// 이 줄의 일이 지난 틱에 받은 생산품(1,000분의 1 단위). 회복의 두 줄은 세지 않는다: 사단마다
+    /// 뷰에 있다.
+    pub received: i64,
+    /// 채운 것과 목표. 전선 채우기는 (만드는 중인 사단, 빈 칸), 철도는 (넓히는 중, 막힌 것), 재고는
+    /// (재고, 목표 재고), 사단 창설은 (모자라는 군단에 만드는 중인 사단, 모자라는 사단)이다.
+    pub done: i64,
+    /// 목표. `done`의 설명을 본다.
+    pub goal: i64,
+    /// 끝없는 줄의 아래라 차례가 오지 않는가.
+    pub unreached: bool,
+}
+
+/// 줄이 어디까지 왔는가.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Progress {
+    /// 꺼져 있거나 아직 따지지 않았다.
+    #[default]
+    Off,
+    /// 목표를 채웠다.
+    Met,
+    /// 하고 있다.
+    Working,
+    /// 차례가 왔고, 하나를 시킬 만큼 생산품이 모이기를 기다린다.
+    Saving,
+    /// 위의 줄이 다 써서 차례가 오지 않는다.
+    Waiting,
+    /// 허브가 없어 사단을 만들지 못한다: 군단이 있는 곳에 이어진, 교전 중이 아닌 허브가 없다.
+    NoHub,
+    /// 사단을 넣을 군단이 없다.
+    NoCorps,
+    /// 실행 중인 전선을 맡은 군단이 없다.
+    NoFront,
+    /// 벌여 둔 일이 너무 많다([`MOST_WORKS`]).
+    Crowded,
+    /// 남은 것은 플레이어가 취소한 것뿐이다.
+    GivenUp,
+}
+
+/// 목록이 시킬 일 하나: 서버에 시키면 같은 내용의 [`Job`]이 된다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Task {
+    Factory {
+        at: ProvinceId,
+        level: u8,
+    },
+    Rail {
+        a: ProvinceId,
+        b: ProvinceId,
+        level: u8,
+    },
+    Raise {
+        at: ProvinceId,
+        unit_type: UnitTypeId,
+        corps: ArmyId,
+    },
+}
+
+impl Task {
+    /// 서버의 일과 같은 것인가. 목표 레벨까지 같아야 한다: 플레이어가 목표를 올리면 다른 일이다.
+    fn is(&self, job: &Job) -> bool {
+        match (*self, job) {
+            (Self::Factory { at, level }, Job::Factory { at: p, level: l }) => {
+                (at, level) == (*p, *l)
+            }
+            (
+                Self::Rail { a, b, level },
+                Job::Rail {
+                    a: p,
+                    b: q,
+                    level: l,
+                },
+            ) => (a, b, level) == (*p, *q, *l),
+            (
+                Self::Raise {
+                    at,
+                    unit_type,
+                    corps,
+                },
+                Job::Raise {
+                    at: p,
+                    unit_type: u,
+                    army,
+                    ..
+                },
+            ) => (at, unit_type, Some(corps)) == (*p, *u, *army),
+            _ => false,
+        }
+    }
+}
+
+/// 서버에 시켰고 아직 뷰에서 보지 못한 일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub line: Line,
+    pub task: Task,
+    /// 시킨 틱. [`JUDGE_EVERY`]틱이 지나도 보이지 않으면 거부된 것이다.
+    pub tick: u64,
+}
+
+/// 목록이 시켜 서버에 있는 일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoWork {
+    /// 서버가 붙인 번호.
+    pub id: WorkId,
+    /// 시킨 줄.
+    pub line: Line,
+    pub(crate) task: Task,
+    /// 마지막으로 본, 창설의 진행량. 없어진 일이 다 된 것인지 취소된 것인지 가린다.
+    pub(crate) progress: i64,
+}
+
+/// 재고를 채우는 동안 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub id: WorkId,
+    pub stage: Stage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// 멈추라고 시켰다(시킨 틱).
+    Pausing(u64),
+    /// 멈춰 있다.
+    Paused,
+    /// 다시 하라고 시켰다(시킨 틱).
+    Resuming(u64),
+    /// 멈춰 둔 것을 플레이어가 다시 하게 했다. 끝날 때까지 멈추지 않는다.
+    Freed,
+}
+
+/// 플레이어가 취소해 다시 시키지 않는 것. 줄을 껐다 켜면 잊는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GivenUp {
+    Factory(ProvinceId),
+    Rail(ProvinceId, ProvinceId),
+    /// 이 군단에 이 줄이 사단을 만들지 않는다.
+    Corps(Line, ArmyId),
+}
+
+impl GivenUp {
+    fn line(self) -> Line {
+        match self {
+            Self::Factory(_) => Line::Factories,
+            Self::Rail(..) => Line::Rails,
+            Self::Corps(line, _) => line,
+        }
+    }
+}
+
+/// 한도까지 찬 철도와, 언제부터 차 있었는가.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FullRail {
+    pub a: ProvinceId,
+    pub b: ProvinceId,
+    pub since: u64,
+}
+
+/// 목록과, 그것으로 시킨 일의 기억. 참모의 저장에 함께 들어간다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Production {
+    pub list: ProductionList,
+    /// 플레이어가 이 판에서 목록을 한 번이라도 고쳤는가. 아니면 서버에 아무것도 시키지 않고, 받는
+    /// 차례에도 손대지 않는다.
+    pub engaged: bool,
+    /// 마지막으로 본 틱.
+    pub seen: Option<u64>,
+    /// 마지막으로 따진 틱. 없으면 다음 뷰에서 따진다.
+    pub judged: Option<u64>,
+    /// 지금까지 본 가장 큰 일 번호.
+    pub last_work: WorkId,
+    pub asked: Vec<Asked>,
+    /// 번호 순이다.
+    pub own: Vec<AutoWork>,
+    pub held: Vec<Held>,
+    pub given_up: Vec<GivenUp>,
+    /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
+    pub released: Vec<(WorkId, u64)>,
+    /// `(a, b)` 순이다.
+    pub full: Vec<FullRail>,
+    /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
+    pub standings: [Standing; 8],
+}
+
+impl Production {
+    pub(crate) fn new(map: &Map) -> Self {
+        Self {
+            list: ProductionList::standard(map),
+            engaged: false,
+            seen: None,
+            judged: None,
+            last_work: WorkId(0),
+            asked: Vec::new(),
+            own: Vec::new(),
+            held: Vec::new(),
+            given_up: Vec::new(),
+            released: Vec::new(),
+            full: Vec::new(),
+            standings: Default::default(),
+        }
+    }
+
+    /// 목록을 바꾼다. 끈 줄이 이미 시킨 일은 그대로 간다. 다시 켠 줄은 취소된 것을 잊는다.
+    pub(crate) fn set(&mut self, list: &ProductionList) {
+        let before = core::mem::replace(&mut self.list, list.clone());
+        let list = &self.list;
+        let turned_on = |line| list.on(line) && !before.on(line);
+        self.given_up.retain(|g| !turned_on(g.line()));
+        self.engaged = true;
+        self.judged = None;
+    }
+
+    /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따진다. 서버에 시킬 것은 `out`에 더한다.
+    /// `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
+    pub(crate) fn observe(
+        &mut self,
+        map: &Map,
+        desk: &Desk,
+        view: &View,
+        out: &mut Vec<sim::Order>,
+    ) {
+        if self.seen == Some(view.tick) {
+            return; // 다시 접속해 같은 뷰를 또 받았다
+        }
+        let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
+        self.follow(map, desk.faction, view, elapsed, out);
+        self.time_rails(map, view);
+        self.seen = Some(view.tick);
+        if !self.engaged {
+            return;
+        }
+        if self
+            .judged
+            .is_none_or(|tick| view.tick >= tick + JUDGE_EVERY)
+        {
+            self.judge(map, desk, view, out);
+            self.judged = Some(view.tick);
+        }
+        self.measure(view);
+        self.line_up(view, out);
+    }
+
+    /// 줄마다 지난 틱에 받은 것을 센다.
+    fn measure(&mut self, view: &View) {
+        for standing in &mut self.standings {
+            standing.received = 0;
+        }
+        for work in &view.faction.works {
+            let line = self.line_of(work.id);
+            self.standings[line.index()].received += work.received;
+        }
+    }
+
+    /// 플레이어가 취소해 이 줄이 다시 시키지 않는 것의 수.
+    pub(crate) fn given_up(&self, line: Line) -> usize {
+        self.given_up.iter().filter(|g| g.line() == line).count()
+    }
+
+    /// 일이 드는 줄. 목록이 시키지 않은 것은 직접 시킨 일이다.
+    fn line_of(&self, id: WorkId) -> Line {
+        self.auto(id)
+            .map_or(Line::Manual, |index| self.own[index].line)
+    }
+
+    fn auto(&self, id: WorkId) -> Option<usize> {
+        self.own.binary_search_by_key(&id, |o| o.id).ok()
+    }
+}

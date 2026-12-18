@@ -181,7 +181,11 @@ impl Old {
         use staff::Order as O;
         let now = |army: &mut ArmyId| *army = self.army_now(*army);
         match &mut order {
-            O::Move { .. } | O::MoveNext { .. } | O::Recall { .. } => {}
+            O::Move { .. }
+            | O::MoveNext { .. }
+            | O::Recall { .. }
+            | O::SetProduction(_)
+            | O::TakeWorks { .. } => {}
             O::Assign { to, .. } => {
                 if let Membership::Corps(army) = to {
                     now(army);

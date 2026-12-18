@@ -445,7 +445,9 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         Order::Move { .. }
         | Order::MoveNext { .. }
         | Order::Recall { .. }
-        | Order::Assign { .. } => {}
+        | Order::Assign { .. }
+        | Order::SetProduction(_)
+        | Order::TakeWorks { .. } => {}
         Order::AttachCorps { army, field } => {
             id(army);
             if let Some(field) = field {

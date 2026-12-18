@@ -1,0 +1,818 @@
+//! 무엇을 어디에 시킬지: 목록의 위에서부터 재고를 떼어 가며 고른다.
+//!
+//! 줄마다 이미 벌인 일을 끝낼 몫을 먼저 떼고, 남은 재고로 끝까지 댈 수 있는 만큼만 새로 시킨다. 다
+//! 대지 못해 남은 목표가 있으면 아래의 줄에는 남는 것이 없다. 그래야 줄의 목표가 차야 남는 것이 다음
+//! 줄로 간다. 벌인 일들이 실제로 받는 차례는 `supply.rs`가 정한다.
+
+use alloc::collections::BTreeSet;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, UnitTypeId};
+use view::View;
+
+use super::books::{Books, Pool, remaining};
+use super::follow::find_rail;
+use super::{
+    Asked, FULL_FOR, GivenUp, Held, Line, MOST_WORKS, Production, Progress, Stage, Standing, Task,
+};
+use crate::army;
+use crate::desk::Desk;
+use crate::map::Map;
+use crate::objectives::Mission;
+
+/// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
+const MOST_AT_ONCE: usize = 32;
+
+/// 목록을 한 번 따지는 동안의 셈.
+struct Judgement<'a> {
+    map: &'a Map,
+    desk: &'a Desk,
+    view: &'a View,
+    books: Books,
+    /// 무리마다, 위의 줄들이 쓰고 남은 재고. 모자라면 음수다.
+    left: Vec<i64>,
+    /// 재고를 채우는 줄을 지났는가. 그 아래는 남는 재고가 값을 다 댈 때만 시킨다.
+    guarded: bool,
+    /// 무리마다, 재고가 아직 목표에 차지 않았는가.
+    short: Vec<bool>,
+    /// 무리마다, 지금 줄의 일이 이미 벌여져 있는가.
+    busy: Vec<bool>,
+    /// 새로 시킨 것.
+    tasks: Vec<(Line, Task)>,
+    /// 더 시킬 수 있는 수.
+    room: usize,
+    /// 일하는 칸과 변. 같은 시설을 두 번 시키지 않는다.
+    sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
+    /// 만드는 중인 사단: 허브와 들어갈 군단.
+    raising: Vec<(ProvinceId, Option<ArmyId>)>,
+}
+
+/// 하나를 시켜 보려 한 결과.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Try {
+    Started,
+    /// 재고가 모자란다. 차례가 와서 모으는 중이면 참이다.
+    Short(bool),
+}
+
+impl Production {
+    /// 목록을 위에서부터 따져 새 일을 시키고, 재고를 채울 동안 아래의 일을 멈춘다.
+    pub(super) fn judge(&mut self, map: &Map, desk: &Desk, view: &View, out: &mut Vec<Order>) {
+        let books = Books::of(map, view);
+        let pools = books.pools();
+        let works = &view.faction.works;
+        let mut judgement = Judgement {
+            map,
+            desk,
+            view,
+            left: books.stock.clone(),
+            guarded: false,
+            short: vec![false; pools],
+            busy: vec![false; pools],
+            tasks: Vec::new(),
+            room: MOST_WORKS
+                .saturating_sub(works.len() + self.asked.len())
+                .min(MOST_AT_ONCE),
+            sites: works
+                .iter()
+                .filter(|w| !matches!(w.job, Job::Raise { .. }))
+                .map(|w| w.job.sites())
+                .collect(),
+            raising: works
+                .iter()
+                .filter_map(|w| match w.job {
+                    Job::Raise { at, army, .. } => Some((at, army)),
+                    _ => None,
+                })
+                .collect(),
+            books,
+        };
+        for asked in &self.asked {
+            judgement.note(asked.task);
+        }
+        let mut unreached = false;
+        for (line, on) in self.list.lines.clone() {
+            let mut standing = Standing {
+                unreached,
+                ..Standing::default()
+            };
+            if line == Line::Stock {
+                if on {
+                    judgement.guard(self.list.stock, &mut standing);
+                }
+            } else {
+                let running = self.keep_going(line, &mut judgement, view, out);
+                if on && !unreached {
+                    match line {
+                        Line::Fighting | Line::Resting | Line::Manual => {}
+                        Line::Front => self.front(&mut judgement, &mut standing),
+                        Line::Rails => self.rails(&mut judgement, &mut standing),
+                        Line::Factories => self.factories(&mut judgement, &mut standing),
+                        Line::Raise => self.raise(&mut judgement, &mut standing),
+                        Line::Stock => {}
+                    }
+                    if running && line.switchable() {
+                        standing.progress = Progress::Working;
+                    }
+                }
+            }
+            let endless = line == Line::Raise && on && self.list.per_corps.is_none();
+            let able = !matches!(
+                standing.progress,
+                Progress::NoHub | Progress::NoCorps | Progress::GivenUp
+            );
+            unreached |= endless && able;
+            self.standings[line.index()] = standing;
+        }
+        let tick = view.tick;
+        let tasks = judgement.tasks;
+        out.extend(orders(&tasks));
+        let asked = tasks.into_iter();
+        self.asked
+            .extend(asked.map(|(line, task)| Asked { line, task, tick }));
+    }
+
+    /// 줄이 이미 벌인 일의 몫을 뗀다. 재고를 채우는 줄의 아래면, 재고가 목표에 차지 않은 동안 멈추고 찬
+    /// 다음에 다시 하게 한다. 벌인 일이 있는지 돌려준다.
+    fn keep_going(
+        &mut self,
+        line: Line,
+        judgement: &mut Judgement<'_>,
+        view: &View,
+        out: &mut Vec<Order>,
+    ) -> bool {
+        judgement.busy.fill(false);
+        let (mut pause, mut resume) = (Vec::new(), Vec::new());
+        let mut any = self.asked.iter().any(|a| a.line == line);
+        for asked in self.asked.iter().filter(|a| a.line == line) {
+            judgement.spend(asked.task);
+        }
+        for work in &view.faction.works {
+            let id = work.id;
+            if self.line_of(id) != line {
+                continue;
+            }
+            any = true;
+            let pool = judgement.books.pool_of(&work.job);
+            let cost = remaining(judgement.map, view, &work.job);
+            let stage = self.held.iter().find(|h| h.id == id).map(|h| h.stage);
+            let short = judgement.guarded && pool.is_some_and(|p| judgement.short[p]);
+            let running = match stage {
+                None if work.paused => false, // 플레이어가 멈췄다
+                None if short => {
+                    pause.push(id);
+                    false
+                }
+                None | Some(Stage::Resuming(_) | Stage::Freed) => true,
+                Some(Stage::Pausing(_)) => false,
+                Some(Stage::Paused) => {
+                    let enough = pool.is_none_or(|p| judgement.left[p] >= cost);
+                    let go = !short && (enough || !judgement.guarded);
+                    if go {
+                        resume.push(id);
+                    }
+                    go
+                }
+            };
+            if let (true, Some(pool)) = (running, pool) {
+                judgement.left[pool] -= cost;
+                judgement.busy[pool] = true;
+            }
+        }
+        let tick = view.tick;
+        for &id in &pause {
+            let stage = Stage::Pausing(tick);
+            self.held.push(Held { id, stage });
+        }
+        for held in self.held.iter_mut().filter(|h| resume.contains(&h.id)) {
+            held.stage = Stage::Resuming(tick);
+        }
+        for (works, paused) in [(pause, true), (resume, false)] {
+            if !works.is_empty() {
+                out.push(Order::PauseWorks { works, paused });
+            }
+        }
+        any
+    }
+
+    fn gave_up(&self, what: GivenUp) -> bool {
+        self.given_up.contains(&what)
+    }
+
+    /// 전선 채우기: 실행 중인 전선마다, 지킬 칸이 맡은 사단보다 많으면 그만큼 지키는 사단을 만든다.
+    fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let fronts = fronts(j.desk);
+        if fronts.is_empty() {
+            standing.progress = Progress::NoFront;
+            return;
+        }
+        let mut outcome = Outcome::default();
+        for front in fronts {
+            let mut empty = front.cells.len().saturating_sub(front.divisions());
+            standing.goal += count(empty);
+            let coming = front.corps.iter().map(|c| j.coming(c.id)).sum::<usize>();
+            standing.done += count(coming.min(empty));
+            empty -= coming.min(empty);
+            let mut corps: Vec<&Corps> = front.corps.iter().collect();
+            corps.retain(|c| {
+                let gave_up = self.gave_up(GivenUp::Corps(Line::Front, c.id));
+                outcome.given_up |= gave_up && empty > 0;
+                !gave_up
+            });
+            while empty > 0 {
+                // 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
+                let spare = |c: &&Corps| {
+                    let troops = c.divisions + j.coming(c.id);
+                    (count(troops) - count(c.cells.len()), c.id)
+                };
+                let Some(&c) = corps.iter().min_by_key(|c| spare(c)) else {
+                    break;
+                };
+                let from = match c.cells.is_empty() {
+                    true => &front.cells,
+                    false => &c.cells,
+                };
+                let unit = j.map.garrison();
+                if !outcome.add(j.raise(Line::Front, unit, c.id, from)) {
+                    break;
+                }
+                if outcome.last_started {
+                    empty -= 1;
+                } else {
+                    corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
+                }
+            }
+        }
+        outcome.tell(j, standing);
+    }
+
+    /// 막힌 철도 넓히기: 하루 내내 한도까지 찬 철도를 한 단계씩 넓힌다. 이어진 것은 함께 넓힌다: 한
+    /// 변만 넓히면 남은 변이 그대로 막는다.
+    fn rails(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut outcome = Outcome::default();
+        let mut jammed: Vec<(ProvinceId, ProvinceId, u8)> = Vec::new();
+        for full in &self.full {
+            let level = find_rail(j.view, full.a, full.b).map_or(0, |r| r.level);
+            let highest = usize::from(level) >= j.map.economy.rail_cost.len();
+            if j.view.tick < full.since + FULL_FOR || highest {
+                continue;
+            }
+            standing.goal += 1;
+            if j.sites.contains(&(full.a, Some(full.b))) {
+                standing.done += 1;
+            } else if self.gave_up(GivenUp::Rail(full.a, full.b)) {
+                outcome.given_up = true;
+            } else {
+                jammed.push((full.a, full.b, level));
+            }
+        }
+        let mut lines: Vec<(i64, Vec<Task>)> = chains(jammed)
+            .into_iter()
+            .map(|chain| {
+                let tasks: Vec<Task> = chain
+                    .into_iter()
+                    .map(|(a, b, level)| Task::Rail {
+                        a,
+                        b,
+                        level: level + 1,
+                    })
+                    .take(MOST_AT_ONCE)
+                    .collect();
+                (tasks.iter().map(|&t| j.cost(t)).sum(), tasks)
+            })
+            .collect();
+        // 싼 것부터. 값이 같으면 칸 번호 순으로 남는다.
+        lines.sort_by_key(|&(cost, _)| cost);
+        for (cost, tasks) in lines {
+            if !outcome.add(j.start(Line::Rails, &tasks, cost)) {
+                break;
+            }
+        }
+        outcome.tell(j, standing);
+    }
+
+    /// 생산 시설 짓기: 다 지으면 집결이 가장 많이 느는 곳부터. 같으면 싼 곳, 그다음은 전선에서 먼 곳이다.
+    fn factories(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut outcome = Outcome::default();
+        let economy = &j.map.economy;
+        let depth = depth(j.map, j.desk);
+        let mut places = Vec::new();
+        for (index, province) in j.view.provinces.iter().enumerate() {
+            let at = ProvinceId::from_index(index);
+            let Some(own) = province.own else { continue };
+            let level = province.factory;
+            let cost = economy.factory_cost.get(usize::from(level));
+            // 교전 중이거나 전선에 붙은 칸은 뺀다.
+            if province.in_battle || depth[index] == Some(0) || !j.map.passable(at) {
+                continue;
+            }
+            let (Some(&cost), Some(pool)) = (cost, j.books.pool(at)) else {
+                continue;
+            };
+            let more = Map::at_level(&economy.factory_output, level + 1)
+                - Map::at_level(&economy.factory_output, level);
+            let gain = more * i64::from(own.gathering) / 1000;
+            if gain <= 0 || j.sites.contains(&(at, None)) {
+                continue;
+            }
+            if self.gave_up(GivenUp::Factory(at)) {
+                outcome.given_up = true;
+                continue;
+            }
+            let far = depth[index].unwrap_or(usize::MAX);
+            let cost = cost - own.factory_work;
+            let task = Task::Factory {
+                at,
+                level: level + 1,
+            };
+            places.push(((Reverse(gain), cost, Reverse(far), at), pool, task));
+        }
+        places.sort_unstable_by_key(|&(key, _, _)| key);
+        // 무리마다 앞에서부터. 하나를 대지 못하면 그 무리는 거기까지다.
+        let mut dry = vec![false; j.books.pools()];
+        for ((_, cost, _, _), pool, task) in places {
+            if dry[pool] {
+                continue;
+            }
+            if !outcome.add(j.start(Line::Factories, &[task], cost)) {
+                break;
+            }
+            dry[pool] = outcome.last_was_short;
+        }
+        outcome.tell(j, standing);
+    }
+
+    /// 사단 창설: 사단이 가장 적은 군단에 넣는다. 군단마다의 수를 정했으면 거기까지다.
+    fn raise(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut corps: Vec<(usize, ArmyId)> = Vec::new();
+        for army in j.desk.armies.iter().filter(|a| !a.field) {
+            let troops = members(j.desk, army.id) + j.coming(army.id);
+            corps.push((troops, army.id));
+        }
+        if corps.is_empty() {
+            standing.progress = Progress::NoCorps;
+            return;
+        }
+        let limit = self.list.per_corps;
+        let limit = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+        if limit < usize::MAX {
+            for &(_, id) in &corps {
+                let short = limit.saturating_sub(members(j.desk, id));
+                standing.goal += count(short);
+                standing.done += count(short.min(j.coming(id)));
+            }
+        }
+        let mut outcome = Outcome::default();
+        corps.retain(|&(_, id)| {
+            let gave_up = self.gave_up(GivenUp::Corps(Line::Raise, id));
+            outcome.given_up |= gave_up && members(j.desk, id) < limit;
+            !gave_up
+        });
+        while let Some(&(n, id)) = corps.iter().min() {
+            if n >= limit {
+                break;
+            }
+            let from = stands(j.desk, id);
+            if !outcome.add(j.raise(Line::Raise, self.list.raise, id, &from)) {
+                break;
+            }
+            let index = corps.iter().position(|c| c.1 == id).unwrap_or(0);
+            if outcome.last_started {
+                corps[index].0 += 1;
+            } else {
+                corps.remove(index); // 이 군단에는 지금 만들 수 없다. 다음으로 적은 군단을 본다
+            }
+        }
+        outcome.tell(j, standing);
+    }
+}
+
+impl Judgement<'_> {
+    /// 시킨 일의 자리를 적는다.
+    fn note(&mut self, task: Task) {
+        match task {
+            Task::Factory { at, .. } => {
+                self.sites.insert((at, None));
+            }
+            Task::Rail { a, b, .. } => {
+                self.sites.insert((a, Some(b)));
+            }
+            Task::Raise { at, corps, .. } => self.raising.push((at, Some(corps))),
+        }
+    }
+
+    fn cost(&self, task: Task) -> i64 {
+        remaining(self.map, self.view, &job(task))
+    }
+
+    /// 시켰지만 아직 뷰에 없는 일의 몫을 뗀다.
+    fn spend(&mut self, task: Task) {
+        if let Some(pool) = self.books.pool_of(&job(task)) {
+            self.left[pool] -= self.cost(task);
+            self.busy[pool] = true;
+        }
+    }
+
+    /// 재고 채우기: 남은 것에서 목표만큼을 떼어 두고, 무리마다 목표에 찼는지 본다.
+    fn guard(&mut self, permille: i64, standing: &mut Standing) {
+        self.guarded = true;
+        let mut filled = true;
+        for pool in 0..self.books.pools() {
+            let goal = self.books.storage[pool] * permille / 1000;
+            self.short[pool] = self.books.stock[pool] < goal;
+            self.left[pool] -= goal;
+            // 생산품이 모이지 않는 무리는 차지 않는다. 그것을 기다리지 않는다.
+            if self.books.income[pool] > 0 {
+                filled &= !self.short[pool];
+                standing.done += self.books.stock[pool];
+                standing.goal += goal;
+            }
+        }
+        standing.progress = match filled {
+            true => Progress::Met,
+            false => Progress::Working,
+        };
+    }
+
+    /// 한 무리의 재고로 이 일들을 시킨다. 재고가 값을 다 대야 한다. 다만 차례가 온 줄에 벌인 일이
+    /// 하나도 없으면, 들어오는 생산품을 받을 하나를 먼저 시킨다.
+    fn start(&mut self, line: Line, tasks: &[Task], cost: i64) -> Option<Try> {
+        if self.room < tasks.len() {
+            return None;
+        }
+        let pool = tasks
+            .first()
+            .and_then(|&t| self.books.pool_of(&job(t)))
+            .filter(|&p| p < self.left.len());
+        let Some(pool) = pool else {
+            return Some(Try::Short(false));
+        };
+        if !self.affords(pool, cost) {
+            let turn = self.left[pool] > 0;
+            self.left[pool] = self.left[pool].min(0); // 모을 동안 아래의 줄은 기다린다
+            return Some(Try::Short(turn));
+        }
+        self.left[pool] -= cost;
+        self.busy[pool] = true;
+        self.room -= tasks.len();
+        for &task in tasks {
+            self.note(task);
+            self.tasks.push((line, task));
+        }
+        Some(Try::Started)
+    }
+
+    fn affords(&self, pool: Pool, cost: i64) -> bool {
+        let first =
+            !self.guarded && !self.busy[pool] && self.left[pool] > 0 && self.books.income[pool] > 0;
+        self.left[pool] >= cost || first
+    }
+
+    /// 군단에 넣을 사단을 `from`에서 가까운 허브에서 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
+    /// 쓰고 있거나 재고가 모자라면 그다음 허브를 본다.
+    fn raise(
+        &mut self,
+        line: Line,
+        unit_type: UnitTypeId,
+        corps: ArmyId,
+        from: &[ProvinceId],
+    ) -> Option<Raised> {
+        let hubs = hubs_near(self.map, self.desk.faction, self.view, from);
+        if hubs.is_empty() {
+            return Some(Raised::NoHub);
+        }
+        let unit = self.map.unit_type(unit_type);
+        let (cost, pace) = (unit.raise_cost, unit.raise_pace);
+        let mut short = None;
+        for at in hubs {
+            let level = self.view.provinces[at.index()].hub;
+            let throughput = Map::at_level(&self.map.economy.hub_throughput, level);
+            let most = usize::try_from(throughput / pace).unwrap_or(0).max(1);
+            let here = self.raising.iter().filter(|&&(p, _)| p == at).count();
+            let Some(pool) = self.books.pool(at).filter(|_| here < most) else {
+                continue;
+            };
+            if !self.affords(pool, cost) {
+                // 어느 허브의 재고로든 모이면 만든다. 그동안 아래의 줄은 기다린다.
+                let turn = self.left[pool] > 0;
+                short = Some(short.unwrap_or(false) || turn);
+                self.left[pool] = self.left[pool].min(0);
+                continue;
+            }
+            let task = Task::Raise {
+                at,
+                unit_type,
+                corps,
+            };
+            return self.start(line, &[task], cost).map(Raised::Tried);
+        }
+        Some(match short {
+            Some(turn) => Raised::Tried(Try::Short(turn)),
+            None => Raised::Busy,
+        })
+    }
+
+    /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.
+    fn coming(&self, corps: ArmyId) -> usize {
+        let into = |&&(_, army): &&(ProvinceId, Option<ArmyId>)| army == Some(corps);
+        self.raising.iter().filter(into).count()
+    }
+}
+
+/// 사단 하나를 만들어 보려 한 결과.
+#[derive(Clone, Copy)]
+enum Raised {
+    Tried(Try),
+    /// 이어진 허브가 없다.
+    NoHub,
+    /// 허브마다 한꺼번에 만들 수 있는 만큼 만들고 있다.
+    Busy,
+}
+
+/// 줄 하나를 따진 결과를 모은다.
+#[derive(Default)]
+struct Outcome {
+    started: bool,
+    /// 재고가 모자랐는가. 차례가 온 무리가 하나라도 있으면 참이 든다.
+    short: Option<bool>,
+    no_hub: bool,
+    /// 허브마다 만들 수 있는 만큼 만들고 있는가.
+    busy: bool,
+    /// 더 시킬 수 없었는가.
+    full: bool,
+    given_up: bool,
+    last_started: bool,
+    last_was_short: bool,
+}
+
+impl Outcome {
+    /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.
+    fn add(&mut self, tried: Option<impl Into<Raised>>) -> bool {
+        (self.last_started, self.last_was_short) = (false, false);
+        let Some(tried) = tried.map(Into::into) else {
+            self.full = true;
+            return false;
+        };
+        match tried {
+            Raised::Tried(Try::Started) => {
+                self.started = true;
+                self.last_started = true;
+            }
+            Raised::Tried(Try::Short(turn)) => {
+                self.short = Some(self.short.unwrap_or(false) || turn);
+                self.last_was_short = true;
+            }
+            Raised::NoHub => self.no_hub = true,
+            Raised::Busy => self.busy = true,
+        }
+        true
+    }
+
+    fn tell(self, j: &Judgement<'_>, standing: &mut Standing) {
+        standing.progress = if self.started || self.busy {
+            Progress::Working
+        } else if self.full {
+            // 한 번에 시키는 수를 위의 줄이 다 썼으면 다음에 따질 때 차례가 온다.
+            match j.tasks.len() == MOST_AT_ONCE {
+                true => Progress::Waiting,
+                false => Progress::Crowded,
+            }
+        } else if let Some(turn) = self.short {
+            match turn {
+                true => Progress::Saving,
+                false => Progress::Waiting,
+            }
+        } else if self.no_hub {
+            Progress::NoHub
+        } else if self.given_up {
+            Progress::GivenUp
+        } else {
+            Progress::Met
+        };
+    }
+}
+
+impl From<Try> for Raised {
+    fn from(tried: Try) -> Self {
+        Self::Tried(tried)
+    }
+}
+
+/// 실행 중인 전선 하나.
+struct Front {
+    /// 지킬 칸.
+    cells: Vec<ProvinceId>,
+    corps: Vec<Corps>,
+}
+
+struct Corps {
+    id: ArmyId,
+    divisions: usize,
+    /// 야전군이 나눠 준 칸. 혼자 맡은 군단이면 전선의 칸 모두다.
+    cells: Vec<ProvinceId>,
+}
+
+impl Front {
+    fn divisions(&self) -> usize {
+        self.corps.iter().map(|c| c.divisions).sum()
+    }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// 군단에 든 사단의 수. 후퇴 중이거나 직접 명령을 받은 사단도 그 군단의 것이다.
+fn members(desk: &Desk, corps: ArmyId) -> usize {
+    let of = |d: &&crate::Division| d.corps == Some(corps);
+    desk.divisions.iter().filter(of).count()
+}
+
+fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> {
+    let Some(Mission::Front { edges, .. }) = mission else {
+        return None;
+    };
+    let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
+    cells.dedup();
+    Some(cells)
+}
+
+/// 실행 중인 전선과 그것을 맡은 군단들. 야전군의 전선이면 따로 명령을 받지 않은 소속 군단이 맡는다.
+fn fronts(desk: &Desk) -> Vec<Front> {
+    let mut fronts = Vec::new();
+    for (index, army) in desk.armies.iter().enumerate() {
+        if army.dissolved || !army.running {
+            continue;
+        }
+        let Some(cells) = front_cells(army.queue.first()) else {
+            continue;
+        };
+        let followers = desk.armies.iter().filter(|a| !a.field);
+        let followers = followers.filter(|a| army::effective(&desk.armies, a.id) == Some(index));
+        let corps: Vec<Corps> = followers
+            .map(|c| Corps {
+                id: c.id,
+                divisions: members(desk, c.id),
+                cells: match army.field {
+                    false => cells.clone(),
+                    true => {
+                        let shares = army.sectors.iter().filter(|s| s.1 == c.id);
+                        shares.map(|s| s.0).collect()
+                    }
+                },
+            })
+            .collect();
+        if !corps.is_empty() {
+            fronts.push(Front { cells, corps });
+        }
+    }
+    fronts
+}
+
+/// 군단이 있는 곳: 맡은 전선의 칸, 없으면 사단이 선 칸. 빈 군단이면 비어 있다.
+fn stands(desk: &Desk, corps: ArmyId) -> Vec<ProvinceId> {
+    let army = army::effective(&desk.armies, corps).map(|i| &desk.armies[i]);
+    if let Some(army) = army
+        && let Some(cells) = front_cells(army.queue.first())
+    {
+        let mine = army.sectors.iter().filter(|s| s.1 == corps);
+        let mine: Vec<_> = mine.map(|s| s.0).collect();
+        return if mine.is_empty() { cells } else { mine };
+    }
+    let members = desk.divisions.iter().filter(|d| d.corps == Some(corps));
+    members.map(|d| d.location).collect()
+}
+
+/// `from`에서 우리 땅으로 이어진 허브를 가까운 순으로. 거리가 같으면 번호 순이다. `from`이 비어 있으면
+/// 어디서 만들어도 되므로 큰 허브부터다. 교전 중인 허브는 뺀다.
+fn hubs_near(map: &Map, faction: FactionId, view: &View, from: &[ProvinceId]) -> Vec<ProvinceId> {
+    let province = |p: ProvinceId| &view.provinces[p.index()];
+    let ours = |p: ProvinceId| province(p).controller == Some(faction);
+    let hub = |p: ProvinceId| ours(p) && province(p).hub > 0 && !province(p).in_battle;
+    if from.is_empty() {
+        let all = (0..view.provinces.len()).map(ProvinceId::from_index);
+        let mut hubs: Vec<_> = all.filter(|&p| hub(p)).collect();
+        hubs.sort_by_key(|&p| Reverse(province(p).hub));
+        return hubs;
+    }
+    let mut seen = vec![false; view.provinces.len()];
+    let mut ring: Vec<ProvinceId> = Vec::new();
+    // 적 칸에서 싸우는 사단이면 그 칸의 이웃부터다.
+    for &p in from {
+        if !seen[p.index()] {
+            seen[p.index()] = true;
+            ring.push(p);
+        }
+    }
+    let mut found = Vec::new();
+    // 한 걸음씩 넓힌다. 고리마다 번호 순으로 세워 같은 거리의 차례를 정한다.
+    while !ring.is_empty() {
+        ring.sort_unstable();
+        found.extend(ring.iter().copied().filter(|&p| hub(p)));
+        let mut wider = Vec::new();
+        for road in ring.iter().flat_map(|&p| map.roads(p)) {
+            let to = road.to;
+            if road.passable() && ours(to) && !seen[to.index()] {
+                seen[to.index()] = true;
+                wider.push(to);
+            }
+        }
+        ring = wider;
+    }
+    found
+}
+
+/// 우리 칸마다 전선까지의 걸음 수. 남의 땅이나 주인 없는 땅과 맞댄 칸이 0이다. 맞댄 칸이 없는 땅이면
+/// `None`이다.
+fn depth(map: &Map, desk: &Desk) -> Vec<Option<usize>> {
+    let mut depth = vec![None; desk.control.len()];
+    let mut queue = Vec::new();
+    let border = |road: &crate::Road| road.passable() && !desk.ours(road.to);
+    for p in (0..desk.control.len()).map(ProvinceId::from_index) {
+        if desk.ours(p) && map.roads(p).iter().any(border) {
+            depth[p.index()] = Some(0);
+            queue.push((p, 0));
+        }
+    }
+    let mut next = 0;
+    while let Some(&(p, steps)) = queue.get(next) {
+        next += 1;
+        for road in map.roads(p) {
+            if road.passable() && desk.ours(road.to) && depth[road.to.index()].is_none() {
+                depth[road.to.index()] = Some(steps + 1);
+                queue.push((road.to, steps + 1));
+            }
+        }
+    }
+    depth
+}
+
+/// 레벨이 같고 이어진 변을 한 줄로 묶는다.
+fn chains(edges: Vec<(ProvinceId, ProvinceId, u8)>) -> Vec<Vec<(ProvinceId, ProvinceId, u8)>> {
+    let mut chains: Vec<Vec<(ProvinceId, ProvinceId, u8)>> = Vec::new();
+    for edge in edges {
+        let touches = |chain: &Vec<(ProvinceId, ProvinceId, u8)>| {
+            chain.iter().any(|&(a, b, level)| {
+                level == edge.2 && [a, b].iter().any(|&p| p == edge.0 || p == edge.1)
+            })
+        };
+        // 이 변이 여러 줄을 이으면 하나로 합친다.
+        let mut joined = Vec::new();
+        let mut apart = Vec::new();
+        for chain in chains {
+            if touches(&chain) {
+                joined.extend(chain);
+            } else {
+                apart.push(chain);
+            }
+        }
+        joined.push(edge);
+        apart.push(joined);
+        chains = apart;
+    }
+    chains
+}
+
+fn job(task: Task) -> Job {
+    match task {
+        Task::Factory { at, level } => Job::Factory { at, level },
+        Task::Rail { a, b, level } => Job::Rail { a, b, level },
+        Task::Raise {
+            at,
+            unit_type,
+            corps,
+        } => Job::Raise {
+            at,
+            unit_type,
+            army: Some(corps),
+            progress: 0,
+        },
+    }
+}
+
+/// 시킬 일을 서버의 명령으로.
+fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
+    tasks.iter().map(|&(_, task)| match task {
+        Task::Factory { at, level } => Order::Build {
+            facility: Build::Factory,
+            provinces: vec![at],
+            level,
+        },
+        Task::Rail { a, b, level } => Order::BuildRail {
+            route: vec![a, b],
+            level,
+        },
+        Task::Raise {
+            at,
+            unit_type,
+            corps,
+        } => Order::Raise {
+            at,
+            unit_type,
+            army: Some(corps),
+            count: 1,
+        },
+    })
+}

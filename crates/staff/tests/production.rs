@@ -1,0 +1,878 @@
+//! 자동 생산 목록(economy.md §12). 이슈 #54의 장면을 하나씩 확인한다.
+//!
+//! 참모 하나가 진짜 엔진에 명령을 내고 그 뷰를 본다. 플레이어가 서버로 바로 보내는 명령(짓기, 취소,
+//! 멈춤)은 참모를 거치지 않으므로 여기서도 엔진에 바로 준다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use sim::testkit::{add_army, add_division, add_rail, armor, grid};
+use sim::{
+    ArmyId, Build, Claimant, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId,
+    State, UnitTypeId, Work, WorkId, World,
+};
+use staff::{FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task};
+use view::View;
+
+fn us() -> FactionId {
+    FactionId::from_index(0)
+}
+
+fn p(index: usize) -> ProvinceId {
+    ProvinceId::from_index(index)
+}
+
+struct Match {
+    engine: Engine,
+    state: State,
+    staff: Staff,
+    /// 목록이 낸 명령 모두. 사단의 이동과 정지는 뺀다.
+    log: Vec<(u64, Basic)>,
+}
+
+impl Match {
+    fn new(world: World) -> Self {
+        let staff = Staff::new(Map::of(&world), us());
+        let mut engine = Engine::new(world);
+        let state = engine.initial_state(5);
+        let mut game = Self {
+            engine,
+            state,
+            staff,
+            log: Vec::new(),
+        };
+        game.look();
+        game
+    }
+
+    fn world(&self) -> &World {
+        self.engine.world()
+    }
+
+    fn look(&mut self) {
+        let view = View::build(self.engine.world(), &self.state, us());
+        self.staff.observe(&view);
+    }
+
+    /// 한 틱. 플레이어가 서버로 바로 낸 명령(`by_hand`)이 먼저 닿는다.
+    fn step(&mut self, by_hand: Vec<Basic>) {
+        let given = self.staff.commands();
+        let works = given.iter().filter(|o| o.plans_works()).cloned();
+        self.log.extend(works.map(|o| (self.state.tick, o)));
+        let orders = by_hand.into_iter().chain(given);
+        let commands: Vec<_> = orders
+            .map(|order| Command {
+                faction: us(),
+                order,
+            })
+            .collect();
+        let result = self.engine.step(&mut self.state, &commands);
+        assert_eq!(result.rejections, [], "{commands:?}");
+        self.look();
+    }
+
+    fn run(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            self.step(Vec::new());
+        }
+    }
+
+    /// 조건이 될 때까지 돌린다.
+    fn until(&mut self, what: &str, most: u64, done: impl Fn(&Self) -> bool) {
+        for _ in 0..most {
+            if done(self) {
+                return;
+            }
+            self.step(Vec::new());
+        }
+        panic!("{what}: not after {most} ticks");
+    }
+
+    /// 처음 차례에서 이 줄들만 켠 목록을 준다.
+    fn turn_on(&mut self, lines: &[Line]) {
+        let list = self.list(lines);
+        self.give(&list);
+    }
+
+    fn list(&self, on: &[Line]) -> ProductionList {
+        let mut list = ProductionList::standard(&Map::of(self.world()));
+        for (line, switch) in &mut list.lines {
+            *switch |= on.contains(line);
+        }
+        list
+    }
+
+    fn give(&mut self, list: &ProductionList) {
+        let order = Order::SetProduction(list.clone());
+        self.staff.order(&order).unwrap();
+    }
+
+    fn order(&mut self, order: Order) {
+        self.staff.order(&order).unwrap();
+    }
+
+    /// 군단이 이 칸의 전선을 맡아 바로 실행한다.
+    fn hold_front(&mut self, army: ArmyId, at: usize) {
+        self.order(Order::Queue {
+            army,
+            order_id: 1,
+            task: Task::Front(p(at)),
+        });
+        self.order(Order::Start { army });
+    }
+
+    fn works(&self) -> &[Work] {
+        &self.state.factions[0].works
+    }
+
+    /// 이 줄이 시켜 서버에 있는 일.
+    fn auto(&self, line: Line) -> Vec<&Work> {
+        let own = self.staff.auto_works().iter().filter(|w| w.line == line);
+        own.map(|own| self.works().iter().find(|w| w.id == own.id).unwrap())
+            .collect()
+    }
+
+    fn progress(&self, line: Line) -> Progress {
+        self.staff.standing(line).progress
+    }
+
+    fn troops(&self, army: ArmyId) -> usize {
+        let of = |d: &&sim::Division| d.army == Some(army) && d.is_alive();
+        self.state.divisions.iter().filter(of).count()
+    }
+
+    fn stock(&self) -> i64 {
+        let ours = |p: &&sim::ProvinceState| p.controller == Some(us());
+        self.state
+            .provinces
+            .iter()
+            .filter(ours)
+            .map(|p| p.stock)
+            .sum()
+    }
+
+    fn storage(&self) -> i64 {
+        let table = &self.world().rules.economy.hub_storage;
+        let ours = |p: &&sim::ProvinceState| p.controller == Some(us()) && p.hub > 0;
+        let hubs = self.state.provinces.iter().filter(ours);
+        hubs.map(|p| table[usize::from(p.hub) - 1]).sum()
+    }
+
+    fn level(&self, a: usize, b: usize) -> u8 {
+        let rails = &self.state.rails;
+        let at = rails.iter().find(|r| (r.a, r.b) == (p(a), p(b)));
+        at.map_or(0, |r| r.level)
+    }
+}
+
+/// 8 × 4 격자. 왼쪽 반이 우리 땅이고, 전선은 3, 11, 19, 27의 네 칸이다. 재고와 생산은 넉넉하다.
+/// 군단 하나에 사단 `troops`개.
+fn rich(troops: usize) -> (World, ArmyId) {
+    let mut world = grid(8, 4, 2, 0);
+    let army = add_army(&mut world, 0, "A");
+    for n in 0..troops {
+        add_division(&mut world, 0, [3, 11, 19, 27][n % 4], Some(army));
+    }
+    add_division(&mut world, 1, 7, None);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if index % 8 < 4 {
+            province.hub = if index % 8 == 1 { 5 } else { 0 };
+            province.factory = if index % 8 == 0 { 10 } else { 0 };
+        }
+    }
+    for row in 0..3 {
+        add_rail(&mut world, row * 8 + 1, row * 8 + 9, 5);
+    }
+    world.initial_stock = 900;
+    (world, army)
+}
+
+// ---- 처음 ----
+
+#[test]
+fn the_list_starts_in_the_standard_order_with_every_switch_off_and_orders_nothing() {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    let list = game.staff.production().clone();
+    let lines: Vec<_> = list.lines.iter().map(|&(line, _)| line).collect();
+    assert_eq!(lines, Line::STANDARD);
+    for &(line, on) in &list.lines {
+        assert_eq!(on, !line.switchable(), "{line:?}");
+    }
+    assert_eq!((list.stock, list.per_corps), (500, None));
+    game.run(30);
+    assert_eq!(game.log, []);
+}
+
+#[test]
+fn a_list_with_a_line_missing_or_doubled_or_a_value_out_of_range_is_refused() {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    let good = game.list(&[Line::Stock]);
+    let mut lines = good.lines.clone();
+    lines.pop();
+    let mut twice = good.lines.clone();
+    twice[7] = twice[6];
+    let mut recovery_off = good.lines.clone();
+    recovery_off[0].1 = false;
+    let bad = [
+        ProductionList {
+            lines,
+            ..good.clone()
+        },
+        ProductionList {
+            lines: twice,
+            ..good.clone()
+        },
+        ProductionList {
+            lines: recovery_off,
+            ..good.clone()
+        },
+        ProductionList {
+            stock: 1000,
+            ..good.clone()
+        },
+        ProductionList {
+            raise: UnitTypeId(9),
+            ..good.clone()
+        },
+        ProductionList {
+            per_corps: Some(0),
+            ..good.clone()
+        },
+    ];
+    for list in bad {
+        let refused = game.staff.order(&Order::SetProduction(list));
+        assert_eq!(refused, Err(staff::Refusal::InvalidProduction));
+    }
+    assert!(!game.staff.production().lines.contains(&(Line::Stock, true)));
+}
+
+// ---- 장면 3: 전선 채우기 ----
+
+#[test]
+fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.run(12);
+    assert_eq!(game.progress(Line::Front), Progress::NoFront); // 전선을 맡은 군단이 없다
+    assert_eq!(game.works(), []);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    // 네 칸에 사단 하나다. 셋을 만들어 이 군단에 넣는다.
+    let into: Vec<_> = game
+        .auto(Line::Front)
+        .iter()
+        .map(|w| match w.job {
+            Job::Raise { army, .. } => army,
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    assert_eq!(into, [Some(army); 3]);
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!(
+        (standing.progress, standing.done, standing.goal),
+        (Progress::Working, 3, 3)
+    );
+    assert!(standing.received > 0);
+    game.until("the corps is full", 400, |g| g.troops(army) == 4);
+    game.run(60);
+    assert_eq!((game.troops(army), game.works()), (4, &[][..]));
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+#[test]
+fn the_front_line_raises_again_when_the_front_grows_longer() {
+    let (world, army) = rich(4);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    game.run(20);
+    assert_eq!(game.works(), []);
+    // 적의 한 칸을 얻으면 4의 위아래로 접경이 는다: 11, 19, 27과 4다. 3은 이제 접경이 아니다.
+    // 12까지 얻으면 4, 12, 19, 27에 더해 20과 맞댄 12가 접경이라, 5칸이 되도록 19도 남는다.
+    for at in [12, 20] {
+        game.state.provinces[at].controller = Some(us());
+    }
+    game.run(1);
+    let edges = |g: &mut Match| {
+        let armies: Vec<_> = g.staff.armies().cloned().collect();
+        let staff::Mission::Front { edges, .. } = &armies[0].queue[0] else {
+            panic!("a front")
+        };
+        let mut cells: Vec<_> = edges.iter().map(|e| e.0).collect();
+        cells.dedup();
+        cells.len()
+    };
+    let cells = edges(&mut game);
+    let troops = game.troops(army);
+    assert!(cells >= troops, "{cells} {troops}");
+    // 사단을 하나 잃은 것으로 둔다.
+    let lost = game
+        .state
+        .divisions
+        .iter()
+        .position(|d| d.army == Some(army));
+    game.state.divisions.remove(lost.unwrap());
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.auto(Line::Front).len(), cells - (troops - 1));
+}
+
+#[test]
+fn a_division_raised_by_hand_for_the_corps_counts() {
+    let (world, army) = rich(2);
+    let mut game = Match::new(world);
+    game.hold_front(army, 3);
+    game.step(vec![Basic::Raise {
+        at: p(1),
+        unit_type: UnitTypeId(0),
+        army: Some(army),
+        count: 1,
+    }]);
+    game.turn_on(&[Line::Front]);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.auto(Line::Front).len(), 1);
+    assert_eq!(game.works().len(), 2);
+}
+
+#[test]
+fn the_front_line_raises_the_best_defender_at_the_nearest_hub_joined_by_land() {
+    let (mut world, army) = rich(3);
+    world.unit_types.insert(0, armor()); // 이제 보병은 1번이다
+    for d in &mut world.initial_divisions {
+        d.unit_type = UnitTypeId(1);
+    }
+    // 가까운 허브는 북쪽(1)과 남쪽(25)이 아니라 전선 바로 뒤(18)다.
+    world.provinces[18].hub = 3;
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    let [work] = game.auto(Line::Front)[..] else {
+        panic!("{:?}", game.works())
+    };
+    assert!(
+        matches!(work.job, Job::Raise { at, unit_type: UnitTypeId(1), .. } if at == p(18)),
+        "{work:?}"
+    );
+}
+
+#[test]
+fn a_corps_that_fights_in_enemy_land_still_gets_divisions() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    let d = &mut game.state.divisions[0];
+    d.location = p(4);
+    d.entry = Some(sim::Entry {
+        from: p(3),
+        tick: 0,
+    });
+    game.look();
+    game.turn_on(&[Line::Raise]);
+    game.run(2);
+    assert_ne!(game.auto(Line::Raise), [] as [&Work; 0]);
+    assert!(game.troops(army) == 1);
+}
+
+#[test]
+fn without_a_hub_the_front_line_says_so() {
+    let (mut world, army) = rich(1);
+    for province in &mut world.provinces {
+        province.hub = 0;
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.progress(Line::Front), Progress::NoHub);
+    assert_eq!(game.log, []);
+}
+
+// ---- 장면 4: 막힌 철도 ----
+
+/// 1 × 6: 생산 시설과 허브가 0에, 빈 허브가 4에 있고 그 사이가 레벨 1 철도다. 5는 적의 칸이다.
+fn narrow() -> World {
+    let mut world = grid(6, 1, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    world.initial_control[5] = Some(FactionId::from_index(1));
+    add_division(&mut world, 1, 5, None);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 0 { 10 } else { 0 };
+        province.hub = match index {
+            0 => 1,
+            4 => 5,
+            _ => 0,
+        };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    for a in 0..4 {
+        add_rail(&mut world, a, a + 1, 1);
+    }
+    world.rules.economy.factory_output = vec![200 * PRODUCT; 10];
+    // 4의 허브는 끝없이 받고, 0의 허브에 밀린 것은 넓힌 철도로 하루 안에 빠진다.
+    world.rules.economy.hub_storage[0] = 500 * PRODUCT;
+    world.rules.economy.hub_storage[4] = 1_000_000 * PRODUCT;
+    world.initial_stock = 20;
+    world
+}
+
+#[test]
+fn a_railway_that_is_full_for_a_day_is_widened_one_level_until_none_is_full() {
+    let mut game = Match::new(narrow());
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR - 4);
+    assert_eq!(game.works(), [], "not a day yet");
+    game.run(JUDGE_EVERY + 6);
+    let mut levels: Vec<_> = game
+        .auto(Line::Rails)
+        .iter()
+        .map(|w| match w.job {
+            Job::Rail { a, b, level } => (a, b, level),
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    levels.sort();
+    // 한 줄로 이어진 네 변을 함께, 한 단계만.
+    assert_eq!(levels, [0, 1, 2, 3].map(|a| (p(a), p(a + 1), 2)));
+    assert_eq!(game.staff.standing(Line::Rails).goal, 4);
+    game.until("the second level", 100, |g| g.level(0, 1) == 2);
+    // 생산 200을 레벨 4(240)면 나른다. 거기서 멈춘다.
+    game.until("the railway carries it all", 400, |g| g.level(3, 4) == 4);
+    game.run(80);
+    assert_eq!((game.level(0, 1), game.works()), (4, &[][..]));
+    assert_eq!(game.progress(Line::Rails), Progress::Met);
+}
+
+// ---- 장면 5: 재고 채우기 ----
+
+#[test]
+fn the_lines_below_the_stock_spend_nothing_until_it_is_full_enough() {
+    let (mut world, _) = rich(1);
+    world.initial_stock = 300;
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Stock, Line::Factories]);
+    let goal = game.storage() / 2;
+    let mut filled = 0;
+    for _ in 0..1500 {
+        let before = game.stock();
+        game.step(Vec::new());
+        let spent: i64 = game.works().iter().map(|w| w.received).sum();
+        if before < goal {
+            assert_eq!(spent, 0, "{before} of {goal}");
+            if game.state.tick % JUDGE_EVERY == 1 {
+                let stock = game.staff.standing(Line::Stock);
+                assert_eq!((stock.progress, stock.goal), (Progress::Working, goal));
+            }
+        } else if spent > 0 {
+            filled += 1;
+        }
+    }
+    assert!(filled > 100, "the factories got their turn: {filled}");
+    assert_eq!(game.progress(Line::Stock), Progress::Met);
+}
+
+#[test]
+fn works_below_are_paused_while_the_stock_fills_and_go_on_afterwards() {
+    let (mut world, _) = rich(1);
+    world.initial_stock = 400;
+    let mut game = Match::new(world);
+    // 직접 시킨 일도, 그 줄이 재고보다 아래에 있으면 기다린다.
+    let mut list = game.list(&[Line::Stock]);
+    let manual = list.lines.remove(2);
+    list.lines.push(manual);
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(10)],
+        level: 1,
+    }]);
+    game.give(&list);
+    game.run(3);
+    assert!(game.works()[0].paused);
+    let held: Vec<_> = game.staff.held_works().collect();
+    assert_eq!(held, [game.works()[0].id]);
+    game.until("the factory is built", 1500, |g| {
+        g.state.provinces[10].factory == 1
+    });
+    assert!(game.stock() >= game.storage() / 2 - 2000 * PRODUCT);
+}
+
+#[test]
+fn what_the_player_lets_go_on_is_not_paused_again() {
+    let (mut world, _) = rich(1);
+    world.initial_stock = 100;
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Stock]);
+    let manual = list.lines.remove(2);
+    list.lines.push(manual);
+    game.give(&list);
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(10)],
+        level: 1,
+    }]);
+    game.run(JUDGE_EVERY + 2);
+    let id = game.works()[0].id;
+    assert!(game.works()[0].paused);
+    game.step(vec![Basic::PauseWorks {
+        works: vec![id],
+        paused: false,
+    }]);
+    game.run(20);
+    assert!(!game.works()[0].paused && game.works()[0].received > 0);
+}
+
+#[test]
+fn the_stock_of_a_land_across_the_sea_is_counted_apart() {
+    // 섬의 재고로는 본토에 아무것도 짓지 못한다. 본토의 재고가 비었으면, 섬이 가득해도 벌이지 않는다.
+    let (mut world, _) = rich(1);
+    for row in 0..4 {
+        world.provinces[row * 8].factory = 0;
+    }
+    world.provinces[2].factory = 1;
+    let island = world.provinces.len();
+    sim::testkit::add_island(&mut world, 0);
+    world.provinces[island].hub = 5;
+    world.provinces[island].factory = 10;
+    let mut game = Match::new(world);
+    for (index, province) in game.state.provinces.iter_mut().enumerate() {
+        province.stock = if index == island { 10_000 * PRODUCT } else { 0 };
+    }
+    game.turn_on(&[Line::Factories]);
+    game.run(JUDGE_EVERY * 4);
+    let sites: Vec<_> = game
+        .auto(Line::Factories)
+        .iter()
+        .map(|w| w.job.sites().0)
+        .collect();
+    assert_eq!(sites.len(), 1, "one to take what comes in: {sites:?}");
+    assert_ne!(sites[0], p(island));
+}
+
+// ---- 장면 6: 생산 시설 ----
+
+#[test]
+fn factories_go_where_they_gain_most_and_not_beside_the_front() {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Factories]);
+    game.run(JUDGE_EVERY + 2);
+    let sites: Vec<_> = game
+        .auto(Line::Factories)
+        .iter()
+        .map(|w| match w.job {
+            Job::Factory { at, level } => (at.index(), level),
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    // 허브의 칸(1열)과 그 옆의 빈 칸(2열)이다. 전선(3열)에는 짓지 않고, 이미 10인 0열은 더 오르지
+    // 않는다. 값과 집결이 같으면 전선에서 먼 1열이 먼저다.
+    let columns: Vec<_> = sites.iter().map(|&(at, level)| (at % 8, level)).collect();
+    assert_eq!(columns[..4], [(1, 1); 4]);
+    assert!(columns.iter().all(|&(column, _)| column != 3), "{sites:?}");
+    game.until("every place is built as high as it goes", 6000, |g| {
+        g.progress(Line::Factories) == Progress::Met
+    });
+    for row in 0..4 {
+        for (column, level) in [(1, 10), (2, 10), (3, 0)] {
+            assert_eq!(game.state.provinces[row * 8 + column].factory, level);
+        }
+    }
+}
+
+// ---- 장면 7: 사단 창설 ----
+
+#[test]
+fn raising_without_end_leaves_nothing_for_the_lines_below() {
+    let (mut world, a) = rich(3);
+    let b = add_army(&mut world, 0, "B");
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Raise, Line::Factories]);
+    let raise = list.lines.remove(7);
+    list.lines.insert(6, raise); // 생산 시설보다 위로
+    game.give(&list);
+    game.run(60);
+    assert_eq!(game.auto(Line::Factories), [] as [&Work; 0]);
+    assert!(game.staff.standing(Line::Factories).unreached);
+    assert!(!game.staff.standing(Line::Raise).unreached);
+    // 사단이 가장 적은 군단부터 넣는다.
+    let first: Vec<_> = game
+        .auto(Line::Raise)
+        .iter()
+        .take(3)
+        .map(|w| match w.job {
+            Job::Raise { army, .. } => army.unwrap(),
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    assert_eq!(first, [b, b, b]);
+    let before = game.state.divisions.len();
+    game.run(400);
+    assert!(game.state.divisions.len() >= before + 4);
+    assert!(!game.auto(Line::Raise).is_empty());
+
+    // 군단마다의 수를 정하면 끝이 있는 줄이 되고, 남는 것이 아래로 간다.
+    let most = game.troops(a).max(game.troops(b));
+    let coming = game.works().len();
+    list.per_corps = Some(u32::try_from(most + coming).unwrap());
+    game.give(&list);
+    game.until("the factories get their turn", 3000, |g| {
+        !g.auto(Line::Factories).is_empty()
+    });
+    assert!(!game.staff.standing(Line::Factories).unreached);
+    game.until("every corps has its number", 6000, |g| {
+        g.progress(Line::Raise) == Progress::Met
+    });
+    assert_eq!(game.troops(a), most + coming);
+    assert_eq!(game.troops(b), most + coming);
+}
+
+#[test]
+fn without_a_corps_the_raising_line_says_so_and_does_not_block() {
+    let (mut world, _) = rich(0);
+    world.armies.clear();
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Raise, Line::Factories]);
+    let raise = list.lines.remove(7);
+    list.lines.insert(6, raise);
+    game.give(&list);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.progress(Line::Raise), Progress::NoCorps);
+    assert!(!game.auto(Line::Factories).is_empty());
+}
+
+// ---- 장면 8: 직접 시킨 일 ----
+
+#[test]
+fn works_of_the_list_are_told_apart_and_served_in_the_order_of_the_lines() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Front, Line::Factories]);
+    game.give(&list);
+    game.hold_front(army, 3);
+    game.step(vec![Basic::Build {
+        facility: Build::Hub,
+        provinces: vec![p(10)],
+        level: 1,
+    }]);
+    game.run(JUDGE_EVERY + 2);
+    let own = game.staff.auto_works().len();
+    assert_eq!(game.works().len(), own + 1);
+    assert_eq!(game.staff.standing(Line::Manual).received, 40 * PRODUCT);
+
+    let places = |g: &Match, line| -> Vec<usize> {
+        let order = &g.state.factions[0].order;
+        let at = |id: WorkId| order.iter().position(|&c| c == Claimant::Work(id));
+        g.auto(line).iter().map(|w| at(w.id).unwrap()).collect()
+    };
+    let class = |g: &Match, c| {
+        let order = &g.state.factions[0].order;
+        order.iter().position(|&o| o == c).unwrap()
+    };
+    let check = |g: &Match| {
+        let (front, factories) = (places(g, Line::Front), places(g, Line::Factories));
+        assert!(!front.is_empty() && !factories.is_empty());
+        assert!(front.iter().all(|&f| factories.iter().all(|&t| f < t)));
+        // 직접 시킨 일의 자리(부류)는 그 앞이다.
+        let manual = class(g, Claimant::Factories).max(class(g, Claimant::Hubs));
+        assert!(front.iter().all(|&f| manual < f));
+    };
+    check(&game);
+    // 줄을 끌어 옮기면 이미 벌인 일도 함께 옮겨 간다.
+    let factories = list.lines.remove(6);
+    list.lines.insert(0, factories);
+    game.give(&list);
+    game.run(3);
+    let (front, factories) = (places(&game, Line::Front), places(&game, Line::Factories));
+    assert!(
+        factories
+            .iter()
+            .all(|&t| t < class(&game, Claimant::Fighting))
+    );
+    assert!(front.iter().all(|&f| f > class(&game, Claimant::Factories)));
+}
+
+#[test]
+fn what_the_player_put_first_stays_first() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    game.step(vec![Basic::Prioritize {
+        who: Claimant::Army(army),
+        before: Some(Claimant::Fighting),
+    }]);
+    game.run(JUDGE_EVERY * 3);
+    assert_eq!(game.state.factions[0].order[0], Claimant::Army(army));
+    assert_eq!(game.state.factions[0].order[1], Claimant::Fighting);
+}
+
+// ---- 장면 9: 손으로 한 것 ----
+
+#[test]
+fn what_the_player_cancelled_is_not_ordered_again_until_the_line_is_switched_on_anew() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front, Line::Factories]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    let cancelled: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    let sites: Vec<_> = game
+        .auto(Line::Factories)
+        .iter()
+        .map(|w| w.job.sites().0)
+        .collect();
+    assert!(!sites.is_empty());
+    let more: Vec<_> = sites.clone();
+    game.step(vec![Basic::CancelWorks { works: cancelled }]);
+    game.run(100);
+    for work in game.works() {
+        assert!(!matches!(work.job, Job::Raise { .. }), "{work:?}");
+        assert!(!more.contains(&work.job.sites().0), "{work:?}");
+    }
+    assert_eq!(game.progress(Line::Front), Progress::GivenUp);
+    assert_eq!(game.staff.given_up(Line::Front), 1);
+
+    // 껐다가 다시 켜면 잊는다. 다른 줄의 것은 그대로다.
+    game.turn_on(&[Line::Factories]);
+    game.turn_on(&[Line::Front, Line::Factories]);
+    assert_eq!(game.staff.given_up(Line::Front), 0);
+    assert!(game.staff.given_up(Line::Factories) > 0);
+    game.run(JUDGE_EVERY);
+    assert!(!game.auto(Line::Front).is_empty());
+}
+
+#[test]
+fn a_line_switched_off_orders_nothing_new_and_its_works_go_on() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.auto(Line::Front).len(), 3);
+    game.turn_on(&[]);
+    game.until("what was ordered is done", 400, |g| g.troops(army) == 4);
+    // 사단 하나를 잃어도 더 만들지 않는다.
+    game.state.divisions.pop();
+    game.look();
+    game.run(60);
+    assert_eq!(game.works(), []);
+}
+
+#[test]
+fn a_work_the_player_touches_becomes_the_players() {
+    let (world, _) = rich(1);
+    for touch in ["pause", "goal", "take"] {
+        let mut game = Match::new(world.clone());
+        game.turn_on(&[Line::Factories]);
+        game.run(JUDGE_EVERY + 2);
+        let (id, at) = {
+            let work = game.auto(Line::Factories)[0];
+            (work.id, work.job.sites().0)
+        };
+        let by_hand = match touch {
+            "pause" => vec![Basic::PauseWorks {
+                works: vec![id],
+                paused: true,
+            }],
+            "goal" => vec![Basic::Build {
+                facility: Build::Factory,
+                provinces: vec![at],
+                level: 3,
+            }],
+            _ => {
+                game.order(Order::TakeWorks { works: vec![id] });
+                Vec::new()
+            }
+        };
+        game.step(by_hand);
+        game.run(2);
+        let own = game.staff.auto_works();
+        assert!(own.iter().all(|w| w.id != id), "{touch}");
+        // 줄이 준 자리도 거둔다.
+        let order = &game.state.factions[0].order;
+        assert!(!order.contains(&Claimant::Work(id)), "{touch}");
+        game.run(30);
+        let work = game.works().iter().find(|w| w.id == id);
+        assert_eq!(work.is_some_and(|w| w.paused), touch == "pause", "{touch}");
+    }
+}
+
+#[test]
+fn losing_the_land_is_not_cancelling() {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Factories]);
+    game.run(JUDGE_EVERY + 2);
+    let at = game.auto(Line::Factories)[0].job.sites().0;
+    game.state.provinces[at.index()].controller = Some(FactionId::from_index(1));
+    game.run(1);
+    game.state.provinces[at.index()].controller = Some(us());
+    game.run(1);
+    assert_eq!(game.staff.given_up(Line::Factories), 0);
+}
+
+// ---- 저장과 결정론 ----
+
+/// 새로고침해도 목록과 시킨 일, 취소한 것이 그대로이고, 저장하지 않은 참모와 똑같이 이어 간다.
+#[test]
+fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
+    let (world, army) = rich(1);
+    let play = |reload: bool| {
+        let mut game = Match::new(world.clone());
+        let mut list = game.list(&[Line::Front, Line::Stock, Line::Factories, Line::Raise]);
+        list.stock = 300;
+        list.lines.swap(3, 6);
+        game.give(&list);
+        game.hold_front(army, 3);
+        for tick in 0..200 {
+            let by_hand = match tick {
+                20 => vec![Basic::CancelWorks {
+                    works: vec![game.works()[0].id],
+                }],
+                _ => Vec::new(),
+            };
+            game.step(by_hand);
+            if reload {
+                let saved = game.staff.save();
+                let map = Map::of(game.world());
+                game.staff = Staff::load(map, us(), &saved).unwrap();
+                assert_eq!(game.staff.save(), saved);
+                game.look();
+                assert_eq!(*game.staff.production(), list);
+            }
+        }
+        (game.state.clone(), game.log)
+    };
+    let (straight, again) = (play(false), play(true));
+    assert!(straight.1.len() > 20);
+    assert_eq!(straight, again);
+}
+
+/// 명령이 늦게 닿아도 같은 것을 두 번 시키지 않는다.
+#[test]
+fn orders_that_come_late_are_not_given_twice() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 3);
+    let mut late: Vec<Vec<Basic>> = vec![Vec::new(); 3];
+    for _ in 0..60 {
+        late.push(game.staff.commands());
+        let orders = late.remove(0);
+        let commands = orders.into_iter().map(|order| Command {
+            faction: us(),
+            order,
+        });
+        let commands: Vec<_> = commands.collect();
+        game.engine.step(&mut game.state, &commands);
+        game.look();
+    }
+    let raised = |w: &&Work| matches!(w.job, Job::Raise { .. });
+    assert_eq!(game.works().iter().filter(raised).count(), 3);
+    assert_eq!(game.auto(Line::Front).len(), 3);
+}

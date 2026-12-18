@@ -20,6 +20,28 @@ pub struct Map {
     pub unit_types: Vec<UnitType>,
     /// 규칙의 상수.
     pub rules: Rules,
+    /// 시설의 레벨마다의 값. 자동 생산 목록이 쓴다.
+    pub economy: Economy,
+}
+
+/// 시설의 레벨마다의 값. 레벨 1부터 적고, 생산품은 1,000분의 1 단위다. 건설비의 길이가 지을 수 있는
+/// 가장 높은 레벨이다(economy.md §9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Economy {
+    /// 생산 시설이 틱마다 만드는 양.
+    pub factory_output: Vec<i64>,
+    /// 허브의 최대 저장량.
+    pub hub_storage: Vec<i64>,
+    /// 허브가 틱마다 나눠 줄 수 있는 양.
+    pub hub_throughput: Vec<i64>,
+    /// 철도가 틱마다 나르는 양.
+    pub rail_capacity: Vec<i64>,
+    /// 생산 시설을 바로 앞 레벨에서 올리는 값.
+    pub factory_cost: Vec<i64>,
+    /// 허브를 올리는 값.
+    pub hub_cost: Vec<i64>,
+    /// 철도 한 변을 올리는 값.
+    pub rail_cost: Vec<i64>,
 }
 
 /// 프로빈스 하나.
@@ -47,13 +69,19 @@ impl Road {
     }
 }
 
-/// 유닛 타입에서 출발 문턱을 재는 데 쓰는 것.
+/// 유닛 타입에서 출발 문턱을 재고 새 사단의 종류를 고르는 데 쓰는 것.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitType {
     /// 최대 병력.
     pub max_strength: i32,
     /// 최대 조직력.
     pub max_org: i32,
+    /// 방어 측으로 받는 피해의 감소(‰).
+    pub defense: i64,
+    /// 새로 만드는 데 드는 생산품(1,000분의 1 단위).
+    pub raise_cost: i64,
+    /// 만드는 동안 틱마다 받을 수 있는 생산품. 0보다 크다.
+    pub raise_pace: i64,
 }
 
 /// 참모의 판단에 쓰는 규칙의 상수.
@@ -84,6 +112,7 @@ impl Map {
             }
         };
         let operations = &world.rules.operations;
+        let economy = &world.rules.economy;
         Self {
             data_hash: world.data_hash(),
             provinces: (0..world.provinces.len()).map(place).collect(),
@@ -94,6 +123,9 @@ impl Map {
                 .map(|unit| UnitType {
                     max_strength: unit.max_strength,
                     max_org: unit.max_org,
+                    defense: unit.defense,
+                    raise_cost: unit.raise_cost,
+                    raise_pace: unit.raise_pace,
                 })
                 .collect(),
             rules: Rules {
@@ -102,7 +134,34 @@ impl Map {
                 vision_range: world.rules.vision_range,
                 modes: operations.modes,
             },
+            economy: Economy {
+                factory_output: economy.factory_output.clone(),
+                hub_storage: economy.hub_storage.clone(),
+                hub_throughput: economy.hub_throughput.clone(),
+                rail_capacity: economy.rail_capacity.clone(),
+                factory_cost: economy.factory_build.cost.clone(),
+                hub_cost: economy.hub_build.cost.clone(),
+                rail_cost: economy.rail_build.cost.clone(),
+            },
         }
+    }
+
+    /// 레벨 `level`의 값. 시설이 없거나(0) 표에 없는 레벨이면 0이다.
+    pub(crate) fn at_level(table: &[i64], level: u8) -> i64 {
+        let index = usize::from(level).checked_sub(1);
+        index.and_then(|i| table.get(i)).copied().unwrap_or(0)
+    }
+
+    /// 전선을 지키게 할 종류: 방어가 가장 높은 것. 같으면 싼 것, 그다음은 번호가 작은 것이다. 지금의
+    /// 데이터에서는 보병이다.
+    pub fn garrison(&self) -> UnitTypeId {
+        let best = self
+            .unit_types
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, unit)| (core::cmp::Reverse(unit.defense), unit.raise_cost));
+        let index = best.map_or(0, |(index, _)| index);
+        UnitTypeId(u16::try_from(index).expect("유닛 타입의 번호는 u16에 들어간다"))
     }
 
     /// 이웃으로 가는 길.
