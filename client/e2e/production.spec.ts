@@ -69,6 +69,31 @@ async function drag(page: Page, key: string, onto: string) {
   await expect(line(page, onto)).toHaveClass(/drop-before/);
 }
 
+/** How much of each division of the line is paid for, in percent, from the top. */
+const paid = (page: Page) => line(page, "raise").locator(".job")
+  .evaluateAll((all) => all.map((li) => parseFloat(li.querySelector<HTMLElement>(".meter-fill")!.style.width)));
+
+/** Cancels or puts first the n-th division of the line; one that has taken something is asked about. */
+async function pressOnRaise(page: Page, n: number, button: string) {
+  await line(page, "raise").locator(".job").nth(n).locator(button).click();
+  const yes = page.locator(".confirm .danger");
+  if (await yes.isVisible()) await yes.click();
+}
+
+/**
+ * The match stands still on a division that the list has begun and that is far from ready. One nearly
+ * ready may be done before the next click, and one that has taken nothing the list may take back.
+ */
+async function pauseOnRaise(page: Page): Promise<number> {
+  for (;;) {
+    await pause(page);
+    const n = (await paid(page)).findIndex((share) => share > 0 && share < 60);
+    if (n >= 0) return n;
+    await resume(page);
+    await ticks(page, 5);
+  }
+}
+
 test("Italy lives off the production list", async ({ page }) => {
   test.setTimeout(240_000);
   const sent = listen(page);
@@ -135,8 +160,8 @@ test("Italy lives off the production list", async ({ page }) => {
   await test.step("8: a work of the list put first stays before every line, as the player's own", async () => {
     const fold = line(page, "raise").locator(".line-works");
     await fold.click();
-    // The newest: the oldest may be done before it is looked at.
-    await line(page, "raise").locator(".job .first").last().click();
+    await pressOnRaise(page, await pauseOnRaise(page), ".first");
+    await resume(page);
     await expect(page.locator(".claim.pinned .claim-name")).toHaveText("따로 앞세운 일");
     await ticks(page, 20);
     expect(await page.evaluate(() => {
@@ -155,23 +180,18 @@ test("Italy lives off the production list", async ({ page }) => {
     await raise.locator(".line-works").click();
     const before = await page.evaluate(() => window.sandtable.store.works.length);
     expect(before).toBeGreaterThan(0);
-    await raise.locator(".job .cancel-work").first().click();
-    const ask = page.locator(".confirm .danger");
-    if (await ask.isVisible()) await ask.click();
+    await pressOnRaise(page, await pauseOnRaise(page), ".cancel-work");
+    await resume(page);
     await expect(status(page, "raise")).toContainText("취소한 1곳은 건너뜀");
     await shot(page, "9-cancelled");
     expect(sent.hand).toEqual(["cancelWorks"]);
     await page.locator(".works .automatic").click();
     expect(await order(page)).toEqual(standard);
     await raise.locator(".switch").click(); // off: what it ordered goes on, and nothing new comes
-    for (let left = 1; left > 0;) {
-      const cancel = raise.locator(".job .cancel-work");
-      left = await cancel.count();
-      if (!left) break;
-      await cancel.first().click();
-      if (await ask.isVisible()) await ask.click();
-      await ticks(page, 8);
-    }
+    await ticks(page, 5);
+    await pause(page);
+    for (const n of (await paid(page)).keys()) await pressOnRaise(page, n, ".cancel-work");
+    await resume(page);
     await ticks(page, 20);
     expect(await page.evaluate((raise) => [...window.sandtable.store.production.works.values()].filter((l) => l === raise).length, ProductionKind.RAISE)).toBe(0);
   });
