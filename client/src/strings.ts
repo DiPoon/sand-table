@@ -46,6 +46,7 @@ export const S = {
     size: (name: string, land: number, factories: number, divisions: number) =>
       `${name} · 땅 ${land.toLocaleString("ko-KR")}칸 · 생산 시설 ${factories} · 사단 ${divisions}`,
     pick: "지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.",
+    loading: "지도를 불러오는 중…",
   },
   nameRequired: "이름을 입력하세요.",
   factionRequired: "진영을 고르세요.",

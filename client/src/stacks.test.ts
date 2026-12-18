@@ -47,18 +47,18 @@ describe("room on the map", () => {
     const boxes = [box(0, 0), box(6, 2), box(40, 0), box(43, 5)];
     const home = boxes.map((b) => ({ ...b }));
     const names = [box(0, 14, 60, 16)];
-    separate(boxes, names, 26);
+    separate(boxes, names, 40);
     boxes.forEach((b, i) => {
       for (const n of names) expect(overlap(b, n)).toBe(false);
       for (const other of boxes.slice(i + 1)) expect(overlap(b, other)).toBe(false);
-      expect(Math.hypot(b.x - home[i].x, b.y - home[i].y)).toBeLessThan(26 * 1.6 + 3);
+      expect(Math.hypot(b.x - home[i].x, b.y - home[i].y)).toBeLessThan(40 * Math.SQRT2);
     });
   });
 
   it("finds a way out from between two names", () => {
     const names = [box(0, -12, 60, 16), box(0, 12, 60, 16)]; // 8 pixels between them
     const boxes = [box(0, 0)];
-    separate(boxes, names, 26);
+    separate(boxes, names, 40);
     for (const n of names) expect(overlap(boxes[0], n)).toBe(false);
   });
 
@@ -66,7 +66,7 @@ describe("room on the map", () => {
     const name = [box(0, 12, 60, 16)];
     const frame = (slid: { x: number; y: number }[], y = 0, names = name) => {
       const boxes = [box(0, y), box(10, y + 3)];
-      separate(boxes, names, 26, slid);
+      separate(boxes, names, 40, slid);
       return { boxes, slid: boxes.map((b, i) => ({ x: b.x - [0, 10][i], y: b.y - y - [0, 3][i] })) };
     };
     const first = frame([]);
@@ -77,13 +77,13 @@ describe("room on the map", () => {
       last = next;
     }
     const alone = [box(0, 0)];
-    separate(alone, [], 26, [{ x: 12, y: -9 }]);
+    separate(alone, [], 40, [{ x: 12, y: -9 }]);
     expect(alone).toEqual([box(0, 0)]);
   });
 
   it("leaves alone what has room", () => {
     const boxes = [box(0, 0), box(60, 0)];
-    separate(boxes, [box(0, 40, 60, 16)], 26);
+    separate(boxes, [box(0, 40, 60, 16)], 40);
     expect(boxes).toEqual([box(0, 0), box(60, 0)]);
   });
 

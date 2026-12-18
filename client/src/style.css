@@ -415,13 +415,11 @@ input {
   min-width: 0;
   display: flex;
   flex-direction: column-reverse;
+  justify-content: flex-start;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
-}
-.join-atlas[hidden] {
-  display: none;
 }
 .join-map {
   flex: 1 1 0;
@@ -505,7 +503,7 @@ input {
 .factions {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .faction {
@@ -517,10 +515,7 @@ input {
   width: 100%;
   padding: 10px 12px;
 }
-.factions.sized {
-  gap: 4px;
-}
-.sized .faction,
+.faction,
 .faction-head {
   grid-template-columns: 16px 1fr repeat(3, 46px) 76px;
   padding: 7px 12px;
@@ -546,20 +541,20 @@ input {
   padding-bottom: 3px;
   background: linear-gradient(var(--accent), var(--accent)) right bottom / var(--share) 2px no-repeat;
 }
-.sized .faction-state {
+.faction-state {
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 @media (max-width: 480px) {
-  .sized .faction,
+  .faction,
   .faction-head {
     grid-template-columns: 16px 1fr repeat(3, 36px);
     gap: 6px;
   }
   /* One that is taken is dimmed; its player's name has no room. */
-  .sized .faction-state {
+  .faction-state {
     display: none;
   }
 }

@@ -116,11 +116,17 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await page.route("**/api/map*", (route) => (asked++ ? route.continue() : route.abort()));
     await page.goto("/");
     const button = await page.locator('.faction[data-key="italy"]').elementHandle();
-    await expect(page.locator(".join-atlas")).toBeHidden();
-    await expect(page.locator(".join-atlas")).toBeVisible({ timeout: 15_000 });
-    expect(asked).toBe(2);
-    expect(await button!.evaluate((b) => b.isConnected)).toBe(true);
     const caption = page.locator(".join-caption");
+    await expect(caption).toHaveText("지도를 불러오는 중…");
+    const place = await button!.boundingBox();
+    await expect(page.locator(".join-map")).toHaveCount(1, { timeout: 15_000 });
+    expect(asked).toBe(2);
+    expect(await button!.boundingBox()).toEqual(place);
+    // The server is away for a moment and comes back: still one map.
+    await page.route("**/api/match*", (route) => route.abort(), { times: 1 });
+    await expect(page.locator(".join-status.error")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".join-status.error")).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator(".join-map")).toHaveCount(1);
     await expect(caption).toHaveText("지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.");
     const row = (key: string) => page.locator(`.faction[data-key="${key}"]`);
     const sizes = (key: string) => row(key).locator(".faction-size").allTextContents();
@@ -589,8 +595,12 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await look(page, null);
     const at = await page.evaluate(() => {
       const map = document.querySelector("canvas.map")!.getBoundingClientRect();
-      const b = window.frame().boxes.filter((b) => b.hit.own).sort((a, b) => b.w * b.h - a.w * a.h)[0];
-      return { x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2 };
+      const own = window.frame().boxes.filter((b) => b.hit.own).sort((a, b) => b.w * b.h - a.w * a.h)
+        .map((b) => ({ x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2 }));
+      return own.find(({ x, y }) => { // not under another one
+        const { hit } = window.sandtable.probe(x, y);
+        return hit && "stack" in hit && hit.own;
+      })!;
     });
     await page.mouse.move(at.x, at.y);
     const tick = await page.evaluate(() => window.sandtable.store.tick);

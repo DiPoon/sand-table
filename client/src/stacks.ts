@@ -87,8 +87,7 @@ export function stackSize(count: number, textWidth: number, font: number): { w: 
 /**
  * Moves boxes off each other and off the `fixed` ones, each way out the shortest, a few times over:
  * where there is no room for all, some still touch. None goes further than `most` from where it was.
- * One caught between fixed ones looks around itself for the nearest place that is free of them, and a
- * little further. `slid` says how far each was moved in the last frame: it stays there, so that
+ * One caught between others looks around itself for the nearest place that is free. `slid` says how far each was moved in the last frame: it stays there, so that
  * markers do not hop about with every tick, until it has room where it belongs.
  */
 export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid: readonly (Point | undefined)[] = [], gap = 2) {
@@ -135,7 +134,7 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
     const off = clear(box, fixed);
     if (off && clear(box, others)) return;
     let best: Point | null = null;
-    for (let r = 3; r <= 1.6 * most; r += 3) {
+    for (let r = 3; r <= most; r += 3) {
       const ring = Array.from({ length: 16 }, (_, k) => ({ ...box, x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8) }));
       const free = ring.filter((b) => clear(b, fixed));
       const alone = free.find((b) => clear(b, others));

@@ -149,5 +149,6 @@ export class JoinMap {
 
   destroy() {
     this.resized.disconnect();
+    this.canvas.remove();
   }
 }

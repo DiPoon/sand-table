@@ -174,7 +174,9 @@ export class Game {
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   /** What was under the pointer when the button went down: while the match runs it can walk on before the button is up. */
-  private pressed: Hit | null = null;
+  private pressed: Hit | null | undefined;
+  /** Where the pointer was last over the map, or null. */
+  private pointer: Point | null = null;
   /** The zoom of the last move of the camera by hand, until when it counts as turning, and the sharp drawing after it. */
   private zoomed = 0;
   private zooming = 0;
@@ -465,6 +467,7 @@ export class Game {
       this.updatePanel();
     }
     this.canvas.classList.toggle("drawing", tool !== null);
+    this.repoint();
     this.updateWorks();
     this.showPreview();
   }
@@ -865,6 +868,7 @@ export class Game {
       this.hl.province = -1;
       this.updatePanel();
     }
+    this.repoint();
     this.updateArmies();
   }
 
@@ -1157,8 +1161,8 @@ export class Game {
       return;
     }
     if (!add && !this.army) this.unlist();
-    const hit = this.pressed ?? this.renderer.hit(p);
-    this.pressed = null;
+    const hit = this.pressed === undefined ? this.renderer.hit(p) : this.pressed;
+    this.pressed = undefined;
     // From far the divisions that stand together are picked together.
     if (hit && "stack" in hit && hit.own) {
       const ids = hit.stack.filter((id) => this.store.division(id)?.own);
@@ -1421,7 +1425,13 @@ export class Game {
     this.draw();
   }
 
+  /** A tool means the cell under the pointer, where a click without one means a whole marker. */
+  private repoint() {
+    if (this.geo && this.hl.hover >= 0 && this.pointer) this.hl.hover = this.aim(this.pointer);
+  }
+
   private setHover(p: Point | null) {
+    this.pointer = p;
     const id = p && this.geo ? this.aim(p) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;

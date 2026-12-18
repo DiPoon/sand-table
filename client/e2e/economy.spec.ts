@@ -301,7 +301,13 @@ test.describe("battles and products", () => {
       await runUntil(a, b, "a fight in c07 with the detour in use",
         `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && Math.abs(rail("a03", "a04").flow) > 0 && rail("c05", "c06").flow === 0`);
       expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
-      expect(await railShows(a, "a03", "a04", CARRYING)).toBeGreaterThan(20);
+      // By the tick it stops at, the detour may carry all it can.
+      const full = await a.evaluate(() => {
+        const s = window.sandtable.store;
+        const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+        return s.railState(s.rail(id("a03"), id("a04"))!) === "full";
+      });
+      expect(await railShows(a, "a03", "a04", full ? FULL : CARRYING)).toBeGreaterThan(20);
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c05", "c06").flow) > 0 && rail("a03", "a04").flow === 0`);

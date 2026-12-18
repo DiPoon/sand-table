@@ -156,7 +156,7 @@ const STACK_APART = 52;
 /** The level from which a factory is not to disappear under such a marker. */
 const GREAT_FACTORY = 5;
 /** How far such a marker can be moved off another one or off the name of a city, in pixels. */
-const STACK_SLIDE = 26;
+const STACK_SLIDE = 40;
 /** How many of them, on a screen that shows the whole map. */
 const CITIES = 12;
 /** Pixels between two of them, so that they do not crowd in one corner. */
@@ -320,9 +320,13 @@ export class Renderer {
     this.drawMarkers(store, cam, hl.mode);
     this.drawNames(store, this.names.filter((n) => !n.over), on);
     this.drawPending(cam, hl.rings);
+    // Over the areas of operations, as what is worth taking lies in them, but under their numbers.
+    const industry = (p: number) => hl.mode !== "economy" || geo.spacing[p] * cam.scale < DOT_CELL;
+    const numbered = this.numberedCells(hl);
+    const bars = hl.mode === "economy";
+    this.drawIndustry(store, cam, (p) => industry(p) && numbered.has(p), bars);
     this.drawOrders(store, cam, hl);
-    // Over the areas of operations: what is worth taking lies in them.
-    if (hl.mode !== "economy" || far) this.drawIndustry(store, cam, hl.mode === "economy");
+    this.drawIndustry(store, cam, (p) => industry(p) && !numbered.has(p), bars);
     if (field) this.drawCounters(store, cam, hl, field);
     else this.drawStacks(store, cam, hl, marks);
     const last = () => this.drawNames(store, this.names.filter((n) => n.over), on);
@@ -1265,25 +1269,35 @@ export class Renderer {
     c.fillText(String(level), x + r + NUMBER_GAP, y);
   }
 
+  /** The cells where the orders of the selected organization have their numbers. */
+  private numberedCells(hl: Highlight): Set<number> {
+    const army = hl.armies.find((a) => a.id === hl.army);
+    if (!army) return new Set();
+    const stops = army.destination === undefined ? [] : [army.destination, ...army.waypoints];
+    return new Set([...orderMarkers(army.queue, -1).map(({ province }) => province), ...stops]);
+  }
+
   /**
    * Factories on the maps that are not about the economy, so that a target worth taking shows there
    * too: a square as large as the factory on small cells, the icon with its level on larger ones.
    * They are public, also out of sight. On the economy map only those on cells too small for its own marks.
    */
-  private drawIndustry(store: Store, cam: Camera, small: boolean) {
+  private drawIndustry(store: Store, cam: Camera, shown: (province: number) => boolean, bars: boolean) {
     const c = this.ctx;
     const geo = this.geo!;
     store.provinces.forEach((p, i) => {
-      if (p.factory <= 0) return;
+      if (p.factory <= 0 || !shown(i)) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
-      if (this.offScreen(s, cell + 32) || (small && cell >= DOT_CELL)) return;
+      if (this.offScreen(s, cell + 32)) return;
       const { factory } = facilityLayout(cell, false, p.factory);
       const { middle } = facilityRow(cell, p.visible && p.inBattle);
       if (factory?.numbered) return this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, false);
       const side = industrySide(cell, p.factory);
       const x = Math.round(s.x + (factory ? factory.x : 0) - side / 2);
-      const y = Math.round(s.y + (factory ? middle : 0) - side / 2);
+      // On top of the bar that the economy map draws for the stock of a hub.
+      const bar = bars && p.own && p.hub > 0 ? facilityRow(cell, p.inBattle).top - side / 2 - 3 : 0;
+      const y = Math.round(s.y + (factory ? middle : bar) - side / 2);
       c.fillStyle = "#ffffff";
       c.fillRect(x - 1, y - 1, side + 2, side + 2);
       c.fillStyle = FACTORY;
