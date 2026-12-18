@@ -28,6 +28,8 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
     let mut world = data::load(&data, "sample").unwrap();
     world.time_limit = time_limit;
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -257,6 +259,8 @@ fn crowded(dir: &Path) -> (Room, World) {
         add_division(&mut world, 0, (n % 20) * 20 + n / 20 % 8, None);
     }
     let room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world.clone(),
         seed: 1,
@@ -438,6 +442,8 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     let mut world = data::load(&data, "sample").unwrap();
     world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -487,6 +493,8 @@ fn settings_are_checked_without_persistence_too() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let open = |hash_interval, speeds: Vec<Duration>| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: data::load(&data, "sample").unwrap(),
             seed: 1,
@@ -543,6 +551,8 @@ fn rejects_an_old_match_before_repairing_its_tail() {
         Err(persist::PersistError::SimVersion { .. })
     ));
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: header.match_id,
         world,
         seed: 1,
@@ -911,6 +921,8 @@ fn a_match_name_is_a_plain_directory_name() {
 
 fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: id.into(),
         world: world_of(Some(3)),
         seed: 1,
@@ -931,6 +943,8 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     };
     let open = |time_limit| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: world_of(time_limit),
             seed: 1,

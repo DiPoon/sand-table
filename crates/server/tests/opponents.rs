@@ -1,0 +1,382 @@
+//! 방에 앉은 상대: 사람으로 세지 않고, 시작할 때 빈 나라를 맡고, 서버를 껐다 켜도 이어지고, 낸 명령이
+//! 기록에 남는다(docs/opponents.md §4).
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use opponent::Policy;
+use persist::{LOG_FILE, Record, read_log, verify_dir};
+use server::message::{ErrorCode, Outgoing, Phase, Status};
+use server::room::{ClientId, Event, Room, RoomConfig};
+use server::room_loop;
+use server::seat::{SEAT_CAPACITY, Seat};
+use sim::{FactionId, Order, World};
+use tokio::sync::{mpsc, oneshot};
+
+const AZURE: u8 = 1;
+const CRIMSON: u8 = 2;
+
+fn faction(number: u8) -> FactionId {
+    FactionId::new(number).unwrap()
+}
+
+fn world(scenario: &str) -> World {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = data::load(&data, scenario).unwrap();
+    world.time_limit = None;
+    world
+}
+
+fn config(world: World, dir: Option<PathBuf>) -> RoomConfig {
+    RoomConfig {
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir,
+        hash_interval: 24,
+        snapshot_interval: 48,
+        speeds: vec![Duration::from_millis(2)],
+        policies: Vec::new(),
+        fill: true,
+    }
+}
+
+/// 사람 하나의 받는 쪽.
+struct Person {
+    id: ClientId,
+    queue: mpsc::Receiver<Outgoing>,
+}
+
+impl Person {
+    fn join(room: &mut Room, id: u64, faction: &str) -> Self {
+        let (event, queue) = join(id, faction);
+        room.handle(event);
+        room.settle();
+        Self {
+            id: ClientId(id),
+            queue,
+        }
+    }
+
+    fn drain(&mut self) -> Vec<Outgoing> {
+        std::iter::from_fn(|| self.queue.try_recv().ok()).collect()
+    }
+
+    /// 지금까지 받은 마지막 방의 상태.
+    fn status(&mut self) -> Status {
+        let messages = self.drain().into_iter().rev();
+        let mut statuses = messages.filter_map(|m| match m {
+            Outgoing::Status(status) => Some(status),
+            _ => None,
+        });
+        statuses.next().unwrap()
+    }
+
+    /// 지금까지 받은 오류의 코드.
+    fn errors(&mut self) -> Vec<ErrorCode> {
+        let errors = self.drain().into_iter().filter_map(|m| match m {
+            Outgoing::Error(e) => Some(e.code),
+            _ => None,
+        });
+        errors.collect()
+    }
+}
+
+fn join(id: u64, faction: &str) -> (Event, mpsc::Receiver<Outgoing>) {
+    let (outbox, queue) = mpsc::channel(4096);
+    let (dropped, _) = oneshot::channel();
+    let event = Event::Join {
+        client: ClientId(id),
+        name: faction.into(),
+        faction: faction.into(),
+        token: String::new(),
+        outbox,
+        dropped,
+    };
+    (event, queue)
+}
+
+/// 스레드 없이 상대를 앉히고 부른다. 방의 루프가 하는 일을 차례를 정해 한다.
+#[derive(Default)]
+struct Seats(Vec<(FactionId, ClientId, mpsc::Receiver<Outgoing>, Seat)>);
+
+impl Seats {
+    /// 빈 자리를 채우고, 모두에게 온 것을 보이고, 낸 명령을 방에 넣는다. 명령의 수를 돌려준다.
+    fn play(&mut self, room: &mut Room) -> usize {
+        for (f, policy) in room.vacant_seats() {
+            let seat = Seat::new(room, f, policy);
+            let (outbox, queue) = mpsc::channel(SEAT_CAPACITY);
+            let client = room.seat(f, outbox, oneshot::channel().0);
+            self.0.push((f, client, queue, seat));
+        }
+        let mut sent = 0;
+        for (_, client, queue, seat) in &mut self.0 {
+            let mut news = false;
+            while let Ok(message) = queue.try_recv() {
+                news |= seat.receive(message);
+            }
+            if !news {
+                continue;
+            }
+            for (seq, order) in seat.orders() {
+                sent += 1;
+                room.handle(Event::Command {
+                    client: *client,
+                    seq,
+                    order: Some(order),
+                });
+            }
+        }
+        room.settle();
+        sent
+    }
+
+    fn run(&mut self, room: &mut Room, ticks: u64) -> usize {
+        let mut sent = 0;
+        for _ in 0..ticks {
+            sent += self.play(room);
+            room.tick().unwrap();
+            room.settle();
+        }
+        sent
+    }
+}
+
+fn start(room: &mut Room, host: &Person) {
+    room.handle(Event::Start { client: host.id });
+    room.settle();
+}
+
+fn set_pause(room: &mut Room, person: &Person, paused: bool) {
+    room.handle(Event::SetPause {
+        client: person.id,
+        paused,
+    });
+    room.settle();
+}
+
+/// 상대는 사람의 목록에 없고 호스트가 되지 않으며, 사람이 모두 나가면 판이 멈춘다.
+#[test]
+fn opponents_are_not_people() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
+    let lobby = a.status();
+    assert!(lobby.fill);
+    assert!(lobby.opponents.is_empty(), "{lobby:?}");
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    assert!(seats.run(&mut room, 10) > 0, "상대가 명령한다");
+
+    let status = a.status();
+    assert_eq!(status.opponents, [faction(CRIMSON)]);
+    assert_eq!(status.host, Some(faction(AZURE)));
+    let players: Vec<_> = status.players.iter().map(|p| p.faction).collect();
+    assert_eq!(players, [faction(AZURE)]);
+    let info = room.info().borrow().clone();
+    let slots: Vec<_> = info
+        .factions
+        .iter()
+        .map(|f| (&f.player, f.opponent))
+        .collect();
+    assert_eq!(slots, [(&Some("azure".into()), false), (&None, true)]);
+
+    // 상대가 맡은 나라에는 들어갈 수 없다.
+    let mut b = Person::join(&mut room, 2, "crimson");
+    assert_eq!(b.errors(), [ErrorCode::FactionTaken]);
+
+    assert!(room.is_running());
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert!(!room.is_running(), "사람이 없으면 멈춘다");
+    // 멈춘 방에서 상대가 무엇을 해도 다시 돌지 않는다.
+    seats.play(&mut room);
+    assert!(!room.is_running());
+    let mut again = Person::join(&mut room, 3, "azure");
+    assert_eq!(again.status().host, Some(faction(AZURE)));
+    set_pause(&mut room, &again, false);
+    assert!(room.is_running());
+}
+
+/// 호스트가 대기실에서 끄면 빈 나라는 비어 있고, 도중에 사람이 들어올 수 있다.
+#[test]
+fn the_host_may_leave_the_empty_factions_empty() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
+    let mut b = Person::join(&mut room, 2, "crimson");
+    let set = |room: &mut Room, person: &Person, fill| {
+        room.handle(Event::SetOpponents {
+            client: person.id,
+            fill,
+        });
+        room.settle();
+    };
+    set(&mut room, &b, false);
+    assert_eq!(b.errors(), [ErrorCode::NotHost]);
+    assert!(a.status().fill);
+    set(&mut room, &a, false);
+    assert!(!a.status().fill);
+    room.handle(Event::Leave { client: b.id });
+    start(&mut room, &a);
+    assert_eq!(room.vacant_seats(), []);
+    // 시작한 다음에는 바꿀 수 없다.
+    set(&mut room, &a, true);
+    let status = a.status();
+    assert!(!status.fill && status.opponents.is_empty(), "{status:?}");
+    let mut c = Person::join(&mut room, 3, "crimson");
+    assert_eq!(c.errors(), []);
+    assert_eq!(a.status().players.len(), 2);
+}
+
+/// 사람이 시작할 때 잡고 있던 나라는 나가도 상대가 이어받지 않는다.
+#[test]
+fn a_faction_a_person_started_with_stays_theirs() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    let b = Person::join(&mut room, 2, "crimson");
+    start(&mut room, &a);
+    room.handle(Event::Leave { client: b.id });
+    room.settle();
+    assert_eq!(room.vacant_seats(), []);
+    let mut b = Person::join(&mut room, 3, "crimson");
+    assert_eq!(b.errors(), []);
+}
+
+/// 서버를 껐다 켜도 같은 나라를 상대가 맡고, 멈춘 판을 재개하면 곧 다시 지휘한다. 기록만으로 같은 판이
+/// 된다.
+#[test]
+fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = || Some(dir.path().to_path_buf());
+    let world = world("sample");
+    let mut room = Room::open(config(world.clone(), at())).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut sent = Seats::default().run(&mut room, 60);
+    room.shutdown().unwrap();
+    drop(room);
+
+    let mut room = Room::open(config(world.clone(), at())).unwrap();
+    let info = room.info().borrow().clone();
+    let led: Vec<_> = info.factions.iter().map(|f| f.opponent).collect();
+    assert_eq!(led, [false, true]);
+    assert_eq!((info.phase, room.is_running()), (Phase::Running, false));
+    let a = Person::join(&mut room, 1, "azure");
+    set_pause(&mut room, &a, false);
+    let mut seats = Seats::default();
+    sent += seats.run(&mut room, 2);
+    let [(_, _, _, seat)] = &seats.0[..] else {
+        panic!("상대 하나")
+    };
+    // 두 틱 만에 국경을 맡은 야전군이 다시 있다.
+    let armies = seat.opponent().staff().observed().0;
+    assert!(armies.iter().any(|a| a.field && a.running), "{armies:?}");
+    sent += seats.run(&mut room, 58);
+    let last = room.state().hash();
+    room.shutdown().unwrap();
+
+    let records = read_log(&dir.path().join(LOG_FILE)).unwrap().records;
+    let commands = records.iter().filter_map(|r| match r {
+        Record::Commands { commands, .. } => Some(commands),
+        Record::Hash { .. } => None,
+    });
+    let led = commands.flatten().filter(|c| c.faction == faction(CRIMSON));
+    let logged = led.count();
+    assert!(
+        sent > 0 && logged == sent,
+        "낸 명령 {sent}, 기록에 {logged}"
+    );
+    let verified = verify_dir(world, dir.path()).unwrap();
+    assert_eq!((verified.last_tick, verified.final_hash), (120, last));
+}
+
+/// 새 판의 대기실에는 상대가 없고, 고른 것은 남는다. 시작하면 다시 빈 나라를 맡는다.
+#[test]
+fn a_rematch_seats_opponents_anew() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    seats.run(&mut room, 5);
+    room.handle(Event::Command {
+        client: a.id,
+        seq: 1,
+        order: Some(Order::Surrender),
+    });
+    room.tick().unwrap();
+    room.settle();
+    assert_eq!(a.status().phase, Phase::Ended);
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+    room.rematch().unwrap();
+    room.settle();
+    let status = a.status();
+    assert_eq!((status.phase, status.fill), (Phase::Lobby, true));
+    assert!(status.opponents.is_empty());
+    // 이번에는 사람이 둘이다.
+    let mut b = Person::join(&mut room, 2, "crimson");
+    assert_eq!(b.errors(), []);
+    start(&mut room, &a);
+    assert!(a.status().opponents.is_empty());
+    assert_eq!(room.vacant_seats(), []);
+}
+
+/// 진 나라의 상대는 자리를 비우고 다시 앉지 않는다. 그 나라를 상대가 맡았다는 것은 남는다.
+#[test]
+fn a_beaten_opponent_leaves_its_seat() {
+    let mut world = sim::testkit::grid(6, 3, 3, 3);
+    world.scenario = "three".into();
+    let mut room = Room::open(config(world, None)).unwrap();
+    let key = room.world().factions[0].key.clone();
+    let mut a = Person::join(&mut room, 1, &key);
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    seats.run(&mut room, 3);
+    let (_, client, ..) = seats.0[0];
+    room.handle(Event::Command {
+        client,
+        seq: 999,
+        order: Some(Order::Surrender),
+    });
+    seats.run(&mut room, 1);
+    assert_eq!(room.vacant_seats(), []);
+    let status = a.status();
+    assert_eq!(status.opponents, [faction(2), faction(3)]);
+    assert_eq!(status.defeats.len(), 1);
+    assert!(seats.0[0].2.try_recv().is_err() || seats.0[0].2.is_closed());
+    assert!(seats.run(&mut room, 3) > 0 || seats.0.len() == 2);
+    assert_eq!(seats.0.len(), 2, "다시 앉지 않는다");
+}
+
+/// 진짜 루프: 상대는 제 스레드에서 돌고, 사람이 나가면 판이 멈추고, 핸들이 사라지면 방도 끝난다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opponents_run_beside_the_room_and_end_with_it() {
+    let mut settings = config(world("sample"), None);
+    settings.policies = vec![Policy::Defend; 2];
+    let room = Room::open(settings).unwrap();
+    let start = room.state().divisions.clone();
+    let (handle, task) = room_loop::spawn(room, std::future::pending());
+    let (event, mut queue) = join(1, "azure");
+    assert!(handle.send(event).await);
+    let client = ClientId(1);
+    assert!(handle.send(Event::Start { client }).await);
+    let mut ticks = 0;
+    while ticks < 40 {
+        if let Outgoing::Delta(_) = queue.recv().await.unwrap() {
+            ticks += 1;
+        }
+    }
+    assert!(handle.send(Event::Leave { client }).await);
+    while queue.recv().await.is_some() {}
+    drop(handle);
+    let (room, result) = task.await.unwrap();
+    result.unwrap();
+    assert!(!room.is_running());
+    let moved = |d: &&sim::Division| {
+        let before = start.iter().find(|s| s.id == d.id);
+        d.faction == faction(CRIMSON) && before.is_some_and(|s| s.location != d.location)
+    };
+    assert!(room.state().divisions.iter().any(|d| moved(&d)));
+}

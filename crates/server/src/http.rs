@@ -115,11 +115,14 @@ pub struct FactionInfo {
     pub key: String,
     /// 진영의 이름.
     pub name: String,
-    /// 살아 있는 연결이 잡고 있는가.
+    /// 들어갈 수 없는가: 살아 있는 연결이 잡고 있거나 상대가 맡았다.
     pub taken: bool,
     /// 잡고 있는 참가자의 이름. 비어 있으면 JSON에 싣지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<String>,
+    /// 상대가 맡았는가. 아니면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opponent: bool,
 }
 
 async fn match_info(
@@ -140,8 +143,9 @@ async fn match_info(
             .map(|slot| FactionInfo {
                 key: slot.key,
                 name: slot.name,
-                taken: slot.player.is_some(),
+                taken: slot.player.is_some() || slot.opponent,
                 player: slot.player,
+                opponent: slot.opponent,
             })
             .collect(),
     };

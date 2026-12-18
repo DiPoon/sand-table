@@ -4,7 +4,8 @@
 //! 이 파일의 함수는 디스크를 기다린다(쓰기, `fsync`). 방의 루프는 이것들을
 //! `tokio::task::block_in_place` 안에서 부른다. 이유는 `room_loop` 모듈의 주석에 있다.
 
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
@@ -21,6 +22,9 @@ const KEEP_SNAPSHOTS: usize = 3;
 
 /// 판의 이름을 적어 두는 파일.
 const KEY_FILE: &str = "match.key";
+
+/// 상대가 맡은 진영의 키를 한 줄에 하나씩 적어 두는 파일.
+const OPPONENTS_FILE: &str = "opponents";
 
 /// 방을 열지 못한 이유.
 #[derive(Debug, thiserror::Error)]
@@ -244,6 +248,26 @@ impl Storage {
         }
         std::fs::write(&path, &fresh).map_err(io(&path))?;
         Ok(fresh)
+    }
+
+    /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전에 부른다: 서버를 껐다 켰을 때 사람의 나라와
+    /// 가리는 데 쓴다. 판의 상태와 리플레이에는 쓰지 않는다.
+    pub fn save_opponents(&self, keys: &[&str]) -> Result<(), PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
+        let mut file = File::create(&path).map_err(io(&path))?;
+        file.write_all(lines.as_bytes()).map_err(io(&path))?;
+        file.sync_all().map_err(io(&path))
+    }
+
+    /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.
+    pub fn opponents(&self) -> Result<Vec<String>, PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        if !exists(&path)? {
+            return Ok(Vec::new());
+        }
+        let lines = std::fs::read_to_string(&path).map_err(io(&path))?;
+        Ok(lines.lines().map(str::to_owned).collect())
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

@@ -294,11 +294,14 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
         name: name.into(),
         taken: player.is_some(),
         player: player.map(Into::into),
+        opponent: false,
     }
 }
 
 fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
     RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: sample_world(),
         seed: 42,
