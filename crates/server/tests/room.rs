@@ -318,6 +318,29 @@ fn crowded(dir: &Path) -> (Room, World) {
     (room, world)
 }
 
+/// 거부될 명령을 쏟아부어 서버에 검사만 시키지 못한다. 한 틱에 512개를 넘으면 검사하지 않고 거부하고, 틱이 지나면
+/// 다시 센다. 다른 진영의 몫과는 따로다.
+#[test]
+fn refused_commands_count_towards_a_limit_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, _) = crowded(dir.path());
+    let mut a = join(&mut room, 1, "f1", "", 100_000);
+    let mut b = join(&mut room, 2, "f2", "", 100_000);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    let nothing = Order::CancelWorks { works: Vec::new() };
+    for n in 0..512 {
+        let refused = send(&mut room, &mut a, nothing.clone());
+        assert!(refused.is_err(), "{n}");
+        assert_ne!(refused, Err(RejectReason::QueueFull), "{n}");
+    }
+    let full = Err(RejectReason::QueueFull);
+    assert_eq!(send(&mut room, &mut a, nothing.clone()), full);
+    assert_ne!(send(&mut room, &mut b, nothing.clone()), full);
+    room.tick().unwrap();
+    assert_ne!(send(&mut room, &mut a, nothing), full);
+}
+
 /// 한 틱에 같은 사단에게 내린 이동과 정지는 마지막 것만 남는다. 그래서 멈춘 채 모든 사단의 길을
 /// 수십 번 고쳐도 거부되지 않고, 사단 수만큼만 쌓인다. 나머지 명령의 상한은 그대로다.
 #[test]

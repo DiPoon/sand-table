@@ -7,7 +7,6 @@
 //! **시설의 진행량은 일이 아니라 칸과 변에 남는다.** 그래서 취소하거나 빼앗겨도 사라지지 않고,
 //! 다시 짓거나 새 주인이 이어 짓는다. 창설과 철거의 진행량은 일에 딸려 있어 함께 사라진다.
 
-use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
@@ -19,6 +18,13 @@ use crate::world::{BuildRules, EconomyRules, World};
 /// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 한 틱에 훑는 일의 수를 묶어 두는
 /// 한도다.
 pub const MAX_WORKS: usize = 200;
+
+/// 짓거나 철거하는 명령 하나에 적는 칸(철도는 변)의 최대 수. 이보다 많이 벌일 수는 없으므로 더 적을 까닭이 없다.
+pub const MAX_SITES: usize = MAX_WORKS;
+
+/// 한 진영이 한 틱에 짓고 만들고 철거하는 명령들에 적는 곳의 합. 거부된 명령의 것도 센다. 적힌 곳마다 걸린 일을
+/// 훑으므로, 이것이 없으면 한도 안의 명령으로도 틱이 수십 ms 늘어난다.
+pub const MAX_SITES_A_TICK: usize = 1000;
 
 /// 명령 하나로 만드는 사단의 최대 수.
 pub const MAX_RAISED_AT_ONCE: u8 = 20;
@@ -385,6 +391,15 @@ fn recruit(
     }
 }
 
+/// 이 명령에 적힌, 하나하나 찾아봐야 하는 곳의 수.
+pub(crate) fn sites(order: &Order) -> usize {
+    match order {
+        Order::Build { provinces, .. } | Order::Demolish { provinces, .. } => provinces.len(),
+        Order::BuildRail { route, .. } | Order::DemolishRail { route } => route.len(),
+        _ => 1,
+    }
+}
+
 /// 짓고 만들고 철거하는 명령을 검증하고, 적용한 뒤의 일을 돌려준다. 상태는 바꾸지 않는다.
 ///
 /// `books`는 먼저 접수한 명령까지 적용한 진영의 장부다. 먼저 접수한 것이 없으면 지금 것이다.
@@ -451,7 +466,7 @@ pub(crate) fn check(
         Order::Demolish {
             facility,
             provinces,
-        } => demolish(world, state, faction, &mut next, *facility, provinces)?,
+        } => demolish(state, faction, &mut next, *facility, provinces)?,
         Order::DemolishRail { route } => {
             demolish_rail(world, state, faction, &mut next, route)?;
         }
@@ -530,11 +545,10 @@ fn build(
         Build::Factory => &rules.factory_build.cost,
         Build::Hub => &rules.hub_build.cost,
     };
-    // 같은 칸을 한없이 되풀이해 적어 서버에 헛일을 시키지 못한다.
-    if provinces.len() > world.provinces.len() {
+    // 같은 칸을 두 번 적어도 두 번째는 바꾸는 것이 없다. 많이 적어 서버에 헛일을 시키지는 못한다.
+    if provinces.len() > MAX_SITES || level == 0 {
         return Err(Reject::Malformed);
     }
-    let mut seen = BTreeSet::new();
     // 그 사이에 빼앗긴 칸은 건너뛴다. 남는 칸이 없으면 거부한다.
     let ours = |p: &&ProvinceId| {
         let province = state.provinces.get(p.index());
@@ -548,7 +562,7 @@ fn build(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
-    for &at in sites.filter(|&&p| seen.insert(p)) {
+    for &at in sites {
         let job = match facility {
             Build::Factory => Job::Factory { at, level },
             Build::Hub => Job::Hub { at, level },
@@ -570,7 +584,7 @@ fn build_rail(
         let province = state.provinces.get(p.index());
         province.is_some_and(|s| s.controller == Some(faction))
     };
-    if route.len() > world.provinces.len() {
+    if route.len() > MAX_SITES + 1 || level == 0 {
         return Err(Reject::Malformed);
     }
     if route.len() < 2 || !route.iter().all(ours) {
@@ -586,26 +600,21 @@ fn build_rail(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
-    let mut seen = BTreeSet::new();
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-        if !seen.insert((a, b)) {
-            continue;
-        }
         any |= raise_goal(state, next, Job::Rail { a, b, level }, level)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
 }
 
 fn demolish(
-    world: &World,
     state: &State,
     faction: FactionId,
     next: &mut FactionState,
     facility: Build,
     provinces: &[ProvinceId],
 ) -> Result<(), Reject> {
-    if provinces.len() > world.provinces.len() {
+    if provinces.len() > MAX_SITES {
         return Err(Reject::Malformed);
     }
     let structure = match facility {
@@ -613,8 +622,7 @@ fn demolish(
         Build::Hub => Structure::Hub,
     };
     let mut any = false;
-    let mut seen = BTreeSet::new();
-    for &at in provinces.iter().filter(|&&p| seen.insert(p)) {
+    for &at in provinces {
         let ours = state.provinces.get(at.index());
         if ours.is_some_and(|p| p.controller == Some(faction)) {
             any |= raze(state, next, structure(at))?;
@@ -630,7 +638,7 @@ fn demolish_rail(
     next: &mut FactionState,
     route: &[ProvinceId],
 ) -> Result<(), Reject> {
-    if route.len() > world.provinces.len() {
+    if route.len() > MAX_SITES + 1 {
         return Err(Reject::Malformed);
     }
     let ours = |p: &ProvinceId| {
@@ -647,12 +655,9 @@ fn demolish_rail(
         return Err(Reject::InvalidRoute);
     }
     let mut any = false;
-    let mut seen = BTreeSet::new();
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-        if seen.insert((a, b)) {
-            any |= raze(state, next, Structure::Rail(a, b))?;
-        }
+        any |= raze(state, next, Structure::Rail(a, b))?;
     }
     any.then_some(()).ok_or(Reject::InvalidSite)
 }

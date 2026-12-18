@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, side};
 use sim::testkit::{add_army, add_division, add_rail, grid, idle_factories, order_to};
 use sim::{
-    ArmyId, Build, Command, DefeatCause, Job, Order, PRODUCT, RejectReason, SplitMix64, State,
-    Structure, UnitTypeId, WorkId, World,
+    ArmyId, Build, Command, DefeatCause, Job, Order, PRODUCT, ProvinceId, RejectReason, SplitMix64,
+    State, Structure, UnitTypeId, WorkId, World,
 };
 
 /// 칸 0의 허브에 재고가 가득한 한 줄. 다른 칸에는 저마다 500씩 있다.
@@ -353,7 +353,7 @@ fn construction_orders_are_checked() {
         (factory(99, 1), RejectReason::InvalidSite),
         (build(Build::Factory, &[], 1), RejectReason::InvalidSite),
         (factory(0, 11), RejectReason::MaxLevel),
-        (factory(0, 0), RejectReason::MaxLevel),
+        (factory(0, 0), RejectReason::Malformed),
         (factory(1, 10), RejectReason::MaxLevel),
         (build(Build::Hub, &[0], 5), RejectReason::MaxLevel),
         (rail(&[0], 1), RejectReason::InvalidSite),
@@ -367,12 +367,12 @@ fn construction_orders_are_checked() {
         (demolish_rail(&[0, 1]), RejectReason::InvalidSite),
         (demolish_rail(&[2, 3]), RejectReason::InvalidSite),
         (demolish_rail(&[0, 2]), RejectReason::InvalidRoute),
-        (demolish(Build::Hub, &[0; 6]), RejectReason::Malformed),
+        (demolish(Build::Hub, &[0; 201]), RejectReason::Malformed),
         (pause(1, true), RejectReason::UnknownWork),
         (cancel(1), RejectReason::UnknownWork),
         // 같은 칸을 한없이 되풀이해 적은 것. 서버가 헛일을 하지 않는다.
-        (build(Build::Hub, &[0; 6], 5), RejectReason::Malformed),
-        (rail(&[0, 1, 0, 1, 0, 1], 1), RejectReason::Malformed),
+        (build(Build::Hub, &[0; 201], 5), RejectReason::Malformed),
+        (rail(&[0, 1].repeat(101), 1), RejectReason::Malformed),
         (
             Order::CancelWorks {
                 works: vec![WorkId(1); 201],
@@ -849,4 +849,48 @@ fn random_economies_hold_together() {
     ];
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
     assert_eq!(ends, expected);
+}
+
+/// 한 틱에 적을 수 있는 곳의 합에 한도가 있다. 거부된 명령의 것도 세고, 틱이 지나면 다시 센다.
+#[test]
+fn the_sites_of_a_tick_are_limited_refused_or_not() {
+    let mut g = Game::new(grid(60, 10, 2, 1));
+    let ours = (0..600).filter(|p| p % 60 < 30).map(ProvinceId::from_index);
+    let sites: Vec<_> = ours.clone().take(200).collect();
+    let build = |facility, level| Command {
+        faction: side(0),
+        order: Order::Build {
+            facility,
+            provinces: sites.clone(),
+            level,
+        },
+    };
+    let mut planned = sim::Planned::default();
+    let mut plan = |order: &Command| g.engine.plan(&g.state, order, &mut planned);
+    assert_eq!(plan(&build(Build::Factory, 1)), Ok(()));
+    // 200개를 벌였으므로 다른 것은 더 시작하지 못한다. 그래도 적은 만큼은 센다.
+    for _ in 0..4 {
+        assert_eq!(plan(&build(Build::Hub, 3)), Err(RejectReason::WorksFull));
+    }
+    assert_eq!(
+        plan(&build(Build::Factory, 2)),
+        Err(RejectReason::QueueFull)
+    );
+    let mut planned = sim::Planned::default();
+    let next = g
+        .engine
+        .plan(&g.state, &build(Build::Factory, 2), &mut planned);
+    assert_eq!(next, Ok(()));
+    // 하나에 적는 수와 레벨 0도 막는다.
+    let mut many = sites.clone();
+    many.extend(ours.skip(200).take(1));
+    for (provinces, level) in [(many, 1), (sites.clone(), 0)] {
+        let facility = Build::Factory;
+        let order = Order::Build {
+            facility,
+            provinces,
+            level,
+        };
+        assert_eq!(give(&mut g, 0, &[order]), [RejectReason::Malformed]);
+    }
 }

@@ -164,25 +164,50 @@ fn mass_works(c: &mut Criterion) {
     });
 }
 
-/// 한 나라가 한 틱의 한도(방이 받아 두는 256개) 안에서 낼 수 있는 가장 나쁜 명령 묶음들. 보내기와 일이 한도까지
-/// 걸린 판에서, 접수([`Engine::plan`])와 틱을 저마다 잰다. 둘 다 1ms 안이어야 한다: 막을 것은 명령의 수이고, 명령
-/// 하나의 비용은 적힌 길이에만 비례한다.
+/// 200칸을 적은 짓기를 한도까지. 목표 레벨은 번갈아 둘이다.
+fn build_all(facility: Build, least: u8, ours: &impl Fn(usize) -> ProvinceId) -> Vec<Order> {
+    let one = |n: u8| Order::Build {
+        facility,
+        provinces: (0..200).map(ours).collect(),
+        level: least + 1 + n % 2,
+    };
+    (0..=255).map(one).collect()
+}
+
+/// 한 나라가 한 틱의 한도(방이 받아 두는 256개, 거부된 것까지 512개) 안에서 낼 수 있는 가장 나쁜 명령 묶음을, 명령의
+/// 종류마다 하나씩. 보내기와 일이 한도까지 걸린 판에서 접수([`Engine::plan`])와 틱을 저마다 잰다. 모두 1ms 안이어야
+/// 한다: 막을 것은 명령의 수이고, 명령 하나의 비용은 적힌 길이에만 비례한다.
 fn floods(c: &mut Criterion) {
     const MOST: u32 = 256;
-    let mut world = grid(40, 25, 2, 150);
+    let mut world = grid(80, 65, 2, 300);
     world.initial_stock = 1000;
-    world.provinces[0].hub = 1;
+    for p in &mut world.provinces {
+        p.hub = 1; // 칸마다 이미 있는 것
+    }
+    // 유럽처럼 나라 열이 군단을 아홉씩 가진 만큼.
+    for n in 0..90 {
+        sim::testkit::add_army(&mut world, usize::from(n >= 9), &format!("{n}"));
+    }
+    world.commanders.push(sim::Commander {
+        key: "c".into(),
+        name: "C".into(),
+        attack_bonus: 0,
+        defense_bonus: 0,
+    });
     let (most, works) = (world.rules.economy.max_sends, 200_u32);
+    let all = u32::try_from(most).expect("작은 수");
     let us = FactionId::from_index(0);
-    let ours = |p: usize| ProvinceId::from_index(p / 20 * 40 + p % 20);
+    // 왼쪽 절반이 우리 땅이다.
+    let ours = |p: usize| ProvinceId::from_index(p / 40 * 80 + p % 40);
     // 왼쪽 절반을 뱀처럼 훑는, 한도까지 긴 길.
-    let long = |nth: usize| -> Vec<ProvinceId> {
-        let snake = (0..500).map(|p| match p / 20 % 2 {
+    let way = |nth: usize, cells: usize| -> Vec<ProvinceId> {
+        let snake = (0..1000).map(|p| match p / 40 % 2 {
             0 => ours(p),
-            _ => ours(p / 20 * 20 + 19 - p % 20),
+            _ => ours(p / 40 * 40 + 39 - p % 40),
         });
-        snake.skip(nth % 300).take(128).collect()
+        snake.skip(nth % 600).take(cells).collect()
     };
+    let long = |nth: usize| way(nth, 128);
     let send = |nth: u32| Order::Send {
         path: long(usize::try_from(nth).expect("작은 수")),
         amount: PRODUCT,
@@ -200,7 +225,7 @@ fn floods(c: &mut Criterion) {
         level: 5,
     };
     begin(&mut engine, &mut busy, vec![build]);
-    begin(&mut engine, &mut busy, (0..500).map(send).collect());
+    begin(&mut engine, &mut busy, (0..all).map(send).collect());
     assert_eq!(busy.sends[0].list.len(), most);
     assert_eq!(busy.factions[0].works.len(), 200);
 
@@ -212,7 +237,7 @@ fn floods(c: &mut Criterion) {
     let sends = |ids: Vec<u32>| ids.into_iter().map(sim::SendId).collect::<Vec<_>>();
     let jobs = |ids: Vec<u32>| ids.into_iter().map(sim::WorkId).collect::<Vec<_>>();
     let cancel = |n: u32| Order::CancelSends {
-        sends: sends(among(n, 500)),
+        sends: sends(among(n, all)),
     };
     let pause = |n: u32| Order::PauseWorks {
         works: jobs(among(n % works + 1, 200)),
@@ -235,7 +260,7 @@ fn floods(c: &mut Criterion) {
             "cancel-unknown",
             (0..MOST)
                 .map(|_| Order::CancelSends {
-                    sends: sends((1_000_000..1_000_500).collect()),
+                    sends: sends((1_000_000..1_000_000 + all).collect()),
                 })
                 .collect(),
         ),
@@ -243,7 +268,7 @@ fn floods(c: &mut Criterion) {
             "cancel-the-same",
             (0..MOST)
                 .map(|_| Order::CancelSends {
-                    sends: sends(vec![499; 500]),
+                    sends: sends(vec![499; most]),
                 })
                 .collect(),
         ),
@@ -253,6 +278,80 @@ fn floods(c: &mut Criterion) {
             (0..MOST)
                 .map(|n| Order::CancelWorks {
                     works: jobs(among(n + 1, 200)),
+                })
+                .collect(),
+        ),
+        (
+            "assign",
+            (0..MOST)
+                .map(|n| Order::Assign {
+                    divisions: (1..=300).map(sim::DivisionId).collect(),
+                    to: sim::Membership::Corps(sim::ArmyId(n % 9 + 1)),
+                })
+                .collect(),
+        ),
+        (
+            "commander",
+            (0..MOST)
+                .map(|n| Order::SetCommander {
+                    army: sim::ArmyId(n % 9 + 1),
+                    commander: Some(sim::CommanderId::from_index(0)),
+                })
+                .collect(),
+        ),
+        // 이미 허브가 있는 칸들에 지을 곳 하나를 섞는다.
+        ("build-hubs", build_all(Build::Hub, 1, &ours)),
+        // 벌인 일 200개의 목표를 번갈아 바꾼다.
+        ("build-goals", build_all(Build::Factory, 0, &ours)),
+        (
+            "build-refused",
+            (0..2 * MOST)
+                .map(|_| Order::Build {
+                    facility: Build::Hub,
+                    provinces: (0..200).map(ours).collect(),
+                    level: 1, // 이미 그 레벨이다
+                })
+                .collect(),
+        ),
+        (
+            "build-level-0",
+            (0..2 * MOST)
+                .map(|_| Order::Build {
+                    facility: Build::Factory,
+                    provinces: (0..2600).map(ours).collect(),
+                    level: 0,
+                })
+                .collect(),
+        ),
+        (
+            "build-rail",
+            (0..MOST)
+                .map(|n| Order::BuildRail {
+                    route: way(usize::try_from(n).expect("작은 수"), 201),
+                    level: 1 + u8::from(n.is_multiple_of(2)),
+                })
+                .collect(),
+        ),
+        (
+            "raise",
+            (0..2 * MOST)
+                .map(|n| Order::Raise {
+                    at: ours(usize::try_from(n).expect("작은 수")),
+                    unit_type: sim::UnitTypeId(0),
+                    army: None,
+                    count: 20, // 벌인 일이 이미 한도다
+                })
+                .collect(),
+        ),
+        (
+            "demolish",
+            (0..MOST)
+                .map(|n| match n.is_multiple_of(2) {
+                    true => Order::Demolish {
+                        facility: Build::Hub,
+                        provinces: (0..200).map(ours).collect(),
+                    },
+                    false => Order::DemolishRail { route: way(0, 201) },
                 })
                 .collect(),
         ),
@@ -267,11 +366,16 @@ fn floods(c: &mut Criterion) {
                 }
             });
         });
+        // 틱에는 접수한 것만 온다.
+        let mut planned = sim::Planned::default();
+        let mut accepted = commands.clone();
+        accepted.retain(|c| engine.plan(&busy, c, &mut planned).is_ok());
+        accepted.truncate(usize::try_from(MOST).expect("작은 수"));
         c.bench_function(&format!("flood/{name}/tick"), |b| {
             b.iter_batched(
                 || busy.clone(),
                 |mut state| {
-                    engine.step(&mut state, &commands);
+                    engine.step(&mut state, &accepted);
                     state
                 },
                 criterion::BatchSize::SmallInput,
@@ -280,7 +384,7 @@ fn floods(c: &mut Criterion) {
     }
 }
 
-/// 보내기가 한도까지 걸린 판: 1천 칸, 진영 둘, 진영마다 긴 길의 보내기 500개(`max_sends`). 모두
+/// 보내기가 한도까지 걸린 판: 1천 칸, 진영 둘, 진영마다 긴 길의 보내기 1,000개(`max_sends`). 모두
 /// 멈추지 않고 옮긴다.
 fn mass_sends(c: &mut Criterion) {
     let mut world = grid(40, 25, 2, 150);

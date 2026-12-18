@@ -11,35 +11,49 @@ use crate::id::{ArmyId, DivisionId, FactionId};
 use crate::state::{Army, Division, State};
 use crate::world::World;
 
-/// 편성 명령([`Order::organizes`])을 검증하고, 적용한 뒤의 군단 목록을 돌려준다. `pending`은 같은
-/// 진영이 이 틱에 먼저 접수한 명령이다. 사단의 소속은 [`apply`]가 바꾼다.
-pub(crate) fn check<'a>(
+/// 한 진영이 한 틱에 소속을 바꾸는 명령들에 적는 사단의 합. 거부된 명령의 것도 센다. 사단마다 찾아봐야 하므로, 모든
+/// 사단을 적은 명령을 한도까지 되풀이해 틱을 늘리지 못하게 한다.
+pub const MAX_NAMED_A_TICK: usize = 10_000;
+
+/// 편성 명령([`Order::organizes`])을 검증한다. 아무것도 바꾸지 않는다. `armies`는 같은 진영이 이 틱에 먼저
+/// 접수한 것까지 적용한 군단들이다([`enact`]). 먼저 접수한 것이 없으면 지금 상태의 것이다.
+///
+/// 군단은 지금 상태에 있는 것만 가리킬 수 있다: 같은 틱에 먼저 접수한 명령이 만들 군단은 아직 번호를 알린 적이 없다.
+pub(crate) fn check(
     world: &World,
     state: &State,
+    armies: &[Army],
     faction: FactionId,
-    order: &'a Order,
-    pending: impl Iterator<Item = &'a Order>,
-) -> Result<Vec<Army>, Reject> {
-    if let Order::Assign { divisions, .. } = order {
-        // 진영의 사단이 지금까지 받은 가장 큰 번호보다 길면 같은 사단을 되풀이해 적은 것이다.
-        let raised = state.factions[faction.index()].total_raised();
-        let DivisionId(most) = Division::raised_id(world, faction, raised);
-        if divisions.len() > usize::try_from(most).expect("u32는 usize에 들어간다") {
-            return Err(Reject::Malformed);
+    order: &Order,
+) -> Result<(), Reject> {
+    match order {
+        Order::Assign { divisions, to } => {
+            // 진영의 사단이 지금까지 받은 가장 큰 번호보다 길면 같은 사단을 되풀이해 적은 것이다.
+            let raised = state.factions[faction.index()].total_raised();
+            let DivisionId(most) = Division::raised_id(world, faction, raised);
+            if divisions.len() > usize::try_from(most).expect("u32는 usize에 들어간다") {
+                return Err(Reject::Malformed);
+            }
+            let ours = |&id: &DivisionId| owned(state, id, faction).is_some();
+            if !divisions.iter().any(ours) {
+                return Err(Reject::NotYourDivision);
+            }
+            match to {
+                Membership::Independent => Ok(()),
+                Membership::New => vacancy(world, armies, faction)
+                    .map(|_| ())
+                    .ok_or(Reject::CorpsFull),
+                Membership::Corps(id) => own(&state.armies, *id, faction).map(|_| ()),
+            }
         }
-        if !divisions
-            .iter()
-            .any(|&id| owned(state, id, faction).is_some())
-        {
-            return Err(Reject::NotYourDivision);
+        Order::SetCommander { army, commander } => {
+            own(&state.armies, *army, faction)?;
+            let known = commander.is_none_or(|c| c.index() < world.commanders.len());
+            known.then_some(()).ok_or(Reject::UnknownCommander)
         }
+        // 나머지 명령은 여기로 오지 않는다(`Order::organizes`).
+        _ => Err(Reject::Malformed),
     }
-    let mut armies = state.armies.clone();
-    for earlier in pending.filter(|o| o.organizes()) {
-        register(world, &mut armies, &state.armies, faction, earlier)?;
-    }
-    register(world, &mut armies, &state.armies, faction, order)?;
-    Ok(armies)
 }
 
 /// 진영이 가진, 살아 있는 사단의 칸 번호.
@@ -61,69 +75,63 @@ pub(crate) fn own(armies: &[Army], id: ArmyId, faction: FactionId) -> Result<usi
         .ok_or(Reject::NotYourArmy)
 }
 
-/// 명령 하나를 군단 목록에 적용한다. `now`는 지금 상태의 군단들이다: 같은 틱에 먼저 접수한 명령이
-/// 만들 군단은 아직 번호를 알린 적이 없으므로 가리킬 수 없다.
-fn register(
+/// [`check`]를 통과한 명령을 군단 목록에 적용한다. 새 군단을 만들었으면 그 번호를 돌려준다. 사단의 소속은
+/// [`apply`]가 바꾼다.
+pub(crate) fn enact(
     world: &World,
     armies: &mut Vec<Army>,
-    now: &[Army],
     faction: FactionId,
     order: &Order,
-) -> Result<(), Reject> {
+) -> Option<ArmyId> {
     match order {
-        Order::Assign { to, .. } => match to {
-            Membership::Independent => {}
-            Membership::New => found(world, armies, faction).ok_or(Reject::CorpsFull)?,
-            Membership::Corps(id) => {
-                own(now, *id, faction)?;
-            }
-        },
-        Order::SetCommander { army, commander } => {
-            let index = own(now, *army, faction)?;
+        Order::Assign {
+            to: Membership::New,
+            ..
+        } => found(world, armies, faction),
+        &Order::SetCommander { army, commander } => {
             if let Some(c) = commander {
-                if c.index() >= world.commanders.len() {
-                    return Err(Reject::UnknownCommander);
-                }
                 // 군단장 한 사람은 한 군단에만 앉는다.
                 for other in armies.iter_mut().filter(|a| a.faction == faction) {
-                    other.commander = other.commander.filter(|now| now != c);
+                    other.commander = other.commander.filter(|&now| now != c);
                 }
             }
-            armies[index].commander = *commander;
+            let army = army.index().and_then(|index| armies.get_mut(index));
+            if let Some(army) = army {
+                army.commander = commander;
+            }
+            None
         }
-        // 나머지 명령은 여기로 오지 않는다(`Order::organizes`).
-        _ => return Err(Reject::Malformed),
+        _ => None,
     }
-    Ok(())
 }
 
-/// 진영의 군단 가운데 아직 쓰지 않은 첫 자리에 새 군단을 만든다. 자리가 없으면 `None`이다.
-fn found(world: &World, armies: &mut Vec<Army>, faction: FactionId) -> Option<()> {
-    // 시나리오가 준 군단도 진영의 군단 수에 든다.
+/// 진영의 군단 가운데 아직 쓰지 않은 첫 자리: 진영 안의 차례와 칸 번호. 시나리오가 준 군단도 진영의 군단 수에 든다.
+fn vacancy(world: &World, armies: &[Army], faction: FactionId) -> Option<(usize, usize)> {
     let given = world.armies.iter().filter(|a| a.faction == faction).count();
-    let (nth, index) = (0..Army::MAX_CORPS.saturating_sub(given))
-        .map(|nth| (nth, Army::slot(world, faction, nth)))
-        .find(|&(_, index)| armies.get(index).is_none_or(|a| a.vacant))?;
+    (0..Army::MAX_CORPS.saturating_sub(given))
+        .map(|nth| (given + nth + 1, Army::slot(world, faction, nth)))
+        .find(|&(_, index)| armies.get(index).is_none_or(|a| a.vacant))
+}
+
+/// 빈 첫 자리에 새 군단을 만든다. 자리가 없으면 `None`이다.
+fn found(world: &World, armies: &mut Vec<Army>, faction: FactionId) -> Option<ArmyId> {
+    let (nth, index) = vacancy(world, armies, faction)?;
     while armies.len() <= index {
         armies.push(Army::empty_slot(world, armies.len()));
     }
     armies[index].vacant = false;
-    armies[index].name = format!("{} Corps", ordinal(given + nth + 1));
-    Some(())
+    armies[index].name = format!("{} Corps", ordinal(nth));
+    Some(armies[index].id)
 }
 
 /// [`check`]를 통과한 명령을 상태에 적용한다. 사단이 하던 이동과 전투는 그대로다.
-pub(crate) fn apply(state: &mut State, armies: Vec<Army>, faction: FactionId, order: &Order) {
+pub(crate) fn apply(world: &World, state: &mut State, faction: FactionId, order: &Order) {
+    let founded = enact(world, &mut state.armies, faction, order);
     if let Order::Assign { divisions, to } = order {
         let corps = match to {
             Membership::Independent => None,
             Membership::Corps(id) => Some(*id),
-            // 방금 만든 군단: 전에는 없거나 빈 자리였다.
-            Membership::New => armies
-                .iter()
-                .enumerate()
-                .find(|(i, a)| !a.vacant && state.armies.get(*i).is_none_or(|old| old.vacant))
-                .map(|(_, a)| a.id),
+            Membership::New => founded,
         };
         for &id in divisions {
             if let Some(index) = owned(state, id, faction) {
@@ -131,7 +139,6 @@ pub(crate) fn apply(state: &mut State, armies: Vec<Army>, faction: FactionId, or
             }
         }
     }
-    state.armies = armies;
 }
 
 /// 영어 서수: 1st, 2nd, 3rd, 4th, 11th, 21st. 사단과 군단의 이름에 쓴다.

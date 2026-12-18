@@ -32,12 +32,18 @@ pub struct Engine {
     roads: Roads,
 }
 
-/// 한 진영이 이 틱에 먼저 접수한 짓기와 보내기를 적용한 것. 접수하는 쪽이 틱마다 비워 두고
+/// 한 진영이 이 틱에 먼저 접수한 짓기와 보내기와 편성을 적용한 것. 접수하는 쪽이 틱마다 비워 두고
 /// [`Engine::plan`]에 넘긴다.
 #[derive(Debug, Clone, Default)]
 pub struct Planned {
     /// 짓고 만드는 명령까지 적용한 장부. 없으면 지금 것이다.
     books: Option<FactionState>,
+    /// 짓고 만들고 철거하는 명령들에 적힌 곳의 합. 거부된 것도 센다([`works::MAX_SITES_A_TICK`]).
+    sites: usize,
+    /// 소속을 바꾸는 명령들에 적힌 사단의 합. 거부된 것도 센다([`corps::MAX_NAMED_A_TICK`]).
+    named: usize,
+    /// 편성 명령까지 적용한 군단들. 없으면 지금 것이다.
+    armies: Option<Vec<Army>>,
     /// 새로 건 보내기의 수.
     sends: usize,
     /// 거두고 남은 보내기의 번호. 거둔 것이 없으면 지금 것이다.
@@ -55,8 +61,8 @@ enum Accepted {
     },
     /// 짓고 만드는 명령을 적용한 뒤의 진영.
     Works(FactionState),
-    /// 편성 명령을 적용한 뒤의 군단들. 사단의 소속은 [`corps::apply`]가 바꾼다.
-    Organization(Vec<Army>),
+    /// 편성 명령. [`corps::apply`]가 그 자리에서 적용한다.
+    Organization,
     /// 새 보내기.
     Send,
     /// 보내기를 거둔다.
@@ -192,34 +198,22 @@ impl Engine {
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
         still_playing(state, command.faction)?;
-        if command.order.plans_works() || command.order.ships() {
-            let mut planned = Planned::default();
-            let economic = |c: &&Command| c.order.plans_works() || c.order.ships();
-            let pending = pending
-                .filter(|c| c.faction == command.faction)
-                .filter(economic);
-            for earlier in pending {
-                self.plan(state, earlier, &mut planned)?;
-            }
-            return self.plan(state, command, &mut planned);
-        }
-        if !command.order.organizes() {
+        if command.order.division().is_some() || matches!(command.order, Order::Surrender) {
             return self.validate(state, command);
         }
-        corps::check(
-            &self.world,
-            state,
-            command.faction,
-            &command.order,
-            pending
-                .filter(|c| c.faction == command.faction)
-                .map(|c| &c.order),
-        )
-        .map(|_| ())
+        let mut planned = Planned::default();
+        for earlier in pending.filter(|c| c.faction == command.faction) {
+            let alone = earlier.order.division().is_some() || earlier.order == Order::Surrender;
+            if !alone {
+                self.plan(state, earlier, &mut planned)?;
+            }
+        }
+        self.plan(state, command, &mut planned)
     }
 
-    /// 짓고 만드는 명령([`Order::plans_works`])과 보내기의 명령([`Order::ships`])을, 같은 진영이 이 틱에
-    /// 먼저 접수한 것까지 적용한 것에 대고 검사한다.
+    /// 짓고 만드는 명령([`Order::plans_works`])과 보내기의 명령([`Order::ships`])과 편성 명령
+    /// ([`Order::organizes`])을, 같은 진영이 이 틱에 먼저 접수한 것까지 적용한 것에 대고 검사한다. 나머지는 지금
+    /// 상태만 본다([`Engine::validate`]).
     ///
     /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘긴다. 통과하면 이 명령까지 적용해 둔다. 그래서 접수할
     /// 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
@@ -246,6 +240,26 @@ impl Engine {
                 }
             }
             return Ok(());
+        }
+        if command.order.organizes() {
+            if let Order::Assign { divisions, .. } = &command.order {
+                planned.named += divisions.len();
+                if planned.named > corps::MAX_NAMED_A_TICK {
+                    return Err(RejectReason::QueueFull);
+                }
+            }
+            let armies = planned.armies.as_ref().unwrap_or(&state.armies);
+            corps::check(&self.world, state, armies, faction, &command.order)?;
+            let armies = planned.armies.get_or_insert_with(|| state.armies.clone());
+            corps::enact(&self.world, armies, faction, &command.order);
+            return Ok(());
+        }
+        if !command.order.plans_works() {
+            return self.validate(state, command);
+        }
+        planned.sites += works::sites(&command.order);
+        if planned.sites > works::MAX_SITES_A_TICK {
+            return Err(RejectReason::QueueFull);
         }
         let books = planned.books.as_ref();
         let books = books.unwrap_or(&state.factions[faction.index()]);
@@ -298,14 +312,8 @@ impl Engine {
                 sends::cancel(&self.world, &mut live, sends)?;
                 Ok(Accepted::CancelSends(live))
             }
-            order => corps::check(
-                &self.world,
-                state,
-                command.faction,
-                order,
-                core::iter::empty(),
-            )
-            .map(Accepted::Organization),
+            order => corps::check(&self.world, state, &state.armies, command.faction, order)
+                .map(|()| Accepted::Organization),
         }
     }
 
@@ -365,8 +373,8 @@ impl Engine {
                     afresh,
                 }) => state.divisions[division].walk(path, afresh),
                 Ok(Accepted::Works(faction)) => state.factions[command.faction.index()] = faction,
-                Ok(Accepted::Organization(armies)) => {
-                    corps::apply(state, armies, command.faction, &command.order);
+                Ok(Accepted::Organization) => {
+                    corps::apply(&self.world, state, command.faction, &command.order);
                 }
                 Ok(Accepted::Send) => {
                     if let Order::Send { path, amount } = &command.order {
