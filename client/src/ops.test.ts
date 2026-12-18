@@ -141,7 +141,7 @@ describe("provinces of a front where nobody stands", () => {
     two.running = false;
     expect(unmanned(store, one)).toEqual(new Set([1, 7]));
     two.running = true;
-    two.queue = [designate(st, control, factories, 1, occupy(1, 7))!];
+    two.queue = [designate(occupy(1, 7))];
     expect(unmanned(store, one)).toEqual(new Set([1, 7]));
   });
 });
