@@ -405,8 +405,8 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
         picked: [...window.sandtable.selected],
       };
     });
-    const drag = async (to: { x: number; y: number }) => {
-      const from = (await card(page, third).boundingBox())!;
+    const drag = async (corps: number, to: { x: number; y: number }) => {
+      const from = (await card(page, corps).boundingBox())!;
       await page.mouse.move(from.x + 20, from.y + 20);
       await page.mouse.down();
       await page.mouse.move(to.x, to.y, { steps: 5 });
@@ -422,9 +422,16 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await row(page, gone).click({ modifiers: ["Control"] });
     expect(await shown()).toEqual({ card: `군단 2 · 사단 ${both.length}`, rows: both, picked: [kept, gone] });
 
-    const bar = (await page.locator(".armybar").boundingBox())!;
+    const out = async (corps: number) => {
+      const bar = (await page.locator(".armybar").boundingBox())!;
+      await drag(corps, { x: bar.x + bar.width - 12, y: bar.y + 12 });
+    };
+    const into = async (corps: number) => {
+      const head = (await page.locator(".field-army").boundingBox())!;
+      await drag(corps, { x: head.x + 20, y: head.y + 20 });
+    };
     await hold();
-    await drag({ x: bar.x + bar.width - 12, y: bar.y + 12 });
+    await out(third);
     expect(await shown()).toEqual({ card: `군단 1 · 사단 ${stays.length}`, rows: stays, picked: [kept] });
     await page.keyboard.press("Control+1");
     expect(await shown()).toMatchObject({ rows: stays.slice(1), picked: [] });
@@ -436,11 +443,19 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await pause(page);
     await settled(page);
 
+    // The last corps takes the list with it, and what was picked there.
+    await row(page, stays[1]).click();
+    await hold();
+    await out(second);
+    expect(await shown()).toEqual({ card: "군단 0 · 사단 0", rows: [], picked: [] });
+    await expect(page.locator(".panel")).toBeHidden();
+    await into(second);
+    await letGo(2);
+
     // Into it again: what is picked stays so.
     await row(page, stays[1]).click();
-    const head = (await page.locator(".field-army").boundingBox())!;
     await hold();
-    await drag({ x: head.x + 20, y: head.y + 20 });
+    await into(third);
     expect(await shown()).toEqual({ card: `군단 2 · 사단 ${both.length - 1}`, rows: both.filter((id) => id !== kept), picked: [stays[1]] });
     await letGo(1);
 

@@ -84,7 +84,7 @@ test("a division on the march, one whose way is blocked, and where they are foun
   });
 
   await test.step("a double click close up finds the one on the march where its counter is", async () => {
-    await advance(page, 4);
+    await advance(page); // it walks for 10 or 15 ticks, as the land is
     expect((await look(walker)).progress).toBeGreaterThan(0);
     await zoom(walker, 1);
     await row(walker).dblclick();
@@ -120,8 +120,8 @@ test("a division on the march, one whose way is blocked, and where they are foun
     await row(waiter).dblclick();
     await waiter.page.waitForFunction(() => window.sandtable.drawn);
     const at = (await found(waiter))!;
-    // It walks on, some 60 pixels a tick.
-    expect(Math.hypot(at.x, at.y)).toBeLessThan(130);
+    // It walks on, 60 to 90 pixels a tick.
+    expect(Math.hypot(at.x, at.y)).toBeLessThan(200);
     expect(at).toMatchObject({ open: true, hit: { division: waiter.id } });
     await pause(page);
   });

@@ -146,7 +146,7 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패를 확인한다. make build를 먼저 하고 8091·8098·8104(샘플 맵), 8092·8094·8097(생성 맵), 8095·8096·8099~8101(lifeline 맵), 8102·8103·8106(대칭 맵) 포트를 비워 둔다
+npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패를 확인한다. make build를 먼저 하고 8091·8098·8104·8111(샘플 맵), 8092·8094·8097(생성 맵), 8095·8096·8099~8101(lifeline 맵), 8102·8103·8106(대칭 맵), 8105(유럽) 포트를 비워 둔다
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방, 예: --in-memory)와 델타 동기화를 대조
 make -C .. client-sync                         # 같은 대조(와 참모의 이어 하기)를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```

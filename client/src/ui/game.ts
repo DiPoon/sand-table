@@ -509,7 +509,7 @@ export class Game {
     const d = this.store.division(id);
     if (!d || !this.centre(d.province, ROOM) || d.progress <= 0) return;
     // On the march its counter is drawn part of the way to the border, which close up can be out of
-    // sight: go where the drawing puts it. One folded into the "+N" has none, and that box is in the middle.
+    // sight: go where the drawing puts it. One folded into the "+N" has none, and that box is near the middle.
     this.draw();
     const at = this.renderer.boxOf(id);
     if (!at) return;
@@ -1319,10 +1319,13 @@ export class Game {
 
   private updatePanel() {
     const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
+    const { listing } = this.panel;
     this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
     // A list shows all that is picked: one that leaves it another way than by
-    // the player's hand, unseen, must not go along with the next move.
-    const gone = [...this.selected].filter((id) => this.panel.listing && !this.panel.lists(id));
+    // the player's hand, unseen, must not go along with the next move. The last
+    // corps or division to leave takes the list itself away.
+    const emptied = listing && !this.panel.listing && this.listed.length > 0 && this.hl.province < 0;
+    const gone = [...this.selected].filter((id) => (this.panel.listing || emptied) && !this.panel.lists(id));
     if (gone.length) {
       for (const id of gone) this.selected.delete(id);
       this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
