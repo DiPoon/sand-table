@@ -210,6 +210,12 @@ export class TopBar {
         if (p.factionId === status?.hostFaction) el("span", "tag", chip, S.host);
         if (p.factionId === store.factionId) chip.classList.add("self");
       }
+      const led = status?.opponents ?? [];
+      if (led.length) {
+        const names = led.map((id) => store.static?.faction(id)?.name).filter((name) => name);
+        const chip = el("span", "player opponents", this.players, S.opponents(led.length));
+        chip.title = S.opponentsHint(names.join(", "));
+      }
     }
 
     this.conn.className = `conn ${conn}`;

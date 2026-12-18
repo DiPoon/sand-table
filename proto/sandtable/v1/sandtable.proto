@@ -16,7 +16,8 @@ message ClientMessage {
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
     Rematch rematch = 6;
-    SetTimeLimit set_time_limit = 8; // 7: opponents (issue #46)
+    SetOpponents set_opponents = 7;
+    SetTimeLimit set_time_limit = 8;
   }
 }
 
@@ -159,6 +160,12 @@ message SetSpeed {
 // Open a new match of the same scenario once this one has ended. Host only.
 // Everybody gets a new Welcome and Snapshot on the same connection.
 message Rematch {}
+
+// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
+// The host, in the lobby.
+message SetOpponents {
+  bool fill = 1;
+}
 
 // How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
 // sides gather is public only in a match with a limit.
@@ -533,7 +540,9 @@ message MatchStatus {
   repeated Player players = 6;
   repeated Defeat defeats = 7; // factions out of the match, public
   MatchResult result = 8; // only once it has ended
-  uint64 time_limit = 11; // the match ends with this tick, 0 = no limit (9, 10: opponents, issue #46)
+  bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
+  repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
+  uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
 }
 
 enum DefeatCause {

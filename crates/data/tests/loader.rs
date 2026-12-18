@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use data::Policy;
 use sim::{FactionId, ProvinceId, River, World};
 
 /// 줄로 놓인 프로빈스 a-b-c-d와 호수 x.
@@ -710,4 +711,29 @@ fn missing_files_name_the_path() {
         .err()
         .unwrap();
     assert!(e.to_string().contains("rules.yaml"), "{e}");
+}
+
+/// 방침은 나라의 번호(키의 사전순)대로 나오고, 적지 않으면 치는 나라다. 세계에는 들어가지 않으므로
+/// 데이터의 해시가 그대로다.
+#[test]
+fn policies_are_beside_the_world() {
+    let dir = temp_dir();
+    for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
+        fs::copy(repo_data().join(file), dir.join(file)).unwrap();
+    }
+    fs::write(dir.join("maps/m.yaml"), BASE_MAP).unwrap();
+    let load = |east: &str| {
+        let written = BASE_SCENARIO.replace("name: East,", &format!("name: East, {east}"));
+        fs::write(dir.join("scenarios/s.yaml"), written).unwrap();
+        data::load_with_policies(&dir, "s")
+    };
+    let (plain, policies) = load("").unwrap();
+    assert_eq!(policies, [Policy::Attack, Policy::Attack]);
+    let (world, policies) = load("policy: defend,").unwrap();
+    assert_eq!(policies, [Policy::Defend, Policy::Attack]);
+    assert_eq!(world, plain);
+    assert_eq!(world.data_hash(), plain.data_hash());
+    let refused = load("policy: hide,").unwrap_err().to_string();
+    assert!(refused.contains("hide"), "{refused}");
+    fs::remove_dir_all(&dir).unwrap();
 }

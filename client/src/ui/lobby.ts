@@ -1,5 +1,6 @@
-// Lobby overlay: who is here, and the start button for the host. One who comes to a match of others
-// that is over finds it too: there the host opens the next one.
+// Lobby overlay: who is here, which nations opponents will lead, how long the match lasts, and the
+// start button for the host. One who comes to a match of others that is over finds it too: there
+// the host opens the next one.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { factionColor } from "../render";
@@ -13,6 +14,8 @@ export interface LobbyActions {
   next(): void;
   /** Pick how long the match is to last, in ticks, 0 for no limit. */
   limit(ticks: number): void;
+  /** Pick whether opponents take the nations that nobody holds at the start. */
+  fill(fill: boolean): void;
 }
 
 /** Ticks of a minute at speed 2, which a match with a limit opens with. */
@@ -22,6 +25,8 @@ const LIMITS = [10 * MINUTE, 20 * MINUTE, 30 * MINUTE, 0];
 export class Lobby {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly filling: HTMLElement;
+  private readonly fill: HTMLInputElement;
   private readonly ended: HTMLElement;
   private readonly limit: HTMLFieldSetElement;
   private readonly choices: HTMLElement;
@@ -38,6 +43,13 @@ export class Lobby {
     el("h2", "", card, S.lobbyHeading);
     this.ended = el("p", "lobby-over", card);
     this.list = el("ul", "lobby-players", card);
+    // Made once: a click on it may span an update.
+    const label = (this.filling = el("label", "lobby-fill", card));
+    label.title = S.fillWithOpponentsHint;
+    this.fill = el("input", "", label);
+    this.fill.type = "checkbox";
+    el("span", "", label, S.fillWithOpponents);
+    this.fill.addEventListener("change", () => actions.fill(this.fill.checked));
     this.limit = el("fieldset", "lobby-limit", card);
     el("legend", "", this.limit, S.limit.title);
     this.choices = el("div", "limit-choices", this.limit);
@@ -74,7 +86,20 @@ export class Lobby {
       if (p.factionId === status.hostFaction) el("span", "tag", li, S.host);
       if (p.factionId === store.factionId) el("span", "tag self", li, S.you);
     }
+    // The host picks again in the lobby of the next match.
+    this.filling.hidden = this.over;
+    if (status.fillWithOpponents && !this.over) {
+      const held = new Set(status.players.map((p) => p.factionId));
+      for (const f of st.factions.filter((f) => !held.has(f.id))) {
+        const li = el("li", "opponent", this.list);
+        swatch(factionColor(f.id), li);
+        el("span", "name", li, f.name || f.key);
+        el("span", "tag", li, S.opponent);
+      }
+    }
     const host = store.isHost;
+    this.fill.checked = status.fillWithOpponents;
+    this.fill.disabled = !host;
     this.showLimit(store, host);
     this.start.hidden = !host;
     this.start.textContent = this.over ? S.openNext : S.start;

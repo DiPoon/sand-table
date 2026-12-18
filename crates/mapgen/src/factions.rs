@@ -53,6 +53,7 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
         .map(|&s| Faction {
             key: String::new(),
             name: String::new(),
+            policy: None,
             center: map.states[s].capital,
             states: Vec::new(),
         })
@@ -80,6 +81,7 @@ pub(crate) fn alone(map: &mut Map) {
     map.factions = vec![Faction {
         key: String::new(),
         name: String::new(),
+        policy: None,
         center: map.states[outermost(map)].capital,
         states: (0..map.states.len()).collect(),
     }];

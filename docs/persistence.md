@@ -8,6 +8,7 @@
 <state-dir>/<match-id>/
 ├── commands.log            # 명령 + 해시. append-only
 ├── match.key               # 클라이언트가 어느 판인지 가르는 이름([protocol.md](protocol.md)의 match_key). 없으면 새로 정한다
+├── opponents               # [상대](opponents.md)가 맡은 진영의 키. 첫 틱 전에 쓰고, 상대가 맡던 나라를 비워 두게 되면 고쳐 쓴다. 리플레이에는 쓰지 않는다
 ├── time-limit              # 이 판의 제한 시간(틱, 0은 없음). 호스트가 고를 때와 새 판을 열 때 적는다. 없으면 시나리오의 것
 └── snapshots/
     └── 000000000720.snap   # 파일 이름 = 틱

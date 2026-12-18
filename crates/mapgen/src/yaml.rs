@@ -7,6 +7,8 @@
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use data::Policy;
+
 use crate::map::{Map, River};
 
 /// 생성기가 쓰는 모든 파일의 첫머리. 이것으로 시작하지 않는 파일은 손으로 쓴 것이라 덮어쓰지
@@ -152,12 +154,13 @@ impl Map {
         }
         out.push_str("\nfactions:\n");
         for (index, f) in self.factions.iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "  - id: {}\n    name: {}\n    provinces:",
-                f.key,
-                quoted(&f.name),
-            );
+            let _ = writeln!(out, "  - id: {}\n    name: {}", f.key, quoted(&f.name),);
+            let policy = match f.policy {
+                None => "",
+                Some(Policy::Attack) => "    policy: attack\n",
+                Some(Policy::Defend) => "    policy: defend\n",
+            };
+            let _ = writeln!(out, "{policy}    provinces:");
             let held: Vec<&str> = self
                 .land_provinces()
                 .filter(|&p| self.faction_of(p) == Some(index))

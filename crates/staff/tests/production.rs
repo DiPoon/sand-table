@@ -291,11 +291,9 @@ fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
 /// 아군 땅을 누른 전선은 국경 전체라, 군단 셋이 저마다 맡으면 네 칸을 셋이 함께 맡는다.
 #[test]
 fn the_front_line_counts_a_province_that_several_fronts_share_once() {
-    let (mut world, a) = rich(2);
+    let (mut world, a) = rich(1);
     let others = ["B", "C"].map(|name| add_army(&mut world, 0, name));
-    for army in others {
-        add_division(&mut world, 0, 3, Some(army));
-    }
+    add_division(&mut world, 0, 3, Some(others[0]));
     let mut game = Match::new(world);
     game.turn_on(&[Line::Front]);
     for army in [a, others[0], others[1]] {
@@ -307,7 +305,7 @@ fn the_front_line_counts_a_province_that_several_fronts_share_once() {
         let posts: BTreeSet<_> = divisions.filter_map(|d| d.post).collect();
         posts
     };
-    // 따로 세면 2 + 3 + 3이다.
+    // 두 사단은 서로 비켜 서 있고, 셋째 군단은 비어 있다. 따로 세면 3 + 3 + 4다.
     let empty = 4 - posts(&mut game).len();
     assert_eq!(empty, 2);
     assert_eq!(game.auto(Line::Front).len(), empty);
@@ -318,7 +316,7 @@ fn the_front_line_counts_a_province_that_several_fronts_share_once() {
     assert_eq!(posts(&mut game).len(), 4);
     assert_eq!(game.progress(Line::Front), Progress::Met);
     let all = game.state.divisions.iter().filter(|d| d.faction == us());
-    assert_eq!(all.count(), 4 + empty);
+    assert_eq!(all.count(), 2 + empty);
 }
 
 /// 겹치지 않는 전선의 칸은 모두 센다.

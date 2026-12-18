@@ -128,6 +128,7 @@ pub(crate) fn complete(map: &mut Map) {
     let second = Faction {
         key: String::new(),
         name: String::new(),
+        policy: first.policy,
         center: twin(first.center),
         states: first.states.iter().map(|&s| states + s).collect(),
     };

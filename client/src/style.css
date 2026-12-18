@@ -820,6 +820,10 @@ input {
   margin-left: auto;
 }
 
+.player.opponents {
+  color: var(--muted);
+}
+
 .player {
   display: flex;
   align-items: center;
@@ -1082,11 +1086,31 @@ button.danger {
   margin-right: auto;
 }
 
+.lobby-players li.opponent {
+  padding: 4px 10px;
+  background: none;
+  color: var(--muted);
+}
+.lobby-players li.opponent .name {
+  margin-right: auto;
+}
+.lobby-fill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.lobby-fill:has(input:disabled) {
+  cursor: default;
+  color: var(--muted);
+}
+
 .lobby-hint {
   margin: 0;
   color: var(--muted);
 }
 
+.lobby-fill[hidden],
 .lobby-limit[hidden] {
   display: none;
 }
@@ -1640,7 +1664,7 @@ canvas.drawing ~ .panel.listing {
 }
 .nations li {
   display: grid;
-  grid-template-columns: 12px 92px 1fr 42px 104px;
+  grid-template-columns: 12px 128px 1fr 42px 104px;
   align-items: center;
   gap: 8px;
   padding: 4px 0;
@@ -1651,9 +1675,14 @@ canvas.drawing ~ .panel.listing {
   font-weight: 700;
 }
 .nations .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.nations .name span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .nations .share,
 .nations .left {

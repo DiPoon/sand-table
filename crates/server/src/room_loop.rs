@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::room::{Event, Info, Room};
+use crate::seat;
 
 /// 방의 받은편지함의 크기. 가득 차면 세션이 자리가 날 때까지 기다린다. 그동안 그 세션은
 /// 클라이언트의 메시지를 더 읽지 않으므로, 너무 빨리 보내는 클라이언트가 방의 메모리를
@@ -68,16 +69,18 @@ pub fn spawn(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> (RoomHandle, JoinHandle<Stopped>) {
     let (inbox, events) = mpsc::channel(INBOX_CAPACITY);
+    let seats = inbox.downgrade();
     let handle = RoomHandle {
         inbox,
         info: room.info(),
     };
-    (handle, tokio::spawn(run(room, events, shutdown)))
+    (handle, tokio::spawn(run(room, events, seats, shutdown)))
 }
 
 async fn run(
     mut room: Room,
     mut events: mpsc::Receiver<Event>,
+    seats: mpsc::WeakSender<Event>,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
     // `select!`이 매번 같은 퓨처를 다시 기다리게 고정(pin)한다.
@@ -85,6 +88,9 @@ async fn run(
     let mut next_tick = Instant::now();
     let mut failure = None;
     loop {
+        // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
+        seat::fill(&mut room, &seats);
+        room.settle();
         let running = room.is_running();
         tokio::select! {
             () = &mut shutdown => break,

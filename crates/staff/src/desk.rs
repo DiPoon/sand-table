@@ -18,6 +18,7 @@ use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
 use crate::placement::{Deployment, Pairs};
+use crate::share::{held_front, overlaps};
 
 /// 지난 뷰까지에서 아는 판과 계획.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,6 +349,10 @@ impl Desk {
 
     /// 가용 병력과 집결 대기를 조직에 적는다. 전멸해도 편성과 명령은 유지한다.
     fn mark_losses(&mut self, map: &Map) {
+        // 집결하다 회복을 기다리던 것은 이 뷰에서 다시 본다.
+        for army in self.armies.iter_mut().filter(|a| a.destination.is_some()) {
+            army.wait = army.wait.filter(|&wait| wait != Wait::Recovering);
+        }
         // 공격이 끊긴 틱에는 길이 없고, 다음 배치가 다시 길을 준다.
         let waiting: Vec<bool> = self
             .divisions
@@ -452,6 +457,18 @@ impl Desk {
             .collect();
         costs.follow(map, &ours);
         let mut members = self.members();
+        // 조직마다, 저와 제 사단에 달라진 것이 있는가. 따로 명령을 받은 소속 군단의 변화는 야전군의 것이
+        // 아니다.
+        let mut changed: Vec<_> = self.armies.iter().map(|a| a.redeploy).collect();
+        for corps in self
+            .armies
+            .iter()
+            .filter(|a| a.redeploy && !a.independent())
+        {
+            if let Some(field) = corps.parent.and_then(|id| army::find(&self.armies, id)) {
+                changed[field] = true;
+            }
+        }
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
         for i in 0..self.armies.len() {
             let parent = self.armies[i]
@@ -466,9 +483,10 @@ impl Desk {
                 }
             }
         }
+        let shared = self.share_fronts(map, &changed, &mut members, (pathfinder, pairs, costs));
         for (index, members) in members.iter_mut().enumerate() {
             let army = &self.armies[index];
-            if army.dissolved || !army.active() {
+            if army.dissolved || !army.active() || shared[index] {
                 continue;
             }
             if members.is_empty() {
@@ -476,17 +494,7 @@ impl Desk {
                 self.armies[index].sectors.clear();
                 continue;
             }
-            // 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로
-            // 간다. 출발 대기 중이거나 섬멸할 적의 배치가 달라질 수 있으면 다시 판단한다.
-            let settled = !army.redeploy
-                && army.wait.is_none()
-                && army.destination.is_none()
-                && matches!(
-                    army.queue.first(),
-                    Some(Mission::Front { .. } | Mission::Occupy(_))
-                );
-            let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
-            if settled && members.iter().all(holding) {
+            if self.settled(army, members) {
                 continue;
             }
             members.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
@@ -506,6 +514,93 @@ impl Desk {
             army.sectors = sectors;
             army.redeploy = false;
         }
+    }
+
+    /// 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로 간다. 출발 대기
+    /// 중이거나 섬멸할 적의 배치가 달라질 수 있으면 다시 판단한다.
+    fn settled(&self, army: &Army, members: &[usize]) -> bool {
+        let keeps = matches!(
+            army.queue.first(),
+            Some(Mission::Front { .. } | Mission::Occupy(_))
+        );
+        let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
+        let still = !army.redeploy && army.wait.is_none() && army.destination.is_none();
+        still && keeps && members.iter().all(holding)
+    }
+
+    /// 같은 칸을 맡은 전선들의 자리를 함께 정한다([`crate::share`]). 그런 조직마다 참을 돌려준다.
+    ///
+    /// 묶음의 조직이 모두 다시 정해야 하면(통제권이나 전선의 명령이 달라졌다) 한꺼번에 정하고, 일부만이면
+    /// 그 조직만 정한다.
+    fn share_fronts(
+        &mut self,
+        map: &Map,
+        changed: &[bool],
+        members: &mut [Vec<usize>],
+        (pathfinder, pairs, costs): Buffers<'_>,
+    ) -> Vec<bool> {
+        let mut shared = vec![false; self.armies.len()];
+        let fronts: Vec<_> = (0..self.armies.len())
+            .filter(|&i| !members[i].is_empty())
+            .filter_map(|i| Some((i, held_front(&self.armies[i])?)))
+            .collect();
+        if fronts.len() < 2 {
+            return shared;
+        }
+        for group in overlaps(self.control.len(), &fronts) {
+            for &i in &group {
+                shared[i] = true;
+                members[i]
+                    .sort_unstable_by_key(|&d| (self.divisions[d].corps, self.divisions[d].id));
+            }
+            let due: Vec<_> = group
+                .iter()
+                .copied()
+                .filter(|&i| !self.settled(&self.armies[i], &members[i]))
+                .collect();
+            let together = group.iter().all(|&i| changed[i]);
+            let turns = match together {
+                true => vec![due],
+                false => due.into_iter().map(|i| vec![i]).collect(),
+            };
+            for turn in turns {
+                // 이번에 정하지 않는 조직의 사단이 맡은 칸.
+                let others: Vec<_> = group
+                    .iter()
+                    .filter(|i| !turn.contains(i))
+                    .flat_map(|&i| &members[i])
+                    .map(|&d| &self.divisions[d])
+                    .filter(|d| d.assignment == Assignment::Hold)
+                    .filter_map(|d| d.post.filter(|&p| self.ours(p)))
+                    .collect();
+                let fronts: Vec<_> = fronts
+                    .iter()
+                    .filter(|(i, _)| turn.contains(i))
+                    .map(|(i, cells)| (&self.armies[*i], &members[*i][..], &cells[..]))
+                    .collect();
+                let mut deployment = Deployment {
+                    map,
+                    faction: self.faction,
+                    control: &self.control,
+                    enemies: &self.enemies,
+                    armies: &self.armies,
+                    pathfinder,
+                    pairs,
+                    costs,
+                };
+                // 길이 끊겨 기다리는 조직은 틱마다 온다. 달라진 것이 없으면 자리가 없는 사단만 본다.
+                let even = together || turn.iter().all(|&i| changed[i]);
+                let results =
+                    deployment.share(&fronts, &others, !together, even, &mut self.divisions);
+                for (i, (wait, sectors)) in turn.into_iter().zip(results) {
+                    let army = &mut self.armies[i];
+                    army.wait = wait;
+                    army.sectors = sectors;
+                    army.redeploy = false;
+                }
+            }
+        }
+        shared
     }
 
     /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을

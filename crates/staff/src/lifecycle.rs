@@ -10,6 +10,7 @@ use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{self, Mission};
+use crate::share::held_front;
 
 impl Desk {
     /// 통제권이 `before`에서 지금으로 바뀌었다. 예약과 중지 중인 것까지 모든 작전의 대상을 고친다.
@@ -55,7 +56,10 @@ impl Desk {
     /// 마친 작전을 목록에서 빼고, 다 모인 집결을 끝내거나 다음 집결지로 보낸다.
     pub(crate) fn advance_orders(&mut self) {
         let (control, faction) = (&self.control, Some(self.faction));
+        // 예약한 전선의 차례가 온 조직이 맡는 칸. 겹친 전선도 함께 자리를 다시 정한다.
+        let mut begun = Vec::new();
         for a in &mut self.armies {
+            let current = a.order_ids.first().copied();
             // 적군의 후퇴가 끝날 때는 통제권 변화가 없어도 완료 조건이 달라진다.
             for mission in &mut a.queue {
                 if let Mission::Pocket { area, .. } | Mission::Mainland { area, .. } = mission {
@@ -69,7 +73,11 @@ impl Desk {
                 }
             }
             advance(a);
+            if a.order_ids.first().copied() != current {
+                begun.extend(held_front(a).into_iter().flatten());
+            }
         }
+        self.reopen(begun);
         if self.armies.iter().any(|a| a.destination.is_some()) {
             self.arrivals();
         }

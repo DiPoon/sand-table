@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 8")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -23,7 +23,8 @@ pub mod client_message {
         SetSpeed(super::SetSpeed),
         #[prost(message, tag="6")]
         Rematch(super::Rematch),
-        /// 7: opponents (issue #46)
+        #[prost(message, tag="7")]
+        SetOpponents(super::SetOpponents),
         #[prost(message, tag="8")]
         SetTimeLimit(super::SetTimeLimit),
     }
@@ -213,6 +214,13 @@ pub struct SetSpeed {
 /// Everybody gets a new Welcome and Snapshot on the same connection.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Rematch {
+}
+/// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
+/// The host, in the lobby.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetOpponents {
+    #[prost(bool, tag="1")]
+    pub fill: bool,
 }
 /// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
 /// sides gather is public only in a match with a limit.
@@ -749,7 +757,13 @@ pub struct MatchStatus {
     /// only once it has ended
     #[prost(message, optional, tag="8")]
     pub result: ::core::option::Option<MatchResult>,
-    /// the match ends with this tick, 0 = no limit (9, 10: opponents, issue #46)
+    /// in the lobby: the start gives the factions nobody holds to opponents
+    #[prost(bool, tag="9")]
+    pub fill_with_opponents: bool,
+    /// factions led by an opponent, in order; never in players
+    #[prost(uint32, repeated, tag="10")]
+    pub opponents: ::prost::alloc::vec::Vec<u32>,
+    /// the match ends with this tick, 0 = no limit
     #[prost(uint64, tag="11")]
     pub time_limit: u64,
 }

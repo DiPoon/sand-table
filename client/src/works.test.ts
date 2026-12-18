@@ -314,7 +314,7 @@ describe("what it is worth", () => {
     store.tick = 100;
     expect(store.building.inTime(1e9, 0)).toBe(true);
     store.static = new StaticInfo(create(StaticDataSchema, {}));
-    store.status = { phase: MatchPhase.RUNNING, paused: false, speed: 1, tick: 0, hostFaction: 1, players: [], defeats: [], timeLimit: 300 };
+    store.status = { phase: MatchPhase.RUNNING, paused: false, speed: 1, tick: 0, hostFaction: 1, players: [], defeats: [], timeLimit: 300, fillWithOpponents: false, opponents: [] };
     expect([200, 201].map((t) => store.building.inTime(t, 0))).toEqual([true, false]);
     // What is not in stock has to come in first.
     const { stock } = store.stockpile();

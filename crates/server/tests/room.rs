@@ -5,18 +5,20 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, Room, RoomConfig};
+use server::room::{ClientId, Event, Info, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
     Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
     WorkId, World,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
     timed_room(dir, None)
@@ -28,6 +30,8 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
     let mut world = data::load(&data, "sample").unwrap();
     world.time_limit = time_limit;
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -122,6 +126,38 @@ fn a_dropped_client_leaves_no_stale_status() {
     let reason = a.drop_reason.try_recv().unwrap();
     assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
     assert!(b.drop_reason.try_recv().is_err());
+}
+
+/// 메시지가 닿는 순간에 깨어나, 그때 방이 올려 둔 국면을 적는다.
+struct AsksAtOnce {
+    info: watch::Receiver<Info>,
+    heard: Mutex<Vec<Phase>>,
+}
+
+impl Wake for AsksAtOnce {
+    fn wake(self: Arc<Self>) {
+        let phase = self.info.borrow().phase;
+        self.heard.lock().unwrap().push(phase);
+    }
+}
+
+/// 시작을 전해 들은 사람이 곧바로 `GET /api/match`로 물어도, 대기실이라고 답하지 않는다.
+#[test]
+fn what_anybody_can_ask_is_new_before_the_players_are_told() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    a.drain();
+    let asks = Arc::new(AsksAtOnce {
+        info: room.info(),
+        heard: Mutex::default(),
+    });
+    let waker = Waker::from(Arc::clone(&asks));
+    let nothing_yet = a.queue.poll_recv(&mut Context::from_waker(&waker));
+    assert!(nothing_yet.is_pending());
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert_eq!(last_status(&a.drain().0).phase, Phase::Running);
+    assert_eq!(*asks.heard.lock().unwrap(), [Phase::Running]);
 }
 
 #[test]
@@ -257,6 +293,8 @@ fn crowded(dir: &Path) -> (Room, World) {
         add_division(&mut world, 0, (n % 20) * 20 + n / 20 % 8, None);
     }
     let room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world.clone(),
         seed: 1,
@@ -438,6 +476,8 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     let mut world = data::load(&data, "sample").unwrap();
     world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -487,6 +527,8 @@ fn settings_are_checked_without_persistence_too() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let open = |hash_interval, speeds: Vec<Duration>| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: data::load(&data, "sample").unwrap(),
             seed: 1,
@@ -543,6 +585,8 @@ fn rejects_an_old_match_before_repairing_its_tail() {
         Err(persist::PersistError::SimVersion { .. })
     ));
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: header.match_id,
         world,
         seed: 1,
@@ -841,6 +885,8 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     world.time_limit = Some(3);
     readable(home.path(), false);
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -992,6 +1038,8 @@ fn a_match_name_is_a_plain_directory_name() {
 
 fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: id.into(),
         world: world_of(Some(3)),
         seed: 1,
@@ -1012,6 +1060,8 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     };
     let open = |time_limit| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: world_of(time_limit),
             seed: 1,
@@ -1048,6 +1098,8 @@ fn limit(room: &mut Room, client: &Client, ticks: u64) {
 #[test]
 fn the_host_picks_the_time_limit_in_the_lobby() {
     let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world_of(None),
         seed: 1,
@@ -1178,6 +1230,8 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
         "{error}"
     );
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world: world_of(None),
         seed: 1,

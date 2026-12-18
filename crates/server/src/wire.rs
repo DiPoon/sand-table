@@ -56,6 +56,8 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         players,
         defeats,
         result,
+        fill,
+        opponents,
         time_limit,
     } = status;
     pb::MatchStatus {
@@ -89,6 +91,8 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             })
             .collect(),
         result: result.as_ref().map(result_message),
+        fill_with_opponents: *fill,
+        opponents: opponents.iter().map(|f| u32::from(f.get())).collect(),
         time_limit: time_limit.unwrap_or(0),
     }
 }

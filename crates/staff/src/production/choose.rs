@@ -25,7 +25,7 @@ use super::{
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
-use crate::objectives::Mission;
+use crate::share::front_cells;
 
 /// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
 const MOST_AT_ONCE: usize = 32;
@@ -353,8 +353,8 @@ impl Production {
             let coming = front.corps.iter().map(|c| j.coming(c.id)).sum();
             standing.done += count(fill(&mut open, front, coming));
         }
-        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 새 사단은 그 군단의 빈 자리 가운데 하나에 서므로,
-        // 겹쳐 선 군단들이 나눠 받으면 남이 이미 지키는 칸에 설 수 있다.
+        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 함께 맡은 칸이면 어느 군단에 넣어도 새 사단은 빈
+        // 칸에 선다(operations.md §4). 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다.
         fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
         let mut outcome = Outcome::default();
         for front in fronts {
@@ -834,15 +834,6 @@ pub(super) fn count(n: usize) -> i64 {
 fn members(desk: &Desk, corps: ArmyId) -> usize {
     let of = |d: &&crate::Division| d.corps == Some(corps);
     desk.divisions.iter().filter(of).count()
-}
-
-fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> {
-    let Some(Mission::Front { edges, .. }) = mission else {
-        return None;
-    };
-    let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
-    cells.dedup();
-    Some(cells)
 }
 
 /// 실행 중인 전선과 그것을 맡은 군단들. 야전군의 전선이면 따로 명령을 받지 않은 소속 군단이 맡는다.

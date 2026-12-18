@@ -124,6 +124,8 @@ pub struct Faction {
     pub key: String,
     /// 이름(`Veldora Pact`).
     pub name: String,
+    /// 사람이 없을 때 상대가 이끄는 방침. 정하지 않은 지도에서는 시나리오에 적지 않는다.
+    pub policy: Option<data::Policy>,
     /// 중심 도시: 철도가 여기서 뻗고, 허브가 가장 크다. 게임에는 수도가 없다. 이것은 지도를 만드는
     /// 동안의 자리라서 파일에는 쓰지 않는다.
     pub center: usize,

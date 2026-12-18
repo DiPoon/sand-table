@@ -277,6 +277,7 @@ export class Game {
     this.lobby = new Lobby(wrap, {
       start: () => this.session.send({ case: "startMatch", value: {} }),
       next: rematch,
+      fill: (fill) => this.session.send({ case: "setOpponents", value: { fill } }),
       limit: (ticks) => this.session.send({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
     });
     this.result = new ResultCard(wrap, rematch, () => this.updateChrome());

@@ -8,8 +8,10 @@
 //! 참가자는 기다리는 대신 끊는다. 느린 클라이언트 하나가 틱 루프를 멈추게 할 수 없다.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use opponent::Policy;
 use persist::{Header, PersistError};
 use sim::{
     Command, Defeat, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State,
@@ -19,6 +21,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use view::{Delta, View};
 
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
+use crate::seat::News;
+use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
 /// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다.
@@ -50,6 +54,10 @@ pub struct RoomConfig {
     pub snapshot_interval: u64,
     /// 배속마다의 틱 간격. 첫 칸이 배속 1이다.
     pub speeds: Vec<Duration>,
+    /// 상대가 맡을 때의 방침. 진영 번호 순이고, 모자란 진영은 치는 나라다.
+    pub policies: Vec<Policy>,
+    /// 빈 진영을 상대가 맡는가의 처음 값. 호스트가 대기실에서 바꿀 수 있다.
+    pub fill: bool,
 }
 
 /// 접속 하나를 가리키는 번호. 서버가 접속마다 새로 붙인다.
@@ -107,6 +115,13 @@ pub enum Event {
         /// 배속(1부터).
         speed: u32,
     },
+    /// 시작할 때 빈 진영을 상대가 맡을지 고른다. 호스트만, 대기실에서.
+    SetOpponents {
+        /// 접속.
+        client: ClientId,
+        /// 맡는가.
+        fill: bool,
+    },
     /// 제한 시간을 고른다. 호스트만, 대기실에서.
     SetTimeLimit {
         /// 접속.
@@ -146,11 +161,17 @@ pub struct FactionSlot {
     pub key: String,
     /// 진영의 이름.
     pub name: String,
-    /// 잡고 있는 참가자의 이름. 비어 있으면 `None`이다.
+    /// 잡고 있는 참가자의 이름. 비어 있거나 상대가 맡았으면 `None`이다.
     pub player: Option<String>,
+    /// 상대가 맡았는가.
+    pub opponent: bool,
 }
 
-/// 진영을 잡은 참가자 하나.
+/// 한 나라에 상대를 앉히는 한도. 상대의 스레드가 거듭 죽는 것은 버그라, 끝없이 되풀이하지 않고 그 나라를
+/// 상대가 맡지 않는 빈 나라로 되돌린다.
+const MOST_SEATINGS: u32 = 10;
+
+/// 진영을 잡은 참가자 하나. 사람이다.
 #[derive(Debug)]
 struct Player {
     client: ClientId,
@@ -163,6 +184,13 @@ struct Player {
     last_view: View,
     outbox: mpsc::Sender<Outgoing>,
     dropped: Option<oneshot::Sender<ErrorMessage>>,
+}
+
+/// 상대가 앉은 자리 하나.
+#[derive(Debug)]
+struct Seated {
+    client: ClientId,
+    line: mpsc::Sender<News>,
 }
 
 /// 큐에서 다음 틱을 기다리는 명령.
@@ -181,6 +209,9 @@ struct TickStats {
     sync: Duration,
     max_step: Duration,
     max_total: Duration,
+    /// 상대들이 낸 명령과, 그 가운데 거부한 것. 거부는 대개 늦은 이동이다.
+    orders: u32,
+    refused: u32,
 }
 
 /// 방 하나.
@@ -199,6 +230,20 @@ pub struct Room {
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
     joins: u64,
+    /// 진영마다 상대의 방침.
+    policies: Vec<Policy>,
+    /// 시작할 때 빈 진영을 상대가 맡는가.
+    fill: bool,
+    /// 진영마다 상대가 맡았는가. 시작할 때 정해지고 그 판이 끝날 때까지 그대로다. 앉힌 상대가 거듭 죽은
+    /// 나라([`MOST_SEATINGS`])만 빠진다.
+    led: Vec<bool>,
+    /// 진영마다 앉아 있는 상대. 사람의 자리([`Room::players`])와 따로다: 호스트도, 참가자의 목록도, 판을
+    /// 멈출지도 여기를 보지 않는다.
+    seats: Vec<Option<Seated>>,
+    /// 진영마다 상대를 앉힌 횟수.
+    seatings: Vec<u32>,
+    /// 상대가 볼 세계. 처음 앉힐 때 한 번 복제한다.
+    scene: Option<Arc<World>>,
     queue: Vec<Queued>,
     queued_per_faction: Vec<usize>,
     /// 큐의 짓고 만드는 명령과 차례의 명령까지 적용한 장부. 틱마다 비운다([`Engine::plan_works`]).
@@ -227,6 +272,8 @@ impl Room {
             hash_interval,
             snapshot_interval,
             speeds,
+            mut policies,
+            fill,
         } = config;
         // 영속성을 끈 판도 같은 설정을 받는다(옛 Go 서버와 같다. 검사의 순서도 같다).
         if hash_interval == 0
@@ -269,10 +316,18 @@ impl Room {
         };
         log_recovery(&id, &state, &notes);
         let match_key = match_key(storage.as_ref())?;
+        policies.resize(factions, Policy::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
         let resumed = state.tick > 0;
         let over = state.is_over(engine.world());
+        // 시작하지 않은 판에 남은 것은 첫 틱 전에 꺼진 것이다. 다시 고른다.
+        let led = match &storage {
+            Some(storage) if resumed => storage.opponents()?,
+            _ => Vec::new(),
+        };
+        let keys = engine.world().factions.iter().map(|f| &f.key);
+        let led = keys.map(|key| led.contains(key)).collect();
         let info = watch::Sender::new(Info {
             phase: Phase::Lobby,
             tick: 0,
@@ -294,6 +349,12 @@ impl Room {
             speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
+            policies,
+            fill,
+            led,
+            seats: (0..factions).map(|_| None).collect(),
+            seatings: vec![0; factions],
+            scene: None,
             queue: Vec::new(),
             queued_per_faction: vec![0; factions],
             planned: vec![None; factions],
@@ -311,6 +372,11 @@ impl Room {
     /// 방의 이름.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// 세계. 읽기만 한다.
+    pub fn world(&self) -> &World {
+        self.engine.world()
     }
 
     /// 지금 상태. 읽기만 한다.
@@ -363,6 +429,9 @@ impl Room {
                 .map(|q| ((q.client, q.seq), q.command))
                 .unzip();
         if let Some(storage) = &mut self.storage {
+            if self.state.tick == 0 {
+                storage.save_opponents(&led_keys(self.engine.world(), &self.led))?;
+            }
             storage.before_step(self.state.tick + 1, &commands)?;
         }
         let defeated = self.defeats().count();
@@ -372,12 +441,7 @@ impl Room {
         // 적용할 때 거부된 명령을 알리고, 진영마다의 수를 0으로 되돌린다.
         for rejection in &result.rejections {
             let (client, seq) = senders[rejection.index];
-            let message = Outgoing::CommandResult {
-                seq,
-                result: Err(rejection.reason),
-                apply_tick: self.state.tick,
-            };
-            self.send_to_client(client, message);
+            self.answer(client, seq, Err(rejection.reason), self.state.tick);
         }
         self.queued_per_faction.fill(0);
         self.planned.fill(None);
@@ -402,9 +466,19 @@ impl Room {
             self.phase = Phase::Ended;
             tracing::info!(room = %self.id, tick = self.state.tick, "match ended");
         }
-        self.status_dirty |= over || self.defeats().count() != defeated;
+        if over || self.defeats().count() != defeated {
+            self.status_dirty = true;
+            // 진 나라의 상대는 할 일이 없다. 끝난 판에서는 모두 그렇다.
+            for index in 0..self.seats.len() {
+                if over || self.state.factions[index].defeat.is_some() {
+                    self.seats[index] = None;
+                }
+            }
+        }
         let synced = Instant::now();
         self.send_deltas(&result.deaths);
+        self.show_opponents();
+        self.give_up_seats()?;
         self.record_timing(started, stepped, synced);
         Ok(())
     }
@@ -420,6 +494,56 @@ impl Room {
             player.last_view = current;
             self.send(index, Outgoing::Delta(delta));
         }
+    }
+
+    /// 앉아 있는 상대마다 이번 틱의 판을 보인다. 상태를 한 번 복제해 함께 보고, 나라마다의 뷰는 저마다의
+    /// 스레드가 만든다([`Sight`]). 그래서 상대가 몇이든 틱이 길어지지 않는다.
+    ///
+    /// 늦어서 큐가 찬 상대에게는 이번 것을 건너뛴다. 다음에 더 새 것을 본다.
+    fn show_opponents(&mut self) {
+        if self.seats.iter().all(Option::is_none) {
+            return;
+        }
+        let scene = self
+            .scene
+            .get_or_insert_with(|| Arc::new(self.engine.world().clone()));
+        let state = Arc::new(self.state.clone());
+        for (index, seat) in self.seats.iter_mut().enumerate() {
+            let Some(seated) = seat else { continue };
+            let faction = FactionId::from_index(index);
+            let sight = Sight::new(Arc::clone(scene), Arc::clone(&state), faction);
+            let sent = seated.line.try_send(News::Look(sight));
+            if matches!(sent, Err(mpsc::error::TrySendError::Closed(_))) {
+                // 받는 쪽이 멈췄다. 자리를 비우면 루프가 다시 앉힌다.
+                tracing::error!(faction = index + 1, "an opponent stopped");
+                *seat = None;
+            }
+        }
+    }
+
+    /// 상대가 거듭 죽어 더 앉히지 않는 나라는 상대가 맡은 것이 아니다. 아무도 움직이지 않는 나라를 상대가 맡고
+    /// 있다고 보이지 않게 하고, 사람이 들어올 수 있게 한다. 껐다 켜도 그렇다.
+    fn give_up_seats(&mut self) -> Result<(), PersistError> {
+        for index in 0..self.led.len() {
+            let spent = self.seatings[index] >= MOST_SEATINGS;
+            if !(self.led[index] && spent && self.seats[index].is_none()) {
+                continue;
+            }
+            if self.state.factions[index].defeat.is_some() || self.phase != Phase::Running {
+                continue; // 죽은 것이 아니라 할 일이 없어 비운 자리다
+            }
+            tracing::error!(
+                faction = %self.engine.world().factions[index].name,
+                seatings = self.seatings[index],
+                "gave the faction up: its opponents keep stopping, and it stays empty"
+            );
+            self.led[index] = false;
+            self.status_dirty = true;
+            if let Some(storage) = &self.storage {
+                storage.save_opponents(&led_keys(self.engine.world(), &self.led))?;
+            }
+        }
+        Ok(())
     }
 
     fn record_timing(&mut self, started: Instant, stepped: Instant, synced: Instant) {
@@ -442,6 +566,14 @@ impl Room {
                 total_max = ?stats.max_total,
                 "tick timing"
             );
+            if stats.orders > 0 {
+                tracing::info!(
+                    room = %self.id,
+                    orders = stats.orders,
+                    refused = stats.refused,
+                    "opponents"
+                );
+            }
             *stats = TickStats::default();
         }
     }
@@ -461,6 +593,7 @@ impl Room {
                 self.drop_player(index);
             }
         }
+        self.seats.fill_with(|| None);
         self.status_dirty = false;
         self.publish_info();
         match self.storage.take() {
@@ -520,6 +653,12 @@ impl Room {
         self.players.iter().flatten().min_by_key(|p| p.order)
     }
 
+    /// 상대가 맡은 진영. 번호 순이다.
+    fn opponents(&self) -> impl Iterator<Item = FactionId> {
+        let led = self.led.iter().enumerate().filter(|&(_, &led)| led);
+        led.map(|(index, _)| FactionId::from_index(index))
+    }
+
     fn status(&self) -> Status {
         Status {
             phase: self.phase,
@@ -527,6 +666,8 @@ impl Room {
             speed: self.speed,
             tick: self.state.tick,
             host: self.host().map(|p| p.faction),
+            fill: self.fill,
+            opponents: self.opponents().collect(),
             players: self
                 .players
                 .iter()
@@ -566,6 +707,8 @@ impl Room {
             if self.host().is_none() && self.phase == Phase::Running {
                 self.paused = true;
             }
+            // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
+            self.publish_info();
             let status = self.status();
             for index in 0..self.players.len() {
                 if self.players[index].is_some() {
@@ -583,11 +726,12 @@ impl Room {
             .world()
             .factions
             .iter()
-            .zip(&self.players)
-            .map(|(faction, player)| FactionSlot {
+            .zip(self.players.iter().zip(&self.led))
+            .map(|(faction, (player, &opponent))| FactionSlot {
                 key: faction.key.clone(),
                 name: faction.name.clone(),
                 player: player.as_ref().map(|p| p.name.clone()),
+                opponent,
             })
             .collect();
         let info = Info {
@@ -625,6 +769,13 @@ impl Room {
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
             Event::SetTimeLimit { client, ticks } => self.set_time_limit(client, ticks),
+            Event::SetOpponents { client, fill } => {
+                if self.as_host(client).is_some() && self.phase == Phase::Lobby && self.fill != fill
+                {
+                    self.fill = fill;
+                    self.status_dirty = true;
+                }
+            }
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
             }
@@ -669,6 +820,15 @@ impl Room {
             return;
         };
 
+        // 시작할 때 비어 있던 나라는 그 판이 끝날 때까지 상대가 맡는다.
+        if self.led[index] {
+            refuse(
+                ErrorCode::FactionTaken,
+                format!("faction {faction_key:?} is led by an opponent"),
+            );
+            return;
+        }
+
         let mut order = None;
         if let Some(old) = &self.players[index] {
             if token.is_empty() || token != old.token {
@@ -704,6 +864,44 @@ impl Room {
         });
         self.welcome(index, token, view);
         self.status_dirty = true;
+    }
+
+    /// 상대가 맡았지만 아직(또는 이제) 아무도 앉지 않은 나라와 그 방침. 도는 판의 지지 않은 나라만이다.
+    pub fn vacant_seats(&self) -> Vec<(FactionId, Policy)> {
+        if self.phase != Phase::Running {
+            return Vec::new();
+        }
+        let vacant = |f: &FactionId| {
+            let index = f.index();
+            self.seats[index].is_none() && self.state.factions[index].defeat.is_none()
+        };
+        let seats = self.opponents().filter(vacant);
+        seats.map(|f| (f, self.policies[f.index()])).collect()
+    }
+
+    /// 상대를 앉히고 지금의 판을 보인다. 이 자리의 명령([`Event::Command`])에 붙일 번호를 돌려준다. `line`을
+    /// 방이 버리면 자리가 끝난 것이다.
+    ///
+    /// # Panics
+    ///
+    /// 상대가 맡은 진영([`Room::vacant_seats`])이 아니면 멈춘다.
+    pub fn seat(&mut self, faction: FactionId, line: mpsc::Sender<News>) -> ClientId {
+        let index = faction.index();
+        assert!(self.led[index], "상대가 맡은 진영에만 앉힌다");
+        self.seatings[index] += 1;
+        self.joins += 1;
+        // 세션의 번호는 1부터 세므로 겹치지 않는다.
+        let client = ClientId(u64::MAX - self.joins);
+        let name = &self.engine.world().factions[index].name;
+        tracing::info!(faction = %name, policy = ?self.policies[index], "opponent seated");
+        let scene = self
+            .scene
+            .get_or_insert_with(|| Arc::new(self.engine.world().clone()));
+        let sight = Sight::new(Arc::clone(scene), Arc::new(self.state.clone()), faction);
+        // 막 만든 통로라 자리가 있다.
+        let _ = line.try_send(News::Look(sight));
+        self.seats[index] = Some(Seated { client, line });
+        client
     }
 
     /// 참가자에게 판을 처음부터 보낸다: 접속했을 때와 새 판이 열렸을 때.
@@ -753,6 +951,9 @@ impl Room {
         self.queue.clear();
         self.queued_per_faction.fill(0);
         self.planned.fill(None);
+        self.led.fill(false);
+        self.seats.fill_with(|| None);
+        self.seatings.fill(0);
         self.stats = TickStats::default();
         tracing::info!(room = %self.id, seed, "a new match opened");
         for index in 0..self.players.len() {
@@ -802,6 +1003,9 @@ impl Room {
         }
         self.phase = Phase::Running;
         self.paused = false;
+        for (led, player) in self.led.iter_mut().zip(&self.players) {
+            *led = self.fill && player.is_none();
+        }
         tracing::info!(room = %self.id, "match started");
         self.status_dirty = true;
     }
@@ -866,6 +1070,8 @@ impl Room {
         let mut world = self.engine.world().clone();
         world.time_limit = limit;
         self.engine = Engine::new(world);
+        // 앞 판의 상대에게 보이던 판의 데이터다. 남겨 두면 새 판의 상대가 옛 제한 시간으로 본다.
+        self.scene = None;
         self.limit_unsaved = true;
         if untouched {
             self.speed = self.first_speed();
@@ -901,9 +1107,12 @@ impl Room {
     /// 명령을 접수한다(tick.md §4). 지금 상태로 검증해 결과를 바로 알리고, 통과하면 다음
     /// 틱의 큐에 넣는다. 다음 틱에 엔진이 다시 검증하며, 그때의 검증이 권위다.
     fn command(&mut self, client: ClientId, seq: u32, order: Option<Order>) {
-        let Some(index) = self.joined(client) else {
+        let seated = |s: &Option<Seated>| s.as_ref().is_some_and(|s| s.client == client);
+        let seat = self.seats.iter().position(seated);
+        let Some(index) = self.joined(client).or(seat) else {
             return;
         };
+        self.stats.orders += u32::from(seat.is_some());
         let faction = FactionId::from_index(index);
         // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
         // 사단에 직접 내리는 명령은 상한에 세지 않는다. 자기 사단의 것만 받고 사단마다 하나만 남으므로,
@@ -945,15 +1154,39 @@ impl Room {
             }
         };
         let apply_tick = self.state.tick + 1;
-        self.send(
-            index,
-            Outgoing::CommandResult {
-                seq,
-                result,
-                apply_tick,
-            },
-        );
+        self.answer(client, seq, result, apply_tick);
     }
+
+    /// 명령의 결과를 보낸 쪽에 알린다. 상대에게는 거부만 알린다.
+    fn answer(
+        &mut self,
+        client: ClientId,
+        seq: u32,
+        result: Result<(), RejectReason>,
+        apply_tick: u64,
+    ) {
+        if let Some(seat) = self.seats.iter().flatten().find(|s| s.client == client) {
+            if result.is_err() {
+                self.stats.refused += 1;
+                // 큐가 찼으면 알리지 못한다. 참모는 시킨 일이 나타나지 않는 것으로 안다.
+                let _ = seat.line.try_send(News::Refused(seq));
+            }
+            return;
+        }
+        let message = Outgoing::CommandResult {
+            seq,
+            result,
+            apply_tick,
+        };
+        self.send_to_client(client, message);
+    }
+}
+
+/// 상대가 맡은 진영의 키. 번호 순이다.
+fn led_keys<'a>(world: &'a World, led: &[bool]) -> Vec<&'a str> {
+    let factions = world.factions.iter().zip(led);
+    let led = factions.filter(|&(_, &led)| led);
+    led.map(|(f, _)| f.key.as_str()).collect()
 }
 
 /// 세션 토큰: 운영체제의 난수 16바이트를 16진수로.
