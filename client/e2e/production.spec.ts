@@ -1,7 +1,7 @@
 // The production list on the map of Europe (issue #54, issue #46 piece D), while the match runs: the
 // lines are switched, dragged and kept over a reload, each says what it gets or why it gets nothing,
 // and with nothing but the list and the orders to the corps Italy fills its fronts, widens its
-// railways and builds for 500 ticks. Screenshots go to test-results/screens.
+// railways and builds for 650 ticks. Screenshots go to test-results/screens.
 
 import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
@@ -202,7 +202,7 @@ test("Italy lives off the production list", async ({ page }) => {
   });
 });
 
-test.describe("500 ticks of Italy", () => {
+test.describe("650 ticks of Italy", () => {
   test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8110" });
 
   test("10: with nothing ordered by hand but the fronts", async ({ page }) => {
@@ -214,20 +214,25 @@ test.describe("500 ticks of Italy", () => {
     if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
     await page.locator(".speed", { hasText: "5" }).click();
     const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
-    // Each corps holds the border nearest to it.
+    // The first corps holds the whole border of the mainland, which is more provinces than it has
+    // divisions, by a click on our side. The others click across the border nearest to them, and hold
+    // it with that nation alone.
     for (const [i, id] of corps.entries()) {
       await page.keyboard.press("Escape");
       await page.keyboard.press(String(i + 1));
       await page.keyboard.press("f");
-      const cell = await page.evaluate((id) => {
+      const cell = await page.evaluate(({ id, across }) => {
         const g = window.sandtable;
         const { static: st, provinces, divisions, factionId } = g.store;
         const at = st!.provinces[divisions.find((d) => d.own && d.army === id)!.province];
         const border = st!.provinces.filter((p) => provinces[p.id].controller === factionId &&
           st!.neighbours[p.id].some((q) => st!.passable(q) && provinces[q].controller !== factionId));
         const far = (p: { x: number; y: number }) => (p.x - at.x) ** 2 + (p.y - at.y) ** 2;
-        return border.reduce((a, b) => (far(b) < far(a) ? b : a)).id;
-      }, id);
+        const nearest = border.reduce((a, b) => (far(b) < far(a) ? b : a)).id;
+        if (!across) return nearest;
+        const beyond = st!.neighbours[nearest].filter((q) => st!.passable(q) && provinces[q].controller !== factionId);
+        return beyond.reduce((a, b) => (far(st!.provinces[b]) < far(st!.provinces[a]) ? b : a));
+      }, { id, across: i > 0 });
       await focus(page, cell);
       await clickCell(page, cell);
       const army = await applied(page, id);
@@ -245,11 +250,11 @@ test.describe("500 ticks of Italy", () => {
     await ticks(page, 60);
     await expect(page.locator(".toast.error")).toHaveCount(0);
     await shot(page, "10-after-60");
-    await ticks(page, 440);
+    await ticks(page, 590);
     await pause(page);
     const after = await holdings(page);
-    await shot(page, "10-after-500");
-    console.log("Italy, 500 ticks:", JSON.stringify({ before, after, byHand: sent.hand.length - hand, byList: sent.list.length - list }));
+    await shot(page, "10-after-650");
+    console.log("Italy, 650 ticks:", JSON.stringify({ before, after, byHand: sent.hand.length - hand, byList: sent.list.length - list }));
     expect(sent.hand.length).toBe(hand); // not one command of the economy by hand
     expect(sent.list.length).toBeGreaterThan(list);
     await expect(beside(page, "front")).toHaveText("목표를 채움"); // every province of the fronts has its division
