@@ -371,7 +371,7 @@ fn a_corps_that_fights_in_enemy_land_still_gets_divisions() {
     game.look();
     game.turn_on(&[Line::Raise]);
     game.run(2);
-    assert_ne!(game.auto(Line::Raise), [] as [&Work; 0]);
+    assert!(!game.auto(Line::Raise).is_empty());
     assert!(game.troops(army) == 1);
 }
 
@@ -615,7 +615,7 @@ fn raising_without_end_leaves_nothing_for_the_lines_below() {
     list.lines.insert(6, raise); // 생산 시설보다 위로
     game.give(&list);
     game.run(60);
-    assert_eq!(game.auto(Line::Factories), [] as [&Work; 0]);
+    assert!(game.auto(Line::Factories).is_empty());
     assert!(game.staff.standing(Line::Factories).unreached);
     assert!(!game.staff.standing(Line::Raise).unreached);
     // 사단이 가장 적은 군단부터 넣는다.
