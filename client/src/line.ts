@@ -5,6 +5,7 @@
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
+  MatchPhase,
   ClientMessageSchema,
   type Command,
   type CommandResult,
@@ -144,6 +145,8 @@ export class Line implements LinePort {
   private held: { key: string; cmd: CommandCmd }[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
+  /** The match has not started: the server takes no sends. */
+  private lobby = false;
   /** Where the plan of the match being played is kept. */
   private planKey = "";
   /** What the browser keeps of each match, as the page had it at the start and as saved since. */
@@ -256,6 +259,8 @@ export class Line implements LinePort {
         }
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
+        // Nothing moves before the match starts. The staff gives it again with the first view after that.
+        else if (cmd.case === "send" && this.lobby) this.drop(cmd);
         else if (cmd.case) {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
@@ -372,7 +377,9 @@ export class Line implements LinePort {
       return this.show(bytes, at);
     }
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
+    if (msg.case === "matchStatus") this.lobby = msg.value.phase === MatchPhase.LOBBY;
     if (msg.case === "welcome") {
+      this.lobby = msg.value.status?.phase === MatchPhase.LOBBY;
       this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
       this.token = msg.value.sessionToken;
       this.quiet.clear();

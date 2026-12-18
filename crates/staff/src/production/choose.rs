@@ -259,8 +259,9 @@ impl Production {
         for held in self.held.iter_mut().filter(|h| resume.contains(&h.id)) {
             held.stage = Stage::Resuming(tick);
         }
-        for (works, paused) in [(pause, true), (resume, false)] {
+        for (mut works, paused) in [(pause, true), (resume, false)] {
             if !works.is_empty() {
+                works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
                 out.push(Order::PauseWorks { works, paused });
             }
         }
@@ -333,6 +334,7 @@ impl Production {
             }
         }
         if !works.is_empty() {
+            works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
             out.push(Order::CancelWorks { works });
         }
     }

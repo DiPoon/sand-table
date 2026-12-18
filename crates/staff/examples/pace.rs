@@ -15,8 +15,8 @@ use sim::{Command, DivisionId, Engine, FactionId, PRODUCT, ProvinceId, State, Un
 use staff::{Line, Map, Order, ProductionList, Staff, Task};
 use view::View;
 
-/// 화면에서 배속 2로 한 틱이 걸리는 시간(초). 10분 한 판이 1,200틱이다.
-const SECONDS: f64 = 0.5;
+/// 배속 2에서 1초에 흐르는 틱. 10분 한 판이 1,200틱이다.
+const TICKS_A_SECOND: u64 = 2;
 
 struct Game {
     world: World,
@@ -105,8 +105,7 @@ fn rear(state: &State, us: FactionId) -> ProvinceId {
 }
 
 fn report(what: &str, ticks: u64) {
-    let seconds = f64::from(u32::try_from(ticks).unwrap()) * SECONDS;
-    println!("  {what}: {ticks} ticks, {seconds:.0} s");
+    println!("  {what}: {ticks} ticks, {} s", ticks / TICKS_A_SECOND);
 }
 
 /// 유형마다, 후방에서 전선까지.
@@ -249,10 +248,9 @@ fn raising(world: &World, us: FactionId, war: bool, ticks: u64) {
     if n > 0 {
         took.sort_unstable();
         let mean = took.iter().sum::<u64>() / u64::try_from(n).unwrap();
-        let seconds = |t: u64| f64::from(u32::try_from(t).unwrap()) * SECONDS;
         print!(
-            ", each in {mean} ticks ({:.0} s) on average, the middle one {} and the longest {}",
-            seconds(mean),
+            ", each in {mean} ticks ({} s) on average, the middle one {} and the longest {}",
+            mean / TICKS_A_SECOND,
             took[n / 2],
             took[n - 1]
         );
@@ -311,7 +309,7 @@ fn main() {
     let key = arg(1, &world.factions[0].key);
     let us = world.factions.iter().position(|f| f.key == key).unwrap();
     let us = FactionId::from_index(us);
-    println!("{name}, {key} ({SECONDS} s a tick at speed 2)");
+    println!("{name}, {key} ({TICKS_A_SECOND} ticks a second at speed 2)");
     walk(&world, us);
     fresh(&world, us);
     let ticks = arg(2, "1200").parse().unwrap();

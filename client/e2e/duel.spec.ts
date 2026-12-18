@@ -68,7 +68,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await expect.poll(() => a.evaluate(() => {
       const { potential } = window.sandtable.store.books;
       const title = document.querySelector<HTMLElement>(".score")!.title;
-      return potential > 0 && title.includes(`온전히 돌면 ${Math.floor(potential).toLocaleString("ko-KR")}`);
+      return potential > 0 && title.includes(`만들 수 있는 양 ${Math.floor(potential).toLocaleString("ko-KR")}`);
     })).toBe(true);
   });
 

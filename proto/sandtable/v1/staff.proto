@@ -211,6 +211,7 @@ enum Lack {
   LACK_NARROW = 3; // there are products, but the segments on the way carry all they can for a day
   LACK_FIGHTING = 4; // nothing enters a battle, nor enemy land
   LACK_COMING = 5; // on the way
+  LACK_WAITING = 6; // not looked at this time: as many sends as may be are given already
 }
 
 message ProductionPlan {

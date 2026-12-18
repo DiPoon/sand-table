@@ -566,6 +566,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
             Lack::Narrow => pb::Lack::Narrow,
             Lack::Fighting => pb::Lack::Fighting,
             Lack::Coming => pb::Lack::Coming,
+            Lack::Waiting => pb::Lack::Waiting,
         }),
     };
     let divisions = staff.lacking_divisions().iter();

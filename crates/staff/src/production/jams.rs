@@ -113,7 +113,7 @@ impl Production {
             from: vec![None; size],
         };
         let mut queue = BinaryHeap::new();
-        for p in net.spares(pool) {
+        for p in net.with_spares(pool) {
             costs.cost[p.index()] = 0;
             queue.push(Reverse((0, p)));
         }

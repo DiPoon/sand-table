@@ -2,7 +2,7 @@
 //!
 //! 서버는 정해 준 길로 옮기기만 한다. 어디서 어디로 보낼지는 [`crate::production`]의 `supply.rs`가 필요한
 //! 곳을 차례로 늘어놓아 정하고, 여기는 그 하나하나에 **남는 재고가 있는 가장 가까운 칸**과 거기서 오는 길을
-//! 찾아 준다.
+//! 찾아 준다. 길은 필요한 곳마다 새로 찾지 않고 한 번 넓혀 둔 것을 따라간다([`crate::nearest`]).
 //!
 //! **하루 치로 센다.** 구간마다 하루([`DAY`]틱)에 나를 수 있는 만큼까지만 걸어 둔다. 덜 급한 것은 반나절
 //! 치까지만이고([`Net::patient`]), 남은 재고를 허브로 거두는 것은 4분의 3까지다. 서버는 먼저 건 것부터
@@ -17,13 +17,12 @@ use sim::{PRODUCT, ProvinceId, Send};
 use view::View;
 
 use crate::map::Map;
+use crate::nearest::{Ground, Nearest};
 
 /// 구간에 걸어 두는 양을 세는 기간(틱).
 pub(crate) const DAY: i64 = 24;
 /// 이보다 적게는 보내지 않는다. 남는 재고나 구간의 빈자리도 이만큼은 있어야 쓴다.
 pub(crate) const LOT: i64 = 50 * PRODUCT;
-/// 한 번 따질 때 길 찾기가 꺼내 보는 칸의 수. 넘으면 남은 곳은 다음에 따진다.
-const PATIENCE: usize = 20_000;
 /// 구간의 길이를 잴 때, 용량이 이만큼이면 1이다. 좁을수록 멀다.
 const NARROWNESS: i64 = 3600 * PRODUCT;
 
@@ -62,6 +61,11 @@ impl Segments {
         segments
     }
 
+    /// 이 칸의 `nth`번째 길이 지나는 구간. 차례는 [`Map::roads`]의 것이다.
+    pub(crate) fn at(&self, here: ProvinceId, nth: usize) -> usize {
+        self.of[self.first[here.index()] + nth]
+    }
+
     /// 이웃한 두 칸 사이의 구간.
     pub(crate) fn between(&self, map: &Map, from: ProvinceId, to: ProvinceId) -> Option<usize> {
         let at = map.roads(from).iter().position(|road| road.to == to)?;
@@ -91,20 +95,12 @@ pub(crate) struct Net<'a> {
     room: Vec<i64>,
     /// 구간마다의 철도의 레벨. 없거나 짓다 말았으면 0이다.
     rails: Vec<u8>,
-    /// 길 찾기가 이번에 본 칸인지 가리는 표시. 찾을 때마다 1씩 커진다.
-    stamp: u32,
-    seen: Vec<u32>,
-    cost: Vec<i64>,
-    hops: Vec<usize>,
-    from: Vec<ProvinceId>,
-    queue: BinaryHeap<Reverse<(i64, ProvinceId)>>,
-    /// 여기서는 남는 재고에 닿지 못한다는 것을 이미 안다. 재고도 자리도 줄기만 하므로 이번에는 다시 찾지 않는다.
-    barren: Vec<bool>,
-    patience: usize,
+    /// 남는 재고가 있는 칸으로 가는 길. 급한 것과 덜 급한 것이 남기는 자리가 달라 따로 둔다. 처음 물을 때 만든다.
+    spares: [Option<Nearest>; 2],
+    /// 넘치는 것을 받을 자리가 있는 허브로 가는 길. [`Net::offer_room`]이 만든다.
+    roomy: Option<Nearest>,
     /// 덜 급한 것을 보내는 중인가. 구간마다 하루 치의 절반은 급한 것의 자리로 남긴다.
     patient: bool,
-    /// 마지막 탐색이 이어진 땅을 끝까지 봤는가. 길이의 한도에서 잘리지 않았다.
-    whole: bool,
 }
 
 /// 길을 찾은 결과.
@@ -115,8 +111,6 @@ pub(crate) enum Way {
     Narrow,
     /// 이어진 땅에 남는 재고가 없다. 있어도 한 번에 보낼 수 있는 길이보다 먼 것은 없는 셈이다.
     Empty,
-    /// 이번에는 더 찾지 않는다. 다음에 따진다.
-    Later,
 }
 
 impl<'a> Net<'a> {
@@ -157,16 +151,9 @@ impl<'a> Net<'a> {
             rails,
             open,
             pools,
-            stamp: 0,
-            seen: vec![0; size],
-            cost: vec![0; size],
-            hops: vec![0; size],
-            from: vec![ProvinceId(0); size],
-            queue: BinaryHeap::new(),
-            barren: vec![false; size],
-            patience: PATIENCE,
+            spares: [None, None],
+            roomy: None,
             patient: false,
-            whole: true,
         };
         for (index, province) in view.provinces.iter().enumerate() {
             if let Some(own) = province.own.filter(|_| net.open[index]) {
@@ -215,9 +202,6 @@ impl<'a> Net<'a> {
 
     /// 이제부터 정하는 것이 덜 급한 것인가.
     pub(crate) fn set_patient(&mut self, patient: bool) {
-        if self.patient && !patient {
-            self.barren.fill(false); // 급한 것에는 자리가 더 있다
-        }
         self.patient = patient;
     }
 
@@ -235,13 +219,54 @@ impl<'a> Net<'a> {
         if self.patient { DAY / 2 } else { 0 }
     }
 
-    /// 길의 구간마다 자리를 쓴다.
+    /// 길의 구간마다 자리를 쓴다. 다 찬 구간은 알아 둔 길들에서 뺀다.
     fn carry(&mut self, path: &[ProvinceId], amount: i64) {
         for pair in path.windows(2) {
-            if let Some(segment) = self.segments.between(self.map, pair[0], pair[1]) {
-                self.room[segment] -= amount;
+            let Some(segment) = self.segments.between(self.map, pair[0], pair[1]) else {
+                continue;
+            };
+            let before = self.fitting(segment);
+            self.room[segment] -= amount;
+            let after = self.fitting(segment);
+            self.mend(|nth, nearest, ground| {
+                if before[nth] && !after[nth] {
+                    nearest.close(ground, pair[0], pair[1]);
+                }
+            });
+        }
+    }
+
+    /// 알아 둔 길들이 저마다 이 구간을 쓸 수 있는가.
+    fn fitting(&self, segment: usize) -> [bool; 3] {
+        let ground = self.ground();
+        let [urgent, patient] = &self.spares;
+        [urgent, patient, &self.roomy]
+            .map(|nearest| nearest.as_ref().is_some_and(|r| r.fits(&ground, segment)))
+    }
+
+    fn ground(&self) -> Ground<'_> {
+        Ground {
+            map: self.map,
+            segments: self.segments,
+            open: &self.open,
+            pools: &self.pools,
+            room: &self.room,
+            rails: &self.rails,
+        }
+    }
+
+    /// 알아 둔 길들을 장부에 맞춰 고친다.
+    fn mend(&mut self, mut change: impl FnMut(usize, &mut Nearest, &Ground<'_>)) {
+        let mut spares = core::mem::take(&mut self.spares);
+        let mut roomy = self.roomy.take();
+        let all = spares.iter_mut().chain([&mut roomy]);
+        let ground = self.ground();
+        for (nth, nearest) in all.enumerate() {
+            if let Some(nearest) = nearest {
+                change(nth, nearest, &ground);
             }
         }
+        (self.spares, self.roomy) = (spares, roomy);
     }
 
     /// 이 칸의 재고에서 `most`까지, 그 칸에서 쓸 몫으로 떼어 둔다.
@@ -266,14 +291,21 @@ impl<'a> Net<'a> {
 
     /// 이 칸의 남는 재고를 `most`까지 쓸 것으로 정한다. 정한 양을 돌려준다.
     pub(crate) fn take(&mut self, at: ProvinceId, most: i64) -> i64 {
-        let free = &mut self.free[at.index()];
-        let taken = most.min(*free).max(0);
-        if let Some(pool) = self.pools[at.index()].filter(|_| *free >= LOT) {
+        let free = self.free[at.index()];
+        let taken = most.min(free).max(0);
+        let left = free - taken;
+        self.free[at.index()] = left;
+        if let Some(pool) = self.pools[at.index()].filter(|_| free >= LOT) {
             // 조금만 남으면 남는 것으로 세지 않는다.
-            let left = *free - taken;
-            self.spare[pool] -= if left >= LOT { taken } else { *free };
+            self.spare[pool] -= if left >= LOT { taken } else { free };
+            if left < LOT {
+                self.mend(|nth, nearest, _| {
+                    if nth < 2 {
+                        nearest.drop_goal(at);
+                    }
+                });
+            }
         }
-        *free -= taken;
         taken
     }
 
@@ -313,7 +345,7 @@ impl<'a> Net<'a> {
         amount
     }
 
-    /// `at`에서 바깥으로 넓혀 가며, 재고가 [`LOT`]만큼은 남는 가장 가까운 칸을 찾는다.
+    /// 재고가 [`LOT`]만큼은 남는 가장 가까운 다른 칸에서 `at`까지의 길.
     pub(crate) fn nearest_spare(&mut self, at: ProvinceId) -> Way {
         let Some(pool) = self.pools[at.index()] else {
             return Way::Empty;
@@ -321,82 +353,43 @@ impl<'a> Net<'a> {
         if self.spare[pool] < LOT {
             return Way::Empty;
         }
-        if self.barren[at.index()] {
-            return Way::Narrow;
+        let nth = usize::from(self.patient);
+        if self.spares[nth].is_none() {
+            let cells = self.free.iter().zip(&self.pools);
+            let goal = cells.map(|(&free, pool)| free >= LOT && pool.is_some());
+            self.spares[nth] = Some(Nearest::new(&self.ground(), self.left(), goal.collect()));
         }
-        let way = self.nearest(at, |net, p| net.free[p.index()] >= LOT);
-        // 길이의 한도에서 잘린 탐색으로는, 본 칸들이 정말 닿지 못하는지 모른다.
-        if matches!(way, Way::Narrow) && self.whole {
-            for (seen, barren) in self.seen.iter().zip(&mut self.barren) {
-                *barren |= *seen == self.stamp;
-            }
-        }
+        let Some(mut nearest) = self.spares[nth].take() else {
+            return Way::Empty;
+        };
+        let way = match nearest.way(&self.ground(), at) {
+            Some(way) if way.len() > 1 => Way::Found(way.into_iter().rev().collect()),
+            Some(_) => Way::Empty, // 제 칸에 남은 것이다
+            None if nearest.is_narrow(pool) => Way::Narrow,
+            None => Way::Empty,
+        };
+        self.spares[nth] = Some(nearest);
         way
     }
 
-    /// `at`에서 가장 가까운, `wanted`에 맞는 다른 칸. 찾은 칸에서 `at`까지의 길을 돌려준다. 찬 구간은 지나지
-    /// 않는다.
-    pub(crate) fn nearest(
-        &mut self,
-        at: ProvinceId,
-        wanted: impl Fn(&Self, ProvinceId) -> bool,
-    ) -> Way {
-        self.stamp += 1;
-        self.queue.clear();
-        self.queue.push(Reverse((0, at)));
-        (
-            self.seen[at.index()],
-            self.cost[at.index()],
-            self.hops[at.index()],
-        ) = (self.stamp, 0, 1);
-        let (mut too_long, mut narrow) = (false, false);
-        while let Some(Reverse((so_far, here))) = self.queue.pop() {
-            if so_far > self.cost[here.index()] {
-                continue;
-            }
-            if here != at && wanted(self, here) {
-                let mut way = vec![here];
-                let mut p = here;
-                while p != at {
-                    p = self.from[p.index()];
-                    way.push(p);
-                }
-                return Way::Found(way);
-            }
-            if self.patience == 0 {
-                return Way::Later;
-            }
-            self.patience -= 1;
-            if self.hops[here.index()] >= self.map.economy.max_route {
-                too_long = true;
-                continue;
-            }
-            let first = self.segments.first[here.index()];
-            for (nth, road) in self.map.roads(here).iter().enumerate() {
-                let to = road.to.index();
-                let segment = self.segments.of[first + nth];
-                if !self.open[to] {
-                    continue;
-                }
-                if self.room_in(segment, self.left()) < LOT {
-                    narrow = true;
-                    continue;
-                }
-                let total = so_far + length(self.map, self.rails[segment]);
-                if self.seen[to] != self.stamp || total < self.cost[to] {
-                    self.seen[to] = self.stamp;
-                    self.cost[to] = total;
-                    self.hops[to] = self.hops[here.index()] + 1;
-                    self.from[to] = here;
-                    self.queue.push(Reverse((total, road.to)));
-                }
-            }
+    /// 넘치는 것을 받을 자리가 있는 허브들(`roomy`)로 가는 길을 만든다.
+    pub(crate) fn offer_room(&mut self, roomy: Vec<bool>) {
+        self.roomy = Some(Nearest::new(&self.ground(), self.left(), roomy));
+    }
+
+    /// 이 허브에는 이제 자리가 없다.
+    pub(crate) fn fill_up(&mut self, at: ProvinceId) {
+        if let Some(roomy) = &mut self.roomy {
+            roomy.drop_goal(at);
         }
-        self.whole = !too_long;
-        match too_long && !narrow {
-            true => Way::Empty,
-            false => Way::Narrow,
-        }
+    }
+
+    /// `at`에서 자리가 있는 가장 가까운 허브까지의 길.
+    pub(crate) fn way_to_room(&mut self, at: ProvinceId) -> Option<Vec<ProvinceId>> {
+        let mut roomy = self.roomy.take()?;
+        let way = roomy.way(&self.ground(), at);
+        self.roomy = Some(roomy);
+        way.filter(|way| way.len() > 1)
     }
 
     /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼
@@ -407,7 +400,7 @@ impl<'a> Net<'a> {
     }
 
     /// 남은 재고가 있는 칸들. 번호 순이다.
-    pub(crate) fn spares(&self, pool: Pool) -> Vec<ProvinceId> {
+    pub(crate) fn with_spares(&self, pool: Pool) -> Vec<ProvinceId> {
         let all = (0..self.free.len()).filter(|&p| self.pools[p] == Some(pool));
         all.filter(|&p| self.free[p] >= LOT)
             .map(ProvinceId::from_index)
@@ -448,10 +441,9 @@ impl<'a> Net<'a> {
             if so_far > homes.distance[here.index()] {
                 continue;
             }
-            let first = self.segments.first[here.index()];
             for (nth, road) in self.map.roads(here).iter().enumerate() {
                 let to = road.to.index();
-                let rail = self.rails[self.segments.of[first + nth]];
+                let rail = self.rails[self.segments.at(here, nth)];
                 let total = so_far + length(self.map, rail);
                 if self.open[to] && total < homes.distance[to] {
                     homes.distance[to] = total;
@@ -488,7 +480,7 @@ impl Homes {
 }
 
 /// 구간의 길이: 좁을수록 멀다. 그래서 길이 저절로 철도를 탄다.
-fn length(map: &Map, rail: u8) -> i64 {
+pub(crate) fn length(map: &Map, rail: u8) -> i64 {
     NARROWNESS / map.economy.capacity(rail).max(1) + 1
 }
 

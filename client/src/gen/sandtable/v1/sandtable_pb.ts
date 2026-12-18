@@ -403,6 +403,8 @@ export const RaiseSchema: GenMessage<Raise> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 8);
 
 /**
+ * IDs go up, none of them twice. Those that are gone are skipped.
+ *
  * @generated from message sandtable.v1.PauseWorks
  */
 export type PauseWorks = Message<"sandtable.v1.PauseWorks"> & {
@@ -425,7 +427,8 @@ export const PauseWorksSchema: GenMessage<PauseWorks> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 9);
 
 /**
- * What was spent on a facility stays in it, what was spent on a division is lost.
+ * What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
+ * PauseWorks.
  *
  * @generated from message sandtable.v1.CancelWorks
  */
@@ -520,7 +523,8 @@ export const SendSchema: GenMessage<Send> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 13);
 
 /**
- * What has moved already does not come back. IDs that are gone are skipped.
+ * What has moved already does not come back. IDs go up, none of them twice; those that are gone are
+ * skipped.
  *
  * @generated from message sandtable.v1.CancelSends
  */

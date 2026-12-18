@@ -30,7 +30,7 @@
 //! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
 //! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 어디에
 //!    먼저 보낼지(`production/supply.rs`)가 나뉘어 있다.
-//! 8. `supply.rs`: 자동 보급의 장부와 길 찾기(economy.md §8).
+//! 8. `supply.rs`: 자동 보급의 장부(economy.md §8). `nearest.rs`: 남는 칸과 자리가 있는 허브로 가는 길.
 //!
 //! 코어와 같은 이유로 `no_std`이고 정수만 쓴다: 같은 뷰와 같은 명령이면 어느 기계에서나 같은 명령이
 //! 나온다.
@@ -39,6 +39,7 @@
 
 extern crate alloc;
 
+mod nearest;
 pub mod objectives;
 
 mod army;

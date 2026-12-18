@@ -6,6 +6,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use sim::testkit::{add_army, add_division, add_rail, faction, grid};
 use sim::{
     ArmyId, Build, Command, DivisionId, Engine, Entry, FactionId, Order as Basic, PRODUCT,
@@ -973,4 +975,94 @@ fn what_the_player_tears_down_is_not_built_again() {
     game.run(40);
     assert_eq!(game.state.provinces[1].factory_work, 0);
     assert_eq!(game.staffs[0].given_up(Line::Factories), 1);
+}
+
+/// 큰 나라의 후방이 가득 차도, 자리가 남은 길과 빈 허브가 있는 동안에는 공장이 멈춰 있지 않는다. 칸이 이천 개가
+/// 넘고 넘치는 허브가 수십 곳이면, 필요한 곳마다 땅을 훑는 길 찾기는 정해 둔 만큼을 앞에서 다 써 버린다.
+#[test]
+fn no_factory_of_a_large_land_waits_while_a_way_and_room_are_left() {
+    const WIDTH: usize = 60;
+    const HEIGHT: usize = 40;
+    let mut world = grid(WIDTH, HEIGHT, 1, 0);
+    world.factions.push(faction("f2".into(), "B".into()));
+    world.initial_stock = 0;
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let (x, y) = (index % WIDTH, index / WIDTH);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+        // 후방의 절반에는 공장이 딸린 허브가, 나머지에는 빈 허브가 성기게 있다.
+        let site = x % 4 == 1 && y % 4 == 1;
+        (province.hub, province.factory) = match site {
+            true if x < WIDTH / 2 => (1, 3),
+            true if y % 8 == 1 => (3, 0),
+            _ => (0, 0),
+        };
+        if x == WIDTH - 1 {
+            world.initial_control[index] = Some(side(1));
+        }
+    }
+    world.provinces[WIDTH - 1].factory = 1; // 적이 지지 않게
+    for y in (1..HEIGHT).step_by(4) {
+        for x in 0..WIDTH - 2 {
+            add_rail(&mut world, y * WIDTH + x, y * WIDTH + x + 1, 2);
+        }
+    }
+    add_division(&mut world, 0, WIDTH - 2, None);
+    let mut game = Match::new(world);
+    for index in 0..WIDTH * HEIGHT {
+        if game.state.provinces[index].factory > 0 && index % WIDTH < WIDTH / 2 {
+            let storage = game.world().rules.economy.storage(1);
+            game.state.provinces[index].stock = storage;
+        }
+    }
+    game.look();
+    let mut waiting = vec![0; WIDTH * HEIGHT];
+    for tick in 0..160 {
+        game.step(Vec::new());
+        for at in stopped_for_nothing(&game) {
+            waiting[at] += 1;
+            assert!(waiting[at] < 24, "{tick}틱: {at}의 공장이 멈춰 있다");
+        }
+    }
+    let books = &game.state.factions[0];
+    assert!(10 * books.wasted < books.potential, "{books:?}");
+}
+
+/// 가득 차 멈춘 공장 가운데, 이번 틱에 자리가 남은 구간만 지나 반도 차지 않은 허브에 닿는 곳.
+fn stopped_for_nothing(game: &Match) -> Vec<usize> {
+    let economy = &game.world().rules.economy;
+    let mut used: BTreeMap<(ProvinceId, ProvinceId), i64> = BTreeMap::new();
+    for send in &game.state.sends[0].list {
+        for pair in send.path.windows(2) {
+            let key = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+            *used.entry(key).or_default() += send.moved;
+        }
+    }
+    let provinces = &game.state.provinces;
+    let full = |at: usize| provinces[at].stock >= economy.storage(provinces[at].hub);
+    let ours = |p: ProvinceId| game.state.controller(p) == Some(side(0));
+    let stopped =
+        (0..provinces.len()).filter(|&at| provinces[at].factory > 0 && ours(p(at)) && full(at));
+    let reaches = |from: usize| {
+        let mut seen = BTreeSet::from([p(from)]);
+        let mut queue = vec![p(from)];
+        while let Some(here) = queue.pop() {
+            let there = &provinces[here.index()];
+            if there.hub > 0 && 2 * there.stock < economy.storage(there.hub) {
+                return true;
+            }
+            for edge in &game.world().province(here).edges {
+                let key = (here.min(edge.to), here.max(edge.to));
+                let rail = game.state.rails.iter().find(|r| (r.a, r.b) == key);
+                let level = rail.map_or(0, |r| r.level);
+                let left = economy.capacity(level) - used.get(&key).copied().unwrap_or(0);
+                if ours(edge.to) && left > 0 && seen.insert(edge.to) {
+                    queue.push(edge.to);
+                }
+            }
+        }
+        false
+    };
+    stopped.filter(|&at| reaches(at)).collect()
 }

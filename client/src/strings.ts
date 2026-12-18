@@ -207,8 +207,8 @@ export const S = {
   made: "생산",
   spent: "소비",
   perTick: (sign: string, n: string) => `${sign}${n}/시간`,
-  stockpileHint: (elsewhere: string) =>
-    `허브에 쌓인 생산품과 최대 저장량 · 허브가 아닌 칸에는 ${elsewhere} · 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 그 칸의 것을 쓴다`,
+  stockpileHint: (hubs: string, storage: string, elsewhere: string) =>
+    `모든 칸에 쌓인 생산품 · 허브에 ${hubs} / ${storage}, 다른 칸에 ${elsewhere} · 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 그 칸의 것을 쓴다`,
   madeOf: (made: string, potential: string) => (potential === "0" ? `+${made}` : `+${made} / ${potential}`),
   madeHint: (potential: string, wasted: string) =>
     `지난 한 시간에 만든 생산품 / 생산 시설이 모두 돌 때 만들 수 있는 양 ${potential} · 칸이 가득 차 만들지 못한 양 ${wasted}`,
@@ -246,6 +246,7 @@ export const S = {
     [Lack.NARROW]: "구간이 좁음 · 오는 길이 하루에 나를 만큼 다 참",
     [Lack.FIGHTING]: "교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀",
     [Lack.COMING]: "보급이 오는 중",
+    [Lack.WAITING]: "차례를 기다림 · 한 번에 걸 수 있는 보내기가 다 참",
   } satisfies Record<Lack, string>,
   /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
   lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
@@ -256,6 +257,7 @@ export const S = {
     [Lack.NARROW]: "구간 좁음",
     [Lack.FIGHTING]: "교전 중",
     [Lack.COMING]: "오는 중",
+    [Lack.WAITING]: "차례 기다림",
   } satisfies Record<Lack, string>,
   location: "위치",
   destination: "목적지",
@@ -382,6 +384,7 @@ export const S = {
       [Lack.NARROW]: "오는 길이 좁음",
       [Lack.FIGHTING]: "교전으로 멈춤",
       [Lack.COMING]: "보내는 중",
+      [Lack.WAITING]: "보낼 차례를 기다림",
     } satisfies Record<Lack, string>,
     demolish: (what: string) => `${what} 철거`,
     demolishing: (level: number, ticks: number) => `레벨 ${level}에서 내리는 중 · 약 ${span(ticks)}`,

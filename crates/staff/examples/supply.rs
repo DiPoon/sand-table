@@ -5,7 +5,7 @@
 //!
 //! 작전은 `front`, `mainland`, `none`이고 군단마다 가장 가까운 접경에 건다. 마친 군단에는 하루마다 다시
 //! 건다. 목록은 `on`이나 `off`(자동 생산 목록을 처음 차례로 모두 켜는가), 나라는 진영의 키나 `all`이다.
-//! 나머지 나라는 명령하지 않는다. 데이터 디렉토리에 `<시나리오>.stock`(칸의 키와 재고)이 있으면 처음
+//! 나머지 나라는 명령하지 않는다. 시나리오가 `grid`면 데이터 대신 1만 칸의 격자다(나라 넷, 사단 천, 허브 천사백). 데이터 디렉토리에 `<시나리오>.stock`(칸의 키와 재고)이 있으면 처음
 //! 재고로 쓴다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
@@ -110,6 +110,25 @@ struct Tally {
     most_orders: usize,
 }
 
+/// 벤치 `step/10k`만 한 격자. 공장은 허브 셋에 하나이고, 허브는 절반까지 차 있다.
+fn large() -> World {
+    let mut world = sim::testkit::grid(100, 100, 4, 250);
+    for (nth, p) in world.provinces.iter_mut().filter(|p| p.hub > 0).enumerate() {
+        p.factory = if nth % 3 == 0 { 2 } else { 0 };
+    }
+    // 군단은 나라마다 아홉까지다.
+    for faction in 0..4 {
+        for n in 0..9 {
+            sim::testkit::add_army(&mut world, faction, &format!("{n}"));
+        }
+    }
+    for (d, division) in world.initial_divisions.iter_mut().enumerate() {
+        let army = division.faction.index() * 9 + d % 250 / 28;
+        division.army = Some(sim::ArmyId::from_index(army));
+    }
+    world
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |n: usize, default: &str| args.get(n).cloned().unwrap_or(default.into());
@@ -117,7 +136,10 @@ fn main() {
     let ticks: u64 = arg(2, "400").parse().unwrap();
     let (list_on, who, data) = (arg(3, "on") == "on", arg(4, "all"), arg(5, "data"));
     let seed: u64 = arg(6, "1").parse().unwrap();
-    let mut world: World = data::load(Path::new(&data), &name).unwrap();
+    let mut world: World = match name.as_str() {
+        "grid" => large(),
+        name => data::load(Path::new(&data), name).unwrap(),
+    };
     world.time_limit = None;
     let map = Map::of(&world);
     let mut engine = Engine::new(world.clone());

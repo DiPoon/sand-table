@@ -241,7 +241,8 @@ test.describe("stocks and railways", () => {
       expect(after - before).toBeCloseTo(40 * ticks, 1); // the factories of c01 and b01, and nobody spends: nothing is lost on the way
       expect(await a.evaluate(() => window.sandtable.store.sends.some((x) => x.moved > 0))).toBe(true);
       expect(await stockOf(a, "b07"), "the front is being stocked").toBeGreaterThan(front);
-      await expect(a.locator(".topbar .stockpile")).toContainText("/ 12,000");
+      await expect(a.locator(".topbar .stockpile")).toHaveAttribute("title", /\/ 12,000, /); // what the hubs hold
+      await expect(a.locator(".topbar .stockpile .value")).toHaveText(Math.floor(after + 1e-6).toLocaleString("ko-KR"));
       await expect(a.locator(".topbar .made")).toContainText("+40 / 40");
       await openProvince(a, "c01");
       await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 시간당 20");
@@ -252,9 +253,9 @@ test.describe("stocks and railways", () => {
       expect(texts.filter((text) => /\/ 2,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
       expect(texts).toContain("10"); // the level of the factories
       await shot(a, "1-stocks");
-      // The front is being filled, and the railway carries all it can.
-      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(20);
+      // The front is being filled, and the railway carries all it can. (While c01 is open, the way of what leaves it lies on top.)
       await openProvince(a, "c02");
+      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(12); // an arrow and the amount lie over the rest
       await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
       await shot(a, "1-full-railway");
       // The other side sees that the hub is there, and nothing of what it holds.
@@ -353,7 +354,7 @@ test.describe("battles and products", () => {
       expect(after).toMatchObject({ strength: before.strength, lack: Lack.CUT });
       expect(after.org).toBeGreaterThanOrEqual(before.org); // a quarter of the usual
       await select(a, worn!);
-      await expect(a.locator(".panel .shortage")).toContainText("허브와 이어진 땅이 끊김");
+      await expect(a.locator(".panel .shortage")).toContainText("길이 끊김");
       await shot(a, "5-cut-off");
     });
   });

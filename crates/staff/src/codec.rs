@@ -788,6 +788,7 @@ fn lack_code(lack: Lack) -> u8 {
         Lack::Narrow => 2,
         Lack::Fighting => 3,
         Lack::Coming => 4,
+        Lack::Waiting => 5,
     }
 }
 
@@ -798,6 +799,7 @@ fn read_lack(d: &mut Decoder<'_>) -> Result<Lack> {
         2 => Lack::Narrow,
         3 => Lack::Fighting,
         4 => Lack::Coming,
+        5 => Lack::Waiting,
         _ => return Err(DecodeError::Invalid("supply of the staff memory")),
     })
 }

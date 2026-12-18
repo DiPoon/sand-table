@@ -150,6 +150,7 @@ pub struct Raise {
     #[prost(uint32, tag="4")]
     pub count: u32,
 }
+/// IDs go up, none of them twice. Those that are gone are skipped.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PauseWorks {
     #[prost(uint32, repeated, tag="1")]
@@ -157,7 +158,8 @@ pub struct PauseWorks {
     #[prost(bool, tag="2")]
     pub paused: bool,
 }
-/// What was spent on a facility stays in it, what was spent on a division is lost.
+/// What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
+/// PauseWorks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CancelWorks {
     #[prost(uint32, repeated, tag="1")]
@@ -192,7 +194,8 @@ pub struct Send {
     #[prost(int64, tag="2")]
     pub amount: i64,
 }
-/// What has moved already does not come back. IDs that are gone are skipped.
+/// What has moved already does not come back. IDs go up, none of them twice; those that are gone are
+/// skipped.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CancelSends {
     #[prost(uint32, repeated, tag="1")]
@@ -1782,6 +1785,8 @@ pub enum Lack {
     Fighting = 4,
     /// on the way
     Coming = 5,
+    /// not looked at this time: as many sends as may be are given already
+    Waiting = 6,
 }
 impl Lack {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1796,6 +1801,7 @@ impl Lack {
             Self::Narrow => "LACK_NARROW",
             Self::Fighting => "LACK_FIGHTING",
             Self::Coming => "LACK_COMING",
+            Self::Waiting => "LACK_WAITING",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1807,6 +1813,7 @@ impl Lack {
             "LACK_NARROW" => Some(Self::Narrow),
             "LACK_FIGHTING" => Some(Self::Fighting),
             "LACK_COMING" => Some(Self::Coming),
+            "LACK_WAITING" => Some(Self::Waiting),
             _ => None,
         }
     }

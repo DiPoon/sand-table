@@ -698,8 +698,9 @@ input {
   min-width: 7.5ch;
 }
 
+/* Up to a million. */
 .economy .stockpile .value {
-  min-width: 15ch;
+  min-width: 8ch;
 }
 
 .controls {

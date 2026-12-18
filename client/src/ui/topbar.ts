@@ -110,7 +110,7 @@ export class TopBar {
     const best = Math.max(...scores);
     // What stands still shows beside the own score: it is what the player can do something about.
     const { potential } = store.books;
-    const idle = all[0]?.id === factionId && whole(potential) !== whole(all[0].score) ? S.scoreOf(whole(potential)) : "";
+    const idle = all[0]?.id === factionId && potential >= all[0].score + 1 ? S.scoreOf(whole(potential)) : "";
     const key = sides.map((s) => s.id + s.text).join() + idle;
     const title = S.scoreHint(all.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
     if (title !== this.score.title) this.score.title = title;
@@ -168,9 +168,9 @@ export class TopBar {
     this.economy.hidden = !store.joined;
     const { stock, storage } = store.stockpile();
     const { potential, made, repaired, built, mustered, wasted } = store.books;
-    this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
     const elsewhere = store.provinces.reduce((n, p) => n + (p.own && p.hub <= 0 ? p.own.stock : 0), 0);
-    this.stockpile.parentElement!.title = S.stockpileHint(whole(elsewhere));
+    this.stockpile.textContent = whole(stock + elsewhere);
+    this.stockpile.parentElement!.title = S.stockpileHint(whole(stock), whole(storage), whole(elsewhere));
     this.stockpile.classList.toggle("dry", runDry(store));
     this.made.textContent = S.madeOf(whole(made), whole(potential));
     this.made.classList.toggle("wasting", wasted >= 1);

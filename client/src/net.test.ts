@@ -369,6 +369,26 @@ describe("Session with the staff", () => {
     expect(dropped().at(-1)).toBe("send");
   });
 
+  it("sends no products on their way before the match starts, and tells the staff so", () => {
+    const ws = connect();
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: { phase: MatchPhase.LOBBY }, matchKey: "m1" } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    const send = { cmd: { case: "send" as const, value: { path: [1, 2], amount: 5n } } };
+    const dropped = () => staff.asked.filter((r) => r.order && fromBinary(StaffOrderSchema, r.order).order.case === "droppedCommand").length;
+    staff.answer({ plan: {}, commands: [send] });
+    expect(sent(ws)).toEqual([]);
+    expect(dropped()).toBe(1);
+    staff.answer({});
+    ws.deliver({ msg: { case: "matchStatus", value: { ...RUNNING } } });
+    staff.answer({});
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [send] });
+    expect(sent(ws).map((c) => c.cmd.case)).toEqual(["send"]);
+    expect(dropped()).toBe(1);
+  });
+
   it("passes every order on as it was given", () => {
     const ws = connect();
     enter(ws, RUNNING);

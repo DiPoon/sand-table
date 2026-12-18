@@ -86,8 +86,10 @@ pub enum Lack {
     Narrow,
     /// 싸우는 칸이거나 적의 칸이라 들어가지 못한다.
     Fighting,
-    /// 보내는 중이다. 이번에 걸 수 있는 수가 차서 다음에 따질 때 걸 것도 이렇게 본다.
+    /// 보내는 중이다.
     Coming,
+    /// 아직 따지지 못했다. 이번에 걸 수 있는 보내기가 찼고, 다음에 따질 때 건다.
+    Waiting,
 }
 
 /// 한 칸에 선 우리 사단들이 필요로 하는 것.
@@ -592,8 +594,9 @@ impl Production {
             held.stage = Stage::Resuming(tick);
             going.push(held.id);
         }
-        for (works, paused) in [(pause, true), (going, false)] {
+        for (mut works, paused) in [(pause, true), (going, false)] {
             if !works.is_empty() {
+                works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
                 out.push(Order::PauseWorks { works, paused });
             }
         }
@@ -719,7 +722,7 @@ impl Shipping<'_, '_> {
                 break;
             }
             if !self.may_send() {
-                lack = lack.or(Some(Lack::Coming));
+                lack = lack.or(Some(Lack::Waiting));
                 break;
             }
             match self.net.nearest_spare(at) {
@@ -742,10 +745,6 @@ impl Shipping<'_, '_> {
                     let alive = self.net.pools[at.index()].is_some_and(|p| self.alive.contains(&p));
                     let empty = if alive { Lack::Empty } else { Lack::Cut };
                     lack = lack.or(Some(empty));
-                    break;
-                }
-                Way::Later => {
-                    lack = lack.or(Some(Lack::Coming));
                     break;
                 }
             }
@@ -867,32 +866,49 @@ impl Shipping<'_, '_> {
         }
     }
 
-    /// 넘치려는 허브에서, 자리가 있는 가장 가까운 허브로 넘긴다. 그래야 공장에서 오는 것이 설 자리가 있다.
+    /// 이 허브가 넘치는 것을 더 받을 수 있는 양.
+    fn room(&self, at: ProvinceId) -> i64 {
+        self.storage(at) * ROOMY / 1000 - self.stock(at) - self.net.bound[at.index()]
+    }
+
+    /// 공장의 생산품이 모이는 허브가 넘치려 하면, 자리가 있는 가장 가까운 허브로 넘긴다. 그래야 다음 것이 설 자리가
+    /// 있다. 공장과 상관없는 허브는 가득 차 있어도 멈추는 것이 없으므로 둔다. 걸 수 있는 수가 모자랄 때 번호가 큰 허브가
+    /// 늘 밀리지 않도록 가장 찬 곳부터 본다.
     fn spread(&mut self) {
-        for (index, province) in self.view.provinces.iter().enumerate() {
-            let at = ProvinceId::from_index(index);
-            let Some(own) = province.own.filter(|_| province.hub > 0) else {
-                continue;
-            };
-            let storage = self.storage(at);
-            if !self.may_send() || own.stock * 1000 < storage * BRIM || !self.net.open[index] {
-                continue;
+        let hubs = self.view.provinces.iter().enumerate();
+        let hubs = hubs.filter(|(index, p)| p.hub > 0 && self.net.open[*index]);
+        let hubs: Vec<_> = hubs
+            .map(|(index, _)| ProvinceId::from_index(index))
+            .collect();
+        let factories = self.view.provinces.iter().enumerate();
+        let factories = factories.filter(|(_, p)| p.factory > 0 && p.own.is_some());
+        let fed: BTreeSet<_> = factories
+            .filter_map(|(index, _)| self.homes.hub[index])
+            .collect();
+        let filled = |at: ProvinceId| self.stock(at) * 1000 / self.storage(at).max(1);
+        let mut brimming = hubs.clone();
+        brimming.retain(|&at| fed.contains(&at) && filled(at) >= BRIM);
+        brimming.sort_by_key(|&at| Reverse(filled(at))); // 같으면 번호 순으로 남는다
+        if brimming.is_empty() {
+            return;
+        }
+        let mut roomy = alloc::vec![false; self.view.provinces.len()];
+        for &at in &hubs {
+            roomy[at.index()] = self.room(at) >= 2 * LOT;
+        }
+        self.net.offer_room(roomy);
+        for at in brimming {
+            if !self.may_send() {
+                break;
             }
-            let (map, view) = (self.map, self.view);
-            let room = |net: &Net<'_>, p: ProvinceId| {
-                let province = &view.provinces[p.index()];
-                let storage = map.economy.storage(province.hub);
-                let stock = province.own.map_or(0, |own| own.stock) + net.bound[p.index()];
-                storage * ROOMY / 1000 - stock
+            let Some(path) = self.net.way_to_room(at) else {
+                continue;
             };
-            let roomy = |net: &Net<'_>, p: ProvinceId| {
-                view.provinces[p.index()].hub > 0 && room(net, p) >= 2 * LOT
-            };
-            if let Way::Found(mut path) = self.net.nearest(at, roomy) {
-                path.reverse();
-                let to = path[path.len() - 1];
-                let most = room(self.net, to).min(storage * (1000 - ROOMY) / 1000);
-                self.send(path, most);
+            let to = path[path.len() - 1];
+            let most = self.room(to).min(self.storage(at) * (1000 - ROOMY) / 1000);
+            self.send(path, most);
+            if self.room(to) < 2 * LOT {
+                self.net.fill_up(to);
             }
         }
     }
