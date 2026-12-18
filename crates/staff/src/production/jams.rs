@@ -50,8 +50,9 @@ struct Traffic<'a> {
 }
 
 impl<'a> Traffic<'a> {
-    fn new(map: &'a Map, view: &'a View, full: &[FullRail], planned: BTreeSet<Edge>) -> Self {
-        let long = |f: &&FullRail| view.tick >= f.since + FULL_FOR;
+    /// `long`(틱) 내리 한도까지 찬 변을 막힌 것으로 본다.
+    fn new(map: &'a Map, view: &'a View, full: &[FullRail], long: u64) -> Self {
+        let long = |f: &&FullRail| view.tick >= f.since + long;
         let heading = |f: &FullRail| {
             let flow = find_rail(view, f.a, f.b).and_then(|r| r.flow);
             match flow.unwrap_or(0) < 0 {
@@ -69,7 +70,7 @@ impl<'a> Traffic<'a> {
             view,
             rails,
             full: full.iter().filter(long).map(heading).collect(),
-            planned,
+            planned: BTreeSet::new(),
         }
     }
 
@@ -247,7 +248,7 @@ impl Production {
     /// 막힌 철도 풀기. 하루 내내 한도까지 찬 변이 있을 때만 본다.
     pub(super) fn rails(&mut self, j: &mut Judgement<'_>, standing: &mut Standing) {
         self.forget_reliefs(j.view);
-        let mut traffic = Traffic::new(j.map, j.view, &self.full, BTreeSet::new());
+        let mut traffic = Traffic::new(j.map, j.view, &self.full, FULL_FOR);
         let mut outcome = Outcome::default();
         if traffic.full.is_empty() {
             outcome.tell(j, standing);
@@ -392,7 +393,8 @@ impl Production {
             .collect()
     }
 
-    /// 위의 줄의 일이나 쉬는 사단이 철도에 막혀 있으면, 그리로 더 나르는 일을 그 줄보다 먼저 받게 한다. 그
+    /// 위의 줄의 일이나 쉬는 사단이 철도에 막혀 있으면, 그 허브로 더 나르는 일을 그 줄보다 먼저 받게 한다.
+    /// 끝이 다른 허브라도 거기서 막힌 허브로 저절로 흘러가면 같은 것이다. 그
     /// 철도로 오는 것을 위의 줄이 다 가져가면 철도는 넓어지지 않고, 그러면 위의 줄도 풀리지 않는다.
     ///
     /// 다른 곳으로 가는 철도의 일은 앞세우지 않는다. 한 번 앞세운 것은 끝날 때까지 둔다: 받기 시작했다고
@@ -418,7 +420,8 @@ impl Production {
                 held_up.entry(Line::Resting).or_default().extend(hub);
             }
         }
-        let traffic = Traffic::new(map, view, &self.full, BTreeSet::new());
+        // 지금 찬 변은 하루가 안 됐어도 빈 자리가 없다. 비었다고 보면 이어진 허브가 모두 한곳이 된다.
+        let traffic = Traffic::new(map, view, &self.full, 0);
         // 위의 줄부터. 한 일이 여럿을 풀면 가장 위의 줄 앞에 선다.
         let lines = self.list.lines.iter().map(|l| l.0);
         for line in lines.take_while(|&l| l != Line::Rails) {
@@ -445,7 +448,7 @@ impl Production {
             known.edges.push(edge);
             return true;
         }
-        let traffic = Traffic::new(map, view, &self.full, BTreeSet::new());
+        let traffic = Traffic::new(map, view, &self.full, FULL_FOR);
         let around = traffic.leads_to(&[end]);
         let jams = traffic.jammed_into(around.clone());
         let all = (0..view.provinces.len()).map(ProvinceId::from_index);

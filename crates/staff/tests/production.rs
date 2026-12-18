@@ -710,37 +710,48 @@ fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
 /// 먼저 받는 것은 막힌 일이 있는 허브로 가는 철도뿐이다. 다른 데로 가는 것은 제 차례를 지킨다.
 #[test]
 fn only_the_railway_that_leads_to_what_is_held_up_goes_first() {
-    let mut game = both_ways(8);
-    game.turn_on(&[Line::Rails]);
-    // 직접 시킨 사단들이 왼쪽 허브에 오는 것을 다 쓴다.
-    let raise = Basic::Raise {
-        at: p(0),
-        unit_type: Map::of(game.world()).garrison(),
-        army: None,
-        count: 4,
-    };
-    for tick in 0..FULL_FOR + 3 * JUDGE_EVERY {
-        game.state.provinces[16].stock = 0;
-        let by_hand = if tick == 0 {
-            vec![raise.clone()]
-        } else {
-            Vec::new()
+    // 양쪽이 함께 막힌 때와, 오른쪽을 푸는 동안 왼쪽이 갓 막힌 때.
+    for left_jams_first in [true, false] {
+        let mut game = both_ways(8);
+        let full = game.state.provinces[8].stock;
+        game.turn_on(&[Line::Rails]);
+        // 직접 시킨 사단들이 왼쪽 허브에 오는 것을 다 쓴다.
+        let raise = Basic::Raise {
+            at: p(0),
+            unit_type: Map::of(game.world()).garrison(),
+            army: None,
+            count: 4,
         };
-        game.step(by_hand);
-    }
-    let sides = |g: &Match| relief(g).iter().map(|e| e.0 < 8).collect::<Vec<_>>();
-    let (left, right) = (sides(&game).contains(&true), sides(&game).contains(&false));
-    assert!(left && right, "{:?}", relief(&game));
-    let order = &game.state.factions[0].order;
-    let at = |c: Claimant| order.iter().position(|&o| o == c).unwrap();
-    let raising = at(Claimant::Raising);
-    for work in game.auto(Line::Rails) {
-        let leads_left = work.job.sites().0.index() < 8;
-        assert_eq!(
-            at(Claimant::Work(work.id)) < raising,
-            leads_left,
-            "{work:?}"
-        );
+        let begin = if left_jams_first { 0 } else { FULL_FOR + 6 };
+        for tick in 0..FULL_FOR + 3 * JUDGE_EVERY {
+            game.state.provinces[16].stock = 0;
+            if tick < begin {
+                game.state.provinces[0].stock = full;
+            } else if tick == begin {
+                game.state.provinces[0].stock = 0;
+            }
+            let by_hand = if tick == begin {
+                vec![raise.clone()]
+            } else {
+                Vec::new()
+            };
+            game.step(by_hand);
+        }
+        let order = &game.state.factions[0].order;
+        let at = |c: Claimant| order.iter().position(|&o| o == c).unwrap();
+        let raising = at(Claimant::Raising);
+        let mut right = 0;
+        for work in game.auto(Line::Rails) {
+            let leads_left = work.job.sites().0.index() < 8;
+            right += usize::from(!leads_left);
+            assert_eq!(
+                at(Claimant::Work(work.id)) < raising,
+                leads_left,
+                "{work:?}"
+            );
+        }
+        assert!(right > 0);
+        assert_eq!(game.staff.standing(Line::Rails).ahead, left_jams_first);
     }
 }
 
