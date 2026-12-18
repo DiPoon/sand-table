@@ -40,6 +40,7 @@ impl Production {
         let links = self.links(j, &net, &mut agreed);
         standing.done = count(apart.saturating_sub(left));
         standing.goal = standing.done + count(links.len());
+        standing.apart = count(groups(j.view, &mut agreed).saturating_sub(1));
         let mut outcome = Outcome::refused(refused);
         for link in links {
             let hubs = link.hubs;

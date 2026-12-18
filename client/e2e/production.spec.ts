@@ -135,7 +135,8 @@ test("Italy lives off the production list", async ({ page }) => {
   await test.step("8: a work of the list put first stays before every line, as the player's own", async () => {
     const fold = line(page, "raise").locator(".line-works");
     await fold.click();
-    await line(page, "raise").locator(".job .first").first().click();
+    // The newest: the oldest may be done before it is looked at.
+    await line(page, "raise").locator(".job .first").last().click();
     await expect(page.locator(".claim.pinned .claim-name")).toHaveText("따로 앞세운 일");
     await ticks(page, 20);
     expect(await page.evaluate(() => {

@@ -41,6 +41,9 @@ pub const FULL_FOR: u64 = 24;
 /// 무거워지므로 묶어 둔다(operations.md §10). 줄마다 따로 세는 까닭은, 위의 줄이 철도에 막힌 일로 자리를 다 채워도 그 철도를
 /// 넓히는 줄에는 자리가 있어야 하기 때문이다.
 pub const MOST_WORKS: usize = 12;
+/// 이만큼(틱) 내리 하나도 받지 못한 일은 줄의 자리를 비켜 준다. 생산품이 닿지 않는 것이라, 자리를 쥐고 있으면
+/// 닿는 곳에도 시키지 못한다.
+pub const STARVED_FOR: u64 = 24;
 /// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도(200)까지 남은 것은 플레이어의 몫이다.
 const MOST_IN_ALL: usize = 150;
 
@@ -159,13 +162,21 @@ pub struct Standing {
     /// 뷰에 있다.
     pub received: i64,
     /// 채운 것과 목표. 전선 채우기는 (만드는 중인 사단, 빈 칸), 허브 잇기는 (잇는 중, 이을 곳), 막힌
-    /// 막힌 철도는 (푸는 중, 막힌 것), 재고는
-    /// (재고, 목표 재고), 사단 창설은 (모자라는 군단에 만드는 중인 사단, 모자라는 사단)이다.
+    /// 철도는 (푸는 중, 막힌 것), 재고는 (재고, 목표 재고), 사단 창설은 (모자라는 군단에 만드는 중인 사단,
+    /// 모자라는 사단)이다.
     pub done: i64,
     /// 목표. `done`의 설명을 본다.
     pub goal: i64,
     /// 끝없는 줄의 아래라 차례가 오지 않는가.
     pub unreached: bool,
+    /// 하루 넘게 하나도 받지 못한 일의 수. 줄의 자리를 비켜 줬다.
+    pub starved: usize,
+    /// 생산품이 닿지 않아 창설을 거둔 허브의 수. 하루 뒤에 다시 본다.
+    pub withdrawn: usize,
+    /// 위의 줄을 막는 철도를 풀고 있어, 그 줄보다 먼저 받는가.
+    pub ahead: bool,
+    /// 땅이 이어지지 않거나 너무 멀어 잇지 못하는 허브의 무리(하나는 본토로 치고 뺀다). 허브 잇기만 센다.
+    pub apart: i64,
 }
 
 /// 줄이 어디까지 왔는가.
@@ -260,6 +271,27 @@ pub struct AutoWork {
     pub(crate) task: Task,
     /// 마지막으로 본, 창설의 진행량. 없어진 일이 다 된 것인지 취소된 것인지 가린다.
     pub(crate) progress: i64,
+    /// 마지막으로 받은 틱. 멈춰 있는 동안은 받은 것으로 친다.
+    pub(crate) fed: u64,
+    /// 위의 줄을 막는 철도를 푸는 일이라, 그 줄보다 먼저 받는다([`Production::put_ahead`]).
+    pub(crate) ahead: bool,
+    /// 목록이 거두라고 시킨 틱. 플레이어가 취소한 것과 가린다.
+    pub(crate) withdrawn: Option<u64>,
+}
+
+impl AutoWork {
+    /// 하루 내내 하나도 받지 못했는가.
+    fn starved(&self, view: &View) -> bool {
+        view.tick >= self.fed + STARVED_FOR
+    }
+}
+
+/// 생산품이 닿지 않아 창설을 거둔 허브. 이 줄은 하루 동안 거기서 만들지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Avoided {
+    pub line: Line,
+    pub hub: ProvinceId,
+    pub since: u64,
 }
 
 /// 플레이어의 일. 직접 시켰거나, 목록의 일에 손댄 것이다. 취소하면 목록이 대신 시키지 않게 따라간다.
@@ -330,10 +362,12 @@ pub(crate) struct RefusedLink {
 /// 플레이어가 취소한, 막힌 철도를 푸는 길. 이 허브들로는 더 나르지 않는다. 줄을 껐다 켜면 잊는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RefusedRelief {
-    /// 더 받으려던 허브와, 거기로 저절로 가는 허브.
+    /// 더 받으려던 허브와, 똑같이 모자라고 거기로 저절로 가는 허브.
     pub hubs: Vec<ProvinceId>,
     /// 취소한 변.
     pub edges: Vec<(ProvinceId, ProvinceId)>,
+    /// 취소할 때 그 허브들로 가는 길을 막고 있던 변.
+    pub jams: Vec<(ProvinceId, ProvinceId)>,
 }
 
 /// 한도까지 찬 철도와, 언제부터 차 있었는가.
@@ -360,6 +394,7 @@ pub(crate) struct Production {
     pub asked: Vec<Asked>,
     /// 번호 순이다.
     pub own: Vec<AutoWork>,
+    pub avoided: Vec<Avoided>,
     pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
     pub given_up: Vec<GivenUp>,
@@ -389,6 +424,7 @@ impl Production {
             last_work: WorkId(0),
             asked: Vec::new(),
             own: Vec::new(),
+            avoided: Vec::new(),
             theirs: Vec::new(),
             held: Vec::new(),
             given_up: Vec::new(),
@@ -457,6 +493,17 @@ impl Production {
         for work in &view.faction.works {
             let line = self.line_of(work.id);
             self.standings[line.index()].received += work.received;
+        }
+        for standing in &mut self.standings {
+            (standing.starved, standing.withdrawn, standing.ahead) = (0, 0, false);
+        }
+        for own in self.own.iter().filter(|o| o.withdrawn.is_none()) {
+            let standing = &mut self.standings[own.line.index()];
+            standing.starved += usize::from(own.starved(view));
+            standing.ahead |= own.ahead;
+        }
+        for avoided in &self.avoided {
+            self.standings[avoided.line.index()].withdrawn += 1;
         }
     }
 

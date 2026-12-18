@@ -49,12 +49,19 @@ impl Production {
         let held = &self.held;
         self.own.retain_mut(|own| {
             let Some(work) = find_work(view, own.id) else {
-                if gone.cancelled(own.task, own.progress) {
+                if own.withdrawn.is_none() && gone.cancelled(own.task, own.progress) {
                     given_up.push(GivenUp::of(own.task, own.line));
                 }
                 return false;
             };
             own.progress = progress(&work.job);
+            // 보지 못한 동안은 세지 않는다.
+            own.fed += elapsed.saturating_sub(1);
+            if work.received > 0 || work.paused {
+                own.fed = view.tick;
+            }
+            // 거두라고 시킨 것이 닿지 않았으면 하던 대로 한다.
+            own.withdrawn = own.withdrawn.filter(|&tick| view.tick < tick + LATE);
             let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
             let by_hand = !own.task.is(&work.job)
                 || (work.paused && hold.is_none())
@@ -144,6 +151,9 @@ impl Production {
                     line: asked.line,
                     task: asked.task,
                     progress: 0,
+                    fed: view.tick,
+                    ahead: false,
+                    withdrawn: None,
                 });
             }
         }

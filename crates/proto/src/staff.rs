@@ -541,7 +541,12 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
             done,
             goal,
             unreached,
+            starved,
+            withdrawn,
+            ahead,
+            apart,
         } = staff.standing(line);
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         pb::ProductionStanding {
             progress: i32::from(match progress {
                 Progress::Off => pb::ProductionProgress::Unspecified,
@@ -559,7 +564,11 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
             unreached,
             done,
             goal,
-            given_up: u32::try_from(staff.given_up(line)).unwrap_or(u32::MAX),
+            given_up: count(staff.given_up(line)),
+            starved: count(starved),
+            withdrawn: count(withdrawn),
+            ahead,
+            apart: u32::try_from(apart).unwrap_or(0),
         }
     };
     let work = |work: &staff::AutoWork| pb::AutoWork {

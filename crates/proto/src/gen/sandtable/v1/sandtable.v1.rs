@@ -1319,13 +1319,13 @@ pub struct SetProduction {
     #[prost(message, optional, tag="1")]
     pub list: ::core::option::Option<ProductionList>,
 }
-/// Works of the list become the player's own, as if ordered one by one.
 /// A build or a raise of the staff that was not sent, or that the server refused.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DroppedCommand {
     #[prost(message, optional, tag="1")]
     pub command: ::core::option::Option<Command>,
 }
+/// Works of the list become the player's own, as if ordered one by one.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TakeWorks {
     #[prost(uint32, repeated, tag="1")]
@@ -1500,6 +1500,18 @@ pub struct ProductionStanding {
     /// what the player cancelled and the line does not order again
     #[prost(uint32, tag="5")]
     pub given_up: u32,
+    /// works that got nothing for a day, and make room for others
+    #[prost(uint32, tag="6")]
+    pub starved: u32,
+    /// hubs the line took a division back from, as nothing reaches them; it looks again in a day
+    #[prost(uint32, tag="7")]
+    pub withdrawn: u32,
+    /// works of RAILS get their share before the lines above, which wait for those railways
+    #[prost(bool, tag="8")]
+    pub ahead: bool,
+    /// CONNECT: hubs it cannot join, as no own land leads there or it is too far
+    #[prost(uint32, tag="9")]
+    pub apart: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {

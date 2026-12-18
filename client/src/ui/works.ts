@@ -126,7 +126,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (!on) return { taking, short: S.line.off, text: idle ? "" : S.line.offButGoing };
   if (!standing) return { taking, text: "" };
   if (row.unreached && !taking) return { taking, text: S.line.unreached };
-  const { progress, done, goal, givenUp } = standing;
+  const { progress, done, goal, givenUp, starved, withdrawn, ahead, apart } = standing;
   const parts: string[] = [];
   const met = progress === ProductionProgress.MET && !taking;
   // Works that stand there without getting anything wait for the lines above too.
@@ -138,6 +138,10 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
   if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
   if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
+  if (ahead) parts.push(S.line.ahead);
+  if (starved > 0) parts.push(S.line.starved(starved));
+  if (withdrawn > 0) parts.push(S.line.withdrawn(withdrawn));
+  if (apart > 0) parts.push(S.line.apart(apart));
   if (givenUp > 0) parts.push(S.line.givenUp(givenUp));
   return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
 }

@@ -22,7 +22,7 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::production::{
-    Asked, AutoWork, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
+    Asked, AutoWork, Avoided, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
     RefusedLink, RefusedRelief, Stage, Standing, Task as Job, TheirWork,
 };
 
@@ -630,6 +630,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         last_work,
         asked,
         own,
+        avoided,
         theirs,
         held,
         given_up,
@@ -665,11 +666,22 @@ fn write_production(e: &mut Encoder, production: &Production) {
             line,
             task,
             progress,
+            fed,
+            ahead,
+            withdrawn,
         } = work;
         e.u32(id.0);
         write_line_of(e, *line);
         write_job(e, task);
         e.i64(*progress);
+        e.u64(*fed);
+        e.bool(*ahead);
+        write_tick(e, *withdrawn);
+    });
+    write_all(e, avoided, |e, Avoided { line, hub, since }| {
+        write_line_of(e, *line);
+        e.u32(hub.0);
+        e.u64(*since);
     });
     write_all(e, theirs, |e, work| {
         let TheirWork {
@@ -732,12 +744,14 @@ fn write_production(e: &mut Encoder, production: &Production) {
             e.u32(p.0);
         }
     });
-    write_all(e, unrelieved, |e, RefusedRelief { hubs, edges }| {
+    write_all(e, unrelieved, |e, RefusedRelief { hubs, edges, jams }| {
         write_all(e, hubs, |e, p| e.u32(p.0));
-        write_all(e, edges, |e, (a, b)| {
-            e.u32(a.0);
-            e.u32(b.0);
-        });
+        for edges in [edges, jams] {
+            write_all(e, edges, |e, (a, b)| {
+                e.u32(a.0);
+                e.u32(b.0);
+            });
+        }
     });
     e.u32(u32::try_from(*steps).unwrap_or(u32::MAX));
     write_all(e, released, |e, (id, tick)| {
@@ -756,6 +770,10 @@ fn write_production(e: &mut Encoder, production: &Production) {
             done,
             goal,
             unreached,
+            starved,
+            withdrawn,
+            ahead,
+            apart,
         } = standing;
         e.u8(match progress {
             Progress::Off => 0,
@@ -774,7 +792,16 @@ fn write_production(e: &mut Encoder, production: &Production) {
         e.i64(*done);
         e.i64(*goal);
         e.bool(*unreached);
+        for count in [*starved, *withdrawn] {
+            e.u32(u32::try_from(count).unwrap_or(u32::MAX));
+        }
+        e.bool(*ahead);
+        e.i64(*apart);
     }
+}
+
+fn read_count(d: &mut Decoder<'_>) -> Result<usize> {
+    Ok(usize::try_from(d.u32()?).unwrap_or(usize::MAX))
 }
 
 fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
@@ -802,12 +829,22 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 tick: d.u64()?,
             })
         })?,
-        own: read_all(d, 14, |d| {
+        own: read_all(d, 32, |d| {
             Ok(AutoWork {
                 id: WorkId(d.u32()?),
                 line: read_line_of(d)?,
                 task: read_job(d, map)?,
                 progress: d.i64()?,
+                fed: d.u64()?,
+                ahead: d.bool()?,
+                withdrawn: read_tick(d)?,
+            })
+        })?,
+        avoided: read_all(d, 13, |d| {
+            Ok(Avoided {
+                line: read_line_of(d)?,
+                hub: read_province(d, map)?,
+                since: d.u64()?,
             })
         })?,
         theirs: read_all(d, 19, |d| {
@@ -864,15 +901,15 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             let edge = (read_province(d, map)?, read_province(d, map)?);
             Ok((edge, read_province(d, map)?))
         })?,
-        unrelieved: read_all(d, 8, |d| {
+        unrelieved: read_all(d, 12, |d| {
+            let edge = |d: &mut Decoder<'_>| Ok((read_province(d, map)?, read_province(d, map)?));
             Ok(RefusedRelief {
                 hubs: read_all(d, 4, |d| read_province(d, map))?,
-                edges: read_all(d, 8, |d| {
-                    Ok((read_province(d, map)?, read_province(d, map)?))
-                })?,
+                edges: read_all(d, 8, edge)?,
+                jams: read_all(d, 8, edge)?,
             })
         })?,
-        steps: usize::try_from(d.u32()?).unwrap_or(usize::MAX),
+        steps: read_count(d)?,
         released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
         full: read_all(d, 16, |d| {
             Ok(FullRail {
@@ -903,6 +940,10 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                     done: d.i64()?,
                     goal: d.i64()?,
                     unreached: d.bool()?,
+                    starved: read_count(d)?,
+                    withdrawn: read_count(d)?,
+                    ahead: d.bool()?,
+                    apart: d.i64()?,
                 };
             }
             standings

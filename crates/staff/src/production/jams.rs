@@ -16,7 +16,7 @@ use sim::{Job, ProvinceId};
 use view::View;
 
 use super::books::Pool;
-use super::choose::{Judgement, Outcome, Raised, count};
+use super::choose::{Judgement, Outcome, Raised, Try};
 use super::follow::find_rail;
 use super::{FULL_FOR, FullRail, GivenUp, Line, Production, RefusedRelief, Standing, Task};
 use crate::map::Map;
@@ -24,7 +24,7 @@ use crate::map::Map;
 type Edge = (ProvinceId, ProvinceId);
 
 /// 허브의 충족률(재고 ÷ 저장량, ‰)이 이만큼은 벌어져야 한쪽이 넘치고 한쪽이 모자란 것으로 본다.
-const UNEVEN: i64 = 100;
+const UNEVEN: i64 = 10;
 
 /// 한 칸에서 이웃으로 더 나르려면.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,37 +100,56 @@ impl<'a> Traffic<'a> {
         }))
     }
 
-    /// 여기에 더 가져다 놓으면 `hubs`로도 저절로 가는 칸.
-    fn leads_to(&self, hubs: &[ProvinceId]) -> Vec<bool> {
+    /// 여기에 더 가져다 놓으면 `hub`로도 저절로 가는 칸.
+    fn leads_to(&self, hub: ProvinceId) -> Vec<bool> {
         let mut found = vec![false; self.view.provinces.len()];
-        let mut queue: Vec<ProvinceId> = hubs.iter().copied().filter(|&p| self.open(p)).collect();
-        for p in &queue {
-            found[p.index()] = true;
-        }
+        found[hub.index()] = true;
+        let mut queue = vec![hub];
         while let Some(p) = queue.pop() {
             for road in self.map.roads(p) {
-                let before = road.to;
-                if !found[before.index()]
-                    && matches!(self.step(before, p), Some(Step::Free | Step::Coming))
-                {
-                    found[before.index()] = true;
-                    queue.push(before);
+                let free = matches!(self.step(road.to, p), Some(Step::Free | Step::Coming));
+                if free && !found[road.to.index()] {
+                    found[road.to.index()] = true;
+                    queue.push(road.to);
                 }
             }
         }
         found
     }
-}
 
-impl Traffic<'_> {
-    /// `found`의 칸까지 막힌 변으로만 이어지는 칸을 더한다.
-    fn jammed_into(&self, mut found: Vec<bool>) -> Vec<bool> {
+    /// `found`의 칸까지 막힌 변으로만 이어지는 변.
+    fn jammed_into(&self, mut found: Vec<bool>) -> Vec<Edge> {
         let mut queue: Vec<Edge> = self.full.iter().copied().collect();
+        let mut into = Vec::new();
         while let Some(at) = queue.iter().position(|e| found[e.1.index()]) {
-            let (from, _) = queue.swap_remove(at);
+            let (from, to) = queue.swap_remove(at);
             found[from.index()] = true;
+            into.push((from.min(to), from.max(to)));
         }
-        found
+        into
+    }
+
+    /// `p`에 온 것이 흘러가는 쪽으로 가장 가까운 허브.
+    fn downstream(&self, p: ProvinceId) -> Option<ProvinceId> {
+        let mut seen = BTreeSet::from([p]);
+        let mut queue = vec![p];
+        let mut next = 0;
+        while let Some(&at) = queue.get(next) {
+            next += 1;
+            let province = &self.view.provinces[at.index()];
+            if province.hub > 0 && province.own.is_some() {
+                return Some(at);
+            }
+            for &(to, _) in &self.rails[at.index()] {
+                let rail = find_rail(self.view, at.min(to), at.max(to));
+                let flow = rail.and_then(|r| r.flow).unwrap_or(0);
+                let away = if at < to { flow > 0 } else { flow < 0 };
+                if away && seen.insert(to) {
+                    queue.push(to);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -218,7 +237,7 @@ impl Costs {
 struct Relief {
     cost: i64,
     tasks: Vec<Task>,
-    /// 더 받게 되는 허브. 견줄 허브가 없어 막힌 변만 넓히는 것이면 없다.
+    /// 더 받게 되는 허브.
     end: Option<ProvinceId>,
 }
 
@@ -232,46 +251,31 @@ impl Production {
             outcome.tell(j, standing);
             return;
         }
-        let shut = self.shut(&traffic);
-        let pools: Vec<(Vec<ProvinceId>, Vec<ProvinceId>)> = (0..j.books.pools())
+        let pools: Vec<Uneven> = (0..j.books.pools())
             .filter_map(|pool| uneven(j, pool))
             .collect();
         // 모자란 허브까지 이미 다른 길로 닿는 변은 막힌 것이 아니다.
-        let size = j.view.provinces.len();
-        let mut passed = vec![false; size];
-        for (rich, _) in &pools {
-            Costs::mark(&traffic, rich, &mut passed);
-        }
-        let jams: Vec<Edge> = traffic.full.iter().copied().collect();
-        let jams: Vec<Edge> = jams.into_iter().filter(|e| !passed[e.1.index()]).collect();
-        standing.goal = count(jams.len());
-        let sites = j.sites.iter();
-        traffic.planned = sites.filter_map(|&(a, b)| Some((a, b?))).collect();
+        let passed = passed(&traffic, &pools);
+        let all = traffic.full.iter().copied();
+        let jams: Vec<Edge> = all.filter(|e| !passed[e.1.index()]).collect();
+        traffic.planned = coming(j);
 
-        let price = |task: Task, to: ProvinceId| -> Option<i64> {
-            let Task::Rail { a, b, .. } = task else {
-                return None;
-            };
-            let reached = |p: ProvinceId| {
-                let own = j.view.provinces[p.index()].own;
-                own.is_some_and(|o| o.delivery > 0)
-            };
-            let given_up = shut[to.index()]
-                || self.gave_up(GivenUp::Rail(Line::Rails, a, b))
-                || self.unrelieved.iter().any(|r| r.edges.contains(&(a, b)));
-            (!given_up && (reached(a) || reached(b))).then(|| j.cost(task).max(1))
-        };
-        let toll = |step: Step, to: ProvinceId| match step {
-            Step::Free | Step::Coming => Some(0),
-            Step::Build(task) => price(task, to),
-        };
         let mut reliefs: Vec<Relief> = Vec::new();
-        for (rich, poor) in &pools {
-            let mut costs = Costs::unknown(size);
-            costs.spread(&traffic, rich, poor, toll);
+        for pool in &pools {
+            let apart = self.kept_apart(j, pool.of);
+            let toll = |step: Step, to: ProvinceId| match step {
+                Step::Free | Step::Coming => Some(0),
+                Step::Build(_) if apart[to.index()] => None,
+                Step::Build(task) => self.price(j, task),
+            };
+            // 플레이어가 취소한 길이 더 나르려던 허브로는 길을 내지 않는다.
+            let refused = |p: &ProvinceId| self.unrelieved.iter().any(|r| r.hubs.contains(p));
+            let ends: Vec<ProvinceId> = pool.poor.iter().copied().filter(|p| !refused(p)).collect();
+            let mut costs = Costs::unknown(j.view.provinces.len());
+            costs.spread(&traffic, &pool.rich, &ends, toll);
             // 가장 싸게 닿는 허브부터. 고른 길을 낸 것으로 치면 그 너머의 허브에는 값이 들지 않는다.
             while reliefs.len() < self.list.works {
-                let all = poor.iter().map(|&p| (costs.cost[p.index()], p));
+                let all = ends.iter().map(|&p| (costs.cost[p.index()], p));
                 let next = all.filter(|&(cost, _)| cost > 0 && cost < i64::MAX).min();
                 let Some((cost, end)) = next else { break };
                 let way = costs.way(end);
@@ -283,46 +287,42 @@ impl Production {
                     })
                     .collect();
                 traffic.planned.extend(tasks.iter().filter_map(edge));
-                costs.spread(&traffic, &way, poor, toll);
+                costs.spread(&traffic, &way, &ends, toll);
                 reliefs.push(Relief {
                     cost,
                     tasks,
                     end: Some(end),
                 });
             }
-            Costs::mark(&traffic, rich, &mut passed);
         }
-        // 그래도 남은 막힌 변은 그 자리에서 넓힌다. 취소한 허브로 가는 막힌 줄은 건너뛴다.
-        let toward_shut = traffic.jammed_into(shut.clone());
+        // 그래도 남은 막힌 변은 그 자리에서 넓힌다.
+        let served = self::passed(&traffic, &pools);
         let mut left = Vec::new();
-        for (from, to) in jams {
+        for &(from, to) in jams.iter().filter(|e| !served[e.1.index()]) {
             let key = (from.min(to), from.max(to));
-            if passed[to.index()] || traffic.planned.contains(&key) {
-                standing.done += 1;
-                continue;
-            }
             match traffic.step(from, to) {
-                Some(Step::Build(Task::Rail { a, b, .. }))
-                    if toward_shut[to.index()] || self.refuses_to_widen(a, b) =>
-                {
-                    outcome.give_up(true);
-                }
-                Some(Step::Build(task @ Task::Rail { a, b, level }))
-                    if price(task, to).is_some() =>
-                {
-                    left.push((a, b, level));
-                }
-                Some(_) => {}
-                _ => standing.goal -= 1, // 더 넓힐 수 없다
+                Some(Step::Build(_)) if self.refused_jam(key) => outcome.give_up(true),
+                Some(Step::Build(task @ Task::Rail { a, b, level })) => match self.price(j, task) {
+                    Some(_) => left.push((a, b, level)),
+                    None => {
+                        outcome.add(Some(Try::Barren));
+                    }
+                },
+                _ => {} // 이미 넓히고 있거나 더 넓힐 수 없다
             }
         }
         for chain in chains(left) {
             let task = |(a, b, level)| Task::Rail { a, b, level };
             let tasks: Vec<Task> = chain.into_iter().map(task).collect();
+            let heads = traffic.full.iter().copied();
+            let mut heads = heads.filter(|e| {
+                let key = (e.0.min(e.1), e.0.max(e.1));
+                tasks.iter().any(|t| edge(t) == Some(key))
+            });
             reliefs.push(Relief {
                 cost: tasks.iter().map(|&t| j.cost(t)).sum(),
+                end: heads.find_map(|(_, to)| traffic.downstream(to)),
                 tasks,
-                end: None,
             });
         }
         reliefs.sort_by_key(|r| r.cost); // 값이 같으면 찾은 차례로 남는다
@@ -335,44 +335,76 @@ impl Production {
                 break;
             }
         }
+        // 정말로 시킨 것만 푸는 중으로 센다. 더 넓힐 수 없는 변은 세지 않는다.
+        traffic.planned = coming(j);
+        let served = self::passed(&traffic, &pools);
+        for (from, to) in jams {
+            match traffic.step(from, to) {
+                _ if served[to.index()] => standing.done += 1,
+                Some(Step::Coming) => standing.done += 1,
+                Some(_) => {}
+                None => continue,
+            }
+            standing.goal += 1;
+        }
         outcome.tell(j, standing);
     }
 
-    fn refuses_to_widen(&self, a: ProvinceId, b: ProvinceId) -> bool {
-        self.gave_up(GivenUp::Rail(Line::Rails, a, b))
-            || self.unrelieved.iter().any(|r| r.edges.contains(&(a, b)))
+    /// 이 변을 짓는 값. 생산품이 닿지 않거나 플레이어가 취소한 변이면 없다.
+    fn price(&self, j: &Judgement<'_>, task: Task) -> Option<i64> {
+        let (a, b) = edge(&task)?;
+        let reached = |p: ProvinceId| {
+            let own = j.view.provinces[p.index()].own;
+            own.is_some_and(|o| o.delivery > 0)
+        };
+        let given_up = self.gave_up(GivenUp::Rail(Line::Rails, a, b))
+            || self.unrelieved.iter().any(|r| r.edges.contains(&(a, b)));
+        (!given_up && (reached(a) || reached(b))).then(|| j.cost(task).max(1))
     }
 
-    /// 플레이어가 길을 취소한 허브로 저절로 가는 칸. 거기로는 더 나르지 않는다.
-    fn shut(&self, traffic: &Traffic<'_>) -> Vec<bool> {
-        let hubs: Vec<ProvinceId> = self
-            .unrelieved
-            .iter()
-            .flat_map(|r| r.hubs.iter().copied())
-            .collect();
-        traffic.leads_to(&hubs)
+    /// 플레이어가 취소했거나, 취소한 길이 풀려던 변인가.
+    fn refused_jam(&self, key: Edge) -> bool {
+        self.gave_up(GivenUp::Rail(Line::Rails, key.0, key.1))
+            || self
+                .unrelieved
+                .iter()
+                .any(|r| r.edges.contains(&key) || r.jams.contains(&key))
+    }
+
+    /// 플레이어가 허브 잇기에서 잇지 않기로 한 허브의 칸. 지름길이 지나가면 이어져 버린다.
+    fn kept_apart(&self, j: &Judgement<'_>, pool: Pool) -> Vec<bool> {
+        let mut apart = vec![false; j.view.provinces.len()];
+        let sides = self.refused.iter().flat_map(|r| [&r.sides.0, &r.sides.1]);
+        for &hub in sides.flatten() {
+            let other = j.books.pool(hub).is_some_and(|of| of != pool);
+            apart[hub.index()] |= other && j.view.provinces[hub.index()].hub > 0;
+        }
+        apart
     }
 
     /// 플레이어가 막힌 철도를 푸는 길의 변을 취소했다. 돌아가는 길을 또 내지 않도록, 그 길이 더 나르려던
-    /// 허브를 적는다. 거기로 저절로 가는 허브도 함께 적어, 하나를 잃어도 나머지가 남는다.
+    /// 허브와 그리로 가던 막힌 변을 적는다. 똑같이 모자라고 거기로 저절로 가는 허브도 함께 적는다.
     pub(super) fn refuse_relief(&mut self, map: &Map, view: &View, edge: Edge) -> bool {
-        let found = self.relieving.iter().find(|r| r.0 == edge);
-        let Some(&(_, end)) = found else {
-            return false;
-        };
+        let found = self.relieving.iter().find(|(e, _)| *e == edge);
+        let Some(&(_, end)) = found else { return false };
         let known = self.unrelieved.iter_mut().find(|r| r.hubs.contains(&end));
         if let Some(known) = known {
             known.edges.push(edge);
             return true;
         }
         let traffic = Traffic::new(map, view, &self.full, BTreeSet::new());
-        let around = traffic.leads_to(&[end]);
+        let around = traffic.leads_to(end);
+        let jams = traffic.jammed_into(around.clone());
         let all = (0..view.provinces.len()).map(ProvinceId::from_index);
-        let hub =
-            |p: &ProvinceId| *p == end || (around[p.index()] && view.provinces[p.index()].hub > 0);
+        let as_short = fill(map, view, end) + UNEVEN;
+        let hub = |p: &ProvinceId| {
+            let alike = around[p.index()] && view.provinces[p.index()].hub > 0;
+            *p == end || (!jams.is_empty() && alike && fill(map, view, *p) < as_short)
+        };
         self.unrelieved.push(RefusedRelief {
             hubs: all.filter(hub).collect(),
             edges: vec![edge],
+            jams,
         });
         true
     }
@@ -388,22 +420,53 @@ impl Production {
     }
 }
 
-/// 이 무리의 넘치는 허브와 모자란 허브. 충족률이 고르면 없다.
-fn uneven(j: &Judgement<'_>, pool: Pool) -> Option<(Vec<ProvinceId>, Vec<ProvinceId>)> {
+/// 재고가 고르지 않은 무리.
+struct Uneven {
+    of: Pool,
+    /// 넘치는 허브.
+    rich: Vec<ProvinceId>,
+    /// 모자란 허브.
+    poor: Vec<ProvinceId>,
+}
+
+/// 이 무리를 넘치는 허브와 모자란 허브로 가른다. 충족률이 고르면 없다.
+fn uneven(j: &Judgement<'_>, pool: Pool) -> Option<Uneven> {
     let hubs = j.books.hubs_of(pool);
-    let fill = |&p: &ProvinceId| {
-        let province = &j.view.provinces[p.index()];
-        let storage = Map::at_level(&j.map.economy.hub_storage, province.hub);
-        province
-            .own
-            .map_or(0, |own| own.stock * 1000 / storage.max(1))
-    };
+    let fill = |&p: &ProvinceId| fill(j.map, j.view, p);
     let (least, most) = (hubs.iter().map(fill).min()?, hubs.iter().map(fill).max()?);
     if most - least < UNEVEN {
         return None;
     }
     let middle = (least + most + 1) / 2;
-    Some(hubs.into_iter().partition(|p| fill(p) >= middle))
+    let (rich, poor) = hubs.into_iter().partition(|p| fill(p) >= middle);
+    Some(Uneven {
+        of: pool,
+        rich,
+        poor,
+    })
+}
+
+/// 허브의 충족률(‰).
+fn fill(map: &Map, view: &View, hub: ProvinceId) -> i64 {
+    let province = &view.provinces[hub.index()];
+    let storage = Map::at_level(&map.economy.hub_storage, province.hub);
+    province
+        .own
+        .map_or(0, |own| own.stock * 1000 / storage.max(1))
+}
+
+/// 짓고 있거나 방금 시킨 변.
+fn coming(j: &Judgement<'_>) -> BTreeSet<Edge> {
+    j.sites.iter().filter_map(|&(a, b)| Some((a, b?))).collect()
+}
+
+/// 넘치는 허브에서 값을 들이지 않고 더 가져올 수 있는 칸.
+fn passed(traffic: &Traffic<'_>, pools: &[Uneven]) -> Vec<bool> {
+    let mut passed = vec![false; traffic.view.provinces.len()];
+    for pool in pools {
+        Costs::mark(traffic, &pool.rich, &mut passed);
+    }
+    passed
 }
 
 fn edge(task: &Task) -> Option<Edge> {

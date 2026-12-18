@@ -13,12 +13,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId, Work};
+use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId, Work, WorkId};
 use view::View;
 
 use super::books::{Books, Pool, remaining};
 use super::follow::{find_work as view_work, put_first};
-use super::{Asked, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, Stage, Standing, Task};
+use super::{
+    Asked, AutoWork, Avoided, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, STARVED_FOR,
+    Stage, Standing, Task,
+};
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
@@ -52,6 +55,8 @@ pub(super) struct Judgement<'a> {
     busy: Vec<bool>,
     /// 둘레의 일이 철도나 분배 능력에 막혀 있는 허브.
     jammed: BTreeSet<ProvinceId>,
+    /// 줄마다, 생산품이 닿지 않아 창설을 거둔 허브.
+    avoided: Vec<(Line, ProvinceId)>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
     /// 무리마다, 벌여 둔 철도의 일에 남겨 둘 재고. 생산품이 모이지 않는 무리만 적는다: 다른 일이 먼저
@@ -82,6 +87,7 @@ pub(super) enum Try {
 impl Production {
     /// 목록을 위에서부터 따져 새 일을 시키고, 재고를 채울 동안 아래의 일을 멈춘다.
     pub(super) fn judge(&mut self, map: &Map, desk: &Desk, view: &View, out: &mut Vec<Order>) {
+        self.withdraw(view, out);
         let books = Books::of(map, view);
         self.steps = self.steps.max(books.steps(map, view));
         let pools = books.pools();
@@ -98,9 +104,10 @@ impl Production {
             busy: vec![false; pools],
             jammed: works
                 .iter()
-                .filter(|w| jammed(w))
+                .filter(|w| jammed(w) || self.is_starved(view, w.id))
                 .filter_map(|w| zone(view, &w.job))
                 .collect(),
+            avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
             choked: vec![false; pools],
             reserved: vec![0; pools],
             tasks: Vec::new(),
@@ -115,6 +122,7 @@ impl Production {
                 .collect(),
             raising: works
                 .iter()
+                .filter(|w| !self.is_withdrawn(w.id))
                 .filter_map(|w| match w.job {
                     Job::Raise { at, army, .. } => Some((at, army)),
                     _ => None,
@@ -183,7 +191,10 @@ impl Production {
         // 허브를 잃은 땅에 남은 일은 서버에 짐이 되지 않는다. 자리를 세지 않는다.
         let idle = |id| view_work(view, id).is_some_and(|w| w.shortage == Some(Shortage::NoHub));
         let mine = self.own.iter().filter(|o| o.line == line);
-        let open = mine.filter(|o| !idle(o.id)).count();
+        let mine = mine.filter(|o| o.withdrawn.is_none() && !idle(o.id));
+        let (starved, fed): (Vec<&AutoWork>, Vec<_>) = mine.partition(|o| o.starved(view));
+        // 하루 넘게 받지 못한 일은 자리를 비켜 준다. 끝없이 쌓이지 않게, 비켜 주는 것도 같은 수까지다.
+        let open = fed.len() + starved.len().saturating_sub(self.list.works);
         let asked = self.asked.iter().filter(|a| a.line == line).count();
         judgement.line_room = self.list.works.saturating_sub(open + asked);
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
@@ -198,7 +209,7 @@ impl Production {
         }
         for work in &view.faction.works {
             let id = work.id;
-            if self.line_of(id) != line {
+            if self.line_of(id) != line || self.is_withdrawn(id) {
                 continue;
             }
             any = true;
@@ -225,12 +236,13 @@ impl Production {
                 }
             };
             if let (true, Some(pool)) = (running, pool) {
-                judgement.left[pool] -= match jammed(work) {
+                let jammed = jammed(work) || self.is_starved(view, id);
+                judgement.left[pool] -= match jammed {
                     true => cost.min(work.received * JAMMED_FOR),
                     false => cost,
                 };
                 judgement.busy[pool] = true;
-                judgement.choked[pool] |= jammed(work);
+                judgement.choked[pool] |= jammed;
                 judgement.reserve(line, pool, cost);
             }
         }
@@ -282,6 +294,42 @@ impl Production {
             }
             _ => books.pool_of(&w.job).is_some_and(low),
         })
+    }
+
+    fn is_starved(&self, view: &View, id: WorkId) -> bool {
+        self.auto(id).is_some_and(|i| self.own[i].starved(view))
+    }
+
+    pub(super) fn is_withdrawn(&self, id: WorkId) -> bool {
+        self.auto(id)
+            .is_some_and(|i| self.own[i].withdrawn.is_some())
+    }
+
+    /// 하루 내내 하나도 받지 못한 창설을 거둔다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면
+    /// 들어간 것이 사라진다. 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
+    fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
+        self.avoided.retain(|a| view.tick < a.since + STARVED_FOR);
+        let mut works = Vec::new();
+        for own in &mut self.own {
+            let held = self.held.iter().any(|h| h.id == own.id);
+            let idle = own.progress == 0 && own.withdrawn.is_none() && !held;
+            let Task::Raise { at, .. } = own.task else {
+                continue;
+            };
+            if idle && own.starved(view) && self.list.on(own.line) {
+                own.withdrawn = Some(view.tick);
+                works.push(own.id);
+                let (line, hub, since) = (own.line, at, view.tick);
+                let known = self.avoided.iter_mut();
+                match known.into_iter().find(|a| (a.line, a.hub) == (line, hub)) {
+                    Some(known) => known.since = since,
+                    None => self.avoided.push(Avoided { line, hub, since }),
+                }
+            }
+        }
+        if !works.is_empty() {
+            out.push(Order::CancelWorks { works });
+        }
     }
 
     pub(super) fn gave_up(&self, what: GivenUp) -> bool {
@@ -593,7 +641,10 @@ impl Judgement<'_> {
             let throughput = Map::at_level(&self.map.economy.hub_throughput, level);
             let most = usize::try_from(throughput / pace).unwrap_or(0).max(1);
             let here = self.raising.iter().filter(|&&(p, _)| p == at).count();
-            let open = here < most && !self.jammed.contains(&at);
+            let open = here < most
+                && !self.jammed.contains(&at)
+                && !self.avoided.contains(&(line, at))
+                && self.stocked(at);
             let Some(pool) = self.books.pool(at).filter(|_| open) else {
                 continue;
             };
@@ -615,6 +666,17 @@ impl Judgement<'_> {
             Some(turn) => Raised::Tried(Try::Short(turn)),
             None => Raised::Busy,
         })
+    }
+
+    /// 이 허브의 재고가 제 무리의 평균(저장량에 견준 비율)의 절반은 되는가. 서버는 이어진 허브의 비율을 고르게
+    /// 맞추므로, 그보다 비었으면 철도로도 잘 오지 않는 곳이다.
+    fn stocked(&self, hub: ProvinceId) -> bool {
+        let province = &self.view.provinces[hub.index()];
+        let storage = Map::at_level(&self.map.economy.hub_storage, province.hub);
+        let (Some(own), Some(pool)) = (province.own, self.books.pool(hub)) else {
+            return false;
+        };
+        2 * own.stock * self.books.storage[pool] >= self.books.stock[pool] * storage
     }
 
     /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.

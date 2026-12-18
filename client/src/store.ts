@@ -324,6 +324,10 @@ export interface Standing {
   done: number; // of the goal; see ProductionStanding in staff.proto
   goal: number;
   givenUp: number; // what the player cancelled there
+  starved: number; // works that got nothing for a day
+  withdrawn: number; // hubs it took a division back from
+  ahead: boolean; // served before the lines above, which wait for these railways
+  apart: number; // hubs that no own land joins to the rest
 }
 
 export interface Production {
@@ -364,6 +368,10 @@ function productionFrom(p: ProductionPlan | undefined): Production {
         done: amount(s?.done),
         goal: amount(s?.goal),
         givenUp: s?.givenUp ?? 0,
+        starved: s?.starved ?? 0,
+        withdrawn: s?.withdrawn ?? 0,
+        ahead: s?.ahead ?? false,
+        apart: s?.apart ?? 0,
       };
     }),
     works: new Map(p?.works.map((w) => [w.id, w.line])),
