@@ -8,6 +8,8 @@ import type { Camera, Point } from "./geometry";
 export interface InputHandlers {
   /** The camera moved; redraw. */
   moved(): void;
+  /** The left button went down, outside of a drawing. A click may follow, several ticks later. */
+  press?(p: Point): void;
   /** Left click without dragging. `add` is with Shift, Ctrl or Cmd. */
   click?(p: Point, add: boolean): void;
   /** A left click before anything else, in window coordinates. True when something above the map took it. */
@@ -65,6 +67,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing, still: true };
     canvas.setPointerCapture(e.pointerId);
     if (drawing) h.strokeStart?.(local(e), e.shiftKey);
+    else if (e.button === 0) h.press?.(local(e));
   };
 
   const move = (e: PointerEvent) => {

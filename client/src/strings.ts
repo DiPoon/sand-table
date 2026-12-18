@@ -40,6 +40,16 @@ export const S = {
   loadingMatch: "방 정보를 불러오는 중…",
   matchLoadFailed: "방 정보를 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요.",
   retry: "다시 시도",
+  starts: {
+    land: "땅",
+    factories: "시설",
+    divisions: "사단",
+    hint: "시작할 때 가진 칸, 생산 시설의 레벨을 모두 더한 것, 사단의 수",
+    size: (name: string, land: number, factories: number, divisions: number) =>
+      `${name} · 땅 ${land.toLocaleString("ko-KR")}칸 · 생산 시설 ${factories} · 사단 ${divisions}`,
+    pick: "지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.",
+    loading: "지도를 불러오는 중…",
+  },
   nameRequired: "이름을 입력하세요.",
   factionRequired: "진영을 고르세요.",
 
@@ -96,6 +106,18 @@ export const S = {
   surrenderYes: "항복합니다",
   surrenderLater: "항복했습니다. 멈춘 판이 다시 흐르면 적용됩니다",
   surrenderNo: "계속 싸웁니다",
+
+  // How far the nations are from surrendering
+  nations: {
+    title: "나라마다 남은 생산 시설",
+    close: "닫기",
+    rule: (limit: string) => `처음 가졌던 생산 시설의 ${limit}보다 적어지면 항복합니다.`,
+    left: (levels: number) => `항복까지 ${levels}레벨`,
+    fallen: "졌습니다",
+    chip: "생산 시설",
+    chipHint: (share: string, limit: string, left: number) =>
+      `처음 가졌던 생산 시설의 ${share}를 가지고 있습니다 · ${limit}보다 적어지면, 곧 ${left}레벨을 더 잃으면 항복합니다 · 누르면 나라마다 봅니다`,
+  },
 
   // The end of a match
   end: {

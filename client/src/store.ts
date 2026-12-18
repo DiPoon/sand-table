@@ -66,6 +66,7 @@ export interface Province {
   y: number;
   coast: boolean; // land touching the sea or the edge of the map
   polygon: number[]; // indices into geometry.vertices, without a repeated closing vertex
+  startController: number; // faction ID in the scenario, whatever happened since; 0 = none
 }
 
 export const RIVER_NONE = 0;
@@ -101,6 +102,8 @@ export interface Faction {
   id: number; // index + 1; 0 means none
   key: string;
   name: string;
+  /** What the scenario gives it, whatever happened since. */
+  start: { provinces: number; factoryLevels: number; divisions: number };
 }
 
 /** Sits at the head of an army. Ratios are permille. */
@@ -125,6 +128,8 @@ export class StaticInfo {
   readonly timeLimit: number; // of the scenario, 0 = none; see Store.timeLimit for that of the match
   /** What a division needs to set out to attack, by the stance of its corps from cautious on, in permille of the maximum. */
   readonly thresholds: { minOrg: number; minStrength: number }[];
+  /** Permille of the factory levels it started with; a faction left with less surrenders. 0 = no such rule. */
+  readonly surrenderBelow: number;
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
@@ -143,6 +148,7 @@ export class StaticInfo {
     this.maxQueued = s.maxQueued;
     this.timeLimit = Number(s.timeLimit);
     this.thresholds = (s.operations?.thresholds ?? []).map((t) => ({ minOrg: Number(t.minOrg), minStrength: Number(t.minStrength) }));
+    this.surrenderBelow = s.surrenderBelow;
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
       key: t.key,
@@ -175,6 +181,7 @@ export class StaticInfo {
       y: p.y,
       coast: p.coast,
       polygon: [...p.polygon],
+      startController: p.startController,
     }));
     if (s.geometry) {
       this.geometry = {
@@ -183,7 +190,12 @@ export class StaticInfo {
       };
     }
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river }));
-    this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name }));
+    this.factions = s.factions.map((f, i) => ({
+      id: i + 1,
+      key: f.key,
+      name: f.name,
+      start: { provinces: f.startProvinces, factoryLevels: f.startFactoryLevels, divisions: f.startDivisions },
+    }));
     this.economy = {
       factoryOutput: (s.economy?.factoryOutput ?? []).map(products),
       hubStorage: (s.economy?.hubStorage ?? []).map(products),

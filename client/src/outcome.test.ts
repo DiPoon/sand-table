@@ -1,7 +1,8 @@
-import { expect, test } from "vitest";
-import { DefeatCause, MatchPhase } from "./gen/sandtable/v1/sandtable_pb";
-import { ending, fallsText, fallText, gatherings, verdict } from "./outcome";
-import type { Status } from "./store";
+import { create } from "@bufbuild/protobuf";
+import { describe, expect, it, test } from "vitest";
+import { DefeatCause, MatchPhase, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { ending, fallsText, fallText, gatherings, standings, verdict } from "./outcome";
+import { StaticInfo, type Status } from "./store";
 
 const status = (gathered: number[], winner: number | null, fell: number[] = []): Status => ({
   phase: MatchPhase.ENDED,
@@ -59,4 +60,44 @@ test("a close result shows what decided it", () => {
   expect(shown(135.25, 135.2)).toEqual(["135.25", "135.20"]);
   expect(shown(135.251, 135.252)).toEqual(["135.251", "135.252"]);
   expect(shown(135.5, 135.5)).toEqual(["135", "135"]);
+});
+
+describe("how far from surrendering", () => {
+  const st = new StaticInfo(create(StaticDataSchema, {
+    surrenderBelow: 200,
+    factions: [
+      { key: "a", name: "A", startFactoryLevels: 10 },
+      { key: "b", name: "B", startFactoryLevels: 29 },
+      { key: "c", name: "C" }, // never had a factory: the rule leaves it alone
+    ],
+  }));
+  const at = (...held: [controller: number, factory: number][]) =>
+    standings({ static: st, status: null, provinces: held.map(([controller, factory]) => ({ controller, factory, hub: 0, visible: false, inBattle: false })) });
+
+  it("counts every level held, also those taken or built", () => {
+    expect(at([1, 6], [1, 5], [2, 29], [0, 9]).map((s) => [s.id, s.share])).toEqual([[1, 1100], [2, 1000]]);
+  });
+
+  it("tells the level whose loss ends it, as the server counts", () => {
+    // 1000 × the levels < 200 × those at the start.
+    const surrenders = (levels: number, start: number) => 1000 * levels < 200 * start;
+    for (const [id, start] of [[1, 10], [2, 29]]) {
+      for (let levels = Math.ceil(start / 5); levels <= 2 * start; levels++) {
+        const { left, fallen } = at([id, levels])[id - 1];
+        expect(fallen).toBe(false);
+        expect(surrenders(levels - left, start), `${levels} of ${start}`).toBe(true);
+        expect(surrenders(levels - left + 1, start), `${levels} of ${start}`).toBe(false);
+      }
+    }
+  });
+
+  it("has fallen in the view in which it goes below the line, before the status says so", () => {
+    expect(at([1, 2]).map((s) => [s.id, s.left, s.fallen])).toEqual([[1, 1, false], [2, 0, true]]);
+    expect(at([1, 1])[0]).toMatchObject({ left: 0, fallen: true });
+  });
+
+  it("is empty without the rule", () => {
+    const none = new StaticInfo(create(StaticDataSchema, { factions: [{ key: "a", startFactoryLevels: 10 }] }));
+    expect(standings({ static: none, status: null, provinces: [] })).toEqual([]);
+  });
 });

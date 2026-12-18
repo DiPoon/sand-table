@@ -28,6 +28,7 @@ import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
 import { NoticeLog } from "./log";
+import { Nations } from "./nations";
 import { InfoPanel } from "./panel";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
@@ -70,6 +71,12 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
  */
 const REST_FROM_MS = 50;
 
+/**
+ * While the wheel turns, and this long after, a map that takes long to paint is stretched rather
+ * than painted anew at every notch. Then it is drawn sharp.
+ */
+const ZOOM_MS = 150;
+
 export class Game {
   readonly store = new Store();
   readonly cam = new Camera();
@@ -85,6 +92,7 @@ export class Game {
   private readonly lobby: Lobby;
   private readonly result: ResultCard;
   private readonly played = new Played(localStorage);
+  private readonly nations: Nations;
   private readonly confirm: Confirm;
   private readonly watch = new Watch();
   /** What happened since the last notice. */
@@ -96,7 +104,6 @@ export class Game {
   private readonly hint: HTMLElement;
   /** What is in hand, beside the pointer, while an occupation is painted. */
   private readonly held: HTMLElement;
-  private pointer: Point | null = null;
   private readonly banner: HTMLElement;
   /** Stays up while the match goes on without a staff. */
   private readonly staffless: HTMLElement;
@@ -177,6 +184,14 @@ export class Game {
   private again = false;
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
+  /** What was under the pointer when the button went down: while the match runs it can walk on before the button is up. */
+  private pressed: Hit | null | undefined;
+  /** Where the pointer was last over the map, or null. */
+  private pointer: Point | null = null;
+  /** The zoom of the last move of the camera by hand, until when it counts as turning, and the sharp drawing after it. */
+  private zoomed = 0;
+  private zooming = 0;
+  private settle: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
   constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
@@ -185,6 +200,7 @@ export class Game {
       setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
+      nations: () => this.showNations(!!this.nations.root.hidden),
       leave: () => {
         const closed = this.session.stop();
         clearSession(sessionStorage);
@@ -193,7 +209,7 @@ export class Game {
     });
     const wrap = el("div", "mapwrap", this.root);
     this.canvas = el("canvas", "map", wrap);
-    this.renderer = new Renderer(this.canvas);
+    this.renderer = new Renderer(this.canvas, () => this.requestDraw());
     this.panel = new InfoPanel(wrap, {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
@@ -255,6 +271,7 @@ export class Game {
     this.setMode("political");
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
+    this.nations = new Nations(wrap, () => this.showNations(false));
     const rematch = () => this.session.send({ case: "rematch", value: {} });
     this.lobby = new Lobby(wrap, {
       start: () => this.session.send({ case: "startMatch", value: {} }),
@@ -303,9 +320,16 @@ export class Game {
 
     this.cleanup.push(
       attachInput(this.canvas, this.cam, {
-        moved: () => this.requestDraw(),
+        moved: () => {
+          if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
+          this.zoomed = this.cam.scale;
+          this.requestDraw();
+        },
         hover: (p) => this.setHover(p),
         over: (x, y) => this.toasts.follow(x, y),
+        press: (p) => {
+          this.pressed = this.renderer.hit(p);
+        },
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
@@ -503,6 +527,7 @@ export class Game {
       this.updatePanel();
     }
     this.canvas.classList.toggle("drawing", tool !== null);
+    this.repoint();
     this.updateWorks();
     this.showPreview();
   }
@@ -911,6 +936,7 @@ export class Game {
       this.hl.province = -1;
       this.updatePanel();
     }
+    this.repoint();
     this.updateArmies();
   }
 
@@ -1235,6 +1261,12 @@ export class Game {
     this.updateChrome();
   }
 
+  private showNations(open: boolean) {
+    this.nations.root.hidden = !open;
+    this.topbar.pressed(open);
+    this.nations.update(this.store);
+  }
+
   private updateChrome() {
     const { status, matchKey, factionId } = this.store;
     // One who takes over a nation that was beaten already has no part in that.
@@ -1245,6 +1277,7 @@ export class Game {
     this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind);
+    this.nations.update(this.store);
     this.banner.hidden = !this.lost;
   }
 
@@ -1292,7 +1325,14 @@ export class Game {
       return;
     }
     if (!add && !this.army) this.unlist();
-    const hit = this.renderer.hit(p);
+    const hit = this.pressed === undefined ? this.renderer.hit(p) : this.pressed;
+    this.pressed = undefined;
+    // From far the divisions that stand together are picked together.
+    if (hit && "stack" in hit && hit.own) {
+      const ids = hit.stack.filter((id) => this.store.division(id)?.own);
+      if (!add) this.selected.clear();
+      return this.toggle(ids);
+    }
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
       const keep = add && this.panel.lists(id);
@@ -1312,7 +1352,7 @@ export class Game {
       this.hl.province = hit.overflow;
     } else {
       if (!add) this.selected.clear();
-      this.hl.province = this.selected.size ? -1 : this.geo.find(this.cam.toWorld(p));
+      this.hl.province = this.selected.size ? -1 : this.aim(p, hit);
     }
     this.updatePanel();
     this.showPreview();
@@ -1378,7 +1418,7 @@ export class Game {
     if (this.buildTool) return this.setBuildTool(null);
     // With a tool in hand it only puts the tool down: nobody sends a corps away in the middle of painting.
     if (this.tool) return this.setTool(null);
-    const dest = this.geo.find(this.cam.toWorld(p));
+    const dest = this.aim(p);
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
@@ -1397,6 +1437,25 @@ export class Game {
     }
     this.syncPending();
     this.requestDraw();
+  }
+
+  /**
+   * The province that a click at this point is about. A marker from far covers the cells under it,
+   * and may have made way for another one: it stands for the province where most of its divisions
+   * are. With a tool in hand it is the cell under the pointer, as the preview shows.
+   */
+  private aim(p: Point, hit = this.renderer.hit(p)): number {
+    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(this.cam.toWorld(p));
+  }
+
+  /** The province with the most of these divisions, the first of those with as many. */
+  private crowded(ids: readonly number[]): number {
+    const count = new Map<number, number>();
+    for (const id of ids) {
+      const at = this.store.division(id)?.province;
+      if (at !== undefined) count.set(at, (count.get(at) ?? 0) + 1);
+    }
+    return [...count].sort(([a, n], [b, m]) => m - n || a - b)[0]?.[0] ?? -1;
   }
 
   private onCommandResult(r: CommandResult) {
@@ -1549,9 +1608,14 @@ export class Game {
     this.draw();
   }
 
+  /** A tool means the cell under the pointer, where a click without one means a whole marker. */
+  private repoint() {
+    if (this.geo && this.hl.hover >= 0 && this.pointer) this.hl.hover = this.aim(this.pointer);
+  }
+
   private setHover(p: Point | null) {
     this.pointer = p;
-    const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
+    const id = p && this.geo ? this.aim(p) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
     const { left, top } = this.canvas.getBoundingClientRect();
@@ -1559,7 +1623,7 @@ export class Game {
     this.canvas.style.cursor = notice ? "pointer"
       : this.buildTool || (this.tool && this.army)
         ? "crosshair"
-        : own || (hit && "overflow" in hit)
+        : own || (hit && ("overflow" in hit || ("stack" in hit && hit.own)))
           ? "pointer"
           : this.selected.size > 0 && id >= 0
             ? "crosshair"
@@ -1599,7 +1663,7 @@ export class Game {
    * for {@link drawings} instead.
    */
   get drawn(): boolean {
-    return this.frame === 0 && this.resting === null && !this.again;
+    return this.frame === 0 && this.resting === null && !this.again && !this.settle;
   }
 
   /** How many drawings are over, for tests. */
@@ -1650,7 +1714,14 @@ export class Game {
 
   private draw() {
     const start = performance.now();
-    const animating = this.renderer.draw(this.store, this.cam, this.hl, start);
+    const hurry = start < this.zooming;
+    const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
+    if (hurry && !this.settle) {
+      this.settle = setTimeout(() => {
+        this.settle = null;
+        this.requestDraw();
+      }, this.zooming - start);
+    }
     // A drawing out of turn (on a resize) adds to the one whose message is still to come.
     if (!this.drawnAt) {
       this.drawnAt = start;
@@ -1672,6 +1743,7 @@ export class Game {
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);
     if (this.blink) clearTimeout(this.blink);
+    if (this.settle) clearTimeout(this.settle);
     if (this.telling) clearTimeout(this.telling);
     this.root.remove();
     const w = window as unknown as { sandtable?: unknown };
