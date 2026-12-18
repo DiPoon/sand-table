@@ -7,6 +7,7 @@ use sim::{DecodeError, DivisionId, FactionId, ProvinceId};
 use view::View;
 
 use crate::army::Army;
+use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -39,6 +40,8 @@ pub struct Staff {
     /// 탐색과 배치의 임시 버퍼. 결과에 닿지 않는다.
     pathfinder: Pathfinder,
     pairs: Pairs,
+    /// 틱을 넘어 기억하는 이동 비용. 결과에 닿지 않고, 저장하지 않는다.
+    costs: HomeCosts,
 }
 
 impl Staff {
@@ -51,6 +54,7 @@ impl Staff {
         Self {
             pathfinder: Pathfinder::new(map.provinces.len()),
             pairs: Pairs::default(),
+            costs: HomeCosts::new(&map),
             map,
             desk,
             decided,
@@ -162,7 +166,8 @@ impl Staff {
     fn decide(&mut self) {
         if self.decided.is_none() && self.desk.tick.is_some() {
             let mut desk = self.desk.clone();
-            desk.decide(&self.map, &mut self.pathfinder, &mut self.pairs);
+            let buffers = (&mut self.pathfinder, &mut self.pairs, &mut self.costs);
+            desk.decide(&self.map, buffers);
             self.decided = Some(desk);
         }
     }

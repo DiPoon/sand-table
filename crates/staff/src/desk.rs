@@ -11,6 +11,7 @@ use sim::{DivisionId, FactionId, MAX_PATH, ProvinceId};
 use view::View;
 
 use crate::army::{self, Army, Wait};
+use crate::costs::HomeCosts;
 use crate::division::{Assignment, Division};
 use crate::lifecycle::{finish_orders, redeploy_corps, rejoin};
 use crate::map::Map;
@@ -36,6 +37,9 @@ pub(crate) struct Desk {
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
 }
+
+/// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
+type Buffers<'a> = (&'a mut Pathfinder, &'a mut Pairs, &'a mut HomeCosts);
 
 /// 새 뷰의 사단들에게서 알아낸 것. 사단의 칸 번호로 적는다.
 struct Followed {
@@ -399,10 +403,10 @@ impl Desk {
     // ---- 정하는 것 ----
 
     /// 다음 틱에 사단마다 할 일을 정한다.
-    pub(crate) fn decide(&mut self, map: &Map, pathfinder: &mut Pathfinder, pairs: &mut Pairs) {
-        self.start_next(map, pathfinder);
+    pub(crate) fn decide(&mut self, map: &Map, buffers: Buffers<'_>) {
+        self.start_next(map, buffers.0);
         self.advance_orders();
-        self.deploy(map, pathfinder, pairs);
+        self.deploy(map, buffers);
         self.withdraw(map);
     }
 
@@ -423,7 +427,13 @@ impl Desk {
     }
 
     /// 실행 중인 첫 작전이나 집결지를 조직마다 가용 사단에 배분한다.
-    fn deploy(&mut self, map: &Map, pathfinder: &mut Pathfinder, pairs: &mut Pairs) {
+    fn deploy(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
+        let ours: Vec<bool> = self
+            .control
+            .iter()
+            .map(|&c| c == Some(self.faction))
+            .collect();
+        costs.follow(map, &ours);
         let mut members = self.members();
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
         for i in 0..self.armies.len() {
@@ -470,6 +480,7 @@ impl Desk {
                 armies: &self.armies,
                 pathfinder,
                 pairs,
+                costs,
             };
             let (wait, sectors) = deployment.assign(army, members, &mut self.divisions);
             let army = &mut self.armies[index];
