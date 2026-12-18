@@ -476,6 +476,7 @@ export class ArmyBar {
       const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
       el("span", "destination", line, S.standing.gathering + " · " + (p.name || p.key) + rest);
       if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
+      if (!queue.length && army.parent) el("span", "muted", line, army.resumes ? S.rejoins : S.stays);
     }
     if (waits) el("span", "army-wait", line, text);
     else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);

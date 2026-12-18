@@ -172,6 +172,17 @@ impl Army {
         !self.queue.is_empty() || self.destination.is_some() || self.blocked()
     }
 
+    /// 집결하는 중이고, 다 모이면 하던 작전이나 야전군의 작전으로 돌아가는가.
+    pub fn resumes(&self) -> bool {
+        let follows = self.queue.is_empty() && self.parent.is_some();
+        self.destination.is_some()
+            && match self.after_rally {
+                AfterRally::Resume => true,
+                AfterRally::Start => follows,
+                AfterRally::Stopped => false,
+            }
+    }
+
     /// 능동적으로 병력을 운용하는가.
     pub fn active(&self) -> bool {
         self.destination.is_some() || self.running
@@ -194,7 +205,8 @@ impl Army {
         if self.destination.is_none() {
             self.after_rally = match self.wait {
                 _ if self.running => AfterRally::Resume,
-                Some(Wait::Paused | Wait::Failed) if !self.queue.is_empty() => AfterRally::Stopped,
+                Some(Wait::Paused) => AfterRally::Stopped,
+                Some(Wait::Failed) if !self.queue.is_empty() => AfterRally::Stopped,
                 _ => AfterRally::Start,
             };
         }
@@ -215,11 +227,13 @@ impl Army {
     }
 
     /// 집결지에 다 모였다. 집결은 뜻대로 끝났으므로 하던 작전을 그대로 잇는다. 실행한 적이 없거나 중지해 둔
-    /// 작전은 그대로 기다린다. 남은 작전이 없으면 명령이 없는 조직이 된다.
+    /// 작전은 그대로 기다린다. 남은 작전이 없으면 명령이 없는 조직이 되어 야전군을 따르고, 플레이어가
+    /// 중지했으면 야전군을 따르지 않고 그 자리에 머문다.
     pub(crate) fn finish_rally(&mut self) {
         // 모으는 동안, 또는 바로 이 틱에 끝난 작전도 함께 알린다.
         let (sweep_lost, ended) = (self.sweep_lost, self.ended);
-        if self.queue.is_empty() {
+        let stays = self.parent.is_some() && self.after_rally == AfterRally::Stopped;
+        if self.queue.is_empty() && !stays {
             self.clear();
         } else {
             self.halt();

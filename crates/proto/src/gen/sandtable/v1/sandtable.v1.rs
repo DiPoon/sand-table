@@ -1648,7 +1648,8 @@ pub struct ArmyPlan {
     /// All are at the destination it had: the operations that ran before go on. Cleared by the next order.
     #[prost(bool, tag="18")]
     pub gathered: bool,
-    /// It goes to a destination, and to its operations again once all are there.
+    /// It goes to a destination, and to its operations again once all are there. Without any, to those
+    /// of its field army.
     #[prost(bool, tag="19")]
     pub resumes: bool,
 }

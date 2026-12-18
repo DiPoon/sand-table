@@ -318,7 +318,9 @@ impl Desk {
                 }
             }
             Order::Stop { .. } => {
-                if army.queue.is_empty() || army.wait == Some(Wait::Failed) {
+                // 따로 맡긴 작전이 없어도, 모인 다음에 야전군의 작전으로 돌아가지 않게 할 수 있다.
+                let follows = army.destination.is_some() && army.parent.is_some();
+                if army.queue.is_empty() && !follows || army.wait == Some(Wait::Failed) {
                     return Err(Refusal::NoObjective);
                 }
                 // 모으던 중이면 모으는 것은 끝까지 가고, 그 뒤에 작전을 잇지 않는다.

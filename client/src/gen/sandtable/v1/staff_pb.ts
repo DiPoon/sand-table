@@ -1003,7 +1003,8 @@ export type ArmyPlan = Message<"sandtable.v1.ArmyPlan"> & {
   gathered: boolean;
 
   /**
-   * It goes to a destination, and to its operations again once all are there.
+   * It goes to a destination, and to its operations again once all are there. Without any, to those
+   * of its field army.
    *
    * @generated from field: bool resumes = 19;
    */

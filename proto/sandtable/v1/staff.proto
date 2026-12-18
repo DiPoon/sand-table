@@ -290,7 +290,8 @@ message ArmyPlan {
   Ending ending = 17;
   // All are at the destination it had: the operations that ran before go on. Cleared by the next order.
   bool gathered = 18;
-  // It goes to a destination, and to its operations again once all are there.
+  // It goes to a destination, and to its operations again once all are there. Without any, to those
+  // of its field army.
   bool resumes = 19;
 }
 

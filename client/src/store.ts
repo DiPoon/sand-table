@@ -450,7 +450,7 @@ export interface Army {
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
-  /** It goes to its destination, and on with the mission queue once all are there. */
+  /** It goes to its destination, and on with the mission queue, or its field army's, once all are there. */
   resumes: boolean;
   /** All are at the destination it had, and nothing was ordered since. */
   gathered: boolean;
