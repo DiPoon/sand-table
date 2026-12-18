@@ -14,7 +14,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { PlanMemory } from "../memory";
-import { clearSession, type ConnState, defaultURL, Session, type JoinInfo } from "../net";
+import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { StaffThread } from "../staff-link";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
@@ -1349,8 +1349,15 @@ export class Game {
     });
   }
 
+  /** Times of the staff and of drawing, and the marches refused, for measurements (see {@link Measured}). */
+  get measured(): Measured {
+    return this.session.measured;
+  }
+
   private draw() {
-    const animating = this.renderer.draw(this.store, this.cam, this.hl, performance.now());
+    const start = performance.now();
+    const animating = this.renderer.draw(this.store, this.cam, this.hl, start);
+    note(this.session.measured.draws, performance.now() - start);
     // Battles blink; a slow timer is enough and costs nothing when there are none.
     if (animating && !this.blink) {
       this.blink = setTimeout(() => {

@@ -41,6 +41,27 @@ const EXPECTED = new Set([
   RejectReason.INVALID_ROUTE, // it came late and the division had walked on: the staff gives it again from where it is
 ]);
 
+/**
+ * What a measurement reads from outside, as `window.sandtable.measured`: how long the staff took
+ * to answer each view, from handing it on to having the answer on the page; how long each drawing
+ * of the map took; and how many marches and halts the staff sent and how many of them were
+ * refused, by reason. Only the last `MEASURED` times are kept.
+ */
+export interface Measured {
+  answers: number[];
+  draws: number[];
+  marches: number;
+  refused: Record<string, number>;
+}
+
+const MEASURED = 1000;
+
+/** Adds a time to one of the lists of {@link Measured}. */
+export function note(times: number[], ms: number) {
+  times.push(ms);
+  if (times.length > MEASURED) times.splice(0, times.length - MEASURED);
+}
+
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
 
@@ -141,6 +162,7 @@ export class Session {
   private fed = -1;
   /** Where the plan of the match being played is kept. */
   private planKey = "";
+  readonly measured: Measured = { answers: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
   constructor(
@@ -245,7 +267,10 @@ export class Session {
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         if (cmd.case === "assignDivisions") this.command(cmd, posting);
-        else if (cmd.case) this.quiet.set(this.command(cmd), -1);
+        else if (cmd.case) {
+          this.quiet.set(this.command(cmd), -1);
+          this.measured.marches++;
+        }
       }
     }
     if (answer.memory) this.opts.memory?.save(key, answer.memory);
@@ -360,7 +385,9 @@ export class Session {
     }
     const key = this.planKey;
     const memory = msg.case === "welcome" ? this.opts.memory?.open(key) : undefined;
+    const asked = performance.now();
     this.staff.ask({ message: bytes, memory }, (answer) => {
+      note(this.measured.answers, performance.now() - asked);
       if (ws !== this.ws) return this.keep(answer, key);
       const plan = this.take(answer, key);
       if (ws === this.ws) this.handle(m, plan); // else the staff failed, and all of it comes again
@@ -399,6 +426,8 @@ export class Session {
         else if (r.status === CommandStatus.ACCEPTED) this.quiet.set(r.clientSeq, Number(r.applyTick));
         else {
           this.quiet.delete(r.clientSeq);
+          const why = RejectReason[r.reason] ?? String(r.reason);
+          this.measured.refused[why] = (this.measured.refused[why] ?? 0) + 1;
           if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);
         }
         break;
