@@ -850,6 +850,8 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     world.time_limit = Some(3);
     readable(home.path(), false);
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,

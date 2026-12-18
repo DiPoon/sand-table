@@ -268,7 +268,8 @@ impl Storage {
         let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
         let mut file = File::create(&path).map_err(io(&path))?;
         file.write_all(lines.as_bytes()).map_err(io(&path))?;
-        file.sync_all().map_err(io(&path))
+        file.sync_all().map_err(io(&path))?;
+        sync_dir(&self.dir)
     }
 
     /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.

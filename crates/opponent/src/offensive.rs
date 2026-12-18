@@ -37,7 +37,7 @@ pub struct Offensive {
     pub area: Vec<ProvinceId>,
     /// 시작한 틱. 이어서 칠해도 처음 시작한 때 그대로다.
     pub since: u64,
-    /// 마지막으로 한 칸을 얻은 틱.
+    /// 마지막으로 한 칸을 얻은 틱. 처음에는 치는 곳에 닿을 것으로 보는 틱이라 지금보다 뒤일 수 있다.
     pub gained: u64,
     /// 시작할 때의 힘.
     pub(crate) power: i64,
@@ -51,6 +51,8 @@ pub(crate) struct Plan {
     pub area: Vec<ProvinceId>,
     pub task: Task,
     pub power: i64,
+    /// 부른 군단이 걸어갈 거리(칸). 군단마다의 평균 가운데 가장 먼 것이다.
+    pub walk: u32,
     /// 얼마나 값진가. 목표가 여럿이면 큰 것을 고른다.
     pub worth: i64,
 }
@@ -70,6 +72,7 @@ pub enum Course {
 struct Force {
     corps: Vec<ArmyId>,
     power: i64,
+    walk: u32,
 }
 
 /// 보이는 적의 힘의 몇 ‰인가. 적이 보이지 않으면 아주 크다.
@@ -123,9 +126,10 @@ fn muster(
     let mut force = Force {
         corps: Vec::new(),
         power: 0,
+        walk: 0,
     };
     let (mut sent, mut guard) = (0, 0);
-    for (nth, &(_, id, count, now, full)) in near.iter().enumerate() {
+    for (nth, &(walk, id, count, now, full)) in near.iter().enumerate() {
         let room = alone || (nth + 1 < near.len() && (sent + count) * 1000 <= total * share);
         // 군단 둘인 나라는 하나가 절반을 넘어도 하나는 보낸다.
         let first = force.corps.is_empty() && near.len() > 1;
@@ -133,6 +137,7 @@ fn muster(
         if rested && (room || first) && ratio(force.power, foes) < enough {
             force.corps.push(id);
             force.power += now;
+            force.walk = force.walk.max(walk);
             sent += count;
         } else {
             guard += now;
@@ -227,6 +232,7 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
             area,
             task,
             power: force.power,
+            walk: force.walk,
             worth: (value + 1) * ahead.min(tuning::OVERWHELM_RATIO),
         })
     });
@@ -257,6 +263,7 @@ pub(crate) fn recover(
             corps: force.corps,
             task: with_border(ground, corps, piece, &area),
             power: force.power,
+            walk: force.walk,
             worth: i64::try_from(area.len()).unwrap_or(i64::MAX) + factories * 10,
             area,
         })
@@ -293,7 +300,8 @@ impl Offensive {
             corps,
             area: plan.area,
             since,
-            gained: tick,
+            // 닿기 전에는 한 칸도 얻을 수 없다.
+            gained: tick + u64::from(plan.walk) * tuning::WALK,
             power: plan.power,
         })
     }
@@ -318,7 +326,7 @@ impl Offensive {
     ) -> Course {
         let tick = ground.view.tick;
         if self.area.iter().any(|&p| taken(p)) {
-            self.gained = tick;
+            self.gained = self.gained.max(tick);
         }
         // 참모가 작전을 끝냈거나(그 나라의 땅이 없어졌다) 멈췄으면(가둔 땅이 다시 열렸다) 거기까지다.
         let on = |&(id, order): &(ArmyId, u64)| {

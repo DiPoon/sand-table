@@ -472,6 +472,31 @@ fn a_beaten_offensive_is_called_off_for_a_while() {
     game.until_offensive(1, 4 * tuning::JUDGE_EVERY);
 }
 
+/// 먼 군단이 걸어가는 동안은 꺾인 것으로 보지 않는다.
+#[test]
+fn a_long_march_is_not_a_stalled_offensive() {
+    let mut world = grid(60, 3, 3, 0);
+    for i in 0..16 {
+        add_division(&mut world, 0, i % 3 * 60 + 1, None);
+    }
+    let mut game = Match::new(world, &[ATTACK, None, None]);
+    let start = game.land(0).len();
+    game.until_offensive(0, 100);
+    let began = game.state.tick;
+    while game.land(0).len() == start {
+        assert!(
+            game.offensive(0).is_some(),
+            "틱 {}에 거뒀다",
+            game.state.tick
+        );
+        game.tick();
+    }
+    assert!(
+        game.state.tick > began + tuning::STALL,
+        "걷는 데 오래 걸리는 판이어야 한다"
+    );
+}
+
 /// 다른 나라에게 제 땅을 빼앗기고 있으면 치던 것을 거두고 그쪽으로 돌린다.
 #[test]
 fn an_invasion_calls_the_offensive_off() {
