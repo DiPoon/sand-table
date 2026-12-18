@@ -33,7 +33,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
     await pointAt(page, first);
-    await expect(page.locator(".hint")).toContainText(`본토 섬멸 · ${name} · ${initial.enemy.length}칸`);
+    await expect(page.locator(".hint")).toContainText(`${name} 본토 섬멸 · ${initial.enemy.length}칸`);
     await clickCell(page, first);
     await page.keyboard.press("f");
     await clickCell(page, south);
@@ -160,7 +160,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await cancel.click();
     await tool("destroy").click();
     await pointAt(page, pocket);
-    await expect(page.locator(".hint")).toContainText(`포위 지역 섬멸 · ${name} · 1칸`);
+    await expect(page.locator(".hint")).toContainText(`${name} 포위 지역 섬멸 · 1칸`);
     await clickCell(page, pocket);
     await tool("occupy").click();
     await clickCell(page, pocket);

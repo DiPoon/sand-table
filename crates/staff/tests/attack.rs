@@ -438,7 +438,7 @@ fn a_front_ends_with_its_nation_and_does_not_move_to_another() {
     g.step(&[direct(ours(), 1, 3)]);
     g.idle(3);
     assert!(g.mine(3));
-    assert_eq!(g.a().ended, Some((1, staff::Ended::Front)));
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Front)));
     assert_eq!(g.a().queue, [Mission::Occupy(cells(&[4]))]);
     // 새 작전을 주면 알림을 지운다.
     g.step(&[op(Order::Replace {
@@ -446,5 +446,33 @@ fn a_front_ends_with_its_nation_and_does_not_move_to_another() {
         order_id: 2,
         task: Task::Front(p(5)),
     })]);
+    assert_eq!(g.a().ended, None);
+}
+
+#[test]
+fn a_destroy_ends_with_its_nation_and_a_new_operation_forgets_it() {
+    // 0~2는 우리, 3은 b, 4·5는 우리, 6~8은 c다. b의 땅은 3 한 칸이다.
+    let mut w = grid(9, 1, 3, 0);
+    w.unit_types[0].speed = 40;
+    assert_eq!(add_army(&mut w, 0, "A"), A);
+    for at in [4, 5] {
+        w.initial_control[at] = Some(ours());
+    }
+    add_division(&mut w, 0, 0, Some(A));
+    let mut g = Game::new(w);
+    g.launch(&[Task::Destroy(p(3))]);
+    assert!(matches!(&g.a().queue[0], Mission::Mainland { nation, .. } if *nation == enemy()));
+    assert_eq!(g.a().ended, None);
+    g.idle(6);
+    assert!(g.mine(3));
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Destroy)));
+    assert!(g.a().queue.is_empty());
+    g.step(&[queue(A, 2, Task::Front(p(5)))]);
+    assert_eq!(g.a().ended, None);
+    g.step(&[
+        op(Order::Cancel { army: A }),
+        queue(A, 3, Task::Destroy(p(6))),
+    ]);
+    g.step(&[start(A)]);
     assert_eq!(g.a().ended, None);
 }

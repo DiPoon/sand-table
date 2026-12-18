@@ -3,8 +3,8 @@
 //! 클릭한 칸은 최초 탐색에만 쓴다. 실행 중이든 중지·예약 중이든 통제권이 바뀔 때마다
 //! 직전 담당 구간 전체에서 다시 탐색해야 분리된 모든 구간과 일시적인 포위 해제를 놓치지 않는다.
 //!
-//! 전선과 섬멸은 누른 나라만 맡는다(operations.md §5). 주인 없는 땅은 어느 나라의 땅과도 함께 맡는다:
-//! 그래서 나라가 둘인 판에서는 맡는 것이 전과 같다. 나라의 **본토**는 그 나라의 땅을 이웃끼리 이은
+//! 전선과 섬멸은 누른 나라만 맡는다(operations.md §5). 주인 없는 땅은 따로 한 나라처럼 다룬다: 그 땅을
+//! 누르거나 그 땅만 맞댄 칸을 누를 때만 맡는다. 나라의 **본토**는 그 나라의 땅을 이웃끼리 이은
 //! 덩어리 가운데 공장 레벨의 합이 가장 큰 것이다. 공장의 자리와 레벨은 모두에게 공개다(rules.md §7).
 
 use alloc::vec;
@@ -33,9 +33,10 @@ pub enum Task {
 pub enum Mission {
     /// 맡은 나라와의 경계선.
     Front {
-        /// 맡은 나라. 번호 순이다. 비어 있으면 주인 없는 땅만 맞댄 칸을 누른 것이다.
+        /// 맡은 나라. 번호 순이다. 비어 있으면 주인 없는 땅만 맞댄 칸을 누른 것이고, 주인 없는 땅과의
+        /// 경계를 맡는다.
         nations: Vec<FactionId>,
-        /// 담당하는 경계선. 각 쌍은 (아군 칸, 맡은 나라나 주인 없는 칸)이다.
+        /// 담당하는 경계선. 각 쌍은 (아군 칸, 맡은 나라의 칸)이다.
         edges: Vec<(ProvinceId, ProvinceId)>,
     },
     /// 지정한 영역. 통제권이 바뀌어도 유지한다.
@@ -49,7 +50,7 @@ pub enum Mission {
     },
     /// 지정 당시 그 나라의 본토와 이어지지 않았던 땅 가운데 아직 남은 구간과 그에 이어진 그 나라의 땅.
     Pocket {
-        /// 친 나라. 주인 없는 땅을 눌렀으면 `None`이다.
+        /// 친 나라. 주인 없는 땅을 눌렀으면 `None`이고, 그때는 이어진 주인 없는 땅만 친다.
         nation: Option<FactionId>,
         /// 남은 대상.
         area: Vec<ProvinceId>,
@@ -273,10 +274,12 @@ impl<'a> Ground<'a> {
         self.control[p.index()] == Some(self.faction)
     }
 
-    /// 아군이 아니고, 맡은 나라의 땅이거나 주인 없는 땅인가.
+    /// 맡은 나라의 땅인가. 맡은 나라가 없으면 주인 없는 땅이 맡은 땅이다.
     fn hostile(&self, p: ProvinceId, nations: &[FactionId]) -> bool {
-        !self.ours(p)
-            && self.control[p.index()].is_none_or(|owner| nations.binary_search(&owner).is_ok())
+        match self.control[p.index()] {
+            None => nations.is_empty(),
+            Some(owner) => owner != self.faction && nations.binary_search(&owner).is_ok(),
+        }
     }
 
     fn neighbors(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
@@ -626,11 +629,12 @@ mod tests {
     fn front_covers_both_sides_of_a_strip_against_its_nation_only() {
         let world = board(&["b-b#", "aaaa", "bb#c", "aaaa"]);
         let mission = start(&world, Task::Front(ProvinceId(5))).unwrap();
-        // 무주지는 어느 나라와도 함께 맡는다. c와 맞댄 7의 경계는 맡지 않는다.
-        assert_eq!(
-            mission,
-            front(&[1], &[(4, 0), (4, 8), (5, 1), (5, 9), (6, 2)])
-        );
+        // 주인 없는 1과 c와 맞댄 7의 경계는 맡지 않는다.
+        assert_eq!(mission, front(&[1], &[(4, 0), (4, 8), (5, 9), (6, 2)]));
+        // 주인 없는 땅만 맞댄 칸을 누르면 주인 없는 땅과의 경계만 맡는다.
+        let world = board(&["-b", "aa"]);
+        let mission = start(&world, Task::Front(ProvinceId(2))).unwrap();
+        assert_eq!(mission, front(&[], &[(2, 0)]));
     }
 
     #[test]
@@ -685,10 +689,10 @@ mod tests {
     }
 
     #[test]
-    fn destroy_takes_the_clicked_nation_with_the_unclaimed_land_beside_it() {
+    fn destroy_takes_the_clicked_nation_and_unclaimed_land_alone() {
         let world = board(&["bb-cc", "aaaaa"]);
-        assert_eq!(start(&world, destroy(0)), Some(mainland(1, &[0, 1, 2])));
-        assert_eq!(start(&world, destroy(4)), Some(mainland(2, &[2, 3, 4])));
+        assert_eq!(start(&world, destroy(0)), Some(mainland(1, &[0, 1])));
+        assert_eq!(start(&world, destroy(4)), Some(mainland(2, &[3, 4])));
         // 주인 없는 땅을 누르면 그 땅만 친다.
         assert_eq!(start(&world, destroy(2)), Some(pocket(None, &[2])));
         assert_eq!(start(&world, destroy(2)).unwrap().nations(), []);

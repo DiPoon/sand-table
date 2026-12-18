@@ -88,14 +88,15 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
       return owner(p) === nation && beside.every((n) => set.has(n)) && set.size === beside.length;
     };
     const factories = (p: number) => s.provinces[p].factory;
+    const french = st.provinces.filter((p) => owner(p.id) === id.france).map((p) => p.id);
     return {
       poland: first((p) => owner(p) === id.poland && foreign(p).has(id.germany)),
       france: first(of(id.germany, id.france)),
       both: first((p) => owner(p) === id.germany && foreign(p).size >= 2),
-      paris: first((p) => owner(p) === id.france && factories(p) > 0 && st.provinces[p].y < st.provinces[st.factions[id.france - 1].capital].y + 400),
-      // The French land across the sea to the south: the farthest south below Paris.
+      // The French province with the most factories, and the French land across the sea far south of it.
+      paris: french.reduce((a, b) => (factories(b) > factories(a) ? b : a)),
       algiers: (() => {
-        const paris = st.provinces[st.factions[id.france - 1].capital];
+        const paris = st.provinces[french.reduce((a, b) => (factories(b) > factories(a) ? b : a))];
         const south = st.provinces.filter((p) => owner(p.id) === id.france && Math.abs(p.x - paris.x) < 300);
         return south.reduce((a, b) => (b.y > a.y ? b : a)).id;
       })(),
@@ -112,7 +113,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     await page.keyboard.press("r");
     await focus(page, cells.poland);
     await pointAt(page, cells.poland);
-    await expect(page.locator(".hint")).toContainText("본토 섬멸 · 폴란드·발트");
+    await expect(page.locator(".hint")).toContainText("폴란드·발트 본토 섬멸");
     const seen = (await preview(page))!;
     expect(seen.nations).toEqual([id.poland]);
     expect(new Set(await owners(page, seen.targets))).toEqual(new Set([id.poland]));
@@ -122,7 +123,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     expect(army.queue[0]).toMatchObject({ nations: [id.poland] });
     // What the pointer showed is what was ordered.
     expect(army.queue[0].targets).toEqual(seen.targets);
-    await expect(page.locator(".queue .task-name").first()).toContainText("본토 섬멸 · 폴란드·발트");
+    await expect(page.locator(".queue .task-name").first()).toContainText("폴란드·발트 본토 섬멸");
     await page.locator(".attack").click();
   });
 
@@ -131,7 +132,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     await page.keyboard.press("f");
     await focus(page, cells.france);
     await pointAt(page, cells.france);
-    await expect(page.locator(".hint")).toContainText("전선 · 프랑스");
+    await expect(page.locator(".hint")).toContainText("프랑스 전선");
     await clickCell(page, cells.france);
     const army = await applied(page, second);
     expect(army.queue[0].nations).toEqual([id.france]);
@@ -164,7 +165,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
   await test.step("the mainland of France is where its factories are", async () => {
     await page.keyboard.press("4");
     await page.keyboard.press("r");
-    for (const [cell, kind] of [[cells.paris, "본토 섬멸 · 프랑스"], [cells.algiers, "포위 지역 섬멸 · 프랑스"]] as const) {
+    for (const [cell, kind] of [[cells.paris, "프랑스 본토 섬멸"], [cells.algiers, "프랑스 포위 지역 섬멸"]] as const) {
       await focus(page, cell);
       await pointAt(page, cell);
       await expect(page.locator(".hint")).toContainText(kind);
@@ -180,7 +181,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     expect(poland.queue[0].nations).toEqual([id.poland]);
     expect(france.queue[0].nations).toEqual([id.france]);
     await page.keyboard.press("1");
-    await expect(page.locator(".queue .task-name").first()).toContainText("본토 섬멸 · 폴란드·발트");
+    await expect(page.locator(".queue .task-name").first()).toContainText("폴란드·발트 본토 섬멸");
     await shot(page, "8-after-reload");
   });
 

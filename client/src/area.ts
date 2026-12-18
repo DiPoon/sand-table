@@ -80,8 +80,9 @@ export function designate(
   const [seed] = cells;
   const friendly = (p: number) => control[p] === faction;
   const enemy = (p: number) => st.passable(p) && !friendly(p);
-  // Unclaimed land goes with any nation.
-  const hostile = (p: number, nations: readonly number[]) => enemy(p) && (!control[p] || nations.includes(control[p]));
+  // Land of the nations taken; with no nation, unclaimed land is what is taken.
+  const hostile = (p: number, nations: readonly number[]) =>
+    enemy(p) && (control[p] ? nations.includes(control[p]) : !nations.length);
   let mainland: boolean[] | undefined;
   const inMainland = (p: number) => (mainland ??= mainlands(st, control, factories))[p];
 

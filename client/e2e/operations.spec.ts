@@ -29,7 +29,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await expect(page.locator(".toast.error")).toContainText("적과 접한 아군 칸");
     expect((await planned(page)).queue).toEqual([]);
     await pointAt(page, north);
-    await expect(page.locator(".hint")).toContainText(`전선 · ${name} · 경계 ${borders.length}개`);
+    await expect(page.locator(".hint")).toContainText(`${name} 전선 · 경계 ${borders.length}개`);
     await clickCell(page, north);
     expect((await planned(page)).queue).toEqual([front]);
     expect((await applied(page)).queue).toEqual([front]); // the plan does not wait for a tick

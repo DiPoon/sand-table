@@ -15,7 +15,7 @@ use sim::{
     ArmyId, Command, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, UnitTypeId,
 };
 
-use crate::army::{Army, Ended, Stance, Wait};
+use crate::army::{Army, Ending, Stance, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -29,6 +29,23 @@ const FORMAT: u32 = 3;
 const BEFORE_NATIONS: u32 = 2;
 
 type Result<T> = core::result::Result<T, DecodeError>;
+
+/// 읽는 형식.
+#[derive(Debug, Clone, Copy)]
+enum Form {
+    Now,
+    /// 맡은 나라를 적기 전. 옛 전선과 섬멸은 우리 말고 모든 나라를 맡았으므로, 그런 나라가 하나뿐이면
+    /// 그 나라(`other`)를 맡은 것과 뜻이 같다. 여럿이면 `None`이다.
+    BeforeNations {
+        other: Option<FactionId>,
+    },
+}
+
+impl Form {
+    fn old(self) -> bool {
+        matches!(self, Self::BeforeNations { .. })
+    }
+}
 
 /// 저장했던 것.
 pub(crate) struct Saved {
@@ -79,16 +96,24 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
     if format != FORMAT && format != BEFORE_NATIONS {
         return Err(DecodeError::UnknownFormat(format));
     }
-    let old = format == BEFORE_NATIONS;
+    let others: Vec<_> = (0..map.factions)
+        .map(FactionId::from_index)
+        .filter(|&f| f != faction)
+        .collect();
+    let form = match (format == BEFORE_NATIONS, &others[..]) {
+        (false, _) => Form::Now,
+        (true, &[other]) => Form::BeforeNations { other: Some(other) },
+        (true, _) => Form::BeforeNations { other: None },
+    };
     if d.hash()? != map.data_hash {
         return Err(DecodeError::Invalid("map of the staff memory"));
     }
     if FactionId::new(d.u8()?) != Some(faction) || faction.index() >= map.factions {
         return Err(DecodeError::Invalid("faction of the staff memory"));
     }
-    let desk = read_desk(&mut d, map, faction, old)?;
+    let desk = read_desk(&mut d, map, faction, form)?;
     let decided = match d.bool()? {
-        true => Some(read_desk(&mut d, map, faction, old)?),
+        true => Some(read_desk(&mut d, map, faction, form)?),
         false => None,
     };
     let postings = read_all(
@@ -197,12 +222,12 @@ fn write_desk(e: &mut Encoder, desk: &Desk) {
     e.u32(*founding);
 }
 
-fn read_desk(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> Result<Desk> {
+fn read_desk(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> Result<Desk> {
     let seen = d.bool()?;
     let tick = d.u64()?;
     let control = read_all(d, 1, |d| Ok(FactionId::new(d.u8()?)))?;
     // 옛 형식에는 공장이 없다. 다음에 보는 뷰에서 안다.
-    let factories = match old {
+    let factories = match form.old() {
         true => vec![0; control.len()],
         false => read_all(d, 1, |d| d.u8())?,
     };
@@ -218,7 +243,7 @@ fn read_desk(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> R
             })
         })?,
         divisions: read_all(d, 1, |d| read_division(d, map))?,
-        armies: read_all(d, 1, |d| read_army(d, map, faction, old))?,
+        armies: read_all(d, 1, |d| read_army(d, map, faction, form))?,
         founding: d.u32()?,
     };
     let provinces = if seen { map.provinces.len() } else { 0 };
@@ -366,13 +391,14 @@ fn write_army(e: &mut Encoder, army: &Army) {
     if let Some((order_id, why)) = ended {
         e.u64(*order_id);
         e.u8(match why {
-            Ended::Front => 0,
-            Ended::Unknown => 1,
+            Ending::Front => 0,
+            Ending::Unknown => 1,
+            Ending::Destroy => 2,
         });
     }
 }
 
-fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> Result<Army> {
+fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> Result<Army> {
     let id = ArmyId(d.u32()?);
     let name = d.str()?;
     let field = d.bool()?;
@@ -387,7 +413,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> R
     let redeploy = d.bool()?;
     let last_order_id = d.u64()?;
     let order_ids = read_all(d, 8, |d| d.u64())?;
-    let queue = read_all(d, 1, |d| read_mission(d, map, faction, old))?;
+    let queue = read_all(d, 1, |d| read_mission(d, map, faction, form))?;
     let mut army = Army {
         id,
         name,
@@ -417,13 +443,14 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> R
         pins: read_shares(d, map)?,
         sectors: read_shares(d, map)?,
         sweep_lost: d.bool()?,
-        ended: match old || !d.bool()? {
+        ended: match form.old() || !d.bool()? {
             true => None,
             false => Some((
                 d.u64()?,
                 match d.u8()? {
-                    0 => Ended::Front,
-                    1 => Ended::Unknown,
+                    0 => Ending::Front,
+                    1 => Ending::Unknown,
+                    2 => Ending::Destroy,
                     _ => return Err(DecodeError::Invalid("end of an operation")),
                 },
             )),
@@ -434,7 +461,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, old: bool) -> R
     }
     // 무엇을 칠지 모르는 옛 작전은 끝내고, 남은 것은 플레이어가 다시 실행할 때까지 중지해 둔다.
     if let Some(first) = queue.iter().position(Option::is_none) {
-        army.ended = Some((army.order_ids[first], Ended::Unknown));
+        army.ended = Some((army.order_ids[first], Ending::Unknown));
         if first == 0 {
             army.pins.clear();
             army.sectors.clear();
@@ -510,16 +537,11 @@ fn read_mission(
     d: &mut Decoder<'_>,
     map: &Map,
     faction: FactionId,
-    old: bool,
+    form: Form,
 ) -> Result<Option<Mission>> {
-    // 옛 형식의 전선과 섬멸은 우리 말고 모든 나라를 맡았다. 그런 나라가 하나뿐이면 뜻이 같다.
-    let others: Vec<_> = (0..map.factions)
-        .map(FactionId::from_index)
-        .filter(|&f| f != faction)
-        .collect();
-    let other = match others[..] {
-        [other] => Some(other),
-        _ => None,
+    let (old, other) = match form {
+        Form::Now => (false, None),
+        Form::BeforeNations { other } => (true, other),
     };
     let nations = |d: &mut Decoder<'_>| -> Result<Option<Vec<FactionId>>> {
         if old {
@@ -688,6 +710,27 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_whose_nation_is_ours_unknown_or_out_of_order_is_refused() {
+        let (map, desk) = desk(3);
+        let [us, b, c] = [0, 1, 2].map(FactionId::from_index);
+        for nations in [vec![us], vec![FactionId::from_index(5)], vec![c, b]] {
+            let mut bad = desk.clone();
+            let Mission::Front { nations: kept, .. } = &mut bad.armies[0].queue[1] else {
+                panic!("the second order is a front")
+            };
+            *kept = nations;
+            let bytes = save(&map, &bad, None, &[], &[]);
+            assert!(load(&map, desk.faction, &bytes).is_err());
+        }
+        let mut bad = desk.clone();
+        bad.armies[0].queue[2] = Mission::Mainland {
+            nation: us,
+            area: Vec::new(),
+        };
+        assert!(load(&map, desk.faction, &save(&map, &bad, None, &[], &[])).is_err());
+    }
+
+    #[test]
     fn an_old_plan_of_two_nations_means_the_other_nation() {
         let (map, desk) = desk(2);
         let bytes = save_before_nations(&map, &desk);
@@ -708,7 +751,7 @@ mod tests {
         // 지역 점령만 남는다. 전선과 섬멸을 다른 뜻으로 바꾸지 않는다.
         assert_eq!(army.queue, desk.armies[0].queue[..1]);
         assert_eq!(army.order_ids, [1]);
-        assert_eq!(army.ended, Some((2, Ended::Unknown)));
+        assert_eq!(army.ended, Some((2, Ending::Unknown)));
         assert!(!army.running);
         assert_eq!(army.wait, Some(Wait::Paused));
     }
@@ -721,7 +764,7 @@ mod tests {
         let bytes = save_before_nations(&map, &desk);
         let army = load(&map, desk.faction, &bytes).unwrap().desk.armies[0].clone();
         assert!(army.queue.is_empty() && army.sectors.is_empty());
-        assert_eq!(army.ended, Some((2, Ended::Unknown)));
+        assert_eq!(army.ended, Some((2, Ending::Unknown)));
         assert_eq!((army.running, army.wait), (false, None));
     }
 }

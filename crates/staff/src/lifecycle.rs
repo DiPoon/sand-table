@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use sim::{FactionId, ProvinceId};
 
-use crate::army::{self, Army, Ended, Wait};
+use crate::army::{self, Army, Ending, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -198,9 +198,15 @@ fn advance(a: &mut Army) {
         if !failed && !head.finished() {
             break;
         }
-        // 맡은 나라와의 국경이 없어진 전선. 다른 나라의 국경으로 옮겨 가지 않고 끝났다고 알린다.
-        if matches!(head, Mission::Front { .. }) {
-            a.ended = Some((a.order_ids[0], Ended::Front));
+        // 맡은 나라와의 국경이 없어진 전선과 그 나라의 땅이 남지 않은 섬멸. 다른 나라로 옮겨 가지 않고
+        // 끝났다고 알린다.
+        let ending = match head {
+            Mission::Front { .. } => Some(Ending::Front),
+            Mission::Pocket { .. } | Mission::Mainland { .. } => Some(Ending::Destroy),
+            _ => None,
+        };
+        if let Some(ending) = ending {
+            a.ended = Some((a.order_ids[0], ending));
         }
         a.remove_order(0);
         a.pins.clear();

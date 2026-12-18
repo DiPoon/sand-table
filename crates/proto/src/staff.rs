@@ -5,7 +5,7 @@
 
 use sim::{ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId};
 use staff::{
-    Army, Division, Ended, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
+    Army, Division, Ending, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
     UnitType, Wait,
 };
 
@@ -426,8 +426,9 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,
-            Some((_, Ended::Front)) => pb::Ending::Front,
-            Some((_, Ended::Unknown)) => pb::Ending::Unknown,
+            Some((_, Ending::Front)) => pb::Ending::Front,
+            Some((_, Ending::Unknown)) => pb::Ending::Unknown,
+            Some((_, Ending::Destroy)) => pb::Ending::Destroy,
         }),
     }
 }

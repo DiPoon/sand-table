@@ -51,7 +51,7 @@ mod path;
 mod placement;
 mod staff;
 
-pub use army::{Army, Ended, Stance, Wait};
+pub use army::{Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use map::{Map, Place, Road, Rules, UnitType};
 pub use objectives::{Mission, Task};

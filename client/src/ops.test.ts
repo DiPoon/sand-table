@@ -76,8 +76,8 @@ describe("occupation brush", () => {
 });
 
 describe("overlapping mission markers", () => {
-  it("separates a destroy from a later one of the unclaimed land in it and preserves queue positions", () => {
-    const queue = [8, 3].map((p) => designate(st, control, factories, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
+  it("separates two destroys of the same land and preserves queue positions", () => {
+    const queue = [8, 2].map((p) => designate(st, control, factories, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
     const province = queue[0].targets[queue[0].targets.length >> 1];
     queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [] });
     expect(orderMarkers(queue)).toEqual([
@@ -292,15 +292,16 @@ describe("pending organization commands", () => {
     }
   });
 
-  it("takes the clicked nation with the unclaimed land beside it, by public control", () => {
+  it("takes the clicked nation only, by public control", () => {
     const store = makeStore();
     const army = corps();
     const { plans } = store;
     plans.sent(1, click(army, destroy(8)));
     plans.sent(2, click(plans.orders(army), front));
     const out = plans.orders(army);
-    // Nation 2 has one piece of land, so it is its mainland. Nation 3 beyond the unclaimed land is not taken.
-    expect(out.queue[0]).toMatchObject({ kind: MissionKind.MAINLAND, targets: [2, 3, 8], nations: [2] });
+    // Nation 2 has one piece of land, so it is its mainland. Neither the unclaimed land beside it nor
+    // nation 3 beyond is taken.
+    expect(out.queue[0]).toMatchObject({ kind: MissionKind.MAINLAND, targets: [2, 8], nations: [2] });
     expect(out.queue[1].borders).toEqual([{ friendly: 1, hostile: 2 }, { friendly: 7, hostile: 8 }]);
     expect(out.wait).toBe(Wait.START);
     expect(out.running).toBe(false);

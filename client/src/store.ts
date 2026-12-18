@@ -344,7 +344,7 @@ export interface Mission {
   targets: number[];
   territory: number[]; // friendly territory covered by a sweep
   borders: { friendly: number; hostile: number }[];
-  nations: number[]; // faction IDs a front or a destroy is about; unclaimed land goes with them
+  nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land
 }
 
 export interface Sector {

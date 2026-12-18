@@ -1430,8 +1430,8 @@ pub struct Mission {
     /// front
     #[prost(message, repeated, tag="4")]
     pub borders: ::prost::alloc::vec::Vec<Border>,
-    /// Faction IDs a front or a destroy is about, in order. Unclaimed land goes with any of them.
-    /// Empty for an occupation, a sweep, a failure, and a destroy of unclaimed land.
+    /// Faction IDs a front or a destroy is about, in order. Empty for an occupation, a sweep and a
+    /// failure, and for a front or a destroy of unclaimed land, which is then all it takes.
     #[prost(uint32, repeated, tag="5")]
     pub nations: ::prost::alloc::vec::Vec<u32>,
 }
@@ -1623,6 +1623,8 @@ pub enum Ending {
     Front = 1,
     /// saved before the plan named nations; with more than two, its target is unknown
     Unknown = 2,
+    /// no land of the nation of a destroy is left
+    Destroy = 3,
 }
 impl Ending {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1634,6 +1636,7 @@ impl Ending {
             Self::Unspecified => "ENDING_UNSPECIFIED",
             Self::Front => "ENDING_FRONT",
             Self::Unknown => "ENDING_UNKNOWN",
+            Self::Destroy => "ENDING_DESTROY",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1642,6 +1645,7 @@ impl Ending {
             "ENDING_UNSPECIFIED" => Some(Self::Unspecified),
             "ENDING_FRONT" => Some(Self::Front),
             "ENDING_UNKNOWN" => Some(Self::Unknown),
+            "ENDING_DESTROY" => Some(Self::Destroy),
             _ => None,
         }
     }

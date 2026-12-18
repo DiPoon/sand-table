@@ -45,9 +45,11 @@ pub enum Wait {
 
 /// 작전이 저절로 끝난 까닭. 화면이 알린다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ended {
+pub enum Ending {
     /// 맡은 나라와 맞댄 국경이 없어져 전선이 끝났다. 다른 나라의 국경으로 옮겨 가지 않는다.
     Front,
+    /// 섬멸하던 나라의 땅이 남지 않아 섬멸이 끝났다. 우리가 다 차지했거나 다른 나라가 가져갔다.
+    Destroy,
     /// 맡은 나라가 적히기 전에 저장한 전선이나 섬멸이라, 나라가 여럿인 판에서는 무엇을 칠지 알 수 없어
     /// 끝냈다. 남은 명령은 중지해 둔다.
     Unknown,
@@ -91,7 +93,7 @@ pub struct Army {
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
     /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 플레이어가 이 조직에 작전을 주면 지운다.
-    pub ended: Option<(u64, Ended)>,
+    pub ended: Option<(u64, Ending)>,
 }
 
 impl Army {

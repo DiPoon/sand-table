@@ -48,11 +48,11 @@ describe("designation on actual territory", () => {
   it("takes only the clicked nation, and the mainland by its factories", () => {
     expect(among(front(7))!.nations).toEqual([2, 3]);
     expect(among(front(3))!.nations).toEqual([2]);
-    // Unclaimed land goes with any nation; c is not taken.
-    expect(among(front(3))!.borders.every((b) => [0, 2].includes(nations.board.control[b.hostile]))).toBe(true);
+    // Neither c nor the unclaimed land beside it is taken.
+    expect(among(front(3))!.borders.every((b) => nations.board.control[b.hostile] === 2)).toBe(true);
     const b = among(destroy(5))!;
     expect(b.kind).toBe(MissionKind.MAINLAND);
-    expect(b.targets.every((p) => nations.board.control[p] === 2 || !nations.board.control[p])).toBe(true);
+    expect(b.targets.every((p) => nations.board.control[p] === 2)).toBe(true);
     // c's land beside b is not taken, and c's mainland is the small piece with the factories.
     expect(among(destroy(10))!.kind).toBe(MissionKind.POCKET);
     expect(among(destroy(48))!.kind).toBe(MissionKind.MAINLAND);
@@ -90,9 +90,9 @@ describe("names of the nations in the plan", () => {
   it("names the nations of a front or a destroy, and the unclaimed land", () => {
     const named = (task: Task) => missionName(among(task)!.kind, nationNames(nations.st, among(task)!));
     const [b, c] = [2, 3].map((id) => nations.st.faction(id)!.name || nations.st.faction(id)!.key);
-    expect(named(front(7))).toBe(`전선 · ${b}, ${c}`);
-    expect(named(destroy(5))).toBe(`본토 섬멸 · ${b}`);
-    expect(named(destroy(61))).toBe("포위 지역 섬멸 · 주인 없는 땅");
+    expect(named(front(7))).toBe(`${b}, ${c} 전선`);
+    expect(named(destroy(5))).toBe(`${b} 본토 섬멸`);
+    expect(named(destroy(61))).toBe("주인 없는 땅 포위 지역 섬멸");
     expect(named(destroy(0))).toBe("포위 지역 소탕");
     expect(named(occupy(0))).toBe("지역 점령");
   });
