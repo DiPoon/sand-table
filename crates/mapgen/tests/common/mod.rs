@@ -4,6 +4,7 @@
 // 이 모듈을 가져오는 테스트 파일마다 쓰지 않는 함수가 있다.
 #![allow(dead_code, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,33 @@ pub fn copy_rules(dir: &Path) {
     for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
         fs::copy(data_dir().join(file), dir.join(file)).unwrap();
     }
+}
+
+/// `dir/geo/europe`에 레포의 유럽 자료를 넣고, 사람이 정한 표(`setup.yaml`)의 글을 돌려준다.
+pub fn copy_europe(dir: &Path) -> String {
+    let to = dir.join("geo/europe");
+    fs::create_dir_all(&to).unwrap();
+    for file in fs::read_dir(data_dir().join("geo/europe")).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+    fs::read_to_string(to.join("setup.yaml")).unwrap()
+}
+
+/// `dir`의 모든 파일과 디렉토리: 자리마다 그 내용(디렉토리는 `None`).
+pub fn contents(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut all = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.extend(contents(&path));
+            all.insert(path, None);
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            all.insert(path, Some(bytes));
+        }
+    }
+    all
 }
 
 /// 맵을 레포의 규칙과 함께 `dir`에 쓰고 서버의 로더로 읽는다.

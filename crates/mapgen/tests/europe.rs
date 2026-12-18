@@ -394,14 +394,8 @@ fn railways_join_the_hubs() {
 #[test]
 fn a_wrong_table_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let from = common::data_dir().join("geo/europe");
+    let table = common::copy_europe(dir.path());
     let to = dir.path().join("geo/europe");
-    std::fs::create_dir_all(&to).unwrap();
-    for file in std::fs::read_dir(&from).unwrap() {
-        let file = file.unwrap();
-        std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
-    }
-    let table = std::fs::read_to_string(to.join("setup.yaml")).unwrap();
     for (old, new, why) in [
         (
             "capital: Berlin",
@@ -420,21 +414,115 @@ fn a_wrong_table_is_refused() {
         ("{map: 40,", "{map: 1,", "map must be 5 to 40"),
         ("name: 독일", "name: \"독\\n일\"", "no control characters"),
         ("near: Cairo", "near: Paris", "a city without a factory"),
+        // 독일의 군단은 프랑스 쪽 셋, 폴란드 쪽 둘, 도나우 쪽 하나다.
+        (
+            "{facing: france, count: 3}",
+            "{facing: france, count: 7}",
+            "germany: 10 corps, more than 9",
+        ),
+        (
+            "{facing: france, count: 3}",
+            "{facing: france, count: 18446744073709551615}",
+            "more than 9",
+        ),
         ("at: 52.1N 27.3E", "at: 52.1N 170E", "is off the map"),
         ("at: 52.1N 27.3E", "at: 52.1 27.3", "write a place as"),
     ] {
         assert!(table.contains(old), "{old}");
         std::fs::write(to.join("setup.yaml"), table.replacen(old, new, 1)).unwrap();
-        let error = Geography::read(dir.path(), "europe")
-            .unwrap_err()
-            .to_string();
+        let read = Geography::read(dir.path(), "europe").map(|_| ()); // 자료는 찍기에 길다
+        let error = read.expect_err(why).to_string();
         assert!(error.contains(why), "{error}");
     }
-    std::fs::write(to.join("setup.yaml"), &table).unwrap();
-    assert!(Geography::read(dir.path(), "europe").is_ok());
+    // 나라의 ID는 시나리오가 따옴표 없이 적는 열쇠다. 가리키는 곳까지 모두 바꿔도 거부한다.
+    for bad in ["iberia: west", "Iberia", "", "-iberia", "ib\\neria"] {
+        let mut renamed = table.replace("id: iberia", &format!("id: \"{bad}\""));
+        renamed = renamed.replace("facing: iberia", &format!("facing: \"{bad}\""));
+        std::fs::write(to.join("setup.yaml"), renamed).unwrap();
+        let read = Geography::read(dir.path(), "europe").map(|_| ());
+        let error = read.expect_err(bad).to_string();
+        let why = format!("country id \"{bad}\": use lower case letters");
+        assert!(error.contains(&why), "{error}");
+    }
+    let twice = table.replacen("id: iberia", "id: danube", 1);
+    std::fs::write(to.join("setup.yaml"), twice).unwrap();
+    let read = Geography::read(dir.path(), "europe").map(|_| ());
+    let error = read.expect_err("two countries of one id").to_string();
+    assert!(
+        error.contains("two countries have the id \"danube\""),
+        "{error}"
+    );
+    // 군단이 꼭 한도만큼이면 된다.
+    let most = table.replacen(
+        "{facing: france, count: 3}",
+        "{facing: france, count: 6}",
+        1,
+    );
+    for good in [&most, &table] {
+        std::fs::write(to.join("setup.yaml"), good).unwrap();
+        assert!(Geography::read(dir.path(), "europe").is_ok());
+    }
     std::fs::write(to.join("land.pgm"), "P5\n1 1\n200\n\0").unwrap();
     let error = Geography::read(dir.path(), "europe")
         .unwrap_err()
         .to_string();
     assert!(error.contains("not a binary PGM"), "{error}");
+}
+
+/// 표의 두 도시가 한 칸에 들면, 하나가 수도여도 두 이름을 적고 거부한다. 그대로 만들면 뒤의 도시가
+/// 앞의 도시의 시설을 덮어쓴다.
+#[test]
+fn two_cities_in_one_province_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = common::copy_europe(dir.path());
+    for (old, new, why) in [
+        (
+            "{Berlin: 10",
+            "{Berlin: 10, Potsdam: 1",
+            "germany: Berlin and Potsdam are in the same province",
+        ),
+        (
+            "Rotterdam: 4",
+            "Rotterdam: 4, The Hague: 1",
+            "france: Rotterdam and The Hague are in the same province",
+        ),
+    ] {
+        assert!(table.contains(old), "{old}");
+        let setup = dir.path().join("geo/europe/setup.yaml");
+        std::fs::write(setup, table.replacen(old, new, 1)).unwrap();
+        let geo = Geography::read(dir.path(), "europe").unwrap();
+        match mapgen::earth::generate(&geo, "europe", 1, &common::rules()) {
+            Ok(_) => panic!("{new}: a map was made"),
+            Err(error) => assert!(error.to_string().contains(why), "{error}"),
+        }
+    }
+}
+
+/// 지리 자료의 이름은 경로가 아니라 `geo/` 아래의 이름이고, 첫 줄의 명령에 그대로 적힌다. 그래서
+/// 지도의 이름과 같은 글자만 받는다. 그 자리에 자료가 있어도 거부한다.
+#[test]
+fn bad_geo_names_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    common::copy_rules(&data);
+    common::copy_europe(&data);
+    let mut bad = vec!["../../outside", "west europe", "Europe", "./europe", "-x"];
+    if cfg!(unix) {
+        bad.push("west\neurope"); // 윈도우는 파일 이름에 줄바꿈을 받지 않는다
+    }
+    for name in bad {
+        let there = data.join("geo").join(name);
+        if !there.exists() {
+            std::fs::create_dir_all(&there).unwrap();
+            for file in std::fs::read_dir(data.join("geo/europe")).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), there.join(file.file_name())).unwrap();
+            }
+        }
+        let read = Geography::read(&data, name).map(|_| ());
+        let error = read.expect_err(name).to_string();
+        let why = format!("--geo {name:?}: use lower case letters");
+        assert!(error.contains(&why), "{error}");
+    }
+    assert!(Geography::read(&data, "europe").is_ok());
 }

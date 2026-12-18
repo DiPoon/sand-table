@@ -4,6 +4,8 @@
 //!
 //! - **손으로 쓴 파일은 덮어쓰지 않는다.** 무엇이든 만들거나 쓰기 전에 두 파일을 모두 보고,
 //!   생성기가 쓴 표시([`GENERATED_MARK`])가 없는 파일이 하나라도 있으면 거부한다.
+//! - **서버가 읽지 못하는 것은 쓰지 않는다.** 다 만든 글을 임시 디렉토리에 규칙과 함께 놓고
+//!   서버의 로더([`data::load`])로 읽어 본 뒤에야 데이터 디렉토리에 손을 댄다.
 //! - **파일이 없거나 반쯤 쓰인 순간이 없다.** 새 글은 자리 옆의 새 파일에 다 써서 디스크에
 //!   내린 뒤 이름을 바꿔 덮는다.
 //! - **옛 맵과 새 시나리오, 새 맵과 옛 시나리오가 짝을 이루지 않는다.** 옛 맵의 사본을 먼저
@@ -21,8 +23,13 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
+use data::LoadError;
+
 use crate::map::Map;
 use crate::yaml::GENERATED_MARK;
+
+/// 맵과 시나리오 말고 서버가 데이터 디렉토리에서 읽는 파일들.
+const RULE_FILES: [&str; 3] = ["rules.yaml", "units.yaml", "commanders.yaml"];
 
 /// 쓰기가 실패한 까닭.
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +44,9 @@ pub enum WriteError {
         "{0} was not written by sandtable-mapgen; refusing to overwrite it (choose another --name)"
     )]
     NotGenerated(PathBuf),
+    /// 다 만든 맵과 시나리오를 서버의 로더가 거부한다.
+    #[error("the server cannot read this map, so nothing was written: {0}")]
+    Unreadable(String),
     /// 파일 시스템의 오류.
     #[error("{}: {source}", path.display())]
     Io {
@@ -231,6 +241,7 @@ pub fn write_with(map: &Map, dir: &Path, disk: &mut impl Disk) -> Result<(), Wri
             contents,
         });
     }
+    try_loading(map, &targets, dir)?;
     for target in &targets {
         let parent = target.path.parent().expect("파일은 디렉토리 안에 있다");
         fs::create_dir_all(parent).map_err(io(parent))?;
@@ -294,6 +305,37 @@ pub fn write_with(map: &Map, dir: &Path, disk: &mut impl Disk) -> Result<(), Wri
         }
         return Err(WriteError::NotFlushed { error, backup });
     }
+    Ok(())
+}
+
+/// 쓸 글 `targets`를 서버의 로더로 읽어 본다. 로더는 디렉토리를 읽으므로, 데이터 디렉토리
+/// `dir`의 규칙과 함께 임시 디렉토리에 놓고 읽는다. 임시 디렉토리는 끝날 때 지워진다.
+fn try_loading(map: &Map, targets: &[Target; 2], dir: &Path) -> Result<(), WriteError> {
+    let trial = tempfile::tempdir().map_err(io(&std::env::temp_dir()))?;
+    let trial = trial.path();
+    for file in RULE_FILES {
+        let path = dir.join(file);
+        let contents = fs::read(&path).map_err(io(&path))?;
+        let copy = trial.join(file);
+        fs::write(&copy, contents).map_err(io(&copy))?;
+    }
+    for target in targets {
+        let inside = target.path.strip_prefix(dir).expect("dir 안의 파일이다");
+        let copy = trial.join(inside);
+        let parent = copy.parent().expect("파일은 디렉토리 안에 있다");
+        fs::create_dir_all(parent).map_err(io(parent))?;
+        fs::write(&copy, &target.text).map_err(io(&copy))?;
+    }
+    data::load(trial, &map.name).map_err(|error| {
+        WriteError::Unreadable(match error {
+            // 곧 없어질 임시 디렉토리의 이름은 빼고 알린다.
+            LoadError::Parse { path, reason } => {
+                let inside = path.strip_prefix(trial).unwrap_or(&path);
+                format!("{}: {reason}", inside.display())
+            }
+            other => other.to_string(),
+        })
+    })?;
     Ok(())
 }
 

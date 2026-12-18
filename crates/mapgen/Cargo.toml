@@ -18,6 +18,8 @@ data = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 thiserror = { workspace = true }
+# 쓰기 전에 서버의 로더로 읽어 볼 임시 디렉토리(write.rs).
+tempfile = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 
@@ -27,7 +29,6 @@ sim = { workspace = true, features = ["testkit"] }
 # 만든 지도에서 전선이 이어지는지 본다.
 staff = { workspace = true }
 sha2 = { workspace = true }
-tempfile = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

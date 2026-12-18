@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mapgen::write::breaks_comment;
-use mapgen::{DEFAULT_DATA, GENERATED_MARK, Map, Options};
+use mapgen::{DEFAULT_DATA, GENERATED_MARK, Map, Options, WriteError};
 
 fn small() -> Map {
     common::make(&Options {
@@ -81,7 +81,8 @@ fn a_directory_that_breaks_the_header_is_refused() {
         "\n", "\r", "\u{85}", "\u{2028}", "\u{2029}", "\u{b}", "\u{7f}", "\u{fffe}",
     ] {
         let dir = root.path().join(format!("a{bad}b"));
-        assert!(map.write(&dir).is_err(), "{dir:?} written");
+        let refused = matches!(map.write(&dir), Err(WriteError::BadDirectory(_)));
+        assert!(refused, "{dir:?} written");
         assert!(!dir.exists(), "{dir:?} created");
     }
     #[cfg(unix)]
@@ -89,7 +90,7 @@ fn a_directory_that_breaks_the_header_is_refused() {
         use std::os::unix::ffi::OsStrExt;
         let dir = root.path().join(std::ffi::OsStr::from_bytes(b"a\xffb"));
         assert!(
-            map.write(&dir).is_err(),
+            matches!(map.write(&dir), Err(WriteError::BadDirectory(_))),
             "a name that is not UTF-8 was written"
         );
         assert!(!dir.exists());

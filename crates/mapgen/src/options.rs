@@ -188,7 +188,10 @@ pub(crate) fn resolve_spacing(options: &Options, rules: &Rules) -> Result<u32, G
     Ok(spacing)
 }
 
-/// 파일 이름으로 쓸 수 있는가: 영어 소문자나 숫자로 시작하고, 그 뒤는 소문자, 숫자, `-`, `_`.
+/// [`valid_name`]을 지키지 않은 이름에 덧붙이는 말.
+pub(crate) const NAME_RULE: &str = "use lower case letters, digits, - and _";
+
+/// 파일 이름이나 나라의 ID로 쓸 수 있는가: 영어 소문자나 숫자로 시작하고, 그 뒤는 소문자, 숫자, `-`, `_`.
 pub(crate) fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();

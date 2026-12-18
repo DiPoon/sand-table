@@ -9,8 +9,9 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use mapgen::earth::{self, Geography};
 use mapgen::write::{Disk, write_with};
-use mapgen::{GENERATED_MARK, Map, Options};
+use mapgen::{GENERATED_MARK, Map, Options, WriteError};
 
 /// 이름이 `pair`인 작은 맵. 시드가 다르면 내용이 다르다.
 fn pair(seed: u64) -> Map {
@@ -45,6 +46,7 @@ fn copies(dir: &Path) -> Vec<PathBuf> {
 
 /// 두 파일을 한 번 쓰고, 그 내용을 돌려준다.
 fn written_once(dir: &Path) -> (Vec<u8>, Vec<u8>) {
+    common::copy_rules(dir);
     pair(1).write(dir).unwrap();
     let p = paths(dir);
     (fs::read(&p.map).unwrap(), fs::read(&p.scenario).unwrap())
@@ -60,6 +62,7 @@ fn hand_written_files_are_kept() {
     // maps/와 scenarios/가 아직 없는 데이터 디렉토리.
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
+    common::copy_rules(dir);
     map.write(dir).unwrap();
     // 자기가 쓴 파일 위에 다시 쓰는 것은 된다.
     map.write(dir).unwrap();
@@ -84,8 +87,66 @@ fn hand_written_files_are_kept() {
     let bare = bare.path();
     fs::create_dir_all(bare.join("scenarios")).unwrap();
     fs::write(bare.join("scenarios/mine.yaml"), hand).unwrap();
-    assert!(map.write(bare).is_err());
+    assert!(matches!(map.write(bare), Err(WriteError::NotGenerated(_))));
     assert!(!bare.join("maps").exists(), "made maps/ before refusing");
+}
+
+/// 서버의 로더가 읽지 못하는 맵은, 지어낸 것이든 실제 땅의 것이든 쓰지 않는다. 있던 파일은
+/// 그대로이고, 새로 만든 파일도 디렉토리도 없다.
+#[test]
+fn a_map_the_server_cannot_read_is_not_written() {
+    let geo = Geography::read(&common::data_dir(), "europe").unwrap();
+    let real = earth::generate(&geo, "europe", 1, &common::rules()).unwrap();
+    for good in [pair(1), real] {
+        let written = tempfile::tempdir().unwrap();
+        common::copy_rules(written.path());
+        good.write(written.path()).unwrap();
+        let bare = tempfile::tempdir().unwrap();
+        common::copy_rules(bare.path());
+
+        // 시나리오가 YAML이 아니다.
+        let mut not_yaml = good.clone();
+        not_yaml.factions[0].key = "north: west".to_string();
+        // YAML이지만 로더의 한도를 넘는다.
+        let mut too_many = good.clone();
+        for n in 0..=sim::Army::MAX_CORPS {
+            let mut army = good.armies[0].clone();
+            army.key = format!("more{n}");
+            too_many.armies.push(army);
+        }
+        // 맵이 틀렸다.
+        let mut no_distance = good.clone();
+        no_distance.edges[0].distance = 0;
+        let file = Path::new("scenarios").join(format!("{}.yaml", good.name));
+        let cases = [
+            (not_yaml, format!("{}: ", file.display())),
+            (too_many, "armies, more than 9".to_string()),
+            (no_distance, "distance".to_string()),
+        ];
+        for (bad, why) in cases {
+            for dir in [written.path(), bare.path()] {
+                let before = common::contents(dir);
+                let error = bad.write(dir).expect_err(&why).to_string();
+                assert!(
+                    error.contains("the server cannot read this map") && error.contains(&why),
+                    "{why}: {error}"
+                );
+                assert!(common::contents(dir) == before, "{why}: files changed");
+            }
+        }
+    }
+}
+
+/// 서버가 읽을 규칙이 그 디렉토리에 다 있어야 한다.
+#[test]
+fn the_server_rules_are_needed() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_rules(dir.path());
+    let commanders = dir.path().join("commanders.yaml");
+    fs::remove_file(&commanders).unwrap();
+    let error = pair(1).write(dir.path()).unwrap_err().to_string();
+    assert!(error.contains(&commanders.display().to_string()), "{error}");
+    assert!(!dir.path().join("maps").exists());
 }
 
 /// 단계를 지켜보는 디스크: 무엇을 디스크에 내렸고, 어떤 순서로 이름을 바꾸고 디렉토리를
