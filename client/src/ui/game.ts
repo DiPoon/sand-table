@@ -161,6 +161,7 @@ export class Game {
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
   private again = false;
+  private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
@@ -1381,9 +1382,18 @@ export class Game {
     return { x: b.x + b.w / 2 + r.left, y: b.y + b.h / 2 + r.top };
   }
 
-  /** Whether the last change is on screen: no frame is waiting to be drawn, for tests. */
+  /**
+   * Whether the last change is on screen: no frame is waiting to be drawn, for tests. While a match
+   * runs on a map that takes longer than a tick to draw, a newer view is always waiting: then wait
+   * for {@link drawings} instead.
+   */
   get drawn(): boolean {
     return this.frame === 0 && this.resting === null && !this.again;
+  }
+
+  /** How many drawings are over, for tests. */
+  get drawings(): number {
+    return this.finished;
   }
 
   /** Draws the last state in the next frame, or after the rest a slow drawing asks for. */
@@ -1412,6 +1422,7 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
+    this.finished++;
     // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
     this.calm = busy > REST_FROM_MS && running ? end + busy : 0;
