@@ -184,7 +184,7 @@ export class Game {
       recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
       works: (cmds) => this.sendWorks(cmds),
       pick: (ids) => this.pick(ids),
-      find: (id) => this.centre(this.store.division(id)?.province ?? -1, ROOM),
+      find: (id) => this.find(id),
     });
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
@@ -502,6 +502,19 @@ export class Game {
     if (zoom > 1) this.cam.zoomAt({ x: this.renderer.width / 2, y: this.renderer.height / 2 }, zoom);
     this.requestDraw();
     return true;
+  }
+
+  /** Brings a division to the middle of the map. */
+  private find(id: number) {
+    const d = this.store.division(id);
+    if (!d || !this.centre(d.province, ROOM) || d.progress <= 0) return;
+    // On the march its counter is drawn part of the way to the border, which close up can be out of
+    // sight: go where the drawing puts it. One folded into the "+N" has none, and that box is in the middle.
+    this.draw();
+    const at = this.renderer.boxOf(id);
+    if (!at) return;
+    this.cam.pan(this.renderer.width / 2 - at.x - at.w / 2, this.renderer.height / 2 - at.y - at.h / 2);
+    this.requestDraw();
   }
 
   private siteStart(p: Point, shift: boolean) {
@@ -871,6 +884,8 @@ export class Game {
     }
     this.plans.sent(seq, cmd);
     this.updateArmies();
+    // The list at the side shows the same corps as the cards, and what left it is no longer picked.
+    if (cmd.case === "attachCorps" || cmd.case === "disbandField") this.updatePanel();
     return seq;
   }
 
