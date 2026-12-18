@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
 use crate::corps::{self, ordinal};
-use crate::id::{ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
+use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
@@ -420,7 +420,7 @@ pub(crate) fn check(
             }
             // 교전은 화면과 같은 것([`State::embattled`])을 본다. 접수할 때와 적용할 때가 같다.
             let operating = state.provinces.get(at.index()).is_some_and(|p| {
-                p.controller == Some(faction) && p.hub > 0 && !state.embattled()[at.index()]
+                p.controller == Some(faction) && p.hub > 0 && !state.is_embattled(*at)
             });
             if !operating {
                 return Err(Reject::NoHub);
@@ -439,14 +439,14 @@ pub(crate) fn check(
             }
         }
         Order::PauseWorks { works, paused } => {
-            known(&next, works)?;
-            for work in next.works.iter_mut().filter(|w| works.contains(&w.id)) {
+            let mut named = known(&next, works)?;
+            for work in next.works.iter_mut().filter(|w| named.has(&w.id)) {
                 work.paused = *paused;
             }
         }
         Order::CancelWorks { works } => {
-            known(&next, works)?;
-            next.works.retain(|w| !works.contains(&w.id));
+            let mut named = known(&next, works)?;
+            next.works.retain(|w| !named.has(&w.id));
         }
         Order::Demolish {
             facility,
@@ -460,12 +460,15 @@ pub(crate) fn check(
     Ok(next)
 }
 
-fn known(faction: &FactionState, works: &[WorkId]) -> Result<(), Reject> {
+/// 명령에 적힌 일들. 오름차순이 아니거나 지금 있는 일이 하나도 없으면 거부한다.
+fn known<'a>(faction: &FactionState, works: &'a [WorkId]) -> Result<Among<'a, WorkId>, Reject> {
     if works.len() > MAX_WORKS {
         return Err(Reject::Malformed);
     }
-    let any = faction.works.iter().any(|w| works.contains(&w.id));
-    any.then_some(()).ok_or(Reject::UnknownWork)
+    let named = Among::new(works)?;
+    let mut look = named.clone();
+    let any = faction.works.iter().any(|w| look.has(&w.id));
+    any.then_some(named).ok_or(Reject::UnknownWork)
 }
 
 fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {

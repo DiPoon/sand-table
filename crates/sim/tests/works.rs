@@ -379,6 +379,20 @@ fn construction_orders_are_checked() {
             },
             RejectReason::Malformed,
         ),
+        // 번호는 오름차순이고 겹치지 않아야 한다. 그래야 있는 일과 나란히 한 번만 훑는다.
+        (
+            Order::PauseWorks {
+                works: vec![WorkId(2), WorkId(1)],
+                paused: true,
+            },
+            RejectReason::Malformed,
+        ),
+        (
+            Order::CancelWorks {
+                works: vec![WorkId(1), WorkId(1)],
+            },
+            RejectReason::Malformed,
+        ),
     ];
     for (order, reason) in cases {
         let given = give(&mut g, 0, std::slice::from_ref(&order));

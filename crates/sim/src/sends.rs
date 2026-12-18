@@ -6,12 +6,11 @@
 //!
 //! **구간**은 이웃한 두 칸 사이다. 이번 틱에 구간마다 남은 용량은 `Roads`가 든다.
 
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::command::RejectReason as Reject;
-use crate::id::{FactionId, ProvinceId, SendId};
+use crate::id::{Among, FactionId, ProvinceId, SendId};
 use crate::state::State;
 use crate::world::{EconomyRules, World};
 
@@ -171,19 +170,23 @@ pub(crate) fn check(world: &World, path: &[ProvinceId], amount: i64) -> Result<(
     Ok(())
 }
 
-/// 거둘 번호들이 맞는가.
-pub(crate) fn check_cancel(
+/// 걸려 있는 번호(`live`)에서 `cancelled`를 뺀다. 하나도 없거나 번호가 오름차순이 아니면 그대로 두고 거부한다.
+///
+/// 두 목록 모두 오름차순이라 한 번씩만 훑는다([`Among`]).
+pub(crate) fn cancel(
     world: &World,
-    sends: &Sends,
+    live: &mut Vec<SendId>,
     cancelled: &[SendId],
-    gone: &BTreeSet<SendId>,
 ) -> Result<(), Reject> {
     if cancelled.len() > world.rules.economy.max_sends {
         return Err(Reject::Malformed);
     }
-    let mut live = sends.list.iter().filter(|s| !gone.contains(&s.id));
-    let any = live.any(|s| cancelled.contains(&s.id));
-    any.then_some(()).ok_or(Reject::UnknownSend)
+    let mut named = Among::new(cancelled)?;
+    let before = live.len();
+    live.retain(|id| !named.has(id));
+    (live.len() < before)
+        .then_some(())
+        .ok_or(Reject::UnknownSend)
 }
 
 /// 새 보내기를 건다. [`check`]를 통과한 것이다.

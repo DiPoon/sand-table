@@ -164,6 +164,122 @@ fn mass_works(c: &mut Criterion) {
     });
 }
 
+/// 한 나라가 한 틱의 한도(방이 받아 두는 256개) 안에서 낼 수 있는 가장 나쁜 명령 묶음들. 보내기와 일이 한도까지
+/// 걸린 판에서, 접수([`Engine::plan`])와 틱을 저마다 잰다. 둘 다 1ms 안이어야 한다: 막을 것은 명령의 수이고, 명령
+/// 하나의 비용은 적힌 길이에만 비례한다.
+fn floods(c: &mut Criterion) {
+    const MOST: u32 = 256;
+    let mut world = grid(40, 25, 2, 150);
+    world.initial_stock = 1000;
+    world.provinces[0].hub = 1;
+    let (most, works) = (world.rules.economy.max_sends, 200_u32);
+    let us = FactionId::from_index(0);
+    let ours = |p: usize| ProvinceId::from_index(p / 20 * 40 + p % 20);
+    // 왼쪽 절반을 뱀처럼 훑는, 한도까지 긴 길.
+    let long = |nth: usize| -> Vec<ProvinceId> {
+        let snake = (0..500).map(|p| match p / 20 % 2 {
+            0 => ours(p),
+            _ => ours(p / 20 * 20 + 19 - p % 20),
+        });
+        snake.skip(nth % 300).take(128).collect()
+    };
+    let send = |nth: u32| Order::Send {
+        path: long(usize::try_from(nth).expect("작은 수")),
+        amount: PRODUCT,
+    };
+    let mut engine = Engine::new(world);
+    let mut busy = engine.initial_state(42);
+    let command = |order| Command { faction: us, order };
+    let begin = |engine: &mut Engine, state: &mut State, orders: Vec<Order>| {
+        let commands: Vec<_> = orders.into_iter().map(command).collect();
+        assert_eq!(engine.step(state, &commands).rejections, []);
+    };
+    let build = Order::Build {
+        facility: Build::Factory,
+        provinces: (0..200).map(ours).collect(),
+        level: 5,
+    };
+    begin(&mut engine, &mut busy, vec![build]);
+    begin(&mut engine, &mut busy, (0..500).map(send).collect());
+    assert_eq!(busy.sends[0].list.len(), most);
+    assert_eq!(busy.factions[0].works.len(), 200);
+
+    // 진짜 번호 하나에, 없는 번호를 한도까지.
+    let among = |real: u32, all: u32| -> Vec<u32> {
+        let unknown = 1_000_000..1_000_000 + all - 1;
+        [real].into_iter().chain(unknown).collect()
+    };
+    let sends = |ids: Vec<u32>| ids.into_iter().map(sim::SendId).collect::<Vec<_>>();
+    let jobs = |ids: Vec<u32>| ids.into_iter().map(sim::WorkId).collect::<Vec<_>>();
+    let cancel = |n: u32| Order::CancelSends {
+        sends: sends(among(n, 500)),
+    };
+    let pause = |n: u32| Order::PauseWorks {
+        works: jobs(among(n % works + 1, 200)),
+        paused: n.is_multiple_of(2),
+    };
+    let floods: Vec<(&str, Vec<Order>)> = vec![
+        (
+            "cancel-and-send",
+            (0..MOST)
+                .map(|n| {
+                    if n.is_multiple_of(2) {
+                        cancel(n / 2 + 1)
+                    } else {
+                        send(n)
+                    }
+                })
+                .collect(),
+        ),
+        (
+            "cancel-unknown",
+            (0..MOST)
+                .map(|_| Order::CancelSends {
+                    sends: sends((1_000_000..1_000_500).collect()),
+                })
+                .collect(),
+        ),
+        (
+            "cancel-the-same",
+            (0..MOST)
+                .map(|_| Order::CancelSends {
+                    sends: sends(vec![499; 500]),
+                })
+                .collect(),
+        ),
+        ("pause-works", (0..MOST).map(pause).collect()),
+        (
+            "cancel-works",
+            (0..MOST)
+                .map(|n| Order::CancelWorks {
+                    works: jobs(among(n + 1, 200)),
+                })
+                .collect(),
+        ),
+    ];
+    for (name, orders) in floods {
+        let commands: Vec<_> = orders.into_iter().map(command).collect();
+        c.bench_function(&format!("flood/{name}/accept"), |b| {
+            b.iter(|| {
+                let mut planned = sim::Planned::default();
+                for command in &commands {
+                    let _ = black_box(engine.plan(&busy, command, &mut planned));
+                }
+            });
+        });
+        c.bench_function(&format!("flood/{name}/tick"), |b| {
+            b.iter_batched(
+                || busy.clone(),
+                |mut state| {
+                    engine.step(&mut state, &commands);
+                    state
+                },
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+}
+
 /// 보내기가 한도까지 걸린 판: 1천 칸, 진영 둘, 진영마다 긴 길의 보내기 500개(`max_sends`). 모두
 /// 멈추지 않고 옮긴다.
 fn mass_sends(c: &mut Criterion) {
@@ -245,6 +361,7 @@ criterion_group!(
     mass_recovery,
     mass_works,
     mass_sends,
+    floods,
     hash_and_snapshot
 );
 criterion_main!(benches);

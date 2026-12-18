@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 
 use crate::command::Death;
 use crate::economy;
-use crate::id::FactionId;
-use crate::state::State;
+use crate::id::{FactionId, ProvinceId};
+use crate::state::{Division, State};
 use crate::world::World;
 
 /// 진영이 시간이 다 되기 전에 진 까닭.
@@ -95,6 +95,14 @@ impl State {
             }
         }
         embattled
+    }
+
+    /// 이 칸에 적이 들어와 싸우고 있는가. 칸 하나만 볼 때 쓰는 [`State::embattled`]다.
+    pub fn is_embattled(&self, at: ProvinceId) -> bool {
+        let here = |d: &&Division| d.location == at && !d.retreating;
+        let owner = self.controller(at);
+        let mut here = self.divisions.iter().filter(here);
+        here.any(|d| Some(d.faction) != owner)
     }
 }
 

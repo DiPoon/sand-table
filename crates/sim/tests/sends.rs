@@ -246,6 +246,10 @@ fn the_server_checks_the_way_and_nothing_else() {
     let cancel = |sends| verdict(Order::CancelSends { sends });
     assert_eq!(cancel(vec![SendId(1)]), Err(Reject::UnknownSend));
     assert_eq!(cancel(vec![SendId(1); 501]), Err(Reject::Malformed));
+    // 번호는 오름차순이고 겹치지 않아야 한다. 그래야 걸린 것과 나란히 한 번만 훑는다.
+    for wrong in [vec![SendId(2), SendId(1)], vec![SendId(1), SendId(1)]] {
+        assert_eq!(cancel(wrong), Err(Reject::Malformed));
+    }
 }
 
 /// 걸어 둘 수 있는 수에 한도가 있다. 같은 틱에 먼저 접수한 것도 센다.

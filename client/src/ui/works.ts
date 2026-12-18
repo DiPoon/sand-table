@@ -111,7 +111,8 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   return { text: rate || S.work.starting, urgent: false };
 }
 
-export const ids = (job: Job) => job.works.map((w) => w.id);
+/** In ascending order: the server takes no others. */
+export const ids = (job: Job) => job.works.map((w) => w.id).sort((a, b) => a - b);
 
 /**
  * How a line of the list is getting on. `short` stands beside its name when there is no more to say:

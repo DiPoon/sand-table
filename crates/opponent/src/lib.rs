@@ -138,7 +138,8 @@ impl Opponent {
 /// 참모가 차례를 기다리게 한 것이다. 그 기억은 남지 않아서, 잇지 않으면 새 참모는 일부러 멈춘 일로 본다.
 fn resume_all(view: &View) -> Option<sim::Order> {
     let paused = view.faction.works.iter().filter(|w| w.paused);
-    let works: Vec<_> = paused.map(|w| w.id).collect();
+    let mut works: Vec<_> = paused.map(|w| w.id).collect();
+    works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
     (!works.is_empty()).then_some(sim::Order::PauseWorks {
         works,
         paused: false,

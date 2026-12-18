@@ -1,6 +1,6 @@
 //! 엔진: 검증(`validate`)과 한 틱 진행(`step`). tick.md §1의 두 진입점이다.
 
-use alloc::collections::{BTreeSet, VecDeque};
+use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -40,8 +40,8 @@ pub struct Planned {
     books: Option<FactionState>,
     /// 새로 건 보내기의 수.
     sends: usize,
-    /// 거둔 보내기.
-    cancelled: BTreeSet<SendId>,
+    /// 거두고 남은 보내기의 번호. 거둔 것이 없으면 지금 것이다.
+    live: Option<Vec<SendId>>,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -60,7 +60,8 @@ enum Accepted {
     /// 새 보내기.
     Send,
     /// 보내기를 거둔다.
-    CancelSends,
+    /// 거두고 남은 번호.
+    CancelSends(Vec<SendId>),
     /// 항복.
     Surrender,
 }
@@ -231,14 +232,18 @@ impl Engine {
         let faction = command.faction;
         still_playing(state, faction)?;
         if command.order.ships() {
-            self.check_send(state, command, planned)?;
+            let list = &state.sends[faction.index()].list;
             match &command.order {
                 Order::CancelSends { sends } => {
-                    let list = &state.sends[faction.index()].list;
-                    let live = list.iter().map(|s| s.id).filter(|id| sends.contains(id));
-                    planned.cancelled.extend(live);
+                    let all = || list.iter().map(|s| s.id).collect();
+                    let live = planned.live.get_or_insert_with(all);
+                    sends::cancel(&self.world, live, sends)?;
                 }
-                _ => planned.sends += 1,
+                order => {
+                    let live = planned.live.as_ref().map_or(list.len(), Vec::len);
+                    self.check_send(order, live + planned.sends)?;
+                    planned.sends += 1;
+                }
             }
             return Ok(());
         }
@@ -254,26 +259,14 @@ impl Engine {
         Ok(())
     }
 
-    /// 보내기의 명령이 맞는가. `planned`는 이 틱에 먼저 접수한 것이다.
-    fn check_send(
-        &self,
-        state: &State,
-        command: &Command,
-        planned: &Planned,
-    ) -> Result<(), RejectReason> {
-        let sends = &state.sends[command.faction.index()];
-        match &command.order {
-            Order::Send { path, amount } => {
-                sends::check(&self.world, path, *amount)?;
-                let live = sends.list.len() - planned.cancelled.len() + planned.sends;
-                let full = live >= self.world.rules.economy.max_sends;
-                (!full).then_some(()).ok_or(RejectReason::SendsFull)
-            }
-            Order::CancelSends { sends: cancelled } => {
-                sends::check_cancel(&self.world, sends, cancelled, &planned.cancelled)
-            }
-            _ => Err(RejectReason::Malformed),
-        }
+    /// 새 보내기의 명령이 맞는가. `live`는 이미 걸려 있는 수다.
+    fn check_send(&self, order: &Order, live: usize) -> Result<(), RejectReason> {
+        let Order::Send { path, amount } = order else {
+            return Err(RejectReason::Malformed);
+        };
+        sends::check(&self.world, path, *amount)?;
+        let full = live >= self.world.rules.economy.max_sends;
+        (!full).then_some(()).ok_or(RejectReason::SendsFull)
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -295,12 +288,16 @@ impl Engine {
                 let books = &state.factions[command.faction.index()];
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
-            Order::Send { .. } => self
-                .check_send(state, command, &Planned::default())
-                .map(|()| Accepted::Send),
-            Order::CancelSends { .. } => self
-                .check_send(state, command, &Planned::default())
-                .map(|()| Accepted::CancelSends),
+            order @ Order::Send { .. } => {
+                let live = state.sends[command.faction.index()].list.len();
+                self.check_send(order, live).map(|()| Accepted::Send)
+            }
+            Order::CancelSends { sends } => {
+                let list = &state.sends[command.faction.index()].list;
+                let mut live = list.iter().map(|s| s.id).collect();
+                sends::cancel(&self.world, &mut live, sends)?;
+                Ok(Accepted::CancelSends(live))
+            }
             order => corps::check(
                 &self.world,
                 state,
@@ -376,11 +373,10 @@ impl Engine {
                         sends::add(&mut state.sends[command.faction.index()], path, *amount);
                     }
                 }
-                Ok(Accepted::CancelSends) => {
-                    if let Order::CancelSends { sends } = &command.order {
-                        let list = &mut state.sends[command.faction.index()].list;
-                        list.retain(|s| !sends.contains(&s.id));
-                    }
+                Ok(Accepted::CancelSends(live)) => {
+                    let mut live = live.into_iter().peekable();
+                    let list = &mut state.sends[command.faction.index()].list;
+                    list.retain(|s| live.next_if_eq(&s.id).is_some());
                 }
                 Ok(Accepted::Surrender) => {
                     let cause = DefeatCause::Surrendered;

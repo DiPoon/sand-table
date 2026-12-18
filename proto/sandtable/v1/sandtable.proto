@@ -102,12 +102,14 @@ message Raise {
   uint32 count = 4;
 }
 
+// IDs go up, none of them twice. Those that are gone are skipped.
 message PauseWorks {
   repeated uint32 work_ids = 1;
   bool paused = 2;
 }
 
-// What was spent on a facility stays in it, what was spent on a division is lost.
+// What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
+// PauseWorks.
 message CancelWorks {
   repeated uint32 work_ids = 1;
 }
@@ -134,7 +136,8 @@ message Send {
   int64 amount = 2; // thousandths of a product
 }
 
-// What has moved already does not come back. IDs that are gone are skipped.
+// What has moved already does not come back. IDs go up, none of them twice; those that are gone are
+// skipped.
 message CancelSends {
   repeated uint32 send_ids = 1;
 }
