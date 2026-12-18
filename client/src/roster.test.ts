@@ -83,11 +83,17 @@ describe("doing", () => {
     expect(of({ org: 30, supply: 0 }).what).toBe("stranded");
     expect(of({ org: 30, path: [1], post: 1 })).toEqual({ what: "moving", direct: false });
     expect(of({ org: 10, path: [2], post: 2, halt: Halt.ORGANIZATION }).what).toBe("recovering"); // waits at the border
+    expect(of({ org: 30, path: [2], halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: true });
+    expect(of({ path: [2], post: 2, halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: false });
+    expect(of({ path: [2], halt: 99 as Halt }).what).toBe("holding"); // a reason of a later server: no march either
+    expect(of({ province: 2, path: [1], enteredFrom: 1, retreating: true, halt: Halt.OPPOSED }).what).toBe("retreating");
     expect(of({ province: 2, path: [1], enteredFrom: 1, retreating: true })).toEqual({ what: "retreating", direct: false });
     expect(of({ province: 2, enteredFrom: 1, post: 2, org: 30 })).toEqual({ what: "fighting", direct: false });
     const d = division(1);
     const store = makeStore([d]);
     store.provinces[0].inBattle = true;
+    expect(doing(store, d).what).toBe("fighting");
+    Object.assign(d, { path: [2], halt: Halt.OPPOSED });
     expect(doing(store, d).what).toBe("fighting");
   });
 
