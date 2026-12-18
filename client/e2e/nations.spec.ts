@@ -1,7 +1,7 @@
 // Fronts and destroys take only the nation that was clicked, on the map of
 // Europe (issue #46, piece B), while the match runs: Germany destroys Poland
 // and holds the border with France, the mainland of France is where its
-// factories are, a sweep of Turkey finds nothing enclosed, and a front of
+// factories are, a sweep of Turkey still finds nothing enclosed, and a front of
 // Turkey against France ends when France has no land beside Turkey left.
 // Screenshots go to test-results/screens.
 
@@ -185,7 +185,9 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     await shot(page, "8-after-reload");
   });
 
-  await test.step("a sweep of Turkey at the start finds no enclosed land", async () => {
+  // It found none by the old rule either: the land beside Turkey reaches capitals by way of North
+  // Africa. The rule itself is kept by the unit tests (objectives.rs, area.test.ts).
+  await test.step("a sweep of Turkey at the start finds no enclosed land by the new rule too", async () => {
     await turkey.keyboard.press("1");
     await turkey.keyboard.press("r");
     await focus(turkey, cells.anatolia);
