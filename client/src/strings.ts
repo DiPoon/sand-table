@@ -55,6 +55,11 @@ export const S = {
   lobbyWaiting: "호스트가 게임을 시작하기를 기다리는 중입니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
   start: "시작",
+  // For one who comes to a match of others that is over
+  lobbyOver: "끝난 판입니다.",
+  lobbyOverHost: "새 판을 열면 대기실에서 시작합니다.",
+  lobbyOverWaiting: "호스트가 새 판을 열면 대기실에서 함께 시작합니다.",
+  openNext: "새 판 열기",
   host: "호스트",
   you: "나",
 
@@ -120,6 +125,10 @@ export const S = {
     fold: "지도 보기",
     unfold: "결과 보기",
     newMatch: "새 판이 열렸습니다",
+    nextOpen: "호스트가 새 판을 열었습니다. 아래는 지난 판의 결과입니다.",
+    nextBegun: "새 판이 시작됐습니다. 아래는 지난 판의 결과입니다.",
+    toLobby: "닫고 대기실로",
+    toMatch: "닫고 새 판으로",
   },
 
   // What went by at the bottom of the map
@@ -358,6 +367,7 @@ export const S = {
     raiseHint: "허브가 있는 칸에서 만듭니다. 병력 100%, 조직력 0으로 나와 고른 군단에 들어갑니다",
     unitOption: (name: string, cost: string) => `${name} · ${cost}`,
     works: "진행 중",
+    raising: "만드는 중",
     // What the hint says while a tool is on
     build: (what: string, at: string, level: number, cost: string) => `${at}에 ${what} 레벨 ${level} · ${cost}`,
     buildMany: (what: string, sites: number, cost: string) => `${what} ${sites}칸 · ${cost}`,

@@ -15,6 +15,7 @@ import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput, letterOf } from "../input";
 import { fallsText } from "../outcome";
 import { PlanMemory } from "../memory";
+import { Played } from "../played";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { type ArmyCommand, independent, type Move, orderCommand, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
@@ -83,6 +84,7 @@ export class Game {
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
   private readonly result: ResultCard;
+  private readonly played = new Played(localStorage);
   private readonly confirm: Confirm;
   private readonly watch = new Watch();
   /** What happened since the last notice. */
@@ -253,8 +255,9 @@ export class Game {
     this.setMode("political");
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
-    this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
-    this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
+    const rematch = () => this.session.send({ case: "rematch", value: {} });
+    this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }), rematch);
+    this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
     this.banner = el("div", "banner", wrap, S.reconnecting);
@@ -1229,9 +1232,15 @@ export class Game {
   }
 
   private updateChrome() {
-    this.topbar.update(this.store, this.conn, this.surrender > 0);
-    this.lobby.update(this.store);
-    this.result.update(this.store);
+    const { status, matchKey, factionId } = this.store;
+    // One who takes over a nation that was beaten already has no part in that.
+    if (status?.phase === MatchPhase.RUNNING && this.store.joined && !status.defeats.some((d) => d.factionId === factionId)) {
+      this.played.mark(matchKey, factionId);
+    }
+    const mine = this.played.has(matchKey, factionId);
+    this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
+    this.result.update(this.store, mine);
+    this.lobby.update(this.store, mine, this.result.behind);
     this.banner.hidden = !this.lost;
   }
 

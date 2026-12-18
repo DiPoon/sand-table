@@ -875,6 +875,14 @@ button.danger {
   font-size: 26px;
   text-align: center;
 }
+.result .next-match {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel-2);
+  word-break: keep-all;
+}
 .result[data-verdict="won"] h2 {
   color: var(--accent);
 }
@@ -984,6 +992,11 @@ button.danger {
   color: var(--muted);
 }
 
+.lobby-over {
+  margin: 0;
+  font-weight: 600;
+}
+.lobby-over[hidden],
 .lobby-card button.primary[hidden] {
   display: none;
 }
@@ -1334,6 +1347,27 @@ canvas.drawing ~ .panel.listing {
   flex: none;
   font-size: 12px;
   color: var(--muted);
+}
+.roster-raising {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 5px;
+}
+.roster-raising[hidden] {
+  display: none;
+}
+.roster-raising li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+.roster-raising .job-status {
+  text-align: right;
+  word-break: keep-all;
 }
 .roster-kinds {
   display: flex;

@@ -113,7 +113,8 @@ export class TopBar {
     });
   }
 
-  update(store: Store, conn: ConnState, surrendered: boolean) {
+  /** `played`: the player took part in the match. */
+  update(store: Store, conn: ConnState, surrendered: boolean, played: boolean) {
     const st = store.static;
     const status = store.status;
     const mine = st?.faction(store.factionId);
@@ -131,7 +132,7 @@ export class TopBar {
     this.remaining.parentElement!.hidden = !limit && !ended;
     this.remaining.parentElement!.title = ended ? "" : S.remainingHint;
     this.remainingLabel.textContent = ended ? S.ended : S.remaining;
-    this.remaining.textContent = ended ? whyEnded(store) : span(limit - tick);
+    this.remaining.textContent = ended ? (played ? whyEnded(store) : "") : span(limit - tick);
     this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
     // The own faction's products, once joined.
