@@ -26,7 +26,52 @@ message StaffOrder {
     AssignDivisions assign_divisions = 12; // also goes to the server
     SetStance set_stance = 13;
     RecallDivision recall_division = 14;
+    SetProduction set_production = 15;
+    TakeWorks take_works = 16;
+    DroppedCommand dropped_command = 17; // from the line, not from the player
   }
+}
+
+// The lines of the production list: what is left of the products goes down them.
+enum ProductionKind {
+  PRODUCTION_KIND_UNSPECIFIED = 0;
+  PRODUCTION_KIND_FIGHTING = 1; // recovery of the divisions that fight
+  PRODUCTION_KIND_RESTING = 2; // recovery of the others
+  PRODUCTION_KIND_MANUAL = 3; // what the player ordered one by one
+  PRODUCTION_KIND_FRONT = 4; // divisions for the empty provinces of the fronts
+  PRODUCTION_KIND_RAILS = 5; // bring more past the railways that carry all they can: widen them, or lay a shortcut
+  PRODUCTION_KIND_STOCK = 6; // fill the hubs; the lines below wait for it
+  PRODUCTION_KIND_FACTORIES = 7;
+  PRODUCTION_KIND_RAISE = 8; // new divisions, without end unless per_corps is set
+  PRODUCTION_KIND_CONNECT = 9; // new railways to the hubs that no railway joins to the others
+}
+
+message ProductionLine {
+  ProductionKind kind = 1;
+  bool on = 2; // always true for the first three
+}
+
+// The whole list as the player wants it: each kind once, the first is served first.
+message ProductionList {
+  repeated ProductionLine lines = 1;
+  uint32 stock = 2; // how full the hubs are to be, in permille of what they can hold
+  uint32 raise_type = 3; // unit type of the line RAISE
+  uint32 per_corps = 4; // divisions the line RAISE gives each corps, 0 = no end
+  uint32 works = 5; // the most works of each line at once
+}
+
+message SetProduction {
+  ProductionList list = 1;
+}
+
+// A build or a raise of the staff that was not sent, or that the server refused.
+message DroppedCommand {
+  Command command = 1;
+}
+
+// Works of the list become the player's own, as if ordered one by one.
+message TakeWorks {
+  repeated uint32 work_ids = 1;
 }
 
 // Take back what was ordered to the division itself, with what was queued after it: it follows its
@@ -127,6 +172,48 @@ message StaffCommands {
 message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
   repeated DivisionPlan divisions = 2; // in the order of their IDs
+  ProductionPlan production = 3;
+}
+
+message ProductionPlan {
+  ProductionList list = 1;
+  repeated ProductionStanding standings = 2; // one for each line, in the same order
+  repeated AutoWork works = 3; // what the list ordered, by the IDs the server gave
+  repeated uint32 held = 4; // works the list paused until the hubs are full enough
+}
+
+message AutoWork {
+  uint32 id = 1;
+  ProductionKind line = 2;
+}
+
+// How far a line is.
+enum ProductionProgress {
+  PRODUCTION_PROGRESS_UNSPECIFIED = 0; // off, or not looked at yet
+  PRODUCTION_PROGRESS_MET = 1; // nothing left to do
+  PRODUCTION_PROGRESS_WORKING = 2;
+  PRODUCTION_PROGRESS_SAVING = 3; // its turn, and products gather for the next work
+  PRODUCTION_PROGRESS_WAITING = 4; // the lines above take all there is
+  PRODUCTION_PROGRESS_NO_HUB = 5; // no working hub is joined to where the corps is
+  PRODUCTION_PROGRESS_NO_CORPS = 6;
+  PRODUCTION_PROGRESS_NO_FRONT = 7; // no corps holds a front
+  PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
+  PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
+  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
+}
+
+message ProductionStanding {
+  ProductionProgress progress = 1;
+  bool unreached = 2; // below a line without end
+  // FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
+  // and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
+  int64 done = 3;
+  int64 goal = 4;
+  uint32 given_up = 5; // what the player cancelled and the line does not order again
+  uint32 starved = 6; // works that got nothing for a day, and make room for others
+  uint32 withdrawn = 7; // hubs the line took a division back from, as nothing reaches them; it looks again in a day
+  bool ahead = 8; // works of RAILS get their share before a line above, which waits for those railways
+  uint32 apart = 9; // CONNECT: hubs it cannot join, as no own land leads there or it is too far
 }
 
 message Border {

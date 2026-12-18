@@ -5,6 +5,7 @@ import {
   CommandStatus,
   type CommandResult,
   ErrorCode,
+  Facility,
   MatchPhase,
   RejectReason,
   ServerMessageSchema,
@@ -319,6 +320,47 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {}, commands: [march(1)] });
     expect(store.tick).toBe(6);
     expect(sent(ws)).toHaveLength(1);
+  });
+
+  it("leaves to the player what the player builds, until the staff has seen it", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
+    const rail = (level: number, ...route: number[]) => ({ cmd: { case: "buildRail" as const, value: { route, level } } });
+    session.command(build(3, 7).cmd);
+    session.command(rail(3, 1, 2).cmd);
+    delta(ws, 6n);
+    // The staff did not know yet. Its own would bring the goal of the player down to 1.
+    staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8), rail(1, 2, 1)] });
+    const levels = () => sent(ws).map(({ cmd }) => (cmd.case === "build" || cmd.case === "buildRail") && cmd.value.level);
+    expect(levels()).toEqual([3, 3, 1]);
+    // It is told, so that it does not take the player's work for its own.
+    const dropped = () => staff.asked.flatMap((r) => {
+      const order = r.order && fromBinary(StaffOrderSchema, r.order).order;
+      return order?.case === "droppedCommand" ? [order.value.command?.cmd.case] : [];
+    });
+    expect(dropped()).toEqual(["build", "buildRail"]);
+    staff.answer({});
+    staff.answer({});
+    // However long the server takes: until a view has it.
+    for (const tick of [7n, 8n, 9n]) {
+      delta(ws, tick);
+      staff.answer({ plan: {}, commands: [build(1, 7)] });
+      staff.answer({});
+    }
+    expect(levels()).toEqual([3, 3, 1]);
+    const [{ clientSeq }] = sent(ws);
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 11n } } });
+    delta(ws, 10n);
+    staff.answer({ plan: {}, commands: [build(1, 7)] });
+    staff.answer({});
+    delta(ws, 11n);
+    staff.answer({ plan: {}, commands: [build(2, 7)] });
+    expect(levels()).toEqual([3, 3, 1, 2]);
+    // What the server refuses is told as well.
+    const told = dropped().length;
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.INVALID_SITE } } });
+    expect(dropped()).toHaveLength(told + 1);
   });
 
   it("passes every order on as it was given", () => {

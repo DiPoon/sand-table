@@ -75,6 +75,8 @@ const OFFERED = "#8dff7a";
 const FACTORY = "#3d3a52";
 /** Work in progress on the economy map. */
 const BUILDING = "#ff9d1f";
+/** The same, ordered by the production list and not by the player. */
+const BY_LIST = "#18a7b5";
 const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae" };
 /** The edge of what hubs can supply. */
 const REACH = "#7b1fa2";
@@ -559,21 +561,24 @@ export class Renderer {
         c.setLineDash(dash);
         c.stroke();
       };
+      const color = w.paused ? "#c8c2b8" : building.byList(w) ? BY_LIST : BUILDING;
       line(1, INK, 5, [2, 7]);
-      line(1, w.paused ? "#c8c2b8" : BUILDING, 3, [2, 7]);
+      line(1, color, 3, [2, 7]);
       if (t > 0) {
         line(t, INK, 5, []);
-        line(t, w.paused ? "#c8c2b8" : BUILDING, 3, []);
+        line(t, color, 3, []);
       }
     }
     c.setLineDash([]);
-    // One dial for all works of a kind in a province, on its left.
-    const dials = new Map<number, Map<number, typeof works>>();
+    // One dial for all works of a kind in a province, on its left. Those of the player and those of the
+    // production list stand apart.
+    const dials = new Map<number, Map<string, typeof works>>();
     for (const w of works) {
       if (w.kind === WorkKind.RAIL) continue;
       let kinds = dials.get(w.province);
       if (!kinds) dials.set(w.province, (kinds = new Map()));
-      kinds.set(w.kind, [...(kinds.get(w.kind) ?? []), w]);
+      const key = `${w.kind}${building.byList(w) ? "+" : ""}`;
+      kinds.set(key, [...(kinds.get(key) ?? []), w]);
     }
     for (const [province, kinds] of dials) {
       const cell = geo.spacing[province] * cam.scale;
@@ -582,7 +587,9 @@ export class Renderer {
       const r = Math.max(4, Math.min(9, cell * 0.09));
       let x = s.x - cell * 0.5 + r + 4;
       const y = s.y - cell * 0.13;
-      for (const [kind, group] of kinds) {
+      for (const group of kinds.values()) {
+        const [{ kind }] = group;
+        const color = building.byList(group[0]) ? BY_LIST : BUILDING;
         const jobs = building.jobs(group);
         const sum = (f: (j: (typeof jobs)[number]) => number) => jobs.reduce((n, j) => n + f(j), 0);
         const t = sum((j) => j.total) > 0 ? sum((j) => j.done) / sum((j) => j.total) : 0;
@@ -592,13 +599,13 @@ export class Renderer {
         c.fill();
         c.beginPath();
         c.arc(x, y, r, 0, Math.PI * 2);
-        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : "#f3d9b4";
+        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : color === BY_LIST ? "#bfe6ea" : "#f3d9b4";
         c.fill();
         c.beginPath();
         c.moveTo(x, y);
         c.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * t);
         c.closePath();
-        c.fillStyle = BUILDING;
+        c.fillStyle = color;
         c.fill();
         c.beginPath();
         c.arc(x, y, r, 0, Math.PI * 2);

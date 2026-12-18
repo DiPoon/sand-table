@@ -6,7 +6,7 @@
 // test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { advance, clickCell, join, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8100", viewport: { width: 1280, height: 760 } });
@@ -81,8 +81,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     await expect(a.locator(".works")).toBeVisible();
     await expect(a.locator(".claim-name")).toHaveText([
-      "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설", "철도 건설", "생산 시설 건설",
+      "싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일", "전선 채우기", "허브 잇기", "막힌 철도 풀기", "재고 채우기", "생산 시설 짓기", "사단 창설",
     ]);
+    // The rear is under the list. The player moves the map out from under it.
+    await a.mouse.move(700, 560);
+    await a.mouse.down({ button: "middle" });
+    await a.mouse.move(700, 690, { steps: 4 });
+    await a.mouse.up({ button: "middle" });
+    await a.waitForFunction(() => window.sandtable.drawn);
     await tool(a, "생산 시설").click();
     await a.mouse.move(0, 0);
     await click(a, "c02");
@@ -203,11 +209,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     const names = () => a.locator(".claim-name").allTextContents();
     await job(a, "Gallowmere").getByRole("button", { name: "맨 앞에서" }).click();
     expect((await names())[0]).toBe("따로 앞세운 일");
-    await claim(a, "생산 시설 건설").getByRole("button", { name: "차례를 하나 위로" }).click();
+    await claim(a, "직접 시킨 일").getByRole("button", { name: "차례를 하나 위로" }).click();
     await advance(a);
     expect(await names()).toEqual([
-      "따로 앞세운 일", "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설", "생산 시설 건설", "철도 건설",
+      "따로 앞세운 일", "싸우는 사단의 회복", "직접 시킨 일", "나머지 사단의 회복", "전선 채우기", "허브 잇기", "막힌 철도 풀기", "재고 채우기", "생산 시설 짓기",
+      "사단 창설",
     ]);
+    // The server supplies in that order: what is ordered by hand before the divisions at rest.
+    expect((await a.evaluate(() => window.sandtable.store.order.map((c) => c.kind))).slice(1, 3)).toEqual([ClaimantKind.FIGHTING, ClaimantKind.RAISING]);
     expect((await works(a)).find((w) => w.kind === WorkKind.HUB)!.received).toBe(25);
     await a.evaluate(() => {
       const g = window.sandtable;
@@ -220,9 +229,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await shot(a, "4-order");
     await a.locator(".works .automatic").click();
     await advance(a);
-    expect(await names()).toEqual([
-      "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설 1", "철도 건설", "생산 시설 건설",
-    ]);
+    expect((await names()).slice(0, 3)).toEqual(["싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일"]);
+    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(1);
     await expect(a.locator(".works .automatic")).toBeHidden();
 
     // Several changes while the game stands still, each on top of the last.
@@ -254,7 +262,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.getByLabel("수", { exact: true }).selectOption("2");
     await a.getByRole("button", { name: "창설", exact: true }).click();
     await expect(a.locator(".panel .joblist li")).toHaveCount(2);
-    await expect(claim(a, "사단 창설").locator(".job")).toHaveCount(2);
+    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(2);
     await advance(a, 20);
     await shot(a, "3-raising");
     await job(a, "Armored").last().getByRole("button", { name: "그만 만듭니다" }).click();

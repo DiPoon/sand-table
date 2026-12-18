@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 use sim::{
     ArmyId, Command, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, UnitTypeId,
+    WorkId,
 };
 
 use crate::army::{Army, Ending, Stance, Wait};
@@ -20,11 +21,17 @@ use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
+use crate::production::{
+    Asked, AutoWork, Avoided, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
+    RefusedLink, RefusedRelief, Stage, Standing, Task as Job, TheirWork,
+};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
+/// 자동 생산 목록을 적기 전의 형식. 읽기만 한다. 목록은 처음 차례로, 모두 꺼 둔 채로 시작한다.
+const BEFORE_PRODUCTION: u32 = 3;
 /// 작전이 맡은 나라와 공장 레벨, 저절로 끝난 작전을 적기 전의 형식. 읽기만 한다.
 const BEFORE_NATIONS: u32 = 2;
 
@@ -52,6 +59,8 @@ impl Form {
 pub(crate) struct Saved {
     pub desk: Desk,
     pub decided: Option<Desk>,
+    /// 옛 형식에는 없다.
+    pub production: Option<Production>,
     pub postings: Vec<sim::Order>,
     pub sent: Vec<DivisionId>,
 }
@@ -60,6 +69,7 @@ pub(crate) fn save(
     map: &Map,
     desk: &Desk,
     decided: Option<&Desk>,
+    production: &Production,
     postings: &[sim::Order],
     sent: &[DivisionId],
 ) -> Vec<u8> {
@@ -75,6 +85,7 @@ pub(crate) fn save(
     if let Some(decided) = decided {
         write_desk(&mut e, decided);
     }
+    write_production(&mut e, production);
     write_all(&mut e, postings, |e, order| {
         let command = Command {
             faction: desk.faction,
@@ -94,7 +105,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         }
     }
     let format = d.u32()?;
-    if format != FORMAT && format != BEFORE_NATIONS {
+    if ![FORMAT, BEFORE_PRODUCTION, BEFORE_NATIONS].contains(&format) {
         return Err(DecodeError::UnknownFormat(format));
     }
     let others: Vec<_> = (0..map.factions)
@@ -117,6 +128,10 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         true => Some(read_desk(&mut d, map, faction, form)?),
         false => None,
     };
+    let production = match format == FORMAT {
+        true => Some(read_production(&mut d, map)?),
+        false => None,
+    };
     let postings = read_all(
         &mut d,
         Command::MIN_BYTES,
@@ -127,6 +142,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
     Ok(Saved {
         desk,
         decided,
+        production,
         postings,
         sent,
     })
@@ -596,6 +612,431 @@ fn read_mission(
     })
 }
 
+// ---- 자동 생산 목록 ----
+
+fn write_production(e: &mut Encoder, production: &Production) {
+    let Production {
+        list:
+            ProductionList {
+                lines,
+                stock,
+                raise,
+                per_corps,
+                works,
+            },
+        engaged,
+        seen,
+        judged,
+        last_work,
+        asked,
+        own,
+        avoided,
+        theirs,
+        held,
+        given_up,
+        joining,
+        refused,
+        relieving,
+        unrelieved,
+        steps,
+        released,
+        full,
+        standings,
+    } = production;
+    write_all(e, lines, |e, &(line, on)| {
+        write_line_of(e, line);
+        e.bool(on);
+    });
+    e.i64(*stock);
+    e.u16(raise.0);
+    e.u32(per_corps.unwrap_or(0)); // 0은 정할 수 없는 값이다
+    e.write_len(*works);
+    e.bool(*engaged);
+    write_tick(e, *seen);
+    write_tick(e, *judged);
+    e.u32(last_work.0);
+    write_all(e, asked, |e, Asked { line, task, tick }| {
+        write_line_of(e, *line);
+        write_job(e, task);
+        e.u64(*tick);
+    });
+    write_all(e, own, |e, work| {
+        let AutoWork {
+            id,
+            line,
+            task,
+            progress,
+            fed,
+            ahead,
+            withdrawn,
+        } = work;
+        e.u32(id.0);
+        write_line_of(e, *line);
+        write_job(e, task);
+        e.i64(*progress);
+        e.u64(*fed);
+        e.bool(ahead.is_some());
+        if let Some(line) = *ahead {
+            write_line_of(e, line);
+        }
+        write_tick(e, *withdrawn);
+    });
+    write_all(e, avoided, |e, Avoided { line, hub, since }| {
+        write_line_of(e, *line);
+        e.u32(hub.0);
+        e.u64(*since);
+    });
+    write_all(e, theirs, |e, work| {
+        let TheirWork {
+            id,
+            task,
+            progress,
+            from,
+            withdrawn,
+        } = work;
+        e.u32(id.0);
+        write_job(e, task);
+        e.i64(*progress);
+        e.bool(*withdrawn);
+        e.bool(from.is_some());
+        if let Some(line) = *from {
+            write_line_of(e, line);
+        }
+    });
+    write_all(e, held, |e, Held { id, stage }| {
+        e.u32(id.0);
+        let (kind, tick) = match *stage {
+            Stage::Pausing(tick) => (1, tick),
+            Stage::Paused => (2, 0),
+            Stage::Resuming(tick) => (3, tick),
+            Stage::Freed => (4, 0),
+        };
+        e.u8(kind);
+        e.u64(tick);
+    });
+    write_all(e, given_up, |e, what| match *what {
+        GivenUp::Factory(at) => {
+            e.u8(1);
+            e.u32(at.0);
+        }
+        GivenUp::Rail(line, a, b) => {
+            e.u8(2);
+            write_line_of(e, line);
+            e.u32(a.0);
+            e.u32(b.0);
+        }
+        GivenUp::Corps(line, corps) => {
+            e.u8(3);
+            write_line_of(e, line);
+            e.u32(corps.0);
+        }
+    });
+    write_all(e, joining, |e, ((a, b), (from, to))| {
+        for p in [a, b, from, to] {
+            e.u32(p.0);
+        }
+    });
+    write_all(e, refused, |e, RefusedLink { sides, edges }| {
+        write_all(e, &sides.0, |e, p| e.u32(p.0));
+        write_all(e, &sides.1, |e, p| e.u32(p.0));
+        write_all(e, edges, |e, (a, b)| {
+            e.u32(a.0);
+            e.u32(b.0);
+        });
+    });
+    write_all(e, relieving, |e, ((a, b), end)| {
+        for p in [a, b, end] {
+            e.u32(p.0);
+        }
+    });
+    write_all(e, unrelieved, |e, RefusedRelief { hubs, edges, jams }| {
+        write_all(e, hubs, |e, p| e.u32(p.0));
+        for edges in [edges, jams] {
+            write_all(e, edges, |e, (a, b)| {
+                e.u32(a.0);
+                e.u32(b.0);
+            });
+        }
+    });
+    e.u32(u32::try_from(*steps).unwrap_or(u32::MAX));
+    write_all(e, released, |e, (id, tick)| {
+        e.u32(id.0);
+        e.u64(*tick);
+    });
+    write_all(e, full, |e, FullRail { a, b, since }| {
+        e.u32(a.0);
+        e.u32(b.0);
+        e.u64(*since);
+    });
+    for standing in standings {
+        let Standing {
+            progress,
+            received,
+            done,
+            goal,
+            unreached,
+            starved,
+            withdrawn,
+            ahead,
+            apart,
+        } = standing;
+        e.u8(match progress {
+            Progress::Off => 0,
+            Progress::Met => 1,
+            Progress::Working => 2,
+            Progress::Saving => 3,
+            Progress::Waiting => 4,
+            Progress::NoHub => 5,
+            Progress::NoCorps => 6,
+            Progress::NoFront => 7,
+            Progress::Crowded => 8,
+            Progress::GivenUp => 9,
+            Progress::Barren => 10,
+        });
+        e.i64(*received);
+        e.i64(*done);
+        e.i64(*goal);
+        e.bool(*unreached);
+        for count in [*starved, *withdrawn] {
+            e.u32(u32::try_from(count).unwrap_or(u32::MAX));
+        }
+        e.bool(*ahead);
+        e.i64(*apart);
+    }
+}
+
+fn read_count(d: &mut Decoder<'_>) -> Result<usize> {
+    Ok(usize::try_from(d.u32()?).unwrap_or(usize::MAX))
+}
+
+fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
+    let wrong = DecodeError::Invalid("production of the staff memory");
+    let list = ProductionList {
+        lines: read_all(d, 2, |d| Ok((read_line_of(d)?, d.bool()?)))?,
+        stock: d.i64()?,
+        raise: UnitTypeId(d.u16()?),
+        per_corps: Some(d.u32()?).filter(|&n| n > 0),
+        works: usize::try_from(d.u32()?).unwrap_or(usize::MAX),
+    };
+    if !list.sound(map) {
+        return Err(wrong);
+    }
+    let production = Production {
+        list,
+        engaged: d.bool()?,
+        seen: read_tick(d)?,
+        judged: read_tick(d)?,
+        last_work: WorkId(d.u32()?),
+        asked: read_all(d, 10, |d| {
+            Ok(Asked {
+                line: read_line_of(d)?,
+                task: read_job(d, map)?,
+                tick: d.u64()?,
+            })
+        })?,
+        own: read_all(d, 32, |d| {
+            Ok(AutoWork {
+                id: WorkId(d.u32()?),
+                line: read_line_of(d)?,
+                task: read_job(d, map)?,
+                progress: d.i64()?,
+                fed: d.u64()?,
+                ahead: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
+                withdrawn: read_tick(d)?,
+            })
+        })?,
+        avoided: read_all(d, 13, |d| {
+            Ok(Avoided {
+                line: read_line_of(d)?,
+                hub: read_province(d, map)?,
+                since: d.u64()?,
+            })
+        })?,
+        theirs: read_all(d, 20, |d| {
+            Ok(TheirWork {
+                id: WorkId(d.u32()?),
+                task: read_job(d, map)?,
+                progress: d.i64()?,
+                withdrawn: d.bool()?,
+                from: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
+            })
+        })?,
+        held: read_all(d, 13, |d| {
+            let id = WorkId(d.u32()?);
+            let (kind, tick) = (d.u8()?, d.u64()?);
+            let stage = match kind {
+                1 => Stage::Pausing(tick),
+                2 => Stage::Paused,
+                3 => Stage::Resuming(tick),
+                4 => Stage::Freed,
+                _ => return Err(DecodeError::Invalid("held work")),
+            };
+            Ok(Held { id, stage })
+        })?,
+        given_up: read_all(d, 5, |d| {
+            Ok(match d.u8()? {
+                1 => GivenUp::Factory(read_province(d, map)?),
+                2 => GivenUp::Rail(
+                    read_line_of(d)?,
+                    read_province(d, map)?,
+                    read_province(d, map)?,
+                ),
+                3 => GivenUp::Corps(read_line_of(d)?, ArmyId(d.u32()?)),
+                _ => return Err(DecodeError::Invalid("cancelled work")),
+            })
+        })?,
+        joining: read_all(d, 16, |d| {
+            let edge = (read_province(d, map)?, read_province(d, map)?);
+            Ok((edge, (read_province(d, map)?, read_province(d, map)?)))
+        })?,
+        refused: read_all(d, 12, |d| {
+            Ok(RefusedLink {
+                sides: (
+                    read_all(d, 4, |d| read_province(d, map))?,
+                    read_all(d, 4, |d| read_province(d, map))?,
+                ),
+                edges: read_all(d, 8, |d| {
+                    Ok((read_province(d, map)?, read_province(d, map)?))
+                })?,
+            })
+        })?,
+        relieving: read_all(d, 12, |d| {
+            let edge = (read_province(d, map)?, read_province(d, map)?);
+            Ok((edge, read_province(d, map)?))
+        })?,
+        unrelieved: read_all(d, 12, |d| {
+            let edge = |d: &mut Decoder<'_>| Ok((read_province(d, map)?, read_province(d, map)?));
+            Ok(RefusedRelief {
+                hubs: read_all(d, 4, |d| read_province(d, map))?,
+                edges: read_all(d, 8, edge)?,
+                jams: read_all(d, 8, edge)?,
+            })
+        })?,
+        steps: read_count(d)?,
+        released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
+        full: read_all(d, 16, |d| {
+            Ok(FullRail {
+                a: read_province(d, map)?,
+                b: read_province(d, map)?,
+                since: d.u64()?,
+            })
+        })?,
+        standings: {
+            let mut standings = [Standing::default(); 9];
+            for standing in &mut standings {
+                *standing = Standing {
+                    progress: match d.u8()? {
+                        0 => Progress::Off,
+                        1 => Progress::Met,
+                        2 => Progress::Working,
+                        3 => Progress::Saving,
+                        4 => Progress::Waiting,
+                        5 => Progress::NoHub,
+                        6 => Progress::NoCorps,
+                        7 => Progress::NoFront,
+                        8 => Progress::Crowded,
+                        9 => Progress::GivenUp,
+                        10 => Progress::Barren,
+                        _ => return Err(DecodeError::Invalid("production line")),
+                    },
+                    received: d.i64()?,
+                    done: d.i64()?,
+                    goal: d.i64()?,
+                    unreached: d.bool()?,
+                    starved: read_count(d)?,
+                    withdrawn: read_count(d)?,
+                    ahead: d.bool()?,
+                    apart: d.i64()?,
+                };
+            }
+            standings
+        },
+    };
+    if !production.own.is_sorted_by(|a, b| a.id < b.id) {
+        return Err(wrong);
+    }
+    Ok(production)
+}
+
+fn write_tick(e: &mut Encoder, tick: Option<u64>) {
+    e.bool(tick.is_some());
+    e.u64(tick.unwrap_or(0));
+}
+
+fn read_tick(d: &mut Decoder<'_>) -> Result<Option<u64>> {
+    let some = d.bool()?;
+    let tick = d.u64()?;
+    Ok(some.then_some(tick))
+}
+
+/// 목록의 줄. 번호는 [`Line::STANDARD`]의 차례다.
+fn write_line_of(e: &mut Encoder, line: Line) {
+    e.u8(u8::try_from(line.index()).expect("줄은 아홉이다"));
+}
+
+fn read_line_of(d: &mut Decoder<'_>) -> Result<Line> {
+    let line = Line::STANDARD.get(usize::from(d.u8()?)).copied();
+    line.ok_or(DecodeError::Invalid("production line"))
+}
+
+fn write_job(e: &mut Encoder, job: &Job) {
+    match *job {
+        Job::Factory { at, level } => {
+            e.u8(1);
+            e.u32(at.0);
+            e.u8(level);
+        }
+        Job::Rail { a, b, level } => {
+            e.u8(2);
+            e.u32(a.0);
+            e.u32(b.0);
+            e.u8(level);
+        }
+        Job::Raise {
+            at,
+            unit_type,
+            corps,
+        } => {
+            e.u8(3);
+            e.u32(at.0);
+            e.u16(unit_type.0);
+            e.u32(corps.0);
+        }
+    }
+}
+
+fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
+    Ok(match d.u8()? {
+        1 => Job::Factory {
+            at: read_province(d, map)?,
+            level: d.u8()?,
+        },
+        2 => Job::Rail {
+            a: read_province(d, map)?,
+            b: read_province(d, map)?,
+            level: d.u8()?,
+        },
+        3 => Job::Raise {
+            at: read_province(d, map)?,
+            unit_type: {
+                let unit = UnitTypeId(d.u16()?);
+                if unit.index() >= map.unit_types.len() {
+                    return Err(DecodeError::Invalid("unit type of the staff memory"));
+                }
+                unit
+            },
+            corps: ArmyId(d.u32()?),
+        },
+        _ => return Err(DecodeError::Invalid("work of the staff memory")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -703,7 +1144,12 @@ mod tests {
     fn a_plan_keeps_its_nations_factories_and_what_ended() {
         let (map, mut desk) = desk(3);
         desk.armies[0].ended = Some((7, Ending::Destroy));
-        let saved = load(&map, desk.faction, &save(&map, &desk, None, &[], &[])).unwrap();
+        let saved = load(
+            &map,
+            desk.faction,
+            &save(&map, &desk, None, &Production::new(&map), &[], &[]),
+        )
+        .unwrap();
         assert_eq!(saved.desk, desk);
         assert_eq!(
             saved.desk.armies[0].queue[1].nations(),
@@ -721,7 +1167,7 @@ mod tests {
                 panic!("the second order is a front")
             };
             *kept = nations;
-            let bytes = save(&map, &bad, None, &[], &[]);
+            let bytes = save(&map, &bad, None, &Production::new(&map), &[], &[]);
             assert!(load(&map, desk.faction, &bytes).is_err());
         }
         let mut bad = desk.clone();
@@ -729,7 +1175,37 @@ mod tests {
             nation: us,
             area: Vec::new(),
         };
-        assert!(load(&map, desk.faction, &save(&map, &bad, None, &[], &[])).is_err());
+        assert!(
+            load(
+                &map,
+                desk.faction,
+                &save(&map, &bad, None, &Production::new(&map), &[], &[])
+            )
+            .is_err()
+        );
+    }
+
+    /// 자동 생산 목록을 적기 전의 저장은 처음 차례의 목록으로, 모두 꺼진 채로 읽는다. 계획은 그대로다.
+    #[test]
+    fn a_plan_from_before_the_list_is_read_with_the_list_switched_off() {
+        let (map, desk) = desk(3);
+        let mut e = Encoder::new();
+        MAGIC.iter().for_each(|&byte| e.u8(byte));
+        e.u32(BEFORE_PRODUCTION);
+        e.hash(&map.data_hash);
+        e.u8(desk.faction.get());
+        write_desk(&mut e, &desk);
+        e.bool(false); // 정한 것
+        e.write_len(0); // 소속을 바꾸는 명령
+        e.write_len(0); // 낸 사단
+        let bytes = e.into_bytes();
+        let saved = load(&map, desk.faction, &bytes).unwrap();
+        assert_eq!(saved.desk, desk);
+        assert_eq!(saved.production, None);
+        let staff = crate::Staff::load(map.clone(), desk.faction, &bytes).unwrap();
+        assert_eq!(*staff.production(), ProductionList::standard(&map));
+        let on = |&(line, on): &(Line, bool)| on && line.switchable();
+        assert!(!staff.production().lines.iter().any(on));
     }
 
     #[test]

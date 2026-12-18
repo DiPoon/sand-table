@@ -3,10 +3,12 @@
 //! 참모는 접속하는 쪽에서 돈다. 지도는 서버가 `Welcome`에 실어 준 정적 데이터에서 만들고, 화면과는
 //! `staff.proto`의 메시지로 말한다. 필드를 빠뜨리지 않는 방법은 [`crate::convert`]와 같다.
 
-use sim::{ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId};
+use sim::{
+    ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
+};
 use staff::{
-    Army, Division, Ending, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
-    UnitType, Wait,
+    Army, Division, Economy, Ending, Line, Map, Mission, Order, Place, ProductionList, Progress,
+    Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
 use crate::convert::{WireError, ids, order_message, provinces};
@@ -62,10 +64,23 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         if unit.max_strength <= 0 || unit.max_org <= 0 {
             return Err(WireError("unit type without strength"));
         }
+        if unit.raise_cost <= 0 || unit.raise_pace <= 0 {
+            return Err(WireError("unit type without a cost"));
+        }
         unit_types.push(UnitType {
             max_strength: unit.max_strength,
             max_org: unit.max_org,
+            defense: unit.defense,
+            raise_cost: unit.raise_cost,
+            raise_pace: unit.raise_pace,
         });
+    }
+    let economy = message
+        .economy
+        .as_ref()
+        .ok_or(WireError("static data without economy rules"))?;
+    if economy.factory_pace <= 0 || economy.rail_pace <= 0 {
+        return Err(WireError("building without a pace"));
     }
     let modes: Vec<_> = operations
         .thresholds
@@ -93,6 +108,17 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
                 .try_into()
                 .map_err(|_| WireError("thresholds of the stances"))?,
         },
+        economy: Economy {
+            factory_output: economy.factory_output.clone(),
+            hub_storage: economy.hub_storage.clone(),
+            hub_throughput: economy.hub_throughput.clone(),
+            rail_capacity: economy.rail_capacity.clone(),
+            factory_cost: economy.factory_cost.clone(),
+            factory_pace: economy.factory_pace,
+            hub_cost: economy.hub_cost.clone(),
+            rail_cost: economy.rail_cost.clone(),
+            rail_pace: economy.rail_pace,
+        },
     })
 }
 
@@ -117,6 +143,19 @@ pub fn fits(map: &Map, view: &view::View) -> bool {
                 && d.own.as_ref().is_none_or(|own| {
                     own.path.iter().all(known) && own.entered_from.as_ref().is_none_or(known)
                 })
+        })
+        && view.provinces.iter().all(|p| {
+            let zone = p.own.as_ref().and_then(|own| own.zone.as_ref());
+            zone.is_none_or(known)
+        })
+        && view.rails.iter().all(|r| known(&r.a) && known(&r.b))
+        && view.faction.works.iter().all(|w| {
+            let (a, b) = w.job.sites();
+            let raised = match &w.job {
+                sim::Job::Raise { unit_type, .. } => unit(unit_type),
+                _ => true,
+            };
+            known(&a) && b.as_ref().is_none_or(known) && raised
         })
 }
 
@@ -226,7 +265,85 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
                 pb::Stance::Aggressive => Stance::Aggressive,
             },
         },
+        Wire::SetProduction(pb::SetProduction { list }) => {
+            Order::SetProduction(production_from_message(list.as_ref()?)?)
+        }
+        Wire::TakeWorks(pb::TakeWorks { work_ids }) => Order::TakeWorks {
+            works: work_ids.iter().copied().map(WorkId).collect(),
+        },
+        Wire::DroppedCommand(pb::DroppedCommand { command }) => {
+            Order::Dropped(crate::convert::order_from_message(command.as_ref()?)?)
+        }
     })
+}
+
+/// 목록의 줄과 값. 줄이 하나씩 다 있는지는 참모가 본다.
+fn production_from_message(message: &pb::ProductionList) -> Option<ProductionList> {
+    let pb::ProductionList {
+        lines,
+        stock,
+        raise_type,
+        per_corps,
+        works,
+    } = message;
+    let line = |line: &pb::ProductionLine| {
+        use pb::ProductionKind as Wire;
+        let kind = match Wire::try_from(line.kind).ok()? {
+            Wire::Unspecified => return None,
+            Wire::Fighting => Line::Fighting,
+            Wire::Resting => Line::Resting,
+            Wire::Manual => Line::Manual,
+            Wire::Front => Line::Front,
+            Wire::Connect => Line::Connect,
+            Wire::Rails => Line::Rails,
+            Wire::Stock => Line::Stock,
+            Wire::Factories => Line::Factories,
+            Wire::Raise => Line::Raise,
+        };
+        Some((kind, line.on))
+    };
+    Some(ProductionList {
+        lines: lines.iter().map(line).collect::<Option<_>>()?,
+        stock: i64::from(*stock),
+        raise: UnitTypeId(u16::try_from(*raise_type).ok()?),
+        per_corps: Some(*per_corps).filter(|&n| n > 0),
+        works: usize::try_from(*works).ok()?,
+    })
+}
+
+fn line_message(line: Line) -> i32 {
+    i32::from(match line {
+        Line::Fighting => pb::ProductionKind::Fighting,
+        Line::Resting => pb::ProductionKind::Resting,
+        Line::Manual => pb::ProductionKind::Manual,
+        Line::Front => pb::ProductionKind::Front,
+        Line::Connect => pb::ProductionKind::Connect,
+        Line::Rails => pb::ProductionKind::Rails,
+        Line::Stock => pb::ProductionKind::Stock,
+        Line::Factories => pb::ProductionKind::Factories,
+        Line::Raise => pb::ProductionKind::Raise,
+    })
+}
+
+fn production_message(list: &ProductionList) -> pb::ProductionList {
+    let ProductionList {
+        lines,
+        stock,
+        raise,
+        per_corps,
+        works,
+    } = list;
+    let line = |&(line, on): &(Line, bool)| pb::ProductionLine {
+        kind: line_message(line),
+        on,
+    };
+    pb::ProductionList {
+        lines: lines.iter().map(line).collect(),
+        stock: u32::try_from(*stock).unwrap_or(0),
+        raise_type: u32::from(raise.0),
+        per_corps: per_corps.unwrap_or(0),
+        works: u32::try_from(*works).unwrap_or(0),
+    }
 }
 
 /// 참모의 명령을 와이어의 명령으로. [`order_from_message`]의 반대다.
@@ -314,6 +431,18 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 army_id: army.0,
                 stance: i32::from(stance_message(*stance)),
             }),
+            Order::SetProduction(list) => Wire::SetProduction(pb::SetProduction {
+                list: Some(production_message(list)),
+            }),
+            Order::TakeWorks { works } => Wire::TakeWorks(pb::TakeWorks {
+                work_ids: works.iter().map(|w| w.0).collect(),
+            }),
+            Order::Dropped(order) => Wire::DroppedCommand(pb::DroppedCommand {
+                command: Some(pb::Command {
+                    client_seq: 0,
+                    cmd: Some(order_message(order)),
+                }),
+            }),
         }),
     }
 }
@@ -370,6 +499,8 @@ pub fn refusal_message(refusal: Refusal) -> pb::RejectReason {
         Refusal::InvalidFormation => Wire::InvalidFormation,
         Refusal::StaleOrder => Wire::StaleOrder,
         Refusal::CorpsFull => Wire::CorpsFull,
+        // 화면은 이런 목록을 만들지 않는다.
+        Refusal::InvalidProduction => Wire::Malformed,
     }
 }
 
@@ -396,6 +527,59 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .iter()
             .map(|d| division_message(d, resting.binary_search(&d.id).is_ok()))
             .collect(),
+        production: Some(production_plan(staff)),
+    }
+}
+
+/// 자동 생산 목록과, 그것이 지금 어떤가.
+fn production_plan(staff: &Staff) -> pb::ProductionPlan {
+    let list = staff.production();
+    let standing = |&(line, _): &(Line, bool)| {
+        let Standing {
+            progress,
+            received: _, // 화면은 뷰의 일에서 센다
+            done,
+            goal,
+            unreached,
+            starved,
+            withdrawn,
+            ahead,
+            apart,
+        } = staff.standing(line);
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        pb::ProductionStanding {
+            progress: i32::from(match progress {
+                Progress::Off => pb::ProductionProgress::Unspecified,
+                Progress::Met => pb::ProductionProgress::Met,
+                Progress::Working => pb::ProductionProgress::Working,
+                Progress::Saving => pb::ProductionProgress::Saving,
+                Progress::Waiting => pb::ProductionProgress::Waiting,
+                Progress::NoHub => pb::ProductionProgress::NoHub,
+                Progress::NoCorps => pb::ProductionProgress::NoCorps,
+                Progress::NoFront => pb::ProductionProgress::NoFront,
+                Progress::Crowded => pb::ProductionProgress::Crowded,
+                Progress::GivenUp => pb::ProductionProgress::GivenUp,
+                Progress::Barren => pb::ProductionProgress::Barren,
+            }),
+            unreached,
+            done,
+            goal,
+            given_up: count(staff.given_up(line)),
+            starved: count(starved),
+            withdrawn: count(withdrawn),
+            ahead,
+            apart: u32::try_from(apart).unwrap_or(0),
+        }
+    };
+    let work = |work: &staff::AutoWork| pb::AutoWork {
+        id: work.id.0,
+        line: line_message(work.line),
+    };
+    pb::ProductionPlan {
+        list: Some(production_message(list)),
+        standings: list.lines.iter().map(standing).collect(),
+        works: staff.auto_works().iter().map(work).collect(),
+        held: staff.held_works().map(|id| id.0).collect(),
     }
 }
 

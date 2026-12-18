@@ -3,8 +3,10 @@
 // the staff answers it, and its marches go out, without waiting for the page however long the page
 // takes to draw. The page (net.ts) is told every message to show, with the plan that fits it.
 
-import { fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
+  ClientMessageSchema,
+  type Command,
   type CommandResult,
   CommandStatus,
   ErrorCode,
@@ -12,7 +14,7 @@ import {
   RejectReason,
   type ServerMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
+import { StaffCommandsSchema, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
 import {
   type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
@@ -93,10 +95,21 @@ export type Told =
 const EXPECTED = new Set([
   RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER,
   RejectReason.INVALID_ROUTE, // it came late and the division had walked on: the staff gives it again from where it is
+  // Works of the production list: the province or the hub was lost, the work was done or cancelled, or
+  // the player ordered the same or filled the list of works meanwhile. The staff looks again.
+  RejectReason.INVALID_SITE, RejectReason.NO_HUB, RejectReason.UNKNOWN_WORK, RejectReason.MAX_LEVEL, RejectReason.WORKS_FULL,
 ]);
 
 // Fatal errors after which joining again with the same Hello makes sense.
 const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
+
+/** The provinces and edges a command builds on. */
+function sites(cmd: Command["cmd"]): string[] {
+  if (cmd.case === "build") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
+  if (cmd.case !== "buildRail") return [];
+  const { route } = cmd.value;
+  return route.slice(1).map((b, i) => `rail:${Math.min(route[i], b)}:${Math.max(route[i], b)}`);
+}
 
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
@@ -167,7 +180,10 @@ export class Line implements LinePort {
   }
 
   send(message: Uint8Array<ArrayBuffer>, seq?: number) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(message);
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      if (seq) this.heed(message, seq);
+      this.ws.send(message);
+    }
     else if (seq) this.tell({ kind: "unsent", seq });
   }
 
@@ -187,6 +203,25 @@ export class Line implements LinePort {
       const plan = this.take(answer, key, posts && !refused ? seq : undefined);
       this.tell({ kind: "ordered", seq, refusal: refused ? (answer.refusal ?? 0) : undefined, posts, plan });
     });
+  }
+
+  /** Builds and raises of the staff whose results are still to come: the staff is told of those refused. */
+  private readonly works = new Map<number, Command["cmd"]>();
+  /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
+  private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
+
+  /** Remembers what the player builds, so that the production list does not order it as well, and lower. */
+  private heed(message: Uint8Array, seq: number) {
+    const { msg } = fromBinary(ClientMessageSchema, message);
+    const built = msg.case === "command" ? sites(msg.value.cmd) : [];
+    if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
+  }
+
+  /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
+  private drop(cmd: Command["cmd"]) {
+    const key = this.planKey;
+    const order = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order: { case: "droppedCommand", value: { command: { cmd } } } }));
+    this.staff.ask({ order }, (answer) => void this.take(answer, key));
   }
 
   /** Sends one command with the line's next number. Returns the number, or 0 if not sent. */
@@ -217,11 +252,14 @@ export class Line implements LinePort {
         if (cmd.case === "assignDivisions") {
           if (!this.command(cmd, posting)) this.held.push({ key, cmd });
         }
+        // The server would take the goal of the list for that of the player, who was first.
+        else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
         else if (cmd.case) {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
+          if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise") this.works.set(seq, cmd);
           this.quiet.set(seq, -1);
-          this.marches++;
+          if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
         }
       }
     }
@@ -336,8 +374,13 @@ export class Line implements LinePort {
       this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
+      this.works.clear();
+      this.byHand.clear();
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
+    if (msg.case === "snapshot" || msg.case === "delta") {
+      for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
+    }
     if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
     if (msg.case === "delta") {
       if (Number(msg.value.tick) !== this.fed + 1) {
@@ -363,7 +406,11 @@ export class Line implements LinePort {
       }
       if (msg.case === "delta") {
         const tick = Number(msg.value.tick);
-        for (const [seq, applied] of this.quiet) if (applied >= 0 && tick >= applied) this.quiet.delete(seq);
+        for (const [seq, applied] of this.quiet) {
+          if (applied < 0 || tick < applied) continue;
+          this.quiet.delete(seq);
+          this.works.delete(seq);
+        }
       }
       this.show(bytes, at, msg.case !== "matchStatus", plan, clock() - at);
       if (msg.case === "welcome") this.setState("open");
@@ -381,9 +428,15 @@ export class Line implements LinePort {
    * view and goes on from there: nothing the player has to know.
    */
   private result(r: CommandResult, bytes: Uint8Array, at: number) {
+    const built = this.byHand.get(r.clientSeq);
+    if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
+    else this.byHand.delete(r.clientSeq);
     if (!this.quiet.has(r.clientSeq)) return this.show(bytes, at);
     if (r.status === CommandStatus.ACCEPTED) return void this.quiet.set(r.clientSeq, Number(r.applyTick));
     this.quiet.delete(r.clientSeq);
+    const work = this.works.get(r.clientSeq);
+    this.works.delete(r.clientSeq);
+    if (work) this.drop(work);
     const why = RejectReason[r.reason] ?? String(r.reason);
     this.refused[why] = (this.refused[why] ?? 0) + 1;
     if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);

@@ -1,0 +1,325 @@
+//! 시킨 일을 뷰에서 따라간다: 무엇이 생겼고, 끝났고, 플레이어가 무엇에 손댔는가.
+//!
+//! 서버는 일을 누가 시켰는지 모른다. 그래서 시킨 것과 새로 생긴 일의 내용을 견줘 목록의 일을 알아본다.
+//! 플레이어가 멈추거나, 목표를 올리거나, 멈춰 둔 것을 다시 하게 한 일은 그때부터 플레이어의 것이다.
+
+use alloc::vec::Vec;
+
+use sim::{Build, Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
+use view::{RailView, View};
+
+use super::{AutoWork, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
+use crate::map::Map;
+
+pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
+    view.faction.works.iter().find(|w| w.id == id)
+}
+
+/// 플레이어가 "먼저"로 앞세운 일인가: 부류들보다 앞에 제자리가 있다.
+pub(super) fn put_first(view: &View, id: WorkId) -> bool {
+    let order = &view.faction.order;
+    let mut front = order.iter().take_while(|c| !c.is_class());
+    front.any(|&c| c == Claimant::Work(id))
+}
+
+pub(super) fn find_rail(view: &View, a: ProvinceId, b: ProvinceId) -> Option<&RailView> {
+    let index = view.rails.binary_search_by_key(&(a, b), |r| (r.a, r.b));
+    index.ok().map(|i| &view.rails[i])
+}
+
+impl Production {
+    /// `elapsed`는 지난 뷰와의 사이(틱)다.
+    pub(super) fn follow(
+        &mut self,
+        map: &Map,
+        faction: FactionId,
+        view: &View,
+        elapsed: u64,
+        out: &mut Vec<Order>,
+    ) {
+        self.meet(view);
+        self.track_holds(view);
+        let gone = Gone {
+            map,
+            faction,
+            view,
+            elapsed,
+        };
+        let (mut touched, mut given_up) = (Vec::new(), Vec::new());
+        let held = &self.held;
+        self.own.retain_mut(|own| {
+            let Some(work) = find_work(view, own.id) else {
+                if own.withdrawn.is_none() && gone.cancelled(own.task, own.progress) {
+                    given_up.push(GivenUp::of(own.task, own.line));
+                }
+                return false;
+            };
+            own.progress = progress(&work.job);
+            // 보지 못한 동안은 세지 않는다.
+            own.fed += elapsed.saturating_sub(1);
+            if work.received > 0 || work.paused {
+                own.fed = view.tick;
+            }
+            // 거두라고 시킨 것이 닿지 않았으면 하던 대로 한다.
+            own.withdrawn = own.withdrawn.filter(|&tick| view.tick < tick + LATE);
+            let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
+            let by_hand = !own.task.is(&work.job)
+                || (work.paused && hold.is_none())
+                || hold == Some(Stage::Freed);
+            if by_hand {
+                touched.push((own.id, own.line));
+            }
+            !by_hand
+        });
+        for &(id, _) in &touched {
+            self.release(id, view.tick, out);
+        }
+        let before = core::mem::take(&mut self.theirs);
+        for their in &before {
+            let cancelled = || !their.withdrawn && gone.cancelled(their.task, their.progress);
+            if find_work(view, their.id).is_none() && cancelled() {
+                given_up.extend(match their.from {
+                    Some(line) => Vec::from([GivenUp::of(their.task, line)]),
+                    None => self.would_replace(map, view, their.task),
+                });
+            }
+        }
+        for work in &view.faction.works {
+            if let Some(task) = Task::of(&work.job).filter(|_| self.auto(work.id).is_none()) {
+                let known = before.iter().find(|t| t.id == work.id);
+                let just = touched.iter().find(|t| t.0 == work.id);
+                self.theirs.push(TheirWork {
+                    id: work.id,
+                    task,
+                    progress: progress(&work.job),
+                    from: known.and_then(|t| t.from).or(just.map(|t| t.1)),
+                    withdrawn: known.is_some_and(|t| t.withdrawn),
+                });
+            }
+        }
+        for what in given_up {
+            // 허브 잇기의 변이면 그 길을 통째로 잇지 않는다.
+            if let GivenUp::Rail(Line::Connect, a, b) = what
+                && self.joining.iter().any(|(edge, _)| *edge == (a, b))
+            {
+                self.refuse(view, (a, b));
+                continue;
+            }
+            // 막힌 철도를 푸는 변이면 그 길이 더 나르려던 허브로는 더 나르지 않는다.
+            if let GivenUp::Rail(Line::Rails, a, b) = what
+                && self.refuse_relief(map, view, (a, b))
+            {
+                continue;
+            }
+            if !self.given_up.contains(&what) {
+                self.given_up.push(what);
+            }
+        }
+        // 거두라고 시킨 자리가 없어졌거나, 거부된 것이다.
+        let placed = |id| view.faction.order.contains(&Claimant::Work(id));
+        self.released
+            .retain(|&(id, tick)| placed(id) && view.tick < tick + LATE);
+    }
+
+    /// 플레이어가 취소한 제 일을, 켜 둔 줄이 똑같이 시킬 수 있으면 그 줄이 건너뛸 것.
+    fn would_replace(&self, map: &Map, view: &View, task: Task) -> Vec<GivenUp> {
+        let lines: &[Line] = match task {
+            Task::Factory { .. } => &[Line::Factories],
+            Task::Rail { a, b, .. } if find_rail(view, a, b).is_none_or(|r| r.level == 0) => {
+                &[Line::Connect, Line::Rails]
+            }
+            Task::Rail { .. } => &[Line::Rails],
+            Task::Raise { .. } => &[Line::Front, Line::Raise],
+        };
+        let same = |line: &&Line| match task {
+            Task::Raise { unit_type, .. } if **line == Line::Front => unit_type == map.garrison(),
+            Task::Raise { unit_type, .. } => unit_type == self.list.raise,
+            _ => true,
+        };
+        let on = lines.iter().filter(|&&line| self.list.on(line));
+        on.filter(same)
+            .map(|&line| GivenUp::of(task, line))
+            .collect()
+    }
+
+    /// 새로 생긴 일에서 시킨 것을 찾는다.
+    fn meet(&mut self, view: &View) {
+        for work in view.faction.works.iter().filter(|w| w.id > self.last_work) {
+            let asked = self.asked.iter().position(|a| a.task.is(&work.job));
+            if let Some(index) = asked {
+                let asked = self.asked.remove(index);
+                self.own.push(AutoWork {
+                    id: work.id,
+                    line: asked.line,
+                    task: asked.task,
+                    progress: 0,
+                    fed: view.tick,
+                    ahead: None,
+                    withdrawn: None,
+                });
+            }
+        }
+        let newest = view.faction.works.last().map(|w| w.id);
+        self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
+        self.asked.retain(|a| view.tick < a.tick + LATE);
+    }
+
+    /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.
+    fn track_holds(&mut self, view: &View) {
+        let late = |tick: u64| view.tick >= tick + LATE;
+        self.held.retain_mut(|held| {
+            let Some(work) = find_work(view, held.id) else {
+                return false;
+            };
+            match held.stage {
+                Stage::Pausing(_) if work.paused => held.stage = Stage::Paused,
+                Stage::Pausing(tick) => return !late(tick),
+                Stage::Paused if !work.paused => held.stage = Stage::Freed,
+                Stage::Resuming(_) if !work.paused => return false,
+                Stage::Resuming(tick) if late(tick) => held.stage = Stage::Paused,
+                // 플레이어가 다시 멈췄다. 이제 재고와 상관없이 멈춰 있다.
+                Stage::Freed if work.paused => return false,
+                Stage::Paused | Stage::Resuming(_) | Stage::Freed => {}
+            }
+            true
+        });
+    }
+
+    /// 플레이어의 조작: 이 일들을 플레이어의 것으로 한다. 멈춰 두었으면 다시 하게 한다.
+    pub(crate) fn take_over(&mut self, works: &[WorkId], out: &mut Vec<Order>) {
+        let tick = self.seen.unwrap_or(0);
+        for &id in works {
+            if let Some(index) = self.auto(id) {
+                // 다음 뷰가 오기 전에 취소해도 알아보게 바로 옮겨 적는다.
+                let own = self.own.remove(index);
+                self.theirs.push(TheirWork {
+                    id,
+                    task: own.task,
+                    progress: own.progress,
+                    from: Some(own.line),
+                    withdrawn: own.withdrawn.is_some(),
+                });
+                self.release(id, tick, out);
+            }
+            if let Some(held) = self.held.iter_mut().find(|h| h.id == id) {
+                held.stage = Stage::Freed;
+                out.push(Order::PauseWorks {
+                    works: Vec::from([id]),
+                    paused: false,
+                });
+            }
+        }
+    }
+
+    /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
+    /// 것으로 알아본다.
+    pub(crate) fn forget(&mut self, dropped: &Order) {
+        let jobs: Vec<Task> = match dropped {
+            &Order::Raise {
+                at,
+                unit_type,
+                army: Some(corps),
+                ..
+            } => Vec::from([Task::Raise {
+                at,
+                unit_type,
+                corps,
+            }]),
+            Order::Build {
+                facility: Build::Factory,
+                provinces,
+                level,
+            } => {
+                let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
+                provinces.iter().map(task).collect()
+            }
+            Order::BuildRail { route, level } => {
+                let task = |pair: &[ProvinceId]| Task::Rail {
+                    a: pair[0].min(pair[1]),
+                    b: pair[0].max(pair[1]),
+                    level: *level,
+                };
+                route.windows(2).map(task).collect()
+            }
+            _ => return,
+        };
+        for job in jobs {
+            if let Some(index) = self.asked.iter().position(|a| a.task == job) {
+                self.asked.remove(index);
+            }
+        }
+    }
+
+    /// 줄이 준 자리를 거둬, 직접 시킨 일의 자리에서 받게 한다.
+    pub(super) fn release(&mut self, id: WorkId, tick: u64, out: &mut Vec<Order>) {
+        self.released.push((id, tick));
+        out.push(Order::ResetPriority {
+            who: Some(Claimant::Work(id)),
+        });
+    }
+
+    /// 한도까지 찬 철도가 언제부터 차 있었는지 적는다. 우리가 양 끝을 쥔 것만 보인다.
+    pub(super) fn time_rails(&mut self, map: &Map, view: &View) {
+        let mut before = core::mem::take(&mut self.full).into_iter().peekable();
+        for rail in &view.rails {
+            let Some(flow) = rail.flow.filter(|_| rail.level > 0) else {
+                continue;
+            };
+            // 서버는 흐름을 정수로 옮기며 몇 단위를 내린다.
+            if flow.abs() < Map::at_level(&map.economy.rail_capacity, rail.level) - 50 {
+                continue;
+            }
+            let key = (rail.a, rail.b);
+            while before.next_if(|f| (f.a, f.b) < key).is_some() {}
+            let known = before.next_if(|f| (f.a, f.b) == key);
+            self.full.push(known.unwrap_or(FullRail {
+                a: rail.a,
+                b: rail.b,
+                since: view.tick,
+            }));
+        }
+    }
+
+    /// 목록이 멈춰 둔 일.
+    pub(crate) fn held(&self) -> impl Iterator<Item = &Held> {
+        self.held.iter().filter(|h| h.stage != Stage::Freed)
+    }
+}
+
+fn progress(job: &Job) -> i64 {
+    match *job {
+        Job::Raise { progress, .. } => progress,
+        _ => 0,
+    }
+}
+
+/// 뷰에서 없어진 일이 왜 없어졌는지 가리는 데 보는 것.
+struct Gone<'a> {
+    map: &'a Map,
+    faction: FactionId,
+    view: &'a View,
+    elapsed: u64,
+}
+
+impl Gone<'_> {
+    /// 플레이어가 취소한 것인가. 다 됐거나 땅을 잃은 것이면 아니다. `progress`는 마지막으로 본 창설의
+    /// 진행량이다.
+    fn cancelled(&self, task: Task, progress: i64) -> bool {
+        let province = |p: ProvinceId| &self.view.provinces[p.index()];
+        let ours = |p| province(p).controller == Some(self.faction);
+        match task {
+            Task::Factory { at, level } => ours(at) && province(at).factory < level,
+            Task::Rail { a, b, level } => {
+                let now = find_rail(self.view, a, b).map_or(0, |r| r.level);
+                ours(a) && ours(b) && now < level
+            }
+            Task::Raise { at, unit_type, .. } => {
+                // 그사이에 다 받을 수 있었으면 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든 간다.
+                let unit = self.map.unit_type(unit_type);
+                let ticks = i64::try_from(self.elapsed).unwrap_or(i64::MAX);
+                let most = unit.raise_pace.saturating_mul(ticks);
+                ours(at) && unit.raise_cost - progress > most
+            }
+        }
+    }
+}

@@ -24,7 +24,7 @@ use server::room::{ClientId, Event, Room, RoomConfig};
 use server::wire::server_message;
 use sim::testkit::reference::REGENERATE;
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
-use staff::{Army, Map, Order, Stance, Task};
+use staff::{Army, Line, Map, Order, ProductionList, Stance, Task};
 use staff_client::{Error, Session};
 use tokio::sync::{mpsc, oneshot};
 
@@ -221,6 +221,14 @@ fn script(tick: u64, side: usize, map: &Map, room: &Room) -> Vec<Order> {
             divisions: vec![DivisionId(3)],
             to: Membership::New,
         }],
+        // 자동 생산 목록을 켠다. 싸움이 재고를 다 쓰기 전이다.
+        (0, 2) => {
+            let mut list = ProductionList::standard(map);
+            for (line, on) in &mut list.lines {
+                *on |= *line != Line::Stock;
+            }
+            vec![Order::SetProduction(list)]
+        }
         // 없는 조직에 내린 명령은 거부된다.
         (0, 46) => vec![Order::Stop { army: ArmyId(99) }],
         (0, 90) => vec![Order::MoveArmy {
@@ -311,7 +319,7 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
     room.shutdown().unwrap();
 
     let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
-    let mut kinds = [0; 3];
+    let mut kinds = [0; 4];
     for record in log.records {
         let Record::Commands { commands, .. } = record else {
             continue;
@@ -321,12 +329,14 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
                 sim::Order::March { .. } => kinds[0] += 1,
                 sim::Order::Halt { .. } => kinds[1] += 1,
                 sim::Order::Assign { .. } => kinds[2] += 1,
+                order if order.plans_works() => kinds[3] += 1,
                 other => panic!("not a basic order: {other:?}"),
             }
         }
     }
     assert!(kinds[0] > 20 && kinds[1] > 0, "{kinds:?}");
     assert_eq!(kinds[2], 1);
+    assert!(kinds[3] > 1, "the list ordered something: {kinds:?}");
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let replayed = verify_dir(world, dir.path()).unwrap();

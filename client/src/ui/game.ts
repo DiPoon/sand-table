@@ -18,7 +18,9 @@ import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
+import {
+  type Army, type Change, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
+} from "../store";
 import { missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
@@ -233,6 +235,8 @@ export class Game {
     this.works = new WorksPanel(wrap, {
       tool: (tool) => this.setBuildTool(tool),
       send: (cmds) => this.sendWorks(cmds),
+      list: (list) => this.sendList(list),
+      first: (job) => this.putFirst(job),
       cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
     });
@@ -478,6 +482,21 @@ export class Game {
     this.updatePanel();
     this.updateArmies();
     this.showPreview();
+  }
+
+  /** Gives the staff the list of what the products left over go to. */
+  private sendList(list: ProductionList) {
+    const seq = this.session.order({ case: "setProduction", value: { list } });
+    if (!seq) this.unsent();
+    else this.store.building.listSent(seq, list);
+    this.updateWorks();
+  }
+
+  /** Puts a job before everything else. What the list ordered is the player's own from then on. */
+  private putFirst(job: Job) {
+    const auto = job.works.filter((w) => this.store.building.byList(w)).map((w) => w.id);
+    if (auto.length && !this.session.order({ case: "takeWorks", value: { workIds: auto } })) return this.unsent();
+    this.sendWorks(this.store.building.first(ids(job).map((id) => ({ kind: ClaimantKind.WORK, id }))));
   }
 
   /** Supplies divisions or armies before everything else, or in their automatic place again. */

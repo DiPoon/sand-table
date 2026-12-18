@@ -1032,6 +1032,84 @@ button.danger {
   padding: 1px 5px;
   font-size: 10px;
 }
+.claims.pins:not(:empty) {
+  margin-bottom: 3px;
+}
+.claim.line.off .claim-name,
+.claim.line.off .line-status {
+  color: var(--muted);
+}
+.claim.line.unreached {
+  opacity: 0.5;
+}
+.claim .grip {
+  cursor: grab;
+  color: var(--muted);
+  touch-action: none;
+  user-select: none;
+}
+.claim .switch {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.claim.dragged {
+  position: relative;
+  z-index: 1;
+  opacity: 0.85;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.claim.drop-before {
+  box-shadow: 0 -3px 0 -1px var(--accent);
+}
+.claim.drop-after {
+  box-shadow: 0 3px 0 -1px var(--accent);
+}
+.line-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 0 1px 33px;
+}
+.line-status {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.line-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 0 2px 33px;
+}
+.line-settings:empty {
+  display: none;
+}
+.line-settings label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.line-settings select {
+  padding: 1px 2px;
+  font-size: 12px;
+}
+.works .line-works {
+  margin-left: auto;
+  white-space: nowrap;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+}
+.by-list {
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #10343a;
+  background: #8fd9e2;
+  border-radius: 3px;
+}
 .jobs:not(:empty) {
   margin: 4px 0 2px;
 }
@@ -1062,6 +1140,9 @@ button.danger {
 }
 .job .meter-fill {
   background: #ff9d1f;
+}
+.job.auto .meter-fill {
+  background: #18a7b5;
 }
 .job-status {
   color: var(--muted);
@@ -1403,6 +1484,14 @@ canvas.drawing ~ .panel.listing {
   border: 2px solid #3d3a52;
   border-radius: 50%;
   background: conic-gradient(#ff9d1f 35%, #f3d9b4 35%);
+}
+.legend .economy-bylist::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #3d3a52;
+  border-radius: 50%;
+  background: conic-gradient(#18a7b5 35%, #bfe6ea 35%);
 }
 .legend .economy-halted::before {
   content: "";

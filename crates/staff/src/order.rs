@@ -2,10 +2,11 @@
 
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, Membership, ProvinceId};
+use sim::{ArmyId, DivisionId, Membership, ProvinceId, WorkId};
 
 use crate::army::Stance;
 use crate::objectives::Task;
+use crate::production::ProductionList;
 
 /// 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
 pub const MAX_WAYPOINTS: usize = 8;
@@ -121,6 +122,15 @@ pub enum Order {
         /// 성향.
         stance: Stance,
     },
+    /// 자동 생산 목록을 통째로 바꾼다. 다음 뷰부터 그대로 시킨다.
+    SetProduction(ProductionList),
+    /// 목록이 시킨 일을 직접 시킨 일로 한다. 목록의 일이 아니거나 이미 끝난 것은 건너뛴다.
+    TakeWorks {
+        /// 일의 번호.
+        works: Vec<WorkId>,
+    },
+    /// 참모가 낸 짓기나 만들기를 보내지 않았거나 서버가 거부했다. 플레이어가 아니라 부르는 쪽이 알린다.
+    Dropped(sim::Order),
 }
 
 /// 계획을 고치지 못한 까닭. 계획은 그대로다.
@@ -152,4 +162,6 @@ pub enum Refusal {
     StaleOrder,
     /// 군단이 이미 [`crate::Army::MAX_CORPS`]개다.
     CorpsFull,
+    /// 목록에 빠지거나 겹친 줄이 있거나 값이 한도를 벗어났다.
+    InvalidProduction,
 }

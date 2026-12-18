@@ -37,6 +37,24 @@ describe("what is news", () => {
     expect(watch.observe(store)).toEqual([]);
   });
 
+  it("is nothing of what the production list builds and raises", () => {
+    const store = makeStore(500);
+    const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, shortage: 0, ...more });
+    store.works = [
+      work(1, {}), work(2, { kind: WorkKind.RAIL, province: 0, other: 1 }),
+      work(3, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }), work(4, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }),
+    ];
+    store.production.works = new Map([[1, 6], [2, 5], [3, 8], [4, 8]]);
+    const watch = new Watch();
+    watch.observe(store);
+    store.works = store.works.filter((w) => w.id === 4);
+    store.provinces = store.provinces.map((p, i) => ({ ...p, factory: i === 1 ? 1 : p.factory }));
+    store.rails = [{ a: 0, b: 1, level: 1, flow: 0, work: 0 }, { a: 1, b: 2, level: 1 }];
+    const raised = (id: number) => ({ ...division(id), province: 5, type: 0, army: 4 }) as Division;
+    store.divisions = [division(1), raised(5), raised(6)]; // one of them is the list's, the other the player's
+    expect(watch.observe(store)).toEqual([{ kind: "raised", name: "6th", province: 5 }]);
+  });
+
   it("is a new division, a level more, and nothing of the first view", () => {
     const store = makeStore(500);
     const watch = new Watch();

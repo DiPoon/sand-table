@@ -163,14 +163,15 @@ describe("the store takes every field of", () => {
     expect(unnoticed(DeltaSchema, take)).toEqual([]);
   });
 
-  it("the plan of the staff, with its armies and divisions", () => {
+  it("the plan of the staff, with its armies, divisions and production", () => {
     const plan = filled(StaffPlanSchema) as unknown as StaffPlan;
     const ids = (list: { id: number }[]) => list.map(({ id }) => ({ id, own: true }));
     const view = create(SnapshotSchema, { tick: 1n, armies: ids(plan.armies.map((a) => ({ id: a.id }))), divisions: ids(plan.divisions) });
     const take = (m: StaffPlan) => {
       const store = new Store();
       store.snapshot(view, m);
-      return [store.armies, store.divisions];
+      const { list, standings, works, held } = store.production;
+      return [store.armies, store.divisions, list, standings, [...works], [...held]];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });

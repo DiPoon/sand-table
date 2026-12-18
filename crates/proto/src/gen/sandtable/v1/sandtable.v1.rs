@@ -1246,14 +1246,14 @@ impl ErrorCode {
     }
 }
 /// One change of the plan.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
 pub mod staff_order {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Order {
         #[prost(message, tag="1")]
         MoveDivision(super::MoveDivision),
@@ -1284,7 +1284,57 @@ pub mod staff_order {
         SetStance(super::SetStance),
         #[prost(message, tag="14")]
         RecallDivision(super::RecallDivision),
+        #[prost(message, tag="15")]
+        SetProduction(super::SetProduction),
+        #[prost(message, tag="16")]
+        TakeWorks(super::TakeWorks),
+        /// from the line, not from the player
+        #[prost(message, tag="17")]
+        DroppedCommand(super::DroppedCommand),
     }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProductionLine {
+    #[prost(enumeration="ProductionKind", tag="1")]
+    pub kind: i32,
+    /// always true for the first three
+    #[prost(bool, tag="2")]
+    pub on: bool,
+}
+/// The whole list as the player wants it: each kind once, the first is served first.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProductionList {
+    #[prost(message, repeated, tag="1")]
+    pub lines: ::prost::alloc::vec::Vec<ProductionLine>,
+    /// how full the hubs are to be, in permille of what they can hold
+    #[prost(uint32, tag="2")]
+    pub stock: u32,
+    /// unit type of the line RAISE
+    #[prost(uint32, tag="3")]
+    pub raise_type: u32,
+    /// divisions the line RAISE gives each corps, 0 = no end
+    #[prost(uint32, tag="4")]
+    pub per_corps: u32,
+    /// the most works of each line at once
+    #[prost(uint32, tag="5")]
+    pub works: u32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetProduction {
+    #[prost(message, optional, tag="1")]
+    pub list: ::core::option::Option<ProductionList>,
+}
+/// A build or a raise of the staff that was not sent, or that the server refused.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DroppedCommand {
+    #[prost(message, optional, tag="1")]
+    pub command: ::core::option::Option<Command>,
+}
+/// Works of the list become the player's own, as if ordered one by one.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TakeWorks {
+    #[prost(uint32, repeated, tag="1")]
+    pub work_ids: ::prost::alloc::vec::Vec<u32>,
 }
 /// Take back what was ordered to the division itself, with what was queued after it: it follows its
 /// corps again. One that fights in enemy land pulls out, unless the operation of its corps is to take
@@ -1415,6 +1465,58 @@ pub struct StaffPlan {
     /// in the order of their IDs
     #[prost(message, repeated, tag="2")]
     pub divisions: ::prost::alloc::vec::Vec<DivisionPlan>,
+    #[prost(message, optional, tag="3")]
+    pub production: ::core::option::Option<ProductionPlan>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProductionPlan {
+    #[prost(message, optional, tag="1")]
+    pub list: ::core::option::Option<ProductionList>,
+    /// one for each line, in the same order
+    #[prost(message, repeated, tag="2")]
+    pub standings: ::prost::alloc::vec::Vec<ProductionStanding>,
+    /// what the list ordered, by the IDs the server gave
+    #[prost(message, repeated, tag="3")]
+    pub works: ::prost::alloc::vec::Vec<AutoWork>,
+    /// works the list paused until the hubs are full enough
+    #[prost(uint32, repeated, tag="4")]
+    pub held: ::prost::alloc::vec::Vec<u32>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AutoWork {
+    #[prost(uint32, tag="1")]
+    pub id: u32,
+    #[prost(enumeration="ProductionKind", tag="2")]
+    pub line: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProductionStanding {
+    #[prost(enumeration="ProductionProgress", tag="1")]
+    pub progress: i32,
+    /// below a line without end
+    #[prost(bool, tag="2")]
+    pub unreached: bool,
+    /// FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
+    /// and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
+    #[prost(int64, tag="3")]
+    pub done: i64,
+    #[prost(int64, tag="4")]
+    pub goal: i64,
+    /// what the player cancelled and the line does not order again
+    #[prost(uint32, tag="5")]
+    pub given_up: u32,
+    /// works that got nothing for a day, and make room for others
+    #[prost(uint32, tag="6")]
+    pub starved: u32,
+    /// hubs the line took a division back from, as nothing reaches them; it looks again in a day
+    #[prost(uint32, tag="7")]
+    pub withdrawn: u32,
+    /// works of RAILS get their share before a line above, which waits for those railways
+    #[prost(bool, tag="8")]
+    pub ahead: bool,
+    /// CONNECT: hubs it cannot join, as no own land leads there or it is too far
+    #[prost(uint32, tag="9")]
+    pub apart: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Border {
@@ -1512,6 +1614,65 @@ pub struct DivisionPlan {
     #[prost(bool, tag="5")]
     pub resting: bool,
 }
+/// The lines of the production list: what is left of the products goes down them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProductionKind {
+    Unspecified = 0,
+    /// recovery of the divisions that fight
+    Fighting = 1,
+    /// recovery of the others
+    Resting = 2,
+    /// what the player ordered one by one
+    Manual = 3,
+    /// divisions for the empty provinces of the fronts
+    Front = 4,
+    /// bring more past the railways that carry all they can: widen them, or lay a shortcut
+    Rails = 5,
+    /// fill the hubs; the lines below wait for it
+    Stock = 6,
+    Factories = 7,
+    /// new divisions, without end unless per_corps is set
+    Raise = 8,
+    /// new railways to the hubs that no railway joins to the others
+    Connect = 9,
+}
+impl ProductionKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PRODUCTION_KIND_UNSPECIFIED",
+            Self::Fighting => "PRODUCTION_KIND_FIGHTING",
+            Self::Resting => "PRODUCTION_KIND_RESTING",
+            Self::Manual => "PRODUCTION_KIND_MANUAL",
+            Self::Front => "PRODUCTION_KIND_FRONT",
+            Self::Rails => "PRODUCTION_KIND_RAILS",
+            Self::Stock => "PRODUCTION_KIND_STOCK",
+            Self::Factories => "PRODUCTION_KIND_FACTORIES",
+            Self::Raise => "PRODUCTION_KIND_RAISE",
+            Self::Connect => "PRODUCTION_KIND_CONNECT",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PRODUCTION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PRODUCTION_KIND_FIGHTING" => Some(Self::Fighting),
+            "PRODUCTION_KIND_RESTING" => Some(Self::Resting),
+            "PRODUCTION_KIND_MANUAL" => Some(Self::Manual),
+            "PRODUCTION_KIND_FRONT" => Some(Self::Front),
+            "PRODUCTION_KIND_RAILS" => Some(Self::Rails),
+            "PRODUCTION_KIND_STOCK" => Some(Self::Stock),
+            "PRODUCTION_KIND_FACTORIES" => Some(Self::Factories),
+            "PRODUCTION_KIND_RAISE" => Some(Self::Raise),
+            "PRODUCTION_KIND_CONNECT" => Some(Self::Connect),
+            _ => None,
+        }
+    }
+}
 /// Player input. Front and destroy take one clicked province.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1574,6 +1735,69 @@ impl Stance {
             "STANCE_CAUTIOUS" => Some(Self::Cautious),
             "STANCE_BALANCED" => Some(Self::Balanced),
             "STANCE_AGGRESSIVE" => Some(Self::Aggressive),
+            _ => None,
+        }
+    }
+}
+/// How far a line is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProductionProgress {
+    /// off, or not looked at yet
+    Unspecified = 0,
+    /// nothing left to do
+    Met = 1,
+    Working = 2,
+    /// its turn, and products gather for the next work
+    Saving = 3,
+    /// the lines above take all there is
+    Waiting = 4,
+    /// no working hub is joined to where the corps is
+    NoHub = 5,
+    NoCorps = 6,
+    /// no corps holds a front
+    NoFront = 7,
+    /// too many works at once
+    Crowded = 8,
+    /// all that is left is what the player cancelled
+    GivenUp = 9,
+    /// there are railways to lay, and no products reach them
+    Barren = 10,
+}
+impl ProductionProgress {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PRODUCTION_PROGRESS_UNSPECIFIED",
+            Self::Met => "PRODUCTION_PROGRESS_MET",
+            Self::Working => "PRODUCTION_PROGRESS_WORKING",
+            Self::Saving => "PRODUCTION_PROGRESS_SAVING",
+            Self::Waiting => "PRODUCTION_PROGRESS_WAITING",
+            Self::NoHub => "PRODUCTION_PROGRESS_NO_HUB",
+            Self::NoCorps => "PRODUCTION_PROGRESS_NO_CORPS",
+            Self::NoFront => "PRODUCTION_PROGRESS_NO_FRONT",
+            Self::Crowded => "PRODUCTION_PROGRESS_CROWDED",
+            Self::GivenUp => "PRODUCTION_PROGRESS_GIVEN_UP",
+            Self::Barren => "PRODUCTION_PROGRESS_BARREN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PRODUCTION_PROGRESS_UNSPECIFIED" => Some(Self::Unspecified),
+            "PRODUCTION_PROGRESS_MET" => Some(Self::Met),
+            "PRODUCTION_PROGRESS_WORKING" => Some(Self::Working),
+            "PRODUCTION_PROGRESS_SAVING" => Some(Self::Saving),
+            "PRODUCTION_PROGRESS_WAITING" => Some(Self::Waiting),
+            "PRODUCTION_PROGRESS_NO_HUB" => Some(Self::NoHub),
+            "PRODUCTION_PROGRESS_NO_CORPS" => Some(Self::NoCorps),
+            "PRODUCTION_PROGRESS_NO_FRONT" => Some(Self::NoFront),
+            "PRODUCTION_PROGRESS_CROWDED" => Some(Self::Crowded),
+            "PRODUCTION_PROGRESS_GIVEN_UP" => Some(Self::GivenUp),
+            "PRODUCTION_PROGRESS_BARREN" => Some(Self::Barren),
             _ => None,
         }
     }
