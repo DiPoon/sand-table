@@ -10,7 +10,8 @@ import { defineConfig } from "@playwright/test";
 // fight inside the province they attack, and the lifeline map on 8099 for corps, on 8100 for building
 // and on 8101 for what the player holds down while the match runs, and the symmetric map on 8102
 // for a whole match, 8103 for what the game tells the player and 8106 for the staff, and the sample
-// map on 8104 for a division that is cut off), so run `make build` first. Set SANDTABLE_URL to
+// map on 8104 for a division that is cut off, and Europe on 8107 for the nations an operation takes),
+// so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 /** A whole match in half a minute: the last speed ticks fifty times a second. */
@@ -36,7 +37,8 @@ export default defineConfig({
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
-  // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts).
+  // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts),
+  // and Europe on 8107 (nations.spec.ts).
   webServer: external
     ? undefined
     : [
@@ -55,6 +57,7 @@ export default defineConfig({
         ["duel", 8103, FAST],
         ["duel", 8106, FAST],
         ["sample", 8104],
+        ["europe", 8107, FAST],
       ].map(([scenario, port, speeds]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
