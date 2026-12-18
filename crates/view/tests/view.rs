@@ -306,6 +306,38 @@ fn only_the_owner_sees_who_waits_and_where_an_attacker_came_from() {
     assert_eq!((seen.province, seen.own), (ProvinceId(2), None));
 }
 
+/// 지키던 쪽이 물러나고 공격하던 둘이 남은 틱에도, 그 둘에게 교전 중인 칸으로 보인다.
+#[test]
+fn a_province_taken_with_another_enemy_inside_is_in_battle() {
+    let mut world = grid(3, 1, 3, 0);
+    for (faction, at) in [(1, 1), (0, 0), (2, 2)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let march = [(ids[0], 2), (ids[2], 3)].map(|(faction, id)| {
+        let to = ProvinceId(1);
+        let order = sim::testkit::order_to(engine.world(), &state, DivisionId(id), to);
+        Command {
+            faction,
+            order: order.expect("길이 있다"),
+        }
+    });
+    engine.step(&mut state, &march);
+    while state.divisions.iter().any(|d| d.location != ProvinceId(1)) {
+        assert!(state.tick < 20);
+        engine.step(&mut state, &[]);
+    }
+    state.divisions[0].org = 1;
+    engine.step(&mut state, &[]);
+    assert_ne!(state.controller(ProvinceId(1)), Some(ids[1]));
+    for faction in [ids[0], ids[2]] {
+        let view = View::build(engine.world(), &state, faction);
+        assert!(view.provinces[1].in_battle, "{faction:?}");
+    }
+}
+
 /// 같은 틱에 시야 밖으로 나가 죽은 적은 "시야에서 벗어남"으로 알린다. 죽은 곳만 본다.
 #[test]
 fn a_death_out_of_sight_is_not_revealed() {

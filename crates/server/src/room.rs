@@ -230,6 +230,14 @@ impl Room {
                 "each speed level needs a tick interval of at least 1 ms",
             ));
         }
+        // 이름은 방의 디렉토리 이름이 된다. 점을 받으면 옆의 `.next`, `.finished`와 겹치고 `..`로
+        // 밖을 가리킬 수도 있다.
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        if id.is_empty() || !id.chars().all(plain) {
+            return Err(OpenError::Config(
+                "the match ID may only have letters, digits, - and _",
+            ));
+        }
         let header = Header {
             sim_version: SIM_VERSION,
             match_id: id.clone(),

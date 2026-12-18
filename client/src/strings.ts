@@ -195,7 +195,8 @@ export const S = {
   defenders: "방어",
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
-  noWayOut: (name: string) => `${name} — 물러날 아군 칸이 없습니다`,
+  // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
+  noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",

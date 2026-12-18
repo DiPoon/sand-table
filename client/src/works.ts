@@ -301,10 +301,12 @@ export class Works {
   }
 
   /**
-   * The order for a railway along a route: one level more than its narrowest
+   * The orders for a railway along a route: one level more than its narrowest
    * stretch, so that a half-built or narrow part is brought up to the rest first.
+   * Only the stretches below that level are ordered, one command for each piece:
+   * the order sets the goal, and would lower one that is higher already.
    */
-  railway(route: readonly number[]): { cmd: WorksCommand; level: number; cost: number; edges: number } | null {
+  railway(route: readonly number[]): { cmds: WorksCommand[]; level: number; cost: number; edges: number } | null {
     const works = this.current();
     const goal = ([a, b]: readonly [number, number]) =>
       Math.max(this.level(WorkKind.RAIL, a, b), works.find((w) => w.kind === WorkKind.RAIL && w.province === a && w.other === b)?.level ?? 0);
@@ -314,7 +316,15 @@ export class Works {
     if (level > this.costs(WorkKind.RAIL).length) return null;
     const open = edges.filter((e) => goal(e) < level);
     const cost = open.reduce((sum, [a, b]) => sum + this.next(WorkKind.RAIL, a, b, goal([a, b])), 0);
-    return { cmd: { case: "buildRail", value: { route: [...route], level } }, level, cost, edges: open.length };
+    const pieces: number[][] = [];
+    route.slice(1).forEach((b, i) => {
+      const a = route[i];
+      if (goal([Math.min(a, b), Math.max(a, b)]) >= level) return;
+      if (pieces.at(-1)?.at(-1) === a) pieces.at(-1)!.push(b);
+      else pieces.push([a, b]);
+    });
+    const cmds = pieces.map((route): WorksCommand => ({ case: "buildRail", value: { route, level } }));
+    return { cmds, level, cost, edges: open.length };
   }
 
   /** The places of the order with the works that stand at each. Railways that go together are one job. */

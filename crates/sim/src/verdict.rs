@@ -67,7 +67,7 @@ impl State {
     /// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령과 완공이 거기 들어 있지
     /// 않기 때문이다.
     pub fn gatherings(&self, world: &World) -> Vec<i64> {
-        let embattled = embattled(self);
+        let embattled = self.embattled();
         (0..world.factions.len())
             .map(FactionId::from_index)
             .map(|faction| {
@@ -76,18 +76,22 @@ impl State {
             })
             .collect()
     }
-}
 
-/// 칸마다 적이 들어와 싸우고 있는가. 점령이 끝난 뒤에 부르므로, 남의 칸에 사단이 있으면 지키는
-/// 사단도 있다. 후퇴하며 지나는 사단은 교전이 아니다.
-fn embattled(state: &State) -> Vec<bool> {
-    let mut embattled = vec![false; state.provinces.len()];
-    for d in state.divisions.iter().filter(|d| !d.retreating) {
-        if state.controller(d.location) != Some(d.faction) {
-            embattled[d.location.index()] = true;
+    /// 칸마다 적이 들어와 싸우고 있는가. 화면, 명령의 접수, 점수가 모두 이것을 본다. 점령이 끝난
+    /// 뒤에 부르므로, 남의 칸에 사단이 있으면 지키는 사단도 있다. 후퇴하며 지나는 사단은 교전이
+    /// 아니다.
+    ///
+    /// [`in_battle`](crate::ProvinceState::in_battle)과 다르다. 그것은 다음 틱의 싸움이 새 전투인지를
+    /// 가르는 표시라서, 공격하던 둘이 남아 편이 바뀐 칸에서는 꺼져 있다.
+    pub fn embattled(&self) -> Vec<bool> {
+        let mut embattled = vec![false; self.provinces.len()];
+        for d in self.divisions.iter().filter(|d| !d.retreating) {
+            if self.controller(d.location) != Some(d.faction) {
+                embattled[d.location.index()] = true;
+            }
         }
+        embattled
     }
-    embattled
 }
 
 /// 땅을 모두 잃은 진영을 판에서 뺀다. 틱의 마지막에, 점령이 모두 끝난 뒤에 한 번 본다.
@@ -122,7 +126,7 @@ pub(crate) fn drop_out(
         location: d.location,
     }));
     // 그 사단들만 싸우던 칸의 교전도 끝난다.
-    let embattled = embattled(state);
+    let embattled = state.embattled();
     for (province, embattled) in state.provinces.iter_mut().zip(embattled) {
         province.in_battle &= embattled;
     }

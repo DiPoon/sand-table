@@ -471,10 +471,10 @@ pub(crate) fn check(
             {
                 return Err(Reject::Malformed);
             }
-            let operating = state
-                .provinces
-                .get(at.index())
-                .is_some_and(|p| p.controller == Some(faction) && p.hub > 0 && !p.in_battle);
+            // 교전은 화면과 같은 것([`State::embattled`])을 본다. 접수할 때와 적용할 때가 같다.
+            let operating = state.provinces.get(at.index()).is_some_and(|p| {
+                p.controller == Some(faction) && p.hub > 0 && !state.embattled()[at.index()]
+            });
             if !operating {
                 return Err(Reject::NoHub);
             }

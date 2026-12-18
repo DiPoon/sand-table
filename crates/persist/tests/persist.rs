@@ -11,14 +11,66 @@ use std::path::Path;
 
 use common::{HASH_EVERY, header, record, world};
 use persist::{
-    CommandLog, LOG_FILE, MAX_HEADER_LEN, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    load_latest_snapshot, read_header, read_log, read_snapshot, replay, set_aside_snapshots_after,
-    snapshot_files, verify_dir, write_snapshot,
+    CommandLog, Header, LOG_FILE, MAX_HEADER_LEN, NewLog, PersistError, Record, SNAPSHOT_DIR,
+    Snapshot, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
+    set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
 use sim::{Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
+
+/// 레코드가 없는 새 로그와 그것을 쓰다 만 것만 알아본다. 지워도 되는지를 이것으로 정한다.
+#[test]
+fn a_new_log_is_told_from_anything_worth_keeping() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let ours = header(&world());
+    let reseeded = Header {
+        seed: 0x0102_0304_0506_0708,
+        ..ours.clone()
+    };
+    drop(CommandLog::create(&path, &reseeded).unwrap());
+    let whole = fs::read(&path).unwrap();
+    let look = |bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        new_log(&path, &ours).unwrap()
+    };
+    assert_eq!(look(&whole), Some(NewLog::Whole));
+    for len in 0..whole.len() {
+        assert_eq!(look(&whole[..len]), Some(NewLog::Torn), "{len} bytes");
+        let mut blank = whole.clone();
+        blank[len..].fill(0);
+        assert_eq!(look(&blank), Some(NewLog::Torn), "zeros from byte {len}");
+        let mut other = whole.clone();
+        other[len] ^= 0xff;
+        assert_eq!(look(&other), None, "byte {len}");
+    }
+    assert_eq!(look(&[&whole[..], &[0]].concat()), None);
+    let others = [
+        Header {
+            match_id: "n".into(),
+            ..ours.clone()
+        },
+        Header {
+            scenario: "x".into(),
+            ..ours.clone()
+        },
+        Header {
+            sim_version: SIM_VERSION + 1,
+            ..ours.clone()
+        },
+        Header {
+            data_hash: Hash([0; 32]),
+            ..ours.clone()
+        },
+    ];
+    for other in others {
+        fs::remove_file(&path).unwrap();
+        drop(CommandLog::create(&path, &other).unwrap());
+        assert_eq!(new_log(&path, &ours).unwrap(), None, "{other:?}");
+    }
+}
 
 /// 틱 `tick`이 끝난 뒤의 해시. `hashes[0]`이 틱 1이다.
 fn hash_at(hashes: &[Hash], tick: u64) -> Hash {

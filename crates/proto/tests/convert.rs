@@ -285,6 +285,9 @@ fn the_orders_of_the_plan_survive_the_wire() {
             division: DivisionId(17),
             destination: p(18),
         },
+        Order::Recall {
+            division: DivisionId(18),
+        },
         Order::Queue {
             order_id: 1,
             army: ArmyId(1),

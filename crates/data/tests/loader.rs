@@ -283,6 +283,13 @@ fn bad_maps_and_scenarios_are_refused() {
             true,
         ),
         (
+            "a lake in a faction's hands",
+            "provinces: [a, b]}",
+            "provinces: [a, b, x]}",
+            r#"faction "west": province "x" must be passable"#,
+            true,
+        ),
+        (
             "capital in a lake",
             "{id: west, name: West, capital: a, provinces: [a, b]}",
             "{id: west, name: West, capital: x, provinces: [a, b, x]}",
