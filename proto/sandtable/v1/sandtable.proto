@@ -196,6 +196,9 @@ message StaticData {
   EconomyRules economy = 11;
   uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
   OperationRules operations = 13;
+  // A faction whose factory levels fall below this share (permille) of what it started with
+  // (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
+  uint32 surrender_below = 14;
 }
 
 // What the staff of a player goes by (docs/operations.md).
@@ -291,6 +294,7 @@ message Province {
   reserved 8; // v10 victory points
   repeated uint32 polygon = 10; // indices into MapGeometry.vertices, implicit closing edge
   bool coast = 9; // land touching the sea or the edge of the map
+  uint32 start_controller = 11; // faction ID in the scenario, whatever happened since; 0 = none
 }
 
 message Edge {
@@ -305,6 +309,10 @@ message Faction {
   string key = 1;
   string name = 2;
   reserved 3; // v10 capital
+  // What the scenario gives it, whatever happened since.
+  uint32 start_provinces = 4;
+  uint32 start_factory_levels = 5; // the sum over its provinces
+  uint32 start_divisions = 6;
 }
 
 message ProvinceView {

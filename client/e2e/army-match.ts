@@ -108,12 +108,47 @@ export async function applied(page: Page, id = 2) {
   return page.evaluate((id) => window.sandtable.store.army(id)!, id);
 }
 
+/**
+ * Runs the match until the condition holds, or for `ticks` at the most, and pauses it. The page
+ * looks at every tick itself and pauses at that one: from here to the button a busy machine lets
+ * many more go by. `condition` and `caught` see the store as `s`, a province and a railway by
+ * their keys as `at(key)` and `rail(key, key)`, and a division by its name as `named(name)`.
+ * Returns whether it held, and what `caught` was then.
+ */
+export async function run(page: Page, ticks: number, condition = "false", caught = "null") {
+  type Seen = { ok: boolean; caught: unknown };
+  await page.evaluate(([ticks, condition, caught]) => {
+    const { store: s, session } = window.sandtable;
+    const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+    const at = (key: string) => s.provinces[id(key)];
+    const rail = (a: string, b: string) => s.rails.find((r) => r.a === id(a) && r.b === id(b));
+    const named = (name: string) => s.divisions.find((d) => d.name === name);
+    const [met, take] = [condition, caught].map((code) => {
+      const ask = new Function("s", "at", "rail", "named", `return (${code});`);
+      return () => ask(s, at, rail, named);
+    });
+    const last = s.tick + ticks;
+    const seen = new Promise<Seen>((done) => {
+      const off = s.subscribe((change) => {
+        if (change === "plan" || change === "welcome") return;
+        const ok = Boolean(met());
+        if (!ok && s.tick < last) return;
+        off();
+        session.send({ case: "setPause", value: { paused: true } });
+        done({ ok, caught: ok ? structuredClone(take()) : null });
+      });
+    });
+    Object.assign(window, { seen });
+  }, [ticks, condition, caught] as const);
+  if (await page.evaluate(() => window.sandtable.store.status!.paused)) await page.getByRole("button", { name: "재개", exact: true }).click();
+  const seen = await page.evaluate(() => (window as unknown as { seen: Promise<Seen> }).seen);
+  await settled(page);
+  return seen;
+}
+
 /** Lets some ticks go by: commands are applied in the next one. */
 export async function advance(page: Page, ticks = 2) {
-  const at = await page.evaluate(() => window.sandtable.store.tick);
-  await resume(page);
-  await page.waitForFunction((tick) => window.sandtable.store.tick >= tick, at + ticks);
-  await pause(page);
+  await run(page, ticks);
 }
 
 /** All initial contacts are one connected front on this generated map. */
@@ -124,6 +159,48 @@ export function frontier(page: Page) {
     return s.static!.edges.filter(({ a, b }) => ours(a) !== ours(b))
       .map(({ a, b }) => ours(a) ? { friendly: a, hostile: b } : { friendly: b, hostile: a })
       .sort((a, b) => a.friendly - b.friendly || a.hostile - b.hostile);
+  });
+}
+
+/**
+ * Every text of one frame, and what it belongs to: the marker of divisions that stand together, the
+ * mark of a factory, or the rest. What is kept from one frame to the next is written again.
+ */
+export function written(page: Page): Promise<{ text: string; of: "stack" | "factory" | "" }[]> {
+  return page.evaluate(() => {
+    type Any = (...args: unknown[]) => unknown;
+    const g = window.sandtable as unknown as { store: unknown; cam: unknown; hl: unknown; renderer: { draw: Any; drawFactory: Any; ordersOf: number[]; stamps: { put: Any; clear(): void } } };
+    const { renderer: r } = g;
+    r.ordersOf = [];
+    r.stamps.clear();
+    let of: "stack" | "factory" | "" = "";
+    const out: { text: string; of: "stack" | "factory" | "" }[] = [];
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const { put } = r.stamps;
+    const { drawFactory } = r;
+    const during = (what: typeof of, f: Any, self: unknown): Any => (...args) => {
+      of = what;
+      try {
+        return f.apply(self, args);
+      } finally {
+        of = "";
+      }
+    };
+    proto.fillText = function (text: string, x: number, y: number) {
+      out.push({ text, of });
+      fillText.call(this, text, x, y);
+    };
+    r.stamps.put = (...args) => during(String(args[0]).startsWith("stack ") ? "stack" : "", put, r.stamps)(...args);
+    r.drawFactory = during("factory", drawFactory, r);
+    try {
+      r.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+      r.stamps.put = put;
+      r.drawFactory = drawFactory;
+    }
+    return out;
   });
 }
 

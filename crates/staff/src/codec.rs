@@ -1029,6 +1029,7 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
 mod tests {
     use super::*;
     use crate::objectives::{self, Task};
+    use crate::{Order, Staff};
     use sim::testkit::{add_army, grid};
 
     /// 군단 하나에 전선, 지역 점령, 본토 섬멸을 걸어 둔 책상. `factions`는 나라의 수다.
@@ -1157,14 +1158,61 @@ mod tests {
         let whole = save(&map, &desk, None, &production, &[], &[]);
         let saved = load(&map, desk.faction, &whole).unwrap();
         assert_eq!((saved.desk, saved.production), (desk.clone(), production));
+        for end in 0..whole.len() {
+            assert!(load(&map, desk.faction, &whole[..end]).is_err(), "{end}");
+        }
+        survives(&map, desk.faction, &whole);
+    }
+
+    /// 41바이트부터 하나씩 망가뜨린다. 읽혔으면 계획을 내고 다시 저장한 것도 읽힌다.
+    fn survives(map: &Map, us: FactionId, whole: &[u8]) {
         let mut read = 0;
         for at in 41..whole.len() {
             for value in [0, 1, 2, 200] {
-                let mut bytes = whole.clone();
+                let mut bytes = whole.to_vec();
                 bytes[at] = value;
-                read += usize::from(load(&map, desk.faction, &bytes).is_ok());
+                if let Ok(mut staff) = Staff::load(map.clone(), us, &bytes) {
+                    staff.commands();
+                    let again = staff.save();
+                    assert!(load(map, us, &again).is_ok(), "{at} {value}");
+                    read += 1;
+                }
             }
         }
         assert!(read > 0);
+    }
+
+    /// 판을 30틱 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 저장. 잘리면 거부하고, 망가졌는데 읽힌 것도
+    /// 계획을 내고 다시 저장한다.
+    #[test]
+    fn a_damaged_production_list_at_work_never_brings_the_staff_down() {
+        let mut world = grid(8, 4, 2, 1);
+        world.initial_stock = 900;
+        add_army(&mut world, 0, "A");
+        world.initial_divisions[0].army = Some(ArmyId(1));
+        let map = Map::of(&world);
+        let us = FactionId::from_index(0);
+        let mut staff = Staff::new(map.clone(), us);
+        let mut engine = sim::Engine::new(world);
+        let mut state = engine.initial_state(3);
+        staff.observe(&view::View::build(engine.world(), &state, us));
+        let mut list = ProductionList::standard(&map);
+        for (_, on) in &mut list.lines {
+            *on = true;
+        }
+        staff.order(&Order::SetProduction(list)).unwrap();
+        for _ in 0..30 {
+            let orders = staff.commands().into_iter();
+            let orders: Vec<_> = orders.map(|order| Command { faction: us, order }).collect();
+            engine.step(&mut state, &orders);
+            staff.observe(&view::View::build(engine.world(), &state, us));
+        }
+        assert!(!staff.auto_works().is_empty());
+        assert!(!state.sends[0].list.is_empty());
+        let whole = staff.save();
+        for end in 0..whole.len() {
+            assert!(load(&map, us, &whole[..end]).is_err(), "{end}");
+        }
+        survives(&map, us, &whole);
     }
 }
