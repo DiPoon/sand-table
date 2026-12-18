@@ -24,7 +24,8 @@ export interface ArmyActions {
   recoverFirst(army: number, first: boolean): void;
   tool(tool: Tool | null): void;
   edit(orderId?: bigint): void; // omit the ID to append
-  brush(erase: boolean, size: number): void;
+  brush(erase: boolean): void;
+  brushSize(size: number): void;
   sector(corps: number): void;
   send(cmd: ArmyCommand): void;
 }
@@ -33,7 +34,7 @@ interface ArmyBarState {
   selected: number;
   tool: Tool | null;
   editing: number;
-  erase: boolean;
+  erase: boolean; // what is in hand now, with the key held down too
   size: number;
   sector: number;
   plans: Army[];
@@ -144,12 +145,17 @@ export class ArmyBar {
     this.sector = property(tools, "sector", S.sector);
     this.sector.onchange = () => actions.sector(Number(this.sector.value));
     this.brush = button(tools, "brush", S.brush);
+    this.brush.title = S.brushHint;
     this.erase = button(tools, "erase", S.erase);
     this.erase.title = S.eraseHint;
+    this.erase.setAttribute("aria-keyshortcuts", `${S.brushKeys.erase} ${S.brushKeys.hold}`);
+    el("kbd", "", this.erase, S.brushKeys.erase).setAttribute("aria-hidden", "true");
     this.size = property(tools, "size", S.brushSize);
+    this.size.title = S.brushSizeHint;
     S.sizes.forEach((size, i) => el("option", "", this.size, size).value = String(i + 1));
-    this.brush.onclick = () => actions.brush(false, Number(this.size.value));
-    this.erase.onclick = () => actions.brush(true, Number(this.size.value));
+    this.brush.onclick = () => actions.brush(false);
+    this.erase.onclick = () => actions.brush(true);
+    this.size.onchange = () => actions.brushSize(Number(this.size.value));
 
     const run = el("div", "run", this.actionsRow);
     this.attack = button(run, "attack", S.attack);
@@ -400,7 +406,6 @@ export class ArmyBar {
     this.brush.setAttribute("aria-pressed", String(!erase));
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
-    this.size.onchange = () => this.actions.brush(erase, Number(this.size.value));
     const commanded = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
     this.attack.disabled = commanded.every((a) => a.running || (!a.queue.length && !blocked(a)));
     this.attack.onclick = () => this.actions.run(true);
@@ -506,5 +511,5 @@ function taskLabel(store: Store, mission: Mission): string {
   const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
     : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
     : S.cells(targets.length);
-  return missionName(kind, store.static ? nationNames(store.static, mission) : null) + " · " + detail;
+  return missionName(mission, store.static ? nationNames(store.static, mission) : null) + " · " + detail;
 }

@@ -15,6 +15,7 @@ function drawing(on = true) {
   const handlers = {
     drawing: () => on,
     key: vi.fn(),
+    shift: vi.fn(),
     moved: vi.fn(),
     click: vi.fn(),
     rightClick: vi.fn(),
@@ -108,5 +109,31 @@ describe("modifier keys on the map", () => {
     expect(handlers.key).toHaveBeenCalledTimes(3);
     press("+");
     expect(handlers.key).toHaveBeenCalledTimes(4);
+  });
+
+  it("tells when Shift goes down and up, even if the key itself was not seen", () => {
+    const { pointer, handlers } = drawing();
+    const send = (type: string, key?: string) => window.dispatchEvent(Object.assign(new Event(type), { key }));
+    const last = () => handlers.shift.mock.lastCall;
+    send("keydown", "Shift");
+    expect(last()).toEqual([true]);
+    expect(handlers.key).not.toHaveBeenCalled();
+    send("keyup", "a");
+    expect(last()).toEqual([true]);
+    send("keyup", "Shift");
+    expect(last()).toEqual([false]);
+    // Let go while another window had the focus.
+    send("keydown", "Shift");
+    send("blur");
+    expect(last()).toEqual([false]);
+    // Pressed while a list of the bar had it: the pointer says so, before the stroke starts or moves.
+    pointer("pointermove", 1, 20, 0, { shiftKey: true });
+    expect(last()).toEqual([true]);
+    handlers.strokeStart.mockImplementation(() => expect(last()).toEqual([false]));
+    pointer("pointerdown", 1, 20);
+    handlers.strokeMove.mockImplementation(() => expect(last()).toEqual([true]));
+    pointer("pointermove", 1, 60, 0, { shiftKey: true });
+    expect(handlers.strokeStart).toHaveBeenCalledOnce();
+    expect(handlers.strokeMove).toHaveBeenCalledOnce();
   });
 });

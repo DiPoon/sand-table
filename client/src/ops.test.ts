@@ -73,13 +73,33 @@ describe("occupation brush", () => {
     expect(first).toEqual(occupy(1, 10));
     expect(initial).toEqual([1, 2, 7, 8, 10]);
   });
+
+  it("turns into the eraser and back on the way, from the next province on", () => {
+    const stroke = new Stroke(st, false, 1);
+    draw(stroke, 0, 1, 2);
+    stroke.take(true, 1);
+    // The pointer still lies on 2, and goes back over what was painted.
+    expect(draw(stroke, 2)).toEqual(occupy(0, 1, 2));
+    expect(draw(stroke, 1)).toEqual(occupy(0, 2));
+    expect(draw(stroke, 2, 8)).toEqual(occupy(0));
+    stroke.take(false, 1);
+    expect(draw(stroke, 8)).toEqual(occupy(0));
+    expect(draw(stroke, 2, 1)).toEqual(occupy(0, 1, 2));
+  });
+
+  it("grows on the way", () => {
+    const stroke = new Stroke(st, false, 1);
+    draw(stroke, 6);
+    stroke.take(false, 2);
+    expect(draw(stroke, 7)).toEqual(occupy(1, 6, 7, 8));
+  });
 });
 
 describe("overlapping mission markers", () => {
   it("separates two destroys of the same land and preserves queue positions", () => {
     const queue = [8, 2].map((p) => designate(st, control, factories, 1, { kind: TaskKind.DESTROY, provinces: [p] })!);
     const province = queue[0].targets[queue[0].targets.length >> 1];
-    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [] });
+    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [], everyone: false });
     expect(orderMarkers(queue)).toEqual([
       { province, index: 0, offset: -12 },
       { province, index: 2, offset: 12 },

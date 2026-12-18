@@ -85,6 +85,9 @@ export class Game {
   private telling: ReturnType<typeof setTimeout> | null = null;
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
+  /** What is in hand, beside the pointer, while an occupation is painted. */
+  private readonly held: HTMLElement;
+  private pointer: Point | null = null;
   private readonly banner: HTMLElement;
   /** Stays up while the match goes on without a staff. */
   private readonly staffless: HTMLElement;
@@ -122,7 +125,8 @@ export class Game {
   tool: Tool | null = null;
   private editing?: bigint; // stable ID of the order being edited, undefined to append
   private painting = false; // successive occupation strokes extend a single mission
-  private erase = false;
+  private erase = false; // the eraser was chosen
+  private holding = false; // Shift is down: the eraser for as long
   private sector = 0;
   private size = 1;
   private stroke: Stroke | null = null;
@@ -205,17 +209,17 @@ export class Game {
       recoverFirst: (army, first) => this.recoverFirst([{ kind: ClaimantKind.ARMY, id: army }], first),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
-      brush: (erase, size) => {
-        this.erase = erase;
-        this.size = size;
-        this.updateArmies();
-      },
+      brush: (erase) => this.hold({ erase }),
+      brushSize: (size) => this.hold({ size }),
       sector: (corps) => {
         this.sector = corps;
         this.setTool("sector");
       },
       send: (cmd) => this.sendToArmy(cmd),
     });
+    this.held = el("div", "held-tool", wrap);
+    this.held.hidden = true;
+    this.held.setAttribute("aria-hidden", "true");
     this.legend = el("div", "legend", wrap);
     this.legend.hidden = true;
     this.legend.setAttribute("aria-label", S.legend);
@@ -287,6 +291,7 @@ export class Game {
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
+        shift: (holding) => this.hold({ holding }),
         drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
         strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
         strokeCancel: () => this.resetStroke(),
@@ -706,7 +711,7 @@ export class Game {
     this.hl.armies = plans;
     this.hl.picked = this.picked;
     this.armyBar.update(this.store, {
-      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erase,
+      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
       loose: this.listed[0] === 0,
     });
@@ -838,10 +843,46 @@ export class Game {
     this.erase = false;
     this.stroke = null;
     this.strokeLast = null;
+    if (tool === "occupy" && this.editing === undefined) this.paintOn();
     if (tool) {
       this.hl.province = -1;
       this.updatePanel();
     }
+    this.updateArmies();
+  }
+
+  /**
+   * Nothing can follow an occupation, so more painting is for the one that stands last, as if it
+   * were picked from the list. Another tool lets go of it again (`painting`).
+   */
+  private paintOn() {
+    const army = this.ordersOf(this.army);
+    if (army?.queue.at(-1)?.kind !== MissionKind.OCCUPY) return;
+    this.editing = army.orderIds.at(-1);
+    this.painting = true;
+  }
+
+  /** Whether the next stroke, or what is left of this one, takes provinces out. */
+  private get erasing(): boolean {
+    return this.tool === "occupy" && (this.erase || this.holding);
+  }
+
+  /** There is an occupation to take provinces out of, or a stroke that has some. */
+  private get erasable(): boolean {
+    return this.stroke !== null || this.editedMission()?.kind === MissionKind.OCCUPY;
+  }
+
+  /** Takes another painting tool in hand, in the middle of a stroke too. */
+  private hold({ erase = this.erase, size = this.size, holding = this.holding }) {
+    if (erase === this.erase && size === this.size && holding === this.holding) return;
+    const before = this.erasing;
+    const resized = size !== this.size;
+    this.erase = erase;
+    this.size = size;
+    this.holding = holding;
+    // Shift comes with every move of the pointer, and is used without the brush too.
+    if (this.tool !== "occupy" || (before === this.erasing && !resized)) return;
+    this.stroke?.take(this.erasing, size);
     this.updateArmies();
   }
 
@@ -855,7 +896,8 @@ export class Game {
     this.resetTool();
     if (orderId === undefined) {
       const tail = army.queue.at(-1);
-      if (tail && persistent(tail)) this.warn(S.persistent(S.mission[tail.kind]));
+      if (tail?.kind === MissionKind.OCCUPY) this.toasts.show(S.appendToOccupation);
+      else if (tail && persistent(tail)) this.warn(S.persistent(S.mission[tail.kind]));
       this.updateArmies();
       return;
     }
@@ -982,13 +1024,14 @@ export class Game {
   private begin(province: number): Stroke {
     const target = this.editedMission();
     const initial = target?.kind === MissionKind.OCCUPY ? target.targets : [];
-    const stroke = new Stroke(this.store.static!, this.erase, this.size, initial);
+    const stroke = new Stroke(this.store.static!, this.erasing, this.size, initial);
     stroke.add(province);
     return stroke;
   }
 
   private strokeStart(p: Point) {
     if (!this.geo || this.tool !== "occupy") return;
+    this.pointer = p;
     this.strokeLast = this.cam.toWorld(p);
     this.hl.hover = this.geo.find(this.strokeLast);
     this.stroke = this.begin(this.hl.hover);
@@ -997,6 +1040,7 @@ export class Game {
 
   private strokeMove(p: Point) {
     if (!this.stroke || !this.geo || !this.strokeLast) return;
+    this.pointer = p;
     const to = this.cam.toWorld(p);
     for (const cell of this.geo.crossed(this.strokeLast, to)) this.stroke.add(cell);
     this.strokeLast = to;
@@ -1012,6 +1056,8 @@ export class Game {
     const current = this.editedMission();
     if (current?.kind === MissionKind.OCCUPY && current.targets.length === task.provinces.length &&
         current.targets.every((p, i) => p === task.provinces[i])) return;
+    // The eraser found nothing, or took back all that this stroke painted.
+    if (current?.kind !== MissionKind.OCCUPY && !task.provinces.length) return;
     this.queue(task);
   }
 
@@ -1030,7 +1076,7 @@ export class Game {
   private showPreview() {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
-    let text = this.tool ? (this.erase ? S.eraseHint : S.hintTool[this.tool])
+    let text = this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
       : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy : this.selected.size ? S.hintDivision : S.hintSelect;
     let invalid = false;
     let costly = false;
@@ -1053,20 +1099,36 @@ export class Game {
         const { mission, fault } = this.preview(army, task);
         invalid = !!fault;
         this.hl.stroke = { mission, invalid, index: this.editingIndex(army) };
-        if (fault) text = fault;
+        if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
+        else if (fault) text = fault;
         else if (!mission) text = S.emptyOccupation;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
             : S.cells(mission.targets.length);
-          text = S.preview(missionName(mission.kind, nationNames(this.store.static!, mission)), detail);
+          text = S.preview(missionName(mission, nationNames(this.store.static!, mission)), detail);
         }
       }
     }
     this.hint.classList.toggle("invalid", invalid);
     this.hint.classList.toggle("costly", costly);
     if (this.hint.textContent !== text) this.hint.textContent = text;
+    this.showHeld();
     this.requestDraw();
+  }
+
+  /** The painting tool in hand, beside the pointer. */
+  private showHeld() {
+    const { pointer } = this;
+    this.held.hidden = this.tool !== "occupy" || !this.army || !pointer;
+    if (!pointer || this.held.hidden) return;
+    const text = S.held(this.erasing ? S.erase : S.brush, S.sizes[this.size - 1]);
+    if (this.held.textContent !== text) this.held.textContent = text;
+    this.held.classList.toggle("erase", this.erasing);
+    // Below and to the right of the pointer, but never past the edge of the map.
+    const x = Math.min(pointer.x + 16, this.renderer.width - 150);
+    const y = Math.min(pointer.y + 18, this.renderer.height - 26);
+    this.held.style.transform = `translate(${x}px, ${y}px)`;
   }
 
   private onConn(s: ConnState) {
@@ -1301,6 +1363,12 @@ export class Game {
       } else if (this.buildTool) this.setBuildTool(null);
       else if (this.tool) this.setTool(null);
       else this.clearSelection();
+    } else if (this.tool === "occupy" && e.code === "KeyE") {
+      if (!this.erase && !this.erasable) this.warn(S.nothingToErase);
+      else this.hold({ erase: !this.erase });
+    } else if (this.tool === "occupy" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+      const size = this.size + (e.code === "BracketLeft" ? -1 : 1);
+      this.hold({ size: Math.min(S.sizes.length, Math.max(1, size)) });
     } else if (tools[e.key.toLowerCase()]) {
       const tool = tools[e.key.toLowerCase()];
       this.setTool(this.tool === tool ? null : tool);
@@ -1366,6 +1434,7 @@ export class Game {
   }
 
   private setHover(p: Point | null) {
+    this.pointer = p;
     const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
@@ -1382,7 +1451,7 @@ export class Game {
     if (id !== this.hl.hover) {
       this.hl.hover = id;
       this.showPreview();
-    }
+    } else this.showHeld();
   }
 
   /** Screen position of a province's site, for tests. */

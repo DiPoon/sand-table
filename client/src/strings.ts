@@ -5,6 +5,7 @@ import type { Doing } from "./roster";
 import type { BuildTool } from "./works";
 import { ClaimantKind, DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason, Shortage } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import type { Mission } from "./store";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -430,11 +431,12 @@ export const S = {
   queuedBreach: "차례가 오면 작전 중지",
   breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
   sweepLost: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
-  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 국경으로 옮겨 가지 않습니다.`,
+  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
   destroyEnded: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
   targetUnknown: (name: string, more: boolean) =>
-    `${name}의 전선·섬멸은 맡은 나라를 적기 전에 저장한 것이라 대상을 알 수 없어 끝냈습니다.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
+    `${name}의 전선·섬멸을 끝냈습니다 · 지정하는 규칙이 바뀌기 전에 저장한 것이라 그대로 이을 수 없습니다. 다시 지정하세요.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
   unclaimed: "주인 없는 땅",
+  everyFront: "전체 국경 전선",
   tools: "작전 명령",
   tool: {
     front: "전선",
@@ -444,16 +446,21 @@ export const S = {
   } satisfies Record<Tool, string>,
   toolKeys: { front: "F", occupy: "G", destroy: "R", sector: "" } satisfies Record<Tool, string>,
   brushSize: "브러시 크기",
+  brushSizeHint: "브러시와 지우개의 크기 · [ 작게 · ] 크게",
   brush: "브러시",
   erase: "지우개",
+  brushKeys: { erase: "E", hold: "Shift", smaller: "[", larger: "]" },
+  brushHint: "칠한 칸을 더합니다 · E로 지우개와 바꾸기",
+  nothingToErase: "지울 지역 점령이 없습니다. 먼저 칠하거나 목록에서 고르세요.",
+  held: (tool: string, size: string) => `${tool} · ${size}`,
   sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지"],
   hintTool: {
-    front: "적과 접한 아군 칸을 클릭해 연결된 전선 전체를 지정하세요.",
-    occupy: "유지하거나 점령할 아군·적군 영토를 칠하세요. 여러 번 이어서 칠할 수 있습니다.",
+    front: "아군 땅을 클릭하면 이어진 땅의 국경 전체를, 적의 땅을 클릭하면 그 땅과의 국경 전체를 맡습니다.",
+    occupy: "지키거나 점령할 땅을 칠하세요 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     destroy: "아군 칸을 클릭하면 주변 포위 지역을 계속 소탕합니다. 적군 칸은 해당 포위 지역이나 본토를 섬멸합니다.",
     sector: "담당 군단을 고르고 야전군 전선의 아군 칸을 클릭하세요.",
   } satisfies Record<Tool, string>,
-  eraseHint: "점령 대상에서 뺄 칸을 지우세요. 마지막 칸을 지우면 이 명령만 취소됩니다.",
+  eraseHint: "점령 대상에서 뺄 칸을 지우세요 · Shift를 누른 동안만 쓰거나 E로 바꾸기 · 마지막 칸을 지우면 이 명령만 취소",
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
   needArmy: "군단이나 야전군을 먼저 고르세요.",
@@ -464,6 +471,7 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다.`,
+  appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",
   creating: "야전군 생성 대기",
@@ -515,7 +523,7 @@ export const S = {
     [RejectReason.QUEUE_FULL]: "대기 중인 명령이 너무 많습니다",
     [RejectReason.MATCH_NOT_STARTED]: "게임이 아직 시작되지 않았습니다",
     [RejectReason.NOT_YOUR_ARMY]: "내 군이 아닙니다",
-    [RejectReason.INVALID_LINE]: "적과 접한 아군 칸을 고르세요.",
+    [RejectReason.INVALID_LINE]: "전선을 세울 국경이 없습니다. 적과 맞댄 땅을 고르세요.",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
     [RejectReason.INVALID_TARGET]: "통행 가능한 영토를 선택하세요.",
     [RejectReason.PLAN_FULL]: "예약 한도에 도달했습니다. 현재 명령이 끝나면 추가할 수 있습니다.",
@@ -553,7 +561,8 @@ function signed(n: number): string {
 }
 
 /** A mission's name after the nations it is about, as in "폴란드·발트 본토 섬멸". */
-export function missionName(kind: MissionKind, nations: string[] | null): string {
+export function missionName({ kind, everyone }: Pick<Mission, "kind" | "everyone">, nations: string[] | null): string {
+  if (everyone) return S.everyFront;
   if (!nations) return S.mission[kind];
   return (nations.length ? nations.join(", ") : S.unclaimed) + " " + S.mission[kind];
 }
