@@ -36,8 +36,8 @@ export interface LinePort {
   start(begin: Begin): void;
   /** A StaffOrder of the player, numbered by the page. `posts`: a change of corps, done when the server has applied it. */
   order(seq: number, order: Uint8Array, posts: boolean): void;
-  /** A ClientMessage to send as it is, if connected. */
-  send(message: Uint8Array<ArrayBuffer>): void;
+  /** A ClientMessage to send as it is, if connected. A command gives its number: if it cannot go, the page is told. */
+  send(message: Uint8Array<ArrayBuffer>, seq?: number): void;
   /** The page could not follow a view: join again. */
   reconnect(): void;
   /** Closes the connection for good. */
@@ -50,7 +50,7 @@ export type Told =
    * The state of the connection: "open" once the match is joined. Only the socket decides it, not
    * how long the server is quiet. `wired`: the socket is open, and a command can go.
    */
-  | { kind: "state"; state: ConnState; wired: boolean }
+  | { kind: "state"; state: ConnState; wired: boolean; generation: number }
   /**
    * A message of the server for the page: any but the results of the staff's own marches. With a
    * view, the plan the staff made of it. `at` is when it came in (ms since the epoch), `answered`
@@ -58,6 +58,8 @@ export type Told =
    */
   | {
       kind: "message";
+      /** The connection it came on: one more with each connection. */
+      generation: number;
       message: Uint8Array;
       plan?: Uint8Array;
       at: number;
@@ -70,6 +72,8 @@ export type Told =
    * taken, and the plan. A change of corps that was taken (`posts`) went to the server by the same number.
    */
   | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
+  /** An order or command of the player that found no match joined: nothing of it went out. */
+  | { kind: "unsent"; seq: number }
   /** The staff stopped for good, or could not read what was saved of the match. */
   | { kind: "staff"; what: "broken" | "unstarted" | "forgotten" }
   /** What to keep of the match of `key`, or that nothing is to be kept of it any more. */
@@ -127,6 +131,8 @@ export class Line implements LinePort {
   private marches = 0;
   private readonly refused: Record<string, number> = {};
   private state: ConnState = "closed";
+  /** The number of the connection, one more with each. */
+  private generation = 0;
 
   constructor(
     private readonly staff: StaffPort,
@@ -153,8 +159,9 @@ export class Line implements LinePort {
     this.setState("closed");
   }
 
-  send(message: Uint8Array<ArrayBuffer>) {
+  send(message: Uint8Array<ArrayBuffer>, seq?: number) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(message);
+    else if (seq) this.tell({ kind: "unsent", seq });
   }
 
   reconnect() {
@@ -162,6 +169,9 @@ export class Line implements LinePort {
   }
 
   order(seq: number, bytes: Uint8Array, posts: boolean) {
+    // The page saw the match joined, but the connection went meanwhile: the order is not taken,
+    // as it would not have been on the page.
+    if (this.state !== "open") return this.tell({ kind: "unsent", seq });
     const { ws } = this;
     const key = this.planKey;
     this.staff.ask({ order: bytes }, (answer) => {
@@ -196,7 +206,10 @@ export class Line implements LinePort {
     }
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-        if (cmd.case === "assignDivisions") this.command(cmd, posting);
+        // A change of corps that cannot go now goes with the next connection.
+        if (cmd.case === "assignDivisions") {
+          if (!this.command(cmd, posting)) this.held.push({ key, cmd });
+        }
         else if (cmd.case) {
           const seq = this.command(cmd);
           if (seq) this.quiet.set(seq, -1);
@@ -256,7 +269,7 @@ export class Line implements LinePort {
   private setState(s: ConnState) {
     if (this.state === s) return;
     this.state = s;
-    this.tell({ kind: "state", state: s, wired: this.ws?.readyState === WebSocket.OPEN });
+    this.tell({ kind: "state", state: s, wired: this.ws?.readyState === WebSocket.OPEN, generation: this.generation });
   }
 
   private connect() {
@@ -264,13 +277,14 @@ export class Line implements LinePort {
     if (this.stopped || !begin) return;
     this.timer = null;
     this.fatalError = null;
+    this.generation++;
     this.setState("connecting");
     const ws = this.socket(begin.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.onopen = () => {
       if (ws !== this.ws) return;
-      this.tell({ kind: "state", state: this.state, wired: true });
+      this.tell({ kind: "state", state: this.state, wired: true, generation: this.generation });
       const { matchId, faction, playerName } = begin.join;
       this.sendMsg({
         case: "hello",
@@ -346,7 +360,8 @@ export class Line implements LinePort {
 
   /** Tells the page a message. */
   private show(message: Uint8Array, at: number, plan?: Uint8Array, answered?: number) {
-    this.tell({ kind: "message", message, plan, at, answered, marches: this.marches, refused: this.refused });
+    const { generation, marches, refused } = this;
+    this.tell({ kind: "message", generation, message, plan, at, answered, marches, refused });
   }
 
   /**
@@ -387,3 +402,13 @@ export class Line implements LinePort {
 /** A line in this very thread, for checks: on a socket of theirs if they like, with the staff they give. */
 export const here = (staff: StaffPort, socket?: (url: string) => WebSocket) => (tell: (told: Told) => void) =>
   new Line(staff, tell, socket);
+
+/**
+ * What of a telling can be handed to the page rather than copied. What is saved is copied: the line
+ * keeps it too, to start a new staff from.
+ */
+export function handed(told: Told): ArrayBuffer[] {
+  if (told.kind === "message") return [told.message, told.plan].flatMap((b) => (b ? [b.buffer as ArrayBuffer] : []));
+  if (told.kind === "ordered" && told.plan) return [told.plan.buffer as ArrayBuffer];
+  return [];
+}

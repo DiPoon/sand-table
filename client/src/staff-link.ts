@@ -23,7 +23,7 @@ export const NO_STAFF: StaffPort = {
 export type Asked =
   | { start: Begin }
   | { order: [seq: number, order: Uint8Array, posts: boolean] }
-  | { send: Uint8Array<ArrayBuffer> }
+  | { send: [message: Uint8Array<ArrayBuffer>, seq?: number] }
   | { reconnect: true }
   | { stop: true };
 
@@ -33,32 +33,52 @@ export type Asked =
  * at all, they run in the page instead, as they did before (`fallback`).
  */
 export class StaffThread implements LinePort {
-  private readonly worker: Worker;
+  private worker: Worker | null = null;
   private heard = false;
   /** What was asked of the thread, to ask again of the fallback. */
   private asked: Asked[] = [];
   private here: LinePort | null = null;
+  private falling = false;
 
   constructor(
     private readonly tell: (told: Told) => void,
     private readonly fallback: (tell: (told: Told) => void) => Promise<LinePort>,
+    spawn: () => Worker = () => new Worker(new URL("./staff-worker.ts", import.meta.url), { type: "module" }),
   ) {
-    this.worker = new Worker(new URL("./staff-worker.ts", import.meta.url), { type: "module" });
+    try {
+      this.worker = spawn();
+    } catch (e) {
+      this.fail(e); // no workers here, or none of this kind
+      return;
+    }
     this.worker.onmessage = ({ data }: MessageEvent<Told>) => {
       this.heard = true;
       this.asked = [];
       this.tell(data);
     };
     this.worker.onerror = (e) => {
-      console.error("the thread of the staff:", e.message || e);
-      if (this.heard || this.here) return;
-      // It never started (its file, or no workers): nothing of it went out yet.
-      this.worker.terminate();
-      void this.fallback(this.tell).then((line) => {
+      if (this.heard) return console.error("the thread of the staff:", e.message || e);
+      this.fail(e.message || e);
+    };
+  }
+
+  /** The thread never started (its file, or no workers): nothing of it went out yet. The line runs here. */
+  private fail(why: unknown) {
+    if (this.falling) return;
+    this.falling = true;
+    console.error("the thread of the staff did not start, so it runs in the page:", why);
+    this.worker?.terminate();
+    this.worker = null;
+    this.fallback(this.tell).then(
+      (line) => {
         this.here = line;
         for (const asked of this.asked.splice(0)) pass(line, asked);
-      });
-    };
+      },
+      (e: unknown) => {
+        console.error("the line could not start in the page either:", e);
+        this.tell({ kind: "staff", what: "unstarted" });
+      },
+    );
   }
 
   start(begin: Begin) {
@@ -69,8 +89,8 @@ export class StaffThread implements LinePort {
     this.post({ order: [seq, order, posts] }, [order.buffer as ArrayBuffer]);
   }
 
-  send(message: Uint8Array<ArrayBuffer>) {
-    this.post({ send: message }, [message.buffer]);
+  send(message: Uint8Array<ArrayBuffer>, seq?: number) {
+    this.post({ send: [message, seq] }, [message.buffer]);
   }
 
   reconnect() {
@@ -83,9 +103,9 @@ export class StaffThread implements LinePort {
 
   private post(asked: Asked, transfer: ArrayBuffer[] = []) {
     if (this.here) return pass(this.here, asked);
-    if (this.heard) return this.worker.postMessage(asked, transfer);
+    if (this.heard) return this.worker?.postMessage(asked, transfer);
     this.asked.push(asked); // kept until the thread is heard from, in case it never is
-    this.worker.postMessage(asked);
+    this.worker?.postMessage(asked);
   }
 }
 
@@ -93,7 +113,7 @@ export class StaffThread implements LinePort {
 export function pass(line: LinePort, asked: Asked) {
   if ("start" in asked) line.start(asked.start);
   else if ("order" in asked) line.order(...asked.order);
-  else if ("send" in asked) line.send(asked.send);
+  else if ("send" in asked) line.send(...asked.send);
   else if ("reconnect" in asked) line.reconnect();
   else line.stop();
 }

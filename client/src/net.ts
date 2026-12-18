@@ -127,6 +127,13 @@ export interface SessionEvents {
   message?(m: ServerMessage): void;
 }
 
+/**
+ * A page this far behind the views (put in the store this long after they came in) joins again, to
+ * start from a snapshot: as the server cuts off a page that does not keep up. The army does not
+ * wait for it; this is for the map.
+ */
+export const BEHIND_MS = 5000;
+
 /** Makes the line of a session, telling the session what happens on it. */
 export type LineMaker = (tell: (told: Told) => void) => LinePort;
 
@@ -153,6 +160,10 @@ export class Session {
   /** Whether the socket is open: commands can go, though the match may not be joined yet. */
   private wired = false;
   private staffBroken = false;
+  /** Orders and commands that found no match joined on the line. */
+  private readonly lost = new Set<number>();
+  /** Messages of connections before this one are of no use: the page fell behind and joins again. */
+  private skipBelow = 0;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
@@ -188,9 +199,19 @@ export class Session {
 
   /** Sends a message if connected. Returns false when it could not be sent. */
   send(msg: ClientMsg): boolean {
+    return this.post(msg);
+  }
+
+  /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
+  private post(msg: ClientMsg, seq?: number): boolean {
     if (!this.wired || this.stopped) return false;
-    this.line.send(encodeClient(msg));
+    this.line.send(encodeClient(msg), seq);
     return true;
+  }
+
+  /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
+  unsent(seq: number): boolean {
+    return this.lost.has(seq);
   }
 
   /** Gives the staff an order to a division. Returns its number, or 0 without a connection. */
@@ -234,7 +255,7 @@ export class Session {
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
   command(cmd: CommandCmd, seq = ++this.seq): number {
-    return this.send({ case: "command", value: { clientSeq: seq, cmd } }) ? seq : 0;
+    return this.post({ case: "command", value: { clientSeq: seq, cmd } }, seq) ? seq : 0;
   }
 
   /** What the line tells, in the order it happened there. */
@@ -249,11 +270,23 @@ export class Session {
         if (t.answered !== undefined) note(this.measured.answers, t.answered);
         this.measured.marches = t.marches;
         this.measured.refused = t.refused;
+        if (t.generation < this.skipBelow) break;
         const m = decodeServer(t.message);
         this.handle(m, t.plan && fromBinary(StaffPlanSchema, t.plan));
-        if (m.msg.case === "welcome" || m.msg.case === "snapshot" || m.msg.case === "delta") note(this.measured.shown, clock() - t.at);
+        if (m.msg.case !== "welcome" && m.msg.case !== "snapshot" && m.msg.case !== "delta") break;
+        const late = clock() - t.at;
+        note(this.measured.shown, late);
+        if (late > BEHIND_MS && !this.stopped) {
+          console.warn(`the page is ${Math.round(late)} ms behind the views: joining again`);
+          this.skipBelow = t.generation + 1;
+          this.line.reconnect();
+        }
         break;
       }
+      case "unsent":
+        this.lost.add(t.seq);
+        this.given(t.seq, CommandStatus.REJECTED);
+        break;
       case "ordered":
         // A change of corps is done when the server has applied it. The rest is done with the plan.
         if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);

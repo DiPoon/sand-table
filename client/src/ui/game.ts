@@ -270,6 +270,16 @@ export class Game {
     const leaving = () => memory.flush();
     addEventListener("pagehide", leaving);
     this.cleanup.push(() => removeEventListener("pagehide", leaving));
+    // A hidden page may be thrown away, or frozen, with no word: what is due is written as it goes.
+    const hiding = () => {
+      if (document.hidden) memory.flush();
+    };
+    document.addEventListener("visibilitychange", hiding);
+    document.addEventListener("freeze", leaving);
+    this.cleanup.push(() => {
+      document.removeEventListener("visibilitychange", hiding);
+      document.removeEventListener("freeze", leaving);
+    });
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
     this.painted.port1.onmessage = () => this.freed();
     this.cleanup.push(() => this.painted.port1.close());
@@ -1234,6 +1244,7 @@ export class Game {
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
     const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS)
+      : r.reason === RejectReason.UNSPECIFIED && this.session.unsent(r.clientSeq) ? S.conn.closed
       : r.reason === RejectReason.UNSPECIFIED && this.session.staffDown ? S.staffDownOrder // the order the staff stopped on
       : (S.reject[r.reason] ?? S.reject[0]);
     if (!name) {
