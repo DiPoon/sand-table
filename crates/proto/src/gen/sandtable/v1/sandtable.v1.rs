@@ -1892,8 +1892,6 @@ pub enum Ending {
     Unspecified = 0,
     /// none of the borders of the front is left
     Front = 1,
-    /// saved under older rules of designation: what it would take now is not what it took
-    Unknown = 2,
     /// none of the land a destroy tracked is left: taken by us or by another nation
     Destroy = 3,
 }
@@ -1906,7 +1904,6 @@ impl Ending {
         match self {
             Self::Unspecified => "ENDING_UNSPECIFIED",
             Self::Front => "ENDING_FRONT",
-            Self::Unknown => "ENDING_UNKNOWN",
             Self::Destroy => "ENDING_DESTROY",
         }
     }
@@ -1915,7 +1912,6 @@ impl Ending {
         match value {
             "ENDING_UNSPECIFIED" => Some(Self::Unspecified),
             "ENDING_FRONT" => Some(Self::Front),
-            "ENDING_UNKNOWN" => Some(Self::Unknown),
             "ENDING_DESTROY" => Some(Self::Destroy),
             _ => None,
         }

@@ -54,6 +54,8 @@ pub struct Economy {
     pub factory_pace: i64,
     /// 허브를 올리는 값.
     pub hub_cost: Vec<i64>,
+    /// 허브 한 곳이 틱마다 받을 수 있는 양. 0보다 크다.
+    pub hub_pace: i64,
     /// 철도 한 변을 올리는 값.
     pub rail_cost: Vec<i64>,
     /// 철도 한 변이 틱마다 받을 수 있는 양. 0보다 크다.
@@ -182,6 +184,7 @@ impl Map {
                 factory_cost: economy.factory_build.cost.clone(),
                 factory_pace: economy.factory_build.pace,
                 hub_cost: economy.hub_build.cost.clone(),
+                hub_pace: economy.hub_build.pace,
                 rail_cost: economy.rail_build.cost.clone(),
                 rail_pace: economy.rail_build.pace,
             },

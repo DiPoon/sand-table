@@ -7,8 +7,8 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, Division, Economy, Ending, Line, Map, Mission, Order, Place, ProductionList,
-    Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
+    Against, Army, Division, Economy, Ending, Lack, Line, Map, Mission, Order, Place,
+    ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
 use crate::convert::{WireError, ids, order_message, provinces};
@@ -79,7 +79,7 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         .economy
         .as_ref()
         .ok_or(WireError("static data without economy rules"))?;
-    if economy.factory_pace <= 0 || economy.rail_pace <= 0 {
+    if economy.factory_pace <= 0 || economy.hub_pace <= 0 || economy.rail_pace <= 0 {
         return Err(WireError("building without a pace"));
     }
     let modes: Vec<_> = operations
@@ -111,11 +111,18 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         economy: Economy {
             factory_output: economy.factory_output.clone(),
             hub_storage: economy.hub_storage.clone(),
-            hub_throughput: economy.hub_throughput.clone(),
+            cell_storage: economy.cell_storage,
             rail_capacity: economy.rail_capacity.clone(),
+            road_capacity: economy.road_capacity,
+            repair_cost: economy.repair_cost,
+            org_cost: economy.org_cost,
+            max_sends: index(economy.max_sends),
+            max_send: economy.max_send,
+            max_route: index(economy.max_route),
             factory_cost: economy.factory_cost.clone(),
             factory_pace: economy.factory_pace,
             hub_cost: economy.hub_cost.clone(),
+            hub_pace: economy.hub_pace,
             rail_cost: economy.rail_cost.clone(),
             rail_pace: economy.rail_pace,
         },
@@ -144,10 +151,10 @@ pub fn fits(map: &Map, view: &view::View) -> bool {
                     own.path.iter().all(known) && own.entered_from.as_ref().is_none_or(known)
                 })
         })
-        && view.provinces.iter().all(|p| {
-            let zone = p.own.as_ref().and_then(|own| own.zone.as_ref());
-            zone.is_none_or(known)
-        })
+        && view
+            .sends
+            .iter()
+            .all(|s| s.path.len() > 1 && s.path.iter().all(known))
         && view.rails.iter().all(|r| known(&r.a) && known(&r.b))
         && view.faction.works.iter().all(|w| {
             let (a, b) = w.job.sites();
@@ -270,6 +277,14 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         }
         Wire::TakeWorks(pb::TakeWorks { work_ids }) => Order::TakeWorks {
             works: work_ids.iter().copied().map(WorkId).collect(),
+        },
+        Wire::RallyStock(pb::RallyStock { province, on }) => Order::Rally {
+            province: ProvinceId(*province),
+            on: *on,
+        },
+        Wire::FavorCorps(pb::FavorCorps { army_id, on }) => Order::Favor {
+            army: ArmyId(*army_id),
+            on: *on,
         },
         Wire::DroppedCommand(pb::DroppedCommand { command }) => {
             Order::Dropped(crate::convert::order_from_message(command.as_ref()?)?)
@@ -437,6 +452,14 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
             Order::TakeWorks { works } => Wire::TakeWorks(pb::TakeWorks {
                 work_ids: works.iter().map(|w| w.0).collect(),
             }),
+            Order::Rally { province, on } => Wire::RallyStock(pb::RallyStock {
+                province: province.0,
+                on: *on,
+            }),
+            Order::Favor { army, on } => Wire::FavorCorps(pb::FavorCorps {
+                army_id: army.0,
+                on: *on,
+            }),
             Order::Dropped(order) => Wire::DroppedCommand(pb::DroppedCommand {
                 command: Some(pb::Command {
                     client_seq: 0,
@@ -528,6 +551,29 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .map(|d| division_message(d, resting.binary_search(&d.id).is_ok()))
             .collect(),
         production: Some(production_plan(staff)),
+        supply: Some(supply_plan(staff)),
+    }
+}
+
+/// 자동 보급이 따르는 것과, 다 받지 못하는 까닭.
+fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
+    let lacking = |id: u32, lack: Lack| pb::Lacking {
+        id,
+        why: i32::from(match lack {
+            Lack::Empty => pb::Lack::Empty,
+            Lack::Cut => pb::Lack::Cut,
+            Lack::Narrow => pb::Lack::Narrow,
+            Lack::Fighting => pb::Lack::Fighting,
+            Lack::Coming => pb::Lack::Coming,
+        }),
+    };
+    let divisions = staff.lacking_divisions().iter();
+    let works = staff.lacking_works().iter();
+    pb::SupplyPlan {
+        rally: ids(staff.rally()),
+        favored: staff.favored().iter().map(|a| a.0).collect(),
+        divisions: divisions.map(|&(id, lack)| lacking(id.0, lack)).collect(),
+        works: works.map(|&(id, lack)| lacking(id.0, lack)).collect(),
     }
 }
 
@@ -611,7 +657,6 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,
             Some((_, Ending::Front)) => pb::Ending::Front,
-            Some((_, Ending::Unknown)) => pb::Ending::Unknown,
             Some((_, Ending::Destroy)) => pb::Ending::Destroy,
         }),
     }

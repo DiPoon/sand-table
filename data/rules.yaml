@@ -19,8 +19,8 @@ economy:
   factory_output: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
   hub_storage:    [2000, 4000, 6000, 8000, 10000]  # products a province with a hub holds
   cell_storage:   500                               # products any other province holds
-  rail_capacity:  [30, 60, 90, 120, 150]            # between two provinces, shared by both directions
-  road_capacity:  10                                # the same without a railway
+  rail_capacity:  [60, 120, 180, 240, 300]          # between two provinces, shared by both directions
+  road_capacity:  20                                # the same without a railway
   repair_cost: 1000                                 # products to restore 1000 strength
   org_cost: 200                                     # products to restore 1000 organization at full speed
   unsupplied_recovery: 250                          # permille of that speed in a province without products

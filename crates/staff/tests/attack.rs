@@ -312,17 +312,14 @@ fn capture_of_transit_cell_cannot_turn_an_automatic_path_into_an_attack() {
         if !enemy_first {
             add_division(&mut w, 1, 5, None);
         }
+        w.unit_types.push(w.unit_types[0].clone());
         let mut g = Game::new(w);
         let hostile = if enemy_first { 1 } else { 2 };
         g.engine = {
             let mut w = g.engine.world().clone();
-            w.unit_types.push(w.unit_types[0].clone());
             w.unit_types[0].speed = 20;
             g.state.divisions[usize::try_from(hostile).expect("사단 번호") - 1].unit_type =
                 sim::UnitTypeId(1);
-            for faction in &mut g.state.factions {
-                faction.raised.push(0);
-            }
             Engine::new(w)
         };
         g.step(&[

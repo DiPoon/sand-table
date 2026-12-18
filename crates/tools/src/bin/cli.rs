@@ -85,7 +85,7 @@ impl Client {
             line.push_str("  RETREATING");
         }
         if let Some(own) = &d.own {
-            line.push_str(&format!("  supply {}%", own.supply / 10));
+            line.push_str(&format!("  got {}", own.received / PRODUCT));
             if let Some(from) = own.entered_from {
                 line.push_str(&format!("  ATTACKING from {}", self.province(from)));
             }
@@ -110,9 +110,9 @@ impl Client {
             .map(|own| own.stock)
             .sum();
         println!(
-            "  products {}, gathered {} of {} a tick, spent {} on strength, {} on facilities, {} on new divisions, {} wasted",
+            "  products {}, {} made of {} a tick, spent {} on recovery, {} on facilities, {} on new divisions, {} not made for want of room",
             stock / PRODUCT,
-            view.faction.gathered / PRODUCT,
+            view.faction.made / PRODUCT,
             view.faction.potential / PRODUCT,
             view.faction.repaired / PRODUCT,
             view.faction.built / PRODUCT,

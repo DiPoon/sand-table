@@ -5,21 +5,14 @@
 
 use alloc::vec::Vec;
 
-use sim::{Build, Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
+use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
-use super::{AutoWork, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
+use super::{AutoWork, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
 use crate::map::Map;
 
 pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
     view.faction.works.iter().find(|w| w.id == id)
-}
-
-/// 플레이어가 "먼저"로 앞세운 일인가: 부류들보다 앞에 제자리가 있다.
-pub(super) fn put_first(view: &View, id: WorkId) -> bool {
-    let order = &view.faction.order;
-    let mut front = order.iter().take_while(|c| !c.is_class());
-    front.any(|&c| c == Claimant::Work(id))
 }
 
 pub(super) fn find_rail(view: &View, a: ProvinceId, b: ProvinceId) -> Option<&RailView> {
@@ -29,14 +22,7 @@ pub(super) fn find_rail(view: &View, a: ProvinceId, b: ProvinceId) -> Option<&Ra
 
 impl Production {
     /// `elapsed`는 지난 뷰와의 사이(틱)다.
-    pub(super) fn follow(
-        &mut self,
-        map: &Map,
-        faction: FactionId,
-        view: &View,
-        elapsed: u64,
-        out: &mut Vec<Order>,
-    ) {
+    pub(super) fn follow(&mut self, map: &Map, faction: FactionId, view: &View, elapsed: u64) {
         self.meet(view);
         self.track_holds(view);
         let gone = Gone {
@@ -71,9 +57,6 @@ impl Production {
             }
             !by_hand
         });
-        for &(id, _) in &touched {
-            self.release(id, view.tick, out);
-        }
         let before = core::mem::take(&mut self.theirs);
         for their in &before {
             let cancelled = || !their.withdrawn && gone.cancelled(their.task, their.progress);
@@ -97,6 +80,7 @@ impl Production {
                 });
             }
         }
+        given_up.extend(view.faction.works.iter().flat_map(|w| razed(&w.job)));
         for what in given_up {
             // 허브 잇기의 변이면 그 길을 통째로 잇지 않는다.
             if let GivenUp::Rail(Line::Connect, a, b) = what
@@ -107,7 +91,7 @@ impl Production {
             }
             // 막힌 철도를 푸는 변이면 그 길이 더 나르려던 허브로는 더 나르지 않는다.
             if let GivenUp::Rail(Line::Rails, a, b) = what
-                && self.refuse_relief(map, view, (a, b))
+                && self.refuse_relief((a, b))
             {
                 continue;
             }
@@ -115,10 +99,6 @@ impl Production {
                 self.given_up.push(what);
             }
         }
-        // 거두라고 시킨 자리가 없어졌거나, 거부된 것이다.
-        let placed = |id| view.faction.order.contains(&Claimant::Work(id));
-        self.released
-            .retain(|&(id, tick)| placed(id) && view.tick < tick + LATE);
     }
 
     /// 플레이어가 취소한 제 일을, 켜 둔 줄이 똑같이 시킬 수 있으면 그 줄이 건너뛸 것.
@@ -187,7 +167,6 @@ impl Production {
 
     /// 플레이어의 조작: 이 일들을 플레이어의 것으로 한다. 멈춰 두었으면 다시 하게 한다.
     pub(crate) fn take_over(&mut self, works: &[WorkId], out: &mut Vec<Order>) {
-        let tick = self.seen.unwrap_or(0);
         for &id in works {
             if let Some(index) = self.auto(id) {
                 // 다음 뷰가 오기 전에 취소해도 알아보게 바로 옮겨 적는다.
@@ -199,7 +178,6 @@ impl Production {
                     from: Some(own.line),
                     withdrawn: own.withdrawn.is_some(),
                 });
-                self.release(id, tick, out);
             }
             if let Some(held) = self.held.iter_mut().find(|h| h.id == id) {
                 held.stage = Stage::Freed;
@@ -241,6 +219,14 @@ impl Production {
                 };
                 route.windows(2).map(task).collect()
             }
+            Order::Send { path, amount } => {
+                let asked = &mut self.supply.asked;
+                let same = |a: &super::AskedSend| (&a.path, a.amount) == (path, *amount);
+                if let Some(at) = asked.iter().position(same) {
+                    asked.remove(at);
+                }
+                return;
+            }
             _ => return,
         };
         for job in jobs {
@@ -250,39 +236,27 @@ impl Production {
         }
     }
 
-    /// 줄이 준 자리를 거둬, 직접 시킨 일의 자리에서 받게 한다.
-    pub(super) fn release(&mut self, id: WorkId, tick: u64, out: &mut Vec<Order>) {
-        self.released.push((id, tick));
-        out.push(Order::ResetPriority {
-            who: Some(Claimant::Work(id)),
-        });
-    }
-
-    /// 한도까지 찬 철도가 언제부터 차 있었는지 적는다. 우리가 양 끝을 쥔 것만 보인다.
-    pub(super) fn time_rails(&mut self, map: &Map, view: &View) {
-        let mut before = core::mem::take(&mut self.full).into_iter().peekable();
-        for rail in &view.rails {
-            let Some(flow) = rail.flow.filter(|_| rail.level > 0) else {
-                continue;
-            };
-            // 서버는 흐름을 정수로 옮기며 몇 단위를 내린다.
-            if flow.abs() < Map::at_level(&map.economy.rail_capacity, rail.level) - 50 {
-                continue;
-            }
-            let key = (rail.a, rail.b);
-            while before.next_if(|f| (f.a, f.b) < key).is_some() {}
-            let known = before.next_if(|f| (f.a, f.b) == key);
-            self.full.push(known.unwrap_or(FullRail {
-                a: rail.a,
-                b: rail.b,
-                since: view.tick,
-            }));
-        }
-    }
-
     /// 목록이 멈춰 둔 일.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Held> {
         self.held.iter().filter(|h| h.stage != Stage::Freed)
+    }
+}
+
+/// 플레이어가 철거하는 시설. 목록이 그 자리에 다시 짓지 않는다.
+fn razed(job: &Job) -> Vec<GivenUp> {
+    match *job {
+        Job::Demolish {
+            what: Structure::Factory(at),
+            ..
+        } => Vec::from([GivenUp::Factory(at)]),
+        Job::Demolish {
+            what: Structure::Rail(a, b),
+            ..
+        } => {
+            let rail = |line| GivenUp::Rail(line, a, b);
+            Vec::from([rail(Line::Connect), rail(Line::Rails)])
+        }
+        _ => Vec::new(),
     }
 }
 

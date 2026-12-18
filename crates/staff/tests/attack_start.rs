@@ -417,7 +417,7 @@ fn empty_enemy_land_also_takes_the_minimum_to_enter() {
 #[test]
 fn friendly_land_needs_no_organization() {
     let mut world = board(1, &[]);
-    world.provinces[0].hub = 0; // 보급이 없어 조직력이 돌아오지 않는다.
+    world.rules.economy.unsupplied_recovery = 0; // 조직력이 돌아오지 않는다.
     for (mut engine, mut state) in sent(&world, 0, ProvinceId(0)) {
         while state.divisions[0].location != ProvinceId(0) {
             assert!(state.tick < 30 && !recovering(&engine, &state)[0]);

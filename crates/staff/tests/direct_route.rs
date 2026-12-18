@@ -176,12 +176,15 @@ fn repeating_the_order_finds_the_route_again() {
 }
 
 /// 포위돼 아군 땅의 길이 없는 사단은 25%가 될 때까지 있던 칸에서 기다리고, 그 뒤에 적지를 지나
-/// 간다. 보급이 끊겨 회복하지 못하면 계속 기다린다.
+/// 간다. 생산품이 없어 회복하지 못하면 계속 기다린다.
 #[test]
 fn an_encircled_division_waits_and_then_breaks_out() {
     for supplied in [true, false] {
         let mut world = board();
+        // 조직력은 그 칸에 생산품이 있어야 돌아온다.
+        world.rules.economy.unsupplied_recovery = 0;
         world.provinces[START.index()].hub = u8::from(supplied);
+        world.provinces[START.index()].factory = u8::from(supplied);
         world.initial_control[3] = Some(side(1));
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(1);

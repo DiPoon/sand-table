@@ -178,7 +178,7 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts and the surrender.
+  repeated Command pending_army_commands = 5; // Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts, sends and the surrender.
   string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
 }
 

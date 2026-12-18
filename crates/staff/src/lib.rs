@@ -28,8 +28,9 @@
 //! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. 누른 칸에서 이어진 땅을 맡고, 본토는 공장으로 가른다. `lifecycle.rs`: 작전의 완료와 실패.
 //! 5. `placement.rs`: 사단에게 자리를 나눈다. `path.rs`: 길 찾기. `costs.rs`: 기억해 두는 이동 비용.
 //! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
-//! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 누가
-//!    먼저 받는지(`production/supply.rs`)가 나뉘어 있다.
+//! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 어디에
+//!    먼저 보낼지(`production/supply.rs`)가 나뉘어 있다.
+//! 8. `supply.rs`: 자동 보급의 장부와 길 찾기(economy.md §8).
 //!
 //! 코어와 같은 이유로 `no_std`이고 정수만 쓴다: 같은 뷰와 같은 명령이면 어느 기계에서나 같은 명령이
 //! 나온다.
@@ -53,6 +54,7 @@ mod path;
 mod placement;
 mod production;
 mod staff;
+mod supply;
 
 pub use army::{Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
@@ -60,6 +62,6 @@ pub use map::{Economy, Map, Place, Road, Rules, UnitType};
 pub use objectives::{Against, Mission, Task};
 pub use order::{MAX_WAYPOINTS, Order, Refusal};
 pub use production::{
-    AutoWork, FULL_FOR, JUDGE_EVERY, Line, MOST_WORKS, ProductionList, Progress, Standing,
+    AutoWork, FULL_FOR, JUDGE_EVERY, Lack, Line, MOST_WORKS, ProductionList, Progress, Standing,
 };
 pub use staff::Staff;

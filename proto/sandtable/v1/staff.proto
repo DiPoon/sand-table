@@ -285,7 +285,7 @@ message Mission {
 enum Ending {
   ENDING_UNSPECIFIED = 0;
   ENDING_FRONT = 1; // none of the borders of the front is left
-  ENDING_UNKNOWN = 2; // saved under older rules of designation: what it would take now is not what it took
+  reserved 2; // saved under older rules of designation, v11
   ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
 }
 

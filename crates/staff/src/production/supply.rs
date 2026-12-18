@@ -1,127 +1,723 @@
-//! 누가 먼저 받는가: 줄의 차례를 서버의 "받는 차례"에 옮겨 적는다(economy.md §7).
+//! 어디에 먼저 보낼지: 필요한 곳을 목록의 차례로 늘어놓고, 저마다 남는 재고가 있는 가장 가까운 칸에서
+//! 보낸다(economy.md §8). 남는 칸과 길을 찾는 것은 [`crate::supply`]다.
 //!
-//! 서버의 차례는 자리의 목록이다. 회복의 두 줄은 부류의 자리이고, 직접 시킨 일은 짓고 만드는 네 부류의
-//! 자리이며, 목록이 시킨 일은 저마다 제자리를 받는다. 플레이어가 따로 앞세운 것("회복 먼저", "먼저")은
-//! 늘 맨 앞이다.
-//!
-//! 이슈 #43의 2단계에서 수송대가 들어오면 이 파일을 갈아 끼운다.
+//! 차례는 이렇다: 적과 맞댄 사단, 플레이어가 "여기에 먼저 모으기"로 가리킨 칸, 나머지 사단, 그리고 목록의
+//! 줄마다의 일. 재고를 채우는 줄에서는 전선 뒤의 허브를 목표까지 채운다. 맨 끝에 남는 것을 전선 뒤의 허브로
+//! 밀어 준다. 먼저 채울 군단으로 표시한 군단의 칸은 같은 줄의 다른 칸보다 앞이다.
 
-use alloc::vec;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use sim::{Claimant, Order};
-use view::View;
+use sim::{ArmyId, DivisionId, FactionId, Job, Order, ProvinceId, Send, SendId, Work, WorkId};
+use view::{DivisionView, View};
 
-use super::{AutoWork, Line, Production};
+use super::books::remaining;
+use super::choose::job;
+use super::{Cause, Held, JUDGE_EVERY, LATE, Line, Production, Stage};
+use crate::map::Map;
+use crate::supply::{DAY, Homes, LOT, Net, Way};
 
-/// 한 틱에 옮기는 자리의 수. 줄 하나를 끌면 그 줄의 일이 모두 자리를 옮긴다. 방이 쌓아 두는 명령의
-/// 한도(256) 안에 두고, 남은 것은 다음 틱에 옮긴다.
-const MOST_MOVES: usize = 100;
+/// 전선의 칸에 쌓아 두는 비축(저장량 대비 ‰).
+const KEEP: i64 = 600;
+/// 남는 것으로 허브를 채우는 끝(‰). 가득 채우면 공장에서 오던 것이 설 자리가 없다.
+const BRIM: i64 = 900;
+/// 허브의 재고가 이보다 적어야 다른 허브에서 넘치는 것을 받는다(‰).
+const ROOMY: i64 = 750;
+/// 공장의 칸에서 한 번에 걸어 두는 양(날). 길게 걸수록 명령이 드물다.
+const STANDING: i64 = 10;
+/// 한 번 따질 때 새로 거는 보내기의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
+const MOST_AT_ONCE: usize = 64;
+/// 한 곳을 위해 한 번에 쓰는 길의 수.
+const MOST_WAYS: usize = 4;
 
-impl Production {
-    /// 서버의 차례를 목록의 차례로 고치는 명령을 낸다. 이미 맞으면 내지 않는다.
-    pub(super) fn line_up(&mut self, view: &View, out: &mut Vec<Order>) {
-        let given = &view.faction.order;
-        let mut now = match given.is_empty() {
-            true => Claimant::AUTOMATIC.to_vec(),
-            false => given.clone(),
-        };
-        // 플레이어가 앞세운 일은 늘 부류들보다 앞이다. 그 뒤에 남은 모르는 자리는 이 참모의 기억이 없는
-        // 때의 목록이 준 것이다. 거두면 직접 시킨 일이 된다.
-        let classes = now.iter().position(|c| c.is_class()).unwrap_or(0);
-        for &claimant in &now[classes..] {
-            if let Claimant::Work(id) = claimant
-                && self.auto(id).is_none()
-                && !self.released.iter().any(|&(known, _)| known == id)
-            {
-                self.release(id, view.tick, out);
+/// 걸었고 아직 뷰에서 보지 못한 보내기.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AskedSend {
+    pub path: Vec<ProvinceId>,
+    pub amount: i64,
+    /// 건 틱. [`LATE`]틱이 지나도 보이지 않으면 거부된 것이다.
+    pub tick: u64,
+}
+
+/// 구간이 좁아 다 보내지 못하는 곳.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Narrow {
+    pub at: ProvinceId,
+    /// 거기에 필요한 줄.
+    pub line: Line,
+    /// 언제부터 그랬는가.
+    pub since: u64,
+}
+
+/// 자동 보급의 기억. 참모의 저장에 함께 들어간다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Supply {
+    /// 플레이어가 "여기에 먼저 모으기"로 가리킨 칸. 번호 순.
+    pub rally: Vec<ProvinceId>,
+    /// 먼저 채울 군단. 번호 순.
+    pub favored: Vec<ArmyId>,
+    /// 마지막으로 따진 틱.
+    pub judged: Option<u64>,
+    /// 지금까지 본 가장 큰 보내기 번호.
+    pub last_send: u32,
+    pub asked: Vec<AskedSend>,
+    /// 칸의 번호 순.
+    pub narrow: Vec<Narrow>,
+    /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
+    pub divisions: Vec<(DivisionId, Lack)>,
+    /// 다 받지 못하는 일과 그 까닭. 번호 순.
+    pub works: Vec<(WorkId, Lack)>,
+}
+
+/// 필요한 생산품이 그 칸에 없는 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lack {
+    /// 이어진 땅 어디에도 쓸 재고가 남지 않았다.
+    Empty,
+    /// 이어진 땅에 허브도 공장도 없다: 길이 끊겼다.
+    Cut,
+    /// 재고는 있는데 거기로 가는 구간이 하루 치까지 찼다.
+    Narrow,
+    /// 싸우는 칸이거나 적의 칸이라 들어가지 못한다.
+    Fighting,
+    /// 보내는 중이다.
+    Coming,
+}
+
+/// 한 칸에 선 우리 사단들이 필요로 하는 것.
+#[derive(Default)]
+struct Troops {
+    /// 잃은 병력과 조직력을 채우는 값.
+    missing: i64,
+    /// 적과 맞댄 칸인가.
+    front: bool,
+    /// 먼저 채울 군단의 사단이 있는가.
+    favored: bool,
+}
+
+/// 한 칸의 필요 하나.
+struct Need {
+    at: ProvinceId,
+    line: Line,
+    /// 칸에 있어야 할 양.
+    want: i64,
+    /// 있는 것과 오는 것이 이만큼이면 더 보내지 않는다. 조금 줄 때마다 보내면 명령이 잦다.
+    enough: i64,
+}
+
+/// 필요 하나를 따진 결과.
+struct Served {
+    /// 그 칸에 있는 것과 오고 있는 것, 새로 보내는 것을 더한 양.
+    got: i64,
+    lack: Option<Lack>,
+}
+
+/// 보낼 것을 정하는 동안의 셈.
+struct Shipping<'a, 'n> {
+    map: &'a Map,
+    view: &'a View,
+    net: &'n mut Net<'a>,
+    homes: Homes,
+    /// 이어진 땅마다, 허브나 공장이 있는가.
+    alive: BTreeSet<usize>,
+    /// 새로 걸 것.
+    sends: Vec<(Vec<ProvinceId>, i64)>,
+    /// 더 걸 수 있는 수.
+    left: usize,
+    narrow: Vec<(ProvinceId, Line)>,
+}
+
+impl Supply {
+    /// 새 뷰에서, 걸어 둔 것이 보이는지 본다. 잃은 칸의 "먼저 모으기"는 거둔다.
+    pub(super) fn follow(&mut self, view: &View) {
+        for send in view.sends.iter().filter(|s| s.id.0 > self.last_send) {
+            let same = |a: &AskedSend| a.path == send.path;
+            if let Some(at) = self.asked.iter().position(same) {
+                self.asked.remove(at);
             }
         }
-        // 자리를 거두라고 시킨 일과 거두라고 시킨 일은 이미 없는 것으로 본다.
-        let released = |c: &Claimant| {
-            let mut released = self.released.iter();
-            released.any(|&(id, _)| *c == Claimant::Work(id))
-                || matches!(*c, Claimant::Work(id) if self.is_withdrawn(id))
-        };
-        now.retain(|c| !released(c));
-        let wanted = self.wanted(&now);
-        out.extend(moves(&now, &wanted));
+        let newest = view.sends.last().map_or(0, |s| s.id.0);
+        self.last_send = self.last_send.max(newest);
+        self.asked.retain(|a| view.tick < a.tick + LATE);
+        self.rally
+            .retain(|p| view.provinces[p.index()].own.is_some());
+        let known = |army: &ArmyId| view.armies.iter().any(|a| a.id == *army);
+        self.favored.retain(known);
+        let ours = |id: DivisionId| view.division(id).is_some_and(|d| d.own.is_some());
+        self.divisions.retain(|&(id, _)| ours(id));
+        let works = &view.faction.works;
+        self.works
+            .retain(|&(id, _)| works.iter().any(|w| w.id == id));
     }
 
-    /// 서버의 차례가 되어야 할 모양.
-    fn wanted(&self, now: &[Claimant]) -> Vec<Claimant> {
-        let auto = |c: &Claimant| matches!(*c, Claimant::Work(id) if self.auto(id).is_some());
-        let mut wanted: Vec<Claimant> = now
-            .iter()
-            .copied()
-            .filter(|c| !c.is_class() && !auto(c))
+    /// 걸었고 아직 보이지 않는 것을 보내기의 모양으로. 번호는 아직 없다.
+    pub(super) fn pending(&self) -> Vec<Send> {
+        let send = |a: &AskedSend| Send {
+            id: SendId(0),
+            path: a.path.clone(),
+            left: a.amount,
+            moved: 0,
+        };
+        self.asked.iter().map(send).collect()
+    }
+
+    pub(super) fn due(&self, tick: u64) -> bool {
+        self.judged.is_none_or(|last| tick >= last + JUDGE_EVERY)
+    }
+
+    /// 칸을 "먼저 모으기"로 가리키거나 거둔다.
+    pub(crate) fn rally_at(&mut self, at: ProvinceId, on: bool) {
+        set(&mut self.rally, at, on);
+        self.judged = None;
+    }
+
+    /// 군단을 먼저 채우게 하거나 거둔다.
+    pub(crate) fn favor(&mut self, army: ArmyId, on: bool) {
+        set(&mut self.favored, army, on);
+        self.judged = None;
+    }
+
+    pub(crate) fn lack_of(&self, work: WorkId) -> Option<Lack> {
+        let at = self.works.binary_search_by_key(&work, |w| w.0).ok()?;
+        Some(self.works[at].1)
+    }
+}
+
+/// 번호 순의 목록에 하나를 넣거나 뺀다.
+fn set<T: Ord>(list: &mut Vec<T>, item: T, on: bool) {
+    match (list.binary_search(&item), on) {
+        (Err(at), true) => list.insert(at, item),
+        (Ok(at), false) => drop(list.remove(at)),
+        _ => {}
+    }
+}
+
+/// 한 칸에 서 있는 우리 사단들. 걸어서 지나가는 사단과 후퇴하는 사단은 뺀다.
+fn troops(
+    map: &Map,
+    faction: FactionId,
+    view: &View,
+    favored: &[ArmyId],
+) -> BTreeMap<ProvinceId, Troops> {
+    let ours = |p: ProvinceId| view.provinces[p.index()].controller == Some(faction);
+    let hostile = |p: ProvinceId| {
+        let owner = view.provinces[p.index()].controller;
+        owner.is_some_and(|c| c != faction) && map.passable(p)
+    };
+    let mut troops: BTreeMap<ProvinceId, Troops> = BTreeMap::new();
+    for d in &view.divisions {
+        let Some(own) = d.own.as_ref().filter(|_| !d.retreating) else {
+            continue;
+        };
+        let leaving = own.halt.is_none() && own.path.first().is_some_and(|&next| ours(next));
+        if leaving || !ours(d.province) {
+            continue;
+        }
+        let here = troops.entry(d.province).or_insert_with(|| Troops {
+            front: map.roads(d.province).iter().any(|road| hostile(road.to)),
+            ..Troops::default()
+        });
+        here.missing += missing(map, d);
+        here.favored |= own.army.is_some_and(|a| favored.contains(&a));
+    }
+    troops
+}
+
+/// 사단 하나를 다 채우는 데 드는 양.
+fn missing(map: &Map, d: &DivisionView) -> i64 {
+    let unit = map.unit_type(d.unit_type);
+    let strength = i64::from(unit.max_strength) - i64::from(d.strength);
+    let org = i64::from(unit.max_org) - i64::from(d.org);
+    strength * map.economy.repair_cost + org * map.economy.org_cost
+}
+
+/// 일이 틱마다 받을 수 있는 양.
+fn pace(map: &Map, work: &Job) -> i64 {
+    match work {
+        Job::Factory { .. } => map.economy.factory_pace,
+        Job::Hub { .. } => map.economy.hub_pace,
+        Job::Rail { .. } => map.economy.rail_pace,
+        Job::Raise { unit_type, .. } => map.unit_type(*unit_type).raise_pace,
+        Job::Demolish { .. } => 0,
+    }
+}
+
+impl Production {
+    /// 더 쓸모가 없거나 길이 막힌 보내기를 가려, 거둘 번호를 돌려준다.
+    pub(super) fn stale_sends(
+        &self,
+        map: &Map,
+        faction: FactionId,
+        view: &View,
+    ) -> BTreeSet<SendId> {
+        let troops = troops(map, faction, view, &[]);
+        let mut sites: BTreeSet<ProvinceId> = self.supply.rally.iter().copied().collect();
+        let works = view.faction.works.iter().map(|w| w.job.sites());
+        let asked = self.asked.iter().map(|a| job(a.task).sites());
+        for (a, b) in works.chain(asked) {
+            sites.insert(a);
+            sites.extend(b);
+        }
+        let province = |p: ProvinceId| &view.provinces[p.index()];
+        let stale = |send: &&Send| {
+            let (from, to) = (send.from(), send.to());
+            let lost = send.path.iter().any(|&p| province(p).own.is_none());
+            // 받는 칸에서만 싸우고 있으면 끝나기를 기다린다.
+            let blocked = send.path.iter().any(|&p| p != to && province(p).in_battle);
+            let unwanted =
+                province(to).hub == 0 && !sites.contains(&to) && !troops.contains_key(&to);
+            let stock = province(from).own.map_or(0, |own| own.stock);
+            let dry = send.moved == 0 && stock == 0 && province(from).factory == 0;
+            // 받는 허브가 다른 데서 온 것으로 이미 찼다. 공장에서 오는 것은 자리가 나면 잇는다.
+            let hub = province(to).hub;
+            let full = province(to)
+                .own
+                .is_some_and(|o| o.stock >= map.economy.storage(hub));
+            let full = send.moved == 0 && full && province(from).hub > 0;
+            // 전선이 된 칸의 비축은 내보내지 않는다.
+            let needed = province(from).hub == 0 && troops.get(&from).is_some_and(|t| t.front);
+            send.left > 0 && (lost || blocked || unwanted || dry || full || needed)
+        };
+        view.sends.iter().filter(stale).map(|s| s.id).collect()
+    }
+
+    /// 필요한 곳을 차례로 보며 보낼 것을 정해 `out`에 더한다.
+    pub(super) fn ship<'a>(
+        &mut self,
+        map: &'a Map,
+        faction: FactionId,
+        view: &'a View,
+        net: &mut Net<'a>,
+        stale: BTreeSet<SendId>,
+        out: &mut Vec<Order>,
+    ) {
+        let troops = troops(map, faction, view, &self.supply.favored);
+        let homes = net.homes(view);
+        let source = |(p, _): &(usize, &view::ProvinceView)| net.pools[*p];
+        let provinces = view.provinces.iter().enumerate();
+        let alive = provinces
+            .filter(|(_, p)| p.hub > 0 || p.factory > 0)
+            .filter_map(|p| source(&p))
             .collect();
-        for &(line, _) in &self.list.lines {
-            // 이 줄을 막는 철도를 푸는 일이 먼저다.
+        let known = view.sends.len() - stale.len() + self.supply.asked.len();
+        let mut s = Shipping {
+            map,
+            view,
+            homes,
+            alive,
+            sends: Vec::new(),
+            left: map
+                .economy
+                .max_sends
+                .saturating_sub(known)
+                .min(MOST_AT_ONCE),
+            narrow: Vec::new(),
+            net,
+        };
+        let mut cells: BTreeMap<ProvinceId, Option<Lack>> = BTreeMap::new();
+        let mut works: Vec<(WorkId, Lack)> = Vec::new();
+        let (mut pause, mut resume) = (Vec::new(), Vec::new());
+        for (line, on) in self.list.lines.clone() {
+            // 이 줄을 막는 좁은 구간을 푸는 일이 먼저다.
             let ahead = self.own.iter().filter(|o| self.ahead_of(o) == Some(line));
-            wanted.extend(ahead.map(|o| Claimant::Work(o.id)));
+            let ahead: Vec<WorkId> = ahead.map(|o| o.id).collect();
+            for work in view.faction.works.iter().filter(|w| ahead.contains(&w.id)) {
+                self.feed(&mut s, work, line, &mut works, &mut pause, &mut resume);
+            }
             match line {
-                Line::Fighting => wanted.push(Claimant::Fighting),
-                Line::Resting => wanted.push(Claimant::Resting),
-                // 네 부류 사이의 차례는 있던 대로 둔다.
-                Line::Manual => wanted.extend(now.iter().copied().filter(|c| {
-                    c.is_class() && !matches!(c, Claimant::Fighting | Claimant::Resting)
-                })),
-                Line::Stock => {} // 받는 것이 없다. 아래의 줄을 멈춰 지킨다
-                Line::Front | Line::Connect | Line::Rails | Line::Factories | Line::Raise => {
-                    let works = self.own.iter().filter(|o| o.line == line);
-                    let works =
-                        works.filter(|o| self.ahead_of(o).is_none() && o.withdrawn.is_none());
-                    wanted.extend(works.map(|o| Claimant::Work(o.id)));
+                Line::Fighting | Line::Resting => {
+                    let front = line == Line::Fighting;
+                    let mut here: Vec<_> = troops.iter().filter(|t| t.1.front == front).collect();
+                    here.sort_by_key(|(_, t)| (!t.favored, -t.missing)); // 같으면 번호 순으로 남는다
+                    for (&at, troops) in here {
+                        cells.insert(at, s.serve(&s.troops(at, troops, line)).lack);
+                    }
+                    if front {
+                        for &at in &self.supply.rally {
+                            s.fill(at, Line::Stock, 1000);
+                        }
+                    }
+                }
+                Line::Stock => {
+                    if on {
+                        s.fill_front(&troops, self.list.stock);
+                    }
+                }
+                Line::Manual
+                | Line::Front
+                | Line::Connect
+                | Line::Rails
+                | Line::Factories
+                | Line::Raise => {
+                    for work in &view.faction.works {
+                        let mine = self.line_of(work.id) == line && !ahead.contains(&work.id);
+                        if mine && !self.leads(work.id) {
+                            self.feed(&mut s, work, line, &mut works, &mut pause, &mut resume);
+                        }
+                    }
+                    // 방금 시켜 아직 보이지 않는 일에도 미리 보낸다.
+                    for asked in self.asked.iter().filter(|a| a.line == line) {
+                        let cost = remaining(map, view, &job(asked.task));
+                        if let Some(need) = s.work(&job(asked.task), cost, line) {
+                            s.serve(&need);
+                        }
+                    }
                 }
             }
         }
-        wanted
+        s.fill_front(&troops, BRIM);
+        let going = view.sends.iter().filter(|s| !stale.contains(&s.id));
+        let going = going.map(Send::from);
+        let asked = self.supply.asked.iter().map(|a| a.path[0]);
+        s.gather(&troops, &going.chain(asked).collect());
+        s.spread();
+
+        let tick = view.tick;
+        let narrow = core::mem::take(&mut s.narrow);
+        for (path, amount) in core::mem::take(&mut s.sends) {
+            let order = Order::Send {
+                path: path.clone(),
+                amount,
+            };
+            out.push(order);
+            self.supply.asked.push(AskedSend { path, amount, tick });
+        }
+        if !stale.is_empty() {
+            let sends = stale.into_iter().collect();
+            out.push(Order::CancelSends { sends });
+        }
+        self.note_narrow(narrow, tick);
+        works.sort_unstable();
+        works.dedup_by_key(|w| w.0);
+        self.supply.works = works;
+        self.supply.divisions = lacking(map, faction, view, &cells);
+        self.hold_back(pause, resume, tick, out);
+        self.supply.judged = Some(tick);
+    }
+
+    /// 앞세운 일인가. 제 줄에서 한 번 더 보지 않는다.
+    fn leads(&self, id: WorkId) -> bool {
+        let own = self.auto(id).map(|at| &self.own[at]);
+        own.is_some_and(|own| self.ahead_of(own).is_some())
+    }
+
+    /// 일 하나에 보낸다. 위의 줄이 그 칸의 재고를 다 쓸 것이면 일을 멈춰 두고, 차례가 오면 잇는다.
+    fn feed(
+        &self,
+        s: &mut Shipping<'_, '_>,
+        work: &Work,
+        line: Line,
+        works: &mut Vec<(WorkId, Lack)>,
+        pause: &mut Vec<WorkId>,
+        resume: &mut Vec<WorkId>,
+    ) {
+        let held = self.held.iter().find(|h| h.id == work.id);
+        let turn = held.is_some_and(|h| h.cause == Cause::Turn);
+        if self.is_withdrawn(work.id) || (work.paused && !turn) {
+            return; // 플레이어가 멈췄거나, 재고를 채우는 동안 멈춰 뒀다
+        }
+        let cost = remaining(s.map, s.view, &work.job);
+        if cost == 0 {
+            return; // 철거에는 들지 않는다
+        }
+        let (a, b) = work.job.sites();
+        let fighting = |p: ProvinceId| s.view.provinces[p.index()].in_battle;
+        if fighting(a) || b.is_some_and(fighting) {
+            works.push((work.id, Lack::Fighting));
+            return;
+        }
+        let Some(need) = s.work(&work.job, cost, line) else {
+            works.push((work.id, Lack::Cut));
+            return;
+        };
+        // 칸에 재고가 있는데 하나도 얻지 못하면 위의 줄의 몫이다.
+        let stock = s.view.provinces[need.at.index()].own.map_or(0, |o| o.stock);
+        let served = s.serve(&need);
+        let day = pace(s.map, &work.job) * DAY;
+        if work.received < pace(s.map, &work.job).min(cost) {
+            works.extend(served.lack.map(|lack| (work.id, lack)));
+        }
+        if turn && served.got >= need.want.min(day / 2) {
+            resume.push(work.id);
+        } else if held.is_none() && !work.paused && self.engaged && served.got == 0 && stock >= LOT
+        {
+            pause.push(work.id);
+        }
+    }
+
+    /// 좁아서 다 보내지 못하는 곳이 언제부터 그랬는지 적는다.
+    fn note_narrow(&mut self, narrow: Vec<(ProvinceId, Line)>, tick: u64) {
+        let before = core::mem::take(&mut self.supply.narrow);
+        let mut now: Vec<Narrow> = Vec::new();
+        for (at, line) in narrow {
+            if now.iter().any(|n| n.at == at) {
+                continue; // 앞의 줄의 것으로 적혀 있다
+            }
+            let known = before.iter().find(|n| n.at == at);
+            now.push(Narrow {
+                at,
+                line,
+                since: known.map_or(tick, |n| n.since),
+            });
+        }
+        now.sort_unstable_by_key(|n| n.at);
+        self.supply.narrow = now;
+    }
+
+    /// 차례가 오지 않은 일을 멈추고, 온 일을 잇는다.
+    fn hold_back(
+        &mut self,
+        pause: Vec<WorkId>,
+        resume: Vec<WorkId>,
+        tick: u64,
+        out: &mut Vec<Order>,
+    ) {
+        for &id in &pause {
+            self.held.push(Held {
+                id,
+                stage: Stage::Pausing(tick),
+                cause: Cause::Turn,
+            });
+        }
+        let paused = |h: &&mut Held| resume.contains(&h.id) && h.stage == Stage::Paused;
+        let mut going = Vec::new();
+        for held in self.held.iter_mut().filter(paused) {
+            held.stage = Stage::Resuming(tick);
+            going.push(held.id);
+        }
+        for (works, paused) in [(pause, true), (going, false)] {
+            if !works.is_empty() {
+                out.push(Order::PauseWorks { works, paused });
+            }
+        }
     }
 }
 
-impl Production {
-    /// 이 일이 먼저 받는 위의 줄. 그사이에 플레이어가 그 줄을 철도의 줄 아래로 옮겼으면 없다.
-    fn ahead_of(&self, own: &AutoWork) -> Option<Line> {
-        let place = |line| self.list.lines.iter().position(|l| l.0 == line);
-        let held_up = own.ahead.filter(|_| own.withdrawn.is_none())?;
-        (place(held_up) < place(own.line)).then_some(held_up)
-    }
-}
-
-/// `now`를 `wanted`로 바꾸는 가장 적은 옮기기. 서로의 앞뒤가 이미 맞는 것 가운데 가장 긴 줄은 두고,
-/// 나머지를 뒤에서부터 제자리 앞에 넣는다.
-fn moves(now: &[Claimant], wanted: &[Claimant]) -> Vec<Order> {
-    if now == wanted {
-        return Vec::new();
-    }
-    let place = |c: &Claimant| now.iter().position(|n| n == c);
-    let places: Vec<Option<usize>> = wanted.iter().map(place).collect();
-    // 자리가 커지기만 하는 가장 긴 부분열. `longest[i]`는 i에서 끝나는 것의 길이와 그 앞의 것이다.
-    let mut longest: Vec<(usize, Option<usize>)> = vec![(0, None); wanted.len()];
-    for i in 0..wanted.len() {
-        if places[i].is_none() {
+/// 다 차지 않았는데 칸에 쓸 것이 없는 자기 사단과 그 까닭.
+fn lacking(
+    map: &Map,
+    faction: FactionId,
+    view: &View,
+    cells: &BTreeMap<ProvinceId, Option<Lack>>,
+) -> Vec<(DivisionId, Lack)> {
+    let mut out = Vec::new();
+    for d in view.divisions.iter().filter(|d| d.own.is_some()) {
+        let province = &view.provinces[d.province.index()];
+        let home = province.controller == Some(faction);
+        let stock = province.own.map_or(0, |own| own.stock);
+        if missing(map, d) == 0 || (home && stock > 0) {
             continue;
         }
-        let before = (0..i).filter(|&j| places[j].is_some() && places[j] < places[i]);
-        let best = before.max_by_key(|&j| longest[j].0);
-        longest[i] = (best.map_or(1, |j| longest[j].0 + 1), best);
+        let lack = match home && !province.in_battle {
+            true => cells.get(&d.province).copied().flatten(),
+            false => Some(Lack::Fighting),
+        };
+        out.extend(lack.map(|lack| (d.id, lack)));
     }
-    let mut kept = vec![false; wanted.len()];
-    let mut at = (0..wanted.len())
-        .filter(|&i| places[i].is_some())
-        .max_by_key(|&i| longest[i].0);
-    while let Some(i) = at {
-        kept[i] = true;
-        at = longest[i].1;
+    out
+}
+
+impl Shipping<'_, '_> {
+    fn storage(&self, at: ProvinceId) -> i64 {
+        let hub = self.view.provinces[at.index()].hub;
+        self.map.economy.storage(hub)
     }
-    (0..wanted.len())
-        .rev()
-        .filter(|&i| !kept[i])
-        .take(MOST_MOVES)
-        .map(|i| Order::Prioritize {
-            who: wanted[i],
-            before: wanted.get(i + 1).copied(),
+
+    /// 사단이 선 칸에 있어야 할 것: 채울 만큼과, 전선이면 비축.
+    fn troops(&self, at: ProvinceId, troops: &Troops, line: Line) -> Need {
+        let keep = match troops.front {
+            true => self.map.economy.cell_storage * KEEP / 1000,
+            false => 0,
+        };
+        let want = troops.missing + keep;
+        Need {
+            at,
+            line,
+            want,
+            enough: (want / 2).max(want - 2 * LOT),
+        }
+    }
+
+    /// 일하는 칸에 있어야 할 것. 철도는 재고가 있거나 오고 있는 쪽, 없으면 허브에서 가까운 쪽 끝이다.
+    /// 열린 칸이 아니면 없다.
+    fn work(&self, work: &Job, cost: i64, line: Line) -> Option<Need> {
+        let (a, b) = work.sites();
+        let ends = [Some(a), b].into_iter().flatten();
+        let ends = ends.filter(|p| self.net.open[p.index()]);
+        let at = ends.min_by_key(|p| {
+            let near = self.net.free[p.index()] + self.net.coming[p.index()];
+            (-near.min(cost), self.homes.distance[p.index()], *p)
+        })?;
+        Some(Need {
+            at,
+            line,
+            want: cost,
+            enough: cost.min(pace(self.map, work) * DAY / 2),
         })
-        .collect()
+    }
+
+    /// 필요 하나: 그 칸에 있는 것과 오는 것을 먼저 쓰고, 모자라면 남는 칸에서 보낸다.
+    fn serve(&mut self, need: &Need) -> Served {
+        let Need {
+            at,
+            line,
+            want,
+            enough,
+        } = *need;
+        if !self.net.open[at.index()] {
+            let lack = Some(Lack::Fighting);
+            return Served { got: 0, lack };
+        }
+        let here = self.net.take(at, want);
+        let coming = self.net.claim(at, want - here);
+        let mut got = here + coming;
+        let mut lack = (coming > 0).then_some(Lack::Coming);
+        if got >= enough {
+            return Served { got, lack };
+        }
+        for _ in 0..MOST_WAYS {
+            let missing = want - got;
+            if missing <= 0 || (missing < LOT && got > 0) || self.left == 0 {
+                break;
+            }
+            match self.net.nearest_spare(at) {
+                Way::Found(path) => {
+                    let amount = self.send(path, missing);
+                    got += amount;
+                    lack = Some(Lack::Coming);
+                    if amount == 0 {
+                        break;
+                    }
+                }
+                Way::Narrow => {
+                    if missing >= 4 * LOT {
+                        self.narrow.push((at, line));
+                    }
+                    lack = Some(Lack::Narrow);
+                    break;
+                }
+                Way::Empty => {
+                    let alive = self.net.pools[at.index()].is_some_and(|p| self.alive.contains(&p));
+                    let empty = if alive { Lack::Empty } else { Lack::Cut };
+                    lack = lack.or(Some(empty));
+                    break;
+                }
+                Way::Later => break,
+            }
+        }
+        Served { got, lack }
+    }
+
+    fn send(&mut self, path: Vec<ProvinceId>, most: i64) -> i64 {
+        let amount = self.net.dispatch(&path, most);
+        if amount > 0 {
+            self.sends.push((path, amount));
+            self.left -= 1;
+        }
+        amount
+    }
+
+    /// 칸 하나를 저장량의 `permille`까지 채운다.
+    fn fill(&mut self, at: ProvinceId, line: Line, permille: i64) {
+        let want = self.storage(at) * permille / 1000;
+        let enough = want - (want / 10).max(2 * LOT);
+        self.serve(&Need {
+            at,
+            line,
+            want,
+            enough,
+        });
+    }
+
+    /// 전선 뒤의 허브를 가장 빈 것부터 채운다. 저마다 제 재고부터 잡아 두어, 서로의 것을 가져가지 않는다.
+    fn fill_front(&mut self, troops: &BTreeMap<ProvinceId, Troops>, permille: i64) {
+        let front = troops.iter().filter(|t| t.1.front);
+        // 싸우는 칸은 열려 있지 않으므로 그 이웃에서 본다.
+        let near = front.flat_map(|(&p, _)| {
+            let roads = self.map.roads(p).iter().map(|road| road.to);
+            let homes = [p].into_iter().chain(roads.filter(move |_| true));
+            let open = self.net.open[p.index()];
+            homes
+                .take(if open { 1 } else { usize::MAX })
+                .filter_map(|p| self.homes.hub[p.index()])
+        });
+        let hubs: BTreeSet<ProvinceId> = near.collect();
+        let mut wants = Vec::new();
+        for at in hubs {
+            let want = self.storage(at) * permille / 1000;
+            let have = self.net.take(at, want);
+            let have = have + self.net.claim(at, want - have);
+            wants.push((have * 1000 / want.max(1), at, want - have));
+        }
+        wants.sort_unstable();
+        for (fill, at, missing) in wants {
+            if fill < 900 && missing >= 2 * LOT {
+                // 있는 것은 이미 잡았다. 모자란 만큼만 새로 찾는다.
+                self.serve(&Need {
+                    at,
+                    line: Line::Stock,
+                    want: missing,
+                    enough: missing,
+                });
+            }
+        }
+    }
+
+    /// 공장의 칸에서 가까운 허브로 보내는 것을 걸어 두고(`going`에는 이미 걸려 있다), 쓸 곳이 없는 칸에 남은 재고를 허브로 거둔다.
+    fn gather(&mut self, troops: &BTreeMap<ProvinceId, Troops>, going: &BTreeSet<ProvinceId>) {
+        for (index, province) in self.view.provinces.iter().enumerate() {
+            let at = ProvinceId::from_index(index);
+            let kept = troops.get(&at).is_some_and(|t| t.front);
+            if self.left == 0 || province.hub > 0 || kept || self.homes.hub[index].is_none() {
+                continue;
+            }
+            let output = Map::at_level(&self.map.economy.factory_output, province.factory);
+            let way = || self.homes.way(at);
+            if output > 0 && !going.contains(&at) {
+                let amount = (output * DAY * STANDING).min(self.map.economy.max_send);
+                let path = way();
+                if path.len() <= self.map.economy.max_route {
+                    self.net.free[index] = 0;
+                    self.sends.push((path, amount));
+                    self.left -= 1;
+                }
+            } else if output == 0 && self.net.free[index] >= 2 * LOT {
+                let path = way();
+                if path.len() <= self.map.economy.max_route {
+                    self.send(path, self.net.free[index]);
+                }
+            }
+        }
+    }
+
+    /// 넘치려는 허브에서, 자리가 있는 가장 가까운 허브로 넘긴다. 그래야 공장에서 오는 것이 설 자리가 있다.
+    fn spread(&mut self) {
+        for (index, province) in self.view.provinces.iter().enumerate() {
+            let at = ProvinceId::from_index(index);
+            let Some(own) = province.own.filter(|_| province.hub > 0) else {
+                continue;
+            };
+            let storage = self.storage(at);
+            if self.left == 0 || own.stock * 1000 < storage * BRIM || !self.net.open[index] {
+                continue;
+            }
+            let (map, view) = (self.map, self.view);
+            let room = |net: &Net<'_>, p: ProvinceId| {
+                let province = &view.provinces[p.index()];
+                let storage = map.economy.storage(province.hub);
+                let stock = province.own.map_or(0, |own| own.stock) + net.coming[p.index()];
+                storage * ROOMY / 1000 - stock
+            };
+            let roomy = |net: &Net<'_>, p: ProvinceId| {
+                view.provinces[p.index()].hub > 0 && room(net, p) >= 2 * LOT
+            };
+            if let Way::Found(mut path) = self.net.nearest(at, roomy) {
+                path.reverse();
+                let to = path[path.len() - 1];
+                let most = room(self.net, to).min(storage * (1000 - ROOMY) / 1000);
+                let amount = self.send(path, most);
+                self.net.coming[to.index()] += amount;
+            }
+        }
+    }
 }

@@ -96,7 +96,7 @@ impl Times {
 #[derive(Default)]
 struct Tally {
     potential: i64,
-    gathered: i64,
+    made: i64,
     repaired: i64,
     built: i64,
     mustered: i64,
@@ -197,7 +197,7 @@ fn main() {
         for ((faction, _), tally) in players.iter().zip(&mut tallies) {
             let books = &state.factions[faction.index()];
             tally.potential += books.potential;
-            tally.gathered += books.gathered;
+            tally.made += books.made;
             tally.repaired += books.repaired;
             tally.built += books.built;
             tally.mustered += books.mustered;
@@ -222,7 +222,7 @@ fn main() {
         state.divisions.len()
     );
     println!(
-        "  nation | potential gathered repaired built mustered wasted (a tick) | front: strength org (permille) \
+        "  nation | potential made repaired built mustered wasted (a tick) | front: strength org (permille) \
          | stock | divisions lost raised | land then now | factories | orders a tick, most"
     );
     for ((faction, _), t) in players.iter().zip(&tallies) {
@@ -243,7 +243,7 @@ fn main() {
             "  {} | {} {} {} {} {} {} | {} {} | {stock} | {} {} {} | {} {} | {factories} | {:.2} {}",
             world.factions[faction.index()].key,
             tick(t.potential),
-            tick(t.gathered),
+            tick(t.made),
             tick(t.repaired),
             tick(t.built),
             tick(t.mustered),
@@ -263,6 +263,39 @@ fn main() {
                 / Duration::from_secs(state.tick).as_secs_f64(),
             t.most_orders,
         );
+    }
+    if std::env::var_os("SUPPLY_WHY").is_some() {
+        for (faction, staff) in &players {
+            let books = &state.factions[faction.index()];
+            println!("  {}:", world.factions[faction.index()].key);
+            for line in Line::STANDARD {
+                let own = staff.auto_works().iter().filter(|w| w.line == line);
+                let mut seen = std::collections::BTreeMap::new();
+                for own in own {
+                    let work = books.works.iter().find(|w| w.id == own.id);
+                    let lack = staff.lacking_works().iter().find(|l| l.0 == own.id);
+                    let Some(work) = work else { continue };
+                    let entry = seen
+                        .entry((lack.map(|l| l.1), work.paused))
+                        .or_insert((0, 0));
+                    *entry = (entry.0 + 1, entry.1 + work.received / PRODUCT);
+                }
+                println!("    {line:?}: {:?} {seen:?}", staff.standing(line));
+            }
+            let sends = &state.sends[faction.index()].list;
+            let moved: i64 = sends.iter().map(|s| s.moved).sum();
+            let idle = sends.iter().filter(|s| s.moved == 0).count();
+            println!(
+                "    sends {} moving {} idle {idle}",
+                sends.len(),
+                moved / PRODUCT
+            );
+            let mut lacks = std::collections::BTreeMap::new();
+            for (_, lack) in staff.lacking_divisions() {
+                *lacks.entry(*lack).or_insert(0) += 1;
+            }
+            println!("    divisions without: {lacks:?}");
+        }
     }
     deciding.print("one staff");
     together.print("all staffs of a tick");

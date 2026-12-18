@@ -86,7 +86,7 @@ fn digest(state: &State, old: &Old) -> String {
         .unwrap();
     }
     for f in &state.factions {
-        write!(text, "{} {};", f.gathered, f.lost).unwrap();
+        write!(text, "{} {};", f.made, f.lost).unwrap();
     }
     short_hash(text.as_bytes())
 }
@@ -170,6 +170,8 @@ impl Old {
                     e.u8(kind);
                     e.u32(army);
                 }
+                // 보급은 이 기록을 쓴 뒤에 들어왔다. 작전이 낸 것만 견준다. 보급이 한 일은 몸의 상태에 있다.
+                Order::Send { .. } | Order::CancelSends { .. } => {}
                 _ => panic!("the staff never gives {order:?}"),
             }
         }
@@ -186,6 +188,7 @@ impl Old {
             | O::Recall { .. }
             | O::SetProduction(_)
             | O::TakeWorks { .. }
+            | O::Rally { .. }
             | O::Dropped(_) => {}
             O::Assign { to, .. } => {
                 if let Membership::Corps(army) = to {
@@ -208,6 +211,7 @@ impl Old {
             | O::MoveArmyNext { army, .. }
             | O::CreateField { army }
             | O::DisbandField { army }
+            | O::Favor { army, .. }
             | O::SetStance { army, .. } => now(army),
         }
         order
