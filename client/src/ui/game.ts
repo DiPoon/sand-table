@@ -56,10 +56,13 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
 
 /**
  * A drawing that keeps the page longer than this, painting included, is followed by as long a rest
- * while the match runs. Shorter ones follow one another at once: with drawings of 20 ms in a row,
- * as when the map is dragged, the answers of the staff still come within a tick of 50 ms.
+ * while the match runs. The army does not wait for the page (the staff and the connection are in a
+ * thread of their own), but the page has more to do than draw: every tick brings a view to put in
+ * the store and the panels, and the player clicks. Without the rest a slow map leaves no room for
+ * either, and a click shows only after the next drawing. Shorter drawings follow one another at
+ * once, as when the map is dragged: a click waits for one of them at the most.
  */
-const REST_FROM_MS = 25;
+const REST_FROM_MS = 50;
 
 export class Game {
   readonly store = new Store();
@@ -144,8 +147,8 @@ export class Game {
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
-   * as long again, so that the answers of the staff and the player's clicks get through before the
-   * next (`REST_FROM_MS`).
+   * as long again, so that the views that came meanwhile and the player's clicks get through before
+   * the next (`REST_FROM_MS`).
    */
   private calm = 0;
   /** The wait for `calm`, before the frame is asked for. */
@@ -1409,7 +1412,7 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
-    // While paused no view comes, and there is nothing for the staff to answer.
+    // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
     this.calm = busy > REST_FROM_MS && running ? end + busy : 0;
     this.drawnAt = 0;

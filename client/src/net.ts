@@ -137,7 +137,8 @@ export type LineMaker = (tell: (told: Told) => void) => LinePort;
 export const threaded: LineMaker = (tell) =>
   new StaffThread(tell, async (tell) => {
     const [{ Line }, { StaffDesk }, { staffLoader }] = await Promise.all([import("./line"), import("./staff-desk"), import("./staff")]);
-    return new Line(new StaffDesk(staffLoader()), tell);
+    // Told later, as from the thread: an order's number is known before what became of it.
+    return new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told)));
   });
 
 /**
