@@ -159,7 +159,7 @@ enum Ending {
   ENDING_UNSPECIFIED = 0;
   ENDING_FRONT = 1; // no border with the nations of the front is left
   ENDING_UNKNOWN = 2; // saved before the plan named nations; with more than two, its target is unknown
-  ENDING_DESTROY = 3; // no land of the nation of a destroy is left
+  ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
 }
 
 message Sector {

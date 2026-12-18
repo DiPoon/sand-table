@@ -895,7 +895,7 @@ export enum Ending {
   UNKNOWN = 2,
 
   /**
-   * no land of the nation of a destroy is left
+   * none of the land a destroy tracked is left: taken by us or by another nation
    *
    * @generated from enum value: ENDING_DESTROY = 3;
    */

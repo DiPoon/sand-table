@@ -4,7 +4,7 @@
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
 //! 작전이 맡은 나라를 적기 전의 형식([`BEFORE_NATIONS`])도 읽는다. 나라가 둘인 판이면 상대 나라를
-//! 맡은 것으로 읽고(전과 같은 뜻이다), 나라가 여럿인 판이면 전선과 섬멸을 끝내고 남은 명령을 중지해
+//! 맡은 것으로 읽고(다닐 수 있는 주인 없는 땅이 없으면 전과 같은 뜻이다), 나라가 여럿인 판이면 전선과 섬멸을 끝내고 남은 명령을 중지해
 //! 둔다: 무엇을 칠지 모르는 것을 다른 뜻으로 바꾸지 않는다.
 
 use alloc::collections::VecDeque;
@@ -34,8 +34,9 @@ type Result<T> = core::result::Result<T, DecodeError>;
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Now,
-    /// 맡은 나라를 적기 전. 옛 전선과 섬멸은 우리 말고 모든 나라를 맡았으므로, 그런 나라가 하나뿐이면
-    /// 그 나라(`other`)를 맡은 것과 뜻이 같다. 여럿이면 `None`이다.
+    /// 맡은 나라를 적기 전. 옛 전선과 섬멸은 우리 말고 모든 나라와 주인 없는 땅을 맡았으므로, 그런 나라가
+    /// 하나뿐이면 그 나라(`other`)를 맡은 것으로 읽는다. 주인 없는 땅이 없으면 뜻이 같다. 여럿이면
+    /// `None`이다.
     BeforeNations {
         other: Option<FactionId>,
     },
@@ -699,8 +700,9 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_keeps_its_nations_and_factories() {
-        let (map, desk) = desk(3);
+    fn a_plan_keeps_its_nations_factories_and_what_ended() {
+        let (map, mut desk) = desk(3);
+        desk.armies[0].ended = Some((7, Ending::Destroy));
         let saved = load(&map, desk.faction, &save(&map, &desk, None, &[], &[])).unwrap();
         assert_eq!(saved.desk, desk);
         assert_eq!(
@@ -731,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_plan_of_two_nations_means_the_other_nation() {
+    fn an_old_plan_of_two_nations_is_read_as_the_other_nation() {
         let (map, desk) = desk(2);
         let bytes = save_before_nations(&map, &desk);
         let saved = load(&map, desk.faction, &bytes).unwrap().desk;

@@ -123,6 +123,7 @@ fn files() -> Vec<(String, Vec<u8>)> {
             Task::Front(ProvinceId(3)),
             Task::Front(ProvinceId(7)),
             Task::Front(ProvinceId(51)),
+            Task::Front(ProvinceId(62)),
             destroy(5),
             destroy(10),
             destroy(25),

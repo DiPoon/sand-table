@@ -226,7 +226,9 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     expect(after.endedOrder).toBe(ordered);
     expect(after.queue).toEqual([]);
     await expect(turkey.locator(".toast", { hasText: "제2군단의 전선이 끝났습니다" })).toBeVisible();
-    // The corps that took Syria are told that their destroys ended too.
+    // The corps that took Syria are told that their destroys ended too, once the last defender has left.
+    const takers = [one, ...rest];
+    await turkey.waitForFunction((ids) => ids.some((id) => window.sandtable.store.army(id)!.ending !== 0), takers, { timeout: 120_000 });
     await expect(turkey.locator(".toast", { hasText: "섬멸이 끝났습니다" }).first()).toBeVisible();
     await shot(turkey, "3-front-ended");
     // It did not move on to the border with Britain beyond.

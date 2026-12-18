@@ -1623,7 +1623,7 @@ pub enum Ending {
     Front = 1,
     /// saved before the plan named nations; with more than two, its target is unknown
     Unknown = 2,
-    /// no land of the nation of a destroy is left
+    /// none of the land a destroy tracked is left: taken by us or by another nation
     Destroy = 3,
 }
 impl Ending {

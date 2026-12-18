@@ -193,6 +193,7 @@ fn advance(a: &mut Army) {
     if a.wait == Some(Wait::Failed) {
         return;
     }
+    let mut told = false;
     while let Some(head) = a.queue.first() {
         let failed = matches!(head, Mission::Breached);
         if !failed && !head.finished() {
@@ -205,8 +206,12 @@ fn advance(a: &mut Army) {
             Mission::Pocket { .. } | Mission::Mainland { .. } => Some(Ending::Destroy),
             _ => None,
         };
-        if let Some(ending) = ending {
+        // 한 틱에 여럿이 끝나면 앞의 것을 알린다: 전선 뒤에 예약한 섬멸이 같은 틱에 끝나는 일이 흔하다.
+        if let Some(ending) = ending
+            && !told
+        {
             a.ended = Some((a.order_ids[0], ending));
+            told = true;
         }
         a.remove_order(0);
         a.pins.clear();
@@ -246,5 +251,39 @@ pub(crate) fn rejoin(armies: &mut [Army], d: &mut Division) {
 pub(crate) fn redeploy_corps(armies: &mut [Army], d: &Division) {
     if let Some(corps) = d.corps.and_then(|id| army::find(armies, id)) {
         armies[corps].redeploy = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::String;
+    use alloc::vec;
+    use sim::ArmyId;
+
+    #[test]
+    fn of_two_operations_that_end_in_one_tick_the_first_is_told() {
+        let mut a = Army::corps(ArmyId(1), String::from("A"));
+
+        a.push_order(
+            1,
+            Mission::Front {
+                nations: vec![FactionId::from_index(1)],
+                edges: Vec::new(),
+            },
+        );
+        a.push_order(
+            2,
+            Mission::Pocket {
+                nation: Some(FactionId::from_index(1)),
+                area: Vec::new(),
+            },
+        );
+        a.push_order(3, Mission::Occupy(vec![ProvinceId(0)]));
+        a.running = true;
+        advance(&mut a);
+        assert_eq!(a.ended, Some((1, Ending::Front)));
+        assert_eq!(a.order_ids, [3]);
+        assert!(a.running);
     }
 }

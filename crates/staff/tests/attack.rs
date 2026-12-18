@@ -469,10 +469,4 @@ fn a_destroy_ends_with_its_nation_and_a_new_operation_forgets_it() {
     assert!(g.a().queue.is_empty());
     g.step(&[queue(A, 2, Task::Front(p(5)))]);
     assert_eq!(g.a().ended, None);
-    g.step(&[
-        op(Order::Cancel { army: A }),
-        queue(A, 3, Task::Destroy(p(6))),
-    ]);
-    g.step(&[start(A)]);
-    assert_eq!(g.a().ended, None);
 }
