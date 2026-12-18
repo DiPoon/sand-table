@@ -334,8 +334,10 @@ fn disconnected_objectives_resume_only_after_another_force_opens_the_path() {
 fn visible_defenders_draw_a_coordinated_attack_in_every_destroy_mode() {
     for (seed, mainland) in [(0, false), (3, false), (5, true)] {
         let mut world = board(6, 2, &[0], &[6]);
-        if mainland {
-            world.factions[1].capital = Some(p(5));
+        if !mainland {
+            // 공장이 가장 많은 적의 덩어리를 우리 땅 안에 둔다. 오른쪽의 적지는 포위 지역이 된다.
+            world.initial_control[1] = Some(FactionId::from_index(1));
+            world.provinces[1].factory = 5;
         }
         add_division(&mut world, 1, 3, None);
         let task = Task::Destroy(p(seed));
@@ -373,8 +375,8 @@ fn hidden_units_do_not_change_automatic_paths() {
 
 #[test]
 fn sweeping_territory_next_to_mainland_waits_without_attacking() {
-    let mut world = board(6, 2, &[2], &[8]);
-    world.factions[1].capital = Some(p(5));
+    // 적의 땅은 한 덩어리라 본토다.
+    let world = board(6, 2, &[2], &[8]);
     let task = Task::Destroy(p(2));
     let (mut engine, mut state) = deploy(world, task);
     run(&mut engine, &mut state, 20);

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use sim::{FactionId, ProvinceId};
 
-use crate::army::{self, Army, Wait};
+use crate::army::{self, Army, Ended, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -28,13 +28,14 @@ impl Desk {
                     map,
                     before,
                     &self.control,
+                    &self.factories,
                     self.faction,
                     mission,
                     &self.enemies,
                 );
                 known.push((old, mission.clone()));
             }
-            if let Some(Mission::Front(edges)) = a.queue.first() {
+            if let Some(Mission::Front { edges, .. }) = a.queue.first() {
                 let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
                 a.pins.retain(|(p, _)| present(p));
                 a.sectors.retain(|(p, _)| present(p));
@@ -57,7 +58,7 @@ impl Desk {
         for a in &mut self.armies {
             // 적군의 후퇴가 끝날 때는 통제권 변화가 없어도 완료 조건이 달라진다.
             for mission in &mut a.queue {
-                if let Mission::Pocket(area) | Mission::Mainland(area) = mission {
+                if let Mission::Pocket { area, .. } | Mission::Mainland { area, .. } = mission {
                     area.retain(|&p| {
                         control[p.index()] != faction
                             || self
@@ -164,7 +165,7 @@ impl Desk {
             return false;
         }
         match (d.assignment, mission) {
-            (Assignment::Hold, Mission::Front(edges)) => {
+            (Assignment::Hold, Mission::Front { edges, .. }) => {
                 self.ours(post) && edges.binary_search_by_key(&post, |e| e.0).is_ok()
             }
             (Assignment::Hold, Mission::Occupy(cells)) => {
@@ -196,6 +197,10 @@ fn advance(a: &mut Army) {
         let failed = matches!(head, Mission::Breached);
         if !failed && !head.finished() {
             break;
+        }
+        // 맡은 나라와의 국경이 없어진 전선. 다른 나라의 국경으로 옮겨 가지 않고 끝났다고 알린다.
+        if matches!(head, Mission::Front { .. }) {
+            a.ended = Some((a.order_ids[0], Ended::Front));
         }
         a.remove_order(0);
         a.pins.clear();

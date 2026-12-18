@@ -89,7 +89,7 @@ impl Session {
         let faction = u8::try_from(welcome.faction_id)
             .ok()
             .and_then(FactionId::new)
-            .filter(|f| f.index() < map.capitals.len())
+            .filter(|f| f.index() < map.factions)
             .ok_or(Error::Order("unknown faction"))?;
         let key = (welcome.match_key.clone(), faction);
         match &mut self.game {

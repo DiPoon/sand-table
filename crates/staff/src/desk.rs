@@ -28,6 +28,8 @@ pub(crate) struct Desk {
     pub tick: Option<u64>,
     /// 프로빈스마다 통제하는 진영.
     pub control: Vec<Option<FactionId>>,
+    /// 프로빈스마다의 공장 레벨. 모두에게 공개다. 나라의 본토를 가른다.
+    pub factories: Vec<u8>,
     /// 시야 안의 적 사단.
     pub enemies: Vec<Enemy>,
     /// 우리 사단. 번호 순이다.
@@ -79,6 +81,7 @@ impl Desk {
             faction,
             tick: None,
             control: Vec::new(),
+            factories: Vec::new(),
             enemies: Vec::new(),
             divisions: Vec::new(),
             armies: Vec::new(),
@@ -105,6 +108,7 @@ impl Desk {
         let missed = self.tick.is_some_and(|tick| view.tick != tick + 1);
         self.tick = Some(view.tick);
         self.founding = 0;
+        self.see_factories(view);
         self.meet_corps(view);
         self.enemies.clear();
         let enemies = view.divisions.iter().filter(|d| d.own.is_none());
@@ -133,6 +137,19 @@ impl Desk {
         self.mark_losses(map);
         self.divisions.retain(Division::is_alive);
         self.meet_divisions(view);
+    }
+
+    /// 뷰의 공장 레벨을 옮겨 적는다. 공장은 짓거나 부서질 때만 바뀌므로 대개 그대로다.
+    pub(crate) fn see_factories(&mut self, view: &View) {
+        let same = self.factories.len() == view.provinces.len()
+            && self
+                .factories
+                .iter()
+                .zip(&view.provinces)
+                .all(|(&a, p)| a == p.factory);
+        if !same {
+            self.factories = view.provinces.iter().map(|p| p.factory).collect();
+        }
     }
 
     /// 서버에 있는 군단을 조직의 목록에 넣는다. 야전군은 서버가 모르는 참모의 것이다.
@@ -465,7 +482,7 @@ impl Desk {
                 && army.wait.is_none()
                 && matches!(
                     army.queue.first(),
-                    Some(Mission::Front(_) | Mission::Occupy(_))
+                    Some(Mission::Front { .. } | Mission::Occupy(_))
                 );
             let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
             if settled && members.iter().all(holding) {

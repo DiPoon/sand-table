@@ -1430,6 +1430,10 @@ pub struct Mission {
     /// front
     #[prost(message, repeated, tag="4")]
     pub borders: ::prost::alloc::vec::Vec<Border>,
+    /// Faction IDs a front or a destroy is about, in order. Unclaimed land goes with any of them.
+    /// Empty for an occupation, a sweep, a failure, and a destroy of unclaimed land.
+    #[prost(uint32, repeated, tag="5")]
+    pub nations: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Sector {
@@ -1479,6 +1483,12 @@ pub struct ArmyPlan {
     pub sectors: ::prost::alloc::vec::Vec<Sector>,
     #[prost(bool, tag="15")]
     pub sweep_lost: bool,
+    /// The order that ended on its own last, and why. Cleared when the player gives this organization
+    /// an operation.
+    #[prost(uint64, tag="16")]
+    pub ended_order: u64,
+    #[prost(enumeration="Ending", tag="17")]
+    pub ending: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {
@@ -1600,6 +1610,38 @@ impl MissionKind {
             "MISSION_KIND_POCKET" => Some(Self::Pocket),
             "MISSION_KIND_MAINLAND" => Some(Self::Mainland),
             "MISSION_KIND_BREACHED" => Some(Self::Breached),
+            _ => None,
+        }
+    }
+}
+/// Why an operation ended on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Ending {
+    Unspecified = 0,
+    /// no border with the nations of the front is left
+    Front = 1,
+    /// saved before the plan named nations; with more than two, its target is unknown
+    Unknown = 2,
+}
+impl Ending {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ENDING_UNSPECIFIED",
+            Self::Front => "ENDING_FRONT",
+            Self::Unknown => "ENDING_UNKNOWN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ENDING_UNSPECIFIED" => Some(Self::Unspecified),
+            "ENDING_FRONT" => Some(Self::Front),
+            "ENDING_UNKNOWN" => Some(Self::Unknown),
             _ => None,
         }
     }

@@ -90,13 +90,13 @@ impl Deployment<'_> {
         let mission = army.queue.first().expect("실행 중인 작전은 목표가 있다");
         let ours = |p: ProvinceId| self.ours(p);
         let area: Cow<'_, [ProvinceId]> = match mission {
-            Mission::Front(edges) => {
+            Mission::Front { edges, .. } => {
                 let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
                 cells.dedup();
                 Cow::Owned(cells)
             }
             // 점령지에 남은 후퇴 병력은 임무 완료만 늦춘다. 경비대를 보내지 않는다.
-            Mission::Pocket(cells) | Mission::Mainland(cells)
+            Mission::Pocket { area: cells, .. } | Mission::Mainland { area: cells, .. }
                 if cells.iter().copied().any(ours) =>
             {
                 Cow::Owned(cells.iter().copied().filter(|&p| !ours(p)).collect())
@@ -121,7 +121,7 @@ impl Deployment<'_> {
 
         let mut counts = ResultCounts::default();
         let mut sectors = Vec::new();
-        if matches!(mission, Mission::Front(_) | Mission::Occupy(_)) {
+        if matches!(mission, Mission::Front { .. } | Mission::Occupy(_)) {
             if army.field {
                 let groups: Vec<_> = troops
                     .chunk_by(|&a, &b| divisions[a].corps == divisions[b].corps)

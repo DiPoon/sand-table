@@ -76,6 +76,12 @@ impl Staff {
                 self.desk = decided;
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
+        } else {
+            // 같은 틱을 다시 본다. 공장을 모르는 옛 형식에서 되읽었으면 여기서 처음 안다.
+            self.desk.see_factories(view);
+            if let Some(decided) = &mut self.decided {
+                decided.see_factories(view);
+            }
         }
         self.recall(view);
         self.marching = view

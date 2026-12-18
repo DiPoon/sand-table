@@ -82,6 +82,8 @@ fn to_the_sea(world: &World, us: FactionId, from: ProvinceId) -> Option<Vec<Prov
 fn targets_to_the_sea_are_valid_on_the_generated_map() {
     let world = data::load(&common::data_dir(), "generated").unwrap();
     let map = Map::of(&world);
+    let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
+    let designate = |control, us, task: &Task| designate(&map, control, &factories, us, task);
     let mut counts = Vec::new();
     for index in 0..world.factions.len() {
         let us = FactionId::from_index(index);
@@ -95,14 +97,14 @@ fn targets_to_the_sea_are_valid_on_the_generated_map() {
             let Some(line) = to_the_sea(&world, us, from) else {
                 continue;
             };
-            let Some(Mission::Front(edges)) = designate(&map, control, us, &Task::Front(from))
+            let Some(Mission::Front { edges, .. }) = designate(control, us, &Task::Front(from))
             else {
                 panic!("expected a border")
             };
             assert_eq!(edges.len(), 68);
-            assert!(designate(&map, control, us, &Task::Occupy(line[1..].to_vec())).is_some());
+            assert!(designate(control, us, &Task::Occupy(line[1..].to_vec())).is_some());
             let task = Task::Destroy(line[1]);
-            let Some(Mission::Mainland(fill)) = designate(&map, control, us, &task) else {
+            let Some(Mission::Mainland { area: fill, .. }) = designate(control, us, &task) else {
                 panic!("expected a mainland")
             };
             assert!(fill.len() > 256);

@@ -81,7 +81,7 @@ fn army(state: &State, id: ArmyId) -> &common::table::Army {
 }
 
 fn front_of(state: &State, id: ArmyId) -> Vec<usize> {
-    let Mission::Front(edges) = &army(state, id).queue[0] else {
+    let Mission::Front { edges, .. } = &army(state, id).queue[0] else {
         panic!("전선 임무가 있어야 한다");
     };
     let mut cells: Vec<_> = edges.iter().map(|(p, _)| p.index()).collect();
