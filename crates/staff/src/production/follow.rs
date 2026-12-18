@@ -72,7 +72,7 @@ impl Production {
             if find_work(view, their.id).is_none() && gone.cancelled(their.task, their.progress) {
                 given_up.extend(match their.from {
                     Some(line) => Vec::from([GivenUp::of(their.task, line)]),
-                    None => self.would_replace(map, their.task),
+                    None => self.would_replace(map, view, their.task),
                 });
             }
         }
@@ -88,6 +88,13 @@ impl Production {
                 });
             }
         }
+        // 허브 잇기의 변이면 그 길이 이으려던 허브들도 잇지 않는다.
+        for index in 0..given_up.len() {
+            if let GivenUp::Rail(Line::Connect, a, b) = given_up[index] {
+                let links = self.joining.iter().filter(|(edge, _)| *edge == (a, b));
+                given_up.extend(links.map(|&(_, (x, y))| GivenUp::Link(x, y)));
+            }
+        }
         for what in given_up {
             if !self.given_up.contains(&what) {
                 self.given_up.push(what);
@@ -100,10 +107,12 @@ impl Production {
     }
 
     /// 플레이어가 취소한 제 일을, 켜 둔 줄이 똑같이 시킬 수 있으면 그 줄이 건너뛸 것.
-    fn would_replace(&self, map: &Map, task: Task) -> Vec<GivenUp> {
+    fn would_replace(&self, map: &Map, view: &View, task: Task) -> Vec<GivenUp> {
         let lines: &[Line] = match task {
             Task::Factory { .. } => &[Line::Factories],
-            Task::Rail { level: 1, .. } => &[Line::Connect],
+            Task::Rail { a, b, .. } if find_rail(view, a, b).is_none_or(|r| r.level == 0) => {
+                &[Line::Connect]
+            }
             Task::Rail { .. } => &[Line::Rails],
             Task::Raise { .. } => &[Line::Front, Line::Raise],
         };

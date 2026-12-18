@@ -35,8 +35,8 @@ pub(crate) const LATE: u64 = 24;
 /// 철도가 이만큼(틱) 내리 한도까지 차 있어야 막힌 것으로 본다. 재고를 고르게 나누는 동안 잠깐 차는 것은
 /// 넓힐 까닭이 아니다.
 pub const FULL_FOR: u64 = 24;
-/// 줄 하나가 함께 벌여 두는 일의 수의 처음 값([`ProductionList::works`]). 서버의 분배 계산은 일의 수에 따라 무거워지므로 묶어 둔다
-/// (operations.md §10). 줄마다 따로 세는 까닭은, 위의 줄이 철도에 막힌 일로 자리를 다 채워도 그 철도를
+/// 줄 하나가 함께 벌여 두는 일의 수의 처음 값([`ProductionList::works`]). 서버의 분배 계산은 일의 수에 따라
+/// 무거워지므로 묶어 둔다(operations.md §10). 줄마다 따로 세는 까닭은, 위의 줄이 철도에 막힌 일로 자리를 다 채워도 그 철도를
 /// 넓히는 줄에는 자리가 있어야 하기 때문이다.
 pub const MOST_WORKS: usize = 12;
 /// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도(200)까지 남은 것은 플레이어의 몫이다.
@@ -293,6 +293,8 @@ pub(crate) enum GivenUp {
     Factory(ProvinceId),
     /// 이 줄이 이 변을 짓거나 넓히지 않는다.
     Rail(Line, ProvinceId, ProvinceId),
+    /// 허브 잇기의 길을 취소했다. 이 두 허브의 무리는 어디로도 잇지 않는다.
+    Link(ProvinceId, ProvinceId),
     /// 이 군단에 이 줄이 사단을 만들지 않는다.
     Corps(Line, ArmyId),
 }
@@ -309,6 +311,7 @@ impl GivenUp {
     fn line(self) -> Line {
         match self {
             Self::Factory(_) => Line::Factories,
+            Self::Link(..) => Line::Connect,
             Self::Rail(line, ..) | Self::Corps(line, _) => line,
         }
     }
@@ -341,6 +344,8 @@ pub(crate) struct Production {
     pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
     pub given_up: Vec<GivenUp>,
+    /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
+    pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
     /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
     pub released: Vec<(WorkId, u64)>,
     /// `(a, b)` 순이다.
@@ -362,6 +367,7 @@ impl Production {
             theirs: Vec::new(),
             held: Vec::new(),
             given_up: Vec::new(),
+            joining: Vec::new(),
             released: Vec::new(),
             full: Vec::new(),
             standings: Default::default(),
@@ -421,7 +427,15 @@ impl Production {
 
     /// 플레이어가 취소해 이 줄이 다시 시키지 않는 것의 수.
     pub(crate) fn given_up(&self, line: Line) -> usize {
-        self.given_up.iter().filter(|g| g.line() == line).count()
+        let links = self
+            .given_up
+            .iter()
+            .filter(|g| matches!(g, GivenUp::Link(..)));
+        match links.count() {
+            // 길 하나를 취소하면 그 변들도 저마다 적혀 있다. 길로 센다.
+            links if links > 0 && line == Line::Connect => links,
+            _ => self.given_up.iter().filter(|g| g.line() == line).count(),
+        }
     }
 
     /// 일이 드는 줄. 목록이 시키지 않은 것은 직접 시킨 일이다.

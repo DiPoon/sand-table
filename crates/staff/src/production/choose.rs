@@ -17,7 +17,7 @@ use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId
 use view::View;
 
 use super::books::{Books, Pool, remaining};
-use super::follow::{find_rail, put_first};
+use super::follow::{find_rail, find_work as view_work, put_first};
 use super::{
     Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, Stage, Standing, Task,
 };
@@ -61,7 +61,7 @@ pub(super) struct Judgement<'a> {
     /// 지금 줄이 더 벌일 수 있는 수.
     pub line_room: usize,
     /// 일하는 칸과 변. 같은 시설을 두 번 시키지 않는다.
-    sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
+    pub sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
     /// 만드는 중인 사단: 허브와 들어갈 군단.
     raising: Vec<(ProvinceId, Option<ArmyId>)>,
 }
@@ -172,15 +172,10 @@ impl Production {
     ) -> bool {
         judgement.busy.fill(false);
         judgement.choked.fill(false);
-        let mut open = self.own.iter().filter(|o| o.line == line).count();
-        if line == Line::Connect {
-            // 새로 차지한 땅의 빈 허브 곁에서는 재고가 없어 선 변이 생긴다. 그런 것은 반만 세어, 다른 곳을
-            // 잇는 데 남은 자리를 다 막지 않게 한다.
-            let starved = |w: &&Work| w.received == 0 && w.shortage.is_some();
-            let mut works = view.faction.works.iter();
-            let starved = works.by_ref().filter(starved);
-            open -= starved.filter(|w| self.line_of(w.id) == line).count() / 2;
-        }
+        // 허브를 잃은 땅에 남은 일은 서버에 짐이 되지 않는다. 자리를 세지 않는다.
+        let idle = |id| view_work(view, id).is_some_and(|w| w.shortage == Some(Shortage::NoHub));
+        let mine = self.own.iter().filter(|o| o.line == line);
+        let open = mine.filter(|o| !idle(o.id)).count();
         let asked = self.asked.iter().filter(|a| a.line == line).count();
         judgement.line_room = self.list.works.saturating_sub(open + asked);
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
@@ -194,7 +189,7 @@ impl Production {
                 continue;
             }
             any = true;
-            let pool = judgement.books.pool_of(&work.job);
+            let pool = judgement.books.payer(&work.job);
             let cost = remaining(judgement.map, view, &work.job);
             let stage = self.held.iter().find(|h| h.id == id).map(|h| h.stage);
             // 플레이어가 앞세운 일은 줄들보다 앞이라 재고를 기다리지 않는다.
@@ -265,12 +260,12 @@ impl Production {
         }
         let books = Books::of(map, view);
         running.any(|w| {
-            let pool = books.pool_of(&w.job);
+            let pool = books.payer(&w.job);
             pool.is_some_and(|p| books.stock[p] < books.storage[p] * self.list.stock / 1000)
         })
     }
 
-    fn gave_up(&self, what: GivenUp) -> bool {
+    pub(super) fn gave_up(&self, what: GivenUp) -> bool {
         self.given_up.contains(&what)
     }
 
@@ -384,7 +379,8 @@ impl Production {
             if province.in_battle || depth[index] == Some(0) || !j.map.passable(at) {
                 continue;
             }
-            let (Some(&cost), Some(pool)) = (cost, j.books.pool(at)) else {
+            let (Some(&cost), Some(pool)) = (cost, j.books.payer(&Job::Factory { at, level }))
+            else {
                 continue;
             };
             let more = Map::at_level(&economy.factory_output, level + 1)
@@ -481,13 +477,17 @@ impl Judgement<'_> {
         }
     }
 
+    pub(super) fn payer(&self, task: Task) -> Option<Pool> {
+        self.books.payer(&job(task))
+    }
+
     pub(super) fn cost(&self, task: Task) -> i64 {
         remaining(self.map, self.view, &job(task))
     }
 
     /// 시켰지만 아직 뷰에 없는 일의 몫을 뗀다.
     fn spend(&mut self, task: Task) {
-        if let Some(pool) = self.books.pool_of(&job(task)) {
+        if let Some(pool) = self.payer(task) {
             self.left[pool] -= self.cost(task);
             self.busy[pool] = true;
         }
@@ -517,25 +517,10 @@ impl Judgement<'_> {
 
     /// 한 무리의 재고로 이 일들을 시킨다. `ticks`는 가장 빨리 끝낼 때 걸리는 틱이다.
     fn start(&mut self, line: Line, tasks: &[Task], cost: i64, ticks: i64) -> Option<Try> {
-        let pool = tasks
-            .first()
-            .and_then(|&t| self.books.pool_of(&job(t)))
-            .filter(|&p| p < self.left.len());
+        let pool = tasks.first().and_then(|&t| self.payer(t));
         let Some(pool) = pool else {
             return Some(Try::Short(false));
         };
-        self.start_from(pool, line, tasks, cost, ticks)
-    }
-
-    /// [`Self::start`]와 같고, 어느 무리의 재고로 할지를 부르는 쪽이 정한다.
-    pub(super) fn start_from(
-        &mut self,
-        pool: Pool,
-        line: Line,
-        tasks: &[Task],
-        cost: i64,
-        ticks: i64,
-    ) -> Option<Try> {
         if self.room.min(self.line_room) < tasks.len() {
             return None;
         }
@@ -544,19 +529,23 @@ impl Judgement<'_> {
             self.save_up(pool);
             return Some(Try::Short(turn));
         }
-        self.left[pool] -= cost;
-        self.busy[pool] = true;
-        self.room -= tasks.len();
-        self.line_room -= tasks.len();
-        for &task in tasks {
-            self.note(task);
-            self.tasks.push((line, task));
-        }
+        self.begin(line, tasks);
         Some(Try::Started)
     }
 
+    /// 시킬 것으로 적고, 저마다 값을 대는 무리에서 뗀다.
+    pub(super) fn begin(&mut self, line: Line, tasks: &[Task]) {
+        self.room -= tasks.len();
+        self.line_room -= tasks.len();
+        for &task in tasks {
+            self.spend(task);
+            self.note(task);
+            self.tasks.push((line, task));
+        }
+    }
+
     /// 이 무리에서 지금 줄의 차례가 왔는가. 위의 줄이 다 쓰거나, 재고가 아직 목표에 차지 않았으면 아니다.
-    fn in_turn(&self, pool: Pool) -> bool {
+    pub(super) fn in_turn(&self, pool: Pool) -> bool {
         !self.dry[pool] && !(self.guarded && self.short[pool])
     }
 
@@ -573,7 +562,7 @@ impl Judgement<'_> {
 
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
     /// 모아도 닿지 않고, 막힌 철도는 아래의 줄이 넓힌다.
-    fn save_up(&mut self, pool: Pool) {
+    pub(super) fn save_up(&mut self, pool: Pool) {
         self.dry[pool] |= !self.choked[pool];
     }
 
@@ -581,7 +570,7 @@ impl Judgement<'_> {
     ///
     /// 들어오는 것이 적은 무리에서는 그 줄에 벌인 일이 하나도 없으면 하나를 먼저 시킨다: 들어오는
     /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래는 [`Self::spares`]가 정한다.
-    fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
+    pub(super) fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         if self.dry[pool] {
             return false;
         }
@@ -616,7 +605,12 @@ impl Judgement<'_> {
             let most = usize::try_from(throughput / pace).unwrap_or(0).max(1);
             let here = self.raising.iter().filter(|&&(p, _)| p == at).count();
             let open = here < most && !self.jammed.contains(&at);
-            let Some(pool) = self.books.pool(at).filter(|_| open) else {
+            let site = Task::Raise {
+                at,
+                unit_type,
+                corps,
+            };
+            let Some(pool) = self.payer(site).filter(|_| open) else {
                 continue;
             };
             if !self.affords(pool, cost, ticks) {
@@ -672,6 +666,14 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
+    /// 처음 상태. `given_up`이면 플레이어가 취소해 건너뛰는 것이 있다.
+    pub(super) fn refused(given_up: bool) -> Self {
+        Self {
+            given_up,
+            ..Self::default()
+        }
+    }
+
     /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.
     pub(super) fn add(&mut self, tried: Option<impl Into<Raised>>) -> bool {
         self.last_started = false;

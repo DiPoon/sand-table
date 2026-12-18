@@ -633,6 +633,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         theirs,
         held,
         given_up,
+        joining,
         released,
         full,
         standings,
@@ -703,10 +704,20 @@ fn write_production(e: &mut Encoder, production: &Production) {
             e.u32(a.0);
             e.u32(b.0);
         }
+        GivenUp::Link(a, b) => {
+            e.u8(4);
+            e.u32(a.0);
+            e.u32(b.0);
+        }
         GivenUp::Corps(line, corps) => {
             e.u8(3);
             write_line_of(e, line);
             e.u32(corps.0);
+        }
+    });
+    write_all(e, joining, |e, ((a, b), (from, to))| {
+        for p in [a, b, from, to] {
+            e.u32(p.0);
         }
     });
     write_all(e, released, |e, (id, tick)| {
@@ -810,8 +821,13 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                     read_province(d, map)?,
                 ),
                 3 => GivenUp::Corps(read_line_of(d)?, ArmyId(d.u32()?)),
+                4 => GivenUp::Link(read_province(d, map)?, read_province(d, map)?),
                 _ => return Err(DecodeError::Invalid("cancelled work")),
             })
+        })?,
+        joining: read_all(d, 16, |d| {
+            let edge = (read_province(d, map)?, read_province(d, map)?);
+            Ok((edge, (read_province(d, map)?, read_province(d, map)?)))
         })?,
         released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
         full: read_all(d, 16, |d| {

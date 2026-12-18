@@ -578,16 +578,237 @@ fn a_link_the_player_cancelled_is_not_laid_again_nor_round_it() {
     game.step(vec![Basic::CancelWorks { works }]);
     game.run(60);
     assert_eq!(game.works(), []);
-    assert_eq!(game.staff.given_up(Line::Connect), 4);
+    assert_eq!(game.staff.given_up(Line::Connect), 1);
+    assert_eq!(game.progress(Line::Connect), Progress::GivenUp);
     game.turn_on(&[]);
     game.turn_on(&[Line::Connect]);
     game.run(2);
     assert_eq!(game.works().len(), 4);
 }
 
+/// 갓 지은 허브와 갓 차지한 허브는 비어 있다. 값은 자재가 닿는 허브 가운데 넉넉한 쪽이 댄다.
+#[test]
+fn an_empty_hub_is_joined_with_the_stock_of_the_others() {
+    for (rails, stock, works) in [
+        (&[0, 1, 2, 3][..], false, 12), // 남은 변 하나는 빈 허브 곁이다
+        (&[], false, 12),
+        (&[], false, 2), // 나눠서 놓아도 끝까지 간다
+        (&[], true, 12), // 재고 채우기의 아래에서도
+    ] {
+        let mut game = Match::new(strip(12, &[0, 5], rails));
+        game.state.provinces[5].stock = 0;
+        game.look();
+        let mut list = game.list(&[Line::Connect]);
+        list.works = works;
+        if stock {
+            list = ProductionList {
+                lines: game.list(&[Line::Connect, Line::Stock]).lines,
+                ..list
+            };
+            let connect = list.lines.remove(4);
+            list.lines.insert(6, connect);
+        }
+        game.give(&list);
+        game.until("the empty hub is joined", 900, |g| {
+            (0..5).all(|a| g.level(a, a + 1) == 1)
+        });
+    }
+}
+
+/// 마지막 변의 한 끝에는 빈 허브의 것만 닿고, 다른 끝에는 넉넉한 허브의 것이 닿는다. 어느 끝으로 받아도 된다.
+#[test]
+fn a_railway_is_paid_for_at_its_richer_end() {
+    let mut game = Match::new(strip(14, &[0, 6], &[]));
+    game.state.provinces[6].stock = 0;
+    game.look();
+    game.turn_on(&[Line::Connect]);
+    game.until("joined", 900, |g| (0..6).all(|a| g.level(a, a + 1) == 1));
+}
+
+/// 길의 끝까지 값을 댈 곳이 없으면 앞토막도 놓지 않는다.
+#[test]
+fn a_link_nobody_can_finish_is_not_begun() {
+    let mut game = Match::new(strip(20, &[0, 10], &[]));
+    game.state.provinces[10].stock = 100 * PRODUCT; // 들어오는 것도 없다
+    game.look();
+    let mut list = game.list(&[Line::Connect]);
+    list.works = 2;
+    game.give(&list);
+    game.run(60);
+    let rail = |(_, order): &(_, Basic)| matches!(order, Basic::BuildRail { .. });
+    assert!(!game.log.iter().any(rail));
+}
+
+/// 싸우는 칸으로는 길을 내지 않는다. 싸움이 끝나면 놓는다.
+#[test]
+fn no_link_is_laid_through_a_battle() {
+    let mut game = Match::new(strip(9, &[0, 8], &[]));
+    let calm = game.state.divisions.clone();
+    let mut fighting = calm.clone();
+    for faction in [0, 1] {
+        let mut d = calm[0].clone();
+        d.id = sim::DivisionId(u32::try_from(400 + faction).unwrap());
+        d.faction = FactionId::from_index(faction);
+        d.location = p(4);
+        d.entry = (faction == 1).then_some(sim::Entry {
+            from: p(3),
+            tick: 0,
+        });
+        fighting.push(d);
+    }
+    game.turn_on(&[Line::Connect]);
+    for _ in 0..JUDGE_EVERY + 2 {
+        game.state.divisions.clone_from(&fighting);
+        game.run(1);
+        assert!(game.state.embattled()[4]);
+    }
+    assert_eq!(game.works(), []);
+    game.state.divisions.clone_from(&calm);
+    game.look();
+    game.until("joined after the battle", 900, |g| {
+        (0..8).all(|a| g.level(a, a + 1) == 1)
+    });
+}
+
+/// 작은 땅에서는 허브가 어디까지 나눠 주는지 보이지 않는다. 그래도 잇는다.
+#[test]
+fn a_small_land_is_no_reason_not_to_join() {
+    let mut game = Match::new(strip(6, &[0, 5], &[]));
+    game.state.provinces[5].stock = 0;
+    game.look();
+    game.turn_on(&[Line::Connect]);
+    game.until("joined", 600, |g| (0..5).all(|a| g.level(a, a + 1) == 1));
+}
+
+/// 취소한 길을 이은 것으로 치되, 가운데가 빈 철도를 놓지는 않는다.
+#[test]
+fn a_cancelled_edge_is_not_taken_for_a_railway() {
+    // 길을 둘로 나눠 놓는 사이에 모두 취소한다. 남은 토막을 이어 놓지 않는다.
+    let mut game = Match::new(strip(20, &[0, 8, 16], &[]));
+    for hub in [0, 8, 16] {
+        game.state.provinces[hub].stock = 9000 * PRODUCT;
+    }
+    game.look();
+    game.turn_on(&[Line::Connect]);
+    game.run(3);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(works.len(), 12);
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(60);
+    assert_eq!(game.works(), []);
+
+    // 플레이어가 제 변을 시켰다가 취소하면, 그 변만 피해 간다.
+    let mut world = grid(6, 2, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 0 { 10 } else { 0 };
+        province.hub = if index == 0 || index == 5 { 3 } else { 0 };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Connect]);
+    list.works = 1;
+    game.give(&list);
+    game.step(vec![Basic::BuildRail {
+        route: vec![p(2), p(3)],
+        level: 1,
+    }]);
+    let mine = game.works().iter().find(|w| w.job.sites().0 == p(2));
+    let mine = mine.unwrap().id;
+    game.step(vec![Basic::CancelWorks { works: vec![mine] }]);
+    list.works = 12;
+    game.give(&list);
+    game.until("joined another way", 900, |g| {
+        g.staff.standing(Line::Connect).progress == Progress::Met
+    });
+    assert_eq!(game.level(2, 3), 0);
+    let rails = game.state.rails.iter().filter(|r| r.level > 0).count();
+    assert_eq!(rails, 7, "round the cancelled edge and no more");
+}
+
+/// 직접 시킨 새 철도의 목표를 올렸다가 취소해도, 레벨 1로 다시 시키지 않는다.
+#[test]
+fn a_new_railway_the_player_cancelled_stays_cancelled_whatever_its_goal() {
+    let mut game = Match::new(strip(8, &[0, 4], &[]));
+    let route: Vec<_> = (0..5).map(p).collect();
+    for level in [1, 2] {
+        let route = route.clone();
+        game.step(vec![Basic::BuildRail { route, level }]);
+    }
+    game.turn_on(&[Line::Connect]);
+    game.run(2);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(works.len(), 4);
+    assert!(game.auto(Line::Connect).is_empty());
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(60);
+    assert_eq!(game.works(), []);
+}
+
+/// 두 길이 한 변을 함께 지나도 한 번만 시킨다.
+#[test]
+fn an_edge_two_links_share_is_ordered_once() {
+    // 십자: 가로줄의 양 끝과 세로줄의 아래 끝에 허브가 있다.
+    let mut world = grid(5, 5, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    let cross = |i: usize| i / 5 == 2 || i % 5 == 2;
+    for (index, province) in world.provinces.iter_mut().enumerate().take(25) {
+        province.factory = if index == 10 { 10 } else { 0 };
+        province.hub = if [10, 14, 22, 2].contains(&index) {
+            3
+        } else {
+            0
+        };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+        if !cross(index) {
+            world.initial_control[index] = None;
+        }
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Connect]);
+    game.run(200);
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, order) in &game.log {
+        if let Basic::BuildRail { route, .. } = order {
+            assert!(seen.insert(route.clone()), "{route:?} twice");
+        }
+    }
+    assert_eq!(game.progress(Line::Connect), Progress::Met);
+}
+
 #[test]
 fn a_battle_on_a_railway_is_no_reason_to_lay_another_and_a_hub_in_battle_waits() {
-    let mut game = Match::new(strip(9, &[0, 4, 8], &[0, 1, 2, 3]));
+    // 둘째 줄이 있어, 2를 돌아서 0과 4를 이을 길이 있다.
+    let mut world = strip(9, &[0, 4, 8], &[0, 1, 2, 3]);
+    let enemy = world.provinces.len() - 1;
+    let second = world.provinces.len();
+    for x in 0..9 {
+        let mut below = sim::testkit::province(format!("y{x}"));
+        below.edges.push(sim::testkit::edge(x));
+        world.provinces[x]
+            .edges
+            .push(sim::testkit::edge(second + x));
+        if x > 0 {
+            below.edges.push(sim::testkit::edge(second + x - 1));
+        }
+        if x < 8 {
+            below.edges.push(sim::testkit::edge(second + x + 1));
+        }
+        world.provinces.push(below);
+        world.initial_control.push(Some(us()));
+    }
+    assert_eq!(world.initial_control[enemy], Some(FactionId::from_index(1)));
+    let mut game = Match::new(world);
     let calm = game.state.divisions.clone();
     // 2에서는 철도 위에서, 8에서는 떨어진 허브에서 싸운다. 틱마다 다시 세워 싸움이 끝나지 않게 한다.
     let mut fighting = calm.clone();
