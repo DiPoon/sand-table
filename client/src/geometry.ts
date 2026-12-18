@@ -334,15 +334,16 @@ export interface CityName {
 
 /**
  * The names of cities that show, the largest factories first: a name is left
- * out where it would run into one of a larger city, and no more than `most`
- * are kept. Given the cities of the whole map, the answer depends on the zoom
+ * out where it would come within `gap` pixels of one of a larger city, and no
+ * more than `most` are kept, so that they spread over the map. Given the cities of the whole map, the answer depends on the zoom
  * alone, so that names do not come and go while the map is dragged.
  */
-export function shownCities(cities: readonly CityName[], most: number): CityName[] {
+export function shownCities(cities: readonly CityName[], most: number, gap = 0): CityName[] {
   const shown: CityName[] = [];
   for (const city of [...cities].sort((a, b) => b.level - a.level || a.id - b.id)) {
     if (shown.length >= most) break;
-    if (!shown.some((other) => overlap(city, other))) shown.push(city);
+    const around = { x: city.x, y: city.y, w: city.w + 2 * gap, h: city.h + 2 * gap };
+    if (!shown.some((other) => overlap(around, other))) shown.push(city);
   }
   return shown;
 }

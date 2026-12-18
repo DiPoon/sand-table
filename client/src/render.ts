@@ -268,6 +268,8 @@ interface PlacedCounter {
 const NAMED_CELL = 44;
 /** How many of them, on a screen that shows the whole map. */
 const CITIES = 12;
+/** Pixels between two of them, so that they do not crowd in one corner. */
+const CITY_GAP = 16;
 
 const BLINK_MS = 450;
 /** Pixels between the rows of defenders and attackers in one province. */
@@ -1496,7 +1498,7 @@ export class Renderer {
     });
     // As many to a screen at every zoom: the zoom out goes to a quarter of the whole map.
     const closer = cam.scale / (4 * cam.minScale);
-    const shown = shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2));
+    const shown = shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2), CITY_GAP);
     c.font = font;
     c.lineWidth = 3.5;
     for (const { id, x, y, w } of shown) {

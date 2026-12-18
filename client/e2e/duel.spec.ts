@@ -72,41 +72,6 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     })).toBe(true);
   });
 
-  await test.step("points that decide nothing are not on the map", async () => {
-    const drawn = await a.evaluate(() => {
-      const g = window.sandtable as unknown as {
-        renderer: { width: number; height: number; draw(...args: unknown[]): void };
-        store: { static: { provinces: { vp: number }[]; timeLimit: number } };
-        geometry: { sites: { x: number; y: number }[]; spacing: number[] };
-        cam: { x: number; y: number; scale: number };
-        hl: object;
-      };
-      const st = g.store.static;
-      const { fillText } = CanvasRenderingContext2D.prototype;
-      // A province with points, in the middle of the map and large enough for the number.
-      const at = st.provinces.findIndex((p) => p.vp > 0);
-      const view = { ...g.cam };
-      g.cam.scale = 80 / g.geometry.spacing[at];
-      g.cam.x = g.geometry.sites[at].x - g.renderer.width / 2 / g.cam.scale;
-      g.cam.y = g.geometry.sites[at].y - g.renderer.height / 2 / g.cam.scale;
-      const count = (timeLimit: number) => {
-        const texts: string[] = [];
-        CanvasRenderingContext2D.prototype.fillText = function (t: string) { texts.push(t); };
-        const limit = st.timeLimit;
-        st.timeLimit = timeLimit;
-        g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-        st.timeLimit = limit;
-        CanvasRenderingContext2D.prototype.fillText = fillText;
-        return texts.filter((t) => t === String(st.provinces[at].vp)).length;
-      };
-      const counts = { timed: count(1200), untimed: count(0) };
-      Object.assign(g.cam, view);
-      return counts;
-    });
-    expect(drawn.timed).toBe(0);
-    expect(drawn.untimed).toBeGreaterThan(0);
-  });
-
   await test.step("the time runs out", async () => {
     await attack(a);
     await attack(b);

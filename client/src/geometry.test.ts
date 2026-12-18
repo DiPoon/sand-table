@@ -411,6 +411,7 @@ describe("shownCities", () => {
     expect(ids([city(1, 5, 0), city(2, 9, 30)])).toEqual([2]);
     expect(ids([city(1, 5, 0), city(2, 9, 30), city(3, 2, 0, 20)])).toEqual([2, 3]);
     expect(ids([city(1, 5, 0), city(2, 9, 41)])).toEqual([2, 1]);
+    expect(shownCities([city(1, 5, 0), city(2, 9, 41)], 99, 2).map((c) => c.id)).toEqual([2]);
   });
 
   it("does not depend on where the map is", () => {
