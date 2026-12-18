@@ -307,7 +307,8 @@ impl Production {
     }
 
     /// 철도나 분배 능력에 막혀 하루 내내 하나도 받지 못한 창설을 거둔다. 생산품이 모자랄 뿐이면 어디서 만들어도
-    /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다. 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
+    /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다.
+    /// 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
     fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
         self.avoided.retain(|a| view.tick < a.since + STARVED_FOR);
         let mut works = Vec::new();
@@ -338,20 +339,26 @@ impl Production {
         self.given_up.contains(&what)
     }
 
-    /// 전선 채우기: 실행 중인 전선마다, 지킬 칸이 맡은 사단보다 많으면 그만큼 지키는 사단을 만든다.
+    /// 전선 채우기: 실행 중인 전선들이 맡은 칸 가운데 어느 사단의 자리도 아닌 칸이 있으면, 그만큼 지키는
+    /// 사단을 만든다. 여러 전선이 함께 맡은 칸은 한 번만 센다.
     fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
-        let fronts = fronts(j.desk);
+        let mut fronts = fronts(j.desk);
         if fronts.is_empty() {
             standing.progress = Progress::NoFront;
             return;
         }
+        let mut open = empty_cells(&fronts);
+        standing.goal += count(open.len());
+        for front in &fronts {
+            let coming = front.corps.iter().map(|c| j.coming(c.id)).sum();
+            standing.done += count(fill(&mut open, front, coming));
+        }
+        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 새 사단은 그 군단의 빈 자리 가운데 하나에 서므로,
+        // 겹쳐 선 군단들이 나눠 받으면 남이 이미 지키는 칸에 설 수 있다.
+        fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
         let mut outcome = Outcome::default();
         for front in fronts {
-            let mut empty = front.cells.len().saturating_sub(front.divisions());
-            standing.goal += count(empty);
-            let coming = front.corps.iter().map(|c| j.coming(c.id)).sum::<usize>();
-            standing.done += count(coming.min(empty));
-            empty -= coming.min(empty);
+            let mut empty = front.cells.iter().filter(|p| open.contains(p)).count();
             let mut corps: Vec<&Corps> = front.corps.iter().collect();
             corps.retain(|c| {
                 let gave_up = self.gave_up(GivenUp::Corps(Line::Front, c.id));
@@ -376,7 +383,7 @@ impl Production {
                     break;
                 }
                 if outcome.last_started {
-                    empty -= 1;
+                    empty -= fill(&mut open, &front, 1);
                 } else {
                     corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
                 }
@@ -784,9 +791,14 @@ impl From<Try> for Raised {
 
 /// 실행 중인 전선 하나.
 struct Front {
-    /// 지킬 칸.
+    /// 지킬 칸. 번호 순이다.
     cells: Vec<ProvinceId>,
     corps: Vec<Corps>,
+    /// 지킬 칸 가운데 이 전선의 사단이 자리로 맡은 것.
+    posts: BTreeSet<ProvinceId>,
+    /// 지킬 칸에 자리가 없는 사단의 수: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
+    /// 돌아와 빈 칸을 채울 것으로 본다.
+    idle: usize,
 }
 
 struct Corps {
@@ -849,11 +861,40 @@ fn fronts(desk: &Desk) -> Vec<Front> {
                 },
             })
             .collect();
-        if !corps.is_empty() {
-            fronts.push(Front { cells, corps });
+        if corps.is_empty() {
+            continue;
         }
+        let here = |d: &&crate::Division| corps.iter().any(|c| d.corps == Some(c.id));
+        let posts = desk.divisions.iter().filter(here).map(|d| d.post);
+        let posts: Vec<_> = posts
+            .map(|post| post.filter(|p| cells.binary_search(p).is_ok()))
+            .collect();
+        fronts.push(Front {
+            idle: posts.iter().filter(|post| post.is_none()).count(),
+            posts: posts.into_iter().flatten().collect(),
+            cells,
+            corps,
+        });
     }
     fronts
+}
+
+/// 전선들이 맡은 칸 가운데 어느 전선의 사단도 지키지 않고, 곧 채울 사단도 없는 칸.
+fn empty_cells(fronts: &[Front]) -> BTreeSet<ProvinceId> {
+    let all = fronts.iter().flat_map(|f| f.cells.iter().copied());
+    let kept = |p: &ProvinceId| fronts.iter().any(|f| f.posts.contains(p));
+    let mut open = all.filter(|p| !kept(p)).collect();
+    for front in fronts {
+        fill(&mut open, front, front.idle);
+    }
+    open
+}
+
+/// 이 전선의 사단 `n`개가 설 빈 칸을 뺀다. 뺀 수를 돌려준다.
+fn fill(open: &mut BTreeSet<ProvinceId>, front: &Front, n: usize) -> usize {
+    let cells = front.cells.iter().filter(|p| open.contains(p));
+    let cells: Vec<_> = cells.take(n).copied().collect();
+    cells.iter().filter(|p| open.remove(p)).count()
 }
 
 /// 군단이 있는 곳: 맡은 전선의 칸, 없으면 사단이 선 칸. 빈 군단이면 비어 있다.

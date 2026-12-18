@@ -108,12 +108,47 @@ export async function applied(page: Page, id = 2) {
   return page.evaluate((id) => window.sandtable.store.army(id)!, id);
 }
 
+/**
+ * Runs the match until the condition holds, or for `ticks` at the most, and pauses it. The page
+ * looks at every tick itself and pauses at that one: from here to the button a busy machine lets
+ * many more go by. `condition` and `caught` see the store as `s`, a province and a railway by
+ * their keys as `at(key)` and `rail(key, key)`, and a division by its name as `named(name)`.
+ * Returns whether it held, and what `caught` was then.
+ */
+export async function run(page: Page, ticks: number, condition = "false", caught = "null") {
+  type Seen = { ok: boolean; caught: unknown };
+  await page.evaluate(([ticks, condition, caught]) => {
+    const { store: s, session } = window.sandtable;
+    const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+    const at = (key: string) => s.provinces[id(key)];
+    const rail = (a: string, b: string) => s.rails.find((r) => r.a === id(a) && r.b === id(b));
+    const named = (name: string) => s.divisions.find((d) => d.name === name);
+    const [met, take] = [condition, caught].map((code) => {
+      const ask = new Function("s", "at", "rail", "named", `return (${code});`);
+      return () => ask(s, at, rail, named);
+    });
+    const last = s.tick + ticks;
+    const seen = new Promise<Seen>((done) => {
+      const off = s.subscribe((change) => {
+        if (change === "plan" || change === "welcome") return;
+        const ok = Boolean(met());
+        if (!ok && s.tick < last) return;
+        off();
+        session.send({ case: "setPause", value: { paused: true } });
+        done({ ok, caught: ok ? structuredClone(take()) : null });
+      });
+    });
+    Object.assign(window, { seen });
+  }, [ticks, condition, caught] as const);
+  if (await page.evaluate(() => window.sandtable.store.status!.paused)) await page.getByRole("button", { name: "재개", exact: true }).click();
+  const seen = await page.evaluate(() => (window as unknown as { seen: Promise<Seen> }).seen);
+  await settled(page);
+  return seen;
+}
+
 /** Lets some ticks go by: commands are applied in the next one. */
 export async function advance(page: Page, ticks = 2) {
-  const at = await page.evaluate(() => window.sandtable.store.tick);
-  await resume(page);
-  await page.waitForFunction((tick) => window.sandtable.store.tick >= tick, at + ticks);
-  await pause(page);
+  await run(page, ticks);
 }
 
 /** All initial contacts are one connected front on this generated map. */

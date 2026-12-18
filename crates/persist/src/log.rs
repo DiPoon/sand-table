@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use sim::{Command, Decoder, Encoder, Hash};
 
+use crate::dir::sync_parent;
 use crate::error::PersistError;
 use crate::frame;
 
@@ -361,7 +362,8 @@ pub struct OpenedLog {
 }
 
 impl CommandLog {
-    /// 새 로그를 만든다. 파일이 이미 있으면 실패한다.
+    /// 새 로그를 만든다. 파일이 이미 있으면 실패한다. 파일의 내용과 이름이 모두 디스크에 닿은 뒤에
+    /// 돌아온다.
     /// 헤더의 본문이 [`MAX_HEADER_LEN`]보다 길면(방 이름이나 시나리오 이름이 터무니없이
     /// 길면) 파일을 만들지 않고 거부한다.
     pub fn create(path: &Path, header: &Header) -> Result<CommandLog, PersistError> {
@@ -382,6 +384,7 @@ impl CommandLog {
             .write_all(&header.new_file())
             .map_err(|e| PersistError::io(path, e))?;
         log.sync()?;
+        sync_parent(path)?;
         Ok(log)
     }
 

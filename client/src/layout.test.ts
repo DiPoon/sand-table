@@ -14,7 +14,8 @@ function extent(level: number, { x, r, font, numbered }: NonNullable<ReturnType<
   return { left: x - r - ICON_LINE, right: x + r + (numbered ? NUMBER_GAP + width(level, font) + HALO : ICON_LINE) };
 }
 
-test("the stock and the factory stay in their province and apart", () => {
+// Every size and level there is: more than the usual 5 s on a busy machine.
+test("the stock and the factory stay in their province and apart", { timeout: 60_000 }, () => {
   for (const cell of CELLS) {
     for (const stock of [true, false]) {
       for (const level of LEVELS) {
@@ -36,7 +37,7 @@ test("the stock and the factory stay in their province and apart", () => {
   }
 });
 
-test("the marker of a hub makes room for the factory and stays in the province", () => {
+test("the marker of a hub makes room for the factory and stays in the province", { timeout: 60_000 }, () => {
   for (const cell of CELLS) {
     const half = Math.max(3, Math.min(6, cell * 0.05));
     for (const level of LEVELS) {
