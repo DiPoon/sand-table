@@ -3,17 +3,20 @@
   "factories": [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0],
   "faction": 1,
   "cases": [
-    {"task":{"kind":1,"provinces":[3]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":3,"hostile":4},{"friendly":15,"hostile":16},{"friendly":27,"hostile":28},{"friendly":39,"hostile":40},{"friendly":51,"hostile":52},{"friendly":63,"hostile":64}],"nations":[2]}},
-    {"task":{"kind":1,"provinces":[7]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":7,"hostile":6},{"friendly":7,"hostile":8},{"friendly":7,"hostile":19}],"nations":[2, 3]}},
-    {"task":{"kind":1,"provinces":[51]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":3,"hostile":4},{"friendly":15,"hostile":16},{"friendly":27,"hostile":28},{"friendly":39,"hostile":40},{"friendly":51,"hostile":52},{"friendly":63,"hostile":64}],"nations":[2]}},
-    {"task":{"kind":1,"provinces":[62]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":62,"hostile":61}],"nations":[]}},
-    {"task":{"kind":2,"provinces":[5]},"expected":{"kind":5,"targets":[4, 5, 6, 16, 17, 18, 19, 28, 29, 30, 31, 40, 41, 42, 43, 52, 53, 54, 55, 64, 65, 66, 67],"territory":[],"borders":[],"nations":[2]}},
-    {"task":{"kind":2,"provinces":[10]},"expected":{"kind":4,"targets":[8, 9, 10, 11, 20, 21, 22, 23, 32, 33, 34, 35, 44, 45, 46, 47, 56, 57, 58, 59, 68, 69, 70, 71],"territory":[],"borders":[],"nations":[3]}},
-    {"task":{"kind":2,"provinces":[25]},"expected":{"kind":4,"targets":[25],"territory":[],"borders":[],"nations":[2]}},
-    {"task":{"kind":2,"provinces":[26]},"expected":{"kind":4,"targets":[26],"territory":[],"borders":[],"nations":[3]}},
-    {"task":{"kind":2,"provinces":[48]},"expected":{"kind":5,"targets":[48, 49],"territory":[],"borders":[],"nations":[3]}},
-    {"task":{"kind":2,"provinces":[61]},"expected":{"kind":4,"targets":[61],"territory":[],"borders":[],"nations":[]}},
-    {"task":{"kind":2,"provinces":[0]},"expected":{"kind":3,"targets":[25, 26],"territory":[0, 1, 2, 3, 12, 13, 14, 15, 24, 27, 36, 37, 38, 39, 50, 51, 62, 63],"borders":[],"nations":[]}},
-    {"task":{"kind":2,"provinces":[7]},"expected":{"kind":3,"targets":[],"territory":[7],"borders":[],"nations":[]}}
+    {"task":{"kind":1,"provinces":[0]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":3,"hostile":4},{"friendly":13,"hostile":25},{"friendly":14,"hostile":26},{"friendly":15,"hostile":16},{"friendly":24,"hostile":25},{"friendly":27,"hostile":26},{"friendly":27,"hostile":28},{"friendly":36,"hostile":48},{"friendly":37,"hostile":25},{"friendly":37,"hostile":49},{"friendly":38,"hostile":26},{"friendly":39,"hostile":40},{"friendly":50,"hostile":49},{"friendly":51,"hostile":52},{"friendly":62,"hostile":61},{"friendly":63,"hostile":64}],"nations":[],"everyone":true}},
+    {"task":{"kind":1,"provinces":[7]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":7,"hostile":6},{"friendly":7,"hostile":8},{"friendly":7,"hostile":19}],"nations":[],"everyone":true}},
+    {"task":{"kind":1,"provinces":[5]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":3,"hostile":4},{"friendly":7,"hostile":6},{"friendly":7,"hostile":19},{"friendly":15,"hostile":16},{"friendly":27,"hostile":28},{"friendly":39,"hostile":40},{"friendly":51,"hostile":52},{"friendly":63,"hostile":64}],"nations":[2],"everyone":false}},
+    {"task":{"kind":1,"provinces":[10]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":7,"hostile":8}],"nations":[3],"everyone":false}},
+    {"task":{"kind":1,"provinces":[25]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":13,"hostile":25},{"friendly":24,"hostile":25},{"friendly":37,"hostile":25}],"nations":[2],"everyone":false}},
+    {"task":{"kind":1,"provinces":[48]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":36,"hostile":48},{"friendly":37,"hostile":49},{"friendly":50,"hostile":49},{"friendly":60,"hostile":48}],"nations":[3],"everyone":false}},
+    {"task":{"kind":1,"provinces":[61]},"expected":{"kind":1,"targets":[],"territory":[],"borders":[{"friendly":60,"hostile":61},{"friendly":62,"hostile":61}],"nations":[],"everyone":false}},
+    {"task":{"kind":2,"provinces":[5]},"expected":{"kind":5,"targets":[4, 5, 6, 16, 17, 18, 19, 28, 29, 30, 31, 40, 41, 42, 43, 52, 53, 54, 55, 64, 65, 66, 67],"territory":[],"borders":[],"nations":[2],"everyone":false}},
+    {"task":{"kind":2,"provinces":[10]},"expected":{"kind":4,"targets":[8, 9, 10, 11, 20, 21, 22, 23, 32, 33, 34, 35, 44, 45, 46, 47, 56, 57, 58, 59, 68, 69, 70, 71],"territory":[],"borders":[],"nations":[3],"everyone":false}},
+    {"task":{"kind":2,"provinces":[25]},"expected":{"kind":4,"targets":[25],"territory":[],"borders":[],"nations":[2],"everyone":false}},
+    {"task":{"kind":2,"provinces":[26]},"expected":{"kind":4,"targets":[26],"territory":[],"borders":[],"nations":[3],"everyone":false}},
+    {"task":{"kind":2,"provinces":[48]},"expected":{"kind":5,"targets":[48, 49],"territory":[],"borders":[],"nations":[3],"everyone":false}},
+    {"task":{"kind":2,"provinces":[61]},"expected":{"kind":4,"targets":[61],"territory":[],"borders":[],"nations":[],"everyone":false}},
+    {"task":{"kind":2,"provinces":[0]},"expected":{"kind":3,"targets":[25, 26],"territory":[0, 1, 2, 3, 12, 13, 14, 15, 24, 27, 36, 37, 38, 39, 50, 51, 62, 63],"borders":[],"nations":[],"everyone":false}},
+    {"task":{"kind":2,"provinces":[7]},"expected":{"kind":3,"targets":[],"territory":[7],"borders":[],"nations":[],"everyone":false}}
   ]
 }

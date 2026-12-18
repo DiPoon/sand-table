@@ -146,7 +146,7 @@ pub enum Refusal {
     NoPath,
     /// 우리 조직이 아니거나 해체됐다.
     NotYourArmy,
-    /// 아군 접경 칸을 선택하지 않았다.
+    /// 전선을 세울 국경이 없는 땅이거나 지나갈 수 없는 칸이다.
     InvalidLine,
     /// 유효한 작전 대상을 지정하지 않았다.
     InvalidTarget,

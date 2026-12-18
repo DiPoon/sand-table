@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Camera } from "./geometry";
-import { attachInput } from "./input";
+import { attachInput, letterOf } from "./input";
 
 // Node's EventTarget is enough to exercise pointer capture, cancellation and
 // event routing without a browser or the canvas renderer.
@@ -15,6 +15,7 @@ function drawing(on = true) {
   const handlers = {
     drawing: () => on,
     key: vi.fn(),
+    shift: vi.fn(),
     moved: vi.fn(),
     click: vi.fn(),
     rightClick: vi.fn(),
@@ -85,6 +86,16 @@ describe("map input while drawing", () => {
   });
 });
 
+describe("letters of the shortcuts", () => {
+  it("reads the key, and its place when an input method gives no Latin letter", () => {
+    expect(letterOf({ key: "S", code: "KeyS" })).toBe("s");
+    expect(letterOf({ key: "s", code: "KeyO" })).toBe("s"); // another layout
+    expect(letterOf({ key: "ㄴ", code: "KeyS" })).toBe("s");
+    expect(letterOf({ key: "Process", code: "KeyS" })).toBe("s");
+    for (const [key, code] of [["1", "Digit1"], ["Shift", "ShiftLeft"], ["[", "BracketLeft"]]) expect(letterOf({ key, code })).toBe("");
+  });
+});
+
 describe("modifier keys on the map", () => {
   it("adds to the selection with Shift, Ctrl or Cmd, and queues a right click with Shift only", () => {
     const { pointer, handlers } = drawing(false);
@@ -108,5 +119,31 @@ describe("modifier keys on the map", () => {
     expect(handlers.key).toHaveBeenCalledTimes(3);
     press("+");
     expect(handlers.key).toHaveBeenCalledTimes(4);
+  });
+
+  it("tells when Shift goes down and up, even if the key itself was not seen", () => {
+    const { pointer, handlers } = drawing();
+    const send = (type: string, key?: string) => window.dispatchEvent(Object.assign(new Event(type), { key }));
+    const last = () => handlers.shift.mock.lastCall;
+    send("keydown", "Shift");
+    expect(last()).toEqual([true]);
+    expect(handlers.key).not.toHaveBeenCalled();
+    send("keyup", "a");
+    expect(last()).toEqual([true]);
+    send("keyup", "Shift");
+    expect(last()).toEqual([false]);
+    // Let go while another window had the focus.
+    send("keydown", "Shift");
+    send("blur");
+    expect(last()).toEqual([false]);
+    // Pressed while a list of the bar had it: the pointer says so, before the stroke starts or moves.
+    pointer("pointermove", 1, 20, 0, { shiftKey: true });
+    expect(last()).toEqual([true]);
+    handlers.strokeStart.mockImplementation(() => expect(last()).toEqual([false]));
+    pointer("pointerdown", 1, 20);
+    handlers.strokeMove.mockImplementation(() => expect(last()).toEqual([true]));
+    pointer("pointermove", 1, 60, 0, { shiftKey: true });
+    expect(handlers.strokeStart).toHaveBeenCalledOnce();
+    expect(handlers.strokeMove).toHaveBeenCalledOnce();
   });
 });

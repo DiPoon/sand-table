@@ -3,9 +3,13 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 작전이 맡은 나라를 적기 전의 형식([`BEFORE_NATIONS`])도 읽는다. 나라가 둘인 판이면 상대 나라를
-//! 맡은 것으로 읽고(다닐 수 있는 주인 없는 땅이 없으면 전과 같은 뜻이다), 나라가 여럿인 판이면 전선과 섬멸을 끝내고 남은 명령을 중지해
-//! 둔다: 무엇을 칠지 모르는 것을 다른 뜻으로 바꾸지 않는다.
+//! 옛 형식 셋도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
+//!
+//! - 전선이 접경 칸을 따라 이어진 구간만 맡던 형식([`BEFORE_LAND`]): 지금의 규칙으로 맡을 경계가 저장한
+//!   것과 똑같은 전선만 잇는다([`objectives::adopt_front`]). 자동 생산 목록은 그대로 잇는다.
+//! - 자동 생산 목록을 적기 전의 형식([`BEFORE_PRODUCTION`]): 전선은 위와 같이 보고, 목록은 모두 꺼 둔다.
+//! - 작전이 맡은 나라를 적기 전의 형식([`BEFORE_NATIONS`]): 나라가 둘인 판이면 상대 나라를 맡은 것으로
+//!   읽고(전선은 위와 같이 본다), 나라가 여럿인 판이면 무엇을 칠지 모르므로 전선과 섬멸을 끝낸다.
 
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -20,7 +24,7 @@ use crate::army::{Army, Ending, Stance, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
-use crate::objectives::{Enemy, Mission};
+use crate::objectives::{self, Against, Enemy, Mission};
 use crate::production::{
     Asked, AutoWork, Avoided, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
     RefusedLink, RefusedRelief, Stage, Standing, Task as Job, TheirWork,
@@ -29,8 +33,11 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 4;
-/// 자동 생산 목록을 적기 전의 형식. 읽기만 한다. 목록은 처음 차례로, 모두 꺼 둔 채로 시작한다.
+const FORMAT: u32 = 5;
+/// 전선이 접경 칸을 따라 이어진 구간만 맡던 때의 형식. 읽기만 한다.
+const BEFORE_LAND: u32 = 4;
+/// 자동 생산 목록을 적기 전의 형식. 읽기만 한다. 목록은 처음 차례로, 모두 꺼 둔 채로 시작하고, 전선은
+/// [`BEFORE_LAND`]와 같다.
 const BEFORE_PRODUCTION: u32 = 3;
 /// 작전이 맡은 나라와 공장 레벨, 저절로 끝난 작전을 적기 전의 형식. 읽기만 한다.
 const BEFORE_NATIONS: u32 = 2;
@@ -41,6 +48,8 @@ type Result<T> = core::result::Result<T, DecodeError>;
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Now,
+    /// 전선에 누른 땅을 적기 전. 전선은 맡은 나라들과 맞댄 구간 하나였다.
+    BeforeLand,
     /// 맡은 나라를 적기 전. 옛 전선과 섬멸은 우리 말고 모든 나라와 주인 없는 땅을 맡았으므로, 그런 나라가
     /// 하나뿐이면 그 나라(`other`)를 맡은 것으로 읽는다. 주인 없는 땅이 없으면 뜻이 같다. 여럿이면
     /// `None`이다.
@@ -50,7 +59,8 @@ enum Form {
 }
 
 impl Form {
-    fn old(self) -> bool {
+    /// 맡은 나라, 공장 레벨, 저절로 끝난 작전을 적기 전인가.
+    fn before_nations(self) -> bool {
         matches!(self, Self::BeforeNations { .. })
     }
 }
@@ -105,17 +115,16 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         }
     }
     let format = d.u32()?;
-    if ![FORMAT, BEFORE_PRODUCTION, BEFORE_NATIONS].contains(&format) {
-        return Err(DecodeError::UnknownFormat(format));
-    }
     let others: Vec<_> = (0..map.factions)
         .map(FactionId::from_index)
         .filter(|&f| f != faction)
         .collect();
-    let form = match (format == BEFORE_NATIONS, &others[..]) {
-        (false, _) => Form::Now,
-        (true, &[other]) => Form::BeforeNations { other: Some(other) },
-        (true, _) => Form::BeforeNations { other: None },
+    let form = match (format, &others[..]) {
+        (FORMAT, _) => Form::Now,
+        (BEFORE_LAND | BEFORE_PRODUCTION, _) => Form::BeforeLand,
+        (BEFORE_NATIONS, &[other]) => Form::BeforeNations { other: Some(other) },
+        (BEFORE_NATIONS, _) => Form::BeforeNations { other: None },
+        _ => return Err(DecodeError::UnknownFormat(format)),
     };
     if d.hash()? != map.data_hash {
         return Err(DecodeError::Invalid("map of the staff memory"));
@@ -128,7 +137,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         true => Some(read_desk(&mut d, map, faction, form)?),
         false => None,
     };
-    let production = match format == FORMAT {
+    let production = match format > BEFORE_PRODUCTION {
         true => Some(read_production(&mut d, map)?),
         false => None,
     };
@@ -244,29 +253,36 @@ fn read_desk(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> 
     let tick = d.u64()?;
     let control = read_all(d, 1, |d| Ok(FactionId::new(d.u8()?)))?;
     // 옛 형식에는 공장이 없다. 다음에 보는 뷰에서 안다.
-    let factories = match form.old() {
+    let factories = match form.before_nations() {
         true => vec![0; control.len()],
         false => read_all(d, 1, |d| d.u8())?,
     };
+    let provinces = if seen { map.provinces.len() } else { 0 };
+    // 옛 전선을 읽을 때 칸마다 본다.
+    if control.len() != provinces {
+        return Err(DecodeError::Invalid("staff memory"));
+    }
+    let ground = (map, &control[..], faction);
+    let enemies = read_all(d, 5, |d| {
+        Ok(Enemy {
+            location: read_province(d, map)?,
+            retreating: d.bool()?,
+        })
+    })?;
+    let divisions = read_all(d, 1, |d| read_division(d, map))?;
+    let armies = read_all(d, 1, |d| read_army(d, ground, form))?;
     let desk = Desk {
         faction,
         tick: seen.then_some(tick),
         control,
         factories,
-        enemies: read_all(d, 5, |d| {
-            Ok(Enemy {
-                location: read_province(d, map)?,
-                retreating: d.bool()?,
-            })
-        })?,
-        divisions: read_all(d, 1, |d| read_division(d, map))?,
-        armies: read_all(d, 1, |d| read_army(d, map, faction, form))?,
+        enemies,
+        divisions,
+        armies,
         founding: d.u32()?,
     };
-    let provinces = if seen { map.provinces.len() } else { 0 };
     let known = |f: &FactionId| f.index() < map.factions;
-    let sound = desk.control.len() == provinces
-        && desk.factories.len() == provinces
+    let sound = desk.factories.len() == provinces
         && desk.control.iter().flatten().all(known)
         && desk.divisions.is_sorted_by(|a, b| a.id < b.id)
         && desk.armies.is_sorted_by(|a, b| a.id < b.id)
@@ -415,7 +431,11 @@ fn write_army(e: &mut Encoder, army: &Army) {
     }
 }
 
-fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> Result<Army> {
+/// 작전을 읽을 때 보는 것: 지도, 저장한 때의 통제권, 우리 나라.
+type Ground<'a> = (&'a Map, &'a [Option<FactionId>], FactionId);
+
+fn read_army(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Army> {
+    let (map, ..) = ground;
     let id = ArmyId(d.u32()?);
     let name = d.str()?;
     let field = d.bool()?;
@@ -430,7 +450,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> 
     let redeploy = d.bool()?;
     let last_order_id = d.u64()?;
     let order_ids = read_all(d, 8, |d| d.u64())?;
-    let queue = read_all(d, 1, |d| read_mission(d, map, faction, form))?;
+    let queue = read_all(d, 1, |d| read_mission(d, ground, form))?;
     let mut army = Army {
         id,
         name,
@@ -460,7 +480,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> 
         pins: read_shares(d, map)?,
         sectors: read_shares(d, map)?,
         sweep_lost: d.bool()?,
-        ended: match form.old() || !d.bool()? {
+        ended: match form.before_nations() || !d.bool()? {
             true => None,
             false => Some((
                 d.u64()?,
@@ -476,7 +496,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId, form: Form) -> 
     if army.order_ids.len() != queue.len() {
         return Err(DecodeError::Invalid("orders of the staff memory"));
     }
-    // 무엇을 칠지 모르는 옛 작전은 끝내고, 남은 것은 플레이어가 다시 실행할 때까지 중지해 둔다.
+    // 지금의 규칙으로 이을 수 없는 옛 작전은 끝내고, 남은 것은 플레이어가 다시 실행할 때까지 중지해 둔다.
     if let Some(first) = queue.iter().position(Option::is_none) {
         army.ended = Some((army.order_ids[first], Ending::Unknown));
         if first == 0 {
@@ -518,9 +538,13 @@ fn read_nation(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Opt
 
 fn write_mission(e: &mut Encoder, mission: &Mission) {
     match mission {
-        Mission::Front { nations, edges } => {
+        Mission::Front { against, edges } => {
             e.u8(1);
-            write_all(e, nations, |e, &f| write_nation(e, Some(f)));
+            e.bool(matches!(against, Against::Land { .. }));
+            if let Against::Land { nation, area } = against {
+                write_nation(e, *nation);
+                write_line(e, area);
+            }
             write_all(e, edges, |e, (ours, hostile)| {
                 e.u32(ours.0);
                 e.u32(hostile.0);
@@ -549,15 +573,11 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
     }
 }
 
-/// 작전 하나. 옛 형식에서 맡은 나라를 알 수 없는 전선과 섬멸이면 `None`이다.
-fn read_mission(
-    d: &mut Decoder<'_>,
-    map: &Map,
-    faction: FactionId,
-    form: Form,
-) -> Result<Option<Mission>> {
+/// 작전 하나. 옛 형식의 전선과 섬멸 가운데 지금의 규칙으로 이을 수 없는 것이면 `None`이다.
+fn read_mission(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Option<Mission>> {
+    let (map, control, faction) = ground;
     let (old, other) = match form {
-        Form::Now => (false, None),
+        Form::Now | Form::BeforeLand => (false, None),
         Form::BeforeNations { other } => (true, other),
     };
     let nations = |d: &mut Decoder<'_>| -> Result<Option<Vec<FactionId>>> {
@@ -578,10 +598,26 @@ fn read_mission(
         })
     };
     Ok(match d.u8()? {
+        1 if matches!(form, Form::Now) => {
+            let against = match d.bool()? {
+                false => Against::Everyone,
+                true => Against::Land {
+                    nation: read_nation(d, map, faction)?,
+                    area: read_line(d, map)?,
+                },
+            };
+            let edges = edges(d)?;
+            Some(Mission::Front { against, edges })
+        }
         1 => {
             let nations = nations(d)?;
             let edges = edges(d)?;
-            nations.map(|nations| Mission::Front { nations, edges })
+            // 뷰를 보기 전의 책상에는 통제권도 조직도 없다.
+            if control.len() != map.provinces.len() {
+                return Err(DecodeError::Invalid("staff memory"));
+            }
+            nations
+                .and_then(|nations| objectives::adopt_front(map, control, faction, &nations, edges))
         }
         2 => Some(Mission::Occupy(read_line(d, map)?)),
         3 => Some(Mission::Sweep {
@@ -1041,42 +1077,57 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
 mod tests {
     use super::*;
     use crate::objectives::Task;
+    use crate::{Order, Staff};
     use sim::testkit::{add_army, grid};
 
-    /// 맡은 나라를 적기 전의 형식으로 쓴다. 그때의 `codec.rs`를 그대로 옮긴 것이다.
-    fn save_before_nations(map: &Map, desk: &Desk) -> Vec<u8> {
-        fn mission(e: &mut Encoder, mission: &Mission) {
-            match mission {
-                Mission::Front { edges, .. } => {
-                    e.u8(1);
-                    write_all(e, edges, |e, (ours, hostile)| {
-                        e.u32(ours.0);
-                        e.u32(hostile.0);
-                    });
+    /// 옛 형식으로 쓴다. 그때의 `codec.rs`를 그대로 옮긴 것이다. 전선이 맡은 나라는 그 경계 너머의 나라이고,
+    /// 생산 목록은 처음 것이다.
+    fn save_old(map: &Map, desk: &Desk, format: u32) -> Vec<u8> {
+        let nations = format > BEFORE_NATIONS;
+        let mission = |e: &mut Encoder, mission: &Mission| match mission {
+            Mission::Front { edges, .. } => {
+                e.u8(1);
+                if nations {
+                    let owner = |q: ProvinceId| desk.control.get(q.index()).copied().flatten();
+                    let beyond = |&(_, q): &(ProvinceId, ProvinceId)| owner(q);
+                    let mut beyond: Vec<_> = edges.iter().filter_map(beyond).collect();
+                    beyond.sort_unstable();
+                    beyond.dedup();
+                    write_all(e, &beyond, |e, &f| write_nation(e, Some(f)));
                 }
-                Mission::Occupy(area) => {
-                    e.u8(2);
-                    write_line(e, area);
-                }
-                Mission::Sweep { territory, targets } => {
-                    e.u8(3);
-                    write_line(e, territory);
-                    write_line(e, targets);
-                }
-                Mission::Pocket { area, .. } => {
-                    e.u8(4);
-                    write_line(e, area);
-                }
-                Mission::Mainland { area, .. } => {
-                    e.u8(5);
-                    write_line(e, area);
-                }
-                Mission::Breached => e.u8(6),
+                write_all(e, edges, |e, (ours, hostile)| {
+                    e.u32(ours.0);
+                    e.u32(hostile.0);
+                });
             }
-        }
+            Mission::Occupy(area) => {
+                e.u8(2);
+                write_line(e, area);
+            }
+            Mission::Sweep { territory, targets } => {
+                e.u8(3);
+                write_line(e, territory);
+                write_line(e, targets);
+            }
+            Mission::Pocket { nation, area } => {
+                e.u8(4);
+                if nations {
+                    write_nation(e, *nation);
+                }
+                write_line(e, area);
+            }
+            Mission::Mainland { nation, area } => {
+                e.u8(5);
+                if nations {
+                    write_nation(e, Some(*nation));
+                }
+                write_line(e, area);
+            }
+            Mission::Breached => e.u8(6),
+        };
         let mut e = Encoder::new();
         MAGIC.iter().for_each(|&byte| e.u8(byte));
-        e.u32(BEFORE_NATIONS);
+        e.u32(format);
         e.hash(&map.data_hash);
         e.u8(desk.faction.get());
         e.bool(desk.tick.is_some());
@@ -1084,6 +1135,9 @@ mod tests {
         write_all(&mut e, &desk.control, |e, f| {
             e.u8(f.map_or(0, FactionId::get))
         });
+        if nations {
+            write_all(&mut e, &desk.factories, |e, level| e.u8(*level));
+        }
         write_all(&mut e, &desk.enemies, |e, enemy| {
             e.u32(enemy.location.0);
             e.bool(enemy.retreating);
@@ -1107,9 +1161,15 @@ mod tests {
             write_shares(e, &a.pins);
             write_shares(e, &a.sectors);
             e.bool(a.sweep_lost);
+            if nations {
+                e.bool(false);
+            }
         });
         e.u32(desk.founding);
         e.bool(false); // 정한 것
+        if format > BEFORE_PRODUCTION {
+            write_production(&mut e, &Production::new(map));
+        }
         e.write_len(0); // 소속을 바꾸는 명령
         e.write_len(0); // 낸 사단
         e.into_bytes()
@@ -1128,7 +1188,7 @@ mod tests {
         desk.armies.push(Army::corps(ArmyId(1), "A".into()));
         let tasks = [
             Task::Occupy(vec![ProvinceId(0)]),
-            Task::Front(ProvinceId(2)),
+            Task::Front(ProvinceId(3)),
             Task::Destroy(ProvinceId(3)),
         ];
         for (id, task) in (1..).zip(tasks) {
@@ -1158,60 +1218,208 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_whose_nation_is_ours_unknown_or_out_of_order_is_refused() {
+    fn a_plan_whose_nation_is_ours_or_unknown_is_refused() {
         let (map, desk) = desk(3);
-        let [us, b, c] = [0, 1, 2].map(FactionId::from_index);
-        for nations in [vec![us], vec![FactionId::from_index(5)], vec![c, b]] {
-            let mut bad = desk.clone();
-            let Mission::Front { nations: kept, .. } = &mut bad.armies[0].queue[1] else {
+        let us = FactionId::from_index(0);
+        for stranger in [us, FactionId::from_index(5)] {
+            let mut front = desk.clone();
+            let Mission::Front {
+                against: Against::Land { nation, .. },
+                ..
+            } = &mut front.armies[0].queue[1]
+            else {
                 panic!("the second order is a front")
             };
-            *kept = nations;
-            let bytes = save(&map, &bad, None, &Production::new(&map), &[], &[]);
+            *nation = Some(stranger);
+            let mut destroy = desk.clone();
+            destroy.armies[0].queue[2] = Mission::Mainland {
+                nation: stranger,
+                area: Vec::new(),
+            };
+            for bad in [front, destroy] {
+                let bytes = save(&map, &bad, None, &Production::new(&map), &[], &[]);
+                assert!(load(&map, desk.faction, &bytes).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn a_front_of_own_land_is_kept_as_one_with_everyone() {
+        let (map, mut desk) = desk(3);
+        let task = Task::Front(ProvinceId(0));
+        let (control, built, us) = (&desk.control, &desk.factories, desk.faction);
+        let home = objectives::designate(&map, control, built, us, &task).unwrap();
+        assert!(home.nations().is_empty());
+        desk.armies[0].queue[1] = home;
+        let saved = load(
+            &map,
+            us,
+            &save(&map, &desk, None, &Production::new(&map), &[], &[]),
+        )
+        .unwrap();
+        assert_eq!(saved.desk, desk);
+    }
+
+    /// 접경 칸을 따라 맡던 때의 전선은 맡을 경계가 그대로일 때만 잇는다.
+    #[test]
+    fn a_front_from_before_the_land_goes_on_only_with_the_same_borders() {
+        for format in [BEFORE_LAND, BEFORE_PRODUCTION] {
+            only_the_same_borders(format);
+        }
+    }
+
+    fn only_the_same_borders(format: u32) {
+        let (map, desk) = desk(3);
+        let read = |desk: &Desk| {
+            let bytes = save_old(&map, desk, format);
+            load(&map, desk.faction, &bytes).unwrap().desk.armies[0].clone()
+        };
+        // 맡던 구간이 그 땅과의 경계 전부다.
+        let same = read(&desk);
+        assert_eq!(same.queue, desk.armies[0].queue);
+        assert!(same.running && same.ended.is_none());
+        // 맡던 구간은 일부다: 지금의 규칙으로 이으면 군이 다른 구간까지 퍼진다.
+        let mut part = desk.clone();
+        let Mission::Front { edges, .. } = &mut part.armies[0].queue[1] else {
+            panic!("the second order is a front")
+        };
+        edges.truncate(2);
+        let ended = read(&part);
+        assert_eq!(ended.order_ids, [1, 3]);
+        assert_eq!(ended.ended, Some((2, Ending::Unknown)));
+        assert_eq!((ended.running, ended.wait), (false, Some(Wait::Paused)));
+        // 두 나라를 함께 맡던 전선은 경계가 내 땅의 적대 경계 전부여도 잇지 않는다. 나라를 가리지 않는
+        // 전선은 뒤에 맞댄 다른 나라까지 맡는다.
+        let mut both = desk.clone();
+        both.control[3] = Some(FactionId::from_index(2));
+        assert_eq!(read(&both).ended, Some((2, Ending::Unknown)));
+        // 맡던 나라의 번호가 어긋났거나 우리 나라면 받지 않는다.
+        both.control[12] = Some(desk.faction);
+        let bytes = save_old(&map, &both, format);
+        assert!(load(&map, desk.faction, &bytes).is_err());
+    }
+
+    /// 옛 형식은 읽으면서 통제권을 본다. 망가진 바이트여도 멈추지 않고 거부한다.
+    #[test]
+    fn damaged_old_plans_are_refused_without_a_panic() {
+        let (map, desk) = desk(2);
+        for format in [BEFORE_LAND, BEFORE_PRODUCTION, BEFORE_NATIONS] {
+            let whole = save_old(&map, &desk, format);
+            let mut read = 0;
+            for at in 41..whole.len() {
+                for value in [0, 1, 2, 200] {
+                    let mut bytes = whole.clone();
+                    bytes[at] = value;
+                    read += usize::from(load(&map, desk.faction, &bytes).is_ok());
+                }
+            }
+            assert!(read > 0);
+            // 뷰를 본 적이 없다면서 조직에 전선이 있다.
+            let mut unseen = desk.clone();
+            unseen.tick = None;
+            unseen.control.clear();
+            unseen.factories.clear();
+            let bytes = save_old(&map, &unseen, format);
             assert!(load(&map, desk.faction, &bytes).is_err());
         }
-        let mut bad = desk.clone();
-        bad.armies[0].queue[2] = Mission::Mainland {
-            nation: us,
-            area: Vec::new(),
-        };
-        assert!(
-            load(
-                &map,
-                desk.faction,
-                &save(&map, &bad, None, &Production::new(&map), &[], &[])
-            )
-            .is_err()
-        );
     }
 
     /// 자동 생산 목록을 적기 전의 저장은 처음 차례의 목록으로, 모두 꺼진 채로 읽는다. 계획은 그대로다.
     #[test]
     fn a_plan_from_before_the_list_is_read_with_the_list_switched_off() {
         let (map, desk) = desk(3);
-        let mut e = Encoder::new();
-        MAGIC.iter().for_each(|&byte| e.u8(byte));
-        e.u32(BEFORE_PRODUCTION);
-        e.hash(&map.data_hash);
-        e.u8(desk.faction.get());
-        write_desk(&mut e, &desk);
-        e.bool(false); // 정한 것
-        e.write_len(0); // 소속을 바꾸는 명령
-        e.write_len(0); // 낸 사단
-        let bytes = e.into_bytes();
+        let bytes = save_old(&map, &desk, BEFORE_PRODUCTION);
         let saved = load(&map, desk.faction, &bytes).unwrap();
         assert_eq!(saved.desk, desk);
         assert_eq!(saved.production, None);
-        let staff = crate::Staff::load(map.clone(), desk.faction, &bytes).unwrap();
+        let staff = Staff::load(map.clone(), desk.faction, &bytes).unwrap();
         assert_eq!(*staff.production(), ProductionList::standard(&map));
         let on = |&(line, on): &(Line, bool)| on && line.switchable();
         assert!(!staff.production().lines.iter().any(on));
     }
 
+    /// 형식 4를 쓰던 코드(`d2fc65c`)가 진짜로 저장한 것이다. 그 판은 31틱을 돌린 것이고, 켠 줄들이 일을
+    /// 벌이고 있으며, 생산 시설 하나는 플레이어가 취소했다. 지도의 해시만 지금 것으로 바꿔 읽는다.
+    #[test]
+    fn a_plan_saved_in_format_4_keeps_its_production_list() {
+        let mut world = grid(8, 4, 2, 0);
+        let mut lake = world.terrains[0].clone();
+        lake.passable = false;
+        world.terrains.push(lake);
+        for province in &mut world.provinces[11..16] {
+            province.terrain = sim::TerrainId(1);
+        }
+        let map = Map::of(&world);
+        let us = FactionId::from_index(0);
+        let mut bytes = include_bytes!("../../../testdata/staff-memory/format-4.bin").to_vec();
+        assert_eq!(bytes[4..8], BEFORE_LAND.to_le_bytes());
+        let mut head = Encoder::new();
+        head.hash(&map.data_hash);
+        bytes.splice(8..40, head.into_bytes());
+
+        // 목록의 설정, 벌인 일, 취소한 것, 줄마다의 형편까지 한 바이트도 다르지 않다.
+        let saved = load(&map, us, &bytes).unwrap();
+        let mut production = Encoder::new();
+        write_production(&mut production, &saved.production.unwrap());
+        let production = production.into_bytes();
+        assert!(production.len() > 500);
+        assert!(bytes.windows(production.len()).any(|w| w == production));
+
+        let mut staff = Staff::load(map.clone(), us, &bytes).unwrap();
+        let list = ProductionList {
+            lines: vec![
+                (Line::Fighting, true),
+                (Line::Resting, true),
+                (Line::Factories, true),
+                (Line::Front, true),
+                (Line::Connect, true),
+                (Line::Rails, false),
+                (Line::Stock, true),
+                (Line::Manual, true),
+                (Line::Raise, true),
+            ],
+            stock: 300,
+            raise: UnitTypeId(0),
+            per_corps: Some(4),
+            works: 5,
+        };
+        assert_eq!(*staff.production(), list);
+        assert_eq!(staff.auto_works().len(), 7);
+        assert_eq!(staff.given_up(Line::Factories), 1);
+
+        // A의 전선은 호수 위쪽의 땅과 맞댄 경계 전부라 잇는다. B의 것은 아군 땅에 갇힌 칸과 호수 아래쪽의
+        // 땅을 함께 맡고 있어 끝낸다.
+        let armies: Vec<_> = staff.armies().cloned().collect();
+        let edges = |a: &Army| match &a.queue[..] {
+            [Mission::Front { edges, .. }] => edges.clone(),
+            _ => Vec::new(),
+        };
+        assert_eq!(edges(&armies[0]), [(ProvinceId(3), ProvinceId(4))]);
+        assert!(armies[0].running && armies[0].ended.is_none());
+        assert!(armies[1].queue.is_empty() && !armies[1].running);
+        assert_eq!(armies[1].ended, Some((1, Ending::Unknown)));
+
+        // 이어서 쓰고, 지금 형식으로 저장해도 그대로다.
+        let army = ArmyId(2);
+        let task = Task::Front(ProvinceId(19));
+        let front = Order::Queue {
+            army,
+            order_id: 2,
+            task,
+        };
+        staff.order(&front).unwrap();
+        let now = staff.save();
+        assert_eq!(now[4..8], FORMAT.to_le_bytes());
+        let mut again = Staff::load(map, us, &now).unwrap();
+        assert_eq!(*again.production(), list);
+        assert_eq!(again.auto_works(), staff.auto_works());
+        assert!(again.armies().eq(staff.armies()));
+    }
+
     #[test]
     fn an_old_plan_of_two_nations_is_read_as_the_other_nation() {
         let (map, desk) = desk(2);
-        let bytes = save_before_nations(&map, &desk);
+        let bytes = save_old(&map, &desk, BEFORE_NATIONS);
         let saved = load(&map, desk.faction, &bytes).unwrap().desk;
         let army = &saved.armies[0];
         assert_eq!(army.queue, desk.armies[0].queue);
@@ -1224,7 +1432,7 @@ mod tests {
     #[test]
     fn an_old_plan_of_many_nations_ends_what_has_no_nation_and_stops() {
         let (map, desk) = desk(3);
-        let bytes = save_before_nations(&map, &desk);
+        let bytes = save_old(&map, &desk, BEFORE_NATIONS);
         let army = load(&map, desk.faction, &bytes).unwrap().desk.armies[0].clone();
         // 지역 점령만 남는다. 전선과 섬멸을 다른 뜻으로 바꾸지 않는다.
         assert_eq!(army.queue, desk.armies[0].queue[..1]);
@@ -1239,7 +1447,7 @@ mod tests {
         let (map, mut desk) = desk(3);
         desk.armies[0].remove_order(0);
         desk.armies[0].sectors = vec![(ProvinceId(2), ArmyId(1))];
-        let bytes = save_before_nations(&map, &desk);
+        let bytes = save_old(&map, &desk, BEFORE_NATIONS);
         let army = load(&map, desk.faction, &bytes).unwrap().desk.armies[0].clone();
         assert!(army.queue.is_empty() && army.sectors.is_empty());
         assert_eq!(army.ended, Some((2, Ending::Unknown)));

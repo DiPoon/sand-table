@@ -46,10 +46,6 @@ describe("designation on actual territory", () => {
   });
 
   it("takes only the clicked nation, and the mainland by its factories", () => {
-    expect(among(front(7))!.nations).toEqual([2, 3]);
-    expect(among(front(3))!.nations).toEqual([2]);
-    // Neither c nor the unclaimed land beside it is taken.
-    expect(among(front(3))!.borders.every((b) => nations.board.control[b.hostile] === 2)).toBe(true);
     const b = among(destroy(5))!;
     expect(b.kind).toBe(MissionKind.MAINLAND);
     expect(b.targets.every((p) => nations.board.control[p] === 2)).toBe(true);
@@ -60,18 +56,42 @@ describe("designation on actual territory", () => {
     expect(among(destroy(7))!.targets).toEqual([]);
   });
 
-  it("includes every hostile side of a friendly corridor and excludes separate fronts", () => {
+  it("takes every hostile border of the own land clicked, at whatever province", () => {
     const m = preview(front(36))!;
-    expect(m.borders).toHaveLength(10);
+    expect(m.everyone).toBe(true);
+    expect(m.nations).toEqual([]);
+    expect(m.borders).toHaveLength(15);
+    // Both sides of the corridor, and the border it does not touch.
     expect(m.borders.filter((b) => b.friendly === 36).map((b) => b.hostile)).toEqual([26, 46]);
-    expect(m.borders.some((b) => b.friendly === 4)).toBe(false);
+    expect(m.borders.some((b) => b.friendly === 4)).toBe(true);
+    expect(preview(front(0))).toEqual(m);
+  });
+
+  it("takes only the borders with the enemy land clicked, at whatever province", () => {
+    const { control } = nations.board;
+    const b = among(front(5))!;
+    expect(b.everyone).toBe(false);
+    expect(b.nations).toEqual([2]);
+    expect(b.borders.every((e) => control[e.friendly] === 1 && control[e.hostile] === 2)).toBe(true);
+    // Another piece of the same nation is another front, and so is unclaimed land.
+    expect(among(front(25))!.borders.every((e) => e.hostile === 25)).toBe(true);
+    expect(b.borders.some((e) => e.hostile === 25)).toBe(false);
+    expect(among(front(61))!.borders.every((e) => control[e.hostile] === 0)).toBe(true);
+    // The front of our own land there has them all.
+    const whole = among(front(0))!.borders;
+    for (const seed of [5, 25]) {
+      const part = among(front(seed))!.borders.filter((e) => whole.some((w) => w.friendly === e.friendly));
+      expect(part.length).toBeGreaterThan(0);
+      for (const e of part) expect(whole).toContainEqual(e);
+    }
   });
 
   it("does not give a later order any predicted conquests", () => {
     const mainland = preview(destroy(5))!;
     expect(mainland.kind).toBe(MissionKind.MAINLAND);
-    expect(check([mainland], front(5))).toBe(RejectReason.INVALID_LINE);
-    expect(check([mainland], front(4))).toBeNull();
+    // The front after it is along the border as it is now.
+    expect(check([mainland], front(5))).toBeNull();
+    expect(preview(front(5))!.borders.every((b) => board.control[b.hostile] !== board.faction)).toBe(true);
     expect(preview(destroy(59))!.kind).toBe(MissionKind.POCKET);
     expect(preview(destroy(0))!.targets).toEqual(preview(destroy(59))!.targets);
   });
@@ -88,9 +108,12 @@ describe("designation on actual territory", () => {
 
 describe("names of the nations in the plan", () => {
   it("names the nations of a front or a destroy, and the unclaimed land", () => {
-    const named = (task: Task) => missionName(among(task)!.kind, nationNames(nations.st, among(task)!));
+    const named = (task: Task) => missionName(among(task)!, nationNames(nations.st, among(task)!));
     const [b, c] = [2, 3].map((id) => nations.st.faction(id)!.name || nations.st.faction(id)!.key);
-    expect(named(front(7))).toBe(`${b}, ${c} 전선`);
+    expect(named(front(7))).toBe("전체 국경 전선");
+    expect(named(front(5))).toBe(`${b} 전선`);
+    expect(named(front(10))).toBe(`${c} 전선`);
+    expect(named(front(61))).toBe("주인 없는 땅 전선");
     expect(named(destroy(5))).toBe(`${b} 본토 섬멸`);
     expect(named(destroy(61))).toBe("주인 없는 땅 포위 지역 섬멸");
     expect(named(destroy(0))).toBe("포위 지역 소탕");

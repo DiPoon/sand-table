@@ -2,17 +2,16 @@
 // Europe (issue #46, piece B), while the match runs: Germany destroys Poland
 // and holds the border with France, the mainland of France is where its
 // factories are, a sweep of Turkey still finds nothing enclosed, and a front of
-// Turkey against France ends when France has no land beside Turkey left.
+// Turkey against France ends when France has no land beside Turkey left. A front
+// of a nation's own land is with all its neighbours (issue #66, fronts.spec.ts).
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { applied, clickCell, join, pause, pointAt, redrawn, resume } from "./army-match";
+import { applied, clickCell, focus, join, pause, pointAt, redrawn, resume } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8107", viewport: { width: 1280, height: 760 } });
 
 type Cells = Record<string, number>;
-/** Pages zoomed in once already: the camera stays that close. */
-const zoomed = new WeakSet<Page>();
 
 async function shot(page: Page, name: string) {
   await redrawn(page);
@@ -22,31 +21,6 @@ async function shot(page: Page, name: string) {
 /** Faction IDs by key. */
 function nations(page: Page): Promise<Record<string, number>> {
   return page.evaluate(() => Object.fromEntries(window.sandtable.store.static!.factions.map((f) => [f.key, f.id])));
-}
-
-/** Moves the camera until the province is near the middle of the map, then zooms in once. */
-async function focus(page: Page, id: number, zoom = true) {
-  const box = (await page.locator("canvas.map").boundingBox())!;
-  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  for (let i = 0; i < 12; i++) {
-    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), id))!;
-    const [dx, dy] = [mid.x - at.x, mid.y - at.y];
-    if (Math.abs(dx) < 40 && Math.abs(dy) < 40) break;
-    const step = (d: number) => Math.max(-250, Math.min(250, d));
-    await page.mouse.move(mid.x, mid.y);
-    await page.mouse.down({ button: "middle" });
-    await page.mouse.move(mid.x + step(dx), mid.y + step(dy), { steps: 4 });
-    await page.mouse.up({ button: "middle" });
-  }
-  if (zoom && !zoomed.has(page)) {
-    zoomed.add(page);
-    const scale = await page.evaluate(() => window.sandtable.cam.scale);
-    await page.mouse.move(mid.x, mid.y);
-    await page.mouse.wheel(0, -600);
-    await page.waitForFunction((s) => window.sandtable.cam.scale > s, scale);
-    await focus(page, id, false);
-  }
-  await redrawn(page);
 }
 
 /** The preview the pointer draws now. */
@@ -91,7 +65,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     const french = st.provinces.filter((p) => owner(p.id) === id.france).map((p) => p.id);
     return {
       poland: first((p) => owner(p) === id.poland && foreign(p).has(id.germany)),
-      france: first(of(id.germany, id.france)),
+      france: first(of(id.france, id.germany)),
       both: first((p) => owner(p) === id.germany && foreign(p).size >= 2),
       // The French province with the most factories, and the French land across the sea far south of it.
       paris: french.reduce((a, b) => (factories(b) > factories(a) ? b : a)),
@@ -102,7 +76,6 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
       })(),
       anatolia: first(of(id.turkey)),
       syria: first((p) => owner(p) === id.france && foreign(p).has(id.turkey)),
-      edge: first((p) => owner(p) === id.turkey && foreign(p).has(id.france)),
     };
   }, id);
   for (const [name, at] of Object.entries(cells)) expect(at, name).toBeGreaterThanOrEqual(0);
@@ -127,7 +100,7 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     await page.locator(".attack").click();
   });
 
-  await test.step("a front on the border with France takes France only; where two touch, both", async () => {
+  await test.step("a front on French land takes France only; one on our own land, every neighbour", async () => {
     await page.keyboard.press("2");
     await page.keyboard.press("f");
     await focus(page, cells.france);
@@ -144,9 +117,12 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     await page.keyboard.press("f");
     await focus(page, cells.both);
     await clickCell(page, cells.both);
-    const both = await applied(page, third);
-    expect(both.queue[0].nations.length).toBeGreaterThanOrEqual(2);
-    await shot(page, "2-front-two-nations");
+    const whole = await applied(page, third);
+    expect(whole.queue[0]).toMatchObject({ everyone: true, nations: [] });
+    const across = new Set(await owners(page, whole.queue[0].borders.map((b: { hostile: number }) => b.hostile)));
+    expect(across.size).toBeGreaterThan(2);
+    expect(across).toContain(id.france);
+    await shot(page, "2-front-whole-border");
   });
 
   await test.step("the corps sent at Poland go nowhere else", async () => {
@@ -206,8 +182,8 @@ test("fronts and destroys take only the nation that was clicked", async ({ page 
     const [one, two, ...rest] = await corps(turkey);
     await turkey.keyboard.press("2");
     await turkey.keyboard.press("f");
-    await focus(turkey, cells.edge);
-    await clickCell(turkey, cells.edge);
+    await focus(turkey, cells.syria);
+    await clickCell(turkey, cells.syria);
     const front = await applied(turkey, two);
     expect(front.queue[0].nations).toEqual([id.france]);
     const ordered = front.orderIds[0];

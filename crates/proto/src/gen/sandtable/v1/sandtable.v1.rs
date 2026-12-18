@@ -1537,10 +1537,13 @@ pub struct Mission {
     /// front
     #[prost(message, repeated, tag="4")]
     pub borders: ::prost::alloc::vec::Vec<Border>,
-    /// Faction IDs a front or a destroy is about, in order. Empty for an occupation, a sweep and a
-    /// failure, and for a front or a destroy of unclaimed land, which is then all it takes.
+    /// Faction IDs a front or a destroy is about. Empty for an occupation, a sweep, a failure and a
+    /// front with everyone, and for a front or a destroy of unclaimed land, which is then all it takes.
     #[prost(uint32, repeated, tag="5")]
     pub nations: ::prost::alloc::vec::Vec<u32>,
+    /// A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
+    #[prost(bool, tag="6")]
+    pub everyone: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Sector {
@@ -1673,7 +1676,7 @@ impl ProductionKind {
         }
     }
 }
-/// Player input. Front and destroy take one clicked province.
+/// Player input. Front and destroy take one clicked province, and from it the land it is connected to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum TaskKind {
@@ -1848,9 +1851,9 @@ impl MissionKind {
 #[repr(i32)]
 pub enum Ending {
     Unspecified = 0,
-    /// no border with the nations of the front is left
+    /// none of the borders of the front is left
     Front = 1,
-    /// saved before the plan named nations; with more than two, its target is unknown
+    /// saved under older rules of designation: what it would take now is not what it took
     Unknown = 2,
     /// none of the land a destroy tracked is left: taken by us or by another nation
     Destroy = 3,

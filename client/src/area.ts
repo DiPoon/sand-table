@@ -12,6 +12,14 @@ export function sorted(ids: Iterable<number>): number[] {
   return [...ids].sort((a, b) => a - b);
 }
 
+/**
+ * Whether land is hostile to a faction. What a front, a destroy or a sweep takes
+ * is told apart here alone: for now all land that is not ours, unclaimed land too.
+ */
+function hostile(faction: number, owner: number): boolean {
+  return owner !== faction;
+}
+
 export function persistent(mission: Mission): boolean {
   return mission.kind === MissionKind.OCCUPY || mission.kind === MissionKind.SWEEP;
 }
@@ -70,7 +78,7 @@ export function designate(
 ): Mission | null {
   const cells = task.provinces;
   if (!cells.length || cells.some((p) => !st.passable(p))) return null;
-  const mission: Mission = { kind: MissionKind.UNSPECIFIED, targets: [], territory: [], borders: [], nations: [] };
+  const mission: Mission = { kind: MissionKind.UNSPECIFIED, targets: [], territory: [], borders: [], nations: [], everyone: false };
   if (task.kind === TaskKind.OCCUPY) {
     mission.kind = MissionKind.OCCUPY;
     mission.targets = sorted(new Set(cells));
@@ -79,19 +87,25 @@ export function designate(
   if (cells.length !== 1 || control.length !== st.provinces.length || factories.length !== control.length) return null;
   const [seed] = cells;
   const friendly = (p: number) => control[p] === faction;
-  const enemy = (p: number) => st.passable(p) && !friendly(p);
-  // Land of the nations taken; with no nation, unclaimed land is what is taken.
-  const hostile = (p: number, nations: readonly number[]) =>
-    enemy(p) && (control[p] ? nations.includes(control[p]) : !nations.length);
+  const enemy = (p: number) => st.passable(p) && hostile(faction, control[p]);
+  // The land connected to the clicked province, all of one owner.
+  const land = () => flood(st, seed, (p) => control[p] === control[seed]);
   let mainland: boolean[] | undefined;
   const inMainland = (p: number) => (mainland ??= mainlands(st, control, factories))[p];
 
   if (task.kind === TaskKind.FRONT) {
     mission.kind = MissionKind.FRONT;
-    mission.nations = sorted(new Set(st.neighbours[seed].filter((q) => enemy(q) && control[q]).map((q) => control[q])));
-    const contact = (p: number) => friendly(p) && st.neighbours[p].some((q) => hostile(q, mission.nations));
-    for (const p of flood(st, seed, contact)) {
-      for (const q of st.neighbours[p]) if (hostile(q, mission.nations)) mission.borders.push({ friendly: p, hostile: q });
+    if (friendly(seed)) {
+      // Every hostile border of this land, whichever nation it is with.
+      mission.everyone = true;
+      for (const p of land()) for (const q of st.neighbours[p]) if (enemy(q)) mission.borders.push({ friendly: p, hostile: q });
+    } else if (enemy(seed)) {
+      // Every border between that land and ours, however many pieces ours is in.
+      if (control[seed]) mission.nations = [control[seed]];
+      for (const q of land()) {
+        for (const p of st.neighbours[q]) if (st.passable(p) && friendly(p)) mission.borders.push({ friendly: p, hostile: q });
+      }
+      mission.borders.sort((a, b) => a.friendly - b.friendly || a.hostile - b.hostile);
     }
     return mission.borders.length ? mission : null;
   }
@@ -100,7 +114,7 @@ export function designate(
   if (enemy(seed)) {
     const nation = control[seed];
     mission.nations = nation ? [nation] : [];
-    mission.targets = flood(st, seed, (p) => hostile(p, mission.nations));
+    mission.targets = land();
     mission.kind = nation && mission.targets.some(inMainland) ? MissionKind.MAINLAND : MissionKind.POCKET;
     return mission;
   }
@@ -123,10 +137,10 @@ export function designate(
   return mission;
 }
 
-/** The names of the nations a front or a destroy is about; null for missions that take no nation. */
+/** The names of the nations a front or a destroy is about; null for missions that take no nation, or any. */
 export function nationNames(st: StaticInfo, mission: Mission): string[] | null {
-  const { kind, nations } = mission;
-  if (kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
+  const { kind, nations, everyone } = mission;
+  if (everyone || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
   return nations.map((id) => {
     const f = st.faction(id);
     return f ? f.name || f.key : String(id);

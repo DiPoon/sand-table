@@ -1511,6 +1511,26 @@ canvas.drawing ~ .panel.listing {
   color: #fff;
   border-left: 4px solid #ff766f;
 }
+.held-tool {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #e6edf5;
+  background: rgba(21, 25, 30, 0.9);
+  border-left: 4px solid #8fd18b;
+  pointer-events: none;
+}
+.held-tool[hidden] {
+  display: none;
+}
+.held-tool.erase {
+  border-left-color: #ff766f;
+  background: #4a2426;
+}
 .hint.costly {
   background: #5a3a12;
   color: #fff;
@@ -1721,7 +1741,9 @@ canvas.map.drawing {
   font-size: 13px;
   min-height: 30px;
 }
-.tool kbd {
+.tool kbd,
+.run kbd,
+.tools .erase kbd {
   margin-left: 5px;
   padding: 0 4px;
   font-size: 11px;
@@ -1735,7 +1757,8 @@ canvas.map.drawing {
   color: #1b1d21;
   border-color: var(--accent);
 }
-.tool[aria-pressed="true"] kbd {
+.tool[aria-pressed="true"] kbd,
+.tools .erase[aria-pressed="true"] kbd {
   color: #1b1d21;
   border-color: #1b1d21;
 }

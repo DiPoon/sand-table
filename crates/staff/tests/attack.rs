@@ -418,7 +418,7 @@ fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
 
 #[test]
 fn a_front_ends_with_its_nation_and_does_not_move_to_another() {
-    // 0~2는 우리, 3은 b, 4·5는 우리, 6~8은 c다. 2의 전선은 b와의 국경만 맡는다.
+    // 0~2는 우리, 3은 b, 4·5는 우리, 6~8은 c다. 3을 누른 전선은 b와의 국경만, 양쪽에서 맡는다.
     let mut w = grid(9, 1, 3, 0);
     w.unit_types[0].speed = 40;
     assert_eq!(add_army(&mut w, 0, "A"), A);
@@ -428,14 +428,13 @@ fn a_front_ends_with_its_nation_and_does_not_move_to_another() {
     add_division(&mut w, 0, 1, Some(A));
     add_division(&mut w, 0, 5, Some(A));
     let mut g = Game::new(w);
-    g.launch(&[Task::Front(p(2)), occupy(&[4])]);
-    let Mission::Front { nations, edges } = &g.a().queue[0] else {
-        panic!("{:?}", g.a().queue)
+    g.launch(&[Task::Front(p(3)), occupy(&[4])]);
+    let front = &g.a().queue[0];
+    let Mission::Front { edges, .. } = front else {
+        panic!("{front:?}")
     };
-    assert_eq!(
-        (nations.as_slice(), edges.as_slice()),
-        (&[enemy()][..], &[(p(2), p(3))][..])
-    );
+    assert_eq!(front.nations(), [enemy()]);
+    assert_eq!(edges, &[(p(2), p(3)), (p(4), p(3))]);
     assert_eq!(g.a().ended, None);
     // b의 마지막 칸을 빼앗으면 전선은 끝났다고 알리고 다음 명령으로 간다. c와의 국경으로 옮겨 가지 않는다.
     g.step(&[direct(ours(), 1, 3)]);
@@ -492,7 +491,7 @@ fn operations_against_a_nation_that_surrendered_are_over() {
     add_division(&mut w, 0, 3, None);
     add_division(&mut w, 1, 7, None);
     let mut g = Game::new(w);
-    g.launch(&[Task::Front(p(3))]);
+    g.launch(&[Task::Front(p(4))]);
     g.step(&[queue(b, 1, Task::Destroy(p(7))), direct(ours(), 3, 4)]);
     let defeat = g.state.factions[enemy().index()].defeat;
     let defeat = defeat.expect("4를 빼앗긴 틱에 항복한다");

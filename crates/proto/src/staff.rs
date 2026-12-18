@@ -7,8 +7,8 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Army, Division, Economy, Ending, Line, Map, Mission, Order, Place, ProductionList, Progress,
-    Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
+    Against, Army, Division, Economy, Ending, Line, Map, Mission, Order, Place, ProductionList,
+    Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
 use crate::convert::{WireError, ids, order_message, provinces};
@@ -661,7 +661,15 @@ pub fn mission_message(mission: &Mission) -> pb::Mission {
         friendly: friendly.0,
         hostile: hostile.0,
     };
+    let everyone = matches!(
+        mission,
+        Mission::Front {
+            against: Against::Everyone,
+            ..
+        }
+    );
     pb::Mission {
+        everyone,
         kind: i32::from(kind),
         targets: ids(targets),
         territory: ids(territory),

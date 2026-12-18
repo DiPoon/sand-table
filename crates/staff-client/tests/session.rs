@@ -239,6 +239,9 @@ fn script(tick: u64, side: usize, map: &Map, room: &Room) -> Vec<Order> {
             queue(corps, 1, Task::Front(ours)),
             Order::Start { army: corps },
         ],
+        // 자리로 걷던 사단을 세웠다가 다시 보낸다.
+        (1, 4) => vec![Order::Stop { army: corps }],
+        (1, 8) => vec![Order::Start { army: corps }],
         (1, 40) => {
             let task = Task::Destroy(hostile);
             vec![

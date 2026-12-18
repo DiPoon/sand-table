@@ -18,17 +18,17 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     const ours = (p: number) => s.provinces[p].controller === s.factionId;
     return { ours: land.filter(ours), enemy: land.filter((p) => !ours(p)) };
   });
-  // The generated map has two nations: fronts and destroys take the other one.
+  // The generated map has two nations: a destroy takes the other one, a front of our land every border.
   const [enemy, name] = await page.evaluate(() => {
     const s = window.sandtable.store;
     const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
     return [f.id, f.name || f.key] as const;
   });
-  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [enemy] };
-  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy] };
-  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [] };
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false };
   const targets = [south, ...ring].sort((a, b) => a - b);
-  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [] };
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false };
 
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
@@ -113,7 +113,9 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await clickCell(page, south);
     expect(await planned(page)).toMatchObject({ queue: [], orderIds: [], lastOrderId: 5n });
     expect((await planned(page, 3)).queue).toEqual([mainland, front]);
-    await tool("occupy").click();
+    // With the last province gone the brush is in hand again, for a new one.
+    await expect(tool("occupy")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("button.brush")).toHaveAttribute("aria-pressed", "true");
     await page.getByLabel("브러시 크기").selectOption("1");
     for (const p of targets) await clickCell(page, p);
     expect(await planned(page)).toMatchObject({ queue: [occupation], orderIds: [6n], lastOrderId: 6n });

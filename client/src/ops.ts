@@ -339,21 +339,35 @@ export function stopsOf(store: Store, d: Division, moves: Iterable<Move> = []): 
   return stops;
 }
 
-/** One occupation brush or eraser pass, starting from the existing selection. */
+/** One pass of the occupation brush, the eraser or both in turn, starting from the existing selection. */
 export class Stroke {
   private readonly visited = new Set<number>();
   private readonly cells: Set<number>;
+  private last = -1; // where the pointer is
 
   constructor(
     private readonly st: StaticInfo,
-    readonly erase: boolean,
-    private readonly size: number,
+    private erase: boolean,
+    private size: number,
     initial: number[] = [],
   ) {
     this.cells = new Set(initial);
   }
 
+  /**
+   * Goes on with another tool. It works from the next province on: what is under the pointer
+   * stays as it is, so that letting go of the key a moment before the button undoes nothing.
+   */
+  take(erase: boolean, size: number) {
+    if (erase === this.erase && size === this.size) return;
+    this.erase = erase;
+    this.size = size;
+    this.visited.clear();
+  }
+
   add(province: number) {
+    if (province === this.last) return;
+    this.last = province;
     if (this.visited.has(province) || !this.st.passable(province)) return;
     this.visited.add(province);
     const footprint = new Set([province]);

@@ -3,8 +3,8 @@
 //! 클릭한 칸은 최초 탐색에만 쓴다. 실행 중이든 중지·예약 중이든 통제권이 바뀔 때마다
 //! 직전 담당 구간 전체에서 다시 탐색해야 분리된 모든 구간과 일시적인 포위 해제를 놓치지 않는다.
 //!
-//! 전선과 섬멸은 누른 나라만 맡는다(operations.md §5). 주인 없는 땅은 따로 한 나라처럼 다룬다: 그 땅을
-//! 누르거나 그 땅만 맞댄 칸을 누를 때만 맡는다. 나라의 **본토**는 그 나라의 땅을 이웃끼리 이은
+//! 전선과 섬멸은 누른 칸에서 이어진 땅을 맡는다(operations.md §5). 아군 땅을 누르면 나라를 가리지 않고,
+//! 적의 땅을 누르면 그 나라만 맡는다. 주인 없는 땅은 따로 한 나라처럼 다룬다. 나라의 **본토**는 그 나라의 땅을 이웃끼리 이은
 //! 덩어리 가운데 공장 레벨의 합이 가장 큰 것이다. 공장의 자리와 레벨은 모두에게 공개다(rules.md §7).
 
 use alloc::vec;
@@ -18,7 +18,8 @@ use crate::map::Map;
 /// 플레이어가 지정한 작전. 지정한 시점의 통제권으로 [임무](Mission)를 정한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
-    /// 적과 접경한 아군 칸 한 곳에서 전선을 선택한다. 그 칸이 맞댄 나라와의 국경만 맡는다.
+    /// 클릭한 칸에서 이어진 땅의 국경. 접경 칸이 아니어도 된다. 아군 칸이면 그 영토의 모든 적대 경계이고,
+    /// 적 칸이면 그 땅과 우리 땅 사이의 모든 경계다.
     Front(ProvinceId),
     /// 점령하고 계속 유지할 칸들. 서로 떨어져 있어도 된다.
     Occupy(Vec<ProvinceId>),
@@ -27,16 +28,29 @@ pub enum Task {
     Destroy(ProvinceId),
 }
 
+/// 전선이 맞서는 상대.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Against {
+    /// 아군 칸을 눌렀다. 이어진 아군 땅의 적대 경계를, 어느 나라와의 것이든 모두 맡는다.
+    Everyone,
+    /// 적의 땅을 눌렀다. 그 땅과의 경계만 맡는다.
+    Land {
+        /// 그 땅의 나라. 주인 없는 땅을 눌렀으면 `None`이다.
+        nation: Option<FactionId>,
+        /// 추적 중인 땅. 갈라지면 모든 조각이고, 우리와 맞닿지 않은 조각도 든다.
+        area: Vec<ProvinceId>,
+    },
+}
+
 /// 실제 전황을 따라 갱신한 임무. 모든 집합은 번호 순이고 중복이 없다.
 /// 적지 섬멸은 점령한 칸에 후퇴 중인 적이 남아 있으면 그 칸도 완료 판정에 포함한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mission {
-    /// 맡은 나라와의 경계선.
+    /// 이어진 땅의 국경.
     Front {
-        /// 맡은 나라. 번호 순이다. 비어 있으면 주인 없는 땅만 맞댄 칸을 누른 것이고, 주인 없는 땅과의
-        /// 경계를 맡는다.
-        nations: Vec<FactionId>,
-        /// 담당하는 경계선. 각 쌍은 (아군 칸, 맡은 나라의 칸)이다.
+        /// 맞서는 상대.
+        against: Against,
+        /// 담당하는 경계선. 각 쌍은 (아군 칸, 적 칸)이다. 여러 구간으로 끊겨 있어도 된다.
         edges: Vec<(ProvinceId, ProvinceId)>,
     },
     /// 지정한 영역. 통제권이 바뀌어도 유지한다.
@@ -92,15 +106,25 @@ impl Mission {
         }
     }
 
-    /// 맡은 나라. 지역 점령과 소탕은 나라를 가리지 않으므로 비어 있다.
+    /// 맡은 나라. 지역 점령, 소탕, 아군 땅의 전선은 나라를 가리지 않으므로 비어 있다.
     pub fn nations(&self) -> &[FactionId] {
         match self {
-            Self::Front { nations, .. } => nations,
-            Self::Pocket { nation, .. } => nation.as_slice(),
+            Self::Front {
+                against: Against::Land { nation, .. },
+                ..
+            }
+            | Self::Pocket { nation, .. } => nation.as_slice(),
             Self::Mainland { nation, .. } => core::slice::from_ref(nation),
-            Self::Occupy(_) | Self::Sweep { .. } | Self::Breached => &[],
+            Self::Front { .. } | Self::Occupy(_) | Self::Sweep { .. } | Self::Breached => &[],
         }
     }
+}
+
+/// `us`에게 적대인 땅인가. 전선, 섬멸, 소탕의 대상을 가리는 곳은 여기 하나다. 지금은 우리 것이 아닌 땅이
+/// 모두 적대이고, 주인 없는 땅도 그렇다. 적대가 아닌 남의 땅이 생기면 [`Ground::follow_front`]이 맡던 땅을
+/// 되찾는 근거도 다시 본다.
+fn hostile(us: FactionId, owner: Option<FactionId>) -> bool {
+    owner != Some(us)
 }
 
 /// 현재 전황에서 임무를 지정한다. 위치가 유효하지 않으면 `None`이다. `factories`는 칸마다의 공장
@@ -115,9 +139,8 @@ pub fn designate(
     let ground = Ground::checked(map, control, factories, faction)?;
     match task {
         Task::Front(p) if ground.valid(*p) => {
-            let nations = ground.bordering(*p);
-            let edges = ground.front([*p], &nations);
-            (!edges.is_empty()).then_some(Mission::Front { nations, edges })
+            let front = ground.front(*p);
+            (!front.finished()).then_some(front)
         }
         // 지도의 칸 수보다 길면 같은 칸을 되풀이해 적은 것이다.
         Task::Occupy(area)
@@ -152,8 +175,8 @@ pub fn update(
     }
     let ground = Ground::new(map, after, factories, faction);
     let breached = match mission {
-        Mission::Front { nations, edges } => {
-            *edges = ground.follow_front(before, edges, nations);
+        Mission::Front { against, edges } => {
+            *edges = ground.follow_front(before, against, edges);
             false
         }
         Mission::Occupy(_) | Mission::Breached => false,
@@ -169,6 +192,29 @@ pub fn update(
     if breached {
         *mission = Mission::Breached;
     }
+}
+
+/// 접경 칸을 따라 이어진 구간 하나를 맡던 때의 전선을 지금의 전선으로 읽는다. `nations`는 그 전선이 맡던
+/// 나라이고, 비어 있으면 주인 없는 땅이다. 그 땅의 전선이 맡을 경계가 맡던 것과 똑같을 때만 잇는다:
+/// 달라지면 `None`이고, 부르는 쪽이 그 작전을 끝내고 알린다. 나라를 여럿 적은 전선은 잇지 않는다: 아군 땅의
+/// 전선으로 읽으면 적지 않은 나라와의 경계까지 맡게 된다.
+pub(crate) fn adopt_front(
+    map: &Map,
+    control: &[Option<FactionId>],
+    faction: FactionId,
+    nations: &[FactionId],
+    edges: Vec<(ProvinceId, ProvinceId)>,
+) -> Option<Mission> {
+    let nation = match nations {
+        [] => None,
+        &[nation] => Some(nation),
+        _ => return None,
+    };
+    let ground = Ground::new(map, control, &[], faction);
+    let area = ground.flood(edges.iter().map(|&(_, q)| q), |q| ground.held(q, nation));
+    let same = ground.edges_around(&area) == edges;
+    let against = Against::Land { nation, area };
+    same.then_some(Mission::Front { against, edges })
 }
 
 /// 시야 안의 적 사단 하나.
@@ -274,29 +320,19 @@ impl<'a> Ground<'a> {
         self.control[p.index()] == Some(self.faction)
     }
 
-    /// 맡은 나라의 땅인가. 맡은 나라가 없으면 주인 없는 땅이 맡은 땅이다.
-    fn hostile(&self, p: ProvinceId, nations: &[FactionId]) -> bool {
-        match self.control[p.index()] {
-            None => nations.is_empty(),
-            Some(owner) => owner != self.faction && nations.binary_search(&owner).is_ok(),
-        }
+    /// 우리에게 적대인 땅인가.
+    fn hostile(&self, p: ProvinceId) -> bool {
+        hostile(self.faction, self.control[p.index()])
+    }
+
+    /// 그 나라의 땅인가. `None`이면 주인 없는 땅인가.
+    fn held(&self, p: ProvinceId, nation: Option<FactionId>) -> bool {
+        self.control[p.index()] == nation
     }
 
     fn neighbors(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
         let open = self.map.roads(p).iter().filter(|road| road.passable());
         open.map(|road| road.to)
-    }
-
-    /// 칸이 맞댄 다른 나라. 번호 순이다.
-    fn bordering(&self, p: ProvinceId) -> Vec<FactionId> {
-        let mut nations: Vec<_> = self
-            .neighbors(p)
-            .filter(|&q| !self.ours(q))
-            .filter_map(|q| self.control[q.index()])
-            .collect();
-        nations.sort_unstable();
-        nations.dedup();
-        nations
     }
 
     fn is_mainland(&self, p: ProvinceId) -> bool {
@@ -306,48 +342,70 @@ impl<'a> Ground<'a> {
         mainland[p.index()]
     }
 
-    fn front(
-        &self,
-        seeds: impl IntoIterator<Item = ProvinceId>,
-        nations: &[FactionId],
-    ) -> Vec<(ProvinceId, ProvinceId)> {
-        let hostile = |q: ProvinceId| self.hostile(q, nations);
-        // 맡은 나라와 맞댄 아군 칸끼리만 연결한다. 적군 쪽 끝이 같아도 그 너머로 건너가지 않는다.
-        let border = self.flood(seeds, |p| self.ours(p) && self.neighbors(p).any(hostile));
-        // 접경 칸과 각 칸의 이웃이 모두 번호 순이므로 쌍도 순서대로 나온다.
-        border
-            .into_iter()
-            .flat_map(|p| {
-                self.neighbors(p)
-                    .filter(move |&q| hostile(q))
-                    .map(move |q| (p, q))
-            })
-            .collect()
+    /// 누른 칸에서 이어진 땅의 전선. 맞댄 경계가 없으면 비어 있다.
+    fn front(&self, point: ProvinceId) -> Mission {
+        let owner = self.control[point.index()];
+        let area = self.flood([point], |p| self.held(p, owner));
+        if self.ours(point) {
+            let edges = self.edges_of(&area);
+            let against = Against::Everyone;
+            return Mission::Front { against, edges };
+        }
+        let edges = match self.hostile(point) {
+            true => self.edges_around(&area),
+            false => Vec::new(),
+        };
+        let nation = owner;
+        let against = Against::Land { nation, area };
+        Mission::Front { against, edges }
     }
 
+    /// 아군 땅 `land`의 모든 적대 경계. 땅과 칸마다의 이웃이 모두 번호 순이므로 쌍도 순서대로 나온다.
+    fn edges_of(&self, land: &[ProvinceId]) -> Vec<(ProvinceId, ProvinceId)> {
+        let beyond = |&p: &ProvinceId| {
+            let hostile = self.neighbors(p).filter(|&q| self.hostile(q));
+            hostile.map(move |q| (p, q))
+        };
+        land.iter().flat_map(beyond).collect()
+    }
+
+    /// 적의 땅 `land`와 우리 땅 사이의 모든 경계.
+    fn edges_around(&self, land: &[ProvinceId]) -> Vec<(ProvinceId, ProvinceId)> {
+        let before = |&q: &ProvinceId| {
+            let ours = self.neighbors(q).filter(|&p| self.ours(p));
+            ours.map(move |p| (p, q))
+        };
+        let mut edges: Vec<_> = land.iter().flat_map(before).collect();
+        edges.sort_unstable();
+        edges
+    }
+
+    /// 전선을 따라간다. 맡던 땅에 경계에서 주인이 바뀐 칸을 더하고, 거기서 이어진 땅을 모두 맡는다. 그
+    /// 칸은 같은 틱에 잇던 칸을 잃어 떨어졌어도 든다.
     fn follow_front(
         &self,
         before: &[Option<FactionId>],
+        against: &mut Against,
         edges: &[(ProvinceId, ProvinceId)],
-        nations: &[FactionId],
     ) -> Vec<(ProvinceId, ProvinceId)> {
-        // 남아 있는 접경 칸, 전진해서 얻은 칸, 후퇴하며 잃은 칸의 아군 이웃에서부터
-        // 연결된 전선을 전부 맡는다. 다른 전선으로 건너가는 길에 내륙이나 적지를 쓰지 않는다.
         let was_ours = |p: ProvinceId| before[p.index()] == Some(self.faction);
-        let mut seeds: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
-        if edges.iter().any(|&(_, q)| self.ours(q)) {
-            let gained = self.flood(edges.iter().map(|&(_, q)| q), |p| {
-                !was_ours(p) && self.ours(p)
-            });
-            seeds.extend(gained);
+        match against {
+            // 맡던 땅은 따로 적어 두지 않고 지난 경계에서 되찾는다: 맡던 조각마다 적대 경계가 있었다.
+            // 조각에 경계가 없으면 그 조각이 이어진 땅의 전부라 다른 조각도 없고, 그런 전선은 이미 끝났다.
+            Against::Everyone => {
+                let mut land = self.flood(edges.iter().map(|&(p, _)| p), was_ours);
+                let gained = |p: ProvinceId| self.ours(p) && !was_ours(p);
+                land.extend(self.flood(edges.iter().map(|&(_, q)| q), gained));
+                self.edges_of(&self.flood(land, |p| self.ours(p)))
+            }
+            Against::Land { nation, area } => {
+                let held = |p: ProvinceId| self.held(p, *nation);
+                let lost = |p: ProvinceId| held(p) && was_ours(p);
+                area.extend(self.flood(edges.iter().map(|&(p, _)| p), lost));
+                *area = self.flood(area.iter().copied(), held);
+                self.edges_around(area)
+            }
         }
-        if edges.iter().any(|&(p, _)| !self.ours(p)) {
-            let lost = self.flood(edges.iter().map(|&(p, _)| p), |p| {
-                was_ours(p) && !self.ours(p)
-            });
-            seeds.extend(lost.into_iter().flat_map(|p| self.neighbors(p)));
-        }
-        self.front(seeds, nations)
     }
 
     // 유형과 목표는 항상 실제 통제권에서 구한다. 등록 이후에는 update가 추적을 맡는다.
@@ -356,7 +414,7 @@ impl<'a> Ground<'a> {
             return self.sweep(&[point]);
         }
         let nation = self.control[point.index()];
-        let area = self.flood([point], |p| self.hostile(p, nation.as_slice()));
+        let area = self.flood([point], |p| self.hostile(p) && self.held(p, nation));
         match nation {
             Some(nation) if area.iter().any(|&p| self.is_mainland(p)) => {
                 Mission::Mainland { nation, area }
@@ -380,7 +438,7 @@ impl<'a> Ground<'a> {
             old.iter()
                 .copied()
                 .filter(|p| before[p.index()] != Some(self.faction)),
-            |p| self.hostile(p, nation.as_slice()),
+            |p| self.hostile(p) && self.held(p, nation),
         );
         // 바깥 땅: 전에도 그 나라의 땅이었는데 추적하던 땅에 없던 칸. 우리에게서 되찾은 칸이나 다른
         // 나라에게서 빼앗은 칸은 아직 바깥이 아니다. 그 너머에 닿아야 이어진 것이다.
@@ -410,13 +468,13 @@ impl<'a> Ground<'a> {
         let mut targets = Vec::new();
         let mut seen = vec![false; self.control.len()];
         for q in territory.iter().flat_map(|&p| self.neighbors(p)) {
-            if seen[q.index()] || self.ours(q) {
+            if seen[q.index()] || !self.hostile(q) {
                 continue;
             }
             // 이어진 적지 하나는 내 땅과 바다에 둘러싸여 있다. 그 안에 어느 나라의 본토가 있으면
             // 치지 않는다. 맞닿은 적지마다 한 번만 탐색하고, 본토도 방문 표시는 남겨 중복 탐색을 막는다.
             let start = targets.len();
-            self.fill([q], |p| !self.ours(p), &mut seen, &mut targets);
+            self.fill([q], |p| self.hostile(p), &mut seen, &mut targets);
             if targets[start..].iter().any(|&p| self.is_mainland(p)) {
                 targets.truncate(start);
             }
@@ -515,8 +573,15 @@ mod tests {
     }
 
     fn capture(world: &mut World, mission: &mut Mission, p: usize, owner: usize) {
+        capture_all(world, mission, &[(p, owner)]);
+    }
+
+    /// 한 틱에 여러 칸의 주인이 바뀐다.
+    fn capture_all(world: &mut World, mission: &mut Mission, cells: &[(usize, usize)]) {
         let before = world.initial_control.clone();
-        world.initial_control[p] = Some(FactionId::from_index(owner));
+        for &(p, owner) in cells {
+            world.initial_control[p] = Some(FactionId::from_index(owner));
+        }
         update(
             &Map::of(world),
             &before,
@@ -536,13 +601,29 @@ mod tests {
         ids.iter().copied().map(FactionId::from_index).collect()
     }
 
-    fn front(of: &[usize], edges: &[(u32, u32)]) -> Mission {
+    fn front(point: u32) -> Task {
+        Task::Front(ProvinceId(point))
+    }
+
+    fn pairs(edges: &[(u32, u32)]) -> Vec<(ProvinceId, ProvinceId)> {
+        let pair = |&(p, q): &(u32, u32)| (ProvinceId(p), ProvinceId(q));
+        edges.iter().map(pair).collect()
+    }
+
+    fn home(edges: &[(u32, u32)]) -> Mission {
         Mission::Front {
-            nations: nations(of),
-            edges: edges
-                .iter()
-                .map(|&(p, q)| (ProvinceId(p), ProvinceId(q)))
-                .collect(),
+            against: Against::Everyone,
+            edges: pairs(edges),
+        }
+    }
+
+    fn facing(nation: Option<usize>, land: &[u32], edges: &[(u32, u32)]) -> Mission {
+        Mission::Front {
+            against: Against::Land {
+                nation: nation.map(FactionId::from_index),
+                area: area(land),
+            },
+            edges: pairs(edges),
         }
     }
 
@@ -571,10 +652,8 @@ mod tests {
     fn invalid_clicks_and_areas_are_rejected() {
         let world = board(&["aab#"]);
         for task in [
-            Task::Front(ProvinceId(0)), // 후방
-            Task::Front(ProvinceId(2)), // 적군
-            Task::Front(ProvinceId(3)),
-            Task::Front(ProvinceId(u32::MAX)),
+            front(3),
+            front(u32::MAX),
             Task::Occupy(vec![]),
             Task::Occupy(area(&[0, 3])),
             Task::Occupy(area(&[0, u32::MAX])),
@@ -585,6 +664,10 @@ mod tests {
         for point in [ProvinceId(3), ProvinceId(u32::MAX)] {
             assert_eq!(start(&world, Task::Destroy(point)), None);
         }
+        // 맞댄 국경이 없는 땅에는 전선을 세울 수 없다. 내 땅도 적의 땅도 그렇다.
+        let apart = board(&["aa#b"]);
+        assert_eq!(start(&apart, front(0)), None);
+        assert_eq!(start(&apart, front(3)), None);
         let task = destroy(1);
         let map = Map::of(&world);
         let us = FactionId::from_index(0);
@@ -612,80 +695,143 @@ mod tests {
     }
 
     #[test]
-    fn front_takes_only_the_nations_the_clicked_cell_touches() {
-        // 4는 b와 c를 함께 맞대고, 3은 b만, 8은 c만 맞댄다.
+    fn a_front_of_own_land_takes_every_hostile_border_and_one_of_enemy_land_only_that_land() {
+        // 4는 b와 c를 함께 맞대고, 3은 b만, 8은 c만 맞댄다. 6과 7은 후방이다.
         let world = board(&["bbb", "aac", "aaa"]);
-        let both = start(&world, Task::Front(ProvinceId(4))).unwrap();
-        assert_eq!(both, front(&[1, 2], &[(3, 0), (4, 1), (4, 5)]));
-        assert!(!both.persistent());
-        assert!(both.targets().is_empty());
-        let one = start(&world, Task::Front(ProvinceId(3))).unwrap();
-        assert_eq!(one, front(&[1], &[(3, 0), (4, 1)]));
-        let other = start(&world, Task::Front(ProvinceId(8))).unwrap();
-        assert_eq!(other, front(&[2], &[(8, 5)]));
+        let whole = home(&[(3, 0), (4, 1), (4, 5), (8, 5)]);
+        for point in [3, 4, 6, 7, 8] {
+            assert_eq!(start(&world, front(point)), Some(whole.clone()));
+        }
+        assert!(whole.nations().is_empty() && whole.targets().is_empty());
+        assert!(!whole.persistent());
+        // 2는 우리와 맞닿지 않은 b의 칸이다.
+        for point in [0, 1, 2] {
+            let b = start(&world, front(point)).unwrap();
+            assert_eq!(b, facing(Some(1), &[0, 1, 2], &[(3, 0), (4, 1)]));
+            assert_eq!(b.nations(), nations(&[1]));
+        }
+        let c = start(&world, front(5)).unwrap();
+        assert_eq!(c, facing(Some(2), &[5], &[(4, 5), (8, 5)]));
     }
 
     #[test]
-    fn front_covers_both_sides_of_a_strip_against_its_nation_only() {
+    fn a_front_spans_the_gaps_that_lakes_leave_in_the_border() {
+        // 5, 7, 9는 호수를 사이에 두고 서로 이웃하지 않는다.
+        let world = board(&["bbbbb", "a#a#a", "aaaaa"]);
+        let edges = [(5, 0), (7, 2), (9, 4)];
+        assert_eq!(start(&world, front(12)), Some(home(&edges)));
+        let b = facing(Some(1), &[0, 1, 2, 3, 4], &edges);
+        assert_eq!(start(&world, front(1)), Some(b));
+    }
+
+    #[test]
+    fn only_land_connected_to_the_clicked_cell_counts() {
+        let world = board(&["ababc"]);
+        assert_eq!(start(&world, front(0)), Some(home(&[(0, 1)])));
+        assert_eq!(start(&world, front(2)), Some(home(&[(2, 1), (2, 3)])));
+        // 적의 땅을 누르면 우리 땅은 갈라져 있어도 모두이고, 이어지지 않은 그 나라의 땅은 들지 않는다.
+        let b = facing(Some(1), &[1], &[(0, 1), (2, 1)]);
+        assert_eq!(start(&world, front(1)), Some(b));
+    }
+
+    #[test]
+    fn a_front_holds_both_sides_of_a_strip_and_unclaimed_land_is_its_own_nation() {
         let world = board(&["b-b#", "aaaa", "bb#c", "aaaa"]);
-        let mission = start(&world, Task::Front(ProvinceId(5))).unwrap();
-        // 주인 없는 1과 c와 맞댄 7의 경계는 맡지 않는다.
-        assert_eq!(mission, front(&[1], &[(4, 0), (4, 8), (5, 9), (6, 2)]));
-        // 주인 없는 땅만 맞댄 칸을 누르면 주인 없는 땅과의 경계만 맡는다.
-        let world = board(&["-b", "aa"]);
-        let mission = start(&world, Task::Front(ProvinceId(2))).unwrap();
-        assert_eq!(mission, front(&[], &[(2, 0)]));
+        let whole = home(&[(4, 0), (4, 8), (5, 1), (5, 9), (6, 2), (7, 11)]);
+        assert_eq!(start(&world, front(5)), Some(whole));
+        let edges = [(4, 8), (5, 9), (12, 8), (13, 9)];
+        let b = facing(Some(1), &[8, 9], &edges);
+        assert_eq!(start(&world, front(9)), Some(b));
+        // 주인 없는 땅을 누르면 그 땅과의 경계만 맡는다.
+        let unclaimed = start(&world, front(1)).unwrap();
+        assert_eq!(unclaimed, facing(None, &[1], &[(5, 1)]));
+        assert!(unclaimed.nations().is_empty());
     }
 
     #[test]
-    fn front_follows_its_nation_and_ends_without_moving_to_another() {
+    fn a_front_against_a_nation_follows_it_and_ends_without_moving_to_another() {
         let mut world = board(&["bbcc", "aaaa"]);
-        let mut mission = start(&world, Task::Front(ProvinceId(4))).unwrap();
-        assert_eq!(mission, front(&[1], &[(4, 0), (5, 1)]));
+        let mut mission = start(&world, front(0)).unwrap();
+        assert_eq!(mission, facing(Some(1), &[0, 1], &[(4, 0), (5, 1)]));
         // 그 나라와의 국경이 늘면 따라간다.
         capture(&mut world, &mut mission, 2, 1);
-        assert_eq!(mission, front(&[1], &[(4, 0), (5, 1), (6, 2)]));
+        let wider = facing(Some(1), &[0, 1, 2], &[(4, 0), (5, 1), (6, 2)]);
+        assert_eq!(mission, wider);
         capture(&mut world, &mut mission, 2, 2);
-        assert_eq!(mission, front(&[1], &[(4, 0), (5, 1)]));
         capture(&mut world, &mut mission, 0, 0);
-        assert_eq!(mission, front(&[1], &[(0, 1), (5, 1)]));
-        // 그 나라가 사라지면 끝난다. c와의 국경으로 옮겨 가지 않는다.
+        assert_eq!(mission, facing(Some(1), &[1], &[(0, 1), (5, 1)]));
+        // 그 나라가 사라지면 끝난다. c와의 국경으로 옮겨 가지 않고, 되살아나지도 않는다.
         capture(&mut world, &mut mission, 1, 0);
         assert!(mission.finished());
         capture(&mut world, &mut mission, 1, 1);
-        assert_eq!(mission, front(&[1], &[]));
-    }
-
-    #[test]
-    fn front_absorbs_the_whole_merged_border_then_tracks_every_split() {
-        let mut world = board(&["bbabb", "aaaaa"]);
-        let mut mission = start(&world, Task::Front(ProvinceId(5))).unwrap();
-        assert_eq!(mission, front(&[1], &[(5, 0), (6, 1)]));
-        capture(&mut world, &mut mission, 2, 1);
-        assert_eq!(
-            mission,
-            front(&[1], &[(5, 0), (6, 1), (7, 2), (8, 3), (9, 4)])
-        );
-        capture(&mut world, &mut mission, 2, 0);
-        assert_eq!(
-            mission,
-            front(&[1], &[(2, 1), (2, 3), (5, 0), (6, 1), (8, 3), (9, 4)])
-        );
-    }
-
-    #[test]
-    fn front_follows_advances_and_retreats_then_ends_without_finding_another_border() {
-        let mut world = board(&["baaaabb"]);
-        let mut mission = start(&world, Task::Front(ProvinceId(4))).unwrap();
-        capture(&mut world, &mut mission, 4, 1);
-        assert_eq!(mission, front(&[1], &[(3, 4)]));
-        capture(&mut world, &mut mission, 4, 0);
-        capture(&mut world, &mut mission, 5, 0);
-        assert_eq!(mission, front(&[1], &[(5, 6)]));
-        capture(&mut world, &mut mission, 6, 0);
         assert!(mission.finished());
+    }
+
+    #[test]
+    fn a_front_of_own_land_takes_up_new_nations_and_ends_only_without_a_border() {
+        let mut world = board(&["bb", "aa", "#c"]);
+        let mut mission = start(&world, front(2)).unwrap();
+        let whole = home(&[(2, 0), (3, 1), (3, 5)]);
+        assert_eq!(mission, whole);
+        // b의 땅을 c가 빼앗아도 그 국경은 그대로 맡는다.
+        capture_all(&mut world, &mut mission, &[(0, 2), (1, 2)]);
+        assert_eq!(mission, whole);
+        capture_all(&mut world, &mut mission, &[(0, 0), (1, 0)]);
+        assert_eq!(mission, home(&[(3, 5)]));
+        capture(&mut world, &mut mission, 5, 0);
+        assert!(mission.finished());
+        capture(&mut world, &mut mission, 5, 1);
+        assert!(mission.finished());
+    }
+
+    #[test]
+    fn a_front_of_own_land_keeps_every_piece_and_absorbs_land_it_meets() {
+        let mut world = board(&["bbabb", "aaaaa"]);
+        let mut mission = start(&world, front(7)).unwrap();
+        let whole = home(&[(2, 1), (2, 3), (5, 0), (6, 1), (8, 3), (9, 4)]);
+        assert_eq!(mission, whole);
+        // 5가 떨어져 나가도 두 조각을 모두 맡는다.
         capture(&mut world, &mut mission, 6, 1);
-        assert_eq!(mission, front(&[1], &[]));
+        let mut split = home(&[(2, 1), (2, 3), (5, 0), (5, 6), (7, 6), (8, 3), (9, 4)]);
+        assert_eq!(mission, split);
+        capture(&mut world, &mut mission, 6, 0);
+        assert_eq!(mission, whole);
+        // 접경 칸을 한 틱에 모두 잃어도 뒤의 땅에서 이어 맡는다.
+        let mut world = board(&["bbb", "aaa", "aaa"]);
+        split = start(&world, front(7)).unwrap();
+        capture_all(&mut world, &mut split, &[(3, 1), (4, 1), (5, 1)]);
+        assert_eq!(split, home(&[(6, 3), (7, 4), (8, 5)]));
+        // 떨어져 있던 내 땅과 이어지면 그 땅의 국경까지 맡는다.
+        let mut world = board(&["caabac"]);
+        let mut mission = start(&world, front(1)).unwrap();
+        assert_eq!(mission, home(&[(1, 0), (2, 3)]));
+        capture(&mut world, &mut mission, 3, 0);
+        assert_eq!(mission, home(&[(1, 0), (4, 5)]));
+    }
+
+    /// 한 틱에 서로 한 칸씩 엇갈려 차지했다. 얻은 칸은 우리 땅과, 잃은 칸은 적의 땅과 끊긴다.
+    #[test]
+    fn a_front_keeps_the_cells_that_change_hands_and_are_cut_off_in_the_same_tick() {
+        let edges = [(0, 1), (2, 1), (2, 3)];
+        for (point, expected) in [(0, home(&edges)), (3, facing(Some(1), &[1, 3], &edges))] {
+            let mut world = board(&["aabb"]);
+            let mut mission = start(&world, front(point)).unwrap();
+            capture_all(&mut world, &mut mission, &[(1, 1), (2, 0)]);
+            assert_eq!(mission, expected);
+        }
+    }
+
+    #[test]
+    fn a_front_against_a_nation_keeps_the_piece_that_is_out_of_reach_for_now() {
+        let mut world = board(&["abbbb", "bb###"]);
+        let mut mission = start(&world, front(1)).unwrap();
+        let near = [(0, 1), (0, 5)];
+        assert_eq!(mission, facing(Some(1), &[1, 2, 3, 4, 5, 6], &near));
+        capture(&mut world, &mut mission, 2, 2);
+        assert_eq!(mission, facing(Some(1), &[1, 3, 4, 5, 6], &near));
+        capture(&mut world, &mut mission, 2, 0);
+        let edges = [(0, 1), (0, 5), (2, 1), (2, 3)];
+        assert_eq!(mission, facing(Some(1), &[1, 3, 4, 5, 6], &edges));
     }
 
     #[test]

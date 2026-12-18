@@ -18,6 +18,8 @@ export interface InputHandlers {
   hover?(p: Point | null): void;
   /** A key pressed while no text field has focus. With Ctrl or Cmd only the digits: the rest is the browser's. */
   key?(e: KeyboardEvent): void;
+  /** Shift went down or up, wherever that was seen first: a key, or a pointer event after a key that went elsewhere. */
+  shift?(down: boolean): void;
   /** Whether a drawing tool is on: then a left drag draws instead of panning. */
   drawing?(): boolean;
   /** A drawing stroke: it starts where the button went down, moves, and ends. */
@@ -25,6 +27,15 @@ export interface InputHandlers {
   strokeMove?(p: Point): void;
   strokeEnd?(p: Point): void;
   strokeCancel?(): void;
+}
+
+/**
+ * The Latin letter of a key, in lower case, or "" for other keys. While an input method writes
+ * another script the key has no such letter, and its place on the keyboard tells.
+ */
+export function letterOf({ key, code }: Pick<KeyboardEvent, "key" | "code">): string {
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+  return /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : "";
 }
 
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
@@ -38,6 +49,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const down = (e: PointerEvent) => {
+    h.shift?.(e.shiftKey);
     if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
@@ -47,6 +59,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const move = (e: PointerEvent) => {
+    h.shift?.(e.shiftKey);
     if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) press.still = false;
     if (press && press.id === e.pointerId && press.drawing) {
       h.strokeMove?.(local(e));
@@ -107,13 +120,20 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     h.rightClick?.(local(e), e.shiftKey);
   };
 
+  // The key that goes up while another window has the focus is never seen.
+  const keyup = (e: KeyboardEvent) => {
+    if (e.key === "Shift") h.shift?.(false);
+  };
+  const blur = () => h.shift?.(false);
+
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
     if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;
-    h.key?.(e);
+    if (e.key === "Shift") h.shift?.(true);
+    else h.key?.(e);
   };
 
   canvas.addEventListener("pointerdown", down);
@@ -124,6 +144,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   canvas.addEventListener("wheel", wheel, { passive: false });
   canvas.addEventListener("contextmenu", menu);
   window.addEventListener("keydown", key);
+  window.addEventListener("keyup", keyup);
+  window.addEventListener("blur", blur);
   return () => {
     canvas.removeEventListener("pointerdown", down);
     canvas.removeEventListener("pointermove", move);
@@ -133,5 +155,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     canvas.removeEventListener("wheel", wheel);
     canvas.removeEventListener("contextmenu", menu);
     window.removeEventListener("keydown", key);
+    window.removeEventListener("keyup", keyup);
+    window.removeEventListener("blur", blur);
   };
 }

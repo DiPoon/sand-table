@@ -5,7 +5,7 @@ mod common;
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, grid};
 use sim::{ArmyId, FactionId, ProvinceId};
-use staff::{Mission, Order, Refusal, Task, Wait};
+use staff::{Against, Mission, Order, Refusal, Task, Wait};
 
 fn p(index: usize) -> ProvinceId {
     ProvinceId::from_index(index)
@@ -54,7 +54,8 @@ fn accept(e: &mut Engine, s: &mut State, commands: &[Command]) {
 fn orders_use_only_current_control_and_fully_connected_fronts() {
     let (mut e, mut s) = fixture();
     let army = ArmyId(1);
-    for cell in [0, 5, 60] {
+    // 바다와 지도 밖. 후방이나 적의 칸도 이어진 땅에 국경이 있으면 받는다.
+    for cell in [60, usize::try_from(u32::MAX).unwrap()] {
         assert_eq!(
             e.validate(&s, &queue(1, 1, Task::Front(p(cell)))),
             Err(Refusal::InvalidLine)
@@ -69,7 +70,7 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
         &mut e,
         &mut s,
         &[
-            queue(1, 1, Task::Front(p(34))),
+            queue(1, 1, Task::Front(p(30))),
             queue(1, 2, pocket),
             queue(1, 3, occupy(&[59, 0, 59])),
             cmd(Order::Start { army }),
@@ -80,7 +81,7 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
     assert_eq!(
         a.queue[0],
         Mission::Front {
-            nations: vec![FactionId::from_index(1)],
+            against: Against::Everyone,
             edges: (0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect()
         }
     );
@@ -300,7 +301,7 @@ fn neither_clear_nor_a_rejected_append_retargets_a_pending_edit() {
         &mut state,
         &[
             cmd(Order::Cancel { army }),
-            queue(1, 3, Task::Front(p(0))),
+            queue(1, 3, Task::Front(p(60))),
             queue(1, 4, Task::Front(p(4))),
             edit(4),
         ],
