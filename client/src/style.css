@@ -1121,6 +1121,9 @@ button.danger {
 .job .meter-fill {
   background: #ff9d1f;
 }
+.job.auto .meter-fill {
+  background: #18a7b5;
+}
 .job-status {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

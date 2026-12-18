@@ -57,6 +57,8 @@ struct Judgement<'a> {
     tasks: Vec<(Line, Task)>,
     /// 더 시킬 수 있는 수.
     room: usize,
+    /// 지금 줄이 더 벌일 수 있는 수.
+    line_room: usize,
     /// 일하는 칸과 변. 같은 시설을 두 번 시키지 않는다.
     sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
     /// 만드는 중인 사단: 허브와 들어갈 군단.
@@ -93,9 +95,10 @@ impl Production {
                 .collect(),
             choked: vec![false; pools],
             tasks: Vec::new(),
-            room: (MOST_WORKS.saturating_sub(self.own.len() + self.asked.len()))
-                .min(MOST_IN_ALL.saturating_sub(works.len() + self.asked.len()))
+            room: MOST_IN_ALL
+                .saturating_sub(works.len() + self.asked.len())
                 .min(MOST_AT_ONCE),
+            line_room: 0,
             sites: works
                 .iter()
                 .filter(|w| !matches!(w.job, Job::Raise { .. }))
@@ -166,6 +169,9 @@ impl Production {
     ) -> bool {
         judgement.busy.fill(false);
         judgement.choked.fill(false);
+        let open = self.own.iter().filter(|o| o.line == line).count();
+        let asked = self.asked.iter().filter(|a| a.line == line).count();
+        judgement.line_room = MOST_WORKS.saturating_sub(open + asked);
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
         let mut any = self.asked.iter().any(|a| a.line == line);
         for asked in self.asked.iter().filter(|a| a.line == line) {
@@ -304,7 +310,7 @@ impl Production {
                         b,
                         level: level + 1,
                     })
-                    .take(j.room.max(1)) // 긴 것은 나눠서 넓힌다
+                    .take(j.line_room.min(j.room).max(1)) // 긴 것은 나눠서 넓힌다
                     .collect();
                 (tasks.iter().map(|&t| j.cost(t)).sum(), tasks)
             })
@@ -469,7 +475,7 @@ impl Judgement<'_> {
 
     /// 한 무리의 재고로 이 일들을 시킨다. `ticks`는 가장 빨리 끝낼 때 걸리는 틱이다.
     fn start(&mut self, line: Line, tasks: &[Task], cost: i64, ticks: i64) -> Option<Try> {
-        if self.room < tasks.len() {
+        if self.room.min(self.line_room) < tasks.len() {
             return None;
         }
         let pool = tasks
@@ -487,6 +493,7 @@ impl Judgement<'_> {
         self.left[pool] -= cost;
         self.busy[pool] = true;
         self.room -= tasks.len();
+        self.line_room -= tasks.len();
         for &task in tasks {
             self.note(task);
             self.tasks.push((line, task));

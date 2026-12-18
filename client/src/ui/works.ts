@@ -406,6 +406,7 @@ export class WorksPanel {
       const { text: how, urgent } = jobStatus(store, job);
       setText(status, how);
       status.classList.toggle("shortage", urgent);
+      li.classList.toggle("auto", store.building.byList(job.works[0]));
       fill.style.width = `${job.total > 0 ? Math.min(100, (100 * job.done) / job.total) : 0}%`;
       track.title = S.work.progress(whole(job.done), whole(job.total));
       first.hidden = this.shown.some((r) => r.who?.kind === ClaimantKind.WORK && r.jobs.includes(job));
