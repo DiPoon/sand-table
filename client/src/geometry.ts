@@ -424,41 +424,6 @@ export function networkWeights(cell: number): { zoom: number; river: number; sle
 /** How large a cell can be zoomed to, at least, in pixels. */
 export const maxCellPx = 150;
 
-/**
- * A hue in degrees for each zone from 1 to count (index 0 is unused), at
- * least minGap apart from the zones it borders where it can be. In order,
- * each zone takes the first hue far enough from the neighbours already given
- * one, on a golden-angle walk around the circle that starts at its ID; if none
- * of the first 64 is, the farthest of them.
- */
-export function zoneHues(count: number, borders: Iterable<readonly [number, number]>, minGap = 40): number[] {
-  const near: number[][] = Array.from({ length: count + 1 }, () => []);
-  for (const [a, b] of borders) {
-    if (a === b || a < 1 || b < 1 || a > count || b > count) continue;
-    near[a].push(b);
-    near[b].push(a);
-  }
-  const gap = (x: number, y: number) => {
-    const d = Math.abs(x - y) % 360;
-    return Math.min(d, 360 - d);
-  };
-  const hues = new Array<number>(count + 1).fill(-1);
-  for (let s = 1; s <= count; s++) {
-    let best = -1;
-    let bestGap = -1;
-    for (let k = 0; k < 64; k++) {
-      const h = ((s + k) * 137.508) % 360;
-      let g = 360;
-      for (const t of near[s]) if (hues[t] >= 0) g = Math.min(g, gap(h, hues[t]));
-      if (g > bestGap) [best, bestGap] = [h, g];
-      if (g >= minGap) break;
-    }
-    hues[s] = best;
-  }
-  hues[0] = 0;
-  return hues;
-}
-
 /** Maps world coordinates to screen pixels: screen = (world - origin) × scale. */
 export class Camera {
   x = 0;

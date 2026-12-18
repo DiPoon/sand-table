@@ -167,17 +167,20 @@ fn facilities_rivers_railways_and_owners() {
     assert_eq!(w.initial_divisions[0].location, b);
 }
 
-/// 경제의 상수를 읽는다. 생산품의 양은 코어의 단위(1,000분의 1)가 되고, 효율과 값은 그대로다.
+/// 경제의 상수를 읽는다. 생산품의 양은 코어의 단위(1,000분의 1)가 되고, 비율과 수는 그대로다.
 #[test]
 fn economy_tables_are_read_in_thousandths() {
     let economy = load_with(BASE_MAP, BASE_SCENARIO).unwrap().rules.economy;
-    assert_eq!(economy.gathering, [1000, 1000, 1000, 750, 500, 250]);
-    assert_eq!(economy.delivery.len(), 6);
     assert_eq!(economy.factory_output[..2], [2_000, 4_000]);
     assert_eq!(economy.hub_storage[0], 2_000_000);
-    assert_eq!(economy.hub_throughput[0], 160_000);
-    assert_eq!(economy.rail_capacity[1], 60_000);
-    assert_eq!(economy.repair_cost, 1_000);
+    assert_eq!(economy.cell_storage, 500_000);
+    assert_eq!(economy.rail_capacity[1], 120_000);
+    assert_eq!(economy.road_capacity, 20_000);
+    assert_eq!((economy.repair_cost, economy.org_cost), (1_000, 200));
+    assert_eq!(economy.unsupplied_recovery, 250);
+    assert_eq!(economy.demolish_ticks, 24);
+    let limits = (economy.max_sends, economy.max_send, economy.max_route);
+    assert_eq!(limits, (500, 20_000_000, 128));
     let build = |b: &sim::BuildRules| (b.cost[0], b.pace);
     assert_eq!(build(&economy.factory_build), (2_800_000, 80_000));
     assert_eq!(build(&economy.hub_build), (2_000_000, 25_000));
@@ -509,26 +512,56 @@ fn bad_rules_are_refused() {
             "roll_max: 100",
             "combat.roll_max = 100 out of range",
         ),
-        // 효율은 멀수록 높아질 수 없고, 0이 아니면 너무 낮을 수 없다.
+        // 허브가 없는 칸이 허브보다, 철도가 없는 길이 철도보다 낫지 않다.
         (
             "rules.yaml",
-            "gathering: [1000, 1000,",
-            "gathering: [1000, 900, 1000,",
-            "economy.gathering[2] = 1000 out of range [0, 900]",
+            "cell_storage:   500 ",
+            "cell_storage:   2001 ",
+            "economy.cell_storage = 2001 out of range [0, 2000]",
         ),
         (
             "rules.yaml",
-            "500, 250]  # permille; delivering",
-            "500, 9]  # permille; delivering",
-            "economy.delivery[5] = 9 must be 0 or at least 10",
+            "road_capacity:  20 ",
+            "road_capacity:  61 ",
+            "economy.road_capacity = 61 out of range [0, 60]",
         ),
         (
             "rules.yaml",
-            "delivery:  [1000, 1000, 1000, 750, 500, 250]",
-            "delivery: []",
-            "economy.delivery length = 0 out of range",
+            "unsupplied_recovery: 250 ",
+            "unsupplied_recovery: 1001 ",
+            "economy.unsupplied_recovery = 1001 out of range [0, 1000]",
         ),
-        // 레벨이 오르면 줄지 않고, 분배 계산이 다루는 크기를 넘지 않는다.
+        (
+            "rules.yaml",
+            "org_cost: 200 ",
+            "org_cost: -1 ",
+            "economy.org_cost = -1 out of range",
+        ),
+        (
+            "rules.yaml",
+            "demolish_ticks: 24 ",
+            "demolish_ticks: 0 ",
+            "economy.demolish_ticks = 0 out of range",
+        ),
+        (
+            "rules.yaml",
+            "max_sends: 500",
+            "max_sends: 0",
+            "economy.max_sends = 0 out of range",
+        ),
+        (
+            "rules.yaml",
+            "max_send: 20000 ",
+            "max_send: 0 ",
+            "economy.max_send = 0 out of range",
+        ),
+        (
+            "rules.yaml",
+            "max_route: 128 ",
+            "max_route: 1 ",
+            "economy.max_route = 1 out of range [2, 10000]",
+        ),
+        // 레벨이 오르면 줄지 않고, 정해 둔 크기를 넘지 않는다.
         (
             "rules.yaml",
             "factory_output: [2, 4,",
@@ -537,27 +570,15 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "rail_capacity:  [30, 60, 90, 120, 150]",
-            "rail_capacity:  [30, 60, 90, 120, 1000001]",
+            "rail_capacity:  [60, 120, 180, 240, 300]",
+            "rail_capacity:  [60, 120, 180, 240, 1000001]",
             "economy.rail_capacity[4] = 1000001 out of range",
-        ),
-        (
-            "rules.yaml",
-            "hub_storage:    [2000, 4000, 6000, 8000, 10000]",
-            "hub_storage:    [0, 100, 9000, 10000, 10001]",
-            "economy.hub_storage: 10001 is more than 100 times 100",
         ),
         (
             "units.yaml",
             "max_strength: 10000",
             "max_strength: 1000000000",
             "max_strength times",
-        ),
-        (
-            "rules.yaml",
-            "hub_throughput: [160, ",
-            "hub_throughput: [",
-            "must have the same levels",
         ),
         (
             "rules.yaml",

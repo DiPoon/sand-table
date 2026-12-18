@@ -13,8 +13,7 @@ use server::room::{ClientId, Event, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
-    Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
-    WorkId, World,
+    Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason, WorkId, World,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -201,34 +200,44 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
         army: None,
         count: 1,
     };
-    let work = Claimant::Work(WorkId(1));
-    let first = Order::Prioritize {
-        who: work,
-        before: Some(Claimant::Fighting),
+    let hold = Order::PauseWorks {
+        works: vec![WorkId(1)],
+        paused: true,
     };
-    let back = Order::ResetPriority { who: Some(work) };
     let unknown = Err(RejectReason::UnknownWork);
-    assert_eq!(send(&mut room, &mut a, first.clone()), unknown);
+    assert_eq!(send(&mut room, &mut a, hold.clone()), unknown);
     assert_eq!(send(&mut room, &mut a, raise), Ok(()));
-    assert_eq!(send(&mut room, &mut a, first), Ok(()));
-    assert_eq!(send(&mut room, &mut a, back.clone()), Ok(()));
-    assert_eq!(send(&mut room, &mut a, back), unknown);
+    assert_eq!(send(&mut room, &mut a, hold), Ok(()));
+    // 보내기의 번호는 틱이 지나야 생긴다. 그래서 방금 건 것은 다음 틱부터 거둘 수 있다.
+    let at = sim::ProvinceId::from_index(hub);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let next = data::load(&data, "sample").unwrap().province(at).edges[0].to;
+    let ship = Order::Send {
+        path: vec![at, next],
+        amount: 1000,
+    };
+    let recall = Order::CancelSends {
+        sends: vec![sim::SendId(1)],
+    };
+    let no_send = Err(RejectReason::UnknownSend);
+    assert_eq!(send(&mut room, &mut a, recall.clone()), no_send);
+    assert_eq!(send(&mut room, &mut a, ship), Ok(()));
+    assert_eq!(send(&mut room, &mut a, recall.clone()), no_send);
     room.tick().unwrap();
+    assert_eq!(send(&mut room, &mut a, recall), Ok(()));
     let cancel = |id| Order::CancelWorks {
         works: vec![WorkId(id)],
     };
     assert_eq!(send(&mut room, &mut a, cancel(1)), Ok(()));
     room.tick().unwrap();
     // 접수할 때 있던 일(2번)이 그 뒤의 틱에서 끝났다. 접수한 장부가 남아 있으면 있는 줄 안다.
-    let bare = room.state().provinces.iter();
-    let bare = bare
-        .clone()
-        .position(|p| p.controller == FactionId::new(AZURE) && p.factory == 0)
-        .unwrap();
-    let build = Order::Build {
-        facility: Build::Factory,
-        provinces: vec![sim::ProvinceId::from_index(bare)],
-        level: 1,
+    // 허브의 재고로 놓을 수 있는 철도 한 변이다.
+    let ends = (at.min(next), at.max(next));
+    let mut rails = room.state().rails.iter();
+    let level = rails.find(|r| (r.a, r.b) == ends).map_or(0, |r| r.level);
+    let build = Order::BuildRail {
+        route: vec![at, next],
+        level: level + 1,
     };
     assert_eq!(send(&mut room, &mut a, build), Ok(()));
     room.tick().unwrap();
@@ -238,7 +247,9 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     }
     assert_eq!(send(&mut room, &mut a, cancel(2)), unknown);
 
-    let short = Order::ResetPriority { who: None };
+    let short = Order::Halt {
+        division: DivisionId(1),
+    };
     assert_eq!(send(&mut room, &mut a, short), Ok(()));
     for _ in 0..3 {
         room.tick().unwrap();
@@ -282,7 +293,10 @@ fn only_the_last_move_of_each_division_waits_for_the_tick() {
     let to = |room: &Room, id, at| {
         order_to(&world, room.state(), DivisionId(id), ProvinceId(at)).unwrap()
     };
-    let shorter = Order::ResetPriority { who: None };
+    let shorter = Order::Assign {
+        divisions: vec![DivisionId(1)],
+        to: sim::Membership::Independent,
+    };
     let first_of_all = Order::Halt {
         division: DivisionId(1),
     };

@@ -272,34 +272,6 @@ test("on a map too big for its window, zooming in still reaches cells big enough
   expect(cells.max).toBeGreaterThanOrEqual(150);
 });
 
-test("bordering gathering zones get clearly different colours", async ({ page, request }) => {
-  const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
-  await page.getByLabel("이름").fill("cartographer");
-  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
-  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
-  const r = await page.evaluate(() => {
-    const g = (window as any).sandtable;
-    const hue = (hub: number) => Number(/hsl\(([\d.]+)/.exec(g.renderer.zoneFill(g.store, hub))![1]);
-    const zone = (p: number) => g.store.provinces[p].own?.zone ?? -1;
-    let pairs = 0;
-    let least = 360;
-    for (const b of g.geometry.borders) {
-      if (b.q < 0) continue;
-      const s = zone(b.p);
-      const t = zone(b.q);
-      if (s < 0 || t < 0 || s === t) continue;
-      pairs++;
-      const d = Math.abs(hue(s) - hue(t)) % 360;
-      least = Math.min(least, d, 360 - d);
-    }
-    return { pairs, least };
-  });
-  expect(r.pairs).toBeGreaterThan(100);
-  expect(r.least).toBeGreaterThanOrEqual(40);
-});
-
 test("rivers show along the front", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");

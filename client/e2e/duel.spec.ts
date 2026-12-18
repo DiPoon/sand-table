@@ -1,5 +1,5 @@
 // The scenes of stage D of issue #37 on the symmetric map: two players play a
-// match from the lobby to the end of its time, the result says who gathers
+// match from the lobby to the end of its time, the result says who makes
 // more, the host opens the next match, and a surrender ends that one at once.
 // Screenshots go to test-results/screens.
 
@@ -59,9 +59,9 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await expect(a.locator(".lobby")).toBeHidden();
     await expect(a.locator(".surrender")).toBeVisible();
     for (const page of both) {
-      await expect(page.locator(".toast", { hasText: "시간이 끝날 때 집결이 많은 쪽이 이깁니다" })).toHaveCount(1);
-      await expect(page.locator(".score")).toHaveText("집결136:136");
-      await expect(page.locator(".gathered")).toBeHidden(); // it is the score now
+      await expect(page.locator(".toast", { hasText: "시간이 끝날 때 생산이 많은 쪽이 이깁니다" })).toHaveCount(1);
+      await expect(page.locator(".score")).toHaveText("생산136:136");
+      await expect(page.locator(".made")).toBeHidden(); // it is the score now
       await expect(page.locator(".speed.active")).toHaveText("2");
     }
     // The books behind the score are those of now, not of the lobby.
@@ -87,16 +87,16 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     expect(x).toEqual(y);
     expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(1200);
     const [p, q] = x.factions;
-    expect(x.winner).toBe(p.gathered === q.gathered ? 0 : p.gathered > q.gathered ? p.factionId : q.factionId);
-    const texts = async (page: Page) => (await page.locator(".score").textContent())!.replace("집결", "").split(":");
+    expect(x.winner).toBe(p.output === q.output ? 0 : p.output > q.output ? p.factionId : q.factionId);
+    const texts = async (page: Page) => (await page.locator(".score").textContent())!.replace("생산", "").split(":");
     expect(await texts(b)).toEqual((await texts(a)).reverse());
     const told = await Promise.all(both.map((page) => page.evaluate(() => window.sandtable.store.scores)));
-    expect(told).toEqual([[p.gathered, q.gathered], [p.gathered, q.gathered]]);
+    expect(told).toEqual([[p.output, q.output], [p.output, q.output]]);
     const verdict = (mine: number) => (x.winner === 0 ? "무승부" : x.winner === mine ? "승리" : "패배");
     for (const [i, page] of both.entries()) {
       await expect(page.locator(".result h2")).toHaveText(verdict(i + 1));
-      const gathered = Math.floor(p.gathered + 1e-6).toLocaleString("ko-KR");
-      await expect(page.locator(".result tbody tr").first()).toContainText(`${gathered}/시간${p.lost}`);
+      const output = Math.floor(p.output + 1e-6).toLocaleString("ko-KR");
+      await expect(page.locator(".result tbody tr").first()).toContainText(`${output}/시간${p.lost}`);
       await expect(page.locator(".surrender")).toBeHidden();
       await expect(page.locator(".remaining")).toContainText("끝남");
     }
@@ -129,7 +129,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
       });
       expect(state).toEqual({ tick: 0, own: 30, orders: 0, army: 0 });
       await expect(page.locator(".speed.active")).toHaveText("2");
-      await expect(page.locator(".score")).toHaveText("집결136:136");
+      await expect(page.locator(".score")).toHaveText("생산136:136");
     }
     await shot(a, "3-again");
     await a.locator(".lobby button.primary").click();

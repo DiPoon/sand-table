@@ -2,6 +2,7 @@
 // each is doing, and what a click on a row selects. The list itself is ui/roster.ts.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
+import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { stopsOf } from "./ops";
 import type { Division, Store } from "./store";
 
@@ -56,7 +57,7 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
     : next !== undefined && d.halt === Halt.OPPOSED ? "blocked"
     : !worn ? "holding"
-    : d.supply > 0 ? "recovering" : "stranded";
+    : d.lack === Lack.CUT ? "stranded" : "recovering";
   return { what, direct };
 }
 

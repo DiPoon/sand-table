@@ -90,9 +90,8 @@ pub(crate) const WATER_TERRAINS: [&str; 2] = ["sea", "lake"];
 pub(crate) const UNITS_USED: [&str; 3] = ["infantry", "breakthrough", "armor"];
 
 /// 어느 육지도 가장 가까운 허브에서 평지로 친 거리로 간격의 이만큼보다 멀지 않게 허브를 놓는다
-/// (`supply.rs`). 이웃한 프로빈스는 간격보다 가깝지 않으므로 칸 수로도 이보다 멀지 않고, 홉마다의
-/// 효율(economy.md §9)이 5홉까지 있어 처음에는 모든 육지에 보급이 닿는다. 재 보니 허브가 육지
-/// 아홉에 하나꼴로 남는다.
+/// (`supply.rs`). 이웃한 프로빈스는 간격보다 가깝지 않으므로 칸 수로도 이보다 멀지 않다. 그래서
+/// 어느 전선이든 쌓아 둘 곳이 가까이 있다. 재 보니 허브가 육지 아홉에 하나꼴로 남는다.
 pub(crate) const HUB_SPAN: u64 = 5;
 
 impl Rules {

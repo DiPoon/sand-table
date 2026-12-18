@@ -761,7 +761,10 @@ fn the_others_play_on() {
     assert_eq!(gone, [2, 3]);
     assert_eq!(game.outcome(), None);
     let fallen = &game.state.factions[1];
-    assert!(fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0);
+    assert!(
+        fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0,
+        "{fallen:?}"
+    );
     assert!(game.state.sends[1].list.is_empty());
     assert_eq!(
         game.state.provinces[3].stock, stock,

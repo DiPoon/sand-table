@@ -7,7 +7,7 @@ import { S, span } from "./strings";
 
 const st = new StaticInfo(create(StaticDataSchema, { economy: { hubStorage: [1_000_000n, 2_000_000n] } }));
 const own = (stock = 0): OwnProvince =>
-  ({ stock, load: 0, zone: -1, gathering: 0, delivery: 0, beyond: 0, factoryWork: 0, hubWork: 0 });
+  ({ stock, factoryWork: 0, hubWork: 0 });
 const division = (id: number, mine = true) => ({ id, own: mine, name: `${id}th`, province: id }) as Division;
 
 /** Province 0 has our hub, 1 nothing yet, 2 is the enemy's. */
@@ -39,7 +39,7 @@ describe("what is news", () => {
 
   it("is nothing of what the production list builds and raises", () => {
     const store = makeStore(500);
-    const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, shortage: 0, ...more });
+    const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: 0, ...more });
     store.works = [
       work(1, {}), work(2, { kind: WorkKind.RAIL, province: 0, other: 1 }),
       work(3, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }), work(4, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }),

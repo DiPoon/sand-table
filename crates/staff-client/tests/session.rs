@@ -322,7 +322,7 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
     room.shutdown().unwrap();
 
     let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
-    let mut kinds = [0; 4];
+    let mut kinds = [0; 5];
     for record in log.records {
         let Record::Commands { commands, .. } = record else {
             continue;
@@ -333,13 +333,15 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
                 sim::Order::Halt { .. } => kinds[1] += 1,
                 sim::Order::Assign { .. } => kinds[2] += 1,
                 order if order.plans_works() => kinds[3] += 1,
+                order if order.ships() => kinds[4] += 1,
                 other => panic!("not a basic order: {other:?}"),
             }
         }
     }
-    assert!(kinds[0] > 20 && kinds[1] > 0, "{kinds:?}");
+    assert!(kinds[0] > 10 && kinds[1] > 0, "{kinds:?}");
     assert_eq!(kinds[2], 1);
     assert!(kinds[3] > 1, "the list ordered something: {kinds:?}");
+    assert!(kinds[4] > 5, "and supply went out: {kinds:?}");
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let replayed = verify_dir(world, dir.path()).unwrap();

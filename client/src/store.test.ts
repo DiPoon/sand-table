@@ -5,12 +5,11 @@ import {
   DivisionViewSchema,
   Halt,
   RemoveReason,
-  Shortage,
   SnapshotSchema,
   WelcomeSchema,
   type DivisionView,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Lack, MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { edgeKey, Store } from "./store";
 
 // Round-trips through the wire format so that zero values really are absent,
@@ -47,8 +46,9 @@ const welcome = wire(WelcomeSchema, {
     economy: {
       factoryOutput: [3000n, 6000n],
       hubStorage: [3_000_000n, 6_000_000n],
-      hubThroughput: [160_000n, 320_000n],
+      cellStorage: 500_000n,
       railCapacity: [60_000n, 120_000n],
+      roadCapacity: 20_000n,
     },
   },
   status: { phase: 2, speed: 1, tick: 10n, hostFaction: 1 },
@@ -59,20 +59,26 @@ function snapshot(store: Store) {
     wire(SnapshotSchema, {
       tick: 10n,
       provinces: [
-        { id: 0, controller: 1, visible: true, hub: 2, factory: 1, own: { stock: 1_500_500n, load: 10_000n, zone: 0, gathering: 1000, delivery: 1000 } },
-        { id: 1, controller: 1, visible: true, own: { gathering: 750, delivery: 500 } },
+        { id: 0, controller: 1, visible: true, hub: 2, factory: 1, own: { stock: 1_500_500n } },
+        { id: 1, controller: 1, visible: true, own: { hubWork: 250n } },
         { id: 2, controller: 2, visible: false, hub: 1 },
       ],
       divisions: [
-        div({ id: 1, faction: 1, name: "1st", province: 0, strength: 9000, org: 800, own: true, path: [1], progress: 12000n, supply: 1000, shortage: Shortage.RAIL }),
+        div({ id: 1, faction: 1, name: "1st", province: 0, strength: 9000, org: 800, own: true, path: [1], progress: 12000n }),
         div({ id: 5, faction: 2, name: "11th", province: 1, strength: 8000, org: 700 }),
       ],
       rails: [
-        { a: 0, b: 1, level: 1, flow: -59_999n },
+        { a: 0, b: 1, level: 1 },
         { a: 1, b: 2, level: 2 },
       ],
-      faction: { potential: 9000n, gathered: 7250n, repaired: 5000n, wasted: 1000n },
+      sends: [
+        { id: 3, path: [2, 1, 0], left: 5000n, moved: 35_000n },
+        { id: 4, path: [0, 1], left: 1000n, moved: 25_000n },
+        { id: 6, path: [0, 1], left: 1000n },
+      ],
+      faction: { potential: 9000n, made: 7250n, repaired: 5000n, wasted: 1000n },
     }),
+    wire(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.NARROW }], rally: [1] } }),
   );
 }
 
@@ -108,22 +114,22 @@ describe("Store", () => {
     expect(typeof store.division(1)?.progress).toBe("number");
   });
 
-  it("counts products in whole units and tells a hub in province 0 from none", () => {
-    expect(store.books).toEqual({ potential: 9, gathered: 7.25, repaired: 5, built: 0, mustered: 0, wasted: 1 });
-    expect(store.provinces[0].own).toEqual({
-      stock: 1500.5, load: 10, zone: 0, gathering: 1000, delivery: 1000, beyond: 0, factoryWork: 0, hubWork: 0,
-    });
-    expect(store.provinces[1].own?.zone).toBe(-1);
+  it("counts products in whole units, and takes from the plan why something goes without", () => {
+    expect(store.books).toEqual({ potential: 9, made: 7.25, repaired: 5, built: 0, mustered: 0, wasted: 1 });
+    expect(store.provinces[0].own).toEqual({ stock: 1500.5, factoryWork: 0, hubWork: 0 });
+    expect(store.provinces.map((p) => store.storage(p))).toEqual([6000, 500, 3000]);
     expect(store.stockpile()).toEqual({ stock: 1500.5, storage: 6000 });
     expect(store.static!.economy.railCapacity).toEqual([60, 120]);
-    expect(store.division(1)?.shortage).toBe(Shortage.RAIL);
+    expect(store.division(1)?.lack).toBe(Lack.NARROW);
+    expect(store.supply.rally).toEqual([1]);
   });
 
   it("says which railways are full, open or cut", () => {
     const [own, crossing] = store.rails;
-    expect(own.flow).toBeCloseTo(-60, 2);
+    // Both ways together, pointing where more went.
+    expect(own.flow).toBe(-60);
     expect(crossing.flow).toBeUndefined();
-    expect(store.railState(own)).toBe("full"); // rounded down by the server
+    expect(store.railState(own)).toBe("full");
     expect(store.railState({ ...own, flow: 59 })).toBe("open");
     expect(store.railState({ ...own, flow: 0 })).toBe("open");
     expect(store.railState(crossing)).toBe("cut"); // the other end is the enemy's
@@ -133,16 +139,25 @@ describe("Store", () => {
     expect(store.railState(crossing)).toBeUndefined(); // none of the player's business
   });
 
+  it("follows what is on the way from delta to delta", () => {
+    const flow = () => store.rails[0].flow;
+    store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 1000n, moved: 4000n }, { id: 7, path: [1, 0], left: 9000n, moved: 1000n }], finishedSends: [4, 6] }));
+    expect(store.sends).toEqual([{ id: 3, path: [2, 1, 0], left: 1, moved: 4 }, { id: 7, path: [1, 0], left: 9, moved: 1 }]);
+    expect(flow()).toBe(-5);
+    store.delta(wire(DeltaSchema, { tick: 12n, sends: [{ id: 3, left: 1000n }], finishedSends: [7] }));
+    expect(flow()).toBe(0);
+  });
+
   it("puts changed and new railways of a delta in their place", () => {
-    const rails = [{ a: 0, b: 1, level: 2, flow: 5_000n }, { a: 0, b: 2, level: 1, flow: 0n }];
+    const rails = [{ a: 0, b: 1, level: 2 }, { a: 0, b: 2, level: 1 }];
     store.delta(wire(DeltaSchema, { tick: 11n, rails }));
-    expect(store.rails.map((r) => [r.a, r.b, r.level, r.flow])).toEqual([[0, 1, 2, 5], [0, 2, 1, 0], [1, 2, 2, undefined]]);
+    expect(store.rails.map((r) => [r.a, r.b, r.level, r.flow])).toEqual([[0, 1, 2, -60], [0, 2, 1, undefined], [1, 2, 2, undefined]]);
   });
 
   it("drops a railway that was only begun once nothing of it shows any more", () => {
-    const begun = { a: 0, b: 2, level: 0, flow: 0n, work: 4_500n };
+    const begun = { a: 0, b: 2, level: 0, work: 4_500n };
     store.delta(wire(DeltaSchema, { tick: 11n, rails: [begun] }));
-    expect(store.rail(0, 2)).toEqual({ a: 0, b: 2, level: 0, flow: 0, work: 4.5 });
+    expect(store.rail(0, 2)).toEqual({ a: 0, b: 2, level: 0, flow: undefined, work: 4.5 });
     expect(store.railState(store.rail(0, 2)!)).toBeUndefined();
     store.delta(wire(DeltaSchema, { tick: 12n, rails: [{ a: 0, b: 2, level: 0 }] }));
     expect(store.rails.map((r) => [r.a, r.b])).toEqual([[0, 1], [1, 2]]);
@@ -241,11 +256,11 @@ describe("Store", () => {
 
   it("changes the books only when a delta carries them", () => {
     store.delta(wire(DeltaSchema, { tick: 11n }));
-    expect(store.books.gathered).toBe(7.25);
+    expect(store.books.made).toBe(7.25);
     // Books of nothing but zeros still arrive, as an empty message.
     store.delta(wire(DeltaSchema, { tick: 12n, faction: {} }));
-    expect(store.books).toEqual({ potential: 0, gathered: 0, repaired: 0, built: 0, mustered: 0, wasted: 0 });
-    expect([store.works, store.order]).toEqual([[], []]);
+    expect(store.books).toEqual({ potential: 0, made: 0, repaired: 0, built: 0, mustered: 0, wasted: 0 });
+    expect(store.works).toEqual([]);
   });
 
   it("adds a newly sighted division in ID order", () => {
@@ -267,7 +282,7 @@ describe("Store", () => {
     store.delta(
       wire(DeltaSchema, {
         tick: 11n,
-        divisions: [div({ id: 1, faction: 1, name: "1st", province: 1, strength: 8900, org: 790, own: true, supply: 1000 })],
+        divisions: [div({ id: 1, faction: 1, name: "1st", province: 1, strength: 8900, org: 790, own: true })],
       }),
     );
     const d = store.division(1)!;

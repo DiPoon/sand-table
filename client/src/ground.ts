@@ -6,9 +6,8 @@
 // has to be in `look` (a cell) or `railLook` (a railway), or its change would not show.
 //
 //   the map, the size of the window, the zoom, the map mode   everything
-//   a cell: its colour (who holds it; on the economy map the  the cell and a few pixels around it,
-//     zone), fog, and on the economy map its zone and         with the borders on its edge
-//     whether supplies reach it and go beyond it
+//   a cell: its colour (who holds it) and fog                 the cell and a few pixels around it,
+//                                                             with the borders on its edge
 //   a railway: its level, and on the economy map its state    the strip it runs through
 //     and which way the products go
 //   the map is dragged further than the spare edge            the strips that come into sight
@@ -22,10 +21,6 @@ import { type Rail, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from 
 
 /** The front line's width, in pixels. */
 const FRONT_WIDTH = 3;
-/** The width of the borders between gathering zones on the economy map. */
-const ZONE_WIDTH = 2;
-/** The edge of what hubs can supply. */
-const REACH = "#7b1fa2";
 const RIVER = "#3b7cc2";
 const RAIL = "#463d35";
 const INK = "#1b1d21";
@@ -182,10 +177,6 @@ interface Look {
   color: string;
   fog: boolean;
   holder: number;
-  zone: number;
-  /** Whether a hub supplies it, and the next step beyond it. */
-  reached: boolean;
-  beyond: boolean;
 }
 
 export class Ground {
@@ -336,13 +327,9 @@ export class Ground {
       const color = this.palette.cell(store, i, this.mode);
       const fog = store.inFog(i);
       const holder = view?.controller ?? 0;
-      const own = economy ? view?.own : undefined;
-      const zone = own ? own.zone : -2;
-      const reached = !!own && own.delivery > 0;
-      const beyond = !!own && own.beyond > 0;
       const old = this.looks[i];
-      if (!all && old && old.color === color && old.fog === fog && old.holder === holder && old.zone === zone && old.reached === reached && old.beyond === beyond) continue;
-      this.looks[i] = { color, fog, holder, zone, reached, beyond };
+      if (!all && old && old.color === color && old.fog === fog && old.holder === holder) continue;
+      this.looks[i] = { color, fog, holder };
       if (!all) this.soilMap(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3]);
     }
     const { sites } = geo;
@@ -405,7 +392,7 @@ export class Ground {
     c.fillRect(0, 0, sheet.canvas.width, sheet.canvas.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Cells: by mode the controller, terrain or gathering zone, or water; then the terrain pattern.
+    // Cells: by mode the controller or terrain, or water; then the terrain pattern.
     // Over land out of sight lies the fog, lighter outside the political map: it is in the colour
     // and in the pattern already, as filling thousands of cells twice more would take as long as
     // everything else. They are grouped by fill so that a thousand cells take a few dozen fills, in
@@ -448,9 +435,9 @@ export class Ground {
       c.fill(patterned.get(terrain)!);
     }
 
-    // Rivers lie on borders: the province and coast lines go under them, the zone and front lines
+    // Rivers lie on borders: the province and coast lines go under them, the front line
     // over them, so that a front along a river shows.
-    const thin = new Path2D(), coast = new Path2D(), zone = new Path2D(), front = new Path2D(), reach = new Path2D();
+    const thin = new Path2D(), coast = new Path2D(), front = new Path2D();
     const plain = [new Path2D(), new Path2D()], underFront = [new Path2D(), new Path2D()]; // small and large rivers
     for (let i = 0; i < p.length; i++) {
       if (side[i] === Side.Hidden) continue;
@@ -463,13 +450,8 @@ export class Ground {
       const land = side[i] === Side.Land;
       const [here, there] = [looks[p[i]], looks[q[i]]];
       const divided = land && here.holder !== there.holder;
-      line(!land ? coast : divided ? front : economy && here.zone !== there.zone ? zone : thin);
+      line(!land ? coast : divided ? front : thin);
       if (river[i] !== RIVER_NONE) line((divided ? underFront : plain)[river[i] === RIVER_LARGE ? 1 : 0]);
-      // Where a division stops being supplied: between provinces in and out of reach, and where the
-      // next step out of our land leads out of it.
-      if (!economy || !land) continue;
-      const [a, b] = [here.zone !== -2, there.zone !== -2]; // ours
-      if (a && b ? here.reached !== there.reached : a ? here.reached && !here.beyond : b && there.reached && !there.beyond) line(reach);
     }
     const net = networkWeights(geo.typical * scale);
     const stroke = (path: Path2D, color: string, width: number) => {
@@ -487,14 +469,7 @@ export class Ground {
     stroke(plain[1], RIVER, net.river * 1.8);
     stroke(underFront[0], RIVER, Math.max(net.river, FRONT_WIDTH + 3));
     stroke(underFront[1], RIVER, Math.max(net.river * 1.8, FRONT_WIDTH + 6));
-    stroke(zone, "rgba(20, 20, 25, 0.6)", ZONE_WIDTH);
     stroke(front, INK, FRONT_WIDTH);
-    if (economy) {
-      stroke(reach, "rgba(255, 255, 255, 0.85)", 6);
-      c.setLineDash([7, 6]);
-      stroke(reach, REACH, 3);
-      c.setLineDash([]);
-    }
     this.paintRails(store, net);
     c.restore();
     this.dirty.fill(0);

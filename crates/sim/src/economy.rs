@@ -46,7 +46,7 @@ pub(crate) fn run(
     razed
 }
 
-/// 생산 시설마다 제 칸에 쌓는다. 남은 자리만큼만 만든다.
+/// 생산 시설마다 제 칸에 쌓는다. 남은 자리만큼만 만든다. 이 틱에 진 진영의 것은 멈춘다.
 fn make(world: &World, state: &mut State, embattled: &[bool]) {
     let rules = &world.rules.economy;
     for (province, embattled) in state.provinces.iter_mut().zip(embattled) {
@@ -54,6 +54,9 @@ fn make(world: &World, state: &mut State, embattled: &[bool]) {
             continue;
         };
         let books = &mut state.factions[owner.index()];
+        if books.defeat.is_some() {
+            continue;
+        }
         let output = EconomyRules::at_level(&rules.factory_output, province.factory);
         books.potential += output;
         if !embattled {

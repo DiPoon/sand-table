@@ -1,11 +1,8 @@
-// Construction, new divisions and the order in which products are handed out,
-// with the commands sent but not applied yet. Knows the store, not the DOM.
+// Construction and new divisions, with the commands sent but not applied yet. Knows the store, not the DOM.
 
-import {
-  type Claimant as ClaimantMessage, ClaimantKind, type Command, Facility, WorkKind,
-} from "./gen/sandtable/v1/sandtable_pb";
-import { ProductionKind } from "./gen/sandtable/v1/staff_pb";
-import { type Claimant, LINES, type ProductionList, type Store, switchable, type Work } from "./store";
+import { type Command, Facility, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { LINES, type ProductionList, type Store, switchable, type Work } from "./store";
 
 export type BuildTool = "factory" | "hub" | "rail" | "raise";
 
@@ -14,17 +11,7 @@ export type WorksCommand =
   | { case: "buildRail"; value: { route: number[]; level: number } }
   | { case: "raise"; value: { province: number; unitType: number; armyId: number; count: number } }
   | { case: "pauseWorks"; value: { workIds: number[]; paused: boolean } }
-  | { case: "cancelWorks"; value: { workIds: number[] } }
-  | { case: "prioritize"; value: { who: Claimant; before?: Claimant } }
-  | { case: "resetPriority"; value: { who?: Claimant } };
-
-/** The order of the classes when the player has not touched it, as on the server. */
-export const AUTOMATIC: readonly Claimant[] = [
-  ClaimantKind.FIGHTING, ClaimantKind.RESTING, ClaimantKind.RAISING,
-  ClaimantKind.HUBS, ClaimantKind.RAILS, ClaimantKind.FACTORIES,
-].map((kind) => ({ kind, id: 0 }));
-
-export const same = (a: Claimant, b: Claimant) => a.kind === b.kind && a.id === b.id;
+  | { case: "cancelWorks"; value: { workIds: number[] } };
 
 /** The list with one line in front of another, or last. */
 export function moved(list: ProductionList, kind: ProductionKind, before: ProductionKind | undefined): ProductionList {
@@ -56,14 +43,9 @@ export interface Job {
   pace: number;
 }
 
-/**
- * A line of the production list with the works that stand there, or above them all what the player
- * put first: the recovery of a division or an army, or a work.
- */
+/** A line of the production list with the works that stand there. */
 export interface Row {
-  /** A line of the list, or what the player put first. */
-  line?: ProductionKind;
-  who?: Claimant;
+  line: ProductionKind;
   jobs: Job[];
   /** Products that went here in the last tick. */
   received: number;
@@ -92,7 +74,6 @@ export class Works {
     this.pending.clear();
     this.wish = null;
     let key = -1;
-    const claimant = (c: ClaimantMessage | undefined) => c && { kind: c.kind, id: c.id };
     for (const { cmd } of commands) {
       let known: WorksCommand;
       switch (cmd.case) {
@@ -102,13 +83,6 @@ export class Works {
         case "pauseWorks":
         case "cancelWorks":
           known = cmd;
-          break;
-        case "prioritize":
-          if (!cmd.value.who) continue;
-          known = { case: cmd.case, value: { who: claimant(cmd.value.who)!, before: claimant(cmd.value.before) } };
-          break;
-        case "resetPriority":
-          known = { case: cmd.case, value: { who: claimant(cmd.value.who) } };
           break;
         default:
           continue;
@@ -131,23 +105,14 @@ export class Works {
     this.wish = { seq, list };
   }
 
-  /** The order of the lines as at first, and nothing put before them. */
+  /** The order of the lines as at first. */
   isStandard(): boolean {
-    return !this.pinned().length && this.list().lines.every(({ kind }, i) => kind === LINES[i]);
+    return this.list().lines.every(({ kind }, i) => kind === LINES[i]);
   }
 
   /** Whether the list ordered this work. */
   byList(work: Work): boolean {
     return this.#store.production.works.has(work.id);
-  }
-
-  /** What the player put before the lines, from the top. */
-  pinned(): Claimant[] {
-    const { works } = this.#store.production;
-    const order = this.order();
-    // A work after the classes got its place from a list this browser knows nothing of.
-    const classes = order.findIndex((c) => c.kind <= ClaimantKind.FACTORIES);
-    return order.filter((c, i) => c.kind > ClaimantKind.FACTORIES && (c.kind !== ClaimantKind.WORK || (i < classes && !works.has(c.id))));
   }
 
   accepted(seq: number, applyTick: number) {
@@ -167,6 +132,9 @@ export class Works {
   reached(tick: number) {
     for (const [seq, p] of this.pending) if (p.applyTick >= 0 && tick >= p.applyTick) this.pending.delete(seq);
   }
+
+  /** Tearing down takes no products and has no goal. */
+  private static readonly TEARS: readonly WorkKind[] = [WorkKind.DEMOLISH_FACTORY, WorkKind.DEMOLISH_HUB, WorkKind.DEMOLISH_RAIL];
 
   private level(kind: WorkKind, a: number, b: number): number {
     const p = this.#store.provinces[a];
@@ -209,29 +177,6 @@ export class Works {
       }
     }
     return works;
-  }
-
-  /** The places in the order once the commands sent are applied. */
-  order(): Claimant[] {
-    let order = this.#store.order.length ? [...this.#store.order] : [...AUTOMATIC];
-    for (const { cmd } of this.pending.values()) {
-      if (cmd.case === "prioritize") {
-        const { who, before } = cmd.value;
-        const rest = order.filter((c) => !same(c, who));
-        const at = before ? rest.findIndex((c) => same(c, before)) : rest.length;
-        if (at >= 0) order = [...rest.slice(0, at), who, ...rest.slice(at)];
-      } else if (cmd.case === "resetPriority") {
-        const { who } = cmd.value;
-        order = who ? order.filter((c) => !same(c, who)) : [...AUTOMATIC];
-      }
-    }
-    return order;
-  }
-
-  /** The commands that put these before everything else, in this order. */
-  first(who: readonly Claimant[]): WorksCommand[] {
-    const before = this.order().find((c) => !who.some((w) => same(w, c)));
-    return who.map((who) => ({ case: "prioritize", value: { who, before } }));
   }
 
   /** The level a facility will have once everything ordered is built. */
@@ -298,7 +243,7 @@ export class Works {
     const goals = new Map<number, number[]>();
     let cost = 0;
     let sites = 0;
-    let gain = 0; // in what arrives at the hubs each tick
+    let gain = 0; // in what is made each tick
     let ticks = 0; // at the fastest, the levels ordered before included
     const { factoryPace, hubPace } = this.#store.static!.economy;
     const pace = kind === WorkKind.FACTORY ? factoryPace : hubPace;
@@ -310,7 +255,7 @@ export class Works {
       cost += this.next(kind, p, 0, goal - 1);
       sites++;
       ticks = Math.max(ticks, Math.ceil(this.cost(kind, p, 0, goal) / pace));
-      if (kind === WorkKind.FACTORY) gain += ((output(goal) - output(goal - 1)) * (this.#store.provinces[p].own?.gathering ?? 0)) / 1000;
+      if (kind === WorkKind.FACTORY) gain += output(goal) - output(goal - 1);
     }
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
     const cmds = [...goals].map(([level, provinces]): WorksCommand => ({ case: "build", value: { facility, provinces, level } }));
@@ -377,47 +322,26 @@ export class Works {
     return { cmds, level, cost, edges: open.length };
   }
 
-  /** What the player put first, and then the lines of the list, with the works that stand at each. */
+  /** The lines of the list, with the works that stand at each. */
   rows(): Row[] {
     const works = this.current();
     const { works: auto, standings } = this.#store.production;
-    const own = new Set<number>();
-    const rows: Row[] = [];
-    for (const who of this.pinned()) {
-      const here = who.kind === ClaimantKind.WORK ? works.filter((w) => w.id === who.id) : [];
-      if (who.kind === ClaimantKind.WORK) {
-        if (!here.length) continue; // it is being cancelled
-        own.add(who.id);
-        // The edges of a railway that were moved together stay one line.
-        const above = rows.at(-1);
-        if (above?.who?.kind === ClaimantKind.WORK) {
-          const joined = this.jobs([...above.jobs.flatMap((j) => j.works), ...here]);
-          if (joined.length === 1) {
-            above.jobs = joined;
-            continue;
-          }
-        }
-      }
-      rows.push({ who, jobs: this.jobs(here), received: 0, wanting: false });
-    }
-    for (const { kind } of this.list().lines) {
-      const here = works.filter((w) => !own.has(w.id) && (auto.get(w.id) ?? ProductionKind.MANUAL) === kind);
-      rows.push({ line: kind, jobs: this.jobs(here), received: 0, wanting: false, unreached: standings.find((s) => s.kind === kind)?.unreached });
-    }
+    const rows = this.list().lines.map(({ kind }): Row => {
+      const here = works.filter((w) => (auto.get(w.id) ?? ProductionKind.MANUAL) === kind);
+      return { line: kind, jobs: this.jobs(here), received: 0, wanting: false, unreached: standings.find((s) => s.kind === kind)?.unreached };
+    });
     this.share(rows);
     return rows;
   }
 
-  /** Adds up what went to each row: to its jobs, or to the divisions supplied in its place. */
+  /** Adds up what went to each row: to its jobs, or to the divisions it recovers. */
   private share(rows: Row[]) {
     const { divisions, provinces, static: st } = this.#store;
-    const pinned = (kind: ClaimantKind, id: number) => rows.find((r) => r.who?.kind === kind && r.who.id === id);
     const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
     for (const d of divisions) {
       if (!d.own) continue;
       const fighting = provinces[d.province]?.inBattle && !d.retreating;
-      const row = pinned(ClaimantKind.DIVISION, d.id) ?? (d.army ? pinned(ClaimantKind.ARMY, d.army) : undefined) ??
-        line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
+      const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;
       row.wanting ||= d.received > 0 || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
@@ -435,8 +359,8 @@ export class Works {
     const { economy, unitTypes } = this.#store.static!;
     return {
       factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0, pace: economy.factoryPace },
-      hub: { cost: economy.hubCost[0] ?? 0, storage: economy.hubStorage[0] ?? 0, throughput: economy.hubThroughput[0] ?? 0 },
-      rail: { cost: economy.railCost[0] ?? 0, capacity: economy.railCapacity[0] ?? 0 },
+      hub: { cost: economy.hubCost[0] ?? 0, storage: (economy.hubStorage[0] ?? 0) - economy.cellStorage },
+      rail: { cost: economy.railCost[0] ?? 0, capacity: (economy.railCapacity[0] ?? 0) - economy.roadCapacity },
       raise: { cost: Math.min(...unitTypes.map((u) => u.raiseCost)) },
     };
   }
@@ -449,7 +373,7 @@ export class Works {
     const { static: st, tick, books } = this.#store;
     if (!st?.timeLimit) return true;
     const short = cost - this.#store.stockpile().stock;
-    const supplied = short <= 0 ? 0 : short / books.gathered; // Infinity when nothing comes in
+    const supplied = short <= 0 ? 0 : short / books.made; // Infinity when nothing comes in
     return Math.max(ticks, supplied) <= st.timeLimit - tick;
   }
 
@@ -479,6 +403,7 @@ export class Works {
     const job: Job = { key: `${works[0].kind}:${works[0].id}`, works, done: 0, total: 0, received: 0, pace: 0 };
     for (const w of works) {
       job.received += w.received;
+      if (Works.TEARS.includes(w.kind)) continue;
       if (w.kind === WorkKind.RAISE) {
         job.done += w.progress;
         job.total += unitTypes[w.unitType]?.raiseCost ?? 0;
@@ -497,7 +422,7 @@ export class Works {
 }
 
 function newWork(id: number, kind: WorkKind, province: number, other: number, level: number): Work {
-  return { id, kind, province, other, level, unitType: 0, army: 0, progress: 0, paused: false, received: 0, shortage: 0 };
+  return { id, kind, province, other, level, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: Lack.UNSPECIFIED };
 }
 
 /** The edges of a route, lower province first as on the server, without repeats. */

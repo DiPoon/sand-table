@@ -9,7 +9,6 @@
 
 import type {
   ArmyView,
-  ClaimantKind,
   Command,
   DefeatCause,
   Delta,
@@ -18,7 +17,6 @@ import type {
   MatchStatus,
   ProvinceView,
   RailView,
-  Shortage,
   Snapshot,
   StaticData,
   Welcome,
@@ -27,7 +25,7 @@ import type {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
 import {
-  type ArmyPlan, type DivisionPlan, Ending, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
+  type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
   type TaskKind, Wait,
 } from "./gen/sandtable/v1/staff_pb";
 import { Plans } from "./ops";
@@ -84,8 +82,9 @@ export interface Edge {
 export interface EconomyRules {
   factoryOutput: number[];
   hubStorage: number[];
-  hubThroughput: number[];
+  cellStorage: number; // what a province without a hub holds
   railCapacity: number[];
+  roadCapacity: number; // between two provinces without a railway
   /** Products to reach each level from the one below, and the most one site takes in a tick. */
   factoryCost: number[];
   factoryPace: number;
@@ -196,8 +195,9 @@ export class StaticInfo {
     this.economy = {
       factoryOutput: (s.economy?.factoryOutput ?? []).map(products),
       hubStorage: (s.economy?.hubStorage ?? []).map(products),
-      hubThroughput: (s.economy?.hubThroughput ?? []).map(products),
+      cellStorage: products(s.economy?.cellStorage ?? 0n),
       railCapacity: (s.economy?.railCapacity ?? []).map(products),
+      roadCapacity: products(s.economy?.roadCapacity ?? 0n),
       factoryCost: (s.economy?.factoryCost ?? []).map(products),
       factoryPace: products(s.economy?.factoryPace ?? 0n),
       hubCost: (s.economy?.hubCost ?? []).map(products),
@@ -262,14 +262,9 @@ export interface ProvinceState {
   own?: OwnProvince; // only where the player's faction is in control
 }
 
-/** Amounts are in products, efficiencies in permille. */
+/** Amounts are in products. */
 export interface OwnProvince {
-  stock: number; // in the hub
-  load: number; // throughput the hub used in the last tick
-  zone: number; // the hub that gathers what this province makes, -1 = none
-  gathering: number; // how much of it arrives there
-  delivery: number; // best efficiency a division here is supplied with, 0 = no hub reaches it
-  beyond: number; // the same one step further out, 0 = supplies end here
+  stock: number;
   factoryWork: number; // spent so far on the next level
   hubWork: number;
 }
@@ -278,10 +273,21 @@ export interface Rail {
   a: number; // a < b
   b: number;
   level: number; // 0 while the first one is being built
-  /** Products carried from a to b in the last tick, negative the other way; undefined unless the player holds both ends. */
+  /**
+   * Products carried in the last tick, both ways together: negative when more went from b to a.
+   * Undefined unless the player holds both ends. Worked out from what is on the way (`sends`).
+   */
   flow?: number;
   /** Spent so far on the next level; undefined unless the player holds both ends. */
   work?: number;
+}
+
+/** Products on the way along neighbouring provinces. The staff orders them (docs/economy.md section 8). */
+export interface Send {
+  id: number;
+  path: number[]; // from the province they leave to the one that gets them
+  left: number; // still to go
+  moved: number; // in the last tick
 }
 
 /** A facility being built, or a division being raised. */
@@ -296,13 +302,7 @@ export interface Work {
   progress: number; // products spent on the division
   paused: boolean;
   received: number; // in the last tick
-  shortage: Shortage;
-}
-
-/** A place in the order in which products are handed out: a class, or an army, division or work by its ID. */
-export interface Claimant {
-  kind: ClaimantKind;
-  id: number;
+  lack: Lack; // why it does not get all it could take
 }
 
 /** The production list as the player set it (docs/economy.md section 12). */
@@ -380,12 +380,12 @@ function productionFrom(p: ProductionPlan | undefined): Production {
 
 /** What a faction made and spent in the last tick, in products. */
 export interface Books {
-  potential: number; // with every factory running and next to its hub
-  gathered: number; // what arrived at the hubs
+  potential: number; // with every factory running
+  made: number;
   repaired: number; // spent on the strength of divisions
   built: number; // spent on facilities
   mustered: number; // spent on new divisions
-  wasted: number; // lost for want of storage
+  wasted: number; // not made for want of room in the province
 }
 
 export interface Division {
@@ -402,8 +402,7 @@ export interface Division {
   path: number[]; // where the staff has it walk, path[0] is the next one; the server may not know all of it yet
   waypoints: number[]; // where a direct order takes it next, in turn
   progress: number; // towards path[0]
-  supply: number; // permille; the best efficiency a hub supplies it with, 0 = none reaches it
-  shortage: Shortage; // why it did not get all the products it needed
+  lack: Lack; // why it does not get all the products it needs
   received: number; // products in the last tick
   army: number; // army ID, 0 = none
   post: number; // province its corps gave it to hold or reach, -1 = none
@@ -486,7 +485,7 @@ export interface Status {
 
 export interface MatchResult {
   winner: number; // faction ID, 0 = draw
-  factions: { factionId: number; gathered: number; lost: number }[]; // products per tick; divisions
+  factions: { factionId: number; output: number; lost: number }[]; // products per tick; divisions
 }
 
 /** "plan" is a change of the plan alone, after an order of the player. */
@@ -501,11 +500,6 @@ function provinceFrom(p: ProvinceView): ProvinceState {
     hub: p.hub,
     own: p.own && {
       stock: products(p.own.stock),
-      load: products(p.own.load),
-      zone: p.own.zone ?? -1,
-      gathering: p.own.gathering,
-      delivery: p.own.delivery,
-      beyond: p.own.beyond,
       factoryWork: products(p.own.factoryWork),
       hubWork: products(p.own.hubWork),
     },
@@ -513,8 +507,7 @@ function provinceFrom(p: ProvinceView): ProvinceState {
 }
 
 function railFrom(r: RailView): Rail {
-  const amount = (n: bigint | undefined) => (n === undefined ? undefined : products(n));
-  return { a: r.a, b: r.b, level: r.level, flow: amount(r.flow), work: amount(r.work) };
+  return { a: r.a, b: r.b, level: r.level, work: r.work === undefined ? undefined : products(r.work) };
 }
 
 // A record is always complete: proto3 leaves zero values off the wire, so a
@@ -533,8 +526,7 @@ function divisionFrom(d: DivisionView): Division {
     own: d.own,
     ...walk,
     waypoints: [],
-    supply: d.supply,
-    shortage: d.shortage,
+    lack: Lack.UNSPECIFIED,
     received: products(d.received),
     army: d.army,
     post: -1,
@@ -563,7 +555,7 @@ function follow(d: Division, plan: DivisionPlan | undefined) {
 function booksFrom(f: FactionView | undefined): Books {
   return {
     potential: products(f?.potential ?? 0n),
-    gathered: products(f?.gathered ?? 0n),
+    made: products(f?.made ?? 0n),
     repaired: products(f?.repaired ?? 0n),
     built: products(f?.built ?? 0n),
     mustered: products(f?.mustered ?? 0n),
@@ -583,7 +575,7 @@ function workFrom(w: WorkMessage): Work {
     progress: products(w.progress),
     paused: w.paused,
     received: products(w.received),
-    shortage: w.shortage,
+    lack: Lack.UNSPECIFIED,
   };
 }
 
@@ -660,7 +652,7 @@ export function statusFrom(s: MatchStatus): Status {
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,
-      factions: s.result.factions.map((f) => ({ factionId: f.factionId, gathered: products(f.gathered), lost: f.lost })),
+      factions: s.result.factions.map((f) => ({ factionId: f.factionId, output: products(f.output), lost: f.lost })),
     },
   };
 }
@@ -703,16 +695,18 @@ export class Store {
   private pendingArmyCommands: Command[] = [];
   /** Every railway, in (a, b) order. */
   rails: Rail[] = [];
-  /** What each faction gathers now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
+  /** What the player's products do on the way, ascending ID. */
+  sends: Send[] = [];
+  /** What the factories of each faction that run make now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
   scores: number[] = [];
   /** What the player's own faction made and spent in the last tick. */
   books: Books = booksFrom(undefined);
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
+  /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
+  supply: { rally: number[]; favored: number[] } = { rally: [], favored: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
-  /** The order the player gave the claimants; empty = automatic. */
-  order: Claimant[] = [];
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
   lastRemoved: { id: number; destroyed: boolean }[] = [];
 
@@ -726,7 +720,6 @@ export class Store {
   private takeFaction(f: FactionView | undefined) {
     this.books = booksFrom(f);
     this.works = (f?.works ?? []).map(workFrom);
-    this.order = (f?.order ?? []).map(({ kind, id }) => ({ kind, id }));
   }
 
   private emit(c: Change) {
@@ -772,6 +765,31 @@ export class Store {
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
     this.production = productionFrom(this.plan?.production);
+    this.supply = { rally: [...(this.plan?.supply?.rally ?? [])], favored: [...(this.plan?.supply?.favored ?? [])] };
+    const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
+    const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
+    for (const d of this.divisions) if (d.own) d.lack = divisions.get(d.id) ?? Lack.UNSPECIFIED;
+    for (const w of this.works) w.lack = works.get(w.id) ?? Lack.UNSPECIFIED;
+  }
+
+  /** Works out what each railway carried: only what is on the way is told. */
+  private layFlows() {
+    const n = this.provinces.length;
+    const carried = new Map<number, { all: number; net: number }>();
+    for (const { path, moved } of this.sends) {
+      if (moved <= 0) continue;
+      for (let i = 1; i < path.length; i++) {
+        const [a, b] = [path[i - 1], path[i]];
+        const key = edgeKey(a, b, n);
+        const at = carried.get(key) ?? { all: 0, net: 0 };
+        carried.set(key, { all: at.all + moved, net: at.net + (a < b ? moved : -moved) });
+      }
+    }
+    for (const r of this.rails) {
+      const at = carried.get(edgeKey(r.a, r.b, n));
+      const ours = [r.a, r.b].every((p) => this.provinces[p]?.controller === this.factionId);
+      r.flow = !ours ? undefined : !at ? 0 : at.net < 0 ? -at.all : at.all;
+    }
   }
 
   snapshot(s: Snapshot, plan?: StaffPlan) {
@@ -780,10 +798,12 @@ export class Store {
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
     this.corpsViews = s.armies.map(corpsFrom).sort((a, b) => a.id - b.id);
+    this.rails = s.rails.map(railFrom);
+    this.sends = s.sends.map(({ id, path, left, moved }) => ({ id, path: [...path], left: products(left), moved: products(moved) }));
+    this.layFlows();
+    this.takeFaction(s.faction);
     this.plan = plan;
     this.layPlan();
-    this.rails = s.rails.map(railFrom);
-    this.takeFaction(s.faction);
     this.scores = s.scores.map(products);
     this.tick = Number(s.tick);
     this.plans.restore(this.pendingArmyCommands, this.tick);
@@ -828,10 +848,22 @@ export class Store {
       const at = i < 0 ? this.corpsViews.length : i;
       this.corpsViews.splice(at, this.corpsViews[at]?.id === x.id ? 1 : 0, corpsFrom(x));
     }
-    this.plan = plan;
-    this.layPlan();
+    if (d.finishedSends.length) {
+      const done = new Set(d.finishedSends);
+      this.sends = this.sends.filter((x) => !done.has(x.id));
+    }
+    for (const x of d.sends) {
+      const known = this.sends.find((y) => y.id === x.id);
+      const [left, moved] = [products(x.left), products(x.moved)];
+      // The way comes once, with the first word of it.
+      if (known) Object.assign(known, { left, moved });
+      else this.sends.push({ id: x.id, path: [...x.path], left, moved });
+    }
+    this.layFlows();
     // Present only when it changed; a missing message means "unchanged", not zero.
     if (d.faction) this.takeFaction(d.faction);
+    this.plan = plan;
+    this.layPlan();
     if (d.scores.length) this.scores = d.scores.map(products);
     this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
@@ -892,6 +924,12 @@ export class Store {
     return !view.visible && this.static!.terrains[p.terrain]?.passable !== false;
   }
 
+  /** What a province can hold, in products. */
+  storage(p: ProvinceState): number {
+    const { hubStorage = [], cellStorage = 0 } = this.static?.economy ?? {};
+    return p.hub > 0 ? (hubStorage[p.hub - 1] ?? 0) : cellStorage;
+  }
+
   /** What the player's hubs hold and could hold, in products. */
   stockpile(): { stock: number; storage: number } {
     let stock = 0;
@@ -899,7 +937,7 @@ export class Store {
     for (const p of this.provinces) {
       if (!p.own || p.hub <= 0) continue;
       stock += p.own.stock;
-      storage += this.static?.economy.hubStorage[p.hub - 1] ?? 0;
+      storage += this.storage(p);
     }
     return { stock, storage };
   }
@@ -915,7 +953,6 @@ export class Store {
     const ours = ends.filter((p) => p?.controller === this.factionId).length;
     if (ours === 0) return undefined;
     if (ours < 2 || r.flow === undefined || ends.some((p) => p.inBattle)) return "cut";
-    // The server rounds a flow down by a few thousandths of a product.
     return Math.abs(r.flow) > this.railCapacity(r) - 0.05 ? "full" : "open";
   }
 

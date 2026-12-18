@@ -3,7 +3,7 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
-import { gatherings, standings } from "../outcome";
+import { amounts, standings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
@@ -33,7 +33,7 @@ export class TopBar {
   private readonly surrender: HTMLButtonElement;
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
-  private readonly gathered: HTMLElement;
+  private readonly made: HTMLElement;
   private readonly spent: HTMLElement;
   private readonly standing: HTMLButtonElement;
   private readonly pause: HTMLButtonElement;
@@ -60,7 +60,7 @@ export class TopBar {
     };
     this.stockpile = item("stockpile", S.stockpile);
     this.stockpile.parentElement!.title = S.stockpileHint;
-    this.gathered = item("gathered", S.gathered);
+    this.made = item("made", S.made);
     this.spent = item("spent", S.spent);
     this.standing = el("button", "standing", this.root);
     this.standing.type = "button";
@@ -98,12 +98,12 @@ export class TopBar {
     });
   }
 
-  /** What every side gathers, the player's own first. */
+  /** What the running factories of every side make, the player's own first. */
   private showScore(store: Store, hint: string) {
     const { scores, static: st, factionId } = store;
     this.score.hidden = !scores.length || !st;
     if (this.score.hidden) return;
-    const texts = gatherings(scores);
+    const texts = amounts(scores);
     const sides = st!.factions.map((f, i) => ({ ...f, text: texts[i], score: scores[i] }))
       .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId));
     const best = Math.max(...scores);
@@ -113,7 +113,7 @@ export class TopBar {
     if (key === this.score.dataset.key) return;
     this.score.dataset.key = key;
     this.score.replaceChildren();
-    el("span", "label", this.score, S.gathered);
+    el("span", "label", this.score, S.made);
     sides.forEach((side, i) => {
       if (i) el("span", "versus", this.score, ":");
       const value = el("span", "value", this.score, side.text);
@@ -162,14 +162,14 @@ export class TopBar {
     // The own faction's products, once joined.
     this.economy.hidden = !store.joined;
     const { stock, storage } = store.stockpile();
-    const { potential, gathered, repaired, built, mustered, wasted } = store.books;
+    const { potential, made, repaired, built, mustered, wasted } = store.books;
     this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
     this.stockpile.classList.toggle("dry", runDry(store));
-    this.gathered.textContent = S.perTick("+", whole(gathered));
-    const hint = S.gatheredHint(whole(potential), whole(wasted));
-    this.gathered.parentElement!.title = hint;
-    // Where the gathering decides, it stands by the time that is left instead.
-    this.gathered.parentElement!.hidden = store.scores.length > 0;
+    this.made.textContent = S.perTick("+", whole(made));
+    const hint = S.madeHint(whole(potential), whole(wasted));
+    this.made.parentElement!.title = hint;
+    // Where the output decides, it stands by the time that is left instead.
+    this.made.parentElement!.hidden = store.scores.length > 0;
     this.showScore(store, hint);
     this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
     this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));

@@ -221,7 +221,7 @@ export class Renderer {
     this.geo = geo;
     this.st = st;
     this.typical = geo.typical || 1;
-    this.palette.setMap(geo, st);
+    this.palette.setMap(st);
     this.ground.setMap(geo, st);
     this.stamps.clear();
     this.places = new Places(geo.sites);
@@ -242,7 +242,7 @@ export class Renderer {
   /** Drops all that is kept from one frame to the next. The next one paints it anew. */
   private forget() {
     if (!this.geo || !this.st) return;
-    this.palette.setMap(this.geo, this.st);
+    this.palette.setMap(this.st);
     this.ground.forget();
     this.stamps.clear();
     this.ordersOf = [];
@@ -261,11 +261,6 @@ export class Renderer {
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     return true;
-  }
-
-  /** The colour of the zone that gathers at a hub, for tests. */
-  zoneFill(store: Store, hub: number): string {
-    return this.palette.zoneFill(store, hub);
   }
 
   /** Whether a screen point lies more than pad pixels outside the canvas. */
@@ -540,7 +535,7 @@ export class Renderer {
     const c = this.ctx;
     for (const army of hl.armies) {
       const selected = army.id === hl.army;
-      if (hl.mode === "economy" && !hl.army) continue; // the targets of all would cover the zones
+      if (hl.mode === "economy" && !hl.army) continue; // the targets of all would cover the railways
       if (hl.army && !selected && !hl.picked.has(army.id)) continue;
       c.save();
       if (!selected) c.globalAlpha = 0.75;

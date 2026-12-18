@@ -2,7 +2,6 @@
 
 import { checkTask, designate, nationNames, persistent } from "../area";
 import {
-  ClaimantKind,
   CommandStatus,
   type CommandResult,
   MatchPhase,
@@ -208,7 +207,6 @@ export class Game {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
-      recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
       works: (cmds) => this.sendWorks(cmds),
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
@@ -224,7 +222,6 @@ export class Game {
       group: () => this.group(),
       cancel: () => this.cancelArmyOrders(),
       run: (start) => this.run(start),
-      recoverFirst: (army, first) => this.recoverFirst([{ kind: ClaimantKind.ARMY, id: army }], first),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
       brush: (erase) => this.hold({ erase }),
@@ -256,7 +253,6 @@ export class Game {
       tool: (tool) => this.setBuildTool(tool),
       send: (cmds) => this.sendWorks(cmds),
       list: (list) => this.sendList(list),
-      first: (job) => this.putFirst(job),
       cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
     });
@@ -522,20 +518,6 @@ export class Game {
     this.updateWorks();
   }
 
-  /** Puts a job before everything else. What the list ordered is the player's own from then on. */
-  private putFirst(job: Job) {
-    const auto = job.works.filter((w) => this.store.building.byList(w)).map((w) => w.id);
-    if (auto.length && !this.session.order({ case: "takeWorks", value: { workIds: auto } })) return this.unsent();
-    this.sendWorks(this.store.building.first(ids(job).map((id) => ({ kind: ClaimantKind.WORK, id }))));
-  }
-
-  /** Supplies divisions or armies before everything else, or in their automatic place again. */
-  private recoverFirst(who: { kind: ClaimantKind; id: number }[], first: boolean) {
-    const { building } = this.store;
-    const placed = (c: { kind: ClaimantKind; id: number }) => building.order().some((o) => o.kind === c.kind && o.id === c.id);
-    this.sendWorks(first ? building.first(who) : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
-  }
-
   /** Brings a province to the middle of the map and opens its panel. */
   private showProvince(province: number) {
     if (!this.centre(province)) return;
@@ -688,7 +670,6 @@ export class Game {
 
   /** What these factories add to the score, if there is the time to build them. */
   private worth({ cost, gain, ticks }: { cost: number; gain: number; ticks: number }): string {
-    if (gain <= 0) return S.work.unreached;
     const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
     const counts = !this.store.static?.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
     return S.work.yields(rounded) + counts;

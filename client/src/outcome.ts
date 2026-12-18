@@ -23,13 +23,13 @@ export function verdict({ result, defeats }: Status, mine: number): "won" | "los
   return result.winner === 0 && (allFell || !defeats.some((d) => d.factionId === mine)) ? "draw" : "lost";
 }
 
-/** What each side gathers, with the decimals that tell different amounts apart. */
-export function gatherings(gathered: readonly number[]): string[] {
-  const amounts = gathered.map((n) => Math.round(n * 1000));
+/** What each side makes, with the decimals that tell different amounts apart. */
+export function amounts(products: readonly number[]): string[] {
+  const rounded = products.map((n) => Math.round(n * 1000));
   for (let digits = 0; ; digits++) {
     const unit = 10 ** (3 - digits);
-    const cut = amounts.map((n) => Math.floor(n / unit) * unit);
-    if (digits === 3 || new Set(cut).size === new Set(amounts).size) {
+    const cut = rounded.map((n) => Math.floor(n / unit) * unit);
+    if (digits === 3 || new Set(cut).size === new Set(rounded).size) {
       return cut.map((n) => (n / 1000).toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits }));
     }
   }

@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use sim::economy::Reach;
 use sim::{
     Build, Command, EconomyRules, FactionId, Job, Order, ProvinceId, State, UnitTypeId, World,
 };
@@ -94,8 +93,8 @@ impl Corps {
     }
 }
 
-/// 놀고 있는 생산품이 없게 일을 벌인다. 사람이 할 만한 만큼만: 벌여 둔 일이 틱당 집결의 두 배를
-/// 받을 수 있을 때까지.
+/// 놀고 있는 생산품이 없게 일을 벌인다. 사람이 할 만한 만큼만: 벌여 둔 일이 틱당 생산의 두 배를
+/// 받을 수 있을 때까지. 일하는 칸으로 생산품을 보내는 것은 참모다.
 pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -> Vec<Command> {
     let book = &state.factions[faction.index()];
     if policy == Policy::Nothing || book.defeat.is_some() {
@@ -108,7 +107,7 @@ pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -
     }
     .into_iter();
     let mut out = Vec::new();
-    while busy < 2 * book.gathered {
+    while busy < 2 * book.made {
         let Some(at) = sites.next() else { break };
         let order = if policy == Policy::Build {
             busy += world.rules.economy.factory_build.pace;
@@ -180,11 +179,10 @@ fn steps_from_enemy(world: &World, state: &State, faction: FactionId) -> Vec<i64
     steps
 }
 
-/// 생산 시설을 지을 만한 칸: 같은 값으로 집결량을 가장 많이 늘리는 순, 같으면 적에게서 먼 순.
+/// 생산 시설을 지을 만한 칸: 같은 값으로 생산량을 가장 많이 늘리는 순, 같으면 적에게서 먼 순.
 /// 이미 짓는 칸은 뺀다.
 fn factory_sites(world: &World, state: &State, faction: FactionId) -> Vec<ProvinceId> {
     let rules = &world.rules.economy;
-    let reach = Reach::now(world, state, faction);
     let busy: BTreeSet<_> = state.factions[faction.index()]
         .works
         .iter()
@@ -199,9 +197,8 @@ fn factory_sites(world: &World, state: &State, faction: FactionId) -> Vec<Provin
         .filter_map(|p| {
             let level = state.provinces[p.index()].factory;
             let cost = *rules.factory_build.cost.get(usize::from(level))?;
-            let (_, efficiency) = reach.state_of(world, p)?;
             let output = |level| EconomyRules::at_level(&rules.factory_output, level);
-            let gain = (output(level + 1) - output(level)) * i64::from(efficiency) / 1000;
+            let gain = output(level + 1) - output(level);
             (gain > 0).then(|| (cost / gain, -steps[p.index()], p))
         })
         .collect();
@@ -216,5 +213,6 @@ fn pace(world: &World, job: &Job) -> i64 {
         Job::Hub { .. } => rules.hub_build.pace,
         Job::Rail { .. } => rules.rail_build.pace,
         Job::Raise { unit_type, .. } => world.unit_type(*unit_type).raise_pace,
+        Job::Demolish { .. } => 0,
     }
 }

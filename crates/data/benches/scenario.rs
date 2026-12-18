@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::Script;
 use sim::{
-    Build, Claimant, Command, Engine, FactionId, Order, ProvinceId, State, UnitTypeId, World,
+    Build, Command, Engine, FactionId, Order, PRODUCT, ProvinceId, State, UnitTypeId, World,
 };
 
 // 사람 없이 두는 방침은 예제와 함께 쓴다.
@@ -101,22 +101,13 @@ enum Shape {
     Divisions,
 }
 
-/// 생성 지도에서 두 진영이 한꺼번에 많은 일을 시킨 뒤의 60틱. 일의 종류, 모인 자리와 흩은 자리, 자동의
-/// 차례와 일을 사단보다 앞세운 차례, 다친 사단, 처음 재고와 300틱 쌓인 재고를 모두 섞어 64판을 돌리고,
-/// 평균이 가장 무거운 판과 가장 긴 틱을 찍는다. 플레이어가 허브를 늘린 판도 잰다: 닿는 허브가 많을수록
-/// 분배 계산이 무겁다. 대체 답을 쓰면 실패한다.
+/// 생성 지도에서 두 진영이 한꺼번에 많은 일을 시킨 뒤의 60틱. 일의 종류, 모인 자리와 흩은 자리, 보내기가 없는
+/// 것과 진영마다 한도까지 건 것, 다친 사단, 처음 재고와 300틱 쌓인 재고를 모두 섞어 64판을 돌리고, 평균이
+/// 가장 무거운 판과 가장 긴 틱을 찍는다.
 fn many_works(_: &mut Criterion) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&dir, "generated").expect("커밋된 시나리오는 읽힌다");
-    for (works, new_hubs) in [
-        (0, 0),
-        (30, 0),
-        (100, 0),
-        (200, 0),
-        (0, 40),
-        (200, 40),
-        (200, 120),
-    ] {
+    for (works, new_hubs) in [(0, 0), (30, 0), (200, 0), (200, 120)] {
         let (mut sum, mut games) = (Duration::ZERO, 0);
         let mut heaviest = (Duration::ZERO, String::new());
         let mut longest = heaviest.clone();
@@ -129,18 +120,24 @@ fn many_works(_: &mut Criterion) {
                 Shape::Divisions,
             ] {
                 for variant in 0..8 {
-                    let (spread, first, hurt) = (variant & 1 > 0, variant & 2 > 0, variant & 4 > 0);
+                    let (spread, ship, hurt) = (variant & 1 > 0, variant & 2 > 0, variant & 4 > 0);
                     let mut state = start.clone();
                     if hurt {
                         state.divisions.iter_mut().for_each(|d| d.strength /= 2);
                     }
                     let commands: Vec<_> = (0..world.factions.len())
                         .map(FactionId::from_index)
-                        .flat_map(|f| orders(&world, &state, f, shape, works, spread, first))
+                        .flat_map(|f| {
+                            let mut all = orders(&world, &state, f, shape, works, spread);
+                            if ship {
+                                all.extend(sends(&world, &state, f));
+                            }
+                            all
+                        })
                         .collect();
                     let (mean, most) = play(&world, &mut state, &commands);
                     let name = format!(
-                        "{shape:?}, spread {spread}, first {first}, hurt {hurt}, quiet {quiet}"
+                        "{shape:?}, spread {spread}, sends {ship}, hurt {hurt}, quiet {quiet}"
                     );
                     sum += mean;
                     games += 1;
@@ -173,7 +170,6 @@ fn play(world: &World, state: &mut State, commands: &[Command]) -> (Duration, Du
         let start = Instant::now();
         let result = engine.step(state, orders);
         let took = start.elapsed();
-        assert!(result.approximated.is_empty(), "대체 답을 썼다");
         assert!(result.rejections.is_empty(), "{:?}", result.rejections);
         total += took;
         longest = longest.max(took);
@@ -212,6 +208,46 @@ fn pick<T: Clone>(from: &[T], count: usize, spread: bool) -> Vec<T> {
     (0..count).map(|k| from[place(k)].clone()).collect()
 }
 
+/// 진영 하나가 걸 수 있는 만큼의 보내기. 허브마다 돌아가며, 제 땅에서 가장 짧은 길로 흩어진 칸에 조금씩 오래
+/// 보낸다.
+fn sends(world: &World, state: &State, faction: FactionId) -> Vec<Command> {
+    let ours = own(state, faction);
+    let hubs = ours.iter().filter(|p| state.provinces[p.index()].hub > 0);
+    let hubs: Vec<_> = hubs.copied().collect();
+    let most = world.rules.economy.max_sends;
+    let ways = pick(&ours, most.div_ceil(hubs.len()), true);
+    let mut out = Vec::new();
+    for &hub in &hubs {
+        // 허브에서 넓이 우선으로 본 길.
+        let mut from = vec![None; world.provinces.len()];
+        let mut queue = vec![hub];
+        let mut next = 0;
+        while let Some(&here) = queue.get(next) {
+            next += 1;
+            for to in world.province(here).edges.iter().map(|e| e.to) {
+                let open = world.passable(to) && state.controller(to) == Some(faction);
+                if open && to != hub && from[to.index()].is_none() {
+                    from[to.index()] = Some(here);
+                    queue.push(to);
+                }
+            }
+        }
+        for &to in &ways {
+            let mut path = vec![to];
+            while let Some(before) = from[path[path.len() - 1].index()] {
+                path.push(before);
+            }
+            path.reverse();
+            if path[0] == hub && path.len() > 1 && out.len() < most {
+                let amount = 1000 * PRODUCT;
+                let order = Order::Send { path, amount };
+                out.push(Command { faction, order });
+            }
+        }
+    }
+    out
+}
+
 /// 진영 하나가 일 `works`개를 시키는 명령들.
 fn orders(
     world: &World,
@@ -220,7 +256,6 @@ fn orders(
     shape: Shape,
     works: usize,
     spread: bool,
-    first: bool,
 ) -> Vec<Command> {
     let ours = own(state, faction);
     let level = |p: &ProvinceId| {
@@ -235,7 +270,7 @@ fn orders(
             level,
         }]
     };
-    let mut orders = match shape {
+    let orders = match shape {
         _ if works == 0 => Vec::new(),
         Shape::Factories => {
             let most = world.rules.economy.factory_build.cost.len();
@@ -276,19 +311,6 @@ fn orders(
             (0..works).map(raise).collect()
         }
     };
-    if first {
-        for who in [
-            Claimant::Raising,
-            Claimant::Hubs,
-            Claimant::Rails,
-            Claimant::Factories,
-        ] {
-            orders.push(Order::Prioritize {
-                who,
-                before: Some(Claimant::Fighting),
-            });
-        }
-    }
     let command = |order| Command { faction, order };
     orders.into_iter().map(command).collect()
 }

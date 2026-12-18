@@ -248,7 +248,7 @@ export class Roster {
     write(state, S.roster.doing[what] + (direct ? ` · ${S.roster.direct}` : ""));
     state.className = `doing ${what}`;
     const next = store.static!.provinces[d.path[0]];
-    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : S.shortage[d.shortage];
+    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : S.lack[d.lack];
     if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${p ? p.name || p.key : "?"}`);
     const [strength, org] = [...bars.children] as HTMLElement[];

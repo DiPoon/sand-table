@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use sim::testkit::{add_division, grid, order_to};
-use sim::{Command, Engine, FactionId, PRODUCT, ProvinceId, Shortage, State, UnitTypeId, World};
+use sim::{Command, Engine, FactionId, PRODUCT, ProvinceId, State, UnitTypeId, World};
 
 mod bots;
 use bots::{Corps, Plan, Policy, spend};
@@ -28,7 +28,7 @@ struct Setup {
 /// 한 판에서 잰 것. 양은 두 진영의 평균이다.
 #[derive(Default)]
 struct Tally {
-    gathered: i64,
+    made: i64,
     repaired: i64,
     built: i64,
     mustered: i64,
@@ -44,10 +44,10 @@ struct Tally {
     potential: i64,
     /// 통제권이 바뀐 칸.
     taken: i64,
-    /// 진영 0만의 회복과 집결.
+    /// 진영 0만의 회복과 생산.
     first: (i64, i64),
-    /// 싸우는 사단이 병력을 다 받지 못한 까닭마다의 수: 재고, 분배 능력, 철도, 끊김.
-    short: [i64; 4],
+    /// 싸우는 사단 가운데 채울 것이 없는 것: 적의 칸에 든 것, 재고가 없는 자기 칸의 것.
+    bare: [i64; 2],
     /// 150틱마다 두 진영의 병력의 합(1,000 단위).
     sums: [[i64; 8]; 2],
 }
@@ -70,25 +70,20 @@ fn play(world: &World, setup: Setup, seed: u64) -> Tally {
         }
         let before: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
         let result = engine.step(&mut state, &commands);
-        assert!(result.approximated.is_empty(), "분배 계산이 한도를 넘었다");
         t.deaths += i64::try_from(result.deaths.len()).unwrap_or(0);
         for f in &state.factions {
-            t.gathered += f.gathered;
+            t.made += f.made;
             t.repaired += f.repaired;
             t.built += f.built;
             t.mustered += f.mustered;
             t.wasted += f.wasted;
         }
         t.first.0 += state.factions[0].repaired;
-        t.first.1 += state.factions[0].gathered;
+        t.first.1 += state.factions[0].made;
         for d in state.divisions.iter().filter(|d| d.role.is_some()) {
-            match d.shortage {
-                Some(Shortage::Stock) => t.short[0] += 1,
-                Some(Shortage::Throughput) => t.short[1] += 1,
-                Some(Shortage::Rail) => t.short[2] += 1,
-                Some(Shortage::NoHub | Shortage::Severed) => t.short[3] += 1,
-                Some(Shortage::Retreating) | None => {}
-            }
+            let stock = state.provinces[d.location.index()].stock;
+            let home = state.controller(d.location) == Some(d.faction);
+            t.bare[usize::from(home)] += i64::from(!home || stock == 0);
             t.fighting.0 += percent(d);
             t.fighting.1 += 1;
         }
@@ -124,7 +119,7 @@ fn report(world: &World, name: &str, plans: [Plan; 2], policies: [Policy; 2]) {
     let sum = |f: fn(&Tally) -> i64| runs.iter().map(f).sum::<i64>() / n;
     let ticks = i64::try_from(TICKS).unwrap_or(1);
     let flow = |f: fn(&Tally) -> i64| sum(f) / PRODUCT / ticks / 2;
-    let gathered = sum(|t| t.gathered).max(1);
+    let made = sum(|t| t.made).max(1);
     let at = |f: fn(&Tally, usize) -> i64| {
         let values: Vec<_> = (0..4)
             .map(|i| (runs.iter().map(|t| f(t, i)).sum::<i64>() / n).to_string())
@@ -132,18 +127,18 @@ fn report(world: &World, name: &str, plans: [Plan; 2], policies: [Policy; 2]) {
         values.join(" ")
     };
     let fights: i64 = runs.iter().map(|t| t.fighting.1).sum();
-    let short = |i: usize| runs.iter().map(|t| t.short[i]).sum::<i64>() * 100 / fights.max(1);
+    let bare = |i: usize| runs.iter().map(|t| t.bare[i]).sum::<i64>() * 100 / fights.max(1);
     let sums = |side: usize| {
         let at = |i: usize| runs.iter().map(|t| t.sums[side][i]).sum::<i64>() / n / 1000;
         (0..8).map(at).collect::<Vec<_>>()
     };
     println!(
-        "{name}\n  틱당 집결 {} · 회복 {} · 건설 {} · 창설 {} · 버림 {}%\n  재고 {} · 병력% {} · 싸우는 사단 {}% · 소멸 {} · 창설 {}개 · 바뀐 칸 {} · 마지막 생산량 {}\n  진영 0의 회복 {} / 집결 {} · 싸우는 사단이 모자란 까닭(%) 재고 {} 분배 {} 철도 {} 끊김 {}\n  150틱마다의 병력 합(천) {:?} 대 {:?}",
-        flow(|t| t.gathered),
+        "{name}\n  틱당 생산 {} · 회복 {} · 건설 {} · 창설 {} · 버림 {}%\n  재고 {} · 병력% {} · 싸우는 사단 {}% · 소멸 {} · 창설 {}개 · 바뀐 칸 {} · 마지막 생산량 {}\n  진영 0의 회복 {} / 생산 {} · 싸우는 사단 가운데(%) 적의 칸에 든 것 {} 재고가 없는 제 칸의 것 {}\n  150틱마다의 병력 합(천) {:?} 대 {:?}",
+        flow(|t| t.made),
         flow(|t| t.repaired),
         flow(|t| t.built),
         flow(|t| t.mustered),
-        sum(|t| t.wasted) * 100 / gathered,
+        sum(|t| t.wasted) * 100 / made,
         at(|t, i| t.stock[i]),
         at(|t, i| t.strength[i]),
         runs.iter().map(|t| t.fighting.0).sum::<i64>()
@@ -154,10 +149,8 @@ fn report(world: &World, name: &str, plans: [Plan; 2], policies: [Policy; 2]) {
         sum(|t| t.potential) / 2,
         sum(|t| t.first.0) / PRODUCT / ticks,
         sum(|t| t.first.1) / PRODUCT / ticks,
-        short(0),
-        short(1),
-        short(2),
-        short(3),
+        bare(0),
+        bare(1),
         sums(0),
         sums(1),
     );
@@ -171,8 +164,8 @@ struct Siege {
     fights: Vec<(i64, i64)>,
 }
 
-/// 보병 셋이 지키는 칸을 보병 셋이 되풀이해 친다. `cut`인 쪽(0 공격, 1 방어)에는 허브가 닿지 않아
-/// 병력도 조직력도 돌아오지 않는다. 시드마다 (공격 측이 칸을 차지한 틱, 전투마다 끝난 뒤의 공격 측과
+/// 보병 셋이 지키는 칸을 보병 셋이 되풀이해 친다. `cut`인 쪽(0 공격, 1 방어)의 칸에는 재고가 없어
+/// 병력이 돌아오지 않고 조직력은 느리게 돌아온다. 다른 쪽의 칸은 늘 차 있다. 시드마다 (공격 측이 칸을 차지한 틱, 전투마다 끝난 뒤의 공격 측과
 /// 방어 측의 병력 %)를 잰다. 지친 쪽은 조직력의 65%까지 쉬고 다시 온다.
 fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Siege {
     let mut small = grid(4, 1, 2, 0);
@@ -181,15 +174,11 @@ fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Sieg
     for province in &mut small.provinces {
         (province.hub, province.factory) = (0, 0);
     }
-    for (side, at) in [(0, 0), (1, 3)] {
-        if cut != Some(side) {
-            small.provinces[at].hub = 5;
-        }
+    for side in [0, 1] {
         for _ in 0..3 {
             add_division(&mut small, side, 1 + side, None);
         }
     }
-    small.initial_stock = 1000;
     let infantry = small.unit_types.iter().position(|u| u.key == "infantry");
     for d in &mut small.initial_divisions {
         d.unit_type = UnitTypeId(u16::try_from(infantry.unwrap_or(0)).unwrap_or(0));
@@ -203,6 +192,14 @@ fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Sieg
     let mut fights = Vec::new();
     let mut fought = false;
     for tick in 1..=TICKS {
+        for side in [0, 1] {
+            let full = if cut == Some(side) {
+                0
+            } else {
+                engine.world().rules.economy.cell_storage
+            };
+            state.provinces[1 + side].stock = full;
+        }
         for d in state
             .divisions
             .iter_mut()
@@ -272,7 +269,7 @@ fn main() {
         report(&world, name, plans, policies);
     }
     for (name, cut, refill) in [
-        ("양쪽 다 이어짐", None, false),
+        ("양쪽 다 받음", None, false),
         ("방어 측이 끊김", Some(1), false),
         ("방어 측이 끊김, 조직력은 채워 줌", Some(1), true),
         ("공격 측이 끊김, 조직력은 채워 줌", Some(0), true),

@@ -3,9 +3,9 @@
 // element stays in place while game ticks arrive, so that a click or a drag in
 // progress lands.
 
-import { ClaimantKind, Shortage, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
-import { ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
-import { type Claimant, type ProductionList, type Store, switchable, type Work } from "../store";
+import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
+import { Lack, ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
+import { type ProductionList, type Store, switchable, type Work } from "../store";
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
 import { el, whole } from "./dom";
@@ -15,8 +15,6 @@ export interface WorksActions {
   send(cmds: WorksCommand[]): void;
   /** Change the list of what the products left over go to. */
   list(list: ProductionList): void;
-  /** Put a job before everything else. One the list ordered becomes the player's own. */
-  first(job: Job): void;
   /** Stop a job for good. What was spent on a division is lost, so the player is asked. */
   cancel(job: Job): void;
   /** Show where a work is. */
@@ -78,6 +76,12 @@ export function jobName(store: Store, job: Job): string {
       return S.work.facility(S.supplyHub, at, store.provinces[w.province]?.hub ?? 0, w.level);
     case WorkKind.RAIL:
       return S.work.rail(at, provinceName(store, w.other), job.works.length, w.level);
+    case WorkKind.DEMOLISH_FACTORY:
+      return S.work.demolish(`${at} ${S.factory}`);
+    case WorkKind.DEMOLISH_HUB:
+      return S.work.demolish(`${at} ${S.supplyHub}`);
+    case WorkKind.DEMOLISH_RAIL:
+      return S.work.demolish(S.railTo(provinceName(store, w.other)));
     default: {
       const type = store.static!.unitTypes[w.unitType];
       const army = w.army ? store.army(w.army)?.name : undefined;
@@ -93,9 +97,9 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) return { text: store.production.held.has(first.id) ? S.work.held : S.work.paused, urgent: false };
   if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };
-  const reasons = job.works.map((w) => w.shortage).filter((s) => s !== Shortage.UNSPECIFIED);
+  const reasons = job.works.map((w) => w.lack).filter((lack) => lack !== Lack.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
-  if (reasons.length) return { text: [S.work.shortage[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate };
+  if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING };
   return { text: rate || S.work.starting, urgent: false };
 }
 
@@ -106,7 +110,7 @@ export const ids = (job: Job) => job.works.map((w) => w.id);
  * it is off, or has nothing to do. `text` is a line of its own.
  */
 export function lineStatus(store: Store, row: Row): { taking: boolean; short?: string; text: string } {
-  const kind = row.line!;
+  const kind = row.line;
   const standing = store.production.standings.find((s) => s.kind === kind);
   const list = store.building.list();
   const on = list.lines.find((l) => l.kind === kind)?.on ?? false;
@@ -151,8 +155,8 @@ function heldUp(store: Store, row: Row): string {
   const works = row.jobs.flatMap((j) => j.works).filter((w) => w.id > 0 && !w.paused);
   if (!works.length) return "";
   if (works.every((w) => halted(store, w))) return S.work.halted;
-  const other = (w: Work) => w.shortage !== Shortage.UNSPECIFIED && w.shortage !== Shortage.STOCK;
-  return works.every((w) => halted(store, w) || other(w)) ? S.work.shortage[works.find(other)!.shortage] : "";
+  const other = (w: Work) => w.lack !== Lack.UNSPECIFIED && w.lack !== Lack.EMPTY;
+  return works.every((w) => halted(store, w) || other(w)) ? S.work.lack[works.find(other)!.lack] : "";
 }
 
 /** Whether a battle stops a work: where it stands, or at the other end of its railway. */
@@ -160,13 +164,12 @@ const halted = (store: Store, w: Work) =>
   !!(store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle));
 
 /** What the stocks grew by in the last tick. */
-const filling = ({ books: b }: Store) => b.gathered - b.repaired - b.built - b.mustered - b.wasted;
+const filling = ({ books: b }: Store) => b.made - b.repaired - b.built - b.mustered;
 
 export class WorksPanel {
   readonly root: HTMLElement;
   private readonly tools = new Map<BuildTool, HTMLButtonElement>();
   private readonly automatic: HTMLButtonElement;
-  private readonly pins: Keyed<Row>;
   private readonly lines: Keyed<Row>;
   private readonly claims: HTMLElement;
   private store: Store | null = null;
@@ -206,37 +209,13 @@ export class WorksPanel {
     };
     this.automatic = button(head, "automatic", S.line.reset, S.line.resetHint);
     this.automatic.onclick = () => {
-      const { building } = this.store!;
-      const pins = building.pinned();
-      if (pins.length) actions.send(pins.map((who) => ({ case: "resetPriority", value: { who } })));
-      actions.list(standard(building.list()));
+      actions.list(standard(this.store!.building.list()));
     };
-    this.pins = new Keyed(el("ol", "claims pins", body), () => this.makePin());
     this.claims = el("ol", "claims", body);
     this.lines = new Keyed(this.claims, () => this.makeLine());
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault(); // keep Space for pausing
     });
-  }
-
-  /** What the player put before the lines. */
-  private makePin() {
-    const li = el("li", "claim pinned");
-    const head = el("div", "claim-head", li);
-    const name = el("span", "claim-name", head);
-    const received = el("span", "claim-received", head);
-    const reset = button(head, "unpin", S.work.unpin, S.work.unpinHint);
-    const jobs = new Keyed<Job>(el("ul", "jobs", li), () => this.makeJob());
-    const update = (row: Row) => {
-      const who = row.who!;
-      li.dataset.claimant = `${who.kind}:${who.id}`;
-      setText(name, this.pinName(who));
-      setText(received, row.wanting ? S.perTick("+", whole(row.received)) : "");
-      received.classList.toggle("nothing", row.received <= 0);
-      reset.onclick = () => this.actions.send(claimants(row).map((who) => ({ case: "resetPriority", value: { who } })));
-      jobs.sync(row.jobs.map((item) => ({ key: item.key, item })));
-    };
-    return { element: li, update };
   }
 
   /** A line of the list: where it stands, whether it is on, how far it goes, and how it is getting on. */
@@ -272,7 +251,7 @@ export class WorksPanel {
     const update = (row: Row, index: number) => {
       const store = this.store!;
       const wanted = store.building.list();
-      kind = row.line!;
+      kind = row.line;
       li.dataset.line = ProductionKind[kind].toLowerCase();
       controls ??= this.makeSettings(settings, kind);
       controls(wanted);
@@ -377,7 +356,7 @@ export class WorksPanel {
         const box = other.getBoundingClientRect();
         return e.clientY < box.top + box.height / 2;
       }) ?? null;
-      const kindOf = (other: HTMLElement) => this.shownLines()[lines().indexOf(other)].line;
+      const kindOf = (other: HTMLElement) => this.shown[lines().indexOf(other)].line;
       this.drag = { kind, before: before ? kindOf(before) : undefined };
       const next = li.nextElementSibling;
       mark(before === next || (before === null && next === null) ? undefined : before);
@@ -398,10 +377,6 @@ export class WorksPanel {
     }, { signal, capture: true });
   }
 
-  private shownLines(): Row[] {
-    return this.shown.filter((r) => r.line !== undefined);
-  }
-
   private makeJob() {
     const li = el("li", "job");
     const name = button(li, "job-name", "", S.work.show);
@@ -409,7 +384,6 @@ export class WorksPanel {
     const track = el("span", "meter-track", li);
     const fill = el("span", "meter-fill", track);
     const tools = el("span", "job-tools", li);
-    const first = button(tools, "first", S.work.first, S.work.firstHint);
     const pause = button(tools, "pause-work", "", "");
     const cancel = button(tools, "cancel-work", S.work.cancel, "");
     const update = (job: Job) => {
@@ -426,10 +400,7 @@ export class WorksPanel {
       li.classList.toggle("auto", store.building.byList(job.works[0]));
       fill.style.width = `${job.total > 0 ? Math.min(100, (100 * job.done) / job.total) : 0}%`;
       track.title = S.work.progress(whole(job.done), whole(job.total));
-      first.hidden = this.shown.some((r) => r.who?.kind === ClaimantKind.WORK && r.jobs.includes(job));
-      for (const b of [first, pause, cancel]) b.disabled = pending;
-      first.title = pending ? S.work.notYet : S.work.firstHint;
-      first.onclick = () => this.actions.first(job);
+      for (const b of [pause, cancel]) b.disabled = pending;
       setText(pause, paused ? S.work.resume : S.work.pause);
       const pauseHint = paused ? S.work.resumeHint : S.work.pauseHint;
       pause.title = pending ? S.work.notYet : pauseHint;
@@ -443,13 +414,6 @@ export class WorksPanel {
     return { element: li, update };
   }
 
-  private pinName(who: Claimant): string {
-    const { store } = this;
-    if (who.kind === ClaimantKind.ARMY) return S.work.recoveryOf(store?.army(who.id)?.name ?? "?");
-    if (who.kind === ClaimantKind.DIVISION) return S.work.recoveryOf(store?.division(who.id)?.name ?? "?");
-    return S.work.pinned;
-  }
-
   update(store: Store, visible: boolean, tool: BuildTool | null) {
     this.store = store;
     this.root.hidden = !visible || !store.joined;
@@ -458,7 +422,7 @@ export class WorksPanel {
     const late = !store.building.inTime(Math.ceil(worth.factory.cost / worth.factory.pace), worth.factory.cost);
     const gains: Record<BuildTool, string> = {
       factory: S.work.output(whole(worth.factory.output)),
-      hub: S.work.storage(whole(worth.hub.storage), whole(worth.hub.throughput)),
+      hub: S.work.storage(whole(worth.hub.storage)),
       rail: S.work.capacity(whole(worth.rail.capacity)),
       raise: S.work.fresh,
     };
@@ -478,14 +442,6 @@ export class WorksPanel {
     if (!store) return;
     this.automatic.hidden = store.building.isStandard();
     this.shown = store.building.rows();
-    const pins = this.shown.filter((r) => r.who);
-    this.pins.sync(pins.map((item) => ({ key: `${item.who!.kind}:${item.who!.id}`, item })));
-    this.lines.sync(this.shownLines().map((item) => ({ key: String(item.line), item })));
+    this.lines.sync(this.shown.map((item) => ({ key: String(item.line), item })));
   }
-}
-
-/** The places of a row the player put first: one, or one for each edge of a railway. */
-function claimants(row: Row): Claimant[] {
-  if (row.who!.kind !== ClaimantKind.WORK) return [row.who!];
-  return row.jobs.flatMap(ids).map((id) => ({ kind: ClaimantKind.WORK, id }));
 }

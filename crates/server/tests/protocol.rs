@@ -546,6 +546,7 @@ async fn corps_over_the_wire() {
     a.pump("paused", |p| p.status.as_ref().unwrap().paused)
         .await;
     let paused_at = a.tick();
+    let edge = a.static_data.as_ref().unwrap().edges[0];
     let kept = [
         seat(1),
         Order::Assign {
@@ -556,12 +557,16 @@ async fn corps_over_the_wire() {
             divisions: vec![DivisionId(3)],
             to: Membership::Independent,
         },
-        Order::ResetPriority { who: None },
     ];
     let halt = Order::Halt {
         division: DivisionId(4),
     };
-    for (seq, o) in (3..).zip(kept.iter().chain([&halt])) {
+    // 이동과 보내기는 참모가 새 뷰에서 다시 정하므로, 다시 접속한 쪽에 알리지 않는다.
+    let ship = Order::Send {
+        path: vec![sim::ProvinceId(edge.a), sim::ProvinceId(edge.b)],
+        amount: 1000,
+    };
+    for (seq, o) in (3..).zip(kept.iter().chain([&halt, &ship])) {
         a.send(order(seq, o)).await;
         let result = a.result(seq).await;
         assert_eq!(result.status(), pb::CommandStatus::Accepted, "{o:?}");
@@ -807,8 +812,8 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
         assert_eq!(result.winner, 1);
         let ids: Vec<_> = result.factions.iter().map(|f| f.faction_id).collect();
         assert_eq!(ids, [1, 2]);
-        let gathers: Vec<_> = result.factions.iter().map(|f| f.gathered > 0).collect();
-        assert_eq!(gathers, [true, false], "진 진영에는 땅이 없다");
+        let makes: Vec<_> = result.factions.iter().map(|f| f.output > 0).collect();
+        assert_eq!(makes, [true, false], "진 진영에는 땅이 없다");
     }
 
     a.send(client_message(Msg::Rematch(pb::Rematch {}))).await;

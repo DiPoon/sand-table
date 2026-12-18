@@ -47,7 +47,7 @@ async function pick(page: Page, which: "city" | "hub" | "bare") {
     // Away from the list at the side, and behind the front.
     const free = (p: number) => {
       const at = g.screenOf(p)!;
-      return document.elementFromPoint(at.x, at.y) instanceof HTMLCanvasElement && !s.divisionsIn(p).length && s.provinces[p].own!.delivery > 0;
+      return document.elementFromPoint(at.x, at.y) instanceof HTMLCanvasElement && !s.divisionsIn(p).length;
     };
     const own = s.provinces.flatMap((p, id) => (p.own && id !== city && free(id) ? [id] : []));
     const id = which === "city" ? city : own.find((p) => (which === "hub") === s.provinces[p].hub > 0 && (which === "hub" || s.provinces[p].factory === 0))!;
@@ -80,7 +80,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
-    await expect(tool("생산 시설").locator(".worth")).toHaveText("집결 +2");
+    await expect(tool("생산 시설").locator(".worth")).toHaveText("생산 +2");
     await expect(tool("생산 시설").locator(".worth")).not.toHaveClass(/late/);
     // Orange only when there is no time left to build it: a level takes 35 hours.
     const left = (ticks: number) => a.evaluate((ticks) => {

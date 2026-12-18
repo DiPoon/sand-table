@@ -73,3 +73,19 @@ pub fn load(map: &Map) -> World {
     let dir = tempfile::tempdir().unwrap();
     load_in(map, dir.path())
 }
+
+/// 진영마다, 제 땅만 지나 제 허브에 닿는 칸. 생산품은 자기 땅으로만 오가므로, 여기에 들지 않는 칸에는 처음부터
+/// 아무것도 보낼 수 없다.
+pub fn joined_to_a_hub(world: &World) -> Vec<bool> {
+    let mut joined: Vec<bool> = world.provinces.iter().map(|p| p.hub > 0).collect();
+    let mut queue: Vec<usize> = (0..joined.len()).filter(|&p| joined[p]).collect();
+    while let Some(here) = queue.pop() {
+        for to in world.provinces[here].edges.iter().map(|e| e.to.index()) {
+            if !joined[to] && world.initial_control[to] == world.initial_control[here] {
+                joined[to] = true;
+                queue.push(to);
+            }
+        }
+    }
+    joined
+}

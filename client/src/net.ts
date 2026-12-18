@@ -23,7 +23,7 @@ import type { PlanMemory } from "./memory";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */

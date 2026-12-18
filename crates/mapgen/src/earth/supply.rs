@@ -8,9 +8,8 @@ use crate::graph::components;
 use crate::map::Map;
 use crate::supply::{faction_graph, lay_railways, level};
 
-/// 어느 땅도 가장 가까운 허브에서 이 걸음보다 멀지 않다. 홉마다의 효율(economy.md §9)로 절반이
-/// 닿는 거리다. 허브가 많을수록 생산품을 나누는 계산이 무거워서(economy.md §11), 지어낸 지도의
-/// 생성기처럼 지형까지 치지는 않는다.
+/// 어느 땅도 가장 가까운 허브에서 이 걸음보다 멀지 않다. 전선 어디에나 쌓아 둘 곳이 하루
+/// 남짓 걸어 닿는 데 있다. 지어낸 지도의 생성기처럼 지형까지 치지는 않는다.
 const SPAN: u64 = 4;
 
 /// 나라마다 허브와 철도를 놓는다.

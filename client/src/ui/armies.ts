@@ -1,7 +1,6 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
 import { nationNames } from "../area";
-import { ClaimantKind } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "../gen/sandtable/v1/staff_pb";
 import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
 import { armyColor } from "../render";
@@ -20,8 +19,6 @@ export interface ArmyActions {
   cancel(): void;
   /** Start or stop the operations of the picked corps, or of the selected organization. */
   run(start: boolean): void;
-  /** Supply the divisions of a corps first, or in their automatic place again. */
-  recoverFirst(army: number, first: boolean): void;
   tool(tool: Tool | null): void;
   edit(orderId?: bigint): void; // omit the ID to append
   brush(erase: boolean): void;
@@ -89,7 +86,6 @@ export class ArmyBar {
   private readonly stance: HTMLSelectElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
-  private readonly first: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
@@ -179,8 +175,6 @@ export class ArmyBar {
       option.title = S.stanceHints[stance];
     }
     this.parent = property(formation, "parent", S.parent);
-    this.first = button(formation, "recover-first", S.work.recoverFirst);
-    this.first.title = S.work.recoverFirstHint;
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
@@ -420,10 +414,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.first.hidden = army.field;
-    const first = store.building.order().some((c) => c.kind === ClaimantKind.ARMY && c.id === armyId);
-    this.first.setAttribute("aria-pressed", String(first));
-    this.first.onclick = () => this.actions.recoverFirst(armyId, !first);
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = army.field;
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;

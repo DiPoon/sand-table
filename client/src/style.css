@@ -193,9 +193,6 @@ canvas.map {
   background: #f0c14b;
 }
 
-.load .meter-fill {
-  background: #7fb2e5;
-}
 
 dd.rail-full {
   color: #ff8a55;
@@ -1048,9 +1045,7 @@ button.danger {
   color: #ff9d70;
 }
 .build-tool[aria-pressed="true"],
-.build-tool[aria-pressed="true"]:hover,
-.recover-first[aria-pressed="true"],
-.recover-first[aria-pressed="true"]:hover:not(:disabled) {
+.build-tool[aria-pressed="true"]:hover {
   background: var(--accent);
   border-color: var(--accent);
   color: #1b1d21;
@@ -1103,9 +1098,6 @@ button.danger {
   background: var(--panel-2);
   border-radius: 5px;
 }
-.claim.pinned {
-  box-shadow: inset 3px 0 var(--accent);
-}
 .claim-head {
   display: flex;
   align-items: center;
@@ -1124,9 +1116,6 @@ button.danger {
 .works .down {
   padding: 1px 5px;
   font-size: 10px;
-}
-.claims.pins:not(:empty) {
-  margin-bottom: 3px;
 }
 .claim.line.off .claim-name,
 .claim.line.off .line-status {
@@ -1617,17 +1606,6 @@ canvas.drawing ~ .panel.listing {
   background: #ffce67;
   border-top: 3px dotted #1b1d21;
 }
-.legend .economy-zone::before,
-.legend .economy-none::before {
-  content: "";
-  width: 11px;
-  height: 11px;
-  border: 1px solid #15191e;
-  background: linear-gradient(90deg, hsl(200, 42%, 72%) 50%, hsl(60, 42%, 72%) 50%);
-}
-.legend .economy-none::before {
-  background: #8d877c;
-}
 /* A column at the side: maps leave more room there than above them. */
 .legend.economy-legend {
   flex-direction: column;
@@ -1675,12 +1653,6 @@ canvas.drawing ~ .panel.listing {
 }
 .legend .economy-cut::before {
   border-top: 4px dotted #a3262b;
-}
-.legend .economy-reach::before {
-  content: "";
-  width: 20px;
-  border-top: 3px dashed #7b1fa2;
-  outline: 1px solid rgba(255, 255, 255, 0.75);
 }
 .legend .economy-building::before {
   content: "";

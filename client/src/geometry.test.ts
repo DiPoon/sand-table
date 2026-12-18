@@ -13,7 +13,6 @@ import {
   shownCities,
   shownCounters,
   battleRows,
-  zoneHues,
   towards,
   waterLabelCells,
   type Point,
@@ -258,7 +257,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], waypoints: [], progress: 0, supply: 1000, army: 0, post: -1, shortage: 0, received: 0, halt: 0, enteredFrom: -1,
+    own: true, path: [1], waypoints: [], progress: 0, army: 0, post: -1, lack: 0, received: 0, halt: 0, enteredFrom: -1,
     walk: { path: [1], progress: 0, halt: 0 }, ...d,
   });
 
@@ -350,38 +349,6 @@ describe("shownCounters", () => {
     expect(shownCounters(2, 1)).toBe(1); // one counter and "+1"
     expect(shownCounters(5, 1)).toBe(1);
     expect(shownCounters(5, 0)).toBe(1);
-  });
-});
-
-describe("zoneHues", () => {
-  const gap = (x: number, y: number) => {
-    const d = Math.abs(x - y) % 360;
-    return Math.min(d, 360 - d);
-  };
-
-  it("keeps bordering zones apart in hue", () => {
-    // 15 and 49 are 34 apart: 4.7° apart on a plain golden-angle walk.
-    const plain = (id: number) => (id * 137.508) % 360;
-    expect(gap(plain(15), plain(49))).toBeLessThan(5);
-    const hues = zoneHues(60, [[15, 49]]);
-    expect(gap(hues[15], hues[49])).toBeGreaterThanOrEqual(40);
-    // Zones without neighbours keep the plain walk.
-    expect(hues[7]).toBeCloseTo(plain(7));
-  });
-
-  it("finds room on a crowded grid", () => {
-    // A 10 × 10 grid of zones with diagonals: up to 8 neighbours each.
-    const pairs: [number, number][] = [];
-    const id = (r: number, c: number) => r * 10 + c + 1;
-    for (let r = 0; r < 10; r++)
-      for (let c = 0; c < 10; c++)
-        for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
-          const rr = r + dr;
-          const cc = c + dc;
-          if (rr < 10 && cc >= 0 && cc < 10) pairs.push([id(r, c), id(rr, cc)]);
-        }
-    const hues = zoneHues(100, pairs);
-    for (const [a, b] of pairs) expect(gap(hues[a], hues[b])).toBeGreaterThanOrEqual(40);
   });
 });
 

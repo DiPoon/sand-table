@@ -390,7 +390,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       const type = (t: number) => s.static!.unitTypes[t];
       const quiet = (d: typeof s.divisions[0]) => d.own && !d.retreating && !s.provinces[d.province].inBattle && !s.attacks(d);
       const walks = s.divisions.find((d) => quiet(d) && d.path.length > 0 && d.halt === 0);
-      const rests = s.divisions.find((d) => quiet(d) && !d.path.length && d.supply > 0 && (d.org < type(d.type).maxOrg || d.strength < type(d.type).maxStrength));
+      const rests = s.divisions.find((d) => quiet(d) && !d.path.length && d.lack !== 2 && (d.org < type(d.type).maxOrg || d.strength < type(d.type).maxStrength));
       return [battle, walks?.province, rests?.province].filter((p): p is number => p !== undefined);
     }, at);
     for (const p of places) {
@@ -415,7 +415,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
           const province = s.provinces[d.province];
           const worn = d.org < s.static!.unitTypes[d.type].maxOrg || d.strength < s.static!.unitTypes[d.type].maxStrength;
           const want = d.retreating ? "none" : province.visible && province.inBattle ? "fighting" : !d.own ? "none"
-            : d.path.length && d.halt === 0 ? "moving" : d.path.length && d.halt === 2 ? "none" : !worn ? "none" : d.supply > 0 ? "recovering" : "stranded";
+            : d.path.length && d.halt === 0 ? "moving" : d.path.length && d.halt === 2 ? "none" : !worn ? "none" : d.lack !== 2 ? "recovering" : "stranded";
           return [{ badge, want, own: d.own }];
         });
       });
@@ -519,8 +519,6 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       const changes: Record<string, () => () => void> = {
         controller: cell(() => ({ controller: 1, own: undefined })),
         fog: cell(() => ({ visible: false })),
-        zone: cell((p) => ({ own: { ...p.own!, zone: -1 } })),
-        "out of reach": cell((p) => ({ own: { ...p.own!, delivery: 0 } })),
         "a battle that cuts the railways": cell(() => ({ inBattle: true })),
         "a wider railway": track({ level: s.rails[rail].level + 1 }),
         "a railway that turns": track({ flow: s.rails[rail].flow! > 0 ? -1 : 1 }),

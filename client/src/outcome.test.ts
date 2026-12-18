@@ -1,10 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it, test } from "vitest";
 import { DefeatCause, MatchPhase, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { fallText, gatherings, standings, verdict } from "./outcome";
+import { fallText, amounts, standings, verdict } from "./outcome";
 import { StaticInfo, type Status } from "./store";
 
-const status = (gathered: number[], winner: number | null, fell: number[] = []): Status => ({
+const status = (output: number[], winner: number | null, fell: number[] = []): Status => ({
   phase: MatchPhase.ENDED,
   paused: false,
   speed: 1,
@@ -12,7 +12,7 @@ const status = (gathered: number[], winner: number | null, fell: number[] = []):
   hostFaction: 1,
   players: [],
   defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 })),
-  result: winner === null ? undefined : { winner, factions: gathered.map((g, i) => ({ factionId: i + 1, gathered: g, lost: 0 })) },
+  result: winner === null ? undefined : { winner, factions: output.map((n, i) => ({ factionId: i + 1, output: n, lost: 0 })) },
 });
 
 test("who won, lost or drew", () => {
@@ -37,7 +37,7 @@ test("what became of a faction that fell", () => {
 });
 
 test("a close result shows what decided it", () => {
-  const shown = (...gathered: number[]) => gatherings(gathered);
+  const shown = (...made: number[]) => amounts(made);
   expect(shown(1135.5, 134.25)).toEqual(["1,135", "134"]);
   expect(shown(135.5, 135.25)).toEqual(["135.5", "135.2"]);
   expect(shown(135.25, 135.2)).toEqual(["135.25", "135.20"]);
