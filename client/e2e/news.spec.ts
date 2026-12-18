@@ -1,10 +1,10 @@
 // What a player new to the economy has to find: where divisions are raised,
-// the button for it in the long panel of a capital, and a word when something
+// the button for it in the long panel of a large city, and a word when something
 // is ready or the stocks have run dry. Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, pause, resume, settled } from "./army-match";
+import { advance, join, largestFactory, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
 
@@ -36,23 +36,23 @@ const FACTORY = [0x3d, 0x3a, 0x52] as const;
 const DRY = [0xe2, 0x57, 0x1e] as const;
 
 /** Screen position of a province, from a rule run in the page. */
-async function pick(page: Page, which: "capital" | "hub" | "bare") {
+async function pick(page: Page, which: "city" | "hub" | "bare") {
   // The bar of the corps may just have changed its size, and the map with it.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.waitForFunction(() => window.sandtable.drawn);
-  return page.evaluate((which) => {
+  const city = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+  return page.evaluate(([which, city]) => {
     const g = window.sandtable;
     const s = g.store;
-    const capital = s.static!.factions[s.factionId - 1].capital;
     // Away from the list at the side, and behind the front.
     const free = (p: number) => {
       const at = g.screenOf(p)!;
       return document.elementFromPoint(at.x, at.y) instanceof HTMLCanvasElement && !s.divisionsIn(p).length && s.provinces[p].own!.delivery > 0;
     };
-    const own = s.provinces.flatMap((p, id) => (p.own && id !== capital && free(id) ? [id] : []));
-    const id = which === "capital" ? capital : own.find((p) => (which === "hub") === s.provinces[p].hub > 0 && (which === "hub" || s.provinces[p].factory === 0))!;
+    const own = s.provinces.flatMap((p, id) => (p.own && id !== city && free(id) ? [id] : []));
+    const id = which === "city" ? city : own.find((p) => (which === "hub") === s.provinces[p].hub > 0 && (which === "hub" || s.provinces[p].factory === 0))!;
     return { id, ...g.screenOf(id)! };
-  }, which);
+  }, [which, city] as const);
 }
 
 test("raise a division, find the button, and hear of what is ready", async ({ context }) => {
@@ -157,12 +157,12 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(a.locator(".panel")).toContainText("사단은 허브가 있는 칸에서 만듭니다");
   });
 
-  await test.step("the panel of a capital keeps the button in the window", async () => {
+  await test.step("the panel of a large city keeps the button in the window", async () => {
     for (const [width, height] of [[1440, 860], [1600, 900], [1280, 720]]) {
       await a.setViewportSize({ width, height });
       await a.keyboard.press("Escape");
-      const capital = await pick(a, "capital");
-      await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), capital.id);
+      const city = await pick(a, "city");
+      await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), city.id);
       const button = a.getByRole("button", { name: "창설", exact: true });
       const inside = await button.evaluate((b) => {
         const box = b.getBoundingClientRect();
@@ -171,7 +171,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
       expect(inside, `${width}×${height}`).toBe(true);
     }
     await a.setViewportSize({ width: 1440, height: 860 });
-    await shot(a, "2-capital");
+    await shot(a, "2-city");
   });
 
   await test.step("what is ready is told once, together, and leads there", async () => {

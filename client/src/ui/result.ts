@@ -3,7 +3,7 @@
 // the others play on.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import { gatherings, verdict as verdictOf } from "../outcome";
+import { fallText, gatherings, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
@@ -71,7 +71,7 @@ export class ResultCard {
       : standing === 0 ? S.end.nobody
       : standing === 1 && result.winner ? S.end.last(name(result.winner))
       : result.winner ? S.end.time : S.end.timeDraw;
-    if (!result && out) el("p", "why", this.body, S.end.fell(name(out.factionId), S.end.defeat[out.cause]));
+    if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);

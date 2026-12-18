@@ -5,7 +5,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
-import { join, settled } from "./army-match";
+import { join, largestFactory, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8102", viewport: { width: 1440, height: 860 } });
 test.setTimeout(120_000);
@@ -23,11 +23,8 @@ async function attack(page: Page) {
     await expect(page.locator(".queue .edit")).toHaveCount(0);
     // The bar of the corps has made the map smaller by now.
     await page.waitForFunction(() => window.sandtable.drawn);
-    const at = await page.evaluate(() => {
-      const g = window.sandtable;
-      const { static: st, factionId } = g.store;
-      return g.screenOf(st!.factions[2 - factionId].capital)!;
-    });
+    const target = await largestFactory(page, await page.evaluate(() => 3 - window.sandtable.store.factionId));
+    const at = await page.evaluate((id) => window.sandtable.screenOf(id)!, target);
     await page.mouse.click(at.x, at.y);
     await page.locator(".attack").click();
   }
@@ -195,7 +192,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await b.getByRole("button", { name: "항복합니다" }).click();
     for (const page of both) await ended(page);
     expect((await result(a)).winner).toBe(1);
-    expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
+    expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toMatchObject([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
     await expect(a.locator(".confirm")).toBeHidden();
     await expect(a.locator(".result h2")).toHaveText("승리");
     await expect(b.locator(".result h2")).toHaveText("패배");

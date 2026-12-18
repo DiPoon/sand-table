@@ -13,6 +13,7 @@ import {
 import { Ending, MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
+import { fallText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
@@ -366,7 +367,8 @@ export class Game {
     if (!told || told === status.defeats || status.phase !== MatchPhase.RUNNING) return;
     for (const d of status.defeats) {
       if (d.factionId === factionId || told.some((t) => t.factionId === d.factionId)) continue;
-      this.toasts.show(S.end.fell(st?.faction(d.factionId)?.name ?? "?", S.end.defeat[d.cause]), "info", 7000);
+      const name = (id: number) => st?.faction(id)?.name || st?.faction(id)?.key || "?";
+      this.toasts.show(fallText(d, factionId, name), "info", 10_000);
     }
   }
 

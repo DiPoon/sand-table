@@ -46,7 +46,7 @@ export async function startMatch(page: Page) {
   await expect(other.locator(".speed.active")).toHaveText("5");
 
   // The 2nd Army starts near Lewothsiark. Taking the three undefended
-  // neighbours to its south cuts its last links to the enemy capital.
+  // neighbours to its south cuts its last links to the rest of the enemy land.
   await page.locator('.army[data-army="2"]').click();
   const cells = await page.evaluate(() => {
     const st = window.sandtable.store.static!;
@@ -140,4 +140,13 @@ export async function shot(page: Page, name: string) {
 export async function redrawn(page: Page) {
   const n = await page.evaluate(() => window.sandtable.drawings);
   await page.waitForFunction((n) => window.sandtable.drawn || window.sandtable.drawings >= n + 2, n);
+}
+
+/** The province with the largest factory of a faction (an ID, from 1). */
+export function largestFactory(page: Page, faction: number): Promise<number> {
+  return page.evaluate((faction) => {
+    const { provinces } = window.sandtable.store;
+    const own = provinces.flatMap((p, id) => (p.controller === faction ? [id] : []));
+    return own.reduce((a, b) => (provinces[b].factory > provinces[a].factory ? b : a));
+  }, faction);
 }

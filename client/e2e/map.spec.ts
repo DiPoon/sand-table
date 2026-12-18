@@ -1,5 +1,6 @@
 // The generated map, on its own server (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
+import { largestFactory } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the generated map on its own server");
 test.use({ baseURL: "http://127.0.0.1:8092" });
@@ -87,36 +88,32 @@ test("map modes switch and a province shows its facilities", async ({ page, requ
     // The cursor is still on it: the hover must not darken the chosen mode's button.
     await expect(button).not.toHaveCSS("background-color", "rgb(54, 65, 77)");
   }
-  // Zoom in on this faction's capital and click a spot in its cell that no
+  // Zoom in on this faction's largest city and click a spot in its cell that no
   // counter covers: a click on a counter would select the division instead.
-  const capital = await page.evaluate(() => {
-    const g = (window as any).sandtable;
-    return g.store.static.faction(g.store.factionId).capital as number;
-  });
-  const c = await page.evaluate((p) => (window as any).sandtable.screenOf(p), capital);
+  const city = await largestFactory(page, await page.evaluate(() => (window as any).sandtable.store.factionId));
+  const c = await page.evaluate((p) => (window as any).sandtable.screenOf(p), city);
   await page.mouse.move(c.x, c.y);
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -300);
   await viewDrawn(page);
-  const at = await page.evaluate((cap) => {
+  const at = await page.evaluate((id) => {
     const g = (window as any).sandtable;
-    const s = g.screenOf(cap);
-    const cell = g.geometry.spacing[cap] * g.cam.scale;
+    const s = g.screenOf(id);
+    const cell = g.geometry.spacing[id] * g.cam.scale;
     for (let r = 0.1; r <= 0.45; r += 0.05) {
       for (let k = 0; k < 16; k++) {
         const p = { x: s.x + Math.cos((k * Math.PI) / 8) * r * cell, y: s.y + Math.sin((k * Math.PI) / 8) * r * cell };
         const hit = g.probe(p.x, p.y);
-        if (hit.province === cap && !hit.hit) return p;
+        if (hit.province === id && !hit.hit) return p;
       }
     }
     return null;
-  }, capital);
+  }, city);
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
   await expect(page.locator(".panel")).toContainText("보급 허브");
   await expect(page.locator(".panel")).toContainText("생산 시설");
   await expect(page.locator(".panel")).toContainText("1,500 / 6,000");
-  await expect(page.locator(".panel")).not.toContainText("승점"); // they decide nothing
-  await expect(page.locator(".panel")).toContainText("의 수도");
+  await expect(page.locator(".panel")).not.toContainText(/승점|수도/); // there are none
 });
 
 test("an unnamed sea cell is called by its terrain, not an internal key", async ({ page, request }) => {
@@ -157,23 +154,22 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
     const g = (window as any).sandtable;
     const r = g.renderer;
     const st = g.store.static;
-    // Zoom on the middle until a typical cell is 90 px: names and VP numbers show.
+    // Zoom on the middle until a typical cell is 90 px: names and hubs show.
     g.cam.zoomAt({ x: r.width / 2, y: r.height / 2 }, 90 / (r.typical * g.cam.scale));
-    // Count, over one frame, the labels measured and the VP squares drawn.
+    // Count, over one frame, the labels (each has a halo) and the hubs drawn.
     const proto = CanvasRenderingContext2D.prototype;
-    const measure = proto.measureText;
-    const rect = proto.rect;
+    const { strokeText, closePath } = proto;
     const lineTo = Path2D.prototype.lineTo;
     let labels = 0;
-    let squares = 0;
+    let diamonds = 0;
     let lines = 0; // borders, rivers and railways, and the edges of cells
-    proto.measureText = function (t: string) {
+    proto.strokeText = function (t: string, x: number, y: number) {
       labels++;
-      return measure.call(this, t);
+      return strokeText.call(this, t, x, y);
     };
-    proto.rect = function (...a: [number, number, number, number]) {
-      squares++;
-      return rect.apply(this, a);
+    proto.closePath = function () {
+      diamonds++;
+      return closePath.call(this);
     };
     Path2D.prototype.lineTo = function (x: number, y: number) {
       lines++;
@@ -182,15 +178,14 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
     try {
       r.draw(g.store, g.cam, g.hl, performance.now());
     } finally {
-      proto.measureText = measure;
-      proto.rect = rect;
+      Object.assign(proto, { strokeText, closePath });
       Path2D.prototype.lineTo = lineTo;
     }
     // Provinces whose site is within two cells of the screen, generously.
     let land = 0;
     let near = 0;
-    let vp = 0;
-    let vpNear = 0;
+    let hubs = 0;
+    let hubsNear = 0;
     st.provinces.forEach((p: any, i: number) => {
       const cell = g.geometry.spacing[i] * g.cam.scale;
       const s = g.cam.toScreen(g.geometry.sites[i]);
@@ -200,20 +195,21 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
         land++;
         if (close) near++;
       }
-      if (p.vp > 0 && !st.capitalOf(i)) {
-        vp++;
-        if (close) vpNear++;
+      if (g.store.provinces[i].hub > 0) {
+        hubs++;
+        if (close) hubsNear++;
       }
     });
-    return { cell: r.typical * g.cam.scale, labels, squares, land, near, vp, vpNear, lines, borders: g.geometry.borders.length };
+    return { cell: r.typical * g.cam.scale, labels, diamonds, land, near, hubs, hubsNear, lines, borders: g.geometry.borders.length };
   });
   expect(n.cell).toBeGreaterThanOrEqual(70);
   // The test means something only if most of the map is off screen.
   expect(n.near).toBeLessThan(n.land / 4);
-  expect(n.vpNear).toBeLessThan(n.vp);
+  expect(n.hubsNear).toBeLessThan(n.hubs);
   expect(n.labels).toBeGreaterThan(0);
   expect(n.labels).toBeLessThanOrEqual(n.near + 10); // + the few named waters nearby
-  expect(n.squares).toBeLessThanOrEqual(n.vpNear);
+  expect(n.diamonds).toBeGreaterThan(0);
+  expect(n.diamonds).toBeLessThanOrEqual(n.hubsNear);
   // Nor are the lines off screen built: the map's borders alone are more.
   expect(n.lines).toBeLessThan(n.borders);
 });
@@ -377,70 +373,49 @@ test("rivers show along the front", async ({ page, request }) => {
   expect(r.smallFar).toBeLessThan(0.2);
 });
 
-test("victory points read on the map", async ({ page, request }) => {
+test("the largest cities are named at every zoom, and nothing is numbered", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
-  await page.getByLabel("이름").fill("scorer");
+  await page.getByLabel("이름").fill("reader");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
   await page.getByRole("button", { name: "참가하기" }).click();
-  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
-  for (const capital of [false, true]) {
-    const r = await page.evaluate((capital) => {
-      const g = (window as any).sandtable;
-      const st = g.store.static;
-      const cam = g.cam;
-      const ren = g.renderer;
-      const i = st.provinces.findIndex((p: any, k: number) => p.vp > 0 && !!st.capitalOf(k) === capital);
-      cam.zoomAt({ x: ren.width / 2, y: ren.height / 2 }, 72 / (g.geometry.spacing[i] * cam.scale));
-      const at = cam.toScreen(g.geometry.sites[i]);
-      cam.x += (at.x - ren.width / 2) / cam.scale;
-      cam.y += (at.y - ren.height / 2) / cam.scale;
-      const site = cam.toScreen(g.geometry.sites[i]);
-      // The VP number by the province's marker, as drawn in one frame.
-      const want = String(st.provinces[i].vp);
-      const proto = CanvasRenderingContext2D.prototype;
-      const { fillText, strokeText } = proto;
-      const calls: { kind: string; x: number; y: number; size: number }[] = [];
-      const spy = (kind: string, real: typeof fillText) =>
-        function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
-          if (t === want && Math.abs(x - site.x) < 40 && Math.abs(y - site.y) < 60) {
-            calls.push({ kind, x, y, size: Number(/(\d+)px/.exec(this.font)![1]) });
-          }
-          return real.call(this, t, x, y);
-        };
-      proto.fillText = spy("fill", fillText);
-      proto.strokeText = spy("stroke", strokeText);
-      try {
-        ren.draw(g.store, cam, g.hl, performance.now());
-      } finally {
-        proto.fillText = fillText;
-        proto.strokeText = strokeText;
-      }
-      return calls;
-    }, capital);
-    const fill = r.findIndex((c) => c.kind === "fill");
-    expect(fill, capital ? "a capital" : "a state capital").toBeGreaterThan(0);
-    expect(r[fill].size).toBeGreaterThanOrEqual(10);
-    // With its halo drawn first, at the same place.
-    expect(r[fill - 1]).toMatchObject({ kind: "stroke", x: r[fill].x, y: r[fill].y });
-  }
-  // They have no part in the economy, whose map has numbers of its own: it leaves them out.
-  const drawn = await page.evaluate(() => {
+  await page.waitForFunction(() => (window as any).sandtable?.store.joined);
+  await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
+  const largest = [await largestFactory(page, 1), await largestFactory(page, 2)];
+  /** The names of provinces and the numbers drawn in one frame, with the zoom multiplied about a province. */
+  const read = (about: number, factor: number) => page.evaluate(([about, factor]) => {
     const g = (window as any).sandtable;
+    g.cam.zoomAt(g.screenOf(about), factor);
     const proto = CanvasRenderingContext2D.prototype;
     const { fillText } = proto;
-    const count = (mode: string) => {
-      const texts: string[] = [];
-      proto.fillText = function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
-        texts.push(t);
-        fillText.call(this, t, x, y);
-      };
-      g.renderer.draw(g.store, g.cam, { ...g.hl, mode }, performance.now());
-      proto.fillText = fillText;
-      return texts.filter((t) => t === "30").length; // the points of a capital
+    const texts: string[] = [];
+    proto.fillText = function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
+      texts.push(t);
+      fillText.call(this, t, x, y);
     };
-    return { political: count("political"), economy: count("economy") };
-  });
-  expect(drawn.political).toBeGreaterThan(0);
-  expect(drawn.economy).toBe(0);
+    try {
+      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+    }
+    const provinces = g.store.static.provinces as { name: string }[];
+    const ids = new Map(provinces.map((p, id) => [p.name, id]));
+    return { named: texts.flatMap((t) => ids.get(t) ?? []), numbers: texts.filter((t) => /^\d+$/.test(t)) };
+  }, [about, factor]);
+  const levels = await page.evaluate(() => (window as any).sandtable.store.provinces.map((p: any) => p.factory) as number[]);
+
+  const whole = await read(largest[0], 1);
+  expect(whole.named).toEqual(expect.arrayContaining(largest));
+  expect(whole.named.length).toBeGreaterThan(4);
+  expect(whole.named.length).toBeLessThanOrEqual(12);
+  expect(whole.named.every((id) => levels[id] > 1)).toBe(true); // a few large ones, not the towns
+  expect(whole.numbers).toEqual([]);
+  await viewDrawn(page);
+  await page.screenshot({ path: "test-results/screens/map-cities.png" });
+  // The name does not go on the way in, where the cells are still too small for theirs.
+  for (const factor of [1.5, 1.5, 1.5, 1.5]) {
+    const closer = await read(largest[0], factor);
+    expect(closer.named).toContain(largest[0]);
+    expect(closer.numbers).toEqual([]);
+  }
 });

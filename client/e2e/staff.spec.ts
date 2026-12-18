@@ -6,7 +6,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance } from "../src/gen/sandtable/v1/staff_pb";
-import { advance, clickCell, join, pause, resume, settled } from "./army-match";
+import { advance, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8106", viewport: { width: 1280, height: 760 } });
 
@@ -43,11 +43,6 @@ const own = (page: Page) => page.evaluate(() => {
     fighting: own.filter((d) => s.attacks(d)).map((d) => ({ id: d.id, at: d.province })),
   };
 });
-
-const capital = (page: Page, mine: boolean) => page.evaluate((mine) => {
-  const { static: st, factionId } = window.sandtable.store;
-  return st!.factions.find((f) => (f.id === factionId) === mine)!.capital;
-}, mine);
 
 /** Waits until something is true of the page, with the match running. */
 async function until(page: Page, what: string, cond: () => boolean) {
@@ -112,7 +107,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
       await a.keyboard.press(n);
       await a.keyboard.press("s");
     }
-    const [theirs, mine] = [await capital(a, false), await capital(b.page, false)];
+    const [theirs, mine] = [await largestFactory(a, 2), await largestFactory(a, 1)];
     await a.keyboard.press("1");
     await a.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
     await a.keyboard.press("r");

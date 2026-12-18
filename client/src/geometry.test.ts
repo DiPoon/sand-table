@@ -10,6 +10,7 @@ import {
   movementRoute,
   networkWeights,
   progressRatio,
+  shownCities,
   shownCounters,
   battleRows,
   zoneHues,
@@ -395,6 +396,27 @@ describe("networkWeights", () => {
     // Zoomed in: full width, sleepers.
     expect(networkWeights(60)).toMatchObject({ zoom: 1, sleepers: true });
     expect(networkWeights(200).river).toBe(3);
+  });
+});
+
+describe("shownCities", () => {
+  const city = (id: number, level: number, x: number, y = 0) => ({ id, level, x, y, w: 40, h: 16 });
+  const ids = (cities: ReturnType<typeof city>[], most = 99) => shownCities(cities, most).map((c) => c.id);
+
+  it("names the largest factories first, as many as asked", () => {
+    expect(ids([city(1, 2, 0), city(2, 10, 100), city(3, 7, 200)], 2)).toEqual([2, 3]);
+  });
+
+  it("leaves out a name that would run into a larger city's, not one it would run into itself", () => {
+    expect(ids([city(1, 5, 0), city(2, 9, 30)])).toEqual([2]);
+    expect(ids([city(1, 5, 0), city(2, 9, 30), city(3, 2, 0, 20)])).toEqual([2, 3]);
+    expect(ids([city(1, 5, 0), city(2, 9, 41)])).toEqual([2, 1]);
+  });
+
+  it("does not depend on where the map is", () => {
+    const cities = [city(1, 5, 0), city(2, 5, 30), city(3, 8, 65)];
+    const moved = cities.map((c) => ({ ...c, x: c.x - 900, y: c.y + 70 }));
+    expect(ids(moved)).toEqual(ids(cities));
   });
 });
 

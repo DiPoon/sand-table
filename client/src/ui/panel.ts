@@ -264,8 +264,6 @@ export class InfoPanel {
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
     if (view) this.facilities(store, t, id);
-    const capital = st.capitalOf(id);
-    if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
