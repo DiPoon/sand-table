@@ -136,7 +136,7 @@ Command ─▶ 세션(디코드) ─▶ 방 inbox ─▶ Validate(현재 상태�
 
 - 틱 1회 소요 시간(`step/…`): 샘플 맵, 생성 맵, 그리고 코드로 생성한 격자(프로빈스 1천 / 1만)에서 각각. `crates/sim/benches/step.rs`, `crates/data/benches/scenario.rs`
 - 칸 목록의 이동 하나를 검증하는 시간(`validate/march`, 상한 128칸). `crates/sim/benches/step.rs`. 작전의 계산은 서버에 없으므로 참모의 시간을 따로 잰다([operations.md §10](operations.md#10-시간과-크기)).
-- `step/mass-recovery-1k`는 사단 300개가 모두 병력의 절반을 잃은 틱이다(받을 곳이 가장 많은 경제 단계). `step/mass-works-1k`는 거기에 진영마다 일 200개를 더한 것이다. 분배 계산만 재는 것은 `crates/sim/benches/allocation.rs`다.
+- `step/mass-recovery-1k`는 사단 300개가 모두 병력의 절반을 잃은 틱이다(받는 사단이 가장 많은 경제 단계). `step/mass-works-1k`는 거기에 진영마다 일 200개를, `step/mass-sends-1k`는 진영마다 보내기를 한도(500)까지 더한 것이다.
 - 해시, 스냅샷 인코딩, 뷰의 델타(`hash`, `snapshot`, `delta`): 틱 밖에서 드는 비용. `crates/sim/benches/step.rs`, `crates/view/benches/view.rs`
 - 실행: `make bench`(criterion). Go 서버와 나란히 잰 표는 [rust-guide.md §5](rust-guide.md#5-벤치-go와-러스트)
 - 런타임: 방 루프가 틱마다 `Step` / 동기화 / 전체 소요 시간을 재서 주기적으로 요약 로그를 남긴다 (시간 측정은 코어 밖에서만 한다)

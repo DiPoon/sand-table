@@ -155,10 +155,12 @@ describe("the store takes every field of", () => {
   });
 
   it("a delta, with its provinces, divisions and removals", () => {
-    const first = filled(DeltaSchema).tick as bigint;
+    const { tick: first, finishedSends } = filled(DeltaSchema) as unknown as Delta;
+    // What ends has to be on the way before.
+    const sends = finishedSends.flatMap((id) => [{ id }, { id: id + 1 }]);
     const take = (m: Delta) => {
       const store = new Store();
-      store.snapshot(create(SnapshotSchema, { tick: first - 1n }));
+      store.snapshot(create(SnapshotSchema, { tick: first - 1n, sends }));
       store.delta(m);
       return store;
     };
@@ -197,9 +199,9 @@ describe("the check of the fields", () => {
       "Snapshot.divisions[0].path[1]",
       "Snapshot.divisions[1].path[0]",
       "Snapshot.divisions[1].path[1]",
-      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved"].map((f) => `Snapshot.sends[${i}].${f}`)),
       "Snapshot.scores[0]",
       "Snapshot.scores[1]",
+      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved"].map((f) => `Snapshot.sends[${i}].${f}`)),
     ]);
   });
 

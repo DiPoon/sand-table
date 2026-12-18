@@ -24,7 +24,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 살아 있는 연결이 있으면 `session_token`이 일치할 때만 교체한다 (기존 연결은 끊는다). 아니면 `FACTION_TAKEN`. 교체한 연결은 기존 연결의 접속 순서를 이어받으므로 호스트는 그대로 호스트다.
 - 계정·인증은 없다. 토큰은 서버 메모리에만 있어서 서버를 재시작하면 모든 슬롯이 다시 빈다.
 
-재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단의 이동과 정지, 항복만 빠지고 군단의 편성과 군단장, 건설과 창설, 받는 차례의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 작전과 사단의 길은 서버가 모르므로 이 목록에 없고, 화면이 브라우저에 저장한 참모의 기억에서 이어진다([operations.md §8](operations.md#8-화면과-저장)).
+재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단의 이동과 정지, 보내기, 항복이 빠지고 군단의 편성과 군단장, 건설과 창설과 철거의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 보내기는 참모가 새 뷰에서 다시 정하므로 알리지 않는다. 작전과 사단의 길은 서버가 모르므로 이 목록에 없고, 화면이 브라우저에 저장한 참모의 기억에서 이어진다([operations.md §8](operations.md#8-화면과-저장)).
 
 방이 `LOBBY` 단계면 접속한 사람들이 진영을 잡고 기다리다가 호스트가 `StartMatch`를 보내면 시작한다. `RUNNING` 단계의 방에도 같은 흐름으로 빈 진영에 들어갈 수 있다 (중간 참여). 서버만 시뮬레이션하므로 중간 참여에 필요한 것은 `Snapshot` 한 번뿐이다.
 
@@ -46,10 +46,10 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 언제 |
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 참모가 쓰는 예약 한도 `max_queued`, 제한 시간 `time_limit`(틱, 0은 없음), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `scores[]` | `Welcome` 직후 1회. `faction`은 늘 있다. `scores`는 진영마다의 지금 실제 집결량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
-| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`과 `scores`는 바뀐 틱에만 있다 |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]` | `Welcome` 직후 1회. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다의 지금 돌고 있는 생산량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
+| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
