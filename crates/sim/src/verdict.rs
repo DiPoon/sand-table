@@ -28,8 +28,8 @@ pub enum DefeatCause {
 pub struct Defeat {
     /// 진 까닭.
     pub cause: DefeatCause,
-    /// 남은 땅을 넘겨받은 진영. 넘겨받을 진영이 없어 주인 없는 땅이 됐거나 남은 땅이 없었으면
-    /// `None`이다.
+    /// 남은 땅을 넘겨받은 진영. 처음의 땅을 빼앗은 진영이 없어 주인 없는 땅이 됐거나 남은 땅이
+    /// 없었으면 `None`이다.
     pub heir: Option<FactionId>,
     /// 넘어가거나 주인 없이 남은 칸의 수.
     pub left: u32,
@@ -206,28 +206,41 @@ pub(crate) fn hand_over(world: &World, state: &mut State, fallen: &[FactionId]) 
     }
 }
 
-/// 진 진영마다 남은 땅을 받을 진영: 그 진영이 처음 가졌던 생산 시설을, 처음의 레벨로 쳐서 지금 가장
-/// 많이 쥔 남은 진영. 하나로 가려지지 않으면(아무도 빼앗지 않았거나 동률) `None`이고, 땅은 주인 없이
-/// 남는다. 번호로 가르면 번호가 작은 진영이 늘 유리해진다.
+/// 진 진영마다 남은 땅을 받을 진영. 남은 진영 가운데 다음 차례로 가린다.
 ///
-/// 통제권과 처음의 시설만 본다. 모두에게 보이는 것이라, 누가 받는지에서 새는 정보가 없다.
+/// 1. 진 진영이 처음 가졌던 생산 시설을, 처음의 레벨로 쳐서 지금 가장 많이 쥔 쪽.
+/// 2. 같으면 진 진영이 처음 가졌던 칸을 지금 더 많이 쥔 쪽.
+/// 3. 그래도 같으면 그 진영들을 번호 순으로 세워 틱마다 돌아가며 고른다. 늘 앞의 것을 고르면 번호가
+///    작은 진영이 유리해진다.
+///
+/// 처음의 땅을 한 칸이라도 쥔 진영이 없으면 `None`이고, 땅은 주인 없이 남는다.
+///
+/// 통제권, 처음의 시설, 틱만 본다. 모두에게 보이는 것이라, 누가 받는지에서 새는 정보가 없다.
 fn heirs(
     world: &World,
     state: &State,
     fallen: &[FactionId],
 ) -> Vec<(FactionId, Option<FactionId>)> {
     let heir = |faction: FactionId| {
-        let mut held = vec![0; world.factions.len()];
+        // 진영마다 (처음 시설의 레벨의 합, 칸의 수).
+        let mut held = vec![(0_i64, 0_u32); world.factions.len()];
         let initial = world.provinces.iter().zip(&world.initial_control);
         for ((province, owner), current) in initial.zip(&state.provinces) {
             if let Some(holder) = current.controller.filter(|_| *owner == Some(faction)) {
-                held[holder.index()] += i64::from(province.factory);
+                let (levels, cells) = &mut held[holder.index()];
+                *levels += i64::from(province.factory);
+                *cells += 1;
             }
         }
         let most = state.standing().map(|f| held[f.index()]).max();
-        let most = most.filter(|&levels| levels > 0)?;
-        let mut holders = state.standing().filter(|f| held[f.index()] == most);
-        holders.next().filter(|_| holders.next().is_none())
+        let most = most.filter(|&(_, cells)| cells > 0)?;
+        let tied: Vec<FactionId> = state
+            .standing()
+            .filter(|f| held[f.index()] == most)
+            .collect();
+        let count = u64::try_from(tied.len()).expect("진영은 200개까지");
+        let turn = usize::try_from(state.tick % count).expect("나머지는 진영의 수보다 작다");
+        Some(tied[turn])
     };
     fallen.iter().map(|&f| (f, heir(f))).collect()
 }

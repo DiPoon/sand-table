@@ -1493,16 +1493,22 @@ export class Renderer {
     const cell = this.typical * cam.scale;
     const size = Math.round(Math.min(16, Math.max(12, cell / 8)));
     const font = `700 ${size}px system-ui, "Malgun Gothic", sans-serif`;
+    // The zoom out goes to a quarter of the whole map.
+    const closer = cam.scale / (4 * cam.minScale);
     const cities = store.provinces.flatMap((view, id): CityName[] => {
       const name = st.provinces[id].name;
       if (view.factory <= 0 || !name) return [];
       const s = cam.toScreen(geo.sites[id]);
-      const y = s.y - Math.max(size, geo.spacing[id] * cam.scale * 0.3);
-      return [{ id, level: view.factory, x: s.x, y, w: this.widthOf(name, font) + 8, h: size + 4 }];
+      const off = Math.max(size, geo.spacing[id] * cam.scale * 0.3);
+      const [w, h] = [this.widthOf(name, font) + 8, size + 4];
+      // With the whole map in a corner of the screen, the great cities stand within a name of each
+      // other: they go around each other rather than leave the room to small ones.
+      const others = closer < 0.9 ? [{ x: s.x, y: s.y + off }, { x: s.x + w / 2, y: s.y }, { x: s.x - w / 2, y: s.y }] : [];
+      return [{ id, level: view.factory, x: s.x, y: s.y - off, w, h, others }];
     });
-    // As many to a screen at every zoom: the zoom out goes to a quarter of the whole map.
-    const closer = cam.scale / (4 * cam.minScale);
-    return { font, shown: shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2), CITY_GAP) };
+    // As many to a screen at every zoom, and fewer on a map smaller than the screen.
+    const most = Math.ceil(CITIES * Math.max(0.5, closer, closer ** 2));
+    return { font, shown: shownCities(cities, most, CITY_GAP * Math.min(1, closer ** 2)) };
   }
 
   private drawCities({ shown, font }: { shown: readonly CityName[]; font: string }) {

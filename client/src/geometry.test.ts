@@ -414,6 +414,12 @@ describe("shownCities", () => {
     expect(shownCities([city(1, 5, 0), city(2, 9, 41)], 99, 2).map((c) => c.id)).toEqual([2]);
   });
 
+  it("lets a large city try its other places before a smaller one has its turn", () => {
+    const second = { ...city(2, 9, 10), others: [{ x: 10, y: 8 }, { x: 10, y: 20 }] };
+    const shown = shownCities([city(1, 10, 0), second, city(3, 3, 10, 22)], 99);
+    expect(shown.map(({ id, x, y }) => [id, x, y])).toEqual([[1, 0, 0], [2, 10, 20]]);
+  });
+
   it("does not depend on where the map is", () => {
     const cities = [city(1, 5, 0), city(2, 5, 30), city(3, 8, 65)];
     const moved = cities.map((c) => ({ ...c, x: c.x - 900, y: c.y + 70 }));

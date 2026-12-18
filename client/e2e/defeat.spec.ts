@@ -63,6 +63,22 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(names).toContain(city);
     expect(names.length).toBeLessThanOrEqual(12);
     await shot(page, "1-cities");
+    // As far out as it goes, the great cities keep their names and the small ones lose theirs.
+    const back = await page.evaluate(() => {
+      const { cam } = window.sandtable;
+      const before = { x: cam.x, y: cam.y, scale: cam.scale };
+      cam.zoomAt({ x: 640, y: 320 }, 0.01);
+      return before;
+    });
+    const far = await written(page);
+    for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(far.names).toContain(city);
+    const least = await page.evaluate((names) => {
+      const { static: st, provinces } = window.sandtable.store;
+      return Math.min(...names.map((name) => provinces[st!.provinces.findIndex((p) => p.name === name)].factory));
+    }, far.names);
+    expect(least).toBeGreaterThanOrEqual(7);
+    await page.screenshot({ path: "test-results/screens/defeat-1-far.png" });
+    await page.evaluate((view) => Object.assign(window.sandtable.cam, view), back);
   });
 
   await test.step("every corps destroys Poland", async () => {

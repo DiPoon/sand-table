@@ -330,6 +330,8 @@ export interface CityName {
   y: number;
   w: number;
   h: number;
+  /** Other middles it can have, where the first is taken. */
+  others?: readonly Point[];
 }
 
 /**
@@ -337,20 +339,24 @@ export interface CityName {
  * out where it would come within `gap` pixels of one of a larger city, and no
  * more than `most` are kept, so that they spread over the map. Given the cities
  * of the whole map, the answer depends on the zoom alone, so that names do not
- * come and go while the map is dragged.
+ * come and go while the map is dragged. A city whose place is taken tries its
+ * others before a smaller one gets its turn.
  */
 export function shownCities(cities: readonly CityName[], most: number, gap = 0): CityName[] {
   const shown: CityName[] = [];
   for (const city of [...cities].sort((a, b) => b.level - a.level || a.id - b.id)) {
     if (shown.length >= most) break;
-    const around = { x: city.x, y: city.y, w: city.w + 2 * gap, h: city.h + 2 * gap };
-    if (!shown.some((other) => overlap(around, other))) shown.push(city);
+    const free = [city, ...(city.others ?? [])].find(({ x, y }) => {
+      const around = { x, y, w: city.w + 2 * gap, h: city.h + 2 * gap };
+      return !shown.some((other) => overlap(around, other));
+    });
+    if (free) shown.push({ ...city, x: free.x, y: free.y });
   }
   return shown;
 }
 
 /** Whether two boxes, given by their middles and sizes, share any of the screen. */
-export function overlap(a: Omit<CityName, "id" | "level">, b: Omit<CityName, "id" | "level">): boolean {
+export function overlap(a: Pick<CityName, "x" | "y" | "w" | "h">, b: Pick<CityName, "x" | "y" | "w" | "h">): boolean {
   return Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
 }
 

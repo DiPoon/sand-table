@@ -663,6 +663,10 @@ async fn refusals_before_joining() {
     let cases = [
         (hello(4, "m"), pb::ErrorCode::UnsupportedVersion),
         (hello(5, "m"), pb::ErrorCode::UnsupportedVersion),
+        (
+            hello(proto::PROTOCOL_VERSION - 1, "m"),
+            pb::ErrorCode::UnsupportedVersion,
+        ),
         (hello(99, "m"), pb::ErrorCode::UnsupportedVersion),
         (
             hello(proto::PROTOCOL_VERSION, "nope"),

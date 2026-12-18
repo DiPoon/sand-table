@@ -504,12 +504,14 @@ fn a_nation_without_factories_at_the_start_does_not_surrender() {
     take(&mut game, &[]);
     let defeat = game.state.factions[0].defeat.unwrap();
     assert_eq!(defeat.cause, DefeatCause::Destroyed);
-    assert_eq!((defeat.heir, defeat.left), (None, 1));
-    assert_eq!(game.state.controller(p(0)), None, "받을 나라가 없다");
+    // 처음의 시설이 없으니 처음의 칸을 쥔 나라가 받는다.
+    assert_eq!((defeat.heir, defeat.left), (Some(side(1)), 1));
+    assert_eq!(game.state.controller(p(0)), Some(side(1)));
 }
 
-/// 받는 나라는 진 나라의 처음 시설을, 처음의 레벨로 쳐서 가장 많이 쥔 나라다. 땅의 넓이도, 그 뒤에
-/// 올린 레벨도, 자기가 처음부터 가진 시설도 보지 않는다. 번호로 가르지 않는다.
+/// 받는 나라는 진 나라의 처음 시설을, 처음의 레벨로 쳐서 가장 많이 쥔 나라다. 그 뒤에 올린 레벨도,
+/// 자기가 처음부터 가진 시설도 보지 않는다. 같으면 진 나라의 처음 칸을 더 많이 쥔 쪽이고, 그것도 같으면
+/// 틱마다 돌아가며 고른다.
 #[test]
 fn the_land_goes_to_who_holds_most_of_the_first_factories() {
     let heir = |cells: &[(usize, usize)], change: fn(&mut State)| {
@@ -534,9 +536,15 @@ fn the_land_goes_to_who_holds_most_of_the_first_factories() {
     // 자기 시설의 크기는 상관없다.
     let rich = |s: &mut State| s.provinces[8].factory = 10;
     assert_eq!(heir(&[(2, 1), (3, 2)], rich), Some(1));
-    // 5 대 3 + 2: 하나로 가려지지 않으면 주인 없는 땅이 된다.
-    assert_eq!(heir(&[(1, 1), (2, 2), (3, 2)], |_| ()), None);
-    assert_eq!(heir(&[(1, 2), (2, 1), (3, 1)], |_| ()), None);
+    // 5 대 3 + 2로 시설이 같으면, 칸을 더 많이 쥔 쪽이다.
+    assert_eq!(heir(&[(1, 1), (2, 2), (3, 2)], |_| ()), Some(2));
+    assert_eq!(heir(&[(1, 2), (2, 1), (3, 1)], |_| ()), Some(1));
+    // 칸까지 같으면 번호가 작은 쪽이 늘 받지 않는다. 같은 틱이면 늘 같다.
+    let even = [(1, 1), (0, 1), (2, 2), (3, 2)];
+    let at_tick = |s: &mut State| s.tick = 1;
+    assert_eq!(heir(&even, |_| ()), Some(2));
+    assert_eq!(heir(&even, at_tick), Some(1));
+    assert_eq!(heir(&even, at_tick), Some(1));
 }
 
 /// 그 순간 들어가 싸우던 칸은 그 사단의 나라가 갖는다. 두 나라가 함께 들어와 있으면 먼저 들어온
