@@ -65,6 +65,12 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
  */
 const REST_FROM_MS = 50;
 
+/**
+ * While the wheel turns, and this long after, a map that takes long to paint is stretched rather
+ * than painted anew at every notch. Then it is drawn sharp.
+ */
+const ZOOM_MS = 150;
+
 export class Game {
   readonly store = new Store();
   readonly cam = new Camera();
@@ -165,6 +171,10 @@ export class Game {
   private again = false;
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
+  /** The zoom of the last move of the camera by hand, until when it counts as turning, and the sharp drawing after it. */
+  private zoomed = 0;
+  private zooming = 0;
+  private settle: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
   constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
@@ -281,7 +291,11 @@ export class Game {
 
     this.cleanup.push(
       attachInput(this.canvas, this.cam, {
-        moved: () => this.requestDraw(),
+        moved: () => {
+          if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
+          this.zoomed = this.cam.scale;
+          this.requestDraw();
+        },
         hover: (p) => this.setHover(p),
         over: (x, y) => this.toasts.follow(x, y),
         click: (p, add) => this.click(p, add),
@@ -1128,6 +1142,12 @@ export class Game {
     }
     if (!add && !this.army) this.unlist();
     const hit = this.renderer.hit(p);
+    // From far the divisions that stand together are picked together.
+    if (hit && "stack" in hit && hit.own) {
+      const ids = hit.stack.filter((id) => this.store.division(id)?.own);
+      if (!add) this.selected.clear();
+      return this.toggle(ids);
+    }
     if (hit && "division" in hit && this.store.division(hit.division)?.own) {
       const id = hit.division;
       const keep = add && this.panel.lists(id);
@@ -1374,7 +1394,7 @@ export class Game {
     this.canvas.style.cursor = notice ? "pointer"
       : this.buildTool || (this.tool && this.army)
         ? "crosshair"
-        : own || (hit && "overflow" in hit)
+        : own || (hit && ("overflow" in hit || ("stack" in hit && hit.own)))
           ? "pointer"
           : this.selected.size > 0 && id >= 0
             ? "crosshair"
@@ -1414,7 +1434,7 @@ export class Game {
    * for {@link drawings} instead.
    */
   get drawn(): boolean {
-    return this.frame === 0 && this.resting === null && !this.again;
+    return this.frame === 0 && this.resting === null && !this.again && !this.settle;
   }
 
   /** How many drawings are over, for tests. */
@@ -1465,7 +1485,14 @@ export class Game {
 
   private draw() {
     const start = performance.now();
-    const animating = this.renderer.draw(this.store, this.cam, this.hl, start);
+    const hurry = start < this.zooming;
+    const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
+    if (hurry && !this.settle) {
+      this.settle = setTimeout(() => {
+        this.settle = null;
+        this.requestDraw();
+      }, this.zooming - start);
+    }
     // A drawing out of turn (on a resize) adds to the one whose message is still to come.
     if (!this.drawnAt) {
       this.drawnAt = start;
@@ -1487,6 +1514,7 @@ export class Game {
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);
     if (this.blink) clearTimeout(this.blink);
+    if (this.settle) clearTimeout(this.settle);
     if (this.telling) clearTimeout(this.telling);
     this.root.remove();
     const w = window as unknown as { sandtable?: unknown };
