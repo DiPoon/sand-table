@@ -613,6 +613,7 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
             Some((_, Ending::Front)) => pb::Ending::Front,
             Some((_, Ending::Unknown)) => pb::Ending::Unknown,
             Some((_, Ending::Destroy)) => pb::Ending::Destroy,
+            Some((_, Ending::Gathered)) => pb::Ending::Gathered,
         }),
     }
 }

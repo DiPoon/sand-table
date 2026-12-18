@@ -278,7 +278,8 @@ impl Desk {
                 if matches!(previous, Mission::Occupy(_))
                     && matches!(task,Task::Occupy(v) if v.is_empty())
                 {
-                    if at == 0 {
+                    // 집결하는 중이면 집결은 그대로 간다.
+                    if at == 0 && army.destination.is_none() {
                         armies[i].clear();
                     } else {
                         armies[i].remove_order(at);
@@ -307,6 +308,9 @@ impl Desk {
                 if !a.running {
                     a.running = !a.queue.is_empty();
                     a.wait = None;
+                    // 모으던 중이면 그만두고 하던 작전으로 돌아간다.
+                    a.destination = None;
+                    a.waypoints.clear();
                     a.redeploy = true;
                     a.sweep_lost = false;
                     a.ended = None;
@@ -316,9 +320,7 @@ impl Desk {
                 if army.queue.is_empty() || army.wait == Some(Wait::Failed) {
                     return Err(Refusal::NoObjective);
                 }
-                armies[i].running = false;
-                armies[i].wait = Some(Wait::Paused);
-                armies[i].redeploy = true;
+                armies[i].halt();
             }
             Order::Cancel { .. } => armies[i].clear(),
             Order::MoveArmy { destination, .. } => {
@@ -328,8 +330,7 @@ impl Desk {
                 if !map.passable(*destination) {
                     return Err(Refusal::NoPath);
                 }
-                armies[i].clear();
-                armies[i].destination = Some(*destination);
+                armies[i].rally(*destination);
             }
             Order::MoveArmyNext { destination, .. } => {
                 let Some(current) = army.destination else {
@@ -454,7 +455,10 @@ impl Desk {
                     d.post = None;
                 }
             } else if new.is_none_or(|a| !a.active())
-                || old.zip(new).is_none_or(|(a, b)| a.id != b.id)
+                || old.zip(new).is_none_or(|(a, b)| {
+                    // 모으던 것을 그만두고 작전으로 돌아간다.
+                    a.id != b.id || (a.destination.is_some() && b.destination.is_none())
+                })
             {
                 if d.retreating {
                     d.forget();

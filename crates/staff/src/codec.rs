@@ -3,8 +3,9 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 옛 형식 셋도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
+//! 옛 형식 넷도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
 //!
+//! - 집결이 작전을 지우던 형식([`BEFORE_RALLY`]): 뜻이 같다. 그대로 잇는다.
 //! - 전선이 접경 칸을 따라 이어진 구간만 맡던 형식([`BEFORE_LAND`]): 지금의 규칙으로 맡을 경계가 저장한
 //!   것과 똑같은 전선만 잇는다([`objectives::adopt_front`]). 자동 생산 목록은 그대로 잇는다.
 //! - 자동 생산 목록을 적기 전의 형식([`BEFORE_PRODUCTION`]): 전선은 위와 같이 보고, 목록은 모두 꺼 둔다.
@@ -33,7 +34,9 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
+/// 집결이 작전을 지우던 때의 형식. 읽기만 한다. 모양은 지금과 같고, 집결하는 조직에 작전이 없다.
+const BEFORE_RALLY: u32 = 5;
 /// 전선이 접경 칸을 따라 이어진 구간만 맡던 때의 형식. 읽기만 한다.
 const BEFORE_LAND: u32 = 4;
 /// 자동 생산 목록을 적기 전의 형식. 읽기만 한다. 목록은 처음 차례로, 모두 꺼 둔 채로 시작하고, 전선은
@@ -120,7 +123,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         .filter(|&f| f != faction)
         .collect();
     let form = match (format, &others[..]) {
-        (FORMAT, _) => Form::Now,
+        (FORMAT | BEFORE_RALLY, _) => Form::Now,
         (BEFORE_LAND | BEFORE_PRODUCTION, _) => Form::BeforeLand,
         (BEFORE_NATIONS, &[other]) => Form::BeforeNations { other: Some(other) },
         (BEFORE_NATIONS, _) => Form::BeforeNations { other: None },
@@ -427,6 +430,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
             Ending::Front => 0,
             Ending::Unknown => 1,
             Ending::Destroy => 2,
+            Ending::Gathered => 3,
         });
     }
 }
@@ -488,6 +492,7 @@ fn read_army(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Army
                     0 => Ending::Front,
                     1 => Ending::Unknown,
                     2 => Ending::Destroy,
+                    3 => Ending::Gathered,
                     _ => return Err(DecodeError::Invalid("end of an operation")),
                 },
             )),
@@ -1215,6 +1220,24 @@ mod tests {
             saved.desk.armies[0].queue[1].nations(),
             [FactionId::from_index(1)]
         );
+    }
+
+    /// 형식 5는 모양이 지금과 같다. 그때는 집결하는 조직에 작전이 없었을 뿐이다.
+    #[test]
+    fn a_plan_from_before_a_rally_kept_the_operations_is_read_as_it_is() {
+        let (map, mut desk) = desk(3);
+        desk.armies[0].rally(ProvinceId(1));
+        let mut other = Army::corps(ArmyId(2), "B".into());
+        other.finish_rally();
+        desk.armies.push(other);
+        let mut bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
+        assert_eq!(bytes[4..8], FORMAT.to_le_bytes());
+        for format in [FORMAT, BEFORE_RALLY] {
+            bytes.splice(4..8, format.to_le_bytes());
+            assert_eq!(load(&map, desk.faction, &bytes).unwrap().desk, desk);
+        }
+        assert_eq!(desk.armies[0].order_ids, [1, 2, 3]);
+        assert_eq!(desk.armies[1].ended, Some((0, Ending::Gathered)));
     }
 
     #[test]

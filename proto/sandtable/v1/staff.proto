@@ -243,12 +243,14 @@ message Mission {
   bool everyone = 6;
 }
 
-// Why an operation ended on its own.
+// Why an operation, or the march of the whole organization to one province, ended on its own.
 enum Ending {
   ENDING_UNSPECIFIED = 0;
   ENDING_FRONT = 1; // none of the borders of the front is left
   ENDING_UNKNOWN = 2; // saved under older rules of designation: what it would take now is not what it took
   ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
+  // All are at the destination. The operations it had are stopped and still in the queue.
+  ENDING_GATHERED = 4;
 }
 
 message Sector {
@@ -279,13 +281,13 @@ message ArmyPlan {
   uint64 last_order_id = 8; // never reset
   bool running = 9;
   Wait wait = 10;
-  optional uint32 destination = 11; // direct movement, including province 0
+  optional uint32 destination = 11; // direct movement, including province 0; the queue waits meanwhile
   repeated uint32 waypoints = 12; // provinces to go to, in turn, after the destination
   repeated Sector pins = 13; // manual preferences
   repeated Sector sectors = 14; // actual allocations
   bool sweep_lost = 15;
-  // The order that ended on its own last, and why. Cleared when the player gives this organization
-  // an operation.
+  // The order that ended on its own last, and why; for ENDING_GATHERED the last ID given so far.
+  // Cleared when the player gives this organization an operation or a destination.
   uint64 ended_order = 16;
   Ending ending = 17;
 }

@@ -460,7 +460,7 @@ fn rally_crosses_enemy_territory_and_includes_a_returning_corps() {
 }
 
 #[test]
-fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
+fn a_direct_move_over_a_mission_keeps_progress_on_the_same_edge() {
     let world = board(8, 1, &[0], &[]);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
@@ -494,7 +494,9 @@ fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
     assert_eq!(state.divisions[0].progress, progress * 2);
     assert_eq!(state.divisions[0].assignment, Assignment::Rally);
     assert_eq!(state.divisions[0].path.back(), Some(&p(6)));
-    assert!(state.armies[0].queue.is_empty());
+    // 작전과 예약은 멈춰 둘 뿐 남는다.
+    assert_eq!(state.armies[0].order_ids, [1, 2]);
+    assert!(!state.armies[0].running);
 }
 
 /// 신중한 군단은 최초 배치부터 마치고 출발한다. 공격적이면 모든 사단을 보낼 수 있다.

@@ -43,7 +43,7 @@ pub enum Wait {
     NoTargets,
 }
 
-/// 작전이 저절로 끝난 까닭. 화면이 알린다.
+/// 작전이나 집결이 저절로 끝난 까닭. 화면이 알린다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// 맡은 국경이 남지 않아 전선이 끝났다. 다른 땅의 국경으로 옮겨 가지 않는다.
@@ -54,6 +54,8 @@ pub enum Ending {
     /// 지정하는 규칙이 바뀌기 전에 저장한 전선이나 섬멸이라, 지금의 규칙으로는 같은 것을 맡는다고 할 수
     /// 없어 끝냈다. 남은 명령은 중지해 둔다.
     Unknown,
+    /// 집결지에 다 모였다. 작전이 남아 있으면 중지해 두었고, 플레이어가 실행하기를 기다린다.
+    Gathered,
 }
 
 /// 군단이나 야전군 하나의 계획. 둘은 같은 작전 목록을 가지며 사단은 항상 군단에만 속한다.
@@ -83,7 +85,7 @@ pub struct Army {
     pub running: bool,
     /// 실제 대기 사유.
     pub wait: Option<Wait>,
-    /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
+    /// 우클릭 집결지. 있는 동안 작전은 멈춰 있고(`running`이 거짓) 목록은 그대로 남는다.
     pub destination: Option<ProvinceId>,
     /// 집결지에 다 모인 다음에 차례로 갈 곳.
     pub waypoints: Vec<ProvinceId>,
@@ -93,7 +95,8 @@ pub struct Army {
     pub sectors: Vec<(ProvinceId, ArmyId)>,
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
-    /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 플레이어가 이 조직에 작전을 주면 지운다.
+    /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 집결이 끝났으면 그때까지 붙인 마지막 번호다. 플레이어가
+    /// 이 조직에 작전을 주거나 집결시키면 지운다.
     pub ended: Option<(u64, Ending)>,
 }
 
@@ -168,6 +171,38 @@ impl Army {
     pub(crate) fn remove_order(&mut self, index: usize) {
         self.order_ids.remove(index);
         self.queue.remove(index);
+    }
+
+    /// 집결을 시작한다. 작전과 예약은 멈춰 둘 뿐 지우지 않는다.
+    pub(crate) fn rally(&mut self, to: ProvinceId) {
+        self.destination = Some(to);
+        self.waypoints.clear();
+        self.running = false;
+        self.wait = None;
+        self.redeploy = true;
+        self.sectors.clear();
+        self.sweep_lost = false;
+        self.ended = None;
+    }
+
+    /// 집결지에 다 모였다. 하던 작전은 저절로 다시 시작하지 않고 중지된 채로 기다린다. 남은 작전이 없으면
+    /// 명령이 없는 조직이 된다.
+    pub(crate) fn finish_rally(&mut self) {
+        if self.queue.is_empty() {
+            self.clear();
+        } else {
+            self.halt();
+        }
+        self.ended = Some((self.last_order_id, Ending::Gathered));
+    }
+
+    /// 작전과 집결을 멈춘다. 작전 목록은 그대로다.
+    pub(crate) fn halt(&mut self) {
+        self.destination = None;
+        self.waypoints.clear();
+        self.running = false;
+        self.wait = Some(Wait::Paused);
+        self.redeploy = true;
     }
 
     pub(crate) fn clear(&mut self) {

@@ -1579,7 +1579,7 @@ pub struct ArmyPlan {
     pub running: bool,
     #[prost(enumeration="Wait", tag="10")]
     pub wait: i32,
-    /// direct movement, including province 0
+    /// direct movement, including province 0; the queue waits meanwhile
     #[prost(uint32, optional, tag="11")]
     pub destination: ::core::option::Option<u32>,
     /// provinces to go to, in turn, after the destination
@@ -1593,8 +1593,8 @@ pub struct ArmyPlan {
     pub sectors: ::prost::alloc::vec::Vec<Sector>,
     #[prost(bool, tag="15")]
     pub sweep_lost: bool,
-    /// The order that ended on its own last, and why. Cleared when the player gives this organization
-    /// an operation.
+    /// The order that ended on its own last, and why; for ENDING_GATHERED the last ID given so far.
+    /// Cleared when the player gives this organization an operation or a destination.
     #[prost(uint64, tag="16")]
     pub ended_order: u64,
     #[prost(enumeration="Ending", tag="17")]
@@ -1846,7 +1846,7 @@ impl MissionKind {
         }
     }
 }
-/// Why an operation ended on its own.
+/// Why an operation, or the march of the whole organization to one province, ended on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Ending {
@@ -1857,6 +1857,8 @@ pub enum Ending {
     Unknown = 2,
     /// none of the land a destroy tracked is left: taken by us or by another nation
     Destroy = 3,
+    /// All are at the destination. The operations it had are stopped and still in the queue.
+    Gathered = 4,
 }
 impl Ending {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1869,6 +1871,7 @@ impl Ending {
             Self::Front => "ENDING_FRONT",
             Self::Unknown => "ENDING_UNKNOWN",
             Self::Destroy => "ENDING_DESTROY",
+            Self::Gathered => "ENDING_GATHERED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1878,6 +1881,7 @@ impl Ending {
             "ENDING_FRONT" => Some(Self::Front),
             "ENDING_UNKNOWN" => Some(Self::Unknown),
             "ENDING_DESTROY" => Some(Self::Destroy),
+            "ENDING_GATHERED" => Some(Self::Gathered),
             _ => None,
         }
     }

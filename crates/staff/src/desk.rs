@@ -480,6 +480,7 @@ impl Desk {
             // 간다. 출발 대기 중이거나 섬멸할 적의 배치가 달라질 수 있으면 다시 판단한다.
             let settled = !army.redeploy
                 && army.wait.is_none()
+                && army.destination.is_none()
                 && matches!(
                     army.queue.first(),
                     Some(Mission::Front { .. } | Mission::Occupy(_))

@@ -1104,8 +1104,16 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
                 None => continue,
             },
         };
+        // 집결은 하던 작전을 남긴다. 절반은 먼저 모두 거두고 모은다.
+        if matches!(order, Order::MoveArmy { .. }) && roll(2) == 0 {
+            let order = Order::Cancel { army };
+            out.push(Command { faction, order });
+        }
         // 중지한 조직은 다음에 실행을 뽑을 때까지 멈춰 있다.
-        let start = matches!(order, Order::Queue { .. }) && a.wait != Some(Wait::Paused);
+        // 한곳에 모은 조직은 다음 작전을 받으면 다시 나선다.
+        let waits =
+            a.wait == Some(Wait::Paused) && !matches!(a.ended, Some((_, staff::Ending::Gathered)));
+        let start = matches!(order, Order::Queue { .. }) && !waits;
         out.push(Command { faction, order });
         if start {
             let order = Order::Start { army };
