@@ -419,3 +419,39 @@ describe("pending organization commands", () => {
     expect(field.dissolved).toBe(false);
   });
 });
+
+describe("while nobody here can tell what an order takes on", () => {
+  const blind = () => {
+    const store = makeStore();
+    (store.designator as unknown as { staff: null }).staff = null;
+    expect(store.designate(front)).toBeUndefined();
+    return store.plans;
+  };
+
+  it("has painted land in the plan at once, so that the next stroke goes on with it", () => {
+    const plans = blind();
+    const army = corps();
+    plans.sent(1, click(army, occupy(8, 3)));
+    const after = plans.orders(army);
+    expect(after).toMatchObject({ orderIds: [1n], lastOrderId: 1n, queue: [{ kind: MissionKind.OCCUPY, targets: [3, 8] }] });
+    expect(after.queue).toEqual(corps(occupy(8, 3)).queue); // what the staff says of it
+    plans.sent(2, click(after, occupy(3, 8, 10), 1n));
+    expect(plans.orders(army).queue[0].targets).toEqual([3, 8, 10]);
+    // All of it erased.
+    plans.sent(3, click(plans.orders(army), occupy(), 1n));
+    expect(plans.orders(army)).toMatchObject({ orderIds: [], queue: [] });
+  });
+
+  it("leaves out the others and counts on with their IDs", () => {
+    const plans = blind();
+    const army = corps(front);
+    plans.sent(1, click(army, destroy(8)));
+    const after = plans.orders(army);
+    expect(after).toMatchObject({ orderIds: [1n], lastOrderId: 2n, queue: army.queue });
+    plans.sent(2, click(after, occupy(3)));
+    expect(plans.orders(army)).toMatchObject({ orderIds: [1n, 3n], lastOrderId: 3n });
+    // A replacement stays what it was until the plan comes.
+    plans.sent(3, click(army, destroy(8), 1n));
+    expect(plans.orders(army).queue[0]).toEqual(army.queue[0]);
+  });
+});

@@ -484,6 +484,7 @@ export class Camera {
    * names and railway sleepers show only on cells that big.
    */
   fit(r: Rect, width: number, height: number, padding = 16, typical = 0) {
+    this.scale = 0; // no view to leave alone
     this.limit(r, width, height, padding, typical);
     this.scale = this.whole;
     this.minScale = this.whole / 2;
@@ -493,7 +494,7 @@ export class Camera {
 
   /**
    * Sets the zoom limits for a viewport of this size and leaves the view alone, also where it is
-   * further out than the limit would now let it go.
+   * further out or closer than they would now let it go: the next turn of the wheel must not jump.
    */
   limit(r: Rect, width: number, height: number, padding = 16, typical = 0) {
     const w = Math.max(1, r.x1 - r.x0);
@@ -501,7 +502,7 @@ export class Camera {
     const s = Math.max(1e-6, Math.min((width - 2 * padding) / w, (height - 2 * padding) / h));
     this.whole = s;
     this.minScale = Math.min(s / 2, this.scale);
-    this.maxScale = Math.max(s * 12, typical > 0 ? maxCellPx / typical : 0);
+    this.maxScale = Math.max(s * 12, typical > 0 ? maxCellPx / typical : 0, this.scale);
   }
 
   /** Zooms by factor, keeping the world point under the screen point where it is. */

@@ -16,6 +16,7 @@ import { attachInput, letterOf } from "../input";
 import { fallText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
+import { staffLoader } from "../staff";
 import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
@@ -326,7 +327,7 @@ export class Game {
       }),
     );
 
-    this.store.designator.start(() => import("../staff").then((m) => m.staffLoader()()), () => this.showPreview());
+    this.store.designator.start(staffLoader(), () => this.showPreview());
 
     // For screenshots and end-to-end checks.
     (window as unknown as { sandtable: unknown }).sandtable = this;
@@ -1167,7 +1168,7 @@ export class Game {
         this.hl.stroke = mission === undefined && !invalid ? null : { mission: mission ?? null, invalid, index: this.editingIndex(army) };
         if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
         else if (fault) text = fault;
-        else if (mission === undefined) text = S.noPreview;
+        else if (mission === undefined) text = this.session.staffDown ? S.staffDownOrder : S.noPreview;
         else if (!mission) text = S.emptyOccupation;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)

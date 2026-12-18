@@ -133,12 +133,34 @@ test("the preview is what the staff takes on", async ({ page }) => {
     await page.mouse.click(at.x, at.y);
     const [mission] = (await applied(page, army)).queue;
     expect(mission.targets).toContain(at.id);
-    // Once it is there again it shows without another move of the pointer.
+    // The brush goes on from stroke to stroke.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("2");
+    await page.keyboard.press("s");
+    expect((await applied(page, army)).queue).toEqual([]);
+    await page.keyboard.press("g");
+    for (const dx of [0, 100]) {
+      await page.mouse.move(at.x + dx, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + dx + 4, at.y);
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.sandtable.tool)).toBe("occupy");
+    }
+    const { queue } = await applied(page, army);
+    expect(queue).toHaveLength(1);
+    expect(queue[0].targets.length).toBeGreaterThan(1);
+    await page.keyboard.press("s");
+    expect((await applied(page, army)).queue).toEqual([]);
+    await page.keyboard.press("r");
+    await page.mouse.move(at.x, at.y);
+    await expect(page.locator(".hint")).toHaveText("미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.");
+    // Once it is there again the preview shows.
     await page.evaluate(() => {
       const d = window.sandtable.store.designator as unknown as { kept: [unknown, unknown]; load: unknown; asked: number };
       Object.assign(d, { load: async () => d.kept[0], asked: -Infinity });
     });
-    await page.mouse.move(at.x + 2, at.y);
+    await page.mouse.move(at.x + 100, at.y); // to another cell, which asks for it again
+    await page.mouse.move(at.x, at.y);
     await expect.poll(() => shown(page)).toEqual(mission);
     await page.keyboard.press("Escape");
   });

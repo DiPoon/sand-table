@@ -107,6 +107,7 @@ export class Designator {
    * not there: then nobody here can tell, and the order can be given all the same.
    */
   designate(provinces: readonly Pick<ProvinceState, "controller" | "factory">[], faction: number, task: Task): Mission | null | undefined {
+    if (!task.provinces.length) return null; // all of it erased
     if (!this.staff) this.fetch();
     if (!this.staff || !this.cells) return undefined;
     const { cells } = this;
