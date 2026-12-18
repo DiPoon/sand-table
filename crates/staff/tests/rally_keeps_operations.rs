@@ -292,6 +292,43 @@ fn a_corps_of_a_field_army_goes_back_to_it_after_a_rally() {
     assert_eq!(g.stand(), [3, 11]);
 }
 
+/// 따로 맡긴 작전이 없는 군단도, 모으는 도중에 중지하면 모인 자리에 머문다. 작전 실행이나 취소로 야전군의
+/// 작전으로 돌아간다.
+#[test]
+fn a_corps_of_a_field_army_stays_where_it_gathered_when_stopped() {
+    for back in [Order::Start { army: A }, Order::Cancel { army: A }] {
+        let mut g = Game::new(board(), Task::Front(p(3)));
+        g.order(&[Order::Cancel { army: A }, Order::CreateField { army: A }]);
+        let field = g.a().parent.unwrap();
+        g.order(&[
+            Order::Queue {
+                army: field,
+                order_id: 1,
+                task: Task::Front(p(3)),
+            },
+            Order::Start { army: field },
+        ]);
+        g.rally(0);
+        assert!(g.a().resumes());
+        g.order(&[Order::Stop { army: A }]);
+        assert_eq!(g.a().destination, Some(p(0)));
+        assert!(!g.a().resumes());
+        g.idle(12);
+        assert_eq!(g.stand(), [0, 0]);
+        assert!(g.a().gathered && g.a().destination.is_none());
+
+        // 머물던 군단을 다른 곳에 모아도 거기서 머문다.
+        g.rally(1);
+        assert!(!g.a().resumes());
+        g.idle(12);
+        assert_eq!(g.stand(), [1, 1]);
+        assert_eq!(g.a().wait, Some(Wait::Paused));
+        g.order(&[back]);
+        g.idle(8);
+        assert_eq!(g.stand(), [3, 11]);
+    }
+}
+
 #[test]
 fn erasing_the_last_occupation_does_not_stop_a_rally() {
     let mut g = Game::new(board(), Task::Front(p(3)));

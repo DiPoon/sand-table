@@ -77,6 +77,8 @@ describe("what a corps is at", () => {
     expect(short(army(1, { ...destroy, wait: Wait.PAUSED, gathered: true }))).toBe("모임");
     // Its front has vanished meanwhile: there is nothing to go back to.
     expect(short(army(1, { wait: Wait.PAUSED, gathered: true }))).toBe("중지됨");
+    // But to its field army, if it has one.
+    expect(short(army(1, { wait: Wait.PAUSED, gathered: true, parent: 9 }))).toBe("모임");
   });
 });
 

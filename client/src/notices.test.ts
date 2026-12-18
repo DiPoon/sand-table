@@ -174,6 +174,8 @@ describe("what became of operations", () => {
     expect(told(front)).toEqual(["1 gathered"]);
     expect(told({}, { ...front, running: true })).toEqual(["1 rejoined"]);
     expect(told({}, front)).toEqual(["1 gathered"]);
+    const stopped = { wait: Wait.PAUSED };
+    expect([told(stopped, { ...front, running: true }), told(stopped, {}, false), told({ ...front, ...stopped })]).toEqual([["1 stayed"], ["1 stayed"], ["1 gathered"]]);
     expect(told({})).toEqual(["1 gathered"]);
     // After a reload it is old news, unless it waits for the player.
     expect([told({ ...front, running: true }, {}, false), told({}, {}, false), told(front, {}, false)]).toEqual([[], [], ["1 gathered"]]);

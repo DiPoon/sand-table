@@ -544,6 +544,9 @@ export const S = {
   running: "실행 중",
   resumes: "모이면 이어 감",
   meanwhile: "모은 뒤 작전 실행을 기다림",
+  // A corps of a field army without operations of its own, on its way
+  rejoins: "모이면 야전군으로",
+  stays: "모인 자리에 머묾",
   directly: (n: number) => `직접 명령 중 ${n}`,
   directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. S로 거둡니다.",
   // What an organization is at, on its card
@@ -551,6 +554,7 @@ export const S = {
     gathering: "모으는 중",
     gathered: "모임",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
+    stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
     recovering: (n: number) => `회복 중 ${n}`,
     leaving: "적 후퇴 중",
     short: {
@@ -594,6 +598,7 @@ export const S = {
     cutOff: (name: string, more: boolean) => `${name} · 갈 길이 없어 모이지 못합니다.${waiting(more)}`,
     repelled: (name: string, more: boolean) => `${name} · 나설 사단이 없어 모이기 전에 멈췄습니다. 회복하면 다시 나섭니다.${waiting(more)}`,
     nobody: (name: string, more: boolean) => `${name} · 모을 사단이 없습니다.${waiting(more)}`,
+    stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,

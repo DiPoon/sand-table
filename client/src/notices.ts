@@ -139,7 +139,7 @@ export type ArmyEventKind =
   | "front" | "destroy" | "unknown" // the operation is over
   // All are where the player sent them: they go on with their operations, with those of their field
   // army, or stay there.
-  | "resumed" | "rejoined" | "gathered"
+  | "resumed" | "rejoined" | "gathered" | "stayed"
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
@@ -202,9 +202,9 @@ export class ArmyWatch {
       if (why && ended !== last?.ended) tell(why);
       if (a.gathered && !last?.gathered) {
         const field = armies.find((p) => p.id === a.parent);
-        const kind = a.running ? "resumed" : !a.queue.length && field?.running ? "rejoined" : "gathered";
+        const kind = a.running ? "resumed" : a.queue.length ? "gathered" : field && a.wait === Wait.PAUSED ? "stayed" : field?.running ? "rejoined" : "gathered";
         // After a reload only what still waits for the player is worth a word.
-        if (last || (kind === "gathered" && a.queue.length)) tell(kind);
+        if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) tell(kind);
       }
       // Once for each place and reason: an attack can break off again and again.
       const place = a.destination === undefined ? "" : String(a.destination);

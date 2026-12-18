@@ -412,6 +412,25 @@ describe("pending organization commands", () => {
     expect(plans.orders(army)).toBe(army);
   });
 
+  it("lets a corps of a field army stay where it gathers", () => {
+    const { plans } = makeStore();
+    const army = { ...corps(), parent: 9 };
+    const can = () => [startable, stoppable].map((f) => f(plans.orders(army)));
+    expect(can()).toEqual([false, false]);
+    plans.sent(1, { case: "moveArmy", value: { armyId, destination: 0 } });
+    expect(plans.orders(army)).toMatchObject({ destination: 0, resumes: true });
+    expect(can()).toEqual([false, true]);
+    plans.sent(2, { case: "stopOperations", value: { armyId } });
+    expect(plans.orders(army)).toMatchObject({ destination: 0, resumes: false });
+    expect(can()).toEqual([false, false]);
+    // One that stays somewhere can go back, and stays at the next place too.
+    const next = makeStore().plans;
+    const staying = { ...army, wait: Wait.PAUSED };
+    expect(startable(staying)).toBe(true);
+    next.sent(1, { case: "moveArmy", value: { armyId, destination: 1 } });
+    expect(next.orders(staying)).toMatchObject({ destination: 1, resumes: false });
+  });
+
   it("rejects a conflicting replacement and allows erasure of the queued area only", () => {
     const { plans } = makeStore();
     const army = { ...corps(front, occupy(3)), running: true };
