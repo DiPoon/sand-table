@@ -18,6 +18,8 @@ data = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 thiserror = { workspace = true }
+# 쓰기 전에 서버의 로더로 읽어 볼 임시 디렉토리(write.rs).
+tempfile = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 
@@ -25,7 +27,6 @@ anyhow = { workspace = true }
 # 판을 몇 틱 돌려 보는 명령 스크립트(sim::testkit::Script).
 sim = { workspace = true, features = ["testkit"] }
 sha2 = { workspace = true }
-tempfile = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

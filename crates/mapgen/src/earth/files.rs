@@ -5,20 +5,24 @@
 //! 이미 평면에 투영한 실제 km라, 생성기는 삼각함수 없이 정수만으로 읽는다. 사람이 쓰는 표의
 //! 위도와 경도는 경위선의 표([`Graticule`])에서 이웃한 네 점 사이를 나눠 옮긴다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use sim::Army;
 
 use crate::economy::MAX_FACTORY;
 use crate::geometry::{Point, divide_rounded};
-use crate::options::{MAX_SPACING, MIN_SPACING};
+use crate::options::{MAX_SPACING, MIN_SPACING, NAME_RULE, valid_name};
 
 /// 지리 자료를 읽지 못한 까닭.
 #[derive(Debug, thiserror::Error)]
 pub enum GeoError {
+    /// 지리 자료의 이름이 `geo/` 아래의 이름이 아니다.
+    #[error("--geo {0:?}: {NAME_RULE}")]
+    BadName(String),
     /// 파일을 읽지 못했다.
     #[error("{}: {reason}", path.display())]
     Read {
@@ -145,6 +149,7 @@ pub(crate) struct Scale {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Country {
+    /// 시나리오에서 이 나라를 가리키는 열쇠. 지도의 이름과 같은 글자만 쓴다([`valid_name`]).
     pub id: String,
     pub name: String,
     /// 이 나라가 가진 땅: 나라의 부호(`POL`)나 행정구역의 부호(`RU-KGD`). 행정구역이 먼저다.
@@ -269,8 +274,12 @@ impl Scale {
 }
 
 impl Geography {
-    /// `<data>/geo/<name>/`을 읽고, 표가 자료와 맞는지 본다.
+    /// `<data>/geo/<name>/`을 읽고, 표가 자료와 맞는지 본다. `name`은 경로가 아니라 이름이고,
+    /// 만든 파일의 첫 줄에 따옴표 없이 적힌다. 그래서 지도의 이름과 같은 글자만 받는다.
     pub fn read(data: &Path, name: &str) -> Result<Geography, GeoError> {
+        if !valid_name(name) {
+            return Err(GeoError::BadName(name.to_string()));
+        }
         let dir = data.join("geo").join(name);
         let frame: Frame = yaml(&dir.join("frame.yaml"))?;
         let grid = |file: &str| -> Result<Grid, GeoError> {
@@ -313,7 +322,7 @@ impl Geography {
         let texts = (self.cities.iter().map(|c| &c.name))
             .chain(self.frame.regions.iter().map(|(_, _, name)| name))
             .chain(self.frame.lakes.iter().map(|(name, _, _)| name))
-            .chain(countries.iter().flat_map(|c| [&c.id, &c.name]))
+            .chain(countries.iter().map(|c| &c.name))
             .chain(straits.iter().flat_map(|s| &s.names))
             .chain(names.values());
         if let Some(text) = texts.into_iter().find(|t| t.chars().any(char::is_control)) {
@@ -329,6 +338,16 @@ impl Geography {
             let regions = &self.frame.regions;
             regions.iter().any(|(a, b, _)| a == code || b == code)
         };
+        // 나라의 ID는 시나리오가 따옴표 없이 적고, 군단과 사단이 나라를 가리키는 열쇠다.
+        let mut ids = BTreeSet::new();
+        for Country { id, .. } in countries {
+            if !valid_name(id) {
+                return wrong(format!("country id {id:?}: {NAME_RULE}"));
+            }
+            if !ids.insert(id) {
+                return wrong(format!("two countries have the id {id:?}"));
+            }
+        }
         let mut taken: BTreeMap<&String, &String> = BTreeMap::new();
         for c in countries {
             for code in &c.land {
@@ -349,6 +368,12 @@ impl Geography {
                 if !(1..=MAX_FACTORY).contains(level) {
                     return wrong(format!("{city}: a factory is level 1 to {MAX_FACTORY}"));
                 }
+            }
+            // 큰 수를 적어도 넘치지 않게 더한다.
+            let corps = (c.corps.iter()).fold(0, |sum: usize, b| sum.saturating_add(b.count));
+            if corps > Army::MAX_CORPS {
+                let most = Army::MAX_CORPS;
+                return wrong(format!("{}: {corps} corps, more than {most}", c.id));
             }
             for border in &c.corps {
                 let other = &border.facing;
