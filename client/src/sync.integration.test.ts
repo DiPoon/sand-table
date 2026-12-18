@@ -106,7 +106,7 @@ describe.skipIf(!url)("sync with a live server", () => {
     if (host.store.status!.phase === MatchPhase.LOBBY) host.session.send({ case: "startMatch", value: {} });
     host.session.send({ case: "setSpeed", value: { speed: 5 } });
     if (host.store.status!.paused) host.session.send({ case: "setPause", value: { paused: false } });
-    await until("running", () => a.store.status?.phase === MatchPhase.RUNNING && !a.store.status.paused);
+    await until("running", () => players.every(({ store: { status } }) => status?.phase === MatchPhase.RUNNING && !status.paused));
 
     const key = (st: Store, k: string) => st.static!.provinces.findIndex((p) => p.key === k);
     a.session.move(2, key(a.store, "p10")); // attack
@@ -170,6 +170,9 @@ describe.skipIf(!url)("sync with a live server", () => {
         return !d || d.retreating || d.walk.path.at(-1) === goal || d.province === goal;
       });
       again.session.send({ case: "setPause", value: { paused: true } });
+      // The match has moved on: the other player is compared at the tick it stopped at.
+      await until("paused again", () => !!again.store.status?.paused && again.store.tick === again.store.status.tick);
+      await until(`${b.faction} at the same tick`, () => b.store.tick === again.store.tick);
       again.session.stop();
     }
     expect(sawBattle).toBe(true);
