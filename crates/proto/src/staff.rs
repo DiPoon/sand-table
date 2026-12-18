@@ -468,8 +468,9 @@ pub fn task_message(task: &Task) -> pb::Task {
     }
 }
 
-/// 전선과 섬멸은 클릭한 칸 하나를 받는다.
-fn task_from_message(message: &pb::Task) -> Option<Task> {
+/// 와이어의 지정을 참모의 지정으로. 전선과 섬멸은 클릭한 칸 하나를 받고, 칸의 수가 종류와 맞지 않으면
+/// `None`이다.
+pub fn task_from_message(message: &pb::Task) -> Option<Task> {
     let pb::Task {
         kind,
         provinces: cells,

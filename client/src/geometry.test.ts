@@ -295,6 +295,32 @@ describe("Camera", () => {
     expect(q.y).toBeCloseTo(p.y);
   });
 
+  it("lets the whole map be seen in a window that has become smaller, wherever the view is", () => {
+    const map = { x0: 0, y0: 0, x1: 4000, y1: 3500 };
+    const c = new Camera();
+    c.fit(map, 2560, 1300, 16, 40);
+    c.pan(120, 40);
+    const view = { x: c.x, y: c.y, scale: c.scale };
+    c.limit(map, 1000, 600, 16, 40);
+    expect({ x: c.x, y: c.y, scale: c.scale }).toEqual(view);
+    c.zoomAt({ x: 500, y: 300 }, 1e-9);
+    expect(3500 * c.scale).toBeCloseTo((600 - 32) / 2, 6);
+    // In a larger one a view from further out than its limit is left alone too.
+    c.limit(map, 2560, 1300, 16, 40);
+    const far = c.scale;
+    c.zoomAt({ x: 500, y: 300 }, 1);
+    expect(c.scale).toBe(far);
+    // Nor does a view from as close as it gets fall back when the window shrinks.
+    c.zoomAt({ x: 500, y: 300 }, 1e9);
+    const close = c.scale;
+    c.limit(map, 1000, 600, 16, 40);
+    c.zoomAt({ x: 500, y: 300 }, 1.1);
+    expect(c.scale).toBe(close);
+    c.zoomAt({ x: 500, y: 300 }, 0.5);
+    c.limit(map, 1000, 600, 16, 40);
+    expect(c.maxScale).toBeLessThan(close);
+  });
+
   it("zooms in on a large map until a cell is big enough for names and markers", () => {
     // Small map: 12 times the whole view already makes 40-unit cells 4 × 12 × 40 px.
     const small = new Camera();

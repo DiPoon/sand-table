@@ -170,8 +170,8 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
 }
 
 /// 이슈 #34의 1. 다른 군단이 적의 본토를 가르는 길을 내는 중에 본토를 누르면, 그때 이어져 있는 본토
-/// 전체를 바로 친다. 화면이 칠해 보이는 것도 지금의 통제권에서 구한 이 땅이다(`client/src/area.ts`.
-/// 같은 답인지는 `area.test.ts`가 본다). 길이 난 뒤에는 갈라진 양쪽을 모두 계속 친다.
+/// 전체를 바로 친다. 화면이 칠해 보이는 것도 지금의 통제권에서 구한 이 땅이다(화면도 같은
+/// `designate`를 부른다. `crates/staff-client/tests/designator.rs`). 길이 난 뒤에는 갈라진 양쪽을 모두 계속 친다.
 #[test]
 fn a_mainland_clicked_while_another_corps_opens_a_way_is_hit_as_it_stands() {
     let mut w = field(6, 5, &[2]);
