@@ -31,6 +31,15 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `test-results/screens/roster-${name}.png` });
 }
 
+/**
+ * Waits until the map fills its place. Picking a division folds the orders of its corps away, and
+ * the map, with that much more room, is fitted anew in a later frame: on a slow machine, well after the click.
+ */
+const fitted = (page: Page) => page.waitForFunction(() => {
+  const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+  return Math.abs(map.height - map.clientHeight * devicePixelRatio) <= 1;
+});
+
 /** A point on a row that is in sight. */
 async function on(page: Page, id: number) {
   const b = (await row(page, id).boundingBox())!;
@@ -93,14 +102,16 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
       await page.mouse.down({ clickCount: 1 });
       await page.mouse.up({ clickCount: 1 });
       expect(await selected(page)).toEqual([moved]);
+      await fitted(page);
+      const at = await view();
       await page.keyboard.press("Control+2");
       await expect.poll(async () => (await listed(page))[0]).toBe(next);
-      const at = await view();
       // Within the time of a double click: the browser counts it as the second.
       await page.mouse.down({ clickCount: 2 });
       await page.mouse.up({ clickCount: 2 });
       expect(await selected(page)).toEqual([next]);
       await ticks(page, 2);
+      await fitted(page);
       expect(await view()).toEqual(at);
       await expect.poll(() => armyOf(page, [moved])).toEqual([second]);
       // Back where it was, for the steps below.
@@ -233,9 +244,11 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await card(page, second).click({ modifiers: ["Control"] });
     await expect(page.locator(".roster-corps")).toHaveCount(2);
     // A heading is no division to find.
+    await fitted(page);
     const at = await view();
     await page.locator(".roster-corps").first().dblclick();
     await ticks(page, 1);
+    await fitted(page);
     expect(await view()).toEqual(at);
     await page.locator(".roster-list").hover();
     await page.mouse.wheel(0, 600);
@@ -261,7 +274,8 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     for (const clickCount of [1, 2]) {
       await page.mouse.down({ clickCount });
       await page.mouse.up({ clickCount });
-      await page.waitForTimeout(100); // the pace of a hand: the map has its new size by the second
+      await page.waitForTimeout(100); // the pace of a hand
+      await fitted(page); // the map has its new size by the second
     }
     await redrawn(page);
     const box = (await page.locator("canvas.map").boundingBox())!;
