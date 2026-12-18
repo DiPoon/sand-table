@@ -548,11 +548,13 @@ impl Shipping<'_, '_> {
             let near = self.net.free[p.index()] + self.net.coming[p.index()];
             (-near.min(cost), self.homes.distance[p.index()], *p)
         })?;
+        // 이틀 치만 잡는다. 값을 모두 잡아 두면, 한참 뒤에 쓸 것 때문에 아래의 줄이 서 있게 된다.
+        let day = pace(self.map, work) * DAY;
         Some(Need {
             at,
             line,
-            want: cost,
-            enough: cost.min(pace(self.map, work) * DAY / 2),
+            want: cost.min(2 * day),
+            enough: cost.min(day / 2),
         })
     }
 

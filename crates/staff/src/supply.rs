@@ -179,6 +179,12 @@ impl<'a> Net<'a> {
             making[from] -= made;
             net.free[from] -= amount - made;
         }
+        // 허브에 있는 공장이 하루 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
+        for (index, province) in view.provinces.iter().enumerate() {
+            if province.hub > 0 && net.open[index] {
+                net.free[index] += making[index];
+            }
+        }
         for (index, &free) in net.free.iter().enumerate() {
             if let Some(pool) = net.pools[index].filter(|_| free >= LOT) {
                 net.spare[pool] += free;
@@ -313,10 +319,11 @@ impl<'a> Net<'a> {
             .collect()
     }
 
-    /// 이 구간으로 하루 안에 더 보낼 자리가 있는가.
-    pub(crate) fn has_room(&self, from: ProvinceId, to: ProvinceId) -> bool {
+    /// 이 구간에 철도 한 단계의 절반만큼은 자리가 남았는가. 막힌 곳으로 더 나를 길을 낼 때 본다: 그보다 좁은
+    /// 구간으로 돌아가 봐야 거의 나아지지 않는다.
+    pub(crate) fn is_loose(&self, from: ProvinceId, to: ProvinceId) -> bool {
         let segment = self.segments.between(self.map, from, to);
-        segment.is_some_and(|s| self.room[s] >= LOT)
+        segment.is_some_and(|s| 2 * self.room[s] >= self.map.economy.capacity(1) * DAY)
     }
 
     /// 이 구간의 철도의 레벨.

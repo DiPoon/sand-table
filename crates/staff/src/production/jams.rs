@@ -23,7 +23,7 @@ type Edge = (ProvinceId, ProvinceId);
 /// 한 칸에서 이웃으로 더 나르려면.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// 그대로도 더 나를 수 있거나, 넓히고 있다.
+    /// 그대로도 철도 한 단계의 절반은 더 나를 수 있거나, 넓히고 있다.
     Free,
     /// 이것을 해야 한다.
     Build(Task),
@@ -151,7 +151,7 @@ impl Production {
         to: ProvinceId,
     ) -> Option<Step> {
         let (a, b) = (from.min(to), from.max(to));
-        if net.has_room(from, to) || j.sites.contains(&(a, Some(b))) {
+        if net.is_loose(from, to) || j.sites.contains(&(a, Some(b))) {
             return Some(Step::Free);
         }
         let level = net.rail(from, to) + 1;
