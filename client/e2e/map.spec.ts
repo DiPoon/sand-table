@@ -154,9 +154,10 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
     const g = (window as any).sandtable;
     const r = g.renderer;
     const st = g.store.static;
+    r.stamps.clear(); // names are written once and then copied
     // Zoom on the middle until a typical cell is 90 px: names and hubs show.
     g.cam.zoomAt({ x: r.width / 2, y: r.height / 2 }, 90 / (r.typical * g.cam.scale));
-    // Count, over one frame, the labels (each has a halo) and the hubs drawn.
+    // Count, over one frame, the labels (each has a halo) and the hubs and factories drawn.
     const proto = CanvasRenderingContext2D.prototype;
     const { strokeText, closePath } = proto;
     const lineTo = Path2D.prototype.lineTo;
@@ -184,8 +185,8 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
     // Provinces whose site is within two cells of the screen, generously.
     let land = 0;
     let near = 0;
-    let hubs = 0;
-    let hubsNear = 0;
+    let marked = 0;
+    let markedNear = 0;
     st.provinces.forEach((p: any, i: number) => {
       const cell = g.geometry.spacing[i] * g.cam.scale;
       const s = g.cam.toScreen(g.geometry.sites[i]);
@@ -195,21 +196,21 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
         land++;
         if (close) near++;
       }
-      if (g.store.provinces[i].hub > 0) {
-        hubs++;
-        if (close) hubsNear++;
-      }
+      // A factory is drawn with one closed line too, like a hub.
+      const marks = Number(g.store.provinces[i].hub > 0) + Number(g.store.provinces[i].factory > 0);
+      marked += marks;
+      if (close) markedNear += marks;
     });
-    return { cell: r.typical * g.cam.scale, labels, diamonds, land, near, hubs, hubsNear, lines, borders: g.geometry.borders.length };
+    return { cell: r.typical * g.cam.scale, labels, diamonds, land, near, marked, markedNear, lines, borders: g.geometry.borders.length };
   });
   expect(n.cell).toBeGreaterThanOrEqual(70);
   // The test means something only if most of the map is off screen.
   expect(n.near).toBeLessThan(n.land / 4);
-  expect(n.hubsNear).toBeLessThan(n.hubs);
+  expect(n.markedNear).toBeLessThan(n.marked);
   expect(n.labels).toBeGreaterThan(0);
   expect(n.labels).toBeLessThanOrEqual(n.near + 10); // + the few named waters nearby
   expect(n.diamonds).toBeGreaterThan(0);
-  expect(n.diamonds).toBeLessThanOrEqual(n.hubsNear);
+  expect(n.diamonds).toBeLessThanOrEqual(n.markedNear);
   // Nor are the lines off screen built: the map's borders alone are more.
   expect(n.lines).toBeLessThan(n.borders);
 });
@@ -235,6 +236,7 @@ test("railways are drawn by the size of a cell on screen, not by pixels a kilome
         return setDash.call(this, d);
       };
       try {
+        r.ground.stale = true; // paint the railways again, at any zoom
         r.draw(g.store, g.cam, g.hl, performance.now());
       } finally {
         proto.setLineDash = setDash;
@@ -244,9 +246,10 @@ test("railways are drawn by the size of a cell on screen, not by pixels a kilome
     const real = r.typical;
     const out = { small: at(30), big: at(60), wideBig: false };
     // The same cells on screen for a map spaced 2.5 times wider: fewer pixels a kilometre.
-    r.typical = real * 2.5;
+    // The ground goes by the geometry.
+    r.typical = g.geometry.typical = real * 2.5;
     out.wideBig = at(60);
-    r.typical = real;
+    r.typical = g.geometry.typical = real;
     return out;
   });
   expect(sleepers).toEqual({ small: false, big: true, wideBig: true });
@@ -356,9 +359,14 @@ test("rivers show along the front", async ({ page, request }) => {
       const e = st.edge(b.p, b.q);
       const river = e.river;
       const on = beside(b, lo, hi);
-      e.river = 0;
+      // The ground takes the rivers from the map once.
+      const paint = (river: number) => {
+        e.river = river;
+        ren.ground.setMap(g.geometry, st);
+      };
+      paint(0);
       const off = beside(b, lo, hi);
-      e.river = river;
+      paint(river);
       const changed = on.filter((c, i) => Math.hypot(c[0] - off[i][0], c[1] - off[i][1], c[2] - off[i][2]) > 40);
       return changed.length / on.length;
     };
@@ -386,6 +394,7 @@ test("the largest cities are named at every zoom, and nothing is numbered", asyn
   const read = (about: number, factor: number) => page.evaluate(([about, factor]) => {
     const g = (window as any).sandtable;
     g.cam.zoomAt(g.screenOf(about), factor);
+    g.renderer.stamps.clear(); // names and markers are written once and then copied
     const proto = CanvasRenderingContext2D.prototype;
     const { fillText } = proto;
     const texts: string[] = [];
@@ -400,9 +409,13 @@ test("the largest cities are named at every zoom, and nothing is numbered", asyn
     }
     const provinces = g.store.static.provinces as { name: string }[];
     const ids = new Map(provinces.map((p, id) => [p.name, id]));
-    // From far every name comes after the last counter, told by its letter.
-    const counter = texts.findLastIndex((t) => /^[A-Z]$/.test(t));
-    return { named: texts.flatMap((t) => ids.get(t) ?? []), over: counter >= 0 && texts.slice(counter).some((t) => ids.has(t)) && !texts.slice(0, counter).some((t) => ids.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t)) };
+    // The markers of divisions that stand together have their number, and the names come after them;
+    // factories have their level. Nothing else has one.
+    const counts = new Set(g.renderer.boxes.map((b: any) => String(b.hit.stack?.length)));
+    for (const p of g.store.provinces) if (factor > 1 && p.factory > 0) counts.add(String(p.factory)); // close up, beside its icon
+    const marker = texts.findLastIndex((t) => counts.has(t));
+    const first = texts.findIndex((t) => ids.has(t));
+    return { named: texts.flatMap((t) => ids.get(t) ?? []), over: marker >= 0 && first > marker, numbers: texts.filter((t) => /^\d+$/.test(t) && !counts.has(t)) };
   }, [about, factor]);
   const levels = await page.evaluate(() => (window as any).sandtable.store.provinces.map((p: any) => p.factory) as number[]);
 

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { overlap } from "./geometry";
+import { type Box, freePlace, Places, separate, stacks, stackSize } from "./stacks";
+
+/** A field of 30 × 30 provinces, 40 km apart. */
+const sites = Array.from({ length: 900 }, (_, i) => ({ x: (i % 30) * 40, y: Math.floor(i / 30) * 40 }));
+const divisions = Array.from({ length: 400 }, (_, id) => ({ id, faction: 1 + (id % 3), province: (id * 37) % 900 }));
+
+describe("divisions from far", () => {
+  it("puts every division in one marker, with its own faction", () => {
+    const groups = stacks(divisions, new Places(sites).at(260), sites);
+    expect(groups.flatMap((g) => g.members.map((d) => d.id)).sort((a, b) => a - b)).toEqual(divisions.map((d) => d.id));
+    for (const g of groups) expect(g.members.every((d) => d.faction === g.faction)).toBe(true);
+    expect(groups.length).toBeLessThan(divisions.length / 3);
+  });
+
+  it("gathers only what stands close together", () => {
+    const apart = 260;
+    for (const g of stacks(divisions, new Places(sites).at(apart), sites)) {
+      for (const { province } of g.members) {
+        expect(Math.hypot(sites[province].x - g.at.x, sites[province].y - g.at.y)).toBeLessThan(1.7 * apart);
+      }
+    }
+  });
+
+  it("does not regroup while the zoom stays within a step, nor with the order of the divisions", () => {
+    const places = new Places(sites);
+    const first = places.at(257);
+    expect(places.at(360)).toBe(first); // up to 2^8.5 = 362
+    expect(places.at(364)).not.toBe(first);
+    const ids = (list: typeof divisions) => stacks(list, first, sites).map((g) => g.members.map((d) => d.id).sort((a, b) => a - b));
+    expect(ids([...divisions].reverse())).toEqual(ids(divisions));
+  });
+
+  it("is larger for more divisions, up to a point", () => {
+    const sizes = [1, 4, 20, 100, 400].map((n) => stackSize(n, 14, 12));
+    for (let i = 1; i < sizes.length; i++) expect(sizes[i].h).toBeGreaterThanOrEqual(sizes[i - 1].h);
+    expect(sizes[0].h).toBeLessThan(sizes[2].h);
+    expect(sizes[4].h).toBeLessThanOrEqual(26);
+  });
+});
+
+describe("room on the map", () => {
+  const box = (x: number, y: number, w = 24, h = 18): Box => ({ x, y, w, h });
+
+  it("moves markers off each other and off the names, not far", () => {
+    const boxes = [box(0, 0), box(6, 2), box(40, 0), box(43, 5)];
+    const home = boxes.map((b) => ({ ...b }));
+    const names = [box(0, 14, 60, 16)];
+    separate(boxes, names, 26);
+    boxes.forEach((b, i) => {
+      for (const n of names) expect(overlap(b, n)).toBe(false);
+      for (const other of boxes.slice(i + 1)) expect(overlap(b, other)).toBe(false);
+      expect(Math.hypot(b.x - home[i].x, b.y - home[i].y)).toBeLessThan(26 * 1.6 + 3);
+    });
+  });
+
+  it("finds a way out from between two names", () => {
+    const names = [box(0, -12, 60, 16), box(0, 12, 60, 16)]; // 8 pixels between them
+    const boxes = [box(0, 0)];
+    separate(boxes, names, 26);
+    for (const n of names) expect(overlap(boxes[0], n)).toBe(false);
+  });
+
+  it("leaves alone what has room", () => {
+    const boxes = [box(0, 0), box(60, 0)];
+    separate(boxes, [box(0, 40, 60, 16)], 26);
+    expect(boxes).toEqual([box(0, 0), box(60, 0)]);
+  });
+
+  it("takes the first free place, or the one that covers the least", () => {
+    const places = [box(0, 0), box(0, 20), box(0, 40)];
+    expect(freePlace(places, [])).toBe(places[0]);
+    expect(freePlace(places, [box(0, 0)])).toBe(places[1]);
+    expect(freePlace(places, [box(0, 0), box(0, 20), box(0, 55)])).toBe(places[2]);
+  });
+});

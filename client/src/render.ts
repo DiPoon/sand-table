@@ -125,6 +125,8 @@ interface Field {
 interface PlacedStack extends Box {
   stack: Stack<Division & { province: number }>;
   text: string;
+  /** The size of the text. */
+  size: number;
   selected: boolean;
   /** The colour of the corps in hand, if any of its divisions is here. */
   mark: string | null;
@@ -159,7 +161,6 @@ const CITIES = 12;
 const CITY_GAP = 16;
 
 const FONT = 'system-ui, "Malgun Gothic", sans-serif';
-const STACK_FONT = `700 12px ${FONT}`;
 
 const BLINK_MS = 450;
 /** Pixels between the rows of defenders and attackers in one province. */
@@ -305,7 +306,7 @@ export class Renderer {
     const field = far ? null : this.placeCounters(store, cam, hl);
     const marks = far ? this.placeStacks(store, cam, hl, cities.shown) : [];
     this.names = far ? cities.shown.map((city) => ({ ...city, text: st.provinces[city.id].name, font: cities.font, city: true, over: true }))
-      : this.placeNames(store, cam, cities, field!);
+      : this.placeNames(store, cam, cities, field!, hl.mode === "economy");
 
     const on = Math.floor(now / BLINK_MS) % 2 === 0;
     const battles = this.drawBattles(store, cam, on);
@@ -871,24 +872,26 @@ export class Renderer {
     const geo = this.geo!;
     const members = this.inHand(hl);
     // With the whole map in a corner of the screen, a few markers have to do.
-    const apart = STACK_APART * Math.max(1, (4 * cam.minScale) / cam.scale);
+    const closer = Math.min(1, cam.scale / (4 * cam.minScale));
+    const apart = STACK_APART / closer;
+    const font = Math.round(12 * Math.max(0.75, closer));
     const known = store.divisions.filter((d) => d.province >= 0 && d.province < geo.sites.length);
     const marks = stacks(known, this.places.at(apart / cam.scale), geo.sites).map((stack): PlacedStack => {
       const n = stack.members.length;
       const chosen = stack.members.filter((d) => hl.selected.has(d.id)).length;
       const text = chosen && chosen < n ? `${chosen}/${n}` : String(n);
-      const size = stackSize(n, this.widthOf(text, STACK_FONT));
+      const size = stackSize(n, this.widthOf(text, stackFont(font)), font);
       const marked = stack.members.find((d) => d.own && members.has(d.army));
       return {
-        ...cam.toScreen(stack.at), ...size, stack, text,
+        ...cam.toScreen(stack.at), ...size, size: font, stack, text,
         selected: chosen > 0,
         mark: marked ? armyColor(store, marked.army) : null,
         fighting: stack.members.some((d) => this.stateOf(store, d) === "fighting"),
       };
     });
     separate(marks, cities, STACK_SLIDE);
-    // The selected ones last: over the others, and under the pointer.
-    marks.sort((a, b) => Number(a.selected) - Number(b.selected));
+    // The small ones over the large ones, and the selected ones last: over all others, and under the pointer.
+    marks.sort((a, b) => Number(a.selected) - Number(b.selected) || b.w - a.w);
     for (const m of marks) {
       const own = m.stack.members[0].own;
       this.boxes.push({ x: m.x - m.w / 2, y: m.y - m.h / 2, w: m.w, h: m.h, hit: { stack: m.stack.members.map((d) => d.id), own } });
@@ -1258,12 +1261,12 @@ export class Renderer {
       const { middle } = facilityRow(cell, p.visible && p.inBattle);
       if (factory?.numbered) return this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, false);
       const side = industrySide(cell, p.factory);
-      const x = s.x + (factory ? factory.x : 0);
-      const y = s.y + (factory ? middle : 0);
+      const x = Math.round(s.x + (factory ? factory.x : 0) - side / 2);
+      const y = Math.round(s.y + (factory ? middle : 0) - side / 2);
       c.fillStyle = "#ffffff";
-      c.fillRect(x - side / 2 - 1, y - side / 2 - 1, side + 2, side + 2);
+      c.fillRect(x - 1, y - 1, side + 2, side + 2);
       c.fillStyle = FACTORY;
-      c.fillRect(x - side / 2, y - side / 2, side, side);
+      c.fillRect(x, y, side, side);
     });
   }
 
@@ -1326,9 +1329,9 @@ export class Renderer {
       // Beside the mark of its factory, on the first side that is free: with the whole map in a
       // corner of the screen, the great cities stand within a name of each other.
       const off = industrySide(across, view.factory) / 2 + 1;
-      const [right, left] = [{ x: s.x + off + w / 2, y: s.y }, { x: s.x - off - w / 2, y: s.y }];
-      const [above, below] = [{ x: s.x, y: s.y - off - h / 2 }, { x: s.x, y: s.y + off + h / 2 }];
-      return [{ id, level: view.factory, ...above, w, h, others: [right, left, below] }];
+      const beside = (across: number, down: number) => ({ x: s.x + across * (off + w / 2), y: s.y + down * (off + h / 2) });
+      const others = [beside(1, 0), beside(-1, 0), beside(0, 1), beside(0.6, -1), beside(-0.6, -1), beside(0.6, 1), beside(-0.6, 1)];
+      return [{ id, level: view.factory, ...beside(0, -1), w, h, others }];
     });
     // As many to a screen at every zoom, and fewer on a map smaller than the screen.
     const most = Math.ceil(CITIES * Math.max(0.5, closer, closer ** 2));
@@ -1339,14 +1342,29 @@ export class Renderer {
    * The names of provinces where there is room, around those of the cities. A name makes way for
    * counters: above or below those of its province. Where a battle goes on the swords stand beside it.
    */
-  private placeNames(store: Store, cam: Camera, cities: { shown: readonly CityName[]; font: string }, field: Field): PlacedName[] {
+  private placeNames(store: Store, cam: Camera, cities: { shown: readonly CityName[]; font: string }, field: Field, economy: boolean): PlacedName[] {
     const geo = this.geo!;
     const st = this.st!;
     const out: PlacedName[] = [];
     const great = new Map(cities.shown.map((city) => [city.id, city]));
-    // What names keep clear of: the counters on the screen, and the names that had to move.
+    // What names keep clear of: the counters on the screen, factories, and the names that had to move.
     const taken: Box[] = this.boxes.map(({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2, w, h })).filter((b) => !this.offScreen(b, b.w));
-    const fights: PlacedName[] = [];
+    store.provinces.forEach((view, i) => {
+      if (view.factory <= 0 && view.hub <= 0) return;
+      const cell = geo.spacing[i] * cam.scale;
+      const s = cam.toScreen(geo.sites[i]);
+      if (this.offScreen(s, cell)) return;
+      const { middle } = facilityRow(cell, view.visible && view.inBattle);
+      const { factory } = facilityLayout(cell, false, view.factory);
+      // On the economy map the bar of the stock and its numbers take the whole row.
+      if (economy) taken.push({ x: s.x, y: s.y + middle + 5, w: cell * 0.9, h: 26 });
+      else if (factory?.numbered) {
+        const w = 2 * factory.r + 2 * factory.font;
+        taken.push({ x: s.x + factory.x - factory.r + w / 2, y: s.y + middle, w, h: 2 * factory.r });
+      }
+    });
+    /** Those that cannot stay where they belong, to find their places once the others have theirs. */
+    const moving: { name: PlacedName; r: number; row: { top: number; bottom: number } | undefined }[] = [];
     st.provinces.forEach((prov, i) => {
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
@@ -1368,25 +1386,25 @@ export class Renderer {
         }
       }
       if (!name.text && !battle) return;
-      const r = battle ? Math.max(5, Math.min(9, cell * 0.07)) : 0;
-      const badge = battle ? 2 * (r + 3) + 3 : 0; // the swords and the space after them
-      const both = { w: name.w + badge, h: Math.max(name.h, battle ? 2 * (r + 3) : 0) };
       const row = field.rows.get(i);
-      const at = { ...name, ...both };
-      const places = [at];
-      if (row) places.push({ ...at, y: row.top - both.h / 2 - 5 }, { ...at, y: row.bottom + both.h / 2 + 5 });
-      const best = battle && row ? freePlace(places.slice(1), taken) : freePlace(places, taken);
-      name.over = best !== at;
-      name.y = best.y;
-      name.x = best.x + badge / 2;
-      if (battle) {
-        name.swords = { x: best.x - best.w / 2 + r + 3, y: best.y, r };
-        name.over = true;
-        fights.push(name);
-      } else out.push(name);
-      if (name.over) taken.push({ x: best.x, y: best.y, ...both });
+      if (battle || (row && taken.some((b) => overlap(name, b)))) {
+        moving.push({ name, r: battle ? Math.max(5, Math.min(9, cell * 0.07)) : 0, row });
+      } else {
+        name.over = taken.some((b) => overlap(name, b)); // a counter on its way past: the name stays readable
+        out.push(name);
+      }
     });
-    return [...out, ...fights];
+    for (const { x, y, w, h } of out) taken.push({ x, y, w, h });
+    for (const { name, r, row } of moving) {
+      const badge = r ? 2 * (r + 3) + 3 : 0; // the swords and the space after them
+      const both = { x: name.x, y: name.y, w: name.w + badge, h: Math.max(name.h, badge && 2 * (r + 3)) };
+      const places = row ? [{ ...both, y: row.top - both.h / 2 - 5 }, { ...both, y: row.bottom + both.h / 2 + 5 }] : [both];
+      const at = freePlace(places, taken);
+      taken.push(at);
+      if (r) name.swords = { x: at.x - at.w / 2 + r + 3, y: at.y, r };
+      out.push(Object.assign(name, { x: at.x + badge / 2, y: at.y, over: true }));
+    }
+    return out;
   }
 
   private drawNames(store: Store, names: readonly PlacedName[], on: boolean) {
@@ -1462,7 +1480,9 @@ function paintState(c: CanvasRenderingContext2D, state: State, r: number) {
   c.stroke();
 }
 
-function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, selected }: PlacedStack) {
+const stackFont = (size: number) => `700 ${size}px ${FONT}`;
+
+function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, selected }: PlacedStack) {
   if (selected) {
     c.fillStyle = CHOSEN;
     roundRect(c, -w / 2 - 4, -h / 2 - 4, w + 8, h + 8, 8);
@@ -1477,7 +1497,7 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, selected }
   c.lineWidth = 1.75;
   c.strokeStyle = "#ffffff";
   c.stroke();
-  c.font = STACK_FONT;
+  c.font = stackFont(size);
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillStyle = "#ffffff";

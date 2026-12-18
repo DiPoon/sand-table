@@ -24,6 +24,7 @@ import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
+import { Nations } from "./nations";
 import { InfoPanel } from "./panel";
 import { ResultCard } from "./result";
 import { Toasts } from "./toast";
@@ -84,6 +85,7 @@ export class Game {
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
   private readonly result: ResultCard;
+  private readonly nations: Nations;
   private readonly confirm: Confirm;
   private readonly watch = new Watch();
   /** What happened since the last notice. */
@@ -183,6 +185,7 @@ export class Game {
       setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
+      nations: () => this.showNations(!!this.nations.root.hidden),
       leave: () => {
         const closed = this.session.stop();
         clearSession(sessionStorage);
@@ -248,6 +251,7 @@ export class Game {
     });
     this.setMode("political");
     this.toasts = new Toasts(wrap);
+    this.nations = new Nations(wrap, () => this.showNations(false));
     this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }));
     this.result = new ResultCard(wrap, () => this.session.send({ case: "rematch", value: {} }));
     this.confirm = new Confirm(wrap);
@@ -1090,10 +1094,17 @@ export class Game {
     this.updateChrome();
   }
 
+  private showNations(open: boolean) {
+    this.nations.root.hidden = !open;
+    this.topbar.pressed(open);
+    this.nations.update(this.store);
+  }
+
   private updateChrome() {
     this.topbar.update(this.store, this.conn, this.surrender > 0);
     this.lobby.update(this.store);
     this.result.update(this.store);
+    this.nations.update(this.store);
     this.banner.hidden = !this.lost;
   }
 
@@ -1228,7 +1239,10 @@ export class Game {
   private order(p: Point, append: boolean) {
     if (!this.geo || this.stroke) return;
     if (this.buildTool) return this.setBuildTool(null);
-    const dest = this.geo.find(this.cam.toWorld(p));
+    // A marker from far covers the cells under it, and may have made way for another one: it stands
+    // for the province where most of its divisions are.
+    const hit = this.renderer.hit(p);
+    const dest = hit && "stack" in hit ? this.crowded(hit.stack) : this.geo.find(this.cam.toWorld(p));
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
@@ -1247,6 +1261,16 @@ export class Game {
     }
     this.syncPending();
     this.requestDraw();
+  }
+
+  /** The province with the most of these divisions, the first of those with as many. */
+  private crowded(ids: readonly number[]): number {
+    const count = new Map<number, number>();
+    for (const id of ids) {
+      const at = this.store.division(id)?.province;
+      if (at !== undefined) count.set(at, (count.get(at) ?? 0) + 1);
+    }
+    return [...count].sort(([a, n], [b, m]) => m - n || a - b)[0]?.[0] ?? -1;
   }
 
   private onCommandResult(r: CommandResult) {

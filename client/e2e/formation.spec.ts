@@ -44,6 +44,8 @@ async function rightClick(page: Page, key: string, shift = false) {
 const drawnTexts = (page: Page) =>
   page.evaluate(() => {
     const g = window.sandtable as any;
+    g.renderer.ordersOf = []; // what is kept is written again
+    g.renderer.stamps.clear();
     const proto = CanvasRenderingContext2D.prototype;
     const { fillText } = proto;
     const texts: string[] = [];

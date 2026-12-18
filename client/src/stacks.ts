@@ -73,16 +73,20 @@ export function stacks<M extends Member>(divisions: readonly M[], place: Int32Ar
   return out;
 }
 
-/** The size of a marker, in pixels: larger for more divisions, so that the weight of a front shows at a glance. */
-export function stackSize(count: number, textWidth: number): { w: number; h: number } {
-  const h = Math.round(16 + Math.min(10, 1.6 * Math.sqrt(count - 1)));
-  return { w: Math.round(Math.max(h * 1.25, textWidth + 10)), h };
+/**
+ * The size of a marker, in pixels: larger for more divisions, so that the weight of a front shows at
+ * a glance. `font` is the size of its number.
+ */
+export function stackSize(count: number, textWidth: number, font: number): { w: number; h: number } {
+  const h = Math.round(font * (1.33 + Math.min(0.83, 0.13 * Math.sqrt(count - 1))));
+  return { w: Math.round(Math.max(h * 1.25, textWidth + font * 0.8)), h };
 }
 
 /**
  * Moves boxes off each other and off the `fixed` ones, each way out the shortest, a few times over:
  * where there is no room for all, some still touch. None goes further than `most` from where it was.
- * One caught between two fixed ones looks around itself for the nearest place that is free of them.
+ * One caught between fixed ones looks around itself for the nearest place that is free of them, and a
+ * little further.
  */
 export function separate(boxes: Box[], fixed: readonly Box[], most: number, gap = 2) {
   const home = boxes.map(({ x, y }) => ({ x, y }));
@@ -114,7 +118,7 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, gap 
   const clear = (b: Box) => !fixed.some((f) => overlap(b, f));
   boxes.forEach((box, i) => {
     if (clear(box)) return;
-    for (let r = 3; r <= most; r += 3) {
+    for (let r = 3; r <= 1.6 * most; r += 3) {
       const ring = Array.from({ length: 16 }, (_, k) => ({ ...box, x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8) }));
       const free = ring.filter(clear);
       if (!free.length) continue;

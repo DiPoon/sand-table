@@ -94,7 +94,7 @@ export function hubMarker(cell: number, level: number, inBattle: boolean, half: 
   return { x: Math.min(-cell * 0.22, end - half), y: inBattle ? facilityRow(cell, true).middle : cell * 0.3 };
 }
 
-/** The side of the square that marks a factory on a small cell of the political map: larger for more levels, smaller on a map seen from far. */
+/** The side, in whole pixels, of the square that marks a factory on a small cell of the political map: larger for more levels, smaller on a map seen from far. */
 export function industrySide(cell: number, level: number): number {
-  return (3 + 0.75 * Math.min(level, 12)) * Math.max(0.6, Math.min(1, cell / 18));
+  return Math.max(2, Math.round((2 + Math.min(level, 12)) * Math.max(0.6, Math.min(1, cell / 18))));
 }

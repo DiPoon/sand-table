@@ -3,17 +3,20 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
-import { gatherings } from "../outcome";
+import { gatherings, standings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
 import { el, swatch, whole } from "./dom";
+import { percent } from "./nations";
 
 export interface TopBarActions {
   setPause(paused: boolean): void;
   setSpeed(speed: number): void;
   surrender(): void;
   leave(): void;
+  /** Shows or hides how far every nation is from surrendering. */
+  nations(): void;
 }
 
 export const SPEEDS = [1, 2, 3, 4, 5];
@@ -32,6 +35,7 @@ export class TopBar {
   private readonly stockpile: HTMLElement;
   private readonly gathered: HTMLElement;
   private readonly spent: HTMLElement;
+  private readonly standing: HTMLButtonElement;
   private readonly pause: HTMLButtonElement;
   private readonly speeds: HTMLButtonElement[];
   private readonly players: HTMLElement;
@@ -58,6 +62,11 @@ export class TopBar {
     this.stockpile.parentElement!.title = S.stockpileHint;
     this.gathered = item("gathered", S.gathered);
     this.spent = item("spent", S.spent);
+    this.standing = el("button", "standing", this.root);
+    this.standing.type = "button";
+    el("span", "label", this.standing, S.nations.chip);
+    el("span", "value", this.standing);
+    this.standing.addEventListener("click", () => actions.nations());
 
     const controls = el("div", "controls", this.root);
     this.pause = el("button", "pause", controls);
@@ -113,6 +122,24 @@ export class TopBar {
     });
   }
 
+  /** How much of its factories the player's nation has left, where losing them ends it. */
+  private showStanding(store: Store) {
+    const mine = store.joined ? standings(store).find((s) => s.id === store.factionId) : undefined;
+    this.standing.hidden = !mine || mine.fallen;
+    if (!mine || mine.fallen) return;
+    const share = percent(mine.share);
+    const value = this.standing.querySelector(".value")!;
+    if (value.textContent !== share) value.textContent = share;
+    this.standing.classList.toggle("near", mine.near);
+    const title = S.nations.chipHint(share, percent(store.static!.surrenderBelow), mine.left);
+    if (this.standing.title !== title) this.standing.title = title;
+  }
+
+  /** Whether the nations are shown. */
+  pressed(open: boolean) {
+    this.standing.setAttribute("aria-pressed", String(open));
+  }
+
   update(store: Store, conn: ConnState, surrendered: boolean) {
     const st = store.static;
     const status = store.status;
@@ -146,6 +173,8 @@ export class TopBar {
     this.showScore(store, hint);
     this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
     this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
+
+    this.showStanding(store);
 
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);

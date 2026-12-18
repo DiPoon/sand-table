@@ -1,10 +1,12 @@
-// Join screen: player name, faction choice from /api/match, and the phase of the room.
+// Join screen: player name, faction choice from /api/match, and the phase of the room. The map
+// beside it (/api/map) shows where each nation is, and its row how large it starts.
 
 import type { JoinInfo } from "../net";
-import { factionColor } from "../render";
+import { factionColor } from "../palette";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { el, swatch } from "./dom";
+import { fetchMap, JoinMap } from "./join-map";
 
 /** GET /api/match, see docs/protocol.md. */
 export interface MatchInfo {
@@ -33,6 +35,11 @@ export class JoinScreen {
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement }[] = [];
   private choice = "";
+  /** The nation under the pointer, on the map or in the list, by its ID. 0 = none. */
+  private over = 0;
+  private map: JoinMap | null = null;
+  private readonly atlas: HTMLElement;
+  private readonly caption: HTMLElement;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private abort = new AbortController();
 
@@ -45,7 +52,11 @@ export class JoinScreen {
     left: Promise<void> | null = null,
   ) {
     this.root = el("div", "join", container);
-    const card = el("form", "join-card", this.root);
+    const page = el("div", "join-page", this.root);
+    this.atlas = el("div", "join-atlas", page);
+    this.atlas.hidden = true; // until there is a map to show
+    this.caption = el("p", "join-caption", this.atlas);
+    const card = el("form", "join-card", page);
     el("h1", "", card, S.appTitle);
     this.status = el("p", "join-status", card, S.loadingMatch);
 
@@ -77,6 +88,51 @@ export class JoinScreen {
     if (left) void left.then(() => this.refresh());
     else this.refresh();
     if (!this.name.value) this.name.focus();
+    this.loadMap();
+  }
+
+  /** The names are enough to join: the map comes when it comes. */
+  private async loadMap() {
+    try {
+      const st = await fetchMap(this.matchId, this.abort.signal);
+      if (this.abort.signal.aborted) return;
+      this.atlas.hidden = false;
+      this.map = new JoinMap(this.atlas, st, {
+        over: (faction) => this.point(faction),
+        pick: (faction) => {
+          const f = this.info?.factions[faction - 1];
+          if (f && !f.taken) this.choose(f.key);
+        },
+      });
+      if (this.info) {
+        this.build(this.info); // with the sizes
+        this.render();
+      }
+    } catch (err) {
+      if (!this.abort.signal.aborted) console.warn(err);
+    }
+  }
+
+  private point(faction: number) {
+    if (faction === this.over) return;
+    this.over = faction;
+    this.highlight();
+  }
+
+  private choose(key: string) {
+    this.choice = key;
+    this.message.textContent = "";
+    this.render();
+  }
+
+  /** The nation under the pointer stands out on the map and in the list, or the one chosen. */
+  private highlight() {
+    const chosen = (this.info?.factions.findIndex((f) => f.key === this.choice) ?? -1) + 1;
+    const shown = this.over || chosen;
+    this.map?.show(shown);
+    this.buttons.forEach(({ button }, i) => button.classList.toggle("over", i + 1 === this.over));
+    const f = this.map?.st.faction(shown);
+    this.caption.textContent = f ? S.starts.size(f.name || f.key, f.start.provinces, f.start.factoryLevels, f.start.divisions) : S.starts.pick;
   }
 
   private async refresh() {
@@ -114,24 +170,47 @@ export class JoinScreen {
       button.setAttribute("aria-checked", String(f.key === this.choice));
       state.textContent = f.taken ? S.takenBy(f.player || "?") : S.free;
     });
+    this.highlight();
   }
 
-  /** Creates one button per faction. The match's factions do not change, so this runs once. */
+  /** Creates one button per faction. The match's factions do not change, so this runs once, and once more when their sizes are known. */
   private build(info: MatchInfo) {
     this.list.replaceChildren();
+    const nations = this.map?.st.factions ?? [];
+    const sizes = [
+      ["land", (id: number) => nations[id - 1].start.provinces],
+      ["factories", (id: number) => nations[id - 1].start.factoryLevels],
+      ["divisions", (id: number) => nations[id - 1].start.divisions],
+    ] as const;
+    this.list.classList.toggle("sized", nations.length > 0);
+    if (nations.length) {
+      const head = el("div", "faction-head", this.list);
+      head.title = S.starts.hint;
+      for (const [what] of sizes) el("span", "", head, S.starts[what]);
+    }
     this.buttons = info.factions.map((f, i) => {
-      const button = el("button", "faction", this.list);
+      // Around the button: one that is taken is disabled, and tells nothing of the pointer.
+      const row = el("div", "faction-row", this.list);
+      row.addEventListener("pointerenter", () => this.point(i + 1));
+      row.addEventListener("pointerleave", () => this.point(0));
+      const button = el("button", "faction", row);
       button.type = "button";
       button.setAttribute("role", "radio");
       button.dataset.key = f.key;
       swatch(factionColor(i + 1), button);
       el("span", "faction-name", button, f.name || f.key);
+      if (nations.length) {
+        for (const [what, of] of sizes) {
+          const most = Math.max(...nations.map((n) => of(n.id)), 1);
+          const cell = el("span", "faction-size", button, of(i + 1).toLocaleString("ko-KR"));
+          cell.dataset.what = what;
+          cell.style.setProperty("--share", `${(100 * of(i + 1)) / most}%`);
+        }
+      }
       const state = el("span", "faction-state", button);
-      button.addEventListener("click", () => {
-        this.choice = f.key;
-        this.message.textContent = "";
-        this.render();
-      });
+      button.addEventListener("click", () => this.choose(f.key));
+      button.addEventListener("focus", () => this.point(i + 1));
+      button.addEventListener("blur", () => this.point(0));
       return { key: f.key, button, state };
     });
   }
@@ -153,6 +232,7 @@ export class JoinScreen {
 
   destroy() {
     this.abort.abort();
+    this.map?.destroy();
     if (this.timer) clearTimeout(this.timer);
     this.root.remove();
   }

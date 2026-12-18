@@ -564,21 +564,25 @@ export class Ground {
   }
 
   /**
-   * How many pixels of the sheet differ from one painted afresh, for tests: none, or a change did
-   * not show. Painting afresh also mends it.
+   * For tests: how many pixels differ from the ground painted afresh, in the block that differs the
+   * most. A change that did not show leaves a cell or a line there; along the edges of shapes a few
+   * pixels always come out a little different when the shapes around them are painted or not. The
+   * ground is as painted afresh afterwards.
    */
   wrong(store: Store): number {
-    const { canvas, ctx } = this.sheet;
-    const was = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const { canvas: { width, height }, ctx } = this.sheet;
+    const was = ctx.getImageData(0, 0, width, height).data;
     this.dirty.fill(1);
     this.compare(store, true);
     this.paint(store);
-    const is = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let n = 0;
+    const is = ctx.getImageData(0, 0, width, height).data;
+    const blocks = new Uint32Array(this.dirty.length);
     for (let i = 0; i < is.length; i += 4) {
-      if (was[i] !== is[i] || was[i + 1] !== is[i + 1] || was[i + 2] !== is[i + 2]) n++;
+      if (Math.max(Math.abs(was[i] - is[i]), Math.abs(was[i + 1] - is[i + 1]), Math.abs(was[i + 2] - is[i + 2])) <= 24) continue;
+      const at = i / 4;
+      blocks[Math.floor(at / width / BLOCK) * this.cols + Math.floor((at % width) / BLOCK)]++;
     }
-    return n;
+    return Math.max(...blocks);
   }
 }
 

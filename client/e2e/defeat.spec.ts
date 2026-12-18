@@ -21,10 +21,14 @@ const holdings = (page: Page, faction: number) => page.evaluate((faction) => {
   return { land: own.length, factories: own.reduce((n, p) => n + p.factory, 0) };
 }, faction);
 
-/** What one frame writes on the map: names of provinces, and bare numbers. */
+/** What one frame writes on the map: names of provinces, and bare numbers that are not of divisions. */
 function written(page: Page) {
   return page.evaluate(() => {
-    const g = window.sandtable as unknown as { store: typeof window.sandtable.store; cam: unknown; hl: unknown; renderer: { draw(...args: unknown[]): void } };
+    const g = window.sandtable as unknown as {
+      store: typeof window.sandtable.store; cam: unknown; hl: unknown;
+      renderer: { draw(...args: unknown[]): void; stamps: { clear(): void }; boxes: { hit: { stack?: number[] } }[] };
+    };
+    g.renderer.stamps.clear(); // names and markers are written once and then copied
     const names = new Set(g.store.static!.provinces.map((p) => p.name));
     const proto = CanvasRenderingContext2D.prototype;
     const { fillText } = proto;
@@ -38,7 +42,9 @@ function written(page: Page) {
     } finally {
       proto.fillText = fillText;
     }
-    return { names: texts.filter((t) => names.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t)) };
+    // The markers of divisions that stand together have their number. Nothing else has.
+    const counts = new Set(g.renderer.boxes.map((b) => String(b.hit.stack?.length)));
+    return { names: texts.filter((t) => names.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t) && !counts.has(t)) };
   });
 }
 
@@ -122,9 +128,33 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await danube.keyboard.press("g");
     await redrawn(danube);
     await stroke(danube, painted[0], painted[1]);
+    // How far Poland is from that is told all the way, and never that it is there before it is.
+    await page.locator(".standing").click();
+    const line = page.locator('.nations li[data-key="poland"]');
+    await expect(line).toContainText("100%");
+    await page.evaluate(() => {
+      const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+      const list = document.querySelector(".nations ul")!;
+      new MutationObserver(() => {
+        const text = list.querySelector('[data-key="poland"]')?.textContent ?? "";
+        if (text !== seen.at(-1)) seen.push(text);
+      }).observe(list, { childList: true, subtree: true });
+    });
     await resume(page);
     await page.waitForFunction((poland) => window.sandtable.store.status!.defeats.some((d) => d.factionId === poland), id.poland, { timeout: 240_000 });
     await pause(page);
+    await expect(line).toContainText("졌습니다");
+    await expect(page.locator(".standing .value")).toHaveText(/^\d{3}%$/); // Germany's own, with what it took
+    const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+    const shares = seen.flatMap((text) => /(\d+)%항복까지 (\d+)레벨/.exec(text)?.slice(1).map(Number) ?? []);
+    expect(shares.length).toBeGreaterThan(4);
+    for (let i = 0; i < shares.length; i += 2) {
+      expect(shares[i]).toBeGreaterThanOrEqual(20);
+      expect(shares[i + 1]).toBeGreaterThan(0);
+    }
+    expect(shares.at(-2)).toBeLessThan(45);
+    await shot(page, "3-nations");
+    await page.locator(".nations-close").click();
     const [fall] = await page.evaluate(() => window.sandtable.store.status!.defeats);
     expect(fall).toMatchObject({ factionId: id.poland, cause: DefeatCause.OVERRUN, heir: id.germany });
     expect(fall.left).toBeGreaterThan(0);
