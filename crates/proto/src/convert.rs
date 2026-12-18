@@ -24,7 +24,10 @@ pub fn faction_number(faction: Option<FactionId>) -> u32 {
     faction.map_or(0, |f| u32::from(f.get()))
 }
 
-/// 정적 데이터 전체(`Welcome.static`). 판마다 한 번 만들어 두고 접속마다 보낸다.
+/// 정적 데이터 전체(`Welcome.static`, `GET /api/map`). 판마다 한 번 만들어 두고 접속마다 보낸다.
+///
+/// 참가하지 않은 사람도 받는다. 시나리오와 지도([`World`])만 받아 만드므로, 지금의 사단이나 재고처럼
+/// 숨기는 것이 실릴 수 없다.
 pub fn static_data(world: &World) -> pb::StaticData {
     let World {
         scenario: _, // 클라이언트는 시나리오의 이름을 쓰지 않는다
@@ -34,13 +37,13 @@ pub fn static_data(world: &World) -> pb::StaticData {
         provinces,
         geometry,
         factions,
-        initial_control: _, // 지금의 통제는 뷰가 싣는다
-        initial_divisions: _,
+        initial_control,      // 처음의 것. 지금의 통제는 뷰가 싣는다
+        initial_divisions: _, // 진영마다 수만 싣는다(start_of)
         commanders,
         armies: _, // 군은 자기 진영에만 보이므로 뷰가 싣는다
         initial_stock: _,
         time_limit,
-        surrender_below: _, // 지는지는 서버가 정해 알린다
+        surrender_below, // 화면이 남은 정도를 보이는 데 쓴다. 지는지는 서버가 정해 알린다
     } = world;
     let mut edges = Vec::new();
     for (index, province) in provinces.iter().enumerate() {
@@ -66,7 +69,7 @@ pub fn static_data(world: &World) -> pb::StaticData {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let mut message = province_message(p);
+                let mut message = province_message(p, initial_control[i]);
                 if let Some(shape) = geometry {
                     message.polygon.clone_from(&shape.polygons[i]);
                 }
@@ -74,7 +77,11 @@ pub fn static_data(world: &World) -> pb::StaticData {
             })
             .collect(),
         edges,
-        factions: factions.iter().map(faction_message).collect(),
+        factions: factions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| faction_message(f, &start_of(world, FactionId::from_index(i))))
+            .collect(),
         commanders: commanders.iter().map(commander_message).collect(),
         max_queued: rules.operations.max_queued,
         economy: Some(economy_message(&rules.economy)),
@@ -89,6 +96,8 @@ pub fn static_data(world: &World) -> pb::StaticData {
                 .map(threshold_message)
                 .collect(),
         }),
+        surrender_below: surrender_below
+            .map_or(0, |limit| u32::try_from(limit).expect("기준은 1~1000‰이다")),
     }
 }
 
@@ -240,7 +249,7 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
     }
 }
 
-fn province_message(province: &Province) -> pb::Province {
+fn province_message(province: &Province, owner: Option<FactionId>) -> pb::Province {
     let Province {
         key,
         name,
@@ -261,6 +270,7 @@ fn province_message(province: &Province) -> pb::Province {
         x: *x,
         y: *y,
         coast: *coast,
+        start_controller: faction_number(owner),
     }
 }
 
@@ -283,11 +293,41 @@ fn edge_message(from: ProvinceId, edge: &Edge) -> pb::Edge {
     }
 }
 
-fn faction_message(faction: &Faction) -> pb::Faction {
+/// 시나리오가 한 진영에 주는 것.
+struct Start {
+    provinces: u32,
+    factory_levels: u32,
+    divisions: u32,
+}
+
+fn start_of(world: &World, faction: FactionId) -> Start {
+    let held = world.provinces.iter().zip(&world.initial_control);
+    let held: Vec<&Province> = held
+        .filter(|(_, owner)| **owner == Some(faction))
+        .map(|(province, _)| province)
+        .collect();
+    let divisions = world.initial_divisions.iter();
+    let count = |n: usize| u32::try_from(n).expect("프로빈스와 사단의 번호는 u32에 든다");
+    Start {
+        provinces: count(held.len()),
+        factory_levels: held.iter().map(|p| u32::from(p.factory)).sum(),
+        divisions: count(divisions.filter(|d| d.faction == faction).count()),
+    }
+}
+
+fn faction_message(faction: &Faction, start: &Start) -> pb::Faction {
     let Faction { key, name } = faction;
+    let Start {
+        provinces,
+        factory_levels,
+        divisions,
+    } = start;
     pb::Faction {
         key: key.clone(),
         name: name.clone(),
+        start_provinces: *provinces,
+        start_factory_levels: *factory_levels,
+        start_divisions: *divisions,
     }
 }
 

@@ -595,6 +595,47 @@ fn reasons_agree_with_the_schema() {
     }
 }
 
+/// 시작할 때의 것과 항복의 기준: 시나리오에 적힌 그대로다.
+#[test]
+fn the_start_of_each_faction() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&dir, "europe").unwrap();
+    let message = static_data(&world);
+    assert_eq!(message.surrender_below, 200);
+    assert_eq!(
+        static_data(&data::load(&dir, "duel").unwrap()).surrender_below,
+        0,
+        "기준이 없는 판"
+    );
+    let owner = |p: &pb::Province| p.start_controller;
+    let owners = world.initial_control.iter();
+    assert!(
+        message
+            .provinces
+            .iter()
+            .map(owner)
+            .eq(owners.map(|f| f.map_or(0, |f| u32::from(f.get()))))
+    );
+    for (number, faction) in (1..).zip(&message.factions) {
+        let mine = message.provinces.iter().zip(&world.provinces);
+        let mine: Vec<_> = mine.filter(|(p, _)| owner(p) == number).collect();
+        let levels: u32 = mine.iter().map(|(_, p)| u32::from(p.factory)).sum();
+        let divisions = world.initial_divisions.iter();
+        let divisions = divisions.filter(|d| u32::from(d.faction.get()) == number);
+        assert!(levels > 0, "{}", faction.name);
+        assert_eq!(
+            (
+                usize::try_from(faction.start_provinces).unwrap(),
+                faction.start_factory_levels,
+                usize::try_from(faction.start_divisions).unwrap(),
+            ),
+            (mine.len(), levels, divisions.count()),
+            "{}",
+            faction.name
+        );
+    }
+}
+
 /// 정적 데이터: 간선은 한 번씩, 강의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {

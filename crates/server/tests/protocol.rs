@@ -87,6 +87,8 @@ struct HttpResponse {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
+    /// 머리 뒤에 온 바이트 그대로. 글자가 아닌 본문을 볼 때 쓴다.
+    bytes: Vec<u8>,
 }
 
 impl HttpResponse {
@@ -134,10 +136,12 @@ async fn get(addr: SocketAddr, path: &str) -> HttpResponse {
         true => body.split("\r\n").nth(1).unwrap_or("").to_string(),
         false => body.to_string(),
     };
+    let start = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     HttpResponse {
         status,
         headers,
         body,
+        bytes: raw.split_off(start),
     }
 }
 
@@ -729,6 +733,44 @@ async fn the_web_client_is_served_when_its_directory_exists() {
         TestServer::start(config(None, vec![Duration::from_secs(1)]), Some(&missing)).await;
     assert_eq!(get(server.addr, "/").await.status, 404);
     assert_eq!(server.match_info("m").await.0, 200);
+}
+
+/// 참가하기 전에 보는 지도(`GET /api/map`)는 시작할 때의 것이다. 판이 흐르고 한 진영의 사단이 모두
+/// 사라진 뒤에도 바이트까지 같다. 지금의 것은 숨기는 것이라 실리지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_map_before_joining_tells_only_the_start() {
+    use pb::client_message::Msg;
+    let mut server = TestServer::start(config(None, vec![Duration::from_millis(2)]), None).await;
+    let map = get(server.addr, "/api/map?id=m").await;
+    assert_eq!(map.status, 200);
+    assert_eq!(
+        map.header("content-type").as_deref(),
+        Some("application/x-protobuf")
+    );
+    assert_eq!(get(server.addr, "/api/map?id=nope").await.status, 404);
+    let data = pb::StaticData::decode(&map.bytes[..]).unwrap();
+    let divisions: Vec<_> = data.factions.iter().map(|f| f.start_divisions).collect();
+    assert_eq!(divisions, [4, 4]);
+
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    assert_eq!(
+        a.static_data.as_ref(),
+        Some(&data),
+        "참가하면 같은 것을 받는다"
+    );
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("a few ticks", |p| p.tick() > 3).await;
+    b.send(order(1, &sim::Order::Surrender)).await;
+    a.pump("the end", |p| p.phase() == pb::MatchPhase::Ended)
+        .await;
+    let left = &a.view.as_ref().unwrap().divisions;
+    assert!(left.iter().all(|d| d.faction.get() == 1), "사단이 사라졌다");
+    assert_eq!(get(server.addr, "/api/map?id=m").await.bytes, map.bytes);
+    server.stop_room().await;
 }
 
 /// 항복, 결과, 새 판이 같은 연결 위로 오간다.
