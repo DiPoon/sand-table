@@ -271,10 +271,10 @@ impl Production {
         let books = Books::of(map, view);
         let low = |p: Pool| books.stock[p] < books.storage[p] * self.list.stock / 1000;
         running.any(|w| match self.line_of(w.id) {
-            // 여러 무리에서 받을 수 있다. 채우고 있는 것이 하나라도 모자라면 기다린다([`Judgement::giver`]).
+            // 여러 무리에서 받을 수 있다. 목표를 넘은 것이 하나라도 있으면 간다([`Judgement::giver`]).
             Line::Connect => {
                 let pools = books.around(map, view, self.steps, &w.job);
-                pools.into_iter().any(|p| books.income[p] > 0 && low(p))
+                !pools.is_empty() && pools.into_iter().all(low)
             }
             _ => books.pool_of(&w.job).is_some_and(low),
         })
@@ -500,11 +500,9 @@ impl Judgement<'_> {
             return self.books.pool_of(job);
         }
         let pools = self.books.around(self.map, self.view, self.steps, job);
-        // 서버는 가까운 허브의 것부터 쓴다. 재고를 채우고 있는 무리가 닿으면 그것이 찰 때까지 기다린다.
-        let filling = |p: &&Pool| self.guarded && self.short[**p] && self.books.income[**p] > 0;
-        if let Some(&pool) = pools.iter().find(filling) {
-            return Some(pool);
-        }
+        // 재고를 채우는 줄의 아래에서는 `left`가 목표를 넘은 재고다. 그래서 목표를 넘은 무리가 하나라도 닿으면
+        // 그것으로 잇는다. 채우고 있는 무리까지 모두 차기를 기다리면, 더 아래의 줄이 그 무리의 것을 빼 쓰는
+        // 동안 끝내 잇지 못한다.
         pools.into_iter().max_by_key(|&p| {
             let enough = self.left[p] >= cost && !self.dry[p];
             let growing = self.books.income[p] > 0;

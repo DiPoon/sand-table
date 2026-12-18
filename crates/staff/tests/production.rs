@@ -751,23 +751,42 @@ fn a_bigger_hub_that_never_fills_does_not_hold_up_the_factories_of_another() {
     }
 }
 
-/// 재고 채우기의 아래에서는, 길에 닿는 무리 가운데 채우고 있는 것이 있으면 그것이 찰 때까지 잇지 않는다: 서버는
-/// 가까운 허브의 것부터 쓴다. 잇는 도중에 목표 아래로 내려가면 바로 멈춘다.
-#[test]
-fn joining_below_the_stock_takes_nothing_from_a_hub_that_is_filling() {
-    let mut game = Match::new(strip(12, &[0, 4], &[]));
-    let full = game.state.provinces[4].stock.max(9000 * PRODUCT);
-    let goal = full / 2;
-    game.state.provinces[0].stock = goal - 300 * PRODUCT;
-    game.state.provinces[4].stock = full;
-    game.look();
-    let mut list = game.list(&[Line::Stock, Line::Connect]);
+/// 재고 채우기의 아래로 옮긴 허브 잇기.
+fn connect_below_the_stock(game: &Match, also: &[Line]) -> ProductionList {
+    let on: Vec<Line> = [&[Line::Stock, Line::Connect], also].concat();
+    let mut list = game.list(&on);
     let connect = list.lines.remove(4);
     list.lines.insert(6, connect);
-    game.give(&list);
+    assert_eq!(list.lines[5].0, Line::Stock);
+    assert_eq!(list.lines[6].0, Line::Connect);
+    list
+}
+
+/// 재고 채우기의 아래에서는 목표를 넘은 재고로만 잇는다. 닿는 무리가 모두 목표 아래로 내려가면 바로 멈춘다.
+#[test]
+fn joining_below_the_stock_spends_only_what_is_over_the_goal() {
+    // 따지는 때와 겹치지 않도록 시작을 달리해 본다.
+    for start in [100, 130, 160, 190, 220, 250] {
+        let mut world = strip(12, &[0, 4], &[]);
+        world.provinces[0].hub = 1; // 목표 위의 자리가 작아 길의 값에 못 미친다
+        let goal = world.rules.economy.hub_storage[0] / 2;
+        let mut game = Match::new(world);
+        game.state.provinces[0].stock = goal + (750 + start) * PRODUCT;
+        game.state.provinces[4].stock = 0;
+        game.look();
+        let list = connect_below_the_stock(&game, &[]);
+        game.give(&list);
+        let low = spends_nothing_below(&mut game, goal, 900);
+        assert!(low > 5, "it ran out on the way: {low}");
+        assert!((0..4).all(|a| game.level(a, a + 1) == 1));
+    }
+}
+
+/// 0의 허브가 목표 아래인 동안 벌인 일이 아무것도 받지 않는지 본다. 그런 틱의 수를 돌려준다.
+fn spends_nothing_below(game: &mut Match, goal: i64, ticks: u64) -> u64 {
     let mut before = game.state.provinces[0].stock;
     let mut low = 0;
-    for _ in 0..900 {
+    for _ in 0..ticks {
         let now = game.state.provinces[0].stock;
         game.step(Vec::new());
         let spent: i64 = game.works().iter().map(|w| w.received).sum();
@@ -778,8 +797,52 @@ fn joining_below_the_stock_takes_nothing_from_a_hub_that_is_filling() {
         }
         before = now;
     }
-    assert!(low > 5);
-    assert!((0..4).all(|a| game.level(a, a + 1) == 1));
+    low
+}
+
+/// 시설은 곁의 허브가 목표 아래로 내려가면 멈춘다. 멀리 있는 큰 허브가 넉넉해도 그렇다.
+#[test]
+fn factories_do_not_drain_their_hub_because_another_is_rich() {
+    let mut world = strip(8, &[0, 4], &[]);
+    world.provinces[0].hub = 1;
+    world.provinces[0].factory = 1; // 모이는 것보다 빨리 쓴다
+    world.provinces[4].hub = 5;
+    let goal = world.rules.economy.hub_storage[0] / 2;
+    let big = world.rules.economy.hub_storage[4];
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = goal * 2;
+    game.state.provinces[4].stock = big;
+    game.look();
+    game.turn_on(&[Line::Stock]);
+    // 먼 쪽의 시설은 4의 것이라, 0의 둘레에서만 짓게 한다.
+    let build = Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(1)],
+        level: 5,
+    };
+    let mut list = game.list(&[Line::Stock]);
+    let manual = list.lines.remove(2);
+    list.lines.push(manual);
+    game.give(&list);
+    game.step(vec![build]);
+    assert!(spends_nothing_below(&mut game, goal, 900) > 5);
+}
+
+/// 목표를 넘은 무리가 닿으면, 작은 허브가 차기를 기다리지 않는다: 더 아래의 줄이 그 허브의 것을 빼 쓰는 동안에는
+/// 차지 않을 수 있다.
+#[test]
+fn joining_does_not_wait_for_a_hub_the_lines_below_keep_empty() {
+    let mut world = strip(12, &[0, 4], &[]);
+    world.provinces[4].factory = 1; // 모이지만 목표까지는 오래 걸린다
+    let full = world.rules.economy.hub_storage[2];
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = full;
+    game.state.provinces[4].stock = 100 * PRODUCT;
+    game.look();
+    let list = connect_below_the_stock(&game, &[Line::Factories]);
+    game.give(&list);
+    game.until("joined", 200, |g| (0..4).all(|a| g.level(a, a + 1) == 1));
+    assert!(game.state.provinces[4].stock < full / 2);
 }
 
 /// 취소한 길의 한쪽 허브를 잃어도, 그쪽의 다른 허브에서 돌아가는 길을 놓지 않는다.
