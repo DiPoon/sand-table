@@ -2422,6 +2422,8 @@ export enum RejectReason {
   PERSISTENT = 16,
 
   /**
+   * staff only
+   *
    * @generated from enum value: REJECT_REASON_INVALID_FORMATION = 17;
    */
   INVALID_FORMATION = 17,

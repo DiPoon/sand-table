@@ -19,7 +19,7 @@ use crate::objectives::{Enemy, Mission};
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 

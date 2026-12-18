@@ -381,6 +381,19 @@ fn messages_out_of_order_are_errors() {
     assert!(matches!(session.restore(&[]), Err(Error::Order(_))));
     assert_eq!(session.order(&start), Err(pb::RejectReason::NoObjective));
     assert_eq!(session.order(&[9]), Err(pb::RejectReason::Malformed));
+    // A delta that skips one is refused: laid over the view it would only go wrong without a word.
+    let mut delta = || loop {
+        room.tick().unwrap();
+        let bytes = player.next_message().unwrap();
+        let message = pb::ServerMessage::decode(&bytes[..]).unwrap();
+        if matches!(message.msg, Some(pb::server_message::Msg::Delta(_))) {
+            break bytes;
+        }
+    };
+    let (first, second) = (delta(), delta());
+    assert!(matches!(session.receive(&second), Err(Error::Order(_))));
+    assert!(session.receive(&first).unwrap());
+    assert!(session.receive(&second).unwrap());
 }
 
 fn reference() -> PathBuf {

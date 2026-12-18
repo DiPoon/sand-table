@@ -35,9 +35,13 @@ export class PlanMemory {
 
   constructor(private readonly storage: PlanStorage) {}
 
+  /** The key of a match and faction. What is saved under it is of that match only. */
+  static key(matchKey: string, faction: number): string {
+    return `${PREFIX}${matchKey}.${faction}`;
+  }
+
   /** Turns to a match and faction. Returns what is kept of it, or undefined if that is the one it is on already. */
-  open(matchKey: string, faction: number): Uint8Array | undefined {
-    const key = `${PREFIX}${matchKey}.${faction}`;
+  open(key: string): Uint8Array | undefined {
     if (key === this.key) return undefined;
     this.flush();
     this.key = key;
@@ -56,9 +60,19 @@ export class PlanMemory {
     this.key = "";
   }
 
-  save(bytes: Uint8Array) {
+  /** Saves what the staff gave for the match of `key`. What comes late for another match is dropped. */
+  save(key: string, bytes: Uint8Array) {
+    if (key !== this.key) return;
     this.latest = bytes;
     this.timer ??= setTimeout(() => this.flush(), WRITE_MS);
+  }
+
+  /** Drops what is kept of the match it is on. */
+  forget() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.latest = null;
+    if (this.key) this.storage.removeItem(this.key);
   }
 
   /** Writes what is not written yet. The last chance is when the page goes. */

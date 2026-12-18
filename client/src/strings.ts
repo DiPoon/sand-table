@@ -338,7 +338,7 @@ export const S = {
   armyDivisions: (n: number) => `사단 ${n}`,
   noCommander: "군단장 없음",
   commander: "군단장",
-  commanderHint: (attack: number, defense: number) => `군단장 · 군단의 공격 +${attack}% · 방어 +${defense}%`,
+  commanderHint: (attack: number, defense: number) => `군단장 · 군단의 공격 ${signed(attack)}% · 방어 ${signed(defense)}%`,
   stance: "성향",
   stances: {
     [Stance.UNSPECIFIED]: "",
@@ -458,7 +458,7 @@ export const S = {
   pinned: "수동 지정",
   previewTarget: "미리보기",
   // Notifications
-  staffBroken: "작전 계산이 멈췄습니다. 새로고침하면 저장해 둔 작전에서 이어집니다.",
+  staffBroken: "작전 계산이 멈췄습니다. 군은 받은 길까지만 갑니다. 저장해 둔 작전을 지웠으니, 새로고침하면 빈 계획으로 다시 지휘합니다.",
   planForgotten: "저장해 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
   rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
@@ -504,6 +504,10 @@ export const S = {
   } as Record<ErrorCode, string>,
   destroyed: (name: string) => `${name} 소멸`,
 };
+
+function signed(n: number): string {
+  return n < 0 ? String(n) : `+${n}`;
+}
 
 export function waitLabel(wait: Wait, kind?: MissionKind): string {
   if (wait === Wait.PARTIAL && kind === undefined) return "일부 이동 · 나머지는 회복 중이거나 경로 차단";

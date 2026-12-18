@@ -66,10 +66,15 @@ impl Session {
             Some(Msg::Delta(delta)) => {
                 let delta = delta_from_message(&delta)?;
                 let game = self.game()?;
-                let mut view = game.view.take().ok_or(Error::Order("no snapshot yet"))?;
-                if !delta.fits(&view) {
+                let view = game.view.as_ref().ok_or(Error::Order("no snapshot yet"))?;
+                if !delta.fits(view) {
                     return Err(Error::Order("the delta is of another map"));
                 }
+                // 건너뛴 델타 위에 얹으면 오류 없이 뷰만 틀어진다. 부르는 쪽이 스냅샷부터 다시 받는다.
+                if delta.tick != view.tick + 1 {
+                    return Err(Error::Order("the delta does not follow the view"));
+                }
+                let mut view = game.view.take().ok_or(Error::Order("no snapshot yet"))?;
                 view.apply(&delta);
                 game.see(view)?;
                 Ok(true)

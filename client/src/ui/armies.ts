@@ -416,7 +416,7 @@ export class ArmyBar {
       this.parent.hidden = !fields.length;
       this.parent.disabled = store.plans.creating(armyId);
       // Once they are a field army there is nothing to make of them again.
-      const { parent } = commanded[0];
+      const parent = commanded[0]?.parent;
       const together = !!parent && commanded.every((a) => a.parent === parent) &&
         plans.filter((a) => a.parent === parent).length === commanded.length;
       this.create.disabled = together || commanded.some((a) => store.plans.creating(a.id));

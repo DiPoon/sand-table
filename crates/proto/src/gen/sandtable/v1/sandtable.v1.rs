@@ -1047,6 +1047,7 @@ pub enum RejectReason {
     NoObjective = 15,
     /// staff only
     Persistent = 16,
+    /// staff only
     InvalidFormation = 17,
     /// staff only
     StaleOrder = 18,

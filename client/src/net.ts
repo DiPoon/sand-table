@@ -18,7 +18,7 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffCommandsSchema, StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { PlanMemory } from "./memory";
+import { PlanMemory } from "./memory";
 import type { Answer } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
 import type { Store } from "./store";
@@ -34,6 +34,9 @@ export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd
 
 /** The oneof of StaffOrder, e.g. {case: "startOperations", value: {armyId: 1}}. */
 export type StaffCmd = NonNullable<MessageInitShape<typeof StaffOrderSchema>["order"]>;
+
+/** Why a march of the staff may be refused in the normal run of things: its division broke, died, or the match ended. */
+const EXPECTED = new Set([RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER]);
 
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
@@ -124,8 +127,15 @@ export class Session {
   /** When the staff last failed. */
   private staffFailed = -Infinity;
   private staffBroken = false;
-  /** Marches and halts of the staff whose result is still to come. Nobody asked for them one by one. */
-  private readonly quiet = new Set<number>();
+  /**
+   * Marches and halts of the staff whose results are still to come, with the tick they were to be
+   * applied in, -1 until accepted. Nobody asked for them one by one.
+   */
+  private readonly quiet = new Map<number, number>();
+  /** Changes of corps the staff gave while the connection was being replaced: they go with the next one. */
+  private held: CommandCmd[] = [];
+  /** Where the plan of the match being played is kept. */
+  private planKey = "";
   state: ConnState = "closed";
 
   constructor(
@@ -190,13 +200,14 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
+    const key = this.planKey;
     this.staff.ask({ order: bytes }, (answer) => {
-      if (ws !== this.ws) return;
+      if (ws !== this.ws) return this.keep(answer, key);
       // A change of corps is done when the server has applied it. The rest is done with the plan.
       const posting = order.case === "assignDivisions" && !answer.refusal && !answer.error;
       if (answer.refusal || answer.error) given(CommandStatus.REJECTED, answer.refusal);
       else if (!posting) given(CommandStatus.ACCEPTED);
-      const plan = this.take(answer, posting ? seq : undefined);
+      const plan = this.take(answer, key, posting ? seq : undefined);
       if (plan) this.store.planned(plan);
     });
     return seq;
@@ -216,10 +227,11 @@ export class Session {
   }
 
   /**
-   * Sends and saves what the staff gave, and returns the plan to draw. `posting` is the number of
-   * the player's order that changed a corps: its command goes by the same number.
+   * Sends and saves what the staff gave, and returns the plan to draw. `key` is that of the match
+   * it was asked in. `posting` is the number of the player's order that changed a corps: its command
+   * goes by the same number.
    */
-  private take(answer: Answer, posting?: number): StaffPlan | undefined {
+  private take(answer: Answer, key: string, posting?: number): StaffPlan | undefined {
     if (answer.error) this.staffFails(answer.error);
     if (answer.forgotten) {
       console.warn("the saved plan is of no use:", answer.forgotten);
@@ -228,11 +240,23 @@ export class Session {
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         if (cmd.case === "assignDivisions") this.command(cmd, posting);
-        else if (cmd.case) this.quiet.add(this.command(cmd));
+        else if (cmd.case) this.quiet.set(this.command(cmd), -1);
       }
     }
-    if (answer.memory) this.opts.memory?.save(answer.memory);
+    if (answer.memory) this.opts.memory?.save(key, answer.memory);
     return answer.plan && fromBinary(StaffPlanSchema, answer.plan);
+  }
+
+  /**
+   * An answer that came for a connection that is gone. The staff took it as said: what it saved
+   * stands, and the changes of corps it gave out would be lost. Its marches it gives again.
+   */
+  private keep(answer: Answer, key: string) {
+    if (answer.memory) this.opts.memory?.save(key, answer.memory);
+    if (!answer.commands) return;
+    for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
+      if (cmd.case === "assignDivisions") this.held.push(cmd);
+    }
   }
 
   /**
@@ -245,6 +269,8 @@ export class Session {
     const now = Date.now();
     if (now - this.staffFailed < STAFF_TRIAL_MS) {
       this.staffBroken = true;
+      // What it saved may be what makes it fail: a reload starts over with an empty plan.
+      this.opts.memory?.forget();
       this.events.staff?.("broken");
       return;
     }
@@ -315,10 +341,12 @@ export class Session {
     const { msg } = m;
     // These two are no news to the staff. The last error must be known before the connection closes.
     if (msg.case === "error" || msg.case === "commandResult") return this.handle(m);
-    const memory = msg.case === "welcome" ? this.opts.memory?.open(msg.value.matchKey, msg.value.factionId) : undefined;
+    if (msg.case === "welcome") this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
+    const key = this.planKey;
+    const memory = msg.case === "welcome" ? this.opts.memory?.open(key) : undefined;
     this.staff.ask({ message: bytes, memory }, (answer) => {
-      if (ws !== this.ws) return;
-      const plan = this.take(answer);
+      if (ws !== this.ws) return this.keep(answer, key);
+      const plan = this.take(answer, key);
       if (ws === this.ws) this.handle(m, plan); // else the staff failed, and all of it comes again
     });
   }
@@ -334,6 +362,7 @@ export class Session {
         break;
       case "snapshot":
         s.snapshot(m.msg.value, plan);
+        for (const cmd of this.held.splice(0)) this.command(cmd);
         break;
       case "delta":
         if (!s.delta(m.msg.value, plan)) {
@@ -341,15 +370,23 @@ export class Session {
           this.reconnectNow();
           return;
         }
+        for (const [seq, tick] of this.quiet) if (tick >= 0 && s.tick >= tick) this.quiet.delete(seq);
         break;
       case "matchStatus":
         s.setStatus(m.msg.value);
         break;
-      case "commandResult":
+      case "commandResult": {
         // A march can come too late, when its division has just broken. The staff sees that in the
         // next view and goes on from there: nothing the player has to know.
-        if (!this.quiet.delete(m.msg.value.clientSeq)) this.events.commandResult?.(m.msg.value);
+        const r = m.msg.value;
+        if (!this.quiet.has(r.clientSeq)) this.events.commandResult?.(r);
+        else if (r.status === CommandStatus.ACCEPTED) this.quiet.set(r.clientSeq, Number(r.applyTick));
+        else {
+          this.quiet.delete(r.clientSeq);
+          if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);
+        }
         break;
+      }
       case "error":
         if (m.msg.value.fatal) this.fatalError = m.msg.value; // the server closes the connection next
         else this.events.error?.(m.msg.value);

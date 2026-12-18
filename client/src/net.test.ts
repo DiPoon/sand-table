@@ -414,6 +414,47 @@ describe("Session with the staff", () => {
     expect(staff.asked.at(-2)!.memory).toBeUndefined();
   });
 
+  it("keeps quiet about marches the server refuses when applying them too, and tells the console when it is odd", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [march(1), march(2)] });
+    const [a, b] = sent(ws).map((c) => c.clientSeq);
+    const result = (clientSeq: number, status: CommandStatus, reason = RejectReason.UNSPECIFIED) =>
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status, reason, applyTick: 7n } } });
+    result(a, CommandStatus.ACCEPTED);
+    result(b, CommandStatus.ACCEPTED);
+    result(a, CommandStatus.REJECTED, RejectReason.DIVISION_RETREATING);
+    result(b, CommandStatus.REJECTED, RejectReason.INVALID_ROUTE);
+    expect(results).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // Once the tick has passed, the numbers are nobody's: a late word on them is told.
+    delta(ws, 7n);
+    staff.answer({ plan: {}, commands: [march(3)] });
+    const [c] = sent(ws).map((x) => x.clientSeq).slice(2);
+    result(c, CommandStatus.ACCEPTED);
+    delta(ws, 8n);
+    staff.answer({ plan: {} });
+    result(c, CommandStatus.REJECTED, RejectReason.MATCH_OVER);
+    expect(results).toEqual([{ clientSeq: c, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_OVER }]);
+  });
+
+  it("sends with the next connection a change of corps the staff gave while the last one went, and saves for the match it was asked in", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    ws.drop();
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)], memory: new Uint8Array([4]) });
+    expect(sent(ws)).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all.at(-1)!;
+    enter(next, RUNNING);
+    expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    session.stop();
+    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1))).toEqual(new Uint8Array([4]));
+  });
+
   it("starts over from a snapshot when the staff missed a view, and goes on without it if that does not help", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const memory = new Uint8Array([9]);
