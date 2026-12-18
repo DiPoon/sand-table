@@ -126,7 +126,7 @@ describe("the staff on the page", () => {
       const good = await designatorOf(map);
       const staff = (good as unknown as { staff: Staff }).staff;
       let tries = 0;
-      let there = 0;
+      let told = 0;
       const designator = new Designator();
       const load = async () => {
         if (++tries === 1) throw new Error("no file");
@@ -135,17 +135,21 @@ describe("the staff on the page", () => {
       };
       const ask = () => designator.designate(ground(1, 2), 1, task);
       designator.setMap(map);
-      designator.start(load, () => there++);
+      expect(designator.failed).toBe(false);
+      designator.start(load, () => told++);
       await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+      expect([designator.failed, told]).toEqual([true, 1]); // so that it can be said
       expect(ask()).toBeUndefined();
       expect(tries).toBe(1); // not at every move of the pointer
       vi.advanceTimersByTime(2500);
       expect(ask()).toBeUndefined();
-      await vi.waitFor(() => expect(there).toBe(1));
+      await vi.waitFor(() => expect(told).toBe(2));
+      expect(designator.failed).toBe(false);
       expect(ask()).toBeUndefined(); // it stops on the question
+      expect(designator.failed).toBe(true);
       vi.advanceTimersByTime(2500);
       expect(ask()).toBeUndefined();
-      await vi.waitFor(() => expect(there).toBe(2));
+      await vi.waitFor(() => expect(told).toBe(3));
       expect(ask()!.borders).toHaveLength(1); // with the map, which the new one was given again
     } finally {
       vi.useRealTimers();

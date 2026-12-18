@@ -1170,7 +1170,7 @@ export class Game {
         this.hl.stroke = mission === undefined && !invalid ? null : { mission: mission ?? null, invalid, index: this.editingIndex(army) };
         if (!task.provinces.length && this.editedMission()?.kind !== MissionKind.OCCUPY) text = S.nothingToErase;
         else if (fault) text = fault;
-        else if (mission === undefined) text = S.noPreview;
+        else if (mission === undefined) text = this.store.designator.failed ? S.previewFailed : S.noPreview;
         else if (!mission) text = S.emptyOccupation;
         else {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
