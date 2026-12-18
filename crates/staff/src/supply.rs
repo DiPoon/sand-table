@@ -182,15 +182,15 @@ impl<'a> Net<'a> {
             if amount <= 0 || !send.path.iter().all(|p| net.open[p.index()]) {
                 continue;
             }
-            // 받는 칸이 차서 서 있는 것은 구간을 쓰지 않는다.
+            // 받는 칸이 차서 서 있는 것은 구간도 떠나는 칸의 재고도 쓰지 않는다. 자리가 나면 간다.
             let to = &view.provinces[send.to().index()];
             let full = to.own.is_some_and(|o| o.stock >= economy.storage(to.hub));
+            net.coming[send.to().index()] += amount;
+            net.bound[send.to().index()] += amount;
             if full && send.moved == 0 && send.id.0 > 0 {
                 continue;
             }
             net.carry(&send.path, amount);
-            net.coming[send.to().index()] += amount;
-            net.bound[send.to().index()] += amount;
             // 앞으로 만들 것부터 내보내는 것으로 센다. 그래야 쌓인 것이 남는 것으로 보인다.
             let made = amount.min(making[from]);
             making[from] -= made;
@@ -243,6 +243,12 @@ impl<'a> Net<'a> {
         self.kept[at.index()] += taken;
     }
 
+    /// 이 칸에 있는 것과 오고 있는 것 가운데, 아직 쓸 곳을 정하지 않았거나 그 칸의 몫으로 떼어 둔 것.
+    pub(crate) fn near(&self, at: ProvinceId) -> i64 {
+        let at = at.index();
+        self.free[at] + self.kept[at] + self.coming[at]
+    }
+
     /// 이 칸에서 쓸 것을 `most`까지 정한다. 떼어 둔 몫부터 쓴다.
     pub(crate) fn use_here(&mut self, at: ProvinceId, most: i64) -> i64 {
         let kept = &mut self.kept[at.index()];
@@ -274,13 +280,20 @@ impl<'a> Net<'a> {
 
     /// 길을 따라 `most`까지 보낼 것으로 정한다. 떠나는 칸의 재고와 좁은 구간이 허락하는 만큼이다.
     pub(crate) fn dispatch(&mut self, path: &[ProvinceId], most: i64) -> i64 {
+        let most = most.min(self.free[path[0].index()].max(0));
+        self.dispatch_with(path, most, 0)
+    }
+
+    /// 떠나는 칸의 재고 `stock`에, 나르는 동안 거기서 만들 것 `soon`을 더해 보낼 것으로 정한다.
+    pub(crate) fn dispatch_with(&mut self, path: &[ProvinceId], stock: i64, soon: i64) -> i64 {
         let narrowest = path
             .windows(2)
             .filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]))
             .map(|segment| self.room_in(segment, self.patient))
             .min();
-        let most = most.min(narrowest.unwrap_or(0));
-        let amount = self.take(path[0], most.min(self.map.economy.max_send));
+        let most = narrowest.unwrap_or(0).min(self.map.economy.max_send);
+        let amount = (stock + soon).min(most).max(0);
+        self.take(path[0], stock.min(amount));
         self.carry(path, amount);
         self.bound[path[path.len() - 1].index()] += amount;
         amount
@@ -321,7 +334,7 @@ impl<'a> Net<'a> {
             self.cost[at.index()],
             self.hops[at.index()],
         ) = (self.stamp, 0, 1);
-        let mut too_long = false;
+        let (mut too_long, mut narrow) = (false, false);
         while let Some(Reverse((so_far, here))) = self.queue.pop() {
             if so_far > self.cost[here.index()] {
                 continue;
@@ -347,7 +360,11 @@ impl<'a> Net<'a> {
             for (nth, road) in self.map.roads(here).iter().enumerate() {
                 let to = road.to.index();
                 let segment = self.segments.of[first + nth];
-                if !self.open[to] || self.room_in(segment, self.patient) < LOT {
+                if !self.open[to] {
+                    continue;
+                }
+                if self.room_in(segment, self.patient) < LOT {
+                    narrow = true;
                     continue;
                 }
                 let total = so_far + length(self.map, self.rails[segment]);
@@ -360,7 +377,10 @@ impl<'a> Net<'a> {
                 }
             }
         }
-        if too_long { Way::Empty } else { Way::Narrow }
+        match too_long && !narrow {
+            true => Way::Empty,
+            false => Way::Narrow,
+        }
     }
 
     /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼

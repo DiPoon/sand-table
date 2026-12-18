@@ -274,7 +274,8 @@ pub struct AutoWork {
     pub(crate) task: Task,
     /// 마지막으로 본, 창설의 진행량. 없어진 일이 다 된 것인지 취소된 것인지 가린다.
     pub(crate) progress: i64,
-    /// 마지막으로 받은 틱. 멈춰 있는 동안은 받은 것으로 친다.
+    /// 마지막으로 받은 틱. 플레이어나 재고 채우기가 멈춘 동안은 받은 것으로 치고, 위의 줄을
+    /// 기다리느라 멈춘 동안은 치지 않는다.
     pub(crate) fed: u64,
     /// 이 줄을 막는 철도를 푸는 일이라, 그 줄보다 먼저 받는다([`Production::put_ahead`]).
     pub(crate) ahead: Option<Line>,

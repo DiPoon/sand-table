@@ -7,6 +7,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use sim::{ArmyId, DivisionId, FactionId, Job, Order, ProvinceId, Send, SendId, Work, WorkId};
 use view::{DivisionView, View};
@@ -139,17 +140,17 @@ struct Shipping<'a, 'n> {
     alive: BTreeSet<usize>,
     /// 새로 걸 것.
     sends: Vec<(Vec<ProvinceId>, i64)>,
-    /// 서버의 한도까지 더 걸 수 있는 수. 덜 급한 것은 [`Self::urgent_only`]만큼을 남긴다.
+    /// 서버의 한도까지 더 걸 수 있는 수. 덜 급한 것은 [`URGENT_ONLY`]분의 1을 남긴다.
     slots: usize,
     /// 이번에 따질 때 더 걸 수 있는 수.
     turns: usize,
-    /// 공장의 칸에서 거두는 차례까지 남겨 두는 `turns`.
+    /// 공장의 칸에서 거두는 차례까지 남겨 두는 수.
     for_factories: usize,
     narrow: Vec<(ProvinceId, Line)>,
     /// 다 얻지 못한 일이 있는 칸과, 그런 일 가운데 가장 앞선 줄. 그 칸에 오는 것은 모두 그 줄의 몫이다.
     /// 사단은 적지 않는다: 한 칸에서 사단이 먼저 받는 것은 서버의 규칙이다.
     short: BTreeMap<ProvinceId, Line>,
-    /// 허브마다 비축으로 이미 잡은 양. 목표까지 채우고 나서 끝까지 채울 때 같은 재고를 두 번 잡지 않는다.
+    /// 채우는 칸마다 비축으로 이미 잡은 양. 목표까지 채우고 나서 끝까지 채울 때 같은 재고를 두 번 잡지 않는다.
     kept: BTreeMap<ProvinceId, i64>,
 }
 
@@ -349,8 +350,14 @@ impl Production {
         for work in view.faction.works.iter().filter(|w| !w.paused) {
             let want = work_want(map, &work.job, remaining(map, view, &work.job));
             let (a, b) = work.job.sites();
-            let cells = [Some(a), b].into_iter().flatten();
-            for at in cells.filter(|p| want > 0 && view.provinces[p.index()].hub == 0) {
+            let ends = || [Some(a), b].into_iter().flatten();
+            let stock = |p: ProvinceId| view.provinces[p.index()].own.map_or(0, |o| o.stock);
+            // 싸움이 난 동안은 나아가지 못한다. 철도는 재고가 많은 쪽 끝에서 짓는다.
+            let halted = ends().any(|p| view.provinces[p.index()].in_battle);
+            let Some(at) = ends().max_by_key(|&p| (stock(p), Reverse(p))) else {
+                continue;
+            };
+            if want > 0 && !halted && view.provinces[at.index()].hub == 0 {
                 *reserves.entry(at).or_default() += want;
             }
         }
@@ -418,7 +425,7 @@ impl Production {
                     }
                     if front {
                         for &at in &self.supply.rally {
-                            s.fill(at, Line::Stock, 1000);
+                            s.fill(at, Line::Stock);
                         }
                     }
                 }
@@ -652,8 +659,11 @@ impl Shipping<'_, '_> {
         let ends = [Some(a), b].into_iter().flatten();
         let ends = ends.filter(|p| self.net.open[p.index()]);
         let at = ends.min_by_key(|p| {
-            let near = self.net.free[p.index()] + self.net.coming[p.index()];
-            (-near.min(cost), self.homes.distance[p.index()], *p)
+            (
+                -self.net.near(*p).min(cost),
+                self.homes.distance[p.index()],
+                *p,
+            )
         })?;
         let day = pace(self.map, work) * DAY;
         Some(Need {
@@ -683,9 +693,29 @@ impl Shipping<'_, '_> {
         if got >= enough {
             return Served { got, lack };
         }
+        let (sent, why) = self.fetch(at, line, want - got, got == 0);
+        got += sent;
+        lack = match why {
+            // 더 보낼 것이 없어도 오고 있는 것은 있다.
+            Some(Lack::Empty | Lack::Cut) => lack.or(why),
+            _ => why.or(lack),
+        };
+        Served { got, lack }
+    }
+
+    /// 남는 칸에서 `missing`만큼을 이 칸으로 보낸다. 보낸 양과, 다 보내지 못했거나 오는 중인 까닭을 돌려준다.
+    /// `bare`면 그 칸에 쓸 것이 하나도 없으므로 조금이라도 보낸다.
+    fn fetch(
+        &mut self,
+        at: ProvinceId,
+        line: Line,
+        missing: i64,
+        bare: bool,
+    ) -> (i64, Option<Lack>) {
+        let (mut sent, mut lack) = (0, None);
         for _ in 0..MOST_WAYS {
-            let missing = want - got;
-            if missing <= 0 || (missing < LOT && got > 0) {
+            let missing = missing - sent;
+            if missing <= 0 || (missing < LOT && !(bare && sent == 0)) {
                 break;
             }
             if !self.may_send() {
@@ -695,7 +725,7 @@ impl Shipping<'_, '_> {
             match self.net.nearest_spare(at) {
                 Way::Found(path) => {
                     let amount = self.send(path, missing);
-                    got += amount;
+                    sent += amount;
                     lack = Some(Lack::Coming);
                     if amount == 0 {
                         break;
@@ -720,13 +750,14 @@ impl Shipping<'_, '_> {
                 }
             }
         }
-        Served { got, lack }
+        (sent, lack)
     }
 
     /// 하나 더 걸어도 되는가.
     fn may_send(&self) -> bool {
+        let most = self.map.economy.max_sends;
         let kept = match self.net.is_patient() {
-            true => self.map.economy.max_sends / URGENT_ONLY,
+            true => most / URGENT_ONLY + self.for_factories.min(most / 10),
             false => 0,
         };
         self.turns > self.for_factories && self.slots > kept
@@ -746,16 +777,30 @@ impl Shipping<'_, '_> {
         amount
     }
 
-    /// 칸 하나를 저장량의 `permille`까지 채운다.
-    fn fill(&mut self, at: ProvinceId, line: Line, permille: i64) {
-        let goal = self.storage(at) * permille / 1000;
-        let served = self.serve(&Need {
-            at,
-            line,
-            want: goal,
-            enough: goal - (goal / 10).max(2 * LOT),
-        });
-        self.kept.insert(at, served.got);
+    fn stock(&self, at: ProvinceId) -> i64 {
+        self.view.provinces[at.index()].own.map_or(0, |o| o.stock)
+    }
+
+    /// 이 칸의 재고를 `goal`까지 비축으로 잡는다: 다른 곳에서 남는 것으로 보지 않는다. 오고 있는 것까지 더해도
+    /// 모자라는 양을 돌려준다.
+    ///
+    /// 앞의 줄이 이 칸에서 쓰기로 한 것도 지금은 칸에 있거나 오고 있으므로 자리를 차지한다. 그것을 빼고 세면 이미 찬
+    /// 칸으로 거듭 보내게 된다.
+    fn set_aside(&mut self, at: ProvinceId, goal: i64) -> i64 {
+        let kept = self.kept.get(&at).copied().unwrap_or(0);
+        let here = self.net.use_here(at, goal - kept);
+        let coming = self.net.claim(at, goal - kept - here);
+        self.kept.insert(at, kept + here + coming);
+        goal - self.stock(at) - self.net.bound[at.index()]
+    }
+
+    /// 칸 하나를 저장량까지 채운다.
+    fn fill(&mut self, at: ProvinceId, line: Line) {
+        let goal = self.storage(at);
+        let missing = self.set_aside(at, goal);
+        if self.net.open[at.index()] && missing > (goal / 10).max(2 * LOT) {
+            self.fetch(at, line, missing, false);
+        }
     }
 
     /// 전선 뒤의 허브를 가장 빈 것부터 채운다. 저마다 제 재고부터 잡아 두어, 서로의 것을 가져가지 않는다.
@@ -774,24 +819,13 @@ impl Shipping<'_, '_> {
         let mut wants = Vec::new();
         for at in hubs {
             let goal = self.storage(at) * permille / 1000;
-            let kept = self.kept.get(&at).copied().unwrap_or(0);
-            let want = (goal - kept).max(0);
-            let here = self.net.use_here(at, want);
-            let have = kept + here + self.net.claim(at, want - here);
-            self.kept.insert(at, have);
-            wants.push((have * 1000 / goal.max(1), at, goal - have));
+            let missing = self.set_aside(at, goal);
+            wants.push((-missing * 1000 / goal.max(1), at, missing));
         }
         wants.sort_unstable();
-        for (fill, at, missing) in wants {
-            if fill < 900 && missing >= 2 * LOT {
-                // 있는 것은 이미 잡았다. 모자란 만큼만 새로 찾는다.
-                let served = self.serve(&Need {
-                    at,
-                    line: Line::Stock,
-                    want: missing,
-                    enough: missing,
-                });
-                *self.kept.entry(at).or_default() += served.got;
+        for (_, at, missing) in wants {
+            if missing > (self.storage(at) * permille / 10_000).max(2 * LOT) {
+                self.fetch(at, Line::Stock, missing, false);
             }
         }
     }
@@ -820,9 +854,11 @@ impl Shipping<'_, '_> {
                 self.book(path, amount);
             } else if self.net.free[index] >= 2 * LOT {
                 // 나르는 동안 만들 것까지 거둔다. 아니면 다음에 따질 때까지 칸이 차 생산이 멈춘다.
-                let spare = self.net.free[index] + soon(self.map, province.factory);
-                self.net.free[index] = 0;
-                self.book(path, spare);
+                let soon = soon(self.map, province.factory);
+                let amount = self.net.dispatch_with(&path, self.net.free[index], soon);
+                if amount >= LOT {
+                    self.book(path, amount);
+                }
             }
         }
     }

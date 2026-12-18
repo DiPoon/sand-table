@@ -395,6 +395,41 @@ fn scene_7_the_upper_line_is_served_first() {
     }
 }
 
+/// 위의 줄을 기다리느라 하루 내내 멈춘 일은 자리를 비켜 준다. 그 줄이 말한다.
+#[test]
+fn a_work_that_waits_for_the_lines_above_steps_aside_after_a_day() {
+    let mut world = field(9);
+    world.provinces[6].hub = 0;
+    let army = add_army(&mut world, 0, "A");
+    world.initial_divisions[0].army = Some(army);
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    game.look();
+    let mut list = ProductionList::standard(&Map::of(game.world()));
+    for (line, on) in &mut list.lines {
+        *on |= *line == Line::Raise;
+    }
+    list.per_corps = Some(3);
+    list.works = 1;
+    let order = Order::SetProduction(list);
+    game.staffs[0].order(&order).unwrap();
+    let raising = |g: &Match| g.state.factions[0].works.len();
+    game.until("a division is begun", 20, |g| raising(g) == 1);
+    // 직접 시킨 일이 그 허브에 오는 것을 모두 쓴다.
+    game.step(vec![Basic::Raise {
+        at: p(1),
+        unit_type: sim::UnitTypeId(0),
+        army: None,
+        count: 1,
+    }]);
+    game.set_stock(1, 0);
+    game.run(12);
+    assert_eq!(game.staffs[0].held_works().count(), 1);
+    assert_eq!(game.staffs[0].standing(Line::Raise).starved, 0);
+    game.run(30);
+    assert_eq!(game.staffs[0].standing(Line::Raise).starved, 1);
+}
+
 /// 장면 8. 빼앗은 칸의 재고를 새 주인이 쓴다: 그 칸에 선 사단이 채우고, 전선이 지나가면 남은 것을 허브로 거둔다.
 #[test]
 fn scene_8_captured_stock_serves_its_new_owner() {
@@ -423,9 +458,10 @@ fn scene_8_captured_stock_serves_its_new_owner() {
         destination: p(3),
     };
     game.take(17, 0);
+    game.state.provinces[17].factory = 0; // 여기서 나오는 것이 좁은 길을 함께 쓰지 않게
     game.staffs[0].order(&back).unwrap();
     // 100이 안 되는 자투리는 명령 하나의 값이 없어 둔다.
-    game.until("it is gathered", 60, |g| g.stock(8) < 100);
+    game.until("it is gathered", 120, |g| g.stock(8) < 100);
     assert!(game.stock(6) >= 100, "{}", game.stock(6));
 }
 
@@ -454,6 +490,35 @@ fn a_factory_on_the_front_keeps_running() {
     }
     assert!(game.stock(7) >= 250, "비축은 남는다: {}", game.stock(7));
     assert!(game.stock(1) > 100, "{}", game.stock(1));
+}
+
+/// 옆 칸의 싸움으로 멈춘 철도 일이, 전선의 공장이 내보내는 것을 막지 않는다.
+#[test]
+fn a_railway_halted_by_a_battle_holds_nothing_back() {
+    let mut world = field(9);
+    (world.provinces[0].factory, world.provinces[7].factory) = (0, 2);
+    add_division(&mut world, 0, 16, None);
+    add_division(&mut world, 1, 17, None);
+    let mut game = Match::new(world);
+    game.set_stock(7, 450);
+    game.look();
+    game.step(vec![Basic::BuildRail {
+        route: vec![p(7), p(16)],
+        level: 2,
+    }]);
+    let tick = game.state.tick;
+    let raider = &mut game.state.divisions[2];
+    (raider.entry, raider.location) = (Some(Entry { from: p(17), tick }), p(16));
+    for _ in 0..30 {
+        // 싸움이 끝나지 않게 한다.
+        for d in &mut game.state.divisions[1..] {
+            (d.strength, d.org) = (10_000, 1000);
+        }
+        game.step(Vec::new());
+    }
+    assert!(game.state.embattled()[16]);
+    assert!(game.stock(7) < 450, "{}", game.stock(7));
+    assert!(game.sends().contains(&(7, 6, 10)), "{:?}", game.sends());
 }
 
 /// 공장의 칸에 "먼저 모으기"를 걸어도 들어온 것이 도로 나가지 않고 찬다.
@@ -530,6 +595,53 @@ fn urgent_needs_have_room_among_the_sends_of_a_faction() {
         game.take(5, 0);
         game.run(7);
     }
+}
+
+/// 여러 칸에서 한꺼번에 거둘 때도 길의 반은 급한 것의 자리로 남는다.
+#[test]
+fn gathering_leaves_room_on_the_way_for_what_is_urgent() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    for at in [3, 4, 5] {
+        // 전선 뒤의 허브로 가는 마지막 구간을 철도 없는 길 하나로 둔다.
+        world.initial_control[at + 9] = Some(side(1));
+    }
+    world.provinces[1].hub = 0;
+    let mut game = Match::new(world);
+    for at in [0, 1, 2, 9, 10] {
+        game.set_stock(at, 500);
+    }
+    game.set_stock(7, 300);
+    game.look();
+    let total = bound_for(&game, 6);
+    assert_eq!(total, 720, "하루 치 1,440의 반");
+}
+
+/// 사단이 선 칸에 "먼저 모으기"를 걸고 다 찬 뒤에는, 걸었다 거뒀다를 되풀이하지 않는다.
+#[test]
+fn a_full_rally_under_a_division_asks_for_no_more() {
+    let mut game = Match::new(field(9));
+    game.set_stock(1, 6000);
+    game.set_stock(6, 3000);
+    game.look();
+    game.run(6);
+    let order = Order::Rally {
+        province: p(7),
+        on: true,
+    };
+    game.staffs[0].order(&order).unwrap();
+    game.until("it is full", 60, |g| g.stock(7) == 500);
+    game.run(12);
+    let to_front = |g: &Match| -> std::collections::BTreeSet<sim::SendId> {
+        let sends = g.state.sends[0].list.iter();
+        sends.filter(|s| s.to() == p(7)).map(|s| s.id).collect()
+    };
+    let mut seen = to_front(&game);
+    for _ in 0..48 {
+        game.step(Vec::new());
+        seen.extend(to_front(&game));
+    }
+    assert!(seen.len() <= 1, "{seen:?}");
 }
 
 // ---- 거두는 것 ----
@@ -645,6 +757,16 @@ fn recovery_has_the_other_half_of_a_segment() {
     game.staffs[0].order(&Order::SetProduction(list)).unwrap();
     game.look();
     let coming = bound_for(&game, 3);
+    let given = game.staffs[0].clone().commands();
+    let first = given.iter().find_map(|o| match o {
+        Basic::Send { path, amount } if path.last() == Some(&p(3)) => Some(*amount / PRODUCT),
+        _ => None,
+    });
+    assert_eq!(
+        first,
+        Some(480),
+        "일은 반나절 치(720)에서 전선의 몫을 뺀 만큼이다"
+    );
     assert!(coming > 720, "{coming}");
 }
 

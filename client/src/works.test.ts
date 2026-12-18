@@ -219,6 +219,7 @@ describe("where the products went", () => {
     store.divisions = [
       division(1, { province: 2, received: 10 }), // next to the enemy
       division(2, { province: 2, received: 20, retreating: true }), // on its way out
+      division(4, { province: 6 }), // in the enemy's land: nothing gets there
       division(3, { received: 30 }),
       division(6, { own: false, received: 99 }),
     ];
@@ -232,6 +233,8 @@ describe("where the products went", () => {
     expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, true, false, false, false, false, false, false]);
     store.divisions = [division(1, { strength: strength - 1 })];
     expect(store.building.rows()[1].wanting).toBe(true);
+    store.divisions = [division(1, { province: 6, strength: strength - 1 })];
+    expect(store.building.rows().slice(0, 2).map((r) => r.wanting)).toEqual([false, false]);
   });
 });
 
