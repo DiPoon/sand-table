@@ -1310,6 +1310,9 @@ pub struct ProductionList {
     /// divisions the line RAISE gives each corps, 0 = no end
     #[prost(uint32, tag="4")]
     pub per_corps: u32,
+    /// the most works of each line at once
+    #[prost(uint32, tag="5")]
+    pub works: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SetProduction {
@@ -1488,7 +1491,7 @@ pub struct ProductionStanding {
     /// below a line without end
     #[prost(bool, tag="2")]
     pub unreached: bool,
-    /// FRONT: divisions on the way, empty provinces. RAILS: being widened, full. STOCK: products held
+    /// FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being widened, full. STOCK: products held
     /// and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
     #[prost(int64, tag="3")]
     pub done: i64,
@@ -1614,6 +1617,8 @@ pub enum ProductionKind {
     Factories = 7,
     /// new divisions, without end unless per_corps is set
     Raise = 8,
+    /// new railways to the hubs that no railway joins to the others
+    Connect = 9,
 }
 impl ProductionKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1631,6 +1636,7 @@ impl ProductionKind {
             Self::Stock => "PRODUCTION_KIND_STOCK",
             Self::Factories => "PRODUCTION_KIND_FACTORIES",
             Self::Raise => "PRODUCTION_KIND_RAISE",
+            Self::Connect => "PRODUCTION_KIND_CONNECT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1645,6 +1651,7 @@ impl ProductionKind {
             "PRODUCTION_KIND_STOCK" => Some(Self::Stock),
             "PRODUCTION_KIND_FACTORIES" => Some(Self::Factories),
             "PRODUCTION_KIND_RAISE" => Some(Self::Raise),
+            "PRODUCTION_KIND_CONNECT" => Some(Self::Connect),
             _ => None,
         }
     }

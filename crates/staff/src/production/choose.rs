@@ -19,8 +19,7 @@ use view::View;
 use super::books::{Books, Pool, remaining};
 use super::follow::{find_rail, put_first};
 use super::{
-    Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, MOST_WORKS, Production, Progress, Stage,
-    Standing, Task,
+    Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, Stage, Standing, Task,
 };
 use crate::army;
 use crate::desk::Desk;
@@ -34,13 +33,13 @@ const MOST_AT_ONCE: usize = 32;
 const JAMMED_FOR: i64 = 24;
 
 /// 목록을 한 번 따지는 동안의 셈.
-struct Judgement<'a> {
-    map: &'a Map,
+pub(super) struct Judgement<'a> {
+    pub map: &'a Map,
     desk: &'a Desk,
-    view: &'a View,
-    books: Books,
+    pub view: &'a View,
+    pub books: Books,
     /// 무리마다, 위의 줄들이 쓰고 남은 재고. 모자라면 음수다.
-    left: Vec<i64>,
+    pub left: Vec<i64>,
     /// 무리마다, 위의 줄이 목표를 다 대지 못해 남는 것이 없는가.
     dry: Vec<bool>,
     /// 재고를 채우는 줄을 지났는가. 그 아래는 남는 재고가 값을 다 댈 때만 시킨다.
@@ -58,9 +57,9 @@ struct Judgement<'a> {
     /// 새로 시킨 것.
     tasks: Vec<(Line, Task)>,
     /// 더 시킬 수 있는 수.
-    room: usize,
+    pub room: usize,
     /// 지금 줄이 더 벌일 수 있는 수.
-    line_room: usize,
+    pub line_room: usize,
     /// 일하는 칸과 변. 같은 시설을 두 번 시키지 않는다.
     sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
     /// 만드는 중인 사단: 허브와 들어갈 군단.
@@ -69,7 +68,7 @@ struct Judgement<'a> {
 
 /// 하나를 시켜 보려 한 결과.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Try {
+pub(super) enum Try {
     Started,
     /// 재고가 모자란다. 차례가 와서 모으는 중이면 참이다.
     Short(bool),
@@ -135,6 +134,7 @@ impl Production {
                     match line {
                         Line::Fighting | Line::Resting | Line::Manual => {}
                         Line::Front => self.front(&mut judgement, &mut standing),
+                        Line::Connect => self.connect(&mut judgement, &mut standing),
                         Line::Rails => self.rails(&mut judgement, &mut standing),
                         Line::Factories => self.factories(&mut judgement, &mut standing),
                         Line::Raise => self.raise(&mut judgement, &mut standing),
@@ -172,9 +172,17 @@ impl Production {
     ) -> bool {
         judgement.busy.fill(false);
         judgement.choked.fill(false);
-        let open = self.own.iter().filter(|o| o.line == line).count();
+        let mut open = self.own.iter().filter(|o| o.line == line).count();
+        if line == Line::Connect {
+            // 새로 차지한 땅의 빈 허브 곁에서는 재고가 없어 선 변이 생긴다. 그런 것은 반만 세어, 다른 곳을
+            // 잇는 데 남은 자리를 다 막지 않게 한다.
+            let starved = |w: &&Work| w.received == 0 && w.shortage.is_some();
+            let mut works = view.faction.works.iter();
+            let starved = works.by_ref().filter(starved);
+            open -= starved.filter(|w| self.line_of(w.id) == line).count() / 2;
+        }
         let asked = self.asked.iter().filter(|a| a.line == line).count();
-        judgement.line_room = MOST_WORKS.saturating_sub(open + asked);
+        judgement.line_room = self.list.works.saturating_sub(open + asked);
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
         let mut any = self.asked.iter().any(|a| a.line == line);
         for asked in self.asked.iter().filter(|a| a.line == line) {
@@ -327,7 +335,7 @@ impl Production {
             standing.goal += 1;
             if j.sites.contains(&(full.a, Some(full.b))) {
                 standing.done += 1;
-            } else if self.gave_up(GivenUp::Rail(full.a, full.b)) {
+            } else if self.gave_up(GivenUp::Rail(Line::Rails, full.a, full.b)) {
                 outcome.given_up = true;
             } else {
                 jammed.push((full.a, full.b, level));
@@ -473,7 +481,7 @@ impl Judgement<'_> {
         }
     }
 
-    fn cost(&self, task: Task) -> i64 {
+    pub(super) fn cost(&self, task: Task) -> i64 {
         remaining(self.map, self.view, &job(task))
     }
 
@@ -509,9 +517,6 @@ impl Judgement<'_> {
 
     /// 한 무리의 재고로 이 일들을 시킨다. `ticks`는 가장 빨리 끝낼 때 걸리는 틱이다.
     fn start(&mut self, line: Line, tasks: &[Task], cost: i64, ticks: i64) -> Option<Try> {
-        if self.room.min(self.line_room) < tasks.len() {
-            return None;
-        }
         let pool = tasks
             .first()
             .and_then(|&t| self.books.pool_of(&job(t)))
@@ -519,6 +524,21 @@ impl Judgement<'_> {
         let Some(pool) = pool else {
             return Some(Try::Short(false));
         };
+        self.start_from(pool, line, tasks, cost, ticks)
+    }
+
+    /// [`Self::start`]와 같고, 어느 무리의 재고로 할지를 부르는 쪽이 정한다.
+    pub(super) fn start_from(
+        &mut self,
+        pool: Pool,
+        line: Line,
+        tasks: &[Task],
+        cost: i64,
+        ticks: i64,
+    ) -> Option<Try> {
+        if self.room.min(self.line_room) < tasks.len() {
+            return None;
+        }
         if !self.affords(pool, cost, ticks) {
             let turn = self.in_turn(pool);
             self.save_up(pool);
@@ -628,7 +648,7 @@ impl Judgement<'_> {
 
 /// 사단 하나를 만들어 보려 한 결과.
 #[derive(Clone, Copy)]
-enum Raised {
+pub(super) enum Raised {
     Tried(Try),
     /// 이어진 허브가 없다.
     NoHub,
@@ -638,7 +658,7 @@ enum Raised {
 
 /// 줄 하나를 따진 결과를 모은다.
 #[derive(Default)]
-struct Outcome {
+pub(super) struct Outcome {
     started: bool,
     /// 재고가 모자랐는가. 차례가 온 무리가 하나라도 있으면 참이 든다.
     short: Option<bool>,
@@ -653,7 +673,7 @@ struct Outcome {
 
 impl Outcome {
     /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.
-    fn add(&mut self, tried: Option<impl Into<Raised>>) -> bool {
+    pub(super) fn add(&mut self, tried: Option<impl Into<Raised>>) -> bool {
         self.last_started = false;
         let Some(tried) = tried.map(Into::into) else {
             self.full = true;
@@ -673,7 +693,7 @@ impl Outcome {
         true
     }
 
-    fn tell(self, j: &Judgement<'_>, standing: &mut Standing) {
+    pub(super) fn tell(self, j: &Judgement<'_>, standing: &mut Standing) {
         standing.progress = if self.started || self.busy {
             Progress::Working
         } else if self.full {
@@ -735,7 +755,7 @@ fn zone(view: &View, job: &Job) -> Option<ProvinceId> {
     hub(a).or_else(|| hub(b?))
 }
 
-fn count(n: usize) -> i64 {
+pub(super) fn count(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 

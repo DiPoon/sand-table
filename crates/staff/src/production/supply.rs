@@ -64,7 +64,7 @@ impl Production {
                     c.is_class() && !matches!(c, Claimant::Fighting | Claimant::Resting)
                 })),
                 Line::Stock => {} // 받는 것이 없다. 아래의 줄을 멈춰 지킨다
-                Line::Front | Line::Rails | Line::Factories | Line::Raise => {
+                Line::Front | Line::Connect | Line::Rails | Line::Factories | Line::Raise => {
                     let works = self.own.iter().filter(|o| o.line == line);
                     wanted.extend(works.map(|o| Claimant::Work(o.id)));
                 }

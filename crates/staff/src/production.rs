@@ -1,13 +1,13 @@
 //! 자동 생산 목록: 남는 생산품으로 무엇을 어디까지 할지(economy.md §12).
 //!
-//! 플레이어는 여덟 줄([`Line`])의 차례와 목표만 정한다([`ProductionList`]). 참모는 뷰를 보고 그 줄들이
+//! 플레이어는 아홉 줄([`Line`])의 차례와 목표만 정한다([`ProductionList`]). 참모는 뷰를 보고 그 줄들이
 //! 할 일을 만들어 서버에 짓기와 만들기로 시키고, 생산품을 받는 차례를 목록의 차례에 맞춘다. 서버는
 //! 목록을 모른다.
 //!
 //! 두 가지를 나눠 두었다. 물류의 계산이 바뀌면 뒤의 것만 갈아 끼운다.
 //!
 //! - **무엇을 어디에 시킬지**: `choose.rs`. 위의 줄부터 재고를 떼어 가며 고른다. 재고를 세는 것은
-//!   `books.rs`다.
+//!   `books.rs`고, 떨어진 허브를 이을 길을 고르는 것은 `connect.rs`다.
 //! - **누가 먼저 받는지**: `supply.rs`. 서버의 "받는 차례"에 줄의 차례를 옮겨 적는다.
 //!
 //! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
@@ -23,6 +23,7 @@ use crate::map::Map;
 
 mod books;
 mod choose;
+mod connect;
 mod follow;
 mod supply;
 
@@ -34,7 +35,7 @@ pub(crate) const LATE: u64 = 24;
 /// 철도가 이만큼(틱) 내리 한도까지 차 있어야 막힌 것으로 본다. 재고를 고르게 나누는 동안 잠깐 차는 것은
 /// 넓힐 까닭이 아니다.
 pub const FULL_FOR: u64 = 24;
-/// 줄 하나가 함께 벌여 두는 일의 수. 서버의 분배 계산은 일의 수에 따라 무거워지므로 묶어 둔다
+/// 줄 하나가 함께 벌여 두는 일의 수의 처음 값([`ProductionList::works`]). 서버의 분배 계산은 일의 수에 따라 무거워지므로 묶어 둔다
 /// (operations.md §10). 줄마다 따로 세는 까닭은, 위의 줄이 철도에 막힌 일로 자리를 다 채워도 그 철도를
 /// 넓히는 줄에는 자리가 있어야 하기 때문이다.
 pub const MOST_WORKS: usize = 12;
@@ -52,6 +53,8 @@ pub enum Line {
     Manual,
     /// 전선 채우기: 지킬 칸보다 사단이 적은 군단에 지키는 사단을 만들어 넣는다.
     Front,
+    /// 허브 잇기: 철도망에서 떨어진 우리 허브를 새 철도로 잇는다.
+    Connect,
     /// 막힌 철도 넓히기.
     Rails,
     /// 재고 채우기. 찰 때까지 아래의 줄은 생산품을 쓰지 않는다.
@@ -64,11 +67,12 @@ pub enum Line {
 
 impl Line {
     /// 처음 차례.
-    pub const STANDARD: [Self; 8] = [
+    pub const STANDARD: [Self; 9] = [
         Self::Fighting,
         Self::Resting,
         Self::Manual,
         Self::Front,
+        Self::Connect,
         Self::Rails,
         Self::Stock,
         Self::Factories,
@@ -82,10 +86,11 @@ impl Line {
             Self::Resting => 1,
             Self::Manual => 2,
             Self::Front => 3,
-            Self::Rails => 4,
-            Self::Stock => 5,
-            Self::Factories => 6,
-            Self::Raise => 7,
+            Self::Connect => 4,
+            Self::Rails => 5,
+            Self::Stock => 6,
+            Self::Factories => 7,
+            Self::Raise => 8,
         }
     }
 
@@ -106,6 +111,9 @@ pub struct ProductionList {
     pub raise: UnitTypeId,
     /// 사단 창설의 줄이 군단마다 채울 수. 없으면 끝없이 만든다.
     pub per_corps: Option<u32>,
+    /// 줄 하나가 함께 벌여 두는 일의 수. 처음은 [`MOST_WORKS`]다. 화면에는 고치는 곳이 없다: 서버의 시간을
+    /// 묶는 값이라, 여러 나라의 참모를 돌리는 쪽이 정한다.
+    pub works: usize,
 }
 
 impl ProductionList {
@@ -119,6 +127,7 @@ impl ProductionList {
             stock: 500,
             raise: map.garrison(),
             per_corps: None,
+            works: MOST_WORKS,
         }
     }
 
@@ -131,6 +140,7 @@ impl ProductionList {
             && Self::STOCK.contains(&self.stock)
             && self.raise.index() < map.unit_types.len()
             && self.per_corps != Some(0)
+            && (1..=MOST_IN_ALL).contains(&self.works)
     }
 
     pub(crate) fn on(&self, line: Line) -> bool {
@@ -146,7 +156,8 @@ pub struct Standing {
     /// 이 줄의 일이 지난 틱에 받은 생산품(1,000분의 1 단위). 회복의 두 줄은 세지 않는다: 사단마다
     /// 뷰에 있다.
     pub received: i64,
-    /// 채운 것과 목표. 전선 채우기는 (만드는 중인 사단, 빈 칸), 철도는 (넓히는 중, 막힌 것), 재고는
+    /// 채운 것과 목표. 전선 채우기는 (만드는 중인 사단, 빈 칸), 허브 잇기는 (잇는 중, 이을 곳), 막힌
+    /// 철도는 (넓히는 중, 막힌 것), 재고는
     /// (재고, 목표 재고), 사단 창설은 (모자라는 군단에 만드는 중인 사단, 모자라는 사단)이다.
     pub done: i64,
     /// 목표. `done`의 설명을 본다.
@@ -280,7 +291,8 @@ pub(crate) enum Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GivenUp {
     Factory(ProvinceId),
-    Rail(ProvinceId, ProvinceId),
+    /// 이 줄이 이 변을 짓거나 넓히지 않는다.
+    Rail(Line, ProvinceId, ProvinceId),
     /// 이 군단에 이 줄이 사단을 만들지 않는다.
     Corps(Line, ArmyId),
 }
@@ -289,7 +301,7 @@ impl GivenUp {
     fn of(task: Task, line: Line) -> Self {
         match task {
             Task::Factory { at, .. } => Self::Factory(at),
-            Task::Rail { a, b, .. } => Self::Rail(a, b),
+            Task::Rail { a, b, .. } => Self::Rail(line, a, b),
             Task::Raise { corps, .. } => Self::Corps(line, corps),
         }
     }
@@ -297,8 +309,7 @@ impl GivenUp {
     fn line(self) -> Line {
         match self {
             Self::Factory(_) => Line::Factories,
-            Self::Rail(..) => Line::Rails,
-            Self::Corps(line, _) => line,
+            Self::Rail(line, ..) | Self::Corps(line, _) => line,
         }
     }
 }
@@ -335,7 +346,7 @@ pub(crate) struct Production {
     /// `(a, b)` 순이다.
     pub full: Vec<FullRail>,
     /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
-    pub standings: [Standing; 8],
+    pub standings: [Standing; 9],
 }
 
 impl Production {

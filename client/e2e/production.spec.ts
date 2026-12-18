@@ -76,15 +76,15 @@ test("Italy lives off the production list", async ({ page }) => {
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
   await page.locator('.mapmodes button[data-mode="economy"]').click();
-  const standard = ["fighting", "resting", "manual", "front", "rails", "stock", "factories", "raise"];
+  const standard = ["fighting", "resting", "manual", "front", "connect", "rails", "stock", "factories", "raise"];
 
-  await test.step("1: eight lines in their first order, and what can be switched is off", async () => {
+  await test.step("1: nine lines in their first order, and what can be switched is off", async () => {
     expect(await order(page)).toEqual(standard);
     for (const key of standard.slice(3)) {
       await expect(line(page, key).locator(".switch")).not.toBeChecked();
       await expect(beside(page, key)).toHaveText("꺼짐");
     }
-    await expect(page.locator(".claim.line .switch:enabled")).toHaveCount(5);
+    await expect(page.locator(".claim.line .switch:enabled")).toHaveCount(6);
     await shot(page, "1-first");
     await page.locator(".speed", { hasText: "5" }).click();
     await ticks(page, 30);
@@ -94,10 +94,10 @@ test("Italy lives off the production list", async ({ page }) => {
   await test.step("1: a line is dragged while the match runs, and everything is kept over a reload", async () => {
     await line(page, "stock").locator(".switch").click();
     await line(page, "stock").getByLabel("얼마까지").selectOption("10%");
-    await drag(page, "raise", "rails");
+    await drag(page, "raise", "connect");
     await page.screenshot({ path: "test-results/screens/production-1-dragging.png" });
     await page.mouse.up();
-    const moved = ["fighting", "resting", "manual", "front", "raise", "rails", "stock", "factories"];
+    const moved = ["fighting", "resting", "manual", "front", "raise", "connect", "rails", "stock", "factories"];
     expect(await order(page)).toEqual(moved);
     await ticks(page, 10);
     await page.reload();
@@ -215,7 +215,7 @@ test.describe("500 ticks of Italy", () => {
     }
     await page.keyboard.press("Escape");
     await page.locator('.mapmodes button[data-mode="economy"]').click();
-    for (const key of ["front", "rails", "stock", "factories", "raise"]) await line(page, key).locator(".switch").click();
+    for (const key of ["front", "connect", "rails", "stock", "factories", "raise"]) await line(page, key).locator(".switch").click();
     await line(page, "stock").getByLabel("얼마까지").selectOption("10%");
     const before = await holdings(page);
     const hand = sent.hand.length;

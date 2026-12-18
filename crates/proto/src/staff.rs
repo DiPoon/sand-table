@@ -284,6 +284,7 @@ fn production_from_message(message: &pb::ProductionList) -> Option<ProductionLis
         stock,
         raise_type,
         per_corps,
+        works,
     } = message;
     let line = |line: &pb::ProductionLine| {
         use pb::ProductionKind as Wire;
@@ -293,6 +294,7 @@ fn production_from_message(message: &pb::ProductionList) -> Option<ProductionLis
             Wire::Resting => Line::Resting,
             Wire::Manual => Line::Manual,
             Wire::Front => Line::Front,
+            Wire::Connect => Line::Connect,
             Wire::Rails => Line::Rails,
             Wire::Stock => Line::Stock,
             Wire::Factories => Line::Factories,
@@ -305,6 +307,7 @@ fn production_from_message(message: &pb::ProductionList) -> Option<ProductionLis
         stock: i64::from(*stock),
         raise: UnitTypeId(u16::try_from(*raise_type).ok()?),
         per_corps: Some(*per_corps).filter(|&n| n > 0),
+        works: usize::try_from(*works).ok()?,
     })
 }
 
@@ -314,6 +317,7 @@ fn line_message(line: Line) -> i32 {
         Line::Resting => pb::ProductionKind::Resting,
         Line::Manual => pb::ProductionKind::Manual,
         Line::Front => pb::ProductionKind::Front,
+        Line::Connect => pb::ProductionKind::Connect,
         Line::Rails => pb::ProductionKind::Rails,
         Line::Stock => pb::ProductionKind::Stock,
         Line::Factories => pb::ProductionKind::Factories,
@@ -327,6 +331,7 @@ fn production_message(list: &ProductionList) -> pb::ProductionList {
         stock,
         raise,
         per_corps,
+        works,
     } = list;
     let line = |&(line, on): &(Line, bool)| pb::ProductionLine {
         kind: line_message(line),
@@ -337,6 +342,7 @@ fn production_message(list: &ProductionList) -> pb::ProductionList {
         stock: u32::try_from(*stock).unwrap_or(0),
         raise_type: u32::from(raise.0),
         per_corps: per_corps.unwrap_or(0),
+        works: u32::try_from(*works).unwrap_or(0),
     }
 }
 

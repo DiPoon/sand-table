@@ -143,7 +143,7 @@ describe("railways", () => {
 function planned(store: Store, works: [id: number, line: Line][], lines: readonly Line[] = LINES) {
   store.planned(create(StaffPlanSchema, {
     production: create(ProductionPlanSchema, {
-      list: { lines: lines.map((kind) => ({ kind, on: true })), stock: 500, raiseType: 0, perCorps: 0 },
+      list: { lines: lines.map((kind) => ({ kind, on: true })), stock: 500, raiseType: 0, perCorps: 0, works: 12 },
       standings: lines.map(() => ({})),
       works: works.map(([id, line]) => ({ id, line })),
     }),
@@ -287,14 +287,14 @@ describe("where the products went", () => {
     store.order = [
       { kind: ClaimantKind.DIVISION, id: 5 }, { kind: ClaimantKind.ARMY, id: 1 }, { kind: ClaimantKind.WORK, id: 2 }, ...AUTOMATIC,
     ];
-    expect(store.building.rows().map((r) => r.received)).toEqual([50, 40, 4, 10, 50, 7, 0, 0, 0, 0, 0]);
+    expect(store.building.rows().map((r) => r.received)).toEqual([50, 40, 4, 10, 50, 7, 0, 0, 0, 0, 0, 0]);
   });
 
   it("says nothing where nobody wants any", () => {
     const store = makeStore([], [{ province: 1, paused: true }, { province: 2, kind: WorkKind.HUB }]);
     const strength = store.static!.unitTypes[0].maxStrength;
     store.divisions = [division(1, { strength })];
-    expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, true, false, false, false, false, false]);
+    expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, true, false, false, false, false, false, false]);
     store.divisions = [division(1, { strength: strength - 1 })];
     expect(store.building.rows()[1].wanting).toBe(true);
   });

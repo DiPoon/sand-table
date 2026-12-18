@@ -313,6 +313,7 @@ export interface ProductionList {
   stock: number; // permille of what the hubs can hold
   raiseType: number; // unit type of the line RAISE
   perCorps: number; // divisions the line RAISE gives each corps, 0 = no end
+  works: number; // the most works of each line at once; not for the player to set
 }
 
 /** How a line of the list is getting on. */
@@ -337,7 +338,7 @@ export interface Production {
 /** The lines as they stand at first, from the top. */
 export const LINES: readonly ProductionKind[] = [
   ProductionKind.FIGHTING, ProductionKind.RESTING, ProductionKind.MANUAL, ProductionKind.FRONT,
-  ProductionKind.RAILS, ProductionKind.STOCK, ProductionKind.FACTORIES, ProductionKind.RAISE,
+  ProductionKind.CONNECT, ProductionKind.RAILS, ProductionKind.STOCK, ProductionKind.FACTORIES, ProductionKind.RAISE,
 ];
 
 /** Whether a line can be switched off. Recovery goes on anyhow, and the player's own works are cancelled one by one. */
@@ -351,6 +352,7 @@ function productionFrom(p: ProductionPlan | undefined): Production {
       stock: p?.list?.stock ?? 500,
       raiseType: p?.list?.raiseType ?? 0,
       perCorps: p?.list?.perCorps ?? 0,
+      works: p?.list?.works ?? 12,
     },
     standings: lines.map(({ kind }, i) => {
       const s = p?.standings[i];

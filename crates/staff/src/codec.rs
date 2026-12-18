@@ -622,6 +622,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
                 stock,
                 raise,
                 per_corps,
+                works,
             },
         engaged,
         seen,
@@ -643,6 +644,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
     e.i64(*stock);
     e.u16(raise.0);
     e.u32(per_corps.unwrap_or(0)); // 0은 정할 수 없는 값이다
+    e.write_len(*works);
     e.bool(*engaged);
     write_tick(e, *seen);
     write_tick(e, *judged);
@@ -695,8 +697,9 @@ fn write_production(e: &mut Encoder, production: &Production) {
             e.u8(1);
             e.u32(at.0);
         }
-        GivenUp::Rail(a, b) => {
+        GivenUp::Rail(line, a, b) => {
             e.u8(2);
+            write_line_of(e, line);
             e.u32(a.0);
             e.u32(b.0);
         }
@@ -749,6 +752,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
         stock: d.i64()?,
         raise: UnitTypeId(d.u16()?),
         per_corps: Some(d.u32()?).filter(|&n| n > 0),
+        works: usize::try_from(d.u32()?).unwrap_or(usize::MAX),
     };
     if !list.sound(map) {
         return Err(wrong);
@@ -800,7 +804,11 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
         given_up: read_all(d, 5, |d| {
             Ok(match d.u8()? {
                 1 => GivenUp::Factory(read_province(d, map)?),
-                2 => GivenUp::Rail(read_province(d, map)?, read_province(d, map)?),
+                2 => GivenUp::Rail(
+                    read_line_of(d)?,
+                    read_province(d, map)?,
+                    read_province(d, map)?,
+                ),
                 3 => GivenUp::Corps(read_line_of(d)?, ArmyId(d.u32()?)),
                 _ => return Err(DecodeError::Invalid("cancelled work")),
             })
@@ -814,7 +822,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             })
         })?,
         standings: {
-            let mut standings = [Standing::default(); 8];
+            let mut standings = [Standing::default(); 9];
             for standing in &mut standings {
                 *standing = Standing {
                     progress: match d.u8()? {
@@ -858,7 +866,7 @@ fn read_tick(d: &mut Decoder<'_>) -> Result<Option<u64>> {
 
 /// 목록의 줄. 번호는 [`Line::STANDARD`]의 차례다.
 fn write_line_of(e: &mut Encoder, line: Line) {
-    e.u8(u8::try_from(line.index()).expect("줄은 여덟이다"));
+    e.u8(u8::try_from(line.index()).expect("줄은 아홉이다"));
 }
 
 fn read_line_of(d: &mut Decoder<'_>) -> Result<Line> {

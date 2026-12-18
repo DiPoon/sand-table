@@ -212,7 +212,7 @@ fn a_list_with_a_line_missing_or_doubled_or_a_value_out_of_range_is_refused() {
     let mut lines = good.lines.clone();
     lines.pop();
     let mut twice = good.lines.clone();
-    twice[7] = twice[6];
+    twice[8] = twice[7];
     let mut recovery_off = good.lines.clone();
     recovery_off[0].1 = false;
     let bad = [
@@ -238,6 +238,10 @@ fn a_list_with_a_line_missing_or_doubled_or_a_value_out_of_range_is_refused() {
         },
         ProductionList {
             per_corps: Some(0),
+            ..good.clone()
+        },
+        ProductionList {
+            works: 0,
             ..good.clone()
         },
     ];
@@ -460,11 +464,171 @@ fn a_line_held_up_by_a_railway_lets_the_railway_be_widened() {
     let mut game = Match::new(world);
     let mut list = game.list(&[Line::Rails, Line::Raise]);
     list.per_corps = Some(9);
-    let raise = list.lines.remove(7);
+    let raise = list.lines.remove(8);
     list.lines.insert(3, raise); // 철도보다 위로
     game.give(&list);
     game.until("it is being widened", 120, |g| g.level(2, 3) == 2);
     assert_eq!(game.auto(Line::Raise)[0].job.sites().0, p(8));
+}
+
+// ---- 허브 잇기 ----
+
+/// `width`칸 한 줄을 모두 우리 땅으로 하고, 적은 바다 건너에 둔다. `hubs`에 레벨 3 허브를, `rails`에 레벨 1
+/// 철도를 놓는다. 생산 시설은 0에만 있다.
+fn strip(width: usize, hubs: &[usize], rails: &[usize]) -> World {
+    let mut world = grid(width, 1, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    add_division(&mut world, 1, width, None);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 0 { 10 } else { 0 };
+        province.hub = if hubs.contains(&index) { 3 } else { 0 };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    for &a in rails {
+        add_rail(&mut world, a, a + 1, 1);
+    }
+    world
+}
+
+/// 목록이 놓는 변. 레벨은 늘 1이다.
+fn laid(game: &Match) -> Vec<usize> {
+    let mut edges: Vec<_> = game
+        .auto(Line::Connect)
+        .iter()
+        .map(|w| match w.job {
+            Job::Rail { a, b, level: 1 } if b.index() == a.index() + 1 => a.index(),
+            _ => panic!("{w:?}"),
+        })
+        .collect();
+    edges.sort_unstable();
+    edges
+}
+
+#[test]
+fn a_hub_no_railway_reaches_is_joined_to_the_others_and_then_the_line_stops() {
+    // 0–1–2는 이어져 있고 6은 떨어져 있다.
+    let mut game = Match::new(strip(8, &[0, 2, 6], &[0, 1]));
+    game.turn_on(&[Line::Connect]);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(laid(&game), [2, 3, 4, 5]);
+    let standing = game.staff.standing(Line::Connect);
+    assert_eq!(
+        (standing.progress, standing.done, standing.goal),
+        (Progress::Working, 1, 1)
+    );
+    game.until("the hub is joined", 400, |g| {
+        (2..6).all(|a| g.level(a, a + 1) == 1)
+    });
+    game.run(60);
+    assert_eq!(game.works(), []);
+    assert_eq!(game.progress(Line::Connect), Progress::Met);
+    // 이미 이어진 허브 사이에는 더 놓지 않고, 6 너머로도 가지 않는다.
+    assert_eq!(game.level(6, 7), 0);
+}
+
+#[test]
+fn pieces_are_joined_where_it_is_cheapest_and_the_cheapest_first() {
+    // 조각 셋: {0}, {3, 4}, {9}. 0과 3은 세 변, 4와 9는 다섯 변이다.
+    let mut world = strip(11, &[0, 3, 4, 9], &[3]);
+    // 5와 6 사이에는 허브 없는 철도가 이미 있다. 거기는 다시 놓지 않는다.
+    add_rail(&mut world, 5, 6, 1);
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Connect]);
+    list.works = 3;
+    game.give(&list);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(
+        laid(&game),
+        [0, 1, 2],
+        "three at once, the cheapest link first"
+    );
+    assert_eq!(game.staff.standing(Line::Connect).goal, 2);
+    game.until("all in one piece", 900, |g| {
+        (0..9).all(|a| g.level(a, a + 1) == 1)
+    });
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(game.progress(Line::Connect), Progress::Met);
+}
+
+#[test]
+fn a_link_the_player_cancelled_is_not_laid_again_nor_round_it() {
+    // 두 줄이라 돌아갈 길이 있다.
+    let mut world = grid(5, 2, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 0 { 10 } else { 0 };
+        province.hub = if index == 0 || index == 4 { 3 } else { 0 };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Connect]);
+    game.run(3);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(works.len(), 4);
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(60);
+    assert_eq!(game.works(), []);
+    assert_eq!(game.staff.given_up(Line::Connect), 4);
+    game.turn_on(&[]);
+    game.turn_on(&[Line::Connect]);
+    game.run(2);
+    assert_eq!(game.works().len(), 4);
+}
+
+#[test]
+fn a_battle_on_a_railway_is_no_reason_to_lay_another_and_a_hub_in_battle_waits() {
+    let mut game = Match::new(strip(9, &[0, 4, 8], &[0, 1, 2, 3]));
+    let calm = game.state.divisions.clone();
+    // 2에서는 철도 위에서, 8에서는 떨어진 허브에서 싸운다. 틱마다 다시 세워 싸움이 끝나지 않게 한다.
+    let mut fighting = calm.clone();
+    for at in [2, 8] {
+        for faction in [0, 1] {
+            let mut d = calm[0].clone();
+            d.id = sim::DivisionId(u32::try_from(100 * at + faction).unwrap());
+            d.faction = FactionId::from_index(faction);
+            d.location = p(at);
+            d.entry = (faction == 1).then_some(sim::Entry {
+                from: p(at - 1),
+                tick: 0,
+            });
+            fighting.push(d);
+        }
+    }
+    game.turn_on(&[Line::Connect]);
+    for _ in 0..JUDGE_EVERY + 2 {
+        game.state.divisions.clone_from(&fighting);
+        game.run(1);
+        assert!(game.state.embattled()[2] && game.state.embattled()[8]);
+    }
+    assert_eq!(game.works(), []);
+    game.state.divisions.clone_from(&calm);
+    game.look();
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(laid(&game), [4, 5, 6, 7]);
+}
+
+#[test]
+fn what_no_railway_can_join_is_left_alone() {
+    // 바다 건너의 허브와, 자재가 닿지 않을 만큼 먼 허브.
+    let mut world = strip(16, &[0, 15], &[]);
+    let island = world.provinces.len();
+    sim::testkit::add_island(&mut world, 0);
+    world.provinces[island].hub = 3;
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Connect]);
+    game.run(30);
+    assert_eq!(game.works(), []);
+    assert_eq!(game.progress(Line::Connect), Progress::Met);
 }
 
 // ---- 장면 5: 재고 채우기 ----
@@ -635,8 +799,8 @@ fn raising_without_end_leaves_nothing_for_the_lines_below() {
     let b = add_army(&mut world, 0, "B");
     let mut game = Match::new(world);
     let mut list = game.list(&[Line::Raise, Line::Factories]);
-    let raise = list.lines.remove(7);
-    list.lines.insert(6, raise); // 생산 시설보다 위로
+    let raise = list.lines.remove(8);
+    list.lines.insert(7, raise); // 생산 시설보다 위로
     game.give(&list);
     game.run(60);
     assert!(game.auto(Line::Factories).is_empty());
@@ -680,8 +844,8 @@ fn without_a_corps_the_raising_line_says_so_and_does_not_block() {
     world.armies.clear();
     let mut game = Match::new(world);
     let mut list = game.list(&[Line::Raise, Line::Factories]);
-    let raise = list.lines.remove(7);
-    list.lines.insert(6, raise);
+    let raise = list.lines.remove(8);
+    list.lines.insert(7, raise);
     game.give(&list);
     game.run(JUDGE_EVERY + 2);
     assert_eq!(game.progress(Line::Raise), Progress::NoCorps);
@@ -726,7 +890,7 @@ fn works_of_the_list_are_told_apart_and_served_in_the_order_of_the_lines() {
     };
     check(&game);
     // 줄을 끌어 옮기면 이미 벌인 일도 함께 옮겨 간다.
-    let factories = list.lines.remove(6);
+    let factories = list.lines.remove(7);
     list.lines.insert(0, factories);
     game.give(&list);
     game.run(3);
@@ -991,7 +1155,7 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
         let mut game = Match::new(world.clone());
         let mut list = game.list(&[Line::Front, Line::Stock, Line::Factories, Line::Raise]);
         list.stock = 300;
-        list.lines.swap(3, 6);
+        list.lines.swap(3, 7);
         game.give(&list);
         game.hold_front(army, 3);
         for tick in 0..200 {

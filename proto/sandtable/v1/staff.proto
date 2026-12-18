@@ -43,6 +43,7 @@ enum ProductionKind {
   PRODUCTION_KIND_STOCK = 6; // fill the hubs; the lines below wait for it
   PRODUCTION_KIND_FACTORIES = 7;
   PRODUCTION_KIND_RAISE = 8; // new divisions, without end unless per_corps is set
+  PRODUCTION_KIND_CONNECT = 9; // new railways to the hubs that no railway joins to the others
 }
 
 message ProductionLine {
@@ -56,6 +57,7 @@ message ProductionList {
   uint32 stock = 2; // how full the hubs are to be, in permille of what they can hold
   uint32 raise_type = 3; // unit type of the line RAISE
   uint32 per_corps = 4; // divisions the line RAISE gives each corps, 0 = no end
+  uint32 works = 5; // the most works of each line at once
 }
 
 message SetProduction {
@@ -202,7 +204,7 @@ enum ProductionProgress {
 message ProductionStanding {
   ProductionProgress progress = 1;
   bool unreached = 2; // below a line without end
-  // FRONT: divisions on the way, empty provinces. RAILS: being widened, full. STOCK: products held
+  // FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being widened, full. STOCK: products held
   // and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
   int64 done = 3;
   int64 goal = 4;

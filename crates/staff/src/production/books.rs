@@ -97,7 +97,8 @@ impl Books {
     }
 }
 
-fn root(parent: &mut [usize], mut at: usize) -> usize {
+/// `at`이 든 무리의 대표.
+pub(super) fn root(parent: &mut [usize], mut at: usize) -> usize {
     while parent[at] != at {
         parent[at] = parent[parent[at]]; // 다음에 더 짧게 따라가도록 줄인다
         at = parent[at];

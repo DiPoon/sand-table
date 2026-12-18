@@ -81,7 +81,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     await expect(a.locator(".works")).toBeVisible();
     await expect(a.locator(".claim-name")).toHaveText([
-      "싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일", "전선 채우기", "막힌 철도 넓히기", "재고 채우기", "생산 시설 짓기", "사단 창설",
+      "싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일", "전선 채우기", "허브 잇기", "막힌 철도 넓히기", "재고 채우기", "생산 시설 짓기", "사단 창설",
     ]);
     // The rear is under the list. The player moves the map out from under it.
     await a.mouse.move(700, 560);
@@ -212,7 +212,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await claim(a, "직접 시킨 일").getByRole("button", { name: "차례를 하나 위로" }).click();
     await advance(a);
     expect(await names()).toEqual([
-      "따로 앞세운 일", "싸우는 사단의 회복", "직접 시킨 일", "나머지 사단의 회복", "전선 채우기", "막힌 철도 넓히기", "재고 채우기", "생산 시설 짓기",
+      "따로 앞세운 일", "싸우는 사단의 회복", "직접 시킨 일", "나머지 사단의 회복", "전선 채우기", "허브 잇기", "막힌 철도 넓히기", "재고 채우기", "생산 시설 짓기",
       "사단 창설",
     ]);
     // The server supplies in that order: what is ordered by hand before the divisions at rest.

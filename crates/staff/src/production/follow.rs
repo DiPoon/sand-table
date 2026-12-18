@@ -103,6 +103,7 @@ impl Production {
     fn would_replace(&self, map: &Map, task: Task) -> Vec<GivenUp> {
         let lines: &[Line] = match task {
             Task::Factory { .. } => &[Line::Factories],
+            Task::Rail { level: 1, .. } => &[Line::Connect],
             Task::Rail { .. } => &[Line::Rails],
             Task::Raise { .. } => &[Line::Front, Line::Raise],
         };

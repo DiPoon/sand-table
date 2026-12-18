@@ -134,6 +134,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (!met) parts.push(taking ? S.line.taking : waits ? nothing : S.line.progress[progress]);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
+  if (kind === ProductionKind.CONNECT && goal > 0) parts.push(S.line.connect(goal, done));
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
   if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
   if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
