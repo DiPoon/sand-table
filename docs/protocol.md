@@ -194,6 +194,6 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 **`GET /api/map?id=<match>`** : 접속 전에 보여 줄 지도. 본문은 `Welcome.static`과 같은 `StaticData`이고 JSON이 아니라 protobuf다(`application/x-protobuf`, `no-store`). 나라를 고르는 화면이 나라의 자리(`provinces[].polygon`과 `start_controller`)와 크기(`factions[]`의 `start_provinces`, `start_factory_levels`, `start_divisions`)를 그린다.
 
 - 참가하지 않은 사람도 받으므로 시나리오와 지도에 적힌 것만 있다. 판이 흐르는 중에 물어도 **시작할 때의 값**이고, 지금의 사단과 재고는 들어 있지 않다. 방을 열 때 한 번 만들어 두므로 판이 무엇을 했든 바이트까지 같다.
-- 없는 방이면 `404`. 유럽(4,546칸)에서 약 @SIZE@KB다.
+- 없는 방이면 `404`. 유럽(4,546칸)에서 약 470KB다.
 
 **정적 파일** : `sandtable-server --web <dir>`(기본 `client/dist`, 레포의 루트에서 띄울 때) 디렉토리가 서버 시작 시점에 있으면 `/`에서 제공한다. `/`(페이지)에는 `Cache-Control: no-cache`를 붙여 새 빌드가 새로고침으로 반영되게 하고, 해시가 붙은 `assets/`는 기본 캐시를 그대로 둔다.

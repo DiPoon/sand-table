@@ -127,6 +127,48 @@ export function frontier(page: Page) {
   });
 }
 
+/**
+ * Every text of one frame, and what it belongs to: the marker of divisions that stand together, the
+ * mark of a factory, or the rest. What is kept from one frame to the next is written again.
+ */
+export function written(page: Page): Promise<{ text: string; of: "stack" | "factory" | "" }[]> {
+  return page.evaluate(() => {
+    type Any = (...args: unknown[]) => unknown;
+    const g = window.sandtable as unknown as { store: unknown; cam: unknown; hl: unknown; renderer: { draw: Any; drawFactory: Any; ordersOf: number[]; stamps: { put: Any; clear(): void } } };
+    const { renderer: r } = g;
+    r.ordersOf = [];
+    r.stamps.clear();
+    let of: "stack" | "factory" | "" = "";
+    const out: { text: string; of: "stack" | "factory" | "" }[] = [];
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const { put } = r.stamps;
+    const { drawFactory } = r;
+    const during = (what: typeof of, f: Any, self: unknown): Any => (...args) => {
+      of = what;
+      try {
+        return f.apply(self, args);
+      } finally {
+        of = "";
+      }
+    };
+    proto.fillText = function (text: string, x: number, y: number) {
+      out.push({ text, of });
+      fillText.call(this, text, x, y);
+    };
+    r.stamps.put = (...args) => during(String(args[0]).startsWith("stack ") ? "stack" : "", put, r.stamps)(...args);
+    r.drawFactory = during("factory", drawFactory, r);
+    try {
+      r.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+      r.stamps.put = put;
+      r.drawFactory = drawFactory;
+    }
+    return out;
+  });
+}
+
 export async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);
   await page.screenshot({ path: `test-results/screens/ops-${name}.png` });

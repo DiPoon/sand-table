@@ -62,6 +62,25 @@ describe("room on the map", () => {
     for (const n of names) expect(overlap(boxes[0], n)).toBe(false);
   });
 
+  it("keeps a marker where it was moved to, until there is room where it belongs", () => {
+    const name = [box(0, 12, 60, 16)];
+    const frame = (slid: { x: number; y: number }[], y = 0, names = name) => {
+      const boxes = [box(0, y), box(10, y + 3)];
+      separate(boxes, names, 26, slid);
+      return { boxes, slid: boxes.map((b, i) => ({ x: b.x - [0, 10][i], y: b.y - y - [0, 3][i] })) };
+    };
+    const first = frame([]);
+    let last = first;
+    for (const y of [0.4, 0.8, 0.3, 1]) {
+      const next = frame(last.slid, y);
+      next.boxes.forEach((b, i) => expect(Math.hypot(b.x - last.boxes[i].x, b.y - last.boxes[i].y)).toBeLessThan(3));
+      last = next;
+    }
+    const alone = [box(0, 0)];
+    separate(alone, [], 26, [{ x: 12, y: -9 }]);
+    expect(alone).toEqual([box(0, 0)]);
+  });
+
   it("leaves alone what has room", () => {
     const boxes = [box(0, 0), box(60, 0)];
     separate(boxes, [box(0, 40, 60, 16)], 26);

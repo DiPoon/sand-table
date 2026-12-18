@@ -125,13 +125,13 @@ export class TopBar {
   /** How much of its factories the player's nation has left, where losing them ends it. */
   private showStanding(store: Store) {
     const mine = store.joined ? standings(store).find((s) => s.id === store.factionId) : undefined;
-    this.standing.hidden = !mine || mine.fallen;
-    if (!mine || mine.fallen) return;
-    const share = percent(mine.share);
+    this.standing.hidden = !mine; // after a defeat it still opens the list of the others
+    if (!mine) return;
+    const share = mine.fallen ? "—" : percent(mine.share);
     const value = this.standing.querySelector(".value")!;
     if (value.textContent !== share) value.textContent = share;
-    this.standing.classList.toggle("near", mine.near);
-    const title = S.nations.chipHint(share, percent(store.static!.surrenderBelow), mine.left);
+    this.standing.classList.toggle("near", mine.near && !mine.fallen);
+    const title = mine.fallen ? S.nations.title : S.nations.chipHint(share, percent(store.static!.surrenderBelow), mine.left);
     if (this.standing.title !== title) this.standing.title = title;
   }
 

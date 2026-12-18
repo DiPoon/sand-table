@@ -18,6 +18,8 @@ export interface Member {
 
 /** Divisions of one faction that are drawn as one. */
 export interface Stack<M extends Member = Member> {
+  /** The same from one view to the next, while the zoom stays within a step. */
+  key: string;
   faction: number;
   members: M[];
   /** The middle of where they stand, on the map. */
@@ -63,7 +65,7 @@ export function stacks<M extends Member>(divisions: readonly M[], place: Int32Ar
   for (const d of divisions) {
     const key = `${place[d.province]} ${d.faction}`;
     let s = by.get(key);
-    if (!s) by.set(key, (s = { faction: d.faction, members: [], at: { x: 0, y: 0 } }));
+    if (!s) by.set(key, (s = { key, faction: d.faction, members: [], at: { x: 0, y: 0 } }));
     s.members.push(d);
     s.at.x += sites[d.province].x;
     s.at.y += sites[d.province].y;
@@ -86,10 +88,20 @@ export function stackSize(count: number, textWidth: number, font: number): { w: 
  * Moves boxes off each other and off the `fixed` ones, each way out the shortest, a few times over:
  * where there is no room for all, some still touch. None goes further than `most` from where it was.
  * One caught between fixed ones looks around itself for the nearest place that is free of them, and a
- * little further.
+ * little further. `slid` says how far each was moved in the last frame: it stays there, so that
+ * markers do not hop about with every tick, until it has room where it belongs.
  */
-export function separate(boxes: Box[], fixed: readonly Box[], most: number, gap = 2) {
+export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid: readonly (Point | undefined)[] = [], gap = 2) {
   const home = boxes.map(({ x, y }) => ({ x, y }));
+  boxes.forEach((box, i) => {
+    box.x += slid[i]?.x ?? 0;
+    box.y += slid[i]?.y ?? 0;
+  });
+  boxes.forEach((box, i) => {
+    if (!slid[i]) return;
+    const back = { ...box, ...home[i], w: box.w + 2 * gap, h: box.h + 2 * gap };
+    if (![...fixed, ...boxes].some((b) => b !== box && overlap(back, b))) [box.x, box.y] = [home[i].x, home[i].y];
+  });
   const push = (a: Box, b: Box, share: number) => {
     const ox = (a.w + b.w) / 2 + gap - Math.abs(a.x - b.x);
     const oy = (a.h + b.h) / 2 + gap - Math.abs(a.y - b.y);
@@ -115,18 +127,24 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, gap 
     });
     if (!moved) return;
   }
-  const clear = (b: Box) => !fixed.some((f) => overlap(b, f));
+  // What is still in the way of something looks around where it belongs: for a place that is free of
+  // everything, or at least of the fixed ones.
+  const clear = (b: Box, of: readonly Box[]) => !of.some((f) => overlap(b, f));
   boxes.forEach((box, i) => {
-    if (clear(box)) return;
+    const others = boxes.filter((b) => b !== box);
+    const off = clear(box, fixed);
+    if (off && clear(box, others)) return;
+    let best: Point | null = null;
     for (let r = 3; r <= 1.6 * most; r += 3) {
       const ring = Array.from({ length: 16 }, (_, k) => ({ ...box, x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8) }));
-      const free = ring.filter(clear);
-      if (!free.length) continue;
-      const { x, y } = freePlace(free, boxes.filter((b) => b !== box));
-      box.x = x;
-      box.y = y;
-      return;
+      const free = ring.filter((b) => clear(b, fixed));
+      const alone = free.find((b) => clear(b, others));
+      if (!best && !off && free.length) best = freePlace(free, others);
+      if (!alone) continue;
+      best = alone;
+      break;
     }
+    if (best) [box.x, box.y] = [best.x, best.y];
   });
 }
 

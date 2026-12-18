@@ -6,7 +6,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause } from "../src/gen/sandtable/v1/sandtable_pb";
-import { applied, clickCell, join, pause, redrawn, resume, stroke } from "./army-match";
+import { applied, clickCell, join, pause, redrawn, resume, stroke, written } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8108", viewport: { width: 1280, height: 760 } });
 
@@ -22,30 +22,13 @@ const holdings = (page: Page, faction: number) => page.evaluate((faction) => {
 }, faction);
 
 /** What one frame writes on the map: names of provinces, and bare numbers that are not of divisions. */
-function written(page: Page) {
-  return page.evaluate(() => {
-    const g = window.sandtable as unknown as {
-      store: typeof window.sandtable.store; cam: unknown; hl: unknown;
-      renderer: { draw(...args: unknown[]): void; stamps: { clear(): void }; boxes: { hit: { stack?: number[] } }[] };
-    };
-    g.renderer.stamps.clear(); // names and markers are written once and then copied
-    const names = new Set(g.store.static!.provinces.map((p) => p.name));
-    const proto = CanvasRenderingContext2D.prototype;
-    const { fillText } = proto;
-    const texts: string[] = [];
-    proto.fillText = function (t: string, x: number, y: number) {
-      texts.push(t);
-      fillText.call(this, t, x, y);
-    };
-    try {
-      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-    } finally {
-      proto.fillText = fillText;
-    }
-    // The markers of divisions that stand together have their number. Nothing else has.
-    const counts = new Set(g.renderer.boxes.map((b) => String(b.hit.stack?.length)));
-    return { names: texts.filter((t) => names.has(t)), numbers: texts.filter((t) => /^\d+$/.test(t) && !counts.has(t)) };
-  });
+async function onMap(page: Page) {
+  const known = new Set(await page.evaluate(() => window.sandtable.store.static!.provinces.map((p) => p.name)));
+  const texts = await written(page);
+  return {
+    names: texts.filter(({ text }) => known.has(text)).map(({ text }) => text),
+    numbers: texts.filter(({ text, of }) => of !== "stack" && /^\d+$/.test(text)),
+  };
 }
 
 test("a nation that lost most of its factories surrenders, and its last corner changes hands", async ({ page }) => {
@@ -64,7 +47,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
   const start = { germany: await holdings(page, id.germany), poland: await holdings(page, id.poland) };
 
   await test.step("the whole map names its largest cities and numbers nothing", async () => {
-    const { names, numbers } = await written(page);
+    const { names, numbers } = await onMap(page);
     expect(numbers).toEqual([]);
     for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(names).toContain(city);
     expect(names.length).toBeLessThanOrEqual(12);
@@ -76,7 +59,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
       cam.zoomAt({ x: 640, y: 320 }, 0.01);
       return before;
     });
-    const far = await written(page);
+    const far = await onMap(page);
     for (const city of ["런던", "파리", "베를린", "모스크바"]) expect(far.names).toContain(city);
     const least = await page.evaluate((names) => {
       const { static: st, provinces } = window.sandtable.store;

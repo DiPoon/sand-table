@@ -552,6 +552,17 @@ input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media (max-width: 480px) {
+  .sized .faction,
+  .faction-head {
+    grid-template-columns: 16px 1fr repeat(3, 36px);
+    gap: 6px;
+  }
+  /* One that is taken is dimmed; its player's name has no room. */
+  .sized .faction-state {
+    display: none;
+  }
+}
 .faction.over {
   background: #3a4552;
 }

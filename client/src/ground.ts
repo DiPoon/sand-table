@@ -16,7 +16,7 @@
 // Not here, because it is drawn on every frame: battles, the selection, facilities, divisions and
 // names (render.ts). The areas of operations are on a layer of their own there (`Overlay`).
 
-import { Camera, type MapGeometry, type Point, networkWeights } from "./geometry";
+import { Camera, type MapGeometry, type Point, type Rect, networkWeights } from "./geometry";
 import { type MapMode, RAIL_COLORS, type Palette } from "./palette";
 import { type Rail, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
@@ -96,6 +96,14 @@ export class Sheet {
     if (cam.scale !== this.cam.scale || dpr !== this.dpr) return false;
     const { x, y } = this.offset(cam);
     return x >= 0 && y >= 0 && x + Math.round(width * dpr) <= this.canvas.width && y + Math.round(height * dpr) <= this.canvas.height;
+  }
+
+  /** Whether it has all of the map (`bounds`) that the screen shows, also at another zoom. */
+  covers(cam: Camera, width: number, height: number, { x0, y0, x1, y1 }: Rect): boolean {
+    const { x, y, scale } = this.cam;
+    return Math.max(cam.x, x0) >= x && Math.max(cam.y, y0) >= y
+      && Math.min(cam.x + width / cam.scale, x1) <= x + this.width / scale
+      && Math.min(cam.y + height / cam.scale, y1) <= y + this.height / scale;
   }
 
   /** Copies it to the screen. At another zoom it is stretched: the blur is for the moment the wheel turns. */
@@ -195,11 +203,17 @@ export class Ground {
   /** What the last painting of everything took, in milliseconds, and when the sheet was last brought up to date. */
   private cost = 0;
   private fresh = 0;
+  private stretching = false;
 
   /** How many blocks the last frame painted, and how many there are, for tests and measurements. */
   painted = { blocks: 0, of: 0 };
 
   constructor(private readonly palette: Palette) {}
+
+  /** Whether the last frame stretched the sheet to another zoom. */
+  get stretched(): boolean {
+    return this.stretching;
+  }
 
   /** Pixels to a kilometre, as last painted. */
   get scale(): number {
@@ -221,8 +235,9 @@ export class Ground {
     const known = !this.stale && mode === this.mode && dpr === sheet.dpr;
     this.painted = { blocks: 0, of: this.cols * this.rows };
     const stretch = cam.scale / sheet.cam.scale;
-    if (hurry && known && stretch !== 1 && Math.max(stretch, 1 / stretch) < STRETCHED_BY && this.cost > SLOW
-      && now - this.fresh < STRETCHED_FOR && this.covers(cam, width, height)) {
+    this.stretching = hurry && known && stretch !== 1 && Math.max(stretch, 1 / stretch) < STRETCHED_BY && this.cost > SLOW
+      && now - this.fresh < STRETCHED_FOR && sheet.covers(cam, width, height, this.shape!.geo.bounds);
+    if (this.stretching) {
       sheet.show(to, cam);
       return;
     }
@@ -254,15 +269,6 @@ export class Ground {
     out.x = sheet.cam.x + x / (cam.scale * sheet.dpr);
     out.y = sheet.cam.y + y / (cam.scale * sheet.dpr);
     return out;
-  }
-
-  /** Whether the stretched sheet shows all of the map that is on the screen. */
-  private covers(cam: Camera, width: number, height: number): boolean {
-    const { x0, y0, x1, y1 } = this.shape!.geo.bounds;
-    const { x, y, scale } = this.sheet.cam;
-    return Math.max(cam.x, x0) >= x && Math.max(cam.y, y0) >= y
-      && Math.min(cam.x + width / cam.scale, x1) <= x + this.sheet.width / scale
-      && Math.min(cam.y + height / cam.scale, y1) <= y + this.sheet.height / scale;
   }
 
   /** Moves the sheet along when the screen has left it, keeping what both have. False when that is nothing. */

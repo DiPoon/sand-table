@@ -110,7 +110,16 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
   });
 
   await test.step("the join screen shows where a nation is and how large", async () => {
+    // The map fails to come at first: the names are there, and it is asked for again. The buttons
+    // stay the same ones when it comes, as one may be under a press.
+    let asked = 0;
+    await page.route("**/api/map*", (route) => (asked++ ? route.continue() : route.abort()));
     await page.goto("/");
+    const button = await page.locator('.faction[data-key="italy"]').elementHandle();
+    await expect(page.locator(".join-atlas")).toBeHidden();
+    await expect(page.locator(".join-atlas")).toBeVisible({ timeout: 15_000 });
+    expect(asked).toBe(2);
+    expect(await button!.evaluate((b) => b.isConnected)).toBe(true);
     const caption = page.locator(".join-caption");
     await expect(caption).toHaveText("지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.");
     const row = (key: string) => page.locator(`.faction[data-key="${key}"]`);
@@ -201,10 +210,15 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         known: s.divisions.map((d) => d.id),
         mixed: r.boxes.filter((b) => new Set(b.hit.stack!.map((id) => s.division(id)!.faction)).size !== 1).length,
         onNames: r.boxes.filter((b) => cities.some((c) => meet(b, c))).length,
+        // The sites of the great factories stay in sight.
+        onFactories: s.provinces.filter((p, i) => {
+          const at = window.sandtable.cam.toScreen(window.sandtable.geometry!.sites[i]);
+          return p.factory >= 5 && r.boxes.some((b) => at.x > b.x && at.x < b.x + b.w && at.y > b.y && at.y < b.y + b.h);
+        }).length,
         markers: r.boxes.length,
       };
     });
-    expect(far).toMatchObject({ single: 0, mixed: 0, onNames: 0 });
+    expect(far).toMatchObject({ single: 0, mixed: 0, onNames: 0, onFactories: 0 });
     expect(far.ids).toEqual(far.known); // each in one marker, none left out
     expect(far.markers).toBeLessThan(far.known.length / 2);
     await shot(page, "3-far");
@@ -213,7 +227,11 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     const own = () => page.evaluate(() => {
       const map = document.querySelector("canvas.map")!.getBoundingClientRect();
       return window.frame().boxes.filter((b) => b.hit.own).sort((a, b) => b.hit.stack!.length - a.hit.stack!.length)
-        .map((b) => ({ x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2, ids: b.hit.stack! }));
+        .map((b) => ({ x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2, ids: b.hit.stack! }))
+        .filter(({ x, y, ids }) => { // not under another one
+          const { hit } = window.sandtable.probe(x, y);
+          return hit && "stack" in hit && hit.stack[0] === ids[0];
+        });
     });
     const picked = () => page.evaluate(() => [...window.sandtable.selected].sort((a, b) => a - b));
     const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b);
@@ -360,6 +378,30 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await shot(page, "7-farthest");
   });
 
+  await test.step("from far the economy map keeps the names over the bars, and shows the factories", async () => {
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    await look(page, null);
+    const order = await page.evaluate(() => {
+      const r = window.frame() as unknown as Record<string, (...args: unknown[]) => unknown>;
+      const calls: string[] = [];
+      const parts = ["drawStacks", "drawIndustry", "drawFacilities", "drawWorks", "drawNames"];
+      for (const part of parts) {
+        const f = r[part];
+        r[part] = (...args) => {
+          calls.push(part);
+          return f.apply(r, args);
+        };
+      }
+      window.frame();
+      for (const part of parts) delete r[part]; // those of the class again
+      return calls;
+    });
+    expect(order).toContain("drawIndustry");
+    expect(order.at(-1)).toBe("drawNames");
+    await shot(page, "5-economy-far");
+    await page.locator('.mapmodes button[data-mode="political"]').click();
+  });
+
   await test.step("each kind of change is painted, and only around where it is", async () => {
     await page.locator('.mapmodes button[data-mode="economy"]').click();
     const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
@@ -406,6 +448,62 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       expect(r.wrong, r.name).toBeLessThan(ROUGH);
     }
     await page.locator('.mapmodes button[data-mode="political"]').click();
+  });
+
+  await test.step("each thing an order is drawn from brings the areas of operations up to date", async () => {
+    const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+    const results = await page.evaluate((home) => {
+      const g = window.sandtable as unknown as { store: typeof window.sandtable.store; hl: { armies: object[]; army: number; hover: number; picked: ReadonlySet<number>; stroke: object | null } };
+      const s = g.store;
+      const r = window.frame();
+      const c = r.orders.canvas;
+      const pixels = () => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+      const [first, second] = s.static!.neighbours[home];
+      const other = s.static!.neighbours[home].at(-1)!;
+      const [one, two] = s.corps();
+      const front = { kind: 1, targets: [], territory: [], nations: [], borders: [{ friendly: home, hostile: first }, { friendly: home, hostile: other }] };
+      const area = { kind: 2, targets: [first], territory: [second], nations: [], borders: [] };
+      const army = (over: object) => ({ ...one, field: true, queue: [front], orderIds: [1n], sectors: [], pins: [], waypoints: [], destination: undefined, ...over });
+      const was = { ...g.hl };
+      const base = { armies: [army({})], army: one.id, stroke: null, hover: -1, picked: new Set<number>() };
+      const changes: Record<string, object> = {
+        "the front": { armies: [army({ queue: [{ ...front, borders: front.borders.slice(1) }] })] },
+        "a corps on a sector": { armies: [army({ sectors: [{ province: home, corps: two.id }] })] },
+        "another corps on it": { armies: [army({ sectors: [{ province: home, corps: one.id }] })] },
+        "a pinned sector": { armies: [army({ pins: [{ province: home, corps: two.id }] })] },
+        "an area": { armies: [army({ queue: [area] })] },
+        "the land around it": { armies: [army({ queue: [{ ...area, territory: [second, other] }] })] },
+        "its targets": { armies: [army({ queue: [{ ...area, targets: [first, other] }] })] },
+        "an order after it": { armies: [army({ queue: [area, { ...area, targets: [other] }], orderIds: [1n, 2n] })] },
+        "a direct move": { armies: [army({ queue: [], destination: first })] },
+        "where that goes on to": { armies: [army({ queue: [], destination: first, waypoints: [other] })] },
+        "another organization in hand": { army: 0 },
+        "a preview": { stroke: { mission: area, invalid: false, index: -1 } },
+        "a preview of something else": { stroke: { mission: front, invalid: false, index: -1 } },
+        "a preview that takes the place of the order": { stroke: { mission: area, invalid: false, index: 0 } },
+        "a place that will not do": { stroke: { mission: area, invalid: true, index: -1 }, hover: first },
+        "another place that will not do": { stroke: { mission: area, invalid: true, index: -1 }, hover: other },
+        nothing: { armies: [] },
+      };
+      let last = new Uint8ClampedArray(0);
+      const out = Object.entries(changes).map(([name, change]) => {
+        Object.assign(g.hl, base, change);
+        window.frame();
+        const kept = pixels();
+        const same = (a: Uint8ClampedArray, b: Uint8ClampedArray) => a.length === b.length && a.every((v, i) => v === b[i]);
+        const result = { name, changed: !same(kept, last), right: true };
+        last = kept;
+        r.ordersOf = [];
+        window.frame();
+        result.right = same(pixels(), kept);
+        return result;
+      });
+      Object.assign(g.hl, was);
+      window.frame();
+      return out;
+    }, home);
+    // Nothing to draw leaves the sheet as it was, and unused.
+    for (const { name, changed, right } of results) expect({ name, changed, right }).toEqual({ name, changed: name !== "nothing", right: true });
   });
 
   await test.step("the ground is painted only where it changes, and what changes shows at that tick", async () => {
@@ -489,20 +587,17 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
 
   await test.step("a marker is picked while the match runs", async () => {
     await look(page, null);
-    await expect(async () => {
-      await page.keyboard.press("Escape");
-      const at = await page.evaluate(() => {
-        const map = document.querySelector("canvas.map")!.getBoundingClientRect();
-        const b = window.frame().boxes.filter((b) => b.hit.own).sort((a, b) => b.hit.stack!.length - a.hit.stack!.length)[0];
-        return { x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2 };
-      });
-      await page.mouse.move(at.x, at.y);
-      const tick = await page.evaluate(() => window.sandtable.store.tick);
-      await page.mouse.down();
-      await page.waitForFunction((t) => window.sandtable.store.tick > t + 1, tick);
-      await page.mouse.up();
-      expect(await page.evaluate(() => window.sandtable.selected.size)).toBeGreaterThan(0);
-    }).toPass({ timeout: 20_000 });
+    const at = await page.evaluate(() => {
+      const map = document.querySelector("canvas.map")!.getBoundingClientRect();
+      const b = window.frame().boxes.filter((b) => b.hit.own).sort((a, b) => b.w * b.h - a.w * a.h)[0];
+      return { x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2 };
+    });
+    await page.mouse.move(at.x, at.y);
+    const tick = await page.evaluate(() => window.sandtable.store.tick);
+    await page.mouse.down();
+    await page.waitForFunction((t) => window.sandtable.store.tick > t + 1, tick);
+    await page.mouse.up(); // once: a press that the ticks break must not be tried again
+    expect(await page.evaluate(() => window.sandtable.selected.size)).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
   });
 

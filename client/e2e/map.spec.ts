@@ -1,6 +1,6 @@
 // The generated map, on its own server (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { largestFactory } from "./army-match";
+import { largestFactory, written } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the generated map on its own server");
 test.use({ baseURL: "http://127.0.0.1:8092" });
@@ -391,32 +391,23 @@ test("the largest cities are named at every zoom, and nothing is numbered", asyn
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
   const largest = [await largestFactory(page, 1), await largestFactory(page, 2)];
   /** The names of provinces and the numbers drawn in one frame, with the zoom multiplied about a province. */
-  const read = (about: number, factor: number) => page.evaluate(([about, factor]) => {
-    const g = (window as any).sandtable;
-    g.cam.zoomAt(g.screenOf(about), factor);
-    g.renderer.stamps.clear(); // names and markers are written once and then copied
-    const proto = CanvasRenderingContext2D.prototype;
-    const { fillText } = proto;
-    const texts: string[] = [];
-    proto.fillText = function (this: CanvasRenderingContext2D, t: string, x: number, y: number) {
-      texts.push(t);
-      fillText.call(this, t, x, y);
+  const read = async (about: number, factor: number) => {
+    await page.evaluate(([about, factor]) => {
+      const g = (window as any).sandtable;
+      g.cam.zoomAt(g.screenOf(about), factor);
+    }, [about, factor]);
+    const ids = new Map(await page.evaluate(() => (window as any).sandtable.store.static.provinces.map((p: any, id: number) => [p.name, id]) as [string, number][]));
+    const texts = await written(page);
+    // From far the names come after the markers of the divisions, which have their number. Close up
+    // a factory has its level. Nothing else has one.
+    const marker = texts.findLastIndex(({ of }) => of === "stack");
+    const first = texts.findIndex(({ text }) => ids.has(text));
+    return {
+      named: texts.flatMap(({ text }) => ids.get(text) ?? []),
+      over: marker >= 0 && first > marker,
+      numbers: texts.filter(({ text, of }) => !of && /^\d+$/.test(text)).map(({ text }) => text),
     };
-    try {
-      g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-    } finally {
-      proto.fillText = fillText;
-    }
-    const provinces = g.store.static.provinces as { name: string }[];
-    const ids = new Map(provinces.map((p, id) => [p.name, id]));
-    // The markers of divisions that stand together have their number, and the names come after them;
-    // factories have their level. Nothing else has one.
-    const counts = new Set(g.renderer.boxes.map((b: any) => String(b.hit.stack?.length)));
-    for (const p of g.store.provinces) if (factor > 1 && p.factory > 0) counts.add(String(p.factory)); // close up, beside its icon
-    const marker = texts.findLastIndex((t) => counts.has(t));
-    const first = texts.findIndex((t) => ids.has(t));
-    return { named: texts.flatMap((t) => ids.get(t) ?? []), over: marker >= 0 && first > marker, numbers: texts.filter((t) => /^\d+$/.test(t) && !counts.has(t)) };
-  }, [about, factor]);
+  };
   const levels = await page.evaluate(() => (window as any).sandtable.store.provinces.map((p: any) => p.factory) as number[]);
 
   const whole = await read(largest[0], 1);

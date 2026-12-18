@@ -173,6 +173,8 @@ export class Game {
   private again = false;
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
+  /** What was under the pointer when the button went down: while the match runs it can walk on before the button is up. */
+  private pressed: Hit | null = null;
   /** The zoom of the last move of the camera by hand, until when it counts as turning, and the sharp drawing after it. */
   private zoomed = 0;
   private zooming = 0;
@@ -302,6 +304,9 @@ export class Game {
         },
         hover: (p) => this.setHover(p),
         over: (x, y) => this.toasts.follow(x, y),
+        press: (p) => {
+          this.pressed = this.renderer.hit(p);
+        },
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
         key: (e) => this.key(e),
@@ -1152,7 +1157,8 @@ export class Game {
       return;
     }
     if (!add && !this.army) this.unlist();
-    const hit = this.renderer.hit(p);
+    const hit = this.pressed ?? this.renderer.hit(p);
+    this.pressed = null;
     // From far the divisions that stand together are picked together.
     if (hit && "stack" in hit && hit.own) {
       const ids = hit.stack.filter((id) => this.store.division(id)?.own);
@@ -1178,7 +1184,7 @@ export class Game {
       this.hl.province = hit.overflow;
     } else {
       if (!add) this.selected.clear();
-      this.hl.province = this.selected.size ? -1 : this.geo.find(this.cam.toWorld(p));
+      this.hl.province = this.selected.size ? -1 : this.aim(p, hit);
     }
     this.updatePanel();
     this.showPreview();
@@ -1239,10 +1245,7 @@ export class Game {
   private order(p: Point, append: boolean) {
     if (!this.geo || this.stroke) return;
     if (this.buildTool) return this.setBuildTool(null);
-    // A marker from far covers the cells under it, and may have made way for another one: it stands
-    // for the province where most of its divisions are.
-    const hit = this.renderer.hit(p);
-    const dest = hit && "stack" in hit ? this.crowded(hit.stack) : this.geo.find(this.cam.toWorld(p));
+    const dest = this.aim(p);
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
@@ -1261,6 +1264,15 @@ export class Game {
     }
     this.syncPending();
     this.requestDraw();
+  }
+
+  /**
+   * The province that a click at this point is about. A marker from far covers the cells under it,
+   * and may have made way for another one: it stands for the province where most of its divisions
+   * are. With a tool in hand it is the cell under the pointer, as the preview shows.
+   */
+  private aim(p: Point, hit = this.renderer.hit(p)): number {
+    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(this.cam.toWorld(p));
   }
 
   /** The province with the most of these divisions, the first of those with as many. */
@@ -1410,7 +1422,7 @@ export class Game {
   }
 
   private setHover(p: Point | null) {
-    const id = p && this.geo ? this.geo.find(this.cam.toWorld(p)) : -1;
+    const id = p && this.geo ? this.aim(p) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
     const { left, top } = this.canvas.getBoundingClientRect();

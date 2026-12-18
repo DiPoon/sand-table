@@ -28,7 +28,7 @@ import {
 import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { Ground, Sheet } from "./ground";
-import { BAR_FRAME, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { BAR_FRAME, DOT_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { factionColor, type MapMode, Palette, RAIL_COLORS, TERRAIN_PATTERNS } from "./palette";
 import { doing } from "./roster";
@@ -153,6 +153,8 @@ export interface PlacedName extends Box {
 const NAMED_CELL = 44;
 /** How far apart such markers are, in pixels: between this and 1.4 times as far. */
 const STACK_APART = 52;
+/** The level from which a factory is not to disappear under such a marker. */
+const GREAT_FACTORY = 5;
 /** How far such a marker can be moved off another one or off the name of a city, in pixels. */
 const STACK_SLIDE = 26;
 /** How many of them, on a screen that shows the whole map. */
@@ -181,6 +183,10 @@ export class Renderer {
   private readonly orders = new Sheet(false);
   private ordersOf: number[] = [];
   private places = new Places([]);
+  /** How far each marker of divisions that stand together was moved in the last frame, at that zoom. */
+  private slid: { scale: number; by: Map<string, Point> } = { scale: 0, by: new Map() };
+  /** From the site of each province to its furthest corner, on the map. */
+  private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
   /** Typical distance between neighbouring provinces, in world units. */
   private typical = 1;
@@ -208,6 +214,7 @@ export class Renderer {
     this.ground.setMap(geo, st);
     this.stamps.clear();
     this.places = new Places(geo.sites);
+    this.extents = geo.cells.map((cell, i) => Math.max(0, ...cell.map((p) => Math.hypot(p.x - geo.sites[i].x, p.y - geo.sites[i].y))));
     this.ordersOf = [];
     this.widths.clear();
     this.segments.clear();
@@ -311,17 +318,20 @@ export class Renderer {
     const on = Math.floor(now / BLINK_MS) % 2 === 0;
     const battles = this.drawBattles(store, cam, on);
     this.drawMarkers(store, cam, hl.mode);
-    if (hl.mode !== "economy") this.drawIndustry(store, cam);
     this.drawNames(store, this.names.filter((n) => !n.over), on);
     this.drawPending(cam, hl.rings);
-    this.drawOrders(store, cam, hl, hurry);
+    this.drawOrders(store, cam, hl);
+    // Over the areas of operations: what is worth taking lies in them.
+    if (hl.mode !== "economy" || far) this.drawIndustry(store, cam, hl.mode === "economy");
     if (field) this.drawCounters(store, cam, hl, field);
     else this.drawStacks(store, cam, hl, marks);
-    this.drawNames(store, this.names.filter((n) => n.over), on);
+    const last = () => this.drawNames(store, this.names.filter((n) => n.over), on);
+    if (!far) last();
     if (hl.mode === "economy") {
       this.drawFacilities(store, cam);
       this.drawWorks(store, cam);
     }
+    if (far) last(); // the bars of small cells would bury the names of the cities
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
@@ -440,7 +450,7 @@ export class Renderer {
    * The areas of operations, the direct moves of armies and the preview of an order, on a sheet of
    * their own: they cover hundreds of cells and change with the orders, not with every frame.
    */
-  private drawOrders(store: Store, cam: Camera, hl: Highlight, hurry: boolean) {
+  private drawOrders(store: Store, cam: Camera, hl: Highlight) {
     const key = this.ordersKey(store, hl);
     if (!key) {
       this.ordersOf = [];
@@ -449,7 +459,8 @@ export class Renderer {
     const { orders, width, height, dpr, ctx } = this;
     const same = key.length === this.ordersOf.length && key.every((n, i) => n === this.ordersOf[i]);
     const held = same && orders.holds(cam, width, height, dpr);
-    if (!held && !(same && hurry && dpr === orders.dpr && cam.scale !== orders.cam.scale)) {
+    // Stretched along with the ground, where it covers the screen.
+    if (!held && !(same && this.ground.stretched && dpr === orders.dpr && orders.covers(cam, width, height, this.geo!.bounds))) {
       orders.place(cam, width, height, dpr);
       this.ordersOf = key;
       orders.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -727,7 +738,7 @@ export class Renderer {
       if (!p.visible || !p.inBattle) return;
       any = true;
       const cell = geo.spacing[i] * cam.scale;
-      if (this.offScreen(cam.toScreen(geo.sites[i]), 2 * cell)) return;
+      if (this.offScreen(cam.toScreen(geo.sites[i]), this.extents[i] * cam.scale + 4)) return;
       this.path(geo.cells[i], cam);
       c.lineJoin = "round";
       c.strokeStyle = on ? "#ff4632" : "rgba(150, 20, 10, 0.85)";
@@ -889,7 +900,17 @@ export class Renderer {
         fighting: stack.members.some((d) => this.stateOf(store, d) === "fighting"),
       };
     });
-    separate(marks, cities, STACK_SLIDE);
+    // Off the great factories too: they are what a march is for. In a corner of the screen there is
+    // no room for that.
+    const works = closer < 0.9 ? [] : store.provinces.flatMap((p, i): Box[] => {
+      if (p.factory < GREAT_FACTORY) return [];
+      const side = industrySide(geo.spacing[i] * cam.scale, p.factory) + 2;
+      return [{ ...cam.toScreen(geo.sites[i]), w: side, h: side }];
+    });
+    const home = marks.map(({ x, y }) => ({ x, y }));
+    if (this.slid.scale !== cam.scale) this.slid = { scale: cam.scale, by: new Map() };
+    separate(marks, [...cities, ...works], STACK_SLIDE, marks.map((m) => this.slid.by.get(m.stack.key)));
+    this.slid.by = new Map(marks.map((m, i) => [m.stack.key, { x: m.x - home[i].x, y: m.y - home[i].y }]));
     // The small ones over the large ones, and the selected ones last: over all others, and under the pointer.
     marks.sort((a, b) => Number(a.selected) - Number(b.selected) || b.w - a.w);
     for (const m of marks) {
@@ -1247,16 +1268,16 @@ export class Renderer {
   /**
    * Factories on the maps that are not about the economy, so that a target worth taking shows there
    * too: a square as large as the factory on small cells, the icon with its level on larger ones.
-   * They are public, also out of sight.
+   * They are public, also out of sight. On the economy map only those on cells too small for its own marks.
    */
-  private drawIndustry(store: Store, cam: Camera) {
+  private drawIndustry(store: Store, cam: Camera, small: boolean) {
     const c = this.ctx;
     const geo = this.geo!;
     store.provinces.forEach((p, i) => {
       if (p.factory <= 0) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
-      if (this.offScreen(s, cell + 32)) return;
+      if (this.offScreen(s, cell + 32) || (small && cell >= DOT_CELL)) return;
       const { factory } = facilityLayout(cell, false, p.factory);
       const { middle } = facilityRow(cell, p.visible && p.inBattle);
       if (factory?.numbered) return this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, false);
