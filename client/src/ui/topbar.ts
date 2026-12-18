@@ -59,7 +59,6 @@ export class TopBar {
       return el("span", "value", box);
     };
     this.stockpile = item("stockpile", S.stockpile);
-    this.stockpile.parentElement!.title = S.stockpileHint;
     this.made = item("made", S.made);
     this.spent = item("spent", S.spent);
     this.standing = el("button", "standing", this.root);
@@ -104,11 +103,16 @@ export class TopBar {
     this.score.hidden = !scores.length || !st;
     if (this.score.hidden) return;
     const texts = amounts(scores);
-    const sides = st!.factions.map((f, i) => ({ ...f, text: texts[i], score: scores[i] }))
-      .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId));
+    const all = st!.factions.map((f, i) => ({ ...f, text: texts[i], score: scores[i] }))
+      .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId) || b.score - a.score);
+    // Where many play, the own and the two that make the most: the others would take a second row.
+    const sides = all.slice(0, 3);
     const best = Math.max(...scores);
-    const key = sides.map((s) => s.text).join();
-    const title = S.scoreHint(sides.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
+    // What stands still shows beside the own score: it is what the player can do something about.
+    const { potential } = store.books;
+    const idle = all[0]?.id === factionId && whole(potential) !== whole(all[0].score) ? S.scoreOf(whole(potential)) : "";
+    const key = sides.map((s) => s.id + s.text).join() + idle;
+    const title = S.scoreHint(all.map((s) => `${s.name || s.key} ${s.text}`).join(", "), hint);
     if (title !== this.score.title) this.score.title = title;
     if (key === this.score.dataset.key) return;
     this.score.dataset.key = key;
@@ -119,6 +123,7 @@ export class TopBar {
       const value = el("span", "value", this.score, side.text);
       value.style.borderColor = factionColor(side.id);
       value.classList.toggle("leads", side.score === best);
+      if (!i && idle) el("span", "idle", this.score, idle);
     });
   }
 
@@ -164,8 +169,11 @@ export class TopBar {
     const { stock, storage } = store.stockpile();
     const { potential, made, repaired, built, mustered, wasted } = store.books;
     this.stockpile.textContent = `${whole(stock)} / ${whole(storage)}`;
+    const elsewhere = store.provinces.reduce((n, p) => n + (p.own && p.hub <= 0 ? p.own.stock : 0), 0);
+    this.stockpile.parentElement!.title = S.stockpileHint(whole(elsewhere));
     this.stockpile.classList.toggle("dry", runDry(store));
-    this.made.textContent = S.perTick("+", whole(made));
+    this.made.textContent = S.madeOf(whole(made), whole(potential));
+    this.made.classList.toggle("wasting", wasted >= 1);
     const hint = S.madeHint(whole(potential), whole(wasted));
     this.made.parentElement!.title = hint;
     // Where the output decides, it stands by the time that is left instead.

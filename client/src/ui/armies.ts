@@ -87,6 +87,7 @@ export class ArmyBar {
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
+  private readonly favor: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
   /** The cards and frames by army ID. */
@@ -174,6 +175,8 @@ export class ArmyBar {
       option.value = String(stance);
       option.title = S.stanceHints[stance];
     }
+    this.favor = button(formation, "favor", S.favor);
+    this.favor.title = S.favorHint;
     this.parent = property(formation, "parent", S.parent);
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
@@ -346,6 +349,7 @@ export class ArmyBar {
       el("span", "", line, S.armyDivisions(troops.get(army.id) ?? 0));
       note(line);
       if (own) el("span", "army-own", card, S.ownOrders);
+      if (store.supply.favored.includes(army.id)) el("span", "army-favored", line, S.favorTag).title = S.favorHint;
     }
     const number = store.corps().length + 1;
     const founding = store.plans.founding();
@@ -414,7 +418,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = army.field;
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = army.field;
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
@@ -431,6 +435,13 @@ export class ArmyBar {
       if (Number(this.stance.value) !== army.stance) this.stance.value = String(army.stance);
       this.stance.title = `${S.stance} · ${S.stanceHints[army.stance]}`;
       this.stance.onchange = () => this.actions.send({ case: "setStance", value: { armyId, stance: Number(this.stance.value) } });
+      // For the picked corps together: on for all of them, or off once all have it.
+      const { favored } = store.supply;
+      const all = commanded.every((a) => favored.includes(a.id));
+      this.favor.setAttribute("aria-pressed", String(all));
+      this.favor.onclick = () => {
+        for (const a of commanded) if (favored.includes(a.id) === all) this.actions.send({ case: "favorCorps", value: { armyId: a.id, on: !all } });
+      };
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;

@@ -1,30 +1,28 @@
 // Side panel: the selected divisions, or the clicked province.
 
-import { Halt } from "../gen/sandtable/v1/sandtable_pb";
+import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
+import { lackText, shortIn, urgent } from "../lack";
 import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
-import type { Division, Store } from "../store";
+import { type Division, isFullWay, type Store, type Traffic } from "../store";
 import { S } from "../strings";
-import type { WorksCommand } from "../works";
 import { el, Press, swatch, whole } from "./dom";
 import { Roster, type RosterActions } from "./roster";
-import { SiteControls } from "./site";
+import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
 
-export interface PanelActions extends RosterActions {
+export interface PanelActions extends RosterActions, SiteActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
   selectDivision(id: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
-  /** Build or raise something. */
-  works(cmds: WorksCommand[]): void;
 }
 
-/** Below this share of its strength a division that is not refilled needs the player. */
-const WORN = 0.9;
+/** How many provinces products come from, or go to, are named. */
+const MOST_TRAFFIC = 5;
 
 /** The choice shown while the selected divisions are in different corps. */
 const MIXED = "mixed";
@@ -67,7 +65,7 @@ export class InfoPanel {
     b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
     b.addEventListener("click", () => this.actions.cancelOrders());
     this.cancel = b;
-    this.site = new SiteControls(this.box, (cmds) => actions.works(cmds));
+    this.site = new SiteControls(this.box, actions);
   }
 
   private readonly site: SiteControls;
@@ -202,11 +200,8 @@ export class InfoPanel {
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
     if (d.lack !== Lack.UNSPECIFIED) {
-      // Red only where there is something to do about it: nothing can come, or
-      // it is worn and too little comes. What is on its way, or a battle, passes.
-      const worn = d.strength < WORN * (type?.maxStrength ?? 0);
-      const urgent = d.lack === Lack.CUT || (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW));
-      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.lack[d.lack]);
+      // Red only where there is something to do about it.
+      el("p", urgent(store, d) ? "status-line shortage" : "status-line", this.root, lackText(store, d));
     }
   }
 
@@ -283,6 +278,15 @@ export class InfoPanel {
     if (view.hub > 0) this.row(t, S.supplyHub, S.level(view.hub));
     if (!own) return;
     this.row(t, S.stockpile, this.bar(Math.floor(own.stock), store.storage(view), "stock"));
+    const used = this.used(store, id);
+    if (used) this.row(t, S.usedHere, used);
+    if (view.factory > 0 && !view.inBattle && store.isFull(view)) el("p", "status-line shortage full-here", this.root, S.fullHere);
+    for (const { why, divisions, urgent } of shortIn(store, id)) {
+      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
+    }
+    const { coming, going } = store.traffic(id);
+    this.traffic(store, S.coming, "coming", coming, S.from);
+    this.traffic(store, S.going, "going", going, S.to);
     const jobs = store.building.jobs([...store.building.current(), ...store.building.leftovers()].filter((w) => w.province === id || (w.other === id && w.other > 0)));
     if (jobs.length) {
       el("h3", "", this.root, S.work.works);
@@ -303,8 +307,40 @@ export class InfoPanel {
       const dd = this.row(t, S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
       if (state) dd.className = `rail-${state}`;
     }
+    // Ways without a railway, where something goes along them.
+    for (const s of store.segments) {
+      if (s.railway || (s.a !== id && s.b !== id)) continue;
+      const full = isFullWay(s.flow, s.capacity);
+      const load = S.railLoad(whole(Math.abs(s.flow)), whole(s.capacity));
+      const dd = this.row(t, S.roadTo(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
+      if (full) dd.className = "rail-full";
+    }
     if (view.inBattle && (view.hub > 0 || view.factory > 0)) {
       el("p", "status-line shortage", this.root, view.hub > 0 ? S.halted : S.factoryHalted);
     }
+  }
+
+  /** What went to divisions, building and new divisions in a province in the last tick, in words. */
+  private used(store: Store, id: number): string {
+    const repaired = store.divisionsIn(id).reduce((n, d) => n + (d.own ? d.received : 0), 0);
+    const [built, mustered] = [false, true].map((raise) => store.works
+      .filter((w) => (w.province === id || (w.other === id && w.other > 0)) && (w.kind === WorkKind.RAISE) === raise)
+      .reduce((n, w) => n + w.received, 0));
+    const text = S.used(whole(repaired), whole(built), whole(mustered));
+    return text && S.usedRate(text);
+  }
+
+  /** Where products come from, or go to. */
+  private traffic(store: Store, title: string, cls: string, list: Traffic[], name: (province: string) => string) {
+    if (!list.length) return;
+    el("h3", "", this.root, title);
+    const ul = el("ul", `traffic ${cls}`, this.root);
+    for (const { other, moved, left } of list.slice(0, MOST_TRAFFIC)) {
+      const li = el("li", "", ul);
+      el("span", "", li, name(this.provName(store, other)));
+      const rest = whole(Math.ceil(left));
+      el("span", "job-status", li, moved > 0 ? S.trafficMoved(whole(moved), rest) : S.trafficWaits(rest));
+    }
+    if (list.length > MOST_TRAFFIC) el("li", "muted", ul, S.trafficMore(list.length - MOST_TRAFFIC));
   }
 }

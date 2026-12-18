@@ -30,6 +30,8 @@ const BACKGROUND = "#1d2228";
 const SPARE = 96;
 /** Changes are gathered in squares of this many device pixels. */
 const BLOCK = 48;
+/** Smallest cell with arrows on its ways. */
+export const ARROW_CELL = 30;
 /** The furthest a line reaches beyond the cell or the railway it belongs to, in pixels: half the widest, and its cap. */
 const REACHES = 8;
 
@@ -533,7 +535,7 @@ export class Ground {
       c.setLineDash([]);
     }
     // Which way the products go, once there is room.
-    if (typical * cam.scale >= 30) {
+    if (typical * cam.scale >= ARROW_CELL) {
       for (const { at, angle, color } of arrows) {
         c.save();
         c.translate(at.x, at.y);

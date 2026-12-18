@@ -1,8 +1,9 @@
 // What happens on its own and the player should hear of: a division is ready
-// or destroyed, a facility is built or taken, the stocks have run dry. Compares each view with the
-// one before. Knows the store, not the DOM.
+// or destroyed, a facility is built or taken, the stocks have run dry, a factory stands still for
+// want of room. Compares each view with the one before. Knows the store, not the DOM.
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { MAX_WAYPOINTS } from "./ops";
 import type { Division, Store } from "./store";
 import { S } from "./strings";
@@ -12,12 +13,20 @@ export type Happening =
   | { kind: "taken"; factory: boolean; hub: boolean; province: number }
   | { kind: "raised"; name: string; province: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
-  | { kind: "empty" };
+  | { kind: "empty" }
+  | { kind: "stopped"; province: number; automatic: boolean };
 
 /** Stocks at or below this share of what the hubs hold count as run dry. */
 export const DRY = 0.01;
 /** They have to come back to this share before running dry is news again. */
 export const REFILLED = 0.1;
+
+/** A factory without room stands still for so many ticks before it is news: one that goes on and off again is not. */
+export const STOPPED_FOR = 6;
+/** Its province has to come down to this share of what it holds before it is news again. */
+export const ROOM_AGAIN = 0.8;
+/** The production list uses up what is left over once one of these is on. */
+const SPENDS = [ProductionKind.RAISE, ProductionKind.FACTORIES];
 
 export function runDry(store: Store): boolean {
   const { stock, storage } = store.stockpile();
@@ -38,6 +47,8 @@ const recruit = (province: number, type: number, army: number) => `${province}:$
 export class Watch {
   private seen: Seen | null = null;
   private dry = true;
+  /** Provinces whose factory stands still for want of room, and for how many views. Infinity once told. */
+  private stopped = new Map<number, number>();
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -57,6 +68,7 @@ export class Watch {
         raised: auto.filter((w) => w.kind === WorkKind.RAISE).map((w) => recruit(w.province, w.unitType, w.army)),
       },
     };
+    const full = this.watchRoom(store, !last);
     if (!last) {
       this.dry = stock < storage * REFILLED;
       return [];
@@ -104,6 +116,23 @@ export class Watch {
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });
     } else if (stock >= storage * REFILLED) this.dry = false;
+    const automatic = store.building.list().lines.some((l) => l.on && SPENDS.includes(l.kind));
+    news.push(...full.map((province): Happening => ({ kind: "stopped", province, automatic })));
+    return news;
+  }
+
+  /** Factories that have just stood still for long enough. What the first view shows is no news. */
+  private watchRoom(store: Store, first: boolean): number[] {
+    for (const [p] of this.stopped) {
+      const view = store.provinces[p];
+      if (!view?.own || view.factory <= 0 || view.own.stock < ROOM_AGAIN * store.storage(view)) this.stopped.delete(p);
+    }
+    const news: number[] = [];
+    for (const p of store.stopped()) {
+      const ticks = first ? Infinity : (this.stopped.get(p) ?? 0) + 1;
+      if (ticks === STOPPED_FOR) news.push(p);
+      this.stopped.set(p, ticks >= STOPPED_FOR ? Infinity : ticks);
+    }
     return news;
   }
 }
@@ -130,7 +159,12 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   } else if (sites.length) parts.push(S.notice.builtMany(sites.length));
   if (rails.length) parts.push(S.notice.builtRails(rails.length));
   if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
-  return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0])?.province };
+  const stopped = news.filter((n) => n.kind === "stopped");
+  if (stopped.length) {
+    parts.push(stopped.length === 1 ? S.notice.stopped(nameOf(stopped[0].province)) : S.notice.stoppedMany(stopped.length));
+    parts.push(stopped[0].automatic ? S.notice.carryIt : S.notice.useIt);
+  }
+  return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
 }
 
 /**

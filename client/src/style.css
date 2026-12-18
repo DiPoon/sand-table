@@ -642,8 +642,13 @@ input {
 }
 
 .remaining .value.short,
-.economy .value.dry {
+.economy .value.dry,
+.economy .value.wasting,
+.score .idle {
   color: #ff8a55;
+}
+.score .idle {
+  font-size: 13px;
 }
 
 .score {
@@ -1264,6 +1269,78 @@ button.danger {
   padding: 1px 5px;
   font-size: 11px;
 }
+.traffic {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.traffic li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  border-left: 3px solid #1f9d55;
+}
+.traffic.going li {
+  border-left-color: #2f6fd6;
+}
+.traffic .job-status {
+  white-space: nowrap;
+}
+.site-controls .rally,
+.site-razes button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.site-controls .rally[aria-pressed="true"],
+.formation .favor[aria-pressed="true"] {
+  color: #ffffff;
+  background: #1f7a45;
+  border-color: #35b36c;
+}
+.site-raze summary {
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.site-razes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.rallies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding: 2px 5px 5px;
+  font-size: 12px;
+}
+.rallies[hidden] {
+  display: none;
+}
+.rallies .label {
+  color: var(--muted);
+}
+.rallied {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.rally-at {
+  display: flex;
+  border-left: 3px solid #1f9d55;
+  background: var(--panel-2);
+}
+.rally-at .rally-off {
+  padding: 0 5px;
+  font-size: 11px;
+}
+.army-favored {
+  color: #7fe0a6;
+}
 .joblist li {
   display: flex;
   flex-direction: column;
@@ -1295,6 +1372,13 @@ button.danger {
 }
 .panel .raise h3 {
   margin: 2px 0 0;
+}
+.raise-last {
+  display: flex;
+  gap: 8px;
+}
+.raise-last > * {
+  flex: 1;
 }
 .raise label {
   display: flex;
@@ -1657,6 +1741,27 @@ canvas.drawing ~ .panel.listing {
 .legend .economy-full::before {
   border-top-color: #e2571e;
 }
+.legend .economy-road::before {
+  content: "";
+  width: 20px;
+  border-top: 2px dashed #2b6b4c;
+  outline: 1px solid rgba(255, 255, 255, 0.6);
+}
+.legend .economy-pile::before {
+  content: "";
+  width: 14px;
+  height: 4px;
+  margin-inline: 3px;
+  border: 1px solid #14181d;
+  background: linear-gradient(90deg, #f0c14b 60%, #59616b 60%);
+}
+.legend .economy-rally::before {
+  content: "";
+  width: 12px;
+  height: 14px;
+  background: #1f9d55;
+  clip-path: polygon(0 0, 100% 30%, 18% 60%, 18% 100%, 0 100%);
+}
 .legend .economy-stock::before {
   content: "";
   width: 20px;
@@ -1669,6 +1774,13 @@ canvas.drawing ~ .panel.listing {
   width: 14px;
   height: 12px;
   background: #cfd2ea;
+  clip-path: polygon(0 100%, 0 10%, 50% 50%, 50% 10%, 100% 50%, 100% 100%);
+}
+.legend .economy-stopped::before {
+  content: "";
+  width: 14px;
+  height: 12px;
+  background: #e2571e;
   clip-path: polygon(0 100%, 0 10%, 50% 50%, 50% 10%, 100% 50%, 100% 100%);
 }
 .legend .economy-enemy::before {

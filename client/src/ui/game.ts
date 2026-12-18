@@ -26,14 +26,14 @@ import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
-import { Nations } from "./nations";
+import { Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
 import { ResultCard } from "./result";
 import { Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { bundle, type Happening, refusal, Watch } from "../notices";
-import type { BuildTool, Job, WorksCommand } from "../works";
+import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
@@ -207,6 +207,8 @@ export class Game {
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
       works: (cmds) => this.sendWorks(cmds),
+      raze: (kind, province, other) => this.askRaze(kind, province, other),
+      rally: (province, on) => this.sendRally(province, on),
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
     });
@@ -254,6 +256,7 @@ export class Game {
       list: (list) => this.sendList(list),
       cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
+      rally: (province, on) => this.sendRally(province, on),
     });
     this.setMode("political");
     this.toasts = new Toasts(wrap);
@@ -448,7 +451,7 @@ export class Game {
       if (!this.news.length) return;
       const { text, province } = bundle(this.news, (p) => provinceName(this.store, p));
       // The economy map for what was built, unless it leads to something else.
-      const economy = this.news.some((n) => n.kind === "built" || n.kind === "empty")
+      const economy = this.news.some((n) => n.kind === "built" || n.kind === "empty" || n.kind === "stopped")
         && !this.news.some((n) => n.kind === "lost" || n.kind === "taken");
       this.news = [];
       this.toasts.show(text, "info", 7000, () => {
@@ -497,6 +500,36 @@ export class Game {
       no: S.work.cancelRaiseNo,
       then: cancel,
     });
+  }
+
+  /** Nothing comes back for what is torn down: that is worth a question. */
+  private askRaze(kind: BuildKind, province: number, other: number) {
+    const { building } = this.store;
+    const at = provinceName(this.store, province);
+    const what = kind === WorkKind.FACTORY ? `${at} ${S.factory}` : kind === WorkKind.HUB ? `${at} ${S.supplyHub}`
+      : `${at} ${S.railTo(provinceName(this.store, other))}`;
+    const below = this.store.static?.surrenderBelow ?? 0;
+    this.confirm.ask({
+      title: S.work.razeAsk(what),
+      // Null once it is lost or gone, or the match is over.
+      text: () => {
+        const raze = this.store.status?.phase === MatchPhase.RUNNING ? building.raze(kind, province, other) : null;
+        if (!raze) return null;
+        return [S.work.razeText(raze.level, raze.ticks), kind === WorkKind.HUB && S.work.razeHub,
+          kind === WorkKind.FACTORY && below > 0 && S.work.razeFactory(percent(below))].filter(Boolean).join(" ");
+      },
+      yes: S.work.razeYes,
+      no: S.work.razeNo,
+      then: () => {
+        const raze = building.raze(kind, province, other);
+        if (raze) this.sendWorks([raze.cmd]);
+      },
+    });
+  }
+
+  /** Tells the staff to pile up products in a province before most others, or no longer. */
+  private sendRally(province: number, on: boolean) {
+    if (!this.session.order({ case: "rallyStock", value: { province, on } })) this.unsent();
   }
 
   private sendWorks(cmds: WorksCommand[]) {

@@ -5,7 +5,7 @@
 
 import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
-import { type ProductionList, type Store, switchable, type Work } from "../store";
+import { type ProductionList, type Store, switchable, tearsDown, type Work } from "../store";
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
 import { el, whole } from "./dom";
@@ -19,6 +19,8 @@ export interface WorksActions {
   cancel(job: Job): void;
   /** Show where a work is. */
   show(province: number): void;
+  /** Pile up products in a province before most others, or no longer. */
+  rally(province: number, on: boolean): void;
 }
 
 const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise"];
@@ -97,6 +99,12 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) return { text: store.production.held.has(first.id) ? S.work.held : S.work.paused, urgent: false };
   if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };
+  if (tearsDown(first.kind)) {
+    const { province: at, other } = first;
+    const level = first.kind === WorkKind.DEMOLISH_FACTORY ? store.provinces[at]?.factory
+      : first.kind === WorkKind.DEMOLISH_HUB ? store.provinces[at]?.hub : store.rail(at, other)?.level;
+    return { text: S.work.demolishing(level ?? 0, job.total - job.done), urgent: false };
+  }
   const reasons = job.works.map((w) => w.lack).filter((lack) => lack !== Lack.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
   if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING };
@@ -156,12 +164,12 @@ function heldUp(store: Store, row: Row): string {
   if (!works.length) return "";
   if (works.every((w) => halted(store, w))) return S.work.halted;
   const other = (w: Work) => w.lack !== Lack.UNSPECIFIED && w.lack !== Lack.EMPTY;
-  return works.every((w) => halted(store, w) || other(w)) ? S.work.lack[works.find(other)!.lack] : "";
+  return works.every((w) => halted(store, w) || other(w)) && works.some(other) ? S.work.lack[works.find(other)!.lack] : "";
 }
 
 /** Whether a battle stops a work: where it stands, or at the other end of its railway. */
 const halted = (store: Store, w: Work) =>
-  !!(store.provinces[w.province]?.inBattle || (w.kind === WorkKind.RAIL && store.provinces[w.other]?.inBattle));
+  !!(store.provinces[w.province]?.inBattle || ([WorkKind.RAIL, WorkKind.DEMOLISH_RAIL].includes(w.kind) && store.provinces[w.other]?.inBattle));
 
 /** What the stocks grew by in the last tick. */
 const filling = ({ books: b }: Store) => b.made - b.repaired - b.built - b.mustered;
@@ -172,6 +180,9 @@ export class WorksPanel {
   private readonly automatic: HTMLButtonElement;
   private readonly lines: Keyed<Row>;
   private readonly claims: HTMLElement;
+  /** Where products pile up first. */
+  private readonly rallies: HTMLElement;
+  private readonly rallied: Keyed<number>;
   private store: Store | null = null;
   private shown: Row[] = [];
   /** Lines whose works are listed. Those of the list itself are folded at first: there can be many. */
@@ -211,11 +222,30 @@ export class WorksPanel {
     this.automatic.onclick = () => {
       actions.list(standard(this.store!.building.list()));
     };
+    this.rallies = el("div", "rallies", body);
+    el("span", "label", this.rallies, S.rallies).title = S.rallyHint;
+    this.rallied = new Keyed(el("span", "rallied", this.rallies), () => this.makeRally());
     this.claims = el("ol", "claims", body);
     this.lines = new Keyed(this.claims, () => this.makeLine());
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault(); // keep Space for pausing
     });
+  }
+
+  /** A province where products pile up first: a click shows it, and the cross takes it back. */
+  private makeRally() {
+    const box = el("span", "rally-at");
+    const name = button(box, "job-name", "", S.work.show);
+    const off = button(box, "rally-off", "✕", "");
+    const update = (province: number) => {
+      const text = provinceName(this.store!, province);
+      setText(name, text);
+      name.onclick = () => this.actions.show(province);
+      off.title = S.rallyOff(text);
+      off.setAttribute("aria-label", off.title);
+      off.onclick = () => this.actions.rally(province, false);
+    };
+    return { element: box, update };
   }
 
   /** A line of the list: where it stands, whether it is on, how far it goes, and how it is getting on. */
@@ -399,14 +429,15 @@ export class WorksPanel {
       status.classList.toggle("shortage", urgent);
       li.classList.toggle("auto", store.building.byList(job.works[0]));
       fill.style.width = `${job.total > 0 ? Math.min(100, (100 * job.done) / job.total) : 0}%`;
-      track.title = S.work.progress(whole(job.done), whole(job.total));
+      const razes = tearsDown(kind);
+      track.title = razes ? "" : S.work.progress(whole(job.done), whole(job.total));
       for (const b of [pause, cancel]) b.disabled = pending;
       setText(pause, paused ? S.work.resume : S.work.pause);
-      const pauseHint = paused ? S.work.resumeHint : S.work.pauseHint;
+      const pauseHint = paused ? S.work.resumeHint : razes ? S.work.pauseRaze : S.work.pauseHint;
       pause.title = pending ? S.work.notYet : pauseHint;
       pause.setAttribute("aria-label", pauseHint);
       pause.onclick = () => this.actions.send([{ case: "pauseWorks", value: { workIds: ids(job), paused: !paused } }]);
-      const cancelHint = kind === WorkKind.RAISE ? S.work.cancelRaise : S.work.cancelBuild;
+      const cancelHint = kind === WorkKind.RAISE ? S.work.cancelRaise : razes ? S.work.cancelRaze : S.work.cancelBuild;
       cancel.title = pending ? S.work.notYet : cancelHint;
       cancel.setAttribute("aria-label", cancelHint);
       cancel.onclick = () => this.actions.cancel(job);
@@ -440,6 +471,9 @@ export class WorksPanel {
   private refresh() {
     const { store } = this;
     if (!store) return;
+    const { rally } = store.supply;
+    this.rallies.hidden = !rally.length;
+    this.rallied.sync(rally.map((item) => ({ key: String(item), item })));
     this.automatic.hidden = store.building.isStandard();
     this.shown = store.building.rows();
     this.lines.sync(this.shown.map((item) => ({ key: String(item.line), item })));

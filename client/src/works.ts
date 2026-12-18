@@ -2,13 +2,15 @@
 
 import { type Command, Facility, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
-import { LINES, type ProductionList, type Store, switchable, type Work } from "./store";
+import { LINES, type ProductionList, type Store, switchable, tearsDown, type Work } from "./store";
 
 export type BuildTool = "factory" | "hub" | "rail" | "raise";
 
 export type WorksCommand =
   | { case: "build"; value: { facility: Facility; provinces: number[]; level: number } }
   | { case: "buildRail"; value: { route: number[]; level: number } }
+  | { case: "demolish"; value: { facility: Facility; provinces: number[] } }
+  | { case: "demolishRail"; value: { route: number[] } }
   | { case: "raise"; value: { province: number; unitType: number; armyId: number; count: number } }
   | { case: "pauseWorks"; value: { workIds: number[]; paused: boolean } }
   | { case: "cancelWorks"; value: { workIds: number[] } };
@@ -35,7 +37,7 @@ export function standard(list: ProductionList): ProductionList {
 export interface Job {
   key: string;
   works: Work[];
-  /** Products spent, and needed in all, from the present level to the goal. */
+  /** Products spent, and needed in all, from the present level to the goal. Ticks where something is torn down. */
   done: number;
   total: number;
   /** Received in the last tick, and the most it could have. */
@@ -60,6 +62,14 @@ interface Pending {
   applyTick: number; // -1 until accepted
 }
 
+/** What can be built, and the work that tears it down. */
+export type BuildKind = WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL;
+const RAZES: Record<BuildKind, WorkKind> = {
+  [WorkKind.FACTORY]: WorkKind.DEMOLISH_FACTORY,
+  [WorkKind.HUB]: WorkKind.DEMOLISH_HUB,
+  [WorkKind.RAIL]: WorkKind.DEMOLISH_RAIL,
+};
+
 export class Works {
   private pending = new Map<number, Pending>();
   /** The list as last changed, until the staff has it. */
@@ -79,6 +89,8 @@ export class Works {
       switch (cmd.case) {
         case "build":
         case "buildRail":
+        case "demolish":
+        case "demolishRail":
         case "raise":
         case "pauseWorks":
         case "cancelWorks":
@@ -133,13 +145,10 @@ export class Works {
     for (const [seq, p] of this.pending) if (p.applyTick >= 0 && tick >= p.applyTick) this.pending.delete(seq);
   }
 
-  /** Tearing down takes no products and has no goal. */
-  private static readonly TEARS: readonly WorkKind[] = [WorkKind.DEMOLISH_FACTORY, WorkKind.DEMOLISH_HUB, WorkKind.DEMOLISH_RAIL];
-
   private level(kind: WorkKind, a: number, b: number): number {
     const p = this.#store.provinces[a];
-    if (kind === WorkKind.FACTORY) return p?.factory ?? 0;
-    if (kind === WorkKind.HUB) return p?.hub ?? 0;
+    if (kind === WorkKind.FACTORY || kind === WorkKind.DEMOLISH_FACTORY) return p?.factory ?? 0;
+    if (kind === WorkKind.HUB || kind === WorkKind.DEMOLISH_HUB) return p?.hub ?? 0;
     return this.#store.rail(a, b)?.level ?? 0;
   }
 
@@ -147,11 +156,23 @@ export class Works {
   current(): Work[] {
     let works = this.#store.works.map((w) => ({ ...w }));
     let id = -1;
-    const build = (kind: WorkKind, a: number, b: number, level: number) => {
-      if (this.level(kind, a, b) >= level) return;
+    // A facility is either built or torn down: what is ordered last takes the place of the other.
+    const drop = (kind: WorkKind, a: number, b: number) => {
+      works = works.filter((w) => !(w.kind === kind && w.province === a && w.other === b));
+    };
+    const build = (kind: BuildKind, a: number, b: number, level: number) => {
+      const here = this.level(kind, a, b);
+      if (here > level) return;
+      drop(RAZES[kind], a, b);
+      if (here === level) return;
       const known = works.find((w) => w.kind === kind && w.province === a && w.other === b);
       if (known) known.level = level;
       else works.push(newWork(id--, kind, a, b, level));
+    };
+    const raze = (kind: BuildKind, a: number, b: number) => {
+      if (!this.level(kind, a, b) || works.some((w) => w.kind === RAZES[kind] && w.province === a && w.other === b)) return;
+      drop(kind, a, b);
+      works.push(newWork(id--, RAZES[kind], a, b, 0));
     };
     for (const { cmd } of this.pending.values()) {
       switch (cmd.case) {
@@ -162,6 +183,12 @@ export class Works {
         }
         case "buildRail":
           for (const [a, b] of edgesOf(cmd.value.route)) build(WorkKind.RAIL, a, b, cmd.value.level);
+          break;
+        case "demolish":
+          for (const p of cmd.value.provinces) raze(cmd.value.facility === Facility.FACTORY ? WorkKind.FACTORY : WorkKind.HUB, p, 0);
+          break;
+        case "demolishRail":
+          for (const [a, b] of edgesOf(cmd.value.route)) raze(WorkKind.RAIL, a, b);
           break;
         case "raise":
           for (let k = 0; k < cmd.value.count; k++) {
@@ -358,6 +385,20 @@ export class Works {
     }
   }
 
+  /**
+   * What tears down a facility of the player's, or the railway from a province to another one: the
+   * command, its level and how long all of it takes. Null where there is none, or it is torn down already.
+   */
+  raze(kind: BuildKind, a: number, b = 0): { cmd: WorksCommand; level: number; ticks: number } | null {
+    const [lo, hi] = kind === WorkKind.RAIL ? [Math.min(a, b), Math.max(a, b)] : [a, 0];
+    const level = this.level(kind, lo, hi);
+    const ours = this.ours(a) && (kind !== WorkKind.RAIL || this.ours(b));
+    if (!level || !ours || this.current().some((w) => w.kind === RAZES[kind] && w.province === lo && w.other === hi)) return null;
+    const cmd: WorksCommand = kind === WorkKind.RAIL ? { case: "demolishRail", value: { route: [a, b] } }
+      : { case: "demolish", value: { facility: kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB, provinces: [a] } };
+    return { cmd, level, ticks: level * this.#store.static!.economy.demolishTicks };
+  }
+
   /** What a facility of the first level is worth, and what it takes: for the tools. */
   worth() {
     const { economy, unitTypes } = this.#store.static!;
@@ -407,7 +448,12 @@ export class Works {
     const job: Job = { key: `${works[0].kind}:${works[0].id}`, works, done: 0, total: 0, received: 0, pace: 0 };
     for (const w of works) {
       job.received += w.received;
-      if (Works.TEARS.includes(w.kind)) continue;
+      if (tearsDown(w.kind)) {
+        // In ticks: it goes on level by level until nothing is left.
+        job.done += w.progress;
+        job.total += economy.demolishTicks * this.level(w.kind, w.province, w.other);
+        continue;
+      }
       if (w.kind === WorkKind.RAISE) {
         job.done += w.progress;
         job.total += unitTypes[w.unitType]?.raiseCost ?? 0;

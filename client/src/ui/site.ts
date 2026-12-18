@@ -1,11 +1,21 @@
-// What the player can build and raise in the province whose panel is open. Its
-// lists and buttons stay in place while game ticks arrive.
+// What the player can build, raise, tear down and pile up in the province whose panel is
+// open. Its lists and buttons stay in place while game ticks arrive.
 
 import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import type { Store } from "../store";
 import { S } from "../strings";
-import type { WorksCommand } from "../works";
+import type { BuildKind, WorksCommand } from "../works";
 import { el, whole } from "./dom";
+import { provinceName } from "./works";
+
+export interface SiteActions {
+  /** Build or raise something. */
+  works(cmds: WorksCommand[]): void;
+  /** Tear down a facility, or the railway to another province. The player is asked once more. */
+  raze(kind: BuildKind, province: number, other: number): void;
+  /** Pile up products in a province before most others, or no longer. */
+  rally(province: number, on: boolean): void;
+}
 
 /** Sets the options of a list, and leaves an open one alone while they are the same. */
 function options(select: HTMLSelectElement, items: [string, string][]) {
@@ -27,27 +37,32 @@ export class SiteControls {
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
   private readonly elsewhere: HTMLElement;
+  private readonly rally: HTMLButtonElement;
+  private readonly razing: HTMLDetailsElement;
+  private readonly razes: HTMLElement;
   /** The province and the selected corps the list of corps was last set for. */
   private setFor = "";
 
-  constructor(parent: HTMLElement, private readonly send: (cmds: WorksCommand[]) => void) {
+  constructor(parent: HTMLElement, private readonly actions: SiteActions) {
     this.root = el("div", "site-controls", parent);
     this.root.hidden = true;
-    const row = el("div", "site-build", this.root);
     const button = (where: HTMLElement, cls: string) => {
       const b = el("button", cls, where);
       b.type = "button";
       b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
       return b;
     };
+    this.rally = button(this.root, "rally");
+    this.rally.textContent = S.rally;
+    const row = el("div", "site-build", this.root);
     this.build = { factory: button(row, "build-factory"), hub: button(row, "build-hub") };
     this.form = el("div", "raise", this.root);
     this.form.setAttribute("role", "group");
     this.form.setAttribute("aria-label", S.work.raiseTitle);
     this.form.title = S.work.raiseHint;
     el("h3", "", this.form, S.work.raiseTitle);
-    const list = (label: string) => {
-      const field = el("label", "", this.form);
+    const list = (label: string, parent = this.form) => {
+      const field = el("label", "", parent);
       el("span", "", field, label);
       const select = el("select", "", field);
       select.setAttribute("aria-label", label);
@@ -56,16 +71,24 @@ export class SiteControls {
     };
     this.type = list(S.work.raiseType);
     this.army = list(S.work.raiseArmy);
-    this.count = list(S.work.raiseCount);
+    const last = el("div", "raise-last", this.form);
+    this.count = list(S.work.raiseCount, last);
     options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
-    this.raise = button(this.form, "raise-button");
+    this.raise = button(last, "raise-button");
     this.raise.textContent = S.work.raiseButton;
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
+    this.razing = el("details", "site-raze", this.root);
+    const summary = el("summary", "", this.razing, S.work.raze);
+    summary.title = S.work.razeHint;
+    // The key that opens it belongs to the map: a click does not keep the focus here.
+    summary.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.razes = el("div", "site-razes", this.razing);
   }
 
   hide() {
     this.root.hidden = true;
     this.setFor = "";
+    this.razing.open = false;
   }
 
   /** `corps` is the one that is selected, or 0. */
@@ -75,6 +98,11 @@ export class SiteControls {
     this.root.hidden = !st?.passable(province) || !view?.own;
     if (!st || this.root.hidden) return;
     const { building } = store;
+    const rallied = store.supply.rally.includes(province);
+    this.rally.setAttribute("aria-pressed", String(rallied));
+    this.rally.title = view.hub <= 0 && view.factory > 0 ? `${S.rallyHint} · ${S.rallyFactory}` : S.rallyHint;
+    this.rally.onclick = () => this.actions.rally(province, !rallied);
+    this.updateRazes(store, province);
     const kinds = { factory: WorkKind.FACTORY, hub: WorkKind.HUB } as const;
     for (const key of ["factory", "hub"] as const) {
       const b = this.build[key];
@@ -84,7 +112,7 @@ export class SiteControls {
       if (b.textContent !== text) b.textContent = text;
       b.title = S.work.toolHint[key];
       b.disabled = !cmds.length;
-      b.onclick = () => this.send(building.extend(kinds[key], [province]).cmds);
+      b.onclick = () => this.actions.works(building.extend(kinds[key], [province]).cmds);
     }
     this.form.hidden = view.hub <= 0;
     this.elsewhere.hidden = !this.form.hidden;
@@ -105,7 +133,35 @@ export class SiteControls {
     this.raise.onclick = () => {
       const count = Number(this.count.value);
       this.count.value = "1"; // the type and the corps are worth keeping for the next one, the number is not
-      this.send([{ case: "raise", value: { province, unitType: Number(this.type.value), armyId: Number(this.army.value), count } }]);
+      this.actions.works([{ case: "raise", value: { province, unitType: Number(this.type.value), armyId: Number(this.army.value), count } }]);
     };
+  }
+
+  /** A button for each thing that can be torn down here. They change only when those do. */
+  private updateRazes(store: Store, province: number) {
+    const things: { kind: BuildKind; other: number; what: string }[] = [
+      { kind: WorkKind.FACTORY, other: 0, what: S.factory },
+      { kind: WorkKind.HUB, other: 0, what: S.supplyHub },
+      ...store.rails.filter((r) => r.a === province || r.b === province).map((r) => {
+        const other = r.a === province ? r.b : r.a;
+        return { kind: WorkKind.RAIL as const, other, what: S.railTo(provinceName(store, other)) };
+      }),
+    ];
+    const open = things.flatMap((t) => {
+      const raze = store.building.raze(t.kind, province, t.other);
+      return raze ? [{ ...t, text: S.work.razeOne(t.what, raze.level) }] : [];
+    });
+    this.razing.hidden = !open.length;
+    const key = JSON.stringify([province, ...open]);
+    if (key === this.razes.dataset.key) return;
+    this.razes.dataset.key = key;
+    this.razes.replaceChildren();
+    for (const { kind, other, text } of open) {
+      const b = el("button", "raze", this.razes, text);
+      b.type = "button";
+      b.dataset.kind = WorkKind[kind].toLowerCase();
+      b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+      b.onclick = () => this.actions.raze(kind, province, other);
+    }
   }
 }

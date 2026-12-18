@@ -4,6 +4,7 @@
 
 import { Halt } from "../gen/sandtable/v1/sandtable_pb";
 import { choose, doing, kindOrder, type Section, sections } from "../roster";
+import { lackText } from "../lack";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, Press } from "./dom";
@@ -245,10 +246,10 @@ export class Roster {
     const type = store.static!.unitTypes[d.type];
     const { what, direct } = doing(store, d);
     write(name, d.name);
-    write(state, S.roster.doing[what] + (direct ? ` · ${S.roster.direct}` : ""));
+    write(state, [S.roster.doing[what], what === "recovering" && S.lackShort[d.lack], direct && S.roster.direct].filter(Boolean).join(" · "));
     state.className = `doing ${what}`;
     const next = store.static!.provinces[d.path[0]];
-    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : S.lack[d.lack];
+    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : lackText(store, d);
     if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${p ? p.name || p.key : "?"}`);
     const [strength, org] = [...bars.children] as HTMLElement[];

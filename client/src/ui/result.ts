@@ -70,13 +70,14 @@ export class ResultCard {
     const why = !result ? S.end.playOn
       : standing === 0 ? S.end.nobody
       : standing === 1 && result.winner ? S.end.last(name(result.winner))
-      : result.winner ? S.end.time : S.end.timeDraw;
+      : !result.winner ? S.end.timeDraw : fell.size ? S.end.timeLeft : S.end.time;
     if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);
     const head = el("tr", "", el("thead", "", table));
     for (const text of [S.end.faction, S.end.output, S.end.losses]) el("th", "", head, text);
+    (head.children[1] as HTMLElement).title = S.end.outputHint;
     const rows = el("tbody", "", table);
     const output = amounts(result.factions.map((f) => f.output));
     for (const [i, f] of result.factions.entries()) {
@@ -91,7 +92,8 @@ export class ResultCard {
         // The one that ended the match had no notice of its own: it is told here.
         el("p", "fall", who, fallStory(fall, store.factionId, name));
       }
-      el("td", "number", tr, S.perTick("", output[i]));
+      // Who fell before the end was not compared: a number there could be larger than the winner's.
+      el("td", "number", tr, fall && standing > 0 ? "—" : S.perTick("", output[i]));
       el("td", "number", tr, String(f.lost));
     }
   }

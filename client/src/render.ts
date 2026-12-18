@@ -27,14 +27,14 @@ import {
 } from "./geometry";
 import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "./gen/sandtable/v1/staff_pb";
-import { Ground, Sheet } from "./ground";
-import { BAR_FRAME, DOT_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
+import { ARROW_CELL, Ground, Sheet } from "./ground";
+import { BAR_FRAME, DOT_CELL, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { factionColor, type MapMode, Palette, RAIL_COLORS, TERRAIN_PATTERNS } from "./palette";
 import { doing } from "./roster";
 import { type Box, freePlace, Places, separate, type Stack, stacks, stackSize } from "./stacks";
 import { Stamps } from "./stamps";
-import { type Army, type Mission, type Division, edgeKey, type StaticInfo, type Store } from "./store";
+import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
 import { whole } from "./ui/dom";
 
 export { factionColor, type MapMode } from "./palette";
@@ -52,7 +52,16 @@ const FACTORY = "#3d3a52";
 const BUILDING = "#ff9d1f";
 /** The same, ordered by the production list and not by the player. */
 const BY_LIST = "#18a7b5";
-const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae" };
+/** Something being torn down. */
+const RAZING = "#c62f3b";
+/** What the chosen province of the player's gets, and what leaves it. */
+const COMING = "#1f9d55";
+const GOING = "#2f6fd6";
+/** Smallest cell with the amounts along its ways. */
+const AMOUNT_CELL = 64;
+/** Below this a stock outside a hub is not worth a mark: what a division leaves behind. */
+const LEAST_PILE = 1;
+const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae", [WorkKind.DEMOLISH_FACTORY]: "#3d3a52", [WorkKind.DEMOLISH_HUB]: "#2f6f4f" };
 
 // Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
 const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff", "#e0b07a"];
@@ -322,6 +331,11 @@ export class Renderer {
       c.setLineDash([]);
     }
 
+    if (hl.mode === "economy") {
+      this.drawRoads(store, cam);
+      this.drawSends(store, cam, hl.province);
+    }
+
     const far = this.typical * cam.scale < NAMED_CELL;
     const cities = this.namedCities(store, cam, far);
     this.boxes = [];
@@ -348,12 +362,170 @@ export class Renderer {
     if (!far) last();
     if (hl.mode === "economy") {
       this.drawFacilities(store, cam);
+      this.drawAmounts(store, cam);
       this.drawWorks(store, cam);
+      this.drawRallies(store, cam);
     }
     if (far) last(); // the bars of small cells would bury the names of the cities
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
+  }
+
+  // ---- What is on the way ----
+
+  /** Ways without a railway that products went along in the last tick. The railways are part of the ground. */
+  private drawRoads(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const { sites } = this.geo!;
+    const paths = { open: new Path2D(), full: new Path2D() };
+    const arrows: { x: number; y: number; angle: number; color: string }[] = [];
+    let any = false;
+    for (const s of store.segments) {
+      if (s.railway) continue;
+      const [a, z] = [cam.toScreen(sites[s.a]), cam.toScreen(sites[s.b])];
+      if (this.lineOff(a, z)) continue;
+      any = true;
+      const state = isFullWay(s.flow, s.capacity) ? "full" : "open";
+      paths[state].moveTo(a.x, a.y);
+      paths[state].lineTo(z.x, z.y);
+      const angle = Math.atan2(z.y - a.y, z.x - a.x) + (s.flow < 0 ? Math.PI : 0);
+      arrows.push({ x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, angle, color: RAIL_COLORS[state] });
+    }
+    if (!any) return;
+    c.save();
+    c.lineCap = "butt";
+    for (const state of ["open", "full"] as const) {
+      c.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      c.lineWidth = 3.5;
+      c.stroke(paths[state]);
+      c.setLineDash([5, 3]);
+      c.strokeStyle = RAIL_COLORS[state];
+      c.lineWidth = 2;
+      c.stroke(paths[state]);
+      c.setLineDash([]);
+    }
+    c.restore();
+    if (this.typical * cam.scale >= ARROW_CELL) for (const { x, y, angle, color } of arrows) this.arrow(x, y, angle, 5, color);
+  }
+
+  private arrow(x: number, y: number, angle: number, size: number, color: string) {
+    const c = this.ctx;
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.beginPath();
+    c.moveTo(size, 0);
+    c.lineTo(-size * 0.7, size * 0.85);
+    c.lineTo(-size * 0.7, -size * 0.85);
+    c.closePath();
+    c.fillStyle = color;
+    c.fill();
+    c.lineWidth = 1;
+    c.strokeStyle = "#ffffff";
+    c.stroke();
+    c.restore();
+  }
+
+  /** The whole way of everything that comes to the chosen province of the player's, and that leaves it. */
+  private drawSends(store: Store, cam: Camera, province: number) {
+    if (province < 0 || !store.provinces[province]?.own) return;
+    const ends = (s: Send) => [s.path[0], s.path[s.path.length - 1]];
+    for (const [color, mine] of [[GOING, (s: Send) => ends(s)[0] === province], [COMING, (s: Send) => ends(s)[1] === province]] as const) {
+      const c = this.ctx;
+      const sends = store.sends.filter(mine);
+      if (!sends.length) continue;
+      const way = new Path2D();
+      for (const { path } of sends) {
+        path.forEach((p, i) => {
+          const s = cam.toScreen(this.geo!.sites[p]);
+          if (i) way.lineTo(s.x, s.y);
+          else way.moveTo(s.x, s.y);
+        });
+      }
+      c.save();
+      c.lineCap = c.lineJoin = "round";
+      for (const [width, style] of [[9, "rgba(255, 255, 255, 0.85)"], [5, color]] as const) {
+        c.lineWidth = width;
+        c.strokeStyle = style;
+        c.stroke(way);
+      }
+      c.restore();
+      // Where each of them ends.
+      for (const { path } of sends) {
+        const [from, to] = [path[path.length - 2], path[path.length - 1]].map((p) => cam.toScreen(this.geo!.sites[p]));
+        const at = 0.7;
+        this.arrow(from.x + (to.x - from.x) * at, from.y + (to.y - from.y) * at, Math.atan2(to.y - from.y, to.x - from.x), 9, color);
+      }
+    }
+  }
+
+  /** How much goes along a way, of how much it carries, once there is room between its provinces. */
+  private drawAmounts(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const { sites, spacing } = this.geo!;
+    c.save();
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+    c.lineWidth = 3;
+    c.strokeStyle = "rgba(255, 255, 255, 0.92)";
+    // Clear of the numbers of the hubs and of each other: a full way has the first pick.
+    const taken: Box[] = [];
+    store.provinces.forEach((p, i) => {
+      const cell = spacing[i] * cam.scale;
+      if (p.hub <= 0 || !p.own || cell < AMOUNT_CELL) return;
+      const s = cam.toScreen(sites[i]);
+      if (!this.offScreen(s, cell)) taken.push({ x: s.x, y: s.y + facilityRow(cell, p.inBattle).middle + 6, w: cell * 0.9, h: 28 });
+    });
+    const full = (s: Segment) => isFullWay(s.flow, s.capacity);
+    for (const s of [...store.segments].sort((x, y) => Number(full(y)) - Number(full(x)) || x.a - y.a || x.b - y.b)) {
+      const cell = Math.min(spacing[s.a], spacing[s.b]) * cam.scale;
+      if (cell < AMOUNT_CELL) continue;
+      const [a, z] = [cam.toScreen(sites[s.a]), cam.toScreen(sites[s.b])];
+      if (this.lineOff(a, z)) continue;
+      const text = `${whole(Math.abs(s.flow))}/${whole(s.capacity)}`;
+      c.font = `700 ${Math.round(Math.max(10, Math.min(12, cell * 0.11)))}px ${FONT}`;
+      // Beside the line, so that its arrow stays in sight.
+      const flat = Math.abs(z.x - a.x) >= Math.abs(z.y - a.y);
+      const [x, y] = [(a.x + z.x) / 2 + (flat ? 0 : c.measureText(text).width / 2 + 7), (a.y + z.y) / 2 - (flat ? 11 : 0)];
+      const box = { x, y, w: c.measureText(text).width + 2, h: 12 };
+      if (taken.some((other) => overlap(box, other))) continue;
+      taken.push(box);
+      c.strokeText(text, x, y);
+      c.fillStyle = full(s) ? RAIL_COLORS.full : INK;
+      c.fillText(text, x, y);
+    }
+    c.restore();
+  }
+
+  /** A flag on each province where products pile up first. */
+  private drawRallies(store: Store, cam: Camera) {
+    const c = this.ctx;
+    for (const p of store.supply.rally) {
+      const cell = this.geo!.spacing[p] * cam.scale;
+      const s = cam.toScreen(this.geo!.sites[p]);
+      if (this.offScreen(s, cell)) continue;
+      const r = Math.max(7, Math.min(14, cell * 0.16));
+      const x = s.x + Math.min(cell * 0.3, 30);
+      const y = s.y - Math.min(cell * 0.1, 8);
+      c.save();
+      c.lineJoin = c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(x, y + r);
+      c.lineTo(x, y - r);
+      c.lineTo(x + r * 1.2, y - r * 0.5);
+      c.lineTo(x, y);
+      c.strokeStyle = "#ffffff";
+      c.lineWidth = 5;
+      c.stroke();
+      c.fillStyle = COMING;
+      c.fill();
+      c.strokeStyle = INK;
+      c.lineWidth = 1.8;
+      c.stroke();
+      c.restore();
+    }
   }
 
   // ---- Building ----
@@ -367,7 +539,7 @@ export class Renderer {
     c.save();
     c.lineCap = "round";
     for (const w of works) {
-      if (w.kind !== WorkKind.RAIL) continue;
+      if (w.kind !== WorkKind.RAIL && w.kind !== WorkKind.DEMOLISH_RAIL) continue;
       const a = cam.toScreen(geo.sites[w.province]);
       const z = cam.toScreen(geo.sites[w.other]);
       if (this.lineOff(a, z)) continue;
@@ -382,7 +554,7 @@ export class Renderer {
         c.setLineDash(dash);
         c.stroke();
       };
-      const color = w.paused ? "#c8c2b8" : building.byList(w) ? BY_LIST : BUILDING;
+      const color = w.paused ? "#c8c2b8" : tearsDown(w.kind) ? RAZING : building.byList(w) ? BY_LIST : BUILDING;
       line(1, INK, 5, [2, 7]);
       line(1, color, 3, [2, 7]);
       if (t > 0) {
@@ -395,7 +567,7 @@ export class Renderer {
     // production list stand apart.
     const dials = new Map<number, Map<string, typeof works>>();
     for (const w of works) {
-      if (w.kind === WorkKind.RAIL) continue;
+      if (w.kind === WorkKind.RAIL || w.kind === WorkKind.DEMOLISH_RAIL) continue;
       let kinds = dials.get(w.province);
       if (!kinds) dials.set(w.province, (kinds = new Map()));
       const key = `${w.kind}${building.byList(w) ? "+" : ""}`;
@@ -410,7 +582,8 @@ export class Renderer {
       const y = s.y - cell * 0.13;
       for (const group of kinds.values()) {
         const [{ kind }] = group;
-        const color = building.byList(group[0]) ? BY_LIST : BUILDING;
+        const razes = tearsDown(kind);
+        const color = razes ? RAZING : building.byList(group[0]) ? BY_LIST : BUILDING;
         const jobs = building.jobs(group);
         const sum = (f: (j: (typeof jobs)[number]) => number) => jobs.reduce((n, j) => n + f(j), 0);
         const t = sum((j) => j.total) > 0 ? sum((j) => j.done) / sum((j) => j.total) : 0;
@@ -420,7 +593,7 @@ export class Renderer {
         c.fill();
         c.beginPath();
         c.arc(x, y, r, 0, Math.PI * 2);
-        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : color === BY_LIST ? "#bfe6ea" : "#f3d9b4";
+        c.fillStyle = group.every((w) => w.paused) ? "#c8c2b8" : razes ? "#f3c4c6" : color === BY_LIST ? "#bfe6ea" : "#f3d9b4";
         c.fill();
         c.beginPath();
         c.moveTo(x, y);
@@ -1198,26 +1371,31 @@ export class Renderer {
   }
 
   /**
-   * What the economy map shows of hubs and factories, over the counters: how
-   * full each of the player's hubs is, and which ones a battle has stopped.
-   * Other factions' hubs show only that they are there, like on every map.
+   * What the economy map shows of stocks and factories, over the counters: how
+   * full each of the player's hubs is, what lies elsewhere, and which of them a
+   * battle or a full province has stopped. Other factions' hubs show only that
+   * they are there, like on every map.
    */
   private drawFacilities(store: Store, cam: Camera) {
     const c = this.ctx;
     const geo = this.geo!;
-    const storage = this.st!.economy.hubStorage;
     store.provinces.forEach((p, i) => {
-      if (p.hub <= 0 && p.factory <= 0) return;
+      const pile = this.pile(p);
+      if (p.hub <= 0 && p.factory <= 0 && !pile) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell + 32)) return;
       const halted = p.inBattle;
-      const { top, h, middle } = facilityRow(cell, halted);
-      const y = s.y + top;
-      const stock = p.hub > 0 && !!p.own;
+      const full = p.factory > 0 && !halted && store.isFull(p);
+      const row = facilityRow(cell, halted);
+      const { middle } = row;
+      // Outside a hub there is room for little: a thinner bar, and only on cells with room for it.
+      const h = pile ? row.h * 0.6 : row.h;
+      const y = s.y + middle - h / 2;
+      const stock = p.hub > 0 ? !!p.own : pile && cell >= FACTORY_CELL;
       const { bar, factory, dot } = facilityLayout(cell, stock, p.factory);
       if (dot) {
-        c.fillStyle = halted ? "#b9b2a6" : FACTORY;
+        c.fillStyle = halted ? "#b9b2a6" : full ? RAIL_COLORS.full : FACTORY;
         c.strokeStyle = "#ffffff";
         c.lineWidth = 1;
         c.beginPath();
@@ -1225,15 +1403,15 @@ export class Renderer {
         c.fill();
         c.stroke();
       }
-      if (factory) this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, halted);
+      if (factory) this.drawFactory(s.x + factory.x, s.y + middle, factory, p.factory, halted, full);
       if (!bar) return;
       const [x, w] = [s.x + bar.left, bar.right - bar.left];
-      const most = storage[p.hub - 1] ?? 0;
+      const most = store.storage(p);
       const share = most > 0 ? Math.max(0, Math.min(1, p.own!.stock / most)) : 0;
       c.fillStyle = "#14181d";
       c.fillRect(x - 1.5, y - 1.5, w + 3, h + 3);
       // A hub below a tenth is orange all over: a sliver of it would not show.
-      const low = !halted && share < 0.1;
+      const low = !halted && !pile && share < 0.1;
       c.fillStyle = low ? "#e2571e" : "#59616b";
       c.fillRect(x, y, w, h);
       c.fillStyle = halted ? "#9aa3ad" : "#f0c14b";
@@ -1245,10 +1423,10 @@ export class Renderer {
         c.strokeRect(x - out, y - out, w + 2 * out, h + 2 * out);
       }
       if (cell < NUMBER_CELL) return;
-      const text = `${whole(p.own!.stock)} / ${whole(most)}`;
+      const text = pile ? whole(p.own!.stock) : `${whole(p.own!.stock)} / ${whole(most)}`;
       c.font = `700 ${Math.round(Math.max(10, Math.min(13, cell * 0.13)))}px system-ui, "Malgun Gothic", sans-serif`;
       // Only where a full hub's numbers fit: they would cover the names next to it.
-      if (c.measureText(`${whole(most)} / ${whole(most)}`).width > cell * 1.2) return;
+      if (!pile && c.measureText(`${whole(most)} / ${whole(most)}`).width > cell * 1.2) return;
       c.textAlign = "center";
       c.textBaseline = "top";
       c.lineJoin = "round";
@@ -1260,8 +1438,13 @@ export class Renderer {
     });
   }
 
-  /** A factory: a wall under a saw-tooth roof, with its level. Pale while a battle has stopped it. */
-  private drawFactory(x: number, y: number, at: { r: number; font: number; numbered: boolean }, level: number, halted: boolean) {
+  /** Whether products lie in a province of the player's that has no hub. */
+  private pile(p: ProvinceState): boolean {
+    return p.hub <= 0 && !!p.own && p.own.stock >= LEAST_PILE;
+  }
+
+  /** A factory: a wall under a saw-tooth roof, with its level. Pale while a battle has stopped it, the colour of a full way while there is no room. */
+  private drawFactory(x: number, y: number, at: { r: number; font: number; numbered: boolean }, level: number, halted: boolean, full = false) {
     const c = this.ctx;
     const { r, font, numbered } = at;
     c.beginPath();
@@ -1272,7 +1455,7 @@ export class Renderer {
     c.lineTo(x + r, y);
     c.lineTo(x + r, y + r);
     c.closePath();
-    c.fillStyle = halted ? "#b9b2a6" : FACTORY;
+    c.fillStyle = halted ? "#b9b2a6" : full ? RAIL_COLORS.full : FACTORY;
     c.fill();
     c.lineWidth = 2 * ICON_LINE;
     c.strokeStyle = "#ffffff";
@@ -1404,7 +1587,7 @@ export class Renderer {
     // What names keep clear of: the counters on the screen, factories, and the names that had to move.
     const taken: Box[] = this.boxes.map(({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2, w, h })).filter((b) => !this.offScreen(b, b.w));
     store.provinces.forEach((view, i) => {
-      if (view.factory <= 0 && view.hub <= 0) return;
+      if (view.factory <= 0 && view.hub <= 0 && !(economy && this.pile(view))) return;
       const cell = geo.spacing[i] * cam.scale;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell)) return;

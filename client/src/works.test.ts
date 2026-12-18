@@ -18,7 +18,7 @@ const st = new StaticInfo(create(StaticDataSchema, {
   economy: {
     factoryOutput: [2000n, 4000n, 6000n], factoryCost: [100_000n, 200_000n, 400_000n], factoryPace: 20_000n,
     hubStorage: [1n, 1n], hubCost: [500_000n, 500_000n], hubPace: 25_000n,
-    railCapacity: [1n, 1n, 1n], railCost: [30_000n, 30_000n, 60_000n], railPace: 15_000n,
+    railCapacity: [1n, 1n, 1n], railCost: [30_000n, 30_000n, 60_000n], railPace: 15_000n, demolishTicks: 24n,
   },
 }));
 
@@ -60,6 +60,39 @@ describe("what one more level takes", () => {
     const build = (level: number, ...provinces: number[]) => ({ case: "build", value: { facility: Facility.FACTORY, provinces, level } });
     expect(cmds).toEqual([build(1, 0, 4), build(3, 1)]);
     expect([cost, sites]).toEqual([100 + 100 + 400, 3]);
+  });
+});
+
+describe("tearing down", () => {
+  const raze = (store: Store, kind: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL, a: number, b = 0) => store.building.raze(kind, a, b);
+
+  it("takes what is there and in the player's hands, and says how long all of it takes", () => {
+    const store = makeStore([rail(0, 1, 2), rail(2, 6, 1)]);
+    expect(raze(store, WorkKind.FACTORY, 1)).toEqual({ cmd: { case: "demolish", value: { facility: Facility.FACTORY, provinces: [1] } }, level: 2, ticks: 48 });
+    expect(raze(store, WorkKind.HUB, 0)).toMatchObject({ level: 1, ticks: 24 });
+    expect(raze(store, WorkKind.RAIL, 1, 0)).toEqual({ cmd: { case: "demolishRail", value: { route: [1, 0] } }, level: 2, ticks: 48 });
+    expect(raze(store, WorkKind.FACTORY, 0)).toBeNull(); // none there
+    expect(raze(store, WorkKind.RAIL, 2, 6)).toBeNull(); // the other end is the enemy's
+  });
+
+  it("takes the place of building there, and building that of tearing down", () => {
+    const store = makeStore([rail(0, 1, 2)], [{ province: 1, level: 3 }, { ...on(0, 1, 3) }]);
+    const { building } = store;
+    const kinds = () => building.current().map((w) => [w.kind, w.level]);
+    building.sent(1, raze(store, WorkKind.FACTORY, 1)!.cmd);
+    building.sent(2, raze(store, WorkKind.RAIL, 1, 0)!.cmd);
+    expect(kinds()).toEqual([[WorkKind.DEMOLISH_FACTORY, 0], [WorkKind.DEMOLISH_RAIL, 0]]);
+    expect(raze(store, WorkKind.FACTORY, 1)).toBeNull(); // under way
+    // Building up to what is there only ends it.
+    building.sent(3, { case: "build", value: { facility: Facility.FACTORY, provinces: [1], level: 2 } });
+    building.sent(4, { case: "buildRail", value: { route: [0, 1], level: 3 } });
+    expect(kinds()).toEqual([[WorkKind.RAIL, 3]]);
+  });
+
+  it("is as far as the hours spent on the level there is, of those for all levels left", () => {
+    const store = makeStore([], [{ kind: WorkKind.DEMOLISH_FACTORY, province: 1, level: 0, progress: 6 }]);
+    const [job] = store.building.jobs(store.works);
+    expect(job).toMatchObject({ done: 6, total: 48, received: 0 });
   });
 });
 

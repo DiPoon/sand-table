@@ -47,7 +47,7 @@ export default defineConfig({
   // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts),
   // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts)
   // and 8117 (preview.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric
-  // map on 8121.
+  // map on 8121. supply.spec.ts plays on the lifeline map on 8130.
   webServer: external
     ? undefined
     : [
@@ -76,6 +76,7 @@ export default defineConfig({
         ["europe", 8117, FAST],
         ["europe", 8120, FAST, OPPONENTS],
         ["duel", 8121, FAST, OPPONENTS],
+        ["lifeline", 8130, FAST],
       ].map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,

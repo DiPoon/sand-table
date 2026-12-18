@@ -124,6 +124,36 @@ describe("Store", () => {
     expect(store.supply.rally).toEqual([1]);
   });
 
+  it("tells what went along each way, with a railway or without", () => {
+    expect(store.segments).toEqual([
+      { a: 1, b: 2, flow: -35, capacity: 120, railway: true },
+      { a: 0, b: 1, flow: -60, capacity: 60, railway: true },
+    ]);
+    store.rails = store.rails.slice(1);
+    store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 4000n, moved: 1000n }, { id: 4, left: 900n, moved: 9000n }] }));
+    expect(store.segments[1]).toEqual({ a: 0, b: 1, flow: 10, capacity: 20, railway: false });
+    // What does not move takes no room.
+    store.delta(wire(DeltaSchema, { tick: 12n, sends: [{ id: 3, left: 4000n }, { id: 4, left: 900n }] }));
+    expect(store.segments).toEqual([]);
+  });
+
+  it("adds up what comes to a province and leaves it, by where it comes from and goes", () => {
+    expect(store.traffic(0)).toEqual({ coming: [{ other: 2, moved: 35, left: 5 }], going: [{ other: 1, moved: 25, left: 2 }] });
+    expect(store.traffic(1)).toEqual({ coming: [{ other: 0, moved: 25, left: 2 }], going: [] }); // what passes through is not its own
+  });
+
+  it("finds the factories that stand still for want of room", () => {
+    expect(store.stopped()).toEqual([]);
+    store.provinces[0].own!.stock = 6000;
+    expect(store.stopped()).toEqual([0]);
+    store.provinces[0].inBattle = true; // another reason
+    expect(store.stopped()).toEqual([]);
+    Object.assign(store.provinces[0], { inBattle: false, factory: 0 });
+    expect(store.stopped()).toEqual([]);
+    // Nothing is known of the room of others.
+    expect(store.isFull(store.provinces[2])).toBe(false);
+  });
+
   it("says which railways are full, open or cut", () => {
     const [own, crossing] = store.rails;
     // Both ways together, pointing where more went.

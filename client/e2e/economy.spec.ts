@@ -242,7 +242,7 @@ test.describe("stocks and railways", () => {
       expect(await a.evaluate(() => window.sandtable.store.sends.some((x) => x.moved > 0))).toBe(true);
       expect(await stockOf(a, "b07"), "the front is being stocked").toBeGreaterThan(front);
       await expect(a.locator(".topbar .stockpile")).toContainText("/ 12,000");
-      await expect(a.locator(".topbar .made")).toContainText("+40/시간");
+      await expect(a.locator(".topbar .made")).toContainText("+40 / 40");
       await openProvince(a, "c01");
       await expect(row(a, "생산 시설")).toHaveText("레벨 10 · 시간당 20");
       await expect(row(a, "보급 허브")).toHaveText("레벨 5");
@@ -272,7 +272,7 @@ test.describe("stocks and railways", () => {
       // It is not that there is nothing: the hub one province behind them is far from empty.
       expect(await stockOf(a, "b07")).toBeGreaterThan(1000);
       await select(a, await shortBy(a, b, Lack.NARROW));
-      await expect(a.locator(".panel .status-line", { hasText: "오는 길이 좁아" })).toHaveCount(1);
+      await expect(a.locator(".panel .status-line", { hasText: "구간이 좁음" })).toHaveCount(1);
       // Red only once it is worn: a scratch heals by itself when products come again.
       const [strength, most] = await a.evaluate(() => {
         const g = window.sandtable;

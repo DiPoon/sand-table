@@ -1,7 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { bundle, type Happening, refusal, Watch } from "./notices";
+import { ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { bundle, type Happening, refusal, STOPPED_FOR, Watch } from "./notices";
 import { type Division, type OwnProvince, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
 
@@ -35,6 +36,30 @@ describe("what is news", () => {
       { kind: "taken", factory: true, hub: true, province: 0 },
     ]);
     expect(watch.observe(store)).toEqual([]);
+  });
+
+  it("is a factory that stands still for want of room, once, and not one that does so now and then", () => {
+    const store = makeStore(500);
+    const watch = new Watch();
+    const at = store.provinces[0];
+    at.factory = 2;
+    const views = (n: number, stock: number) => {
+      at.own!.stock = stock;
+      return Array.from({ length: n }, () => watch.observe(store)).flat();
+    };
+    const stopped = { kind: "stopped", province: 0, automatic: false };
+    expect(views(1, 500)).toEqual([]);
+    expect(views(STOPPED_FOR - 1, 1000)).toEqual([]);
+    expect(views(1, 1000)).toEqual([stopped]);
+    expect(views(50, 1000)).toEqual([]);
+    // A little is taken and it fills up again: still the same.
+    expect([...views(1, 900), ...views(20, 1000)]).toEqual([]);
+    expect(views(1, 700)).toEqual([]);
+    store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true;
+    expect(views(STOPPED_FOR, 1000)).toEqual([{ ...stopped, automatic: true }]);
+    // What was so when the player came in is no news.
+    const late = new Watch();
+    expect(Array.from({ length: 20 }, () => late.observe(store)).flat()).toEqual([]);
   });
 
   it("is nothing of what the production list builds and raises", () => {
