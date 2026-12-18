@@ -134,6 +134,22 @@ export class Game {
   private recalls = new Map<number, number>();
   private recalled: number[] = [];
   private frame = 0;
+  /**
+   * A drawing waits for this to start: after a slow one, the page is left free as long again, so
+   * that the answers of the staff and the player's clicks get through before the next. Where
+   * drawing is quick, the next frame comes later than this anyway.
+   */
+  private calm = 0;
+  /** The wait for `calm`, before the frame is asked for. */
+  private resting: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The browser paints a frame after it is drawn, and without a GPU that can take longer than the
+   * drawing. A message posted after the drawing comes when the page is free again: until then
+   * `drawnAt` is when the drawing started, and a drawing asked for meanwhile is `again`.
+   */
+  private readonly painted = new MessageChannel();
+  private drawnAt = 0;
+  private again = false;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
@@ -234,6 +250,8 @@ export class Game {
     addEventListener("pagehide", leaving);
     this.cleanup.push(() => removeEventListener("pagehide", leaving));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
+    this.painted.port1.onmessage = () => this.freed();
+    this.cleanup.push(() => this.painted.port1.close());
 
     const ro = new ResizeObserver(() => this.layout());
     ro.observe(wrap);
@@ -1338,15 +1356,36 @@ export class Game {
 
   /** Whether the last change is on screen: no frame is waiting to be drawn, for tests. */
   get drawn(): boolean {
-    return this.frame === 0;
+    return this.frame === 0 && this.resting === null && !this.again;
   }
 
+  /** Draws the last state in the next frame, or after the rest a slow drawing asks for. */
   requestDraw() {
-    if (this.frame) return;
+    if (this.drawnAt) this.again = true;
+    if (this.frame || this.resting || this.drawnAt) return;
+    const rest = this.calm - performance.now();
+    if (rest > 0) {
+      this.resting = setTimeout(() => {
+        this.resting = null;
+        this.requestDraw();
+      }, rest);
+      return;
+    }
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.draw();
     });
+  }
+
+  /** The page is free again after a drawing: it rests as long as the drawing took, and then draws what changed meanwhile. */
+  private freed() {
+    const end = performance.now();
+    note(this.session.measured.draws, end - this.drawnAt);
+    this.calm = end + (end - this.drawnAt);
+    this.drawnAt = 0;
+    if (!this.again) return;
+    this.again = false;
+    this.requestDraw();
   }
 
   /** Times of the staff and of drawing, and the marches refused, for measurements (see {@link Measured}). */
@@ -1357,7 +1396,11 @@ export class Game {
   private draw() {
     const start = performance.now();
     const animating = this.renderer.draw(this.store, this.cam, this.hl, start);
-    note(this.session.measured.draws, performance.now() - start);
+    // A drawing out of turn (on a resize) adds to the one whose message is still to come.
+    if (!this.drawnAt) {
+      this.drawnAt = start;
+      this.painted.port2.postMessage(null);
+    }
     // Battles blink; a slow timer is enough and costs nothing when there are none.
     if (animating && !this.blink) {
       this.blink = setTimeout(() => {
@@ -1372,6 +1415,7 @@ export class Game {
     this.armyBar.dropDrag();
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
+    if (this.resting) clearTimeout(this.resting);
     if (this.blink) clearTimeout(this.blink);
     if (this.telling) clearTimeout(this.telling);
     this.root.remove();

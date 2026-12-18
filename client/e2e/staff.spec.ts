@@ -144,6 +144,41 @@ test("the plan stays in the browser and survives it, and the server gets marches
     for (const list of [sent, b.sent]) for (const kind of kinds(list)) expect(["haltDivision", "marchDivision"]).toContain(kind);
   });
 
+  await test.step("a drawing slower than a tick holds back neither the staff nor a click", async () => {
+    // As a big map is drawn without a GPU: each drawing keeps the page six ticks long.
+    type Slowed = { renderer: { draw: (...args: unknown[]) => boolean; fast?: (...args: unknown[]) => boolean } };
+    await a.evaluate(() => {
+      const { renderer } = window.sandtable as unknown as Slowed;
+      renderer.fast = renderer.draw.bind(renderer);
+      renderer.draw = (...args) => {
+        const end = performance.now() + 120;
+        while (performance.now() < end);
+        return renderer.fast!(...args);
+      };
+      window.sandtable.measured.answers.length = 0;
+    });
+    await resume(a);
+    const at = await a.evaluate(() => window.sandtable.store.tick);
+    await a.waitForFunction((t) => window.sandtable.store.tick >= t, at + 100, { timeout: 60_000 });
+    const answers = await a.evaluate(() => [...window.sandtable.measured.answers].sort((x, y) => x - y));
+    const started = Date.now();
+    await a.locator(".army[data-army]", { has: a.locator(".army-number", { hasText: /^1$/ }) }).click();
+    await expect(a.locator(".roster-head strong")).toHaveText(/^1 · /);
+    const click = Date.now() - started;
+    await pause(a);
+    // Then the last of it is on the map.
+    await a.waitForFunction(() => window.sandtable.drawn);
+    await a.evaluate(() => {
+      const { renderer } = window.sandtable as unknown as Slowed;
+      renderer.draw = renderer.fast!;
+    });
+    // An answer waits for one drawing at the most, and mostly for none.
+    expect(answers.length).toBeGreaterThan(50);
+    expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(40);
+    expect(answers.at(-1)).toBeLessThan(400);
+    expect(click).toBeLessThan(1000);
+  });
+
   await test.step("a reload goes on with the plan, and breaks off no attack", async () => {
     const before = { plan: await plan(a), own: await own(a) };
     expect(before.plan).toHaveLength(4);
