@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkTask, designate, nationNames, persistent } from "./area";
-import { missionName } from "./strings";
+import { missionName, S } from "./strings";
 import { RejectReason, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { type Mission, StaticInfo, type Task } from "./store";
@@ -95,6 +95,13 @@ describe("names of the nations in the plan", () => {
     expect(named(destroy(61))).toBe("주인 없는 땅 포위 지역 섬멸");
     expect(named(destroy(0))).toBe("포위 지역 소탕");
     expect(named(occupy(0))).toBe("지역 점령");
+  });
+});
+
+describe("notice of an old plan whose target is unknown", () => {
+  it("speaks of the orders left only when there are some", () => {
+    expect(S.targetUnknown("A", true)).toContain("남은 명령은 실행 버튼으로 재개");
+    expect(S.targetUnknown("A", false)).not.toContain("남은 명령");
   });
 });
 

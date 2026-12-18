@@ -420,9 +420,10 @@ export const S = {
   queuedBreach: "차례가 오면 작전 중지",
   breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
   sweepLost: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
-  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 나라와 맞댄 국경이 없습니다. 다른 나라의 국경으로 옮겨 가지 않습니다.`,
+  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 국경으로 옮겨 가지 않습니다.`,
   destroyEnded: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
-  targetUnknown: (name: string) => `${name}의 전선·섬멸은 맡은 나라를 적기 전에 저장한 것이라 대상을 알 수 없어 끝냈습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
+  targetUnknown: (name: string, more: boolean) =>
+    `${name}의 전선·섬멸은 맡은 나라를 적기 전에 저장한 것이라 대상을 알 수 없어 끝냈습니다.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
   unclaimed: "주인 없는 땅",
   tools: "작전 명령",
   tool: {

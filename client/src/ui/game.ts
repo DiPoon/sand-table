@@ -667,7 +667,7 @@ export class Game {
       if (ended && ended !== previous?.ended) {
         if (army.ending === Ending.FRONT) this.toasts.show(S.frontEnded(army.name), "info", 8000);
         else if (army.ending === Ending.DESTROY) this.toasts.show(S.destroyEnded(army.name), "info", 8000);
-        else this.toasts.show(S.targetUnknown(army.name), "error", 10000);
+        else this.toasts.show(S.targetUnknown(army.name, army.queue.length > 0), "error", 10000);
       }
       this.alerts.set(army.id, { failed, lost: army.sweepLost, ended });
     }
