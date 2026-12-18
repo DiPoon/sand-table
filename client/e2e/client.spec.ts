@@ -213,7 +213,8 @@ test.describe.serial("web client", () => {
     await expect(page.locator(".toast.error").first()).toContainText("그곳으로 가는 경로가 없습니다");
     await shot(page, "11-rejected");
 
-    // Both into Greyhaven. Zoomed all the way out they are one marker, which picks the two of them.
+    // Both into Greyhaven. Zoomed all the way out the cells of this small map still have room for
+    // counters of their own: at least one of the two shows, beside "+1" if it has to.
     await rightClickProvince(page, "p07");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(4)?.province === p, greyhaven, { timeout: 30_000 });
     const center = await g<Pt>(page, `g.screenOf(${greyhaven})`);
@@ -221,18 +222,9 @@ test.describe.serial("web client", () => {
     for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 400);
     await page.waitForFunction(() => {
       const g = (window as any).sandtable;
-      return g.cam.scale === g.cam.minScale && g.drawn;
+      return g.cam.scale === g.cam.minScale && g.drawn && (!!g.counterOf(2) || !!g.counterOf(4));
     });
     await shot(page, "11b-zoomed-out");
-    const marker = await g<{ x: number; y: number; n: number } | null>(page, `(() => {
-      const b = g.renderer.boxes.find((b) => b.hit.stack?.includes(2) && b.hit.stack.includes(4));
-      const r = document.querySelector("canvas.map").getBoundingClientRect();
-      return b ? { x: r.left + b.x + b.w / 2, y: r.top + b.y + b.h / 2, n: b.hit.stack.length } : null;
-    })()`);
-    expect(marker).not.toBeNull();
-    await page.keyboard.press("Escape");
-    await page.mouse.click(marker!.x, marker!.y);
-    expect(await g<number[]>(page, "[...g.selected]")).toHaveLength(marker!.n);
 
     // Esc clears the selection.
     await page.keyboard.press("Escape");
