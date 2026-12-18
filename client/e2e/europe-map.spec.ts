@@ -161,6 +161,13 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
   });
 
   await join(page, "alice", "germany");
+  // The rows of the lobby have none of the columns of the join screen: the name stays on one line, inside.
+  expect(await page.locator(".lobby-players li").evaluate((li) => {
+    const name = li.querySelector(".faction")!.getBoundingClientRect();
+    const last = li.lastElementChild!.getBoundingClientRect();
+    return name.height < 24 && last.right <= li.getBoundingClientRect().right;
+  })).toBe(true);
+  await shot(page, "0-lobby");
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
   await page.locator(".speed", { hasText: "5" }).click();

@@ -506,7 +506,7 @@ input {
   gap: 4px;
 }
 
-.faction {
+.factions .faction {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -515,7 +515,7 @@ input {
   width: 100%;
   padding: 10px 12px;
 }
-.faction,
+.factions .faction,
 .faction-head {
   grid-template-columns: 16px 1fr repeat(3, 46px) 76px;
   padding: 7px 12px;
@@ -548,7 +548,7 @@ input {
   white-space: nowrap;
 }
 @media (max-width: 480px) {
-  .faction,
+  .factions .faction,
   .faction-head {
     grid-template-columns: 16px 1fr repeat(3, 36px);
     gap: 6px;
@@ -558,16 +558,16 @@ input {
     display: none;
   }
 }
-.faction.over {
+.factions .faction.over {
   background: #3a4552;
 }
 
-.faction[aria-checked="true"] {
+.factions .faction[aria-checked="true"] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.faction .swatch {
+.factions .faction .swatch {
   width: 16px;
   height: 16px;
 }
