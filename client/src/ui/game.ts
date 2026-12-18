@@ -35,7 +35,7 @@ import { whole } from "./dom";
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
   fatal(e: ServerError): void;
-  /** The player left on purpose. The promise is kept when the connection is closed: the faction is free from then on. */
+  /** The player left on purpose. The promise is kept when the connection is being closed: the server frees the faction next. */
   leave(closed: Promise<void>): void;
 }
 

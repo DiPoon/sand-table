@@ -41,7 +41,7 @@ export class JoinScreen {
     private readonly matchId: string,
     private readonly onJoin: (j: JoinInfo) => void,
     message?: string,
-    /** After leaving a match, kept when that connection is closed: asked before, the server still counts the player in. */
+    /** After leaving a match, kept when that connection is being closed: asked before, the server still counts the player in. */
     left: Promise<void> | null = null,
   ) {
     this.root = el("div", "join", container);

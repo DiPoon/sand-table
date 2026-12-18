@@ -180,6 +180,8 @@ export class Session {
   private behindMs = BEHIND_MS;
   /** When the page found itself too far behind: the views posted before this are what was waiting. 0 while it keeps up. */
   private foundBehind = 0;
+  /** When the page was done with the last view. One posted later found nothing waiting. */
+  private doneAt = 0;
   /** The connection of the last message. */
   private generation = 0;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
@@ -208,7 +210,7 @@ export class Session {
 
   /**
    * Closes the connection and stops reconnecting. The line does so in its own thread: the promise
-   * is kept once it has, or after `STOP_MS` should it not say so.
+   * is kept once it has asked the socket to close, or after `STOP_MS` should it not say so.
    */
   stop(): Promise<void> {
     const closed = this.state === "closed" ? Promise.resolve() : new Promise<void>((done) => {
@@ -342,13 +344,14 @@ export class Session {
   /** Joins again if the page is too far behind the views, and still is after it worked off what was waiting. */
   private keepUp(posted: number, generation: number) {
     const now = clock();
+    const caughtUp = posted > this.doneAt; // before this one: what made it late came since
+    this.doneAt = now;
     if (now - posted <= this.behindMs) {
       this.foundBehind = 0;
-    } else if (!this.foundBehind) {
+    } else if (!this.foundBehind || caughtUp) {
       this.foundBehind = now;
     } else if (posted >= this.foundBehind && !this.stopped) {
       console.warn(`the page is ${Math.round(now - posted)} ms behind the views: joining again`);
-      this.foundBehind = 0;
       this.skipBelow = generation + 1;
       this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
       this.line.reconnect(generation);

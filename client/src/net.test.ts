@@ -677,6 +677,16 @@ describe("a page that falls behind the views", () => {
     expect([FakeSocket.all.length, told]).toEqual([1, 0]);
   });
 
+  it("goes on when it stands still again after a pause, though no view came in time between", () => {
+    for (let i = 0; i < 3; i++) {
+      ticks(store.tick + 1, store.tick + 5);
+      vi.advanceTimersByTime(BEHIND_MS + 1000);
+      work(); // all of it late, and then the match is paused
+      vi.advanceTimersByTime(600_000);
+    }
+    expect([store.tick, FakeSocket.all.length, told]).toEqual([20, 1, 0]);
+  });
+
   it("joins again when it is as far behind once more after all that was waiting, says so, and passes over the old views", () => {
     ticks(6, 8);
     vi.advanceTimersByTime(BEHIND_MS + 1000);
