@@ -199,11 +199,20 @@ export class Renderer {
   /** Names drawn in the last frame, for tests. */
   names: PlacedName[] = [];
 
-  constructor(readonly canvas: HTMLCanvasElement) {
+  /** `again` asks for a frame: the pictures are back after the graphics were lost. */
+  constructor(readonly canvas: HTMLCanvasElement, again: () => void = () => {}) {
     this.ctx = canvas.getContext("2d")!;
     this.palette = new Palette(this.ctx);
     this.ground = new Ground(this.palette);
     this.stamps = new Stamps(this.ctx);
+    // The graphics of the machine can go for a moment: a driver that starts again, a computer that
+    // wakes up. Every canvas is blank after that, the kept ones too, and each comes back on its own.
+    for (const c of [canvas, this.ground.canvas, this.orders.canvas]) {
+      c.addEventListener("contextrestored", () => {
+        this.forget();
+        again();
+      });
+    }
   }
 
   setMap(geo: MapGeometry, st: StaticInfo) {
@@ -226,6 +235,15 @@ export class Renderer {
       else this.segments.set(key, [b]);
     }
     this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
+  }
+
+  /** Drops all that is kept from one frame to the next. The next one paints it anew. */
+  private forget() {
+    if (!this.geo || !this.st) return;
+    this.palette.setMap(this.geo, this.st);
+    this.ground.forget();
+    this.stamps.clear();
+    this.ordersOf = [];
   }
 
   /** Matches the backing store to the element size. Returns true if it changed. */
@@ -887,7 +905,7 @@ export class Renderer {
     const geo = this.geo!;
     const members = this.inHand(hl);
     // With the whole map in a corner of the screen, a few markers have to do.
-    const closer = Math.min(1, cam.scale / (4 * cam.minScale));
+    const closer = Math.min(1, cam.scale / cam.whole);
     const apart = STACK_APART / closer;
     const font = Math.round(12 * Math.max(0.75, closer));
     const known = store.divisions.filter((d) => d.province >= 0 && d.province < geo.sites.length);
@@ -1352,8 +1370,7 @@ export class Renderer {
     const cell = this.typical * cam.scale;
     const size = Math.round(Math.min(16, Math.max(12, cell / 8)));
     const font = `700 ${size}px ${FONT}`;
-    // The zoom out goes to a quarter of the whole map.
-    const closer = cam.scale / (4 * cam.minScale);
+    const closer = cam.scale / cam.whole;
     const cities = store.provinces.flatMap((view, id): CityName[] => {
       const name = st.provinces[id].name;
       if (view.factory <= 0 || !name) return [];

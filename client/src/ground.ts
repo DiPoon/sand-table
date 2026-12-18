@@ -220,6 +220,15 @@ export class Ground {
     return this.sheet.cam.scale;
   }
 
+  get canvas(): HTMLCanvasElement {
+    return this.sheet.canvas;
+  }
+
+  /** Paints everything anew in the next frame. */
+  forget() {
+    this.stale = true;
+  }
+
   setMap(geo: MapGeometry, st: StaticInfo) {
     this.shape = new Shape(geo, st);
     this.stale = true;

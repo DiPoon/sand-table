@@ -6,6 +6,7 @@ const KEPT = 1500;
 
 interface Stamp {
   canvas: HTMLCanvasElement;
+  c: CanvasRenderingContext2D;
   w: number;
   h: number;
 }
@@ -33,7 +34,7 @@ export class Stamps {
   put(key: string, x: number, y: number, w: number, h: number, paint: (c: CanvasRenderingContext2D) => void) {
     const { dpr } = this;
     let s = this.known.get(key);
-    if (!s) {
+    if (!s || s.c.isContextLost()) {
       const canvas = document.createElement("canvas");
       // An even number of pixels, so that the middle lies between two of them.
       canvas.width = 2 * Math.ceil((w * dpr) / 2);
@@ -41,7 +42,7 @@ export class Stamps {
       const c = canvas.getContext("2d")!;
       c.setTransform(dpr, 0, 0, dpr, canvas.width / 2, canvas.height / 2);
       paint(c);
-      this.known.set(key, (s = { canvas, w: canvas.width / dpr, h: canvas.height / dpr }));
+      this.known.set(key, (s = { canvas, c, w: canvas.width / dpr, h: canvas.height / dpr }));
     }
     // On whole pixels: between them the copy would blur.
     const left = Math.round((x - s.w / 2) * dpr) / dpr;

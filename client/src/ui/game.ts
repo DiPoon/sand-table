@@ -198,7 +198,7 @@ export class Game {
     });
     const wrap = el("div", "mapwrap", this.root);
     this.canvas = el("canvas", "map", wrap);
-    this.renderer = new Renderer(this.canvas);
+    this.renderer = new Renderer(this.canvas, () => this.requestDraw());
     this.panel = new InfoPanel(wrap, {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),

@@ -62,6 +62,7 @@ export class JoinMap {
     }
 
     this.canvas = el("canvas", "join-map", parent);
+    this.canvas.addEventListener("contextrestored", () => this.layout()); // the kept pictures are blank too
     const at = (e: PointerEvent | MouseEvent) => {
       const r = this.canvas.getBoundingClientRect();
       const p = this.geo.find({ x: (e.clientX - r.left) / this.scale + this.corner.x, y: (e.clientY - r.top) / this.scale + this.corner.y });

@@ -288,6 +288,89 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await look(page, null);
   });
 
+  await test.step("a click picks what was under the pointer when the button went down", async () => {
+    const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+    await look(page, home, 60);
+    // The map moves on while the button is down, as a division that walks would: first away from a
+    // counter, then so that a counter comes under a pointer that was on bare ground.
+    const slide = async (x: number, y: number) => {
+      await page.evaluate(([x, y]) => {
+        window.sandtable.cam.pan(x, y);
+        window.sandtable.requestDraw();
+      }, [x, y]);
+      await redrawn(page);
+    };
+    const under = (at: { x: number; y: number }) => page.evaluate(({ x, y }) => window.sandtable.probe(x, y).hit, at);
+    const at = await page.evaluate(() => {
+      const map = document.querySelector("canvas.map")!.getBoundingClientRect();
+      const r = window.frame();
+      const open = (x: number, y: number) => document.elementFromPoint(x, y) === document.querySelector("canvas.map");
+      for (const b of r.boxes) {
+        const on = { x: map.x + b.x + b.w / 2, y: map.y + b.y + b.h / 2 };
+        const id = b.hit.division;
+        if (id === undefined || !window.sandtable.store.division(id)!.own || !open(on.x, on.y)) continue;
+        for (const [dx, dy] of [[60, 0], [-60, 0], [0, 60], [0, -60], [90, 40], [-90, -40]]) {
+          if (open(on.x + dx, on.y + dy) && !window.sandtable.probe(on.x + dx, on.y + dy).hit) return { id, on, dx, dy };
+        }
+      }
+      throw new Error("no counter beside bare ground");
+    });
+    const bare = { x: at.on.x + at.dx, y: at.on.y + at.dy };
+    const picked = () => page.evaluate(() => [...window.sandtable.selected]);
+
+    await page.mouse.move(at.on.x, at.on.y);
+    await page.mouse.down();
+    await slide(-at.dx, -at.dy);
+    expect(await under(at.on)).toBeNull();
+    await page.mouse.up();
+    expect(await picked()).toEqual([at.id]);
+
+    await page.keyboard.press("Escape");
+    await fitted(page);
+    await look(page, home, 60);
+    expect(await under(bare)).toBeNull();
+    await page.mouse.move(bare.x, bare.y);
+    await page.mouse.down();
+    await slide(at.dx, at.dy);
+    expect(await under(bare)).toEqual({ division: at.id });
+    await page.mouse.up();
+    expect(await picked()).toEqual([]);
+    await page.keyboard.press("Escape");
+    await fitted(page);
+  });
+
+  await test.step("the map comes back after the graphics were lost", async () => {
+    await look(page, await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId)), 60);
+    const pixels = () => page.evaluate(() => (document.querySelector("canvas.map") as HTMLCanvasElement).toDataURL());
+    const whole = await pixels();
+    // What the browser does then: every canvas is blank, also those kept out of sight, and then it says so.
+    for (const which of ["the screen", "the ground", "the operations"]) {
+      const kept = await page.evaluateHandle(() => {
+        const r = window.sandtable["renderer"] as unknown as { palette: { patterns: unknown[] }; ground: { canvas: HTMLCanvasElement }; orders: { canvas: HTMLCanvasElement }; stamps: { known: Map<string, { canvas: HTMLCanvasElement }> } };
+        const main = document.querySelector("canvas.map") as HTMLCanvasElement;
+        for (const c of [main, r.ground.canvas, r.orders.canvas, ...[...r.stamps.known.values()].map((s) => s.canvas)]) {
+          const ctx = c.getContext("2d")!;
+          ctx.save();
+          ctx.resetTransform();
+          ctx.clearRect(0, 0, c.width, c.height);
+          ctx.restore();
+        }
+        return r.palette.patterns;
+      });
+      expect(await pixels()).not.toBe(whole);
+      await page.evaluate((which) => {
+        const r = window.sandtable["renderer"] as unknown as { ground: { canvas: HTMLCanvasElement }; orders: { canvas: HTMLCanvasElement } };
+        const c = which === "the screen" ? document.querySelector("canvas.map")! : which === "the ground" ? r.ground.canvas : r.orders.canvas;
+        c.dispatchEvent(new Event("contextrestored"));
+      }, which);
+      await page.waitForFunction(() => window.sandtable.drawn);
+      expect(await pixels(), which).toBe(whole);
+      // The patterns are pictures too. They cannot be blanked from here, but they have to be new ones.
+      expect(await kept.evaluate((old) => old !== (window.sandtable["renderer"] as unknown as { palette: { patterns: unknown[] } }).palette.patterns)).toBe(true);
+    }
+    await look(page, null);
+  });
+
   await destroy(page, "poland");
 
   await test.step("what a division is doing shows on its counter", async () => {
