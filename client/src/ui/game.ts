@@ -15,8 +15,7 @@ import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
-import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
-import { StaffThread } from "../staff-link";
+import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
 import { missionName, S } from "../strings";
@@ -29,7 +28,7 @@ import { ResultCard } from "./result";
 import { Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { bundle, type Happening, Watch } from "../notices";
+import { bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -57,10 +56,13 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
 
 /**
  * A drawing that keeps the page longer than this, painting included, is followed by as long a rest
- * while the match runs. Shorter ones follow one another at once: with drawings of 20 ms in a row,
- * as when the map is dragged, the answers of the staff still come within a tick of 50 ms.
+ * while the match runs. The army does not wait for the page (the staff and the connection are in a
+ * thread of their own), but the page has more to do than draw: every tick brings a view to put in
+ * the store and the panels, and the player clicks. Without the rest a slow map leaves no room for
+ * either, and a click shows only after the next drawing. Shorter drawings follow one another at
+ * once, as when the map is dragged: a click waits for one of them at the most.
  */
-const REST_FROM_MS = 25;
+const REST_FROM_MS = 50;
 
 export class Game {
   readonly store = new Store();
@@ -146,8 +148,8 @@ export class Game {
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
-   * as long again, so that the answers of the staff and the player's clicks get through before the
-   * next (`REST_FROM_MS`).
+   * as long again, so that the views that came meanwhile and the player's clicks get through before
+   * the next (`REST_FROM_MS`).
    */
   private calm = 0;
   /** The wait for `calm`, before the frame is asked for. */
@@ -160,6 +162,7 @@ export class Game {
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
   private again = false;
+  private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
@@ -251,7 +254,7 @@ export class Game {
     this.session = new Session(
       this.store,
       join,
-      { url: defaultURL(), storage: sessionStorage, staff: new StaffThread(), memory },
+      { url: defaultURL(), storage: sessionStorage, memory },
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
@@ -265,9 +268,7 @@ export class Game {
       },
     );
     // A reload goes on from the plan as it was at the very end.
-    const leaving = () => memory.flush();
-    addEventListener("pagehide", leaving);
-    this.cleanup.push(() => removeEventListener("pagehide", leaving));
+    this.cleanup.push(memory.writeOnLeaving(window, document));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
     this.painted.port1.onmessage = () => this.freed();
     this.cleanup.push(() => this.painted.port1.close());
@@ -1239,9 +1240,7 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS)
-      : r.reason === RejectReason.UNSPECIFIED && this.session.staffDown ? S.staffDownOrder // the order the staff stopped on
-      : (S.reject[r.reason] ?? S.reject[0]);
+    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown });
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;
@@ -1388,9 +1387,18 @@ export class Game {
     return { x: b.x + b.w / 2 + r.left, y: b.y + b.h / 2 + r.top };
   }
 
-  /** Whether the last change is on screen: no frame is waiting to be drawn, for tests. */
+  /**
+   * Whether the last change is on screen: no frame is waiting to be drawn, for tests. While a match
+   * runs on a map that takes longer than a tick to draw, a newer view is always waiting: then wait
+   * for {@link drawings} instead.
+   */
   get drawn(): boolean {
     return this.frame === 0 && this.resting === null && !this.again;
+  }
+
+  /** How many drawings are over, for tests. */
+  get drawings(): number {
+    return this.finished;
   }
 
   /** Draws the last state in the next frame, or after the rest a slow drawing asks for. */
@@ -1419,7 +1427,8 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
-    // While paused no view comes, and there is nothing for the staff to answer.
+    this.finished++;
+    // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
     this.calm = busy > REST_FROM_MS && running ? end + busy : 0;
     this.drawnAt = 0;

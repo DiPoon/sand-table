@@ -5,7 +5,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { clickCell, join, pause, resume, settled } from "./army-match";
+import { clickCell, join, pause, redrawn, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8105", viewport: { width: 1280, height: 760 } });
 
@@ -27,7 +27,7 @@ const armyOf = (page: Page, ids: number[]) =>
 const scrolled = (page: Page) => page.locator(".roster-list").evaluate((l) => l.scrollTop);
 
 async function shot(page: Page, name: string) {
-  await page.waitForFunction(() => window.sandtable.drawn);
+  await redrawn(page);
   await page.screenshot({ path: `test-results/screens/roster-${name}.png` });
 }
 
@@ -263,7 +263,7 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
       await page.mouse.up({ clickCount });
       await page.waitForTimeout(100); // the pace of a hand: the map has its new size by the second
     }
-    await page.waitForFunction(() => window.sandtable.drawn);
+    await redrawn(page);
     const box = (await page.locator("canvas.map").boundingBox())!;
     const at = await page.evaluate((id) => window.sandtable.screenOf(window.sandtable.store.division(id)!.province)!, id);
     expect(at.x).toBeCloseTo(box.x + box.width / 2, 0);
@@ -293,7 +293,7 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
 
   await test.step("Ctrl on the map adds to the list's own, and shows any other with them instead of the list", async () => {
     const add = async (id: number) => {
-      await page.waitForFunction(() => window.sandtable.drawn);
+      await redrawn(page);
       const c = await page.evaluate((id) => window.sandtable.counterOf(id)!, id);
       await page.keyboard.down("Control");
       await page.mouse.click(c.x, c.y);

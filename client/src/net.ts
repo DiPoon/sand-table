@@ -1,14 +1,14 @@
-// WebSocket connection to the server: Protobuf encoding, the join handshake,
-// and reconnection. Every message passes the staff (docs/operations.md), which
-// turns the player's plan into marches; then it is applied to a Store together
-// with the plan that fits it. The rest goes to events. See docs/protocol.md.
+// The page's side of the connection to the server: Protobuf encoding, and a Session that shows
+// what the server says and passes on what the player orders. The connection itself, the join
+// handshake and reconnection are the line's (line.ts), which runs in the thread of the staff:
+// every message passes the staff there, which turns the player's plan into marches; then it is
+// applied here to a Store together with the plan that fits it. See docs/protocol.md.
 
 import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import {
   ClientMessageSchema,
   type CommandResult,
   CommandSchema,
-  ErrorCode,
   type Error as ServerError,
   ServerMessageSchema,
   type ServerMessage,
@@ -17,10 +17,10 @@ import {
   MatchPhase,
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffCommandsSchema, StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { PlanMemory } from "./memory";
-import type { Answer } from "./staff-desk";
-import { NO_STAFF, type StaffPort } from "./staff-link";
+import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import type { LinePort, Told } from "./line";
+import type { PlanMemory } from "./memory";
+import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
 export const PROTOCOL_VERSION = 10;
@@ -35,20 +35,16 @@ export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd
 /** The oneof of StaffOrder, e.g. {case: "startOperations", value: {armyId: 1}}. */
 export type StaffCmd = NonNullable<MessageInitShape<typeof StaffOrderSchema>["order"]>;
 
-/** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
-const EXPECTED = new Set([
-  RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER,
-  RejectReason.INVALID_ROUTE, // it came late and the division had walked on: the staff gives it again from where it is
-]);
-
 /**
  * What a measurement reads from outside, as `window.sandtable.measured`: how long the staff took
- * to answer each view, from handing it on to having the answer on the page; how long each drawing
- * of the map kept the page busy, painting included; and how many marches and halts the staff sent and how many of them were
+ * over each view, from its coming in to what it gave being sent; how long each view took from
+ * coming in to being in the store of the page; how long each drawing of the map kept the page busy,
+ * painting included; and how many marches and halts the staff sent and how many of them were
  * refused, by reason. Only the last `MEASURED` times are kept.
  */
 export interface Measured {
   answers: number[];
+  shown: number[];
   draws: number[];
   marches: number;
   refused: Record<string, number>;
@@ -61,9 +57,6 @@ export function note(times: number[], ms: number) {
   times.push(ms);
   if (times.length > MEASURED) times.splice(0, times.length - MEASURED);
 }
-
-/** A staff that fails again so soon after a new start will not do better the next time. */
-const STAFF_TRIAL_MS = 10_000;
 
 export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {
   // toBinary always allocates a fresh ArrayBuffer.
@@ -134,35 +127,51 @@ export interface SessionEvents {
   message?(m: ServerMessage): void;
 }
 
-// Fatal errors after which joining again with the same Hello makes sense.
-const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
+/**
+ * A page this far behind the views (it gets to one this long after the line posted it) joins again,
+ * to start from a snapshot: as the server cut off a page that did not keep up when the page read the
+ * socket itself. The army does not wait for it; this is for the map. Each time it does, it waits
+ * twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all should
+ * not keep the line joining again.
+ */
+export const BEHIND_MS = 5000;
+const BEHIND_MAX_MS = 80_000;
+
+/** Makes the line of a session, telling the session what happens on it. */
+export type LineMaker = (tell: (told: Told) => void) => LinePort;
 
 /**
- * One player's session: keeps a connection open, rejoins with the session
- * token after any disconnect, and reconnects when a delta skips a tick.
+ * The line in the thread of the staff, as the browser has it. Should that thread not start, the
+ * line runs in the page, with the staff loaded here.
+ */
+export const threaded: LineMaker = (tell) =>
+  new StaffThread(tell, async (tell) => {
+    const [{ Line }, { StaffDesk }, { staffLoader }] = await Promise.all([import("./line"), import("./staff-desk"), import("./staff")]);
+    // Told later, as from the thread: an order's number is known before what became of it.
+    return new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told)));
+  });
+
+/**
+ * One player's session as the page has it: shows every message the line tells, together with the
+ * plan that fits it, and passes on what the player sends and orders.
  */
 export class Session {
-  private ws: WebSocket | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly line: LinePort;
   private stopped = false;
   private fatalError: ServerError | null = null;
   private seq = 0;
-  private readonly staff: StaffPort;
-  /** When the staff last failed. */
-  private staffFailed = -Infinity;
+  /** Whether the socket is open: commands can go, though the match may not be joined yet. */
+  private wired = false;
   private staffBroken = false;
-  /**
-   * Marches and halts of the staff whose results are still to come, with the tick they were to be
-   * applied in, -1 until accepted. Nobody asked for them one by one.
-   */
-  private readonly quiet = new Map<number, number>();
-  /** Changes of corps the staff gave while the connection was being replaced, with the match: they go with the next connection to it. */
-  private held: { key: string; cmd: CommandCmd }[] = [];
-  /** The tick of the last view handed to the staff, -1 before a snapshot. */
-  private fed = -1;
-  /** Where the plan of the match being played is kept. */
-  private planKey = "";
-  readonly measured: Measured = { answers: [], draws: [], marches: 0, refused: {} };
+  /** Orders and commands that found no match joined on the line. */
+  private readonly lost = new Set<number>();
+  /** Views of connections before this one are of no use: the page fell behind and joins again. */
+  private skipBelow = 0;
+  /** How far behind the views the page may fall before it joins again. */
+  private behindMs = BEHIND_MS;
+  /** The connection of the last message. */
+  private generation = 0;
+  readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
   constructor(
@@ -172,38 +181,44 @@ export class Session {
       url: string;
       storage: SessionStorageLike;
       retryMs?: number;
-      staff?: StaffPort;
       memory?: PlanMemory;
-      socket?: (url: string) => WebSocket;
+      line?: LineMaker;
     },
     private readonly events: SessionEvents = {},
   ) {
-    this.staff = opts.staff ?? NO_STAFF;
+    this.line = (opts.line ?? threaded)((told) => this.told(told));
   }
 
   start() {
     this.stopped = false;
-    this.connect();
+    const { url, retryMs, memory } = this.opts;
+    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
   }
 
   /** Closes the connection and stops reconnecting. */
   stop() {
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close(1000);
-    this.staff.close();
+    this.line.stop();
     this.opts.memory?.flush();
+    this.wired = false;
     this.setState("closed");
   }
 
   /** Sends a message if connected. Returns false when it could not be sent. */
   send(msg: ClientMsg): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(encodeClient(msg));
+    return this.post(msg);
+  }
+
+  /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
+  private post(msg: ClientMsg, seq?: number): boolean {
+    if (!this.wired || this.stopped) return false;
+    this.line.send(encodeClient(msg), seq);
     return true;
+  }
+
+  /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
+  unsent(seq: number): boolean {
+    return this.lost.has(seq);
   }
 
   /** Gives the staff an order to a division. Returns its number, or 0 without a connection. */
@@ -223,26 +238,18 @@ export class Session {
   order(order: StaffCmd): number {
     if (this.state !== "open" || this.staffBroken) return 0;
     const seq = ++this.seq;
-    const { ws } = this;
-    const given = (status: CommandStatus, reason = RejectReason.UNSPECIFIED) =>
-      this.events.commandResult?.(create(CommandResultSchema, { clientSeq: seq, status, reason }));
     const closed = this.orderless();
     if (closed) {
-      queueMicrotask(() => given(CommandStatus.REJECTED, closed));
+      queueMicrotask(() => this.given(seq, CommandStatus.REJECTED, closed));
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    const key = this.planKey;
-    this.staff.ask({ order: bytes }, (answer) => {
-      if (ws !== this.ws) return this.keep(answer, key);
-      // A change of corps is done when the server has applied it. The rest is done with the plan.
-      const posting = order.case === "assignDivisions" && !answer.refusal && !answer.error;
-      if (answer.refusal || answer.error) given(CommandStatus.REJECTED, answer.refusal);
-      else if (!posting) given(CommandStatus.ACCEPTED);
-      const plan = this.take(answer, key, posting ? seq : undefined);
-      if (plan) this.store.planned(plan);
-    });
+    this.line.order(seq, bytes, order.case === "assignDivisions");
     return seq;
+  }
+
+  private given(clientSeq: number, status: CommandStatus, reason = RejectReason.UNSPECIFIED) {
+    this.events.commandResult?.(create(CommandResultSchema, { clientSeq, status, reason }));
   }
 
   /** Why the player cannot order anything now, as the server would say it. */
@@ -255,66 +262,93 @@ export class Session {
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
   command(cmd: CommandCmd, seq = ++this.seq): number {
-    return this.send({ case: "command", value: { clientSeq: seq, cmd } }) ? seq : 0;
+    return this.post({ case: "command", value: { clientSeq: seq, cmd } }, seq) ? seq : 0;
   }
 
-  /**
-   * Sends and saves what the staff gave, and returns the plan to draw. `key` is that of the match
-   * it was asked in. `posting` is the number of the player's order that changed a corps: its command
-   * goes by the same number.
-   */
-  private take(answer: Answer, key: string, posting?: number): StaffPlan | undefined {
-    if (answer.error) this.staffFails(answer.error, !answer.unstarted);
-    if (answer.forgotten) {
-      console.warn("the saved plan is of no use:", answer.forgotten);
-      this.events.staff?.("forgotten");
-    }
-    if (answer.commands) {
-      for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-        if (cmd.case === "assignDivisions") this.command(cmd, posting);
-        else if (cmd.case) {
-          this.quiet.set(this.command(cmd), -1);
-          this.measured.marches++;
+  /** What the line tells, in the order it happened there. */
+  private told(t: Told) {
+    if (this.stopped) return;
+    switch (t.kind) {
+      case "state":
+        this.wired = t.state === "open" || t.wired;
+        this.setState(t.state);
+        break;
+      case "message": {
+        if (t.answered !== undefined) note(this.measured.answers, t.answered);
+        this.measured.marches = t.marches;
+        this.measured.refused = t.refused;
+        // What is not a view is passed on still: a refusal to tell, the last error before the end.
+        if (t.view && t.generation < this.skipBelow) break;
+        this.generation = t.generation;
+        this.handle(decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan));
+        if (!t.view) break;
+        note(this.measured.shown, clock() - t.at);
+        const behind = clock() - t.posted;
+        if (behind > this.behindMs && !this.stopped && t.generation >= this.skipBelow) {
+          console.warn(`the page is ${Math.round(behind)} ms behind the views: joining again`);
+          this.skipBelow = t.generation + 1;
+          this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
+          this.line.reconnect(t.generation);
         }
+        break;
       }
+      case "unsent":
+        this.lost.add(t.seq);
+        this.given(t.seq, CommandStatus.REJECTED);
+        break;
+      case "ordered":
+        // A change of corps is done when the server has applied it. The rest is done with the plan.
+        if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);
+        else if (!t.posts) this.given(t.seq, CommandStatus.ACCEPTED);
+        if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
+        break;
+      case "staff":
+        if (t.what !== "forgotten") this.staffBroken = true;
+        this.events.staff?.(t.what);
+        break;
+      case "save":
+        this.opts.memory?.save(t.key, t.memory);
+        break;
+      case "forget":
+        this.opts.memory?.forget(t.key);
+        break;
+      case "fatal":
+        this.stopped = true;
+        clearSession(this.opts.storage);
+        if (this.fatalError) this.events.fatal?.(this.fatalError);
+        break;
     }
-    if (answer.memory) this.opts.memory?.save(key, answer.memory);
-    return answer.plan && fromBinary(StaffPlanSchema, answer.plan);
   }
 
-  /**
-   * An answer that came for a connection that is gone. The staff took it as said: what it saved
-   * stands, and the changes of corps it gave out would be lost. The marches of corps it gives again
-   * with the next view; a direct order goes as far as the server had it (docs/operations.md §8).
-   */
-  private keep(answer: Answer, key: string) {
-    if (answer.memory) this.opts.memory?.save(key, answer.memory);
-    if (!answer.commands) return;
-    for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-      if (cmd.case === "assignDivisions") this.held.push({ key, cmd });
+  private handle(m: ServerMessage, plan?: StaffPlan) {
+    const s = this.store;
+    switch (m.msg.case) {
+      case "welcome":
+        s.welcome(m.msg.value);
+        saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
+        break;
+      case "snapshot":
+        s.snapshot(m.msg.value, plan);
+        break;
+      case "delta":
+        if (!s.delta(m.msg.value, plan)) {
+          console.warn(`delta for tick ${m.msg.value.tick} after tick ${s.tick}: reconnecting`);
+          this.line.reconnect(this.generation);
+          return;
+        }
+        break;
+      case "matchStatus":
+        s.setStatus(m.msg.value);
+        break;
+      case "commandResult":
+        this.events.commandResult?.(m.msg.value);
+        break;
+      case "error":
+        if (m.msg.value.fatal) this.fatalError = m.msg.value; // the line stops next
+        else this.events.error?.(m.msg.value);
+        break;
     }
-  }
-
-  /**
-   * The staff missed a view, or stopped altogether. It must not go on from there: a new one starts
-   * from what was saved and a snapshot. If that does not help the match goes on without a staff.
-   */
-  private staffFails(error: string, ran: boolean) {
-    if (this.staffBroken) return;
-    console.error("the staff stopped:", error);
-    const now = Date.now();
-    if (now - this.staffFailed < STAFF_TRIAL_MS) {
-      this.staffBroken = true;
-      // What it saved may be what makes it fail: a reload starts over with an empty plan. A staff
-      // that never started has not read it.
-      if (ran) this.opts.memory?.forget();
-      this.events.staff?.(ran ? "broken" : "unstarted");
-      return;
-    }
-    this.staffFailed = now;
-    this.staff.restart();
-    this.opts.memory?.reopen();
-    this.reconnectNow();
+    this.events.message?.(m);
   }
 
   private setState(s: ConnState) {
@@ -328,141 +362,7 @@ export class Session {
     if (saved && saved.matchId === this.join.matchId && saved.faction === this.join.faction) return saved.token;
     return "";
   }
-
-  private connect() {
-    if (this.stopped) return;
-    this.timer = null;
-    this.fatalError = null;
-    this.setState("connecting");
-    const ws = this.opts.socket ? this.opts.socket(this.opts.url) : new WebSocket(this.opts.url);
-    ws.binaryType = "arraybuffer";
-    this.ws = ws;
-    ws.onopen = () => {
-      if (ws !== this.ws) return;
-      ws.send(
-        encodeClient({
-          case: "hello",
-          value: {
-            protocolVersion: PROTOCOL_VERSION,
-            matchId: this.join.matchId,
-            faction: this.join.faction,
-            playerName: this.join.playerName,
-            sessionToken: this.token(),
-          },
-        }),
-      );
-    };
-    ws.onmessage = (ev) => {
-      if (ws !== this.ws || !(ev.data instanceof ArrayBuffer)) return;
-      let m: ServerMessage;
-      try {
-        m = decodeServer(ev.data);
-      } catch (err) {
-        console.warn("undecodable message, reconnecting", err);
-        this.reconnectNow();
-        return;
-      }
-      this.receive(m, new Uint8Array(ev.data));
-    };
-    ws.onclose = () => {
-      if (ws !== this.ws) return;
-      this.ws = null;
-      this.closed();
-    };
-    // onerror is always followed by onclose.
-  }
-
-  /** Hands a message to the staff, and then to the store together with the plan that fits it. */
-  private receive(m: ServerMessage, bytes: Uint8Array) {
-    const { ws } = this;
-    const { msg } = m;
-    // These two are no news to the staff. The last error must be known before the connection closes.
-    if (msg.case === "error" || msg.case === "commandResult") return this.handle(m);
-    if (msg.case === "welcome") this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
-    // A view that skips one is not handed on: the staff would follow a view that went wrong.
-    if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
-    if (msg.case === "delta") {
-      if (Number(msg.value.tick) !== this.fed + 1) {
-        console.warn(`delta for tick ${msg.value.tick} after tick ${this.fed}: reconnecting`);
-        return this.reconnectNow();
-      }
-      this.fed++;
-    }
-    const key = this.planKey;
-    const memory = msg.case === "welcome" ? this.opts.memory?.open(key) : undefined;
-    const asked = performance.now();
-    this.staff.ask({ message: bytes, memory }, (answer) => {
-      note(this.measured.answers, performance.now() - asked);
-      if (ws !== this.ws) return this.keep(answer, key);
-      const plan = this.take(answer, key);
-      if (ws === this.ws) this.handle(m, plan); // else the staff failed, and all of it comes again
-    });
-  }
-
-  private handle(m: ServerMessage, plan?: StaffPlan) {
-    const s = this.store;
-    switch (m.msg.case) {
-      case "welcome":
-        this.quiet.clear();
-        s.welcome(m.msg.value);
-        this.setState("open");
-        saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
-        break;
-      case "snapshot":
-        s.snapshot(m.msg.value, plan);
-        for (const { key, cmd } of this.held.splice(0)) if (key === this.planKey) this.command(cmd);
-        break;
-      case "delta":
-        if (!s.delta(m.msg.value, plan)) {
-          console.warn(`delta for tick ${m.msg.value.tick} after tick ${s.tick}: reconnecting`);
-          this.reconnectNow();
-          return;
-        }
-        for (const [seq, tick] of this.quiet) if (tick >= 0 && s.tick >= tick) this.quiet.delete(seq);
-        break;
-      case "matchStatus":
-        s.setStatus(m.msg.value);
-        break;
-      case "commandResult": {
-        // A march can come too late, when its division has just broken. The staff sees that in the
-        // next view and goes on from there: nothing the player has to know.
-        const r = m.msg.value;
-        if (!this.quiet.has(r.clientSeq)) this.events.commandResult?.(r);
-        else if (r.status === CommandStatus.ACCEPTED) this.quiet.set(r.clientSeq, Number(r.applyTick));
-        else {
-          this.quiet.delete(r.clientSeq);
-          const why = RejectReason[r.reason] ?? String(r.reason);
-          this.measured.refused[why] = (this.measured.refused[why] ?? 0) + 1;
-          if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);
-        }
-        break;
-      }
-      case "error":
-        if (m.msg.value.fatal) this.fatalError = m.msg.value; // the server closes the connection next
-        else this.events.error?.(m.msg.value);
-        break;
-    }
-    this.events.message?.(m);
-  }
-
-  private reconnectNow() {
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close(1000);
-    this.setState("closed");
-    this.connect();
-  }
-
-  private closed() {
-    this.setState("closed");
-    const f = this.fatalError;
-    if (f && !RETRYABLE.has(f.code)) {
-      this.stopped = true;
-      clearSession(this.opts.storage);
-      this.events.fatal?.(f);
-      return;
-    }
-    if (this.stopped) return;
-    this.timer = setTimeout(() => this.connect(), this.opts.retryMs ?? RETRY_MS);
-  }
 }
+
+/** The wall clock in ms, the same in the page and in a worker. */
+export const clock = () => performance.timeOrigin + performance.now();

@@ -1,5 +1,7 @@
 // The plan of the player and what the staff remembers, kept in the browser for each match and
 // faction: a reload goes on with it, and so does coming back later (docs/operations.md section 8).
+// The staff runs in a thread of its own, which cannot reach the localStorage: it says what to keep,
+// and the page writes it.
 
 export interface PlanStorage {
   readonly length: number;
@@ -12,7 +14,10 @@ export interface PlanStorage {
 const PREFIX = "sandtable.plan.";
 /** Plans kept. The oldest goes first. */
 const KEPT = 8;
-/** A plan is written at most this often while the match flows, and once more when the page goes. */
+/**
+ * A plan is written at most this often while the match flows, and once more when the page goes. A
+ * hidden page gets its timers late, as late as once a minute: then the next plan to keep writes it.
+ */
 const WRITE_MS = 1000;
 
 const CHUNK = 0x8000; // String.fromCharCode takes its bytes as arguments
@@ -32,6 +37,8 @@ export class PlanMemory {
   private key = "";
   private latest: Uint8Array | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the timer should have written. */
+  private due = 0;
 
   constructor(private readonly storage: PlanStorage) {}
 
@@ -40,39 +47,43 @@ export class PlanMemory {
     return `${PREFIX}${matchKey}.${faction}`;
   }
 
-  /** Turns to a match and faction. Returns what is kept of it, or undefined if that is the one it is on already. */
-  open(key: string): Uint8Array | undefined {
-    if (key === this.key) return undefined;
-    this.flush();
-    this.key = key;
-    const value = this.storage.getItem(key);
-    if (!value) return undefined;
-    try {
-      return Uint8Array.from(atob(value.slice(value.indexOf(":") + 1)), (c) => c.charCodeAt(0));
-    } catch {
-      return undefined;
+  /** All that is kept, by key: what the staff may go on from. What cannot be read is left out. */
+  kept(): [string, Uint8Array][] {
+    const out: [string, Uint8Array][] = [];
+    for (let i = 0; i < this.storage.length; i++) {
+      const key = this.storage.key(i);
+      const value = key?.startsWith(PREFIX) ? this.storage.getItem(key) : null;
+      if (!key || !value) continue;
+      try {
+        out.push([key, Uint8Array.from(atob(value.slice(value.indexOf(":") + 1)), (c) => c.charCodeAt(0))]);
+      } catch {
+        // not base64: as good as nothing
+      }
     }
+    return out;
   }
 
-  /** The staff lost its own memory: the next open() gives what is kept even of the same match. */
-  reopen() {
-    this.flush();
-    this.key = "";
-  }
-
-  /** Saves what the staff gave for the match of `key`. What comes late for another match is dropped. */
+  /** Keeps what the staff gave for the match of `key`. Turning to another match writes what is due of the last one first. */
   save(key: string, bytes: Uint8Array) {
-    if (key !== this.key) return;
+    if (key !== this.key) {
+      this.flush();
+      this.key = key;
+    }
     this.latest = bytes;
-    this.timer ??= setTimeout(() => this.flush(), WRITE_MS);
+    if (this.timer && Date.now() >= this.due) return this.flush(); // the timer was held back
+    if (this.timer) return;
+    this.due = Date.now() + WRITE_MS;
+    this.timer = setTimeout(() => this.flush(), WRITE_MS);
   }
 
-  /** Drops what is kept of the match it is on. */
-  forget() {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    this.latest = null;
-    if (this.key) this.storage.removeItem(this.key);
+  /** Drops what is kept of the match of `key`. */
+  forget(key: string) {
+    if (key === this.key) {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      this.latest = null;
+    }
+    this.storage.removeItem(key);
   }
 
   /** Writes what is not written yet. The last chance is when the page goes. */
@@ -93,6 +104,26 @@ export class PlanMemory {
         console.warn("the plan could not be saved", e);
       }
     }
+  }
+
+
+  /**
+   * Writes what is due when the page goes, when it is hidden, and when the browser freezes it: a
+   * hidden page may be thrown away, or frozen, with no other word. Returns what stops it.
+   */
+  writeOnLeaving(win: EventTarget, doc: EventTarget & { hidden: boolean }): () => void {
+    const write = () => this.flush();
+    const hidden = () => {
+      if (doc.hidden) this.flush();
+    };
+    win.addEventListener("pagehide", write);
+    doc.addEventListener("visibilitychange", hidden);
+    doc.addEventListener("freeze", write);
+    return () => {
+      win.removeEventListener("pagehide", write);
+      doc.removeEventListener("visibilitychange", hidden);
+      doc.removeEventListener("freeze", write);
+    };
   }
 
   /** Drops the oldest plans until `kept` are left, counting the one it is on. */

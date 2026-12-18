@@ -131,3 +131,13 @@ export async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);
   await page.screenshot({ path: `test-results/screens/ops-${name}.png` });
 }
+
+/**
+ * Waits until a drawing begun after now is over: what was done before is on the map, and the
+ * counters are where it drew them. While a match runs on a map that takes longer to draw than a
+ * tick, a newer view always waits, and `drawn` would not come.
+ */
+export async function redrawn(page: Page) {
+  const n = await page.evaluate(() => window.sandtable.drawings);
+  await page.waitForFunction((n) => window.sandtable.drawn || window.sandtable.drawings >= n + 2, n);
+}

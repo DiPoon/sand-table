@@ -233,13 +233,14 @@ sandtable/
 │   │   ├── main.ts            # 화면 전환: 접속 화면 → 게임
 │   │   ├── strings.ts         # UI 문자열 (한국어)
 │   │   ├── gen/               # Protobuf 생성 코드 (커밋)
-│   │   ├── net.ts             # WebSocket, 인코딩, 접속·재접속, 세션 토큰. 메시지를 참모에게 먼저 보인다
+│   │   ├── net.ts             # 인코딩, 세션 토큰, 화면 쪽의 세션: 줄이 알린 메시지를 계획과 함께 store에 놓는다
+│   │   ├── line.ts            # 줄: WebSocket, 접속·재접속, 메시지를 참모에게 먼저 보이고 참모의 명령을 바로 보낸다
 │   │   ├── store.ts           # 정적 데이터 + 현재 뷰 + 참모의 계획. 스냅샷/델타 적용 (DOM 없음)
 │   │   ├── geometry.ts        # 다각형과 경계, 프로빈스 찾기, 진행도 → 좌표, 카메라 (DOM 없음)
 │   │   ├── area.ts            # 현재 통제권 기준 작전 대상 미리보기
 │   │   ├── ops.ts             # 아직 계획이나 뷰에 들지 않은 명령을 미리 얹어 보이기
 │   │   ├── staff.ts           # wasm으로 빌드한 참모를 부르는 창구
-│   │   ├── staff-worker.ts, staff-desk.ts, staff-link.ts   # 참모가 도는 스레드, 거기서 하는 일, 화면 쪽의 끝
+│   │   ├── staff-worker.ts, staff-desk.ts, staff-link.ts   # 줄과 참모가 도는 스레드, 참모가 요청 하나에 하는 일, 화면 쪽의 끝
 │   │   ├── memory.ts          # 계획을 판과 진영마다 브라우저에 저장
 │   │   ├── render.ts          # Canvas 그리기
 │   │   ├── input.ts           # 마우스·키보드
