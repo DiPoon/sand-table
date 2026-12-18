@@ -63,7 +63,7 @@ pub enum Line {
 }
 
 impl Line {
-    /// 처음 차례. 칸 번호가 곧 [`Line::index`]다.
+    /// 처음 차례.
     pub const STANDARD: [Self; 8] = [
         Self::Fighting,
         Self::Resting,
@@ -75,6 +75,7 @@ impl Line {
         Self::Raise,
     ];
 
+    /// [`Line::STANDARD`]에서의 칸 번호.
     pub(crate) fn index(self) -> usize {
         match self {
             Self::Fighting => 0,
