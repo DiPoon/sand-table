@@ -181,8 +181,8 @@ describe("names of the nations in the plan", () => {
 
 describe("notice of an old plan whose target is unknown", () => {
   it("speaks of the orders left only when there are some", () => {
-    expect(S.targetUnknown("A", true)).toContain("남은 명령은 실행 버튼으로 재개");
-    expect(S.targetUnknown("A", false)).not.toContain("남은 명령");
+    expect(S.armyNews.unknown("A", true)).toContain("남은 명령은 실행 버튼으로 재개");
+    expect(S.armyNews.unknown("A", false)).not.toContain("남은 명령");
   });
 });
 

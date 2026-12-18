@@ -3,8 +3,9 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 옛 형식 셋도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
+//! 옛 형식 넷도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
 //!
+//! - 집결이 작전을 지우던 형식([`BEFORE_RALLY`]): 뜻이 같다. 그대로 잇는다.
 //! - 전선이 접경 칸을 따라 이어진 구간만 맡던 형식([`BEFORE_LAND`]): 지금의 규칙으로 맡을 경계가 저장한
 //!   것과 똑같은 전선만 잇는다([`objectives::adopt_front`]). 자동 생산 목록은 그대로 잇는다.
 //! - 자동 생산 목록을 적기 전의 형식([`BEFORE_PRODUCTION`]): 전선은 위와 같이 보고, 목록은 모두 꺼 둔다.
@@ -20,7 +21,7 @@ use sim::{
     WorkId,
 };
 
-use crate::army::{Army, Ending, Stance, Wait};
+use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -33,7 +34,10 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
+/// 집결이 작전을 지우던 때의 형식. 읽기만 한다. 다 모였다는 표시와 집결 뒤에 할 일이 없고, 집결하는 조직에
+/// 작전이 없다.
+const BEFORE_RALLY: u32 = 5;
 /// 전선이 접경 칸을 따라 이어진 구간만 맡던 때의 형식. 읽기만 한다.
 const BEFORE_LAND: u32 = 4;
 /// 자동 생산 목록을 적기 전의 형식. 읽기만 한다. 목록은 처음 차례로, 모두 꺼 둔 채로 시작하고, 전선은
@@ -48,6 +52,8 @@ type Result<T> = core::result::Result<T, DecodeError>;
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Now,
+    /// 집결이 끝난 뒤의 일을 적기 전. 그 밖에는 지금과 같다.
+    BeforeRally,
     /// 전선에 누른 땅을 적기 전. 전선은 맡은 나라들과 맞댄 구간 하나였다.
     BeforeLand,
     /// 맡은 나라를 적기 전. 옛 전선과 섬멸은 우리 말고 모든 나라와 주인 없는 땅을 맡았으므로, 그런 나라가
@@ -121,6 +127,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         .collect();
     let form = match (format, &others[..]) {
         (FORMAT, _) => Form::Now,
+        (BEFORE_RALLY, _) => Form::BeforeRally,
         (BEFORE_LAND | BEFORE_PRODUCTION, _) => Form::BeforeLand,
         (BEFORE_NATIONS, &[other]) => Form::BeforeNations { other: Some(other) },
         (BEFORE_NATIONS, _) => Form::BeforeNations { other: None },
@@ -383,10 +390,12 @@ fn write_army(e: &mut Encoder, army: &Army) {
         running,
         wait,
         destination,
+        after_rally,
         waypoints,
         pins,
         sectors,
         sweep_lost,
+        gathered,
         ended,
     } = army;
     e.u32(id.0);
@@ -416,10 +425,16 @@ fn write_army(e: &mut Encoder, army: &Army) {
         Some(Wait::NoTargets) => 8,
     });
     write_place(e, *destination);
+    e.u8(match after_rally {
+        AfterRally::Resume => 0,
+        AfterRally::Start => 1,
+        AfterRally::Stopped => 2,
+    });
     write_line(e, waypoints);
     write_shares(e, pins);
     write_shares(e, sectors);
     e.bool(*sweep_lost);
+    e.bool(*gathered);
     e.bool(ended.is_some());
     if let Some((order_id, why)) = ended {
         e.u64(*order_id);
@@ -476,10 +491,23 @@ fn read_army(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Army
             _ => return Err(DecodeError::Invalid("wait")),
         },
         destination: read_place(d, map)?,
+        after_rally: match form {
+            Form::Now => match d.u8()? {
+                0 => AfterRally::Resume,
+                1 => AfterRally::Start,
+                2 => AfterRally::Stopped,
+                _ => return Err(DecodeError::Invalid("after the rally")),
+            },
+            _ => AfterRally::default(),
+        },
         waypoints: read_line(d, map)?,
         pins: read_shares(d, map)?,
         sectors: read_shares(d, map)?,
         sweep_lost: d.bool()?,
+        gathered: match form {
+            Form::Now => d.bool()?,
+            _ => false,
+        },
         ended: match form.before_nations() || !d.bool()? {
             true => None,
             false => Some((
@@ -577,7 +605,7 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
 fn read_mission(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<Option<Mission>> {
     let (map, control, faction) = ground;
     let (old, other) = match form {
-        Form::Now | Form::BeforeLand => (false, None),
+        Form::Now | Form::BeforeRally | Form::BeforeLand => (false, None),
         Form::BeforeNations { other } => (true, other),
     };
     let nations = |d: &mut Decoder<'_>| -> Result<Option<Vec<FactionId>>> {
@@ -598,7 +626,7 @@ fn read_mission(d: &mut Decoder<'_>, ground: Ground<'_>, form: Form) -> Result<O
         })
     };
     Ok(match d.u8()? {
-        1 if matches!(form, Form::Now) => {
+        1 if matches!(form, Form::Now | Form::BeforeRally) => {
             let against = match d.bool()? {
                 false => Against::Everyone,
                 true => Against::Land {
@@ -1215,6 +1243,47 @@ mod tests {
             saved.desk.armies[0].queue[1].nations(),
             [FactionId::from_index(1)]
         );
+    }
+
+    /// 집결하는 조직의 작전과, 다 모였다는 표시가 남는다.
+    #[test]
+    fn a_rally_and_its_end_are_kept() {
+        let (map, mut desk) = desk(3);
+        desk.armies[0].rally(ProvinceId(1));
+        let mut other = Army::corps(ArmyId(2), "B".into());
+        other.finish_rally();
+        desk.armies.push(other);
+        let bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
+        let read = load(&map, desk.faction, &bytes).unwrap().desk;
+        assert_eq!(read, desk);
+        assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
+        assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
+        assert!(read.armies[1].gathered);
+    }
+
+    /// 형식 5에는 다 모였다는 표시만 없다.
+    #[test]
+    fn a_plan_from_before_a_rally_kept_the_operations_is_read_as_it_is() {
+        let (map, desk) = desk(3);
+        let mut bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
+        // 둘 다 하나뿐인 군단에 있다: 다 모였다는 표시는 작전이 끝난 까닭의 앞, 집결 뒤의 일은 빈 목록
+        // 셋(다음 집결지, 지정, 구간)의 앞이다. 끝에서부터 센다.
+        let mut tail = Encoder::new();
+        tail.bool(false); // 끝난 작전
+        tail.u32(desk.founding);
+        tail.bool(false); // 정한 것
+        write_production(&mut tail, &Production::new(&map));
+        tail.write_len(0);
+        tail.write_len(0);
+        let at = bytes.len() - tail.into_bytes().len() - 1;
+        assert_eq!(bytes.remove(at), 0);
+        let mut lists = Encoder::new();
+        (0..3).for_each(|_| lists.write_len(0));
+        lists.bool(false); // 잃은 소탕
+        let at = at - lists.into_bytes().len() - 1;
+        assert_eq!(bytes.remove(at), 1);
+        bytes.splice(4..8, BEFORE_RALLY.to_le_bytes());
+        assert_eq!(load(&map, desk.faction, &bytes).unwrap().desk, desk);
     }
 
     #[test]

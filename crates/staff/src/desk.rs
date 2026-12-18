@@ -520,7 +520,8 @@ impl Desk {
             Some(Mission::Front { .. } | Mission::Occupy(_))
         );
         let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
-        !army.redeploy && army.wait.is_none() && keeps && members.iter().all(holding)
+        let still = !army.redeploy && army.wait.is_none() && army.destination.is_none();
+        still && keeps && members.iter().all(holding)
     }
 
     /// 같은 칸을 맡은 전선들의 자리를 함께 정한다([`crate::share`]). 그런 조직마다 참을 돌려준다.

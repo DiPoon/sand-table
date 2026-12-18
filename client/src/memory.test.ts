@@ -33,7 +33,7 @@ describe("the memory of plans", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  it("gives back every byte, however many, of each match and faction, and nothing that cannot be read", () => {
+  it("gives back every byte, however many, of each match and faction, and nothing of what cannot be read", () => {
     const shelf = new Shelf();
     const bytes = Uint8Array.from({ length: 100_000 }, (_, i) => i * 31);
     const memory = new PlanMemory(shelf);
@@ -43,7 +43,9 @@ describe("the memory of plans", () => {
     expect(kept(shelf, key("a", 2))).toBeUndefined();
     shelf.m.set(key("b"), "12:%%%");
     shelf.m.set("sandtable.session", "not a plan");
-    expect(new PlanMemory(shelf).kept().map(([k]) => k)).toEqual([key("a")]);
+    shelf.m.set(key("c"), "");
+    // Empty, and not left out: the staff refuses it, and the player is told (staff.test.ts).
+    expect(new PlanMemory(shelf).kept().map(([k, bytes]) => [k, bytes.length])).toEqual([[key("a"), 100_000], [key("b"), 0], [key("c"), 0]]);
   });
 
   it("writes once a second at most, and the last of it when told to", () => {

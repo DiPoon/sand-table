@@ -385,7 +385,7 @@ fn all_divisions_lost_preserves_orders_and_does_not_complete_a_direct_rally() {
         destination: p(0),
     })]);
     assert_eq!(g.a().destination, Some(p(0)));
-    assert!(g.a().queue.is_empty());
+    assert_eq!((g.a().queue.len(), g.a().running), (2, false));
     assert_eq!(g.a().wait, Some(Wait::NoDivisions));
 }
 

@@ -2,11 +2,12 @@
 // the card of another corps, find them on the map. A view arrives several times
 // a second, so the rows stay and only what is written in them changes.
 
-import { Halt } from "../gen/sandtable/v1/sandtable_pb";
+import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { choose, doing, kindOrder, type Section, sections } from "../roster";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, Press } from "./dom";
+import { jobStatus } from "./works";
 
 export interface RosterActions {
   /** Select exactly these divisions. The list stays. */
@@ -29,6 +30,8 @@ export class Roster {
   private readonly title: HTMLElement;
   private readonly count: HTMLElement;
   private readonly kinds: HTMLElement;
+  /** The divisions still being raised for these corps, and what holds them up. */
+  private readonly raising: HTMLElement;
   private readonly list: HTMLElement;
   private readonly press: Press;
   private readonly rows = new Map<number, HTMLElement>();
@@ -52,6 +55,8 @@ export class Roster {
     this.title = el("strong", "", head);
     this.count = el("span", "roster-count", head);
     this.kinds = el("div", "roster-kinds", this.root);
+    this.raising = el("ul", "roster-raising", this.root);
+    this.raising.setAttribute("aria-label", S.work.raising);
     this.list = el("ul", "roster-list", this.root);
     this.list.title = S.roster.hint;
     this.list.setAttribute("role", "listbox");
@@ -178,6 +183,7 @@ export class Roster {
     write(this.title, list.length === 1 ? name(list[0].corps) : S.roster.several(list.length));
     write(this.count, selected.size ? S.selectedCount(selected.size) : S.armyDivisions(this.divisions.length));
     this.drawKinds(store);
+    this.drawRaising(store, list.map((s) => s.corps));
 
     // The rows again only when others are to be shown: they keep the place scrolled to and the pointer on them.
     const key = JSON.stringify(list.map((s) => [s.corps, ...s.divisions.map((d) => d.id)]));
@@ -223,6 +229,25 @@ export class Roster {
       }
     }
     types.forEach((type, i) => write(this.kinds.children[i] as HTMLElement, `${kindOf(store, type)} ${counts.get(type)}`));
+  }
+
+  /** What is being raised is listed on the economy map; why it takes long is asked here as well. */
+  private drawRaising(store: Store, corps: number[]) {
+    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && corps.includes(w.army));
+    const jobs = store.building.jobs(raised);
+    this.raising.hidden = !jobs.length;
+    while (this.raising.children.length > jobs.length) this.raising.lastElementChild!.remove();
+    jobs.forEach((job, i) => {
+      const li = this.raising.children[i] ?? el("li", "", this.raising);
+      while (li.children.length < 2) el("span", "", li as HTMLElement);
+      const [name, state] = [...li.children] as HTMLElement[];
+      const [{ unitType, province }] = job.works;
+      const at = store.static!.provinces[province];
+      write(name, `${S.work.raising} · ${kindOf(store, unitType)} · ${at ? at.name || at.key : "?"}`);
+      const { text, urgent } = jobStatus(store, job);
+      write(state, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
+      state.className = urgent ? "job-status shortage" : "job-status";
+    });
   }
 
   private row(id: number): HTMLElement {

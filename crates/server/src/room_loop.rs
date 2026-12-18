@@ -99,9 +99,14 @@ async fn run(
                 let Some(event) = event else { break };
                 let interval = room.interval();
                 room.handle(event);
-                if room.rematch_wanted()
-                    && let Err(e) = tokio::task::block_in_place(|| room.rematch())
-                {
+                let written = if room.rematch_wanted() {
+                    tokio::task::block_in_place(|| room.rematch())
+                } else if room.limit_unsaved() {
+                    tokio::task::block_in_place(|| room.save_time_limit())
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = written {
                     tracing::error!(room = %room.id(), error = %e, "match stopped");
                     failure = Some(e);
                     break;

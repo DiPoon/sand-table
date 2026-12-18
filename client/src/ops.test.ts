@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { blocked, independent, orderCommand, orderMarkers, stopsOf, Stroke, unmanned } from "./ops";
+import { blocked, covers, independent, orderCommand, orderMarkers, shared, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
@@ -45,7 +45,7 @@ function makeStore() {
 function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(t)),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
@@ -306,8 +306,8 @@ describe("queued moves", () => {
     const { plans } = makeStore();
     const army = corps(front);
     const move = (destination: number, append: boolean) => ({ case: "moveArmy", value: { armyId, destination, append } }) as const;
-    plans.sent(1, move(2, true)); // nothing to follow: it replaces the operations
-    expect(plans.orders(army)).toMatchObject({ queue: [], destination: 2, waypoints: [] });
+    plans.sent(1, move(2, true)); // nothing to follow: it stops the operations
+    expect(plans.orders(army)).toMatchObject({ queue: army.queue, running: false, destination: 2, waypoints: [] });
     plans.sent(2, move(3, true));
     plans.sent(3, move(3, true));
     plans.sent(4, move(7, true));
@@ -420,8 +420,21 @@ describe("pending organization commands", () => {
     plans.sent(2, click(army, occupy(), 2n));
     expect(plans.orders(army)).toMatchObject({ running: true, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
     plans.sent(3, { case: "moveArmy", value: { armyId, destination: 0 } });
-    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, queue: [], orderIds: [], lastOrderId: 2n });
+    // The front waits until they are there, or the player goes back to it.
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, resumes: true, queue: [army.queue[0]], orderIds: [1n], lastOrderId: 2n });
     expect(independent(plans.orders(army))).toBe(true);
+    expect([startable, stoppable].map((f) => f(plans.orders(army)))).toEqual([true, true]);
+    plans.sent(4, { case: "startOperations", value: { armyId } });
+    expect(plans.orders(army)).toMatchObject({ destination: undefined, running: true, orderIds: [1n] });
+    plans.rejected(4);
+    plans.sent(5, { case: "stopOperations", value: { armyId } });
+    // Stopped on the way it gets there all the same, and stays.
+    expect(plans.orders(army)).toMatchObject({ destination: 0, running: false, resumes: false, orderIds: [1n] });
+    expect([startable, stoppable].map((f) => f(plans.orders(army)))).toEqual([true, false]);
+    plans.sent(6, { case: "moveArmy", value: { armyId, destination: 1 } });
+    expect(plans.orders(army)).toMatchObject({ destination: 1, resumes: false });
+    plans.sent(7, click(plans.orders(army), occupy(2)));
+    expect(plans.orders(army)).toMatchObject({ destination: 1, orderIds: [1n, 3n] });
     expect(army.queue).toHaveLength(2);
   });
 
@@ -454,6 +467,30 @@ describe("pending organization commands", () => {
     expect(plans.orders(army).parent).toBe(0);
     expect(plans.orders(field).dissolved).toBe(true);
     expect(field.dissolved).toBe(false);
+  });
+});
+
+describe("orders for the same land", () => {
+  const mission = (kind: MissionKind, more: object = {}) => ({ kind, targets: [], territory: [], borders: [], nations: [], everyone: false, ...more });
+  const border = (friendly: number, hostile: number) => ({ friendly, hostile });
+
+  it("says when another order would add nothing", () => {
+    const poland = mission(MissionKind.FRONT, { nations: [2], borders: [border(1, 5), border(1, 6), border(2, 6)] });
+    // The one in the list may have followed land that the click does not reach any more.
+    expect(covers(poland, { ...poland, borders: poland.borders.slice(1) })).toBe(true);
+    expect(covers({ ...poland, borders: poland.borders.slice(1) }, poland)).toBe(false);
+    expect(covers(poland, { ...poland, nations: [3] })).toBe(false);
+    expect(covers(poland, { ...poland, nations: [], everyone: true })).toBe(false);
+    const destroy = mission(MissionKind.MAINLAND, { nations: [2], targets: [5, 6] });
+    expect(covers(destroy, { ...destroy })).toBe(true);
+    expect(covers(destroy, { ...destroy, kind: MissionKind.POCKET })).toBe(false);
+  });
+
+  it("counts the own provinces two fronts hold together", () => {
+    const front = (...borders: [number, number][]) => mission(MissionKind.FRONT, { borders: borders.map(([a, b]) => border(a, b)) });
+    expect(shared(front([1, 5], [1, 6], [2, 6], [3, 7]), front([1, 9], [3, 7]))).toBe(2);
+    expect(shared(front([1, 5]), front([2, 5]))).toBe(0);
+    expect(shared(front([1, 5]), mission(MissionKind.OCCUPY, { targets: [1] }))).toBe(0);
   });
 });
 

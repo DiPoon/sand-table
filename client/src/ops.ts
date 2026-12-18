@@ -217,17 +217,15 @@ export class Plans {
             break;
           }
           if (!mission) {
-            if (index === 0) clearOrders(out);
+            if (index === 0 && out.destination === undefined) clearOrders(out);
             else {
               out.queue.splice(index, 1);
               out.orderIds.splice(index, 1);
+              if (!out.queue.length) out.resumes = false;
             }
           } else if (index < 0) {
-            if (!out.queue.length) {
-              out.destination = undefined;
-              out.waypoints = [];
-              if (!blocked(out)) out.wait = Wait.START;
-            }
+            // On the way somewhere it only joins the list.
+            if (!out.queue.length && out.destination === undefined && !blocked(out)) out.wait = Wait.START;
             out.queue.push(mission);
             out.orderIds.push(orderId);
             out.lastOrderId = orderId;
@@ -235,19 +233,25 @@ export class Plans {
             out.queue[index] = mission;
             if (index === 0) out.pins = out.sectors = [];
           }
-          out.sweepLost = false;
           forgetEnding(out);
           break;
         }
         case "startOperations":
           out.running = out.queue.length > 0;
           out.wait = Wait.UNSPECIFIED;
-          out.sweepLost = false;
+          out.resumes = false;
+          out.destination = undefined;
+          out.waypoints = [];
           forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
-          out.wait = Wait.PAUSED;
+          out.resumes = false;
+          // On the way somewhere it gets there first, and stays.
+          if (out.destination === undefined) {
+            out.wait = Wait.PAUSED;
+            out.gathered = false;
+          }
           break;
         case "cancelOrders":
           clearOrders(out);
@@ -257,8 +261,14 @@ export class Plans {
             out.waypoints = withStop([out.destination, ...out.waypoints], cmd.value.destination).slice(1);
             break;
           }
-          clearOrders(out);
+          // The operations stop as long, and go on after that if they were under way.
+          if (out.destination === undefined) out.resumes = out.running;
           out.destination = cmd.value.destination;
+          out.waypoints = [];
+          out.running = false;
+          out.wait = Wait.UNSPECIFIED;
+          out.sectors = [];
+          forgetEnding(out);
           break;
         case "setCommander":
           out.commander = cmd.value.commander;
@@ -297,15 +307,17 @@ function clearOrders(army: Army) {
   army.running = false;
   army.wait = Wait.UNSPECIFIED;
   army.destination = undefined;
+  army.resumes = false;
   army.waypoints = [];
   army.pins = [];
   army.sectors = [];
-  army.sweepLost = false;
   forgetEnding(army);
 }
 
-/** An operation the player gives clears the notice of one that ended on its own. */
+/** An order of the player clears what is left to tell of what happened on its own. */
 function forgetEnding(army: Army) {
+  army.sweepLost = false;
+  army.gathered = false;
   army.endedOrder = 0n;
   army.ending = Ending.UNSPECIFIED;
 }
@@ -412,6 +424,21 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   ).flat();
 }
 
+/** Whether an operation takes up all that another of the same kind, and about the same nation, would. */
+export function covers(one: Mission, other: Mission): boolean {
+  if (one.kind !== other.kind || one.everyone !== other.everyone || one.nations.join() !== other.nations.join()) return false;
+  const borders = new Set(one.borders.map((b) => `${b.friendly}-${b.hostile}`));
+  return other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
+    other.targets.every((p) => one.targets.includes(p)) && other.territory.every((p) => one.territory.includes(p));
+}
+
+/** How many of the own provinces of one front another holds as well. */
+export function shared(one: Mission, other: Mission): number {
+  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
+  const held = new Set(other.borders.map((b) => b.friendly));
+  return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
+}
+
 /** Our provinces of the front that the divisions of a corps hold; none if they hold none. In a field army it is their sector. */
 function heldBy(corps: Army, holder: Army): Set<number> {
   if (!holder.running || holder.queue[0]?.kind !== MissionKind.FRONT) return new Set();
@@ -447,6 +474,16 @@ export function unmanned(store: Store, army: Army): Set<number> {
 
 export function blocked(army: Army): boolean {
   return army.wait === Wait.FAILED || army.wait === Wait.PAUSED;
+}
+
+/** Whether there are operations to start or to go back to. */
+export function startable(army: Army): boolean {
+  return !army.running && (army.queue.length > 0 || blocked(army));
+}
+
+/** Whether there are operations under way, or that would go on after a direct movement. */
+export function stoppable(army: Army): boolean {
+  return army.running || army.resumes;
 }
 
 export function independent(army: Army): boolean {

@@ -37,10 +37,15 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await clickCell(page, first);
     await page.keyboard.press("f");
     await clickCell(page, south);
+    // The same border from another province of ours is the same order: one is enough.
     await clickCell(page, north);
+    expect((await planned(page)).queue).toEqual([mainland, front]);
     await page.keyboard.press("r");
     await clickCell(page, pocket);
-    const full = [mainland, front, front, mainland];
+    await page.keyboard.press("f");
+    await clickCell(page, north);
+    await page.keyboard.press("r");
+    const full = [mainland, front, mainland, front];
     expect((await planned(page)).queue).toEqual(full);
     await expect(page.getByRole("listitem", { name: "현재 명령" })).toHaveCount(1);
     await expect(page.getByRole("listitem", { name: "후속 명령" })).toHaveCount(3);
@@ -57,8 +62,9 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await expect(page.locator(".toast.error").last()).toContainText("지속 임무");
     expect((await planned(page)).queue).toEqual(full);
     await edit(3).click();
+    await page.keyboard.press("r");
     await clickCell(page, rear);
-    expect((await planned(page)).queue).toEqual([mainland, front, front, sweep]);
+    expect((await planned(page)).queue).toEqual([mainland, front, mainland, sweep]);
     await page.locator(".append").click();
     await expect(page.locator(".toast.error").last()).toContainText("포위 지역 소탕");
     await shot(page, "full-mission-list");
@@ -67,7 +73,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
   await test.step("a paused plan survives a reload, with what the server has yet to apply", async () => {
     await page.getByLabel("군단장", { exact: true }).selectOption({ label: "Test Commander (Bold)" });
     await page.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
-    const orders = { queue: [mainland, front, front, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, running: false, stance: Stance.AGGRESSIVE };
+    const orders = { queue: [mainland, front, mainland, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, running: false, stance: Stance.AGGRESSIVE };
     const pending = { ...orders, commander: 1 };
     await expect.poll(() => planned(page)).toMatchObject(pending);
     const plan = () => page.evaluate(() => window.sandtable.store.army(2)!);

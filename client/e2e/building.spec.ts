@@ -138,6 +138,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
 
   await test.step("a railway is laid between two clicks, wider along its whole length", async () => {
     await a.keyboard.press("Escape");
+    // The notice of what was built lies over the provinces this is about, and a click on it leads away.
+    await expect(a.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
     expect(await flow(a, "c05", "c06")).toBeLessThanOrEqual(30);
     await tool(a, "철도").click();
     // A hand that slips a little over a border is still clicking, the start once

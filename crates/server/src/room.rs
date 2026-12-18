@@ -34,6 +34,9 @@ pub const OUTBOX_CAPACITY: usize = 256;
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
 const STATS_EVERY: u32 = 500;
 
+/// 고를 수 있는 가장 긴 제한 시간(틱). 시나리오에 적을 수 있는 값과 같다.
+const MAX_TIME_LIMIT: u64 = 1_000_000;
+
 /// 방을 여는 설정.
 #[derive(Debug)]
 pub struct RoomConfig {
@@ -118,6 +121,13 @@ pub enum Event {
         client: ClientId,
         /// 맡는가.
         fill: bool,
+    },
+    /// 제한 시간을 고른다. 호스트만, 대기실에서.
+    SetTimeLimit {
+        /// 접속.
+        client: ClientId,
+        /// 이 틱을 마치면 판이 끝난다. 0이면 제한이 없다.
+        ticks: u64,
     },
     /// 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만.
     Rematch {
@@ -243,6 +253,8 @@ pub struct Room {
     status_dirty: bool,
     /// 호스트가 새 판을 청했다. 디스크를 쓰는 일이라 루프가 [`Room::rematch`]를 따로 부른다.
     rematch_wanted: bool,
+    /// 고른 제한 시간을 아직 적지 않았다. 위와 같이 루프가 [`Room::save_time_limit`]을 부른다.
+    limit_unsaved: bool,
     info: watch::Sender<Info>,
     stats: TickStats,
 }
@@ -348,6 +360,7 @@ impl Room {
             planned: vec![None; factions],
             status_dirty: false,
             rematch_wanted: false,
+            limit_unsaved: false,
             info,
             stats: TickStats::default(),
         };
@@ -672,6 +685,7 @@ impl Room {
                     outcome,
                     lost: self.state.factions.iter().map(|f| f.lost).collect(),
                 }),
+            time_limit: self.engine.world().time_limit,
         }
     }
 
@@ -754,6 +768,7 @@ impl Room {
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
+            Event::SetTimeLimit { client, ticks } => self.set_time_limit(client, ticks),
             Event::SetOpponents { client, fill } => {
                 if self.as_host(client).is_some() && self.phase == Phase::Lobby && self.fill != fill
                 {
@@ -927,6 +942,7 @@ impl Room {
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
+        self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
@@ -1023,6 +1039,68 @@ impl Room {
         if self.speed != speed {
             self.speed = speed;
             self.status_dirty = true;
+        }
+    }
+
+    /// 이 판의 제한 시간을 고른다. 대기실이 아니면 무시한다. 다음에 여는 새 판도 이 값으로 시작한다.
+    ///
+    /// 제한 시간이 있는 판에서만 모두의 집결을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
+    /// 보낸다.
+    fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
+        let Some(index) = self.as_host(client) else {
+            return;
+        };
+        if ticks > MAX_TIME_LIMIT {
+            self.send(
+                index,
+                Outgoing::Error(ErrorMessage {
+                    code: ErrorCode::InvalidTimeLimit,
+                    message: format!("the time limit must be 0..{MAX_TIME_LIMIT} ticks"),
+                    fatal: false,
+                }),
+            );
+            return;
+        }
+        let limit = (ticks != 0).then_some(ticks);
+        if self.phase != Phase::Lobby || limit == self.engine.world().time_limit {
+            return;
+        }
+        // 배속을 고르지 않았으면 판의 길이에 맞는 것으로 함께 바꾼다.
+        let untouched = self.speed == self.first_speed();
+        let mut world = self.engine.world().clone();
+        world.time_limit = limit;
+        self.engine = Engine::new(world);
+        // 앞 판의 상대에게 보이던 판의 데이터다. 남겨 두면 새 판의 상대가 옛 제한 시간으로 본다.
+        self.scene = None;
+        self.limit_unsaved = true;
+        if untouched {
+            self.speed = self.first_speed();
+        }
+        for index in 0..self.players.len() {
+            let Some(player) = &mut self.players[index] else {
+                continue;
+            };
+            let view = View::build(self.engine.world(), &self.state, player.faction);
+            player.last_view = view.clone();
+            self.send(index, Outgoing::Snapshot(view));
+        }
+        self.status_dirty = true;
+    }
+
+    /// 고른 제한 시간을 아직 적지 않았는가. 참이면 [`Room::save_time_limit`]을 부른다.
+    pub fn limit_unsaved(&self) -> bool {
+        self.limit_unsaved
+    }
+
+    /// 이 판의 제한 시간을 판의 디렉토리에 적는다. 서버를 껐다 켜도 대기실에서 고른 것이 남는다.
+    ///
+    /// 디스크에 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다: 적지 못한 채 판을 돌리면
+    /// 복구한 판이 다른 틱에 끝난다.
+    pub fn save_time_limit(&mut self) -> Result<(), PersistError> {
+        self.limit_unsaved = false;
+        match &self.storage {
+            Some(storage) => storage.save_time_limit(self.engine.world().time_limit),
+            None => Ok(()),
         }
     }
 

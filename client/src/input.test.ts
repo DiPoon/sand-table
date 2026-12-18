@@ -146,4 +146,21 @@ describe("modifier keys on the map", () => {
     expect(handlers.strokeStart).toHaveBeenCalledOnce();
     expect(handlers.strokeMove).toHaveBeenCalledOnce();
   });
+
+  it("takes its keys back from a list that was closed without a new choice", () => {
+    const { handlers } = drawing();
+    const press = (key: string, open: boolean, code = "", ctrlKey = false) => {
+      const list = { tagName: "SELECT", matches: () => open, blur: vi.fn() };
+      const e = Object.assign(new Event("keydown", { cancelable: true }), { key, code, ctrlKey });
+      Object.defineProperty(e, "target", { value: list });
+      window.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(list.blur.mock.calls.length > 0);
+      return { left: list.blur.mock.calls.length > 0, seen: handlers.key.mock.lastCall?.[0] === e };
+    };
+    expect(press("e", true)).toEqual({ left: false, seen: false });
+    for (const key of ["e", "[", "Escape", "3"]) expect(press(key, false), key).toEqual({ left: true, seen: true });
+    expect(press("ㄷ", false, "KeyE")).toEqual({ left: true, seen: true });
+    expect(press("r", false, "KeyR", true), "reload").toEqual({ left: false, seen: false });
+    for (const key of ["ArrowDown", "Enter", "Tab", " "]) expect(press(key, false), key).toEqual({ left: false, seen: false });
+  });
 });

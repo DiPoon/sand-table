@@ -8,7 +8,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { describe, expect, it, vi } from "vitest";
 import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff, staffLoader } from "./staff";
-import { type Answer, StaffDesk } from "./staff-desk";
+import { type Answer, answer, StaffDesk } from "./staff-desk";
 
 const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
 const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-client/session.bin"));
@@ -134,4 +134,13 @@ describe("the staff in the thread of the line", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("says that a saved plan was of no use, empty or damaged", async () => {
+  const welcome = calls().find((c) => c.kind === "receive")!;
+  // The page hands on what is no base64 as nothing at all (memory.ts).
+  for (const memory of [new Uint8Array(), new Uint8Array([1, 2, 3])]) {
+    expect(answer(await Staff.load(wasm), { message: welcome.bytes, memory }).forgotten).toBeTruthy();
+  }
+  expect(answer(await Staff.load(wasm), { message: welcome.bytes }).forgotten).toBeUndefined();
 });

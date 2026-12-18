@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use sim::{Command, Engine, Hash, State, World};
 
 use crate::error::PersistError;
+use crate::limit::apply_time_limit;
 use crate::log::{Header, Record, read_log};
 use crate::snapshot::{read_snapshot, snapshot_files};
 use crate::{LOG_FILE, SNAPSHOT_DIR};
@@ -110,11 +111,12 @@ pub struct Report {
 /// 대조한다(`sandtable-replay`, persistence.md §6).
 ///
 /// 틱 0부터 돌리므로 건너뛸 레코드가 없어야 한다. 이미 지난 틱의 레코드는 오류다.
-pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
+pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> {
     let log = read_log(&dir.join(LOG_FILE))?;
     if log.header.data_hash != world.data_hash() {
         return Err(PersistError::DataHash);
     }
+    apply_time_limit(dir, &mut world)?;
 
     // 오래된 것부터 차례로 대조하며 앞에서 뺀다.
     let mut snapshots = Pending::new();

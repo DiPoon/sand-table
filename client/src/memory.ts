@@ -47,18 +47,23 @@ export class PlanMemory {
     return `${PREFIX}${matchKey}.${faction}`;
   }
 
-  /** All that is kept, by key: what the staff may go on from. What cannot be read is left out. */
+  /**
+   * All that is kept, by key: what the staff may go on from. What is no base64 comes empty, which the
+   * staff refuses like any other damage, so that the player hears of it.
+   */
   kept(): [string, Uint8Array][] {
     const out: [string, Uint8Array][] = [];
     for (let i = 0; i < this.storage.length; i++) {
       const key = this.storage.key(i);
       const value = key?.startsWith(PREFIX) ? this.storage.getItem(key) : null;
-      if (!key || !value) continue;
+      if (!key || value === null) continue;
+      let text = "";
       try {
-        out.push([key, Uint8Array.from(atob(value.slice(value.indexOf(":") + 1)), (c) => c.charCodeAt(0))]);
+        text = atob(value.slice(value.indexOf(":") + 1));
       } catch {
-        // not base64: as good as nothing
+        // not base64
       }
+      out.push([key, Uint8Array.from(text, (c) => c.charCodeAt(0))]);
     }
     return out;
   }

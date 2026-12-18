@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use sim::{FactionId, ProvinceId};
 
-use crate::army::{self, Army, Ending, Wait};
+use crate::army::{self, AfterRally, Army, Ending, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -85,7 +85,7 @@ impl Desk {
 
     /// 군단부터 집결을 끝낸 다음 야전군의 가용 부대를 센다. 막 복귀한 군단도 포함한다.
     ///
-    /// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 직접 이동이 끝난다.
+    /// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 집결이 끝나고 하던 작전을 잇는다.
     fn arrivals(&mut self) {
         // 야전군은 군단 뒤에 늘어서 있다.
         for i in 0..self.armies.len() {
@@ -110,7 +110,7 @@ impl Desk {
             }
             let army = &mut self.armies[i];
             if army.waypoints.is_empty() {
-                army.clear();
+                army.finish_rally();
                 continue;
             }
             let next = army.waypoints.remove(0);
@@ -161,8 +161,12 @@ impl Desk {
         if !army.active() {
             return false;
         }
-        if matches!(d.assignment, Assignment::Rally | Assignment::Recovering) {
-            return army.destination == Some(post);
+        // 집결하는 동안 작전의 자리는 쓰지 않는다.
+        if matches!(d.assignment, Assignment::Rally | Assignment::Recovering)
+            || army.destination.is_some()
+        {
+            return army.destination == Some(post)
+                && matches!(d.assignment, Assignment::Rally | Assignment::Recovering);
         }
         let Some(mission) = army.queue.first() else {
             return false;
@@ -187,9 +191,13 @@ impl Desk {
     }
 }
 
-/// 자동 종료는 플레이어가 내린 중지나 이전 실패로 인한 대기를 해제하지 않는다.
-fn finish_queue(a: &mut Army) {
+/// 자동 종료는 플레이어가 내린 중지나 이전 실패로 인한 대기를 해제하지 않는다. 모으는 동안 하던 작전이 다
+/// 끝났으면, 그 뒤에 맡기는 것은 새 작전이라 실행을 기다린다.
+pub(crate) fn finish_queue(a: &mut Army) {
     a.running = false;
+    if a.after_rally == AfterRally::Resume {
+        a.after_rally = AfterRally::Start;
+    }
     if !a.blocked() {
         a.wait = None;
     }
@@ -204,7 +212,8 @@ fn advance(a: &mut Army) {
     let mut told = false;
     while let Some(head) = a.queue.first() {
         let failed = matches!(head, Mission::Breached);
-        if !failed && !head.finished() {
+        // 집결하는 동안은 작전의 차례가 아니다. 실패는 집결이 끝나면 알린다.
+        if !(head.finished() || failed && a.destination.is_none()) {
             break;
         }
         // 맡은 국경이 없어진 전선과 그 나라의 땅이 남지 않은 섬멸. 다른 땅으로 옮겨 가지 않고 끝났다고

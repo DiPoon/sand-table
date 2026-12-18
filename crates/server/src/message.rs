@@ -47,6 +47,8 @@ pub enum ErrorCode {
     NotHost,
     /// 범위 밖의 배속이다.
     InvalidSpeed,
+    /// 범위 밖의 제한 시간이다.
+    InvalidTimeLimit,
     /// 송신 큐가 넘쳤다.
     SlowConsumer,
     /// 서버가 멈춘다.
@@ -96,6 +98,8 @@ pub struct Status {
     pub defeats: Vec<(FactionId, Defeat)>,
     /// 끝난 판의 결과. 끝나기 전에는 `None`이다.
     pub result: Option<MatchResult>,
+    /// 이 판의 제한 시간(틱). 대기실에서 호스트가 바꾼다. 없으면 시간으로는 끝나지 않는다.
+    pub time_limit: Option<u64>,
 }
 
 /// 끝난 판의 결과. 상대의 집결량과 잃은 사단의 수는 여기서 처음 보인다.

@@ -131,6 +131,8 @@ export async function run(page: Page, ticks: number, condition = "false", caught
     const seen = new Promise<Seen>((done) => {
       const off = s.subscribe((change) => {
         if (change === "plan" || change === "welcome") return;
+        // Not before it runs: to pause it now would go unheard, and nobody would after the button.
+        if (s.status!.paused) return;
         const ok = Boolean(met());
         if (!ok && s.tick < last) return;
         off();
