@@ -142,6 +142,15 @@ export async function redrawn(page: Page) {
   await page.waitForFunction((n) => window.sandtable.drawn || window.sandtable.drawings >= n + 2, n);
 }
 
+/**
+ * Waits until the map fills its place. Picking a division folds the orders of its corps away, and
+ * the map, with that much more room, is fitted anew in a later frame: on a slow machine, well after the click.
+ */
+export const fitted = (page: Page) => page.waitForFunction(() => {
+  const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+  return Math.abs(map.height - map.clientHeight * devicePixelRatio) <= 1;
+});
+
 /** The province with the largest factory of a faction (an ID, from 1). */
 export function largestFactory(page: Page, faction: number): Promise<number> {
   return page.evaluate((faction) => {

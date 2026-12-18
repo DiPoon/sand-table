@@ -244,6 +244,7 @@ export const S = {
       retreating: "후퇴 중",
       fighting: "싸우는 중",
       moving: "이동 중",
+      blocked: "길 막힘",
       recovering: "회복 중",
       stranded: "회복 불가",
       holding: "정지",

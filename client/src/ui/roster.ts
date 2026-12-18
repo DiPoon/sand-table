@@ -91,9 +91,14 @@ export class Roster {
     if (!range || !order.includes(this.anchor)) this.anchor = id;
   }
 
-  /** What was picked has been moved: the next click is a click of its own, whenever it comes. */
+  /**
+   * What was picked has been moved: the next click is a click of its own, whenever it comes. With
+   * Shift too: the last one clicked may still be listed, in the corps it went to, and all from
+   * there would take it along again.
+   */
   moved() {
     this.clicked = -1;
+    this.anchor = -1;
   }
 
   has(id: number): boolean {
