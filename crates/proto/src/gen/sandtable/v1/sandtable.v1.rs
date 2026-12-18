@@ -1506,7 +1506,7 @@ pub struct ProductionStanding {
     /// hubs the line took a division back from, as nothing reaches them; it looks again in a day
     #[prost(uint32, tag="7")]
     pub withdrawn: u32,
-    /// works of RAILS get their share before the lines above, which wait for those railways
+    /// works of RAILS get their share before a line above, which waits for those railways
     #[prost(bool, tag="8")]
     pub ahead: bool,
     /// CONNECT: hubs it cannot join, as no own land leads there or it is too far

@@ -175,7 +175,7 @@ pub struct Standing {
     pub withdrawn: usize,
     /// 위의 줄을 막는 철도를 풀고 있어, 그 줄보다 먼저 받는가.
     pub ahead: bool,
-    /// 땅이 이어지지 않거나 너무 멀어 잇지 못하는 허브의 무리(하나는 본토로 치고 뺀다). 허브 잇기만 센다.
+    /// 땅이 이어지지 않거나 너무 멀어, 허브가 가장 많은 무리에 잇지 못하는 허브의 수. 허브 잇기만 센다.
     pub apart: i64,
 }
 
@@ -273,8 +273,8 @@ pub struct AutoWork {
     pub(crate) progress: i64,
     /// 마지막으로 받은 틱. 멈춰 있는 동안은 받은 것으로 친다.
     pub(crate) fed: u64,
-    /// 위의 줄을 막는 철도를 푸는 일이라, 그 줄보다 먼저 받는다([`Production::put_ahead`]).
-    pub(crate) ahead: bool,
+    /// 이 줄을 막는 철도를 푸는 일이라, 그 줄보다 먼저 받는다([`Production::put_ahead`]).
+    pub(crate) ahead: Option<Line>,
     /// 목록이 거두라고 시킨 틱. 플레이어가 취소한 것과 가린다.
     pub(crate) withdrawn: Option<u64>,
 }
@@ -302,6 +302,8 @@ pub(crate) struct TheirWork {
     pub progress: i64,
     /// 목록이 시켰다가 플레이어가 손댄 것이면, 시킨 줄.
     pub from: Option<Line>,
+    /// 손대기 직전에 목록이 거두라고 시켰는가. 없어져도 플레이어가 취소한 것이 아니다.
+    pub withdrawn: bool,
 }
 
 /// 재고를 채우는 동안 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
@@ -500,7 +502,7 @@ impl Production {
         for own in self.own.iter().filter(|o| o.withdrawn.is_none()) {
             let standing = &mut self.standings[own.line.index()];
             standing.starved += usize::from(own.starved(view));
-            standing.ahead |= own.ahead;
+            standing.ahead |= own.ahead.is_some();
         }
         for avoided in &self.avoided {
             self.standings[avoided.line.index()].withdrawn += 1;

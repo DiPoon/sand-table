@@ -40,7 +40,7 @@ impl Production {
         let links = self.links(j, &net, &mut agreed);
         standing.done = count(apart.saturating_sub(left));
         standing.goal = standing.done + count(links.len());
-        standing.apart = count(groups(j.view, &mut agreed).saturating_sub(1));
+        standing.apart = count(outside(j.view, &mut agreed));
         let mut outcome = Outcome::refused(refused);
         for link in links {
             let hubs = link.hubs;
@@ -67,7 +67,7 @@ impl Production {
 
     /// 칸마다 철도로 이어진 무리의 대표. `coming`이면 짓고 있는 변도 센다. 교전으로 잠깐 끊긴 철도는 이어진
     /// 것이다: 싸움이 끝나면 다시 나른다.
-    fn network(&self, view: &View, coming: bool) -> Vec<usize> {
+    pub(super) fn network(&self, view: &View, coming: bool) -> Vec<usize> {
         let mut parent: Vec<usize> = (0..view.provinces.len()).collect();
         for rail in view.rails.iter().filter(|r| r.level > 0) {
             join(view, &mut parent, rail.a, rail.b);
@@ -145,6 +145,15 @@ fn hubs(view: &View) -> impl Iterator<Item = ProvinceId> {
     let all = view.provinces.iter().enumerate();
     all.filter(move |(_, p)| working(p))
         .map(|(index, _)| ProvinceId::from_index(index))
+}
+
+/// 허브가 가장 많은 무리의 밖에 있는 허브의 수.
+fn outside(view: &View, parent: &mut [usize]) -> usize {
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    for hub in hubs(view) {
+        *sizes.entry(root(parent, hub.index())).or_default() += 1;
+    }
+    sizes.values().sum::<usize>() - sizes.values().max().copied().unwrap_or(0)
 }
 
 /// 허브가 든 무리의 수.

@@ -212,7 +212,7 @@ message ProductionStanding {
   uint32 given_up = 5; // what the player cancelled and the line does not order again
   uint32 starved = 6; // works that got nothing for a day, and make room for others
   uint32 withdrawn = 7; // hubs the line took a division back from, as nothing reaches them; it looks again in a day
-  bool ahead = 8; // works of RAILS get their share before the lines above, which wait for those railways
+  bool ahead = 8; // works of RAILS get their share before a line above, which waits for those railways
   uint32 apart = 9; // CONNECT: hubs it cannot join, as no own land leads there or it is too far
 }
 

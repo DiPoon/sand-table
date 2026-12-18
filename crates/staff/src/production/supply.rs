@@ -9,10 +9,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::{Claimant, Order, Shortage, Work};
-use view::{DivisionView, View};
+use sim::{Claimant, Order};
+use view::View;
 
-use super::{Line, Production};
+use super::{AutoWork, Line, Production};
 
 /// 한 틱에 옮기는 자리의 수. 줄 하나를 끌면 그 줄의 일이 모두 자리를 옮긴다. 방이 쌓아 두는 명령의
 /// 한도(256) 안에 두고, 남은 것은 다음 틱에 옮긴다.
@@ -37,7 +37,6 @@ impl Production {
                 self.release(id, view.tick, out);
             }
         }
-        self.put_ahead(view);
         // 자리를 거두라고 시킨 일과 거두라고 시킨 일은 이미 없는 것으로 본다.
         let released = |c: &Claimant| {
             let mut released = self.released.iter();
@@ -49,29 +48,6 @@ impl Production {
         out.extend(moves(&now, &wanted));
     }
 
-    /// 위의 줄이 철도에 막혀 있으면, 막힌 철도를 푸는 일을 그 줄보다 먼저 받게 한다. 그 철도로 오는 것을 위의
-    /// 줄이 다 가져가면 철도는 넓어지지 않고, 그러면 위의 줄도 풀리지 않는다. 한 번 앞세운 것은 끝날 때까지
-    /// 둔다: 받기 시작했다고 되돌리면 틱마다 차례가 오간다.
-    fn put_ahead(&mut self, view: &View) {
-        let lines = self.list.lines.iter().map(|l| l.0);
-        let above: Vec<Line> = lines.take_while(|&l| l != Line::Rails).collect();
-        let held_up = |w: &Work| {
-            let line = self.line_of(w.id);
-            !w.paused && w.shortage == Some(Shortage::Rail) && above.contains(&line)
-        };
-        let waiting = |d: &DivisionView| {
-            let own = d.own.as_ref();
-            own.is_some_and(|o| o.shortage == Some(Shortage::Rail))
-                && !view.provinces[d.province.index()].in_battle
-        };
-        let resting = above.contains(&Line::Resting) && view.divisions.iter().any(waiting);
-        if resting || view.faction.works.iter().any(held_up) {
-            for own in self.own.iter_mut().filter(|o| o.line == Line::Rails) {
-                own.ahead = true;
-            }
-        }
-    }
-
     /// 서버의 차례가 되어야 할 모양.
     fn wanted(&self, now: &[Claimant]) -> Vec<Claimant> {
         let auto = |c: &Claimant| matches!(*c, Claimant::Work(id) if self.auto(id).is_some());
@@ -80,16 +56,10 @@ impl Production {
             .copied()
             .filter(|c| !c.is_class() && !auto(c))
             .collect();
-        let lines = &self.list.lines;
-        let place = |line| lines.iter().position(|l| l.0 == line).unwrap_or(0);
-        // 앞세운 철도의 일은 싸우는 사단의 회복 바로 다음이다. 그것이 철도의 줄보다 아래면 맨 앞이다.
-        let (fighting, rails) = (place(Line::Fighting), place(Line::Rails));
-        let first = if fighting < rails { fighting + 1 } else { 0 };
-        for (index, &(line, _)) in lines.iter().enumerate() {
-            if index == first {
-                let ahead = self.own.iter().filter(|o| o.ahead && o.withdrawn.is_none());
-                wanted.extend(ahead.map(|o| Claimant::Work(o.id)));
-            }
+        for &(line, _) in &self.list.lines {
+            // 이 줄을 막는 철도를 푸는 일이 먼저다.
+            let ahead = self.own.iter().filter(|o| self.ahead_of(o) == Some(line));
+            wanted.extend(ahead.map(|o| Claimant::Work(o.id)));
             match line {
                 Line::Fighting => wanted.push(Claimant::Fighting),
                 Line::Resting => wanted.push(Claimant::Resting),
@@ -100,12 +70,22 @@ impl Production {
                 Line::Stock => {} // 받는 것이 없다. 아래의 줄을 멈춰 지킨다
                 Line::Front | Line::Connect | Line::Rails | Line::Factories | Line::Raise => {
                     let works = self.own.iter().filter(|o| o.line == line);
-                    let works = works.filter(|o| !o.ahead && o.withdrawn.is_none());
+                    let works =
+                        works.filter(|o| self.ahead_of(o).is_none() && o.withdrawn.is_none());
                     wanted.extend(works.map(|o| Claimant::Work(o.id)));
                 }
             }
         }
         wanted
+    }
+}
+
+impl Production {
+    /// 이 일이 먼저 받는 위의 줄. 그사이에 플레이어가 그 줄을 철도의 줄 아래로 옮겼으면 없다.
+    fn ahead_of(&self, own: &AutoWork) -> Option<Line> {
+        let place = |line| self.list.lines.iter().position(|l| l.0 == line);
+        let held_up = own.ahead.filter(|_| own.withdrawn.is_none())?;
+        (place(held_up) < place(own.line)).then_some(held_up)
     }
 }
 

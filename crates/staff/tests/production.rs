@@ -488,7 +488,7 @@ fn the_railway_that_holds_up_a_line_above_is_served_before_it() {
     game.until("the list relieves the railway", 100, |g| {
         !g.auto(Line::Rails).is_empty()
     });
-    game.run(3);
+    game.run(JUDGE_EVERY + 2);
     assert!(game.staff.standing(Line::Rails).ahead);
     let place = |c: Claimant| {
         let order = &game.state.factions[0].order;
@@ -657,15 +657,17 @@ fn a_jam_between_hubs_equally_empty_is_still_widened() {
     assert!(jammed);
 }
 
-/// 가운데 허브가 양 끝의 허브로 나르는 한 줄(0–4–8). 레벨 1 철도가 모두 놓여 있다.
-fn both_ways() -> Match {
-    let mut world = strip(9, &[0, 4, 8], &[0, 1, 2, 3, 4, 5, 6, 7]);
+/// 가운데 허브가 `half`칸씩 떨어진 양 끝의 허브로 나르는 한 줄. 레벨 1 철도가 모두 놓여 있다.
+fn both_ways(half: usize) -> Match {
+    let hubs = [0, half, 2 * half];
+    let rails: Vec<usize> = (0..2 * half).collect();
+    let mut world = strip(2 * half + 1, &hubs, &rails);
     world.provinces[0].factory = 0;
-    world.provinces[4].factory = 10;
+    world.provinces[half].factory = 10;
     world.rules.economy.factory_output = vec![200 * PRODUCT; 10];
     let full = world.rules.economy.hub_storage[2];
     let mut game = Match::new(world);
-    for (hub, stock) in [(0, 0), (4, full), (8, full)] {
+    for (hub, stock) in hubs.into_iter().zip([0, full, full]) {
         game.state.provinces[hub].stock = stock;
     }
     game.look();
@@ -675,7 +677,7 @@ fn both_ways() -> Match {
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.
 #[test]
 fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
-    let mut game = both_ways();
+    let mut game = both_ways(4);
     let full = game.state.provinces[4].stock;
     game.turn_on(&[Line::Rails]);
     for _ in 0..FULL_FOR + 2 * JUDGE_EVERY {
@@ -703,6 +705,43 @@ fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
         relief(&game)
     );
     assert!((0..4).all(|a| game.level(a, a + 1) == 1));
+}
+
+/// 먼저 받는 것은 막힌 일이 있는 허브로 가는 철도뿐이다. 다른 데로 가는 것은 제 차례를 지킨다.
+#[test]
+fn only_the_railway_that_leads_to_what_is_held_up_goes_first() {
+    let mut game = both_ways(8);
+    game.turn_on(&[Line::Rails]);
+    // 직접 시킨 사단들이 왼쪽 허브에 오는 것을 다 쓴다.
+    let raise = Basic::Raise {
+        at: p(0),
+        unit_type: Map::of(game.world()).garrison(),
+        army: None,
+        count: 4,
+    };
+    for tick in 0..FULL_FOR + 3 * JUDGE_EVERY {
+        game.state.provinces[16].stock = 0;
+        let by_hand = if tick == 0 {
+            vec![raise.clone()]
+        } else {
+            Vec::new()
+        };
+        game.step(by_hand);
+    }
+    let sides = |g: &Match| relief(g).iter().map(|e| e.0 < 8).collect::<Vec<_>>();
+    let (left, right) = (sides(&game).contains(&true), sides(&game).contains(&false));
+    assert!(left && right, "{:?}", relief(&game));
+    let order = &game.state.factions[0].order;
+    let at = |c: Claimant| order.iter().position(|&o| o == c).unwrap();
+    let raising = at(Claimant::Raising);
+    for work in game.auto(Line::Rails) {
+        let leads_left = work.job.sites().0.index() < 8;
+        assert_eq!(
+            at(Claimant::Work(work.id)) < raising,
+            leads_left,
+            "{work:?}"
+        );
+    }
 }
 
 /// 허브의 재고가 고를 때 제자리에서 넓히던 것도, 취소하면 나중에 돌아가는 길을 내지 않는다.
@@ -740,22 +779,39 @@ fn a_cancelled_widening_is_not_replaced_by_a_way_round() {
     assert_eq!(game.progress(Line::Rails), Progress::GivenUp);
 }
 
-/// 허브 잇기에서 잇지 않기로 한 허브는 지름길도 지나가지 않는다.
+/// 허브 잇기에서 잇지 않기로 한 허브에도, 거기에 이어진 철도에도 지름길이 닿지 않는다.
 #[test]
 fn a_shortcut_does_not_join_a_hub_the_player_keeps_apart() {
-    let mut game = detour(5, &round(5));
-    game.state.provinces[2].hub = 1;
-    game.look();
-    game.turn_on(&[Line::Connect]);
-    game.run(3);
-    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
-    assert!(!works.is_empty());
-    game.step(vec![Basic::CancelWorks { works }]);
-    game.turn_on(&[Line::Connect, Line::Rails]);
-    game.run(FULL_FOR + 12 * JUDGE_EVERY);
-    let joined = [(1, 2), (2, 3), (2, 7)].map(|(a, b)| game.level(a, b));
-    assert_eq!(joined, [0, 0, 0]);
-    assert!(game.level(5, 6) > 1, "the way round is widened instead");
+    for own_rail in [false, true] {
+        let mut rails = round(6);
+        if own_rail {
+            rails.push((2, 3));
+        }
+        let mut game = detour(6, &rails);
+        game.state.provinces[2].hub = 1;
+        game.look();
+        game.turn_on(&[Line::Connect]);
+        game.run(3);
+        let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+        assert!(!works.is_empty());
+        game.step(vec![Basic::CancelWorks { works }]);
+        game.turn_on(&[Line::Connect, Line::Rails]);
+        game.run(FULL_FOR + 12 * JUDGE_EVERY);
+        let mut joined = vec![(1, 2), (2, 8)];
+        if own_rail {
+            joined.extend([(3, 4), (3, 9)]);
+        }
+        let joined = joined.into_iter().map(|(a, b)| game.level(a, b)).max();
+        assert_eq!(joined, Some(0), "{own_rail}");
+        let built = |g: &Match| {
+            g.state
+                .rails
+                .iter()
+                .map(|r| u32::from(r.level))
+                .sum::<u32>()
+        };
+        assert!(built(&game) > 8, "but the jam is relieved round it");
+    }
 }
 
 // ---- 허브 잇기 ----
@@ -1880,6 +1936,25 @@ fn far_corps(rails: &[usize]) -> (Match, ArmyId) {
     (game, army)
 }
 
+/// 8에 사단 여덟을 더 둔다.
+fn crowd(game: &mut Match) {
+    let healthy = game.state.divisions[1].clone();
+    for n in 0..8 {
+        let mut d = healthy.clone();
+        d.id = sim::DivisionId(100 + n);
+        d.army = None;
+        game.state.divisions.push(d);
+    }
+}
+
+/// 그 사단들이 크게 다쳤다. 8의 허브에는 재고가 있지만 분배 능력을 그들이 다 쓴다.
+fn wound(game: &mut Match) {
+    game.state.provinces[8].stock = 9000 * PRODUCT;
+    for d in game.state.divisions.iter_mut().filter(|d| d.id.0 >= 100) {
+        d.strength = 100;
+    }
+}
+
 /// 가까운 허브가 비어 있고 재고는 막힌 철도 너머에 있으면, 재고가 있는 허브에서 만든다.
 #[test]
 fn a_division_is_raised_where_the_products_are() {
@@ -1902,26 +1977,14 @@ fn a_division_is_raised_where_the_products_are() {
 #[test]
 fn a_division_nothing_reaches_is_taken_back_and_raised_elsewhere() {
     let (mut game, army) = far_corps(&[]);
-    // 8의 허브에는 재고가 있지만, 다친 사단들이 분배 능력을 다 쓴다.
-    let healthy = game.state.divisions[1].clone();
-    for n in 0..8 {
-        let mut d = healthy.clone();
-        d.id = sim::DivisionId(100 + n);
-        d.army = None;
-        game.state.divisions.push(d);
-    }
+    crowd(&mut game);
     let mut list = game.list(&[Line::Raise]);
     list.per_corps = Some(2);
     game.give(&list);
     let mut first = None;
     let mut taken_back = false;
     for _ in 0..40 {
-        game.state.provinces[8].stock = 9000 * PRODUCT;
-        for d in &mut game.state.divisions {
-            if d.id.0 >= 100 {
-                d.strength = 100;
-            }
-        }
+        wound(&mut game);
         game.run(1);
         first = first.or(game.works().first().map(|w| w.job.sites().0));
         taken_back |= game.staff.standing(Line::Raise).withdrawn == 1;
@@ -1937,6 +2000,61 @@ fn a_division_nothing_reaches_is_taken_back_and_raised_elsewhere() {
     let sites: Vec<_> = game.works().iter().map(|w| w.job.sites().0).collect();
     assert!(!sites.contains(&p(8)), "{sites:?}");
     game.until("it is raised there", 200, |g| g.troops(army) >= 2);
+}
+
+/// 거두라고 시킨 사단에 플레이어가 손대도, 그 군단을 취소한 것으로 치지 않는다.
+#[test]
+fn a_division_taken_back_is_not_given_up_though_the_player_touches_it() {
+    let (mut game, _) = far_corps(&[]);
+    crowd(&mut game);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    game.give(&list);
+    for _ in 0..40 {
+        wound(&mut game);
+        game.run(1);
+        if game.staff.standing(Line::Raise).withdrawn == 1 {
+            break;
+        }
+    }
+    let works = vec![game.works()[0].id];
+    game.order(Order::TakeWorks { works });
+    for _ in 0..4 {
+        wound(&mut game);
+        game.run(1);
+    }
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+    assert_eq!(game.works()[0].job.sites().0, p(0));
+}
+
+/// 생산품이 모자랄 뿐이면 거두지 않는다. 어디서 만들어도 같다.
+#[test]
+fn a_division_that_only_waits_for_products_is_not_taken_back() {
+    let (mut game, _) = far_corps(&[0, 1, 2, 3, 4, 5, 6, 7]);
+    for rail in &mut game.state.rails {
+        rail.level = 5;
+    }
+    crowd(&mut game);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    for hub in [0, 8] {
+        game.state.provinces[hub].stock = 300 * PRODUCT;
+    }
+    game.look();
+    game.give(&list);
+    for _ in 0..80 {
+        for d in &mut game.state.divisions {
+            d.strength = if d.id.0 >= 100 { 100 } else { d.strength };
+        }
+        for hub in [0, 8] {
+            let stock = &mut game.state.provinces[hub].stock;
+            *stock = (*stock).min(100 * PRODUCT);
+        }
+        game.run(1);
+    }
+    let taken_back = |o: &(u64, Basic)| matches!(o.1, Basic::CancelWorks { .. });
+    assert!(!game.log.iter().any(taken_back));
+    assert!(game.works().iter().all(|w| w.received == 0) && !game.works().is_empty());
 }
 
 /// 하루 내내 받지 못한 일은 줄의 자리를 비켜 준다.

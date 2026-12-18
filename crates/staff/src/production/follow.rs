@@ -76,7 +76,8 @@ impl Production {
         }
         let before = core::mem::take(&mut self.theirs);
         for their in &before {
-            if find_work(view, their.id).is_none() && gone.cancelled(their.task, their.progress) {
+            let cancelled = || !their.withdrawn && gone.cancelled(their.task, their.progress);
+            if find_work(view, their.id).is_none() && cancelled() {
                 given_up.extend(match their.from {
                     Some(line) => Vec::from([GivenUp::of(their.task, line)]),
                     None => self.would_replace(map, view, their.task),
@@ -92,6 +93,7 @@ impl Production {
                     task,
                     progress: progress(&work.job),
                     from: known.and_then(|t| t.from).or(just.map(|t| t.1)),
+                    withdrawn: known.is_some_and(|t| t.withdrawn),
                 });
             }
         }
@@ -152,7 +154,7 @@ impl Production {
                     task: asked.task,
                     progress: 0,
                     fed: view.tick,
-                    ahead: false,
+                    ahead: None,
                     withdrawn: None,
                 });
             }
@@ -195,6 +197,7 @@ impl Production {
                     task: own.task,
                     progress: own.progress,
                     from: Some(own.line),
+                    withdrawn: own.withdrawn.is_some(),
                 });
                 self.release(id, tick, out);
             }

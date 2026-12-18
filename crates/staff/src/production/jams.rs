@@ -7,15 +7,15 @@
 //! 무엇이 막혔고 푸는 데 얼마가 드는지는 [`Traffic`]만 안다. 이슈 #43의 2단계에서 나르는 방식이 바뀌면 그것을
 //! 갈아 끼운다.
 
-use alloc::collections::{BTreeSet, BinaryHeap};
+use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{Job, ProvinceId};
-use view::View;
+use sim::{Job, ProvinceId, Shortage};
+use view::{OwnDetails, View};
 
-use super::books::Pool;
+use super::books::{Pool, root};
 use super::choose::{Judgement, Outcome, Raised, Try};
 use super::follow::find_rail;
 use super::{FULL_FOR, FullRail, GivenUp, Line, Production, RefusedRelief, Standing, Task};
@@ -100,11 +100,13 @@ impl<'a> Traffic<'a> {
         }))
     }
 
-    /// 여기에 더 가져다 놓으면 `hub`로도 저절로 가는 칸.
-    fn leads_to(&self, hub: ProvinceId) -> Vec<bool> {
+    /// 여기에 더 가져다 놓으면 `hubs` 가운데 하나로 저절로 가는 칸.
+    fn leads_to(&self, hubs: &[ProvinceId]) -> Vec<bool> {
         let mut found = vec![false; self.view.provinces.len()];
-        found[hub.index()] = true;
-        let mut queue = vec![hub];
+        for hub in hubs {
+            found[hub.index()] = true;
+        }
+        let mut queue = hubs.to_vec();
         while let Some(p) = queue.pop() {
             for road in self.map.roads(p) {
                 let free = matches!(self.step(road.to, p), Some(Step::Free | Step::Coming));
@@ -371,15 +373,66 @@ impl Production {
                 .any(|r| r.edges.contains(&key) || r.jams.contains(&key))
     }
 
-    /// 플레이어가 허브 잇기에서 잇지 않기로 한 허브의 칸. 지름길이 지나가면 이어져 버린다.
+    /// 플레이어가 허브 잇기에서 잇지 않기로 한 허브와, 거기에 철도로 이어진 칸. 지름길이 닿으면 이어져 버린다.
     fn kept_apart(&self, j: &Judgement<'_>, pool: Pool) -> Vec<bool> {
-        let mut apart = vec![false; j.view.provinces.len()];
+        let size = j.view.provinces.len();
         let sides = self.refused.iter().flat_map(|r| [&r.sides.0, &r.sides.1]);
-        for &hub in sides.flatten() {
-            let other = j.books.pool(hub).is_some_and(|of| of != pool);
-            apart[hub.index()] |= other && j.view.provinces[hub.index()].hub > 0;
+        let mut hubs = sides.flatten().copied().collect::<Vec<ProvinceId>>();
+        hubs.retain(|&p| {
+            let other = j.books.pool(p).is_some_and(|of| of != pool);
+            other && j.view.provinces[p.index()].hub > 0
+        });
+        if hubs.is_empty() {
+            return vec![false; size];
         }
-        apart
+        let mut net = self.network(j.view, false);
+        let apart: BTreeSet<usize> = hubs.iter().map(|p| root(&mut net, p.index())).collect();
+        (0..size)
+            .map(|p| apart.contains(&root(&mut net, p)))
+            .collect()
+    }
+
+    /// 위의 줄의 일이나 쉬는 사단이 철도에 막혀 있으면, 그리로 더 나르는 일을 그 줄보다 먼저 받게 한다. 그
+    /// 철도로 오는 것을 위의 줄이 다 가져가면 철도는 넓어지지 않고, 그러면 위의 줄도 풀리지 않는다.
+    ///
+    /// 다른 곳으로 가는 철도의 일은 앞세우지 않는다. 한 번 앞세운 것은 끝날 때까지 둔다: 받기 시작했다고
+    /// 되돌리면 차례가 오간다.
+    pub(super) fn put_ahead(&mut self, map: &Map, view: &View) {
+        if !self.own.iter().any(|o| o.line == Line::Rails) {
+            return;
+        }
+        let zone = |p: ProvinceId| view.provinces[p.index()].own.and_then(|own| own.zone);
+        let mut held_up: BTreeMap<Line, Vec<ProvinceId>> = BTreeMap::new();
+        for work in &view.faction.works {
+            if !work.paused && work.shortage == Some(Shortage::Rail) {
+                let hub = zone(work.job.sites().0);
+                let line = self.line_of(work.id);
+                held_up.entry(line).or_default().extend(hub);
+            }
+        }
+        for division in &view.divisions {
+            let blocked = |own: &OwnDetails| own.shortage == Some(Shortage::Rail);
+            let resting = !view.provinces[division.province.index()].in_battle;
+            if resting && division.own.as_ref().is_some_and(blocked) {
+                let hub = zone(division.province);
+                held_up.entry(Line::Resting).or_default().extend(hub);
+            }
+        }
+        let traffic = Traffic::new(map, view, &self.full, BTreeSet::new());
+        // 위의 줄부터. 한 일이 여럿을 풀면 가장 위의 줄 앞에 선다.
+        let lines = self.list.lines.iter().map(|l| l.0);
+        for line in lines.take_while(|&l| l != Line::Rails) {
+            let Some(hubs) = held_up.get(&line) else {
+                continue;
+            };
+            let leads = traffic.leads_to(hubs);
+            for own in self.own.iter_mut().filter(|o| o.ahead.is_none()) {
+                let end = self.relieving.iter().find(|r| Some(r.0) == edge(&own.task));
+                if own.line == Line::Rails && end.is_some_and(|r| leads[r.1.index()]) {
+                    own.ahead = Some(line);
+                }
+            }
+        }
     }
 
     /// 플레이어가 막힌 철도를 푸는 길의 변을 취소했다. 돌아가는 길을 또 내지 않도록, 그 길이 더 나르려던
@@ -393,7 +446,7 @@ impl Production {
             return true;
         }
         let traffic = Traffic::new(map, view, &self.full, BTreeSet::new());
-        let around = traffic.leads_to(end);
+        let around = traffic.leads_to(&[end]);
         let jams = traffic.jammed_into(around.clone());
         let all = (0..view.provinces.len()).map(ProvinceId::from_index);
         let as_short = fill(map, view, end) + UNEVEN;

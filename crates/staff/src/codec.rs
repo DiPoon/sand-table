@@ -675,7 +675,10 @@ fn write_production(e: &mut Encoder, production: &Production) {
         write_job(e, task);
         e.i64(*progress);
         e.u64(*fed);
-        e.bool(*ahead);
+        e.bool(ahead.is_some());
+        if let Some(line) = *ahead {
+            write_line_of(e, line);
+        }
         write_tick(e, *withdrawn);
     });
     write_all(e, avoided, |e, Avoided { line, hub, since }| {
@@ -689,10 +692,12 @@ fn write_production(e: &mut Encoder, production: &Production) {
             task,
             progress,
             from,
+            withdrawn,
         } = work;
         e.u32(id.0);
         write_job(e, task);
         e.i64(*progress);
+        e.bool(*withdrawn);
         e.bool(from.is_some());
         if let Some(line) = *from {
             write_line_of(e, line);
@@ -836,7 +841,10 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 task: read_job(d, map)?,
                 progress: d.i64()?,
                 fed: d.u64()?,
-                ahead: d.bool()?,
+                ahead: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
                 withdrawn: read_tick(d)?,
             })
         })?,
@@ -847,11 +855,12 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 since: d.u64()?,
             })
         })?,
-        theirs: read_all(d, 19, |d| {
+        theirs: read_all(d, 20, |d| {
             Ok(TheirWork {
                 id: WorkId(d.u32()?),
                 task: read_job(d, map)?,
                 progress: d.i64()?,
+                withdrawn: d.bool()?,
                 from: match d.bool()? {
                     true => Some(read_line_of(d)?),
                     false => None,

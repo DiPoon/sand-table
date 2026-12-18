@@ -769,7 +769,7 @@ export type ProductionStanding = Message<"sandtable.v1.ProductionStanding"> & {
   withdrawn: number;
 
   /**
-   * works of RAILS get their share before the lines above, which wait for those railways
+   * works of RAILS get their share before a line above, which waits for those railways
    *
    * @generated from field: bool ahead = 8;
    */
