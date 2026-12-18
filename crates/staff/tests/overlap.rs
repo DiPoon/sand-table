@@ -223,6 +223,51 @@ fn the_corps_with_more_room_leaves_the_narrow_front_to_the_other() {
     assert_eq!((crowds.len(), spread(&crowds)), (6, (1, 1)), "{crowds:?}");
 }
 
+/// 먼저 선 사단들이 줄줄이 한 칸씩 비켜야 모두 설 수 있다. 겹친 사단을 빈 칸으로 바로 옮기는 것으로는
+/// 풀리지 않는다.
+#[test]
+fn those_who_stand_make_way_one_after_another() {
+    // 우리 칸 셋이 바다 사이로 나와 있고, 그 사이마다 적의 땅이 한 칸씩 있다. 위의 둘(9, 21)은 b의 전선,
+    // 아래의 둘(21, 33)은 c의 전선, 맨 아래(33)는 d의 전선이기도 하다.
+    const TOP: usize = 9;
+    const MIDDLE: usize = 21;
+    const BOTTOM: usize = 33;
+    let mut world = grid(6, 7, 4, 0);
+    let mut sea = world.terrains[0].clone();
+    sea.passable = false;
+    world.terrains.push(sea);
+    for (cell, control) in world.initial_control.iter_mut().enumerate() {
+        let owner = match (cell, cell % 6) {
+            (15, _) => Some(1),
+            (27, _) => Some(2),
+            (39, _) => Some(3),
+            (8 | TOP | 20 | MIDDLE | 32 | BOTTOM, _) | (_, 0 | 1) => Some(0),
+            _ => None,
+        };
+        *control = owner.map(FactionId::from_index);
+        if owner.is_none() {
+            let province = &mut world.provinces[cell];
+            province.terrain = sim::TerrainId(1);
+            (province.hub, province.factory) = (0, 0);
+        }
+    }
+    let [a, b, c] = ["A", "B", "C"].map(|name| add_army(&mut world, 0, name));
+    for army in [a, b, c] {
+        add_division(&mut world, 0, 0, Some(army));
+    }
+    let mut game = Game::new(world, FactionId::from_index(0));
+    game.hold(a, p(27));
+    game.hold(b, p(15));
+    let of = |game: &Game| game.posts().into_values().collect::<Vec<_>>();
+    assert_eq!(of(&game), [BOTTOM, MIDDLE].map(p));
+    // 셋째는 맨 아래에만 설 수 있다. 다음에 통제권이 바뀔 때(전선과 먼 구석이어도) 셋을 함께 정하고,
+    // 첫째가 가운데로, 둘째가 맨 위로 비킨다.
+    game.hold(c, p(39));
+    game.state.provinces[36].controller = Some(FactionId::from_index(1));
+    game.step(Vec::new());
+    assert_eq!(of(&game), [MIDDLE, TOP, BOTTOM].map(p));
+}
+
 /// 장면 4. 다른 군단의 사단이 죽거나, 걷거나, 새로 와도 자리를 옮기지 않는다.
 #[test]
 fn the_losses_and_marches_of_another_corps_move_nobody() {
