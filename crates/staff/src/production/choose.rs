@@ -47,6 +47,8 @@ struct Judgement<'a> {
     guarded: bool,
     /// 무리마다, 재고가 아직 목표에 차지 않았는가.
     short: Vec<bool>,
+    /// 무리마다, 목표를 넘어 더 쌓을 수 있는 재고.
+    above: Vec<i64>,
     /// 무리마다, 지금 줄의 일이 이미 벌여져 있는가.
     busy: Vec<bool>,
     /// 둘레의 일이 철도나 분배 능력에 막혀 있는 허브.
@@ -87,6 +89,7 @@ impl Production {
             dry: vec![false; pools],
             guarded: false,
             short: vec![false; pools],
+            above: vec![0; pools],
             busy: vec![false; pools],
             jammed: works
                 .iter()
@@ -196,8 +199,7 @@ impl Production {
                 None | Some(Stage::Resuming(_) | Stage::Freed) => true,
                 Some(Stage::Pausing(_)) => false,
                 Some(Stage::Paused) => {
-                    let enough = pool.is_none_or(|p| judgement.left[p] >= cost);
-                    let go = !short && (enough || !judgement.guarded);
+                    let go = !judgement.guarded || pool.is_none_or(|p| judgement.spares(p, cost));
                     if go {
                         resume.push(id);
                     }
@@ -227,6 +229,34 @@ impl Production {
             }
         }
         any
+    }
+
+    /// 재고를 채우는 줄의 아래에서 돌고 있는 일의 재고가 목표 아래로 내려갔는가. 그러면 때를 기다리지
+    /// 않고 바로 따져 멈춘다.
+    pub(super) fn overdrawn(&self, map: &Map, view: &View) -> bool {
+        let lines = self.list.lines.iter();
+        let mut below = lines
+            .skip_while(|&&l| l != (Line::Stock, true))
+            .map(|l| l.0)
+            .peekable();
+        if below.peek().is_none() {
+            return false;
+        }
+        let below: Vec<Line> = below.collect();
+        let loose = |w: &&Work| {
+            !w.paused
+                && below.contains(&self.line_of(w.id))
+                && !self.held.iter().any(|h| h.id == w.id)
+        };
+        let mut running = view.faction.works.iter().filter(loose).peekable();
+        if running.peek().is_none() {
+            return false;
+        }
+        let books = Books::of(map, view);
+        running.any(|w| {
+            let pool = books.pool_of(&w.job);
+            pool.is_some_and(|p| books.stock[p] < books.storage[p] * self.list.stock / 1000)
+        })
     }
 
     fn gave_up(&self, what: GivenUp) -> bool {
@@ -459,6 +489,7 @@ impl Judgement<'_> {
         for pool in 0..self.books.pools() {
             let goal = self.books.storage[pool] * permille / 1000;
             self.short[pool] = self.books.stock[pool] < goal;
+            self.above[pool] = self.books.storage[pool] - goal;
             self.left[pool] -= goal;
             // 생산품이 모이지 않는 무리는 차지 않는다. 그것을 기다리지 않는다.
             if self.books.income[pool] > 0 {
@@ -506,6 +537,17 @@ impl Judgement<'_> {
         !self.dry[pool] && !(self.guarded && self.short[pool])
     }
 
+    /// 재고를 채우는 줄의 아래에서, 목표를 넘은 재고로 이 값의 일을 하는가.
+    ///
+    /// 값을 다 대면 한다. 작은 무리에서는 가득 차도 목표를 넘은 것이 값에 못 미칠 수 있다. 그래서 줄마다
+    /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가, 다시 그만큼
+    /// 차면 잇는다([`Production::overdrawn`]).
+    fn spares(&self, pool: Pool, cost: i64) -> bool {
+        let left = self.left[pool];
+        let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
+        !self.short[pool] && (left >= cost || first)
+    }
+
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
     /// 모아도 닿지 않고, 막힌 철도는 아래의 줄이 넓힌다.
     fn save_up(&mut self, pool: Pool) {
@@ -515,13 +557,13 @@ impl Judgement<'_> {
     /// 남은 재고와, 일을 하는 동안 들어올 것이 값을 다 대는가. 그래야 벌인 일들이 서로 굶지 않는다.
     ///
     /// 들어오는 것이 적은 무리에서는 그 줄에 벌인 일이 하나도 없으면 하나를 먼저 시킨다: 들어오는
-    /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래에서는 목표를 넘은 재고만 쓴다.
+    /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래는 [`Self::spares`]가 정한다.
     fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         if self.dry[pool] {
             return false;
         }
         if self.guarded {
-            return self.left[pool] >= cost;
+            return self.spares(pool, cost);
         }
         let income = self.books.income[pool];
         let funds = self.left[pool] + income * ticks;

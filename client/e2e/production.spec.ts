@@ -9,7 +9,7 @@ import { ClientMessageSchema, WorkKind } from "../src/gen/sandtable/v1/sandtable
 import { ProductionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { applied, clickCell, join, pause, redrawn, resume } from "./army-match";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8108", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8109", viewport: { width: 1280, height: 800 } });
 
 /** The line numbers what the staff gives from here (line.ts); what the player sends is numbered from 1. */
 const LINE_SEQ = 2 ** 31;
@@ -132,6 +132,23 @@ test("Italy lives off the production list", async ({ page }) => {
     await line(page, "raise").getByLabel("군단마다").selectOption("끝없이");
   });
 
+  await test.step("8: a work of the list put first stays before every line, as the player's own", async () => {
+    const fold = line(page, "raise").locator(".line-works");
+    await fold.click();
+    await line(page, "raise").locator(".job .first").first().click();
+    await expect(page.locator(".claim.pinned .claim-name")).toHaveText("따로 앞세운 일");
+    await ticks(page, 20);
+    expect(await page.evaluate(() => {
+      const { order, production } = window.sandtable.store;
+      return order[0].id > 0 && !production.works.has(order[0].id);
+    })).toBe(true);
+    await page.locator(".claim.pinned .unpin").click();
+    await expect(page.locator(".claim.pinned")).toHaveCount(0);
+    await expect(line(page, "manual").locator(".job")).toHaveCount(1);
+    await fold.click();
+    sent.hand.length = 0;
+  });
+
   await test.step("9: what the player cancels is not ordered again, and the line says so", async () => {
     const raise = line(page, "raise");
     await raise.locator(".line-works").click();
@@ -162,9 +179,19 @@ test("Italy lives off the production list", async ({ page }) => {
     await line(page, "front").locator(".switch").click();
     await expect(status(page, "front")).toContainText("전선을 실행 중인 군단이 없음");
   });
+});
 
-  await test.step("10: 500 ticks with nothing ordered by hand but the fronts", async () => {
-    await pause(page);
+test.describe("500 ticks of Italy", () => {
+  test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8110" });
+
+  test("10: with nothing ordered by hand but the fronts", async ({ page }) => {
+    test.setTimeout(180_000);
+    const sent = listen(page);
+    await join(page, "alice", "italy");
+    await page.locator(".lobby button.primary").click();
+    await expect(page.locator(".lobby")).toBeHidden();
+    if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
+    await page.locator(".speed", { hasText: "5" }).click();
     const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
     // Each corps holds the border nearest to it.
     for (const [i, id] of corps.entries()) {
@@ -187,8 +214,9 @@ test("Italy lives off the production list", async ({ page }) => {
       await page.locator(".attack").click();
     }
     await page.keyboard.press("Escape");
-    if (!(await line(page, "rails").locator(".switch").isChecked())) await line(page, "rails").locator(".switch").click();
-    await line(page, "raise").locator(".switch").click();
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    for (const key of ["front", "rails", "stock", "factories", "raise"]) await line(page, key).locator(".switch").click();
+    await line(page, "stock").getByLabel("얼마까지").selectOption("10%");
     const before = await holdings(page);
     const hand = sent.hand.length;
     const list = sent.list.length;

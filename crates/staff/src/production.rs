@@ -28,6 +28,9 @@ mod supply;
 
 /// 목록을 다시 따지는 간격(틱). 목록을 고치면 다음 뷰에서 바로 따진다.
 pub const JUDGE_EVERY: u64 = 6;
+/// 시킨 것이 이만큼(틱) 지나도 뷰에 나타나지 않으면 거부된 것으로 본다. 가장 빠른 배속에서 1초 남짓이다.
+/// 그보다 짧게 잡으면, 늦게 닿는 명령을 잊고 같은 것을 또 시킨다.
+pub(crate) const LATE: u64 = 24;
 /// 철도가 이만큼(틱) 내리 한도까지 차 있어야 막힌 것으로 본다. 재고를 고르게 나누는 동안 잠깐 차는 것은
 /// 넓힐 까닭이 아니다.
 pub const FULL_FOR: u64 = 24;
@@ -197,35 +200,28 @@ pub(crate) enum Task {
 }
 
 impl Task {
+    /// 서버의 일을 목록의 말로. 목록이 시키지 않는 것(허브, 독립 사단)이면 없다.
+    fn of(job: &Job) -> Option<Self> {
+        match *job {
+            Job::Factory { at, level } => Some(Self::Factory { at, level }),
+            Job::Rail { a, b, level } => Some(Self::Rail { a, b, level }),
+            Job::Raise {
+                at,
+                unit_type,
+                army: Some(corps),
+                ..
+            } => Some(Self::Raise {
+                at,
+                unit_type,
+                corps,
+            }),
+            Job::Hub { .. } | Job::Raise { army: None, .. } => None,
+        }
+    }
+
     /// 서버의 일과 같은 것인가. 목표 레벨까지 같아야 한다: 플레이어가 목표를 올리면 다른 일이다.
     fn is(&self, job: &Job) -> bool {
-        match (*self, job) {
-            (Self::Factory { at, level }, Job::Factory { at: p, level: l }) => {
-                (at, level) == (*p, *l)
-            }
-            (
-                Self::Rail { a, b, level },
-                Job::Rail {
-                    a: p,
-                    b: q,
-                    level: l,
-                },
-            ) => (a, b, level) == (*p, *q, *l),
-            (
-                Self::Raise {
-                    at,
-                    unit_type,
-                    corps,
-                },
-                Job::Raise {
-                    at: p,
-                    unit_type: u,
-                    army,
-                    ..
-                },
-            ) => (at, unit_type, Some(corps)) == (*p, *u, *army),
-            _ => false,
-        }
+        Self::of(job) == Some(*self)
     }
 }
 
@@ -234,7 +230,7 @@ impl Task {
 pub(crate) struct Asked {
     pub line: Line,
     pub task: Task,
-    /// 시킨 틱. [`JUDGE_EVERY`]틱이 지나도 보이지 않으면 거부된 것이다.
+    /// 시킨 틱. [`LATE`]틱이 지나도 보이지 않으면 거부된 것이다.
     pub tick: u64,
 }
 
@@ -248,6 +244,14 @@ pub struct AutoWork {
     pub(crate) task: Task,
     /// 마지막으로 본, 창설의 진행량. 없어진 일이 다 된 것인지 취소된 것인지 가린다.
     pub(crate) progress: i64,
+}
+
+/// 플레이어의 일. 직접 시켰거나, 목록의 일에 손댄 것이다. 취소하면 목록이 대신 시키지 않게 따라간다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TheirWork {
+    pub id: WorkId,
+    pub task: Task,
+    pub progress: i64,
 }
 
 /// 재고를 채우는 동안 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
@@ -279,6 +283,14 @@ pub(crate) enum GivenUp {
 }
 
 impl GivenUp {
+    fn of(task: Task, line: Line) -> Self {
+        match task {
+            Task::Factory { at, .. } => Self::Factory(at),
+            Task::Rail { a, b, .. } => Self::Rail(a, b),
+            Task::Raise { corps, .. } => Self::Corps(line, corps),
+        }
+    }
+
     fn line(self) -> Line {
         match self {
             Self::Factory(_) => Line::Factories,
@@ -312,6 +324,7 @@ pub(crate) struct Production {
     pub asked: Vec<Asked>,
     /// 번호 순이다.
     pub own: Vec<AutoWork>,
+    pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
     pub given_up: Vec<GivenUp>,
     /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
@@ -332,6 +345,7 @@ impl Production {
             last_work: WorkId(0),
             asked: Vec::new(),
             own: Vec::new(),
+            theirs: Vec::new(),
             held: Vec::new(),
             given_up: Vec::new(),
             released: Vec::new(),
@@ -369,10 +383,10 @@ impl Production {
         if !self.engaged {
             return;
         }
-        if self
+        let due = self
             .judged
-            .is_none_or(|tick| view.tick >= tick + JUDGE_EVERY)
-        {
+            .is_none_or(|tick| view.tick >= tick + JUDGE_EVERY);
+        if due || self.overdrawn(map, view) {
             self.judge(map, desk, view, out);
             self.judged = Some(view.tick);
         }

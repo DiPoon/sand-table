@@ -273,7 +273,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   });
 
   await test.step("the list says where the last products go, and dry stocks are told once", async () => {
-    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText("");
+    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText("시킨 일 없음");
     const hub = await pick(a, "hub");
     await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
     for (let i = 0; i < 2; i++) {

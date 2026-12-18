@@ -144,7 +144,10 @@ export class Works {
   /** What the player put before the lines, from the top. */
   pinned(): Claimant[] {
     const { works } = this.#store.production;
-    return this.order().filter((c) => c.kind > ClaimantKind.FACTORIES && !(c.kind === ClaimantKind.WORK && works.has(c.id)));
+    const order = this.order();
+    // A work after the classes got its place from a list this browser knows nothing of.
+    const classes = order.findIndex((c) => c.kind <= ClaimantKind.FACTORIES);
+    return order.filter((c, i) => c.kind > ClaimantKind.FACTORIES && (c.kind !== ClaimantKind.WORK || (i < classes && !works.has(c.id))));
   }
 
   accepted(seq: number, applyTick: number) {

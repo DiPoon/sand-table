@@ -23,7 +23,7 @@ use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::production::{
     Asked, AutoWork, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress, Stage,
-    Standing, Task as Job,
+    Standing, Task as Job, TheirWork,
 };
 
 /// 맨 앞의 네 글자.
@@ -629,6 +629,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         last_work,
         asked,
         own,
+        theirs,
         held,
         given_up,
         released,
@@ -660,6 +661,11 @@ fn write_production(e: &mut Encoder, production: &Production) {
         } = work;
         e.u32(id.0);
         write_line_of(e, *line);
+        write_job(e, task);
+        e.i64(*progress);
+    });
+    write_all(e, theirs, |e, TheirWork { id, task, progress }| {
+        e.u32(id.0);
         write_job(e, task);
         e.i64(*progress);
     });
@@ -754,6 +760,13 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             Ok(AutoWork {
                 id: WorkId(d.u32()?),
                 line: read_line_of(d)?,
+                task: read_job(d, map)?,
+                progress: d.i64()?,
+            })
+        })?,
+        theirs: read_all(d, 18, |d| {
+            Ok(TheirWork {
+                id: WorkId(d.u32()?),
                 task: read_job(d, map)?,
                 progress: d.i64()?,
             })

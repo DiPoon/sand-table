@@ -171,6 +171,13 @@ describe("the production list", () => {
     expect(store.building.byList(store.works[0])).toBe(false);
   });
 
+  it("takes a place after the classes for one of a list it does not know, not for the player's", () => {
+    const store = makeStore([], [{}, { province: 2 }]);
+    store.order = [{ kind: ClaimantKind.WORK, id: 2 }, ...AUTOMATIC, { kind: ClaimantKind.WORK, id: 1 }];
+    expect(store.building.pinned()).toEqual([{ kind: ClaimantKind.WORK, id: 2 }]);
+    expect(ids(store).get(Line.MANUAL)).toEqual([1]);
+  });
+
   it("shows a change at once, and takes it back when it is refused", () => {
     const store = makeStore();
     const { building } = store;

@@ -5,6 +5,8 @@
 
 import { fromBinary } from "@bufbuild/protobuf";
 import {
+  ClientMessageSchema,
+  type Command,
   type CommandResult,
   CommandStatus,
   ErrorCode,
@@ -101,6 +103,14 @@ const EXPECTED = new Set([
 // Fatal errors after which joining again with the same Hello makes sense.
 const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
 
+/** The provinces and edges a command builds on. */
+function sites(cmd: Command["cmd"]): string[] {
+  if (cmd.case === "build") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
+  if (cmd.case !== "buildRail") return [];
+  const { route } = cmd.value;
+  return route.slice(1).map((b, i) => `rail:${Math.min(route[i], b)}:${Math.max(route[i], b)}`);
+}
+
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
 
@@ -170,7 +180,10 @@ export class Line implements LinePort {
   }
 
   send(message: Uint8Array<ArrayBuffer>, seq?: number) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(message);
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      if (seq) this.heed(message);
+      this.ws.send(message);
+    }
     else if (seq) this.tell({ kind: "unsent", seq });
   }
 
@@ -190,6 +203,15 @@ export class Line implements LinePort {
       const plan = this.take(answer, key, posts && !refused ? seq : undefined);
       this.tell({ kind: "ordered", seq, refusal: refused ? (answer.refusal ?? 0) : undefined, posts, plan });
     });
+  }
+
+  /** What the player builds that the staff has not seen yet: the sites, each with the views to go until it has. */
+  private readonly byHand = new Map<string, number>();
+
+  /** Remembers what the player builds, so that the production list does not order it as well, and lower. */
+  private heed(message: Uint8Array) {
+    const { msg } = fromBinary(ClientMessageSchema, message);
+    if (msg.case === "command") for (const at of sites(msg.value.cmd)) this.byHand.set(at, 3);
   }
 
   /** Sends one command with the line's next number. Returns the number, or 0 if not sent. */
@@ -220,7 +242,8 @@ export class Line implements LinePort {
         if (cmd.case === "assignDivisions") {
           if (!this.command(cmd, posting)) this.held.push({ key, cmd });
         }
-        else if (cmd.case) {
+        // The server would take the goal of the list for that of the player, who was first.
+        else if (cmd.case && !sites(cmd).some((at) => this.byHand.has(at))) {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
           this.quiet.set(seq, -1);
@@ -341,6 +364,12 @@ export class Line implements LinePort {
       this.quiet.clear();
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
+    if (msg.case === "snapshot" || msg.case === "delta") {
+      for (const [at, views] of this.byHand) {
+        if (views > 1) this.byHand.set(at, views - 1);
+        else this.byHand.delete(at);
+      }
+    }
     if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
     if (msg.case === "delta") {
       if (Number(msg.value.tick) !== this.fed + 1) {

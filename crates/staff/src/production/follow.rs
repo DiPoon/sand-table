@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use sim::{Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
 use view::{RailView, View};
 
-use super::{AutoWork, FullRail, GivenUp, Held, JUDGE_EVERY, Production, Stage, Task};
+use super::{AutoWork, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
 use crate::map::Map;
 
 pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
@@ -32,20 +32,22 @@ impl Production {
     ) {
         self.meet(view);
         self.track_holds(view);
-        let mut touched = Vec::new();
-        let (held, given_up) = (&self.held, &mut self.given_up);
+        let gone = Gone {
+            map,
+            faction,
+            view,
+            elapsed,
+        };
+        let (mut touched, mut given_up) = (Vec::new(), Vec::new());
+        let held = &self.held;
         self.own.retain_mut(|own| {
             let Some(work) = find_work(view, own.id) else {
-                if let Some(what) = cancelled(map, faction, view, own, elapsed)
-                    && !given_up.contains(&what)
-                {
-                    given_up.push(what);
+                if gone.cancelled(own.task, own.progress) {
+                    given_up.push(GivenUp::of(own.task, own.line));
                 }
                 return false;
             };
-            if let Job::Raise { progress, .. } = work.job {
-                own.progress = progress;
-            }
+            own.progress = progress(&work.job);
             let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
             let by_hand = !own.task.is(&work.job)
                 || (work.paused && hold.is_none())
@@ -58,10 +60,47 @@ impl Production {
         for id in touched {
             self.release(id, view.tick, out);
         }
+        for their in core::mem::take(&mut self.theirs) {
+            if find_work(view, their.id).is_none() && gone.cancelled(their.task, their.progress) {
+                given_up.extend(self.would_replace(map, their.task));
+            }
+        }
+        for work in &view.faction.works {
+            if let Some(task) = Task::of(&work.job).filter(|_| self.auto(work.id).is_none()) {
+                self.theirs.push(TheirWork {
+                    id: work.id,
+                    task,
+                    progress: progress(&work.job),
+                });
+            }
+        }
+        for what in given_up {
+            if !self.given_up.contains(&what) {
+                self.given_up.push(what);
+            }
+        }
         // 거두라고 시킨 자리가 없어졌거나, 거부된 것이다.
         let placed = |id| view.faction.order.contains(&Claimant::Work(id));
         self.released
-            .retain(|&(id, tick)| placed(id) && view.tick < tick + JUDGE_EVERY);
+            .retain(|&(id, tick)| placed(id) && view.tick < tick + LATE);
+    }
+
+    /// 플레이어가 취소한 제 일을, 켜 둔 줄이 똑같이 시킬 수 있으면 그 줄이 건너뛸 것.
+    fn would_replace(&self, map: &Map, task: Task) -> Vec<GivenUp> {
+        let lines: &[Line] = match task {
+            Task::Factory { .. } => &[Line::Factories],
+            Task::Rail { .. } => &[Line::Rails],
+            Task::Raise { .. } => &[Line::Front, Line::Raise],
+        };
+        let same = |line: &&Line| match task {
+            Task::Raise { unit_type, .. } if **line == Line::Front => unit_type == map.garrison(),
+            Task::Raise { unit_type, .. } => unit_type == self.list.raise,
+            _ => true,
+        };
+        let on = lines.iter().filter(|&&line| self.list.on(line));
+        on.filter(same)
+            .map(|&line| GivenUp::of(task, line))
+            .collect()
     }
 
     /// 새로 생긴 일에서 시킨 것을 찾는다.
@@ -80,12 +119,12 @@ impl Production {
         }
         let newest = view.faction.works.last().map(|w| w.id);
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
-        self.asked.retain(|a| view.tick < a.tick + JUDGE_EVERY);
+        self.asked.retain(|a| view.tick < a.tick + LATE);
     }
 
     /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.
     fn track_holds(&mut self, view: &View) {
-        let late = |tick: u64| view.tick >= tick + JUDGE_EVERY;
+        let late = |tick: u64| view.tick >= tick + LATE;
         self.held.retain_mut(|held| {
             let Some(work) = find_work(view, held.id) else {
                 return false;
@@ -109,7 +148,13 @@ impl Production {
         let tick = self.seen.unwrap_or(0);
         for &id in works {
             if let Some(index) = self.auto(id) {
-                self.own.remove(index);
+                // 다음 뷰가 오기 전에 취소해도 알아보게 바로 옮겨 적는다.
+                let own = self.own.remove(index);
+                self.theirs.push(TheirWork {
+                    id,
+                    task: own.task,
+                    progress: own.progress,
+                });
                 self.release(id, tick, out);
             }
             if let Some(held) = self.held.iter_mut().find(|h| h.id == id) {
@@ -123,7 +168,7 @@ impl Production {
     }
 
     /// 줄이 준 자리를 거둬, 직접 시킨 일의 자리에서 받게 한다.
-    fn release(&mut self, id: WorkId, tick: u64, out: &mut Vec<Order>) {
+    pub(super) fn release(&mut self, id: WorkId, tick: u64, out: &mut Vec<Order>) {
         self.released.push((id, tick));
         out.push(Order::ResetPriority {
             who: Some(Claimant::Work(id)),
@@ -158,36 +203,40 @@ impl Production {
     }
 }
 
-/// 뷰에서 없어진 일이 플레이어가 취소한 것이면, 다시 시키지 않을 것. 다 됐거나 땅을 잃은 것이면 없다.
-fn cancelled(
-    map: &Map,
+fn progress(job: &Job) -> i64 {
+    match *job {
+        Job::Raise { progress, .. } => progress,
+        _ => 0,
+    }
+}
+
+/// 뷰에서 없어진 일이 왜 없어졌는지 가리는 데 보는 것.
+struct Gone<'a> {
+    map: &'a Map,
     faction: FactionId,
-    view: &View,
-    own: &AutoWork,
+    view: &'a View,
     elapsed: u64,
-) -> Option<GivenUp> {
-    let province = |p: ProvinceId| &view.provinces[p.index()];
-    let ours = |p| province(p).controller == Some(faction);
-    match own.task {
-        Task::Factory { at, level } => {
-            (ours(at) && province(at).factory < level).then_some(GivenUp::Factory(at))
-        }
-        Task::Rail { a, b, level } => {
-            let now = find_rail(view, a, b).map_or(0, |r| r.level);
-            (ours(a) && ours(b) && now < level).then_some(GivenUp::Rail(a, b))
-        }
-        Task::Raise {
-            at,
-            unit_type,
-            corps,
-        } => {
-            // 그사이에 다 받을 수 있었으면 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든 간다.
-            let unit = map.unit_type(unit_type);
-            let most = unit
-                .raise_pace
-                .saturating_mul(i64::try_from(elapsed).unwrap_or(i64::MAX));
-            let left = unit.raise_cost - own.progress;
-            (ours(at) && left > most).then_some(GivenUp::Corps(own.line, corps))
+}
+
+impl Gone<'_> {
+    /// 플레이어가 취소한 것인가. 다 됐거나 땅을 잃은 것이면 아니다. `progress`는 마지막으로 본 창설의
+    /// 진행량이다.
+    fn cancelled(&self, task: Task, progress: i64) -> bool {
+        let province = |p: ProvinceId| &self.view.provinces[p.index()];
+        let ours = |p| province(p).controller == Some(self.faction);
+        match task {
+            Task::Factory { at, level } => ours(at) && province(at).factory < level,
+            Task::Rail { a, b, level } => {
+                let now = find_rail(self.view, a, b).map_or(0, |r| r.level);
+                ours(a) && ours(b) && now < level
+            }
+            Task::Raise { at, unit_type, .. } => {
+                // 그사이에 다 받을 수 있었으면 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든 간다.
+                let unit = self.map.unit_type(unit_type);
+                let ticks = i64::try_from(self.elapsed).unwrap_or(i64::MAX);
+                let most = unit.raise_pace.saturating_mul(ticks);
+                ours(at) && unit.raise_cost - progress > most
+            }
         }
     }
 }

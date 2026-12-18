@@ -572,6 +572,30 @@ fn the_stock_of_a_land_across_the_sea_is_counted_apart() {
     assert_ne!(sites[0], p(island));
 }
 
+/// 작은 지도에서는 가득 차도 목표를 넘은 재고가 사단 하나의 값에 못 미친다. 그래도 아래의 줄에 차례가
+/// 온다.
+#[test]
+fn a_full_hub_is_enough_for_the_lines_below_however_small_it_is() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    for (name, stock) in [("lifeline", 500), ("sample", 500), ("lifeline", 900)] {
+        let mut game = Match::new(data::load(&dir, name).unwrap());
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = stock;
+        game.give(&list);
+        let goal = game.storage() * stock / 1000;
+        let before = game.state.divisions.len();
+        let mut most = 0;
+        for _ in 0..2500 {
+            let held = game.stock();
+            game.step(Vec::new());
+            let spent: i64 = game.works().iter().map(|w| w.received).sum();
+            assert!(held >= goal || spent == 0, "{name}: {held} of {goal}");
+            most = most.max(game.state.divisions.len());
+        }
+        assert!(most > before, "{name} {stock}: {:?}", game.works());
+    }
+}
+
 // ---- 장면 6: 생산 시설 ----
 
 #[test]
@@ -765,6 +789,55 @@ fn what_the_player_cancelled_is_not_ordered_again_until_the_line_is_switched_on_
     assert!(!game.auto(Line::Front).is_empty());
 }
 
+/// 손댄 다음에 취소해도, 처음부터 직접 시킨 일을 취소해도 같다.
+#[test]
+fn a_work_touched_first_or_ordered_by_hand_is_not_ordered_again_either() {
+    let (world, army) = rich(1);
+    for touch in ["pause", "take", "by hand"] {
+        let mut game = Match::new(world.clone());
+        game.turn_on(&[Line::Front, Line::Factories]);
+        game.hold_front(army, 3);
+        if touch == "by hand" {
+            let raise = Basic::Raise {
+                at: p(1),
+                unit_type: UnitTypeId(0),
+                army: Some(army),
+                count: 3,
+            };
+            let build = Basic::Build {
+                facility: Build::Factory,
+                provinces: vec![p(1), p(9)],
+                level: 1,
+            };
+            game.step(vec![raise, build]);
+        }
+        game.run(JUDGE_EVERY + 2);
+        let picked = |w: &&Work| match w.job {
+            Job::Raise { .. } => true,
+            Job::Factory { at, .. } => at == p(1) || at == p(9),
+            _ => false,
+        };
+        let works: Vec<_> = game.works().iter().filter(picked).map(|w| w.id).collect();
+        assert_eq!(works.len(), 5, "{touch}: {:?}", game.works());
+        match touch {
+            "pause" => game.step(vec![Basic::PauseWorks {
+                works: works.clone(),
+                paused: true,
+            }]),
+            "take" => game.order(Order::TakeWorks {
+                works: works.clone(),
+            }),
+            _ => {}
+        }
+        game.step(vec![Basic::CancelWorks { works }]);
+        game.run(40);
+        let again: Vec<_> = game.works().iter().filter(picked).collect();
+        assert!(again.is_empty(), "{touch}: {again:?}");
+        assert_eq!(game.staff.given_up(Line::Front), 1, "{touch}");
+        assert_eq!(game.staff.given_up(Line::Factories), 2, "{touch}");
+    }
+}
+
 #[test]
 fn a_line_switched_off_orders_nothing_new_and_its_works_go_on() {
     let (world, army) = rich(1);
@@ -880,14 +953,48 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
     assert_eq!(straight, again);
 }
 
+/// 다른 브라우저로 들어오면 목록이 무엇을 시켰는지 모른다. 그 일들은 직접 시킨 일이 되고, 싸우는 사단의
+/// 회복보다 앞서지 않는다. 플레이어가 앞세운 것은 그대로다.
+#[test]
+fn a_staff_without_its_memory_takes_no_old_places_for_the_players() {
+    let (world, army) = rich(1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front, Line::Factories]);
+    game.hold_front(army, 3);
+    game.run(JUDGE_EVERY + 2);
+    let first = game.works()[0].id;
+    game.order(Order::TakeWorks { works: vec![first] });
+    game.run(1);
+    game.step(vec![Basic::Prioritize {
+        who: Claimant::Work(first),
+        before: Some(Claimant::Fighting),
+    }]);
+    game.run(2);
+    game.staff = Staff::new(Map::of(game.world()), us());
+    game.look();
+    game.turn_on(&[Line::Rails]);
+    game.run(4);
+    let order = &game.state.factions[0].order;
+    assert_eq!(order[0], Claimant::Work(first));
+    assert_eq!(order[1], Claimant::Fighting);
+    let placed = order.iter().filter(|c| matches!(c, Claimant::Work(_)));
+    assert_eq!(placed.count(), 1, "{order:?}");
+}
+
 /// 명령이 늦게 닿아도 같은 것을 두 번 시키지 않는다.
 #[test]
 fn orders_that_come_late_are_not_given_twice() {
+    for late in [3, 6, 10, 20] {
+        give_late(late);
+    }
+}
+
+fn give_late(ticks: usize) {
     let (world, army) = rich(1);
     let mut game = Match::new(world);
     game.turn_on(&[Line::Front]);
     game.hold_front(army, 3);
-    let mut late: Vec<Vec<Basic>> = vec![Vec::new(); 3];
+    let mut late: Vec<Vec<Basic>> = vec![Vec::new(); ticks];
     for _ in 0..60 {
         late.push(game.staff.commands());
         let orders = late.remove(0);
@@ -900,6 +1007,6 @@ fn orders_that_come_late_are_not_given_twice() {
         game.look();
     }
     let raised = |w: &&Work| matches!(w.job, Job::Raise { .. });
-    assert_eq!(game.works().iter().filter(raised).count(), 3);
-    assert_eq!(game.auto(Line::Front).len(), 3);
+    assert_eq!(game.works().iter().filter(raised).count(), 3, "{ticks}");
+    assert_eq!(game.auto(Line::Front).len(), 3, "{ticks}");
 }

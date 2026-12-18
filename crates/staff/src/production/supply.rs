@@ -20,12 +20,23 @@ const MOST_MOVES: usize = 100;
 
 impl Production {
     /// 서버의 차례를 목록의 차례로 고치는 명령을 낸다. 이미 맞으면 내지 않는다.
-    pub(super) fn line_up(&self, view: &View, out: &mut Vec<Order>) {
+    pub(super) fn line_up(&mut self, view: &View, out: &mut Vec<Order>) {
         let given = &view.faction.order;
         let mut now = match given.is_empty() {
             true => Claimant::AUTOMATIC.to_vec(),
             false => given.clone(),
         };
+        // 플레이어가 앞세운 일은 늘 부류들보다 앞이다. 그 뒤에 남은 모르는 자리는 이 참모의 기억이 없는
+        // 때의 목록이 준 것이다. 거두면 직접 시킨 일이 된다.
+        let classes = now.iter().position(|c| c.is_class()).unwrap_or(0);
+        for &claimant in &now[classes..] {
+            if let Claimant::Work(id) = claimant
+                && self.auto(id).is_none()
+                && !self.released.iter().any(|&(known, _)| known == id)
+            {
+                self.release(id, view.tick, out);
+            }
+        }
         // 자리를 거두라고 시킨 일은 이미 거둔 것으로 본다.
         let released = |c: &Claimant| {
             let mut released = self.released.iter();

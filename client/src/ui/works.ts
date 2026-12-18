@@ -115,7 +115,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   const taking = kind === ProductionKind.STOCK
     ? on && filling(store) > 0 && standing?.progress === ProductionProgress.WORKING && !row.unreached
     : row.received > 0;
-  const nothing = row.unreached ? S.line.unreached : S.line.waiting;
+  const nothing = row.unreached ? S.line.unreached : heldUp(store, row) || S.line.waiting;
   if (kind === ProductionKind.FIGHTING || kind === ProductionKind.RESTING) {
     if (taking) return { taking, text: S.line.taking };
     return row.wanting ? { taking, text: nothing } : { taking, short: S.line.met, text: "" };
@@ -132,7 +132,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   const met = progress === ProductionProgress.MET && !taking;
   // Works that stand there without getting anything wait for the lines above too.
   const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
-  if (!met) parts.push(taking ? S.line.taking : waits ? S.line.waiting : S.line.progress[progress]);
+  if (!met) parts.push(taking ? S.line.taking : waits ? nothing : S.line.progress[progress]);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
@@ -140,6 +140,14 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
   if (givenUp > 0) parts.push(S.line.givenUp(givenUp));
   return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
+}
+
+/** What keeps products from all the works of a line, if it is not that the lines above take them. */
+function heldUp(store: Store, row: Row): string {
+  const works = row.jobs.flatMap((j) => j.works).filter((w) => w.id > 0 && !w.paused);
+  const halted = works.some((w) => store.provinces[w.province]?.inBattle);
+  const why = works.map((w) => w.shortage).find((s) => s !== Shortage.UNSPECIFIED && s !== Shortage.STOCK);
+  return halted ? S.work.halted : why ? S.work.shortage[why] : "";
 }
 
 /** What the stocks grew by in the last tick. */

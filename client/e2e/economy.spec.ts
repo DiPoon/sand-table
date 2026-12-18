@@ -182,7 +182,10 @@ async function start(context: BrowserContext) {
   await a.locator(".lobby button.primary").click();
   for (const page of [a, b]) await expect(page.locator(".lobby")).toBeHidden();
   await setPaused(a, true, b);
-  for (const page of [a, b]) await economyMode(page);
+  for (const page of [a, b]) {
+    await economyMode(page);
+    await page.locator(".works .fold").click(); // the rear lies under the list
+  }
   await a.locator(".speed", { hasText: "5" }).click();
   return { a, b };
 }
