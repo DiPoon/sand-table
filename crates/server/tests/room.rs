@@ -794,46 +794,65 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     room.shutdown().unwrap();
 }
 
-/// 미리 써 둔 새 판을 방의 자리로 옮기면 그것이 든 디렉토리도 디스크에 내린다. 내리지 못하면 방을
-/// 열지 않는다. 읽을 권한이 없는 디렉토리에서는 이름은 바꿀 수 있지만 내릴 수 없다.
+/// 방의 디렉토리를 열거나 옮기면 그 이름이 든 디렉토리도 디스크에 내리고, 내리지 못하면 오류다.
+/// 읽을 권한이 없는 디렉토리에서는 이름은 바꿀 수 있지만 내릴 수 없다.
 #[cfg(unix)]
 #[test]
-fn a_moved_match_syncs_the_directory_it_is_in() {
+fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     use std::fs::{Permissions, set_permissions};
     use std::os::unix::fs::PermissionsExt;
 
+    let readable = |dir: &Path, yes: bool| {
+        let mode = if yes { 0o700 } else { 0o300 };
+        set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+        assert_eq!(std::fs::File::open(dir).is_ok(), yes, "root reads all");
+    };
+    let failed_at = |error: &persist::PersistError, dir: &Path| {
+        assert!(
+            matches!(error, persist::PersistError::Io { path, .. } if path == dir),
+            "{error}"
+        );
+    };
+
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("m");
-    let next = home.path().join("m.next");
-    timed_room(Some(dir.clone()), Some(3)).shutdown().unwrap();
-    let fresh = new_log(&dir, |_| {});
-    std::fs::remove_dir_all(&dir).unwrap();
-    std::fs::create_dir(&next).unwrap();
-    std::fs::write(next.join(LOG_FILE), fresh).unwrap();
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+
+    // 끝난 판을 옮긴 자리를 내리지 못했다. 새 로그는 이미 다 쓰여 있다.
+    let shelf = home.path().join("m.finished");
+    std::fs::create_dir(&shelf).unwrap();
+    readable(&shelf, false);
+    let error = room.rematch().unwrap_err();
+    readable(&shelf, true);
+    failed_at(&error, &shelf);
+    drop(room);
+    assert!(shelf.join("0001").join(LOG_FILE).exists() && !dir.exists());
+
+    // 다시 켜면 새 판이다.
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    room.shutdown().unwrap();
+
+    // 있는 판을 열 때에도 그 이름을 한 번 내린다.
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let mut world = data::load(&data, "sample").unwrap();
     world.time_limit = Some(3);
-    set_permissions(home.path(), Permissions::from_mode(0o300)).unwrap();
+    readable(home.path(), false);
     let opened = Room::open(RoomConfig {
         id: "m".into(),
         world,
         seed: 1,
-        dir: Some(dir.clone()),
+        dir: Some(dir),
         hash_interval: 2,
         snapshot_interval: 4,
         speeds: vec![Duration::from_secs(3600)],
     });
-    set_permissions(home.path(), Permissions::from_mode(0o700)).unwrap();
-    assert!(
-        matches!(
-            &opened,
-            Err(OpenError::Persist(persist::PersistError::Io { path, .. })) if path == home.path()
-        ),
-        "{:?}",
-        opened.err()
-    );
-    // 옮기는 일은 끝나 있다. 다시 켜면 그 판이다.
-    timed_room(Some(dir), Some(3)).shutdown().unwrap();
+    readable(home.path(), true);
+    match opened.err() {
+        Some(OpenError::Persist(error)) => failed_at(&error, home.path()),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// 방 `dir`의 헤더를 `change`로 고쳐 쓴, 레코드가 없는 새 로그의 바이트.

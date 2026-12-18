@@ -159,6 +159,9 @@ pub fn set_aside_snapshots_after(dir: &Path, tick: u64) -> Result<Vec<PathBuf>, 
         fs::rename(&path, &orphaned).map_err(|e| PersistError::io(&path, e))?;
         moved.push(orphaned);
     }
+    if !moved.is_empty() {
+        sync_dir(dir)?;
+    }
     Ok(moved)
 }
 

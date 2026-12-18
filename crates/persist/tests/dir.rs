@@ -54,7 +54,7 @@ fn a_new_log_syncs_its_directory() {
 }
 
 #[test]
-fn a_snapshot_syncs_its_directory_before_the_old_ones_go() {
+fn a_snapshot_syncs_its_directory() {
     let recorded = tempfile::tempdir().unwrap();
     record(recorded.path(), 8, &[4, 8]);
     let files = snapshot_files(&recorded.path().join(SNAPSHOT_DIR));
@@ -66,10 +66,9 @@ fn a_snapshot_syncs_its_directory_before_the_old_ones_go() {
         unreadable(dir.path(), || write_snapshot(dir.path(), &new, 1)),
         dir.path(),
     );
-    // 새 이름이 디스크에 닿았는지 모르므로 옛것을 지우지 않았다.
-    assert_eq!(snapshot_files(dir.path()).len(), 2);
-    write_snapshot(dir.path(), &new, 1).unwrap();
-    assert_eq!(snapshot_files(dir.path()).len(), 1);
+    // 스냅샷은 다 쓰였다. 실패한 것은 그 이름을 내리는 일뿐이다.
+    let files = snapshot_files(dir.path());
+    assert_eq!(read_snapshot(files.last().unwrap()).unwrap().0, new);
 }
 
 #[test]

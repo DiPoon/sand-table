@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use persist::{
     CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot, create_dir,
-    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, sync_parent, write_snapshot,
+    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, sync_dir, sync_parent,
+    write_snapshot,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -110,6 +111,10 @@ impl Storage {
             None => {}
         }
         create_dir(dir)?;
+        // 지난번에 이름을 만들거나 바꾸고 나서 그것을 내리기 전에 멈췄을 수 있다. 다시 열 때 한 번
+        // 내려 두면 그때의 이름도 남는다.
+        sync_parent(dir)?;
+        sync_dir(dir)?;
         let log_path = dir.join(LOG_FILE);
         let snapshot_dir = dir.join(SNAPSHOT_DIR);
         let mut notes = RecoveryNotes::default();
