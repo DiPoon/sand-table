@@ -88,14 +88,14 @@ impl Production {
                 });
             }
         }
-        // 허브 잇기의 변이면 그 길이 이으려던 허브들도 잇지 않는다.
-        for index in 0..given_up.len() {
-            if let GivenUp::Rail(Line::Connect, a, b) = given_up[index] {
-                let links = self.joining.iter().filter(|(edge, _)| *edge == (a, b));
-                given_up.extend(links.map(|&(_, (x, y))| GivenUp::Link(x, y)));
-            }
-        }
         for what in given_up {
+            // 허브 잇기의 변이면 그 길을 통째로 잇지 않는다.
+            if let GivenUp::Rail(Line::Connect, a, b) = what
+                && self.joining.iter().any(|(edge, _)| *edge == (a, b))
+            {
+                self.refuse(view, (a, b));
+                continue;
+            }
             if !self.given_up.contains(&what) {
                 self.given_up.push(what);
             }

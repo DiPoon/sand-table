@@ -22,8 +22,8 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::production::{
-    Asked, AutoWork, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress, Stage,
-    Standing, Task as Job, TheirWork,
+    Asked, AutoWork, FullRail, GivenUp, Held, Line, Production, ProductionList, Progress,
+    RefusedLink, Stage, Standing, Task as Job, TheirWork,
 };
 
 /// 맨 앞의 네 글자.
@@ -634,6 +634,8 @@ fn write_production(e: &mut Encoder, production: &Production) {
         held,
         given_up,
         joining,
+        refused,
+        steps,
         released,
         full,
         standings,
@@ -704,11 +706,6 @@ fn write_production(e: &mut Encoder, production: &Production) {
             e.u32(a.0);
             e.u32(b.0);
         }
-        GivenUp::Link(a, b) => {
-            e.u8(4);
-            e.u32(a.0);
-            e.u32(b.0);
-        }
         GivenUp::Corps(line, corps) => {
             e.u8(3);
             write_line_of(e, line);
@@ -720,6 +717,15 @@ fn write_production(e: &mut Encoder, production: &Production) {
             e.u32(p.0);
         }
     });
+    write_all(e, refused, |e, RefusedLink { sides, edges }| {
+        write_all(e, &sides.0, |e, p| e.u32(p.0));
+        write_all(e, &sides.1, |e, p| e.u32(p.0));
+        write_all(e, edges, |e, (a, b)| {
+            e.u32(a.0);
+            e.u32(b.0);
+        });
+    });
+    e.u32(u32::try_from(*steps).unwrap_or(u32::MAX));
     write_all(e, released, |e, (id, tick)| {
         e.u32(id.0);
         e.u64(*tick);
@@ -748,6 +754,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
             Progress::NoFront => 7,
             Progress::Crowded => 8,
             Progress::GivenUp => 9,
+            Progress::Barren => 10,
         });
         e.i64(*received);
         e.i64(*done);
@@ -821,7 +828,6 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                     read_province(d, map)?,
                 ),
                 3 => GivenUp::Corps(read_line_of(d)?, ArmyId(d.u32()?)),
-                4 => GivenUp::Link(read_province(d, map)?, read_province(d, map)?),
                 _ => return Err(DecodeError::Invalid("cancelled work")),
             })
         })?,
@@ -829,6 +835,18 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             let edge = (read_province(d, map)?, read_province(d, map)?);
             Ok((edge, (read_province(d, map)?, read_province(d, map)?)))
         })?,
+        refused: read_all(d, 12, |d| {
+            Ok(RefusedLink {
+                sides: (
+                    read_all(d, 4, |d| read_province(d, map))?,
+                    read_all(d, 4, |d| read_province(d, map))?,
+                ),
+                edges: read_all(d, 8, |d| {
+                    Ok((read_province(d, map)?, read_province(d, map)?))
+                })?,
+            })
+        })?,
+        steps: usize::try_from(d.u32()?).unwrap_or(usize::MAX),
         released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
         full: read_all(d, 16, |d| {
             Ok(FullRail {
@@ -852,6 +870,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                         7 => Progress::NoFront,
                         8 => Progress::Crowded,
                         9 => Progress::GivenUp,
+                        10 => Progress::Barren,
                         _ => return Err(DecodeError::Invalid("production line")),
                     },
                     received: d.i64()?,

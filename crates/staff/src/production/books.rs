@@ -5,7 +5,6 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Reverse;
 
 use sim::{Job, ProvinceId};
 use view::View;
@@ -17,9 +16,11 @@ use crate::map::Map;
 pub(super) type Pool = usize;
 
 pub(super) struct Books {
-    /// 칸마다, 거기서 짓고 만들 때 값을 대는 무리: 자재가 닿는 무리 가운데 재고가 가장 많은 것. 가장 가까운
-    /// 허브가 비어 있어도 서버는 그다음 허브에서 보낸다. 닿는 허브가 없으면 `None`이다.
-    payers: Vec<Option<Pool>>,
+    /// 칸마다, 거기서 짓고 만들 때 생산품이 오는 무리: 가장 가까운 허브의 것. 닿는 허브가 없으면
+    /// `None`이다.
+    pools: Vec<Option<Pool>>,
+    /// 가동 중인 허브와 그 무리. 번호 순이다.
+    hubs: Vec<(ProvinceId, Pool)>,
     /// 무리마다의 재고.
     pub stock: Vec<i64>,
     /// 무리마다의 최대 저장량.
@@ -47,7 +48,8 @@ impl Books {
             }
         }
         let mut books = Self {
-            payers: vec![None; view.provinces.len()],
+            pools: vec![None; view.provinces.len()],
+            hubs: Vec::new(),
             stock: Vec::new(),
             storage: Vec::new(),
             income: Vec::new(),
@@ -67,37 +69,20 @@ impl Books {
                 books.income.push(0);
                 books.stock.len() - 1
             });
+            books.hubs.push((ProvinceId::from_index(index), pool));
             books.stock[pool] += own.stock;
             books.storage[pool] += Map::at_level(&map.economy.hub_storage, province.hub);
         }
-        for province in &view.provinces {
+        for (index, province) in view.provinces.iter().enumerate() {
             let Some(own) = province.own else { continue };
             let Some(hub) = own.zone else { continue };
             let at = root(&mut parent, hub.index());
             let Some(pool) = pool_of_root[at] else {
                 continue;
             };
+            books.pools[index] = Some(pool);
             let output = Map::at_level(&map.economy.factory_output, province.factory);
             books.income[pool] += output * i64::from(own.gathering) / 1000;
-        }
-        // 재고가 많은 무리부터 제 허브들의 둘레에 이름을 적는다.
-        let hubs: Vec<(Pool, ProvinceId)> = (0..view.provinces.len())
-            .filter_map(|index| {
-                let p = ProvinceId::from_index(index);
-                let working = open(p) && view.provinces[index].hub > 0;
-                let pool = pool_of_root[root(&mut parent, index)].filter(|_| working)?;
-                Some((pool, p))
-            })
-            .collect();
-        let range = range(map, view, hubs.iter().map(|&(_, p)| p).collect());
-        let mut richest: Vec<Pool> = (0..books.pools()).collect();
-        richest.sort_by_key(|&pool| Reverse(books.stock[pool]));
-        for pool in richest {
-            let own = hubs.iter().filter(|&&(of, _)| of == pool);
-            let around = spread(map, view, own.map(|&(_, p)| p).collect(), range);
-            for (p, _) in around {
-                books.payers[p.index()].get_or_insert(pool);
-            }
         }
         books
     }
@@ -106,17 +91,55 @@ impl Books {
         self.stock.len()
     }
 
-    /// 일의 값을 대는 무리. 철도는 어느 끝으로 받아도 되므로 재고가 많은 쪽이다.
-    pub(super) fn payer(&self, job: &Job) -> Option<Pool> {
+    pub(super) fn pool(&self, p: ProvinceId) -> Option<Pool> {
+        self.pools[p.index()]
+    }
+
+    /// 일이 생산품을 받는 무리. 철도는 어느 끝으로 받아도 된다.
+    pub(super) fn pool_of(&self, job: &Job) -> Option<Pool> {
         let (a, b) = job.sites();
-        let ends = [Some(a), b].into_iter().flatten();
-        let payers = ends.filter_map(|p| self.payers[p.index()]);
-        payers.max_by_key(|&pool| (self.stock[pool], Reverse(pool)))
+        self.pool(a).or_else(|| self.pool(b?))
+    }
+
+    /// 허브가 적어도 이만큼의 걸음까지는 나눠 준다.
+    ///
+    /// 규칙의 표는 접속할 때 오지 않으므로 뷰에서 읽는다: 회복이 닿는 가장 먼 칸과, 거기서 한 걸음 더 나가도
+    /// 닿는가. 큰 땅에서는 규칙의 한도와 같고, 허브가 촘촘한 작은 땅에서는 그보다 짧을 수 있다. 그래서 참모는
+    /// 지금까지 본 가장 큰 값을 기억한다.
+    pub(super) fn steps(&self, map: &Map, view: &View) -> usize {
+        let hubs = self.hubs.iter().map(|&(p, _)| p).collect();
+        let reached = |(p, steps): (ProvinceId, usize)| {
+            let own = view.provinces[p.index()].own?;
+            match (own.delivery > 0, own.beyond > 0) {
+                (_, true) => Some(steps + 1),
+                (true, false) => Some(steps),
+                (false, false) => None,
+            }
+        };
+        let around = spread(map, view, hubs, usize::MAX);
+        around.into_iter().filter_map(reached).max().unwrap_or(0)
+    }
+
+    /// 일에 생산품이 닿는 무리 모두. 가장 가까운 허브가 비어 있으면 서버는 그다음 허브에서 보낸다.
+    /// `steps`는 [`Self::steps`]다.
+    pub(super) fn around(&self, map: &Map, view: &View, steps: usize, job: &Job) -> Vec<Pool> {
+        let (a, b) = job.sites();
+        let ends = [Some(a), b].into_iter().flatten().collect();
+        let mut pools: Vec<Pool> = spread(map, view, ends, steps)
+            .into_iter()
+            .filter_map(|(p, _)| {
+                let at = self.hubs.binary_search_by_key(&p, |&(hub, _)| hub).ok()?;
+                Some(self.hubs[at].1)
+            })
+            .collect();
+        pools.sort_unstable();
+        pools.dedup();
+        pools
     }
 }
 
-/// `from`에서 교전이 없는 우리 칸으로 `range`걸음 안에 닿는 칸들과 그 걸음 수. 가까운 순이다.
-fn spread(map: &Map, view: &View, from: Vec<ProvinceId>, range: usize) -> Vec<(ProvinceId, usize)> {
+/// `from`에서 교전이 없는 우리 칸으로 `most`걸음 안에 닿는 칸들과 그 걸음 수. 가까운 순이다.
+fn spread(map: &Map, view: &View, from: Vec<ProvinceId>, most: usize) -> Vec<(ProvinceId, usize)> {
     let mut seen = vec![false; view.provinces.len()];
     for p in &from {
         seen[p.index()] = true;
@@ -125,7 +148,7 @@ fn spread(map: &Map, view: &View, from: Vec<ProvinceId>, range: usize) -> Vec<(P
     let mut next = 0;
     while let Some(&(p, steps)) = queue.get(next) {
         next += 1;
-        if steps == range {
+        if steps == most {
             break; // 가까운 순이므로 남은 것도 모두 끝이다
         }
         for road in map.roads(p) {
@@ -138,26 +161,6 @@ fn spread(map: &Map, view: &View, from: Vec<ProvinceId>, range: usize) -> Vec<(P
         }
     }
     queue
-}
-
-/// 허브가 나눠 주는 가장 먼 걸음 수. 규칙의 표는 접속할 때 오지 않으므로 뷰에서 읽는다: 회복이 닿는 끝이
-/// 보이면 거기까지다. 땅이 작아 끝이 보이지 않으면 어디든 닿는 것으로 본다.
-fn range(map: &Map, view: &View, hubs: Vec<ProvinceId>) -> usize {
-    let mut farthest = 0;
-    let mut ends = false;
-    for (p, steps) in spread(map, view, hubs, usize::MAX) {
-        let Some(own) = view.provinces[p.index()].own else {
-            continue;
-        };
-        if own.delivery > 0 {
-            farthest = farthest.max(steps);
-        }
-        ends |= own.delivery == 0 || own.beyond == 0;
-    }
-    match ends {
-        true => farthest,
-        false => usize::MAX,
-    }
 }
 
 /// `at`이 든 무리의 대표.

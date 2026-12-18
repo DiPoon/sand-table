@@ -190,6 +190,8 @@ pub enum Progress {
     Crowded,
     /// 남은 것은 플레이어가 취소한 것뿐이다.
     GivenUp,
+    /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다.
+    Barren,
 }
 
 /// 목록이 시킬 일 하나: 서버에 시키면 같은 내용의 [`Job`]이 된다.
@@ -293,8 +295,6 @@ pub(crate) enum GivenUp {
     Factory(ProvinceId),
     /// 이 줄이 이 변을 짓거나 넓히지 않는다.
     Rail(Line, ProvinceId, ProvinceId),
-    /// 허브 잇기의 길을 취소했다. 이 두 허브의 무리는 어디로도 잇지 않는다.
-    Link(ProvinceId, ProvinceId),
     /// 이 군단에 이 줄이 사단을 만들지 않는다.
     Corps(Line, ArmyId),
 }
@@ -311,10 +311,18 @@ impl GivenUp {
     fn line(self) -> Line {
         match self {
             Self::Factory(_) => Line::Factories,
-            Self::Link(..) => Line::Connect,
             Self::Rail(line, ..) | Self::Corps(line, _) => line,
         }
     }
+}
+
+/// 플레이어가 취소한 허브 잇기의 길. 양쪽은 어디로도 다시 잇지 않는다. 줄을 껐다 켜면 잊는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefusedLink {
+    /// 양쪽의 허브. 취소할 때 철도로 이어져 있던 것 모두다.
+    pub sides: (Vec<ProvinceId>, Vec<ProvinceId>),
+    /// 취소한 변.
+    pub edges: Vec<(ProvinceId, ProvinceId)>,
 }
 
 /// 한도까지 찬 철도와, 언제부터 차 있었는가.
@@ -346,6 +354,9 @@ pub(crate) struct Production {
     pub given_up: Vec<GivenUp>,
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
     pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
+    pub refused: Vec<RefusedLink>,
+    /// 허브가 적어도 이만큼의 걸음까지는 나눠 준다. 뷰에서 본 가장 큰 값이다: 규칙은 판 안에서 바뀌지 않는다.
+    pub steps: usize,
     /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
     pub released: Vec<(WorkId, u64)>,
     /// `(a, b)` 순이다.
@@ -368,6 +379,8 @@ impl Production {
             held: Vec::new(),
             given_up: Vec::new(),
             joining: Vec::new(),
+            refused: Vec::new(),
+            steps: 0,
             released: Vec::new(),
             full: Vec::new(),
             standings: Default::default(),
@@ -380,6 +393,9 @@ impl Production {
         let list = &self.list;
         let turned_on = |line| list.on(line) && !before.on(line);
         self.given_up.retain(|g| !turned_on(g.line()));
+        if turned_on(Line::Connect) {
+            self.refused.clear();
+        }
         self.engaged = true;
         self.judged = None;
     }
@@ -427,15 +443,11 @@ impl Production {
 
     /// 플레이어가 취소해 이 줄이 다시 시키지 않는 것의 수.
     pub(crate) fn given_up(&self, line: Line) -> usize {
-        let links = self
-            .given_up
-            .iter()
-            .filter(|g| matches!(g, GivenUp::Link(..)));
-        match links.count() {
-            // 길 하나를 취소하면 그 변들도 저마다 적혀 있다. 길로 센다.
-            links if links > 0 && line == Line::Connect => links,
-            _ => self.given_up.iter().filter(|g| g.line() == line).count(),
-        }
+        let links = match line {
+            Line::Connect => self.refused.len(),
+            _ => 0,
+        };
+        links + self.given_up.iter().filter(|g| g.line() == line).count()
     }
 
     /// 일이 드는 줄. 목록이 시키지 않은 것은 직접 시킨 일이다.

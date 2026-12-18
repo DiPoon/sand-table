@@ -554,6 +554,7 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
                 Progress::NoFront => pb::ProductionProgress::NoFront,
                 Progress::Crowded => pb::ProductionProgress::Crowded,
                 Progress::GivenUp => pb::ProductionProgress::GivenUp,
+                Progress::Barren => pb::ProductionProgress::Barren,
             }),
             unreached,
             done,

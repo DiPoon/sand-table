@@ -1744,6 +1744,8 @@ pub enum ProductionProgress {
     Crowded = 8,
     /// all that is left is what the player cancelled
     GivenUp = 9,
+    /// hubs are left to join, and no products reach the way
+    Barren = 10,
 }
 impl ProductionProgress {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1762,6 +1764,7 @@ impl ProductionProgress {
             Self::NoFront => "PRODUCTION_PROGRESS_NO_FRONT",
             Self::Crowded => "PRODUCTION_PROGRESS_CROWDED",
             Self::GivenUp => "PRODUCTION_PROGRESS_GIVEN_UP",
+            Self::Barren => "PRODUCTION_PROGRESS_BARREN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1777,6 +1780,7 @@ impl ProductionProgress {
             "PRODUCTION_PROGRESS_NO_FRONT" => Some(Self::NoFront),
             "PRODUCTION_PROGRESS_CROWDED" => Some(Self::Crowded),
             "PRODUCTION_PROGRESS_GIVEN_UP" => Some(Self::GivenUp),
+            "PRODUCTION_PROGRESS_BARREN" => Some(Self::Barren),
             _ => None,
         }
     }

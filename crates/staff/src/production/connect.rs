@@ -4,7 +4,7 @@
 //! 잇는다(최소 신장 나무). 그래서 떨어진 허브는 가장 싸게 닿는 무리에 붙고, 조각이 여럿이면 싼 것부터
 //! 잇는다. 이미 짓고 있는 변은 이은 것으로 친다.
 //!
-//! 플레이어가 이 줄의 길을 취소하면 그 길이 이으려던 두 허브를 이어진 것으로 친다([`GivenUp::Link`]): 그
+//! 플레이어가 이 줄의 길을 취소하면 그 길이 이으려던 두 허브를 이어진 것으로 친다([`RefusedLink`]): 그
 //! 옆으로 돌아가는 길을 또 놓지 않는다. 취소한 변 자체는 철도가 아니므로 다른 길도 지나지 않는다.
 
 use alloc::collections::{BTreeMap, BinaryHeap};
@@ -16,9 +16,9 @@ use sim::{Job, ProvinceId};
 use view::View;
 
 use super::books::{Pool, root};
-use super::choose::{Judgement, Outcome, Raised, Try, count};
+use super::choose::{Judgement, Outcome, Raised, Try, count, job};
 use super::follow::find_rail;
-use super::{GivenUp, Line, Production, Standing, Task};
+use super::{GivenUp, Line, Production, RefusedLink, Standing, Task};
 
 /// 두 무리를 잇는 길 하나.
 struct Link {
@@ -86,14 +86,46 @@ impl Production {
         parent
     }
 
-    /// 플레이어가 취소한 길의 두 허브를 이어진 것으로 친다. 그 사이에는 어디로도 다시 놓지 않는다.
+    /// 플레이어가 취소한 길의 양쪽을 이어진 것으로 친다. 그 사이에는 어디로도 다시 놓지 않는다.
     fn agreed(&self, view: &View, mut parent: Vec<usize>) -> Vec<usize> {
-        for &what in &self.given_up {
-            if let GivenUp::Link(a, b) = what {
+        let ours = |side: &[ProvinceId]| {
+            let mut hubs = side.iter().copied();
+            hubs.find(|p| view.provinces[p.index()].own.is_some())
+        };
+        for link in &self.refused {
+            if let (Some(a), Some(b)) = (ours(&link.sides.0), ours(&link.sides.1)) {
                 join(view, &mut parent, a, b);
             }
         }
         parent
+    }
+
+    /// 플레이어가 허브 잇기의 변을 취소했다. 그 길이 이으려던 양쪽의 허브를 모두 적어 둔다: 그중 하나를
+    /// 잃어도 나머지가 남는다.
+    pub(super) fn refuse(&mut self, view: &View, edge: (ProvinceId, ProvinceId)) {
+        let link = self.joining.iter().find(|(e, _)| *e == edge);
+        let Some(&(_, (a, b))) = link else { return };
+        let known = self.refused.iter_mut().find(|r| {
+            let (x, y) = &r.sides;
+            x.contains(&a) && y.contains(&b)
+        });
+        if let Some(refused) = known {
+            refused.edges.push(edge);
+            return;
+        }
+        let mut net = self.network(view, false);
+        let mut side = |name: ProvinceId| {
+            let group = root(&mut net, name.index());
+            let all = (0..view.provinces.len()).map(ProvinceId::from_index);
+            let hub = |p: &ProvinceId| *p == name || view.provinces[p.index()].hub > 0;
+            all.filter(|p| hub(p) && root(&mut net, p.index()) == group)
+                .collect()
+        };
+        let sides = (side(a), side(b));
+        self.refused.push(RefusedLink {
+            sides,
+            edges: vec![edge],
+        });
     }
 }
 
@@ -153,7 +185,8 @@ impl Production {
                 return Some(0);
             }
             let (a, b) = (a.min(b), a.max(b));
-            let refused = self.gave_up(GivenUp::Rail(Line::Connect, a, b));
+            let refused = self.gave_up(GivenUp::Rail(Line::Connect, a, b))
+                || self.refused.iter().any(|r| r.edges.contains(&(a, b)));
             (!refused && (reached(a) || reached(b))).then(|| {
                 let spent = find_rail(view, a, b).and_then(|r| r.work).unwrap_or(0);
                 (j.map.economy.rail_cost.first().copied().unwrap_or(0) - spent).max(1)
@@ -261,20 +294,23 @@ impl Judgement<'_> {
         };
         // 앞의 길과 함께 쓰는 변은 이미 시켰다.
         let mut tasks: Vec<Task> = link.edges.into_iter().map(task).collect();
-        tasks.retain(
-            |t| !matches!(*t, Task::Rail { a, b, .. } if self.sites.contains(&(a, Some(b)))),
-        );
-        let stock = |t: Option<&Task>| t.and_then(|&t| self.payer(t)).map(|p| self.books.stock[p]);
-        if stock(tasks.last()) > stock(tasks.first()) {
-            tasks.reverse();
+        tasks.retain(|&t| !self.sites.contains(&site(t)));
+        let whole: i64 = tasks.iter().map(|&t| self.cost(t)).sum();
+        let mut paid: Vec<(Task, Pool)> = Vec::new();
+        for task in tasks {
+            let Some(pool) = self.giver(Line::Connect, &job(task), whole) else {
+                return nothing(Try::Barren);
+            };
+            paid.push((task, pool));
         }
-        let now = self.line_room.min(self.room).min(tasks.len());
+        let stock = |p: ProvinceId| self.books.pool(p).map(|pool| self.books.stock[pool]);
+        if stock(link.hubs.1) > stock(link.hubs.0) {
+            paid.reverse();
+        }
+        let now = self.line_room.min(self.room).min(paid.len());
         // 무리마다 (길 전체의 값, 지금 시킬 변의 값).
         let mut shares: BTreeMap<Pool, (i64, i64)> = BTreeMap::new();
-        for (index, &task) in tasks.iter().enumerate() {
-            let Some(pool) = self.payer(task) else {
-                return nothing(Try::Short(false));
-            };
+        for (index, &(task, pool)) in paid.iter().enumerate() {
             let cost = self.cost(task);
             let share = shares.entry(pool).or_default();
             share.0 += cost;
@@ -285,9 +321,9 @@ impl Judgement<'_> {
             self.books.income[pool] == 0 && self.left[pool] < all
         };
         if shares.iter().any(hopeless) {
-            return nothing(Try::Short(false));
+            return nothing(Try::Barren);
         }
-        if now == 0 && !tasks.is_empty() {
+        if now == 0 && !paid.is_empty() {
             return (None, Vec::new());
         }
         let economy = &self.map.economy;
@@ -300,12 +336,18 @@ impl Judgement<'_> {
             self.save_up(pool);
             return nothing(Try::Short(turn));
         }
-        tasks.truncate(now);
-        self.begin(Line::Connect, &tasks);
-        let edges = tasks.iter().filter_map(|t| match *t {
-            Task::Rail { a, b, .. } => Some((a, b)),
-            _ => None,
-        });
-        (Some(Try::Started), edges.collect())
+        let mut laid = Vec::new();
+        for &(task, pool) in &paid[..now] {
+            self.begin(Line::Connect, task, pool);
+            if let (a, Some(b)) = site(task) {
+                laid.push((a, b));
+            }
+        }
+        (Some(Try::Started), laid)
     }
+}
+
+/// 일하는 칸이나 변.
+fn site(task: Task) -> (ProvinceId, Option<ProvinceId>) {
+    job(task).sites()
 }

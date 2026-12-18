@@ -670,14 +670,147 @@ fn no_link_is_laid_through_a_battle() {
     });
 }
 
-/// 작은 땅에서는 허브가 어디까지 나눠 주는지 보이지 않는다. 그래도 잇는다.
+/// 작은 땅에서는 허브가 어디까지 나눠 주는지 다 보이지 않는다. 허브를 짓기 전에 본 거리를 기억해 잇는다.
 #[test]
-fn a_small_land_is_no_reason_not_to_join() {
-    let mut game = Match::new(strip(6, &[0, 5], &[]));
-    game.state.provinces[5].stock = 0;
+fn a_small_land_remembers_how_far_its_hubs_reach() {
+    let mut game = Match::new(strip(6, &[0], &[]));
+    game.turn_on(&[Line::Connect]);
+    game.run(JUDGE_EVERY);
+    game.state.provinces[5].hub = 3;
+    game.look();
+    game.until("joined", 600, |g| (0..5).all(|a| g.level(a, a + 1) == 1));
+}
+
+/// 아무도 닿지 않는 변이 있으면 앞의 변도 놓지 않고, 그렇다고 말한다.
+#[test]
+fn a_gap_the_stock_cannot_cross_is_left_alone() {
+    for gap in [8, 9, 10] {
+        let mut game = Match::new(strip(gap + 1, &[0, gap], &[]));
+        game.state.provinces[0].stock = 9000 * PRODUCT;
+        game.state.provinces[gap].stock = 0;
+        game.look();
+        game.turn_on(&[Line::Connect]);
+        game.run(60);
+        assert!(game.state.rails.iter().all(|r| r.level == 0), "{gap}");
+        assert_eq!(game.works(), [], "{gap}");
+        assert_eq!(game.progress(Line::Connect), Progress::Barren, "{gap}");
+    }
+}
+
+/// 남은 재고가 조금 있지만 모이지 않는 허브. 길의 값은 생산품이 모이는 쪽이 댄다: 그쪽이 지금은 비어 있어도,
+/// 모일 동안 아래의 줄이 기다린다.
+#[test]
+fn a_hub_with_a_little_left_is_joined_before_the_lines_below_spend() {
+    let mut world = strip(14, &[0, 2, 6], &[0, 1]);
+    world.provinces[1].factory = 10;
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = 0;
+    game.state.provinces[2].stock = 0;
+    game.state.provinces[6].stock = 1900 * PRODUCT; // 네 변의 값 2,000에 조금 모자란다
+    game.look();
+    game.turn_on(&[Line::Connect, Line::Factories, Line::Raise]);
+    game.run(2 * JUDGE_EVERY);
+    assert_eq!(laid(&game), [2, 3, 4, 5]);
+    game.until("joined", 1500, |g| (2..6).all(|a| g.level(a, a + 1) == 1));
+}
+
+/// 빈 허브끼리의 변에 자리를 다 쓰지 않는다. 생산품이 있는 쪽에서 하나씩 뻗어 간다.
+#[test]
+fn empty_hubs_far_away_do_not_take_the_place_of_those_that_can_be_joined() {
+    let hubs = [0, 3, 7, 11, 14];
+    let mut game = Match::new(strip(18, &hubs, &[]));
+    for hub in &hubs[1..] {
+        game.state.provinces[*hub].stock = 0;
+    }
     game.look();
     game.turn_on(&[Line::Connect]);
-    game.until("joined", 600, |g| (0..5).all(|a| g.level(a, a + 1) == 1));
+    game.until("all joined", 3000, |g| {
+        (0..14).all(|a| g.level(a, a + 1) == 1)
+    });
+}
+
+/// 다른 줄은 가장 가까운 허브의 무리로 센다. 멀리 있는 큰 허브가 목표에 차지 않았다고 기다리지 않는다.
+#[test]
+fn a_bigger_hub_that_never_fills_does_not_hold_up_the_factories_of_another() {
+    for growing in [0, 1] {
+        let mut world = strip(8, &[0, 4], &[]);
+        world.provinces[0].hub = 1;
+        world.provinces[4].hub = 5;
+        world.provinces[4].factory = growing;
+        let full = world.rules.economy.hub_storage[0];
+        let big = world.rules.economy.hub_storage[4];
+        let mut game = Match::new(world);
+        game.state.provinces[0].stock = full;
+        game.state.provinces[4].stock = big / 3;
+        game.look();
+        game.turn_on(&[Line::Stock, Line::Factories]);
+        game.until("a factory is built", 600, |g| {
+            g.state.provinces[1].factory > 0
+        });
+        assert!(game.state.provinces[4].stock < big / 2);
+    }
+}
+
+/// 재고 채우기의 아래에서는, 길에 닿는 무리 가운데 채우고 있는 것이 있으면 그것이 찰 때까지 잇지 않는다: 서버는
+/// 가까운 허브의 것부터 쓴다. 잇는 도중에 목표 아래로 내려가면 바로 멈춘다.
+#[test]
+fn joining_below_the_stock_takes_nothing_from_a_hub_that_is_filling() {
+    let mut game = Match::new(strip(12, &[0, 4], &[]));
+    let full = game.state.provinces[4].stock.max(9000 * PRODUCT);
+    let goal = full / 2;
+    game.state.provinces[0].stock = goal - 300 * PRODUCT;
+    game.state.provinces[4].stock = full;
+    game.look();
+    let mut list = game.list(&[Line::Stock, Line::Connect]);
+    let connect = list.lines.remove(4);
+    list.lines.insert(6, connect);
+    game.give(&list);
+    let mut before = game.state.provinces[0].stock;
+    let mut low = 0;
+    for _ in 0..900 {
+        let now = game.state.provinces[0].stock;
+        game.step(Vec::new());
+        let spent: i64 = game.works().iter().map(|w| w.received).sum();
+        // 멈추라는 명령은 다음 틱에 닿는다.
+        if before < goal && now < goal {
+            assert_eq!(spent, 0, "{now} of {goal} at {}", game.state.tick);
+            low += 1;
+        }
+        before = now;
+    }
+    assert!(low > 5);
+    assert!((0..4).all(|a| game.level(a, a + 1) == 1));
+}
+
+/// 취소한 길의 한쪽 허브를 잃어도, 그쪽의 다른 허브에서 돌아가는 길을 놓지 않는다.
+#[test]
+fn a_cancelled_link_is_remembered_when_one_of_its_hubs_is_lost() {
+    let mut world = grid(8, 2, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        province.factory = if index == 1 { 10 } else { 0 };
+        province.hub = if [0, 1, 5].contains(&index) { 3 } else { 0 };
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+    }
+    add_rail(&mut world, 0, 1, 1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Connect]);
+    game.run(3);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(works.len(), 4);
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(2);
+    assert_eq!(game.staff.given_up(Line::Connect), 1);
+    game.state.provinces[0].controller = Some(FactionId::from_index(1));
+    game.look();
+    game.run(60);
+    let rails = game.state.rails.iter().filter(|r| r.level > 0).count();
+    assert_eq!((game.works(), rails), (&[][..], 1));
 }
 
 /// 취소한 길을 이은 것으로 치되, 가운데가 빈 철도를 놓지는 않는다.

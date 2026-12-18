@@ -391,6 +391,7 @@ export const S = {
       [ProductionProgress.NO_FRONT]: "전선을 실행 중인 군단이 없음",
       [ProductionProgress.CROWDED]: "벌여 둔 일이 너무 많음",
       [ProductionProgress.GIVEN_UP]: "취소한 것만 남음",
+      [ProductionProgress.BARREN]: "이을 길에 생산품이 닿지 않음",
     } satisfies Record<ProductionProgress, string>,
     stock: (now: number, goal: number) => `재고 ${now}% / ${goal}%`,
     front: (empty: number, coming: number) => `빈 칸 ${empty} · 만드는 중 ${coming}`,
