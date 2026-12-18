@@ -167,7 +167,8 @@ pub(crate) fn build(
     Ok(())
 }
 
-/// 진영이 처음에 통제하는 프로빈스를 정한다. 한 프로빈스는 한 진영에게 한 번만 줄 수 있다.
+/// 진영이 처음에 통제하는 프로빈스를 정한다. 한 프로빈스는 한 진영에게 한 번만 줄 수
+/// 있고, 들어갈 수 없는 칸은 줄 수 없다.
 fn assign_territory(
     world: &mut World,
     provinces: &Keys,
@@ -192,6 +193,13 @@ fn assign_territory(
 
 fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Result<(), LoadError> {
     let key = &world.province(p).key;
+    // 아무도 빼앗을 수 없는 칸이라, 가진 진영은 땅을 모두 잃어도 지지 않는다(rules.md §10).
+    if !world.passable(p) {
+        return Err(LoadError::invalid(format!(
+            "faction {:?}: province {key:?} must be passable",
+            f.id
+        )));
+    }
     match world.initial_control[p.index()] {
         None => {}
         Some(owner) if owner == id => {
@@ -210,7 +218,7 @@ fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Res
     Ok(())
 }
 
-/// 수도는 그 진영이 통제하는, 들어갈 수 있는 프로빈스여야 한다.
+/// 수도는 그 진영이 통제하는 프로빈스여야 한다. 들어갈 수 없는 칸은 [`give`]가 이미 거부했다.
 fn capital(
     world: &World,
     provinces: &Keys,
@@ -218,7 +226,7 @@ fn capital(
     id: FactionId,
     key: &str,
 ) -> Result<ProvinceId, LoadError> {
-    let p = provinces
+    provinces
         .get(key)
         .map(ProvinceId::from_index)
         .filter(|&p| world.initial_control[p.index()] == Some(id))
@@ -227,12 +235,5 @@ fn capital(
                 "faction {:?}: capital {key:?} is not a province the faction controls",
                 f.id
             ))
-        })?;
-    if !world.passable(p) {
-        return Err(LoadError::invalid(format!(
-            "faction {:?}: capital {key:?} must be passable",
-            f.id
-        )));
-    }
-    Ok(p)
+        })
 }

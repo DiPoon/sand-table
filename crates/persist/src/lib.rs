@@ -30,7 +30,8 @@ pub mod snapshot;
 
 pub use error::PersistError;
 pub use log::{
-    CommandLog, Header, LogContents, MAX_HEADER_LEN, OpenedLog, Record, read_header, read_log,
+    CommandLog, Header, LogContents, MAX_HEADER_LEN, NewLog, OpenedLog, Record, new_log,
+    read_header, read_log,
 };
 pub use replay::{Report, replay, verify_dir};
 pub use snapshot::{

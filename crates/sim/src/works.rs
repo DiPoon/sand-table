@@ -445,6 +445,21 @@ fn normal(order: Vec<Claimant>) -> Vec<Claimant> {
     }
 }
 
+/// 명령을 검증하는 때. 창설할 허브가 교전 중인지를 때마다 다른 것으로 본다.
+///
+/// 버전 9의 기록 때문이다. 이슈 #51을 고치기 전의 엔진은 두 때 모두 `in_battle`을 봤다. 적용할 때의
+/// 판정을 바꾸면 그때 받아들인 명령이 재생에서 거부되어 기록이 다르게 되살아난다. 접수와 적용 사이에는
+/// 사단도 통제권도 바뀌지 않으므로, 접수에서 막는 것으로 충분하다.
+///
+/// 버전이 오를 때(이슈 #43) 둘 다 [`State::embattled`]를 보게 합치고 이 구분을 지운다.
+#[derive(Clone, Copy)]
+pub(crate) enum When {
+    /// 접수할 때. 화면과 같은 교전([`State::embattled`])을 본다.
+    Received,
+    /// 틱에 적용할 때. 전투 단계의 표시(`in_battle`)를 본다. 기록의 재생은 이것만 거친다.
+    Applied,
+}
+
 /// 짓고 만드는 명령을 검증하고, 적용한 뒤의 일과 차례를 돌려준다. 상태는 바꾸지 않는다.
 ///
 /// `books`는 먼저 접수한 명령까지 적용한 진영의 장부다. 먼저 접수한 것이 없으면 지금 것이다.
@@ -454,6 +469,7 @@ pub(crate) fn check(
     faction: FactionId,
     books: &FactionState,
     order: &Order,
+    when: When,
 ) -> Result<FactionState, Reject> {
     let mut next = books.clone();
     match order {
@@ -478,10 +494,13 @@ pub(crate) fn check(
             {
                 return Err(Reject::Malformed);
             }
-            let operating = state
-                .provinces
-                .get(at.index())
-                .is_some_and(|p| p.controller == Some(faction) && p.hub > 0 && !p.in_battle);
+            let operating = state.provinces.get(at.index()).is_some_and(|p| {
+                let in_battle = match when {
+                    When::Received => state.embattled()[at.index()],
+                    When::Applied => p.in_battle,
+                };
+                p.controller == Some(faction) && p.hub > 0 && !in_battle
+            });
             if !operating {
                 return Err(Reject::NoHub);
             }

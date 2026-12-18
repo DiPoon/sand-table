@@ -104,7 +104,7 @@ pub struct ProvinceView {
     pub controller: Option<FactionId>,
     /// 시야 안인가.
     pub visible: bool,
-    /// 전투가 벌어지고 있는가. 시야 밖이면 늘 거짓이다.
+    /// 적이 들어와 싸우고 있는가([`State::embattled`]). 시야 밖이면 늘 거짓이다.
     pub in_battle: bool,
     /// 생산 시설의 레벨. 없으면 0이다. 모두에게 공개다.
     pub factory: u8,
@@ -231,6 +231,7 @@ impl View {
     pub fn build(world: &World, state: &State, faction: FactionId) -> View {
         let seen = sight::visible(world, state, faction);
         let reach = Reach::now(world, state, faction);
+        let embattled = state.embattled();
         let provinces = state
             .provinces
             .iter()
@@ -238,7 +239,7 @@ impl View {
             .map(|(index, province)| {
                 let sim::ProvinceState {
                     controller,
-                    in_battle,
+                    in_battle: _, // 전투 단계가 쓰는 표시. 화면은 `embattled`를 본다
                     factory,
                     hub,
                     factory_work,
@@ -250,7 +251,7 @@ impl View {
                 ProvinceView {
                     controller,
                     visible: seen[index],
-                    in_battle: seen[index] && in_battle,
+                    in_battle: seen[index] && embattled[index],
                     factory,
                     hub,
                     own: (controller == Some(faction)).then(|| {

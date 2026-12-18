@@ -34,8 +34,7 @@ pub struct Reach {
 impl Reach {
     /// 지금 상태에서 진영 `faction`의 범위. 화면에 보이는 스테이트와 효율이 이것이다.
     pub fn now(world: &World, state: &State, faction: FactionId) -> Self {
-        let embattled: Vec<bool> = state.provinces.iter().map(|p| p.in_battle).collect();
-        Self::of(world, &state.provinces, &embattled, faction)
+        Self::of(world, &state.provinces, &state.embattled(), faction)
     }
 
     /// 칸마다의 통제자와 허브, 싸우는 칸에서 범위를 구한다.

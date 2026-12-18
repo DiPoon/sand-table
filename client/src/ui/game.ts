@@ -492,7 +492,7 @@ export class Game {
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
     this.railFrom = shift ? route.at(-1)! : -1;
-    this.sendWorks([laid.cmd]);
+    this.sendWorks(laid.cmds);
   }
 
   private buildKind(): WorkKind.FACTORY | WorkKind.HUB {
@@ -807,8 +807,10 @@ export class Game {
   /**
    * Takes back the orders given to the selected divisions themselves: each is
    * ordered to stay where it is. One in an army goes back to its post. One that
-   * was sent to fight in enemy land cannot stay there, so it pulls out; one that
-   * its army sent there (it has a post) has no order of its own to take back.
+   * was sent to fight in enemy land cannot stay there, so it pulls out, or
+   * fights on where it is if it has no way out; one that its army sent there (it
+   * has a post) fights on as well. It has no order of its own to take back,
+   * unless one is waiting for the next tick: until then it still has the post.
    */
   cancelDivisionOrders() {
     let sent = false;
@@ -816,20 +818,26 @@ export class Game {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
       const fighting = this.store.attacks(d);
-      if (fighting && d.post >= 0) {
-        this.toasts.show(S.armySentIt(d.name));
-        continue;
+      const ordered = [...this.pending.values()].some((m) => m.division === id);
+      const sentByArmy = fighting && d.post >= 0;
+      if (sentByArmy) {
+        this.toasts.show(ordered ? S.queueTakenBack(d.name) : S.armySentIt(d.name));
+        if (!ordered) continue;
       }
-      const dest = fighting ? this.store.wayOut(d) : d.province;
-      if (dest === undefined) {
+      const out = fighting && !sentByArmy ? this.store.wayOut(d) : d.province;
+      const bound = d.path.length > 0 || d.waypoints.length > 0 || ordered;
+      if (out === undefined && !bound) {
+        // Nothing to take back. The order to stay would also hold one that pulls out as soon as it can.
         this.toasts.show(S.noWayOut(d.name));
         continue;
       }
+      const dest = out ?? d.province;
       const seq = this.session.move(id, dest);
       if (!seq) {
         this.toasts.show(S.conn.closed, "error");
         return;
       }
+      if (out === undefined) this.toasts.show(S.noWayOut(d.name));
       this.pending.set(seq, { division: id, dest, append: false, applyTick: -1 });
       sent = true;
     }

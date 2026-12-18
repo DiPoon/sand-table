@@ -18,7 +18,7 @@ use crate::path::Pathfinder;
 use crate::recovery;
 use crate::state::{Army, Assignment, Division, FactionState, ProvinceState, Rail, State};
 use crate::verdict::{self, Defeat};
-use crate::works;
+use crate::works::{self, When};
 use crate::world::{EconomyRules, World};
 
 /// 세계 하나에서 판을 진행하는 엔진.
@@ -249,6 +249,7 @@ impl Engine {
             faction,
             books,
             &command.order,
+            When::Received,
         )?);
         Ok(())
     }
@@ -271,7 +272,9 @@ impl Engine {
             }
             order if order.plans_works() => {
                 let books = &state.factions[command.faction.index()];
-                works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
+                let when = When::Applied;
+                works::check(&self.world, state, command.faction, books, order, when)
+                    .map(Accepted::Works)
             }
             order => orders::check(
                 &self.world,

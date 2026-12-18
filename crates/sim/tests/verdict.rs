@@ -1,6 +1,7 @@
 //! 승패(docs/rules.md §10). 이슈 #37 §27.8의 검사 가운데 승패 판정을 작은 지도에서 하나씩 본다.
 #![allow(clippy::unwrap_used)]
 
+use sim::economy::Reach;
 use sim::testkit::{add_army, add_division, add_rail, edge, empty_world, faction, province};
 use sim::{
     Build, Claimant, Command, Defeat, DivisionId, Engine, Entry, FactionId, Order, Outcome,
@@ -502,6 +503,61 @@ fn the_largest_of_three_wins() {
     let mut game = Game::new(world);
     game.step();
     assert_eq!(game.winner(), Some(1));
+}
+
+/// 세 진영이 허브에서 싸우다 지키던 쪽이 물러나고 둘이 남으면, 새 주인의 허브는 그 틱부터 교전 중이다:
+/// 물류의 범위도, 창설 명령의 접수도, 점수도 그렇게 본다.
+#[test]
+fn a_hub_taken_with_another_enemy_inside_stands_still() {
+    let mut world = line("102");
+    for at in 0..3 {
+        site(&mut world, at, 1, 1);
+    }
+    for (faction, at) in [(0, 1), (1, 0), (2, 2)] {
+        add_division(&mut world, faction, at, None);
+    }
+    let mut game = Game::new(world);
+    game.break_in(2, 1);
+    game.break_in(3, 1);
+    game.state.divisions[0].org = 1;
+    game.step();
+    let owner = game.state.controller(p(1)).unwrap();
+    assert_ne!(owner, side(0), "지키던 쪽이 졌다");
+    let reach = Reach::now(game.engine.world(), &game.state, owner);
+    assert!(!reach.hubs().contains(&p(1)));
+    let mut scores = [0, 2, 2];
+    assert_eq!(
+        game.state.gatherings(game.engine.world()),
+        scores.map(|score| score * PRODUCT)
+    );
+    let raise = Command {
+        faction: owner,
+        order: Order::Raise {
+            at: p(1),
+            unit_type: UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+    };
+    let accept = |game: &Game| game.engine.plan_works(&game.state, &raise, &mut None);
+    assert_eq!(accept(&game), Err(RejectReason::NoHub));
+    // 전의 엔진은 접수했다. 그 기록이 전과 같이 되살아나도록, 적용할 때는 여전히 받는다.
+    let mut after = game.state.clone();
+    let result = game.engine.step(&mut after, std::slice::from_ref(&raise));
+    assert_eq!(result.rejections, []);
+    assert_eq!(after.factions[owner.index()].works.len(), 1);
+
+    // 다른 진영이 나가면 바로 돈다.
+    game.state.divisions.retain(|d| d.faction == owner);
+    scores[owner.index()] += 2;
+    let reach = Reach::now(game.engine.world(), &game.state, owner);
+    assert!(reach.hubs().contains(&p(1)));
+    assert_eq!(
+        game.state.gatherings(game.engine.world()),
+        scores.map(|score| score * PRODUCT)
+    );
+    assert_eq!(accept(&game), Ok(()));
+    assert_eq!(game.give(&[raise]).rejections, []);
 }
 
 /// 싸우다 소멸한 사단을 진영마다 센다.
