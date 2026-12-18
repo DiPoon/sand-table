@@ -463,7 +463,7 @@ fn a_line_held_up_by_a_railway_lets_the_railway_be_widened() {
     let raise = list.lines.remove(7);
     list.lines.insert(3, raise); // 철도보다 위로
     game.give(&list);
-    game.until("the railway is widened", 250, |g| g.level(7, 8) == 2);
+    game.until("it is being widened", 120, |g| g.level(2, 3) == 2);
     assert_eq!(game.auto(Line::Raise)[0].job.sites().0, p(8));
 }
 

@@ -19,7 +19,8 @@ use view::View;
 use super::books::{Books, Pool, remaining};
 use super::follow::find_rail;
 use super::{
-    Asked, FULL_FOR, GivenUp, Held, Line, MOST_WORKS, Production, Progress, Stage, Standing, Task,
+    Asked, FULL_FOR, GivenUp, Held, Line, MOST_IN_ALL, MOST_WORKS, Production, Progress, Stage,
+    Standing, Task,
 };
 use crate::army;
 use crate::desk::Desk;
@@ -92,8 +93,8 @@ impl Production {
                 .collect(),
             choked: vec![false; pools],
             tasks: Vec::new(),
-            room: MOST_WORKS
-                .saturating_sub(works.len() + self.asked.len())
+            room: (MOST_WORKS.saturating_sub(self.own.len() + self.asked.len()))
+                .min(MOST_IN_ALL.saturating_sub(works.len() + self.asked.len()))
                 .min(MOST_AT_ONCE),
             sites: works
                 .iter()
@@ -303,7 +304,7 @@ impl Production {
                         b,
                         level: level + 1,
                     })
-                    .take(MOST_AT_ONCE)
+                    .take(j.room.max(1)) // 긴 것은 나눠서 넓힌다
                     .collect();
                 (tasks.iter().map(|&t| j.cost(t)).sum(), tasks)
             })

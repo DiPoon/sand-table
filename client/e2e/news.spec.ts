@@ -273,7 +273,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   });
 
   await test.step("the list says where the last products go, and dry stocks are told once", async () => {
-    await expect(a.locator(".claim", { hasText: "사단 창설" }).locator(".claim-received")).toHaveText("");
+    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText("");
     const hub = await pick(a, "hub");
     await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
     for (let i = 0; i < 2; i++) {
@@ -284,7 +284,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(toast("허브의 재고가 바닥났습니다")).toBeVisible({ timeout: 30_000 });
     await expect(a.locator(".stockpile .value")).toHaveClass(/dry/);
     await pause(a);
-    await expect(a.locator(".claim", { hasText: "사단 창설" }).locator(".claim-received")).toHaveText(/^\+[1-9]\d*\/시간$/);
+    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText(/^\+[1-9]\d*\/시간$/);
     await shot(a, "5-dry");
     expect(await painted(a, DRY, 12, 3), "the bars of empty hubs").toBeGreaterThan(0);
     await advance(a, 60);

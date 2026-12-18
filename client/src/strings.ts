@@ -376,7 +376,7 @@ export const S = {
     taking: "받는 중",
     waiting: "지금은 차례가 오지 않음",
     unreached: "차례가 오지 않습니다",
-    recovered: "목표를 채움",
+    met: "목표를 채움",
     nothingOrdered: "시킨 일 없음",
     progress: {
       [ProductionProgress.UNSPECIFIED]: "곧 시작합니다",
@@ -400,6 +400,7 @@ export const S = {
     jobs: (n: number) => `일 ${n}개`,
     stockGoal: "얼마까지",
     share: (n: number) => `${n}%`,
+    raiseType: "만들 유형",
     perCorps: "군단마다",
     noEnd: "끝없이",
     upTo: (n: number) => `${n}개까지`,

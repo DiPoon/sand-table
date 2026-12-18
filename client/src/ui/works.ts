@@ -102,44 +102,44 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
 
 export const ids = (job: Job) => job.works.map((w) => w.id);
 
-/** How a line of the list is getting on, in words. What it receives is told apart from the rest. */
-export function lineStatus(store: Store, row: Row): { taking: boolean; text: string } {
+/**
+ * How a line of the list is getting on. `short` stands beside its name when there is no more to say:
+ * it is off, or has nothing to do. `text` is a line of its own.
+ */
+export function lineStatus(store: Store, row: Row): { taking: boolean; short?: string; text: string } {
   const kind = row.line!;
-  const { list, standings } = store.production;
-  const standing = standings.find((s) => s.kind === kind);
-  const on = store.building.list().lines.find((l) => l.kind === kind)?.on ?? false;
-  const taking = kind === ProductionKind.STOCK ? on && filling(store) > 0 && standing?.progress !== ProductionProgress.MET : row.received > 0;
-  const parts: string[] = [];
-  if (taking) parts.push(S.line.taking);
+  const standing = store.production.standings.find((s) => s.kind === kind);
+  const list = store.building.list();
+  const on = list.lines.find((l) => l.kind === kind)?.on ?? false;
   const idle = row.jobs.length === 0;
+  const taking = kind === ProductionKind.STOCK
+    ? on && filling(store) > 0 && standing?.progress === ProductionProgress.WORKING && !row.unreached
+    : row.received > 0;
+  const nothing = row.unreached ? S.line.unreached : S.line.waiting;
   if (kind === ProductionKind.FIGHTING || kind === ProductionKind.RESTING) {
-    if (!taking) parts.push(!row.wanting ? S.line.recovered : row.unreached ? S.line.unreached : S.line.waiting);
-    return { taking, text: parts.join(" · ") };
+    if (taking) return { taking, text: S.line.taking };
+    return row.wanting ? { taking, text: nothing } : { taking, short: S.line.met, text: "" };
   }
   if (kind === ProductionKind.MANUAL) {
-    if (!taking) parts.push(idle ? S.line.nothingOrdered : row.unreached ? S.line.unreached : S.line.waiting);
-    return { taking, text: parts.join(" · ") };
+    if (taking) return { taking, text: S.line.taking };
+    return idle ? { taking, short: S.line.nothingOrdered, text: "" } : { taking, text: nothing };
   }
-  if (!on) {
-    if (!taking) parts.push(S.line.off);
-    if (!idle) parts.push(S.line.offButGoing);
-    return { taking, text: parts.join(" · ") };
-  }
+  if (!on) return { taking, short: S.line.off, text: idle ? "" : S.line.offButGoing };
   if (!standing) return { taking, text: "" };
-  const { progress, done, goal, givenUp } = standing;
   if (row.unreached && !taking) return { taking, text: S.line.unreached };
-  if (!taking) {
-    // Works that stand there without getting anything wait for the lines above too.
-    const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
-    parts.push(waits ? S.line.waiting : S.line.progress[progress]);
-  }
+  const { progress, done, goal, givenUp } = standing;
+  const parts: string[] = [];
+  const met = progress === ProductionProgress.MET && !taking;
+  // Works that stand there without getting anything wait for the lines above too.
+  const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
+  if (!met) parts.push(taking ? S.line.taking : waits ? S.line.waiting : S.line.progress[progress]);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
   if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
   if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
   if (givenUp > 0) parts.push(S.line.givenUp(givenUp));
-  return { taking, text: parts.filter(Boolean).join(" · ") };
+  return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
 }
 
 /** What the stocks grew by in the last tick. */
@@ -235,9 +235,10 @@ export class WorksPanel {
     const received = el("span", "claim-received", head);
     const up = button(head, "up", "▲", S.work.up);
     const down = button(head, "down", "▼", S.work.down);
-    const status = el("div", "line-status", li);
+    const foot = el("div", "line-foot", li);
+    const status = el("span", "line-status", foot);
+    const fold = button(foot, "line-works", "", S.line.works);
     const settings = el("div", "line-settings", li);
-    const fold = button(li, "line-works", "", S.line.works);
     const list = el("ul", "jobs", li);
     const jobs = new Keyed<Job>(list, () => this.makeJob());
     let controls: ((list: ProductionList) => void) | null = null;
@@ -260,7 +261,7 @@ export class WorksPanel {
       controls(wanted);
       const { on } = wanted.lines[index];
       const free = switchable(kind);
-      const { taking, text } = lineStatus(store, row);
+      const { taking, short, text } = lineStatus(store, row);
       li.classList.toggle("off", !on);
       li.classList.toggle("unreached", !!row.unreached && !taking);
       setText(number, String(index + 1));
@@ -272,14 +273,20 @@ export class WorksPanel {
       toggle.title = on ? S.line.turnOff : S.line.turnOn;
       if (toggle.checked !== on) toggle.checked = on;
       const amount = kind === ProductionKind.STOCK ? filling(store) : row.received;
-      setText(received, taking ? S.perTick("+", whole(amount)) : "");
+      setText(received, taking ? S.perTick("+", whole(amount)) : (short ?? ""));
+      received.classList.toggle("nothing", !taking);
       setText(status, text);
+      settings.hidden = !on;
       up.disabled = index === 0;
       down.disabled = index === wanted.lines.length - 1;
       up.onclick = () => this.actions.list(moved(wanted, kind, wanted.lines[index - 1].kind));
       down.onclick = () => this.actions.list(moved(wanted, kind, wanted.lines[index + 2]?.kind));
-      const open = this.open.has(kind);
-      fold.hidden = !row.jobs.length;
+      // A few works of the player's own need no fold, and say themselves how they are getting on.
+      const few = kind === ProductionKind.MANUAL && row.jobs.length <= 3;
+      const open = few || this.open.has(kind);
+      fold.hidden = few || !row.jobs.length;
+      status.hidden = !text || (few && row.jobs.length > 0);
+      foot.hidden = status.hidden && fold.hidden;
       setText(fold, `${open ? "▾" : "▸"} ${S.line.jobs(row.jobs.length)}`);
       fold.setAttribute("aria-expanded", String(open));
       jobs.sync(open ? row.jobs.map((item) => ({ key: item.key, item })) : []);
@@ -310,7 +317,7 @@ export class WorksPanel {
     }
     if (kind === ProductionKind.RAISE) {
       const types = this.store!.static!.unitTypes.map((u, i): [string, string] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]);
-      const type = choose(S.work.raiseType, types, (raiseType) => ({ raiseType }));
+      const type = choose(S.line.raiseType, types, (raiseType) => ({ raiseType }));
       const counts = [0, 3, 5, 8, 10, 12, 15, 20, 30].map((n): [string, string] => [String(n), n ? S.line.upTo(n) : S.line.noEnd]);
       const perCorps = choose(S.line.perCorps, counts, (perCorps) => ({ perCorps }));
       return (list) => {

@@ -1044,8 +1044,14 @@ button.danger {
 .claim.drop-after {
   box-shadow: 0 3px 0 -1px var(--accent);
 }
-.line-status {
+.line-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
   padding: 0 0 1px 33px;
+}
+.line-status {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1069,7 +1075,8 @@ button.danger {
   font-size: 12px;
 }
 .works .line-works {
-  margin-left: 33px;
+  margin-left: auto;
+  white-space: nowrap;
   padding: 0;
   color: var(--muted);
   background: none;
