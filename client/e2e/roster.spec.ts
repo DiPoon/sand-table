@@ -5,6 +5,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
+import type { StaffPort } from "../src/staff-link";
 import { clickCell, join, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8105", viewport: { width: 1280, height: 760 } });
@@ -357,6 +358,101 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await page.keyboard.press("Escape");
     await expect(page.locator(".roster")).toBeVisible();
   });
+
+  await test.step("after a move Shift starts a new range, even where what was moved is still listed", async () => {
+    await card(page, first).click();
+    await card(page, second).click({ modifiers: ["Control"] });
+    const [a, moved, b, c, d] = await listed(page);
+    await row(page, moved).click();
+    await page.keyboard.press("Control+2");
+    await expect.poll(() => armyOf(page, [moved])).toEqual([second]);
+    expect(await listed(page)).toContain(moved);
+    expect(await selected(page)).toEqual([]);
+    await row(page, b).click({ modifiers: ["Shift"] });
+    expect(await selected(page)).toEqual([b]);
+    await row(page, d).click({ modifiers: ["Shift"] });
+    expect(await selected(page)).toEqual([b, c, d]);
+    await row(page, a).click({ modifiers: ["Shift"] });
+    expect(await selected(page)).toEqual([a, b]);
+  });
+
   await pause(page);
   await settled(page);
+
+  await test.step("while paused a corps that leaves a field army leaves its list at once, with what was picked of it", async () => {
+    // What the cards and the list show before the staff has answered: on a busy computer that takes a while.
+    const hold = () => page.evaluate(() => {
+      const { staff } = window.sandtable.session as unknown as { staff: StaffPort };
+      const { ask } = staff;
+      const late: (() => void)[] = [];
+      staff.ask = (request, done) => ask.call(staff, request, (answer) => late.push(() => done(answer)));
+      Object.assign(window, { answers: (n: number) => late.length === n, letGo: () => {
+        staff.ask = ask;
+        for (const done of late.splice(0)) done();
+      } });
+    });
+    const letGo = async (n: number) => {
+      await page.waitForFunction((n) => (window as unknown as { answers(n: number): boolean }).answers(n), n);
+      await page.evaluate(() => (window as unknown as { letGo(): void }).letGo());
+      await settled(page);
+    };
+    /** At one moment: the corps and divisions on the card of the field army, the rows of the list, and what is picked. */
+    const shown = () => page.evaluate(async () => {
+      await new Promise((done) => setTimeout(done, 50)); // the cards change just after the button is up
+      return {
+        card: document.querySelector(".field-army .army-strength")?.textContent,
+        rows: [...document.querySelectorAll<HTMLElement>(".roster-list li[data-division]")].map((r) => Number(r.dataset.division)),
+        picked: [...window.sandtable.selected],
+      };
+    });
+    const drag = async (to: { x: number; y: number }) => {
+      const from = (await card(page, third).boundingBox())!;
+      await page.mouse.move(from.x + 20, from.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 5 });
+      await page.mouse.up();
+    };
+
+    await page.locator(".field-army").click();
+    const both = await listed(page);
+    const armies = await armyOf(page, both);
+    const [stays, goes] = [second, third].map((corps) => both.filter((_, i) => armies[i] === corps));
+    const [kept, gone] = [stays[0], goes[0]];
+    await row(page, kept).click();
+    await row(page, gone).click({ modifiers: ["Control"] });
+    expect(await shown()).toEqual({ card: `군단 2 · 사단 ${both.length}`, rows: both, picked: [kept, gone] });
+
+    const bar = (await page.locator(".armybar").boundingBox())!;
+    await hold();
+    await drag({ x: bar.x + bar.width - 12, y: bar.y + 12 });
+    expect(await shown()).toEqual({ card: `군단 1 · 사단 ${stays.length}`, rows: stays, picked: [kept] });
+    await page.keyboard.press("Control+1");
+    expect(await shown()).toMatchObject({ rows: stays.slice(1), picked: [] });
+    await letGo(2);
+    await resume(page);
+    await expect.poll(() => armyOf(page, [kept])).toEqual([first]);
+    await ticks(page, 3);
+    expect(await armyOf(page, [kept, gone])).toEqual([first, third]);
+    await pause(page);
+    await settled(page);
+
+    // Into it again: what is picked stays so.
+    await row(page, stays[1]).click();
+    const head = (await page.locator(".field-army").boundingBox())!;
+    await hold();
+    await drag({ x: head.x + 20, y: head.y + 20 });
+    expect(await shown()).toEqual({ card: `군단 2 · 사단 ${both.length - 1}`, rows: both.filter((id) => id !== kept), picked: [stays[1]] });
+    await letGo(1);
+
+    await page.locator(".field-army").click();
+    await expect(page.locator(".roster")).toBeVisible();
+    await hold();
+    await page.locator(".disband-field").click();
+    expect(await page.evaluate(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+      return [".field-frame", ".roster:not([hidden])"].map((s) => document.querySelectorAll(s).length);
+    })).toEqual([0, 0]);
+    await letGo(1);
+    await expect(page.locator(".roster")).toBeHidden();
+  });
 });
