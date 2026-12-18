@@ -689,7 +689,7 @@ fn orders_are_checked_after_those_still_pending() {
     let first = command(0, raise(0, None, 1));
     let pause = command(0, pause(1, true));
     assert_eq!(check(&[], &pause), Err(RejectReason::UnknownWork));
-    assert_eq!(check(&[first.clone()], &pause), Ok(()));
+    assert_eq!(check(std::slice::from_ref(&first), &pause), Ok(()));
     let stop = command(0, cancel(1));
     let cancelled = [first.clone(), stop];
     assert_eq!(check(&cancelled, &pause), Err(RejectReason::UnknownWork));

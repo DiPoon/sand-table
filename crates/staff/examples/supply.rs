@@ -239,8 +239,9 @@ fn main() {
             (s + p.stock / PRODUCT, f + u32::from(p.factory))
         });
         let books = &state.factions[faction.index()];
+        let orders = 100 * u64::try_from(t.orders).unwrap() / state.tick; // 틱당, 100분의 1
         println!(
-            "  {} | {} {} {} {} {} {} | {} {} | {stock} | {} {} {} | {} {} | {factories} | {:.2} {}",
+            "  {} | {} {} {} {} {} {} | {} {} | {stock} | {} {} {} | {} {} | {factories} | {}.{:02} {}",
             world.factions[faction.index()].key,
             tick(t.potential),
             tick(t.made),
@@ -259,8 +260,8 @@ fn main() {
             books.raised.iter().sum::<u32>(),
             land(&first_control),
             land(&now),
-            Duration::from_secs(u64::try_from(t.orders).unwrap()).as_secs_f64()
-                / Duration::from_secs(state.tick).as_secs_f64(),
+            orders / 100,
+            orders % 100,
             t.most_orders,
         );
     }
