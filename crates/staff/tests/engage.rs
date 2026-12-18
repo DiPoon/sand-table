@@ -1171,8 +1171,7 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
         }
         // 중지한 조직은 다음에 실행을 뽑을 때까지 멈춰 있다.
         // 한곳에 모은 조직은 다음 작전을 받으면 다시 나선다.
-        let waits =
-            a.wait == Some(Wait::Paused) && !matches!(a.ended, Some((_, staff::Ending::Gathered)));
+        let waits = a.wait == Some(Wait::Paused) && !a.gathered;
         let start = matches!(order, Order::Queue { .. }) && !waits;
         out.push(Command { faction, order });
         if start {

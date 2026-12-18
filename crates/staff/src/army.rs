@@ -43,7 +43,7 @@ pub enum Wait {
     NoTargets,
 }
 
-/// 작전이나 집결이 저절로 끝난 까닭. 화면이 알린다.
+/// 작전이 저절로 끝난 까닭. 화면이 알린다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// 맡은 국경이 남지 않아 전선이 끝났다. 다른 땅의 국경으로 옮겨 가지 않는다.
@@ -54,8 +54,6 @@ pub enum Ending {
     /// 지정하는 규칙이 바뀌기 전에 저장한 전선이나 섬멸이라, 지금의 규칙으로는 같은 것을 맡는다고 할 수
     /// 없어 끝냈다. 남은 명령은 중지해 둔다.
     Unknown,
-    /// 집결지에 다 모였다. 작전이 남아 있으면 중지해 두었고, 플레이어가 실행하기를 기다린다.
-    Gathered,
 }
 
 /// 군단이나 야전군 하나의 계획. 둘은 같은 작전 목록을 가지며 사단은 항상 군단에만 속한다.
@@ -95,8 +93,10 @@ pub struct Army {
     pub sectors: Vec<(ProvinceId, ArmyId)>,
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
-    /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 집결이 끝났으면 그때까지 붙인 마지막 번호다. 플레이어가
-    /// 이 조직에 작전을 주거나 집결시키면 지운다.
+    /// 집결지에 다 모였다. 작전이 남아 있으면 중지해 두었고, 플레이어가 실행하기를 기다린다. 다음 명령을
+    /// 받으면 지운다.
+    pub gathered: bool,
+    /// 마지막으로 저절로 끝난 작전의 번호와 까닭. 플레이어가 이 조직에 작전을 주거나 집결시키면 지운다.
     pub ended: Option<(u64, Ending)>,
 }
 
@@ -143,6 +143,7 @@ impl Army {
             pins: Vec::new(),
             sectors: Vec::new(),
             sweep_lost: false,
+            gathered: false,
             ended: None,
         }
     }
@@ -181,19 +182,27 @@ impl Army {
         self.wait = None;
         self.redeploy = true;
         self.sectors.clear();
+        self.tell_nothing();
+    }
+
+    /// 저절로 생긴 일로 남겨 둔 것을 지운다. 플레이어가 다음 명령을 주었다.
+    pub(crate) fn tell_nothing(&mut self) {
         self.sweep_lost = false;
+        self.gathered = false;
         self.ended = None;
     }
 
     /// 집결지에 다 모였다. 하던 작전은 저절로 다시 시작하지 않고 중지된 채로 기다린다. 남은 작전이 없으면
     /// 명령이 없는 조직이 된다.
     pub(crate) fn finish_rally(&mut self) {
+        // 모으는 동안, 또는 바로 이 틱에 끝난 작전도 함께 알린다.
+        let (sweep_lost, ended) = (self.sweep_lost, self.ended);
         if self.queue.is_empty() {
             self.clear();
         } else {
             self.halt();
         }
-        self.ended = Some((self.last_order_id, Ending::Gathered));
+        (self.sweep_lost, self.ended, self.gathered) = (sweep_lost, ended, true);
     }
 
     /// 작전과 집결을 멈춘다. 작전 목록은 그대로다.
@@ -202,6 +211,7 @@ impl Army {
         self.waypoints.clear();
         self.running = false;
         self.wait = Some(Wait::Paused);
+        self.gathered = false;
         self.redeploy = true;
     }
 
@@ -215,8 +225,7 @@ impl Army {
         self.redeploy = true;
         self.pins.clear();
         self.sectors.clear();
-        self.sweep_lost = false;
-        self.ended = None;
+        self.tell_nothing();
     }
 }
 

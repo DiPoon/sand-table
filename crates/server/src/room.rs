@@ -208,6 +208,8 @@ pub struct Room {
     status_dirty: bool,
     /// 호스트가 새 판을 청했다. 디스크를 쓰는 일이라 루프가 [`Room::rematch`]를 따로 부른다.
     rematch_wanted: bool,
+    /// 고른 제한 시간을 아직 적지 않았다. 위와 같이 루프가 [`Room::save_time_limit`]을 부른다.
+    limit_unsaved: bool,
     info: watch::Sender<Info>,
     stats: TickStats,
 }
@@ -297,6 +299,7 @@ impl Room {
             planned: vec![None; factions],
             status_dirty: false,
             rematch_wanted: false,
+            limit_unsaved: false,
             info,
             stats: TickStats::default(),
         };
@@ -360,9 +363,6 @@ impl Room {
                 .map(|q| ((q.client, q.seq), q.command))
                 .unzip();
         if let Some(storage) = &mut self.storage {
-            if self.state.tick == 0 {
-                storage.save_time_limit(self.engine.world().time_limit)?;
-            }
             storage.before_step(self.state.tick + 1, &commands)?;
         }
         let defeated = self.defeats().count();
@@ -744,6 +744,7 @@ impl Room {
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
+        self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
@@ -865,6 +866,7 @@ impl Room {
         let mut world = self.engine.world().clone();
         world.time_limit = limit;
         self.engine = Engine::new(world);
+        self.limit_unsaved = true;
         if untouched {
             self.speed = self.first_speed();
         }
@@ -877,6 +879,23 @@ impl Room {
             self.send(index, Outgoing::Snapshot(view));
         }
         self.status_dirty = true;
+    }
+
+    /// 고른 제한 시간을 아직 적지 않았는가. 참이면 [`Room::save_time_limit`]을 부른다.
+    pub fn limit_unsaved(&self) -> bool {
+        self.limit_unsaved
+    }
+
+    /// 이 판의 제한 시간을 판의 디렉토리에 적는다. 서버를 껐다 켜도 대기실에서 고른 것이 남는다.
+    ///
+    /// 디스크에 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다: 적지 못한 채 판을 돌리면
+    /// 복구한 판이 다른 틱에 끝난다.
+    pub fn save_time_limit(&mut self) -> Result<(), PersistError> {
+        self.limit_unsaved = false;
+        match &self.storage {
+            Some(storage) => storage.save_time_limit(self.engine.world().time_limit),
+            None => Ok(()),
+        }
     }
 
     /// 명령을 접수한다(tick.md §4). 지금 상태로 검증해 결과를 바로 알리고, 통과하면 다음

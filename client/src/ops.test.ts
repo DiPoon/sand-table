@@ -44,7 +44,7 @@ function makeStore() {
 function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(st, control, factories, 1, t)!),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),

@@ -28,3 +28,11 @@ it("goes on without room to write", () => {
   played.mark("m", 1);
   expect(played.has("m", 1)).toBe(true);
 });
+
+it("keeps what another tab has written meanwhile", () => {
+  const storage = shelf();
+  const [a, b] = [new Played(storage), new Played(storage)];
+  a.mark("m", 1);
+  b.mark("m", 2);
+  expect([1, 2].map((f) => new Played(storage).has("m", f))).toEqual([true, true]);
+});

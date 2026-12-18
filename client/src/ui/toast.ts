@@ -46,8 +46,10 @@ export class Toasts {
         t.classList.add("link");
       }, SETTLE_MS);
     }
+    // One under the pointer is about to be clicked, perhaps: the next older one goes, or one too many stays.
     const shown = [...this.root.children].filter(up);
-    for (const old of shown.slice(0, Math.max(0, shown.length - MOST))) {
+    const held = this.under();
+    for (const old of shown.slice(0, Math.max(0, shown.length - MOST)).filter((o) => o !== held)) {
       this.missed.get(old)?.();
       this.drop(old);
     }
@@ -103,8 +105,12 @@ export class Toasts {
     return [...this.links.keys()].find((t) => within(t, x, y));
   }
 
-  /** Whether the click was on a notification, which then went where it leads. */
+  /**
+   * Whether the click was on a notification, which then went where it leads. One on the place it has
+   * just left does nothing: the second of a double click is not meant for the map.
+   */
   follow(x: number, y: number): boolean {
+    if (performance.now() < this.empty && [...this.root.children].some((t) => !up(t) && within(t, x, y))) return true;
     const t = this.at(x, y);
     const go = t && this.links.get(t);
     if (!go) return false;

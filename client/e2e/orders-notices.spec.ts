@@ -66,6 +66,37 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await page.keyboard.press("s");
   });
 
+  await test.step("land an order is to take keeps the colour of its nation", async () => {
+    // The share of the pixels around a province that the order leaves as they are.
+    const around = (name: string) => page.evaluate((name) => {
+      const g = window.sandtable;
+      const at = g.screenOf(g.store.static!.provinces.find((p) => p.name === name)!.id)!;
+      const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+      const { left, top } = map.getBoundingClientRect();
+      return [...map.getContext("2d")!.getImageData(at.x - left - 60, at.y - top - 60, 120, 120).data];
+    }, name);
+    await page.keyboard.press("4");
+    await focus(page, await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "바르샤바")!.id));
+    await redrawn(page);
+    const before = await around("바르샤바");
+    await page.keyboard.press("r");
+    const warsaw = await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "바르샤바")!.id);
+    await clickCell(page, warsaw);
+    await page.keyboard.press("Escape");
+    await page.mouse.move(10, 400);
+    await applied(page, corps[3]);
+    await redrawn(page);
+    const after = await around("바르샤바");
+    let same = 0;
+    for (let i = 0; i < before.length; i += 4) if ([0, 1, 2].every((k) => Math.abs(before[i + k] - after[i + k]) < 12)) same++;
+    const share = same / (before.length / 4);
+    expect(share).toBeGreaterThan(0.5);
+    expect(share).toBeLessThan(0.95);
+    await shot(page, "striped");
+    await page.keyboard.press("s");
+    await focus(page, poland);
+  });
+
   await test.step("with a tool in hand a right-click only puts it down, with Shift too", async () => {
     await page.keyboard.press("2");
     await page.keyboard.press("v");
@@ -99,7 +130,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await shot(page, "gathering");
     const there = `!s.army(${two}).destination && s.army(${two}).wait !== 0`;
     expect((await run(page, 400, there)).ok).toBe(true);
-    const text = "모두 모였습니다. 작전 실행(V)을 누르면 하던 작전으로 돌아갑니다.";
+    const text = "모두 모였습니다. 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다.";
     await expect(toast(page, text)).toBeVisible();
     await expect(card(page, two).locator(".army-wait")).toHaveText("모임");
     expect(new Set(await at(two))).toEqual(new Set([berlin]));
@@ -212,10 +243,37 @@ test("notices stay where they are under the pointer while the match runs", async
     await shot(page, "notices");
     await page.mouse.click(p.x, p.y);
     expect(await went(page)).toEqual(["둘째 알림"]);
-    // The place under the pointer stays empty for a moment: a second click hits no other notice.
-    await page.mouse.click(p.x, p.y);
-    expect(await went(page)).toEqual(["둘째 알림"]);
     await page.mouse.move(p.x, p.y - 300);
+    await expect(page.locator(".toast.gone")).toHaveCount(0);
+  });
+
+  await test.step("the second of a double click hits neither the next notice nor the map", async () => {
+    await page.keyboard.press("1");
+    const corps = await page.evaluate(() => window.sandtable.army);
+    await notice(page, "두 번 누를 알림");
+    await notice(page, "그 위의 알림");
+    await expect(toast(page, "그 위의 알림")).toHaveClass(/link/);
+    const p = await over("두 번 누를 알림");
+    await page.mouse.click(p.x, p.y, { clickCount: 2 });
+    expect(await went(page)).toEqual(["둘째 알림", "두 번 누를 알림"]);
+    expect(await page.evaluate(() => window.sandtable.army)).toBe(corps);
+    await page.keyboard.press("Escape");
+    await page.mouse.move(p.x, p.y - 300);
+  });
+
+  await test.step("the one under the pointer is not pushed out by the sixth", async () => {
+    for (let i = 1; i <= 5; i++) await notice(page, `쌓인 알림 ${i}`);
+    // Those of the steps before are gone by now, or go first.
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);
+    await expect(toast(page, "쌓인 알림 5")).toHaveClass(/link/);
+    await over("쌓인 알림 1");
+    const before = await box("쌓인 알림 1");
+    await notice(page, "여섯째");
+    await notice(page, "일곱째");
+    expect(await box("쌓인 알림 1")).toEqual(before);
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    expect((await went(page)).at(-1)).toBe("쌓인 알림 1");
+    await page.mouse.move(before.x, before.y - 400);
     await expect(page.locator(".toast.gone")).toHaveCount(0);
   });
 
@@ -223,7 +281,7 @@ test("notices stay where they are under the pointer while the match runs", async
     for (let i = 1; i <= 7; i++) await notice(page, `${i}번 소식`);
     await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);
     const pushed = Number(await page.locator(".log-button .badge").textContent());
-    expect(pushed).toBeGreaterThanOrEqual(3);
+    expect(pushed).toBeGreaterThanOrEqual(2);
     await page.locator(".log-button").click();
     await expect(page.locator(".log-button .badge")).toBeHidden();
     const lines = page.locator(".notice-log li .link");

@@ -234,7 +234,6 @@ export class Plans {
             out.queue[index] = mission;
             if (index === 0) out.pins = out.sectors = [];
           }
-          out.sweepLost = false;
           forgetEnding(out);
           break;
         }
@@ -243,12 +242,12 @@ export class Plans {
           out.wait = Wait.UNSPECIFIED;
           out.destination = undefined;
           out.waypoints = [];
-          out.sweepLost = false;
           forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
           out.wait = Wait.PAUSED;
+          out.gathered = false;
           out.destination = undefined;
           out.waypoints = [];
           break;
@@ -266,7 +265,6 @@ export class Plans {
           out.running = false;
           out.wait = Wait.UNSPECIFIED;
           out.sectors = [];
-          out.sweepLost = false;
           forgetEnding(out);
           break;
         case "setCommander":
@@ -309,12 +307,13 @@ function clearOrders(army: Army) {
   army.waypoints = [];
   army.pins = [];
   army.sectors = [];
-  army.sweepLost = false;
   forgetEnding(army);
 }
 
-/** An operation the player gives clears the notice of one that ended on its own. */
+/** An order of the player clears what is left to tell of what happened on its own. */
 function forgetEnding(army: Army) {
+  army.sweepLost = false;
+  army.gathered = false;
   army.endedOrder = 0n;
   army.ending = Ending.UNSPECIFIED;
 }

@@ -61,7 +61,7 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
   });
 
   await test.step("the host goes on, and the card of the other stays through the lobby and the start", async () => {
-    await a.locator(".result .primary:visible").click();
+    await a.locator(".result .primary").click();
     await expect(a.locator(".lobby")).toBeVisible();
     await expect(a.locator(".result")).toBeHidden();
     await expect(b.locator(".result .next-match")).toContainText("호스트가 새 판을 열었습니다");
@@ -88,8 +88,12 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
   await test.step("a reload shows the own result again; one who was not there sees no result", async () => {
     await surrender(b);
     await expect(b.locator(".result h2")).toHaveText("패배");
-    await b.reload();
-    await expect(b.locator(".result h2")).toHaveText("패배");
+    // Both were in it, in two tabs of one browser.
+    for (const [page, verdict] of [[a, "승리"], [b, "패배"]] as const) {
+      await expect(page.locator(".result h2")).toHaveText(verdict);
+      await page.reload();
+      await expect(page.locator(".result h2")).toHaveText(verdict);
+    }
     await b.locator(".leave").click();
     const stranger = await browser.newContext({ viewport: { width: 1280, height: 760 } });
     const c = await stranger.newPage();

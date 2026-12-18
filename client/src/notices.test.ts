@@ -137,7 +137,7 @@ describe("what became of operations", () => {
   const mission = (kind: MissionKind, targets: number[] = []): Mission => ({ kind, targets, territory: [], borders: [], nations: [], everyone: false });
   const army = (id: number, more: Partial<Army> = {}): Army => ({
     id, name: `제${id}군단`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   });
   const look = (watch: ArmyWatch, controllers: number[], ...armies: Army[]) =>
@@ -149,19 +149,23 @@ describe("what became of operations", () => {
     const over = [army(1, { ending: Ending.DESTROY, endedOrder: 3n }), army(2, { wait: Wait.FAILED, sweepLost: true })];
     expect(look(watch, [], ...over)).toEqual(["1 destroy", "2 breach", "2 sweep"]);
     expect(look(watch, [], ...over)).toEqual([]);
-    // The end of a rally has the number of the last order, which may be the one that ended before.
-    const gathered = army(1, { ending: Ending.GATHERED, endedOrder: 3n });
+    const gathered = army(1, { gathered: true });
     expect(look(watch, [], gathered)).toEqual(["1 gathered"]);
+    expect(look(watch, [], gathered)).toEqual([]);
     expect(look(watch, [], army(1))).toEqual([]);
     expect(look(watch, [], gathered)).toEqual(["1 gathered"]);
+    // Both at once: the last of the land was taken by gathering there.
+    const both = army(1, { gathered: true, ending: Ending.DESTROY, endedOrder: 3n });
+    expect(look(new ArmyWatch(), [], both)).toEqual(["1 destroy", "1 gathered"]);
   });
 
   it("says where a corps goes that has gathered: nowhere, or back to the operations of its field army", () => {
-    const gathered = { ending: Ending.GATHERED, endedOrder: 1n, parent: 9 };
-    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n] };
+    const gathered = { gathered: true, parent: 9 };
+    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n], running: true };
     const field = army(9, { field: true });
     expect(look(new ArmyWatch(), [], army(1, gathered), field)).toEqual(["1 gathered"]);
     expect(look(new ArmyWatch(), [], army(1, gathered), { ...field, ...front })).toEqual(["1 rejoined"]);
+    expect(look(new ArmyWatch(), [], army(1, gathered), { ...field, ...front, running: false })).toEqual(["1 gathered"]);
     expect(look(new ArmyWatch(), [], army(1, { ...gathered, ...front }), { ...field, ...front })).toEqual(["1 gathered"]);
   });
 
@@ -190,6 +194,6 @@ describe("what became of operations", () => {
     expect(mixed.map((n) => [n.text.split(" · ")[0], n.urgent, n.armies])).toEqual([
       ["군단 1개와 야전군 1개의 전선이 끝났습니다", false, [1, 9]], ["제2군단", false, [2]], ["제3군단의 섬멸 실패", true, [3]],
     ]);
-    expect(mixed[1].text).toContain("작전 실행(V)을 누르면 하던 작전으로");
+    expect(mixed[1].text).toContain("작전 실행(V)을 누르면 남은 작전으로");
   });
 });

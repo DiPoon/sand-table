@@ -142,7 +142,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     const t = e.target as HTMLElement | null;
     // A list closed without a new choice keeps the focus. The keys of the map belong to the map again;
     // the arrows, Enter and Tab still work the list for those who came to it by the keyboard.
-    if (t?.tagName === "SELECT" && !isOpen(t) && (letterOf(e) || /^([0-9+=_[\]-]|Escape)$/.test(e.key) || e.code.startsWith("Bracket"))) {
+    const chord = e.ctrlKey || e.metaKey || e.altKey; // the browser's
+    if (t?.tagName === "SELECT" && !chord && !isOpen(t) && (letterOf(e) || /^([0-9+=_[\]-]|Escape)$/.test(e.key) || e.code.startsWith("Bracket"))) {
       t.blur();
       e.preventDefault(); // no choice by its first letter
     } else if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;

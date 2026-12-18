@@ -41,7 +41,7 @@ export class Lobby {
     this.limit = el("fieldset", "lobby-limit", card);
     el("legend", "", this.limit, S.limit.title);
     this.choices = el("div", "limit-choices", this.limit);
-    this.limitHint = el("p", "lobby-hint", this.limit);
+    this.limitHint = el("p", "limit-hint", this.limit);
     this.choices.addEventListener("click", (e) => {
       const ticks = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset.ticks;
       if (ticks !== undefined) actions.limit(Number(ticks));

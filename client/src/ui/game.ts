@@ -1132,8 +1132,10 @@ export class Game {
 
   /** Others that hold the same border with a front of their own, rather than as one field army. */
   private tellShared(army: Army, front: Mission) {
-    const cells = (a: Army) => Math.max(0, ...a.queue.map((m) => shared(front, m)));
-    const others = this.hl.armies.filter((a) => a.id !== army.id && cells(a) > 0);
+    // Not one that only waits its turn, or was stopped; nor the field army of a corps, or a corps of
+    // this field army, that the player gave a front of its own.
+    const cells = (a: Army) => (a.queue.length && (a.running || a.wait === Wait.START) ? shared(front, a.queue[0]) : 0);
+    const others = this.hl.armies.filter((a) => a.id !== army.id && a.id !== army.parent && a.parent !== army.id && cells(a) > 0);
     if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), Math.max(...others.map(cells))), "info", 10_000);
   }
 

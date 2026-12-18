@@ -104,21 +104,21 @@ fn the_front_waits_for_the_rally_and_for_the_player() {
     g.rally(1);
     assert_eq!((g.a().destination, g.a().running), (Some(p(1)), false));
     assert_eq!((&g.a().queue, &g.a().order_ids[..]), (&queue, &[1, 2][..]));
-    assert_eq!(g.a().ended, None);
+    assert!(!g.a().gathered);
 
     // 다 모이면 멈춘 채로 알린다. 저절로 전선으로 돌아가지 않는다.
     g.idle(4);
     assert_eq!(g.stand(), [1, 1]);
     assert_eq!((g.a().destination, g.a().running), (None, false));
     assert_eq!(g.a().wait, Some(Wait::Paused));
-    assert_eq!(g.a().ended, Some((2, Ending::Gathered)));
+    assert!(g.a().gathered);
     assert_eq!(g.a().queue, queue);
     g.idle(20);
     assert_eq!(g.stand(), [1, 1]);
 
     // 작전 실행 하나로 하던 전선에 다시 선다.
     g.order(&[Order::Start { army: A }]);
-    assert_eq!((g.a().wait, g.a().ended), (None, None));
+    assert_eq!((g.a().wait, g.a().gathered), (None, false));
     g.idle(4);
     assert_eq!(g.stand(), [3, 11]);
     assert_eq!(g.a().order_ids, [1, 2]);
@@ -131,7 +131,7 @@ fn a_rally_that_takes_a_province_stays_there_until_the_player_says() {
     g.idle(8);
     assert_eq!(g.state.controller(p(5)), Some(ours()));
     assert_eq!(g.stand(), [5, 5]);
-    assert_eq!(g.a().ended, Some((2, Ending::Gathered)));
+    assert!(g.a().gathered);
     // 모이는 동안에도 전선은 국경을 따라간다.
     let Mission::Front { edges, .. } = &g.a().queue[0] else {
         panic!("{:?}", g.a().queue)
@@ -164,7 +164,7 @@ fn start_and_stop_end_a_rally_on_the_way() {
         g.idle(10);
         if stop {
             assert_eq!(g.stand(), there);
-            assert_eq!((g.a().wait, g.a().ended), (Some(Wait::Paused), None));
+            assert_eq!((g.a().wait, g.a().gathered), (Some(Wait::Paused), false));
             let idle = |d: &common::table::Division| d.assignment == Assignment::Idle;
             assert!(g.state.divisions[..2].iter().all(idle));
         } else {
@@ -185,7 +185,7 @@ fn without_operations_a_rally_ends_as_before_and_cancel_takes_everything() {
     g.idle(5);
     assert_eq!(g.stand(), [1, 1]);
     assert_eq!((g.a().wait, g.a().running), (None, false));
-    assert_eq!(g.a().ended, Some((2, Ending::Gathered)));
+    assert!(g.a().gathered);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn a_corps_of_a_field_army_goes_back_to_it_after_a_rally() {
     // 군단에 따로 맡긴 작전이 없으므로, 군단이 직접 받은 명령을 마치면 야전군의 작전으로 돌아간다(§5.1).
     g.rally(1);
     g.idle(8);
-    assert_eq!(g.a().ended, Some((2, Ending::Gathered)));
+    assert!(g.a().gathered);
     assert_eq!(g.stand(), [3, 11]);
 }
 
@@ -262,4 +262,28 @@ fn a_pocket_that_opened_during_the_rally_fails_when_its_turn_comes() {
     assert_eq!(g.a().wait, Some(Wait::Failed));
     assert_eq!(g.a().order_ids, [2]);
     assert_eq!(g.stand(), [0, 0]);
+}
+
+/// 포위한 땅의 마지막 칸에 모이면 섬멸과 집결이 한 틱에 끝난다. 둘 다 알린다.
+#[test]
+fn an_operation_that_ends_with_the_rally_is_told_too() {
+    // 적의 12는 우리 땅에 갇힌 한 칸이다. 적의 본토는 6, 7, 14, 15다.
+    let mut world = board();
+    for at in [4, 5, 13] {
+        world.initial_control[at] = Some(ours());
+    }
+    let mut engine = Engine::new(world);
+    let state = engine.initial_state(7);
+    let mut g = Game { engine, state };
+    g.order(&[Order::Queue {
+        army: A,
+        order_id: 1,
+        task: Task::Destroy(p(12)),
+    }]);
+    assert!(matches!(g.a().queue[0], Mission::Pocket { .. }));
+    g.rally(12);
+    g.idle(8);
+    assert_eq!(g.a().destination, None);
+    assert!(g.a().gathered);
+    assert_eq!(g.a().ended, Some((1, Ending::Destroy)));
 }

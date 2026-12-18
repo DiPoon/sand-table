@@ -167,7 +167,6 @@ export const S = {
     hint: "지나간 알림을 다시 봅니다",
     missed: (n: number) => `못 보고 지나간 알림 ${n}개`,
     none: "아직 알림이 없습니다",
-    close: "닫기",
   },
 
   // What happened on its own, at the bottom of the map
@@ -543,7 +542,7 @@ export const S = {
   standing: {
     gathering: "모으는 중",
     gathered: "모임",
-    gatheredText: "모두 모임 · 실행(V)을 누르면 하던 작전으로",
+    gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     recovering: (n: number) => `회복 중 ${n}`,
     leaving: "적 후퇴 중",
     short: {
@@ -582,7 +581,7 @@ export const S = {
     destroy: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
     unknown: (name: string, more: boolean) =>
       `${name}의 전선·섬멸을 끝냈습니다 · 지정하는 규칙이 바뀌기 전에 저장한 것이라 그대로 이을 수 없습니다. 다시 지정하세요.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
-    gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 하던 작전으로 돌아갑니다." : ""}`,
+    gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다." : ""}`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
@@ -626,7 +625,7 @@ export const S = {
   editAction: "수정",
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
-  persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다.`,
+  persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(S)로 지우고 새로 맡기세요.`,
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",

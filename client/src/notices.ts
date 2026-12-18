@@ -4,7 +4,7 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { independent, MAX_WAYPOINTS } from "./ops";
+import { MAX_WAYPOINTS } from "./ops";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
@@ -153,6 +153,7 @@ export interface ArmyEvent {
 interface ArmySeen {
   failed: boolean;
   lost: boolean;
+  gathered: boolean;
   ended: string;
   /** The occupation that had something left to take when last seen, and the last one that had nothing. */
   open: string;
@@ -161,7 +162,6 @@ interface ArmySeen {
 
 const ENDINGS: Record<Ending, ArmyEventKind | null> = {
   [Ending.UNSPECIFIED]: null,
-  [Ending.GATHERED]: "gathered",
   [Ending.FRONT]: "front",
   [Ending.DESTROY]: "destroy",
   [Ending.UNKNOWN]: "unknown",
@@ -188,11 +188,12 @@ export class ArmyWatch {
       // Each operation that ends on its own is told once, by its order ID.
       const why = ENDINGS[a.ending];
       const ended = why ? `${why}:${a.endedOrder}` : "";
-      if (why && ended !== last?.ended) {
-        const parent = armies.find((p) => p.id === a.parent);
-        tell(why === "gathered" && !a.queue.length && parent && independent(parent) ? "rejoined" : why);
+      if (why && ended !== last?.ended) tell(why);
+      if (a.gathered && !last?.gathered) {
+        const field = armies.find((p) => p.id === a.parent);
+        tell(!a.queue.length && field?.running ? "rejoined" : "gathered");
       }
-      const now: ArmySeen = { failed, lost: a.sweepLost, ended, open: last?.open ?? "", secured: last?.secured ?? "" };
+      const now: ArmySeen = { failed, lost: a.sweepLost, gathered: a.gathered, ended, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
       if (occupation) {
         const { key, targets } = occupation;

@@ -449,7 +449,9 @@ export interface Army {
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
-  /** The order that ended on its own last, and why; 0n and unspecified when none. GATHERED is the end of a direct movement. */
+  /** All are at the destination it had. The mission queue waits for the player. */
+  gathered: boolean;
+  /** The order that ended on its own last, and why; 0n and unspecified when none. */
   endedOrder: bigint;
   ending: Ending;
 }
@@ -613,6 +615,7 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   pins: [],
   sectors: [],
   sweepLost: false,
+  gathered: false,
   endedOrder: 0n,
   ending: Ending.UNSPECIFIED,
   orderIds: [],
@@ -636,6 +639,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    gathered: a.gathered,
     endedOrder: a.endedOrder,
     ending: a.ending,
     orderIds: [...a.orderIds],

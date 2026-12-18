@@ -8,7 +8,7 @@
 <state-dir>/<match-id>/
 ├── commands.log            # 명령 + 해시. append-only
 ├── match.key               # 클라이언트가 어느 판인지 가르는 이름([protocol.md](protocol.md)의 match_key). 없으면 새로 정한다
-├── time-limit              # 이 판의 제한 시간(틱, 0은 없음). 첫 틱 전에 적는다. 없으면 시나리오의 것
+├── time-limit              # 이 판의 제한 시간(틱, 0은 없음). 호스트가 고를 때와 새 판을 열 때 적는다. 없으면 시나리오의 것
 └── snapshots/
     └── 000000000720.snap   # 파일 이름 = 틱
 <state-dir>/<match-id>.finished/

@@ -40,7 +40,7 @@ export class ResultCard {
     this.fold = el("button", "", row);
     this.again = el("button", "primary", row, S.end.again);
     this.again.title = S.end.againHint;
-    this.close = el("button", "primary", row);
+    this.close = el("button", "go-on", row);
     this.fold.type = this.again.type = this.close.type = "button";
     this.again.onclick = () => {
       this.left = this.last?.matchKey ?? "";

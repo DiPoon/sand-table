@@ -1038,6 +1038,9 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
 fn limit(room: &mut Room, client: &Client, ticks: u64) {
     let client = client.id;
     room.handle(Event::SetTimeLimit { client, ticks });
+    if room.limit_unsaved() {
+        room.save_time_limit().unwrap();
+    }
     room.settle();
 }
 
@@ -1118,6 +1121,13 @@ fn the_picked_time_limit_outlives_the_server() {
         let mut room = open();
         let a = join(&mut room, 1, "azure", "", 256);
         limit(&mut room, &a, picked);
+        // 시작하기 전에 꺼져도 고른 것은 남는다.
+        room.shutdown().unwrap();
+        let mut room = open();
+        let mut a = join(&mut room, 1, "azure", "", 256);
+        let status = last_status(&a.drain().0);
+        assert_eq!(status.phase, Phase::Lobby);
+        assert_eq!(status.time_limit, (picked != 0).then_some(picked));
         room.handle(Event::Start { client: a.id });
         for _ in 0..4 {
             room.tick().unwrap();
@@ -1139,6 +1149,18 @@ fn the_picked_time_limit_outlives_the_server() {
         room.shutdown().unwrap();
         let report = persist::verify_dir(world_of(scenario), dir.path()).unwrap();
         assert_eq!(report.last_tick, last);
+
+        // 다음 판은 앞 판의 것으로 열리고, 그 대기실에서 꺼져도 그렇다.
+        if picked != 0 {
+            let mut room = open();
+            room.rematch().unwrap();
+            room.shutdown().unwrap();
+            let mut room = open();
+            let mut a = join(&mut room, 3, "azure", "", 256);
+            let status = last_status(&a.drain().0);
+            assert_eq!(status.phase, Phase::Lobby);
+            assert_eq!(status.time_limit, Some(picked));
+        }
     }
 }
 
@@ -1150,10 +1172,20 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
     let _a = run_ticks(&mut room, 2);
     room.shutdown().unwrap();
     std::fs::write(dir.path().join("time-limit"), "soon").unwrap();
-    let world = world_of(None);
-    let error = persist::verify_dir(world, dir.path()).unwrap_err();
+    let error = persist::verify_dir(world_of(None), dir.path()).unwrap_err();
     assert!(
         matches!(error, persist::PersistError::TimeLimit(_)),
         "{error}"
     );
+    let opened = Room::open(RoomConfig {
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: Some(dir.path().to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    let error = opened.err().unwrap().to_string();
+    assert!(error.contains("time-limit"), "{error}");
 }

@@ -11,10 +11,14 @@ const KEY = "sandtable.played";
 const KEPT = 20;
 
 export class Played {
-  private readonly known: string[];
+  private known: string[];
 
   constructor(private readonly storage: PlayedStorage) {
-    this.known = (storage.getItem(KEY) ?? "").split(" ").filter(Boolean);
+    this.known = this.read();
+  }
+
+  private read(): string[] {
+    return (this.storage.getItem(KEY) ?? "").split(" ").filter(Boolean);
   }
 
   has(matchKey: string, faction: number): boolean {
@@ -23,8 +27,8 @@ export class Played {
 
   mark(matchKey: string, faction: number) {
     if (!matchKey || this.has(matchKey, faction)) return;
-    this.known.push(`${matchKey}.${faction}`);
-    this.known.splice(0, this.known.length - KEPT);
+    // Another tab may have written its own since.
+    this.known = [...new Set([...this.read(), ...this.known, `${matchKey}.${faction}`])].slice(-KEPT);
     try {
       this.storage.setItem(KEY, this.known.join(" "));
     } catch {

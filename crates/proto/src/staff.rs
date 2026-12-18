@@ -607,13 +607,13 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         pins: sectors(&army.pins),
         sectors: sectors(&army.sectors),
         sweep_lost: army.sweep_lost,
+        gathered: army.gathered,
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,
             Some((_, Ending::Front)) => pb::Ending::Front,
             Some((_, Ending::Unknown)) => pb::Ending::Unknown,
             Some((_, Ending::Destroy)) => pb::Ending::Destroy,
-            Some((_, Ending::Gathered)) => pb::Ending::Gathered,
         }),
     }
 }

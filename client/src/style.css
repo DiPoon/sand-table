@@ -431,7 +431,8 @@ button:disabled {
   cursor: default;
 }
 
-button.primary {
+button.primary,
+.result .go-on {
   background: #c9a227;
   border-color: #c9a227;
   color: #17191c;
@@ -439,7 +440,8 @@ button.primary {
   padding: 8px 18px;
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+.result .go-on:hover {
   background: #e0b733;
 }
 
@@ -1110,7 +1112,9 @@ button.danger {
 .limit-choices button:disabled.active {
   opacity: 1;
 }
-.lobby-limit .lobby-hint {
+.limit-hint {
+  margin: 0;
+  color: var(--muted);
   font-size: 12px;
   word-break: keep-all;
 }

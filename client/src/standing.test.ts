@@ -16,7 +16,7 @@ const st = new StaticInfo(create(StaticDataSchema, {
 const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false });
 const army = (id: number, more: Partial<Army> = {}): Army => ({
   id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({
@@ -74,7 +74,7 @@ describe("what a corps is at", () => {
     const plans = [{ ...gathering, wait: Wait.PARTIAL }];
     const partial = standing(makeStore([division(1), division(2, { halt: Halt.ORGANIZATION, path: [2] })], plans), plans[0], plans);
     expect(partial).toEqual({ short: "모으는 중", text: "일부 이동 · 사단 1개 회복 중", waits: true });
-    expect(short(army(1, { ...destroy, wait: Wait.PAUSED, ending: Ending.GATHERED }))).toBe("모임");
+    expect(short(army(1, { ...destroy, wait: Wait.PAUSED, gathered: true }))).toBe("모임");
   });
 });
 

@@ -2,7 +2,7 @@
 // its orders. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { independent } from "./ops";
 import { doing } from "./roster";
 import type { Army, Division, Store } from "./store";
@@ -48,8 +48,7 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
-  const gathered = wait === Wait.PAUSED && army.ending === Ending.GATHERED;
-  if (gathered) return { short: S.standing.gathered, text: S.standing.gatheredText, waits: true };
+  if (wait === Wait.PAUSED && army.gathered) return { short: S.standing.gathered, text: S.standing.gatheredText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
     const text = waitLabel(wait, kind, n);

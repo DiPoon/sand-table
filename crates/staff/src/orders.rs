@@ -262,8 +262,7 @@ impl Desk {
                         a.wait = Some(Wait::Start);
                     }
                 }
-                a.sweep_lost = false;
-                a.ended = None;
+                a.tell_nothing();
                 a.push_order(next, m);
             }
             Order::Replace { order_id, task, .. } => {
@@ -296,8 +295,7 @@ impl Desk {
                         a.sectors.clear();
                     }
                     a.queue[at] = m;
-                    a.sweep_lost = false;
-                    a.ended = None;
+                    a.tell_nothing();
                 }
             }
             Order::Start { .. } => {
@@ -312,8 +310,7 @@ impl Desk {
                     a.destination = None;
                     a.waypoints.clear();
                     a.redeploy = true;
-                    a.sweep_lost = false;
-                    a.ended = None;
+                    a.tell_nothing();
                 }
             }
             Order::Stop { .. } => {

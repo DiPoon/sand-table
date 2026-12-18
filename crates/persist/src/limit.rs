@@ -21,13 +21,18 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> PersistError {
 }
 
 /// 이 판의 제한 시간을 적는다. 첫 틱을 돌리기 전에 부른다. 디스크에 닿은 뒤에 돌아온다.
+///
+/// 다 쓴 다음에 이름을 바꾼다. 어느 순간에 꺼져도 앞의 값이거나 새 값이지, 쓰다 만 것이 아니다.
 pub fn write_time_limit(dir: &Path, limit: Option<u64>) -> Result<(), PersistError> {
     let path = dir.join(LIMIT_FILE);
+    let temporary = dir.join(format!("{LIMIT_FILE}.tmp"));
     let text = format!("{}\n", limit.unwrap_or(0));
-    let mut file = File::create(&path).map_err(io(&path))?;
+    let mut file = File::create(&temporary).map_err(io(&temporary))?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
-        .map_err(io(&path))?;
+        .map_err(io(&temporary))?;
+    drop(file); // 윈도우는 열린 파일의 이름을 바꾸지 못한다.
+    fs::rename(&temporary, &path).map_err(io(&path))?;
     sync_dir(dir)
 }
 

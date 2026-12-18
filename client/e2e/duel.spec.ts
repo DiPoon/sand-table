@@ -119,6 +119,8 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
   await test.step("the host opens a new match, with nothing left of the old one", async () => {
     await a.keyboard.press("1");
     await a.locator(".result .primary").click();
+    // The other one reads the result until it is closed (next-match.spec.ts).
+    await b.getByRole("button", { name: "닫고 대기실로" }).click();
     for (const page of both) {
       await expect(page.locator(".lobby")).toBeVisible();
       await expect(page.locator(".result")).toBeHidden();
@@ -174,9 +176,9 @@ test("a paused match takes the surrender when it goes on", async ({ context }) =
   await a.goto("/");
   const key = await a.locator(".faction").first().getAttribute("data-key");
   await join(a, "carol", key!);
-  // The match of the test before has ended; its host has left.
-  await a.locator(".result .primary").click();
-  await a.locator(".lobby button.primary").click();
+  // The match of the test before has ended; its host has left. This one was not in it.
+  await a.getByRole("button", { name: "새 판 열기" }).click();
+  await a.getByRole("button", { name: "시작", exact: true }).click();
   await a.locator(".pause").click();
   await settled(a);
   await a.locator(".surrender").click();
