@@ -1314,6 +1314,9 @@ mod tests {
                 }
             }
             assert!(read > 0);
+            for end in 0..whole.len() {
+                assert!(load(&map, desk.faction, &whole[..end]).is_err(), "{end}");
+            }
             // 뷰를 본 적이 없다면서 조직에 전선이 있다.
             let mut unseen = desk.clone();
             unseen.tick = None;
@@ -1321,6 +1324,32 @@ mod tests {
             unseen.factories.clear();
             let bytes = save_old(&map, &unseen, format);
             assert!(load(&map, desk.faction, &bytes).is_err());
+        }
+    }
+
+    /// 벌인 일과 취소한 것이 든 생산 목록. 잘리면 거부하고, 망가졌는데 읽힌 것도 계획을 내고 다시 저장한다.
+    #[test]
+    fn a_damaged_production_list_at_work_never_brings_the_staff_down() {
+        let (map, us, old) = played_in_format_4();
+        let now = Staff::load(map.clone(), us, &old).unwrap().save();
+        for whole in [old, now] {
+            for end in 0..whole.len() {
+                assert!(load(&map, us, &whole[..end]).is_err(), "{end}");
+            }
+            let mut read = 0;
+            for at in 41..whole.len() {
+                for value in [0, 1, 2, 200] {
+                    let mut bytes = whole.clone();
+                    bytes[at] = value;
+                    if let Ok(mut staff) = Staff::load(map.clone(), us, &bytes) {
+                        staff.commands();
+                        let again = staff.save();
+                        assert!(load(&map, us, &again).is_ok(), "{at} {value}");
+                        read += 1;
+                    }
+                }
+            }
+            assert!(read > 0);
         }
     }
 
@@ -1338,10 +1367,9 @@ mod tests {
         assert!(!staff.production().lines.iter().any(on));
     }
 
-    /// 형식 4를 쓰던 코드(`d2fc65c`)가 진짜로 저장한 것이다. 그 판은 31틱을 돌린 것이고, 켠 줄들이 일을
-    /// 벌이고 있으며, 생산 시설 하나는 플레이어가 취소했다. 지도의 해시만 지금 것으로 바꿔 읽는다.
-    #[test]
-    fn a_plan_saved_in_format_4_keeps_its_production_list() {
+    /// 형식 4를 쓰던 코드(`d2fc65c`)가 진짜로 저장한 것과, 그 지도와 나라. 그 판은 31틱을 돌린 것이고, 켠
+    /// 줄들이 일을 벌이고 있으며, 생산 시설 하나는 플레이어가 취소했다. 지도의 해시만 지금 것으로 바꾼다.
+    fn played_in_format_4() -> (Map, FactionId, Vec<u8>) {
         let mut world = grid(8, 4, 2, 0);
         let mut lake = world.terrains[0].clone();
         lake.passable = false;
@@ -1356,7 +1384,12 @@ mod tests {
         let mut head = Encoder::new();
         head.hash(&map.data_hash);
         bytes.splice(8..40, head.into_bytes());
+        (map, us, bytes)
+    }
 
+    #[test]
+    fn a_plan_saved_in_format_4_keeps_its_production_list() {
+        let (map, us, bytes) = played_in_format_4();
         // 목록의 설정, 벌인 일, 취소한 것, 줄마다의 형편까지 한 바이트도 다르지 않다.
         let saved = load(&map, us, &bytes).unwrap();
         let mut production = Encoder::new();
