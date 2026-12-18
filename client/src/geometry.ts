@@ -464,6 +464,8 @@ export class Camera {
   x = 0;
   y = 0;
   scale = 1;
+  /** The zoom at which the whole map fits the screen. */
+  whole = 1;
   minScale = 0.05;
   maxScale = 20;
 
@@ -486,7 +488,8 @@ export class Camera {
     const h = Math.max(1, r.y1 - r.y0);
     const s = Math.max(1e-6, Math.min((width - 2 * padding) / w, (height - 2 * padding) / h));
     this.scale = s;
-    this.minScale = s / 4;
+    this.whole = s;
+    this.minScale = s / 2;
     this.maxScale = Math.max(s * 12, typical > 0 ? maxCellPx / typical : 0);
     this.x = r.x0 + w / 2 - width / 2 / s;
     this.y = r.y0 + h / 2 - height / 2 / s;

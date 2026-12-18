@@ -10,7 +10,7 @@ use std::time::Duration;
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
-use server::storage::{OpenError, Storage};
+use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
     Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
@@ -809,6 +809,7 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
 #[cfg(unix)]
 #[test]
 fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
+    use server::storage::Storage;
     use std::fs::{Permissions, set_permissions};
     use std::os::unix::fs::PermissionsExt;
 

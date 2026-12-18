@@ -213,7 +213,8 @@ test.describe.serial("web client", () => {
     await expect(page.locator(".toast.error").first()).toContainText("그곳으로 가는 경로가 없습니다");
     await shot(page, "11-rejected");
 
-    // Both into Greyhaven. Zoomed all the way out, the stack still shows one counter beside "+1".
+    // Both into Greyhaven. Zoomed all the way out the cells of this small map still have room for
+    // counters of their own: at least one of the two shows, beside "+1" if it has to.
     await rightClickProvince(page, "p07");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(4)?.province === p, greyhaven, { timeout: 30_000 });
     const center = await g<Pt>(page, `g.screenOf(${greyhaven})`);
@@ -221,7 +222,7 @@ test.describe.serial("web client", () => {
     for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 400);
     await page.waitForFunction(() => {
       const g = (window as any).sandtable;
-      return g.cam.scale === g.cam.minScale && (!!g.counterOf(2) || !!g.counterOf(4));
+      return g.cam.scale === g.cam.minScale && g.drawn && (!!g.counterOf(2) || !!g.counterOf(4));
     });
     await shot(page, "11b-zoomed-out");
 
