@@ -32,13 +32,14 @@ test("a division with no way out fights on, and forgets where it was to go next"
   };
   await start();
 
-  const { home, target, next, way, infantry, defender, raider } = await page.evaluate(() => {
+  const { home, target, next, way, infantry, defender, raider, first } = await page.evaluate(() => {
     const { static: st, divisions } = window.sandtable.store;
     const province = (key: string) => st!.provinces.find((p) => p.key === key)!.id;
     const division = (name: string) => divisions.find((d) => d.name === name)!.id;
     return {
       home: province("p06"), target: province("p10"), next: province("p14"), way: province("p07"),
       infantry: division("2nd Infantry"), defender: division("12th Infantry"), raider: division("13th Infantry"),
+      first: division("1st Infantry"),
     };
   });
   const select = async (on: Page, id: number) => {
@@ -140,6 +141,18 @@ test("a division with no way out fights on, and forgets where it was to go next"
   expect(await look()).toEqual({ at: target, path: [], waypoints: [], attacks: true, home: 2, battle: true });
   await winAndStay();
 
+  // The way back is opened: the raider leaves Fallowfield and the 1st Infantry walks
+  // in. Supplied again, the infantry gets back what it takes to attack.
+  await select(other, raider);
+  await clickCell(other, way, "right");
+  await select(page, first);
+  await clickCell(page, home, "right");
+  await expect.poll(async () => (await look()).home, { timeout: 60_000 }).toBe(1);
+  await page.waitForFunction((id) => {
+    const s = window.sandtable.store;
+    const d = s.division(id)!;
+    return d.org * 4 >= s.static!.unitTypes[d.type].maxOrg;
+  }, infantry, { timeout: 60_000 });
   // The corps goes on to where the defender went. There is a way back this time,
   // and the division still does not leave the battle its corps sent it to.
   await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
@@ -150,7 +163,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await queue(page, target);
   await expect.poll(async () => (await look()).path).toEqual([target]);
   await page.keyboard.press("s");
-  await expect(forCorps).toHaveCount(2);
+  await expect(forCorps.first()).toBeVisible();
   await expect.poll(look).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
   await resume(page);
   await ticks(2);

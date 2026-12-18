@@ -8,7 +8,6 @@ use sim::{ArmyId, DivisionId, Membership, ProvinceId};
 use crate::army::{self, Army, Wait, find};
 use crate::desk::Desk;
 use crate::division::Assignment;
-use crate::lifecycle::redeploy_corps;
 use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
@@ -93,10 +92,11 @@ impl Desk {
     fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
         let d = &mut self.divisions[index];
+        // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
+        // 다음 배치가 그 군단을 늘 다시 나눈다.
         if d.assignment == Assignment::Manual {
             d.waypoints.clear();
             d.stop();
-            redeploy_corps(&mut self.armies, d);
         }
         Ok(())
     }
