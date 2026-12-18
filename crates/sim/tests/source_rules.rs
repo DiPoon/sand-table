@@ -16,7 +16,8 @@
 //! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
 //! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`가 기대는 크레이트의 목록도 본다
 //! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
-//! (`cargo metadata`).
+//! (`cargo metadata`). 그 크레이트 안에 `extern crate std;`를 적으면 표준 라이브러리가 통째로
+//! 돌아오므로 그 줄도 막는다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -33,6 +34,8 @@ use syn::Lit;
 const DETERMINISTIC: [&str; 6] = ["sim", "data", "view", "persist", "mapgen", "staff"];
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
 const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
+/// `#![no_std]`인 크레이트. 소스에서 다시 세어 견준다.
+const NO_STD: [&str; 3] = ["sim", "staff", "view"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 
@@ -170,6 +173,88 @@ fn what_the_check_finds() {
     let found = forbidden(Path::new("example.rs"), source, &["f64", "HashMap"]);
     let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
     assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16], "{found:?}");
+}
+
+/// 토큰의 줄에서 `pattern`이 나오는 줄 번호. `pattern`은 토큰을 빈칸으로 띄어 적은 것이고, 괄호로
+/// 묶인 무리는 토큰 하나다(`"# ! [no_std]"`). 무리의 안도 본다.
+fn lines_with(tokens: TokenStream, pattern: &str) -> Vec<usize> {
+    let pattern: Vec<&str> = pattern.split(' ').collect();
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let text: Vec<String> = tokens
+        .iter()
+        .map(|token| {
+            let text = token.to_string();
+            // 원시 식별자(`r#std`)도 같은 이름이다.
+            text.strip_prefix("r#").map_or(text.clone(), str::to_owned)
+        })
+        .collect();
+    let mut found: Vec<usize> = text
+        .windows(pattern.len())
+        .zip(&tokens)
+        .filter(|(window, _)| *window == pattern)
+        .map(|(_, first)| first.span().start().line)
+        .collect();
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            found.extend(lines_with(group.stream(), &pattern.join(" ")));
+        }
+    }
+    found
+}
+
+/// 표준 라이브러리를 도로 들여오는 줄.
+const EXTERN_STD: &str = "extern crate std";
+
+/// `#![no_std]`인 크레이트를 소스에서 세면 [`NO_STD`]와 같고, 그 안에 표준 라이브러리를 도로 들여오는
+/// 줄이 없다.
+#[test]
+fn no_std_crates_do_not_bring_std_back() {
+    let mut no_std = Vec::new();
+    let mut found = Vec::new();
+    for entry in fs::read_dir(crates_dir()).unwrap() {
+        let dir = entry.unwrap().path();
+        let Ok(root) = fs::read_to_string(dir.join("src/lib.rs")) else {
+            continue;
+        };
+        let root = TokenStream::from_str(&root).unwrap();
+        if lines_with(root, "# ! [no_std]").is_empty() {
+            continue;
+        }
+        no_std.push(dir.file_name().unwrap().to_str().unwrap().to_owned());
+        let mut files = Vec::new();
+        rust_files(&dir.join("src"), &mut files);
+        for file in files {
+            let tokens = TokenStream::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            for line in lines_with(tokens, EXTERN_STD) {
+                found.push(format!("{}:{line}", file.display()));
+            }
+        }
+    }
+    no_std.sort();
+    assert_eq!(no_std, NO_STD);
+    assert!(
+        found.is_empty(),
+        "`{EXTERN_STD}` in no_std crates:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 다른 이름을 붙이거나, 매크로나 모듈 안에 넣거나, 원시 식별자로 적어도 찾는다.
+#[test]
+fn what_the_std_check_finds() {
+    let source = r##"
+        extern crate std;
+        pub extern crate std as other;
+        mod inner { #[cfg(test)] extern crate r#std; }
+        wrap! { extern crate
+            std; }
+        // extern crate std;
+        let a = "extern crate std;";
+        extern crate alloc;
+        use other::std;
+    "##;
+    let lines = lines_with(TokenStream::from_str(source).unwrap(), EXTERN_STD);
+    assert_eq!(lines, [2, 3, 4, 5]);
 }
 
 /// 크레이트 `name`이 기대는 크레이트의 이름. 개발용은 빼고, 빌드 스크립트용과 대상(target)별
