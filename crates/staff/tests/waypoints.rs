@@ -226,21 +226,22 @@ fn an_army_gathers_before_it_goes_on() {
     g.until("the last", |s| s.armies[0].destination == Some(p(1)));
     g.until("the end", |s| s.armies[0].destination.is_none());
     assert!(g.state.divisions.iter().all(|d| d.location == p(1)));
-    // 작전을 등록하거나 취소하거나 새로 우클릭하면 모두 지워진다.
-    let task = Task::Front(p(3));
-    for order in [
-        gather(A, 0),
-        Order::Cancel { army: A },
-        Order::Queue {
-            army: A,
-            order_id: 1,
-            task,
-        },
+    // 취소하거나 새로 우클릭하면 모두 지워진다. 작전을 등록하는 것은 목록에 더할 뿐이고, 실행해야 지워진다.
+    let queue = Order::Queue {
+        army: A,
+        order_id: 1,
+        task: Task::Front(p(3)),
+    };
+    for (order, left) in [
+        (gather(A, 0), 0),
+        (Order::Cancel { army: A }, 0),
+        (queue, 1),
+        (Order::Start { army: A }, 0),
     ] {
         g.step(&[gather(A, 2), then_gather(A, 3)]);
         assert_eq!(g.state.armies[0].waypoints.len(), 1);
         g.step(&[order]);
-        assert!(g.state.armies[0].waypoints.is_empty());
+        assert_eq!(g.state.armies[0].waypoints.len(), left);
     }
 }
 

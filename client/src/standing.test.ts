@@ -1,0 +1,90 @@
+import { create } from "@bufbuild/protobuf";
+import { describe, expect, it } from "vitest";
+import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Ending, Lack, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { directlyLed, standing } from "./standing";
+import { type Army, type Division, type Mission, Store, StaticInfo } from "./store";
+
+// Ours are 0 and 1, the enemy's is 2. Cautious corps set out at 90% organization, balanced ones at 65%.
+const st = new StaticInfo(create(StaticDataSchema, {
+  terrains: [{ passable: true }],
+  provinces: [{ terrain: 0 }, { terrain: 0 }, { terrain: 0 }],
+  edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
+  unitTypes: [{ key: "infantry", maxStrength: 100, maxOrg: 100 }],
+  operations: { thresholds: [{ minOrg: 900n, minStrength: 750n }, { minOrg: 650n, minStrength: 450n }, { minOrg: 300n, minStrength: 150n }] },
+}));
+const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false });
+const army = (id: number, more: Partial<Army> = {}): Army => ({
+  id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
+  endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
+});
+const division = (id: number, more: Partial<Division> = {}): Division => ({
+  id, faction: 1, type: 0, name: `${id}`, province: 1, strength: 100, org: 100, retreating: false, own: true,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, army: 1, post: 1,
+  halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
+});
+function makeStore(divisions: Division[], armies: Army[]) {
+  const store = new Store();
+  store.static = st;
+  store.factionId = 1;
+  store.provinces = [1, 1, 2].map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0 }));
+  store.armies = armies;
+  store.divisions = divisions;
+  return store;
+}
+const short = (a: Army, divisions: Division[] = [division(1)], others: Army[] = []) => {
+  const plans = [a, ...others];
+  return standing(makeStore(divisions, plans), a, plans).short;
+};
+
+describe("what a corps is at", () => {
+  const destroy = { queue: [mission(MissionKind.MAINLAND)], orderIds: [1n] };
+
+  it("tells apart every reason to wait", () => {
+    const told = [Wait.START, Wait.PAUSED, Wait.FAILED, Wait.NO_PATH, Wait.NO_DIVISIONS, Wait.PARTIAL, Wait.RECOVERING].map((wait) => short(army(1, { ...destroy, wait })));
+    expect(told).toEqual(["실행 전", "중지됨", "포위 풀림", "길 막힘", "나설 사단 없음", "일부 진행", "회복 중"]);
+    expect(short(army(1, { queue: [mission(MissionKind.SWEEP)], wait: Wait.NO_TARGETS }))).toBe("칠 곳 없음");
+    expect(short(army(1, { ...destroy, wait: Wait.NO_TARGETS }))).toBe("적 후퇴 중");
+    expect(short(army(1, { ...destroy, running: true }))).toBe("본토 섬멸");
+    expect(short(army(1))).toBe("정지");
+    const field = army(9, { field: true, ...destroy });
+    expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
+  });
+
+  it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {
+    const tired = { org: 70 };
+    const divisions = [
+      division(1, tired), division(2, tired), division(3, { strength: 40 }), division(4), division(5, { ...tired, retreating: true }),
+      division(6, { org: 10, post: -1, path: [0] }), division(7, { org: 10, army: 2 }),
+    ];
+    const a = (stance: Stance) => army(1, { ...destroy, running: true, wait: Wait.RECOVERING, stance });
+    expect(short(a(Stance.CAUTIOUS), divisions)).toBe("회복 중 3");
+    expect(short(a(Stance.BALANCED), divisions)).toBe("회복 중 1");
+    // A field army asks each corps of it, but not one with orders of its own.
+    const field = army(9, { field: true, ...destroy, running: true, wait: Wait.RECOVERING });
+    const under = [army(1, { parent: 9, stance: Stance.CAUTIOUS }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];
+    expect(short(field, [...divisions, division(8, { org: 10, army: 3 })], under)).toBe("회복 중 4");
+  });
+
+  it("says that it gathers, and then that all are there and the player has to say", () => {
+    const gathering = army(1, { ...destroy, destination: 0 });
+    expect(short(gathering)).toBe("모으는 중");
+    expect(short({ ...gathering, wait: Wait.NO_PATH })).toBe("길 막힘");
+    const plans = [{ ...gathering, wait: Wait.PARTIAL }];
+    const partial = standing(makeStore([division(1), division(2, { halt: Halt.ORGANIZATION, path: [2] })], plans), plans[0], plans);
+    expect(partial).toEqual({ short: "모으는 중", text: "일부 이동 · 사단 1개 회복 중", waits: true });
+    expect(short(army(1, { ...destroy, wait: Wait.PAUSED, gathered: true }))).toBe("모임");
+    // Its front has vanished meanwhile: there is nothing to go back to.
+    expect(short(army(1, { wait: Wait.PAUSED, gathered: true }))).toBe("중지됨");
+    // But to its field army, if it has one.
+    expect(short(army(1, { wait: Wait.PAUSED, gathered: true, parent: 9 }))).toBe("모임");
+  });
+});
+
+it("finds the divisions that go by direct orders, in all corps of a field army", () => {
+  const led = { post: -1, path: [0] };
+  const armies = [army(1, { parent: 9 }), army(2, { parent: 9 }), army(3), army(9, { field: true })];
+  const store = makeStore([division(1, led), division(2), division(3, { ...led, army: 2 }), division(4, { ...led, army: 3 }), division(5, { ...led, retreating: true })], armies);
+  expect(armies.map((a) => directlyLed(store, a, armies))).toEqual([[1], [3], [4], [1, 3]]);
+});

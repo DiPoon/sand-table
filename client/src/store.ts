@@ -125,7 +125,9 @@ export function edgeKey(a: number, b: number, n: number): number {
 
 export class StaticInfo {
   readonly maxQueued: number; // additional orders after the current task
-  readonly timeLimit: number; // the match ends with this tick, 0 = no limit
+  readonly timeLimit: number; // of the scenario, 0 = none; see Store.timeLimit for that of the match
+  /** What a division needs to set out to attack, by the stance of its corps from cautious on, in permille of the maximum. */
+  readonly thresholds: { minOrg: number; minStrength: number }[];
   /** Permille of the factory levels it started with; a faction left with less surrenders. 0 = no such rule. */
   readonly surrenderBelow: number;
   readonly dataHash: string;
@@ -145,6 +147,7 @@ export class StaticInfo {
   constructor(s: StaticData) {
     this.maxQueued = s.maxQueued;
     this.timeLimit = Number(s.timeLimit);
+    this.thresholds = (s.operations?.thresholds ?? []).map((t) => ({ minOrg: Number(t.minOrg), minStrength: Number(t.minStrength) }));
     this.surrenderBelow = s.surrenderBelow;
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
@@ -459,11 +462,15 @@ export interface Army {
   field: boolean; // the staff's own: the server knows corps only
   dissolved: boolean; // about to be disbanded
   parent: number; // field army, 0 = independent
-  destination?: number; // direct movement, separate from the mission queue
+  destination?: number; // direct movement; the mission queue is stopped as long
   waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
+  /** It goes to its destination, and on with the mission queue, or its field army's, once all are there. */
+  resumes: boolean;
+  /** All are at the destination it had, and nothing was ordered since. */
+  gathered: boolean;
   /** The order that ended on its own last, and why; 0n and unspecified when none. */
   endedOrder: bigint;
   ending: Ending;
@@ -504,6 +511,7 @@ export interface Status {
   defeats: Defeat[];
   /** Only once the match has ended. */
   result?: MatchResult;
+  timeLimit: number; // the match ends with this tick, 0 = no limit
 }
 
 export interface MatchResult {
@@ -628,6 +636,8 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   pins: [],
   sectors: [],
   sweepLost: false,
+  resumes: false,
+  gathered: false,
   endedOrder: 0n,
   ending: Ending.UNSPECIFIED,
   orderIds: [],
@@ -651,6 +661,8 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    resumes: a.resumes,
+    gathered: a.gathered,
     endedOrder: a.endedOrder,
     ending: a.ending,
     orderIds: [...a.orderIds],
@@ -668,6 +680,7 @@ export function statusFrom(s: MatchStatus): Status {
     speed: s.speed,
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
+    timeLimit: Number(s.timeLimit),
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
@@ -757,6 +770,11 @@ export class Store {
 
   get joined(): boolean {
     return this.static !== null && this.tick >= 0;
+  }
+
+  /** The match ends with this tick, 0 = no limit. The host picks it in the lobby. */
+  get timeLimit(): number {
+    return this.status?.timeLimit ?? 0;
   }
 
   get isHost(): boolean {

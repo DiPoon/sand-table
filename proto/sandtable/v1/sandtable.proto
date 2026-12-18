@@ -17,6 +17,7 @@ message ClientMessage {
     SetSpeed set_speed = 5;
     Rematch rematch = 6;
     SetOpponents set_opponents = 7;
+    SetTimeLimit set_time_limit = 8;
   }
 }
 
@@ -170,6 +171,12 @@ message SetOpponents {
   bool fill = 1;
 }
 
+// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+// sides make is public only in a match with a limit.
+message SetTimeLimit {
+  uint64 ticks = 1; // the match ends with this tick, 0 = no limit
+}
+
 // ---- Server to client ----
 
 message ServerMessage {
@@ -204,7 +211,7 @@ message StaticData {
   uint32 max_queued = 9; // for the staff: tasks allowed in addition to the head
   MapGeometry geometry = 10; // present for maps with authoritative polygons
   EconomyRules economy = 11;
-  uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
+  uint64 time_limit = 12; // of the scenario, 0 = none; that of the match is in MatchStatus
   OperationRules operations = 13;
   // A faction whose factory levels fall below this share (permille) of what it started with
   // (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
@@ -545,6 +552,7 @@ message MatchStatus {
   MatchResult result = 8; // only once it has ended
   bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
   repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
+  uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
 }
 
 enum DefeatCause {
@@ -587,6 +595,7 @@ enum ErrorCode {
   ERROR_CODE_INVALID_SPEED = 8;
   ERROR_CODE_SLOW_CONSUMER = 9;
   ERROR_CODE_SERVER_SHUTDOWN = 10;
+  ERROR_CODE_INVALID_TIME_LIMIT = 11;
 }
 
 message Error {

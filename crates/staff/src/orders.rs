@@ -5,9 +5,10 @@ use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, Membership, ProvinceId};
 
-use crate::army::{self, Army, Wait, find};
+use crate::army::{self, AfterRally, Army, Wait, find};
 use crate::desk::Desk;
 use crate::division::Assignment;
+use crate::lifecycle::finish_queue;
 use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
@@ -257,16 +258,14 @@ impl Desk {
                 }
                 let m = designate(task)?;
                 let a = &mut armies[i];
-                if a.queue.is_empty() {
-                    a.destination = None;
-                    a.waypoints.clear();
+                // 모으던 중이면 목록에만 더한다. 작전은 실행할 때 시작하는 것이지 맡길 때가 아니다.
+                if a.queue.is_empty() && a.destination.is_none() {
                     a.redeploy = true;
                     if !a.blocked() {
                         a.wait = Some(Wait::Start);
                     }
                 }
-                a.sweep_lost = false;
-                a.ended = None;
+                a.tell_nothing();
                 a.push_order(next, m);
             }
             Order::Replace { order_id, task, .. } => {
@@ -281,10 +280,14 @@ impl Desk {
                 if matches!(previous, Mission::Occupy(_))
                     && matches!(task,Task::Occupy(v) if v.is_empty())
                 {
-                    if at == 0 {
+                    // 집결하는 중이면 집결은 그대로 간다.
+                    if at == 0 && army.destination.is_none() {
                         armies[i].clear();
                     } else {
                         armies[i].remove_order(at);
+                        if armies[i].queue.is_empty() {
+                            finish_queue(&mut armies[i]);
+                        }
                     }
                 } else {
                     let m = designate(task)?;
@@ -298,8 +301,7 @@ impl Desk {
                         a.sectors.clear();
                     }
                     a.queue[at] = m;
-                    a.sweep_lost = false;
-                    a.ended = None;
+                    a.tell_nothing();
                 }
             }
             Order::Start { .. } => {
@@ -310,18 +312,25 @@ impl Desk {
                 if !a.running {
                     a.running = !a.queue.is_empty();
                     a.wait = None;
+                    // 모으던 중이면 그만두고 하던 작전으로 돌아간다.
+                    a.destination = None;
+                    a.waypoints.clear();
                     a.redeploy = true;
-                    a.sweep_lost = false;
-                    a.ended = None;
+                    a.tell_nothing();
                 }
             }
             Order::Stop { .. } => {
-                if army.queue.is_empty() || army.wait == Some(Wait::Failed) {
+                // 따로 맡긴 작전이 없어도, 모인 다음에 야전군의 작전으로 돌아가지 않게 할 수 있다.
+                let follows = army.destination.is_some() && army.parent.is_some();
+                if army.queue.is_empty() && !follows || army.wait == Some(Wait::Failed) {
                     return Err(Refusal::NoObjective);
                 }
-                armies[i].running = false;
-                armies[i].wait = Some(Wait::Paused);
-                armies[i].redeploy = true;
+                // 모으던 중이면 모으는 것은 끝까지 가고, 그 뒤에 작전을 잇지 않는다.
+                if army.destination.is_some() {
+                    armies[i].after_rally = AfterRally::Stopped;
+                } else {
+                    armies[i].halt();
+                }
             }
             Order::Cancel { .. } => armies[i].clear(),
             Order::MoveArmy { destination, .. } => {
@@ -331,8 +340,7 @@ impl Desk {
                 if !map.passable(*destination) {
                     return Err(Refusal::NoPath);
                 }
-                armies[i].clear();
-                armies[i].destination = Some(*destination);
+                armies[i].rally(*destination);
             }
             Order::MoveArmyNext { destination, .. } => {
                 let Some(current) = army.destination else {
@@ -459,7 +467,10 @@ impl Desk {
                     d.post = None;
                 }
             } else if new.is_none_or(|a| !a.active())
-                || old.zip(new).is_none_or(|(a, b)| a.id != b.id)
+                || old.zip(new).is_none_or(|(a, b)| {
+                    // 모으던 것을 그만두고 작전으로 돌아간다.
+                    a.id != b.id || (a.destination.is_some() && b.destination.is_none())
+                })
             {
                 if d.retreating {
                     d.forget();

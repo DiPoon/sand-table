@@ -172,6 +172,35 @@ function hatch(c: CanvasRenderingContext2D, size: number) {
   c.stroke();
 }
 
+/** How far apart the stripes over the land of an order are, in pixels. */
+export const STRIPES = 14;
+const striped = new Map<string, CanvasPattern>();
+
+/**
+ * Stripes over land that an order is to take. Between them the land keeps the colour of who holds
+ * it: a wash of one colour over another makes a third that stands for nobody. They lean the other
+ * way than the lines of the fog, and each has a dark side, to be seen on land of their own colour.
+ */
+export function stripes(ctx: CanvasRenderingContext2D, color: string): CanvasPattern {
+  let pattern = striped.get(color);
+  if (!pattern) {
+    pattern = makePattern(ctx, (c, size) => {
+      for (const [side, width, shift] of [["rgba(15, 18, 24, 0.4)", 1, 1.7], [color, 2, 0]] as const) {
+        c.strokeStyle = side;
+        c.lineWidth = width;
+        c.beginPath();
+        for (let x = -size; x <= size; x += size) {
+          c.moveTo(x - 2 + shift, -2);
+          c.lineTo(x + size + 2 + shift, size + 2);
+        }
+        c.stroke();
+      }
+    }, STRIPES)!;
+    striped.set(color, pattern);
+  }
+  return pattern;
+}
+
 const TILE = 24;
 
 /** The colours and patterns of one map. */

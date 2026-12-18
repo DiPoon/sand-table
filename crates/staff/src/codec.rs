@@ -14,7 +14,7 @@ use sim::{
     WorkId,
 };
 
-use crate::army::{Army, Ending, Stance, Wait};
+use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -330,10 +330,12 @@ fn write_army(e: &mut Encoder, army: &Army) {
         running,
         wait,
         destination,
+        after_rally,
         waypoints,
         pins,
         sectors,
         sweep_lost,
+        gathered,
         ended,
     } = army;
     e.u32(id.0);
@@ -363,10 +365,16 @@ fn write_army(e: &mut Encoder, army: &Army) {
         Some(Wait::NoTargets) => 8,
     });
     write_place(e, *destination);
+    e.u8(match after_rally {
+        AfterRally::Resume => 0,
+        AfterRally::Start => 1,
+        AfterRally::Stopped => 2,
+    });
     write_line(e, waypoints);
     write_shares(e, pins);
     write_shares(e, sectors);
     e.bool(*sweep_lost);
+    e.bool(*gathered);
     e.bool(ended.is_some());
     if let Some((order_id, why)) = ended {
         e.u64(*order_id);
@@ -418,10 +426,17 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
             _ => return Err(DecodeError::Invalid("wait")),
         },
         destination: read_place(d, map)?,
+        after_rally: match d.u8()? {
+            0 => AfterRally::Resume,
+            1 => AfterRally::Start,
+            2 => AfterRally::Stopped,
+            _ => return Err(DecodeError::Invalid("after the rally")),
+        },
         waypoints: read_line(d, map)?,
         pins: read_shares(d, map)?,
         sectors: read_shares(d, map)?,
         sweep_lost: d.bool()?,
+        gathered: d.bool()?,
         ended: match d.bool()? {
             false => None,
             true => Some((
@@ -1074,6 +1089,22 @@ mod tests {
             saved.desk.armies[0].queue[1].nations(),
             [FactionId::from_index(1)]
         );
+    }
+
+    /// 집결하는 조직의 작전과, 다 모였다는 표시가 남는다.
+    #[test]
+    fn a_rally_and_its_end_are_kept() {
+        let (map, mut desk) = desk(3);
+        desk.armies[0].rally(ProvinceId(1));
+        let mut other = Army::corps(ArmyId(2), "B".into());
+        other.finish_rally();
+        desk.armies.push(other);
+        let bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
+        let read = load(&map, desk.faction, &bytes).unwrap().desk;
+        assert_eq!(read, desk);
+        assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
+        assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
+        assert!(read.armies[1].gathered);
     }
 
     #[test]

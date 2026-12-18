@@ -318,15 +318,20 @@ message ArmyPlan {
   uint64 last_order_id = 8; // never reset
   bool running = 9;
   Wait wait = 10;
-  optional uint32 destination = 11; // direct movement, including province 0
+  optional uint32 destination = 11; // direct movement, including province 0; the queue waits meanwhile
   repeated uint32 waypoints = 12; // provinces to go to, in turn, after the destination
   repeated Sector pins = 13; // manual preferences
   repeated Sector sectors = 14; // actual allocations
   bool sweep_lost = 15;
   // The order that ended on its own last, and why. Cleared when the player gives this organization
-  // an operation.
+  // an operation or a destination.
   uint64 ended_order = 16;
   Ending ending = 17;
+  // All are at the destination it had: the operations that ran before go on. Cleared by the next order.
+  bool gathered = 18;
+  // It goes to a destination, and to its operations again once all are there. Without any, to those
+  // of its field army.
+  bool resumes = 19;
 }
 
 message DivisionPlan {

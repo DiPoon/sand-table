@@ -149,16 +149,16 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     expect((await applied(page, field)).queue).toEqual([front]);
   });
 
-  await test.step("a right-click replaces only the selected organization's orders", async () => {
+  await test.step("a right-click stops only the selected organization's operations, and keeps them", async () => {
     await corps(2).click();
     await page.keyboard.press("g");
     await clickCell(page, north);
     await advance(page);
     await corps(field).click();
     await clickCell(page, first, "right"); // hostile destination
-    expect(await planned(page, field)).toMatchObject({ queue: [], destination: first });
+    expect(await planned(page, field)).toMatchObject({ queue: [front], running: false, destination: first });
     await advance(page);
-    expect(await applied(page, field)).toMatchObject({ queue: [], destination: first });
+    expect(await applied(page, field)).toMatchObject({ queue: [front], running: false, destination: first });
     expect((await applied(page)).queue).toMatchObject([{ kind: MissionKind.OCCUPY, targets: [north] }]);
     expect(await page.evaluate((p) => window.sandtable.store.armyDivisions(1).some((d) => d.path.at(-1) === p), first)).toBe(true);
     await shot(page, "field-direct");
@@ -166,9 +166,10 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await corps(2).click();
     await page.getByLabel("소속 야전군").selectOption("0");
     await clickCell(page, rear, "right");
-    expect(await planned(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
+    const gathering = { queue: [{ kind: MissionKind.OCCUPY, targets: [north] }], running: false, parent: 0, destination: rear };
+    expect(await planned(page)).toMatchObject(gathering);
     await advance(page);
-    expect(await applied(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
+    expect(await applied(page)).toMatchObject(gathering);
     // The cheapest way back for some crosses the enemy, but all keep to our own land.
     const routes = await page.evaluate((to) => {
       const { static: st, provinces, factionId, armyDivisions } = window.sandtable.store;

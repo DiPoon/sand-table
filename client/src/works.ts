@@ -430,11 +430,11 @@ export class Works {
    * many ticks and products, if all that comes in went to it.
    */
   inTime(ticks: number, cost: number): boolean {
-    const { static: st, tick, books } = this.#store;
-    if (!st?.timeLimit) return true;
+    const { timeLimit, tick, books } = this.#store;
+    if (!timeLimit) return true;
     const short = cost - this.#store.stockpile().stock;
     const supplied = short <= 0 ? 0 : short / books.made; // Infinity when nothing comes in
-    return Math.max(ticks, supplied) <= st.timeLimit - tick;
+    return Math.max(ticks, supplied) <= timeLimit - tick;
   }
 
   /** The player's hubs where divisions can be raised now. */

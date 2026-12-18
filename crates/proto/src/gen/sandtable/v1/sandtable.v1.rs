@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -25,6 +25,8 @@ pub mod client_message {
         Rematch(super::Rematch),
         #[prost(message, tag="7")]
         SetOpponents(super::SetOpponents),
+        #[prost(message, tag="8")]
+        SetTimeLimit(super::SetTimeLimit),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -238,6 +240,14 @@ pub struct SetOpponents {
     #[prost(bool, tag="1")]
     pub fill: bool,
 }
+/// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+/// sides make is public only in a match with a limit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetTimeLimit {
+    /// the match ends with this tick, 0 = no limit
+    #[prost(uint64, tag="1")]
+    pub ticks: u64,
+}
 // ---- Server to client ----
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -309,7 +319,7 @@ pub struct StaticData {
     pub geometry: ::core::option::Option<MapGeometry>,
     #[prost(message, optional, tag="11")]
     pub economy: ::core::option::Option<EconomyRules>,
-    /// the match ends with this tick, 0 = no limit
+    /// of the scenario, 0 = none; that of the match is in MatchStatus
     #[prost(uint64, tag="12")]
     pub time_limit: u64,
     #[prost(message, optional, tag="13")]
@@ -790,6 +800,9 @@ pub struct MatchStatus {
     /// factions led by an opponent, in order; never in players
     #[prost(uint32, repeated, tag="10")]
     pub opponents: ::prost::alloc::vec::Vec<u32>,
+    /// the match ends with this tick, 0 = no limit
+    #[prost(uint64, tag="11")]
+    pub time_limit: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {
@@ -1188,6 +1201,7 @@ pub enum ErrorCode {
     InvalidSpeed = 8,
     SlowConsumer = 9,
     ServerShutdown = 10,
+    InvalidTimeLimit = 11,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1207,6 +1221,7 @@ impl ErrorCode {
             Self::InvalidSpeed => "ERROR_CODE_INVALID_SPEED",
             Self::SlowConsumer => "ERROR_CODE_SLOW_CONSUMER",
             Self::ServerShutdown => "ERROR_CODE_SERVER_SHUTDOWN",
+            Self::InvalidTimeLimit => "ERROR_CODE_INVALID_TIME_LIMIT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1223,6 +1238,7 @@ impl ErrorCode {
             "ERROR_CODE_INVALID_SPEED" => Some(Self::InvalidSpeed),
             "ERROR_CODE_SLOW_CONSUMER" => Some(Self::SlowConsumer),
             "ERROR_CODE_SERVER_SHUTDOWN" => Some(Self::ServerShutdown),
+            "ERROR_CODE_INVALID_TIME_LIMIT" => Some(Self::InvalidTimeLimit),
             _ => None,
         }
     }
@@ -1607,7 +1623,7 @@ pub struct ArmyPlan {
     pub running: bool,
     #[prost(enumeration="Wait", tag="10")]
     pub wait: i32,
-    /// direct movement, including province 0
+    /// direct movement, including province 0; the queue waits meanwhile
     #[prost(uint32, optional, tag="11")]
     pub destination: ::core::option::Option<u32>,
     /// provinces to go to, in turn, after the destination
@@ -1622,11 +1638,18 @@ pub struct ArmyPlan {
     #[prost(bool, tag="15")]
     pub sweep_lost: bool,
     /// The order that ended on its own last, and why. Cleared when the player gives this organization
-    /// an operation.
+    /// an operation or a destination.
     #[prost(uint64, tag="16")]
     pub ended_order: u64,
     #[prost(enumeration="Ending", tag="17")]
     pub ending: i32,
+    /// All are at the destination it had: the operations that ran before go on. Cleared by the next order.
+    #[prost(bool, tag="18")]
+    pub gathered: bool,
+    /// It goes to a destination, and to its operations again once all are there. Without any, to those
+    /// of its field army.
+    #[prost(bool, tag="19")]
+    pub resumes: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {

@@ -244,8 +244,16 @@ impl Deployment<'_> {
             d.walk(path);
             ordered += 1;
         }
+        // 걷거나 싸우는 사단 없이, 적지 앞에서 회복을 기다리기만 하는가. 화면이 까닭으로 보인다.
+        let held = |&&i: &&usize| self.held_back(&divisions[i]);
+        let resting = troops.iter().filter(held).count();
+        let busy =
+            |&&i: &&usize| !divisions[i].path.is_empty() || divisions[i].entered_from.is_some();
+        let underway = troops.iter().filter(busy).count() > resting;
         if ordered == 0 {
             Some(Wait::NoPath)
+        } else if resting > 0 && !underway {
+            Some(Wait::Recovering)
         } else if ordered < troops.len() {
             Some(Wait::Partial)
         } else {
@@ -311,6 +319,10 @@ impl Deployment<'_> {
 
     /// 인접 순서로 줄을 세우고 가용 사단 수에 비례해 군단별 구간을 나눈다. 경계 수정은
     /// 요청한 군단이 그 칸에 닿을 수 있을 때 우선한다. 임시 재분담으로 요청을 지우지 않는다.
+    ///
+    /// 몫은 닿는 군단이 같은 칸끼리 따로 센다. 떨어진 땅이나 적지 안에 갇힌 아군 땅의 둘레까지 함께 세면,
+    /// 몫이 모두 닿지 않는 칸인 군단이 통째로 논다. 앞 칸을 얻으면 닿는 깊은 칸은 닿는 것으로 친다: 그러지
+    /// 않으면 한 칸 나아갈 때마다 몫이 바뀌어 군단이 서로의 몫으로 오간다.
     fn divide(
         &self,
         army: &Army,
@@ -322,11 +334,29 @@ impl Deployment<'_> {
         let ours = |p: ProvinceId| self.ours(p);
         let attacking = line.iter().any(|&p| !ours(p));
         let mut best = vec![None; line.len()];
-        let total: usize = groups.iter().map(|g| g.len()).sum();
-        let mut first = 0;
-        for group in groups {
+        let adjacent =
+            |p: ProvinceId, paths: &[bool]| self.map.roads(p).iter().any(|e| paths[e.to.index()]);
+        let accessible = |p: ProvinceId, reached: &[bool]| {
+            reached[p.index()] || (!ours(p) && adjacent(p, reached))
+        };
+        let reached: Vec<_> = groups
+            .iter()
+            .map(|group| self.reachable(group, divisions, ours))
+            .collect();
+        // 전선은 아군 칸뿐이라 둘이 같다.
+        let in_time: Option<Vec<_>> = attacking.then(|| {
+            let mut wanted = vec![false; self.map.provinces.len()];
+            line.iter().for_each(|p| wanted[p.index()] = true);
+            let open = |p: ProvinceId| ours(p) || wanted[p.index()];
+            let groups = groups.iter();
+            groups
+                .map(|group| self.reachable(group, divisions, open))
+                .collect()
+        });
+        let in_time = in_time.as_ref().unwrap_or(&reached);
+        let shares = shares(&line, groups, |p, group| in_time[group][p.index()]);
+        for (index, (group, reached)) in groups.iter().zip(&reached).enumerate() {
             let corps = self.corps_of(&divisions[group[0]]);
-            let reached = self.reachable(group, divisions, ours);
             // 군단이 갈 수 있는 곳과 그 군단의 출발 가능한 사단이 갈 수 있는 곳은
             // 다르다. 떨어진 아군 영토의 사단으로는 이쪽에서 공세를 시작할 수 없다.
             let mut prepared = Vec::new();
@@ -344,22 +374,16 @@ impl Deployment<'_> {
             }
             let ready_paths = (attacking && prepared.len() != group.len())
                 .then(|| self.reachable(&prepared, divisions, ours));
-            let ready_paths = ready_paths.as_deref().unwrap_or(&reached);
-            let start = first * line.len() / total;
-            first += group.len();
-            let end = first * line.len() / total;
+            let ready_paths = ready_paths.as_deref().unwrap_or(reached);
             for (rank, &p) in line.iter().enumerate() {
-                let adjacent =
-                    |paths: &[bool]| self.map.roads(p).iter().any(|e| paths[e.to.index()]);
-                let accessible = reached[p.index()] || (!ours(p) && adjacent(&reached));
                 let can_attack =
-                    ours(p) || adjacent(ready_paths) || underway.binary_search(&p).is_ok();
+                    ours(p) || adjacent(p, ready_paths) || underway.binary_search(&p).is_ok();
                 let pinned = army.pins.binary_search(&(p, corps.id)).is_ok();
                 let score = (
-                    !accessible,
+                    !accessible(p, reached),
                     !can_attack,
                     !pinned,
-                    !(start..end).contains(&rank),
+                    shares[rank] != index,
                     corps.id,
                 );
                 if best[rank].is_none_or(|old| score < old) {
@@ -584,6 +608,40 @@ impl Deployment<'_> {
         division.post = Some(to);
         division.walk(path);
     }
+}
+
+/// 줄의 칸마다 어느 군단(`groups`의 순번)의 몫인가. 닿는 군단이 같은 칸끼리 모아, 줄의 차례대로 그
+/// 군단들의 사단 수에 비례해 나눈다. 아무도 닿지 못하는 칸은 모두가 나눈다.
+fn shares(
+    line: &[ProvinceId],
+    groups: &[&[usize]],
+    reaches: impl Fn(ProvinceId, usize) -> bool,
+) -> Vec<usize> {
+    let mut shares = vec![0; line.len()];
+    // (닿는 군단들, 그 칸들의 줄에서의 순번). 아무도 닿지 못하는 칸끼리도 한 묶음이다.
+    let mut lands: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    for (rank, &p) in line.iter().enumerate() {
+        let who: Vec<_> = (0..groups.len()).filter(|&g| reaches(p, g)).collect();
+        match lands.iter_mut().find(|(known, _)| *known == who) {
+            Some((_, ranks)) => ranks.push(rank),
+            None => lands.push((who, vec![rank])),
+        }
+    }
+    for (mut who, ranks) in lands {
+        if who.is_empty() {
+            who = (0..groups.len()).collect();
+        }
+        let total: usize = who.iter().map(|&g| groups[g].len()).sum();
+        let mut first = 0;
+        for g in who {
+            let start = first * ranks.len() / total;
+            first += groups[g].len();
+            for &rank in &ranks[start..first * ranks.len() / total] {
+                shares[rank] = g;
+            }
+        }
+    }
+    shares
 }
 
 /// 칸의 집합을 이웃을 따라 줄 세운다([`sim::line_up`]).

@@ -655,6 +655,8 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         pins: sectors(&army.pins),
         sectors: sectors(&army.sectors),
         sweep_lost: army.sweep_lost,
+        gathered: army.gathered,
+        resumes: army.resumes(),
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,

@@ -12,9 +12,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot, create_dir,
-    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, sync_dir, sync_parent,
-    write_snapshot,
+    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    apply_time_limit, create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
+    sync_dir, sync_parent, write_snapshot, write_time_limit,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -122,6 +122,14 @@ impl Storage {
         let log_path = dir.join(LOG_FILE);
         let snapshot_dir = dir.join(SNAPSHOT_DIR);
         let mut notes = RecoveryNotes::default();
+
+        // 호스트가 고른 제한 시간은 다시 돌리기 전에 넣는다. 헤더의 데이터 해시는 시나리오의 세계로 이미
+        // 세었다. 로그만 없어진 자리에서도 넣는다: 새로 시작하는 판이 다음에 열 때와 같은 틱에 끝나게.
+        let mut world = engine.world().clone();
+        apply_time_limit(dir, &mut world)?;
+        if world != *engine.world() {
+            *engine = Engine::new(world);
+        }
 
         // 정말 없을 때만 새로 만들고, 볼 수 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
         let (log, header, state, last_hash, last_snapshot) = if exists(&log_path)? {
@@ -259,6 +267,11 @@ impl Storage {
             .map_err(io(&path))?;
         sync_dir(&self.dir)?;
         Ok(fresh)
+    }
+
+    /// 이 판의 제한 시간을 적어 둔다. 첫 틱을 돌리기 전에 부른다.
+    pub fn save_time_limit(&self, limit: Option<u64>) -> Result<(), PersistError> {
+        write_time_limit(&self.dir, limit)
     }
 
     /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전과, 상대가 맡던 나라를 비워 둘 때 부른다: 서버를 껐다 켰을 때 사람의 나라와

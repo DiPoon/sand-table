@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file sandtable/v1/sandtable.proto.
  */
 export const file_sandtable_v1_sandtable: GenFile = /*@__PURE__*/
-  fileDesc("ChxzYW5kdGFibGUvdjEvc2FuZHRhYmxlLnByb3RvEgxzYW5kdGFibGUudjEi0AIKDUNsaWVudE1lc3NhZ2USJAoFaGVsbG8YASABKAsyEy5zYW5kdGFibGUudjEuSGVsbG9IABIoCgdjb21tYW5kGAIgASgLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmRIABIvCgtzdGFydF9tYXRjaBgDIAEoCzIYLnNhbmR0YWJsZS52MS5TdGFydE1hdGNoSAASKwoJc2V0X3BhdXNlGAQgASgLMhYuc2FuZHRhYmxlLnYxLlNldFBhdXNlSAASKwoJc2V0X3NwZWVkGAUgASgLMhYuc2FuZHRhYmxlLnYxLlNldFNwZWVkSAASKAoHcmVtYXRjaBgGIAEoCzIVLnNhbmR0YWJsZS52MS5SZW1hdGNoSAASMwoNc2V0X29wcG9uZW50cxgHIAEoCzIaLnNhbmR0YWJsZS52MS5TZXRPcHBvbmVudHNIAEIFCgNtc2cicAoFSGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRIQCghtYXRjaF9pZBgCIAEoCRIPCgdmYWN0aW9uGAMgASgJEhMKC3BsYXllcl9uYW1lGAQgASgJEhUKDXNlc3Npb25fdG9rZW4YBSABKAki3QUKB0NvbW1hbmQSEgoKY2xpZW50X3NlcRgBIAEoDRIzCg1zZXRfY29tbWFuZGVyGA8gASgLMhouc2FuZHRhYmxlLnYxLlNldENvbW1hbmRlckgAEjkKEGFzc2lnbl9kaXZpc2lvbnMYGiABKAsyHS5zYW5kdGFibGUudjEuQXNzaWduRGl2aXNpb25zSAASJAoFYnVpbGQYGyABKAsyEy5zYW5kdGFibGUudjEuQnVpbGRIABItCgpidWlsZF9yYWlsGBwgASgLMhcuc2FuZHRhYmxlLnYxLkJ1aWxkUmFpbEgAEiQKBXJhaXNlGB0gASgLMhMuc2FuZHRhYmxlLnYxLlJhaXNlSAASLwoLcGF1c2Vfd29ya3MYHiABKAsyGC5zYW5kdGFibGUudjEuUGF1c2VXb3Jrc0gAEjEKDGNhbmNlbF93b3JrcxgfIAEoCzIZLnNhbmR0YWJsZS52MS5DYW5jZWxXb3Jrc0gAEiwKCXN1cnJlbmRlchgiIAEoCzIXLnNhbmR0YWJsZS52MS5TdXJyZW5kZXJIABI1Cg5tYXJjaF9kaXZpc2lvbhgjIAEoCzIbLnNhbmR0YWJsZS52MS5NYXJjaERpdmlzaW9uSAASMwoNaGFsdF9kaXZpc2lvbhgkIAEoCzIaLnNhbmR0YWJsZS52MS5IYWx0RGl2aXNpb25IABIiCgRzZW5kGCUgASgLMhIuc2FuZHRhYmxlLnYxLlNlbmRIABIxCgxjYW5jZWxfc2VuZHMYJiABKAsyGS5zYW5kdGFibGUudjEuQ2FuY2VsU2VuZHNIABIqCghkZW1vbGlzaBgnIAEoCzIWLnNhbmR0YWJsZS52MS5EZW1vbGlzaEgAEjMKDWRlbW9saXNoX3JhaWwYKCABKAsyGi5zYW5kdGFibGUudjEuRGVtb2xpc2hSYWlsSABCBQoDY21kSgQIChAPSgQIEBAaSgQIIBAhSgQIIRAiIkIKDU1hcmNoRGl2aXNpb24SEwoLZGl2aXNpb25faWQYASABKA0SDAoEcGF0aBgCIAMoDRIOCgZhZnJlc2gYAyABKAgiIwoMSGFsdERpdmlzaW9uEhMKC2RpdmlzaW9uX2lkGAEgASgNIksKD0Fzc2lnbkRpdmlzaW9ucxIUCgxkaXZpc2lvbl9pZHMYASADKA0SDwoHYXJteV9pZBgCIAEoDRIRCgluZXdfY29ycHMYAyABKAgiUwoFQnVpbGQSKAoIZmFjaWxpdHkYASABKA4yFi5zYW5kdGFibGUudjEuRmFjaWxpdHkSEQoJcHJvdmluY2VzGAIgAygNEg0KBWxldmVsGAMgASgNIikKCUJ1aWxkUmFpbBINCgVyb3V0ZRgBIAMoDRINCgVsZXZlbBgCIAEoDSJMCgVSYWlzZRIQCghwcm92aW5jZRgBIAEoDRIRCgl1bml0X3R5cGUYAiABKA0SDwoHYXJteV9pZBgDIAEoDRINCgVjb3VudBgEIAEoDSIuCgpQYXVzZVdvcmtzEhAKCHdvcmtfaWRzGAEgAygNEg4KBnBhdXNlZBgCIAEoCCIfCgtDYW5jZWxXb3JrcxIQCgh3b3JrX2lkcxgBIAMoDSJHCghEZW1vbGlzaBIoCghmYWNpbGl0eRgBIAEoDjIWLnNhbmR0YWJsZS52MS5GYWNpbGl0eRIRCglwcm92aW5jZXMYAiADKA0iHQoMRGVtb2xpc2hSYWlsEg0KBXJvdXRlGAEgAygNIiQKBFNlbmQSDAoEcGF0aBgBIAMoDRIOCgZhbW91bnQYAiABKAMiHwoLQ2FuY2VsU2VuZHMSEAoIc2VuZF9pZHMYASADKA0iCwoJU3VycmVuZGVyIjIKDFNldENvbW1hbmRlchIPCgdhcm15X2lkGAEgASgNEhEKCWNvbW1hbmRlchgCIAEoDSIMCgpTdGFydE1hdGNoIhoKCFNldFBhdXNlEg4KBnBhdXNlZBgBIAEoCCIZCghTZXRTcGVlZBINCgVzcGVlZBgBIAEoDSIJCgdSZW1hdGNoIhwKDFNldE9wcG9uZW50cxIMCgRmaWxsGAEgASgIIqICCg1TZXJ2ZXJNZXNzYWdlEigKB3dlbGNvbWUYASABKAsyFS5zYW5kdGFibGUudjEuV2VsY29tZUgAEioKCHNuYXBzaG90GAIgASgLMhYuc2FuZHRhYmxlLnYxLlNuYXBzaG90SAASJAoFZGVsdGEYAyABKAsyEy5zYW5kdGFibGUudjEuRGVsdGFIABI1Cg5jb21tYW5kX3Jlc3VsdBgEIAEoCzIbLnNhbmR0YWJsZS52MS5Db21tYW5kUmVzdWx0SAASMQoMbWF0Y2hfc3RhdHVzGAUgASgLMhkuc2FuZHRhYmxlLnYxLk1hdGNoU3RhdHVzSAASJAoFZXJyb3IYBiABKAsyEy5zYW5kdGFibGUudjEuRXJyb3JIAEIFCgNtc2ci0gEKB1dlbGNvbWUSEgoKZmFjdGlvbl9pZBgBIAEoDRIVCg1zZXNzaW9uX3Rva2VuGAIgASgJEigKBnN0YXRpYxgDIAEoCzIYLnNhbmR0YWJsZS52MS5TdGF0aWNEYXRhEikKBnN0YXR1cxgEIAEoCzIZLnNhbmR0YWJsZS52MS5NYXRjaFN0YXR1cxI0ChVwZW5kaW5nX2FybXlfY29tbWFuZHMYBSADKAsyFS5zYW5kdGFibGUudjEuQ29tbWFuZBIRCgltYXRjaF9rZXkYBiABKAki6wMKClN0YXRpY0RhdGESEQoJZGF0YV9oYXNoGAEgASgMEicKCHRlcnJhaW5zGAIgAygLMhUuc2FuZHRhYmxlLnYxLlRlcnJhaW4SKgoKdW5pdF90eXBlcxgDIAMoCzIWLnNhbmR0YWJsZS52MS5Vbml0VHlwZRIpCglwcm92aW5jZXMYBCADKAsyFi5zYW5kdGFibGUudjEuUHJvdmluY2USIQoFZWRnZXMYBSADKAsyEi5zYW5kdGFibGUudjEuRWRnZRInCghmYWN0aW9ucxgGIAMoCzIVLnNhbmR0YWJsZS52MS5GYWN0aW9uEisKCmNvbW1hbmRlcnMYCCADKAsyFy5zYW5kdGFibGUudjEuQ29tbWFuZGVyEhIKCm1heF9xdWV1ZWQYCSABKA0SKwoIZ2VvbWV0cnkYCiABKAsyGS5zYW5kdGFibGUudjEuTWFwR2VvbWV0cnkSKwoHZWNvbm9teRgLIAEoCzIaLnNhbmR0YWJsZS52MS5FY29ub215UnVsZXMSEgoKdGltZV9saW1pdBgMIAEoBBIwCgpvcGVyYXRpb25zGA0gASgLMhwuc2FuZHRhYmxlLnYxLk9wZXJhdGlvblJ1bGVzEhcKD3N1cnJlbmRlcl9iZWxvdxgOIAEoDUoECAcQCCJsCg5PcGVyYXRpb25SdWxlcxIXCg9taW5fYWR2YW5jZV9vcmcYASABKAMSFAoMdmlzaW9uX3JhbmdlGAIgASgFEisKCnRocmVzaG9sZHMYAyADKAsyFy5zYW5kdGFibGUudjEuVGhyZXNob2xkIjIKCVRocmVzaG9sZBIPCgdtaW5fb3JnGAEgASgDEhQKDG1pbl9zdHJlbmd0aBgCIAEoAyKPAwoMRWNvbm9teVJ1bGVzEhYKDmZhY3Rvcnlfb3V0cHV0GAEgAygDEhMKC2h1Yl9zdG9yYWdlGAIgAygDEhUKDXJhaWxfY2FwYWNpdHkYBCADKAMSFAoMZmFjdG9yeV9jb3N0GAUgAygDEhQKDGZhY3RvcnlfcGFjZRgGIAEoAxIQCghodWJfY29zdBgHIAMoAxIQCghodWJfcGFjZRgIIAEoAxIRCglyYWlsX2Nvc3QYCSADKAMSEQoJcmFpbF9wYWNlGAogASgDEhQKDGNlbGxfc3RvcmFnZRgLIAEoAxIVCg1yb2FkX2NhcGFjaXR5GAwgASgDEhMKC3JlcGFpcl9jb3N0GA0gASgDEhAKCG9yZ19jb3N0GA4gASgDEhsKE3Vuc3VwcGxpZWRfcmVjb3ZlcnkYDyABKAMSFgoOZGVtb2xpc2hfdGlja3MYECABKAMSEQoJbWF4X3NlbmRzGBEgASgNEhAKCG1heF9zZW5kGBIgASgDEhEKCW1heF9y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bGUudjEuRmFjdGlvblZpZXcSJQoFcmFpbHMYBiADKAsyFi5zYW5kdGFibGUudjEuUmFpbFZpZXcSDgoGc2NvcmVzGAcgAygDEiUKBXNlbmRzGAggAygLMhYuc2FuZHRhYmxlLnYxLlNlbmRWaWV3IqABCgtGYWN0aW9uVmlldxIRCglwb3RlbnRpYWwYAiABKAMSDAoEbWFkZRgDIAEoAxIQCghyZXBhaXJlZBgEIAEoAxIOCgZ3YXN0ZWQYBSABKAMSDQoFYnVpbHQYBiABKAMSEAoIbXVzdGVyZWQYByABKAMSIQoFd29ya3MYCCADKAsyEi5zYW5kdGFibGUudjEuV29ya0oECAEQAkoECAkQCiJBCghTZW5kVmlldxIKCgJpZBgBIAEoDRIMCgRwYXRoGAIgAygNEgwKBGxlZnQYAyABKAMSDQoFbW92ZWQYBCABKAMiwwEKBFdvcmsSCgoCaWQYASABKA0SJAoEa2luZBgCIAEoDjIWLnNhbmR0YWJsZS52MS5Xb3JrS2luZBIQCghwcm92aW5jZRgDIAEoDRINCgVvdGhlchgEIAEoDRINCgVsZXZlbBgFIAEoDRIRCgl1bml0X3R5cGUYBiABKA0SDAoEYXJteRgHIAEoDRIQCghwcm9ncmVzcxgIIAEoAxIOCgZwYXVzZWQYCSABKAgSEAoIcmVjZWl2ZWQYCiABKANKBAgLEAwiSQoPUmVtb3ZlZERpdmlzaW9uEgoKAmlkGAEgASgNEioKBnJlYXNvbhgCIAEoDjIaLnNhbmR0YWJsZS52MS5SZW1vdmVSZWFzb24i7QIKBURlbHRhEgwKBHRpY2sYASABKAQSLQoJcHJvdmluY2VzGAIgAygLMhouc2FuZHRhYmxlLnYxLlByb3ZpbmNlVmlldxItCglkaXZpc2lvbnMYAyADKAsyGi5zYW5kdGFibGUudjEuRGl2aXNpb25WaWV3Ei4KB3JlbW92ZWQYBCADKAsyHS5zYW5kdGFibGUudjEuUmVtb3ZlZERpdmlzaW9uEiYKBmFybWllcxgFIAMoCzIWLnNhbmR0YWJsZS52MS5Bcm15VmlldxIqCgdmYWN0aW9uGAYgASgLMhkuc2FuZHRhYmxlLnYxLkZhY3Rpb25WaWV3EiUKBXJhaWxzGAcgAygLMhYuc2FuZHRhYmxlLnYxLlJhaWxWaWV3Eg4KBnNjb3JlcxgIIAMoAxIlCgVzZW5kcxgJIAMoCzIWLnNhbmR0YWJsZS52MS5TZW5kVmlldxIWCg5maW5pc2hlZF9zZW5kcxgKIAMoDSKQAQoNQ29tbWFuZFJlc3VsdBISCgpjbGllbnRfc2VxGAEgASgNEisKBnN0YXR1cxgCIAEoDjIbLnNhbmR0YWJsZS52MS5Db21tYW5kU3RhdHVzEioKBnJlYXNvbhgDIAEoDjIaLnNhbmR0YWJsZS52MS5SZWplY3RSZWFzb24SEgoKYXBwbHlfdGljaxgEIAEoBCIqCgZQbGF5ZXISEgoKZmFjdGlvbl9pZBgBIAEoDRIMCgRuYW1lGAIgASgJIqICCgtNYXRjaFN0YXR1cxInCgVwaGFzZRgBIAEoDjIYLnNhbmR0YWJsZS52MS5NYXRjaFBoYXNlEg4KBnBhdXNlZBgCIAEoCBINCgVzcGVlZBgDIAEoDRIMCgR0aWNrGAQgASgEEhQKDGhvc3RfZmFjdGlvbhgFIAEoDRIlCgdwbGF5ZXJzGAYgAygLMhQuc2FuZHRhYmxlLnYxLlBsYXllchIlCgdkZWZlYXRzGAcgAygLMhQuc2FuZHRhYmxlLnYxLkRlZmVhdBIpCgZyZXN1bHQYCCABKAsyGS5zYW5kdGFibGUudjEuTWF0Y2hSZXN1bHQSGwoTZmlsbF93aXRoX29wcG9uZW50cxgJIAEoCBIRCglvcHBvbmVudHMYCiADKA0iYgoGRGVmZWF0EhIKCmZhY3Rpb25faWQYASABKA0SKAoFY2F1c2UYAiABKA4yGS5zYW5kdGFibGUudjEuRGVmZWF0Q2F1c2USDAoEaGVpchgDIAEoDRIMCgRsZWZ0GAQgASgNIkwKC01hdGNoUmVzdWx0Eg4KBndpbm5lchgBIAEoDRItCghmYWN0aW9ucxgCIAMoCzIbLnNhbmR0YWJsZS52MS5GYWN0aW9uUmVzdWx0IkEKDUZhY3Rpb25SZXN1bHQSEgoKZmFjdGlvbl9pZBgBIAEoDRIOCgZvdXRwdXQYAiABKAMSDAoEbG9zdBgDIAEoDSJOCgVFcnJvchIlCgRjb2RlGAEgASgOMhcuc2FuZHRhYmxlLnYxLkVycm9yQ29kZRIPCgdtZXNzYWdlGAIgASgJEg0KBWZhdGFsGAMgASgIKkwKCEZhY2lsaXR5EhgKFEZBQ0lMSVRZX1VOU1BFQ0lGSUVEEAASFAoQRkFDSUxJVFlfRkFDVE9SWRABEhAKDEZBQ0lMSVRZX0hVQhACKkUKBEhhbHQSFAoQSEFMVF9VTlNQRUNJRklFRBAAEhUKEUhBTFRfT1JHQU5JWkFUSU9OEAESEAoMSEFMVF9PUFBPU0VEEAIq0QEKCFdvcmtLaW5kEhkKFVdPUktfS0lORF9VTlNQRUNJRklFRBAAEhUKEVdPUktfS0lORF9GQUNUT1JZEAESEQoNV09SS19LSU5EX0hVQhACEhIKDldPUktfS0lORF9SQUlMEAMSEwoPV09SS19LSU5EX1JBSVNFEAQSHgoaV09SS19LSU5EX0RFTU9MSVNIX0ZBQ1RPUlkQBRIaChZXT1JLX0tJTkRfREVNT0xJU0hfSFVCEAYSGwoXV09SS19LSU5EX0RFTU9MSVNIX1JBSUwQBypqCgxSZW1vdmVSZWFzb24SHQoZUkVNT1ZFX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFTU9WRV9SRUFTT05fREVTVFJPWUVEEAESHgoaUkVNT1ZFX1JFQVNPTl9PVVRfT0ZfU0lHSFQQAippCg1Db21tYW5kU3RhdHVzEh4KGkNPTU1BTkRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGwoXQ09NTUFORF9TVEFUVVNfQUNDRVBURUQQARIbChdDT01NQU5EX1NUQVRVU19SRUpFQ1RFRBACKoEHCgxSZWplY3RSZWFzb24SHQoZUkVKRUNUX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFSkVDVF9SRUFTT05fTUFMRk9STUVEEAESIwofUkVKRUNUX1JFQVNPTl9OT1RfWU9VUl9ESVZJU0lPThACEiUKIVJFSkVDVF9SRUFTT05fRElWSVNJT05fUkVUUkVBVElORxADEiIKHlJFSkVDVF9SRUFTT05fVU5LTk9XTl9QUk9WSU5DRRAEEhkKFVJFSkVDVF9SRUFTT05fTk9fUEFUSBAFEhwKGFJFSkVDVF9SRUFTT05fUVVFVUVfRlVMTBAGEiMKH1JFSkVDVF9SRUFTT05fTUFUQ0hfTk9UX1NUQVJURUQQBxIfChtSRUpFQ1RfUkVBU09OX05PVF9ZT1VSX0FSTVkQCBIeChpSRUpFQ1RfUkVBU09OX0lOVkFMSURfTElORRAJEiMKH1JFSkVDVF9SRUFTT05fVU5LTk9XTl9DT01NQU5ERVIQChIgChxSRUpFQ1RfUkVBU09OX0lOVkFMSURfVEFSR0VUEAwSGwoXUkVKRUNUX1JFQVNPTl9QTEFOX0ZVTEwQDhIeChpSRUpFQ1RfUkVBU09OX05PX09CSkVDVElWRRAPEhwKGFJFSkVDVF9SRUFTT05fUEVSU0lTVEVOVBAQEiMKH1JFSkVDVF9SRUFTT05fSU5WQUxJRF9GT1JNQVRJT04QERIdChlSRUpFQ1RfUkVBU09OX1NUQUxFX09SREVSEBISHAoYUkVKRUNUX1JFQVNPTl9DT1JQU19GVUxMEBQSHgoaUkVKRUNUX1JFQVNPTl9JTlZBTElEX1NJVEUQFRIbChdSRUpFQ1RfUkVBU09OX01BWF9MRVZFTBAWEh8KG1JFSkVDVF9SRUFTT05fSU5WQUxJRF9ST1VURRAXEhgKFFJFSkVDVF9SRUFTT05fTk9fSFVCEBgSHgoaUkVKRUNUX1JFQVNPTl9VTktOT1dOX1dPUksQGRIcChhSRUpFQ1RfUkVBU09OX1dPUktTX0ZVTEwQGhIcChhSRUpFQ1RfUkVBU09OX01BVENIX09WRVIQGxIcChhSRUpFQ1RfUkVBU09OX1NFTkRTX0ZVTEwQHBIeChpSRUpFQ1RfUkVBU09OX1VOS05PV05fU0VORBAdIgQICxALIgQIDRANIgQIExATKnAKCk1hdGNoUGhhc2USGwoXTUFUQ0hfUEhBU0VfVU5TUEVDSUZJRUQQABIVChFNQVRDSF9QSEFTRV9MT0JCWRABEhcKE01BVENIX1BIQVNFX1JVTk5JTkcQAhIVChFNQVRDSF9QSEFTRV9FTkRFRBADKoUBCgtEZWZlYXRDYXVzZRIcChhERUZFQVRfQ0FVU0VfVU5TUEVDSUZJRUQQABIcChhERUZFQVRfQ0FVU0VfU1VSUkVOREVSRUQQARIaChZERUZFQVRfQ0FVU0VfREVTVFJPWUVEEAMSGAoUREVGRUFUX0NBVVNFX09WRVJSVU4QBCIECAIQAirTAgoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIaChZFUlJPUl9DT0RFX0JBRF9NRVNTQUdFEAESIgoeRVJST1JfQ09ERV9VTlNVUFBPUlRFRF9WRVJTSU9OEAISHAoYRVJST1JfQ09ERV9VTktOT1dOX01BVENIEAMSHgoaRVJST1JfQ09ERV9VTktOT1dOX0ZBQ1RJT04QBBIcChhFUlJPUl9DT0RFX0ZBQ1RJT05fVEFLRU4QBRIZChVFUlJPUl9DT0RFX05PVF9KT0lORUQQBhIXChNFUlJPUl9DT0RFX05PVF9IT1NUEAcSHAoYRVJST1JfQ09ERV9JTlZBTElEX1NQRUVEEAgSHAoYRVJST1JfQ09ERV9TTE9XX0NPTlNVTUVSEAkSHgoaRVJST1JfQ09ERV9TRVJWRVJfU0hVVERPV04QCkI3WjVzYW5kdGFibGUvc2VydmVyL2ludGVybmFsL3BiL3NhbmR0YWJsZS92MTtzYW5kdGFibGV2MWIGcHJvdG8z");
+  fileDesc("ChxzYW5kdGFibGUvdjEvc2FuZHRhYmxlLnByb3RvEgxzYW5kdGFibGUudjEihgMKDUNsaWVudE1lc3NhZ2USJAoFaGVsbG8YASABKAsyEy5zYW5kdGFibGUudjEuSGVsbG9IABIoCgdjb21tYW5kGAIgASgLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmRIABIvCgtzdGFydF9tYXRjaBgDIAEoCzIYLnNhbmR0YWJsZS52MS5TdGFydE1hdGNoSAASKwoJc2V0X3BhdXNlGAQgASgLMhYuc2FuZHRhYmxlLnYxLlNldFBhdXNlSAASKwoJc2V0X3NwZWVkGAUgASgLMhYuc2FuZHRhYmxlLnYxLlNldFNwZWVkSAASKAoHcmVtYXRjaBgGIAEoCzIVLnNhbmR0YWJsZS52MS5SZW1hdGNoSAASMwoNc2V0X29wcG9uZW50cxgHIAEoCzIaLnNhbmR0YWJsZS52MS5TZXRPcHBvbmVudHNIABI0Cg5zZXRfdGltZV9saW1pdBgIIAEoCzIaLnNhbmR0YWJsZS52MS5TZXRUaW1lTGltaXRIAEIFCgNtc2cicAoFSGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRIQCghtYXRjaF9pZBgCIAEoCRIPCgdmYWN0aW9uGAMgASgJEhMKC3BsYXllcl9uYW1lGAQgASgJEhUKDXNlc3Npb25fdG9rZW4YBSABKAki3QUKB0NvbW1hbmQSEgoKY2xpZW50X3NlcRgBIAEoDRIzCg1zZXRfY29tbWFuZGVyGA8gASgLMhouc2FuZHRhYmxlLnYxLlNldENvbW1hbmRlckgAEjkKEGFzc2lnbl9kaXZpc2lvbnMYGiABKAsyHS5zYW5kdGFibGUudjEuQXNzaWduRGl2aXNpb25zSAASJAoFYnVpbGQYGyABKAsyEy5zYW5kdGFibGUudjEuQnVpbGRIABItCgpidWlsZF9yYWlsGBwgASgLMhcuc2FuZHRhYmxlLnYxLkJ1aWxkUmFpbEgAEiQKBXJhaXNlGB0gASgLMhMuc2FuZHRhYmxlLnYxLlJhaXNlSAASLwoLcGF1c2Vfd29ya3MYHiABKAsyGC5zYW5kdGFibGUudjEuUGF1c2VXb3Jrc0gAEjEKDGNhbmNlbF93b3JrcxgfIAEoCzIZLnNhbmR0YWJsZS52MS5DYW5jZWxXb3Jrc0gAEiwKCXN1cnJlbmRlchgiIAEoCzIXLnNhbmR0YWJsZS52MS5TdXJyZW5kZXJIABI1Cg5tYXJjaF9kaXZpc2lvbhgjIAEoCzIbLnNhbmR0YWJsZS52MS5NYXJjaERpdmlzaW9uSAASMwoNaGFsdF9kaXZpc2lvbhgkIAEoCzIaLnNhbmR0YWJsZS52MS5IYWx0RGl2aXNpb25IABIiCgRzZW5kGCUgASgLMhIuc2FuZHRhYmxlLnYxLlNlbmRIABIxCgxjYW5jZWxfc2VuZHMYJiABKAsyGS5zYW5kdGFibGUudjEuQ2FuY2VsU2VuZHNIABIqCghkZW1vbGlzaBgnIAEoCzIWLnNhbmR0YWJsZS52MS5EZW1vbGlzaEgAEjMKDWRlbW9saXNoX3JhaWwYKCABKAsyGi5zYW5kdGFibGUudjEuRGVtb2xpc2hSYWlsSABCBQoDY21kSgQIChAPSgQIEBAaSgQIIBAhSgQIIRAiIkIKDU1hcmNoRGl2aXNpb24SEwoLZGl2aXNpb25faWQYASABKA0SDAoEcGF0aBgCIAMoDRIOCgZhZnJlc2gYAyABKAgiIwoMSGFsdERpdmlzaW9uEhMKC2RpdmlzaW9uX2lkGAEgASgNIksKD0Fzc2lnbkRpdmlzaW9ucxIUCgxkaXZpc2lvbl9pZHMYASADKA0SDwoHYXJteV9pZBgCIAEoDRIRCgluZXdfY29ycHMYAyABKAgiUwoFQnVpbGQSKAoIZmFjaWxpdHkYASABKA4yFi5zYW5kdGFibGUudjEuRmFjaWxpdHkSEQoJcHJvdmluY2VzGAIgAygNEg0KBWxldmVsGAMgASgNIikKCUJ1aWxkUmFpbBINCgVyb3V0ZRgBIAMoDRINCgVsZXZlbBgCIAEoDSJMCgVSYWlzZRIQCghwcm92aW5jZRgBIAEoDRIRCgl1bml0X3R5cGUYAiABKA0SDwoHYXJteV9pZBgDIAEoDRINCgVjb3VudBgEIAEoDSIuCgpQYXVzZVdvcmtzEhAKCHdvcmtfaWRzGAEgAygNEg4KBnBhdXNlZBgCIAEoCCIfCgtDYW5jZWxXb3JrcxIQCgh3b3JrX2lkcxgBIAMoDSJHCghEZW1vbGlzaBIoCghmYWNpbGl0eRgBIAEoDjIWLnNhbmR0YWJsZS52MS5GYWNpbGl0eRIRCglwcm92aW5jZXMYAiADKA0iHQoMRGVtb2xpc2hSYWlsEg0KBXJvdXRlGAEgAygNIiQKBFNlbmQSDAoEcGF0aBgBIAMoDRIOCgZhbW91bnQYAiABKAMiHwoLQ2FuY2VsU2VuZHMSEAoIc2VuZF9pZHMYASADKA0iCwoJU3VycmVuZGVyIjIKDFNldENvbW1hbmRlchIPCgdhcm15X2lkGAEgASgNEhEKCWNvbW1hbmRlchgCIAEoDSIMCgpTdGFydE1hdGNoIhoKCFNldFBhdXNlEg4KBnBhdXNlZBgBIAEoCCIZCghTZXRTcGVlZBINCgVzcGVlZBgBIAEoDSIJCgdSZW1hdGNoIhwKDFNldE9wcG9uZW50cxIMCgRmaWxsGAEgASgIIh0KDFNldFRpbWVMaW1pdBINCgV0aWNrcxgBIAEoBCKiAgoNU2VydmVyTWVzc2FnZRIoCgd3ZWxjb21lGAEgASgLMhUuc2FuZHRhYmxlLnYxLldlbGNvbWVIABIqCghzbmFwc2hvdBgCIAEoCzIWLnNhbmR0YWJsZS52MS5TbmFwc2hvdEgAEiQKBWRlbHRhGAMgASgLMhMuc2FuZHRhYmxlLnYxLkRlbHRhSAASNQoOY29tbWFuZF9yZXN1bHQYBCABKAsyGy5zYW5kdGFibGUudjEuQ29tbWFuZFJlc3VsdEgAEjEKDG1hdGNoX3N0YXR1cxgFIAEoCzIZLnNhbmR0YWJsZS52MS5NYXRjaFN0YXR1c0gAEiQKBWVycm9yGAYgASgLMhMuc2FuZHRhYmxlLnYxLkVycm9ySABCBQoDbXNnItIBCgdXZWxjb21lEhIKCmZhY3Rpb25faWQYASABKA0SFQoNc2Vzc2lvbl90b2tlbhgCIAEoCRIoCgZzdGF0aWMYAyABKAsyGC5zYW5kdGFibGUudjEuU3RhdGljRGF0YRIpCgZzdGF0dXMYBCABKAsyGS5zYW5kdGFibGUudjEuTWF0Y2hTdGF0dXMSNAoVcGVuZGluZ19hcm15X2NvbW1hbmRzGAUgAygLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmQSEQoJbWF0Y2hfa2V5GAYgASgJIusDCgpTdGF0aWNEYXRhEhEKCWRhdGFfaGFzaBgBIAEoDBInCgh0ZXJyYWlucxgCIAMoCzIVLnNhbmR0YWJsZS52MS5UZXJyYWluEioKCnVuaXRfdHlwZXMYAyADKAsyFi5zYW5kdGFibGUudjEuVW5pdFR5cGUSKQoJcHJvdmluY2VzGAQgAygLMhYuc2FuZHRhYmxlLnYxLlByb3ZpbmNlEiEKBWVkZ2VzGAUgAygLMhIuc2FuZHRhYmxlLnYxLkVkZ2USJwoIZmFjdGlvbnMYBiADKAsyFS5zYW5kdGFibGUudjEuRmFjdGlvbhIrCgpjb21tYW5kZXJzGAggAygLMhcuc2FuZHRhYmxlLnYxLkNvbW1hbmRlchISCgptYXhfcXVldWVkGAkgASgNEisKCGdlb21ldHJ5GAogASgLMhkuc2FuZHRhYmxlLnYxLk1hcEdlb21ldHJ5EisKB2Vjb25vbXkYCyABKAsyGi5zYW5kdGFibGUudjEuRWNvbm9teVJ1bGVzEhIKCnRpbWVfbGltaXQYDCABKAQSMAoKb3BlcmF0aW9ucxgNIAEoCzIcLnNhbmR0YWJsZS52MS5PcGVyYXRpb25SdWxlcxIXCg9zdXJyZW5kZXJfYmVsb3cYDiABKA1KBAgHEAgibAoOT3BlcmF0aW9uUnVsZXMSFwoPbWluX2FkdmFuY2Vfb3JnGAEgASgDEhQKDHZpc2lvbl9yYW5nZRgCIAEoBRIrCgp0aHJlc2hvbGRzGAMgAygLMhcuc2FuZHRhYmxlLnYxLlRocmVzaG9sZCIyCglUaHJlc2hvbGQSDwoHbWluX29yZxgBIAEoAxIUCgxtaW5fc3RyZW5ndGgYAiABKAMijwMKDEVjb25vbXlSdWxlcxIWCg5mYWN0b3J5X291dHB1dBgBIAMoAxITCgtodWJfc3RvcmFnZRgCIAMoAxIVCg1yYWlsX2NhcGFjaXR5GAQgAygDEhQKDGZhY3RvcnlfY29zdBgFIAMoAxIUCgxmYWN0b3J5X3BhY2UYBiABKAMSEAoIaHViX2Nvc3QYByADKAMSEAoIaHViX3BhY2UYCCABKAMSEQoJcmFpbF9jb3N0GAkgAygDEhEKCXJhaWxfcGFjZRgKIAEoAxIUCgxjZWxsX3N0b3JhZ2UYCyABKAMSFQoNcm9hZF9jYXBhY2l0eRgMIAEoAxITCgtyZXBhaXJfY29zdBgNIAEoAxIQCghvcmdfY29zdBgOIAEoAxIbChN1bnN1cHBsaWVkX3JlY292ZXJ5GA8gASgDEhYKDmRlbW9saXNoX3RpY2tzGBAgASgDEhEKCW1heF9zZW5kcxgRIAEoDRIQCghtYXhfc2VuZBgSIAEoAxIRCgltYXhfcm91dGUYEyABKA1KBAgDEAQiHQoFUG9pbnQSCQoBeBgBIAEoERIJCgF5GAIgASgRIkUKC01hcEdlb21ldHJ5Eg8KB3NwYWNpbmcYASABKA0SJQoIdmVydGljZXMYAiADKAsyEy5zYW5kdGFibGUudjEuUG9pbnQiWQoJQ29tbWFuZGVyEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhQKDGF0dGFja19ib251cxgDIAEoAxIVCg1kZWZlbnNlX2JvbnVzGAQgASgDSgQIBRAIInYKB1RlcnJhaW4SCwoDa2V5GAEgASgJEgwKBG5hbWUYAiABKAkSEQoJbW92ZV9jb3N0GAMgASgDEhUKDWRlZmVuc2VfYm9udXMYBCABKAMSFAoMY29tYmF0X3dpZHRoGAUgASgDEhAKCHBhc3NhYmxlGAYgASgIIuMBCghVbml0VHlwZRILCgNrZXkYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxtYXhfc3RyZW5ndGgYAyABKAUSDwoHbWF4X29yZxgEIAEoBRIOCgZhdHRhY2sYBSABKAMSDwoHZGVmZW5zZRgGIAEoAxINCgVzcGVlZBgHIAEoAxIUCgxvcmdfcmVjb3ZlcnkYCCABKAMSDQoFd2lkdGgYCSABKAMSGAoQcmVpbmZvcmNlX2NoYW5jZRgKIAEoAxISCgpyYWlzZV9jb3N0GAsgASgDEhIKCnJhaXNlX3BhY2UYDCABKAMimAEKCFByb3ZpbmNlEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3RlcnJhaW4YAyABKA0SCQoBeBgEIAEoBRIJCgF5GAUgASgFEg8KB3BvbHlnb24YCiADKA0SDQoFY29hc3QYCSABKAgSGAoQc3RhcnRfY29udHJvbGxlchgLIAEoDUoECAYQB0oECAcQCEoECAgQCSJDCgRFZGdlEgkKAWEYASABKA0SCQoBYhgCIAEoDRIQCghkaXN0YW5jZRgDIAEoAxINCgVyaXZlchgEIAEoDUoECAUQBiJ6CgdGYWN0aW9uEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhcKD3N0YXJ0X3Byb3ZpbmNlcxgEIAEoDRIcChRzdGFydF9mYWN0b3J5X2xldmVscxgFIAEoDRIXCg9zdGFydF9kaXZpc2lvbnMYBiABKA1KBAgDEAQimAEKDFByb3ZpbmNlVmlldxIKCgJpZBgBIAEoDRISCgpjb250cm9sbGVyGAIgASgNEg8KB3Zpc2libGUYAyABKAgSEQoJaW5fYmF0dGxlGAQgASgIEg8KB2ZhY3RvcnkYBSABKA0SCwoDaHViGAYgASgNEiYKA293bhgHIAEoCzIZLnNhbmR0YWJsZS52MS5Pd25Qcm92aW5jZSJQCgtPd25Qcm92aW5jZRINCgVzdG9jaxgBIAEoAxIUCgxmYWN0b3J5X3dvcmsYBiABKAMSEAoIaHViX3dvcmsYByABKANKBAgCEAZKBAgIEAkiUQoIUmFpbFZpZXcSCQoBYRgBIAEoDRIJCgFiGAIgASgNEg0KBWxldmVsGAMgASgNEhEKBHdvcmsYBSABKANIAIgBAUIHCgVfd29ya0oECAQQBSK/AgoMRGl2aXNpb25WaWV3EgoKAmlkGAEgASgNEg8KB2ZhY3Rpb24YAiABKA0SDAoEdHlwZRgDIAEoDRIMCgRuYW1lGAQgASgJEhAKCHByb3ZpbmNlGAUgASgNEhAKCHN0cmVuZ3RoGAYgASgFEgsKA29yZxgHIAEoBRISCgpyZXRyZWF0aW5nGAggASgIEgsKA293bhgJIAEoCBIMCgRwYXRoGAogAygNEhAKCHByb2dyZXNzGAsgASgDEgwKBGFybXkYDSABKA0SIAoEaGFsdBgSIAEoDjISLnNhbmR0YWJsZS52MS5IYWx0EhkKDGVudGVyZWRfZnJvbRgTIAEoDUgAiAEBEhAKCHJlY2VpdmVkGBYgASgDQg8KDV9lbnRlcmVkX2Zyb21KBAgOEBJKBAgVEBZKBAgMEA1KBAgUEBUiPQoIQXJteVZpZXcSCgoCaWQYASABKA0SDAoEbmFtZRgCIAEoCRIRCgljb21tYW5kZXIYAyABKA1KBAgEEBoiqAIKCFNuYXBzaG90EgwKBHRpY2sYASABKAQSLQoJcHJvdmluY2VzGAIgAygLMhouc2FuZHRhYmxlLnYxLlByb3ZpbmNlVmlldxItCglkaXZpc2lvbnMYAyADKAsyGi5zYW5kdGFibGUudjEuRGl2aXNpb25WaWV3EiYKBmFybWllcxgEIAMoCzIWLnNhbmR0YWJsZS52MS5Bcm15VmlldxIqCgdmYWN0aW9uGAUgASgLMhkuc2FuZHRhYmxlLnYxLkZhY3Rpb25WaWV3EiUKBXJhaWxzGAYgAygLMhYuc2FuZHRhYmxlLnYxLlJhaWxWaWV3Eg4KBnNjb3JlcxgHIAMoAxIlCgVzZW5kcxgIIAMoCzIWLnNhbmR0YWJsZS52MS5TZW5kVmlldyKgAQoLRmFjdGlvblZpZXcSEQoJcG90ZW50aWFsGAIgASgDEgwKBG1hZGUYAyABKAMSEAoIcmVwYWlyZWQYBCABKAMSDgoGd2FzdGVkGAUgASgDEg0KBWJ1aWx0GAYgASgDEhAKCG11c3RlcmVkGAcgASgDEiEKBXdvcmtzGAggAygLMhIuc2FuZHRhYmxlLnYxLldvcmtKBAgBEAJKBAgJEAoiQQoIU2VuZFZpZXcSCgoCaWQYASABKA0SDAoEcGF0aBgCIAMoDRIMCgRsZWZ0GAMgASgDEg0KBW1vdmVkGAQgASgDIsMBCgRXb3JrEgoKAmlkGAEgASgNEiQKBGtpbmQYAiABKA4yFi5zYW5kdGFibGUudjEuV29ya0tpbmQSEAoIcHJvdmluY2UYAyABKA0SDQoFb3RoZXIYBCABKA0SDQoFbGV2ZWwYBSABKA0SEQoJdW5pdF90eXBlGAYgASgNEgwKBGFybXkYByABKA0SEAoIcHJvZ3Jlc3MYCCABKAMSDgoGcGF1c2VkGAkgASgIEhAKCHJlY2VpdmVkGAogASgDSgQICxAMIkkKD1JlbW92ZWREaXZpc2lvbhIKCgJpZBgBIAEoDRIqCgZyZWFzb24YAiABKA4yGi5zYW5kdGFibGUudjEuUmVtb3ZlUmVhc29uIu0CCgVEZWx0YRIMCgR0aWNrGAEgASgEEi0KCXByb3ZpbmNlcxgCIAMoCzIaLnNhbmR0YWJsZS52MS5Qcm92aW5jZVZpZXcSLQoJZGl2aXNpb25zGAMgAygLMhouc2FuZHRhYmxlLnYxLkRpdmlzaW9uVmlldxIuCgdyZW1vdmVkGAQgAygLMh0uc2FuZHRhYmxlLnYxLlJlbW92ZWREaXZpc2lvbhImCgZhcm1pZXMYBSADKAsyFi5zYW5kdGFibGUudjEuQXJteVZpZXcSKgoHZmFjdGlvbhgGIAEoCzIZLnNhbmR0YWJsZS52MS5GYWN0aW9uVmlldxIlCgVyYWlscxgHIAMoCzIWLnNhbmR0YWJsZS52MS5SYWlsVmlldxIOCgZzY29yZXMYCCADKAMSJQoFc2VuZHMYCSADKAsyFi5zYW5kdGFibGUudjEuU2VuZFZpZXcSFgoOZmluaXNoZWRfc2VuZHMYCiADKA0ikAEKDUNvbW1hbmRSZXN1bHQSEgoKY2xpZW50X3NlcRgBIAEoDRIrCgZzdGF0dXMYAiABKA4yGy5zYW5kdGFibGUudjEuQ29tbWFuZFN0YXR1cxIqCgZyZWFzb24YAyABKA4yGi5zYW5kdGFibGUudjEuUmVqZWN0UmVhc29uEhIKCmFwcGx5X3RpY2sYBCABKAQiKgoGUGxheWVyEhIKCmZhY3Rpb25faWQYASABKA0SDAoEbmFtZRgCIAEoCSK2AgoLTWF0Y2hTdGF0dXMSJwoFcGhhc2UYASABKA4yGC5zYW5kdGFibGUudjEuTWF0Y2hQaGFzZRIOCgZwYXVzZWQYAiABKAgSDQoFc3BlZWQYAyABKA0SDAoEdGljaxgEIAEoBBIUCgxob3N0X2ZhY3Rpb24YBSABKA0SJQoHcGxheWVycxgGIAMoCzIULnNhbmR0YWJsZS52MS5QbGF5ZXISJQoHZGVmZWF0cxgHIAMoCzIULnNhbmR0YWJsZS52MS5EZWZlYXQSKQoGcmVzdWx0GAggASgLMhkuc2FuZHRhYmxlLnYxLk1hdGNoUmVzdWx0EhsKE2ZpbGxfd2l0aF9vcHBvbmVudHMYCSABKAgSEQoJb3Bwb25lbnRzGAogAygNEhIKCnRpbWVfbGltaXQYCyABKAQiYgoGRGVmZWF0EhIKCmZhY3Rpb25faWQYASABKA0SKAoFY2F1c2UYAiABKA4yGS5zYW5kdGFibGUudjEuRGVmZWF0Q2F1c2USDAoEaGVpchgDIAEoDRIMCgRsZWZ0GAQgASgNIkwKC01hdGNoUmVzdWx0Eg4KBndpbm5lchgBIAEoDRItCghmYWN0aW9ucxgCIAMoCzIbLnNhbmR0YWJsZS52MS5GYWN0aW9uUmVzdWx0IkEKDUZhY3Rpb25SZXN1bHQSEgoKZmFjdGlvbl9pZBgBIAEoDRIOCgZvdXRwdXQYAiABKAMSDAoEbG9zdBgDIAEoDSJOCgVFcnJvchIlCgRjb2RlGAEgASgOMhcuc2FuZHRhYmxlLnYxLkVycm9yQ29kZRIPCgdtZXNzYWdlGAIgASgJEg0KBWZhdGFsGAMgASgIKkwKCEZhY2lsaXR5EhgKFEZBQ0lMSVRZX1VOU1BFQ0lGSUVEEAASFAoQRkFDSUxJVFlfRkFDVE9SWRABEhAKDEZBQ0lMSVRZX0hVQhACKkUKBEhhbHQSFAoQSEFMVF9VTlNQRUNJRklFRBAAEhUKEUhBTFRfT1JHQU5JWkFUSU9OEAESEAoMSEFMVF9PUFBPU0VEEAIq0QEKCFdvcmtLaW5kEhkKFVdPUktfS0lORF9VTlNQRUNJRklFRBAAEhUKEVdPUktfS0lORF9GQUNUT1JZEAESEQoNV09SS19LSU5EX0hVQhACEhIKDldPUktfS0lORF9SQUlMEAMSEwoPV09SS19LSU5EX1JBSVNFEAQSHgoaV09SS19LSU5EX0RFTU9MSVNIX0ZBQ1RPUlkQBRIaChZXT1JLX0tJTkRfREVNT0xJU0hfSFVCEAYSGwoXV09SS19LSU5EX0RFTU9MSVNIX1JBSUwQBypqCgxSZW1vdmVSZWFzb24SHQoZUkVNT1ZFX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFTU9WRV9SRUFTT05fREVTVFJPWUVEEAESHgoaUkVNT1ZFX1JFQVNPTl9PVVRfT0ZfU0lHSFQQAippCg1Db21tYW5kU3RhdHVzEh4KGkNPTU1BTkRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGwoXQ09NTUFORF9TVEFUVVNfQUNDRVBURUQQARIbChdDT01NQU5EX1NUQVRVU19SRUpFQ1RFRBACKoEHCgxSZWplY3RSZWFzb24SHQoZUkVKRUNUX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFSkVDVF9SRUFTT05fTUFMRk9STUVEEAESIwofUkVKRUNUX1JFQVNPTl9OT1RfWU9VUl9ESVZJU0lPThACEiUKIVJFSkVDVF9SRUFTT05fRElWSVNJT05fUkVUUkVBVElORxADEiIKHlJFSkVDVF9SRUFTT05fVU5LTk9XTl9QUk9WSU5DRRAEEhkKFVJFSkVDVF9SRUFTT05fTk9fUEFUSBAFEhwKGFJFSkVDVF9SRUFTT05fUVVFVUVfRlVMTBAGEiMKH1JFSkVDVF9SRUFTT05fTUFUQ0hfTk9UX1NUQVJURUQQBxIfChtSRUpFQ1RfUkVBU09OX05PVF9ZT1VSX0FSTVkQCBIeChpSRUpFQ1RfUkVBU09OX0lOVkFMSURfTElORRAJEiMKH1JFSkVDVF9SRUFTT05fVU5LTk9XTl9DT01NQU5ERVIQChIgChxSRUpFQ1RfUkVBU09OX0lOVkFMSURfVEFSR0VUEAwSGwoXUkVKRUNUX1JFQVNPTl9QTEFOX0ZVTEwQDhIeChpSRUpFQ1RfUkVBU09OX05PX09CSkVDVElWRRAPEhwKGFJFSkVDVF9SRUFTT05fUEVSU0lTVEVOVBAQEiMKH1JFSkVDVF9SRUFTT05fSU5WQUxJRF9GT1JNQVRJT04QERIdChlSRUpFQ1RfUkVBU09OX1NUQUxFX09SREVSEBISHAoYUkVKRUNUX1JFQVNPTl9DT1JQU19GVUxMEBQSHgoaUkVKRUNUX1JFQVNPTl9JTlZBTElEX1NJVEUQFRIbChdSRUpFQ1RfUkVBU09OX01BWF9MRVZFTBAWEh8KG1JFSkVDVF9SRUFTT05fSU5WQUxJRF9ST1VURRAXEhgKFFJFSkVDVF9SRUFTT05fTk9fSFVCEBgSHgoaUkVKRUNUX1JFQVNPTl9VTktOT1dOX1dPUksQGRIcChhSRUpFQ1RfUkVBU09OX1dPUktTX0ZVTEwQGhIcChhSRUpFQ1RfUkVBU09OX01BVENIX09WRVIQGxIcChhSRUpFQ1RfUkVBU09OX1NFTkRTX0ZVTEwQHBIeChpSRUpFQ1RfUkVBU09OX1VOS05PV05fU0VORBAdIgQICxALIgQIDRANIgQIExATKnAKCk1hdGNoUGhhc2USGwoXTUFUQ0hfUEhBU0VfVU5TUEVDSUZJRUQQABIVChFNQVRDSF9QSEFTRV9MT0JCWRABEhcKE01BVENIX1BIQVNFX1JVTk5JTkcQAhIVChFNQVRDSF9QSEFTRV9FTkRFRBADKoUBCgtEZWZlYXRDYXVzZRIcChhERUZFQVRfQ0FVU0VfVU5TUEVDSUZJRUQQABIcChhERUZFQVRfQ0FVU0VfU1VSUkVOREVSRUQQARIaChZERUZFQVRfQ0FVU0VfREVTVFJPWUVEEAMSGAoUREVGRUFUX0NBVVNFX09WRVJSVU4QBCIECAIQAir2AgoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIaChZFUlJPUl9DT0RFX0JBRF9NRVNTQUdFEAESIgoeRVJST1JfQ09ERV9VTlNVUFBPUlRFRF9WRVJTSU9OEAISHAoYRVJST1JfQ09ERV9VTktOT1dOX01BVENIEAMSHgoaRVJST1JfQ09ERV9VTktOT1dOX0ZBQ1RJT04QBBIcChhFUlJPUl9DT0RFX0ZBQ1RJT05fVEFLRU4QBRIZChVFUlJPUl9DT0RFX05PVF9KT0lORUQQBhIXChNFUlJPUl9DT0RFX05PVF9IT1NUEAcSHAoYRVJST1JfQ09ERV9JTlZBTElEX1NQRUVEEAgSHAoYRVJST1JfQ09ERV9TTE9XX0NPTlNVTUVSEAkSHgoaRVJST1JfQ09ERV9TRVJWRVJfU0hVVERPV04QChIhCh1FUlJPUl9DT0RFX0lOVkFMSURfVElNRV9MSU1JVBALQjdaNXNhbmR0YWJsZS9zZXJ2ZXIvaW50ZXJuYWwvcGIvc2FuZHRhYmxlL3YxO3NhbmR0YWJsZXYxYgZwcm90bzM");
 
 /**
  * @generated from message sandtable.v1.ClientMessage
@@ -64,6 +64,12 @@ export type ClientMessage = Message<"sandtable.v1.ClientMessage"> & {
      */
     value: SetOpponents;
     case: "setOpponents";
+  } | {
+    /**
+     * @generated from field: sandtable.v1.SetTimeLimit set_time_limit = 8;
+     */
+    value: SetTimeLimit;
+    case: "setTimeLimit";
   } | { case: undefined; value?: undefined };
 };
 
@@ -665,6 +671,28 @@ export const SetOpponentsSchema: GenMessage<SetOpponents> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 21);
 
 /**
+ * How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+ * sides make is public only in a match with a limit.
+ *
+ * @generated from message sandtable.v1.SetTimeLimit
+ */
+export type SetTimeLimit = Message<"sandtable.v1.SetTimeLimit"> & {
+  /**
+   * the match ends with this tick, 0 = no limit
+   *
+   * @generated from field: uint64 ticks = 1;
+   */
+  ticks: bigint;
+};
+
+/**
+ * Describes the message sandtable.v1.SetTimeLimit.
+ * Use `create(SetTimeLimitSchema)` to create a new message.
+ */
+export const SetTimeLimitSchema: GenMessage<SetTimeLimit> = /*@__PURE__*/
+  messageDesc(file_sandtable_v1_sandtable, 22);
+
+/**
  * @generated from message sandtable.v1.ServerMessage
  */
 export type ServerMessage = Message<"sandtable.v1.ServerMessage"> & {
@@ -715,7 +743,7 @@ export type ServerMessage = Message<"sandtable.v1.ServerMessage"> & {
  * Use `create(ServerMessageSchema)` to create a new message.
  */
 export const ServerMessageSchema: GenMessage<ServerMessage> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 22);
+  messageDesc(file_sandtable_v1_sandtable, 23);
 
 /**
  * @generated from message sandtable.v1.Welcome
@@ -761,7 +789,7 @@ export type Welcome = Message<"sandtable.v1.Welcome"> & {
  * Use `create(WelcomeSchema)` to create a new message.
  */
 export const WelcomeSchema: GenMessage<Welcome> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 23);
+  messageDesc(file_sandtable_v1_sandtable, 24);
 
 /**
  * @generated from message sandtable.v1.StaticData
@@ -832,7 +860,7 @@ export type StaticData = Message<"sandtable.v1.StaticData"> & {
   economy?: EconomyRules | undefined;
 
   /**
-   * the match ends with this tick, 0 = no limit
+   * of the scenario, 0 = none; that of the match is in MatchStatus
    *
    * @generated from field: uint64 time_limit = 12;
    */
@@ -857,7 +885,7 @@ export type StaticData = Message<"sandtable.v1.StaticData"> & {
  * Use `create(StaticDataSchema)` to create a new message.
  */
 export const StaticDataSchema: GenMessage<StaticData> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 24);
+  messageDesc(file_sandtable_v1_sandtable, 25);
 
 /**
  * What the staff of a player goes by (docs/operations.md).
@@ -893,7 +921,7 @@ export type OperationRules = Message<"sandtable.v1.OperationRules"> & {
  * Use `create(OperationRulesSchema)` to create a new message.
  */
 export const OperationRulesSchema: GenMessage<OperationRules> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 25);
+  messageDesc(file_sandtable_v1_sandtable, 26);
 
 /**
  * @generated from message sandtable.v1.Threshold
@@ -917,7 +945,7 @@ export type Threshold = Message<"sandtable.v1.Threshold"> & {
  * Use `create(ThresholdSchema)` to create a new message.
  */
 export const ThresholdSchema: GenMessage<Threshold> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 26);
+  messageDesc(file_sandtable_v1_sandtable, 27);
 
 /**
  * What the levels of facilities are worth. Index = level - 1. Amounts are per
@@ -1047,7 +1075,7 @@ export type EconomyRules = Message<"sandtable.v1.EconomyRules"> & {
  * Use `create(EconomyRulesSchema)` to create a new message.
  */
 export const EconomyRulesSchema: GenMessage<EconomyRules> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 27);
+  messageDesc(file_sandtable_v1_sandtable, 28);
 
 /**
  * @generated from message sandtable.v1.Point
@@ -1071,7 +1099,7 @@ export type Point = Message<"sandtable.v1.Point"> & {
  * Use `create(PointSchema)` to create a new message.
  */
 export const PointSchema: GenMessage<Point> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 28);
+  messageDesc(file_sandtable_v1_sandtable, 29);
 
 /**
  * @generated from message sandtable.v1.MapGeometry
@@ -1095,7 +1123,7 @@ export type MapGeometry = Message<"sandtable.v1.MapGeometry"> & {
  * Use `create(MapGeometrySchema)` to create a new message.
  */
 export const MapGeometrySchema: GenMessage<MapGeometry> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 29);
+  messageDesc(file_sandtable_v1_sandtable, 30);
 
 /**
  * Sits at the head of an army. Ratios are permille.
@@ -1129,7 +1157,7 @@ export type Commander = Message<"sandtable.v1.Commander"> & {
  * Use `create(CommanderSchema)` to create a new message.
  */
 export const CommanderSchema: GenMessage<Commander> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 30);
+  messageDesc(file_sandtable_v1_sandtable, 31);
 
 /**
  * @generated from message sandtable.v1.Terrain
@@ -1171,7 +1199,7 @@ export type Terrain = Message<"sandtable.v1.Terrain"> & {
  * Use `create(TerrainSchema)` to create a new message.
  */
 export const TerrainSchema: GenMessage<Terrain> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 31);
+  messageDesc(file_sandtable_v1_sandtable, 32);
 
 /**
  * @generated from message sandtable.v1.UnitType
@@ -1247,7 +1275,7 @@ export type UnitType = Message<"sandtable.v1.UnitType"> & {
  * Use `create(UnitTypeSchema)` to create a new message.
  */
 export const UnitTypeSchema: GenMessage<UnitType> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 32);
+  messageDesc(file_sandtable_v1_sandtable, 33);
 
 /**
  * @generated from message sandtable.v1.Province
@@ -1305,7 +1333,7 @@ export type Province = Message<"sandtable.v1.Province"> & {
  * Use `create(ProvinceSchema)` to create a new message.
  */
 export const ProvinceSchema: GenMessage<Province> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 33);
+  messageDesc(file_sandtable_v1_sandtable, 34);
 
 /**
  * @generated from message sandtable.v1.Edge
@@ -1339,7 +1367,7 @@ export type Edge = Message<"sandtable.v1.Edge"> & {
  * Use `create(EdgeSchema)` to create a new message.
  */
 export const EdgeSchema: GenMessage<Edge> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 34);
+  messageDesc(file_sandtable_v1_sandtable, 35);
 
 /**
  * @generated from message sandtable.v1.Faction
@@ -1380,7 +1408,7 @@ export type Faction = Message<"sandtable.v1.Faction"> & {
  * Use `create(FactionSchema)` to create a new message.
  */
 export const FactionSchema: GenMessage<Faction> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 35);
+  messageDesc(file_sandtable_v1_sandtable, 36);
 
 /**
  * @generated from message sandtable.v1.ProvinceView
@@ -1437,7 +1465,7 @@ export type ProvinceView = Message<"sandtable.v1.ProvinceView"> & {
  * Use `create(ProvinceViewSchema)` to create a new message.
  */
 export const ProvinceViewSchema: GenMessage<ProvinceView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 36);
+  messageDesc(file_sandtable_v1_sandtable, 37);
 
 /**
  * @generated from message sandtable.v1.OwnProvince
@@ -1468,7 +1496,7 @@ export type OwnProvince = Message<"sandtable.v1.OwnProvince"> & {
  * Use `create(OwnProvinceSchema)` to create a new message.
  */
 export const OwnProvinceSchema: GenMessage<OwnProvince> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 37);
+  messageDesc(file_sandtable_v1_sandtable, 38);
 
 /**
  * @generated from message sandtable.v1.RailView
@@ -1506,7 +1534,7 @@ export type RailView = Message<"sandtable.v1.RailView"> & {
  * Use `create(RailViewSchema)` to create a new message.
  */
 export const RailViewSchema: GenMessage<RailView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 38);
+  messageDesc(file_sandtable_v1_sandtable, 39);
 
 /**
  * @generated from message sandtable.v1.DivisionView
@@ -1602,7 +1630,7 @@ export type DivisionView = Message<"sandtable.v1.DivisionView"> & {
  * Use `create(DivisionViewSchema)` to create a new message.
  */
 export const DivisionViewSchema: GenMessage<DivisionView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 39);
+  messageDesc(file_sandtable_v1_sandtable, 40);
 
 /**
  * Only sent to the owning faction.
@@ -1631,7 +1659,7 @@ export type ArmyView = Message<"sandtable.v1.ArmyView"> & {
  * Use `create(ArmyViewSchema)` to create a new message.
  */
 export const ArmyViewSchema: GenMessage<ArmyView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 40);
+  messageDesc(file_sandtable_v1_sandtable, 41);
 
 /**
  * @generated from message sandtable.v1.Snapshot
@@ -1690,7 +1718,7 @@ export type Snapshot = Message<"sandtable.v1.Snapshot"> & {
  * Use `create(SnapshotSchema)` to create a new message.
  */
 export const SnapshotSchema: GenMessage<Snapshot> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 41);
+  messageDesc(file_sandtable_v1_sandtable, 42);
 
 /**
  * The books of the viewer's own faction for the last tick, in thousandths of a
@@ -1754,7 +1782,7 @@ export type FactionView = Message<"sandtable.v1.FactionView"> & {
  * Use `create(FactionViewSchema)` to create a new message.
  */
 export const FactionViewSchema: GenMessage<FactionView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 42);
+  messageDesc(file_sandtable_v1_sandtable, 43);
 
 /**
  * Products on their way along a path, in the order the orders came. Other factions' are never sent.
@@ -1796,7 +1824,7 @@ export type SendView = Message<"sandtable.v1.SendView"> & {
  * Use `create(SendViewSchema)` to create a new message.
  */
 export const SendViewSchema: GenMessage<SendView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 43);
+  messageDesc(file_sandtable_v1_sandtable, 44);
 
 /**
  * A facility being built or torn down, or a division being raised. What has been spent on a
@@ -1873,7 +1901,7 @@ export type Work = Message<"sandtable.v1.Work"> & {
  * Use `create(WorkSchema)` to create a new message.
  */
 export const WorkSchema: GenMessage<Work> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 44);
+  messageDesc(file_sandtable_v1_sandtable, 45);
 
 /**
  * @generated from message sandtable.v1.RemovedDivision
@@ -1895,7 +1923,7 @@ export type RemovedDivision = Message<"sandtable.v1.RemovedDivision"> & {
  * Use `create(RemovedDivisionSchema)` to create a new message.
  */
 export const RemovedDivisionSchema: GenMessage<RemovedDivision> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 45);
+  messageDesc(file_sandtable_v1_sandtable, 46);
 
 /**
  * @generated from message sandtable.v1.Delta
@@ -1973,7 +2001,7 @@ export type Delta = Message<"sandtable.v1.Delta"> & {
  * Use `create(DeltaSchema)` to create a new message.
  */
 export const DeltaSchema: GenMessage<Delta> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 46);
+  messageDesc(file_sandtable_v1_sandtable, 47);
 
 /**
  * @generated from message sandtable.v1.CommandResult
@@ -2005,7 +2033,7 @@ export type CommandResult = Message<"sandtable.v1.CommandResult"> & {
  * Use `create(CommandResultSchema)` to create a new message.
  */
 export const CommandResultSchema: GenMessage<CommandResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 47);
+  messageDesc(file_sandtable_v1_sandtable, 48);
 
 /**
  * @generated from message sandtable.v1.Player
@@ -2027,7 +2055,7 @@ export type Player = Message<"sandtable.v1.Player"> & {
  * Use `create(PlayerSchema)` to create a new message.
  */
 export const PlayerSchema: GenMessage<Player> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 48);
+  messageDesc(file_sandtable_v1_sandtable, 49);
 
 /**
  * @generated from message sandtable.v1.MatchStatus
@@ -2092,6 +2120,13 @@ export type MatchStatus = Message<"sandtable.v1.MatchStatus"> & {
    * @generated from field: repeated uint32 opponents = 10;
    */
   opponents: number[];
+
+  /**
+   * the match ends with this tick, 0 = no limit
+   *
+   * @generated from field: uint64 time_limit = 11;
+   */
+  timeLimit: bigint;
 };
 
 /**
@@ -2099,7 +2134,7 @@ export type MatchStatus = Message<"sandtable.v1.MatchStatus"> & {
  * Use `create(MatchStatusSchema)` to create a new message.
  */
 export const MatchStatusSchema: GenMessage<MatchStatus> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 49);
+  messageDesc(file_sandtable_v1_sandtable, 50);
 
 /**
  * @generated from message sandtable.v1.Defeat
@@ -2135,7 +2170,7 @@ export type Defeat = Message<"sandtable.v1.Defeat"> & {
  * Use `create(DefeatSchema)` to create a new message.
  */
 export const DefeatSchema: GenMessage<Defeat> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 50);
+  messageDesc(file_sandtable_v1_sandtable, 51);
 
 /**
  * @generated from message sandtable.v1.MatchResult
@@ -2161,7 +2196,7 @@ export type MatchResult = Message<"sandtable.v1.MatchResult"> & {
  * Use `create(MatchResultSchema)` to create a new message.
  */
 export const MatchResultSchema: GenMessage<MatchResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 51);
+  messageDesc(file_sandtable_v1_sandtable, 52);
 
 /**
  * @generated from message sandtable.v1.FactionResult
@@ -2193,7 +2228,7 @@ export type FactionResult = Message<"sandtable.v1.FactionResult"> & {
  * Use `create(FactionResultSchema)` to create a new message.
  */
 export const FactionResultSchema: GenMessage<FactionResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 52);
+  messageDesc(file_sandtable_v1_sandtable, 53);
 
 /**
  * @generated from message sandtable.v1.Error
@@ -2220,7 +2255,7 @@ export type Error = Message<"sandtable.v1.Error"> & {
  * Use `create(ErrorSchema)` to create a new message.
  */
 export const ErrorSchema: GenMessage<Error> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 53);
+  messageDesc(file_sandtable_v1_sandtable, 54);
 
 /**
  * @generated from enum sandtable.v1.Facility
@@ -2672,6 +2707,11 @@ export enum ErrorCode {
    * @generated from enum value: ERROR_CODE_SERVER_SHUTDOWN = 10;
    */
   SERVER_SHUTDOWN = 10,
+
+  /**
+   * @generated from enum value: ERROR_CODE_INVALID_TIME_LIMIT = 11;
+   */
+  INVALID_TIME_LIMIT = 11,
 }
 
 /**

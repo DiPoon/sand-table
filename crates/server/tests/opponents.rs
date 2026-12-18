@@ -393,6 +393,35 @@ fn a_rematch_seats_opponents_anew() {
     assert_eq!(room.vacant_seats(), []);
 }
 
+/// 다시 하기의 대기실에서 제한 시간을 바꾸면 새 판의 상대도 그 판을 본다. 생산량의 합계는 제한 시간이 있는 판에서만
+/// 보인다.
+#[test]
+fn opponents_of_a_rematch_see_the_time_limit_picked_for_it() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    for ticks in [1200, 0] {
+        let client = a.id;
+        room.handle(Event::SetTimeLimit { client, ticks });
+        start(&mut room, &a);
+        let (faction, _) = room.vacant_seats()[0];
+        let (line, mut news) = mpsc::channel(SEAT_CAPACITY);
+        room.seat(faction, line);
+        let Ok(News::Look(sight)) = news.try_recv() else {
+            panic!("앉자마자 판을 본다")
+        };
+        assert_eq!(sight.view().scores.is_empty(), ticks == 0);
+        let order = Some(Order::Surrender);
+        room.handle(Event::Command {
+            client,
+            seq: 1,
+            order,
+        });
+        room.tick().unwrap();
+        room.handle(Event::Rematch { client });
+        room.rematch().unwrap();
+    }
+}
+
 /// 진 나라의 상대는 자리를 비우고 다시 앉지 않는다. 그 나라를 상대가 맡았다는 것은 남는다.
 #[test]
 fn a_beaten_opponent_leaves_its_seat() {

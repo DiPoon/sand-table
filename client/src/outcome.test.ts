@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it, test } from "vitest";
 import { DefeatCause, MatchPhase, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { amounts, endText, fallText, scoreline, standings, verdict } from "./outcome";
+import { amounts, ending, endText, fallsText, fallText, scoreline, standings, verdict } from "./outcome";
 import { S } from "./strings";
 import { StaticInfo, type Status } from "./store";
 
@@ -11,6 +11,7 @@ const status = (output: number[], winner: number | null, fell: number[] = []): S
   speed: 1,
   tick: 10,
   hostFaction: 1,
+  timeLimit: 0,
   players: [],
   fillWithOpponents: false,
   opponents: [],
@@ -31,13 +32,13 @@ test("who won, lost or drew", () => {
 
 test("how it ended is true of everybody in the table", () => {
   const name = (id: number) => `F${id}`;
-  expect(endText(status([5, 4], 1), 2, name)).toBe(S.end.time);
+  expect(endText(status([5, 4], 1), name)).toBe(S.end.time);
   // The second made more when it fell: only those that were left are compared.
-  expect(endText(status([5, 9, 4], 1, [2]), 3, name)).toBe(S.end.timeLeft);
-  expect(endText(status([5, 9, 5], 0, [2]), 3, name)).toBe(S.end.timeDraw);
-  expect(endText(status([5, 9], 1, [2]), 2, name)).toBe(S.end.last("F1"));
-  expect(endText(status([0, 0], 0, [1, 2]), 2, name)).toBe(S.end.nobody);
-  expect(endText(status([5, 9, 5], null, [2]), 3, name)).toBe(S.end.playOn);
+  expect(endText(status([5, 9, 4], 1, [2]), name)).toBe(S.end.timeLeft);
+  expect(endText(status([5, 9, 5], 0, [2]), name)).toBe(S.end.timeDraw);
+  expect(endText(status([5, 9], 1, [2]), name)).toBe(S.end.last("F1"));
+  expect(endText(status([0, 0], 0, [1, 2]), name)).toBe(S.end.nobody);
+  expect(endText(status([5, 9, 5], null, [2]), name)).toBe(S.end.playOn);
 });
 
 test("the score has the own side first, and no more sides than fit", () => {
@@ -58,6 +59,22 @@ test("what became of a faction that fell", () => {
   expect(text(DefeatCause.SURRENDERED, 0, 5)).toBe("폴란드 — 항복했습니다. 남은 땅 5칸은 주인이 없습니다.");
   // Nothing was left: nothing to say of it.
   expect(text(DefeatCause.DESTROYED, 0, 0)).toBe("폴란드 — 사단과 생산 시설을 모두 잃었습니다.");
+});
+
+test("several that fell at once are told in one line", () => {
+  const name = (id: number) => ["", "독일", "폴란드", "소련", "프랑스"][id];
+  const fall = (factionId: number, heir: number, left: number) => ({ factionId, cause: DefeatCause.OVERRUN, heir, left });
+  expect(fallsText([fall(2, 1, 12)], 1, name)).toBe("폴란드 — 생산 시설을 거의 다 잃고 항복했습니다. 남은 땅 12칸을 넘겨받았습니다.");
+  expect(fallsText([fall(2, 1, 12), fall(3, 4, 5), fall(4, 1, 3)], 1, name)).toBe("나라 3곳이 졌습니다 — 폴란드, 소련, 프랑스. 남은 땅 15칸을 넘겨받았습니다.");
+  expect(fallsText([fall(2, 3, 12), fall(4, 3, 3)], 1, name)).toBe("나라 2곳이 졌습니다 — 폴란드, 프랑스.");
+});
+
+test("why a match is over, with a time limit or without", () => {
+  expect(ending(status([5, 4], 1))).toBe("time");
+  expect(ending(status([5, 5, 0], 0, [3]))).toBe("time");
+  expect(ending(status([5, 0], 1, [2]))).toBe("last");
+  expect(ending(status([0, 0], 0, [1, 2]))).toBe("nobody");
+  expect(ending(status([5, 5, 0], null, [3]))).toBeNull();
 });
 
 test("a close result shows what decided it", () => {

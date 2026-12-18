@@ -84,8 +84,8 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(tool("생산 시설").locator(".worth")).not.toHaveClass(/late/);
     // Orange only when there is no time left to build it: a level takes 35 hours.
     const left = (ticks: number) => a.evaluate((ticks) => {
-      const g = window.sandtable as unknown as { store: { tick: number; static: { timeLimit: number } }; updateWorks(): void };
-      g.store.static.timeLimit = g.store.tick + ticks;
+      const g = window.sandtable as unknown as { store: { tick: number; status: { timeLimit: number } }; updateWorks(): void };
+      g.store.status.timeLimit = g.store.tick + ticks;
       g.updateWorks();
     }, ticks);
     await left(34);

@@ -287,7 +287,8 @@ dd.rail-cut {
   bottom: 44px;
   transform: translateX(-50%);
   display: flex;
-  flex-direction: column;
+  /* The newest on top: those below stay where they are. */
+  flex-direction: column-reverse;
   align-items: center;
   gap: 6px;
   pointer-events: none;
@@ -323,6 +324,90 @@ dd.rail-cut {
   opacity: 0;
 }
 
+/* Its place is kept while the pointer is on the stack. */
+.toast.gone {
+  visibility: hidden;
+}
+
+/* ---- The notices that went by ---- */
+
+.log-button {
+  background: rgba(30, 36, 44, 0.9);
+}
+.log-button .badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1b1400;
+  background: var(--accent);
+}
+.notice-log[hidden],
+.notice-log [hidden],
+.log-button [hidden] {
+  display: none;
+}
+.notice-log {
+  position: absolute;
+  z-index: 1;
+  top: 54px;
+  left: 12px;
+  width: 340px;
+  max-height: calc(100% - 104px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(30, 36, 44, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+/* Beside the list of the economy map. */
+.works:not([hidden]) ~ .notice-log {
+  left: 324px;
+}
+.notice-log p {
+  margin: 0;
+  padding: 10px 12px;
+}
+.notice-log ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px;
+  overflow-y: auto;
+}
+.notice-log li {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  word-break: keep-all;
+}
+.notice-log li:first-child {
+  border-top: none;
+}
+.notice-log time {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.notice-log .error {
+  color: #ffb3ab;
+}
+.notice-log .link {
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+.notice-log .link::after {
+  content: " ›";
+  color: var(--accent);
+}
+.notice-log .link:hover {
+  text-decoration: underline;
+}
+
 /* ---- Buttons and fields ---- */
 
 button {
@@ -351,7 +436,8 @@ button:disabled {
   cursor: default;
 }
 
-button.primary {
+button.primary,
+.result .go-on {
   background: #c9a227;
   border-color: #c9a227;
   color: #17191c;
@@ -359,7 +445,8 @@ button.primary {
   padding: 8px 18px;
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+.result .go-on:hover {
   background: #e0b733;
 }
 
@@ -898,6 +985,14 @@ button.danger {
   font-size: 26px;
   text-align: center;
 }
+.result .next-match {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel-2);
+  word-break: keep-all;
+}
 .result[data-verdict="won"] h2 {
   color: var(--accent);
 }
@@ -1026,6 +1121,43 @@ button.danger {
   color: var(--muted);
 }
 
+.lobby-fill[hidden],
+.lobby-limit[hidden] {
+  display: none;
+}
+.lobby-limit {
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.lobby-limit legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.limit-choices {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.limit-choices button {
+  flex: 1;
+}
+.limit-choices button:disabled.active {
+  opacity: 1;
+}
+.limit-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  word-break: keep-all;
+}
+.lobby-over {
+  margin: 0;
+  font-weight: 600;
+}
+.lobby-over[hidden],
 .lobby-card button.primary[hidden] {
   display: none;
 }
@@ -1448,6 +1580,25 @@ canvas.drawing ~ .panel.listing {
   font-size: 12px;
   color: var(--muted);
 }
+.roster-raising {
+  list-style: none;
+  max-height: 112px;
+  overflow-y: auto;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 5px;
+}
+.roster-raising[hidden] {
+  display: none;
+}
+.roster-raising li {
+  padding: 2px 0;
+}
+.roster-raising span {
+  display: block;
+}
 .roster-kinds {
   display: flex;
   gap: 4px;
@@ -1655,10 +1806,14 @@ canvas.drawing ~ .panel.listing {
 
 /* ---- Map modes ---- */
 
-.mapmodes {
+.mapbar {
   position: absolute;
   top: 12px;
   left: 12px;
+  display: flex;
+  gap: 8px;
+}
+.mapmodes {
   display: flex;
   gap: 2px;
   padding: 3px;
@@ -1681,7 +1836,7 @@ canvas.drawing ~ .panel.listing {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  max-width: calc(100% - 220px);
+  max-width: calc(100% - 330px);
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.93);
   border: 1px solid var(--line);
@@ -2183,6 +2338,20 @@ canvas.map.drawing {
   gap: 0;
 }
 .edit-label,
+.summary-line {
+  min-height: 1.3em;
+}
+.summary-line > * + *::before {
+  content: " · ";
+  color: var(--muted);
+}
+.slots .directly-led {
+  margin: -2px 0;
+  padding: 1px 7px;
+  font-size: 12px;
+  line-height: 1.2;
+  border-radius: 4px;
+}
 .slots .pending {
   padding: 1px 4px;
   color: #bac5cf;

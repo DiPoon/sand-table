@@ -1,5 +1,6 @@
 // Every string the player sees. Code, comments and identifiers stay English.
 
+import type { ArmyEventKind } from "./notices";
 import type { Tool } from "./ops";
 import type { Advice } from "./lack";
 import type { Doing } from "./roster";
@@ -72,6 +73,19 @@ export const S = {
   fillWithOpponents: "빈 나라는 상대가 맡는다",
   fillWithOpponentsHint: "시작할 때 비어 있는 나라를 컴퓨터가 이끕니다. 시작한 뒤에는 바꿀 수 없고, 상대가 맡은 나라에는 들어갈 수 없습니다.",
   start: "시작",
+  // For one who comes to a match of others that is over
+  lobbyOver: "끝난 판입니다.",
+  lobbyOverHost: "새 판을 열면 대기실에서 시작합니다.",
+  lobbyOverWaiting: "호스트가 새 판을 열면 대기실에서 함께 시작합니다.",
+  openNext: "새 판 열기",
+  limit: {
+    title: "제한 시간",
+    minutes: (n: number) => `${n.toLocaleString("ko-KR")}분`,
+    none: "없음",
+    timed: "배속 2로 잰 길이입니다. 시간이 다 되면 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다.",
+    endless: "항복하거나 무너질 때까지 합니다. 다른 나라의 생산은 보이지 않습니다.",
+    hostOnly: "제한 시간은 호스트만 고릅니다",
+  },
   host: "호스트",
   you: "나",
 
@@ -91,6 +105,11 @@ export const S = {
   /** Beside the own score: what it would be with every factory running. */
   scoreOf: (all: string) => `/${all}`,
   ended: "끝남",
+  endedBy: {
+    time: "시간이 다 됨",
+    last: (name: string) => `${name}만 남음`,
+    nobody: "남은 나라 없음",
+  },
   surrender: "항복",
   surrenderHint: "판을 포기합니다. 한 번 더 묻습니다",
   surrenderAsk: "항복하시겠습니까?",
@@ -140,6 +159,7 @@ export const S = {
       [DefeatCause.OVERRUN]: "생산 시설을 거의 다 잃고 항복했습니다.",
     } satisfies Record<DefeatCause, string>,
     fell: (name: string, why: string) => `${name} — ${why}`,
+    fellMany: (names: string[]) => `나라 ${names.length}곳이 졌습니다 — ${names.join(", ")}.`,
     heir: (name: string, cells: number) => `남은 땅 ${cells}칸이 ${name}에 넘어갔습니다.`,
     inherited: (cells: number) => `남은 땅 ${cells}칸을 넘겨받았습니다.`,
     unclaimed: (cells: number) => `남은 땅 ${cells}칸은 주인이 없습니다.`,
@@ -149,6 +169,18 @@ export const S = {
     fold: "지도 보기",
     unfold: "결과 보기",
     newMatch: "새 판이 열렸습니다",
+    nextOpen: "호스트가 새 판을 열었습니다. 아래는 지난 판의 결과입니다.",
+    nextBegun: "새 판이 시작됐습니다. 아래는 지난 판의 결과입니다.",
+    toLobby: "닫고 대기실로",
+    toMatch: "닫고 새 판으로",
+  },
+
+  // What went by at the bottom of the map
+  log: {
+    title: "지난 알림",
+    hint: "지나간 알림을 다시 봅니다",
+    missed: (n: number) => `못 보고 지나간 알림 ${n}개`,
+    none: "아직 알림이 없습니다",
   },
 
   // What happened on its own, at the bottom of the map
@@ -288,8 +320,8 @@ export const S = {
   hintSelect: "사단을 클릭하거나 숫자키로 군단을 선택하세요 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · S 명령 취소",
   hintListed: "Shift+S 이 목록의 조직에 내린 명령 모두 취소",
-  hintArmy: "작전을 고르거나 우클릭으로 이동·공격 · V 작전 실행 · C 작전 중지 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
-  hintArmies: "고른 군단 모두에 우클릭으로 이동·공격 · V 작전 실행 · C 작전 중지 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
+  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · S 명령 취소 · Ctrl+클릭으로 군단 여럿",
+  hintArmies: "고른 군단을 모두 우클릭으로 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · S 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
   post: "자리",
@@ -341,8 +373,8 @@ export const S = {
     tools: "짓기",
     tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설" } satisfies Record<BuildTool, string>,
     toolHint: {
-      factory: "아군 칸을 클릭하거나 칠하면 생산 시설을 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
-      hub: "아군 칸을 클릭하거나 칠하면 보급 허브를 한 레벨씩 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
+      factory: "아군 칸을 클릭하면 생산 시설을 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
+      hub: "아군 칸을 클릭하면 보급 허브를 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       rail: "시작할 칸과 끝 칸을 차례로 클릭하거나, 지나갈 칸을 따라 끌면 철도를 놓습니다. Shift를 누른 채 클릭하면 이어서 놓습니다.",
       raise: "밝게 표시한 허브를 클릭하면 유형과 군단을 고릅니다.",
     } satisfies Record<BuildTool, string>,
@@ -426,6 +458,7 @@ export const S = {
     raiseHint: "허브가 있는 칸에서 만듭니다. 병력 100%, 조직력 0으로 나와 고른 군단에 들어갑니다",
     unitOption: (name: string, cost: string) => `${name} · ${cost}`,
     works: "진행 중",
+    raising: "만드는 중",
     // What the hint says while a tool is on
     build: (what: string, at: string, level: number, cost: string) => `${at}에 ${what} 레벨 ${level} · ${cost}`,
     buildMany: (what: string, sites: number, cost: string) => `${what} ${sites}칸 · ${cost}`,
@@ -559,19 +592,44 @@ export const S = {
   borders: (n: number) => `경계 ${n}개`,
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
-  idle: "대기",
   noTasks: "등록된 명령 없음",
   pending: "적용 대기",
   waiting: "선행 명령 대기",
   running: "실행 중",
-  moving: "직접 이동",
+  resumes: "모이면 이어 감",
+  meanwhile: "모은 뒤 작전 실행을 기다림",
+  // A corps of a field army without operations of its own, on its way
+  rejoins: "모이면 야전군으로",
+  stays: "모인 자리에 머묾",
+  directly: (n: number) => `직접 명령 중 ${n}`,
+  directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. S로 거둡니다.",
+  // What an organization is at, on its card
+  standing: {
+    gathering: "모으는 중",
+    gathered: "모임",
+    gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
+    stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
+    recovering: (n: number) => `회복 중 ${n}`,
+    leaving: "적 후퇴 중",
+    short: {
+      [Wait.UNSPECIFIED]: "",
+      [Wait.START]: "실행 전",
+      [Wait.PAUSED]: "중지됨",
+      [Wait.FAILED]: "포위 풀림",
+      [Wait.NO_PATH]: "길 막힘",
+      [Wait.NO_DIVISIONS]: "나설 사단 없음",
+      [Wait.PARTIAL]: "일부 진행",
+      [Wait.RECOVERING]: "회복 중",
+      [Wait.NO_TARGETS]: "칠 곳 없음",
+    } satisfies Record<Wait, string>,
+  },
   reserved: (n: number, max: number) => `후속 예약 ${n} / ${max}`,
   full: "예약 마감",
   currentOrder: "현재 명령",
   nextOrder: "후속 명령",
   wait: {
     [Wait.UNSPECIFIED]: "",
-    [Wait.START]: "작전 실행 대기",
+    [Wait.START]: "작전 실행 대기 · V로 시작",
     [Wait.PAUSED]: "중지됨 · 실행으로 재개",
     [Wait.FAILED]: "포위 해제 · 작전 중지",
     [Wait.NO_PATH]: "대기 · 이동 경로 차단",
@@ -581,12 +639,23 @@ export const S = {
     [Wait.NO_TARGETS]: "대기 · 소탕할 포위 지역 없음",
   } satisfies Record<Wait, string>,
   queuedBreach: "차례가 오면 작전 중지",
-  breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
-  sweepLost: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
-  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
-  destroyEnded: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
-  targetUnknown: (name: string, more: boolean) =>
-    `${name}의 전선·섬멸을 끝냈습니다 · 지정하는 규칙이 바뀌기 전에 저장한 것이라 그대로 이을 수 없습니다. 다시 지정하세요.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
+  // What became of operations on their own. `name` is a corps, a field army, or how many of them.
+  armyNews: {
+    breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
+    sweep: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
+    front: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
+    destroy: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
+    resumed: (name: string) => `${name} · 모두 모였습니다. 하던 작전으로 돌아갑니다.`,
+    gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다." : ""}`,
+    cutOff: (name: string, more: boolean) => `${name} · 갈 길이 없어 모이지 못합니다.${waiting(more)}`,
+    repelled: (name: string, more: boolean) => `${name} · 나설 사단이 없어 모이기 전에 멈췄습니다. 회복하면 다시 나섭니다.${waiting(more)}`,
+    nobody: (name: string, more: boolean) => `${name} · 모을 사단이 없습니다.${waiting(more)}`,
+    stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
+    rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
+    secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
+  } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
+  organizations: (corps: number, fields: number) =>
+    [corps ? `군단 ${corps}개` : "", fields ? `야전군 ${fields}개` : ""].filter(Boolean).join("와 "),
   unclaimed: "주인 없는 땅",
   everyFront: "전체 국경 전선",
   tools: "작전 명령",
@@ -614,6 +683,9 @@ export const S = {
   } satisfies Record<Tool, string>,
   eraseHint: "점령 대상에서 뺄 칸을 지우세요 · Shift를 누른 동안만 쓰거나 E로 바꾸기 · 마지막 칸을 지우면 이 명령만 취소",
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
+  already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
+  sharedFront: (names: string[], cells: number) =>
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 이 국경을 맡고 있습니다(겹치는 곳 ${cells}칸). 서로 빈 칸부터 섭니다. 군단마다 구간을 나누려면 야전군으로 묶어 맡기세요.`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
@@ -624,7 +696,7 @@ export const S = {
   editAction: "수정",
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
-  persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다.`,
+  persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(S)로 지우고 새로 맡기세요.`,
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",
@@ -711,11 +783,17 @@ export const S = {
     [ErrorCode.NOT_JOINED]: "참가하지 않은 연결입니다",
     [ErrorCode.NOT_HOST]: "호스트만 할 수 있습니다",
     [ErrorCode.INVALID_SPEED]: "배속은 1에서 5까지입니다",
+    [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
   } as Record<ErrorCode, string>,
   destroyed: (name: string) => `${name} 소멸`,
 };
+
+/** What becomes of the operations of a corps that does not get to where it was sent. */
+function waiting(more: boolean): string {
+  return more ? " 하던 작전은 멈춰 있습니다. 작전 실행(V)을 누르면 돌아갑니다." : "";
+}
 
 function signed(n: number): string {
   return n < 0 ? String(n) : `+${n}`;
@@ -728,8 +806,12 @@ export function missionName({ kind, everyone }: Pick<Mission, "kind" | "everyone
   return (nations.length ? nations.join(", ") : S.unclaimed) + " " + S.mission[kind];
 }
 
-export function waitLabel(wait: Wait, kind?: MissionKind): string {
-  if (wait === Wait.PARTIAL && kind === undefined) return "일부 이동 · 나머지는 회복 중이거나 경로 차단";
+/** `resting` is how many divisions recover, if that is known. Without a `kind` it is about a direct movement. */
+export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0): string {
+  if (wait === Wait.RECOVERING && resting) return `대기 · 사단 ${resting}개 회복 중`;
+  if (wait === Wait.PARTIAL && kind === undefined) {
+    return resting ? `일부 이동 · 사단 ${resting}개 회복 중` : "일부 이동 · 나머지는 회복 중이거나 경로 차단";
+  }
   // A captured destroy target can still contain defenders who are retreating.
   if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) {
     return "대기 · 대상지에서 적이 후퇴 중";

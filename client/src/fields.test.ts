@@ -139,9 +139,11 @@ describe("the store takes every field of", () => {
       return store;
     };
     // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
-    const economy = ["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"];
-    const left = unnoticed(WelcomeSchema, take).filter((path) =>
-      !path.startsWith("Welcome.static.operations.") && !economy.includes(path.split("Welcome.static.economy.")[1]));
+    const staffs = [
+      ...["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`),
+      ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"].map((f) => `Welcome.static.economy.${f}`),
+    ];
+    const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
     expect(left).toEqual([]);
   });
 
@@ -220,6 +222,7 @@ describe("the check of the fields", () => {
       "Welcome.status.fillWithOpponents",
       "Welcome.status.opponents[0]",
       "Welcome.status.opponents[1]",
+      "Welcome.status.timeLimit",
       "Welcome.matchKey",
     ]);
   });

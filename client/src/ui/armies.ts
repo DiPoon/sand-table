@@ -1,11 +1,12 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
 import { nationNames } from "../area";
-import { MissionKind, Stance, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type ArmyCommand, type Tool, blocked, independent, MAX_WAYPOINTS, unmanned } from "../ops";
+import { MissionKind, Stance } from "../gen/sandtable/v1/staff_pb";
+import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
-import { missionName, S, waitLabel } from "../strings";
+import { directlyLed, standing } from "../standing";
+import { missionName, S } from "../strings";
 import { el, Press } from "./dom";
 
 export interface ArmyActions {
@@ -25,6 +26,8 @@ export interface ArmyActions {
   brushSize(size: number): void;
   sector(corps: number): void;
   send(cmd: ArmyCommand): void;
+  /** Select these divisions of the organization. */
+  pick(divisions: number[]): void;
 }
 
 interface ArmyBarState {
@@ -321,21 +324,17 @@ export class ArmyBar {
         el("kbd", "army-number", name, String(number)).title = S.corpsKey(number);
       }
       name.append(army.name);
-      const parent = plans.find((a) => a.id === army.parent);
-      const status = army.destination !== undefined ? S.moving : army.queue.length ? S.mission[army.queue[0].kind]
-        : parent && independent(parent) ? S.followsField : S.holding;
-      const waits = army.wait !== Wait.UNSPECIFIED;
+      const { short, text, waits } = standing(store, army, plans);
       const note = (parent: HTMLElement) => {
-        const span = el("span", waits ? "army-wait" : "army-exec", parent, waits ? S.idle : status);
-        span.title = waits ? waitLabel(army.wait, army.queue[0]?.kind) : status;
+        el("span", waits ? "army-wait" : "army-exec", parent, short).title = text;
       };
       if (army.field) {
         const members = plans.filter((a) => a.parent === army.id);
         const divisions = members.reduce((n, a) => n + (troops.get(a.id) ?? 0), 0);
         el("span", "army-strength", card, S.fieldStrength(members.length, divisions));
         const line = el("span", "army-line", card);
-        el("span", "", line, status);
-        if (waits) note(line);
+        if (waits && army.queue.length) el("span", "", line, S.mission[army.queue[0].kind]);
+        note(line);
         box.classList.toggle("empty", !members.length);
         continue;
       }
@@ -411,9 +410,9 @@ export class ArmyBar {
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
     const commanded = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
-    this.attack.disabled = commanded.every((a) => a.running || (!a.queue.length && !blocked(a)));
+    this.attack.disabled = !commanded.some(startable);
     this.attack.onclick = () => this.actions.run(true);
-    this.stop.disabled = commanded.every((a) => !a.running);
+    this.stop.disabled = !commanded.some(stoppable);
     this.stop.onclick = () => this.actions.run(false);
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
@@ -454,25 +453,35 @@ export class ArmyBar {
       this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
       this.create.textContent = !together && this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
     }
-    this.showOrders(store, army, editing);
+    this.showOrders(store, army, plans, editing);
   }
 
-  private showOrders(store: Store, army: Army, editing: number) {
-    const { queue, wait, destination } = army;
-    const reason = waitLabel(wait, queue[0]?.kind);
+  private showOrders(store: Store, army: Army, plans: Army[], editing: number) {
+    const { queue, destination } = army;
+    const { text, waits } = standing(store, army, plans);
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
+    // Always two lines: another would change the size of the map, and move what lies on it.
     this.summary.replaceChildren();
     const slots = el("strong", "slots", this.summary, S.reserved(Math.max(0, queue.length - 1), max));
     if (queue.length > max) el("span", "full", slots, S.full);
     if (army !== actual) el("span", "pending", slots, S.pending);
-    if (wait !== Wait.UNSPECIFIED) el("span", "army-wait", this.summary, reason);
-    else if (destination !== undefined) {
+    const led = directlyLed(store, army, plans);
+    if (led.length) {
+      const b = button(slots, "directly-led", S.directly(led.length));
+      b.title = S.directlyHint;
+      b.onclick = () => this.actions.pick(led);
+    }
+    const line = el("span", "summary-line", this.summary);
+    if (destination !== undefined) {
       const p = store.static!.provinces[destination];
       const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
-      el("span", "destination", this.summary, S.moving + " · " + (p.name || p.key) + rest);
-      if (army.waypoints.length) el("span", "waypoints", this.summary, S.stops(army.waypoints.length, MAX_WAYPOINTS));
-    } else if (!queue.length) el("span", "muted", this.summary, S.noTasks);
+      el("span", "destination", line, S.standing.gathering + " · " + (p.name || p.key) + rest);
+      if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
+      if (!queue.length && army.parent) el("span", "muted", line, army.resumes ? S.rejoins : S.stays);
+    }
+    if (waits) el("span", "army-wait", line, text);
+    else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);
 
     // Do not rebind a button under the pointer to another order between
     // pointerdown and click, even if the queue length is unchanged.
@@ -504,8 +513,8 @@ export class ArmyBar {
       if (!edit.disabled) el("span", "edit-label", name, editing === i ? S.editing : S.editAction);
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
-        : i > 0 ? S.waiting : wait !== Wait.UNSPECIFIED ? reason : S.running;
-      const coverage = !i && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
+        : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
+      const coverage = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
       el("span", "task-status", edit, status + coverage);
     });
     this.append.hidden = !queue.length;

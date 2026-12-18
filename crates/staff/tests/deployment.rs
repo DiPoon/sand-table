@@ -460,7 +460,7 @@ fn rally_crosses_enemy_territory_and_includes_a_returning_corps() {
 }
 
 #[test]
-fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
+fn a_direct_move_over_a_mission_keeps_progress_on_the_same_edge() {
     let world = board(8, 1, &[0], &[]);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
@@ -494,7 +494,9 @@ fn replacing_a_mission_with_a_direct_move_keeps_progress_on_the_same_edge() {
     assert_eq!(state.divisions[0].progress, progress * 2);
     assert_eq!(state.divisions[0].assignment, Assignment::Rally);
     assert_eq!(state.divisions[0].path.back(), Some(&p(6)));
-    assert!(state.armies[0].queue.is_empty());
+    // 작전과 예약은 멈춰 둘 뿐 남는다.
+    assert_eq!(state.armies[0].order_ids, [1, 2]);
+    assert!(!state.armies[0].running);
 }
 
 /// 신중한 군단은 최초 배치부터 마치고 출발한다. 공격적이면 모든 사단을 보낼 수 있다.
@@ -614,4 +616,140 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
     assert_eq!(state.controller(p(6)), Some(ours()));
     assert_eq!(state.armies[1].parent, Some(FIELD));
     assert!(state.armies[20].queue.is_empty());
+}
+
+/// 왼쪽 여덟 열이 우리 땅이고 국경은 여덟 칸이다. 적지 안의 4×4도 우리 땅이고 둘레는 열두 칸이다. 두 땅
+/// 사이는 걸어서 갈 수 없다. `troops`의 줄마다 군단 하나다.
+fn with_locked_land(troops: &[&[usize]]) -> (World, Vec<ArmyId>) {
+    let (width, height) = (16, 8);
+    let mut world = grid(width, height, 2, 0);
+    world.provinces[width * height - 1].factory = 1;
+    for row in 2..6 {
+        for column in 10..14 {
+            world.initial_control[row * width + column] = Some(ours());
+        }
+    }
+    world.unit_types[0].speed = 40;
+    let mut corps = Vec::new();
+    for positions in troops {
+        let id = add_army(&mut world, 0, "C");
+        for &at in *positions {
+            add_division(&mut world, 0, at, Some(id));
+        }
+        corps.push(id);
+    }
+    (world, corps)
+}
+
+/// 군단을 모두 묶은 야전군에 전선을 맡기고, 다 선 다음 군단마다 사단이 선 칸.
+fn stand(world: World, corps: &[ArmyId]) -> (State, Vec<Vec<u32>>) {
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(53);
+    step(
+        &mut engine,
+        &mut state,
+        &[Order::CreateField { army: corps[0] }],
+    );
+    let field = state.armies[0].parent.expect("야전군");
+    let mut orders: Vec<_> = corps[1..]
+        .iter()
+        .map(|&army| Order::AttachCorps {
+            army,
+            field: Some(field),
+        })
+        .collect();
+    orders.push(Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Front(p(8)),
+    });
+    orders.push(Order::Start { army: field });
+    step(&mut engine, &mut state, &orders);
+    run(&mut engine, &mut state, 20);
+    let at = |id: &ArmyId| {
+        let own = state.divisions.iter().filter(|d| d.army == Some(*id));
+        let mut at: Vec<_> = own.map(|d| d.location.0).collect();
+        at.sort_unstable();
+        at
+    };
+    let stand = corps.iter().map(at).collect();
+    (state, stand)
+}
+
+/// 적지 안에 갇힌 아군 땅의 둘레도 전선이 맡지만, 걸어서 닿을 수 없다. 그 칸 때문에 군단이 놀지 않는다.
+#[test]
+fn land_locked_in_the_enemys_does_not_leave_a_corps_idle() {
+    let border: Vec<u32> = (0..8).map(|row| row * 16 + 7).collect();
+    let (world, corps) = with_locked_land(&[&[0, 16, 32, 48], &[64, 80, 96, 112]]);
+    let (state, at) = stand(world, &corps);
+    assert_eq!(at, [&border[..4], &border[4..]]);
+    // 닿지 않는 칸도 누구의 몫인지는 적혀 있다.
+    let field = state.armies[0].parent.expect("야전군");
+    let sectors = &state.army(field).expect("야전군").sectors;
+    assert_eq!(sectors.len(), 20);
+
+    // 갇힌 땅에 가운데 군단이 있다. 그 땅은 그 군단의 것이고, 본선은 나머지 둘이 반씩 맡는다.
+    let (world, corps) =
+        with_locked_land(&[&[0, 16, 32, 48], &[43, 44, 59, 60], &[64, 80, 96, 112]]);
+    let (_, at) = stand(world, &corps);
+    assert_eq!(at[0], border[..4]);
+    assert_eq!(at[2], border[4..]);
+    let mut locked = at[1].clone();
+    locked.dedup();
+    assert_eq!(locked.len(), 4);
+    assert!(locked.iter().all(|at| (10..14).contains(&(at % 16))));
+}
+
+/// 깊이 칠한 땅으로 나아가는 동안 군단의 몫은 바뀌지 않는다. 아직 닿지 않는 칸을 따로 세면, 한 칸 얻을 때마다
+/// 몫이 바뀌어 군단이 서로의 몫으로 오간다.
+#[test]
+fn the_shares_of_an_occupation_stay_while_it_goes_on() {
+    let (width, height) = (16, 8);
+    let troops: &[&[usize]] = &[&[0, 16, 32], &[48, 64, 80], &[96, 112]];
+    let mut world = grid(width, height, 2, 0);
+    world.provinces[width * height - 1].factory = 1;
+    world.unit_types[0].speed = 40;
+    let mut corps = Vec::new();
+    for positions in troops {
+        let id = add_army(&mut world, 0, "C");
+        for &at in *positions {
+            add_division(&mut world, 0, at, Some(id));
+        }
+        corps.push(id);
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(53);
+    let create = Order::CreateField { army: corps[0] };
+    step(&mut engine, &mut state, &[create]);
+    let field = state.armies[0].parent.expect("야전군");
+    let area: Vec<_> = (0..width * height)
+        .filter(|at| (7..14).contains(&(at % width)))
+        .map(ProvinceId::from_index)
+        .collect();
+    let mut orders: Vec<_> = corps[1..]
+        .iter()
+        .map(|&army| Order::AttachCorps {
+            army,
+            field: Some(field),
+        })
+        .collect();
+    orders.push(Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Occupy(area.clone()),
+    });
+    orders.push(Order::Start { army: field });
+    step(&mut engine, &mut state, &orders);
+    let sectors = |state: &State| state.army(field).expect("야전군").sectors.clone();
+    let first = sectors(&state);
+    assert_eq!(first.len(), area.len());
+    let left = |state: &State| area.iter().any(|&at| state.controller(at) != Some(ours()));
+    for _ in 0..200 {
+        if !left(&state) {
+            return;
+        }
+        assert_eq!(sectors(&state), first);
+        step(&mut engine, &mut state, &[]);
+    }
+    panic!("칠한 땅을 다 얻지 못했다");
 }

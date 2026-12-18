@@ -116,6 +116,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await other.locator(".surrender").click();
   await other.getByRole("button", { name: "항복합니다" }).click();
   await page.locator(".result .primary").click();
+  await other.getByRole("button", { name: "닫고 대기실로" }).click();
   await start();
   await cutOff(async () => {
     await select(page, infantry);
