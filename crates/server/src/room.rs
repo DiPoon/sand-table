@@ -30,6 +30,9 @@ pub const OUTBOX_CAPACITY: usize = 256;
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
 const STATS_EVERY: u32 = 500;
 
+/// 고를 수 있는 가장 긴 제한 시간(틱). 시나리오에 적을 수 있는 값과 같다.
+const MAX_TIME_LIMIT: u64 = 1_000_000;
+
 /// 방을 여는 설정.
 #[derive(Debug)]
 pub struct RoomConfig {
@@ -103,6 +106,13 @@ pub enum Event {
         client: ClientId,
         /// 배속(1부터).
         speed: u32,
+    },
+    /// 제한 시간을 고른다. 호스트만, 대기실에서.
+    SetTimeLimit {
+        /// 접속.
+        client: ClientId,
+        /// 이 틱을 마치면 판이 끝난다. 0이면 제한이 없다.
+        ticks: u64,
     },
     /// 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만.
     Rematch {
@@ -350,6 +360,9 @@ impl Room {
                 .map(|q| ((q.client, q.seq), q.command))
                 .unzip();
         if let Some(storage) = &mut self.storage {
+            if self.state.tick == 0 {
+                storage.save_time_limit(self.engine.world().time_limit)?;
+            }
             storage.before_step(self.state.tick + 1, &commands)?;
         }
         let defeated = self.defeats().count();
@@ -531,6 +544,7 @@ impl Room {
                     outcome,
                     lost: self.state.factions.iter().map(|f| f.lost).collect(),
                 }),
+            time_limit: self.engine.world().time_limit,
         }
     }
 
@@ -610,6 +624,7 @@ impl Room {
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
+            Event::SetTimeLimit { client, ticks } => self.set_time_limit(client, ticks),
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
             }
@@ -820,6 +835,48 @@ impl Room {
             self.speed = speed;
             self.status_dirty = true;
         }
+    }
+
+    /// 이 판의 제한 시간을 고른다. 대기실이 아니면 무시한다. 다음에 여는 새 판도 이 값으로 시작한다.
+    ///
+    /// 제한 시간이 있는 판에서만 모두의 집결을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
+    /// 보낸다.
+    fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
+        let Some(index) = self.as_host(client) else {
+            return;
+        };
+        if ticks > MAX_TIME_LIMIT {
+            self.send(
+                index,
+                Outgoing::Error(ErrorMessage {
+                    code: ErrorCode::InvalidTimeLimit,
+                    message: format!("the time limit must be 0..{MAX_TIME_LIMIT} ticks"),
+                    fatal: false,
+                }),
+            );
+            return;
+        }
+        let limit = (ticks != 0).then_some(ticks);
+        if self.phase != Phase::Lobby || limit == self.engine.world().time_limit {
+            return;
+        }
+        // 배속을 고르지 않았으면 판의 길이에 맞는 것으로 함께 바꾼다.
+        let untouched = self.speed == self.first_speed();
+        let mut world = self.engine.world().clone();
+        world.time_limit = limit;
+        self.engine = Engine::new(world);
+        if untouched {
+            self.speed = self.first_speed();
+        }
+        for index in 0..self.players.len() {
+            let Some(player) = &mut self.players[index] else {
+                continue;
+            };
+            let view = View::build(self.engine.world(), &self.state, player.faction);
+            player.last_view = view.clone();
+            self.send(index, Outgoing::Snapshot(view));
+        }
+        self.status_dirty = true;
     }
 
     /// 명령을 접수한다(tick.md §4). 지금 상태로 검증해 결과를 바로 알리고, 통과하면 다음

@@ -4,7 +4,7 @@
 
 import { checkTask, designate, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
@@ -419,6 +419,21 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   return Array.from(groups, ([province, indices]) =>
     indices.map((index, i) => ({ province, index, offset: (i - (indices.length - 1) / 2) * 24 })),
   ).flat();
+}
+
+/** Whether an operation takes up all that another of the same kind, and about the same nation, would. */
+export function covers(one: Mission, other: Mission): boolean {
+  if (one.kind !== other.kind || one.everyone !== other.everyone || one.nations.join() !== other.nations.join()) return false;
+  const borders = new Set(one.borders.map((b) => `${b.friendly}-${b.hostile}`));
+  return other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
+    other.targets.every((p) => one.targets.includes(p)) && other.territory.every((p) => one.territory.includes(p));
+}
+
+/** How many of the own provinces of one front another holds as well. */
+export function shared(one: Mission, other: Mission): number {
+  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
+  const held = new Set(other.borders.map((b) => b.friendly));
+  return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
 }
 
 /** Responsibility covers the full front, even when a post has no division present. */

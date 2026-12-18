@@ -12,9 +12,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot, create_dir,
-    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, sync_dir, sync_parent,
-    write_snapshot,
+    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    apply_time_limit, create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
+    sync_dir, sync_parent, write_snapshot, write_time_limit,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -145,6 +145,12 @@ impl Storage {
             notes.skipped = skipped;
             notes.from_snapshot = snapshot.as_ref().map(|s| s.tick);
             notes.records = records.len();
+            // 헤더는 시나리오의 세계로 대조했다. 호스트가 고른 제한 시간은 다시 돌리기 전에 넣는다.
+            let mut world = engine.world().clone();
+            apply_time_limit(dir, &mut world)?;
+            if world != *engine.world() {
+                *engine = Engine::new(world);
+            }
             let mut state = match snapshot {
                 Some(state) => state,
                 None => engine.initial_state(header.seed),
@@ -256,6 +262,11 @@ impl Storage {
             .map_err(io(&path))?;
         sync_dir(&self.dir)?;
         Ok(fresh)
+    }
+
+    /// 이 판의 제한 시간을 적어 둔다. 첫 틱을 돌리기 전에 부른다.
+    pub fn save_time_limit(&self, limit: Option<u64>) -> Result<(), PersistError> {
+        write_time_limit(&self.dir, limit)
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

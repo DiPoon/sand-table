@@ -1,6 +1,6 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, covers, designate, nationNames, persistent, shared } from "../area";
+import { checkTask, designate, nationNames, persistent } from "../area";
 import {
   ClaimantKind,
   CommandStatus,
@@ -17,7 +17,7 @@ import { fallsText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { Played } from "../played";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
-import { type ArmyCommand, independent, type Move, orderCommand, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
@@ -256,7 +256,11 @@ export class Game {
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
     const rematch = () => this.session.send({ case: "rematch", value: {} });
-    this.lobby = new Lobby(wrap, () => this.session.send({ case: "startMatch", value: {} }), rematch);
+    this.lobby = new Lobby(wrap, {
+      start: () => this.session.send({ case: "startMatch", value: {} }),
+      next: rematch,
+      limit: (ticks) => this.session.send({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
+    });
     this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
@@ -371,8 +375,8 @@ export class Game {
   private aimOf: string | null = null;
 
   private tellAim() {
-    const { status, static: st, matchKey, joined } = this.store;
-    if (!joined || !st?.timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
+    const { status, timeLimit, matchKey, joined } = this.store;
+    if (!joined || !timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
     this.aimOf = matchKey;
     this.toasts.show(S.aim, "info", 10_000);
   }
@@ -713,7 +717,7 @@ export class Game {
   private worth({ cost, gain, ticks }: { cost: number; gain: number; ticks: number }): string {
     if (gain <= 0) return S.work.unreached;
     const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
-    const counts = !this.store.static?.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
+    const counts = !this.store.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
     return S.work.yields(rounded) + counts;
   }
 

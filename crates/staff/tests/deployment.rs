@@ -617,3 +617,31 @@ fn field_orders_survive_a_cold_restart_on_every_tick() {
     assert_eq!(state.armies[1].parent, Some(FIELD));
     assert!(state.armies[20].queue.is_empty());
 }
+
+/// 적지 안에 갇힌 아군 땅의 둘레도 전선이 맡지만, 걸어서 닿을 수 없다. 그 칸 때문에 군단이 놀지 않는다.
+#[test]
+fn land_locked_in_the_enemys_does_not_leave_a_corps_idle() {
+    // 왼쪽 여덟 열이 우리 땅이고 국경은 여덟 칸이다. 적지 안의 4×4가 우리 땅이고 둘레는 열두 칸이다.
+    let (width, height) = (16, 8);
+    let mut world = board(width, height, &[0, 16, 32, 48], &[64, 80, 96, 112]);
+    for row in 2..6 {
+        for column in 10..14 {
+            world.initial_control[row * width + column] = Some(ours());
+        }
+    }
+    world.unit_types[0].speed = 40;
+    let (mut engine, mut state) = deploy(world, Task::Front(p(8)));
+    let Mission::Front { edges, .. } = &state.armies[20].queue[0] else {
+        panic!("the order is a front")
+    };
+    let mut cells: Vec<_> = edges.iter().map(|e| e.0).collect();
+    cells.dedup();
+    assert_eq!(cells.len(), 20);
+    run(&mut engine, &mut state, 20);
+    let mut stand: Vec<_> = state.divisions.iter().map(|d| d.location.0).collect();
+    stand.sort_unstable();
+    let border: Vec<u32> = (0..8).map(|row| row * 16 + 7).collect();
+    assert_eq!(stand, border);
+    // 닿지 않는 칸도 누구의 몫인지는 적혀 있다.
+    assert_eq!(state.armies[20].sectors.len(), 20);
+}

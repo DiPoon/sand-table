@@ -9,6 +9,7 @@ const status = (gathered: number[], winner: number | null, fell: number[] = []):
   speed: 1,
   tick: 10,
   hostFaction: 1,
+  timeLimit: 0,
   players: [],
   defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 })),
   result: winner === null ? undefined : { winner, factions: gathered.map((g, i) => ({ factionId: i + 1, gathered: g, lost: 0 })) },

@@ -122,7 +122,7 @@ export function edgeKey(a: number, b: number, n: number): number {
 
 export class StaticInfo {
   readonly maxQueued: number; // additional orders after the current task
-  readonly timeLimit: number; // the match ends with this tick, 0 = no limit
+  readonly timeLimit: number; // of the scenario, 0 = none; see Store.timeLimit for that of the match
   /** What a division needs to set out to attack, by the stance of its corps from cautious on, in permille of the maximum. */
   readonly thresholds: { minOrg: number; minStrength: number }[];
   readonly dataHash: string;
@@ -473,6 +473,7 @@ export interface Status {
   defeats: Defeat[];
   /** Only once the match has ended. */
   result?: MatchResult;
+  timeLimit: number; // the match ends with this tick, 0 = no limit
 }
 
 export interface MatchResult {
@@ -647,6 +648,7 @@ export function statusFrom(s: MatchStatus): Status {
     speed: s.speed,
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
+    timeLimit: Number(s.timeLimit),
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
@@ -726,6 +728,11 @@ export class Store {
 
   get joined(): boolean {
     return this.static !== null && this.tick >= 0;
+  }
+
+  /** The match ends with this tick, 0 = no limit. The host picks it in the lobby. */
+  get timeLimit(): number {
+    return this.status?.timeLimit ?? 0;
   }
 
   get isHost(): boolean {

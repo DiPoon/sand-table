@@ -30,6 +30,10 @@ pub enum PersistError {
         source: io::Error,
     },
 
+    /// 판의 제한 시간을 적어 둔 파일을 읽을 수 없다. 짐작해서 돌리면 판이 다른 틱에 끝난다.
+    #[error("{0}: not a number of ticks; write the time limit of this match there, 0 for none")]
+    TimeLimit(PathBuf),
+
     /// 명령 로그의 매직이 맞지 않는다.
     #[error("{0}: not a command log")]
     NotALog(PathBuf),

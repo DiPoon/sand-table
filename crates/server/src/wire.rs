@@ -56,6 +56,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         players,
         defeats,
         result,
+        time_limit,
     } = status;
     pb::MatchStatus {
         phase: i32::from(match phase {
@@ -88,6 +89,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             })
             .collect(),
         result: result.as_ref().map(result_message),
+        time_limit: time_limit.unwrap_or(0),
     }
 }
 
@@ -165,6 +167,7 @@ pub fn error_message(error: &ErrorMessage) -> pb::Error {
         ErrorCode::NotJoined => pb::ErrorCode::NotJoined,
         ErrorCode::NotHost => pb::ErrorCode::NotHost,
         ErrorCode::InvalidSpeed => pb::ErrorCode::InvalidSpeed,
+        ErrorCode::InvalidTimeLimit => pb::ErrorCode::InvalidTimeLimit,
         ErrorCode::SlowConsumer => pb::ErrorCode::SlowConsumer,
         ErrorCode::ServerShutdown => pb::ErrorCode::ServerShutdown,
     };

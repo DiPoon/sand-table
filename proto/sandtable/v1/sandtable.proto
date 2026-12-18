@@ -16,6 +16,7 @@ message ClientMessage {
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
     Rematch rematch = 6;
+    SetTimeLimit set_time_limit = 8; // 7: opponents (issue #46)
   }
 }
 
@@ -159,6 +160,12 @@ message SetSpeed {
 // Everybody gets a new Welcome and Snapshot on the same connection.
 message Rematch {}
 
+// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+// sides gather is public only in a match with a limit.
+message SetTimeLimit {
+  uint64 ticks = 1; // the match ends with this tick, 0 = no limit
+}
+
 // ---- Server to client ----
 
 message ServerMessage {
@@ -193,7 +200,7 @@ message StaticData {
   uint32 max_queued = 9; // for the staff: tasks allowed in addition to the head
   MapGeometry geometry = 10; // present for maps with authoritative polygons
   EconomyRules economy = 11;
-  uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
+  uint64 time_limit = 12; // of the scenario, 0 = none; that of the match is in MatchStatus
   OperationRules operations = 13;
 }
 
@@ -518,6 +525,7 @@ message MatchStatus {
   repeated Player players = 6;
   repeated Defeat defeats = 7; // factions out of the match, public
   MatchResult result = 8; // only once it has ended
+  uint64 time_limit = 11; // the match ends with this tick, 0 = no limit (9, 10: opponents, issue #46)
 }
 
 enum DefeatCause {
@@ -560,6 +568,7 @@ enum ErrorCode {
   ERROR_CODE_INVALID_SPEED = 8;
   ERROR_CODE_SLOW_CONSUMER = 9;
   ERROR_CODE_SERVER_SHUTDOWN = 10;
+  ERROR_CODE_INVALID_TIME_LIMIT = 11;
 }
 
 message Error {

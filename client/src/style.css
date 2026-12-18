@@ -992,6 +992,35 @@ button.danger {
   color: var(--muted);
 }
 
+.lobby-limit[hidden] {
+  display: none;
+}
+.lobby-limit {
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.lobby-limit legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.limit-choices {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.limit-choices button {
+  flex: 1;
+}
+.limit-choices button:disabled.active {
+  opacity: 1;
+}
+.lobby-limit .lobby-hint {
+  font-size: 12px;
+  word-break: keep-all;
+}
 .lobby-over {
   margin: 0;
   font-weight: 600;
@@ -1350,6 +1379,8 @@ canvas.drawing ~ .panel.listing {
 }
 .roster-raising {
   list-style: none;
+  max-height: 112px;
+  overflow-y: auto;
   margin: 0 0 8px;
   padding: 6px 8px;
   font-size: 12px;
@@ -1360,14 +1391,10 @@ canvas.drawing ~ .panel.listing {
   display: none;
 }
 .roster-raising li {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
   padding: 2px 0;
 }
-.roster-raising .job-status {
-  text-align: right;
-  word-break: keep-all;
+.roster-raising span {
+  display: block;
 }
 .roster-kinds {
   display: flex;

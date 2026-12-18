@@ -1,0 +1,255 @@
+// What a corps is at and what the game tells of it, on the map of Europe (issue #42): a corps
+// sent somewhere keeps its operations, the card says what it waits for, the notices stay under
+// the pointer and can be read again. Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { advance, applied, clickCell, focus, join, pause, planned, pointAt, redrawn, run } from "./army-match";
+
+test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8140", viewport: { width: 1440, height: 860 } });
+
+async function shot(page: Page, name: string) {
+  await redrawn(page);
+  await page.screenshot({ path: `test-results/screens/issue42-${name}.png` });
+}
+
+const toast = (page: Page, text: string) => page.locator(".toast:not(.gone)", { hasText: text });
+const card = (page: Page, id: number) => page.locator(`.army[data-army="${id}"]`);
+
+/** Shows a notice that leads somewhere, and waits until it can be followed. */
+async function notice(page: Page, text: string, ms = 60_000) {
+  await page.evaluate(([text, ms]) => {
+    const g = window.sandtable as unknown as { announce(text: string, kind: string, ms: number, go: () => void): void; went: string[] };
+    g.went ??= [];
+    g.announce(text, "info", ms, () => g.went.push(text));
+  }, [text, ms] as const);
+}
+const went = (page: Page) => page.evaluate(() => (window.sandtable as unknown as { went: string[] }).went);
+
+test("a corps sent somewhere keeps its front, and says what it waits for", async ({ page }) => {
+  test.setTimeout(300_000);
+  await join(page, "alice", "germany");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await pause(page);
+  await page.locator(".speed", { hasText: "5" }).click();
+  const { corps, poland, berlin } = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    const st = s.static!;
+    const enemy = st.factions.find((f) => f.key === "poland")!.id;
+    const ours = (p: number) => s.provinces[p].controller === s.factionId;
+    return {
+      corps: s.corps().map((a) => a.id),
+      poland: st.provinces.find((p) => s.provinces[p.id].controller === enemy && st.neighbours[p.id].some(ours))!.id,
+      berlin: st.provinces.find((p) => p.name === "베를린")!.id,
+    };
+  });
+  const [one, two, three] = corps;
+
+  await test.step("the same order twice in a row is one, and a front that others hold too says so", async () => {
+    await page.keyboard.press("2");
+    await page.keyboard.press("f");
+    await focus(page, poland);
+    await clickCell(page, poland);
+    await applied(page, two);
+    await clickCell(page, poland);
+    await expect(toast(page, "하나로 둡니다")).toBeVisible();
+    await pointAt(page, poland);
+    await expect(page.locator(".hint")).toContainText("이미 목록의 끝에 있습니다");
+    expect((await applied(page, two)).queue).toHaveLength(1);
+    await expect(card(page, two).locator(".army-wait")).toHaveText("실행 전");
+    await page.keyboard.press("3");
+    await page.keyboard.press("f");
+    await clickCell(page, poland);
+    await expect(toast(page, "제2군단도 이 국경을 맡고 있습니다")).toBeVisible();
+    expect((await applied(page, three)).queue).toHaveLength(1);
+    await shot(page, "shared-front");
+    await page.keyboard.press("s");
+  });
+
+  await test.step("with a tool in hand a right-click only puts it down, with Shift too", async () => {
+    await page.keyboard.press("2");
+    await page.keyboard.press("v");
+    await applied(page, two);
+    const tool = () => page.evaluate(() => window.sandtable.tool);
+    for (const [key, shift] of [["f", false], ["g", false], ["g", true]] as const) {
+      await page.keyboard.press(key);
+      expect(await tool()).not.toBeNull();
+      if (shift) await page.keyboard.down("Shift");
+      await clickCell(page, berlin, "right");
+      if (shift) await page.keyboard.up("Shift");
+      expect(await tool()).toBeNull();
+    }
+    expect(await planned(page, two)).toMatchObject({ running: true, queue: [{}] });
+    expect((await planned(page, two)).destination).toBeUndefined();
+  });
+
+  const at = (id: number) => page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.province), id);
+
+  await test.step("a right-click stops the front and gathers the corps; it waits there until the player goes back", async () => {
+    const posted = `s.divisions.filter((d) => d.own && d.army === ${two}).every((d) => !d.path.length)`;
+    expect((await run(page, 400, posted)).ok).toBe(true);
+    await expect(card(page, two).locator(".army-exec")).toHaveText("전선");
+    const front = new Set((await planned(page, two)).queue[0].borders.map((b) => b.friendly));
+    expect((await at(two)).every((p) => front.has(p))).toBe(true);
+    await clickCell(page, berlin, "right");
+    await expect.poll(async () => (await planned(page, two)).destination).toBe(berlin);
+    expect(await applied(page, two)).toMatchObject({ running: false, queue: [{}] });
+    await expect(card(page, two).locator(".army-exec")).toHaveText("모으는 중");
+    await expect(page.locator(".task-status").first()).toHaveText("모으는 동안 멈춤");
+    await shot(page, "gathering");
+    const there = `!s.army(${two}).destination && s.army(${two}).wait !== 0`;
+    expect((await run(page, 400, there)).ok).toBe(true);
+    const text = "모두 모였습니다. 작전 실행(V)을 누르면 하던 작전으로 돌아갑니다.";
+    await expect(toast(page, text)).toBeVisible();
+    await expect(card(page, two).locator(".army-wait")).toHaveText("모임");
+    expect(new Set(await at(two))).toEqual(new Set([berlin]));
+    await shot(page, "gathered");
+    await advance(page, 20);
+    expect(new Set(await at(two))).toEqual(new Set([berlin]));
+    await page.keyboard.press("v");
+    expect(await applied(page, two)).toMatchObject({ running: true, queue: [{}] });
+    expect((await run(page, 400, posted)).ok).toBe(true);
+    expect((await at(two)).every((p) => front.has(p))).toBe(true);
+    await expect(card(page, two).locator(".army-exec")).toHaveText("전선");
+  });
+
+  await test.step("stopping ends the march, and the list of notices leads to the corps", async () => {
+    await page.keyboard.press("2");
+    await clickCell(page, berlin, "right");
+    await applied(page, two);
+    await advance(page, 3);
+    await page.keyboard.press("c");
+    const army = await applied(page, two);
+    expect(army).toMatchObject({ running: false, queue: [{}] });
+    expect(army.destination).toBeUndefined();
+    await expect(card(page, two).locator(".army-wait")).toHaveText("중지됨");
+    await page.keyboard.press("v");
+    await page.keyboard.press("1");
+    await page.locator(".log-button").click();
+    const entry = page.locator(".notice-log li", { hasText: "모두 모였습니다" });
+    await expect(entry).toHaveCount(1);
+    await expect(entry.locator("time")).toHaveText(/일차/);
+    await shot(page, "log");
+    await entry.locator(".link").click();
+    expect(await page.evaluate(() => window.sandtable.army)).toBe(two);
+    await page.locator(".log-button").click();
+    await expect(page.locator(".notice-log")).toBeHidden();
+  });
+
+  await test.step("divisions under direct orders are counted in the panel, and picked from there", async () => {
+    const own = await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).slice(0, 2).map((d) => d.id), one);
+    for (const id of own) {
+      await page.evaluate((id) => window.sandtable.selectOnly(id), id);
+      await clickCell(page, berlin, "right");
+    }
+    await page.keyboard.press("1");
+    const led = page.locator(".directly-led");
+    await expect(led).toHaveText("직접 명령 중 2");
+    await shot(page, "direct");
+    await led.click();
+    expect(await page.evaluate(() => [...window.sandtable.selected].sort((a, b) => a - b))).toEqual(own);
+    await page.keyboard.press("s");
+    await page.keyboard.press("1");
+    await expect(led).toHaveCount(0);
+  });
+
+  await test.step("what is raised for a corps stands in its list, with what holds it up", async () => {
+    await page.evaluate((army) => {
+      const g = window.sandtable;
+      const hub = g.store.provinces.findIndex((p) => p.own && p.hub > 0 && !p.inBattle);
+      g.session.command({ case: "raise", value: { province: hub, unitType: 0, armyId: army, count: 2 } });
+    }, one);
+    await advance(page, 4);
+    await page.keyboard.press("1");
+    const raising = page.locator(".roster-raising li");
+    await expect(raising).toHaveCount(2);
+    await expect(raising.first()).toHaveText(/^만드는 중 · (보병|기갑|돌파) · .+\d+% · .*(시간|부족|기다림)/);
+    await shot(page, "raising");
+  });
+
+  await test.step("an attack that stands still for want of rested divisions says how many recover", async () => {
+    // It marches through the enemy until none of it is fit to go on.
+    await page.keyboard.press("2");
+    await page.keyboard.press("s");
+    await page.keyboard.press("r");
+    await clickCell(page, poland);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("2");
+    await page.keyboard.press("v");
+    await applied(page, two);
+    expect((await run(page, 600, `s.army(${two}).wait === 7`)).ok).toBe(true);
+    await expect(card(page, two).locator(".army-wait")).toHaveText(/^회복 중 [1-8]$/);
+    await expect(page.locator(".order-summary .army-wait")).toHaveText(/^대기 · 사단 [1-8]개 회복 중$/);
+    await shot(page, "recovering");
+  });
+});
+
+test("notices stay where they are under the pointer while the match runs", async ({ page }) => {
+  // The first test of this file started the match: this one takes another nation in it.
+  await join(page, "bob", "iberia");
+  const placed = (b: { x: number; y: number; width: number; height: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), width: b.width, height: b.height });
+  const box = async (text: string) => placed((await toast(page, text).boundingBox())!);
+  const over = async (text: string) => {
+    const b = await box(text);
+    const p = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    await page.mouse.move(p.x, p.y);
+    return p;
+  };
+
+  await test.step("new ones and those that go move nothing, and the click lands", async () => {
+    await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
+    await notice(page, "첫째 알림", 1500);
+    await notice(page, "둘째 알림");
+    await expect(toast(page, "둘째 알림")).toHaveClass(/link/);
+    const p = await over("둘째 알림");
+    const before = await box("둘째 알림");
+    await notice(page, "셋째 알림은 조금 더 깁니다");
+    expect((await box("셋째")).y).toBeLessThan(before.y);
+    expect(await box("둘째 알림")).toEqual(before);
+    // The first is below, and its time is over.
+    await expect(toast(page, "첫째 알림")).toHaveCount(0);
+    expect(await box("둘째 알림")).toEqual(before);
+    await shot(page, "notices");
+    await page.mouse.click(p.x, p.y);
+    expect(await went(page)).toEqual(["둘째 알림"]);
+    // The place under the pointer stays empty for a moment: a second click hits no other notice.
+    await page.mouse.click(p.x, p.y);
+    expect(await went(page)).toEqual(["둘째 알림"]);
+    await page.mouse.move(p.x, p.y - 300);
+    await expect(page.locator(".toast.gone")).toHaveCount(0);
+  });
+
+  await test.step("one that others push out is counted at the list, and can be read there", async () => {
+    for (let i = 1; i <= 7; i++) await notice(page, `${i}번 소식`);
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);
+    const pushed = Number(await page.locator(".log-button .badge").textContent());
+    expect(pushed).toBeGreaterThanOrEqual(3);
+    await page.locator(".log-button").click();
+    await expect(page.locator(".log-button .badge")).toBeHidden();
+    const lines = page.locator(".notice-log li .link");
+    await expect(lines.last()).toHaveText("7번 소식");
+    // What comes while the pointer is on a line moves it nowhere.
+    const line = lines.filter({ hasText: "3번 소식" });
+    await line.hover();
+    const before = placed((await line.boundingBox())!);
+    await notice(page, "새 소식");
+    expect(placed((await line.boundingBox())!)).toEqual(before);
+    await line.click();
+    expect((await went(page)).at(-1)).toBe("3번 소식");
+    await page.locator(".log-button").click();
+  });
+
+  await test.step("a hand drags the map and a list stays open while they come", async () => {
+    const start = await page.evaluate(() => ({ x: window.sandtable.cam.x, y: window.sandtable.cam.y }));
+    await notice(page, "끄는 동안의 알림");
+    const p = await over("끄는 동안의 알림");
+    await page.mouse.down();
+    await page.mouse.move(p.x + 30, p.y + 10, { steps: 3 });
+    await notice(page, "또 하나");
+    await page.mouse.move(p.x + 60, p.y + 20, { steps: 3 });
+    await page.mouse.up();
+    const end = await page.evaluate(() => ({ x: window.sandtable.cam.x, y: window.sandtable.cam.y }));
+    expect(Math.abs(end.x - start.x) + Math.abs(end.y - start.y)).toBeGreaterThan(0);
+    expect(await went(page)).not.toContain("끄는 동안의 알림");
+  });
+});

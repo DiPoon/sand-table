@@ -127,7 +127,7 @@ export class TopBar {
 
     const tick = store.tick >= 0 ? store.tick : (status?.tick ?? 0);
     this.clock.textContent = clock(tick);
-    const limit = st?.timeLimit ?? 0;
+    const limit = store.timeLimit;
     const ended = status?.phase === MatchPhase.ENDED;
     this.remaining.parentElement!.hidden = !limit && !ended;
     this.remaining.parentElement!.title = ended ? "" : S.remainingHint;

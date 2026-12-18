@@ -4,7 +4,7 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 8")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -23,6 +23,9 @@ pub mod client_message {
         SetSpeed(super::SetSpeed),
         #[prost(message, tag="6")]
         Rematch(super::Rematch),
+        /// 7: opponents (issue #46)
+        #[prost(message, tag="8")]
+        SetTimeLimit(super::SetTimeLimit),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -211,6 +214,14 @@ pub struct SetSpeed {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Rematch {
 }
+/// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+/// sides gather is public only in a match with a limit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetTimeLimit {
+    /// the match ends with this tick, 0 = no limit
+    #[prost(uint64, tag="1")]
+    pub ticks: u64,
+}
 // ---- Server to client ----
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -282,7 +293,7 @@ pub struct StaticData {
     pub geometry: ::core::option::Option<MapGeometry>,
     #[prost(message, optional, tag="11")]
     pub economy: ::core::option::Option<EconomyRules>,
-    /// the match ends with this tick, 0 = no limit
+    /// of the scenario, 0 = none; that of the match is in MatchStatus
     #[prost(uint64, tag="12")]
     pub time_limit: u64,
     #[prost(message, optional, tag="13")]
@@ -723,6 +734,9 @@ pub struct MatchStatus {
     /// only once it has ended
     #[prost(message, optional, tag="8")]
     pub result: ::core::option::Option<MatchResult>,
+    /// the match ends with this tick, 0 = no limit (9, 10: opponents, issue #46)
+    #[prost(uint64, tag="11")]
+    pub time_limit: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {
@@ -1206,6 +1220,7 @@ pub enum ErrorCode {
     InvalidSpeed = 8,
     SlowConsumer = 9,
     ServerShutdown = 10,
+    InvalidTimeLimit = 11,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1225,6 +1240,7 @@ impl ErrorCode {
             Self::InvalidSpeed => "ERROR_CODE_INVALID_SPEED",
             Self::SlowConsumer => "ERROR_CODE_SLOW_CONSUMER",
             Self::ServerShutdown => "ERROR_CODE_SERVER_SHUTDOWN",
+            Self::InvalidTimeLimit => "ERROR_CODE_INVALID_TIME_LIMIT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1241,6 +1257,7 @@ impl ErrorCode {
             "ERROR_CODE_INVALID_SPEED" => Some(Self::InvalidSpeed),
             "ERROR_CODE_SLOW_CONSUMER" => Some(Self::SlowConsumer),
             "ERROR_CODE_SERVER_SHUTDOWN" => Some(Self::ServerShutdown),
+            "ERROR_CODE_INVALID_TIME_LIMIT" => Some(Self::InvalidTimeLimit),
             _ => None,
         }
     }

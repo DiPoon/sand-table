@@ -289,6 +289,9 @@ impl Deployment<'_> {
 
     /// 인접 순서로 줄을 세우고 가용 사단 수에 비례해 군단별 구간을 나눈다. 경계 수정은
     /// 요청한 군단이 그 칸에 닿을 수 있을 때 우선한다. 임시 재분담으로 요청을 지우지 않는다.
+    ///
+    /// 몫은 누구든 닿을 수 있는 칸만으로 센다. 적지 안에 갇힌 아군 땅의 둘레까지 세면, 몫이 모두 닿지 않는
+    /// 칸인 군단이 통째로 논다. 그런 칸은 줄에서 바로 앞의 칸을 맡은 군단의 것으로 적어 둔다.
     fn divide(
         &self,
         army: &Army,
@@ -301,10 +304,26 @@ impl Deployment<'_> {
         let attacking = line.iter().any(|&p| !ours(p));
         let mut best = vec![None; line.len()];
         let total: usize = groups.iter().map(|g| g.len()).sum();
+        let adjacent =
+            |p: ProvinceId, paths: &[bool]| self.map.roads(p).iter().any(|e| paths[e.to.index()]);
+        let accessible = |p: ProvinceId, reached: &[bool]| {
+            reached[p.index()] || (!ours(p) && adjacent(p, reached))
+        };
+        let reached: Vec<_> = groups
+            .iter()
+            .map(|group| self.reachable(group, divisions, ours))
+            .collect();
+        // 닿는 칸끼리 센 순번.
+        let mut places = Vec::with_capacity(line.len());
+        let mut open = 0;
+        for &p in &line {
+            let reachable = reached.iter().any(|reached| accessible(p, reached));
+            places.push(if reachable { open } else { open.max(1) - 1 });
+            open += usize::from(reachable);
+        }
         let mut first = 0;
-        for group in groups {
+        for (group, reached) in groups.iter().zip(reached) {
             let corps = self.corps_of(&divisions[group[0]]);
-            let reached = self.reachable(group, divisions, ours);
             // 군단이 갈 수 있는 곳과 그 군단의 출발 가능한 사단이 갈 수 있는 곳은
             // 다르다. 떨어진 아군 영토의 사단으로는 이쪽에서 공세를 시작할 수 없다.
             let mut prepared = Vec::new();
@@ -323,21 +342,18 @@ impl Deployment<'_> {
             let ready_paths = (attacking && prepared.len() != group.len())
                 .then(|| self.reachable(&prepared, divisions, ours));
             let ready_paths = ready_paths.as_deref().unwrap_or(&reached);
-            let start = first * line.len() / total;
+            let start = first * open / total;
             first += group.len();
-            let end = first * line.len() / total;
+            let end = first * open / total;
             for (rank, &p) in line.iter().enumerate() {
-                let adjacent =
-                    |paths: &[bool]| self.map.roads(p).iter().any(|e| paths[e.to.index()]);
-                let accessible = reached[p.index()] || (!ours(p) && adjacent(&reached));
                 let can_attack =
-                    ours(p) || adjacent(ready_paths) || underway.binary_search(&p).is_ok();
+                    ours(p) || adjacent(p, ready_paths) || underway.binary_search(&p).is_ok();
                 let pinned = army.pins.binary_search(&(p, corps.id)).is_ok();
                 let score = (
-                    !accessible,
+                    !accessible(p, &reached),
                     !can_attack,
                     !pinned,
-                    !(start..end).contains(&rank),
+                    !(start..end).contains(&places[rank]),
                     corps.id,
                 );
                 if best[rank].is_none_or(|old| score < old) {

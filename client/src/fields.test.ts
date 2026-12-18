@@ -139,7 +139,8 @@ describe("the store takes every field of", () => {
       return store;
     };
     // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
-    const left = unnoticed(WelcomeSchema, take).filter((path) => !path.startsWith("Welcome.static.operations."));
+    const staffs = ["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`);
+    const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
     expect(left).toEqual([]);
   });
 
@@ -212,6 +213,7 @@ describe("the check of the fields", () => {
       ...[0, 1].flatMap((i) => ["factionId", "cause", "heir", "left"].map((f) => `Welcome.status.defeats[${i}].${f}`)),
       "Welcome.status.result.winner",
       ...[0, 1].flatMap((i) => ["factionId", "gathered", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
+      "Welcome.status.timeLimit",
       "Welcome.matchKey",
     ]);
   });

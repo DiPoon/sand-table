@@ -1033,3 +1033,126 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     room.handle(Event::Leave { client });
     assert_eq!(speed(&mut room, 2).1, 2);
 }
+
+fn limit(room: &mut Room, client: &Client, ticks: u64) {
+    let client = client.id;
+    room.handle(Event::SetTimeLimit { client, ticks });
+    room.settle();
+}
+
+/// 제한 시간은 호스트가 대기실에서만 고른다. 집결이 공개되는지가 달라지므로 모두에게 스냅샷을 다시 보낸다.
+#[test]
+fn the_host_picks_the_time_limit_in_the_lobby() {
+    let mut room = Room::open(RoomConfig {
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: None,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600); 3],
+    })
+    .unwrap();
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    for client in [&mut a, &mut b] {
+        assert_eq!(last_status(&client.drain().0).time_limit, None);
+    }
+    let code = |client: &mut Client| match &client.drain().0[..] {
+        [Outgoing::Error(error)] => (error.code, error.fatal),
+        other => panic!("{other:?}"),
+    };
+    limit(&mut room, &b, 3);
+    assert_eq!(code(&mut b), (ErrorCode::NotHost, false));
+    limit(&mut room, &a, 1_000_001);
+    assert_eq!(code(&mut a), (ErrorCode::InvalidTimeLimit, false));
+    limit(&mut room, &a, 0); // 그대로다
+    assert!(a.drain().0.is_empty());
+
+    limit(&mut room, &a, 3);
+    for client in [&mut a, &mut b] {
+        let (messages, _) = client.drain();
+        let [Outgoing::Snapshot(view), Outgoing::Status(status)] = &messages[..] else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(view.scores.len(), 2);
+        // 판의 길이에 맞는 배속도 따라간다.
+        assert_eq!((status.time_limit, status.speed), (Some(3), 2));
+    }
+    limit(&mut room, &a, 0);
+    let (messages, _) = b.drain();
+    let Outgoing::Snapshot(view) = &messages[0] else {
+        panic!("{messages:?}")
+    };
+    assert!(view.scores.is_empty(), "제한이 없으면 집결은 비밀이다");
+    assert_eq!(last_status(&messages).speed, 1);
+    // 호스트가 고른 배속은 건드리지 않는다.
+    let client = a.id;
+    room.handle(Event::SetSpeed { client, speed: 3 });
+    limit(&mut room, &a, 3);
+    assert_eq!(last_status(&b.drain().0).speed, 3);
+
+    // 시작한 판의 제한 시간은 바꾸지 못하고, 고른 틱에 끝난다. 새 판도 고른 값으로 열린다.
+    room.handle(Event::Start { client });
+    limit(&mut room, &a, 0);
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(3));
+    for _ in 0..3 {
+        assert!(room.is_running());
+        room.tick().unwrap();
+    }
+    assert!(!room.is_running());
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(3));
+    limit(&mut room, &a, 5);
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(5));
+}
+
+/// 고른 제한 시간은 판의 기록에 남는다. 서버를 껐다 켜도, 로그를 처음부터 다시 돌려도 그때 끝난다.
+#[test]
+fn the_picked_time_limit_outlives_the_server() {
+    for (scenario, picked, last) in [(Some(3), 0, 9), (Some(3), 7, 7), (None, 5, 5)] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || timed_room(Some(dir.path().to_path_buf()), scenario);
+        let mut room = open();
+        let a = join(&mut room, 1, "azure", "", 256);
+        limit(&mut room, &a, picked);
+        room.handle(Event::Start { client: a.id });
+        for _ in 0..4 {
+            room.tick().unwrap();
+        }
+        room.shutdown().unwrap();
+
+        let mut room = open();
+        assert_eq!(room.state().tick, 4, "{scenario:?}, {picked}");
+        let mut a = join(&mut room, 2, "azure", "", 256);
+        let status = last_status(&a.drain().0);
+        assert_eq!(status.phase, Phase::Running);
+        assert_eq!(status.time_limit, (picked != 0).then_some(picked));
+        for _ in 4..last {
+            room.tick().unwrap();
+        }
+        room.settle();
+        let over = room.info().borrow().phase == Phase::Ended;
+        assert_eq!(over, picked != 0);
+        room.shutdown().unwrap();
+        let report = persist::verify_dir(world_of(scenario), dir.path()).unwrap();
+        assert_eq!(report.last_tick, last);
+    }
+}
+
+/// 적어 둔 것을 읽을 수 없으면 짐작하지 않고 열지 않는다.
+#[test]
+fn a_damaged_time_limit_stops_the_room_from_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = timed_room(Some(dir.path().to_path_buf()), None);
+    let _a = run_ticks(&mut room, 2);
+    room.shutdown().unwrap();
+    std::fs::write(dir.path().join("time-limit"), "soon").unwrap();
+    let world = world_of(None);
+    let error = persist::verify_dir(world, dir.path()).unwrap_err();
+    assert!(
+        matches!(error, persist::PersistError::TimeLimit(_)),
+        "{error}"
+    );
+}

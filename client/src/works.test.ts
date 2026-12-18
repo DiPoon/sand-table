@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { ClaimantKind, CommandSchema, Facility, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { ClaimantKind, CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { AUTOMATIC, edgesOf, moved, standard, switched, type WorksCommand } from "./works";
@@ -313,7 +313,8 @@ describe("what it is worth", () => {
     const store = makeStore();
     store.tick = 100;
     expect(store.building.inTime(1e9, 0)).toBe(true);
-    store.static = new StaticInfo(create(StaticDataSchema, { timeLimit: 300n }));
+    store.static = new StaticInfo(create(StaticDataSchema, {}));
+    store.status = { phase: MatchPhase.RUNNING, paused: false, speed: 1, tick: 0, hostFaction: 1, players: [], defeats: [], timeLimit: 300 };
     expect([200, 201].map((t) => store.building.inTime(t, 0))).toEqual([true, false]);
     // What is not in stock has to come in first.
     const { stock } = store.stockpile();

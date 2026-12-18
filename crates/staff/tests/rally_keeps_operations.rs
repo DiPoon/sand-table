@@ -64,7 +64,9 @@ impl Game {
             .collect();
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "tick {}", self.state.tick);
-        self.state.check(self.engine.world()).unwrap();
+        self.state
+            .check(self.engine.world())
+            .expect("틱 결과가 세계와 일치해야 한다");
     }
 
     fn idle(&mut self, ticks: usize) {

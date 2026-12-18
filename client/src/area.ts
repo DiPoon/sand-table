@@ -137,21 +137,6 @@ export function designate(
   return mission;
 }
 
-/** Whether an operation takes up all that another of the same kind, and about the same nation, would. */
-export function covers(one: Mission, other: Mission): boolean {
-  if (one.kind !== other.kind || one.everyone !== other.everyone || one.nations.join() !== other.nations.join()) return false;
-  const borders = new Set(one.borders.map((b) => `${b.friendly}-${b.hostile}`));
-  return other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
-    other.targets.every((p) => one.targets.includes(p)) && other.territory.every((p) => one.territory.includes(p));
-}
-
-/** How many of the own provinces of one front another holds as well. */
-export function shared(one: Mission, other: Mission): number {
-  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
-  const held = new Set(other.borders.map((b) => b.friendly));
-  return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
-}
-
 /** The names of the nations a front or a destroy is about; null for missions that take no nation, or any. */
 export function nationNames(st: StaticInfo, mission: Mission): string[] | null {
   const { kind, nations, everyone } = mission;

@@ -7,26 +7,49 @@ import type { Store } from "../store";
 import { S } from "../strings";
 import { el, swatch } from "./dom";
 
+export interface LobbyActions {
+  start(): void;
+  /** Open the next match in a room whose match is over. */
+  next(): void;
+  /** Pick how long the match is to last, in ticks, 0 for no limit. */
+  limit(ticks: number): void;
+}
+
+/** Ticks of a minute at speed 2, which a match with a limit opens with. */
+const MINUTE = 120;
+const LIMITS = [10 * MINUTE, 20 * MINUTE, 30 * MINUTE, 0];
+
 export class Lobby {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
   private readonly ended: HTMLElement;
+  private readonly limit: HTMLFieldSetElement;
+  private readonly choices: HTMLElement;
+  private readonly limitHint: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly start: HTMLButtonElement;
 
   private over = false;
 
-  constructor(parent: HTMLElement, onStart: () => void, onNext: () => void) {
+  constructor(parent: HTMLElement, actions: LobbyActions) {
     this.root = el("div", "lobby", parent);
     this.root.hidden = true;
     const card = el("div", "lobby-card", this.root);
     el("h2", "", card, S.lobbyHeading);
-    this.ended = el("p", "lobby-over", card, S.lobbyOver);
+    this.ended = el("p", "lobby-over", card);
     this.list = el("ul", "lobby-players", card);
+    this.limit = el("fieldset", "lobby-limit", card);
+    el("legend", "", this.limit, S.limit.title);
+    this.choices = el("div", "limit-choices", this.limit);
+    this.limitHint = el("p", "lobby-hint", this.limit);
+    this.choices.addEventListener("click", (e) => {
+      const ticks = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset.ticks;
+      if (ticks !== undefined) actions.limit(Number(ticks));
+    });
     this.hint = el("p", "lobby-hint", card);
     this.start = el("button", "primary", card, S.start);
     this.start.type = "button";
-    this.start.addEventListener("click", () => (this.over ? onNext : onStart)());
+    this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
 
   /** `mine`: the player took part in the match. `later`: something else is to be read first. */
@@ -36,6 +59,7 @@ export class Lobby {
     this.over = status?.phase === MatchPhase.ENDED && !mine;
     this.root.hidden = later || !status || !st || !(status.phase === MatchPhase.LOBBY || this.over);
     this.ended.hidden = !this.over;
+    this.ended.textContent = this.over ? S.lobbyOver : "";
     // A browser leaves the focus on a button it hides until it draws the next
     // frame. A Space pressed before that, to pause, would go to the button.
     if (this.root.hidden) this.start.blur();
@@ -51,8 +75,36 @@ export class Lobby {
       if (p.factionId === store.factionId) el("span", "tag self", li, S.you);
     }
     const host = store.isHost;
+    this.showLimit(store, host);
     this.start.hidden = !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
+  }
+
+  /** Everybody sees how long it will be; the host picks. */
+  private showLimit(store: Store, host: boolean) {
+    this.limit.hidden = this.over;
+    if (this.over) return;
+    const { timeLimit } = store;
+    // That of the scenario, or one picked with another client, need not be among ours.
+    const limits = [...new Set([...LIMITS, store.static!.timeLimit, timeLimit])].sort((a, b) => (a || Infinity) - (b || Infinity));
+    const key = limits.join();
+    if (key !== this.choices.dataset.limits) {
+      this.choices.dataset.limits = key;
+      this.choices.replaceChildren();
+      for (const ticks of limits) {
+        const b = el("button", "", this.choices, ticks ? S.limit.minutes(Math.round((10 * ticks) / MINUTE) / 10) : S.limit.none);
+        b.type = "button";
+        b.dataset.ticks = String(ticks);
+      }
+    }
+    for (const b of this.choices.children as HTMLCollectionOf<HTMLButtonElement>) {
+      const chosen = Number(b.dataset.ticks) === timeLimit;
+      b.setAttribute("aria-pressed", String(chosen));
+      b.classList.toggle("active", chosen);
+      b.disabled = !host;
+      b.title = host ? "" : S.limit.hostOnly;
+    }
+    this.limitHint.textContent = timeLimit ? S.limit.timed : S.limit.endless;
   }
 }

@@ -3,7 +3,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkTask, covers, designate, nationNames, persistent, shared } from "./area";
+import { checkTask, designate, nationNames, persistent } from "./area";
 import { missionName, S } from "./strings";
 import { RejectReason, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
@@ -153,29 +153,5 @@ describe("queued missions", () => {
     expect(check([line, preview(occupy(4))!], occupy(), 1)).toBeNull();
     const failed = { ...line, kind: MissionKind.BREACHED, borders: [] };
     expect(check([line, failed], destroy(5), 1)).toBe(RejectReason.NO_OBJECTIVE);
-  });
-});
-
-describe("orders for the same land", () => {
-  const mission = (kind: MissionKind, more: object = {}) => ({ kind, targets: [], territory: [], borders: [], nations: [], everyone: false, ...more });
-  const border = (friendly: number, hostile: number) => ({ friendly, hostile });
-
-  it("says when another order would add nothing", () => {
-    const poland = mission(MissionKind.FRONT, { nations: [2], borders: [border(1, 5), border(1, 6), border(2, 6)] });
-    // The one in the list may have followed land that the click does not reach any more.
-    expect(covers(poland, { ...poland, borders: poland.borders.slice(1) })).toBe(true);
-    expect(covers({ ...poland, borders: poland.borders.slice(1) }, poland)).toBe(false);
-    expect(covers(poland, { ...poland, nations: [3] })).toBe(false);
-    expect(covers(poland, { ...poland, nations: [], everyone: true })).toBe(false);
-    const destroy = mission(MissionKind.MAINLAND, { nations: [2], targets: [5, 6] });
-    expect(covers(destroy, { ...destroy })).toBe(true);
-    expect(covers(destroy, { ...destroy, kind: MissionKind.POCKET })).toBe(false);
-  });
-
-  it("counts the own provinces two fronts hold together", () => {
-    const front = (...borders: [number, number][]) => mission(MissionKind.FRONT, { borders: borders.map(([a, b]) => border(a, b)) });
-    expect(shared(front([1, 5], [1, 6], [2, 6], [3, 7]), front([1, 9], [3, 7]))).toBe(2);
-    expect(shared(front([1, 5]), front([2, 5]))).toBe(0);
-    expect(shared(front([1, 5]), mission(MissionKind.OCCUPY, { targets: [1] }))).toBe(0);
   });
 });
