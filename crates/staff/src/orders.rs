@@ -478,12 +478,17 @@ impl Desk {
                 touched.extend([then, now].into_iter().flatten().flatten());
             }
         }
-        if touched.is_empty() {
+        self.reopen(touched);
+    }
+
+    /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
+    pub(crate) fn reopen(&mut self, mut cells: Vec<ProvinceId>) {
+        if cells.is_empty() {
             return;
         }
-        touched.sort_unstable();
+        cells.sort_unstable();
         for a in &mut self.armies {
-            let touches = |p: &ProvinceId| touched.binary_search(p).is_ok();
+            let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
             a.redeploy |= held_front(a).is_some_and(|cells| cells.iter().any(touches));
         }
     }

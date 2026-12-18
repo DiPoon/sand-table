@@ -453,6 +453,8 @@ impl Desk {
             .collect();
         costs.follow(map, &ours);
         let mut members = self.members();
+        // 저마다 다시 정해야 하는 조직. 소속 군단의 변화를 야전군에 옮겨 적기 전에 본다.
+        let changed: Vec<_> = self.armies.iter().map(|a| a.redeploy).collect();
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다.
         for i in 0..self.armies.len() {
             let parent = self.armies[i]
@@ -467,7 +469,7 @@ impl Desk {
                 }
             }
         }
-        let shared = self.share_fronts(map, &mut members, (pathfinder, pairs, costs));
+        let shared = self.share_fronts(map, &changed, &mut members, (pathfinder, pairs, costs));
         for (index, members) in members.iter_mut().enumerate() {
             let army = &self.armies[index];
             if army.dissolved || !army.active() || shared[index] {
@@ -518,6 +520,7 @@ impl Desk {
     fn share_fronts(
         &mut self,
         map: &Map,
+        changed: &[bool],
         members: &mut [Vec<usize>],
         (pathfinder, pairs, costs): Buffers<'_>,
     ) -> Vec<bool> {
@@ -540,7 +543,7 @@ impl Desk {
                 .copied()
                 .filter(|&i| !self.settled(&self.armies[i], &members[i]))
                 .collect();
-            let together = group.iter().all(|&i| self.armies[i].redeploy);
+            let together = group.iter().all(|&i| changed[i]);
             let turns = match together {
                 true => vec![due],
                 false => due.into_iter().map(|i| vec![i]).collect(),
@@ -570,7 +573,10 @@ impl Desk {
                     pairs,
                     costs,
                 };
-                let results = deployment.share(&fronts, &others, !together, &mut self.divisions);
+                // 길이 끊겨 기다리는 조직은 틱마다 온다. 달라진 것이 없으면 자리가 없는 사단만 본다.
+                let even = together || turn.iter().all(|&i| self.armies[i].redeploy);
+                let results =
+                    deployment.share(&fronts, &others, !together, even, &mut self.divisions);
                 for (i, (wait, sectors)) in turn.into_iter().zip(results) {
                     let army = &mut self.armies[i];
                     army.wait = wait;

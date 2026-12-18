@@ -104,7 +104,7 @@ struct Guard {
 impl Deployment<'_> {
     /// 전선마다의 (조직, 가용 사단, 맡은 칸)을 받아 함께 자리를 정하고, 조직마다의 대기 사유와 담당
     /// 구간을 돌려준다. `others`는 다른 조직의 사단이 맡은 칸이고, 한 사단에 한 번씩 적는다. `keep`이면
-    /// 지금 맡은 자리가 아직 맞는 사단은 그대로 둔다.
+    /// 지금 맡은 자리가 아직 맞는 사단은 그대로 두고, `even`이면 그다음에 겹쳐 선 사단을 빈 칸으로 옮긴다.
     ///
     /// 칸마다의 사단 수가 고르게 되도록 가장 빈 칸부터 채운다. 남의 사단도 센다. 사단이 모자라 비는 칸이
     /// 있으면 줄을 따라 고르게 비운다.
@@ -113,6 +113,7 @@ impl Deployment<'_> {
         fronts: &[(&Army, &[usize], &[ProvinceId])],
         others: &[ProvinceId],
         keep: bool,
+        even: bool,
         divisions: &mut [Division],
     ) -> Vec<(Option<Wait>, Sectors)> {
         let area = fronts.iter().flat_map(|front| front.2).chain(others);
@@ -137,8 +138,8 @@ impl Deployment<'_> {
                 }
             }
         }
-        self.fill(&line, &mut counts, &mut guards, divisions);
-        if keep {
+        self.fill(&line, &mut counts, &mut guards, keep, divisions);
+        if even {
             relieve(&mut counts, &mut guards, divisions);
         }
         for guard in &guards {
@@ -192,12 +193,9 @@ impl Deployment<'_> {
         line: &Line,
         counts: &mut [usize],
         guards: &mut [Guard],
+        keep: bool,
         divisions: &[Division],
     ) {
-        let mut stood = vec![false; line.cells.len()];
-        for rank in guards.iter().filter_map(|guard| guard.held) {
-            stood[rank] = true;
-        }
         loop {
             let mut open = vec![false; line.cells.len()];
             let mut waiting = 0;
@@ -210,26 +208,16 @@ impl Deployment<'_> {
             let Some(level) = open.iter().map(|&rank| counts[rank]).min() else {
                 return;
             };
-            let emptiest = |&rank: &usize| counts[rank] == level;
-            let emptiest: Vec<_> = open.into_iter().filter(emptiest).collect();
-            let mut wanted = vec![false; line.cells.len()];
-            // 빈 칸이 남을 때만 어디를 비울지 고른다. 칸마다 누가 서 있으면 남는 사단은 가까운 칸에 겹친다:
-            // 고르게 흩으면 국경이 한 칸 바뀔 때마다 겹쳐 선 사단이 모두 옮긴다.
-            if level == 0 && waiting < emptiest.len() {
-                let quota = quotas(self.map, &line.cells, &emptiest, waiting, Assignment::Hold);
-                // 몫은 줄을 고르게 나눈 토막의 끝마다 하나씩 있다. 토막 안에 이미 맡은 칸이 있으면 그
-                // 칸을 쓴다: 국경이 한 칸 늘거나 사단이 하나 줄어 토막이 조금씩 밀려도 서 있던 사단은
-                // 그대로 선다.
-                let mut kept = None;
-                for rank in emptiest {
-                    kept = Some(rank).filter(|_| stood[rank]).or(kept);
-                    if quota[rank] > 0 {
-                        wanted[kept.take().unwrap_or(rank)] = true;
-                    }
-                }
+            let empty = open.iter().filter(|&&rank| counts[rank] == level).count();
+            let wanted: Vec<bool> = if level == 0 && waiting < empty {
+                self.choose(line, &open, counts, guards, keep)
             } else {
-                emptiest.iter().for_each(|&rank| wanted[rank] = true);
-            }
+                // 빈 칸이 남지 않는다. 칸마다 누가 서 있으면 남는 사단은 가까운 칸에 겹친다: 고르게 흩으면
+                // 국경이 한 칸 바뀔 때마다 겹쳐 선 사단이 모두 옮긴다.
+                let open = |rank| open.binary_search(&rank).is_ok();
+                let emptiest = |rank: usize| counts[rank] == level && open(rank);
+                (0..line.cells.len()).map(emptiest).collect()
+            };
             // 고른 칸마다 거기에 갈 수 있는 사단이 있으므로 적어도 하나는 자리를 받는다.
             let seats = seat(&wanted, guards, divisions);
             for (guard, seat) in guards.iter_mut().zip(seats) {
@@ -239,6 +227,52 @@ impl Deployment<'_> {
                 }
             }
         }
+    }
+
+    /// 사단이 모자라 빈 칸이 남을 때, 어느 칸을 채울지 고른다. 갈 수 있는 칸(`open`)을 이미 채워진 칸과
+    /// 자리가 없는 사단의 수만큼 고른 토막으로 나누고, 아무도 없는 토막마다 하나를 고른다.
+    ///
+    /// 토막 안에 맡던 칸이 있으면 그 칸이다: 국경이 한 칸 늘거나 사단이 하나 줄어 토막이 조금씩 밀려도
+    /// 서 있던 사단은 그대로 선다. 없으면 토막의 끝이고, 혼자 정할 때(`keep`)는 자리가 없는 사단에게
+    /// 가장 가까운 칸이다: 돌아온 사단이 제가 비운 자리 가까이에 선다.
+    fn choose(
+        &self,
+        line: &Line,
+        open: &[usize],
+        counts: &[usize],
+        guards: &[Guard],
+        keep: bool,
+    ) -> Vec<bool> {
+        let mut wanted = vec![false; line.cells.len()];
+        let mut stood = vec![false; line.cells.len()];
+        for rank in guards.iter().filter_map(|guard| guard.held) {
+            stood[rank] = true;
+        }
+        let mut cost = vec![i64::MAX; line.cells.len()];
+        let mut seats = open.iter().filter(|&&rank| counts[rank] > 0).count();
+        for guard in guards.iter().filter(|g| g.post.is_none()) {
+            seats += usize::from(!guard.ways.is_empty());
+            for &(way, rank) in &guard.ways {
+                cost[rank] = cost[rank].min(way);
+            }
+        }
+        // 몫은 토막의 끝마다 하나씩 있다.
+        let quota = quotas(self.map, &line.cells, open, seats, Assignment::Hold);
+        let mut piece = Vec::new();
+        for &rank in open {
+            piece.push(rank);
+            if quota[rank] == 0 {
+                continue;
+            }
+            if piece.iter().all(|&rank| counts[rank] == 0) {
+                let last = piece.iter().rev().find(|&&rank| stood[rank]);
+                let near = piece.iter().min_by_key(|&&rank| (cost[rank], rank));
+                let pick = last.or(near.filter(|_| keep)).copied();
+                wanted[pick.unwrap_or(rank)] = true;
+            }
+            piece.clear();
+        }
+        wanted
     }
 }
 

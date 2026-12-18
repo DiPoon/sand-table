@@ -411,16 +411,17 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   ).flat();
 }
 
-/** Our provinces of the front an organization is holding; none if it holds none. */
-function frontOf(army: Army): Set<number> {
-  const front = army.running && army.queue[0]?.kind === MissionKind.FRONT ? army.queue[0].borders : [];
-  return new Set(front.map((edge) => edge.friendly));
+/** Our provinces of the front that the divisions of a corps hold; none if they hold none. In a field army it is their sector. */
+function heldBy(corps: Army, holder: Army): Set<number> {
+  if (!holder.running || holder.queue[0]?.kind !== MissionKind.FRONT) return new Set();
+  if (holder.field) return new Set(holder.sectors.filter((s) => s.corps === corps.id).map((s) => s.province));
+  return new Set(holder.queue[0].borders.map((edge) => edge.friendly));
 }
 
 /**
  * The provinces of a front where nobody stands who holds it. Corps on the same border make way for
  * each other (docs/operations.md section 4), so a province that another front of ours holds with a
- * division is not empty: both show the same gaps.
+ * division is not empty: where they overlap, all show the same gaps.
  */
 export function unmanned(store: Store, army: Army): Set<number> {
   const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));
@@ -436,8 +437,8 @@ export function unmanned(store: Store, army: Army): Set<number> {
     const corps = store.army(d.army);
     const holder = corps && (independent(corps) ? corps : store.army(corps.parent));
     if (!holder || holder.id === army.id) continue;
-    let front = fronts.get(holder.id);
-    if (!front) fronts.set(holder.id, (front = frontOf(holder)));
+    let front = fronts.get(corps.id);
+    if (!front) fronts.set(corps.id, (front = heldBy(corps, holder)));
     if (front.has(d.province)) empty.delete(d.province);
   }
   return empty;

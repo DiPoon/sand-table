@@ -186,13 +186,13 @@ fn corps_whose_fronts_overlap_in_part_make_way_there() {
 /// 왼쪽 세 줄이 우리 땅이고, 국경(2, 8, 14, …) 너머의 위쪽 반과 아래쪽 반이 다른 두 나라인 격자.
 fn divided(rows: usize) -> World {
     let mut world = grid(6, rows, 3, 0);
-    for cell in 0..6 * rows {
+    for (cell, control) in world.initial_control.iter_mut().enumerate() {
         let owner = match (cell % 6, cell / 6) {
             (0..3, _) => 0,
             (_, row) if row < rows / 2 => 1,
             _ => 2,
         };
-        world.initial_control[cell] = Some(FactionId::from_index(owner));
+        *control = Some(FactionId::from_index(owner));
     }
     world
 }
@@ -419,7 +419,131 @@ fn ground_taken_at_one_end_moves_few() {
                 .filter(|(id, post)| after[id] != **post)
                 .count();
         }
-        println!("{rows} {each}: {moved}");
         assert!(moved <= 2 * (rows - 1), "{rows}줄에서 {moved}번 옮겼다");
+    }
+}
+
+/// 하나씩 물러났다가 돌아온 사단은 제가 비운 자리 가까이에 선다. 모두 한 번씩 다녀와도 국경은 고르다.
+#[test]
+fn divisions_that_come_back_stand_near_where_they_were() {
+    // 군단마다의 사단 수. 둘째 판은 사단 하나가 여섯 칸을 맡고, 먼저 선 셋은 토막의 끝에 있지 않다.
+    for (first, second) in [(6, 6), (3, 1)] {
+        let from = |n| (0..n).map(|k| 6 * (24 / n * k)).collect::<Vec<_>>();
+        let mut game = Game::grid(24, &[&from(first), &from(second)]);
+        for army in game.corps() {
+            game.hold(army, p(0));
+        }
+        for _ in 0..250 {
+            game.step(Vec::new());
+        }
+        let row = |post: ProvinceId| post.index() / 6;
+        for (&division, &post) in &game.posts() {
+            // 한 칸 뒤로 걸어 나갔다가 거둬진다.
+            let destination = p(post.index() - 1);
+            game.step(vec![Order::Move {
+                division,
+                destination,
+            }]);
+            assert!(!game.posts().contains_key(&division));
+            game.step(vec![Order::Recall { division }]);
+            let back = game.posts()[&division];
+            assert!(row(back).abs_diff(row(post)) <= 1, "{post:?} -> {back:?}");
+        }
+        let mut halves = [0; 2];
+        for &post in game.posts().values() {
+            halves[row(post) / 12] += 1;
+        }
+        assert_eq!(halves, [(first + second) / 2; 2]);
+        // 맨 아래의 사단이 맨 위까지 갔다가 군단으로 돌아와도, 가까운 위가 아니라 비어 있는 아래를 맡는다.
+        let posts = game.posts();
+        let (&last, &bottom) = posts.iter().max_by_key(|(_, post)| **post).unwrap();
+        game.step(vec![Order::Move {
+            division: last,
+            destination: p(0),
+        }]);
+        while !game.posts().contains_key(&last) {
+            assert!(game.state.tick < 3000);
+            game.step(Vec::new());
+        }
+        assert!(row(game.state.division(last).unwrap().location) <= 1);
+        let back = game.posts()[&last];
+        assert!(row(back).abs_diff(row(bottom)) <= 24 / (first + second));
+    }
+}
+
+/// 세 전선이 일부만 겹쳐도, 다른 칸이 비어 있는데 한 칸에 둘이 서지 않는다.
+#[test]
+fn three_fronts_that_meet_leave_no_gap_beside_a_crowd() {
+    // 왼쪽 세 줄과 33이 우리 땅이다. 33은 위의 b, 아래의 c, 오른쪽의 d와 모두 맞댄다.
+    const CORNER: usize = 33;
+    let mut world = grid(6, 12, 4, 0);
+    for (cell, control) in world.initial_control.iter_mut().enumerate() {
+        let owner = match (cell % 6, cell / 6) {
+            (0..3, _) => 0,
+            _ if cell == CORNER => 0,
+            (_, 0..5) => 1,
+            (_, 5) => 3,
+            _ => 2,
+        };
+        *control = Some(FactionId::from_index(owner));
+    }
+    let [a, b, c] = ["A", "B", "C"].map(|name| add_army(&mut world, 0, name));
+    for (cell, army) in [
+        (0, a),
+        (6, a),
+        (12, a),
+        (18, a),
+        (CORNER, a),
+        (48, b),
+        (31, c),
+    ] {
+        add_division(&mut world, 0, cell, Some(army));
+    }
+    let mut game = Game::new(world, FactionId::from_index(0));
+    game.hold(a, p(3));
+    assert!(game.posts().values().any(|&post| post == p(CORNER)));
+    game.hold(b, p(39));
+    game.hold(c, p(34));
+    // 셋째 군단은 33에만 설 수 있다. 거기 있던 첫 군단의 사단이 빈 칸으로 비킨다.
+    assert_eq!(game.cells(c), [p(CORNER)].into());
+    let crowds = game.crowds();
+    assert_eq!(spread(&crowds).1, 1, "{crowds:?}");
+}
+
+/// 야전군에 들었지만 따로 전선을 맡은 군단이 사단을 잃어도, 야전군의 사단은 움직이지 않는다.
+#[test]
+fn a_member_with_orders_of_its_own_moves_nobody_of_its_field_army() {
+    let mut game = Game::grid(17, &[&[0, 6, 12, 18], &[60, 66, 72, 78, 84]]);
+    let [a, b] = game.corps()[..] else {
+        panic!("군단 둘을 만들었다")
+    };
+    game.step(vec![Order::CreateField { army: a }]);
+    let field = game.state.armies.iter().find(|x| x.field && !x.dissolved);
+    let field = field.unwrap().id;
+    game.step(vec![Order::AttachCorps {
+        army: b,
+        field: Some(field),
+    }]);
+    game.hold(field, p(0));
+    game.hold(b, p(0));
+    let posts = game.posts();
+    assert_eq!(posts.len(), 9);
+    for dead in game
+        .state
+        .divisions
+        .clone()
+        .iter()
+        .filter(|d| d.army == Some(b))
+    {
+        let mut after = Game {
+            us: game.us,
+            engine: Engine::new(game.engine.world().clone()),
+            state: game.state.reloaded(),
+        };
+        after.state.divisions.retain(|d| d.id != dead.id);
+        after.step(Vec::new());
+        let mut left = posts.clone();
+        left.remove(&dead.id);
+        assert_eq!(after.posts(), left, "{:?}", dead.id);
     }
 }

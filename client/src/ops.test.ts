@@ -127,6 +127,9 @@ describe("provinces of a front where nobody stands", () => {
     for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([7]));
     store.divisions = [at(1, 4)];
     for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([7]));
+    // On its way through the sector of another corps of the field army: none of them counts it.
+    store.divisions = [at(7, 4)];
+    for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([1, 7]));
   });
 
   it("does not count those who are only passing, retreating, or holding something else", () => {

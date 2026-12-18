@@ -66,6 +66,8 @@ struct ResultCounts {
     can_reach_enemy: bool,
 }
 
+/// 자리를 함께 나눠 받는 사단들(칸 번호)과 그들이 맡은 칸. 군단 하나다.
+pub(crate) type Party<'a> = (&'a [usize], Vec<ProvinceId>);
 pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
 
 impl Deployment<'_> {
@@ -162,7 +164,7 @@ impl Deployment<'_> {
         troops: &'a [usize],
         area: &[ProvinceId],
         divisions: &[Division],
-    ) -> (Vec<(&'a [usize], Vec<ProvinceId>)>, Sectors) {
+    ) -> (Vec<Party<'a>>, Sectors) {
         if !army.field {
             return (vec![(troops, area.to_vec())], Vec::new());
         }
