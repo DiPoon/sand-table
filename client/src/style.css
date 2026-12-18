@@ -714,6 +714,15 @@ input {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
+/* Under the one about the connection, which may come up as well. */
+.banner.staffless {
+  top: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+}
+
 .banner[hidden],
 .lobby[hidden] {
   display: none;

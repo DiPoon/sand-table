@@ -470,16 +470,41 @@ describe("Session with the staff", () => {
     enter(ws, RUNNING);
     expect(staff.asked.at(-2)!.memory).toEqual(memory);
     expect(store.tick).toBe(5);
-    // Again at once: no use trying.
+    // Again at once: no use trying. The order asked meanwhile is refused.
     delta(ws, 6n);
+    const seq = session.order(start);
+    staff.answer({ error: "trap" });
     staff.answer({ error: "trap" });
     delta(ws, 7n);
     staff.answer({ error: "trap" });
-    const seq = session.order(start);
-    staff.answer({ error: "trap" });
     expect([staff.restarts, store.tick, trouble]).toEqual([1, 7, ["broken"]]);
+    // From then on the plan cannot change, and nothing is asked of the staff.
+    expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: 0 }]);
+    expect(session.staffDown).toBe(true);
+    const asked = staff.asked.length;
+    expect(session.order(start)).toBe(0);
+    expect(staff.asked.length).toBe(asked);
     session.stop();
     expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1)), "what it saved is gone").toBeUndefined();
-    expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: 0 }]);
+  });
+
+  it("keeps what was saved when the staff could not start, and says so", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const memory = new Uint8Array([9]);
+    const saved = new PlanMemory(storage);
+    saved.open(PlanMemory.key("m1", 1));
+    saved.save(PlanMemory.key("m1", 1), memory);
+    saved.flush();
+    let ws = connect();
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+    staff.answer({ error: "no wasm", unstarted: true });
+    ws = FakeSocket.all.at(-1)!;
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+    staff.answer({ error: "no wasm", unstarted: true });
+    expect([staff.restarts, trouble, session.staffDown]).toEqual([1, ["unstarted"], true]);
+    session.stop();
+    expect(new PlanMemory(storage).open(PlanMemory.key("m1", 1))).toEqual(memory);
   });
 });

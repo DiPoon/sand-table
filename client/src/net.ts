@@ -44,7 +44,7 @@ const EXPECTED = new Set([
 /**
  * What a measurement reads from outside, as `window.sandtable.measured`: how long the staff took
  * to answer each view, from handing it on to having the answer on the page; how long each drawing
- * of the map took; and how many marches and halts the staff sent and how many of them were
+ * of the map kept the page busy, painting included; and how many marches and halts the staff sent and how many of them were
  * refused, by reason. Only the last `MEASURED` times are kept.
  */
 export interface Measured {
@@ -127,7 +127,7 @@ export interface SessionEvents {
   /** A non-fatal error; the connection stays open. */
   error?(e: ServerError): void;
   /** The staff stopped for good, or could not read what was saved of the match. */
-  staff?(what: "broken" | "forgotten"): void;
+  staff?(what: "broken" | "unstarted" | "forgotten"): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
   fatal?(e: ServerError): void;
   /** Every decoded message, after the store applied it. */
@@ -211,12 +211,17 @@ export class Session {
     return this.order({ case: "moveDivision", value: { divisionId: division, destination, append } });
   }
 
+  /** Whether the match goes on without a staff: the plan cannot change until the page is reloaded. */
+  get staffDown(): boolean {
+    return this.staffBroken;
+  }
+
   /**
    * Gives the staff an order of the player, a change of the plan. Returns its number, or 0 without
-   * a connection. What became of it comes as a commandResult, like that of a command.
+   * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
   order(order: StaffCmd): number {
-    if (this.state !== "open") return 0;
+    if (this.state !== "open" || this.staffBroken) return 0;
     const seq = ++this.seq;
     const { ws } = this;
     const given = (status: CommandStatus, reason = RejectReason.UNSPECIFIED) =>
@@ -303,7 +308,7 @@ export class Session {
       // What it saved may be what makes it fail: a reload starts over with an empty plan. A staff
       // that never started has not read it.
       if (ran) this.opts.memory?.forget();
-      this.events.staff?.("broken");
+      this.events.staff?.(ran ? "broken" : "unstarted");
       return;
     }
     this.staffFailed = now;

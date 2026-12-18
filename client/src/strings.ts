@@ -482,6 +482,10 @@ export const S = {
   previewTarget: "미리보기",
   // Notifications
   staffBroken: "작전 계산이 멈췄습니다. 군은 받은 길까지만 갑니다. 저장해 둔 작전을 지웠으니, 새로고침하면 빈 계획으로 다시 지휘합니다.",
+  staffUnstarted: "작전 계산을 시작하지 못했습니다. 군은 받은 길까지만 갑니다. 저장해 둔 작전은 그대로 두었으니, 새로고침하면 이어서 지휘합니다.",
+  staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",
+  staffDownOrder: "작전 계산이 멈춰 군단과 사단에 명령할 수 없습니다. 새로고침하면 다시 지휘합니다.",
+  reload: "새로고침",
   planForgotten: "저장해 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
   rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),

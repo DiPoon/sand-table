@@ -76,6 +76,8 @@ export class Game {
   private readonly armyBar: ArmyBar;
   private readonly hint: HTMLElement;
   private readonly banner: HTMLElement;
+  /** Stays up while the match goes on without a staff. */
+  private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
   private lost = false; // the connection dropped and we are trying to get it back
   private geo: MapGeometry | null = null;
@@ -231,6 +233,11 @@ export class Game {
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
+    this.staffless = el("div", "banner staffless", wrap);
+    this.staffless.setAttribute("role", "status");
+    el("span", undefined, this.staffless, S.staffDown);
+    el("button", "primary", this.staffless, S.reload).addEventListener("click", () => location.reload());
+    this.staffless.hidden = true;
 
     const memory = new PlanMemory(localStorage);
     this.session = new Session(
@@ -240,7 +247,11 @@ export class Game {
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
-        staff: (what) => this.toasts.show(what === "broken" ? S.staffBroken : S.planForgotten, "error", 15_000),
+        staff: (what) => {
+          if (what === "forgotten") return this.toasts.show(S.planForgotten, "error", 15_000);
+          this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
+          this.staffless.hidden = false;
+        },
         state: (s) => this.onConn(s),
         fatal: (e) => exits.fatal(e),
       },
@@ -830,11 +841,16 @@ export class Game {
     return a ? this.plans.orders(a) : null;
   }
 
+  /** Says why an order of the player was not sent. */
+  private unsent() {
+    this.toasts.show(this.session.staffDown ? S.staffDownOrder : S.conn.closed, "error");
+  }
+
   private sendToArmy(cmd: ArmyCommand): number {
     this.inputError?.remove();
     const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
     if (!seq) {
-      this.toasts.show(S.conn.closed, "error");
+      this.unsent();
       return 0;
     }
     if (cmd.case === "cancelOrders" || cmd.case === "moveArmy" || cmd.case === "disbandField") this.resetTool();
@@ -877,7 +893,7 @@ export class Game {
       if (!d?.own || d.retreating) continue;
       const seq = this.session.order({ case: "recallDivision", value: { divisionId: id } });
       if (!seq) {
-        this.toasts.show(S.conn.closed, "error");
+        this.unsent();
         return;
       }
       this.recalls.set(seq, id);
@@ -1169,7 +1185,7 @@ export class Game {
     for (const id of this.selected) {
       const seq = this.session.move(id, dest, append);
       if (!seq) {
-        this.toasts.show(S.conn.closed, "error");
+        this.unsent();
         return;
       }
       this.pending.set(seq, { division: id, dest, append });
@@ -1207,7 +1223,9 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS) : (S.reject[r.reason] ?? S.reject[0]);
+    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS)
+      : r.reason === RejectReason.UNSPECIFIED && this.session.staffDown ? S.staffDownOrder // the order the staff stopped on
+      : (S.reject[r.reason] ?? S.reject[0]);
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;
