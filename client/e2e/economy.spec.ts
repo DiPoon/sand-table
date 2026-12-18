@@ -233,13 +233,14 @@ test.describe("stocks and railways", () => {
     await test.step("products pile up where they are made, the staff brings them to the hubs, and the map shows how full those are", async () => {
       const held = () => a.evaluate(() => window.sandtable.store.provinces.reduce((n, p) => n + (p.own?.stock ?? 0), 0));
       const before = await held();
+      const front = (await stockOf(a, "b07"))!;
       const from = await a.evaluate(() => window.sandtable.store.tick);
       await runUntil(a, b, "ten ticks", await later(a, 10));
       const after = await held();
       const ticks = (await a.evaluate(() => window.sandtable.store.tick)) - from;
       expect(after - before).toBeCloseTo(40 * ticks, 1); // the factories of c01 and b01, and nobody spends: nothing is lost on the way
       expect(await a.evaluate(() => window.sandtable.store.sends.some((x) => x.moved > 0))).toBe(true);
-      expect(await stockOf(a, "b07"), "the front is stocked").toBeGreaterThan(1000);
+      expect(await stockOf(a, "b07"), "the front is being stocked").toBeGreaterThan(front);
       await expect(a.locator(".topbar .stockpile")).toContainText("/ 12,000");
       await expect(a.locator(".topbar .made")).toContainText("+40/시간");
       await openProvince(a, "c01");

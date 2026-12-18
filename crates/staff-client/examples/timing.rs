@@ -1,12 +1,12 @@
 //! 참모 하나가 한 틱에 쓰는 시간을 잰다. 모든 진영을 참모가 이끌고, 군단마다 같은 종류의 작전을 건다.
 //!
-//! `cargo run --release -p staff-client --example timing <시나리오> <작전> [틱 수] [데이터 디렉토리] [테이프]`
+//! `cargo run --release -p staff-client --example timing <시나리오> <작전> [틱 수] [데이터 디렉토리] [테이프] [list]`
 //! (레포의 루트에서)
 //!
 //! 시나리오는 데이터 디렉토리의 이름이나 `grid`(1천 칸에 진영 셋, 사단 300)이고, 작전은 `front`,
 //! `occupy`, `mainland`다. 테이프를 적으면 첫 진영이 받은 메시지를 파일에 남긴다.
 //! `node crates/staff-client/examples/timing.mjs client/src/staff.wasm <테이프>`가 그것으로 wasm의
-//! 시간을 잰다.
+//! 시간을 잰다. 끝에 `list`를 적으면 자동 생산 목록을 모두 켠다. 보급은 늘 돈다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -19,7 +19,7 @@ use proto::convert::{delta_message, order_from_message, snapshot_message, static
 use proto::{pb, staff as wire};
 use sim::testkit::{add_army, grid};
 use sim::{ArmyId, Command, Engine, FactionId, ProvinceId, State, World};
-use staff::{Map, Order, Task};
+use staff::{Map, Order, ProductionList, Task};
 use staff_client::Session;
 use view::{Delta, View};
 
@@ -183,7 +183,13 @@ fn main() {
             let received = start.elapsed();
             let mut given = Vec::new();
             if state.tick == 0 {
-                for order in orders(&map, &state, faction, &kind) {
+                let mut orders = orders(&map, &state, faction, &kind);
+                if args.get(5).is_some_and(|a| a == "list") {
+                    let mut list = ProductionList::standard(&map);
+                    list.lines.iter_mut().for_each(|line| line.1 = true);
+                    orders.push(Order::SetProduction(list));
+                }
+                for order in orders {
                     let order = wire::staff_order_message(&order).encode_to_vec();
                     session.order(&order).unwrap();
                     given.push(order);

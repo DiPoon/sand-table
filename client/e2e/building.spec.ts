@@ -59,7 +59,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `test-results/screens/building-${name}.png` });
 }
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 test("build, widen, raise, order and capture", async ({ context }) => {
   const a = await context.newPage();

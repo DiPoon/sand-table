@@ -554,7 +554,7 @@ fn supply_never_floods_the_server() {
             game.step(Vec::new());
             assert!(game.state.sends.iter().all(|s| s.list.len() < limit));
         }
-        assert!(game.most <= 65, "{name}: {}", game.most);
+        assert!(game.most <= 129, "{name}: {}", game.most);
         assert!(game.shipped < 60 * 8, "{name}: {}", game.shipped);
     }
 }

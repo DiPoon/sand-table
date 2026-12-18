@@ -26,7 +26,10 @@ const ROOMY: i64 = 750;
 /// 공장의 칸에서 한 번에 걸어 두는 양(날). 길게 걸수록 명령이 드물다.
 const STANDING: i64 = 10;
 /// 한 번 따질 때 새로 거는 보내기의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
-const MOST_AT_ONCE: usize = 64;
+const MOST_AT_ONCE: usize = 128;
+/// 그 가운데, 필요한 곳을 다 본 다음 공장의 칸에서 거두고 넘치는 허브에서 넘기는 데 남겨 두는 수. 위에서 다 쓰면
+/// 공장 곁의 허브가 가득 차 생산이 멈춘다.
+const LEFT_FOR_FACTORIES: usize = 48;
 /// 한 곳을 위해 한 번에 쓰는 길의 수.
 const MOST_WAYS: usize = 4;
 
@@ -305,17 +308,16 @@ impl Production {
             .filter_map(|p| source(&p))
             .collect();
         let known = view.sends.len() - stale.len() + self.supply.asked.len();
+        let left = map.economy.max_sends.saturating_sub(known);
+        let left = left.min(MOST_AT_ONCE);
+        let reserved = left.min(LEFT_FOR_FACTORIES);
         let mut s = Shipping {
             map,
             view,
             homes,
             alive,
             sends: Vec::new(),
-            left: map
-                .economy
-                .max_sends
-                .saturating_sub(known)
-                .min(MOST_AT_ONCE),
+            left: left - reserved,
             narrow: Vec::new(),
             short: BTreeMap::new(),
             kept: BTreeMap::new(),
@@ -377,6 +379,7 @@ impl Production {
         }
         s.net.set_patient(true);
         s.fill_front(&troops, BRIM);
+        s.left += reserved;
         let going = view.sends.iter().filter(|s| !stale.contains(&s.id));
         let going = going.map(Send::from);
         let asked = self.supply.asked.iter().map(|a| a.path[0]);
