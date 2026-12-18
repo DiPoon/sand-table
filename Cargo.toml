@@ -8,6 +8,7 @@ members = [
     "crates/view",
     "crates/staff",
     "crates/staff-client",
+    "crates/opponent",
     "crates/persist",
     "crates/proto",
     "crates/server",
@@ -28,6 +29,7 @@ sim = { path = "crates/sim" }
 data = { path = "crates/data" }
 view = { path = "crates/view" }
 staff = { path = "crates/staff" }
+opponent = { path = "crates/opponent" }
 persist = { path = "crates/persist" }
 proto = { path = "crates/proto" }
 # no_std에서 쓰려고 기본 기능(alloc, oid)을 끈다. SHA-256 계산만 쓴다.

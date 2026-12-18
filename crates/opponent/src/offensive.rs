@@ -1,0 +1,351 @@
+//! 공세 하나: 어디를 어느 군단으로 칠지 고르고, 잘되는지 따진다.
+//!
+//! 공세는 플레이어가 쓰는 작전 둘로 한다(operations.md §5).
+//!
+//! - **길 뚫기**(지역 점령): 그 나라의 공장 도시 하나를 골라, 국경에서 거기로 가는 길의 앞부분을 칠한다.
+//!   차지하면 이어서 칠한다. 화면에는 한 도시로 뻗는 쐐기로 보인다.
+//! - **본토 섬멸**: 그 나라와의 국경에 보이는 적보다 크게 앞서면 땅 전체를 한꺼번에 친다.
+//!
+//! 빼앗긴 제 땅을 되찾는 것도 공세 하나다. 빼앗긴 칸을 칠한다.
+
+use alloc::vec::Vec;
+
+use sim::{ArmyId, FactionId, ProvinceId};
+use staff::{Staff, Task};
+
+use crate::ground::{Ground, full_power, power};
+use crate::organize::{self, Corps};
+use crate::tuning;
+
+/// 공세의 목표.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    /// 이 나라를 친다.
+    Nation(FactionId),
+    /// 빼앗긴 제 땅을 되찾는다.
+    Home,
+}
+
+/// 벌이고 있는 공세.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offensive {
+    /// 목표.
+    pub goal: Goal,
+    /// 맡은 군단과 그 작전의 번호.
+    pub corps: Vec<(ArmyId, u64)>,
+    /// 차지하려는 칸. 번호 순이다. 본토 섬멸이면 그때의 그 나라 땅이다.
+    pub area: Vec<ProvinceId>,
+    /// 시작한 틱. 이어서 칠해도 처음 시작한 때 그대로다.
+    pub since: u64,
+    /// 마지막으로 한 칸을 얻은 틱.
+    pub gained: u64,
+    /// 시작할 때의 힘.
+    pub(crate) power: i64,
+}
+
+/// 공세의 계획. 아직 아무것도 누르지 않았다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Plan {
+    pub goal: Goal,
+    pub corps: Vec<ArmyId>,
+    pub area: Vec<ProvinceId>,
+    pub task: Task,
+    pub power: i64,
+    /// 얼마나 값진가. 목표가 여럿이면 큰 것을 고른다.
+    pub worth: i64,
+}
+
+/// 공세가 지금 어떤가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Course {
+    /// 계속한다.
+    Going,
+    /// 맡은 칸을 차지했거나, 칠 땅이 없어졌다.
+    Done,
+    /// 꺾였다.
+    Beaten,
+}
+
+/// 치는 데 쓸 군단들.
+struct Force {
+    corps: Vec<ArmyId>,
+    power: i64,
+}
+
+/// 보이는 적의 힘의 몇 ‰인가. 적이 보이지 않으면 아주 크다.
+fn ratio(power: i64, foes: i64) -> i64 {
+    power * 1000 / foes.max(1)
+}
+
+/// `foes`가 지키는 `area`를 칠 군단을 고른다. 가까운 군단부터, 넉넉해질 때까지 부른다. 그 땅에 있는 군의
+/// `share` ‰까지만 쓰고 적어도 한 군단은 남긴다. 모자라면 `None`이다.
+fn muster(
+    ground: &Ground,
+    corps: &[Corps],
+    piece: usize,
+    area: &[ProvinceId],
+    (share, enough): (usize, i64),
+) -> Option<Force> {
+    let foes = ground.foes_at(area);
+    let here = |p: ProvinceId| ground.piece_of[p.index()] == Some(piece);
+    let gates = area.iter().flat_map(|&p| ground.neighbors(p));
+    let mut hops = alloc::vec![None; ground.view.provinces.len()];
+    for (p, n) in ground.spread(gates, here) {
+        hops[p.index()] = Some(n);
+    }
+    let mut near: Vec<_> = corps
+        .iter()
+        .filter(|c| c.piece == Some(piece))
+        .map(|c| {
+            let (mut now, mut full, mut walk, mut count) = (0, 0, 0, 0u32);
+            for d in c
+                .divisions
+                .iter()
+                .filter_map(|&id| ground.view.division(id))
+            {
+                full += full_power(ground.map, d);
+                if d.retreating {
+                    continue;
+                }
+                now += power(ground.map, d);
+                // 이 땅에 있지 않은 사단은 부를 수 없다.
+                if let Some(n) = hops[d.province.index()] {
+                    walk += n;
+                    count += 1;
+                }
+            }
+            (walk / count.max(1), c.id, c.divisions.len(), now, full)
+        })
+        .collect();
+    near.sort_unstable();
+    let total: usize = near.iter().map(|c| c.2).sum();
+    let alone = near.len() == 1;
+    let mut force = Force {
+        corps: Vec::new(),
+        power: 0,
+    };
+    let (mut sent, mut guard) = (0, 0);
+    for (nth, &(_, id, count, now, full)) in near.iter().enumerate() {
+        let room = alone || (nth + 1 < near.len() && (sent + count) * 1000 <= total * share);
+        // 군단 둘인 나라는 하나가 절반을 넘어도 하나는 보낸다.
+        let first = force.corps.is_empty() && near.len() > 1;
+        let rested = now * 1000 >= full * tuning::READY;
+        if rested && (room || first) && ratio(force.power, foes) < enough {
+            force.corps.push(id);
+            force.power += now;
+            sent += count;
+        } else {
+            guard += now;
+        }
+    }
+    if alone {
+        // 군단이 하나뿐이면 절반은 국경에 남아 지킨다(`with_border`).
+        force.power /= 2;
+        guard = force.power;
+    }
+    // 남은 군이 다른 국경에 보이는 적을 견뎌야 한다.
+    let others = ground.foes_at(&ground.pieces[piece].border) - foes;
+    let safe = guard * 1000 >= others * tuning::GUARD_RATIO;
+    (!force.corps.is_empty() && safe).then_some(force)
+}
+
+/// 군단이 하나뿐인 땅에서는 그 군단이 치면서 국경도 지킨다: 국경을 함께 칠하면 지역 점령이 절반을 남긴다.
+fn with_border(ground: &Ground, corps: &[Corps], piece: usize, area: &[ProvinceId]) -> Task {
+    let mut cells = area.to_vec();
+    if corps.iter().filter(|c| c.piece == Some(piece)).count() == 1 {
+        cells.extend(&ground.pieces[piece].border);
+        cells.sort_unstable();
+        cells.dedup();
+    }
+    Task::Occupy(cells)
+}
+
+/// 이어진 우리 땅 `piece`에서 걸어 들어갈 수 있는, `wanted`인 칸.
+fn entries(ground: &Ground, piece: usize, wanted: impl Fn(ProvinceId) -> bool) -> Vec<ProvinceId> {
+    let border = ground.pieces[piece].border.iter();
+    let mut cells: Vec<_> = border
+        .flat_map(|&p| ground.neighbors(p))
+        .filter(|&q| wanted(q))
+        .collect();
+    cells.sort_unstable();
+    cells.dedup();
+    cells
+}
+
+/// `nation`을 칠 계획. 힘이 모자라거나 맞닿지 않았으면 `None`이다.
+pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Option<Plan> {
+    let theirs = |p: ProvinceId| ground.open(p) && ground.owner(p) == Some(nation);
+    let plans = (0..ground.pieces.len()).filter_map(|piece| {
+        let gates = entries(ground, piece, theirs);
+        if gates.is_empty() {
+            return None;
+        }
+        let ways = ground.ways(&gates, theirs);
+        let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+        // 큰 공장이 먼저이되, 먼 곳은 싸게 친다.
+        let worth = |&p: &ProvinceId| {
+            let cost = ways.cost[p.index()]?;
+            Some((
+                ground.factory(p) * 100_000 / (100 + cost),
+                core::cmp::Reverse(cost),
+            ))
+        };
+        let (value, _, aim) = cells
+            .filter_map(|p| worth(&p).map(|(value, cost)| (value, cost, core::cmp::Reverse(p))))
+            .max()?;
+        let aim = aim.0;
+        let land: Vec<_> = ground.spread(gates.iter().copied(), theirs);
+        let mut land: Vec<_> = land.into_iter().map(|(p, _)| p).collect();
+        land.sort_unstable();
+        let budget = (tuning::SHARE, tuning::OVERWHELM_RATIO);
+        let contact = ground.foes_at(&gates);
+        let (area, task, force) = match muster(ground, corps, piece, &land, budget) {
+            // 크게 앞서면 땅 전체를 한꺼번에 친다. 군단이 하나뿐이면 국경이 비므로 그러지 않는다.
+            Some(force)
+                if ratio(force.power, contact) >= tuning::OVERWHELM_RATIO
+                    && force.corps.len() > 1 =>
+            {
+                (land, Task::Destroy(aim), force)
+            }
+            _ => {
+                let path = ways.path(aim);
+                let head = &path[..path.len().min(tuning::DEPTH)];
+                let beside = head.iter().flat_map(|&p| ground.neighbors(p).chain([p]));
+                let mut area: Vec<_> = beside.filter(|&p| theirs(p)).collect();
+                area.sort_unstable();
+                area.dedup();
+                let budget = (tuning::SHARE, tuning::ENOUGH_RATIO);
+                let force = muster(ground, corps, piece, &area, budget)?;
+                let task = with_border(ground, corps, piece, &area);
+                (area, task, force)
+            }
+        };
+        let ahead = ratio(force.power, ground.foes_at(&area));
+        (ahead >= tuning::START_RATIO).then(|| Plan {
+            goal: Goal::Nation(nation),
+            corps: force.corps,
+            area,
+            task,
+            power: force.power,
+            worth: (value + 1) * ahead.min(tuning::OVERWHELM_RATIO),
+        })
+    });
+    best(plans)
+}
+
+/// 빼앗긴 제 땅을 되찾을 계획. `home`은 제 땅인가다.
+pub(crate) fn recover(
+    ground: &Ground,
+    corps: &[Corps],
+    home: impl Fn(ProvinceId) -> bool,
+) -> Option<Plan> {
+    let lost = |p: ProvinceId| home(p) && ground.open(p) && ground.hostile(p);
+    let plans = (0..ground.pieces.len()).filter_map(|piece| {
+        let near = ground.spread(entries(ground, piece, lost), lost);
+        let near = near.into_iter().take(tuning::HOME_AREA);
+        let mut area: Vec<_> = near.map(|(p, _)| p).collect();
+        if area.is_empty() {
+            return None;
+        }
+        area.sort_unstable();
+        let budget = (tuning::HOME_SHARE, tuning::ENOUGH_RATIO);
+        let force = muster(ground, corps, piece, &area, budget)?;
+        let ahead = ratio(force.power, ground.foes_at(&area));
+        let factories: i64 = area.iter().map(|&p| ground.factory(p)).sum();
+        (ahead >= tuning::HOME_RATIO).then(|| Plan {
+            goal: Goal::Home,
+            corps: force.corps,
+            task: with_border(ground, corps, piece, &area),
+            power: force.power,
+            worth: i64::try_from(area.len()).unwrap_or(i64::MAX) + factories * 10,
+            area,
+        })
+    });
+    best(plans)
+}
+
+/// 가장 값진 것. 같으면 앞의 땅의 것이다(제 땅끼리라 다른 나라와 견주는 것이 아니다).
+fn best(plans: impl Iterator<Item = Plan>) -> Option<Plan> {
+    plans.reduce(|a, b| if b.worth > a.worth { b } else { a })
+}
+
+impl Offensive {
+    /// 계획대로 누른다. `before`는 이어 가는 앞의 공세다: 그 군단은 하던 움직임을 잇고, 이번에 쓰지 않는
+    /// 군단은 국경으로 돌려보낸다.
+    pub(crate) fn launch(
+        plan: Plan,
+        before: Option<Self>,
+        tick: u64,
+        staff: &mut Staff,
+    ) -> Option<Self> {
+        let since = before.as_ref().map_or(tick, |b| b.since);
+        if let Some(before) = before {
+            let kept = |id: ArmyId| plan.corps.contains(&id);
+            before.call_off(staff, |id| !kept(id));
+        }
+        let corps: Vec<_> = plan
+            .corps
+            .iter()
+            .filter_map(|&id| Some((id, organize::assign(staff, id, plan.task.clone())?)))
+            .collect();
+        (!corps.is_empty()).then_some(Self {
+            goal: plan.goal,
+            corps,
+            area: plan.area,
+            since,
+            gained: tick,
+            power: plan.power,
+        })
+    }
+
+    /// 군단의 작전을 거둔다. 군단은 야전군의 전선으로 돌아간다.
+    pub(crate) fn call_off(&self, staff: &mut Staff, which: impl Fn(ArmyId) -> bool) {
+        for &(army, _) in self.corps.iter().filter(|&&(id, _)| which(id)) {
+            organize::press(staff, staff::Order::Cancel { army });
+        }
+    }
+
+    pub(crate) fn uses(&self, id: ArmyId) -> bool {
+        self.corps.iter().any(|&(corps, _)| corps == id)
+    }
+
+    /// 잘되고 있는가. `taken`은 지난번에 따진 뒤에 우리 것이 된 칸인가다.
+    pub(crate) fn course(
+        &mut self,
+        ground: &Ground,
+        staff: &Staff,
+        taken: impl Fn(ProvinceId) -> bool,
+    ) -> Course {
+        let tick = ground.view.tick;
+        if self.area.iter().any(|&p| taken(p)) {
+            self.gained = tick;
+        }
+        // 참모가 작전을 끝냈거나(그 나라의 땅이 없어졌다) 멈췄으면(가둔 땅이 다시 열렸다) 거기까지다.
+        let on = |&(id, order): &(ArmyId, u64)| {
+            organize::army(staff, id).is_some_and(|a| a.running && a.order_ids.contains(&order))
+        };
+        self.corps.retain(on);
+        let left = |&p: &ProvinceId| match self.goal {
+            Goal::Nation(nation) => ground.owner(p) == Some(nation),
+            Goal::Home => ground.hostile(p),
+        };
+        let left = self.area.iter().copied().filter(|p| left(p)).count();
+        let done = (self.area.len() - left) * 1000 >= self.area.len() * tuning::DONE;
+        if self.corps.is_empty() || left == 0 || (done && self.goal != Goal::Home) {
+            return Course::Done;
+        }
+        let ours = ground.troops().filter(|d| !d.retreating).filter(|d| {
+            d.own
+                .as_ref()
+                .and_then(|o| o.army)
+                .is_some_and(|id| self.uses(id))
+        });
+        let now: i64 = ours.map(|d| power(ground.map, d)).sum();
+        let worn = now * 1000 < self.power * tuning::WORN;
+        let outmatched = ratio(now, ground.foes_at(&self.area)) < tuning::OUTMATCHED;
+        if worn || outmatched || tick >= self.gained + tuning::STALL {
+            return Course::Beaten;
+        }
+        Course::Going
+    }
+}
