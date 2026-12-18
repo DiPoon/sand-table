@@ -15,6 +15,9 @@ import {
   towards,
   networkWeights,
   zoneHues,
+  type CityName,
+  overlap,
+  shownCities,
   waterLabelCells,
 } from "./geometry";
 import { BAR_FRAME, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, NUMBER_CELL, NUMBER_GAP } from "./layout";
@@ -261,6 +264,13 @@ interface PlacedCounter {
   route?: ReturnType<typeof movementRoute>;
 }
 
+/** Smallest cell whose name is drawn. From further out only the largest cities have theirs. */
+const NAMED_CELL = 44;
+/** How many of them, on a screen that shows the whole map. */
+const CITIES = 12;
+/** Pixels between two of them, so that they do not crowd in one corner. */
+const CITY_GAP = 16;
+
 const BLINK_MS = 450;
 /** Pixels between the rows of defenders and attackers in one province. */
 const FIGHT_GAP = 12;
@@ -281,6 +291,8 @@ export class Renderer {
   private zones: { provinces: unknown; tick: number; hue: Map<number, number> } | null = null;
   /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
   private waterLabels = new Set<number>();
+  /** Widths of names, by font and text. */
+  private readonly widths = new Map<string, number>();
   /** Counters drawn in the last frame, bottom to top, for hit testing. */
   private boxes: Box[] = [];
 
@@ -294,6 +306,7 @@ export class Renderer {
     this.st = st;
     this.typical = geo.typical || 1;
     this.zones = null;
+    this.widths.clear();
     this.segments.clear();
     for (const b of geo.borders) {
       if (b.q < 0) continue;
@@ -472,7 +485,10 @@ export class Renderer {
 
     const battles = this.drawBattles(store, cam, now);
     this.drawMarkers(store, cam, hl.mode);
-    this.drawLabels(store, cam);
+    const cities = this.namedCities(store, cam);
+    const far = this.typical * cam.scale < NAMED_CELL;
+    if (!far) this.drawCities(cities);
+    this.drawLabels(store, cam, cities.shown);
     this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
@@ -480,6 +496,8 @@ export class Renderer {
       this.drawFacilities(store, cam);
       this.drawWorks(store, cam);
     }
+    // From far the divisions lie in heaps that would bury the cities near a border.
+    if (far) this.drawCities(cities);
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
@@ -1428,87 +1446,103 @@ export class Renderer {
     c.fillText(String(level), x + r + NUMBER_GAP, y);
   }
 
-  /** Capitals, victory points and supply hubs, below the counters. */
+  /** Supply hubs, below the counters. */
   private drawMarkers(store: Store, cam: Camera, mode: MapMode) {
     const c = this.ctx;
     const geo = this.geo!;
-    const st = this.st!;
-    st.provinces.forEach((prov, i) => {
-      const capital = st.capitalOf(i);
-      const view = store.provinces[i];
-      // They decide nothing where the time does.
-      const vp = st.timeLimit ? 0 : prov.vp;
+    const economy = mode === "economy";
+    store.provinces.forEach((view, i) => {
       // The economy map draws the player's own hubs itself, with what they hold.
-      const economy = mode === "economy";
-      const hub = view.hub > 0 && !(economy && view.own);
-      // Capitals and victory points have no part in the economy: its map leaves them out.
-      if (economy ? !hub : !capital && vp <= 0 && !hub) return;
+      if (view.hub <= 0 || (economy && view.own)) return;
       const cell = geo.spacing[i] * cam.scale;
+      if (cell < 24 && !economy) return;
       const s = cam.toScreen(geo.sites[i]);
-      if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site, plus the VP number
-      const r = Math.max(2.5, Math.min(7, cell * 0.06));
-      const half = capital ? Math.max(5, Math.min(12, cell * 0.12)) : r; // of the star or the square
-      const diamond = Math.max(3, Math.min(6, cell * 0.05));
-      const at = hubMarker(cell, economy ? view.factory : 0, view.inBattle, diamond);
-      const hx = s.x + at.x;
-      const y = s.y + at.y;
-      if (economy) {
-        // Nothing but the hub.
-      } else if (capital) {
-        drawStar(c, s.x, y, half);
-      } else if (vp > 0) {
-        c.beginPath();
-        c.rect(s.x - r, y - r, 2 * r, 2 * r);
-        c.fillStyle = "#ffffff";
-        c.fill();
-        c.lineWidth = 1.2;
-        c.strokeStyle = INK;
-        c.stroke();
-      }
-      // The points, of a capital too: it is worth the most. With a halo, like
-      // the names: they must read on fogged enemy land.
-      if (vp > 0 && cell >= 70 && !economy) {
-        const x = s.x + half + 3;
-        c.font = `700 ${Math.max(10, Math.round(r * 1.6))}px system-ui, "Malgun Gothic", sans-serif`;
-        c.textAlign = "left";
-        c.textBaseline = "middle";
-        c.lineJoin = "round";
-        c.lineWidth = 3;
-        c.strokeStyle = "rgba(255, 255, 255, 0.85)";
-        c.strokeText(String(vp), x, y);
-        c.fillStyle = INK;
-        c.fillText(String(vp), x, y);
-      }
-      if (hub && (cell >= 24 || mode === "economy")) {
-        const r = diamond;
-        c.beginPath();
-        c.moveTo(hx, y - r);
-        c.lineTo(hx + r, y);
-        c.lineTo(hx, y + r);
-        c.lineTo(hx - r, y);
-        c.closePath();
-        c.fillStyle = "#2f6f4f";
-        c.fill();
-        c.lineWidth = 1;
-        c.strokeStyle = "#ffffff";
-        c.stroke();
-      }
+      if (this.offScreen(s, cell + 32)) return; // markers reach about a cell from the site
+      const r = Math.max(3, Math.min(6, cell * 0.05));
+      const at = hubMarker(cell, economy ? view.factory : 0, view.inBattle, r);
+      const [x, y] = [s.x + at.x, s.y + at.y];
+      c.beginPath();
+      c.moveTo(x, y - r);
+      c.lineTo(x + r, y);
+      c.lineTo(x, y + r);
+      c.lineTo(x - r, y);
+      c.closePath();
+      c.fillStyle = "#2f6f4f";
+      c.fill();
+      c.lineWidth = 1;
+      c.strokeStyle = "#ffffff";
+      c.stroke();
     });
   }
 
-  private drawLabels(store: Store, cam: Camera) {
+  /** How wide a text is in a font. Names are measured once, not on every frame. */
+  private widthOf(text: string, font: string): number {
+    const key = `${font}|${text}`;
+    let w = this.widths.get(key);
+    if (w === undefined) {
+      this.ctx.font = font;
+      this.widths.set(key, (w = this.ctx.measureText(text).width));
+    }
+    return w;
+  }
+
+  /** The largest cities, and where their names go. They show at every zoom, to read the map by. */
+  private namedCities(store: Store, cam: Camera): { shown: CityName[]; font: string } {
+    const geo = this.geo!;
+    const st = this.st!;
+    const cell = this.typical * cam.scale;
+    const size = Math.round(Math.min(16, Math.max(12, cell / 8)));
+    const font = `700 ${size}px system-ui, "Malgun Gothic", sans-serif`;
+    // The zoom out goes to a quarter of the whole map.
+    const closer = cam.scale / (4 * cam.minScale);
+    const cities = store.provinces.flatMap((view, id): CityName[] => {
+      const name = st.provinces[id].name;
+      if (view.factory <= 0 || !name) return [];
+      const s = cam.toScreen(geo.sites[id]);
+      const off = Math.max(size, geo.spacing[id] * cam.scale * 0.3);
+      const [w, h] = [this.widthOf(name, font) + 8, size + 4];
+      // With the whole map in a corner of the screen, the great cities stand within a name of each
+      // other: they go around each other rather than leave the room to small ones.
+      const others = closer < 0.9 ? [{ x: s.x, y: s.y + off }, { x: s.x + w / 2, y: s.y }, { x: s.x - w / 2, y: s.y }] : [];
+      return [{ id, level: view.factory, x: s.x, y: s.y - off, w, h, others }];
+    });
+    // As many to a screen at every zoom, and fewer on a map smaller than the screen.
+    const most = Math.ceil(CITIES * Math.max(0.5, closer, closer ** 2));
+    return { font, shown: shownCities(cities, most, CITY_GAP * Math.min(1, closer ** 2)) };
+  }
+
+  private drawCities({ shown, font }: { shown: readonly CityName[]; font: string }) {
+    const c = this.ctx;
+    const st = this.st!;
+    c.font = font;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+    c.lineWidth = 3.5;
+    for (const { id, x, y, w } of shown) {
+      if (this.offScreen({ x, y }, w)) continue;
+      c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      c.strokeText(st.provinces[id].name, x, y);
+      c.fillStyle = INK;
+      c.fillText(st.provinces[id].name, x, y);
+    }
+  }
+
+  /** The names of provinces where there is room, around those of the cities. */
+  private drawLabels(store: Store, cam: Camera, cities: readonly CityName[]) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.lineJoin = "round";
+    const named = new Set(cities.map((city) => city.id));
     st.provinces.forEach((prov, i) => {
       const cell = geo.spacing[i] * cam.scale;
       const passable = st.terrains[prov.terrain]?.passable !== false;
       if (!passable && !this.waterLabels.has(i)) return;
       const label = prov.name || (passable ? prov.key : "");
-      if (cell < 44 || !label) return;
+      if (cell < NAMED_CELL || !label) return;
       const s = cam.toScreen(geo.sites[i]);
       if (this.offScreen(s, cell)) return; // a label is at most a cell wide
       const y = s.y - cell * 0.3;
@@ -1516,12 +1550,15 @@ export class Renderer {
       c.font = `600 ${size}px system-ui, "Malgun Gothic", sans-serif`;
       const name = label;
       const w = c.measureText(name).width;
-      if (w > cell * 0.95) return; // too crowded at this zoom
-      c.lineWidth = 3;
-      c.strokeStyle = "rgba(255, 255, 255, 0.75)";
-      c.strokeText(name, s.x, y);
-      c.fillStyle = store.inFog(i) ? "#2a2d33" : INK;
-      c.fillText(name, s.x, y);
+      if (!named.has(i)) {
+        if (w > cell * 0.95) return; // too crowded at this zoom
+        if (cities.some((city) => overlap({ x: s.x, y, w, h: size }, city))) return;
+        c.lineWidth = 3;
+        c.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        c.strokeText(name, s.x, y);
+        c.fillStyle = store.inFog(i) ? "#2a2d33" : INK;
+        c.fillText(name, s.x, y);
+      }
       // Terrain without a pattern is named in small letters instead.
       const t = st.terrains[prov.terrain];
       if (t && !(t.key in TERRAIN_PATTERNS) && cell >= 70) {
@@ -1563,22 +1600,4 @@ function drawSwords(c: CanvasRenderingContext2D, x: number, y: number, r: number
     c.lineTo(gx + r * 0.3, gy + sgn * r * 0.3);
     c.stroke();
   }
-}
-
-function drawStar(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
-  c.beginPath();
-  for (let k = 0; k < 10; k++) {
-    const rr = k % 2 === 0 ? r : r * 0.45;
-    const a = -Math.PI / 2 + (k * Math.PI) / 5;
-    const px = x + Math.cos(a) * rr;
-    const py = y + Math.sin(a) * rr;
-    if (k === 0) c.moveTo(px, py);
-    else c.lineTo(px, py);
-  }
-  c.closePath();
-  c.fillStyle = "#f2c230";
-  c.fill();
-  c.lineWidth = 1.2;
-  c.strokeStyle = INK;
-  c.stroke();
 }

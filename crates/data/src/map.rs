@@ -103,15 +103,6 @@ fn provinces(
                 f.id
             )));
         }
-        let mut p = Problems::default();
-        p.range("vp", i64::from(f.vp), 0, 1_000_000);
-        p.finish(format_args!("province {:?}", f.id))?;
-        if f.vp > 0 && !passable {
-            return Err(LoadError::invalid(format!(
-                "province {:?}: victory points need a passable province",
-                f.id
-            )));
-        }
 
         let index = keys.get(&f.id).expect("Keys는 이 목록에서 만들었다");
         provinces[index] = Some(Province {
@@ -123,7 +114,6 @@ fn provinces(
             hub,
             factory,
             coast: f.coast,
-            victory_points: f.vp,
             edges: Vec::new(),
         });
     }

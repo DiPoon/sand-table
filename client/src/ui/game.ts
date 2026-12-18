@@ -1,6 +1,6 @@
 // The game screen: map canvas plus the DOM around it, wired to one session.
 
-import { checkTask, designate, persistent } from "../area";
+import { checkTask, designate, nationNames, persistent } from "../area";
 import {
   ClaimantKind,
   CommandStatus,
@@ -10,16 +10,16 @@ import {
   type Error as ServerError,
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
-import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
+import { fallText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
-import { type ArmyCommand, blocked, independent, MAX_WAYPOINTS, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
-import { StaffThread } from "../staff-link";
+import { type ArmyCommand, blocked, independent, type Move, orderCommand, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { type Army, type Change, type Mission, type StaticInfo, type Status, Store, type Task } from "../store";
-import { S } from "../strings";
+import { missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
@@ -29,15 +29,15 @@ import { ResultCard } from "./result";
 import { Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { bundle, type Happening, Watch } from "../notices";
+import { bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
   fatal(e: ServerError): void;
-  /** The player left on purpose. */
-  leave(): void;
+  /** The player left on purpose. The promise is kept when the connection is being closed: the server frees the faction next. */
+  leave(closed: Promise<void>): void;
 }
 
 /** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
@@ -57,10 +57,13 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
 
 /**
  * A drawing that keeps the page longer than this, painting included, is followed by as long a rest
- * while the match runs. Shorter ones follow one another at once: with drawings of 20 ms in a row,
- * as when the map is dragged, the answers of the staff still come within a tick of 50 ms.
+ * while the match runs. The army does not wait for the page (the staff and the connection are in a
+ * thread of their own), but the page has more to do than draw: every tick brings a view to put in
+ * the store and the panels, and the player clicks. Without the rest a slow map leaves no room for
+ * either, and a click shows only after the next drawing. Shorter drawings follow one another at
+ * once, as when the map is dragged: a click waits for one of them at the most.
  */
-const REST_FROM_MS = 25;
+const REST_FROM_MS = 50;
 
 export class Game {
   readonly store = new Store();
@@ -126,7 +129,8 @@ export class Game {
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
   private control: number[] = [];
-  private alerts = new Map<number, { failed: boolean; lost: boolean }>();
+  private factories: number[] = [];
+  private alerts = new Map<number, { failed: boolean; lost: boolean; ended: bigint }>();
   private readonly legend: HTMLElement;
   private readonly works: WorksPanel;
   /** The building tool in hand, on the economy map. */
@@ -145,8 +149,8 @@ export class Game {
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
-   * as long again, so that the answers of the staff and the player's clicks get through before the
-   * next (`REST_FROM_MS`).
+   * as long again, so that the views that came meanwhile and the player's clicks get through before
+   * the next (`REST_FROM_MS`).
    */
   private calm = 0;
   /** The wait for `calm`, before the frame is asked for. */
@@ -159,6 +163,7 @@ export class Game {
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
   private again = false;
+  private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
@@ -169,9 +174,9 @@ export class Game {
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       leave: () => {
-        this.session.stop();
+        const closed = this.session.stop();
         clearSession(sessionStorage);
-        exits.leave();
+        exits.leave(closed);
       },
     });
     const wrap = el("div", "mapwrap", this.root);
@@ -250,7 +255,7 @@ export class Game {
     this.session = new Session(
       this.store,
       join,
-      { url: defaultURL(), storage: sessionStorage, staff: new StaffThread(), memory },
+      { url: defaultURL(), storage: sessionStorage, memory },
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
@@ -259,14 +264,13 @@ export class Game {
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
         },
+        behind: () => this.toasts.show(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
         fatal: (e) => exits.fatal(e),
       },
     );
     // A reload goes on from the plan as it was at the very end.
-    const leaving = () => memory.flush();
-    addEventListener("pagehide", leaving);
-    this.cleanup.push(() => removeEventListener("pagehide", leaving));
+    this.cleanup.push(memory.writeOnLeaving(window, document));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
     this.painted.port1.onmessage = () => this.freed();
     this.cleanup.push(() => this.painted.port1.close());
@@ -319,6 +323,7 @@ export class Game {
       }
       this.tell(this.watch.observe(this.store));
       this.control = this.store.provinces.map((p) => p.controller);
+      this.factories = this.store.provinces.map((p) => p.factory);
     }
     if (c === "plan") this.tellRecalled(this.recalled.splice(0));
     if (c === "snapshot" || c === "delta" || c === "plan") {
@@ -362,7 +367,8 @@ export class Game {
     if (!told || told === status.defeats || status.phase !== MatchPhase.RUNNING) return;
     for (const d of status.defeats) {
       if (d.factionId === factionId || told.some((t) => t.factionId === d.factionId)) continue;
-      this.toasts.show(S.end.fell(st?.faction(d.factionId)?.name ?? "?", S.end.defeat[d.cause]), "info", 7000);
+      const name = (id: number) => st?.faction(id)?.name || st?.faction(id)?.key || "?";
+      this.toasts.show(fallText(d, factionId, name), "info", 10_000);
     }
   }
 
@@ -660,7 +666,14 @@ export class Game {
       const failed = army.wait === Wait.FAILED;
       if (failed && !previous?.failed) this.toasts.show(S.breach(army.name), "error", 8000);
       if (army.sweepLost && !previous?.lost) this.toasts.show(S.sweepLost(army.name), "error", 8000);
-      this.alerts.set(army.id, { failed, lost: army.sweepLost });
+      // Each operation that ends on its own is told once, by its order ID.
+      const ended = army.ending === Ending.UNSPECIFIED ? 0n : army.endedOrder;
+      if (ended && ended !== previous?.ended) {
+        if (army.ending === Ending.FRONT) this.toasts.show(S.frontEnded(army.name), "info", 8000);
+        else if (army.ending === Ending.DESTROY) this.toasts.show(S.destroyEnded(army.name), "info", 8000);
+        else this.toasts.show(S.targetUnknown(army.name, army.queue.length > 0), "error", 10000);
+      }
+      this.alerts.set(army.id, { failed, lost: army.sweepLost, ended });
     }
   }
 
@@ -924,7 +937,7 @@ export class Game {
     const index = this.editingIndex(army);
     const stale = this.editing === undefined ? army.lastOrderId === 0xffff_ffff_ffff_ffffn : index < 0;
     if (stale) return { mission: null, fault: S.reject[RejectReason.STALE_ORDER] };
-    const mission = designate(st, this.control, this.store.factionId, task);
+    const mission = designate(st, this.control, this.factories, this.store.factionId, task);
     const reason = checkTask(st, army.queue, task, mission, index);
     if (reason === RejectReason.PERSISTENT) {
       const conflict = index < 0 ? army.queue.at(-1) : mission;
@@ -1031,7 +1044,7 @@ export class Game {
           const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
             : S.cells(mission.targets.length);
-          text = S.preview(S.mission[mission.kind], detail);
+          text = S.preview(missionName(mission.kind, nationNames(this.store.static!, mission)), detail);
         }
       }
     }
@@ -1230,9 +1243,7 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = queued && r.reason === RejectReason.PLAN_FULL ? S.stopsFull(MAX_WAYPOINTS)
-      : r.reason === RejectReason.UNSPECIFIED && this.session.staffDown ? S.staffDownOrder // the order the staff stopped on
-      : (S.reject[r.reason] ?? S.reject[0]);
+    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown });
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;
@@ -1379,9 +1390,18 @@ export class Game {
     return { x: b.x + b.w / 2 + r.left, y: b.y + b.h / 2 + r.top };
   }
 
-  /** Whether the last change is on screen: no frame is waiting to be drawn, for tests. */
+  /**
+   * Whether the last change is on screen: no frame is waiting to be drawn, for tests. While a match
+   * runs on a map that takes longer than a tick to draw, a newer view is always waiting: then wait
+   * for {@link drawings} instead.
+   */
   get drawn(): boolean {
     return this.frame === 0 && this.resting === null && !this.again;
+  }
+
+  /** How many drawings are over, for tests. */
+  get drawings(): number {
+    return this.finished;
   }
 
   /** Draws the last state in the next frame, or after the rest a slow drawing asks for. */
@@ -1410,7 +1430,8 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
-    // While paused no view comes, and there is nothing for the staff to answer.
+    this.finished++;
+    // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
     this.calm = busy > REST_FROM_MS && running ? end + busy : 0;
     this.drawnAt = 0;

@@ -663,6 +663,10 @@ async fn refusals_before_joining() {
     let cases = [
         (hello(4, "m"), pb::ErrorCode::UnsupportedVersion),
         (hello(5, "m"), pb::ErrorCode::UnsupportedVersion),
+        (
+            hello(proto::PROTOCOL_VERSION - 1, "m"),
+            pb::ErrorCode::UnsupportedVersion,
+        ),
         (hello(99, "m"), pb::ErrorCode::UnsupportedVersion),
         (
             hello(proto::PROTOCOL_VERSION, "nope"),
@@ -752,14 +756,17 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
             status.defeats,
             [pb::Defeat {
                 faction_id: 2,
-                cause
+                cause,
+                heir: 0,
+                left: 7,
             }]
         );
         let result = status.result.unwrap();
         assert_eq!(result.winner, 1);
         let ids: Vec<_> = result.factions.iter().map(|f| f.faction_id).collect();
         assert_eq!(ids, [1, 2]);
-        assert!(result.factions.iter().all(|f| f.gathered > 0));
+        let gathers: Vec<_> = result.factions.iter().map(|f| f.gathered > 0).collect();
+        assert_eq!(gathers, [true, false], "진 진영에는 땅이 없다");
     }
 
     a.send(client_message(Msg::Rematch(pb::Rematch {}))).await;

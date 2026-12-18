@@ -26,7 +26,7 @@ import type {
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
-import { type ArmyPlan, type DivisionPlan, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { type ArmyPlan, type DivisionPlan, Ending, type MissionKind, type StaffPlan, Stance, type TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -61,7 +61,6 @@ export interface Province {
   terrain: number;
   x: number;
   y: number;
-  vp: number; // victory points
   coast: boolean; // land touching the sea or the edge of the map
   polygon: number[]; // indices into geometry.vertices, without a repeated closing vertex
 }
@@ -99,7 +98,6 @@ export interface Faction {
   id: number; // index + 1; 0 means none
   key: string;
   name: string;
-  capital: number; // province ID, -1 = none
 }
 
 /** Sits at the head of an army. Ratios are permille. */
@@ -135,7 +133,6 @@ export class StaticInfo {
   /** Neighbours of each province, in ID order. */
   readonly neighbours: number[][];
   private readonly edgeIndex = new Map<number, Edge>();
-  private readonly capitals: (Faction | undefined)[] = []; // by province
 
   constructor(s: StaticData) {
     this.maxQueued = s.maxQueued;
@@ -170,7 +167,6 @@ export class StaticInfo {
       terrain: p.terrain,
       x: p.x,
       y: p.y,
-      vp: p.vp,
       coast: p.coast,
       polygon: [...p.polygon],
     }));
@@ -181,8 +177,7 @@ export class StaticInfo {
       };
     }
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river }));
-    // The wire carries the capital as province ID + 1, so that a missing field means none.
-    this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name, capital: f.capital - 1 }));
+    this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name }));
     this.economy = {
       factoryOutput: (s.economy?.factoryOutput ?? []).map(products),
       hubStorage: (s.economy?.hubStorage ?? []).map(products),
@@ -209,19 +204,11 @@ export class StaticInfo {
       this.neighbours[e.b]?.push(e.a);
     }
     for (const list of this.neighbours) list.sort((a, b) => a - b);
-    for (const f of this.factions) {
-      if (f.capital >= 0) this.capitals[f.capital] = f;
-    }
   }
 
   /** The edge between two adjacent provinces, either way round. */
   edge(a: number, b: number): Edge | undefined {
     return this.edgeIndex.get(edgeKey(a, b, this.provinces.length));
-  }
-
-  /** The faction whose capital this province is, if any. Called for every province on every frame. */
-  capitalOf(province: number): Faction | undefined {
-    return this.capitals[province];
   }
 
   /** Distance in km between two adjacent provinces, or undefined if they are not adjacent. */
@@ -344,6 +331,7 @@ export interface Mission {
   targets: number[];
   territory: number[]; // friendly territory covered by a sweep
   borders: { friendly: number; hostile: number }[];
+  nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land
 }
 
 export interface Sector {
@@ -369,6 +357,9 @@ export interface Army {
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
+  /** The order that ended on its own last, and why; 0n and unspecified when none. */
+  endedOrder: bigint;
+  ending: Ending;
 }
 
 /** The player's input. Front and destroy have one seed, occupation a set of cells. */
@@ -382,6 +373,15 @@ export interface Player {
   name: string;
 }
 
+export interface Defeat {
+  factionId: number;
+  cause: DefeatCause;
+  /** The faction that took over the land it had left; 0 = no one did. */
+  heir: number;
+  /** How many provinces that was. */
+  left: number;
+}
+
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
@@ -390,7 +390,7 @@ export interface Status {
   hostFaction: number; // 0 = nobody connected
   players: Player[];
   /** Factions out of the match. */
-  defeats: { factionId: number; cause: DefeatCause }[];
+  defeats: Defeat[];
   /** Only once the match has ended. */
   result?: MatchResult;
 }
@@ -520,6 +520,8 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   pins: [],
   sectors: [],
   sweepLost: false,
+  endedOrder: 0n,
+  ending: Ending.UNSPECIFIED,
   orderIds: [],
   lastOrderId: 0n,
   queue: [],
@@ -541,6 +543,8 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    endedOrder: a.endedOrder,
+    ending: a.ending,
     orderIds: [...a.orderIds],
     lastOrderId: a.lastOrderId,
     queue: a.queue.map((m) => ({
@@ -548,6 +552,7 @@ function armyFrom(a: ArmyPlan, commander: number): Army {
       targets: [...m.targets],
       territory: [...m.territory],
       borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
+      nations: [...m.nations],
     })),
     running: a.running,
     wait: a.wait,
@@ -562,7 +567,7 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
-    defeats: s.defeats.map(({ factionId, cause }) => ({ factionId, cause })),
+    defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,
       factions: s.result.factions.map((f) => ({ factionId: f.factionId, gathered: products(f.gathered), lost: f.lost })),

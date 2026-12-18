@@ -8,6 +8,7 @@
 use core::fmt;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
+use crate::verdict::Defeat;
 use crate::works::{Claimant, Job, MAX_WORKS};
 use crate::world::{BuildRules, EconomyRules, World};
 use crate::{Army, Division, FactionState, State};
@@ -211,12 +212,25 @@ impl State {
                 lost: _, // 어떤 수든 된다
                 defeat,
             } = book;
-            // 진 진영에는 사단도 일도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
             let faction = FactionId::from_index(index);
+            if let Some(Defeat {
+                cause: _,
+                heir,
+                left,
+            }) = *defeat
+            {
+                let fits =
+                    heir.is_none_or(|h| known_faction(h.index()) && h != faction && left > 0);
+                if !fits {
+                    return fail("defeat");
+                }
+            }
+            // 진 진영에는 사단도 일도 땅도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
             if defeat.is_some()
                 && (!works.is_empty()
                     || !order.is_empty()
-                    || self.divisions.iter().any(|d| d.faction == faction))
+                    || self.divisions.iter().any(|d| d.faction == faction)
+                    || self.provinces.iter().any(|p| p.controller == Some(faction)))
             {
                 return fail("defeated faction");
             }

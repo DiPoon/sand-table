@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{FactionId, Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
+use sim::{Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
 
 /// 판이 도는 동안 바뀌지 않는 공개 정보 가운데 참모가 쓰는 것.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,8 +14,8 @@ pub struct Map {
     pub data_hash: Hash,
     /// 프로빈스. 번호가 곧 칸 번호다.
     pub provinces: Vec<Place>,
-    /// 진영마다의 수도. 진영 번호 − 1이 칸 번호다.
-    pub capitals: Vec<Option<ProvinceId>>,
+    /// 진영의 수.
+    pub factions: usize,
     /// 유닛 타입. 번호가 곧 칸 번호다.
     pub unit_types: Vec<UnitType>,
     /// 규칙의 상수.
@@ -87,7 +87,7 @@ impl Map {
         Self {
             data_hash: world.data_hash(),
             provinces: (0..world.provinces.len()).map(place).collect(),
-            capitals: world.factions.iter().map(|f| f.capital).collect(),
+            factions: world.factions.len(),
             unit_types: world
                 .unit_types
                 .iter()
@@ -122,9 +122,5 @@ impl Map {
 
     pub(crate) fn unit_type(&self, id: UnitTypeId) -> UnitType {
         self.unit_types[id.index()]
-    }
-
-    pub(crate) fn capital(&self, faction: FactionId) -> Option<ProvinceId> {
-        self.capitals[faction.index()]
     }
 }

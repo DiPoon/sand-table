@@ -245,7 +245,7 @@ pub struct FactionState {
     pub order: Vec<Claimant>,
     /// 싸우다 소멸한 사단의 수. 결과 화면에 쓴다.
     pub lost: u32,
-    /// 졌으면 그 까닭. 진 진영은 명령하지 못하고 사단도 없다(rules.md §10).
+    /// 졌으면 그 까닭과 남은 땅이 간 곳. 진 진영은 명령하지 못하고 사단도 땅도 없다(rules.md §10).
     pub defeat: Option<Defeat>,
 }
 

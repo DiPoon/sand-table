@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 10이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 11이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -49,7 +49,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `scores[]` | `Welcome` 직후 1회. `faction`은 늘 있다. `scores`는 진영마다의 지금 실제 집결량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영과 까닭이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result` | 단계·일시정지·배속·호스트·참가자·진 진영이 바뀔 때 전원에게. `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
@@ -79,6 +79,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 ### 항복
 
 `Surrender{}`는 적용된 틱에 자기 진영을 판에서 뺀다([rules.md §10](rules.md#10-승패)). 다른 명령처럼 로그에 남고, 일시정지 중이면 재개한 뒤의 첫 틱에 적용된다. 한 번 더 묻는 것은 화면이 한다.
+
+생산 시설을 거의 다 잃어 항복하는 것은 명령이 아니라 규칙이라 로그에 남지 않는다. `defeats`의 `cause`로 가린다: 명령은 `SURRENDERED`, 규칙은 `OVERRUN`이다.
 
 ### 군단
 

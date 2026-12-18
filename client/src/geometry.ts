@@ -322,6 +322,44 @@ export function shownCounters(count: number, fit: number): number {
   return Math.max(1, fit - 1);
 }
 
+/** The name of a city on the screen: its middle and size in pixels, and the level of its factory. */
+export interface CityName {
+  id: number;
+  level: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Other middles it can have, where the first is taken. */
+  others?: readonly Point[];
+}
+
+/**
+ * The names of cities that show, the largest factories first: a name is left
+ * out where it would come within `gap` pixels of one of a larger city, and no
+ * more than `most` are kept, so that they spread over the map. Given the cities
+ * of the whole map, the answer depends on the zoom alone, so that names do not
+ * come and go while the map is dragged. A city whose place is taken tries its
+ * others before a smaller one gets its turn.
+ */
+export function shownCities(cities: readonly CityName[], most: number, gap = 0): CityName[] {
+  const shown: CityName[] = [];
+  for (const city of [...cities].sort((a, b) => b.level - a.level || a.id - b.id)) {
+    if (shown.length >= most) break;
+    const free = [city, ...(city.others ?? [])].find(({ x, y }) => {
+      const around = { x, y, w: city.w + 2 * gap, h: city.h + 2 * gap };
+      return !shown.some((other) => overlap(around, other));
+    });
+    if (free) shown.push({ ...city, x: free.x, y: free.y });
+  }
+  return shown;
+}
+
+/** Whether two boxes, given by their middles and sizes, share any of the screen. */
+export function overlap(a: Pick<CityName, "x" | "y" | "w" | "h">, b: Pick<CityName, "x" | "y" | "w" | "h">): boolean {
+  return Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+}
+
 /**
  * The cells that carry the label of a named body of water: one per body, the
  * cell nearest the middle of its cells. A body is a run of water cells with
@@ -441,7 +479,7 @@ export class Camera {
    * Shows the whole rectangle centred in a viewport, and sets the zoom limits
    * around that. Zooming in goes to 12 times the whole view, and on a large
    * map further, until a typical cell (`typical` apart) is maxCellPx across:
-   * names, VP numbers and railway sleepers show only on cells that big.
+   * names and railway sleepers show only on cells that big.
    */
   fit(r: Rect, width: number, height: number, padding = 16, typical = 0) {
     const w = Math.max(1, r.x1 - r.x0);

@@ -2715,14 +2715,14 @@ provinces:
   - {id: p0024, name: "Kosouseld", terrain: hills, pos: [962, 663], polygon: [89, 27, 19, 18, 39, 44]}
   - {id: p0025, name: "Acebram", terrain: plains, pos: [1057, 688], polygon: [29, 90, 91, 92, 53, 30]}
   - {id: p0026, name: "Luvomford", terrain: plains, pos: [1048, 891], polygon: [24, 93, 94, 95, 52, 25]}
-  - {id: p0027, name: "Driarkveand", terrain: urban, pos: [891, 808], polygon: [96, 97, 87, 75, 74, 98], vp: 6, factory: 2}
-  - {id: p0028, name: "Ireismere", terrain: urban, pos: [1214, 771], polygon: [99, 100, 86, 71, 70, 101], vp: 6, factory: 2}
+  - {id: p0027, name: "Driarkveand", terrain: urban, pos: [891, 808], polygon: [96, 97, 87, 75, 74, 98], factory: 2}
+  - {id: p0028, name: "Ireismere", terrain: urban, pos: [1214, 771], polygon: [99, 100, 86, 71, 70, 101], factory: 2}
   - {id: p0029, name: "Cometrol", terrain: hills, pos: [900, 568], polygon: [102, 42, 41, 103, 104]}
   - {id: p0030, name: "Tredreioul", terrain: hills, pos: [1205, 1011], polygon: [105, 106, 107, 48, 47]}
   - {id: p0031, name: "Penostbriast", terrain: hills, pos: [862, 587], polygon: [55, 85, 84, 108, 103, 41, 40]}
   - {id: p0032, name: "Thopeim", terrain: hills, pos: [1243, 992], polygon: [79, 109, 105, 47, 46, 57, 80]}
-  - {id: p0033, name: "Kedreist", terrain: urban, pos: [1266, 925], polygon: [56, 66, 65, 110, 111, 76, 80, 57], vp: 5, hub: 2, factory: 4}
-  - {id: p0034, name: "Gofosias", terrain: urban, pos: [839, 654], polygon: [54, 61, 60, 112, 113, 81, 85, 55], vp: 5, hub: 2, factory: 4}
+  - {id: p0033, name: "Kedreist", terrain: urban, pos: [1266, 925], polygon: [56, 66, 65, 110, 111, 76, 80, 57], hub: 2, factory: 4}
+  - {id: p0034, name: "Gofosias", terrain: urban, pos: [839, 654], polygon: [54, 61, 60, 112, 113, 81, 85, 55], hub: 2, factory: 4}
   - {id: p0035, name: "Kritirci", terrain: plains, pos: [1091, 661], polygon: [114, 91, 90, 115, 116, 117]}
   - {id: p0036, name: "Tourkwio", terrain: plains, pos: [1014, 918], polygon: [118, 119, 120, 121, 94, 93]}
   - {id: p0037, name: "Esaeria", terrain: plains, pos: [987, 860], polygon: [121, 122, 73, 72, 95, 94]}
@@ -2759,8 +2759,8 @@ provinces:
   - {id: p0068, name: "Valdoul", terrain: forest, pos: [1080, 750], polygon: [68, 6, 0, 5, 53, 92]}
   - {id: p0069, name: "Bomound", terrain: plains, pos: [1146, 960], polygon: [49, 184, 168, 88, 50]}
   - {id: p0070, name: "Gustia", terrain: plains, pos: [959, 619], polygon: [43, 180, 171, 89, 44]}
-  - {id: p0071, name: "Giathumleld", terrain: hills, pos: [867, 472], polygon: [212, 213, 214, 139, 138, 215], vp: 2, hub: 1, factory: 1}
-  - {id: p0072, name: "Kroweis", terrain: hills, pos: [1238, 1107], polygon: [216, 217, 218, 142, 141, 219], vp: 2, hub: 1, factory: 1}
+  - {id: p0071, name: "Giathumleld", terrain: hills, pos: [867, 472], polygon: [212, 213, 214, 139, 138, 215], hub: 1, factory: 1}
+  - {id: p0072, name: "Kroweis", terrain: hills, pos: [1238, 1107], polygon: [216, 217, 218, 142, 141, 219], hub: 1, factory: 1}
   - {id: p0073, name: "Hatouldkros", terrain: mountain, pos: [711, 619], polygon: [220, 129, 128, 152, 155, 204]}
   - {id: p0074, name: "Navokamar", terrain: mountain, pos: [1394, 960], polygon: [221, 134, 133, 156, 159, 209]}
   - {id: p0075, name: "Vouthaoul", terrain: hills, pos: [1178, 1048], polygon: [222, 223, 199, 198, 107, 106]}
@@ -2779,8 +2779,8 @@ provinces:
   - {id: p0088, name: "Fueimere", terrain: mountain, pos: [1174, 1117], polygon: [217, 252, 253, 254, 255, 223, 222, 218]}
   - {id: p0089, name: "Cesthaerk", terrain: plains, pos: [1230, 810], polygon: [100, 256, 63, 67, 86]}
   - {id: p0090, name: "Boulold", terrain: plains, pos: [875, 769], polygon: [97, 257, 58, 62, 87]}
-  - {id: p0091, name: "Heizei", terrain: urban, pos: [1153, 642], polygon: [237, 258, 240, 175, 145, 117, 116], vp: 3, hub: 2, factory: 3}
-  - {id: p0092, name: "Eithedem", terrain: urban, pos: [952, 937], polygon: [234, 259, 247, 172, 144, 120, 119], vp: 3, hub: 2, factory: 3}
+  - {id: p0091, name: "Heizei", terrain: urban, pos: [1153, 642], polygon: [237, 258, 240, 175, 145, 117, 116], hub: 2, factory: 3}
+  - {id: p0092, name: "Eithedem", terrain: urban, pos: [952, 937], polygon: [234, 259, 247, 172, 144, 120, 119], hub: 2, factory: 3}
   - {id: p0093, name: "Brathath", terrain: mountain, pos: [880, 521], polygon: [103, 108, 139, 214, 224, 104]}
   - {id: p0094, name: "Zisoudou", terrain: mountain, pos: [1225, 1058], polygon: [218, 222, 106, 105, 109, 142]}
   - {id: p0095, name: "Tholdkran", terrain: forest, pos: [1062, 1019], polygon: [260, 261, 262, 183, 182, 197]}
@@ -2801,8 +2801,8 @@ provinces:
   - {id: p0110, name: "Muldliastbro", terrain: forest, pos: [1140, 583], polygon: [258, 237, 236, 292, 293, 279]}
   - {id: p0111, name: "Reteirk", terrain: forest, pos: [1007, 1057], polygon: [294, 295, 261, 260, 296, 297], hub: 1}
   - {id: p0112, name: "Viabakiark", terrain: forest, pos: [1098, 522], polygon: [298, 299, 264, 263, 300, 301], hub: 1}
-  - {id: p0113, name: "Tinfamwe", terrain: plains, pos: [1007, 748], polygon: [3, 21, 20, 31, 4], vp: 2, factory: 1}
-  - {id: p0114, name: "Grastzapaest", terrain: plains, pos: [1098, 831], polygon: [12, 26, 8, 7, 13], vp: 2, factory: 1}
+  - {id: p0113, name: "Tinfamwe", terrain: plains, pos: [1007, 748], polygon: [3, 21, 20, 31, 4], factory: 1}
+  - {id: p0114, name: "Grastzapaest", terrain: plains, pos: [1098, 831], polygon: [12, 26, 8, 7, 13], factory: 1}
   - {id: p0115, name: "Eizeinford", terrain: hills, pos: [760, 776], polygon: [302, 303, 286, 287, 304, 305]}
   - {id: p0116, name: "Emanrael", terrain: hills, pos: [1345, 803], polygon: [306, 307, 289, 288, 308, 309]}
   - {id: p0117, name: "Drureford", terrain: mountain, pos: [622, 598], polygon: [202, 310, 311, 312, 226, 203]}
@@ -2811,8 +2811,8 @@ provinces:
   - {id: p0120, name: "Stevo", terrain: plains, pos: [858, 890], polygon: [318, 319, 270, 174, 173, 246]}
   - {id: p0121, name: "Kiaael", terrain: mountain, pos: [638, 694], polygon: [320, 321, 322, 323, 201, 200, 269, 324]}
   - {id: p0122, name: "Taeofei", terrain: mountain, pos: [1467, 885], polygon: [325, 326, 327, 328, 206, 205, 267, 329]}
-  - {id: p0123, name: "Drustou", terrain: plains, pos: [947, 570], polygon: [43, 42, 102, 193, 181, 180], vp: 1}
-  - {id: p0124, name: "Druvathbrou", terrain: plains, pos: [1158, 1009], polygon: [49, 48, 107, 198, 185, 184], vp: 1}
+  - {id: p0123, name: "Drustou", terrain: plains, pos: [947, 570], polygon: [43, 42, 102, 193, 181, 180]}
+  - {id: p0124, name: "Druvathbrou", terrain: plains, pos: [1158, 1009], polygon: [49, 48, 107, 198, 185, 184]}
   - {id: p0125, name: "Rencordal", terrain: hills, pos: [1285, 815], polygon: [309, 308, 188, 64, 63, 256, 330]}
   - {id: p0126, name: "Meirdrouhias", terrain: hills, pos: [820, 764], polygon: [331, 305, 304, 186, 59, 58, 257]}
   - {id: p0127, name: "Niakrial", terrain: plains, pos: [859, 943], polygon: [318, 246, 245, 332, 333]}
@@ -2871,18 +2871,18 @@ provinces:
   - {id: p0180, name: "Veoumvale", terrain: hills, pos: [673, 539], polygon: [385, 284, 283, 228, 227]}
   - {id: p0181, name: "Thianond", terrain: mountain, pos: [1275, 552], polygon: [444, 407, 409, 415, 422, 427]}
   - {id: p0182, name: "Cusotrind", terrain: mountain, pos: [830, 1027], polygon: [445, 404, 406, 414, 433, 432]}
-  - {id: p0183, name: "Bravethhiark", terrain: plains, pos: [1044, 607], polygon: [170, 169, 179, 265, 235, 210], vp: 1, hub: 1}
-  - {id: p0184, name: "Keifokrest", terrain: plains, pos: [1061, 972], polygon: [183, 262, 232, 211, 167, 166], vp: 1, hub: 1}
+  - {id: p0183, name: "Bravethhiark", terrain: plains, pos: [1044, 607], polygon: [170, 169, 179, 265, 235, 210], hub: 1}
+  - {id: p0184, name: "Keifokrest", terrain: plains, pos: [1061, 972], polygon: [183, 262, 232, 211, 167, 166], hub: 1}
   - {id: p0185, name: "Thegouner", terrain: plains, pos: [718, 468], polygon: [446, 447, 336, 161, 160, 285, 448]}
   - {id: p0186, name: "Hothzeil", terrain: plains, pos: [1387, 1111], polygon: [449, 450, 339, 164, 163, 281, 451]}
   - {id: p0187, name: "Temomvale", terrain: mountain, pos: [1565, 834], polygon: [452, 453, 393, 392, 419, 454]}
   - {id: p0188, name: "Paelniar", terrain: mountain, pos: [540, 745], polygon: [455, 456, 457, 389, 388, 417]}
   - {id: p0189, name: "Wostkozaend", terrain: plains, pos: [741, 368], polygon: [458, 459, 435, 434, 460, 461]}
   - {id: p0190, name: "Beifumae", terrain: plains, pos: [1364, 1211], polygon: [462, 463, 439, 438, 464, 465]}
-  - {id: p0191, name: "Waststibend", terrain: plains, pos: [1103, 1149], polygon: [466, 467, 468, 469, 254, 253], vp: 2, hub: 1}
-  - {id: p0192, name: "Moneeld", terrain: plains, pos: [1002, 430], polygon: [470, 471, 472, 473, 250, 249], vp: 2, hub: 1}
-  - {id: p0193, name: "Feelton", terrain: urban, pos: [1314, 578], polygon: [474, 408, 407, 444, 475, 476], vp: 3, hub: 2, factory: 2}
-  - {id: p0194, name: "Ugraelholm", terrain: urban, pos: [791, 1001], polygon: [445, 477, 478, 479, 405, 404], vp: 3, hub: 2, factory: 2}
+  - {id: p0191, name: "Waststibend", terrain: plains, pos: [1103, 1149], polygon: [466, 467, 468, 469, 254, 253], hub: 1}
+  - {id: p0192, name: "Moneeld", terrain: plains, pos: [1002, 430], polygon: [470, 471, 472, 473, 250, 249], hub: 1}
+  - {id: p0193, name: "Feelton", terrain: urban, pos: [1314, 578], polygon: [474, 408, 407, 444, 475, 476], hub: 2, factory: 2}
+  - {id: p0194, name: "Ugraelholm", terrain: urban, pos: [791, 1001], polygon: [445, 477, 478, 479, 405, 404], hub: 2, factory: 2}
   - {id: p0195, name: "Diastgal", terrain: mountain, pos: [1486, 804], polygon: [326, 325, 349, 480, 481, 418]}
   - {id: p0196, name: "Beifamdri", terrain: mountain, pos: [619, 775], polygon: [352, 482, 483, 416, 321, 320]}
   - {id: p0197, name: "Bakaldkel", terrain: mountain, pos: [1351, 558], polygon: [484, 485, 476, 475, 486]}
@@ -2897,8 +2897,8 @@ provinces:
   - {id: p0206, name: "Sodrucian", terrain: mountain, pos: [569, 806], polygon: [507, 508, 509, 455, 417, 416, 483]}
   - {id: p0207, name: "Growiand", terrain: hills, pos: [1311, 504], polygon: [510, 486, 475, 444, 427, 426, 511]}
   - {id: p0208, name: "Aeraestbu", terrain: hills, pos: [794, 1075], polygon: [512, 513, 489, 477, 445, 432, 431]}
-  - {id: p0209, name: "Trobrost", terrain: hills, pos: [1377, 726], polygon: [494, 365, 364, 397, 396], vp: 2, factory: 1}
-  - {id: p0210, name: "Roveldthiald", terrain: hills, pos: [728, 853], polygon: [492, 368, 367, 395, 394], vp: 2, factory: 1}
+  - {id: p0209, name: "Trobrost", terrain: hills, pos: [1377, 726], polygon: [494, 365, 364, 397, 396], factory: 1}
+  - {id: p0210, name: "Roveldthiald", terrain: hills, pos: [728, 853], polygon: [492, 368, 367, 395, 394], factory: 1}
   - {id: p0211, name: "Aentroutha", terrain: hills, pos: [1363, 519], polygon: [484, 486, 510, 514, 515]}
   - {id: p0212, name: "Eiol", terrain: hills, pos: [742, 1060], polygon: [513, 516, 517, 487, 489]}
   - {id: p0213, name: "Leistpeirk", terrain: hills, pos: [1585, 990], polygon: [518, 519, 520, 420, 413, 412, 521]}
@@ -2919,8 +2919,8 @@ provinces:
   - {id: p0228, name: "Thosaelto", terrain: plains, pos: [1461, 1142], polygon: [564, 565, 503, 502, 566, 567]}
   - {id: p0229, name: "Gedastbeirk", terrain: plains, pos: [609, 476], polygon: [500, 384, 383, 568, 562]}
   - {id: p0230, name: "Keldrassend", terrain: plains, pos: [1496, 1103], polygon: [502, 379, 378, 569, 566]}
-  - {id: p0231, name: "Stendzun", terrain: urban, pos: [1505, 747], polygon: [480, 549, 570, 504, 481], vp: 6, hub: 2, factory: 3}
-  - {id: p0232, name: "Driboi", terrain: urban, pos: [600, 832], polygon: [546, 571, 507, 483, 482], vp: 6, hub: 2, factory: 3}
+  - {id: p0231, name: "Stendzun", terrain: urban, pos: [1505, 747], polygon: [480, 549, 570, 504, 481], hub: 2, factory: 3}
+  - {id: p0232, name: "Driboi", terrain: urban, pos: [600, 832], polygon: [546, 571, 507, 483, 482], hub: 2, factory: 3}
   - {id: p0233, name: "Leigeiveim", terrain: hills, pos: [507, 785], polygon: [509, 572, 573, 574, 456, 455]}
   - {id: p0234, name: "Laepou", terrain: hills, pos: [1598, 794], polygon: [506, 575, 576, 577, 452, 454]}
   - {id: p0235, name: "Maefoce", terrain: forest, pos: [1128, 410], polygon: [578, 579, 580, 581, 582]}
@@ -2947,16 +2947,16 @@ provinces:
   - {id: p0256, name: "Brobraes", terrain: hills, pos: [1446, 680], polygon: [550, 537, 536, 637, 551]}
   - {id: p0257, name: "Wowound", terrain: mountain, pos: [1405, 847], polygon: [289, 307, 350, 329, 267, 266], hub: 1}
   - {id: p0258, name: "Kiahald", terrain: mountain, pos: [700, 732], polygon: [286, 303, 353, 324, 269, 268], hub: 1}
-  - {id: p0259, name: "Purkgrol", terrain: plains, pos: [707, 1098], polygon: [638, 639, 517, 516, 640], vp: 2, hub: 1}
-  - {id: p0260, name: "Carumere", terrain: plains, pos: [1398, 481], polygon: [641, 642, 515, 514, 643], vp: 2, hub: 1}
+  - {id: p0259, name: "Purkgrol", terrain: plains, pos: [707, 1098], polygon: [638, 639, 517, 516, 640], hub: 1}
+  - {id: p0260, name: "Carumere", terrain: plains, pos: [1398, 481], polygon: [641, 642, 515, 514, 643], hub: 1}
   - {id: p0261, name: "Fiatrork", terrain: forest, pos: [481, 646], polygon: [386, 644, 645, 646, 647, 522, 410, 387]}
   - {id: p0262, name: "Oldzirk", terrain: forest, pos: [1624, 933], polygon: [390, 648, 649, 650, 651, 521, 412, 391]}
   - {id: p0263, name: "Graperk", terrain: hills, pos: [556, 550], polygon: [525, 616, 382, 381, 421]}
   - {id: p0264, name: "Trafathstus", terrain: hills, pos: [1549, 1029], polygon: [520, 623, 377, 376, 420]}
   - {id: p0265, name: "Bandziasa", terrain: hills, pos: [1417, 711], polygon: [494, 493, 537, 550, 366, 365]}
   - {id: p0266, name: "Muzinton", terrain: hills, pos: [688, 868], polygon: [492, 491, 543, 547, 369, 368]}
-  - {id: p0267, name: "Brahost", terrain: plains, pos: [742, 293], polygon: [652, 653, 654, 655, 598, 588, 459, 458], vp: 1, factory: 1}
-  - {id: p0268, name: "Lerfeikouth", terrain: plains, pos: [1363, 1286], polygon: [656, 657, 658, 659, 594, 590, 463, 462], vp: 1, factory: 1}
+  - {id: p0267, name: "Brahost", terrain: plains, pos: [742, 293], polygon: [652, 653, 654, 655, 598, 588, 459, 458], factory: 1}
+  - {id: p0268, name: "Lerfeikouth", terrain: plains, pos: [1363, 1286], polygon: [656, 657, 658, 659, 594, 590, 463, 462], factory: 1}
   - {id: p0269, name: "Magraerwor", terrain: plains, pos: [572, 428], polygon: [568, 619, 660, 661, 662, 563, 562]}
   - {id: p0270, name: "Theheth", terrain: plains, pos: [1533, 1151], polygon: [663, 664, 665, 567, 566, 569, 622]}
   - {id: p0271, name: "Droubrustith", terrain: hills, pos: [1110, 1108], polygon: [469, 496, 196, 195, 255, 254]}
@@ -2965,8 +2965,8 @@ provinces:
   - {id: p0274, name: "Maweitheth", terrain: plains, pos: [1642, 1042], polygon: [670, 671, 672, 519, 518, 673]}
   - {id: p0275, name: "Thuldgrou", terrain: hills, pos: [1346, 632], polygon: [371, 370, 408, 474, 538, 495]}
   - {id: p0276, name: "Saenvosza", terrain: hills, pos: [759, 947], polygon: [374, 373, 405, 479, 544, 490]}
-  - {id: p0277, name: "Weststebre", terrain: mountain, pos: [1479, 940], polygon: [347, 313, 207, 206, 328], vp: 2, hub: 1}
-  - {id: p0278, name: "Drondhost", terrain: mountain, pos: [626, 639], polygon: [323, 344, 310, 202, 201], vp: 2, hub: 1}
+  - {id: p0277, name: "Weststebre", terrain: mountain, pos: [1479, 940], polygon: [347, 313, 207, 206, 328], hub: 1}
+  - {id: p0278, name: "Drondhost", terrain: mountain, pos: [626, 639], polygon: [323, 344, 310, 202, 201], hub: 1}
   - {id: p0279, name: "Umandwick", terrain: forest, pos: [1638, 753], polygon: [674, 675, 676, 677, 576, 575]}
   - {id: p0280, name: "Thancaebem", terrain: forest, pos: [467, 826], polygon: [678, 679, 680, 681, 573, 572]}
   - {id: p0281, name: "Aewesest", terrain: forest, pos: [852, 1131], polygon: [682, 552, 430, 429, 683]}
@@ -2991,8 +2991,8 @@ provinces:
   - {id: p0300, name: "Zeismere", terrain: plains, pos: [1171, 1245], polygon: [721, 698, 531, 530, 722, 723]}
   - {id: p0301, name: "Lesiterk", terrain: plains, pos: [1229, 1222], polygon: [530, 529, 724, 725, 722]}
   - {id: p0302, name: "Lodramere", terrain: plains, pos: [876, 357], polygon: [527, 526, 726, 727, 719]}
-  - {id: p0303, name: "Krozomford", terrain: forest, pos: [898, 1120], polygon: [429, 428, 399, 398, 605, 683], vp: 2, hub: 1, factory: 1}
-  - {id: p0304, name: "Relaldtroum", terrain: forest, pos: [1207, 459], polygon: [424, 423, 402, 401, 602, 684], vp: 2, hub: 1, factory: 1}
+  - {id: p0303, name: "Krozomford", terrain: forest, pos: [898, 1120], polygon: [429, 428, 399, 398, 605, 683], hub: 1, factory: 1}
+  - {id: p0304, name: "Relaldtroum", terrain: forest, pos: [1207, 459], polygon: [424, 423, 402, 401, 602, 684], hub: 1, factory: 1}
   - {id: p0305, name: "Kegelford", terrain: forest, pos: [753, 1129], polygon: [555, 728, 640, 516, 513, 512]}
   - {id: p0306, name: "Satia", terrain: forest, pos: [1352, 450], polygon: [514, 510, 511, 559, 729, 643]}
   - {id: p0307, name: "Ilundford", terrain: plains, pos: [1692, 1033], polygon: [730, 731, 732, 670, 673, 687, 733]}
@@ -3047,16 +3047,16 @@ provinces:
   - {id: p0356, name: "Thostiark", terrain: plains, pos: [624, 400], polygon: [662, 748, 626, 560, 563]}
   - {id: p0357, name: "Westhoutheth", terrain: plains, pos: [1790, 1032], polygon: [819, 862, 863, 864, 865, 820]}
   - {id: p0358, name: "Nirkwuntaend", terrain: plains, pos: [315, 547], polygon: [824, 866, 867, 868, 869, 825]}
-  - {id: p0359, name: "Hemnouzor", terrain: urban, pos: [608, 330], polygon: [870, 750, 749, 871, 872], vp: 3, hub: 2, factory: 2}
-  - {id: p0360, name: "Thodragal", terrain: urban, pos: [1497, 1249], polygon: [873, 753, 752, 874, 875], vp: 3, hub: 2, factory: 2}
+  - {id: p0359, name: "Hemnouzor", terrain: urban, pos: [608, 330], polygon: [870, 750, 749, 871, 872], hub: 2, factory: 2}
+  - {id: p0360, name: "Thodragal", terrain: urban, pos: [1497, 1249], polygon: [873, 753, 752, 874, 875], hub: 2, factory: 2}
   - {id: p0361, name: "Iith", terrain: plains, pos: [980, 354], polygon: [839, 780, 701, 700, 718]}
   - {id: p0362, name: "Brilar", terrain: plains, pos: [1125, 1225], polygon: [843, 781, 699, 698, 721]}
   - {id: p0363, name: "Vubreisu", terrain: plains, pos: [1014, 277], polygon: [876, 877, 878, 838, 837, 879]}
   - {id: p0364, name: "Reikrafi", terrain: plains, pos: [1091, 1302], polygon: [880, 881, 882, 842, 841, 883]}
   - {id: p0365, name: "Luveilvale", terrain: hills, pos: [1453, 556], polygon: [707, 703, 702, 884, 885, 772]}
   - {id: p0366, name: "Muriarild", terrain: hills, pos: [652, 1023], polygon: [704, 886, 887, 775, 706, 705]}
-  - {id: p0367, name: "Omza", terrain: hills, pos: [1425, 1124], polygon: [565, 449, 451, 503], vp: 2, hub: 1, factory: 1}
-  - {id: p0368, name: "Zaveipa", terrain: hills, pos: [680, 455], polygon: [561, 446, 448, 501], vp: 2, hub: 1, factory: 1}
+  - {id: p0367, name: "Omza", terrain: hills, pos: [1425, 1124], polygon: [565, 449, 451, 503], hub: 1, factory: 1}
+  - {id: p0368, name: "Zaveipa", terrain: hills, pos: [680, 455], polygon: [561, 446, 448, 501], hub: 1, factory: 1}
   - {id: p0369, name: "Stosuavale", terrain: plains, pos: [1091, 1248], polygon: [882, 888, 759, 758, 781, 843, 842]}
   - {id: p0370, name: "Zitound", terrain: plains, pos: [1014, 331], polygon: [878, 889, 755, 754, 780, 839, 838]}
   - {id: p0371, name: "Noutaeth", terrain: plains, pos: [1503, 545], polygon: [890, 891, 770, 772, 885, 892]}
@@ -3075,8 +3075,8 @@ provinces:
   - {id: p0384, name: "Tesenaeth", terrain: plains, pos: [1577, 566], polygon: [914, 915, 916, 768, 767, 917]}
   - {id: p0385, name: "Altrenholm", terrain: plains, pos: [536, 379], polygon: [918, 919, 661, 660, 777, 920, 921]}
   - {id: p0386, name: "Beliamere", terrain: plains, pos: [1569, 1200], polygon: [922, 923, 664, 663, 779, 924, 925]}
-  - {id: p0387, name: "Tramialdrae", terrain: urban, pos: [868, 263], polygon: [926, 927, 790, 789], vp: 3, factory: 4}
-  - {id: p0388, name: "Ecouldstork", terrain: urban, pos: [1237, 1316], polygon: [928, 929, 787, 786], vp: 3, factory: 4}
+  - {id: p0387, name: "Tramialdrae", terrain: urban, pos: [868, 263], polygon: [926, 927, 790, 789], factory: 4}
+  - {id: p0388, name: "Ecouldstork", terrain: urban, pos: [1237, 1316], polygon: [928, 929, 787, 786], factory: 4}
   - {id: p0389, name: "Bicebeind", terrain: plains, pos: [788, 239], polygon: [598, 655, 930, 931, 932, 599]}
   - {id: p0390, name: "Sifotho", terrain: plains, pos: [1317, 1340], polygon: [933, 934, 595, 594, 659, 935]}
   - {id: p0391, name: "Eisathos", terrain: plains, pos: [1249, 1185], polygon: [529, 442, 354, 355, 441, 724]}
@@ -3117,26 +3117,26 @@ provinces:
   - {id: p0426, name: "Gehomeria", terrain: plains, pos: [913, 248], polygon: [927, 1007, 1005, 1004, 836, 791, 790]}
   - {id: p0427, name: "Dririabror", terrain: hills, pos: [579, 969], polygon: [900, 774, 773, 895, 913, 765, 764]}
   - {id: p0428, name: "Zapoubroth", terrain: hills, pos: [1526, 610], polygon: [901, 771, 770, 891, 917, 767, 766]}
-  - {id: p0429, name: "Cegaldmere", terrain: urban, pos: [371, 795], polygon: [953, 962, 961, 810, 809, 846, 845], vp: 5, hub: 2, factory: 4}
-  - {id: p0430, name: "Oumeiawick", terrain: urban, pos: [1734, 784], polygon: [956, 959, 958, 806, 805, 849, 848], vp: 5, hub: 2, factory: 4}
+  - {id: p0429, name: "Cegaldmere", terrain: urban, pos: [371, 795], polygon: [953, 962, 961, 810, 809, 846, 845], hub: 2, factory: 4}
+  - {id: p0430, name: "Oumeiawick", terrain: urban, pos: [1734, 784], polygon: [956, 959, 958, 806, 805, 849, 848], hub: 2, factory: 4}
   - {id: p0431, name: "Statorou", terrain: forest, pos: [1126, 328], polygon: [1008, 1009, 757, 756, 1010]}
   - {id: p0432, name: "Ristreleis", terrain: forest, pos: [979, 1251], polygon: [1011, 1012, 761, 760, 1013]}
   - {id: p0433, name: "Draelodeil", terrain: forest, pos: [1733, 859], polygon: [857, 856, 807, 806, 958]}
   - {id: p0434, name: "Zezeimholm", terrain: forest, pos: [372, 720], polygon: [810, 961, 851, 850, 811]}
-  - {id: p0435, name: "Watestmar", terrain: forest, pos: [486, 430], polygon: [920, 777, 776, 814, 939], vp: 2, hub: 1}
-  - {id: p0436, name: "Gaehouol", terrain: forest, pos: [1619, 1149], polygon: [924, 779, 778, 812, 943], vp: 2, hub: 1}
+  - {id: p0435, name: "Watestmar", terrain: forest, pos: [486, 430], polygon: [920, 777, 776, 814, 939], hub: 1}
+  - {id: p0436, name: "Gaehouol", terrain: forest, pos: [1619, 1149], polygon: [924, 779, 778, 812, 943], hub: 1}
   - {id: p0437, name: "Vakrasra", terrain: forest, pos: [698, 246], polygon: [653, 1014, 1015, 1016, 1017, 654]}
   - {id: p0438, name: "Bistost", terrain: forest, pos: [1407, 1333], polygon: [657, 1018, 1019, 1020, 1021, 658]}
-  - {id: p0439, name: "Bozerholm", terrain: forest, pos: [1751, 1098], polygon: [1022, 1023, 1024, 909, 907, 865, 864], vp: 2}
-  - {id: p0440, name: "Gasstul", terrain: forest, pos: [354, 481], polygon: [1025, 1026, 1027, 908, 906, 869, 868], vp: 2}
+  - {id: p0439, name: "Bozerholm", terrain: forest, pos: [1751, 1098], polygon: [1022, 1023, 1024, 909, 907, 865, 864]}
+  - {id: p0440, name: "Gasstul", terrain: forest, pos: [354, 481], polygon: [1025, 1026, 1027, 908, 906, 869, 868]}
   - {id: p0441, name: "Loldaebroust", terrain: plains, pos: [1272, 1219], polygon: [591, 593, 725, 724, 441, 440]}
   - {id: p0442, name: "Rekaesford", terrain: plains, pos: [833, 360], polygon: [589, 597, 727, 726, 437, 436]}
   - {id: p0443, name: "Braehes", terrain: forest, pos: [1703, 1128], polygon: [834, 909, 1024, 1028, 1029, 980, 835]}
   - {id: p0444, name: "Gezeaeth", terrain: forest, pos: [402, 451], polygon: [832, 908, 1027, 1030, 1031, 981, 833]}
   - {id: p0445, name: "Baeluldal", terrain: forest, pos: [504, 844], polygon: [609, 1032, 678, 572, 509, 508]}
   - {id: p0446, name: "Gralddia", terrain: forest, pos: [1601, 735], polygon: [506, 505, 613, 1033, 674, 575]}
-  - {id: p0447, name: "Zostusdal", terrain: urban, pos: [418, 612], polygon: [647, 646, 801, 737, 686], vp: 4, hub: 2, factory: 2}
-  - {id: p0448, name: "Neidasmere", terrain: urban, pos: [1687, 967], polygon: [651, 650, 797, 733, 687], vp: 4, hub: 2, factory: 2}
+  - {id: p0447, name: "Zostusdal", terrain: urban, pos: [418, 612], polygon: [647, 646, 801, 737, 686], hub: 2, factory: 2}
+  - {id: p0448, name: "Neidasmere", terrain: urban, pos: [1687, 967], polygon: [651, 650, 797, 733, 687], hub: 2, factory: 2}
   - {id: p0449, name: "Wilokia", terrain: forest, pos: [305, 503], polygon: [867, 1034, 1035, 1025, 868]}
   - {id: p0450, name: "Doudriandkan", terrain: forest, pos: [1800, 1076], polygon: [1036, 1037, 1022, 864, 863]}
   - {id: p0451, name: "Osdru", terrain: plains, pos: [373, 898], polygon: [1038, 950, 844, 745, 744, 1039, 1040]}
@@ -3169,8 +3169,8 @@ provinces:
   - {id: p0478, name: "Beelholm", terrain: forest, pos: [1642, 674], polygon: [1033, 613, 612, 974, 739, 738]}
   - {id: p0479, name: "", terrain: sea, pos: [224, 453], polygon: [1104, 1105, 1083, 1082, 1106]}
   - {id: p0480, name: "", terrain: sea, pos: [1881, 1126], polygon: [1107, 1108, 1078, 1077, 1109]}
-  - {id: p0481, name: "Rorilzaend", terrain: forest, pos: [1379, 318], polygon: [1110, 1111, 1112, 709, 708, 905, 1103], vp: 2, hub: 1}
-  - {id: p0482, name: "Tonaesford", terrain: forest, pos: [726, 1261], polygon: [1113, 1114, 1115, 714, 713, 902, 1099], vp: 2, hub: 1}
+  - {id: p0481, name: "Rorilzaend", terrain: forest, pos: [1379, 318], polygon: [1110, 1111, 1112, 709, 708, 905, 1103], hub: 1}
+  - {id: p0482, name: "Tonaesford", terrain: forest, pos: [726, 1261], polygon: [1113, 1114, 1115, 714, 713, 902, 1099], hub: 1}
   - {id: p0483, name: "Vafistis", terrain: plains, pos: [976, 256], polygon: [836, 1004, 1003, 1116, 879, 837]}
   - {id: p0484, name: "Haetrol", terrain: plains, pos: [1129, 1323], polygon: [999, 998, 1117, 883, 841, 840]}
   - {id: p0485, name: "Wahoucus", terrain: forest, pos: [1251, 280], polygon: [1056, 1118, 1119, 1120, 1100, 1057]}
@@ -3181,8 +3181,8 @@ provinces:
   - {id: p0490, name: "Dratrebrirk", terrain: plains, pos: [1546, 1260], polygon: [991, 1072, 875, 874, 923, 922]}
   - {id: p0491, name: "Thifias", terrain: forest, pos: [719, 1320], polygon: [1128, 1113, 1099, 1098, 1129]}
   - {id: p0492, name: "Hecarist", terrain: forest, pos: [1386, 259], polygon: [1130, 1110, 1103, 1102, 1131]}
-  - {id: p0493, name: "Giramton", terrain: urban, pos: [1406, 1409], polygon: [1132, 1133, 1134, 1126, 1021, 1020], vp: 5, hub: 2, factory: 4, coast: true}
-  - {id: p0494, name: "Laegrehel", terrain: urban, pos: [699, 170], polygon: [1135, 1136, 1137, 1124, 1017, 1016], vp: 5, hub: 2, factory: 4, coast: true}
+  - {id: p0493, name: "Giramton", terrain: urban, pos: [1406, 1409], polygon: [1132, 1133, 1134, 1126, 1021, 1020], hub: 2, factory: 4, coast: true}
+  - {id: p0494, name: "Laegrehel", terrain: urban, pos: [699, 170], polygon: [1135, 1136, 1137, 1124, 1017, 1016], hub: 2, factory: 4, coast: true}
   - {id: p0495, name: "Dokel", terrain: forest, pos: [493, 980], polygon: [912, 1138, 978, 763, 762]}
   - {id: p0496, name: "Cemagrath", terrain: forest, pos: [1612, 599], polygon: [1139, 975, 769, 768, 916]}
   - {id: p0497, name: "Vunzimstad", terrain: plains, pos: [437, 1032], polygon: [1140, 1141, 1142, 1143, 1144]}
@@ -3193,10 +3193,10 @@ provinces:
   - {id: p0502, name: "Urelath", terrain: marsh, pos: [260, 676], polygon: [947, 1158, 1159, 1160, 1161, 948]}
   - {id: p0503, name: "Veiath", terrain: plains, pos: [1769, 1154], polygon: [1162, 1163, 1028, 1024, 1023, 1164]}
   - {id: p0504, name: "Newarkmere", terrain: plains, pos: [336, 425], polygon: [1027, 1026, 1165, 1166, 1167, 1030]}
-  - {id: p0505, name: "Sebeld", terrain: forest, pos: [1610, 1307], polygon: [1168, 1169, 990, 989, 1170], vp: 2, hub: 1, factory: 1, coast: true}
-  - {id: p0506, name: "Dretrand", terrain: forest, pos: [495, 272], polygon: [1171, 1172, 987, 986, 1173], vp: 2, hub: 1, factory: 1, coast: true}
-  - {id: p0507, name: "Giandkacon", terrain: urban, pos: [241, 605], polygon: [1174, 1175, 1176, 1177, 1178], vp: 5, hub: 2, factory: 4}
-  - {id: p0508, name: "Riasolford", terrain: urban, pos: [1864, 974], polygon: [1179, 1180, 1181, 1182, 1183], vp: 5, hub: 2, factory: 4}
+  - {id: p0505, name: "Sebeld", terrain: forest, pos: [1610, 1307], polygon: [1168, 1169, 990, 989, 1170], hub: 1, factory: 1, coast: true}
+  - {id: p0506, name: "Dretrand", terrain: forest, pos: [495, 272], polygon: [1171, 1172, 987, 986, 1173], hub: 1, factory: 1, coast: true}
+  - {id: p0507, name: "Giandkacon", terrain: urban, pos: [241, 605], polygon: [1174, 1175, 1176, 1177, 1178], hub: 2, factory: 4}
+  - {id: p0508, name: "Riasolford", terrain: urban, pos: [1864, 974], polygon: [1179, 1180, 1181, 1182, 1183], hub: 2, factory: 4}
   - {id: p0509, name: "Naegras", terrain: plains, pos: [1815, 1164], polygon: [1150, 1184, 1185, 1162, 1164, 1151], coast: true}
   - {id: p0510, name: "Thiagraem", terrain: plains, pos: [290, 415], polygon: [1153, 1152, 1186, 1187, 1166, 1165], coast: true}
   - {id: p0511, name: "Furkgind", terrain: forest, pos: [895, 1274], polygon: [1188, 1121, 1058, 993, 992, 1189]}
@@ -3205,8 +3205,8 @@ provinces:
   - {id: p0514, name: "Raethdro", terrain: plains, pos: [1609, 502], polygon: [1196, 1197, 915, 914, 1064, 1063, 1198, 1199]}
   - {id: p0515, name: "Heirlidre", terrain: forest, pos: [1463, 1384], polygon: [1200, 1201, 1132, 1020, 1019, 1093, 1092], coast: true}
   - {id: p0516, name: "Lusstianstom", terrain: forest, pos: [642, 195], polygon: [1015, 1089, 1088, 1202, 1203, 1135, 1016], coast: true}
-  - {id: p0517, name: "Kragaethold", terrain: forest, pos: [826, 1367], polygon: [1204, 1205, 1123, 1122, 1206, 1207], vp: 2, hub: 1, factory: 1}
-  - {id: p0518, name: "Ugricom", terrain: forest, pos: [1279, 212], polygon: [1208, 1209, 1120, 1119, 1210, 1211], vp: 2, hub: 1, factory: 1}
+  - {id: p0517, name: "Kragaethold", terrain: forest, pos: [826, 1367], polygon: [1204, 1205, 1123, 1122, 1206, 1207], hub: 1, factory: 1}
+  - {id: p0518, name: "Ugricom", terrain: forest, pos: [1279, 212], polygon: [1208, 1209, 1120, 1119, 1210, 1211], hub: 1, factory: 1}
   - {id: p0519, name: "Eidrein", terrain: plains, pos: [1841, 1205], polygon: [1212, 1213, 1214, 1185, 1184], coast: true}
   - {id: p0520, name: "Caemuth", terrain: plains, pos: [264, 374], polygon: [1186, 1215, 1216, 1217, 1187], coast: true}
   - {id: p0521, name: "Ceitondbrias", terrain: plains, pos: [1054, 236], polygon: [1218, 1219, 1220, 1221, 1222, 877, 876]}
@@ -3239,8 +3239,8 @@ provinces:
   - {id: p0548, name: "Rounnistoun", terrain: plains, pos: [369, 964], polygon: [1045, 1277, 1278, 1279, 1040, 1039]}
   - {id: p0549, name: "Traewiark", terrain: forest, pos: [316, 461], polygon: [1026, 1025, 1035, 1153, 1165]}
   - {id: p0550, name: "Driabron", terrain: forest, pos: [1789, 1118], polygon: [1023, 1022, 1037, 1151, 1164]}
-  - {id: p0551, name: "Egrubrust", terrain: plains, pos: [1719, 1251], polygon: [1280, 967, 966, 1061, 1263, 1281], vp: 1, coast: true}
-  - {id: p0552, name: "Merkfiatruld", terrain: plains, pos: [386, 328], polygon: [1282, 971, 970, 1060, 1265, 1283], vp: 1, coast: true}
+  - {id: p0551, name: "Egrubrust", terrain: plains, pos: [1719, 1251], polygon: [1280, 967, 966, 1061, 1263, 1281], coast: true}
+  - {id: p0552, name: "Merkfiatruld", terrain: plains, pos: [386, 328], polygon: [1282, 971, 970, 1060, 1265, 1283], coast: true}
   - {id: p0553, name: "Kelzonstad", terrain: forest, pos: [519, 222], polygon: [1284, 1172, 1171, 1285, 1286, 1287], coast: true}
   - {id: p0554, name: "Graerkbreirk", terrain: forest, pos: [1586, 1357], polygon: [1288, 1169, 1168, 1289, 1290, 1291], coast: true}
   - {id: p0555, name: "Dotrina", terrain: plains, pos: [318, 923], polygon: [1279, 1292, 1293, 1038, 1040], coast: true}
@@ -3263,8 +3263,8 @@ provinces:
   - {id: p0572, name: "Nildram", terrain: forest, pos: [1459, 1339], polygon: [1018, 1240, 1094, 1093, 1019]}
   - {id: p0573, name: "Felgredriark", terrain: plains, pos: [664, 1191], polygon: [1324, 1053, 1052, 1086, 1316]}
   - {id: p0574, name: "Siandkibur", terrain: plains, pos: [1441, 388], polygon: [1325, 1049, 1048, 1084, 1317]}
-  - {id: p0575, name: "Broutre", terrain: marsh, pos: [1882, 832], polygon: [1236, 1239, 1267, 1318, 1326, 1327, 1328], vp: 2, hub: 1}
-  - {id: p0576, name: "Vepumford", terrain: marsh, pos: [223, 747], polygon: [1269, 1321, 1329, 1330, 1331, 1233, 1232], vp: 2, hub: 1}
+  - {id: p0575, name: "Broutre", terrain: marsh, pos: [1882, 832], polygon: [1236, 1239, 1267, 1318, 1326, 1327, 1328], hub: 1}
+  - {id: p0576, name: "Vepumford", terrain: marsh, pos: [223, 747], polygon: [1269, 1321, 1329, 1330, 1331, 1233, 1232], hub: 1}
   - {id: p0577, name: "Dundstold", terrain: plains, pos: [1224, 1389], polygon: [1253, 1252, 1332, 1333, 996, 1000, 1006]}
   - {id: p0578, name: "Wostork", terrain: plains, pos: [881, 190], polygon: [1257, 1256, 1334, 1335, 1001, 1005, 1007]}
   - {id: p0579, name: "", terrain: sea, pos: [440, 228], polygon: [1336, 1337, 1285, 1171, 1173, 1261, 1338, 1339]}
@@ -3287,20 +3287,20 @@ provinces:
   - {id: p0596, name: "Roteiren", terrain: plains, pos: [794, 189], polygon: [1258, 931, 930, 1125, 1248, 1383, 1259]}
   - {id: p0597, name: "Grikath", terrain: plains, pos: [912, 138], polygon: [1384, 1385, 1386, 1335, 1334, 1387]}
   - {id: p0598, name: "Ferosmar", terrain: plains, pos: [1193, 1441], polygon: [1388, 1389, 1390, 1333, 1332, 1391]}
-  - {id: p0599, name: "Aesdi", terrain: plains, pos: [562, 1043], polygon: [1067, 910, 913, 895, 894], vp: 1, hub: 1, factory: 1}
-  - {id: p0600, name: "Tratruld", terrain: plains, pos: [1543, 536], polygon: [891, 890, 1064, 914, 917], vp: 1, hub: 1, factory: 1}
+  - {id: p0599, name: "Aesdi", terrain: plains, pos: [562, 1043], polygon: [1067, 910, 913, 895, 894], hub: 1, factory: 1}
+  - {id: p0600, name: "Tratruld", terrain: plains, pos: [1543, 536], polygon: [891, 890, 1064, 914, 917], hub: 1, factory: 1}
   - {id: p0601, name: "Brouzemcu", terrain: marsh, pos: [748, 1356], polygon: [1392, 1393, 1394, 1129, 1098, 1097]}
   - {id: p0602, name: "Zeizemar", terrain: marsh, pos: [1357, 223], polygon: [1395, 1396, 1397, 1131, 1102, 1101]}
   - {id: p0603, name: "", terrain: sea, pos: [1883, 1169], polygon: [1107, 1398, 1399, 1212, 1184, 1150, 1108]}
   - {id: p0604, name: "", terrain: sea, pos: [222, 410], polygon: [1104, 1400, 1401, 1215, 1186, 1152, 1105]}
   - {id: p0605, name: "", terrain: sea, pos: [312, 318], polygon: [1402, 1403, 1404, 1405, 1406]}
   - {id: p0606, name: "", terrain: sea, pos: [1793, 1261], polygon: [1407, 1408, 1409, 1410, 1411]}
-  - {id: p0607, name: "Palciahen", terrain: urban, pos: [309, 374], polygon: [1403, 1264, 1167, 1166, 1187, 1217, 1404], vp: 30, hub: 3, factory: 10, coast: true}
-  - {id: p0608, name: "Resfistei", terrain: urban, pos: [1796, 1205], polygon: [1408, 1262, 1163, 1162, 1185, 1214, 1409], vp: 30, hub: 3, factory: 10, coast: true}
+  - {id: p0607, name: "Palciahen", terrain: urban, pos: [309, 374], polygon: [1403, 1264, 1167, 1166, 1187, 1217, 1404], hub: 3, factory: 10, coast: true}
+  - {id: p0608, name: "Resfistei", terrain: urban, pos: [1796, 1205], polygon: [1408, 1262, 1163, 1162, 1185, 1214, 1409], hub: 3, factory: 10, coast: true}
   - {id: p0609, name: "Okroust", terrain: forest, pos: [479, 1020], polygon: [1195, 1143, 1142, 1138, 912, 911]}
   - {id: p0610, name: "Vorkgrial", terrain: forest, pos: [1626, 559], polygon: [1197, 1148, 1147, 1139, 916, 915]}
-  - {id: p0611, name: "Kindtraend", terrain: forest, pos: [929, 1302], polygon: [1412, 1298, 1297, 1188, 1189, 1228], vp: 1, hub: 1}
-  - {id: p0612, name: "Cedewond", terrain: forest, pos: [1176, 277], polygon: [1229, 1413, 1300, 1303, 1191, 1190], vp: 1, hub: 1}
+  - {id: p0611, name: "Kindtraend", terrain: forest, pos: [929, 1302], polygon: [1412, 1298, 1297, 1188, 1189, 1228], hub: 1}
+  - {id: p0612, name: "Cedewond", terrain: forest, pos: [1176, 277], polygon: [1229, 1413, 1300, 1303, 1191, 1190], hub: 1}
   - {id: p0613, name: "", terrain: sea, pos: [377, 187], polygon: [1414, 1415, 1336, 1339, 1416, 1417]}
   - {id: p0614, name: "", terrain: sea, pos: [1728, 1392], polygon: [1418, 1419, 1340, 1343, 1420, 1421]}
   - {id: p0615, name: "Brawaerk", terrain: plains, pos: [1089, 261], polygon: [1422, 1271, 1270, 1222, 1221]}
@@ -3313,8 +3313,8 @@ provinces:
   - {id: p0622, name: "Oidranvale", terrain: plains, pos: [1619, 436], polygon: [1198, 1433, 1434, 1435, 1199]}
   - {id: p0623, name: "", terrain: sea, pos: [1980, 1152], polygon: [1436, 1437, 1438, 1369, 1368, 1439]}
   - {id: p0624, name: "", terrain: sea, pos: [125, 427], polygon: [1440, 1441, 1442, 1374, 1373, 1443]}
-  - {id: p0625, name: "Faoldsam", terrain: mountain, pos: [1588, 870], polygon: [648, 390, 393, 453, 630], vp: 1, hub: 1, factory: 1}
-  - {id: p0626, name: "Grestfutraer", terrain: mountain, pos: [517, 709], polygon: [457, 633, 644, 386, 389], vp: 1, hub: 1, factory: 1}
+  - {id: p0625, name: "Faoldsam", terrain: mountain, pos: [1588, 870], polygon: [648, 390, 393, 453, 630], hub: 1, factory: 1}
+  - {id: p0626, name: "Grestfutraer", terrain: mountain, pos: [517, 709], polygon: [457, 633, 644, 386, 389], hub: 1, factory: 1}
   - {id: p0627, name: "", terrain: sea, pos: [1834, 1246], polygon: [1444, 1445, 1410, 1409, 1214, 1213]}
   - {id: p0628, name: "", terrain: sea, pos: [271, 333], polygon: [1217, 1216, 1446, 1447, 1405, 1404]}
   - {id: p0629, name: "Kaemakro", terrain: plains, pos: [826, 259], polygon: [932, 926, 789, 596, 599]}
@@ -3381,8 +3381,8 @@ provinces:
   - {id: p0690, name: "Falawal", terrain: forest, pos: [1239, 240], polygon: [1118, 1191, 1303, 1210, 1119]}
   - {id: p0691, name: "", terrain: sea, pos: [1801, 1305], polygon: [1588, 1411, 1410, 1445, 1479, 1478]}
   - {id: p0692, name: "", terrain: sea, pos: [304, 274], polygon: [1405, 1447, 1473, 1472, 1589, 1406]}
-  - {id: p0693, name: "Bradiastraes", terrain: plains, pos: [502, 1180], polygon: [1579, 1590, 1430, 1432, 1573], vp: 2, factory: 1}
-  - {id: p0694, name: "Stukran", terrain: plains, pos: [1603, 399], polygon: [1577, 1591, 1434, 1433, 1572], vp: 2, factory: 1}
+  - {id: p0693, name: "Bradiastraes", terrain: plains, pos: [502, 1180], polygon: [1579, 1590, 1430, 1432, 1573], factory: 1}
+  - {id: p0694, name: "Stukran", terrain: plains, pos: [1603, 399], polygon: [1577, 1591, 1434, 1433, 1572], factory: 1}
   - {id: p0695, name: "", terrain: sea, pos: [1924, 1124], polygon: [1438, 1398, 1107, 1109, 1243, 1364, 1369]}
   - {id: p0696, name: "", terrain: sea, pos: [181, 455], polygon: [1245, 1375, 1374, 1442, 1400, 1104, 1106]}
   - {id: p0697, name: "Zaekreist", terrain: forest, pos: [1844, 730], polygon: [1319, 1592, 1547, 1546, 1320], coast: true}
@@ -3397,12 +3397,12 @@ provinces:
   - {id: p0706, name: "", terrain: sea, pos: [2022, 1155], polygon: [1603, 1604, 1605, 1606, 1436, 1439, 1607]}
   - {id: p0707, name: "Zessithsaeth", terrain: forest, pos: [273, 1036], polygon: [1608, 1609, 1610, 1611, 1612, 1315, 1314], coast: true}
   - {id: p0708, name: "Kraemri", terrain: forest, pos: [1832, 543], polygon: [1613, 1614, 1615, 1616, 1617, 1311, 1310], coast: true}
-  - {id: p0709, name: "Gramanaest", terrain: plains, pos: [401, 1009], polygon: [1140, 1381, 1277, 1045, 1044, 1141], vp: 2, hub: 1}
-  - {id: p0710, name: "Nibothwest", terrain: plains, pos: [1704, 570], polygon: [1046, 1146, 1145, 1376, 1274, 1047], vp: 2, hub: 1}
+  - {id: p0709, name: "Gramanaest", terrain: plains, pos: [401, 1009], polygon: [1140, 1381, 1277, 1045, 1044, 1141], hub: 1}
+  - {id: p0710, name: "Nibothwest", terrain: plains, pos: [1704, 570], polygon: [1046, 1146, 1145, 1376, 1274, 1047], hub: 1}
   - {id: p0711, name: "", terrain: sea, pos: [347, 116], polygon: [1465, 1469, 1618, 1619, 1620]}
   - {id: p0712, name: "", terrain: sea, pos: [1758, 1463], polygon: [1460, 1464, 1621, 1622, 1623]}
-  - {id: p0713, name: "Meiviceld", terrain: urban, pos: [880, 99], polygon: [1624, 1625, 1384, 1387, 1553, 1626], vp: 4, hub: 2, factory: 4}
-  - {id: p0714, name: "Paemind", terrain: urban, pos: [1225, 1480], polygon: [1627, 1628, 1388, 1391, 1552, 1629], vp: 4, hub: 2, factory: 4}
+  - {id: p0713, name: "Meiviceld", terrain: urban, pos: [880, 99], polygon: [1624, 1625, 1384, 1387, 1553, 1626], hub: 2, factory: 4}
+  - {id: p0714, name: "Paemind", terrain: urban, pos: [1225, 1480], polygon: [1627, 1628, 1388, 1391, 1552, 1629], hub: 2, factory: 4}
   - {id: p0715, name: "Tadragi", terrain: plains, pos: [1235, 165], polygon: [1302, 1630, 1631, 1632, 1208, 1211], coast: true}
   - {id: p0716, name: "Goufiazeth", terrain: plains, pos: [870, 1414], polygon: [1296, 1633, 1634, 1635, 1204, 1207], coast: true}
   - {id: p0717, name: "Gregolmar", terrain: plains, pos: [1120, 169], polygon: [1522, 1514, 1510, 1457, 1456, 1636, 1523]}
@@ -3435,8 +3435,8 @@ provinces:
   - {id: p0744, name: "", terrain: sea, pos: [420, 170], polygon: [1468, 1575, 1337, 1336, 1415]}
   - {id: p0745, name: "Draenodrost", terrain: marsh, pos: [1442, 205], polygon: [1680, 1681, 1682, 1683, 1684], coast: true}
   - {id: p0746, name: "Krelerk", terrain: marsh, pos: [663, 1374], polygon: [1685, 1686, 1687, 1688, 1689], coast: true}
-  - {id: p0747, name: "Siokoun", terrain: urban, pos: [1011, 1457], polygon: [1690, 1691, 1637, 1451, 1450, 1497], vp: 3, hub: 2, factory: 4, coast: true}
-  - {id: p0748, name: "Thiazehu", terrain: urban, pos: [1094, 122], polygon: [1692, 1693, 1636, 1456, 1455, 1501], vp: 3, hub: 2, factory: 4, coast: true}
+  - {id: p0747, name: "Siokoun", terrain: urban, pos: [1011, 1457], polygon: [1690, 1691, 1637, 1451, 1450, 1497], hub: 2, factory: 4, coast: true}
+  - {id: p0748, name: "Thiazehu", terrain: urban, pos: [1094, 122], polygon: [1692, 1693, 1636, 1456, 1455, 1501], hub: 2, factory: 4, coast: true}
   - {id: p0749, name: "", terrain: sea, pos: [2064, 1065], polygon: [1694, 1640, 1641, 1695, 1696, 1697, 1698]}
   - {id: p0750, name: "", terrain: sea, pos: [41, 514], polygon: [1699, 1700, 1701, 1702, 1703, 1638, 1639]}
   - {id: p0751, name: "Stabo", terrain: forest, pos: [1418, 1294], polygon: [1240, 1018, 657, 656, 690]}
@@ -3481,8 +3481,8 @@ provinces:
   - {id: p0790, name: "", terrain: sea, pos: [1788, 1364], polygon: [1555, 1588, 1478, 1477, 1800, 1801, 1421, 1420]}
   - {id: p0791, name: "", terrain: sea, pos: [74, 644], polygon: [1660, 1802, 1803, 1804, 1763, 1661]}
   - {id: p0792, name: "", terrain: sea, pos: [2031, 935], polygon: [1805, 1806, 1765, 1663, 1662, 1807]}
-  - {id: p0793, name: "Raldbremer", terrain: plains, pos: [1052, 1288], polygon: [881, 1227, 1272, 888, 882], vp: 2, hub: 1}
-  - {id: p0794, name: "Workgreo", terrain: plains, pos: [1053, 291], polygon: [877, 1222, 1270, 889, 878], vp: 2, hub: 1}
+  - {id: p0793, name: "Raldbremer", terrain: plains, pos: [1052, 1288], polygon: [881, 1227, 1272, 888, 882], hub: 1}
+  - {id: p0794, name: "Workgreo", terrain: plains, pos: [1053, 291], polygon: [877, 1222, 1270, 889, 878], hub: 1}
   - {id: p0795, name: "", terrain: sea, pos: [2026, 857], polygon: [1808, 1809, 1810, 1811]}
   - {id: p0796, name: "", terrain: sea, pos: [79, 722], polygon: [1812, 1813, 1814, 1815]}
   - {id: p0797, name: "Nonbreifaend", terrain: forest, pos: [970, 1303], polygon: [1423, 1513, 1412, 1228, 1011, 1013, 1273]}
@@ -3491,8 +3491,8 @@ provinces:
   - {id: p0800, name: "", terrain: sea, pos: [2015, 1296], polygon: [1820, 1821, 1822, 1650, 1653, 1676, 1823]}
   - {id: p0801, name: "", terrain: sea, pos: [52, 471], polygon: [1638, 1703, 1599, 1598]}
   - {id: p0802, name: "", terrain: sea, pos: [2053, 1108], polygon: [1603, 1607, 1640, 1694]}
-  - {id: p0803, name: "Mocath", terrain: plains, pos: [1098, 1453], polygon: [1355, 1354, 1665, 1664, 1777, 1498, 1449, 1448], vp: 2, factory: 1, coast: true}
-  - {id: p0804, name: "Griastgruka", terrain: plains, pos: [1007, 126], polygon: [1358, 1357, 1667, 1666, 1781, 1502, 1454, 1453], vp: 2, factory: 1, coast: true}
+  - {id: p0803, name: "Mocath", terrain: plains, pos: [1098, 1453], polygon: [1355, 1354, 1665, 1664, 1777, 1498, 1449, 1448], factory: 1, coast: true}
+  - {id: p0804, name: "Griastgruka", terrain: plains, pos: [1007, 126], polygon: [1358, 1357, 1667, 1666, 1781, 1502, 1454, 1453], factory: 1, coast: true}
   - {id: p0805, name: "", terrain: sea, pos: [1511, 1478], polygon: [1824, 1825, 1659, 1561, 1560]}
   - {id: p0806, name: "", terrain: sea, pos: [594, 101], polygon: [1558, 1557, 1826, 1827, 1658]}
   - {id: p0807, name: "Drotrour", terrain: plains, pos: [1654, 458], polygon: [1435, 1828, 1757, 1584, 1196, 1199]}
@@ -3503,8 +3503,8 @@ provinces:
   - {id: p0812, name: "Lothkreul", terrain: plains, pos: [450, 1197], polygon: [1590, 1846, 1847, 1848, 1849, 1829, 1431, 1430]}
   - {id: p0813, name: "", terrain: sea, pos: [63, 333], polygon: [1850, 1851, 1817, 1816, 1852, 1853]}
   - {id: p0814, name: "", terrain: sea, pos: [2042, 1246], polygon: [1854, 1855, 1820, 1823, 1856, 1857]}
-  - {id: p0815, name: "Lupustro", terrain: forest, pos: [1494, 266], polygon: [1345, 1516, 1583, 1858, 1859, 1346], vp: 1, hub: 1, factory: 1}
-  - {id: p0816, name: "Bovurveind", terrain: forest, pos: [611, 1313], polygon: [1860, 1350, 1349, 1517, 1581, 1861], vp: 1, hub: 1, factory: 1}
+  - {id: p0815, name: "Lupustro", terrain: forest, pos: [1494, 266], polygon: [1345, 1516, 1583, 1858, 1859, 1346], hub: 1, factory: 1}
+  - {id: p0816, name: "Bovurveind", terrain: forest, pos: [611, 1313], polygon: [1860, 1350, 1349, 1517, 1581, 1861], hub: 1, factory: 1}
   - {id: p0817, name: "Thesri", terrain: forest, pos: [1461, 242], polygon: [1582, 1683, 1682, 1862, 1858, 1583]}
   - {id: p0818, name: "Peibrind", terrain: forest, pos: [644, 1337], polygon: [1580, 1688, 1687, 1863, 1861, 1581]}
   - {id: p0819, name: "", terrain: sea, pos: [1976, 1193], polygon: [1864, 1675, 1674, 1437, 1436, 1606]}
@@ -3605,8 +3605,8 @@ provinces:
   - {id: p0914, name: "", terrain: sea, pos: [1414, 113], polygon: [2038, 2039, 1982, 1875, 1874, 2040, 2041]}
   - {id: p0915, name: "", terrain: sea, pos: [201, 153], polygon: [2042, 2043, 2044, 2045, 2046, 2047]}
   - {id: p0916, name: "", terrain: sea, pos: [1904, 1426], polygon: [2048, 2049, 2050, 2051, 2052, 2053]}
-  - {id: p0917, name: "Uwarksol", terrain: urban, pos: [1759, 357], polygon: [2054, 1962, 1965, 2005, 2055, 2056], vp: 3, factory: 2}
-  - {id: p0918, name: "Iwar", terrain: urban, pos: [346, 1222], polygon: [2057, 1959, 1958, 2003, 2058, 2059], vp: 3, factory: 2}
+  - {id: p0917, name: "Uwarksol", terrain: urban, pos: [1759, 357], polygon: [2054, 1962, 1965, 2005, 2055, 2056], factory: 2}
+  - {id: p0918, name: "Iwar", terrain: urban, pos: [346, 1222], polygon: [2057, 1959, 1958, 2003, 2058, 2059], factory: 2}
   - {id: p0919, name: "Vakohuld", terrain: forest, pos: [461, 1264], polygon: [1846, 2060, 2061, 2062, 2063, 1847]}
   - {id: p0920, name: "Moupahe", terrain: forest, pos: [1644, 315], polygon: [1842, 2064, 2065, 2066, 2067, 1843]}
   - {id: p0921, name: "", terrain: sea, pos: [868, 1485], polygon: [2068, 1751, 1750, 1948, 1947]}
@@ -3645,8 +3645,8 @@ provinces:
   - {id: p0954, name: "Laesava", terrain: plains, pos: [1732, 482], polygon: [1742, 1756, 1964, 1710, 1709]}
   - {id: p0955, name: "", terrain: sea, pos: [173, 533], polygon: [1244, 1305, 1370, 1375, 1245]}
   - {id: p0956, name: "", terrain: sea, pos: [1932, 1046], polygon: [1243, 1242, 1307, 1365, 1364]}
-  - {id: p0957, name: "Piadrald", terrain: urban, pos: [1675, 252], polygon: [2124, 2125, 2067, 2066, 2113, 2126], vp: 5, hub: 2, factory: 3, coast: true}
-  - {id: p0958, name: "Sekreth", terrain: urban, pos: [430, 1327], polygon: [2115, 2127, 2128, 2129, 2063, 2062], vp: 5, hub: 2, factory: 3, coast: true}
+  - {id: p0957, name: "Piadrald", terrain: urban, pos: [1675, 252], polygon: [2124, 2125, 2067, 2066, 2113, 2126], hub: 2, factory: 3, coast: true}
+  - {id: p0958, name: "Sekreth", terrain: urban, pos: [430, 1327], polygon: [2115, 2127, 2128, 2129, 2063, 2062], hub: 2, factory: 3, coast: true}
   - {id: p0959, name: "", terrain: sea, pos: [118, 247], polygon: [1834, 1968, 1655, 1654, 1819, 1835]}
   - {id: p0960, name: "", terrain: sea, pos: [1987, 1332], polygon: [1840, 1971, 1651, 1650, 1822, 1841]}
   - {id: p0961, name: "", terrain: sea, pos: [248, 125], polygon: [2046, 2130, 1995, 1994, 2047]}
@@ -3689,8 +3689,8 @@ provinces:
   - {id: p0998, name: "", terrain: sea, pos: [216, 968], polygon: [2147, 2076, 2075, 1920, 1913, 1912]}
   - {id: p0999, name: "", terrain: sea, pos: [1184, 1575], polygon: [1795, 1773, 1772, 1907, 1796]}
   - {id: p1000, name: "", terrain: sea, pos: [921, 4], polygon: [1770, 1769, 1904, 1793, 1792]}
-  - {id: p1001, name: "Saleford", terrain: plains, pos: [1181, 175], polygon: [1521, 1630, 1302, 1301, 1514, 1522], vp: 1, hub: 1, factory: 1}
-  - {id: p1002, name: "Drouneil", terrain: plains, pos: [924, 1404], polygon: [1527, 1633, 1296, 1299, 1515, 1528], vp: 1, hub: 1, factory: 1}
+  - {id: p1001, name: "Saleford", terrain: plains, pos: [1181, 175], polygon: [1521, 1630, 1302, 1301, 1514, 1522], hub: 1, factory: 1}
+  - {id: p1002, name: "Drouneil", terrain: plains, pos: [924, 1404], polygon: [1527, 1633, 1296, 1299, 1515, 1528], hub: 1, factory: 1}
   - {id: p1003, name: "", terrain: sea, pos: [1782, 1560], polygon: [1895, 1736, 1735, 2196, 2197]}
   - {id: p1004, name: "", terrain: sea, pos: [323, 19], polygon: [1892, 1741, 1740, 2198, 2199]}
   - {id: p1005, name: "", terrain: sea, pos: [14, 455], polygon: [1600, 1599, 1703, 1702, 1918]}
@@ -3801,8 +3801,8 @@ provinces:
   - {id: p1110, name: "", terrain: sea, pos: [1, 830], polygon: [2346, 2279, 2278, 2347]}
   - {id: p1111, name: "", terrain: sea, pos: [1365, 42], polygon: [2014, 2013, 2178, 2348, 2109, 2080]}
   - {id: p1112, name: "", terrain: sea, pos: [740, 1537], polygon: [2349, 2105, 2081, 2018, 2017, 2176]}
-  - {id: p1113, name: "Kubeos", terrain: forest, pos: [1841, 486], polygon: [2343, 2350, 1615, 1614, 1708], vp: 1, hub: 1, coast: true}
-  - {id: p1114, name: "Gaetenerk", terrain: forest, pos: [264, 1093], polygon: [2339, 2351, 1610, 1609, 1704], vp: 1, hub: 1, coast: true}
+  - {id: p1113, name: "Kubeos", terrain: forest, pos: [1841, 486], polygon: [2343, 2350, 1615, 1614, 1708], hub: 1, coast: true}
+  - {id: p1114, name: "Gaetenerk", terrain: forest, pos: [264, 1093], polygon: [2339, 2351, 1610, 1609, 1704], hub: 1, coast: true}
   - {id: p1115, name: "", terrain: sea, pos: [1734, 1564], polygon: [2266, 1896, 1895, 2197, 2267]}
   - {id: p1116, name: "", terrain: sea, pos: [371, 15], polygon: [2264, 1893, 1892, 2199, 2265]}
   - {id: p1117, name: "", terrain: sea, pos: [1560, 74], polygon: [2352, 2353, 2300, 2175, 2174, 2354]}

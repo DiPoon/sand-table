@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
-    Build, Claimant, Command, DecodeError, Decoder, DivisionId, Encoder, Engine, FactionId, Hash,
-    Job, Membership, Order, ProvinceId, State, Work, WorkId, World,
+    Build, Claimant, Command, DecodeError, Decoder, Defeat, DefeatCause, DivisionId, Encoder,
+    Engine, FactionId, Hash, Job, Membership, Order, ProvinceId, State, Work, WorkId, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -113,12 +113,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 10u32.to_le_bytes());
+    assert_eq!(bytes[..4], 11u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 9;
+    other_format[0] = 10;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(9))
+        Err(DecodeError::UnknownFormat(10))
     );
 }
 
@@ -201,9 +201,17 @@ fn every_field_survives_a_round_trip() {
             Claimant::Factories,
         ],
         lost: 13,
-        defeat: Some(sim::Defeat::NoLand),
+        defeat: Some(Defeat {
+            cause: DefeatCause::Destroyed,
+            heir: FactionId::new(1),
+            left: 5,
+        }),
     };
-    state.factions[0].defeat = Some(sim::Defeat::Surrendered);
+    state.factions[0].defeat = Some(Defeat {
+        cause: DefeatCause::Overrun,
+        heir: None,
+        left: 0,
+    });
     state.provinces[1].factory = 7;
     state.provinces[1].hub = 3;
     state.provinces[1].factory_work = 7654;
@@ -413,7 +421,7 @@ fn data_hash_sees_changes() {
     changed.unit_types[0].raise_cost += 1;
     assert_ne!(changed.data_hash(), base);
     let mut changed = world;
-    changed.factions[0].capital = Some(ProvinceId(0));
+    changed.surrender_below = Some(0);
     assert_ne!(changed.data_hash(), base);
 }
 

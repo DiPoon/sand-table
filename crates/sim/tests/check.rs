@@ -5,8 +5,8 @@
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Claimant, Command, CommanderId, DivisionId, Engine, FactionId, InvalidState, Job,
-    Membership, Order, ProvinceId, State, UnitTypeId, Work,
+    ArmyId, Claimant, Command, CommanderId, Defeat, DefeatCause, DivisionId, Engine, FactionId,
+    InvalidState, Job, Membership, Order, ProvinceId, State, UnitTypeId, Work,
 };
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
@@ -20,6 +20,22 @@ fn running_state() -> (Engine, State) {
         engine.step(&mut state, &commands);
     }
     (engine, state)
+}
+
+/// 진 진영의 기록.
+fn fell(heir: Option<u8>, left: u32) -> Defeat {
+    Defeat {
+        cause: DefeatCause::Surrendered,
+        heir: heir.and_then(FactionId::new),
+        left,
+    }
+}
+
+/// 첫 진영의 땅을 주인 없는 땅으로 만든다.
+fn give_up_land(state: &mut State) {
+    for p in &mut state.provinces {
+        p.controller = p.controller.filter(|f| f.get() != 1);
+    }
 }
 
 #[test]
@@ -76,12 +92,29 @@ fn values_outside_the_world_are_refused() {
         ("faction ledger", |s, _| s.factions[0].gathered = -1),
         // 사단이 남아 있다.
         ("defeated faction", |s, _| {
-            s.factions[0].defeat = Some(sim::Defeat::Surrendered);
+            s.factions[0].defeat = Some(fell(None, 0));
+            give_up_land(s);
         }),
         ("defeated faction", |s, _| {
             s.divisions.retain(|d| d.faction.get() != 1);
             s.factions[0].order = vec![Claimant::Fighting];
-            s.factions[0].defeat = Some(sim::Defeat::NoLand);
+            s.factions[0].defeat = Some(fell(None, 0));
+            give_up_land(s);
+        }),
+        // 땅이 남아 있다.
+        ("defeated faction", |s, _| {
+            s.divisions.retain(|d| d.faction.get() != 1);
+            s.factions[0].defeat = Some(fell(None, 0));
+        }),
+        // 땅을 받은 진영: 없는 진영, 자기 자신, 받은 땅이 없는 진영.
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(4), 1));
+        }),
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(1), 1));
+        }),
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(2), 0));
         }),
         // 표에 없는 레벨: 생산 시설은 10까지, 허브와 철도는 5까지다.
         ("facility level", |s, _| s.provinces[0].factory = 11),

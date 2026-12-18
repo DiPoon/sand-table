@@ -4,7 +4,8 @@
 
 use sim::economy::Reach;
 use sim::testkit::{
-    add_army, add_division, add_rail, edge, empty_world, faction, grid, order_to, province,
+    add_army, add_division, add_rail, edge, empty_world, faction, grid, idle_factories, order_to,
+    province,
 };
 use sim::{
     ArmyId, Build, Claimant, Command, DivisionId, Engine, Entry, FactionId, Job, Order, PRODUCT,
@@ -387,6 +388,7 @@ fn battles_halt_and_captures_hand_over() {
     let mut world = line("00011");
     world.provinces[0].hub = 5;
     world.provinces[4].hub = 5;
+    idle_factories(&mut world, &[1]); // 사단을 잃어도 판에 남는다
     add_division(&mut world, 0, 2, None);
     add_division(&mut world, 1, 3, None);
     let mut g = Game::new(world);
@@ -1089,7 +1091,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "8aaa5c2b", "8145d6fe", "92445312", "6be3a007", "a7c9eed7", "cd9198b4",
+        "78391040", "d41a9c4f", "ecd32d00", "32fe48eb", "1e02a1eb", "04f32b5d",
     ];
     assert_eq!(ends, expected);
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");

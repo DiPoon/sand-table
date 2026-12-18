@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { choose, doing, sections } from "./roster";
 import { type Army, type Division, Store, StaticInfo } from "./store";
 
@@ -15,7 +15,8 @@ const st = new StaticInfo(create(StaticDataSchema, {
 
 const army = (id: number, more: Partial<Army> = {}): Army => ({
   id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, ...more,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false,
+  endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 
 const division = (id: number, more: Partial<Division> = {}): Division => ({

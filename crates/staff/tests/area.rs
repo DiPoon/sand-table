@@ -79,9 +79,12 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
     assert_eq!(a.wait, Some(Wait::NoDivisions));
     assert_eq!(
         a.queue[0],
-        Mission::Front((0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect())
+        Mission::Front {
+            nations: vec![FactionId::from_index(1)],
+            edges: (0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect()
+        }
     );
-    assert!(matches!(&a.queue[1],Mission::Pocket(v) if v.len()==30));
+    assert!(matches!(&a.queue[1],Mission::Mainland { area, .. } if area.len()==30));
     assert_eq!(a.queue[2], Mission::Occupy(cells(&[0, 59])));
     assert!(s.armies[1].queue.is_empty());
 }
@@ -140,7 +143,10 @@ fn editing_a_reserved_area_and_erasing_it_preserves_the_head() {
     );
     assert_eq!(s.armies[0].queue[1], Mission::Occupy(cells(&[2, 3])));
     accept(&mut e, &mut s, &[edit(&[])]);
-    assert!(matches!(s.armies[0].queue.as_slice(), [Mission::Front(_)]));
+    assert!(matches!(
+        s.armies[0].queue.as_slice(),
+        [Mission::Front { .. }]
+    ));
     assert_eq!(s.armies[0].wait, Some(Wait::Start));
 }
 

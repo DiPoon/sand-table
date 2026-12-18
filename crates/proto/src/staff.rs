@@ -5,7 +5,7 @@
 
 use sim::{ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId};
 use staff::{
-    Army, Division, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
+    Army, Division, Ending, Map, Mission, Order, Place, Refusal, Road, Rules, Staff, Stance, Task,
     UnitType, Wait,
 };
 
@@ -83,12 +83,7 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
     Ok(Map {
         data_hash: Hash(data_hash.map_err(|_| WireError("data hash"))?),
         provinces: places,
-        // 수도는 1을 더해 온다.
-        capitals: message
-            .factions
-            .iter()
-            .map(|f| f.capital.checked_sub(1).map(ProvinceId))
-            .collect(),
+        factions: message.factions.len(),
         unit_types,
         rules: Rules {
             max_queued: message.max_queued,
@@ -108,7 +103,7 @@ fn index(id: u32) -> usize {
 /// 뷰가 이 지도의 것인가. 맞지 않는 뷰를 참모에게 보이면 멈추므로 먼저 본다.
 pub fn fits(map: &Map, view: &view::View) -> bool {
     let known = |p: &ProvinceId| p.index() < map.provinces.len();
-    let faction = |f: &FactionId| f.index() < map.capitals.len();
+    let faction = |f: &FactionId| f.index() < map.factions;
     let unit = |u: &UnitTypeId| u.index() < map.unit_types.len();
     view.provinces.len() == map.provinces.len()
         && view
@@ -428,6 +423,13 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         pins: sectors(&army.pins),
         sectors: sectors(&army.sectors),
         sweep_lost: army.sweep_lost,
+        ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
+        ending: i32::from(match army.ended {
+            None => pb::Ending::Unspecified,
+            Some((_, Ending::Front)) => pb::Ending::Front,
+            Some((_, Ending::Unknown)) => pb::Ending::Unknown,
+            Some((_, Ending::Destroy)) => pb::Ending::Destroy,
+        }),
     }
 }
 
@@ -459,7 +461,7 @@ fn wait_message(wait: Option<Wait>) -> pb::Wait {
 pub fn mission_message(mission: &Mission) -> pb::Mission {
     use pb::MissionKind as Kind;
     let (kind, targets, territory, borders) = match mission {
-        Mission::Front(edges) => (Kind::Front, &[][..], &[][..], edges.as_slice()),
+        Mission::Front { edges, .. } => (Kind::Front, &[][..], &[][..], edges.as_slice()),
         Mission::Occupy(area) => (Kind::Occupy, area.as_slice(), &[][..], &[][..]),
         Mission::Sweep { territory, targets } => (
             Kind::Sweep,
@@ -467,8 +469,8 @@ pub fn mission_message(mission: &Mission) -> pb::Mission {
             territory.as_slice(),
             &[][..],
         ),
-        Mission::Pocket(area) => (Kind::Pocket, area.as_slice(), &[][..], &[][..]),
-        Mission::Mainland(area) => (Kind::Mainland, area.as_slice(), &[][..], &[][..]),
+        Mission::Pocket { area, .. } => (Kind::Pocket, area.as_slice(), &[][..], &[][..]),
+        Mission::Mainland { area, .. } => (Kind::Mainland, area.as_slice(), &[][..], &[][..]),
         Mission::Breached => (Kind::Breached, &[][..], &[][..], &[][..]),
     };
     let border = |&(friendly, hostile): &(ProvinceId, ProvinceId)| pb::Border {
@@ -480,5 +482,10 @@ pub fn mission_message(mission: &Mission) -> pb::Mission {
         targets: ids(targets),
         territory: ids(territory),
         borders: borders.iter().map(border).collect(),
+        nations: mission
+            .nations()
+            .iter()
+            .map(|f| u32::from(f.get()))
+            .collect(),
     }
 }

@@ -41,8 +41,8 @@ const welcome = wire(WelcomeSchema, {
       { a: 1, b: 2, distance: 40n },
     ],
     factions: [
-      { key: "azure", name: "Azure", capital: 1 }, // province 0, as ID + 1 on the wire
-      { key: "crimson", name: "Crimson" }, // no capital
+      { key: "azure", name: "Azure" },
+      { key: "crimson", name: "Crimson" },
     ],
     economy: {
       factoryOutput: [3000n, 6000n],
@@ -150,9 +150,9 @@ describe("Store", () => {
 
   it("puts the corps of the view and the plan of the staff together", () => {
     const queue = [
-      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 2 }], targets: [], territory: [] },
-      { kind: MissionKind.BREACHED, borders: [], targets: [], territory: [] },
-      { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [] },
+      { kind: MissionKind.FRONT, borders: [{ friendly: 1, hostile: 2 }], targets: [], territory: [], nations: [2] },
+      { kind: MissionKind.BREACHED, borders: [], targets: [], territory: [], nations: [] },
+      { kind: MissionKind.SWEEP, territory: [0, 1], targets: [2], borders: [], nations: [] },
     ];
     const pins = [{ province: 1, corps: 1 }];
     const lastOrderId = 2n ** 64n - 1n;
@@ -352,12 +352,6 @@ describe("Store", () => {
     hold(12n, 1); // the 1st won: the province is ours, and the other one attacks
     expect(store.attacks(inside)).toBe(false);
     expect(store.attacks(defender)).toBe(true);
-  });
-
-  it("finds capitals by province", () => {
-    const st = store.static!;
-    expect(st.capitalOf(0)?.key).toBe("azure");
-    expect(st.capitalOf(1)).toBeUndefined();
   });
 
   it("keeps the static object across a reconnect with the same data", () => {

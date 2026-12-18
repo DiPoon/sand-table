@@ -26,9 +26,6 @@ use view::{Delta, View};
 /// 1천 칸 격자에 진영 셋, 진영마다 사단 100을 군단 다섯에.
 fn thousand() -> World {
     let mut world = grid(40, 25, 3, 100);
-    for (faction, column) in world.factions.iter_mut().zip([0, 20, 39]) {
-        faction.capital = Some(ProvinceId::from_index(12 * 40 + column));
-    }
     for f in 0..3 {
         for _ in 0..5 {
             add_army(&mut world, f, "Army");

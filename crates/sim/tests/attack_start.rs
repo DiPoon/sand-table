@@ -2,7 +2,7 @@
 //! 적지로 나서지 않고 그 앞에서 기다리며, 25%가 되면 다시 명령하지 않아도 간다. 나선 뒤에는
 //! 다시 묻지 않는다.
 
-use sim::testkit::{add_division, grid, order_to, without_products};
+use sim::testkit::{add_division, grid, idle_factories, order_to, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, Halt, ProvinceId, Role, State, World};
 
 /// 공격받는 칸. 아군 사단은 1에서 시작한다.
@@ -34,6 +34,7 @@ fn board(ours: usize, enemies: &[usize]) -> World {
     let mut world = grid(6, 1, 2, 0);
     world.provinces[5].hub = 1;
     without_products(&mut world);
+    idle_factories(&mut world, &[0, 5]);
     for _ in 0..ours {
         add_division(&mut world, 0, 2, None);
     }

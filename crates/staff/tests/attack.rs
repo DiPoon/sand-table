@@ -63,6 +63,8 @@ fn direct(faction: FactionId, id: u32, to: u32) -> Command {
 fn field(width: usize, height: usize, troops: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
     world.unit_types[0].speed = 40;
+    // 적은 사단이 없어도 남은 시설로 버틴다(rules.md §10).
+    world.provinces[width * height - 1].factory = 1;
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &at in troops {
         add_division(&mut world, 0, at, Some(A));
@@ -134,7 +136,7 @@ fn automatic_fifo_skips_already_finished_front_and_preserves_occupation() {
     assert_eq!(game.a().wait, Some(Wait::Start));
     game.step(&[start(A)]);
     assert!(game.mine(4));
-    assert!(matches!(&game.a().queue[1],Mission::Front(v) if v==&[(p(4),p(5))]));
+    assert!(matches!(&game.a().queue[1],Mission::Front { edges, .. } if edges==&[(p(4),p(5))]));
     game.idle(14);
     assert!(game.a().running && game.mine(7));
     assert_eq!(game.a().queue, [Mission::Occupy(cells(&[1, 6]))]);
@@ -145,8 +147,7 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
     let mut w = field(10, 2, &[]);
     w.initial_control[1] = Some(enemy());
     w.initial_control[3] = Some(enemy());
-    w.factions[1].capital = Some(p(5));
-    // 1과 3은 독립된 포위 지역이다. 4를 잃을 때만 3에서 수도 5로 통한다.
+    // 1과 3은 독립된 포위 지역이다. 4를 잃을 때만 3에서 5 쪽의 본토로 통한다.
     add_division(&mut w, 1, 5, None);
     add_division(&mut w, 0, 14, None);
     add_division(&mut w, 0, 0, None);
@@ -172,6 +173,7 @@ fn lost_pocket_fails_even_if_resealed_while_waiting() {
 fn losing_the_last_sweep_cell_cancels_only_that_order() {
     let mut w = field(6, 1, &[]);
     w.initial_control[1] = Some(enemy());
+    w.provinces[2].factory = 1; // 사단이 없는 우리도 남은 시설로 버틴다
     add_division(&mut w, 1, 1, None);
     let b = add_army(&mut w, 0, "B");
     let mut g = Game::new(w);
@@ -185,7 +187,7 @@ fn losing_the_last_sweep_cell_cancels_only_that_order() {
     g.step(&[direct(enemy(), 1, 0)]);
     assert!(g.a().queue.is_empty() && g.a().sweep_lost);
     let b = &g.state.armies[1];
-    assert!(b.sweep_lost && matches!(b.queue.as_slice(), [Mission::Front(_)]));
+    assert!(b.sweep_lost && matches!(b.queue.as_slice(), [Mission::Front { .. }]));
     assert!(g.mine(2));
 }
 
@@ -195,7 +197,6 @@ fn losing_a_sweep_does_not_release_a_blocked_corps_to_its_parent() {
         let mut w = field(10, 1, &[]);
         w.initial_control[1] = Some(enemy());
         w.initial_control[3] = Some(enemy());
-        w.factions[1].capital = Some(p(5));
         add_division(&mut w, 1, 5, None);
         add_division(&mut w, 0, 2, Some(A));
         add_division(&mut w, 1, 1, None);
@@ -366,9 +367,10 @@ fn a_soldier_with_direct_orders_retains_its_path_after_corps_cancel() {
 
 #[test]
 fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
-    for capital in [None, Some(p(5))] {
+    for mainland in [false, true] {
         let mut w = field(8, 1, &[]);
-        w.factions[1].capital = capital;
+        // 공장이 있는 3이 본토면 5·6은 포위 지역이다.
+        w.provinces[3].factory = u8::from(!mainland);
         w.initial_control[3] = Some(enemy());
         w.initial_control[4] = Some(ours());
         w.initial_control[7] = Some(ours());
@@ -387,10 +389,14 @@ fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
         // 5·6을 확보하지만 적 사단은 아직 5에 있다. 4는 뒤늦게 열린 별개 적지다.
         g.step(&[direct(ours(), 3, 6), direct(enemy(), 4, 4)]);
         assert!(g.mine(5) && g.mine(6) && !g.mine(4));
-        let expected = if capital.is_some() {
-            Mission::Mainland(cells(&[5]))
+        let (nation, area) = (enemy(), cells(&[5]));
+        let expected = if mainland {
+            Mission::Mainland { nation, area }
         } else {
-            Mission::Pocket(cells(&[5]))
+            Mission::Pocket {
+                nation: Some(nation),
+                area,
+            }
         };
         assert_eq!(g.a().queue, [expected, Mission::Occupy(cells(&[7]))]);
         g.state = g.state.reloaded();
@@ -408,4 +414,99 @@ fn destroy_waits_for_the_last_retreating_defender_without_chasing_it() {
         g.idle(3);
         assert!(g.mine(5) && !g.mine(4));
     }
+}
+
+#[test]
+fn a_front_ends_with_its_nation_and_does_not_move_to_another() {
+    // 0~2는 우리, 3은 b, 4·5는 우리, 6~8은 c다. 2의 전선은 b와의 국경만 맡는다.
+    let mut w = grid(9, 1, 3, 0);
+    w.unit_types[0].speed = 40;
+    assert_eq!(add_army(&mut w, 0, "A"), A);
+    for at in [4, 5] {
+        w.initial_control[at] = Some(ours());
+    }
+    add_division(&mut w, 0, 1, Some(A));
+    add_division(&mut w, 0, 5, Some(A));
+    let mut g = Game::new(w);
+    g.launch(&[Task::Front(p(2)), occupy(&[4])]);
+    let Mission::Front { nations, edges } = &g.a().queue[0] else {
+        panic!("{:?}", g.a().queue)
+    };
+    assert_eq!(
+        (nations.as_slice(), edges.as_slice()),
+        (&[enemy()][..], &[(p(2), p(3))][..])
+    );
+    assert_eq!(g.a().ended, None);
+    // b의 마지막 칸을 빼앗으면 전선은 끝났다고 알리고 다음 명령으로 간다. c와의 국경으로 옮겨 가지 않는다.
+    g.step(&[direct(ours(), 1, 3)]);
+    g.idle(3);
+    assert!(g.mine(3));
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Front)));
+    assert_eq!(g.a().queue, [Mission::Occupy(cells(&[4]))]);
+    // 새 작전을 주면 알림을 지운다.
+    g.step(&[op(Order::Replace {
+        army: A,
+        order_id: 2,
+        task: Task::Front(p(5)),
+    })]);
+    assert_eq!(g.a().ended, None);
+}
+
+#[test]
+fn a_destroy_ends_with_its_nation_and_a_new_operation_forgets_it() {
+    // 0~2는 우리, 3은 b, 4·5는 우리, 6~8은 c다. b의 땅은 3 한 칸이다.
+    let mut w = grid(9, 1, 3, 0);
+    w.unit_types[0].speed = 40;
+    assert_eq!(add_army(&mut w, 0, "A"), A);
+    for at in [4, 5] {
+        w.initial_control[at] = Some(ours());
+    }
+    add_division(&mut w, 0, 0, Some(A));
+    let mut g = Game::new(w);
+    g.launch(&[Task::Destroy(p(3))]);
+    assert!(matches!(&g.a().queue[0], Mission::Mainland { nation, .. } if *nation == enemy()));
+    assert_eq!(g.a().ended, None);
+    g.idle(6);
+    assert!(g.mine(3));
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Destroy)));
+    assert!(g.a().queue.is_empty());
+    g.step(&[queue(A, 2, Task::Front(p(5)))]);
+    assert_eq!(g.a().ended, None);
+}
+
+/// 항복한 나라를 맡았던 전선은 끝났다고 알린다. 넘겨받은 땅의 끝에 맞닿은 다음 나라로 옮겨 가지
+/// 않고, 사단은 서 있던 자리에 남는다(이슈 #46의 장면 8).
+#[test]
+fn operations_against_a_nation_that_surrendered_are_over() {
+    // 0~3은 우리, 4~7은 b, 8~11은 c다. b의 시설은 4에 다섯, 7에 하나라 4를 잃으면 항복한다.
+    let mut w = grid(12, 1, 3, 0);
+    w.unit_types[0].speed = 40;
+    w.surrender_below = Some(200);
+    for (at, level) in [(4, 5), (5, 0), (6, 0), (7, 1)] {
+        w.provinces[at].factory = level;
+    }
+    assert_eq!(add_army(&mut w, 0, "A"), A);
+    let b = add_army(&mut w, 0, "B");
+    add_division(&mut w, 0, 3, Some(A));
+    add_division(&mut w, 0, 2, Some(b));
+    add_division(&mut w, 0, 3, None);
+    add_division(&mut w, 1, 7, None);
+    let mut g = Game::new(w);
+    g.launch(&[Task::Front(p(3))]);
+    g.step(&[queue(b, 1, Task::Destroy(p(7))), direct(ours(), 3, 4)]);
+    let defeat = g.state.factions[enemy().index()].defeat;
+    let defeat = defeat.expect("4를 빼앗긴 틱에 항복한다");
+    assert_eq!((defeat.heir, defeat.left), (Some(ours()), 3));
+    assert!((5..8).all(|at| g.mine(at)));
+    assert_eq!(g.state.divisions.len(), 3);
+
+    g.idle(2);
+    assert_eq!(g.a().ended, Some((1, staff::Ending::Front)));
+    assert_eq!(g.state.armies[1].ended, Some((1, staff::Ending::Destroy)));
+    assert!(g.state.armies[..2].iter().all(|a| a.queue.is_empty()));
+    let stand: Vec<_> = g.state.divisions.iter().map(|d| d.location).collect();
+    g.idle(5);
+    let still: Vec<_> = g.state.divisions.iter().map(|d| d.location).collect();
+    assert_eq!(still, stand);
+    assert_eq!((stand[0], stand[2]), (p(3), p(4)));
 }

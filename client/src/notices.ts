@@ -2,7 +2,8 @@
 // or destroyed, a facility is built or taken, the stocks have run dry. Compares each view with the
 // one before. Knows the store, not the DOM.
 
-import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { MAX_WAYPOINTS } from "./ops";
 import type { Store } from "./store";
 import { S } from "./strings";
 
@@ -105,4 +106,16 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   if (rails.length) parts.push(S.notice.builtRails(rails.length));
   if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
   return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0])?.province };
+}
+
+/**
+ * Why an order of the player was refused, in words. `queued`: it was one more stop of a division's
+ * way. `unsent`: the connection had gone when it came to be sent. `staffDown`: the match goes on
+ * without a staff.
+ */
+export function refusal(reason: RejectReason, how: { queued: boolean; unsent: boolean; staffDown: boolean }): string {
+  if (how.queued && reason === RejectReason.PLAN_FULL) return S.stopsFull(MAX_WAYPOINTS);
+  if (reason === RejectReason.UNSPECIFIED && how.unsent) return S.conn.closed;
+  if (reason === RejectReason.UNSPECIFIED && how.staffDown) return S.staffDownOrder; // the order the staff stopped on
+  return S.reject[reason] ?? S.reject[0];
 }

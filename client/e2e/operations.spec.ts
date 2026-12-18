@@ -12,7 +12,13 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
   const cancel = page.locator(".army-actions .cancel");
   const corps = (id: number) => page.locator(`.army[data-army="${id}"]`);
   const borders = await frontier(page);
-  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [] };
+  // The generated map has two nations: the front takes the other one.
+  const [enemy, name] = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
+    return [f.id, f.name || f.key] as const;
+  });
+  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [enemy] };
   const posts = [...new Set(borders.map((b) => b.friendly))];
   let field = 0;
 
@@ -23,7 +29,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await expect(page.locator(".toast.error")).toContainText("적과 접한 아군 칸");
     expect((await planned(page)).queue).toEqual([]);
     await pointAt(page, north);
-    await expect(page.locator(".hint")).toContainText(`전선 · 경계 ${borders.length}개`);
+    await expect(page.locator(".hint")).toContainText(`${name} 전선 · 경계 ${borders.length}개`);
     await clickCell(page, north);
     expect((await planned(page)).queue).toEqual([front]);
     expect((await applied(page)).queue).toEqual([front]); // the plan does not wait for a tick

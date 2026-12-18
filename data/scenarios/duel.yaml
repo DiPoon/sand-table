@@ -8,7 +8,6 @@ time_limit: 1200 # ticks; ten minutes at speed 2. Who gathers more then wins
 factions:
   - id: fuzaldhas
     name: "Fuzaldhas Pact"
-    capital: p0607
     provinces:
       [p0001, p0004, p0006, p0008, p0009, p0012, p0013, p0015, p0018, p0020, p0022, p0024, p0025, p0027,
        p0029, p0031, p0034, p0036, p0037, p0040, p0041, p0043, p0045, p0047, p0049, p0051, p0054, p0055,
@@ -41,7 +40,6 @@ factions:
        p1114, p1120, p1121, p1139, p1145, p1263, p1265, p1339]
   - id: madrost
     name: "Madrost Compact"
-    capital: p0608
     provinces:
       [p0002, p0003, p0005, p0007, p0010, p0011, p0014, p0016, p0017, p0019, p0021, p0023, p0026, p0028,
        p0030, p0032, p0033, p0035, p0038, p0039, p0042, p0044, p0046, p0048, p0050, p0052, p0053, p0056,

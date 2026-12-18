@@ -1,4 +1,4 @@
-//! 처음 배치. 진영마다 보병과 돌파사단을 국경을 따라, 기갑을 수도 둘레에 둔다
+//! 처음 배치. 진영마다 보병과 돌파사단을 국경을 따라, 기갑을 중심 도시 둘레에 둔다
 //! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶는다
 //! (operations-plan.md §5.1).
 
@@ -92,11 +92,11 @@ pub(crate) fn divisions(map: &mut Map) {
                 });
             }
         }
-        // 수도와, 수도와 이어진 이 진영의 육지에 돌아가며.
-        let capital = map.factions[f].capital;
-        let mut around = vec![capital];
+        // 중심 도시와, 중심 도시와 이어진 이 진영의 육지에 돌아가며.
+        let center = map.factions[f].center;
+        let mut around = vec![center];
         around.extend(
-            map.neighbours(capital)
+            map.neighbours(center)
                 .map(|(_, n)| n)
                 .filter(|&n| map.faction_of(n) == Some(f)),
         );

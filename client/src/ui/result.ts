@@ -3,7 +3,7 @@
 // the others play on.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import { gatherings, verdict as verdictOf } from "../outcome";
+import { fallStory, fallText, gatherings, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
@@ -65,13 +65,13 @@ export class ResultCard {
     this.title.textContent = S.end[verdict];
     this.root.dataset.verdict = verdict;
     this.body.replaceChildren();
-    const fell = new Map(status.defeats.map((d) => [d.factionId, S.end.defeat[d.cause]]));
+    const fell = new Map(status.defeats.map((d) => [d.factionId, d]));
     const standing = st.factions.length - fell.size;
     const why = !result ? S.end.playOn
       : standing === 0 ? S.end.nobody
       : standing === 1 && result.winner ? S.end.last(name(result.winner))
       : result.winner ? S.end.time : S.end.timeDraw;
-    if (!result && out) el("p", "why", this.body, S.end.fell(name(out.factionId), S.end.defeat[out.cause]));
+    if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);
@@ -85,8 +85,12 @@ export class ResultCard {
       swatch(factionColor(f.factionId), who);
       who.append(name(f.factionId));
       if (f.factionId === store.factionId) el("span", "tag self", who, S.you);
-      const cause = fell.get(f.factionId);
-      if (cause) el("span", "tag", who, cause);
+      const fall = fell.get(f.factionId);
+      if (fall) {
+        el("span", "tag", who, S.end.defeat[fall.cause]);
+        // The one that ended the match had no notice of its own: it is told here.
+        el("p", "fall", who, fallStory(fall, store.factionId, name));
+      }
       el("td", "number", tr, S.perTick("", gathered[i]));
       el("td", "number", tr, String(f.lost));
     }

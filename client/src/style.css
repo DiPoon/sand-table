@@ -813,6 +813,7 @@ button.danger {
   text-align: right;
 }
 .result th:first-child {
+  padding-left: 0;
   text-align: left;
 }
 .result td {
@@ -824,6 +825,25 @@ button.danger {
 }
 .result td .tag {
   margin-left: 6px;
+}
+.result th,
+.result td.number {
+  padding-left: 14px;
+  white-space: nowrap;
+}
+.result td .fall {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  word-break: keep-all;
+}
+/* Ten nations may have fallen, each with a line of its own. */
+.result-body {
+  max-height: calc(100vh - 300px);
+  overflow-y: auto;
+}
+.result-body + .muted {
+  margin-top: 0;
 }
 .result td.number {
   text-align: right;

@@ -21,6 +21,8 @@ fn ours() -> FactionId {
 
 fn board(width: usize, height: usize, a: &[usize], b: &[usize]) -> World {
     let mut world = grid(width, height, 2, 0);
+    // 적은 사단이 없어도 남은 시설로 버틴다(rules.md §10).
+    world.provinces[width * height - 1].factory = 1;
     for (name, positions) in [("A", a), ("B", b)] {
         let id = add_army(&mut world, 0, name);
         for &position in positions {
@@ -222,6 +224,7 @@ fn an_isolated_ready_division_cannot_claim_another_corps_attack() {
     // 5는 목표 밖의 적지다. 6에 있는 A의 온전한 사단은 4에 갈 수 없다.
     let mut world = board(8, 1, &[3, 6], &[3]);
     world.initial_control[6..].fill(Some(ours()));
+    world.provinces[5].factory = 1;
     world.provinces[6].hub = 1;
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
@@ -334,8 +337,10 @@ fn disconnected_objectives_resume_only_after_another_force_opens_the_path() {
 fn visible_defenders_draw_a_coordinated_attack_in_every_destroy_mode() {
     for (seed, mainland) in [(0, false), (3, false), (5, true)] {
         let mut world = board(6, 2, &[0], &[6]);
-        if mainland {
-            world.factions[1].capital = Some(p(5));
+        if !mainland {
+            // 공장이 가장 많은 적의 덩어리를 우리 땅 안에 둔다. 오른쪽의 적지는 포위 지역이 된다.
+            world.initial_control[1] = Some(FactionId::from_index(1));
+            world.provinces[1].factory = 5;
         }
         add_division(&mut world, 1, 3, None);
         let task = Task::Destroy(p(seed));
@@ -373,8 +378,8 @@ fn hidden_units_do_not_change_automatic_paths() {
 
 #[test]
 fn sweeping_territory_next_to_mainland_waits_without_attacking() {
-    let mut world = board(6, 2, &[2], &[8]);
-    world.factions[1].capital = Some(p(5));
+    // 적의 땅은 한 덩어리라 본토다.
+    let world = board(6, 2, &[2], &[8]);
     let task = Task::Destroy(p(2));
     let (mut engine, mut state) = deploy(world, task);
     run(&mut engine, &mut state, 20);

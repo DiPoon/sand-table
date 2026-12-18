@@ -6,7 +6,9 @@ mod common;
 use common::table::{Command, Engine, State};
 use std::collections::BTreeMap;
 
-use sim::testkit::{add_army, add_division, add_island, armor, grid, without_products};
+use sim::testkit::{
+    add_army, add_division, add_island, armor, grid, idle_factories, without_products,
+};
 use sim::{
     ArmyId, DivisionId, Entry, FactionId, Halt, Membership, ProvinceId, Role, SplitMix64, World,
 };
@@ -108,6 +110,7 @@ fn line(n: usize, troops: &[(usize, usize)]) -> World {
     world.provinces[0].hub = 1;
     world.provinces[n - 1].hub = 1;
     without_products(&mut world);
+    idle_factories(&mut world, &[0, n - 1]);
     assert_eq!(add_army(&mut world, 0, "A"), A);
     for &(faction, at) in troops {
         add_division(&mut world, faction, at, (faction == 0).then_some(A));

@@ -4,7 +4,7 @@
 
 import { checkTask, designate, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
-import { type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
@@ -81,7 +81,8 @@ export class Plans {
     const { static: st, provinces, factionId } = this.#store;
     let mission: Mission | null = null;
     if (st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")) {
-      mission = designate(st, provinces.map((p) => p.controller), factionId, cmd.value.task);
+      const control = provinces.map((p) => p.controller);
+      mission = designate(st, control, provinces.map((p) => p.factory), factionId, cmd.value.task);
     }
     // Not one that a reconnect lists again: a later wish may be waiting on top of it.
     if (cmd.case === "assignDivisions" && applyTick < 0) this.leave(cmd.value.divisionIds);
@@ -234,12 +235,14 @@ export class Plans {
             if (index === 0) out.pins = out.sectors = [];
           }
           out.sweepLost = false;
+          forgetEnding(out);
           break;
         }
         case "startOperations":
           out.running = out.queue.length > 0;
           out.wait = Wait.UNSPECIFIED;
           out.sweepLost = false;
+          forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
@@ -297,6 +300,13 @@ function clearOrders(army: Army) {
   army.pins = [];
   army.sectors = [];
   army.sweepLost = false;
+  forgetEnding(army);
+}
+
+/** An operation the player gives clears the notice of one that ended on its own. */
+function forgetEnding(army: Army) {
+  army.endedOrder = 0n;
+  army.ending = Ending.UNSPECIFIED;
 }
 
 /** The stops with one more at the end, unless it is the last one already. */

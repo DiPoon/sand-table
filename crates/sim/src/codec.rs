@@ -23,7 +23,7 @@ use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitType
 use crate::state::{
     Army, Division, Entry, FactionState, ProvinceState, Rail, Role, Shortage, State,
 };
-use crate::verdict::Defeat;
+use crate::verdict::{Defeat, DefeatCause};
 use crate::works::{Claimant, Job, Work};
 use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
@@ -41,7 +41,8 @@ use crate::world::{
 /// 진 까닭, 제한 시간이 들어왔다.
 /// 10에서 칸 목록으로 내리는 이동과 정지가 들어오고, 작전이 모두 빠졌다: 조직의 작전과 야전군,
 /// 사단의 자리와 계획 보너스, 그것을 고치던 명령이 이제 서버에 없다(operations.md).
-const FORMAT: u32 = 10;
+/// 11에서 수도와 승점이 빠지고, 항복의 기준과, 진 진영의 남은 땅이 어디로 갔는지가 들어왔다.
+const FORMAT: u32 = 11;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -323,22 +324,35 @@ fn decode_shortage(code: u8) -> Result<Option<Shortage>, DecodeError> {
     })
 }
 
-/// 진영이 진 까닭을 정규 인코딩의 번호로 바꾼다. 0은 지지 않았을 때다.
-fn defeat_code(defeat: Option<Defeat>) -> u8 {
-    match defeat {
-        None => 0,
-        Some(Defeat::Surrendered) => 1,
-        Some(Defeat::NoLand) => 2,
+impl Defeat {
+    /// 까닭의 번호(0은 지지 않았을 때다), 남은 땅을 받은 진영, 남은 땅의 칸 수.
+    fn encode(defeat: Option<&Self>, e: &mut Encoder) {
+        let Some(Defeat { cause, heir, left }) = defeat else {
+            return e.u8(0);
+        };
+        e.u8(match cause {
+            DefeatCause::Surrendered => 1,
+            DefeatCause::Destroyed => 2,
+            DefeatCause::Overrun => 3,
+        });
+        e.u8(faction_code(*heir));
+        e.u32(*left);
     }
-}
 
-fn decode_defeat(code: u8) -> Result<Option<Defeat>, DecodeError> {
-    Ok(match code {
-        0 => None,
-        1 => Some(Defeat::Surrendered),
-        2 => Some(Defeat::NoLand),
-        _ => return Err(DecodeError::Invalid("faction defeat")),
-    })
+    fn decode(d: &mut Decoder<'_>) -> Result<Option<Self>, DecodeError> {
+        let cause = match d.u8()? {
+            0 => return Ok(None),
+            1 => DefeatCause::Surrendered,
+            2 => DefeatCause::Destroyed,
+            3 => DefeatCause::Overrun,
+            _ => return Err(DecodeError::Invalid("faction defeat")),
+        };
+        Ok(Some(Self {
+            cause,
+            heir: FactionId::new(d.u8()?),
+            left: d.u32()?,
+        }))
+    }
 }
 
 /// 진영을 인코딩의 번호로: 0 = 없음.
@@ -469,7 +483,7 @@ impl State {
                 claimant.encode(encoder);
             }
             encoder.u32(*lost);
-            encoder.u8(defeat_code(*defeat));
+            Defeat::encode(defeat.as_ref(), encoder);
         }
     }
 
@@ -556,7 +570,7 @@ impl State {
                     .map(|_| Claimant::decode(&mut d))
                     .collect::<Result<_, _>>()?,
                 lost: d.u32()?,
-                defeat: decode_defeat(d.u8()?)?,
+                defeat: Defeat::decode(&mut d)?,
             });
         }
         d.finish()?;
@@ -1005,6 +1019,7 @@ impl World {
             armies,
             initial_stock,
             time_limit,
+            surrender_below,
         } = self;
         let mut e = Encoder::new();
         e.u32(FORMAT);
@@ -1026,14 +1041,10 @@ impl World {
         e.write_len(factions.len() + 1);
         e.str("");
         e.str("");
-        e.bool(false);
-        e.i32(0);
         for faction in factions {
-            let Faction { key, name, capital } = faction;
+            let Faction { key, name } = faction;
             e.str(key);
             e.str(name);
-            e.bool(capital.is_some());
-            e.i32(capital.map_or(0, province_as_i32));
         }
         e.write_len(initial_control.len());
         for controller in initial_control {
@@ -1074,6 +1085,8 @@ impl World {
         e.i64(*initial_stock);
         e.bool(time_limit.is_some());
         e.u64(time_limit.unwrap_or(0));
+        e.bool(surrender_below.is_some());
+        e.i64(surrender_below.unwrap_or(0));
         if let Some(shape) = geometry {
             e.u32(shape.spacing);
             e.write_len(shape.vertices.len());
@@ -1090,11 +1103,6 @@ impl World {
         }
         Hash::of(&e.into_bytes())
     }
-}
-
-/// 프로빈스 번호를 `i32` 자리에 쓴다. 로더가 프로빈스를 2^24개까지만 받으므로 들어간다.
-fn province_as_i32(p: ProvinceId) -> i32 {
-    i32::try_from(p.0).expect("프로빈스 번호는 i32에 들어간다")
 }
 
 fn encode_rules(e: &mut Encoder, rules: &Rules) {
@@ -1245,7 +1253,6 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         hub,
         factory,
         coast,
-        victory_points,
         edges,
     } = province;
     e.str(key);
@@ -1256,7 +1263,6 @@ fn encode_province(e: &mut Encoder, province: &Province) {
     e.u8(*hub);
     e.u8(*factory);
     e.bool(*coast);
-    e.i32(*victory_points);
     e.write_len(edges.len());
     for edge in edges {
         let Edge {

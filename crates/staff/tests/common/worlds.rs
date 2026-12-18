@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use sim::testkit::{add_army, add_division, armor, breakthrough, grid, plains};
-use sim::{FactionId, ProvinceId, SplitMix64, TerrainId, UnitTypeId, World};
+use sim::{FactionId, SplitMix64, TerrainId, UnitTypeId, World};
 
 /// 레포의 시나리오.
 pub fn scenario(name: &str) -> World {
@@ -28,7 +28,7 @@ impl Dice {
     }
 }
 
-/// 작은 무작위 지도: 크기, 바다와 언덕, 국경, 수도, 진영의 수(2나 3), 군단과 사단이 시드마다 다르다.
+/// 작은 무작위 지도: 크기, 바다와 언덕, 국경, 진영의 수(2나 3), 군단과 사단이 시드마다 다르다.
 pub fn random(seed: u64) -> World {
     let mut dice = Dice::new(seed ^ 0x5745_4156);
     let factions = 2 + usize::from(dice.roll(4) == 0);
@@ -72,7 +72,8 @@ pub fn random(seed: u64) -> World {
             .filter(|&p| world.initial_control[p] == Some(FactionId::from_index(f)))
             .collect();
         if dice.roll(4) != 0 {
-            world.factions[f].capital = dice.pick(&own).map(|&p| ProvinceId::from_index(p));
+            // 없어진 수도의 몫이다. 뽑고 버려서, 이어지는 난수와 지도를 전과 같게 둔다.
+            let _ = dice.pick(&own);
         }
         for c in 0..2 + dice.roll(3) {
             let corps = add_army(&mut world, f, &format!("{f}-{c}"));

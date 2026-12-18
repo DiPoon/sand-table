@@ -18,16 +18,22 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     const ours = (p: number) => s.provinces[p].controller === s.factionId;
     return { ours: land.filter(ours), enemy: land.filter((p) => !ours(p)) };
   });
-  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page) };
-  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [] };
-  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [] };
+  // The generated map has two nations: fronts and destroys take the other one.
+  const [enemy, name] = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
+    return [f.id, f.name || f.key] as const;
+  });
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [enemy] };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy] };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [] };
   const targets = [south, ...ring].sort((a, b) => a - b);
-  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [] };
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [] };
 
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
     await pointAt(page, first);
-    await expect(page.locator(".hint")).toContainText(`본토 섬멸 · ${initial.enemy.length}칸`);
+    await expect(page.locator(".hint")).toContainText(`${name} 본토 섬멸 · ${initial.enemy.length}칸`);
     await clickCell(page, first);
     await page.keyboard.press("f");
     await clickCell(page, south);
@@ -154,7 +160,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await cancel.click();
     await tool("destroy").click();
     await pointAt(page, pocket);
-    await expect(page.locator(".hint")).toContainText("포위 지역 섬멸 · 1칸");
+    await expect(page.locator(".hint")).toContainText(`${name} 포위 지역 섬멸 · 1칸`);
     await clickCell(page, pocket);
     await tool("occupy").click();
     await clickCell(page, pocket);

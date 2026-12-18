@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { DefeatCause, MatchPhase } from "./gen/sandtable/v1/sandtable_pb";
-import { gatherings, verdict } from "./outcome";
+import { fallText, gatherings, verdict } from "./outcome";
 import type { Status } from "./store";
 
 const status = (gathered: number[], winner: number | null, fell: number[] = []): Status => ({
@@ -10,7 +10,7 @@ const status = (gathered: number[], winner: number | null, fell: number[] = []):
   tick: 10,
   hostFaction: 1,
   players: [],
-  defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED })),
+  defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 })),
   result: winner === null ? undefined : { winner, factions: gathered.map((g, i) => ({ factionId: i + 1, gathered: g, lost: 0 })) },
 });
 
@@ -23,6 +23,16 @@ test("who won, lost or drew", () => {
   expect(verdict(status([5, 9, 5], null, [2]), 2)).toBe("lost");
   // Everybody fell in one tick.
   expect([1, 2].map((f) => verdict(status([0, 0], 0, [1, 2]), f))).toEqual(["draw", "draw"]);
+});
+
+test("what became of a faction that fell", () => {
+  const name = (id: number) => ["", "독일", "폴란드", "소련"][id];
+  const text = (cause: DefeatCause, heir: number, left: number) => fallText({ factionId: 2, cause, heir, left }, 1, name);
+  expect(text(DefeatCause.OVERRUN, 1, 12)).toBe("폴란드 — 생산 시설을 거의 다 잃고 항복했습니다. 남은 땅 12칸을 넘겨받았습니다.");
+  expect(text(DefeatCause.OVERRUN, 3, 12)).toBe("폴란드 — 생산 시설을 거의 다 잃고 항복했습니다. 남은 땅 12칸이 소련에 넘어갔습니다.");
+  expect(text(DefeatCause.SURRENDERED, 0, 5)).toBe("폴란드 — 항복했습니다. 남은 땅 5칸은 주인이 없습니다.");
+  // Nothing was left: nothing to say of it.
+  expect(text(DefeatCause.DESTROYED, 0, 0)).toBe("폴란드 — 사단과 생산 시설을 모두 잃었습니다.");
 });
 
 test("a close result shows what decided it", () => {

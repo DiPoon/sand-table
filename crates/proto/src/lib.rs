@@ -43,4 +43,4 @@ pub mod pb {
 /// 회복이 모자란 까닭, 진영의 경제 장부가 들어왔다.
 /// 10에서 칸 목록으로 내리는 이동과 정지, 참모가 쓰는 규칙의 상수가 들어오고, 작전과 야전군의 명령과
 /// 뷰가 서버에서 빠져 화면과 참모 사이의 메시지(`staff.proto`)가 됐다.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;

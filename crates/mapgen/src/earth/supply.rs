@@ -1,7 +1,7 @@
 //! 허브와 철도.
 //!
 //! 시설이 있는 도시마다 허브를 두고, 거기서 닿지 않는 땅에 허브를 더한다. 땅덩어리마다 뿌리가
-//! 하나 있고(본토는 수도, 바다 건너는 시설이 가장 큰 도시), 철도는 뿌리에서 허브마다 뻗는다.
+//! 하나 있고(본토는 중심 도시, 바다 건너는 시설이 가장 큰 도시), 철도는 뿌리에서 허브마다 뻗는다.
 
 use crate::choose::first_max_by_key;
 use crate::graph::components;
@@ -61,17 +61,17 @@ fn place_hubs(map: &Map, f: usize) -> Vec<usize> {
     hubs
 }
 
-/// 허브가 있는 땅덩어리마다 뿌리 하나: 수도, 없으면 생산 시설이 가장 큰 허브.
+/// 허브가 있는 땅덩어리마다 뿌리 하나: 중심 도시, 없으면 생산 시설이 가장 큰 허브.
 fn roots(map: &Map, f: usize, hubs: &[usize]) -> Vec<usize> {
     let near: Vec<Vec<usize>> = (0..map.provinces.len())
         .map(|p| map.neighbours(p).map(|(_, n)| n).collect())
         .collect();
-    let capital = map.factions[f].capital;
+    let center = map.factions[f].center;
     components(&near, |p| map.faction_of(p) == Some(f))
         .iter()
         .filter_map(|piece| {
             let here = hubs.iter().copied().filter(|h| piece.contains(h));
-            first_max_by_key(here, |h| (h == capital, map.provinces[h].factory))
+            first_max_by_key(here, |h| (h == center, map.provinces[h].factory))
         })
         .collect()
 }

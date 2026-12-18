@@ -93,9 +93,19 @@ export const S = {
     defeat: {
       [DefeatCause.UNSPECIFIED]: "",
       [DefeatCause.SURRENDERED]: "항복",
-      [DefeatCause.NO_LAND]: "땅을 모두 잃음",
+      [DefeatCause.DESTROYED]: "전멸",
+      [DefeatCause.OVERRUN]: "항복",
     } satisfies Record<DefeatCause, string>,
-    fell: (name: string, cause: string) => `${name} — ${cause}`,
+    why: {
+      [DefeatCause.UNSPECIFIED]: "",
+      [DefeatCause.SURRENDERED]: "항복했습니다.",
+      [DefeatCause.DESTROYED]: "사단과 생산 시설을 모두 잃었습니다.",
+      [DefeatCause.OVERRUN]: "생산 시설을 거의 다 잃고 항복했습니다.",
+    } satisfies Record<DefeatCause, string>,
+    fell: (name: string, why: string) => `${name} — ${why}`,
+    heir: (name: string, cells: number) => `남은 땅 ${cells}칸이 ${name}에 넘어갔습니다.`,
+    inherited: (cells: number) => `남은 땅 ${cells}칸을 넘겨받았습니다.`,
+    unclaimed: (cells: number) => `남은 땅 ${cells}칸은 주인이 없습니다.`,
     again: "다시 하기",
     againHint: "같은 지도에서 새 판을 엽니다. 모두 진영을 그대로 잡고 대기실에서 시작합니다",
     waiting: "호스트가 다시 하기를 누르면 새 판이 열립니다.",
@@ -148,7 +158,6 @@ export const S = {
   railState: { open: "", full: "한도까지 참", cut: "끊김" } as Record<"open" | "full" | "cut", string>,
   halted: "교전으로 멈춤 · 재고는 그대로 남음",
   factoryHalted: "교전으로 멈춤",
-  capitalOf: (faction: string) => `${faction}의 수도`,
   terrain: "지형",
   impassable: "통행 불가",
   controller: "통제",
@@ -420,6 +429,11 @@ export const S = {
   queuedBreach: "차례가 오면 작전 중지",
   breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
   sweepLost: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
+  frontEnded: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 국경으로 옮겨 가지 않습니다.`,
+  destroyEnded: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
+  targetUnknown: (name: string, more: boolean) =>
+    `${name}의 전선·섬멸은 맡은 나라를 적기 전에 저장한 것이라 대상을 알 수 없어 끝냈습니다.${more ? " 남은 명령은 실행 버튼으로 재개하세요." : ""}`,
+  unclaimed: "주인 없는 땅",
   tools: "작전 명령",
   tool: {
     front: "전선",
@@ -486,6 +500,7 @@ export const S = {
   staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",
   staffDownOrder: "작전 계산이 멈춰 군단과 사단에 명령할 수 없습니다. 새로고침하면 다시 지휘합니다.",
   reload: "새로고침",
+  fellBehind: "화면이 판을 따라가지 못해 다시 접속했습니다. 작전은 그대로입니다. 판이 멈췄으면 재개를 누르세요.",
   planForgotten: "저장해 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
   rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
@@ -534,6 +549,12 @@ export const S = {
 
 function signed(n: number): string {
   return n < 0 ? String(n) : `+${n}`;
+}
+
+/** A mission's name after the nations it is about, as in "폴란드·발트 본토 섬멸". */
+export function missionName(kind: MissionKind, nations: string[] | null): string {
+  if (!nations) return S.mission[kind];
+  return (nations.length ? nations.join(", ") : S.unclaimed) + " " + S.mission[kind];
 }
 
 export function waitLabel(wait: Wait, kind?: MissionKind): string {

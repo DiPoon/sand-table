@@ -1,7 +1,9 @@
-// What the thread of the staff does with one request of the page. The worker (staff-worker.ts) runs
-// it apart from the drawing; tests run it in place.
+// What the staff does with one request of the line (line.ts): a message of the server or an order
+// of the player. The thread of the staff (staff-worker.ts) runs it apart from the drawing; tests run
+// it in place.
 
 import type { Staff } from "./staff";
+import type { StaffPort } from "./staff-link";
 
 export interface Request {
   /** A ServerMessage, as it came. */
@@ -51,4 +53,67 @@ export function answer(staff: Staff, request: Request): Answer {
     out.memory = staff.save();
   }
   return out;
+}
+
+/**
+ * The staff in this very thread: it answers at once, once it is loaded. Until then the requests
+ * wait, in turn. If it cannot be loaded, or fails on a request, it answers every request after that
+ * with the error.
+ */
+export class StaffDesk implements StaffPort {
+  private staff: Staff | null = null;
+  private broken = "";
+  private unstarted = false;
+  private waiting: [Request, (answer: Answer) => void][] = [];
+  private loading: Promise<void> | null = null;
+
+  constructor(private readonly load: () => Promise<Staff>) {
+    this.restart();
+  }
+
+  ask(request: Request, done: (answer: Answer) => void) {
+    if (this.loading) this.waiting.push([request, done]);
+    else done(this.answer(request));
+  }
+
+  restart() {
+    this.staff = null;
+    this.broken = "";
+    this.unstarted = false;
+    this.waiting = [];
+    const loading: Promise<void> = this.load().then(
+      (staff) => {
+        if (this.loading === loading) this.staff = staff;
+      },
+      (e: unknown) => {
+        if (this.loading !== loading) return;
+        this.broken = String(e);
+        this.unstarted = true;
+      },
+    ).then(() => {
+      if (this.loading !== loading) return;
+      this.loading = null;
+      for (const [request, done] of this.waiting.splice(0)) done(this.answer(request));
+    });
+    this.loading = loading;
+  }
+
+  close() {
+    this.loading = null;
+    this.waiting = [];
+    this.staff = null;
+    this.broken = "closed";
+  }
+
+  private answer(request: Request): Answer {
+    if (this.staff && !this.broken) {
+      try {
+        return answer(this.staff, request);
+      } catch (e) {
+        // It may have stopped in the middle of something, or missed a view. Nothing it says after this can be trusted.
+        this.broken = String(e);
+      }
+    }
+    return { error: this.broken || "no staff", unstarted: this.unstarted };
+  }
 }

@@ -583,7 +583,7 @@ fn a_reload_every_tick_changes_nothing() {
     ] {
         let mut games = [0, 1].map(|_| Game::new(worlds::random(seed), seed));
         let map = Map::of(&games[0].world);
-        let factions = || (0..map.capitals.len()).map(FactionId::from_index);
+        let factions = || (0..map.factions).map(FactionId::from_index);
         let mut scripts = [0, 1].map(|_| {
             let scripts = factions().map(|f| Script::new(f, seed, mood));
             scripts.collect::<Vec<_>>()

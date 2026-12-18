@@ -84,13 +84,9 @@ pub fn sample_operations() -> OperationRules {
     }
 }
 
-/// 수도가 없는 진영.
+/// 진영.
 pub fn faction(key: String, name: String) -> Faction {
-    Faction {
-        key,
-        name,
-        capital: None,
-    }
+    Faction { key, name }
 }
 
 /// 샘플 데이터의 기갑(`data/units.yaml`).
@@ -170,7 +166,6 @@ pub fn province(key: String) -> Province {
         hub: 0,
         factory: 0,
         coast: false,
-        victory_points: 0,
         edges: Vec::new(),
     }
 }
@@ -202,6 +197,7 @@ pub fn empty_world(scenario: &str) -> World {
         armies: Vec::new(),
         initial_stock: 0,
         time_limit: None,
+        surrender_below: None,
     }
 }
 
@@ -334,10 +330,21 @@ pub fn without_products(world: &mut World) {
     }
 }
 
-/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 다른 땅을 모두 잃어도 판이
-/// 끝나지 않는다(rules.md §10).
+/// `sites`마다 아무것도 만들지 않는 생산 시설을 둔다. 사단을 다 잃어도 지지 않아(rules.md §10) 판이
+/// 이어진다.
+pub fn idle_factories(world: &mut World, sites: &[usize]) {
+    world.rules.economy.factory_output.fill(0);
+    for &at in sites {
+        world.provinces[at].factory = 1;
+    }
+}
+
+/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 생산 시설이 하나 있어, 다른 것을
+/// 모두 잃어도 지지 않는다(rules.md §10).
 pub fn add_island(world: &mut World, faction: usize) {
-    world.provinces.push(province(String::from("island")));
+    let mut island = province(String::from("island"));
+    island.factory = 1;
+    world.provinces.push(island);
     world
         .initial_control
         .push(Some(FactionId::from_index(faction)));

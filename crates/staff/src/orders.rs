@@ -224,7 +224,8 @@ impl Desk {
         let i = own(armies, id)?;
         let army = &armies[i];
         let designate = |task: &Task| {
-            let mission = objectives::designate(map, &self.control, self.faction, task);
+            let mission =
+                objectives::designate(map, &self.control, &self.factories, self.faction, task);
             mission.ok_or(match task {
                 Task::Front(_) => Refusal::InvalidLine,
                 Task::Occupy(_) | Task::Destroy(_) => Refusal::InvalidTarget,
@@ -259,6 +260,7 @@ impl Desk {
                     }
                 }
                 a.sweep_lost = false;
+                a.ended = None;
                 a.push_order(next, m);
             }
             Order::Replace { order_id, task, .. } => {
@@ -291,6 +293,7 @@ impl Desk {
                     }
                     a.queue[at] = m;
                     a.sweep_lost = false;
+                    a.ended = None;
                 }
             }
             Order::Start { .. } => {
@@ -303,6 +306,7 @@ impl Desk {
                     a.wait = None;
                     a.redeploy = true;
                     a.sweep_lost = false;
+                    a.ended = None;
                 }
             }
             Order::Stop { .. } => {
@@ -384,7 +388,7 @@ impl Desk {
                 {
                     return Err(Refusal::InvalidFormation);
                 }
-                if !matches!(army.queue.first(),Some(Mission::Front(edges)) if edges.binary_search_by_key(province, |e|e.0).is_ok())
+                if !matches!(army.queue.first(),Some(Mission::Front { edges, .. }) if edges.binary_search_by_key(province, |e|e.0).is_ok())
                 {
                     return Err(Refusal::InvalidTarget);
                 }

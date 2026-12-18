@@ -6,7 +6,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance } from "../src/gen/sandtable/v1/staff_pb";
-import { advance, clickCell, join, pause, resume, settled } from "./army-match";
+import { advance, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8106", viewport: { width: 1280, height: 760 } });
 
@@ -43,11 +43,6 @@ const own = (page: Page) => page.evaluate(() => {
     fighting: own.filter((d) => s.attacks(d)).map((d) => ({ id: d.id, at: d.province })),
   };
 });
-
-const capital = (page: Page, mine: boolean) => page.evaluate((mine) => {
-  const { static: st, factionId } = window.sandtable.store;
-  return st!.factions.find((f) => (f.id === factionId) === mine)!.capital;
-}, mine);
 
 /** Waits until something is true of the page, with the match running. */
 async function until(page: Page, what: string, cond: () => boolean) {
@@ -112,7 +107,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
       await a.keyboard.press(n);
       await a.keyboard.press("s");
     }
-    const [theirs, mine] = [await capital(a, false), await capital(b.page, false)];
+    const [theirs, mine] = [await largestFactory(a, 2), await largestFactory(a, 1)];
     await a.keyboard.press("1");
     await a.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
     await a.keyboard.press("r");
@@ -144,38 +139,71 @@ test("the plan stays in the browser and survives it, and the server gets marches
     for (const list of [sent, b.sent]) for (const kind of kinds(list)) expect(["haltDivision", "marchDivision"]).toContain(kind);
   });
 
-  await test.step("a drawing slower than a tick holds back neither the staff nor a click", async () => {
-    // As a big map is drawn without a GPU: each drawing keeps the page six ticks long.
+  await test.step("however slow the drawing, the army keeps its pace, the map the last view, and a click goes through", async () => {
+    // Slower than a big map without a GPU: each drawing keeps the page as long as six ticks.
     type Slowed = { renderer: { draw: (...args: unknown[]) => boolean; fast?: (...args: unknown[]) => boolean } };
+    type Watched = { stands: Map<number, number>; longest: number; stopWatching: () => void };
+    const counts = () => a.evaluate(() => ({ marches: window.sandtable.measured.marches, late: window.sandtable.measured.refused.INVALID_ROUTE ?? 0 }));
     await a.evaluate(() => {
-      const { renderer } = window.sandtable as unknown as Slowed;
+      const { renderer, store: s } = window.sandtable as unknown as Slowed & { store: typeof window.sandtable.store };
       renderer.fast = renderer.draw.bind(renderer);
       renderer.draw = (...args) => {
-        const end = performance.now() + 120;
+        const end = performance.now() + 300;
         while (performance.now() < end);
         return renderer.fast!(...args);
       };
+      // A division that stands: a way in the plan, none on the server, and neither breaking nor
+      // resting until it may set out. Each view is looked at, drawn or not.
+      const w = window as unknown as Watched;
+      w.stands = new Map();
+      w.longest = 0;
+      w.stopWatching = s.subscribe((c) => {
+        if (c !== "delta") return;
+        for (const d of s.divisions) {
+          if (!d.own) continue;
+          const n = d.path.length && !d.walk.path.length && !d.retreating && d.halt !== 1 ? (w.stands.get(d.id) ?? 0) + 1 : 0;
+          w.stands.set(d.id, n);
+          w.longest = Math.max(w.longest, n);
+        }
+      });
       window.sandtable.measured.answers.length = 0;
+      window.sandtable.measured.shown.length = 0;
     });
+    const before = await counts();
     await resume(a);
     const at = await a.evaluate(() => window.sandtable.store.tick);
     await a.waitForFunction((t) => window.sandtable.store.tick >= t, at + 100, { timeout: 60_000 });
-    const answers = await a.evaluate(() => [...window.sandtable.measured.answers].sort((x, y) => x - y));
     const started = Date.now();
     await a.locator(".army[data-army]", { has: a.locator(".army-number", { hasText: /^1$/ }) }).click();
     await expect(a.locator(".roster-head strong")).toHaveText(/^1 · /);
     const click = Date.now() - started;
     await pause(a);
+    const after = await counts();
+    const sorted = (of: "answers" | "shown") => a.evaluate((of) => [...window.sandtable.measured[of]].sort((x, y) => x - y), of);
+    const [answers, shown] = [await sorted("answers"), await sorted("shown")];
+    const longest = await a.evaluate(() => {
+      const w = window as unknown as Watched;
+      w.stopWatching();
+      return w.longest;
+    });
     // Then the last of it is on the map.
     await a.waitForFunction(() => window.sandtable.drawn);
     await a.evaluate(() => {
       const { renderer } = window.sandtable as unknown as Slowed;
       renderer.draw = renderer.fast!;
     });
-    // An answer waits for one drawing at the most, and mostly for none.
-    expect(answers.length).toBeGreaterThan(50);
-    expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(40);
-    expect(answers.at(-1)).toBeLessThan(400);
+    // The staff answers every view as if nothing were drawn, and what it gives is in time. On this
+    // map a tick is 20 ms: a few marches come late even with nothing drawn (one in a hundred or so,
+    // and a division stands three ticks at the most). With the connection on the page instead, a
+    // quarter come late here and a division stands for more than ten ticks.
+    expect(answers.length).toBeGreaterThan(90);
+    expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(20);
+    const marches = after.marches - before.marches;
+    expect(marches).toBeGreaterThan(0);
+    expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 20);
+    expect(longest, "ticks a division with a way stood").toBeLessThan(5);
+    // The page keeps up with the views: no backlog that grows, only the drawing at the most.
+    expect(shown[Math.floor(shown.length / 2)]).toBeLessThan(300);
     expect(click).toBeLessThan(1000);
   });
 
@@ -236,5 +264,19 @@ test("the plan stays in the browser and survives it, and the server gets marches
     const { served } = await own(again.page);
     expect(served).toBeGreaterThan(0);
     await shot(again.page, "3-back-in-command");
+  });
+
+  await test.step("who leaves finds the faction free at once, though the staff had work waiting", async () => {
+    const first = a.waitForResponse((r) => r.url().includes("/api/match"));
+    const mine = await a.evaluate(() => {
+      const { store: s, session } = window.sandtable;
+      const corps = s.corps()[0].id;
+      const land = s.static!.provinces.filter((p) => s.provinces[p.id].controller === s.factionId && s.static!.passable(p.id));
+      for (let i = 0; i < 200; i++) session.order({ case: "moveArmy", value: { armyId: corps, destination: land[(i * 37) % land.length].id } });
+      document.querySelector<HTMLButtonElement>("button.leave")!.click();
+      return s.static!.faction(s.factionId)!.key;
+    });
+    const { factions } = await (await first).json() as { factions: { key: string; taken: boolean }[] };
+    expect(factions.find((f) => f.key === mine)?.taken).toBe(false);
   });
 });

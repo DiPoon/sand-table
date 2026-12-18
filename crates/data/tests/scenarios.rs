@@ -33,14 +33,14 @@ fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> State {
     state
 }
 
-/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 땅을 모두 잃어 1,088틱에
-/// 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
+/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 사단과 생산 시설을 모두 잃어
+/// 1,088틱에 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
 #[test]
 fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "b421c2f5d9195359306194e9f3222d33de766e97d58ff4d1dc04142f966578e7"
+        "5db728e4c763edbd370763c6851f80bd94b798964cfdc4d86c08c7748be53ffd"
     );
 }
 
@@ -126,9 +126,12 @@ fn committed_scenarios_fill_every_field() {
             armies,
             initial_stock,
             time_limit,
+            surrender_below,
         } = scenario(name);
         mark("initial_stock", initial_stock > 0);
         mark("time_limit", time_limit.is_some());
+        // 항복의 기준은 나라가 여럿인 유럽에만 있다(mapgen의 tests/europe.rs가 본다).
+        assert_eq!(surrender_below, None, "{name}");
         mark("scenario", !scenario_name.is_empty());
         if let Some(shape) = geometry {
             assert_eq!(shape.polygons.len(), provinces.len());
@@ -304,7 +307,6 @@ fn committed_scenarios_fill_every_field() {
             hub,
             factory,
             coast,
-            victory_points,
             edges,
         } in provinces
         {
@@ -318,7 +320,6 @@ fn committed_scenarios_fill_every_field() {
             mark("province.factory", factory > 0);
             mark("province.coast true", coast);
             mark("province.coast false", !coast);
-            mark("province.victory_points", victory_points > 0);
             mark("province.edges", !edges.is_empty());
             for Edge {
                 to,
@@ -335,10 +336,9 @@ fn committed_scenarios_fill_every_field() {
             }
         }
 
-        for Faction { key, name, capital } in factions {
+        for Faction { key, name } in factions {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
-            mark("faction.capital", capital.is_some());
         }
 
         mark(

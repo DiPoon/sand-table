@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use sim::{FactionId, ProvinceId};
 
-use crate::army::{self, Army, Wait};
+use crate::army::{self, Army, Ending, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -28,13 +28,14 @@ impl Desk {
                     map,
                     before,
                     &self.control,
+                    &self.factories,
                     self.faction,
                     mission,
                     &self.enemies,
                 );
                 known.push((old, mission.clone()));
             }
-            if let Some(Mission::Front(edges)) = a.queue.first() {
+            if let Some(Mission::Front { edges, .. }) = a.queue.first() {
                 let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
                 a.pins.retain(|(p, _)| present(p));
                 a.sectors.retain(|(p, _)| present(p));
@@ -57,7 +58,7 @@ impl Desk {
         for a in &mut self.armies {
             // 적군의 후퇴가 끝날 때는 통제권 변화가 없어도 완료 조건이 달라진다.
             for mission in &mut a.queue {
-                if let Mission::Pocket(area) | Mission::Mainland(area) = mission {
+                if let Mission::Pocket { area, .. } | Mission::Mainland { area, .. } = mission {
                     area.retain(|&p| {
                         control[p.index()] != faction
                             || self
@@ -164,7 +165,7 @@ impl Desk {
             return false;
         }
         match (d.assignment, mission) {
-            (Assignment::Hold, Mission::Front(edges)) => {
+            (Assignment::Hold, Mission::Front { edges, .. }) => {
                 self.ours(post) && edges.binary_search_by_key(&post, |e| e.0).is_ok()
             }
             (Assignment::Hold, Mission::Occupy(cells)) => {
@@ -192,10 +193,25 @@ fn advance(a: &mut Army) {
     if a.wait == Some(Wait::Failed) {
         return;
     }
+    let mut told = false;
     while let Some(head) = a.queue.first() {
         let failed = matches!(head, Mission::Breached);
         if !failed && !head.finished() {
             break;
+        }
+        // 맡은 나라와의 국경이 없어진 전선과 그 나라의 땅이 남지 않은 섬멸. 다른 나라로 옮겨 가지 않고
+        // 끝났다고 알린다.
+        let ending = match head {
+            Mission::Front { .. } => Some(Ending::Front),
+            Mission::Pocket { .. } | Mission::Mainland { .. } => Some(Ending::Destroy),
+            _ => None,
+        };
+        // 한 틱에 여럿이 끝나면 앞의 것을 알린다: 전선 뒤에 예약한 섬멸이 같은 틱에 끝나는 일이 흔하다.
+        if let Some(ending) = ending
+            && !told
+        {
+            a.ended = Some((a.order_ids[0], ending));
+            told = true;
         }
         a.remove_order(0);
         a.pins.clear();
@@ -235,5 +251,39 @@ pub(crate) fn rejoin(armies: &mut [Army], d: &mut Division) {
 pub(crate) fn redeploy_corps(armies: &mut [Army], d: &Division) {
     if let Some(corps) = d.corps.and_then(|id| army::find(armies, id)) {
         armies[corps].redeploy = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::String;
+    use alloc::vec;
+    use sim::ArmyId;
+
+    #[test]
+    fn of_two_operations_that_end_in_one_tick_the_first_is_told() {
+        let mut a = Army::corps(ArmyId(1), String::from("A"));
+
+        a.push_order(
+            1,
+            Mission::Front {
+                nations: vec![FactionId::from_index(1)],
+                edges: Vec::new(),
+            },
+        );
+        a.push_order(
+            2,
+            Mission::Pocket {
+                nation: Some(FactionId::from_index(1)),
+                area: Vec::new(),
+            },
+        );
+        a.push_order(3, Mission::Occupy(vec![ProvinceId(0)]));
+        a.running = true;
+        advance(&mut a);
+        assert_eq!(a.ended, Some((1, Ending::Front)));
+        assert_eq!(a.order_ids, [3]);
+        assert!(a.running);
     }
 }

@@ -34,7 +34,7 @@ pub(crate) fn corps(
             let (other, count) = (&border.facing, border.count);
             let facing = (geo.setup.countries.iter()).position(|c| &c.id == other);
             let facing = facing.expect("읽을 때 확인한 나라");
-            let city = border.near.as_ref().unwrap_or(&setup.capital);
+            let city = border.near.as_ref().unwrap_or(&setup.center);
             let city = (geo.cities.iter()).position(|c| &c.key == city);
             let city = city_cells[city.expect("읽을 때 확인한 도시")]
                 .expect("시설이 있는 도시에는 칸이 있다(settle.rs)");

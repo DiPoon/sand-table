@@ -423,9 +423,6 @@ pub struct Province {
     pub x: i32,
     #[prost(int32, tag="5")]
     pub y: i32,
-    /// victory points
-    #[prost(int32, tag="8")]
-    pub vp: i32,
     /// indices into MapGeometry.vertices, implicit closing edge
     #[prost(uint32, repeated, tag="10")]
     pub polygon: ::prost::alloc::vec::Vec<u32>,
@@ -451,9 +448,6 @@ pub struct Faction {
     pub key: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// province ID + 1, 0 = none
-    #[prost(uint32, tag="3")]
-    pub capital: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProvinceView {
@@ -736,6 +730,12 @@ pub struct Defeat {
     pub faction_id: u32,
     #[prost(enumeration="DefeatCause", tag="2")]
     pub cause: i32,
+    /// faction that took over the land it had left, 0 = no one did
+    #[prost(uint32, tag="3")]
+    pub heir: u32,
+    /// how many provinces that was
+    #[prost(uint32, tag="4")]
+    pub left: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MatchResult {
@@ -750,8 +750,8 @@ pub struct MatchResult {
 pub struct FactionResult {
     #[prost(uint32, tag="1")]
     pub faction_id: u32,
-    /// per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
-    /// faction: what its remaining land would gather
+    /// per tick at the end, thousandths of a product: what time-out decides by. A defeated faction
+    /// has no land, so it gathers nothing
     #[prost(int64, tag="2")]
     pub gathered: i64,
     /// divisions destroyed
@@ -1163,7 +1163,10 @@ impl MatchPhase {
 pub enum DefeatCause {
     Unspecified = 0,
     Surrendered = 1,
-    NoLand = 2,
+    /// neither a division nor a factory left
+    Destroyed = 3,
+    /// too few factories left, where the scenario says so
+    Overrun = 4,
 }
 impl DefeatCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1174,7 +1177,8 @@ impl DefeatCause {
         match self {
             Self::Unspecified => "DEFEAT_CAUSE_UNSPECIFIED",
             Self::Surrendered => "DEFEAT_CAUSE_SURRENDERED",
-            Self::NoLand => "DEFEAT_CAUSE_NO_LAND",
+            Self::Destroyed => "DEFEAT_CAUSE_DESTROYED",
+            Self::Overrun => "DEFEAT_CAUSE_OVERRUN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1182,7 +1186,8 @@ impl DefeatCause {
         match value {
             "DEFEAT_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
             "DEFEAT_CAUSE_SURRENDERED" => Some(Self::Surrendered),
-            "DEFEAT_CAUSE_NO_LAND" => Some(Self::NoLand),
+            "DEFEAT_CAUSE_DESTROYED" => Some(Self::Destroyed),
+            "DEFEAT_CAUSE_OVERRUN" => Some(Self::Overrun),
             _ => None,
         }
     }
@@ -1430,6 +1435,10 @@ pub struct Mission {
     /// front
     #[prost(message, repeated, tag="4")]
     pub borders: ::prost::alloc::vec::Vec<Border>,
+    /// Faction IDs a front or a destroy is about, in order. Empty for an occupation, a sweep and a
+    /// failure, and for a front or a destroy of unclaimed land, which is then all it takes.
+    #[prost(uint32, repeated, tag="5")]
+    pub nations: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Sector {
@@ -1479,6 +1488,12 @@ pub struct ArmyPlan {
     pub sectors: ::prost::alloc::vec::Vec<Sector>,
     #[prost(bool, tag="15")]
     pub sweep_lost: bool,
+    /// The order that ended on its own last, and why. Cleared when the player gives this organization
+    /// an operation.
+    #[prost(uint64, tag="16")]
+    pub ended_order: u64,
+    #[prost(enumeration="Ending", tag="17")]
+    pub ending: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {
@@ -1600,6 +1615,42 @@ impl MissionKind {
             "MISSION_KIND_POCKET" => Some(Self::Pocket),
             "MISSION_KIND_MAINLAND" => Some(Self::Mainland),
             "MISSION_KIND_BREACHED" => Some(Self::Breached),
+            _ => None,
+        }
+    }
+}
+/// Why an operation ended on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Ending {
+    Unspecified = 0,
+    /// no border with the nations of the front is left
+    Front = 1,
+    /// saved before the plan named nations; with more than two, its target is unknown
+    Unknown = 2,
+    /// none of the land a destroy tracked is left: taken by us or by another nation
+    Destroy = 3,
+}
+impl Ending {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ENDING_UNSPECIFIED",
+            Self::Front => "ENDING_FRONT",
+            Self::Unknown => "ENDING_UNKNOWN",
+            Self::Destroy => "ENDING_DESTROY",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ENDING_UNSPECIFIED" => Some(Self::Unspecified),
+            "ENDING_FRONT" => Some(Self::Front),
+            "ENDING_UNKNOWN" => Some(Self::Unknown),
+            "ENDING_DESTROY" => Some(Self::Destroy),
             _ => None,
         }
     }

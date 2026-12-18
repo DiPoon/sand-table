@@ -240,8 +240,8 @@ impl Scatter<'_> {
     fn cities(&mut self) {
         let geo = self.geo;
         for country in &geo.setup.countries {
-            let others = country.factories.keys().filter(|&c| c != &country.capital);
-            for name in std::iter::once(&country.capital).chain(others) {
+            let others = country.factories.keys().filter(|&c| c != &country.center);
+            for name in std::iter::once(&country.center).chain(others) {
                 let city = geo.city(name).expect("읽을 때 확인한 도시");
                 self.try_add(self.lens.scale.to_map(city.at), true);
             }
