@@ -4,7 +4,6 @@
 //! 기준 자료(`testdata/reference/`)를 러스트 엔진이 같은 바이트로 다시 쓸 수 있다
 //! ([`reference`]).
 
-pub mod allocation;
 pub mod reference;
 
 mod path;
@@ -15,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::command::Command;
+use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
@@ -47,18 +46,22 @@ pub fn sample_economy() -> EconomyRules {
         cost: alloc::vec![each * PRODUCT; count],
         pace: pace * PRODUCT,
     };
-    let by_hops = Vec::from([1000, 1000, 1000, 750, 500, 250]);
     EconomyRules {
-        gathering: by_hops.clone(),
-        delivery: by_hops,
         factory_output: levels(10, 3),
         hub_storage: levels(5, 3000),
-        hub_throughput: levels(5, 160),
+        cell_storage: 500 * PRODUCT,
         rail_capacity: levels(5, 60),
+        road_capacity: 10 * PRODUCT,
         repair_cost: PRODUCT,
+        org_cost: PRODUCT / 5,
+        unsupplied_recovery: 1000,
         factory_build: build(10, 1800, 30),
         hub_build: build(5, 3000, 40),
         rail_build: build(5, 500, 20),
+        demolish_ticks: 24,
+        max_sends: 500,
+        max_send: 20_000 * PRODUCT,
+        max_route: 128,
     }
 }
 
@@ -321,10 +324,11 @@ pub fn mixed_grid() -> World {
     world
 }
 
-/// 생산 시설과 처음 재고를 없앤다. 병력이 채워지지 않으므로 전투의 피해만 볼 수 있다. 허브는
-/// 그대로라 조직력은 회복한다.
+/// 생산 시설과 처음 재고를 없앤다. 병력이 채워지지 않으므로 전투의 피해만 볼 수 있다. 조직력은 재고가
+/// 없어도 온전한 빠르기로 돌아오게 둔다.
 pub fn without_products(world: &mut World) {
     world.initial_stock = 0;
+    world.rules.economy.unsupplied_recovery = 1000;
     for province in &mut world.provinces {
         province.factory = 0;
     }
@@ -440,6 +444,46 @@ impl Script {
             let destination = ProvinceId(u32::try_from(destination).expect("프로빈스 번호는 u32"));
             let order = order_to(world, state, division.id, destination);
             out.extend(order.map(|order| Command { faction, order }));
+        }
+        out
+    }
+
+    /// 다음 틱의 보내기: 진영마다 열에 `rate`번꼴로 아무 칸에서나 무작위로 걸은 길로 보내고, 이따금 하나를
+    /// 거둔다. 길의 칸이 누구의 것인지는 가리지 않는다.
+    pub fn sends(&mut self, world: &World, state: &State, rate: u64) -> Vec<Command> {
+        let mut out = Vec::new();
+        for (faction, sends) in (0..world.factions.len())
+            .map(FactionId::from_index)
+            .zip(&state.sends)
+        {
+            if state.factions[faction.index()].defeat.is_some() || self.next() % 10 >= rate {
+                continue;
+            }
+            for _ in 0..=self.next() % 4 {
+                let start = self.next() % self.provinces;
+                let start = u32::try_from(start).expect("프로빈스 번호는 u32");
+                let mut path = Vec::from([ProvinceId(start)]);
+                for _ in 0..=self.next() % 8 {
+                    let here = path[path.len() - 1];
+                    let edges = &world.province(here).edges;
+                    let ways = u64::try_from(edges.len()).expect("이웃은 적다");
+                    let to = usize::try_from(self.next() % ways.max(1)).expect("이웃은 적다");
+                    let next = edges.get(to).map(|e| e.to);
+                    path.extend(next.filter(|&p| world.passable(p) && !path.contains(&p)));
+                }
+                if path.len() > 1 && world.passable(path[0]) {
+                    let most = u64::try_from(400 * PRODUCT).expect("양수다");
+                    let amount = i64::try_from(self.next() % most + 1).expect("작다");
+                    let order = Order::Send { path, amount };
+                    out.push(Command { faction, order });
+                }
+            }
+            if let Some(old) = sends.list.first().filter(|_| self.next().is_multiple_of(5)) {
+                let order = Order::CancelSends {
+                    sends: Vec::from([old.id]),
+                };
+                out.push(Command { faction, order });
+            }
         }
         out
     }

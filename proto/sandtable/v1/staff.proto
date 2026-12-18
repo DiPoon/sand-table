@@ -29,6 +29,8 @@ message StaffOrder {
     SetProduction set_production = 15;
     TakeWorks take_works = 16;
     DroppedCommand dropped_command = 17; // from the line, not from the player
+    RallyStock rally_stock = 18;
+    FavorCorps favor_corps = 19;
   }
 }
 
@@ -64,9 +66,21 @@ message SetProduction {
   ProductionList list = 1;
 }
 
-// A build or a raise of the staff that was not sent, or that the server refused.
+// A build, a raise or a send of the staff that was not sent, or that the server refused.
 message DroppedCommand {
   Command command = 1;
+}
+
+// Pile up products in this province before most others, until it is taken back or the province is lost.
+message RallyStock {
+  uint32 province = 1;
+  bool on = 2;
+}
+
+// Supply the provinces where the divisions of this corps are before those of the others.
+message FavorCorps {
+  uint32 army_id = 1;
+  bool on = 2;
 }
 
 // Works of the list become the player's own, as if ordered one by one.
@@ -173,6 +187,30 @@ message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
   repeated DivisionPlan divisions = 2; // in the order of their IDs
   ProductionPlan production = 3;
+  SupplyPlan supply = 4;
+}
+
+// What the automatic supply goes by, and why something does not get what it takes.
+message SupplyPlan {
+  repeated uint32 rally = 1; // provinces where products pile up first
+  repeated uint32 favored = 2; // corps supplied first
+  repeated Lacking divisions = 3; // own divisions short of strength or organization
+  repeated Lacking works = 4; // works that did not get all they could take
+}
+
+message Lacking {
+  uint32 id = 1; // of the division or the work
+  Lack why = 2;
+}
+
+// Why the province has not got what is needed there.
+enum Lack {
+  LACK_UNSPECIFIED = 0;
+  LACK_EMPTY = 1; // nothing is left for it in all the land joined to it
+  LACK_CUT = 2; // no hub and no factory is joined to it
+  LACK_NARROW = 3; // there are products, but the segments on the way carry all they can for a day
+  LACK_FIGHTING = 4; // nothing enters a battle, nor enemy land
+  LACK_COMING = 5; // on the way
 }
 
 message ProductionPlan {

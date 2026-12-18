@@ -13,6 +13,7 @@ use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::occupation;
 use crate::recovery;
+use crate::sends::{self, Roads};
 use crate::state::{Army, Division, FactionState, ProvinceState, Rail, State};
 use crate::verdict::{self, DefeatCause};
 use crate::works;
@@ -28,6 +29,17 @@ pub struct Engine {
     occupancy: Occupancy,
     combat: CombatScratch,
     leadership: Leadership,
+    roads: Roads,
+}
+
+/// 한 진영이 이 틱에 먼저 접수한 짓기와 보내기를 적용한 것. 접수하는 쪽이 틱마다 비워 두고
+/// [`Engine::plan`]에 넘긴다.
+#[derive(Debug, Clone, Default)]
+pub struct Planned {
+    /// 짓고 만드는 명령까지 적용한 장부. 없으면 지금 것이다.
+    books: Option<FactionState>,
+    /// 새로 건 보내기의 수.
+    sends: usize,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -43,6 +55,10 @@ enum Accepted {
     Works(FactionState),
     /// 편성 명령을 적용한 뒤의 군단들. 사단의 소속은 [`corps::apply`]가 바꾼다.
     Organization(Vec<Army>),
+    /// 새 보내기.
+    Send,
+    /// 보내기를 거둔다.
+    CancelSends,
     /// 항복.
     Surrender,
 }
@@ -56,6 +72,7 @@ impl Engine {
             occupancy: Occupancy::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             leadership: Leadership::default(),
+            roads: Roads::new(&world),
             world,
         }
     }
@@ -85,7 +102,6 @@ impl Engine {
                     factory_work: 0,
                     hub_work: 0,
                     stock: storage * world.initial_stock / 1000,
-                    load: 0,
                 }
             })
             .collect();
@@ -103,7 +119,6 @@ impl Engine {
                         b: edge.to,
                         level: edge.rail?,
                         work: 0,
-                        flow: 0,
                     })
                 })
             })
@@ -122,8 +137,6 @@ impl Engine {
                     location: init.location,
                     strength: unit.max_strength,
                     org: unit.max_org,
-                    supply: 0,
-                    shortage: None,
                     received: 0,
                     retreating: false,
                     role: None,
@@ -151,7 +164,7 @@ impl Engine {
             ..FactionState::default()
         };
         let factions = vec![faction; world.factions.len()];
-        let mut state = State {
+        State {
             tick: 0,
             seed,
             provinces,
@@ -159,10 +172,8 @@ impl Engine {
             divisions,
             armies,
             factions,
-        };
-
-        economy::mark_supply(world, &mut state);
-        state
+            sends: sends::none(world.factions.len()),
+        }
     }
 
     /// 명령을 지금 상태에 대고 검증한다. 상태는 바꾸지 않는다(protocol.md §4).
@@ -178,13 +189,16 @@ impl Engine {
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
         still_playing(state, command.faction)?;
-        if command.order.plans_works() {
-            let mut planned = None;
-            let pending = pending.filter(|c| c.faction == command.faction && c.order.plans_works());
+        if command.order.plans_works() || command.order.ships() {
+            let mut planned = Planned::default();
+            let economic = |c: &&Command| c.order.plans_works() || c.order.ships();
+            let pending = pending
+                .filter(|c| c.faction == command.faction)
+                .filter(economic);
             for earlier in pending {
-                self.plan_works(state, earlier, &mut planned)?;
+                self.plan(state, earlier, &mut planned)?;
             }
-            return self.plan_works(state, command, &mut planned);
+            return self.plan(state, command, &mut planned);
         }
         if !command.order.organizes() {
             return self.validate(state, command);
@@ -201,21 +215,27 @@ impl Engine {
         .map(|_| ())
     }
 
-    /// 짓고 만드는 명령과 받는 차례의 명령([`Order::plans_works`])을, 같은 진영이 이 틱에 먼저
-    /// 접수한 것까지 적용한 장부에 대고 검사한다. 그래서 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
+    /// 짓고 만드는 명령([`Order::plans_works`])과 보내기의 명령([`Order::ships`])을, 같은 진영이 이 틱에
+    /// 먼저 접수한 것까지 적용한 것에 대고 검사한다.
     ///
-    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘기는 그 장부다. 통과하면 이 명령까지 적용해
-    /// 둔다. 그래서 접수할 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
-    pub fn plan_works(
+    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘긴다. 통과하면 이 명령까지 적용해 둔다. 그래서 접수할
+    /// 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
+    pub fn plan(
         &self,
         state: &State,
         command: &Command,
-        planned: &mut Option<FactionState>,
+        planned: &mut Planned,
     ) -> Result<(), RejectReason> {
         let faction = command.faction;
         still_playing(state, faction)?;
-        let books = planned.as_ref().unwrap_or(&state.factions[faction.index()]);
-        *planned = Some(works::check(
+        if command.order.ships() {
+            self.check_send(state, command, planned.sends)?;
+            planned.sends += usize::from(matches!(command.order, Order::Send { .. }));
+            return Ok(());
+        }
+        let books = planned.books.as_ref();
+        let books = books.unwrap_or(&state.factions[faction.index()]);
+        planned.books = Some(works::check(
             &self.world,
             state,
             faction,
@@ -223,6 +243,27 @@ impl Engine {
             &command.order,
         )?);
         Ok(())
+    }
+
+    /// 보내기의 명령이 맞는가. `more`는 이 틱에 먼저 접수한 새 보내기의 수다.
+    fn check_send(
+        &self,
+        state: &State,
+        command: &Command,
+        more: usize,
+    ) -> Result<(), RejectReason> {
+        let sends = &state.sends[command.faction.index()];
+        match &command.order {
+            Order::Send { path, amount } => {
+                sends::check(&self.world, path, *amount)?;
+                let full = sends.list.len() + more >= self.world.rules.economy.max_sends;
+                (!full).then_some(()).ok_or(RejectReason::SendsFull)
+            }
+            Order::CancelSends { sends: cancelled } => {
+                sends::check_cancel(&self.world, sends, cancelled)
+            }
+            _ => Err(RejectReason::Malformed),
+        }
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -244,6 +285,10 @@ impl Engine {
                 let books = &state.factions[command.faction.index()];
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
+            Order::Send { .. } => self.check_send(state, command, 0).map(|()| Accepted::Send),
+            Order::CancelSends { .. } => self
+                .check_send(state, command, 0)
+                .map(|()| Accepted::CancelSends),
             order => corps::check(
                 &self.world,
                 state,
@@ -314,6 +359,17 @@ impl Engine {
                 Ok(Accepted::Organization(armies)) => {
                     corps::apply(state, armies, command.faction, &command.order);
                 }
+                Ok(Accepted::Send) => {
+                    if let Order::Send { path, amount } = &command.order {
+                        sends::add(&mut state.sends[command.faction.index()], path, *amount);
+                    }
+                }
+                Ok(Accepted::CancelSends) => {
+                    if let Order::CancelSends { sends } = &command.order {
+                        let list = &mut state.sends[command.faction.index()].list;
+                        list.retain(|s| !sends.contains(&s.id));
+                    }
+                }
                 Ok(Accepted::Surrender) => {
                     let cause = DefeatCause::Surrendered;
                     verdict::drop_out(state, command.faction, cause, &mut result.deaths);
@@ -331,7 +387,7 @@ impl Engine {
         let mut taken = occupation::run(&self.world, state, &self.occupancy);
 
         // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
-        result.approximated = economy::run(&self.world, state, &self.occupancy);
+        let razed = economy::run(&self.world, state, &self.occupancy, &mut self.roads);
 
         // 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
         combat::run(
@@ -349,11 +405,10 @@ impl Engine {
         remove_dead(state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
         works::muster(&self.world, state);
-        works::tidy_order(state);
 
-        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃은 틱에만 새로 찰 수 있다. 판이
-        // 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
-        if taken || !result.deaths.is_empty() {
+        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃었거나 생산 시설을 철거한 틱에만 새로 찰
+        // 수 있다. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        if taken || razed || !result.deaths.is_empty() {
             fallen.extend(verdict::drop_beaten(&self.world, state, &mut result.deaths));
         }
         if !fallen.is_empty() {

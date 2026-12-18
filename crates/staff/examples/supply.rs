@@ -182,11 +182,16 @@ fn main() {
         for rejection in &result.rejections {
             let order = &input[rejection.index].order;
             if order.division().is_none() {
-                println!("  {}: refused {:?}: {order:?}", state.tick, rejection.reason);
+                println!(
+                    "  {}: refused {:?}: {order:?}",
+                    state.tick, rejection.reason
+                );
             }
         }
         for death in &result.deaths {
-            let at = owner.binary_search_by_key(&death.division, |d| d.0).unwrap();
+            let at = owner
+                .binary_search_by_key(&death.division, |d| d.0)
+                .unwrap();
             deaths[owner[at].1.index()] += 1;
         }
         for ((faction, _), tally) in players.iter().zip(&mut tallies) {
@@ -226,7 +231,10 @@ fn main() {
             control.iter().filter(|c| **c == Some(*faction)).count()
         };
         let now: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-        let own = state.provinces.iter().filter(|p| p.controller == Some(*faction));
+        let own = state
+            .provinces
+            .iter()
+            .filter(|p| p.controller == Some(*faction));
         let (stock, factories) = own.fold((0, 0), |(s, f), p| {
             (s + p.stock / PRODUCT, f + u32::from(p.factory))
         });
@@ -242,7 +250,11 @@ fn main() {
             tick(t.wasted),
             t.strength / t.standing.max(1),
             t.org / t.standing.max(1),
-            state.divisions.iter().filter(|d| d.faction == *faction).count(),
+            state
+                .divisions
+                .iter()
+                .filter(|d| d.faction == *faction)
+                .count(),
             deaths[faction.index()],
             books.raised.iter().sum::<u32>(),
             land(&first_control),

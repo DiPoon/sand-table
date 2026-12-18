@@ -53,6 +53,10 @@ pub struct DivisionId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WorkId(pub u32);
 
+/// 보내기의 번호. 일의 번호처럼 진영마다 1부터 차례로 붙이고 다시 쓰지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SendId(pub u32);
+
 /// 진영 번호. 1부터 붙인다.
 ///
 /// 0은 "없음"이었다(state.md §2). 러스트에서는 "없음"을 `Option<FactionId>`의 `None`으로

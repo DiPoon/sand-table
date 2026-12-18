@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file sandtable/v1/sandtable.proto.
  */
 export const file_sandtable_v1_sandtable: GenFile = /*@__PURE__*/
-  fileDesc("ChxzYW5kdGFibGUvdjEvc2FuZHRhYmxlLnByb3RvEgxzYW5kdGFibGUudjEimwIKDUNsaWVudE1lc3NhZ2USJAoFaGVsbG8YASABKAsyEy5zYW5kdGFibGUudjEuSGVsbG9IABIoCgdjb21tYW5kGAIgASgLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmRIABIvCgtzdGFydF9tYXRjaBgDIAEoCzIYLnNhbmR0YWJsZS52MS5TdGFydE1hdGNoSAASKwoJc2V0X3BhdXNlGAQgASgLMhYuc2FuZHRhYmxlLnYxLlNldFBhdXNlSAASKwoJc2V0X3NwZWVkGAUgASgLMhYuc2FuZHRhYmxlLnYxLlNldFNwZWVkSAASKAoHcmVtYXRjaBgGIAEoCzIVLnNhbmR0YWJsZS52MS5SZW1hdGNoSABCBQoDbXNnInAKBUhlbGxvEhgKEHByb3RvY29sX3ZlcnNpb24YASABKA0SEAoIbWF0Y2hfaWQYAiABKAkSDwoHZmFjdGlvbhgDIAEoCRITCgtwbGF5ZXJfbmFtZRgEIAEoCRIVCg1zZXNzaW9uX3Rva2VuGAUgASgJIoAFCgdDb21tYW5kEhIKCmNsaWVudF9zZXEYASABKA0SMwoNc2V0X2NvbW1hbmRlchgPIAEoCzIaLnNhbmR0YWJsZS52MS5TZXRDb21tYW5kZXJIABI5ChBhc3NpZ25fZGl2aXNpb25zGBogASgLMh0uc2FuZHRhYmxlLnYxLkFzc2lnbkRpdmlzaW9uc0gAEiQKBWJ1aWxkGBsgASgLMhMuc2FuZHRhYmxlLnYxLkJ1aWxkSAASLQoKYnVpbGRfcmFpbBgcIAEoCzIXLnNhbmR0YWJsZS52MS5CdWlsZFJhaWxIABIkCgVyYWlzZRgdIAEoCzITLnNhbmR0YWJsZS52MS5SYWlzZUgAEi8KC3BhdXNlX3dvcmtzGB4gASgLMhguc2FuZHRhYmxlLnYxLlBhdXNlV29ya3NIABIxCgxjYW5jZWxfd29ya3MYHyABKAsyGS5zYW5kdGFibGUudjEuQ2FuY2VsV29ya3NIABIuCgpwcmlvcml0aXplGCAgASgLMhguc2FuZHRhYmxlLnYxLlByaW9yaXRpemVIABI1Cg5yZXNldF9wcmlvcml0eRghIAEoCzIbLnNhbmR0YWJsZS52MS5SZXNldFByaW9yaXR5SAASLAoJc3VycmVuZGVyGCIgASgLMhcuc2FuZHRhYmxlLnYxLlN1cnJlbmRlckgAEjUKDm1hcmNoX2RpdmlzaW9uGCMgASgLMhsuc2FuZHRhYmxlLnYxLk1hcmNoRGl2aXNpb25IABIzCg1oYWx0X2RpdmlzaW9uGCQgASgLMhouc2FuZHRhYmxlLnYxLkhhbHREaXZpc2lvbkgAQgUKA2NtZEoECAoQD0oECBAQGiJCCg1NYXJjaERpdmlzaW9uEhMKC2RpdmlzaW9uX2lkGAEgASgNEgwKBHBhdGgYAiADKA0SDgoGYWZyZXNoGAMgASgIIiMKDEhhbHREaXZpc2lvbhITCgtkaXZpc2lvbl9pZBgBIAEoDSJLCg9Bc3NpZ25EaXZpc2lvbnMSFAoMZGl2aXNpb25faWRzGAEgAygNEg8KB2FybXlfaWQYAiABKA0SEQoJbmV3X2NvcnBzGAMgASgIIlMKBUJ1aWxkEigKCGZhY2lsaXR5GAEgASgOMhYuc2FuZHRhYmxlLnYxLkZhY2lsaXR5EhEKCXByb3ZpbmNlcxgCIAMoDRINCgVsZXZlbBgDIAEoDSIpCglCdWlsZFJhaWwSDQoFcm91dGUYASADKA0SDQoFbGV2ZWwYAiABKA0iTAoFUmFpc2USEAoIcHJvdmluY2UYASABKA0SEQoJdW5pdF90eXBlGAIgASgNEg8KB2FybXlfaWQYAyABKA0SDQoFY291bnQYBCABKA0iLgoKUGF1c2VXb3JrcxIQCgh3b3JrX2lkcxgBIAMoDRIOCgZwYXVzZWQYAiABKAgiHwoLQ2FuY2VsV29ya3MSEAoId29ya19pZHMYASADKA0iQAoIQ2xhaW1hbnQSKAoEa2luZBgBIAEoDjIaLnNhbmR0YWJsZS52MS5DbGFpbWFudEtpbmQSCgoCaWQYAiABKA0iWQoKUHJpb3JpdGl6ZRIjCgN3aG8YASABKAsyFi5zYW5kdGFibGUudjEuQ2xhaW1hbnQSJgoGYmVmb3JlGAIgASgLMhYuc2FuZHRhYmxlLnYxLkNsYWltYW50IjQKDVJlc2V0UHJpb3JpdHkSIwoDd2hvGAEgASgLMhYuc2FuZHRhYmxlLnYxLkNsYWltYW50IgsKCVN1cnJlbmRlciIyCgxTZXRDb21tYW5kZXISDwoHYXJteV9pZBgBIAEoDRIRCgljb21tYW5kZXIYAiABKA0iDAoKU3RhcnRNYXRjaCIaCghTZXRQYXVzZRIOCgZwYXVzZWQYASABKAgiGQoIU2V0U3BlZWQSDQoFc3BlZWQYASABKA0iCQoHUmVtYXRjaCKiAgoNU2VydmVyTWVzc2FnZRIoCgd3ZWxjb21lGAEgASgLMhUuc2FuZHRhYmxlLnYxLldlbGNvbWVIABIqCghzbmFwc2hvdBgCIAEoCzIWLnNhbmR0YWJsZS52MS5TbmFwc2hvdEgAEiQKBWRlbHRhGAMgASgLMhMuc2FuZHRhYmxlLnYxLkRlbHRhSAASNQoOY29tbWFuZF9yZXN1bHQYBCABKAsyGy5zYW5kdGFibGUudjEuQ29tbWFuZFJlc3VsdEgAEjEKDG1hdGNoX3N0YXR1cxgFIAEoCzIZLnNhbmR0YWJsZS52MS5NYXRjaFN0YXR1c0gAEiQKBWVycm9yGAYgASgLMhMuc2FuZHRhYmxlLnYxLkVycm9ySABCBQoDbXNnItIBCgdXZWxjb21lEhIKCmZhY3Rpb25faWQYASABKA0SFQoNc2Vzc2lvbl90b2tlbhgCIAEoCRIoCgZzdGF0aWMYAyABKAsyGC5zYW5kdGFibGUudjEuU3RhdGljRGF0YRIpCgZzdGF0dXMYBCABKAsyGS5zYW5kdGFibGUudjEuTWF0Y2hTdGF0dXMSNAoVcGVuZGluZ19hcm15X2NvbW1hbmRzGAUgAygLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmQSEQoJbWF0Y2hfa2V5GAYgASgJItIDCgpTdGF0aWNEYXRhEhEKCWRhdGFfaGFzaBgBIAEoDBInCgh0ZXJyYWlucxgCIAMoCzIVLnNhbmR0YWJsZS52MS5UZXJyYWluEioKCnVuaXRfdHlwZXMYAyADKAsyFi5zYW5kdGFibGUudjEuVW5pdFR5cGUSKQoJcHJvdmluY2VzGAQgAygLMhYuc2FuZHRhYmxlLnYxLlByb3ZpbmNlEiEKBWVkZ2VzGAUgAygLMhIuc2FuZHRhYmxlLnYxLkVkZ2USJwoIZmFjdGlvbnMYBiADKAsyFS5zYW5kdGFibGUudjEuRmFjdGlvbhIrCgpjb21tYW5kZXJzGAggAygLMhcuc2FuZHRhYmxlLnYxLkNvbW1hbmRlchISCgptYXhfcXVldWVkGAkgASgNEisKCGdlb21ldHJ5GAogASgLMhkuc2FuZHRhYmxlLnYxLk1hcEdlb21ldHJ5EisKB2Vjb25vbXkYCyABKAsyGi5zYW5kdGFibGUudjEuRWNvbm9teVJ1bGVzEhIKCnRpbWVfbGltaXQYDCABKAQSMAoKb3BlcmF0aW9ucxgNIAEoCzIcLnNhbmR0YWJsZS52MS5PcGVyYXRpb25SdWxlc0oECAcQCCJsCg5PcGVyYXRpb25SdWxlcxIXCg9taW5fYWR2YW5jZV9vcmcYASABKAMSFAoMdmlzaW9uX3JhbmdlGAIgASgFEisKCnRocmVzaG9sZHMYAyADKAsyFy5zYW5kdGFibGUudjEuVGhyZXNob2xkIjIKCVRocmVzaG9sZBIPCgdtaW5fb3JnGAEgASgDEhQKDG1pbl9zdHJlbmd0aBgCIAEoAyLgAQoMRWNvbm9teVJ1bGVzEhYKDmZhY3Rvcnlfb3V0cHV0GAEgAygDEhMKC2h1Yl9zdG9yYWdlGAIgAygDEhYKDmh1Yl90aHJvdWdocHV0GAMgAygDEhUKDXJhaWxfY2FwYWNpdHkYBCADKAMSFAoMZmFjdG9yeV9jb3N0GAUgAygDEhQKDGZhY3RvcnlfcGFjZRgGIAEoAxIQCghodWJfY29zdBgHIAMoAxIQCghodWJfcGFjZRgIIAEoAxIRCglyYWlsX2Nvc3QYCSADKAMSEQoJcmFpbF9wYWNlGAogASgDIh0KBVBvaW50EgkKAXgYASABKBESCQoBeRgCIAEoESJFCgtNYXBHZW9tZXRyeRIPCgdzcGFjaW5nGAEgASgNEiUKCHZlcnRpY2VzGAIgAygLMhMuc2FuZHRhYmxlLnYxLlBvaW50IlkKCUNvbW1hbmRlchILCgNrZXkYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxhdHRhY2tfYm9udXMYAyABKAMSFQoNZGVmZW5zZV9ib251cxgEIAEoA0oECAUQCCJ2CgdUZXJyYWluEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCW1vdmVfY29zdBgDIAEoAxIVCg1kZWZlbnNlX2JvbnVzGAQgASgDEhQKDGNvbWJhdF93aWR0aBgFIAEoAxIQCghwYXNzYWJsZRgGIAEoCCLjAQoIVW5pdFR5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CgRraW5kGAIgASgOMhYuc2FuZHRhYmxlLnYxLldvcmtLaW5kEhAKCHByb3ZpbmNlGAMgASgNEg0KBW90aGVyGAQgASgNEg0KBWxldmVsGAUgASgNEhEKCXVuaXRfdHlwZRgGIAEoDRIMCgRhcm15GAcgASgNEhAKCHByb2dyZXNzGAggASgDEg4KBnBhdXNlZBgJIAEoCBIQCghyZWNlaXZlZBgKIAEoAxIoCghzaG9ydGFnZRgLIAEoDjIWLnNhbmR0YWJsZS52MS5TaG9ydGFnZSJJCg9SZW1vdmVkRGl2aXNpb24SCgoCaWQYASABKA0SKgoGcmVhc29uGAIgASgOMhouc2FuZHRhYmxlLnYxLlJlbW92ZVJlYXNvbiKuAgoFRGVsdGESDAoEdGljaxgBIAEoBBItCglwcm92aW5jZXMYAiADKAsyGi5zYW5kdGFibGUudjEuUHJvdmluY2VWaWV3Ei0KCWRpdmlzaW9ucxgDIAMoCzIaLnNhbmR0YWJsZS52MS5EaXZpc2lvblZpZXcSLgoHcmVtb3ZlZBgEIAMoCzIdLnNhbmR0YWJsZS52MS5SZW1vdmVkRGl2aXNpb24SJgoGYXJtaWVzGAUgAygLMhYuc2FuZHRhYmxlLnYxLkFybXlWaWV3EioKB2ZhY3Rpb24YBiABKAsyGS5zYW5kdGFibGUudjEuRmFjdGlvblZpZXcSJQoFcmFpbHMYByADKAsyFi5zYW5kdGFibGUudjEuUmFpbFZpZXcSDgoGc2NvcmVzGAggAygDIpABCg1Db21tYW5kUmVzdWx0EhIKCmNsaWVudF9zZXEYASABKA0SKwoGc3RhdHVzGAIgASgOMhsuc2FuZHRhYmxlLnYxLkNvbW1hbmRTdGF0dXMSKgoGcmVhc29uGAMgASgOMhouc2FuZHRhYmxlLnYxLlJlamVjdFJlYXNvbhISCgphcHBseV90aWNrGAQgASgEIioKBlBsYXllchISCgpmYWN0aW9uX2lkGAEgASgNEgwKBG5hbWUYAiABKAki8gEKC01hdGNoU3RhdHVzEicKBXBoYXNlGAEgASgOMhguc2FuZHRhYmxlLnYxLk1hdGNoUGhhc2USDgoGcGF1c2VkGAIgASgIEg0KBXNwZWVkGAMgASgNEgwKBHRpY2sYBCABKAQSFAoMaG9zdF9mYWN0aW9uGAUgASgNEiUKB3BsYXllcnMYBiADKAsyFC5zYW5kdGFibGUudjEuUGxheWVyEiUKB2RlZmVhdHMYByADKAsyFC5zYW5kdGFibGUudjEuRGVmZWF0EikKBnJlc3VsdBgIIAEoCzIZLnNhbmR0YWJsZS52MS5NYXRjaFJlc3VsdCJiCgZEZWZlYXQSEgoKZmFjdGlvbl9pZBgBIAEoDRIoCgVjYXVzZRgCIAEoDjIZLnNhbmR0YWJsZS52MS5EZWZlYXRDYXVzZRIMCgRoZWlyGAMgASgNEgwKBGxlZnQYBCABKA0iTAoLTWF0Y2hSZXN1bHQSDgoGd2lubmVyGAEgASgNEi0KCGZhY3Rpb25zGAIgAygLMhsuc2FuZHRhYmxlLnYxLkZhY3Rpb25SZXN1bHQiQwoNRmFjdGlvblJlc3VsdBISCgpmYWN0aW9uX2lkGAEgASgNEhAKCGdhdGhlcmVkGAIgASgDEgwKBGxvc3QYAyABKA0iTgoFRXJyb3ISJQoEY29kZRgBIAEoDjIXLnNhbmR0YWJsZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCRINCgVmYXRhbBgDIAEoCCpMCghGYWNpbGl0eRIYChRGQUNJTElUWV9VTlNQRUNJRklFRBAAEhQKEEZBQ0lMSVRZX0ZBQ1RPUlkQARIQCgxGQUNJTElUWV9IVUIQAiqZAgoMQ2xhaW1hbnRLaW5kEh0KGUNMQUlNQU5UX0tJTkRfVU5TUEVDSUZJRUQQABIaChZDTEFJTUFOVF9LSU5EX0ZJR0hUSU5HEAESGQoVQ0xBSU1BTlRfS0lORF9SRVNUSU5HEAISGQoVQ0xBSU1BTlRfS0lORF9SQUlTSU5HEAMSFgoSQ0xBSU1BTlRfS0lORF9IVUJTEAQSFwoTQ0xBSU1BTlRfS0lORF9SQUlMUxAFEhsKF0NMQUlNQU5UX0tJTkRfRkFDVE9SSUVTEAYSFgoSQ0xBSU1BTlRfS0lORF9BUk1ZEAcSGgoWQ0xBSU1BTlRfS0lORF9ESVZJU0lPThAIEhYKEkNMQUlNQU5UX0tJTkRfV09SSxAJKqgBCghTaG9ydGFnZRIYChRTSE9SVEFHRV9VTlNQRUNJRklFRBAAEhMKD1NIT1JUQUdFX05PX0hVQhABEhQKEFNIT1JUQUdFX1NFVkVSRUQQAhISCg5TSE9SVEFHRV9TVE9DSxADEhcKE1NIT1JUQUdFX1RIUk9VR0hQVVQQBBIRCg1TSE9SVEFHRV9SQUlMEAUSFwoTU0hPUlRBR0VfUkVUUkVBVElORxAGKkUKBEhhbHQSFAoQSEFMVF9VTlNQRUNJRklFRBAAEhUKEUhBTFRfT1JHQU5JWkFUSU9OEAESEAoMSEFMVF9PUFBPU0VEEAIqeAoIV29ya0tpbmQSGQoVV09SS19LSU5EX1VOU1BFQ0lGSUVEEAASFQoRV09SS19LSU5EX0ZBQ1RPUlkQARIRCg1XT1JLX0tJTkRfSFVCEAISEgoOV09SS19LSU5EX1JBSUwQAxITCg9XT1JLX0tJTkRfUkFJU0UQBCpqCgxSZW1vdmVSZWFzb24SHQoZUkVNT1ZFX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFTU9WRV9SRUFTT05fREVTVFJPWUVEEAESHgoaUkVNT1ZFX1JFQVNPTl9PVVRfT0ZfU0lHSFQQAippCg1Db21tYW5kU3RhdHVzEh4KGkNPTU1BTkRfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGwoXQ09NTUFORF9TVEFUVVNfQUNDRVBURUQQARIbChdDT01NQU5EX1NUQVRVU19SRUpFQ1RFRBACKsMGCgxSZWplY3RSZWFzb24SHQoZUkVKRUNUX1JFQVNPTl9VTlNQRUNJRklFRBAAEhsKF1JFSkVDVF9SRUFTT05fTUFMRk9STUVEEAESIwofUkVKRUNUX1JFQVNPTl9OT1RfWU9VUl9ESVZJU0lPThACEiUKIVJFSkVDVF9SRUFTT05fRElWSVNJT05fUkVUUkVBVElORxADEiIKHlJFSkVDVF9SRUFTT05fVU5LTk9XTl9QUk9WSU5DRRAEEhkKFVJFSkVDVF9SRUFTT05fTk9fUEFUSBAFEhwKGFJFSkVDVF9SRUFTT05fUVVFVUVfRlVMTBAGEiMKH1JFSkVDVF9SRUFTT05fTUFUQ0hfTk9UX1NUQVJURUQQBxIfChtSRUpFQ1RfUkVBU09OX05PVF9ZT1VSX0FSTVkQCBIeChpSRUpFQ1RfUkVBU09OX0lOVkFMSURfTElORRAJEiMKH1JFSkVDVF9SRUFTT05fVU5LTk9XTl9DT01NQU5ERVIQChIgChxSRUpFQ1RfUkVBU09OX0lOVkFMSURfVEFSR0VUEAwSGwoXUkVKRUNUX1JFQVNPTl9QTEFOX0ZVTEwQDhIeChpSRUpFQ1RfUkVBU09OX05PX09CSkVDVElWRRAPEhwKGFJFSkVDVF9SRUFTT05fUEVSU0lTVEVOVBAQEiMKH1JFSkVDVF9SRUFTT05fSU5WQUxJRF9GT1JNQVRJT04QERIdChlSRUpFQ1RfUkVBU09OX1NUQUxFX09SREVSEBISHAoYUkVKRUNUX1JFQVNPTl9DT1JQU19GVUxMEBQSHgoaUkVKRUNUX1JFQVNPTl9JTlZBTElEX1NJVEUQFRIbChdSRUpFQ1RfUkVBU09OX01BWF9MRVZFTBAWEh8KG1JFSkVDVF9SRUFTT05fSU5WQUxJRF9ST1VURRAXEhgKFFJFSkVDVF9SRUFTT05fTk9fSFVCEBgSHgoaUkVKRUNUX1JFQVNPTl9VTktOT1dOX1dPUksQGRIcChhSRUpFQ1RfUkVBU09OX1dPUktTX0ZVTEwQGhIcChhSRUpFQ1RfUkVBU09OX01BVENIX09WRVIQGyIECAsQCyIECA0QDSIECBMQEypwCgpNYXRjaFBoYXNlEhsKF01BVENIX1BIQVNFX1VOU1BFQ0lGSUVEEAASFQoRTUFUQ0hfUEhBU0VfTE9CQlkQARIXChNNQVRDSF9QSEFTRV9SVU5OSU5HEAISFQoRTUFUQ0hfUEhBU0VfRU5ERUQQAyqFAQoLRGVmZWF0Q2F1c2USHAoYREVGRUFUX0NBVVNFX1VOU1BFQ0lGSUVEEAASHAoYREVGRUFUX0NBVVNFX1NVUlJFTkRFUkVEEAESGgoWREVGRUFUX0NBVVNFX0RFU1RST1lFRBADEhgKFERFRkVBVF9DQVVTRV9PVkVSUlVOEAQiBAgCEAIq0wIKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASGgoWRVJST1JfQ09ERV9CQURfTUVTU0FHRRABEiIKHkVSUk9SX0NPREVfVU5TVVBQT1JURURfVkVSU0lPThACEhwKGEVSUk9SX0NPREVfVU5LTk9XTl9NQVRDSBADEh4KGkVSUk9SX0NPREVfVU5LTk9XTl9GQUNUSU9OEAQSHAoYRVJST1JfQ09ERV9GQUNUSU9OX1RBS0VOEAUSGQoVRVJST1JfQ09ERV9OT1RfSk9JTkVEEAYSFwoTRVJST1JfQ09ERV9OT1RfSE9TVBAHEhwKGEVSUk9SX0NPREVfSU5WQUxJRF9TUEVFRBAIEhwKGEVSUk9SX0NPREVfU0xPV19DT05TVU1FUhAJEh4KGkVSUk9SX0NPREVfU0VSVkVSX1NIVVRET1dOEApCN1o1c2FuZHRhYmxlL3NlcnZlci9pbnRlcm5hbC9wYi9zYW5kdGFibGUvdjE7c2FuZHRhYmxldjFiBnByb3RvMw");
+  fileDesc("ChxzYW5kdGFibGUvdjEvc2FuZHRhYmxlLnByb3RvEgxzYW5kdGFibGUudjEimwIKDUNsaWVudE1lc3NhZ2USJAoFaGVsbG8YASABKAsyEy5zYW5kdGFibGUudjEuSGVsbG9IABIoCgdjb21tYW5kGAIgASgLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmRIABIvCgtzdGFydF9tYXRjaBgDIAEoCzIYLnNhbmR0YWJsZS52MS5TdGFydE1hdGNoSAASKwoJc2V0X3BhdXNlGAQgASgLMhYuc2FuZHRhYmxlLnYxLlNldFBhdXNlSAASKwoJc2V0X3NwZWVkGAUgASgLMhYuc2FuZHRhYmxlLnYxLlNldFNwZWVkSAASKAoHcmVtYXRjaBgGIAEoCzIVLnNhbmR0YWJsZS52MS5SZW1hdGNoSABCBQoDbXNnInAKBUhlbGxvEhgKEHByb3RvY29sX3ZlcnNpb24YASABKA0SEAoIbWF0Y2hfaWQYAiABKAkSDwoHZmFjdGlvbhgDIAEoCRITCgtwbGF5ZXJfbmFtZRgEIAEoCRIVCg1zZXNzaW9uX3Rva2VuGAUgASgJIt0FCgdDb21tYW5kEhIKCmNsaWVudF9zZXEYASABKA0SMwoNc2V0X2NvbW1hbmRlchgPIAEoCzIaLnNhbmR0YWJsZS52MS5TZXRDb21tYW5kZXJIABI5ChBhc3NpZ25fZGl2aXNpb25zGBogASgLMh0uc2FuZHRhYmxlLnYxLkFzc2lnbkRpdmlzaW9uc0gAEiQKBWJ1aWxkGBsgASgLMhMuc2FuZHRhYmxlLnYxLkJ1aWxkSAASLQoKYnVpbGRfcmFpbBgcIAEoCzIXLnNhbmR0YWJsZS52MS5CdWlsZFJhaWxIABIkCgVyYWlzZRgdIAEoCzITLnNhbmR0YWJsZS52MS5SYWlzZUgAEi8KC3BhdXNlX3dvcmtzGB4gASgLMhguc2FuZHRhYmxlLnYxLlBhdXNlV29ya3NIABIxCgxjYW5jZWxfd29ya3MYHyABKAsyGS5zYW5kdGFibGUudjEuQ2FuY2VsV29ya3NIABIsCglzdXJyZW5kZXIYIiABKAsyFy5zYW5kdGFibGUudjEuU3VycmVuZGVySAASNQoObWFyY2hfZGl2aXNpb24YIyABKAsyGy5zYW5kdGFibGUudjEuTWFyY2hEaXZpc2lvbkgAEjMKDWhhbHRfZGl2aXNpb24YJCABKAsyGi5zYW5kdGFibGUudjEuSGFsdERpdmlzaW9uSAASIgoEc2VuZBglIAEoCzISLnNhbmR0YWJsZS52MS5TZW5kSAASMQoMY2FuY2VsX3NlbmRzGCYgASgLMhkuc2FuZHRhYmxlLnYxLkNhbmNlbFNlbmRzSAASKgoIZGVtb2xpc2gYJyABKAsyFi5zYW5kdGFibGUudjEuRGVtb2xpc2hIABIzCg1kZW1vbGlzaF9yYWlsGCggASgLMhouc2FuZHRhYmxlLnYxLkRlbW9saXNoUmFpbEgAQgUKA2NtZEoECAoQD0oECBAQGkoECCAQIUoECCEQIiJCCg1NYXJjaERpdmlzaW9uEhMKC2RpdmlzaW9uX2lkGAEgASgNEgwKBHBhdGgYAiADKA0SDgoGYWZyZXNoGAMgASgIIiMKDEhhbHREaXZpc2lvbhITCgtkaXZpc2lvbl9pZBgBIAEoDSJLCg9Bc3NpZ25EaXZpc2lvbnMSFAoMZGl2aXNpb25faWRzGAEgAygNEg8KB2FybXlfaWQYAiABKA0SEQoJbmV3X2NvcnBzGAMgASgIIlMKBUJ1aWxkEigKCGZhY2lsaXR5GAEgASgOMhYuc2FuZHRhYmxlLnYxLkZhY2lsaXR5EhEKCXByb3ZpbmNlcxgCIAMoDRINCgVsZXZlbBgDIAEoDSIpCglCdWlsZFJhaWwSDQoFcm91dGUYASADKA0SDQoFbGV2ZWwYAiABKA0iTAoFUmFpc2USEAoIcHJvdmluY2UYASABKA0SEQoJdW5pdF90eXBlGAIgASgNEg8KB2FybXlfaWQYAyABKA0SDQoFY291bnQYBCABKA0iLgoKUGF1c2VXb3JrcxIQCgh3b3JrX2lkcxgBIAMoDRIOCgZwYXVzZWQYAiABKAgiHwoLQ2FuY2VsV29ya3MSEAoId29ya19pZHMYASADKA0iRwoIRGVtb2xpc2gSKAoIZmFjaWxpdHkYASABKA4yFi5zYW5kdGFibGUudjEuRmFjaWxpdHkSEQoJcHJvdmluY2VzGAIgAygNIh0KDERlbW9saXNoUmFpbBINCgVyb3V0ZRgBIAMoDSIkCgRTZW5kEgwKBHBhdGgYASADKA0SDgoGYW1vdW50GAIgASgDIh8KC0NhbmNlbFNlbmRzEhAKCHNlbmRfaWRzGAEgAygNIgsKCVN1cnJlbmRlciIyCgxTZXRDb21tYW5kZXISDwoHYXJteV9pZBgBIAEoDRIRCgljb21tYW5kZXIYAiABKA0iDAoKU3RhcnRNYXRjaCIaCghTZXRQYXVzZRIOCgZwYXVzZWQYASABKAgiGQoIU2V0U3BlZWQSDQoFc3BlZWQYASABKA0iCQoHUmVtYXRjaCKiAgoNU2VydmVyTWVzc2FnZRIoCgd3ZWxjb21lGAEgASgLMhUuc2FuZHRhYmxlLnYxLldlbGNvbWVIABIqCghzbmFwc2hvdBgCIAEoCzIWLnNhbmR0YWJsZS52MS5TbmFwc2hvdEgAEiQKBWRlbHRhGAMgASgLMhMuc2FuZHRhYmxlLnYxLkRlbHRhSAASNQoOY29tbWFuZF9yZXN1bHQYBCABKAsyGy5zYW5kdGFibGUudjEuQ29tbWFuZFJlc3VsdEgAEjEKDG1hdGNoX3N0YXR1cxgFIAEoCzIZLnNhbmR0YWJsZS52MS5NYXRjaFN0YXR1c0gAEiQKBWVycm9yGAYgASgLMhMuc2FuZHRhYmxlLnYxLkVycm9ySABCBQoDbXNnItIBCgdXZWxjb21lEhIKCmZhY3Rpb25faWQYASABKA0SFQoNc2Vzc2lvbl90b2tlbhgCIAEoCRIoCgZzdGF0aWMYAyABKAsyGC5zYW5kdGFibGUudjEuU3RhdGljRGF0YRIpCgZzdGF0dXMYBCABKAsyGS5zYW5kdGFibGUudjEuTWF0Y2hTdGF0dXMSNAoVcGVuZGluZ19hcm15X2NvbW1hbmRzGAUgAygLMhUuc2FuZHRhYmxlLnYxLkNvbW1hbmQSEQoJbWF0Y2hfa2V5GAYgASgJItIDCgpTdGF0aWNEYXRhEhEKCWRhdGFfaGFzaBgBIAEoDBInCgh0ZXJyYWlucxgCIAMoCzIVLnNhbmR0YWJsZS52MS5UZXJyYWluEioKCnVuaXRfdHlwZXMYAyADKAsyFi5zYW5kdGFibGUudjEuVW5pdFR5cGUSKQoJcHJvdmluY2VzGAQgAygLMhYuc2FuZHRhYmxlLnYxLlByb3ZpbmNlEiEKBWVkZ2VzGAUgAygLMhIuc2FuZHRhYmxlLnYxLkVkZ2USJwoIZmFjdGlvbnMYBiADKAsyFS5zYW5kdGFibGUudjEuRmFjdGlvbhIrCgpjb21tYW5kZXJzGAggAygLMhcuc2FuZHRhYmxlLnYxLkNvbW1hbmRlchISCgptYXhfcXVldWVkGAkgASgNEisKCGdlb21ldHJ5GAogASgLMhkuc2FuZHRhYmxlLnYxLk1hcEdlb21ldHJ5EisKB2Vjb25vbXkYCyABKAsyGi5zYW5kdGFibGUudjEuRWNvbm9teVJ1bGVzEhIKCnRpbWVfbGltaXQYDCABKAQSMAoKb3BlcmF0aW9ucxgNIAEoCzIcLnNhbmR0YWJsZS52MS5PcGVyYXRpb25SdWxlc0oECAcQCCJsCg5PcGVyYXRpb25SdWxlcxIXCg9taW5fYWR2YW5jZV9vcmcYASABKAMSFAoMdmlzaW9uX3JhbmdlGAIgASgFEisKCnRocmVzaG9sZHMYAyADKAsyFy5zYW5kdGFibGUudjEuVGhyZXNob2xkIjIKCVRocmVzaG9sZBIPCgdtaW5fb3JnGAEgASgDEhQKDG1pbl9zdHJlbmd0aBgCIAEoAyKPAwoMRWNvbm9teVJ1bGVzEhYKDmZhY3Rvcnlfb3V0cHV0GAEgAygDEhMKC2h1Yl9zdG9yYWdlGAIgAygDEhUKDXJhaWxfY2FwYWNpdHkYBCADKAMSFAoMZmFjdG9yeV9jb3N0GAUgAygDEhQKDGZhY3RvcnlfcGFjZRgGIAEoAxIQCghodWJfY29zdBgHIAMoAxIQCghodWJfcGFjZRgIIAEoAxIRCglyYWlsX2Nvc3QYCSADKAMSEQoJcmFpbF9wYWNlGAogASgDEhQKDGNlbGxfc3RvcmFnZRgLIAEoAxIVCg1yb2FkX2NhcGFjaXR5GAwgASgDEhMKC3JlcGFpcl9jb3N0GA0gASgDEhAKCG9yZ19jb3N0GA4gASgDEhsKE3Vuc3VwcGxpZWRfcmVjb3ZlcnkYDyABKAMSFgoOZGVtb2xpc2hfdGlja3MYECABKAMSEQoJbWF4X3NlbmRzGBEgASgNEhAKCG1heF9zZW5kGBIgASgDEhEKCW1heF9yb3V0ZRgTIAEoDUoECAMQBCIdCgVQb2ludBIJCgF4GAEgASgREgkKAXkYAiABKBEiRQoLTWFwR2VvbWV0cnkSDwoHc3BhY2luZxgBIAEoDRIlCgh2ZXJ0aWNlcxgCIAMoCzITLnNhbmR0YWJsZS52MS5Qb2ludCJZCglDb21tYW5kZXISCwoDa2V5GAEgASgJEgwKBG5hbWUYAiABKAkSFAoMYXR0YWNrX2JvbnVzGAMgASgDEhUKDWRlZmVuc2VfYm9udXMYBCABKANKBAgFEAgidgoHVGVycmFpbhILCgNrZXkYASABKAkSDAoEbmFtZRgCIAEoCRIRCgltb3ZlX2Nvc3QYAyABKAMSFQoNZGVmZW5zZV9ib251cxgEIAEoAxIUCgxjb21iYXRfd2lkdGgYBSABKAMSEAoIcGFzc2FibGUYBiABKAgi4wEKCFVuaXRUeXBlEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhQKDG1heF9zdHJlbmd0aBgDIAEoBRIPCgdtYXhfb3JnGAQgASgFEg4KBmF0dGFjaxgFIAEoAxIPCgdkZWZlbnNlGAYgASgDEg0KBXNwZWVkGAcgASgDEhQKDG9yZ19yZWNvdmVyeRgIIAEoAxINCgV3aWR0aBgJIAEoAxIYChByZWluZm9yY2VfY2hhbmNlGAogASgDEhIKCnJhaXNlX2Nvc3QYCyABKAMSEgoKcmFpc2VfcGFjZRgMIAEoAyJ+CghQcm92aW5jZRILCgNrZXkYASABKAkSDAoEbmFtZRgCIAEoCRIPCgd0ZXJyYWluGAMgASgNEgkKAXgYBCABKAUSCQoBeRgFIAEoBRIPCgdwb2x5Z29uGAogAygNEg0KBWNvYXN0GAkgASgISgQIBhAHSgQIBxAISgQICBAJIkMKBEVkZ2USCQoBYRgBIAEoDRIJCgFiGAIgASgNEhAKCGRpc3RhbmNlGAMgASgDEg0KBXJpdmVyGAQgASgNSgQIBRAGIioKB0ZhY3Rpb24SCwoDa2V5GAEgASgJEgwKBG5hbWUYAiABKAlKBAgDEAQimAEKDFByb3ZpbmNlVmlldxIKCgJpZBgBIAEoDRISCgpjb250cm9sbGVyGAIgASgNEg8KB3Zpc2libGUYAyABKAgSEQoJaW5fYmF0dGxlGAQgASgIEg8KB2ZhY3RvcnkYBSABKA0SCwoDaHViGAYgASgNEiYKA293bhgHIAEoCzIZLnNhbmR0YWJsZS52MS5Pd25Qcm92aW5jZSJQCgtPd25Qcm92aW5jZRINCgVzdG9jaxgBIAEoAxIUCgxmYWN0b3J5X3dvcmsYBiABKAMSEAoIaHViX3dvcmsYByABKANKBAgCEAZKBAgIEAkiUQoIUmFpbFZpZXcSCQoBYRgBIAEoDRIJCgFiGAIgASgNEg0KBWxldmVsGAMgASgNEhEKBHdvcmsYBSABKANIAIgBAUIHCgVfd29ya0oECAQQBSK/AgoMRGl2aXNpb25WaWV3EgoKAmlkGAEgASgNEg8KB2ZhY3Rpb24YAiABKA0SDAoEdHlwZRgDIAEoDRIMCgRuYW1lGAQgASgJEhAKCHByb3ZpbmNlGAUgASgNEhAKCHN0cmVuZ3RoGAYgASgFEgsKA29yZxgHIAEoBRISCgpyZXRyZWF0aW5nGAggASgIEgsKA293bhgJIAEoCBIMCgRwYXRoGAogAygNEhAKCHByb2dyZXNzGAsgASgDEgwKBGFybXkYDSABKA0SIAoEaGFsdBgSIAEoDjISLnNhbmR0YWJsZS52MS5IYWx0EhkKDGVudGVyZWRfZnJvbRgTIAEoDUgAiAEBEhAKCHJlY2VpdmVkGBYgASgDQg8KDV9lbnRlcmVkX2Zyb21KBAgOEBJKBAgVEBZKBAgMEA1KBAgUEBUiPQoIQXJteVZpZXcSCgoCaWQYASABKA0SDAoEbmFtZRgCIAEoCRIRCgljb21tYW5kZXIYAyABKA1KBAgEEBoiqAIKCFNuYXBzaG90EgwKBHRpY2sYASABKAQSLQoJcHJvdmluY2VzGAIgAygLMhouc2FuZHRhYmxlLnYxLlByb3ZpbmNlVmlldxItCglkaXZpc2lvbnMYAyADKAsyGi5zYW5kdGFibGUudjEuRGl2aXNpb25WaWV3EiYKBmFybWllcxgEIAMoCzIWLnNhbmR0YWJsZS52MS5Bcm15VmlldxIqCgdmYWN0aW9uGAUgASgLMhkuc2FuZHRhYmxlLnYxLkZhY3Rpb25WaWV3EiUKBXJhaWxzGAYgAygLMhYuc2FuZHRhYmxlLnYxLlJhaWxWaWV3Eg4KBnNjb3JlcxgHIAMoAxIlCgVzZW5kcxgIIAMoCzIWLnNhbmR0YWJsZS52MS5TZW5kVmlldyKgAQoLRmFjdGlvblZpZXcSEQoJcG90ZW50aWFsGAIgASgDEgwKBG1hZGUYAyABKAMSEAoIcmVwYWlyZWQYBCABKAMSDgoGd2FzdGVkGAUgASgDEg0KBWJ1aWx0GAYgASgDEhAKCG11c3RlcmVkGAcgASgDEiEKBXdvcmtzGAggAygLMhIuc2FuZHRhYmxlLnYxLldvcmtKBAgBEAJKBAgJEAoiQQoIU2VuZFZpZXcSCgoCaWQYASABKA0SDAoEcGF0aBgCIAMoDRIMCgRsZWZ0GAMgASgDEg0KBW1vdmVkGAQgASgDIsMBCgRXb3JrEgoKAmlkGAEgASgNEiQKBGtpbmQYAiABKA4yFi5zYW5kdGFibGUudjEuV29ya0tpbmQSEAoIcHJvdmluY2UYAyABKA0SDQoFb3RoZXIYBCABKA0SDQoFbGV2ZWwYBSABKA0SEQoJdW5pdF90eXBlGAYgASgNEgwKBGFybXkYByABKA0SEAoIcHJvZ3Jlc3MYCCABKAMSDgoGcGF1c2VkGAkgASgIEhAKCHJlY2VpdmVkGAogASgDSgQICxAMIkkKD1JlbW92ZWREaXZpc2lvbhIKCgJpZBgBIAEoDRIqCgZyZWFzb24YAiABKA4yGi5zYW5kdGFibGUudjEuUmVtb3ZlUmVhc29uIu0CCgVEZWx0YRIMCgR0aWNrGAEgASgEEi0KCXByb3ZpbmNlcxgCIAMoCzIaLnNhbmR0YWJsZS52MS5Qcm92aW5jZVZpZXcSLQoJZGl2aXNpb25zGAMgAygLMhouc2FuZHRhYmxlLnYxLkRpdmlzaW9uVmlldxIuCgdyZW1vdmVkGAQgAygLMh0uc2FuZHRhYmxlLnYxLlJlbW92ZWREaXZpc2lvbhImCgZhcm1pZXMYBSADKAsyFi5zYW5kdGFibGUudjEuQXJteVZpZXcSKgoHZmFjdGlvbhgGIAEoCzIZLnNhbmR0YWJsZS52MS5GYWN0aW9uVmlldxIlCgVyYWlscxgHIAMoCzIWLnNhbmR0YWJsZS52MS5SYWlsVmlldxIOCgZzY29yZXMYCCADKAMSJQoFc2VuZHMYCSADKAsyFi5zYW5kdGFibGUudjEuU2VuZFZpZXcSFgoOZmluaXNoZWRfc2VuZHMYCiADKA0ikAEKDUNvbW1hbmRSZXN1bHQSEgoKY2xpZW50X3NlcRgBIAEoDRIrCgZzdGF0dXMYAiABKA4yGy5zYW5kdGFibGUudjEuQ29tbWFuZFN0YXR1cxIqCgZyZWFzb24YAyABKA4yGi5zYW5kdGFibGUudjEuUmVqZWN0UmVhc29uEhIKCmFwcGx5X3RpY2sYBCABKAQiKgoGUGxheWVyEhIKCmZhY3Rpb25faWQYASABKA0SDAoEbmFtZRgCIAEoCSLyAQoLTWF0Y2hTdGF0dXMSJwoFcGhhc2UYASABKA4yGC5zYW5kdGFibGUudjEuTWF0Y2hQaGFzZRIOCgZwYXVzZWQYAiABKAgSDQoFc3BlZWQYAyABKA0SDAoEdGljaxgEIAEoBBIUCgxob3N0X2ZhY3Rpb24YBSABKA0SJQoHcGxheWVycxgGIAMoCzIULnNhbmR0YWJsZS52MS5QbGF5ZXISJQoHZGVmZWF0cxgHIAMoCzIULnNhbmR0YWJsZS52MS5EZWZlYXQSKQoGcmVzdWx0GAggASgLMhkuc2FuZHRhYmxlLnYxLk1hdGNoUmVzdWx0ImIKBkRlZmVhdBISCgpmYWN0aW9uX2lkGAEgASgNEigKBWNhdXNlGAIgASgOMhkuc2FuZHRhYmxlLnYxLkRlZmVhdENhdXNlEgwKBGhlaXIYAyABKA0SDAoEbGVmdBgEIAEoDSJMCgtNYXRjaFJlc3VsdBIOCgZ3aW5uZXIYASABKA0SLQoIZmFjdGlvbnMYAiADKAsyGy5zYW5kdGFibGUudjEuRmFjdGlvblJlc3VsdCJBCg1GYWN0aW9uUmVzdWx0EhIKCmZhY3Rpb25faWQYASABKA0SDgoGb3V0cHV0GAIgASgDEgwKBGxvc3QYAyABKA0iTgoFRXJyb3ISJQoEY29kZRgBIAEoDjIXLnNhbmR0YWJsZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCRINCgVmYXRhbBgDIAEoCCpMCghGYWNpbGl0eRIYChRGQUNJTElUWV9VTlNQRUNJRklFRBAAEhQKEEZBQ0lMSVRZX0ZBQ1RPUlkQARIQCgxGQUNJTElUWV9IVUIQAipFCgRIYWx0EhQKEEhBTFRfVU5TUEVDSUZJRUQQABIVChFIQUxUX09SR0FOSVpBVElPThABEhAKDEhBTFRfT1BQT1NFRBACKtEBCghXb3JrS2luZBIZChVXT1JLX0tJTkRfVU5TUEVDSUZJRUQQABIVChFXT1JLX0tJTkRfRkFDVE9SWRABEhEKDVdPUktfS0lORF9IVUIQAhISCg5XT1JLX0tJTkRfUkFJTBADEhMKD1dPUktfS0lORF9SQUlTRRAEEh4KGldPUktfS0lORF9ERU1PTElTSF9GQUNUT1JZEAUSGgoWV09SS19LSU5EX0RFTU9MSVNIX0hVQhAGEhsKF1dPUktfS0lORF9ERU1PTElTSF9SQUlMEAcqagoMUmVtb3ZlUmVhc29uEh0KGVJFTU9WRV9SRUFTT05fVU5TUEVDSUZJRUQQABIbChdSRU1PVkVfUkVBU09OX0RFU1RST1lFRBABEh4KGlJFTU9WRV9SRUFTT05fT1VUX09GX1NJR0hUEAIqaQoNQ29tbWFuZFN0YXR1cxIeChpDT01NQU5EX1NUQVRVU19VTlNQRUNJRklFRBAAEhsKF0NPTU1BTkRfU1RBVFVTX0FDQ0VQVEVEEAESGwoXQ09NTUFORF9TVEFUVVNfUkVKRUNURUQQAiqBBwoMUmVqZWN0UmVhc29uEh0KGVJFSkVDVF9SRUFTT05fVU5TUEVDSUZJRUQQABIbChdSRUpFQ1RfUkVBU09OX01BTEZPUk1FRBABEiMKH1JFSkVDVF9SRUFTT05fTk9UX1lPVVJfRElWSVNJT04QAhIlCiFSRUpFQ1RfUkVBU09OX0RJVklTSU9OX1JFVFJFQVRJTkcQAxIiCh5SRUpFQ1RfUkVBU09OX1VOS05PV05fUFJPVklOQ0UQBBIZChVSRUpFQ1RfUkVBU09OX05PX1BBVEgQBRIcChhSRUpFQ1RfUkVBU09OX1FVRVVFX0ZVTEwQBhIjCh9SRUpFQ1RfUkVBU09OX01BVENIX05PVF9TVEFSVEVEEAcSHwobUkVKRUNUX1JFQVNPTl9OT1RfWU9VUl9BUk1ZEAgSHgoaUkVKRUNUX1JFQVNPTl9JTlZBTElEX0xJTkUQCRIjCh9SRUpFQ1RfUkVBU09OX1VOS05PV05fQ09NTUFOREVSEAoSIAocUkVKRUNUX1JFQVNPTl9JTlZBTElEX1RBUkdFVBAMEhsKF1JFSkVDVF9SRUFTT05fUExBTl9GVUxMEA4SHgoaUkVKRUNUX1JFQVNPTl9OT19PQkpFQ1RJVkUQDxIcChhSRUpFQ1RfUkVBU09OX1BFUlNJU1RFTlQQEBIjCh9SRUpFQ1RfUkVBU09OX0lOVkFMSURfRk9STUFUSU9OEBESHQoZUkVKRUNUX1JFQVNPTl9TVEFMRV9PUkRFUhASEhwKGFJFSkVDVF9SRUFTT05fQ09SUFNfRlVMTBAUEh4KGlJFSkVDVF9SRUFTT05fSU5WQUxJRF9TSVRFEBUSGwoXUkVKRUNUX1JFQVNPTl9NQVhfTEVWRUwQFhIfChtSRUpFQ1RfUkVBU09OX0lOVkFMSURfUk9VVEUQFxIYChRSRUpFQ1RfUkVBU09OX05PX0hVQhAYEh4KGlJFSkVDVF9SRUFTT05fVU5LTk9XTl9XT1JLEBkSHAoYUkVKRUNUX1JFQVNPTl9XT1JLU19GVUxMEBoSHAoYUkVKRUNUX1JFQVNPTl9NQVRDSF9PVkVSEBsSHAoYUkVKRUNUX1JFQVNPTl9TRU5EU19GVUxMEBwSHgoaUkVKRUNUX1JFQVNPTl9VTktOT1dOX1NFTkQQHSIECAsQCyIECA0QDSIECBMQEypwCgpNYXRjaFBoYXNlEhsKF01BVENIX1BIQVNFX1VOU1BFQ0lGSUVEEAASFQoRTUFUQ0hfUEhBU0VfTE9CQlkQARIXChNNQVRDSF9QSEFTRV9SVU5OSU5HEAISFQoRTUFUQ0hfUEhBU0VfRU5ERUQQAyqFAQoLRGVmZWF0Q2F1c2USHAoYREVGRUFUX0NBVVNFX1VOU1BFQ0lGSUVEEAASHAoYREVGRUFUX0NBVVNFX1NVUlJFTkRFUkVEEAESGgoWREVGRUFUX0NBVVNFX0RFU1RST1lFRBADEhgKFERFRkVBVF9DQVVTRV9PVkVSUlVOEAQiBAgCEAIq0wIKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASGgoWRVJST1JfQ09ERV9CQURfTUVTU0FHRRABEiIKHkVSUk9SX0NPREVfVU5TVVBQT1JURURfVkVSU0lPThACEhwKGEVSUk9SX0NPREVfVU5LTk9XTl9NQVRDSBADEh4KGkVSUk9SX0NPREVfVU5LTk9XTl9GQUNUSU9OEAQSHAoYRVJST1JfQ09ERV9GQUNUSU9OX1RBS0VOEAUSGQoVRVJST1JfQ09ERV9OT1RfSk9JTkVEEAYSFwoTRVJST1JfQ09ERV9OT1RfSE9TVBAHEhwKGEVSUk9SX0NPREVfSU5WQUxJRF9TUEVFRBAIEhwKGEVSUk9SX0NPREVfU0xPV19DT05TVU1FUhAJEh4KGkVSUk9SX0NPREVfU0VSVkVSX1NIVVRET1dOEApCN1o1c2FuZHRhYmxlL3NlcnZlci9pbnRlcm5hbC9wYi9zYW5kdGFibGUvdjE7c2FuZHRhYmxldjFiBnByb3RvMw");
 
 /**
  * @generated from message sandtable.v1.ClientMessage
@@ -169,18 +169,6 @@ export type Command = Message<"sandtable.v1.Command"> & {
     case: "cancelWorks";
   } | {
     /**
-     * @generated from field: sandtable.v1.Prioritize prioritize = 32;
-     */
-    value: Prioritize;
-    case: "prioritize";
-  } | {
-    /**
-     * @generated from field: sandtable.v1.ResetPriority reset_priority = 33;
-     */
-    value: ResetPriority;
-    case: "resetPriority";
-  } | {
-    /**
      * @generated from field: sandtable.v1.Surrender surrender = 34;
      */
     value: Surrender;
@@ -197,6 +185,30 @@ export type Command = Message<"sandtable.v1.Command"> & {
      */
     value: HaltDivision;
     case: "haltDivision";
+  } | {
+    /**
+     * @generated from field: sandtable.v1.Send send = 37;
+     */
+    value: Send;
+    case: "send";
+  } | {
+    /**
+     * @generated from field: sandtable.v1.CancelSends cancel_sends = 38;
+     */
+    value: CancelSends;
+    case: "cancelSends";
+  } | {
+    /**
+     * @generated from field: sandtable.v1.Demolish demolish = 39;
+     */
+    value: Demolish;
+    case: "demolish";
+  } | {
+    /**
+     * @generated from field: sandtable.v1.DemolishRail demolish_rail = 40;
+     */
+    value: DemolishRail;
+    case: "demolishRail";
   } | { case: undefined; value?: undefined };
 };
 
@@ -426,74 +438,99 @@ export const CancelWorksSchema: GenMessage<CancelWorks> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 10);
 
 /**
- * A place in the order in which products are handed out: a whole class, or
- * something the player gave a place of its own.
+ * Tear down a facility in each of the provinces, one level after another. It takes time and no
+ * products, and gives nothing back. Provinces the player does not control, or without the
+ * facility, are skipped.
  *
- * @generated from message sandtable.v1.Claimant
+ * @generated from message sandtable.v1.Demolish
  */
-export type Claimant = Message<"sandtable.v1.Claimant"> & {
+export type Demolish = Message<"sandtable.v1.Demolish"> & {
   /**
-   * @generated from field: sandtable.v1.ClaimantKind kind = 1;
+   * @generated from field: sandtable.v1.Facility facility = 1;
    */
-  kind: ClaimantKind;
+  facility: Facility;
 
   /**
-   * of the army, division or work
-   *
-   * @generated from field: uint32 id = 2;
+   * @generated from field: repeated uint32 provinces = 2;
    */
-  id: number;
+  provinces: number[];
 };
 
 /**
- * Describes the message sandtable.v1.Claimant.
- * Use `create(ClaimantSchema)` to create a new message.
+ * Describes the message sandtable.v1.Demolish.
+ * Use `create(DemolishSchema)` to create a new message.
  */
-export const ClaimantSchema: GenMessage<Claimant> = /*@__PURE__*/
+export const DemolishSchema: GenMessage<Demolish> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 11);
 
 /**
- * @generated from message sandtable.v1.Prioritize
+ * Tear down the railway along neighbouring provinces. Edges without one are skipped.
+ *
+ * @generated from message sandtable.v1.DemolishRail
  */
-export type Prioritize = Message<"sandtable.v1.Prioritize"> & {
+export type DemolishRail = Message<"sandtable.v1.DemolishRail"> & {
   /**
-   * @generated from field: sandtable.v1.Claimant who = 1;
+   * @generated from field: repeated uint32 route = 1;
    */
-  who?: Claimant | undefined;
-
-  /**
-   * absent = last
-   *
-   * @generated from field: sandtable.v1.Claimant before = 2;
-   */
-  before?: Claimant | undefined;
+  route: number[];
 };
 
 /**
- * Describes the message sandtable.v1.Prioritize.
- * Use `create(PrioritizeSchema)` to create a new message.
+ * Describes the message sandtable.v1.DemolishRail.
+ * Use `create(DemolishRailSchema)` to create a new message.
  */
-export const PrioritizeSchema: GenMessage<Prioritize> = /*@__PURE__*/
+export const DemolishRailSchema: GenMessage<DemolishRail> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 12);
 
 /**
- * @generated from message sandtable.v1.ResetPriority
+ * Move products from the first province of the path to the last, as much a tick as the narrowest
+ * segment lets through. The sender finds the way: the server only checks that the provinces are
+ * neighbours, the length and the amount. While a province on the way is lost or fought over
+ * nothing moves, and what has not left stays where it is.
+ *
+ * @generated from message sandtable.v1.Send
  */
-export type ResetPriority = Message<"sandtable.v1.ResetPriority"> & {
+export type Send = Message<"sandtable.v1.Send"> & {
   /**
-   * absent = everything back to automatic
+   * with both ends, none of them twice
    *
-   * @generated from field: sandtable.v1.Claimant who = 1;
+   * @generated from field: repeated uint32 path = 1;
    */
-  who?: Claimant | undefined;
+  path: number[];
+
+  /**
+   * thousandths of a product
+   *
+   * @generated from field: int64 amount = 2;
+   */
+  amount: bigint;
 };
 
 /**
- * Describes the message sandtable.v1.ResetPriority.
- * Use `create(ResetPrioritySchema)` to create a new message.
+ * Describes the message sandtable.v1.Send.
+ * Use `create(SendSchema)` to create a new message.
  */
-export const ResetPrioritySchema: GenMessage<ResetPriority> = /*@__PURE__*/
+export const SendSchema: GenMessage<Send> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_sandtable, 13);
+
+/**
+ * What has moved already does not come back. IDs that are gone are skipped.
+ *
+ * @generated from message sandtable.v1.CancelSends
+ */
+export type CancelSends = Message<"sandtable.v1.CancelSends"> & {
+  /**
+   * @generated from field: repeated uint32 send_ids = 1;
+   */
+  sendIds: number[];
+};
+
+/**
+ * Describes the message sandtable.v1.CancelSends.
+ * Use `create(CancelSendsSchema)` to create a new message.
+ */
+export const CancelSendsSchema: GenMessage<CancelSends> = /*@__PURE__*/
+  messageDesc(file_sandtable_v1_sandtable, 14);
 
 /**
  * Give up the match for good.
@@ -508,7 +545,7 @@ export type Surrender = Message<"sandtable.v1.Surrender"> & {
  * Use `create(SurrenderSchema)` to create a new message.
  */
 export const SurrenderSchema: GenMessage<Surrender> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 14);
+  messageDesc(file_sandtable_v1_sandtable, 15);
 
 /**
  * @generated from message sandtable.v1.SetCommander
@@ -532,7 +569,7 @@ export type SetCommander = Message<"sandtable.v1.SetCommander"> & {
  * Use `create(SetCommanderSchema)` to create a new message.
  */
 export const SetCommanderSchema: GenMessage<SetCommander> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 15);
+  messageDesc(file_sandtable_v1_sandtable, 16);
 
 /**
  * @generated from message sandtable.v1.StartMatch
@@ -545,7 +582,7 @@ export type StartMatch = Message<"sandtable.v1.StartMatch"> & {
  * Use `create(StartMatchSchema)` to create a new message.
  */
 export const StartMatchSchema: GenMessage<StartMatch> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 16);
+  messageDesc(file_sandtable_v1_sandtable, 17);
 
 /**
  * @generated from message sandtable.v1.SetPause
@@ -562,7 +599,7 @@ export type SetPause = Message<"sandtable.v1.SetPause"> & {
  * Use `create(SetPauseSchema)` to create a new message.
  */
 export const SetPauseSchema: GenMessage<SetPause> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 17);
+  messageDesc(file_sandtable_v1_sandtable, 18);
 
 /**
  * @generated from message sandtable.v1.SetSpeed
@@ -579,7 +616,7 @@ export type SetSpeed = Message<"sandtable.v1.SetSpeed"> & {
  * Use `create(SetSpeedSchema)` to create a new message.
  */
 export const SetSpeedSchema: GenMessage<SetSpeed> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 18);
+  messageDesc(file_sandtable_v1_sandtable, 19);
 
 /**
  * Open a new match of the same scenario once this one has ended. Host only.
@@ -595,7 +632,7 @@ export type Rematch = Message<"sandtable.v1.Rematch"> & {
  * Use `create(RematchSchema)` to create a new message.
  */
 export const RematchSchema: GenMessage<Rematch> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 19);
+  messageDesc(file_sandtable_v1_sandtable, 20);
 
 /**
  * @generated from message sandtable.v1.ServerMessage
@@ -648,7 +685,7 @@ export type ServerMessage = Message<"sandtable.v1.ServerMessage"> & {
  * Use `create(ServerMessageSchema)` to create a new message.
  */
 export const ServerMessageSchema: GenMessage<ServerMessage> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 20);
+  messageDesc(file_sandtable_v1_sandtable, 21);
 
 /**
  * @generated from message sandtable.v1.Welcome
@@ -694,7 +731,7 @@ export type Welcome = Message<"sandtable.v1.Welcome"> & {
  * Use `create(WelcomeSchema)` to create a new message.
  */
 export const WelcomeSchema: GenMessage<Welcome> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 21);
+  messageDesc(file_sandtable_v1_sandtable, 22);
 
 /**
  * @generated from message sandtable.v1.StaticData
@@ -782,7 +819,7 @@ export type StaticData = Message<"sandtable.v1.StaticData"> & {
  * Use `create(StaticDataSchema)` to create a new message.
  */
 export const StaticDataSchema: GenMessage<StaticData> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 22);
+  messageDesc(file_sandtable_v1_sandtable, 23);
 
 /**
  * What the staff of a player goes by (docs/operations.md).
@@ -818,7 +855,7 @@ export type OperationRules = Message<"sandtable.v1.OperationRules"> & {
  * Use `create(OperationRulesSchema)` to create a new message.
  */
 export const OperationRulesSchema: GenMessage<OperationRules> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 23);
+  messageDesc(file_sandtable_v1_sandtable, 24);
 
 /**
  * @generated from message sandtable.v1.Threshold
@@ -842,7 +879,7 @@ export type Threshold = Message<"sandtable.v1.Threshold"> & {
  * Use `create(ThresholdSchema)` to create a new message.
  */
 export const ThresholdSchema: GenMessage<Threshold> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 24);
+  messageDesc(file_sandtable_v1_sandtable, 25);
 
 /**
  * What the levels of facilities are worth. Index = level - 1. Amounts are per
@@ -857,19 +894,14 @@ export type EconomyRules = Message<"sandtable.v1.EconomyRules"> & {
   factoryOutput: bigint[];
 
   /**
-   * not per tick
+   * what a province with a hub holds, not per tick
    *
    * @generated from field: repeated int64 hub_storage = 2;
    */
   hubStorage: bigint[];
 
   /**
-   * @generated from field: repeated int64 hub_throughput = 3;
-   */
-  hubThroughput: bigint[];
-
-  /**
-   * shared by both directions
+   * of the segment between two provinces, shared by both directions
    *
    * @generated from field: repeated int64 rail_capacity = 4;
    */
@@ -907,6 +939,69 @@ export type EconomyRules = Message<"sandtable.v1.EconomyRules"> & {
    * @generated from field: int64 rail_pace = 10;
    */
   railPace: bigint;
+
+  /**
+   * what a province without a hub holds, not per tick
+   *
+   * @generated from field: int64 cell_storage = 11;
+   */
+  cellStorage: bigint;
+
+  /**
+   * of a segment without a railway
+   *
+   * @generated from field: int64 road_capacity = 12;
+   */
+  roadCapacity: bigint;
+
+  /**
+   * of one strength
+   *
+   * @generated from field: int64 repair_cost = 13;
+   */
+  repairCost: bigint;
+
+  /**
+   * of one organization at full speed
+   *
+   * @generated from field: int64 org_cost = 14;
+   */
+  orgCost: bigint;
+
+  /**
+   * permille of that speed where there are no products
+   *
+   * @generated from field: int64 unsupplied_recovery = 15;
+   */
+  unsuppliedRecovery: bigint;
+
+  /**
+   * for one level
+   *
+   * @generated from field: int64 demolish_ticks = 16;
+   */
+  demolishTicks: bigint;
+
+  /**
+   * at once, for one faction
+   *
+   * @generated from field: uint32 max_sends = 17;
+   */
+  maxSends: number;
+
+  /**
+   * thousandths of a product
+   *
+   * @generated from field: int64 max_send = 18;
+   */
+  maxSend: bigint;
+
+  /**
+   * provinces, with both ends
+   *
+   * @generated from field: uint32 max_route = 19;
+   */
+  maxRoute: number;
 };
 
 /**
@@ -914,7 +1009,7 @@ export type EconomyRules = Message<"sandtable.v1.EconomyRules"> & {
  * Use `create(EconomyRulesSchema)` to create a new message.
  */
 export const EconomyRulesSchema: GenMessage<EconomyRules> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 25);
+  messageDesc(file_sandtable_v1_sandtable, 26);
 
 /**
  * @generated from message sandtable.v1.Point
@@ -938,7 +1033,7 @@ export type Point = Message<"sandtable.v1.Point"> & {
  * Use `create(PointSchema)` to create a new message.
  */
 export const PointSchema: GenMessage<Point> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 26);
+  messageDesc(file_sandtable_v1_sandtable, 27);
 
 /**
  * @generated from message sandtable.v1.MapGeometry
@@ -962,7 +1057,7 @@ export type MapGeometry = Message<"sandtable.v1.MapGeometry"> & {
  * Use `create(MapGeometrySchema)` to create a new message.
  */
 export const MapGeometrySchema: GenMessage<MapGeometry> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 27);
+  messageDesc(file_sandtable_v1_sandtable, 28);
 
 /**
  * Sits at the head of an army. Ratios are permille.
@@ -996,7 +1091,7 @@ export type Commander = Message<"sandtable.v1.Commander"> & {
  * Use `create(CommanderSchema)` to create a new message.
  */
 export const CommanderSchema: GenMessage<Commander> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 28);
+  messageDesc(file_sandtable_v1_sandtable, 29);
 
 /**
  * @generated from message sandtable.v1.Terrain
@@ -1038,7 +1133,7 @@ export type Terrain = Message<"sandtable.v1.Terrain"> & {
  * Use `create(TerrainSchema)` to create a new message.
  */
 export const TerrainSchema: GenMessage<Terrain> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 29);
+  messageDesc(file_sandtable_v1_sandtable, 30);
 
 /**
  * @generated from message sandtable.v1.UnitType
@@ -1114,7 +1209,7 @@ export type UnitType = Message<"sandtable.v1.UnitType"> & {
  * Use `create(UnitTypeSchema)` to create a new message.
  */
 export const UnitTypeSchema: GenMessage<UnitType> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 30);
+  messageDesc(file_sandtable_v1_sandtable, 31);
 
 /**
  * @generated from message sandtable.v1.Province
@@ -1165,7 +1260,7 @@ export type Province = Message<"sandtable.v1.Province"> & {
  * Use `create(ProvinceSchema)` to create a new message.
  */
 export const ProvinceSchema: GenMessage<Province> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 31);
+  messageDesc(file_sandtable_v1_sandtable, 32);
 
 /**
  * @generated from message sandtable.v1.Edge
@@ -1199,7 +1294,7 @@ export type Edge = Message<"sandtable.v1.Edge"> & {
  * Use `create(EdgeSchema)` to create a new message.
  */
 export const EdgeSchema: GenMessage<Edge> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 32);
+  messageDesc(file_sandtable_v1_sandtable, 33);
 
 /**
  * @generated from message sandtable.v1.Faction
@@ -1221,7 +1316,7 @@ export type Faction = Message<"sandtable.v1.Faction"> & {
  * Use `create(FactionSchema)` to create a new message.
  */
 export const FactionSchema: GenMessage<Faction> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 33);
+  messageDesc(file_sandtable_v1_sandtable, 34);
 
 /**
  * @generated from message sandtable.v1.ProvinceView
@@ -1278,54 +1373,18 @@ export type ProvinceView = Message<"sandtable.v1.ProvinceView"> & {
  * Use `create(ProvinceViewSchema)` to create a new message.
  */
 export const ProvinceViewSchema: GenMessage<ProvinceView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 34);
+  messageDesc(file_sandtable_v1_sandtable, 35);
 
 /**
  * @generated from message sandtable.v1.OwnProvince
  */
 export type OwnProvince = Message<"sandtable.v1.OwnProvince"> & {
   /**
-   * in the hub, thousandths of a product
+   * in the province, thousandths of a product
    *
    * @generated from field: int64 stock = 1;
    */
   stock: bigint;
-
-  /**
-   * throughput the hub used in the last tick
-   *
-   * @generated from field: int64 load = 2;
-   */
-  load: bigint;
-
-  /**
-   * The hub that gathers what this province makes. Absent when none does, so
-   * province 0 is not mistaken for "none".
-   *
-   * @generated from field: optional uint32 zone = 3;
-   */
-  zone?: number | undefined;
-
-  /**
-   * permille of its output that arrives there
-   *
-   * @generated from field: int32 gathering = 4;
-   */
-  gathering: number;
-
-  /**
-   * permille; the best efficiency a division here is supplied with, 0 = none
-   *
-   * @generated from field: int32 delivery = 5;
-   */
-  delivery: number;
-
-  /**
-   * permille; the same for a division one step further out, 0 = supplies end here
-   *
-   * @generated from field: int32 beyond = 8;
-   */
-  beyond: number;
 
   /**
    * spent so far on the next level
@@ -1345,7 +1404,7 @@ export type OwnProvince = Message<"sandtable.v1.OwnProvince"> & {
  * Use `create(OwnProvinceSchema)` to create a new message.
  */
 export const OwnProvinceSchema: GenMessage<OwnProvince> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 35);
+  messageDesc(file_sandtable_v1_sandtable, 36);
 
 /**
  * @generated from message sandtable.v1.RailView
@@ -1371,15 +1430,7 @@ export type RailView = Message<"sandtable.v1.RailView"> & {
   level: number;
 
   /**
-   * Carried from a to b in the last tick, negative the other way. Present only
-   * while the viewer's faction controls both ends.
-   *
-   * @generated from field: optional int64 flow = 4;
-   */
-  flow?: bigint | undefined;
-
-  /**
-   * spent so far on the next level, present like flow
+   * spent so far on the next level; only while the viewer's faction controls both ends
    *
    * @generated from field: optional int64 work = 5;
    */
@@ -1391,7 +1442,7 @@ export type RailView = Message<"sandtable.v1.RailView"> & {
  * Use `create(RailViewSchema)` to create a new message.
  */
 export const RailViewSchema: GenMessage<RailView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 36);
+  messageDesc(file_sandtable_v1_sandtable, 37);
 
 /**
  * @generated from message sandtable.v1.DivisionView
@@ -1455,13 +1506,6 @@ export type DivisionView = Message<"sandtable.v1.DivisionView"> & {
   progress: bigint;
 
   /**
-   * permille; the best delivery efficiency it is within reach of
-   *
-   * @generated from field: int32 supply = 12;
-   */
-  supply: number;
-
-  /**
    * army ID, 0 = none
    *
    * @generated from field: uint32 army = 13;
@@ -1482,12 +1526,7 @@ export type DivisionView = Message<"sandtable.v1.DivisionView"> & {
   enteredFrom?: number | undefined;
 
   /**
-   * @generated from field: sandtable.v1.Shortage shortage = 20;
-   */
-  shortage: Shortage;
-
-  /**
-   * products in the last tick, thousandths
+   * products spent on its strength and organization in the last tick, thousandths
    *
    * @generated from field: int64 received = 22;
    */
@@ -1499,7 +1538,7 @@ export type DivisionView = Message<"sandtable.v1.DivisionView"> & {
  * Use `create(DivisionViewSchema)` to create a new message.
  */
 export const DivisionViewSchema: GenMessage<DivisionView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 37);
+  messageDesc(file_sandtable_v1_sandtable, 38);
 
 /**
  * Only sent to the owning faction.
@@ -1528,7 +1567,7 @@ export type ArmyView = Message<"sandtable.v1.ArmyView"> & {
  * Use `create(ArmyViewSchema)` to create a new message.
  */
 export const ArmyViewSchema: GenMessage<ArmyView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 38);
+  messageDesc(file_sandtable_v1_sandtable, 39);
 
 /**
  * @generated from message sandtable.v1.Snapshot
@@ -1567,12 +1606,19 @@ export type Snapshot = Message<"sandtable.v1.Snapshot"> & {
   rails: RailView[];
 
   /**
-   * What every faction gathers now, per tick in thousandths of a product, in the order of their
-   * IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+   * What the running factories of every faction make, per tick in thousandths of a product, in the
+   * order of their IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
    *
    * @generated from field: repeated int64 scores = 7;
    */
   scores: bigint[];
+
+  /**
+   * the viewer's own, in the order of their IDs
+   *
+   * @generated from field: repeated sandtable.v1.SendView sends = 8;
+   */
+  sends: SendView[];
 };
 
 /**
@@ -1580,7 +1626,7 @@ export type Snapshot = Message<"sandtable.v1.Snapshot"> & {
  * Use `create(SnapshotSchema)` to create a new message.
  */
 export const SnapshotSchema: GenMessage<Snapshot> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 39);
+  messageDesc(file_sandtable_v1_sandtable, 40);
 
 /**
  * The books of the viewer's own faction for the last tick, in thousandths of a
@@ -1597,21 +1643,21 @@ export type FactionView = Message<"sandtable.v1.FactionView"> & {
   potential: bigint;
 
   /**
-   * what arrived at its hubs
+   * what they made
    *
-   * @generated from field: int64 gathered = 3;
+   * @generated from field: int64 made = 3;
    */
-  gathered: bigint;
+  made: bigint;
 
   /**
-   * spent on the strength of divisions
+   * spent on the strength and organization of divisions
    *
    * @generated from field: int64 repaired = 4;
    */
   repaired: bigint;
 
   /**
-   * lost for want of storage
+   * not made, as the province was full
    *
    * @generated from field: int64 wasted = 5;
    */
@@ -1637,13 +1683,6 @@ export type FactionView = Message<"sandtable.v1.FactionView"> & {
    * @generated from field: repeated sandtable.v1.Work works = 8;
    */
   works: Work[];
-
-  /**
-   * who is supplied first; empty = automatic
-   *
-   * @generated from field: repeated sandtable.v1.Claimant order = 9;
-   */
-  order: Claimant[];
 };
 
 /**
@@ -1651,10 +1690,52 @@ export type FactionView = Message<"sandtable.v1.FactionView"> & {
  * Use `create(FactionViewSchema)` to create a new message.
  */
 export const FactionViewSchema: GenMessage<FactionView> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 40);
+  messageDesc(file_sandtable_v1_sandtable, 41);
 
 /**
- * A facility being built or a division being raised. What has been spent on a
+ * Products on their way along a path, in the order the orders came. Other factions' are never sent.
+ *
+ * @generated from message sandtable.v1.SendView
+ */
+export type SendView = Message<"sandtable.v1.SendView"> & {
+  /**
+   * counted within the faction
+   *
+   * @generated from field: uint32 id = 1;
+   */
+  id: number;
+
+  /**
+   * With both ends. It never changes: a delta leaves it out for a send already known.
+   *
+   * @generated from field: repeated uint32 path = 2;
+   */
+  path: number[];
+
+  /**
+   * not sent yet, thousandths of a product
+   *
+   * @generated from field: int64 left = 3;
+   */
+  left: bigint;
+
+  /**
+   * in the last tick; every segment of the path carried that much
+   *
+   * @generated from field: int64 moved = 4;
+   */
+  moved: bigint;
+};
+
+/**
+ * Describes the message sandtable.v1.SendView.
+ * Use `create(SendViewSchema)` to create a new message.
+ */
+export const SendViewSchema: GenMessage<SendView> = /*@__PURE__*/
+  messageDesc(file_sandtable_v1_sandtable, 42);
+
+/**
+ * A facility being built or torn down, or a division being raised. What has been spent on a
  * facility is in its province or railway.
  *
  * @generated from message sandtable.v1.Work
@@ -1704,7 +1785,7 @@ export type Work = Message<"sandtable.v1.Work"> & {
   army: number;
 
   /**
-   * spent on the division
+   * spent on the division; ticks spent on the level that is torn down
    *
    * @generated from field: int64 progress = 8;
    */
@@ -1721,13 +1802,6 @@ export type Work = Message<"sandtable.v1.Work"> & {
    * @generated from field: int64 received = 10;
    */
   received: bigint;
-
-  /**
-   * why it did not get all it could take
-   *
-   * @generated from field: sandtable.v1.Shortage shortage = 11;
-   */
-  shortage: Shortage;
 };
 
 /**
@@ -1735,7 +1809,7 @@ export type Work = Message<"sandtable.v1.Work"> & {
  * Use `create(WorkSchema)` to create a new message.
  */
 export const WorkSchema: GenMessage<Work> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 41);
+  messageDesc(file_sandtable_v1_sandtable, 43);
 
 /**
  * @generated from message sandtable.v1.RemovedDivision
@@ -1757,7 +1831,7 @@ export type RemovedDivision = Message<"sandtable.v1.RemovedDivision"> & {
  * Use `create(RemovedDivisionSchema)` to create a new message.
  */
 export const RemovedDivisionSchema: GenMessage<RemovedDivision> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 42);
+  messageDesc(file_sandtable_v1_sandtable, 44);
 
 /**
  * @generated from message sandtable.v1.Delta
@@ -1814,6 +1888,20 @@ export type Delta = Message<"sandtable.v1.Delta"> & {
    * @generated from field: repeated int64 scores = 8;
    */
   scores: bigint[];
+
+  /**
+   * new or changed; the path only for new ones
+   *
+   * @generated from field: repeated sandtable.v1.SendView sends = 9;
+   */
+  sends: SendView[];
+
+  /**
+   * moved to the end, or cancelled
+   *
+   * @generated from field: repeated uint32 finished_sends = 10;
+   */
+  finishedSends: number[];
 };
 
 /**
@@ -1821,7 +1909,7 @@ export type Delta = Message<"sandtable.v1.Delta"> & {
  * Use `create(DeltaSchema)` to create a new message.
  */
 export const DeltaSchema: GenMessage<Delta> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 43);
+  messageDesc(file_sandtable_v1_sandtable, 45);
 
 /**
  * @generated from message sandtable.v1.CommandResult
@@ -1853,7 +1941,7 @@ export type CommandResult = Message<"sandtable.v1.CommandResult"> & {
  * Use `create(CommandResultSchema)` to create a new message.
  */
 export const CommandResultSchema: GenMessage<CommandResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 44);
+  messageDesc(file_sandtable_v1_sandtable, 46);
 
 /**
  * @generated from message sandtable.v1.Player
@@ -1875,7 +1963,7 @@ export type Player = Message<"sandtable.v1.Player"> & {
  * Use `create(PlayerSchema)` to create a new message.
  */
 export const PlayerSchema: GenMessage<Player> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 45);
+  messageDesc(file_sandtable_v1_sandtable, 47);
 
 /**
  * @generated from message sandtable.v1.MatchStatus
@@ -1933,7 +2021,7 @@ export type MatchStatus = Message<"sandtable.v1.MatchStatus"> & {
  * Use `create(MatchStatusSchema)` to create a new message.
  */
 export const MatchStatusSchema: GenMessage<MatchStatus> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 46);
+  messageDesc(file_sandtable_v1_sandtable, 48);
 
 /**
  * @generated from message sandtable.v1.Defeat
@@ -1969,7 +2057,7 @@ export type Defeat = Message<"sandtable.v1.Defeat"> & {
  * Use `create(DefeatSchema)` to create a new message.
  */
 export const DefeatSchema: GenMessage<Defeat> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 47);
+  messageDesc(file_sandtable_v1_sandtable, 49);
 
 /**
  * @generated from message sandtable.v1.MatchResult
@@ -1995,7 +2083,7 @@ export type MatchResult = Message<"sandtable.v1.MatchResult"> & {
  * Use `create(MatchResultSchema)` to create a new message.
  */
 export const MatchResultSchema: GenMessage<MatchResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 48);
+  messageDesc(file_sandtable_v1_sandtable, 50);
 
 /**
  * @generated from message sandtable.v1.FactionResult
@@ -2007,12 +2095,12 @@ export type FactionResult = Message<"sandtable.v1.FactionResult"> & {
   factionId: number;
 
   /**
-   * per tick at the end, thousandths of a product: what time-out decides by. A defeated faction
-   * has no land, so it gathers nothing
+   * what its running factories made per tick at the end, thousandths of a product: what time-out
+   * decides by. A defeated faction has no land, so it makes nothing
    *
-   * @generated from field: int64 gathered = 2;
+   * @generated from field: int64 output = 2;
    */
-  gathered: bigint;
+  output: bigint;
 
   /**
    * divisions destroyed
@@ -2027,7 +2115,7 @@ export type FactionResult = Message<"sandtable.v1.FactionResult"> & {
  * Use `create(FactionResultSchema)` to create a new message.
  */
 export const FactionResultSchema: GenMessage<FactionResult> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 49);
+  messageDesc(file_sandtable_v1_sandtable, 51);
 
 /**
  * @generated from message sandtable.v1.Error
@@ -2054,7 +2142,7 @@ export type Error = Message<"sandtable.v1.Error"> & {
  * Use `create(ErrorSchema)` to create a new message.
  */
 export const ErrorSchema: GenMessage<Error> = /*@__PURE__*/
-  messageDesc(file_sandtable_v1_sandtable, 50);
+  messageDesc(file_sandtable_v1_sandtable, 52);
 
 /**
  * @generated from enum sandtable.v1.Facility
@@ -2081,131 +2169,6 @@ export enum Facility {
  */
 export const FacilitySchema: GenEnum<Facility> = /*@__PURE__*/
   enumDesc(file_sandtable_v1_sandtable, 0);
-
-/**
- * @generated from enum sandtable.v1.ClaimantKind
- */
-export enum ClaimantKind {
-  /**
-   * @generated from enum value: CLAIMANT_KIND_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * divisions in battle
-   *
-   * @generated from enum value: CLAIMANT_KIND_FIGHTING = 1;
-   */
-  FIGHTING = 1,
-
-  /**
-   * the other divisions
-   *
-   * @generated from enum value: CLAIMANT_KIND_RESTING = 2;
-   */
-  RESTING = 2,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_RAISING = 3;
-   */
-  RAISING = 3,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_HUBS = 4;
-   */
-  HUBS = 4,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_RAILS = 5;
-   */
-  RAILS = 5,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_FACTORIES = 6;
-   */
-  FACTORIES = 6,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_ARMY = 7;
-   */
-  ARMY = 7,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_DIVISION = 8;
-   */
-  DIVISION = 8,
-
-  /**
-   * @generated from enum value: CLAIMANT_KIND_WORK = 9;
-   */
-  WORK = 9,
-}
-
-/**
- * Describes the enum sandtable.v1.ClaimantKind.
- */
-export const ClaimantKindSchema: GenEnum<ClaimantKind> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 1);
-
-/**
- * Why a division did not get all the products it needed.
- *
- * @generated from enum sandtable.v1.Shortage
- */
-export enum Shortage {
-  /**
-   * @generated from enum value: SHORTAGE_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * no operating hub within reach: neither strength nor organization recovers
-   *
-   * @generated from enum value: SHORTAGE_NO_HUB = 1;
-   */
-  NO_HUB = 1,
-
-  /**
-   * the same, but only because of a battle at the hub or on the way
-   *
-   * @generated from enum value: SHORTAGE_SEVERED = 2;
-   */
-  SEVERED = 2,
-
-  /**
-   * the hubs within reach, and those joined to them by rail, are empty
-   *
-   * @generated from enum value: SHORTAGE_STOCK = 3;
-   */
-  STOCK = 3,
-
-  /**
-   * the hubs within reach cannot deliver more
-   *
-   * @generated from enum value: SHORTAGE_THROUGHPUT = 4;
-   */
-  THROUGHPUT = 4,
-
-  /**
-   * other hubs have stock, but the railways cannot carry more
-   *
-   * @generated from enum value: SHORTAGE_RAIL = 5;
-   */
-  RAIL = 5,
-
-  /**
-   * it retreats through enemy land, where nothing is delivered to it
-   *
-   * @generated from enum value: SHORTAGE_RETREATING = 6;
-   */
-  RETREATING = 6,
-}
-
-/**
- * Describes the enum sandtable.v1.Shortage.
- */
-export const ShortageSchema: GenEnum<Shortage> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 2);
 
 /**
  * Why a division with a path has not set out.
@@ -2237,7 +2200,7 @@ export enum Halt {
  * Describes the enum sandtable.v1.Halt.
  */
 export const HaltSchema: GenEnum<Halt> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 3);
+  enumDesc(file_sandtable_v1_sandtable, 1);
 
 /**
  * @generated from enum sandtable.v1.WorkKind
@@ -2267,13 +2230,28 @@ export enum WorkKind {
    * @generated from enum value: WORK_KIND_RAISE = 4;
    */
   RAISE = 4,
+
+  /**
+   * @generated from enum value: WORK_KIND_DEMOLISH_FACTORY = 5;
+   */
+  DEMOLISH_FACTORY = 5,
+
+  /**
+   * @generated from enum value: WORK_KIND_DEMOLISH_HUB = 6;
+   */
+  DEMOLISH_HUB = 6,
+
+  /**
+   * @generated from enum value: WORK_KIND_DEMOLISH_RAIL = 7;
+   */
+  DEMOLISH_RAIL = 7,
 }
 
 /**
  * Describes the enum sandtable.v1.WorkKind.
  */
 export const WorkKindSchema: GenEnum<WorkKind> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 4);
+  enumDesc(file_sandtable_v1_sandtable, 2);
 
 /**
  * @generated from enum sandtable.v1.RemoveReason
@@ -2299,7 +2277,7 @@ export enum RemoveReason {
  * Describes the enum sandtable.v1.RemoveReason.
  */
 export const RemoveReasonSchema: GenEnum<RemoveReason> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 5);
+  enumDesc(file_sandtable_v1_sandtable, 3);
 
 /**
  * @generated from enum sandtable.v1.CommandStatus
@@ -2325,7 +2303,7 @@ export enum CommandStatus {
  * Describes the enum sandtable.v1.CommandStatus.
  */
 export const CommandStatusSchema: GenEnum<CommandStatus> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 6);
+  enumDesc(file_sandtable_v1_sandtable, 4);
 
 /**
  * Why a command was refused. The staff answers an order of the player with the same numbers
@@ -2474,13 +2452,23 @@ export enum RejectReason {
    * @generated from enum value: REJECT_REASON_MATCH_OVER = 27;
    */
   MATCH_OVER = 27,
+
+  /**
+   * @generated from enum value: REJECT_REASON_SENDS_FULL = 28;
+   */
+  SENDS_FULL = 28,
+
+  /**
+   * @generated from enum value: REJECT_REASON_UNKNOWN_SEND = 29;
+   */
+  UNKNOWN_SEND = 29,
 }
 
 /**
  * Describes the enum sandtable.v1.RejectReason.
  */
 export const RejectReasonSchema: GenEnum<RejectReason> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 7);
+  enumDesc(file_sandtable_v1_sandtable, 5);
 
 /**
  * @generated from enum sandtable.v1.MatchPhase
@@ -2511,7 +2499,7 @@ export enum MatchPhase {
  * Describes the enum sandtable.v1.MatchPhase.
  */
 export const MatchPhaseSchema: GenEnum<MatchPhase> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 8);
+  enumDesc(file_sandtable_v1_sandtable, 6);
 
 /**
  * @generated from enum sandtable.v1.DefeatCause
@@ -2546,7 +2534,7 @@ export enum DefeatCause {
  * Describes the enum sandtable.v1.DefeatCause.
  */
 export const DefeatCauseSchema: GenEnum<DefeatCause> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 9);
+  enumDesc(file_sandtable_v1_sandtable, 7);
 
 /**
  * @generated from enum sandtable.v1.ErrorCode
@@ -2612,5 +2600,5 @@ export enum ErrorCode {
  * Describes the enum sandtable.v1.ErrorCode.
  */
 export const ErrorCodeSchema: GenEnum<ErrorCode> = /*@__PURE__*/
-  enumDesc(file_sandtable_v1_sandtable, 10);
+  enumDesc(file_sandtable_v1_sandtable, 8);
 

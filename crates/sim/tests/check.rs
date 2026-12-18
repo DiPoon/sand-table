@@ -5,8 +5,8 @@
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Claimant, Command, CommanderId, Defeat, DefeatCause, DivisionId, Engine, FactionId,
-    InvalidState, Job, Membership, Order, ProvinceId, State, UnitTypeId, Work,
+    ArmyId, Command, CommanderId, Defeat, DefeatCause, DivisionId, Engine, FactionId, InvalidState,
+    Job, Membership, Order, ProvinceId, Send, SendId, State, Structure, UnitTypeId, Work,
 };
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
@@ -89,7 +89,7 @@ fn values_outside_the_world_are_refused() {
         ("faction count", |s, _| {
             s.factions.pop();
         }),
-        ("faction ledger", |s, _| s.factions[0].gathered = -1),
+        ("faction ledger", |s, _| s.factions[0].made = -1),
         // 사단이 남아 있다.
         ("defeated faction", |s, _| {
             s.factions[0].defeat = Some(fell(None, 0));
@@ -97,7 +97,8 @@ fn values_outside_the_world_are_refused() {
         }),
         ("defeated faction", |s, _| {
             s.divisions.retain(|d| d.faction.get() != 1);
-            s.factions[0].order = vec![Claimant::Fighting];
+            s.factions[0].last_work = 1;
+            add_work(s, 1, factory(0, 9));
             s.factions[0].defeat = Some(fell(None, 0));
             give_up_land(s);
         }),
@@ -146,25 +147,39 @@ fn values_outside_the_world_are_refused() {
         ("work", |s, _| plan(s, raise(0, 1, None, 0))),
         ("work", |s, _| plan(s, raise(0, 0, Some(1), 0))),
         ("work", |s, _| plan(s, raise(0, 0, None, 13_000_000))),
-        ("order of claimants", |s, _| {
-            s.factions[0].order = vec![Claimant::Fighting]
+        ("work", |s, _| {
+            plan(s, raze(Structure::Factory(ProvinceId(1)), 0))
+        }), // 시설이 없다
+        ("work", |s, _| {
+            plan(s, raze(Structure::Factory(ProvinceId(0)), 24))
         }),
-        ("order of claimants", |s, _| {
-            s.factions[0].order = Claimant::AUTOMATIC.to_vec();
+        ("work", |s, _| {
+            plan(s, raze(Structure::Hub(ProvinceId(1)), 0))
         }),
-        ("order of claimants", |s, _| {
-            s.factions[0].order = Claimant::AUTOMATIC.to_vec();
-            s.factions[0].order.push(Claimant::Hubs);
+        ("work", |s, _| {
+            let rail = Structure::Rail(ProvinceId(0), ProvinceId(2));
+            plan(s, raze(rail, 0));
         }),
-        // 허브가 없는 칸에는 쌓을 수 없다. 레벨 1의 허브에는 3,000까지 쌓는다.
-        ("hub stock or load", |s, _| s.provinces[1].stock = 1),
-        ("hub stock or load", |s, _| s.provinces[0].stock = 3_000_001),
-        ("hub stock or load", |s, _| s.provinces[0].load = -1),
+        // 보통 칸에는 500, 레벨 1의 허브에는 3,000까지 쌓는다.
+        ("stock", |s, _| s.provinces[1].stock = 500_001),
+        ("stock", |s, _| s.provinces[0].stock = 3_000_001),
+        ("stock", |s, _| s.provinces[0].stock = -1),
+        ("faction count", |s, _| s.sends.clear()),
+        ("send numbers", |s, _| ship(s, 0, &[0, 1], 1)),
+        ("send numbers", |s, _| {
+            ship(s, 1, &[0, 1], 1);
+            s.sends[0].last = 0;
+        }),
+        ("send", |s, _| ship(s, 1, &[0], 1)),
+        ("send", |s, _| ship(s, 1, &[0, 2], 1)),
+        ("send", |s, _| ship(s, 1, &[0, 1, 0], 1)),
+        ("send", |s, _| ship(s, 1, &[0, 960], 1)),
+        ("send", |s, _| ship(s, 1, &[0, 1], -1)),
+        ("send", |s, _| ship(s, 1, &[0, 1], 20_000_001)),
         ("rail order", |s, _| s.rails.swap(0, 1)),
         ("rail order", |s, _| s.rails[1] = s.rails[0].clone()),
         ("rail", |s, _| s.rails[0].level = 0),
         ("rail", |s, _| s.rails[0].level = 6),
-        ("rail", |s, _| s.rails[0].flow = 1_000_000),
         ("rail", |s, _| {
             s.rails.last_mut().unwrap().b = ProvinceId(96)
         }),
@@ -211,7 +226,21 @@ fn add_work(state: &mut State, id: u32, job: Job) {
         job,
         paused: false,
         received: 0,
-        shortage: None,
+    });
+}
+
+fn raze(what: Structure, ticks: i64) -> Job {
+    Job::Demolish { what, ticks }
+}
+
+/// 진영 1의 보내기 하나.
+fn ship(state: &mut State, id: u32, path: &[u32], left: i64) {
+    state.sends[0].last = id;
+    state.sends[0].list.push(Send {
+        id: SendId(id),
+        path: path.iter().map(|&p| ProvinceId(p)).collect(),
+        left,
+        moved: 0,
     });
 }
 
@@ -221,21 +250,24 @@ fn plan(state: &mut State, job: Job) {
     add_work(state, 1, job);
 }
 
-/// 위에서 거부한 것과 같은 모양의, 맞는 일과 차례는 통과한다.
+/// 위에서 거부한 것과 같은 모양의, 맞는 일과 보내기는 통과한다.
 #[test]
 fn sound_works_pass() {
     let world = grid(12, 8, 3, 20);
     let mut state = Engine::new(world.clone()).initial_state(1);
-    for job in [factory(0, 10), rail(0, 1, 3), raise(0, 0, None, 12_999_000)] {
+    let razing = raze(Structure::Rail(ProvinceId(0), ProvinceId(1)), 23);
+    for job in [
+        factory(0, 10),
+        rail(0, 1, 3),
+        raise(0, 0, None, 12_999_000),
+        razing,
+    ] {
         state.factions[0].works.clear();
         plan(&mut state, job);
         assert_eq!(state.check(&world), Ok(()));
     }
-    state.factions[0].order = Claimant::AUTOMATIC.to_vec();
-    state.factions[0]
-        .order
-        .insert(0, Claimant::Work(sim::WorkId(1)));
-    state.factions[0].order.swap(1, 6);
+    ship(&mut state, 1, &[0, 1, 2], 0); // 다 옮긴 것은 다음 틱까지 남는다
+    ship(&mut state, 2, &[95, 94], 20_000_000); // 남의 칸이어도 된다
     assert_eq!(state.check(&world), Ok(()));
 }
 

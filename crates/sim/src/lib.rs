@@ -19,7 +19,7 @@
 //! 4. [`command`]: 플레이어의 명령과 거부 사유, 한 틱의 결과.
 //! 5. [`engine`]: 한 틱을 진행하는 [`Engine::step`]. 여기서 아래 단계를 차례로 부른다.
 //! 6. 틱의 단계: `movement`(이동) → `occupation`(점령) →
-//!    [`economy`](생산품의 흐름: 집결, 분배, 병력 회복) → `combat`(전투) → 다시 `occupation` →
+//!    `economy`(생산품의 흐름: 만들고, 병력을 채우고, 짓고, [`sends`]로 옮긴다) → `combat`(전투) → 다시 `occupation` →
 //!    `recovery`(조직력 회복).
 //!    함께 쓰는 것: `occupancy`(누가 어디 있는가), `precedence`(마주 선 사단의 우선권),
 //!    `retreat`(후퇴 목적지), `corps`(군단의 편성과 군단장),
@@ -27,9 +27,8 @@
 //!    소스 파일을 직접 연다: `crates/sim/src/movement.rs`처럼.
 //! 7. [`codec`]: 정규 인코딩, 상태 해시, 데이터 해시.
 //! 8. [`check`]: 파일에서 읽은 상태가 세계에 맞는가([`State::check`]).
-//! 9. [`works`]: 짓고 만드는 일과, 생산품을 받는 차례.
+//! 9. [`works`]: 짓고 만들고 철거하는 일.
 //! 10. [`verdict`]: 누가 졌는가, 그 땅은 어디로 가는가, 판이 끝났는가, 누가 이겼는가.
-//! 11. [`allocation`]: 경제 단계가 부르는 분배 계산. 판의 규칙을 모르는 따로 선 문제 풀이다.
 //!
 //! 길 찾기와 작전은 여기에 없다. 서버는 판단하지 않고 기본 명령만 집행하며, 전선과 섬멸을 사단마다의
 //! 길로 바꾸는 일은 `staff` 크레이트(참모)가 한다(operations.md).
@@ -42,13 +41,12 @@
 // `no_std`에서도 힙을 쓰는 타입(Vec, String, VecDeque)은 alloc 크레이트에 있다.
 extern crate alloc;
 
-pub mod allocation;
 pub mod check;
 pub mod codec;
 pub mod command;
-pub mod economy;
 pub mod engine;
 pub mod id;
+pub mod sends;
 pub mod state;
 pub mod verdict;
 pub mod works;
@@ -56,6 +54,7 @@ pub mod world;
 
 mod combat;
 mod corps;
+mod economy;
 mod front;
 mod movement;
 mod occupancy;
@@ -74,18 +73,17 @@ pub use command::{
     Build, Command, Death, MAX_PATH, Membership, Order, RejectReason, Rejection, StepResult,
 };
 pub use corps::ordinal;
-pub use engine::Engine;
+pub use engine::{Engine, Planned};
 pub use front::line_up;
 pub use id::{
-    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, TerrainId, UnitTypeId, WorkId,
+    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, SendId, TerrainId, UnitTypeId, WorkId,
 };
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use state::{
-    Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, Shortage, State,
-};
+pub use sends::{Send, Sends};
+pub use state::{Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, State};
 pub use verdict::{Defeat, DefeatCause, Outcome};
-pub use works::{Claimant, Job, Work};
+pub use works::{Job, Structure, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
     ModeThreshold, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
@@ -109,4 +107,6 @@ pub use world::{
 /// 보내는 쪽이 정한다(operations.md).
 /// 11에서 진영이 지는 때가 바뀌었다: 사단과 생산 시설이 함께 없어졌을 때와, 시나리오가 정하면 생산
 /// 시설을 거의 다 빼앗겼을 때다. 진 진영의 남은 땅은 다른 진영에 넘어간다(rules.md §10).
-pub const SIM_VERSION: u32 = 11;
+/// 12에서 집결과 허브의 분배, 받는 차례가 없어졌다: 생산품은 칸에 쌓이고, 걸어 둔 보내기가 정해 준 길로
+/// 옮긴다. 조직력은 선 칸에 재고가 있어야 온전히 돌아오고, 시설을 철거할 수 있다(economy.md).
+pub const SIM_VERSION: u32 = 12;

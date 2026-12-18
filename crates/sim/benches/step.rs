@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sim::testkit::{Script, grid};
-use sim::{Build, Command, Encoder, Engine, FactionId, MAX_PATH, Order, ProvinceId, State, World};
+use sim::{
+    Build, Command, Encoder, Engine, FactionId, MAX_PATH, Order, PRODUCT, ProvinceId, State, World,
+};
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
 /// 사단의 5‰에 새 명령을 주며 `step`만 잰다. 명령을 만드는 시간은 재지 않는다.
@@ -89,9 +91,8 @@ fn mass_recovery(c: &mut Criterion) {
     for _ in 0..200 {
         let mut state = hurt.clone();
         let start = Instant::now();
-        let result = engine.step(&mut state, &[]);
+        black_box(engine.step(&mut state, &[]));
         let took = start.elapsed();
-        assert_eq!(result.approximated, []);
         total += took;
         longest = longest.max(took);
     }
@@ -145,14 +146,59 @@ fn mass_works(c: &mut Criterion) {
     for _ in 0..200 {
         let mut state = busy.clone();
         let start = Instant::now();
-        let result = engine.step(&mut state, &[]);
+        black_box(engine.step(&mut state, &[]));
         let took = start.elapsed();
-        assert_eq!(result.approximated, []);
         total += took;
         longest = longest.max(took);
     }
     println!("mass-works/1k: mean {:?}, longest {longest:?}", total / 200);
     c.bench_function("step/mass-works-1k", |b| {
+        b.iter_batched(
+            || busy.clone(),
+            |mut state| {
+                engine.step(&mut state, &[]);
+                state
+            },
+            criterion::BatchSize::SmallInput,
+        );
+    });
+}
+
+/// 보내기가 한도까지 걸린 판: 1천 칸, 진영 둘, 진영마다 긴 길의 보내기 500개(`max_sends`). 모두
+/// 멈추지 않고 옮긴다.
+fn mass_sends(c: &mut Criterion) {
+    let mut world = grid(40, 25, 2, 150);
+    world.initial_stock = 1000;
+    world.rules.economy.road_capacity = 1_000_000 * PRODUCT;
+    world.rules.economy.rail_capacity.fill(1_000_000 * PRODUCT);
+    let most = world.rules.economy.max_sends;
+    let mut engine = Engine::new(world);
+    let mut busy = engine.initial_state(42);
+    let mut commands = Vec::new();
+    for side in 0..2 {
+        let from = side * 20;
+        for n in 0..most {
+            // 띠의 왼쪽 위에서 오른쪽으로 갔다가 아래로. 스무 칸에서 마흔 칸이다.
+            let row = n % 24 + 1;
+            let across = (from..from + 20).map(ProvinceId::from_index);
+            let down = (1..=row).map(|y| ProvinceId::from_index(y * 40 + from + 19));
+            let order = Order::Send {
+                path: across.chain(down).collect(),
+                amount: 1000 * PRODUCT,
+            };
+            let faction = FactionId::from_index(side);
+            commands.push(Command { faction, order });
+        }
+    }
+    assert_eq!(engine.step(&mut busy, &commands).rejections, []);
+    for (at, province) in busy.provinces.iter_mut().enumerate() {
+        // 한 틱에 1씩 더 들어와도 넘치지 않는 자리와, 내보낼 재고.
+        province.stock = if at % 20 == 0 { 400 * PRODUCT } else { 0 };
+    }
+    for send in busy.sends.iter_mut().flat_map(|s| &mut s.list) {
+        send.left = PRODUCT / 2;
+    }
+    c.bench_function("step/mass-sends-1k", |b| {
         b.iter_batched(
             || busy.clone(),
             |mut state| {
@@ -198,6 +244,7 @@ criterion_group!(
     march,
     mass_recovery,
     mass_works,
+    mass_sends,
     hash_and_snapshot
 );
 criterion_main!(benches);

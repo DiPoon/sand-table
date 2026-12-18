@@ -20,22 +20,34 @@ pub struct Map {
     pub unit_types: Vec<UnitType>,
     /// 규칙의 상수.
     pub rules: Rules,
-    /// 시설의 레벨마다의 값. 자동 생산 목록이 쓴다.
+    /// 경제의 상수. 자동 생산 목록과 자동 보급이 쓴다.
     pub economy: Economy,
 }
 
-/// 시설의 레벨마다의 값. 레벨 1부터 적고, 생산품은 1,000분의 1 단위다. 건설비의 길이가 지을 수 있는
+/// 경제의 상수. 레벨마다의 값은 레벨 1부터 적고, 생산품은 1,000분의 1 단위다. 건설비의 길이가 지을 수 있는
 /// 가장 높은 레벨이다(economy.md §9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Economy {
     /// 생산 시설이 틱마다 만드는 양.
     pub factory_output: Vec<i64>,
-    /// 허브의 최대 저장량.
+    /// 허브가 있는 칸의 최대 저장량.
     pub hub_storage: Vec<i64>,
-    /// 허브가 틱마다 나눠 줄 수 있는 양.
-    pub hub_throughput: Vec<i64>,
-    /// 철도가 틱마다 나르는 양.
+    /// 허브가 없는 칸의 최대 저장량.
+    pub cell_storage: i64,
+    /// 철도가 놓인 구간이 틱마다 나르는 양.
     pub rail_capacity: Vec<i64>,
+    /// 철도가 없는 구간이 틱마다 나르는 양.
+    pub road_capacity: i64,
+    /// 병력 1을 채우는 값.
+    pub repair_cost: i64,
+    /// 조직력 1을 온전한 빠르기로 되찾는 값.
+    pub org_cost: i64,
+    /// 함께 걸어 둘 수 있는 보내기의 수.
+    pub max_sends: usize,
+    /// 보내기 하나의 최대 양.
+    pub max_send: i64,
+    /// 보내기의 길의 최대 칸 수. 양 끝을 센다.
+    pub max_route: usize,
     /// 생산 시설을 바로 앞 레벨에서 올리는 값.
     pub factory_cost: Vec<i64>,
     /// 생산 시설 한 곳이 틱마다 받을 수 있는 양. 0보다 크다.
@@ -46,6 +58,24 @@ pub struct Economy {
     pub rail_cost: Vec<i64>,
     /// 철도 한 변이 틱마다 받을 수 있는 양. 0보다 크다.
     pub rail_pace: i64,
+}
+
+impl Economy {
+    /// 허브의 레벨이 `hub`인 칸의 최대 저장량. 허브가 없으면(0) 보통 칸이다.
+    pub(crate) fn storage(&self, hub: u8) -> i64 {
+        match hub {
+            0 => self.cell_storage,
+            level => Map::at_level(&self.hub_storage, level),
+        }
+    }
+
+    /// 철도의 레벨이 `rail`인 구간이 틱마다 나르는 양. 철도가 없으면(0) 보통 길이다.
+    pub(crate) fn capacity(&self, rail: u8) -> i64 {
+        match rail {
+            0 => self.road_capacity,
+            level => Map::at_level(&self.rail_capacity, level),
+        }
+    }
 }
 
 /// 프로빈스 하나.
@@ -141,8 +171,14 @@ impl Map {
             economy: Economy {
                 factory_output: economy.factory_output.clone(),
                 hub_storage: economy.hub_storage.clone(),
-                hub_throughput: economy.hub_throughput.clone(),
+                cell_storage: economy.cell_storage,
                 rail_capacity: economy.rail_capacity.clone(),
+                road_capacity: economy.road_capacity,
+                repair_cost: economy.repair_cost,
+                org_cost: economy.org_cost,
+                max_sends: economy.max_sends,
+                max_send: economy.max_send,
+                max_route: economy.max_route,
                 factory_cost: economy.factory_build.cost.clone(),
                 factory_pace: economy.factory_build.pace,
                 hub_cost: economy.hub_build.cost.clone(),

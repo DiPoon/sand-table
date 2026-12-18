@@ -8,9 +8,10 @@
 use core::fmt;
 
 use crate::id::{ArmyId, FactionId, ProvinceId};
+use crate::sends::Sends;
 use crate::verdict::Defeat;
-use crate::works::{Claimant, Job, MAX_WORKS};
-use crate::world::{BuildRules, EconomyRules, World};
+use crate::works::{Job, MAX_WORKS, Structure};
+use crate::world::{BuildRules, World};
 use crate::{Army, Division, FactionState, State};
 
 /// 상태가 세계와 맞지 않는 곳. 무엇이 틀렸는지를 담는다.
@@ -31,7 +32,7 @@ fn under_construction(rules: &BuildRules, level: u8, work: i64) -> bool {
     (0..next).contains(&work)
 }
 
-/// 일과 차례는 엔진이 번호로 찾아 쓴다. 없는 칸, 군, 레벨을 가리키면 안 된다.
+/// 일은 엔진이 번호로 찾아 쓴다. 없는 칸, 군, 레벨을 가리키면 안 된다.
 fn check_works(
     world: &World,
     state: &State,
@@ -88,16 +89,45 @@ fn check_works(
                                 .is_some_and(|a| a.faction == faction && !a.vacant)
                         })
                 }
+                Job::Demolish { what, ticks } => {
+                    let level = match what {
+                        Structure::Factory(at) => state.provinces[at.index()].factory,
+                        Structure::Hub(at) => state.provinces[at.index()].hub,
+                        Structure::Rail(a, b) => {
+                            let rail = state.rails.iter().find(|r| (r.a, r.b) == (a, b));
+                            rail.map_or(0, |r| r.level)
+                        }
+                    };
+                    level > 0 && (0..economy.demolish_ticks).contains(&ticks)
+                }
             };
         if !fits {
             return Err(InvalidState("work"));
         }
     }
-    let order = &book.order;
-    let classes = Claimant::AUTOMATIC.iter().all(|c| order.contains(c));
-    let repeated = (1..order.len()).any(|i| order[..i].contains(&order[i]));
-    if !order.is_empty() && (!classes || repeated || order == &Claimant::AUTOMATIC) {
-        return Err(InvalidState("order of claimants"));
+    Ok(())
+}
+
+/// 엔진은 보내기의 길을 믿고 구간을 찾는다. 이웃이 아닌 칸을 지나면 안 된다.
+fn check_sends(world: &World, sends: &Sends, defeated: bool) -> Result<(), InvalidState> {
+    let Sends { last, list } = sends;
+    let rules = &world.rules.economy;
+    if list.len() > rules.max_sends
+        || !list.is_sorted_by(|x, y| x.id < y.id)
+        || list.first().is_some_and(|s| s.id.0 == 0)
+        || list.last().is_some_and(|s| s.id.0 > *last)
+        || (defeated && !list.is_empty())
+    {
+        return Err(InvalidState("send numbers"));
+    }
+    for send in list {
+        // 다 옮긴 것은 다음 틱까지 0으로 남는다.
+        let fits = (0..=rules.max_send).contains(&send.left)
+            && (0..=rules.max_send).contains(&send.moved)
+            && crate::sends::check(world, &send.path, 1).is_ok();
+        if !fits {
+            return Err(InvalidState("send"));
+        }
     }
     Ok(())
 }
@@ -105,7 +135,7 @@ fn check_works(
 impl State {
     /// 외부에서 읽은 상태를 `world`에서 이어 돌려도 되는지 본다.
     ///
-    /// 세계의 번호 범위, 사단의 정렬과 경로, 시설의 레벨과 재고, 군단의 번호와 편성을 확인한다.
+    /// 세계의 번호 범위, 사단의 정렬과 경로, 시설의 레벨과 재고, 보내기의 길, 군단의 번호와 편성을 확인한다.
     /// 규칙대로 돌린 상태라면 늘 통과한다.
     pub fn check(&self, world: &World) -> Result<(), InvalidState> {
         let fail = |what| Err(InvalidState(what));
@@ -128,8 +158,6 @@ impl State {
             {
                 return fail("facility level");
             }
-            let storage = EconomyRules::at_level(&economy.hub_storage, province.hub);
-            let throughput = EconomyRules::at_level(&economy.hub_throughput, province.hub);
             if !under_construction(
                 &economy.factory_build,
                 province.factory,
@@ -138,10 +166,8 @@ impl State {
             {
                 return fail("construction progress");
             }
-            if !(0..=storage).contains(&province.stock)
-                || !(0..=throughput).contains(&province.load)
-            {
-                return fail("hub stock or load");
+            if !(0..=economy.storage(province.hub)).contains(&province.stock) {
+                return fail("stock");
             }
         }
         if !self.rails.is_sorted_by(|x, y| (x.a, x.b) < (y.a, y.b)) {
@@ -157,7 +183,6 @@ impl State {
                 // 완공되지 않은 철도는 진행량이 있을 때만 적는다.
                 || (rail.level == 0 && rail.work == 0)
                 || !under_construction(costs, rail.level, rail.work)
-                || rail.flow.abs() > EconomyRules::at_level(table, rail.level)
             {
                 return fail("rail");
             }
@@ -194,13 +219,13 @@ impl State {
             }
         }
 
-        if self.factions.len() != world.factions.len() {
+        if self.factions.len() != world.factions.len() || self.sends.len() != world.factions.len() {
             return fail("faction count");
         }
         for (index, book) in self.factions.iter().enumerate() {
             let FactionState {
                 potential,
-                gathered,
+                made,
                 repaired,
                 built,
                 mustered,
@@ -208,7 +233,6 @@ impl State {
                 raised,
                 last_work: _, // 일의 번호와 함께 본다
                 works,
-                order,
                 lost: _, // 어떤 수든 된다
                 defeat,
             } = book;
@@ -228,13 +252,12 @@ impl State {
             // 진 진영에는 사단도 일도 땅도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
             if defeat.is_some()
                 && (!works.is_empty()
-                    || !order.is_empty()
                     || self.divisions.iter().any(|d| d.faction == faction)
                     || self.provinces.iter().any(|p| p.controller == Some(faction)))
             {
                 return fail("defeated faction");
             }
-            if [potential, gathered, repaired, built, mustered, wasted]
+            if [potential, made, repaired, built, mustered, wasted]
                 .iter()
                 .any(|&&v| v < 0)
                 || raised.len() != world.unit_types.len()
@@ -244,6 +267,7 @@ impl State {
         }
         for (index, faction) in self.factions.iter().enumerate() {
             check_works(world, self, FactionId::from_index(index), faction)?;
+            check_sends(world, &self.sends[index], faction.defeat.is_some())?;
         }
 
         let mut previous_id = 0;

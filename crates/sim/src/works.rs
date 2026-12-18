@@ -1,23 +1,23 @@
-//! 짓고 만드는 일(economy.md §7, §8): 시설의 건설과 증설, 사단의 창설, 그리고 누가 먼저 받는가.
+//! 짓고 만들고 철거하는 일(economy.md §2): 시설의 건설과 증설, 철거, 사단의 창설.
 //!
-//! 일([`Work`]) 하나는 생산품을 받는 곳 하나다. 얼마나 받을지는 사단의 회복과 함께 분배 계산이
-//! 정하고([`crate::economy`]), 여기는 일을 맡기고 거두는 명령과, 받은 만큼 나아가고 끝내는 것을
-//! 다룬다.
+//! 일([`Work`]) 하나는 생산품을 받는 곳 하나다(철거는 시간만 든다). 제 칸의 재고에서 얼마나 받는지는
+//! 경제 단계가 정하고([`crate::economy`]), 여기는 일을 맡기고 거두는 명령과, 받은 만큼 나아가고 끝내는
+//! 것을 다룬다.
 //!
 //! **시설의 진행량은 일이 아니라 칸과 변에 남는다.** 그래서 취소하거나 빼앗겨도 사라지지 않고,
-//! 다시 짓거나 새 주인이 이어 짓는다. 창설의 진행량은 일에 딸려 있어 함께 사라진다.
+//! 다시 짓거나 새 주인이 이어 짓는다. 창설과 철거의 진행량은 일에 딸려 있어 함께 사라진다.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
 use crate::corps::{self, ordinal};
-use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
-use crate::state::{Division, FactionState, ProvinceState, Rail, Shortage, State};
+use crate::id::{ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
+use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
-/// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 받을 곳의 수에 따라 커지는
-/// 분배 계산의 시간을 묶어 두는 한도다.
+/// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 한 틱에 훑는 일의 수를 묶어 두는
+/// 한도다.
 pub const MAX_WORKS: usize = 200;
 
 /// 명령 하나로 만드는 사단의 최대 수.
@@ -34,8 +34,6 @@ pub struct Work {
     pub paused: bool,
     /// 마지막 경제 단계에서 받은 생산품(1,000분의 1 단위).
     pub received: i64,
-    /// 마지막 경제 단계에서 다 받지 못한 까닭.
-    pub shortage: Option<Shortage>,
 }
 
 /// 일의 내용. `level`은 목표 레벨이고, 한 레벨씩 짓는다.
@@ -75,6 +73,34 @@ pub enum Job {
         /// 지금까지 받은 생산품(1,000분의 1 단위).
         progress: i64,
     },
+    /// 시설을 한 레벨씩 내려 없앤다. 생산품이 들지 않고 시간이 든다.
+    Demolish {
+        /// 무엇을.
+        what: Structure,
+        /// 지금 레벨에 들인 틱.
+        ticks: i64,
+    },
+}
+
+/// 칸이나 변에 놓인 시설 하나.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Structure {
+    /// 칸의 생산 시설.
+    Factory(ProvinceId),
+    /// 칸의 보급 허브.
+    Hub(ProvinceId),
+    /// 두 칸 사이의 철도. 번호가 작은 쪽이 앞이다.
+    Rail(ProvinceId, ProvinceId),
+}
+
+impl Structure {
+    /// 놓인 칸. 철도는 양 끝이다.
+    pub fn sites(self) -> (ProvinceId, Option<ProvinceId>) {
+        match self {
+            Self::Factory(at) | Self::Hub(at) => (at, None),
+            Self::Rail(a, b) => (a, Some(b)),
+        }
+    }
 }
 
 impl Job {
@@ -83,6 +109,7 @@ impl Job {
         match *self {
             Self::Factory { at, .. } | Self::Hub { at, .. } | Self::Raise { at, .. } => (at, None),
             Self::Rail { a, b, .. } => (a, Some(b)),
+            Self::Demolish { what, .. } => what.sites(),
         }
     }
 
@@ -92,21 +119,15 @@ impl Job {
         fits(a) && b.is_none_or(fits)
     }
 
-    /// 손대지 않았을 때의 순위(economy.md §7).
-    pub fn class(&self) -> Claimant {
-        match self {
-            Self::Raise { .. } => Claimant::Raising,
-            Self::Hub { .. } => Claimant::Hubs,
-            Self::Rail { .. } => Claimant::Rails,
-            Self::Factory { .. } => Claimant::Factories,
+    /// 짓거나 철거하는 시설. 창설이면 없다.
+    pub fn structure(&self) -> Option<Structure> {
+        match *self {
+            Self::Factory { at, .. } => Some(Structure::Factory(at)),
+            Self::Hub { at, .. } => Some(Structure::Hub(at)),
+            Self::Rail { a, b, .. } => Some(Structure::Rail(a, b)),
+            Self::Demolish { what, .. } => Some(what),
+            Self::Raise { .. } => None,
         }
-    }
-
-    /// 같은 시설을 짓는 일인가. 창설은 여럿을 함께 할 수 있으므로 늘 거짓이다.
-    fn same_facility(&self, other: &Job) -> bool {
-        !matches!(self, Self::Raise { .. })
-            && self.class() == other.class()
-            && self.sites() == other.sites()
     }
 
     fn goal(&mut self) -> Option<&mut u8> {
@@ -114,166 +135,66 @@ impl Job {
             Self::Factory { level, .. } | Self::Hub { level, .. } | Self::Rail { level, .. } => {
                 Some(level)
             }
-            Self::Raise { .. } => None,
+            Self::Raise { .. } | Self::Demolish { .. } => None,
         }
     }
 }
 
-/// 생산품을 받는 차례에서 한 자리를 차지하는 것. 앞의 여섯은 부류이고, 뒤의 셋은 플레이어가 따로
-/// 자리를 준 것이다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Claimant {
-    /// 교전 중인 사단의 회복.
-    Fighting,
-    /// 나머지 사단의 회복.
-    Resting,
-    /// 사단의 창설.
-    Raising,
-    /// 보급 허브의 건설.
-    Hubs,
-    /// 철도의 건설.
-    Rails,
-    /// 생산 시설의 건설.
-    Factories,
-    /// 군단 하나의 사단들.
-    Army(ArmyId),
-    /// 사단 하나.
-    Division(DivisionId),
-    /// 일 하나.
-    Work(WorkId),
-}
-
-impl Claimant {
-    /// 손대지 않았을 때의 차례.
-    pub const AUTOMATIC: [Self; 6] = [
-        Self::Fighting,
-        Self::Resting,
-        Self::Raising,
-        Self::Hubs,
-        Self::Rails,
-        Self::Factories,
-    ];
-
-    /// 여럿을 함께 가리키는 부류인가. 부류의 자리는 없앨 수 없다.
-    pub fn is_class(self) -> bool {
-        Self::AUTOMATIC.contains(&self)
-    }
-
-    /// 자리를 줄 수 있는, 지금 있는 것인가.
-    fn exists(self, state: &State, works: &[Work], faction: FactionId) -> bool {
-        match self {
-            Self::Army(id) => state
-                .army(id)
-                .is_some_and(|a| a.faction == faction && !a.vacant),
-            Self::Division(id) => state
-                .division(id)
-                .is_some_and(|d| d.faction == faction && d.is_alive()),
-            Self::Work(id) => works.iter().any(|w| w.id == id),
-            _ => true,
-        }
-    }
-}
-
-/// 생산품을 받는 순위. 작은 것이 먼저다: (차례의 자리, 쉬는가, 군에 들지 않았는가, 군, 번호).
-/// 사단과 일은 같은 자리에 함께 들지 않으므로 같은 순위는 없다.
-pub(crate) type Rank = (usize, bool, bool, Option<ArmyId>, u32);
-
-/// 한 진영의 차례. 비어 있으면 자동이다.
-pub(crate) struct Precedence<'a>(&'a [Claimant]);
-
-impl<'a> Precedence<'a> {
-    pub(crate) fn of(faction: &'a FactionState) -> Self {
-        Self(if faction.order.is_empty() {
-            &Claimant::AUTOMATIC
-        } else {
-            &faction.order
-        })
-    }
-
-    fn place(&self, who: Claimant) -> Option<usize> {
-        self.0.iter().position(|&c| c == who)
-    }
-
-    /// 사단의 순위. 사단의 자리, 군단의 자리, 부류의 자리 순으로 찾는다.
-    pub(crate) fn of_division(&self, d: &Division, resting: bool) -> Rank {
-        let class = if resting {
-            Claimant::Resting
-        } else {
-            Claimant::Fighting
-        };
-        let place = self
-            .place(Claimant::Division(d.id))
-            .or_else(|| self.place(Claimant::Army(d.army?)))
-            .or_else(|| self.place(class))
-            .expect("부류의 자리는 늘 있다");
-        (place, resting, d.army.is_none(), d.army, d.id.0)
-    }
-
-    pub(crate) fn of_work(&self, work: &Work) -> Rank {
-        let place = self
-            .place(Claimant::Work(work.id))
-            .or_else(|| self.place(work.job.class()))
-            .expect("부류의 자리는 늘 있다");
-        (place, false, false, None, work.id.0)
-    }
-}
-
-/// 칸이나 변의 시설 하나: 지금 레벨과, 다음 레벨까지 쌓인 진행량.
-fn facility(provinces: &[ProvinceState], rails: &[Rail], job: &Job) -> Option<(u8, i64)> {
-    match *job {
-        Job::Factory { at, .. } => {
+/// 시설 하나: 지금 레벨과, 다음 레벨까지 쌓인 진행량.
+fn facility(provinces: &[ProvinceState], rails: &[Rail], what: Structure) -> (u8, i64) {
+    match what {
+        Structure::Factory(at) => {
             let p = &provinces[at.index()];
-            Some((p.factory, p.factory_work))
+            (p.factory, p.factory_work)
         }
-        Job::Hub { at, .. } => {
+        Structure::Hub(at) => {
             let p = &provinces[at.index()];
-            Some((p.hub, p.hub_work))
+            (p.hub, p.hub_work)
         }
-        Job::Rail { a, b, .. } => Some(
-            rails
-                .binary_search_by_key(&(a, b), |r| (r.a, r.b))
-                .map_or((0, 0), |i| (rails[i].level, rails[i].work)),
-        ),
-        Job::Raise { .. } => None,
+        Structure::Rail(a, b) => rails
+            .binary_search_by_key(&(a, b), |r| (r.a, r.b))
+            .map_or((0, 0), |i| (rails[i].level, rails[i].work)),
     }
 }
 
-fn build_rules<'a>(rules: &'a EconomyRules, job: &Job) -> Option<&'a BuildRules> {
-    match job {
-        Job::Factory { .. } => Some(&rules.factory_build),
-        Job::Hub { .. } => Some(&rules.hub_build),
-        Job::Rail { .. } => Some(&rules.rail_build),
-        Job::Raise { .. } => None,
-    }
-}
-
-/// 이번 틱에 받을 수 있는 생산품: 남은 양과 틱당 최대 진행량 가운데 작은 것.
+/// 이번 틱에 받을 수 있는 생산품: 남은 양과 틱당 최대 진행량 가운데 작은 것. 철거는 받지 않는다.
 pub(crate) fn need(world: &World, provinces: &[ProvinceState], rails: &[Rail], job: &Job) -> i64 {
-    let (left, pace) = if let Job::Raise {
-        unit_type,
-        progress,
-        ..
-    } = *job
-    {
-        let unit = world.unit_type(unit_type);
-        (unit.raise_cost - progress, unit.raise_pace)
-    } else {
-        let rules = build_rules(&world.rules.economy, job).expect("시설이다");
-        let (level, work) = facility(provinces, rails, job).expect("시설이다");
-        (rules.cost[usize::from(level)] - work, rules.pace)
+    let rules = &world.rules.economy;
+    let (what, build) = match *job {
+        Job::Raise {
+            unit_type,
+            progress,
+            ..
+        } => {
+            let unit = world.unit_type(unit_type);
+            return (unit.raise_cost - progress).min(unit.raise_pace);
+        }
+        Job::Demolish { .. } => return 0,
+        Job::Factory { at, .. } => (Structure::Factory(at), &rules.factory_build),
+        Job::Hub { at, .. } => (Structure::Hub(at), &rules.hub_build),
+        Job::Rail { a, b, .. } => (Structure::Rail(a, b), &rules.rail_build),
     };
-    left.min(pace)
+    let (level, work) = facility(provinces, rails, what);
+    (build.cost[usize::from(level)] - work).min(build.pace)
 }
 
-/// 일들이 받은 만큼 나아간다. 다음 레벨에 닿은 시설은 그 레벨이 되고, 목표에 닿은 일은 끝난다.
-/// 다 만든 사단은 틱이 끝날 때 나온다([`muster`]).
+/// 한 진영의 일들이 받은 만큼 나아간다. 다음 레벨에 닿은 시설은 그 레벨이 되고, 목표에 닿은 일은 끝난다.
+/// 다 만든 사단은 틱이 끝날 때 나온다([`muster`]). 철거가 생산 시설을 줄였으면 참이다.
 pub(crate) fn progress(
     world: &World,
-    provinces: &mut [ProvinceState],
-    rails: &mut Vec<Rail>,
-    works: &mut Vec<Work>,
-) {
+    state: &mut State,
+    faction: FactionId,
+    embattled: &[bool],
+) -> bool {
     let rules = &world.rules.economy;
+    let State {
+        provinces,
+        rails,
+        factions,
+        ..
+    } = state;
+    let works = &mut factions[faction.index()].works;
+    let (mut razed_factory, mut razed_hub) = (false, false);
     works.retain_mut(|work| {
         let amount = work.received;
         let advance = |level: &mut u8, done: &mut i64, build: &BuildRules, goal: u8| {
@@ -284,15 +205,12 @@ pub(crate) fn progress(
             }
             *level < goal
         };
+        let open = work.job.all_sites(|p| !embattled[p.index()]);
         match &mut work.job {
             Job::Factory { at, level } => {
                 let p = &mut provinces[at.index()];
-                advance(
-                    &mut p.factory,
-                    &mut p.factory_work,
-                    &rules.factory_build,
-                    *level,
-                )
+                let work = &mut p.factory_work;
+                advance(&mut p.factory, work, &rules.factory_build, *level)
             }
             Job::Hub { at, level } => {
                 let p = &mut provinces[at.index()];
@@ -302,20 +220,11 @@ pub(crate) fn progress(
                 if amount == 0 {
                     return true; // 손대지 않은 변에는 철도의 기록도 없다
                 }
-                let at = rails.binary_search_by_key(&(*a, *b), |r| (r.a, r.b));
+                let (a, b) = (*a, *b);
+                let at = rails.binary_search_by_key(&(a, b), |r| (r.a, r.b));
                 let at = at.unwrap_or_else(|at| {
-                    let (a, b) = (*a, *b);
-                    let (level, work, flow) = (0, 0, 0);
-                    rails.insert(
-                        at,
-                        Rail {
-                            a,
-                            b,
-                            level,
-                            work,
-                            flow,
-                        },
-                    );
+                    let (level, work) = (0, 0);
+                    rails.insert(at, Rail { a, b, level, work });
                     at
                 });
                 let rail = &mut rails[at];
@@ -325,11 +234,69 @@ pub(crate) fn progress(
                 *progress += amount;
                 true
             }
+            Job::Demolish { what, ticks } => {
+                if work.paused || !open {
+                    return true;
+                }
+                *ticks += 1;
+                if *ticks < rules.demolish_ticks {
+                    return true;
+                }
+                *ticks = 0;
+                let left = lower(rules, provinces, rails, *what);
+                razed_factory |= matches!(what, Structure::Factory(_));
+                razed_hub |= matches!(what, Structure::Hub(_)) && left == 0;
+                left > 0
+            }
         }
     });
+    if razed_hub {
+        // 허브가 없어진 칸에서는 더 만들지 못한다.
+        works.retain(|w| match w.job {
+            Job::Raise { at, .. } => provinces[at.index()].hub > 0,
+            _ => true,
+        });
+    }
+    razed_factory
 }
 
-/// 주인이 바뀐 칸의 일을 거둔다. 시설의 진행량은 칸과 변에 남고, 창설의 진행량은 사라진다.
+/// 시설을 한 레벨 내리고 남은 레벨을 돌려준다. 거기 쌓인 진행량과, 작아진 허브가 담지 못하는 재고는
+/// 사라진다.
+fn lower(
+    rules: &EconomyRules,
+    provinces: &mut [ProvinceState],
+    rails: &mut Vec<Rail>,
+    what: Structure,
+) -> u8 {
+    match what {
+        Structure::Factory(at) => {
+            let p = &mut provinces[at.index()];
+            p.factory -= 1;
+            p.factory_work = 0;
+            p.factory
+        }
+        Structure::Hub(at) => {
+            let p = &mut provinces[at.index()];
+            p.hub -= 1;
+            p.hub_work = 0;
+            p.stock = p.stock.min(rules.storage(p.hub));
+            p.hub
+        }
+        Structure::Rail(a, b) => {
+            let at = rails.binary_search_by_key(&(a, b), |r| (r.a, r.b));
+            let at = at.expect("철거하는 철도는 놓여 있다");
+            rails[at].level -= 1;
+            rails[at].work = 0;
+            let left = rails[at].level;
+            if left == 0 {
+                rails.remove(at);
+            }
+            left
+        }
+    }
+}
+
+/// 주인이 바뀐 칸의 일을 거둔다. 시설의 진행량은 칸과 변에 남고, 창설과 철거의 진행량은 사라진다.
 pub(crate) fn release_lost(provinces: &[ProvinceState], factions: &mut [FactionState]) {
     for (index, faction) in factions.iter_mut().enumerate() {
         let owner = Some(FactionId::from_index(index));
@@ -395,7 +362,6 @@ fn recruit(
         .filter(|d| d.faction == faction && d.unit_type == unit_type)
         .count();
     let number = given + usize::try_from(*raised).expect("u32는 usize에 들어간다");
-    let supply = EconomyRules::efficiency(&world.rules.economy.delivery, 0);
     Division {
         id,
         faction,
@@ -404,8 +370,6 @@ fn recruit(
         location: at,
         strength: unit.max_strength,
         org: 0,
-        supply: i32::try_from(supply).expect("효율은 1000 이하다"),
-        shortage: None,
         received: 0,
         retreating: false,
         role: None,
@@ -416,29 +380,7 @@ fn recruit(
     }
 }
 
-/// 사라진 사단과 끝난 일의 자리를 차례에서 뺀다. 자동의 차례와 같아지면 자동으로 돌아간 것이다.
-pub(crate) fn tidy_order(state: &mut State) {
-    for index in 0..state.factions.len() {
-        if state.factions[index].order.is_empty() {
-            continue;
-        }
-        let faction = FactionId::from_index(index);
-        let mut order = core::mem::take(&mut state.factions[index].order);
-        order.retain(|c| c.exists(state, &state.factions[index].works, faction));
-        state.factions[index].order = normal(order);
-    }
-}
-
-/// 자동의 차례는 빈 목록으로 적는다. 그래야 같은 뜻의 상태가 늘 같은 바이트다.
-fn normal(order: Vec<Claimant>) -> Vec<Claimant> {
-    if order == Claimant::AUTOMATIC {
-        Vec::new()
-    } else {
-        order
-    }
-}
-
-/// 짓고 만드는 명령을 검증하고, 적용한 뒤의 일과 차례를 돌려준다. 상태는 바꾸지 않는다.
+/// 짓고 만들고 철거하는 명령을 검증하고, 적용한 뒤의 일을 돌려준다. 상태는 바꾸지 않는다.
 ///
 /// `books`는 먼저 접수한 명령까지 적용한 진영의 장부다. 먼저 접수한 것이 없으면 지금 것이다.
 pub(crate) fn check(
@@ -501,33 +443,12 @@ pub(crate) fn check(
             known(&next, works)?;
             next.works.retain(|w| !works.contains(&w.id));
         }
-        Order::Prioritize { who, before } => {
-            let mut order = if next.order.is_empty() {
-                Claimant::AUTOMATIC.to_vec()
-            } else {
-                core::mem::take(&mut next.order)
-            };
-            if !who.exists(state, &next.works, faction) || before == &Some(*who) {
-                return Err(Reject::UnknownWork);
-            }
-            order.retain(|c| c != who);
-            let at = match before {
-                None => order.len(),
-                Some(other) => order
-                    .iter()
-                    .position(|c| c == other)
-                    .ok_or(Reject::UnknownWork)?,
-            };
-            order.insert(at, *who);
-            next.order = normal(order);
-        }
-        Order::ResetPriority { who: None } => next.order.clear(),
-        Order::ResetPriority { who: Some(who) } => {
-            if who.is_class() || !next.order.contains(who) {
-                return Err(Reject::UnknownWork);
-            }
-            next.order.retain(|c| c != who);
-            next.order = normal(next.order);
+        Order::Demolish {
+            facility,
+            provinces,
+        } => demolish(world, state, faction, &mut next, *facility, provinces)?,
+        Order::DemolishRail { route } => {
+            demolish_rail(world, state, faction, &mut next, route)?;
         }
         _ => return Err(Reject::Malformed),
     }
@@ -552,24 +473,32 @@ fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
         job,
         paused: false,
         received: 0,
-        shortage: None,
     });
     Ok(())
 }
 
-/// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾼다. 할 것이 없으면 거짓이다.
+/// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾸고, 철거하고 있으면 그만둔다. 할 것이
+/// 없으면 거짓이다.
 fn raise_goal(
     state: &State,
     faction: &mut FactionState,
     job: Job,
     goal: u8,
 ) -> Result<bool, Reject> {
-    let (level, _) = facility(&state.provinces, &state.rails, &job).expect("시설이다");
-    if level >= goal {
+    let what = job.structure().expect("시설이다");
+    if facility(&state.provinces, &state.rails, what).0 >= goal {
         return Ok(false);
     }
-    match faction.works.iter_mut().find(|w| w.job.same_facility(&job)) {
-        Some(work) => *work.job.goal().expect("시설이다") = goal,
+    let known = faction
+        .works
+        .iter()
+        .position(|w| w.job.structure() == Some(what));
+    match known.map(|at| (at, faction.works[at].job.goal())) {
+        Some((_, Some(level))) => *level = goal,
+        Some((at, None)) => {
+            faction.works.remove(at);
+            start(faction, job)?;
+        }
         None => start(faction, job)?,
     }
     Ok(true)
@@ -654,4 +583,82 @@ fn build_rail(
         any |= raise_goal(state, next, Job::Rail { a, b, level }, level)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
+}
+
+fn demolish(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    next: &mut FactionState,
+    facility: Build,
+    provinces: &[ProvinceId],
+) -> Result<(), Reject> {
+    if provinces.len() > world.provinces.len() {
+        return Err(Reject::Malformed);
+    }
+    let structure = match facility {
+        Build::Factory => Structure::Factory,
+        Build::Hub => Structure::Hub,
+    };
+    let mut any = false;
+    let mut seen = BTreeSet::new();
+    for &at in provinces.iter().filter(|&&p| seen.insert(p)) {
+        let ours = state.provinces.get(at.index());
+        if ours.is_some_and(|p| p.controller == Some(faction)) {
+            any |= raze(state, next, structure(at))?;
+        }
+    }
+    any.then_some(()).ok_or(Reject::InvalidSite)
+}
+
+fn demolish_rail(
+    world: &World,
+    state: &State,
+    faction: FactionId,
+    next: &mut FactionState,
+    route: &[ProvinceId],
+) -> Result<(), Reject> {
+    if route.len() > world.provinces.len() {
+        return Err(Reject::Malformed);
+    }
+    let ours = |p: &ProvinceId| {
+        let province = state.provinces.get(p.index());
+        province.is_some_and(|s| s.controller == Some(faction))
+    };
+    if route.len() < 2 || !route.iter().all(ours) {
+        return Err(Reject::InvalidSite);
+    }
+    if !route
+        .windows(2)
+        .all(|pair| world.edge(pair[0], pair[1]).is_some())
+    {
+        return Err(Reject::InvalidRoute);
+    }
+    let mut any = false;
+    let mut seen = BTreeSet::new();
+    for pair in route.windows(2) {
+        let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+        if seen.insert((a, b)) {
+            any |= raze(state, next, Structure::Rail(a, b))?;
+        }
+    }
+    any.then_some(()).ok_or(Reject::InvalidSite)
+}
+
+/// 시설 하나를 철거하게 한다. 짓고 있으면 그만둔다. 시설이 없으면 거짓이다.
+fn raze(state: &State, faction: &mut FactionState, what: Structure) -> Result<bool, Reject> {
+    if facility(&state.provinces, &state.rails, what).0 == 0 {
+        return Ok(false);
+    }
+    let known = faction
+        .works
+        .iter()
+        .position(|w| w.job.structure() == Some(what));
+    match known {
+        Some(at) if matches!(faction.works[at].job, Job::Demolish { .. }) => return Ok(true),
+        Some(at) => drop(faction.works.remove(at)),
+        None => {}
+    }
+    start(faction, Job::Demolish { what, ticks: 0 })?;
+    Ok(true)
 }

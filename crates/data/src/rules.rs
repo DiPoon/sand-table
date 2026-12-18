@@ -44,7 +44,7 @@ pub(crate) fn read(dir: &Path) -> Result<(World, RuleKeys), LoadError> {
         unit_files.iter().map(|u| u.id.as_str()).collect(),
     )?;
     let unit_types = unit_types_from(&unit_files, &unit)?;
-    // 사단 하나를 처음부터 채우는 생산품도 분배 계산이 다루는 크기 안에 든다.
+    // 사단 하나를 처음부터 채우는 생산품도 칸의 재고를 셈할 때 넘치지 않는 크기 안에 든다.
     for u in &unit_types {
         if i64::from(u.max_strength) * rules.economy.repair_cost > 100_000_000_000 {
             return Err(LoadError::invalid(format!(
@@ -105,70 +105,65 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         min_advance_org: combat.min_advance_org,
         vision_range: vision.range,
         operations: operations_from(operations)?,
-        economy: economy_from(economy),
+        economy: economy_from(economy)?,
     })
 }
 
 /// 경제의 상수. 생산품의 양을 코어의 단위(1,000분의 1)로 바꾼다.
-fn economy_from(file: &EconomyFile) -> EconomyRules {
+fn economy_from(file: &EconomyFile) -> Result<EconomyRules, LoadError> {
     let EconomyFile {
-        gathering,
-        delivery,
         factory_output,
         hub_storage,
-        hub_throughput,
+        cell_storage,
         rail_capacity,
+        road_capacity,
         repair_cost,
+        org_cost,
+        unsupplied_recovery,
         factory_cost,
         factory_pace,
         hub_cost,
         hub_pace,
         rail_cost,
         rail_pace,
+        demolish_ticks,
+        max_sends,
+        max_send,
+        max_route,
     } = file;
     let products = |table: &[i64]| -> Vec<i64> { table.iter().map(|n| n * PRODUCT).collect() };
     let build = |cost: &[i64], pace: &i64| BuildRules {
         cost: products(cost),
         pace: pace * PRODUCT,
     };
-    EconomyRules {
-        gathering: gathering.clone(),
-        delivery: delivery.clone(),
+    // check_economy가 범위를 봤다. 음수는 여기 오지 않는다.
+    let count = |n: i64| usize::try_from(n).map_err(|e| LoadError::invalid(e.to_string()));
+    Ok(EconomyRules {
         factory_output: products(factory_output),
         hub_storage: products(hub_storage),
-        hub_throughput: products(hub_throughput),
+        cell_storage: cell_storage * PRODUCT,
         rail_capacity: products(rail_capacity),
-        // 병력 1,000에 드는 생산품은 병력 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
+        road_capacity: road_capacity * PRODUCT,
+        // 병력이나 조직력 1,000에 드는 생산품은 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
         repair_cost: *repair_cost,
+        org_cost: *org_cost,
+        unsupplied_recovery: *unsupplied_recovery,
         factory_build: build(factory_cost, factory_pace),
         hub_build: build(hub_cost, hub_pace),
         rail_build: build(rail_cost, rail_pace),
-    }
+        demolish_ticks: *demolish_ticks,
+        max_sends: count(*max_sends)?,
+        max_send: max_send * PRODUCT,
+        max_route: count(*max_route)?,
+    })
 }
 
-/// 경제의 상수의 범위. 분배 계산의 고정소수점이 다루는 크기 안에 둔다(economy.md §6).
+/// 경제의 상수의 범위.
 fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
     let mut p = Problems::default();
-    for (name, table) in [("gathering", &e.gathering), ("delivery", &e.delivery)] {
-        let name = format!("economy.{name}");
-        p.range(&format!("{name} length"), length(table), 1, 100);
-        // 멀수록 높을 수 없다: 가장 가까운 허브가 늘 가장 좋은 허브여야 한다.
-        let mut ceiling = 1000;
-        for (hops, &efficiency) in table.iter().enumerate() {
-            p.range(&format!("{name}[{hops}]"), efficiency, 0, ceiling);
-            // 효율이 아주 낮으면 분배 능력의 소모(1 ÷ 효율)가 너무 커진다.
-            if (1..10).contains(&efficiency) {
-                p.add(format!(
-                    "{name}[{hops}] = {efficiency} must be 0 or at least 10"
-                ));
-            }
-            ceiling = efficiency.clamp(0, ceiling);
-        }
-    }
     for (name, table) in [
         ("factory_output", &e.factory_output),
         ("hub_storage", &e.hub_storage),
-        ("hub_throughput", &e.hub_throughput),
         ("rail_capacity", &e.rail_capacity),
     ] {
         let name = format!("economy.{name}");
@@ -180,9 +175,20 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
             floor = amount.clamp(floor, 1_000_000);
         }
     }
-    if e.hub_storage.len() != e.hub_throughput.len() {
-        p.add("economy.hub_storage and economy.hub_throughput must have the same levels".into());
-    }
+    // 허브와 철도는 없는 것보다 나아야 한다. 아니면 지을수록 나빠진다.
+    let least = |table: &[i64]| table.first().copied().unwrap_or(0).max(0);
+    p.range(
+        "economy.cell_storage",
+        e.cell_storage,
+        0,
+        least(&e.hub_storage),
+    );
+    p.range(
+        "economy.road_capacity",
+        e.road_capacity,
+        0,
+        least(&e.rail_capacity),
+    );
     for (name, cost, pace, levels) in [
         (
             "factory",
@@ -208,15 +214,18 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
         }
         p.range(&format!("economy.{name}_pace"), pace, 1, 1_000_000);
     }
-    // 충족률을 고르게 하는 계산은 저장량의 비율을 쓴다. 너무 벌어지면 정확히 풀지 못한다.
-    let smallest = e.hub_storage.iter().copied().find(|&n| n > 0).unwrap_or(0);
-    let largest = e.hub_storage.last().copied().unwrap_or(0);
-    if largest > smallest.saturating_mul(100) {
-        p.add(format!(
-            "economy.hub_storage: {largest} is more than 100 times {smallest}"
-        ));
-    }
     p.range("economy.repair_cost", e.repair_cost, 1, 1_000_000);
+    p.range("economy.org_cost", e.org_cost, 0, 1_000_000);
+    p.range(
+        "economy.unsupplied_recovery",
+        e.unsupplied_recovery,
+        0,
+        1000,
+    );
+    p.range("economy.demolish_ticks", e.demolish_ticks, 1, 1_000_000);
+    p.range("economy.max_sends", e.max_sends, 1, 10_000);
+    p.range("economy.max_send", e.max_send, 1, 1_000_000);
+    p.range("economy.max_route", e.max_route, 2, 10_000);
     p.finish("rules.yaml")
 }
 

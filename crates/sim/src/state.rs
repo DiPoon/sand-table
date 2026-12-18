@@ -10,8 +10,9 @@ use alloc::vec::Vec;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::movement;
 use crate::precedence::Claims;
+use crate::sends::Sends;
 use crate::verdict::Defeat;
-use crate::works::{Claimant, Work};
+use crate::works::Work;
 use crate::world::World;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
@@ -50,13 +51,11 @@ pub struct ProvinceState {
     pub factory_work: i64,
     /// 허브의 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
     pub hub_work: i64,
-    /// 허브에 쌓인 생산품(1,000분의 1 단위). 칸의 주인이 바뀌어도 그대로 남아 새 주인의 것이 된다.
+    /// 칸에 쌓인 생산품(1,000분의 1 단위). 칸의 주인이 바뀌어도 그대로 남아 새 주인의 것이 된다.
     pub stock: i64,
-    /// 허브가 마지막 경제 단계에서 쓴 분배 능력(1,000분의 1 단위).
-    pub load: i64,
 }
 
-/// 철도: 이웃한 두 프로빈스 사이의 시설(economy.md §5). 통제하는 진영은 따로 없고, 양쪽
+/// 철도: 이웃한 두 프로빈스 사이의 시설(economy.md §4). 통제하는 진영은 따로 없고, 양쪽
 /// 프로빈스를 함께 통제하는 진영이 쓴다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rail {
@@ -68,8 +67,6 @@ pub struct Rail {
     pub level: u8,
     /// 다음 레벨까지 쌓인 건설 진행량(1,000분의 1 단위).
     pub work: i64,
-    /// 마지막 경제 단계에서 `a`에서 `b`로 나른 생산품(1,000분의 1 단위). 거꾸로면 음수다.
-    pub flow: i64,
 }
 
 /// 사단.
@@ -90,12 +87,7 @@ pub struct Division {
     pub strength: i32,
     /// 조직력.
     pub org: i32,
-    /// 마지막 경제 단계에서 가장 잘 닿는 허브의 분배 효율(‰). 닿는 허브가 없으면 0이고,
-    /// 그때는 병력도 조직력도 회복하지 못한다.
-    pub supply: i32,
-    /// 마지막 경제 단계에서 회복이 막혔거나 모자랐던 까닭. 다 채웠으면 `None`이다.
-    pub shortage: Option<Shortage>,
-    /// 마지막 경제 단계에서 받은 생산품(1,000분의 1 단위).
+    /// 지난 틱에 병력과 조직력을 되찾느라 쓴 생산품(1,000분의 1 단위).
     pub received: i64,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,
@@ -143,24 +135,6 @@ impl Division {
         }
         self.path = path;
     }
-}
-
-/// 생산품을 다 받지 못한 까닭(economy.md §8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shortage {
-    /// 닿는 거리에 가동 중인 아군 허브가 없다.
-    NoHub,
-    /// 교전만 아니면 허브가 닿는다: 허브나 길목에서 싸우고 있다.
-    Severed,
-    /// 닿는 허브에 재고가 없고, 철도를 넓혀도 더 받지 못한다: 이어진 허브들의 재고도 바닥났거나
-    /// 앞의 순위가 먼저 가져간다.
-    Stock,
-    /// 닿는 허브들이 분배 능력을 다 썼다.
-    Throughput,
-    /// 철도가 더 나른다면 다른 허브의 재고를 더 받는다.
-    Rail,
-    /// 적의 칸을 지나 후퇴하고 있다. 허브가 가까워도 아군 칸에 닿기 전에는 받지 못한다.
-    Retreating,
 }
 
 /// 경로를 두고도 나서지 못하는 까닭(rules.md §1, §2).
@@ -220,29 +194,27 @@ impl Army {
     }
 }
 
-/// 진영 하나의 경제: 마지막 경제 단계의 장부(한 틱의 양, 1,000분의 1 단위)와 벌여 둔 일.
+/// 진영 하나의 경제: 지난 틱의 장부(한 틱의 양, 1,000분의 1 단위)와 벌여 둔 일.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactionState {
-    /// 잠재 생산량: 가진 생산 시설이 모두 온전히 돌 때의 양.
+    /// 가진 생산 시설이 모두 돌았으면 만들었을 양.
     pub potential: i64,
-    /// 실제 집결량: 허브에 모인 양.
-    pub gathered: i64,
-    /// 사단의 병력을 채우는 데 쓴 양.
+    /// 만든 양.
+    pub made: i64,
+    /// 사단의 병력과 조직력을 되찾는 데 쓴 양.
     pub repaired: i64,
     /// 시설을 짓는 데 쓴 양.
     pub built: i64,
     /// 사단을 만드는 데 쓴 양.
     pub mustered: i64,
-    /// 쌓을 곳이 없어 사라진 양.
+    /// 칸이 가득 차 만들지 못한 양.
     pub wasted: i64,
     /// 유닛 타입마다 판 중에 만든 사단의 수.
     pub raised: Vec<u32>,
     /// 마지막으로 붙인 일의 번호.
     pub last_work: u32,
-    /// 짓고 만드는 일. 번호 순.
+    /// 짓고 만들고 철거하는 일. 번호 순.
     pub works: Vec<Work>,
-    /// 플레이어가 정한, 생산품을 받는 차례. 비어 있으면 자동([`Claimant::AUTOMATIC`])이다.
-    pub order: Vec<Claimant>,
     /// 싸우다 소멸한 사단의 수. 결과 화면에 쓴다.
     pub lost: u32,
     /// 졌으면 그 까닭과 남은 땅이 간 곳. 진 진영은 명령하지 못하고 사단도 땅도 없다(rules.md §10).
@@ -258,7 +230,7 @@ impl FactionState {
     /// 한 틱의 장부를 비운다. 경제가 더 돌지 않는 진영에 쓴다.
     pub(crate) fn clear_ledger(&mut self) {
         self.potential = 0;
-        self.gathered = 0;
+        self.made = 0;
         self.repaired = 0;
         self.built = 0;
         self.mustered = 0;
@@ -283,6 +255,8 @@ pub struct State {
     pub armies: Vec<Army>,
     /// 진영마다 하나. 진영 번호 순이고, 칸 번호는 진영 번호 − 1이다.
     pub factions: Vec<FactionState>,
+    /// 진영마다 걸어 둔 보내기. `factions`와 같은 차례다.
+    pub sends: Vec<Sends>,
 }
 
 impl State {

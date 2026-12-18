@@ -30,16 +30,20 @@ pub(crate) struct RulesFile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct EconomyFile {
-    /// 홉마다의 효율(‰). 0홉부터.
-    pub gathering: Vec<i64>,
-    pub delivery: Vec<i64>,
     /// 레벨마다의 값. 레벨 1부터.
     pub factory_output: Vec<i64>,
     pub hub_storage: Vec<i64>,
-    pub hub_throughput: Vec<i64>,
+    /// 허브가 없는 칸의 것.
+    pub cell_storage: i64,
     pub rail_capacity: Vec<i64>,
+    /// 철도가 없는 구간의 것.
+    pub road_capacity: i64,
     /// 병력 1,000을 채우는 데 드는 생산품.
     pub repair_cost: i64,
+    /// 조직력 1,000을 온전한 빠르기로 되찾는 데 드는 생산품.
+    pub org_cost: i64,
+    /// 생산품이 없는 칸에서 조직력이 돌아오는 빠르기(‰).
+    pub unsupplied_recovery: i64,
     /// 레벨마다 바로 앞 레벨에서 올리는 값과, 한 곳이 틱마다 받는 한도.
     pub factory_cost: Vec<i64>,
     pub factory_pace: i64,
@@ -47,6 +51,12 @@ pub(crate) struct EconomyFile {
     pub hub_pace: i64,
     pub rail_cost: Vec<i64>,
     pub rail_pace: i64,
+    /// 한 레벨을 철거하는 틱.
+    pub demolish_ticks: i64,
+    /// 보내기의 한도: 함께 걸어 두는 수, 하나의 양, 길의 칸 수.
+    pub max_sends: i64,
+    pub max_send: i64,
+    pub max_route: i64,
 }
 
 /// `rules.yaml`의 `operations`: 군단장의 지휘 규모(rules.md §9)와, 참모가 쓰는 예약 한도와 문턱
