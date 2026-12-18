@@ -485,7 +485,8 @@ export class Renderer {
 
     const battles = this.drawBattles(store, cam, now);
     this.drawMarkers(store, cam, hl.mode);
-    this.drawLabels(store, cam);
+    const far = this.typical * cam.scale < NAMED_CELL;
+    if (!far) this.drawLabels(store, cam, this.drawCities(store, cam));
     this.drawPending(cam, hl.rings);
     this.drawOperations(store, cam, hl);
     this.drawDivisions(store, cam, hl);
@@ -493,6 +494,8 @@ export class Renderer {
       this.drawFacilities(store, cam);
       this.drawWorks(store, cam);
     }
+    // From far the divisions lie in heaps that would bury the cities near a border.
+    if (far) this.drawCities(store, cam);
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
     return battles;
@@ -1500,6 +1503,9 @@ export class Renderer {
     const closer = cam.scale / (4 * cam.minScale);
     const shown = shownCities(cities, Math.ceil(CITIES * Math.max(1, closer) ** 2), CITY_GAP);
     c.font = font;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
     c.lineWidth = 3.5;
     for (const { id, x, y, w } of shown) {
       if (this.offScreen({ x, y }, w)) continue;
@@ -1511,14 +1517,14 @@ export class Renderer {
     return shown;
   }
 
-  private drawLabels(store: Store, cam: Camera) {
+  /** The names of provinces where there is room, around those of the cities already drawn. */
+  private drawLabels(store: Store, cam: Camera, cities: CityName[]) {
     const c = this.ctx;
     const geo = this.geo!;
     const st = this.st!;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.lineJoin = "round";
-    const cities = this.drawCities(store, cam);
     const named = new Set(cities.map((city) => city.id));
     st.provinces.forEach((prov, i) => {
       const cell = geo.spacing[i] * cam.scale;

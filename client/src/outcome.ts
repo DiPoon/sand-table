@@ -4,11 +4,15 @@ import type { Defeat, Status } from "./store";
 import { S } from "./strings";
 
 /** What became of a faction that fell: who, why, and where the land it had left went. */
-export function fallText({ factionId, cause, heir, left }: Defeat, mine: number, name: (id: number) => string): string {
-  const fell = S.end.fell(name(factionId), S.end.why[cause]);
-  if (left === 0) return fell;
+export function fallText(fall: Defeat, mine: number, name: (id: number) => string): string {
+  return S.end.fell(name(fall.factionId), fallStory(fall, mine, name));
+}
+
+/** The same without its name, for a place that has it already. */
+export function fallStory({ cause, heir, left }: Defeat, mine: number, name: (id: number) => string): string {
+  if (left === 0) return S.end.why[cause];
   const land = heir === 0 ? S.end.unclaimed(left) : heir === mine ? S.end.inherited(left) : S.end.heir(name(heir), left);
-  return `${fell} ${land}`;
+  return `${S.end.why[cause]} ${land}`;
 }
 
 /** A faction that fell before the end has lost, even when the others end in a draw. */

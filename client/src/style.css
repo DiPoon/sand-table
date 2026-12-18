@@ -825,6 +825,17 @@ button.danger {
 .result td .tag {
   margin-left: 6px;
 }
+.result td .fall {
+  margin: 3px 12px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  word-break: keep-all;
+}
+/* Ten nations may have fallen, each with a line of its own. */
+.result-body {
+  max-height: calc(100vh - 300px);
+  overflow-y: auto;
+}
 .result td.number {
   text-align: right;
   font-variant-numeric: tabular-nums;

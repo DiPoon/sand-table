@@ -161,7 +161,10 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await expect(a.locator(".confirm")).toBeHidden();
     await expect(a.locator(".result h2")).toHaveText("승리");
     await expect(b.locator(".result h2")).toHaveText("패배");
-    await expect(b.locator(".result tbody tr").nth(1)).toContainText("항복");
+    for (const page of both) {
+      // What fell last had no notice: the card says why, and where the land went.
+      await expect(page.locator(".result tbody tr").nth(1).locator(".fall")).toHaveText(/^항복했습니다\. 남은 땅 \d+칸은 주인이 없습니다\.$/);
+    }
     await shot(b, "4-surrendered");
   });
 });

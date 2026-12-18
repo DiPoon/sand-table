@@ -468,6 +468,26 @@ fn a_nation_that_lost_its_factories_surrenders_where_the_scenario_says_so() {
     assert_eq!(game.state.factions[0].defeat, None);
 }
 
+/// 시설을 지키던 사단이 소멸하지 않고 물러나기만 해도, 칸이 넘어간 그 틱에 항복한다.
+#[test]
+fn a_retreat_from_the_last_factories_is_enough() {
+    let mut world = line("0011");
+    site(&mut world, 2, 1, 9);
+    site(&mut world, 3, 1, 1);
+    world.surrender_below = Some(200);
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 2, None);
+    let mut game = Game::new(world);
+    game.break_in(1, 2);
+    game.state.divisions[1].org = 1;
+    game.step();
+    assert_eq!(game.state.controller(p(2)), Some(side(0)));
+    assert_eq!(game.state.factions[1].lost, 0, "싸우다 소멸하지 않았다");
+    let defeat = game.state.factions[1].defeat.expect("그 틱에 항복한다");
+    assert_eq!(defeat.cause, DefeatCause::Overrun);
+    assert_eq!((defeat.heir, defeat.left), (Some(side(0)), 1));
+}
+
 /// 생산 시설이 처음부터 없던 나라에는 항복의 기준이 없다. 사단이 모두 없어져야 진다.
 #[test]
 fn a_nation_without_factories_at_the_start_does_not_surrender() {
@@ -583,14 +603,15 @@ fn a_battle_decides_the_cell_it_is_fought_in() {
 #[test]
 fn nations_that_fall_together_leave_nothing_to_each_other() {
     // 진영 a와 b가 서로의 큰 시설을 빼앗은 채 함께 항복한다. c는 a의 것을, d는 b의 것을 조금 쥐었다.
-    let play = |order: [usize; 4]| {
+    // `big`가 1이면 함께 진 나라와 남은 나라가 똑같이 쥐었다. 진 나라와의 동률은 동률이 아니다.
+    let play = |order: [usize; 4], big: u8| {
         let [a, b, c, d] = order;
         let owners: String = [a, a, a, b, b, b, c, d]
             .iter()
             .map(usize::to_string)
             .collect();
         let mut world = line(&owners);
-        for (at, factory) in [(0, 5), (1, 1), (3, 5), (4, 1), (6, 1), (7, 1)] {
+        for (at, factory) in [(0, big), (1, 1), (3, big), (4, 1), (6, 1), (7, 1)] {
             site(&mut world, at, 1, factory);
         }
         let mut game = Game::new(world);
@@ -605,9 +626,11 @@ fn nations_that_fall_together_leave_nothing_to_each_other() {
         // a가 쥔 것(3번, 2번 칸)은 c에게, b가 쥔 것(0번, 5번 칸)은 d에게 간다.
         assert_eq!(game.owners(), [d, c, c, c, d, d, c, d]);
     };
-    play([0, 1, 2, 3]);
-    play([1, 0, 3, 2]);
-    play([3, 2, 1, 0]);
+    for big in [5, 1] {
+        play([0, 1, 2, 3], big);
+        play([1, 0, 3, 2], big);
+        play([3, 2, 1, 0], big);
+    }
 }
 
 /// 항복하면 그 틱에 끝난다. 집결량이 많아도 진다.

@@ -1,4 +1,4 @@
-//! 나라, 칸의 이름, 주, 시설, 승점.
+//! 나라, 칸의 이름, 주, 시설.
 
 use std::collections::{BTreeMap, BTreeSet};
 
