@@ -888,7 +888,7 @@ export class Renderer {
 
     // Where each shown counter goes, before drawing anything, so that paths go under counters.
     const placed: PlacedCounter[] = [];
-    const folded: { province: number; x: number; y: number; w: number; h: number; n: number }[] = [];
+    const folded: { province: number; x: number; y: number; w: number; h: number; n: number; selected: boolean }[] = [];
     const entries: { from: number; to: number; row: Rect }[] = [];
     const fights: { x: number; from: number; to: number }[] = [];
     const segments = st.geometry ? this.segments : undefined;
@@ -937,7 +937,10 @@ export class Renderer {
           }
           x += w + gap;
         }
-        if (items > shown.length) folded.push({ province: prov, x, y, w, h, n: list.length - shown.length });
+        if (items > shown.length) {
+          const rest = list.slice(shown.length);
+          folded.push({ province: prov, x, y, w, h, n: rest.length, selected: rest.some((d) => hl.selected.has(d.id)) });
+        }
       }
     }
 
@@ -961,15 +964,18 @@ export class Renderer {
     }
     for (const e of entries) this.drawEntry(cam, e.from, e.to, e.row);
     for (const f of fights) this.drawClash(f.x, f.from, f.to);
-    for (const p of placed) {
+    const draw = (p: PlacedCounter) => {
       if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
       this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
       this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
-    }
+    };
+    for (const p of placed) if (!hl.selected.has(p.d.id)) draw(p);
     for (const f of folded) {
-      this.drawFolded(f.x, f.y, f.w, f.h, f.n);
+      this.drawFolded(f.x, f.y, f.w, f.h, f.n, f.selected);
       this.boxes.push({ x: f.x, y: f.y, w: f.w, h: f.h, hit: { overflow: f.province } });
     }
+    // Far out the provinces overlap: the selected ones stay in sight, and under the pointer.
+    for (const p of placed) if (hl.selected.has(p.d.id)) draw(p);
   }
 
   /** A frame in the army's colour behind the counters of the selected army. */
@@ -1144,13 +1150,14 @@ export class Renderer {
     c.restore();
   }
 
-  private drawFolded(x: number, y: number, w: number, h: number, n: number) {
+  /** `selected` is for one of those folded away. */
+  private drawFolded(x: number, y: number, w: number, h: number, n: number, selected: boolean) {
     const c = this.ctx;
     c.fillStyle = "rgba(30, 34, 40, 0.88)";
     roundRect(c, x, y, w, h, 3);
     c.fill();
-    c.lineWidth = 1.5;
-    c.strokeStyle = "#e8ecf0";
+    c.lineWidth = selected ? 3 : 1.5;
+    c.strokeStyle = selected ? "#fff6c8" : "#e8ecf0";
     c.stroke();
     c.fillStyle = "#ffffff";
     c.font = `700 ${Math.round(h * 0.42)}px system-ui, "Malgun Gothic", sans-serif`;

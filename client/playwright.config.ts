@@ -28,6 +28,7 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   // The sample map on 8091 for play, the generated map on 8092 for the map checks,
+  // Europe on 8105 for the list of divisions (roster.spec.ts), the generated map
   // on 8094 for the operations (operations.spec.ts plays a match there), the
   // lifeline map on 8095 and 8096 for the economy (economy.spec.ts plays a match on
   // each), the generated map on 8097 for the
@@ -40,6 +41,7 @@ export default defineConfig({
     : [
         ["sample", 8091],
         ["generated", 8092],
+        ["europe", 8105],
         ["generated", 8094],
         ["lifeline", 8095],
         ["lifeline", 8096],
