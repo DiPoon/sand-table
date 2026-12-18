@@ -714,6 +714,19 @@ fn a_hub_with_a_little_left_is_joined_before_the_lines_below_spend() {
     game.until("joined", 1500, |g| (2..6).all(|a| g.level(a, a + 1) == 1));
 }
 
+/// 마지막 변에는 모이지 않는 허브의 것만 닿는다. 그것부터 놓아야, 다른 변이 그 재고를 다 써 버리지 않는다.
+#[test]
+fn an_edge_only_a_dwindling_hub_reaches_is_laid_first() {
+    for left in [500, 600, 900, 1400] {
+        let mut game = Match::new(strip(16, &[0, 7], &[]));
+        game.state.provinces[0].stock = 9000 * PRODUCT;
+        game.state.provinces[7].stock = left * PRODUCT;
+        game.look();
+        game.turn_on(&[Line::Connect]);
+        game.until("joined", 900, |g| (0..7).all(|a| g.level(a, a + 1) == 1));
+    }
+}
+
 /// 빈 허브끼리의 변에 자리를 다 쓰지 않는다. 생산품이 있는 쪽에서 하나씩 뻗어 간다.
 #[test]
 fn empty_hubs_far_away_do_not_take_the_place_of_those_that_can_be_joined() {

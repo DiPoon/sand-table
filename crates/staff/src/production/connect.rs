@@ -285,6 +285,9 @@ impl Judgement<'_> {
     ///
     /// 변마다 값을 대는 무리가 다를 수 있다. 길의 모든 변에 댈 수 있는 무리가 있어야 시작한다: 없으면 짓다 만
     /// 채 자리만 차지한다.
+    ///
+    /// 생산품이 모이지 않는 허브만 닿는 변이 있으면 그것부터 놓는다. 서버는 다른 변에도 그 허브의 재고를 쓸 수
+    /// 있으므로, 함께 놓으면 그 변이 끝나기 전에 바닥난다.
     fn lay(&mut self, link: Link) -> (Option<Try>, Vec<(ProvinceId, ProvinceId)>) {
         let nothing = |tried| (Some(tried), Vec::new());
         let task = |(a, b): (ProvinceId, ProvinceId)| Task::Rail {
@@ -307,14 +310,19 @@ impl Judgement<'_> {
         if stock(link.hubs.1) > stock(link.hubs.0) {
             paid.reverse();
         }
-        let now = self.line_room.min(self.room).min(paid.len());
+        let first = self.safe_first(&paid);
+        if first.is_empty() && !paid.is_empty() {
+            return nothing(Try::Short(false)); // 먼저 놓은 변이 끝나기를 기다린다
+        }
+        let count = first.len();
+        let now = self.line_room.min(self.room).min(count);
         // 무리마다 (길 전체의 값, 지금 시킬 변의 값).
         let mut shares: BTreeMap<Pool, (i64, i64)> = BTreeMap::new();
-        for (index, &(task, pool)) in paid.iter().enumerate() {
-            let cost = self.cost(task);
-            let share = shares.entry(pool).or_default();
-            share.0 += cost;
-            share.1 += if index < now { cost } else { 0 };
+        for &(task, pool) in &paid {
+            shares.entry(pool).or_default().0 += self.cost(task);
+        }
+        for &(task, pool) in &first[..now] {
+            shares.entry(pool).or_default().1 += self.cost(task);
         }
         // 들어오는 것도 없고 재고도 모자라면 기다려도 모이지 않는다. 아래의 줄을 세우지 않는다.
         let hopeless = |(&pool, &(all, _)): (&Pool, &(i64, i64))| {
@@ -337,13 +345,42 @@ impl Judgement<'_> {
             return nothing(Try::Short(turn));
         }
         let mut laid = Vec::new();
-        for &(task, pool) in &paid[..now] {
+        for &(task, pool) in &first[..now] {
+            self.reserve(Line::Connect, pool, self.cost(task));
             self.begin(Line::Connect, task, pool);
             if let (a, Some(b)) = site(task) {
                 laid.push((a, b));
             }
         }
         (Some(Try::Started), laid)
+    }
+
+    /// 길의 변 가운데 지금 놓아도 되는 것. 생산품이 모이지 않는 무리가 대기로 한 다른 변의 몫을 빼 쓸 수 있는
+    /// 변은 뺀다.
+    fn safe_first(&self, paid: &[(Task, Pool)]) -> Vec<(Task, Pool)> {
+        let barren = |pool: Pool| self.books.income[pool] == 0;
+        let mut kept = self.reserved.clone();
+        for &(task, pool) in paid.iter().filter(|p| barren(p.1)) {
+            kept[pool] += self.cost(task);
+        }
+        let mut taken = vec![0; kept.len()];
+        let mut first = Vec::new();
+        for &(task, pool) in paid {
+            let cost = self.cost(task);
+            let others: Vec<Pool> = self
+                .reaching(&job(task))
+                .into_iter()
+                .filter(|&p| p != pool && kept[p] > 0)
+                .collect();
+            let spare = |&p: &Pool| self.books.stock[p] >= kept[p] + taken[p] + cost;
+            if others.iter().all(spare) {
+                for p in others {
+                    taken[p] += cost;
+                }
+                first.push((task, pool));
+            }
+        }
+        first
     }
 }
 

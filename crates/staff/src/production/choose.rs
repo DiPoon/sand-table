@@ -56,6 +56,9 @@ pub(super) struct Judgement<'a> {
     jammed: BTreeSet<ProvinceId>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
+    /// 무리마다, 벌여 둔 허브 잇기의 일에 남겨 둘 재고. 생산품이 모이지 않는 무리만 적는다: 다른 일이 먼저
+    /// 쓰면 그 일은 끝나지 못한다.
+    pub reserved: Vec<i64>,
     /// 새로 시킨 것.
     tasks: Vec<(Line, Task)>,
     /// 더 시킬 수 있는 수.
@@ -101,6 +104,7 @@ impl Production {
                 .filter_map(|w| zone(view, &w.job))
                 .collect(),
             choked: vec![false; pools],
+            reserved: vec![0; pools],
             tasks: Vec::new(),
             room: MOST_IN_ALL
                 .saturating_sub(works.len() + self.asked.len())
@@ -191,6 +195,7 @@ impl Production {
             if let Some(pool) = judgement.giver(line, &job(asked.task), cost) {
                 judgement.left[pool] -= cost;
                 judgement.busy[pool] = true;
+                judgement.reserve(line, pool, cost);
             }
         }
         for work in &view.faction.works {
@@ -228,6 +233,7 @@ impl Production {
                 };
                 judgement.busy[pool] = true;
                 judgement.choked[pool] |= jammed(work);
+                judgement.reserve(line, pool, cost);
             }
         }
         let tick = view.tick;
@@ -499,7 +505,7 @@ impl Judgement<'_> {
         if line != Line::Connect {
             return self.books.pool_of(job);
         }
-        let pools = self.books.around(self.map, self.view, self.steps, job);
+        let pools = self.reaching(job);
         // 재고를 채우는 줄의 아래에서는 `left`가 목표를 넘은 재고다. 그래서 목표를 넘은 무리가 하나라도 닿으면
         // 그것으로 잇는다. 채우고 있는 무리까지 모두 차기를 기다리면, 더 아래의 줄이 그 무리의 것을 빼 쓰는
         // 동안 끝내 잇지 못한다.
@@ -508,6 +514,17 @@ impl Judgement<'_> {
             let growing = self.books.income[p] > 0;
             (enough, growing, self.left[p], Reverse(p))
         })
+    }
+
+    /// 이 일에 생산품이 닿는 무리 모두.
+    pub(super) fn reaching(&self, job: &Job) -> Vec<Pool> {
+        self.books.around(self.map, self.view, self.steps, job)
+    }
+
+    pub(super) fn reserve(&mut self, line: Line, pool: Pool, cost: i64) {
+        if line == Line::Connect && self.books.income[pool] == 0 {
+            self.reserved[pool] += cost;
+        }
     }
 
     pub(super) fn cost(&self, task: Task) -> i64 {
