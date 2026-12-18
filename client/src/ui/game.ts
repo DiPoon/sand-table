@@ -35,8 +35,8 @@ import { whole } from "./dom";
 export interface GameExits {
   /** The server refused us for good; go back to the join screen. */
   fatal(e: ServerError): void;
-  /** The player left on purpose. */
-  leave(): void;
+  /** The player left on purpose. The promise is kept when the connection is being closed: the server frees the faction next. */
+  leave(closed: Promise<void>): void;
 }
 
 /** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
@@ -173,9 +173,9 @@ export class Game {
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       leave: () => {
-        this.session.stop();
+        const closed = this.session.stop();
         clearSession(sessionStorage);
-        exits.leave();
+        exits.leave(closed);
       },
     });
     const wrap = el("div", "mapwrap", this.root);
@@ -263,6 +263,7 @@ export class Game {
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
         },
+        behind: () => this.toasts.show(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
         fatal: (e) => exits.fatal(e),
       },

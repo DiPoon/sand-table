@@ -270,4 +270,18 @@ test("the plan stays in the browser and survives it, and the server gets marches
     expect(served).toBeGreaterThan(0);
     await shot(again.page, "3-back-in-command");
   });
+
+  await test.step("who leaves finds the faction free at once, though the staff had work waiting", async () => {
+    const first = a.waitForResponse((r) => r.url().includes("/api/match"));
+    const mine = await a.evaluate(() => {
+      const { store: s, session } = window.sandtable;
+      const corps = s.corps()[0].id;
+      const land = s.static!.provinces.filter((p) => s.provinces[p.id].controller === s.factionId && s.static!.passable(p.id));
+      for (let i = 0; i < 200; i++) session.order({ case: "moveArmy", value: { armyId: corps, destination: land[(i * 37) % land.length].id } });
+      document.querySelector<HTMLButtonElement>("button.leave")!.click();
+      return s.static!.faction(s.factionId)!.key;
+    });
+    const { factions } = await (await first).json() as { factions: { key: string; taken: boolean }[] };
+    expect(factions.find((f) => f.key === mine)?.taken).toBe(false);
+  });
 });

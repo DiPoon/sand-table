@@ -219,7 +219,8 @@ export class Line implements LinePort {
         }
         else if (cmd.case) {
           const seq = this.command(cmd);
-          if (seq) this.quiet.set(seq, -1);
+          if (!seq) continue; // the socket is closing
+          this.quiet.set(seq, -1);
           this.marches++;
         }
       }
