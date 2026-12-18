@@ -1,0 +1,548 @@
+//! 방침: 뷰를 주고 무엇을 지시하는지 본다. 서버는 없다. 엔진이 상대의 기본 명령만 받아 판을 돌린다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use opponent::{Goal, Offensive, Opponent, Policy, tuning};
+use sim::testkit::{add_army, add_division, grid};
+use sim::{Command, Engine, FactionId, ProvinceId, State, World};
+use staff::{Army, Mission};
+use view::View;
+
+/// 나라마다 상대가 앉은 판. 빈 자리는 아무것도 하지 않는다.
+struct Match {
+    world: World,
+    engine: Engine,
+    state: State,
+    opponents: Vec<Option<Opponent>>,
+}
+
+fn nation(index: usize) -> FactionId {
+    FactionId::from_index(index)
+}
+
+fn cell(index: usize) -> ProvinceId {
+    ProvinceId::from_index(index)
+}
+
+impl Match {
+    fn new(world: World, policies: &[Option<Policy>]) -> Self {
+        let mut engine = Engine::new(world.clone());
+        let seat = |(i, policy): (usize, &Option<Policy>)| {
+            policy.map(|policy| Opponent::of(&world, nation(i), policy))
+        };
+        Self {
+            state: engine.initial_state(7),
+            opponents: policies.iter().enumerate().map(seat).collect(),
+            engine,
+            world,
+        }
+    }
+
+    fn view(&self, of: usize) -> View {
+        View::build(&self.world, &self.state, nation(of))
+    }
+
+    fn tick(&mut self) {
+        let mut commands = Vec::new();
+        for of in 0..self.opponents.len() {
+            let view = self.view(of);
+            if self.state.factions[of].defeat.is_some() {
+                continue;
+            }
+            if let Some(opponent) = &mut self.opponents[of] {
+                let faction = nation(of);
+                let orders = opponent.turn(&view).into_iter();
+                commands.extend(orders.map(|order| Command { faction, order }));
+            }
+        }
+        self.engine.step(&mut self.state, &commands);
+    }
+
+    fn run(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            self.tick();
+        }
+    }
+
+    fn opponent(&self, of: usize) -> &Opponent {
+        self.opponents[of].as_ref().unwrap()
+    }
+
+    fn offensive(&self, of: usize) -> Option<&Offensive> {
+        self.opponent(of).general().offensive()
+    }
+
+    /// 공세를 벌일 때까지 돌린다.
+    fn until_offensive(&mut self, of: usize, ticks: u64) {
+        for _ in 0..ticks {
+            if self.offensive(of).is_some() {
+                return;
+            }
+            self.tick();
+        }
+        panic!("{ticks}틱 동안 치지 않았다");
+    }
+
+    fn armies(&self, of: usize) -> Vec<Army> {
+        let armies = self.opponent(of).staff().observed().0;
+        armies.iter().filter(|a| !a.dissolved).cloned().collect()
+    }
+
+    fn land(&self, of: usize) -> BTreeSet<ProvinceId> {
+        let all = self.state.provinces.iter().enumerate();
+        let ours = all.filter(|(_, p)| p.controller == Some(nation(of)));
+        ours.map(|(i, _)| cell(i)).collect()
+    }
+
+    fn give(&mut self, cells: &[usize], to: usize) {
+        for &p in cells {
+            self.state.provinces[p].controller = Some(nation(to));
+        }
+    }
+
+    /// 이어진 땅마다의 칸.
+    fn pieces(&self, of: usize) -> Vec<BTreeSet<ProvinceId>> {
+        let mut left = self.land(of);
+        let mut pieces = Vec::new();
+        while let Some(first) = left.pop_first() {
+            let mut piece = BTreeSet::from([first]);
+            let mut queue = vec![first];
+            while let Some(p) = queue.pop() {
+                for edge in &self.world.province(p).edges {
+                    if self.world.passable(edge.to) && left.remove(&edge.to) {
+                        piece.insert(edge.to);
+                        queue.push(edge.to);
+                    }
+                }
+            }
+            pieces.push(piece);
+        }
+        pieces
+    }
+
+    /// 사단이 있는 이어진 땅마다, 그 국경 전체를 실행 중인 전선 하나가 맡고 있는가.
+    fn assert_borders_held(&self, of: usize) {
+        let (us, key) = (nation(of), &self.world.factions[of].key);
+        let armies = self.armies(of);
+        for piece in self.pieces(of) {
+            let mut border = BTreeSet::new();
+            for &p in &piece {
+                let beyond = self.world.province(p).edges.iter().map(|e| e.to);
+                let hostile = beyond
+                    .filter(|&q| self.world.passable(q) && self.state.controller(q) != Some(us));
+                border.extend(hostile.map(|q| (p, q)));
+            }
+            let mut troops = self.state.divisions.iter().filter(|d| d.faction == us);
+            let manned = troops.any(|d| piece.contains(&d.location));
+            if border.is_empty() || !manned {
+                continue;
+            }
+            let fronts = armies.iter().filter(|a| a.field && a.running);
+            let mut holding = fronts.filter(|a| match a.queue.first() {
+                Some(Mission::Front { edges, .. }) => edges.iter().any(|e| border.contains(e)),
+                _ => false,
+            });
+            let front = holding.next().unwrap_or_else(|| panic!("{key}: 빈 국경"));
+            assert!(holding.next().is_none(), "{key}: 한 국경에 전선이 둘");
+            let Some(Mission::Front { edges, .. }) = front.queue.first() else {
+                unreachable!()
+            };
+            assert!(border.iter().all(|e| edges.contains(e)), "{key}: 빠진 국경");
+        }
+    }
+}
+
+/// 세로 띠 셋. 가운데의 1번이 둘과 맞닿는다. 사단의 수를 나라마다 정한다.
+fn strips(divisions: [usize; 3]) -> World {
+    let mut world = grid(15, 6, 3, 0);
+    for (f, n) in divisions.into_iter().enumerate() {
+        for i in 0..n {
+            // 띠의 가운데 세로줄들에 고루 놓는다.
+            add_division(&mut world, f, (i % 6) * 15 + f * 5 + 1 + i / 6 % 3, None);
+        }
+    }
+    world
+}
+
+const ATTACK: Option<Policy> = Some(Policy::Attack);
+const DEFEND: Option<Policy> = Some(Policy::Defend);
+
+/// 시작하고 곧 유럽의 열 나라가 모두 국경을 전선 하나로 맡고, 걷기 시작한다.
+#[test]
+fn every_nation_of_europe_stands_on_its_borders() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (world, policies) = data::load_with_policies(&data, "europe").unwrap();
+    let policies: Vec<_> = policies
+        .iter()
+        .map(|p| match p {
+            data::Policy::Attack => ATTACK,
+            data::Policy::Defend => DEFEND,
+        })
+        .collect();
+    assert!(policies.contains(&ATTACK) && policies.contains(&DEFEND));
+    let mut game = Match::new(world, &policies);
+    let start = game.state.divisions.clone();
+    game.run(16);
+    for of in 0..policies.len() {
+        game.assert_borders_held(of);
+        let moved = game.state.divisions.iter().any(|d| {
+            let before = start.iter().find(|s| s.id == d.id).unwrap();
+            d.faction == nation(of) && d.location != before.location
+        });
+        assert!(moved, "{}은 가만히 있다", game.world.factions[of].key);
+    }
+}
+
+/// 갈라진 땅은 저마다 지키고, 이어지면 야전군 하나로 합친다.
+#[test]
+fn a_border_is_never_held_twice() {
+    let mut world = strips([12, 2, 2]);
+    // 0번의 땅을 가로줄 하나로 가른다.
+    for x in 0..5 {
+        world.initial_control[3 * 15 + x] = Some(nation(1));
+    }
+    let cut: Vec<_> = (0..5).map(|x| 3 * 15 + x).collect();
+    world
+        .initial_divisions
+        .retain(|d| !cut.contains(&d.location.index()));
+    let mut game = Match::new(world, &[DEFEND, None, None]);
+    game.run(8);
+    assert_eq!(game.pieces(0).len(), 2);
+    game.assert_borders_held(0);
+    let fields = |game: &Match| game.armies(0).iter().filter(|a| a.field).count();
+    assert_eq!(fields(&game), 2);
+    game.give(&cut, 0);
+    game.run(2 * tuning::JUDGE_EVERY);
+    assert_eq!(game.pieces(0).len(), 1);
+    game.assert_borders_held(0);
+    assert_eq!(fields(&game), 1);
+}
+
+/// 군단이 없는 사단은 군단에 들어가고, 너무 큰 군단은 나뉜다.
+#[test]
+fn every_division_has_a_corps_of_a_useful_size() {
+    let mut game = Match::new(strips([30, 2, 2]), &[DEFEND, None, None]);
+    game.run(4 * tuning::JUDGE_EVERY);
+    let mut sizes = std::collections::BTreeMap::new();
+    for d in game
+        .state
+        .divisions
+        .iter()
+        .filter(|d| d.faction == nation(0))
+    {
+        *sizes.entry(d.army.expect("군단이 있다")).or_insert(0) += 1;
+    }
+    assert!(
+        sizes.values().all(|&n| n <= tuning::CORPS_MOST),
+        "{sizes:?}"
+    );
+    assert!(sizes.len() > 1);
+}
+
+/// 처음부터 큰 군단도 나눈다.
+#[test]
+fn a_large_corps_is_split() {
+    let mut world = strips([0, 2, 2]);
+    let corps = add_army(&mut world, 0, "하나뿐인 군단");
+    for i in 0..30 {
+        add_division(&mut world, 0, i % 6 * 15 + 1, Some(corps));
+    }
+    let mut game = Match::new(world, &[DEFEND, None, None]);
+    game.run(6 * tuning::JUDGE_EVERY);
+    let mut sizes = std::collections::BTreeMap::new();
+    let ours = game.state.divisions.iter();
+    for d in ours.filter(|d| d.faction == nation(0)) {
+        *sizes.entry(d.army.unwrap()).or_insert(0) += 1;
+    }
+    assert!(sizes.len() >= 3, "{sizes:?}");
+    assert!(
+        sizes.values().all(|&n| n <= tuning::CORPS_MOST),
+        "{sizes:?}"
+    );
+}
+
+/// 남는 생산품으로 시설을 짓고 사단을 만든다. 새 사단은 군단에 들어가 국경에 선다.
+#[test]
+fn products_become_factories_and_divisions_at_the_border() {
+    let mut world = strips([6, 6, 6]);
+    for unit in &mut world.unit_types {
+        unit.raise_cost = 40 * sim::PRODUCT;
+        unit.raise_pace = 20 * sim::PRODUCT;
+    }
+    world
+        .rules
+        .economy
+        .factory_build
+        .cost
+        .fill(20 * sim::PRODUCT);
+    let mut game = Match::new(world, &[DEFEND, DEFEND, DEFEND]);
+    let levels = |game: &Match| {
+        let ours = game.state.provinces.iter();
+        let ours = ours.filter(|p| p.controller == Some(nation(1)));
+        ours.map(|p| u32::from(p.factory)).sum::<u32>()
+    };
+    let before = levels(&game);
+    game.run(tuning::LIST_EVERY + 120);
+    assert!(levels(&game) > before, "{before} -> {}", levels(&game));
+    let ours = game
+        .state
+        .divisions
+        .iter()
+        .filter(|d| d.faction == nation(1));
+    assert!(ours.clone().count() > 6);
+    for d in ours {
+        assert!(d.army.is_some(), "{d:?}");
+        let at_border = self_border(&game, 1).contains(&d.location);
+        assert!(at_border || !d.path.is_empty(), "{d:?}");
+    }
+}
+
+fn self_border(game: &Match, of: usize) -> BTreeSet<ProvinceId> {
+    let faces = |&p: &ProvinceId| {
+        let mut beyond = game.world.province(p).edges.iter();
+        beyond.any(|e| game.state.controller(e.to) != Some(nation(of)))
+    };
+    game.land(of).into_iter().filter(faces).collect()
+}
+
+/// 지키는 나라는 남의 땅에 들어가지 않는다. 빼앗긴 제 땅만 되찾는다.
+#[test]
+fn a_defender_takes_back_its_own_land_and_nothing_else() {
+    let mut game = Match::new(strips([12, 2, 2]), &[DEFEND, None, None]);
+    let home = game.land(0);
+    game.run(300);
+    assert_eq!(game.land(0), home);
+    // 국경의 네 칸을 빼앗긴다. 지키는 사단은 없다.
+    let lost: Vec<_> = (1..5).map(|y| y * 15 + 4).collect();
+    for d in &mut game.state.divisions {
+        if lost.contains(&d.location.index()) {
+            d.location = cell(d.location.index() - 2);
+            d.path.clear();
+            d.progress = 0;
+        }
+    }
+    game.give(&lost, 1);
+    game.until_offensive(0, 2 * tuning::JUDGE_EVERY);
+    assert_eq!(game.offensive(0).unwrap().goal, Goal::Home);
+    for _ in 0..200 {
+        game.tick();
+        assert!(game.land(0).is_subset(&home));
+    }
+    assert_eq!(game.land(0), home);
+    assert!(game.offensive(0).is_none(), "다 되찾으면 거둔다");
+    game.assert_borders_held(0);
+}
+
+/// 치는 나라는 한 번에 한 나라를 치고, 그 나라가 지면 다음 나라를 고른다. 치는 동안에도 절반은 남아 국경
+/// 전체를 맡는다.
+#[test]
+fn an_attacker_beats_one_nation_and_then_turns_to_the_next() {
+    let mut game = Match::new(strips([2, 24, 2]), &[None, ATTACK, None]);
+    let (mut struck, mut checked) = (Vec::new(), 0);
+    while !game.state.is_over(&game.world) && game.state.tick < 1500 {
+        let before = game.land(1);
+        game.tick();
+        let Some(Offensive { goal, corps, .. }) = game.offensive(1).cloned() else {
+            continue;
+        };
+        if let Goal::Nation(target) = goal
+            && struck.last() != Some(&target)
+        {
+            let beaten = |f: &FactionId| game.state.factions[f.index()].defeat.is_some();
+            assert!(struck.iter().all(beaten), "{struck:?} -> {target:?}");
+            struck.push(target);
+        }
+        let used = |id| corps.iter().any(|&(c, _)| c == id);
+        let ours = game.state.divisions.iter();
+        let ours: Vec<_> = ours.filter(|d| d.faction == nation(1)).collect();
+        let sent = ours.iter().filter(|d| d.army.is_some_and(used)).count();
+        assert!(sent * 2 <= ours.len() + 2, "{sent} / {}", ours.len());
+        // 이 틱에 얻거나 잃은 칸은 참모가 아직 보지 못했다.
+        if game.state.tick.is_multiple_of(10) && game.land(1) == before {
+            game.assert_borders_held(1);
+            checked += 1;
+        }
+    }
+    assert!(checked > 5, "{checked}");
+    assert!(game.state.is_over(&game.world), "{struck:?}");
+    assert_eq!(struck.len(), 2);
+}
+
+/// 보이는 적이 더 강하면 치지 않는다. 약해지면 친다.
+#[test]
+fn a_stronger_neighbour_is_left_alone() {
+    let mut game = Match::new(strips([0, 8, 30]), &[None, ATTACK, DEFEND]);
+    // 0번 나라의 땅은 처음부터 없는 것으로 한다.
+    let west: Vec<_> = game.land(0).iter().map(|p| p.index()).collect();
+    game.give(&west, 1);
+    for _ in 0..300 {
+        game.tick();
+        assert_eq!(game.offensive(1), None, "틱 {}", game.state.tick);
+    }
+    let theirs = |d: &sim::Division| d.faction == nation(2);
+    let mut kept = 0;
+    game.state.divisions.retain(|d| {
+        kept += usize::from(theirs(d));
+        !theirs(d) || kept <= 2
+    });
+    game.until_offensive(1, 2 * tuning::JUDGE_EVERY);
+    assert_eq!(game.offensive(1).unwrap().goal, Goal::Nation(nation(2)));
+}
+
+/// 다른 국경에 강한 적이 서 있으면, 약한 이웃이 있어도 군을 빼 치러 가지 않는다.
+#[test]
+fn the_border_with_a_strong_neighbour_is_not_stripped() {
+    let offensives = |strong: usize| {
+        let mut game = Match::new(strips([0, 16, strong]), &[None, ATTACK, DEFEND]);
+        game.run(120);
+        game.offensive(1).map(|o| o.goal)
+    };
+    assert_eq!(offensives(36), None);
+    let weak = [0, 2].map(|n| Goal::Nation(nation(n)));
+    assert!(weak.contains(&offensives(6).unwrap()));
+}
+
+/// 치는 힘은 보이는 적의 힘의 문턱을 넘어야 하고, 군의 절반을 넘지 않는다. 문턱에 모자라면 더 보내는 대신
+/// 기다린다.
+#[test]
+fn an_offensive_needs_the_odds_but_never_more_than_its_share() {
+    // 국경 여섯 칸에 적이 칸마다 `each`만큼 선 판에서, 군단 셋(사단 24)이 보내는 사단의 수.
+    let sent = |each: usize| {
+        let mut world = strips([0, 24, 0]);
+        for y in 0..6 {
+            for _ in 0..each {
+                add_division(&mut world, 2, y * 15 + 10, None);
+            }
+        }
+        let mut game = Match::new(world, &[None, ATTACK, None]);
+        let west: Vec<_> = game.land(0).iter().map(|p| p.index()).collect();
+        game.give(&west, 1);
+        for _ in 0..150 {
+            game.tick();
+            if let Some(o) = game.offensive(1) {
+                let used = |id| o.corps.iter().any(|&(c, _)| c == id);
+                let ours = game.state.divisions.iter();
+                return ours.filter(|d| d.army.is_some_and(used)).count();
+            }
+        }
+        0
+    };
+    // 적이 적으면 한 군단, 많아도 절반까지, 절반으로 모자라면 치지 않는다.
+    assert_eq!(sent(0), 8);
+    assert_eq!(sent(1), 8);
+    assert_eq!(sent(3), 0);
+}
+
+/// 꺾인 공세는 거둔다: 군단은 국경의 전선으로 돌아가고, 그 나라를 한동안 다시 치지 않는다.
+#[test]
+fn a_beaten_offensive_is_called_off_for_a_while() {
+    let mut game = Match::new(strips([0, 24, 2]), &[None, ATTACK, None]);
+    let west: Vec<_> = game.land(0).iter().map(|p| p.index()).collect();
+    game.give(&west, 1);
+    game.until_offensive(1, 100);
+    let sent = game.offensive(1).unwrap().corps.clone();
+    let used = |id| sent.iter().any(|&(c, _)| c == id);
+    for d in &mut game.state.divisions {
+        if d.army.is_some_and(used) {
+            d.strength = 2000;
+        }
+    }
+    game.run(tuning::JUDGE_EVERY);
+    assert_eq!(game.offensive(1), None);
+    let armies = game.armies(1);
+    for (id, _) in &sent {
+        let corps = armies.iter().find(|a| a.id == *id).unwrap();
+        assert!(
+            corps.queue.is_empty() && corps.parent.is_some(),
+            "{corps:?}"
+        );
+    }
+    // 병력이 바로 돌아와도 그렇다.
+    for d in &mut game.state.divisions {
+        d.strength = 10_000;
+    }
+    for _ in 0..tuning::SHUN - 2 * tuning::JUDGE_EVERY {
+        game.tick();
+        assert_eq!(game.offensive(1), None, "틱 {}", game.state.tick);
+    }
+    game.until_offensive(1, 4 * tuning::JUDGE_EVERY);
+}
+
+/// 다른 나라에게 제 땅을 빼앗기고 있으면 치던 것을 거두고 그쪽으로 돌린다.
+#[test]
+fn an_invasion_calls_the_offensive_off() {
+    let mut game = Match::new(strips([2, 24, 2]), &[None, ATTACK, None]);
+    game.until_offensive(1, 100);
+    let Goal::Nation(target) = game.offensive(1).unwrap().goal else {
+        panic!("빼앗긴 땅이 없다")
+    };
+    // 치고 있지 않은 쪽에서 세로줄 하나를 빼앗긴다.
+    let (other, column) = if target == nation(2) { (0, 5) } else { (2, 9) };
+    let lost: Vec<_> = (0..6).map(|y| y * 15 + column).collect();
+    for d in &mut game.state.divisions {
+        if lost.contains(&d.location.index()) {
+            d.location = cell(d.location.index() / 15 * 15 + 7);
+            d.path.clear();
+            d.progress = 0;
+        }
+    }
+    game.give(&lost, other);
+    game.run(tuning::JUDGE_EVERY);
+    let goal = game.offensive(1).map(|o| o.goal);
+    assert_eq!(goal, Some(Goal::Home), "바로 되찾으러 나선다");
+    let home = Offensive::clone(game.offensive(1).unwrap());
+    assert!(home.area.iter().all(|p| lost.contains(&p.index())));
+}
+
+/// 값이 똑같은 두 이웃 가운데 번호가 작은 쪽이 늘 뽑히지 않는다: 우리 다음 번호부터 본다.
+#[test]
+fn of_two_equal_neighbours_the_lower_number_is_not_favoured() {
+    let mut world = strips([0, 24, 0]);
+    for p in &mut world.provinces {
+        p.factory = 0;
+    }
+    // 가운데에서 같은 거리에, 같은 크기로.
+    for at in [2 * 15 + 2, 2 * 15 + 12, 2 * 15 + 7] {
+        world.provinces[at].factory = 2;
+    }
+    let mut game = Match::new(world, &[None, ATTACK, None]);
+    game.until_offensive(1, 100);
+    assert_eq!(game.offensive(1).unwrap().goal, Goal::Nation(nation(2)));
+}
+
+/// 같은 뷰면 같은 명령이다. 안개 뒤의 적이 어디에 있든, 상대의 재고가 얼마든 달라지지 않는다.
+#[test]
+fn the_same_views_give_the_same_orders_whatever_the_fog_hides() {
+    let mut game = Match::new(strips([12, 18, 6]), &[DEFEND, ATTACK, DEFEND]);
+    let mut shadow = Opponent::of(&game.world, nation(1), Policy::Attack);
+    let (mut moved, mut given) = (0, 0);
+    for _ in 0..400 {
+        let view = game.view(1);
+        let mut altered = game.state.clone();
+        let hidden = |p: ProvinceId| !view.provinces[p.index()].visible;
+        for d in altered.divisions.iter_mut().filter(|d| hidden(d.location)) {
+            // 보이지 않는 사단을 다른 보이지 않는 칸으로 옮긴다.
+            let cells = (0..view.provinces.len()).map(cell);
+            let behind: Vec<_> = cells.filter(|&p| hidden(p)).collect();
+            d.location = behind[usize::try_from(d.id.0).unwrap() % behind.len()];
+            d.org = 1;
+            moved += 1;
+        }
+        for p in &mut altered.provinces {
+            if p.controller != Some(nation(1)) {
+                p.stock = 12_345;
+            }
+        }
+        let altered = View::build(&game.world, &altered, nation(1));
+        let mut twin = game.opponents[1].clone().unwrap();
+        let orders = twin.turn(&view);
+        assert_eq!(orders, shadow.turn(&altered), "틱 {}", game.state.tick);
+        given += orders.len();
+        game.tick();
+    }
+    assert!(moved > 100 && given > 50, "{moved} {given}");
+}

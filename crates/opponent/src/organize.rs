@@ -159,20 +159,13 @@ pub(crate) fn hold_borders(ground: &Ground, corps: &[Corps], staff: &mut Staff) 
         let (Some(&at), Some(first)) = (land.border.first(), here.first()) else {
             continue;
         };
-        let field = match fields_at(ground, staff, piece)[..] {
-            // 이 땅을 맡은 야전군이 없다. 이 땅의 군단이 할 일 없는 야전군에 묶여 있으면 그것을 쓴다.
-            [] => idle_field(staff, first.id).or_else(|| {
-                press(staff, Order::CreateField { army: first.id });
-                army(staff, first.id)?.parent
-            }),
-            // 떨어져 있던 땅이 이어졌다. 군단이 많은 쪽으로 합친다.
-            [keep, ref rest @ ..] => {
-                for &army in rest {
-                    press(staff, Order::DisbandField { army });
-                }
-                Some(keep)
-            }
-        };
+        // 떨어져 있던 땅이 이어져 야전군이 둘이면 군단이 많은 쪽으로 합친다. 군단을 잃은 쪽은 아래에서 지운다.
+        // 하나도 없으면, 이 땅의 군단이 할 일 없는 야전군에 묶여 있으면 그것을 쓰고, 아니면 새로 만든다.
+        let field = fields_at(ground, staff, piece).first().copied();
+        let field = field.or_else(|| idle_field(staff, first.id)).or_else(|| {
+            press(staff, Order::CreateField { army: first.id });
+            army(staff, first.id)?.parent
+        });
         let Some(field) = field else { continue };
         for c in here {
             if army(staff, c.id).is_some_and(|a| a.parent != Some(field)) {

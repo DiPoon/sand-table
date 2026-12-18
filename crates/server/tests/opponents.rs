@@ -12,7 +12,7 @@ use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::room_loop;
-use server::seat::{SEAT_CAPACITY, Seat};
+use server::seat::{News, SEAT_CAPACITY, Seat};
 use sim::{FactionId, Order, World};
 use tokio::sync::{mpsc, oneshot};
 
@@ -101,27 +101,26 @@ fn join(id: u64, faction: &str) -> (Event, mpsc::Receiver<Outgoing>) {
 
 /// 스레드 없이 상대를 앉히고 부른다. 방의 루프가 하는 일을 차례를 정해 한다.
 #[derive(Default)]
-struct Seats(Vec<(FactionId, ClientId, mpsc::Receiver<Outgoing>, Seat)>);
+struct Seats(Vec<(ClientId, mpsc::Receiver<News>, Seat)>);
 
 impl Seats {
     /// 빈 자리를 채우고, 모두에게 온 것을 보이고, 낸 명령을 방에 넣는다. 명령의 수를 돌려준다.
     fn play(&mut self, room: &mut Room) -> usize {
         for (f, policy) in room.vacant_seats() {
             let seat = Seat::new(room, f, policy);
-            let (outbox, queue) = mpsc::channel(SEAT_CAPACITY);
-            let client = room.seat(f, outbox, oneshot::channel().0);
-            self.0.push((f, client, queue, seat));
+            let (line, news) = mpsc::channel(SEAT_CAPACITY);
+            self.0.push((room.seat(f, line), news, seat));
         }
         let mut sent = 0;
-        for (_, client, queue, seat) in &mut self.0 {
-            let mut news = false;
-            while let Ok(message) = queue.try_recv() {
-                news |= seat.receive(message);
+        for (client, news, seat) in &mut self.0 {
+            let mut latest = None;
+            while let Ok(message) = news.try_recv() {
+                match message {
+                    News::Look(sight) => latest = Some(sight.view()),
+                    News::Refused(seq) => seat.refused(seq),
+                }
             }
-            if !news {
-                continue;
-            }
-            for (seq, order) in seat.orders() {
+            for (seq, order) in latest.map_or(Vec::new(), |view| seat.turn(&view)) {
                 sent += 1;
                 room.handle(Event::Command {
                     client: *client,
@@ -267,7 +266,7 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
     set_pause(&mut room, &a, false);
     let mut seats = Seats::default();
     sent += seats.run(&mut room, 2);
-    let [(_, _, _, seat)] = &seats.0[..] else {
+    let [(_, _, seat)] = &seats.0[..] else {
         panic!("상대 하나")
     };
     // 두 틱 만에 국경을 맡은 야전군이 다시 있다.
@@ -334,7 +333,7 @@ fn a_beaten_opponent_leaves_its_seat() {
     start(&mut room, &a);
     let mut seats = Seats::default();
     seats.run(&mut room, 3);
-    let (_, client, ..) = seats.0[0];
+    let (client, ..) = seats.0[0];
     room.handle(Event::Command {
         client,
         seq: 999,
@@ -345,8 +344,11 @@ fn a_beaten_opponent_leaves_its_seat() {
     let status = a.status();
     assert_eq!(status.opponents, [faction(2), faction(3)]);
     assert_eq!(status.defeats.len(), 1);
-    assert!(seats.0[0].2.try_recv().is_err() || seats.0[0].2.is_closed());
-    assert!(seats.run(&mut room, 3) > 0 || seats.0.len() == 2);
+    let closed = mpsc::error::TryRecvError::Disconnected;
+    let news = &mut seats.0[0].1;
+    while news.try_recv().is_ok() {}
+    assert_eq!(news.try_recv().unwrap_err(), closed);
+    seats.run(&mut room, 3);
     assert_eq!(seats.0.len(), 2, "다시 앉지 않는다");
 }
 

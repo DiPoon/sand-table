@@ -98,21 +98,12 @@ impl Opponent {
         Self::new(Map::of(world), us, policy, &Start::of(world))
     }
 
-    /// 새 뷰를 보고 참모에게 지시한다. 틱마다 빠짐없이 부른다.
-    pub fn see(&mut self, view: &View) {
+    /// 새 뷰를 보고 참모에게 지시한 다음, 이번 틱에 서버로 보낼 기본 명령을 낸다. 늦었으면 틱을 건너뛰어도
+    /// 된다.
+    pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
         self.general.decide(&self.map, view, &mut self.staff);
-    }
-
-    /// 지금 서버로 보낼 기본 명령. 이미 낸 것은 다시 내지 않는다.
-    pub fn orders(&mut self) -> Vec<sim::Order> {
         self.staff.commands()
-    }
-
-    /// [`Opponent::see`]와 [`Opponent::orders`]를 이어 부른다.
-    pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
-        self.see(view);
-        self.orders()
     }
 
     /// 낸 명령을 서버가 거부했다. 짓기와 만들기만 참모에게 알린다: 나머지는 참모가 다음 뷰에서 안다.
