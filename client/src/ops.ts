@@ -2,7 +2,7 @@
 // commanders not yet in the server's view. A preview only changes the issuing
 // organization's orders, never a province's control.
 
-import { checkTask, designate, sorted } from "./area";
+import { checkTask, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
@@ -48,7 +48,7 @@ export type ArmyCommand = ArmyOrder | { case: "setCommander"; value: { armyId: n
 
 interface Pending {
   cmd: ArmyCommand;
-  mission: Mission | null;
+  mission: Mission | null | undefined;
   applyTick: number; // -1 until the server accepted it
 }
 
@@ -78,12 +78,8 @@ export class Plans {
   }
 
   sent(seq: number, cmd: ArmyCommand, applyTick = -1) {
-    const { static: st, provinces, factionId } = this.#store;
-    let mission: Mission | null = null;
-    if (st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")) {
-      const control = provinces.map((p) => p.controller);
-      mission = designate(st, control, provinces.map((p) => p.factory), factionId, cmd.value.task);
-    }
+    const orders = cmd.case === "queueOrder" || cmd.case === "replaceOrder";
+    const mission = orders ? this.#store.designate(cmd.value.task) : null;
     // Not one that a reconnect lists again: a later wish may be waiting on top of it.
     if (cmd.case === "assignDivisions" && applyTick < 0) this.leave(cmd.value.divisionIds);
     this.pending.set(seq, { cmd, mission, applyTick });
@@ -215,6 +211,11 @@ export class Plans {
           // renumber later commands, or turn a missing replacement into an append.
           if (cmd.case === "queueOrder" ? orderId !== out.lastOrderId + 1n : index < 0) break;
           if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
+          if (mission === undefined) {
+            // Nobody here can tell what it takes on: it shows with the plan. The next order counts on its ID.
+            if (index < 0) out.lastOrderId = orderId;
+            break;
+          }
           if (!mission) {
             if (index === 0) clearOrders(out);
             else {
