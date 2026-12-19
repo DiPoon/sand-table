@@ -230,21 +230,21 @@ impl Production {
     ///
     /// 답보다 먼저 없어진 일은 일단 취소한 것으로 본다. 접수한 명령을 적용하기 전에 없어졌거나 거부됐으면 그 일은 다 된
     /// 것이었으므로 되돌린다.
+    ///
+    /// 같은 취소가 거듭 나갈 수 있다. 하나가 접수되면 나머지는 거부되므로, 접수됐다고 들은 것은 무엇이 더 와도 그대로다.
     pub(crate) fn hear_cancel(&mut self, works: &[WorkId], stage: CancelStage) {
         let of = |id: &WorkId| works.contains(id);
         let applied = match stage {
             CancelStage::Sent => {
-                self.cancelled.retain(|c| !of(&c.0));
-                self.cancelled.extend(works.iter().map(|&id| (id, false)));
+                self.note_cancel(works, false);
                 return;
             }
             CancelStage::Accepted(tick) => {
-                let heard = self.cancelled.iter_mut().filter(|c| of(&c.0));
-                heard.for_each(|c| c.1 = true);
+                self.note_cancel(works, true);
                 tick
             }
             CancelStage::Refused => {
-                self.cancelled.retain(|c| !of(&c.0));
+                self.cancelled.retain(|&(id, heard)| heard || !of(&id));
                 u64::MAX
             }
         };
@@ -255,6 +255,15 @@ impl Production {
         let settled: Vec<Doubt> = settled;
         for doubt in settled.iter().filter(|d| d.gone < applied) {
             self.given_up.retain(|what| *what != doubt.what);
+        }
+    }
+
+    fn note_cancel(&mut self, works: &[WorkId], accepted: bool) {
+        for &id in works {
+            match self.cancelled.iter_mut().find(|c| c.0 == id) {
+                Some((_, heard)) => *heard |= accepted,
+                None => self.cancelled.push((id, accepted)),
+            }
         }
     }
 

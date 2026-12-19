@@ -2400,6 +2400,16 @@ fn one_to_raise() -> Match {
     game
 }
 
+/// 첫 일이 다 되기 한 틱 전까지 둔다.
+fn all_but_done(game: &mut Match) {
+    let unit = &game.world().unit_types[0];
+    let (cost, pace) = (unit.raise_cost, unit.raise_pace);
+    game.until("it is all but done", 200, |g| match g.works()[0].job {
+        Job::Raise { progress, .. } => cost - progress <= pace,
+        _ => false,
+    });
+}
+
 /// 언제 취소하든, 다 되기 한 틱 전이라도, 목록이 다시 만들지 않는다. 취소하지 않으면 하나를 만들고 그친다.
 #[test]
 fn a_division_cancelled_at_any_tick_is_not_raised_again() {
@@ -2431,12 +2441,7 @@ fn a_division_cancelled_at_any_tick_is_not_raised_again() {
 #[test]
 fn an_answer_that_comes_after_the_view_does_not_undo_the_cancel() {
     let mut game = one_to_raise();
-    let cost = game.world().unit_types[0].raise_cost;
-    let pace = game.world().unit_types[0].raise_pace;
-    game.until("it is all but done", 200, |g| match g.works()[0].job {
-        Job::Raise { progress, .. } => cost - progress <= pace,
-        _ => false,
-    });
+    all_but_done(&mut game);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     let tell = |game: &mut Match, stage| {
         let works = works.clone();
@@ -2449,6 +2454,39 @@ fn an_answer_that_comes_after_the_view_does_not_undo_the_cancel() {
     let applied = game.state.tick;
     tell(&mut game, CancelStage::Accepted(applied));
     assert_eq!(game.staff.given_up(Line::Raise), 1);
+}
+
+/// 같은 취소를 거듭 냈고 하나라도 접수됐으면, 답이 어떤 차례로 오든 취소한 것이다.
+#[test]
+fn one_cancel_that_was_taken_is_enough_in_whatever_order_the_answers_come() {
+    use CancelStage::{Accepted, Refused, Sent};
+    let mut before = one_to_raise();
+    all_but_done(&mut before);
+    let taken = Accepted(before.state.tick + 1);
+    let heard: [&[CancelStage]; 7] = [
+        &[Sent, Sent, taken, Refused],
+        &[Sent, Sent, Refused, taken],
+        &[Sent, taken, Sent, Refused],
+        &[Sent, taken, Refused, Sent],
+        &[Sent, taken, Sent, Refused, Sent, Refused],
+        &[Sent, Refused, Sent, taken],
+        &[Sent, taken, Sent],
+    ];
+    let begun = before.state.tick;
+    for stages in heard {
+        let mut game = one_to_raise();
+        all_but_done(&mut game);
+        assert_eq!(game.state.tick, begun);
+        let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+        for &stage in stages {
+            let works = works.clone();
+            game.order(Order::Cancelled { works, stage });
+        }
+        game.state.factions[0].works.clear(); // 이 틱에 적용됐다
+        game.state.tick += 1;
+        game.look();
+        assert_eq!(game.staff.given_up(Line::Raise), 1, "{stages:?}");
+    }
 }
 
 /// 여럿을 한꺼번에 취소하라고 냈는데 그사이에 하나는 다 됐다. 적용하기 전에 없어진 것은 다 된 것이다: 그 군단에는 하던 대로

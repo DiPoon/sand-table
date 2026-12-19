@@ -503,6 +503,42 @@ fn a_cancel_is_known_in_whatever_order_things_happen() {
     }
 }
 
+/// 같은 취소가 거듭 나가면 뒤의 것은 거부된다: 앞의 것이 접수되어 그 일은 이제 없다. 그 거부가 앞의 취소를 없던 것으로
+/// 만들지 않는다.
+#[test]
+fn a_cancel_given_again_does_not_undo_the_first() {
+    use Then::{Arrive, Cancel, Hear, Reconnect, Reload, Save, Tick};
+    let orders: [&[Then]; 14] = [
+        &[Cancel, Cancel, Arrive, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Cancel, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Tick, Arrive, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Tick, Hear, Arrive, Hear],
+        &[Cancel, Cancel, Arrive, Tick, Arrive, Hear],
+        &[Cancel, Cancel, Arrive, Tick, Hear, Arrive, Hear],
+        &[Cancel, Cancel, Cancel, Arrive, Arrive, Arrive, Hear, Tick],
+        &[
+            Cancel, Arrive, Hear, Cancel, Arrive, Hear, Save, Tick, Reload,
+        ],
+        &[Cancel, Arrive, Hear, Cancel, Save, Arrive, Tick, Reload],
+        &[Cancel, Cancel, Arrive, Arrive, Save, Tick, Reload],
+        &[Cancel, Save, Arrive, Reload, Cancel, Arrive, Hear, Tick],
+        &[Cancel, Arrive, Reconnect, Cancel, Arrive, Hear, Tick],
+        &[Cancel, Arrive, Cancel, Arrive, Tick, Reconnect],
+    ];
+    for then in orders {
+        assert_eq!(after(then), 1, "{then:?}");
+    }
+    // 둘 다 다 된 뒤에 닿았으면 다 만든 것이다.
+    for then in [
+        &[Cancel, Cancel, Tick, Arrive, Arrive, Hear][..],
+        &[Cancel, Cancel, Tick, Hear, Arrive, Hear, Arrive, Hear],
+        &[Cancel, Tick, Hear, Cancel, Arrive, Arrive, Hear],
+    ] {
+        assert_eq!(after(then), 0, "{then:?}");
+    }
+}
+
 /// 취소가 서버에 닿지 않았거나, 닿기 전에 이미 다 됐으면 다 만든 것이다. 목록은 하던 대로 이어 간다.
 #[test]
 fn a_division_that_was_done_before_the_cancel_came_is_done() {
