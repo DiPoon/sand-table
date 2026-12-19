@@ -682,9 +682,10 @@ export class Game {
       return;
     }
     if (this.buildTool !== "rail") {
-      const { cmds } = building.extend(this.buildKind(), site);
+      const { cmds, left } = building.extend(this.buildKind(), site);
       if (cmds.length) this.sendWorks(cmds);
-      else this.warn(this.siteFault(site[0]));
+      if (left) this.warn(S.work.noRoom(left));
+      else if (!cmds.length) this.warn(this.siteFault(site[0]));
       return;
     }
     // A click sets one end and then the other; a drag draws the route itself.
@@ -698,7 +699,9 @@ export class Game {
     if (route && route.length < 2) return this.showPreview(); // the start once more
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
-    this.railFrom = shift ? route.at(-1)! : -1;
+    if (laid.left) this.warn(S.work.noRoom(laid.left));
+    if (!laid.cmds.length) return;
+    this.railFrom = shift && !laid.left ? route.at(-1)! : -1;
     this.sendWorks(laid.cmds);
   }
 
@@ -731,18 +734,19 @@ export class Game {
       return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? this.raiseFault(last) : S.work.toolHint.raise, invalid: last >= 0 && !hub };
     }
     // A long stroke can cost more than the player meant to give.
+    const beyond = (left: number) => (left ? ` · ${S.work.noRoom(left)}` : "");
     const costly = (cost: number) => site.length > 1 && cost > this.store.stockpile().stock / 2;
     if (!site.length || site[0] < 0) {
       return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
     }
     if (tool !== "rail") {
       const more = building.extend(this.buildKind(), site);
-      const { cmds, cost, sites } = more;
+      const { cmds, cost, sites, left } = more;
       const what = tool === "factory" ? S.factory : S.supplyHub;
       this.hl.site = { cells: site, route: [], invalid: !cmds.length };
-      if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
+      if (!cmds.length) return { text: left ? S.work.noRoom(left) : this.siteFault(site[0]), invalid: true };
       const worth = tool === "factory" ? ` · ${this.worth(more)}` : "";
-      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth, invalid: false, costly: costly(cost) };
+      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth + beyond(left), invalid: false, costly: left > 0 || costly(cost) };
       const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
       return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)) + worth, invalid: false };
     }
@@ -755,7 +759,8 @@ export class Game {
     const route = building.route(drawn ? site : [this.railFrom, ...site]);
     const laid = route && building.railway(route);
     this.hl.site = { cells: route ? [] : site, route: route ?? [], invalid: !laid };
-    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false, costly: costly(laid.cost) };
+    if (laid && !laid.cmds.length) return { text: S.work.noRoom(laid.left), invalid: true };
+    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)) + beyond(laid.left), invalid: false, costly: laid.left > 0 || costly(laid.cost) };
     if (route && route.length < 2) return { text: S.work.railFrom(name(route[0])), invalid: false };
     return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
   }
@@ -1513,7 +1518,7 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown });
+    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown, paused: !!this.store.status?.paused });
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;

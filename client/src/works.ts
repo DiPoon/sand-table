@@ -71,6 +71,12 @@ const RAZES: Record<BuildKind, WorkKind> = {
   [WorkKind.HUB]: WorkKind.DEMOLISH_HUB,
   [WorkKind.RAIL]: WorkKind.DEMOLISH_RAIL,
 };
+/** What each work that tears down does away with. */
+const RAZED: Partial<Record<WorkKind, BuildKind>> = {
+  [WorkKind.DEMOLISH_FACTORY]: WorkKind.FACTORY,
+  [WorkKind.DEMOLISH_HUB]: WorkKind.HUB,
+  [WorkKind.DEMOLISH_RAIL]: WorkKind.RAIL,
+};
 
 export class Works {
   private pending = new Map<number, Pending>();
@@ -267,8 +273,14 @@ export class Works {
     return !!st?.passable(p) && provinces[p]?.controller === factionId;
   }
 
-  /** What one more level of a facility in these provinces takes: a command for each goal, and the cost. */
-  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number; gain: number; ticks: number } {
+  /**
+   * What one more level of a facility in these provinces takes: a command for each goal, and the
+   * cost. There is an end to the works a side may have: the provinces that come first have them,
+   * and `left` is how many go without.
+   */
+  extend(kind: WorkKind.FACTORY | WorkKind.HUB, provinces: readonly number[]): { cmds: WorksCommand[]; cost: number; sites: number; left: number; gain: number; ticks: number } {
+    const room = this.room();
+    let left = 0;
     const goals = new Map<number, number[]>();
     let cost = 0;
     let sites = 0;
@@ -280,6 +292,10 @@ export class Works {
     for (const p of new Set(provinces)) {
       const goal = this.goal(kind, p) + 1;
       if (!this.ours(p) || goal > this.costs(kind).length) continue;
+      if (!room(kind, p, 0)) {
+        left++;
+        continue;
+      }
       goals.set(goal, [...(goals.get(goal) ?? []), p]);
       cost += this.next(kind, p, 0, goal - 1);
       sites++;
@@ -289,7 +305,15 @@ export class Works {
     const facility = kind === WorkKind.FACTORY ? Facility.FACTORY : Facility.HUB;
     const cmds = [...goals].flatMap(([level, provinces]) => inParts(provinces, MAX_SITES)
       .map((provinces): WorksCommand => ({ case: "build", value: { facility, provinces, level } })));
-    return { cmds, cost, sites, gain, ticks };
+    return { cmds, cost, sites, left, gain, ticks };
+  }
+
+  /** Tells for one facility after another whether there is room for its work, which then takes it. One that has a work already needs none. */
+  private room(): (kind: BuildKind, a: number, b: number) => boolean {
+    const works = this.current();
+    const known = new Set(works.map((w) => `${RAZED[w.kind] ?? w.kind}:${w.province}:${w.other}`));
+    let free = MAX_WORKS - works.length;
+    return (kind, a, b) => known.has(`${kind}:${a}:${b}`) || free-- > 0;
   }
 
   /**
@@ -329,9 +353,10 @@ export class Works {
    * The orders for a railway along a route: one level more than its narrowest
    * stretch, so that a half-built or narrow part is brought up to the rest first.
    * Only the stretches below that level are ordered, one command for each piece:
-   * the order sets the goal, and would lower one that is higher already.
+   * the order sets the goal, and would lower one that is higher already. `left` is as in `extend`:
+   * the railway ends where there is no room for more works.
    */
-  railway(route: readonly number[]): { cmds: WorksCommand[]; level: number; cost: number; edges: number } | null {
+  railway(route: readonly number[]): { cmds: WorksCommand[]; level: number; cost: number; edges: number; left: number } | null {
     const works = this.current();
     const goal = ([a, b]: readonly [number, number]) =>
       Math.max(this.level(WorkKind.RAIL, a, b), works.find((w) => w.kind === WorkKind.RAIL && w.province === a && w.other === b)?.level ?? 0);
@@ -339,18 +364,22 @@ export class Works {
     if (!edges.length) return null;
     const level = Math.min(...edges.map(goal)) + 1;
     if (level > this.costs(WorkKind.RAIL).length) return null;
-    const open = edges.filter((e) => goal(e) < level);
+    const room = this.room();
+    const all = edges.filter((e) => goal(e) < level);
+    const end = all.findIndex(([a, b]) => !room(WorkKind.RAIL, a, b));
+    const open = end < 0 ? all : all.slice(0, end);
+    const laid = new Set(open.map(([a, b]) => `${a}:${b}`));
     const cost = open.reduce((sum, [a, b]) => sum + this.next(WorkKind.RAIL, a, b, goal([a, b])), 0);
     const pieces: number[][] = [];
     route.slice(1).forEach((b, i) => {
       const a = route[i];
-      if (goal([Math.min(a, b), Math.max(a, b)]) >= level) return;
+      if (!laid.has(`${Math.min(a, b)}:${Math.max(a, b)}`)) return;
       const last = pieces.at(-1);
       if (last?.at(-1) === a && last.length <= MAX_SITES) last.push(b);
       else pieces.push([a, b]);
     });
     const cmds = pieces.map((route): WorksCommand => ({ case: "buildRail", value: { route, level } }));
-    return { cmds, level, cost, edges: open.length };
+    return { cmds, level, cost, edges: open.length, left: all.length - open.length };
   }
 
   /** The lines of the list, with the works that stand at each. */
@@ -380,7 +409,7 @@ export class Works {
       const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;
-      row.wanting ||= d.received > 0 || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
+      row.wanting ||= d.received > 0 || !!d.lack || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
       if (d.lack !== Lack.UNSPECIFIED) {
         const count = short.get(row) ?? new Map<Lack, number>();
         short.set(row, count.set(d.lack, (count.get(d.lack) ?? 0) + 1));
@@ -488,6 +517,8 @@ export class Works {
 
 /** The provinces, or edges, the server takes in one command. */
 export const MAX_SITES = 200;
+/** The works a side may have under way, those of its production list included. */
+export const MAX_WORKS = 200;
 
 function inParts<T>(list: T[], most: number): T[][] {
   return Array.from({ length: Math.ceil(list.length / most) }, (_, i) => list.slice(i * most, (i + 1) * most));

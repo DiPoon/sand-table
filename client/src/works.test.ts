@@ -5,7 +5,7 @@ import { Lack, ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } f
 import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus, lineStatus } from "./ui/works";
-import { edgesOf, moved, standard, switched, type WorksCommand } from "./works";
+import { edgesOf, MAX_WORKS, moved, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
 //   0 - 1 - 2 - 6
@@ -41,6 +41,8 @@ function makeStore(rails: Rail[] = [], works: Partial<Work>[] = []) {
   return store;
 }
 
+const work = (id: number, kind: WorkKind, province: number): Work =>
+  ({ id, kind, province, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: 0 });
 const rail = (a: number, b: number, level: number, work = 0): Rail => ({ a, b, level, flow: 0, work });
 const on = (a: number, b: number, level: number): Partial<Work> => ({ kind: WorkKind.RAIL, province: a, other: b, level });
 
@@ -62,6 +64,27 @@ describe("what one more level takes", () => {
     const build = (level: number, ...provinces: number[]) => ({ case: "build", value: { facility: Facility.FACTORY, provinces, level } });
     expect(cmds).toEqual([build(1, 0, 4), build(3, 1)]);
     expect([cost, sites]).toEqual([100 + 100 + 400, 3]);
+  });
+
+  it("orders what there is room for, from the start of the stroke, and tells how many go without", () => {
+    const store = makeStore();
+    const { building } = store;
+    const other = (n: number) => Array.from({ length: n }, (_, i) => work(i + 10, WorkKind.RAISE, 0));
+    const asked = () => {
+      const { cmds, sites, left } = building.extend(WorkKind.FACTORY, [0, 1, 4]);
+      return [cmds.flatMap((c) => (c.case === "build" ? c.value.provinces : [])), sites, left];
+    };
+    store.works = other(MAX_WORKS - 2);
+    expect(asked()).toEqual([[0, 1], 2, 1]);
+    expect(building.railway([4, 0, 1])).toMatchObject({ left: 0 });
+    // One that has its work already needs no more room, nor one that is torn down.
+    store.works = [...other(MAX_WORKS - 1), work(1, WorkKind.FACTORY, 4)];
+    expect(asked()).toEqual([[4], 1, 2]);
+    store.works = [...other(MAX_WORKS - 1), work(1, WorkKind.DEMOLISH_FACTORY, 4)];
+    expect(asked()[2]).toBe(2);
+    // A railway ends where the room does, and keeps its start.
+    store.works = other(MAX_WORKS - 1);
+    expect(building.railway([0, 1, 2, 5])).toMatchObject({ edges: 1, left: 2, cmds: [{ value: { route: [0, 1] } }] });
   });
 });
 

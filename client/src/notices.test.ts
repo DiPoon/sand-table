@@ -68,6 +68,23 @@ describe("what is news", () => {
     expect(Array.from({ length: 20 }, () => late.observe(store)).flat()).toEqual([]);
   });
 
+  it("is factories that stand still only as they double, the latest first", () => {
+    const store = makeStore(500);
+    const watch = new Watch();
+    store.static = new StaticInfo(create(StaticDataSchema, { terrains: [{}], provinces: Array.from({ length: 8 }, () => ({})), economy: { hubStorage: [1_000_000n] } }));
+    store.provinces = Array.from({ length: 8 }, () => ({ controller: 1, visible: true, inBattle: false, factory: 1, hub: 1, own: own() }));
+    const settle = (full: number) => {
+      store.provinces.forEach((p, i) => (p.own!.stock = i < full ? store.storage(p) : 0));
+      const news = Array.from({ length: STOPPED_FOR }, () => watch.observe(store)).flat();
+      return news.map((n) => n.kind === "stopped" && n.province);
+    };
+    expect(settle(0)).toEqual([]);
+    expect([1, 2, 3, 4, 5, 6, 7].map(settle)).toEqual([[0], [1, 0], [], [3, 0, 1, 2], [], [], []]);
+    expect(bundle([0, 1, 0].map((province) => ({ kind: "stopped", province, advice: "use" })), String).text).toContain("2곳");
+    // Once most of them run again the next is news.
+    expect([settle(1), settle(2)]).toEqual([[], [1, 0]]);
+  });
+
   it("is nothing of what the production list builds and raises", () => {
     const store = makeStore(500);
     const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: 0, ...more });
@@ -159,6 +176,8 @@ describe("why an order was refused", () => {
     expect(refusal(RejectReason.UNSPECIFIED, { ...plain, staffDown: true })).toBe(S.staffDownOrder);
     expect(refusal(RejectReason.UNSPECIFIED, plain)).toBe(S.reject[0]);
     expect(refusal(RejectReason.PLAN_FULL, { ...plain, queued: true })).toBe(S.stopsFull(8));
+    expect(refusal(RejectReason.QUEUE_FULL, { ...plain, paused: true })).toBe(S.fullWhilePaused);
+    expect(refusal(RejectReason.QUEUE_FULL, plain)).toBe(S.reject[RejectReason.QUEUE_FULL]);
     expect(refusal(RejectReason.CORPS_FULL, { ...plain, unsent: true })).toBe(S.reject[RejectReason.CORPS_FULL]);
   });
 });

@@ -42,8 +42,10 @@ export function adviceFor(store: Store, province: number): Advice {
     }
     for (const next of st!.neighbours[here]) if (open(next)) seen.add(next);
   }
-  if (!out) return "cut";
-  return store.building.list().lines.some((l) => l.on && SPENDS.includes(l.kind)) ? "carry" : "use";
+  const spends = store.building.list().lines.some((l) => l.on && SPENDS.includes(l.kind));
+  // At the last hub of some land the list can still use up what lies there.
+  if (!out) return provinces[province].hub > 0 && !spends ? "use" : "cut";
+  return spends ? "carry" : "use";
 }
 
 /**

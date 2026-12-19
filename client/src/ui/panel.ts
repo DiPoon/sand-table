@@ -334,11 +334,15 @@ export class InfoPanel {
   /** What went to divisions, building and new divisions in a province in the last tick, in words. */
   private used(store: Store, id: number): string {
     const repaired = store.divisionsIn(id).reduce((n, d) => n + (d.own ? d.received : 0), 0);
-    // A railway takes from the end that has more.
+    // A railway takes from the end that had more. Where what it took leaves that open, both ends tell it.
     const stock = (p: number) => store.provinces[p]?.own?.stock ?? 0;
-    const from = (w: Work) => (w.kind === WorkKind.RAIL && stock(w.other) > stock(w.province) ? w.other : w.province);
+    const here = (w: Work) => {
+      if (w.kind !== WorkKind.RAIL) return w.province === id;
+      const other = w.province === id ? w.other : w.other === id ? w.province : -1;
+      return other >= 0 && stock(id) + w.received >= stock(other);
+    };
     const [built, mustered] = [false, true].map((raise) => store.works
-      .filter((w) => from(w) === id && (w.kind === WorkKind.RAISE) === raise)
+      .filter((w) => here(w) && (w.kind === WorkKind.RAISE) === raise)
       .reduce((n, w) => n + w.received, 0));
     const text = S.used(whole(repaired), whole(built), whole(mustered));
     return text && S.usedRate(text);

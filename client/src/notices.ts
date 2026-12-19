@@ -47,6 +47,8 @@ export class Watch {
   private dry = true;
   /** Provinces whose factory stands still for want of room, and for how many views. Infinity once told. */
   private stopped = new Map<number, number>();
+  /** How many stood still when it was last told. */
+  private told = 0;
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -118,7 +120,11 @@ export class Watch {
     return news;
   }
 
-  /** Factories that have just stood still for long enough. What the first view shows is no news. */
+  /**
+   * The factories that stand still, when that is news: they have for long enough, and there are twice
+   * as many as when it was last told. In a long match one more stops every few ticks. The latest
+   * comes first. What the first view shows is no news.
+   */
   private watchRoom(store: Store, first: boolean): number[] {
     const full = store.stopped();
     const now = new Set(full);
@@ -128,13 +134,17 @@ export class Watch {
       const again = ticks === Infinity ? ROOM_AGAIN * store.storage(view) : Infinity;
       if (!view?.own || view.factory <= 0 || (!now.has(p) && view.own.stock < again)) this.stopped.delete(p);
     }
-    const news: number[] = [];
+    const latest: number[] = [];
     for (const p of full) {
       const ticks = first ? Infinity : (this.stopped.get(p) ?? 0) + 1;
-      if (ticks === STOPPED_FOR) news.push(p);
+      if (ticks === STOPPED_FOR) latest.push(p);
       this.stopped.set(p, ticks >= STOPPED_FOR ? Infinity : ticks);
     }
-    return news;
+    const all = [...this.stopped].filter(([, ticks]) => ticks === Infinity).map(([p]) => p);
+    if (first || 2 * all.length < this.told) this.told = all.length;
+    if (!latest.length || all.length < 2 * this.told) return [];
+    this.told = all.length;
+    return [...new Set([...latest, ...all])];
   }
 }
 
@@ -160,10 +170,13 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   } else if (sites.length) parts.push(S.notice.builtMany(sites.length));
   if (rails.length) parts.push(S.notice.builtRails(rails.length));
   if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
-  const stopped = news.filter((n) => n.kind === "stopped");
+  // Told twice within one line, it names the same ones again.
+  const stopped = news.filter((n) => n.kind === "stopped").filter((n, i, all) => all.findIndex((o) => o.province === n.province) === i);
   if (stopped.length) {
     parts.push(stopped.length === 1 ? S.notice.stopped(nameOf(stopped[0].province)) : S.notice.stoppedMany(stopped.length));
-    parts.push(S.advice[stopped[0].advice]);
+    // What helps the most of them.
+    const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
+    parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
   return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
 }
@@ -302,9 +315,11 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
  * way. `unsent`: the connection had gone when it came to be sent. `staffDown`: the match goes on
  * without a staff.
  */
-export function refusal(reason: RejectReason, how: { queued: boolean; unsent: boolean; staffDown: boolean }): string {
+export function refusal(reason: RejectReason, how: { queued: boolean; unsent: boolean; staffDown: boolean; paused?: boolean }): string {
   if (how.queued && reason === RejectReason.PLAN_FULL) return S.stopsFull(MAX_WAYPOINTS);
   if (reason === RejectReason.UNSPECIFIED && how.unsent) return S.conn.closed;
   if (reason === RejectReason.UNSPECIFIED && how.staffDown) return S.staffDownOrder; // the order the staff stopped on
+  // The limits are for a tick, and while the match stands still there is none.
+  if (reason === RejectReason.QUEUE_FULL && how.paused) return S.fullWhilePaused;
   return S.reject[reason] ?? S.reject[0];
 }
