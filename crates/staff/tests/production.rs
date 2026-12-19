@@ -546,6 +546,26 @@ fn a_division_without_a_post_counts_only_for_provinces_it_can_reach() {
     assert_eq!(raised_at(&game), [p(5)]);
 }
 
+/// 만드는 중인 사단도 그 허브에서 걸어갈 수 있는 빈 칸만 채울 것으로 본다. 본토에서 직접 만들고 있어도 먼 쪽의 빈 칸은
+/// 먼 쪽에서 채운다.
+#[test]
+fn a_division_being_raised_counts_only_for_provinces_it_can_reach() {
+    let (world, army) = across(true, 1);
+    let mut game = Match::new(world);
+    game.step(vec![Basic::Raise {
+        at: p(0),
+        unit_type: UnitTypeId(0),
+        army: Some(army),
+        count: 1,
+    }]);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 2);
+    game.run(JUDGE_EVERY + 2);
+    let at: Vec<_> = game.works().iter().map(|w| w.job.clone()).collect();
+    assert_eq!(at.len(), 2, "{at:?}"); // 직접 시킨 것은 아직 만드는 중이다
+    assert_eq!(raised_at(&game), [p(5)]);
+}
+
 /// 유럽의 프랑스가 지브롤터를 눌러 전선을 맡기면 피레네의 일곱 칸과, 바다 건너 탕헤르를 맡는다. 본토에서 만든 사단은
 /// 탕헤르에 서지 못한다. 북아프리카의 허브에서 하나를 만들고 그친다.
 #[test]
