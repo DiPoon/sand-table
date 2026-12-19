@@ -15,13 +15,20 @@ use crate::LoadError;
 pub(crate) struct Keys(BTreeMap<String, usize>);
 
 impl Keys {
-    /// 키들에 번호를 붙인다. 빈 키나 겹치는 키는 오류다. `kind`는 오류 문구에 쓴다.
+    /// 키들에 번호를 붙인다. 빈 키나 겹치는 키, 줄바꿈 같은 제어 문자가 든 키는 오류다. `kind`는 오류 문구에 쓴다.
+    ///
+    /// 키는 이름표다. 서버는 진영의 키를 한 줄에 하나씩 적어 두므로, 줄바꿈이 들면 다시 읽을 때 다른 진영이 된다.
     pub(crate) fn new(kind: &str, mut keys: Vec<&str>) -> Result<Self, LoadError> {
         keys.sort_unstable();
         let mut map = BTreeMap::new();
         for (index, key) in keys.into_iter().enumerate() {
             if key.is_empty() {
                 return Err(LoadError::invalid(format!("{kind}: empty id")));
+            }
+            if key.contains(char::is_control) {
+                return Err(LoadError::invalid(format!(
+                    "{kind}: id {key:?} has a line break or another control character"
+                )));
             }
             if map.insert(key.to_string(), index).is_some() {
                 return Err(LoadError::invalid(format!("{kind}: duplicate id {key:?}")));
@@ -60,5 +67,13 @@ mod tests {
         assert!(Keys::new("x", vec!["a", ""]).is_err());
         let err = Keys::new("province", vec!["a", "a"]).err().unwrap();
         assert_eq!(err.to_string(), r#"province: duplicate id "a""#);
+    }
+
+    #[test]
+    fn keys_of_more_than_one_line_are_refused() {
+        for odd in ["a\nb", "a\r", "\n", "a\tb", "a\u{85}b"] {
+            assert!(Keys::new("faction", vec!["a", odd]).is_err(), "{odd:?}");
+        }
+        assert!(Keys::new("faction", vec!["west-2", "서쪽 나라"]).is_ok());
     }
 }
