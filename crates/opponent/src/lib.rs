@@ -109,6 +109,7 @@ impl Opponent {
         orders.extend(self.resume_orphans(view));
         if judged {
             orders.extend(organize::first_division(
+                &self.map,
                 view,
                 self.us,
                 self.staff.production().raise,

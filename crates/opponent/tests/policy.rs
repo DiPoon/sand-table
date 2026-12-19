@@ -1318,3 +1318,92 @@ fn a_nation_without_any_army_raises_its_first() {
         assert!(ours.len() > 1, "{policy:?}: {ours:?}");
     }
 }
+
+/// 위의 판에, 공장이 없는 따로 떨어진 땅(6)을 0번에게 하나 준다. 거기 허브에는 5,000이 쌓여 있고 본토의 허브(0)에는
+/// `home`만 있다.
+fn with_an_island(home: i64) -> Match {
+    let mut world = without_an_army();
+    sim::testkit::add_island(&mut world, 0);
+    (world.provinces[6].factory, world.provinces[6].hub) = (0, 3);
+    let mut game = Match::new(world, &[ATTACK, None]);
+    game.state.provinces[0].stock = home * sim::PRODUCT;
+    game.state.provinces[6].stock = 5000 * sim::PRODUCT;
+    game
+}
+
+/// 0번의 사단이 모두 본토에 있고, 그 수.
+fn raised_at_home(game: &Match) -> usize {
+    let ours = game
+        .state
+        .divisions
+        .iter()
+        .filter(|d| d.faction == nation(0));
+    ours.inspect(|d| assert!(d.location < cell(6), "{d:?}"))
+        .count()
+}
+
+/// 재고가 가장 많아도 만드는 것이 없는 땅에서는 첫 사단을 시키지 않는다. 거기 쌓인 것을 다 쓰면 그대로 굳고, 만드는
+/// 중인 것이 있어 본토에서도 시키지 않게 된다.
+#[test]
+fn the_first_division_is_raised_where_products_are_made() {
+    let mut game = with_an_island(100);
+    for _ in 0..1800 {
+        game.tick();
+        for work in &game.state.factions[0].works {
+            let island = matches!(work.job, sim::Job::Raise { at, .. } if at == cell(6));
+            assert!(!island, "{work:?}");
+        }
+    }
+    assert!(raised_at_home(&game) > 1, "첫 사단 뒤로 이어지지 않는다");
+}
+
+/// 만들던 땅이 공장과 갈라졌으면 거두고, 만드는 땅에서 다시 시킨다.
+#[test]
+fn a_first_division_that_stands_still_is_raised_elsewhere() {
+    let mut game = with_an_island(100);
+    let raise = Command {
+        faction: nation(0),
+        order: sim::Order::Raise {
+            at: cell(6),
+            unit_type: sim::UnitTypeId(0),
+            army: None,
+            count: 1,
+        },
+    };
+    let begun = game.engine.step(&mut game.state, &[raise]);
+    assert!(begun.rejections.is_empty());
+    game.run(1800);
+    assert!(raised_at_home(&game) > 1, "굳은 일에 매여 있다");
+}
+
+/// 만드는 땅의 허브 가운데는 재고가 가장 많은 곳이고, 만드는 땅이 없으면 어디든 재고가 가장 많은 곳이다.
+#[test]
+fn the_first_division_is_raised_where_the_stock_is_largest() {
+    for (factories, stocks, at) in [
+        (3, [300, 900, 600], 1),
+        (3, [900, 300, 600], 0),
+        (0, [300, 600, 900], 2),
+    ] {
+        let mut world = without_an_army();
+        for province in &mut world.provinces[..3] {
+            (province.hub, province.factory) = (3, factories);
+        }
+        let mut game = Match::new(world, &[ATTACK, None]);
+        for (index, stock) in stocks.into_iter().enumerate() {
+            game.state.provinces[index].stock = stock * sim::PRODUCT;
+        }
+        let orders = game.opponents[0].as_mut().unwrap().turn(&View::build(
+            &game.world,
+            &game.state,
+            nation(0),
+        ));
+        let raised: Vec<_> = orders
+            .into_iter()
+            .filter_map(|o| match o {
+                sim::Order::Raise { at, .. } => Some(at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(raised, [cell(at)], "{stocks:?}");
+    }
+}
