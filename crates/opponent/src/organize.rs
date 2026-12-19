@@ -14,9 +14,9 @@ use core::cmp::Reverse;
 
 use sim::{ArmyId, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
 use staff::{Army, Line, Map, Mission, Order, ProductionList, Staff, Task};
-use view::{ProvinceView, View};
+use view::View;
 
-use crate::ground::{Ground, Piece};
+use crate::ground::Ground;
 use crate::tuning;
 
 /// 군단 하나와, 그 사단이 있는 땅.
@@ -314,8 +314,8 @@ fn idle_field(staff: &Staff, corps: ArmyId) -> Option<ArmyId> {
 /// 자동 생산 목록은 군단에 넣을 사단만 만들고, 군단은 사단이 있어야 생긴다([`enlist`]). 그래서 둘 다 없으면
 /// 생산품이 쌓여도 영영 군이 없다. 하나만 나오면 군단으로 묶이고, 그다음은 목록이 만든다.
 ///
-/// 공장이 있는 땅의 허브 가운데 재고가 가장 많은 곳에서 만든다. 공장이 없는 땅에서는 쌓여 있던 것을 다 쓰면 끝나지 못한다.
-/// 공장과 허브가 함께 있는 땅이 하나도 없을 때만 어디든 재고가 가장 많은 곳이다. 이미 만들고 있으면 더 시키지 않는다.
+/// 가장 많이 만드는 땅에서 재고가 가장 많은 허브에 시킨다. 공장이 없는 땅에서는 쌓여 있던 것을 다 쓰면 끝나지 못하고,
+/// 바다 건너의 작은 땅에서 시키면 군단이 거기 생겨 그다음 사단도 거기서만 나온다. 이미 만들고 있으면 더 시키지 않는다.
 /// 다만 그 일이 공장 없는 땅에서 아무것도 받지 못하고 있으면 거둔다. 다음에 따질 때 공장이 있는 땅에서 다시 시킨다.
 pub(crate) fn first_division(
     map: &Map,
@@ -327,16 +327,18 @@ pub(crate) fn first_division(
         return None;
     }
     let ground = Ground::new(map, view, us);
-    let makes = |piece: &Piece| {
-        let has = |level: fn(&ProvinceView) -> u8| {
-            let mut cells = piece.cells.iter().map(|p| &view.provinces[p.index()]);
-            cells.any(|p| level(p) > 0)
-        };
-        has(|p| p.factory) && has(|p| p.hub)
-    };
-    let makes: Vec<bool> = ground.pieces.iter().map(makes).collect();
-    let anywhere = !makes.contains(&true);
-    let fit = |p: ProvinceId| anywhere || ground.piece_of[p.index()].is_some_and(|i| makes[i]);
+    let pieces = ground.pieces.iter();
+    let made = pieces.map(|piece| piece.cells.iter().map(|&p| ground.factory(p)).sum());
+    let made: Vec<i64> = made.collect();
+    // 이 칸이 든 땅의 공장 레벨의 합.
+    let made = |p: ProvinceId| ground.piece_of[p.index()].map_or(0, |i| made[i]);
+    let hubs = view.provinces.iter().enumerate().filter_map(|(i, p)| {
+        let at = ProvinceId::from_index(i);
+        let ours = p.controller == Some(us) && p.hub > 0 && !p.in_battle;
+        let stock = p.own.as_ref()?.stock;
+        ours.then_some((made(at), stock, Reverse(at)))
+    });
+    let best = hubs.max();
 
     let mut works = view.faction.works.iter();
     let coming = works.find_map(|w| match w.job {
@@ -344,17 +346,12 @@ pub(crate) fn first_division(
         _ => None,
     });
     if let Some((work, at)) = coming {
-        let stuck = work.received == 0 && !work.paused && !fit(at);
+        let elsewhere = best.is_some_and(|(made, ..)| made > 0);
+        let stuck = work.received == 0 && !work.paused && made(at) == 0 && elsewhere;
         let works = vec![work.id];
         return stuck.then_some(sim::Order::CancelWorks { works });
     }
-    let hubs = view.provinces.iter().enumerate().filter_map(|(i, p)| {
-        let at = ProvinceId::from_index(i);
-        let ours = p.controller == Some(us) && p.hub > 0 && !p.in_battle;
-        let stock = p.own.as_ref()?.stock;
-        (ours && fit(at)).then_some((stock, Reverse(at)))
-    });
-    let (_, Reverse(at)) = hubs.max()?;
+    let (_, _, Reverse(at)) = best?;
     Some(sim::Order::Raise {
         at,
         unit_type,
