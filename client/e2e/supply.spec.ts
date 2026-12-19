@@ -150,8 +150,9 @@ test("products on their way, and what the player does about them", async ({ page
     expect((await run(page, 900, "s.stopped().length > 0")).ok).toBe(true);
     await page.getByRole("button", { name: "재개", exact: true }).click();
     const toast = page.locator(".toast", { hasText: "가득 차 공장" });
-    await expect(toast).toContainText("자동 생산 목록을 켜면", { timeout: 30_000 });
-    expect((await run(page, 30)).ok).toBe(false);
+    await expect(toast).toContainText("사단 창설을 켜면", { timeout: 30_000 });
+    // It lets a little go now and then, until there is no room anywhere.
+    expect((await run(page, 300, "s.stopped().length > 1")).ok).toBe(true);
     const stopped = await page.evaluate(() => window.sandtable.store.static!.provinces[window.sandtable.store.stopped()[0]].key);
     await expect(page.locator(".topbar .made .value")).toHaveClass(/wasting/);
     await open(page, stopped);

@@ -196,6 +196,9 @@ message SupplyPlan {
   repeated uint32 favored = 2; // corps supplied first
   repeated Lacking divisions = 3; // own divisions short of strength or organization
   repeated Lacking works = 4; // works that did not get all they could take
+  // Provinces with a factory that wait to send what they have: the nation has as many sends under way
+  // as it may. The ways are not too narrow.
+  repeated uint32 queued = 5;
 }
 
 message Lacking {

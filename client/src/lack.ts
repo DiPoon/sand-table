@@ -21,16 +21,15 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
 
 /**
  * What frees a factory that stands still for want of room: to use more, to carry more away, to win
- * back a way, or to take back the order that has the province filled up.
+ * back a way, or to take back the order that has the province filled up. One of "queue" waits for a
+ * send: the nation has as many under way as it may, and what is made at a hub needs none.
  */
-export type Advice = "use" | "carry" | "cut" | "rally";
-
-/** Lines of the production list that use up what is left over. */
-const SPENDS = [ProductionKind.RAISE, ProductionKind.FACTORIES];
+export type Advice = "use" | "carry" | "cut" | "rally" | "queue";
 
 export function adviceFor(store: Store, province: number): Advice {
   const { provinces, static: st, supply } = store;
   if (provinces[province].hub <= 0 && supply.rally.includes(province)) return "rally";
+  if (supply.queued.includes(province)) return "queue";
   // Whether another hub can be reached at all. Products go through own land without a battle.
   const open = (p: number) => !!provinces[p]?.own && !provinces[p].inBattle && st!.passable(p);
   const seen = new Set([province]);
@@ -42,7 +41,8 @@ export function adviceFor(store: Store, province: number): Advice {
     }
     for (const next of st!.neighbours[here]) if (open(next)) seen.add(next);
   }
-  const spends = store.building.list().lines.some((l) => l.on && SPENDS.includes(l.kind));
+  // More factories use some of it now, and make more to use later.
+  const spends = store.building.list().lines.some((l) => l.on && l.kind === ProductionKind.RAISE);
   // At the last hub of some land the list can still use up what lies there.
   if (!out) return provinces[province].hub > 0 && !spends ? "use" : "cut";
   return spends ? "carry" : "use";

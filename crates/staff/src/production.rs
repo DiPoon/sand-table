@@ -523,6 +523,10 @@ impl Production {
             self.ship(map, desk.faction, view, &mut net, stale, out);
             // 보낼 것을 다 정한 장부로 따진다. 그래야 어느 구간이 찼는지 보인다.
             if judging {
+                if due {
+                    // 재고가 목표 아래로 내려가 때 없이 따질 때는 섞지 않는다. 아니면 평균의 길이가 달라진다.
+                    self.idle.note(view.faction.potential, view.faction.wasted);
+                }
                 self.judge(map, desk, view, &net, out);
                 self.judged = Some(view.tick);
             }

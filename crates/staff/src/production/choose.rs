@@ -31,6 +31,10 @@ use crate::supply::{Homes, Net, Pool};
 /// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
 const MOST_AT_ONCE: usize = 32;
 
+/// 만든 것이 갈 허브가 이만큼(저장량 대비 ‰) 찼으면 그 둘레에는 공장을 짓지 않는다. 전선 뒤의 허브를 채우는 끝(90%)보다
+/// 높다. 아니면 그 둘레에는 늘 짓지 않게 된다. 처음 정한 값이다.
+const CROWDED: i64 = 970;
+
 /// 막힌 일의 몫으로 떼어 두는 기간(틱). 그사이에 여러 번 다시 따진다.
 const JAMMED_FOR: i64 = 24;
 
@@ -60,6 +64,8 @@ pub(super) struct Judgement<'a> {
     avoided: Vec<(Line, ProvinceId)>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
+    /// 지금 따지는 줄이 사단 창설인가.
+    endless: bool,
     /// 이 줄의 조금씩만 받는 일의 몫으로 떼어 뒀지만, 하루 안에 쓰지 못하는 것. 다음 줄로 넘어갈 때 돌려준다.
     later: Vec<i64>,
     /// 새로 시킨 것.
@@ -95,7 +101,6 @@ impl Production {
         out: &mut Vec<Order>,
     ) {
         self.withdraw(view, out);
-        self.idle.note(view.faction.potential, view.faction.wasted);
         let books = Books::of(map, view);
         let homes = net.homes(view);
         let pools = books.pools();
@@ -117,6 +122,7 @@ impl Production {
                 .collect(),
             avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
             choked: vec![false; pools],
+            endless: false,
             later: vec![0; pools],
             tasks: Vec::new(),
             room: MOST_IN_ALL
@@ -153,6 +159,7 @@ impl Production {
                     judgement.guard(self.list.stock, &mut standing);
                 }
             } else {
+                judgement.endless = line == Line::Raise;
                 let running = self.keep_going(line, &mut judgement, view, out);
                 if on && !unreached {
                     match line {
@@ -431,12 +438,15 @@ impl Production {
     fn factories(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
         // 사단 창설이 쓰고 있을 때만이다. 이 줄 말고 쓸 곳이 없으면, 그만두어 봐야 창고가 찬 채로 공장이 선다.
         let raising = self.standings[Line::Raise.index()].progress;
-        let spends = matches!(raising, Progress::Working | Progress::Saving);
+        // 켜 두고 아직 따지지 않았으면 쓸 것으로 본다.
+        let untried = raising == Progress::Off && self.list.on(Line::Raise);
+        let spends = untried || matches!(raising, Progress::Working | Progress::Saving);
         if self.idle.holding && spends {
             standing.progress = Progress::Idle;
             return;
         }
         let mut outcome = Outcome::default();
+        let mut brimming = false;
         let economy = &j.map.economy;
         let depth = depth(j.map, j.desk);
         let mut places = Vec::new();
@@ -461,6 +471,11 @@ impl Production {
             if more <= 0 || j.jammed.contains(&hub) || j.sites.contains(&(at, None)) {
                 continue;
             }
+            // 거기서 만든 것이 갈 허브가 이미 넘치면 그 둘레에는 짓지 않는다. 지어 봐야 그 칸에서 선다.
+            if spends && j.brims(hub) {
+                brimming = true;
+                continue;
+            }
             if self.gave_up(GivenUp::Factory(at)) {
                 outcome.given_up = true;
                 continue;
@@ -474,6 +489,7 @@ impl Production {
             places.push(((Reverse(more), cost, haul, Reverse(far), at), pool, task));
         }
         places.sort_unstable_by_key(|&(key, _, _)| key);
+        let places_left = !places.is_empty();
         // 무리마다 앞에서부터. 하나를 대지 못하면 그 무리는 거기까지다.
         let mut done = vec![false; j.books.pools()];
         for ((_, cost, _, _, _), pool, task) in places {
@@ -486,7 +502,11 @@ impl Production {
             }
             done[pool] = j.dry[pool];
         }
-        outcome.tell(j, standing);
+        if places_left || !brimming {
+            outcome.tell(j, standing);
+        } else {
+            standing.progress = Progress::Idle;
+        }
     }
 
     /// 사단 창설: 사단이 가장 적은 군단에 넣는다. 군단마다의 수를 정했으면 거기까지다.
@@ -615,16 +635,16 @@ impl Judgement<'_> {
     /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가, 다시 그만큼
     /// 차면 잇는다([`Production::overdrawn`]).
     ///
-    /// 벌인 일의 몫을 떼기 전의 재고가 그 자리의 절반을 넘으면, 일을 하는 동안(`ticks`) 들어올 것도 센다. 더 쌓을
-    /// 자리가 얼마 없는데 다 쌓인 다음에야 시작하면, 들어오는 것이 많은 나라에서는 창고가 모두 차 공장이 선다.
+    /// 끝없이 쓰는 줄(사단 창설)은 일을 하는 동안(`ticks`) 들어올 것도 센다. 벌인 일들이 들어오는 만큼만 쓰면 재고는
+    /// 줄지 않는다. 이미 쌓인 것만 세면, 들어오는 것이 많은 나라에서도 만드는 사단이 몇뿐이라 남는 것이 쌓여 공장이 선다.
+    /// 끝이 있는 줄은 세지 않는다: 들어오는 것을 모두 가져가 아래의 창설에 남는 것이 없다.
     fn spares(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         let left = self.left[pool];
-        let half = self.above[pool] / 2;
-        let first = !self.busy[pool] && left > 0 && left >= half;
-        let goal = self.books.storage[pool] - self.above[pool];
-        let income = match self.books.stock[pool] - goal >= half {
-            true => self.books.income[pool] * ticks,
-            false => 0,
+        let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
+        let income = if self.endless {
+            self.books.income[pool] * ticks
+        } else {
+            0
         };
         !self.short[pool] && (left + income >= cost || first)
     }
@@ -697,6 +717,15 @@ impl Judgement<'_> {
             Some(turn) => Raised::Tried(Try::Short(turn)),
             None => Raised::Busy,
         })
+    }
+
+    /// 이 허브가 거의 찼는가([`CROWDED`]).
+    fn brims(&self, hub: ProvinceId) -> bool {
+        let province = &self.view.provinces[hub.index()];
+        let storage = Map::at_level(&self.map.economy.hub_storage, province.hub);
+        province
+            .own
+            .is_some_and(|own| own.stock * 1000 >= storage * CROWDED)
     }
 
     /// 이 허브의 재고가 이어진 땅의 평균(저장량에 견준 비율)의 절반은 되는가. 사단 하나의 값은 크고 구간은

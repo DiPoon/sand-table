@@ -88,7 +88,8 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(1200);
     const [p, q] = x.factions;
     expect(x.winner).toBe(p.output === q.output ? 0 : p.output > q.output ? p.factionId : q.factionId);
-    const texts = async (page: Page) => (await page.locator(".score").textContent())!.replace("생산", "").split(":");
+    // What each side makes. Beside the own one there may be more: what it would make with every factory running.
+    const texts = (page: Page) => page.locator(".score .value").allTextContents();
     expect(await texts(b)).toEqual((await texts(a)).reverse());
     const told = await Promise.all(both.map((page) => page.evaluate(() => window.sandtable.store.scores)));
     expect(told).toEqual([[p.output, q.output], [p.output, q.output]]);

@@ -897,11 +897,54 @@ fn raising_is_not_scattered_because_the_ways_are_narrow() {
     let mut game = Match::new(world);
     game.turn_on(&[Line::Raise]);
     let mut most = 0;
+    let (mut sent, mut amount, mut last) = (0, 0, 0);
     for _ in 0..900 {
         game.run(1);
         most = most.max(game.auto(Line::Raise).len());
+        let new = game.state.sends[0].list.iter().filter(|s| s.id.0 > last);
+        for send in new {
+            (sent, amount) = (sent + 1, amount + (send.left + send.moved) / PRODUCT);
+        }
+        last = game.state.sends[0].last;
     }
     assert!(most <= 4, "{most}");
+    // 자투리로 나눠 보내지 않는다. 철도 없는 길 하나가 하루에 480을 나른다.
+    assert!(amount / sent >= 130, "{sent} of {} each", amount / sent);
+}
+
+/// 작은 허브는 비축을 빼면 사단 하나가 반나절 쓸 만큼(1,200)이 쌓이지 않는다. 그래도 차례를 기다리던 창설이 이어진다.
+#[test]
+fn raising_that_waited_goes_on_at_a_small_hub() {
+    let mut world = strip(7, &[0, 4], &[]);
+    world.provinces[4].hub = 1;
+    let enemy = 7;
+    world.provinces[enemy].edges.push(sim::testkit::edge(6));
+    world.provinces[6].edges.push(sim::testkit::edge(enemy));
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 6, Some(army));
+    world.rules.economy.road_capacity = PRODUCT; // 허브 0의 것은 거의 오지 못한다
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = 9000 * PRODUCT;
+    game.state.provinces[4].stock = 1500 * PRODUCT;
+    game.look();
+    game.turn_on(&[Line::Stock, Line::Raise]);
+    game.until("it is begun", 60, |g| !g.auto(Line::Raise).is_empty());
+    let hold = |game: &mut Match, stock: i64| {
+        game.state.provinces[4].stock = stock * PRODUCT;
+        game.run(1);
+    };
+    for _ in 0..60 {
+        hold(&mut game, 900);
+    }
+    assert!(game.works().iter().any(|w| w.paused), "{:?}", game.works());
+    for _ in 0..30 {
+        hold(&mut game, 2400); // 목표를 떼면 900이 남는다
+    }
+    assert!(
+        game.works().iter().any(|w| w.received > 0),
+        "{:?}",
+        game.works()
+    );
 }
 
 /// 많이 만드는 나라는 창고가 차 가면 그만큼 많은 사단을 함께 만든다. 재고 채우기의 아래에서도 그렇다.
@@ -926,6 +969,52 @@ fn a_land_that_makes_much_raises_many_at_once() {
         most = most.max(game.auto(Line::Raise).len());
     }
     assert!(most > 20, "{most}");
+}
+
+/// 만든 것이 갈 허브가 이미 넘치는 둘레에는 공장을 짓지 않고, 자리가 있는 허브의 둘레에 짓는다.
+#[test]
+fn factories_go_where_there_is_room_for_what_they_make() {
+    let mut world = strip(12, &[1, 10], &[]);
+    world.rules.economy.road_capacity = 0; // 둘은 서로 나르지 못한다
+    add_army(&mut world, 0, "A");
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Factories, Line::Raise]);
+    let mut sites = BTreeSet::new();
+    for _ in 0..60 {
+        game.state.provinces[1].stock = 9000 * PRODUCT;
+        game.state.provinces[10].stock = 6000 * PRODUCT;
+        game.run(1);
+        sites.extend(
+            game.auto(Line::Factories)
+                .iter()
+                .map(|w| w.job.sites().0.index()),
+        );
+    }
+    assert!(
+        !sites.is_empty() && sites.iter().all(|&at| at > 5),
+        "{sites:?}"
+    );
+}
+
+/// 재고 채우기의 아래에서 공장 짓기는 목표를 넘어 쌓인 것만 쓴다. 들어올 것까지 세면 공장이 끝없이 앞서 자란다.
+#[test]
+fn factories_use_only_what_has_piled_up_over_the_goal() {
+    let hubs: Vec<usize> = (0..10).collect();
+    let mut world = strip(24, &hubs, &[]);
+    for province in &mut world.provinces[..10] {
+        province.factory = 10;
+    }
+    world.rules.economy.factory_output = (1..=10).map(|n| n * 20 * PRODUCT).collect();
+    add_army(&mut world, 0, "A");
+    let mut game = Match::new(world);
+    for province in &mut game.state.provinces[..10] {
+        province.stock = 5000 * PRODUCT; // 목표는 4,500이다
+    }
+    game.look();
+    game.turn_on(&[Line::Stock, Line::Factories, Line::Raise]);
+    game.run(JUDGE_EVERY);
+    let factories = game.auto(Line::Factories).len();
+    assert!((1..=4).contains(&factories), "{factories}");
 }
 
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.
@@ -2162,12 +2251,17 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
     let (world, army) = rich(1);
     let play = |reload: bool| {
         let mut game = Match::new(world.clone());
+        // 모두 가득 차 있으면 공장을 짓지 않아 할 일이 적다.
+        for province in &mut game.state.provinces {
+            province.stock = province.stock * 6 / 10;
+        }
+        game.look();
         let mut list = game.list(&[Line::Front, Line::Stock, Line::Factories, Line::Raise]);
         list.stock = 300;
         list.lines.swap(3, 7);
         game.give(&list);
         game.hold_front(army, 3);
-        for tick in 0..200 {
+        for tick in 0..600 {
             let by_hand = match tick {
                 20 => vec![Basic::CancelWorks {
                     works: vec![game.works()[0].id],
@@ -2187,7 +2281,7 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
         (game.state.clone(), game.log)
     };
     let (straight, again) = (play(false), play(true));
-    assert!(straight.1.len() > 10, "{}", straight.1.len());
+    assert!(straight.1.len() > 20, "{}", straight.1.len());
     assert_eq!(straight, again);
 }
 

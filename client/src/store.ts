@@ -746,7 +746,7 @@ export class Store {
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
   /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
-  supply: { rally: number[]; favored: number[] } = { rally: [], favored: [] };
+  supply: { rally: number[]; favored: number[]; queued: number[] } = { rally: [], favored: [], queued: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -815,7 +815,7 @@ export class Store {
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
     this.production = productionFrom(this.plan?.production);
-    this.supply = { rally: [...(this.plan?.supply?.rally ?? [])], favored: [...(this.plan?.supply?.favored ?? [])] };
+    this.supply = { rally: [...(this.plan?.supply?.rally ?? [])], favored: [...(this.plan?.supply?.favored ?? [])], queued: [...(this.plan?.supply?.queued ?? [])] };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
     for (const d of this.divisions) if (d.own) d.lack = divisions.get(d.id) ?? Lack.UNSPECIFIED;

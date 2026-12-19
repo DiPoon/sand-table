@@ -67,7 +67,10 @@ describe("what frees a factory without room", () => {
   it("is to use more, and to carry more away once the list does that", () => {
     const store = make();
     expect(adviceFor(store, 0)).toBe("use");
-    store.production.list.lines.find((l) => l.kind === ProductionKind.FACTORIES)!.on = true;
+    const turnOn = (kind: ProductionKind) => (store.production.list.lines.find((l) => l.kind === kind)!.on = true);
+    turnOn(ProductionKind.FACTORIES); // which make more still
+    expect(adviceFor(store, 0)).toBe("use");
+    turnOn(ProductionKind.RAISE);
     expect(adviceFor(store, 0)).toBe("carry");
   });
 
@@ -77,6 +80,8 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("cut");
     store.provinces[1] = { ...store.provinces[1], inBattle: false, controller: 2, own: undefined };
     expect(adviceFor(store, 0)).toBe("cut");
+    store.supply.queued = [0];
+    expect(adviceFor(store, 0)).toBe("queue");
     store.supply.rally = [0];
     expect(adviceFor(store, 0)).toBe("rally");
   });

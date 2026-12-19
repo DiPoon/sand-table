@@ -1503,6 +1503,10 @@ pub struct SupplyPlan {
     /// works that did not get all they could take
     #[prost(message, repeated, tag="4")]
     pub works: ::prost::alloc::vec::Vec<Lacking>,
+    /// Provinces with a factory that wait to send what they have: the nation has as many sends under way
+    /// as it may. The ways are not too narrow.
+    #[prost(uint32, repeated, tag="5")]
+    pub queued: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {

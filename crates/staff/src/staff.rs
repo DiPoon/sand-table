@@ -297,6 +297,11 @@ impl Staff {
         &self.production.supply.divisions
     }
 
+    /// 나라가 걸 수 있는 보내기를 다 써서, 쌓인 것을 내보내지 못하고 차례를 기다리는 공장의 칸. 번호 순이다.
+    pub fn queued(&self) -> &[ProvinceId] {
+        &self.production.supply.queued
+    }
+
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
     pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
         &self.production.supply.works

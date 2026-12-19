@@ -7,6 +7,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::cmp::Reverse;
 
 use sim::{ArmyId, DivisionId, FactionId, Job, Order, ProvinceId, Send, SendId, Work, WorkId};
@@ -16,7 +17,7 @@ use super::books::remaining;
 use super::choose::job;
 use super::{Cause, Held, JUDGE_EVERY, LATE, Line, Production, Stage};
 use crate::map::Map;
-use crate::supply::{DAY, Homes, LOT, Net, Way, least};
+use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Way, least};
 
 /// 전선의 칸에 쌓아 두는 비축(저장량 대비 ‰).
 const KEEP: i64 = 600;
@@ -31,8 +32,9 @@ const GATHERS: usize = 4;
 /// 공장의 칸에서 가까운 허브로 거둘 때 구간마다 남겨 둘 자리(틱). 다른 덜 급한 것보다 적다: 공장이 서지 않는 것이
 /// 먼저다.
 const HOME_LEAVES: i64 = DAY / 4;
-/// 다른 허브로 넘길 때 남겨 둘 자리. 먼 길이라, 더 쓰면 그 길로 일에 갈 것을 막는다.
-const AWAY_LEAVES: i64 = DAY / 2;
+/// 한 번 따질 때 걸 수 있는 수([`MOST_AT_ONCE`])가 먼저 떨어졌으면, 여섯 틱을 기다리지 않고 이만큼(틱) 뒤에 이어서
+/// 따진다. 낸 것이 뷰에 보이기까지의 시간이다.
+const SOON: u64 = 2;
 /// 이만큼(틱) 내리 하나도 옮기지 못한 보내기는 까닭과 상관없이 거둔다.
 const STUCK_FOR: u64 = 24;
 /// 한 번 따질 때 새로 거는 보내기의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
@@ -80,6 +82,9 @@ pub(crate) struct Supply {
     pub narrow: Vec<Narrow>,
     /// 지난번에 따질 때 움직이지 않던 보내기와, 언제부터 그랬는가. 번호 순.
     pub stuck: Vec<(SendId, u64)>,
+    /// 내보낼 것이 있지만, 나라가 걸 수 있는 보내기(걸어 둔 것이나 이번에 새로 거는 것)를 다 써서 기다리는 공장의 칸. 번호 순. 길이 좁은 것이
+    /// 아니므로 철도를 넓히는 줄은 보지 않는다.
+    pub queued: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -159,6 +164,10 @@ struct Shipping<'a, 'n> {
     turns: usize,
     /// 공장의 칸에서 거두는 차례까지 남겨 두는 수.
     for_factories: usize,
+    /// 걸 수 있는 수를 다 써서 이번에 내보내지 못한 공장의 칸.
+    queued: Vec<ProvinceId>,
+    /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
+    cut_short: Cell<bool>,
     narrow: Vec<(ProvinceId, Option<Line>)>,
     /// 다 얻지 못한 일이 있는 칸과, 그런 일 가운데 가장 앞선 줄. 그 칸에 오는 것은 모두 그 줄의 몫이다.
     /// 사단은 적지 않는다: 한 칸에서 사단이 먼저 받는 것은 서버의 규칙이다.
@@ -429,6 +438,8 @@ impl Production {
             slots: map.economy.max_sends.saturating_sub(known),
             turns: MOST_AT_ONCE,
             for_factories: LEFT_FOR_FACTORIES,
+            queued: Vec::new(),
+            cut_short: Cell::new(false),
             narrow: Vec::new(),
             short: BTreeMap::new(),
             kept: BTreeMap::new(),
@@ -492,7 +503,11 @@ impl Production {
         s.fill_front(&troops, BRIM);
         s.for_factories = 0;
         let to_hub = |to: ProvinceId| view.provinces[to.index()].hub > 0;
-        let going = view.sends.iter().filter(|s| !stale.contains(&s.id));
+        // 다 옮긴 것은 다음 틱까지 0으로 남는다.
+        let going = view
+            .sends
+            .iter()
+            .filter(|s| s.left > 0 && !stale.contains(&s.id));
         let going = going.filter(|s| to_hub(s.to())).map(Send::from);
         let asked = self.supply.asked.iter();
         let asked = asked.filter(|a| a.path.last().is_some_and(|&to| to_hub(to)));
@@ -500,14 +515,18 @@ impl Production {
         let mut used: BTreeSet<ProvinceId> = reserves.into_keys().collect();
         used.extend(&self.supply.rally);
         s.offer_room();
-        s.gather(&going, &used);
+        // 찬 허브부터 비운다. 거두는 것이 먼저면 걸 수 있는 수를 다 써, 허브는 찬 채로 남고 거두는 것도 멀리 돌아간다.
         s.spread();
+        s.gather(&going, &used);
 
         let tick = view.tick;
         if !stale.is_empty() {
             let sends = stale.into_iter().collect();
             out.push(Order::CancelSends { sends });
         }
+        let cut_short = s.cut_short.get();
+        self.supply.queued = core::mem::take(&mut s.queued);
+        self.supply.queued.sort_unstable();
         let narrow = core::mem::take(&mut s.narrow);
         for (path, amount) in core::mem::take(&mut s.sends) {
             let order = Order::Send {
@@ -528,7 +547,8 @@ impl Production {
         let since = |id: SendId| before.binary_search_by_key(&id, |s| s.0);
         let still = still.map(|s| (s.id, since(s.id).map_or(tick, |at| before[at].1)));
         self.supply.stuck = still.collect();
-        self.supply.judged = Some(tick);
+        let wait = if cut_short { JUDGE_EVERY - SOON } else { 0 };
+        self.supply.judged = Some(tick.saturating_sub(wait));
     }
 
     /// 앞세운 일인가. 제 줄에서 한 번 더 보지 않는다.
@@ -804,6 +824,9 @@ impl Shipping<'_, '_> {
             true => most / URGENT_ONLY + self.for_factories.min(most / 10),
             false => 0,
         };
+        if self.turns <= self.for_factories {
+            self.cut_short.set(true);
+        }
         self.turns > self.for_factories && self.slots > kept
     }
 
@@ -879,7 +902,7 @@ impl Shipping<'_, '_> {
         let roomy = (0..self.view.provinces.len())
             .map(|index| has_room(self.map, self.view, self.net, ProvinceId::from_index(index)));
         let roomy = roomy.collect();
-        self.net.offer_room(roomy, AWAY_LEAVES);
+        self.net.offer_room(roomy, LEFT_FOR_URGENT);
     }
 
     /// 이 허브에 자리가 얼마 남지 않았으면, 자리가 있는 허브에서 뺀다.
@@ -918,7 +941,10 @@ impl Shipping<'_, '_> {
         let mut booked = 0;
         for (free, at, makes) in waiting {
             if booked == room || !self.may_send() {
-                break;
+                if makes {
+                    self.queued.push(at);
+                }
+                continue;
             }
             let least = if makes { least(self.map) } else { LOT };
             let Some((path, leaves)) = self.way_out(at, least) else {
@@ -927,10 +953,13 @@ impl Shipping<'_, '_> {
             // 나르는 동안 만들 것까지 거둔다. 아니면 다음에 따질 때까지 칸이 차 생산이 멈춘다.
             let soon = soon(self.map, self.view.provinces[at.index()].factory);
             let to = path[path.len() - 1];
-            let amount = self.net.dispatch_with(&path, free, soon, leaves);
+            let space = self.space(to);
+            let now = free.min(space);
+            let soon = soon.min(space - now);
+            let amount = self.net.dispatch_with(&path, now, soon, leaves);
             self.book(path, amount);
-            if amount < free {
-                self.narrow.push((at, None)); // 쌓인 것도 다 보내지 못한다
+            if amount < now {
+                self.narrow.push((at, None)); // 길이 좁아 쌓인 것도 다 보내지 못한다
             }
             booked += 1;
             self.close_room(to);
@@ -943,10 +972,10 @@ impl Shipping<'_, '_> {
     /// 길과, 구간마다 남겨 둘 자리를 돌려준다.
     fn way_out(&mut self, at: ProvinceId, least: i64) -> Option<(Vec<ProvinceId>, i64)> {
         let home = self.homes.hub[at.index()].filter(|&home| home != at);
-        let home = home.filter(|&home| self.stock(home) < self.storage(home));
+        let home = home.filter(|&home| self.space(home) >= least);
         let (way, leaves) = match home {
             Some(_) => (Way::Found(self.homes.way(at)), HOME_LEAVES),
-            None => (self.net.way_to_room(at), AWAY_LEAVES),
+            None => (self.net.way_to_room(at), LEFT_FOR_URGENT),
         };
         match way {
             Way::Found(path) if path.len() > self.map.economy.max_route => None,
@@ -957,6 +986,12 @@ impl Shipping<'_, '_> {
             }
             Way::Empty => None,
         }
+    }
+
+    /// 이 허브에 더 들어갈 수 있는 양. 오고 있는 것은 온 것으로, 떠나기로 한 것은 떠난 것으로 친다. 여러 칸이 남은
+    /// 자리 하나를 보고 함께 걸면, 먼저 온 것이 채우고 나머지는 거둬야 한다.
+    fn space(&self, at: ProvinceId) -> i64 {
+        self.storage(at) - self.net.stays(at) - self.net.bound[at.index()]
     }
 
     /// 이 허브가 넘치는 것을 더 받을 수 있는 양.

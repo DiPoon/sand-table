@@ -4,8 +4,8 @@
 //! 곳을 차례로 늘어놓아 정하고, 여기는 그 하나하나에 **남는 재고가 있는 가장 가까운 칸**과 거기서 오는 길을
 //! 찾아 준다. 길은 필요한 곳마다 새로 찾지 않고 한 번 넓혀 둔 것을 따라간다([`crate::nearest`]).
 //!
-//! **하루 치로 센다.** 구간마다 하루([`DAY`]틱)에 나를 수 있는 만큼까지만 걸어 둔다. 덜 급한 것은 반나절
-//! 치까지만이고([`Net::patient`]), 남은 재고를 허브로 거두는 것은 4분의 3까지다. 서버는 먼저 건 것부터
+//! **하루 치로 센다.** 구간마다 하루([`DAY`]틱)에 나를 수 있는 만큼까지만 걸어 둔다. 덜 급한 것은 열 틱
+//! 치까지만이고([`LEFT_FOR_URGENT`]), 남은 재고를 허브로 거두는 것은 4분의 3까지다. 서버는 먼저 건 것부터
 //! 나르므로, 그래야 늦게 생긴 급한 것이 하루가 가기 전에 지나간다. 길이 찼으면 다른 길이나 다른 칸을 찾는다.
 
 use alloc::collections::BinaryHeap;
@@ -21,6 +21,10 @@ use crate::nearest::{Ground, Nearest};
 
 /// 구간에 걸어 두는 양을 세는 기간(틱).
 pub(crate) const DAY: i64 = 24;
+/// 덜 급한 것이 구간마다 급한 것에 남겨 두는 자리(틱). 나머지 열 틱 치면 구간은 쉬지 않는다: 여섯 틱마다 따지고, 낸 것은
+/// 두 틱 뒤에 보인다. 더 걸어 봐야 먼저 건 것의 뒤에 줄을 설 뿐인데, 서 있는 동안 걸 수 있는 보내기를 하나씩 쥔다. 여덟
+/// 틱 치면 구간이 나를 수 있는 것의 4분의 3밖에 나르지 못한다.
+pub(crate) const LEFT_FOR_URGENT: i64 = DAY - 10;
 /// 이보다 적게는 보내지 않는다. 남는 재고나 구간의 빈자리도 이만큼은 있어야 쓴다.
 pub(crate) const LOT: i64 = 50 * PRODUCT;
 /// 구간의 길이를 잴 때, 용량이 이만큼이면 1이다. 좁을수록 멀다.
@@ -28,7 +32,7 @@ const NARROWNESS: i64 = 3600 * PRODUCT;
 
 /// 급하지 않은 것을 한 번에 보내는 가장 적은 양: 철도 없는 길이 하루에 나르는 양의 4분의 1. 길에 이만큼의 자리와
 /// 재고가 있어야 건다. 조금씩 잘라 보내면 나르는 양에 견줘 거는 보내기가 많아져, 한 번 따질 때 걸 수 있는 수가 먼저
-/// 떨어진다. 반나절 치보다 크면 철도 없는 길로는 아무것도 보내지 못하므로, 길이 나르는 양에서 정한다.
+/// 떨어진다. 거기에 걸 수 있는 열 틱 치보다 크면 철도 없는 길로는 아무것도 보내지 못하므로, 길이 나르는 양에서 정한다.
 pub(crate) fn least(map: &Map) -> i64 {
     (map.economy.capacity(0) * DAY / 4).max(LOT)
 }
@@ -221,9 +225,9 @@ impl<'a> Net<'a> {
         self.room[segment] - self.map.economy.capacity(self.rails[segment]) * left
     }
 
-    /// 지금 따지는 것이 구간마다 급한 것에 남겨 둘 틱 수. 덜 급한 것은 하루의 반을 남긴다.
+    /// 지금 따지는 것이 구간마다 급한 것에 남겨 둘 틱 수. 급한 것이면 없다.
     fn left(&self) -> i64 {
-        if self.patient { DAY / 2 } else { 0 }
+        if self.patient { LEFT_FOR_URGENT } else { 0 }
     }
 
     /// 길의 구간마다 자리를 쓴다. 다 찬 구간은 알아 둔 길들에서 뺀다.
@@ -280,6 +284,11 @@ impl<'a> Net<'a> {
     pub(crate) fn keep(&mut self, at: ProvinceId, most: i64) {
         let taken = self.take(at, most);
         self.kept[at.index()] += taken;
+    }
+
+    /// 이 칸의 재고에서 다른 데로 보내기로 했거나 거기서 곧 쓸 것을 뺀 것.
+    pub(crate) fn stays(&self, at: ProvinceId) -> i64 {
+        self.free[at.index()] + self.kept[at.index()]
     }
 
     /// 이 칸에 있는 것과 오고 있는 것 가운데, 아직 쓸 곳을 정하지 않았거나 그 칸의 몫으로 떼어 둔 것.
@@ -447,7 +456,9 @@ impl<'a> Net<'a> {
     /// 좁은 구간으로 돌아가 봐야 거의 나아지지 않는다.
     pub(crate) fn is_loose(&self, from: ProvinceId, to: ProvinceId) -> bool {
         let segment = self.segments.between(self.map, from, to);
-        segment.is_some_and(|s| 4 * self.room_in(s, DAY / 2) >= self.map.economy.capacity(1) * DAY)
+        segment.is_some_and(|s| {
+            4 * self.room_in(s, LEFT_FOR_URGENT) >= self.map.economy.capacity(1) * DAY
+        })
     }
 
     /// 이 구간의 철도의 레벨.

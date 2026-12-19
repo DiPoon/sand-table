@@ -4,8 +4,10 @@
 //! (레포의 루트에서)
 //!
 //! 작전은 `front`, `mainland`, `none`이고 군단마다 가장 가까운 접경에 건다. 마친 군단에는 하루마다 다시
-//! 건다. 목록은 `on`이나 `off`(자동 생산 목록을 처음 차례로 모두 켜는가), 나라는 진영의 키나 `all`이다.
-//! 나머지 나라는 명령하지 않는다. 시나리오가 `grid`면 데이터 대신 1만 칸의 격자다(나라 넷, 사단 천, 허브 천사백). 데이터 디렉토리에 `<시나리오>.stock`(칸의 키와 재고)이 있으면 처음
+//! 건다. 목록은 `on`이나 `off`(자동 생산 목록을 처음 차례로 모두 켜는가)나 `noraise`(사단 창설만
+//! 끈다), 나라는 진영의 키나 `all`이다.
+//! 나머지 나라는 명령하지 않는다. 시나리오가 `grid`나 `twenty`면 1만 칸의 격자다(나라 넷, 사단 천, 허브 천사백. `twenty`는 나라 스물이고
+//! 첫 나라가 2,500칸에 사단 375다). 데이터 디렉토리에 `<시나리오>.stock`(칸의 키와 재고)이 있으면 처음
 //! 재고로 쓴다. 찍는 간격을 주면 그만큼의 틱마다, 공장의 칸에서 거두는 보내기가 자리를 쥔 시간과 양, 길과 재고가 있는데
 //! 일이 받지 못한 몫까지 찍는다.
 
@@ -124,6 +126,17 @@ struct Holding {
     held: usize,
     /// 공장의 것이 아닌 것까지, 가장 많이 걸린 수.
     most: usize,
+    /// 이번 구간에 새로 건 보내기의 수와 양, 종류마다: 공장의 칸에서 거두기, 허브 사이, 일하는 칸으로, 사단으로.
+    kinds: [(usize, i64); 4],
+    /// 틱마다 걸려 있는 수의 합, 종류마다.
+    standing: [usize; 4],
+    /// 이미 센 보내기의 가장 큰 번호.
+    last: u32,
+    /// 지난 틱에 다 옮기지 못하고 남아 있던 보내기와, 그러고도 없어진(거둔) 것의 수.
+    left: std::collections::BTreeSet<u32>,
+    back: usize,
+    /// 틱마다 움직이지 않은 보내기의 수의 합.
+    idle: usize,
     /// 일이 받지 못한 몫과, 그 가운데 반 넘게 찬 허브에서 그 틱에 남은 구간으로 댈 수 있던 것.
     unfed: i64,
     could: i64,
@@ -147,6 +160,32 @@ impl Holding {
                 self.amount += amount;
             }
         }
+        let works = state.factions[faction.index()].works.iter();
+        let sites: std::collections::BTreeSet<_> = works
+            .flat_map(|w| {
+                let (a, b) = w.job.sites();
+                [Some(a), b].into_iter().flatten()
+            })
+            .collect();
+        for send in list {
+            let kind = match (hub(send.from()), hub(send.to())) {
+                (false, true) => 0,
+                _ if sites.contains(&send.to()) => 2,
+                (_, true) => 1,
+                _ => 3,
+            };
+            self.standing[kind] += 1;
+            if send.id.0 <= self.last {
+                continue;
+            }
+            self.kinds[kind].0 += 1;
+            self.kinds[kind].1 += send.left + send.moved;
+        }
+        let now: std::collections::BTreeSet<u32> = list.iter().map(|s| s.id.0).collect();
+        self.back += self.left.difference(&now).count();
+        self.left = list.iter().filter(|s| s.left > 0).map(|s| s.id.0).collect();
+        self.idle += list.iter().filter(|s| s.moved == 0).count();
+        self.last = list.last().map_or(self.last, |s| s.id.0.max(self.last));
         self.held += live.len();
         self.most = self.most.max(list.len());
         self.live = live;
@@ -227,9 +266,26 @@ impl Holding {
             self.unfed / PRODUCT / ticks,
             self.could / PRODUCT / ticks,
         );
+        let of = |kind: usize| {
+            let (n, amount) = self.kinds[kind];
+            let six = 6 * n / usize::try_from(ticks).unwrap();
+            let each = amount / PRODUCT / i64::try_from(n.max(1)).unwrap();
+            let long = self.standing[kind] / n.max(1);
+            format!("{six} of {each} for {long} ticks")
+        };
+        let [gathered, between, works, troops] = [0, 1, 2, 3].map(of);
+        println!(
+            "      new every 6 ticks: gathered {gathered}, between hubs {between}, to works {works}, to troops {troops}; called back {}; {} at a time, {} of them standing still",
+            6 * self.back / usize::try_from(ticks).unwrap(),
+            self.standing.iter().sum::<usize>() / usize::try_from(ticks).unwrap(),
+            self.idle / usize::try_from(ticks).unwrap(),
+        );
+        let left = std::mem::take(&mut self.left);
         let live = std::mem::take(&mut self.live);
         *self = Self {
             live,
+            last: self.last,
+            left,
             ..Self::default()
         };
     }
@@ -254,17 +310,52 @@ fn large() -> World {
     world
 }
 
+/// 이슈 #46이 적은 가장 큰 판만 한 격자: 1만 칸, 나라 스물, 사단 1,500. 첫 나라가 2,500칸과 사단 375로 시작하고
+/// 나머지가 남은 칸을 나눠 갖는다. 경제의 수치는 데이터의 것이다.
+fn twenty(data: &Path) -> World {
+    const SIZE: usize = 100;
+    const FIRST: usize = 25; // 첫 나라의 세로줄
+    let mut world = sim::testkit::grid(SIZE, SIZE, 20, 1);
+    world.rules.economy = data::load(data, "duel").unwrap().rules.economy;
+    for (nth, p) in world.provinces.iter_mut().filter(|p| p.hub > 0).enumerate() {
+        p.factory = if nth % 3 == 0 { 2 } else { 0 };
+    }
+    let owner = |index: usize| match index % SIZE {
+        x if x < FIRST => 0,
+        x => 1 + (x - FIRST) * 19 / (SIZE - FIRST),
+    };
+    for (index, control) in world.initial_control.iter_mut().enumerate() {
+        *control = Some(FactionId::from_index(owner(index)));
+    }
+    world.initial_divisions.clear();
+    for faction in 0..20 {
+        for n in 0..9 {
+            sim::testkit::add_army(&mut world, faction, &format!("{n}"));
+        }
+        let cells: Vec<_> = (0..SIZE * SIZE).filter(|&i| owner(i) == faction).collect();
+        let divisions = if faction == 0 { 375 } else { 59 };
+        for d in 0..divisions {
+            let army = sim::ArmyId::from_index(faction * 9 + d * 9 / divisions);
+            let at = cells[d * cells.len() / divisions];
+            sim::testkit::add_division(&mut world, faction, at, Some(army));
+        }
+    }
+    world
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |n: usize, default: &str| args.get(n).cloned().unwrap_or(default.into());
     let (name, kind) = (arg(0, "duel"), arg(1, "mainland"));
     let ticks: u64 = arg(2, "400").parse().unwrap();
-    let (list_on, who, data) = (arg(3, "on") == "on", arg(4, "all"), arg(5, "data"));
+    let (list_arg, who, data) = (arg(3, "on"), arg(4, "all"), arg(5, "data"));
+    let list_on = list_arg != "off";
     let seed: u64 = arg(6, "1").parse().unwrap();
     // 줄마다 함께 벌이는 일의 수를 바꿔 볼 때. 0이면 처음 값이다.
     let at_once: usize = arg(7, "0").parse().unwrap();
     let mut world: World = match name.as_str() {
         "grid" => large(),
+        "twenty" => twenty(Path::new(&data)),
         name => data::load(Path::new(&data), name).unwrap(),
     };
     world.time_limit = None;
@@ -290,7 +381,8 @@ fn main() {
     let every: u64 = arg(8, "0").parse().unwrap();
     if list_on {
         let mut list = ProductionList::standard(&map);
-        list.lines = Line::STANDARD.map(|line| (line, true)).to_vec();
+        let on = |line| line != Line::Raise || list_arg != "noraise";
+        list.lines = Line::STANDARD.map(|line| (line, on(line))).to_vec();
         if at_once > 0 {
             list.works = at_once;
         }
@@ -374,7 +466,9 @@ fn main() {
             }
         }
         if every > 0 {
-            for (((faction, _), tally), period) in players.iter().zip(&tallies).zip(&mut periods) {
+            for (((faction, staff), tally), period) in
+                players.iter().zip(&tallies).zip(&mut periods)
+            {
                 let (potential, wasted, used, holding) = period;
                 holding.note(&world, &state, *faction);
                 if state.tick.is_multiple_of(every) {
@@ -382,15 +476,26 @@ fn main() {
                     let use_now = tally.repaired + tally.built + tally.mustered;
                     let own = |p: &&sim::ProvinceState| p.controller == Some(*faction);
                     let own = state.provinces.iter().filter(own);
+                    let full = own
+                        .clone()
+                        .filter(|p| p.factory > 0 && p.stock >= world.rules.economy.storage(p.hub));
+                    let waits = staff.queued().iter().filter(|at| {
+                        let p = &state.provinces[at.index()];
+                        p.stock >= world.rules.economy.storage(p.hub)
+                    });
+                    let waits = waits.count();
                     println!(
-                        "    {} {}: wasted {} of {}, used {}, factories {}, raised {}",
+                        "    {} {}: wasted {} of {}, used {}, factories {}, raised {}; land {}, {} full of which {} wait for a send",
                         world.factions[faction.index()].key,
                         state.tick,
                         (tally.wasted - *wasted) / PRODUCT / n,
                         (tally.potential - *potential) / PRODUCT / n,
                         (use_now - *used) / PRODUCT / n,
-                        own.map(|p| u32::from(p.factory)).sum::<u32>(),
+                        own.clone().map(|p| u32::from(p.factory)).sum::<u32>(),
                         state.factions[faction.index()].raised.iter().sum::<u32>(),
+                        own.count(),
+                        full.count(),
+                        waits,
                     );
                     holding.print(n);
                     (*potential, *wasted, *used) = (tally.potential, tally.wasted, use_now);

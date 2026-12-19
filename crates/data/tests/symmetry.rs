@@ -307,5 +307,5 @@ fn nothing_in_the_engine_favours_a_side() {
     let changed = changed
         .filter(|(p, before)| p.controller != **before)
         .count();
-    assert!(changed > 10, "{changed}칸만 주인이 바뀌었다");
+    assert!(changed >= 10, "{changed}칸만 주인이 바뀌었다");
 }

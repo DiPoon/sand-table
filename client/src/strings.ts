@@ -259,10 +259,11 @@ export const S = {
   fullHere: (advice: string) => `칸이 가득 차 공장이 멈춤 · ${advice}`,
   /** What to do about a factory without room. */
   advice: {
-    use: "자동 생산 목록을 켜면 남는 생산품을 씁니다",
+    use: "자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다",
     carry: "거기서 나가는 철도를 넓히면 더 실어 냅니다",
     cut: "허브로 나가는 길이 끊겼습니다. 길을 되찾으세요",
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
+    queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 이 칸에 허브를 지으면 나르지 않고 쌓아 둡니다",
   } satisfies Record<Advice, string>,
   shortHere: (n: number, why: string) => `사단 ${n}개가 덜 받음 · ${why}`,
   rally: "여기에 먼저 모으기",

@@ -290,6 +290,11 @@ test("notices stay where they are under the pointer while the match runs", async
   await test.step("the one under the pointer is not pushed out by the sixth", async () => {
     // These two steps count them: the match, whose factories stop one after another, adds none.
     await pause(page);
+    // Nor what happened just before and is still to be told.
+    await page.waitForFunction(() => {
+      const { news, armyNews } = window.sandtable as unknown as { news: unknown[]; armyNews: unknown[] };
+      return !news.length && !armyNews.length;
+    });
     for (let i = 1; i <= 5; i++) await notice(page, `쌓인 알림 ${i}`);
     // Those of the steps before are gone by now, or go first.
     await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);

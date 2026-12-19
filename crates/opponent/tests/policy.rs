@@ -311,7 +311,7 @@ fn a_new_seat_resumes_what_the_last_one_had_paused() {
         .economy
         .factory_build
         .cost
-        .fill(400 * sim::PRODUCT);
+        .fill(300 * sim::PRODUCT);
     let mut game = Match::new(world, &[DEFEND, DEFEND, DEFEND]);
     let paused = |game: &Match| -> Vec<_> {
         let works = game.state.factions[1].works.iter();
