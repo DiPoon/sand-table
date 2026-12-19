@@ -470,6 +470,8 @@ export const S = {
       [ProductionProgress.GIVEN_UP]: "취소한 것만 남음",
       [ProductionProgress.BARREN]: "철도를 놓을 곳에 생산품이 닿지 않음",
     } satisfies Record<ProductionProgress, string>,
+    /** For the line that fills the front: divisions raised at any hub there is would not get to what is empty. */
+    noHubInReach: "빈 칸까지 걸어갈 수 있는 허브가 없음",
     stock: (now: number, goal: number) => `재고 ${now}% / ${goal}%`,
     front: (empty: number, coming: number) => `빈 칸 ${empty} · 만드는 중 ${coming}`,
     connect: (apart: number, coming: number) => `이을 곳 ${apart} · 잇는 중 ${coming}`,

@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
 use sim::{
@@ -25,6 +26,7 @@ fn p(index: usize) -> ProvinceId {
 }
 
 struct Match {
+    us: FactionId,
     engine: Engine,
     state: State,
     staff: Staff,
@@ -34,10 +36,15 @@ struct Match {
 
 impl Match {
     fn new(world: World) -> Self {
-        let staff = Staff::new(Map::of(&world), us());
+        Self::of(world, us())
+    }
+
+    fn of(world: World, us: FactionId) -> Self {
+        let staff = Staff::new(Map::of(&world), us);
         let mut engine = Engine::new(world);
         let state = engine.initial_state(5);
         let mut game = Self {
+            us,
             engine,
             state,
             staff,
@@ -52,7 +59,7 @@ impl Match {
     }
 
     fn look(&mut self) {
-        let view = View::build(self.engine.world(), &self.state, us());
+        let view = View::build(self.engine.world(), &self.state, self.us);
         self.staff.observe(&view);
     }
 
@@ -64,7 +71,7 @@ impl Match {
         let orders = by_hand.into_iter().chain(given);
         let commands: Vec<_> = orders
             .map(|order| Command {
-                faction: us(),
+                faction: self.us,
                 order,
             })
             .collect();
@@ -433,6 +440,134 @@ fn a_corps_that_fights_in_enemy_land_still_gets_divisions() {
     game.run(2);
     assert!(!game.auto(Line::Raise).is_empty());
     assert!(game.troops(army) == 1);
+}
+
+/// 가로 한 줄: 우리 땅이 적의 두 칸(2, 3)을 사이에 두고 본토(0, 1)와 먼 쪽(4부터)으로 갈라져 있다. 허브와 공장은
+/// 본토의 0에 있고, `far_hub`면 먼 쪽의 5에도 있다. 군단의 사단 `troops`개는 본토의 1에 선다.
+fn across(far_hub: bool, troops: usize) -> (World, ArmyId) {
+    let mut world = grid(if far_hub { 6 } else { 5 }, 1, 2, 0);
+    let army = add_army(&mut world, 0, "A");
+    for _ in 0..troops {
+        add_division(&mut world, 0, 1, Some(army));
+    }
+    add_division(&mut world, 1, 2, None);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let hub = index == 0 || index == 5;
+        (province.hub, province.factory) = (if hub { 5 } else { 0 }, if hub { 10 } else { 0 });
+        let enemy = index == 2 || index == 3;
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+    }
+    world.provinces[2].factory = 1; // 적이 지지 않게
+    world.initial_stock = 900;
+    (world, army)
+}
+
+fn raised_at(game: &Match) -> Vec<ProvinceId> {
+    let raised = game.log.iter().filter_map(|(_, order)| match order {
+        Basic::Raise { at, .. } => Some(*at),
+        _ => None,
+    });
+    raised.collect()
+}
+
+/// 걸어서 닿는 허브가 없는 빈 칸 때문에 만들지 않는다. 만들어도 거기에 서지 못해, 빈 칸은 그대로이고 군단만 끝없이
+/// 커진다.
+#[test]
+fn no_division_is_raised_for_a_province_no_hub_can_reach() {
+    let (world, army) = across(false, 1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 2);
+    game.run(1100);
+    assert_eq!((raised_at(&game), game.troops(army)), (vec![], 1));
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!((standing.progress, standing.goal), (Progress::NoHub, 1));
+}
+
+/// 빈 칸마다 거기까지 걸어갈 수 있는 허브에서 만든다.
+#[test]
+fn a_division_is_raised_at_a_hub_that_can_reach_the_empty_province() {
+    let (world, army) = across(true, 1);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 2);
+    game.run(600);
+    assert_eq!((raised_at(&game), game.troops(army)), (vec![p(5)], 2));
+    let posts: BTreeSet<_> = game
+        .staff
+        .divisions()
+        .iter()
+        .filter_map(|d| d.post)
+        .collect();
+    assert_eq!(posts, BTreeSet::from([p(1), p(4)]));
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 닿는 쪽의 빈 칸은 채우고, 닿지 않는 쪽은 그렇다고 말한다.
+#[test]
+fn the_empty_provinces_in_reach_are_filled_though_others_are_not() {
+    let (world, army) = across(false, 0);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 2);
+    game.run(JUDGE_EVERY + 2);
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!((standing.done, standing.goal), (1, 2));
+    game.run(600);
+    assert_eq!((raised_at(&game), game.troops(army)), (vec![p(0)], 1));
+    assert_eq!(game.progress(Line::Front), Progress::NoHub);
+}
+
+/// 자리를 잃었거나 직접 명령을 받은 사단은 곧 돌아와 빈 칸에 설 것으로 본다. 걸어서 닿지 않는 칸까지 그러지는 않는다.
+#[test]
+fn a_division_without_a_post_counts_only_for_provinces_it_can_reach() {
+    let (world, army) = across(true, 2);
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 2);
+    let division = game.state.divisions[0].id;
+    game.order(Order::Move {
+        division,
+        destination: p(0),
+    });
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(raised_at(&game), [p(5)]);
+}
+
+/// 유럽의 프랑스가 지브롤터를 눌러 전선을 맡기면 피레네의 일곱 칸과, 바다 건너 탕헤르를 맡는다. 본토에서 만든 사단은
+/// 탕헤르에 서지 못한다. 북아프리카의 허브에서 하나를 만들고 그친다.
+#[test]
+fn tangier_is_filled_from_north_africa() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&data, "europe").unwrap();
+    let key = |key: &str| {
+        ProvinceId::from_index(world.provinces.iter().position(|p| p.key == key).unwrap())
+    };
+    let (gibraltar, tangier) = (key("p0003"), key("p0004"));
+    let france = world.factions.iter().position(|f| f.key == "france");
+    let mut game = Match::of(world, FactionId::from_index(france.unwrap()));
+    let army = game.staff.armies().next().unwrap().id;
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, gibraltar.index());
+    let troops = game.troops(army);
+    game.run(900);
+    assert_eq!(
+        game.state
+            .divisions
+            .iter()
+            .filter(|d| d.location == tangier)
+            .count(),
+        1
+    );
+    let hubs: Vec<_> = raised_at(&game)
+        .iter()
+        .map(|&p| game.world().province(p).name.clone())
+        .collect();
+    assert_eq!(
+        (hubs, game.troops(army)),
+        (vec!["카사블랑카".to_owned()], troops + 1)
+    );
+    assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 
 #[test]

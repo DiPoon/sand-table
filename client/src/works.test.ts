@@ -1,8 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ClaimantKind, CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
+import { lineStatus } from "./ui/works";
 import { AUTOMATIC, edgesOf, moved, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
@@ -246,6 +247,24 @@ describe("the order of supply", () => {
     const [first, second] = store.building.rows();
     expect(first.jobs.map((j) => j.works.map((w) => w.id))).toEqual([[1, 2]]);
     expect(second.line).toBe(Line.FIGHTING);
+  });
+});
+
+describe("what a line of the list says", () => {
+  it("names the hub that is missing: for the front one that can reach what is empty", () => {
+    const store = makeStore();
+    const says = (kind: Line) => {
+      store.planned(create(StaffPlanSchema, {
+        production: {
+          list: { lines: LINES.map((kind) => ({ kind, on: true })), stock: 500, works: 12 },
+          standings: LINES.map((kind) => ({ kind, progress: ProductionProgress.NO_HUB, goal: kind === Line.FRONT ? 2n : 0n })),
+        },
+      }));
+      const row = store.building.rows().find((r) => r.line === kind)!;
+      return lineStatus(store, { ...row, unreached: false }).text;
+    };
+    expect(says(Line.FRONT)).toContain("빈 칸까지 걸어갈 수 있는 허브가 없음 · 빈 칸 2");
+    expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
   });
 });
 
