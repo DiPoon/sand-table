@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
-import { adviceFor, lackText, shortIn, urgent } from "./lack";
-import { type Division, StaticInfo, Store } from "./store";
+import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
+import { adviceFor, fullText, lackText, shortIn, urgent } from "./lack";
+import { type Division, type Standing, StaticInfo, Store } from "./store";
 import { S } from "./strings";
 
 const division = (id: number, province: number, lack: Lack, strength = 100) =>
@@ -22,7 +22,7 @@ describe("why a division goes short", () => {
   it("is told in the words of the province: a battle at home is not one in enemy land", () => {
     const [home, abroad] = [division(1, 0, Lack.FIGHTING), division(2, 1, Lack.FIGHTING)];
     const store = makeStore(home, abroad);
-    expect(lackText(store, home)).toBe(S.lack[Lack.FIGHTING]);
+    expect(lackText(store, home)).toBe("교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀");
     expect(lackText(store, abroad)).toBe(S.lackAbroad);
     expect(lackText(store, division(3, 0, Lack.UNSPECIFIED))).toBe("");
   });
@@ -64,14 +64,46 @@ describe("what frees a factory without room", () => {
     return store;
   };
 
-  it("is to use more, and to carry more away once the list does that", () => {
+  const turn = (store: Store, kind: ProductionKind, on = true) => (store.production.list.lines.find((l) => l.kind === kind)!.on = on);
+
+  it("is to use more, or that it is used, where no hub has room", () => {
     const store = make();
     expect(adviceFor(store, 0)).toBe("use");
-    const turnOn = (kind: ProductionKind) => (store.production.list.lines.find((l) => l.kind === kind)!.on = true);
-    turnOn(ProductionKind.FACTORIES); // which make more still
+    turn(store, ProductionKind.FACTORIES); // which make more still
     expect(adviceFor(store, 0)).toBe("use");
-    turnOn(ProductionKind.RAISE);
+    turn(store, ProductionKind.RAISE);
+    turn(store, ProductionKind.RAILS); // of no use: the ways are not full
+    expect(adviceFor(store, 0)).toBe("full");
+  });
+
+  it("is to carry more away where the ways are full, whatever the list uses", () => {
+    const store = make();
+    store.supply.pent = [0];
+    expect(adviceFor(store, 0)).toBe("carry"); // the front waits for it: nothing is left over
+    turn(store, ProductionKind.RAISE);
     expect(adviceFor(store, 0)).toBe("carry");
+    turn(store, ProductionKind.RAILS);
+    expect(adviceFor(store, 0)).toBe("widen");
+    store.production.standings = [{ kind: ProductionKind.RAILS, progress: ProductionProgress.BARREN } as Standing];
+    expect(adviceFor(store, 0)).toBe("barren");
+  });
+
+  it("is said in the panel of the province, each in its own words", () => {
+    const store = make();
+    const full = (more: object) => {
+      store.provinces[0] = { ...store.provinces[0], factory: 1, ...more };
+      return fullText(store, 0);
+    };
+    const own = (stock: number) => ({ own: { stock, factoryWork: 0, hubWork: 0 } });
+    expect(full(own(store.storage(store.provinces[0]) - 1))).toBe("");
+    expect(full(own(store.storage(store.provinces[0])))).toBe("칸이 가득 차 공장이 멈춤 · 닿는 허브가 모두 찼습니다. 자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다");
+    store.supply.pent = [0];
+    expect(fullText(store, 0)).toContain("나가는 길 어딘가가 한도까지 찼습니다. 철도를 넓히거나");
+    store.supply.queued = [0];
+    expect(fullText(store, 0)).toContain("차례를 기다립니다");
+    expect(full({ inBattle: true })).toBe("");
+    expect(S.lack[Lack.WAITING]).toContain("차례를 기다림");
+    expect(S.lack[Lack.NARROW]).toContain("구간이 좁음");
   });
 
   it("is to win back the way where no hub can be reached, and to take back the order that fills it up", () => {

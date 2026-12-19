@@ -2,7 +2,7 @@
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
-import { adviceFor, lackText, shortIn, urgent } from "../lack";
+import { fullText, lackText, shortIn, urgent } from "../lack";
 import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
@@ -290,7 +290,8 @@ export class InfoPanel {
     t = el("dl", "", this.root);
     const used = this.used(store, id);
     if (used) this.row(t, S.usedHere, used);
-    if (view.factory > 0 && !view.inBattle && store.isFull(view)) el("p", "status-line shortage full-here", this.root, S.fullHere(S.advice[adviceFor(store, id)]));
+    const full = fullText(store, id);
+    if (full) el("p", "status-line shortage full-here", this.root, full);
     for (const { why, divisions, urgent } of shortIn(store, id)) {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }

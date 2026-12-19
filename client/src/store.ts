@@ -283,8 +283,54 @@ export interface Rail {
    * Undefined unless the player holds both ends. Worked out from what is on the way (`sends`).
    */
   flow?: number;
+  /** How it was used in the last day: what the map shows. Undefined like `flow`. */
+  day?: RailDay;
   /** Spent so far on the next level; undefined unless the player holds both ends. */
   work?: number;
+}
+
+/** Ticks the use of a railway is told over. The staff counts in the same days when it looks for ways that are too narrow. */
+export const RAIL_DAY = 24;
+/** A railway is full once it carried this share of all it can in a day, and until it carries less than the second one. */
+const FULL_DAY = 0.95;
+const NOT_FULL_DAY = 0.8;
+
+/**
+ * How a railway was used in the last day. Sends start and end every few ticks, so that a railway
+ * rests, carries and is full in turn: a map that showed each of it would flicker.
+ */
+export interface RailDay {
+  readonly state: "idle" | "open" | "full";
+  /** Which way more went: 1 from a to b, -1 from b to a, 0 for none. */
+  readonly way: -1 | 0 | 1;
+}
+
+/** Counts what a railway carries, tick by tick. */
+export class RailUse {
+  private readonly flows = new Float64Array(RAIL_DAY);
+  day: RailDay = { state: "idle", way: 0 };
+  /** The last tick it counted. */
+  tick = -1;
+
+  count(tick: number, flow: number, capacity: number) {
+    this.tick = tick;
+    this.flows[tick % RAIL_DAY] = flow;
+    let [all, net] = [0, 0];
+    for (const f of this.flows) {
+      all += Math.abs(f);
+      net += f;
+    }
+    if (all === 0) {
+      if (this.day.state !== "idle") this.day = { state: "idle", way: 0 };
+      return;
+    }
+    const share = all / (capacity * RAIL_DAY);
+    const state = share >= FULL_DAY || (this.day.state === "full" && share >= NOT_FULL_DAY) ? "full" : "open";
+    // As much the one way as the other is no reason to turn round.
+    const turns = this.day.way === 0 || (net * this.day.way < 0 && Math.abs(net) > all / 4);
+    const way = turns ? (net < 0 ? -1 : 1) : this.day.way;
+    if (state !== this.day.state || way !== this.day.way) this.day = { state, way };
+  }
 }
 
 /** Products on the way along neighbouring provinces. The staff orders them (docs/economy.md section 8). */
@@ -739,6 +785,8 @@ export class Store {
   sends: Send[] = [];
   /** Where they went along in the last tick, in no order. */
   segments: Segment[] = [];
+  /** What each railway carried in the last day, by its edge. */
+  private uses = new Map<number, RailUse>();
   /** What the factories of each faction that run make now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
   scores: number[] = [];
   /** What the player's own faction made and spent in the last tick. */
@@ -746,7 +794,7 @@ export class Store {
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
   /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
-  supply: { rally: number[]; favored: number[]; queued: number[] } = { rally: [], favored: [], queued: [] };
+  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[] } = { rally: [], favored: [], queued: [], pent: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -815,11 +863,17 @@ export class Store {
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
     this.production = productionFrom(this.plan?.production);
-    this.supply = { rally: [...(this.plan?.supply?.rally ?? [])], favored: [...(this.plan?.supply?.favored ?? [])], queued: [...(this.plan?.supply?.queued ?? [])] };
+    this.supply = { rally: [...(this.plan?.supply?.rally ?? [])], favored: [...(this.plan?.supply?.favored ?? [])], queued: [...(this.plan?.supply?.queued ?? [])], pent: [...(this.plan?.supply?.pent ?? [])] };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
-    for (const d of this.divisions) if (d.own) d.lack = divisions.get(d.id) ?? Lack.UNSPECIFIED;
-    for (const w of this.works) w.lack = works.get(w.id) ?? Lack.UNSPECIFIED;
+    for (const d of this.divisions) if (d.own) d.lack = this.still(divisions.get(d.id), [d.province]);
+    for (const w of this.works) w.lack = this.still(works.get(w.id), w.kind === WorkKind.RAIL ? [w.province, w.other] : [w.province]);
+  }
+
+  /** A reason the staff found some ticks ago, unless the map says that it is over. */
+  private still(lack: Lack | undefined, at: number[]): Lack {
+    const over = lack === Lack.FIGHTING && at.every((p) => this.provinces[p]?.own && !this.provinces[p].inBattle);
+    return lack === undefined || over ? Lack.UNSPECIFIED : lack;
   }
 
   /** Works out what went along each segment: only what is on the way is told. */
@@ -849,8 +903,17 @@ export class Store {
       const ours = [r.a, r.b].every((p) => this.provinces[p]?.controller === this.factionId);
       r.flow = ours ? (at?.flow ?? 0) : undefined;
       if (at && r.level > 0) Object.assign(at, { railway: true, capacity: this.railCapacity(r) });
+      r.day = r.flow !== undefined && r.level > 0 ? this.use(edgeKey(r.a, r.b, n), r.flow, this.railCapacity(r)) : undefined;
     }
     this.segments = ways;
+  }
+
+  private use(key: number, flow: number, capacity: number): RailDay {
+    let use = this.uses.get(key);
+    // One that was lost for a while starts over.
+    if (!use || use.tick < this.tick - 1) this.uses.set(key, (use = new RailUse()));
+    use.count(this.tick, flow, capacity);
+    return use.day;
   }
 
   snapshot(s: Snapshot, plan?: StaffPlan) {
@@ -861,12 +924,13 @@ export class Store {
     this.corpsViews = s.armies.map(corpsFrom).sort((a, b) => a.id - b.id);
     this.rails = s.rails.map(railFrom);
     this.sends = s.sends.map(({ id, path, left, moved }) => ({ id, path: [...path], left: products(left), moved: products(moved) }));
+    this.tick = Number(s.tick);
+    this.uses.clear();
     this.layFlows();
     this.takeFaction(s.faction);
     this.plan = plan;
     this.layPlan();
     this.scores = s.scores.map(products);
-    this.tick = Number(s.tick);
     this.plans.restore(this.pendingArmyCommands, this.tick);
     this.building.restore(this.pendingArmyCommands, this.tick);
     this.pendingArmyCommands = [];
@@ -1024,7 +1088,7 @@ export class Store {
 
   /**
    * How the player can use a railway: "cut" while a battle or another faction
-   * holds one of its ends, "full" when it carries all it can, else "open".
+   * holds one of its ends, "full" when it carried all it can in the last tick, else "open".
    * Undefined for a railway the player holds neither end of, or that is not built yet.
    */
   railState(r: Rail): "open" | "full" | "cut" | undefined {

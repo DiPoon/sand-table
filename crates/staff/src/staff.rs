@@ -302,6 +302,11 @@ impl Staff {
         &self.production.supply.queued
     }
 
+    /// 가득 차 멈춘 공장의 칸 가운데, 나가는 길이 다 차서 내보내지 못하는 곳. 번호 순이다.
+    pub fn pent(&self) -> &[ProvinceId] {
+        &self.production.supply.pent
+    }
+
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
     pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
         &self.production.supply.works

@@ -1,7 +1,7 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
-import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import type { Division, Store } from "./store";
 import { S } from "./strings";
 
@@ -20,11 +20,15 @@ export function lackText(store: Store, d: Division): string {
 export const lackWord = (store: Store, d: Division): string => (abroad(store, d) ? S.lackShortAbroad : S.lackShort[d.lack]);
 
 /**
- * What frees a factory that stands still for want of room: to use more, to carry more away, to win
- * back a way, or to take back the order that has the province filled up. One of "queue" waits for a
- * send: the nation has as many under way as it may, and what is made at a hub needs none.
+ * Why a factory stands still for want of room, with what frees it (`S.advice`):
+ * - rally: the player has the province filled up
+ * - queue: the nation has as much on its way as it may at a time
+ * - cut: no other hub can be reached
+ * - carry, widen, barren: there is a hub with room, but the ways there carry all they can. The list
+ *   does not widen railways, does, or finds none that could be wider
+ * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "carry" | "cut" | "rally" | "queue";
+export type Advice = "use" | "full" | "carry" | "widen" | "barren" | "cut" | "rally" | "queue";
 
 export function adviceFor(store: Store, province: number): Advice {
   const { provinces, static: st, supply } = store;
@@ -41,11 +45,25 @@ export function adviceFor(store: Store, province: number): Advice {
     }
     for (const next of st!.neighbours[here]) if (open(next)) seen.add(next);
   }
+  const on = (kind: ProductionKind) => store.building.list().lines.some((l) => l.on && l.kind === kind);
   // More factories use some of it now, and make more to use later.
-  const spends = store.building.list().lines.some((l) => l.on && l.kind === ProductionKind.RAISE);
+  const spends = on(ProductionKind.RAISE);
   // At the last hub of some land the list can still use up what lies there.
   if (!out) return provinces[province].hub > 0 && !spends ? "use" : "cut";
-  return spends ? "carry" : "use";
+  // The staff knows which of the two it is: it looked for a way out.
+  if (supply.pent.includes(province)) {
+    if (!on(ProductionKind.RAILS)) return "carry";
+    const rails = store.production.standings.find((s) => s.kind === ProductionKind.RAILS);
+    return rails?.progress === ProductionProgress.BARREN ? "barren" : "widen";
+  }
+  return spends ? "full" : "use";
+}
+
+/** What the panel of a province says when its factory stands still for want of room, or "". */
+export function fullText(store: Store, province: number): string {
+  const view = store.provinces[province];
+  if (!view || view.factory <= 0 || view.inBattle || !store.isFull(view)) return "";
+  return S.fullHere(S.advice[adviceFor(store, province)]);
 }
 
 /**

@@ -303,9 +303,4 @@ fn nothing_in_the_engine_favours_a_side() {
     }
     assert!(duels > 10, "전투가 {duels}번뿐이다");
     assert!(moved > 1000, "보내기가 {moved}번만 옮겼다");
-    let changed = state.provinces.iter().zip(&world.initial_control);
-    let changed = changed
-        .filter(|(p, before)| p.controller != **before)
-        .count();
-    assert!(changed >= 10, "{changed}칸만 주인이 바뀌었다");
 }

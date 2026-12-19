@@ -22,10 +22,22 @@ export const DRY = 0.01;
 /** They have to come back to this share before running dry is news again. */
 export const REFILLED = 0.1;
 
-/** A factory without room stands still for so many ticks before it is news: one that goes on and off again is not. */
+/**
+ * Factories that stand still are news once the nation loses this share of what it could make,
+ * averaged over some days: the same share at which the staff builds no more factories. One factory
+ * that goes on and off again loses next to nothing, and a few that fill up together run again within
+ * a day.
+ */
+export const LOSS = 0.05;
+/** It is over once next to nothing was lost for so many ticks on end. Only then does it start over. */
+export const OVER_FOR = 120;
+const NOTHING = 0.01;
+/** Told again at about twice the loss: the average only nears what is lost. */
+const WORSE = 1.75;
+/** The average moves this much with each tick. */
+const PER_TICK = 1 / 72;
+/** For so many ticks it has to be so: a battle or a send that is late passes. */
 export const STOPPED_FOR = 6;
-/** Its province has to come down to this share of what it holds before it is news again. */
-export const ROOM_AGAIN = 0.8;
 export function runDry(store: Store): boolean {
   const { stock, storage } = store.stockpile();
   return storage > 0 && stock <= storage * DRY;
@@ -45,10 +57,16 @@ const recruit = (province: number, type: number, army: number) => `${province}:$
 export class Watch {
   private seen: Seen | null = null;
   private dry = true;
-  /** Provinces whose factory stands still for want of room, and for how many views. Infinity once told. */
+  /** For how many views on end the factory of a province stands still for want of room. */
   private stopped = new Map<number, number>();
-  /** How many stood still when it was last told. */
+  /** Those without a way out that were told, and for how many views they have run since. */
+  private cutOff = new Map<number, number>();
+  /** The share of what could be made that is lost, averaged over some days, and what it was when it was last told. */
+  private lost = 0;
   private told = 0;
+  /** For how many views on end the loss was news, and for how many it was next to nothing. */
+  private heavy = 0;
+  private calm = 0;
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -121,30 +139,44 @@ export class Watch {
   }
 
   /**
-   * The factories that stand still, when that is news: they have for long enough, and there are twice
-   * as many as when it was last told. In a long match one more stops every few ticks. The latest
-   * comes first. What the first view shows is no news.
+   * The factories that stand still, when that is news, the latest first. Told once much is lost,
+   * again when twice as much is, and from the start when it was over for some days. One that has no
+   * way out is told at any loss, once: the player has to win the way back. What the first view
+   * shows is no news.
    */
   private watchRoom(store: Store, first: boolean): number[] {
     const full = store.stopped();
-    const now = new Set(full);
-    for (const [p, ticks] of this.stopped) {
-      const view = store.provinces[p];
-      // Until it is told, any room starts the count over.
-      const again = ticks === Infinity ? ROOM_AGAIN * store.storage(view) : Infinity;
-      if (!view?.own || view.factory <= 0 || (!now.has(p) && view.own.stock < again)) this.stopped.delete(p);
+    this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
+    const { wasted, potential } = store.books;
+    const share = potential > 0 ? wasted / potential : 0;
+    const cut = full.filter((p) => adviceFor(store, p) === "cut");
+    for (const [p, ran] of this.cutOff) {
+      if (this.stopped.has(p)) this.cutOff.set(p, 0);
+      else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
+      else this.cutOff.delete(p);
     }
-    const latest: number[] = [];
-    for (const p of full) {
-      const ticks = first ? Infinity : (this.stopped.get(p) ?? 0) + 1;
-      if (ticks === STOPPED_FOR) latest.push(p);
-      this.stopped.set(p, ticks >= STOPPED_FOR ? Infinity : ticks);
+    if (first) {
+      this.lost = this.told = share;
+      this.cutOff = new Map(cut.map((p) => [p, 0]));
+      return [];
     }
-    const all = [...this.stopped].filter(([, ticks]) => ticks === Infinity).map(([p]) => p);
-    if (first || 2 * all.length < this.told) this.told = all.length;
-    if (!latest.length || all.length < 2 * this.told) return [];
-    this.told = all.length;
-    return [...new Set([...latest, ...all])];
+    this.lost += (share - this.lost) * PER_TICK;
+    this.calm = this.lost < NOTHING ? this.calm + 1 : 0;
+    if (this.calm >= OVER_FOR) this.told = 0;
+    this.heavy = this.lost >= Math.max(LOSS, WORSE * this.told) ? this.heavy + 1 : 0;
+    const latest = () => [...full].sort((a, b) => this.stopped.get(a)! - this.stopped.get(b)! || a - b);
+    if (this.heavy >= STOPPED_FOR && full.length) {
+      // The average follows the loss only slowly: what it is on its way to is told now.
+      this.told = Math.max(this.lost, share);
+      this.heavy = 0;
+      for (const p of cut) this.cutOff.set(p, 0);
+      return latest();
+    }
+    const news = cut.filter((p) => !this.cutOff.has(p) && this.stopped.get(p)! >= STOPPED_FOR);
+    for (const p of news) this.cutOff.set(p, 0);
+    // It is told with what it loses, so that the loss is not told once more.
+    if (news.length) this.told = Math.max(this.told, share);
+    return news;
   }
 }
 

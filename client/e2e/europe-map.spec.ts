@@ -502,7 +502,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await page.locator('.mapmodes button[data-mode="economy"]').click();
     const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
     await look(page, home, 60);
-    const results = await page.evaluate((home) => {
+    const { still, results } = await page.evaluate((home) => {
       const s = window.sandtable.store;
       const near = new Set([home, ...s.static!.neighbours[home]]);
       const rail = s.rails.findIndex((r) => near.has(r.a) && near.has(r.b) && r.level > 0 && r.flow !== undefined);
@@ -521,11 +521,17 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         fog: cell(() => ({ visible: false })),
         "a battle that cuts the railways": cell(() => ({ inBattle: true })),
         "a wider railway": track({ level: s.rails[rail].level + 1 }),
-        "a railway that turns": track({ flow: s.rails[rail].flow! > 0 ? -1 : 1 }),
-        "a railway that is full": track({ flow: 1e6 }),
+        "a railway that turns": track({ day: { state: "open", way: s.rails[rail].day!.way > 0 ? -1 : 1 } }),
+        "a railway that is full": track({ day: { state: "full", way: 1 } }),
         "a railway that is gone": track(null),
       };
-      return Object.entries(changes).map(([name, change]) => {
+      // What it carries in one tick is no change: a hundred of them would paint most of the ground.
+      window.frame();
+      const back = track({ flow: 1e6 })();
+      const still = window.frame().ground.painted.blocks;
+      back();
+      window.frame();
+      return { still, results: Object.entries(changes).map(([name, change]) => {
         window.frame();
         const back = change();
         const { blocks, of } = window.frame().ground.painted;
@@ -533,8 +539,9 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         back();
         window.frame();
         return { name, painted: blocks > 0, part: blocks / of, wrong };
-      });
+      }) };
     }, home);
+    expect(still).toBe(0);
     expect(results).toHaveLength(7);
     for (const r of results) {
       expect(r.painted, r.name).toBe(true);

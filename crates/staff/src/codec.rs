@@ -742,6 +742,7 @@ fn write_supply(e: &mut Encoder, supply: &Supply) {
         narrow,
         stuck,
         queued,
+        pent,
         divisions,
         works,
     } = supply;
@@ -767,6 +768,7 @@ fn write_supply(e: &mut Encoder, supply: &Supply) {
         e.u64(*since);
     });
     write_all(e, queued, |e, p| e.u32(p.0));
+    write_all(e, pent, |e, p| e.u32(p.0));
     write_all(e, divisions, |e, (id, lack)| {
         e.u32(id.0);
         e.u8(lack_code(*lack));
@@ -802,6 +804,7 @@ fn read_supply(d: &mut Decoder<'_>, map: &Map) -> Result<Supply> {
         })?,
         stuck: read_all(d, 12, |d| Ok((SendId(d.u32()?), d.u64()?)))?,
         queued: read_all(d, 4, |d| read_province(d, map))?,
+        pent: read_all(d, 4, |d| read_province(d, map))?,
         divisions: read_all(d, 5, |d| Ok((DivisionId(d.u32()?), read_lack(d)?)))?,
         works: read_all(d, 5, |d| Ok((WorkId(d.u32()?), read_lack(d)?)))?,
     };
@@ -1214,6 +1217,7 @@ mod tests {
             }]),
             stuck: Vec::from([(SendId(4), 2), (SendId(9), 3)]),
             queued: Vec::from([ProvinceId(1), ProvinceId(3)]),
+            pent: Vec::from([ProvinceId(2)]),
             divisions: Vec::from([(DivisionId(3), Lack::Cut)]),
             works: Vec::from([(WorkId(1), Lack::Narrow), (WorkId(2), Lack::Coming)]),
         };

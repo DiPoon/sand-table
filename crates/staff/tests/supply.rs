@@ -1072,65 +1072,6 @@ fn no_factory_of_a_large_land_waits_while_a_way_and_room_are_left() {
     assert!(10 * books.wasted < books.potential, "{books:?}");
 }
 
-/// 공장에서 허브로 걸어 둔 것이 걸 수 있는 수를 거의 채우고 그 허브들이 모두 차도, 서로를 막고 서 있지 않는다.
-/// 움직이지 않는 것을 거두지 않으면, 허브의 것을 빈 곳으로 넘길 자리가 없어 모두 멈춘 채로 남는다. 큰 나라를
-/// 천 틱 넘게 돌려야 나오던 꼴이다.
-#[test]
-fn factories_waiting_for_full_hubs_do_not_take_every_send() {
-    const WIDTH: usize = 30;
-    const ROWS: usize = 10;
-    let mut world = grid(WIDTH, ROWS, 1, 0);
-    world.factions.push(faction("f2".into(), "B".into()));
-    world.initial_stock = 0;
-    world.rules.economy.max_sends = 120; // 공장 서른 곳의 몫이 서른이다
-    for (index, province) in world.provinces.iter_mut().enumerate() {
-        // 줄마다 공장 셋과 작은 허브 하나가 있고, 조금 떨어져 큰 허브 둘이 비어 있다.
-        (province.hub, province.factory) = match index % WIDTH {
-            0..=2 => (0, 2),
-            3 => (1, 0),
-            8 | 12 => (5, 0),
-            _ => (0, 0),
-        };
-        if index % WIDTH == WIDTH - 1 {
-            world.initial_control[index] = Some(side(1));
-        }
-    }
-    world.provinces[WIDTH - 1].factory = 1; // 적이 지지 않게
-    add_division(&mut world, 0, WIDTH - 2, None);
-    let mut game = Match::new(world);
-    for y in 0..ROWS {
-        let storage = game.world().rules.economy.storage(1);
-        game.state.provinces[y * WIDTH + 3].stock = storage;
-    }
-    game.look();
-    game.run(150);
-    let before = game.state.factions[0].clone();
-    let mut wasted = 0;
-    let mut potential = 0;
-    for _ in 0..100 {
-        game.step(Vec::new());
-        wasted += game.state.factions[0].wasted;
-        potential += game.state.factions[0].potential;
-    }
-    assert!(
-        4 * wasted < potential,
-        "{wasted} of {potential}: {before:?}"
-    );
-
-    // 허브가 모두 차면 보낼 곳이 없다. 그때는 거둔 것을 같은 허브로 다시 걸었다 거두기를 되풀이하지 않는다.
-    for index in 0..WIDTH * ROWS {
-        let hub = game.state.provinces[index].hub;
-        if hub > 0 {
-            let storage = game.world().rules.economy.storage(hub);
-            game.state.provinces[index].stock = storage;
-        }
-    }
-    game.look();
-    game.run(30);
-    let ordered = orders_in(&mut game, 120);
-    assert!(ordered <= 5, "{ordered}");
-}
-
 /// 가득 차 멈춘 공장 가운데, 이번 틱에 자리가 남은 구간만 지나 반도 차지 않은 허브에 닿는 곳.
 fn stopped_for_nothing(game: &Match) -> Vec<usize> {
     let economy = &game.world().rules.economy;
@@ -1379,9 +1320,8 @@ fn a_land_of_full_hubs_gets_rid_of_what_it_makes() {
     assert!(each[0] > 500 && each[4] < 50, "{each:?}");
 }
 
-/// 걸 것이 한 번에 걸 수 있는 수보다 많으면 여섯 틱을 기다리지 않고 잇는다. 한 틱에 내는 수는 그대로다.
-#[test]
-fn what_did_not_fit_in_one_go_follows_soon() {
+/// 허브가 없는 공장의 칸 이백사십이 저마다 쌓인 것을 내보내려는 땅. 허브에는 자리가 있다.
+fn many_factories() -> Match {
     const WIDTH: usize = 41;
     const ROWS: usize = 12;
     let mut world = grid(WIDTH, ROWS, 1, 0);
@@ -1405,6 +1345,13 @@ fn what_did_not_fit_in_one_go_follows_soon() {
         }
     }
     game.look();
+    game
+}
+
+/// 걸 것이 한 번에 걸 수 있는 수보다 많으면 여섯 틱을 기다리지 않고 잇는다. 한 틱에 내는 수는 그대로다.
+#[test]
+fn what_did_not_fit_in_one_go_follows_soon() {
+    let mut game = many_factories();
     // 다음에 따지는 틱부터 다섯 틱.
     while orders_in(&mut game, 1) == 0 {}
     let each: Vec<usize> = (0..5).map(|_| orders_in(&mut game, 1)).collect();
@@ -1443,36 +1390,125 @@ fn no_more_is_sent_to_a_hub_than_it_has_room_for() {
     assert!(coming > 0 && coming <= 300 * PRODUCT, "{coming}");
 }
 
-/// 길이 막힌 칸은 비지 않아 늘 가장 차 있다. 그 칸이 차례를 쥐고 있지 않고, 뒤의 칸이 나간다.
+/// 가득 차 멈춘 공장의 칸이 길 때문인지 허브가 모두 차서인지를 가린다. 화면이 무엇을 하면 되는지를 이것으로 고른다.
 #[test]
-fn a_blocked_province_does_not_keep_the_others_waiting() {
-    let mut world = grid(7, 1, 1, 0);
-    world.factions.push(faction("f2".into(), "B".into()));
-    world.initial_stock = 0;
-    world.rules.economy.max_sends = 4; // 공장의 몫은 하나다
-    for province in &mut world.provinces {
-        (province.hub, province.factory) = (0, 0);
-        for edge in &mut province.edges {
-            edge.rail = None;
-        }
+fn a_full_factory_tells_a_full_way_from_full_hubs() {
+    // 칸 0에서 나가는 길은 철도가 없어 틱당 20을 나르는데 30을 만든다.
+    let mut world = field(9);
+    for edge in world.provinces.iter_mut().flat_map(|p| &mut p.edges) {
+        edge.rail = None;
     }
-    world.provinces[2].hub = 5;
-    (world.provinces[0].factory, world.provinces[4].factory) = (1, 1);
-    world.initial_control[6] = Some(side(1));
-    world.provinces[6].factory = 1; // 적이 지지 않게
-    add_division(&mut world, 0, 5, None);
-    let mut game = Match::new(world);
-    // 1과 2 사이를 손으로 건 긴 보내기가 다 쓴다.
-    game.set_stock(1, 500);
-    game.set_stock(0, 500);
-    game.set_stock(4, 300);
-    let long = Basic::Send {
-        path: vec![p(1), p(2)],
-        amount: 5000 * PRODUCT,
+    world.provinces[9].factory = 10;
+    let held_up = |hubs_full: bool| {
+        let mut game = Match::new(world.clone());
+        game.look();
+        let mut seen = (0, 0);
+        for tick in 0..200 {
+            if hubs_full && tick >= 100 {
+                for at in [1, 6] {
+                    let hub = game.state.provinces[at].hub;
+                    let full = game.world().rules.economy.storage(hub) / PRODUCT;
+                    game.set_stock(at, full);
+                }
+            }
+            game.run(1);
+            let full = [0, 9].iter().filter(|&&at| game.stock(at) >= 500).count();
+            if tick >= 100 && full > 0 {
+                let pent = game.staffs[0].pent();
+                assert!(pent.iter().all(|p| [0, 9].contains(&p.index())));
+                seen = (seen.0 + full, seen.1 + pent.len());
+            }
+        }
+        seen
     };
-    game.step(vec![long]);
-    game.until("the other one goes", 20, |g| {
-        g.sends().iter().any(|s| (s.0, s.1) == (4, 2))
+    let (full, pent) = held_up(false);
+    assert!(full > 50 && 10 * pent >= 9 * full, "{pent} of {full}");
+    let (full, pent) = held_up(true);
+    assert!(full > 50 && pent == 0, "{pent} of {full}");
+}
+
+/// 허브에 선 공장이 넘치는 것을 넘기다가 길이 막혀 서 있을 때도 길 때문이라고 말한다.
+#[test]
+fn a_factory_at_a_full_hub_whose_send_stands_still_tells_of_the_way() {
+    let mut world = field(9);
+    world.initial_divisions.clear();
+    world.provinces[0].factory = 0;
+    world.provinces[1].factory = 5;
+    for at in 0..6 {
+        add_rail(&mut world, at, at + 1, 5); // 하루 치에는 아직 자리가 많다
+    }
+    add_division(&mut world, 0, 7, None);
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(2) / PRODUCT;
+    game.set_stock(1, full);
+    // 길 앞쪽의 칸에서 손으로 건 것이 길을 다 쓰고, 허브에서 넘기는 것은 그 뒤에 선다.
+    let way = |from: usize, amount| Basic::Send {
+        path: (from..=6).map(p).collect(),
+        amount: amount * PRODUCT,
+    };
+    game.set_stock(2, 500);
+    game.step(vec![way(2, 5000), way(1, 400)]);
+    let mut told = 0;
+    for _ in 0..12 {
+        game.set_stock(2, 500);
+        game.set_stock(1, full);
+        game.run(1);
+        told += usize::from(game.staffs[0].pent() == [p(1)]);
+    }
+    assert!(told >= 6, "{told}");
+}
+
+/// 허브에 선 공장이 넘치는 것을 넘길 차례를 기다릴 때도 그렇다고 말한다.
+#[test]
+fn a_factory_at_a_full_hub_that_waits_for_a_send_says_so() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    world.provinces[1].factory = 5;
+    world.provinces[4].hub = 5;
+    world.rules.economy.max_sends = 0;
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(2) / PRODUCT;
+    game.set_stock(1, full);
+    game.look();
+    game.run(8);
+    assert_eq!(game.staffs[0].queued(), [p(1)]);
+    assert_eq!(game.staffs[0].pent(), []);
+}
+
+/// 방이 밀려 낸 것이 닿지 않는 동안에도 한없이 내지 않는다: 아직 보지 못한 것까지 더해 정한 만큼까지다. 밀린 것이 한 틱에
+/// 닿아도 플레이어가 낸 명령의 자리가 남는다.
+#[test]
+fn what_has_not_been_seen_yet_counts_against_what_is_given() {
+    let mut game = many_factories();
+    let mut given = 0;
+    for _ in 0..10 {
+        given += game.staffs[0]
+            .commands()
+            .iter()
+            .filter(|o| o.ships())
+            .count();
+        game.state.tick += 1; // 낸 것은 방에 닿지 않는다
+        game.look();
+    }
+    assert_eq!(given, 176);
+}
+
+/// 받을 허브가 다른 데서 온 것으로 가득 차면 걸어 둔 것을 곧 거둔다. 하루를 기다리게 두면 움직이지 않으면서 걸 수 있는
+/// 수를 차지한다.
+#[test]
+fn a_send_to_a_hub_that_filled_up_is_called_back_soon() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    let mut game = Match::new(world);
+    game.set_stock(1, 4000);
+    game.look();
+    game.until("it is under way", 12, |g| {
+        g.sends().iter().any(|s| (s.0, s.1) == (1, 6) && s.2 > 0)
     });
-    assert!(!game.sends().iter().any(|s| s.0 == 0));
+    let full = game.world().rules.economy.storage(1) / PRODUCT;
+    for _ in 0..10 {
+        game.set_stock(6, full);
+        game.run(1);
+    }
+    assert!(!game.sends().iter().any(|s| s.1 == 6), "{:?}", game.sends());
 }

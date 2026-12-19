@@ -199,6 +199,9 @@ message SupplyPlan {
   // Provinces with a factory that wait to send what they have: the nation has as many sends under way
   // as it may. The ways are not too narrow.
   repeated uint32 queued = 5;
+  // Provinces that are full, with a factory that stands still, where products have a hub to go to but
+  // the ways there carry all they can. One that is full and in neither list has no hub with room.
+  repeated uint32 pent = 6;
 }
 
 message Lacking {

@@ -905,3 +905,25 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
         assert_eq!(give(&mut g, 0, &[order]), [RejectReason::Malformed]);
     }
 }
+
+/// 한 곳씩 시키는 것과 한꺼번에 시키는 것은 같다. 적힌 곳이 많을 때만 일을 찾는 표를 만든다.
+#[test]
+fn one_at_a_time_is_the_same_as_all_at_once() {
+    let all: Vec<usize> = (1..60).collect();
+    let after = |each: usize| {
+        let mut g = rich(&format!("{}1", "0".repeat(60)));
+        let mut order = |make: &dyn Fn(&[usize]) -> Order| {
+            let orders: Vec<_> = all.chunks(each).map(make).collect();
+            assert_eq!(give(&mut g, 0, &orders), []);
+            jobs(&g)
+        };
+        vec![
+            order(&|at| build(Build::Factory, at, 2)),
+            order(&|at| build(Build::Factory, at, 3)), // 목표만 바뀐다
+            order(&|at| build(Build::Hub, at, 5)),
+        ]
+    };
+    let once = after(59);
+    assert_eq!((once[1].len(), once[2].len()), (59, 118));
+    assert_eq!(after(1), once);
+}

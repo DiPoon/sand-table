@@ -10,6 +10,7 @@ import {
   type DivisionView,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { railLook } from "./ground";
 import { edgeKey, Store } from "./store";
 
 // Round-trips through the wire format so that zero values really are absent,
@@ -167,6 +168,50 @@ describe("Store", () => {
     expect(store.railState(own)).toBe("cut");
     store.provinces[1].controller = 2;
     expect(store.railState(crossing)).toBeUndefined(); // none of the player's business
+  });
+
+  it("shows a railway by what it carried in the last day, not in the last tick", () => {
+    // Tick by tick: what send 3 moves from 1 to 0, and what send 7 moves back.
+    let tick = 10;
+    store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 9000n }, { id: 7, path: [0, 1], left: 9000n }], finishedSends: [4, 6] }));
+    tick = 11;
+    const looks = new Set<number>();
+    const run = (n: number, moved: (k: number) => [number, number]) => {
+      looks.clear();
+      for (let k = 0; k < n; k++) {
+        const [back, forth] = moved(k);
+        store.delta(wire(DeltaSchema, { tick: BigInt(++tick), sends: [{ id: 3, left: 9000n, moved: BigInt(back * 1000) }, { id: 7, left: 9000n, moved: BigInt(forth * 1000) }] }));
+        looks.add(railLook(store, store.rails[0], true));
+      }
+      return store.rails[0].day;
+    };
+    expect(store.rails[0].day).toEqual({ state: "open", way: -1 }); // what it carried in the snapshot
+    // Full, resting, carrying and turning in turn: nothing of it is painted.
+    expect(run(60, (k) => [[60, 0], [0, 0], [10, 0], [0, 25]][k % 4] as [number, number])).toEqual({ state: "open", way: -1 });
+    expect(looks.size).toBe(1);
+    // Full for a day, and still after a tick or two that were not.
+    expect(run(21, () => [60, 0])?.state).toBe("open");
+    expect(run(3, () => [60, 0])).toEqual({ state: "full", way: -1 });
+    run(60, (k) => [k % 8 ? 60 : 0, 0]);
+    expect(looks.size).toBe(1);
+    // The other way, and at rest, once a day of it has gone by.
+    expect(run(24, () => [0, 30])).toEqual({ state: "open", way: 1 });
+    expect(run(23, () => [0, 0])?.state).toBe("open");
+    expect(run(1, () => [0, 0])).toEqual({ state: "idle", way: 0 });
+    // The last tick is still told as it was.
+    run(1, () => [60, 0]);
+    expect([store.rails[0].flow, store.railState(store.rails[0])]).toEqual([-60, "full"]);
+  });
+
+  it("forgets that a battle kept products out once it is over", () => {
+    const fighting = wire(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.FIGHTING }] } });
+    const at = store.division(1)!.province;
+    store.provinces[at].inBattle = true;
+    store.planned(fighting);
+    expect(store.division(1)?.lack).toBe(Lack.FIGHTING);
+    store.provinces[at].inBattle = false;
+    store.planned(fighting);
+    expect(store.division(1)?.lack).toBe(Lack.UNSPECIFIED);
   });
 
   it("follows what is on the way from delta to delta", () => {

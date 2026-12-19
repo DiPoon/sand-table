@@ -88,6 +88,9 @@ pub(crate) struct Supply {
     /// 내보낼 것이 있지만, 나라가 걸 수 있는 보내기(걸어 둔 것이나 이번에 새로 거는 것)를 다 써서 기다리는 공장의 칸. 번호 순. 길이 좁은 것이
     /// 아니므로 철도를 넓히는 줄은 보지 않는다.
     pub queued: Vec<ProvinceId>,
+    /// 가득 차 멈춘 공장의 칸 가운데, 받을 허브는 있는데 나가는 길이 다 차서 내보내지 못하는 곳. 번호 순. 여기에도 `queued`에도
+    /// 없으면 닿는 허브가 모두 찬 것이다.
+    pub pent: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -532,6 +535,7 @@ impl Production {
             out.push(Order::CancelSends { sends });
         }
         let cut_short = s.cut_short.get();
+        self.supply.pent = s.pent();
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
         let narrow = core::mem::take(&mut s.narrow);
@@ -1009,6 +1013,26 @@ impl Shipping<'_, '_> {
         }
     }
 
+    /// 가득 차 멈춘 공장의 칸 가운데 길이 막고 있는 곳. 이번에 내보내려다 길이 좁아 못 한 곳과, 걸어 둔 것이 있는데도
+    /// 가득 차 있고 그것을 받을 칸에는 자리가 있는 곳이다. 허브에서는 일과 사단에게 가는 것이 늘 있으므로, 다른 허브로
+    /// 넘기던 것이 서 있을 때만이다.
+    fn pent(&self) -> Vec<ProvinceId> {
+        let full = |at: ProvinceId| self.stock(at) >= self.storage(at);
+        let cells = self.view.provinces.iter().enumerate();
+        let cells = cells.filter(|(_, p)| p.factory > 0 && p.own.is_some() && !p.in_battle);
+        let cells = cells.map(|(index, p)| (ProvinceId::from_index(index), p.hub > 0));
+        let cells = cells.filter(|&(at, _)| full(at));
+        let held_up = |&(at, is_hub): &(ProvinceId, bool)| {
+            let mut sends = self.view.sends.iter();
+            self.narrow.contains(&(at, None))
+                || sends.any(|s| {
+                    let passes_on = s.moved == 0 && self.view.provinces[s.to().index()].hub > 0;
+                    s.from() == at && s.left > 0 && !full(s.to()) && (!is_hub || passes_on)
+                })
+        };
+        cells.filter(held_up).map(|(at, _)| at).collect()
+    }
+
     /// 이 허브에 더 들어갈 수 있는 양. 오고 있는 것은 온 것으로, 떠나기로 한 것은 떠난 것으로 친다. 거기에 비축으로 잡아
     /// 둔 것은 떠나지 않으므로 자리를 차지한다. 여러 칸이 남은
     /// 자리 하나를 보고 함께 걸면, 먼저 온 것이 채우고 나머지는 거둬야 한다.
@@ -1045,7 +1069,10 @@ impl Shipping<'_, '_> {
         }
         for at in brimming {
             if !self.may_send() {
-                break;
+                if self.view.provinces[at.index()].factory > 0 {
+                    self.queued.push(at);
+                }
+                continue;
             }
             let Some((path, leaves)) = self.way_out(at, least(self.map)) else {
                 continue;

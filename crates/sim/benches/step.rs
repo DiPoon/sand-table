@@ -174,6 +174,18 @@ fn build_all(facility: Build, least: u8, ours: &impl Fn(usize) -> ProvinceId) ->
     (0..=255).map(one).collect()
 }
 
+/// 벌인 일의 목표를 바꾸는 짓기를, `each`곳씩 한 틱에 적을 수 있는 곳까지.
+fn build_some(each: usize, ours: &impl Fn(usize) -> ProvinceId) -> Vec<Order> {
+    let one = |n: usize| Order::Build {
+        facility: Build::Factory,
+        provinces: (0..each)
+            .map(|k| ours((n * each + k) % sim::MAX_WORKS))
+            .collect(),
+        level: 4 - u8::from((n * each / sim::MAX_WORKS).is_multiple_of(2)),
+    };
+    (0..256).map(one).collect()
+}
+
 /// 한 나라가 한 틱의 한도(방이 받아 두는 256개, 거부된 것까지 512개) 안에서 낼 수 있는 가장 나쁜 명령 묶음을, 명령의
 /// 종류마다 하나씩. 보내기와 일이 한도까지 걸린 판에서 접수([`Engine::plan`])와 틱을 저마다 잰다. 모두 1ms 안이어야
 /// 한다: 막을 것은 명령의 수이고, 명령 하나의 비용은 적힌 길이에만 비례한다.
@@ -378,6 +390,28 @@ fn floods(c: &mut Criterion) {
                 })
                 .collect(),
         ),
+        // 몇 곳씩만 적은 것을 많이. 벌인 일이 이미 한도라 새 곳은 거부된다.
+        (
+            "demolish-one",
+            (0..2 * MOST)
+                .map(|n| Order::Demolish {
+                    facility: Build::Hub,
+                    provinces: vec![ours(usize::try_from(n).expect("작은 수"))],
+                })
+                .collect(),
+        ),
+        (
+            "build-rail-one",
+            (0..2 * MOST)
+                .map(|n| Order::BuildRail {
+                    route: way(usize::try_from(n).expect("작은 수"), 2),
+                    level: 1,
+                })
+                .collect(),
+        ),
+        ("build-four", build_some(4, &ours)),
+        // 표를 만들기 시작하는 수.
+        ("build-some", build_some(25, &ours)),
     ];
     for (name, orders) in floods {
         let commands: Vec<_> = orders.into_iter().map(command).collect();

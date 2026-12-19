@@ -8,8 +8,8 @@
 //   the map, the size of the window, the zoom, the map mode   everything
 //   a cell: its colour (who holds it) and fog                 the cell and a few pixels around it,
 //                                                             with the borders on its edge
-//   a railway: its level, and on the economy map its state    the strip it runs through
-//     and which way the products go
+//   a railway: its level, and on the economy map how it was   the strip it runs through
+//     used in the last day and which way
 //   the map is dragged further than the spare edge            the strips that come into sight
 //
 // Not here, because it is drawn on every frame: battles, the selection, facilities, divisions and
@@ -493,8 +493,7 @@ export class Ground {
       const a = cam.toScreen(from);
       const z = cam.toScreen(to);
       const state = economy ? store.railState(rail) : undefined;
-      const flow = rail.flow ?? 0;
-      const color = state ? RAIL_COLORS[state === "open" && flow === 0 ? "idle" : state] : RAIL;
+      const color = state ? RAIL_COLORS[state === "cut" ? state : (rail.day?.state ?? "idle")] : RAIL;
       const base = 1.2 + Math.min(rail.level, 5) * (economy && state ? 1 : 0.7);
       const width = base * (economy && state ? Math.max(0.6, zoom) : zoom);
       const key = `${color} ${rail.level} ${state === "cut"}`;
@@ -504,8 +503,8 @@ export class Ground {
         path.moveTo(a.x, a.y);
         path.lineTo(z.x, z.y);
       }
-      if (state && state !== "cut" && flow !== 0) {
-        const angle = Math.atan2(z.y - a.y, z.x - a.x) + (flow < 0 ? Math.PI : 0);
+      if (state && state !== "cut" && rail.day?.way) {
+        const angle = Math.atan2(z.y - a.y, z.x - a.x) + (rail.day.way < 0 ? Math.PI : 0);
         arrows.push({ at: { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 }, angle, color });
       }
     }
@@ -582,9 +581,14 @@ export class Ground {
 /** A negative number for a terrain (-1 = none), and the terrain for that number. */
 const fogKey = (terrain: number) => -2 - terrain;
 
-/** A number for how a railway looks: equal numbers are painted alike. */
-function railLook(store: Store, rail: Rail, economy: boolean): number {
+/**
+ * A number for how a railway looks: equal numbers are painted alike. It goes by the last day and not
+ * by the last tick: with a hundred railways that rest or carry again in a tick, most of the sheet
+ * would be painted for every one.
+ */
+export function railLook(store: Store, rail: Rail, economy: boolean): number {
   if (!economy) return rail.level;
-  const state = ["open", "full", "cut", undefined].indexOf(store.railState(rail));
-  return rail.level * 16 + state * 4 + Math.sign(rail.flow ?? 0) + 1;
+  const state = store.railState(rail);
+  const looks = state === undefined ? 4 : state === "cut" ? 3 : ["idle", "open", "full"].indexOf(rail.day?.state ?? "idle");
+  return rail.level * 32 + looks * 4 + (looks < 3 ? (rail.day?.way ?? 0) : 0) + 1;
 }

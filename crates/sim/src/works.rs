@@ -501,20 +501,31 @@ fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
     Ok(())
 }
 
-/// 시설마다 벌여 둔 일. 칸을 많이 적은 명령이 칸마다 일을 모두 훑지 않게 한 번 만들어 둔다.
-struct Sites(BTreeMap<Structure, WorkId>);
+/// 이만큼까지 적은 명령은 표를 만들지 않고 일을 훑는다. 일 400개의 표를 만드는 값이 스무 곳쯤을 훑는 값과 같다.
+const FEW_SITES: usize = 24;
+
+/// 시설로 벌여 둔 일을 찾는다. 칸을 많이 적은 명령이 칸마다 일을 모두 훑지 않게 표를 한 번 만들어 둔다. 몇 곳만 적은
+/// 명령에는 만들지 않는다: 그런 명령을 쏟아부으면 명령마다 표를 새로 만드는 값이 더 크다.
+struct Sites(Option<BTreeMap<Structure, WorkId>>);
 
 impl Sites {
-    fn of(faction: &FactionState) -> Self {
+    /// `listed`곳을 적은 명령을 위한 것.
+    fn of(faction: &FactionState, listed: usize) -> Self {
+        if listed <= FEW_SITES {
+            return Self(None);
+        }
         let works = faction.works.iter();
         let sites = works.filter_map(|w| Some((w.job.structure()?, w.id)));
-        Self(sites.collect())
+        Self(Some(sites.collect()))
     }
 
-    /// 이 시설의 일의 칸 번호. 일은 번호 순이다.
+    /// 이 시설의 일의 칸 번호. 일은 번호 순이고, 한 시설에 하나뿐이다.
     fn find(&self, faction: &FactionState, what: Structure) -> Option<usize> {
-        let id = self.0.get(&what)?;
-        faction.works.binary_search_by_key(id, |w| w.id).ok()
+        let works = &faction.works;
+        match &self.0 {
+            Some(sites) => works.binary_search_by_key(sites.get(&what)?, |w| w.id).ok(),
+            None => works.iter().position(|w| w.job.structure() == Some(what)),
+        }
     }
 
     fn start(
@@ -524,13 +535,17 @@ impl Sites {
         job: Job,
     ) -> Result<(), Reject> {
         start(faction, job)?;
-        self.0.insert(what, WorkId(faction.last_work));
+        if let Some(sites) = &mut self.0 {
+            sites.insert(what, WorkId(faction.last_work));
+        }
         Ok(())
     }
 
     fn remove(&mut self, faction: &mut FactionState, what: Structure, at: usize) {
         faction.works.remove(at);
-        self.0.remove(&what);
+        if let Some(sites) = &mut self.0 {
+            sites.remove(&what);
+        }
     }
 }
 
@@ -596,7 +611,7 @@ fn build(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
-    let mut known = Sites::of(next);
+    let mut known = Sites::of(next, provinces.len());
     for &at in sites {
         let job = match facility {
             Build::Factory => Job::Factory { at, level },
@@ -635,7 +650,7 @@ fn build_rail(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
-    let mut known = Sites::of(next);
+    let mut known = Sites::of(next, route.len());
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
         any |= raise_goal(state, next, &mut known, Job::Rail { a, b, level }, level)?;
@@ -658,7 +673,7 @@ fn demolish(
         Build::Hub => Structure::Hub,
     };
     let mut any = false;
-    let mut known = Sites::of(next);
+    let mut known = Sites::of(next, provinces.len());
     for &at in provinces {
         let ours = state.provinces.get(at.index());
         if ours.is_some_and(|p| p.controller == Some(faction)) {
@@ -692,7 +707,7 @@ fn demolish_rail(
         return Err(Reject::InvalidRoute);
     }
     let mut any = false;
-    let mut known = Sites::of(next);
+    let mut known = Sites::of(next, route.len());
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
         any |= raze(state, next, &mut known, Structure::Rail(a, b))?;
