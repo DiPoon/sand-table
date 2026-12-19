@@ -7,6 +7,7 @@
 //! 방은 참가자에게 메시지를 보낼 때 기다리지 않는다(`Room::send`). 송신 큐가 가득 찬
 //! 참가자는 기다리는 대신 끊는다. 느린 클라이언트 하나가 틱 루프를 멈추게 할 수 없다.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,8 +30,14 @@ const MAX_QUEUED_PER_FACTION: usize = 256;
 /// 한 진영이 한 틱에 낼 수 있는, 거부된 것까지 센 명령의 수. 거부될 것을 쏟아부어 서버에 검사만 시키지 못한다.
 const MAX_TRIED_PER_FACTION: usize = 2 * MAX_QUEUED_PER_FACTION;
 
-/// 세션 하나의 송신 큐의 크기(protocol.md §7). 넘치면 그 세션을 끊는다.
-pub const OUTBOX_CAPACITY: usize = 256;
+/// 뷰와 방의 소식이 이만큼 나가지 못하고 쌓이면 그 세션을 끊는다(protocol.md §7). 틱마다 뷰가 하나이므로, 가장 빠른
+/// 배속에서도 열 초 넘게 읽지 않은 것이다.
+const MOST_UNREAD: usize = 256;
+/// 세션 하나의 송신 큐의 크기. 넘쳐도 끊는다.
+///
+/// 명령의 결과는 느린지를 가리는 데 세지 않는다. 명령마다 하나씩이라, 큰 군에 작전을 걸면 잘 읽고 있는 세션에도
+/// 한순간에 수백, 수천 개가 쌓인다. 다만 쏟아붓기만 하고 읽지 않는 세션이 메모리를 끝없이 쓰지 못하게 묶는다.
+pub const OUTBOX_CAPACITY: usize = 16_384;
 
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
 const STATS_EVERY: u32 = 500;
@@ -184,7 +191,34 @@ struct Player {
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
     last_view: View,
     outbox: mpsc::Sender<Outgoing>,
+    /// 지금까지 큐에 넣은 메시지의 수.
+    sent: usize,
+    /// 명령의 결과가 아닌 것 가운데 아직 큐에 있을 수 있는 것이 몇 번째 메시지였는가. 앞의 것부터다.
+    unread: VecDeque<usize>,
     dropped: Option<oneshot::Sender<ErrorMessage>>,
+}
+
+impl Player {
+    /// 큐에 넣는다. 너무 밀렸으면 거짓이다.
+    fn send(&mut self, message: Outgoing) -> bool {
+        let is_result = matches!(message, Outgoing::CommandResult { .. });
+        match self.outbox.try_send(message) {
+            Ok(()) => self.sent += 1,
+            Err(mpsc::error::TrySendError::Full(_)) => return false,
+            // 세션이 끝나 큐를 받는 쪽이 없다. 곧 올 `Leave`가 자리를 비운다.
+            Err(mpsc::error::TrySendError::Closed(_)) => return true,
+        }
+        if !is_result {
+            self.unread.push_back(self.sent);
+        }
+        // 큐는 넣은 차례로 나간다. 남은 수를 알면 몇 번째까지 나갔는지 안다.
+        let waiting = self.outbox.max_capacity() - self.outbox.capacity();
+        let read = self.sent.saturating_sub(waiting);
+        while self.unread.front().is_some_and(|&nth| nth <= read) {
+            self.unread.pop_front();
+        }
+        self.unread.len() <= MOST_UNREAD
+    }
 }
 
 /// 상대가 앉은 자리 하나.
@@ -599,29 +633,26 @@ impl Room {
 
     // ---- 참가자에게 보내기 ----
 
-    /// 진영 칸 `index`의 참가자에게 보낸다. 기다리지 않는다: 큐가 가득 찼으면 그
-    /// 참가자를 끊고, 왜 끊었는지는 큐 밖의 통로로 알린다(protocol.md §7).
+    /// 진영 칸 `index`의 참가자에게 보낸다. 기다리지 않는다: 읽지 못하고 밀린 참가자는 끊고, 왜 끊었는지는 큐 밖의
+    /// 통로로 알린다(protocol.md §7).
     fn send(&mut self, index: usize, message: Outgoing) {
         let Some(player) = &mut self.players[index] else {
             return;
         };
-        match player.outbox.try_send(message) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                tracing::warn!(name = %player.name, faction = player.faction.get(), "dropping slow client");
-                if let Some(dropped) = player.dropped.take() {
-                    // 세션이 이미 끝났으면 받을 쪽이 없다. 알릴 곳이 없을 뿐이다.
-                    let _ = dropped.send(ErrorMessage {
-                        code: ErrorCode::SlowConsumer,
-                        message: "the send queue is full".into(),
-                        fatal: true,
-                    });
-                }
-                self.drop_player(index);
-            }
-            // 세션이 끝나 큐를 받는 쪽이 없다. 곧 올 `Leave`가 자리를 비운다.
-            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        if player.send(message) {
+            return;
         }
+        let (unread, faction) = (player.unread.len(), player.faction.get());
+        tracing::warn!(name = %player.name, faction, unread, "dropping slow client");
+        if let Some(dropped) = player.dropped.take() {
+            // 세션이 이미 끝났으면 받을 쪽이 없다. 알릴 곳이 없을 뿐이다.
+            let _ = dropped.send(ErrorMessage {
+                code: ErrorCode::SlowConsumer,
+                message: "the send queue is full".into(),
+                fatal: true,
+            });
+        }
+        self.drop_player(index);
     }
 
     fn send_to_client(&mut self, client: ClientId, message: Outgoing) {
@@ -855,6 +886,8 @@ impl Room {
             token: token.clone(),
             last_view: view.clone(),
             outbox,
+            sent: 0,
+            unread: VecDeque::new(),
             dropped: Some(dropped),
         });
         self.welcome(index, token, view);
