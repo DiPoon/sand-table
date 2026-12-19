@@ -16,6 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sim::World;
 
@@ -34,11 +35,30 @@ pub use geometry::validate_geometry;
 /// 부동소수점 키로 찾는데, (2^24)²이 2^53보다 작아야 정확하다.
 pub const MAX_PROVINCES: usize = 1 << 24;
 
+/// 사람이 없는 나라를 상대가 맡을 때의 방침(docs/opponents.md). 시나리오가 나라마다 하나씩 정한다.
+///
+/// 판의 규칙이 아니라 [`World`]에 넣지 않는다. 그래서 방침을 고쳐도 데이터의 해시가 그대로이고, 하던 판을
+/// 이어 갈 수 있다.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Policy {
+    /// 국경을 지키고, 빼앗긴 제 땅을 되찾는 데만 나선다.
+    Defend,
+    /// 국경을 지키면서 한 번에 한 나라를 골라 친다. 시나리오에 적지 않은 나라도 이렇다.
+    #[default]
+    Attack,
+}
+
 /// `dir`의 `rules.yaml`, `units.yaml`, `commanders.yaml`과 시나리오 `scenario`, 그 시나리오의
 /// 맵을 읽는다.
 ///
 /// `dir`은 보통 레포의 `data/`이고, 시나리오는 `dir/scenarios/<scenario>.yaml`이다.
 pub fn load(dir: &Path, scenario: &str) -> Result<World, LoadError> {
+    load_with_policies(dir, scenario).map(|(world, _)| world)
+}
+
+/// [`load`]에 나라마다의 방침을 더한 것. 방침은 나라의 번호 순이다.
+pub fn load_with_policies(dir: &Path, scenario: &str) -> Result<(World, Vec<Policy>), LoadError> {
     let (mut world, rule_keys) = rules::read(dir)?;
     let commander_keys = rules::read_commanders(dir, &mut world)?;
     world.scenario = scenario.to_string();
@@ -48,14 +68,14 @@ pub fn load(dir: &Path, scenario: &str) -> Result<World, LoadError> {
         read_yaml(&dir.join("maps").join(format!("{}.yaml", scenario_file.map)))?;
 
     let map_keys = map::build(&mut world, &rule_keys, map_file)?;
-    scenario::build(
+    let policies = scenario::build(
         &mut world,
         &rule_keys,
         &commander_keys,
         &map_keys,
         scenario_file,
     )?;
-    Ok(world)
+    Ok((world, policies))
 }
 
 /// `rules.yaml`과 `units.yaml`만 읽는다: 규칙, 지형, 유닛 타입만 있고 맵이 없는 세계.

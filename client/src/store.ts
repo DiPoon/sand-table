@@ -1,6 +1,8 @@
 // Static data and the current view of one player. It follows the server by
 // applying Snapshot and Delta messages exactly like View::apply on the server
-// (crates/view/src/delta.rs). It does not know about the DOM.
+// (crates/view/src/delta.rs). What the player planned comes from the staff with
+// every view (StaffPlan, docs/operations.md) and is laid over it. It does not
+// know about the DOM.
 //
 // Ticks, costs and progress fit in a number. Order IDs and area hashes use
 // all 64 bits and stay bigint throughout the client.
@@ -13,21 +15,22 @@ import type {
   Delta,
   DivisionView,
   FactionView,
-  Halt,
   MatchStatus,
-  MissionKind,
   ProvinceView,
   RailView,
   Shortage,
   Snapshot,
   StaticData,
-  TaskKind,
-  Wait,
   Welcome,
   WorkKind,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, type MatchPhase, RemoveReason } from "./gen/sandtable/v1/sandtable_pb";
+import {
+  type ArmyPlan, type DivisionPlan, Ending, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
+  type TaskKind, Wait,
+} from "./gen/sandtable/v1/staff_pb";
+import { Designator, missionFrom } from "./area";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -62,9 +65,9 @@ export interface Province {
   terrain: number;
   x: number;
   y: number;
-  vp: number; // victory points
   coast: boolean; // land touching the sea or the edge of the map
   polygon: number[]; // indices into geometry.vertices, without a repeated closing vertex
+  startController: number; // faction ID in the scenario, whatever happened since; 0 = none
 }
 
 export const RIVER_NONE = 0;
@@ -100,7 +103,8 @@ export interface Faction {
   id: number; // index + 1; 0 means none
   key: string;
   name: string;
-  capital: number; // province ID, -1 = none
+  /** What the scenario gives it, whatever happened since. */
+  start: { provinces: number; factoryLevels: number; divisions: number };
 }
 
 /** Sits at the head of an army. Ratios are permille. */
@@ -110,9 +114,6 @@ export interface Commander {
   name: string;
   attackBonus: number;
   defenseBonus: number;
-  planningMaxBonus: number;
-  planningGainBonus: number;
-  modeShift: number;
 }
 
 /**
@@ -125,7 +126,11 @@ export function edgeKey(a: number, b: number, n: number): number {
 
 export class StaticInfo {
   readonly maxQueued: number; // additional orders after the current task
-  readonly timeLimit: number; // the match ends with this tick, 0 = no limit
+  readonly timeLimit: number; // of the scenario, 0 = none; see Store.timeLimit for that of the match
+  /** What a division needs to set out to attack, by the stance of its corps from cautious on, in permille of the maximum. */
+  readonly thresholds: { minOrg: number; minStrength: number }[];
+  /** Permille of the factory levels it started with; a faction left with less surrenders. 0 = no such rule. */
+  readonly surrenderBelow: number;
   readonly dataHash: string;
   readonly terrains: Terrain[];
   readonly unitTypes: UnitType[];
@@ -139,11 +144,12 @@ export class StaticInfo {
   /** Neighbours of each province, in ID order. */
   readonly neighbours: number[][];
   private readonly edgeIndex = new Map<number, Edge>();
-  private readonly capitals: (Faction | undefined)[] = []; // by province
 
   constructor(s: StaticData) {
     this.maxQueued = s.maxQueued;
     this.timeLimit = Number(s.timeLimit);
+    this.thresholds = (s.operations?.thresholds ?? []).map((t) => ({ minOrg: Number(t.minOrg), minStrength: Number(t.minStrength) }));
+    this.surrenderBelow = s.surrenderBelow;
     this.dataHash = Array.from(s.dataHash, (b) => b.toString(16).padStart(2, "0")).join("");
     this.terrains = s.terrains.map((t) => ({
       key: t.key,
@@ -174,9 +180,9 @@ export class StaticInfo {
       terrain: p.terrain,
       x: p.x,
       y: p.y,
-      vp: p.vp,
       coast: p.coast,
       polygon: [...p.polygon],
+      startController: p.startController,
     }));
     if (s.geometry) {
       this.geometry = {
@@ -185,8 +191,12 @@ export class StaticInfo {
       };
     }
     this.edges = s.edges.map((e) => ({ a: e.a, b: e.b, distance: Number(e.distance), river: e.river }));
-    // The wire carries the capital as province ID + 1, so that a missing field means none.
-    this.factions = s.factions.map((f, i) => ({ id: i + 1, key: f.key, name: f.name, capital: f.capital - 1 }));
+    this.factions = s.factions.map((f, i) => ({
+      id: i + 1,
+      key: f.key,
+      name: f.name,
+      start: { provinces: f.startProvinces, factoryLevels: f.startFactoryLevels, divisions: f.startDivisions },
+    }));
     this.economy = {
       factoryOutput: (s.economy?.factoryOutput ?? []).map(products),
       hubStorage: (s.economy?.hubStorage ?? []).map(products),
@@ -205,9 +215,6 @@ export class StaticInfo {
       name: c.name,
       attackBonus: Number(c.attackBonus),
       defenseBonus: Number(c.defenseBonus),
-      planningMaxBonus: Number(c.planningMaxBonus),
-      planningGainBonus: Number(c.planningGainBonus),
-      modeShift: Number(c.modeShift),
     }));
     this.neighbours = this.provinces.map(() => []);
     for (const e of this.edges) {
@@ -216,19 +223,11 @@ export class StaticInfo {
       this.neighbours[e.b]?.push(e.a);
     }
     for (const list of this.neighbours) list.sort((a, b) => a - b);
-    for (const f of this.factions) {
-      if (f.capital >= 0) this.capitals[f.capital] = f;
-    }
   }
 
   /** The edge between two adjacent provinces, either way round. */
   edge(a: number, b: number): Edge | undefined {
     return this.edgeIndex.get(edgeKey(a, b, this.provinces.length));
-  }
-
-  /** The faction whose capital this province is, if any. Called for every province on every frame. */
-  capitalOf(province: number): Faction | undefined {
-    return this.capitals[province];
   }
 
   /** Distance in km between two adjacent provinces, or undefined if they are not adjacent. */
@@ -310,6 +309,79 @@ export interface Claimant {
   id: number;
 }
 
+/** The production list as the player set it (docs/economy.md section 12). */
+export interface ProductionList {
+  /** From the top: what is left over goes down them. Each kind once. */
+  lines: { kind: ProductionKind; on: boolean }[];
+  stock: number; // permille of what the hubs can hold
+  raiseType: number; // unit type of the line RAISE
+  perCorps: number; // divisions the line RAISE gives each corps, 0 = no end
+  works: number; // the most works of each line at once; not for the player to set
+}
+
+/** How a line of the list is getting on. */
+export interface Standing {
+  kind: ProductionKind;
+  progress: ProductionProgress;
+  unreached: boolean; // below a line without end
+  done: number; // of the goal; see ProductionStanding in staff.proto
+  goal: number;
+  givenUp: number; // what the player cancelled there
+  starved: number; // works that got nothing for a day
+  withdrawn: number; // hubs it took a division back from
+  ahead: boolean; // served before the lines above, which wait for these railways
+  apart: number; // hubs that no own land joins to the rest
+}
+
+export interface Production {
+  list: ProductionList;
+  standings: Standing[];
+  /** Works the list ordered, by ID. The others are the player's own. */
+  works: Map<number, ProductionKind>;
+  /** Works that wait until the hubs are full enough. */
+  held: Set<number>;
+}
+
+/** The lines as they stand at first, from the top. */
+export const LINES: readonly ProductionKind[] = [
+  ProductionKind.FIGHTING, ProductionKind.RESTING, ProductionKind.MANUAL, ProductionKind.FRONT,
+  ProductionKind.CONNECT, ProductionKind.RAILS, ProductionKind.STOCK, ProductionKind.FACTORIES, ProductionKind.RAISE,
+];
+
+/** Whether a line can be switched off. Recovery goes on anyhow, and the player's own works are cancelled one by one. */
+export const switchable = (kind: ProductionKind) => kind >= ProductionKind.FRONT;
+
+function productionFrom(p: ProductionPlan | undefined): Production {
+  const lines = p?.list?.lines ?? LINES.map((kind) => ({ kind, on: !switchable(kind) }));
+  return {
+    list: {
+      lines: lines.map(({ kind, on }) => ({ kind, on })),
+      stock: p?.list?.stock ?? 500,
+      raiseType: p?.list?.raiseType ?? 0,
+      perCorps: p?.list?.perCorps ?? 0,
+      works: p?.list?.works ?? 12,
+    },
+    standings: lines.map(({ kind }, i) => {
+      const s = p?.standings[i];
+      const amount = (n: bigint | undefined) => (kind === ProductionKind.STOCK ? products(n ?? 0n) : Number(n ?? 0n));
+      return {
+        kind,
+        progress: s?.progress ?? ProductionProgress.UNSPECIFIED,
+        unreached: s?.unreached ?? false,
+        done: amount(s?.done),
+        goal: amount(s?.goal),
+        givenUp: s?.givenUp ?? 0,
+        starved: s?.starved ?? 0,
+        withdrawn: s?.withdrawn ?? 0,
+        ahead: s?.ahead ?? false,
+        apart: s?.apart ?? 0,
+      };
+    }),
+    works: new Map(p?.works.map((w) => [w.id, w.line])),
+    held: new Set(p?.held),
+  };
+}
+
 /** What a faction made and spent in the last tick, in products. */
 export interface Books {
   potential: number; // with every factory running and next to its hub
@@ -331,25 +403,28 @@ export interface Division {
   retreating: boolean;
   // Own divisions only; empty or zero for others.
   own: boolean;
-  path: number[]; // remaining provinces, path[0] is the next one
+  path: number[]; // where the staff has it walk, path[0] is the next one; the server may not know all of it yet
   waypoints: number[]; // where a direct order takes it next, in turn
-  progress: number;
+  progress: number; // towards path[0]
   supply: number; // permille; the best efficiency a hub supplies it with, 0 = none reaches it
   shortage: Shortage; // why it did not get all the products it needed
   received: number; // products in the last tick
   army: number; // army ID, 0 = none
-  post: number; // province the server gave it to hold or reach, -1 = none
-  planning: number; // planning bonus in percent
+  post: number; // province its corps gave it to hold or reach, -1 = none
   halt: Halt; // why it has not set out on its path
   enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
+  /** What the server reported of its walk. The plan is laid over it again whenever the plan changes. */
+  walk: { path: number[]; progress: number; halt: Halt };
 }
 
-/** The server tracks these missions, including the ones still waiting their turn. */
+/** The staff tracks these missions, including the ones still waiting their turn. */
 export interface Mission {
   kind: MissionKind;
   targets: number[];
   territory: number[]; // friendly territory covered by a sweep
   borders: { friendly: number; hostile: number }[];
+  nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land, or everyone's
+  everyone: boolean; // a front along every hostile border of the own land that was clicked
 }
 
 export interface Sector {
@@ -361,20 +436,27 @@ export interface Army {
   id: number;
   name: string;
   commander: number; // commander ID, 0 = none
-  readyTick: number;
+  stance: Stance; // of a corps
   queue: Mission[]; // current mission first
   orderIds: bigint[]; // one stable ID per mission, in queue order
   lastOrderId: bigint; // also includes missions that have ended or been removed
   running: boolean;
   wait: Wait;
-  field: boolean;
-  dissolved: boolean;
+  field: boolean; // the staff's own: the server knows corps only
+  dissolved: boolean; // about to be disbanded
   parent: number; // field army, 0 = independent
-  destination?: number; // direct movement, separate from the mission queue
+  destination?: number; // direct movement; the mission queue is stopped as long
   waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
   sweepLost: boolean;
+  /** It goes to its destination, and on with the mission queue, or its field army's, once all are there. */
+  resumes: boolean;
+  /** All are at the destination it had, and nothing was ordered since. */
+  gathered: boolean;
+  /** The order that ended on its own last, and why; 0n and unspecified when none. */
+  endedOrder: bigint;
+  ending: Ending;
 }
 
 /** The player's input. Front and destroy have one seed, occupation a set of cells. */
@@ -388,6 +470,15 @@ export interface Player {
   name: string;
 }
 
+export interface Defeat {
+  factionId: number;
+  cause: DefeatCause;
+  /** The faction that took over the land it had left; 0 = no one did. */
+  heir: number;
+  /** How many provinces that was. */
+  left: number;
+}
+
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
@@ -395,10 +486,15 @@ export interface Status {
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
+  /** In the lobby: opponents take the factions nobody holds at the start. */
+  fillWithOpponents: boolean;
+  /** Factions an opponent leads, once the match has started. Never in `players`. */
+  opponents: number[];
   /** Factions out of the match. */
-  defeats: { factionId: number; cause: DefeatCause }[];
+  defeats: Defeat[];
   /** Only once the match has ended. */
   result?: MatchResult;
+  timeLimit: number; // the match ends with this tick, 0 = no limit
 }
 
 export interface MatchResult {
@@ -406,7 +502,8 @@ export interface MatchResult {
   factions: { factionId: number; gathered: number; lost: number }[]; // products per tick; divisions
 }
 
-export type Change = "welcome" | "snapshot" | "delta" | "status";
+/** "plan" is a change of the plan alone, after an order of the player. */
+export type Change = "welcome" | "snapshot" | "delta" | "status" | "plan";
 
 function provinceFrom(p: ProvinceView): ProvinceState {
   return {
@@ -436,6 +533,7 @@ function railFrom(r: RailView): Rail {
 // A record is always complete: proto3 leaves zero values off the wire, so a
 // missing field means zero, never "unchanged".
 function divisionFrom(d: DivisionView): Division {
+  const walk = { path: [...d.path], progress: Number(d.progress), halt: d.halt };
   return {
     id: d.id,
     faction: d.faction,
@@ -446,18 +544,33 @@ function divisionFrom(d: DivisionView): Division {
     org: d.org,
     retreating: d.retreating,
     own: d.own,
-    path: [...d.path],
-    waypoints: [...d.waypoints],
-    progress: Number(d.progress),
+    ...walk,
+    waypoints: [],
     supply: d.supply,
     shortage: d.shortage,
     received: products(d.received),
     army: d.army,
-    post: d.hasPost ? d.post : -1,
-    planning: d.planning,
-    halt: d.halt,
+    post: -1,
     enteredFrom: d.enteredFrom ?? -1,
+    walk,
   };
+}
+
+/** Lays the plan for a division over what the server reported. */
+function follow(d: Division, plan: DivisionPlan | undefined) {
+  const { walk } = d;
+  if (!plan) {
+    Object.assign(d, walk, { waypoints: [], post: -1 });
+    return;
+  }
+  // The server picks the way of a retreat. The staff hears of it like everybody else.
+  d.path = [...(d.retreating ? walk.path : plan.path)];
+  d.waypoints = [...plan.waypoints];
+  d.post = plan.post ?? -1;
+  // Until the server has the new way, what it reported is about the old one.
+  const same = d.path[0] === walk.path[0];
+  d.progress = same ? walk.progress : 0;
+  d.halt = plan.resting ? Halt.ORGANIZATION : same ? walk.halt : Halt.UNSPECIFIED;
 }
 
 function booksFrom(f: FactionView | undefined): Books {
@@ -487,28 +600,60 @@ function workFrom(w: WorkMessage): Work {
   };
 }
 
-function armyFrom(a: ArmyView): Army {
+/** A corps as the server knows it. */
+interface Corps {
+  id: number;
+  name: string;
+  commander: number;
+}
+
+const corpsFrom = ({ id, name, commander }: ArmyView): Corps => ({ id, name, commander });
+
+/** A corps the staff has not seen yet, or without a staff. */
+const unplanned = ({ id, name, commander }: Corps): Army => ({
+  id,
+  name,
+  commander,
+  stance: Stance.BALANCED,
+  field: false,
+  dissolved: false,
+  parent: 0,
+  waypoints: [],
+  pins: [],
+  sectors: [],
+  sweepLost: false,
+  resumes: false,
+  gathered: false,
+  endedOrder: 0n,
+  ending: Ending.UNSPECIFIED,
+  orderIds: [],
+  lastOrderId: 0n,
+  queue: [],
+  running: false,
+  wait: Wait.UNSPECIFIED,
+});
+
+function armyFrom(a: ArmyPlan, commander: number): Army {
   return {
     id: a.id,
     name: a.name,
-    commander: a.commander,
-    readyTick: Number(a.readyTick),
+    commander,
+    stance: a.stance,
     field: a.field,
-    dissolved: a.dissolved,
+    dissolved: false,
     parent: a.parent,
     destination: a.destination,
     waypoints: [...a.waypoints],
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
     sweepLost: a.sweepLost,
+    resumes: a.resumes,
+    gathered: a.gathered,
+    endedOrder: a.endedOrder,
+    ending: a.ending,
     orderIds: [...a.orderIds],
     lastOrderId: a.lastOrderId,
-    queue: a.queue.map((m) => ({
-      kind: m.kind,
-      targets: [...m.targets],
-      territory: [...m.territory],
-      borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
-    })),
+    queue: a.queue.map(missionFrom),
     running: a.running,
     wait: a.wait,
   };
@@ -521,8 +666,11 @@ export function statusFrom(s: MatchStatus): Status {
     speed: s.speed,
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
+    timeLimit: Number(s.timeLimit),
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
-    defeats: s.defeats.map(({ factionId, cause }) => ({ factionId, cause })),
+    fillWithOpponents: s.fillWithOpponents,
+    opponents: [...s.opponents],
+    defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,
       factions: s.result.factions.map((f) => ({ factionId: f.factionId, gathered: products(f.gathered), lost: f.lost })),
@@ -556,9 +704,14 @@ export class Store {
   provinces: ProvinceState[] = [];
   /** Ascending ID. */
   divisions: Division[] = [];
-  /** The player's own armies, ascending ID. */
+  /** The player's corps and then the field armies, ascending ID. */
   armies: Army[] = [];
-  /** Outstanding inputs are for the preview only. The armies above always match the server view. */
+  /** The corps as the server knows them. */
+  private corpsViews: Corps[] = [];
+  private plan: StaffPlan | undefined;
+  /** Says what an order would take on. */
+  readonly designator = new Designator();
+  /** Outstanding inputs are for the preview only. The armies above are always the staff's last plan. */
   readonly plans = new Plans(this);
   /** Construction and new divisions, with the orders outstanding. */
   readonly building = new Works(this);
@@ -571,6 +724,8 @@ export class Store {
   books: Books = booksFrom(undefined);
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
+  /** What the products left over go to, and what that has ordered. */
+  production: Production = productionFrom(undefined);
   /** The order the player gave the claimants; empty = automatic. */
   order: Claimant[] = [];
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -597,6 +752,11 @@ export class Store {
     return this.static !== null && this.tick >= 0;
   }
 
+  /** The match ends with this tick, 0 = no limit. The host picks it in the lobby. */
+  get timeLimit(): number {
+    return this.status?.timeLimit ?? 0;
+  }
+
   get isHost(): boolean {
     return this.status !== null && this.factionId !== 0 && this.status.hostFaction === this.factionId;
   }
@@ -605,7 +765,10 @@ export class Store {
     if (!w.static) throw new Error("Welcome without static data");
     // Keep the object when the data is the same so that derived geometry survives a reconnect.
     const next = new StaticInfo(w.static);
-    if (!this.static || this.static.dataHash !== next.dataHash) this.static = next;
+    if (!this.static || this.static.dataHash !== next.dataHash) {
+      this.static = next;
+      this.designator.setMap(w.static);
+    }
     this.factionId = w.factionId;
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
@@ -615,12 +778,33 @@ export class Store {
     this.emit("welcome");
   }
 
-  snapshot(s: Snapshot) {
+  /** The staff changed its plan between two views. */
+  planned(plan: StaffPlan) {
+    this.plan = plan;
+    this.layPlan();
+    this.emit("plan");
+  }
+
+  private layPlan() {
+    const plans = new Map(this.plan?.armies.map((a) => [a.id, a]));
+    this.armies = this.corpsViews.map((c) => {
+      const plan = plans.get(c.id);
+      return plan ? armyFrom(plan, c.commander) : unplanned(c);
+    });
+    for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, 0));
+    const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
+    for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
+    this.production = productionFrom(this.plan?.production);
+  }
+
+  snapshot(s: Snapshot, plan?: StaffPlan) {
     const provinces: ProvinceState[] = new Array(s.provinces.length);
     for (const p of s.provinces) provinces[p.id] = provinceFrom(p);
     this.provinces = provinces;
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
-    this.armies = s.armies.map(armyFrom).sort((a, b) => a.id - b.id);
+    this.corpsViews = s.armies.map(corpsFrom).sort((a, b) => a.id - b.id);
+    this.plan = plan;
+    this.layPlan();
     this.rails = s.rails.map(railFrom);
     this.takeFaction(s.faction);
     this.scores = s.scores.map(products);
@@ -636,7 +820,7 @@ export class Store {
    * Applies a delta. Returns false without changing anything when the delta
    * does not follow the current tick; the caller must then reconnect.
    */
-  delta(d: Delta): boolean {
+  delta(d: Delta, plan?: StaffPlan): boolean {
     const tick = Number(d.tick);
     if (this.tick < 0 || tick !== this.tick + 1) return false;
     this.tick = tick;
@@ -663,14 +847,12 @@ export class Store {
       else this.divisions.splice(~i, 0, nd);
     }
     for (const x of d.armies) {
-      const na = armyFrom(x);
-      const i = this.armies.findIndex((a) => a.id === na.id);
-      if (i >= 0) this.armies[i] = na;
-      else {
-        this.armies.push(na);
-        this.armies.sort((a, b) => a.id - b.id);
-      }
+      const i = this.corpsViews.findIndex((a) => a.id >= x.id);
+      const at = i < 0 ? this.corpsViews.length : i;
+      this.corpsViews.splice(at, this.corpsViews[at]?.id === x.id ? 1 : 0, corpsFrom(x));
     }
+    this.plan = plan;
+    this.layPlan();
     // Present only when it changed; a missing message means "unchanged", not zero.
     if (d.faction) this.takeFaction(d.faction);
     if (d.scores.length) this.scores = d.scores.map(products);
@@ -682,6 +864,11 @@ export class Store {
   setStatus(s: MatchStatus) {
     this.status = statusFrom(s);
     this.emit("status");
+  }
+
+  /** The mission of an order given now, null where it cannot be given, undefined when that is not known ({@link Designator}). */
+  designate(task: Task): Mission | null | undefined {
+    return this.designator.designate(this.provinces, this.factionId, task);
   }
 
   division(id: number): Division | undefined {
@@ -706,17 +893,6 @@ export class Store {
   /** Own divisions of an army that are still alive. */
   armyDivisions(id: number): Division[] {
     return this.divisions.filter((d) => d.own && d.army === id);
-  }
-
-  /**
-   * Whether a province is a contact province of a faction: the faction holds
-   * it, and a passable neighbour is not the faction's (docs/operations-plan.md
-   * section 5.1). Control is public, so this needs nothing hidden.
-   */
-  isContact(faction: number, province: number): boolean {
-    const st = this.static;
-    if (!st || this.provinces[province]?.controller !== faction) return false;
-    return st.neighbours[province].some((n) => st.passable(n) && this.provinces[n]?.controller !== faction);
   }
 
   /**
@@ -781,23 +957,5 @@ export class Store {
   attacks(d: Division): boolean {
     const p = this.provinces[d.province];
     return !!p && !d.retreating && p.controller !== d.faction;
-  }
-
-  /**
-   * Where a division fighting in enemy land pulls out to, as the server picks
-   * it for a paused operation: on along its way out if it is walking already,
-   * else the province it came from, else the cheapest one its faction holds
-   * next to it with no enemy in it.
-   */
-  wayOut(d: Division): number | undefined {
-    const st = this.static;
-    const ours = (p: number) => this.provinces[p]?.controller === d.faction;
-    if (!st || !this.attacks(d)) return undefined;
-    if (d.progress > 0 && d.path.length > 0 && ours(d.path[0])) return d.path[0];
-    if (d.enteredFrom >= 0 && ours(d.enteredFrom)) return d.enteredFrom;
-    const cost = (p: number) => st.edgeCost(d.province, p) ?? Infinity;
-    return st.neighbours[d.province]
-      .filter((p) => ours(p) && this.divisionsIn(p).every((e) => e.faction === d.faction || e.retreating))
-      .sort((p, q) => cost(p) - cost(q) || p - q)[0];
   }
 }

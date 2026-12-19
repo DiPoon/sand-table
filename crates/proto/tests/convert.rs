@@ -14,11 +14,12 @@ use proto::convert::{
     delta_from_message, delta_message, order_from_message, order_message, snapshot_message,
     static_data, view_from_message,
 };
-use proto::pb;
+use proto::{pb, staff as wire};
 use sim::{
-    ArmyId, Build, Claimant, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Mission,
-    Order, ProvinceId, Shortage, Task, UnitTypeId, Wait, Work, WorkId,
+    ArmyId, Build, Claimant, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Order,
+    ProvinceId, Shortage, UnitTypeId, Work, WorkId,
 };
+use staff::{Refusal, Stance, Task};
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
     ProvinceView, RailView, RemoveReason, Removed, View,
@@ -36,7 +37,6 @@ fn division(id: u32, own: bool) -> DivisionView {
         retreating: true,
         own: own.then(|| OwnDetails {
             path: vec![ProvinceId(7), ProvinceId(8)],
-            waypoints: vec![ProvinceId(10), ProvinceId(0)],
             progress: 9,
             supply: 10,
             shortage: Some(if id.is_multiple_of(2) {
@@ -46,8 +46,6 @@ fn division(id: u32, own: bool) -> DivisionView {
             }),
             received: 23,
             army: Some(ArmyId(20)),
-            post: Some(ProvinceId(21)),
-            planning: 22,
             halt: Some(if id.is_multiple_of(2) {
                 Halt::Opposed
             } else {
@@ -58,36 +56,11 @@ fn division(id: u32, own: bool) -> DivisionView {
     }
 }
 
-fn army(id: u32, wait: Option<Wait>) -> ArmyView {
-    let p = ProvinceId;
+fn army(id: u32) -> ArmyView {
     ArmyView {
         id: ArmyId(id),
         name: format!("Army {id}"),
-        commander: CommanderId::new(23),
-        ready_tick: 24,
-        field: id % 2 == 1,
-        dissolved: id == 34,
-        parent: (id == 32).then_some(ArmyId(33)),
-        destination: (id == 32).then_some(p(0)),
-        waypoints: vec![p(14), p(0)],
-        pins: vec![(p(21), ArmyId(22))],
-        sectors: vec![(p(0), ArmyId(24)), (p(21), ArmyId(25))],
-        sweep_lost: id == 33,
-        last_order_id: u64::MAX,
-        order_ids: vec![2, 3, 5, 7, 11, u64::MAX],
-        queue: vec![
-            Mission::Front(vec![(p(25), p(26)), (p(25), p(27))]),
-            Mission::Mainland(vec![p(2), p(15)]),
-            Mission::Pocket(vec![p(5)]),
-            Mission::Breached,
-            Mission::Sweep {
-                territory: vec![p(0), p(8)],
-                targets: vec![p(9)],
-            },
-            Mission::Occupy(vec![p(30), p(31)]),
-        ],
-        running: id % 2 == 1,
-        wait,
+        commander: CommanderId::new(23).filter(|_| id.is_multiple_of(2)),
     }
 }
 
@@ -192,7 +165,7 @@ fn a_view_survives_the_wire() {
         tick: 11,
         provinces: vec![province(1), province(0), province(2)],
         divisions: vec![division(12, true), division(13, false)],
-        armies: vec![army(32, None), army(33, Some(Wait::NoPath))],
+        armies: vec![army(32), army(33)],
         rails: rails(),
         faction: books(35),
         scores: vec![41, 42],
@@ -200,26 +173,8 @@ fn a_view_survives_the_wire() {
     let bytes = snapshot_message(&view).encode_to_vec();
     let snapshot = pb::Snapshot::decode(&bytes[..]).unwrap();
     assert_eq!(view_from_message(&snapshot).unwrap(), view);
-    assert_eq!(snapshot.armies[0].destination, Some(0));
-    assert_eq!(snapshot.armies[1].destination, None);
-    for bad in [
-        0,
-        i32::from(pb::MissionKind::Occupy),
-        i32::from(pb::MissionKind::Breached),
-        99,
-    ] {
-        let mut broken = snapshot.clone();
-        broken.armies[1].queue[0].kind = bad;
-        assert!(view_from_message(&broken).is_err());
-    }
-    let mut broken = snapshot.clone();
-    broken.armies[1].order_ids.pop();
-    assert!(view_from_message(&broken).is_err());
-    let mut broken = snapshot.clone();
-    broken.armies[0].sectors[0].corps = 0;
-    assert!(view_from_message(&broken).is_err());
     let mut broken = snapshot;
-    broken.armies[1].wait = 99;
+    broken.armies[0].commander = 70_000;
     assert!(view_from_message(&broken).is_err());
 }
 
@@ -242,7 +197,7 @@ fn a_delta_survives_the_wire() {
                 reason: RemoveReason::OutOfSight,
             },
         ],
-        armies: vec![army(34, Some(Wait::NoDivisions))],
+        armies: vec![army(34)],
         rails: rails(),
         faction: Some(books(36)),
         scores: Some(vec![43, 44]),
@@ -279,27 +234,35 @@ fn a_foreign_division_carries_no_private_fields() {
     });
     let d = &message.divisions[0];
     assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
-    assert!(d.army == 0 && !d.has_post && d.post == 0 && d.planning == 0);
-    assert!(d.halt == 0 && d.entered_from.is_none() && d.shortage == 0 && d.received == 0);
+    assert!(
+        d.army == 0
+            && d.halt == 0
+            && d.entered_from.is_none()
+            && d.shortage == 0
+            && d.received == 0
+    );
 }
 
 #[test]
-fn a_move_order_comes_off_the_wire() {
-    let command = pb::Command {
-        client_seq: 1,
-        cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
-            division_id: 2,
-            destination: 3,
-            append: false,
-        })),
-    };
-    assert_eq!(
-        order_from_message(&command),
-        Some(Order::Move {
-            division: DivisionId(2),
-            destination: ProvinceId(3)
-        })
-    );
+fn a_march_comes_off_the_wire() {
+    for afresh in [false, true] {
+        let command = pb::Command {
+            client_seq: 1,
+            cmd: Some(pb::command::Cmd::MarchDivision(pb::MarchDivision {
+                division_id: 2,
+                path: vec![3, 0],
+                afresh,
+            })),
+        };
+        assert_eq!(
+            order_from_message(&command),
+            Some(Order::March {
+                division: DivisionId(2),
+                path: vec![ProvinceId(3), ProvinceId(0)],
+                afresh,
+            })
+        );
+    }
     let empty = pb::Command {
         client_seq: 1,
         cmd: None,
@@ -307,11 +270,24 @@ fn a_move_order_comes_off_the_wire() {
     assert_eq!(order_from_message(&empty), None);
 }
 
-/// 작업 종류와 대기열의 명령을 실제 protobuf 바이트까지 왕복시킨다.
+/// 화면이 참모에게 주는 명령을 실제 protobuf 바이트까지 왕복시킨다.
 #[test]
-fn operation_orders_survive_the_wire() {
+fn the_orders_of_the_plan_survive_the_wire() {
+    use staff::Order;
     let p = ProvinceId;
+    let army = ArmyId(9);
     let orders = [
+        Order::Move {
+            division: DivisionId(16),
+            destination: p(0),
+        },
+        Order::MoveNext {
+            division: DivisionId(17),
+            destination: p(18),
+        },
+        Order::Recall {
+            division: DivisionId(18),
+        },
         Order::Queue {
             order_id: 1,
             army: ArmyId(1),
@@ -320,11 +296,7 @@ fn operation_orders_survive_the_wire() {
         Order::Queue {
             order_id: 2,
             army: ArmyId(4),
-            task: Task::Destroy {
-                point: p(5),
-                kind: sim::DestroyKind::Pocket,
-                area_hash: 0,
-            },
+            task: Task::Destroy(p(5)),
         },
         Order::Queue {
             order_id: 3,
@@ -332,45 +304,112 @@ fn operation_orders_survive_the_wire() {
             task: Task::Occupy(vec![p(7), p(8)]),
         },
         Order::Replace {
-            army: ArmyId(9),
-            order_id: 1,
+            army,
+            order_id: u64::MAX,
             task: Task::Occupy(vec![]),
         },
-        Order::Replace {
-            army: ArmyId(9),
-            order_id: u64::MAX,
-            task: Task::Destroy {
-                point: p(0),
-                kind: sim::DestroyKind::Sweep,
-                area_hash: u64::MAX,
-            },
-        },
+        Order::Start { army },
+        Order::Stop { army },
+        Order::Cancel { army },
         Order::MoveArmy {
-            army: ArmyId(9),
+            army,
             destination: p(0),
         },
-        Order::Stop { army: ArmyId(10) },
-        Order::CreateField { army: ArmyId(10) },
-        Order::DisbandField { army: ArmyId(32) },
+        Order::MoveArmyNext {
+            army,
+            destination: p(20),
+        },
+        Order::CreateField { army },
+        Order::DisbandField { army },
         Order::AttachCorps {
-            army: ArmyId(10),
+            army,
             field: Some(ArmyId(32)),
         },
-        Order::AttachCorps {
-            army: ArmyId(10),
-            field: None,
-        },
+        Order::AttachCorps { army, field: None },
         Order::AssignSector {
-            army: ArmyId(32),
+            army,
             province: p(0),
             corps: Some(ArmyId(10)),
         },
         Order::AssignSector {
-            army: ArmyId(32),
+            army,
             province: p(12),
             corps: None,
         },
-        Order::Start { army: ArmyId(11) },
+        Order::Assign {
+            divisions: vec![DivisionId(21), DivisionId(22)],
+            to: Membership::Corps(ArmyId(16)),
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(23)],
+            to: Membership::New,
+        },
+        Order::Assign {
+            divisions: vec![DivisionId(24)],
+            to: Membership::Independent,
+        },
+        Order::SetStance {
+            army,
+            stance: Stance::Cautious,
+        },
+        Order::SetStance {
+            army,
+            stance: Stance::Balanced,
+        },
+        Order::SetStance {
+            army,
+            stance: Stance::Aggressive,
+        },
+    ];
+    for order in orders {
+        let bytes = wire::staff_order_message(&order).encode_to_vec();
+        let message = pb::StaffOrder::decode(&bytes[..]).unwrap();
+        assert_eq!(wire::order_from_message(&message), Some(order));
+    }
+}
+
+#[test]
+fn malformed_orders_of_the_plan_are_refused() {
+    use pb::staff_order::Order as Wire;
+    let refused = |order| {
+        let message = pb::StaffOrder { order };
+        assert_eq!(wire::order_from_message(&message), None, "{message:?}");
+    };
+    refused(None);
+    let queue = |task| {
+        Some(Wire::QueueOrder(pb::QueueOrder {
+            army_id: 1,
+            order_id: 1,
+            task,
+        }))
+    };
+    refused(queue(None));
+    refused(Some(Wire::ReplaceOrder(pb::ReplaceOrder {
+        army_id: 1,
+        order_id: 1,
+        task: None,
+    })));
+    // 종류가 없거나 모르는 것이거나, 전선과 섬멸에 칸이 하나가 아니다.
+    for (kind, provinces) in [
+        (0, vec![0]),
+        (5, vec![1]),
+        (1, vec![]),
+        (1, vec![1, 2]),
+        (2, vec![]),
+        (2, vec![1, 2]),
+    ] {
+        refused(queue(Some(pb::Task { kind, provinces })));
+    }
+    for stance in [0, 4] {
+        refused(Some(Wire::SetStance(pb::SetStance { army_id: 1, stance })));
+    }
+}
+
+/// 서버로 가는 명령을 실제 protobuf 바이트까지 왕복시킨다.
+#[test]
+fn commands_survive_the_wire() {
+    let p = ProvinceId;
+    let orders = [
         Order::SetCommander {
             army: ArmyId(12),
             commander: CommanderId::new(13),
@@ -378,15 +417,6 @@ fn operation_orders_survive_the_wire() {
         Order::SetCommander {
             army: ArmyId(14),
             commander: None,
-        },
-        Order::CancelOrders { army: ArmyId(15) },
-        Order::MoveNext {
-            division: DivisionId(17),
-            destination: p(18),
-        },
-        Order::MoveArmyNext {
-            army: ArmyId(19),
-            destination: p(20),
         },
         Order::Build {
             facility: Build::Factory,
@@ -438,6 +468,14 @@ fn operation_orders_survive_the_wire() {
             who: Some(Claimant::Division(DivisionId(8))),
         },
         Order::Surrender,
+        Order::March {
+            division: DivisionId(25),
+            path: vec![p(26), p(0)],
+            afresh: true,
+        },
+        Order::Halt {
+            division: DivisionId(27),
+        },
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
             to: Membership::Corps(ArmyId(16)),
@@ -463,60 +501,7 @@ fn operation_orders_survive_the_wire() {
 }
 
 #[test]
-fn malformed_operation_orders_are_refused() {
-    let queue = |task| pb::Command {
-        client_seq: 1,
-        cmd: Some(pb::command::Cmd::QueueOrder(pb::QueueOrder {
-            army_id: 1,
-            order_id: 1,
-            task,
-        })),
-    };
-    assert_eq!(order_from_message(&queue(None)), None);
-    let replace = pb::Command {
-        client_seq: 2,
-        cmd: Some(pb::command::Cmd::ReplaceOrder(pb::ReplaceOrder {
-            army_id: 1,
-            order_id: 1,
-            task: None,
-        })),
-    };
-    assert_eq!(order_from_message(&replace), None);
-    for (kind, provinces) in [
-        (0, vec![0]),
-        (5, vec![1]),
-        (1, vec![]),
-        (1, vec![1, 2]),
-        (2, vec![]),
-        (2, vec![0]),
-        (2, vec![1, 2]),
-    ] {
-        assert_eq!(
-            order_from_message(&queue(Some(pb::Task {
-                kind,
-                provinces,
-                ..Default::default()
-            }))),
-            None
-        );
-    }
-    for (kind, expected_kind, area_hash) in [
-        (2, 0, Some(0)),
-        (2, 4, None),
-        (2, 1, Some(12)),
-        (2, 6, Some(12)),
-        (2, 98, Some(1)),
-        (1, 4, None),
-        (3, 0, Some(0)),
-    ] {
-        let task = pb::Task {
-            kind,
-            provinces: vec![1],
-            expected_kind,
-            area_hash,
-        };
-        assert_eq!(order_from_message(&queue(Some(task))), None);
-    }
+fn malformed_commands_are_refused() {
     let commander = pb::Command {
         client_seq: 1,
         cmd: Some(pb::command::Cmd::SetCommander(pb::SetCommander {
@@ -565,46 +550,93 @@ fn malformed_operation_orders_are_refused() {
     }
 }
 
-/// 서버가 보내는 거부 번호와 대기 사유를 클라이언트가 같은 이름으로 읽어야 한다.
+/// 서버가 거부하는 까닭과 참모가 거부하는 까닭은 같은 번호표를 쓴다. 이름과 번호가 스키마와 같아야 한다.
 #[test]
-fn operation_codes_agree_with_the_schema() {
+fn reasons_agree_with_the_schema() {
     use sim::RejectReason as R;
     for reason in [
-        R::InvalidLine,
+        R::Malformed,
+        R::NotYourDivision,
+        R::DivisionRetreating,
+        R::UnknownProvince,
+        R::QueueFull,
+        R::MatchNotStarted,
+        R::NotYourArmy,
         R::UnknownCommander,
-        R::InvalidTarget,
-        R::PlanFull,
-        R::NoObjective,
-        R::Persistent,
-        R::InvalidFormation,
-        R::StaleOrder,
-        R::TargetChanged,
+        R::CorpsFull,
+        R::InvalidSite,
+        R::MaxLevel,
+        R::InvalidRoute,
+        R::NoHub,
+        R::UnknownWork,
+        R::WorksFull,
+        R::MatchOver,
     ] {
         let wire = pb::RejectReason::try_from(i32::from(reason.code())).unwrap();
         assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{reason}"));
     }
-    for wait in [
-        Wait::Start,
-        Wait::Paused,
-        Wait::Failed,
-        Wait::NoPath,
-        Wait::NoDivisions,
-        Wait::Partial,
-        Wait::Recovering,
-        Wait::NoTargets,
+    for (refusal, name) in [
+        (Refusal::NotYourDivision, "NOT_YOUR_DIVISION"),
+        (Refusal::DivisionRetreating, "DIVISION_RETREATING"),
+        (Refusal::UnknownProvince, "UNKNOWN_PROVINCE"),
+        (Refusal::NoPath, "NO_PATH"),
+        (Refusal::NotYourArmy, "NOT_YOUR_ARMY"),
+        (Refusal::InvalidLine, "INVALID_LINE"),
+        (Refusal::InvalidTarget, "INVALID_TARGET"),
+        (Refusal::PlanFull, "PLAN_FULL"),
+        (Refusal::NoObjective, "NO_OBJECTIVE"),
+        (Refusal::Persistent, "PERSISTENT"),
+        (Refusal::InvalidFormation, "INVALID_FORMATION"),
+        (Refusal::StaleOrder, "STALE_ORDER"),
+        (Refusal::CorpsFull, "CORPS_FULL"),
     ] {
-        let value = army(33, Some(wait));
-        let wire = proto::convert::army_view_message(&value);
-        assert_eq!(wire.wait, i32::from(sim::codec::wait_code(Some(wait))));
-        let delta = pb::Delta {
-            armies: vec![wire],
-            ..Default::default()
-        };
-        assert_eq!(delta_from_message(&delta).unwrap().armies, [value]);
+        let wire = wire::refusal_message(refusal);
+        assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{name}"));
     }
 }
 
-/// 정적 데이터: 간선은 한 번씩, 수도의 번호는 와이어의 약속대로.
+/// 시작할 때의 것과 항복의 기준: 시나리오에 적힌 그대로다.
+#[test]
+fn the_start_of_each_faction() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&dir, "europe").unwrap();
+    let message = static_data(&world);
+    assert_eq!(message.surrender_below, 200);
+    assert_eq!(
+        static_data(&data::load(&dir, "duel").unwrap()).surrender_below,
+        0,
+        "기준이 없는 판"
+    );
+    let owner = |p: &pb::Province| p.start_controller;
+    let owners = world.initial_control.iter();
+    assert!(
+        message
+            .provinces
+            .iter()
+            .map(owner)
+            .eq(owners.map(|f| f.map_or(0, |f| u32::from(f.get()))))
+    );
+    for (number, faction) in (1..).zip(&message.factions) {
+        let mine = message.provinces.iter().zip(&world.provinces);
+        let mine: Vec<_> = mine.filter(|(p, _)| owner(p) == number).collect();
+        let levels: u32 = mine.iter().map(|(_, p)| u32::from(p.factory)).sum();
+        let divisions = world.initial_divisions.iter();
+        let divisions = divisions.filter(|d| u32::from(d.faction.get()) == number);
+        assert!(levels > 0, "{}", faction.name);
+        assert_eq!(
+            (
+                usize::try_from(faction.start_provinces).unwrap(),
+                faction.start_factory_levels,
+                usize::try_from(faction.start_divisions).unwrap(),
+            ),
+            (mine.len(), levels, divisions.count()),
+            "{}",
+            faction.name
+        );
+    }
+}
+
+/// 정적 데이터: 간선은 한 번씩, 강의 번호는 와이어의 약속대로.
 #[test]
 fn the_static_data_of_the_generated_map() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -648,11 +680,8 @@ fn the_static_data_of_the_generated_map() {
         .iter()
         .map(|c| (c.key.as_str(), c.attack_bonus))
         .collect();
-    assert_eq!(commanders, [("bold", 60), ("planner", 0), ("steady", 0)]);
-    assert_eq!(message.commanders[2].defense_bonus, 50);
-    assert_eq!(message.commanders[1].planning_max_bonus, 100);
-    assert_eq!(message.commanders[0].planning_gain_bonus, 200);
-    assert_eq!(message.commanders[0].mode_shift, -100);
+    assert_eq!(commanders, [("bold", 60), ("steady", 0)]);
+    assert_eq!(message.commanders[1].defense_bonus, 50);
 
     let edge_ends: usize = world.provinces.iter().map(|p| p.edges.len()).sum();
     assert_eq!(message.edges.len() * 2, edge_ends);
@@ -683,33 +712,18 @@ fn the_static_data_of_the_generated_map() {
     );
 
     for (faction, wire) in world.factions.iter().zip(&message.factions) {
-        let capital = faction.capital.unwrap();
-        assert_eq!(wire.capital, capital.0 + 1, "capital is sent as ID + 1");
+        assert_eq!((&wire.key, &wire.name), (&faction.key, &faction.name));
     }
     for (index, province) in world.provinces.iter().enumerate() {
-        let wire = &message.provinces[index];
-        assert_eq!(wire.key, province.key);
-        assert_eq!(wire.vp, province.victory_points);
+        assert_eq!(message.provinces[index].key, province.key);
     }
 }
 
-/// 수도가 없는 세계(격자)에서 수도는 0("없음")이다. 수도가 프로빈스 0이면
-/// 와이어에는 1이 간다: 0은 "없음"의 자리라서 번호에 1을 더해 보낸다(`proto/sandtable/v1/sandtable.proto`).
+/// 다각형이 없는 지도(격자)에서는 경계를 싣지 않는다.
 #[test]
-fn the_static_data_without_capitals() {
-    let mut world = sim::testkit::grid(4, 3, 2, 4);
-    let message = static_data(&world);
+fn the_static_data_without_geometry() {
+    let message = static_data(&sim::testkit::grid(4, 3, 2, 4));
     assert!(message.geometry.is_none());
     assert!(message.provinces.iter().all(|p| p.polygon.is_empty()));
     assert_eq!(message.factions.len(), 2);
-    assert!(message.factions.iter().all(|f| f.capital == 0));
-
-    world.factions[0].capital = Some(ProvinceId(0));
-    world.factions[1].capital = Some(ProvinceId(7));
-    let capitals: Vec<u32> = static_data(&world)
-        .factions
-        .iter()
-        .map(|f| f.capital)
-        .collect();
-    assert_eq!(capitals, [1, 8]);
 }

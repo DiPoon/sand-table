@@ -1,15 +1,15 @@
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
-.PHONY: test bench reference build client client-dev client-sync proto tools
+.PHONY: test bench reference build client client-dev client-sync staff-wasm proto tools
 
 # The same checks as CI's rust job: format, lints as errors, tests, docs with
-# warnings as errors, and sim and view built for the browser.
+# warnings as errors, and the crates of the browser built for it.
 test:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo test --workspace --locked
 	RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
-	cargo build -p sim -p view --target wasm32-unknown-unknown --locked
+	cargo build -p sim -p view -p staff -p opponent -p staff-client --target wasm32-unknown-unknown --locked
 
 # Time per tick and the costs outside the tick (docs/rust-guide.md section 5).
 bench:
@@ -25,6 +25,8 @@ reference:
 # Server binaries into bin/, and the web client into client/dist (served by sandtable-server at /).
 # Run them from the repository root: their default paths are data, client/dist and var.
 # Cargo builds into CARGO_TARGET_DIR when it is set, so the copy looks there too.
+# A server that still runs from bin/ goes on with its old file, which cannot be written over: the
+# new one takes its name. If that fails, so does the build.
 CARGO_TARGET_DIR ?= $(CURDIR)/target
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 RUST_BINS := sandtable-server sandtable-replay sandtable-cli sandtable-mapgen
@@ -32,7 +34,8 @@ RUST_BINS := sandtable-server sandtable-replay sandtable-cli sandtable-mapgen
 build: client
 	cargo build --release --locked -p server -p tools -p mapgen
 	mkdir -p bin
-	for b in $(RUST_BINS); do cp "$(CARGO_TARGET_DIR)/release/$$b$(EXE)" bin/; done
+	set -e; for b in $(RUST_BINS:=$(EXE)); do \
+		cp "$(CARGO_TARGET_DIR)/release/$$b" "bin/$$b.new"; mv -f "bin/$$b.new" "bin/$$b"; done
 
 client/node_modules: client/package.json client/package-lock.json
 	cd client && npm ci
@@ -40,6 +43,13 @@ client/node_modules: client/package.json client/package-lock.json
 
 client: client/node_modules
 	cd client && npm run build
+
+# The staff (docs/operations.md) for the browser. Not committed: `npm test` in client/ builds it.
+STAFF_WASM := client/src/staff.wasm
+
+staff-wasm:
+	cargo build --release --locked -p staff-client --target wasm32-unknown-unknown
+	cp "$(CARGO_TARGET_DIR)/wasm32-unknown-unknown/release/staff_client.wasm" $(STAFF_WASM)
 
 # Vite dev server on http://127.0.0.1:5173. It forwards /ws and /api to
 # sandtable-server on 8080, which must run next to it.

@@ -4,15 +4,17 @@
 //! 이 파일의 함수는 디스크를 기다린다(쓰기, `fsync`). 방의 루프는 이것들을
 //! `tokio::task::block_in_place` 안에서 부른다. 이유는 `room_loop` 모듈의 주석에 있다.
 
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    load_latest_snapshot, new_log, replay, set_aside_snapshots_after, write_snapshot,
+    CommandLog, Header, LOG_FILE, LimitFrom, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
+    create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
+    settle_time_limit, sync_dir, sync_parent, write_snapshot, write_time_limit,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -21,6 +23,9 @@ const KEEP_SNAPSHOTS: usize = 3;
 
 /// 판의 이름을 적어 두는 파일.
 const KEY_FILE: &str = "match.key";
+
+/// 상대가 맡은 진영의 키를 한 줄에 하나씩 적어 두는 파일.
+const OPPONENTS_FILE: &str = "opponents";
 
 /// 방을 열지 못한 이유.
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +73,8 @@ pub struct RecoveryNotes {
     pub from_snapshot: Option<u64>,
     /// 다시 돌린 레코드의 수.
     pub records: usize,
+    /// 판의 제한 시간을 어디에서 알았는가.
+    pub limit_from: LimitFrom,
 }
 
 /// 방 하나의 명령 로그와 스냅샷.
@@ -79,6 +86,8 @@ pub struct Storage {
     header: Header,
     hash_interval: u64,
     snapshot_interval: u64,
+    /// 이 판의 실제 제한 시간을 로그에 적었는가.
+    limit_recorded: bool,
     /// 마지막으로 `HASH` 레코드를 쓴 틱.
     last_hash: u64,
     /// 마지막으로 스냅샷을 넘긴 틱.
@@ -110,12 +119,27 @@ impl Storage {
             None => {}
         }
         create_dir(dir)?;
+        // 지난번에 이름을 만들거나 바꾸고 나서 그것을 내리기 전에 멈췄을 수 있다. 다시 열 때 한 번
+        // 내려 두면 그때의 이름도 남는다.
+        sync_parent(dir)?;
+        sync_dir(dir)?;
         let log_path = dir.join(LOG_FILE);
         let snapshot_dir = dir.join(SNAPSHOT_DIR);
         let mut notes = RecoveryNotes::default();
 
+        // 이 판의 제한 시간은 다시 돌리기 전에 넣는다. 헤더의 데이터 해시는 시나리오의 세계로 이미 세었다.
+        // 로그만 없어진 자리에서도 넣는다: 새로 시작하는 판이 다음에 열 때와 같은 틱에 끝나게.
+        let set_limit = |records: &[Record], engine: &mut Engine| {
+            let mut world = engine.world().clone();
+            let from = settle_time_limit(dir, records, &mut world)?;
+            if world != *engine.world() {
+                *engine = Engine::new(world);
+            }
+            Ok::<_, PersistError>(from)
+        };
+
         // 정말 없을 때만 새로 만들고, 볼 수 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
-        let (log, header, state, last_hash, last_snapshot) = if exists(&log_path)? {
+        let (log, header, state, last_hash, last_snapshot, limit_recorded) = if exists(&log_path)? {
             // 구버전 명령을 손상된 마지막 레코드로 판단해 자르지 않도록, 쓰기 전에 대조한다.
             let existing = persist::read_header(&log_path)?;
             let expected = Header {
@@ -128,10 +152,17 @@ impl Storage {
                     dir: dir.to_path_buf(),
                 });
             }
-            let opened = CommandLog::open(&log_path)?;
+            let mut opened = CommandLog::open(&log_path)?;
             notes.torn_bytes = opened.torn_bytes;
             let header = opened.header;
-            let records = opened.records;
+            let mut records = opened.records;
+            // 시작하자마자 꺼져 한 틱도 남지 않은 판이다. 대기실로 열려 제한 시간을 다시 고를 수 있으므로, 앞에
+            // 적은 것을 지운다.
+            if !records.is_empty() && records.iter().all(|r| r.tick() == 0) {
+                opened.log.clear(&header)?;
+                records.clear();
+            }
+            notes.limit_from = set_limit(&records, engine)?;
             let last_tick = records.last().map_or(0, Record::tick);
             notes.set_aside = set_aside_snapshots_after(&snapshot_dir, last_tick)?;
             let (snapshot, skipped) =
@@ -151,21 +182,31 @@ impl Storage {
                 .iter()
                 .filter_map(|r| match r {
                     Record::Hash { tick, .. } => Some(*tick),
-                    Record::Commands { .. } => None,
+                    Record::Commands { .. } | Record::Limit { .. } => None,
                 })
                 .next_back()
                 .unwrap_or(0);
             let last_snapshot = notes.from_snapshot.unwrap_or(0);
-            (opened.log, header, state, last_hash, last_snapshot)
+            let recorded = notes.limit_from == LimitFrom::Log;
+            (
+                opened.log,
+                header,
+                state,
+                last_hash,
+                last_snapshot,
+                recorded,
+            )
         } else {
+            notes.limit_from = set_limit(&[], engine)?;
             let log = CommandLog::create(&log_path, &header)?;
             let state = engine.initial_state(header.seed);
-            (log, header, state, 0, 0)
+            (log, header, state, 0, 0, false)
         };
 
         let storage = Storage {
             last_hash,
             last_snapshot,
+            limit_recorded,
             ..Storage::start(dir, log, header, hash_interval, snapshot_interval)
         };
         Ok((storage, state, notes))
@@ -196,6 +237,7 @@ impl Storage {
             header,
             hash_interval,
             snapshot_interval,
+            limit_recorded: false,
             last_hash: 0,
             last_snapshot: 0,
             snapshots,
@@ -236,18 +278,63 @@ impl Storage {
     }
 
     /// 판을 가리키는 이름. 판의 디렉토리에 한 번 적어 두므로, 서버를 껐다 켜도 같은 판이면 같다.
-    /// 아직 없으면 `fresh`로 정한다.
+    /// 아직 없으면 `fresh`로 정하고, 그 내용과 이름이 디스크에 닿은 뒤에 돌아온다.
     pub fn match_key(&self, fresh: String) -> Result<String, PersistError> {
         let path = self.dir.join(KEY_FILE);
         if exists(&path)? {
             return std::fs::read_to_string(&path).map_err(io(&path));
         }
-        std::fs::write(&path, &fresh).map_err(io(&path))?;
+        File::create(&path)
+            .and_then(|mut file| {
+                file.write_all(fresh.as_bytes())?;
+                file.sync_all()
+            })
+            .map_err(io(&path))?;
+        sync_dir(&self.dir)?;
         Ok(fresh)
     }
 
+    /// 대기실에서 고른 제한 시간을 적어 둔다. 첫 틱을 돌리기 전에 부른다. 그다음부터는 로그의 것이 기준이다
+    /// ([`Storage::before_step`]).
+    pub fn save_time_limit(&self, limit: Option<u64>) -> Result<(), PersistError> {
+        write_time_limit(&self.dir, limit)
+    }
+
+    /// 상대가 맡은 진영의 키를 적어 둔다. 첫 틱을 돌리기 전과, 상대가 맡던 나라를 비워 둘 때 부른다: 서버를 껐다 켰을 때 사람의 나라와
+    /// 가리는 데 쓴다. 판의 상태와 리플레이에는 쓰지 않는다.
+    pub fn save_opponents(&self, keys: &[&str]) -> Result<(), PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
+        let mut file = File::create(&path).map_err(io(&path))?;
+        file.write_all(lines.as_bytes()).map_err(io(&path))?;
+        file.sync_all().map_err(io(&path))?;
+        sync_dir(&self.dir)
+    }
+
+    /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.
+    pub fn opponents(&self) -> Result<Vec<String>, PersistError> {
+        let path = self.dir.join(OPPONENTS_FILE);
+        if !exists(&path)? {
+            return Ok(Vec::new());
+        }
+        let lines = std::fs::read_to_string(&path).map_err(io(&path))?;
+        Ok(lines.lines().map(str::to_owned).collect())
+    }
+
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.
-    pub fn before_step(&mut self, tick: u64, commands: &[Command]) -> Result<(), PersistError> {
+    ///
+    /// 이 판의 실제 제한 시간(`limit`)이 아직 로그에 없으면 그것부터 적는다. 새 판의 첫 틱과, 그 레코드가 생기기
+    /// 전의 판을 이어 돌리는 첫 틱이다.
+    pub fn before_step(
+        &mut self,
+        tick: u64,
+        commands: &[Command],
+        limit: Option<u64>,
+    ) -> Result<(), PersistError> {
+        if !self.limit_recorded {
+            self.log.append_limit(tick - 1, limit)?;
+            self.limit_recorded = true;
+        }
         if commands.is_empty() {
             return Ok(());
         }
@@ -403,26 +490,29 @@ fn beside(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// 디렉토리를 옮긴다. 윈도우에서는 백신이나 탐색기가 방금 쓴 파일을 잠깐 열고 있으면 옮기지
-/// 못하므로, 1초 동안 다시 해 본다.
+/// 못하므로, 1초 동안 다시 해 본다. 바뀐 이름이 디스크에 닿은 뒤에 돌아온다.
 fn rename(from: &Path, to: &Path) -> Result<(), PersistError> {
     let mut tries = 10;
     loop {
         match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
+            Ok(()) => break,
             Err(_) if tries > 0 => tries -= 1,
             Err(e) => return Err(io(from)(e)),
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    // 다른 디렉토리로 옮겼으면 양쪽 모두 바뀌었다. 새 자리를 먼저 내려, 그 사이에 꺼져도 어느 한쪽에는
+    // 이름이 남게 한다.
+    sync_parent(to)?;
+    if from.parent() != to.parent() {
+        sync_parent(from)?;
+    }
+    Ok(())
 }
 
 /// 정말 없을 때만 거짓이다. `Path::exists`는 권한 같은 오류도 "없음"으로 본다.
 fn exists(path: &Path) -> Result<bool, PersistError> {
     path.try_exists().map_err(io(path))
-}
-
-fn create_dir(path: &Path) -> Result<(), PersistError> {
-    std::fs::create_dir_all(path).map_err(io(path))
 }
 
 /// 입출력 오류에 어느 파일인지를 붙인다.

@@ -10,7 +10,9 @@
 
 use serde::Deserialize;
 
-/// 적지 않은 키와 빈 문자열(`capital: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
+use crate::Policy;
+
+/// 적지 않은 키와 빈 문자열(`army: ""`)을 똑같이 "없음"으로 본다. 옛 Go 로더와 같다.
 pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
     key.as_deref().filter(|k| !k.is_empty())
 }
@@ -49,17 +51,14 @@ pub(crate) struct EconomyFile {
     pub rail_pace: i64,
 }
 
-/// `rules.yaml`의 `operations`(operations-plan.md §5.1).
+/// `rules.yaml`의 `operations`: 군단장의 지휘 규모(rules.md §9)와, 참모가 쓰는 예약 한도와 문턱
+/// (operations.md §5, §6).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct OperationsFile {
     #[serde(default = "default_max_queued")]
     pub max_queued: i64,
     pub army_size: i64,
-    pub order_delay: i64,
-    pub planning_max: i64,
-    pub planning_gain: i64,
-    pub planning_decay: i64,
     pub modes: ModesFile,
 }
 
@@ -68,7 +67,7 @@ fn default_max_queued() -> i64 {
     3
 }
 
-/// `operations.modes`의 지휘관 성향마다 다른 문턱.
+/// `operations.modes`의 성향마다 다른 문턱.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModesFile {
@@ -77,7 +76,7 @@ pub(crate) struct ModesFile {
     pub aggressive: ModeFile,
 }
 
-/// 지휘관 성향 하나의 문턱(‰).
+/// 성향 하나의 문턱(‰).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ModeFile {
@@ -93,9 +92,6 @@ pub(crate) struct CommanderFile {
     pub name: String,
     pub attack_bonus: i64,
     pub defense_bonus: i64,
-    pub planning_max_bonus: i64,
-    pub planning_gain_bonus: i64,
-    pub mode_shift: i64,
 }
 
 /// `rules.yaml`의 `combat`.
@@ -190,7 +186,6 @@ pub(crate) struct ProvinceFile {
     pub factory: i64,
     /// 바다나 지도의 끝과 맞닿은 육지(attack-lines-plan.md §5.10). 적지 않으면 거짓이다.
     pub coast: bool,
-    pub vp: i32,
 }
 
 /// 강의 크기. 파일에는 `small`과 `large` 둘만 올 수 있다.
@@ -214,6 +209,9 @@ pub(crate) struct ScenarioFile {
     pub stock: i64,
     /// 제한 시간(틱). 적지 않으면 시간으로는 끝나지 않는다.
     pub time_limit: Option<i64>,
+    /// 가진 생산 시설 레벨의 합이 시작할 때의 이만큼(‰)보다 적으면 항복한다(rules.md §10). 적지 않으면
+    /// 그렇게 지는 일은 없다.
+    pub surrender_below: Option<i64>,
 }
 
 /// 시나리오의 군 하나.
@@ -233,8 +231,8 @@ pub(crate) struct ArmyFile {
 pub(crate) struct FactionFile {
     pub id: String,
     pub name: String,
-    /// 수도. 빈 문자열도 없음이다([`key_or_none`]).
-    pub capital: Option<String>,
+    /// 상대가 맡을 때의 방침. 적지 않으면 치는 나라다.
+    pub policy: Policy,
     /// 처음에 통제하는 프로빈스.
     pub provinces: Vec<String>,
 }

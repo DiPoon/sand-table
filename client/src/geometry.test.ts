@@ -10,6 +10,7 @@ import {
   movementRoute,
   networkWeights,
   progressRatio,
+  shownCities,
   shownCounters,
   battleRows,
   zoneHues,
@@ -257,7 +258,8 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], waypoints: [], progress: 0, supply: 1000, army: 0, post: -1, planning: 0, shortage: 0, received: 0, halt: 0, enteredFrom: -1, ...d,
+    own: true, path: [1], waypoints: [], progress: 0, supply: 1000, army: 0, post: -1, shortage: 0, received: 0, halt: 0, enteredFrom: -1,
+    walk: { path: [1], progress: 0, halt: 0 }, ...d,
   });
 
   it("is progress over distance × move cost of the next province", () => {
@@ -291,6 +293,32 @@ describe("Camera", () => {
     const q = c.toWorld(c.toScreen(p));
     expect(q.x).toBeCloseTo(p.x);
     expect(q.y).toBeCloseTo(p.y);
+  });
+
+  it("lets the whole map be seen in a window that has become smaller, wherever the view is", () => {
+    const map = { x0: 0, y0: 0, x1: 4000, y1: 3500 };
+    const c = new Camera();
+    c.fit(map, 2560, 1300, 16, 40);
+    c.pan(120, 40);
+    const view = { x: c.x, y: c.y, scale: c.scale };
+    c.limit(map, 1000, 600, 16, 40);
+    expect({ x: c.x, y: c.y, scale: c.scale }).toEqual(view);
+    c.zoomAt({ x: 500, y: 300 }, 1e-9);
+    expect(3500 * c.scale).toBeCloseTo((600 - 32) / 2, 6);
+    // In a larger one a view from further out than its limit is left alone too.
+    c.limit(map, 2560, 1300, 16, 40);
+    const far = c.scale;
+    c.zoomAt({ x: 500, y: 300 }, 1);
+    expect(c.scale).toBe(far);
+    // Nor does a view from as close as it gets fall back when the window shrinks.
+    c.zoomAt({ x: 500, y: 300 }, 1e9);
+    const close = c.scale;
+    c.limit(map, 1000, 600, 16, 40);
+    c.zoomAt({ x: 500, y: 300 }, 1.1);
+    expect(c.scale).toBe(close);
+    c.zoomAt({ x: 500, y: 300 }, 0.5);
+    c.limit(map, 1000, 600, 16, 40);
+    expect(c.maxScale).toBeLessThan(close);
   });
 
   it("zooms in on a large map until a cell is big enough for names and markers", () => {
@@ -394,6 +422,34 @@ describe("networkWeights", () => {
     // Zoomed in: full width, sleepers.
     expect(networkWeights(60)).toMatchObject({ zoom: 1, sleepers: true });
     expect(networkWeights(200).river).toBe(3);
+  });
+});
+
+describe("shownCities", () => {
+  const city = (id: number, level: number, x: number, y = 0) => ({ id, level, x, y, w: 40, h: 16 });
+  const ids = (cities: ReturnType<typeof city>[], most = 99) => shownCities(cities, most).map((c) => c.id);
+
+  it("names the largest factories first, as many as asked", () => {
+    expect(ids([city(1, 2, 0), city(2, 10, 100), city(3, 7, 200)], 2)).toEqual([2, 3]);
+  });
+
+  it("leaves out a name that would run into a larger city's, not one it would run into itself", () => {
+    expect(ids([city(1, 5, 0), city(2, 9, 30)])).toEqual([2]);
+    expect(ids([city(1, 5, 0), city(2, 9, 30), city(3, 2, 0, 20)])).toEqual([2, 3]);
+    expect(ids([city(1, 5, 0), city(2, 9, 41)])).toEqual([2, 1]);
+    expect(shownCities([city(1, 5, 0), city(2, 9, 41)], 99, 2).map((c) => c.id)).toEqual([2]);
+  });
+
+  it("lets a large city try its other places before a smaller one has its turn", () => {
+    const second = { ...city(2, 9, 10), others: [{ x: 10, y: 8 }, { x: 10, y: 20 }] };
+    const shown = shownCities([city(1, 10, 0), second, city(3, 3, 10, 22)], 99);
+    expect(shown.map(({ id, x, y }) => [id, x, y])).toEqual([[1, 0, 0], [2, 10, 20]]);
+  });
+
+  it("does not depend on where the map is", () => {
+    const cities = [city(1, 5, 0), city(2, 5, 30), city(3, 8, 65)];
+    const moved = cities.map((c) => ({ ...c, x: c.x - 900, y: c.y + 70 }));
+    expect(ids(moved)).toEqual(ids(cities));
   });
 });
 

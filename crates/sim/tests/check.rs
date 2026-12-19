@@ -5,8 +5,8 @@
 
 use sim::testkit::{Script, grid};
 use sim::{
-    Claimant, DivisionId, Engine, FactionId, InvalidState, Job, Mission, ProvinceId, State,
-    UnitTypeId, Wait, Work,
+    ArmyId, Claimant, Command, CommanderId, Defeat, DefeatCause, DivisionId, Engine, FactionId,
+    InvalidState, Job, Membership, Order, ProvinceId, State, UnitTypeId, Work,
 };
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
@@ -16,10 +16,26 @@ fn running_state() -> (Engine, State) {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
     for _ in 0..30 {
-        let commands = script.commands(&state, 100);
+        let commands = script.commands(engine.world(), &state, 100);
         engine.step(&mut state, &commands);
     }
     (engine, state)
+}
+
+/// 진 진영의 기록.
+fn fell(heir: Option<u8>, left: u32) -> Defeat {
+    Defeat {
+        cause: DefeatCause::Surrendered,
+        heir: heir.and_then(FactionId::new),
+        left,
+    }
+}
+
+/// 첫 진영의 땅을 주인 없는 땅으로 만든다.
+fn give_up_land(state: &mut State) {
+    for p in &mut state.provinces {
+        p.controller = p.controller.filter(|f| f.get() != 1);
+    }
 }
 
 #[test]
@@ -76,12 +92,29 @@ fn values_outside_the_world_are_refused() {
         ("faction ledger", |s, _| s.factions[0].gathered = -1),
         // 사단이 남아 있다.
         ("defeated faction", |s, _| {
-            s.factions[0].defeat = Some(sim::Defeat::Surrendered);
+            s.factions[0].defeat = Some(fell(None, 0));
+            give_up_land(s);
         }),
         ("defeated faction", |s, _| {
             s.divisions.retain(|d| d.faction.get() != 1);
             s.factions[0].order = vec![Claimant::Fighting];
-            s.factions[0].defeat = Some(sim::Defeat::NoLand);
+            s.factions[0].defeat = Some(fell(None, 0));
+            give_up_land(s);
+        }),
+        // 땅이 남아 있다.
+        ("defeated faction", |s, _| {
+            s.divisions.retain(|d| d.faction.get() != 1);
+            s.factions[0].defeat = Some(fell(None, 0));
+        }),
+        // 땅을 받은 진영: 없는 진영, 자기 자신, 받은 땅이 없는 진영.
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(4), 1));
+        }),
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(1), 1));
+        }),
+        ("defeat", |s, _| {
+            s.factions[0].defeat = Some(fell(Some(2), 0));
         }),
         // 표에 없는 레벨: 생산 시설은 10까지, 허브와 철도는 5까지다.
         ("facility level", |s, _| s.provinces[0].factory = 11),
@@ -207,59 +240,48 @@ fn sound_works_pass() {
 }
 
 #[test]
-fn broken_army_plans_are_refused() {
+fn broken_corps_are_refused() {
     let mut world = grid(4, 2, 2, 1);
     sim::testkit::add_army(&mut world, 0, "A");
-    let mut good = Engine::new(world.clone()).initial_state(1);
-    let p = ProvinceId;
-    let front = Mission::Front(vec![(p(1), p(2)), (p(5), p(6))]);
-    good.armies[0].queue = vec![
-        front.clone(),
-        Mission::Breached,
-        Mission::Occupy(vec![p(0), p(3)]),
-    ];
-    good.armies[0].last_order_id = 5;
-    good.armies[0].order_ids = vec![1, 3, 4];
-    good.armies[0].wait = Some(Wait::Paused);
+    let mut engine = Engine::new(world.clone());
+    let mut good = engine.initial_state(1);
+    // 진영 2가 군단을 만들어 진영 1의 첫 자리(번호 2)가 비어 있다.
+    let found = Command {
+        faction: FactionId::from_index(1),
+        order: Order::Assign {
+            divisions: vec![DivisionId(2)],
+            to: Membership::New,
+        },
+    };
+    assert_eq!(engine.step(&mut good, &[found]).rejections, []);
+    assert_eq!(good.armies.len(), 3);
     assert_eq!(good.check(&world), Ok(()));
-    for bad in [
-        vec![],
-        vec![0, 1, 2],
-        vec![1, 2, 2],
-        vec![1, 3, 2],
-        vec![1, 4, 6],
-    ] {
+
+    type Spoil = fn(&mut State);
+    let number = "army number or faction";
+    let cases: [(&str, Spoil); 10] = [
+        (number, |s| s.armies.swap(0, 1)),
+        (number, |s| s.armies[2].faction = FactionId::from_index(0)),
+        (number, |s| s.armies[0].vacant = true),
+        (number, |s| s.armies[1].vacant = false), // 이름이 없다
+        (number, |s| s.armies[1].name = "B".into()),
+        (number, |s| s.armies[1].commander = CommanderId::new(1)),
+        ("army commander", |s| {
+            s.armies[0].commander = CommanderId::new(1); // 세계에 지휘관이 없다
+        }),
+        ("army count", |s| {
+            s.armies.clear();
+        }),
+        ("division army", |s| {
+            s.divisions[0].army = Some(ArmyId(2)); // 빈 자리
+        }),
+        ("division army", |s| {
+            s.divisions[0].army = Some(ArmyId(3)); // 남의 군단
+        }),
+    ];
+    for (want, spoil) in cases {
         let mut state = good.clone();
-        state.armies[0].order_ids = bad;
-        assert_eq!(state.check(&world), Err(InvalidState("army order IDs")));
+        spoil(&mut state);
+        assert_eq!(state.check(&world), Err(InvalidState(want)));
     }
-    for broken in [
-        vec![Mission::Front(vec![(p(1), p(7))])],
-        vec![Mission::Front(vec![(p(2), p(1))])],
-        vec![Mission::Pocket(vec![p(9)])],
-        vec![Mission::Mainland(vec![p(2), p(2)])],
-        vec![Mission::Occupy(vec![])],
-        vec![Mission::Occupy(vec![p(3)]), front.clone()],
-        vec![
-            Mission::Sweep {
-                territory: vec![p(1)],
-                targets: vec![],
-            },
-            front.clone(),
-        ],
-        vec![front; 5],
-    ] {
-        let mut state = good.clone();
-        state.armies[0].order_ids = (1..=u64::try_from(broken.len()).unwrap()).collect();
-        state.armies[0].queue = broken;
-        assert!(state.check(&world).is_err());
-    }
-    let mut state = good.clone();
-    state.armies[0].parent = Some(sim::ArmyId(1));
-    assert!(state.check(&world).is_err());
-    state = good.clone();
-    state.armies[0].sectors.push((p(0), sim::ArmyId(1)));
-    assert!(state.check(&world).is_err());
-    good.armies[0].running = true;
-    assert!(good.check(&world).is_err());
 }

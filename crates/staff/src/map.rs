@@ -1,0 +1,191 @@
+//! 참모가 아는 지도와 규칙.
+//!
+//! 엔진의 [`World`]를 그대로 받지 않는다. 거기에는 상대의 처음 사단과 군단처럼 플레이어에게 보내지
+//! 않는 것이 들어 있다. 여기에 있는 것은 모두 접속할 때 받는 정적 데이터에 있다.
+
+use alloc::vec::Vec;
+
+use sim::{Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
+
+/// 판이 도는 동안 바뀌지 않는 공개 정보 가운데 참모가 쓰는 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Map {
+    /// 데이터의 해시. 저장해 둔 기억이 이 지도의 것인지 가린다.
+    pub data_hash: Hash,
+    /// 프로빈스. 번호가 곧 칸 번호다.
+    pub provinces: Vec<Place>,
+    /// 진영의 수.
+    pub factions: usize,
+    /// 유닛 타입. 번호가 곧 칸 번호다.
+    pub unit_types: Vec<UnitType>,
+    /// 규칙의 상수.
+    pub rules: Rules,
+    /// 시설의 레벨마다의 값. 자동 생산 목록이 쓴다.
+    pub economy: Economy,
+}
+
+/// 시설의 레벨마다의 값. 레벨 1부터 적고, 생산품은 1,000분의 1 단위다. 건설비의 길이가 지을 수 있는
+/// 가장 높은 레벨이다(economy.md §9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Economy {
+    /// 생산 시설이 틱마다 만드는 양.
+    pub factory_output: Vec<i64>,
+    /// 허브의 최대 저장량.
+    pub hub_storage: Vec<i64>,
+    /// 허브가 틱마다 나눠 줄 수 있는 양.
+    pub hub_throughput: Vec<i64>,
+    /// 철도가 틱마다 나르는 양.
+    pub rail_capacity: Vec<i64>,
+    /// 생산 시설을 바로 앞 레벨에서 올리는 값.
+    pub factory_cost: Vec<i64>,
+    /// 생산 시설 한 곳이 틱마다 받을 수 있는 양. 0보다 크다.
+    pub factory_pace: i64,
+    /// 허브를 올리는 값.
+    pub hub_cost: Vec<i64>,
+    /// 철도 한 변을 올리는 값.
+    pub rail_cost: Vec<i64>,
+    /// 철도 한 변이 틱마다 받을 수 있는 양. 0보다 크다.
+    pub rail_pace: i64,
+}
+
+/// 프로빈스 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// 들어갈 수 있는가.
+    pub passable: bool,
+    /// 이웃으로 가는 길. 이웃의 번호 순이다.
+    pub roads: Vec<Road>,
+}
+
+/// 이웃으로 가는 길.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Road {
+    /// 이웃.
+    pub to: ProvinceId,
+    /// 이웃으로 들어가는 비용(rules.md §1). 들어갈 수 없으면 `None`이다.
+    pub cost: Option<i64>,
+}
+
+impl Road {
+    /// 이웃으로 들어갈 수 있는가.
+    pub(crate) fn passable(&self) -> bool {
+        self.cost.is_some()
+    }
+}
+
+/// 유닛 타입에서 출발 문턱을 재고 새 사단의 종류를 고르는 데 쓰는 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitType {
+    /// 최대 병력.
+    pub max_strength: i32,
+    /// 최대 조직력.
+    pub max_org: i32,
+    /// 방어 측으로 받는 피해의 감소(‰).
+    pub defense: i64,
+    /// 새로 만드는 데 드는 생산품(1,000분의 1 단위).
+    pub raise_cost: i64,
+    /// 만드는 동안 틱마다 받을 수 있는 생산품. 0보다 크다.
+    pub raise_pace: i64,
+}
+
+/// 참모의 판단에 쓰는 규칙의 상수.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rules {
+    /// 현재 작전 말고 예약할 수 있는 수.
+    pub max_queued: u32,
+    /// 적지로 나서는 데 필요한 최소 조직력(‰). 모든 사단에 공통인 서버의 규칙이다.
+    pub min_advance_org: i64,
+    /// 시야가 닿는 칸 수.
+    pub vision_range: i32,
+    /// 성향마다의 출발 문턱. 신중, 균형, 공격적의 순서다.
+    pub modes: [ModeThreshold; 3],
+}
+
+impl Map {
+    /// 엔진의 세계에서 공개된 것만 옮긴다.
+    pub fn of(world: &World) -> Self {
+        let place = |index| {
+            let id = ProvinceId::from_index(index);
+            let road = |edge: &sim::Edge| Road {
+                to: edge.to,
+                cost: world.cost_into(edge),
+            };
+            Place {
+                passable: world.passable(id),
+                roads: world.province(id).edges.iter().map(road).collect(),
+            }
+        };
+        let operations = &world.rules.operations;
+        let economy = &world.rules.economy;
+        Self {
+            data_hash: world.data_hash(),
+            provinces: (0..world.provinces.len()).map(place).collect(),
+            factions: world.factions.len(),
+            unit_types: world
+                .unit_types
+                .iter()
+                .map(|unit| UnitType {
+                    max_strength: unit.max_strength,
+                    max_org: unit.max_org,
+                    defense: unit.defense,
+                    raise_cost: unit.raise_cost,
+                    raise_pace: unit.raise_pace,
+                })
+                .collect(),
+            rules: Rules {
+                max_queued: operations.max_queued,
+                min_advance_org: world.rules.min_advance_org,
+                vision_range: world.rules.vision_range,
+                modes: operations.modes,
+            },
+            economy: Economy {
+                factory_output: economy.factory_output.clone(),
+                hub_storage: economy.hub_storage.clone(),
+                hub_throughput: economy.hub_throughput.clone(),
+                rail_capacity: economy.rail_capacity.clone(),
+                factory_cost: economy.factory_build.cost.clone(),
+                factory_pace: economy.factory_build.pace,
+                hub_cost: economy.hub_build.cost.clone(),
+                rail_cost: economy.rail_build.cost.clone(),
+                rail_pace: economy.rail_build.pace,
+            },
+        }
+    }
+
+    /// 레벨 `level`의 값. 시설이 없거나(0) 표에 없는 레벨이면 0이다.
+    pub(crate) fn at_level(table: &[i64], level: u8) -> i64 {
+        let index = usize::from(level).checked_sub(1);
+        index.and_then(|i| table.get(i)).copied().unwrap_or(0)
+    }
+
+    /// 전선을 지키게 할 종류: 방어가 가장 높은 것. 같으면 싼 것, 그다음은 번호가 작은 것이다. 지금의
+    /// 데이터에서는 보병이다.
+    pub fn garrison(&self) -> UnitTypeId {
+        let best = self
+            .unit_types
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, unit)| (core::cmp::Reverse(unit.defense), unit.raise_cost));
+        let index = best.map_or(0, |(index, _)| index);
+        UnitTypeId(u16::try_from(index).expect("유닛 타입의 번호는 u16에 들어간다"))
+    }
+
+    /// 이웃으로 가는 길.
+    pub(crate) fn roads(&self, from: ProvinceId) -> &[Road] {
+        &self.provinces[from.index()].roads
+    }
+
+    /// 이웃 `from`에서 `to`로 들어가는 비용. 이웃이 아니거나 들어갈 수 없으면 `None`이다.
+    pub(crate) fn step_cost(&self, from: ProvinceId, to: ProvinceId) -> Option<i64> {
+        self.roads(from).iter().find(|road| road.to == to)?.cost
+    }
+
+    /// 들어갈 수 있는 칸인가.
+    pub(crate) fn passable(&self, p: ProvinceId) -> bool {
+        self.provinces[p.index()].passable
+    }
+
+    pub(crate) fn unit_type(&self, id: UnitTypeId) -> UnitType {
+        self.unit_types[id.index()]
+    }
+}

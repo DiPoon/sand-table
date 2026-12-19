@@ -4,8 +4,9 @@
 use sim::economy::Reach;
 use sim::testkit::{add_army, add_division, add_rail, edge, empty_world, faction, province};
 use sim::{
-    Build, Claimant, Command, Defeat, DivisionId, Engine, Entry, FactionId, Order, Outcome,
-    PRODUCT, ProvinceId, RejectReason, State, StepResult, Task, UnitTypeId, World,
+    Build, Claimant, Command, Defeat, DefeatCause, DivisionId, Engine, Entry, FactionId,
+    Membership, Order, Outcome, PRODUCT, ProvinceId, RejectReason, State, StepResult, UnitTypeId,
+    World,
 };
 
 fn side(index: usize) -> FactionId {
@@ -84,6 +85,12 @@ impl Game {
         outcome.gathered.iter().map(|g| g / PRODUCT).collect()
     }
 
+    /// 칸마다의 주인(칸 번호). 모두 주인이 있을 때만 쓴다.
+    fn owners(&self) -> Vec<usize> {
+        let owners = self.state.provinces.iter().map(|p| p.controller.unwrap());
+        owners.map(FactionId::index).collect()
+    }
+
     /// 사단 `id`를 이웃한 적의 칸 `at`에 이미 들어가 있는 것으로 놓는다.
     fn break_in(&mut self, id: u32, at: usize) {
         let index = self.state.division_index(DivisionId(id)).unwrap();
@@ -103,12 +110,14 @@ fn surrender(faction: usize) -> Command {
     }
 }
 
+/// 사단을 이웃한 칸으로 보낸다.
 fn go(faction: usize, division: u32, to: usize) -> Command {
     Command {
         faction: side(faction),
-        order: Order::Move {
+        order: Order::March {
             division: DivisionId(division),
-            destination: p(to),
+            path: vec![p(to)],
+            afresh: false,
         },
     }
 }
@@ -285,56 +294,351 @@ fn the_last_tick_counts_what_was_finished() {
     assert_eq!(game.state, before);
 }
 
-/// 사단, 생산 시설, 허브, 재고를 모두 잃어도 땅이 있으면 지지 않는다.
+/// 사단만 없거나 생산 시설만 없는 것으로는 지지 않는다. 집결량이 0이어도 그렇다.
 #[test]
-fn ruin_is_not_defeat() {
-    let mut world = line("0011");
-    site(&mut world, 3, 1, 1);
-    add_division(&mut world, 1, 2, None);
+fn half_a_ruin_is_not_defeat() {
+    // 진영 0은 생산 시설만, 진영 1은 사단만 남는다. 두 쪽 모두 이 틱에 땅과 사단을 잃어 판정을 받는다.
+    let mut world = line("00111");
+    site(&mut world, 0, 1, 1);
+    site(&mut world, 2, 1, 3);
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 4, None);
     let mut game = Game::new(world);
-    for _ in 0..50 {
+    game.break_in(1, 2);
+    let taken = game.step();
+    assert_eq!(
+        game.state.controller(p(2)),
+        Some(side(0)),
+        "시설을 빼앗았다"
+    );
+    assert!(taken.deaths.is_empty());
+    game.state.divisions[0].strength = 1;
+    game.break_in(2, 2);
+    while game.state.divisions.len() == 2 {
         game.step();
     }
-    assert_eq!(game.outcome(), None);
-    assert!(game.state.divisions.iter().all(|d| d.faction == side(1)));
-    assert_eq!(game.state.factions[0].gathered, 0);
-
-    // 하나뿐인 허브가 교전으로 멈춰 집결량이 0이 되어도 그렇다.
-    let mut world = line("0011");
-    site(&mut world, 1, 1, 1);
-    add_division(&mut world, 0, 1, None);
-    add_division(&mut world, 1, 2, None);
-    let mut game = Game::new(world);
-    game.break_in(2, 1);
+    assert_eq!(game.state.controller(p(2)), Some(side(1)), "되찾았다");
+    game.state.provinces[2].factory = 0;
     game.step();
-    assert_eq!(game.state.factions[0].gathered, 0);
+    assert!(game.state.divisions.iter().all(|d| d.faction == side(1)));
     assert_eq!(game.outcome(), None);
+    assert!(game.state.factions.iter().all(|f| f.defeat.is_none()));
+}
+
+/// 사단과 생산 시설이 함께 없어진 틱에 진다. 땅과 허브와 재고가 남아 있어도 그렇다. 어느 쪽을 나중에
+/// 잃든 같다. 남은 땅은 시설을 쥔 쪽에 넘어간다.
+#[test]
+fn losing_every_division_and_factory_is_defeat() {
+    let destroyed = |left| {
+        Some(Defeat {
+            cause: DefeatCause::Destroyed,
+            heir: Some(side(1)),
+            left,
+        })
+    };
+    // 마지막 생산 시설을 빼앗긴다. 사단은 처음부터 없다.
+    let mut world = line("0001");
+    site(&mut world, 0, 5, 0);
+    site(&mut world, 2, 1, 2);
+    world.initial_stock = 500;
+    add_division(&mut world, 1, 3, None);
+    let mut game = Game::new(world);
+    let stock = game.state.provinces[0].stock;
+    assert!(stock > 0);
+    game.step();
+    assert_eq!(game.state.factions[0].defeat, None);
+    game.break_in(1, 2);
+    game.step();
+    assert_eq!(game.state.factions[0].defeat, destroyed(2));
+    assert_eq!(game.winner(), Some(1));
+    assert_eq!(game.owners(), [1; 4]);
+    assert_eq!(
+        (game.state.provinces[0].hub, game.state.provinces[0].stock),
+        (5, stock),
+        "허브와 재고는 땅과 함께 넘어간다"
+    );
+
+    // 마지막 사단이 싸우다 소멸한다. 생산 시설은 먼저 빼앗겼다.
+    let mut world = line("0001");
+    site(&mut world, 2, 1, 2);
+    add_division(&mut world, 1, 3, None);
+    add_division(&mut world, 0, 1, None);
+    let mut game = Game::new(world);
+    game.break_in(1, 2);
+    game.step();
+    assert_eq!(game.state.controller(p(2)), Some(side(1)));
+    assert_eq!(game.state.factions[0].defeat, None, "사단이 남아 있다");
+    game.break_in(2, 2);
+    game.state.divisions[1].strength = 1;
+    while game.state.divisions.len() == 2 {
+        assert_eq!(game.state.factions[0].defeat, None);
+        game.step();
+    }
+    assert_eq!(game.state.factions[0].defeat, destroyed(2));
+    assert_eq!(game.state.factions[0].lost, 1);
+}
+
+/// 짓는 중인 생산 시설과 창설 중인 사단은 세지 않는다.
+#[test]
+fn unfinished_works_do_not_hold_off_defeat() {
+    let mut world = line("0001");
+    site(&mut world, 0, 5, 0);
+    site(&mut world, 2, 1, 2);
+    world.initial_stock = 1000;
+    add_division(&mut world, 1, 3, None);
+    let mut game = Game::new(world);
+    let build = Command {
+        faction: side(0),
+        order: Order::Build {
+            facility: Build::Factory,
+            provinces: vec![p(0)],
+            level: 1,
+        },
+    };
+    assert_eq!(game.give(&[build, raise(0, 0)]).rejections, []);
+    game.step();
+    assert_eq!(game.state.factions[0].works.len(), 2);
+    let work = game.state.provinces[0].factory_work;
+    assert!(work > 0);
+    game.break_in(1, 2);
+    game.step();
+    let book = &game.state.factions[0];
+    assert_eq!(book.defeat.unwrap().cause, DefeatCause::Destroyed);
+    assert!(book.works.is_empty(), "벌여 둔 일은 사라진다");
+    assert!(
+        game.state.provinces[0].factory_work >= work,
+        "칸에 쌓인 진행량은 빼앗긴 칸에서처럼 남는다"
+    );
+}
+
+/// 지는 세계: 진영 0이 레벨 10의 시설을 5, 3, 2로 나눠 가졌고, 사단은 넉넉하다.
+fn ten_levels(surrender_below: Option<i64>) -> World {
+    let mut world = line("000000012");
+    for (at, factory) in [(1, 5), (2, 3), (3, 2), (7, 1), (8, 1)] {
+        site(&mut world, at, 1, factory);
+    }
+    world.surrender_below = surrender_below;
+    for _ in 0..3 {
+        add_division(&mut world, 0, 5, None);
+    }
+    world
+}
+
+/// 칸의 주인을 바꾼다. 다음 틱에 사단 하나를 잃게 해서 판정을 받는다.
+fn take(game: &mut Game, cells: &[(usize, usize)]) {
+    for &(at, faction) in cells {
+        game.state.provinces[at].controller = Some(side(faction));
+    }
+    game.state.divisions[0].strength = 0;
+    game.step();
+}
+
+/// 가진 생산 시설의 레벨의 합이 시작할 때의 20% **아래**로 내려가면 항복한다. 20%와 같을 때까지는
+/// 아니다. 기준이 없는 시나리오에서는 하나도 없어도 항복하지 않는다.
+#[test]
+fn a_nation_that_lost_its_factories_surrenders_where_the_scenario_says_so() {
+    let mut game = Game::new(ten_levels(Some(200)));
+    take(&mut game, &[(1, 1), (2, 1)]);
+    assert_eq!(game.state.factions[0].defeat, None, "열에 둘이 남았다");
+    take(&mut game, &[(3, 2)]);
+    assert_eq!(
+        game.state.factions[0].defeat,
+        Some(Defeat {
+            cause: DefeatCause::Overrun,
+            heir: Some(side(1)),
+            left: 4,
+        })
+    );
+    assert!(game.state.divisions.is_empty(), "남은 사단이 사라진다");
+    assert_eq!(
+        game.state.controller(p(3)),
+        Some(side(2)),
+        "남의 땅은 그대로다"
+    );
+    assert_eq!(game.outcome(), None, "둘이 남아 이어 간다");
+
+    let mut game = Game::new(ten_levels(None));
+    take(&mut game, &[(1, 1), (2, 1), (3, 2)]);
+    assert_eq!(game.state.factions[0].defeat, None);
+
+    // 빼앗은 시설과 올린 레벨도 가진 것이다.
+    let mut game = Game::new(ten_levels(Some(200)));
+    game.state.provinces[3].factory = 1;
+    take(&mut game, &[(1, 1), (2, 1), (7, 0)]);
     assert_eq!(game.state.factions[0].defeat, None);
 }
 
-/// 마지막 프로빈스를 잃은 틱에 지고, 판이 끝난다. 적지에 남아 있던 사단도 사라진다.
+/// 시설을 지키던 사단이 소멸하지 않고 물러나기만 해도, 칸이 넘어간 그 틱에 항복한다.
 #[test]
-fn losing_the_last_province_ends_the_match() {
-    let mut world = line("0111");
-    site(&mut world, 0, 1, 3);
-    add_division(&mut world, 1, 1, None);
-    add_division(&mut world, 0, 0, None);
-    add_division(&mut world, 1, 1, None);
+fn a_retreat_from_the_last_factories_is_enough() {
+    let mut world = line("0011");
+    site(&mut world, 2, 1, 9);
+    site(&mut world, 3, 1, 1);
+    world.surrender_below = Some(200);
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 2, None);
     let mut game = Game::new(world);
-    game.break_in(2, 1); // 진영 0의 사단은 적의 칸에서 싸운다
+    game.break_in(1, 2);
+    game.state.divisions[1].org = 1;
     game.step();
-    assert!(game.state.provinces[1].in_battle);
-    game.break_in(1, 0); // 그 사이에 빈 칸을 빼앗긴다
-    let result = game.step();
+    assert_eq!(game.state.controller(p(2)), Some(side(0)));
+    assert_eq!(game.state.factions[1].lost, 0, "싸우다 소멸하지 않았다");
+    let defeat = game.state.factions[1].defeat.expect("그 틱에 항복한다");
+    assert_eq!(defeat.cause, DefeatCause::Overrun);
+    assert_eq!((defeat.heir, defeat.left), (Some(side(0)), 1));
+}
+
+/// 생산 시설이 처음부터 없던 나라에는 항복의 기준이 없다. 사단이 모두 없어져야 진다.
+#[test]
+fn a_nation_without_factories_at_the_start_does_not_surrender() {
+    let mut world = line("0012");
+    site(&mut world, 2, 1, 1);
+    site(&mut world, 3, 1, 1);
+    world.surrender_below = Some(200);
+    for _ in 0..2 {
+        add_division(&mut world, 0, 0, None);
+    }
+    let mut game = Game::new(world);
+    take(&mut game, &[(1, 1)]);
+    assert_eq!(game.state.factions[0].defeat, None);
+    take(&mut game, &[]);
+    let defeat = game.state.factions[0].defeat.unwrap();
+    assert_eq!(defeat.cause, DefeatCause::Destroyed);
+    // 처음의 시설이 없으니 처음의 칸을 쥔 나라가 받는다.
+    assert_eq!((defeat.heir, defeat.left), (Some(side(1)), 1));
     assert_eq!(game.state.controller(p(0)), Some(side(1)));
-    assert_eq!(game.state.factions[0].defeat, Some(Defeat::NoLand));
-    assert_eq!(game.winner(), Some(1));
-    assert_eq!(result.deaths.len(), 1);
-    assert_eq!(result.deaths[0].division, DivisionId(2));
-    assert_eq!(game.state.factions[0].lost, 0, "싸우다 잃은 것이 아니다");
-    assert_eq!(game.state.divisions.len(), 2);
-    assert!(!game.state.provinces[1].in_battle, "교전도 끝난다");
-    assert!(game.state.divisions.iter().all(|d| d.role.is_none()));
+}
+
+/// 받는 나라는 진 나라의 처음 시설을, 처음의 레벨로 쳐서 가장 많이 쥔 나라다. 그 뒤에 올린 레벨도,
+/// 자기가 처음부터 가진 시설도 보지 않는다. 같으면 진 나라의 처음 칸을 더 많이 쥔 쪽이고, 그것도 같으면
+/// 틱마다 돌아가며 고른다.
+#[test]
+fn the_land_goes_to_who_holds_most_of_the_first_factories() {
+    let heir = |cells: &[(usize, usize)], change: fn(&mut State)| {
+        let mut game = Game::new(ten_levels(Some(999)));
+        change(&mut game.state);
+        take(&mut game, cells);
+        let defeat = game.state.factions[0].defeat.unwrap();
+        for at in (0..7).filter(|at| cells.iter().all(|(taken, _)| taken != at)) {
+            assert_eq!(game.state.provinces[at].controller, defeat.heir);
+        }
+        assert_eq!(defeat.left, u32::try_from(7 - cells.len()).unwrap());
+        assert_eq!(game.state.check(game.engine.world()), Ok(()));
+        defeat.heir.map(FactionId::index)
+    };
+    assert_eq!(heir(&[(2, 1), (3, 2)], |_| ()), Some(1));
+    assert_eq!(heir(&[(2, 2), (3, 1)], |_| ()), Some(2));
+    // 땅이 더 많아도 시설이 적으면 아니다.
+    assert_eq!(heir(&[(2, 2), (3, 1), (0, 1), (4, 1)], |_| ()), Some(2));
+    // 빼앗은 쪽이 더 지어도 처음의 레벨로 친다.
+    let built = |s: &mut State| s.provinces[3].factory = 9;
+    assert_eq!(heir(&[(2, 1), (3, 2)], built), Some(1));
+    // 자기 시설의 크기는 상관없다.
+    let rich = |s: &mut State| s.provinces[8].factory = 10;
+    assert_eq!(heir(&[(2, 1), (3, 2)], rich), Some(1));
+    // 5 대 3 + 2로 시설이 같으면, 칸을 더 많이 쥔 쪽이다.
+    assert_eq!(heir(&[(1, 1), (2, 2), (3, 2)], |_| ()), Some(2));
+    assert_eq!(heir(&[(1, 2), (2, 1), (3, 1)], |_| ()), Some(1));
+    // 칸까지 같으면 번호가 작은 쪽이 늘 받지 않는다. 같은 틱이면 늘 같다.
+    let even = [(1, 1), (0, 1), (2, 2), (3, 2)];
+    let at_tick = |s: &mut State| s.tick = 1;
+    assert_eq!(heir(&even, |_| ()), Some(2));
+    assert_eq!(heir(&even, at_tick), Some(1));
+    assert_eq!(heir(&even, at_tick), Some(1));
+}
+
+/// 그 순간 들어가 싸우던 칸은 그 사단의 나라가 갖는다. 두 나라가 함께 들어와 있으면 먼저 들어온
+/// 쪽이다(rules.md §4). 나머지만 시설을 쥔 나라에 넘어간다. 사단들은 서 있던 자리에 그대로 있고
+/// 싸움이 끝난다.
+#[test]
+fn a_battle_decides_the_cell_it_is_fought_in() {
+    let mut world = line("00000012");
+    for (at, factory) in [(0, 8), (3, 1), (6, 1), (7, 1)] {
+        site(&mut world, at, 1, factory);
+    }
+    world.surrender_below = Some(200);
+    for (faction, at) in [(0, 1), (0, 5), (0, 5), (1, 6), (2, 7), (2, 7)] {
+        add_division(&mut world, faction, at, None);
+    }
+    let mut game = Game::new(world);
+    let enter = |game: &mut Game, id: u32, at: usize, tick: u64| {
+        game.break_in(id, at);
+        let index = game.state.division_index(DivisionId(id)).unwrap();
+        let d = &mut game.state.divisions[index];
+        d.entry = Some(Entry {
+            from: p(at + 1),
+            tick,
+        });
+    };
+    game.state.tick = 10;
+    enter(&mut game, 5, 1, 1); // 2의 사단 혼자
+    enter(&mut game, 6, 5, 3); // 2가 먼저
+    enter(&mut game, 4, 5, 5);
+    game.step();
+    assert!(game.state.provinces[1].in_battle && game.state.provinces[5].in_battle);
+    assert_eq!(game.state.factions[0].defeat, None);
+
+    // 다른 나라(1)가 큰 시설을 빼앗아 무너진다. 판정은 땅이나 사단을 잃은 틱에 본다.
+    game.state.provinces[0].controller = Some(side(1));
+    let give_up = game.state.division_index(DivisionId(1)).unwrap();
+    game.state.divisions[give_up].location = p(4);
+    let result = game.step();
+    assert_eq!(
+        game.state.factions[0].defeat,
+        Some(Defeat {
+            cause: DefeatCause::Overrun,
+            heir: Some(side(1)),
+            left: 3,
+        })
+    );
+    assert_eq!(game.owners(), [1, 2, 1, 1, 1, 2, 1, 2]);
+    let gone: Vec<_> = result.deaths.iter().map(|d| d.division.0).collect();
+    assert_eq!(gone, [1, 2, 3]);
+    for (id, at) in [(4, 5), (5, 1), (6, 5)] {
+        let d = game.state.division(DivisionId(id)).unwrap();
+        assert_eq!(d.location, p(at), "그 자리에 서 있다");
+        assert_eq!(d.role, None);
+    }
+    assert!(game.state.provinces.iter().all(|p| !p.in_battle));
+    assert_eq!(game.state.check(game.engine.world()), Ok(()));
+    // 이어서 도는 판에서 둘은 이제 서로 싸운다.
+    game.step();
+    assert!(game.state.provinces[5].in_battle);
+}
+
+/// 한 틱에 여럿이 지면 모두 그 틱의 같은 상태에서 정한다. 함께 진 나라는 받지 못하고, 서로 빼앗은
+/// 땅도 남은 나라에 간다. 번호의 차례를 뒤집어도 같다.
+#[test]
+fn nations_that_fall_together_leave_nothing_to_each_other() {
+    // 진영 a와 b가 서로의 큰 시설을 빼앗은 채 함께 항복한다. c는 a의 것을, d는 b의 것을 조금 쥐었다.
+    // `big`가 1이면 함께 진 나라와 남은 나라가 똑같이 쥐었다. 진 나라와의 동률은 동률이 아니다.
+    let play = |order: [usize; 4], big: u8| {
+        let [a, b, c, d] = order;
+        let owners: String = [a, a, a, b, b, b, c, d]
+            .iter()
+            .map(usize::to_string)
+            .collect();
+        let mut world = line(&owners);
+        for (at, factory) in [(0, big), (1, 1), (3, big), (4, 1), (6, 1), (7, 1)] {
+            site(&mut world, at, 1, factory);
+        }
+        let mut game = Game::new(world);
+        for (at, faction) in [(0, b), (1, c), (3, a), (4, d)] {
+            game.state.provinces[at].controller = Some(side(faction));
+        }
+        let result = game.give(&[surrender(a), surrender(b)]);
+        assert_eq!(result.rejections, []);
+        let fell = |f: usize| game.state.factions[f].defeat.unwrap();
+        assert_eq!(fell(a).heir, Some(side(c)));
+        assert_eq!(fell(b).heir, Some(side(d)));
+        // a가 쥔 것(3번, 2번 칸)은 c에게, b가 쥔 것(0번, 5번 칸)은 d에게 간다.
+        assert_eq!(game.owners(), [d, c, c, c, d, d, c, d]);
+    };
+    for big in [5, 1] {
+        play([0, 1, 2, 3], big);
+        play([1, 0, 3, 2], big);
+        play([3, 2, 1, 0], big);
+    }
 }
 
 /// 항복하면 그 틱에 끝난다. 집결량이 많아도 진다.
@@ -353,10 +657,9 @@ fn surrender_ends_the_match_at_once() {
         go(0, 1, 1),
         Command {
             faction: side(0),
-            order: Order::Queue {
-                army,
-                order_id: 1,
-                task: Task::Front(p(1)),
+            order: Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::Corps(army),
             },
         },
         raise(0, 0),
@@ -371,21 +674,27 @@ fn surrender_ends_the_match_at_once() {
             .all(|r| r.reason == RejectReason::MatchOver)
     );
     assert_eq!(result.rejections.len(), 4);
-    assert_eq!(game.state.factions[0].defeat, Some(Defeat::Surrendered));
+    assert_eq!(
+        game.state.factions[0].defeat,
+        Some(Defeat {
+            cause: DefeatCause::Surrendered,
+            heir: None, // 아무도 빼앗지 않았다
+            left: 2,
+        })
+    );
     assert_eq!(game.winner(), Some(1));
-    assert_eq!(game.scores(), [18, 2]);
+    assert_eq!(game.scores(), [0, 2], "진 진영에는 땅이 없다");
     assert!(game.state.divisions.iter().all(|d| d.faction == side(1)));
 
     // 진 진영의 명령은 접수할 때도 거부한다.
-    let next = Command {
+    let halt = Command {
         faction: side(0),
-        order: Order::MoveNext {
+        order: Order::Halt {
             division: DivisionId(1),
-            destination: p(1),
         },
     };
-    let front = commands[2].clone();
-    for command in [go(0, 1, 1), next, front, raise(0, 0), surrender(0)] {
+    let assign = commands[2].clone();
+    for command in [go(0, 1, 1), halt, assign, raise(0, 0), surrender(0)] {
         let got = game.engine.validate(&game.state, &command);
         assert_eq!(got, Err(RejectReason::MatchOver));
         let nothing = std::iter::empty();
@@ -419,7 +728,7 @@ fn surrendering_together_is_a_draw() {
 }
 
 /// 진영이 셋이면 하나가 항복해도 나머지가 이어 간다. 항복한 진영은 사단과 일이 사라지고 경제가
-/// 멈추며, 땅과 재고는 남아 들어간 쪽이 차지한다.
+/// 멈춘다. 그 시설을 빼앗은 쪽이 없었으면 땅은 재고와 함께 주인 없이 남아, 들어간 쪽이 차지한다.
 #[test]
 fn the_others_play_on() {
     let mut world = line("001122");
@@ -448,15 +757,9 @@ fn the_others_play_on() {
             who: Claimant::Hubs,
             before: None,
         }),
-        order(Order::Queue {
-            army,
-            order_id: 1,
-            task: Task::Front(p(2)),
-        }),
     ]);
     let before = &game.state.factions[1];
     assert!(before.works.len() == 1 && !before.order.is_empty());
-    assert_eq!(game.state.armies[0].queue.len(), 1);
     let stock = game.state.provinces[3].stock;
 
     let result = game.give(&[surrender(1), go(0, 1, 2)]);
@@ -465,7 +768,7 @@ fn the_others_play_on() {
     assert_eq!(game.outcome(), None);
     let fallen = &game.state.factions[1];
     assert!(fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0);
-    assert!(fallen.order.is_empty() && game.state.armies[0].queue.is_empty());
+    assert!(fallen.order.is_empty());
     assert_eq!(
         game.state.provinces[3].stock, stock,
         "진 진영의 시설은 멈춘다"
@@ -480,8 +783,9 @@ fn the_others_play_on() {
         Some(side(0)),
         "빈 땅을 차지한다"
     );
-    // 진 진영은 집결량이 가장 커도 이기지 못한다. 남은 둘은 같아서 무승부다.
-    assert_eq!(game.scores(), [4, 18, 4]);
+    // 주인 없는 시설은 아무도 돌리지 않는다. 남은 둘은 같아서 무승부다.
+    assert_eq!(game.state.controller(p(3)), None);
+    assert_eq!(game.scores(), [4, 0, 4]);
     assert_eq!(game.winner(), None);
 
     // 둘째까지 빠지면 남은 하나가 이긴다.
@@ -541,11 +845,18 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
     };
     let accept = |game: &Game| game.engine.plan_works(&game.state, &raise, &mut None);
     assert_eq!(accept(&game), Err(RejectReason::NoHub));
-    // 전의 엔진은 접수했다. 그 기록이 전과 같이 되살아나도록, 적용할 때는 여전히 받는다.
+    // 적용할 때도 같은 교전을 본다(버전 10에서 두 검증을 합쳤다).
     let mut after = game.state.clone();
     let result = game.engine.step(&mut after, std::slice::from_ref(&raise));
-    assert_eq!(result.rejections, []);
-    assert_eq!(after.factions[owner.index()].works.len(), 1);
+    assert_eq!(
+        result
+            .rejections
+            .iter()
+            .map(|r| r.reason)
+            .collect::<Vec<_>>(),
+        [RejectReason::NoHub]
+    );
+    assert!(after.factions[owner.index()].works.is_empty());
 
     // 다른 진영이 나가면 바로 돈다.
     game.state.divisions.retain(|d| d.faction == owner);

@@ -27,20 +27,20 @@ fn run(world: World, seed: u64, script_seed: u64, ticks: usize) -> State {
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(seed);
     for _ in 0..ticks {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         engine.step(&mut state, &commands);
     }
     state
 }
 
-/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 땅을 모두 잃어 1,088틱에
-/// 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
+/// 샘플 시나리오, 시드 42, 스크립트 시드 7의 마지막 상태 해시(한쪽이 사단과 생산 시설을 모두 잃어
+/// 1,088틱에 끝난다). 어느 CPU에서나 같아야 한다. 규칙을 일부러 바꿀 때만(`SIM_VERSION`을 올리며) 고친다.
 #[test]
 fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "7cc81cab2d6bf9d8df85e294fc4fa485c0058b85313f4fa7e62ef5b1df16c79d"
+        "5db728e4c763edbd370763c6851f80bd94b798964cfdc4d86c08c7748be53ffd"
     );
 }
 
@@ -126,9 +126,12 @@ fn committed_scenarios_fill_every_field() {
             armies,
             initial_stock,
             time_limit,
+            surrender_below,
         } = scenario(name);
         mark("initial_stock", initial_stock > 0);
         mark("time_limit", time_limit.is_some());
+        // 항복의 기준은 나라가 여럿인 유럽에만 있다(mapgen의 tests/europe.rs가 본다).
+        assert_eq!(surrender_below, None, "{name}");
         mark("scenario", !scenario_name.is_empty());
         if let Some(shape) = geometry {
             assert_eq!(shape.polygons.len(), provinces.len());
@@ -196,18 +199,10 @@ fn committed_scenarios_fill_every_field() {
         let OperationRules {
             max_queued,
             army_size,
-            order_delay,
-            planning_max,
-            planning_gain,
-            planning_decay,
             modes,
         } = operations;
         mark("operations.max_queued", max_queued > 0);
         mark("operations.army_size", army_size > 0);
-        mark("operations.order_delay", order_delay > 0);
-        mark("operations.planning_max", planning_max > 0);
-        mark("operations.planning_gain", planning_gain > 0);
-        mark("operations.planning_decay", planning_decay > 0);
         // 세 방식이 서로 다른 값이어야 세 칸을 모두 읽은 것이다.
         let [careful, balanced, aggressive] = modes;
         for (
@@ -233,18 +228,12 @@ fn committed_scenarios_fill_every_field() {
             name,
             attack_bonus,
             defense_bonus,
-            planning_max_bonus,
-            planning_gain_bonus,
-            mode_shift,
         } in commanders
         {
             mark("commander.key", !key.is_empty());
             mark("commander.name", !name.is_empty());
             mark("commander.attack_bonus", attack_bonus != 0);
             mark("commander.defense_bonus", defense_bonus != 0);
-            mark("commander.planning_max_bonus", planning_max_bonus != 0);
-            mark("commander.planning_gain_bonus", planning_gain_bonus != 0);
-            mark("commander.mode_shift", mode_shift != 0);
         }
 
         for InitialArmy {
@@ -257,7 +246,8 @@ fn committed_scenarios_fill_every_field() {
             mark("army.key", !key.is_empty());
             mark("army.faction", faction.get() > 1);
             mark("army.name", !name.is_empty());
-            mark("army.commander", commander.is_some());
+            // 커밋된 시나리오의 군단에는 군단장이 없다. 읽는지는 loader.rs가 본다.
+            assert!(commander.is_none());
         }
 
         for Terrain {
@@ -317,7 +307,6 @@ fn committed_scenarios_fill_every_field() {
             hub,
             factory,
             coast,
-            victory_points,
             edges,
         } in provinces
         {
@@ -331,7 +320,6 @@ fn committed_scenarios_fill_every_field() {
             mark("province.factory", factory > 0);
             mark("province.coast true", coast);
             mark("province.coast false", !coast);
-            mark("province.victory_points", victory_points > 0);
             mark("province.edges", !edges.is_empty());
             for Edge {
                 to,
@@ -348,10 +336,9 @@ fn committed_scenarios_fill_every_field() {
             }
         }
 
-        for Faction { key, name, capital } in factions {
+        for Faction { key, name } in factions {
             mark("faction.key", !key.is_empty());
             mark("faction.name", !name.is_empty());
-            mark("faction.capital", capital.is_some());
         }
 
         mark(

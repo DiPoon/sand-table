@@ -1,10 +1,10 @@
 //! 유럽 지도의 틱 시간. 나라마다의 허브와 사단의 수를 찍고, 판 다섯에서 틱의 평균과 가장 긴 틱을
-//! 잰다. 엔진만의 시간이다(뷰와 전송은 들지 않는다).
+//! 잰다. 엔진만의 시간이다(뷰와 전송, 길과 작전을 정하는 참모의 시간은 들지 않는다).
 //!
 //! - 조용한 판: 아무도 움직이지 않는다.
 //! - 사단마다 공격: 서 있는 사단마다 가장 가까운 적지로 가라는 이동 명령을 내린다.
 //! - 한 나라의 섬멸: 독일의 군단만 저마다 가장 가까운 적의 본토를 섬멸하게 한다.
-//! - 모두 섬멸: 모든 나라의 군단이 적의 본토를 섬멸하게 한다. 작전 계산(사단의 자리와 길)이 더 든다.
+//! - 모두 섬멸: 모든 나라의 군단이 적의 본토를 섬멸하게 한다.
 //! - 다친 채로 섬멸: 같은 판에서 모든 사단이 늘 병력의 절반을 잃은 채다. 생산품을 나누는 계산이
 //!   가장 무거운 모양이다.
 //!
@@ -14,7 +14,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sim::{Command, Division, Engine, FactionId, Order, ProvinceId, State, Task, Wait, World};
+use sim::testkit::order_to;
+use sim::{Command, Division, Engine, FactionId, ProvinceId, State, World};
+use staff::{Map, Order, Staff, Task, Wait};
+use view::View;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -27,12 +30,22 @@ fn main() {
     run(&world, "quiet", ticks, |_, _| {}, |_| Vec::new());
     let march = |state: &State| march(&world, state);
     run(&world, "every division attacks", ticks, |_, _| {}, march);
-    let all = |state: &State| attack(&world, state);
-    let one = |state: &State| {
-        let mut commands = attack(&world, state);
-        commands.retain(|c| world.factions[c.faction.index()].key == "germany");
-        commands
+    let sweeping = |key: Option<&str>| {
+        let factions =
+            (0..world.factions.len()).filter(|&f| key.is_none_or(|k| world.factions[f].key == k));
+        let factions = factions.map(FactionId::from_index);
+        let mut staffs: Vec<_> = factions
+            .map(|f| (f, Staff::new(Map::of(&world), f)))
+            .collect();
+        let world = &world;
+        move |state: &State| {
+            let given = staffs
+                .iter_mut()
+                .flat_map(|(f, staff)| attack(world, state, *f, staff));
+            given.collect()
+        }
     };
+    let (one, all) = (sweeping(Some("germany")), sweeping(None));
     run(&world, "one country sweeps", ticks, |_, _| {}, one);
     run(&world, "every corps sweeps", ticks, |_, _| {}, all);
     let half = |world: &World, state: &mut State| {
@@ -41,7 +54,8 @@ fn main() {
             d.strength = d.strength.min(full / 2);
         }
     };
-    run(&world, "every corps sweeps, always hurt", ticks, half, all);
+    let hurt = sweeping(None);
+    run(&world, "every corps sweeps, always hurt", ticks, half, hurt);
 }
 
 /// 나라마다 땅, 허브, 생산 시설의 레벨, 사단.
@@ -72,7 +86,7 @@ fn run(
     name: &str,
     ticks: u32,
     before: impl Fn(&World, &mut State),
-    orders: impl Fn(&State) -> Vec<Command>,
+    mut orders: impl FnMut(&State) -> Vec<Command>,
 ) {
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(1);
@@ -105,47 +119,39 @@ fn march(world: &World, state: &State) -> Vec<Command> {
     let idle = |d: &&Division| d.path.is_empty() && d.entry.is_none() && !d.retreating;
     (state.divisions.iter().filter(idle))
         .filter_map(|d| {
+            let target = nearest_enemy(world, &control, d.faction, d.location)?;
             Some(Command {
                 faction: d.faction,
-                order: Order::Move {
-                    division: d.id,
-                    destination: nearest_enemy(world, &control, d.faction, d.location)?,
-                },
+                order: order_to(world, state, d.id, target)?,
             })
         })
         .collect()
 }
 
-/// 놀고 있는 군단마다, 첫 사단에서 가장 가까운 적지를 섬멸하게 한다.
-fn attack(world: &World, state: &State) -> Vec<Command> {
+/// 나라의 놀고 있는 군단마다, 첫 사단에서 가장 가까운 적지를 섬멸하게 한다.
+fn attack(world: &World, state: &State, faction: FactionId, staff: &mut Staff) -> Vec<Command> {
     let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-    let mut out = Vec::new();
-    for army in state.armies.iter().filter(|a| !a.dissolved && !a.running) {
+    staff.observe(&View::build(world, state, faction));
+    let armies: Vec<_> = staff.armies().filter(|a| !a.running).cloned().collect();
+    for army in armies {
         let Some(first) = state.divisions.iter().find(|d| d.army == Some(army.id)) else {
             continue;
         };
-        let Some(target) = nearest_enemy(world, &control, army.faction, first.location) else {
+        let Some(target) = nearest_enemy(world, &control, faction, first.location) else {
             continue;
-        };
-        let Some(task) = Task::destroy(world, &control, army.faction, target) else {
-            continue;
-        };
-        let mut give = |order| {
-            out.push(Command {
-                faction: army.faction,
-                order,
-            });
         };
         if army.queue.is_empty() && army.wait != Some(Wait::Paused) {
-            give(Order::Queue {
+            let queue = Order::Queue {
                 army: army.id,
                 order_id: army.last_order_id + 1,
-                task,
-            });
+                task: Task::Destroy(target),
+            };
+            staff.order(&queue).expect("다른 나라의 칸이다");
         }
-        give(Order::Start { army: army.id });
+        let _ = staff.order(&Order::Start { army: army.id });
     }
-    out
+    let given = staff.commands().into_iter();
+    given.map(|order| Command { faction, order }).collect()
 }
 
 /// `from`에서 걸어서 가장 가까운 다른 나라의 칸.

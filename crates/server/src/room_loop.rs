@@ -29,11 +29,16 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::room::{Event, Info, Room};
+use crate::seat;
 
 /// 방의 받은편지함의 크기. 가득 차면 세션이 자리가 날 때까지 기다린다. 그동안 그 세션은
 /// 클라이언트의 메시지를 더 읽지 않으므로, 너무 빨리 보내는 클라이언트가 방의 메모리를
 /// 늘리지 못한다.
-const INBOX_CAPACITY: usize = 256;
+const INBOX_CAPACITY: usize = 1024;
+
+/// 틱과 틱 사이에 처리하는 일의 수. 이만큼 했는데 틱의 때가 되었으면 남은 일은 그 틱 뒤로 미룬다. 명령을 끝없이
+/// 쏟아붓는 세션이 판을 세우지 못하게 한다.
+const MOST_BETWEEN_TICKS: usize = 2048;
 
 /// 세션이 방에 말하는 통로. 복제해서 세션마다 하나씩 쥔다.
 #[derive(Debug, Clone)]
@@ -68,34 +73,51 @@ pub fn spawn(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> (RoomHandle, JoinHandle<Stopped>) {
     let (inbox, events) = mpsc::channel(INBOX_CAPACITY);
+    let seats = inbox.downgrade();
     let handle = RoomHandle {
         inbox,
         info: room.info(),
     };
-    (handle, tokio::spawn(run(room, events, shutdown)))
+    (handle, tokio::spawn(run(room, events, seats, shutdown)))
 }
 
 async fn run(
     mut room: Room,
     mut events: mpsc::Receiver<Event>,
+    seats: mpsc::WeakSender<Event>,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
     // `select!`이 매번 같은 퓨처를 다시 기다리게 고정(pin)한다.
     tokio::pin!(shutdown);
     let mut next_tick = Instant::now();
+    let mut handled = 0; // 지난 틱 뒤로 처리한 일의 수
     let mut failure = None;
     loop {
+        // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
+        seat::fill(&mut room, &seats);
+        room.settle();
         let running = room.is_running();
+        let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
+            // 적힌 차례로 본다: 와 있는 일이 틱보다 먼저다. 틱이 간격보다 오래 걸리면 다음 틱의 때는 늘 이미 되어
+            // 있다. 그때 아무거나 고르면 틱마다 일을 한두 개만 하게 되어, 참모의 명령 수백 개 뒤에 선 일시정지가
+            // 수십 초씩 밀린다.
+            biased;
             () = &mut shutdown => break,
-            event = events.recv() => {
+            event = events.recv(), if !tick_first => {
+                handled += 1;
                 // 핸들이 모두 사라졌다: 서버가 끝나는 중이다.
                 let Some(event) = event else { break };
                 let interval = room.interval();
                 room.handle(event);
-                if room.rematch_wanted()
-                    && let Err(e) = tokio::task::block_in_place(|| room.rematch())
-                {
+                let written = if room.rematch_wanted() {
+                    tokio::task::block_in_place(|| room.rematch())
+                } else if room.limit_unsaved() {
+                    tokio::task::block_in_place(|| room.save_time_limit())
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = written {
                     tracing::error!(room = %room.id(), error = %e, "match stopped");
                     failure = Some(e);
                     break;
@@ -108,6 +130,7 @@ async fn run(
             }
             () = tokio::time::sleep_until(next_tick), if running => {
                 let started = Instant::now();
+                handled = 0;
                 if let Err(e) = tokio::task::block_in_place(|| room.tick()) {
                     tracing::error!(room = %room.id(), error = %e, "match stopped");
                     failure = Some(e);
@@ -130,4 +153,132 @@ async fn run(
         }
     };
     (room, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use sim::{DivisionId, Order};
+    use tokio::sync::oneshot;
+
+    use super::*;
+    use crate::message::{ErrorMessage, Outgoing, Status};
+    use crate::room::{ClientId, OUTBOX_CAPACITY, RoomConfig};
+
+    const HOST: ClientId = ClientId(1);
+    const GUEST: ClientId = ClientId(2);
+
+    /// 틱 간격이 가장 짧고 틱마다 디스크를 기다리는 판. 다음 틱의 때가 거의 늘 되어 있다.
+    fn late_room(dir: &Path) -> Room {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
+            id: "m".into(),
+            world: data::load(&data, "sample").unwrap(),
+            seed: 1,
+            dir: Some(dir.to_path_buf()),
+            hash_interval: 1,
+            snapshot_interval: 1000,
+            speeds: vec![Duration::from_millis(1); 2],
+        })
+        .unwrap()
+    }
+
+    fn halt(seq: u32) -> Event {
+        let division = DivisionId(1);
+        Event::Command {
+            client: HOST,
+            seq,
+            order: Some(Order::Halt { division }),
+        }
+    }
+
+    /// 두 사람이 들어와 시작한 판에, 처음부터 받은편지함에 쌓인 `then`을 처리하게 한다. 일이 끝나면 멈춘 방과
+    /// 호스트가 받은 것을 돌려준다.
+    async fn run_with(dir: &Path, then: Vec<Event>) -> (Room, Vec<Outgoing>) {
+        let (inbox, events) = mpsc::channel(then.len() + 3);
+        let mut queues = Vec::new();
+        let mut reasons: Vec<oneshot::Receiver<ErrorMessage>> = Vec::new();
+        for (client, faction) in [(HOST, "azure"), (GUEST, "crimson")] {
+            let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let (dropped, reason) = oneshot::channel();
+            queues.push(queue);
+            reasons.push(reason);
+            let join = Event::Join {
+                client,
+                name: faction.into(),
+                faction: faction.into(),
+                token: String::new(),
+                outbox,
+                dropped,
+            };
+            inbox.try_send(join).unwrap();
+        }
+        inbox.try_send(Event::Start { client: HOST }).unwrap();
+        for event in then {
+            inbox.try_send(event).unwrap();
+        }
+        let seats = inbox.downgrade();
+        drop(inbox); // 쌓인 것을 다 처리하면 끝난다
+        let room = late_room(dir);
+        let task = tokio::spawn(run(room, events, seats, std::future::pending()));
+        let (room, result) = task.await.unwrap();
+        result.unwrap();
+        let mut got = Vec::new();
+        while let Ok(message) = queues[0].try_recv() {
+            got.push(message);
+        }
+        (room, got)
+    }
+
+    fn statuses(got: &[Outgoing]) -> impl Iterator<Item = &Status> {
+        got.iter().filter_map(|m| match m {
+            Outgoing::Status(status) => Some(status),
+            _ => None,
+        })
+    }
+
+    /// 틱이 간격보다 오래 걸려도, 명령 수백 개 뒤에 선 일시정지와 배속과 나가기가 그만큼의 틱을 기다리지 않는다.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_has_arrived_is_handled_before_a_late_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut then: Vec<Event> = (0..900).map(halt).collect();
+        then.push(Event::SetSpeed {
+            client: HOST,
+            speed: 2,
+        });
+        then.push(Event::Leave { client: GUEST });
+        then.push(Event::SetPause {
+            client: HOST,
+            paused: true,
+        });
+        let (room, got) = run_with(dir.path(), then).await;
+        let last = statuses(&got).last().unwrap();
+        assert!(last.paused);
+        assert_eq!((last.speed, last.players.len()), (2, 1));
+        assert!(room.state().tick <= 2, "{}", room.state().tick);
+
+        // 그 틱들에 접수한 명령도 기록에서 같은 차례로 읽힌다.
+        let (tick, hash) = (room.state().tick, room.state().hash());
+        drop(room);
+        let again = late_room(dir.path());
+        assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
+    }
+
+    /// 한 참가자가 명령을 끝없이 쏟아도 틱은 돈다.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_flood_of_orders_does_not_hold_the_ticks_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let passes = 4;
+        let flood = u32::try_from(passes * MOST_BETWEEN_TICKS).unwrap();
+        let (_, got) = run_with(dir.path(), (0..flood).map(halt).collect()).await;
+        let applied = got.iter().filter_map(|m| match m {
+            Outgoing::CommandResult { apply_tick, .. } => Some(*apply_tick),
+            _ => None,
+        });
+        assert!(applied.max().unwrap() >= 3);
+    }
 }

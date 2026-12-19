@@ -1,6 +1,6 @@
 // Build orders while paused, then use a persistent occupation to cut off a real pocket.
 import { expect, test } from "@playwright/test";
-import { MissionKind, Wait } from "../src/gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Stance, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, frontier, pause, planned, pointAt, resume, settled, shot, startMatch, stroke } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8097" });
@@ -18,23 +18,34 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     const ours = (p: number) => s.provinces[p].controller === s.factionId;
     return { ours: land.filter(ours), enemy: land.filter((p) => !ours(p)) };
   });
-  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page) };
-  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [] };
-  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [] };
+  // The generated map has two nations: a destroy takes the other one, a front of our land every border.
+  const [enemy, name] = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
+    return [f.id, f.name || f.key] as const;
+  });
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false };
   const targets = [south, ...ring].sort((a, b) => a - b);
-  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [] };
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false };
 
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
     await pointAt(page, first);
-    await expect(page.locator(".hint")).toContainText(`본토 섬멸 · ${initial.enemy.length}칸`);
+    await expect(page.locator(".hint")).toContainText(`${name} 본토 섬멸 · ${initial.enemy.length}칸`);
     await clickCell(page, first);
     await page.keyboard.press("f");
     await clickCell(page, south);
+    // The same border from another province of ours is the same order: one is enough.
     await clickCell(page, north);
+    expect((await planned(page)).queue).toEqual([mainland, front]);
     await page.keyboard.press("r");
     await clickCell(page, pocket);
-    const full = [mainland, front, front, mainland];
+    await page.keyboard.press("f");
+    await clickCell(page, north);
+    await page.keyboard.press("r");
+    const full = [mainland, front, mainland, front];
     expect((await planned(page)).queue).toEqual(full);
     await expect(page.getByRole("listitem", { name: "현재 명령" })).toHaveCount(1);
     await expect(page.getByRole("listitem", { name: "후속 명령" })).toHaveCount(3);
@@ -51,27 +62,29 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await expect(page.locator(".toast.error").last()).toContainText("지속 임무");
     expect((await planned(page)).queue).toEqual(full);
     await edit(3).click();
+    await page.keyboard.press("r");
     await clickCell(page, rear);
-    expect((await planned(page)).queue).toEqual([mainland, front, front, sweep]);
+    expect((await planned(page)).queue).toEqual([mainland, front, mainland, sweep]);
     await page.locator(".append").click();
     await expect(page.locator(".toast.error").last()).toContainText("포위 지역 소탕");
     await shot(page, "full-mission-list");
   });
 
-  await test.step("restore accepted replacements before the next tick and track a queued front", async () => {
+  await test.step("a paused plan survives a reload, with what the server has yet to apply", async () => {
     await page.getByLabel("군단장", { exact: true }).selectOption({ label: "Test Commander (Bold)" });
-    await expect(page.locator(".temperament")).toHaveText("공격적");
-    const pending = {
-      queue: [mainland, front, front, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, commander: 1, running: false,
-    };
-    expect(await planned(page)).toMatchObject(pending);
-    expect(await applied(page)).toMatchObject({ commander: 0, queue: [] });
+    await page.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
+    const orders = { queue: [mainland, front, mainland, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, running: false, stance: Stance.AGGRESSIVE };
+    const pending = { ...orders, commander: 1 };
+    await expect.poll(() => planned(page)).toMatchObject(pending);
+    const plan = () => page.evaluate(() => window.sandtable.store.army(2)!);
+    await expect.poll(plan).toMatchObject({ ...orders, commander: 0 });
     await page.reload();
     await page.waitForFunction(() => window.sandtable?.store.joined);
     await settled(page);
     await select(2);
     expect(await planned(page)).toMatchObject(pending);
-    expect(await applied(page)).toMatchObject({ commander: 0, queue: [] });
+    expect(await plan()).toMatchObject({ ...orders, commander: 0 });
+    await expect(page.getByLabel("성향", { exact: true })).toHaveValue(String(Stance.AGGRESSIVE));
     await advance(page);
     expect(await applied(page)).toMatchObject({ ...pending, wait: Wait.START });
     await expect(page.locator(".pending")).toHaveCount(0);
@@ -106,7 +119,9 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await clickCell(page, south);
     expect(await planned(page)).toMatchObject({ queue: [], orderIds: [], lastOrderId: 5n });
     expect((await planned(page, 3)).queue).toEqual([mainland, front]);
-    await tool("occupy").click();
+    // With the last province gone the brush is in hand again, for a new one.
+    await expect(tool("occupy")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("button.brush")).toHaveAttribute("aria-pressed", "true");
     await page.getByLabel("브러시 크기").selectOption("1");
     for (const p of targets) await clickCell(page, p);
     expect(await planned(page)).toMatchObject({ queue: [occupation], orderIds: [6n], lastOrderId: 6n });
@@ -153,7 +168,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await cancel.click();
     await tool("destroy").click();
     await pointAt(page, pocket);
-    await expect(page.locator(".hint")).toContainText("포위 지역 섬멸 · 1칸");
+    await expect(page.locator(".hint")).toContainText(`${name} 포위 지역 섬멸 · 1칸`);
     await clickCell(page, pocket);
     await tool("occupy").click();
     await clickCell(page, pocket);

@@ -197,10 +197,7 @@ export class InfoPanel {
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
       this.row(t, S.army, army ? army.name : S.noArmy);
-      if (army) {
-        this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
-        this.row(t, S.planning, `${d.planning}%`);
-      }
+      if (army) this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
     }
     const state: string[] = [];
     if (d.retreating) state.push(S.retreating);
@@ -267,8 +264,6 @@ export class InfoPanel {
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
     if (view) this.facilities(store, t, id);
-    const capital = st.capitalOf(id);
-    if (capital) el("p", "status-line", this.root, S.capitalOf(capital.name || capital.key));
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
@@ -310,7 +305,8 @@ export class InfoPanel {
       const ul = el("ul", "joblist", this.root);
       for (const job of jobs) {
         const li = el("li", "", ul);
-        el("span", "", li, jobName(store, job));
+        const name = el("span", "", li, jobName(store, job));
+        if (store.building.byList(job.works[0])) el("span", "by-list", name, S.work.byList);
         const { text, urgent } = jobStatus(store, job);
         el("span", urgent ? "job-status shortage" : "job-status", li, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
       }

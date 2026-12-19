@@ -5,7 +5,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
-import { join, settled } from "./army-match";
+import { join, largestFactory, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8102", viewport: { width: 1440, height: 860 } });
 test.setTimeout(120_000);
@@ -23,11 +23,8 @@ async function attack(page: Page) {
     await expect(page.locator(".queue .edit")).toHaveCount(0);
     // The bar of the corps has made the map smaller by now.
     await page.waitForFunction(() => window.sandtable.drawn);
-    const at = await page.evaluate(() => {
-      const g = window.sandtable;
-      const { static: st, factionId } = g.store;
-      return g.screenOf(st!.factions[2 - factionId].capital)!;
-    });
+    const target = await largestFactory(page, await page.evaluate(() => 3 - window.sandtable.store.factionId));
+    const at = await page.evaluate((id) => window.sandtable.screenOf(id)!, target);
     await page.mouse.click(at.x, at.y);
     await page.locator(".attack").click();
   }
@@ -73,41 +70,6 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
       const title = document.querySelector<HTMLElement>(".score")!.title;
       return potential > 0 && title.includes(`온전히 돌면 ${Math.floor(potential).toLocaleString("ko-KR")}`);
     })).toBe(true);
-  });
-
-  await test.step("points that decide nothing are not on the map", async () => {
-    const drawn = await a.evaluate(() => {
-      const g = window.sandtable as unknown as {
-        renderer: { width: number; height: number; draw(...args: unknown[]): void };
-        store: { static: { provinces: { vp: number }[]; timeLimit: number } };
-        geometry: { sites: { x: number; y: number }[]; spacing: number[] };
-        cam: { x: number; y: number; scale: number };
-        hl: object;
-      };
-      const st = g.store.static;
-      const { fillText } = CanvasRenderingContext2D.prototype;
-      // A province with points, in the middle of the map and large enough for the number.
-      const at = st.provinces.findIndex((p) => p.vp > 0);
-      const view = { ...g.cam };
-      g.cam.scale = 80 / g.geometry.spacing[at];
-      g.cam.x = g.geometry.sites[at].x - g.renderer.width / 2 / g.cam.scale;
-      g.cam.y = g.geometry.sites[at].y - g.renderer.height / 2 / g.cam.scale;
-      const count = (timeLimit: number) => {
-        const texts: string[] = [];
-        CanvasRenderingContext2D.prototype.fillText = function (t: string) { texts.push(t); };
-        const limit = st.timeLimit;
-        st.timeLimit = timeLimit;
-        g.renderer.draw(g.store, g.cam, g.hl, performance.now());
-        st.timeLimit = limit;
-        CanvasRenderingContext2D.prototype.fillText = fillText;
-        return texts.filter((t) => t === String(st.provinces[at].vp)).length;
-      };
-      const counts = { timed: count(1200), untimed: count(0) };
-      Object.assign(g.cam, view);
-      return counts;
-    });
-    expect(drawn.timed).toBe(0);
-    expect(drawn.untimed).toBeGreaterThan(0);
   });
 
   await test.step("the time runs out", async () => {
@@ -157,6 +119,8 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
   await test.step("the host opens a new match, with nothing left of the old one", async () => {
     await a.keyboard.press("1");
     await a.locator(".result .primary").click();
+    // The other one reads the result until it is closed (next-match.spec.ts).
+    await b.getByRole("button", { name: "닫고 대기실로" }).click();
     for (const page of both) {
       await expect(page.locator(".lobby")).toBeVisible();
       await expect(page.locator(".result")).toBeHidden();
@@ -195,11 +159,14 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await b.getByRole("button", { name: "항복합니다" }).click();
     for (const page of both) await ended(page);
     expect((await result(a)).winner).toBe(1);
-    expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toEqual([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
+    expect(await a.evaluate(() => window.sandtable.store.status!.defeats)).toMatchObject([{ factionId: 2, cause: DefeatCause.SURRENDERED }]);
     await expect(a.locator(".confirm")).toBeHidden();
     await expect(a.locator(".result h2")).toHaveText("승리");
     await expect(b.locator(".result h2")).toHaveText("패배");
-    await expect(b.locator(".result tbody tr").nth(1)).toContainText("항복");
+    for (const page of both) {
+      // What fell last had no notice: the card says why, and where the land went.
+      await expect(page.locator(".result tbody tr").nth(1).locator(".fall")).toHaveText(/^항복했습니다\. 남은 땅 \d+칸은 주인이 없습니다\.$/);
+    }
     await shot(b, "4-surrendered");
   });
 });
@@ -209,9 +176,9 @@ test("a paused match takes the surrender when it goes on", async ({ context }) =
   await a.goto("/");
   const key = await a.locator(".faction").first().getAttribute("data-key");
   await join(a, "carol", key!);
-  // The match of the test before has ended; its host has left.
-  await a.locator(".result .primary").click();
-  await a.locator(".lobby button.primary").click();
+  // The match of the test before has ended; its host has left. This one was not in it.
+  await a.getByRole("button", { name: "새 판 열기" }).click();
+  await a.getByRole("button", { name: "시작", exact: true }).click();
   await a.locator(".pause").click();
   await settled(a);
   await a.locator(".surrender").click();

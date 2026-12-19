@@ -1,4 +1,4 @@
-//! 진영. 서로 먼 주에 수도를 두고, 주마다 가장 가까운 수도의 진영에 준다. 그러면
+//! 진영. 서로 먼 주에 중심 도시를 두고, 주마다 가장 가까운 중심 도시의 진영에 준다. 그러면
 //! 가운데에 전선이 생긴다. 진영이 많으면 몫이 벌어지므로 국경의 주를 넘겨 맞춘다
 //! (land-war-plan.md §4의 7번).
 
@@ -18,42 +18,43 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
     let count = usize::try_from(count).expect("진영은 여덟까지");
     let graph = state_graph(map);
 
-    let mut capitals = vec![outermost(map)];
-    // 그다음부터는 이미 고른 수도들에서 (주의 그래프로) 가장 먼 주.
-    while capitals.len() < count {
-        let distance = graph.shortest_from(&capitals).distance;
+    let mut centers = vec![outermost(map)];
+    // 그다음부터는 이미 고른 중심 도시들에서 (주의 그래프로) 가장 먼 주.
+    while centers.len() < count {
+        let distance = graph.shortest_from(&centers).distance;
         let farthest = first_max_by_key(
             (0..map.states.len()).filter(|&s| distance[s].is_some()),
             |s| distance[s],
         );
         match farthest {
-            Some(s) if !capitals.contains(&s) => capitals.push(s),
+            Some(s) if !centers.contains(&s) => centers.push(s),
             _ => return Err(GenerateError::NotEnoughStates),
         }
     }
     if count == 2 {
-        // 첫 수도를 둘째 수도에서 가장 먼 주로 옮겨, 둘이 맵이 허락하는 만큼 멀어지게 한다.
-        let distance = graph.shortest_from(&capitals[1..]).distance;
+        // 첫 중심 도시를 둘째에서 가장 먼 주로 옮겨, 둘이 맵이 허락하는 만큼 멀어지게 한다.
+        let distance = graph.shortest_from(&centers[1..]).distance;
         let farthest = first_max_by_key(
             (0..map.states.len()).filter(|&s| distance[s].is_some()),
             |s| distance[s],
         );
-        capitals[0] = farthest.expect("둘째 수도에서는 적어도 그 자신에 닿는다");
+        centers[0] = farthest.expect("둘째 중심 도시에서는 적어도 그 자신에 닿는다");
     }
 
-    let nearest = graph.shortest_from(&capitals).nearest;
+    let nearest = graph.shortest_from(&centers).nearest;
     let mut owner: Vec<usize> = nearest
         .iter()
         .map(|n| n.expect("육지는 한 덩어리라 주의 그래프도 이어져 있다"))
         .collect();
-    balance(map, &graph, &mut owner, &capitals);
+    balance(map, &graph, &mut owner, &centers);
 
-    map.factions = capitals
+    map.factions = centers
         .iter()
         .map(|&s| Faction {
             key: String::new(),
             name: String::new(),
-            capital: map.states[s].capital,
+            policy: None,
+            center: map.states[s].capital,
             states: Vec::new(),
         })
         .collect();
@@ -64,7 +65,7 @@ pub(crate) fn factions(map: &mut Map, count: u32) -> Result<(), GenerateError> {
     Ok(())
 }
 
-/// 주도가 맵의 가운데에서 가장 먼 주. 첫 수도다. 가운데는 (가로/2, 세로/2)라 정수가 아닐 수
+/// 주도가 맵의 가운데에서 가장 먼 주. 첫 중심 도시다. 가운데는 (가로/2, 세로/2)라 정수가 아닐 수
 /// 있으므로 좌표를 두 배로 해서 견준다.
 fn outermost(map: &Map) -> usize {
     let from_middle = |s: usize| {
@@ -80,7 +81,8 @@ pub(crate) fn alone(map: &mut Map) {
     map.factions = vec![Faction {
         key: String::new(),
         name: String::new(),
-        capital: map.states[outermost(map)].capital,
+        policy: None,
+        center: map.states[outermost(map)].capital,
         states: (0..map.states.len()).collect(),
     }];
 }
@@ -116,25 +118,25 @@ pub(crate) fn shares_in_range(held: &[usize], total: usize) -> bool {
 }
 
 /// 큰 진영의 국경 주를 이웃한 작은 진영에 넘겨, 모든 진영의 몫이 범위 안에 들 때까지(또는
-/// 수도의 주를 넘기거나 진영을 둘로 쪼개지 않고는 더 고르게 할 수 없을 때까지) 맞춘다.
+/// 중심 도시의 주를 넘기거나 진영을 둘로 쪼개지 않고는 더 고르게 할 수 없을 때까지) 맞춘다.
 ///
-/// 가장 가까운 수도로만 나누면 진영이 늘수록 몫이 벌어진다. 진영 하나에 육지가 50쯤보다
+/// 가장 가까운 중심 도시로만 나누면 진영이 늘수록 몫이 벌어진다. 진영 하나에 육지가 50쯤보다
 /// 적으면 주가 넘기기에 너무 굵어서 모두를 범위에 넣지 못할 수 있다. 그때도 맵은 쓰고,
 /// 명령줄 도구가 경고한다([`Map::balanced`]).
-fn balance(map: &Map, graph: &Graph, owner: &mut [usize], capitals: &[usize]) {
+fn balance(map: &Map, graph: &Graph, owner: &mut [usize], centers: &[usize]) {
     let size: Vec<usize> = map
         .states
         .iter()
         .map(|s| s.provinces.len()) // 주의 프로빈스는 모두 육지다
         .collect();
-    let mut held = vec![0; capitals.len()];
+    let mut held = vec![0; centers.len()];
     for (s, &f) in owner.iter().enumerate() {
         held[f] += size[s];
     }
     let total: usize = held.iter().sum();
 
     // 넘길 때마다 몫이 고르게 되므로(아래의 이득), 이만큼이면 넉넉하다.
-    for _ in 0..map.states.len() * capitals.len() {
+    for _ in 0..map.states.len() * centers.len() {
         if shares_in_range(&held, total) {
             return;
         }
@@ -143,7 +145,7 @@ fn balance(map: &Map, graph: &Graph, owner: &mut [usize], capitals: &[usize]) {
         // 이득으로 삼아 큰 것부터 해 본다.
         let mut moves: Vec<(usize, usize, usize)> = Vec::new(); // (이득, 주, 받을 진영)
         for (s, &from) in owner.iter().enumerate() {
-            if capitals.contains(&s) {
+            if centers.contains(&s) {
                 continue;
             }
             for link in &graph.links[s] {
@@ -160,7 +162,7 @@ fn balance(map: &Map, graph: &Graph, owner: &mut [usize], capitals: &[usize]) {
         moves.sort_by_key(|&(gain, _, _)| std::cmp::Reverse(gain));
         let made = moves.into_iter().find(|&(_, s, _)| {
             let from = owner[s];
-            whole_without(graph, owner, capitals[from], s)
+            whole_without(graph, owner, centers[from], s)
         });
         let Some((_, s, to)) = made else { return };
         let from = owner[s];
@@ -170,16 +172,16 @@ fn balance(map: &Map, graph: &Graph, owner: &mut [usize], capitals: &[usize]) {
     }
 }
 
-/// 주 `capital`과 같은 진영의 주들이, 주 `s`를 빼도 한 덩어리로 이어지는가.
-fn whole_without(graph: &Graph, owner: &[usize], capital: usize, s: usize) -> bool {
-    let faction = owner[capital];
+/// 주 `center`와 같은 진영의 주들이, 주 `s`를 빼도 한 덩어리로 이어지는가.
+fn whole_without(graph: &Graph, owner: &[usize], center: usize, s: usize) -> bool {
+    let faction = owner[center];
     let wanted = (0..owner.len())
         .filter(|&t| owner[t] == faction && t != s)
         .count();
     let mut seen = vec![false; owner.len()];
-    seen[capital] = true;
+    seen[center] = true;
     seen[s] = true;
-    let mut queue = vec![capital];
+    let mut queue = vec![center];
     let mut reached = 0;
     while let Some(t) = queue.pop() {
         reached += 1;

@@ -1,9 +1,15 @@
-// Designation previews use public, current control only. Once the order is
-// applied the server tracks its mission, even while stopped or queued.
-// See crates/sim/src/objectives.rs.
+// What an order would take on if it were given now: the preview that follows the pointer, and the
+// orders that the staff has not answered yet. The answer is the staff's own: the page runs the same
+// WebAssembly as the thread of the staff (docs/operations.md section 8), only for this. What is
+// hostile, where a nation's mainland is and which land hangs together is decided there alone
+// (crates/staff/src/objectives.rs). The staff in the other thread could be asked as well, but it is
+// busy with every tick, and what the pointer draws cannot wait.
 
-import { MissionKind, RejectReason, TaskKind } from "./gen/sandtable/v1/sandtable_pb";
-import type { Mission, StaticInfo, Task } from "./store";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { RejectReason, type StaticData, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, MissionSchema, type Mission as MissionMessage, TaskKind, TaskSchema } from "./gen/sandtable/v1/staff_pb";
+import type { Staff } from "./staff";
+import type { Mission, ProvinceState, StaticInfo, Task } from "./store";
 
 export function sorted(ids: Iterable<number>): number[] {
   return [...ids].sort((a, b) => a - b);
@@ -13,84 +19,147 @@ export function persistent(mission: Mission): boolean {
   return mission.kind === MissionKind.OCCUPY || mission.kind === MissionKind.SWEEP;
 }
 
-/** FNV-1a over the two sorted, length-prefixed lists as little-endian u32s. */
-export function areaHash(mission: Mission): bigint {
-  let hash = 14695981039346656037n;
-  const word = (n: number) => {
-    for (let shift = 0; shift < 32; shift += 8) {
-      const byte = (n >>> shift) & 0xff;
-      hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
-    }
+export function missionFrom(m: MissionMessage): Mission {
+  return {
+    kind: m.kind,
+    targets: [...m.targets],
+    territory: [...m.territory],
+    borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
+    nations: [...m.nations],
+    everyone: m.everyone,
   };
-  for (const ids of [mission.territory, mission.targets]) {
-    word(ids.length);
-    for (const id of ids) word(id);
-  }
-  return hash;
 }
 
-/** Expand across passable movement edges. A corner or an impassable lake never connects two areas. */
-function flood(st: StaticInfo, seed: number, include: (p: number) => boolean): number[] {
-  if (!include(seed)) return [];
-  const area = new Set([seed]);
-  for (const p of area) {
-    for (const q of st.neighbours[p]) if (!area.has(q) && st.passable(q) && include(q)) area.add(q);
-  }
-  return sorted(area);
-}
+const painted = ({ provinces }: Task): Mission =>
+  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false });
 
-export function designate(st: StaticInfo, control: readonly number[], faction: number, task: Task): Mission | null {
-  const cells = task.provinces;
-  if (!cells.length || cells.some((p) => !st.passable(p))) return null;
-  const mission: Mission = { kind: MissionKind.UNSPECIFIED, targets: [], territory: [], borders: [] };
-  if (task.kind === TaskKind.OCCUPY) {
-    mission.kind = MissionKind.OCCUPY;
-    mission.targets = sorted(new Set(cells));
-    return mission;
-  }
-  if (cells.length !== 1 || control.length !== st.provinces.length) return null;
-  const [seed] = cells;
-  const friendly = (p: number) => control[p] === faction;
-  const hostile = (p: number) => st.passable(p) && !friendly(p);
+/** Waits this long before it asks again for a staff that did not come. */
+const AGAIN_MS = 2000;
 
-  if (task.kind === TaskKind.FRONT) {
-    mission.kind = MissionKind.FRONT;
-    const contact = (p: number) => friendly(p) && st.neighbours[p].some(hostile);
-    for (const p of flood(st, seed, contact)) {
-      for (const q of st.neighbours[p]) if (hostile(q)) mission.borders.push({ friendly: p, hostile: q });
+/**
+ * Asks the staff what an order would take on. It holds the map only: the control and the factories
+ * go along with every question, so that no answer can be about an earlier view.
+ */
+export class Designator {
+  private staff: Staff | null = null;
+  /** The map, as the staff reads it: kept for one that has to start again. */
+  private map: Uint8Array | null = null;
+  /** How many provinces the map has that the staff was given. 0 = it has none yet, and cannot answer. */
+  private cells = 0;
+  private size = 0;
+  private loading = false;
+  private asked = -Infinity;
+  private load: (() => Promise<Staff>) | null = null;
+  private changed: () => void = () => {};
+  private down = false;
+
+  /** Starts it. `changed` is called once it is there, or did not come. */
+  start(load: () => Promise<Staff>, changed: () => void) {
+    this.load = load;
+    this.changed = changed;
+    this.fetch();
+  }
+
+  /** Takes a staff that is there already. */
+  use(staff: Staff) {
+    this.staff = staff;
+    this.chart();
+  }
+
+  /** Another map: what comes with the Welcome. */
+  setMap(data: StaticData) {
+    this.map = toBinary(StaticDataSchema, data);
+    this.size = data.provinces.length;
+    this.chart();
+  }
+
+  /** Whether the last one did not come, or failed, rather than being on its way for the first time. It is asked for again. */
+  get failed(): boolean {
+    return this.down;
+  }
+
+  private fetch() {
+    if (!this.load || this.loading || performance.now() - this.asked < AGAIN_MS) return;
+    this.loading = true;
+    this.asked = performance.now();
+    this.load().then(
+      (staff) => {
+        this.loading = false;
+        this.use(staff);
+        this.changed();
+      },
+      (e: unknown) => {
+        this.loading = false;
+        this.down = true;
+        console.warn("no preview of orders:", e);
+        this.changed();
+      },
+    );
+  }
+
+  private chart() {
+    this.cells = 0;
+    if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
+      this.cells = this.size;
+      this.down = false;
     }
-    return mission.borders.length ? mission : null;
   }
-  if (task.kind !== TaskKind.DESTROY) return null;
 
-  // A captured capital no longer anchors its former owner's mainland.
-  const mainland = (area: number[]) => area.some((p) => st.faction(control[p])?.capital === p);
-  if (hostile(seed)) {
-    mission.targets = flood(st, seed, hostile);
-    mission.kind = mainland(mission.targets) ? MissionKind.MAINLAND : MissionKind.POCKET;
-    return mission;
-  }
-  mission.kind = MissionKind.SWEEP;
-  mission.territory = flood(st, seed, friendly);
-  const seen = new Set<number>();
-  for (const p of mission.territory) {
-    for (const q of st.neighbours[p]) {
-      if (!hostile(q) || seen.has(q)) continue;
-      const area = flood(st, q, hostile);
-      const pocket = !mainland(area);
-      for (const id of area) {
-        seen.add(id);
-        if (pocket) mission.targets.push(id);
-      }
+  /** One that failed may have stopped in the middle of something: another one takes its place. */
+  private ask<T>(question: (staff: Staff) => T): T | null | undefined {
+    try {
+      return question(this.staff!) ?? null;
+    } catch (e) {
+      console.warn("the preview of orders failed:", e);
+      this.staff = null;
+      this.down = true;
+      return undefined;
     }
   }
-  mission.targets.sort((a, b) => a - b);
-  return mission;
+
+  /**
+   * The mission of an order given now; null where it cannot be given. Undefined while the staff is
+   * not there: then nobody here can tell, and the order can be given all the same. Only an
+   * occupation shows even then, as it is the land that was painted, whoever holds it.
+   */
+  designate(provinces: readonly Pick<ProvinceState, "controller" | "factory">[], faction: number, task: Task): Mission | null | undefined {
+    if (!task.provinces.length) return null; // all of it erased
+    if (!this.staff) this.fetch();
+    const unasked = task.kind === TaskKind.OCCUPY ? painted(task) : undefined;
+    if (!this.staff || !this.cells) return unasked;
+    const { cells } = this;
+    if (!faction || provinces.length !== cells || task.provinces.some((p) => p < 0)) return null;
+    const order = toBinary(TaskSchema, create(TaskSchema, task));
+    const question = new Uint8Array(1 + 2 * cells + order.length);
+    question[0] = faction;
+    for (let i = 0; i < cells; i++) {
+      question[1 + i] = provinces[i].controller;
+      question[1 + cells + i] = provinces[i].factory;
+    }
+    question.set(order, 1 + 2 * cells);
+    const answer = this.ask((staff) => staff.designate(question));
+    if (answer === undefined) return unasked; // it stopped on this very question
+    return answer && (answer.length ? missionFrom(fromBinary(MissionSchema, answer)) : null);
+  }
 }
 
-/** A replacement may change mission type. Only the last slot can hold a persistent mission. */
+/** The names of the nations a front or a destroy is about; null for missions that take no nation, or any. */
+export function nationNames(st: StaticInfo, mission: Mission): string[] | null {
+  const { kind, nations, everyone } = mission;
+  if (everyone || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
+  return nations.map((id) => {
+    const f = st.faction(id);
+    return f ? f.name || f.key : String(id);
+  });
+}
+
+/**
+ * Whether the plan has a place for an order. A replacement may change mission type. Only the last
+ * slot can hold a persistent mission. Without a mission (undefined, see {@link Designator}) only
+ * the place is looked at.
+ */
 export function checkTask(
-  st: StaticInfo, queue: Mission[], task: Task, mission: Mission | null, index = -1,
+  st: StaticInfo, queue: Mission[], task: Task, mission: Mission | null | undefined, index = -1,
 ): RejectReason | null {
   if (index < 0) {
     if (queue.length && persistent(queue[queue.length - 1])) return RejectReason.PERSISTENT;
@@ -99,6 +168,7 @@ export function checkTask(
   else if (task.kind === TaskKind.OCCUPY && !task.provinces.length && queue[index].kind === MissionKind.OCCUPY) {
     return null; // erasing the entire occupation
   }
+  if (mission === undefined) return null;
   if (!mission) return task.kind === TaskKind.FRONT ? RejectReason.INVALID_LINE : RejectReason.INVALID_TARGET;
   if (index >= 0 && index < queue.length - 1 && persistent(mission)) return RejectReason.PERSISTENT;
   return null;

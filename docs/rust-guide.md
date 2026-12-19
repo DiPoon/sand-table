@@ -1,6 +1,6 @@
 # 러스트 코드 읽기 안내서
 
-> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`)이다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
+> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
 
 러스트를 배우면서 이 레포를 읽는 사람을 위한 문서다. 규칙 자체는 [rules.md](rules.md), [tick.md](tick.md), [state.md](state.md)에 있고, 코드는 그 문서를 구현한다. 이 문서는 "어디서부터 어떤 순서로 읽는가"와 "이 코드에 나오는 러스트의 개념이 어디서 처음 나오는가"를 적는다.
 
@@ -16,8 +16,11 @@
 | 2 | `crates/data` | `data/`의 YAML을 읽고 검증해 `sim::World`를 만든다 | `sim`, `serde`, `serde-saphyr`, `thiserror` |
 | 3 | `crates/view` | 진영마다 보이는 것(뷰)과 두 뷰의 차이(델타). `no_std` | `sim` |
 | 4 | `crates/persist` | 명령 로그와 스냅샷의 파일 형식, 복구, 리플레이 검증. 동기 | `sim`, `crc32c`, `thiserror` |
-| 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰 ↔ 메시지 변환 | `sim`, `view`, `prost` |
-| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
+| 5 | `crates/staff` | 참모: 뷰와 플레이어의 계획에서 사단마다의 이동과 정지를, 자동 생산 목록에서 짓고 만들 것을 정한다([operations.md](operations.md), [economy.md §12](economy.md#12-자동-생산-목록)). `no_std` | `sim`, `view` |
+| 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰·참모 ↔ 메시지 변환 | `sim`, `view`, `staff`, `prost` |
+| 6 | `crates/opponent` | 상대: 사람이 없는 나라의 방침. 뷰를 보고 참모에게 지시한다([opponents.md](opponents.md)). `no_std` | `sim`, `view`, `staff` |
+| 6 | `crates/staff-client` | 서버가 보낸 바이트로 참모를 돌린다. 브라우저용 wasm이 이것이다 | `staff`, `proto` |
+| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 상대의 자리. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
 | 8 | `crates/mapgen` | 맵과 시나리오를 정수만으로 만든다. 땅을 지어내거나 지리 자료(`data/geo/`)에서 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `serde-saphyr`(지리 자료), `clap`, `thiserror`, `anyhow`(실행 파일) |
 
@@ -32,10 +35,10 @@
 3. `src/world.rs`, `src/state.rs`: 정적 데이터와 동적 상태. 구조체와 `derive`.
 4. `src/command.rs`: 명령과 거부 사유. 데이터가 딸린 `enum`.
 5. `src/engine.rs`: `Engine::step`이 틱의 단계를 차례로 부른다. 여기서 아래로 내려간다.
-6. 틱의 단계: `src/operations.rs`의 `deploy`(작전: 자리 나누기와 경로) → `src/movement.rs` → `src/occupation.rs`(점령) → `src/lifecycle.rs`(목표 추적과 완료) → `src/economy.rs`(생산품의 흐름. 분배 계산은 `src/allocation.rs`, 짓고 만드는 일과 차례는 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs` → `src/operations.rs`의 `planning`(계획 보너스). 함께 쓰는 것은 `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/path.rs`, `src/rng.rs`. 작전 계층의 규칙은 [rules.md §9](rules.md#9-작전-계층)이고, `operations.rs`의 맨 위 주석이 단계마다 어느 함수인지 적는다.
+6. 틱의 단계: `src/movement.rs` → `src/occupation.rs`(점령) → `src/economy.rs`(생산품의 흐름. 분배 계산은 `src/allocation.rs`, 짓고 만드는 일과 차례는 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs`. 함께 쓰는 것은 `src/corps.rs`(군단의 편성과 군단장의 보정), `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/rng.rs`. 길 찾기와 작전은 여기에 없고 `staff` 크레이트에 있다([operations.md](operations.md)).
 7. `src/codec.rs`: 정규 인코딩, 상태 해시, 데이터 해시.
 8. `src/testkit.rs`와 `src/testkit/reference.rs`: 테스트용 격자 세계, 명령 스크립트, 기준 자료를 쓰고 대조하는 도구.
-9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/operations.rs`는 작전 계층의 규칙을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 생산품의 흐름을, `tests/works.rs`는 건설과 창설과 차례를, `tests/corps.rs`와 `tests/waypoints.rs`는 사단의 소속과 쌓아 둔 이동을 같은 방식으로 확인한다. `tests/allocation.rs`는 분배 계산을 분수로 푼 정확한 답과 견준다.
+9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/march.rs`는 칸 목록으로 받는 이동을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 생산품의 흐름을, `tests/works.rs`는 건설과 창설과 차례를, `tests/corps.rs`는 사단의 소속과 군단장을 같은 방식으로 확인한다. `tests/allocation.rs`는 분배 계산을 분수로 푼 정확한 답과 견준다. 작전의 검사는 `crates/staff/tests`에 있다.
 
 ### `data` 안의 순서
 
@@ -97,7 +100,7 @@
 | 빌림(borrow) | `&T`는 읽기만, `&mut T`는 고치기. 고치는 빌림은 한 번에 하나뿐 | `engine.rs`의 `step(&mut self, state: &mut State, commands: &[Command])` | 4장 |
 | 필드를 나눠 빌리기 | 구조체 전체는 두 번 빌릴 수 없어도 서로 다른 필드는 된다 | `movement.rs`의 `let State { provinces, divisions, .. } = state;` | 4장 |
 | 인덱스로 가리키기 | 참조를 모아 두면 나중에 고칠 수 없어서, 칸 번호를 모은다 | `combat.rs`의 맨 위 주석 | 8장 |
-| `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `Faction::capital` | 6장 |
+| `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `World::time_limit` | 6장 |
 | `Result<T, E>`와 `?` | 성공 또는 오류. `?`는 오류면 바로 돌려준다 | `codec.rs`의 `Decoder`, `data/src/lib.rs`의 `load` | 9장 |
 | `enum`과 `match` | 종류마다 다른 데이터를 담는 타입. `match`가 모든 종류를 다루지 않으면 컴파일되지 않는다 | `command.rs`의 `Order`, `engine.rs`의 `check` | 6장 |
 | `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 6장(6.3절) |
@@ -115,7 +118,7 @@
 | 크레이트와 워크스페이스 | 여러 크레이트가 한 `Cargo.lock`과 한 `target/`을 나눠 쓴다 | 루트의 `Cargo.toml` | 14장 |
 | 기능(feature) | 켤 때만 컴파일되는 코드 | `sim/Cargo.toml`의 `testkit`, `lib.rs`의 `#[cfg(feature = "testkit")]` | Cargo 책 |
 | `no_std`와 `alloc` | 표준 라이브러리 가운데 운영체제에 기대는 부분을 빼고 쓴다 | `sim/src/lib.rs`의 `#![no_std]`, `extern crate alloc;` | [임베디드 책](https://docs.rust-embedded.org/book/intro/no-std.html) |
-| `VecDeque`, `BinaryHeap`, `BTreeMap` | 양쪽 끝 큐, 우선순위 큐, 정렬된 맵 | `state.rs`의 `path`, `path.rs`의 `queue`, `data/src/keys.rs` | 8장, 표준 라이브러리 문서 |
+| `VecDeque`, `BinaryHeap`, `BTreeMap` | 양쪽 끝 큐, 우선순위 큐, 정렬된 맵 | `state.rs`의 `path`, `staff/src/path.rs`의 `queue`, `data/src/keys.rs` | 8장, 표준 라이브러리 문서 |
 | 넘침 검사와 `wrapping_*` | 보통의 `+`, `*`는 넘치면 멈춘다. 감기는 것이 뜻인 곳은 `wrapping_add`, `wrapping_mul` | `rng.rs` | 3장 |
 | `From`, `TryFrom` | 잃지 않는 변환은 `i64::from(x)`, 잃을 수 있는 변환은 `i32::try_from(x)` | `recovery.rs`, `id.rs` | 표준 라이브러리 문서 |
 | serde의 `Deserialize` | `derive`로 파일을 구조체로 읽는다 | `data/src/files.rs` | [serde.rs](https://serde.rs/) |
@@ -149,8 +152,8 @@
 | Go | 러스트 | 예 |
 |---|---|---|
 | `(값, err)`, `if err != nil` | `Result`와 `?`, 크레이트마다 오류 `enum` | `data::LoadError`, `sim::DecodeError` |
-| `-1`, `0`, `HasCapital bool`로 "없음" | `Option` | `Option<FactionId>`, `Faction::capital: Option<ProvinceId>`, `Edge::river: Option<River>` |
-| `Kind` 필드와 종류마다 쓰는 필드 | 데이터가 딸린 `enum` | `Order::Move { division, destination }` |
+| `-1`, `0`, `HasCapital bool`로 "없음" | `Option` | `Option<FactionId>`, `Defeat::heir: Option<FactionId>`, `Edge::river: Option<River>` |
+| `Kind` 필드와 종류마다 쓰는 필드 | 데이터가 딸린 `enum` | `Order::March { division, path, afresh }` |
 | 모두 그냥 정수인 번호 | 새 타입 | `ProvinceId`, `DivisionId`, `FactionId`, … |
 | 포인터를 넘겨 여기저기서 고침 | `World`는 엔진이 가지고 읽기만, `State`는 `step`이 `&mut`로 | `Engine::step(&mut self, state: &mut State, …)` |
 | reflection으로 "빠뜨린 필드" 테스트 | 구조체를 `..` 없이 풀어 쓴다. 필드를 더하면 컴파일되지 않는다 | `codec.rs`의 `State::encode`, `World::data_hash` |
@@ -167,7 +170,7 @@
 - **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, `data`에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
 - **시간, 스레드, 파일, 네트워크 금지.** `sim`이 `no_std`라 쓸 수 없다.
 - **난수.** `rng.rs`의 SplitMix64뿐이다. 엔진은 키에서 새로 만들어 쓰고, 맵 생성기는 시드 하나로 만든 난수열(`sim::SplitMix64`)을 이어 쓴다.
-- **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
+- **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `staff/src/path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
 
 ### 기준 자료: 처음엔 Go 엔진과, 지금은 어제의 엔진과 같다는 것
 
@@ -199,21 +202,21 @@ cargo bench -p sim                 # 벤치(criterion). 결과는 target/criteri
 cargo fmt --all                    # 형식을 맞춘다
 cargo clippy --workspace --all-targets -- -D warnings   # 린트. 경고도 실패로 본다(CI와 같다)
 make test                          # CI의 rust 작업과 같게 한 번에: 형식, 린트, 테스트, 문서, wasm32 빌드
-cargo build -p sim -p view --target wasm32-unknown-unknown   # sim과 view가 브라우저용으로도 빌드되는지
+cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown   # 브라우저용으로도 빌드되는지
 cargo run -p server --bin sandtable-server -- --in-memory    # 서버를 띄운다. 기본 경로(data, client/dist, var)는 레포 루트 기준이다
 cargo run -p tools --bin sandtable-replay -- --dir var/default   # 판 하나를 다시 돌려 검증한다
 cargo run -p mapgen --bin sandtable-mapgen -- --name try --land 400   # 맵을 data/maps/try.yaml, data/scenarios/try.yaml에 만든다
 make reference                     # 기준 자료(testdata/reference)를 다시 쓴다. 규칙이나 파일 형식을 일부러 바꾼 날에만
 ```
 
-**기준 자료를 다시 뽑는 날.** 테스트는 늘 커밋된 `testdata/reference/`와 지금의 엔진·뷰·영속성이 쓰는 것을 바이트까지 대조한다. 그래서 규칙을 일부러 바꾸면(작전 계층, M2처럼) 기준 자료의 테스트가 실패한다. 바꾼 것이 맞으면 레포의 루트에서 다시 쓰고, 바뀐 파일을 규칙의 변경과 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
+**기준 자료를 다시 뽑는 날.** 테스트는 늘 커밋된 `testdata/reference/`와 지금의 엔진·뷰·영속성이 쓰는 것을 바이트까지 대조한다. 그래서 규칙을 일부러 바꾸면(M2나 버전 10처럼) 기준 자료의 테스트가 실패한다. 바꾼 것이 맞으면 레포의 루트에서 다시 쓰고, 바뀐 파일을 규칙의 변경과 함께 커밋한다(실패 메시지에도 같은 명령이 나온다).
 
 ```sh
 make reference
 # 같은 것: cargo test --workspace --locked write_reference_ -- --ignored
 ```
 
-파일을 쓰는 테스트 셋(`data`, `view`, `persist`의 `write_reference_engine`, `write_reference_views`, `write_reference_persist`)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
+파일을 쓰는 테스트(이름이 `write_reference_`로 시작한다. `data`, `view`, `persist`, `staff`, `staff-client`에 있다)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
 
 ## 5. 벤치: Go와 러스트
 

@@ -26,6 +26,8 @@ anyhow = { workspace = true }
 [dev-dependencies]
 # 판을 몇 틱 돌려 보는 명령 스크립트(sim::testkit::Script).
 sim = { workspace = true, features = ["testkit"] }
+# 만든 지도에서 전선이 이어지는지 본다.
+staff = { workspace = true }
 sha2 = { workspace = true }
 criterion = { workspace = true }
 

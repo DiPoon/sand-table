@@ -8,13 +8,7 @@
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { Shortage } from "../src/gen/sandtable/v1/sandtable_pb";
-import type { Game } from "../src/ui/game";
-
-declare global {
-  interface Window {
-    sandtable: Game;
-  }
-}
+import { run } from "./army-match";
 
 async function joinAs(page: Page, name: string, faction: string) {
   await page.goto("/");
@@ -41,15 +35,9 @@ async function setPaused(page: Page, paused: boolean, other?: Page) {
 
 /** Lets the match run until the condition holds in the page, then pauses it. */
 async function runUntil(page: Page, other: Page, what: string, condition: string, ticks = 400) {
-  const limit = (await page.evaluate(() => window.sandtable.store.tick)) + ticks;
-  const done = `(() => { const s = window.sandtable.store; const at = (k) => s.provinces[s.static.provinces.findIndex((p) => p.key === k)];
-    const rail = (a, b) => { const id = (k) => s.static.provinces.findIndex((p) => p.key === k); return s.rails.find((r) => r.a === id(a) && r.b === id(b)); };
-    const named = (n) => s.divisions.find((d) => d.name === n);
-    return (${condition}); })()`;
-  await setPaused(page, false);
-  await page.waitForFunction(`${done} || window.sandtable.store.tick > ${limit}`, undefined, { timeout: 90_000 });
-  await setPaused(page, true, other);
-  expect(await page.evaluate(() => window.sandtable.store.tick), `${what}: did not happen in ${ticks} ticks`).toBeLessThanOrEqual(limit);
+  const { ok } = await run(page, ticks, condition);
+  await settled(other, true);
+  expect(ok, `${what}: did not happen in ${ticks} ticks`).toBe(true);
 }
 
 const provinceId = (page: Page, key: string) =>
@@ -110,6 +98,8 @@ const economyMode = (page: Page) => page.locator('.mapmodes button[data-mode="ec
 const drawnTexts = (page: Page) =>
   page.evaluate(() => {
     const g = window.sandtable as any;
+    g.renderer.ordersOf = []; // what is kept is written again
+    g.renderer.stamps.clear();
     const proto = CanvasRenderingContext2D.prototype;
     const { fillText } = proto;
     const texts: string[] = [];
@@ -182,7 +172,10 @@ async function start(context: BrowserContext) {
   await a.locator(".lobby button.primary").click();
   for (const page of [a, b]) await expect(page.locator(".lobby")).toBeHidden();
   await setPaused(a, true, b);
-  for (const page of [a, b]) await economyMode(page);
+  for (const page of [a, b]) {
+    await economyMode(page);
+    await page.locator(".works .fold").click(); // the rear lies under the list
+  }
   await a.locator(".speed", { hasText: "5" }).click();
   return { a, b };
 }
@@ -299,7 +292,13 @@ test.describe("battles and products", () => {
       await runUntil(a, b, "a fight in c07 with the detour in use",
         `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && Math.abs(rail("a03", "a04").flow) > 0 && rail("c05", "c06").flow === 0`);
       expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
-      expect(await railShows(a, "a03", "a04", CARRYING)).toBeGreaterThan(20);
+      // By the tick it stops at, the detour may carry all it can.
+      const full = await a.evaluate(() => {
+        const s = window.sandtable.store;
+        const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+        return s.railState(s.rail(id("a03"), id("a04"))!) === "full";
+      });
+      expect(await railShows(a, "a03", "a04", full ? FULL : CARRYING)).toBeGreaterThan(20);
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c05", "c06").flow) > 0 && rail("a03", "a04").flow === 0`);

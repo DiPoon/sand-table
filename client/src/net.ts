@@ -1,27 +1,63 @@
-// WebSocket connection to the server: Protobuf encoding, the join handshake,
-// and reconnection. Messages are applied to a Store; the rest goes to events.
-// See docs/protocol.md.
+// The page's side of the connection to the server: Protobuf encoding, and a Session that shows
+// what the server says and passes on what the player orders. The connection itself, the join
+// handshake and reconnection are the line's (line.ts), which runs in the thread of the staff:
+// every message passes the staff there, which turns the player's plan into marches; then it is
+// applied here to a Store together with the plan that fits it. See docs/protocol.md.
 
 import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import {
   ClientMessageSchema,
   type CommandResult,
   CommandSchema,
-  ErrorCode,
   type Error as ServerError,
   ServerMessageSchema,
   type ServerMessage,
+  CommandResultSchema,
+  CommandStatus,
+  MatchPhase,
+  RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
+import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import type { LinePort, Told } from "./line";
+import type { PlanMemory } from "./memory";
+import { staffLoader } from "./staff";
+import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 11;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
 export type ClientMsg = NonNullable<MessageInitShape<typeof ClientMessageSchema>["msg"]>;
 
-/** The oneof of Command, e.g. {case: "startOperations", value: {armyId: 1}}. */
+/** The oneof of Command, e.g. {case: "haltDivision", value: {divisionId: 1}}. */
 export type CommandCmd = NonNullable<MessageInitShape<typeof CommandSchema>["cmd"]>;
+
+/** The oneof of StaffOrder, e.g. {case: "startOperations", value: {armyId: 1}}. */
+export type StaffCmd = NonNullable<MessageInitShape<typeof StaffOrderSchema>["order"]>;
+
+/**
+ * What a measurement reads from outside, as `window.sandtable.measured`: how long the staff took
+ * over each view, from its coming in to what it gave being sent; how long each view took from
+ * coming in to being in the store of the page; how long each drawing of the map kept the page busy,
+ * painting included; and how many marches and halts the staff sent and how many of them were
+ * refused, by reason. Only the last `MEASURED` times are kept.
+ */
+export interface Measured {
+  answers: number[];
+  shown: number[];
+  draws: number[];
+  marches: number;
+  refused: Record<string, number>;
+}
+
+const MEASURED = 1000;
+
+/** Adds a time to one of the lists of {@link Measured}. */
+export function note(times: number[], ms: number) {
+  times.push(ms);
+  if (times.length > MEASURED) times.splice(0, times.length - MEASURED);
+}
 
 export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {
   // toBinary always allocates a fresh ArrayBuffer.
@@ -84,25 +120,72 @@ export interface SessionEvents {
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
   error?(e: ServerError): void;
+  /** The staff stopped for good, or could not read what was saved of the match. */
+  staff?(what: "broken" | "unstarted" | "forgotten"): void;
+  /** The page could not keep up with the views, and joins again. The room may have paused the match. */
+  behind?(): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
   fatal?(e: ServerError): void;
   /** Every decoded message, after the store applied it. */
   message?(m: ServerMessage): void;
 }
 
-// Fatal errors after which joining again with the same Hello makes sense.
-const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
+/**
+ * A page this far behind the views (it gets to one this long after the line posted it), that is as
+ * far behind again once it has put all that was waiting in the store, joins again to start from a
+ * snapshot: as the server cut off a page that did not keep up when the page read the socket itself.
+ * A page that only stood still for a while catches up at once, and goes on: to join again costs a
+ * match, which the room pauses when its last player leaves. Each time the page joins again, it
+ * waits twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all
+ * should not keep the line joining again.
+ */
+export const BEHIND_MS = 5000;
+const BEHIND_MAX_MS = 80_000;
+
+/** How long a session that stops waits to hear that its connection is closed. */
+const STOP_MS = 500;
+
+/** Makes the line of a session, telling the session what happens on it. */
+export type LineMaker = (tell: (told: Told) => void) => LinePort;
 
 /**
- * One player's session: keeps a connection open, rejoins with the session
- * token after any disconnect, and reconnects when a delta skips a tick.
+ * The line in the thread of the staff, as the browser has it. Should that thread not start, the
+ * line runs in the page, with the staff loaded here.
+ */
+export const threaded: LineMaker = (tell) =>
+  new StaffThread(tell, async (tell) => {
+    const [{ Line }, { StaffDesk }] = await Promise.all([import("./line"), import("./staff-desk")]);
+    // Told later, as from the thread: an order's number is known before what became of it.
+    return new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told)));
+  });
+
+/**
+ * One player's session as the page has it: shows every message the line tells, together with the
+ * plan that fits it, and passes on what the player sends and orders.
  */
 export class Session {
-  private ws: WebSocket | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly line: LinePort;
   private stopped = false;
+  /** Set by stop(): called when the line has closed the connection. */
+  private closed = () => {};
   private fatalError: ServerError | null = null;
   private seq = 0;
+  /** Whether the socket is open: commands can go, though the match may not be joined yet. */
+  private wired = false;
+  private staffBroken = false;
+  /** Orders and commands that found no match joined on the line. */
+  private readonly lost = new Set<number>();
+  /** Views of connections before this one are of no use: the page fell behind and joins again. */
+  private skipBelow = 0;
+  /** How far behind the views the page may fall before it joins again. */
+  private behindMs = BEHIND_MS;
+  /** When the page found itself too far behind: the views posted before this are what was waiting. 0 while it keeps up. */
+  private foundBehind = 0;
+  /** When the page was done with the last view. One posted later found nothing waiting. */
+  private doneAt = 0;
+  /** The connection of the last message. */
+  private generation = 0;
+  readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
   constructor(
@@ -112,44 +195,200 @@ export class Session {
       url: string;
       storage: SessionStorageLike;
       retryMs?: number;
-      socket?: (url: string) => WebSocket;
+      memory?: PlanMemory;
+      line?: LineMaker;
     },
     private readonly events: SessionEvents = {},
-  ) {}
+  ) {
+    this.line = (opts.line ?? threaded)((told) => this.told(told));
+  }
 
   start() {
     this.stopped = false;
-    this.connect();
+    const { url, retryMs, memory } = this.opts;
+    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
   }
 
-  /** Closes the connection and stops reconnecting. */
-  stop() {
+  /**
+   * Closes the connection and stops reconnecting. The line does so in its own thread: the promise
+   * is kept once it has asked the socket to close, or after `STOP_MS` should it not say so.
+   */
+  stop(): Promise<void> {
+    const closed = this.state === "closed" ? Promise.resolve() : new Promise<void>((done) => {
+      const timer = setTimeout(done, STOP_MS);
+      this.closed = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close(1000);
+    this.line.stop();
+    this.opts.memory?.flush();
+    this.wired = false;
     this.setState("closed");
+    return closed;
   }
 
   /** Sends a message if connected. Returns false when it could not be sent. */
   send(msg: ClientMsg): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(encodeClient(msg));
+    return this.post(msg);
+  }
+
+  /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
+  private post(msg: ClientMsg, seq?: number): boolean {
+    if (!this.wired || this.stopped) return false;
+    this.line.send(encodeClient(msg), seq);
     return true;
   }
 
-  /** Sends MoveDivision with the next client_seq. Returns the seq, or 0 if not sent. */
+  /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
+  unsent(seq: number): boolean {
+    return this.lost.has(seq);
+  }
+
+  /** Gives the staff an order to a division. Returns its number, or 0 without a connection. */
   move(division: number, destination: number, append = false): number {
-    return this.command({ case: "moveDivision", value: { divisionId: division, destination, append } });
+    return this.order({ case: "moveDivision", value: { divisionId: division, destination, append } });
+  }
+
+  /** Whether the match goes on without a staff: the plan cannot change until the page is reloaded. */
+  get staffDown(): boolean {
+    return this.staffBroken;
+  }
+
+  /**
+   * Gives the staff an order of the player, a change of the plan. Returns its number, or 0 without
+   * a connection or a staff. What became of it comes as a commandResult, like that of a command.
+   */
+  order(order: StaffCmd): number {
+    if (this.state !== "open" || this.staffBroken) return 0;
+    const seq = ++this.seq;
+    const closed = this.orderless();
+    if (closed) {
+      queueMicrotask(() => this.given(seq, CommandStatus.REJECTED, closed));
+      return seq;
+    }
+    const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
+    this.line.order(seq, bytes, order.case === "assignDivisions");
+    return seq;
+  }
+
+  private given(clientSeq: number, status: CommandStatus, reason = RejectReason.UNSPECIFIED) {
+    this.events.commandResult?.(create(CommandResultSchema, { clientSeq, status, reason }));
+  }
+
+  /** Why the player cannot order anything now, as the server would say it. */
+  private orderless(): RejectReason {
+    const { status, factionId } = this.store;
+    if (status?.phase === MatchPhase.LOBBY) return RejectReason.MATCH_NOT_STARTED;
+    const out = status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId);
+    return out ? RejectReason.MATCH_OVER : RejectReason.UNSPECIFIED;
   }
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
-  command(cmd: CommandCmd): number {
-    const seq = ++this.seq;
-    const sent = this.send({ case: "command", value: { clientSeq: seq, cmd } });
-    return sent ? seq : 0;
+  command(cmd: CommandCmd, seq = ++this.seq): number {
+    return this.post({ case: "command", value: { clientSeq: seq, cmd } }, seq) ? seq : 0;
+  }
+
+  /** What the line tells, in the order it happened there. */
+  private told(t: Told) {
+    if (this.stopped) {
+      if (t.kind === "state" && t.state === "closed") this.closed();
+      return;
+    }
+    switch (t.kind) {
+      case "state":
+        this.wired = t.state === "open" || t.wired;
+        this.setState(t.state);
+        break;
+      case "message": {
+        if (t.answered !== undefined) note(this.measured.answers, t.answered);
+        this.measured.marches = t.marches;
+        this.measured.refused = t.refused;
+        // What is not a view is passed on still: a refusal to tell, the last error before the end.
+        if (t.view && t.generation < this.skipBelow) break;
+        this.generation = t.generation;
+        this.handle(decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan));
+        if (!t.view) break;
+        note(this.measured.shown, clock() - t.at);
+        this.keepUp(t.posted, t.generation);
+        break;
+      }
+      case "unsent":
+        this.lost.add(t.seq);
+        this.given(t.seq, CommandStatus.REJECTED);
+        break;
+      case "ordered":
+        // A change of corps is done when the server has applied it. The rest is done with the plan.
+        if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);
+        else if (!t.posts) this.given(t.seq, CommandStatus.ACCEPTED);
+        if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
+        break;
+      case "staff":
+        if (t.what !== "forgotten") this.staffBroken = true;
+        this.events.staff?.(t.what);
+        break;
+      case "save":
+        this.opts.memory?.save(t.key, t.memory);
+        break;
+      case "forget":
+        this.opts.memory?.forget(t.key);
+        break;
+      case "fatal":
+        this.stopped = true;
+        clearSession(this.opts.storage);
+        if (this.fatalError) this.events.fatal?.(this.fatalError);
+        break;
+    }
+  }
+
+  /** Joins again if the page is too far behind the views, and still is after it worked off what was waiting. */
+  private keepUp(posted: number, generation: number) {
+    const now = clock();
+    const caughtUp = posted > this.doneAt; // before this one: what made it late came since
+    this.doneAt = now;
+    if (now - posted <= this.behindMs) {
+      this.foundBehind = 0;
+    } else if (!this.foundBehind || caughtUp) {
+      this.foundBehind = now;
+    } else if (posted >= this.foundBehind && !this.stopped) {
+      console.warn(`the page is ${Math.round(now - posted)} ms behind the views: joining again`);
+      this.skipBelow = generation + 1;
+      this.behindMs = Math.min(this.behindMs * 2, BEHIND_MAX_MS);
+      this.line.reconnect(generation);
+      this.events.behind?.();
+    }
+  }
+
+  private handle(m: ServerMessage, plan?: StaffPlan) {
+    const s = this.store;
+    switch (m.msg.case) {
+      case "welcome":
+        s.welcome(m.msg.value);
+        saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
+        break;
+      case "snapshot":
+        s.snapshot(m.msg.value, plan);
+        break;
+      case "delta":
+        if (!s.delta(m.msg.value, plan)) {
+          console.warn(`delta for tick ${m.msg.value.tick} after tick ${s.tick}: reconnecting`);
+          this.line.reconnect(this.generation);
+          return;
+        }
+        break;
+      case "matchStatus":
+        s.setStatus(m.msg.value);
+        break;
+      case "commandResult":
+        this.events.commandResult?.(m.msg.value);
+        break;
+      case "error":
+        if (m.msg.value.fatal) this.fatalError = m.msg.value; // the line stops next
+        else this.events.error?.(m.msg.value);
+        break;
+    }
+    this.events.message?.(m);
   }
 
   private setState(s: ConnState) {
@@ -163,100 +402,7 @@ export class Session {
     if (saved && saved.matchId === this.join.matchId && saved.faction === this.join.faction) return saved.token;
     return "";
   }
-
-  private connect() {
-    if (this.stopped) return;
-    this.timer = null;
-    this.fatalError = null;
-    this.setState("connecting");
-    const ws = this.opts.socket ? this.opts.socket(this.opts.url) : new WebSocket(this.opts.url);
-    ws.binaryType = "arraybuffer";
-    this.ws = ws;
-    ws.onopen = () => {
-      if (ws !== this.ws) return;
-      ws.send(
-        encodeClient({
-          case: "hello",
-          value: {
-            protocolVersion: PROTOCOL_VERSION,
-            matchId: this.join.matchId,
-            faction: this.join.faction,
-            playerName: this.join.playerName,
-            sessionToken: this.token(),
-          },
-        }),
-      );
-    };
-    ws.onmessage = (ev) => {
-      if (ws !== this.ws || !(ev.data instanceof ArrayBuffer)) return;
-      let m: ServerMessage;
-      try {
-        m = decodeServer(ev.data);
-      } catch (err) {
-        console.warn("undecodable message, reconnecting", err);
-        this.reconnectNow();
-        return;
-      }
-      this.handle(m);
-    };
-    ws.onclose = () => {
-      if (ws !== this.ws) return;
-      this.ws = null;
-      this.closed();
-    };
-    // onerror is always followed by onclose.
-  }
-
-  private handle(m: ServerMessage) {
-    const s = this.store;
-    switch (m.msg.case) {
-      case "welcome":
-        s.welcome(m.msg.value);
-        this.setState("open");
-        saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
-        break;
-      case "snapshot":
-        s.snapshot(m.msg.value);
-        break;
-      case "delta":
-        if (!s.delta(m.msg.value)) {
-          console.warn(`delta for tick ${m.msg.value.tick} after tick ${s.tick}: reconnecting`);
-          this.reconnectNow();
-          return;
-        }
-        break;
-      case "matchStatus":
-        s.setStatus(m.msg.value);
-        break;
-      case "commandResult":
-        this.events.commandResult?.(m.msg.value);
-        break;
-      case "error":
-        if (m.msg.value.fatal) this.fatalError = m.msg.value; // the server closes the connection next
-        else this.events.error?.(m.msg.value);
-        break;
-    }
-    this.events.message?.(m);
-  }
-
-  private reconnectNow() {
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close(1000);
-    this.setState("closed");
-    this.connect();
-  }
-
-  private closed() {
-    this.setState("closed");
-    const f = this.fatalError;
-    if (f && !RETRYABLE.has(f.code)) {
-      this.stopped = true;
-      clearSession(this.opts.storage);
-      this.events.fatal?.(f);
-      return;
-    }
-    if (this.stopped) return;
-    this.timer = setTimeout(() => this.connect(), this.opts.retryMs ?? RETRY_MS);
-  }
 }
+
+/** The wall clock in ms, the same in the page and in a worker. */
+export const clock = () => performance.timeOrigin + performance.now();

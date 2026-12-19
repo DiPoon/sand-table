@@ -95,14 +95,13 @@ pub(crate) fn complete(map: &mut Map) {
         let Some(state) = map.provinces[p].state.filter(|&s| s < states) else {
             continue;
         };
-        let (terrain, victory_points, hub, factory) = {
+        let (terrain, hub, factory) = {
             let p = &map.provinces[p];
-            (p.terrain, p.victory_points, p.hub, p.factory)
+            (p.terrain, p.hub, p.factory)
         };
         let other = &mut map.provinces[twin(p)];
         other.state = Some(states + state);
         other.terrain = terrain;
-        other.victory_points = victory_points;
         other.hub = hub;
         other.factory = factory;
     }
@@ -129,7 +128,8 @@ pub(crate) fn complete(map: &mut Map) {
     let second = Faction {
         key: String::new(),
         name: String::new(),
-        capital: twin(first.capital),
+        policy: first.policy,
+        center: twin(first.center),
         states: first.states.iter().map(|&s| states + s).collect(),
     };
     map.factions.push(second);

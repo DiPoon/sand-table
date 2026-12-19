@@ -1,0 +1,153 @@
+//! 길 찾기(rules.md §1).
+//!
+//! 들어갈 수 있는 칸만 지나는 가장 싼 길을 다익스트라(Dijkstra) 알고리즘으로 찾는다. 비용은 지형과
+//! 거리만으로 정해지고 통제권은 모두에게 공개된 정보다.
+//!
+//! **결과가 하나로 정해지는 이유.** 큐에서 `(비용, 프로빈스 번호)` 순으로 꺼내고, 더 싼 길을
+//! 찾았을 때만 앞 칸을 바꾼다. 그러면 비용이 같은 길이 여럿이어도 늘 같은 길이 나온다.
+
+use alloc::collections::{BinaryHeap, VecDeque};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+use sim::ProvinceId;
+
+use crate::map::Map;
+
+/// 경로 찾기에 쓰는 임시 버퍼. 틱마다 새로 할당하지 않도록 참모가 들고 다시 쓴다.
+#[derive(Clone)]
+pub(crate) struct Pathfinder {
+    /// 출발점에서의 가장 싼 비용. 아직 닿지 않았으면 `None`.
+    cost: Vec<Option<i64>>,
+    /// 가장 싼 경로에서 바로 앞의 프로빈스.
+    previous: Vec<ProvinceId>,
+    /// 넓힐 차례를 기다리는 `(비용, 프로빈스)`.
+    ///
+    /// 러스트의 `BinaryHeap`은 가장 큰 값을 먼저 꺼낸다. `Reverse`로 감싸 순서를 뒤집어
+    /// 가장 작은 값을 먼저 꺼내게 한다.
+    queue: BinaryHeap<Reverse<(i64, ProvinceId)>>,
+}
+
+/// 들어갈 수 있는 땅으로 이어져 있는가. 통제권을 보지 않으므로 판이 도는 동안 바뀌지 않는다.
+/// 이어져 있으면 직접 이동의 길([`Pathfinder::find_direct`])이 언제나 있다.
+pub(crate) fn connected(map: &Map, from: ProvinceId, to: ProvinceId) -> bool {
+    if !map.passable(to) {
+        return false;
+    }
+    let mut seen = vec![false; map.provinces.len()];
+    seen[from.index()] = true;
+    let mut queue = vec![from];
+    while let Some(here) = queue.pop() {
+        if here == to {
+            return true;
+        }
+        for road in map.roads(here) {
+            if !seen[road.to.index()] && map.passable(road.to) {
+                seen[road.to.index()] = true;
+                queue.push(road.to);
+            }
+        }
+    }
+    false
+}
+
+impl Pathfinder {
+    /// 프로빈스 수에 맞춰 버퍼를 만든다.
+    pub(crate) fn new(provinces: usize) -> Self {
+        Self {
+            cost: vec![None; provinces],
+            previous: vec![ProvinceId(0); provinces],
+            queue: BinaryHeap::new(),
+        }
+    }
+
+    /// 직접 이동(우클릭)의 경로. 목적지가 아군 땅이면 아군 땅으로만 가는 가장 싼 길을 쓴다.
+    /// 그런 길이 없거나(포위) 목적지가 적지면 적지를 지나는 길까지 본다. 멀리 돌더라도
+    /// 아군 땅의 길이 먼저라, 물러나는 사단이 지름길의 적과 싸우지 않는다.
+    ///
+    /// 사단이 무엇을 하던 중인지는 보지 않고, 부를 때의 통제권으로 찾는다. 땅의 주인이 바뀌지
+    /// 않는 동안에는 가는 도중에 같은 명령을 되풀이해도 길은 그대로이거나, 있는 자리에서 아군 땅의 길이 생겼으면 그 길로 한 번 바뀐다. 가장 싼 길의
+    /// 뒷부분은 그 자리에서도 가장 싼 길이라, 왔다 갔다 하지는 않는다.
+    pub(crate) fn find_direct(
+        &mut self,
+        map: &Map,
+        ours: impl Fn(ProvinceId) -> bool,
+        from: ProvinceId,
+        to: ProvinceId,
+    ) -> Option<VecDeque<ProvinceId>> {
+        self.find_within(map, from, to, ours)
+            .or_else(|| self.find_within(map, from, to, |_| true))
+    }
+
+    /// `allowed`가 참인 프로빈스만 지나는(도착점 포함, 출발점 제외) 가장 싼 경로. `from`은 빼고
+    /// `to`는 넣는다. 경로가 없거나, `to`에 들어갈 수 없거나, 둘이 같으면 `None`이다.
+    pub(crate) fn find_within(
+        &mut self,
+        map: &Map,
+        from: ProvinceId,
+        to: ProvinceId,
+        allowed: impl Fn(ProvinceId) -> bool,
+    ) -> Option<VecDeque<ProvinceId>> {
+        if from == to || !map.passable(to) || !allowed(to) {
+            return None;
+        }
+        self.search(map, from, to, allowed);
+        self.path_to(from, to)
+    }
+
+    /// 다익스트라. `stop`에 닿으면 멈춘다.
+    ///
+    /// 멈추든 끝까지 가든 `stop`까지의 비용과 경로는 같다: 꺼낸 프로빈스의 비용과 이전
+    /// 프로빈스는 그 뒤로 바뀌지 않는다(더 싼 경로를 찾았을 때만 바꾸므로).
+    fn search(
+        &mut self,
+        map: &Map,
+        from: ProvinceId,
+        stop: ProvinceId,
+        allowed: impl Fn(ProvinceId) -> bool,
+    ) {
+        self.cost.fill(None);
+        self.queue.clear();
+        self.cost[from.index()] = Some(0);
+        self.queue.push(Reverse((0, from)));
+
+        while let Some(Reverse((cost, here))) = self.queue.pop() {
+            // 같은 프로빈스가 더 싼 비용으로 이미 넓혀졌으면 이 항목은 낡은 것이다.
+            if self.cost[here.index()] != Some(cost) {
+                continue;
+            }
+            if here == stop {
+                break;
+            }
+            for edge in map.roads(here) {
+                let Some(step) = edge.cost else {
+                    continue;
+                };
+                if !allowed(edge.to) {
+                    continue;
+                }
+                let next = cost + step;
+                let known = self.cost[edge.to.index()];
+                if known.is_none_or(|k| next < k) {
+                    self.cost[edge.to.index()] = Some(next);
+                    self.previous[edge.to.index()] = here;
+                    self.queue.push(Reverse((next, edge.to)));
+                }
+            }
+        }
+    }
+
+    /// 마지막 탐색의 결과로 `from`에서 `to`까지의 경로를 만든다. 닿지 않았으면 `None`이다.
+    fn path_to(&self, from: ProvinceId, to: ProvinceId) -> Option<VecDeque<ProvinceId>> {
+        self.cost[to.index()]?;
+        // 도착점에서 `previous`를 따라 출발점까지 거슬러 오르며 앞쪽에 쌓는다.
+        let mut path = VecDeque::new();
+        let mut at = to;
+        while at != from {
+            path.push_front(at);
+            at = self.previous[at.index()];
+        }
+        Some(path)
+    }
+}

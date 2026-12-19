@@ -1,0 +1,313 @@
+// What the staff and the screen of the same player tell each other. None of this reaches the
+// server: the staff turns the plan into the basic orders of sandtable.proto. Semantics are in
+// docs/operations.md.
+syntax = "proto3";
+
+package sandtable.v1;
+
+import "sandtable/v1/sandtable.proto";
+
+option go_package = "sandtable/server/internal/pb/sandtable/v1;sandtablev1";
+
+// One change of the plan.
+message StaffOrder {
+  oneof order {
+    MoveDivision move_division = 1;
+    QueueOrder queue_order = 2;
+    ReplaceOrder replace_order = 3;
+    StartOperations start_operations = 4;
+    StopOperations stop_operations = 5;
+    CancelOrders cancel_orders = 6;
+    MoveArmy move_army = 7;
+    CreateField create_field = 8;
+    DisbandField disband_field = 9;
+    AttachCorps attach_corps = 10;
+    AssignSector assign_sector = 11;
+    AssignDivisions assign_divisions = 12; // also goes to the server
+    SetStance set_stance = 13;
+    RecallDivision recall_division = 14;
+    SetProduction set_production = 15;
+    TakeWorks take_works = 16;
+    DroppedCommand dropped_command = 17; // from the line, not from the player
+    CancelledWorks cancelled_works = 20; // from the line as well
+  }
+}
+
+// The lines of the production list: what is left of the products goes down them.
+enum ProductionKind {
+  PRODUCTION_KIND_UNSPECIFIED = 0;
+  PRODUCTION_KIND_FIGHTING = 1; // recovery of the divisions that fight
+  PRODUCTION_KIND_RESTING = 2; // recovery of the others
+  PRODUCTION_KIND_MANUAL = 3; // what the player ordered one by one
+  PRODUCTION_KIND_FRONT = 4; // divisions for the empty provinces of the fronts
+  PRODUCTION_KIND_RAILS = 5; // bring more past the railways that carry all they can: widen them, or lay a shortcut
+  PRODUCTION_KIND_STOCK = 6; // fill the hubs; the lines below wait for it
+  PRODUCTION_KIND_FACTORIES = 7;
+  PRODUCTION_KIND_RAISE = 8; // new divisions, without end unless per_corps is set
+  PRODUCTION_KIND_CONNECT = 9; // new railways to the hubs that no railway joins to the others
+}
+
+message ProductionLine {
+  ProductionKind kind = 1;
+  bool on = 2; // always true for the first three
+}
+
+// The whole list as the player wants it: each kind once, the first is served first.
+message ProductionList {
+  repeated ProductionLine lines = 1;
+  uint32 stock = 2; // how full the hubs are to be, in permille of what they can hold
+  uint32 raise_type = 3; // unit type of the line RAISE
+  uint32 per_corps = 4; // divisions the line RAISE gives each corps, 0 = no end
+  uint32 works = 5; // the most works of each line at once
+}
+
+message SetProduction {
+  ProductionList list = 1;
+}
+
+// A build or a raise of the staff that was not sent, or that the server refused.
+message DroppedCommand {
+  Command command = 1;
+}
+
+// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+message CancelledWorks {
+  repeated uint32 work_ids = 1;
+}
+
+// Works of the list become the player's own, as if ordered one by one.
+message TakeWorks {
+  repeated uint32 work_ids = 1;
+}
+
+// Take back what was ordered to the division itself, with what was queued after it: it follows its
+// corps again. One that fights in enemy land pulls out, unless the operation of its corps is to take
+// that province.
+message RecallDivision {
+  uint32 division_id = 1;
+}
+
+message MoveDivision {
+  uint32 division_id = 1;
+  uint32 destination = 2; // province ID
+  bool append = 3; // go there after the orders already given, instead of replacing them
+}
+
+// Player input. Front and destroy take one clicked province, and from it the land it is connected to.
+enum TaskKind {
+  TASK_KIND_UNSPECIFIED = 0;
+  TASK_KIND_FRONT = 1;
+  TASK_KIND_DESTROY = 2;
+  TASK_KIND_OCCUPY = 3;
+}
+
+message Task {
+  TaskKind kind = 1;
+  repeated uint32 provinces = 2;
+}
+
+message ReplaceOrder {
+  uint32 army_id = 1;
+  Task task = 3; // empty occupation deletes the final painted area
+  uint64 order_id = 4; // stable within this organization
+}
+
+message StopOperations {
+  uint32 army_id = 1;
+}
+
+message MoveArmy {
+  uint32 army_id = 1;
+  uint32 destination = 2;
+  bool append = 3; // as in MoveDivision
+}
+
+message CreateField {
+  uint32 army_id = 1; // first corps
+}
+
+message DisbandField {
+  uint32 army_id = 1; // field army
+}
+
+message AttachCorps {
+  uint32 army_id = 1; // corps
+  uint32 field = 2; // 0 to detach
+}
+
+message AssignSector {
+  uint32 army_id = 1; // field army
+  uint32 province = 2; // friendly province of the current border
+  uint32 corps = 3; // 0 to restore automatic assignment
+}
+
+message QueueOrder {
+  uint32 army_id = 1;
+  Task task = 2;
+  uint64 order_id = 3; // must be the next ID of this organization
+}
+
+message StartOperations {
+  uint32 army_id = 1;
+}
+
+// Clear this organization’s orders without overriding subordinates.
+message CancelOrders {
+  uint32 army_id = 1;
+}
+
+// How soon a corps attacks, and how much of it.
+enum Stance {
+  STANCE_UNSPECIFIED = 0;
+  STANCE_CAUTIOUS = 1;
+  STANCE_BALANCED = 2;
+  STANCE_AGGRESSIVE = 3;
+}
+
+message SetStance {
+  uint32 army_id = 1; // corps
+  Stance stance = 2;
+}
+
+// What to send to the server now, in this order. client_seq is left to the sender.
+message StaffCommands {
+  repeated Command commands = 1;
+}
+
+// The whole plan, as the screen draws it.
+message StaffPlan {
+  repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
+  repeated DivisionPlan divisions = 2; // in the order of their IDs
+  ProductionPlan production = 3;
+}
+
+message ProductionPlan {
+  ProductionList list = 1;
+  repeated ProductionStanding standings = 2; // one for each line, in the same order
+  repeated AutoWork works = 3; // what the list ordered, by the IDs the server gave
+  repeated uint32 held = 4; // works the list paused until the hubs are full enough
+}
+
+message AutoWork {
+  uint32 id = 1;
+  ProductionKind line = 2;
+}
+
+// How far a line is.
+enum ProductionProgress {
+  PRODUCTION_PROGRESS_UNSPECIFIED = 0; // off, or not looked at yet
+  PRODUCTION_PROGRESS_MET = 1; // nothing left to do
+  PRODUCTION_PROGRESS_WORKING = 2;
+  PRODUCTION_PROGRESS_SAVING = 3; // its turn, and products gather for the next work
+  PRODUCTION_PROGRESS_WAITING = 4; // the lines above take all there is
+  PRODUCTION_PROGRESS_NO_HUB = 5; // no working hub is joined to where the corps is
+  PRODUCTION_PROGRESS_NO_CORPS = 6;
+  PRODUCTION_PROGRESS_NO_FRONT = 7; // no corps holds a front
+  PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
+  PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
+  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
+}
+
+message ProductionStanding {
+  ProductionProgress progress = 1;
+  bool unreached = 2; // below a line without end
+  // FRONT: divisions on the way, empty provinces. CONNECT: links on the way, links missing. RAILS: being relieved, full. STOCK: products held
+  // and wanted, in thousandths. RAISE with a limit: divisions on the way, divisions missing.
+  int64 done = 3;
+  int64 goal = 4;
+  uint32 given_up = 5; // what the player cancelled and the line does not order again
+  uint32 starved = 6; // works that got nothing for a day, and make room for others
+  uint32 withdrawn = 7; // hubs the line took a division back from, as nothing reaches them; it looks again in a day
+  bool ahead = 8; // works of RAILS get their share before a line above, which waits for those railways
+  uint32 apart = 9; // CONNECT: hubs it cannot join, as no own land leads there or it is too far
+}
+
+message Border {
+  uint32 friendly = 1;
+  uint32 hostile = 2;
+}
+
+enum MissionKind {
+  MISSION_KIND_UNSPECIFIED = 0;
+  MISSION_KIND_FRONT = 1;
+  MISSION_KIND_OCCUPY = 2;
+  MISSION_KIND_SWEEP = 3;
+  MISSION_KIND_POCKET = 4;
+  MISSION_KIND_MAINLAND = 5;
+  MISSION_KIND_BREACHED = 6;
+}
+
+message Mission {
+  MissionKind kind = 1;
+  repeated uint32 targets = 2;
+  repeated uint32 territory = 3; // sweep
+  repeated Border borders = 4; // front
+  // Faction IDs a front or a destroy is about. Empty for an occupation, a sweep, a failure and a
+  // front with everyone, and for a front or a destroy of unclaimed land, which is then all it takes.
+  repeated uint32 nations = 5;
+  // A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
+  bool everyone = 6;
+}
+
+// Why an operation ended on its own.
+enum Ending {
+  ENDING_UNSPECIFIED = 0;
+  ENDING_FRONT = 1; // none of the borders of the front is left
+  ENDING_UNKNOWN = 2; // saved under older rules of designation: what it would take now is not what it took
+  ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
+}
+
+message Sector {
+  uint32 province = 1;
+  uint32 corps = 2;
+}
+
+enum Wait {
+  WAIT_UNSPECIFIED = 0;
+  WAIT_START = 1;
+  WAIT_PAUSED = 2;
+  WAIT_FAILED = 3;
+  WAIT_NO_PATH = 4;
+  WAIT_NO_DIVISIONS = 5;
+  WAIT_PARTIAL = 6;
+  WAIT_RECOVERING = 7;
+  WAIT_NO_TARGETS = 8;
+}
+
+message ArmyPlan {
+  uint32 id = 1; // of a corps: the server's; of a field army: the staff's own
+  string name = 2;
+  bool field = 3;
+  uint32 parent = 4; // field army the corps belongs to, 0 = none
+  Stance stance = 5; // of a corps
+  repeated Mission queue = 6;
+  repeated uint64 order_ids = 7; // one per queue entry in the same order
+  uint64 last_order_id = 8; // never reset
+  bool running = 9;
+  Wait wait = 10;
+  optional uint32 destination = 11; // direct movement, including province 0; the queue waits meanwhile
+  repeated uint32 waypoints = 12; // provinces to go to, in turn, after the destination
+  repeated Sector pins = 13; // manual preferences
+  repeated Sector sectors = 14; // actual allocations
+  bool sweep_lost = 15;
+  // The order that ended on its own last, and why. Cleared when the player gives this organization
+  // an operation or a destination.
+  uint64 ended_order = 16;
+  Ending ending = 17;
+  // All are at the destination it had: the operations that ran before go on. Cleared by the next order.
+  bool gathered = 18;
+  // It goes to a destination, and to its operations again once all are there. Without any, to those
+  // of its field army.
+  bool resumes = 19;
+}
+
+message DivisionPlan {
+  uint32 id = 1;
+  // Where it is to go. The path in its DivisionView ends earlier while it rests.
+  repeated uint32 path = 2;
+  repeated uint32 waypoints = 3;
+  optional uint32 post = 4; // province it holds or attacks, including province 0
+  // Its attack broke off. It stands before enemy land until it has recovered as far as the stance
+  // of its corps asks.
+  bool resting = 5;
+}

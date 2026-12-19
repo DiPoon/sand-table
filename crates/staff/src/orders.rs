@@ -1,0 +1,573 @@
+//! 플레이어가 계획을 고치는 명령의 적용. 받을 수 없으면 아무것도 바꾸지 않는다.
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use sim::{ArmyId, DivisionId, Membership, ProvinceId};
+
+use crate::army::{self, AfterRally, Army, Wait, find};
+use crate::desk::Desk;
+use crate::division::Assignment;
+use crate::lifecycle::finish_queue;
+use crate::map::Map;
+use crate::objectives::{self, Mission, Task};
+use crate::order::{MAX_WAYPOINTS, Order, Refusal};
+use crate::path::{self, Pathfinder};
+use crate::share::held_front;
+
+impl Desk {
+    /// 명령 하나를 지금의 전황에서 검사하고 적용한다.
+    pub(crate) fn order(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        order: &Order,
+    ) -> Result<(), Refusal> {
+        match order {
+            &Order::Move {
+                division,
+                destination,
+            } => self.send_division(map, pathfinder, division, destination),
+            &Order::Recall { division } => self.recall(division),
+            &Order::MoveNext {
+                division,
+                destination,
+            } => self.send_division_next(map, pathfinder, division, destination),
+            Order::Assign { divisions, to } => self.assign(divisions, *to),
+            _ => {
+                let mut armies = self.armies.clone();
+                self.register(map, &mut armies, order)?;
+                self.adopt(armies, order);
+                Ok(())
+            }
+        }
+    }
+
+    /// 명령을 받을 수 있는 우리 사단의 칸 번호.
+    fn commandable(&self, id: DivisionId) -> Result<usize, Refusal> {
+        let index = self.find_division(id).ok_or(Refusal::NotYourDivision)?;
+        if self.divisions[index].retreating {
+            return Err(Refusal::DivisionRetreating);
+        }
+        Ok(index)
+    }
+
+    /// 사단의 우클릭. 하던 일과 쌓아 둔 목적지를 바꾼다.
+    fn send_division(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        to: ProvinceId,
+    ) -> Result<(), Refusal> {
+        let index = self.commandable(id)?;
+        let from = self.divisions[index].location;
+        if to.index() >= map.provinces.len() {
+            return Err(Refusal::UnknownProvince);
+        }
+        let path = if to == from {
+            // 목적지가 지금 위치면 멈추라는 명령이다.
+            VecDeque::new()
+        } else {
+            pathfinder
+                .find_direct(map, |p| self.ours(p), from, to)
+                .ok_or(Refusal::NoPath)?
+        };
+        let d = &mut self.divisions[index];
+        if let Some(corps) = d.corps.and_then(|id| find(&self.armies, id)) {
+            self.armies[corps].redeploy = true;
+        }
+        d.post = None;
+        d.waypoints.clear();
+        // 적 칸에서 싸우는 사단에게 멈추라는 명령은 그 칸을 계속 치라는 명령이다.
+        d.assignment = if path.is_empty() && d.entered_from.is_none() {
+            Assignment::Idle
+        } else {
+            Assignment::Manual
+        };
+        d.walk(path);
+        Ok(())
+    }
+
+    /// 사단의 `S`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
+    /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
+    fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
+        let index = self.commandable(id)?;
+        let d = &mut self.divisions[index];
+        // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
+        // 다음 배치가 그 군단을 늘 다시 나눈다.
+        if d.assignment == Assignment::Manual {
+            d.waypoints.clear();
+            d.stop();
+        }
+        Ok(())
+    }
+
+    /// 사단의 `Shift`+우클릭. 길은 떠날 때 찾는다.
+    fn send_division_next(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        to: ProvinceId,
+    ) -> Result<(), Refusal> {
+        let index = self.commandable(id)?;
+        let d = &self.divisions[index];
+        if d.assignment != Assignment::Manual {
+            return self.send_division(map, pathfinder, id, to);
+        }
+        let last = d.waypoints.last().or(d.path.back()).copied();
+        let last = last.unwrap_or(d.location);
+        check_waypoint(map, last, to, d.waypoints.len())?;
+        if last != to {
+            self.divisions[index].waypoints.push(to);
+        }
+        Ok(())
+    }
+
+    /// 사단들을 군단에 넣거나 뺀다. 새 군단의 번호는 서버가 붙이므로, 다음 뷰까지는 명령이 없는
+    /// 군단([`Army::FOUNDING`])에 있는 것으로 둔다.
+    fn assign(&mut self, divisions: &[DivisionId], to: Membership) -> Result<(), Refusal> {
+        let corps = match to {
+            Membership::Independent => None,
+            Membership::New => {
+                let corps = self.armies.iter().filter(|a| !a.field).count();
+                let founding = usize::try_from(self.founding).unwrap_or(usize::MAX);
+                if corps.saturating_add(founding) >= Army::MAX_CORPS {
+                    return Err(Refusal::CorpsFull);
+                }
+                Some(Army::FOUNDING)
+            }
+            Membership::Corps(id) => {
+                if self.armies[self.own(id)?].field {
+                    return Err(Refusal::InvalidFormation);
+                }
+                Some(id)
+            }
+        };
+        let own: Vec<_> = divisions
+            .iter()
+            .filter_map(|&id| self.find_division(id))
+            .collect();
+        if own.is_empty() {
+            return Err(Refusal::NotYourDivision);
+        }
+        self.founding += u32::from(to == Membership::New);
+        for index in own {
+            self.transfer(index, corps);
+        }
+        Ok(())
+    }
+
+    /// 사단을 군단으로 옮긴다. 옛 군단에서 받은 자리는 버리고, 다음 배치가 새 군단의 자리를 준다.
+    /// 적 칸으로 걷고 있거나 거기서 싸우던 사단은 그 일을 직접 받은 명령처럼 마친 다음에 새 군단을
+    /// 따른다.
+    pub(crate) fn transfer(&mut self, index: usize, corps: Option<ArmyId>) {
+        let invading = {
+            let d = &self.divisions[index];
+            d.progress > 0 && d.next_province().is_some_and(|p| !self.ours(p))
+        };
+        let d = &mut self.divisions[index];
+        if d.corps == corps {
+            return;
+        }
+        for id in [d.corps, corps].into_iter().flatten() {
+            if let Some(i) = find(&self.armies, id) {
+                self.armies[i].redeploy = true;
+            }
+        }
+        d.corps = corps;
+        if d.off_duty() {
+            return;
+        }
+        if d.retreating {
+            d.forget();
+        } else if d.entered_from.is_some() || invading {
+            d.post = None;
+            d.assignment = Assignment::Manual;
+            d.path.truncate(usize::from(d.progress > 0));
+        } else if corps.is_none() {
+            d.stop();
+        } else {
+            // 걷던 길은 남긴다. 새 자리로 가는 첫 걸음이 같으면 진행도가 이어진다.
+            d.post = None;
+            if d.assignment == Assignment::Recovering {
+                d.assignment = Assignment::Rally;
+            }
+        }
+    }
+
+    /// 우리 조직의 칸 번호.
+    fn own(&self, id: ArmyId) -> Result<usize, Refusal> {
+        own(&self.armies, id)
+    }
+
+    /// 조직의 명령을 사본 `armies`에 적용해 본다.
+    fn register(&self, map: &Map, armies: &mut Vec<Army>, order: &Order) -> Result<(), Refusal> {
+        let id = match order {
+            // 위에서 따로 다룬다.
+            Order::Move { .. }
+            | Order::MoveNext { .. }
+            | Order::Recall { .. }
+            | Order::Assign { .. }
+            | Order::SetProduction(_)
+            | Order::TakeWorks { .. }
+            | Order::Dropped(_)
+            | Order::Cancelled { .. } => return Ok(()),
+            Order::Queue { army, .. }
+            | Order::Replace { army, .. }
+            | Order::Start { army }
+            | Order::Stop { army }
+            | Order::Cancel { army }
+            | Order::MoveArmy { army, .. }
+            | Order::MoveArmyNext { army, .. }
+            | Order::CreateField { army }
+            | Order::DisbandField { army }
+            | Order::AttachCorps { army, .. }
+            | Order::AssignSector { army, .. }
+            | Order::SetStance { army, .. } => *army,
+        };
+        let i = own(armies, id)?;
+        let army = &armies[i];
+        let designate = |task: &Task| {
+            let mission =
+                objectives::designate(map, &self.control, &self.factories, self.faction, task);
+            mission.ok_or(match task {
+                Task::Front(_) => Refusal::InvalidLine,
+                Task::Occupy(_) | Task::Destroy(_) => Refusal::InvalidTarget,
+            })
+        };
+        match order {
+            Order::Queue { order_id, task, .. } => {
+                if army.queue.last().is_some_and(Mission::persistent) {
+                    return Err(Refusal::Persistent);
+                }
+                if army.queue.len()
+                    > usize::try_from(map.rules.max_queued).expect("예약 개수는 16 이하")
+                {
+                    return Err(Refusal::PlanFull);
+                }
+                // 미접수 입력이 먼저 거부돼도 연속 편집이 다른 임무로 옮겨가지 않게 한다.
+                let next = army
+                    .last_order_id
+                    .checked_add(1)
+                    .ok_or(Refusal::StaleOrder)?;
+                if next != *order_id {
+                    return Err(Refusal::StaleOrder);
+                }
+                let m = designate(task)?;
+                let a = &mut armies[i];
+                // 모으던 중이면 목록에만 더한다. 작전은 실행할 때 시작하는 것이지 맡길 때가 아니다.
+                if a.queue.is_empty() && a.destination.is_none() {
+                    a.redeploy = true;
+                    if !a.blocked() {
+                        a.wait = Some(Wait::Start);
+                    }
+                }
+                a.tell_nothing();
+                a.push_order(next, m);
+            }
+            Order::Replace { order_id, task, .. } => {
+                let at = army
+                    .order_ids
+                    .binary_search(order_id)
+                    .map_err(|_| Refusal::StaleOrder)?;
+                let previous = &army.queue[at];
+                if matches!(previous, Mission::Breached) {
+                    return Err(Refusal::NoObjective);
+                }
+                if matches!(previous, Mission::Occupy(_))
+                    && matches!(task,Task::Occupy(v) if v.is_empty())
+                {
+                    // 집결하는 중이면 집결은 그대로 간다.
+                    if at == 0 && army.destination.is_none() {
+                        armies[i].clear();
+                    } else {
+                        armies[i].remove_order(at);
+                        if armies[i].queue.is_empty() {
+                            finish_queue(&mut armies[i]);
+                        }
+                    }
+                } else {
+                    let m = designate(task)?;
+                    if m.persistent() && at + 1 < army.queue.len() {
+                        return Err(Refusal::Persistent);
+                    }
+                    let a = &mut armies[i];
+                    if at == 0 {
+                        a.redeploy = true;
+                        a.pins.clear();
+                        a.sectors.clear();
+                    }
+                    a.queue[at] = m;
+                    a.tell_nothing();
+                }
+            }
+            Order::Start { .. } => {
+                if army.queue.is_empty() && !army.blocked() {
+                    return Err(Refusal::NoObjective);
+                }
+                let a = &mut armies[i];
+                if !a.running {
+                    a.running = !a.queue.is_empty();
+                    a.wait = None;
+                    // 모으던 중이면 그만두고 하던 작전으로 돌아간다.
+                    a.destination = None;
+                    a.waypoints.clear();
+                    a.redeploy = true;
+                    a.tell_nothing();
+                }
+            }
+            Order::Stop { .. } => {
+                // 따로 맡긴 작전이 없어도, 모인 다음에 야전군의 작전으로 돌아가지 않게 할 수 있다.
+                let follows = army.destination.is_some() && army.parent.is_some();
+                if army.queue.is_empty() && !follows || army.wait == Some(Wait::Failed) {
+                    return Err(Refusal::NoObjective);
+                }
+                // 모으던 중이면 모으는 것은 끝까지 가고, 그 뒤에 작전을 잇지 않는다.
+                if army.destination.is_some() {
+                    armies[i].after_rally = AfterRally::Stopped;
+                } else {
+                    armies[i].halt();
+                }
+            }
+            Order::Cancel { .. } => armies[i].clear(),
+            Order::MoveArmy { destination, .. } => {
+                if destination.index() >= map.provinces.len() {
+                    return Err(Refusal::UnknownProvince);
+                }
+                if !map.passable(*destination) {
+                    return Err(Refusal::NoPath);
+                }
+                armies[i].rally(*destination);
+            }
+            Order::MoveArmyNext { destination, .. } => {
+                let Some(current) = army.destination else {
+                    let destination = *destination;
+                    let start = Order::MoveArmy {
+                        army: id,
+                        destination,
+                    };
+                    return self.register(map, armies, &start);
+                };
+                let last = army.waypoints.last().copied().unwrap_or(current);
+                check_waypoint(map, last, *destination, army.waypoints.len())?;
+                if last != *destination {
+                    armies[i].waypoints.push(*destination);
+                }
+            }
+            Order::SetStance { stance, .. } => {
+                if army.field {
+                    return Err(Refusal::InvalidFormation);
+                }
+                armies[i].stance = *stance;
+                armies[i].redeploy = true;
+            }
+            Order::CreateField { .. } => {
+                if army.field {
+                    return Err(Refusal::InvalidFormation);
+                }
+                let field = found_field(armies).ok_or(Refusal::InvalidFormation)?;
+                attach(armies, i, Some(field));
+            }
+            Order::DisbandField { .. } => {
+                if !army.field {
+                    return Err(Refusal::InvalidFormation);
+                }
+                for child in armies.iter_mut().filter(|a| a.parent == Some(id)) {
+                    child.parent = None;
+                    child.redeploy = true;
+                }
+                armies[i].clear();
+                armies[i].dissolved = true;
+            }
+            Order::AttachCorps { field, .. } => {
+                if army.field
+                    || field.is_some_and(|f| !own(armies, f).is_ok_and(|j| armies[j].field))
+                {
+                    return Err(Refusal::InvalidFormation);
+                }
+                if army.parent != *field {
+                    attach(armies, i, *field);
+                }
+            }
+            Order::AssignSector {
+                province, corps, ..
+            } => {
+                if !army.field
+                    || corps.is_some_and(|c| {
+                        !own(armies, c).is_ok_and(|j| armies[j].parent == Some(id))
+                    })
+                {
+                    return Err(Refusal::InvalidFormation);
+                }
+                if !matches!(army.queue.first(),Some(Mission::Front { edges, .. }) if edges.binary_search_by_key(province, |e|e.0).is_ok())
+                {
+                    return Err(Refusal::InvalidTarget);
+                }
+                let a = &mut armies[i];
+                a.pins.retain(|&(p, _)| p != *province);
+                if let Some(c) = corps {
+                    a.pins.push((*province, *c));
+                    a.pins.sort_unstable();
+                }
+                a.redeploy = true;
+            }
+            Order::Move { .. }
+            | Order::MoveNext { .. }
+            | Order::Recall { .. }
+            | Order::Assign { .. }
+            | Order::SetProduction(_)
+            | Order::TakeWorks { .. }
+            | Order::Dropped(_)
+            | Order::Cancelled { .. } => {}
+        }
+        if let Some(j) = armies[i].parent.and_then(|f| find(armies, f)) {
+            armies[j].redeploy = true;
+        }
+        Ok(())
+    }
+
+    /// 고친 계획으로 바꾼다. 따르던 조직이 바뀐 사단은 하던 일을 거둔다. 사단이 직접 받은 길과 강제
+    /// 후퇴에는 손대지 않는다.
+    fn adopt(&mut self, armies: Vec<Army>, order: &Order) {
+        // 이 명령으로 새로 집결하기 시작하는 조직.
+        let target = match order {
+            Order::MoveArmy { army, .. } => Some(*army),
+            // 이미 집결 중이면 뒤에 더할 뿐이고 지금 가는 길은 그대로다.
+            Order::MoveArmyNext { army, .. } => find(&self.armies, *army)
+                .is_some_and(|i| self.armies[i].destination.is_none())
+                .then_some(*army),
+            _ => None,
+        };
+        for d in &mut self.divisions {
+            let Some(corps) = d.corps else {
+                continue;
+            };
+            // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
+            if d.off_duty() {
+                continue;
+            }
+            let old = army::effective(&self.armies, corps).map(|i| &self.armies[i]);
+            let new = army::effective(&armies, corps).map(|i| &armies[i]);
+            // 이 명령으로 집결하는 사단의 길은 이번 배치가 새로 정한다. 여기서 세우면 같은 적을
+            // 계속 치라는 명령에도 하던 공격이 끊긴다.
+            let rallied = target.is_some() && new.map(|a| a.id) == target;
+            if rallied {
+                // 새 명령을 받으면 군단의 문턱을 기다리지 않고 공통의 최소 조직력부터 나선다.
+                if d.retreating {
+                    d.forget();
+                } else {
+                    if d.assignment == Assignment::Recovering {
+                        d.assignment = Assignment::Rally;
+                    }
+                    // 같은 목적지를 다시 눌러도 지금의 통제권으로 길을 새로 찾는다.
+                    d.post = None;
+                }
+            } else if new.is_none_or(|a| !a.active())
+                || old.zip(new).is_none_or(|(a, b)| {
+                    // 모으던 것을 그만두고 작전으로 돌아간다.
+                    a.id != b.id || (a.destination.is_some() && b.destination.is_none())
+                })
+            {
+                if d.retreating {
+                    d.forget();
+                } else {
+                    d.stop();
+                }
+            }
+        }
+        let before = core::mem::replace(&mut self.armies, armies);
+        self.regroup(&before);
+    }
+
+    /// 전선이 새로 서거나 없어지거나 바뀌었으면, 그 칸을 함께 맡은 다른 전선도 자리를 다시 정하게 한다.
+    fn regroup(&mut self, before: &[Army]) {
+        let old = |id| find(before, id).and_then(|i| held_front(&before[i]));
+        let mut touched = Vec::new();
+        for a in &self.armies {
+            let (then, now) = (old(a.id), held_front(a));
+            if then != now {
+                touched.extend([then, now].into_iter().flatten().flatten());
+            }
+        }
+        self.reopen(touched);
+    }
+
+    /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
+    pub(crate) fn reopen(&mut self, mut cells: Vec<ProvinceId>) {
+        if cells.is_empty() {
+            return;
+        }
+        cells.sort_unstable();
+        for a in &mut self.armies {
+            let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
+            a.redeploy |= held_front(a).is_some_and(|cells| cells.iter().any(touches));
+        }
+    }
+}
+
+fn own(armies: &[Army], id: ArmyId) -> Result<usize, Refusal> {
+    find(armies, id)
+        .filter(|&i| !armies[i].dissolved)
+        .ok_or(Refusal::NotYourArmy)
+}
+
+/// 군단을 야전군에 넣거나(`None`이면) 뺀다.
+fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
+    let id = armies[i].id;
+    if let Some(old) = armies[i].parent.and_then(|f| find(armies, f)) {
+        let previous = &mut armies[old];
+        previous.pins.retain(|&(_, c)| c != id);
+        previous.sectors.retain(|&(_, c)| c != id);
+        previous.redeploy = true;
+    }
+    armies[i].parent = field;
+    armies[i].redeploy = true;
+    if let Some(new) = field.and_then(|f| find(armies, f)) {
+        armies[new].redeploy = true;
+    }
+}
+
+/// 아직 쓰지 않은 첫 자리에 새 야전군을 만들고 번호를 돌려준다. 자리가 없으면 `None`이다. 해체한
+/// 자리는 다시 쓰고, 명령 번호는 이어진다.
+fn found_field(armies: &mut Vec<Army>) -> Option<ArmyId> {
+    for nth in 0..Army::MAX_CORPS {
+        let id = Army::field_id(nth);
+        match armies.binary_search_by_key(&id, |a| a.id) {
+            Ok(i) if armies[i].dissolved => {
+                let last_order_id = armies[i].last_order_id;
+                armies[i] = Army::field_army(nth);
+                armies[i].last_order_id = last_order_id;
+                return Some(id);
+            }
+            Ok(_) => {}
+            Err(i) => {
+                armies.insert(i, Army::field_army(nth));
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+/// `last` 다음에 들를 곳으로 `to`를 더할 수 있는가. `queued`는 이미 쌓인 수다.
+///
+/// 땅으로 이어진 곳만 받는다. 그래서 떠날 때가 되어 길이 없는 일은 생기지 않는다.
+fn check_waypoint(
+    map: &Map,
+    last: ProvinceId,
+    to: ProvinceId,
+    queued: usize,
+) -> Result<(), Refusal> {
+    if to.index() >= map.provinces.len() {
+        return Err(Refusal::UnknownProvince);
+    }
+    if !path::connected(map, last, to) {
+        return Err(Refusal::NoPath);
+    }
+    if last != to && queued >= MAX_WAYPOINTS {
+        return Err(Refusal::PlanFull);
+    }
+    Ok(())
+}

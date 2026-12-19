@@ -15,6 +15,7 @@ path = "src/main.rs"
 sim = { workspace = true }
 data = { workspace = true }
 view = { workspace = true }
+opponent = { workspace = true }
 persist = { workspace = true }
 proto = { workspace = true }
 prost = { workspace = true }

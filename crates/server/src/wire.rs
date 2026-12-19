@@ -5,7 +5,7 @@
 
 use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
-use sim::{Defeat, FactionId, RejectReason};
+use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 
@@ -56,6 +56,9 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         players,
         defeats,
         result,
+        fill,
+        opponents,
+        time_limit,
     } = status;
     pb::MatchStatus {
         phase: i32::from(match phase {
@@ -76,15 +79,21 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             .collect(),
         defeats: defeats
             .iter()
-            .map(|&(faction, defeat)| pb::Defeat {
+            .map(|&(faction, Defeat { cause, heir, left })| pb::Defeat {
                 faction_id: u32::from(faction.get()),
-                cause: i32::from(match defeat {
-                    Defeat::Surrendered => pb::DefeatCause::Surrendered,
-                    Defeat::NoLand => pb::DefeatCause::NoLand,
+                cause: i32::from(match cause {
+                    DefeatCause::Surrendered => pb::DefeatCause::Surrendered,
+                    DefeatCause::Destroyed => pb::DefeatCause::Destroyed,
+                    DefeatCause::Overrun => pb::DefeatCause::Overrun,
                 }),
+                heir: faction_number(heir),
+                left,
             })
             .collect(),
         result: result.as_ref().map(result_message),
+        fill_with_opponents: *fill,
+        opponents: opponents.iter().map(|f| u32::from(f.get())).collect(),
+        time_limit: time_limit.unwrap_or(0),
     }
 }
 
@@ -131,19 +140,10 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::NotYourDivision => pb::RejectReason::NotYourDivision,
         RejectReason::DivisionRetreating => pb::RejectReason::DivisionRetreating,
         RejectReason::UnknownProvince => pb::RejectReason::UnknownProvince,
-        RejectReason::NoPath => pb::RejectReason::NoPath,
         RejectReason::QueueFull => pb::RejectReason::QueueFull,
         RejectReason::MatchNotStarted => pb::RejectReason::MatchNotStarted,
         RejectReason::NotYourArmy => pb::RejectReason::NotYourArmy,
-        RejectReason::InvalidLine => pb::RejectReason::InvalidLine,
         RejectReason::UnknownCommander => pb::RejectReason::UnknownCommander,
-        RejectReason::InvalidTarget => pb::RejectReason::InvalidTarget,
-        RejectReason::PlanFull => pb::RejectReason::PlanFull,
-        RejectReason::NoObjective => pb::RejectReason::NoObjective,
-        RejectReason::Persistent => pb::RejectReason::Persistent,
-        RejectReason::InvalidFormation => pb::RejectReason::InvalidFormation,
-        RejectReason::StaleOrder => pb::RejectReason::StaleOrder,
-        RejectReason::TargetChanged => pb::RejectReason::TargetChanged,
         RejectReason::CorpsFull => pb::RejectReason::CorpsFull,
         RejectReason::InvalidSite => pb::RejectReason::InvalidSite,
         RejectReason::MaxLevel => pb::RejectReason::MaxLevel,
@@ -171,6 +171,7 @@ pub fn error_message(error: &ErrorMessage) -> pb::Error {
         ErrorCode::NotJoined => pb::ErrorCode::NotJoined,
         ErrorCode::NotHost => pb::ErrorCode::NotHost,
         ErrorCode::InvalidSpeed => pb::ErrorCode::InvalidSpeed,
+        ErrorCode::InvalidTimeLimit => pb::ErrorCode::InvalidTimeLimit,
         ErrorCode::SlowConsumer => pb::ErrorCode::SlowConsumer,
         ErrorCode::ServerShutdown => pb::ErrorCode::ServerShutdown,
     };

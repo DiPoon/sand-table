@@ -1,14 +1,15 @@
-// Commands sent but not yet visible in the server's view. A preview only
-// changes the issuing organization's orders, never a province's control.
+// Orders given but not yet in the plan of the staff, and changes of corps and
+// commanders not yet in the server's view. A preview only changes the issuing
+// organization's orders, never a province's control.
 
-import { areaHash, checkTask, designate, sorted } from "./area";
-import { type Command, type MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { checkTask, sorted } from "./area";
+import type { Command } from "./gen/sandtable/v1/sandtable_pb";
+import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
-import type { WorksCommand } from "./works";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
 export const MAX_CORPS = 9;
-/** Goals of a direct order behind the current one. The server has the same limit. */
+/** Goals of a direct order behind the current one. The staff has the same limit. */
 export const MAX_WAYPOINTS = 8;
 
 export type Tool = "front" | "occupy" | "destroy" | "sector";
@@ -16,45 +17,40 @@ export type Tool = "front" | "occupy" | "destroy" | "sector";
 interface OrderInput {
   armyId: number;
   orderId: bigint;
-  task: Task & { expectedKind?: MissionKind; areaHash?: bigint };
+  task: Task;
 }
 
 type OrderCommand =
   | { case: "queueOrder"; value: OrderInput }
   | { case: "replaceOrder"; value: OrderInput };
 
-/** Freeze the order ID and the destruction area at the time of the click. */
-export function orderCommand(army: Army, task: Task, mission: Mission | null, editing?: bigint): OrderCommand {
+/** Freeze the order ID at the time of the click. */
+export function orderCommand(army: Army, task: Task, editing?: bigint): OrderCommand {
   const value: OrderInput = { armyId: army.id, orderId: editing ?? army.lastOrderId + 1n, task };
-  if (task.kind === TaskKind.DESTROY) {
-    if (!mission) throw new Error("Missing destruction target");
-    value.task = { ...task, expectedKind: mission.kind, areaHash: areaHash(mission) };
-  }
   return { case: editing === undefined ? "queueOrder" : "replaceOrder", value };
 }
 
-export type ArmyCommand =
+/** The staff takes these. */
+export type ArmyOrder =
   | OrderCommand
   | { case: "startOperations"; value: { armyId: number } }
   | { case: "stopOperations"; value: { armyId: number } }
   | { case: "cancelOrders"; value: { armyId: number } }
   | { case: "moveArmy"; value: { armyId: number; destination: number; append?: boolean } }
   | { case: "assignDivisions"; value: { divisionIds: number[]; armyId: number; newCorps: boolean } }
-  | { case: "setCommander"; value: { armyId: number; commander: number } }
   | { case: "createField"; value: { armyId: number } }
   | { case: "disbandField"; value: { armyId: number } }
   | { case: "attachCorps"; value: { armyId: number; field: number } }
-  | { case: "assignSector"; value: { armyId: number; province: number; corps: number } };
+  | { case: "assignSector"; value: { armyId: number; province: number; corps: number } }
+  | { case: "setStance"; value: { armyId: number; stance: Stance } };
+
+export type ArmyCommand = ArmyOrder | { case: "setCommander"; value: { armyId: number; commander: number } };
 
 interface Pending {
   cmd: ArmyCommand;
-  mission: Mission | null;
-  applyTick: number; // -1 until accepted
+  mission: Mission | null | undefined;
+  applyTick: number; // -1 until the server accepted it
 }
-
-/** The orders that works.ts keeps. */
-const WORKS: ReadonlySet<string> = new Set(
-  ["build", "buildRail", "raise", "pauseWorks", "cancelWorks", "prioritize", "resetPriority"] satisfies WorksCommand["case"][]);
 
 /** Where a corps the server has not numbered yet will stand: the fourth is -4. */
 const unnumbered = (number: number) => -number;
@@ -72,42 +68,31 @@ export class Plans {
     this.#store = store;
   }
 
-  /** The welcome lists accepted orders in receipt order, without sequence numbers. */
+  /** The welcome lists what the server accepted for the next tick in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
-      if (!cmd.case || cmd.case === "moveDivision" || WORKS.has(cmd.case)) continue;
-      if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
-        const { armyId, orderId, task } = cmd.value;
-        if (!task) continue;
-        this.sent(key--, { case: cmd.case, value: { armyId, orderId, task } }, snapshotTick + 1);
-      } else this.sent(key--, cmd as ArmyCommand, snapshotTick + 1);
+      if (cmd.case === "assignDivisions" || cmd.case === "setCommander") this.sent(key--, cmd, snapshotTick + 1);
     }
   }
 
   sent(seq: number, cmd: ArmyCommand, applyTick = -1) {
-    const { static: st, provinces, factionId } = this.#store;
-    let mission: Mission | null = null;
-    if (st && (cmd.case === "queueOrder" || cmd.case === "replaceOrder")) {
-      const { task } = cmd.value;
-      mission = designate(st, provinces.map((p) => p.controller), factionId, task);
-      // A reconnect must never preview a different destruction task from the
-      // one sent, even if the clicked province is still a legal seed.
-      if (task.kind === TaskKind.DESTROY && (!mission || mission.kind !== task.expectedKind ||
-          areaHash(mission) !== task.areaHash)) return;
-    }
+    const orders = cmd.case === "queueOrder" || cmd.case === "replaceOrder";
+    const mission = orders ? this.#store.designate(cmd.value.task) : null;
     // Not one that a reconnect lists again: a later wish may be waiting on top of it.
     if (cmd.case === "assignDivisions" && applyTick < 0) this.leave(cmd.value.divisionIds);
     this.pending.set(seq, { cmd, mission, applyTick });
   }
 
+  /** The server will apply it in this tick; or the staff has put it in the plan, which comes with the answer. */
   accepted(seq: number, applyTick: number) {
     const p = this.pending.get(seq);
-    if (p) p.applyTick = applyTick;
+    if (p?.cmd.case === "assignDivisions" || p?.cmd.case === "setCommander") p.applyTick = applyTick;
+    else this.pending.delete(seq);
   }
 
-  /** An order the server has not applied yet. */
+  /** An order not in the plan or the view yet. */
   command(seq: number): ArmyCommand | undefined {
     return this.pending.get(seq)?.cmd;
   }
@@ -150,12 +135,12 @@ export class Plans {
     return due.map(({ number, divisionIds }) => ({ armyId: corps[number - 1].id, divisionIds }));
   }
 
-  /** Attach corps to the field army ordered for another one, once the server has made it. */
+  /** Attach corps to the field army ordered for another one, once the staff has made it. */
   groupLater(first: number, rest: number[]) {
     this.groups.push({ first, parent: this.#store.army(first)?.parent ?? 0, rest });
   }
 
-  /** Takes the corps whose field army the server has made by now. */
+  /** Takes the corps whose field army the staff has made by now. */
   grouped(): { armyId: number; field: number }[] {
     const field = (first: number) => this.#store.army(first)?.parent ?? 0;
     const due = this.groups.filter((g) => field(g.first) && field(g.first) !== g.parent);
@@ -226,18 +211,22 @@ export class Plans {
           // renumber later commands, or turn a missing replacement into an append.
           if (cmd.case === "queueOrder" ? orderId !== out.lastOrderId + 1n : index < 0) break;
           if (checkTask(this.#store.static!, out.queue, task, mission, index) !== null) break;
+          if (mission === undefined) {
+            // Nobody here can tell what it takes on: it shows with the plan. The next order counts on its ID.
+            if (index < 0) out.lastOrderId = orderId;
+            break;
+          }
           if (!mission) {
-            if (index === 0) clearOrders(out);
+            if (index === 0 && out.destination === undefined) clearOrders(out);
             else {
               out.queue.splice(index, 1);
               out.orderIds.splice(index, 1);
+              if (!out.queue.length && !out.parent) out.resumes = false;
             }
           } else if (index < 0) {
-            if (!out.queue.length) {
-              out.destination = undefined;
-              out.waypoints = [];
-              if (!blocked(out)) out.wait = Wait.START;
-            }
+            // On the way somewhere it only joins the list. The first one waits to be started.
+            if (!out.queue.length) out.resumes = false;
+            if (!out.queue.length && out.destination === undefined && !blocked(out)) out.wait = Wait.START;
             out.queue.push(mission);
             out.orderIds.push(orderId);
             out.lastOrderId = orderId;
@@ -245,17 +234,25 @@ export class Plans {
             out.queue[index] = mission;
             if (index === 0) out.pins = out.sectors = [];
           }
-          out.sweepLost = false;
+          forgetEnding(out);
           break;
         }
         case "startOperations":
           out.running = out.queue.length > 0;
           out.wait = Wait.UNSPECIFIED;
-          out.sweepLost = false;
+          out.resumes = false;
+          out.destination = undefined;
+          out.waypoints = [];
+          forgetEnding(out);
           break;
         case "stopOperations":
           out.running = false;
-          out.wait = Wait.PAUSED;
+          out.resumes = false;
+          // On the way somewhere it gets there first, and stays.
+          if (out.destination === undefined) {
+            out.wait = Wait.PAUSED;
+            out.gathered = false;
+          }
           break;
         case "cancelOrders":
           clearOrders(out);
@@ -265,14 +262,24 @@ export class Plans {
             out.waypoints = withStop([out.destination, ...out.waypoints], cmd.value.destination).slice(1);
             break;
           }
-          clearOrders(out);
+          // The operations stop as long, and go on after that if they were under way. A corps without
+          // any goes back to its field army, unless it was stopped.
+          if (out.destination === undefined) out.resumes = out.running || (!out.queue.length && !!out.parent && out.wait !== Wait.PAUSED);
           out.destination = cmd.value.destination;
+          out.waypoints = [];
+          out.running = false;
+          out.wait = Wait.UNSPECIFIED;
+          out.sectors = [];
+          forgetEnding(out);
           break;
         case "setCommander":
           out.commander = cmd.value.commander;
           break;
+        case "setStance":
+          out.stance = cmd.value.stance;
+          break;
         case "createField":
-          // Wait for a snapshot/delta for the allocated ID.
+          // Wait for the plan that has its ID.
           break;
         case "disbandField":
           clearOrders(out);
@@ -301,12 +308,20 @@ function clearOrders(army: Army) {
   army.orderIds = [];
   army.running = false;
   army.wait = Wait.UNSPECIFIED;
-  army.readyTick = 0;
   army.destination = undefined;
+  army.resumes = false;
   army.waypoints = [];
   army.pins = [];
   army.sectors = [];
+  forgetEnding(army);
+}
+
+/** An order of the player clears what is left to tell of what happened on its own. */
+function forgetEnding(army: Army) {
   army.sweepLost = false;
+  army.gathered = false;
+  army.endedOrder = 0n;
+  army.ending = Ending.UNSPECIFIED;
 }
 
 /** The stops with one more at the end, unless it is the last one already. */
@@ -314,7 +329,7 @@ function withStop(stops: number[], to: number): number[] {
   return stops.at(-1) === to ? stops : [...stops, to];
 }
 
-/** A move of a division sent but not applied yet. */
+/** A move of a division given but not in the plan yet. */
 export interface Move {
   division: number;
   dest: number;
@@ -323,7 +338,7 @@ export interface Move {
 
 /**
  * Where its direct orders take a division, in turn: the end of its path, what
- * is queued after it, and the moves sent but not applied yet. Empty without a
+ * is queued after it, and the moves not in the plan yet. Empty without a
  * direct order. A division its corps sends somewhere has a post instead.
  */
 export function stopsOf(store: Store, d: Division, moves: Iterable<Move> = []): number[] {
@@ -339,21 +354,35 @@ export function stopsOf(store: Store, d: Division, moves: Iterable<Move> = []): 
   return stops;
 }
 
-/** One occupation brush or eraser pass, starting from the existing selection. */
+/** One pass of the occupation brush, the eraser or both in turn, starting from the existing selection. */
 export class Stroke {
   private readonly visited = new Set<number>();
   private readonly cells: Set<number>;
+  private last = -1; // where the pointer is
 
   constructor(
     private readonly st: StaticInfo,
-    readonly erase: boolean,
-    private readonly size: number,
+    private erase: boolean,
+    private size: number,
     initial: number[] = [],
   ) {
     this.cells = new Set(initial);
   }
 
+  /**
+   * Goes on with another tool. It works from the next province on: what is under the pointer
+   * stays as it is, so that letting go of the key a moment before the button undoes nothing.
+   */
+  take(erase: boolean, size: number) {
+    if (erase === this.erase && size === this.size) return;
+    this.erase = erase;
+    this.size = size;
+    this.visited.clear();
+  }
+
   add(province: number) {
+    if (province === this.last) return;
+    this.last = province;
     if (this.visited.has(province) || !this.st.passable(province)) return;
     this.visited.add(province);
     const footprint = new Set([province]);
@@ -397,19 +426,66 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   ).flat();
 }
 
-/** Responsibility covers the full front, even when a post has no division present. */
+/** Whether an operation takes up all that another of the same kind, and about the same nation, would. */
+export function covers(one: Mission, other: Mission): boolean {
+  if (one.kind !== other.kind || one.everyone !== other.everyone || one.nations.join() !== other.nations.join()) return false;
+  const borders = new Set(one.borders.map((b) => `${b.friendly}-${b.hostile}`));
+  return other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
+    other.targets.every((p) => one.targets.includes(p)) && other.territory.every((p) => one.territory.includes(p));
+}
+
+/** How many of the own provinces of one front another holds as well. */
+export function shared(one: Mission, other: Mission): number {
+  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
+  const held = new Set(other.borders.map((b) => b.friendly));
+  return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
+}
+
+/** Our provinces of the front that the divisions of a corps hold; none if they hold none. In a field army it is their sector. */
+function heldBy(corps: Army, holder: Army): Set<number> {
+  if (!holder.running || holder.queue[0]?.kind !== MissionKind.FRONT) return new Set();
+  if (holder.field) return new Set(holder.sectors.filter((s) => s.corps === corps.id).map((s) => s.province));
+  return new Set(holder.queue[0].borders.map((edge) => edge.friendly));
+}
+
+/**
+ * The provinces of a front where nobody stands who holds it. Corps on the same border make way for
+ * each other (docs/operations.md section 4), so a province that another front of ours holds with a
+ * division is not empty: where they overlap, all show the same gaps.
+ */
 export function unmanned(store: Store, army: Army): Set<number> {
   const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));
   if (!empty.size) return empty;
   const sectors = new Map(army.sectors.map(({ province, corps }) => [province, corps]));
+  const fronts = new Map<number, Set<number>>();
   for (const d of store.divisions) {
-    if (d.own && !d.retreating && d.army === (army.field ? sectors.get(d.province) : army.id)) empty.delete(d.province);
+    if (!d.own || d.retreating || !empty.has(d.province)) continue;
+    if (d.army === (army.field ? sectors.get(d.province) : army.id)) {
+      empty.delete(d.province);
+      continue;
+    }
+    const corps = store.army(d.army);
+    const holder = corps && (independent(corps) ? corps : store.army(corps.parent));
+    if (!holder || holder.id === army.id) continue;
+    let front = fronts.get(corps.id);
+    if (!front) fronts.set(corps.id, (front = heldBy(corps, holder)));
+    if (front.has(d.province)) empty.delete(d.province);
   }
   return empty;
 }
 
 export function blocked(army: Army): boolean {
   return army.wait === Wait.FAILED || army.wait === Wait.PAUSED;
+}
+
+/** Whether there are operations to start or to go back to. */
+export function startable(army: Army): boolean {
+  return !army.running && (army.queue.length > 0 || blocked(army));
+}
+
+/** Whether there are operations under way, or that would go on after a direct movement. */
+export function stoppable(army: Army): boolean {
+  return army.running || army.resumes;
 }
 
 export function independent(army: Army): boolean {

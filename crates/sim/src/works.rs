@@ -11,9 +11,9 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
+use crate::corps::{self, ordinal};
 use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
-use crate::orders::ordinal;
-use crate::state::{Assignment, Division, FactionState, ProvinceState, Rail, Shortage, State};
+use crate::state::{Division, FactionState, ProvinceState, Rail, Shortage, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
 /// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 받을 곳의 수에 따라 커지는
@@ -164,7 +164,7 @@ impl Claimant {
         match self {
             Self::Army(id) => state
                 .army(id)
-                .is_some_and(|a| a.faction == faction && !a.field && !a.dissolved),
+                .is_some_and(|a| a.faction == faction && !a.vacant),
             Self::Division(id) => state
                 .division(id)
                 .is_some_and(|d| d.faction == faction && d.is_alive()),
@@ -371,9 +371,6 @@ pub(crate) fn muster(world: &World, state: &mut State) {
                 unit_type,
                 army,
             );
-            if let Some(index) = army.and_then(ArmyId::index) {
-                state.armies[index].redeploy = true;
-            }
             let place = state.divisions.partition_point(|d| d.id < division.id);
             state.divisions.insert(place, division);
         }
@@ -414,12 +411,8 @@ fn recruit(
         role: None,
         entry: None,
         path: Default::default(),
-        waypoints: Vec::new(),
         progress: 0,
         army,
-        post: None,
-        assignment: Assignment::Idle,
-        planning: 0,
     }
 }
 
@@ -445,21 +438,6 @@ fn normal(order: Vec<Claimant>) -> Vec<Claimant> {
     }
 }
 
-/// 명령을 검증하는 때. 창설할 허브가 교전 중인지를 때마다 다른 것으로 본다.
-///
-/// 버전 9의 기록 때문이다. 이슈 #51을 고치기 전의 엔진은 두 때 모두 `in_battle`을 봤다. 적용할 때의
-/// 판정을 바꾸면 그때 받아들인 명령이 재생에서 거부되어 기록이 다르게 되살아난다. 접수와 적용 사이에는
-/// 사단도 통제권도 바뀌지 않으므로, 접수에서 막는 것으로 충분하다.
-///
-/// 버전이 오를 때(이슈 #43) 둘 다 [`State::embattled`]를 보게 합치고 이 구분을 지운다.
-#[derive(Clone, Copy)]
-pub(crate) enum When {
-    /// 접수할 때. 화면과 같은 교전([`State::embattled`])을 본다.
-    Received,
-    /// 틱에 적용할 때. 전투 단계의 표시(`in_battle`)를 본다. 기록의 재생은 이것만 거친다.
-    Applied,
-}
-
 /// 짓고 만드는 명령을 검증하고, 적용한 뒤의 일과 차례를 돌려준다. 상태는 바꾸지 않는다.
 ///
 /// `books`는 먼저 접수한 명령까지 적용한 진영의 장부다. 먼저 접수한 것이 없으면 지금 것이다.
@@ -469,7 +447,6 @@ pub(crate) fn check(
     faction: FactionId,
     books: &FactionState,
     order: &Order,
-    when: When,
 ) -> Result<FactionState, Reject> {
     let mut next = books.clone();
     match order {
@@ -494,24 +471,15 @@ pub(crate) fn check(
             {
                 return Err(Reject::Malformed);
             }
+            // 교전은 화면과 같은 것([`State::embattled`])을 본다. 접수할 때와 적용할 때가 같다.
             let operating = state.provinces.get(at.index()).is_some_and(|p| {
-                let in_battle = match when {
-                    When::Received => state.embattled()[at.index()],
-                    When::Applied => p.in_battle,
-                };
-                p.controller == Some(faction) && p.hub > 0 && !in_battle
+                p.controller == Some(faction) && p.hub > 0 && !state.embattled()[at.index()]
             });
             if !operating {
                 return Err(Reject::NoHub);
             }
             if let Some(army) = army {
-                let army = state
-                    .army(*army)
-                    .filter(|a| a.faction == faction && !a.dissolved)
-                    .ok_or(Reject::NotYourArmy)?;
-                if army.field {
-                    return Err(Reject::InvalidFormation);
-                }
+                corps::own(&state.armies, *army, faction)?;
             }
             for _ in 0..*count {
                 let job = Job::Raise {

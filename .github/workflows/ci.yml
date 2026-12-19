@@ -55,9 +55,9 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      - name: sim and view build for the browser
+      - name: The crates of the browser build for it
         if: matrix.os == 'ubuntu-24.04'
-        run: cargo build -p sim -p view --target wasm32-unknown-unknown --locked
+        run: cargo build -p sim -p view -p staff -p opponent -p staff-client --target wasm32-unknown-unknown --locked
       # The day the rules change, `make reference` writes testdata/reference
       # again. Writing it now must change nothing, and leave no new file.
       - name: Writing testdata/reference again changes nothing
@@ -79,6 +79,8 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - run: npm ci
         working-directory: client
+      # `npm test` builds the staff for the browser first.
+      - run: rustup toolchain install
       - run: npm test
         working-directory: client
       - run: npm run build
@@ -86,7 +88,6 @@ jobs:
       # buf and protoc-gen-es come with npm ci. protoc-gen-prost, which
       # `make tools` installs with cargo, is kept between runs: building it
       # takes about a minute.
-      - run: rustup toolchain install
       - uses: actions/cache@v6
         with:
           path: |

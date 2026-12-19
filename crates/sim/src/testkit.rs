@@ -7,11 +7,15 @@
 pub mod allocation;
 pub mod reference;
 
+mod path;
+
+pub use path::order_to;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::command::{Command, Order};
+use crate::command::Command;
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
@@ -58,39 +62,31 @@ pub fn sample_economy() -> EconomyRules {
     }
 }
 
-/// 샘플 데이터의 작전 상수(operations-plan.md §5.1).
+/// 샘플 데이터의 군단과 작전의 상수.
 pub fn sample_operations() -> OperationRules {
     OperationRules {
         max_queued: 3,
         army_size: 20,
-        order_delay: 4,
-        planning_max: 250,
-        planning_gain: 30,
-        planning_decay: 15,
         modes: [
             ModeThreshold {
-                min_org: 800,
-                min_strength: 650,
+                min_org: 900,
+                min_strength: 750,
             },
             ModeThreshold {
                 min_org: 650,
                 min_strength: 450,
             },
             ModeThreshold {
-                min_org: 400,
-                min_strength: 250,
+                min_org: 300,
+                min_strength: 150,
             },
         ],
     }
 }
 
-/// 수도가 없는 진영.
+/// 진영.
 pub fn faction(key: String, name: String) -> Faction {
-    Faction {
-        key,
-        name,
-        capital: None,
-    }
+    Faction { key, name }
 }
 
 /// 샘플 데이터의 기갑(`data/units.yaml`).
@@ -170,7 +166,6 @@ pub fn province(key: String) -> Province {
         hub: 0,
         factory: 0,
         coast: false,
-        victory_points: 0,
         edges: Vec::new(),
     }
 }
@@ -202,6 +197,7 @@ pub fn empty_world(scenario: &str) -> World {
         armies: Vec::new(),
         initial_stock: 0,
         time_limit: None,
+        surrender_below: None,
     }
 }
 
@@ -334,10 +330,21 @@ pub fn without_products(world: &mut World) {
     }
 }
 
-/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 다른 땅을 모두 잃어도 판이
-/// 끝나지 않는다(rules.md §10).
+/// `sites`마다 아무것도 만들지 않는 생산 시설을 둔다. 사단을 다 잃어도 지지 않아(rules.md §10) 판이
+/// 이어진다.
+pub fn idle_factories(world: &mut World, sites: &[usize]) {
+    world.rules.economy.factory_output.fill(0);
+    for &at in sites {
+        world.provinces[at].factory = 1;
+    }
+}
+
+/// 아무 데도 이어지지 않은 칸을 진영에게 하나 준다. 맨 끝의 번호다. 생산 시설이 하나 있어, 다른 것을
+/// 모두 잃어도 지지 않는다(rules.md §10).
 pub fn add_island(world: &mut World, faction: usize) {
-    world.provinces.push(province(String::from("island")));
+    let mut island = province(String::from("island"));
+    island.factory = 1;
+    world.provinces.push(island);
     world
         .initial_control
         .push(Some(FactionId::from_index(faction)));
@@ -376,23 +383,16 @@ pub fn add_division(world: &mut World, faction: usize, at: usize, army: Option<A
     });
 }
 
-/// 샘플 데이터의 시험용 지휘관 셋(`data/commanders.yaml`): `bold`, `planner`, `steady`
-/// (키의 사전순이라 번호 1, 2, 3).
+/// 샘플 데이터의 시험용 지휘관 둘(`data/commanders.yaml`): `bold`와 `steady`
+/// (키의 사전순이라 번호 1, 2).
 pub fn sample_commanders() -> Vec<Commander> {
-    let commander = |key: &str, values: [i64; 5]| Commander {
+    let commander = |key: &str, attack_bonus, defense_bonus| Commander {
         key: String::from(key),
         name: format!("Test Commander ({key})"),
-        attack_bonus: values[0],
-        defense_bonus: values[1],
-        planning_max_bonus: values[2],
-        planning_gain_bonus: values[3],
-        mode_shift: values[4],
+        attack_bonus,
+        defense_bonus,
     };
-    Vec::from([
-        commander("bold", [60, 0, 0, 200, -100]),
-        commander("planner", [0, 0, 100, 0, 0]),
-        commander("steady", [0, 50, 0, 0, 100]),
-    ])
+    Vec::from([commander("bold", 60, 0), commander("steady", 0, 50)])
 }
 
 /// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.
@@ -422,9 +422,9 @@ impl Script {
         z ^ (z >> 31)
     }
 
-    /// 다음 틱의 명령. 사단마다 `rate`‰의 확률로 아무 프로빈스로나 이동 명령을 낸다.
-    /// 그 가운데 20분의 1은 일부러 다른 진영이 낸다(거부되어야 한다).
-    pub fn commands(&mut self, state: &State, rate: u64) -> Vec<Command> {
+    /// 다음 틱의 명령. 사단마다 `rate`‰의 확률로 아무 프로빈스로나 보낸다([`order_to`]). 닿을 수 없는
+    /// 곳이면 내지 않는다. 그 가운데 20분의 1은 일부러 다른 진영이 낸다(거부되어야 한다).
+    pub fn commands(&mut self, world: &World, state: &State, rate: u64) -> Vec<Command> {
         let mut out = Vec::new();
         for division in &state.divisions {
             if self.next() % 1000 >= rate {
@@ -437,15 +437,9 @@ impl Script {
                 faction = FactionId::from_index(usize::try_from(next).expect("진영 수는 작다"));
             }
             let destination = self.next() % self.provinces;
-            out.push(Command {
-                faction,
-                order: Order::Move {
-                    division: division.id,
-                    destination: ProvinceId(
-                        u32::try_from(destination).expect("프로빈스 번호는 u32"),
-                    ),
-                },
-            });
+            let destination = ProvinceId(u32::try_from(destination).expect("프로빈스 번호는 u32"));
+            let order = order_to(world, state, division.id, destination);
+            out.extend(order.map(|order| Command { faction, order }));
         }
         out
     }

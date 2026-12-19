@@ -1,0 +1,41 @@
+[package]
+name = "staff-client"
+description = "서버와 주고받는 바이트로 참모를 돌린다. 브라우저에서는 wasm으로 쓴다"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# rlib은 러스트 프로그램과 검사가, cdylib은 브라우저가 쓴다.
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+sim = { workspace = true }
+view = { workspace = true }
+staff = { workspace = true }
+proto = { workspace = true }
+prost = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# tests/session.rs: 진짜 방(`server::room::Room`)에 접속해 한 판을 둔다.
+server = { path = "../server" }
+data = { workspace = true }
+persist = { workspace = true }
+sim = { workspace = true, features = ["testkit"] }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+
+# 워크스페이스의 린트에서 unsafe_code만 다르다: 자바스크립트가 부를 이름을 내보내는 속성
+# (`#[unsafe(no_mangle)]`)도 unsafe로 치므로, exports.rs에서만 허용할 수 있게 forbid가 아니라
+# deny로 둔다. 나머지는 루트의 Cargo.toml과 같게 둔다.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+float_arithmetic = "deny"
+unwrap_used = "deny"
+as_conversions = "deny"
