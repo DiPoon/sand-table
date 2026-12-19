@@ -701,6 +701,7 @@ fn a_cancelled_shortcut_is_not_replaced_by_another_way() {
             .sum::<u32>()
     };
     assert_eq!((game.works(), built(&game)), (&[][..], 6));
+    assert_eq!(game.staff.walled(), [p(4)], "취소한 길 말고는 없다");
     assert_eq!(game.staff.given_up(Line::Rails), 1);
     assert_eq!(game.progress(Line::Rails), Progress::GivenUp);
     game.turn_on(&[]);
@@ -790,6 +791,11 @@ fn a_cancelled_relief_is_not_laid_again_from_its_other_end() {
         game.run(1);
         assert_eq!(relief(&game), []);
     }
+    assert!(
+        game.staff.walled().contains(&p(0)),
+        "{:?}",
+        game.staff.walled()
+    );
 }
 
 /// 내보낼 곳이 플레이어가 잇지 않기로 한 허브뿐이면 길을 내지 않는다.
@@ -808,6 +814,9 @@ fn what_cannot_get_out_is_not_led_to_a_hub_the_player_keeps_apart() {
     }
     let joined = (1..5).map(|a| game.level(a, a + 1)).max();
     assert_eq!((relief(&game), joined), (vec![], Some(0)));
+    // 받을 허브가 하나도 없으면 길의 탓이 아니다.
+    assert!(game.staff.standing(Line::Rails).goal > 0);
+    assert_eq!(game.staff.walled(), []);
 }
 
 /// 닿는 것이 한 번에 보낼 만큼이 안 돼도, 아무것도 없는 일에는 그것이라도 보낸다.
@@ -1038,11 +1047,35 @@ fn a_full_railway_tells_whether_it_could_be_wider_and_whether_that_can_be_paid()
         game.give(&list);
         game.run(FULL_FOR + 3 * JUDGE_EVERY);
         assert!(game.staff.standing(Line::Rails).goal > 0);
-        [game.staff.walled(), game.staff.unpaid()].map(|list| !list.is_empty())
+        let told = [game.staff.walled(), game.staff.unpaid()].map(|list| !list.is_empty());
+        game.turn_on(&[]);
+        game.run(JUDGE_EVERY);
+        let off = [game.staff.walled(), game.staff.unpaid()];
+        assert_eq!(off, [&[][..]; 2], "줄을 끄면 아무 말도 하지 않는다");
+        told
     };
     assert_eq!(found(1, false), [true, false], "레벨 1이 끝이다");
     assert_eq!(found(5, true), [false, true]);
     assert_eq!(found(5, false), [false, false], "넓히고 있다");
+}
+
+/// 있는 것으로 값을 대지 못하고 만들지도 않으면, 길은 있는데 값을 대지 못한다고 한다.
+#[test]
+fn a_full_railway_that_nothing_will_ever_pay_for_is_unpaid() {
+    let mut world = narrow(4);
+    world.provinces[0].factory = 0;
+    world.rules.economy.hub_storage[0] = 10_000 * PRODUCT;
+    world.rules.economy.rail_build.cost = vec![5_000_000 * PRODUCT; 5];
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Rails]);
+    let full = game.world().rules.economy.storage(1);
+    for _ in 0..FULL_FOR + 3 * JUDGE_EVERY {
+        game.state.provinces[0].stock = full;
+        game.run(1);
+    }
+    assert_eq!(game.progress(Line::Rails), Progress::Barren);
+    let told = [game.staff.walled(), game.staff.unpaid()];
+    assert!(told[0].is_empty() && !told[1].is_empty(), "{told:?}");
 }
 
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.

@@ -1415,6 +1415,7 @@ fn a_full_factory_tells_a_full_way_from_full_hubs() {
             let full = [0, 9].iter().filter(|&&at| game.stock(at) >= 500).count();
             if tick >= 100 && full > 0 {
                 let pent = game.staffs[0].pent();
+                assert_eq!(game.staffs[0].saving(), [], "여기서 쓸 것이 아니다");
                 assert!(pent.iter().all(|p| [0, 9].contains(&p.index())));
                 seen = (seen.0 + full, seen.1 + pent.len());
             }
@@ -1503,6 +1504,34 @@ fn a_factory_at_a_full_hub_that_waits_for_a_send_says_so() {
     game.run(8);
     assert_eq!(game.staffs[0].queued(), [p(1)]);
     assert_eq!(game.staffs[0].pent(), []);
+}
+
+/// 허브에 선 공장이, 여기에 먼저 모으기로 한 것으로 가득 차 멈췄으면 쌓아 두고 있다고 말한다. 자리가 있는 허브가 있어도
+/// 넘기지 않는다. 아직 가득 차지 않았으면 말하지 않는다.
+#[test]
+fn a_factory_at_a_full_hub_that_is_being_filled_says_so() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    world.provinces[1].factory = 1; // 크면 앞으로 만들 것을 넘긴다
+    world.provinces[4].hub = 5;
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(2) / PRODUCT;
+    let rally = Order::Rally {
+        province: p(1),
+        on: true,
+    };
+    game.look();
+    game.staffs[0].order(&rally).unwrap();
+    for (stock, told) in [(full * 19 / 20, &[][..]), (full, &[p(1)][..])] {
+        for _ in 0..12 {
+            for (at, stock) in [(1, stock), (6, 3000), (7, 500)] {
+                game.set_stock(at, stock); // 전선은 차 있다
+            }
+            game.run(1);
+        }
+        assert_eq!(game.staffs[0].saving(), told, "{stock} of {full}");
+        assert_eq!(game.staffs[0].pent(), []);
+    }
 }
 
 /// 방이 밀려 낸 것이 닿지 않는 동안에도 한없이 내지 않는다: 아직 보지 못한 것까지 더해 정한 만큼까지다. 밀린 것이 한 틱에
