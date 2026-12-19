@@ -316,7 +316,7 @@ export class InfoPanel {
       const state = store.railState(r);
       const load = S.railLoad(whole(Math.abs(r.flow ?? 0)), whole(store.railCapacity(r)));
       const note = state ? S.railState[state] : "";
-      const dd = this.row(t, S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
+      const dd = this.row(el("div", "way", t), S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
       if (state) dd.className = `rail-${state}`;
     }
     // Ways without a railway, where something goes along them.
@@ -324,7 +324,7 @@ export class InfoPanel {
       if (s.railway || (s.a !== id && s.b !== id)) continue;
       const full = isFullWay(s.flow, s.capacity);
       const load = S.railLoad(whole(Math.abs(s.flow)), whole(s.capacity));
-      const dd = this.row(t, S.roadTo(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
+      const dd = this.row(el("div", "way", t), S.roadTo(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
       if (full) dd.className = "rail-full";
     }
     if (view.inBattle && (view.hub > 0 || view.factory > 0)) {

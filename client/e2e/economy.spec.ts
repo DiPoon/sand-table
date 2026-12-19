@@ -258,7 +258,26 @@ test.describe("stocks and railways", () => {
       // the number is orange, and the line is green. (While c01 is open, the way of what leaves it lies on top.)
       await openProvince(a, "c02");
       expect(await railShows(a, "c02", "c03", CARRIES)).toBeGreaterThan(12); // an arrow and the amount lie over the rest
-      await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
+      const load = row(a, "철도 → Dorrance");
+      await expect(load).toHaveText("60 / 60 · 한도까지 참");
+      // Beside a name too long for its line, what went along stays on one line, here and on the other ways.
+      const lines = await load.evaluate((dd) => {
+        const count = (e: Element) => {
+          const text = document.createRange();
+          text.selectNodeContents(e);
+          return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        const name = dd.previousElementSibling!;
+        const before = name.textContent;
+        name.textContent = "철도 → 상트페테르부르크 북쪽";
+        dd.textContent = "300 / 300 · 한도까지 참";
+        const seen = [count(name), Math.max(...[...dd.closest("dl")!.querySelectorAll(".way dd")].map(count))];
+        name.textContent = before;
+        dd.textContent = "60 / 60 · 한도까지 참";
+        return seen;
+      });
+      expect(lines[0]).toBeGreaterThan(1);
+      expect(lines[1]).toBe(1);
       await shot(a, "1-full-railway");
       // Once it was full for a day the line is orange too. (That it counts so is for store.test.ts: here the front is full before.)
       await a.evaluate(() => {

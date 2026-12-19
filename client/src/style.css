@@ -155,6 +155,18 @@ canvas.map {
   margin: 0;
 }
 
+/* A way has the whole width to itself: what went along it stays on one line, and a long name gives way. */
+.panel .way {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.way dd {
+  white-space: nowrap;
+}
+
 .swatch {
   display: inline-block;
   width: 12px;
