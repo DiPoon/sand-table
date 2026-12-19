@@ -77,6 +77,16 @@ fn an_intact_match_replays() {
         text.contains("OK: ") && text.contains("12 hashes"),
         "{text}"
     );
+    // 제한 시간을 적지 않던 때의 기록이면 대조하지 못했다고 말한다.
+    assert!(
+        text.contains("does not say the time limit") && text.contains("the scenario"),
+        "{text}"
+    );
+    let mut log = CommandLog::open(&dir.path().join(LOG_FILE)).unwrap().log;
+    log.append_limit(300, None).unwrap();
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(0), "{text}");
+    assert!(!text.contains("note: "), "{text}");
 }
 
 #[test]

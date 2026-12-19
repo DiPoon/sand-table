@@ -279,7 +279,7 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
     let records = read_log(&dir.path().join(LOG_FILE)).unwrap().records;
     let commands = records.iter().filter_map(|r| match r {
         Record::Commands { commands, .. } => Some(commands),
-        Record::Hash { .. } => None,
+        Record::Hash { .. } | Record::Limit { .. } => None,
     });
     let led = commands.flatten().filter(|c| c.faction == faction(CRIMSON));
     let logged = led.count();

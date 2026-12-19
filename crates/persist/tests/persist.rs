@@ -293,6 +293,7 @@ fn records_out_of_order_are_refused() {
                     }
                     log.append_hash(*tick, state.hash()).unwrap();
                 }
+                Record::Limit { .. } => unreachable!("이 검사는 쓰지 않는다"),
             }
         }
         log.sync().unwrap();

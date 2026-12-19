@@ -1,11 +1,12 @@
 //! 명령 로그(persistence.md §3).
 //!
-//! 파일은 매직 8바이트 뒤에 헤더 틀 하나, 그 뒤에 레코드 틀이 이어진다. 레코드는 둘이다.
+//! 파일은 매직 8바이트 뒤에 헤더 틀 하나, 그 뒤에 레코드 틀이 이어진다. 레코드는 셋이다.
 //!
 //! | 종류 | 본문 | 언제 |
 //! |---|---|---|
 //! | `COMMANDS`(1) | 틱, 명령 목록 | 명령이 있는 틱만. 그 틱의 `step` **전에** |
 //! | `HASH`(2) | 틱, 상태 해시 | `hash_interval`틱마다 |
+//! | `LIMIT`(3) | 틱, 판의 제한 시간 | 첫 틱을 돌리기 전에 한 번 |
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -28,6 +29,8 @@ pub const MAX_HEADER_LEN: usize = 64 << 10;
 const COMMANDS: u8 = 1;
 /// `HASH` 레코드의 종류 번호.
 const HASH: u8 = 2;
+/// `LIMIT` 레코드의 종류 번호.
+const LIMIT: u8 = 3;
 
 /// 로그가 무엇의 기록인가. 같은 규칙 코드, 같은 데이터, 같은 시드로만 다시 돌릴 수 있다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,13 +103,22 @@ pub enum Record {
         /// 상태 해시.
         hash: Hash,
     },
+    /// 이 판의 실제 제한 시간. 호스트가 고를 수 있어 헤더의 데이터 해시에는 들지 않는다.
+    Limit {
+        /// 적을 때의 틱. 새 판이면 0이고, 이 레코드가 없던 옛 판이면 이어 돌리기 시작한 틱이다.
+        tick: u64,
+        /// 이 틱을 마치면 끝난다. 없으면 제한이 없다.
+        limit: Option<u64>,
+    },
 }
 
 impl Record {
     /// 레코드의 틱.
     pub fn tick(&self) -> u64 {
         match self {
-            Record::Commands { tick, .. } | Record::Hash { tick, .. } => *tick,
+            Record::Commands { tick, .. }
+            | Record::Hash { tick, .. }
+            | Record::Limit { tick, .. } => *tick,
         }
     }
 
@@ -115,6 +127,7 @@ impl Record {
         match self {
             Record::Commands { .. } => "COMMANDS",
             Record::Hash { .. } => "HASH",
+            Record::Limit { .. } => "LIMIT",
         }
     }
 
@@ -123,6 +136,7 @@ impl Record {
         match self {
             Record::Commands { tick, commands } => commands_payload(*tick, commands),
             Record::Hash { tick, hash } => hash_payload(*tick, hash),
+            Record::Limit { tick, limit } => limit_payload(*tick, *limit),
         }
     }
 
@@ -143,6 +157,10 @@ impl Record {
             HASH => Record::Hash {
                 tick,
                 hash: d.hash().ok()?,
+            },
+            LIMIT => Record::Limit {
+                tick,
+                limit: Some(d.u64().ok()?).filter(|&ticks| ticks != 0),
             },
             _ => return None,
         };
@@ -169,6 +187,15 @@ fn hash_payload(tick: u64, hash: &Hash) -> Vec<u8> {
     e.u8(HASH);
     e.u64(tick);
     e.hash(hash);
+    e.into_bytes()
+}
+
+/// `LIMIT` 레코드의 본문. 제한이 없으면 0을 적는다.
+fn limit_payload(tick: u64, limit: Option<u64>) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.u8(LIMIT);
+    e.u64(tick);
+    e.u64(limit.unwrap_or(0));
     e.into_bytes()
 }
 
@@ -422,6 +449,21 @@ impl CommandLog {
     /// 한 틱이 끝난 뒤의 상태 해시를 적는다.
     pub fn append_hash(&mut self, tick: u64, hash: Hash) -> Result<(), PersistError> {
         self.append_payload(&hash_payload(tick, &hash))
+    }
+
+    /// 이 판의 실제 제한 시간을 적는다. 첫 틱을 돌리기 **전에** 부른다.
+    pub fn append_limit(&mut self, tick: u64, limit: Option<u64>) -> Result<(), PersistError> {
+        self.append_payload(&limit_payload(tick, limit))
+    }
+
+    /// 레코드를 모두 지우고 `header`만 남긴다. `header`는 이 로그의 것이다. 한 틱도 돌지 않은 판에만 쓴다.
+    pub fn clear(&mut self, header: &Header) -> Result<(), PersistError> {
+        let len = u64::try_from(header.new_file().len()).expect("헤더는 64KiB 남짓이다");
+        self.file
+            .set_len(len)
+            .and_then(|()| self.file.seek(SeekFrom::Start(len)))
+            .map_err(|e| PersistError::io(&self.path, e))?;
+        self.sync()
     }
 
     fn append_payload(&mut self, payload: &[u8]) -> Result<(), PersistError> {

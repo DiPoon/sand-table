@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use opponent::Policy;
-use persist::{Header, PersistError};
+use persist::{Header, LimitFrom, PersistError};
 use sim::{
     Command, Defeat, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State,
     World,
@@ -466,7 +466,8 @@ impl Room {
             if self.state.tick == 0 {
                 storage.save_opponents(&led_keys(self.engine.world(), &self.led))?;
             }
-            storage.before_step(self.state.tick + 1, &commands)?;
+            let limit = self.engine.world().time_limit;
+            storage.before_step(self.state.tick + 1, &commands, limit)?;
         }
         let defeated = self.defeats().count();
         let result = self.engine.step(&mut self.state, &commands);
@@ -1261,5 +1262,16 @@ fn log_recovery(id: &str, state: &State, notes: &RecoveryNotes) {
             |t| format!("snapshot at tick {t}"),
         );
         tracing::info!(room = id, from = %from, tick = state.tick, records = notes.records, "recovered");
+        let used = match notes.limit_from {
+            LimitFrom::Log => return,
+            LimitFrom::File => "the time-limit file",
+            LimitFrom::Scenario => "the scenario",
+        };
+        tracing::warn!(
+            room = id,
+            used,
+            "the log does not say the time limit of this match, as it was written before logs did; \
+             it is recorded with the next tick"
+        );
     }
 }
