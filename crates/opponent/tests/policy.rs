@@ -1376,6 +1376,54 @@ fn a_first_division_that_stands_still_is_raised_elsewhere() {
     assert!(raised_at_home(&game) > 1, "굳은 일에 매여 있다");
 }
 
+/// 바다 건너의 작은 땅에 공장이 하나 있고 허브가 더 차 있어도, 가장 많이 만드는 본토에서 시킨다. 거기서 시키면 그 군단에
+/// 넣을 사단도 거기서만 나와, 본토에는 군이 생기지 않는다.
+#[test]
+fn the_first_division_is_raised_where_the_most_is_made() {
+    let mut game = with_an_island(300);
+    game.state.provinces[6].factory = 1;
+    game.state.provinces[6].stock = 1500 * sim::PRODUCT;
+    game.run(1800);
+    assert!(raised_at_home(&game) > 1);
+}
+
+/// 첫 사단을 거두는 것은 공장 없는 땅에서 아무것도 받지 못할 때뿐이다. 받고 있거나, 멈춰 있거나, 그 땅에 공장이 있거나,
+/// 공장과 허브가 함께 있는 다른 땅이 없으면 그대로 둔다.
+#[test]
+fn a_first_division_is_cancelled_only_when_it_stands_still_for_want_of_a_factory() {
+    for (received, paused, island_factory, home_hub, cancelled) in [
+        (0, false, 0, 3, true),
+        (1000, false, 0, 3, false),
+        (0, true, 0, 3, false),
+        (0, false, 1, 3, false),
+        (0, false, 0, 0, false),
+    ] {
+        let mut game = with_an_island(100);
+        let raise = Command {
+            faction: nation(0),
+            order: sim::Order::Raise {
+                at: cell(6),
+                unit_type: sim::UnitTypeId(0),
+                army: None,
+                count: 1,
+            },
+        };
+        game.engine.step(&mut game.state, &[raise]);
+        game.state.provinces[0].hub = home_hub;
+        game.state.provinces[6].factory = island_factory;
+        let work = &mut game.state.factions[0].works[0];
+        (work.received, work.paused) = (received, paused);
+        let (id, view) = (work.id, game.view(0));
+        let orders = game.opponents[0].as_mut().unwrap().turn(&view);
+        let cancels =
+            |o: &sim::Order| matches!(o, sim::Order::CancelWorks { works } if *works == [id]);
+        let case = (received, paused, island_factory, home_hub);
+        assert_eq!(orders.iter().any(cancels), cancelled, "{case:?}");
+        let again = |o: &sim::Order| matches!(o, sim::Order::Raise { .. });
+        assert!(!orders.iter().any(again), "{case:?}");
+    }
+}
+
 /// 만드는 땅의 허브 가운데는 재고가 가장 많은 곳이고, 만드는 땅이 없으면 어디든 재고가 가장 많은 곳이다.
 #[test]
 fn the_first_division_is_raised_where_the_stock_is_largest() {
