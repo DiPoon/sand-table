@@ -1427,6 +1427,36 @@ fn a_full_factory_tells_a_full_way_from_full_hubs() {
     assert!(full > 50 && pent == 0, "{pent} of {full}");
 }
 
+/// 공장을 넓히는 칸에는 쓸 것이 계속 들어와 칸이 가득 차고, 그동안 공장이 멈춘다. 쓸 몫이므로 내보내지 않는다. 가까운
+/// 허브에 자리가 있으니 허브가 찼다고도, 길이 좁다고도 하지 않고 쌓아 둔다고 한다.
+#[test]
+fn a_full_factory_that_keeps_its_stock_for_a_work_says_so() {
+    let mut world = field(9);
+    world.provinces[0].factory = 1;
+    add_rail(&mut world, 0, 1, 5); // 쓰는 것보다 빨리 들어온다
+    let mut game = Match::new(world);
+    game.set_stock(0, 500);
+    game.set_stock(1, 3000);
+    game.look();
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(0)],
+        level: 3,
+    }]);
+    let (mut full, mut told) = (0, 0);
+    for _ in 0..36 {
+        game.run(1);
+        let staff = &game.staffs[0];
+        if game.stock(0) >= 500 {
+            full += 1;
+            told += usize::from(staff.saving() == [p(0)]);
+            assert_eq!((staff.queued(), staff.pent()), (&[][..], &[][..]));
+        }
+        assert!(game.stock(1) < 3500, "허브에는 자리가 있다");
+    }
+    assert!(full >= 12 && told + 6 >= full, "{told} of {full}");
+}
+
 /// 허브에 선 공장이 넘치는 것을 넘기다가 길이 막혀 서 있을 때도 길 때문이라고 말한다.
 #[test]
 fn a_factory_at_a_full_hub_whose_send_stands_still_tells_of_the_way() {
@@ -1497,18 +1527,30 @@ fn what_has_not_been_seen_yet_counts_against_what_is_given() {
 /// 수를 차지한다.
 #[test]
 fn a_send_to_a_hub_that_filled_up_is_called_back_soon() {
-    let mut world = field(9);
-    world.provinces[0].factory = 0;
-    let mut game = Match::new(world);
-    game.set_stock(1, 4000);
-    game.look();
-    game.until("it is under way", 12, |g| {
-        g.sends().iter().any(|s| (s.0, s.1) == (1, 6) && s.2 > 0)
-    });
-    let full = game.world().rules.economy.storage(1) / PRODUCT;
-    for _ in 0..10 {
-        game.set_stock(6, full);
-        game.run(1);
+    // 허브에서 전선 뒤의 허브로 가는 것과, 공장의 칸에서 허브로 거두는 것.
+    for (from, to, factory) in [(1, 6, 0), (0, 1, 10)] {
+        let mut world = field(9);
+        world.provinces[0].factory = factory;
+        let hub = world.provinces[to].hub;
+        let mut game = Match::new(world);
+        match from {
+            1 => game.set_stock(1, 4000),
+            _ => [(6, 3000), (7, 500)]
+                .map(|(at, n)| game.set_stock(at, n))
+                .into_iter()
+                .collect(), // 전선은 차 있다
+        }
+        game.look();
+        game.until("it is under way", 30, |g| {
+            let there = |s: &(usize, usize, i64)| (s.0, s.1) == (from, to) && s.2 > 0;
+            g.sends().iter().any(there)
+        });
+        let full = game.world().rules.economy.storage(hub) / PRODUCT;
+        for _ in 0..10 {
+            game.set_stock(to, full);
+            game.run(1);
+        }
+        let there = game.sends().iter().any(|s| (s.0, s.1) == (from, to));
+        assert!(!there, "{:?}", game.sends());
     }
-    assert!(!game.sends().iter().any(|s| s.1 == 6), "{:?}", game.sends());
 }

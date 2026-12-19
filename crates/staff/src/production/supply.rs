@@ -89,8 +89,10 @@ pub(crate) struct Supply {
     /// 아니므로 철도를 넓히는 줄은 보지 않는다.
     pub queued: Vec<ProvinceId>,
     /// 가득 차 멈춘 공장의 칸 가운데, 받을 허브는 있는데 나가는 길이 다 차서 내보내지 못하는 곳. 번호 순. 여기에도 `queued`에도
-    /// 없으면 닿는 허브가 모두 찬 것이다.
+    /// `saving`에도 없으면 닿는 허브가 모두 찬 것이다.
     pub pent: Vec<ProvinceId>,
+    /// 가득 차 멈춘 공장의 칸 가운데, 그 칸의 일과 사단이나 전선이 쓸 몫으로 잡아 두어 내보내지 않는 곳. 번호 순.
+    pub saving: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -172,6 +174,8 @@ struct Shipping<'a, 'n> {
     for_factories: usize,
     /// 걸 수 있는 수를 다 써서 이번에 내보내지 못한 공장의 칸.
     queued: Vec<ProvinceId>,
+    /// 가득 차 멈춘 공장이 있지만, 거기서 쓸 몫을 빼면 내보낼 것이 없는 칸.
+    saving: Vec<ProvinceId>,
     /// 걸 수 있는 수가 다해 이번에 길을 보지 못한 곳.
     passed: Vec<ProvinceId>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
@@ -448,6 +452,7 @@ impl Production {
             turns,
             for_factories: LEFT_FOR_FACTORIES.min(turns / 2),
             queued: Vec::new(),
+            saving: Vec::new(),
             passed: Vec::new(),
             cut_short: Cell::new(false),
             narrow: Vec::new(),
@@ -538,6 +543,8 @@ impl Production {
         self.supply.pent = s.pent();
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
+        self.supply.saving = core::mem::take(&mut s.saving);
+        self.supply.saving.sort_unstable();
         let narrow = core::mem::take(&mut s.narrow);
         let passed = core::mem::take(&mut s.passed);
         for (path, amount) in core::mem::take(&mut s.sends) {
@@ -959,6 +966,8 @@ impl Shipping<'_, '_> {
             let least = if makes { pile } else { 2 * LOT };
             if self.homes.hub[at.index()].is_some() && free >= least {
                 waiting.push((free, at, makes));
+            } else if free < least && used.contains(&at) && self.stands_still(at) {
+                self.saving.push(at);
             }
         }
         waiting.sort_by_key(|&(free, _, _)| Reverse(free)); // 같으면 번호 순으로 남는다
@@ -1013,15 +1022,21 @@ impl Shipping<'_, '_> {
         }
     }
 
+    /// 칸이 가득 차 공장이 멈췄는가.
+    fn stands_still(&self, at: ProvinceId) -> bool {
+        let province = &self.view.provinces[at.index()];
+        let works = province.factory > 0 && province.own.is_some() && !province.in_battle;
+        works && self.stock(at) >= self.storage(at)
+    }
+
     /// 가득 차 멈춘 공장의 칸 가운데 길이 막고 있는 곳. 이번에 내보내려다 길이 좁아 못 한 곳과, 걸어 둔 것이 있는데도
     /// 가득 차 있고 그것을 받을 칸에는 자리가 있는 곳이다. 허브에서는 일과 사단에게 가는 것이 늘 있으므로, 다른 허브로
     /// 넘기던 것이 서 있을 때만이다.
     fn pent(&self) -> Vec<ProvinceId> {
         let full = |at: ProvinceId| self.stock(at) >= self.storage(at);
         let cells = self.view.provinces.iter().enumerate();
-        let cells = cells.filter(|(_, p)| p.factory > 0 && p.own.is_some() && !p.in_battle);
         let cells = cells.map(|(index, p)| (ProvinceId::from_index(index), p.hub > 0));
-        let cells = cells.filter(|&(at, _)| full(at));
+        let cells = cells.filter(|&(at, _)| self.stands_still(at));
         let held_up = |&(at, is_hub): &(ProvinceId, bool)| {
             let mut sends = self.view.sends.iter();
             self.narrow.contains(&(at, None))
@@ -1081,6 +1096,9 @@ impl Shipping<'_, '_> {
             let most = self.room(to).min(self.storage(at) * (1000 - ROOMY) / 1000);
             let most = most.min(self.net.free[at.index()]);
             if most < least(self.map) {
+                if self.stands_still(at) {
+                    self.saving.push(at); // 받을 곳에는 이만큼의 자리가 있다
+                }
                 continue;
             }
             let amount = self.net.dispatch_with(&path, most, 0, leaves);

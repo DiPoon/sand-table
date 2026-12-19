@@ -56,10 +56,11 @@ describe("what frees a factory without room", () => {
     const store = new Store();
     store.static = new StaticInfo(create(StaticDataSchema, {
       terrains: [{ passable: true }], provinces: [{}, {}, {}], edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
+      economy: { hubStorage: [2_000_000n], cellStorage: 500_000n },
     }));
     store.factionId = 1;
     store.provinces = [0, 1, 2].map((p) => ({
-      controller: 1, visible: true, inBattle: false, factory: p === 0 ? 1 : 0, hub: p === 2 ? 1 : 0, own: { stock: 0, factoryWork: 0, hubWork: 0 },
+      controller: 1, visible: true, inBattle: false, factory: p === 0 ? 1 : 0, hub: p === 2 ? 1 : 0, own: { stock: p === 2 ? 2000 : 0, factoryWork: 0, hubWork: 0 },
     }));
     return store;
   };
@@ -88,6 +89,31 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("barren");
   });
 
+  it("is not that the hubs are full while one of them has room", () => {
+    const store = make();
+    const hub = store.provinces[2];
+    hub.own!.stock = 0.5 * store.storage(hub);
+    for (const kind of [ProductionKind.FACTORIES, ProductionKind.RAISE]) {
+      expect(adviceFor(store, 0)).toBe("soon");
+      turn(store, kind);
+    }
+    hub.own!.stock = 0.8 * store.storage(hub);
+    expect(adviceFor(store, 0)).toBe("full");
+    hub.own!.stock = 0;
+    hub.inBattle = true;
+    expect(adviceFor(store, 0)).toBe("cut");
+  });
+
+  it("is that it is kept for what uses it there, and not that the hubs are full", () => {
+    const store = make();
+    store.supply.saving = [0];
+    expect(adviceFor(store, 0)).toBe("saving");
+    turn(store, ProductionKind.RAISE);
+    expect(adviceFor(store, 0)).toBe("saving");
+    store.supply.pent = [0];
+    expect(adviceFor(store, 0)).toBe("carry");
+  });
+
   it("is said in the panel of the province, each in its own words", () => {
     const store = make();
     const full = (more: object) => {
@@ -96,7 +122,9 @@ describe("what frees a factory without room", () => {
     };
     const own = (stock: number) => ({ own: { stock, factoryWork: 0, hubWork: 0 } });
     expect(full(own(store.storage(store.provinces[0]) - 1))).toBe("");
-    expect(full(own(store.storage(store.provinces[0])))).toBe("칸이 가득 차 공장이 멈춤 · 닿는 허브가 모두 찼습니다. 자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다");
+    expect(full(own(store.storage(store.provinces[0])))).toBe("칸이 가득 차 공장이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다");
+    store.supply.saving = [0];
+    expect(fullText(store, 0)).toContain("쓸 몫으로 쌓아 두고 있습니다");
     store.supply.pent = [0];
     expect(fullText(store, 0)).toContain("나가는 길 어딘가가 한도까지 찼습니다. 철도를 넓히거나");
     store.supply.queued = [0];

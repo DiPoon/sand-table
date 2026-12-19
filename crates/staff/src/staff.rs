@@ -307,6 +307,11 @@ impl Staff {
         &self.production.supply.pent
     }
 
+    /// 가득 차 멈춘 공장의 칸 가운데, 거기나 전선에서 쓸 몫으로 잡아 두어 내보내지 않는 곳. 번호 순이다.
+    pub fn saving(&self) -> &[ProvinceId] {
+        &self.production.supply.saving
+    }
+
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
     pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
         &self.production.supply.works

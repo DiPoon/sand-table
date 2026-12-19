@@ -578,6 +578,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         works: works.map(|&(id, lack)| lacking(id.0, lack)).collect(),
         queued: ids(staff.queued()),
         pent: ids(staff.pent()),
+        saving: ids(staff.saving()),
     }
 }
 

@@ -1508,9 +1508,13 @@ pub struct SupplyPlan {
     #[prost(uint32, repeated, tag="5")]
     pub queued: ::prost::alloc::vec::Vec<u32>,
     /// Provinces that are full, with a factory that stands still, where products have a hub to go to but
-    /// the ways there carry all they can. One that is full and in neither list has no hub with room.
+    /// the ways there carry all they can. One that is full and in none of these lists has no hub with room.
     #[prost(uint32, repeated, tag="6")]
     pub pent: ::prost::alloc::vec::Vec<u32>,
+    /// Provinces that are full, with a factory that stands still, where the products are kept for the
+    /// works and divisions of the province or for the front.
+    #[prost(uint32, repeated, tag="7")]
+    pub saving: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {

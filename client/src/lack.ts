@@ -2,7 +2,7 @@
 // Knows the store, not the DOM.
 
 import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
-import type { Division, Store } from "./store";
+import type { Division, ProvinceState, Store } from "./store";
 import { S } from "./strings";
 
 /** Below this share of its strength a division that is not refilled needs the player. */
@@ -26,37 +26,53 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - cut: no other hub can be reached
  * - carry, widen, barren: there is a hub with room, but the ways there carry all they can. The list
  *   does not widen railways, does, or finds none that could be wider
+ * - saving: the products are kept for what is done in the province, or for the front
+ * - soon: it filled up since the staff last looked, and there is a hub with room
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "barren" | "cut" | "rally" | "queue";
+export type Advice = "use" | "full" | "carry" | "widen" | "barren" | "cut" | "rally" | "queue" | "saving" | "soon";
+
+/** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
+const ROOMY = 0.75;
+
+/** Whether a province reaches another hub of which this is so. Products go through own land without a battle. */
+function reaches(store: Store, province: number, hub: (p: ProvinceState) => boolean): boolean {
+  const { provinces, static: st } = store;
+  const seen = new Set([province]);
+  for (const here of seen) {
+    if (here !== province && provinces[here].hub > 0 && hub(provinces[here])) return true;
+    for (const next of st!.neighbours[here]) {
+      const p = provinces[next];
+      if (p?.own && !p.inBattle && st!.passable(next)) seen.add(next);
+    }
+  }
+  return false;
+}
+
+/** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
+export const isCutOff = (store: Store, province: number): boolean =>
+  !filledUp(store, province) && !store.supply.queued.includes(province) && !reaches(store, province, () => true)
+  && (store.provinces[province].hub <= 0 || raises(store));
+
+const filledUp = (store: Store, province: number) => store.provinces[province].hub <= 0 && store.supply.rally.includes(province);
+const on = (store: Store, kind: ProductionKind) => store.building.list().lines.some((l) => l.on && l.kind === kind);
+// More factories use some of it now, and make more to use later.
+const raises = (store: Store) => on(store, ProductionKind.RAISE);
 
 export function adviceFor(store: Store, province: number): Advice {
-  const { provinces, static: st, supply } = store;
-  if (provinces[province].hub <= 0 && supply.rally.includes(province)) return "rally";
+  const { supply } = store;
+  if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  // Whether another hub can be reached at all. Products go through own land without a battle.
-  const open = (p: number) => !!provinces[p]?.own && !provinces[p].inBattle && st!.passable(p);
-  const seen = new Set([province]);
-  let out = false;
-  for (const here of seen) {
-    if (here !== province && provinces[here].hub > 0) {
-      out = true;
-      break;
-    }
-    for (const next of st!.neighbours[here]) if (open(next)) seen.add(next);
-  }
-  const on = (kind: ProductionKind) => store.building.list().lines.some((l) => l.on && l.kind === kind);
-  // More factories use some of it now, and make more to use later.
-  const spends = on(ProductionKind.RAISE);
-  // At the last hub of some land the list can still use up what lies there.
-  if (!out) return provinces[province].hub > 0 && !spends ? "use" : "cut";
-  // The staff knows which of the two it is: it looked for a way out.
+  if (isCutOff(store, province)) return "cut";
+  // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
-    if (!on(ProductionKind.RAILS)) return "carry";
+    if (!on(store, ProductionKind.RAILS)) return "carry";
     const rails = store.production.standings.find((s) => s.kind === ProductionKind.RAILS);
     return rails?.progress === ProductionProgress.BARREN ? "barren" : "widen";
   }
-  return spends ? "full" : "use";
+  if (supply.saving.includes(province)) return "saving";
+  if (reaches(store, province, (p) => !!p.own && p.own.stock < ROOMY * store.storage(p))) return "soon";
+  return raises(store) ? "full" : "use";
 }
 
 /** What the panel of a province says when its factory stands still for want of room, or "". */

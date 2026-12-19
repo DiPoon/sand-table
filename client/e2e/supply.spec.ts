@@ -156,7 +156,7 @@ test("products on their way, and what the player does about them", async ({ page
     const stopped = await page.evaluate(() => window.sandtable.store.static!.provinces[window.sandtable.store.stopped()[0]].key);
     await expect(page.locator(".topbar .made .value")).toHaveClass(/wasting/);
     await open(page, stopped);
-    await expect(panel(page).locator(".full-here")).toContainText("칸이 가득 차 공장이 멈춤 · 닿는 허브가 모두 찼습니다. 자동 생산 목록의 사단 창설을 켜면");
+    await expect(panel(page).locator(".full-here")).toContainText("칸이 가득 차 공장이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면");
     await shot(page, "3-stopped");
     await page.locator(".works .fold").click();
     await page.locator('.claim[data-line="raise"] .switch').click();
