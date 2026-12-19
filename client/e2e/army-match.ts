@@ -117,8 +117,10 @@ export async function applied(page: Page, id = 2) {
  */
 export async function run(page: Page, ticks: number, condition = "false", caught = "null") {
   type Seen = { ok: boolean; caught: unknown };
-  await page.evaluate(([ticks, condition, caught]) => {
+  const stands = await page.evaluate(([ticks, condition, caught]) => {
     const { store: s, session } = window.sandtable;
+    // Asked before the match can be paused from here: what stands still after that is not to be resumed.
+    const { paused } = s.status!;
     const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
     const at = (key: string) => s.provinces[id(key)];
     const rail = (a: string, b: string) => s.rails.find((r) => r.a === id(a) && r.b === id(b));
@@ -141,8 +143,9 @@ export async function run(page: Page, ticks: number, condition = "false", caught
       });
     });
     Object.assign(window, { seen });
+    return paused;
   }, [ticks, condition, caught] as const);
-  if (await page.evaluate(() => window.sandtable.store.status!.paused)) await page.getByRole("button", { name: "재개", exact: true }).click();
+  if (stands) await page.getByRole("button", { name: "재개", exact: true }).click();
   const seen = await page.evaluate(() => (window as unknown as { seen: Promise<Seen> }).seen);
   await settled(page);
   return seen;
