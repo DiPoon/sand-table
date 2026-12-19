@@ -81,8 +81,6 @@ pub struct Opponent {
     map: Map,
     general: General,
     staff: Staff,
-    /// 첫 뷰를 보았는가.
-    settled: bool,
 }
 
 impl Opponent {
@@ -92,7 +90,6 @@ impl Opponent {
             general: General::new(us, policy, start),
             staff: Staff::new(map.clone(), us),
             map,
-            settled: false,
         }
     }
 
@@ -107,11 +104,22 @@ impl Opponent {
         self.staff.observe(view);
         self.general.decide(&self.map, view, &mut self.staff);
         let mut orders = self.staff.commands();
-        if !self.settled {
-            self.settled = true;
-            orders.extend(resume_all(view));
-        }
+        orders.extend(self.resume_orphans(view));
         orders
+    }
+
+    /// 멈춰 있는데 지금의 참모가 멈춰 둔 것이 아닌 일을 다시 하게 한다.
+    ///
+    /// 상대는 손으로 일을 멈추지 않는다. 그러니 그런 일은 앞에 앉았던 상대의 참모가 재고를 채우거나 차례를
+    /// 기다리느라 멈춰 둔 것이다: 서버를 껐다 켜거나 스레드가 다시 서면 참모의 기억이 없어지는데, 멈춘 것은 서버의 상태에
+    /// 남는다. 새 참모는 플레이어가 멈춘 것으로 보고 손대지 않으므로, 플레이어의 자리에서 풀어 준다.
+    fn resume_orphans(&self, view: &View) -> Option<sim::Order> {
+        let held = |id| self.staff.held_works().any(|h| h == id);
+        let works = view.faction.works.iter();
+        let orphans = works.filter(|w| w.paused && !held(w.id)).map(|w| w.id);
+        let works: Vec<_> = orphans.collect();
+        let paused = false;
+        (!works.is_empty()).then_some(sim::Order::PauseWorks { works, paused })
     }
 
     /// 낸 명령을 서버가 거부했다. 짓기와 만들기와 보내기만 참모에게 알린다: 나머지는 참모가 다음 뷰에서
@@ -132,16 +140,4 @@ impl Opponent {
     pub fn staff(&self) -> &Staff {
         &self.staff
     }
-}
-
-/// 멈춰 있는 일을 모두 잇는다. 상대는 손으로 멈추는 일이 없으므로, 자리에 앉을 때 멈춰 있는 것은 앞서 앉았던
-/// 참모가 차례를 기다리게 한 것이다. 그 기억은 남지 않아서, 잇지 않으면 새 참모는 일부러 멈춘 일로 본다.
-fn resume_all(view: &View) -> Option<sim::Order> {
-    let paused = view.faction.works.iter().filter(|w| w.paused);
-    let mut works: Vec<_> = paused.map(|w| w.id).collect();
-    works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
-    (!works.is_empty()).then_some(sim::Order::PauseWorks {
-        works,
-        paused: false,
-    })
 }
