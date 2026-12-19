@@ -139,7 +139,7 @@ impl Troops {
         } else {
             0
         };
-        self.missing + keep
+        self.missing.saturating_add(keep)
     }
 }
 
@@ -284,7 +284,7 @@ fn troops(
             front: map.roads(d.province).iter().any(|road| hostile(road.to)),
             ..Troops::default()
         });
-        here.missing += missing(map, d);
+        here.missing = here.missing.saturating_add(missing(map, d));
         here.favored |= own.army.is_some_and(|a| favored.contains(&a));
     }
     troops

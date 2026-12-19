@@ -34,6 +34,33 @@ pub enum PersistError {
     #[error("{0}: not a number of ticks; write the time limit of this match there, 0 for none")]
     TimeLimit(PathBuf),
 
+    /// 따로 적어 둔 제한 시간이 로그의 것과 다르다. 어느 쪽인지 짐작하면 판이 다른 틱에 끝난다.
+    #[error(
+        "{path}: says {file} ticks, but the log of this match says {log} (0 for none); the log is \
+         what the match was played with, so remove the file or put {log} there"
+    )]
+    OtherTimeLimit {
+        /// 따로 적어 둔 파일.
+        path: PathBuf,
+        /// 파일의 값.
+        file: u64,
+        /// 로그의 값.
+        log: u64,
+    },
+
+    /// 로그가 말하는 제한 시간이 돌리고 있는 것과 다르다.
+    #[error(
+        "the LIMIT record at tick {tick} says {log} ticks, but the match goes by {used} (0 for none)"
+    )]
+    LimitChanged {
+        /// 레코드의 틱.
+        tick: u64,
+        /// 그 레코드의 값.
+        log: u64,
+        /// 돌리고 있는 값.
+        used: u64,
+    },
+
     /// 명령 로그의 매직이 맞지 않는다.
     #[error("{0}: not a command log")]
     NotALog(PathBuf),

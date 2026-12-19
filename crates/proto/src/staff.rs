@@ -289,6 +289,9 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         Wire::DroppedCommand(pb::DroppedCommand { command }) => {
             Order::Dropped(crate::convert::order_from_message(command.as_ref()?)?)
         }
+        Wire::CancelledWorks(pb::CancelledWorks { work_ids }) => Order::Cancelled {
+            works: work_ids.iter().copied().map(WorkId).collect(),
+        },
     })
 }
 
@@ -459,6 +462,9 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
             Order::Favor { army, on } => Wire::FavorCorps(pb::FavorCorps {
                 army_id: army.0,
                 on: *on,
+            }),
+            Order::Cancelled { works } => Wire::CancelledWorks(pb::CancelledWorks {
+                work_ids: works.iter().map(|w| w.0).collect(),
             }),
             Order::Dropped(order) => Wire::DroppedCommand(pb::DroppedCommand {
                 command: Some(pb::Command {

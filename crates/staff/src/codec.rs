@@ -578,6 +578,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         unrelieved,
         supply,
         idle: Idle { share, holding },
+        cancelled: _, // 다음 뷰까지만 뜻이 있다
         standings,
     } = production;
     write_all(e, lines, |e, &(line, on)| {
@@ -970,6 +971,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 .ok_or(DecodeError::Invalid("idle factories of the staff memory"))?,
             holding: d.bool()?,
         },
+        cancelled: Vec::new(),
         standings: {
             let mut standings = [Standing::default(); 9];
             for standing in &mut standings {

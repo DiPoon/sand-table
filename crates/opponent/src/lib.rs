@@ -78,6 +78,7 @@ impl Start {
 /// 나라 하나를 맡은 상대: 방침에 따라 지시하는 [`General`]과, 그 지시를 받는 [`Staff`].
 #[derive(Clone)]
 pub struct Opponent {
+    us: FactionId,
     map: Map,
     general: General,
     staff: Staff,
@@ -87,6 +88,7 @@ impl Opponent {
     /// 자리에 앉는다. 판의 도중이어도 된다.
     pub fn new(map: Map, us: FactionId, policy: Policy, start: &Start) -> Self {
         Self {
+            us,
             general: General::new(us, policy, start),
             staff: Staff::new(map.clone(), us),
             map,
@@ -102,9 +104,16 @@ impl Opponent {
     /// 된다.
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
-        self.general.decide(&self.map, view, &mut self.staff);
+        let judged = self.general.decide(&self.map, view, &mut self.staff);
         let mut orders = self.staff.commands();
         orders.extend(self.resume_orphans(view));
+        if judged {
+            orders.extend(organize::first_division(
+                view,
+                self.us,
+                self.staff.production().raise,
+            ));
+        }
         orders
     }
 

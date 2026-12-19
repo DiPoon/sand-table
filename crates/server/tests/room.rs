@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
-use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
+use persist::{
+    CommandLog, LOG_FILE, LimitFrom, PersistError, Record, SNAPSHOT_DIR, read_log, read_snapshot,
+    snapshot_files,
+};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::storage::OpenError;
@@ -480,7 +483,9 @@ fn only_the_last_move_of_each_division_waits_for_the_tick() {
 
     // 로그에는 남은 것만, 받은 차례로 있다. 그것만으로 같은 판이 다시 흐른다.
     let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
-    let Record::Commands { tick: 1, commands } = &log.records[0] else {
+    let (tick, limit) = (0, None);
+    assert_eq!(log.records[0], Record::Limit { tick, limit });
+    let Record::Commands { tick: 1, commands } = &log.records[1] else {
         panic!("{:?}", log.records[0]);
     };
     let orders: Vec<_> = commands.iter().map(|c| c.order.clone()).collect();
@@ -1364,4 +1369,168 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
     });
     let error = opened.err().unwrap().to_string();
     assert!(error.contains("time-limit"), "{error}");
+}
+
+/// 제한 시간이 없는 샘플 판에서 호스트가 `picked`를 고르고 `ticks`틱을 둔 다음 서버를 내린 기록.
+fn recorded_match(picked: Option<u64>, ticks: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let a = join(&mut room, 1, "azure", "", 256);
+    if let Some(picked) = picked {
+        limit(&mut room, &a, picked);
+    }
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..ticks {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    dir
+}
+
+/// 기록을 처음부터 다시 돌리는 것과 방을 다시 여는 것. 둘은 늘 같은 말을 해야 한다.
+fn check_and_open(
+    dir: &Path,
+) -> (
+    Result<persist::Report, PersistError>,
+    Result<Room, OpenError>,
+) {
+    let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    (persist::verify_dir(world_of(None), dir), opened)
+}
+
+/// 둘 다 거부하고, 까닭에 `says`가 모두 들어 있는가.
+fn assert_refused(dir: &Path, says: &[&str]) {
+    let (checked, opened) = check_and_open(dir);
+    let (checked, opened) = (checked.unwrap_err(), opened.err().unwrap());
+    for error in [checked.to_string(), opened.to_string()] {
+        assert!(says.iter().all(|s| error.contains(s)), "{error}");
+    }
+}
+
+fn phase(room: &Room) -> Phase {
+    room.info().borrow().phase
+}
+
+/// 제한 시간을 로그에 적지 않던 때의 기록으로 바꾼다.
+fn forget_the_limit(dir: &Path) {
+    let path = dir.join(LOG_FILE);
+    let log = read_log(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut old = CommandLog::create(&path, &log.header).unwrap();
+    for record in &log.records {
+        if !matches!(record, Record::Limit { .. }) {
+            old.append(record).unwrap();
+        }
+    }
+    old.sync().unwrap();
+}
+
+/// 따로 적어 둔 제한 시간을 고쳐도 끝난 판이 다시 열리지 않는다. 기록과 어긋난다고 말하고 멈춘다.
+#[test]
+fn a_changed_time_limit_does_not_bring_a_finished_match_back() {
+    let dir = recorded_match(Some(5), 5);
+    let file = dir.path().join("time-limit");
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+    assert_eq!(phase(&opened.unwrap()), Phase::Ended);
+
+    std::fs::write(&file, "7\n").unwrap();
+    assert_refused(dir.path(), &["time-limit", "says 7 ticks", "says 5"]);
+
+    // 파일이 없어도 기록만으로 그 값이다.
+    std::fs::remove_file(&file).unwrap();
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+    let room = opened.unwrap();
+    assert_eq!(room.world().time_limit, Some(5));
+    assert_eq!(phase(&room), Phase::Ended);
+}
+
+/// 제한 시간을 적지 않던 때의 기록도 그때처럼 열리고, 그렇다고 말한다. 이어 돌린 다음부터는 지켜진다.
+#[test]
+fn a_log_from_before_time_limits_were_recorded_goes_on_and_gets_one() {
+    for (picked, from) in [(Some(9), LimitFrom::File), (None, LimitFrom::Scenario)] {
+        let dir = recorded_match(picked, 4);
+        forget_the_limit(dir.path());
+        for _ in 0..2 {
+            // 열기만 해서는 적지 않는다.
+            let (checked, opened) = check_and_open(dir.path());
+            assert_eq!(checked.unwrap().limit_from, from);
+            let room = opened.unwrap();
+            assert_eq!((room.state().tick, phase(&room)), (4, Phase::Running));
+            assert_eq!(room.world().time_limit, picked);
+        }
+        let mut room = check_and_open(dir.path()).1.unwrap();
+        room.tick().unwrap();
+        room.shutdown().unwrap();
+        let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+        let limits: Vec<_> = log.records.iter().filter(|r| r.kind() == "LIMIT").collect();
+        let limit = picked;
+        assert_eq!(limits, [&Record::Limit { tick: 4, limit }]);
+        let (checked, opened) = check_and_open(dir.path());
+        assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+        assert_eq!(opened.unwrap().world().time_limit, picked);
+        std::fs::write(dir.path().join("time-limit"), "6").unwrap();
+        assert_refused(dir.path(), &["says 6 ticks"]);
+    }
+}
+
+/// 한 기록이 제한 시간을 둘로 말하면 열지 않는다. 같은 말이면 괜찮다.
+#[test]
+fn a_log_with_two_time_limits_is_refused() {
+    for (second, fits) in [(Some(9), true), (Some(6), false), (None, false)] {
+        let dir = recorded_match(Some(9), 4);
+        let mut log = CommandLog::open(&dir.path().join(LOG_FILE)).unwrap().log;
+        log.append_limit(4, second).unwrap();
+        log.sync().unwrap();
+        if fits {
+            let (checked, opened) = check_and_open(dir.path());
+            assert!(checked.is_ok() && opened.is_ok());
+        } else {
+            assert_refused(dir.path(), &["LIMIT record at tick 4", "goes by 9"]);
+        }
+    }
+}
+
+/// 시작하자마자 꺼져 한 틱도 남지 않았으면 대기실로 열린다. 거기서 다시 고른 제한 시간이 이 판의 것이다.
+#[test]
+fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, 5);
+    room.handle(Event::Start { client: a.id });
+    room.tick().unwrap();
+    drop(room); // 내리지 않고 꺼졌다
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let tick = 0;
+    let limit_5 = Record::Limit {
+        tick,
+        limit: Some(5),
+    };
+    assert_eq!(log.records, [limit_5]);
+
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    assert_eq!((phase(&room), room.state().tick), (Phase::Lobby, 0));
+    assert_eq!(room.world().time_limit, Some(5));
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, 3);
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..3 {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().last_tick, 3);
+    assert_eq!(phase(&opened.unwrap()), Phase::Ended);
 }

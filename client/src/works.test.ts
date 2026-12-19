@@ -249,6 +249,24 @@ describe("the production list", () => {
   });
 });
 
+describe("what a line of the list says", () => {
+  it("names the hub that is missing: for the front one that can reach what is empty", () => {
+    const store = makeStore();
+    const says = (kind: Line) => {
+      store.planned(create(StaffPlanSchema, {
+        production: {
+          list: { lines: LINES.map((kind) => ({ kind, on: true })), stock: 500, works: 12 },
+          standings: LINES.map((kind) => ({ kind, progress: ProductionProgress.NO_HUB, goal: kind === Line.FRONT ? 2n : 0n })),
+        },
+      }));
+      const row = store.building.rows().find((r) => r.line === kind)!;
+      return lineStatus(store, { ...row, unreached: false }).text;
+    };
+    expect(says(Line.FRONT)).toContain("빈 칸까지 걸어갈 수 있는 허브가 없음 · 빈 칸 2");
+    expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
+  });
+});
+
 describe("orders outstanding", () => {
   it("are shown until their tick, and come back with a reconnect", () => {
     const store = makeStore([], [{}]);

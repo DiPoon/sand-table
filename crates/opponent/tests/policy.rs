@@ -1273,3 +1273,48 @@ fn works_paused_before_a_restart_go_on_after_it() {
         .collect();
     assert_eq!(still, [], "새로 앉은 뒤에도 멈춰 있다");
 }
+
+/// 여섯 칸의 두 나라. 0번에게 넉넉한 공장과 허브와 재고를 준다. 0번에게는 군단도 사단도 없다.
+fn without_an_army() -> World {
+    let mut world = grid(6, 1, 2, 0);
+    world.initial_stock = 1000;
+    world.provinces[0].hub = 3;
+    world.provinces[0].factory = 3;
+    world.provinces[1].factory = 3;
+    add_division(&mut world, 1, 5, None);
+    world
+}
+
+/// 군단도 사단도 없는 나라도 사단을 만들어 군단으로 묶는다.
+#[test]
+fn a_nation_without_any_army_raises_its_first() {
+    for policy in [ATTACK, DEFEND] {
+        let mut game = Match::new(without_an_army(), &[policy, None]);
+        let troops = |game: &Match| {
+            let ours = game.state.divisions.iter();
+            let ours = ours.filter(|d| d.faction == nation(0));
+            ours.map(|d| d.army).collect::<Vec<_>>()
+        };
+        let raising = |game: &Match, loose: bool| {
+            let works = game.state.factions[0].works.iter();
+            let army = works.filter_map(|w| match w.job {
+                sim::Job::Raise { army, .. } => Some(army),
+                _ => None,
+            });
+            army.filter(|a| a.is_none() == loose).count()
+        };
+        let mut most = 0;
+        for _ in 0..720 {
+            game.tick();
+            most = most.max(raising(&game, true));
+        }
+        let ours = troops(&game);
+        assert!(!ours.is_empty(), "{policy:?}: 첫 사단이 없다");
+        assert!(ours.iter().all(Option::is_some), "{policy:?}: {ours:?}");
+        assert_eq!(most, 1, "{policy:?}: 첫 사단은 하나만 시킨다");
+        // 그다음은 자동 생산 목록이 그 군단에 만든다.
+        game.run(480);
+        let ours = troops(&game);
+        assert!(ours.len() > 1, "{policy:?}: {ours:?}");
+    }
+}

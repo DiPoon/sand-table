@@ -178,10 +178,11 @@ impl Production {
                     Some(Step::Build(task)) => j.cost(task).max(1) * 1000,
                     None => continue,
                 };
-                if so_far + more < costs.cost[to.index()] {
-                    costs.cost[to.index()] = so_far + more;
+                let total = so_far.saturating_add(more);
+                if total < costs.cost[to.index()] {
+                    costs.cost[to.index()] = total;
                     costs.from[to.index()] = Some(here);
-                    queue.push(Reverse((so_far + more, to)));
+                    queue.push(Reverse((total, to)));
                 }
             }
         }

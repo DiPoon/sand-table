@@ -158,6 +158,10 @@ impl Staff {
                 self.production.forget(order);
                 return Ok(());
             }
+            Order::Cancelled { works } => {
+                self.production.cancelled.extend(works);
+                return Ok(());
+            }
             _ => {}
         }
         self.desk.order(&self.map, &mut self.pathfinder, order)?;

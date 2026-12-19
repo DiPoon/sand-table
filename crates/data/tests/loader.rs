@@ -358,6 +358,13 @@ fn bad_maps_and_scenarios_are_refused() {
             true,
         ),
         (
+            "a faction of two lines",
+            "{id: west,",
+            r#"{id: "west\nother","#,
+            r#"faction: id "west\nother" has a line break or another control character"#,
+            true,
+        ),
+        (
             "duplicate province",
             "  - {id: b, name: B,",
             "  - {id: a, name: B,",

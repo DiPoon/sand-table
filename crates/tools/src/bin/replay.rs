@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use persist::LimitFrom;
 
 /// 명령줄 옵션.
 #[derive(Debug, Parser)]
@@ -57,6 +58,17 @@ fn main() -> ExitCode {
                 report.snapshots,
                 &report.final_hash.to_string()[..16]
             );
+            let used = match report.limit_from {
+                LimitFrom::Log => None,
+                LimitFrom::File => Some("the time-limit file"),
+                LimitFrom::Scenario => Some("the scenario"),
+            };
+            if let Some(used) = used {
+                println!(
+                    "note: this log does not say the time limit of the match; that of {used} was \
+                     used and could not be checked"
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

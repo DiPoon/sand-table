@@ -1246,7 +1246,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1293,6 +1293,9 @@ pub mod staff_order {
         RallyStock(super::RallyStock),
         #[prost(message, tag="19")]
         FavorCorps(super::FavorCorps),
+        /// from the line as well
+        #[prost(message, tag="20")]
+        CancelledWorks(super::CancelledWorks),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1347,6 +1350,12 @@ pub struct FavorCorps {
     pub army_id: u32,
     #[prost(bool, tag="2")]
     pub on: bool,
+}
+/// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelledWorks {
+    #[prost(uint32, repeated, tag="1")]
+    pub work_ids: ::prost::alloc::vec::Vec<u32>,
 }
 /// Works of the list become the player's own, as if ordered one by one.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

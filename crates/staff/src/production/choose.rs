@@ -321,7 +321,7 @@ impl Production {
             return false;
         }
         let books = Books::of(map, view);
-        let low = |p: Pool| books.stock[p] < books.storage[p] * self.list.stock / 1000;
+        let low = |p: Pool| books.stock[p] < part(books.storage[p], self.list.stock);
         running.any(|w| books.pool_of(&w.job).is_some_and(low))
     }
 
@@ -385,55 +385,87 @@ impl Production {
 
     /// 전선 채우기: 실행 중인 전선들이 맡은 칸 가운데 어느 사단의 자리도 아닌 칸이 있으면, 그만큼 지키는
     /// 사단을 만든다. 여러 전선이 함께 맡은 칸은 한 번만 센다.
+    ///
+    /// 빈 칸과 그것을 채울 사단은 걸어서 닿는 땅([`Lands`])마다 따로 맞춘다. 전선 하나가 바다나 적지로 갈라진 여러
+    /// 땅에 걸칠 수 있는데, 닿지 못하는 사단은 아무리 만들어도 빈 칸에 서지 못한다. 그 땅에 허브가 없으면 만들지 않는다.
     fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
         let mut fronts = fronts(j.desk);
         if fronts.is_empty() {
             standing.progress = Progress::NoFront;
             return;
         }
-        let mut open = empty_cells(&fronts);
+        let lands = Lands::of(j.map, j.desk);
+        let mut open = empty_cells(&fronts, &lands);
         standing.goal += count(open.len());
         for front in &fronts {
-            let coming = front.corps.iter().map(|c| j.coming(c.id)).sum();
-            standing.done += count(fill(&mut open, front, coming));
+            for &(hub, corps) in &j.raising {
+                if front.corps.iter().any(|c| Some(c.id) == corps) {
+                    standing.done += i64::from(fill(&mut open, front, &lands, &lands.around(hub)));
+                }
+            }
         }
         // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 함께 맡은 칸이면 어느 군단에 넣어도 새 사단은 빈
         // 칸에 선다(operations.md §4). 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다.
         fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
         let mut outcome = Outcome::default();
         for front in fronts {
-            let mut empty = front.cells.iter().filter(|p| open.contains(p)).count();
-            let mut corps: Vec<&Corps> = front.corps.iter().collect();
-            corps.retain(|c| {
-                let gave_up = self.gave_up(GivenUp::Corps(Line::Front, c.id));
-                outcome.given_up |= gave_up && empty > 0;
-                !gave_up
-            });
-            while empty > 0 {
-                // 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
-                let spare = |c: &&Corps| {
-                    let troops = c.divisions + j.coming(c.id);
-                    (count(troops) - count(c.cells.len()), c.id)
-                };
-                let Some(&c) = corps.iter().min_by_key(|c| spare(c)) else {
-                    break;
-                };
-                let from = match c.cells.is_empty() {
-                    true => &front.cells,
-                    false => &c.cells,
-                };
-                let unit = j.map.garrison();
-                if !outcome.add(j.raise(Line::Front, unit, c.id, from)) {
-                    break;
-                }
-                if outcome.last_started {
-                    empty -= fill(&mut open, &front, 1);
-                } else {
-                    corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
-                }
+            let empty = front.cells.iter().filter(|p| open.contains(p));
+            let mut apart: Vec<Land> = empty.filter_map(|&p| lands.of_cell(p)).collect();
+            apart.sort_unstable();
+            apart.dedup();
+            for land in apart {
+                self.fill_land(j, &front, (land, &lands), &mut open, &mut outcome);
             }
         }
         outcome.tell(j, standing);
+    }
+
+    /// 전선의 빈 칸 가운데 이 땅에 있는 것만큼 사단을 만든다.
+    fn fill_land(
+        &self,
+        j: &mut Judgement<'_>,
+        front: &Front,
+        (land, lands): (Land, &Lands<'_>),
+        open: &mut BTreeSet<ProvinceId>,
+        outcome: &mut Outcome,
+    ) {
+        let here = |cells: &[ProvinceId]| -> Vec<ProvinceId> {
+            let cells = cells.iter().copied();
+            cells.filter(|&p| lands.of_cell(p) == Some(land)).collect()
+        };
+        let mut empty = here(&front.cells)
+            .iter()
+            .filter(|p| open.contains(p))
+            .count();
+        let mut corps: Vec<&Corps> = front.corps.iter().collect();
+        corps.retain(|c| {
+            let gave_up = self.gave_up(GivenUp::Corps(Line::Front, c.id));
+            outcome.given_up |= gave_up && empty > 0;
+            !gave_up
+        });
+        while empty > 0 {
+            // 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
+            let spare = |c: &&Corps| {
+                let troops = c.divisions + j.coming(c.id);
+                (count(troops) - count(c.cells.len()), c.id)
+            };
+            let Some(&c) = corps.iter().min_by_key(|c| spare(c)) else {
+                break;
+            };
+            let mut from = here(&c.cells);
+            if from.is_empty() {
+                from = here(&front.cells);
+            }
+            let unit = j.map.garrison();
+            if !outcome.add(j.raise(Line::Front, unit, c.id, &from)) {
+                break;
+            }
+            if outcome.last_started {
+                empty -= usize::from(fill(open, front, lands, &[land]));
+            } else {
+                corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
+            }
+        }
     }
 
     /// 생산 시설 짓기: 다 지으면 생산이 가장 많이 느는 곳부터. 같으면 싼 곳, 그다음은 허브에서 가까운 곳(자재가
@@ -580,7 +612,7 @@ impl Judgement<'_> {
         self.guarded = true;
         let mut filled = true;
         for pool in 0..self.books.pools() {
-            let goal = self.books.storage[pool] * permille / 1000;
+            let goal = part(self.books.storage[pool], permille);
             self.short[pool] = self.books.stock[pool] < goal;
             self.above[pool] = self.books.storage[pool] - goal;
             self.left[pool] -= goal;
@@ -644,12 +676,12 @@ impl Judgement<'_> {
     fn spares(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         let left = self.left[pool];
         let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
-        let income = if self.endless {
-            self.books.income[pool] * ticks
+        let coming = if self.endless {
+            wide(self.books.income[pool]) * wide(ticks)
         } else {
             0
         };
-        !self.short[pool] && (left + income >= cost || first)
+        !self.short[pool] && (wide(left) + coming >= wide(cost) || first)
     }
 
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
@@ -670,8 +702,8 @@ impl Judgement<'_> {
             return self.spares(pool, cost, ticks);
         }
         let income = self.books.income[pool];
-        let funds = self.left[pool] + income * ticks;
-        funds >= cost || (funds > 0 && income > 0 && !self.busy[pool])
+        let funds = wide(self.left[pool]) + wide(income) * wide(ticks);
+        funds >= wide(cost) || (funds > 0 && income > 0 && !self.busy[pool])
     }
 
     /// 군단에 넣을 사단을 `from`에서 가까운 허브에서 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
@@ -739,7 +771,8 @@ impl Judgement<'_> {
         let (Some(own), Some(pool)) = (province.own, self.books.pool(hub)) else {
             return false;
         };
-        2 * own.stock * self.books.storage[pool] >= self.books.stock[pool] * storage
+        2 * wide(own.stock) * wide(self.books.storage[pool])
+            >= wide(self.books.stock[pool]) * wide(storage)
     }
 
     /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.
@@ -850,9 +883,9 @@ struct Front {
     corps: Vec<Corps>,
     /// 지킬 칸 가운데 이 전선의 사단이 자리로 맡은 것.
     posts: BTreeSet<ProvinceId>,
-    /// 지킬 칸에 자리가 없는 사단의 수: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
-    /// 돌아와 빈 칸을 채울 것으로 본다.
-    idle: usize,
+    /// 지킬 칸에 자리가 없는 사단이 선 칸: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
+    /// 돌아와, 거기서 걸어갈 수 있는 빈 칸을 채울 것으로 본다.
+    idle: Vec<ProvinceId>,
 }
 
 struct Corps {
@@ -907,13 +940,16 @@ fn fronts(desk: &Desk) -> Vec<Front> {
             continue;
         }
         let here = |d: &&crate::Division| corps.iter().any(|c| d.corps == Some(c.id));
-        let posts = desk.divisions.iter().filter(here).map(|d| d.post);
-        let posts: Vec<_> = posts
-            .map(|post| post.filter(|p| cells.binary_search(p).is_ok()))
-            .collect();
+        let (mut posts, mut idle) = (BTreeSet::new(), Vec::new());
+        for d in desk.divisions.iter().filter(here) {
+            match d.post.filter(|p| cells.binary_search(p).is_ok()) {
+                Some(post) => _ = posts.insert(post),
+                None => idle.push(d.location),
+            }
+        }
         fronts.push(Front {
-            idle: posts.iter().filter(|post| post.is_none()).count(),
-            posts: posts.into_iter().flatten().collect(),
+            idle,
+            posts,
             cells,
             corps,
         });
@@ -922,21 +958,77 @@ fn fronts(desk: &Desk) -> Vec<Front> {
 }
 
 /// 전선들이 맡은 칸 가운데 어느 전선의 사단도 지키지 않고, 곧 채울 사단도 없는 칸.
-fn empty_cells(fronts: &[Front]) -> BTreeSet<ProvinceId> {
+fn empty_cells(fronts: &[Front], lands: &Lands<'_>) -> BTreeSet<ProvinceId> {
     let all = fronts.iter().flat_map(|f| f.cells.iter().copied());
     let kept = |p: &ProvinceId| fronts.iter().any(|f| f.posts.contains(p));
     let mut open = all.filter(|p| !kept(p)).collect();
     for front in fronts {
-        fill(&mut open, front, front.idle);
+        for &at in &front.idle {
+            fill(&mut open, front, lands, &lands.around(at));
+        }
     }
     open
 }
 
-/// 이 전선의 사단 `n`개가 설 빈 칸을 뺀다. 뺀 수를 돌려준다.
-fn fill(open: &mut BTreeSet<ProvinceId>, front: &Front, n: usize) -> usize {
-    let cells = front.cells.iter().filter(|p| open.contains(p));
-    let cells: Vec<_> = cells.take(n).copied().collect();
-    cells.iter().filter(|p| open.remove(p)).count()
+/// 이 땅들(`reach`)로 걸어갈 수 있는 사단 하나가 설 전선의 빈 칸을 하나 뺀다. 그런 칸이 없으면 거짓이다.
+fn fill(open: &mut BTreeSet<ProvinceId>, front: &Front, lands: &Lands<'_>, reach: &[Land]) -> bool {
+    let reached = |p: &&ProvinceId| {
+        let land = lands.of_cell(**p);
+        open.contains(p) && land.is_some_and(|l| reach.contains(&l))
+    };
+    let cell = front.cells.iter().find(reached).copied();
+    cell.is_some_and(|p| open.remove(&p))
+}
+
+/// 우리 칸만 밟고 서로 걸어갈 수 있는 땅 하나의 번호.
+type Land = usize;
+
+/// 우리 칸을 걸어서 이어지는 것끼리 나눈 것. 전선의 사단은 자리까지 우리 칸으로만 걸으므로([`crate::placement`]),
+/// 다른 땅의 빈 칸에는 서지 못한다.
+struct Lands<'a> {
+    map: &'a Map,
+    /// 칸마다의 땅. 우리 칸이 아니면 `None`이다.
+    of: Vec<Option<Land>>,
+}
+
+impl<'a> Lands<'a> {
+    fn of(map: &'a Map, desk: &Desk) -> Self {
+        let mut of = vec![None; desk.control.len()];
+        let mut lands = 0;
+        for start in (0..of.len()).map(ProvinceId::from_index) {
+            if !desk.ours(start) || of[start.index()].is_some() {
+                continue;
+            }
+            of[start.index()] = Some(lands);
+            let mut queue = vec![start];
+            while let Some(here) = queue.pop() {
+                for road in map.roads(here) {
+                    let to = road.to;
+                    if road.passable() && desk.ours(to) && of[to.index()].is_none() {
+                        of[to.index()] = Some(lands);
+                        queue.push(to);
+                    }
+                }
+            }
+            lands += 1;
+        }
+        Self { map, of }
+    }
+
+    fn of_cell(&self, p: ProvinceId) -> Option<Land> {
+        self.of[p.index()]
+    }
+
+    /// 여기 선 사단이 걸어갈 수 있는 땅. 적의 칸에서 싸우는 중이면 그 이웃의 땅 모두다.
+    fn around(&self, p: ProvinceId) -> Vec<Land> {
+        match self.of_cell(p) {
+            Some(land) => vec![land],
+            None => {
+                let beside = self.map.roads(p).iter().filter(|r| r.passable());
+                beside.filter_map(|r| self.of_cell(r.to)).collect()
+            }
+        }
+    }
 }
 
 /// 군단이 있는 곳: 맡은 전선의 칸, 없으면 사단이 선 칸. 빈 군단이면 비어 있다.
@@ -1017,6 +1109,18 @@ fn depth(map: &Map, desk: &Desk) -> Vec<Option<usize>> {
     depth
 }
 
+/// 곱하기 전의 양. 로더는 허브 하나의 저장량을 100만(안에서는 10억)까지, 사단 하나가 걸리는 틱을 1억까지 받는다. 무리의
+/// 재고와 저장량을 곱하거나 들어오는 것에 틱을 곱하면 i64를 넘는다.
+pub(super) fn wide(amount: i64) -> i128 {
+    i128::from(amount)
+}
+
+/// 양의 `permille`‰.
+pub(super) fn part(amount: i64, permille: i64) -> i64 {
+    let part = wide(amount) * wide(permille) / 1000;
+    i64::try_from(part).unwrap_or(i64::MAX)
+}
+
 pub(super) fn job(task: Task) -> Job {
     match task {
         Task::Factory { at, level } => Job::Factory { at, level },
@@ -1057,4 +1161,17 @@ fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
             count: 1,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part;
+
+    /// 로더가 받는 칸(1677만)마다 가장 큰 허브가 있는 무리의 저장량으로도 넘치지 않는다.
+    #[test]
+    fn a_part_of_the_largest_storage_does_not_overflow() {
+        let storage = (1 << 24) * 1_000_000 * sim::PRODUCT;
+        assert_eq!(part(storage, 900), storage / 10 * 9);
+        assert_eq!(part(1999, 500), 999);
+    }
 }

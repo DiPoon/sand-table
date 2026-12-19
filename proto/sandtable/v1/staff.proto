@@ -31,6 +31,7 @@ message StaffOrder {
     DroppedCommand dropped_command = 17; // from the line, not from the player
     RallyStock rally_stock = 18;
     FavorCorps favor_corps = 19;
+    CancelledWorks cancelled_works = 20; // from the line as well
   }
 }
 
@@ -81,6 +82,11 @@ message RallyStock {
 message FavorCorps {
   uint32 army_id = 1;
   bool on = 2;
+}
+
+// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+message CancelledWorks {
+  repeated uint32 work_ids = 1;
 }
 
 // Works of the list become the player's own, as if ordered one by one.

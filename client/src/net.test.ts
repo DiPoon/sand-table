@@ -389,6 +389,24 @@ describe("Session with the staff", () => {
     expect(dropped()).toBe(1);
   });
 
+  it("tells the staff what the server took the player's cancel of, before the view that shows it gone", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const told = () => staff.asked.map((r) => {
+      const order = r.order && fromBinary(StaffOrderSchema, r.order).order;
+      return order?.case === "cancelledWorks" ? order.value.workIds : r.order ? "another order" : "message";
+    });
+    const before = told().length;
+    for (const workIds of [[4, 9], [5]]) session.command({ case: "cancelWorks", value: { workIds } });
+    const [taken, refused] = sent(ws).slice(-2);
+    expect(told()).toHaveLength(before); // not before the server has it
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: taken.clientSeq, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: refused.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.UNKNOWN_WORK } } });
+    delta(ws, 6n);
+    while (told().length < before + 2) staff.answer({});
+    expect(told().slice(before)).toEqual([[4, 9], "message"]);
+  });
+
   it("passes every order on as it was given", () => {
     const ws = connect();
     enter(ws, RUNNING);
