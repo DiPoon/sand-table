@@ -502,7 +502,7 @@ impl Production {
             }
             done[pool] = j.dry[pool];
         }
-        if places_left || !brimming {
+        if places_left || !brimming || outcome.given_up {
             outcome.tell(j, standing);
         } else {
             standing.progress = Progress::Idle;

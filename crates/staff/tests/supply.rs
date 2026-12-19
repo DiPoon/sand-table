@@ -537,6 +537,54 @@ fn a_rally_in_a_province_with_a_factory_fills() {
     assert!(game.sends().iter().all(|s| s.0 != 4), "{:?}", game.sends());
 }
 
+/// 비축으로 잡아 둔 재고는 허브의 자리를 차지한다. 먼저 모으는 허브가 가득 차도 공장은 자리가 있는 먼 허브로 내보내고,
+/// 가득 찬 곳으로 걸었다 거두기를 되풀이하지 않는다.
+#[test]
+fn a_hub_full_of_what_it_keeps_has_no_room() {
+    let mut world = field(12);
+    world.provinces[4].hub = 5;
+    let mut game = Match::new(world);
+    game.look();
+    let order = Order::Rally {
+        province: p(1),
+        on: true,
+    };
+    game.staffs[0].order(&order).unwrap();
+    let full = game.world().rules.economy.storage(2) / PRODUCT;
+    let mut wasted = 0;
+    for tick in 0..100 {
+        game.set_stock(1, full);
+        game.run(1);
+        if tick >= 40 {
+            wasted += game.state.factions[0].wasted;
+            let into = |s: &(usize, usize, i64)| s.0 == 0 && s.1 == 1;
+            assert!(!game.sends().iter().any(into), "{:?}", game.sends());
+        }
+    }
+    assert_eq!(wasted, 0);
+}
+
+/// 전선 뒤의 허브가 공장에서 가장 가까운 허브이고 이어진 허브가 모두 찼으면, 걸지 않고 둔다.
+#[test]
+fn nothing_is_sent_round_in_circles_to_a_full_hub_behind_the_front() {
+    let mut world = field(9);
+    world.provinces[1].hub = 0;
+    world.provinces[0].factory = 2;
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(1) / PRODUCT;
+    game.look();
+    for _ in 0..40 {
+        game.set_stock(6, full);
+        game.run(1);
+    }
+    let mut given = 0;
+    for _ in 0..60 {
+        game.set_stock(6, full);
+        given += orders_in(&mut game, 1);
+    }
+    assert!(given <= 2, "{given}");
+}
+
 /// 전선의 칸에서 남는 것을 다친 이웃에 보내는 일을 걸었다 거뒀다 하지 않는다.
 #[test]
 fn what_is_spare_on_the_front_is_not_sent_and_called_back() {
@@ -1267,8 +1315,8 @@ fn a_factory_that_waits_for_a_send_says_so() {
     );
 }
 
-/// 공장이 많은 땅에서 허브가 모두 찼을 때. 걸 것이 한 번에 걸 수 있는 수보다 많아도 이어서 걸고, 찬 허브부터 비우며, 한
-/// 허브의 남은 자리를 여러 칸이 함께 노리지 않는다. 넘치던 것이 빈 허브로 다 빠져 공장이 다시 돈다.
+/// 공장이 많은 땅에서 허브가 모두 찼을 때. 걸 것이 한 번에 걸 수 있는 수보다 많아도 이어서 걸고, 찬 허브부터 비운다.
+/// 넘치던 것이 빈 허브로 다 빠져 공장이 다시 돈다.
 #[test]
 fn a_land_of_full_hubs_gets_rid_of_what_it_makes() {
     const WIDTH: usize = 60;
@@ -1316,6 +1364,19 @@ fn a_land_of_full_hubs_gets_rid_of_what_it_makes() {
     let from_hubs = sends.iter().filter(|s| is_hub(&game, s.0)).count();
     assert!(from_hubs >= 20, "{from_hubs} of {first}");
     assert!(sends.len() > from_hubs, "and the provinces send too");
+    let lost = |game: &mut Match, ticks| {
+        let (mut wasted, mut potential) = (0, 0);
+        for _ in 0..ticks {
+            game.run(1);
+            wasted += game.state.factions[0].wasted;
+            potential += game.state.factions[0].potential;
+        }
+        1000 * wasted / potential
+    };
+    // 넘치던 것이 빠지면서 멈췄던 공장이 다시 돈다. 쓰는 곳이 없으므로, 그 뒤로 빈 허브까지 다 차면 도로 멈춘다.
+    let each: Vec<i64> = (0..5).map(|_| lost(&mut game, 50)).collect();
+    assert!(each.is_sorted_by(|a, b| a > b), "{each:?}");
+    assert!(each[0] > 500 && each[4] < 50, "{each:?}");
 }
 
 /// 걸 것이 한 번에 걸 수 있는 수보다 많으면 여섯 틱을 기다리지 않고 잇는다. 한 틱에 내는 수는 그대로다.

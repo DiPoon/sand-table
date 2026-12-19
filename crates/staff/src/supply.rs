@@ -102,6 +102,8 @@ pub(crate) struct Net<'a> {
     pub coming: Vec<i64>,
     /// 칸마다, 걸어 둔 것과 새로 거는 것을 모두 더해 오고 있는 양.
     pub bound: Vec<i64>,
+    /// 칸마다, 지금의 재고에서 다른 데로 보내기로 한 양.
+    pub leaving: Vec<i64>,
     /// 구간마다, 하루 안에 더 지나갈 수 있는 양.
     room: Vec<i64>,
     /// 구간마다의 철도의 레벨. 없거나 짓다 말았으면 0이다.
@@ -110,7 +112,7 @@ pub(crate) struct Net<'a> {
     spares: [Option<Nearest>; 3],
     /// 넘치는 것을 받을 자리가 있는 허브로 가는 길. [`Net::offer_room`]이 만든다.
     roomy: Option<Nearest>,
-    /// 덜 급한 것을 보내는 중인가. 구간마다 하루 치의 절반은 급한 것의 자리로 남긴다.
+    /// 덜 급한 것을 보내는 중인가. 구간마다 [`LEFT_FOR_URGENT`]만큼은 급한 것의 자리로 남긴다.
     patient: bool,
 }
 
@@ -158,6 +160,7 @@ impl<'a> Net<'a> {
             kept: vec![0; size],
             coming: vec![0; size],
             bound: vec![0; size],
+            leaving: vec![0; size],
             room: rails.iter().map(|&r| economy.capacity(r) * DAY).collect(),
             rails,
             open,
@@ -196,6 +199,7 @@ impl<'a> Net<'a> {
             let made = amount.min(making[from]);
             making[from] -= made;
             net.free[from] -= amount - made;
+            net.leaving[from] += amount - made;
         }
         // 허브에 있는 공장이 반나절 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
         for (index, province) in view.provinces.iter().enumerate() {
@@ -286,11 +290,6 @@ impl<'a> Net<'a> {
         self.kept[at.index()] += taken;
     }
 
-    /// 이 칸의 재고에서 다른 데로 보내기로 했거나 거기서 곧 쓸 것을 뺀 것.
-    pub(crate) fn stays(&self, at: ProvinceId) -> i64 {
-        self.free[at.index()] + self.kept[at.index()]
-    }
-
     /// 이 칸에 있는 것과 오고 있는 것 가운데, 아직 쓸 곳을 정하지 않았거나 그 칸의 몫으로 떼어 둔 것.
     pub(crate) fn near(&self, at: ProvinceId) -> i64 {
         let at = at.index();
@@ -349,7 +348,8 @@ impl<'a> Net<'a> {
     ) -> i64 {
         let most = self.room_along(path, left).min(self.map.economy.max_send);
         let amount = (stock + soon).min(most).max(0);
-        self.take(path[0], stock.min(amount));
+        let gone = self.take(path[0], stock.min(amount));
+        self.leaving[path[0].index()] += gone;
         self.carry(path, amount);
         self.bound[path[path.len() - 1].index()] += amount;
         amount

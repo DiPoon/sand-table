@@ -39,6 +39,9 @@ const SOON: u64 = 2;
 const STUCK_FOR: u64 = 24;
 /// 한 번 따질 때 새로 거는 보내기의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
 const MOST_AT_ONCE: usize = 128;
+/// 뷰에서 아직 보지 못한 보내기까지 더한 수. 방이 밀려 이어서 따진 것이 앞의 것과 한 틱에 닿아도, 새로 시키는 일과 더해
+/// 256 안이다. 플레이어가 낸 명령이 거부되지 않게 한다.
+const MOST_UNSEEN: usize = 176;
 /// 그 가운데, 필요한 곳을 다 본 다음 공장의 칸에서 거두고 넘치는 허브에서 넘기는 데 남겨 두는 수. 위에서 다 쓰면
 /// 공장 곁의 허브가 가득 차 생산이 멈춘다.
 const LEFT_FOR_FACTORIES: usize = 48;
@@ -166,6 +169,8 @@ struct Shipping<'a, 'n> {
     for_factories: usize,
     /// 걸 수 있는 수를 다 써서 이번에 내보내지 못한 공장의 칸.
     queued: Vec<ProvinceId>,
+    /// 걸 수 있는 수가 다해 이번에 길을 보지 못한 곳.
+    passed: Vec<ProvinceId>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
     cut_short: Cell<bool>,
     narrow: Vec<(ProvinceId, Option<Line>)>,
@@ -429,6 +434,7 @@ impl Production {
         for (&at, &want) in &reserves {
             net.keep(at, want);
         }
+        let turns = MOST_AT_ONCE.min(MOST_UNSEEN.saturating_sub(self.supply.asked.len()));
         let mut s = Shipping {
             map,
             view,
@@ -436,9 +442,10 @@ impl Production {
             alive,
             sends: Vec::new(),
             slots: map.economy.max_sends.saturating_sub(known),
-            turns: MOST_AT_ONCE,
-            for_factories: LEFT_FOR_FACTORIES,
+            turns,
+            for_factories: LEFT_FOR_FACTORIES.min(turns / 2),
             queued: Vec::new(),
+            passed: Vec::new(),
             cut_short: Cell::new(false),
             narrow: Vec::new(),
             short: BTreeMap::new(),
@@ -528,6 +535,7 @@ impl Production {
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
         let narrow = core::mem::take(&mut s.narrow);
+        let passed = core::mem::take(&mut s.passed);
         for (path, amount) in core::mem::take(&mut s.sends) {
             let order = Order::Send {
                 path: path.clone(),
@@ -536,7 +544,7 @@ impl Production {
             out.push(order);
             self.supply.asked.push(AskedSend { path, amount, tick });
         }
-        self.note_narrow(narrow, tick);
+        self.note_narrow(narrow, &passed, tick);
         works.sort_unstable();
         works.dedup_by_key(|w| w.0);
         self.supply.works = works;
@@ -612,8 +620,14 @@ impl Production {
         }
     }
 
-    /// 좁아서 다 보내지 못하는 곳이 언제부터 그랬는지 적는다.
-    fn note_narrow(&mut self, narrow: Vec<(ProvinceId, Option<Line>)>, tick: u64) {
+    /// 좁아서 다 보내지 못하는 곳이 언제부터 그랬는지 적는다. 걸 수 있는 수가 다해 이번에 보지 못한 곳(`passed`)은 전에
+    /// 적은 대로 둔다. 아니면 밀리는 나라에서는 하루 내내 좁은 곳이 나오지 않아 아무 길도 넓히지 못한다.
+    fn note_narrow(
+        &mut self,
+        narrow: Vec<(ProvinceId, Option<Line>)>,
+        passed: &[ProvinceId],
+        tick: u64,
+    ) {
         let before = core::mem::take(&mut self.supply.narrow);
         let mut now: Vec<Narrow> = Vec::new();
         for (at, line) in narrow {
@@ -626,6 +640,11 @@ impl Production {
                 line,
                 since: known.map_or(tick, |n| n.since),
             });
+        }
+        for narrow in before {
+            if passed.contains(&narrow.at) && now.iter().all(|n| n.at != narrow.at) {
+                now.push(narrow);
+            }
         }
         now.sort_unstable_by_key(|n| n.at);
         self.supply.narrow = now;
@@ -759,7 +778,7 @@ impl Shipping<'_, '_> {
         lack = match why {
             // 더 보낼 것이 없어도 오고 있는 것은 있다.
             Some(Lack::Empty | Lack::Cut) => lack.or(why),
-            // 길이 나르는 만큼은 오고 있다. 급하지 않은 것은 구간의 반만 쓰므로, 더 걸 자리가 없는 것은 늘 있는 일이다.
+            // 길이 나르는 만큼은 오고 있다. 급하지 않은 것은 구간마다 열 틱 치만 쓰므로, 더 걸 자리가 없는 것은 늘 있는 일이다.
             Some(Lack::Narrow) if got > 0 && self.net.is_patient() => Some(Lack::Coming),
             _ => why.or(lack),
         };
@@ -788,6 +807,7 @@ impl Shipping<'_, '_> {
             }
             if !self.may_send() {
                 lack = lack.or(Some(Lack::Waiting));
+                self.passed.push(at);
                 break;
             }
             match self.net.nearest_spare(at, bare && sent == 0) {
@@ -941,6 +961,7 @@ impl Shipping<'_, '_> {
         let mut booked = 0;
         for (free, at, makes) in waiting {
             if booked == room || !self.may_send() {
+                self.passed.push(at);
                 if makes {
                     self.queued.push(at);
                 }
@@ -988,10 +1009,12 @@ impl Shipping<'_, '_> {
         }
     }
 
-    /// 이 허브에 더 들어갈 수 있는 양. 오고 있는 것은 온 것으로, 떠나기로 한 것은 떠난 것으로 친다. 여러 칸이 남은
+    /// 이 허브에 더 들어갈 수 있는 양. 오고 있는 것은 온 것으로, 떠나기로 한 것은 떠난 것으로 친다. 거기에 비축으로 잡아
+    /// 둔 것은 떠나지 않으므로 자리를 차지한다. 여러 칸이 남은
     /// 자리 하나를 보고 함께 걸면, 먼저 온 것이 채우고 나머지는 거둬야 한다.
     fn space(&self, at: ProvinceId) -> i64 {
-        self.storage(at) - self.net.stays(at) - self.net.bound[at.index()]
+        let stays = self.stock(at) - self.net.leaving[at.index()];
+        self.storage(at) - stays - self.net.bound[at.index()]
     }
 
     /// 이 허브가 넘치는 것을 더 받을 수 있는 양.
@@ -1040,5 +1063,29 @@ impl Shipping<'_, '_> {
             }
             self.close_room(to);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+
+    /// 걸 수 있는 수가 다해 이번에 보지 못한 곳은 언제부터 좁았는지를 잊지 않는다. 보고도 좁지 않았던 곳은 잊는다.
+    #[test]
+    fn a_place_that_was_passed_over_is_still_narrow() {
+        let world = sim::testkit::grid(3, 1, 1, 0);
+        let mut production = Production::new(&Map::of(&world));
+        let [a, b] = [ProvinceId(0), ProvinceId(1)];
+        production.note_narrow(vec![(a, None), (b, None)], &[], 10);
+        production.note_narrow(vec![], &[a], 12);
+        let left = |p: &Production| -> Vec<_> {
+            let narrow = p.supply.narrow.iter();
+            narrow.map(|n| (n.at, n.since)).collect()
+        };
+        assert_eq!(left(&production), [(a, 10)]);
+        production.note_narrow(vec![(a, None)], &[a], 14);
+        assert_eq!(left(&production), [(a, 10)]);
     }
 }

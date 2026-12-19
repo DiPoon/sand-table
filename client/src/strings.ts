@@ -526,7 +526,7 @@ export const S = {
       [ProductionProgress.CROWDED]: "벌여 둔 일이 너무 많음",
       [ProductionProgress.GIVEN_UP]: "취소한 것만 남음",
       [ProductionProgress.BARREN]: "철도를 놓을 생산품이 모자람",
-      [ProductionProgress.IDLE]: "칸이 가득 차 멈춘 공장이 있어 더 짓지 않음",
+      [ProductionProgress.IDLE]: "만든 것을 쌓을 자리가 모자라 더 짓지 않음",
     } satisfies Record<ProductionProgress, string>,
     stock: (now: number, goal: number) => `재고 ${now}% / ${goal}%`,
     front: (empty: number, coming: number) => `빈 칸 ${empty} · 만드는 중 ${coming}`,
