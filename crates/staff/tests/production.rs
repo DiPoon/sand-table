@@ -527,6 +527,41 @@ fn a_division_is_raised_at_a_hub_that_can_reach_the_empty_province() {
     assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 
+/// 빈 칸까지 걸어갈 수 있는 허브가 있어도, 그 땅에 사단 하나를 만들 재고가 없고 공장도 없으면 기다려도 모이지 않는다.
+/// 모이기를 기다린다고 하지 않는다. 공장이 있거나, 재고는 있는데 위의 줄이 남겨 두는 것이면 기다린다.
+#[test]
+fn a_hub_where_nothing_will_ever_pay_for_a_division_is_not_waited_for() {
+    for (factory, stock, stock_first, says) in [
+        (0, 300, false, Progress::Barren),
+        (0, 300, true, Progress::Barren),
+        (1, 0, false, Progress::Working),
+        (1, 300, true, Progress::Waiting),
+        (0, 9000, false, Progress::Working),
+        (0, 5500, true, Progress::Waiting),
+    ] {
+        let (mut world, army) = across(true, 1);
+        world.provinces[5].factory = factory;
+        for unit in &mut world.unit_types {
+            unit.raise_cost = 5000 * PRODUCT;
+        }
+        let mut game = Match::new(world);
+        game.state.provinces[5].stock = stock * PRODUCT;
+        game.state.provinces[4].stock = 0;
+        game.look();
+        let mut list = game.list(&[Line::Front, Line::Stock]);
+        let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+        let (front, filled) = (at(Line::Front), at(Line::Stock));
+        if stock_first {
+            list.lines.swap(front, filled);
+        }
+        game.give(&list);
+        game.hold_front(army, 2);
+        game.run(20);
+        let case = (factory, stock, stock_first);
+        assert_eq!(game.progress(Line::Front), says, "{case:?}");
+    }
+}
+
 /// 닿는 쪽의 빈 칸은 채우고, 닿지 않는 쪽은 그렇다고 말한다.
 #[test]
 fn the_empty_provinces_in_reach_are_filled_though_others_are_not() {
@@ -2737,21 +2772,47 @@ fn what_comes_in_while_the_slowest_division_is_raised_does_not_overflow() {
     }
 }
 
-/// 병력과 조직력이 가장 크고 조직력을 되찾는 값이 가장 비싼 사단이 한 칸에 많이 서도 채울 양이 i64를 넘지 않는다.
+/// 병력과 조직력이 가장 크고 조직력을 되찾는 값이 가장 비싼 사단이 한 칸에 많이 서도 채울 양이 i64를 넘지 않는다. 거기에
+/// 전선의 비축이나 그 칸의 일이 쓸 것을 더해도 그렇다.
 #[test]
 fn what_many_of_the_costliest_divisions_lack_does_not_overflow() {
-    let mut world = vast(2, 1000);
-    for unit in &mut world.unit_types {
-        unit.max_org = 1_000_000_000;
+    for (front, building) in [(false, false), (true, false), (false, true)] {
+        let mut world = vast(3, 1000);
+        for unit in &mut world.unit_types {
+            unit.max_org = 1_000_000_000;
+        }
+        world.rules.economy.org_cost = 1_000_000;
+        world.provinces[0].hub = u8::from(!building) * 5;
+        if front {
+            world.initial_control[1] = Some(FactionId::from_index(1));
+        }
+        let army = world.initial_divisions.last().unwrap().army;
+        for _ in 0..9300 {
+            add_division(&mut world, 0, 0, army);
+        }
+        let mut game = Match::new(world);
+        for d in &mut game.state.divisions {
+            d.org = 0;
+        }
+        let hub = Basic::Build {
+            facility: Build::Hub,
+            provinces: vec![p(0)],
+            level: 1,
+        };
+        game.step(if building { vec![hub] } else { vec![] });
+        game.run(8); // 보급을 다시 따질 때까지
     }
-    world.rules.economy.org_cost = 1_000_000;
-    let army = world.initial_divisions.last().unwrap().army;
-    for _ in 0..9300 {
-        add_division(&mut world, 0, 0, army);
-    }
+}
+
+/// 막힌 철도를 푸는 길의 값을 더하다 i64를 넘으면 낼 수 없는 길로 본다. 로더가 받는 값으로는 칸이 수백만은 이어져야 하므로,
+/// 여기서는 값을 그만큼 키운다.
+#[test]
+fn a_way_too_dear_to_add_up_is_no_way() {
+    let mut world = narrow(4);
+    world.rules.economy.rail_build.cost = vec![i64::MAX / 1000 / 3; 5];
     let mut game = Match::new(world);
-    for d in &mut game.state.divisions {
-        d.org = 0;
-    }
-    game.run(8); // 보급을 다시 따질 때까지
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR + 3 * JUDGE_EVERY);
+    assert!(game.staff.standing(Line::Rails).goal > 0);
+    assert!(!game.staff.walled().is_empty());
 }

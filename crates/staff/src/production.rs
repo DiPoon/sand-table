@@ -211,7 +211,8 @@ pub enum Progress {
     Crowded,
     /// 남은 것은 플레이어가 취소한 것뿐이다.
     GivenUp,
-    /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다.
+    /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다. 사단을 만드는 줄이면, 만들 땅에
+    /// 하나를 만들 재고도 공장도 없다.
     Barren,
     /// 칸이 가득 차 멈춘 공장이 있어 더 짓지 않는다. 남는 것은 사단 창설이 쓴다.
     Idle,
@@ -336,7 +337,10 @@ impl Idle {
 
     /// 지난 틱에 만들 수 있던 양과 만들지 못한 양으로 고친다.
     fn note(&mut self, potential: i64, wasted: i64) {
-        let now = wasted.clamp(0, potential.max(0)) * 1_000_000 / potential.max(1);
+        // 공장이 많으면 백만을 곱한 값이 i64를 넘는다.
+        let wasted = i128::from(wasted.clamp(0, potential.max(0)));
+        let now = wasted * 1_000_000 / i128::from(potential.max(1));
+        let now = i64::try_from(now).unwrap_or(1_000_000); // 백만을 넘지 않는다
         self.share += (now - self.share) / Self::WEIGHT;
         let line = if self.holding {
             Self::GO_ON
@@ -579,5 +583,24 @@ impl Production {
 
     fn auto(&self, id: WorkId) -> Option<usize> {
         self.own.binary_search_by_key(&id, |o| o.id).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Idle;
+
+    /// 생산량이 가장 큰 공장이 로더가 받는 칸마다 있어도, 만들지 못한 몫을 재다 넘치지 않는다.
+    #[test]
+    fn the_share_of_idle_factories_does_not_overflow() {
+        let potential = (1 << 24) * 1_000_000 * sim::PRODUCT;
+        for (wasted, holding) in [(potential, true), (potential / 2, true), (0, false)] {
+            let mut idle = Idle::default();
+            for _ in 0..100 {
+                idle.note(potential, wasted);
+            }
+            assert_eq!(idle.holding, holding, "{wasted}");
+            assert!((0..=1_000_000).contains(&idle.share));
+        }
     }
 }

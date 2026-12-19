@@ -722,7 +722,7 @@ impl Judgement<'_> {
         let unit = self.map.unit_type(unit_type);
         let (cost, pace) = (unit.raise_cost, unit.raise_pace);
         let ticks = cost / pace;
-        let mut short = None;
+        let (mut short, mut barren) = (None, false);
         for at in hubs {
             let level = self.view.provinces[at.index()].hub;
             let most = usize::from(level).max(1);
@@ -735,9 +735,14 @@ impl Judgement<'_> {
                 continue;
             };
             if !self.affords(pool, cost, ticks) {
-                // 어느 허브의 재고로든 모이면 만든다. 그동안 아래의 줄은 기다린다.
+                // 어느 허브의 재고로든 모이면 만든다. 그동안 아래의 줄은 기다린다. 만드는 것이 없는 땅에 하나를 만들
+                // 재고도 없으면 기다려도 모이지 않는다.
                 let turn = self.in_turn(pool);
-                short = Some(short.unwrap_or(false) || turn);
+                if self.books.income[pool] == 0 && self.books.stock[pool] < cost {
+                    barren = true;
+                } else {
+                    short = Some(short.unwrap_or(false) || turn);
+                }
                 self.save_up(pool);
                 continue;
             }
@@ -750,6 +755,7 @@ impl Judgement<'_> {
         }
         Some(match short {
             Some(turn) => Raised::Tried(Try::Short(turn)),
+            None if barren => Raised::Tried(Try::Barren),
             None => Raised::Busy,
         })
     }

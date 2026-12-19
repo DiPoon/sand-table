@@ -1891,7 +1891,7 @@ pub enum ProductionProgress {
     Crowded = 8,
     /// all that is left is what the player cancelled
     GivenUp = 9,
-    /// there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more
+    /// there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more; of those that raise divisions: where they would be raised is neither stock nor factory
     Barren = 10,
     /// no more factories while some stand still for want of room
     Idle = 11,

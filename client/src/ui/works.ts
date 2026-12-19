@@ -147,7 +147,8 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
   const why = progress === ProductionProgress.NO_HUB && kind === ProductionKind.FRONT ? S.line.noHubInReach
     : kind === ProductionKind.RAILS && progress === ProductionProgress.BARREN && !store.supply.unpaid.length ? S.line.noWider
-      : S.line.progress[progress];
+      : progress === ProductionProgress.BARREN && (kind === ProductionKind.FRONT || kind === ProductionKind.RAISE) ? S.line.nothingToRaise
+        : S.line.progress[progress];
   if (!met) parts.push(taking ? S.line.taking : waits ? nothing : why);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));

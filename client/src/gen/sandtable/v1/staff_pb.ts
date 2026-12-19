@@ -1536,7 +1536,7 @@ export enum ProductionProgress {
   GIVEN_UP = 9,
 
   /**
-   * there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more
+   * there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more; of those that raise divisions: where they would be raised is neither stock nor factory
    *
    * @generated from enum value: PRODUCTION_PROGRESS_BARREN = 10;
    */

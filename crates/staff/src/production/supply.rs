@@ -415,7 +415,8 @@ impl Production {
                 continue;
             };
             if want > 0 && !halted && view.provinces[at.index()].hub == 0 {
-                *reserves.entry(at).or_default() += want;
+                let kept = reserves.entry(at).or_default();
+                *kept = kept.saturating_add(want);
             }
         }
         reserves
