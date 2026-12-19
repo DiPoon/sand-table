@@ -2,9 +2,10 @@
 
 use prost::Message;
 use proto::convert::{WireError, delta_from_message, view_from_message};
+use proto::pb::command::Cmd;
 use proto::{pb, staff as wire};
-use sim::FactionId;
-use staff::{Map, Refusal, Staff};
+use sim::{FactionId, WorkId};
+use staff::{Map, Order, Refusal, Staff};
 use view::View;
 
 /// 받은 바이트를 쓰지 못한 까닭.
@@ -41,6 +42,8 @@ struct Game {
     map: Map,
     staff: Staff,
     view: Option<View>,
+    /// 플레이어의 취소 가운데 서버가 접수했고 아직 적용하지 않은 것. `Welcome`에 와서, 스냅샷 다음에 참모에게 알린다.
+    cancelled: Vec<WorkId>,
 }
 
 impl Session {
@@ -92,14 +95,24 @@ impl Session {
             .filter(|f| f.index() < map.factions)
             .ok_or(Error::Order("unknown faction"))?;
         let key = (welcome.match_key.clone(), faction);
+        let pending = welcome.pending_army_commands.iter();
+        let pending = pending.filter_map(|c| match c.cmd.as_ref()? {
+            Cmd::CancelWorks(pb::CancelWorks { work_ids }) => Some(work_ids),
+            _ => None,
+        });
+        let cancelled: Vec<_> = pending.flatten().copied().map(WorkId).collect();
         match &mut self.game {
-            Some(game) if game.key == key && game.map == map => game.view = None,
+            Some(game) if game.key == key && game.map == map => {
+                game.view = None;
+                game.cancelled = cancelled;
+            }
             game => {
                 *game = Some(Game {
                     key,
                     staff: Staff::new(map.clone(), faction),
                     map,
                     view: None,
+                    cancelled,
                 });
             }
         }
@@ -159,6 +172,11 @@ impl Game {
         }
         self.staff.observe(&view);
         self.view = Some(view);
+        let works = core::mem::take(&mut self.cancelled);
+        if !works.is_empty() {
+            let told = self.staff.order(&Order::Cancelled { works });
+            told.map_err(|_| Error::Order("the staff did not take what was cancelled"))?;
+        }
         Ok(())
     }
 }

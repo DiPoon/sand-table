@@ -400,6 +400,9 @@ pub(crate) struct Production {
     pub avoided: Vec<Avoided>,
     pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
+    /// 플레이어의 취소를 서버가 접수한 일. 다음 틱의 뷰에 없으면 그 까닭을 이것으로 안다. 그 뷰까지만 기억하므로 저장하지
+    /// 않는다: 다시 들어오면 서버가 아직 적용하지 않은 명령을 알려 준다.
+    pub cancelled: Vec<WorkId>,
     pub given_up: Vec<GivenUp>,
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
     pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
@@ -430,6 +433,7 @@ impl Production {
             avoided: Vec::new(),
             theirs: Vec::new(),
             held: Vec::new(),
+            cancelled: Vec::new(),
             given_up: Vec::new(),
             joining: Vec::new(),
             refused: Vec::new(),

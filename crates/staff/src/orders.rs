@@ -212,7 +212,8 @@ impl Desk {
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
-            | Order::Dropped(_) => return Ok(()),
+            | Order::Dropped(_)
+            | Order::Cancelled { .. } => return Ok(()),
             Order::Queue { army, .. }
             | Order::Replace { army, .. }
             | Order::Start { army }
@@ -418,7 +419,8 @@ impl Desk {
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
-            | Order::Dropped(_) => {}
+            | Order::Dropped(_)
+            | Order::Cancelled { .. } => {}
         }
         if let Some(j) = armies[i].parent.and_then(|f| find(armies, f)) {
             armies[j].redeploy = true;

@@ -174,6 +174,21 @@ impl Player {
     }
 }
 
+fn open(world: World, dir: Option<PathBuf>) -> Room {
+    Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world,
+        seed: 5,
+        dir,
+        hash_interval: 24,
+        snapshot_interval: 720,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+    .unwrap()
+}
+
 fn p(id: u32) -> ProvinceId {
     ProvinceId(id)
 }
@@ -261,18 +276,7 @@ fn play(dir: &Path) -> (Room, Player) {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let map = Map::of(&world);
-    let mut room = Room::open(RoomConfig {
-        policies: Vec::new(),
-        fill: false,
-        id: "m".into(),
-        world: world.clone(),
-        seed: 5,
-        dir: Some(dir.to_path_buf()),
-        hash_interval: 24,
-        snapshot_interval: 720,
-        speeds: vec![Duration::from_secs(3600)],
-    })
-    .unwrap();
+    let mut room = open(world.clone(), Some(dir.to_path_buf()));
     let mut players = ["azure", "crimson"]
         .into_iter()
         .zip(1..)
@@ -348,6 +352,70 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
     assert_eq!(replayed.final_hash, last);
 }
 
+/// 다 되기 한 틱 전의 사단을 취소하고, 그 틱이 지나기 전에(판을 멈춘 채로) 새로고침한다. 답을 들은 참모는 사라졌지만 서버가
+/// 아직 적용하지 않은 명령을 다시 알려 주므로, 다 만든 것으로 알고 또 만들지 않는다.
+#[test]
+fn a_cancel_the_server_has_not_applied_is_known_after_a_reload() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&data, "sample").unwrap();
+    let mut room = open(world.clone(), None);
+    let mut player = Player::join(&mut room, 1, "azure", &world);
+    room.handle(Event::Start { client: player.id });
+    room.settle();
+    player.catch_up();
+    let mut list = ProductionList::standard(&Map::of(&world));
+    list.lines
+        .iter_mut()
+        .for_each(|l| l.1 |= l.0 == Line::Raise);
+    player.order(&Order::SetProduction(list)).unwrap();
+    let cost = |w: &sim::Work| match w.job {
+        sim::Job::Raise {
+            unit_type,
+            progress,
+            ..
+        } => {
+            let unit = &world.unit_types[unit_type.index()];
+            unit.raise_cost - progress <= unit.raise_pace
+        }
+        _ => false,
+    };
+    let tick = |room: &mut Room, player: &mut Player| {
+        player.send(room);
+        room.tick().unwrap();
+        player.catch_up();
+    };
+    let last = (0..2000).find_map(|_| {
+        tick(&mut room, &mut player);
+        room.state().factions[0]
+            .works
+            .iter()
+            .find(|w| cost(w))
+            .map(|w| w.id)
+    });
+    let cancel = sim::Order::CancelWorks {
+        works: vec![last.unwrap()],
+    };
+    room.handle(Event::Command {
+        client: player.id,
+        seq: 9,
+        order: Some(cancel),
+    });
+    let saved = player.session.save();
+    player.rejoin(&mut room, 2, "azure", &world);
+    let welcome = player.next_message().unwrap();
+    player.receive(&welcome);
+    player.session.restore(&saved).unwrap();
+    player.catch_up();
+    let given_up = |player: &mut Player| {
+        let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+        let standings = plan.production.unwrap().standings;
+        standings.iter().map(|s| s.given_up).sum::<u32>()
+    };
+    assert_eq!(given_up(&mut player), 0);
+    tick(&mut room, &mut player);
+    assert_eq!(given_up(&mut player), 1);
+}
+
 /// 서버가 보낸 정적 데이터로 만든 지도는 세계에서 바로 만든 것과 같다.
 #[test]
 fn the_map_of_the_wire_is_the_map_of_the_world() {
@@ -366,18 +434,7 @@ fn messages_out_of_order_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
-    let mut room = Room::open(RoomConfig {
-        policies: Vec::new(),
-        fill: false,
-        id: "m".into(),
-        world: world.clone(),
-        seed: 5,
-        dir: Some(dir.path().to_path_buf()),
-        hash_interval: 24,
-        snapshot_interval: 720,
-        speeds: vec![Duration::from_secs(3600)],
-    })
-    .unwrap();
+    let mut room = open(world.clone(), Some(dir.path().to_path_buf()));
     let mut player = Player::join(&mut room, 1, "azure", &world);
     let welcome = player.next_message().unwrap();
     let snapshot = player.next_message().unwrap();

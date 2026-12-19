@@ -44,12 +44,13 @@ impl Production {
             faction,
             view,
             elapsed,
+            told: core::mem::take(&mut self.cancelled),
         };
         let (mut touched, mut given_up) = (Vec::new(), Vec::new());
         let held = &self.held;
         self.own.retain_mut(|own| {
             let Some(work) = find_work(view, own.id) else {
-                if own.withdrawn.is_none() && gone.cancelled(own.task, own.progress) {
+                if own.withdrawn.is_none() && gone.cancelled(own.id, own.task, own.progress) {
                     given_up.push(GivenUp::of(own.task, own.line));
                 }
                 return false;
@@ -76,7 +77,8 @@ impl Production {
         }
         let before = core::mem::take(&mut self.theirs);
         for their in &before {
-            let cancelled = || !their.withdrawn && gone.cancelled(their.task, their.progress);
+            let cancelled =
+                || !their.withdrawn && gone.cancelled(their.id, their.task, their.progress);
             if find_work(view, their.id).is_none() && cancelled() {
                 given_up.extend(match their.from {
                     Some(line) => Vec::from([GivenUp::of(their.task, line)]),
@@ -299,12 +301,20 @@ struct Gone<'a> {
     faction: FactionId,
     view: &'a View,
     elapsed: u64,
+    /// 서버가 취소를 접수했다고 들은 일.
+    told: Vec<WorkId>,
 }
 
 impl Gone<'_> {
     /// 플레이어가 취소한 것인가. 다 됐거나 땅을 잃은 것이면 아니다. `progress`는 마지막으로 본 창설의
     /// 진행량이다.
-    fn cancelled(&self, task: Task, progress: i64) -> bool {
+    ///
+    /// 서버가 접수했다고 들었으면 틀림없다. 듣지 못한 것(접속이 끊긴 동안이나 다른 브라우저에서 취소한 것)은 뷰에서
+    /// 알 수 있을 때만 취소로 본다.
+    fn cancelled(&self, id: WorkId, task: Task, progress: i64) -> bool {
+        if self.told.contains(&id) {
+            return true;
+        }
         let province = |p: ProvinceId| &self.view.provinces[p.index()];
         let ours = |p| province(p).controller == Some(self.faction);
         match task {
@@ -314,7 +324,8 @@ impl Gone<'_> {
                 ours(a) && ours(b) && now < level
             }
             Task::Raise { at, unit_type, .. } => {
-                // 그사이에 다 받을 수 있었으면 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든 간다.
+                // 그사이에 다 받을 수 있었으면 어느 쪽인지 알 수 없어 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든
+                // 간다.
                 let unit = self.map.unit_type(unit_type);
                 let ticks = i64::try_from(self.elapsed).unwrap_or(i64::MAX);
                 let most = unit.raise_pace.saturating_mul(ticks);

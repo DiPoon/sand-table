@@ -14,7 +14,7 @@ import {
   RejectReason,
   type ServerMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffCommandsSchema, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
+import { CancelledWorksSchema, DroppedCommandSchema, StaffCommandsSchema, type StaffOrder, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
 import {
   type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
@@ -210,18 +210,26 @@ export class Line implements LinePort {
   /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
   private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
 
-  /** Remembers what the player builds, so that the production list does not order it as well, and lower. */
+  /** The works the player cancels, by command, until the server has answered. */
+  private readonly cancels = new Map<number, number[]>();
+
+  /** Remembers what the player builds, so that the production list does not order it as well, and lower; and what the player cancels. */
   private heed(message: Uint8Array, seq: number) {
     const { msg } = fromBinary(ClientMessageSchema, message);
     const built = msg.case === "command" ? sites(msg.value.cmd) : [];
     if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
+    if (msg.case === "command" && msg.value.cmd.case === "cancelWorks") this.cancels.set(seq, msg.value.cmd.value.workIds);
+  }
+
+  /** Tells the staff what it cannot see in a view. Nobody waits for its word. */
+  private inform(order: StaffOrder["order"]) {
+    const key = this.planKey;
+    this.staff.ask({ order: toBinary(StaffOrderSchema, create(StaffOrderSchema, { order })) }, (answer) => void this.take(answer, key));
   }
 
   /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
   private drop(cmd: Command["cmd"]) {
-    const key = this.planKey;
-    const order = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order: { case: "droppedCommand", value: { command: { cmd } } } }));
-    this.staff.ask({ order }, (answer) => void this.take(answer, key));
+    this.inform({ case: "droppedCommand", value: create(DroppedCommandSchema, { command: { cmd } }) });
   }
 
   /** Sends one command with the line's next number. Returns the number, or 0 if not sent. */
@@ -376,6 +384,7 @@ export class Line implements LinePort {
       this.quiet.clear();
       this.works.clear();
       this.byHand.clear();
+      this.cancels.clear(); // what the server still has to apply comes with the welcome, and the staff reads that
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
     if (msg.case === "snapshot" || msg.case === "delta") {
@@ -431,6 +440,10 @@ export class Line implements LinePort {
     const built = this.byHand.get(r.clientSeq);
     if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
     else this.byHand.delete(r.clientSeq);
+    // Gone with the next view, as a work is that was done. The staff has to hear of it before that view.
+    const workIds = this.cancels.get(r.clientSeq);
+    this.cancels.delete(r.clientSeq);
+    if (workIds && r.status === CommandStatus.ACCEPTED) this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds }) });
     if (!this.quiet.has(r.clientSeq)) return this.show(bytes, at);
     if (r.status === CommandStatus.ACCEPTED) return void this.quiet.set(r.clientSeq, Number(r.applyTick));
     this.quiet.delete(r.clientSeq);

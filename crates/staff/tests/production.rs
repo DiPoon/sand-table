@@ -1,7 +1,7 @@
 //! 자동 생산 목록(economy.md §12). 이슈 #54의 장면을 하나씩 확인한다.
 //!
 //! 참모 하나가 진짜 엔진에 명령을 내고 그 뷰를 본다. 플레이어가 서버로 바로 보내는 명령(짓기, 취소,
-//! 멈춤)은 참모를 거치지 않으므로 여기서도 엔진에 바로 준다.
+//! 멈춤)은 참모를 거치지 않으므로 여기서도 엔진에 바로 준다. 접수된 취소만은 참모도 듣는다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -23,6 +23,13 @@ fn us() -> FactionId {
 
 fn p(index: usize) -> ProvinceId {
     ProvinceId::from_index(index)
+}
+
+fn cancelled(order: &Basic) -> Option<Vec<WorkId>> {
+    match order {
+        Basic::CancelWorks { works } => Some(works.clone()),
+        _ => None,
+    }
 }
 
 struct Match {
@@ -68,6 +75,7 @@ impl Match {
         let given = self.staff.commands();
         let works = given.iter().filter(|o| o.plans_works()).cloned();
         self.log.extend(works.map(|o| (self.state.tick, o)));
+        let cancelled: Vec<_> = by_hand.iter().filter_map(cancelled).collect();
         let orders = by_hand.into_iter().chain(given);
         let commands: Vec<_> = orders
             .map(|order| Command {
@@ -77,6 +85,10 @@ impl Match {
             .collect();
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "{commands:?}");
+        // 서버가 접수한 취소는 접속의 줄이 참모에게 알린다(`client/src/line.ts`).
+        for works in cancelled {
+            self.order(Order::Cancelled { works });
+        }
         self.look();
     }
 
@@ -2072,6 +2084,44 @@ fn only_the_line_that_ordered_a_division_gives_the_corps_up() {
     game.run(2);
     assert_eq!(game.staff.given_up(Line::Raise), 1);
     assert_eq!(game.staff.given_up(Line::Front), 0);
+}
+
+/// 사단이 하나인 군단을 둘까지 채운다. 사단 창설의 줄이 하나를 만든다.
+fn one_to_raise() -> Match {
+    let (world, _) = rich(1);
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    game.give(&list);
+    game.until("it is begun", 5, |g| g.works().len() == 1);
+    game
+}
+
+/// 언제 취소하든, 다 되기 한 틱 전이라도, 목록이 다시 만들지 않는다. 취소하지 않으면 하나를 만들고 그친다.
+#[test]
+fn a_division_cancelled_at_any_tick_is_not_raised_again() {
+    let mut game = one_to_raise();
+    let begun = game.state.tick;
+    game.until("it is done", 400, |g| g.works().is_empty());
+    let done = game.state.tick;
+    game.run(40);
+    assert_eq!((raised_at(&game).len(), game.troops(ArmyId(1))), (1, 2));
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+    assert_eq!(game.progress(Line::Raise), Progress::Met);
+
+    let last = done - 1;
+    for at in [begun + 1, (begun + last) / 2, last - 1, last] {
+        let mut game = one_to_raise();
+        game.run(at - game.state.tick);
+        let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+        assert_eq!(works.len(), 1, "{at}");
+        game.step(vec![Basic::CancelWorks { works }]);
+        game.run(40);
+        let left = (raised_at(&game).len(), game.troops(ArmyId(1)));
+        assert_eq!(left, (1, 1), "cancelled at {at}, done at {done}");
+        assert_eq!(game.staff.given_up(Line::Raise), 1, "{at}");
+        assert_eq!(game.progress(Line::Raise), Progress::GivenUp);
+    }
 }
 
 /// 닿지 않았다고 들은 것은 잊는다. 플레이어가 똑같이 시킨 것은 플레이어의 것이다.

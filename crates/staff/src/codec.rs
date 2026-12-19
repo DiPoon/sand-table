@@ -703,6 +703,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         relieving,
         unrelieved,
         steps,
+        cancelled: _, // 다음 뷰까지만 뜻이 있다
         released,
         full,
         standings,
@@ -983,6 +984,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             })
         })?,
         steps: read_count(d)?,
+        cancelled: Vec::new(),
         released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
         full: read_all(d, 16, |d| {
             Ok(FullRail {

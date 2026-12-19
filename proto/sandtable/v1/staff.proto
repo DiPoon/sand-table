@@ -29,6 +29,7 @@ message StaffOrder {
     SetProduction set_production = 15;
     TakeWorks take_works = 16;
     DroppedCommand dropped_command = 17; // from the line, not from the player
+    CancelledWorks cancelled_works = 20; // from the line as well
   }
 }
 
@@ -67,6 +68,11 @@ message SetProduction {
 // A build or a raise of the staff that was not sent, or that the server refused.
 message DroppedCommand {
   Command command = 1;
+}
+
+// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+message CancelledWorks {
+  repeated uint32 work_ids = 1;
 }
 
 // Works of the list become the player's own, as if ordered one by one.
