@@ -1165,3 +1165,49 @@ fn a_nation_pushed_back_cell_by_cell_does_not_start_and_stop() {
     }
     assert_eq!(launched, 0);
 }
+
+/// 껐다 켜거나 스레드가 다시 서서 새로 앉은 상대는, 앞의 참모가 재고를 채우느라 멈춰 둔 일을 잇는다. 서버는
+/// 누가 왜 멈췄는지 모르므로, 그대로 두면 새 참모에게는 플레이어가 멈춘 일로 보여 끝까지 멈춰 있다.
+#[test]
+fn works_paused_before_a_restart_go_on_after_it() {
+    let mut world = strips([6, 6, 6]);
+    world
+        .rules
+        .economy
+        .factory_build
+        .cost
+        .fill(400 * sim::PRODUCT);
+    let mut game = Match::new(world, &[None, DEFEND, None]);
+    let paused = |game: &Match| -> Vec<_> {
+        let works = game.state.factions[1].works.iter();
+        works.filter(|w| w.paused).map(|w| w.id).collect()
+    };
+    game.run(12);
+    assert!(!game.state.factions[1].works.is_empty(), "짓고 있다");
+    // 허브가 비면 참모가 하던 일을 멈추고 재고부터 채운다.
+    let drain = |game: &mut Match| {
+        for p in &mut game.state.provinces {
+            p.stock = 0;
+        }
+    };
+    for _ in 0..3 * tuning::JUDGE_EVERY {
+        drain(&mut game);
+        game.tick();
+    }
+    let held = paused(&game);
+    assert!(!held.is_empty(), "재고를 채우느라 멈췄다");
+    // 자리를 지키는 상대는 제 참모가 멈춰 둔 것을 풀지 않는다.
+    for _ in 0..2 * tuning::JUDGE_EVERY {
+        drain(&mut game);
+        game.tick();
+        assert_eq!(paused(&game), held);
+    }
+
+    game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Defend));
+    game.run(3);
+    let still: Vec<_> = paused(&game)
+        .into_iter()
+        .filter(|id| held.contains(id))
+        .collect();
+    assert_eq!(still, [], "새로 앉은 뒤에도 멈춰 있다");
+}

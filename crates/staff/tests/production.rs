@@ -2222,6 +2222,42 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
     assert_eq!(straight, again);
 }
 
+/// 재고를 채우느라 멈춰 둔 것도 기억에 들어 있다: 새로고침한 참모가 재고가 찬 다음에 잇는다. 기억이 없는
+/// 참모(다른 브라우저)는 플레이어가 멈춘 것과 가릴 수 없으므로 손대지 않는다. 그때는 플레이어가 화면에서
+/// 다시 하게 한다.
+#[test]
+fn a_work_held_for_the_stock_goes_on_only_with_the_memory() {
+    let (mut world, _) = rich(1);
+    world.initial_stock = 400;
+    let built = |memory: bool| {
+        let mut game = Match::new(world.clone());
+        // 직접 시킨 일의 줄을 재고보다 아래로 옮겨, 일 하나가 재고를 기다리게 한다.
+        let mut list = game.list(&[Line::Stock]);
+        let manual = list.lines.remove(2);
+        list.lines.push(manual);
+        game.step(vec![Basic::Build {
+            facility: Build::Factory,
+            provinces: vec![p(10)],
+            level: 1,
+        }]);
+        game.give(&list);
+        game.run(3);
+        assert!(game.works()[0].paused);
+        let map = Map::of(game.world());
+        game.staff = match memory {
+            true => Staff::load(map, us(), &game.staff.save()).unwrap(),
+            false => Staff::new(map, us()),
+        };
+        game.look();
+        game.give(&list);
+        game.run(1500);
+        assert!(game.stock() > 0);
+        game.state.provinces[10].factory == 1
+    };
+    assert!(built(true));
+    assert!(!built(false));
+}
+
 /// 철도의 두 줄이 기억하는 것(무엇을 풀고 이으려던 변인지, 취소한 길)도 새로고침을 견딘다.
 #[test]
 fn a_reloaded_staff_remembers_what_its_railways_were_for() {
