@@ -155,8 +155,8 @@ const stoppedHubs = (page: Page) =>
     return keys;
   });
 
-const FULL: [number, number, number] = [0xe2, 0x57, 0x1e];
 const CUT: [number, number, number] = [0xa3, 0x26, 0x2b];
+const CARRIES: [number, number, number] = [0x2b, 0x6b, 0x4c];
 
 const stockOf = (page: Page, key: string) =>
   page.evaluate((key) => {
@@ -253,9 +253,10 @@ test.describe("stocks and railways", () => {
       expect(texts.filter((text) => /\/ 2,000$/.test(text))).toHaveLength(1); // b07, and nothing of the other side's
       expect(texts).toContain("10"); // the level of the factories
       await shot(a, "1-stocks");
-      // The front is being filled, and the railway carries all it can. (While c01 is open, the way of what leaves it lies on top.)
+      // The front is being filled, and the railway carries all it can now, though not for a day:
+      // the number is orange, and the line is green. (While c01 is open, the way of what leaves it lies on top.)
       await openProvince(a, "c02");
-      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(12); // an arrow and the amount lie over the rest
+      expect(await railShows(a, "c02", "c03", CARRIES)).toBeGreaterThan(12); // an arrow and the amount lie over the rest
       await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
       await shot(a, "1-full-railway");
       // The other side sees that the hub is there, and nothing of what it holds.
