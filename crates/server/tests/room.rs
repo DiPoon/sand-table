@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, Info, Room, RoomConfig};
+use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
@@ -126,6 +126,91 @@ fn a_dropped_client_leaves_no_stale_status() {
     let reason = a.drop_reason.try_recv().unwrap();
     assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
     assert!(b.drop_reason.try_recv().is_err());
+}
+
+/// 사단 하나를 멈추라는 명령을 잇달아. 받는 쪽은 그동안 읽지 않는다.
+fn halt_many(room: &mut Room, client: &Client, times: usize) {
+    for seq in 0..times {
+        room.handle(Event::Command {
+            client: client.id,
+            seq: u32::try_from(seq).unwrap(),
+            order: Some(Order::Halt {
+                division: DivisionId(1),
+            }),
+        });
+        room.settle();
+    }
+}
+
+fn results(messages: &[Outgoing]) -> usize {
+    let result = |m: &&Outgoing| matches!(m, Outgoing::CommandResult { .. });
+    messages.iter().filter(result).count()
+}
+
+/// 큰 군에 작전을 걸면 한순간에 명령이 수천 개 가고 답도 그만큼 온다. 늘 읽고 있는 참가자를 그것으로 끊지 않는다.
+/// 끊으면 혼자 하는 판이 그때마다 멈춘다.
+#[test]
+fn a_burst_of_answers_is_no_sign_of_a_slow_client() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    for _ in 0..3 {
+        a.drain();
+        halt_many(&mut room, &a, 5000);
+        room.tick().unwrap();
+        room.settle();
+        let (messages, closed) = a.drain();
+        assert_eq!((results(&messages), closed), (5000, false));
+    }
+}
+
+/// 뷰를 읽지 않는 참가자는 끊는다. 그 옆에서 읽고 있는 참가자는 그대로다.
+#[test]
+fn a_client_that_leaves_its_views_unread_is_dropped() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    a.drain();
+    let mut ticks = 0;
+    while b.drop_reason.try_recv().is_err() {
+        ticks += 1;
+        assert!(ticks < 300, "the slow client was not dropped");
+        // 답이 섞여 있어도 나간 뷰를 나간 것으로 센다.
+        halt_many(&mut room, &a, 3);
+        room.tick().unwrap();
+        room.settle();
+        assert!(!a.drain().1);
+    }
+    assert!(ticks > 200, "{ticks}");
+    for _ in 0..300 {
+        room.tick().unwrap();
+        room.settle();
+        assert!(!a.drain().1);
+    }
+}
+
+/// 명령을 쏟아붓기만 하고 답을 읽지 않으면 그 참가자만 끊는다.
+#[test]
+fn a_client_that_never_reads_its_answers_is_dropped_alone() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    a.drain();
+    halt_many(&mut room, &b, OUTBOX_CAPACITY + 1);
+    let reason = b.drop_reason.try_recv().unwrap();
+    assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
+    let tick = room.state().tick;
+    room.tick().unwrap();
+    room.settle();
+    let (messages, closed) = a.drain();
+    assert!(!closed && a.drop_reason.try_recv().is_err());
+    assert_eq!(last_status(&messages).players.len(), 1);
+    assert_eq!(room.state().tick, tick + 1);
 }
 
 /// 메시지가 닿는 순간에 깨어나, 그때 방이 올려 둔 국면을 적는다.
