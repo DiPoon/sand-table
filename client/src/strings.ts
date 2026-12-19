@@ -465,7 +465,7 @@ export const S = {
     notHere: "아군이 통제하는 칸에만 지을 수 있습니다",
     noHigher: "이미 가장 높은 레벨입니다",
     /** Beyond the works a side may have: so many of the last ones are not ordered. */
-    noRoom: (n: number) => `한꺼번에 벌일 수 있는 일은 200개라 뒤의 ${n}곳은 시키지 않음`,
+    noRoom: (n: number) => `벌여 둘 수 있는 일이 가득 차 뒤의 ${n}곳은 시키지 않음`,
     railFrom: (name: string) => `${name}에서 시작 · 끝 칸을 클릭하세요 · Esc로 다시 고르기`,
     railway: (edges: number, level: number, cost: string) => `철도 ${edges}구간을 레벨 ${level}로 · ${cost}`,
     noRoute: "아군 땅으로 이어지지 않습니다",

@@ -871,6 +871,63 @@ fn no_more_factories_are_built_while_some_stand_still() {
     assert_ne!(game.progress(Line::Factories), Progress::Idle);
 }
 
+/// 길이 좁아 조금씩만 와도, 벌여 둔 사단을 두고 새것을 자꾸 벌이지 않는다. 흩뿌리면 모두 늦게 나온다.
+#[test]
+fn raising_is_not_scattered_because_the_ways_are_narrow() {
+    let mut world = grid(16, 8, 1, 0);
+    world
+        .factions
+        .push(sim::testkit::faction("f2".into(), "B".into()));
+    sim::testkit::add_island(&mut world, 1);
+    add_division(&mut world, 1, 128, None);
+    for (index, province) in world.provinces.iter_mut().take(128).enumerate() {
+        let (x, y) = (index % 16, index / 16);
+        let site = x % 4 == 1 && y % 4 == 1;
+        (province.hub, province.factory) = match site {
+            true => (2, 4),
+            false => (0, 0),
+        };
+    }
+    world.rules.economy.factory_output = vec![16 * PRODUCT; 10];
+    world.rules.economy.road_capacity = 20 * PRODUCT;
+    world.initial_stock = 0;
+    for name in ["A", "B", "C"] {
+        add_army(&mut world, 0, name);
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Raise]);
+    let mut most = 0;
+    for _ in 0..900 {
+        game.run(1);
+        most = most.max(game.auto(Line::Raise).len());
+    }
+    assert!(most <= 4, "{most}");
+}
+
+/// 많이 만드는 나라는 창고가 차 가면 그만큼 많은 사단을 함께 만든다. 재고 채우기의 아래에서도 그렇다.
+#[test]
+fn a_land_that_makes_much_raises_many_at_once() {
+    let hubs: Vec<usize> = (0..12).collect();
+    let mut world = strip(12, &hubs, &[]);
+    for province in &mut world.provinces[..12] {
+        province.factory = 10;
+    }
+    world.rules.economy.factory_output = vec![200 * PRODUCT; 10];
+    add_army(&mut world, 0, "A");
+    let mut game = Match::new(world);
+    for province in &mut game.state.provinces[..12] {
+        province.stock = 9000 * PRODUCT;
+    }
+    game.look();
+    game.turn_on(&[Line::Stock, Line::Raise]);
+    let mut most = 0;
+    for _ in 0..100 {
+        game.run(1);
+        most = most.max(game.auto(Line::Raise).len());
+    }
+    assert!(most > 20, "{most}");
+}
+
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.
 #[test]
 fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {

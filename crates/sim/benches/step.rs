@@ -164,11 +164,11 @@ fn mass_works(c: &mut Criterion) {
     });
 }
 
-/// 200칸을 적은 짓기를 한도까지. 목표 레벨은 번갈아 둘이다.
+/// 칸을 한도까지 적은 짓기를 한도까지. 목표 레벨은 번갈아 둘이다.
 fn build_all(facility: Build, least: u8, ours: &impl Fn(usize) -> ProvinceId) -> Vec<Order> {
     let one = |n: u8| Order::Build {
         facility,
-        provinces: (0..200).map(ours).collect(),
+        provinces: (0..sim::MAX_WORKS).map(ours).collect(),
         level: least + 1 + n % 2,
     };
     (0..=255).map(one).collect()
@@ -194,7 +194,7 @@ fn floods(c: &mut Criterion) {
         attack_bonus: 0,
         defense_bonus: 0,
     });
-    let (most, works) = (world.rules.economy.max_sends, 200_u32);
+    let (most, works) = (world.rules.economy.max_sends, sim::MAX_WORKS);
     let all = u32::try_from(most).expect("작은 수");
     let us = FactionId::from_index(0);
     // 왼쪽 절반이 우리 땅이다.
@@ -221,13 +221,14 @@ fn floods(c: &mut Criterion) {
     };
     let build = Order::Build {
         facility: Build::Factory,
-        provinces: (0..200).map(ours).collect(),
+        provinces: (0..works).map(ours).collect(),
         level: 5,
     };
     begin(&mut engine, &mut busy, vec![build]);
     begin(&mut engine, &mut busy, (0..all).map(send).collect());
     assert_eq!(busy.sends[0].list.len(), most);
-    assert_eq!(busy.factions[0].works.len(), 200);
+    assert_eq!(busy.factions[0].works.len(), works);
+    let works = u32::try_from(works).expect("작은 수");
 
     // 진짜 번호 하나에, 없는 번호를 한도까지.
     let among = |real: u32, all: u32| -> Vec<u32> {
@@ -240,7 +241,7 @@ fn floods(c: &mut Criterion) {
         sends: sends(among(n, all)),
     };
     let pause = |n: u32| Order::PauseWorks {
-        works: jobs(among(n % works + 1, 200)),
+        works: jobs(among(n % works + 1, works)),
         paused: n.is_multiple_of(2),
     };
     let floods: Vec<(&str, Vec<Order>)> = vec![
@@ -297,7 +298,7 @@ fn floods(c: &mut Criterion) {
             "cancel-works",
             (0..MOST)
                 .map(|n| Order::CancelWorks {
-                    works: jobs(among(n + 1, 200)),
+                    works: jobs(among(n + 1, works)),
                 })
                 .collect(),
         ),
@@ -321,14 +322,14 @@ fn floods(c: &mut Criterion) {
         ),
         // 이미 허브가 있는 칸들에 지을 곳 하나를 섞는다.
         ("build-hubs", build_all(Build::Hub, 1, &ours)),
-        // 벌인 일 200개의 목표를 번갈아 바꾼다.
+        // 한도까지 벌인 일의 목표를 번갈아 바꾼다.
         ("build-goals", build_all(Build::Factory, 0, &ours)),
         (
             "build-refused",
             (0..2 * MOST)
                 .map(|_| Order::Build {
                     facility: Build::Hub,
-                    provinces: (0..200).map(ours).collect(),
+                    provinces: (0..sim::MAX_WORKS).map(ours).collect(),
                     level: 1, // 이미 그 레벨이다
                 })
                 .collect(),
@@ -347,7 +348,7 @@ fn floods(c: &mut Criterion) {
             "build-rail",
             (0..MOST)
                 .map(|n| Order::BuildRail {
-                    route: way(usize::try_from(n).expect("작은 수"), 201),
+                    route: way(usize::try_from(n).expect("작은 수"), sim::MAX_WORKS + 1),
                     level: 1 + u8::from(n.is_multiple_of(2)),
                 })
                 .collect(),
@@ -369,9 +370,11 @@ fn floods(c: &mut Criterion) {
                 .map(|n| match n.is_multiple_of(2) {
                     true => Order::Demolish {
                         facility: Build::Hub,
-                        provinces: (0..200).map(ours).collect(),
+                        provinces: (0..sim::MAX_WORKS).map(ours).collect(),
                     },
-                    false => Order::DemolishRail { route: way(0, 201) },
+                    false => Order::DemolishRail {
+                        route: way(0, sim::MAX_WORKS + 1),
+                    },
                 })
                 .collect(),
         ),

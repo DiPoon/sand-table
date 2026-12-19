@@ -83,7 +83,7 @@ pub use rng::SplitMix64;
 pub use sends::{Send, Sends};
 pub use state::{Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, State};
 pub use verdict::{Defeat, DefeatCause, Outcome};
-pub use works::{Job, Structure, Work};
+pub use works::{Job, MAX_WORKS, Structure, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
     ModeThreshold, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,

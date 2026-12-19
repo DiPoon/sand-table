@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, side};
 use sim::testkit::{add_army, add_division, add_rail, grid, idle_factories, order_to};
 use sim::{
-    ArmyId, Build, Command, DefeatCause, Job, Order, PRODUCT, ProvinceId, RejectReason, SplitMix64,
-    State, Structure, UnitTypeId, WorkId, World,
+    ArmyId, Build, Command, DefeatCause, Job, MAX_WORKS, Order, PRODUCT, ProvinceId, RejectReason,
+    SplitMix64, State, Structure, UnitTypeId, WorkId, World,
 };
 
 /// 칸 0의 허브에 재고가 가득한 한 줄. 다른 칸에는 저마다 500씩 있다.
@@ -367,15 +367,24 @@ fn construction_orders_are_checked() {
         (demolish_rail(&[0, 1]), RejectReason::InvalidSite),
         (demolish_rail(&[2, 3]), RejectReason::InvalidSite),
         (demolish_rail(&[0, 2]), RejectReason::InvalidRoute),
-        (demolish(Build::Hub, &[0; 201]), RejectReason::Malformed),
+        (
+            demolish(Build::Hub, &[0; MAX_WORKS + 1]),
+            RejectReason::Malformed,
+        ),
         (pause(1, true), RejectReason::UnknownWork),
         (cancel(1), RejectReason::UnknownWork),
         // 같은 칸을 한없이 되풀이해 적은 것. 서버가 헛일을 하지 않는다.
-        (build(Build::Hub, &[0; 201], 5), RejectReason::Malformed),
-        (rail(&[0, 1].repeat(101), 1), RejectReason::Malformed),
+        (
+            build(Build::Hub, &[0; MAX_WORKS + 1], 5),
+            RejectReason::Malformed,
+        ),
+        (
+            rail(&[0, 1].repeat(MAX_WORKS / 2 + 1), 1),
+            RejectReason::Malformed,
+        ),
         (
             Order::CancelWorks {
-                works: vec![WorkId(1); 201],
+                works: vec![WorkId(1); MAX_WORKS + 1],
             },
             RejectReason::Malformed,
         ),
@@ -399,8 +408,8 @@ fn construction_orders_are_checked() {
         assert_eq!(given, [reason], "{order:?}");
     }
     assert!(jobs(&g).is_empty() && g.state.rails.is_empty());
-    // 벌여 둘 수 있는 일은 200까지다.
-    for _ in 0..10 {
+    // 벌여 둘 수 있는 일에는 한도가 있다.
+    for _ in 0..MAX_WORKS / 20 {
         g.order(vec![raise(0, None, 20)]);
     }
     assert_eq!(give(&mut g, 0, &[factory(0, 1)]), [RejectReason::WorksFull]);
@@ -765,8 +774,10 @@ fn orders_are_checked_after_those_still_pending() {
     let theirs = command(1, cancel(1));
     assert_eq!(check(&[theirs, first.clone()], &pause), Ok(()));
 
-    let full: Vec<_> = (0..10).map(|_| command(0, raise(0, None, 20))).collect();
-    assert_eq!(check(&full[..9], &first), Ok(()));
+    let full: Vec<_> = (0..MAX_WORKS / 20)
+        .map(|_| command(0, raise(0, None, 20)))
+        .collect();
+    assert_eq!(check(&full[1..], &first), Ok(()));
     assert_eq!(check(&full, &first), Err(RejectReason::WorksFull));
 }
 
@@ -854,9 +865,11 @@ fn random_economies_hold_together() {
 /// 한 틱에 적을 수 있는 곳의 합에 한도가 있다. 거부된 명령의 것도 세고, 틱이 지나면 다시 센다.
 #[test]
 fn the_sites_of_a_tick_are_limited_refused_or_not() {
-    let mut g = Game::new(grid(60, 10, 2, 1));
-    let ours = (0..600).filter(|p| p % 60 < 30).map(ProvinceId::from_index);
-    let sites: Vec<_> = ours.clone().take(200).collect();
+    let mut g = Game::new(grid(100, 10, 2, 1));
+    let ours = (0..1000)
+        .filter(|p| p % 100 < 50)
+        .map(ProvinceId::from_index);
+    let sites: Vec<_> = ours.clone().take(MAX_WORKS).collect();
     let build = |facility, level| Command {
         faction: side(0),
         order: Order::Build {
@@ -868,10 +881,8 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
     let mut planned = sim::Planned::default();
     let mut plan = |order: &Command| g.engine.plan(&g.state, order, &mut planned);
     assert_eq!(plan(&build(Build::Factory, 1)), Ok(()));
-    // 200개를 벌였으므로 다른 것은 더 시작하지 못한다. 그래도 적은 만큼은 센다.
-    for _ in 0..4 {
-        assert_eq!(plan(&build(Build::Hub, 3)), Err(RejectReason::WorksFull));
-    }
+    // 한도까지 벌였으므로 다른 것은 더 시작하지 못한다. 그래도 적은 만큼은 센다.
+    assert_eq!(plan(&build(Build::Hub, 3)), Err(RejectReason::WorksFull));
     assert_eq!(
         plan(&build(Build::Factory, 2)),
         Err(RejectReason::QueueFull)
@@ -883,7 +894,7 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
     assert_eq!(next, Ok(()));
     // 하나에 적는 수와 레벨 0도 막는다.
     let mut many = sites.clone();
-    many.extend(ours.skip(200).take(1));
+    many.extend(ours.skip(MAX_WORKS).take(1));
     for (provinces, level) in [(many, 1), (sites.clone(), 0)] {
         let facility = Build::Factory;
         let order = Order::Build {

@@ -51,8 +51,9 @@ pub const MOST_WORKS: usize = 12;
 /// 이만큼(틱) 내리 하나도 받지 못한 일은 줄의 자리를 비켜 준다. 생산품이 닿지 않는 것이라, 자리를 쥐고 있으면
 /// 닿는 곳에도 시키지 못한다.
 pub const STARVED_FOR: u64 = 24;
-/// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도(200)까지 남은 것은 플레이어의 몫이다.
-const MOST_IN_ALL: usize = 150;
+/// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도([`sim::MAX_WORKS`])까지 남은 것은 플레이어의
+/// 몫이다.
+const MOST_IN_ALL: usize = 250;
 
 /// 목록의 줄. 줄마다 남는 생산품으로 하는 일이 하나씩 있다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

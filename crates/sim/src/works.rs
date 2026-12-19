@@ -7,6 +7,7 @@
 //! **시설의 진행량은 일이 아니라 칸과 변에 남는다.** 그래서 취소하거나 빼앗겨도 사라지지 않고,
 //! 다시 짓거나 새 주인이 이어 짓는다. 창설과 철거의 진행량은 일에 딸려 있어 함께 사라진다.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
@@ -15,9 +16,9 @@ use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
-/// 한 진영이 함께 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 한 틱에 훑는 일의 수를 묶어 두는
-/// 한도다.
-pub const MAX_WORKS: usize = 200;
+/// 한 진영이 벌여 둘 수 있는 일의 수. 놀이의 규칙이 아니라, 상태와 뷰가 한없이 커지지 않게 하는 울타리다. 사람이 넓게
+/// 칠해도 닿지 않을 만큼 넉넉하게 둔다. 일마다 틱에 드는 것은 칸 하나를 보는 것뿐이다.
+pub const MAX_WORKS: usize = 400;
 
 /// 짓거나 철거하는 명령 하나에 적는 칸(철도는 변)의 최대 수. 이보다 많이 벌일 수는 없으므로 더 적을 까닭이 없다.
 pub const MAX_SITES: usize = MAX_WORKS;
@@ -89,7 +90,7 @@ pub enum Job {
 }
 
 /// 칸이나 변에 놓인 시설 하나.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Structure {
     /// 칸의 생산 시설.
     Factory(ProvinceId),
@@ -500,33 +501,66 @@ fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
     Ok(())
 }
 
+/// 시설마다 벌여 둔 일. 칸을 많이 적은 명령이 칸마다 일을 모두 훑지 않게 한 번 만들어 둔다.
+struct Sites(BTreeMap<Structure, WorkId>);
+
+impl Sites {
+    fn of(faction: &FactionState) -> Self {
+        let works = faction.works.iter();
+        let sites = works.filter_map(|w| Some((w.job.structure()?, w.id)));
+        Self(sites.collect())
+    }
+
+    /// 이 시설의 일의 칸 번호. 일은 번호 순이다.
+    fn find(&self, faction: &FactionState, what: Structure) -> Option<usize> {
+        let id = self.0.get(&what)?;
+        faction.works.binary_search_by_key(id, |w| w.id).ok()
+    }
+
+    fn start(
+        &mut self,
+        faction: &mut FactionState,
+        what: Structure,
+        job: Job,
+    ) -> Result<(), Reject> {
+        start(faction, job)?;
+        self.0.insert(what, WorkId(faction.last_work));
+        Ok(())
+    }
+
+    fn remove(&mut self, faction: &mut FactionState, what: Structure, at: usize) {
+        faction.works.remove(at);
+        self.0.remove(&what);
+    }
+}
+
 /// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾸고, 철거하고 있으면 그만둔다(지금이 목표
 /// 레벨이면 그것으로 끝이다). 할 것이 없으면 거짓이다.
 fn raise_goal(
     state: &State,
     faction: &mut FactionState,
+    sites: &mut Sites,
     job: Job,
     goal: u8,
 ) -> Result<bool, Reject> {
     let what = job.structure().expect("시설이다");
-    let known = faction
-        .works
-        .iter()
-        .position(|w| w.job.structure() == Some(what));
+    let known = sites.find(faction, what);
     let level = facility(&state.provinces, &state.rails, what).0;
     if level >= goal {
         let razing = |&at: &usize| matches!(faction.works[at].job, Job::Demolish { .. });
         let razing = known.filter(razing).filter(|_| level == goal);
-        razing.map(|at| faction.works.remove(at));
+        if let Some(at) = razing {
+            sites.remove(faction, what, at);
+        }
         return Ok(razing.is_some());
     }
     match known.map(|at| (at, faction.works[at].job.goal())) {
         Some((_, Some(level))) => *level = goal,
         Some((at, None)) => {
-            faction.works.remove(at);
-            start(faction, job)?;
+            sites.remove(faction, what, at);
+            sites.start(faction, what, job)?;
         }
-        None => start(faction, job)?,
+        None => sites.start(faction, what, job)?,
     }
     Ok(true)
 }
@@ -562,12 +596,13 @@ fn build(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
+    let mut known = Sites::of(next);
     for &at in sites {
         let job = match facility {
             Build::Factory => Job::Factory { at, level },
             Build::Hub => Job::Hub { at, level },
         };
-        any |= raise_goal(state, next, job, level)?;
+        any |= raise_goal(state, next, &mut known, job, level)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
 }
@@ -600,9 +635,10 @@ fn build_rail(
         return Err(Reject::MaxLevel);
     }
     let mut any = false;
+    let mut known = Sites::of(next);
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-        any |= raise_goal(state, next, Job::Rail { a, b, level }, level)?;
+        any |= raise_goal(state, next, &mut known, Job::Rail { a, b, level }, level)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
 }
@@ -622,10 +658,11 @@ fn demolish(
         Build::Hub => Structure::Hub,
     };
     let mut any = false;
+    let mut known = Sites::of(next);
     for &at in provinces {
         let ours = state.provinces.get(at.index());
         if ours.is_some_and(|p| p.controller == Some(faction)) {
-            any |= raze(state, next, structure(at))?;
+            any |= raze(state, next, &mut known, structure(at))?;
         }
     }
     any.then_some(()).ok_or(Reject::InvalidSite)
@@ -655,27 +692,29 @@ fn demolish_rail(
         return Err(Reject::InvalidRoute);
     }
     let mut any = false;
+    let mut known = Sites::of(next);
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-        any |= raze(state, next, Structure::Rail(a, b))?;
+        any |= raze(state, next, &mut known, Structure::Rail(a, b))?;
     }
     any.then_some(()).ok_or(Reject::InvalidSite)
 }
 
 /// 시설 하나를 철거하게 한다. 짓고 있으면 그만둔다. 시설이 없으면 거짓이다.
-fn raze(state: &State, faction: &mut FactionState, what: Structure) -> Result<bool, Reject> {
+fn raze(
+    state: &State,
+    faction: &mut FactionState,
+    sites: &mut Sites,
+    what: Structure,
+) -> Result<bool, Reject> {
     if facility(&state.provinces, &state.rails, what).0 == 0 {
         return Ok(false);
     }
-    let known = faction
-        .works
-        .iter()
-        .position(|w| w.job.structure() == Some(what));
-    match known {
+    match sites.find(faction, what) {
         Some(at) if matches!(faction.works[at].job, Job::Demolish { .. }) => return Ok(true),
-        Some(at) => drop(faction.works.remove(at)),
+        Some(at) => sites.remove(faction, what, at),
         None => {}
     }
-    start(faction, Job::Demolish { what, ticks: 0 })?;
+    sites.start(faction, what, Job::Demolish { what, ticks: 0 })?;
     Ok(true)
 }

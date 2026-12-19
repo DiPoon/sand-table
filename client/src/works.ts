@@ -516,9 +516,9 @@ export class Works {
 }
 
 /** The provinces, or edges, the server takes in one command. */
-export const MAX_SITES = 200;
+export const MAX_SITES = 400;
 /** The works a side may have under way, those of its production list included. */
-export const MAX_WORKS = 200;
+export const MAX_WORKS = 400;
 
 function inParts<T>(list: T[], most: number): T[][] {
   return Array.from({ length: Math.ceil(list.length / most) }, (_, i) => list.slice(i * most, (i + 1) * most));
