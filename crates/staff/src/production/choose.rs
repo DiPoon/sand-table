@@ -286,7 +286,7 @@ impl Production {
             return false;
         }
         let books = Books::of(map, view);
-        let low = |p: Pool| books.stock[p] < books.storage[p] * self.list.stock / 1000;
+        let low = |p: Pool| books.stock[p] < part(books.storage[p], self.list.stock);
         running.any(|w| match self.line_of(w.id) {
             // 여러 무리에서 받을 수 있다. 목표를 넘은 것이 하나라도 있으면 간다([`Judgement::giver`]).
             line if lays_rails(line) => {
@@ -575,7 +575,7 @@ impl Judgement<'_> {
         self.guarded = true;
         let mut filled = true;
         for pool in 0..self.books.pools() {
-            let goal = self.books.storage[pool] * permille / 1000;
+            let goal = part(self.books.storage[pool], permille);
             self.short[pool] = self.books.stock[pool] < goal;
             self.above[pool] = self.books.storage[pool] - goal;
             self.left[pool] -= goal;
@@ -656,8 +656,8 @@ impl Judgement<'_> {
             return self.spares(pool, cost);
         }
         let income = self.books.income[pool];
-        let funds = self.left[pool] + income * ticks;
-        funds >= cost || (funds > 0 && income > 0 && !self.busy[pool])
+        let funds = wide(self.left[pool]) + wide(income) * wide(ticks);
+        funds >= wide(cost) || (funds > 0 && income > 0 && !self.busy[pool])
     }
 
     /// 군단에 넣을 사단을 `from`에서 가까운 허브에서 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
@@ -717,7 +717,8 @@ impl Judgement<'_> {
         let (Some(own), Some(pool)) = (province.own, self.books.pool(hub)) else {
             return false;
         };
-        2 * own.stock * self.books.storage[pool] >= self.books.stock[pool] * storage
+        2 * wide(own.stock) * wide(self.books.storage[pool])
+            >= wide(self.books.stock[pool]) * wide(storage)
     }
 
     /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.
@@ -1066,6 +1067,18 @@ fn depth(map: &Map, desk: &Desk) -> Vec<Option<usize>> {
     depth
 }
 
+/// 곱하기 전의 양. 로더는 허브 하나의 저장량을 100만(안에서는 10억)까지, 사단 하나가 걸리는 틱을 1억까지 받는다. 무리의
+/// 재고와 저장량을 곱하거나 들어오는 것에 틱을 곱하면 i64를 넘는다.
+pub(super) fn wide(amount: i64) -> i128 {
+    i128::from(amount)
+}
+
+/// 양의 `permille`‰.
+pub(super) fn part(amount: i64, permille: i64) -> i64 {
+    let part = wide(amount) * wide(permille) / 1000;
+    i64::try_from(part).unwrap_or(i64::MAX)
+}
+
 /// 철도를 놓는 줄인가.
 fn lays_rails(line: Line) -> bool {
     matches!(line, Line::Connect | Line::Rails)
@@ -1111,4 +1124,17 @@ fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
             count: 1,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part;
+
+    /// 로더가 받는 칸(1677만)마다 가장 큰 허브가 있는 무리의 저장량으로도 넘치지 않는다.
+    #[test]
+    fn a_part_of_the_largest_storage_does_not_overflow() {
+        let storage = (1 << 24) * 1_000_000 * sim::PRODUCT;
+        assert_eq!(part(storage, 900), storage / 10 * 9);
+        assert_eq!(part(1999, 500), 999);
+    }
 }

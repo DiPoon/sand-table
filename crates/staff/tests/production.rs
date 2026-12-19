@@ -2531,3 +2531,68 @@ fn give_late(ticks: usize) {
     assert_eq!(game.works().iter().filter(raised).count(), 3, "{ticks}");
     assert_eq!(game.auto(Line::Front).len(), 3, "{ticks}");
 }
+
+// ---- 로더가 허용하는 가장 큰 값 ----
+
+/// 허브 `hubs`개가 최고 레벨의 철도로 이어진 줄. 칸마다 허브와 공장이 있다. 경제의 양을 모두 `scale`배로 한다.
+fn vast(hubs: usize, scale: i64) -> World {
+    let all: Vec<usize> = (0..hubs).collect();
+    let mut world = strip(hubs, &all, &all[..hubs - 1]);
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 0, Some(army));
+    for province in &mut world.provinces[..hubs] {
+        (province.hub, province.factory) = (5, 9);
+    }
+    for edge in world.provinces.iter_mut().flat_map(|p| &mut p.edges) {
+        edge.rail = edge.rail.map(|_| 5);
+    }
+    let economy = &mut world.rules.economy;
+    economy.hub_storage = vec![1000 * scale * PRODUCT; 5];
+    economy.hub_throughput = vec![1000 * scale * PRODUCT; 5];
+    economy.rail_capacity = vec![1000 * scale * PRODUCT; 5];
+    economy.factory_output = (1..=10).map(|n| 100 * n * scale * PRODUCT).collect();
+    economy.factory_build.cost = vec![1000 * scale * PRODUCT; 10];
+    economy.factory_build.pace = scale * PRODUCT;
+    for unit in &mut world.unit_types {
+        (unit.raise_cost, unit.raise_pace) = (100_000 * scale * PRODUCT, scale * PRODUCT);
+    }
+    world.initial_stock = 1000;
+    world
+}
+
+/// 양이 모두 천 배로, 로더가 허용하는 끝까지 커도 목록은 똑같이 시킨다.
+#[test]
+fn the_list_orders_the_same_however_large_the_amounts() {
+    let switches = [
+        &[Line::Raise][..],
+        &[Line::Stock, Line::Raise],
+        &[Line::Factories],
+    ];
+    for lines in switches {
+        let ordered = |scale: i64| {
+            let mut game = Match::new(vast(120, scale));
+            game.turn_on(lines);
+            game.run(20);
+            assert!(!game.log.is_empty(), "{lines:?}");
+            game.log
+        };
+        assert_eq!(ordered(1), ordered(1000), "{lines:?}");
+    }
+}
+
+/// 값이 가장 크고 가장 느린 사단이면 만드는 동안(1억 틱) 들어올 것이 i64를 넘는다.
+#[test]
+fn what_comes_in_while_the_slowest_division_is_raised_does_not_overflow() {
+    let mut world = vast(120, 1000);
+    for unit in &mut world.unit_types {
+        unit.raise_pace = PRODUCT;
+    }
+    let mut game = Match::new(world);
+    for hub in &mut game.state.provinces[..120] {
+        hub.stock = 0; // 있는 것으로는 값을 대지 못한다
+    }
+    game.look();
+    game.turn_on(&[Line::Raise]);
+    game.run(2);
+    assert!(!game.log.is_empty());
+}
