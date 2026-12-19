@@ -14,7 +14,9 @@ use sim::{
     ArmyId, Build, Claimant, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId,
     State, UnitTypeId, Work, WorkId, World,
 };
-use staff::{FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task};
+use staff::{
+    CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task,
+};
 use view::View;
 
 fn us() -> FactionId {
@@ -85,9 +87,13 @@ impl Match {
             .collect();
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "{commands:?}");
-        // 서버가 접수한 취소는 접속의 줄이 참모에게 알린다(`client/src/line.ts`).
+        // 플레이어의 취소와 그 답은 접속의 줄이 참모에게 알린다(`client/src/line.ts`).
         for works in cancelled {
-            self.order(Order::Cancelled { works });
+            let applied = CancelStage::Accepted(self.state.tick);
+            for stage in [CancelStage::Sent, applied] {
+                let works = works.clone();
+                self.order(Order::Cancelled { works, stage });
+            }
         }
         self.look();
     }
@@ -2419,6 +2425,73 @@ fn a_division_cancelled_at_any_tick_is_not_raised_again() {
         assert_eq!(game.staff.given_up(Line::Raise), 1, "{at}");
         assert_eq!(game.progress(Line::Raise), Progress::GivenUp);
     }
+}
+
+/// 답이 뷰보다 늦게 와도, 적용하기로 한 그 틱에 없어졌으면 취소한 것이다.
+#[test]
+fn an_answer_that_comes_after_the_view_does_not_undo_the_cancel() {
+    let mut game = one_to_raise();
+    let cost = game.world().unit_types[0].raise_cost;
+    let pace = game.world().unit_types[0].raise_pace;
+    game.until("it is all but done", 200, |g| match g.works()[0].job {
+        Job::Raise { progress, .. } => cost - progress <= pace,
+        _ => false,
+    });
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    let tell = |game: &mut Match, stage| {
+        let works = works.clone();
+        game.order(Order::Cancelled { works, stage });
+    };
+    tell(&mut game, CancelStage::Sent);
+    game.state.factions[0].works.clear(); // 이 틱에 적용됐다
+    game.state.tick += 1;
+    game.look();
+    let applied = game.state.tick;
+    tell(&mut game, CancelStage::Accepted(applied));
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+}
+
+/// 여럿을 한꺼번에 취소하라고 냈는데 그사이에 하나는 다 됐다. 적용하기 전에 없어진 것은 다 된 것이다: 그 군단에는 하던 대로
+/// 만든다.
+#[test]
+fn of_several_cancelled_what_was_done_before_is_done() {
+    let (mut world, _) = rich(1);
+    let late = add_army(&mut world, 0, "B");
+    add_division(&mut world, 0, 11, Some(late));
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    list.works = 1;
+    game.give(&list);
+    game.until("the first is begun", 5, |g| g.works().len() == 1);
+    list.works = 2;
+    game.run(10);
+    game.give(&list);
+    game.until("so is the second", 10, |g| g.works().len() == 2);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    game.until("the first is all but done", 200, |g| {
+        match g.works()[0].job {
+            Job::Raise { progress, .. } => progress >= 12_900 * PRODUCT,
+            _ => false,
+        }
+    });
+    let tell = |game: &mut Match, stage| {
+        let works = works.clone();
+        game.order(Order::Cancelled { works, stage });
+    };
+    tell(&mut game, CancelStage::Sent);
+    game.run(1);
+    assert_eq!(game.works().len(), 1);
+    assert_eq!(game.staff.given_up(Line::Raise), 1, "아직 모른다");
+    let applied = game.state.tick + 1;
+    tell(&mut game, CancelStage::Accepted(applied));
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+    game.step(vec![Basic::CancelWorks {
+        works: works[1..].to_vec(),
+    }]);
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+    let troops = [ArmyId(1), late].map(|army| game.troops(army));
+    assert_eq!(troops, [2, 1]);
 }
 
 /// 닿지 않았다고 들은 것은 잊는다. 플레이어가 똑같이 시킨 것은 플레이어의 것이다.

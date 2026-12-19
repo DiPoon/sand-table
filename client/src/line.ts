@@ -14,7 +14,7 @@ import {
   RejectReason,
   type ServerMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { CancelledWorksSchema, DroppedCommandSchema, StaffCommandsSchema, type StaffOrder, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
+import { CancelledWorksSchema, CancelStage, DroppedCommandSchema, StaffCommandsSchema, type StaffOrder, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
 import {
   type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
@@ -218,7 +218,11 @@ export class Line implements LinePort {
     const { msg } = fromBinary(ClientMessageSchema, message);
     const built = msg.case === "command" ? sites(msg.value.cmd) : [];
     if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
-    if (msg.case === "command" && msg.value.cmd.case === "cancelWorks") this.cancels.set(seq, msg.value.cmd.value.workIds);
+    if (msg.case !== "command" || msg.value.cmd.case !== "cancelWorks") return;
+    const { workIds } = msg.value.cmd.value;
+    this.cancels.set(seq, workIds);
+    // Before the answer: it may come too late to be kept, if the page goes in between.
+    this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage: CancelStage.SENT }) });
   }
 
   /** Tells the staff what it cannot see in a view. Nobody waits for its word. */
@@ -443,7 +447,10 @@ export class Line implements LinePort {
     // Gone with the next view, as a work is that was done. The staff has to hear of it before that view.
     const workIds = this.cancels.get(r.clientSeq);
     this.cancels.delete(r.clientSeq);
-    if (workIds && r.status === CommandStatus.ACCEPTED) this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds }) });
+    if (workIds) {
+      const stage = r.status === CommandStatus.ACCEPTED ? CancelStage.ACCEPTED : CancelStage.REFUSED;
+      this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage, applyTick: r.applyTick }) });
+    }
     if (!this.quiet.has(r.clientSeq)) return this.show(bytes, at);
     if (r.status === CommandStatus.ACCEPTED) return void this.quiet.set(r.clientSeq, Number(r.applyTick));
     this.quiet.delete(r.clientSeq);

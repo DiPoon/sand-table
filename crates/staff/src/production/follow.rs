@@ -8,8 +8,11 @@ use alloc::vec::Vec;
 use sim::{Build, Claimant, FactionId, Job, Order, ProvinceId, Work, WorkId};
 use view::{RailView, View};
 
-use super::{AutoWork, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork};
+use super::{
+    AutoWork, Doubt, FullRail, GivenUp, Held, LATE, Line, Production, Stage, Task, TheirWork,
+};
 use crate::map::Map;
+use crate::order::CancelStage;
 
 pub(super) fn find_work(view: &View, id: WorkId) -> Option<&Work> {
     view.faction.works.iter().find(|w| w.id == id)
@@ -39,19 +42,21 @@ impl Production {
     ) {
         self.meet(view);
         self.track_holds(view);
+        let told = self.cancelled.clone();
         let gone = Gone {
             map,
             faction,
             view,
             elapsed,
-            told: core::mem::take(&mut self.cancelled),
+            told: &told,
         };
         let (mut touched, mut given_up) = (Vec::new(), Vec::new());
         let held = &self.held;
         self.own.retain_mut(|own| {
             let Some(work) = find_work(view, own.id) else {
-                if own.withdrawn.is_none() && gone.cancelled(own.id, own.task, own.progress) {
-                    given_up.push(GivenUp::of(own.task, own.line));
+                let why = gone.why(own.id, own.task, own.progress);
+                if own.withdrawn.is_none() && why != Why::Done {
+                    given_up.push((GivenUp::of(own.task, own.line), why));
                 }
                 return false;
             };
@@ -77,13 +82,16 @@ impl Production {
         }
         let before = core::mem::take(&mut self.theirs);
         for their in &before {
-            let cancelled =
-                || !their.withdrawn && gone.cancelled(their.id, their.task, their.progress);
-            if find_work(view, their.id).is_none() && cancelled() {
-                given_up.extend(match their.from {
+            if their.withdrawn || find_work(view, their.id).is_some() {
+                continue;
+            }
+            let why = gone.why(their.id, their.task, their.progress);
+            if why != Why::Done {
+                let what = match their.from {
                     Some(line) => Vec::from([GivenUp::of(their.task, line)]),
                     None => self.would_replace(map, view, their.task),
-                });
+                };
+                given_up.extend(what.into_iter().map(|what| (what, why)));
             }
         }
         for work in &view.faction.works {
@@ -99,7 +107,8 @@ impl Production {
                 });
             }
         }
-        for what in given_up {
+        self.cancelled.retain(|c| find_work(view, c.0).is_some());
+        for (what, why) in given_up {
             // 허브 잇기의 변이면 그 길을 통째로 잇지 않는다.
             if let GivenUp::Rail(Line::Connect, a, b) = what
                 && self.joining.iter().any(|(edge, _)| *edge == (a, b))
@@ -115,6 +124,10 @@ impl Production {
             }
             if !self.given_up.contains(&what) {
                 self.given_up.push(what);
+                if let Why::Told(id, false) = why {
+                    let gone = view.tick;
+                    self.doubts.push(Doubt { id, gone, what });
+                }
             }
         }
         // 거두라고 시킨 자리가 없어졌거나, 거부된 것이다.
@@ -213,6 +226,38 @@ impl Production {
         }
     }
 
+    /// 플레이어가 일을 취소하라고 냈거나, 그 답이 왔다.
+    ///
+    /// 답보다 먼저 없어진 일은 일단 취소한 것으로 본다. 접수한 명령을 적용하기 전에 없어졌거나 거부됐으면 그 일은 다 된
+    /// 것이었으므로 되돌린다.
+    pub(crate) fn hear_cancel(&mut self, works: &[WorkId], stage: CancelStage) {
+        let of = |id: &WorkId| works.contains(id);
+        let applied = match stage {
+            CancelStage::Sent => {
+                self.cancelled.retain(|c| !of(&c.0));
+                self.cancelled.extend(works.iter().map(|&id| (id, false)));
+                return;
+            }
+            CancelStage::Accepted(tick) => {
+                let heard = self.cancelled.iter_mut().filter(|c| of(&c.0));
+                heard.for_each(|c| c.1 = true);
+                tick
+            }
+            CancelStage::Refused => {
+                self.cancelled.retain(|c| !of(&c.0));
+                u64::MAX
+            }
+        };
+        let (settled, left) = core::mem::take(&mut self.doubts)
+            .into_iter()
+            .partition(|d| of(&d.id));
+        self.doubts = left;
+        let settled: Vec<Doubt> = settled;
+        for doubt in settled.iter().filter(|d| d.gone < applied) {
+            self.given_up.retain(|what| *what != doubt.what);
+        }
+    }
+
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
     /// 것으로 알아본다.
     pub(crate) fn forget(&mut self, dropped: &Order) {
@@ -301,36 +346,49 @@ struct Gone<'a> {
     faction: FactionId,
     view: &'a View,
     elapsed: u64,
-    /// 서버가 취소를 접수했다고 들은 일.
-    told: Vec<WorkId>,
+    /// 플레이어가 취소하라고 낸 일과, 접수됐다고 들었는가.
+    told: &'a [(WorkId, bool)],
+}
+
+/// 일이 왜 없어졌는가.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// 다 됐거나 땅을 잃었다.
+    Done,
+    /// 취소했다. 뷰만 봐도 안다.
+    Cancelled,
+    /// 다 됐을 수도 있지만, 플레이어가 취소하라고 낸 이 일이다. 접수됐다고 들었으면 참이다.
+    Told(WorkId, bool),
 }
 
 impl Gone<'_> {
-    /// 플레이어가 취소한 것인가. 다 됐거나 땅을 잃은 것이면 아니다. `progress`는 마지막으로 본 창설의
-    /// 진행량이다.
+    /// 왜 없어졌는가. `progress`는 마지막으로 본 창설의 진행량이다.
     ///
-    /// 서버가 접수했다고 들었으면 틀림없다. 듣지 못한 것(접속이 끊긴 동안이나 다른 브라우저에서 취소한 것)은 뷰에서
-    /// 알 수 있을 때만 취소로 본다.
-    fn cancelled(&self, id: WorkId, task: Task, progress: i64) -> bool {
-        if self.told.contains(&id) {
-            return true;
-        }
+    /// 시설은 레벨을 보면 안다. 사단은 마지막 한 틱에 취소한 것과 다 만든 것이 똑같아 보이므로 플레이어가 취소하라고 냈는지
+    /// 본다. 그것도 듣지 못했으면(다른 브라우저에서 취소한 것) 다 만든 것으로 본다.
+    fn why(&self, id: WorkId, task: Task, progress: i64) -> Why {
         let province = |p: ProvinceId| &self.view.provinces[p.index()];
         let ours = |p| province(p).controller == Some(self.faction);
-        match task {
+        let cancelled = match task {
             Task::Factory { at, level } => ours(at) && province(at).factory < level,
             Task::Rail { a, b, level } => {
                 let now = find_rail(self.view, a, b).map_or(0, |r| r.level);
                 ours(a) && ours(b) && now < level
             }
             Task::Raise { at, unit_type, .. } => {
-                // 그사이에 다 받을 수 있었으면 어느 쪽인지 알 수 없어 다 만든 것으로 본다. 사단은 나온 뒤에 어디로든
-                // 간다.
+                // 그사이에 다 받을 수 있었으면 어느 쪽인지 알 수 없다. 사단은 나온 뒤에 어디로든 간다.
                 let unit = self.map.unit_type(unit_type);
                 let ticks = i64::try_from(self.elapsed).unwrap_or(i64::MAX);
                 let most = unit.raise_pace.saturating_mul(ticks);
+                let told = self.told.iter().find(|t| t.0 == id);
+                if let Some(&(id, heard)) = told
+                    && unit.raise_cost - progress <= most
+                {
+                    return Why::Told(id, heard);
+                }
                 ours(at) && unit.raise_cost - progress > most
             }
-        }
+        };
+        if cancelled { Why::Cancelled } else { Why::Done }
     }
 }

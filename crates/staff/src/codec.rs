@@ -3,8 +3,10 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 옛 형식 넷도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
+//! 옛 형식 다섯도 읽는다. 다른 뜻이 되는 작전은 말없이 바꾸지 않고 끝내고, 남은 명령을 중지해 둔다.
 //!
+//! - 취소하라고 낸 일을 적기 전의 형식([`BEFORE_CANCELS`]): 뜻이 같다. 그대로 잇는다. 그때 내고 아직 적용되지 않은 취소는
+//!   서버가 다시 알려 준다.
 //! - 집결이 작전을 지우던 형식([`BEFORE_RALLY`]): 뜻이 같다. 그대로 잇는다.
 //! - 전선이 접경 칸을 따라 이어진 구간만 맡던 형식([`BEFORE_LAND`]): 지금의 규칙으로 맡을 경계가 저장한
 //!   것과 똑같은 전선만 잇는다([`objectives::adopt_front`]). 자동 생산 목록은 그대로 잇는다.
@@ -34,7 +36,9 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
+/// 플레이어가 취소하라고 낸 일을 적기 전의 형식. 읽기만 한다. 그 목록이 끝에 없을 뿐이다.
+const BEFORE_CANCELS: u32 = 6;
 /// 집결이 작전을 지우던 때의 형식. 읽기만 한다. 다 모였다는 표시와 집결 뒤에 할 일이 없고, 집결하는 조직에
 /// 작전이 없다.
 const BEFORE_RALLY: u32 = 5;
@@ -110,6 +114,7 @@ pub(crate) fn save(
         command.encode(e);
     });
     write_all(&mut e, sent, |e, id| e.u32(id.0));
+    write_all(&mut e, &production.cancelled, |e, c| e.u32(c.0.0));
     e.into_bytes()
 }
 
@@ -126,7 +131,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         .filter(|&f| f != faction)
         .collect();
     let form = match (format, &others[..]) {
-        (FORMAT, _) => Form::Now,
+        (FORMAT | BEFORE_CANCELS, _) => Form::Now,
         (BEFORE_RALLY, _) => Form::BeforeRally,
         (BEFORE_LAND | BEFORE_PRODUCTION, _) => Form::BeforeLand,
         (BEFORE_NATIONS, &[other]) => Form::BeforeNations { other: Some(other) },
@@ -144,7 +149,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         true => Some(read_desk(&mut d, map, faction, form)?),
         false => None,
     };
-    let production = match format > BEFORE_PRODUCTION {
+    let mut production = match format > BEFORE_PRODUCTION {
         true => Some(read_production(&mut d, map)?),
         false => None,
     };
@@ -154,6 +159,9 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         |d| Ok(Command::decode(d)?.order),
     )?;
     let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+    if let Some(production) = production.as_mut().filter(|_| format > BEFORE_CANCELS) {
+        production.cancelled = read_all(&mut d, 4, |d| Ok((WorkId(d.u32()?), false)))?;
+    }
     d.finish()?;
     Ok(Saved {
         desk,
@@ -703,7 +711,8 @@ fn write_production(e: &mut Encoder, production: &Production) {
         relieving,
         unrelieved,
         steps,
-        cancelled: _, // 다음 뷰까지만 뜻이 있다
+        cancelled: _, // 저장의 끝에 적는다
+        doubts: _,    // 다시 들어오면 답이 오지 않는다
         released,
         full,
         standings,
@@ -985,6 +994,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
         })?,
         steps: read_count(d)?,
         cancelled: Vec::new(),
+        doubts: Vec::new(),
         released: read_all(d, 12, |d| Ok((WorkId(d.u32()?), d.u64()?)))?,
         full: read_all(d, 16, |d| {
             Ok(FullRail {
@@ -1263,6 +1273,26 @@ mod tests {
         assert!(read.armies[1].gathered);
     }
 
+    /// 형식 6에는 끝의 취소하라고 낸 일이 없을 뿐이다. 나머지는 바이트까지 같다.
+    #[test]
+    fn a_plan_from_before_cancels_were_kept_is_read_as_it_is() {
+        let (map, desk) = desk(3);
+        let mut production = Production::new(&map);
+        production.cancelled = vec![(WorkId(7), false), (WorkId(9), true)];
+        let bytes = save(&map, &desk, None, &production, &[], &[DivisionId(4)]);
+        let now = load(&map, desk.faction, &bytes).unwrap();
+        let kept = now.production.unwrap().cancelled;
+        assert_eq!(kept, [(WorkId(7), false), (WorkId(9), false)]);
+
+        let mut tail = Encoder::new();
+        write_all(&mut tail, &production.cancelled, |e, c| e.u32(c.0.0));
+        let mut old = bytes[..bytes.len() - tail.into_bytes().len()].to_vec();
+        old.splice(4..8, BEFORE_CANCELS.to_le_bytes());
+        let old = load(&map, desk.faction, &old).unwrap();
+        assert_eq!((old.desk, old.sent), (desk, vec![DivisionId(4)]));
+        assert_eq!(old.production, Some(Production::new(&map)));
+    }
+
     /// 형식 5에는 다 모였다는 표시만 없다.
     #[test]
     fn a_plan_from_before_a_rally_kept_the_operations_is_read_as_it_is() {
@@ -1277,6 +1307,9 @@ mod tests {
         write_production(&mut tail, &Production::new(&map));
         tail.write_len(0);
         tail.write_len(0);
+        let mut cancels = Encoder::new();
+        cancels.write_len(0);
+        bytes.truncate(bytes.len() - cancels.into_bytes().len());
         let at = bytes.len() - tail.into_bytes().len() - 1;
         assert_eq!(bytes.remove(at), 0);
         let mut lists = Encoder::new();

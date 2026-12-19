@@ -1379,11 +1379,16 @@ pub struct DroppedCommand {
     #[prost(message, optional, tag="1")]
     pub command: ::core::option::Option<Command>,
 }
-/// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+/// The player cancels works. The staff keeps in mind which: gone from a view they look like done.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CancelledWorks {
     #[prost(uint32, repeated, tag="1")]
     pub work_ids: ::prost::alloc::vec::Vec<u32>,
+    #[prost(enumeration="CancelStage", tag="2")]
+    pub stage: i32,
+    /// once accepted: the tick they are cancelled with
+    #[prost(uint64, tag="3")]
+    pub apply_tick: u64,
 }
 /// Works of the list become the player's own, as if ordered one by one.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1734,6 +1739,40 @@ impl ProductionKind {
             "PRODUCTION_KIND_FACTORIES" => Some(Self::Factories),
             "PRODUCTION_KIND_RAISE" => Some(Self::Raise),
             "PRODUCTION_KIND_CONNECT" => Some(Self::Connect),
+            _ => None,
+        }
+    }
+}
+/// How far an order to cancel has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum CancelStage {
+    Unspecified = 0,
+    Sent = 1,
+    Accepted = 2,
+    /// none of them was there any more
+    Refused = 3,
+}
+impl CancelStage {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "CANCEL_STAGE_UNSPECIFIED",
+            Self::Sent => "CANCEL_STAGE_SENT",
+            Self::Accepted => "CANCEL_STAGE_ACCEPTED",
+            Self::Refused => "CANCEL_STAGE_REFUSED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CANCEL_STAGE_UNSPECIFIED" => Some(Self::Unspecified),
+            "CANCEL_STAGE_SENT" => Some(Self::Sent),
+            "CANCEL_STAGE_ACCEPTED" => Some(Self::Accepted),
+            "CANCEL_STAGE_REFUSED" => Some(Self::Refused),
             _ => None,
         }
     }

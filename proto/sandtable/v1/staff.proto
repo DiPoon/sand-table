@@ -70,9 +70,19 @@ message DroppedCommand {
   Command command = 1;
 }
 
-// The server took the player's order to cancel these works: they are gone with the next tick, and not for being done.
+// The player cancels works. The staff keeps in mind which: gone from a view they look like done.
 message CancelledWorks {
   repeated uint32 work_ids = 1;
+  CancelStage stage = 2;
+  uint64 apply_tick = 3; // once accepted: the tick they are cancelled with
+}
+
+// How far an order to cancel has come.
+enum CancelStage {
+  CANCEL_STAGE_UNSPECIFIED = 0;
+  CANCEL_STAGE_SENT = 1;
+  CANCEL_STAGE_ACCEPTED = 2;
+  CANCEL_STAGE_REFUSED = 3; // none of them was there any more
 }
 
 // Works of the list become the player's own, as if ordered one by one.

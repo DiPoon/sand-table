@@ -11,7 +11,7 @@ import {
   ServerMessageSchema,
   type ClientMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
+import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { PlanMemory, type PlanStorage } from "./memory";
 import { here, Line, LINE_SEQ, type Told } from "./line";
 import { BEHIND_MS, loadSession, Session, type SessionStorageLike } from "./net";
@@ -363,22 +363,25 @@ describe("Session with the staff", () => {
     expect(dropped()).toHaveLength(told + 1);
   });
 
-  it("tells the staff what the server took the player's cancel of, before the view that shows it gone", () => {
+  it("tells the staff what the player cancels, with the order and with its answer, before the view that shows it gone", () => {
     const ws = connect();
     enter(ws, RUNNING);
     const told = () => staff.asked.map((r) => {
       const order = r.order && fromBinary(StaffOrderSchema, r.order).order;
-      return order?.case === "cancelledWorks" ? order.value.workIds : r.order ? "another order" : "message";
+      return order?.case === "cancelledWorks" ? [order.value.workIds, order.value.stage, Number(order.value.applyTick)] : r.order ? "another order" : "message";
     });
     const before = told().length;
     for (const workIds of [[4, 9], [5]]) session.command({ case: "cancelWorks", value: { workIds } });
+    // Right away: if the page goes before the answer, it is kept.
+    while (told().length < before + 2) staff.answer({});
+    const { SENT, ACCEPTED, REFUSED } = CancelStage;
+    expect(told().slice(before)).toEqual([[[4, 9], SENT, 0], [[5], SENT, 0]]);
     const [taken, refused] = sent(ws).slice(-2);
-    expect(told()).toHaveLength(before); // not before the server has it
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: taken.clientSeq, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: refused.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.UNKNOWN_WORK } } });
     delta(ws, 6n);
-    while (told().length < before + 2) staff.answer({});
-    expect(told().slice(before)).toEqual([[4, 9], "message"]);
+    while (told().length < before + 5) staff.answer({});
+    expect(told().slice(before + 2)).toEqual([[[4, 9], ACCEPTED, 6], [[5], REFUSED, 0], "message"]);
   });
 
   it("passes every order on as it was given", () => {
