@@ -1497,3 +1497,163 @@ fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
     assert_eq!(checked.unwrap().last_tick, 3);
     assert_eq!(phase(&opened.unwrap()), Phase::Ended);
 }
+
+/// 해시 주기가 서버의 기본값(24)인 샘플 판을 연다.
+fn open_hourly(dir: &Path, world: World) -> Result<Room, OpenError> {
+    Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 24,
+        snapshot_interval: 720,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+}
+
+/// 호스트가 `picked`를 고르고 `ticks`틱을 둔 뒤 서버를 내린 기록.
+fn hourly_match(picked: u64, ticks: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, picked);
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..ticks {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    dir
+}
+
+fn log_bytes(dir: &Path) -> Vec<u8> {
+    std::fs::read(dir.join(LOG_FILE)).unwrap()
+}
+
+/// 머리의 숫자만 바꾼다.
+fn set_digit(dir: &Path, digit: u8) -> Vec<u8> {
+    let mut bytes = log_bytes(dir);
+    bytes[5] = digit;
+    std::fs::write(dir.join(LOG_FILE), &bytes).unwrap();
+    bytes
+}
+
+/// `LIMIT`을 모르는 빌드(66a3f3e까지)가 로그를 열기 전에 보는 것.
+fn an_earlier_build_takes(log: &[u8]) -> bool {
+    log.starts_with(b"STLOG1\n\0")
+}
+
+fn has_limit(dir: &Path) -> bool {
+    let log = read_log(&dir.join(LOG_FILE)).unwrap();
+    log.records.iter().any(|r| r.kind() == "LIMIT")
+}
+
+/// `LIMIT`을 모르는 빌드는 그 레코드부터 잘라 낸다. 그래서 `LIMIT`이 있는 로그는 머리에서 거부하게 한다: 짧게 끝낸
+/// 판도, 있던 기록에 `LIMIT`이 처음 붙은 판도.
+#[test]
+fn a_log_with_a_time_limit_is_kept_from_builds_that_cannot_read_it() {
+    for (picked, ticks) in [(5, 5), (24, 24)] {
+        let dir = hourly_match(picked, ticks);
+        assert!(has_limit(dir.path()));
+        assert!(!an_earlier_build_takes(&log_bytes(dir.path())), "{ticks}");
+        // 끝난 판을 다시 열어도 바뀌지 않는다.
+        let before = log_bytes(dir.path());
+        let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+        assert_eq!(phase(&room), Phase::Ended);
+        room.shutdown().unwrap();
+        assert_eq!(log_bytes(dir.path()), before);
+    }
+
+    let dir = hourly_match(0, 30);
+    forget_the_limit(dir.path());
+    let old = log_bytes(dir.path());
+    assert!(an_earlier_build_takes(&old));
+    // 열기만 해서는 앞의 빌드로 돌아갈 수 있다.
+    let room = open_hourly(dir.path(), world_of(None)).unwrap();
+    assert!(log_bytes(dir.path()) == old);
+    drop(room);
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    assert!(has_limit(dir.path()));
+    let new = log_bytes(dir.path());
+    assert!(!an_earlier_build_takes(&new));
+    // 있던 레코드는 그대로이고 뒤에만 붙었다.
+    assert_eq!(new[6..old.len()], old[6..]);
+    let report = persist::verify_dir(world_of(None), dir.path()).unwrap();
+    assert_eq!((report.last_tick, report.hashes), (31, 3));
+}
+
+/// 머리를 바꾸고 `LIMIT`을 적기 전에 꺼졌어도, 바꾸기 전에 꺼졌어도 온전한 기록이다.
+#[test]
+fn a_crash_while_the_log_changes_its_head_loses_nothing() {
+    for digit in *b"12" {
+        let dir = hourly_match(0, 30);
+        forget_the_limit(dir.path());
+        let bytes = set_digit(dir.path(), digit);
+        let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+        assert_eq!((room.state().tick, phase(&room)), (30, Phase::Running));
+        assert!(log_bytes(dir.path()) == bytes);
+        room.tick().unwrap();
+        room.shutdown().unwrap();
+        assert!(has_limit(dir.path()));
+        assert_eq!(log_bytes(dir.path())[..8], *b"STLOG2\n\0");
+        let report = persist::verify_dir(world_of(None), dir.path()).unwrap();
+        assert_eq!(report.last_tick, 31);
+    }
+}
+
+/// 머리를 바꾸지 않고 `LIMIT`을 적던 빌드의 기록은, 열 때 머리만 바꾼다. 검증하는 것은 아무것도 쓰지 않는다.
+#[test]
+fn a_log_with_a_time_limit_under_the_old_head_gets_the_new_one_when_opened() {
+    let dir = hourly_match(5, 5);
+    let new = log_bytes(dir.path());
+    let old = set_digit(dir.path(), b'1');
+    persist::verify_dir(world_of(None), dir.path()).unwrap();
+    assert_eq!(log_bytes(dir.path()), old);
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    assert_eq!((phase(&room), room.state().tick), (Phase::Ended, 5));
+    room.shutdown().unwrap();
+    assert_eq!(log_bytes(dir.path()), new);
+}
+
+/// 다른 까닭으로 거부하는 기록에는 한 바이트도 쓰지 않는다.
+#[test]
+fn a_log_that_is_refused_is_not_written_to() {
+    let mut other = world_of(None);
+    other.rules.economy.repair_cost += 1;
+    let none = || world_of(None);
+    type Spoil = fn(&Path);
+    let cases: [(&str, World, Spoil); 4] = [
+        ("with different data", other, |_| {}),
+        ("says 7 ticks", none(), |dir| {
+            std::fs::write(dir.join("time-limit"), "7").unwrap();
+        }),
+        ("state hash mismatch", none(), |dir| {
+            let mut log = CommandLog::open(&dir.join(LOG_FILE)).unwrap().log;
+            let hash = sim::Hash([7; 32]);
+            log.append(&Record::Hash { tick: 5, hash }).unwrap();
+        }),
+        ("newer build", none(), |dir| {
+            set_digit(dir, b'3');
+        }),
+    ];
+    for (says, world, spoil) in cases {
+        let dir = hourly_match(5, 5);
+        set_digit(dir.path(), b'1');
+        spoil(dir.path());
+        let (log, snapshots) = (
+            log_bytes(dir.path()),
+            snapshot_files(&dir.path().join(SNAPSHOT_DIR)),
+        );
+        let error = open_hourly(dir.path(), world).err().unwrap().to_string();
+        assert!(error.contains(says), "{says}: {error}");
+        assert!(log_bytes(dir.path()) == log, "{says}");
+        assert_eq!(
+            snapshot_files(&dir.path().join(SNAPSHOT_DIR)),
+            snapshots,
+            "{says}"
+        );
+    }
+}

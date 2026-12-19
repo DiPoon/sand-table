@@ -277,6 +277,18 @@ impl Storage {
         ))
     }
 
+    /// 로그에 제한 시간(`LIMIT`)이 있으면 머리도 그런 로그의 것으로 바꾼다. 방을 다 연 다음에 부른다: 거부하는 기록에는
+    /// 아무것도 쓰지 않는다.
+    ///
+    /// 머리를 바꾸지 않고 `LIMIT`을 적던 빌드가 있었다. 그런 로그는 더 앞의 빌드가 열면 잘린다. 끝난 판은 다시 틱을
+    /// 돌지 않으므로, 열 때가 아니면 바꿀 때가 없다.
+    pub fn mark_log(&mut self) -> Result<(), PersistError> {
+        match self.limit_recorded {
+            true => self.log.mark(),
+            false => Ok(()),
+        }
+    }
+
     /// 판을 가리키는 이름. 판의 디렉토리에 한 번 적어 두므로, 서버를 껐다 켜도 같은 판이면 같다.
     /// 아직 없으면 `fresh`로 정하고, 그 내용과 이름이 디스크에 닿은 뒤에 돌아온다.
     pub fn match_key(&self, fresh: String) -> Result<String, PersistError> {
