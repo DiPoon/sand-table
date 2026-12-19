@@ -256,6 +256,26 @@ fn floods(c: &mut Criterion) {
                 })
                 .collect(),
         ),
+        // 한도가 찼는데 더 건다.
+        ("send-full", (0..2 * MOST).map(send).collect()),
+        // 하나를 거둬 자리를 내고, 끝이 이어지지 않은 긴 길을 쏟아붓는다.
+        (
+            "send-broken",
+            (0..2 * MOST)
+                .map(|n| match n {
+                    0 => cancel(1),
+                    _ => {
+                        let mut path = long(usize::try_from(n).expect("작은 수"));
+                        let last = path.len() - 1;
+                        path[last] = ours(1500);
+                        Order::Send {
+                            path,
+                            amount: PRODUCT,
+                        }
+                    }
+                })
+                .collect(),
+        ),
         (
             "cancel-unknown",
             (0..MOST)

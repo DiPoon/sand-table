@@ -148,6 +148,10 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
     }
 }
 
+/// 한 진영이 한 틱에 새 보내기의 길에 적는 칸의 합. 거부된 것도 센다. 가장 긴 길(128칸)로 쌓아 둘 수 있는 명령의 수
+/// (256)까지다.
+pub const MAX_STEPS_A_TICK: usize = 256 * 128;
+
 /// 보내기 명령의 길과 양이 맞는가. 누구의 칸인지는 보지 않는다: 열리지 않은 길이면 기다린다.
 pub(crate) fn check(world: &World, path: &[ProvinceId], amount: i64) -> Result<(), Reject> {
     let rules = &world.rules.economy;

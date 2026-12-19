@@ -44,6 +44,8 @@ pub struct Planned {
     named: usize,
     /// 편성 명령까지 적용한 군단들. 없으면 지금 것이다.
     armies: Option<Vec<Army>>,
+    /// 새 보내기의 길에 적힌 칸의 합. 거부된 것도 센다([`sends::MAX_STEPS_A_TICK`]).
+    steps: usize,
     /// 새로 건 보내기의 수.
     sends: usize,
     /// 거두고 남은 보내기의 번호. 거둔 것이 없으면 지금 것이다.
@@ -234,6 +236,13 @@ impl Engine {
                     sends::cancel(&self.world, live, sends)?;
                 }
                 order => {
+                    let Order::Send { path, .. } = order else {
+                        return Err(RejectReason::Malformed);
+                    };
+                    planned.steps += path.len();
+                    if planned.steps > sends::MAX_STEPS_A_TICK {
+                        return Err(RejectReason::QueueFull);
+                    }
                     let live = planned.live.as_ref().map_or(list.len(), Vec::len);
                     self.check_send(order, live + planned.sends)?;
                     planned.sends += 1;
@@ -278,9 +287,11 @@ impl Engine {
         let Order::Send { path, amount } = order else {
             return Err(RejectReason::Malformed);
         };
-        sends::check(&self.world, path, *amount)?;
-        let full = live >= self.world.rules.economy.max_sends;
-        (!full).then_some(()).ok_or(RejectReason::SendsFull)
+        // 길을 훑는 것보다 먼저 본다. 자리가 없는 줄 알면서 쏟아부어도 하는 일이 없게 한다.
+        if live >= self.world.rules.economy.max_sends {
+            return Err(RejectReason::SendsFull);
+        }
+        sends::check(&self.world, path, *amount)
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
