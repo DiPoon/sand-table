@@ -312,6 +312,16 @@ impl Staff {
         &self.production.supply.saving
     }
 
+    /// 길이 막은 곳 가운데, 막힌 철도를 푸는 줄이 더 나를 길을 찾지 못한 곳. 번호 순이다.
+    pub fn walled(&self) -> &[ProvinceId] {
+        &self.production.supply.walled
+    }
+
+    /// 길이 막은 곳 가운데, 더 나를 길은 있지만 값을 댈 재고가 모자란 곳. 번호 순이다.
+    pub fn unpaid(&self) -> &[ProvinceId] {
+        &self.production.supply.unpaid
+    }
+
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
     pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
         &self.production.supply.works

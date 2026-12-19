@@ -148,6 +148,9 @@ impl Production {
         for asked in &self.asked {
             judgement.note(asked.task);
         }
+        // 막힌 철도를 푸는 줄이 이번에 따지면 다시 적는다.
+        self.supply.walled.clear();
+        self.supply.unpaid.clear();
         let mut unreached = false;
         for (line, on) in self.list.lines.clone() {
             let mut standing = Standing {

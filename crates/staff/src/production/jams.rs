@@ -57,6 +57,7 @@ impl Production {
         let jams: Vec<(ProvinceId, bool)> = narrow.map(|n| (n.at, n.line.is_none())).collect();
         let mut outcome = Outcome::default();
         let mut reliefs: Vec<Relief> = Vec::new();
+        let (mut walled, mut unpaid) = (Vec::new(), Vec::new());
         for pool in 0..j.books.pools() {
             let ends = jams.iter().copied();
             let ends: Vec<_> = ends
@@ -68,6 +69,8 @@ impl Production {
             let apart = self.kept_apart(j, pool);
             // 받지 못하는 곳은 재고가 남는 칸에서, 내보내지 못하는 곳은 자리가 남는 허브에서 길을 낸다. 구간은 양쪽으로
             // 같이 쓰므로 거꾸로 재도 같다.
+            // 보낼 것이 남는 칸이나 받을 자리가 남는 허브가 하나도 없으면 길의 탓이 아니다.
+            let mut somewhere = [false; 2];
             let kinds = [false, true].map(|out| ends.iter().any(|e| e.1 == out).then_some(out));
             let costs = kinds.map(|kind| {
                 let mut from = match kind? {
@@ -76,6 +79,7 @@ impl Production {
                 };
                 // 잇지 않기로 한 허브에서 길을 내면 이어져 버린다.
                 from.retain(|p| !apart[p.index()]);
+                somewhere[usize::from(kind?)] = !from.is_empty();
                 Some(self.costs(j, net, from, &apart))
             });
             for (end, out) in ends {
@@ -89,17 +93,22 @@ impl Production {
                     continue;
                 }
                 if self.unrelieved.iter().any(|r| r.at == end) {
+                    walled.push(end); // 취소한 길 말고는 없다
                     outcome.give_up(true);
                     continue;
                 }
                 let cost = costs.cost[end.index()];
                 if cost == i64::MAX {
+                    if somewhere[usize::from(out)] {
+                        walled.push(end);
+                    }
                     outcome.add(Some(Try::Barren));
                     continue;
                 }
                 let (tasks, start) = self.tasks(j, net, costs, end);
                 // 플레이어가 저쪽 끝으로 더 나르는 길을 취소했다. 이쪽 끝에서 같은 길을 내지 않는다.
                 if self.unrelieved.iter().any(|r| r.at == start) {
+                    walled.push(end);
                     outcome.give_up(true);
                     continue;
                 }
@@ -119,12 +128,20 @@ impl Production {
                 laid
             };
             standing.done += i64::from(started);
+            if matches!(tried, Some(Try::Short(_) | Try::Barren)) {
+                unpaid.push(relief.end);
+            }
             self.relieving
                 .extend(laid.into_iter().map(|e| (e, relief.end)));
             if !outcome.add(tried.map(Raised::from)) {
                 break;
             }
         }
+        for list in [&mut walled, &mut unpaid] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        (self.supply.walled, self.supply.unpaid) = (walled, unpaid);
         outcome.tell(j, standing);
     }
 

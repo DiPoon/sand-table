@@ -205,6 +205,11 @@ message SupplyPlan {
   // Provinces that are full, with a factory that stands still, where the products are kept for the
   // works and divisions of the province or for the front.
   repeated uint32 saving = 7;
+  // What the line that widens railways found for places the ways hold up: no way that could carry
+  // more, and a way for which the products are missing. Those in neither are on their way to be
+  // widened, or not looked at yet.
+  repeated uint32 walled = 8;
+  repeated uint32 unpaid = 9;
 }
 
 message Lacking {
@@ -247,7 +252,7 @@ enum ProductionProgress {
   PRODUCTION_PROGRESS_NO_FRONT = 7; // no corps holds a front
   PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
   PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
-  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
+  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more
   PRODUCTION_PROGRESS_IDLE = 11; // no more factories while some stand still for want of room
 }
 

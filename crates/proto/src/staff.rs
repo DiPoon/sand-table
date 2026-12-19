@@ -579,6 +579,8 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         queued: ids(staff.queued()),
         pent: ids(staff.pent()),
         saving: ids(staff.saving()),
+        walled: ids(staff.walled()),
+        unpaid: ids(staff.unpaid()),
     }
 }
 

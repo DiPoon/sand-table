@@ -501,7 +501,7 @@ describe("Session with the staff", () => {
     result(a, CommandStatus.REJECTED, RejectReason.DIVISION_RETREATING);
     result(b, CommandStatus.REJECTED, RejectReason.UNKNOWN_PROVINCE);
     expect(results).toEqual([]);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([["an order of the staff was refused: marchDivision, UNKNOWN_PROVINCE"]]);
     // Once the tick has passed, the numbers are nobody's: a late word on them is told.
     delta(ws, 7n);
     staff.answer({ plan: {}, commands: [march(3)] });

@@ -11,6 +11,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { railLook } from "./ground";
+import { railShown } from "./rails";
 import { edgeKey, Store } from "./store";
 
 // Round-trips through the wire format so that zero values really are absent,
@@ -175,13 +176,14 @@ describe("Store", () => {
     let tick = 10;
     store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 9000n }, { id: 7, path: [0, 1], left: 9000n }], finishedSends: [4, 6] }));
     tick = 11;
-    const looks = new Set<number>();
+    const looks = new Set<string>();
     const run = (n: number, moved: (k: number) => [number, number]) => {
       looks.clear();
       for (let k = 0; k < n; k++) {
         const [back, forth] = moved(k);
         store.delta(wire(DeltaSchema, { tick: BigInt(++tick), sends: [{ id: 3, left: 9000n, moved: BigInt(back * 1000) }, { id: 7, left: 9000n, moved: BigInt(forth * 1000) }] }));
-        looks.add(railLook(store, store.rails[0], true));
+        const { state, way } = railShown(store, store.rails[0])!;
+        looks.add(`${state} ${way} ${railLook(store, store.rails[0], true)}`);
       }
       return store.rails[0].day;
     };

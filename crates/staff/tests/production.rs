@@ -1017,6 +1017,34 @@ fn factories_use_only_what_has_piled_up_over_the_goal() {
     assert!((1..=4).contains(&factories), "{factories}");
 }
 
+/// 막힌 곳마다 줄이 무엇을 찾았는지 따로 말한다: 더 나를 길이 없는 것과, 길은 있는데 값을 댈 생산품이 모자란 것.
+/// 화면이 그것으로 말을 고른다. 넓힐 수 있는 철도를 두고 없다고 하지 않는다.
+#[test]
+fn a_full_railway_tells_whether_it_could_be_wider_and_whether_that_can_be_paid() {
+    let found = |levels: usize, stock_first: bool| {
+        let mut world = narrow(4);
+        world.rules.economy.hub_storage[4] = 10_000 * PRODUCT;
+        world.rules.economy.rail_build.cost = vec![1000 * PRODUCT; levels];
+        let mut game = Match::new(world);
+        let mut list = game.list(&[Line::Rails]);
+        if stock_first {
+            // 채울 만큼은 채웠지만 그 위에 쌓인 것으로는 아직 값을 대지 못한다.
+            let at = |list: &ProductionList, line| list.lines.iter().position(|l| l.0 == line);
+            let stock = list.lines.remove(at(&list, Line::Stock).unwrap()).0;
+            let rails = at(&list, Line::Rails).unwrap();
+            list.lines.insert(rails, (stock, true));
+            list.stock = 100;
+        }
+        game.give(&list);
+        game.run(FULL_FOR + 3 * JUDGE_EVERY);
+        assert!(game.staff.standing(Line::Rails).goal > 0);
+        [game.staff.walled(), game.staff.unpaid()].map(|list| !list.is_empty())
+    };
+    assert_eq!(found(1, false), [true, false], "레벨 1이 끝이다");
+    assert_eq!(found(5, true), [false, true]);
+    assert_eq!(found(5, false), [false, false], "넓히고 있다");
+}
+
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.
 #[test]
 fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {

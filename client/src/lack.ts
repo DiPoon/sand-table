@@ -1,7 +1,7 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
-import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
+import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import type { Division, ProvinceState, Store } from "./store";
 import { S } from "./strings";
 
@@ -24,13 +24,14 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - rally: the player has the province filled up
  * - queue: the nation has as much on its way as it may at a time
  * - cut: no other hub can be reached
- * - carry, widen, barren: there is a hub with room, but the ways there carry all they can. The list
- *   does not widen railways, does, or finds none that could be wider
+ * - carry, widen, unpaid, walled: there is a hub with room, but the ways there have all they can
+ *   carry. The list does not widen railways, looks for one to widen, has no products for the one it
+ *   found, or found no way that could carry more
  * - saving: the products are kept for what is done in the province, or for the front
  * - soon: it filled up since the staff last looked, and there is a hub with room
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "barren" | "cut" | "rally" | "queue" | "saving" | "soon";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -67,8 +68,7 @@ export function adviceFor(store: Store, province: number): Advice {
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";
-    const rails = store.production.standings.find((s) => s.kind === ProductionKind.RAILS);
-    return rails?.progress === ProductionProgress.BARREN ? "barren" : "widen";
+    return supply.walled.includes(province) ? "walled" : supply.unpaid.includes(province) ? "unpaid" : "widen";
   }
   if (supply.saving.includes(province)) return "saving";
   if (reaches(store, province, (p) => !!p.own && p.own.stock < ROOMY * store.storage(p))) return "soon";

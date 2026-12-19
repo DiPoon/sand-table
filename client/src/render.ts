@@ -27,7 +27,8 @@ import {
 } from "./geometry";
 import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "./gen/sandtable/v1/staff_pb";
-import { ARROW_CELL, Ground, Sheet } from "./ground";
+import { Ground, Sheet } from "./ground";
+import { ARROW_CELL, Rails } from "./rails";
 import { BAR_FRAME, DOT_CELL, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { factionColor, type MapMode, Palette, RAIL_COLORS, STRIPES, stripes, TERRAIN_PATTERNS } from "./palette";
@@ -199,6 +200,7 @@ export class Renderer {
   /** From the site of each province to its furthest corner, on the map. */
   private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
+  private readonly rails = new Rails();
   /** Typical distance between neighbouring provinces, in world units. */
   private typical = 1;
   /** Water cells that carry their body of water's name; the other cells of a lake stay unlabelled. */
@@ -218,7 +220,7 @@ export class Renderer {
     this.stamps = new Stamps(this.ctx);
     // The graphics of the machine can go for a moment: a driver that starts again, a computer that
     // wakes up. Every canvas is blank after that, the kept ones too, and each comes back on its own.
-    for (const c of [canvas, this.ground.canvas, this.orders.canvas]) {
+    for (const c of [canvas, this.ground.canvas, this.rails.canvas, this.orders.canvas]) {
       c.addEventListener("contextrestored", () => {
         this.forget();
         again();
@@ -232,6 +234,7 @@ export class Renderer {
     this.typical = geo.typical || 1;
     this.palette.setMap(st);
     this.ground.setMap(geo, st);
+    this.rails.forget();
     this.stamps.clear();
     this.places = new Places(geo.sites);
     this.extents = geo.cells.map((cell, i) => Math.max(0, ...cell.map((p) => Math.hypot(p.x - geo.sites[i].x, p.y - geo.sites[i].y))));
@@ -253,6 +256,7 @@ export class Renderer {
     if (!this.geo || !this.st) return;
     this.palette.setMap(this.st);
     this.ground.forget();
+    this.rails.forget();
     this.stamps.clear();
     this.ordersOf = [];
   }
@@ -317,6 +321,9 @@ export class Renderer {
     this.ground.draw(c, store, camera, hl.mode, this.width, this.height, this.dpr, hurry);
     const cam = this.ground.aligned(camera);
 
+    if (hl.mode === "economy") {
+      this.rails.draw(c, store, cam, this.width, this.height, this.dpr, geo, this.ground.stretched);
+    }
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
       this.path(geo.cells[hl.hover], cam);
       c.fillStyle = "rgba(255, 255, 255, 0.12)";
@@ -374,7 +381,7 @@ export class Renderer {
 
   // ---- What is on the way ----
 
-  /** Ways without a railway that products went along in the last tick. The railways are part of the ground. */
+  /** Ways without a railway that products went along in the last tick. The railways are under them (rails.ts). */
   private drawRoads(store: Store, cam: Camera) {
     const c = this.ctx;
     const { sites } = this.geo!;

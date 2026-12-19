@@ -138,9 +138,9 @@ export class Line implements LinePort {
   private staffBroken = false;
   /**
    * Marches and halts of the staff whose results are still to come, with the tick they were to be
-   * applied in, -1 until accepted. Nobody asked for them one by one.
+   * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
-  private readonly quiet = new Map<number, number>();
+  private readonly quiet = new Map<number, { applied: number; what: string }>();
   /** Changes of corps the staff gave while the connection was being replaced, with the match: they go with the next connection to it. */
   private held: { key: string; cmd: CommandCmd }[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
@@ -265,7 +265,7 @@ export class Line implements LinePort {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
           if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise" || cmd.case === "send") this.works.set(seq, cmd);
-          this.quiet.set(seq, -1);
+          this.quiet.set(seq, { applied: -1, what: cmd.case });
           if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
         }
       }
@@ -415,7 +415,7 @@ export class Line implements LinePort {
       }
       if (msg.case === "delta") {
         const tick = Number(msg.value.tick);
-        for (const [seq, applied] of this.quiet) {
+        for (const [seq, { applied }] of this.quiet) {
           if (applied < 0 || tick < applied) continue;
           this.quiet.delete(seq);
           this.works.delete(seq);
@@ -440,15 +440,19 @@ export class Line implements LinePort {
     const built = this.byHand.get(r.clientSeq);
     if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
     else this.byHand.delete(r.clientSeq);
-    if (!this.quiet.has(r.clientSeq)) return this.show(bytes, at);
-    if (r.status === CommandStatus.ACCEPTED) return void this.quiet.set(r.clientSeq, Number(r.applyTick));
+    const asked = this.quiet.get(r.clientSeq);
+    if (!asked) return this.show(bytes, at);
+    if (r.status === CommandStatus.ACCEPTED) {
+      asked.applied = Number(r.applyTick);
+      return;
+    }
     this.quiet.delete(r.clientSeq);
     const work = this.works.get(r.clientSeq);
     this.works.delete(r.clientSeq);
     if (work) this.drop(work);
     const why = RejectReason[r.reason] ?? String(r.reason);
     this.refused[why] = (this.refused[why] ?? 0) + 1;
-    if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);
+    if (!EXPECTED.has(r.reason)) console.warn(`an order of the staff was refused: ${asked.what}, ${RejectReason[r.reason]}`);
   }
 
   private reconnectNow() {

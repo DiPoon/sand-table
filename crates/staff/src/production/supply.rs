@@ -93,6 +93,10 @@ pub(crate) struct Supply {
     pub pent: Vec<ProvinceId>,
     /// 가득 차 멈춘 공장의 칸 가운데, 그 칸의 일과 사단이나 전선이 쓸 몫으로 잡아 두어 내보내지 않는 곳. 번호 순.
     pub saving: Vec<ProvinceId>,
+    /// 길이 막은 곳(`pent`) 가운데, 막힌 철도를 푸는 줄이 더 나를 길을 찾지 못한 곳. 번호 순.
+    pub walled: Vec<ProvinceId>,
+    /// 길이 막은 곳 가운데, 더 나를 길은 찾았지만 값을 댈 재고가 모자라 아직 넓히지 못하는 곳. 번호 순.
+    pub unpaid: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.

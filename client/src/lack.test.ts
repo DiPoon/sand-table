@@ -85,8 +85,17 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("carry");
     turn(store, ProductionKind.RAILS);
     expect(adviceFor(store, 0)).toBe("widen");
+    // That another place has no way to widen says nothing of this one.
     store.production.standings = [{ kind: ProductionKind.RAILS, progress: ProductionProgress.BARREN } as Standing];
-    expect(adviceFor(store, 0)).toBe("barren");
+    store.supply.walled = [1];
+    expect(adviceFor(store, 0)).toBe("widen");
+    store.supply.unpaid = [0];
+    expect(fullText(store, 0)).toBe("");
+    expect(adviceFor(store, 0)).toBe("unpaid");
+    store.supply.walled = [0];
+    expect(adviceFor(store, 0)).toBe("walled");
+    expect(S.advice.unpaid).toContain("값을 댈 생산품이 모자랍니다");
+    expect(S.advice.walled).toContain("더 나를 길을 찾지 못했습니다");
   });
 
   it("is not that the hubs are full while one of them has room", () => {

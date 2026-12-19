@@ -498,14 +498,16 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     await page.locator('.mapmodes button[data-mode="political"]').click();
   });
 
-  await test.step("each kind of change is painted, and only around where it is", async () => {
+  await test.step("each kind of change shows at once, and the ground is painted only for its own and only around it", async () => {
     await page.locator('.mapmodes button[data-mode="economy"]').click();
     const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
     await look(page, home, 60);
-    const { still, results } = await page.evaluate((home) => {
-      const s = window.sandtable.store;
+    const results = await page.evaluate((home) => {
+      const g = window.sandtable;
+      const s = g.store;
       const near = new Set([home, ...s.static!.neighbours[home]]);
       const rail = s.rails.findIndex((r) => near.has(r.a) && near.has(r.b) && r.level > 0 && r.flow !== undefined);
+      const { a, b } = s.rails[rail];
       const cell = (change: (p: typeof s.provinces[0]) => object) => () => {
         const was = s.provinces[home];
         s.provinces[home] = { ...was, ...change(was) };
@@ -516,37 +518,45 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         s.rails = was.flatMap((r, i) => (i !== rail ? [r] : change ? [{ ...r, ...change }] : []));
         return () => { s.rails = was; };
       };
+      // The player's railways are drawn over the ground in every frame: hundreds of them change with the ticks.
       const changes: Record<string, () => () => void> = {
         controller: cell(() => ({ controller: 1, own: undefined })),
         fog: cell(() => ({ visible: false })),
-        "a battle that cuts the railways": cell(() => ({ inBattle: true })),
+        "a railway that a battle cuts": cell(() => ({ inBattle: true })),
         "a wider railway": track({ level: s.rails[rail].level + 1 }),
         "a railway that turns": track({ day: { state: "open", way: s.rails[rail].day!.way > 0 ? -1 : 1 } }),
-        "a railway that is full": track({ day: { state: "full", way: 1 } }),
+        "a railway that was full for a day": track({ day: { state: "full", way: 1 } }),
         "a railway that is gone": track(null),
+        "what a railway carries in one tick": track({ flow: 1e6 }),
       };
-      // What it carries in one tick is no change: a hundred of them would paint most of the ground.
-      window.frame();
-      const back = track({ flow: 1e6 })();
-      const still = window.frame().ground.painted.blocks;
-      back();
-      window.frame();
-      return { still, results: Object.entries(changes).map(([name, change]) => {
+      /** The strip of the screen that the railway runs through. */
+      const strip = () => {
+        const c = (g as any).renderer.ctx as CanvasRenderingContext2D;
+        const dpr = (g as any).renderer.dpr as number;
+        const [p, q] = [a, b].map((id) => (g as any).cam.toScreen((g as any).geometry.sites[id]));
+        const [x, y] = [Math.min(p.x, q.x) - 6, Math.min(p.y, q.y) - 6];
+        return c.getImageData(x * dpr, y * dpr, (Math.abs(p.x - q.x) + 12) * dpr, (Math.abs(p.y - q.y) + 12) * dpr).data;
+      };
+      return Object.entries(changes).map(([name, change]) => {
         window.frame();
+        const before = strip();
         const back = change();
         const { blocks, of } = window.frame().ground.painted;
+        const after = strip();
         const wrong = window.frame().ground.wrong(s);
         back();
         window.frame();
-        return { name, painted: blocks > 0, part: blocks / of, wrong };
-      }) };
+        return { name, part: blocks / of, wrong, shows: before.some((v, i) => Math.abs(v - after[i]) > 24) };
+      });
     }, home);
-    expect(still).toBe(0);
-    expect(results).toHaveLength(7);
+    expect(results).toHaveLength(8);
     for (const r of results) {
-      expect(r.painted, r.name).toBe(true);
-      expect(r.part, r.name).toBeLessThan(0.1);
+      if (["controller", "fog"].includes(r.name)) {
+        expect(r.part, r.name).toBeGreaterThan(0);
+        expect(r.part, r.name).toBeLessThan(0.1);
+      } else expect(r.part, r.name).toBe(0);
       expect(r.wrong, r.name).toBeLessThan(ROUGH);
+      if (!r.name.startsWith("what")) expect(r.shows, r.name).toBe(true);
     }
     await page.locator('.mapmodes button[data-mode="political"]').click();
   });

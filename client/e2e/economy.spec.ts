@@ -157,6 +157,7 @@ const stoppedHubs = (page: Page) =>
 
 const CUT: [number, number, number] = [0xa3, 0x26, 0x2b];
 const CARRIES: [number, number, number] = [0x2b, 0x6b, 0x4c];
+const FULL: [number, number, number] = [0xe2, 0x57, 0x1e];
 
 const stockOf = (page: Page, key: string) =>
   page.evaluate((key) => {
@@ -259,6 +260,14 @@ test.describe("stocks and railways", () => {
       expect(await railShows(a, "c02", "c03", CARRIES)).toBeGreaterThan(12); // an arrow and the amount lie over the rest
       await expect(row(a, "철도 → Dorrance")).toHaveText("60 / 60 · 한도까지 참");
       await shot(a, "1-full-railway");
+      // Once it was full for a day the line is orange too. (That it counts so is for store.test.ts: here the front is full before.)
+      await a.evaluate(() => {
+        const s = window.sandtable.store;
+        const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+        s.rail(id("c02"), id("c03"))!.day = { state: "full", way: 1 };
+      });
+      expect(await railShows(a, "c02", "c03", FULL)).toBeGreaterThan(12);
+      expect(await railShows(a, "c02", "c03", CARRIES)).toBe(0);
       // The other side sees that the hub is there, and nothing of what it holds.
       expect(await stockOf(b, "c01")).toBeUndefined();
       await openProvince(b, "c01");

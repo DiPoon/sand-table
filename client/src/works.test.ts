@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, ProductionKind as Line, ProductionPlanSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { Lack, ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus, lineStatus } from "./ui/works";
@@ -344,6 +344,20 @@ describe("how a line of the list is getting on", () => {
     expect(status(store, Line.FIGHTING).text).toBe(S.line.waiting);
     store.divisions = [];
     expect(status(store, Line.FIGHTING).short).toBe(S.line.met);
+  });
+
+  it("says in words that a work waits for a send, and what the line of railways found", () => {
+    const waiting = makeStore([], [{ kind: WorkKind.FACTORY, province: 2, level: 1 }]);
+    waiting.works[0].lack = Lack.WAITING;
+    expect(status(waiting, Line.MANUAL).text).toBe("보낼 차례를 기다림");
+    const store = makeStore();
+    store.production.list.lines.find((l) => l.kind === Line.RAILS)!.on = true;
+    const standing = store.production.standings.find((s) => s.kind === Line.RAILS)!;
+    Object.assign(standing, { progress: ProductionProgress.BARREN, goal: 2 });
+    store.supply.walled = [1, 2];
+    expect(status(store, Line.RAILS).text).toContain("막힌 곳에서 더 나를 길을 찾지 못함");
+    store.supply.unpaid = [2];
+    expect(status(store, Line.RAILS).text).toContain("철도를 놓을 생산품이 모자람");
   });
 
   it("takes tearing down for what it is, and lets it hide no reason", () => {

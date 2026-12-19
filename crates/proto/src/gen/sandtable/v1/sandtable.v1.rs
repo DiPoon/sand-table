@@ -1515,6 +1515,13 @@ pub struct SupplyPlan {
     /// works and divisions of the province or for the front.
     #[prost(uint32, repeated, tag="7")]
     pub saving: ::prost::alloc::vec::Vec<u32>,
+    /// What the line that widens railways found for places the ways hold up: no way that could carry
+    /// more, and a way for which the products are missing. Those in neither are on their way to be
+    /// widened, or not looked at yet.
+    #[prost(uint32, repeated, tag="8")]
+    pub walled: ::prost::alloc::vec::Vec<u32>,
+    #[prost(uint32, repeated, tag="9")]
+    pub unpaid: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {
@@ -1875,7 +1882,7 @@ pub enum ProductionProgress {
     Crowded = 8,
     /// all that is left is what the player cancelled
     GivenUp = 9,
-    /// there are railways to lay, and no products reach them
+    /// there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more
     Barren = 10,
     /// no more factories while some stand still for want of room
     Idle = 11,
