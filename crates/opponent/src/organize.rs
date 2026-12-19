@@ -12,8 +12,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, DivisionId, Membership, ProvinceId};
+use sim::{ArmyId, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
 use staff::{Army, Line, Mission, Order, ProductionList, Staff, Task};
+use view::View;
 
 use crate::ground::Ground;
 use crate::tuning;
@@ -306,6 +307,35 @@ fn fields_at(ground: &Ground, staff: &Staff, piece: usize) -> Vec<ArmyId> {
 fn idle_field(staff: &Staff, corps: ArmyId) -> Option<ArmyId> {
     let field = army(staff, army(staff, corps)?.parent?)?;
     field.queue.is_empty().then_some(field.id)
+}
+
+/// 군단도 사단도 없는 나라의 첫 사단을, 재고가 가장 많은 허브에서 무소속으로 만들게 한다.
+///
+/// 자동 생산 목록은 군단에 넣을 사단만 만들고, 군단은 사단이 있어야 생긴다([`enlist`]). 그래서 둘 다 없으면
+/// 생산품이 쌓여도 영영 군이 없다. 하나만 나오면 군단으로 묶이고, 그다음은 목록이 만든다. 이미 만들고 있으면
+/// 더 시키지 않는다.
+pub(crate) fn first_division(
+    view: &View,
+    us: FactionId,
+    unit_type: UnitTypeId,
+) -> Option<sim::Order> {
+    let mut works = view.faction.works.iter();
+    let coming = works.any(|w| matches!(w.job, Job::Raise { .. }));
+    if coming || !view.armies.is_empty() || view.divisions.iter().any(|d| d.faction == us) {
+        return None;
+    }
+    let hubs = view.provinces.iter().enumerate().filter_map(|(i, p)| {
+        let ours = p.controller == Some(us) && p.hub > 0 && !p.in_battle;
+        let stock = p.own.as_ref()?.stock;
+        ours.then_some((stock, Reverse(i)))
+    });
+    let (_, Reverse(at)) = hubs.max()?;
+    Some(sim::Order::Raise {
+        at: ProvinceId::from_index(at),
+        unit_type,
+        army: None,
+        count: 1,
+    })
 }
 
 /// 자동 생산 목록. 철도를 잇고 재고를 얼마쯤 채운 다음, 남는 것으로 공장과 사단을 만든다.

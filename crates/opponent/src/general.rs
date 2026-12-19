@@ -82,8 +82,8 @@ impl General {
         self.offensive.as_ref()
     }
 
-    /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않는다.
-    pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) {
+    /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않고 거짓이다.
+    pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) -> bool {
         let due = match self.judged {
             None => true,
             // 따질 틱을 지났는가로 본다: 늦은 상대는 틱을 건너뛰어 보므로 꼭 그 틱을 보지 못할 수 있다.
@@ -93,13 +93,14 @@ impl General {
             }
         };
         if !due {
-            return;
+            return false;
         }
         if self.judged.is_none() {
             self.rest = view.tick + tuning::SETTLE;
         }
         self.judged = Some(view.tick);
         self.judge(&Ground::new(map, view, self.us), staff);
+        true
     }
 
     fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
