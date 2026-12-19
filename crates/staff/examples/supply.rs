@@ -1,12 +1,13 @@
 //! 참모끼리 두는 판에서 물류와 시간을 잰다(docs/economy.md §9, §11). 검사가 아니라 재는 도구다.
 //!
-//! `cargo run --release -p staff --example supply -- <시나리오> <작전> [틱 수] [목록] [나라] [데이터] [시드]`
+//! `cargo run --release -p staff --example supply -- <시나리오> <작전> [틱 수] [목록] [나라] [데이터] [시드] [줄마다 일] [찍는 간격]`
 //! (레포의 루트에서)
 //!
 //! 작전은 `front`, `mainland`, `none`이고 군단마다 가장 가까운 접경에 건다. 마친 군단에는 하루마다 다시
 //! 건다. 목록은 `on`이나 `off`(자동 생산 목록을 처음 차례로 모두 켜는가), 나라는 진영의 키나 `all`이다.
 //! 나머지 나라는 명령하지 않는다. 시나리오가 `grid`면 데이터 대신 1만 칸의 격자다(나라 넷, 사단 천, 허브 천사백). 데이터 디렉토리에 `<시나리오>.stock`(칸의 키와 재고)이 있으면 처음
-//! 재고로 쓴다.
+//! 재고로 쓴다. 찍는 간격을 주면 그만큼의 틱마다, 공장의 칸에서 거두는 보내기가 자리를 쥔 시간과 양, 길과 재고가 있는데
+//! 일이 받지 못한 몫까지 찍는다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -110,6 +111,130 @@ struct Tally {
     most_orders: usize,
 }
 
+/// 공장의 칸에서 허브로 거두는 보내기가 자리를 얼마나 쥐는가와, 일이 받지 못한 까닭. 구간마다 새로 센다.
+#[derive(Default)]
+struct Holding {
+    /// 아직 걸려 있는 것: 번호, 건 틱, 건 양.
+    live: std::collections::BTreeMap<u32, (u64, i64)>,
+    done: u64,
+    ticks: u64,
+    longest: u64,
+    amount: i64,
+    /// 틱마다 쥔 수의 합.
+    held: usize,
+    /// 공장의 것이 아닌 것까지, 가장 많이 걸린 수.
+    most: usize,
+    /// 일이 받지 못한 몫과, 그 가운데 반 넘게 찬 허브에서 그 틱에 남은 구간으로 댈 수 있던 것.
+    unfed: i64,
+    could: i64,
+}
+
+impl Holding {
+    fn note(&mut self, world: &World, state: &State, faction: FactionId) {
+        let list = &state.sends[faction.index()].list;
+        let hub = |p: ProvinceId| state.provinces[p.index()].hub > 0;
+        let gathers = list.iter().filter(|s| !hub(s.from()) && hub(s.to()));
+        let mut live = std::collections::BTreeMap::new();
+        for send in gathers {
+            let new = (state.tick, send.left + send.moved);
+            live.insert(send.id.0, *self.live.get(&send.id.0).unwrap_or(&new));
+        }
+        for (id, (since, amount)) in &self.live {
+            if !live.contains_key(id) {
+                self.done += 1;
+                self.ticks += state.tick - since;
+                self.longest = self.longest.max(state.tick - since);
+                self.amount += amount;
+            }
+        }
+        self.held += live.len();
+        self.most = self.most.max(list.len());
+        self.live = live;
+        self.unfed(world, state, faction);
+    }
+
+    /// 일마다, 이번 틱에 더 받을 수 있던 몫. 구간은 같은 틱의 앞선 일이 쓴 만큼 줄인다.
+    fn unfed(&mut self, world: &World, state: &State, faction: FactionId) {
+        let economy = &world.rules.economy;
+        let mut flow = std::collections::BTreeMap::new();
+        for send in &state.sends[faction.index()].list {
+            for pair in send.path.windows(2) {
+                let edge = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+                *flow.entry(edge).or_insert(0) += send.moved;
+            }
+        }
+        let embattled = state.embattled();
+        let open = |p: ProvinceId| {
+            world.passable(p) && state.controller(p) == Some(faction) && !embattled[p.index()]
+        };
+        for work in &state.factions[faction.index()].works {
+            let (at, pace) = match work.job {
+                sim::Job::Raise { at, unit_type, .. } => {
+                    (at, world.unit_type(unit_type).raise_pace)
+                }
+                sim::Job::Factory { at, .. } => (at, economy.factory_build.pace),
+                sim::Job::Hub { at, .. } => (at, economy.hub_build.pace),
+                sim::Job::Rail { a, .. } => (a, economy.rail_build.pace),
+                sim::Job::Demolish { .. } => continue,
+            };
+            let missing = pace - work.received;
+            if missing <= 0 || !open(at) {
+                continue;
+            }
+            self.unfed += missing;
+            // 남은 구간으로 이어진, 반 넘게 찬 가장 가까운 허브. 길의 가장 좁은 자리만큼만 센다.
+            let room = |flow: &std::collections::BTreeMap<_, i64>, a: ProvinceId, b: ProvinceId| {
+                let edge = (a.min(b), a.max(b));
+                let rail = state.rails.iter().find(|r| (r.a, r.b) == edge);
+                economy.capacity(rail.map_or(0, |r| r.level))
+                    - flow.get(&edge).copied().unwrap_or(0)
+            };
+            let mut from = std::collections::BTreeMap::from([(at, (at, missing))]);
+            let mut queue = std::collections::VecDeque::from([at]);
+            while let Some(here) = queue.pop_front() {
+                let p = &state.provinces[here.index()];
+                let narrowest = from[&here].1;
+                if here != at && p.hub > 0 && 2 * p.stock >= economy.storage(p.hub) {
+                    let mut step = here;
+                    while step != at {
+                        let next = from[&step].0;
+                        *flow.entry((step.min(next), step.max(next))).or_insert(0) += narrowest;
+                        step = next;
+                    }
+                    self.could += narrowest;
+                    break;
+                }
+                for edge in &world.province(here).edges {
+                    let left = room(&flow, here, edge.to).min(narrowest);
+                    if open(edge.to) && left >= 5 * PRODUCT && !from.contains_key(&edge.to) {
+                        from.insert(edge.to, (here, left));
+                        queue.push_back(edge.to);
+                    }
+                }
+            }
+        }
+    }
+
+    fn print(&mut self, ticks: i64) {
+        let done = self.done.max(1);
+        println!(
+            "      held {} (most of all sends {}), {} ticks each, longest {}, {} at once | works short {} a tick, {} of it could come",
+            self.held / usize::try_from(ticks).unwrap(),
+            self.most,
+            self.ticks / done,
+            self.longest,
+            self.amount / PRODUCT / i64::try_from(done).unwrap(),
+            self.unfed / PRODUCT / ticks,
+            self.could / PRODUCT / ticks,
+        );
+        let live = std::mem::take(&mut self.live);
+        *self = Self {
+            live,
+            ..Self::default()
+        };
+    }
+}
+
 /// 벤치 `step/10k`만 한 격자. 공장은 허브 셋에 하나이고, 허브는 절반까지 차 있다.
 fn large() -> World {
     let mut world = sim::testkit::grid(100, 100, 4, 250);
@@ -136,6 +261,8 @@ fn main() {
     let ticks: u64 = arg(2, "400").parse().unwrap();
     let (list_on, who, data) = (arg(3, "on") == "on", arg(4, "all"), arg(5, "data"));
     let seed: u64 = arg(6, "1").parse().unwrap();
+    // 줄마다 함께 벌이는 일의 수를 바꿔 볼 때. 0이면 처음 값이다.
+    let at_once: usize = arg(7, "0").parse().unwrap();
     let mut world: World = match name.as_str() {
         "grid" => large(),
         name => data::load(Path::new(&data), name).unwrap(),
@@ -159,9 +286,14 @@ fn main() {
         .map(FactionId::from_index)
         .map(|f| (f, Staff::new(map.clone(), f)))
         .collect();
+    // 이만큼의 틱마다 그동안의 값을 찍는다. 0이면 끝에만 찍는다.
+    let every: u64 = arg(8, "0").parse().unwrap();
     if list_on {
         let mut list = ProductionList::standard(&map);
         list.lines = Line::STANDARD.map(|line| (line, true)).to_vec();
+        if at_once > 0 {
+            list.works = at_once;
+        }
         for (_, staff) in &mut players {
             staff.order(&Order::SetProduction(list.clone())).unwrap();
         }
@@ -171,6 +303,10 @@ fn main() {
     let (mut deciding, mut steps, mut together) =
         (Times::default(), Times::default(), Times::default());
     let mut deaths = vec![0; world.factions.len()];
+    let mut periods: Vec<(i64, i64, i64, Holding)> = players
+        .iter()
+        .map(|_| (0, 0, 0, Holding::default()))
+        .collect();
     while state.tick < ticks && !state.is_over(&world) {
         let mut input = Vec::new();
         let mut whole = Duration::ZERO;
@@ -234,6 +370,30 @@ fn main() {
                     tally.strength += i64::from(d.strength) * 1000 / i64::from(unit.max_strength);
                     tally.org += i64::from(d.org) * 1000 / i64::from(unit.max_org);
                     tally.standing += 1;
+                }
+            }
+        }
+        if every > 0 {
+            for (((faction, _), tally), period) in players.iter().zip(&tallies).zip(&mut periods) {
+                let (potential, wasted, used, holding) = period;
+                holding.note(&world, &state, *faction);
+                if state.tick.is_multiple_of(every) {
+                    let n = i64::try_from(every).unwrap();
+                    let use_now = tally.repaired + tally.built + tally.mustered;
+                    let own = |p: &&sim::ProvinceState| p.controller == Some(*faction);
+                    let own = state.provinces.iter().filter(own);
+                    println!(
+                        "    {} {}: wasted {} of {}, used {}, factories {}, raised {}",
+                        world.factions[faction.index()].key,
+                        state.tick,
+                        (tally.wasted - *wasted) / PRODUCT / n,
+                        (tally.potential - *potential) / PRODUCT / n,
+                        (use_now - *used) / PRODUCT / n,
+                        own.map(|p| u32::from(p.factory)).sum::<u32>(),
+                        state.factions[faction.index()].raised.iter().sum::<u32>(),
+                    );
+                    holding.print(n);
+                    (*potential, *wasted, *used) = (tally.potential, tally.wasted, use_now);
                 }
             }
         }

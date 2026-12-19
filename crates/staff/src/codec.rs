@@ -10,8 +10,8 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use sim::{
-    ArmyId, Command, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, UnitTypeId,
-    WorkId,
+    ArmyId, Command, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, SendId,
+    UnitTypeId, WorkId,
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
@@ -20,9 +20,9 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Against, Enemy, Mission};
 use crate::production::{
-    Asked, AskedSend, AutoWork, Avoided, Cause, GivenUp, Held, Lack, Line, Narrow, Production,
-    ProductionList, Progress, RefusedLink, RefusedRelief, Stage, Standing, Supply, Task as Job,
-    TheirWork,
+    Asked, AskedSend, AutoWork, Avoided, Cause, GivenUp, Held, Idle, Lack, Line, Narrow,
+    Production, ProductionList, Progress, RefusedLink, RefusedRelief, Stage, Standing, Supply,
+    Task as Job, TheirWork,
 };
 
 /// 맨 앞의 네 글자.
@@ -577,6 +577,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         relieving,
         unrelieved,
         supply,
+        idle: Idle { share, holding },
         standings,
     } = production;
     write_all(e, lines, |e, &(line, on)| {
@@ -691,6 +692,8 @@ fn write_production(e: &mut Encoder, production: &Production) {
         write_all(e, edges, write_edge);
     });
     write_supply(e, supply);
+    e.i64(*share);
+    e.bool(*holding);
     for standing in standings {
         let Standing {
             progress,
@@ -715,6 +718,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
             Progress::Crowded => 8,
             Progress::GivenUp => 9,
             Progress::Barren => 10,
+            Progress::Idle => 11,
         });
         e.i64(*received);
         e.i64(*done);
@@ -736,6 +740,7 @@ fn write_supply(e: &mut Encoder, supply: &Supply) {
         last_send,
         asked,
         narrow,
+        stuck,
         divisions,
         works,
     } = supply;
@@ -750,7 +755,14 @@ fn write_supply(e: &mut Encoder, supply: &Supply) {
     });
     write_all(e, narrow, |e, Narrow { at, line, since }| {
         e.u32(at.0);
-        write_line_of(e, *line);
+        e.bool(line.is_some());
+        if let Some(line) = line {
+            write_line_of(e, *line);
+        }
+        e.u64(*since);
+    });
+    write_all(e, stuck, |e, (id, since)| {
+        e.u32(id.0);
         e.u64(*since);
     });
     write_all(e, divisions, |e, (id, lack)| {
@@ -779,10 +791,14 @@ fn read_supply(d: &mut Decoder<'_>, map: &Map) -> Result<Supply> {
         narrow: read_all(d, 13, |d| {
             Ok(Narrow {
                 at: read_province(d, map)?,
-                line: read_line_of(d)?,
+                line: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
                 since: d.u64()?,
             })
         })?,
+        stuck: read_all(d, 12, |d| Ok((SendId(d.u32()?), d.u64()?)))?,
         divisions: read_all(d, 5, |d| Ok((DivisionId(d.u32()?), read_lack(d)?)))?,
         works: read_all(d, 5, |d| Ok((WorkId(d.u32()?), read_lack(d)?)))?,
     };
@@ -790,6 +806,7 @@ fn read_supply(d: &mut Decoder<'_>, map: &Map) -> Result<Supply> {
     let sound = supply.rally.is_sorted_by(|a, b| a < b)
         && supply.favored.is_sorted_by(|a, b| a < b)
         && supply.works.is_sorted_by(|a, b| a.0 < b.0)
+        && supply.stuck.is_sorted_by(|a, b| a.0 < b.0)
         && supply.asked.iter().all(|a| a.path.len() > 1);
     sound
         .then_some(supply)
@@ -932,6 +949,12 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             })
         })?,
         supply: read_supply(d, map)?,
+        idle: Idle {
+            share: Some(d.i64()?)
+                .filter(|share| (0..=1_000_000).contains(share))
+                .ok_or(DecodeError::Invalid("idle factories of the staff memory"))?,
+            holding: d.bool()?,
+        },
         standings: {
             let mut standings = [Standing::default(); 9];
             for standing in &mut standings {
@@ -948,6 +971,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                         8 => Progress::Crowded,
                         9 => Progress::GivenUp,
                         10 => Progress::Barren,
+                        11 => Progress::Idle,
                         _ => return Err(DecodeError::Invalid("production line")),
                     },
                     received: d.i64()?,
@@ -1182,9 +1206,10 @@ mod tests {
             }]),
             narrow: Vec::from([Narrow {
                 at: ProvinceId(2),
-                line: Line::Raise,
+                line: Some(Line::Raise),
                 since: 3,
             }]),
+            stuck: Vec::from([(SendId(4), 2), (SendId(9), 3)]),
             divisions: Vec::from([(DivisionId(3), Lack::Cut)]),
             works: Vec::from([(WorkId(1), Lack::Narrow), (WorkId(2), Lack::Coming)]),
         };
@@ -1219,7 +1244,7 @@ mod tests {
         assert!(read > 0);
     }
 
-    /// 판을 30틱 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 저장. 잘리면 거부하고, 망가졌는데 읽힌 것도
+    /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 저장. 잘리면 거부하고, 망가졌는데 읽힌 것도
     /// 계획을 내고 다시 저장한다.
     #[test]
     fn a_damaged_production_list_at_work_never_brings_the_staff_down() {
@@ -1238,14 +1263,14 @@ mod tests {
             *on = true;
         }
         staff.order(&Order::SetProduction(list)).unwrap();
-        for _ in 0..30 {
+        while state.tick < 30 || state.sends[0].list.is_empty() {
+            assert!(state.tick < 200, "nothing is on its way");
             let orders = staff.commands().into_iter();
             let orders: Vec<_> = orders.map(|order| Command { faction: us, order }).collect();
             engine.step(&mut state, &orders);
             staff.observe(&view::View::build(engine.world(), &state, us));
         }
         assert!(!staff.auto_works().is_empty());
-        assert!(!state.sends[0].list.is_empty());
         let whole = staff.save();
         for end in 0..whole.len() {
             assert!(load(&map, us, &whole[..end]).is_err(), "{end}");

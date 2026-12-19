@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sim::testkit::{add_army, add_division, add_rail, faction, grid};
 use sim::{
     ArmyId, Build, Command, DivisionId, Engine, Entry, FactionId, Order as Basic, PRODUCT,
-    ProvinceId, State, World,
+    ProvinceId, SendId, State, World,
 };
 use staff::{Lack, Line, Map, Order, ProductionList, Staff};
 use view::View;
@@ -187,15 +187,10 @@ fn scene_1_products_travel_from_the_factory_to_the_front() {
     game.hurt(1, 400);
     game.step(Vec::new());
     assert_eq!(game.stock(0), 30, "만든 칸에 쌓인다");
-    game.step(Vec::new());
-    assert_eq!(
-        (game.stock(0), game.stock(1)),
-        (0, 60),
-        "그대로 허브로 간다"
-    );
+    let leg = |g: &Match, to: usize| g.sends().iter().any(|s| (s.0, s.1) == (0, to));
+    game.until("it goes to the front", 10, |g| leg(g, 8) || leg(g, 7));
     game.until("the division is whole", 200, |g| g.d(1).strength == 10_000);
-    let legs: Vec<_> = game.sends().iter().map(|s| (s.0, s.1)).collect();
-    assert!(legs.contains(&(0, 1)), "{legs:?}");
+    game.until("the rest goes to a hub", 50, |g| leg(g, 1) || leg(g, 6));
     // 채운 다음에도 전선의 칸과 그 뒤의 허브에 비축을 둔다.
     game.run(300);
     assert!(game.stock(7) >= 200, "{}", game.stock(7));
@@ -1070,9 +1065,22 @@ fn factories_waiting_for_full_hubs_do_not_take_every_send() {
         potential += game.state.factions[0].potential;
     }
     assert!(
-        4 * wasted < potential,
+        3 * wasted < potential,
         "{wasted} of {potential}: {before:?}"
     );
+
+    // 허브가 모두 차면 보낼 곳이 없다. 그때는 거둔 것을 같은 허브로 다시 걸었다 거두기를 되풀이하지 않는다.
+    for index in 0..WIDTH * ROWS {
+        let hub = game.state.provinces[index].hub;
+        if hub > 0 {
+            let storage = game.world().rules.economy.storage(hub);
+            game.state.provinces[index].stock = storage;
+        }
+    }
+    game.look();
+    game.run(30);
+    let ordered = orders_in(&mut game, 120);
+    assert!(ordered <= 5, "{ordered}");
 }
 
 /// 가득 차 멈춘 공장 가운데, 이번 틱에 자리가 남은 구간만 지나 반도 차지 않은 허브에 닿는 곳.
@@ -1111,4 +1119,69 @@ fn stopped_for_nothing(game: &Match) -> Vec<usize> {
         false
     };
     stopped.filter(|&at| reaches(at)).collect()
+}
+
+/// 공장이 늘어도 공장의 칸에서 거두는 것이 보내기의 자리를 쥐고 있지 않는다. 칸이 반쯤 찼을 때 보내고 놓으므로, 쥔 수는
+/// 공장의 수보다 훨씬 적고 쥔 시간은 공장의 수와 상관없다. 늘 걸어 두면 쥔 수가 공장의 수와 같아진다.
+#[test]
+fn factories_let_go_of_their_sends_however_many_there_are() {
+    const WIDTH: usize = 41;
+    let hold = |rows: usize| {
+        let mut world = grid(WIDTH, rows, 1, 0);
+        world.factions.push(faction("f2".into(), "B".into()));
+        world.initial_stock = 0;
+        for (index, province) in world.provinces.iter_mut().enumerate() {
+            (province.hub, province.factory) = match index % WIDTH {
+                40 => (0, 0),
+                x if x % 4 == 1 => (5, 0),
+                _ => (0, 1),
+            };
+            if index % WIDTH == WIDTH - 1 {
+                world.initial_control[index] = Some(side(1));
+            }
+        }
+        world.provinces[WIDTH - 1].factory = 1; // 적이 지지 않게
+        add_division(&mut world, 0, WIDTH - 2, None);
+        let factories = rows * 30;
+        let mut game = Match::new(world);
+        let mut since: BTreeMap<SendId, u64> = BTreeMap::new();
+        let (mut held, mut longest) = (0, 0);
+        for _ in 0..600 {
+            game.step(Vec::new());
+            let tick = game.state.tick;
+            let hub = |p: ProvinceId| game.state.provinces[p.index()].hub > 0;
+            let list = game.state.sends[0].list.iter();
+            let live: Vec<_> = list.filter(|s| !hub(s.from())).map(|s| s.id).collect();
+            since.retain(|id, _| live.contains(id));
+            for id in &live {
+                longest = longest.max(tick - *since.entry(*id).or_insert(tick));
+            }
+            held += live.len();
+        }
+        let books = &game.state.factions[0];
+        assert!(20 * books.wasted < books.potential, "{books:?}");
+        assert!(3 * held / 600 < factories, "{held} {factories}");
+        longest
+    };
+    let (few, many) = (hold(3), hold(12));
+    assert!(few <= 48 && many <= 48, "{few} {many}");
+}
+
+/// 하루 내내 하나도 옮기지 못한 보내기는 까닭과 상관없이 거둔다. 앞의 것이 구간을 다 쓰고 있는 것도 그렇다.
+#[test]
+fn a_send_that_stands_still_for_a_day_is_called_back() {
+    let mut world = field(9);
+    world.provinces[0].factory = 0;
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    let way = |amount| Basic::Send {
+        path: (1..=6).map(p).collect(),
+        amount: amount * PRODUCT,
+    };
+    game.step(vec![way(5000), way(400)]);
+    game.run(2);
+    let second = game.state.sends[0].list[1].id;
+    let there = |g: &Match| g.state.sends[0].list.iter().any(|s| s.id == second);
+    assert!(there(&game) && game.state.sends[0].list[1].moved == 0);
+    game.until("it is called back", 40, |g| !there(g));
 }

@@ -26,6 +26,13 @@ pub(crate) const LOT: i64 = 50 * PRODUCT;
 /// 구간의 길이를 잴 때, 용량이 이만큼이면 1이다. 좁을수록 멀다.
 const NARROWNESS: i64 = 3600 * PRODUCT;
 
+/// 급하지 않은 것을 한 번에 보내는 가장 적은 양: 철도 없는 길이 하루에 나르는 양의 4분의 1. 길에 이만큼의 자리와
+/// 재고가 있어야 건다. 조금씩 잘라 보내면 나르는 양에 견줘 거는 보내기가 많아져, 한 번 따질 때 걸 수 있는 수가 먼저
+/// 떨어진다. 반나절 치보다 크면 철도 없는 길로는 아무것도 보내지 못하므로, 길이 나르는 양에서 정한다.
+pub(crate) fn least(map: &Map) -> i64 {
+    (map.economy.capacity(0) * DAY / 4).max(LOT)
+}
+
 /// 이어진 땅 하나의 번호. 바다 건너 땅의 재고로는 본토에서 아무것도 하지 못한다.
 pub(crate) type Pool = usize;
 
@@ -96,7 +103,7 @@ pub(crate) struct Net<'a> {
     /// 구간마다의 철도의 레벨. 없거나 짓다 말았으면 0이다.
     rails: Vec<u8>,
     /// 남는 재고가 있는 칸으로 가는 길. 급한 것과 덜 급한 것이 남기는 자리가 달라 따로 둔다. 처음 물을 때 만든다.
-    spares: [Option<Nearest>; 2],
+    spares: [Option<Nearest>; 3],
     /// 넘치는 것을 받을 자리가 있는 허브로 가는 길. [`Net::offer_room`]이 만든다.
     roomy: Option<Nearest>,
     /// 덜 급한 것을 보내는 중인가. 구간마다 하루 치의 절반은 급한 것의 자리로 남긴다.
@@ -151,7 +158,7 @@ impl<'a> Net<'a> {
             rails,
             open,
             pools,
-            spares: [None, None],
+            spares: [None, None, None],
             roomy: None,
             patient: false,
         };
@@ -237,10 +244,10 @@ impl<'a> Net<'a> {
     }
 
     /// 알아 둔 길들이 저마다 이 구간을 쓸 수 있는가.
-    fn fitting(&self, segment: usize) -> [bool; 3] {
+    fn fitting(&self, segment: usize) -> [bool; 4] {
         let ground = self.ground();
-        let [urgent, patient] = &self.spares;
-        [urgent, patient, &self.roomy]
+        let [urgent, patient, bare] = &self.spares;
+        [urgent, patient, bare, &self.roomy]
             .map(|nearest| nearest.as_ref().is_some_and(|r| r.fits(&ground, segment)))
     }
 
@@ -298,13 +305,12 @@ impl<'a> Net<'a> {
         if let Some(pool) = self.pools[at.index()].filter(|_| free >= LOT) {
             // 조금만 남으면 남는 것으로 세지 않는다.
             self.spare[pool] -= if left >= LOT { taken } else { free };
-            if left < LOT {
-                self.mend(|nth, nearest, _| {
-                    if nth < 2 {
-                        nearest.drop_goal(at);
-                    }
-                });
-            }
+            let leasts = self.leasts();
+            self.mend(|nth, nearest, _| {
+                if leasts.get(nth).is_some_and(|&least| left < least) {
+                    nearest.drop_goal(at);
+                }
+            });
         }
         taken
     }
@@ -332,12 +338,7 @@ impl<'a> Net<'a> {
         soon: i64,
         left: i64,
     ) -> i64 {
-        let narrowest = path
-            .windows(2)
-            .filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]))
-            .map(|segment| self.room_in(segment, left))
-            .min();
-        let most = narrowest.unwrap_or(0).min(self.map.economy.max_send);
+        let most = self.room_along(path, left).min(self.map.economy.max_send);
         let amount = (stock + soon).min(most).max(0);
         self.take(path[0], stock.min(amount));
         self.carry(path, amount);
@@ -345,19 +346,35 @@ impl<'a> Net<'a> {
         amount
     }
 
+    /// 길의 가장 좁은 구간에 더 걸 수 있는 양.
+    pub(crate) fn room_along(&self, path: &[ProvinceId], left: i64) -> i64 {
+        let pairs = path.windows(2);
+        let segments = pairs.filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]));
+        let rooms = segments.map(|segment| self.room_in(segment, left));
+        rooms.min().unwrap_or(0)
+    }
+
     /// 재고가 [`LOT`]만큼은 남는 가장 가까운 다른 칸에서 `at`까지의 길.
-    pub(crate) fn nearest_spare(&mut self, at: ProvinceId) -> Way {
+    ///
+    /// `bare`면 그 칸에 쓸 것이 하나도 없으므로 조금이라도 있는 곳을 찾는다.
+    pub(crate) fn nearest_spare(&mut self, at: ProvinceId, bare: bool) -> Way {
         let Some(pool) = self.pools[at.index()] else {
             return Way::Empty;
         };
         if self.spare[pool] < LOT {
             return Way::Empty;
         }
-        let nth = usize::from(self.patient);
+        let nth = match (self.patient, bare) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
         if self.spares[nth].is_none() {
             let cells = self.free.iter().zip(&self.pools);
-            let goal = cells.map(|(&free, pool)| free >= LOT && pool.is_some());
-            self.spares[nth] = Some(Nearest::new(&self.ground(), self.left(), goal.collect()));
+            let least = self.leasts()[nth];
+            let goal = cells.map(|(&free, pool)| free >= least && pool.is_some());
+            let goal = goal.collect();
+            self.spares[nth] = Some(Nearest::new(&self.ground(), self.left(), least, goal));
         }
         let Some(mut nearest) = self.spares[nth].take() else {
             return Way::Empty;
@@ -373,8 +390,14 @@ impl<'a> Net<'a> {
     }
 
     /// 넘치는 것을 받을 자리가 있는 허브들(`roomy`)로 가는 길을 만든다.
-    pub(crate) fn offer_room(&mut self, roomy: Vec<bool>) {
-        self.roomy = Some(Nearest::new(&self.ground(), self.left(), roomy));
+    /// 길의 구간마다 `left`틱 치는 남긴다.
+    pub(crate) fn offer_room(&mut self, roomy: Vec<bool>, left: i64) {
+        self.roomy = Some(Nearest::new(&self.ground(), left, least(self.map), roomy));
+    }
+
+    /// [`Self::nearest_spare`]가 보는 가장 적은 양: 급할 때, 아닐 때, 급하지 않지만 그 칸에 아무것도 없을 때.
+    fn leasts(&self) -> [i64; 3] {
+        [LOT, least(self.map), LOT]
     }
 
     /// 이 허브에는 이제 자리가 없다.
@@ -384,12 +407,25 @@ impl<'a> Net<'a> {
         }
     }
 
-    /// `at`에서 자리가 있는 가장 가까운 허브까지의 길.
-    pub(crate) fn way_to_room(&mut self, at: ProvinceId) -> Option<Vec<ProvinceId>> {
-        let mut roomy = self.roomy.take()?;
-        let way = roomy.way(&self.ground(), at);
+    /// `at`에서 자리가 있는 가장 가까운 다른 허브까지의 길.
+    pub(crate) fn way_to_room(&mut self, at: ProvinceId) -> Way {
+        let (Some(pool), Some(mut roomy)) = (self.pools[at.index()], self.roomy.take()) else {
+            return Way::Empty;
+        };
+        let way = match roomy.way(&self.ground(), at) {
+            Some(way) if way.len() > 1 => Way::Found(way),
+            Some(_) => Way::Empty,
+            None if roomy.is_narrow(pool) && self.is_goal_left(&roomy, pool) => Way::Narrow,
+            None => Way::Empty,
+        };
         self.roomy = Some(roomy);
-        way.filter(|way| way.len() > 1)
+        way
+    }
+
+    /// 이어진 땅에 아직 목표가 남았는가. 길이 좁아서 닿지 못하는 것과 받을 곳이 없는 것을 가린다.
+    fn is_goal_left(&self, nearest: &Nearest, pool: Pool) -> bool {
+        let mut goals = nearest.goals().iter().zip(&self.pools);
+        goals.any(|(&goal, p)| goal && *p == Some(pool))
     }
 
     /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼

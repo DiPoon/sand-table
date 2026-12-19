@@ -464,6 +464,8 @@ export const S = {
     buildMany: (what: string, sites: number, cost: string) => `${what} ${sites}칸 · ${cost}`,
     notHere: "아군이 통제하는 칸에만 지을 수 있습니다",
     noHigher: "이미 가장 높은 레벨입니다",
+    /** Beyond the works a side may have: so many of the last ones are not ordered. */
+    noRoom: (n: number) => `한꺼번에 벌일 수 있는 일은 200개라 뒤의 ${n}곳은 시키지 않음`,
     railFrom: (name: string) => `${name}에서 시작 · 끝 칸을 클릭하세요 · Esc로 다시 고르기`,
     railway: (edges: number, level: number, cost: string) => `철도 ${edges}구간을 레벨 ${level}로 · ${cost}`,
     noRoute: "아군 땅으로 이어지지 않습니다",
@@ -523,6 +525,7 @@ export const S = {
       [ProductionProgress.CROWDED]: "벌여 둔 일이 너무 많음",
       [ProductionProgress.GIVEN_UP]: "취소한 것만 남음",
       [ProductionProgress.BARREN]: "철도를 놓을 생산품이 모자람",
+      [ProductionProgress.IDLE]: "칸이 가득 차 멈춘 공장이 있어 더 짓지 않음",
     } satisfies Record<ProductionProgress, string>,
     stock: (now: number, goal: number) => `재고 ${now}% / ${goal}%`,
     front: (empty: number, coming: number) => `빈 칸 ${empty} · 만드는 중 ${coming}`,
@@ -742,6 +745,7 @@ export const S = {
   reload: "새로고침",
   fellBehind: "화면이 판을 따라가지 못해 다시 접속했습니다. 작전은 그대로입니다. 판이 멈췄으면 재개를 누르세요.",
   planForgotten: "저장해 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
+  fullWhilePaused: "멈춰 둔 동안 받을 수 있는 만큼을 다 받았습니다. 재개하면 다시 받습니다",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
   rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
   reject: {

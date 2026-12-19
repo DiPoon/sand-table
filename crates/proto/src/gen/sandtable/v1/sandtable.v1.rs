@@ -1865,6 +1865,8 @@ pub enum ProductionProgress {
     GivenUp = 9,
     /// there are railways to lay, and no products reach them
     Barren = 10,
+    /// no more factories while some stand still for want of room
+    Idle = 11,
 }
 impl ProductionProgress {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1884,6 +1886,7 @@ impl ProductionProgress {
             Self::Crowded => "PRODUCTION_PROGRESS_CROWDED",
             Self::GivenUp => "PRODUCTION_PROGRESS_GIVEN_UP",
             Self::Barren => "PRODUCTION_PROGRESS_BARREN",
+            Self::Idle => "PRODUCTION_PROGRESS_IDLE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1900,6 +1903,7 @@ impl ProductionProgress {
             "PRODUCTION_PROGRESS_CROWDED" => Some(Self::Crowded),
             "PRODUCTION_PROGRESS_GIVEN_UP" => Some(Self::GivenUp),
             "PRODUCTION_PROGRESS_BARREN" => Some(Self::Barren),
+            "PRODUCTION_PROGRESS_IDLE" => Some(Self::Idle),
             _ => None,
         }
     }

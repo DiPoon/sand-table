@@ -17,9 +17,10 @@ use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, UnitTypeId, Work, Wo
 use view::View;
 
 use super::books::{Books, remaining};
+use super::supply::pace;
 use super::{
-    Asked, AutoWork, Avoided, Cause, GivenUp, Held, Lack, Line, MOST_IN_ALL, Production, Progress,
-    STARVED_FOR, Stage, Standing, Task,
+    Asked, AutoWork, Avoided, Cause, FULL_FOR, GivenUp, Held, Lack, Line, MOST_IN_ALL, Production,
+    Progress, STARVED_FOR, Stage, Standing, Task,
 };
 use crate::army;
 use crate::desk::Desk;
@@ -59,6 +60,8 @@ pub(super) struct Judgement<'a> {
     avoided: Vec<(Line, ProvinceId)>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
+    /// 이 줄의 조금씩만 받는 일의 몫으로 떼어 뒀지만, 하루 안에 쓰지 못하는 것. 다음 줄로 넘어갈 때 돌려준다.
+    later: Vec<i64>,
     /// 새로 시킨 것.
     tasks: Vec<(Line, Task)>,
     /// 더 시킬 수 있는 수.
@@ -92,6 +95,7 @@ impl Production {
         out: &mut Vec<Order>,
     ) {
         self.withdraw(view, out);
+        self.idle.note(view.faction.potential, view.faction.wasted);
         let books = Books::of(map, view);
         let homes = net.homes(view);
         let pools = books.pools();
@@ -113,6 +117,7 @@ impl Production {
                 .collect(),
             avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
             choked: vec![false; pools],
+            later: vec![0; pools],
             tasks: Vec::new(),
             room: MOST_IN_ALL
                 .saturating_sub(works.len() + self.asked.len())
@@ -159,7 +164,8 @@ impl Production {
                         Line::Raise => self.raise(&mut judgement, &mut standing),
                         Line::Stock => {}
                     }
-                    if running && line.switchable() {
+                    // 짓던 것은 마저 짓는다. 그래도 더 짓지 않는다는 말을 앞세운다.
+                    if running && line.switchable() && standing.progress != Progress::Idle {
                         standing.progress = Progress::Working;
                     }
                 }
@@ -181,6 +187,13 @@ impl Production {
             .extend(asked.map(|(line, task)| Asked { line, task, tick }));
     }
 
+    /// 줄 하나가 함께 벌일 수 있는 일의 수.
+    fn at_once(&self, j: &Judgement<'_>) -> usize {
+        let pace = j.map.unit_type(self.list.raise).raise_pace;
+        let fed = j.view.faction.potential / pace.max(1);
+        self.list.works + usize::try_from(fed).unwrap_or(0)
+    }
+
     /// 줄이 이미 벌인 일의 몫을 뗀다. 재고를 채우는 줄의 아래면, 재고가 목표에 차지 않은 동안 멈추고 찬
     /// 다음에 다시 하게 한다. 벌인 일이 있는지 돌려준다.
     fn keep_going(
@@ -192,15 +205,19 @@ impl Production {
     ) -> bool {
         judgement.busy.fill(false);
         judgement.choked.fill(false);
+        for (left, later) in judgement.left.iter_mut().zip(&mut judgement.later) {
+            *left += core::mem::take(later);
+        }
         // 허브도 공장도 없는 땅에 남은 일은 자리를 세지 않는다.
         let idle = |id| self.supply.lack_of(id) == Some(Lack::Cut);
         let mine = self.own.iter().filter(|o| o.line == line);
         let mine = mine.filter(|o| o.withdrawn.is_none() && !idle(o.id));
         let (starved, fed): (Vec<&AutoWork>, Vec<_>) = mine.partition(|o| o.starved(view));
         // 하루 넘게 받지 못한 일은 자리를 비켜 준다. 끝없이 쌓이지 않게, 비켜 주는 것도 같은 수까지다.
-        let open = fed.len() + starved.len().saturating_sub(self.list.works);
+        let most = self.at_once(judgement);
+        let open = fed.len() + starved.len().saturating_sub(most);
         let asked = self.asked.iter().filter(|a| a.line == line).count();
-        judgement.line_room = self.list.works.saturating_sub(open + asked);
+        judgement.line_room = most.saturating_sub(open + asked);
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
         let mut any = self.asked.iter().any(|a| a.line == line);
         for asked in self.asked.iter().filter(|a| a.line == line) {
@@ -233,7 +250,8 @@ impl Production {
                 None | Some(Stage::Resuming(_) | Stage::Freed) => true,
                 Some(Stage::Pausing(_)) => false,
                 Some(Stage::Paused) => {
-                    let go = !guarded || pool.is_none_or(|p| judgement.spares(p, cost));
+                    // 멈춰 둔 것을 이을 때는 들어올 것을 세지 않는다. 다시 멈출 일이 적게 한다.
+                    let go = !guarded || pool.is_none_or(|p| judgement.spares(p, cost, 0));
                     if go {
                         resume.push(id);
                     }
@@ -242,12 +260,15 @@ impl Production {
             };
             if let (true, Some(pool)) = (running, pool) {
                 let jammed = self.jammed(id);
-                judgement.left[pool] -= match jammed {
-                    true => cost.min(work.received * JAMMED_FOR),
-                    false => cost,
-                };
+                let soon = cost.min(work.received * JAMMED_FOR);
+                judgement.left[pool] -= if jammed { soon } else { cost };
                 judgement.busy[pool] = true;
-                judgement.choked[pool] |= jammed;
+                let trickles = !jammed && self.trickles(judgement.map, work, view.tick);
+                judgement.choked[pool] |= jammed || trickles;
+                if trickles {
+                    // 이 줄은 값을 다 떼고 본다. 아니면 좁은 곳을 두고 새 일을 자꾸 벌여 모두 느려진다.
+                    judgement.later[pool] += cost - soon;
+                }
             }
         }
         let tick = view.tick;
@@ -294,9 +315,18 @@ impl Production {
         running.any(|w| books.pool_of(&w.job).is_some_and(low))
     }
 
-    /// 생산품이 있는데도 구간이 좁아 다 받지 못하는가.
+    /// 생산품이 있는데도 구간이 좁아 하나도 오지 않는가.
     pub(super) fn jammed(&self, id: WorkId) -> bool {
         self.supply.lack_of(id) == Some(Lack::Narrow)
+    }
+
+    /// 오기는 하지만, 그 칸으로 가는 길이 하루 내내 좁아 받을 수 있는 만큼을 다 받지 못하는가.
+    fn trickles(&self, map: &Map, work: &Work, tick: u64) -> bool {
+        let (a, b) = work.job.sites();
+        let here = |at: ProvinceId| at == a || b == Some(at);
+        let mut narrow = self.supply.narrow.iter().filter(|n| n.line.is_some());
+        let long = narrow.any(|n| here(n.at) && tick >= n.since.saturating_add(FULL_FOR));
+        long && work.received < pace(map, &work.job)
     }
 
     fn is_starved(&self, view: &View, id: WorkId) -> bool {
@@ -399,6 +429,13 @@ impl Production {
     /// 생산 시설 짓기: 다 지으면 생산이 가장 많이 느는 곳부터. 같으면 싼 곳, 그다음은 허브에서 가까운 곳(자재가
     /// 오고 만든 것이 나가는 길이 짧다), 그다음은 전선에서 먼 곳이다.
     fn factories(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        // 사단 창설이 쓰고 있을 때만이다. 이 줄 말고 쓸 곳이 없으면, 그만두어 봐야 창고가 찬 채로 공장이 선다.
+        let raising = self.standings[Line::Raise.index()].progress;
+        let spends = matches!(raising, Progress::Working | Progress::Saving);
+        if self.idle.holding && spends {
+            standing.progress = Progress::Idle;
+            return;
+        }
         let mut outcome = Outcome::default();
         let economy = &j.map.economy;
         let depth = depth(j.map, j.desk);
@@ -577,10 +614,19 @@ impl Judgement<'_> {
     /// 값을 다 대면 한다. 작은 무리에서는 가득 차도 목표를 넘은 것이 값에 못 미칠 수 있다. 그래서 줄마다
     /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가, 다시 그만큼
     /// 차면 잇는다([`Production::overdrawn`]).
-    fn spares(&self, pool: Pool, cost: i64) -> bool {
+    ///
+    /// 벌인 일의 몫을 떼기 전의 재고가 그 자리의 절반을 넘으면, 일을 하는 동안(`ticks`) 들어올 것도 센다. 더 쌓을
+    /// 자리가 얼마 없는데 다 쌓인 다음에야 시작하면, 들어오는 것이 많은 나라에서는 창고가 모두 차 공장이 선다.
+    fn spares(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         let left = self.left[pool];
-        let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
-        !self.short[pool] && (left >= cost || first)
+        let half = self.above[pool] / 2;
+        let first = !self.busy[pool] && left > 0 && left >= half;
+        let goal = self.books.storage[pool] - self.above[pool];
+        let income = match self.books.stock[pool] - goal >= half {
+            true => self.books.income[pool] * ticks,
+            false => 0,
+        };
+        !self.short[pool] && (left + income >= cost || first)
     }
 
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
@@ -598,7 +644,7 @@ impl Judgement<'_> {
             return false;
         }
         if self.guarded {
-            return self.spares(pool, cost);
+            return self.spares(pool, cost, ticks);
         }
         let income = self.books.income[pool];
         let funds = self.left[pool] + income * ticks;

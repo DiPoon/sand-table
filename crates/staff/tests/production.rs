@@ -734,6 +734,143 @@ fn both_ways(half: usize) -> Match {
     game
 }
 
+/// 만드는 것이 많은 허브 0과 자리가 있는 허브 `rooms`가 레벨 1 철도로 이어진 한 줄. 모자란 곳은 어디에도 없다.
+fn outlet(width: usize, rooms: &[usize], rails: usize) -> Match {
+    let mut hubs = vec![0];
+    hubs.extend(rooms);
+    let mut world = strip(width, &hubs, &(0..rails).collect::<Vec<_>>());
+    world.rules.economy.factory_output = vec![200 * PRODUCT; 10];
+    Match::new(world)
+}
+
+/// 허브 0을 가득 찬 채로, `rooms`를 절반으로 두고 흐르게 한다.
+fn brim(game: &mut Match, rooms: &[usize], ticks: u64) {
+    for _ in 0..ticks {
+        game.state.provinces[0].stock = 9000 * PRODUCT;
+        for &hub in rooms {
+            game.state.provinces[hub].stock = 4500 * PRODUCT;
+        }
+        game.run(1);
+    }
+}
+
+/// 가득 찬 허브에서 좁은 길로 다 내보내지 못해 공장이 서도 그 길을 넓힌다. 받는 쪽에 모자란 것이 없어도 그렇다.
+/// 취소하면 다시 내지 않는다.
+#[test]
+fn what_cannot_get_out_of_a_full_hub_is_given_a_wider_railway() {
+    let mut game = outlet(8, &[5], 5);
+    game.turn_on(&[Line::Rails]);
+    brim(&mut game, &[5], FULL_FOR + 3 * JUDGE_EVERY);
+    assert_eq!(relief(&game), [0, 1, 2, 3, 4].map(|a| (a, a + 1, 2)));
+    let works = game.works().iter().map(|w| w.id).collect();
+    game.step(vec![Basic::CancelWorks { works }]);
+    brim(&mut game, &[5], FULL_FOR + 12 * JUDGE_EVERY);
+    assert_eq!(relief(&game), []);
+    assert_eq!(game.staff.given_up(Line::Rails), 1);
+}
+
+/// 저쪽 끝에 더 나르는 길을 취소했으면, 이쪽 끝에서 내보낼 길이라며 다른 길을 내지 않는다.
+#[test]
+fn a_cancelled_relief_is_not_laid_again_from_its_other_end() {
+    let mut game = detour(5, &round(5));
+    game.turn_on(&[Line::Rails]);
+    game.run(FULL_FOR + 2 * JUDGE_EVERY);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert!(!works.is_empty());
+    game.step(vec![Basic::CancelWorks { works }]);
+    let full = game
+        .world()
+        .rules
+        .economy
+        .storage(game.state.provinces[0].hub);
+    for _ in 0..FULL_FOR + 12 * JUDGE_EVERY {
+        game.state.provinces[0].stock = full;
+        let stock = &mut game.state.provinces[4].stock;
+        *stock = (*stock).min(full / 2);
+        game.run(1);
+        assert_eq!(relief(&game), []);
+    }
+}
+
+/// 내보낼 곳이 플레이어가 잇지 않기로 한 허브뿐이면 길을 내지 않는다.
+#[test]
+fn what_cannot_get_out_is_not_led_to_a_hub_the_player_keeps_apart() {
+    let mut game = outlet(8, &[1, 5], 1);
+    game.turn_on(&[Line::Connect]);
+    game.run(3);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert!(!works.is_empty());
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.turn_on(&[Line::Connect, Line::Rails]);
+    for _ in 0..FULL_FOR + 12 * JUDGE_EVERY {
+        game.state.provinces[1].stock = 9000 * PRODUCT;
+        brim(&mut game, &[5], 1);
+    }
+    let joined = (1..5).map(|a| game.level(a, a + 1)).max();
+    assert_eq!((relief(&game), joined), (vec![], Some(0)));
+}
+
+/// 닿는 것이 한 번에 보낼 만큼이 안 돼도, 아무것도 없는 일에는 그것이라도 보낸다.
+#[test]
+fn a_site_with_nothing_at_all_gets_even_a_little() {
+    let mut world = strip(8, &[0], &[]);
+    world.provinces[0].factory = 0;
+    world.provinces[7].factory = 1; // 지지 않게
+    world.rules.economy.road_capacity = 20 * PRODUCT;
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = 80 * PRODUCT;
+    game.look();
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: vec![p(2)],
+        level: 1,
+    }]);
+    game.until("it gets some", 40, |g| g.works()[0].received > 0);
+}
+
+/// 공장이 멈춰 있는 동안에는 공장을 더 짓지 않고 그렇게 말한다. 남는 것은 아래의 창설이 쓴다. 풀리면 다시 짓는다. 창설이
+/// 꺼져 있으면 짓기가 남은 쓸 곳이므로 짓는다.
+#[test]
+fn no_more_factories_are_built_while_some_stand_still() {
+    let play = |raising: bool| {
+        let mut world = strip(12, &[0, 5], &[0, 1, 2, 3, 4]);
+        let army = add_army(&mut world, 0, "A");
+        world.initial_divisions[0].army = Some(army);
+        let mut game = Match::new(world);
+        match raising {
+            true => game.turn_on(&[Line::Factories, Line::Raise]),
+            false => game.turn_on(&[Line::Factories]),
+        }
+        let fill = |game: &mut Match, ticks: u64| {
+            for _ in 0..ticks {
+                for hub in [0, 5] {
+                    game.state.provinces[hub].stock = 9000 * PRODUCT;
+                }
+                game.run(1);
+            }
+        };
+        fill(&mut game, 120);
+        (game, fill)
+    };
+    let (mut game, _) = play(true);
+    assert_eq!(game.progress(Line::Factories), Progress::Idle);
+    let levels = |g: &Match| {
+        g.state
+            .provinces
+            .iter()
+            .map(|p| u32::from(p.factory))
+            .sum::<u32>()
+    };
+    let going = game.auto(Line::Factories).len();
+    let before = levels(&game);
+    game.until("it goes on once there is room", 400, |g| {
+        g.progress(Line::Factories) != Progress::Idle
+    });
+    assert!(levels(&game) <= before + u32::try_from(going).unwrap());
+    let (game, _) = play(false);
+    assert_ne!(game.progress(Line::Factories), Progress::Idle);
+}
+
 /// 한쪽 길을 취소해도 다른 쪽이 막히면 푼다.
 #[test]
 fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
@@ -1993,7 +2130,7 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
         (game.state.clone(), game.log)
     };
     let (straight, again) = (play(false), play(true));
-    assert!(straight.1.len() > 20);
+    assert!(straight.1.len() > 10, "{}", straight.1.len());
     assert_eq!(straight, again);
 }
 

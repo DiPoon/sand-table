@@ -41,9 +41,12 @@ pub(crate) const LATE: u64 = 24;
 /// 한 곳으로 가는 길이 이만큼(틱) 내리 좁아야 넓힌다. 한꺼번에 크게 다쳤을 때 잠깐 모자란 것은 넓힐 까닭이
 /// 아니다.
 pub const FULL_FOR: u64 = 24;
-/// 줄 하나가 함께 벌여 두는 일의 수의 처음 값([`ProductionList::works`]). 재고를 여러 일이 조금씩 나눠 쓰면
-/// 아무것도 끝나지 않으므로 묶어 둔다. 줄마다 따로 세는 까닭은, 위의 줄이 좁은 구간에 막힌 일로 자리를 다 채워도 그
-/// 구간을 넓히는 줄에는 자리가 있어야 하기 때문이다.
+/// 줄 하나가 함께 벌여 두는 일의 수의 바탕([`ProductionList::works`]). 재고를 여러 일이 조금씩 나눠 쓰면 아무것도
+/// 끝나지 않으므로 묶어 둔다. 줄마다 따로 세는 까닭은, 위의 줄이 좁은 구간에 막힌 일로 자리를 다 채워도 그 구간을
+/// 넓히는 줄에는 자리가 있어야 하기 때문이다.
+///
+/// 여기에 만드는 양으로 사단을 몇이나 한꺼번에 만들 수 있는지를 더한다([`Production::at_once`]). 정해 둔 수만이면, 그보다
+/// 많이 만드는 나라는 남는 것을 다 쓰지 못해 공장이 선다.
 pub const MOST_WORKS: usize = 12;
 /// 이만큼(틱) 내리 하나도 받지 못한 일은 줄의 자리를 비켜 준다. 생산품이 닿지 않는 것이라, 자리를 쥐고 있으면
 /// 닿는 곳에도 시키지 못한다.
@@ -120,7 +123,7 @@ pub struct ProductionList {
     pub raise: UnitTypeId,
     /// 사단 창설의 줄이 군단마다 채울 수. 없으면 끝없이 만든다.
     pub per_corps: Option<u32>,
-    /// 줄 하나가 함께 벌여 두는 일의 수. 처음은 [`MOST_WORKS`]다. 화면에는 고치는 곳이 없다.
+    /// 줄 하나가 함께 벌여 두는 일의 수의 바탕. 처음은 [`MOST_WORKS`]다. 화면에는 고치는 곳이 없다.
     pub works: usize,
 }
 
@@ -208,6 +211,8 @@ pub enum Progress {
     GivenUp,
     /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다.
     Barren,
+    /// 칸이 가득 차 멈춘 공장이 있어 더 짓지 않는다. 남는 것은 사단 창설이 쓴다.
+    Idle,
 }
 
 /// 목록이 시킬 일 하나: 서버에 시키면 같은 내용의 [`Job`]이 된다.
@@ -308,6 +313,36 @@ pub(crate) struct TheirWork {
     pub from: Option<Line>,
     /// 손대기 직전에 목록이 거두라고 시켰는가. 없어져도 플레이어가 취소한 것이 아니다.
     pub withdrawn: bool,
+}
+
+/// 칸이 가득 차 멈춘 공장의 몫. 만든 것을 버리고 있는 동안에는 공장을 더 짓지 않는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Idle {
+    /// 만들 수 있는 것 가운데 만들지 못한 몫(100만분의 1)의, 요즘 이틀쯤의 평균.
+    pub share: i64,
+    /// 그래서 짓지 않고 있는가.
+    pub holding: bool,
+}
+
+impl Idle {
+    /// 평균이 이만큼이면 그만 짓는다.
+    const STOP: i64 = 50_000;
+    /// 이만큼까지 내려가야 다시 짓는다. 사이를 두지 않으면 켰다 껐다 한다.
+    const GO_ON: i64 = 20_000;
+    /// 따질 때마다 새 값을 이만큼(몇 분의 1) 섞는다.
+    const WEIGHT: i64 = 8;
+
+    /// 지난 틱에 만들 수 있던 양과 만들지 못한 양으로 고친다.
+    fn note(&mut self, potential: i64, wasted: i64) {
+        let now = wasted.clamp(0, potential.max(0)) * 1_000_000 / potential.max(1);
+        self.share += (now - self.share) / Self::WEIGHT;
+        let line = if self.holding {
+            Self::GO_ON
+        } else {
+            Self::STOP
+        };
+        self.holding = self.share >= line;
+    }
 }
 
 /// 목록이 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
@@ -412,6 +447,8 @@ pub(crate) struct Production {
     pub unrelieved: Vec<RefusedRelief>,
     /// 자동 보급.
     pub supply: Supply,
+    /// 공장이 얼마나 멈춰 있는가.
+    pub idle: Idle,
     /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
     pub standings: [Standing; 9],
 }
@@ -435,6 +472,7 @@ impl Production {
             relieving: Vec::new(),
             unrelieved: Vec::new(),
             supply: Supply::default(),
+            idle: Idle::default(),
             standings: Default::default(),
         }
     }

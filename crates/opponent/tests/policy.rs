@@ -340,6 +340,9 @@ fn a_refused_send_is_given_again() {
     for told in [true, false] {
         let mut game = Match::new(world.clone(), &[DEFEND, DEFEND, DEFEND]);
         let mut given = Vec::new();
+        for province in &mut game.state.provinces {
+            province.stock += 400 * sim::PRODUCT; // 거둘 만큼 쌓여 있다
+        }
         // 서버는 아무것도 받지 않는다. 뷰의 시각만 흐른다.
         for tick in 0..12 {
             let mut view = game.view(1);

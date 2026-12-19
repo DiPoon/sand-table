@@ -17,7 +17,7 @@ use core::cmp::Reverse;
 use sim::ProvinceId;
 
 use crate::map::Map;
-use crate::supply::{LOT, Pool, Segments, length};
+use crate::supply::{Pool, Segments, length};
 
 /// 길을 찾을 때 보는 것: 지도와, 지금의 장부에서 열린 칸과 구간의 자리.
 #[derive(Clone, Copy)]
@@ -34,6 +34,8 @@ pub(crate) struct Ground<'b> {
 pub(crate) struct Nearest {
     /// 구간마다 이만큼(틱)의 자리는 쓰지 않고 남긴다.
     left: i64,
+    /// 이만큼은 더 보낼 수 있는 구간만 지난다.
+    least: i64,
     goal: Vec<bool>,
     /// 목표까지의 거리. 닿지 못하면 `i64::MAX`다.
     distance: Vec<i64>,
@@ -50,11 +52,12 @@ pub(crate) struct Nearest {
 
 impl Nearest {
     /// `goal`인 칸 모두에서 넓힌다.
-    pub(crate) fn new(ground: &Ground<'_>, left: i64, goal: Vec<bool>) -> Self {
+    pub(crate) fn new(ground: &Ground<'_>, left: i64, least: i64, goal: Vec<bool>) -> Self {
         let size = goal.len();
         let pools = ground.pools.iter().flatten().max().map_or(0, |&p| p + 1);
         let mut nearest = Self {
             left,
+            least,
             distance: vec![i64::MAX; size],
             cells: vec![0; size],
             next: (0..size).map(ProvinceId::from_index).collect(),
@@ -74,10 +77,10 @@ impl Nearest {
         nearest
     }
 
-    /// 이 구간으로 [`LOT`]만큼은 더 보낼 수 있는가.
+    /// 이 구간을 지날 수 있는가.
     pub(crate) fn fits(&self, ground: &Ground<'_>, segment: usize) -> bool {
         let kept = ground.map.economy.capacity(ground.rails[segment]) * self.left;
-        ground.room[segment] - kept >= LOT
+        ground.room[segment] - kept >= self.least
     }
 
     /// `at`에서 가장 가까운 목표까지의 칸들. 닿지 못하면 없다.
@@ -99,6 +102,11 @@ impl Nearest {
     /// 이 땅에 자리가 없는 구간이 있는가. 닿지 못하는 까닭이 그것인지, 너무 멀어서인지를 가린다.
     pub(crate) fn is_narrow(&self, pool: Pool) -> bool {
         self.narrow[pool]
+    }
+
+    /// 칸마다, 아직 목표인가.
+    pub(crate) fn goals(&self) -> &[bool] {
+        &self.goal
     }
 
     /// 이 칸은 더는 목표가 아니다.
@@ -216,7 +224,7 @@ impl Nearest {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::supply::DAY;
+    use crate::supply::{DAY, LOT};
     use sim::testkit::grid;
 
     /// 목표를 하나씩 빼고 구간을 하나씩 닫으며 고쳐 온 길이, 그때마다 처음부터 다시 만든 것과 거리가 같다.
@@ -258,7 +266,7 @@ mod tests {
         let land = (open, pools, rails);
         let open = &land.0;
         let ground = look(&map, &segments, &land, &room);
-        let mut nearest = Nearest::new(&ground, DAY / 2, goal.clone());
+        let mut nearest = Nearest::new(&ground, DAY / 2, LOT, goal.clone());
         let mut reached = Vec::new();
         for step in 0..700 {
             let at = pick(size);
@@ -278,7 +286,7 @@ mod tests {
                 }
             }
             let ground = look(&map, &segments, &land, &room);
-            let fresh = Nearest::new(&ground, DAY / 2, goal.clone());
+            let fresh = Nearest::new(&ground, DAY / 2, LOT, goal.clone());
             if pick(3) == 0 {
                 continue; // 여러 번 바뀐 다음에 한꺼번에 묻기도 한다
             }

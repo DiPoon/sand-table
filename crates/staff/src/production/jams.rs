@@ -4,6 +4,9 @@
 //! 내내 이어지면 막힌 것이다. 길은 두 가지로 낸다: 찬 구간을 한 단계 넓히거나(철도가 없으면 놓는다), 비어
 //! 있는 구간으로 돌아간다. 둘을 한 지도에서 값으로 견주므로, 돌아가는 철도를 모두 넓히는 것보다 질러가는 새
 //! 철도가 싸면 그것을 고른다. 자리가 남은 구간은 값이 들지 않는다.
+//!
+//! 거꾸로, 공장의 칸이나 넘치는 허브에서 **내보내지 못하는** 것도 같은 방법으로 푼다. 그때는 자리가 남는 허브까지의
+//! 길이다.
 
 use alloc::collections::{BTreeSet, BinaryHeap};
 use alloc::vec;
@@ -15,7 +18,9 @@ use view::View;
 
 use super::books::root;
 use super::choose::{Judgement, Outcome, Raised, Try};
+use super::supply::has_room;
 use super::{AutoWork, FULL_FOR, GivenUp, Line, Production, RefusedRelief, Standing, Task};
+use crate::map::Map;
 use crate::supply::{Net, Pool};
 
 type Edge = (ProvinceId, ProvinceId);
@@ -33,11 +38,11 @@ enum Step {
 struct Relief {
     cost: i64,
     tasks: Vec<Task>,
-    /// 더 받게 되는 칸.
+    /// 더 받거나 더 내보내게 되는 칸.
     end: ProvinceId,
 }
 
-/// 남는 재고에서 칸마다, 한 단계를 더 가져오는 데 드는 가장 적은 생산품과 앞 칸.
+/// 떠난 칸들에서 칸마다, 한 단계를 더 나르는 데 드는 가장 적은 생산품과 앞 칸.
 struct Costs {
     cost: Vec<i64>,
     from: Vec<Option<ProvinceId>>,
@@ -49,21 +54,34 @@ impl Production {
         self.forget_reliefs(j.view);
         let long = |since: u64| j.view.tick >= since.saturating_add(FULL_FOR);
         let narrow = self.supply.narrow.iter().filter(|n| long(n.since));
-        let jams: Vec<ProvinceId> = narrow.map(|n| n.at).collect();
+        let jams: Vec<(ProvinceId, bool)> = narrow.map(|n| (n.at, n.line.is_none())).collect();
         let mut outcome = Outcome::default();
         let mut reliefs: Vec<Relief> = Vec::new();
         for pool in 0..j.books.pools() {
-            let ends = jams
-                .iter()
-                .copied()
-                .filter(|&p| j.books.pool(p) == Some(pool));
-            let ends: Vec<ProvinceId> = ends.collect();
+            let ends = jams.iter().copied();
+            let ends: Vec<_> = ends
+                .filter(|&(p, _)| j.books.pool(p) == Some(pool))
+                .collect();
             if ends.is_empty() {
                 continue;
             }
             let apart = self.kept_apart(j, pool);
-            let costs = self.costs(j, net, pool, &apart);
-            for end in ends {
+            // 받지 못하는 곳은 재고가 남는 칸에서, 내보내지 못하는 곳은 자리가 남는 허브에서 길을 낸다. 구간은 양쪽으로
+            // 같이 쓰므로 거꾸로 재도 같다.
+            let kinds = [false, true].map(|out| ends.iter().any(|e| e.1 == out).then_some(out));
+            let costs = kinds.map(|kind| {
+                let mut from = match kind? {
+                    true => with_room(j.map, j.view, net, pool),
+                    false => net.with_spares(pool),
+                };
+                // 잇지 않기로 한 허브에서 길을 내면 이어져 버린다.
+                from.retain(|p| !apart[p.index()]);
+                Some(self.costs(j, net, from, &apart))
+            });
+            for (end, out) in ends {
+                let Some(costs) = &costs[usize::from(out)] else {
+                    continue;
+                };
                 standing.goal += 1;
                 // 이미 풀고 있는 길이 끝나기를 기다린다.
                 if self.relieving.iter().any(|r| r.1 == end) {
@@ -79,7 +97,12 @@ impl Production {
                     outcome.add(Some(Try::Barren));
                     continue;
                 }
-                let tasks = self.tasks(j, net, &costs, end);
+                let (tasks, start) = self.tasks(j, net, costs, end);
+                // 플레이어가 저쪽 끝으로 더 나르는 길을 취소했다. 이쪽 끝에서 같은 길을 내지 않는다.
+                if self.unrelieved.iter().any(|r| r.at == start) {
+                    outcome.give_up(true);
+                    continue;
+                }
                 if !tasks.is_empty() {
                     reliefs.push(Relief { cost, tasks, end });
                 }
@@ -105,15 +128,21 @@ impl Production {
         outcome.tell(j, standing);
     }
 
-    /// 남는 재고가 있는 칸들에서 값으로 넓혀 간다(다익스트라).
-    fn costs(&self, j: &Judgement<'_>, net: &Net<'_>, pool: Pool, apart: &[bool]) -> Costs {
+    /// 이 칸들에서 값으로 넓혀 간다(다익스트라).
+    fn costs(
+        &self,
+        j: &Judgement<'_>,
+        net: &Net<'_>,
+        from: Vec<ProvinceId>,
+        apart: &[bool],
+    ) -> Costs {
         let size = j.view.provinces.len();
         let mut costs = Costs {
             cost: vec![i64::MAX; size],
             from: vec![None; size],
         };
         let mut queue = BinaryHeap::new();
-        for p in net.with_spares(pool) {
+        for p in from {
             costs.cost[p.index()] = 0;
             queue.push(Reverse((0, p)));
         }
@@ -161,8 +190,14 @@ impl Production {
         (!given_up && !highest).then_some(Step::Build(Task::Rail { a, b, level }))
     }
 
-    /// `end`까지의 길에서 새로 할 일. 재고가 있는 쪽부터다.
-    fn tasks(&self, j: &Judgement<'_>, net: &Net<'_>, costs: &Costs, end: ProvinceId) -> Vec<Task> {
+    /// `end`까지의 길에서 새로 할 일과, 그 길이 떠나는 칸. 떠나는 쪽부터다.
+    fn tasks(
+        &self,
+        j: &Judgement<'_>,
+        net: &Net<'_>,
+        costs: &Costs,
+        end: ProvinceId,
+    ) -> (Vec<Task>, ProvinceId) {
         let mut tasks = Vec::new();
         let mut here = end;
         while let Some(before) = costs.from[here.index()] {
@@ -172,7 +207,7 @@ impl Production {
             here = before;
         }
         tasks.reverse();
-        tasks
+        (tasks, here)
     }
 
     /// 플레이어가 허브 잇기에서 잇지 않기로 한 허브와, 거기에 철도로 이어진 칸. 지름길이 닿으면 이어져 버린다.
@@ -210,12 +245,12 @@ impl Production {
         for own in self.own.iter_mut().filter(|o| o.ahead.is_none()) {
             let end = self.relieving.iter().find(|r| Some(r.0) == edge(&own.task));
             let narrow = end.and_then(|r| self.supply.narrow.iter().find(|n| n.at == r.1));
-            if let Some(narrow) = narrow
+            if let Some(line) = narrow.and_then(|n| n.line)
                 && own.line == Line::Rails
-                && narrow.line != Line::Fighting
-                && place(narrow.line) < place(own.line)
+                && line != Line::Fighting
+                && place(line) < place(own.line)
             {
-                own.ahead = Some(narrow.line);
+                own.ahead = Some(line);
             }
         }
     }
@@ -251,6 +286,13 @@ impl Production {
             works.any(|w| same(&w.job)) || asked.iter().any(|q| self::edge(&q.task) == Some(edge))
         });
     }
+}
+
+/// 이어진 땅에서 넘치는 것을 받을 자리가 있는 허브들. 번호 순이다.
+fn with_room(map: &Map, view: &View, net: &Net<'_>, pool: Pool) -> Vec<ProvinceId> {
+    let all = (0..view.provinces.len()).map(ProvinceId::from_index);
+    let open = all.filter(|&at| net.pools[at.index()] == Some(pool));
+    open.filter(|&at| has_room(map, view, net, at)).collect()
 }
 
 fn edge(task: &Task) -> Option<Edge> {

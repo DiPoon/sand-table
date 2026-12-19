@@ -239,6 +239,7 @@ enum ProductionProgress {
   PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
   PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
   PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
+  PRODUCTION_PROGRESS_IDLE = 11; // no more factories while some stand still for want of room
 }
 
 message ProductionStanding {
