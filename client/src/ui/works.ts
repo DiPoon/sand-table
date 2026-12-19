@@ -132,7 +132,8 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   // Works that stand there without getting anything wait for the lines above too.
   const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
   const why = progress === ProductionProgress.NO_HUB && kind === ProductionKind.FRONT ? S.line.noHubInReach : S.line.progress[progress];
-  if (!met) parts.push(taking ? S.line.taking : waits ? nothing : why);
+  const returning = kind === ProductionKind.FRONT && waits && idle && goal === 0;
+  if (!met) parts.push(taking ? S.line.taking : returning ? S.line.returning : waits ? nothing : why);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
   if (kind === ProductionKind.CONNECT && goal > 0) parts.push(S.line.connect(goal, done));
