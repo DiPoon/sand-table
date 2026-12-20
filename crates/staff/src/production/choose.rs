@@ -771,31 +771,37 @@ impl Judgement<'_> {
 
     /// 이 군단의 새 사단을 만들 허브. 앞의 것부터 본다.
     ///
-    /// 새 사단이 군단까지 걸어갈 수 있는 곳만이다. 군단의 땅은 그 사단이(만들고 있는 것까지) 가장 많이 선 땅이고, 수가 같으면
-    /// 번호가 가장 작은 칸이 든 땅이다. 전선을 맡았으면 그 전선이 걸친 땅 가운데서 고르고 전선의 칸에서 가까운 순으로, 아니면
-    /// 사단에서 가까운 순으로 본다.
+    /// 새 사단이 군단까지 걸어갈 수 있는 곳만이다. 군단의 땅은 그 사단이 가장 많이 선 땅이다. 선 수가 같거나 선 사단이 아직
+    /// 없으면 만들고 있는 것이 많은 땅이고, 그것도 같으면 번호가 가장 작은 칸이 든 땅이다. 선 것과 만들고 있는 것을 함께 세면,
+    /// 전선 채우기가 건너편의 빈 칸을 채우려고 시킨 것 때문에 아무도 없는 땅이 군단의 땅이 된다.
     ///
-    /// 그런 땅에 사단이 아직 없으면 어디든 그 군단의 땅이 될 수 있다. 전선의 어느 칸에서든 이어진 허브를, 전선도 없으면 큰
-    /// 허브부터 본다.
+    /// 전선을 맡았으면 그 전선이 걸친 땅 가운데서 고르고 전선의 칸에서 가까운 순으로, 아니면 사단에서 가까운 순으로 본다.
+    /// 그런 땅에 선 사단도 만들고 있는 것도 없으면 어디든 그 군단의 땅이 될 수 있다. 전선의 어느 칸에서든 이어진 허브를, 전선도
+    /// 없으면 큰 허브부터 본다.
     fn hubs_for(&self, lands: &Lands<'_>, corps: ArmyId) -> Vec<ProvinceId> {
         let members = self.desk.divisions.iter();
         let members = members.filter(|d| d.corps == Some(corps));
+        let stands: Vec<_> = members.map(|d| d.location).collect();
         let raising = self.raising.iter().filter(|r| r.1 == Some(corps));
-        let stands = members.map(|d| d.location).chain(raising.map(|r| r.0));
-        let stands: Vec<ProvinceId> = stands.collect();
+        let raising: Vec<_> = raising.map(|r| r.0).collect();
         let front = front_of(self.desk, corps);
         let fronts: Option<BTreeSet<Land>> = front
             .as_ref()
             .map(|cells| cells.iter().filter_map(|&p| lands.of_cell(p)).collect());
-        let mut troops: BTreeMap<Land, usize> = BTreeMap::new();
-        for land in stands.iter().flat_map(|&p| lands.around(p)) {
-            if fronts.as_ref().is_none_or(|fronts| fronts.contains(&land)) {
-                *troops.entry(land).or_default() += 1;
+        // 땅마다 (선 사단, 만들고 있는 사단).
+        let mut troops: BTreeMap<Land, (usize, usize)> = BTreeMap::new();
+        let stood = stands.iter().map(|&p| (p, (1, 0)));
+        for (p, (here, coming)) in stood.chain(raising.iter().map(|&p| (p, (0, 1)))) {
+            for land in lands.around(p) {
+                if fronts.as_ref().is_none_or(|fronts| fronts.contains(&land)) {
+                    let count = troops.entry(land).or_default();
+                    *count = (count.0 + here, count.1 + coming);
+                }
             }
         }
         let home = troops.iter().max_by_key(|&(&land, &n)| (n, Reverse(land)));
         let home = home.map(|(&land, _)| land);
-        let from = front.unwrap_or(stands);
+        let from = front.unwrap_or_else(|| [stands, raising].concat());
         let mut hubs = hubs_near(self.map, self.desk.faction, self.view, &from);
         hubs.retain(|&hub| home.is_none_or(|home| lands.of_cell(hub) == Some(home)));
         hubs

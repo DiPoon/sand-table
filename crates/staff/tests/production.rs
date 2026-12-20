@@ -3441,6 +3441,36 @@ fn a_front_on_two_lands_gets_the_divisions_where_the_corps_stands() {
     }
 }
 
+/// 전선 채우기가 건너편의 빈 칸 둘을 채우려고 둘을 시켜도, 그 사단들이 거기 서기 전까지 군단의 땅은 사단이 선 땅이다. 사단
+/// 창설은 거기서만 만든다. 건너편이 번호가 작은 땅이라, 시킨 것까지 세면 둘씩으로 같아져 그쪽이 이긴다.
+#[test]
+fn what_the_front_line_raises_overseas_does_not_move_the_land_of_the_corps() {
+    let (world, corps) = split_world(&[&[4, 10]]);
+    let mut game = chosen(world, &corps);
+    game.hold_front(corps[0], 2);
+    game.turn_on(&[Line::Front, Line::Raise]);
+    game.until("the front line raises overseas", 20, |g| {
+        !g.auto(Line::Front).is_empty()
+    });
+    let overseas = |g: &Match| {
+        let d = g.state.divisions.iter().filter(|d| d.army.is_some());
+        d.filter(|d| d.location.index() % 6 < 2).count()
+    };
+    let mut raised = 0;
+    while overseas(&game) == 0 {
+        game.run(1);
+        let works = game.auto(Line::Raise);
+        let at = works.iter().filter_map(|w| match w.job {
+            Job::Raise { at, .. } => Some(at.index() % 6),
+            _ => None,
+        });
+        let at: Vec<_> = at.collect();
+        raised = raised.max(at.len());
+        assert!(at.iter().all(|&x| x > 3), "{}: {at:?}", game.state.tick);
+    }
+    assert!(raised > 2, "{raised}");
+}
+
 /// 야전군의 전선에서 구간을 받지 못한 군단도 그렇다: 아직 실행하지 않았거나, 실행 중이어도 칸보다 군단이 많을 때다.
 #[test]
 fn a_corps_without_a_sector_gets_its_divisions_where_it_stands() {
