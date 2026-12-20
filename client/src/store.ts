@@ -1039,9 +1039,12 @@ export class Store {
     return this.armies.filter((a) => !a.field && !a.dissolved && !this.plans.dissolving(a.id)).sort((a, b) => a.place - b.place);
   }
 
-  /** The number of a corps on its card, from 1, or 0 for anything else. The first nine keys select them by it. */
+  /**
+   * The number of a corps on its card, from 1, or 0 for anything else. The first nine keys select them by it. It is
+   * that of its place, like its name: it stays when another one is dissolved.
+   */
   corpsNumber(id: number): number {
-    return id > 0 ? this.plans.lineup().findIndex((c) => c.id === id) + 1 : 0;
+    return this.plans.dissolving(id) ? 0 : (this.army(id)?.place ?? 0);
   }
 
   /** Own divisions of an army that are still alive. */

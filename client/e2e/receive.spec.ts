@@ -74,6 +74,33 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const now = await sizes(page);
     expect(now.corps).toEqual(before.corps);
     await shot(page, "1-loose");
+    // The map says where they are, and covers neither the number of divisions there nor the mark of a hub.
+    for (const mode of ["political", "economy"]) {
+      await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
+      for (const closer of [0, -600, -600]) {
+        const at = await page.evaluate(() => {
+          const g = window.sandtable, s = g.store;
+          const p = s.divisions.find((d) => d.own && !d.army && s.provinces[d.province].hub > 0)!.province;
+          return g.screenOf(p)!;
+        });
+        if (closer) {
+          await page.mouse.move(at.x, at.y);
+          await page.mouse.wheel(0, closer);
+          await page.waitForFunction(() => window.sandtable.drawn);
+        }
+        const { marks, covered } = await page.evaluate(() => {
+          type Box = { x: number; y: number; w: number; h: number };
+          const r = (window.sandtable as unknown as { renderer: { loose: Box[]; boxes: Box[] } }).renderer;
+          const over = (m: Box, b: Box) => Math.abs(m.x - b.x) < (m.w + b.w) / 2 && Math.abs(m.y - b.y) < (m.h + b.h) / 2;
+          const counters = r.boxes.map((b) => ({ ...b, x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+          return { marks: r.loose.length, covered: r.loose.filter((m, i) => [...counters, ...r.loose.slice(i + 1)].some((b) => over(m, b))).length };
+        });
+        expect(marks, `${mode} ${closer}`).toBeGreaterThan(0);
+        expect(covered, `${mode} ${closer}`).toBe(0);
+        await shot(page, `loose-${mode}-${closer}`);
+      }
+      await page.mouse.wheel(0, 1200);
+    }
   });
 
   await test.step("all that are in a province are picked at once, and dragged to a corps while the match runs", async () => {

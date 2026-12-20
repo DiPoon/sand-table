@@ -227,7 +227,7 @@ describe("divisions on their way to another corps", () => {
   it("numbers a new corps after the known ones, and sends later divisions once the server has founded it", () => {
     const store = makeStore();
     // A field army stands between the corps of the map and the new one.
-    store.armies = [corps(), { ...corps(), id: 3, field: true }];
+    store.armies = [corps(), { ...corps(), id: 3, place: 0, field: true }];
     const { plans } = store;
     plans.sent(1, found(1));
     plans.sent(2, found(2));
@@ -270,7 +270,7 @@ describe("corps told to dissolve", () => {
     expect(shown(2).dissolved).toBe(true);
     expect(shown(9)).toMatchObject({ pins: [], sectors: [{ province: 2, corps: 3 }] });
     expect(store.corps().map((a) => a.id)).toEqual([1, 3]);
-    expect([1, 2, 3].map((id) => store.corpsNumber(id))).toEqual([1, 0, 2]);
+    expect([1, 2, 3].map((id) => store.corpsNumber(id))).toEqual([1, 0, 3]); // the others keep theirs
     expect([troop(1, 2), troop(2, 3)].map((d) => plans.corpsOf(d))).toEqual([0, 3]);
     // The staff has it, but the view does not yet.
     plans.accepted(1, 5);
@@ -283,9 +283,9 @@ describe("corps told to dissolve", () => {
 
   it("leave their place to the next new one", () => {
     const { store, plans } = three();
-    expect(plans.next()).toEqual({ place: 4, number: 4 });
+    expect(plans.next()).toBe(4);
     plans.sent(1, dissolve(2));
-    expect(plans.next()).toEqual({ place: 2, number: 2 });
+    expect(plans.next()).toBe(2);
     plans.sent(2, found(1));
     plans.sent(3, assign(0, 5));
     plans.sent(4, found(2));
@@ -313,9 +313,9 @@ describe("corps told to dissolve", () => {
   it("make room when there are nine", () => {
     const { store, plans } = three();
     store.armies = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => ({ ...corps(), id, place: id }));
-    expect(plans.next()).toBeUndefined();
+    expect(plans.next()).toBe(0);
     plans.sent(1, dissolve(9));
-    expect(plans.next()).toEqual({ place: 9, number: 9 });
+    expect(plans.next()).toBe(9);
   });
 });
 

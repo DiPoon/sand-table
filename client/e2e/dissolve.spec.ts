@@ -16,6 +16,7 @@ const ids = (page: Page) => page.evaluate(() => window.sandtable.store.corps().m
 /** The own divisions of a corps, or of none, as the server has them. */
 const troops = (page: Page, corps: number) =>
   page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.id), corps);
+const nextTo = (all: number[], id: number) => all[all.indexOf(id) + 1];
 /** The numbers on the cards, in the order they stand. */
 const numbers = (page: Page) => page.locator(".army-cards .army[data-army] .army-number").allTextContents();
 const pick = (page: Page, divisions: number[]) => page.evaluate((list) => {
@@ -87,11 +88,14 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
     await expect.poll(() => troops(page, 0)).toEqual(away);
     expect(await walking()).toBeGreaterThan(5); // and goes on
     await expect(page.locator(".army-cards .loose")).toContainText("사단 8");
-    expect(await numbers(page)).toEqual(["1", "2"]);
+    // The others keep their numbers, as on the keys and in their names.
+    expect(await numbers(page)).toEqual(["1", "3"]);
     await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(2);
     expect(await page.evaluate(() => window.sandtable.store.production.receivers.length)).toBe(0);
     await shot(page, "2-loose");
     await page.keyboard.press("2");
+    await expect(page.locator(".toast", { hasText: "2번 군단이 없습니다" })).toBeVisible();
+    await page.keyboard.press("3");
     await expect(card(page, third)).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -130,7 +134,7 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
     await question(page).getByRole("button", { name: "군단 해체" }).click();
     await expect(card(page, nine[4])).toHaveCount(0);
     await pick(page, away.slice(0, 1));
-    await page.keyboard.press("Control+9");
+    await page.keyboard.press("Control+5");
     // It stands in the gap before the server has it, and the others keep their numbers.
     await expect(page.locator(".army.founding .army-number")).toHaveText("5");
     expect(await numbers(page)).toEqual(["1", "2", "3", "4", "6", "7", "8", "9"]);
@@ -138,5 +142,65 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
     await resume(page);
     await expect.poll(() => troops(page, nine[4])).toEqual(away.slice(0, 1));
     expect(await ids(page)).toEqual(nine);
+  });
+
+  await test.step("once the corps that a hub raises for by hand is gone, it raises for none", async () => {
+    const [one, , , last] = await ids(page);
+    const hub = () => page.evaluate(() => {
+      const g = window.sandtable as unknown as { store: typeof window.sandtable.store; showProvince(p: number): void; hl: { province: number }; updatePanel(): void };
+      const at = g.store.provinces.findIndex((p) => p.own && p.hub > 0 && !p.inBattle);
+      g.showProvince(at);
+      g.hl.province = at;
+      g.updatePanel();
+    });
+    await hub();
+    const into = page.getByLabel("들어갈 군단");
+    await expect(into).toHaveValue(String(one));
+    await into.selectOption(String(last));
+    await page.keyboard.press("Escape");
+    await card(page, last).click();
+    await dissolve(page).click();
+    await question(page).getByRole("button", { name: "군단 해체" }).click();
+    await hub();
+    await expect(into).toHaveValue("0");
+    await expect.poll(() => ids(page)).toHaveLength(8);
+    await expect(into).toHaveValue("0");
+    // The player chooses again, and it is as ever.
+    await into.selectOption(String(nextTo(await ids(page), one)));
+    await page.keyboard.press("Escape");
+    await hub();
+    await expect(into).toHaveValue(String(one));
+  });
+
+  await test.step("in a narrow window the bar is no higher for the two buttons, the brush in hand or not", async () => {
+    // As many cards as leave the buttons their least room.
+    for (const id of (await ids(page)).slice(5)) await page.evaluate((id) => {
+      (window.sandtable as unknown as { sendToArmy(cmd: unknown): void }).sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
+    }, id);
+    await expect.poll(() => ids(page)).toHaveLength(5);
+    await page.keyboard.press("Escape");
+    await card(page, third).click();
+    await expect(dissolve(page)).toBeVisible();
+    /** The height of the bar, and what it would be without the two buttons. */
+    const heights = () => page.evaluate(() => {
+      const bar = document.querySelector<HTMLElement>(".armybar")!;
+      const two = [...bar.querySelectorAll<HTMLElement>(".receive, .dissolve")];
+      const now = bar.offsetHeight;
+      for (const b of two) b.style.display = "none";
+      const without = bar.offsetHeight;
+      for (const b of two) b.style.display = "";
+      return { now, without, buttons: two.length };
+    });
+    // The brush just fits beside the tools in the second, and not with the two.
+    for (const width of [1100, 1240]) {
+      await page.setViewportSize({ width, height: 760 });
+      for (const brush of [false, true]) {
+        if (brush) await page.keyboard.press("g");
+        await expect(page.locator(".tools .brush")).toBeVisible({ visible: brush });
+        const { now, without, buttons } = await heights();
+        expect([now, buttons], `${width} ${brush}`).toEqual([without, 2]);
+        if (brush) await page.keyboard.press("g");
+      }
+    }
   });
 });

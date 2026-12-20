@@ -64,7 +64,7 @@ const applied = (cmd: string | undefined) => reshapes(cmd) || cmd === "setComman
 /** A corps the server has not founded yet goes by its place: the one that takes the fourth is -4. */
 const unfounded = (place: number) => -place;
 
-/** A corps once the orders sent are applied. */
+/** A corps once the orders sent are applied. Its place is its number. */
 export interface Stand {
   id: number; // -place if the server has not founded it yet
   place: number;
@@ -120,16 +120,14 @@ export class Plans {
     return this.pending.delete(seq);
   }
 
-  /** The corps by their places, as they will be once the orders sent are applied. Their numbers count from 1 along it. */
+  /** The corps by their places, as they will be once the orders sent are applied. */
   lineup(): Stand[] {
     return this.foresee().stands;
   }
 
-  /** The place the next new corps takes, and its number in the lineup. Undefined without a free one. */
-  next(): { place: number; number: number } | undefined {
-    const stands = this.lineup();
-    const place = vacancy(stands);
-    return place ? { place, number: stands.filter((c) => c.place < place).length + 1 } : undefined;
+  /** The place the next new corps takes, or 0 without a free one. */
+  next(): number {
+    return vacancy(this.lineup());
   }
 
   /** The corps told to dissolve is still in the view until the server has done it. */

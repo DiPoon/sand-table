@@ -99,9 +99,9 @@ export class InfoPanel {
   private assignment(store: Store, divs: Division[]) {
     const { plans } = store;
     const items: [string, string][] = [["0", S.independentDivision]];
-    plans.lineup().forEach(({ id }, i) => items.push([String(id), S.corpsOption(i + 1, store.army(id)?.name ?? S.foundingCorps)]));
+    plans.lineup().forEach(({ id, place }) => items.push([String(id), S.corpsOption(place, store.army(id)?.name ?? S.foundingCorps)]));
     const next = plans.next();
-    if (next) items.push(["new", S.newCorps(next.number)]);
+    if (next) items.push(["new", S.newCorps(next)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
     if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
     const key = JSON.stringify(items);

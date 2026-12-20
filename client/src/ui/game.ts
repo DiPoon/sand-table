@@ -950,12 +950,12 @@ export class Game {
   /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
   private assignByNumber(n: number) {
     if (!this.selected.size) return this.toasts.show(S.selectDivisionsFirst);
-    const corps = this.plans.lineup().at(n - 1);
+    const corps = this.plans.lineup().find((c) => c.place === n);
     if (corps && corps.id > 0) this.assign(corps.id);
     else if (!corps) {
       const next = this.plans.next();
       this.assign("new");
-      if (next) this.toasts.show(S.founds(next.number));
+      if (next) this.toasts.show(S.founds(next));
     }
     else {
       this.plans.joinLater(corps.place, [...this.selected]);
@@ -1634,7 +1634,7 @@ export class Game {
         this.assignByNumber(n);
         return;
       }
-      const corps = this.plans.lineup().at(n - 1);
+      const corps = this.plans.lineup().find((c) => c.place === n);
       if (corps && corps.id > 0) this.selectArmy(corps.id);
       else this.toasts.show(S.noCorps(n));
     } else if ("+=-_".includes(e.key) && status) {

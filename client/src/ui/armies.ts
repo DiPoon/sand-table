@@ -382,7 +382,7 @@ export class ArmyBar {
         el("span", blocked ? "army-receives blocked" : "army-receives", line, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
       }
     }
-    const founding = store.plans.lineup().flatMap(({ id }, i) => (id < 0 ? [i + 1] : []));
+    const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
     if (founding.length) {
       const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);

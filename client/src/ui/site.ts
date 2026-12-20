@@ -42,6 +42,8 @@ export class SiteControls {
   private readonly razes: HTMLElement;
   /** The province and the selected corps the list of corps was last set for. */
   private setFor = "";
+  /** The corps the player last chose to raise for, and when it was founded: a new one can have the ID of one that was dissolved. */
+  private chosen = { id: 0, founded: 0 };
 
   constructor(parent: HTMLElement, private readonly actions: SiteActions) {
     this.root = el("div", "site-controls", parent);
@@ -123,13 +125,22 @@ export class SiteControls {
       .map((u, i): [string, string, number] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost)), i])
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
+    const choose = (id: number) => {
+      const of = store.corps().find((a) => a.id === id);
+      this.chosen = { id: of?.id ?? 0, founded: of?.founded ?? 0 };
+    };
+    this.army.onchange = () => choose(Number(this.army.value));
     options(this.army, [["0", S.independentDivision], ...store.corps().map((a): [string, string] => [String(a.id), S.corpsOption(store.corpsNumber(a.id), a.name)])]);
     // The selected corps, or the first one. After that it is up to the player.
     const setFor = `${province}:${corps}`;
+    // What is raised by hand must not end up in another corps than the one the player chose: once that is dissolved, in none.
+    const { id, founded } = this.chosen;
+    const gone = id > 0 && store.corps().find((a) => a.id === id)?.founded !== founded;
     if (setFor !== this.setFor) {
       this.setFor = setFor;
-      this.army.value = String(corps || (store.corps()[0]?.id ?? 0));
-    }
+      if (corps) choose(corps);
+      this.army.value = String(corps || (gone ? 0 : (store.corps()[0]?.id ?? 0)));
+    } else if (gone && Number(this.army.value) === id) this.army.value = "0";
     this.raise.disabled = view.inBattle;
     this.raise.title = view.inBattle ? S.work.halted : S.work.raiseHint;
     this.raise.onclick = () => {

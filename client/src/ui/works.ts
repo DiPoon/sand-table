@@ -157,8 +157,10 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
   if (kind === ProductionKind.CONNECT && goal > 0) parts.push(S.line.connect(goal, done));
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
+  // With no corps to receive them there are none to count in: the number for each does not end it.
+  const endless = !list.perCorps || !store.production.receivers.length;
   if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
-  if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
+  if (kind === ProductionKind.RAISE && endless && taking) parts.push(S.line.endless);
   if (kind === ProductionKind.RAISE && !store.production.receivers.length) parts.push(S.line.loose);
   if (ahead) parts.push(S.line.ahead);
   if (starved > 0) parts.push(S.line.starved(starved));
