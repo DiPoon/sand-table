@@ -542,6 +542,8 @@ export const S = {
     nothingToRaise: "사단을 만들 땅에 재고도 공장도 없음",
     /** For the same line: what is empty waits for divisions that retreat or were sent elsewhere. */
     returning: "자리로 돌아올 사단을 기다림",
+    /** And for those that are being raised, whatever line they are of. */
+    coming: "만들고 있는 사단을 기다림",
     stock: (now: number, goal: number) => `재고 ${now}% / ${goal}%`,
     front: (empty: number, coming: number) => `빈 칸 ${empty} · 만드는 중 ${coming}`,
     connect: (apart: number, coming: number) => `이을 곳 ${apart} · 잇는 중 ${coming}`,

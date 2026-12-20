@@ -622,6 +622,11 @@ fn a_division_being_raised_counts_only_for_provinces_it_can_reach() {
 /// 두 줄짜리 평지를 적의 두 열(2, 3)이 왼쪽 두 열과 오른쪽 두 열로 가른다. 우리 칸마다 허브와 공장이 있고 재고도 넉넉하다.
 /// 맡을 칸은 왼쪽의 1, 7과 오른쪽의 4, 10이다. `corps`마다 사단이 선 칸을 적는다.
 fn split(corps: &[&[usize]]) -> (Match, Vec<ArmyId>) {
+    let (world, ids) = split_world(corps);
+    (Match::new(world), ids)
+}
+
+fn split_world(corps: &[&[usize]]) -> (World, Vec<ArmyId>) {
     let mut world = grid(6, 2, 2, 0);
     world.initial_divisions.clear();
     let ids = corps.iter().enumerate().map(|(n, at)| {
@@ -638,7 +643,7 @@ fn split(corps: &[&[usize]]) -> (Match, Vec<ArmyId>) {
         (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
     }
     world.initial_stock = 900;
-    (Match::new(world), ids)
+    (world, ids)
 }
 
 /// 이 군단들을 야전군 하나로 묶어 이 칸을 눌러 전선을 맡긴다.
@@ -779,73 +784,126 @@ fn a_front_fills_only_provinces_of_its_own() {
     assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 
+/// 빈 칸을 채울 사단을 다른 줄이 만들고 있는 동안에도 채웠다고 하지 않는다. 왼쪽에 사단 둘, 오른쪽의 떨어진 땅에 허브 하나와
+/// 맡을 칸 둘이 있다. 새 사단은 모두 허브에서 가까운 칸에 먼저 선다.
+#[test]
+fn a_division_raised_by_another_line_does_not_fill_the_front_before_it_is_there() {
+    let (mut world, corps) = split_world(&[&[1, 7]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if ![0, 6, 11].contains(&index) {
+            (province.hub, province.factory) = (0, 1);
+        }
+    }
+    let mut game = Match::new(world);
+    game.hold_front(corps[0], 2);
+    game.turn_on(&[Line::Front, Line::Raise]);
+    let mut waited = 0;
+    for _ in 0..1500 {
+        game.run(1);
+        let short = !unmanned(&mut game).is_empty();
+        let standing = game.staff.standing(Line::Front);
+        let own = !game.auto(Line::Front).is_empty();
+        if short && !own && standing.done >= standing.goal {
+            waited += 1;
+            let said = standing.progress;
+            assert_ne!(said, Progress::Met, "{}", game.state.tick);
+        }
+    }
+    assert!(waited > 100, "{waited}");
+}
+
 /// 땅과 군단을 아무렇게나 놓아도 지켜야 하는 것: 맡은 칸에 사단이 없는데 걸어갈 수 있는 허브가 있으면 목표를 채웠다고
 /// 하지 않고, 끝내 채운다. 어디서든 만드는 것은 언젠가 그친다.
 #[test]
 fn every_province_that_can_be_manned_is_manned_however_the_land_lies() {
-    for seed in 1..=40_u64 {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        // 선형 합동 생성기의 윗자리.
-        let mut any = |n: usize| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1);
-            usize::try_from(state >> 33).unwrap() % n
-        };
-        let (width, height) = (5 + any(5), 1 + any(3));
-        let (cut, wide) = (1 + any(width - 3), 1 + any(2));
-        let mut world = grid(width, height, 2, 0);
-        world.initial_divisions.clear();
-        for (index, province) in world.provinces.iter_mut().enumerate() {
-            // 적의 열 하나나 둘이 땅을 가르고, 드문드문 뒤집힌다. 허브가 없는 칸도 있다.
-            let column = (cut..cut + wide).contains(&(index % width));
-            let enemy = column != (any(12) == 0);
-            world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
-            let hub = !enemy && any(3) > 0;
-            (province.hub, province.factory) = if hub { (5, 10) } else { (0, 1) };
-        }
+    for lines in [&[Line::Front][..], &[Line::Front, Line::Stock]] {
+        (1..=40).for_each(|seed| fills_a_random_land(seed, lines));
+    }
+}
+
+/// 빈 칸을 채울 사단을 어느 줄이 만들고 있든, 빈 칸을 두고 채웠다고 하지 않는다.
+#[test]
+fn no_front_is_called_full_before_it_is_whatever_lines_are_on() {
+    let list = ProductionList::standard(&Map::of(&rich(0).0));
+    let all: Vec<_> = list.lines.iter().map(|l| l.0).collect();
+    for lines in [&[Line::Front, Line::Raise][..], &all] {
+        (1..=40).for_each(|seed| fills_a_random_land(seed, lines));
+    }
+}
+
+/// 사단 창설은 끝없이 만든다. 새 사단은 사단이 가장 적은 군단에 들어가 빈 칸에서 먼 땅에 설 수도 있으므로, 그때는 줄의 말만
+/// 본다.
+fn fills_a_random_land(seed: u64, lines: &[Line]) {
+    let endless = lines.contains(&Line::Raise);
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    // 선형 합동 생성기의 윗자리.
+    let mut any = |n: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(state >> 33).unwrap() % n
+    };
+    let (width, height) = (5 + any(5), 1 + any(3));
+    let (cut, wide) = (1 + any(width - 3), 1 + any(2));
+    let mut world = grid(width, height, 2, 0);
+    world.initial_divisions.clear();
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        // 적의 열 하나나 둘이 땅을 가르고, 드문드문 뒤집힌다. 허브가 없는 칸도 있다.
+        let column = (cut..cut + wide).contains(&(index % width));
+        let enemy = column != (any(12) == 0);
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        let hub = !enemy && any(3) > 0;
+        (province.hub, province.factory) = if hub { (5, 10) } else { (0, 1) };
+    }
+    if !endless {
         for unit in &mut world.unit_types {
             (unit.raise_cost, unit.raise_pace) = (2000 * PRODUCT, 100 * PRODUCT);
         }
-        world.initial_stock = 900;
-        let ours = |p: &ProvinceId| world.initial_control[p.index()] == Some(us());
-        let all: Vec<_> = (0..width * height).map(p).collect();
-        let (own, enemy): (Vec<_>, Vec<_>) = all.into_iter().partition(ours);
-        let mut corps = Vec::new();
-        for n in 0..=any(3) {
-            let army = add_army(&mut world, 0, &format!("{n}"));
-            for _ in 0..any(4) {
-                add_division(&mut world, 0, own[any(own.len())].index(), Some(army));
-            }
-            corps.push(army);
-        }
-        let mut game = Match::new(world);
-        game.turn_on(&[Line::Front]);
-        // 앞의 몇은 야전군으로 묶고, 나머지는 저마다 전선을 맡는다.
-        let grouped = any(corps.len() + 1);
-        if grouped > 0 {
-            hold_as_field(&mut game, &corps[..grouped], enemy[any(enemy.len())]);
-        }
-        for &army in &corps[grouped..] {
-            game.hold_front(army, enemy[any(enemy.len())].index());
-        }
-        let mut early = 0;
-        for _ in 0..400 {
-            game.run(1);
-            let short = !unmanned(&mut game).is_empty();
-            let met = game.progress(Line::Front) == Progress::Met;
-            early = if short && met { early + 1 } else { 0 };
-            assert!(early <= JUDGE_EVERY, "{seed}: 빈 칸을 두고 채웠다고 한다");
-        }
-        assert_eq!(unmanned(&mut game), BTreeSet::new(), "{seed}");
-        let last = game
-            .log
-            .iter()
-            .filter(|(_, o)| matches!(o, Basic::Raise { .. }))
-            .map(|l| l.0)
-            .max();
-        assert!(last.unwrap_or(0) < 300, "{seed}: 아직도 만든다, {last:?}");
     }
+    world.initial_stock = 900;
+    let ours = |p: &ProvinceId| world.initial_control[p.index()] == Some(us());
+    let all: Vec<_> = (0..width * height).map(p).collect();
+    let (own, enemy): (Vec<_>, Vec<_>) = all.into_iter().partition(ours);
+    let mut corps = Vec::new();
+    for n in 0..=any(3) {
+        let army = add_army(&mut world, 0, &format!("{n}"));
+        for _ in 0..any(4) {
+            add_division(&mut world, 0, own[any(own.len())].index(), Some(army));
+        }
+        corps.push(army);
+    }
+    let mut game = Match::new(world);
+    game.turn_on(lines);
+    // 앞의 몇은 야전군으로 묶고, 나머지는 저마다 전선을 맡는다.
+    let grouped = any(corps.len() + 1);
+    if grouped > 0 {
+        hold_as_field(&mut game, &corps[..grouped], enemy[any(enemy.len())]);
+    }
+    for &army in &corps[grouped..] {
+        game.hold_front(army, enemy[any(enemy.len())].index());
+    }
+    let mut early = 0;
+    for _ in 0..if endless { 600 } else { 400 } {
+        game.run(1);
+        let short = !unmanned(&mut game).is_empty();
+        let met = game.progress(Line::Front) == Progress::Met;
+        early = if short && met { early + 1 } else { 0 };
+        assert!(
+            early <= JUDGE_EVERY,
+            "{seed} {lines:?}: 빈 칸을 두고 채웠다고 한다"
+        );
+    }
+    if endless {
+        return;
+    }
+    assert_eq!(unmanned(&mut game), BTreeSet::new(), "{seed}");
+    let last = game
+        .log
+        .iter()
+        .filter(|(_, o)| matches!(o, Basic::Raise { .. }))
+        .map(|l| l.0)
+        .max();
+    assert!(last.unwrap_or(0) < 300, "{seed}: 아직도 만든다, {last:?}");
 }
 
 /// 실행 중인 전선의 칸 가운데 맡은 사단이 없는데, 우리 허브에서 걸어갈 수 있는 것.
