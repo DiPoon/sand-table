@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sim::testkit::{add_army, add_division, add_rail, faction, grid};
 use sim::{
     ArmyId, Build, Command, DivisionId, Engine, Entry, FactionId, Order as Basic, PRODUCT,
-    ProvinceId, SendId, State, World,
+    ProvinceId, SendId, State, UnitTypeId, World,
 };
 use staff::{Lack, Line, Map, Order, ProductionList, Staff};
 use view::View;
@@ -1175,22 +1175,22 @@ fn a_send_that_stands_still_for_a_day_is_called_back() {
     game.until("it is called back", 40, |g| !there(g));
 }
 
-/// 공장의 칸에서 거두는 것은 걸 수 있는 수의 4분의 1까지만 쥔다. 나머지는 일과 사단의 것이다.
-#[test]
-fn factories_hold_a_quarter_of_the_sends_at_most() {
-    const WIDTH: usize = 41;
-    let mut world = grid(WIDTH, 2, 1, 0);
+/// 걸 수 있는 수가 `sends`이고, `x < bare`인 공장의 칸마다 거둘 것이 쌓여 있다. 거기는 철도가 없어 하나가 오래 걸린다.
+fn many_factories_and_few_sends(sends: usize, rows: usize, bare: usize) -> Match {
+    const WIDTH: usize = 81;
+    let mut world = grid(WIDTH, rows, 1, 0);
     world.factions.push(faction("f2".into(), "B".into()));
     world.initial_stock = 0;
-    world.rules.economy.max_sends = 40;
+    world.rules.economy.max_sends = sends;
     for (index, province) in world.provinces.iter_mut().enumerate() {
-        for edge in &mut province.edges {
+        let x = index % WIDTH;
+        for edge in province.edges.iter_mut().filter(|_| x < bare) {
             edge.rail = None;
         }
-        (province.hub, province.factory) = match index % WIDTH {
-            40 => (0, 1),
-            x if x % 4 == 1 => (5, 0),
-            _ => (0, 1),
+        (province.hub, province.factory) = match x {
+            80 => (0, 1),
+            _ if x % 4 == 1 => (5, 0),
+            _ => (0, u8::from(x < bare)),
         };
         if index % WIDTH == WIDTH - 1 {
             world.initial_control[index] = Some(side(1));
@@ -1198,18 +1198,90 @@ fn factories_hold_a_quarter_of_the_sends_at_most() {
     }
     let mut game = Match::new(world);
     for (index, province) in game.state.provinces.iter_mut().enumerate() {
-        if province.hub == 0 && index % WIDTH != WIDTH - 1 {
+        if province.hub == 0 && index % WIDTH < bare.min(80) {
             province.stock = 400 * PRODUCT;
         }
     }
+    game
+}
+
+/// 공장의 칸에서 거두는 보내기의 수. 다 옮긴 것은 다음 틱까지 0으로 남으므로 세지 않는다.
+fn gathering(game: &Match) -> usize {
+    let hub = |at: usize| game.state.provinces[at].hub > 0;
+    let sends = game.sends();
+    sends.iter().filter(|s| s.2 > 0 && !hub(s.0)).count()
+}
+
+/// 공장의 칸에서 거두는 것은 걸 수 있는 수의 4분의 1(150)까지는 늘 쥐고, 그 위로는 남는 자리를 쓴다. 급한 것(150)과
+/// 일(60)의 자리는 비워 둔다.
+#[test]
+fn factories_take_the_sends_that_nothing_else_needs() {
+    let mut game = many_factories_and_few_sends(600, 15, 81);
     game.look();
     let mut most = 0;
     for _ in 0..60 {
         game.run(1);
-        // 다 옮긴 것은 다음 틱까지 0으로 남는다.
-        most = most.max(game.sends().iter().filter(|s| s.2 > 0).count());
+        most = most.max(gathering(&game));
     }
-    assert_eq!(most, 10);
+    assert!((370..=600 - 150 - 60).contains(&most), "{most}");
+}
+
+/// 거두는 것이 남는 자리를 다 쥔 동안에도, 새로 시킨 일에 보낼 자리가 있다.
+#[test]
+fn factories_that_wait_do_not_keep_a_work_from_its_products() {
+    let mut game = many_factories_and_few_sends(600, 15, 81);
+    game.look();
+    game.until("they hold all they may", 60, |g| gathering(g) > 370);
+    let hubs = [1, 5, 9, 13];
+    for hub in hubs {
+        game.set_stock(hub, 0);
+    }
+    let works = hubs.map(|hub| Basic::Raise {
+        at: p(hub),
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 1,
+    });
+    game.step(works.to_vec());
+    let all_coming = |g: &Match| {
+        let lacks = g.staffs[0].lacking_works();
+        lacks.len() == 4 && lacks.iter().all(|l| l.1 == Lack::Coming)
+    };
+    game.until("all four are sent to", 8, all_coming);
+    assert!(gathering(&game) > 350);
+}
+
+/// 일에 가는 것이 자리를 다 쓰는 동안에도, 공장의 칸은 제 몫의 안에서 거둔다.
+#[test]
+fn works_do_not_keep_the_factories_from_their_share() {
+    let mut game = many_factories_and_few_sends(80, 2, 40);
+    let stock = |game: &mut Match, products| {
+        for at in (0..162).filter(|at| at % 81 < 40 && at % 81 % 4 != 1) {
+            game.set_stock(at, products);
+        }
+    };
+    stock(&mut game, 0);
+    for x in (41..80).step_by(4) {
+        game.set_stock(x, 10_000);
+        game.set_stock(x + 81, 10_000);
+    }
+    game.look();
+    let sites = (0..162).filter(|at| (40..80).contains(&(at % 81)) && at % 81 % 4 != 1);
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: sites.map(p).collect(),
+        level: 1,
+    }]);
+    game.run(8);
+    let to_sites = game.sends().len();
+    stock(&mut game, 500);
+    game.look();
+    game.run(6);
+    assert!(
+        to_sites > 45 && gathering(&game) > 0,
+        "{to_sites} {}",
+        gathering(&game)
+    );
 }
 
 /// 걸어 둘 수 있는 보내기를 다 써서 기다리는 공장의 칸은 그렇다고 말한다. 길이 좁은 것으로 적지 않으므로, 막힌 철도를
@@ -1219,7 +1291,7 @@ fn a_factory_that_waits_for_a_send_says_so() {
     let mut world = grid(41, 2, 1, 0);
     world.factions.push(faction("f2".into(), "B".into()));
     world.initial_stock = 0;
-    world.rules.economy.max_sends = 4; // 공장의 몫은 하나다
+    world.rules.economy.max_sends = 1;
     for (index, province) in world.provinces.iter_mut().enumerate() {
         for edge in &mut province.edges {
             edge.rail = None;
