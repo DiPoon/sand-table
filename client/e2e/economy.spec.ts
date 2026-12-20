@@ -218,9 +218,9 @@ test.describe("stocks and railways", () => {
 
     await test.step("a division's panel shows its type, and nothing is amiss", async () => {
       for (const [name, type, stats, strength, org] of [
-        ["1st Infantry", "Infantry", "공격 60 · 방어 20% · 속도 4km/시", "10,000 / 10,000", "1,000 / 1,000"],
-        ["1st Breakthrough", "Breakthrough", "공격 130 · 방어 5% · 속도 3km/시", "8,000 / 8,000", "500 / 500"],
-        ["1st Armored", "Armored", "공격 110 · 방어 10% · 속도 8km/시", "6,000 / 6,000", "800 / 800"],
+        ["1st Infantry", "보병", "공격 60 · 방어 20% · 속도 4km/시", "10,000 / 10,000", "1,000 / 1,000"],
+        ["1st Breakthrough", "돌파", "공격 130 · 방어 5% · 속도 3km/시", "8,000 / 8,000", "500 / 500"],
+        ["1st Armored", "기갑", "공격 110 · 방어 10% · 속도 8km/시", "6,000 / 6,000", "800 / 800"],
       ]) {
         await select(a, name);
         await expect(row(a, "유형")).toHaveText(type);

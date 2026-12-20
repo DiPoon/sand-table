@@ -121,7 +121,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await cutOff(async () => {
     await select(page, infantry);
     await page.keyboard.press("Control+2");
-    await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
+    await page.locator(".army[data-army]", { hasText: "제2군단" }).click();
     await clickCell(page, target, "right");
   }, []);
 
@@ -157,7 +157,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   }, infantry, { timeout: 60_000 });
   // The corps goes on to where the defender went. There is a way back this time,
   // and the division still does not leave the battle its corps sent it to.
-  await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
+  await page.locator(".army[data-army]", { hasText: "제2군단" }).click();
   await clickCell(page, next, "right");
   await expect.poll(look, { timeout: 60_000 }).toMatchObject({ at: next, attacks: true });
   await pause(page);

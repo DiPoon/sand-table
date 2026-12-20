@@ -128,7 +128,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(a.locator(".army.founding")).toContainText("사단 2");
     await shot(a, "1-new-corps-ordered");
     await advance(a);
-    await expect(card(a, 2)).toContainText("2nd Corps");
+    await expect(card(a, 2)).toContainText("제2군단");
     await expect(card(a, 2)).toContainText("사단 2");
     await expect(card(a, 2)).toContainText("군단장 없음");
     await expect(a.locator(".army.founding")).toHaveCount(0);
@@ -236,7 +236,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await advance(a);
     expect(await army()).toMatchObject({ destination: undefined, waypoints: [] });
     await a.keyboard.press("s");
-    await expect(a.locator(".toast").last()).toHaveText("2nd Corps에 거둘 명령이 없습니다");
+    await expect(a.locator(".toast").last()).toHaveText("제2군단에 거둘 명령이 없습니다");
   });
 
   await test.step("several picked corps start and stop their operations together", async () => {

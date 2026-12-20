@@ -595,7 +595,7 @@ fn the_corps_the_other_faction_founds_cannot_be_inferred_from_our_view() {
             assert_eq!(view, View::build(engine.world(), &control, player));
         }
         let view = View::build(engine.world(), &private, player);
-        assert_eq!(view.armies[1].name, "2nd Corps");
+        assert_eq!(view.armies[1].name, "제2군단");
         let own = view.divisions[0].own.as_ref().unwrap();
         assert_eq!(own.army, Some(view.armies[1].id));
     }

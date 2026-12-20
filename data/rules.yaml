@@ -50,11 +50,11 @@ operations:
     aggressive: {min_org: 300, min_strength: 150}
 
 terrain:
-  - {id: plains,   name: Plains,   move_cost: 1000, defense_bonus: 0,   combat_width: 80}
-  - {id: forest,   name: Forest,   move_cost: 1500, defense_bonus: 150, combat_width: 70}
-  - {id: hills,    name: Hills,    move_cost: 1500, defense_bonus: 250, combat_width: 70}
-  - {id: mountain, name: Mountain, move_cost: 2500, defense_bonus: 400, combat_width: 50}
-  - {id: urban,    name: Urban,    move_cost: 1200, defense_bonus: 300, combat_width: 60}
-  - {id: lake,     name: Lake,     passable: false}
-  - {id: marsh,    name: Marsh,    move_cost: 2000, defense_bonus: 100, combat_width: 50}
-  - {id: sea,      name: Sea,      passable: false}
+  - {id: plains,   name: 평지,     move_cost: 1000, defense_bonus: 0,   combat_width: 80}
+  - {id: forest,   name: 숲,       move_cost: 1500, defense_bonus: 150, combat_width: 70}
+  - {id: hills,    name: 언덕,     move_cost: 1500, defense_bonus: 250, combat_width: 70}
+  - {id: mountain, name: 산,       move_cost: 2500, defense_bonus: 400, combat_width: 50}
+  - {id: urban,    name: 도시,     move_cost: 1200, defense_bonus: 300, combat_width: 60}
+  - {id: lake,     name: 호수,     passable: false}
+  - {id: marsh,    name: 습지,     move_cost: 2000, defense_bonus: 100, combat_width: 50}
+  - {id: sea,      name: 바다,     passable: false}

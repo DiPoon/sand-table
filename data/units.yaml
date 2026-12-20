@@ -1,7 +1,7 @@
 # Unit types. defense and reinforce_chance are permille, speed is km per tick. raise_cost is the
 # products a new division takes, raise_pace the most it takes in a tick.
 - id: infantry
-  name: Infantry
+  name: 보병
   max_strength: 10000
   max_org: 1000
   attack: 60
@@ -15,7 +15,7 @@
 
 # Breaks fortified lines: heavy in artillery, hits hardest, but holds badly and moves slowly.
 - id: breakthrough
-  name: Breakthrough
+  name: 돌파
   max_strength: 8000
   max_org: 500
   attack: 130
@@ -28,7 +28,7 @@
   raise_pace: 100
 
 - id: armor
-  name: Armored
+  name: 기갑
   max_strength: 6000
   max_org: 800
   attack: 110

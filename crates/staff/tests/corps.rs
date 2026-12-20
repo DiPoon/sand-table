@@ -4,7 +4,7 @@ mod common;
 
 use common::table::{Army, Command, Engine, State};
 use sim::testkit::{add_army, add_division, grid, without_products};
-use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World, ordinal};
+use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
 use staff::{Assignment, Order, Refusal, Task};
 
 const A: ArmyId = ArmyId(1);
@@ -235,7 +235,7 @@ fn new_corps_are_numbered_within_the_faction() {
             game.step(&[assign(&[1], Membership::New)]);
             let corps = game.d(1).army.expect("새 군단");
             let army = game.state.army(corps).expect("있다");
-            assert_eq!(army.name, format!("{} Corps", ordinal(n)));
+            assert_eq!(army.name, format!("제{n}군단"));
             assert_eq!((army.parent, army.field), (None, false));
         }
         assert_eq!(g.d(1).army, alone.d(1).army);

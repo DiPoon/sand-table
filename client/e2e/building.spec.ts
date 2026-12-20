@@ -200,7 +200,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
 
   await test.step("a division is raised at a hub and joins the chosen corps at full strength and no organization", async () => {
     await open(a, "c01");
-    await a.getByLabel("유형", { exact: true }).selectOption({ label: "Armored · 11,500" });
+    await a.getByLabel("유형", { exact: true }).selectOption({ label: "기갑 · 11,500" });
     await a.getByLabel("들어갈 군단").selectOption({ label: "1 · 1st Corps" });
     await a.getByLabel("수", { exact: true }).selectOption("2");
     await a.getByRole("button", { name: "창설", exact: true }).click();
@@ -208,14 +208,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(2);
     await advance(a, 20);
     await shot(a, "3-raising");
-    await job(a, "Armored").last().getByRole("button", { name: "그만 만듭니다" }).click();
+    await job(a, "기갑").last().getByRole("button", { name: "그만 만듭니다" }).click();
     // One that has taken something is asked about.
     const yes = a.locator(".confirm .danger");
     if (await yes.isVisible()) await yes.click();
     await advance(a);
     await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(1);
     const before = await a.evaluate(() => window.sandtable.store.divisions.map((d) => d.id));
-    const ready = `s.divisions.find((d) => d.own && d.name === "4th Armored")`;
+    const ready = `s.divisions.find((d) => d.own && d.name === "제4기갑사단")`;
     const recruit = await until(a, "the division is ready", ready, 900, ready) as Division;
     expect(before).not.toContain(recruit.id);
     expect(recruit).toMatchObject({ strength: 6000, province: await id(a, "c01") });

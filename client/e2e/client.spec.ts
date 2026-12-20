@@ -177,7 +177,7 @@ test.describe.serial("web client", () => {
     await clickCounter(page, 6);
     expect(await g<number[]>(page, "[...g.selected]")).toEqual([]);
     await expect(page.locator(".panel h2")).toHaveText("Jadewater");
-    await expect(page.locator(".panel")).toContainText("Hills");
+    await expect(page.locator(".panel")).toContainText("언덕");
     await expect(page.locator(".panel")).toContainText("Crimson Pact");
     await shot(page, "8-province-panel");
 

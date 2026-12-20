@@ -3,7 +3,6 @@
 //! 서버가 아는 군단은 사단의 묶음과 군단장뿐이다. 군단에 걸어 둔 작전과 야전군은 보내는 쪽의 참모가
 //! 안다(operations.md).
 
-use alloc::string::String;
 use alloc::{format, vec::Vec};
 
 use crate::command::{Membership, Order, RejectReason as Reject};
@@ -157,7 +156,7 @@ fn found(world: &World, armies: &mut Vec<Army>, faction: FactionId, now: u64) ->
     }
     armies[index].vacant = false;
     armies[index].founded = now;
-    armies[index].name = format!("{} Corps", ordinal(nth));
+    armies[index].name = format!("제{nth}군단");
     Some(armies[index].id)
 }
 
@@ -186,18 +185,6 @@ pub(crate) fn apply(world: &World, state: &mut State, faction: FactionId, order:
             }
         }
     }
-}
-
-/// 영어 서수: 1st, 2nd, 3rd, 4th, 11th, 21st. 사단과 군단의 이름에 쓴다.
-pub fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
 }
 
 /// 군단장이 군단의 사단에 주는 두 수치. 군단의 사단이 `army_size`보다 많으면 비율만큼 줄인 값이다.

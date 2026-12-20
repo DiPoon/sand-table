@@ -11,7 +11,6 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
-use crate::corps::ordinal;
 use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
@@ -378,7 +377,7 @@ fn recruit(
         id,
         faction,
         unit_type,
-        name: alloc::format!("{} {}", ordinal(number), unit.name),
+        name: alloc::format!("제{number}{}사단", unit.name),
         location: at,
         strength: unit.max_strength,
         org: 0,

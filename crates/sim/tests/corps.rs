@@ -5,7 +5,7 @@ use sim::testkit::{
 };
 use sim::{
     Army, ArmyId, Command, CommanderId, DivisionId, Engine, FactionId, Membership, Order,
-    ProvinceId, RejectReason, State, World, ordinal,
+    ProvinceId, RejectReason, State, World,
 };
 
 const A: ArmyId = ArmyId(1);
@@ -165,7 +165,7 @@ fn new_corps_are_numbered_within_the_faction() {
             game.step(&[assign(&[1], Membership::New)]);
             let corps = game.d(1).army.expect("새 군단");
             let army = game.state.army(corps).expect("있다");
-            assert_eq!(army.name, format!("{} Corps", ordinal(n)));
+            assert_eq!(army.name, format!("제{n}군단"));
             assert_eq!((army.commander, army.vacant), (None, false));
             assert_eq!(army.faction, side(0));
         }
@@ -363,16 +363,6 @@ fn corps_without_commanders_change_nothing() {
     assert!(states[0].divisions.len() < 60, "싸우지 않은 판이다");
 }
 
-#[test]
-fn ordinals() {
-    let got = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111, 112].map(ordinal);
-    let want = [
-        "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th",
-        "112th",
-    ];
-    assert_eq!(got, want);
-}
-
 // ---- 해체 ----
 
 fn dissolve(army: ArmyId) -> Order {
@@ -473,10 +463,7 @@ fn a_new_corps_takes_the_first_place_that_was_left() {
     g.step(&[dissolve(fifth), dissolve(B)]);
     g.step(&[new(1)]);
     assert_eq!(g.d(1).army, Some(B));
-    assert_eq!(
-        g.state.army(B).unwrap().name,
-        format!("{} Corps", ordinal(2))
-    );
+    assert_eq!(g.state.army(B).unwrap().name, "제2군단");
     g.step(&[new(2)]);
     assert_eq!(g.d(2).army, Some(fifth));
     // 상대의 군단과 자리는 그대로다.
