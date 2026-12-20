@@ -474,6 +474,7 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::DisbandField { army }
         | Order::Favor { army, .. }
         | Order::Receive { army, .. }
+        | Order::DissolveCorps { army }
         | Order::SetStance { army, .. } => id(army),
     }
     order

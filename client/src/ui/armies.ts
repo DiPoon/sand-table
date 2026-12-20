@@ -16,6 +16,8 @@ export interface ArmyActions {
   loose(): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
+  /** Dissolve the picked corps, or the selected one. */
+  dissolve(): void;
   /** Take back all orders of the picked corps, or of the selected organization. */
   cancel(): void;
   /** Start or stop the operations of the picked corps, or of the selected organization. */
@@ -51,6 +53,17 @@ function button(parent: HTMLElement, cls: string, text?: string) {
   const b = el("button", cls, parent, text);
   b.type = "button";
   return b;
+}
+
+/** Numbers in a row as a span: 3, 5–6. */
+function spans(numbers: readonly number[]): string {
+  const out: number[][] = [];
+  for (const n of numbers) {
+    const last = out.at(-1);
+    if (last && last[last.length - 1] === n - 1) last.push(n);
+    else out.push([n]);
+  }
+  return out.map((s) => (s.length > 1 ? `${s[0]}–${s[s.length - 1]}` : s[0])).join(", ");
 }
 
 function property(parent: HTMLElement, cls: string, label: string) {
@@ -93,6 +106,7 @@ export class ArmyBar {
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
+  private readonly dissolve: HTMLButtonElement;
   private readonly favor: HTMLButtonElement;
   private readonly receive: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
@@ -190,6 +204,9 @@ export class ArmyBar {
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
+    this.dissolve = button(formation, "dissolve", S.dissolve);
+    this.dissolve.title = S.dissolveHint;
+    this.dissolve.onclick = () => actions.dissolve();
 
     this.orders = el("section", "orders", this.root);
     this.orders.setAttribute("aria-label", S.orders);
@@ -361,14 +378,13 @@ export class ArmyBar {
         el("span", blocked ? "army-receives blocked" : "army-receives", line, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
       }
     }
-    const number = store.corps().length + 1;
-    const founding = store.plans.founding();
+    const founding = store.plans.lineup().flatMap(({ id }, i) => (id < 0 ? [i + 1] : []));
     this.ghost.remove();
-    if (founding) {
+    if (founding.length) {
       const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);
       this.ghost.replaceChildren();
       const name = el("span", "army-name", this.ghost);
-      el("kbd", "army-number", name, founding > 1 ? `${number}–${number + founding - 1}` : String(number));
+      el("kbd", "army-number", name, spans(founding));
       name.append(S.foundingCorps);
       el("span", "army-line", this.ghost, S.armyDivisions(count));
       this.loose.before(this.ghost);
@@ -428,7 +444,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = this.receive.hidden = army.field;
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = this.receive.hidden = this.dissolve.hidden = army.field;
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;

@@ -33,6 +33,7 @@ message StaffOrder {
     FavorCorps favor_corps = 19;
     CancelledWorks cancelled_works = 20; // from the line as well
     ReceiveDivisions receive_divisions = 21;
+    DissolveCorps dissolve_corps = 22; // also goes to the server
   }
 }
 

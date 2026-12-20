@@ -193,19 +193,18 @@ impl State {
             }
         }
 
-        // 시나리오의 군단은 늘 있고, 그 뒤로는 판 중에 만드는 자리가 이어진다.
+        // 시나리오의 군단의 자리가 앞이고, 그 뒤로는 판 중에 만드는 자리가 이어진다. 해체하면 어느 자리든 빈다.
         let slots = Army::MAX_CORPS * world.factions.len();
         if !(world.armies.len()..=world.armies.len() + slots).contains(&self.armies.len()) {
             return fail("army count");
         }
         let known_province = |p: ProvinceId| p.index() < world.provinces.len();
         for (index, army) in self.armies.iter().enumerate() {
-            let given = index < world.armies.len();
             if army.id != ArmyId::from_index(index)
                 || army.faction != Army::slot_owner(world, index)
-                || (given && army.vacant)
-                || (!given && army.vacant != army.name.is_empty())
-                || (army.vacant && army.commander.is_some())
+                || army.vacant != army.name.is_empty()
+                || (army.vacant && (army.commander.is_some() || army.founded > 0))
+                || army.founded > self.tick
             {
                 return fail("army number or faction");
             }

@@ -3,8 +3,7 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 바로 앞의 형식([`BEFORE_RECEIVERS`])까지 읽고, 그보다 앞의 것은 읽지 않는다. 게임의 규칙이나 데이터가 바뀌면 데이터 해시가 달라져, 옛 저장은 어차피
-//! 지금 하는 판의 것일 수 없다. 7까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
+//! 옛 형식은 읽지 않는다. 서버가 그 판의 기록을 열지 않으므로, 옛 저장은 어차피 지금 하는 판의 것일 수 없다. 8까지는 버전 12까지의 것이다.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -27,10 +26,8 @@ use crate::production::{
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 저장 형식의 번호. 모양이 바뀌면 올린다. 아래의 것 말고 다른 번호로 쓴 것은 읽지 않는다.
+/// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
 const FORMAT: u32 = 9;
-/// 새 사단을 받을 군단을 고르기 전의 형식. 읽기만 한다. 그 목록이 끝에 없을 뿐이고, 받는 군단이 없는 것으로 읽는다.
-const BEFORE_RECEIVERS: u32 = 8;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -78,6 +75,11 @@ pub(crate) fn save(
         e.u32(r.army.0);
         write_progress(e, r.progress);
     });
+    let corps = desk.armies.iter().filter_map(|a| Some((a.id, a.founded?)));
+    write_all(&mut e, &corps.collect::<Vec<_>>(), |e, &(id, founded)| {
+        e.u32(id.0);
+        e.u64(founded);
+    });
     e.into_bytes()
 }
 
@@ -89,7 +91,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         }
     }
     let format = d.u32()?;
-    if ![FORMAT, BEFORE_RECEIVERS].contains(&format) {
+    if format != FORMAT {
         return Err(DecodeError::UnknownFormat(format));
     }
     if d.hash()? != map.data_hash {
@@ -98,8 +100,8 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
     if FactionId::new(d.u8()?) != Some(faction) || faction.index() >= map.factions {
         return Err(DecodeError::Invalid("faction of the staff memory"));
     }
-    let desk = read_desk(&mut d, map, faction)?;
-    let decided = match d.bool()? {
+    let mut desk = read_desk(&mut d, map, faction)?;
+    let mut decided = match d.bool()? {
         true => Some(read_desk(&mut d, map, faction)?),
         false => None,
     };
@@ -111,13 +113,18 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
     )?;
     let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
     production.cancelled = read_all(&mut d, 4, |d| Ok((WorkId(d.u32()?), false)))?;
-    if format != BEFORE_RECEIVERS {
-        production.all_receive = d.bool()?;
-        production.receivers = read_all(&mut d, 5, |d| {
-            let army = ArmyId(d.u32()?);
-            let progress = read_progress(d)?;
-            Ok(Receiver { army, progress })
-        })?;
+    production.all_receive = d.bool()?;
+    production.receivers = read_all(&mut d, 5, |d| {
+        let army = ArmyId(d.u32()?);
+        let progress = read_progress(d)?;
+        Ok(Receiver { army, progress })
+    })?;
+    for (id, founded) in read_all(&mut d, 12, |d| Ok((ArmyId(d.u32()?), d.u64()?)))? {
+        for desk in [Some(&mut desk), decided.as_mut()].into_iter().flatten() {
+            let army = desk.armies.iter_mut().find(|a| a.id == id && !a.field);
+            let army = army.ok_or(DecodeError::Invalid("corps of the staff memory"))?;
+            army.founded = Some(founded);
+        }
     }
     if !production.receivers.is_sorted_by(|a, b| a.army < b.army) {
         return Err(DecodeError::Invalid("corps that receive divisions"));
@@ -341,6 +348,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
         name,
         field,
         dissolved,
+        founded: _, // 저장의 끝에 적는다
         parent,
         stance,
         redeploy,
@@ -426,6 +434,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
         name,
         field,
         dissolved,
+        founded: None,
         parent,
         stance,
         redeploy,
@@ -1243,7 +1252,7 @@ mod tests {
         let whole = save(&map, &desk, None, &Production::new(&map), &[], &[]);
         assert_eq!(whole[4..8], FORMAT.to_le_bytes());
         assert!(load(&map, desk.faction, &whole).is_ok());
-        for format in (0..FORMAT).filter(|&f| f != BEFORE_RECEIVERS) {
+        for format in 0..FORMAT {
             let mut old = whole.clone();
             old[4..8].copy_from_slice(&format.to_le_bytes());
             let refused = load(&map, desk.faction, &old).err();
@@ -1251,25 +1260,11 @@ mod tests {
         }
     }
 
-    /// 형식 8에는 끝의 새 사단을 받는 군단이 없을 뿐이다. 나머지는 바이트까지 같고, 받는 군단이 없는 것으로 읽는다.
+    /// 새 사단을 받는 군단과 그 형편이 저장된다. 번호 순이 아닌 것은 거부한다.
     #[test]
-    fn a_plan_from_before_corps_received_divisions_is_read_as_it_is() {
+    fn the_corps_that_receive_divisions_are_saved() {
         let (map, desk) = desk(3);
         let mut production = Production::new(&map);
-        production.cancelled = Vec::from([(WorkId(7), false)]);
-        let mut old = save(&map, &desk, None, &production, &[], &[DivisionId(4)]);
-        let mut tail = Encoder::new();
-        tail.bool(false);
-        tail.write_len(0);
-        old.truncate(old.len() - tail.into_bytes().len());
-        old[4..8].copy_from_slice(&BEFORE_RECEIVERS.to_le_bytes());
-        let read = load(&map, desk.faction, &old).unwrap();
-        assert_eq!(
-            (read.desk, read.sent),
-            (desk.clone(), Vec::from([DivisionId(4)]))
-        );
-        assert_eq!(read.production, production);
-
         production.receivers =
             Vec::from([(ArmyId(1), Progress::NoHub), (ArmyId(3), Progress::Off)])
                 .into_iter()

@@ -49,6 +49,7 @@ message Command {
     CancelSends cancel_sends = 38;
     Demolish demolish = 39;
     DemolishRail demolish_rail = 40;
+    DissolveCorps dissolve_corps = 41;
   }
   reserved 10 to 14, 16 to 25; // v9 operations
   reserved 32, 33; // v11 order of supply
@@ -73,6 +74,11 @@ message AssignDivisions {
   repeated uint32 division_ids = 1;
   uint32 army_id = 2; // corps to join, 0 = none
   bool new_corps = 3; // found a corps for them instead; army_id must be 0
+}
+
+// Its divisions, and those being raised for it, stay in no corps. The next corps founded takes its place.
+message DissolveCorps {
+  uint32 army_id = 1;
 }
 
 enum Facility {
@@ -393,6 +399,8 @@ message ArmyView {
   uint32 id = 1;
   string name = 2;
   uint32 commander = 3;
+  uint64 founded = 26; // tick; the number of a corps that was dissolved is used again
+  uint32 place = 27; // among those of its faction, from 1; a new corps takes the first that is free
   reserved 4 to 25; // v9 operations
 }
 
@@ -475,12 +483,13 @@ message Delta {
   repeated ProvinceView provinces = 2; // changed records
   repeated DivisionView divisions = 3; // new or changed records
   repeated RemovedDivision removed = 4;
-  repeated ArmyView armies = 5; // changed records; armies are never removed
+  repeated ArmyView armies = 5; // new or changed records
   FactionView faction = 6; // only when it changed; missing means unchanged
   repeated RailView rails = 7; // new or changed records; level 0 without work = nothing to see there any more
   repeated int64 scores = 8; // only when one changed; empty means unchanged
   repeated SendView sends = 9; // new or changed; the path only for new ones
   repeated uint32 finished_sends = 10; // moved to the end, or cancelled
+  repeated uint32 dissolved_armies = 11;
 }
 
 enum CommandStatus {

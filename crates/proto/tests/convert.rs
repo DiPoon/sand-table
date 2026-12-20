@@ -55,6 +55,8 @@ fn army(id: u32) -> ArmyView {
         id: ArmyId(id),
         name: format!("Army {id}"),
         commander: CommanderId::new(23).filter(|_| id.is_multiple_of(2)),
+        founded: u64::from(id) + 40,
+        place: 3,
     }
 }
 
@@ -184,6 +186,7 @@ fn a_delta_survives_the_wire() {
             id: ProvinceId(15),
             view: province(1),
         }],
+        dissolved: vec![ArmyId(21), ArmyId(22)],
         divisions: vec![division(16, true), division(17, false)],
         removed: vec![
             Removed {
@@ -379,6 +382,7 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::Favor { army, on: true },
         Order::Favor { army, on: false },
+        Order::DissolveCorps { army },
         Order::Receive { army, on: true },
         Order::Receive { army, on: false },
     ];
@@ -439,6 +443,7 @@ fn commands_survive_the_wire() {
             army: ArmyId(14),
             commander: None,
         },
+        Order::DissolveCorps { army: ArmyId(15) },
         Order::Build {
             facility: Build::Factory,
             provinces: vec![p(0), p(3)],

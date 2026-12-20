@@ -545,6 +545,15 @@ impl Production {
         self.judged = None;
     }
 
+    /// 군단이 해체됐다. 그 군단에 정해 둔 것을 모두 잊는다.
+    pub(crate) fn forget_corps(&mut self, army: ArmyId) {
+        self.receivers.retain(|r| r.army != army);
+        self.supply.favored.retain(|&a| a != army);
+        let of = |g: &GivenUp| matches!(g, GivenUp::Corps(_, Some(corps)) if *corps == army);
+        self.given_up.retain(|g| !of(g));
+        self.judged = None;
+    }
+
     /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
     /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
     pub(crate) fn observe(

@@ -123,7 +123,7 @@ export class SiteControls {
       .map((u, i): [string, string, number] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost)), i])
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
-    options(this.army, [["0", S.independentDivision], ...store.corps().map((a, i): [string, string] => [String(a.id), S.corpsOption(i + 1, a.name)])]);
+    options(this.army, [["0", S.independentDivision], ...store.corps().map((a): [string, string] => [String(a.id), S.corpsOption(store.corpsNumber(a.id), a.name)])]);
     // The selected corps, or the first one. After that it is up to the player.
     const setFor = `${province}:${corps}`;
     if (setFor !== this.setFor) {

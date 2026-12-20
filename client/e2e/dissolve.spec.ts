@@ -1,0 +1,142 @@
+// Dissolving a corps, on the map of Europe while the match runs: an empty one goes at once, one with
+// divisions after a question. Its divisions go on with what they do, in no corps, and the next new
+// corps takes its place. Italy starts with three corps of eight divisions.
+// Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { join, pause, resume } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8132", viewport: { width: 1440, height: 860 } });
+
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/dissolve-${name}.png` });
+const card = (page: Page, corps: number) => page.locator(`.army-cards .army[data-army="${corps}"]`);
+const dissolve = (page: Page) => page.locator(".formation .dissolve");
+const question = (page: Page) => page.locator("dialog.confirm");
+const ids = (page: Page) => page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+/** The own divisions of a corps, or of none, as the server has them. */
+const troops = (page: Page, corps: number) =>
+  page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.id), corps);
+/** The numbers on the cards, in the order they stand. */
+const numbers = (page: Page) => page.locator(".army-cards .army[data-army] .army-number").allTextContents();
+const pick = (page: Page, divisions: number[]) => page.evaluate((list) => {
+  const g = window.sandtable as unknown as { selectArmy(id: number): void; selected: Set<number>; updatePanel(): void };
+  g.selectArmy(0);
+  for (const id of list) g.selected.add(id);
+  g.updatePanel();
+}, divisions);
+
+test("a corps is dissolved, and the next new one takes its place", async ({ page }) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(10_000);
+  await join(page, "alice", "italy");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "3" }).click();
+  if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+  const [first, second, third] = await ids(page);
+  const away = await troops(page, second);
+
+  await test.step("an empty corps goes at once", async () => {
+    await pick(page, (await troops(page, third)).slice(0, 1));
+    await page.keyboard.press("Control+4");
+    await expect.poll(() => ids(page)).toHaveLength(4);
+    const fourth = (await ids(page))[3];
+    await pick(page, await troops(page, fourth));
+    await page.keyboard.press("Control+3");
+    await expect.poll(async () => (await troops(page, third)).length).toBe(8);
+    await card(page, fourth).click();
+    await dissolve(page).click();
+    await expect(card(page, fourth)).toHaveCount(0);
+    await expect(question(page)).toBeHidden();
+    await expect.poll(() => ids(page)).toEqual([first, second, third]);
+    expect(await page.evaluate(() => window.sandtable.army)).toBe(0);
+  });
+
+  await test.step("one with divisions, in a field army and on the march, asks first", async () => {
+    await card(page, first).click();
+    await card(page, second).click({ modifiers: ["Control"] });
+    await page.locator(".formation .create-field").click();
+    await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(3);
+    await page.keyboard.press("Escape");
+    await card(page, second).click();
+    await page.locator(".formation .receive").click();
+    // All of it walks to a province far away.
+    await page.evaluate((id) => {
+      const g = window.sandtable, s = g.store;
+      const from = s.divisions.find((d) => d.own && d.army === id)!.province;
+      const seen = new Map([[from, 0]]);
+      for (const [at, n] of seen) for (const next of s.static!.neighbours[at]) {
+        if (!seen.has(next) && s.provinces[next].own && s.static!.passable(next)) seen.set(next, n + 1);
+      }
+      const far = [...seen].at(-1)![0];
+      (g as unknown as { sendToArmy(cmd: unknown): void }).sendToArmy({ case: "moveArmy", value: { armyId: id, destination: far } });
+    }, second);
+    const walking = () => page.evaluate((list) => window.sandtable.store.divisions.filter((d) => list.includes(d.id) && d.path.length > 0).length, away);
+    await expect.poll(walking).toBeGreaterThan(5);
+
+    await dissolve(page).click();
+    await expect(question(page)).toContainText("해체하시겠습니까?");
+    await expect(question(page)).toContainText("사단 8개가 군단 없음이 됩니다");
+    await shot(page, "1-question");
+    await question(page).getByRole("button", { name: "그대로 둡니다" }).click();
+    await expect(card(page, second)).toBeVisible();
+    await dissolve(page).click();
+    await question(page).getByRole("button", { name: "군단 해체" }).click();
+    await expect(card(page, second)).toHaveCount(0);
+    await expect.poll(() => ids(page)).toEqual([first, third]);
+    await expect.poll(() => troops(page, 0)).toEqual(away);
+    expect(await walking()).toBeGreaterThan(5); // and goes on
+    await expect(page.locator(".army-cards .loose")).toContainText("사단 8");
+    expect(await numbers(page)).toEqual(["1", "2"]);
+    await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(2);
+    expect(await page.evaluate(() => window.sandtable.store.production.receivers.length)).toBe(0);
+    await shot(page, "2-loose");
+    await page.keyboard.press("2");
+    await expect(card(page, third)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  await test.step("nothing of it is back after a reload", async () => {
+    await page.reload();
+    await page.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await ids(page)).toEqual([first, third]);
+    expect(await troops(page, 0)).toEqual(away);
+    await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(2);
+    if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page); // it stops when its only player leaves
+  });
+
+  await test.step("the next new corps takes its place, also when there are nine and the match stands still", async () => {
+    await page.locator(".army-cards .loose").click();
+    await expect(page.locator(".roster")).toBeVisible();
+    await pick(page, away.slice(0, 2));
+    await page.keyboard.press("Control+9");
+    await expect(page.locator(".toast", { hasText: "새 군단은 2번입니다" })).toBeVisible();
+    await expect.poll(() => ids(page)).toEqual([first, second, third]);
+    expect(await troops(page, second)).toEqual(away.slice(0, 2));
+    expect(await numbers(page)).toEqual(["1", "2", "3"]);
+
+    await pause(page);
+    for (const id of away.slice(2)) {
+      await pick(page, [id]);
+      await page.keyboard.press("Control+9");
+    }
+    await resume(page);
+    await expect.poll(() => ids(page)).toHaveLength(9);
+    await pause(page);
+    const nine = await ids(page);
+    await pick(page, away.slice(0, 1));
+    await expect(page.locator(".panel select.corps option[value=new]")).toHaveCount(0);
+    await card(page, nine[4]).click();
+    await dissolve(page).click();
+    await question(page).getByRole("button", { name: "군단 해체" }).click();
+    await expect(card(page, nine[4])).toHaveCount(0);
+    await pick(page, away.slice(0, 1));
+    await page.keyboard.press("Control+9");
+    // It stands in the gap before the server has it, and the others keep their numbers.
+    await expect(page.locator(".army.founding .army-number")).toHaveText("5");
+    expect(await numbers(page)).toEqual(["1", "2", "3", "4", "6", "7", "8", "9"]);
+    await shot(page, "3-nine");
+    await resume(page);
+    await expect.poll(() => troops(page, nine[4])).toEqual(away.slice(0, 1));
+    expect(await ids(page)).toEqual(nine);
+  });
+});

@@ -230,6 +230,7 @@ export class Game {
         this.selectArmy(0, [0]);
       },
       group: () => this.group(),
+      dissolve: () => this.askDissolve(),
       cancel: () => this.cancelArmyOrders(),
       run: (start) => this.run(start),
       tool: (tool) => this.setTool(tool),
@@ -583,6 +584,29 @@ export class Game {
     });
   }
 
+  /** The divisions are left in no corps, and have to be picked again one by one: that is worth a question. An empty corps is not. */
+  private askDissolve() {
+    const told = this.commanded();
+    const still = () => told.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[];
+    const troops = (corps: Army[]) => this.store.divisions.filter((d) => d.own && corps.some((a) => a.id === this.plans.corpsOf(d))).length;
+    const dissolve = () => {
+      for (const { id } of still()) this.sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
+    };
+    const corps = still();
+    if (!troops(corps)) return dissolve();
+    this.confirm.ask({
+      title: S.dissolveAsk(corps.map((a) => a.name)),
+      // Null once they are gone, or the match is over.
+      text: () => {
+        const left = still();
+        return left.length && this.store.status?.phase === MatchPhase.RUNNING ? S.dissolveText(troops(left)) : null;
+      },
+      yes: S.dissolve,
+      no: S.dissolveNo,
+      then: dissolve,
+    });
+  }
+
   /** Tells the staff to pile up products in a province before most others, or no longer. */
   private sendRally(province: number, on: boolean) {
     if (!this.session.order({ case: "rallyStock", value: { province, on } })) this.unsent();
@@ -816,7 +840,14 @@ export class Game {
     const army = plans.find((a) => a.id === this.army);
     if (!army) this.army = 0;
     else this.paintOn(army);
-    for (const id of this.picked) if (!plans.some((a) => a.id === id)) this.picked.delete(id);
+    const gone = (id: number) => id > 0 && !plans.some((a) => a.id === id);
+    for (const id of this.picked) if (gone(id)) this.picked.delete(id);
+    // A new corps can have the ID of one that was dissolved: its divisions are not what was listed.
+    if (gone(this.raiseInto)) this.raiseInto = 0;
+    if (this.listed.some(gone)) {
+      this.listed = this.listed.filter((id) => !gone(id));
+      this.updatePanel();
+    }
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
     // A predecessor can finish during a brush stroke. Keep editing the same
     // mission wherever it moved, and drop the stroke if that mission vanished.
@@ -919,16 +950,15 @@ export class Game {
   /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
   private assignByNumber(n: number) {
     if (!this.selected.size) return this.toasts.show(S.selectDivisionsFirst);
-    const corps = this.store.corps();
-    const known = corps.length + this.plans.founding();
-    const number = Math.min(n, known + 1); // corps are numbered in the order they are founded
-    if (number <= corps.length) this.assign(corps[number - 1].id);
-    else if (number > known) {
+    const corps = this.plans.lineup().at(n - 1);
+    if (corps && corps.id > 0) this.assign(corps.id);
+    else if (!corps) {
+      const next = this.plans.next();
       this.assign("new");
-      this.toasts.show(S.founds(number));
+      if (next) this.toasts.show(S.founds(next.number));
     }
     else {
-      this.plans.joinLater(number, [...this.selected]);
+      this.plans.joinLater(corps.place, [...this.selected]);
       this.assigned();
       this.updateArmies();
     }
@@ -1044,7 +1074,7 @@ export class Game {
       this.unsent();
       return 0;
     }
-    if (cmd.case === "cancelOrders" || cmd.case === "disbandField") this.resetTool();
+    if (cmd.case === "cancelOrders" || cmd.case === "disbandField" || cmd.case === "dissolveCorps") this.resetTool();
     if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
       const { orderId, task } = cmd.value;
       if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
@@ -1604,8 +1634,8 @@ export class Game {
         this.assignByNumber(n);
         return;
       }
-      const corps = this.store.corps()[n - 1];
-      if (corps) this.selectArmy(corps.id);
+      const corps = this.plans.lineup().at(n - 1);
+      if (corps && corps.id > 0) this.selectArmy(corps.id);
       else this.toasts.show(S.noCorps(n));
     } else if ("+=-_".includes(e.key) && status) {
       const speed = (this.askedSpeed || status.speed) + ("+=".includes(e.key) ? 1 : -1);

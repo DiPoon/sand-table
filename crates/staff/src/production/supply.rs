@@ -211,8 +211,6 @@ impl Supply {
             .retain(|a| view.tick < a.tick.saturating_add(LATE));
         self.rally
             .retain(|p| view.provinces[p.index()].own.is_some());
-        let known = |army: &ArmyId| view.armies.iter().any(|a| a.id == *army);
-        self.favored.retain(known);
         let ours = |id: DivisionId| view.division(id).is_some_and(|d| d.own.is_some());
         self.divisions.retain(|&(id, _)| ours(id));
         let works = &view.faction.works;

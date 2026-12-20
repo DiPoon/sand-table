@@ -72,7 +72,7 @@ pub use codec::{DecodeError, Decoder, Encoder, Hash};
 pub use command::{
     Build, Command, Death, MAX_PATH, Membership, Order, RejectReason, Rejection, StepResult,
 };
-pub use corps::ordinal;
+pub use corps::{ordinal, place};
 pub use engine::{Engine, Planned};
 pub use front::line_up;
 pub use id::{
@@ -109,4 +109,5 @@ pub use world::{
 /// 시설을 거의 다 빼앗겼을 때다. 진 진영의 남은 땅은 다른 진영에 넘어간다(rules.md §10).
 /// 12에서 집결과 허브의 분배, 받는 차례가 없어졌다: 생산품은 칸에 쌓이고, 걸어 둔 보내기가 정해 준 길로
 /// 옮긴다. 조직력은 선 칸에 재고가 있어야 온전히 돌아오고, 시설을 철거할 수 있다(economy.md).
-pub const SIM_VERSION: u32 = 12;
+/// 13에서 군단을 해체할 수 있게 됐다(rules.md §9.1).
+pub const SIM_VERSION: u32 = 13;

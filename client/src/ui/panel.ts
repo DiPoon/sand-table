@@ -3,7 +3,7 @@
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
 import { fullText, lackText, shortIn, urgent } from "../lack";
-import { MAX_CORPS, stopsOf } from "../ops";
+import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { S } from "../strings";
@@ -98,12 +98,10 @@ export class InfoPanel {
 
   private assignment(store: Store, divs: Division[]) {
     const { plans } = store;
-    const corps = store.corps();
-    const founding = corps.length + plans.founding();
     const items: [string, string][] = [["0", S.independentDivision]];
-    corps.forEach((a, i) => items.push([String(a.id), S.corpsOption(i + 1, a.name)]));
-    for (let n = corps.length + 1; n <= founding; n++) items.push([String(-n), S.corpsOption(n, S.foundingCorps)]);
-    if (founding < MAX_CORPS) items.push(["new", S.newCorps(founding + 1)]);
+    plans.lineup().forEach(({ id }, i) => items.push([String(id), S.corpsOption(i + 1, store.army(id)?.name ?? S.foundingCorps)]));
+    const next = plans.next();
+    if (next) items.push(["new", S.newCorps(next.number)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
     if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
     const key = JSON.stringify(items);

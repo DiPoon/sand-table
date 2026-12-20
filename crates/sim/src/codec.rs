@@ -45,7 +45,7 @@ use crate::world::{
 /// 11에서 수도와 승점이 빠지고, 항복의 기준과, 진 진영의 남은 땅이 어디로 갔는지가 들어왔다.
 /// 12에서 집결과 분배의 상수, 허브가 쓴 분배 능력, 철도의 흐름, 사단과 일의 까닭, 받는 차례가 빠지고,
 /// 걸어 둔 보내기와 철거하는 일, 보통 칸과 길의 상수가 들어왔다(economy.md).
-const FORMAT: u32 = 12;
+const FORMAT: u32 = 13;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -810,12 +810,14 @@ impl Army {
             name,
             commander,
             vacant,
+            founded,
         } = self;
         e.u32(id.0);
         e.u8(faction.get());
         e.str(name);
         e.u16(commander_code(*commander));
         e.bool(*vacant);
+        e.u64(*founded);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
@@ -825,6 +827,7 @@ impl Army {
             name: d.str()?,
             commander: CommanderId::new(d.u16()?),
             vacant: d.bool()?,
+            founded: d.u64()?,
         })
     }
 }
@@ -841,6 +844,7 @@ impl Command {
         encoder.u8(faction.get());
         encoder.u8(order.kind());
         match order {
+            Order::DissolveCorps { army } => encoder.u32(army.0),
             Order::SetCommander { army, commander } => {
                 encoder.u32(army.0);
                 encoder.u16(commander_code(*commander));
@@ -946,6 +950,9 @@ impl Command {
             17 => Order::BuildRail {
                 route: decode_line(d)?,
                 level: d.u8()?,
+            },
+            30 => Order::DissolveCorps {
+                army: ArmyId(d.u32()?),
             },
             18 => Order::Raise {
                 at: ProvinceId(d.u32()?),

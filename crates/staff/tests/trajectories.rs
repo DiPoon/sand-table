@@ -214,6 +214,7 @@ impl Old {
             | O::DisbandField { army }
             | O::Favor { army, .. }
             | O::Receive { army, .. }
+            | O::DissolveCorps { army }
             | O::SetStance { army, .. } => now(army),
         }
         order

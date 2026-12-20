@@ -2,7 +2,7 @@
 
 서버 권위형 그랜드 스트래티지 시뮬레이션. 판은 서버만 시뮬레이션한다. 서버는 사단의 이동 같은 기본 명령만 받아 집행하고 판단하지 않는다. 플레이어의 작전을 사단마다의 이동으로 바꾸는 것은 브라우저에서 도는 [참모](operations.md)다.
 
-> v12의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 돌고 있는 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
+> v13의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 돌고 있는 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
 
 ## 실행
 
@@ -14,7 +14,7 @@ make bench         # 틱당 소요 시간 등 벤치마크 (cargo bench)
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
-bin/sandtable-server --scenario generated --state-dir var/generated-v12   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
+bin/sandtable-server --scenario generated --state-dir var/generated-v13   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
@@ -28,7 +28,7 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. `--match`의 경기 이름은 영문자, 숫자, `-`, `_`만 받는다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
 
-**v12로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 12다. v11까지의 스냅샷과 명령 로그는 v12에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v12`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v12/default`를 쓴다.
+**v13으로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 13이다. v12까지의 스냅샷과 명령 로그는 v13에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v13`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v13/default`를 쓴다.
 
 ### 맵 생성
 
@@ -98,6 +98,8 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 | 지난 알림 | 지도 모드 옆의 단추. 지나간 알림을 때와 함께 다시 본다. 읽기 전에 밀려난 것이 있으면 그 수가 단추에 보인다. |
 
 **사단의 소속**  옮긴 사단은 바로 새 군단의 작전을 따른다. 적 칸으로 걷고 있거나 거기서 싸우는 사단, 직접 명령을 받은 사단, 후퇴하는 사단은 그 일을 마친 뒤에 합류한다. 사단이 하나도 없는 군단도 남아 있어 다시 채울 수 있다.
+
+**군단 해체**  쓰지 않는 군단은 고르고 **군단 해체**를 눌러 없앤다. 사단이 남아 있으면 한 번 더 묻는다: 남은 사단은 하던 이동과 전투를 마치고 **군단 없음**에 모인다. 다음에 만드는 군단이 그 자리를 다시 쓴다.
 
 브라우저는 Chrome이나 Edge를 권한다. Firefox는 `Shift`+오른쪽 클릭에 자기 메뉴를 띄우고, 페이지가 막을 수 없다.
 

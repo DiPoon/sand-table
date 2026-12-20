@@ -20,6 +20,7 @@ import {
   type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
 import { PlanMemory } from "./memory";
+import { reshapes } from "./ops";
 import type { Answer } from "./staff-desk";
 import type { StaffPort } from "./staff-link";
 
@@ -266,7 +267,7 @@ export class Line implements LinePort {
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         // A change of corps that cannot go now goes with the next connection.
-        if (cmd.case === "assignDivisions") {
+        if (reshapes(cmd.case)) {
           if (!this.command(cmd, posting)) this.held.push({ key, cmd });
         }
         // The server would take the goal of the list for that of the player, who was first.
@@ -295,7 +296,7 @@ export class Line implements LinePort {
     if (answer.memory) this.save(key, answer.memory);
     if (!answer.commands) return;
     for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-      if (cmd.case === "assignDivisions") this.held.push({ key, cmd });
+      if (reshapes(cmd.case)) this.held.push({ key, cmd });
     }
   }
 

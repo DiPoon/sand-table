@@ -510,6 +510,8 @@ export interface Army {
   wait: Wait;
   field: boolean; // the staff's own: the server knows corps only
   dissolved: boolean; // about to be disbanded
+  founded: number; // the tick: a new corps can have the ID of one that was dissolved
+  place: number; // of a corps among its faction's, from 1; a new one takes the first that is free
   parent: number; // field army, 0 = independent
   destination?: number; // direct movement; the mission queue is stopped as long
   waypoints: number[]; // where that takes it next, in turn
@@ -668,15 +670,19 @@ interface Corps {
   id: number;
   name: string;
   commander: number;
+  founded: number;
+  place: number;
 }
 
-const corpsFrom = ({ id, name, commander }: ArmyView): Corps => ({ id, name, commander });
+const corpsFrom = ({ id, name, commander, founded, place }: ArmyView): Corps => ({ id, name, commander, founded: Number(founded), place });
 
 /** A corps the staff has not seen yet, or without a staff. */
-const unplanned = ({ id, name, commander }: Corps): Army => ({
+const unplanned = ({ id, name, commander, founded, place }: Corps): Army => ({
   id,
   name,
   commander,
+  founded,
+  place,
   stance: Stance.BALANCED,
   field: false,
   dissolved: false,
@@ -696,11 +702,13 @@ const unplanned = ({ id, name, commander }: Corps): Army => ({
   wait: Wait.UNSPECIFIED,
 });
 
-function armyFrom(a: ArmyPlan, commander: number): Army {
+function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "commander" | "founded" | "place">): Army {
   return {
     id: a.id,
     name: a.name,
     commander,
+    founded,
+    place,
     stance: a.stance,
     field: a.field,
     dissolved: false,
@@ -861,9 +869,9 @@ export class Store {
     const plans = new Map(this.plan?.armies.map((a) => [a.id, a]));
     this.armies = this.corpsViews.map((c) => {
       const plan = plans.get(c.id);
-      return plan ? armyFrom(plan, c.commander) : unplanned(c);
+      return plan ? armyFrom(plan, c) : unplanned(c);
     });
-    for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, 0));
+    for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, { commander: 0, founded: 0, place: 0 }));
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
     this.production = productionFrom(this.plan?.production);
@@ -976,6 +984,10 @@ export class Store {
       if (i >= 0) this.divisions[i] = nd;
       else this.divisions.splice(~i, 0, nd);
     }
+    if (d.dissolvedArmies.length) {
+      const gone = new Set(d.dissolvedArmies);
+      this.corpsViews = this.corpsViews.filter((a) => !gone.has(a.id));
+    }
     for (const x of d.armies) {
       const i = this.corpsViews.findIndex((a) => a.id >= x.id);
       const at = i < 0 ? this.corpsViews.length : i;
@@ -1022,14 +1034,14 @@ export class Store {
     return this.armies.find((a) => a.id === id);
   }
 
-  /** The player's corps in the order they were founded. The first nine keys select them. */
+  /** The player's corps by their places, without those told to dissolve. */
   corps(): Army[] {
-    return this.armies.filter((a) => !a.field && !a.dissolved);
+    return this.armies.filter((a) => !a.field && !a.dissolved && !this.plans.dissolving(a.id)).sort((a, b) => a.place - b.place);
   }
 
-  /** The number of a corps on its card, from 1, or 0 for anything else. It never changes: corps are not dissolved. */
+  /** The number of a corps on its card, from 1, or 0 for anything else. The first nine keys select them by it. */
   corpsNumber(id: number): number {
-    return this.corps().findIndex((a) => a.id === id) + 1;
+    return id > 0 ? this.plans.lineup().findIndex((c) => c.id === id) + 1 : 0;
   }
 
   /** Own divisions of an army that are still alive. */

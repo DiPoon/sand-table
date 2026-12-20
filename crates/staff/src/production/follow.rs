@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
+use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
 use super::{
@@ -28,8 +28,6 @@ impl Production {
     pub(super) fn follow(&mut self, map: &Map, faction: FactionId, view: &View, elapsed: u64) {
         self.meet(view);
         self.track_holds(view);
-        let known = |id: ArmyId| view.armies.iter().any(|a| a.id == id);
-        self.receivers.retain(|r| known(r.army));
         let told = self.cancelled.clone();
         let gone = Gone {
             map,
@@ -49,6 +47,7 @@ impl Production {
                 return false;
             };
             own.progress = progress(&work.job);
+            own.task = left_by_its_corps(own.task, &work.job);
             // 보지 못한 동안은 세지 않는다.
             own.fed = own.fed.saturating_add(elapsed.saturating_sub(1));
             // 위의 줄을 기다리느라 멈춘 동안은 받지 못한 것으로 센다: 하루가 지나면 자리를 비켜 준다.
@@ -305,6 +304,18 @@ impl Production {
     /// 목록이 멈춰 둔 일.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Held> {
         self.held.iter().filter(|h| h.stage != Stage::Freed)
+    }
+}
+
+/// 넣을 군단이 해체되면 만들던 사단은 군단 없이 남는다. 같은 일이므로 시킨 것도 그렇게 고쳐 적는다.
+fn left_by_its_corps(task: Task, job: &Job) -> Task {
+    match (task, job) {
+        (Task::Raise { at, unit_type, .. }, Job::Raise { army: None, .. }) => Task::Raise {
+            at,
+            unit_type,
+            corps: None,
+        },
+        _ => task,
     }
 }
 

@@ -282,6 +282,9 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             province: ProvinceId(*province),
             on: *on,
         },
+        Wire::DissolveCorps(pb::DissolveCorps { army_id }) => Order::DissolveCorps {
+            army: ArmyId(*army_id),
+        },
         Wire::ReceiveDivisions(pb::ReceiveDivisions { army_id, on }) => Order::Receive {
             army: ArmyId(*army_id),
             on: *on,
@@ -473,6 +476,9 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 on: *on,
             }),
+            Order::DissolveCorps { army } => {
+                Wire::DissolveCorps(pb::DissolveCorps { army_id: army.0 })
+            }
             Order::Receive { army, on } => Wire::ReceiveDivisions(pb::ReceiveDivisions {
                 army_id: army.0,
                 on: *on,

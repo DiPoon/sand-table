@@ -44,7 +44,7 @@ function makeStore() {
 
 function corps(...tasks: Task[]): Army {
   return {
-    id: armyId, name: "A", commander: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
+    id: armyId, name: "A", commander: 1, founded: 0, place: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(t)),
@@ -209,7 +209,7 @@ const found = (...divisionIds: number[]) =>
 describe("divisions on their way to another corps", () => {
   it("shows the last corps ordered at once, and the old one again when that is rejected", () => {
     const store = makeStore();
-    store.armies = [corps(), { ...corps(), id: 2 }];
+    store.armies = [corps(), { ...corps(), id: 2, place: 2 }];
     const { plans } = store;
     const [a, b] = [troop(1, 1), troop(2, 1)];
     plans.sent(1, assign(2, 1));
@@ -231,11 +231,14 @@ describe("divisions on their way to another corps", () => {
     const { plans } = store;
     plans.sent(1, found(1));
     plans.sent(2, found(2));
-    expect(plans.founding()).toBe(2);
+    expect(plans.lineup()).toEqual([{ id: 1, place: 1 }, { id: -2, place: 2 }, { id: -3, place: 3 }]);
     plans.joinLater(3, [4]);
     expect([1, 2, 4, 5].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([-2, -3, -3, 1]);
     expect(plans.founded()).toEqual([]);
-    store.armies.push({ ...corps(), id: 5 }, { ...corps(), id: 9 });
+    store.armies.push({ ...corps(), id: 5, place: 2 }, { ...corps(), id: 9, place: 3 });
+    plans.accepted(1, 4);
+    plans.accepted(2, 4);
+    plans.reached(4);
     expect(store.corps().map((a) => a.id)).toEqual([1, 5, 9]);
     expect([1, 3, 9].map((id) => store.corpsNumber(id))).toEqual([1, 0, 3]);
     expect(plans.founded()).toEqual([{ armyId: 9, divisionIds: [4] }]);
@@ -251,6 +254,71 @@ describe("divisions on their way to another corps", () => {
   });
 });
 
+describe("corps told to dissolve", () => {
+  const dissolve = (armyId: number) => ({ case: "dissolveCorps", value: { armyId } }) as const;
+  const three = () => {
+    const store = makeStore();
+    const field = { ...corps(), id: 9, place: 0, field: true, pins: [{ province: 1, corps: 2 }], sectors: [{ province: 1, corps: 2 }, { province: 2, corps: 3 }] };
+    store.armies = [...[1, 2, 3].map((id) => ({ ...corps(), id, place: id, parent: 9 })), field];
+    return { store, plans: store.plans, shown: (id: number) => plans(store, id) };
+  };
+  const plans = (store: Store, id: number) => store.plans.orders(store.army(id)!);
+
+  it("are gone at once with their part of the front, until the server says no", () => {
+    const { store, plans, shown } = three();
+    plans.sent(1, dissolve(2));
+    expect(shown(2).dissolved).toBe(true);
+    expect(shown(9)).toMatchObject({ pins: [], sectors: [{ province: 2, corps: 3 }] });
+    expect(store.corps().map((a) => a.id)).toEqual([1, 3]);
+    expect([1, 2, 3].map((id) => store.corpsNumber(id))).toEqual([1, 0, 2]);
+    expect([troop(1, 2), troop(2, 3)].map((d) => plans.corpsOf(d))).toEqual([0, 3]);
+    // The staff has it, but the view does not yet.
+    plans.accepted(1, 5);
+    expect(store.corps().map((a) => a.id)).toEqual([1, 3]);
+    plans.rejected(1);
+    expect(store.corps().map((a) => a.id)).toEqual([1, 2, 3]);
+    plans.restore([create(CommandSchema, { cmd: dissolve(2) })], 10);
+    expect(store.corps().map((a) => a.id)).toEqual([1, 3]);
+  });
+
+  it("leave their place to the next new one", () => {
+    const { store, plans } = three();
+    expect(plans.next()).toEqual({ place: 4, number: 4 });
+    plans.sent(1, dissolve(2));
+    expect(plans.next()).toEqual({ place: 2, number: 2 });
+    plans.sent(2, found(1));
+    plans.sent(3, assign(0, 5));
+    plans.sent(4, found(2));
+    expect(plans.lineup().map((c) => c.id)).toEqual([1, -2, 3, -4]);
+    expect(store.corpsNumber(3)).toBe(3);
+    expect([troop(1, 2), troop(2, 2), troop(3, 2)].map((d) => plans.corpsOf(d))).toEqual([-2, -4, 0]);
+    plans.joinLater(2, [4]);
+    expect(plans.founded()).toEqual([]); // not to the one that goes
+    for (const seq of [1, 2, 3, 4]) plans.accepted(seq, 5);
+    store.armies = store.armies.map((a) => (a.id === 2 ? { ...a, founded: 5 } : a));
+    plans.reached(5);
+    expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [4] }]);
+  });
+
+  it("do not take in who waited for the new one, if they stay after all", () => {
+    const { plans } = three();
+    plans.sent(1, dissolve(2));
+    plans.sent(2, found(1));
+    plans.joinLater(2, [4]);
+    plans.rejected(1);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(4, 1))).toBe(1);
+  });
+
+  it("make room when there are nine", () => {
+    const { store, plans } = three();
+    store.armies = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => ({ ...corps(), id, place: id }));
+    expect(plans.next()).toBeUndefined();
+    plans.sent(1, dissolve(9));
+    expect(plans.next()).toEqual({ place: 9, number: 9 });
+  });
+});
+
 describe("divisions that change their mind, and field armies of several corps", () => {
   it("keeps only the last corps a division was sent to", () => {
     const store = makeStore();
@@ -260,7 +328,7 @@ describe("divisions that change their mind, and field armies of several corps", 
     plans.joinLater(2, [2, 3]);
     plans.sent(2, assign(1, 2));
     expect([2, 3].map((id) => plans.corpsOf(troop(id, 0)))).toEqual([1, -2]);
-    store.armies.push({ ...corps(), id: 2 });
+    store.armies.push({ ...corps(), id: 2, place: 2 });
     expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [3] }]);
   });
 

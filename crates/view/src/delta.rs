@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use sim::{Death, DivisionId, ProvinceId, Send, SendId};
+use sim::{ArmyId, Death, DivisionId, ProvinceId, Send, SendId};
 
 use crate::view::{ArmyView, DivisionView, FactionView, ProvinceView, RailView, View};
 
@@ -20,8 +20,10 @@ pub struct Delta {
     pub divisions: Vec<DivisionView>,
     /// 뷰에서 사라진 사단. 사단 번호 순.
     pub removed: Vec<Removed>,
-    /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순. 군은 사라지지 않는다.
+    /// 새로 보이거나 값이 바뀐 군. 레코드를 통째로 싣는다. 군 번호 순.
     pub armies: Vec<ArmyView>,
+    /// 해체된 군. 번호 순. 같은 틱에 그 번호로 새 군이 생겼으면 여기에 없고 `armies`에 있다.
+    pub dissolved: Vec<ArmyId>,
     /// 자기 진영의 경제 장부. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
     pub faction: Option<FactionView>,
     /// 새로 걸렸거나 값이 바뀐 자기 보내기. 번호 순.
@@ -147,7 +149,6 @@ impl Delta {
                 }
             }
         }
-        // 새로 편성한 군과 해체된 군 모두 번호를 기준으로 레코드 전체를 보낸다.
         let armies = current
             .armies
             .iter()
@@ -159,6 +160,9 @@ impl Delta {
             })
             .cloned()
             .collect();
+        let find = |id| current.armies.binary_search_by_key(&id, |a| a.id);
+        let dissolved = previous.armies.iter().map(|a| a.id);
+        let dissolved = dissolved.filter(|&id| find(id).is_err()).collect();
         let (sends, finished_sends) = sends_between(&previous.sends, &current.sends);
         let faction = (current.faction != previous.faction).then(|| current.faction.clone());
         let scores = (current.scores != previous.scores).then(|| current.scores.clone());
@@ -170,6 +174,7 @@ impl Delta {
             divisions,
             removed,
             armies,
+            dissolved,
             faction,
             sends,
             finished_sends,
@@ -253,6 +258,8 @@ impl View {
                 Err(index) => self.divisions.insert(index, new.clone()),
             }
         }
+        self.armies
+            .retain(|a| delta.dissolved.binary_search(&a.id).is_err());
         for new in &delta.armies {
             match self.armies.binary_search_by_key(&new.id, |a| a.id) {
                 Ok(index) => self.armies[index] = new.clone(),

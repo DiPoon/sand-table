@@ -65,13 +65,13 @@ const AMOUNT_CELL = 64;
 const LEAST_PILE = 1;
 const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae", [WorkKind.DEMOLISH_FACTORY]: "#3d3a52", [WorkKind.DEMOLISH_HUB]: "#2f6f4f" };
 
-// Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
+// Corps colours by the place of the corps, which stays when another one is dissolved. They stand out on any faction's fill and differ from the red of attacks.
 const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff", "#e0b07a"];
 const FIELD_COLOR = "#cdd7e2";
 
-/** The colour of a corps, by its number. Field armies share one: their corps show in their own. */
+/** The colour of a corps, by its place. Field armies share one: their corps show in their own. */
 export function armyColor(store: Store, id: number): string {
-  return ARMY_COLORS[store.corpsNumber(id) - 1] ?? FIELD_COLOR;
+  return ARMY_COLORS[(store.army(id)?.place ?? 0) - 1] ?? FIELD_COLOR;
 }
 
 // ---- Renderer ----

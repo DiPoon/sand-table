@@ -11,7 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
-use crate::corps::{self, ordinal};
+use crate::corps::ordinal;
 use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
@@ -441,9 +441,7 @@ pub(crate) fn check(
             if !operating {
                 return Err(Reject::NoHub);
             }
-            if let Some(army) = army {
-                corps::own(&state.armies, *army, faction)?;
-            }
+            // 군단이 있는지는 부르는 쪽이 본다([`corps::known`]): 같은 틱에 먼저 접수한 해체까지 센다.
             for _ in 0..*count {
                 let job = Job::Raise {
                     at: *at,

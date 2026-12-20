@@ -20,11 +20,12 @@ import {
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import type { LinePort, Told } from "./line";
 import type { PlanMemory } from "./memory";
+import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -269,7 +270,7 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    this.line.order(seq, bytes, order.case === "assignDivisions");
+    this.line.order(seq, bytes, reshapes(order.case));
     return seq;
   }
 

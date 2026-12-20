@@ -233,6 +233,7 @@ export interface ArmyEvent {
 }
 
 interface ArmySeen {
+  founded: number;
   failed: boolean;
   lost: boolean;
   gathered: boolean;
@@ -267,8 +268,10 @@ export class ArmyWatch {
 
   observe({ armies, provinces, factionId }: Pick<Store, "armies" | "provinces" | "factionId">): ArmyEvent[] {
     const out: ArmyEvent[] = [];
+    for (const id of this.seen.keys()) if (!armies.some((a) => a.id === id)) this.seen.delete(id);
     for (const a of armies) {
-      const last = this.seen.get(a.id);
+      const before = this.seen.get(a.id);
+      const last = before?.founded === a.founded ? before : undefined; // the ID of a dissolved corps is used again
       const tell = (kind: ArmyEventKind) =>
         out.push({ kind, army: a.id, name: a.name, field: a.field, more: a.queue.length > 0 });
       const failed = a.wait === Wait.FAILED;
@@ -292,7 +295,7 @@ export class ArmyWatch {
         stuck.push(hindrance);
         tell(hindrance);
       }
-      const now: ArmySeen = { failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
+      const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
       if (occupation) {
         const { key, targets } = occupation;

@@ -168,6 +168,7 @@ impl Engine {
                 name: init.name.clone(),
                 commander: init.commander,
                 vacant: false,
+                founded: 0,
             })
             .collect();
         let faction = FactionState {
@@ -189,7 +190,7 @@ impl Engine {
 
     /// 명령을 지금 상태에 대고 검증한다. 상태는 바꾸지 않는다(protocol.md §4).
     pub fn validate(&self, state: &State, command: &Command) -> Result<(), RejectReason> {
-        self.check(state, command).map(|_| ())
+        self.check(state, command, state.tick + 1).map(|_| ())
     }
 
     /// 다음 틱의 기존 접수분을 반영해 명령을 검사한다. 사단 이동은 지금 위치를 기준으로 본다.
@@ -258,13 +259,18 @@ impl Engine {
                 }
             }
             let armies = planned.armies.as_ref().unwrap_or(&state.armies);
-            corps::check(&self.world, state, armies, faction, &command.order)?;
+            let now = state.tick + 1;
+            corps::check(&self.world, state, armies, faction, &command.order, now)?;
             let armies = planned.armies.get_or_insert_with(|| state.armies.clone());
-            corps::enact(&self.world, armies, faction, &command.order);
+            corps::enact(&self.world, armies, faction, &command.order, now);
             return Ok(());
         }
         if !command.order.plans_works() {
             return self.validate(state, command);
+        }
+        if let Order::Raise { army: Some(id), .. } = &command.order {
+            let armies = planned.armies.as_ref().unwrap_or(&state.armies);
+            corps::known(armies, *id, faction, state.tick + 1)?;
         }
         planned.sites += works::sites(&command.order);
         if planned.sites > works::MAX_SITES_A_TICK {
@@ -294,8 +300,8 @@ impl Engine {
         sends::check(&self.world, path, *amount)
     }
 
-    /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
-    fn check(&self, state: &State, command: &Command) -> Result<Accepted, RejectReason> {
+    /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다. `now`는 이 명령이 적용될 틱이다.
+    fn check(&self, state: &State, command: &Command, now: u64) -> Result<Accepted, RejectReason> {
         still_playing(state, command.faction)?;
         match &command.order {
             Order::Surrender => Ok(Accepted::Surrender),
@@ -311,6 +317,9 @@ impl Engine {
             }),
             order if order.plans_works() => {
                 let books = &state.factions[command.faction.index()];
+                if let Order::Raise { army: Some(id), .. } = order {
+                    corps::known(&state.armies, *id, command.faction, now)?;
+                }
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
             order @ Order::Send { .. } => {
@@ -323,8 +332,11 @@ impl Engine {
                 sends::cancel(&self.world, &mut live, sends)?;
                 Ok(Accepted::CancelSends(live))
             }
-            order => corps::check(&self.world, state, &state.armies, command.faction, order)
-                .map(|()| Accepted::Organization),
+            order => {
+                let armies = &state.armies;
+                corps::check(&self.world, state, armies, command.faction, order, now)
+                    .map(|()| Accepted::Organization)
+            }
         }
     }
 
@@ -376,7 +388,7 @@ impl Engine {
         // 2.2 명령 적용
         let mut fallen = Vec::new(); // 이 틱에 진 진영
         for (index, command) in commands.iter().enumerate() {
-            match self.check(state, command) {
+            match self.check(state, command, state.tick) {
                 Err(reason) => result.rejections.push(Rejection { index, reason }),
                 Ok(Accepted::Move {
                     division,

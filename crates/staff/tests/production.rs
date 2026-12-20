@@ -11,8 +11,8 @@ use std::path::Path;
 
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
 use sim::{
-    ArmyId, Build, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId, State,
-    UnitTypeId, Work, WorkId, World,
+    ArmyId, Build, Command, Engine, FactionId, Job, Membership, Order as Basic, PRODUCT,
+    ProvinceId, State, UnitTypeId, Work, WorkId, World,
 };
 use staff::{
     CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task,
@@ -3468,4 +3468,218 @@ fn the_corps_that_receive_are_kept_over_a_reload() {
         on: true,
     };
     assert!(game.staff.order(&unknown).is_err());
+}
+
+// ---- 군단의 해체 ----
+
+fn army(game: &mut Match, id: ArmyId) -> staff::Army {
+    game.staff.armies().find(|a| a.id == id).unwrap().clone()
+}
+
+/// 해체한 군단의 작전과 야전군의 소속, 새 사단 받기, 회복 먼저가 모두 없어진다. 그 구간은 남은 군단이 맡는다. 사단은 군단 없이
+/// 선다.
+#[test]
+fn a_dissolved_corps_leaves_its_field_army_and_all_that_was_set_for_it() {
+    let (mut game, corps) = split(&[&[1, 7], &[4, 10]]);
+    let (kept, gone) = (corps[0], corps[1]);
+    hold_as_field(&mut game, &corps, p(2));
+    for army in [kept, gone] {
+        game.order(Order::Receive { army, on: true });
+        game.order(Order::Favor { army, on: true });
+    }
+    game.run(10);
+    let field = game.staff.armies().find(|a| a.field).unwrap().clone();
+    let sectors: BTreeSet<_> = field.sectors.iter().map(|s| s.1).collect();
+    assert_eq!(sectors, BTreeSet::from([kept, gone]));
+
+    game.order(Order::DissolveCorps { army: gone });
+    // 서버가 해체하기 전이라도 계획에는 바로 보인다. 판이 멈춰 있을 수 있다.
+    assert!(game.staff.armies().all(|a| a.id != gone));
+    let waiting = game.staff.armies().find(|a| a.field).unwrap().clone();
+    assert!(waiting.sectors.iter().all(|s| s.1 == kept));
+    let receivers: Vec<_> = game.staff.receivers().iter().map(|r| r.army).collect();
+    assert_eq!((receivers, game.staff.favored()), (vec![kept], &[kept][..]));
+    game.run(10);
+    assert_eq!(game.troops(gone), 0);
+    assert!(game.state.armies.iter().all(|a| a.vacant == (a.id == gone)));
+    let field = game.staff.armies().find(|a| a.field).unwrap().clone();
+    assert!(field.running && field.sectors.iter().all(|s| s.1 == kept));
+    let receivers: Vec<_> = game.staff.receivers().iter().map(|r| r.army).collect();
+    assert_eq!((receivers, game.staff.favored()), (vec![kept], &[kept][..]));
+    let loose: Vec<_> = game
+        .staff
+        .divisions()
+        .iter()
+        .filter(|d| d.corps.is_none())
+        .collect();
+    assert_eq!(loose.len(), 2);
+    assert!(loose.iter().all(|d| d.post.is_none() && d.path.is_empty()));
+    // 야전군의 마지막 군단을 해체해도 된다. 야전군은 남는다.
+    game.order(Order::DissolveCorps { army: kept });
+    game.run(10);
+    assert_eq!(
+        game.staff.armies().map(|a| a.field).collect::<Vec<_>>(),
+        [true]
+    );
+    let unknown = Order::DissolveCorps { army: kept };
+    assert!(game.staff.order(&unknown).is_err());
+    let field = Order::DissolveCorps { army: field.id };
+    assert!(game.staff.order(&field).is_err());
+}
+
+/// 해체한 번호로 새로 생긴 군단은 앞의 군단이 하던 것을 잇지 않는다. 멈춰 둔 동안 둘을 함께 시켜 한 틱에 적용돼도, 보지 못한
+/// 사이에 그랬어도 그렇다.
+#[test]
+fn a_new_corps_of_the_same_number_has_nothing_of_the_old_one() {
+    for seen in [true, false] {
+        let (mut game, corps) = split(&[&[1, 7], &[4, 10]]);
+        let old = corps[0];
+        game.hold_front(old, 2);
+        let army = old;
+        game.order(Order::Receive { army, on: true });
+        game.order(Order::Favor { army, on: true });
+        game.run(5);
+        assert!(self::army(&mut game, old).running);
+        let first = game.state.divisions[0].id;
+        if seen {
+            game.order(Order::DissolveCorps { army: old });
+            game.order(Order::Assign {
+                divisions: vec![first],
+                to: Membership::New,
+            });
+            game.run(1);
+        } else {
+            // 다른 브라우저에서 했고, 이 참모는 그 앞의 기억을 되읽는다.
+            let saved = game.staff.save();
+            let again = Basic::Assign {
+                divisions: vec![first],
+                to: Membership::New,
+            };
+            game.step(vec![Basic::DissolveCorps { army: old }, again]);
+            game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
+            game.look();
+        }
+        let d = game.state.divisions[0].clone();
+        assert_eq!(d.army, Some(old), "새 군단이 그 번호를 받았다");
+        let new = self::army(&mut game, old);
+        assert!(!new.running && new.queue.is_empty(), "{new:?}");
+        assert!(game.staff.receivers().is_empty() && game.staff.favored().is_empty());
+        game.run(5);
+        let others = game.state.divisions.iter().filter(|d| d.army.is_none());
+        assert_eq!(others.count(), 1);
+    }
+}
+
+/// 걷던 사단은 군단 없이도 끝까지 걷는다. 다른 브라우저에서 해체했어도, 같은 틱에 그 번호의 새 군단에 들어가도 그렇다.
+#[test]
+fn divisions_on_the_march_go_on_after_their_corps_is_dissolved() {
+    for case in 0..3 {
+        let (mut game, corps) = split(&[&[1, 1], &[4]]);
+        let army = corps[0];
+        let destination = p(5);
+        game.order(Order::MoveArmy { army, destination });
+        game.run(3);
+        let paths = |g: &Match| -> Vec<_> {
+            let d = g.state.divisions.iter().take(2);
+            d.map(|d| (d.path.back().copied(), d.progress > 0))
+                .collect()
+        };
+        assert_eq!(paths(&game), [(Some(p(5)), true); 2]);
+        let gone = Basic::DissolveCorps { army };
+        let first = game.state.divisions[0].id;
+        match case {
+            0 => {
+                game.order(Order::DissolveCorps { army });
+                game.run(1);
+            }
+            1 => game.step(vec![gone]),
+            _ => {
+                let to = Membership::New;
+                let divisions = vec![first];
+                game.step(vec![gone, Basic::Assign { divisions, to }]);
+            }
+        }
+        assert_eq!(game.state.divisions[1].army, None);
+        assert_eq!(paths(&game), [(Some(p(5)), true); 2], "{case}");
+        game.until("they arrive", 400, |g| {
+            g.state.divisions.iter().take(2).all(|d| d.location == p(5))
+        });
+        game.run(20);
+        assert!(
+            game.state
+                .divisions
+                .iter()
+                .take(2)
+                .all(|d| d.location == p(5))
+        );
+    }
+}
+
+/// 보지 못한 사이에 없어진 군단도 야전군에서 빠진다.
+#[test]
+fn a_corps_dissolved_out_of_sight_is_gone_from_its_field_army() {
+    let (mut game, corps) = split(&[&[1, 7], &[4, 10]]);
+    hold_as_field(&mut game, &corps, p(2));
+    game.run(5);
+    let saved = game.staff.save();
+    game.step(vec![Basic::DissolveCorps { army: corps[1] }]);
+    game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
+    game.look();
+    let field = game.staff.armies().find(|a| a.field).unwrap().clone();
+    assert!(field.sectors.iter().all(|s| s.1 == corps[0]), "{field:?}");
+}
+
+/// 만들고 있던 사단은 목록의 일로 남아 군단 없이 나온다. 목록은 그 군단에 더 만들지 않고, 플레이어가 손댄 것으로 보지 않는다.
+#[test]
+fn what_is_raised_for_a_dissolved_corps_is_still_the_work_of_the_list() {
+    let (world, corps) = split_world(&[&[0], &[1]]);
+    let mut game = chosen(world, &corps);
+    game.until("it raises for both", 20, |g| {
+        corps.iter().all(|&c| !raised_for(g, Some(c)).is_empty())
+    });
+    game.run(2);
+    let before: Vec<_> = game.auto(Line::Raise).iter().map(|w| w.id).collect();
+    game.order(Order::DissolveCorps { army: corps[0] });
+    game.run(2);
+    let now: Vec<_> = game.auto(Line::Raise).iter().map(|w| w.id).collect();
+    assert!(
+        before.iter().all(|id| now.contains(id)),
+        "{before:?} {now:?}"
+    );
+    let loose = game
+        .works()
+        .iter()
+        .filter(|w| matches!(w.job, Job::Raise { army: None, .. }));
+    assert!(loose.count() > 0);
+    let (asked, had) = (
+        raised_for(&game, Some(corps[0])).len(),
+        game.state.divisions.len(),
+    );
+    game.run(300);
+    assert_eq!(raised_for(&game, Some(corps[0])).len(), asked);
+    assert!(game.state.divisions.len() > had);
+    assert!(
+        game.state
+            .divisions
+            .iter()
+            .any(|d| d.army.is_none() && d.faction == us() && d.id.0 > 2)
+    );
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+}
+
+/// 군단이 아홉이면 하나를 해체해야 새로 만들 수 있다. 해체하라고 한 것이 서버에 닿기 전이라도 된다.
+#[test]
+fn a_tenth_corps_needs_one_to_be_dissolved() {
+    let (world, corps) = split_world(&[&[0], &[0], &[0], &[0], &[0], &[0], &[0], &[0], &[0, 1]]);
+    let mut game = Match::new(world);
+    let last = game.state.divisions.last().unwrap().id;
+    let new = Order::Assign {
+        divisions: vec![last],
+        to: Membership::New,
+    };
+    assert!(game.staff.order(&new).is_err());
+    game.order(Order::DissolveCorps { army: corps[4] });
+    game.order(new);
+    game.run(1);
+    assert_eq!(game.state.divisions.last().unwrap().army, Some(corps[4]));
 }

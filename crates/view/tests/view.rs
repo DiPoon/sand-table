@@ -136,7 +136,7 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             .map(|&f| View::build(engine.world(), &state, f))
             .collect();
         let mut last = client.clone();
-        let (mut sent, mut quiet) = (0, 0);
+        let (mut sent, mut quiet, mut dissolved) = (0, 0, 0);
         for tick in 0..200 {
             // 진영마다 다른 때에, 첫 사단으로 새 군단을 만들고 거기에 군단장을 앉힌다.
             let (f, step) = (tick / 5 % ids.len(), tick % 5);
@@ -151,8 +151,24 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
                     army,
                     commander: CommanderId::new(1 + u16::try_from(tick % 2).unwrap()),
                 }],
+                // 해체하고, 어떤 때에는 같은 틱에 그 번호로 새 군단을 만든다.
+                (3, Some(army)) if tick % 2 == 0 => vec![Order::DissolveCorps { army }],
+                (4, Some(army)) if tick % 3 == 0 => {
+                    let divisions = vec![first.id];
+                    let to = Membership::New;
+                    let again = Order::Assign { divisions, to };
+                    vec![Order::DissolveCorps { army }, again]
+                }
                 _ => vec![],
             };
+            let left = orders.iter().find_map(|o| match o {
+                Order::DissolveCorps { army } => {
+                    let known = last[f].armies.iter().find(|a| a.id == *army);
+                    known.map(|a| a.place)
+                }
+                _ => None,
+            });
+            let ours = orders.last().cloned().unwrap_or(Order::Surrender);
             let commands: Vec<_> = orders
                 .into_iter()
                 .map(|order| Command {
@@ -171,11 +187,32 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
                 let seen = current.armies.iter();
                 let seen: Vec<_> = seen.map(|a| (a.id, a.name.clone(), a.commander)).collect();
                 assert_eq!(seen, want, "{name}: only its own corps");
+                let places: Vec<_> = current.armies.iter().map(|a| a.place).collect();
+                assert!(
+                    places.first().is_none_or(|&p| p >= 1) && places.is_sorted_by(|a, b| a < b)
+                );
+                if let Order::Assign {
+                    to: Membership::New,
+                    ..
+                } = &ours
+                    && i == f
+                {
+                    let born = current
+                        .armies
+                        .iter()
+                        .find(|a| a.founded == state.tick)
+                        .unwrap();
+                    let before = last[i].armies.iter().map(|a| a.place);
+                    let before: Vec<_> = before.filter(|&p| Some(p) != left).collect();
+                    let free = (1..).find(|p| !before.contains(p));
+                    assert_eq!(Some(born.place), free, "{name}: the first that is free");
+                }
                 for d in current.divisions.iter().filter(|d| d.faction != faction) {
                     assert!(d.own.is_none());
                 }
                 let delta = Delta::between(&last[i], &current, &result.deaths);
-                if delta.armies.is_empty() {
+                dissolved += delta.dissolved.len();
+                if delta.armies.is_empty() && delta.dissolved.is_empty() {
                     quiet += 1;
                 } else {
                     assert_eq!(i, f, "{name}: the others are not told");
@@ -187,6 +224,7 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             }
         }
         assert!(sent > 20 && quiet > sent, "{name}: {sent}, {quiet}");
+        assert!(dissolved > 2, "{name}: {dissolved}");
     }
 }
 

@@ -214,12 +214,22 @@ describe("why an order was refused", () => {
 describe("what became of operations", () => {
   const mission = (kind: MissionKind, targets: number[] = []): Mission => ({ kind, targets, territory: [], borders: [], nations: [], everyone: false });
   const army = (id: number, more: Partial<Army> = {}): Army => ({
-    id, name: `제${id}군단`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+    id, name: `제${id}군단`, commander: 0, founded: 0, place: id, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   });
   const look = (watch: ArmyWatch, controllers: number[], ...armies: Army[]) =>
     watch.observe({ armies, factionId: 1, provinces: controllers.map((controller) => ({ controller }) as Store["provinces"][number]) }).map((e) => `${e.army} ${e.kind}`);
+
+  it("starts over for a corps that has the ID of one that was dissolved", () => {
+    const broken = { wait: Wait.FAILED, ending: Ending.DESTROY, endedOrder: 1n };
+    const watch = new ArmyWatch();
+    expect(look(watch, [], army(1, broken))).toEqual(["1 breach", "1 destroy"]);
+    expect(look(watch, [], army(1, broken))).toEqual([]);
+    expect(look(watch, [], army(1, { ...broken, founded: 9 }))).toEqual(["1 breach", "1 destroy"]);
+    expect(look(watch, [], army(2))).toEqual([]);
+    expect(look(watch, [], army(1, { ...broken, founded: 9 }), army(2))).toEqual(["1 breach", "1 destroy"]);
+  });
 
   it("is told once for each operation, rally, failure and lost sweep", () => {
     const watch = new ArmyWatch();

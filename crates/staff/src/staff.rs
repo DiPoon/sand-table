@@ -83,6 +83,9 @@ impl Staff {
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
+            for army in self.desk.dissolved(view) {
+                self.production.forget_corps(army);
+            }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
         self.production.observe(
@@ -178,6 +181,10 @@ impl Staff {
                 divisions: divisions.clone(),
                 to: *to,
             });
+        }
+        if let &Order::DissolveCorps { army } = order {
+            self.production.forget_corps(army);
+            self.postings.push(sim::Order::DissolveCorps { army });
         }
         self.decided = None;
         Ok(())

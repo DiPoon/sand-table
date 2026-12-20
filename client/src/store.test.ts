@@ -307,7 +307,7 @@ describe("Store", () => {
     }));
     const plan = wire(StaffPlanSchema, { armies: [{ id: armyId }, { id: 2 }] });
     store.snapshot(wire(SnapshotSchema, {
-      tick: 20n, armies: [{ id: armyId, commander: 1 }, { id: 2, commander: 2 }], divisions: [div({ id: 1, own: true }), div({ id: 5, own: true })],
+      tick: 20n, armies: [{ id: armyId, commander: 1, place: 1 }, { id: 2, commander: 2, place: 2 }], divisions: [div({ id: 1, own: true }), div({ id: 5, own: true })],
     }), plan);
     const actual = store.army(armyId)!;
     const preview = { ...actual, commander: 3 };
@@ -324,7 +324,7 @@ describe("Store", () => {
     expect(store.delta(wire(DeltaSchema, { tick: 22n }))).toBe(false);
     expect(store.plans.orders(actual)).toEqual(preview);
 
-    expect(store.delta(wire(DeltaSchema, { tick: 21n, armies: [{ id: armyId, commander: 3 }] }), plan)).toBe(true);
+    expect(store.delta(wire(DeltaSchema, { tick: 21n, armies: [{ id: armyId, commander: 3, place: 1 }] }), plan)).toBe(true);
     const current = store.army(armyId)!;
     expect(current).toEqual(preview);
     expect(store.plans.orders(current)).toBe(current);
