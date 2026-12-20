@@ -155,7 +155,7 @@ test("Italy lives off the production list", async ({ page }) => {
     const corps = page.locator(".army[data-army]:not(.loose)");
     for (let i = 0; i < await corps.count(); i++) {
       await corps.nth(i).click();
-      await page.locator(".formation .receive").click();
+      await page.locator(".corps-tools .receive").click();
       await expect(corps.nth(i).locator(".army-receives")).toBeVisible();
     }
     await page.keyboard.press("Escape");

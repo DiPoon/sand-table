@@ -147,7 +147,7 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const size = await sizes(page);
     for (const [corps] of [first, overseas]) {
       await card(page, corps).click();
-      const receive = page.locator(".formation .receive");
+      const receive = page.locator(".corps-tools .receive");
       await expect(receive).toHaveAttribute("aria-pressed", "false");
       await receive.click();
       await expect(receive).toHaveAttribute("aria-pressed", "true");

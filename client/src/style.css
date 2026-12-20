@@ -1453,7 +1453,7 @@ button.danger {
 }
 .site-controls .rally[aria-pressed="true"],
 .formation .favor[aria-pressed="true"],
-.formation .receive[aria-pressed="true"],
+.corps-tools .receive[aria-pressed="true"],
 .pick-here[aria-pressed="true"] {
   color: #ffffff;
   background: #1f7a45;
@@ -2253,6 +2253,11 @@ canvas.map.drawing {
 }
 .tools {
   flex: 1 0 100%;
+}
+.corps-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
 }
 .slot {
   color: #bac5cf;

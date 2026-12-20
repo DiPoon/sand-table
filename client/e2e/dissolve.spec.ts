@@ -10,7 +10,7 @@ test.use({ baseURL: "http://127.0.0.1:8132", viewport: { width: 1440, height: 86
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/dissolve-${name}.png` });
 const card = (page: Page, corps: number) => page.locator(`.army-cards .army[data-army="${corps}"]`);
-const dissolve = (page: Page) => page.locator(".formation .dissolve");
+const dissolve = (page: Page) => page.locator(".corps-tools .dissolve");
 const question = (page: Page) => page.locator("dialog.confirm");
 const ids = (page: Page) => page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
 /** The own divisions of a corps, or of none, as the server has them. */
@@ -59,7 +59,7 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
     await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(3);
     await page.keyboard.press("Escape");
     await card(page, second).click();
-    await page.locator(".formation .receive").click();
+    await page.locator(".corps-tools .receive").click();
     // All of it walks to a province far away.
     await page.evaluate((id) => {
       const g = window.sandtable, s = g.store;

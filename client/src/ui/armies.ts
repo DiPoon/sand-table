@@ -175,6 +175,14 @@ export class ArmyBar {
     this.erase.onclick = () => actions.brush(true);
     this.size.onchange = () => actions.brushSize(Number(this.size.value));
 
+    // Beside the tools, where there is room: in the row of the others they would make the bar a row higher.
+    const corps = el("div", "corps-tools", tools);
+    this.receive = button(corps, "receive", S.receive);
+    this.receive.title = S.receiveHint;
+    this.dissolve = button(corps, "dissolve", S.dissolve);
+    this.dissolve.title = S.dissolveHint;
+    this.dissolve.onclick = () => actions.dissolve();
+
     const run = el("div", "run", this.actionsRow);
     this.attack = button(run, "attack", S.attack);
     this.attack.title = S.attackHint;
@@ -198,15 +206,10 @@ export class ArmyBar {
     }
     this.favor = button(formation, "favor", S.favor);
     this.favor.title = S.favorHint;
-    this.receive = button(formation, "receive", S.receive);
-    this.receive.title = S.receiveHint;
     this.parent = property(formation, "parent", S.parent);
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
-    this.dissolve = button(formation, "dissolve", S.dissolve);
-    this.dissolve.title = S.dissolveHint;
-    this.dissolve.onclick = () => actions.dissolve();
 
     this.orders = el("section", "orders", this.root);
     this.orders.setAttribute("aria-label", S.orders);
