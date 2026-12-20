@@ -9,14 +9,10 @@ use alloc::vec::Vec;
 
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::movement;
-use crate::objectives::Mission;
 use crate::precedence::Claims;
 use crate::verdict::Defeat;
 use crate::works::{Claimant, Work};
 use crate::world::World;
-
-/// 우클릭으로 쌓아 둘 수 있는 다음 목적지의 수. 지금 가는 곳은 세지 않는다.
-pub const MAX_WAYPOINTS: usize = 8;
 
 /// 한 전투에서 사단이 서 있는 자리(rules.md §2).
 ///
@@ -112,19 +108,10 @@ pub struct Division {
     ///
     /// 도착할 때마다 맨 앞을 빼므로 앞에서 빼는 일이 싼 `VecDeque`(양쪽 끝 큐)를 쓴다.
     pub path: VecDeque<ProvinceId>,
-    /// 지금 가는 곳 다음에 차례로 갈 곳. 직접 받은 명령에만 쌓이고, 후퇴하면 지워진다. 길은
-    /// 그리로 떠날 때 찾는다.
-    pub waypoints: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도. 간선 비용과 같은 단위(km × ‰)다.
     pub progress: i64,
-    /// 속한 군. 군에 들지 않았으면 `None`이다.
+    /// 속한 군단. 군단에 들지 않았으면 `None`이다.
     pub army: Option<ArmyId>,
-    /// 서버가 정해 준 자리: 지킬 곳이거나 향할 곳(operations-plan.md §5.3). 없을 수 있다.
-    pub post: Option<ProvinceId>,
-    /// 자리와 경로의 출처. 같은 목적지라도 허용되는 이동은 임무마다 다르다.
-    pub assignment: Assignment,
-    /// 계획 보너스. 단위는 1/24‰다: 하루(24틱)의 수치를 틱마다 그대로 더한다(§5.6).
-    pub planning: i32,
 }
 
 impl Division {
@@ -146,6 +133,16 @@ impl Division {
     pub fn next_province(&self) -> Option<ProvinceId> {
         self.path.front().copied()
     }
+
+    /// 새 길을 준다. 새 길의 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르거나(멈춤 포함)
+    /// `afresh`면 진행도를 0으로 되돌린다(rules.md §1). 싸우는 사단은 떠날 때까지 그 칸에 있으므로 전투의
+    /// 자리는 그대로다.
+    pub(crate) fn walk(&mut self, path: VecDeque<ProvinceId>, afresh: bool) {
+        if afresh || path.is_empty() || self.next_province() != path.front().copied() {
+            self.progress = 0;
+        }
+        self.path = path;
+    }
 }
 
 /// 생산품을 다 받지 못한 까닭(economy.md §8).
@@ -166,27 +163,6 @@ pub enum Shortage {
     Retreating,
 }
 
-/// 사단이 자리를 받은 이유. 전술적 후퇴는 이 값보다 앞선다.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Assignment {
-    /// 배치 전 또는 정지.
-    #[default]
-    Idle,
-    /// 플레이어의 직접 명령.
-    Manual,
-    /// 전선 배치.
-    Hold,
-    /// 군단 집결.
-    Rally,
-    /// 플레이어가 지정한 적지 점령.
-    Occupy,
-    /// 집결 중 공격이 중단되어 군단장의 출발 문턱까지 회복하기를 기다린다. 물러나는
-    /// 동안에도 남는다.
-    Recovering,
-    /// 적 칸에서 싸우다가 맡은 작전이 없어져 스스로 걸어 나온다(rules.md §2).
-    Withdraw,
-}
-
 /// 경로를 두고도 나서지 못하는 까닭(rules.md §1, §2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Halt {
@@ -196,28 +172,7 @@ pub enum Halt {
     Opposed,
 }
 
-/// 실행 대기와 자동 배치의 상황. 중지와 실패는 플레이어가 해제한다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// 작전 실행 전.
-    Start,
-    /// 플레이어가 중지했다.
-    Paused,
-    /// 추적하던 포위가 해제됐다. 예약은 남긴다.
-    Failed,
-    /// 접근 경로가 없다.
-    NoPath,
-    /// 가용 사단이 없다.
-    NoDivisions,
-    /// 일부만 진행한다. 일부 목표만 접근 가능하거나, 집결하는 사단의 일부가 회복 중이다.
-    Partial,
-    /// 출발할 사단이 준비되기를 기다린다.
-    Recovering,
-    /// 담당 아군 영토 안에 소탕할 적이 없다.
-    NoTargets,
-}
-
-/// 군단과 야전군은 동일한 작전 목록을 가지며 사단은 항상 군단에만 속한다.
+/// 군단. 사단의 묶음이고, 군단장이 한 사람 앉는다(rules.md §9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Army {
     /// 번호. 1부터.
@@ -228,144 +183,40 @@ pub struct Army {
     pub name: String,
     /// 군단장.
     pub commander: Option<CommanderId>,
-    /// 야전군인가.
-    pub field: bool,
-    /// 해체된 야전군이나 아직 쓰지 않은 자리. 같은 진영이 쓸 수 있다.
-    pub dissolved: bool,
-    /// 군단의 상위 야전군.
-    pub parent: Option<ArmyId>,
-    /// 작전을 수행할 수 있게 되는 틱.
-    pub ready_tick: u64,
-    /// 배치를 다시 계산해야 하는가.
-    pub redeploy: bool,
-    /// 이 조직에 마지막으로 발급한 명령 번호. 취소·해체 후에도 재사용하지 않는다.
-    pub last_order_id: u64,
-    /// 대기열과 같은 순서의 명령 번호. 최초 등록부터 제거될 때까지 유지한다.
-    pub order_ids: Vec<u64>,
-    /// 맨 앞부터 순서대로 실제 전황을 추적한 작전.
-    pub queue: Vec<Mission>,
-    /// 실행 중인가. 집결은 별도다.
-    pub running: bool,
-    /// 실제 대기 사유.
-    pub wait: Option<Wait>,
-    /// 우클릭 집결지. 작전과 동시에 갖지 않는다.
-    pub destination: Option<ProvinceId>,
-    /// 집결지에 다 모인 다음에 차례로 갈 곳.
-    pub waypoints: Vec<ProvinceId>,
-    /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
-    pub pins: Vec<(ProvinceId, ArmyId)>,
-    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
-    pub sectors: Vec<(ProvinceId, ArmyId)>,
-    /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
-    pub sweep_lost: bool,
+    /// 아직 쓰지 않은 자리인가. 뒤 번호의 군단이 먼저 생기면 앞의 자리가 빈 채로 남는다. 뷰에서는
+    /// 숨긴다.
+    pub vacant: bool,
 }
 
 impl Army {
-    /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
+    /// 한 진영이 둘 수 있는 군단의 수. 화면의 숫자키 1~9와 맞춘 값이다.
     pub const MAX_CORPS: usize = 9;
 
-    /// 판 중에 만드는 조직의 칸 번호. 시나리오의 군단들 뒤로 진영마다 자리가 정해져 있다:
-    /// 진영을 차례로 돌며 첫 야전군의 자리, 첫 새 군단의 자리, 둘째 야전군의 자리, …다.
+    /// 판 중에 만드는 군단의 칸 번호. 시나리오의 군단들 뒤로 진영마다 자리가 정해져 있다: 진영을
+    /// 차례로 돌며 첫 새 군단의 자리, 둘째 새 군단의 자리, …다.
     ///
-    /// 만든 순서대로 번호를 주면 자기 조직의 번호에서 상대가 몇 개를 만들었는지 드러난다.
-    pub(crate) fn slot(world: &World, faction: FactionId, field: bool, nth: usize) -> usize {
-        let round = 2 * nth + usize::from(!field);
-        world.armies.len() + round * world.factions.len() + faction.index()
+    /// 만든 순서대로 번호를 주면 자기 군단의 번호에서 상대가 몇 개를 만들었는지 드러난다.
+    pub(crate) fn slot(world: &World, faction: FactionId, nth: usize) -> usize {
+        world.armies.len() + nth * world.factions.len() + faction.index()
     }
 
-    /// 칸 번호에 올 조직의 진영과, 야전군인가. [`Army::slot`]의 반대다.
-    pub(crate) fn slot_owner(world: &World, index: usize) -> (FactionId, bool) {
+    /// 칸 번호에 올 군단의 진영. [`Army::slot`]의 반대다.
+    pub(crate) fn slot_owner(world: &World, index: usize) -> FactionId {
         match index.checked_sub(world.armies.len()) {
-            None => (world.armies[index].faction, false),
-            Some(slot) => {
-                let factions = world.factions.len();
-                let field = (slot / factions).is_multiple_of(2);
-                (FactionId::from_index(slot % factions), field)
-            }
+            None => world.armies[index].faction,
+            Some(slot) => FactionId::from_index(slot % world.factions.len()),
         }
     }
 
-    /// 아직 쓰지 않은 자리. 이름이 비어 있어 뷰에서도 숨긴다.
-    pub(crate) fn vacant(world: &World, index: usize) -> Self {
-        let (faction, field) = Self::slot_owner(world, index);
-        let mut army = Self::new(ArmyId::from_index(index), faction, String::new(), field);
-        army.dissolved = true;
-        army
-    }
-
-    pub(crate) fn new(id: ArmyId, faction: FactionId, name: String, field: bool) -> Self {
+    /// 아직 쓰지 않은 자리.
+    pub(crate) fn empty_slot(world: &World, index: usize) -> Self {
         Self {
-            id,
-            faction,
-            name,
-            field,
+            id: ArmyId::from_index(index),
+            faction: Self::slot_owner(world, index),
+            name: String::new(),
             commander: None,
-            parent: None,
-            dissolved: false,
-            ready_tick: 0,
-            redeploy: false,
-            queue: Vec::new(),
-            last_order_id: 0,
-            order_ids: Vec::new(),
-            running: false,
-            wait: None,
-            destination: None,
-            waypoints: Vec::new(),
-            pins: Vec::new(),
-            sectors: Vec::new(),
-            sweep_lost: false,
+            vacant: true,
         }
-    }
-
-    /// 자동 복귀나 자동 실행을 막는 플레이어 중지 또는 임무 실패.
-    pub fn blocked(&self) -> bool {
-        matches!(self.wait, Some(Wait::Failed | Wait::Paused))
-    }
-    /// 상위에서 차출할 수 없는가.
-    pub fn independent(&self) -> bool {
-        !self.queue.is_empty() || self.destination.is_some() || self.blocked()
-    }
-    /// 능동적으로 병력을 운용하는가.
-    pub fn active(&self) -> bool {
-        self.destination.is_some() || self.running
-    }
-    /// 한 군단의 직접 명령 또는 그 군단을 차출한 야전군.
-    pub fn effective(armies: &[Army], index: usize) -> Option<&Army> {
-        let corps = armies.get(index)?;
-        if corps.dissolved {
-            return None;
-        }
-        if corps.independent() {
-            return Some(corps);
-        }
-        armies
-            .get(corps.parent?.index()?)
-            .filter(|a| !a.dissolved && a.independent())
-    }
-
-    pub(crate) fn push_order(&mut self, id: u64, mission: Mission) {
-        self.last_order_id = id;
-        self.order_ids.push(id);
-        self.queue.push(mission);
-    }
-
-    pub(crate) fn remove_order(&mut self, index: usize) {
-        self.order_ids.remove(index);
-        self.queue.remove(index);
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.destination = None;
-        self.waypoints.clear();
-        self.queue.clear();
-        self.order_ids.clear();
-        self.running = false;
-        self.wait = None;
-        self.ready_tick = 0;
-        self.redeploy = true;
-        self.pins.clear();
-        self.sectors.clear();
-        self.sweep_lost = false;
     }
 }
 
@@ -394,7 +245,7 @@ pub struct FactionState {
     pub order: Vec<Claimant>,
     /// 싸우다 소멸한 사단의 수. 결과 화면에 쓴다.
     pub lost: u32,
-    /// 졌으면 그 까닭. 진 진영은 명령하지 못하고 사단도 없다(rules.md §10).
+    /// 졌으면 그 까닭과 남은 땅이 간 곳. 진 진영은 명령하지 못하고 사단도 땅도 없다(rules.md §10).
     pub defeat: Option<Defeat>,
 }
 
@@ -428,7 +279,7 @@ pub struct State {
     pub rails: Vec<Rail>,
     /// 살아 있는 사단. 사단 번호의 오름차순.
     pub divisions: Vec<Division>,
-    /// 군. 군 번호의 오름차순이고, 칸 번호는 군 번호 − 1이다. 사단이 모두 소멸해도 남는다.
+    /// 군단. 번호의 오름차순이고, 칸 번호는 번호 − 1이다. 사단이 모두 소멸해도 남는다.
     pub armies: Vec<Army>,
     /// 진영마다 하나. 진영 번호 순이고, 칸 번호는 진영 번호 − 1이다.
     pub factions: Vec<FactionState>,
@@ -466,7 +317,7 @@ impl State {
             .collect()
     }
 
-    /// 번호로 군을 찾는다. 없으면 `None`이다.
+    /// 번호로 군단을 찾는다. 없으면 `None`이다.
     pub fn army(&self, id: ArmyId) -> Option<&Army> {
         self.armies.get(id.index()?)
     }

@@ -15,7 +15,7 @@ use persist::{
     Snapshot, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
     set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{ArmyId, Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
+use sim::{Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -293,6 +293,7 @@ fn records_out_of_order_are_refused() {
                     }
                     log.append_hash(*tick, state.hash()).unwrap();
                 }
+                Record::Limit { .. } => unreachable!("이 검사는 쓰지 않는다"),
             }
         }
         log.sync().unwrap();
@@ -497,7 +498,7 @@ fn the_shortest_commands_read_back_alone() {
             before: Some(Claimant::Hubs),
         },
         Order::CancelWorks { works: vec![] },
-        Order::Start { army: ArmyId(1) },
+        Order::Surrender,
     ];
     let written: Vec<_> = (1..)
         .zip(orders)
@@ -538,67 +539,87 @@ fn a_record_too_large_to_read_is_not_written() {
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 
-/// 격자 이동 스크립트에는 없는 군단 계획을 실제 COMMANDS 레코드로 남긴다.
-/// 실행 전, 점령 도중, 집결 이후 모두 같은 바이트로 복원되어야 한다.
+/// 격자 이동 스크립트에는 없는 군단의 편성, 군단장, 건설을 실제 COMMANDS 레코드로 남긴다. 판의
+/// 앞과 가운데와 뒤의 스냅샷에서 이어도 같은 바이트로 복원되어야 한다.
 #[test]
-fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
-    use sim::testkit::{add_army, add_division, add_island, grid};
-    use sim::{Command, FactionId, Mission, Order, ProvinceId, Task, Wait};
+fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
+    use sim::testkit::{add_army, add_division, add_island, grid, order_to, sample_commanders};
+    use sim::{Build, CommanderId, DivisionId, Membership, ProvinceId, UnitTypeId};
 
     let dir = tempfile::tempdir().unwrap();
     let mut map = grid(10, 3, 2, 0);
+    map.initial_stock = 1000;
+    map.commanders = sample_commanders();
+    map.unit_types[0].raise_cost = 1_000_000;
     let army = add_army(&mut map, 0, "A");
     for at in [4, 14, 24, 14, 14] {
         add_division(&mut map, 0, at, Some(army));
     }
+    add_division(&mut map, 1, 15, None);
     add_island(&mut map, 1); // 본토를 모두 차지해도 판이 이어지게 한다
     let header = header(&map);
     let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header).unwrap();
     let mut engine = Engine::new(map.clone());
     let mut live = engine.initial_state(header.seed);
-    let faction = FactionId::from_index(0);
     let p = ProvinceId::from_index;
-    let queue = |order_id, task| Order::Queue {
-        army,
-        order_id,
-        task,
-    };
     let mut checkpoints = Vec::new();
     for tick in 1..=180 {
+        let go = |id, to| order_to(&map, &live, DivisionId(id), p(to)).unwrap();
+        let assign = |id, to| Order::Assign {
+            divisions: vec![DivisionId(id)],
+            to,
+        };
         let orders = match tick {
             1 => vec![
-                queue(
-                    1,
-                    Task::destroy(&map, &map.initial_control, faction, p(15)).unwrap(),
-                ),
-                queue(2, Task::Front(p(4))),
-                queue(3, Task::Occupy(vec![p(15), p(16), p(17)])),
+                Order::SetCommander {
+                    army,
+                    commander: CommanderId::new(1),
+                },
+                assign(1, Membership::New),
+                Order::Raise {
+                    at: p(0),
+                    unit_type: UnitTypeId(0),
+                    army: Some(army),
+                    count: 1,
+                },
+                go(2, 15),
+                go(3, 25),
             ],
-            7 => vec![Order::Start { army }],
-            18 => vec![Order::Stop { army }],
-            21 => vec![Order::Start { army }],
-            170 => vec![Order::CancelOrders { army }],
+            7 => vec![assign(1, Membership::Independent), go(4, 15), go(5, 15)],
+            18 => vec![Order::Halt {
+                division: DivisionId(3),
+            }],
+            21 => vec![Order::Build {
+                facility: Build::Factory,
+                provinces: vec![p(1), p(2)],
+                level: 3,
+            }],
+            170 => vec![Order::SetCommander {
+                army,
+                commander: None,
+            }],
             _ => Vec::new(),
         };
         let commands: Vec<_> = orders
             .into_iter()
-            .map(|order| Command { faction, order })
+            .map(|order| Command {
+                faction: FactionId::new(1).unwrap(),
+                order,
+            })
             .collect();
         if !commands.is_empty() {
             log.append_commands(tick, &commands).unwrap();
         }
-        assert!(engine.step(&mut live, &commands).rejections.is_empty());
+        assert_eq!(engine.step(&mut live, &commands).rejections, []);
         live.check(&map).unwrap();
         log.append_hash(tick, live.hash()).unwrap();
-        let a = &live.armies[0];
         match tick {
-            3 => assert_eq!(a.wait, Some(Wait::Start)),
-            12 => assert!(a.running && !a.queue.is_empty()),
+            3 => assert!(!live.factions[0].works.is_empty() && live.armies.len() == 2),
+            12 => assert!(live.divisions.iter().any(|d| d.role.is_some())),
             160 => {
-                assert!(matches!(a.queue.as_slice(), [Mission::Occupy(_)]), "{a:?}");
-                assert_eq!(live.provinces[17].controller, Some(faction));
+                assert_eq!(live.provinces[15].controller, FactionId::new(1));
+                assert!(live.divisions.iter().any(|d| d.id.0 > 6), "다 만들었다");
             }
-            170 => assert!(a.queue.is_empty()),
             _ => {}
         }
         if matches!(tick, 3 | 12 | 160) {
@@ -623,13 +644,13 @@ fn a_multistage_plan_resumes_from_snapshots_and_replays_tick_for_tick() {
         replay(&mut Engine::new(map.clone()), &mut state, &log.records).unwrap();
         assert_eq!(state.to_bytes(), live.to_bytes());
     }
-    // 별도의 CI 환경에서도 같은 군단 상태가 되는지 확인한다.
+    // 별도의 CI 환경에서도 같은 상태가 되는지 확인한다.
     assert_eq!(
         checkpoints,
         [
-            "b7f1eec857f7f0d7e61f9870f224c16c0834c2ce6eaf4d1b5317669ca293bfad",
-            "e36b11d386c5423b6d820f4e4e56039e8d68de46468c78644bbba143067e68c1",
-            "d38e2fbc79d210d8384560bbc0b7cb27eb2421c32fe46de426953f66d52935a8",
+            "c0d3ba25452720a0f89b764f2c7dd676863daf0ebc2158bb70f87bd92f7e4212",
+            "9fd5c7576842ae80ea906284d5c64feca142e0f5c7b5f88a31325e4fd915ad3d",
+            "10b410a3b43ed537d6abcb4eb889cb84d45198507576b18231418d0e2c622000",
         ]
     );
 }

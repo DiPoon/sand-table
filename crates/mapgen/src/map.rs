@@ -62,8 +62,6 @@ pub struct Province {
     pub at: Point,
     /// 속한 주. 물에는 없다.
     pub state: Option<usize>,
-    /// 승점. 주도에만 있다.
-    pub victory_points: u32,
     /// 보급 허브의 레벨. 없으면 0이다.
     pub hub: u32,
     /// 생산 시설의 레벨. 없으면 0이다. 주도에만 있다.
@@ -126,8 +124,11 @@ pub struct Faction {
     pub key: String,
     /// 이름(`Veldora Pact`).
     pub name: String,
-    /// 수도 프로빈스.
-    pub capital: usize,
+    /// 사람이 없을 때 상대가 이끄는 방침. 정하지 않은 지도에서는 시나리오에 적지 않는다.
+    pub policy: Option<data::Policy>,
+    /// 중심 도시: 철도가 여기서 뻗고, 허브가 가장 크다. 게임에는 수도가 없다. 이것은 지도를 만드는
+    /// 동안의 자리라서 파일에는 쓰지 않는다.
+    pub center: usize,
     /// 처음에 가진 주. 번호 순.
     pub states: Vec<usize>,
 }
@@ -139,7 +140,7 @@ pub enum Unit {
     Infantry,
     /// 돌파. 국경을 따라 군마다 하나, 보병 사이에 선다.
     Breakthrough,
-    /// 기갑. 수도 둘레에 선다.
+    /// 기갑. 중심 도시 둘레에 선다.
     Armor,
 }
 

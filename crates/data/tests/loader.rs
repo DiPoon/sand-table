@@ -8,15 +8,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use data::Policy;
 use sim::{FactionId, ProvinceId, River, World};
 
 /// 줄로 놓인 프로빈스 a-b-c-d와 호수 x.
 const BASE_MAP: &str = "
 provinces:
-  - {id: a, name: A, terrain: plains, pos: [0, 0], vp: 10, hub: 2, factory: 3}
+  - {id: a, name: A, terrain: plains, pos: [0, 0], hub: 2, factory: 3}
   - {id: b, name: B, terrain: plains, pos: [40, 0]}
-  - {id: c, name: C, terrain: forest, pos: [80, 0], vp: 2}
-  - {id: d, name: D, terrain: plains, pos: [120, 0], hub: 1}
+  - {id: c, name: C, terrain: forest, pos: [80, 0]}
+  - {id: d, name: D, terrain: plains, pos: [120, 0], hub: 1, factory: 1}
   - {id: x, name: X, terrain: lake, pos: [60, 40]}
 edges:
   - [a, b, 40]
@@ -33,8 +34,8 @@ const BASE_SCENARIO: &str = "
 map: m
 stock: 250
 factions:
-  - {id: west, name: West, capital: a, provinces: [a, b]}
-  - {id: east, name: East, capital: d, provinces: [c, d]}
+  - {id: west, name: West, provinces: [a, b]}
+  - {id: east, name: East, provinces: [c, d]}
 armies:
   - {id: wa, faction: west, name: West Army, commander: bold}
   - {id: ea, faction: east, name: East Army}
@@ -96,7 +97,7 @@ fn province(world: &World, key: &str) -> ProvinceId {
 fn armies_and_commanders() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let keys: Vec<&str> = w.commanders.iter().map(|c| c.key.as_str()).collect();
-    assert_eq!(keys, ["bold", "planner", "steady"]);
+    assert_eq!(keys, ["bold", "steady"]);
     assert_eq!(w.commanders[0].attack_bonus, 60);
     let armies: Vec<(&str, u8, Option<u16>)> = w
         .armies
@@ -114,7 +115,7 @@ fn armies_and_commanders() {
     assert_eq!(w.initial_divisions[0].army, Some(sim::ArmyId(1)));
     assert_eq!(w.rules.operations.max_queued, 3);
     assert_eq!(w.rules.operations.army_size, 20);
-    assert_eq!(w.rules.operations.modes[2].min_org, 400);
+    assert_eq!(w.rules.operations.modes[2].min_org, 300);
 
     // 군이 없는 시나리오도 읽힌다.
     let plain = BASE_SCENARIO
@@ -130,17 +131,17 @@ fn armies_and_commanders() {
 }
 
 #[test]
-fn facilities_rivers_railways_and_capitals() {
+fn facilities_rivers_railways_and_owners() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let [a, b, c, d, x] = ["a", "b", "c", "d", "x"].map(|k| province(&w, k));
 
     let levels = |p| (w.province(p).hub, w.province(p).factory);
-    assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 0)]);
+    assert_eq!([a, b, d].map(levels), [(2, 3), (0, 0), (1, 1)]);
     assert_eq!((w.initial_stock, w.time_limit), (250, None));
-    let timed = BASE_SCENARIO.replace("stock: 250", "stock: 250\ntime_limit: 600");
-    let w = load_with(BASE_MAP, &timed).unwrap();
-    assert_eq!(w.time_limit, Some(600));
-    assert_eq!(w.province(a).victory_points, 10);
+    assert_eq!(w.surrender_below, None);
+    let ends = "stock: 250\ntime_limit: 600\nsurrender_below: 200";
+    let w = load_with(BASE_MAP, &BASE_SCENARIO.replace("stock: 250", ends)).unwrap();
+    assert_eq!((w.time_limit, w.surrender_below), (Some(600), Some(200)));
 
     let edge = |p, q| w.edge(p, q).unwrap();
     assert_eq!(edge(b, c).river, Some(River::Large));
@@ -160,8 +161,7 @@ fn facilities_rivers_railways_and_capitals() {
     // 진영 번호는 키의 사전순: east가 1, west가 2.
     let (east, west) = (FactionId::new(1).unwrap(), FactionId::new(2).unwrap());
     assert_eq!(w.factions[east.index()].key, "east");
-    assert_eq!(w.factions[east.index()].capital, Some(d));
-    assert_eq!(w.factions[west.index()].capital, Some(a));
+    assert_eq!(w.factions[west.index()].key, "west");
     assert_eq!(w.initial_control[c.index()], Some(east));
     assert_eq!(w.initial_control[b.index()], Some(west));
     assert_eq!(w.initial_control[x.index()], None);
@@ -240,11 +240,33 @@ fn bad_maps_and_scenarios_are_refused() {
             "passable",
             false,
         ),
+        // 수도와 승점은 없어졌다(이슈 #46).
         (
-            "capital the faction does not hold",
-            "{id: west, name: West, capital: a",
-            "{id: west, name: West, capital: c",
+            "a capital",
+            "{id: west, name: West, ",
+            "{id: west, name: West, capital: a, ",
             "capital",
+            true,
+        ),
+        (
+            "victory points",
+            "factory: 3}",
+            "factory: 3, vp: 10}",
+            "vp",
+            false,
+        ),
+        (
+            "a faction with nothing to fight with",
+            "hub: 1, factory: 1}",
+            "hub: 1}",
+            r#"faction "east" starts with neither a division nor a factory"#,
+            false,
+        ),
+        (
+            "surrender at more than everything",
+            "stock: 250",
+            "stock: 250\nsurrender_below: 1001",
+            "scenario: surrender_below = 1001 out of range",
             true,
         ),
         (
@@ -277,7 +299,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "a faction without land",
-            "{id: west, name: West, capital: a, provinces: [a, b]}",
+            "{id: west, name: West, provinces: [a, b]}",
             "{id: west, name: West}",
             r#"faction "west" controls no province at the start"#,
             true,
@@ -287,13 +309,6 @@ fn bad_maps_and_scenarios_are_refused() {
             "provinces: [a, b]}",
             "provinces: [a, b, x]}",
             r#"faction "west": province "x" must be passable"#,
-            true,
-        ),
-        (
-            "capital in a lake",
-            "{id: west, name: West, capital: a, provinces: [a, b]}",
-            "{id: west, name: West, capital: x, provinces: [a, b, x]}",
-            "passable",
             true,
         ),
         // 아래는 옛 Go 테스트에 없던 경우다.
@@ -337,6 +352,13 @@ fn bad_maps_and_scenarios_are_refused() {
             "  - {id: wa, faction: west, name: West Army, commander: bold}",
             "  - {id: wa, faction: west, name: West Army, commander: bold}\n  - {id: wb, faction: west, name: B, commander: bold}",
             r#"army "wb": its commander already leads another army of the faction"#,
+            true,
+        ),
+        (
+            "a faction of two lines",
+            "{id: west,",
+            r#"{id: "west\nother","#,
+            r#"faction: id "west\nother" has a line break or another control character"#,
             true,
         ),
         (
@@ -417,13 +439,6 @@ fn bad_maps_and_scenarios_are_refused() {
             false,
         ),
         (
-            "negative victory points",
-            "vp: 2}",
-            "vp: -2}",
-            "vp = -2 out of range",
-            false,
-        ),
-        (
             "unknown terrain",
             "terrain: forest",
             "terrain: jungle",
@@ -432,7 +447,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "one faction",
-            "  - {id: east, name: East, capital: d, provinces: [c, d]}\n",
+            "  - {id: east, name: East, provinces: [c, d]}\n",
             "",
             "between 2 and 200 factions",
             true,
@@ -615,15 +630,9 @@ fn bad_rules_are_refused() {
         ),
         (
             "rules.yaml",
-            "order_delay: 4",
-            "order_delay: -1",
-            "operations.order_delay = -1 out of range",
-        ),
-        (
-            "rules.yaml",
-            "careful:    {min_org: 800,",
-            "careful:    {min_org: 1800,",
-            "operations.modes.careful.min_org = 1800 out of range",
+            "careful:    {min_org: 900,",
+            "careful:    {min_org: 1900,",
+            "operations.modes.careful.min_org = 1900 out of range",
         ),
     ];
     for (file, from, to, want) in cases {
@@ -661,8 +670,9 @@ fn a_large_map_loads() {
     const N: usize = 30_000;
     let mut map = String::from("provinces:\n");
     for i in 0..N {
+        let factory = if i < 2 { ", factory: 1" } else { "" };
         map.push_str(&format!(
-            "  - {{id: p{i:05}, name: P, terrain: plains, pos: [{i}, 0]}}\n"
+            "  - {{id: p{i:05}, name: P, terrain: plains, pos: [{i}, 0]{factory}}}\n"
         ));
     }
     map.push_str("edges:\n");
@@ -691,15 +701,15 @@ fn a_province_needs_a_position() {
     );
 }
 
-/// 빈 문자열로 적은 "없음"(`capital: ""`, `army: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
+/// 빈 문자열로 적은 "없음"(`commander: ""`, `army: ""`)은 적지 않은 것과 같다. 옛 Go 로더와 같다.
 #[test]
 fn empty_string_means_none() {
     let scenario = BASE_SCENARIO
-        .replacen("capital: d, ", "capital: \"\", ", 1)
+        .replacen("commander: bold", "commander: \"\"", 1)
         .replacen("army: wa", "army: \"\"", 1);
     let w = load_with(BASE_MAP, &scenario).unwrap();
     assert_eq!(w.initial_divisions[0].army, None);
-    assert_eq!(w.factions[0].capital, None); // east
+    assert_eq!(w.armies[0].commander, None);
 }
 
 #[test]
@@ -708,4 +718,29 @@ fn missing_files_name_the_path() {
         .err()
         .unwrap();
     assert!(e.to_string().contains("rules.yaml"), "{e}");
+}
+
+/// 방침은 나라의 번호(키의 사전순)대로 나오고, 적지 않으면 치는 나라다. 세계에는 들어가지 않으므로
+/// 데이터의 해시가 그대로다.
+#[test]
+fn policies_are_beside_the_world() {
+    let dir = temp_dir();
+    for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
+        fs::copy(repo_data().join(file), dir.join(file)).unwrap();
+    }
+    fs::write(dir.join("maps/m.yaml"), BASE_MAP).unwrap();
+    let load = |east: &str| {
+        let written = BASE_SCENARIO.replace("name: East,", &format!("name: East, {east}"));
+        fs::write(dir.join("scenarios/s.yaml"), written).unwrap();
+        data::load_with_policies(&dir, "s")
+    };
+    let (plain, policies) = load("").unwrap();
+    assert_eq!(policies, [Policy::Attack, Policy::Attack]);
+    let (world, policies) = load("policy: defend,").unwrap();
+    assert_eq!(policies, [Policy::Defend, Policy::Attack]);
+    assert_eq!(world, plain);
+    assert_eq!(world.data_hash(), plain.data_hash());
+    let refused = load("policy: hide,").unwrap_err().to_string();
+    assert!(refused.contains("hide"), "{refused}");
+    fs::remove_dir_all(&dir).unwrap();
 }

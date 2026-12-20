@@ -3,17 +3,20 @@
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
-import { gatherings } from "../outcome";
+import { ending, gatherings, standings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
 import { el, swatch, whole } from "./dom";
+import { percent } from "./nations";
 
 export interface TopBarActions {
   setPause(paused: boolean): void;
   setSpeed(speed: number): void;
   surrender(): void;
   leave(): void;
+  /** Shows or hides how far every nation is from surrendering. */
+  nations(): void;
 }
 
 export const SPEEDS = [1, 2, 3, 4, 5];
@@ -25,6 +28,7 @@ export class TopBar {
   readonly root: HTMLElement;
   private readonly me: HTMLElement;
   private readonly clock: HTMLElement;
+  private readonly remainingLabel: HTMLElement;
   private readonly remaining: HTMLElement;
   private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
@@ -32,6 +36,7 @@ export class TopBar {
   private readonly stockpile: HTMLElement;
   private readonly gathered: HTMLElement;
   private readonly spent: HTMLElement;
+  private readonly standing: HTMLButtonElement;
   private readonly pause: HTMLButtonElement;
   private readonly speeds: HTMLButtonElement[];
   private readonly players: HTMLElement;
@@ -44,8 +49,7 @@ export class TopBar {
     this.me = el("span", "me", this.root);
     this.clock = el("span", "clock", this.root);
     const remaining = el("span", "remaining", this.root);
-    remaining.title = S.remainingHint;
-    el("span", "label", remaining, S.remaining);
+    this.remainingLabel = el("span", "label", remaining);
     this.remaining = el("span", "value", remaining);
     this.score = el("span", "score", this.root);
     this.economy = el("span", "economy", this.root);
@@ -58,6 +62,11 @@ export class TopBar {
     this.stockpile.parentElement!.title = S.stockpileHint;
     this.gathered = item("gathered", S.gathered);
     this.spent = item("spent", S.spent);
+    this.standing = el("button", "standing", this.root);
+    this.standing.type = "button";
+    el("span", "label", this.standing, S.nations.chip);
+    el("span", "value", this.standing);
+    this.standing.addEventListener("click", () => actions.nations());
 
     const controls = el("div", "controls", this.root);
     this.pause = el("button", "pause", controls);
@@ -113,7 +122,26 @@ export class TopBar {
     });
   }
 
-  update(store: Store, conn: ConnState, surrendered: boolean) {
+  /** How much of its factories the player's nation has left, where losing them ends it. */
+  private showStanding(store: Store) {
+    const mine = store.joined ? standings(store).find((s) => s.id === store.factionId) : undefined;
+    this.standing.hidden = !mine; // after a defeat it still opens the list of the others
+    if (!mine) return;
+    const share = mine.fallen ? "—" : percent(mine.share);
+    const value = this.standing.querySelector(".value")!;
+    if (value.textContent !== share) value.textContent = share;
+    this.standing.classList.toggle("near", mine.near && !mine.fallen);
+    const title = mine.fallen ? S.nations.title : S.nations.chipHint(share, percent(store.static!.surrenderBelow), mine.left);
+    if (this.standing.title !== title) this.standing.title = title;
+  }
+
+  /** Whether the nations are shown. */
+  pressed(open: boolean) {
+    this.standing.setAttribute("aria-pressed", String(open));
+  }
+
+  /** `played`: the player took part in the match. */
+  update(store: Store, conn: ConnState, surrendered: boolean, played: boolean) {
     const st = store.static;
     const status = store.status;
     const mine = st?.faction(store.factionId);
@@ -126,10 +154,12 @@ export class TopBar {
 
     const tick = store.tick >= 0 ? store.tick : (status?.tick ?? 0);
     this.clock.textContent = clock(tick);
-    const limit = st?.timeLimit ?? 0;
+    const limit = store.timeLimit;
     const ended = status?.phase === MatchPhase.ENDED;
     this.remaining.parentElement!.hidden = !limit && !ended;
-    this.remaining.textContent = ended ? S.ended : span(limit - tick);
+    this.remaining.parentElement!.title = ended ? "" : S.remainingHint;
+    this.remainingLabel.textContent = ended ? S.ended : S.remaining;
+    this.remaining.textContent = ended ? (played ? whyEnded(store) : "") : span(limit - tick);
     this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
     // The own faction's products, once joined.
@@ -146,6 +176,8 @@ export class TopBar {
     this.showScore(store, hint);
     this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
     this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
+
+    this.showStanding(store);
 
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);
@@ -178,10 +210,23 @@ export class TopBar {
         if (p.factionId === status?.hostFaction) el("span", "tag", chip, S.host);
         if (p.factionId === store.factionId) chip.classList.add("self");
       }
+      const led = status?.opponents ?? [];
+      if (led.length) {
+        const names = led.map((id) => store.static?.faction(id)?.name).filter((name) => name);
+        const chip = el("span", "player opponents", this.players, S.opponents(led.length));
+        chip.title = S.opponentsHint(names.join(", "));
+      }
     }
 
     this.conn.className = `conn ${conn}`;
     this.conn.textContent = S.conn[conn];
     this.conn.title = S.conn[conn];
   }
+}
+
+function whyEnded({ status, static: st }: Store): string {
+  const how = status && ending(status);
+  if (!how) return "";
+  const winner = st?.faction(status.result!.winner);
+  return how === "last" ? S.endedBy.last(winner?.name || winner?.key || "?") : S.endedBy[how];
 }

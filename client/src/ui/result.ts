@@ -1,11 +1,12 @@
 // What a match came to: who won and why, what each side gathered and lost, and
 // the host's button for the next one. Also tells a player who is out while
-// the others play on.
+// the others play on. When the host opens the next match the card of the others
+// stays until each of them closes it.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import { gatherings, verdict as verdictOf } from "../outcome";
+import { ending, fallStory, fallText, gatherings, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
-import type { Store } from "../store";
+import type { StaticInfo, Status, Store } from "../store";
 import { S } from "../strings";
 import { el, swatch } from "./dom";
 
@@ -16,12 +17,22 @@ export class ResultCard {
   private readonly again: HTMLButtonElement;
   private readonly waiting: HTMLElement;
   private readonly fold: HTMLButtonElement;
+  /** Says that the next match is open, above the result of the last one. */
+  private readonly next: HTMLElement;
+  private readonly close: HTMLButtonElement;
+  /** The result still shown while the store is at another match already. */
+  private last: { matchKey: string; status: Status; st: StaticInfo; factionId: number } | null = null;
+  /** The match this player ended with the button: its card goes at once. */
+  private left = "";
   private shown: unknown = null; // the status the card was made from
   private over = false;
 
-  constructor(parent: HTMLElement, again: () => void) {
+  /** `closed`: the player is done with the result of a match that another has followed. */
+  constructor(parent: HTMLElement, again: () => void, private readonly closed: () => void) {
     this.root = el("section", "result", parent);
     this.root.hidden = true;
+    this.next = el("p", "next-match", this.root);
+    this.next.setAttribute("role", "status");
     this.title = el("h2", "", this.root);
     this.body = el("div", "result-body", this.root);
     this.waiting = el("p", "muted", this.root, S.end.waiting);
@@ -29,8 +40,16 @@ export class ResultCard {
     this.fold = el("button", "", row);
     this.again = el("button", "primary", row, S.end.again);
     this.again.title = S.end.againHint;
-    this.fold.type = this.again.type = "button";
-    this.again.onclick = again;
+    this.close = el("button", "go-on", row);
+    this.fold.type = this.again.type = this.close.type = "button";
+    this.again.onclick = () => {
+      this.left = this.last?.matchKey ?? "";
+      again();
+    };
+    this.close.onclick = () => {
+      this.last = null;
+      this.closed();
+    };
     this.fold.onclick = () => this.open(!!this.body.hidden);
     this.open(true);
     row.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keys for the map
@@ -41,19 +60,37 @@ export class ResultCard {
     this.fold.textContent = open ? S.end.fold : S.end.unfold;
   }
 
-  update(store: Store) {
-    const { status } = store;
-    const st = store.static;
+  /** Whether it shows the result of a match that another has followed. */
+  get behind(): boolean {
+    return !this.next.hidden;
+  }
+
+  /** `mine`: the player took part in the match of the store. What others did is nothing to show. */
+  update(store: Store, mine: boolean) {
+    const now = store.status;
+    if (now?.phase === MatchPhase.ENDED && store.static && mine) {
+      this.last = { matchKey: store.matchKey, status: now, st: store.static, factionId: store.factionId };
+    }
+    if (this.last && (this.last.matchKey === this.left || this.last.factionId !== store.factionId)) this.last = null;
+    const past = this.last && this.last.matchKey !== store.matchKey ? this.last : null;
+    const status = past ? past.status : now;
+    const st = past ? past.st : store.static;
     const out = status?.defeats.find((d) => d.factionId === store.factionId);
     const ended = status?.phase === MatchPhase.ENDED;
-    if (!status || !st || !(ended || out)) {
+    this.next.hidden = this.close.hidden = !past;
+    if (!status || !st || (ended ? !mine && !past : !out)) {
       this.root.hidden = true;
       this.shown = null;
       return;
     }
+    const begun = now?.phase !== MatchPhase.LOBBY;
+    this.next.textContent = begun ? S.end.nextBegun : S.end.nextOpen;
+    this.close.textContent = begun ? S.end.toMatch : S.end.toLobby;
     this.root.hidden = false;
-    this.again.hidden = !ended || !store.isHost;
-    this.waiting.hidden = !ended || store.isHost;
+    this.fold.hidden = !!past;
+    this.again.hidden = !!past || !ended || !store.isHost;
+    this.waiting.hidden = !!past || !ended || store.isHost;
+    if (past && this.body.hidden) this.open(true);
     if (status === this.shown) return;
     // Folded away by a player who was out early, it opens again for the result.
     if (!this.shown || ended !== this.over) this.open(true);
@@ -65,13 +102,13 @@ export class ResultCard {
     this.title.textContent = S.end[verdict];
     this.root.dataset.verdict = verdict;
     this.body.replaceChildren();
-    const fell = new Map(status.defeats.map((d) => [d.factionId, S.end.defeat[d.cause]]));
-    const standing = st.factions.length - fell.size;
+    const fell = new Map(status.defeats.map((d) => [d.factionId, d]));
+    const how = ending(status);
     const why = !result ? S.end.playOn
-      : standing === 0 ? S.end.nobody
-      : standing === 1 && result.winner ? S.end.last(name(result.winner))
+      : how === "nobody" ? S.end.nobody
+      : how === "last" ? S.end.last(name(result.winner))
       : result.winner ? S.end.time : S.end.timeDraw;
-    if (!result && out) el("p", "why", this.body, S.end.fell(name(out.factionId), S.end.defeat[out.cause]));
+    if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);
@@ -85,8 +122,12 @@ export class ResultCard {
       swatch(factionColor(f.factionId), who);
       who.append(name(f.factionId));
       if (f.factionId === store.factionId) el("span", "tag self", who, S.you);
-      const cause = fell.get(f.factionId);
-      if (cause) el("span", "tag", who, cause);
+      const fall = fell.get(f.factionId);
+      if (fall) {
+        el("span", "tag", who, S.end.defeat[fall.cause]);
+        // The one that ended the match had no notice of its own: it is told here.
+        el("p", "fall", who, fallStory(fall, store.factionId, name));
+      }
       el("td", "number", tr, S.perTick("", gathered[i]));
       el("td", "number", tr, String(f.lost));
     }

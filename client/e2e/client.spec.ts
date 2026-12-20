@@ -191,13 +191,13 @@ test.describe.serial("web client", () => {
       return e.defaultPrevented;
     }, target);
     expect(prevented).toBe(true);
-    await shot(page, "9-order-pending");
-
-    // Orders apply on the next tick: nothing changes while paused.
-    await page.waitForTimeout(500);
-    expect(await g<number[]>(page, "g.store.division(2).path")).toEqual([]);
-    await setPaused(page, false);
+    // The way shows at once. The server hears of it when the match goes on.
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.path[0] === p, greyhaven);
+    await shot(page, "9-order-planned");
+    await page.waitForTimeout(500);
+    expect(await g<number[]>(page, "g.store.division(2).walk.path")).toEqual([]);
+    await setPaused(page, false);
+    await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.walk.path[0] === p, greyhaven);
     await page.locator(".speed", { hasText: "5" }).click();
     await expect(page.locator(".speed.active")).toHaveText("5");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(2)?.province === p, greyhaven, { timeout: 30_000 });
@@ -213,7 +213,8 @@ test.describe.serial("web client", () => {
     await expect(page.locator(".toast.error").first()).toContainText("그곳으로 가는 경로가 없습니다");
     await shot(page, "11-rejected");
 
-    // Both into Greyhaven. Zoomed all the way out, the stack still shows one counter beside "+1".
+    // Both into Greyhaven. Zoomed all the way out the cells of this small map still have room for
+    // counters of their own: at least one of the two shows, beside "+1" if it has to.
     await rightClickProvince(page, "p07");
     await page.waitForFunction((p) => (window as any).sandtable.store.division(4)?.province === p, greyhaven, { timeout: 30_000 });
     const center = await g<Pt>(page, `g.screenOf(${greyhaven})`);
@@ -221,7 +222,7 @@ test.describe.serial("web client", () => {
     for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 400);
     await page.waitForFunction(() => {
       const g = (window as any).sandtable;
-      return g.cam.scale === g.cam.minScale && (!!g.counterOf(2) || !!g.counterOf(4));
+      return g.cam.scale === g.cam.minScale && g.drawn && (!!g.counterOf(2) || !!g.counterOf(4));
     });
     await shot(page, "11b-zoomed-out");
 

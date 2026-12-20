@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use sim::{Command, Engine, Hash, State, World};
 
 use crate::error::PersistError;
+use crate::limit::{LimitFrom, settle_time_limit};
 use crate::log::{Header, Record, read_log};
 use crate::snapshot::{read_snapshot, snapshot_files};
 use crate::{LOG_FILE, SNAPSHOT_DIR};
@@ -84,6 +85,20 @@ pub fn replay(
                     });
                 }
             }
+            // 이미 반영된 틱의 것도 본다: 스냅샷에는 제한 시간이 없다.
+            Record::Limit { tick, limit } => {
+                let used = engine.world().time_limit;
+                if *limit != used {
+                    return Err(PersistError::LimitChanged {
+                        tick: *tick,
+                        log: limit.unwrap_or(0),
+                        used: used.unwrap_or(0),
+                    });
+                }
+                while state.tick < *tick {
+                    advance(engine, state, &[], *tick)?;
+                }
+            }
         }
     }
     Ok(())
@@ -104,17 +119,20 @@ pub struct Report {
     pub snapshots: usize,
     /// 마지막 틱의 상태 해시.
     pub final_hash: Hash,
+    /// 제한 시간을 어디에서 알았는가. 로그에 없었으면 맞는 값인지 대조하지 못했다.
+    pub limit_from: LimitFrom,
 }
 
 /// 방 디렉토리의 명령 로그를 틱 0부터 다시 돌려, 모든 `HASH` 레코드와 모든 스냅샷을
 /// 대조한다(`sandtable-replay`, persistence.md §6).
 ///
 /// 틱 0부터 돌리므로 건너뛸 레코드가 없어야 한다. 이미 지난 틱의 레코드는 오류다.
-pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
+pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> {
     let log = read_log(&dir.join(LOG_FILE))?;
     if log.header.data_hash != world.data_hash() {
         return Err(PersistError::DataHash);
     }
+    let limit_from = settle_time_limit(dir, &log.records, &mut world)?;
 
     // 오래된 것부터 차례로 대조하며 앞에서 뺀다.
     let mut snapshots = Pending::new();
@@ -132,6 +150,7 @@ pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
         hashes: 0,
         snapshots: 0,
         final_hash: state.hash(),
+        limit_from,
     };
     for (i, record) in log.records.iter().enumerate() {
         if i > 0 {
@@ -140,7 +159,7 @@ pub fn verify_dir(world: World, dir: &Path) -> Result<Report, PersistError> {
         let tick = record.tick();
         let passed = match record {
             Record::Commands { .. } => tick <= state.tick,
-            Record::Hash { .. } => tick < state.tick,
+            Record::Hash { .. } | Record::Limit { .. } => tick < state.tick,
         };
         if passed {
             return Err(PersistError::AlreadyReplayed {

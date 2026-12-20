@@ -17,9 +17,57 @@ pub enum PersistError {
         source: io::Error,
     },
 
+    /// 디렉토리의 항목(새 파일, 바뀐 이름)을 디스크에 내리지 못했다(persistence.md §3의 "내구성").
+    #[error(
+        "{dir}: cannot sync this directory to disk, so a power cut could lose the files just made \
+         in it: {source}. If its file system cannot sync directories, keep the match records on \
+         another disk"
+    )]
+    SyncDir {
+        /// 디렉토리.
+        dir: PathBuf,
+        /// 운영체제가 알린 오류.
+        source: io::Error,
+    },
+
+    /// 판의 제한 시간을 적어 둔 파일을 읽을 수 없다. 짐작해서 돌리면 판이 다른 틱에 끝난다.
+    #[error("{0}: not a number of ticks; write the time limit of this match there, 0 for none")]
+    TimeLimit(PathBuf),
+
+    /// 따로 적어 둔 제한 시간이 로그의 것과 다르다. 어느 쪽인지 짐작하면 판이 다른 틱에 끝난다.
+    #[error(
+        "{path}: says {file} ticks, but the log of this match says {log} (0 for none); the log is \
+         what the match was played with, so remove the file or put {log} there"
+    )]
+    OtherTimeLimit {
+        /// 따로 적어 둔 파일.
+        path: PathBuf,
+        /// 파일의 값.
+        file: u64,
+        /// 로그의 값.
+        log: u64,
+    },
+
+    /// 로그가 말하는 제한 시간이 돌리고 있는 것과 다르다.
+    #[error(
+        "the LIMIT record at tick {tick} says {log} ticks, but the match goes by {used} (0 for none)"
+    )]
+    LimitChanged {
+        /// 레코드의 틱.
+        tick: u64,
+        /// 그 레코드의 값.
+        log: u64,
+        /// 돌리고 있는 값.
+        used: u64,
+    },
+
     /// 명령 로그의 매직이 맞지 않는다.
     #[error("{0}: not a command log")]
     NotALog(PathBuf),
+
+    /// 명령 로그이지만 이 빌드가 모르는 꼴이다.
+    #[error("{0}: this log was written by a newer build; open it with that one")]
+    NewerLog(PathBuf),
 
     /// 명령 로그의 헤더가 망가졌다.
     #[error("{0}: corrupt header")]

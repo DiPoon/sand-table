@@ -1,0 +1,1170 @@
+//! 무엇을 어디에 시킬지: 목록의 위에서부터 재고를 떼어 가며 고른다.
+//!
+//! 줄마다 이미 벌인 일을 끝낼 몫을 먼저 떼고, 남은 재고와 그 일을 하는 동안 들어올 것으로 끝까지 댈 수
+//! 있는 만큼만 새로 시킨다. 다 대지 못해 남은 목표가 있으면 아래의 줄에는 남는 것이 없다. 그래야 줄의
+//! 목표가 차야 남는 것이 다음 줄로 간다. 벌인 일들이 실제로 받는 차례는 `supply.rs`가 정한다.
+//!
+//! 철도나 허브의 분배 능력에 막혀 다 받지 못하는 일은 생산품이 모자란 것이 아니다. 그런 일은 하루에
+//! 받는 만큼만 떼고, 그 허브의 둘레에는 더 벌이지 않는다. 남는 것은 모아 두지 않고 아래의 줄로 보낸다:
+//! 거기에 막힌 철도를 푸는 줄이 있다.
+
+use alloc::collections::BTreeSet;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Shortage, UnitTypeId, Work, WorkId};
+use view::View;
+
+use super::books::{Books, Pool, remaining};
+use super::follow::{find_work as view_work, put_first};
+use super::{
+    Asked, AutoWork, Avoided, GivenUp, Held, Line, MOST_IN_ALL, Production, Progress, STARVED_FOR,
+    Stage, Standing, Task,
+};
+use crate::army;
+use crate::desk::Desk;
+use crate::map::Map;
+use crate::share::front_cells;
+
+/// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
+const MOST_AT_ONCE: usize = 32;
+
+/// 막힌 일의 몫으로 떼어 두는 기간(틱). 그사이에 여러 번 다시 따진다.
+const JAMMED_FOR: i64 = 24;
+
+/// 목록을 한 번 따지는 동안의 셈.
+pub(super) struct Judgement<'a> {
+    pub map: &'a Map,
+    desk: &'a Desk,
+    pub view: &'a View,
+    pub books: Books,
+    /// 허브가 나눠 주는 걸음 수([`Production::steps`]).
+    steps: usize,
+    /// 무리마다, 위의 줄들이 쓰고 남은 재고. 모자라면 음수다.
+    pub left: Vec<i64>,
+    /// 무리마다, 위의 줄이 목표를 다 대지 못해 남는 것이 없는가.
+    dry: Vec<bool>,
+    /// 재고를 채우는 줄을 지났는가. 그 아래는 남는 재고가 값을 다 댈 때만 시킨다.
+    guarded: bool,
+    /// 무리마다, 재고가 아직 목표에 차지 않았는가.
+    short: Vec<bool>,
+    /// 무리마다, 목표를 넘어 더 쌓을 수 있는 재고.
+    above: Vec<i64>,
+    /// 무리마다, 지금 줄의 일이 이미 벌여져 있는가.
+    busy: Vec<bool>,
+    /// 둘레의 일이 철도나 분배 능력에 막혀 있는 허브.
+    jammed: BTreeSet<ProvinceId>,
+    /// 줄마다, 생산품이 닿지 않아 창설을 거둔 허브.
+    avoided: Vec<(Line, ProvinceId)>,
+    /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
+    choked: Vec<bool>,
+    /// 무리마다, 벌여 둔 철도의 일에 남겨 둘 재고. 생산품이 모이지 않는 무리만 적는다: 다른 일이 먼저
+    /// 쓰면 그 일은 끝나지 못한다.
+    pub reserved: Vec<i64>,
+    /// 새로 시킨 것.
+    tasks: Vec<(Line, Task)>,
+    /// 더 시킬 수 있는 수.
+    pub room: usize,
+    /// 지금 줄이 더 벌일 수 있는 수.
+    pub line_room: usize,
+    /// 일하는 칸과 변. 같은 시설을 두 번 시키지 않는다.
+    pub sites: BTreeSet<(ProvinceId, Option<ProvinceId>)>,
+    /// 만드는 중인 사단: 허브와 들어갈 군단.
+    raising: Vec<(ProvinceId, Option<ArmyId>)>,
+}
+
+/// 하나를 시켜 보려 한 결과.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Try {
+    Started,
+    /// 재고가 모자란다. 차례가 와서 모으는 중이면 참이다.
+    Short(bool),
+    /// 생산품이 닿지 않거나, 닿는 곳에 있는 것으로는 다 대지 못하고 모이지도 않는다.
+    Barren,
+}
+
+impl Production {
+    /// 목록을 위에서부터 따져 새 일을 시키고, 재고를 채울 동안 아래의 일을 멈춘다.
+    pub(super) fn judge(&mut self, map: &Map, desk: &Desk, view: &View, out: &mut Vec<Order>) {
+        self.withdraw(view, out);
+        let books = Books::of(map, view);
+        self.steps = self.steps.max(books.steps(map, view));
+        let pools = books.pools();
+        let works = &view.faction.works;
+        let mut judgement = Judgement {
+            map,
+            desk,
+            view,
+            left: books.stock.clone(),
+            dry: vec![false; pools],
+            guarded: false,
+            short: vec![false; pools],
+            above: vec![0; pools],
+            busy: vec![false; pools],
+            jammed: works
+                .iter()
+                .filter(|w| jammed(w) || self.is_starved(view, w.id))
+                .filter_map(|w| zone(view, &w.job))
+                .collect(),
+            avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
+            choked: vec![false; pools],
+            reserved: vec![0; pools],
+            tasks: Vec::new(),
+            room: MOST_IN_ALL
+                .saturating_sub(works.len() + self.asked.len())
+                .min(MOST_AT_ONCE),
+            line_room: 0,
+            sites: works
+                .iter()
+                .filter(|w| !matches!(w.job, Job::Raise { .. }))
+                .map(|w| w.job.sites())
+                .collect(),
+            raising: works
+                .iter()
+                .filter(|w| !self.is_withdrawn(w.id))
+                .filter_map(|w| match w.job {
+                    Job::Raise { at, army, .. } => Some((at, army)),
+                    _ => None,
+                })
+                .collect(),
+            steps: self.steps,
+            books,
+        };
+        for asked in &self.asked {
+            judgement.note(asked.task);
+        }
+        let mut unreached = false;
+        for (line, on) in self.list.lines.clone() {
+            let mut standing = Standing {
+                unreached,
+                ..Standing::default()
+            };
+            if line == Line::Stock {
+                if on {
+                    judgement.guard(self.list.stock, &mut standing);
+                }
+            } else {
+                let running = self.keep_going(line, &mut judgement, view, out);
+                if on && !unreached {
+                    match line {
+                        Line::Fighting | Line::Resting | Line::Manual => {}
+                        Line::Front => self.front(&mut judgement, &mut standing),
+                        Line::Connect => self.connect(&mut judgement, &mut standing),
+                        Line::Rails => self.rails(&mut judgement, &mut standing),
+                        Line::Factories => self.factories(&mut judgement, &mut standing),
+                        Line::Raise => self.raise(&mut judgement, &mut standing),
+                        Line::Stock => {}
+                    }
+                    if running && line.switchable() {
+                        standing.progress = Progress::Working;
+                    }
+                }
+            }
+            let endless = line == Line::Raise && on && self.list.per_corps.is_none();
+            let able = !matches!(
+                standing.progress,
+                Progress::NoHub | Progress::NoCorps | Progress::GivenUp
+            );
+            unreached |= endless && able;
+            self.standings[line.index()] = standing;
+        }
+        let tick = view.tick;
+        let tasks = judgement.tasks;
+        self.put_ahead(map, view);
+        out.extend(orders(&tasks));
+        let asked = tasks.into_iter();
+        self.asked
+            .extend(asked.map(|(line, task)| Asked { line, task, tick }));
+    }
+
+    /// 줄이 이미 벌인 일의 몫을 뗀다. 재고를 채우는 줄의 아래면, 재고가 목표에 차지 않은 동안 멈추고 찬
+    /// 다음에 다시 하게 한다. 벌인 일이 있는지 돌려준다.
+    fn keep_going(
+        &mut self,
+        line: Line,
+        judgement: &mut Judgement<'_>,
+        view: &View,
+        out: &mut Vec<Order>,
+    ) -> bool {
+        judgement.busy.fill(false);
+        judgement.choked.fill(false);
+        // 허브를 잃은 땅에 남은 일은 서버에 짐이 되지 않는다. 자리를 세지 않는다.
+        let idle = |id| view_work(view, id).is_some_and(|w| w.shortage == Some(Shortage::NoHub));
+        let mine = self.own.iter().filter(|o| o.line == line);
+        let mine = mine.filter(|o| o.withdrawn.is_none() && !idle(o.id));
+        let (starved, fed): (Vec<&AutoWork>, Vec<_>) = mine.partition(|o| o.starved(view));
+        // 하루 넘게 받지 못한 일은 자리를 비켜 준다. 끝없이 쌓이지 않게, 비켜 주는 것도 같은 수까지다.
+        let open = fed.len() + starved.len().saturating_sub(self.list.works);
+        let asked = self.asked.iter().filter(|a| a.line == line).count();
+        judgement.line_room = self.list.works.saturating_sub(open + asked);
+        let (mut pause, mut resume) = (Vec::new(), Vec::new());
+        let mut any = self.asked.iter().any(|a| a.line == line);
+        for asked in self.asked.iter().filter(|a| a.line == line) {
+            let cost = judgement.cost(asked.task);
+            if let Some(pool) = judgement.giver(line, &job(asked.task), cost) {
+                judgement.left[pool] -= cost;
+                judgement.busy[pool] = true;
+                judgement.reserve(line, pool, cost);
+            }
+        }
+        for work in &view.faction.works {
+            let id = work.id;
+            if self.line_of(id) != line || self.is_withdrawn(id) {
+                continue;
+            }
+            any = true;
+            let cost = remaining(judgement.map, view, &work.job);
+            let pool = judgement.giver(line, &work.job, cost);
+            let stage = self.held.iter().find(|h| h.id == id).map(|h| h.stage);
+            // 플레이어가 앞세운 일은 줄들보다 앞이라 재고를 기다리지 않는다.
+            let guarded = judgement.guarded && (line != Line::Manual || !put_first(view, id));
+            let short = guarded && pool.is_some_and(|p| judgement.short[p]);
+            let running = match stage {
+                None if work.paused => false, // 플레이어가 멈췄다
+                None if short => {
+                    pause.push(id);
+                    false
+                }
+                None | Some(Stage::Resuming(_) | Stage::Freed) => true,
+                Some(Stage::Pausing(_)) => false,
+                Some(Stage::Paused) => {
+                    let go = !guarded || pool.is_none_or(|p| judgement.spares(p, cost));
+                    if go {
+                        resume.push(id);
+                    }
+                    go
+                }
+            };
+            if let (true, Some(pool)) = (running, pool) {
+                let jammed = jammed(work);
+                judgement.left[pool] -= match jammed {
+                    true => cost.min(work.received * JAMMED_FOR),
+                    false => cost,
+                };
+                judgement.busy[pool] = true;
+                judgement.choked[pool] |= jammed;
+                judgement.reserve(line, pool, cost);
+            }
+        }
+        let tick = view.tick;
+        for &id in &pause {
+            let stage = Stage::Pausing(tick);
+            self.held.push(Held { id, stage });
+        }
+        for held in self.held.iter_mut().filter(|h| resume.contains(&h.id)) {
+            held.stage = Stage::Resuming(tick);
+        }
+        for (works, paused) in [(pause, true), (resume, false)] {
+            if !works.is_empty() {
+                out.push(Order::PauseWorks { works, paused });
+            }
+        }
+        any
+    }
+
+    /// 재고를 채우는 줄의 아래에서 돌고 있는 일의 재고가 목표 아래로 내려갔는가. 그러면 때를 기다리지
+    /// 않고 바로 따져 멈춘다.
+    pub(super) fn overdrawn(&self, map: &Map, view: &View) -> bool {
+        let lines = self.list.lines.iter();
+        let mut below = lines
+            .skip_while(|&&l| l != (Line::Stock, true))
+            .map(|l| l.0)
+            .peekable();
+        if below.peek().is_none() {
+            return false;
+        }
+        let below: Vec<Line> = below.collect();
+        let loose = |w: &&Work| {
+            !w.paused
+                && below.contains(&self.line_of(w.id))
+                && (self.auto(w.id).is_some() || !put_first(view, w.id))
+                && !self.held.iter().any(|h| h.id == w.id)
+        };
+        let mut running = view.faction.works.iter().filter(loose).peekable();
+        if running.peek().is_none() {
+            return false;
+        }
+        let books = Books::of(map, view);
+        let low = |p: Pool| books.stock[p] < part(books.storage[p], self.list.stock);
+        running.any(|w| match self.line_of(w.id) {
+            // 여러 무리에서 받을 수 있다. 목표를 넘은 것이 하나라도 있으면 간다([`Judgement::giver`]).
+            line if lays_rails(line) => {
+                let pools = books.around(map, view, self.steps, &w.job);
+                !pools.is_empty() && pools.into_iter().all(low)
+            }
+            _ => books.pool_of(&w.job).is_some_and(low),
+        })
+    }
+
+    fn is_starved(&self, view: &View, id: WorkId) -> bool {
+        self.auto(id).is_some_and(|i| self.own[i].starved(view))
+    }
+
+    pub(super) fn is_withdrawn(&self, id: WorkId) -> bool {
+        self.auto(id)
+            .is_some_and(|i| self.own[i].withdrawn.is_some())
+    }
+
+    /// 철도나 분배 능력에 막혀 하루 내내 하나도 받지 못한 창설을 거둔다. 생산품이 모자랄 뿐이면 어디서 만들어도
+    /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다.
+    /// 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
+    fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
+        self.avoided.retain(|a| view.tick < a.since + STARVED_FOR);
+        let mut works = Vec::new();
+        for own in &mut self.own {
+            let held = self.held.iter().any(|h| h.id == own.id);
+            let idle = own.progress == 0 && own.withdrawn.is_none() && !held;
+            let Task::Raise { at, .. } = own.task else {
+                continue;
+            };
+            let blocked = || view_work(view, own.id).is_some_and(jammed);
+            if idle && own.starved(view) && self.list.on(own.line) && blocked() {
+                own.withdrawn = Some(view.tick);
+                works.push(own.id);
+                let (line, hub, since) = (own.line, at, view.tick);
+                let known = self.avoided.iter_mut();
+                match known.into_iter().find(|a| (a.line, a.hub) == (line, hub)) {
+                    Some(known) => known.since = since,
+                    None => self.avoided.push(Avoided { line, hub, since }),
+                }
+            }
+        }
+        if !works.is_empty() {
+            out.push(Order::CancelWorks { works });
+        }
+    }
+
+    pub(super) fn gave_up(&self, what: GivenUp) -> bool {
+        self.given_up.contains(&what)
+    }
+
+    /// 전선 채우기: 실행 중인 전선들이 맡은 칸 가운데 어느 사단의 자리도 아닌 칸이 있으면, 그만큼 지키는
+    /// 사단을 만든다. 여러 전선이 함께 맡은 칸은 한 번만 센다.
+    ///
+    /// 빈 칸과 그것을 채울 사단은 걸어서 닿는 땅([`Lands`])마다, 그 칸을 맡은 군단([`Front::holds`])끼리 맞춘다. 전선 하나가
+    /// 바다나 적지로 갈라진 여러 땅에 걸칠 수 있는데, 닿지 못하는 사단은 아무리 만들어도 빈 칸에 서지 못한다. 그 땅에 허브가
+    /// 없으면 만들지 않는다.
+    fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut fronts = fronts(j.desk);
+        if fronts.is_empty() {
+            standing.progress = Progress::NoFront;
+            return;
+        }
+        let lands = Lands::of(j.map, j.desk);
+        let mut open = unmanned(&fronts);
+        let full = open.is_empty();
+        for front in &fronts {
+            for &(at, corps) in &front.idle {
+                fill(&mut open, front, &lands, corps, &lands.around(at));
+            }
+        }
+        standing.goal += count(open.len());
+        for front in &fronts {
+            for &(hub, corps) in &j.raising {
+                if let Some(corps) = corps.filter(|&c| front.corps.iter().any(|f| f.id == c)) {
+                    let filled = fill(&mut open, front, &lands, corps, &lands.around(hub));
+                    standing.done += i64::from(filled);
+                }
+            }
+        }
+        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 함께 맡은 칸이면 어느 군단에 넣어도 새 사단은 빈
+        // 칸에 선다(operations.md §4). 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다.
+        fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
+        let mut outcome = Outcome::default();
+        for front in fronts {
+            let empty = front.cells.iter().filter(|p| open.contains(p));
+            let mut apart: Vec<Land> = empty.filter_map(|&p| lands.of_cell(p)).collect();
+            apart.sort_unstable();
+            apart.dedup();
+            for land in apart {
+                self.fill_land(j, &front, (land, &lands), &mut open, &mut outcome);
+            }
+        }
+        outcome.tell(j, standing);
+        // 더 만들 것이 없어도, 자리를 잃은 사단이 돌아오거나 다른 줄이 만드는 사단이 나와 설 때까지는 빈 칸이다.
+        if !full && standing.progress == Progress::Met {
+            standing.progress = Progress::Working;
+        }
+    }
+
+    /// 전선의 빈 칸 가운데 이 땅에 있는 것만큼 사단을 만든다. 저마다 그 칸을 맡은 군단에 넣는다: 다른 군단에 넣으면 그
+    /// 군단이 여러 땅에 걸치게 되어, 야전군이 구간을 다시 나눌 때 뒤집히고 서 있던 사단이 자리를 잃는다.
+    fn fill_land(
+        &self,
+        j: &mut Judgement<'_>,
+        front: &Front,
+        (land, lands): (Land, &Lands<'_>),
+        open: &mut BTreeSet<ProvinceId>,
+        outcome: &mut Outcome,
+    ) {
+        let here = |p: &ProvinceId| lands.of_cell(*p) == Some(land);
+        let mut tried: Vec<ArmyId> = Vec::new();
+        loop {
+            // 이 땅에서 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
+            let lacks = |c: &&Corps| {
+                let empty = |p: &ProvinceId| here(p) && front.holds(c.id, *p);
+                !tried.contains(&c.id) && open.iter().any(empty)
+            };
+            let spare = |c: &&Corps| {
+                let stands = c.troops.iter().copied();
+                let raising = j.raising.iter().filter(|r| r.1 == Some(c.id));
+                let troops = stands.chain(raising.map(|r| r.0));
+                let troops = troops.filter(|&p| lands.around(p).contains(&land)).count();
+                let cells = c.cells.iter().filter(|p| here(p)).count();
+                (count(troops) - count(cells), c.id)
+            };
+            let Some(c) = front.corps.iter().filter(lacks).min_by_key(spare) else {
+                break;
+            };
+            if self.gave_up(GivenUp::Corps(Line::Front, c.id)) {
+                outcome.given_up = true;
+                tried.push(c.id);
+                continue;
+            }
+            let held = front.cells.iter().filter(|&&p| front.holds(c.id, p));
+            let from: Vec<_> = held.filter(|p| here(p)).copied().collect();
+            let unit = j.map.garrison();
+            if !outcome.add(j.raise(Line::Front, unit, c.id, &from)) {
+                break;
+            }
+            if outcome.last_started {
+                fill(open, front, lands, c.id, &[land]);
+            } else {
+                tried.push(c.id); // 지금은 이 군단에 만들 수 없다
+            }
+        }
+    }
+
+    /// 생산 시설 짓기: 다 지으면 집결이 가장 많이 느는 곳부터. 같으면 싼 곳, 그다음은 전선에서 먼 곳이다.
+    fn factories(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut outcome = Outcome::default();
+        let economy = &j.map.economy;
+        let depth = depth(j.map, j.desk);
+        let mut places = Vec::new();
+        for (index, province) in j.view.provinces.iter().enumerate() {
+            let at = ProvinceId::from_index(index);
+            let Some(own) = province.own else { continue };
+            let level = province.factory;
+            let cost = economy.factory_cost.get(usize::from(level));
+            // 교전 중이거나 전선에 붙은 칸은 뺀다.
+            if province.in_battle || depth[index] == Some(0) || !j.map.passable(at) {
+                continue;
+            }
+            let (Some(&cost), Some(pool)) = (cost, j.books.pool(at)) else {
+                continue;
+            };
+            let more = Map::at_level(&economy.factory_output, level + 1)
+                - Map::at_level(&economy.factory_output, level);
+            let gain = more * i64::from(own.gathering) / 1000;
+            let stuck = own.zone.is_some_and(|hub| j.jammed.contains(&hub));
+            if gain <= 0 || stuck || j.sites.contains(&(at, None)) {
+                continue;
+            }
+            if self.gave_up(GivenUp::Factory(at)) {
+                outcome.given_up = true;
+                continue;
+            }
+            let far = depth[index].unwrap_or(usize::MAX);
+            let cost = cost - own.factory_work;
+            let task = Task::Factory {
+                at,
+                level: level + 1,
+            };
+            places.push(((Reverse(gain), cost, Reverse(far), at), pool, task));
+        }
+        places.sort_unstable_by_key(|&(key, _, _)| key);
+        // 무리마다 앞에서부터. 하나를 대지 못하면 그 무리는 거기까지다.
+        let mut done = vec![false; j.books.pools()];
+        for ((_, cost, _, _), pool, task) in places {
+            if done[pool] {
+                continue;
+            }
+            let ticks = cost / economy.factory_pace;
+            if !outcome.add(j.start(Line::Factories, &[task], cost, ticks)) {
+                break;
+            }
+            done[pool] = j.dry[pool];
+        }
+        outcome.tell(j, standing);
+    }
+
+    /// 사단 창설: 사단이 가장 적은 군단에 넣는다. 군단마다의 수를 정했으면 거기까지다.
+    fn raise(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut corps: Vec<(usize, ArmyId)> = Vec::new();
+        for army in j.desk.armies.iter().filter(|a| !a.field) {
+            let troops = members(j.desk, army.id) + j.coming(army.id);
+            corps.push((troops, army.id));
+        }
+        if corps.is_empty() {
+            standing.progress = Progress::NoCorps;
+            return;
+        }
+        let limit = self.list.per_corps;
+        let limit = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+        if limit < usize::MAX {
+            for &(_, id) in &corps {
+                let short = limit.saturating_sub(members(j.desk, id));
+                standing.goal += count(short);
+                standing.done += count(short.min(j.coming(id)));
+            }
+        }
+        let mut outcome = Outcome::default();
+        corps.retain(|&(_, id)| {
+            let gave_up = self.gave_up(GivenUp::Corps(Line::Raise, id));
+            outcome.given_up |= gave_up && members(j.desk, id) < limit;
+            !gave_up
+        });
+        while let Some(&(n, id)) = corps.iter().min() {
+            if n >= limit {
+                break;
+            }
+            let from = stands(j.desk, id);
+            if !outcome.add(j.raise(Line::Raise, self.list.raise, id, &from)) {
+                break;
+            }
+            let index = corps.iter().position(|c| c.1 == id).unwrap_or(0);
+            if outcome.last_started {
+                corps[index].0 += 1;
+            } else {
+                corps.remove(index); // 이 군단에는 지금 만들 수 없다. 다음으로 적은 군단을 본다
+            }
+        }
+        outcome.tell(j, standing);
+    }
+}
+
+impl Judgement<'_> {
+    /// 시킨 일의 자리를 적는다.
+    fn note(&mut self, task: Task) {
+        match task {
+            Task::Factory { at, .. } => {
+                self.sites.insert((at, None));
+            }
+            Task::Rail { a, b, .. } => {
+                self.sites.insert((a, Some(b)));
+            }
+            Task::Raise { at, corps, .. } => self.raising.push((at, Some(corps))),
+        }
+    }
+
+    /// 이 줄의 일에 값을 대는 무리.
+    ///
+    /// 다른 줄은 허브의 둘레에만 시키므로 가장 가까운 허브의 무리다. 철도를 놓는 두 줄은 빈 허브로도 길을
+    /// 내므로 닿는 무리를 모두 본다: 값을 다 댈 수 있는 것, 없으면 생산품이 모이고 있는 것이다.
+    pub(super) fn giver(&self, line: Line, job: &Job, cost: i64) -> Option<Pool> {
+        if !lays_rails(line) {
+            return self.books.pool_of(job);
+        }
+        let pools = self.reaching(job);
+        // 재고를 채우는 줄의 아래에서는 `left`가 목표를 넘은 재고다. 그래서 목표를 넘은 무리가 하나라도 닿으면
+        // 그것으로 잇는다. 채우고 있는 무리까지 모두 차기를 기다리면, 더 아래의 줄이 그 무리의 것을 빼 쓰는
+        // 동안 끝내 잇지 못한다.
+        pools.into_iter().max_by_key(|&p| {
+            let enough = self.left[p] >= cost && !self.dry[p];
+            let growing = self.books.income[p] > 0;
+            (enough, growing, self.left[p], Reverse(p))
+        })
+    }
+
+    /// 이 일에 생산품이 닿는 무리 모두.
+    pub(super) fn reaching(&self, job: &Job) -> Vec<Pool> {
+        self.books.around(self.map, self.view, self.steps, job)
+    }
+
+    pub(super) fn reserve(&mut self, line: Line, pool: Pool, cost: i64) {
+        if lays_rails(line) && self.books.income[pool] == 0 {
+            self.reserved[pool] += cost;
+        }
+    }
+
+    pub(super) fn cost(&self, task: Task) -> i64 {
+        remaining(self.map, self.view, &job(task))
+    }
+
+    /// 재고 채우기: 남은 것에서 목표만큼을 떼어 두고, 무리마다 목표에 찼는지 본다.
+    fn guard(&mut self, permille: i64, standing: &mut Standing) {
+        self.guarded = true;
+        let mut filled = true;
+        for pool in 0..self.books.pools() {
+            let goal = part(self.books.storage[pool], permille);
+            self.short[pool] = self.books.stock[pool] < goal;
+            self.above[pool] = self.books.storage[pool] - goal;
+            self.left[pool] -= goal;
+            // 생산품이 모이지 않는 무리는 차지 않는다. 그것을 기다리지 않는다.
+            if self.books.income[pool] > 0 {
+                filled &= !self.short[pool];
+                standing.done += self.books.stock[pool].min(goal);
+                standing.goal += goal;
+            }
+        }
+        standing.progress = match filled {
+            true => Progress::Met,
+            false => Progress::Working,
+        };
+    }
+
+    /// 한 무리의 재고로 이 일들을 시킨다. `ticks`는 가장 빨리 끝낼 때 걸리는 틱이다.
+    fn start(&mut self, line: Line, tasks: &[Task], cost: i64, ticks: i64) -> Option<Try> {
+        let pool = tasks.first().and_then(|&t| self.books.pool_of(&job(t)));
+        let Some(pool) = pool else {
+            return Some(Try::Short(false));
+        };
+        if self.room.min(self.line_room) < tasks.len() {
+            return None;
+        }
+        if !self.affords(pool, cost, ticks) {
+            let turn = self.in_turn(pool);
+            self.save_up(pool);
+            return Some(Try::Short(turn));
+        }
+        for &task in tasks {
+            self.begin(line, task, pool);
+        }
+        Some(Try::Started)
+    }
+
+    /// 시킬 것으로 적고, 값을 대는 무리에서 뗀다.
+    pub(super) fn begin(&mut self, line: Line, task: Task, pool: Pool) {
+        self.left[pool] -= self.cost(task);
+        self.busy[pool] = true;
+        self.room -= 1;
+        self.line_room -= 1;
+        self.note(task);
+        self.tasks.push((line, task));
+    }
+
+    /// 이 무리에서 지금 줄의 차례가 왔는가. 위의 줄이 다 쓰거나, 재고가 아직 목표에 차지 않았으면 아니다.
+    pub(super) fn in_turn(&self, pool: Pool) -> bool {
+        !self.dry[pool] && !(self.guarded && self.short[pool])
+    }
+
+    /// 재고를 채우는 줄의 아래에서, 목표를 넘은 재고로 이 값의 일을 하는가.
+    ///
+    /// 값을 다 대면 한다. 작은 무리에서는 가득 차도 목표를 넘은 것이 값에 못 미칠 수 있다. 그래서 줄마다
+    /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가, 다시 그만큼
+    /// 차면 잇는다([`Production::overdrawn`]).
+    fn spares(&self, pool: Pool, cost: i64) -> bool {
+        let left = self.left[pool];
+        let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
+        !self.short[pool] && (left >= cost || first)
+    }
+
+    /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
+    /// 모아도 닿지 않고, 막힌 철도는 아래의 줄이 푼다.
+    pub(super) fn save_up(&mut self, pool: Pool) {
+        self.dry[pool] |= !self.choked[pool];
+    }
+
+    /// 남은 재고와, 일을 하는 동안 들어올 것이 값을 다 대는가. 그래야 벌인 일들이 서로 굶지 않는다.
+    ///
+    /// 들어오는 것이 적은 무리에서는 그 줄에 벌인 일이 하나도 없으면 하나를 먼저 시킨다: 들어오는
+    /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래는 [`Self::spares`]가 정한다.
+    pub(super) fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
+        if self.dry[pool] {
+            return false;
+        }
+        if self.guarded {
+            return self.spares(pool, cost);
+        }
+        let income = self.books.income[pool];
+        let funds = wide(self.left[pool]) + wide(income) * wide(ticks);
+        funds >= wide(cost) || (funds > 0 && income > 0 && !self.busy[pool])
+    }
+
+    /// 군단에 넣을 사단을 `from`에서 가까운 허브에서 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
+    /// 쓰고 있거나 재고가 모자라면 그다음 허브를 본다.
+    fn raise(
+        &mut self,
+        line: Line,
+        unit_type: UnitTypeId,
+        corps: ArmyId,
+        from: &[ProvinceId],
+    ) -> Option<Raised> {
+        let hubs = hubs_near(self.map, self.desk.faction, self.view, from);
+        if hubs.is_empty() {
+            return Some(Raised::NoHub);
+        }
+        let unit = self.map.unit_type(unit_type);
+        let (cost, pace) = (unit.raise_cost, unit.raise_pace);
+        let ticks = cost / pace;
+        let mut short = None;
+        for at in hubs {
+            let level = self.view.provinces[at.index()].hub;
+            let throughput = Map::at_level(&self.map.economy.hub_throughput, level);
+            let most = usize::try_from(throughput / pace).unwrap_or(0).max(1);
+            let here = self.raising.iter().filter(|&&(p, _)| p == at).count();
+            let open = here < most
+                && !self.jammed.contains(&at)
+                && !self.avoided.contains(&(line, at))
+                && self.stocked(at);
+            let Some(pool) = self.books.pool(at).filter(|_| open) else {
+                continue;
+            };
+            if !self.affords(pool, cost, ticks) {
+                // 어느 허브의 재고로든 모이면 만든다. 그동안 아래의 줄은 기다린다.
+                let turn = self.in_turn(pool);
+                short = Some(short.unwrap_or(false) || turn);
+                self.save_up(pool);
+                continue;
+            }
+            let task = Task::Raise {
+                at,
+                unit_type,
+                corps,
+            };
+            return self.start(line, &[task], cost, ticks).map(Raised::Tried);
+        }
+        Some(match short {
+            Some(turn) => Raised::Tried(Try::Short(turn)),
+            None => Raised::Busy,
+        })
+    }
+
+    /// 이 허브의 재고가 제 무리의 평균(저장량에 견준 비율)의 절반은 되는가. 서버는 이어진 허브의 비율을 고르게
+    /// 맞추므로, 그보다 비었으면 철도로도 잘 오지 않는 곳이다.
+    fn stocked(&self, hub: ProvinceId) -> bool {
+        let province = &self.view.provinces[hub.index()];
+        let storage = Map::at_level(&self.map.economy.hub_storage, province.hub);
+        let (Some(own), Some(pool)) = (province.own, self.books.pool(hub)) else {
+            return false;
+        };
+        2 * wide(own.stock) * wide(self.books.storage[pool])
+            >= wide(self.books.stock[pool]) * wide(storage)
+    }
+
+    /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.
+    fn coming(&self, corps: ArmyId) -> usize {
+        let into = |&&(_, army): &&(ProvinceId, Option<ArmyId>)| army == Some(corps);
+        self.raising.iter().filter(into).count()
+    }
+}
+
+/// 사단 하나를 만들어 보려 한 결과.
+#[derive(Clone, Copy)]
+pub(super) enum Raised {
+    Tried(Try),
+    /// 이어진 허브가 없다.
+    NoHub,
+    /// 허브마다 한꺼번에 만들 수 있는 만큼 만들고 있거나, 생산품이 거기까지 닿지 못하고 있다.
+    Busy,
+}
+
+/// 줄 하나를 따진 결과를 모은다.
+#[derive(Default)]
+pub(super) struct Outcome {
+    started: bool,
+    /// 재고가 모자랐는가. 차례가 온 무리가 하나라도 있으면 참이 든다.
+    short: Option<bool>,
+    no_hub: bool,
+    /// 허브마다 만들 수 있는 만큼 만들고 있는가.
+    busy: bool,
+    /// 더 시킬 수 없었는가.
+    full: bool,
+    given_up: bool,
+    barren: bool,
+    last_started: bool,
+}
+
+impl Outcome {
+    /// 플레이어가 취소해 건너뛰는 것이 있으면 적는다.
+    pub(super) fn give_up(&mut self, given_up: bool) {
+        self.given_up |= given_up;
+    }
+
+    /// 처음 상태. `given_up`이면 플레이어가 취소해 건너뛰는 것이 있다.
+    pub(super) fn refused(given_up: bool) -> Self {
+        Self {
+            given_up,
+            ..Self::default()
+        }
+    }
+
+    /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.
+    pub(super) fn add(&mut self, tried: Option<impl Into<Raised>>) -> bool {
+        self.last_started = false;
+        let Some(tried) = tried.map(Into::into) else {
+            self.full = true;
+            return false;
+        };
+        match tried {
+            Raised::Tried(Try::Started) => {
+                self.started = true;
+                self.last_started = true;
+            }
+            Raised::Tried(Try::Short(turn)) => {
+                self.short = Some(self.short.unwrap_or(false) || turn);
+            }
+            Raised::Tried(Try::Barren) => self.barren = true,
+            Raised::NoHub => self.no_hub = true,
+            Raised::Busy => self.busy = true,
+        }
+        true
+    }
+
+    pub(super) fn tell(self, j: &Judgement<'_>, standing: &mut Standing) {
+        standing.progress = if self.started || self.busy {
+            Progress::Working
+        } else if self.full {
+            // 한 번에 시키는 수를 위의 줄이 다 썼으면 다음에 따질 때 차례가 온다.
+            match j.tasks.len() == MOST_AT_ONCE {
+                true => Progress::Waiting,
+                false => Progress::Crowded,
+            }
+        } else if let Some(turn) = self.short {
+            match turn {
+                true => Progress::Saving,
+                false => Progress::Waiting,
+            }
+        } else if self.no_hub {
+            Progress::NoHub
+        } else if self.barren {
+            Progress::Barren
+        } else if self.given_up {
+            Progress::GivenUp
+        } else {
+            Progress::Met
+        };
+    }
+}
+
+impl From<Try> for Raised {
+    fn from(tried: Try) -> Self {
+        Self::Tried(tried)
+    }
+}
+
+/// 실행 중인 전선 하나.
+struct Front {
+    /// 지킬 칸. 번호 순이다.
+    cells: Vec<ProvinceId>,
+    corps: Vec<Corps>,
+    /// 지킬 칸 가운데 이 전선의 사단이 자리로 맡은 것.
+    posts: BTreeSet<ProvinceId>,
+    /// 지킬 칸에 자리가 없는 사단이 선 칸과 그 군단: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
+    /// 돌아와, 거기서 걸어갈 수 있는 빈 칸을 채울 것으로 본다.
+    idle: Vec<(ProvinceId, ArmyId)>,
+}
+
+struct Corps {
+    id: ArmyId,
+    /// 사단마다 선 칸.
+    troops: Vec<ProvinceId>,
+    /// 야전군이 나눠 준 칸. 혼자 맡은 군단이면 전선의 칸 모두다.
+    cells: Vec<ProvinceId>,
+}
+
+impl Front {
+    fn divisions(&self) -> usize {
+        self.corps.iter().map(|c| c.troops.len()).sum()
+    }
+
+    /// 이 전선의 칸 가운데 이 군단의 사단이 맡는 것인가. 야전군의 전선이면 제 구간의 칸과, 아직 아무에게도 나누지 않은
+    /// 칸이다.
+    fn holds(&self, corps: ArmyId, p: ProvinceId) -> bool {
+        let mut holders = self
+            .corps
+            .iter()
+            .filter(|c| c.cells.contains(&p))
+            .peekable();
+        let free = holders.peek().is_none();
+        self.cells.binary_search(&p).is_ok() && (free || holders.any(|c| c.id == corps))
+    }
+}
+
+/// 생산품이 있는데도 철도나 허브의 분배 능력에 막혀 다 받지 못했는가.
+fn jammed(work: &Work) -> bool {
+    !work.paused && matches!(work.shortage, Some(Shortage::Rail | Shortage::Throughput))
+}
+
+/// 일에 생산품을 주는 가장 가까운 허브.
+fn zone(view: &View, job: &Job) -> Option<ProvinceId> {
+    let (a, b) = job.sites();
+    let hub = |p: ProvinceId| view.provinces[p.index()].own?.zone;
+    hub(a).or_else(|| hub(b?))
+}
+
+pub(super) fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// 군단에 든 사단의 수. 후퇴 중이거나 직접 명령을 받은 사단도 그 군단의 것이다.
+fn members(desk: &Desk, corps: ArmyId) -> usize {
+    let of = |d: &&crate::Division| d.corps == Some(corps);
+    desk.divisions.iter().filter(of).count()
+}
+
+/// 실행 중인 전선과 그것을 맡은 군단들. 야전군의 전선이면 따로 명령을 받지 않은 소속 군단이 맡는다.
+fn fronts(desk: &Desk) -> Vec<Front> {
+    let mut fronts = Vec::new();
+    for (index, army) in desk.armies.iter().enumerate() {
+        if army.dissolved || !army.running {
+            continue;
+        }
+        let Some(cells) = front_cells(army.queue.first()) else {
+            continue;
+        };
+        let followers = desk.armies.iter().filter(|a| !a.field);
+        let followers = followers.filter(|a| army::effective(&desk.armies, a.id) == Some(index));
+        let corps: Vec<Corps> = followers
+            .map(|c| Corps {
+                id: c.id,
+                troops: {
+                    let of = desk.divisions.iter().filter(|d| d.corps == Some(c.id));
+                    of.map(|d| d.location).collect()
+                },
+                cells: match army.field {
+                    false => cells.clone(),
+                    true => {
+                        let shares = army.sectors.iter().filter(|s| s.1 == c.id);
+                        shares.map(|s| s.0).collect()
+                    }
+                },
+            })
+            .collect();
+        if corps.is_empty() {
+            continue;
+        }
+        let (mut posts, mut idle) = (BTreeSet::new(), Vec::new());
+        for d in &desk.divisions {
+            let Some(of) = d.corps.filter(|&id| corps.iter().any(|c| c.id == id)) else {
+                continue;
+            };
+            match d.post.filter(|p| cells.binary_search(p).is_ok()) {
+                Some(post) => _ = posts.insert(post),
+                None => idle.push((d.location, of)),
+            }
+        }
+        fronts.push(Front {
+            idle,
+            posts,
+            cells,
+            corps,
+        });
+    }
+    fronts
+}
+
+/// 전선들이 맡은 칸 가운데 어느 전선의 사단도 지키지 않는 칸.
+fn unmanned(fronts: &[Front]) -> BTreeSet<ProvinceId> {
+    let all = fronts.iter().flat_map(|f| f.cells.iter().copied());
+    let kept = |p: &ProvinceId| fronts.iter().any(|f| f.posts.contains(p));
+    all.filter(|p| !kept(p)).collect()
+}
+
+/// 이 땅들(`reach`)로 걸어갈 수 있는 이 군단의 사단 하나가 설, 전선의 빈 칸을 하나 뺀다. 그런 칸이 없으면 거짓이다.
+fn fill(
+    open: &mut BTreeSet<ProvinceId>,
+    front: &Front,
+    lands: &Lands<'_>,
+    corps: ArmyId,
+    reach: &[Land],
+) -> bool {
+    let fits = |p: &&ProvinceId| {
+        let land = lands.of_cell(**p);
+        open.contains(p) && land.is_some_and(|l| reach.contains(&l)) && front.holds(corps, **p)
+    };
+    let cell = front.cells.iter().find(fits).copied();
+    cell.is_some_and(|p| open.remove(&p))
+}
+
+/// 우리 칸만 밟고 서로 걸어갈 수 있는 땅 하나의 번호.
+type Land = usize;
+
+/// 우리 칸을 걸어서 이어지는 것끼리 나눈 것. 전선의 사단은 자리까지 우리 칸으로만 걸으므로([`crate::placement`]),
+/// 다른 땅의 빈 칸에는 서지 못한다.
+struct Lands<'a> {
+    map: &'a Map,
+    /// 칸마다의 땅. 우리 칸이 아니면 `None`이다.
+    of: Vec<Option<Land>>,
+}
+
+impl<'a> Lands<'a> {
+    fn of(map: &'a Map, desk: &Desk) -> Self {
+        let mut of = vec![None; desk.control.len()];
+        let mut lands = 0;
+        for start in (0..of.len()).map(ProvinceId::from_index) {
+            if !desk.ours(start) || of[start.index()].is_some() {
+                continue;
+            }
+            of[start.index()] = Some(lands);
+            let mut queue = vec![start];
+            while let Some(here) = queue.pop() {
+                for road in map.roads(here) {
+                    let to = road.to;
+                    if road.passable() && desk.ours(to) && of[to.index()].is_none() {
+                        of[to.index()] = Some(lands);
+                        queue.push(to);
+                    }
+                }
+            }
+            lands += 1;
+        }
+        Self { map, of }
+    }
+
+    fn of_cell(&self, p: ProvinceId) -> Option<Land> {
+        self.of[p.index()]
+    }
+
+    /// 여기 선 사단이 걸어갈 수 있는 땅. 적의 칸에서 싸우는 중이면 그 이웃의 땅 모두다.
+    fn around(&self, p: ProvinceId) -> Vec<Land> {
+        match self.of_cell(p) {
+            Some(land) => vec![land],
+            None => {
+                let beside = self.map.roads(p).iter().filter(|r| r.passable());
+                beside.filter_map(|r| self.of_cell(r.to)).collect()
+            }
+        }
+    }
+}
+
+/// 군단이 있는 곳: 맡은 전선의 칸, 없으면 사단이 선 칸. 빈 군단이면 비어 있다.
+fn stands(desk: &Desk, corps: ArmyId) -> Vec<ProvinceId> {
+    let army = army::effective(&desk.armies, corps).map(|i| &desk.armies[i]);
+    if let Some(army) = army
+        && let Some(cells) = front_cells(army.queue.first())
+    {
+        let mine = army.sectors.iter().filter(|s| s.1 == corps);
+        let mine: Vec<_> = mine.map(|s| s.0).collect();
+        return if mine.is_empty() { cells } else { mine };
+    }
+    let members = desk.divisions.iter().filter(|d| d.corps == Some(corps));
+    members.map(|d| d.location).collect()
+}
+
+/// `from`에서 우리 땅으로 이어진 허브를 가까운 순으로. 거리가 같으면 번호 순이다. `from`이 비어 있으면
+/// 어디서 만들어도 되므로 큰 허브부터다. 교전 중인 허브는 뺀다.
+fn hubs_near(map: &Map, faction: FactionId, view: &View, from: &[ProvinceId]) -> Vec<ProvinceId> {
+    let province = |p: ProvinceId| &view.provinces[p.index()];
+    let ours = |p: ProvinceId| province(p).controller == Some(faction);
+    let hub = |p: ProvinceId| ours(p) && province(p).hub > 0 && !province(p).in_battle;
+    if from.is_empty() {
+        let all = (0..view.provinces.len()).map(ProvinceId::from_index);
+        let mut hubs: Vec<_> = all.filter(|&p| hub(p)).collect();
+        hubs.sort_by_key(|&p| Reverse(province(p).hub));
+        return hubs;
+    }
+    let mut seen = vec![false; view.provinces.len()];
+    let mut ring: Vec<ProvinceId> = Vec::new();
+    // 적 칸에서 싸우는 사단이면 그 칸의 이웃부터다.
+    for &p in from {
+        if !seen[p.index()] {
+            seen[p.index()] = true;
+            ring.push(p);
+        }
+    }
+    let mut found = Vec::new();
+    // 한 걸음씩 넓힌다. 고리마다 번호 순으로 세워 같은 거리의 차례를 정한다.
+    while !ring.is_empty() {
+        ring.sort_unstable();
+        found.extend(ring.iter().copied().filter(|&p| hub(p)));
+        let mut wider = Vec::new();
+        for road in ring.iter().flat_map(|&p| map.roads(p)) {
+            let to = road.to;
+            if road.passable() && ours(to) && !seen[to.index()] {
+                seen[to.index()] = true;
+                wider.push(to);
+            }
+        }
+        ring = wider;
+    }
+    found
+}
+
+/// 우리 칸마다 전선까지의 걸음 수. 남의 땅이나 주인 없는 땅과 맞댄 칸이 0이다. 맞댄 칸이 없는 땅이면
+/// `None`이다.
+fn depth(map: &Map, desk: &Desk) -> Vec<Option<usize>> {
+    let mut depth = vec![None; desk.control.len()];
+    let mut queue = Vec::new();
+    let border = |road: &crate::Road| road.passable() && !desk.ours(road.to);
+    for p in (0..desk.control.len()).map(ProvinceId::from_index) {
+        if desk.ours(p) && map.roads(p).iter().any(border) {
+            depth[p.index()] = Some(0);
+            queue.push((p, 0));
+        }
+    }
+    let mut next = 0;
+    while let Some(&(p, steps)) = queue.get(next) {
+        next += 1;
+        for road in map.roads(p) {
+            if road.passable() && desk.ours(road.to) && depth[road.to.index()].is_none() {
+                depth[road.to.index()] = Some(steps + 1);
+                queue.push((road.to, steps + 1));
+            }
+        }
+    }
+    depth
+}
+
+/// 곱하기 전의 양. 로더는 허브 하나의 저장량을 100만(안에서는 10억)까지, 사단 하나가 걸리는 틱을 1억까지 받는다. 무리의
+/// 재고와 저장량을 곱하거나 들어오는 것에 틱을 곱하면 i64를 넘는다.
+pub(super) fn wide(amount: i64) -> i128 {
+    i128::from(amount)
+}
+
+/// 양의 `permille`‰.
+pub(super) fn part(amount: i64, permille: i64) -> i64 {
+    let part = wide(amount) * wide(permille) / 1000;
+    i64::try_from(part).unwrap_or(i64::MAX)
+}
+
+/// 철도를 놓는 줄인가.
+fn lays_rails(line: Line) -> bool {
+    matches!(line, Line::Connect | Line::Rails)
+}
+
+pub(super) fn job(task: Task) -> Job {
+    match task {
+        Task::Factory { at, level } => Job::Factory { at, level },
+        Task::Rail { a, b, level } => Job::Rail { a, b, level },
+        Task::Raise {
+            at,
+            unit_type,
+            corps,
+        } => Job::Raise {
+            at,
+            unit_type,
+            army: Some(corps),
+            progress: 0,
+        },
+    }
+}
+
+/// 시킬 일을 서버의 명령으로.
+fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
+    tasks.iter().map(|&(_, task)| match task {
+        Task::Factory { at, level } => Order::Build {
+            facility: Build::Factory,
+            provinces: vec![at],
+            level,
+        },
+        Task::Rail { a, b, level } => Order::BuildRail {
+            route: vec![a, b],
+            level,
+        },
+        Task::Raise {
+            at,
+            unit_type,
+            corps,
+        } => Order::Raise {
+            at,
+            unit_type,
+            army: Some(corps),
+            count: 1,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part;
+
+    /// 로더가 받는 칸(1677만)마다 가장 큰 허브가 있는 무리의 저장량으로도 넘치지 않는다.
+    #[test]
+    fn a_part_of_the_largest_storage_does_not_overflow() {
+        let storage = (1 << 24) * 1_000_000 * sim::PRODUCT;
+        assert_eq!(part(storage, 900), storage / 10 * 9);
+        assert_eq!(part(1999, 500), 999);
+    }
+}

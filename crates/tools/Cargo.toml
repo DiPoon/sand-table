@@ -21,6 +21,7 @@ data = { workspace = true }
 view = { workspace = true }
 persist = { workspace = true }
 proto = { workspace = true }
+staff = { workspace = true }
 prost = { workspace = true }
 tokio = { workspace = true, features = ["io-std", "io-util"] }
 tokio-tungstenite = { workspace = true }

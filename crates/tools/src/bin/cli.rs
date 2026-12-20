@@ -18,7 +18,9 @@ use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use proto::convert::{delta_from_message, view_from_message};
 use proto::pb;
-use sim::{FactionId, PRODUCT, ProvinceId};
+use proto::staff::{commands_message, map_from_message, refusal_message};
+use sim::{DivisionId, FactionId, PRODUCT, ProvinceId};
+use staff::{Order, Staff};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_tungstenite::tungstenite::Message;
 use view::{DivisionView, RemoveReason, View};
@@ -141,6 +143,28 @@ impl Client {
         for d in &view.divisions {
             println!("  {}", self.division_line(d));
         }
+    }
+
+    /// 사단을 프로빈스로 보내는 명령. 서버는 길을 찾지 않으므로 참모에게 한 번 물어 길을 얻는다.
+    fn walk(&self, division: u32, province: &str) -> Result<Vec<pb::Command>, String> {
+        let (Some(faction), Some(view)) = (self.faction, &self.view) else {
+            return Err("no match yet".into());
+        };
+        let map = map_from_message(&self.static_data).map_err(|e| e.to_string())?;
+        let mut places = self.static_data.provinces.iter();
+        let destination = places
+            .position(|p| p.key == province)
+            .ok_or_else(|| format!("unknown province {province:?}"))?;
+        let mut staff = Staff::new(map, faction);
+        staff.observe(view);
+        let order = Order::Move {
+            division: DivisionId(division),
+            destination: ProvinceId::from_index(destination),
+        };
+        staff
+            .order(&order)
+            .map_err(|refusal| refusal_message(refusal).as_str_name().to_string())?;
+        Ok(commands_message(&staff.commands()).commands)
     }
 
     fn handle(&mut self, message: pb::ServerMessage) -> anyhow::Result<()> {
@@ -328,36 +352,36 @@ async fn main() -> anyhow::Result<()> {
     while let Some(line) = lines.next_line().await? {
         let words: Vec<&str> = line.split_whitespace().collect();
         let arg = |i: usize| words.get(i).copied().unwrap_or("");
-        let message = match arg(0) {
+        let messages = match arg(0) {
             "" => continue,
-            "start" => Msg::StartMatch(pb::StartMatch {}),
-            "pause" | "resume" => Msg::SetPause(pb::SetPause {
+            "start" => vec![Msg::StartMatch(pb::StartMatch {})],
+            "pause" | "resume" => vec![Msg::SetPause(pb::SetPause {
                 paused: arg(0) == "pause",
-            }),
-            "speed" => Msg::SetSpeed(pb::SetSpeed {
+            })],
+            "speed" => vec![Msg::SetSpeed(pb::SetSpeed {
                 speed: arg(1).parse().unwrap_or(0),
-            }),
+            })],
             "move" => {
-                // 모르는 프로빈스 키면 없는 번호를 보내 서버가 거부하게 한다.
-                let destination = {
-                    let client = client.lock().expect("찍는 도중에 멈춘 적이 없다");
-                    client
-                        .static_data
-                        .provinces
-                        .iter()
-                        .position(|p| p.key == arg(2))
-                        .and_then(|i| u32::try_from(i).ok())
-                        .unwrap_or(u32::MAX)
-                };
-                seq += 1;
-                Msg::Command(pb::Command {
-                    client_seq: seq,
-                    cmd: Some(pb::command::Cmd::MoveDivision(pb::MoveDivision {
-                        division_id: arg(1).parse().unwrap_or(0),
-                        destination,
-                        append: false,
-                    })),
-                })
+                let commands = client
+                    .lock()
+                    .expect("찍는 도중에 멈춘 적이 없다")
+                    .walk(arg(1).parse().unwrap_or(0), arg(2));
+                match commands {
+                    Err(reason) => {
+                        println!("move REJECTED: {reason}");
+                        continue;
+                    }
+                    Ok(commands) => commands
+                        .into_iter()
+                        .map(|command| {
+                            seq += 1;
+                            Msg::Command(pb::Command {
+                                client_seq: seq,
+                                ..command
+                            })
+                        })
+                        .collect(),
+                }
             }
             "state" => {
                 client
@@ -379,8 +403,10 @@ async fn main() -> anyhow::Result<()> {
                 continue;
             }
         };
-        if let Err(e) = sender.send(client_message(message)).await {
-            println!("send failed: {e}");
+        for message in messages {
+            if let Err(e) = sender.send(client_message(message)).await {
+                println!("send failed: {e}");
+            }
         }
     }
     let _ = sender.send(Message::Close(None)).await;

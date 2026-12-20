@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    ArmyId, Build, Claimant, Command, Death, DivisionId, Engine, FactionId, Halt, Membership,
-    Mission, Order, ProvinceId, State, Task, UnitTypeId, World,
+    Build, Claimant, Command, CommanderId, Death, DivisionId, Engine, FactionId, Halt, Membership,
+    Order, ProvinceId, State, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -42,7 +42,7 @@ fn snapshot_plus_deltas_equals_the_view() {
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
         let mut saw_rail_change = false;
         for _ in 0..1500 {
-            let commands = script.commands(&state, 30);
+            let commands = script.commands(engine.world(), &state, 30);
             let result = engine.step(&mut state, &commands);
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
@@ -85,7 +85,7 @@ fn stocks_flows_and_books_are_only_for_the_owner() {
     let mut state = engine.initial_state(42);
     let (mut own_flow, mut own_stock, mut watched) = (false, false, false);
     for _ in 0..300 {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         engine.step(&mut state, &commands);
         for &faction in &ids {
             let view = View::build(engine.world(), &state, faction);
@@ -118,61 +118,13 @@ fn stocks_flows_and_books_are_only_for_the_owner() {
     );
 }
 
-/// 접경에서 전선을 정하고, 그 너머의 적지 섬멸과 한 칸의 점령을 예약한다.
-/// 홀수 군단만 개시해 실행 중과 대기 중을 모두 확인한다.
-fn operations(world: &World, state: &State) -> Vec<Command> {
-    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-    let mut commands = Vec::new();
-    for army in state.armies.iter().filter(|a| !a.dissolved) {
-        let faction = army.faction;
-        let edge = world
-            .provinces
-            .iter()
-            .enumerate()
-            .find_map(|(i, province)| {
-                let p = ProvinceId::from_index(i);
-                if state.controller(p) != Some(faction) {
-                    return None;
-                }
-                province
-                    .edges
-                    .iter()
-                    .map(|e| e.to)
-                    .find(|&q| world.passable(q) && state.controller(q) != Some(faction))
-                    .map(|q| (p, q))
-            });
-        let Some((front, target)) = edge else {
-            continue;
-        };
-        let id = army.id;
-        let start = id.0 % 2 == 1;
-        let mut push = |order| commands.push(Command { faction, order });
-        push(Order::CancelOrders { army: id });
-        for (order_id, task) in (army.last_order_id + 1..).zip([
-            Task::Front(front),
-            Task::destroy(world, &control, faction, target).unwrap(),
-            Task::Occupy(vec![target]),
-        ]) {
-            push(Order::Queue {
-                army: id,
-                order_id,
-                task,
-            });
-        }
-        if start {
-            push(Order::Start { army: id });
-        }
-    }
-    commands
-}
-
-/// 작전을 쓰는 판에서도 스냅샷 + 델타 = 뷰가 군까지 성립한다. 다른 진영의 군은 어떤 뷰에도
-/// 없고, 바뀌지 않은 군은 델타에 실리지 않는다.
+/// 군단을 새로 만들고, 소속과 군단장을 바꾸는 판에서도 스냅샷 + 델타 = 뷰가 군단까지 성립한다. 다른
+/// 진영의 군단은 어떤 뷰에도 없고, 바뀌지 않은 군단은 델타에 실리지 않는다.
 #[test]
-fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
-    for name in ["sample", "generated"] {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let world = data::load(&dir, name).unwrap();
+fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
+    for mut world in [sample(), grid(12, 8, 3, 20)] {
+        world.commanders = sim::testkit::sample_commanders();
+        let name = world.scenario.clone();
         let ids = factions(&world);
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(42);
@@ -182,43 +134,40 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
             .collect();
         let mut last = client.clone();
         let (mut sent, mut quiet) = (0, 0);
-        let (mut saw_running, mut saw_waiting) = (false, false);
-        for tick in 0..600 {
-            let commands = if tick % 150 == 0 {
-                operations(engine.world(), &state)
-            } else {
-                Vec::new()
+        for tick in 0..200 {
+            // 진영마다 다른 때에, 첫 사단으로 새 군단을 만들고 거기에 군단장을 앉힌다.
+            let (f, step) = (tick / 5 % ids.len(), tick % 5);
+            let own = |d: &&sim::Division| d.faction == ids[f];
+            let first = state.divisions.iter().find(own).unwrap();
+            let orders = match (step, first.army) {
+                (0, _) if tick < 60 => vec![Order::Assign {
+                    divisions: vec![first.id],
+                    to: Membership::New,
+                }],
+                (2, Some(army)) => vec![Order::SetCommander {
+                    army,
+                    commander: CommanderId::new(1 + u16::try_from(tick % 2).unwrap()),
+                }],
+                _ => vec![],
             };
+            let commands: Vec<_> = orders
+                .into_iter()
+                .map(|order| Command {
+                    faction: ids[f],
+                    order,
+                })
+                .collect();
             let result = engine.step(&mut state, &commands);
-            if tick % 150 == 0 {
-                assert_eq!(result.rejections, [], "{name}: operations are accepted");
-            }
+            assert_eq!(result.rejections, [], "{name}");
             assert_eq!(state.check(engine.world()), Ok(()), "{name}: tick {tick}");
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
-                let own: Vec<ArmyId> = state
-                    .armies
-                    .iter()
-                    .filter(|a| a.faction == faction)
-                    .map(|a| a.id)
-                    .collect();
-                let seen: Vec<ArmyId> = current.armies.iter().map(|a| a.id).collect();
-                assert_eq!(seen, own, "{name}: only its own armies");
-                for view in &current.armies {
-                    let army = state.army(view.id).unwrap();
-                    assert_eq!(view.field, army.field);
-                    assert_eq!(view.dissolved, army.dissolved);
-                    assert_eq!(view.parent, army.parent);
-                    assert_eq!(view.destination, army.destination);
-                    assert_eq!(view.pins, army.pins);
-                    assert_eq!(view.sectors, army.sectors);
-                    assert_eq!(view.sweep_lost, army.sweep_lost);
-                    assert_eq!(view.queue, army.queue);
-                    assert_eq!(view.running, army.running);
-                    assert_eq!(view.wait, army.wait);
-                    saw_running |= view.running && view.queue.len() > 1;
-                    saw_waiting |= view.wait == Some(sim::Wait::Start);
-                }
+                let own = state.armies.iter();
+                let own = own.filter(|a| a.faction == faction && !a.vacant);
+                let want: Vec<_> = own.map(|a| (a.id, a.name.clone(), a.commander)).collect();
+                let seen = current.armies.iter();
+                let seen: Vec<_> = seen.map(|a| (a.id, a.name.clone(), a.commander)).collect();
+                assert_eq!(seen, want, "{name}: only its own corps");
                 for d in current.divisions.iter().filter(|d| d.faction != faction) {
                     assert!(d.own.is_none());
                 }
@@ -226,98 +175,16 @@ fn armies_follow_snapshot_plus_deltas_and_stay_hidden() {
                 if delta.armies.is_empty() {
                     quiet += 1;
                 } else {
+                    assert_eq!(i, f, "{name}: the others are not told");
                     sent += 1;
                 }
                 client[i].apply(&delta);
-                assert_eq!(
-                    client[i],
-                    current,
-                    "{name}: faction {} at tick {}",
-                    faction.get(),
-                    state.tick
-                );
+                assert_eq!(client[i], current, "{name}: tick {tick}");
                 last[i] = current;
             }
         }
-        assert!(
-            sent > 0 && quiet > sent,
-            "{name}: army records sent {sent}, quiet {quiet}"
-        );
-        assert!(
-            saw_running && saw_waiting,
-            "{name}: expected running and pending plans"
-        );
-        assert!(
-            state
-                .divisions
-                .iter()
-                .any(|d| d.planning > 0 || d.post.is_some()),
-            "{name}: the run used no operations"
-        );
+        assert!(sent > 20 && quiet > sent, "{name}: {sent}, {quiet}");
     }
-}
-
-/// 야전군의 편성, 수동 지정과 실제 배정, 병력 소진과 해체를 소유 진영만 따라간다.
-#[test]
-fn field_sectors_and_orders_survive_losing_every_division() {
-    let mut engine = Engine::new(sample());
-    let mut state = engine.initial_state(1);
-    let corps = state.armies[0].id;
-    let us = state.armies[0].faction;
-    let them = state.armies[1].faction;
-    let mut client = View::build(engine.world(), &state, us);
-    let enemy = View::build(engine.world(), &state, them);
-    let command = |order| Command { faction: us, order };
-    let result = engine.step(&mut state, &[command(Order::CreateField { army: corps })]);
-    assert!(result.rejections.is_empty());
-    let army = state.armies[0].parent.unwrap();
-    let province = ProvinceId(4); // p05
-    let orders = [
-        Order::Queue {
-            army,
-            order_id: 1,
-            task: Task::Front(province),
-        },
-        Order::AssignSector {
-            army,
-            province,
-            corps: Some(corps),
-        },
-        Order::Start { army },
-    ]
-    .map(command);
-    let result = engine.step(&mut state, &orders);
-    assert!(result.rejections.is_empty());
-    while state.tick < state.army(army).unwrap().ready_tick {
-        engine.step(&mut state, &[]);
-    }
-    let update = |client: &mut View, engine: &Engine, state: &State| {
-        let current = View::build(engine.world(), state, us);
-        client.apply(&Delta::between(client, &current, &[]));
-        assert_eq!(*client, current);
-        let other = View::build(engine.world(), state, them);
-        assert!(Delta::between(&enemy, &other, &[]).armies.is_empty());
-        current.armies.into_iter().find(|a| a.id == army).unwrap()
-    };
-    let field = update(&mut client, &engine, &state);
-    assert!(field.field && !field.dissolved && field.running);
-    assert_eq!(field.pins, [(province, corps)]);
-    assert!(field.sectors.contains(&(province, corps)));
-    assert!(matches!(field.queue.as_slice(), [Mission::Front(_)]));
-    assert_eq!(client.armies[0].parent, Some(army));
-
-    state.divisions.retain(|d| d.faction != us);
-    engine.step(&mut state, &[]);
-    let empty = update(&mut client, &engine, &state);
-    assert_eq!(empty.wait, Some(sim::Wait::NoDivisions));
-    assert_eq!(empty.queue, field.queue);
-    assert_eq!(empty.pins, field.pins);
-    assert!(empty.sectors.is_empty());
-    let result = engine.step(&mut state, &[command(Order::DisbandField { army })]);
-    assert!(result.rejections.is_empty());
-    let dissolved = update(&mut client, &engine, &state);
-    assert!(dissolved.dissolved && dissolved.queue.is_empty());
-    assert_eq!(client.armies[0].parent, None);
 }
 
 /// 다른 진영의 사단은 시야 안에서만 보이고, 보여도 경로·진행도·보급은 없다.
@@ -330,7 +197,7 @@ fn fog_of_war() {
     let mut state = engine.initial_state(42);
     let mut hidden = 0;
     for _ in 0..600 {
-        let commands = script.commands(&state, 30);
+        let commands = script.commands(engine.world(), &state, 30);
         engine.step(&mut state, &commands);
         for &faction in &ids {
             let seen = sight::visible(engine.world(), &state, faction);
@@ -370,14 +237,11 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
         retreating: false,
         own: own.then(|| OwnDetails {
             path: Vec::new(),
-            waypoints: Vec::new(),
             progress: 0,
             supply: 0,
             shortage: None,
             received: 0,
             army: None,
-            post: None,
-            planning: 0,
             halt: None,
             entered_from: None,
         }),
@@ -398,16 +262,18 @@ fn only_the_owner_sees_who_waits_and_where_an_attacker_came_from() {
     state.divisions[1].org = 0;
     let orders = [1, 2].map(|id| Command {
         faction: ids[0],
-        order: Order::Move {
+        order: Order::March {
             division: DivisionId(id),
-            destination: ProvinceId(2),
+            path: vec![ProvinceId(2)],
+            afresh: false,
         },
     });
     let back = Command {
         faction: ids[1],
-        order: Order::Move {
+        order: Order::March {
             division: DivisionId(3),
-            destination: ProvinceId(1),
+            path: vec![ProvinceId(1)],
+            afresh: false,
         },
     };
     engine.step(&mut state, &orders);
@@ -450,12 +316,13 @@ fn a_province_taken_with_another_enemy_inside_is_in_battle() {
     let ids = factions(&world);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
-    let march = [(ids[0], 2), (ids[2], 3)].map(|(faction, id)| Command {
-        faction,
-        order: Order::Move {
-            division: DivisionId(id),
-            destination: ProvinceId(1),
-        },
+    let march = [(ids[0], 2), (ids[2], 3)].map(|(faction, id)| {
+        let to = ProvinceId(1);
+        let order = sim::testkit::order_to(engine.world(), &state, DivisionId(id), to);
+        Command {
+            faction,
+            order: order.expect("길이 있다"),
+        }
     });
     engine.step(&mut state, &march);
     while state.divisions.iter().any(|d| d.location != ProvinceId(1)) {
@@ -678,25 +545,31 @@ fn a_transfer_is_not_sent_to_the_other_faction() {
     assert!(theirs.divisions.is_empty() && theirs.armies.is_empty());
 }
 
+/// 상대가 군단을 만들었는지는 내 뷰의 어디에서도, 내가 만든 군단의 번호에서도 드러나지 않는다.
 #[test]
-fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
+fn the_corps_the_other_faction_founds_cannot_be_inferred_from_our_view() {
     let mut world = grid(8, 2, 2, 0);
-    let create = [0, 1].map(|index| Command {
-        faction: FactionId::from_index(index),
-        order: Order::CreateField {
-            army: sim::testkit::add_army(&mut world, index, "corps"),
-        },
+    let found = [0, 1].map(|index: usize| {
+        sim::testkit::add_army(&mut world, index, "corps");
+        sim::testkit::add_division(&mut world, index, 7 * index, None);
+        Command {
+            faction: FactionId::from_index(index),
+            order: Order::Assign {
+                divisions: vec![DivisionId(u32::try_from(index).unwrap() + 1)],
+                to: Membership::New,
+            },
+        }
     });
     let mut engine = Engine::new(world);
     for (ours, other) in [(0, 1), (1, 0)] {
-        let player = create[ours].faction;
+        let player = found[ours].faction;
         let mut private = engine.initial_state(7);
         let mut control = private.clone();
-        for commands in [&create[other], &create[ours]] {
-            let out = engine.step(&mut private, std::slice::from_ref(commands));
+        for command in [&found[other], &found[other], &found[ours]] {
+            let out = engine.step(&mut private, std::slice::from_ref(command));
             assert!(out.rejections.is_empty());
-            let own = if commands.faction == player {
-                std::slice::from_ref(commands)
+            let own = if command.faction == player {
+                std::slice::from_ref(command)
             } else {
                 &[]
             };
@@ -706,8 +579,9 @@ fn the_other_factions_field_creation_cannot_be_inferred_from_our_view() {
             assert_eq!(view, View::build(engine.world(), &control, player));
         }
         let view = View::build(engine.world(), &private, player);
-        assert_eq!(view.armies[1].name, "제1야전군");
-        assert_eq!(view.armies[0].parent, Some(view.armies[1].id));
+        assert_eq!(view.armies[1].name, "2nd Corps");
+        let own = view.divisions[0].own.as_ref().unwrap();
+        assert_eq!(own.army, Some(view.armies[1].id));
     }
 }
 

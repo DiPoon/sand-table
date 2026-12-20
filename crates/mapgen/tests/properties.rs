@@ -37,7 +37,7 @@ fn passable(world: &World, p: usize) -> bool {
     world.terrains[world.provinces[p].terrain.index()].passable
 }
 
-/// 진영의 수가 많은 것까지: 가장 가까운 수도로만 나누면 진영이 늘수록 몫이 벌어진다.
+/// 진영의 수가 많은 것까지: 가장 가까운 중심 도시로만 나누면 진영이 늘수록 몫이 벌어진다.
 #[test]
 fn generated_maps_are_playable() {
     let cases = [
@@ -67,7 +67,7 @@ fn generated_maps_are_playable() {
             options.seed, options.land, options.factions
         );
 
-        let (mut land, mut rivers, mut rails, mut hubs, mut vp) = (0, 0, 0, 0, 0);
+        let (mut land, mut rivers, mut rails, mut hubs) = (0, 0, 0, 0);
         for (p, province) in world.provinces.iter().enumerate() {
             if !passable(&world, p) {
                 assert!(
@@ -84,7 +84,6 @@ fn generated_maps_are_playable() {
                 province.key
             );
             hubs += usize::from(province.hub > 0);
-            vp += province.victory_points;
             rivers += province.edges.iter().filter(|e| e.river.is_some()).count();
             rails += province.edges.iter().filter(|e| e.rail.is_some()).count();
         }
@@ -109,13 +108,10 @@ fn generated_maps_are_playable() {
                 held * factions * 4 >= 3 * land && held * factions * 10 <= 13 * land,
                 "{label}: faction {f} holds {held} of {land}"
             );
-            let capital = world.factions[f]
-                .capital
-                .expect("every faction has a capital");
-            let capital = &world.provinces[capital.index()];
+            let center = &world.provinces[map.factions[f].center];
             assert!(
-                capital.victory_points >= 10 && capital.hub > 0 && capital.factory >= 8,
-                "{label}: capital of faction {f}"
+                center.hub > 0 && center.factory >= 8,
+                "{label}: the center of faction {f}"
             );
         }
         for state in &map.states {
@@ -125,10 +121,7 @@ fn generated_maps_are_playable() {
                 state.key
             );
         }
-        assert!(
-            rivers > 0 && rails > 0 && hubs >= factions && vp > 0,
-            "{label}"
-        );
+        assert!(rivers > 0 && rails > 0 && hubs >= factions, "{label}");
         // 허브는 소수다: 진영마다 몇 개이지, 구석마다 하나가 아니다.
         assert!(
             hubs <= land / 8,
@@ -153,7 +146,7 @@ fn generated_maps_are_playable() {
         // 판이 돈다.
         let mut script = Script::new(&world, 3);
         for _ in 0..300 {
-            let commands = script.commands(&state, 20);
+            let commands = script.commands(engine.world(), &state, 20);
             engine.step(&mut state, &commands);
         }
         assert!(!state.divisions.is_empty(), "{label}: no divisions left");
@@ -324,7 +317,7 @@ fn uneven_land_is_told() {
     );
 }
 
-/// 육지가 적으면 수도에서 닿는 칸이 진영 전체를 덮어, 허브가 수도뿐인 진영이 있다. 그 맵도
+/// 육지가 적으면 중심 도시에서 닿는 칸이 진영 전체를 덮어, 허브가 하나뿐인 진영이 있다. 그 맵도
 /// 서버가 읽는다. 간격이 좁은 것과는 상관이 없다.
 #[test]
 fn lone_hubs_are_told() {
@@ -340,7 +333,7 @@ fn lone_hubs_are_told() {
             ..Options::default()
         });
         let warning = mapgen::cli::lone_hub_warning(&map);
-        // 허브가 수도뿐이면 철도가 하나도 없을 수 있다. 그런 맵도 서버가 읽는다.
+        // 허브가 하나뿐이면 철도가 하나도 없을 수 있다. 그런 맵도 서버가 읽는다.
         let world = common::load(&map);
         assert_eq!(world.provinces.len(), map.provinces.len());
         assert_eq!(

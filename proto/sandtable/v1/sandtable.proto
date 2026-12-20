@@ -16,6 +16,8 @@ message ClientMessage {
     SetPause set_pause = 4;
     SetSpeed set_speed = 5;
     Rematch rematch = 6;
+    SetOpponents set_opponents = 7;
+    SetTimeLimit set_time_limit = 8;
   }
 }
 
@@ -27,21 +29,13 @@ message Hello {
   string session_token = 5; // optional: replaces a live connection of the same player
 }
 
+// What a player does in the match. The server carries these out without a plan of its own: it
+// finds no way for a division and knows no operations. Those are the staff's, on the player's side
+// (staff.proto).
 message Command {
   uint32 client_seq = 1;
   oneof cmd {
-    MoveDivision move_division = 10;
     SetCommander set_commander = 15;
-    CancelOrders cancel_orders = 16;
-    QueueOrder queue_order = 17;
-    StartOperations start_operations = 18;
-    StopOperations stop_operations = 19;
-    ReplaceOrder replace_order = 20;
-    MoveArmy move_army = 21;
-    CreateField create_field = 22;
-    DisbandField disband_field = 23;
-    AttachCorps attach_corps = 24;
-    AssignSector assign_sector = 25;
     AssignDivisions assign_divisions = 26;
     Build build = 27;
     BuildRail build_rail = 28;
@@ -51,66 +45,24 @@ message Command {
     Prioritize prioritize = 32;
     ResetPriority reset_priority = 33;
     Surrender surrender = 34;
+    MarchDivision march_division = 35;
+    HaltDivision halt_division = 36;
   }
-  reserved 11 to 14;
+  reserved 10 to 14, 16 to 25; // v9 operations
 }
 
-message MoveDivision {
+// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
+// server only checks that each province can be entered from the one before it, and the length.
+// Until the next tick a later march or halt of the same division takes the place of this one.
+message MarchDivision {
   uint32 division_id = 1;
-  uint32 destination = 2; // province ID
-  bool append = 3; // go there after the orders already given, instead of replacing them
+  repeated uint32 path = 2; // the first one borders the province the division is in; at most 128
+  bool afresh = 3; // start the first step over, even if the division is on that step already
 }
 
-// Player input. Front and destroy take one clicked province.
-enum TaskKind {
-  TASK_KIND_UNSPECIFIED = 0;
-  TASK_KIND_FRONT = 1;
-  TASK_KIND_DESTROY = 2;
-  TASK_KIND_OCCUPY = 3;
-}
-
-message Task {
-  TaskKind kind = 1;
-  repeated uint32 provinces = 2;
-  // Destroy only. Verify the preview against the authoritative control map.
-  MissionKind expected_kind = 3;
-  optional fixed64 area_hash = 4;
-}
-
-message ReplaceOrder {
-  uint32 army_id = 1;
-  reserved 2; // v6 queue index
-  Task task = 3; // empty occupation deletes the final painted area
-  uint64 order_id = 4; // stable within this organization
-}
-
-message StopOperations {
-  uint32 army_id = 1;
-}
-
-message MoveArmy {
-  uint32 army_id = 1;
-  uint32 destination = 2;
-  bool append = 3; // as in MoveDivision
-}
-
-message CreateField {
-  uint32 army_id = 1; // first corps
-}
-
-message DisbandField {
-  uint32 army_id = 1; // field army
-}
-
-message AttachCorps {
-  uint32 army_id = 1; // corps
-  uint32 field = 2; // 0 to detach
-}
-
-message AssignSector {
-  uint32 army_id = 1; // field army
-  uint32 province = 2; // friendly province of the current border
-  uint32 corps = 3; // 0 to restore automatic assignment
+// Stop. A division that fights in an enemy province keeps attacking it.
+message HaltDivision {
+  uint32 division_id = 1;
 }
 
 // Change the corps of divisions. IDs that are not living divisions of the player are skipped.
@@ -190,24 +142,9 @@ message ResetPriority {
 // Give up the match for good.
 message Surrender {}
 
-message QueueOrder {
-  uint32 army_id = 1;
-  Task task = 2;
-  uint64 order_id = 3; // must match the next ID allocated by the server
-}
-
-message StartOperations {
-  uint32 army_id = 1;
-}
-
 message SetCommander {
   uint32 army_id = 1;
   uint32 commander = 2; // commander ID, 0 = none
-}
-
-// Clear this organization’s orders without overriding subordinates.
-message CancelOrders {
-  uint32 army_id = 1;
 }
 
 message StartMatch {}
@@ -223,6 +160,18 @@ message SetSpeed {
 // Open a new match of the same scenario once this one has ended. Host only.
 // Everybody gets a new Welcome and Snapshot on the same connection.
 message Rematch {}
+
+// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
+// The host, in the lobby.
+message SetOpponents {
+  bool fill = 1;
+}
+
+// How long the match is to last. The host, in the lobby. Everybody gets a new Snapshot: what the
+// sides gather is public only in a match with a limit.
+message SetTimeLimit {
+  uint64 ticks = 1; // the match ends with this tick, 0 = no limit
+}
 
 // ---- Server to client ----
 
@@ -242,7 +191,7 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted orders for the next tick except moves of divisions, in receipt order. No client_seq.
+  repeated Command pending_army_commands = 5; // Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts and the surrender.
   string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
 }
 
@@ -255,10 +204,28 @@ message StaticData {
   repeated Faction factions = 6;     // faction ID = index + 1
   reserved 7; // v8 states
   repeated Commander commanders = 8; // commander ID = index + 1; 0 = none
-  uint32 max_queued = 9; // tasks allowed in addition to the head
+  uint32 max_queued = 9; // for the staff: tasks allowed in addition to the head
   MapGeometry geometry = 10; // present for maps with authoritative polygons
   EconomyRules economy = 11;
-  uint64 time_limit = 12; // the match ends with this tick, 0 = no limit
+  uint64 time_limit = 12; // of the scenario, 0 = none; that of the match is in MatchStatus
+  OperationRules operations = 13;
+  // A faction whose factory levels fall below this share (permille) of what it started with
+  // (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
+  uint32 surrender_below = 14;
+}
+
+// What the staff of a player goes by (docs/operations.md).
+message OperationRules {
+  int64 min_advance_org = 1; // permille of the maximum organization it takes to enter enemy land
+  int32 vision_range = 2; // provinces
+  // What a division needs to set out to attack, by the stance of its corps: cautious, balanced,
+  // aggressive.
+  repeated Threshold thresholds = 3;
+}
+
+message Threshold {
+  int64 min_org = 1; // permille of the maximum
+  int64 min_strength = 2;
 }
 
 // What the levels of facilities are worth. Index = level - 1. Amounts are per
@@ -294,9 +261,7 @@ message Commander {
   string name = 2;
   int64 attack_bonus = 3;
   int64 defense_bonus = 4;
-  int64 planning_max_bonus = 5;
-  int64 planning_gain_bonus = 6;
-  int64 mode_shift = 7;
+  reserved 5 to 7; // v9 operations
 }
 
 message Terrain {
@@ -330,9 +295,10 @@ message Province {
   int32 x = 4;
   int32 y = 5;
   reserved 6, 7; // v8 hub, state
-  int32 vp = 8; // victory points
+  reserved 8; // v10 victory points
   repeated uint32 polygon = 10; // indices into MapGeometry.vertices, implicit closing edge
   bool coast = 9; // land touching the sea or the edge of the map
+  uint32 start_controller = 11; // faction ID in the scenario, whatever happened since; 0 = none
 }
 
 message Edge {
@@ -346,7 +312,11 @@ message Edge {
 message Faction {
   string key = 1;
   string name = 2;
-  uint32 capital = 3; // province ID + 1, 0 = none
+  reserved 3; // v10 capital
+  // What the scenario gives it, whatever happened since.
+  uint32 start_provinces = 4;
+  uint32 start_factory_levels = 5; // the sum over its provinces
+  uint32 start_divisions = 6;
 }
 
 message ProvinceView {
@@ -398,16 +368,12 @@ message DivisionView {
   int64 progress = 11;
   int32 supply = 12; // permille; the best delivery efficiency it is within reach of
   uint32 army = 13; // army ID, 0 = none
-  bool has_post = 14;
-  uint32 post = 15; // province the server gave it to hold or reach
-  int32 planning = 16; // planning bonus in percent, rounded down
-  reserved 17; // v7 recovering
+  reserved 14 to 17, 21; // v9 operations
   Halt halt = 18;
   // The province it came from while it fights in a province its faction does not
   // control. Absent at home, so province 0 is not mistaken for "none".
   optional uint32 entered_from = 19;
   Shortage shortage = 20;
-  repeated uint32 waypoints = 21; // provinces to go to, in turn, after the end of the path
   int64 received = 22; // products in the last tick, thousandths
 }
 
@@ -429,65 +395,12 @@ enum Halt {
   HALT_OPPOSED = 2; // an enemy came first along the same edge, the other way
 }
 
-message Border {
-  uint32 friendly = 1;
-  uint32 hostile = 2;
-}
-
-enum MissionKind {
-  MISSION_KIND_UNSPECIFIED = 0;
-  MISSION_KIND_FRONT = 1;
-  MISSION_KIND_OCCUPY = 2;
-  MISSION_KIND_SWEEP = 3;
-  MISSION_KIND_POCKET = 4;
-  MISSION_KIND_MAINLAND = 5;
-  MISSION_KIND_BREACHED = 6;
-}
-
-message Mission {
-  MissionKind kind = 1;
-  repeated uint32 targets = 2;
-  repeated uint32 territory = 3; // sweep
-  repeated Border borders = 4; // front
-}
-
-message Sector {
-  uint32 province = 1;
-  uint32 corps = 2;
-}
-
-enum Wait {
-  WAIT_UNSPECIFIED = 0;
-  WAIT_START = 1;
-  WAIT_PAUSED = 2;
-  WAIT_FAILED = 3;
-  WAIT_NO_PATH = 4;
-  WAIT_NO_DIVISIONS = 5;
-  WAIT_PARTIAL = 6;
-  WAIT_RECOVERING = 7;
-  WAIT_NO_TARGETS = 8;
-}
-
 // Only sent to the owning faction.
 message ArmyView {
   uint32 id = 1;
   string name = 2;
   uint32 commander = 3;
-  reserved 4, 5, 7 to 12;
-  uint64 ready_tick = 6;
-  repeated Mission queue = 13;
-  bool running = 14;
-  Wait wait = 15;
-  bool field = 16;
-  bool dissolved = 17;
-  uint32 parent = 18;
-  optional uint32 destination = 19; // direct movement, including province 0
-  repeated Sector pins = 20; // manual preferences
-  repeated Sector sectors = 21; // actual allocations
-  bool sweep_lost = 22;
-  uint64 last_order_id = 23; // never reset on clear or field slot reuse
-  repeated uint64 order_ids = 24; // one per queue entry in the same order
-  repeated uint32 waypoints = 25; // provinces to go to, in turn, after the destination
+  reserved 4 to 25; // v9 operations
 }
 
 message Snapshot {
@@ -568,26 +481,27 @@ enum CommandStatus {
   COMMAND_STATUS_REJECTED = 2;
 }
 
+// Why a command was refused. The staff answers an order of the player with the same numbers
+// (staff.proto); those the server never gives are marked.
 enum RejectReason {
   REJECT_REASON_UNSPECIFIED = 0;
   REJECT_REASON_MALFORMED = 1;
   REJECT_REASON_NOT_YOUR_DIVISION = 2;
   REJECT_REASON_DIVISION_RETREATING = 3;
   REJECT_REASON_UNKNOWN_PROVINCE = 4;
-  REJECT_REASON_NO_PATH = 5;
+  REJECT_REASON_NO_PATH = 5; // staff only
   REJECT_REASON_QUEUE_FULL = 6;
   REJECT_REASON_MATCH_NOT_STARTED = 7;
   REJECT_REASON_NOT_YOUR_ARMY = 8;
-  REJECT_REASON_INVALID_LINE = 9;
+  REJECT_REASON_INVALID_LINE = 9; // staff only
   REJECT_REASON_UNKNOWN_COMMANDER = 10;
-  reserved 11, 13;
-  REJECT_REASON_INVALID_TARGET = 12;
-  REJECT_REASON_PLAN_FULL = 14;
-  REJECT_REASON_NO_OBJECTIVE = 15;
-  REJECT_REASON_PERSISTENT = 16;
-  REJECT_REASON_INVALID_FORMATION = 17;
-  REJECT_REASON_STALE_ORDER = 18;
-  REJECT_REASON_TARGET_CHANGED = 19;
+  reserved 11, 13, 19;
+  REJECT_REASON_INVALID_TARGET = 12; // staff only
+  REJECT_REASON_PLAN_FULL = 14; // staff only
+  REJECT_REASON_NO_OBJECTIVE = 15; // staff only
+  REJECT_REASON_PERSISTENT = 16; // staff only
+  REJECT_REASON_INVALID_FORMATION = 17; // staff only
+  REJECT_REASON_STALE_ORDER = 18; // staff only
   REJECT_REASON_CORPS_FULL = 20;
   REJECT_REASON_INVALID_SITE = 21;
   REJECT_REASON_MAX_LEVEL = 22;
@@ -626,17 +540,24 @@ message MatchStatus {
   repeated Player players = 6;
   repeated Defeat defeats = 7; // factions out of the match, public
   MatchResult result = 8; // only once it has ended
+  bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
+  repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
+  uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
 }
 
 enum DefeatCause {
   DEFEAT_CAUSE_UNSPECIFIED = 0;
   DEFEAT_CAUSE_SURRENDERED = 1;
-  DEFEAT_CAUSE_NO_LAND = 2;
+  reserved 2; // v10 no land left
+  DEFEAT_CAUSE_DESTROYED = 3; // neither a division nor a factory left
+  DEFEAT_CAUSE_OVERRUN = 4; // too few factories left, where the scenario says so
 }
 
 message Defeat {
   uint32 faction_id = 1;
   DefeatCause cause = 2;
+  uint32 heir = 3; // faction that took over the land it had left, 0 = no one did
+  uint32 left = 4; // how many provinces that was
 }
 
 message MatchResult {
@@ -646,8 +567,8 @@ message MatchResult {
 
 message FactionResult {
   uint32 faction_id = 1;
-  // per tick at the end, thousandths of a product: what time-out decides by. Of a defeated
-  // faction: what its remaining land would gather
+  // per tick at the end, thousandths of a product: what time-out decides by. A defeated faction
+  // has no land, so it gathers nothing
   int64 gathered = 2;
   uint32 lost = 3; // divisions destroyed
 }
@@ -664,6 +585,7 @@ enum ErrorCode {
   ERROR_CODE_INVALID_SPEED = 8;
   ERROR_CODE_SLOW_CONSUMER = 9;
   ERROR_CODE_SERVER_SHUTDOWN = 10;
+  ERROR_CODE_INVALID_TIME_LIMIT = 11;
 }
 
 message Error {

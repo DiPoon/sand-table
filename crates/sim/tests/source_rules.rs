@@ -14,9 +14,10 @@
 //! 그래서 주석은 처음부터 없고, 문자열 안의 `"1.5"`나 `f64`는 문자열 토큰 하나일 뿐이다.
 //!
 //! `no_std`는 표준 라이브러리의 시계·스레드·파일을 막지만, 그런 것을 쓰는 외부 크레이트를
-//! 가져오는 것까지 막지는 않는다. 그래서 `sim`과 `view`가 기대는 크레이트의 목록도 본다
+//! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`, `opponent`가 기대는 크레이트의 목록도 본다
 //! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
-//! (`cargo metadata`).
+//! (`cargo metadata`). 그 크레이트 안에 `extern crate std;`를 적으면 표준 라이브러리가 통째로
+//! 돌아오므로 그 줄도 막는다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -30,9 +31,13 @@ use proc_macro2::{TokenStream, TokenTree};
 use syn::Lit;
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
-const DETERMINISTIC: [&str; 5] = ["sim", "data", "view", "persist", "mapgen"];
+const DETERMINISTIC: [&str; 7] = [
+    "sim", "data", "view", "persist", "mapgen", "staff", "opponent",
+];
 /// 그 밖의 서버 쪽 크레이트: 부동소수점이 없다(docs/rust-plan.md §3).
-const OTHERS: [&str; 3] = ["proto", "server", "tools"];
+const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
+/// `#![no_std]`인 크레이트. 소스에서 다시 세어 견준다.
+const NO_STD: [&str; 4] = ["opponent", "sim", "staff", "view"];
 const FLOATS: [&str; 2] = ["f32", "f64"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 
@@ -172,6 +177,89 @@ fn what_the_check_finds() {
     assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16], "{found:?}");
 }
 
+/// 토큰의 줄에서 `pattern`이 나오는 줄 번호. `pattern`은 토큰을 빈칸으로 띄어 적은 것이고, 괄호로
+/// 묶인 무리는 토큰 하나다(`"# ! [no_std]"`). 무리의 안도 본다.
+fn lines_with(tokens: TokenStream, pattern: &str) -> Vec<usize> {
+    let pattern: Vec<&str> = pattern.split(' ').collect();
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let text: Vec<String> = tokens
+        .iter()
+        .map(|token| {
+            let text = token.to_string();
+            // 원시 식별자(`r#std`)도 같은 이름이다.
+            text.strip_prefix("r#").map_or(text.clone(), str::to_owned)
+        })
+        .collect();
+    let mut found: Vec<usize> = text
+        .windows(pattern.len())
+        .zip(&tokens)
+        .filter(|(window, _)| *window == pattern)
+        .map(|(_, first)| first.span().start().line)
+        .collect();
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            found.extend(lines_with(group.stream(), &pattern.join(" ")));
+        }
+    }
+    found
+}
+
+/// 표준 라이브러리를 도로 들여오는 줄.
+const EXTERN_STD: &str = "extern crate std";
+
+/// `#![no_std]`인 크레이트를 소스에서 세면 [`NO_STD`]와 같고, 그 안에 표준 라이브러리를 도로 들여오는
+/// 줄이 없다.
+#[test]
+fn no_std_crates_do_not_bring_std_back() {
+    let mut no_std = Vec::new();
+    let mut found = Vec::new();
+    for entry in fs::read_dir(crates_dir()).unwrap() {
+        let dir = entry.unwrap().path();
+        let Ok(root) = fs::read_to_string(dir.join("src/lib.rs")) else {
+            continue;
+        };
+        let root = TokenStream::from_str(&root).unwrap();
+        // `#![cfg_attr(…, no_std)]`로 적은 크레이트는 세지 못한다. 지금은 그런 크레이트가 없다.
+        if lines_with(root, "# ! [no_std]").is_empty() {
+            continue;
+        }
+        no_std.push(dir.file_name().unwrap().to_str().unwrap().to_owned());
+        let mut files = Vec::new();
+        rust_files(&dir.join("src"), &mut files);
+        for file in files {
+            let tokens = TokenStream::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            for line in lines_with(tokens, EXTERN_STD) {
+                found.push(format!("{}:{line}", file.display()));
+            }
+        }
+    }
+    no_std.sort();
+    assert_eq!(no_std, NO_STD);
+    assert!(
+        found.is_empty(),
+        "`{EXTERN_STD}` in no_std crates:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 다른 이름을 붙이거나, 매크로나 모듈 안에 넣거나, 원시 식별자로 적어도 찾는다.
+#[test]
+fn what_the_std_check_finds() {
+    let source = r##"
+        extern crate std;
+        pub extern crate std as other;
+        mod inner { #[cfg(test)] extern crate r#std; }
+        wrap! { extern crate
+            std; }
+        // extern crate std;
+        let a = "extern crate std;";
+        extern crate alloc;
+        use other::std;
+    "##;
+    let lines = lines_with(TokenStream::from_str(source).unwrap(), EXTERN_STD);
+    assert_eq!(lines, [2, 3, 4, 5]);
+}
+
 /// 크레이트 `name`이 기대는 크레이트의 이름. 개발용은 빼고, 빌드 스크립트용과 대상(target)별
 /// 의존은 넣는다. Cargo에게 묻는다: `cargo metadata`는 `Cargo.toml`을 Cargo가 읽는 그대로
 /// 읽은 결과를 JSON으로 준다. 외부 크레이트를 내려받지 않게 `--no-deps`, `--offline`으로 돌린다.
@@ -212,11 +300,102 @@ fn dependencies(name: &str) -> Vec<String> {
     names
 }
 
-/// 브라우저에서도 돌 수 있는 두 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
+/// 브라우저에서도 돌 수 있는 세 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
 /// 때는 그 크레이트가 시계, 스레드, 운영체제의 난수, 해시맵의 순서에 기대지 않는지 보고 여기에
 /// 더한다.
 #[test]
 fn no_std_crates_depend_only_on_what_is_allowed() {
     assert_eq!(dependencies("sim"), ["sha2"]);
     assert_eq!(dependencies("view"), ["sim"]);
+    assert_eq!(dependencies("staff"), ["sim", "view"]);
+    assert_eq!(dependencies("opponent"), ["sim", "staff", "view"]);
+}
+
+/// 참모(`staff`)와 상대(`opponent`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는
+/// 공개된 것만 옮겨 담는 파일 하나에서만 쓴다. 거기서도 다른 나라의 처음 배치는 건드리지 않는다. 상대는
+/// 시작할 때 칸마다의 주인까지 옮긴다(모두에게 공개다).
+#[test]
+fn the_staff_and_the_opponent_name_nothing_but_the_view() {
+    const STATE: [&str; 6] = [
+        "State",
+        "Engine",
+        "ProvinceState",
+        "FactionState",
+        "Reach",
+        "StepResult",
+    ];
+    const DEPLOYMENT: [&str; 3] = ["initial_divisions", "initial_stock", "armies"];
+    let staff = [&DEPLOYMENT[..], &["initial_control"]].concat();
+    for (name, door, hidden) in [
+        ("staff", "map.rs", &staff[..]),
+        ("opponent", "lib.rs", &DEPLOYMENT),
+    ] {
+        let mut files = Vec::new();
+        rust_files(&crates_dir().join(name).join("src"), &mut files);
+        assert!(!files.is_empty());
+        for file in files {
+            let source = fs::read_to_string(&file).unwrap();
+            // 맨 끝의 검사(`mod tests`)는 세계를 만들어 쓴다.
+            let source = source.split("#[cfg(test)]").next().unwrap();
+            let outside: &[&str] = &["World"];
+            let names = if file.ends_with(door) {
+                hidden
+            } else {
+                outside
+            };
+            let found = forbidden(&file, source, &[&STATE[..], names].concat());
+            assert!(found.is_empty(), "{}: {found:?}", file.display());
+        }
+    }
+}
+
+/// 상대의 스레드가 도는 파일에는 판의 상태를 가리키는 이름이 없다. 방이 건네는 값(`Sight`)은 상태를 쥐고
+/// 있지만 제 파일에 있어 거기서는 읽히지 않는다(비공개는 모듈 단위다). 그 값을 이 파일로 옮기거나 상태를
+/// 다른 길로 들여오면 여기서 걸린다.
+#[test]
+fn the_seat_of_an_opponent_never_names_the_state() {
+    const HIDDEN: [&str; 9] = [
+        "State",
+        "state",
+        "Engine",
+        "engine",
+        "ProvinceState",
+        "FactionState",
+        "initial_divisions",
+        "initial_stock",
+        "armies",
+    ];
+    let file = crates_dir().join("server/src/seat.rs");
+    let found = forbidden(&file, &fs::read_to_string(&file).unwrap(), &HIDDEN);
+    assert!(found.is_empty(), "{}: {found:?}", file.display());
+    let sight = fs::read_to_string(crates_dir().join("server/src/sight.rs")).unwrap();
+    assert!(sight.contains("pub struct Sight"));
+}
+
+/// 서버가 도는 코드에는 길 찾기와 작전이 없다: 칸 목록을 받아 걷게 할 뿐이고, 계획은 참모의 일이다
+/// (operations.md). 길 찾기에는 싼 곳부터 꺼내는 큐가 있어야 하고, 작전에는 그 이름이 있다.
+/// 시험 도구(`testkit`)는 서버의 빌드에 들어가지 않으므로 보지 않는다.
+#[test]
+fn the_server_finds_no_way_and_knows_no_plan() {
+    const PLANNING: [&str; 8] = [
+        "BinaryHeap",
+        "Pathfinder",
+        "Mission",
+        "Task",
+        "Assignment",
+        "destination",
+        "waypoints",
+        "staff",
+    ];
+    for name in ["sim", "view", "persist", "server"] {
+        let mut files = Vec::new();
+        rust_files(&crates_dir().join(name).join("src"), &mut files);
+        for file in files
+            .iter()
+            .filter(|f| !f.to_string_lossy().contains("testkit"))
+        {
+            let found = forbidden(file, &fs::read_to_string(file).unwrap(), &PLANNING);
+            assert!(found.is_empty(), "{}: {found:?}", file.display());
+        }
+    }
 }

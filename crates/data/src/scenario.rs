@@ -1,4 +1,4 @@
-//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단, 허브의 처음 재고, 제한 시간.
+//! `scenarios/<이름>.yaml`: 진영, 처음 통제, 군, 처음 사단, 허브의 처음 재고, 제한 시간, 항복의 기준.
 
 use std::collections::BTreeMap;
 
@@ -7,30 +7,35 @@ use sim::{
     UnitTypeId, World,
 };
 
-use crate::LoadError;
 use crate::error::Problems;
 use crate::files::{FactionFile, ScenarioFile, key_or_none};
 use crate::keys::Keys;
 use crate::rules::RuleKeys;
+use crate::{LoadError, Policy};
 
 /// 가장 긴 제한 시간(틱). 가장 빠른 배속으로도 열네 시간쯤이다.
 const MAX_TIME_LIMIT: i64 = 1_000_000;
 
-/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다.
+/// 시나리오 파일을 검증해 `world`의 진영, 처음 통제, 군, 처음 사단을 채운다. 나라마다의 방침을 번호 순으로
+/// 돌려준다.
 pub(crate) fn build(
     world: &mut World,
     rule_keys: &RuleKeys,
     commander_keys: &Keys,
     provinces: &Keys,
     file: ScenarioFile,
-) -> Result<(), LoadError> {
+) -> Result<Vec<Policy>, LoadError> {
     let mut p = Problems::default();
     p.range("stock", file.stock, 0, 1000);
     if let Some(limit) = file.time_limit {
         p.range("time_limit", limit, 1, MAX_TIME_LIMIT);
     }
+    if let Some(limit) = file.surrender_below {
+        p.range("surrender_below", limit, 1, 1000);
+    }
     p.finish("scenario")?;
     world.initial_stock = file.stock;
+    world.surrender_below = file.surrender_below;
     world.time_limit = file
         .time_limit
         .map(|limit| u64::try_from(limit).expect("1 이상이다"));
@@ -46,19 +51,16 @@ pub(crate) fn build(
     }
 
     let mut list: Vec<Option<Faction>> = vec![None; factions.len()];
+    let mut policies = vec![Policy::default(); factions.len()];
     world.initial_control = vec![None; world.provinces.len()];
     for f in &file.factions {
         let index = factions.get(&f.id).expect("Keys는 이 목록에서 만들었다");
         let id = FactionId::from_index(index);
         assign_territory(world, provinces, f, id)?;
-        let capital = match key_or_none(&f.capital) {
-            None => None,
-            Some(key) => Some(capital(world, provinces, f, id, key)?),
-        };
+        policies[index] = f.policy;
         list[index] = Some(Faction {
             key: f.id.clone(),
             name: f.name.clone(),
-            capital,
         });
     }
     world.factions = list.into_iter().flatten().collect();
@@ -164,6 +166,23 @@ pub(crate) fn build(
             army,
         });
     }
+    no_one_starts_beaten(world)?;
+    Ok(policies)
+}
+
+/// 사단도 생산 시설도 없이 시작하는 진영은 이미 진 것이다(rules.md §10).
+fn no_one_starts_beaten(world: &World) -> Result<(), LoadError> {
+    for (index, faction) in world.factions.iter().enumerate() {
+        let id = FactionId::from_index(index);
+        let mut own = world.provinces.iter().zip(&world.initial_control);
+        let armed = world.initial_divisions.iter().any(|d| d.faction == id);
+        if !armed && !own.any(|(p, &held)| held == Some(id) && p.factory > 0) {
+            return Err(LoadError::invalid(format!(
+                "faction {:?} starts with neither a division nor a factory",
+                faction.key
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -175,7 +194,7 @@ fn assign_territory(
     f: &FactionFile,
     id: FactionId,
 ) -> Result<(), LoadError> {
-    // 땅이 없는 진영은 첫 틱에 진다(rules.md §10).
+    // 땅이 없는 진영은 할 것이 없다.
     if f.provinces.is_empty() {
         return Err(LoadError::invalid(format!(
             "faction {:?} controls no province at the start",
@@ -193,7 +212,7 @@ fn assign_territory(
 
 fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Result<(), LoadError> {
     let key = &world.province(p).key;
-    // 아무도 빼앗을 수 없는 칸이라, 가진 진영은 땅을 모두 잃어도 지지 않는다(rules.md §10).
+    // 아무도 들어가지 못하는 칸은 주인이 있어도 쓸 데가 없다.
     if !world.passable(p) {
         return Err(LoadError::invalid(format!(
             "faction {:?}: province {key:?} must be passable",
@@ -216,24 +235,4 @@ fn give(world: &mut World, f: &FactionFile, id: FactionId, p: ProvinceId) -> Res
     }
     world.initial_control[p.index()] = Some(id);
     Ok(())
-}
-
-/// 수도는 그 진영이 통제하는 프로빈스여야 한다. 들어갈 수 없는 칸은 [`give`]가 이미 거부했다.
-fn capital(
-    world: &World,
-    provinces: &Keys,
-    f: &FactionFile,
-    id: FactionId,
-    key: &str,
-) -> Result<ProvinceId, LoadError> {
-    provinces
-        .get(key)
-        .map(ProvinceId::from_index)
-        .filter(|&p| world.initial_control[p.index()] == Some(id))
-        .ok_or_else(|| {
-            LoadError::invalid(format!(
-                "faction {:?}: capital {key:?} is not a province the faction controls",
-                f.id
-            ))
-        })
 }

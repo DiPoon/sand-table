@@ -4,7 +4,8 @@
 // to 4). On the sample map the 2nd Infantry attacks Jadewater, in the hills,
 // out of Fallowfield.
 import { expect, test } from "@playwright/test";
-import { Halt, Wait } from "../src/gen/sandtable/v1/sandtable_pb";
+import { Halt } from "../src/gen/sandtable/v1/sandtable_pb";
+import { Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, join, pause, resume, shot } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8098" });

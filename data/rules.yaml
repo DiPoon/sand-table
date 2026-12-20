@@ -32,18 +32,15 @@ economy:
   rail_cost: [300, 300, 300, 300, 300]
   rail_pace: 15
 
-# Armies maintain a front while following a queue of tasks.
+# Corps and their operations. The simulation uses army_size only; the rest goes to the players, whose
+# staff plans the operations (docs/operations.md).
 operations:
+  army_size: 20               # divisions a commander leads in full; above it the bonuses shrink in proportion
   max_queued: 3               # additional tasks behind the head, from 0 to 16
-  army_size: 20               # divisions an army commands in full; above it the commander's effects shrink in proportion
-  order_delay: 4              # ticks before an army follows a new order
-  planning_max: 250           # permille; cap of the planning bonus
-  planning_gain: 30           # permille per day while waiting in place
-  planning_decay: 15          # permille per day while moving or fighting on the offensive
-  modes:                      # minimum organization and strength (permille) by commander temperament
-    careful:    {min_org: 800, min_strength: 650}
+  modes:                      # minimum organization and strength (permille) to attack, by the stance of the corps
+    careful:    {min_org: 900, min_strength: 750}
     balanced:   {min_org: 650, min_strength: 450}
-    aggressive: {min_org: 400, min_strength: 250}
+    aggressive: {min_org: 300, min_strength: 150}
 
 terrain:
   - {id: plains,   name: Plains,   move_cost: 1000, defense_bonus: 0,   combat_width: 80}

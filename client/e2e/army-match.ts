@@ -46,7 +46,7 @@ export async function startMatch(page: Page) {
   await expect(other.locator(".speed.active")).toHaveText("5");
 
   // The 2nd Army starts near Lewothsiark. Taking the three undefended
-  // neighbours to its south cuts its last links to the enemy capital.
+  // neighbours to its south cuts its last links to the rest of the enemy land.
   await page.locator('.army[data-army="2"]').click();
   const cells = await page.evaluate(() => {
     const st = window.sandtable.store.static!;
@@ -97,20 +97,63 @@ export async function stroke(page: Page, start: number, ...rest: number[]) {
   for (const p of rest) await pointAt(page, p);
 }
 
+/** The orders with those the staff has not answered yet. */
 export function planned(page: Page, id = 2) {
   return page.evaluate((id) => window.sandtable.ordersOf(id)!, id);
 }
 
-export function applied(page: Page, id = 2) {
+/** The plan of the staff, once it has answered everything. */
+export async function applied(page: Page, id = 2) {
+  await page.waitForFunction((id) => window.sandtable.store.army(id) === window.sandtable.ordersOf(id), id);
   return page.evaluate((id) => window.sandtable.store.army(id)!, id);
 }
 
-/** Allow next-tick commands to apply before testing the server view. */
+/**
+ * Runs the match until the condition holds, or for `ticks` at the most, and pauses it. The page
+ * looks at every tick itself and pauses at that one: from here to the button a busy machine lets
+ * many more go by. `condition` and `caught` see the store as `s`, a province and a railway by
+ * their keys as `at(key)` and `rail(key, key)`, and a division by its name as `named(name)`.
+ * Returns whether it held, and what `caught` was then.
+ */
+export async function run(page: Page, ticks: number, condition = "false", caught = "null") {
+  type Seen = { ok: boolean; caught: unknown };
+  const stands = await page.evaluate(([ticks, condition, caught]) => {
+    const { store: s, session } = window.sandtable;
+    // Asked before the match can be paused from here: what stands still after that is not to be resumed.
+    const { paused } = s.status!;
+    const id = (key: string) => s.static!.provinces.findIndex((p) => p.key === key);
+    const at = (key: string) => s.provinces[id(key)];
+    const rail = (a: string, b: string) => s.rails.find((r) => r.a === id(a) && r.b === id(b));
+    const named = (name: string) => s.divisions.find((d) => d.name === name);
+    const [met, take] = [condition, caught].map((code) => {
+      const ask = new Function("s", "at", "rail", "named", `return (${code});`);
+      return () => ask(s, at, rail, named);
+    });
+    const last = s.tick + ticks;
+    const seen = new Promise<Seen>((done) => {
+      const off = s.subscribe((change) => {
+        if (change === "plan" || change === "welcome") return;
+        // Not before it runs: to pause it now would go unheard, and nobody would after the button.
+        if (s.status!.paused) return;
+        const ok = Boolean(met());
+        if (!ok && s.tick < last) return;
+        off();
+        session.send({ case: "setPause", value: { paused: true } });
+        done({ ok, caught: ok ? structuredClone(take()) : null });
+      });
+    });
+    Object.assign(window, { seen });
+    return paused;
+  }, [ticks, condition, caught] as const);
+  if (stands) await page.getByRole("button", { name: "재개", exact: true }).click();
+  const seen = await page.evaluate(() => (window as unknown as { seen: Promise<Seen> }).seen);
+  await settled(page);
+  return seen;
+}
+
+/** Lets some ticks go by: commands are applied in the next one. */
 export async function advance(page: Page, ticks = 2) {
-  const at = await page.evaluate(() => window.sandtable.store.tick);
-  await resume(page);
-  await page.waitForFunction((tick) => window.sandtable.store.tick >= tick, at + ticks);
-  await pause(page);
+  await run(page, ticks);
 }
 
 /** All initial contacts are one connected front on this generated map. */
@@ -124,7 +167,105 @@ export function frontier(page: Page) {
   });
 }
 
+/**
+ * Every text of one frame, and what it belongs to: the marker of divisions that stand together, the
+ * mark of a factory, or the rest. What is kept from one frame to the next is written again.
+ */
+export function written(page: Page): Promise<{ text: string; of: "stack" | "factory" | "" }[]> {
+  return page.evaluate(() => {
+    type Any = (...args: unknown[]) => unknown;
+    const g = window.sandtable as unknown as { store: unknown; cam: unknown; hl: unknown; renderer: { draw: Any; drawFactory: Any; ordersOf: number[]; stamps: { put: Any; clear(): void } } };
+    const { renderer: r } = g;
+    r.ordersOf = [];
+    r.stamps.clear();
+    let of: "stack" | "factory" | "" = "";
+    const out: { text: string; of: "stack" | "factory" | "" }[] = [];
+    const proto = CanvasRenderingContext2D.prototype;
+    const { fillText } = proto;
+    const { put } = r.stamps;
+    const { drawFactory } = r;
+    const during = (what: typeof of, f: Any, self: unknown): Any => (...args) => {
+      of = what;
+      try {
+        return f.apply(self, args);
+      } finally {
+        of = "";
+      }
+    };
+    proto.fillText = function (text: string, x: number, y: number) {
+      out.push({ text, of });
+      fillText.call(this, text, x, y);
+    };
+    r.stamps.put = (...args) => during(String(args[0]).startsWith("stack ") ? "stack" : "", put, r.stamps)(...args);
+    r.drawFactory = during("factory", drawFactory, r);
+    try {
+      r.draw(g.store, g.cam, g.hl, performance.now());
+    } finally {
+      proto.fillText = fillText;
+      r.stamps.put = put;
+      r.drawFactory = drawFactory;
+    }
+    return out;
+  });
+}
+
 export async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);
   await page.screenshot({ path: `test-results/screens/ops-${name}.png` });
+}
+
+/**
+ * Waits until a drawing begun after now is over: what was done before is on the map, and the
+ * counters are where it drew them. While a match runs on a map that takes longer to draw than a
+ * tick, a newer view always waits, and `drawn` would not come.
+ */
+export async function redrawn(page: Page) {
+  const n = await page.evaluate(() => window.sandtable.drawings);
+  await page.waitForFunction((n) => window.sandtable.drawn || window.sandtable.drawings >= n + 2, n);
+}
+
+/**
+ * Waits until the map fills its place. Picking a division folds the orders of its corps away, and
+ * the map, with that much more room, is fitted anew in a later frame: on a slow machine, well after the click.
+ */
+export const fitted = (page: Page) => page.waitForFunction(() => {
+  const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+  return Math.abs(map.height - map.clientHeight * devicePixelRatio) <= 1;
+});
+
+/** The province with the largest factory of a faction (an ID, from 1). */
+export function largestFactory(page: Page, faction: number): Promise<number> {
+  return page.evaluate((faction) => {
+    const { provinces } = window.sandtable.store;
+    const own = provinces.flatMap((p, id) => (p.controller === faction ? [id] : []));
+    return own.reduce((a, b) => (provinces[b].factory > provinces[a].factory ? b : a));
+  }, faction);
+}
+
+/** How close the pages are that were zoomed in already: the camera stays that close until a reload. */
+const zoomed = new WeakMap<Page, number>();
+
+/** Moves the camera until the province is near the middle of the map, then zooms in once. */
+export async function focus(page: Page, id: number, zoom = true) {
+  const box = (await page.locator("canvas.map").boundingBox())!;
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (let i = 0; i < 12; i++) {
+    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), id))!;
+    const [dx, dy] = [mid.x - at.x, mid.y - at.y];
+    if (Math.abs(dx) < 40 && Math.abs(dy) < 40) break;
+    const step = (d: number) => Math.max(-250, Math.min(250, d));
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(mid.x + step(dx), mid.y + step(dy), { steps: 4 });
+    await page.mouse.up({ button: "middle" });
+  }
+  const scale = await page.evaluate(() => window.sandtable.cam.scale);
+  if (zoom && scale < (zoomed.get(page) ?? Infinity)) {
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction((s) => window.sandtable.cam.scale > s, scale);
+    zoomed.set(page, await page.evaluate(() => window.sandtable.cam.scale));
+    await focus(page, id, false);
+  }
+  await redrawn(page);
 }

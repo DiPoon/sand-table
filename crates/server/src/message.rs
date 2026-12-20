@@ -47,6 +47,8 @@ pub enum ErrorCode {
     NotHost,
     /// 범위 밖의 배속이다.
     InvalidSpeed,
+    /// 범위 밖의 제한 시간이다.
+    InvalidTimeLimit,
     /// 송신 큐가 넘쳤다.
     SlowConsumer,
     /// 서버가 멈춘다.
@@ -86,12 +88,18 @@ pub struct Status {
     pub tick: u64,
     /// 호스트의 진영. 아무도 없으면 `None`이다.
     pub host: Option<FactionId>,
-    /// 접속해 있는 참가자. 진영 번호 순.
+    /// 접속해 있는 참가자. 진영 번호 순. 상대는 들지 않는다.
     pub players: Vec<PlayerInfo>,
-    /// 진 진영과 그 까닭. 진영 번호 순.
+    /// 대기실에서: 시작할 때 비어 있는 진영을 상대가 맡는가.
+    pub fill: bool,
+    /// 상대가 맡은 진영. 번호 순이고, 모두에게 공개다.
+    pub opponents: Vec<FactionId>,
+    /// 진 진영과 그 까닭, 남은 땅이 간 곳. 진영 번호 순.
     pub defeats: Vec<(FactionId, Defeat)>,
     /// 끝난 판의 결과. 끝나기 전에는 `None`이다.
     pub result: Option<MatchResult>,
+    /// 이 판의 제한 시간(틱). 대기실에서 호스트가 바꾼다. 없으면 시간으로는 끝나지 않는다.
+    pub time_limit: Option<u64>,
 }
 
 /// 끝난 판의 결과. 상대의 집결량과 잃은 사단의 수는 여기서 처음 보인다.

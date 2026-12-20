@@ -1,13 +1,14 @@
 //! 사람 없이 판을 두는 두 예제(`balance`, `duel`)가 함께 쓰는 것: 군단과 생산품을 정해 둔 방침대로
-//! 움직인다.
+//! 움직인다. 군단은 사람의 화면처럼 참모를 거쳐 지휘한다.
 
 use std::collections::BTreeSet;
 
 use sim::economy::Reach;
 use sim::{
-    Build, Command, EconomyRules, FactionId, Job, Order, ProvinceId, State, Task, UnitTypeId, Wait,
-    World,
+    Build, Command, EconomyRules, FactionId, Job, Order, ProvinceId, State, UnitTypeId, World,
 };
+use staff::{Map, Staff, Task, Wait};
+use view::View;
 
 /// 군단이 무엇을 하는가.
 #[derive(Clone, Copy, PartialEq)]
@@ -31,44 +32,66 @@ pub enum Policy {
     Raise,
 }
 
-/// 진영의 군단들에게 줄 명령. 명령을 다 마친 군단에는 새로 준다.
-pub fn orders(world: &World, state: &State, faction: FactionId, plan: Plan) -> Vec<Command> {
-    let control: Vec<_> = state.provinces.iter().map(|p| p.controller).collect();
-    let mut out = Vec::new();
-    let own = state.armies.iter().filter(|a| a.faction == faction);
-    for (nth, army) in own.enumerate() {
-        let attacks = plan == Plan::Attack || (plan == Plan::OneAttacks && nth == 0);
-        if army.dissolved || army.running {
-            continue;
-        }
-        let border = (0..control.len()).map(ProvinceId::from_index).find(|&p| {
-            control[p.index()] == Some(faction)
-                && world.province(p).edges.iter().any(|e| {
-                    world.passable(e.to) && control[e.to.index()].is_some_and(|c| c != faction)
-                })
-        });
-        let Some(border) = border else { continue };
-        let enemy = world.province(border).edges.iter().map(|e| e.to);
-        let enemy = enemy
-            .filter(|&p| world.passable(p) && control[p.index()] != Some(faction))
-            .find_map(|p| Task::destroy(world, &control, faction, p));
-        let task = if attacks {
-            enemy
-        } else {
-            Some(Task::Front(border))
-        };
-        let Some(task) = task else { continue };
-        let order = |order| Command { faction, order };
-        if army.queue.is_empty() && army.wait != Some(Wait::Paused) {
-            out.push(order(Order::Queue {
-                army: army.id,
-                order_id: army.last_order_id + 1,
-                task,
-            }));
-        }
-        out.push(order(Order::Start { army: army.id }));
+/// 진영 하나의 군을 이끄는 참모.
+pub struct Corps {
+    faction: FactionId,
+    staff: Staff,
+}
+
+impl Corps {
+    pub fn new(world: &World, faction: FactionId) -> Self {
+        let staff = Staff::new(Map::of(world), faction);
+        Self { faction, staff }
     }
-    out
+
+    /// 다음 틱에 사단들이 할 일. 작전을 다 마친 군단에는 방침대로 새로 준다. 틱마다 한 번 부른다.
+    /// `anew`면 하던 작전을 거두고 새로 준다.
+    pub fn orders(&mut self, world: &World, state: &State, plan: Plan, anew: bool) -> Vec<Command> {
+        let faction = self.faction;
+        let control = |p: ProvinceId| state.controller(p);
+        self.staff.observe(&View::build(world, state, faction));
+        let armies: Vec<_> = self.staff.armies().cloned().collect();
+        for (nth, army) in armies.into_iter().enumerate() {
+            let mut idle = army.queue.is_empty();
+            if anew {
+                let cancel = staff::Order::Cancel { army: army.id };
+                self.staff.order(&cancel).expect("자기 군단이다");
+                idle = true;
+            } else if army.running {
+                continue;
+            }
+            let border = (0..state.provinces.len())
+                .map(ProvinceId::from_index)
+                .find(|&p| {
+                    control(p) == Some(faction)
+                        && world.province(p).edges.iter().any(|e| {
+                            world.passable(e.to) && control(e.to).is_some_and(|c| c != faction)
+                        })
+                });
+            let Some(border) = border else { continue };
+            let attacks = plan == Plan::Attack || (plan == Plan::OneAttacks && nth == 0);
+            let task = if attacks {
+                let mut beyond = world.province(border).edges.iter().map(|e| e.to);
+                let enemy = beyond.find(|&p| world.passable(p) && control(p) != Some(faction));
+                let Some(enemy) = enemy else { continue };
+                Task::Destroy(enemy)
+            } else {
+                Task::Front(border)
+            };
+            if idle && (anew || army.wait != Some(Wait::Paused)) {
+                let queue = staff::Order::Queue {
+                    army: army.id,
+                    order_id: army.last_order_id + 1,
+                    task,
+                };
+                self.staff.order(&queue).expect("접경한 칸이다");
+            }
+            // 예약한 것도 없이 실패로 멈춰 있으면 풀기만 한다.
+            let _ = self.staff.order(&staff::Order::Start { army: army.id });
+        }
+        let given = self.staff.commands().into_iter();
+        given.map(|order| Command { faction, order }).collect()
+    }
 }
 
 /// 놀고 있는 생산품이 없게 일을 벌인다. 사람이 할 만한 만큼만: 벌여 둔 일이 틱당 집결의 두 배를
@@ -101,7 +124,7 @@ pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -
             let corps: Vec<_> = state
                 .armies
                 .iter()
-                .filter(|a| a.faction == faction && !a.field && !a.dissolved)
+                .filter(|a| a.faction == faction && !a.vacant)
                 .map(|a| a.id)
                 .collect();
             let turn = usize::try_from(nth).unwrap_or(0) % corps.len().max(1);

@@ -40,7 +40,7 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "recovering" | "stranded" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "holding";
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
@@ -53,7 +53,8 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
   const worn = !!type && (d.org < type.maxOrg || d.strength < type.maxStrength);
   const what = d.retreating ? "retreating"
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
-    : next !== undefined && d.halt !== Halt.ORGANIZATION ? "moving"
+    : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
+    : next !== undefined && d.halt === Halt.OPPOSED ? "blocked"
     : !worn ? "holding"
     : d.supply > 0 ? "recovering" : "stranded";
   return { what, direct };

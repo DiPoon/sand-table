@@ -2,13 +2,25 @@
 // while the match runs. On the sample map the 2nd Infantry attacks Jadewater out
 // of Fallowfield, the only province of its side next to it, and the enemy walks
 // into Fallowfield behind it. Played twice: the player sends the division, and
-// in the next match its corps does.
+// in the next match its corps does. S takes back what was ordered to the division
+// itself and gives it back to its corps (docs/operations.md section 5.6): it never
+// leaves an order of its own behind.
+import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
+import { ClientMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
 import { clickCell, join, pause, resume } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8104" });
 
 test("a division with no way out fights on, and forgets where it was to go next", async ({ page }) => {
+  // What the page sends to move its divisions.
+  const marches: number[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => {
+    const { msg } = fromBinary(ClientMessageSchema, payload as Buffer);
+    if (msg.case === "command" && (msg.value.cmd.case === "marchDivision" || msg.value.cmd.case === "haltDivision")) {
+      marches.push(msg.value.cmd.value.divisionId);
+    }
+  }));
   const other = await page.context().newPage();
   await join(page, "alice", "azure");
   await join(other, "bob", "crimson");
@@ -20,13 +32,14 @@ test("a division with no way out fights on, and forgets where it was to go next"
   };
   await start();
 
-  const { home, target, next, way, infantry, defender, raider } = await page.evaluate(() => {
+  const { home, target, next, way, infantry, defender, raider, first } = await page.evaluate(() => {
     const { static: st, divisions } = window.sandtable.store;
     const province = (key: string) => st!.provinces.find((p) => p.key === key)!.id;
     const division = (name: string) => divisions.find((d) => d.name === name)!.id;
     return {
       home: province("p06"), target: province("p10"), next: province("p14"), way: province("p07"),
       infantry: division("2nd Infantry"), defender: division("12th Infantry"), raider: division("13th Infantry"),
+      first: division("1st Infantry"),
     };
   });
   const select = async (on: Page, id: number) => {
@@ -92,10 +105,10 @@ test("a division with no way out fights on, and forgets where it was to go next"
 
   // Pressed again, there is nothing left to take back, and nothing is ordered: a
   // division that pulls out as soon as it can must not be told to stay.
-  expect(await page.evaluate(() => {
-    window.sandtable.cancelDivisionOrders();
-    return window.sandtable["pending"].size;
-  })).toBe(0);
+  const told = marches.length;
+  await page.keyboard.press("s");
+  await ticks(2);
+  expect(marches.slice(told).filter((id) => id === infantry)).toEqual([]);
 
   await winAndStay();
 
@@ -103,6 +116,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await other.locator(".surrender").click();
   await other.getByRole("button", { name: "항복합니다" }).click();
   await page.locator(".result .primary").click();
+  await other.getByRole("button", { name: "닫고 대기실로" }).click();
   await start();
   await cutOff(async () => {
     await select(page, infantry);
@@ -111,20 +125,35 @@ test("a division with no way out fights on, and forgets where it was to go next"
     await clickCell(page, target, "right");
   }, []);
 
-  // While paused, the player queues a move of its own and calls it off. The corps
-  // still has the division until the next tick, but it is the player's order that goes.
+  // While paused, the player queues a move of its own and calls it off. The
+  // division is its corps' again, and fights on for it.
+  const forCorps = page.locator(".toast", { hasText: "군단의 작전으로 싸우는 중" });
+  const post = () => page.evaluate((id) => window.sandtable.store.division(id)!.post, infantry);
   await pause(page);
   await select(page, infantry);
   await queue(page, next);
-  const waiting = () => page.evaluate(() => [...window.sandtable["pending"].values()].map((m) => [m.dest, m.applyTick >= 0]));
-  await expect.poll(waiting).toEqual([[next, true]]);
+  await expect.poll(async () => (await look()).path).toEqual([next]);
   await page.keyboard.press("s");
-  await expect.poll(waiting).toEqual([[next, true], [target, true]]);
+  await expect(forCorps).toBeVisible();
+  await expect.poll(look).toEqual({ at: target, path: [], waypoints: [], attacks: true, home: 2, battle: true });
+  expect(await post()).toBe(target);
   await resume(page);
   await ticks(2);
   expect(await look()).toEqual({ at: target, path: [], waypoints: [], attacks: true, home: 2, battle: true });
   await winAndStay();
 
+  // The way back is opened: the raider leaves Fallowfield and the 1st Infantry walks
+  // in. Supplied again, the infantry gets back what it takes to attack.
+  await select(other, raider);
+  await clickCell(other, way, "right");
+  await select(page, first);
+  await clickCell(page, home, "right");
+  await expect.poll(async () => (await look()).home, { timeout: 60_000 }).toBe(1);
+  await page.waitForFunction((id) => {
+    const s = window.sandtable.store;
+    const d = s.division(id)!;
+    return d.org * 4 >= s.static!.unitTypes[d.type].maxOrg;
+  }, infantry, { timeout: 60_000 });
   // The corps goes on to where the defender went. There is a way back this time,
   // and the division still does not leave the battle its corps sent it to.
   await page.locator(".army[data-army]", { hasText: "2nd Corps" }).click();
@@ -133,13 +162,16 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await pause(page);
   await select(page, infantry);
   await queue(page, target);
-  await expect.poll(waiting).toEqual([[target, true]]);
+  await expect.poll(async () => (await look()).path).toEqual([target]);
   await page.keyboard.press("s");
-  // From here the division fights on an order of the player's own, and says so.
-  await expect(page.locator(".toast", { hasText: "쌓은 이동을 거뒀습니다" })).toBeVisible();
-  await expect(page.locator(".toast", { hasText: "군단의 작전으로 싸우는 중" })).toHaveCount(0);
-  await expect.poll(waiting).toEqual([[target, true], [next, true]]);
+  await expect(forCorps.first()).toBeVisible();
+  await expect.poll(look).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
   await resume(page);
   await ticks(2);
   expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
+  // Once a tick has passed, S again changes nothing: the fight is still its corps'.
+  await page.keyboard.press("s");
+  await ticks(2);
+  expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
+  expect(await post()).toBe(next);
 });

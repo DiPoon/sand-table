@@ -7,11 +7,9 @@
 use alloc::vec::Vec;
 
 use crate::id::{FactionId, ProvinceId};
-use crate::lifecycle;
-use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::precedence::{self, Rank};
-use crate::state::{Assignment, State};
+use crate::state::State;
 use crate::works;
 use crate::world::World;
 
@@ -21,7 +19,6 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
         seed,
         provinces,
         divisions,
-        armies,
         factions,
         ..
     } = state;
@@ -44,25 +41,19 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
 
     for &(at, _, _, faction) in &takers {
         let province = &mut provinces[at.index()];
-        let previous = province.controller.replace(faction);
+        province.controller = Some(faction);
         // 남은 진영과의 싸움은 편이 바뀐 새 전투다.
         province.in_battle = false;
         for d in divisions.iter_mut().filter(|d| d.location == at) {
             d.role = None;
-            if d.retreating || d.faction != faction {
-                continue;
+            if !d.retreating && d.faction == faction {
+                d.entry = None;
             }
-            d.entry = None;
-            // 스스로 물러나던 사단은 더 나갈 까닭이 없다.
-            if d.assignment == Assignment::Withdraw {
-                crate::engine::apply_move(d, Default::default());
-            }
-            movement::finish_orders(armies, d);
         }
-        lifecycle::capture(world, armies, provinces, divisions, at, previous);
     }
-    if !takers.is_empty() {
+    let taken = !takers.is_empty();
+    if taken {
         works::release_lost(provinces, factions);
     }
-    !takers.is_empty()
+    taken
 }

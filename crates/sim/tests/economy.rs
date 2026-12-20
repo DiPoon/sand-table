@@ -276,9 +276,10 @@ fn an_approaching_attack_does_not_stop_a_province() {
     add_division(&mut world, 0, 1, None);
     add_division(&mut world, 1, 2, None);
     let mut g = Game::new(world);
-    let attack = Order::Move {
+    let attack = Order::March {
         division: DivisionId(1),
-        destination: p(2),
+        path: vec![p(2)],
+        afresh: false,
     };
     g.order(&[Command {
         faction: side(0),
@@ -814,9 +815,10 @@ fn a_full_supply_heals_in_one_tick_and_idling_is_free() {
     g.step();
     assert_eq!((g.d(1).strength, g.stock(0)), (10_000, 850));
     assert_eq!(g.d(1).received, 150 * PRODUCT);
-    let walk = Order::Move {
+    let walk = Order::March {
         division: DivisionId(1),
-        destination: p(2),
+        path: vec![p(2)],
+        afresh: false,
     };
     g.order(&[Command {
         faction: side(0),
@@ -969,7 +971,7 @@ fn random_matches_never_create_or_lose_products() {
         let (mut repaired, mut carried, mut short) = (0, 0, 0);
         for _ in 0..600 {
             let before = stocks(&g.state);
-            let commands = script.commands(&g.state, 40);
+            let commands = script.commands(&world, &g.state, 40);
             let result = g.engine.step(&mut g.state, &commands);
             assert_eq!(result.approximated, []);
             assert_conserved(before, &g.state);

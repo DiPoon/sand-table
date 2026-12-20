@@ -1,0 +1,136 @@
+//! 참모가 아는 우리 사단 하나: 뷰에 보이는 것과, 참모가 정해 준 일.
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use sim::{ArmyId, DivisionId, ProvinceId, UnitTypeId};
+use view::{DivisionView, OwnDetails};
+
+/// 사단이 지금 하는 일. 전술적 후퇴는 이 값보다 앞선다.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Assignment {
+    /// 맡은 일이 없다.
+    #[default]
+    Idle,
+    /// 플레이어의 직접 명령.
+    Manual,
+    /// 전선 배치.
+    Hold,
+    /// 조직의 집결.
+    Rally,
+    /// 플레이어가 지정한 적지 점령.
+    Occupy,
+    /// 집결 중 공격이 중단되어 군단의 출발 문턱까지 회복하기를 기다린다. 물러나는 동안에도 남는다.
+    Recovering,
+    /// 적 칸에서 싸우다가 맡은 작전이 없어져 스스로 걸어 나온다(operations.md §4).
+    Withdraw,
+}
+
+/// 우리 사단 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Division {
+    /// 번호.
+    pub id: DivisionId,
+    /// 유닛 타입.
+    pub unit_type: UnitTypeId,
+    /// 있는 칸.
+    pub location: ProvinceId,
+    /// 병력. 잃은 사단은 정리하기 전까지 0이다.
+    pub strength: i32,
+    /// 조직력.
+    pub org: i32,
+    /// 후퇴 중인가. 후퇴하는 사단은 명령을 받지 않는다.
+    pub retreating: bool,
+    /// 다음 칸까지 쌓은 진행도.
+    pub progress: i64,
+    /// 적 칸에 들어가 싸우고 있으면 떠나온 칸.
+    pub entered_from: Option<ProvinceId>,
+    /// 속한 군단. 방금 만들게 한 군단이면 다음 뷰까지 쓰지 않는 번호다.
+    pub corps: Option<ArmyId>,
+    /// 참모가 걷게 하려는 길. 서버에 보낸 길은 이보다 짧을 수 있다([`crate::Staff::commands`]).
+    pub path: VecDeque<ProvinceId>,
+    /// 그다음에 차례로 갈 곳. 직접 받은 명령에만 쌓인다.
+    pub waypoints: Vec<ProvinceId>,
+    /// 맡은 자리: 지킬 곳이거나 향할 곳.
+    pub post: Option<ProvinceId>,
+    /// 자리와 길의 까닭.
+    pub assignment: Assignment,
+}
+
+impl Division {
+    /// 처음 보는 사단. 이미 걷거나 싸우고 있으면 그 일을 직접 받은 명령처럼 마친다.
+    pub(crate) fn seen(view: &DivisionView, own: &OwnDetails) -> Self {
+        let busy = !view.retreating && (!own.path.is_empty() || own.entered_from.is_some());
+        Self {
+            id: view.id,
+            unit_type: view.unit_type,
+            location: view.province,
+            strength: view.strength,
+            org: view.org,
+            retreating: view.retreating,
+            progress: own.progress,
+            entered_from: own.entered_from,
+            corps: own.army,
+            path: own.path.iter().copied().collect(),
+            waypoints: Vec::new(),
+            post: None,
+            assignment: if busy {
+                Assignment::Manual
+            } else {
+                Assignment::Idle
+            },
+        }
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.strength > 0
+    }
+
+    /// 길의 다음 칸. 멈춰 있으면 `None`이다.
+    pub fn next_province(&self) -> Option<ProvinceId> {
+        self.path.front().copied()
+    }
+
+    /// 군단의 배치를 받을 수 있는가. 후퇴와 직접 명령이 먼저다.
+    pub(crate) fn available(&self) -> bool {
+        !self.retreating && self.assignment != Assignment::Manual
+    }
+
+    /// 조직에서 받은 자리와 무관한 일을 하는가(직접 명령, 물러나기) 또는 하는 일이 없는가.
+    pub(crate) fn off_duty(&self) -> bool {
+        matches!(
+            self.assignment,
+            Assignment::Manual | Assignment::Idle | Assignment::Withdraw
+        )
+    }
+
+    /// 새 길을 준다. 첫 구간이 지금과 같으면 진행도를 그대로 두고, 다르면(멈춤 포함) 0으로
+    /// 되돌린다. 서버가 이동 명령을 받을 때와 같은 규칙이다(rules.md §1).
+    pub(crate) fn walk(&mut self, path: VecDeque<ProvinceId>) {
+        if path.is_empty() || self.next_province() != path.front().copied() {
+            self.progress = 0;
+        }
+        self.path = path;
+    }
+
+    /// 조직에서 받은 자리를 지운다. 길은 그대로라 후퇴 중인 사단에도 쓴다.
+    pub(crate) fn forget(&mut self) {
+        self.post = None;
+        self.assignment = Assignment::Idle;
+    }
+
+    /// 자리와 길을 함께 거둔다.
+    ///
+    /// 적 칸에 들어가 있는 사단은 서 있을 수 없으므로 스스로 물러난다. 이미 걸어 나오고 있으면
+    /// (적 칸에서는 아군 칸으로만 나설 수 있다) 그 걸음을 잇고, 아니면 명령을 내기 전에 길을
+    /// 정한다(`Desk::withdraw`).
+    pub(crate) fn stop(&mut self) {
+        self.forget();
+        if self.entered_from.is_none() {
+            self.walk(VecDeque::new());
+            return;
+        }
+        self.assignment = Assignment::Withdraw;
+        self.path.truncate(usize::from(self.progress > 0));
+    }
+}

@@ -1,10 +1,10 @@
 // What a player new to the economy has to find: where divisions are raised,
-// the button for it in the long panel of a capital, and a word when something
+// the button for it in the long panel of a large city, and a word when something
 // is ready or the stocks have run dry. Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, pause, resume, settled } from "./army-match";
+import { advance, join, largestFactory, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
 
@@ -36,23 +36,23 @@ const FACTORY = [0x3d, 0x3a, 0x52] as const;
 const DRY = [0xe2, 0x57, 0x1e] as const;
 
 /** Screen position of a province, from a rule run in the page. */
-async function pick(page: Page, which: "capital" | "hub" | "bare") {
+async function pick(page: Page, which: "city" | "hub" | "bare") {
   // The bar of the corps may just have changed its size, and the map with it.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.waitForFunction(() => window.sandtable.drawn);
-  return page.evaluate((which) => {
+  const city = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+  return page.evaluate(([which, city]) => {
     const g = window.sandtable;
     const s = g.store;
-    const capital = s.static!.factions[s.factionId - 1].capital;
     // Away from the list at the side, and behind the front.
     const free = (p: number) => {
       const at = g.screenOf(p)!;
       return document.elementFromPoint(at.x, at.y) instanceof HTMLCanvasElement && !s.divisionsIn(p).length && s.provinces[p].own!.delivery > 0;
     };
-    const own = s.provinces.flatMap((p, id) => (p.own && id !== capital && free(id) ? [id] : []));
-    const id = which === "capital" ? capital : own.find((p) => (which === "hub") === s.provinces[p].hub > 0 && (which === "hub" || s.provinces[p].factory === 0))!;
+    const own = s.provinces.flatMap((p, id) => (p.own && id !== city && free(id) ? [id] : []));
+    const id = which === "city" ? city : own.find((p) => (which === "hub") === s.provinces[p].hub > 0 && (which === "hub" || s.provinces[p].factory === 0))!;
     return { id, ...g.screenOf(id)! };
-  }, which);
+  }, [which, city] as const);
 }
 
 test("raise a division, find the button, and hear of what is ready", async ({ context }) => {
@@ -66,10 +66,17 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   await a.locator(".speed", { hasText: "5" }).click();
   const tool = (name: string) => a.locator(".build-tool", { hasText: name });
   const toast = (text: string) => a.locator(".toast.link", { hasText: text });
+  // While the match stands still: a notice that comes up meanwhile would move this one away.
   const follow = async (text: string) => {
     const box = (await toast(text).boundingBox())!;
     await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   };
+  // How long a notice stays is not looked at here, and a busy machine may take longer to get to it.
+  await a.evaluate(() => {
+    const { toasts } = window.sandtable as unknown as { toasts: { show(text: string, kind?: string, ms?: number, go?: () => void): unknown } };
+    const show = toasts.show.bind(toasts);
+    toasts.show = (text, kind, ms, go) => show(text, kind, go ? 120_000 : ms, go);
+  });
 
   await test.step("the tools say when it is late or dear", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
@@ -77,8 +84,8 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(tool("생산 시설").locator(".worth")).not.toHaveClass(/late/);
     // Orange only when there is no time left to build it: a level takes 35 hours.
     const left = (ticks: number) => a.evaluate((ticks) => {
-      const g = window.sandtable as unknown as { store: { tick: number; static: { timeLimit: number } }; updateWorks(): void };
-      g.store.static.timeLimit = g.store.tick + ticks;
+      const g = window.sandtable as unknown as { store: { tick: number; status: { timeLimit: number } }; updateWorks(): void };
+      g.store.status.timeLimit = g.store.tick + ticks;
       g.updateWorks();
     }, ticks);
     await left(34);
@@ -157,12 +164,12 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(a.locator(".panel")).toContainText("사단은 허브가 있는 칸에서 만듭니다");
   });
 
-  await test.step("the panel of a capital keeps the button in the window", async () => {
+  await test.step("the panel of a large city keeps the button in the window", async () => {
     for (const [width, height] of [[1440, 860], [1600, 900], [1280, 720]]) {
       await a.setViewportSize({ width, height });
       await a.keyboard.press("Escape");
-      const capital = await pick(a, "capital");
-      await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), capital.id);
+      const city = await pick(a, "city");
+      await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), city.id);
       const button = a.getByRole("button", { name: "창설", exact: true });
       const inside = await button.evaluate((b) => {
         const box = b.getBoundingClientRect();
@@ -171,7 +178,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
       expect(inside, `${width}×${height}`).toBe(true);
     }
     await a.setViewportSize({ width: 1440, height: 860 });
-    await shot(a, "2-capital");
+    await shot(a, "2-city");
   });
 
   await test.step("what is ready is told once, together, and leads there", async () => {
@@ -181,11 +188,13 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.mouse.click(site.x, site.y);
     await a.keyboard.press("Escape");
     await resume(a);
-    await expect(toast("생산 시설 레벨 1 완공")).toBeVisible({ timeout: 20_000 });
+    await expect(toast("생산 시설 레벨 1 완공")).toBeVisible({ timeout: 60_000 });
+    await pause(a);
     await shot(a, "3-built");
     await follow("생산 시설 레벨 1 완공");
     await expect(a.locator(".panel h2")).toHaveText(await a.evaluate((p) => window.sandtable.store.static!.provinces[p].name, site.id));
-    await expect(toast("창설 완료")).toBeVisible({ timeout: 20_000 });
+    await resume(a);
+    await expect(toast("창설 완료")).toBeVisible({ timeout: 60_000 });
     await pause(a);
     const raised = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).length);
     expect(raised).toBe(31);
@@ -273,7 +282,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
   });
 
   await test.step("the list says where the last products go, and dry stocks are told once", async () => {
-    await expect(a.locator(".claim", { hasText: "사단 창설" }).locator(".claim-received")).toHaveText("");
+    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText("시킨 일 없음");
     const hub = await pick(a, "hub");
     await a.evaluate((id) => (window.sandtable as unknown as { showProvince(p: number): void }).showProvince(id), hub.id);
     for (let i = 0; i < 2; i++) {
@@ -284,7 +293,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await expect(toast("허브의 재고가 바닥났습니다")).toBeVisible({ timeout: 30_000 });
     await expect(a.locator(".stockpile .value")).toHaveClass(/dry/);
     await pause(a);
-    await expect(a.locator(".claim", { hasText: "사단 창설" }).locator(".claim-received")).toHaveText(/^\+[1-9]\d*\/시간$/);
+    await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText(/^\+[1-9]\d*\/시간$/);
     await shot(a, "5-dry");
     expect(await painted(a, DRY, 12, 3), "the bars of empty hubs").toBeGreaterThan(0);
     await advance(a, 60);

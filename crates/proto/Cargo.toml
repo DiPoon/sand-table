@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 sim = { workspace = true }
 view = { workspace = true }
+staff = { workspace = true }
 prost = { workspace = true }
 
 [dev-dependencies]

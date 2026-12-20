@@ -7,6 +7,8 @@
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use data::Policy;
+
 use crate::map::{Map, River};
 
 /// 생성기가 쓰는 모든 파일의 첫머리. 이것으로 시작하지 않는 파일은 손으로 쓴 것이라 덮어쓰지
@@ -21,6 +23,9 @@ pub const DEFAULT_DATA: &str = "data";
 const INITIAL_STOCK: u32 = 250;
 /// 대전의 제한 시간(틱): 배속 2(틱마다 0.5초)에서 10분이다.
 const MATCH_TICKS: u32 = 1_200;
+/// 실제 지도에서 나라가 항복하는 기준(시작할 때의 생산 시설 레벨의 합 대비 ‰). 나라가 많은 판에서
+/// 마지막 칸까지 찾아다니지 않게 한다(rules.md §10). 대전의 지도에는 두지 않는다.
+const SURRENDER_BELOW: u32 = 200;
 
 impl Map {
     /// 두 파일의 첫머리: 다시 만드는 명령과, 손으로 고치지 말라는 말. 데이터 디렉토리 `dir`이
@@ -88,9 +93,6 @@ impl Map {
                 let _ = write!(out, "{vertex}");
             }
             out.push(']');
-            if p.victory_points > 0 {
-                let _ = write!(out, ", vp: {}", p.victory_points);
-            }
             if p.hub > 0 {
                 let _ = write!(out, ", hub: {}", p.hub);
             }
@@ -144,15 +146,21 @@ impl Map {
                 "time_limit: {MATCH_TICKS} # ticks; ten minutes at speed 2. Who gathers more then wins"
             );
         }
-        out.push_str("\nfactions:\n");
-        for (index, f) in self.factions.iter().enumerate() {
+        if self.geo.is_some() {
             let _ = writeln!(
                 out,
-                "  - id: {}\n    name: {}\n    capital: {}\n    provinces:",
-                f.key,
-                quoted(&f.name),
-                self.provinces[f.capital].key,
+                "surrender_below: {SURRENDER_BELOW} # permille of its factory levels at the start; a faction left with less surrenders"
             );
+        }
+        out.push_str("\nfactions:\n");
+        for (index, f) in self.factions.iter().enumerate() {
+            let _ = writeln!(out, "  - id: {}\n    name: {}", f.key, quoted(&f.name),);
+            let policy = match f.policy {
+                None => "",
+                Some(Policy::Attack) => "    policy: attack\n",
+                Some(Policy::Defend) => "    policy: defend\n",
+            };
+            let _ = writeln!(out, "{policy}    provinces:");
             let held: Vec<&str> = self
                 .land_provinces()
                 .filter(|&p| self.faction_of(p) == Some(index))
@@ -194,7 +202,7 @@ fn push_wrapped(out: &mut String, keys: &[&str]) {
 
 /// YAML 목록 `name`을 쓴다. 항목이 없으면 `name: []`이다. `name:` 뒤에 아무것도 없으면
 /// YAML에서는 목록이 아니라 null이고, 러스트 로더는 그것을 거부한다(간격이 아주 좁아 허브가
-/// 수도뿐인 맵에는 철도가 없다).
+/// 하나뿐인 맵에는 철도가 없다).
 fn push_list(out: &mut String, name: &str, items: &[String]) {
     if items.is_empty() {
         let _ = writeln!(out, "{name}: []");

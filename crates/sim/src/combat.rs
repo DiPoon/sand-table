@@ -21,12 +21,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::id::{ArmyId, ProvinceId};
+use crate::corps::Leadership;
+use crate::id::ProvinceId;
 use crate::occupancy::Occupancy;
-use crate::operations::{self, OperationsScratch};
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
-use crate::state::{Army, Assignment, Division, ProvinceState, Role, State};
+use crate::state::{Division, ProvinceState, Role, State};
 use crate::world::World;
 
 /// 전투 단계의 임시 버퍼. 틱마다 새로 할당하지 않도록 엔진이 들고 다시 쓴다.
@@ -116,12 +116,8 @@ pub(crate) fn org_permille(world: &World, division: &Division) -> i64 {
 }
 
 /// 적지로 나설 수 있는가(rules.md §2 "나아갈 조직력").
-///
-/// 어느 명령이든 최소 조직력이 있어야 한다. 집결 중에 공격이 끊긴 사단은 군단장의 문턱까지
-/// 회복해 `Recovering`이 풀려야 다시 나선다.
 pub(crate) fn is_fit(world: &World, division: &Division) -> bool {
-    division.assignment != Assignment::Recovering
-        && org_permille(world, division) >= world.rules.min_advance_org
+    org_permille(world, division) >= world.rules.min_advance_org
 }
 
 /// 단계 2.5를 진행한다.
@@ -130,7 +126,7 @@ pub(crate) fn run(
     state: &mut State,
     scratch: &mut CombatScratch,
     occupancy: &mut Occupancy,
-    operations: &OperationsScratch,
+    leadership: &Leadership,
 ) {
     let round = Round {
         seed: state.seed,
@@ -140,15 +136,14 @@ pub(crate) fn run(
     let State {
         provinces,
         divisions,
-        armies,
         ..
     } = state;
 
     find_battles(scratch, provinces, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
-    compute_damage(world, round, scratch, divisions, operations);
+    compute_damage(world, round, scratch, divisions, leadership);
     apply_damage(scratch, occupancy, divisions);
-    break_and_retreat(world, occupancy, provinces, divisions, armies);
+    break_and_retreat(world, occupancy, provinces, divisions);
     mark_ongoing_battles(scratch, provinces, divisions);
 }
 
@@ -298,7 +293,7 @@ fn compute_damage(
     round: Round,
     scratch: &mut CombatScratch,
     divisions: &[Division],
-    operations: &OperationsScratch,
+    leadership: &Leadership,
 ) {
     scratch.damage.clear();
     scratch.damage.resize(divisions.len(), Damage::default());
@@ -316,7 +311,7 @@ fn compute_damage(
             (&*defenders, &*attackers, Blow::Return),
         ] {
             for &striker in strikers {
-                let hit = strike(world, round, divisions, operations, striker, targets, blow);
+                let hit = strike(world, round, divisions, leadership, striker, targets, blow);
                 scratch.damage[hit.target].add(&hit);
             }
         }
@@ -338,8 +333,8 @@ fn collect_front(divisions: &[Division], members: &[usize], front: &mut Vec<usiz
 #[derive(Clone, Copy)]
 enum Blow {
     /// 공격 전선의 사단이 방어 전선을 친다. 대상이 그 전투의 방어 측이므로 지형의 방어
-    /// 보너스(`terrain_bonus`)와 지휘관의 방어 보정을 받고, 치는 쪽은 계획 보너스와 지휘관의
-    /// 공격 보정을 쓴다(operations-plan.md §5.7).
+    /// 보너스(`terrain_bonus`)와 군단장의 방어 보정을 받고, 치는 쪽은 군단장의 공격 보정을
+    /// 쓴다(rules.md §9).
     Attack { terrain_bonus: i64 },
     /// 방어 전선의 사단이 공격 전선을 되받아친다. 보정이 없다.
     Return,
@@ -351,7 +346,7 @@ fn strike(
     world: &World,
     round: Round,
     divisions: &[Division],
-    operations: &OperationsScratch,
+    leadership: &Leadership,
     attacker: usize,
     targets: &[usize],
     blow: Blow,
@@ -369,13 +364,11 @@ fn strike(
 
     let power = unit.attack * 1000 * i64::from(a.strength) / i64::from(unit.max_strength);
     let power = power * roll / 1000;
-    // 작전 계층의 보정. 작전을 쓰지 않는 판에서는 둘 다 0이라 위의 식 그대로다.
+    // 군단장의 보정. 군단장이 없으면 0이라 위의 식 그대로다.
     let (power, defense_bonus, terrain_bonus) = match blow {
         Blow::Attack { terrain_bonus } => {
-            let planning = i64::from(a.planning) / 24;
-            let attack_bonus = operations.effects_of(a).attack_bonus;
-            let power = power * (1000 + planning + attack_bonus) / 1000;
-            let defense_bonus = operations.effects_of(&divisions[target]).defense_bonus;
+            let power = power * (1000 + leadership.of(a).attack) / 1000;
+            let defense_bonus = leadership.of(&divisions[target]).defense;
             (power, defense_bonus, terrain_bonus)
         }
         Blow::Return => (power, 0, 0),
@@ -414,15 +407,11 @@ fn apply_damage(scratch: &CombatScratch, occupancy: &mut Occupancy, divisions: &
 ///
 /// 같은 틱에 바닥난 사단을 모두 전투에서 뺀 다음에 물러날 곳을 고른다. 그래서 함께 무너진
 /// 이웃 칸의 적이 길을 막지 않고, 사단 번호가 결과에 닿지 않는다.
-///
-/// 공격이 끊겼고 상위 조직이 집결 중이면, 군단장의 문턱까지 회복한 뒤에 다시 나서도록
-/// 표시한다. 물러나는 동안 공격받아 다시 후퇴해도 남는다.
 fn break_and_retreat(
     world: &World,
     occupancy: &mut Occupancy,
     provinces: &[ProvinceState],
     divisions: &mut [Division],
-    armies: &mut [Army],
 ) {
     let broken: Vec<usize> = (0..divisions.len())
         .filter(|&i| {
@@ -438,30 +427,15 @@ fn break_and_retreat(
     }
     for &i in &broken {
         let division = &mut divisions[i];
-        let army = division.army.and_then(ArmyId::index);
-        if let Some(index) = army {
-            armies[index].redeploy = true;
-        }
         let Some(target) = retreat::target(world, provinces, occupancy, division) else {
             occupancy.kill(division);
             continue;
         };
-        let attacking =
-            division.entry.take().is_some() || division.assignment == Assignment::Recovering;
-        operations::stop(division);
-        // 계획의 전제가 깨졌다. 쌓아 둔 목적지로 혼자 이어 가지 않는다.
-        division.waypoints.clear();
+        division.entry = None;
+        // 하던 이동은 거두고, 물러날 칸까지 처음부터 걷는다.
+        division.progress = 0;
+        division.path.clear();
         division.path.push_back(target);
-        // 직접 공격하던 사단도 끊기면 상위 집결에 복귀한다. 이때도 같은 회복 조건을
-        // 적용하고 상위 조직의 목적지가 없으면 후퇴로 끝낸다.
-        if attacking
-            && let Some(to) = army
-                .and_then(|i| Army::effective(armies, i))
-                .and_then(|army| army.destination)
-        {
-            division.assignment = Assignment::Recovering;
-            division.post = Some(to);
-        }
     }
 }
 

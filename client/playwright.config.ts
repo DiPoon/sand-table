@@ -9,11 +9,20 @@ import { defineConfig } from "@playwright/test";
 // on 8097 for the drawing tools, and the sample map on 8098 for divisions that
 // fight inside the province they attack, and the lifeline map on 8099 for corps, on 8100 for building
 // and on 8101 for what the player holds down while the match runs, and the symmetric map on 8102
-// for a whole match and 8103 for what the game tells the player, and the sample map on 8104 for a
-// division that is cut off), so run `make build` first. Set SANDTABLE_URL to use a server that is already running instead (it must host a fresh match).
+// for a whole match, 8103 for what the game tells the player and 8106 for the staff, and the sample
+// map on 8104 for a division that is cut off and on 8111 for what the list says of one on the march,
+// and Europe on 8107 for the nations an operation takes, on 8108 for one that is beaten to the end,
+// on 8109 and 8110 for the production list, on 8112 for fronts in pieces and the painting tools,
+// on 8116 for reading and drawing the map, on 8117 for what the pointer shows of an order, on 8120
+// for opponents and on 8140 for what corps and notices say, the symmetric map on 8121 for
+// opponents, and the sample map on 8141 for what follows a match),
+// so run `make build` first. Set SANDTABLE_URL to
+// use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 /** A whole match in half a minute: the last speed ticks fifty times a second. */
 const FAST = "1000,500,250,100,20";
+/** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
+const OPPONENTS = "opponents";
 
 export default defineConfig({
   testDir: "e2e",
@@ -35,7 +44,11 @@ export default defineConfig({
   // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
   // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
   // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
-  // map on 8102 (duel.spec.ts) and 8103 (news.spec.ts), and the sample map on 8104 (cut-off.spec.ts).
+  // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts)
+  // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts),
+  // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts), 8117
+  // (preview.spec.ts) and 8140 (orders-notices.spec.ts), and the sample map on 8141
+  // (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
   webServer: external
     ? undefined
     : [
@@ -52,10 +65,23 @@ export default defineConfig({
         ["lifeline", 8101],
         ["duel", 8102, FAST],
         ["duel", 8103, FAST],
+        ["duel", 8106, FAST],
         ["sample", 8104],
-      ].map(([scenario, port, speeds]) => ({
+        ["europe", 8107, FAST],
+        ["europe", 8108, FAST],
+        ["sample", 8111],
+        ["europe", 8109, FAST],
+        ["europe", 8110, FAST],
+        ["europe", 8112, FAST],
+        ["europe", 8116, FAST],
+        ["europe", 8117, FAST],
+        ["europe", 8120, FAST, OPPONENTS],
+        ["duel", 8121, FAST, OPPONENTS],
+        ["europe", 8140, FAST],
+        ["sample", 8141],
+      ].map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
-        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
+        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",
         url: `http://127.0.0.1:${port}/api/match?id=default`,
         reuseExistingServer: false,

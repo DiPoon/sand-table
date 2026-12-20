@@ -13,6 +13,7 @@ import {
   type Welcome,
   WelcomeSchema,
 } from "./gen/sandtable/v1/sandtable_pb";
+import { type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { Store } from "./store";
 
 type Fields = Record<string, unknown>;
@@ -116,8 +117,8 @@ function changeEach(desc: DescMessage, m: Fields, path: string, visit: (path: st
 }
 
 /** The paths of the fields of a message that make no difference to what take makes of it. */
-function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown): string[] {
-  const m = filled(desc);
+function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown, from?: T): string[] {
+  const m = (from ?? filled(desc)) as Fields;
   const result = () => JSON.stringify(take(m as T), (_, v) => typeof v === "bigint" ? String(v) : v);
   const was = result();
   const missing: string[] = [];
@@ -137,7 +138,10 @@ describe("the store takes every field of", () => {
       store.welcome(m);
       return store;
     };
-    expect(unnoticed(WelcomeSchema, take)).toEqual([]);
+    // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
+    const staffs = ["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`);
+    const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
+    expect(left).toEqual([]);
   });
 
   it("a snapshot, with its provinces and divisions", () => {
@@ -159,6 +163,19 @@ describe("the store takes every field of", () => {
     };
     expect(unnoticed(DeltaSchema, take)).toEqual([]);
   });
+
+  it("the plan of the staff, with its armies, divisions and production", () => {
+    const plan = filled(StaffPlanSchema) as unknown as StaffPlan;
+    const ids = (list: { id: number }[]) => list.map(({ id }) => ({ id, own: true }));
+    const view = create(SnapshotSchema, { tick: 1n, armies: ids(plan.armies.map((a) => ({ id: a.id }))), divisions: ids(plan.divisions) });
+    const take = (m: StaffPlan) => {
+      const store = new Store();
+      store.snapshot(view, m);
+      const { list, standings, works, held } = store.production;
+      return [store.armies, store.divisions, list, standings, [...works], [...held]];
+    };
+    expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
+  });
 });
 
 describe("the check of the fields", () => {
@@ -167,7 +184,7 @@ describe("the check of the fields", () => {
       Number(m.tick),
       m.provinces.map((p) => [p.id, p.controller, p.visible]),
       m.divisions.map(({ progress, path, ...rest }) => [Number(progress), rest]),
-      m.armies.map(({ readyTick, ...rest }) => [Number(readyTick), rest]),
+      m.armies,
       m.provinces.map((p) => [p.factory, p.hub, Object.values(p.own!).map(String)]),
       m.rails.map((r) => [r.a, r.b, r.level, Number(r.flow), Number(r.work)]),
       m.faction,
@@ -193,9 +210,13 @@ describe("the check of the fields", () => {
       "Welcome.status.speed",
       "Welcome.status.tick",
       "Welcome.status.hostFaction",
-      ...[0, 1].flatMap((i) => [`Welcome.status.defeats[${i}].factionId`, `Welcome.status.defeats[${i}].cause`]),
+      ...[0, 1].flatMap((i) => ["factionId", "cause", "heir", "left"].map((f) => `Welcome.status.defeats[${i}].${f}`)),
       "Welcome.status.result.winner",
       ...[0, 1].flatMap((i) => ["factionId", "gathered", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
+      "Welcome.status.fillWithOpponents",
+      "Welcome.status.opponents[0]",
+      "Welcome.status.opponents[1]",
+      "Welcome.status.timeLimit",
       "Welcome.matchKey",
     ]);
   });

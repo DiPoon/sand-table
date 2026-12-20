@@ -1,6 +1,6 @@
 // Operate a field army and its corps in a live, two-player generated match.
 import { expect, test } from "@playwright/test";
-import { MissionKind, Wait } from "../src/gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, frontier, pause, planned, pointAt, resume, settled, shot, startMatch } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8094" });
@@ -12,21 +12,28 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
   const cancel = page.locator(".army-actions .cancel");
   const corps = (id: number) => page.locator(`.army[data-army="${id}"]`);
   const borders = await frontier(page);
-  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [] };
+  // The generated map has two nations: a front told on either side is the same border.
+  const name = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
+    return f.name || f.key;
+  });
+  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [], everyone: true };
   const posts = [...new Set(borders.map((b) => b.friendly))];
   let field = 0;
 
-  await test.step("click one contact cell to take every hostile border, including unmanned sectors", async () => {
+  await test.step("click any cell of our land, far from the border too, to take every hostile border, including unmanned sectors", async () => {
     await page.keyboard.press("f");
     await expect(page.getByRole("button", { name: "전선", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await pointAt(page, first);
+    await expect(page.locator(".hint")).toContainText(`${name} 전선 · 경계 ${borders.length}개`);
+    for (const p of [north, rear]) {
+      await pointAt(page, p);
+      await expect(page.locator(".hint")).toContainText(`전체 국경 전선 · 경계 ${borders.length}개`);
+    }
     await clickCell(page, rear);
-    await expect(page.locator(".toast.error")).toContainText("적과 접한 아군 칸");
-    expect((await planned(page)).queue).toEqual([]);
-    await pointAt(page, north);
-    await expect(page.locator(".hint")).toContainText(`전선 · 경계 ${borders.length}개`);
-    await clickCell(page, north);
     expect((await planned(page)).queue).toEqual([front]);
-    expect((await applied(page)).queue).toEqual([]);
+    expect((await applied(page)).queue).toEqual([front]); // the plan does not wait for a tick
     expect(borders.filter((e) => e.friendly === north).length).toBeGreaterThan(1);
     expect(posts.length).toBeGreaterThan(10);
     await expect(page.locator(".task-status")).toContainText("사단 없는 곳");
@@ -42,17 +49,23 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     });
     expect(view.armies).toEqual([4, 5, 6]);
     expect(view.enemies.length).toBeGreaterThan(0);
-    for (const d of view.enemies) expect(d).toMatchObject({ own: false, army: 0, post: -1, planning: 0, path: [] });
+    for (const d of view.enemies) expect(d).toMatchObject({ own: false, army: 0, post: -1, path: [] });
     await shot(page, "front-awaiting-start");
   });
 
   await test.step("start, then stop deployments without losing responsibility", async () => {
-    const before = await page.evaluate(() => window.sandtable.store.tick);
     await execute.click();
-    expect((await planned(page)).running).toBe(true);
-    expect((await applied(page)).running).toBe(false);
-    await advance(page, 6);
-    expect(await applied(page)).toMatchObject({ running: true, readyTick: before + 1 + 4 });
+    expect((await applied(page)).running).toBe(true);
+    // Its divisions have their ways at once, and the server learns of them when the match goes on.
+    const ways = () => page.evaluate(() => {
+      const divisions = window.sandtable.store.armyDivisions(2);
+      return { planned: divisions.filter((d) => d.path.length).length, served: divisions.filter((d) => d.walk.path.length).length };
+    });
+    expect(await ways()).toMatchObject({ planned: expect.any(Number), served: 0 });
+    expect((await ways()).planned).toBeGreaterThan(0);
+    await advance(page);
+    expect((await ways()).served).toBeGreaterThan(0);
+    expect(await applied(page)).toMatchObject({ running: true });
     const assigned = await page.evaluate(() => window.sandtable.store.armyDivisions(2).map((d) => d.post));
     expect(assigned.some((p) => p >= 0)).toBe(true);
     expect(assigned.every((p) => p < 0 || posts.includes(p))).toBe(true);
@@ -65,8 +78,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
 
   await test.step("create a field army and attach another corps while the first retains its stopped mission", async () => {
     await page.locator(".create-field").click();
-    await expect(page.locator(".field-army")).toHaveCount(0); // no speculative ID
-    await advance(page);
+    await expect(page.locator(".field-army")).toHaveCount(1);
     field = (await applied(page)).parent;
     expect(field).toBeGreaterThan(0);
     await expect(corps(field)).toContainText("야전군");
@@ -137,16 +149,16 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     expect((await applied(page, field)).queue).toEqual([front]);
   });
 
-  await test.step("a right-click replaces only the selected organization's orders", async () => {
+  await test.step("a right-click stops only the selected organization's operations, and keeps them", async () => {
     await corps(2).click();
     await page.keyboard.press("g");
     await clickCell(page, north);
     await advance(page);
     await corps(field).click();
     await clickCell(page, first, "right"); // hostile destination
-    expect(await planned(page, field)).toMatchObject({ queue: [], destination: first });
+    expect(await planned(page, field)).toMatchObject({ queue: [front], running: false, destination: first });
     await advance(page);
-    expect(await applied(page, field)).toMatchObject({ queue: [], destination: first });
+    expect(await applied(page, field)).toMatchObject({ queue: [front], running: false, destination: first });
     expect((await applied(page)).queue).toMatchObject([{ kind: MissionKind.OCCUPY, targets: [north] }]);
     expect(await page.evaluate((p) => window.sandtable.store.armyDivisions(1).some((d) => d.path.at(-1) === p), first)).toBe(true);
     await shot(page, "field-direct");
@@ -154,9 +166,10 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await corps(2).click();
     await page.getByLabel("소속 야전군").selectOption("0");
     await clickCell(page, rear, "right");
-    expect(await planned(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
+    const gathering = { queue: [{ kind: MissionKind.OCCUPY, targets: [north] }], running: false, parent: 0, destination: rear };
+    expect(await planned(page)).toMatchObject(gathering);
     await advance(page);
-    expect(await applied(page)).toMatchObject({ queue: [], parent: 0, destination: rear });
+    expect(await applied(page)).toMatchObject(gathering);
     // The cheapest way back for some crosses the enemy, but all keep to our own land.
     const routes = await page.evaluate((to) => {
       const { static: st, provinces, factionId, armyDivisions } = window.sandtable.store;

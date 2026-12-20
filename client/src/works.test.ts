@@ -1,8 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { ClaimantKind, CommandSchema, Facility, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
-import { AUTOMATIC, edgesOf, type WorksCommand } from "./works";
+import { ClaimantKind, CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
+import { lineStatus } from "./ui/works";
+import { AUTOMATIC, edgesOf, moved, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
 //   0 - 1 - 2 - 6
@@ -138,22 +140,83 @@ describe("railways", () => {
   });
 });
 
+/** What the staff says of the list: the works it ordered, by line, and the lines that are on. */
+function planned(store: Store, works: [id: number, line: Line][], lines: readonly Line[] = LINES) {
+  store.planned(create(StaffPlanSchema, {
+    production: create(ProductionPlanSchema, {
+      list: { lines: lines.map((kind) => ({ kind, on: true })), stock: 500, raiseType: 0, perCorps: 0, works: 12 },
+      standings: lines.map(() => ({})),
+      works: works.map(([id, line]) => ({ id, line })),
+    }),
+  }));
+}
+
+describe("the production list", () => {
+  const ids = (store: Store) => new Map(store.building.rows().map((r) => [r.line, r.jobs.flatMap((j) => j.works.map((w) => w.id))]));
+
+  it("shows the lines in their order, switched off without a plan, with the player's own works in one", () => {
+    const store = makeStore([], [{}, { kind: WorkKind.RAISE }, on(0, 1, 1)]);
+    expect(store.building.rows().map((r) => r.line)).toEqual(LINES);
+    expect(store.building.list().lines.filter((l) => l.on).map((l) => l.kind)).toEqual([Line.FIGHTING, Line.RESTING, Line.MANUAL]);
+    expect(ids(store).get(Line.MANUAL)).toEqual([1, 2, 3]);
+    expect(store.building.isStandard()).toBe(true);
+  });
+
+  it("puts what it ordered at its line, and does not take the places the staff gave them for the player's", () => {
+    const store = makeStore([], [{}, { kind: WorkKind.RAISE }, on(0, 1, 1)]);
+    planned(store, [[2, Line.FRONT], [3, Line.RAILS]]);
+    store.order = [...AUTOMATIC, { kind: ClaimantKind.WORK, id: 2 }, { kind: ClaimantKind.WORK, id: 3 }];
+    expect([Line.MANUAL, Line.FRONT, Line.RAILS].map((l) => ids(store).get(l))).toEqual([[1], [2], [3]]);
+    expect(store.building.pinned()).toEqual([]);
+    expect(store.building.isStandard()).toBe(true);
+    expect(store.building.byList(store.works[0])).toBe(false);
+  });
+
+  it("takes a place after the classes for one of a list it does not know, not for the player's", () => {
+    const store = makeStore([], [{}, { province: 2 }]);
+    store.order = [{ kind: ClaimantKind.WORK, id: 2 }, ...AUTOMATIC, { kind: ClaimantKind.WORK, id: 1 }];
+    expect(store.building.pinned()).toEqual([{ kind: ClaimantKind.WORK, id: 2 }]);
+    expect(ids(store).get(Line.MANUAL)).toEqual([1]);
+  });
+
+  it("shows a change at once, and takes it back when it is refused", () => {
+    const store = makeStore();
+    const { building } = store;
+    const list = moved(switched(building.list(), Line.STOCK, true), Line.STOCK, Line.FIGHTING);
+    building.listSent(7, list);
+    expect(building.rows()[0].line).toBe(Line.STOCK);
+    expect(building.isStandard()).toBe(false);
+    expect(standard(list).lines.map((l) => l.kind)).toEqual(LINES);
+    expect(standard(list).lines.find((l) => l.kind === Line.STOCK)!.on).toBe(true);
+    expect(building.rejected(7)).toBe(true);
+    expect(building.rows()[0].line).toBe(Line.FIGHTING);
+  });
+
+  it("moves a line before another or last, and leaves alone what cannot be switched", () => {
+    const list = makeStore().building.list();
+    expect(moved(list, Line.FRONT, undefined).lines.at(-1)!.kind).toBe(Line.FRONT);
+    expect(moved(list, Line.RAISE, Line.RESTING).lines.map((l) => l.kind).slice(0, 3)).toEqual([Line.FIGHTING, Line.RAISE, Line.RESTING]);
+    expect(switched(list, Line.FIGHTING, false)).toEqual(list);
+  });
+});
+
 describe("the order of supply", () => {
   const work = { kind: ClaimantKind.WORK, id: 1 };
   const rails = { kind: ClaimantKind.RAILS, id: 0 };
   const fighting = { kind: ClaimantKind.FIGHTING, id: 0 };
   const move = (who: typeof work, before?: typeof work): WorksCommand => ({ case: "prioritize", value: { who, before } });
 
-  it("puts each work at the place of its kind, or at its own", () => {
+  it("puts what the player placed first before the lines, and back", () => {
     const store = makeStore([], [{}, { kind: WorkKind.RAISE }, on(0, 1, 1)]);
-    const places = () => store.building.rows().map((r) => r.jobs.flatMap((j) => j.works.map((w) => w.id)));
-    expect(places()).toEqual([[], [], [2], [], [3], [1]]);
+    const places = () => store.building.rows().map((r) => r.jobs.flatMap((j) => j.works.map((w) => w.id))).filter((ids) => ids.length);
+    expect(places()).toEqual([[1, 2, 3]]);
     store.building.sent(1, move(work, fighting));
-    expect(places()).toEqual([[1], [], [], [2], [], [3], []]);
-    expect(store.building.isAutomatic()).toBe(false);
+    expect(places()).toEqual([[1], [2, 3]]);
+    expect(store.building.rows()[0].who).toEqual(work);
+    expect(store.building.isStandard()).toBe(false);
     store.building.sent(2, { case: "resetPriority", value: { who: work } });
-    expect(places()).toEqual([[], [], [2], [], [3], [1]]);
-    expect(store.building.isAutomatic()).toBe(true);
+    expect(places()).toEqual([[1, 2, 3]]);
+    expect(store.building.isStandard()).toBe(true);
   });
 
   it("follows the moves sent on top of the order in the view", () => {
@@ -183,7 +246,29 @@ describe("the order of supply", () => {
     store.building.sent(2, move({ ...work, id: 2 }, fighting));
     const [first, second] = store.building.rows();
     expect(first.jobs.map((j) => j.works.map((w) => w.id))).toEqual([[1, 2]]);
-    expect(second.who).toEqual(fighting);
+    expect(second.line).toBe(Line.FIGHTING);
+  });
+});
+
+describe("what a line of the list says", () => {
+  it("names the hub that is missing: for the front one that can reach what is empty", () => {
+    const store = makeStore();
+    const says = (kind: Line, progress = ProductionProgress.NO_HUB, goal = 2n, done = 0n) => {
+      store.planned(create(StaffPlanSchema, {
+        production: {
+          list: { lines: LINES.map((kind) => ({ kind, on: true })), stock: 500, works: 12 },
+          standings: LINES.map((kind) => ({ kind, progress, goal: kind === Line.FRONT ? goal : 0n, done })),
+        },
+      }));
+      const row = store.building.rows().find((r) => r.line === kind)!;
+      return lineStatus(store, { ...row, unreached: false }).text;
+    };
+    expect(says(Line.FRONT)).toContain("빈 칸까지 걸어갈 수 있는 허브가 없음 · 빈 칸 2");
+    expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
+    // Nothing to raise, but not full: what is empty waits for its divisions.
+    expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");
+    expect(says(Line.FRONT, ProductionProgress.WORKING, 1n, 1n)).toBe("만들고 있는 사단을 기다림 · 빈 칸 1 · 만드는 중 1");
+    expect(says(Line.FRONT, ProductionProgress.WORKING)).toContain("지금은 차례가 오지 않음 · 빈 칸 2");
   });
 });
 
@@ -200,7 +285,7 @@ describe("orders outstanding", () => {
     building.reached(5);
     expect(building.current()).toEqual([]);
     const cmds: WorksCommand[] = [raise, { case: "pauseWorks", value: { workIds: [1], paused: true } }];
-    building.restore([...cmds.map((cmd) => create(CommandSchema, { cmd })), create(CommandSchema, { cmd: { case: "cancelOrders", value: { armyId: 1 } } })], 8);
+    building.restore([...cmds.map((cmd) => create(CommandSchema, { cmd })), create(CommandSchema, { cmd: { case: "setCommander", value: { armyId: 1, commander: 1 } } })], 8);
     expect(building.current().map((w) => [w.kind, w.paused])).toEqual([[WorkKind.FACTORY, true], [WorkKind.RAISE, false], [WorkKind.RAISE, false]]);
     building.reached(9);
     expect(building.current()).toEqual(store.works);
@@ -225,14 +310,14 @@ describe("where the products went", () => {
     store.order = [
       { kind: ClaimantKind.DIVISION, id: 5 }, { kind: ClaimantKind.ARMY, id: 1 }, { kind: ClaimantKind.WORK, id: 2 }, ...AUTOMATIC,
     ];
-    expect(store.building.rows().map((r) => r.received)).toEqual([50, 40, 4, 10, 50, 0, 0, 0, 7]);
+    expect(store.building.rows().map((r) => r.received)).toEqual([50, 40, 4, 10, 50, 7, 0, 0, 0, 0, 0, 0]);
   });
 
   it("says nothing where nobody wants any", () => {
     const store = makeStore([], [{ province: 1, paused: true }, { province: 2, kind: WorkKind.HUB }]);
     const strength = store.static!.unitTypes[0].maxStrength;
     store.divisions = [division(1, { strength })];
-    expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, false, true, false, false]);
+    expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, true, false, false, false, false, false, false]);
     store.divisions = [division(1, { strength: strength - 1 })];
     expect(store.building.rows()[1].wanting).toBe(true);
   });
@@ -251,7 +336,8 @@ describe("what it is worth", () => {
     const store = makeStore();
     store.tick = 100;
     expect(store.building.inTime(1e9, 0)).toBe(true);
-    store.static = new StaticInfo(create(StaticDataSchema, { timeLimit: 300n }));
+    store.static = new StaticInfo(create(StaticDataSchema, {}));
+    store.status = { phase: MatchPhase.RUNNING, paused: false, speed: 1, tick: 0, hostFaction: 1, players: [], defeats: [], timeLimit: 300, fillWithOpponents: false, opponents: [] };
     expect([200, 201].map((t) => store.building.inTime(t, 0))).toEqual([true, false]);
     // What is not in stock has to come in first.
     const { stock } = store.stockpile();

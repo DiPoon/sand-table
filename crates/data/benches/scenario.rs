@@ -27,7 +27,7 @@ fn bench_scenario(c: &mut Criterion, scenario: &str) {
     let mut engine = Engine::new(world);
     let mut warm_state = engine.initial_state(42);
     for _ in 0..200 {
-        let commands = warm_script.commands(&warm_state, 30);
+        let commands = warm_script.commands(engine.world(), &warm_state, 30);
         engine.step(&mut warm_state, &commands);
     }
     // 늘 201~400틱을 잰다. 이유는 sim의 benches/step.rs에 있다.
@@ -40,7 +40,7 @@ fn bench_scenario(c: &mut Criterion, scenario: &str) {
                 if ticks == 200 {
                     (state, script, ticks) = (warm_state.clone(), warm_script.clone(), 0);
                 }
-                let commands = script.commands(&state, 5);
+                let commands = script.commands(engine.world(), &state, 5);
                 let start = Instant::now();
                 black_box(engine.step(&mut state, &commands));
                 total += start.elapsed();
@@ -65,15 +65,17 @@ fn whole_match(_: &mut Criterion) {
     let (mut total, mut longest, mut ticks) = (Duration::ZERO, Duration::ZERO, 0);
     for seed in 1..=4 {
         let mut state = engine.initial_state(seed);
+        let factions = [0, 1].map(FactionId::from_index);
+        let mut corps = factions.map(|f| bots::Corps::new(&world, f));
         while !state.is_over(&world) {
             let mut commands = Vec::new();
-            for faction in [0, 1].map(FactionId::from_index) {
+            for (faction, corps) in factions.into_iter().zip(&mut corps) {
                 let policy = if state.tick < 600 {
                     Policy::Build
                 } else {
                     Policy::Raise
                 };
-                commands.extend(bots::orders(&world, &state, faction, Plan::Attack));
+                commands.extend(corps.orders(&world, &state, Plan::Attack, false));
                 commands.extend(bots::spend(&world, &state, faction, policy));
             }
             let start = Instant::now();

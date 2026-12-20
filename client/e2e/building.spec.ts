@@ -6,8 +6,9 @@
 // test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, clickCell, join, pause, resume, settled } from "./army-match";
+import { ClaimantKind, WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
+import type { Division } from "../src/store";
+import { advance, clickCell, join, pause, run, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8100", viewport: { width: 1280, height: 760 } });
 
@@ -46,14 +47,11 @@ async function open(page: Page, key: string) {
   await page.mouse.click(spot.x, spot.y);
 }
 
-/** Runs the match until the condition holds in the page, then pauses it. */
-async function until(page: Page, what: string, condition: string, ticks = 600) {
-  const limit = (await page.evaluate(() => window.sandtable.store.tick)) + ticks;
-  const done = `(() => { const s = window.sandtable.store; const at = (k) => s.provinces[s.static.provinces.findIndex((p) => p.key === k)]; return (${condition}); })()`;
-  await resume(page);
-  await page.waitForFunction(`${done} || window.sandtable.store.tick > ${limit}`, undefined, { timeout: 90_000 });
-  await pause(page);
-  expect(await page.evaluate(() => window.sandtable.store.tick), what).toBeLessThanOrEqual(limit);
+/** Runs the match until the condition holds in the page, for `ticks` at the most. Returns what `caught` was then. */
+async function until(page: Page, what: string, condition: string, ticks = 600, caught = "null") {
+  const seen = await run(page, ticks, condition, caught);
+  expect(seen.ok, what).toBe(true);
+  return seen.caught;
 }
 
 async function shot(page: Page, name: string) {
@@ -81,8 +79,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     await expect(a.locator(".works")).toBeVisible();
     await expect(a.locator(".claim-name")).toHaveText([
-      "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설", "철도 건설", "생산 시설 건설",
+      "싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일", "전선 채우기", "허브 잇기", "막힌 철도 풀기", "재고 채우기", "생산 시설 짓기", "사단 창설",
     ]);
+    // The rear is under the list. The player moves the map out from under it.
+    await a.mouse.move(700, 560);
+    await a.mouse.down({ button: "middle" });
+    await a.mouse.move(700, 690, { steps: 4 });
+    await a.mouse.up({ button: "middle" });
+    await a.waitForFunction(() => window.sandtable.drawn);
     await tool(a, "생산 시설").click();
     await a.mouse.move(0, 0);
     await click(a, "c02");
@@ -134,6 +138,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
 
   await test.step("a railway is laid between two clicks, wider along its whole length", async () => {
     await a.keyboard.press("Escape");
+    // The notice of what was built lies over the provinces this is about, and a click on it leads away.
+    await expect(a.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
     expect(await flow(a, "c05", "c06")).toBeLessThanOrEqual(30);
     await tool(a, "철도").click();
     // A hand that slips a little over a border is still clicking, the start once
@@ -203,11 +209,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     const names = () => a.locator(".claim-name").allTextContents();
     await job(a, "Gallowmere").getByRole("button", { name: "맨 앞에서" }).click();
     expect((await names())[0]).toBe("따로 앞세운 일");
-    await claim(a, "생산 시설 건설").getByRole("button", { name: "차례를 하나 위로" }).click();
+    await claim(a, "직접 시킨 일").getByRole("button", { name: "차례를 하나 위로" }).click();
     await advance(a);
     expect(await names()).toEqual([
-      "따로 앞세운 일", "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설", "생산 시설 건설", "철도 건설",
+      "따로 앞세운 일", "싸우는 사단의 회복", "직접 시킨 일", "나머지 사단의 회복", "전선 채우기", "허브 잇기", "막힌 철도 풀기", "재고 채우기", "생산 시설 짓기",
+      "사단 창설",
     ]);
+    // The server supplies in that order: what is ordered by hand before the divisions at rest.
+    expect((await a.evaluate(() => window.sandtable.store.order.map((c) => c.kind))).slice(1, 3)).toEqual([ClaimantKind.FIGHTING, ClaimantKind.RAISING]);
     expect((await works(a)).find((w) => w.kind === WorkKind.HUB)!.received).toBe(25);
     await a.evaluate(() => {
       const g = window.sandtable;
@@ -220,9 +229,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await shot(a, "4-order");
     await a.locator(".works .automatic").click();
     await advance(a);
-    expect(await names()).toEqual([
-      "싸우는 사단의 회복", "나머지 사단의 회복", "사단 창설", "허브 건설 1", "철도 건설", "생산 시설 건설",
-    ]);
+    expect((await names()).slice(0, 3)).toEqual(["싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일"]);
+    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(1);
     await expect(a.locator(".works .automatic")).toBeHidden();
 
     // Several changes while the game stands still, each on top of the last.
@@ -254,16 +262,16 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.getByLabel("수", { exact: true }).selectOption("2");
     await a.getByRole("button", { name: "창설", exact: true }).click();
     await expect(a.locator(".panel .joblist li")).toHaveCount(2);
-    await expect(claim(a, "사단 창설").locator(".job")).toHaveCount(2);
+    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(2);
     await advance(a, 20);
     await shot(a, "3-raising");
     await job(a, "Armored").last().getByRole("button", { name: "그만 만듭니다" }).click();
     const before = await a.evaluate(() => window.sandtable.store.divisions.map((d) => d.id));
-    await until(a, "the division is ready", `s.divisions.some((d) => d.own && d.name === "4th Armored")`, 900);
-    const recruit = await a.evaluate(() => window.sandtable.store.divisions.find((d) => d.name === "4th Armored")!);
+    const ready = `s.divisions.find((d) => d.own && d.name === "4th Armored")`;
+    const recruit = await until(a, "the division is ready", ready, 900, ready) as Division;
     expect(before).not.toContain(recruit.id);
     expect(recruit).toMatchObject({ strength: 6000, province: await id(a, "c01") });
-    expect(recruit.org).toBeLessThanOrEqual(8 * 4); // it recovers from zero while the pause takes hold
+    expect(recruit.org).toBeLessThanOrEqual(8); // from zero, and a tick of recovery at the most
     expect(await a.evaluate((d) => window.sandtable.store.corpsNumber(d), recruit.army)).toBe(1);
     await a.evaluate((d) => window.sandtable.selectOnly(d), recruit.id);
     await shot(a, "3-raised");

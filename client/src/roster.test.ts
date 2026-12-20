@@ -1,6 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { Halt, StaticDataSchema, Wait } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Ending, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { choose, doing, sections } from "./roster";
 import { type Army, type Division, Store, StaticInfo } from "./store";
 
@@ -13,14 +14,15 @@ const st = new StaticInfo(create(StaticDataSchema, {
 }));
 
 const army = (id: number, more: Partial<Army> = {}): Army => ({
-  id, name: `${id}`, commander: 0, readyTick: 0, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, ...more,
+  id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
+  endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `제${id}보병사단`, province: 0, strength: 100, org: 60, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: -1, planning: 0,
-  halt: Halt.UNSPECIFIED, enteredFrom: -1, ...more,
+  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: -1,
+  halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 
 function makeStore(divisions: Division[], armies: Army[] = [army(1), army(2), army(3)]) {
@@ -82,11 +84,17 @@ describe("doing", () => {
     expect(of({ org: 30, supply: 0 }).what).toBe("stranded");
     expect(of({ org: 30, path: [1], post: 1 })).toEqual({ what: "moving", direct: false });
     expect(of({ org: 10, path: [2], post: 2, halt: Halt.ORGANIZATION }).what).toBe("recovering"); // waits at the border
+    expect(of({ org: 30, path: [2], halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: true });
+    expect(of({ path: [2], post: 2, halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: false });
+    expect(of({ path: [2], halt: 99 as Halt }).what).toBe("holding"); // a reason of a later server: no march either
+    expect(of({ province: 2, path: [1], enteredFrom: 1, retreating: true, halt: Halt.OPPOSED }).what).toBe("retreating");
     expect(of({ province: 2, path: [1], enteredFrom: 1, retreating: true })).toEqual({ what: "retreating", direct: false });
     expect(of({ province: 2, enteredFrom: 1, post: 2, org: 30 })).toEqual({ what: "fighting", direct: false });
     const d = division(1);
     const store = makeStore([d]);
     store.provinces[0].inBattle = true;
+    expect(doing(store, d).what).toBe("fighting");
+    Object.assign(d, { path: [2], halt: Halt.OPPOSED });
     expect(doing(store, d).what).toBe("fighting");
   });
 

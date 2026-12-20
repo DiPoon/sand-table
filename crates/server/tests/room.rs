@@ -5,14 +5,23 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
-use persist::{LOG_FILE, Record, SNAPSHOT_DIR, read_log, read_snapshot, snapshot_files};
+use persist::{
+    CommandLog, LOG_FILE, LimitFrom, PersistError, Record, SNAPSHOT_DIR, read_log, read_snapshot,
+    snapshot_files,
+};
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, Room, RoomConfig};
+use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::storage::OpenError;
-use sim::{Build, Claimant, Defeat, FactionId, Order, RejectReason, WorkId};
-use tokio::sync::{mpsc, oneshot};
+use sim::testkit::{add_division, grid, order_to};
+use sim::{
+    Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
+    WorkId, World,
+};
+use tokio::sync::{mpsc, oneshot, watch};
 
 fn sample_room(dir: Option<PathBuf>) -> Room {
     timed_room(dir, None)
@@ -24,6 +33,8 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
     let mut world = data::load(&data, "sample").unwrap();
     world.time_limit = time_limit;
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -118,6 +129,123 @@ fn a_dropped_client_leaves_no_stale_status() {
     let reason = a.drop_reason.try_recv().unwrap();
     assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
     assert!(b.drop_reason.try_recv().is_err());
+}
+
+/// 사단 하나를 멈추라는 명령을 잇달아. 받는 쪽은 그동안 읽지 않는다.
+fn halt_many(room: &mut Room, client: &Client, times: usize) {
+    for seq in 0..times {
+        room.handle(Event::Command {
+            client: client.id,
+            seq: u32::try_from(seq).unwrap(),
+            order: Some(Order::Halt {
+                division: DivisionId(1),
+            }),
+        });
+        room.settle();
+    }
+}
+
+fn results(messages: &[Outgoing]) -> usize {
+    let result = |m: &&Outgoing| matches!(m, Outgoing::CommandResult { .. });
+    messages.iter().filter(result).count()
+}
+
+/// 큰 군에 작전을 걸면 한순간에 명령이 수천 개 가고 답도 그만큼 온다. 늘 읽고 있는 참가자를 그것으로 끊지 않는다.
+/// 끊으면 혼자 하는 판이 그때마다 멈춘다.
+#[test]
+fn a_burst_of_answers_is_no_sign_of_a_slow_client() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    for _ in 0..3 {
+        a.drain();
+        halt_many(&mut room, &a, 5000);
+        room.tick().unwrap();
+        room.settle();
+        let (messages, closed) = a.drain();
+        assert_eq!((results(&messages), closed), (5000, false));
+    }
+}
+
+/// 뷰를 읽지 않는 참가자는 끊는다. 그 옆에서 읽고 있는 참가자는 그대로다.
+#[test]
+fn a_client_that_leaves_its_views_unread_is_dropped() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    a.drain();
+    let mut ticks = 0;
+    while b.drop_reason.try_recv().is_err() {
+        ticks += 1;
+        assert!(ticks < 300, "the slow client was not dropped");
+        // 답이 섞여 있어도 나간 뷰를 나간 것으로 센다.
+        halt_many(&mut room, &a, 3);
+        room.tick().unwrap();
+        room.settle();
+        assert!(!a.drain().1);
+    }
+    assert!(ticks > 200, "{ticks}");
+    for _ in 0..300 {
+        room.tick().unwrap();
+        room.settle();
+        assert!(!a.drain().1);
+    }
+}
+
+/// 명령을 쏟아붓기만 하고 답을 읽지 않으면 그 참가자만 끊는다.
+#[test]
+fn a_client_that_never_reads_its_answers_is_dropped_alone() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    a.drain();
+    halt_many(&mut room, &b, OUTBOX_CAPACITY + 1);
+    let reason = b.drop_reason.try_recv().unwrap();
+    assert_eq!((reason.code, reason.fatal), (ErrorCode::SlowConsumer, true));
+    let tick = room.state().tick;
+    room.tick().unwrap();
+    room.settle();
+    let (messages, closed) = a.drain();
+    assert!(!closed && a.drop_reason.try_recv().is_err());
+    assert_eq!(last_status(&messages).players.len(), 1);
+    assert_eq!(room.state().tick, tick + 1);
+}
+
+/// 메시지가 닿는 순간에 깨어나, 그때 방이 올려 둔 국면을 적는다.
+struct AsksAtOnce {
+    info: watch::Receiver<Info>,
+    heard: Mutex<Vec<Phase>>,
+}
+
+impl Wake for AsksAtOnce {
+    fn wake(self: Arc<Self>) {
+        let phase = self.info.borrow().phase;
+        self.heard.lock().unwrap().push(phase);
+    }
+}
+
+/// 시작을 전해 들은 사람이 곧바로 `GET /api/match`로 물어도, 대기실이라고 답하지 않는다.
+#[test]
+fn what_anybody_can_ask_is_new_before_the_players_are_told() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    a.drain();
+    let asks = Arc::new(AsksAtOnce {
+        info: room.info(),
+        heard: Mutex::default(),
+    });
+    let waker = Waker::from(Arc::clone(&asks));
+    let nothing_yet = a.queue.poll_recv(&mut Context::from_waker(&waker));
+    assert!(nothing_yet.is_pending());
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert_eq!(last_status(&a.drain().0).phase, Phase::Running);
+    assert_eq!(*asks.heard.lock().unwrap(), [Phase::Running]);
 }
 
 #[test]
@@ -246,6 +374,127 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     assert_eq!((room.state().tick, room.state().hash()), (tick, hash));
 }
 
+/// 사단 300개의 진영 하나와, 멀리 떨어진 상대. 로그를 남긴다.
+fn crowded(dir: &Path) -> (Room, World) {
+    let mut world = grid(20, 20, 2, 0);
+    for n in 0..300 {
+        add_division(&mut world, 0, (n % 20) * 20 + n / 20 % 8, None);
+    }
+    let room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: world.clone(),
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+    .unwrap();
+    (room, world)
+}
+
+/// 한 틱에 같은 사단에게 내린 이동과 정지는 마지막 것만 남는다. 그래서 멈춘 채 모든 사단의 길을
+/// 수십 번 고쳐도 거부되지 않고, 사단 수만큼만 쌓인다. 나머지 명령의 상한은 그대로다.
+#[test]
+fn only_the_last_move_of_each_division_waits_for_the_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, world) = crowded(dir.path());
+    let host = join(&mut room, 1, "f1", "", 100_000);
+    let mut a = host;
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    let to = |room: &Room, id, at| {
+        order_to(&world, room.state(), DivisionId(id), ProvinceId(at)).unwrap()
+    };
+    let shorter = Order::ResetPriority { who: None };
+    let first_of_all = Order::Halt {
+        division: DivisionId(1),
+    };
+    assert_eq!(send(&mut room, &mut a, first_of_all), Ok(()));
+    for n in 0..256 {
+        assert_eq!(send(&mut room, &mut a, shorter.clone()), Ok(()), "{n}");
+    }
+    let full = Err(RejectReason::QueueFull);
+    assert_eq!(send(&mut room, &mut a, shorter.clone()), full);
+    for round in 0..40 {
+        for id in 1..=300 {
+            let order = to(&room, id, round * 7 % 400);
+            assert_eq!(send(&mut room, &mut a, order), Ok(()), "{round} {id}");
+        }
+    }
+    // 거부된 것은 앞선 것을 건드리지 않는다.
+    let jump = Order::March {
+        division: DivisionId(7),
+        path: vec![ProvinceId(399)],
+        afresh: false,
+    };
+    let refused = Err(RejectReason::InvalidRoute);
+    assert_eq!(send(&mut room, &mut a, jump), refused);
+    assert_eq!(send(&mut room, &mut a, shorter.clone()), full);
+    let last: Vec<_> = (1..=300).map(|id| to(&room, id, 39 * 7)).collect();
+    room.tick().unwrap();
+    assert_eq!(
+        send(&mut room, &mut a, shorter),
+        Ok(()),
+        "틱이 지나면 다시 센다"
+    );
+    room.tick().unwrap();
+    let hash = room.state().hash();
+    room.shutdown().unwrap();
+
+    // 로그에는 남은 것만, 받은 차례로 있다. 그것만으로 같은 판이 다시 흐른다.
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let (tick, limit) = (0, None);
+    assert_eq!(log.records[0], Record::Limit { tick, limit });
+    let Record::Commands { tick: 1, commands } = &log.records[1] else {
+        panic!("{:?}", log.records[0]);
+    };
+    let orders: Vec<_> = commands.iter().map(|c| c.order.clone()).collect();
+    assert_eq!(orders.len(), 256 + 300);
+    assert_eq!(orders[256..], last);
+    let replayed = persist::verify_dir(world, dir.path()).unwrap();
+    assert_eq!(replayed.final_hash, hash);
+}
+
+/// 걷던 사단을 같은 틱에 다른 곳으로 보냈다가 되돌리면, 걸어온 만큼을 잃지 않는다. 처음부터 걸으라는
+/// 이동을 거둔 때도 같다.
+#[test]
+fn a_move_taken_back_within_the_tick_keeps_the_way_walked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, world) = crowded(dir.path());
+    let mut a = join(&mut room, 1, "f1", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    let to = |at| order_to(&world, room.state(), DivisionId(1), ProvinceId(at)).unwrap();
+    let (there, elsewhere) = (to(3), to(60));
+    let Order::March { division, path, .. } = there.clone() else {
+        panic!("{there:?}");
+    };
+    let afresh = Order::March {
+        division,
+        path,
+        afresh: true,
+    };
+    assert_eq!(send(&mut room, &mut a, there.clone()), Ok(()));
+    for _ in 0..3 {
+        room.tick().unwrap();
+    }
+    let step = room.state().divisions[0].progress / 3;
+    assert!(step > 0);
+    let halt = Order::Halt { division };
+    for detour in [elsewhere, halt, afresh.clone()] {
+        let walked = room.state().divisions[0].progress;
+        assert_eq!(send(&mut room, &mut a, detour), Ok(()));
+        assert_eq!(send(&mut room, &mut a, there.clone()), Ok(()));
+        room.tick().unwrap();
+        assert_eq!(room.state().divisions[0].progress, walked + step);
+    }
+    assert_eq!(send(&mut room, &mut a, afresh), Ok(()));
+    room.tick().unwrap();
+    assert_eq!(room.state().divisions[0].progress, step);
+}
+
 #[test]
 fn shutdown_writes_a_snapshot_on_a_hash_tick() {
     let dir = tempfile::tempdir().unwrap();
@@ -317,6 +566,8 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     let mut world = data::load(&data, "sample").unwrap();
     world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: "m".into(),
         world,
         seed: 1,
@@ -366,6 +617,8 @@ fn settings_are_checked_without_persistence_too() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let open = |hash_interval, speeds: Vec<Duration>| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: data::load(&data, "sample").unwrap(),
             seed: 1,
@@ -422,6 +675,8 @@ fn rejects_an_old_match_before_repairing_its_tail() {
         Err(persist::PersistError::SimVersion { .. })
     ));
     let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: header.match_id,
         world,
         seed: 1,
@@ -515,7 +770,13 @@ fn surrender_is_a_command() {
     let status = last_status(&messages);
     assert_eq!(status.phase, Phase::Ended);
     let azure = FactionId::new(AZURE).unwrap();
-    assert_eq!(status.defeats, [(azure, Defeat::Surrendered)]);
+    // 아무도 빼앗지 않은 여덟 칸은 주인 없이 남는다.
+    let defeat = Defeat {
+        cause: DefeatCause::Surrendered,
+        heir: None,
+        left: 8,
+    };
+    assert_eq!(status.defeats, [(azure, defeat)]);
     let winner = status.result.unwrap().outcome.winner;
     assert_eq!(winner, FactionId::new(CRIMSON));
 }
@@ -667,6 +928,89 @@ fn a_crash_while_opening_a_new_match_loses_nothing() {
     room.shutdown().unwrap();
 }
 
+/// 방의 디렉토리를 열거나 옮기면 그 이름이 든 디렉토리도 디스크에 내리고, 내리지 못하면 오류다.
+/// 읽을 권한이 없는 디렉토리에서는 이름은 바꿀 수 있지만 내릴 수 없다.
+#[cfg(unix)]
+#[test]
+fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
+    use server::storage::Storage;
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let readable = |dir: &Path, yes: bool| {
+        let mode = if yes { 0o700 } else { 0o300 };
+        set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+        assert_eq!(std::fs::File::open(dir).is_ok(), yes, "root reads all");
+    };
+    let failed_at = |error: &persist::PersistError, dir: &Path| {
+        assert!(
+            matches!(error, persist::PersistError::SyncDir { dir: at, .. } if at == dir),
+            "{error}"
+        );
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+
+    // 끝난 판을 옮긴 자리를 내리지 못했다. 새 로그는 이미 다 쓰여 있다.
+    let shelf = home.path().join("m.finished");
+    std::fs::create_dir(&shelf).unwrap();
+    readable(&shelf, false);
+    let error = room.rematch().unwrap_err();
+    readable(&shelf, true);
+    failed_at(&error, &shelf);
+    drop(room);
+    assert!(shelf.join("0001").join(LOG_FILE).exists() && !dir.exists());
+
+    // 다시 켜면 새 판이다.
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    room.shutdown().unwrap();
+
+    // 있는 판을 열 때에도 그 이름을 한 번 내린다.
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = data::load(&data, "sample").unwrap();
+    world.time_limit = Some(3);
+    readable(home.path(), false);
+    let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir: Some(dir),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    readable(home.path(), true);
+    match opened.err() {
+        Some(OpenError::Persist(error)) => failed_at(&error, home.path()),
+        other => panic!("{other:?}"),
+    }
+
+    // 판의 이름을 적은 파일도 그렇다.
+    let fresh = home.path().join("k");
+    let world = data::load(&data, "sample").unwrap();
+    let header = persist::Header {
+        sim_version: sim::SIM_VERSION,
+        match_id: "k".into(),
+        scenario: world.scenario.clone(),
+        seed: 1,
+        data_hash: world.data_hash(),
+    };
+    let mut engine = sim::Engine::new(world);
+    let (storage, state, _) = Storage::open(&fresh, header, &mut engine, 2, 4).unwrap();
+    readable(&fresh, false);
+    let error = storage.match_key("key".into()).unwrap_err();
+    readable(&fresh, true);
+    failed_at(&error, &fresh);
+    assert_eq!(storage.match_key("other".into()).unwrap(), "key");
+    storage.shutdown(&state).unwrap();
+}
+
 /// 방 `dir`의 헤더를 `change`로 고쳐 쓴, 레코드가 없는 새 로그의 바이트.
 fn new_log(dir: &Path, change: impl FnOnce(&mut persist::Header)) -> Vec<u8> {
     let mut header = persist::read_header(&dir.join(LOG_FILE)).unwrap();
@@ -784,6 +1128,8 @@ fn a_match_name_is_a_plain_directory_name() {
 
 fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
         id: id.into(),
         world: world_of(Some(3)),
         seed: 1,
@@ -804,6 +1150,8 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     };
     let open = |time_limit| {
         Room::open(RoomConfig {
+            policies: Vec::new(),
+            fill: false,
             id: "m".into(),
             world: world_of(time_limit),
             seed: 1,
@@ -825,4 +1173,487 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     room.settle();
     room.handle(Event::Leave { client });
     assert_eq!(speed(&mut room, 2).1, 2);
+}
+
+fn limit(room: &mut Room, client: &Client, ticks: u64) {
+    let client = client.id;
+    room.handle(Event::SetTimeLimit { client, ticks });
+    if room.limit_unsaved() {
+        room.save_time_limit().unwrap();
+    }
+    room.settle();
+}
+
+/// 제한 시간은 호스트가 대기실에서만 고른다. 집결이 공개되는지가 달라지므로 모두에게 스냅샷을 다시 보낸다.
+#[test]
+fn the_host_picks_the_time_limit_in_the_lobby() {
+    let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: None,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600); 3],
+    })
+    .unwrap();
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    for client in [&mut a, &mut b] {
+        assert_eq!(last_status(&client.drain().0).time_limit, None);
+    }
+    let code = |client: &mut Client| match &client.drain().0[..] {
+        [Outgoing::Error(error)] => (error.code, error.fatal),
+        other => panic!("{other:?}"),
+    };
+    limit(&mut room, &b, 3);
+    assert_eq!(code(&mut b), (ErrorCode::NotHost, false));
+    limit(&mut room, &a, 1_000_001);
+    assert_eq!(code(&mut a), (ErrorCode::InvalidTimeLimit, false));
+    limit(&mut room, &a, 0); // 그대로다
+    assert!(a.drain().0.is_empty());
+
+    limit(&mut room, &a, 3);
+    for client in [&mut a, &mut b] {
+        let (messages, _) = client.drain();
+        let [Outgoing::Snapshot(view), Outgoing::Status(status)] = &messages[..] else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(view.scores.len(), 2);
+        // 판의 길이에 맞는 배속도 따라간다.
+        assert_eq!((status.time_limit, status.speed), (Some(3), 2));
+    }
+    limit(&mut room, &a, 0);
+    let (messages, _) = b.drain();
+    let Outgoing::Snapshot(view) = &messages[0] else {
+        panic!("{messages:?}")
+    };
+    assert!(view.scores.is_empty(), "제한이 없으면 집결은 비밀이다");
+    assert_eq!(last_status(&messages).speed, 1);
+    // 호스트가 고른 배속은 건드리지 않는다.
+    let client = a.id;
+    room.handle(Event::SetSpeed { client, speed: 3 });
+    limit(&mut room, &a, 3);
+    assert_eq!(last_status(&b.drain().0).speed, 3);
+
+    // 시작한 판의 제한 시간은 바꾸지 못하고, 고른 틱에 끝난다. 새 판도 고른 값으로 열린다.
+    room.handle(Event::Start { client });
+    limit(&mut room, &a, 0);
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(3));
+    for _ in 0..3 {
+        assert!(room.is_running());
+        room.tick().unwrap();
+    }
+    assert!(!room.is_running());
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(3));
+    limit(&mut room, &a, 5);
+    assert_eq!(last_status(&b.drain().0).time_limit, Some(5));
+}
+
+/// 고른 제한 시간은 판의 기록에 남는다. 서버를 껐다 켜도, 로그를 처음부터 다시 돌려도 그때 끝난다.
+#[test]
+fn the_picked_time_limit_outlives_the_server() {
+    for (scenario, picked, last) in [(Some(3), 0, 9), (Some(3), 7, 7), (None, 5, 5)] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || timed_room(Some(dir.path().to_path_buf()), scenario);
+        let mut room = open();
+        let a = join(&mut room, 1, "azure", "", 256);
+        limit(&mut room, &a, picked);
+        // 시작하기 전에 꺼져도 고른 것은 남는다.
+        room.shutdown().unwrap();
+        let mut room = open();
+        let mut a = join(&mut room, 1, "azure", "", 256);
+        let status = last_status(&a.drain().0);
+        assert_eq!(status.phase, Phase::Lobby);
+        assert_eq!(status.time_limit, (picked != 0).then_some(picked));
+        room.handle(Event::Start { client: a.id });
+        for _ in 0..4 {
+            room.tick().unwrap();
+        }
+        room.shutdown().unwrap();
+
+        let mut room = open();
+        assert_eq!(room.state().tick, 4, "{scenario:?}, {picked}");
+        let mut a = join(&mut room, 2, "azure", "", 256);
+        let status = last_status(&a.drain().0);
+        assert_eq!(status.phase, Phase::Running);
+        assert_eq!(status.time_limit, (picked != 0).then_some(picked));
+        for _ in 4..last {
+            room.tick().unwrap();
+        }
+        room.settle();
+        let over = room.info().borrow().phase == Phase::Ended;
+        assert_eq!(over, picked != 0);
+        room.shutdown().unwrap();
+        let report = persist::verify_dir(world_of(scenario), dir.path()).unwrap();
+        assert_eq!(report.last_tick, last);
+
+        // 다음 판은 앞 판의 것으로 열리고, 그 대기실에서 꺼져도 그렇다.
+        if picked != 0 {
+            let mut room = open();
+            room.rematch().unwrap();
+            room.shutdown().unwrap();
+            let mut room = open();
+            let mut a = join(&mut room, 3, "azure", "", 256);
+            let status = last_status(&a.drain().0);
+            assert_eq!(status.phase, Phase::Lobby);
+            assert_eq!(status.time_limit, Some(picked));
+        }
+    }
+}
+
+/// 적어 둔 것을 읽을 수 없으면 짐작하지 않고 열지 않는다.
+#[test]
+fn a_damaged_time_limit_stops_the_room_from_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = timed_room(Some(dir.path().to_path_buf()), None);
+    let _a = run_ticks(&mut room, 2);
+    room.shutdown().unwrap();
+    std::fs::write(dir.path().join("time-limit"), "soon").unwrap();
+    let error = persist::verify_dir(world_of(None), dir.path()).unwrap_err();
+    assert!(
+        matches!(error, persist::PersistError::TimeLimit(_)),
+        "{error}"
+    );
+    let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: Some(dir.path().to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    let error = opened.err().unwrap().to_string();
+    assert!(error.contains("time-limit"), "{error}");
+}
+
+/// 제한 시간이 없는 샘플 판에서 호스트가 `picked`를 고르고 `ticks`틱을 둔 다음 서버를 내린 기록.
+fn recorded_match(picked: Option<u64>, ticks: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let a = join(&mut room, 1, "azure", "", 256);
+    if let Some(picked) = picked {
+        limit(&mut room, &a, picked);
+    }
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..ticks {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    dir
+}
+
+/// 기록을 처음부터 다시 돌리는 것과 방을 다시 여는 것. 둘은 늘 같은 말을 해야 한다.
+fn check_and_open(
+    dir: &Path,
+) -> (
+    Result<persist::Report, PersistError>,
+    Result<Room, OpenError>,
+) {
+    let opened = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: world_of(None),
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    });
+    (persist::verify_dir(world_of(None), dir), opened)
+}
+
+/// 둘 다 거부하고, 까닭에 `says`가 모두 들어 있는가.
+fn assert_refused(dir: &Path, says: &[&str]) {
+    let (checked, opened) = check_and_open(dir);
+    let (checked, opened) = (checked.unwrap_err(), opened.err().unwrap());
+    for error in [checked.to_string(), opened.to_string()] {
+        assert!(says.iter().all(|s| error.contains(s)), "{error}");
+    }
+}
+
+fn phase(room: &Room) -> Phase {
+    room.info().borrow().phase
+}
+
+/// 제한 시간을 로그에 적지 않던 때의 기록으로 바꾼다.
+fn forget_the_limit(dir: &Path) {
+    let path = dir.join(LOG_FILE);
+    let log = read_log(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut old = CommandLog::create(&path, &log.header).unwrap();
+    for record in &log.records {
+        if !matches!(record, Record::Limit { .. }) {
+            old.append(record).unwrap();
+        }
+    }
+    old.sync().unwrap();
+}
+
+/// 따로 적어 둔 제한 시간을 고쳐도 끝난 판이 다시 열리지 않는다. 기록과 어긋난다고 말하고 멈춘다.
+#[test]
+fn a_changed_time_limit_does_not_bring_a_finished_match_back() {
+    let dir = recorded_match(Some(5), 5);
+    let file = dir.path().join("time-limit");
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+    assert_eq!(phase(&opened.unwrap()), Phase::Ended);
+
+    std::fs::write(&file, "7\n").unwrap();
+    assert_refused(dir.path(), &["time-limit", "says 7 ticks", "says 5"]);
+
+    // 파일이 없어도 기록만으로 그 값이다.
+    std::fs::remove_file(&file).unwrap();
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+    let room = opened.unwrap();
+    assert_eq!(room.world().time_limit, Some(5));
+    assert_eq!(phase(&room), Phase::Ended);
+}
+
+/// 제한 시간을 적지 않던 때의 기록도 그때처럼 열리고, 그렇다고 말한다. 이어 돌린 다음부터는 지켜진다.
+#[test]
+fn a_log_from_before_time_limits_were_recorded_goes_on_and_gets_one() {
+    for (picked, from) in [(Some(9), LimitFrom::File), (None, LimitFrom::Scenario)] {
+        let dir = recorded_match(picked, 4);
+        forget_the_limit(dir.path());
+        for _ in 0..2 {
+            // 열기만 해서는 적지 않는다.
+            let (checked, opened) = check_and_open(dir.path());
+            assert_eq!(checked.unwrap().limit_from, from);
+            let room = opened.unwrap();
+            assert_eq!((room.state().tick, phase(&room)), (4, Phase::Running));
+            assert_eq!(room.world().time_limit, picked);
+        }
+        let mut room = check_and_open(dir.path()).1.unwrap();
+        room.tick().unwrap();
+        room.shutdown().unwrap();
+        let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+        let limits: Vec<_> = log.records.iter().filter(|r| r.kind() == "LIMIT").collect();
+        let limit = picked;
+        assert_eq!(limits, [&Record::Limit { tick: 4, limit }]);
+        let (checked, opened) = check_and_open(dir.path());
+        assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+        assert_eq!(opened.unwrap().world().time_limit, picked);
+        std::fs::write(dir.path().join("time-limit"), "6").unwrap();
+        assert_refused(dir.path(), &["says 6 ticks"]);
+    }
+}
+
+/// 한 기록이 제한 시간을 둘로 말하면 열지 않는다. 같은 말이면 괜찮다.
+#[test]
+fn a_log_with_two_time_limits_is_refused() {
+    for (second, fits) in [(Some(9), true), (Some(6), false), (None, false)] {
+        let dir = recorded_match(Some(9), 4);
+        let mut log = CommandLog::open(&dir.path().join(LOG_FILE)).unwrap().log;
+        log.append_limit(4, second).unwrap();
+        log.sync().unwrap();
+        if fits {
+            let (checked, opened) = check_and_open(dir.path());
+            assert!(checked.is_ok() && opened.is_ok());
+        } else {
+            assert_refused(dir.path(), &["LIMIT record at tick 4", "goes by 9"]);
+        }
+    }
+}
+
+/// 시작하자마자 꺼져 한 틱도 남지 않았으면 대기실로 열린다. 거기서 다시 고른 제한 시간이 이 판의 것이다.
+#[test]
+fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, 5);
+    room.handle(Event::Start { client: a.id });
+    room.tick().unwrap();
+    drop(room); // 내리지 않고 꺼졌다
+    let log = read_log(&dir.path().join(LOG_FILE)).unwrap();
+    let tick = 0;
+    let limit_5 = Record::Limit {
+        tick,
+        limit: Some(5),
+    };
+    assert_eq!(log.records, [limit_5]);
+
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    assert_eq!((phase(&room), room.state().tick), (Phase::Lobby, 0));
+    assert_eq!(room.world().time_limit, Some(5));
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, 3);
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..3 {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().last_tick, 3);
+    assert_eq!(phase(&opened.unwrap()), Phase::Ended);
+}
+
+/// 해시 주기가 서버의 기본값(24)인 샘플 판을 연다.
+fn open_hourly(dir: &Path, world: World) -> Result<Room, OpenError> {
+    Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world,
+        seed: 1,
+        dir: Some(dir.to_path_buf()),
+        hash_interval: 24,
+        snapshot_interval: 720,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+}
+
+/// 호스트가 `picked`를 고르고 `ticks`틱을 둔 뒤 서버를 내린 기록.
+fn hourly_match(picked: u64, ticks: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    let a = join(&mut room, 1, "azure", "", 256);
+    limit(&mut room, &a, picked);
+    room.handle(Event::Start { client: a.id });
+    for _ in 0..ticks {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    dir
+}
+
+fn log_bytes(dir: &Path) -> Vec<u8> {
+    std::fs::read(dir.join(LOG_FILE)).unwrap()
+}
+
+/// 머리의 숫자만 바꾼다.
+fn set_digit(dir: &Path, digit: u8) -> Vec<u8> {
+    let mut bytes = log_bytes(dir);
+    bytes[5] = digit;
+    std::fs::write(dir.join(LOG_FILE), &bytes).unwrap();
+    bytes
+}
+
+/// `LIMIT`을 모르는 빌드(66a3f3e까지)가 로그를 열기 전에 보는 것.
+fn an_earlier_build_takes(log: &[u8]) -> bool {
+    log.starts_with(b"STLOG1\n\0")
+}
+
+fn has_limit(dir: &Path) -> bool {
+    let log = read_log(&dir.join(LOG_FILE)).unwrap();
+    log.records.iter().any(|r| r.kind() == "LIMIT")
+}
+
+/// `LIMIT`을 모르는 빌드는 그 레코드부터 잘라 낸다. 그래서 `LIMIT`이 있는 로그는 머리에서 거부하게 한다: 짧게 끝낸
+/// 판도, 있던 기록에 `LIMIT`이 처음 붙은 판도.
+#[test]
+fn a_log_with_a_time_limit_is_kept_from_builds_that_cannot_read_it() {
+    for (picked, ticks) in [(5, 5), (24, 24)] {
+        let dir = hourly_match(picked, ticks);
+        assert!(has_limit(dir.path()));
+        assert!(!an_earlier_build_takes(&log_bytes(dir.path())), "{ticks}");
+        // 끝난 판을 다시 열어도 바뀌지 않는다.
+        let before = log_bytes(dir.path());
+        let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+        assert_eq!(phase(&room), Phase::Ended);
+        room.shutdown().unwrap();
+        assert_eq!(log_bytes(dir.path()), before);
+    }
+
+    let dir = hourly_match(0, 30);
+    forget_the_limit(dir.path());
+    let old = log_bytes(dir.path());
+    assert!(an_earlier_build_takes(&old));
+    // 열기만 해서는 앞의 빌드로 돌아갈 수 있다.
+    let room = open_hourly(dir.path(), world_of(None)).unwrap();
+    assert!(log_bytes(dir.path()) == old);
+    drop(room);
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    assert!(has_limit(dir.path()));
+    let new = log_bytes(dir.path());
+    assert!(!an_earlier_build_takes(&new));
+    // 있던 레코드는 그대로이고 뒤에만 붙었다.
+    assert_eq!(new[6..old.len()], old[6..]);
+    let report = persist::verify_dir(world_of(None), dir.path()).unwrap();
+    assert_eq!((report.last_tick, report.hashes), (31, 3));
+}
+
+/// 머리를 바꾸고 `LIMIT`을 적기 전에 꺼졌어도, 바꾸기 전에 꺼졌어도 온전한 기록이다.
+#[test]
+fn a_crash_while_the_log_changes_its_head_loses_nothing() {
+    for digit in *b"12" {
+        let dir = hourly_match(0, 30);
+        forget_the_limit(dir.path());
+        let bytes = set_digit(dir.path(), digit);
+        let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+        assert_eq!((room.state().tick, phase(&room)), (30, Phase::Running));
+        assert!(log_bytes(dir.path()) == bytes);
+        room.tick().unwrap();
+        room.shutdown().unwrap();
+        assert!(has_limit(dir.path()));
+        assert_eq!(log_bytes(dir.path())[..8], *b"STLOG2\n\0");
+        let report = persist::verify_dir(world_of(None), dir.path()).unwrap();
+        assert_eq!(report.last_tick, 31);
+    }
+}
+
+/// 머리를 바꾸지 않고 `LIMIT`을 적던 빌드의 기록은, 열 때 머리만 바꾼다. 검증하는 것은 아무것도 쓰지 않는다.
+#[test]
+fn a_log_with_a_time_limit_under_the_old_head_gets_the_new_one_when_opened() {
+    let dir = hourly_match(5, 5);
+    let new = log_bytes(dir.path());
+    let old = set_digit(dir.path(), b'1');
+    persist::verify_dir(world_of(None), dir.path()).unwrap();
+    assert_eq!(log_bytes(dir.path()), old);
+    let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
+    assert_eq!((phase(&room), room.state().tick), (Phase::Ended, 5));
+    room.shutdown().unwrap();
+    assert_eq!(log_bytes(dir.path()), new);
+}
+
+/// 다른 까닭으로 거부하는 기록에는 한 바이트도 쓰지 않는다.
+#[test]
+fn a_log_that_is_refused_is_not_written_to() {
+    let mut other = world_of(None);
+    other.rules.economy.repair_cost += 1;
+    let none = || world_of(None);
+    type Spoil = fn(&Path);
+    let cases: [(&str, World, Spoil); 4] = [
+        ("with different data", other, |_| {}),
+        ("says 7 ticks", none(), |dir| {
+            std::fs::write(dir.join("time-limit"), "7").unwrap();
+        }),
+        ("state hash mismatch", none(), |dir| {
+            let mut log = CommandLog::open(&dir.join(LOG_FILE)).unwrap().log;
+            let hash = sim::Hash([7; 32]);
+            log.append(&Record::Hash { tick: 5, hash }).unwrap();
+        }),
+        ("newer build", none(), |dir| {
+            set_digit(dir, b'3');
+        }),
+    ];
+    for (says, world, spoil) in cases {
+        let dir = hourly_match(5, 5);
+        set_digit(dir.path(), b'1');
+        spoil(dir.path());
+        let (log, snapshots) = (
+            log_bytes(dir.path()),
+            snapshot_files(&dir.path().join(SNAPSHOT_DIR)),
+        );
+        let error = open_hourly(dir.path(), world).err().unwrap().to_string();
+        assert!(error.contains(says), "{says}: {error}");
+        assert!(log_bytes(dir.path()) == log, "{says}");
+        assert_eq!(
+            snapshot_files(&dir.path().join(SNAPSHOT_DIR)),
+            snapshots,
+            "{says}"
+        );
+    }
 }

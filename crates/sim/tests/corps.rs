@@ -1,17 +1,19 @@
-//! 사단의 소속을 바꾸고 군단을 새로 만드는 명령(rules.md §9.1).
+//! 군단(rules.md §9): 사단의 소속, 판 중의 창설, 군단장.
 
-use sim::testkit::{add_army, add_division, grid, sample_commanders, without_products};
+use sim::testkit::{
+    Script, add_army, add_division, grid, order_to, sample_commanders, without_products,
+};
 use sim::{
-    Army, ArmyId, Assignment, Command, DivisionId, Engine, FactionId, Membership, Order,
-    ProvinceId, RejectReason, State, Task, World, ordinal,
+    Army, ArmyId, Command, CommanderId, DivisionId, Engine, FactionId, Membership, Order,
+    ProvinceId, RejectReason, State, World, ordinal,
 };
 
 const A: ArmyId = ArmyId(1);
 const B: ArmyId = ArmyId(2);
-
-fn p(id: u32) -> ProvinceId {
-    ProvinceId(id)
-}
+/// 공격력 +60‰.
+const BOLD: u16 = 1;
+/// 받는 피해의 감소 +50‰.
+const STEADY: u16 = 2;
 
 fn side(index: usize) -> FactionId {
     FactionId::from_index(index)
@@ -24,6 +26,13 @@ fn assign(divisions: &[u32], to: Membership) -> Order {
     }
 }
 
+fn seat(army: ArmyId, commander: u16) -> Order {
+    Order::SetCommander {
+        army,
+        commander: CommanderId::new(commander),
+    }
+}
+
 /// 한 줄로 이은 여덟 칸. 앞의 넷이 진영 0의 것이고 거기에 군단 A와 B가 있다. 사단은 (진영, 칸)
 /// 순서대로 번호 1, 2, …를 받고, 진영 0의 사단은 A에 든다.
 fn line(troops: &[(usize, usize)]) -> World {
@@ -31,7 +40,6 @@ fn line(troops: &[(usize, usize)]) -> World {
     world.provinces[0].hub = 1;
     world.provinces[7].hub = 1;
     without_products(&mut world);
-    world.rules.operations.order_delay = 0;
     world.commanders = sample_commanders();
     assert_eq!(add_army(&mut world, 0, "A"), A);
     assert_eq!(add_army(&mut world, 0, "B"), B);
@@ -80,16 +88,6 @@ impl Game {
         }
     }
 
-    fn operate(&mut self, army: ArmyId, task: Task) {
-        let order_id = self.state.army(army).expect("있는 군").last_order_id + 1;
-        let queue = Order::Queue {
-            army,
-            order_id,
-            task,
-        };
-        self.step(&[queue, Order::Start { army }]);
-    }
-
     fn d(&self, id: u32) -> &sim::Division {
         self.state.division(DivisionId(id)).expect("살아 있다")
     }
@@ -98,136 +96,58 @@ impl Game {
         let index = self.state.division_index(DivisionId(id));
         &mut self.state.divisions[index.expect("살아 있다")]
     }
-}
 
-/// 옮긴 틱에 바로 새 군단의 자리를 받는다. 걷던 길의 첫 걸음이 같으면 이어서 걷는다.
-#[test]
-fn a_transferred_division_follows_its_new_corps_at_once() {
-    let mut g = Game::new(line(&[(0, 0), (0, 0)]));
-    g.operate(A, Task::Occupy(vec![p(2)]));
-    g.operate(B, Task::Front(p(3)));
-    assert_eq!(g.d(1).post, Some(p(2)));
-    let walked = g.d(1).progress;
-    assert!(walked > 0);
-    g.step(&[assign(&[1], Membership::Corps(B))]);
-    assert_eq!((g.d(1).army, g.d(1).post), (Some(B), Some(p(3))));
-    assert_eq!(g.d(1).assignment, Assignment::Hold);
-    assert_eq!(g.d(1).progress, walked + 4000, "같은 길을 이어 걷는다");
-    assert_eq!((g.d(2).army, g.d(2).post), (Some(A), Some(p(2))));
-}
-
-/// 이미 자리를 지키고 있는 두 군단 사이에서 옮겨도, 남은 사단은 빈자리를 메우고 온 사단은 자리를
-/// 받는다.
-#[test]
-fn both_corps_spread_again_after_a_transfer() {
-    let mut world = line(&[]);
-    let wide = grid(8, 2, 2, 0);
-    (world.provinces, world.initial_control) = (wide.provinces, wide.initial_control);
-    world.provinces[0].hub = 1;
-    world.provinces[7].hub = 1;
-    without_products(&mut world);
-    for army in [A, A, A, B] {
-        add_division(&mut world, 0, 2, Some(army));
+    fn go(&self, division: u32, to: u32) -> Order {
+        order_to(
+            self.engine.world(),
+            &self.state,
+            DivisionId(division),
+            ProvinceId(to),
+        )
+        .expect("길이 있다")
     }
-    let mut g = Game::new(world);
-    g.operate(A, Task::Front(p(3)));
-    g.operate(B, Task::Occupy(vec![p(2)]));
-    for _ in 0..60 {
-        g.step(&[]);
-    }
-    assert!((1..=4).all(|id| g.d(id).assignment == Assignment::Hold));
-    // 전선은 두 칸이다. A의 셋 가운데 혼자 한 칸을 지키는 사단을 옮긴다.
-    let posts: Vec<_> = (1..=3).map(|id| g.d(id).post).collect();
-    let alone = (0..3).find(|&i| posts.iter().filter(|&&q| q == posts[i]).count() == 1);
-    let alone = alone.expect("한 칸에 둘, 한 칸에 하나");
-    let id = u32::try_from(alone).unwrap() + 1;
-    g.step(&[assign(&[id], Membership::Corps(B))]);
-    assert_eq!(g.d(id).post, Some(p(2)), "새 군단의 자리");
-    let left: Vec<_> = (1..=3).filter(|&i| i != id).map(|i| g.d(i).post).collect();
-    assert!(
-        left.contains(&posts[alone]),
-        "남은 둘이 두 칸을 나눈다: {left:?}"
-    );
-    assert_ne!(left[0], left[1]);
-}
 
-/// 작전이 없는 군단으로 옮기거나 군단에서 빼면 옛 군단의 자리로 더 걷지 않는다.
-#[test]
-fn leaving_a_corps_ends_its_orders() {
-    for to in [Membership::Corps(B), Membership::Independent] {
-        let mut g = Game::new(line(&[(0, 0)]));
-        g.operate(A, Task::Front(p(3)));
-        assert!(!g.d(1).path.is_empty());
-        g.step(&[assign(&[1], to)]);
-        let d = g.d(1);
-        assert_eq!((d.post, d.assignment), (None, Assignment::Idle));
-        assert!(d.path.is_empty() && d.progress == 0);
+    fn commander(&self, army: ArmyId) -> Option<u16> {
+        self.state
+            .army(army)
+            .expect("있다")
+            .commander
+            .map(CommanderId::get)
     }
 }
 
-/// 적 칸으로 걷고 있거나 거기서 싸우는 사단은 그 일을 마친 뒤에 새 군단의 자리를 받는다.
+/// 소속을 바꾸는 것은 사단이 하던 이동, 공격, 후퇴를 건드리지 않는다.
 #[test]
-fn an_attack_under_way_is_finished_first() {
-    for fighting in [false, true] {
-        for to in [Membership::Corps(B), Membership::Independent] {
-            let mut g = Game::new(line(&[(0, 3), (0, 3), (1, 4)]));
-            g.operate(
-                A,
-                Task::destroy(g.engine.world(), &control(&g.state), side(0), p(4)).unwrap(),
-            );
-            g.until("walking or fighting", |s| {
-                s.divisions[0].entry.is_some() == fighting
-                    && s.divisions[0].progress.max(i64::from(fighting)) > 0
-            });
-            g.operate(B, Task::Front(p(3)));
+fn a_transfer_leaves_the_march_the_fight_and_the_retreat_alone() {
+    for to in [
+        Membership::Corps(B),
+        Membership::Independent,
+        Membership::New,
+    ] {
+        let mut g = Game::new(line(&[(0, 2), (1, 4)]));
+        let march = g.go(1, 4);
+        g.step(&[march]);
+        let walked = g.d(1).progress;
+        assert!(walked > 0);
+        let mut plain = g.state.clone();
+        for stage in ["march", "fight", "retreat"] {
+            match stage {
+                "march" => {}
+                "fight" => g.until("the fight", |s| s.provinces[4].in_battle),
+                _ => {
+                    g.d_mut(1).org = 1;
+                    g.until("the retreat", |s| s.divisions[0].retreating);
+                }
+            }
+            g.step(&[assign(&[1], Membership::Corps(A))]);
+            plain.clone_from(&g.state);
+            g.engine.step(&mut plain, &[]);
             g.step(&[assign(&[1], to)]);
-            assert_eq!(g.d(1).assignment, Assignment::Manual);
-            g.until("the enemy is beaten", |s| {
-                s.controller(p(4)) == Some(side(0))
-            });
-            assert_eq!(g.d(1).location, p(4), "물러나지 않고 끝까지 싸웠다");
-            g.step(&[]);
-            let post = (to == Membership::Corps(B)).then_some(p(4));
-            assert_eq!(g.d(1).post, post, "이긴 뒤에 새 군단의 전선으로");
+            assert_ne!(g.d(1).army, Some(A), "{stage}");
+            g.d_mut(1).army = Some(A);
+            assert_eq!(g.state.divisions, plain.divisions, "{stage}");
         }
     }
-}
-
-fn control(state: &State) -> Vec<Option<FactionId>> {
-    state.provinces.iter().map(|p| p.controller).collect()
-}
-
-/// 직접 내린 명령은 끝까지 간다. 후퇴하는 사단은 마친 뒤에 합류한다.
-#[test]
-fn direct_orders_and_retreats_go_on() {
-    let mut g = Game::new(line(&[(0, 0), (0, 3), (1, 4)]));
-    g.operate(B, Task::Front(p(3)));
-    let order = Order::Move {
-        division: DivisionId(1),
-        destination: p(1),
-    };
-    g.step(&[order, assign(&[1], Membership::Corps(B))]);
-    assert_eq!(g.d(1).path, [p(1)]);
-    g.until("it arrives", |s| s.divisions[0].location == p(1));
-    g.step(&[]);
-    assert_eq!(g.d(1).post, Some(p(3)));
-
-    // A의 집결로 공격하다 지친 사단이 후퇴하는 동안 옮긴다.
-    g.step(&[Order::MoveArmy {
-        army: A,
-        destination: p(4),
-    }]);
-    g.until("in battle", |s| s.divisions[1].entry.is_some());
-    g.d_mut(2).org = 1;
-    g.until("it falls back", |s| s.divisions[1].retreating);
-    assert_eq!(g.d(2).assignment, Assignment::Recovering);
-    let path = g.d(2).path.clone();
-    g.step(&[assign(&[2], Membership::Corps(B))]);
-    assert_eq!((g.d(2).army, &g.d(2).path), (Some(B), &path));
-    assert!(g.d(2).retreating);
-    g.until("it is back", |s| !s.divisions[1].retreating);
-    g.step(&[]);
-    assert_eq!(g.d(2).assignment, Assignment::Hold);
 }
 
 /// 새 군단은 진영 안의 순서로 이름을 받고, 아홉까지다. 번호는 상대가 만든 것과 관계가 없다.
@@ -236,6 +156,8 @@ fn new_corps_are_numbered_within_the_faction() {
     let mut g = Game::new(line(&[(0, 0), (0, 1), (1, 7)]));
     let mut alone = Game::new(line(&[(0, 0), (0, 1), (1, 7)]));
     assert_eq!(g.try_step(1, &[assign(&[3], Membership::New)]), []);
+    assert_eq!(g.try_step(1, &[assign(&[3], Membership::New)]), []);
+    alone.step(&[]);
     alone.step(&[]);
     assert_eq!(Army::MAX_CORPS, 9, "숫자키 1~9");
     for n in 3..=Army::MAX_CORPS {
@@ -244,10 +166,8 @@ fn new_corps_are_numbered_within_the_faction() {
             let corps = game.d(1).army.expect("새 군단");
             let army = game.state.army(corps).expect("있다");
             assert_eq!(army.name, format!("{} Corps", ordinal(n)));
-            assert_eq!(
-                (army.commander, army.parent, army.field),
-                (None, None, false)
-            );
+            assert_eq!((army.commander, army.vacant), (None, false));
+            assert_eq!(army.faction, side(0));
         }
         assert_eq!(g.d(1).army, alone.d(1).army);
     }
@@ -259,33 +179,34 @@ fn new_corps_are_numbered_within_the_faction() {
         "상대의 자리는 따로다"
     );
     // 비워 둔 군단도 남고, 다시 넣을 수 있다.
-    let empty = ArmyId(g.d(1).army.unwrap().0);
+    let empty = g.d(1).army.expect("군단");
     g.step(&[assign(&[1], Membership::Independent)]);
-    assert!(!g.state.army(empty).unwrap().dissolved);
+    assert!(!g.state.army(empty).expect("남는다").vacant);
     g.step(&[assign(&[1, 2], Membership::Corps(empty))]);
     assert_eq!(g.d(2).army, Some(empty));
 }
 
-/// 새 군단도 처음부터 있던 군단과 똑같이 작전을 하고 야전군에 든다. 해체한 야전군의 자리는 다시 쓴다.
+/// 뒤 번호의 군단이 먼저 생기면 앞의 자리는 빈 채로 남는다. 아무도 그 자리를 가리킬 수 없고, 그
+/// 사이에 저장했다 되읽어도 같다.
 #[test]
-fn a_new_corps_is_a_corps_like_any_other() {
-    let mut g = Game::new(line(&[(0, 0), (0, 1)]));
+fn slots_of_the_other_faction_stay_vacant() {
+    let mut g = Game::new(line(&[(0, 0), (1, 7)]));
+    assert_eq!(g.try_step(1, &[assign(&[2], Membership::New)]), []);
+    let vacant = ArmyId(3);
+    assert!(g.state.army(vacant).expect("자리").vacant);
+    assert_eq!(g.d(2).army, Some(ArmyId(4)));
+    g.state = State::decode(&g.state.to_bytes()).expect("되읽는다");
+    let not_yours = [RejectReason::NotYourArmy];
+    for order in [
+        assign(&[1], Membership::Corps(vacant)),
+        seat(vacant, BOLD),
+        assign(&[1], Membership::Corps(ArmyId(4))),
+        seat(ArmyId(99), BOLD),
+    ] {
+        assert_eq!(g.try_step(0, &[order]), not_yours);
+    }
     g.step(&[assign(&[1], Membership::New)]);
-    let corps = g.d(1).army.unwrap();
-    g.step(&[Order::CreateField { army: corps }]);
-    let field = g.state.army(corps).unwrap().parent.expect("야전군");
-    g.step(&[Order::AttachCorps {
-        army: A,
-        field: Some(field),
-    }]);
-    g.operate(field, Task::Front(p(3)));
-    assert_eq!(g.d(1).post, Some(p(3)));
-    g.step(&[
-        Order::DisbandField { army: field },
-        Order::CreateField { army: B },
-    ]);
-    assert_eq!(g.state.army(B).unwrap().parent, Some(field));
-    assert!(g.state.army(field).unwrap().last_order_id > 0);
+    assert_eq!(g.d(1).army, Some(vacant));
 }
 
 /// 목록에서 내 사단이 아닌 것은 건너뛴다. 하나도 없으면 거부하고, 왜인지 가리지 않는다.
@@ -308,20 +229,18 @@ fn only_living_divisions_of_the_faction_are_moved() {
     );
     let theirs = g.try_step(1, &[assign(&[2], Membership::Corps(A))]);
     assert_eq!(theirs, [RejectReason::NotYourArmy]);
-    g.step(&[Order::CreateField { army: A }]);
-    let field = g.state.armies[0].parent.unwrap();
-    let into_field = g.try_step(0, &[assign(&[1], Membership::Corps(field))]);
-    assert_eq!(into_field, [RejectReason::InvalidFormation]);
 }
 
-/// 같은 틱에 먼저 접수한 명령 위에서 검증한다: 멈춘 동안에도 열 번째 군단은 바로 거부된다.
+/// 같은 틱에 먼저 접수한 명령 위에서 검증한다: 멈춘 동안에도 열 번째 군단은 바로 거부된다. 아직
+/// 만들지 않은 군단은 가리킬 수 없다.
 #[test]
 fn pending_corps_count_toward_the_limit() {
-    let mut g = Game::new(line(&[(0, 0)]));
-    let create = Command {
+    let g = Game::new(line(&[(0, 0)]));
+    let give = |order| Command {
         faction: side(0),
-        order: assign(&[1], Membership::New),
+        order,
     };
+    let create = give(assign(&[1], Membership::New));
     let mut pending = Vec::new();
     for _ in 3..=Army::MAX_CORPS {
         let checked = g.engine.validate_pending(&g.state, &create, pending.iter());
@@ -330,21 +249,118 @@ fn pending_corps_count_toward_the_limit() {
     }
     let checked = g.engine.validate_pending(&g.state, &create, pending.iter());
     assert_eq!(checked, Err(RejectReason::CorpsFull));
+    let guess = give(assign(&[1], Membership::Corps(ArmyId(3))));
+    let checked = g.engine.validate_pending(&g.state, &guess, pending.iter());
+    assert_eq!(checked, Err(RejectReason::NotYourArmy));
 }
 
-/// 군단에서 쌓은 계획 보너스는 군단을 떠나도 똑같이 준다. 떠나는 것이 보너스를 아끼는 길이 되면
-/// 안 된다.
+/// 한 진영의 군단장은 한 군단에만 앉는다. 다른 군단에 앉히면 앞의 군단에서 빠진다. 상대가 앉힌
+/// 사람과는 관계가 없다.
 #[test]
-fn planning_is_spent_outside_a_corps_too() {
-    let mut g = Game::new(line(&[(0, 3), (1, 4)]));
-    g.d_mut(1).planning = 2400;
-    let attack = Order::Move {
-        division: DivisionId(1),
-        destination: p(4),
-    };
-    g.step(&[assign(&[1], Membership::Independent), attack]);
-    g.step(&[]);
-    assert_eq!(g.d(1).planning, 2400 - 2 * 15);
+fn a_commander_leads_one_corps() {
+    let mut world = line(&[]);
+    let enemy = add_army(&mut world, 1, "E");
+    let mut g = Game::new(world);
+    assert_eq!(g.try_step(1, &[seat(enemy, BOLD)]), []);
+    g.step(&[seat(A, BOLD), seat(B, STEADY)]);
+    assert_eq!((g.commander(A), g.commander(B)), (Some(BOLD), Some(STEADY)));
+    g.step(&[seat(B, BOLD)]);
+    assert_eq!((g.commander(A), g.commander(B)), (None, Some(BOLD)));
+    assert_eq!(g.commander(enemy), Some(BOLD));
+    g.step(&[seat(B, 0)]);
+    assert_eq!(g.commander(B), None);
+    let unknown = [RejectReason::UnknownCommander];
+    assert_eq!(g.try_step(0, &[seat(A, 3)]), unknown);
+    assert_eq!(
+        g.try_step(0, &[seat(enemy, BOLD)]),
+        [RejectReason::NotYourArmy]
+    );
+}
+
+/// 진영 0의 사단 `size`개가 든 군단에서 하나가 공격한 첫 라운드에 (방어 측, 공격 측)이 잃은
+/// 조직력. 군단장은 (공격 측, 방어 측)이다.
+fn first_blow(size: usize, attacker: u16, defender: u16) -> (i32, i32) {
+    let mut world = line(&[(0, 3)]);
+    for _ in 1..size {
+        add_division(&mut world, 0, 0, Some(A));
+    }
+    let enemy = add_army(&mut world, 1, "E");
+    add_division(&mut world, 1, 4, Some(enemy));
+    // 피해가 50 안팎이면 1% 차이를 잴 수 없다. 공격력과 최대 조직력을 100배로 키운다.
+    world.unit_types[0].attack *= 100;
+    world.unit_types[0].max_org = 100_000;
+    world.armies[0].commander = CommanderId::new(attacker);
+    world.armies[2].commander = CommanderId::new(defender);
+    let mut g = Game::new(world);
+    let attack = g.go(1, 4);
+    g.step(&[attack]);
+    let last = u32::try_from(size + 1).expect("작다");
+    g.until("the first round", |s| s.provinces[4].in_battle);
+    (100_000 - g.d(last).org, 100_000 - g.d(1).org)
+}
+
+/// 두 피해의 비(‰).
+fn ratio(with: i32, without: i32) -> i32 {
+    with * 1000 / without
+}
+
+/// 군단장 둘의 차이가 수치대로 난다: `bold`는 공격 +60‰, `steady`는 방어 측으로 받는 피해의 감소
+/// +50‰. 되받아치는 쪽에는 보정이 없다. 군단이 `army_size`(20)를 넘으면 수치에 20 / 사단 수를
+/// 곱한다.
+#[test]
+fn commanders_change_the_blow() {
+    let (base, back) = first_blow(1, 0, 0);
+    let (bold, bold_back) = first_blow(1, BOLD, 0);
+    assert!(
+        (1055..=1065).contains(&ratio(bold, base)),
+        "{bold} / {base}"
+    );
+    assert_eq!(bold_back, back);
+    // 보병의 방어 200‰에 50‰을 더하면 받는 피해가 750 / 800이 된다.
+    let (steady, steady_back) = first_blow(1, 0, STEADY);
+    assert!(
+        (932..=943).contains(&ratio(steady, base)),
+        "{steady} / {base}"
+    );
+    assert_eq!(steady_back, back, "steady does not hit harder");
+    // 방어하는 쪽의 공격 보정과 공격하는 쪽의 방어 보정은 쓰이지 않는다.
+    assert_eq!(first_blow(1, STEADY, BOLD), (base, back));
+    // 사단 20개까지는 온전하고, 40개의 군단에서는 공격 보정이 절반(30‰)이 된다.
+    assert_eq!(first_blow(20, BOLD, 0).0, bold);
+    let (large, _) = first_blow(40, 0, 0);
+    let (large_bold, _) = first_blow(40, BOLD, 0);
+    assert_eq!(large, base);
+    assert!(
+        (1025..=1035).contains(&ratio(large_bold, large)),
+        "{large_bold} / {large}"
+    );
+}
+
+/// 군단은 군단장이 없으면 판에 영향을 주지 않는다. 격자의 모든 사단을 진영마다 군단 하나에 넣어도
+/// 1,500틱의 궤적이 군단이 없을 때와 같다.
+#[test]
+fn corps_without_commanders_change_nothing() {
+    let without = grid(12, 8, 3, 20);
+    let mut with = without.clone();
+    for f in 0..3 {
+        add_army(&mut with, f, "Army");
+    }
+    for d in &mut with.initial_divisions {
+        d.army = Some(ArmyId(u32::from(d.faction.get())));
+    }
+    let mut script = Script::new(&without, 7);
+    let mut engines = [without.clone(), with].map(Engine::new);
+    let mut states = engines.each_mut().map(|e| e.initial_state(42));
+    for _ in 0..1500 {
+        let commands = script.commands(&without, &states[0], 30);
+        for (engine, state) in engines.iter_mut().zip(&mut states) {
+            engine.step(state, &commands);
+        }
+        let mut seen = states.each_ref().map(|state| state.divisions.clone());
+        seen[1].iter_mut().for_each(|d| d.army = None);
+        assert_eq!(seen[0], seen[1], "tick {}", states[0].tick);
+    }
+    assert!(states[0].divisions.len() < 60, "싸우지 않은 판이다");
 }
 
 #[test]

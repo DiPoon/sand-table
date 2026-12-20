@@ -1,6 +1,6 @@
 //! # mapgen: 가상의 맵과 시나리오를 만든다
 //!
-//! 시드와 옵션을 받아 바다와 육지, 지형, 강, 주, 진영, 승점, 공업, 보급 허브와 철도, 처음
+//! 시드와 옵션을 받아 바다와 육지, 지형, 강, 주, 진영, 공업, 보급 허브와 철도, 처음
 //! 사단을 정하고, 서버가 읽는 YAML 파일 둘(`data/maps/<이름>.yaml`, `data/scenarios/<이름>.yaml`)로
 //! 쓴다. 하는 일과 지키는 성질은 docs/land-war-plan.md §4와 §12의 M1 기록이다.
 //!
@@ -88,7 +88,7 @@ pub enum GenerateError {
     /// 로더가 받는 것보다 긴 간선이 생겼다.
     #[error("an edge of {0} km is longer than the loader takes ({MAX_EDGE_KM})")]
     EdgeTooLong(i64),
-    /// 진영마다 수도를 둘 주가 모자란다.
+    /// 진영마다 중심 도시를 둘 주가 모자란다.
     #[error("not enough states for the factions")]
     NotEnoughStates,
     /// 점대칭 지도는 두 진영의 것이다.
@@ -148,7 +148,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
 
     let size = [placement.width, placement.height];
     let mut map = Map::new(options, &points, size, &terrain, cells, edges);
-    // 5. 강, 6. 주, 7. 진영, 8. 승점·공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
+    // 5. 강, 6. 주, 7. 진영, 8. 공업·보급 허브·철도, 9. 이름, 10. 처음 배치.
     rivers::rivers(&mut rng, &mut map, &placement.sites, &triangulation);
     if options.symmetric {
         // 강까지 짝을 맞춘 다음, 첫 진영의 절반만 채워 둘째 진영에 옮긴다.
@@ -198,7 +198,6 @@ impl Map {
                 terrain,
                 at,
                 state: None,
-                victory_points: 0,
                 hub: 0,
                 factory: 0,
                 // 바다와 경계를 맞댄 육지가 해안이다. 맵에는 육지끼리의 간선만 쓰므로 간선이

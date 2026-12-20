@@ -53,6 +53,9 @@ struct Options {
     /// Ticks between snapshots (multiple of hash-interval)
     #[arg(long, default_value_t = 720)]
     snapshot_interval: u64,
+    /// Start with the lobby's "opponents take the factions nobody holds" turned off
+    #[arg(long)]
+    no_opponents: bool,
     /// Tick interval in ms for each speed level
     #[arg(long, default_value = "1000,500,250,100,50", value_delimiter = ',')]
     speeds: Vec<u64>,
@@ -83,7 +86,7 @@ fn main() -> ExitCode {
 }
 
 fn run(options: Options) -> anyhow::Result<()> {
-    let world = data::load(&options.data, &options.scenario)
+    let (world, policies) = data::load_with_policies(&options.data, &options.scenario)
         .with_context(|| format!("loading scenario {:?}", options.scenario))?;
     let static_data = Arc::new(proto::convert::static_data(&world));
     let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
@@ -102,6 +105,8 @@ fn run(options: Options) -> anyhow::Result<()> {
             .copied()
             .map(Duration::from_millis)
             .collect(),
+        policies: policies.into_iter().map(policy).collect(),
+        fill: !options.no_opponents,
     })?;
 
     // 방의 루프가 디스크를 기다릴 때 `block_in_place`를 쓰므로 여러 스레드의 런타임이어야
@@ -159,6 +164,14 @@ fn run(options: Options) -> anyhow::Result<()> {
         tracing::info!("stopped");
         result.context("the match stopped")
     })
+}
+
+/// 시나리오에 적힌 방침을 상대의 것으로. 데이터 로더는 상대를 모른다.
+fn policy(written: data::Policy) -> opponent::Policy {
+    match written {
+        data::Policy::Attack => opponent::Policy::Attack,
+        data::Policy::Defend => opponent::Policy::Defend,
+    }
 }
 
 /// Ctrl-C나 SIGTERM을 기다린다.
