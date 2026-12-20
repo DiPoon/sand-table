@@ -43,7 +43,8 @@ export type ArmyOrder =
   | { case: "attachCorps"; value: { armyId: number; field: number } }
   | { case: "assignSector"; value: { armyId: number; province: number; corps: number } }
   | { case: "setStance"; value: { armyId: number; stance: Stance } }
-  | { case: "favorCorps"; value: { armyId: number; on: boolean } };
+  | { case: "favorCorps"; value: { armyId: number; on: boolean } }
+  | { case: "receiveDivisions"; value: { armyId: number; on: boolean } };
 
 export type ArmyCommand = ArmyOrder | { case: "setCommander"; value: { armyId: number; commander: number } };
 

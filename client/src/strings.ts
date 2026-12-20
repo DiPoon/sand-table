@@ -281,6 +281,24 @@ export const S = {
   favor: "회복 먼저",
   favorHint: "이 군단의 사단이 있는 칸에 먼저 보냅니다. 같은 차례 안에서만 앞섭니다: 전선의 칸끼리, 쉬는 칸끼리",
   favorTag: "먼저",
+  receive: "새 사단 받기",
+  receiveHint: "자동 생산 목록의 사단 창설이 만든 사단을 이 군단에 넣습니다. 이 군단까지 걸어갈 수 있는 곳에서만 만듭니다. 받는 군단이 하나도 없으면 군단 없이 만든 허브에 둡니다",
+  receiveTag: "새 사단",
+  receiveBlocked: "새 사단 막힘",
+  receiveWhy: {
+    [ProductionProgress.UNSPECIFIED]: "자동 생산 목록의 사단 창설이 꺼져 있습니다",
+    [ProductionProgress.MET]: "군단마다의 수를 채웠습니다",
+    [ProductionProgress.WORKING]: "만드는 중입니다",
+    [ProductionProgress.SAVING]: "생산품이 모이기를 기다립니다",
+    [ProductionProgress.WAITING]: "차례를 기다립니다",
+    [ProductionProgress.NO_HUB]: "이 군단까지 걸어갈 수 있는 땅에 사단을 만들 허브가 없습니다",
+    [ProductionProgress.NO_CORPS]: "",
+    [ProductionProgress.NO_FRONT]: "",
+    [ProductionProgress.CROWDED]: "벌여 둔 일이 많아 기다립니다",
+    [ProductionProgress.GIVEN_UP]: "이 군단에 만들던 것을 취소했습니다. 껐다 켜면 다시 받습니다",
+    [ProductionProgress.BARREN]: "이 군단까지 걸어갈 수 있는 땅에 재고도 공장도 없습니다",
+    [ProductionProgress.IDLE]: "",
+  } satisfies Record<ProductionProgress, string>,
   unitStats: "능력",
   statsLine: (attack: number, defense: number, speed: number) =>
     `공격 ${attack} · 방어 ${(defense / 10).toLocaleString("ko-KR")}% · 속도 ${speed}km/시`,
@@ -334,6 +352,9 @@ export const S = {
   army: "군단",
   post: "자리",
   noArmy: "군단 없음",
+  looseAt: (n: number) => `군단 없음 ${n}`,
+  pickHere: (n: number) => `이 칸의 내 사단 ${n}개 · 모두 고르기`,
+  pickHereHint: "군단의 카드로 끌거나 Ctrl+숫자로 그 군단에 넣습니다. Shift+클릭하면 지금 고른 것에 더합니다. 지도에서 다른 칸을 Shift+클릭해도 더해집니다",
   assign: "군단 배치",
   assignHint: "고른 사단을 이 군단에 넣습니다. 적지로 걷고 있거나 싸우는 사단은 그 일을 마친 뒤에 합류합니다. Ctrl+숫자로도 됩니다.",
   independentDivision: "군단 없음 (독립 사단)",
@@ -511,7 +532,7 @@ export const S = {
       [ProductionKind.RAILS]: "길이 좁아 하루 내내 다 보내지 못하는 곳이 있으면, 그 길을 넓히거나 지름길을 놓습니다. 싼 쪽을 고릅니다",
       [ProductionKind.STOCK]: "허브의 재고가 정한 만큼 찰 때까지, 이 아래의 줄은 생산품을 쓰지 않습니다",
       [ProductionKind.FACTORIES]: "생산이 가장 많이 느는 곳부터 생산 시설을 짓습니다. 교전 중이거나 전선에 붙은 칸은 뺍니다",
-      [ProductionKind.RAISE]: "사단이 가장 적은 군단에 사단을 만들어 넣습니다. 군단마다의 수를 정하지 않으면 끝이 없습니다",
+      [ProductionKind.RAISE]: "새 사단을 받게 한 군단에, 사단이 적은 쪽부터 만들어 넣습니다. 받는 군단이 없으면 군단 없이 허브에 둡니다. 군단마다의 수를 정하지 않으면 끝이 없습니다",
     } satisfies Record<ProductionKind, string>,
     off: "꺼짐",
     offButGoing: "시킨 일은 계속합니다",
@@ -539,6 +560,8 @@ export const S = {
     noWider: "막힌 곳에서 더 나를 길을 찾지 못함",
     /** For the line that fills the front: divisions raised at any hub there is would not get to what is empty. */
     noHubInReach: "빈 칸까지 걸어갈 수 있는 허브가 없음",
+    /** For the line that raises divisions, with no corps to receive them. */
+    loose: "군단에 넣지 않고 허브에 둡니다(받을 군단은 군단을 고르고 “새 사단 받기”로 켭니다)",
     /** For the lines that raise divisions: waiting brings nothing where they would be raised. */
     nothingToRaise: "사단을 만들 땅에 재고도 공장도 없음",
     /** For the same line: what is empty waits for divisions that retreat or were sent elsewhere. */

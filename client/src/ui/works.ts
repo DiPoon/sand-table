@@ -159,6 +159,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (kind === ProductionKind.RAILS && goal > 0) parts.push(S.line.rails(goal, done));
   if (kind === ProductionKind.RAISE && list.perCorps && goal > 0) parts.push(S.line.raise(goal, done));
   if (kind === ProductionKind.RAISE && !list.perCorps && taking) parts.push(S.line.endless);
+  if (kind === ProductionKind.RAISE && !store.production.receivers.length) parts.push(S.line.loose);
   if (ahead) parts.push(S.line.ahead);
   if (starved > 0) parts.push(S.line.starved(starved));
   if (withdrawn > 0) parts.push(S.line.withdrawn(withdrawn));

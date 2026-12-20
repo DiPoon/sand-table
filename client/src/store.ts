@@ -404,6 +404,8 @@ export interface Production {
   works: Map<number, ProductionKind>;
   /** Works that wait until the hubs are full enough. */
   held: Set<number>;
+  /** The corps that the line RAISE gives divisions to, and why one gets none. */
+  receivers: { army: number; progress: ProductionProgress }[];
 }
 
 /** The lines as they stand at first, from the top. */
@@ -443,6 +445,7 @@ function productionFrom(p: ProductionPlan | undefined): Production {
     }),
     works: new Map(p?.works.map((w) => [w.id, w.line])),
     held: new Set(p?.held),
+    receivers: p?.receivers.map(({ armyId, progress }) => ({ army: armyId, progress })) ?? [],
   };
 }
 

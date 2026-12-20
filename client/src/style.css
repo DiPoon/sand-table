@@ -70,7 +70,7 @@ canvas.map {
 }
 /* What the player can do there stays in view and in its place: what changes with every view is below it, and scrolls. */
 .panel-body {
-  flex: 0 1 auto;
+  flex: 0 1000 auto; /* where the window is low it gives way before the list above */
   min-height: 60px;
   overflow-y: auto;
 }
@@ -84,7 +84,8 @@ canvas.map {
   overflow-y: auto;
 }
 .panel > .panel-here:not(:empty) {
-  min-height: 60px;
+  min-height: 90px;
+  margin-bottom: 8px;
 }
 .panel-head + .site-controls {
   margin: 10px 0;
@@ -1451,7 +1452,9 @@ button.danger {
   font-size: 13px;
 }
 .site-controls .rally[aria-pressed="true"],
-.formation .favor[aria-pressed="true"] {
+.formation .favor[aria-pressed="true"],
+.formation .receive[aria-pressed="true"],
+.pick-here[aria-pressed="true"] {
   color: #ffffff;
   background: #1f7a45;
   border-color: #35b36c;
@@ -1495,8 +1498,18 @@ button.danger {
   padding: 0 5px;
   font-size: 11px;
 }
-.army-favored {
+.army-favored,
+.army-receives {
   color: #7fe0a6;
+}
+.army-receives.blocked {
+  color: #ff9d6b;
+}
+.pick-here {
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 8px;
+  font-size: 13px;
 }
 .joblist li {
   display: flex;

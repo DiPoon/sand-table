@@ -1,0 +1,187 @@
+// Where the divisions go that the production list raises, on the map of Europe while the match runs:
+// Italy has corps on two lands. With none told to receive them they stay at the hub, in no corps.
+// They are picked all at once and dragged to a corps. Then two corps receive them, each where its
+// divisions can walk to it.
+// Screenshots go to test-results/screens.
+
+import { expect, type Page, test } from "@playwright/test";
+import { join, pause, resume } from "./army-match";
+
+test.use({ baseURL: "http://127.0.0.1:8131", viewport: { width: 1440, height: 860 } });
+
+const ticks = async (page: Page, n: number) => {
+  const at = await page.evaluate(() => window.sandtable.store.tick);
+  await page.waitForFunction((t) => window.sandtable.store.tick >= t, at + n);
+};
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/receive-${name}.png` });
+const card = (page: Page, corps: number) => page.locator(`.army[data-army="${corps}"]`);
+const selected = (page: Page) => page.evaluate(() => [...window.sandtable.selected].sort((a, b) => a - b));
+/** How many divisions each corps has, and how many are in none. */
+const sizes = (page: Page) => page.evaluate(() => {
+  const s = window.sandtable.store;
+  const own = s.divisions.filter((d) => d.own);
+  return { corps: s.corps().map((a) => own.filter((d) => d.army === a.id).length), loose: own.filter((d) => !d.army).length };
+});
+/** The land that each province of the player is on: what can be walked to over own land. */
+const lands = `(() => {
+  const s = window.sandtable.store, land = new Map();
+  s.provinces.forEach((p, from) => {
+    if (!p.own || land.has(from)) return;
+    const todo = [from];
+    land.set(from, from);
+    for (const at of todo) for (const n of s.static.neighbours[at]) {
+      if (land.has(n) || !s.provinces[n].own || !s.static.passable(n)) continue;
+      land.set(n, from);
+      todo.push(n);
+    }
+  });
+  return land;
+})()`;
+/** The hub with the most divisions in no corps, its divisions, and a point on its land beside the counters. */
+const crowded = (page: Page) => page.evaluate(() => {
+  const s = window.sandtable.store;
+  const at = new Map<number, number[]>();
+  for (const d of s.divisions) if (d.own && !d.army) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
+  return { province, ids };
+});
+const open = (page: Page, province: number) => page.evaluate((id) => {
+  const g = window.sandtable as unknown as { showProvince(p: number): void; hl: { province: number }; updatePanel(): void };
+  g.showProvince(id);
+  g.hl.province = id;
+  g.updatePanel();
+}, province);
+
+test("new divisions wait in no corps, or go to the corps the player picks", async ({ page }) => {
+  test.setTimeout(240_000);
+  await join(page, "alice", "italy");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "5" }).click();
+  await page.locator('.mapmodes button[data-mode="economy"]').click();
+  const raising = page.locator(".claims li[data-line]", { hasText: "사단 창설" }).first();
+  const before = await sizes(page);
+
+  await test.step("with no corps to receive them they stay at the hub, and the line says so", async () => {
+    await raising.locator("input.switch").click();
+    await expect(raising).toContainText("군단에 넣지 않고 허브에 둡니다");
+    if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+    await page.waitForFunction(() => {
+      const at = new Map<number, number>();
+      for (const d of window.sandtable.store.divisions) if (d.own && !d.army) at.set(d.province, (at.get(d.province) ?? 0) + 1);
+      return Math.max(...at.values()) >= 2 && at.size >= 2;
+    }, null, { timeout: 120_000 });
+    const now = await sizes(page);
+    expect(now.corps).toEqual(before.corps);
+    await shot(page, "1-loose");
+  });
+
+  await test.step("all that are in a province are picked at once, and dragged to a corps while the match runs", async () => {
+    await page.locator('.mapmodes button[data-mode="political"]').click();
+    const { province, ids } = await crowded(page);
+    await open(page, province);
+    const all = page.locator(".pick-here");
+    await expect(all).toContainText("모두 고르기");
+    await all.click();
+    expect((await selected(page)).filter((id) => ids.includes(id))).toEqual(ids);
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".panel h2").first()).toBeVisible(); // the province stays open
+
+    const [corps] = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+    const was = (await sizes(page)).corps[0];
+    // In one go: every tick writes the rows anew.
+    const [from, to] = await page.evaluate((corps) => [".panel .divlist li.own", `.army[data-army="${corps}"]`].map((selector) => {
+      const { x, y } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y };
+    }), corps);
+    await page.mouse.move(from.x + 60, from.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 60, from.y + 60, { steps: 3 });
+    await expect(page.locator(".roster-drag")).toHaveText(`사단 ${(await selected(page)).length}`);
+    await ticks(page, 6);
+    await page.mouse.move(to.x + 30, to.y + 20, { steps: 5 });
+    await expect(card(page, corps)).toHaveClass(/drop/);
+    await ticks(page, 6);
+    await page.mouse.up();
+    const moved = await selected(page);
+    await expect.poll(async () => (await sizes(page)).corps[0]).toBe(was + moved.length);
+    expect(moved.length).toBeGreaterThanOrEqual(2);
+  });
+
+  await test.step("with Shift those of another province are added", async () => {
+    await page.keyboard.press("Escape");
+    await pause(page);
+    const [a, b] = await page.evaluate(() => {
+      // Two provinces with own divisions, whose counters leave some of the land free.
+      const g = window.sandtable, s = g.store;
+      const own = [...new Set(s.divisions.filter((d) => d.own).map((d) => d.province))];
+      return own.slice(0, 2).map((p) => [p, s.divisionsIn(p).filter((d) => d.own).map((d) => d.id)] as const);
+    });
+    await open(page, a[0]);
+    if (await page.locator(".pick-here").count()) await page.locator(".pick-here").click();
+    else await page.locator(".panel .divlist li.own").first().click();
+    expect(await selected(page)).toEqual([...a[1]].sort((x, y) => x - y));
+    // On its land, not on a counter: the click asks the map what is there.
+    await page.evaluate((id) => {
+      const g = window.sandtable as unknown as { click(p: { x: number; y: number }, add: boolean): void; pressed: unknown; aim(p: unknown): number };
+      const aim = g.aim;
+      g.aim = () => id;
+      g.pressed = null;
+      g.click({ x: 5, y: 5 }, true);
+      g.aim = aim;
+    }, b[0]);
+    expect(await selected(page)).toEqual([...a[1], ...b[1]].sort((x, y) => x - y));
+    await page.keyboard.press("Escape");
+    await resume(page);
+  });
+
+  await test.step("corps that receive them say so, and each gets only what can walk to it", async () => {
+    const homes = await page.evaluate(`(() => {
+      const s = window.sandtable.store, land = ${lands};
+      const of = (id) => { const n = new Map(); for (const d of s.divisions) if (d.own && d.army === id) { const l = land.get(d.province); n.set(l, (n.get(l) ?? 0) + 1); } return [...n].sort((a, b) => b[1] - a[1])[0][0]; };
+      return s.corps().map((a) => [a.id, of(a.id)]);
+    })()`) as [number, number][];
+    const first = homes[0];
+    const overseas = homes.find(([, land]) => land !== first[1])!;
+    expect(overseas, "a corps on another land").toBeTruthy();
+    const size = await sizes(page);
+    for (const [corps] of [first, overseas]) {
+      await card(page, corps).click();
+      const receive = page.locator(".formation .receive");
+      await expect(receive).toHaveAttribute("aria-pressed", "false");
+      await receive.click();
+      await expect(receive).toHaveAttribute("aria-pressed", "true");
+      await expect(card(page, corps).locator(".army-receives")).toHaveText("새 사단");
+    }
+    await page.keyboard.press("Escape");
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    await expect(raising).not.toContainText("군단에 넣지 않고");
+    await shot(page, "2-receive");
+    const wrong = new Set<string>();
+    await expect.poll(async () => {
+      const works = await page.evaluate(`(() => { const s = window.sandtable.store, land = ${lands}; return s.works.filter((w) => w.kind === 4 && w.army).map((w) => [w.army, land.get(w.province)]); })()`) as [number, number][];
+      for (const [army, land] of works) if (homes.find(([id]) => id === army)![1] !== land) wrong.add(`${army} at ${land}`);
+      const now = await sizes(page);
+      return now.corps[0] > size.corps[0] || now.corps[homes.indexOf(overseas)] > size.corps[homes.indexOf(overseas)];
+    }, { timeout: 120_000, intervals: [100] }).toBe(true);
+    expect([...wrong]).toEqual([]);
+    const now = await sizes(page);
+    const others = homes.flatMap((h, i) => (h === first || h === overseas ? [] : [i]));
+    expect(others.map((i) => now.corps[i])).toEqual(others.map((i) => size.corps[i]));
+  });
+
+  await test.step("they go on receiving after a reload, and what keeps one from it is told on its card", async () => {
+    await page.reload();
+    await page.waitForFunction(() => window.sandtable?.store.joined);
+    await expect(page.locator(".army-receives")).toHaveCount(2);
+    if (await page.locator(".pause").getAttribute("data-paused") !== "true") await pause(page); // it stops when its only player leaves
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { store: { production: { receivers: { progress: number }[] } }; updateArmies(): void };
+      g.store.production.receivers[0].progress = 5; // NO_HUB
+      g.updateArmies();
+    });
+    const blocked = page.locator(".army-receives.blocked");
+    await expect(blocked).toHaveText("새 사단 막힘");
+    await expect(blocked).toHaveAttribute("title", /허브가 없습니다/);
+  });
+});

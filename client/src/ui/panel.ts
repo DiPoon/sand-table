@@ -8,6 +8,7 @@ import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
+import { drag } from "./drag";
 import { Roster, type RosterActions } from "./roster";
 import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
@@ -15,6 +16,8 @@ import { jobName, jobStatus } from "./works";
 export interface PanelActions extends RosterActions, SiteActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
   selectDivision(id: number, add: boolean): void;
+  /** Select all own divisions in a province. With `add` (Ctrl or Shift) together with the others. */
+  selectHere(province: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
@@ -220,6 +223,39 @@ export class InfoPanel {
     for (const d of divs) this.divisionItem(store, ul, d);
   }
 
+  /** One press for all of the player's divisions in a province, to put them in a corps together. */
+  private pickAll(store: Store, province: number, ids: number[]) {
+    if (ids.length < 2) return;
+    const b = el("button", "pick-here", this.here, S.pickHere(ids.length));
+    b.type = "button";
+    b.title = S.pickHereHint;
+    b.setAttribute("aria-pressed", String(ids.every((id) => this.selected.has(id))));
+    b.addEventListener("click", (e) => this.actions.selectHere(province, e.shiftKey || e.ctrlKey || e.metaKey));
+    this.draggable(store, b, ids);
+  }
+
+  /** A press on this that moves on drags these divisions to the card of a corps, or all that are selected if they are among them. */
+  private draggable(store: Store, e: HTMLElement, ids: number[]) {
+    e.addEventListener("pointerdown", (press) => {
+      if (press.button !== 0 || press.ctrlKey || press.metaKey || press.shiftKey) return;
+      drag(press, {
+        begin: () => {
+          if (!ids.every((id) => this.selected.has(id))) this.actions.pick(ids);
+          // Let go on the row it came from, it is no click.
+          window.addEventListener("pointerup", () => {
+            const over = new AbortController();
+            window.addEventListener("click", (click) => click.stopPropagation(), { capture: true, signal: over.signal });
+            setTimeout(() => over.abort());
+          }, { once: true });
+          const all = [...this.selected];
+          return all.length > 1 ? S.armyDivisions(all.length) : store.division(ids[0])?.name ?? "";
+        },
+        accepts: (corps) => [...this.selected].some((id) => store.plans.corpsOf(store.division(id)!) !== corps),
+        drop: (corps) => this.actions.assign(corps),
+      });
+    });
+  }
+
   private divisionItem(store: Store, ul: HTMLElement, d: Division) {
     const li = el("li", d.own ? "own" : "", ul);
     swatch(factionColor(d.faction), li);
@@ -239,6 +275,7 @@ export class InfoPanel {
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter") this.actions.selectDivision(d.id, false);
       });
+      this.draggable(store, li, [d.id]);
     }
   }
 
@@ -263,6 +300,7 @@ export class InfoPanel {
     }
     if (view?.inBattle) el("p", "status-line battle", this.root, S.inBattle);
     const here = store.divisionsIn(id);
+    this.pickAll(store, id, here.filter((d) => d.own).map((d) => d.id));
     const attackers = here.filter((d) => store.attacks(d));
     const list = (title: string, divs: Division[]) => {
       if (divs.length === 0) return;

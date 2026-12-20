@@ -36,6 +36,7 @@ import { doing } from "./roster";
 import { type Box, freePlace, Places, separate, type Stack, stacks, stackSize } from "./stacks";
 import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
+import { S } from "./strings";
 import { whole } from "./ui/dom";
 
 export { factionColor, type MapMode } from "./palette";
@@ -373,6 +374,7 @@ export class Renderer {
       this.drawWorks(store, cam);
       this.drawRallies(store, cam);
     }
+    this.drawLoose(store, cam);
     if (far) last(); // the bars of small cells would bury the names of the cities
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
@@ -1177,6 +1179,25 @@ export class Renderer {
     }
   }
 
+  /**
+   * How many of the player's divisions stand at a hub in no corps: what is raised for none stays
+   * there, with no orders, until the player takes it up.
+   */
+  private drawLoose(store: Store, cam: Camera) {
+    const geo = this.geo!;
+    const count = new Map<number, number>();
+    for (const d of store.divisions) {
+      if (d.own && !store.plans.corpsOf(d) && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+    }
+    for (const [province, n] of count) {
+      const s = cam.toScreen(geo.sites[province]);
+      const text = S.looseAt(n);
+      const w = Math.ceil(this.widthOf(text, LOOSE_FONT)) + 10;
+      const y = s.y + Math.max(20, geo.spacing[province] * cam.scale * 0.3);
+      if (!this.offScreen({ x: s.x, y }, w)) this.stamps.put(`loose ${text}`, s.x, y, w + 4, 20, (to) => paintLoose(to, text, w));
+    }
+  }
+
   // ---- The state of a division ----
 
   /** What a division is doing, as far as the player can see. Of another faction's only a battle shows. */
@@ -1762,6 +1783,22 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, sele
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillStyle = "#ffffff";
+  c.fillText(text, 0, 1);
+}
+
+const LOOSE_FONT = `700 11px ${FONT}`;
+
+function paintLoose(c: CanvasRenderingContext2D, text: string, w: number) {
+  c.fillStyle = "rgba(24, 33, 43, 0.9)";
+  roundRect(c, -w / 2, -8, w, 16, 8);
+  c.fill();
+  c.lineWidth = 1.25;
+  c.strokeStyle = "#f0c64a";
+  c.stroke();
+  c.font = LOOSE_FONT;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillStyle = "#fff6c8";
   c.fillText(text, 0, 1);
 }
 

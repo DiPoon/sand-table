@@ -212,6 +212,7 @@ export class Game {
     this.renderer = new Renderer(this.canvas, () => this.requestDraw());
     this.panel = new InfoPanel(wrap, {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
+      selectHere: (province, add) => this.selectHere(province, add),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
       works: (cmds) => this.sendWorks(cmds),
@@ -1376,17 +1377,29 @@ export class Game {
       else this.selected.add(id);
       this.hl.province = -1;
     } else if (hit && "overflow" in hit && add) {
-      return this.toggle(this.store.divisionsIn(hit.overflow).filter((d) => d.own).map((d) => d.id));
+      return this.toggle(this.ownIn(hit.overflow));
     } else if (hit && "overflow" in hit) {
       // A crowded province: its panel lists every division there.
       this.selected.clear();
       this.hl.province = hit.overflow;
+    } else if (add && this.selected.size) {
+      return this.toggle(this.ownIn(this.aim(p, hit))); // with those of the provinces picked before
     } else {
-      if (!add) this.selected.clear();
-      this.hl.province = this.selected.size ? -1 : this.aim(p, hit);
+      this.selected.clear();
+      this.hl.province = this.aim(p, hit);
     }
     this.updatePanel();
     this.showPreview();
+  }
+
+  private ownIn(province: number): number[] {
+    return this.store.divisionsIn(province).filter((d) => d.own).map((d) => d.id);
+  }
+
+  /** Selects all own divisions in a province. Its panel stays, as it does for one of them. */
+  private selectHere(province: number, add: boolean) {
+    if (!add) this.selected.clear();
+    this.toggle(this.ownIn(province), true);
   }
 
   /** Adds own divisions to the selection, or takes them out if all of them are in it. */

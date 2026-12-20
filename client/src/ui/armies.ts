@@ -1,7 +1,7 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
 import { nationNames } from "../area";
-import { MissionKind, Stance } from "../gen/sandtable/v1/staff_pb";
+import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
@@ -41,6 +41,9 @@ interface ArmyBarState {
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
 }
+
+/** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
+const BLOCKED: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP]);
 
 const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
 
@@ -91,6 +94,7 @@ export class ArmyBar {
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
   private readonly favor: HTMLButtonElement;
+  private readonly receive: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
   /** The cards and frames by army ID. */
@@ -180,6 +184,8 @@ export class ArmyBar {
     }
     this.favor = button(formation, "favor", S.favor);
     this.favor.title = S.favorHint;
+    this.receive = button(formation, "receive", S.receive);
+    this.receive.title = S.receiveHint;
     this.parent = property(formation, "parent", S.parent);
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
@@ -349,6 +355,11 @@ export class ArmyBar {
       note(line);
       if (own) el("span", "army-own", card, S.ownOrders);
       if (store.supply.favored.includes(army.id)) el("span", "army-favored", line, S.favorTag).title = S.favorHint;
+      const receiver = store.production.receivers.find((r) => r.army === army.id);
+      if (receiver) {
+        const blocked = BLOCKED.has(receiver.progress);
+        el("span", blocked ? "army-receives blocked" : "army-receives", line, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
+      }
     }
     const number = store.corps().length + 1;
     const founding = store.plans.founding();
@@ -417,7 +428,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = army.field;
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = this.receive.hidden = army.field;
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
@@ -435,12 +446,17 @@ export class ArmyBar {
       this.stance.title = `${S.stance} · ${S.stanceHints[army.stance]}`;
       this.stance.onchange = () => this.actions.send({ case: "setStance", value: { armyId, stance: Number(this.stance.value) } });
       // For the picked corps together: on for all of them, or off once all have it.
-      const { favored } = store.supply;
-      const all = commanded.every((a) => favored.includes(a.id));
-      this.favor.setAttribute("aria-pressed", String(all));
-      this.favor.onclick = () => {
-        for (const a of commanded) if (favored.includes(a.id) === all) this.actions.send({ case: "favorCorps", value: { armyId: a.id, on: !all } });
-      };
+      const marks = [
+        { b: this.favor, with: store.supply.favored, order: "favorCorps" },
+        { b: this.receive, with: store.production.receivers.map((r) => r.army), order: "receiveDivisions" },
+      ] as const;
+      for (const { b, with: marked, order } of marks) {
+        const all = commanded.every((a) => marked.includes(a.id));
+        b.setAttribute("aria-pressed", String(all));
+        b.onclick = () => {
+          for (const a of commanded) if (marked.includes(a.id) === all) this.actions.send({ case: order, value: { armyId: a.id, on: !all } });
+        };
+      }
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;

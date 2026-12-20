@@ -9,6 +9,7 @@ import { lackText, lackWord } from "../lack";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, Press } from "./dom";
+import { drag } from "./drag";
 import { jobStatus } from "./works";
 
 export interface RosterActions {
@@ -20,7 +21,6 @@ export interface RosterActions {
   find(id: number): void;
 }
 
-const DRAG_THRESHOLD = 6; // px before a press on a row becomes a drag
 /** Rows this far out of sight are kept up to date as well, so that none comes into sight with what it said before. */
 const AHEAD = "300px";
 
@@ -135,58 +135,28 @@ export class Roster {
     return this.listed.has(id);
   }
 
-  /** The card under the pointer, as ArmyBar draws them, of a corps that not all of the selected divisions are in already. */
-  private target(e: PointerEvent): HTMLElement | null {
-    const card = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".army[data-army]:not(.field-army)");
-    const there = this.sections.find((s) => s.corps === Number(card?.dataset.army))?.divisions.map((d) => d.id);
-    return card && !(there && [...this.selected].every((id) => there.includes(id))) ? card : null;
-  }
-
   /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
   private down(e: PointerEvent) {
     this.dragged = false;
     const id = this.idAt(e);
     if (id === undefined || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const { clientX: x, clientY: y, pointerId } = e;
-    let ghost: HTMLElement | null = null;
-    let over: HTMLElement | null = null;
-    const done = new AbortController();
-    const aim = (card: HTMLElement | null) => {
-      over?.classList.remove("drop");
-      over = card;
-      over?.classList.add("drop");
-    };
-    const end = () => {
-      done.abort();
-      aim(null);
-      ghost?.remove();
-    };
-    const { signal } = done;
-    window.addEventListener("pointermove", (e) => {
-      if (e.pointerId !== pointerId) return;
-      if (!(e.buttons & 1)) return end(); // released outside the window
-      if (!ghost) {
-        if (Math.hypot(e.clientX - x, e.clientY - y) < DRAG_THRESHOLD) return;
+    drag(e, {
+      begin: () => {
         this.dragged = true;
         const ids = this.selected.has(id) ? [...this.selected] : [id];
         if (!this.selected.has(id)) {
           this.actions.pick(ids);
           this.anchor = id;
         }
-        const name = this.divisions.find((d) => d.id === id)?.name ?? "";
-        ghost = el("div", "roster-drag", document.body, ids.length > 1 ? S.armyDivisions(ids.length) : name);
-      }
-      ghost.style.left = `${e.clientX + 10}px`;
-      ghost.style.top = `${e.clientY + 10}px`;
-      aim(this.target(e));
-    }, { signal });
-    window.addEventListener("pointerup", (e) => {
-      if (e.pointerId !== pointerId) return;
-      const corps = ghost && this.target(e)?.dataset.army;
-      end();
-      if (corps) this.actions.assign(Number(corps));
-    }, { signal });
-    window.addEventListener("pointercancel", end, { signal });
+        return ids.length > 1 ? S.armyDivisions(ids.length) : this.divisions.find((d) => d.id === id)?.name ?? "";
+      },
+      // Not where all of them are already.
+      accepts: (corps) => {
+        const there = this.sections.find((s) => s.corps === corps)?.divisions.map((d) => d.id);
+        return !(there && [...this.selected].every((id) => there.includes(id)));
+      },
+      drop: (corps) => this.actions.assign(corps),
+    });
   }
 
   /** Shows the divisions of the chosen corps. False, and hidden, if there is nothing to list. */
