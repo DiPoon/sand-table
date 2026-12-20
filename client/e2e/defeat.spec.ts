@@ -128,7 +128,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await page.waitForFunction((poland) => window.sandtable.store.status!.defeats.some((d) => d.factionId === poland), id.poland, { timeout: 240_000 });
     await pause(page);
     await expect(line).toContainText("졌습니다");
-    await expect(page.locator(".standing .value")).toHaveText(/^\d{3}%$/); // Germany's own, with what it took
+    await expect(page.locator(".standing .value")).toHaveText("100% 이상"); // Germany's own, with what it took
     const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
     const shares = seen.flatMap((text) => /(\d+)%항복까지 (\d+)레벨/.exec(text)?.slice(1).map(Number) ?? []);
     expect(shares.length).toBeGreaterThan(4);

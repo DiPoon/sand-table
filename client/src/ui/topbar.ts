@@ -8,7 +8,7 @@ import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
 import { el, swatch, whole } from "./dom";
-import { percent } from "./nations";
+import { kept, percent } from "./nations";
 
 export interface TopBarActions {
   setPause(paused: boolean): void;
@@ -127,11 +127,11 @@ export class TopBar {
     const mine = store.joined ? standings(store).find((s) => s.id === store.factionId) : undefined;
     this.standing.hidden = !mine; // after a defeat it still opens the list of the others
     if (!mine) return;
-    const share = mine.fallen ? "—" : percent(mine.share);
+    const share = mine.fallen ? "—" : kept(mine.share);
     const value = this.standing.querySelector(".value")!;
     if (value.textContent !== share) value.textContent = share;
     this.standing.classList.toggle("near", mine.near && !mine.fallen);
-    const title = mine.fallen ? S.nations.title : S.nations.chipHint(share, percent(store.static!.surrenderBelow), mine.left);
+    const title = mine.fallen ? S.nations.title : S.nations.chipHint(mine.share > 1000 ? null : share, percent(store.static!.surrenderBelow), mine.left);
     if (this.standing.title !== title) this.standing.title = title;
   }
 
