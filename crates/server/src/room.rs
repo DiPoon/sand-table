@@ -15,8 +15,7 @@ use std::time::{Duration, Instant};
 use opponent::Policy;
 use persist::{Header, LimitFrom, PersistError};
 use sim::{
-    Command, Defeat, Engine, FactionId, FactionState, Order, RejectReason, SIM_VERSION, State,
-    World,
+    Command, Defeat, Engine, FactionId, Order, Planned, RejectReason, SIM_VERSION, State, World,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use view::{Delta, View};
@@ -28,6 +27,8 @@ use crate::storage::{OpenError, RecoveryNotes, Storage};
 
 /// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다.
 const MAX_QUEUED_PER_FACTION: usize = 256;
+/// 한 진영이 한 틱에 낼 수 있는, 거부된 것까지 센 명령의 수. 거부될 것을 쏟아부어 서버에 검사만 시키지 못한다.
+const MAX_TRIED_PER_FACTION: usize = 2 * MAX_QUEUED_PER_FACTION;
 
 /// 뷰와 방의 소식이 이만큼 나가지 못하고 쌓이면 그 세션을 끊는다(protocol.md §7). 틱마다 뷰가 하나이므로, 가장 빠른
 /// 배속에서도 열 초 넘게 읽지 않은 것이다.
@@ -280,8 +281,10 @@ pub struct Room {
     scene: Option<Arc<World>>,
     queue: Vec<Queued>,
     queued_per_faction: Vec<usize>,
-    /// 큐의 짓고 만드는 명령과 차례의 명령까지 적용한 장부. 틱마다 비운다([`Engine::plan_works`]).
-    planned: Vec<Option<FactionState>>,
+    /// 진영마다 이 틱에 낸, 거부된 것까지 센 명령의 수.
+    tried_per_faction: Vec<usize>,
+    /// 큐의 짓고 만드는 명령과 보내기까지 적용한 것. 틱마다 비운다([`Engine::plan`]).
+    planned: Vec<Planned>,
     /// 이번 일(메시지 하나나 틱 하나)에서 단계·일시정지·배속·호스트·참가자가 바뀌었는가.
     /// [`Room::settle`]이 일이 끝난 뒤에 한 번 상태를 보낸다.
     status_dirty: bool,
@@ -394,7 +397,8 @@ impl Room {
             scene: None,
             queue: Vec::new(),
             queued_per_faction: vec![0; factions],
-            planned: vec![None; factions],
+            tried_per_faction: vec![0; factions],
+            planned: vec![Planned::default(); factions],
             status_dirty: false,
             rematch_wanted: false,
             limit_unsaved: false,
@@ -482,17 +486,8 @@ impl Room {
             self.answer(client, seq, Err(rejection.reason), self.state.tick);
         }
         self.queued_per_faction.fill(0);
-        self.planned.fill(None);
-        // 분배 계산이 한도를 넘었다(economy.md §6). 판은 대체 답으로 이어 가지만 있어서는 안 되는
-        // 일이므로 남긴다.
-        for faction in &result.approximated {
-            tracing::warn!(
-                tick = self.state.tick,
-                faction = faction.get(),
-                "the distribution of products fell back to a simpler plan"
-            );
-        }
-
+        self.tried_per_faction.fill(0);
+        self.planned.fill(Planned::default());
         let over = self.state.is_over(self.engine.world());
         if let Some(storage) = &mut self.storage {
             storage.after_step(&self.state)?;
@@ -987,7 +982,8 @@ impl Room {
         self.speed = self.first_speed();
         self.queue.clear();
         self.queued_per_faction.fill(0);
-        self.planned.fill(None);
+        self.tried_per_faction.fill(0);
+        self.planned.fill(Planned::default());
         self.led.fill(false);
         self.seats.fill_with(|| None);
         self.seatings.fill(0);
@@ -1081,7 +1077,7 @@ impl Room {
 
     /// 이 판의 제한 시간을 고른다. 대기실이 아니면 무시한다. 다음에 여는 새 판도 이 값으로 시작한다.
     ///
-    /// 제한 시간이 있는 판에서만 모두의 집결을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
+    /// 제한 시간이 있는 판에서만 모두의 생산량을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
     /// 보낸다.
     fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
         let Some(index) = self.as_host(client) else {
@@ -1155,7 +1151,11 @@ impl Room {
         // 사단에 직접 내리는 명령은 상한에 세지 않는다. 자기 사단의 것만 받고 사단마다 하나만 남으므로,
         // 사단의 수보다 많이 쌓이지 않는다.
         let moved = order.as_ref().and_then(Order::division);
-        let full = self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION;
+        if moved.is_none() {
+            self.tried_per_faction[index] += 1;
+        }
+        let full = self.queued_per_faction[index] >= MAX_QUEUED_PER_FACTION
+            || self.tried_per_faction[index] > MAX_TRIED_PER_FACTION;
         let result = match order {
             _ if self.phase == Phase::Lobby => Err(RejectReason::MatchNotStarted),
             _ if self.phase == Phase::Ended => Err(RejectReason::MatchOver),
@@ -1163,17 +1163,9 @@ impl Room {
             None => Err(RejectReason::Malformed),
             Some(order) => {
                 let command = Command { faction, order };
-                // 같은 틱에 먼저 받은 편성 명령을 적용한 상태로 확인한다.
-                let checked = if command.order.plans_works() {
-                    let planned = &mut self.planned[index];
-                    self.engine.plan_works(&self.state, &command, planned)
-                } else {
-                    self.engine.validate_pending(
-                        &self.state,
-                        &command,
-                        self.queue.iter().map(|queued| &queued.command),
-                    )
-                };
+                // 같은 틱에 먼저 받은 명령을 적용한 상태로 확인한다.
+                let planned = &mut self.planned[index];
+                let checked = self.engine.plan(&self.state, &command, planned);
                 if checked.is_ok() {
                     if moved.is_some() {
                         // 같은 사단의 앞선 것은 새 것이 대신한다. 사단은 한 진영의 것이다.

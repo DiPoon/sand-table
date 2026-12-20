@@ -7,9 +7,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::command::Death;
-use crate::economy::{self, Reach};
-use crate::id::FactionId;
-use crate::state::State;
+use crate::economy;
+use crate::id::{FactionId, ProvinceId};
+use crate::state::{Division, State};
 use crate::world::World;
 
 /// 진영이 시간이 다 되기 전에 진 까닭.
@@ -40,8 +40,8 @@ pub struct Defeat {
 pub struct Outcome {
     /// 이긴 진영. 무승부면 `None`이다.
     pub winner: Option<FactionId>,
-    /// 진영마다 끝난 순간의 실제 집결량(틱당, 1,000분의 1 단위). 진영 번호 순이다.
-    pub gathered: Vec<i64>,
+    /// 진영마다 끝난 순간에 돌고 있던 생산 시설의 생산량 합(틱당, 1,000분의 1 단위). 진영 번호 순이다.
+    pub output: Vec<i64>,
 }
 
 impl State {
@@ -60,35 +60,25 @@ impl State {
 
     /// 끝난 판의 결과. 아직 끝나지 않았으면 `None`이다.
     ///
-    /// 하나만 남았으면 그 진영이 이긴다. 시간이 다 됐으면 남은 진영 가운데 실제 집결량이 가장 큰
+    /// 하나만 남았으면 그 진영이 이긴다. 시간이 다 됐으면 남은 진영 가운데 돌고 있는 생산량이 가장 큰
     /// 쪽이 이기고, 그런 쪽이 여럿이면 무승부다. 한 틱에 모두 졌으면 이긴 쪽이 없다.
     pub fn outcome(&self, world: &World) -> Option<Outcome> {
         if !self.is_over(world) {
             return None;
         }
-        let gathered = self.gatherings(world);
-        let best = self.standing().map(|f| gathered[f.index()]).max();
-        let mut leaders = self
-            .standing()
-            .filter(|f| Some(gathered[f.index()]) == best);
+        let output = self.output(world);
+        let best = self.standing().map(|f| output[f.index()]).max();
+        let mut leaders = self.standing().filter(|f| Some(output[f.index()]) == best);
         let winner = leaders.next().filter(|_| leaders.next().is_none());
-        Some(Outcome { winner, gathered })
+        Some(Outcome { winner, output })
     }
 
-    /// 지금의 통제권, 시설의 레벨, 교전으로 다시 센 진영마다의 실제 집결량(1,000분의 1 단위).
-    /// 시간이 다 되면 이것을 견준다. 상태는 바꾸지 않는다: 생산품이 생기지도 쌓이지도 않는다.
+    /// 진영마다 지금 돌고 있는 생산 시설의 생산량 합(틱당, 1,000분의 1 단위). 시간이 다 되면 이것을
+    /// 견준다.
     ///
-    /// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령과 완공이 거기 들어 있지
-    /// 않기 때문이다.
-    pub fn gatherings(&self, world: &World) -> Vec<i64> {
-        let embattled = self.embattled();
-        (0..world.factions.len())
-            .map(FactionId::from_index)
-            .map(|faction| {
-                let reach = Reach::of(world, &self.provinces, &embattled, faction);
-                economy::gathered(&world.rules.economy, &self.provinces, &reach, faction)
-            })
-            .collect()
+    /// 경제 단계(2.4)의 장부를 쓰지 않는 까닭은, 그 뒤의 전투와 점령이 거기 들어 있지 않기 때문이다.
+    pub fn output(&self, world: &World) -> Vec<i64> {
+        economy::output(world, self, &self.embattled())
     }
 
     /// 칸마다 적이 들어와 싸우고 있는가. 화면, 명령의 접수, 점수가 모두 이것을 본다. 점령이 끝난
@@ -105,6 +95,14 @@ impl State {
             }
         }
         embattled
+    }
+
+    /// 이 칸에 적이 들어와 싸우고 있는가. 칸 하나만 볼 때 쓰는 [`State::embattled`]다.
+    pub fn is_embattled(&self, at: ProvinceId) -> bool {
+        let here = |d: &&Division| d.location == at && !d.retreating;
+        let owner = self.controller(at);
+        let mut here = self.divisions.iter().filter(here);
+        here.any(|d| Some(d.faction) != owner)
     }
 }
 
@@ -183,8 +181,8 @@ pub(crate) fn drop_out(
         left: 0,
     });
     book.works.clear();
-    book.order.clear();
     book.clear_ledger();
+    state.sends[faction.index()].list.clear();
 }
 
 /// 이 틱에 진 진영들의 남은 땅을, 시설과 재고가 있는 그대로 넘긴다.

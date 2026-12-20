@@ -1,6 +1,5 @@
 // What the cells, the factions and the railways are coloured with.
 
-import { type MapGeometry, zoneHues } from "./geometry";
 import type { StaticInfo, Store } from "./store";
 
 // Fixed palette indexed by faction ID. Neighbouring entries differ in hue so
@@ -58,8 +57,6 @@ function memo(f: (faction: number) => string): (faction: number) => string {
 export const tinted = memo((controller) => (controller >= 1 ? mix(factionColor(controller), "#ffffff", 0.28) : NEUTRAL));
 /** The same on the economy map, for land that is not the player's. */
 const greyed = memo((controller) => mix(factionColor(controller), "#8a8a8a", 0.55));
-
-const zoneColor = (hue: number) => `hsl(${hue.toFixed(1)}, 42%, 72%)`;
 
 // ---- Terrain patterns ----
 
@@ -212,17 +209,11 @@ export class Palette {
   patterns: (CanvasPattern | null)[] = [];
   private readonly dimmed = new Map<string, string>();
   private readonly fogPatterns = new Map<string, CanvasPattern>();
-  private geo: MapGeometry | null = null;
   private st: StaticInfo | null = null;
-  /** The gathering zones of the view they were last worked out for. */
-  private zones: { provinces: unknown; tick: number; hue: Map<number, string> } | null = null;
-
   constructor(private readonly ctx: CanvasRenderingContext2D) {}
 
-  setMap(geo: MapGeometry, st: StaticInfo) {
-    this.geo = geo;
+  setMap(st: StaticInfo) {
     this.st = st;
-    this.zones = null;
     this.fogPatterns.clear();
     this.patterns = st.terrains.map((t) => {
       const p = TERRAIN_PATTERNS[t.key];
@@ -230,15 +221,14 @@ export class Palette {
     });
   }
 
-  /** What a cell is filled with: by mode the controller, the terrain or the gathering zone, or water. */
+  /** What a cell is filled with: by mode the controller, the terrain or who holds it, or water. */
   cell(store: Store, id: number, mode: MapMode): string {
     const terrain = this.st!.terrains[this.st!.provinces[id].terrain];
     const view = store.provinces[id];
     if (terrain?.passable === false) return terrain.key === "sea" ? SEA : WATER;
     if (mode === "terrain") return TERRAIN_COLORS[terrain?.key ?? ""] ?? NEUTRAL;
     if (mode === "political") return tinted(view?.controller ?? 0);
-    if (!view?.own) return greyed(view?.controller ?? 0);
-    return view.own.zone >= 0 ? this.zoneFill(store, view.own.zone) : "#8d877c";
+    return (view?.own ? tinted : greyed)(view?.controller ?? 0);
   }
 
   /** A colour as it is seen through the fog. */
@@ -273,26 +263,5 @@ export class Palette {
       this.fogPatterns.set(key, pattern);
     }
     return pattern;
-  }
-
-  /**
-   * The colour of the zone that gathers at a hub, apart from its neighbours'.
-   * Zones change with the front, so they are worked out again once per view;
-   * a hub keeps its place in the order, and so mostly its colour.
-   */
-  zoneFill(store: Store, hub: number): string {
-    if (this.zones?.provinces !== store.provinces || this.zones.tick !== store.tick) {
-      const hubs = store.provinces.flatMap((p, i) => (p.hub > 0 ? [i] : []));
-      const order = new Map(hubs.map((h, k) => [h, k + 1]));
-      const zone = (i: number) => order.get(store.provinces[i].own?.zone ?? -1) ?? 0;
-      const touching = this.geo!.borders.flatMap((b): [number, number][] => (b.q < 0 ? [] : [[zone(b.p), zone(b.q)]]));
-      const hues = zoneHues(hubs.length, touching);
-      this.zones = {
-        provinces: store.provinces,
-        tick: store.tick,
-        hue: new Map(hubs.map((h, k) => [h, zoneColor(hues[k + 1])])),
-      };
-    }
-    return this.zones.hue.get(hub) ?? zoneColor(0);
   }
 }

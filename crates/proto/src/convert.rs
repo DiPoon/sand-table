@@ -8,13 +8,13 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Build, BuildRules, Claimant, Commander, CommanderId, DivisionId, EconomyRules, Edge,
-    Faction, FactionId, Halt, Job, Membership, ModeThreshold, Order, Province, ProvinceId, River,
-    Shortage, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
+    ArmyId, Build, BuildRules, Commander, CommanderId, DivisionId, EconomyRules, Edge, Faction,
+    FactionId, Halt, Job, Membership, ModeThreshold, Order, Province, ProvinceId, River, Send,
+    SendId, Structure, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
-    ProvinceView, RailView, RemoveReason, Removed, View,
+    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, View,
 };
 
 use crate::pb;
@@ -112,20 +112,26 @@ fn threshold_message(mode: &ModeThreshold) -> pb::Threshold {
     }
 }
 
-/// 시설의 레벨마다의 값. 홉마다의 효율은 싣지 않는다: 칸마다의 효율을 뷰가 싣는다.
+/// 경제의 상수. 참모가 보급을 짜는 데 쓰므로 모두 싣는다.
 fn economy_message(economy: &EconomyRules) -> pb::EconomyRules {
     let EconomyRules {
-        gathering: _,
-        delivery: _,
         factory_output,
         hub_storage,
-        hub_throughput,
+        cell_storage,
         rail_capacity,
-        repair_cost: _,
+        road_capacity,
+        repair_cost,
+        org_cost,
+        unsupplied_recovery,
         factory_build,
         hub_build,
         rail_build,
+        demolish_ticks,
+        max_sends,
+        max_send,
+        max_route,
     } = economy;
+    let count = |n: usize| u32::try_from(n).expect("로더가 제한한다");
     let parts = |BuildRules { cost, pace }: &BuildRules| (cost.clone(), *pace);
     let (factory_cost, factory_pace) = parts(factory_build);
     let (hub_cost, hub_pace) = parts(hub_build);
@@ -133,7 +139,6 @@ fn economy_message(economy: &EconomyRules) -> pb::EconomyRules {
     pb::EconomyRules {
         factory_output: factory_output.clone(),
         hub_storage: hub_storage.clone(),
-        hub_throughput: hub_throughput.clone(),
         rail_capacity: rail_capacity.clone(),
         factory_cost,
         factory_pace,
@@ -141,6 +146,15 @@ fn economy_message(economy: &EconomyRules) -> pb::EconomyRules {
         hub_pace,
         rail_cost,
         rail_pace,
+        cell_storage: *cell_storage,
+        road_capacity: *road_capacity,
+        repair_cost: *repair_cost,
+        org_cost: *org_cost,
+        unsupplied_recovery: *unsupplied_recovery,
+        demolish_ticks: *demolish_ticks,
+        max_sends: count(*max_sends),
+        max_send: *max_send,
+        max_route: count(*max_route),
     }
 }
 
@@ -357,42 +371,25 @@ fn own_province_message(own: &OwnProvince) -> pb::OwnProvince {
         factory_work,
         hub_work,
         stock,
-        load,
-        zone,
-        gathering,
-        delivery,
-        beyond,
     } = own;
     pb::OwnProvince {
         stock: *stock,
-        load: *load,
-        zone: zone.map(|p| p.0),
-        gathering: *gathering,
-        delivery: *delivery,
-        beyond: *beyond,
         factory_work: *factory_work,
         hub_work: *hub_work,
     }
 }
 
 fn rail_view_message(rail: &RailView) -> pb::RailView {
-    let RailView {
-        a,
-        b,
-        level,
-        flow,
-        work,
-    } = rail;
+    let RailView { a, b, level, work } = rail;
     pb::RailView {
         a: a.0,
         b: b.0,
         level: u32::from(*level),
-        flow: *flow,
         work: *work,
     }
 }
 
-/// 사단 하나의 뷰. 다른 진영의 사단이면 경로·진행도·보급은 0이고 `own`은 거짓이다.
+/// 사단 하나의 뷰. 다른 진영의 사단이면 경로·진행도·받은 양은 0이고 `own`은 거짓이다.
 pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
     let DivisionView {
         id,
@@ -406,27 +403,16 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, supply, shortage, received, army, halt, entered_from) = match own {
+    let (path, progress, received, army, halt, entered_from) = match own {
         Some(OwnDetails {
             path,
             progress,
-            supply,
-            shortage,
             received,
             army,
             halt,
             entered_from,
-        }) => (
-            ids(path),
-            *progress,
-            *supply,
-            *shortage,
-            *received,
-            *army,
-            *halt,
-            *entered_from,
-        ),
-        None => (Vec::new(), 0, 0, None, 0, None, None, None),
+        }) => (ids(path), *progress, *received, *army, *halt, *entered_from),
+        None => (Vec::new(), 0, 0, None, None, None),
     };
     pb::DivisionView {
         id: id.0,
@@ -440,61 +426,32 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own: own.is_some(),
         path,
         progress,
-        supply,
         army: army.map_or(0, |a| a.0),
         halt: halt_message(halt).into(),
         entered_from: entered_from.map(|p| p.0),
-        shortage: shortage_message(shortage).into(),
         received,
     }
-}
-
-fn shortage_message(shortage: Option<Shortage>) -> pb::Shortage {
-    match shortage {
-        None => pb::Shortage::Unspecified,
-        Some(Shortage::NoHub) => pb::Shortage::NoHub,
-        Some(Shortage::Severed) => pb::Shortage::Severed,
-        Some(Shortage::Stock) => pb::Shortage::Stock,
-        Some(Shortage::Throughput) => pb::Shortage::Throughput,
-        Some(Shortage::Rail) => pb::Shortage::Rail,
-        Some(Shortage::Retreating) => pb::Shortage::Retreating,
-    }
-}
-
-fn shortage_from_message(shortage: i32) -> Result<Option<Shortage>, WireError> {
-    let shortage = pb::Shortage::try_from(shortage).map_err(|_| WireError("shortage"))?;
-    Ok(match shortage {
-        pb::Shortage::Unspecified => None,
-        pb::Shortage::NoHub => Some(Shortage::NoHub),
-        pb::Shortage::Severed => Some(Shortage::Severed),
-        pb::Shortage::Stock => Some(Shortage::Stock),
-        pb::Shortage::Throughput => Some(Shortage::Throughput),
-        pb::Shortage::Rail => Some(Shortage::Rail),
-        pb::Shortage::Retreating => Some(Shortage::Retreating),
-    })
 }
 
 /// 자기 진영의 경제 장부.
 pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
     let FactionView {
         potential,
-        gathered,
+        made,
         repaired,
         built,
         mustered,
         wasted,
         works,
-        order,
     } = faction;
     pb::FactionView {
         potential: *potential,
-        gathered: *gathered,
+        made: *made,
         repaired: *repaired,
         built: *built,
         mustered: *mustered,
         wasted: *wasted,
         works: works.iter().map(work_message).collect(),
-        order: order.iter().copied().map(claimant_message).collect(),
     }
 }
 
@@ -504,7 +461,6 @@ fn work_message(work: &Work) -> pb::Work {
         job,
         paused,
         received,
-        shortage,
     } = work;
     let (at, other) = job.sites();
     let (kind, level, unit_type, army, progress) = match *job {
@@ -526,6 +482,14 @@ fn work_message(work: &Work) -> pb::Work {
                 progress,
             )
         }
+        Job::Demolish { what, ticks } => {
+            let kind = match what {
+                Structure::Factory(_) => pb::WorkKind::DemolishFactory,
+                Structure::Hub(_) => pb::WorkKind::DemolishHub,
+                Structure::Rail(..) => pb::WorkKind::DemolishRail,
+            };
+            (kind, 0, 0, 0, ticks)
+        }
     };
     pb::Work {
         id: id.0,
@@ -538,7 +502,6 @@ fn work_message(work: &Work) -> pb::Work {
         progress,
         paused: *paused,
         received: *received,
-        shortage: shortage_message(*shortage).into(),
     }
 }
 
@@ -554,7 +517,6 @@ fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
         progress,
         paused,
         received,
-        shortage,
     } = message;
     let at = ProvinceId(*province);
     let level = level_from_message(*level)?;
@@ -572,6 +534,18 @@ fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
             army: (*army != 0).then_some(ArmyId(*army)),
             progress: *progress,
         },
+        Ok(
+            kind @ (pb::WorkKind::DemolishFactory
+            | pb::WorkKind::DemolishHub
+            | pb::WorkKind::DemolishRail),
+        ) => Job::Demolish {
+            what: match kind {
+                pb::WorkKind::DemolishFactory => Structure::Factory(at),
+                pb::WorkKind::DemolishHub => Structure::Hub(at),
+                _ => Structure::Rail(at, ProvinceId(*other)),
+            },
+            ticks: *progress,
+        },
         _ => return Err(WireError("work kind")),
     };
     Ok(Work {
@@ -579,51 +553,37 @@ fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
         job,
         paused: *paused,
         received: *received,
-        shortage: shortage_from_message(*shortage)?,
     })
 }
 
-fn claimant_message(claimant: Claimant) -> pb::Claimant {
-    use pb::ClaimantKind as Kind;
-    let (kind, id) = match claimant {
-        Claimant::Fighting => (Kind::Fighting, 0),
-        Claimant::Resting => (Kind::Resting, 0),
-        Claimant::Raising => (Kind::Raising, 0),
-        Claimant::Hubs => (Kind::Hubs, 0),
-        Claimant::Rails => (Kind::Rails, 0),
-        Claimant::Factories => (Kind::Factories, 0),
-        Claimant::Army(id) => (Kind::Army, id.0),
-        Claimant::Division(id) => (Kind::Division, id.0),
-        Claimant::Work(id) => (Kind::Work, id.0),
-    };
-    pb::Claimant {
-        kind: i32::from(kind),
+fn send_message(send: &Send) -> pb::SendView {
+    let Send {
         id,
+        path,
+        left,
+        moved,
+    } = send;
+    pb::SendView {
+        id: id.0,
+        path: ids(path),
+        left: *left,
+        moved: *moved,
     }
 }
 
-fn claimant_from_message(message: &pb::Claimant) -> Option<Claimant> {
-    use pb::ClaimantKind as Kind;
-    let pb::Claimant { kind, id } = *message;
-    Some(match Kind::try_from(kind).ok()? {
-        Kind::Unspecified => return None,
-        Kind::Fighting => Claimant::Fighting,
-        Kind::Resting => Claimant::Resting,
-        Kind::Raising => Claimant::Raising,
-        Kind::Hubs => Claimant::Hubs,
-        Kind::Rails => Claimant::Rails,
-        Kind::Factories => Claimant::Factories,
-        Kind::Army => Claimant::Army(ArmyId(id)),
-        Kind::Division => Claimant::Division(DivisionId(id)),
-        Kind::Work => Claimant::Work(WorkId(id)),
-    })
-}
-
-/// 있을 수도 없을 수도 있는 자리. 있는데 해석할 수 없으면 `None`이다.
-fn optional_claimant(message: &Option<pb::Claimant>) -> Option<Option<Claimant>> {
-    match message {
-        None => Some(None),
-        Some(message) => claimant_from_message(message).map(Some),
+/// 이미 아는 보내기의 길은 싣지 않는다.
+fn send_update_message(update: &SendUpdate) -> pb::SendView {
+    let SendUpdate {
+        id,
+        path,
+        left,
+        moved,
+    } = update;
+    pb::SendView {
+        id: id.0,
+        path: path.as_deref().map(ids).unwrap_or_default(),
+        left: *left,
+        moved: *moved,
     }
 }
 
@@ -636,9 +596,11 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
         divisions,
         armies,
         faction,
+        sends,
         scores,
     } = view;
     pb::Snapshot {
+        sends: sends.iter().map(send_message).collect(),
         scores: scores.clone(),
         rails: rails.iter().map(rail_view_message).collect(),
         faction: Some(faction_view_message(faction)),
@@ -663,9 +625,13 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
         removed,
         armies,
         faction,
+        sends,
+        finished_sends,
         scores,
     } = delta;
     pb::Delta {
+        sends: sends.iter().map(send_update_message).collect(),
+        finished_sends: finished_sends.iter().map(|s| s.0).collect(),
         scores: scores.clone().unwrap_or_default(),
         rails: rails.iter().map(rail_view_message).collect(),
         faction: faction.as_ref().map(faction_view_message),
@@ -715,11 +681,7 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             provinces: cells,
             level,
         }) => Order::Build {
-            facility: match pb::Facility::try_from(*facility).ok()? {
-                pb::Facility::Unspecified => return None,
-                pb::Facility::Factory => Build::Factory,
-                pb::Facility::Hub => Build::Hub,
-            },
+            facility: facility_from_message(*facility)?,
             provinces: provinces(cells),
             level: u8::try_from(*level).ok()?,
         },
@@ -745,12 +707,22 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::CancelWorks(pb::CancelWorks { work_ids }) => Order::CancelWorks {
             works: work_ids.iter().copied().map(WorkId).collect(),
         },
-        Cmd::Prioritize(pb::Prioritize { who, before }) => Order::Prioritize {
-            who: claimant_from_message(who.as_ref()?)?,
-            before: optional_claimant(before)?,
+        Cmd::Demolish(pb::Demolish {
+            facility,
+            provinces: cells,
+        }) => Order::Demolish {
+            facility: facility_from_message(*facility)?,
+            provinces: provinces(cells),
         },
-        Cmd::ResetPriority(pb::ResetPriority { who }) => Order::ResetPriority {
-            who: optional_claimant(who)?,
+        Cmd::DemolishRail(pb::DemolishRail { route }) => Order::DemolishRail {
+            route: provinces(route),
+        },
+        Cmd::Send(pb::Send { path, amount }) => Order::Send {
+            path: provinces(path),
+            amount: *amount,
+        },
+        Cmd::CancelSends(pb::CancelSends { send_ids }) => Order::CancelSends {
+            sends: send_ids.iter().copied().map(SendId).collect(),
         },
         Cmd::Surrender(pb::Surrender {}) => Order::Surrender,
         Cmd::MarchDivision(pb::MarchDivision {
@@ -773,6 +745,21 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
     Some(order)
 }
 
+fn facility_from_message(facility: i32) -> Option<Build> {
+    match pb::Facility::try_from(facility).ok()? {
+        pb::Facility::Unspecified => None,
+        pb::Facility::Factory => Some(Build::Factory),
+        pb::Facility::Hub => Some(Build::Hub),
+    }
+}
+
+fn facility_message(facility: Build) -> i32 {
+    i32::from(match facility {
+        Build::Factory => pb::Facility::Factory,
+        Build::Hub => pb::Facility::Hub,
+    })
+}
+
 /// 코어의 명령 내용을 와이어의 명령으로. 클라이언트 쪽(`sandtable-cli`와 시험)이 쓴다.
 pub fn order_message(order: &Order) -> pb::command::Cmd {
     use pb::command::Cmd;
@@ -790,10 +777,7 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
             provinces,
             level,
         } => Cmd::Build(pb::Build {
-            facility: i32::from(match facility {
-                Build::Factory => pb::Facility::Factory,
-                Build::Hub => pb::Facility::Hub,
-            }),
+            facility: facility_message(*facility),
             provinces: ids(provinces),
             level: u32::from(*level),
         }),
@@ -819,12 +803,20 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::CancelWorks { works } => Cmd::CancelWorks(pb::CancelWorks {
             work_ids: works.iter().map(|w| w.0).collect(),
         }),
-        Order::Prioritize { who, before } => Cmd::Prioritize(pb::Prioritize {
-            who: Some(claimant_message(*who)),
-            before: before.map(claimant_message),
+        Order::Demolish {
+            facility,
+            provinces,
+        } => Cmd::Demolish(pb::Demolish {
+            facility: facility_message(*facility),
+            provinces: ids(provinces),
         }),
-        Order::ResetPriority { who } => Cmd::ResetPriority(pb::ResetPriority {
-            who: who.map(claimant_message),
+        Order::DemolishRail { route } => Cmd::DemolishRail(pb::DemolishRail { route: ids(route) }),
+        Order::Send { path, amount } => Cmd::Send(pb::Send {
+            path: ids(path),
+            amount: *amount,
+        }),
+        Order::CancelSends { sends } => Cmd::CancelSends(pb::CancelSends {
+            send_ids: sends.iter().map(|s| s.0).collect(),
         }),
         Order::Surrender => Cmd::Surrender(pb::Surrender {}),
         Order::March {
@@ -886,11 +878,6 @@ fn province_view_from_message(
         own: own.as_ref().map(|own| {
             let pb::OwnProvince {
                 stock,
-                load,
-                zone,
-                gathering,
-                delivery,
-                beyond,
                 factory_work,
                 hub_work,
             } = own;
@@ -898,11 +885,6 @@ fn province_view_from_message(
                 factory_work: *factory_work,
                 hub_work: *hub_work,
                 stock: *stock,
-                load: *load,
-                zone: zone.map(ProvinceId),
-                gathering: *gathering,
-                delivery: *delivery,
-                beyond: *beyond,
             }
         }),
     };
@@ -917,18 +899,11 @@ fn rails_from_messages(messages: &[pb::RailView]) -> Result<Vec<RailView>, WireE
     messages
         .iter()
         .map(|message| {
-            let pb::RailView {
-                a,
-                b,
-                level,
-                flow,
-                work,
-            } = message;
+            let pb::RailView { a, b, level, work } = message;
             Ok(RailView {
                 a: ProvinceId(*a),
                 b: ProvinceId(*b),
                 level: level_from_message(*level)?,
-                flow: *flow,
                 work: *work,
             })
         })
@@ -948,15 +923,12 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         own,
         path,
         progress,
-        supply,
         army,
         halt,
         entered_from,
-        shortage,
         received,
     } = message;
     let halt = halt_from_message(*halt)?;
-    let shortage = shortage_from_message(*shortage)?;
     Ok(DivisionView {
         id: DivisionId(*id),
         faction: faction_from_number(*faction)?.ok_or(WireError("division without a faction"))?,
@@ -969,8 +941,6 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         own: own.then(|| OwnDetails {
             path: provinces(path),
             progress: *progress,
-            supply: *supply,
-            shortage,
             received: *received,
             army: (*army != 0).then_some(ArmyId(*army)),
             halt,
@@ -1007,6 +977,7 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
         faction,
         rails,
         scores,
+        sends,
     } = message;
     let faction = faction
         .as_ref()
@@ -1032,25 +1003,55 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
             .collect::<Result<_, _>>()?,
         armies: armies_from_messages(armies)?,
         faction: faction_view_from_message(faction)?,
+        sends: sends.iter().map(send_from_message).collect(),
         scores: scores.clone(),
     })
+}
+
+fn send_from_message(message: &pb::SendView) -> Send {
+    let pb::SendView {
+        id,
+        path,
+        left,
+        moved,
+    } = message;
+    Send {
+        id: SendId(*id),
+        path: provinces(path),
+        left: *left,
+        moved: *moved,
+    }
+}
+
+/// 델타의 보내기. 길이 비어 있으면 이미 아는 것이다.
+fn send_update_from_message(message: &pb::SendView) -> SendUpdate {
+    let Send {
+        id,
+        path,
+        left,
+        moved,
+    } = send_from_message(message);
+    SendUpdate {
+        id,
+        path: (!path.is_empty()).then_some(path),
+        left,
+        moved,
+    }
 }
 
 fn faction_view_from_message(message: &pb::FactionView) -> Result<FactionView, WireError> {
     let pb::FactionView {
         potential,
-        gathered,
+        made,
         repaired,
         wasted,
         built,
         mustered,
         works,
-        order,
     } = message;
-    let claimant = |c| claimant_from_message(c).ok_or(WireError("claimant"));
     Ok(FactionView {
         potential: *potential,
-        gathered: *gathered,
+        made: *made,
         repaired: *repaired,
         built: *built,
         mustered: *mustered,
@@ -1059,7 +1060,6 @@ fn faction_view_from_message(message: &pb::FactionView) -> Result<FactionView, W
             .iter()
             .map(work_from_message)
             .collect::<Result<_, _>>()?,
-        order: order.iter().map(claimant).collect::<Result<_, _>>()?,
     })
 }
 
@@ -1074,8 +1074,12 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         faction,
         rails,
         scores,
+        sends,
+        finished_sends,
     } = message;
     Ok(Delta {
+        sends: sends.iter().map(send_update_from_message).collect(),
+        finished_sends: finished_sends.iter().copied().map(SendId).collect(),
         // 판 도중에 비는 일은 없으므로, 비어 있으면 "그대로"다.
         scores: (!scores.is_empty()).then(|| scores.clone()),
         rails: rails_from_messages(rails)?,

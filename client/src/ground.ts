@@ -6,26 +6,23 @@
 // has to be in `look` (a cell) or `railLook` (a railway), or its change would not show.
 //
 //   the map, the size of the window, the zoom, the map mode   everything
-//   a cell: its colour (who holds it; on the economy map the  the cell and a few pixels around it,
-//     zone), fog, and on the economy map its zone and         with the borders on its edge
-//     whether supplies reach it and go beyond it
-//   a railway: its level, and on the economy map its state    the strip it runs through
-//     and which way the products go
+//   a cell: its colour (who holds it) and fog                 the cell and a few pixels around it,
+//                                                             with the borders on its edge
+//   a railway: its level, and on the economy map whether     the strip it runs through
+//     it is the player's: those are not here
 //   the map is dragged further than the spare edge            the strips that come into sight
 //
-// Not here, because it is drawn on every frame: battles, the selection, facilities, divisions and
+// Not here: the player's railways on the economy map, which change with every tick (rails.ts), and what
+// is drawn on every frame: battles, the selection, facilities, divisions and
 // names (render.ts). The areas of operations are on a layer of their own there (`Overlay`).
 
 import { Camera, type MapGeometry, type Point, type Rect, networkWeights } from "./geometry";
-import { type MapMode, RAIL_COLORS, type Palette } from "./palette";
+import type { MapMode, Palette } from "./palette";
+import { railShown } from "./rails";
 import { type Rail, RIVER_LARGE, RIVER_NONE, type StaticInfo, type Store } from "./store";
 
 /** The front line's width, in pixels. */
 const FRONT_WIDTH = 3;
-/** The width of the borders between gathering zones on the economy map. */
-const ZONE_WIDTH = 2;
-/** The edge of what hubs can supply. */
-const REACH = "#7b1fa2";
 const RIVER = "#3b7cc2";
 const RAIL = "#463d35";
 const INK = "#1b1d21";
@@ -182,10 +179,6 @@ interface Look {
   color: string;
   fog: boolean;
   holder: number;
-  zone: number;
-  /** Whether a hub supplies it, and the next step beyond it. */
-  reached: boolean;
-  beyond: boolean;
 }
 
 export class Ground {
@@ -262,7 +255,7 @@ export class Ground {
       this.stale = false;
     }
     this.compare(store, all);
-    this.paint(store);
+    this.paint();
     sheet.show(to, cam);
     // The browser may put off the painting until the sheet is copied.
     this.fresh = performance.now();
@@ -336,13 +329,9 @@ export class Ground {
       const color = this.palette.cell(store, i, this.mode);
       const fog = store.inFog(i);
       const holder = view?.controller ?? 0;
-      const own = economy ? view?.own : undefined;
-      const zone = own ? own.zone : -2;
-      const reached = !!own && own.delivery > 0;
-      const beyond = !!own && own.beyond > 0;
       const old = this.looks[i];
-      if (!all && old && old.color === color && old.fog === fog && old.holder === holder && old.zone === zone && old.reached === reached && old.beyond === beyond) continue;
-      this.looks[i] = { color, fog, holder, zone, reached, beyond };
+      if (!all && old && old.color === color && old.fog === fog && old.holder === holder) continue;
+      this.looks[i] = { color, fog, holder };
       if (!all) this.soilMap(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3]);
     }
     const { sites } = geo;
@@ -352,9 +341,9 @@ export class Ground {
       this.soilMap(Math.min(s.x, t.x), Math.min(s.y, t.y), Math.max(s.x, t.x), Math.max(s.y, t.y));
     };
     for (const rail of store.rails) {
-      if (rail.level === 0) continue; // drawn with the works
-      const key = rail.a * sites.length + rail.b;
       const look = railLook(store, rail, economy);
+      if (look === 0) continue;
+      const key = rail.a * sites.length + rail.b;
       if (!all && this.rails.get(key)?.look !== look) strip(rail);
       seen.set(key, { rail, look });
     }
@@ -384,7 +373,7 @@ export class Ground {
   }
 
   /** Paints the marked blocks. The same blocks come out the same whatever else is painted with them. */
-  private paint(store: Store) {
+  private paint() {
     const areas = this.areas();
     this.painted.blocks = this.dirty.reduce((n, d) => n + d, 0);
     this.painted.of = this.dirty.length;
@@ -405,7 +394,7 @@ export class Ground {
     c.fillRect(0, 0, sheet.canvas.width, sheet.canvas.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Cells: by mode the controller, terrain or gathering zone, or water; then the terrain pattern.
+    // Cells: by mode the controller or terrain, or water; then the terrain pattern.
     // Over land out of sight lies the fog, lighter outside the political map: it is in the colour
     // and in the pattern already, as filling thousands of cells twice more would take as long as
     // everything else. They are grouped by fill so that a thousand cells take a few dozen fills, in
@@ -448,9 +437,9 @@ export class Ground {
       c.fill(patterned.get(terrain)!);
     }
 
-    // Rivers lie on borders: the province and coast lines go under them, the zone and front lines
+    // Rivers lie on borders: the province and coast lines go under them, the front line
     // over them, so that a front along a river shows.
-    const thin = new Path2D(), coast = new Path2D(), zone = new Path2D(), front = new Path2D(), reach = new Path2D();
+    const thin = new Path2D(), coast = new Path2D(), front = new Path2D();
     const plain = [new Path2D(), new Path2D()], underFront = [new Path2D(), new Path2D()]; // small and large rivers
     for (let i = 0; i < p.length; i++) {
       if (side[i] === Side.Hidden) continue;
@@ -463,13 +452,8 @@ export class Ground {
       const land = side[i] === Side.Land;
       const [here, there] = [looks[p[i]], looks[q[i]]];
       const divided = land && here.holder !== there.holder;
-      line(!land ? coast : divided ? front : economy && here.zone !== there.zone ? zone : thin);
+      line(!land ? coast : divided ? front : thin);
       if (river[i] !== RIVER_NONE) line((divided ? underFront : plain)[river[i] === RIVER_LARGE ? 1 : 0]);
-      // Where a division stops being supplied: between provinces in and out of reach, and where the
-      // next step out of our land leads out of it.
-      if (!economy || !land) continue;
-      const [a, b] = [here.zone !== -2, there.zone !== -2]; // ours
-      if (a && b ? here.reached !== there.reached : a ? here.reached && !here.beyond : b && there.reached && !there.beyond) line(reach);
     }
     const net = networkWeights(geo.typical * scale);
     const stroke = (path: Path2D, color: string, width: number) => {
@@ -487,67 +471,41 @@ export class Ground {
     stroke(plain[1], RIVER, net.river * 1.8);
     stroke(underFront[0], RIVER, Math.max(net.river, FRONT_WIDTH + 3));
     stroke(underFront[1], RIVER, Math.max(net.river * 1.8, FRONT_WIDTH + 6));
-    stroke(zone, "rgba(20, 20, 25, 0.6)", ZONE_WIDTH);
     stroke(front, INK, FRONT_WIDTH);
-    if (economy) {
-      stroke(reach, "rgba(255, 255, 255, 0.85)", 6);
-      c.setLineDash([7, 6]);
-      stroke(reach, REACH, 3);
-      c.setLineDash([]);
-    }
-    this.paintRails(store, net);
+    this.paintRails(net);
     c.restore();
     this.dirty.fill(0);
   }
 
-  /** Railways join the centres of the provinces they connect. */
-  private paintRails(store: Store, net: { zoom: number; sleepers: boolean }) {
+  /** Railways join the centres of the provinces they connect. The player's own on the economy map are drawn over the ground. */
+  private paintRails(net: { zoom: number; sleepers: boolean }) {
     const { sheet: { ctx: c, cam }, mode } = this;
-    const { sites, typical } = this.shape!.geo;
-    const zoom = net.zoom;
+    const { sites } = this.shape!.geo;
+    const { zoom } = net;
     const economy = mode === "economy";
-    // By colour, width and dash: a thousand railways take a few strokes.
-    const groups = new Map<string, { path: Path2D; color: string; width: number; cut: boolean }>();
-    const arrows: { at: Point; angle: number; color: string }[] = [];
+    // By width: a thousand railways take a few strokes.
+    const paths = new Map<number, Path2D>();
     const all = new Path2D();
     for (const { rail } of this.rails.values()) {
       const [from, to] = [sites[rail.a], sites[rail.b]];
       if (!this.touched(Math.min(from.x, to.x), Math.min(from.y, to.y), Math.max(from.x, to.x), Math.max(from.y, to.y), REACHES)) continue;
       const a = cam.toScreen(from);
       const z = cam.toScreen(to);
-      const state = economy ? store.railState(rail) : undefined;
-      const flow = rail.flow ?? 0;
-      const color = state ? RAIL_COLORS[state === "open" && flow === 0 ? "idle" : state] : RAIL;
-      const base = 1.2 + Math.min(rail.level, 5) * (economy && state ? 1 : 0.7);
-      const width = base * (economy && state ? Math.max(0.6, zoom) : zoom);
-      const key = `${color} ${rail.level} ${state === "cut"}`;
-      let g = groups.get(key);
-      if (!g) groups.set(key, (g = { path: new Path2D(), color, width, cut: state === "cut" }));
-      for (const path of [g.path, all]) {
-        path.moveTo(a.x, a.y);
-        path.lineTo(z.x, z.y);
-      }
-      if (state && state !== "cut" && flow !== 0) {
-        const angle = Math.atan2(z.y - a.y, z.x - a.x) + (flow < 0 ? Math.PI : 0);
-        arrows.push({ at: { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 }, angle, color });
+      let path = paths.get(rail.level);
+      if (!path) paths.set(rail.level, (path = new Path2D()));
+      for (const p of [path, all]) {
+        p.moveTo(a.x, a.y);
+        p.lineTo(z.x, z.y);
       }
     }
     c.save();
     // Quiet on the political map and when zoomed out, where the network would hide the map.
     c.globalAlpha = economy ? 1 : (mode === "political" ? 0.4 : 0.8) * (0.6 + 0.4 * zoom);
     c.lineCap = "round";
-    for (const key of [...groups.keys()].sort()) {
-      const g = groups.get(key)!;
-      if (economy && g.color !== RAIL) {
-        c.strokeStyle = "rgba(255, 255, 255, 0.75)";
-        c.lineWidth = g.width + 2;
-        c.stroke(g.path);
-      }
-      if (g.cut) c.setLineDash([2, 6]);
-      c.strokeStyle = g.color;
-      c.lineWidth = g.width;
-      c.stroke(g.path);
-      c.setLineDash([]);
+    c.strokeStyle = RAIL;
+    for (const level of [...paths.keys()].sort()) {
+      c.lineWidth = (1.2 + Math.min(level, 5) * 0.7) * zoom;
+      c.stroke(paths.get(level)!);
     }
     // Sleepers, once there is room to see them.
     if (net.sleepers && !economy) {
@@ -555,26 +513,6 @@ export class Ground {
       c.lineWidth = 1;
       c.setLineDash([2, 5]);
       c.stroke(all);
-      c.setLineDash([]);
-    }
-    // Which way the products go, once there is room.
-    if (typical * cam.scale >= 30) {
-      for (const { at, angle, color } of arrows) {
-        c.save();
-        c.translate(at.x, at.y);
-        c.rotate(angle);
-        c.beginPath();
-        c.moveTo(6, 0);
-        c.lineTo(-4, 5);
-        c.lineTo(-4, -5);
-        c.closePath();
-        c.fillStyle = color;
-        c.fill();
-        c.lineWidth = 1;
-        c.strokeStyle = "#ffffff";
-        c.stroke();
-        c.restore();
-      }
     }
     c.restore();
   }
@@ -590,7 +528,7 @@ export class Ground {
     const was = ctx.getImageData(0, 0, width, height).data;
     this.dirty.fill(1);
     this.compare(store, true);
-    this.paint(store);
+    this.paint();
     const is = ctx.getImageData(0, 0, width, height).data;
     const blocks = new Uint32Array(this.dirty.length);
     for (let i = 0; i < is.length; i += 4) {
@@ -605,9 +543,6 @@ export class Ground {
 /** A negative number for a terrain (-1 = none), and the terrain for that number. */
 const fogKey = (terrain: number) => -2 - terrain;
 
-/** A number for how a railway looks: equal numbers are painted alike. */
-function railLook(store: Store, rail: Rail, economy: boolean): number {
-  if (!economy) return rail.level;
-  const state = ["open", "full", "cut", undefined].indexOf(store.railState(rail));
-  return rail.level * 16 + state * 4 + Math.sign(rail.flow ?? 0) + 1;
-}
+/** A number for how a railway looks on the ground: equal numbers are painted alike. 0 for one that is not there: drawn with the works, or by itself. */
+export const railLook = (store: Store, rail: Rail, economy: boolean): number =>
+  economy && railShown(store, rail) ? 0 : rail.level;

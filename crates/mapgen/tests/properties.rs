@@ -6,9 +6,8 @@
 mod common;
 
 use mapgen::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, Options, Unit};
-use sim::economy::Reach;
 use sim::testkit::Script;
-use sim::{Engine, FactionId, ProvinceId, World};
+use sim::{Engine, FactionId, World};
 
 /// `inside`가 참인 프로빈스들이 간선으로 한 덩어리인가.
 fn connected(world: &World, inside: impl Fn(usize) -> bool) -> bool {
@@ -128,21 +127,17 @@ fn generated_maps_are_playable() {
             "{label}: {hubs} hubs for {land} land provinces"
         );
 
-        // 처음부터 모든 육지에 그 통제자의 허브가 닿고, 모든 생산 시설이 집결한다.
+        // 처음부터 모든 육지가 제 땅으로 허브와 이어져 있다. 생산 시설도 그렇다.
+        let joined = common::joined_to_a_hub(&world);
+        for (p, province) in world.provinces.iter().enumerate() {
+            assert!(
+                world.initial_control[p].is_none() || joined[p],
+                "{label}: no hub is joined to {} at the start",
+                province.key
+            );
+        }
         let mut engine = Engine::new(world.clone());
         let mut state = engine.initial_state(1);
-        for f in 0..factions {
-            let id = FactionId::from_index(f);
-            let reach = Reach::now(&world, &state, id);
-            for p in (0..world.provinces.len()).map(ProvinceId::from_index) {
-                assert!(
-                    world.initial_control[p.index()] != Some(id)
-                        || (reach.delivery(&world, p) > 0 && reach.state_of(&world, p).is_some()),
-                    "{label}: no hub reaches {} at the start",
-                    world.province(p).key
-                );
-            }
-        }
         // 판이 돈다.
         let mut script = Script::new(&world, 3);
         for _ in 0..300 {

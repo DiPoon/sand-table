@@ -70,7 +70,7 @@ fn what_is_behind_the_fog_changes_nothing() {
                 for d in state.divisions.iter_mut().filter(|d| d.faction != faction) {
                     d.path.clear();
                     d.progress = 0;
-                    d.supply = 1;
+                    d.received = 1;
                     if !view.provinces[d.location.index()].visible {
                         d.location = hidden[ProvinceId(d.id.0).index() % hidden.len()];
                         d.org = 1;
@@ -80,6 +80,16 @@ fn what_is_behind_the_fog_changes_nothing() {
                 for p in &mut state.provinces {
                     if p.controller != Some(faction) {
                         p.stock = 12_345;
+                    }
+                }
+                for (index, sends) in state.sends.iter_mut().enumerate() {
+                    if index != faction.index() {
+                        sends.list = vec![sim::Send {
+                            id: sim::SendId(1),
+                            path: vec![ProvinceId(0), ProvinceId(1)],
+                            left: 12_345,
+                            moved: 123,
+                        }];
                     }
                 }
                 View::build(&game.world, &state, faction)

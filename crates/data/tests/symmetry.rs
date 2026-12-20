@@ -110,6 +110,12 @@ impl Mirror {
                 army: army.map(|a| self.armies[&a]),
                 count: *count,
             },
+            Order::Send { path, amount } => Order::Send {
+                path: path.iter().map(p).collect(),
+                amount: *amount,
+            },
+            // 보내기와 일의 번호는 진영마다 따로 세므로, 짝지은 명령이 만든 것은 번호도 같다.
+            Order::CancelSends { .. } | Order::PauseWorks { .. } => order.clone(),
             other => panic!("짝을 정하지 않은 명령이다: {other:?}"),
         }
     }
@@ -119,7 +125,6 @@ impl Mirror {
 type Troop = (
     String,
     ProvinceId,
-    i32,
     i32,
     i32,
     bool,
@@ -137,7 +142,6 @@ fn troops(state: &State, f: usize, at: impl Fn(ProvinceId) -> ProvinceId) -> Vec
                 at(d.location),
                 d.strength,
                 d.org,
-                d.supply,
                 d.retreating,
                 d.entry.is_some(),
                 d.progress,
@@ -154,8 +158,10 @@ fn skew(mirror: &Mirror, state: &State) -> Option<String> {
     let other = |f: Option<FactionId>| f.map(|f| side(1 - f.index()));
     for (i, p) in state.provinces.iter().enumerate() {
         let q = &state.provinces[mirror.provinces[i].index()];
-        let facts =
-            |p: &sim::ProvinceState| (p.factory, p.hub, p.factory_work, p.hub_work, p.in_battle);
+        let facts = |p: &sim::ProvinceState| {
+            let works = (p.factory_work, p.hub_work);
+            (p.factory, p.hub, works, p.stock, p.in_battle)
+        };
         if other(p.controller) != q.controller || facts(p) != facts(q) {
             return Some(format!("province {i}: {p:?} and {q:?}"));
         }
@@ -262,7 +268,7 @@ fn nothing_in_the_engine_favours_a_side() {
     // 길은 진영 0의 참모가 정하고, 진영 1에는 그것을 돌려 준다. 여기서 보는 것은 엔진이 받은
     // 명령을 치우침 없이 집행하는가다.
     let mut staff = Staff::new(Map::of(&world), side(0));
-    let mut duels = 0;
+    let (mut duels, mut moved) = (0, 0);
     let mut tick = 0;
     while !is_a_melee(&state) {
         tick += 1;
@@ -291,12 +297,10 @@ fn nothing_in_the_engine_favours_a_side() {
         if !is_a_melee(&state) {
             assert_eq!(skew(&mirror, &state), None, "tick {tick}");
         }
+        let sends = state.sends.iter().flat_map(|s| &s.list);
+        moved += sends.filter(|s| s.moved > 0).count();
         duels += state.provinces.iter().filter(|p| p.in_battle).count();
     }
     assert!(duels > 10, "전투가 {duels}번뿐이다");
-    let changed = state.provinces.iter().zip(&world.initial_control);
-    let changed = changed
-        .filter(|(p, before)| p.controller != **before)
-        .count();
-    assert!(changed > 20, "{changed}칸만 주인이 바뀌었다");
+    assert!(moved > 1000, "보내기가 {moved}번만 옮겼다");
 }

@@ -537,6 +537,7 @@ fn an_order_taken_back_after_a_reload_is_taken_back_on_the_server_too() {
         };
         game.staff.order(&go(0)).unwrap();
         let mut sent = game.staff.commands();
+        sent.retain(|order| !order.ships());
         assert_eq!(sent.len(), 1);
         if reload {
             let map = Map::of(game.engine.world());

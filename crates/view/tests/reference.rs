@@ -19,8 +19,8 @@
 //! ```
 //!
 //! 해시는 글의 SHA-256 앞 8바이트를 16진수로 쓴 것이다. 글의 형식은 아래 `view_text`와
-//! `delta_text`가 정한다. 끝에는 철도의 줄(`t`)과 자기 진영의 장부의 줄(`f`)이
-//! 있다(델타에서는 바뀐 것만).
+//! `delta_text`가 정한다. 끝에는 철도의 줄(`t`)과 자기 진영의 보내기의 줄(`s`)과
+//! 장부의 줄(`f`)이 있다(델타에서는 바뀐 것만. 끝난 보내기는 `e`).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -30,14 +30,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use sim::codec::shortage_code;
 use sim::testkit::Script;
 use sim::testkit::reference::{
     REGENERATE, SETUPS, Setup, TICKS, WORLDS, built_in_world, first_difference,
 };
 use sim::{Engine, FactionId, World};
 use view::{
-    ArmyView, Delta, DivisionView, FactionView, ProvinceView, RailView, RemoveReason, View,
+    ArmyView, Delta, DivisionView, FactionView, ProvinceView, RailView, RemoveReason, SendUpdate,
+    View,
 };
 
 fn reference_dir() -> PathBuf {
@@ -61,46 +61,32 @@ fn province_line(text: &mut String, id: usize, p: &ProvinceView) {
     )
     .unwrap();
     if let Some(own) = &p.own {
-        write!(
-            text,
-            " own s{} l{} z{} g{} d{}",
-            own.stock,
-            own.load,
-            own.zone.map_or(-1, |p| i64::from(p.0)),
-            own.gathering,
-            own.delivery
-        )
-        .unwrap();
+        write!(text, " own s{}", own.stock).unwrap();
     }
     writeln!(text).unwrap();
 }
 
 fn rail_line(text: &mut String, r: &RailView) {
-    write!(text, "t {}-{} l{}", r.a.0, r.b.0, r.level).unwrap();
-    if let Some(flow) = r.flow {
-        write!(text, " {flow}").unwrap();
-    }
-    writeln!(text).unwrap();
+    writeln!(text, "t {}-{} l{}", r.a.0, r.b.0, r.level).unwrap();
 }
 
 fn faction_line(text: &mut String, f: &FactionView) {
     let FactionView {
         potential,
-        gathered,
+        made,
         repaired,
         built,
         mustered,
         wasted,
         works,
-        order,
     } = f;
     write!(
         text,
-        "f p{potential} g{gathered} r{repaired} b{built} m{mustered} w{wasted}"
+        "f p{potential} g{made} r{repaired} b{built} m{mustered} w{wasted}"
     )
     .unwrap();
-    // 기준 자료의 스크립트는 이동만 시키므로 일과 차례는 늘 비어 있다.
-    assert!(works.is_empty() && order.is_empty());
+    // 기준 자료의 스크립트는 이동과 보내기만 시키므로 일은 늘 비어 있다.
+    assert!(works.is_empty());
     writeln!(text).unwrap();
 }
 
@@ -121,10 +107,8 @@ fn division_line(text: &mut String, d: &DivisionView) {
         let path: Vec<String> = own.path.iter().map(|p| p.0.to_string()).collect();
         write!(
             text,
-            " own g{} u{} short{} got{} path{} army{} halt{} from{}",
+            " own g{} got{} path{} army{} halt{} from{}",
             own.progress,
-            own.supply,
-            shortage_code(own.shortage),
             own.received,
             path.join(","),
             own.army.map_or(0, |a| a.0),
@@ -145,6 +129,18 @@ fn army_line(text: &mut String, a: &ArmyView) {
     writeln!(text, "a {} c{commander} name={}", a.id.0, a.name).unwrap();
 }
 
+fn send_line(text: &mut String, send: &SendUpdate) {
+    let SendUpdate {
+        id,
+        path,
+        left,
+        moved,
+    } = send;
+    let path = path.iter().flatten().map(|p| p.0.to_string());
+    let path: Vec<_> = path.collect();
+    writeln!(text, "s {} {left} {moved} {}", id.0, path.join("-")).unwrap();
+}
+
 fn view_text(view: &View) -> String {
     let mut text = format!("tick {}\n", view.tick);
     for (id, p) in view.provinces.iter().enumerate() {
@@ -158,6 +154,15 @@ fn view_text(view: &View) -> String {
     }
     for r in &view.rails {
         rail_line(&mut text, r);
+    }
+    for send in &view.sends {
+        let send = SendUpdate {
+            id: send.id,
+            path: Some(send.path.clone()),
+            left: send.left,
+            moved: send.moved,
+        };
+        send_line(&mut text, &send);
     }
     faction_line(&mut text, &view.faction);
     // 기준 자료의 판에는 제한 시간이 없다.
@@ -185,6 +190,12 @@ fn delta_text(delta: &Delta) -> String {
     }
     for a in &delta.armies {
         army_line(&mut text, a);
+    }
+    for send in &delta.sends {
+        send_line(&mut text, send);
+    }
+    for id in &delta.finished_sends {
+        writeln!(text, "e {}", id.0).unwrap();
     }
     if let Some(f) = &delta.faction {
         faction_line(&mut text, f);
@@ -226,7 +237,8 @@ fn run_text(world_name: &str, world: World, setup: Setup) -> String {
         .collect();
     text.push_str(&views_line(0, &last));
     for _ in 0..TICKS {
-        let commands = script.commands(engine.world(), &state, setup.rate);
+        let mut commands = script.commands(engine.world(), &state, setup.rate);
+        commands.extend(script.sends(engine.world(), &state, 1));
         let result = engine.step(&mut state, &commands);
         let mut hashes = Vec::new();
         for (faction, last) in ids.iter().zip(&mut last) {

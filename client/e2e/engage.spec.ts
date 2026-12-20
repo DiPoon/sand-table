@@ -48,7 +48,7 @@ test("divisions fight inside the province they attack", async ({ page }) => {
     await page.waitForFunction(([id, p]) => window.sandtable.store.division(id)!.province === p, [id, p], { timeout: 60_000 });
     await pause(page);
   };
-  const status = page.locator(".panel .status-line");
+  const status = page.locator(".panel .status-line").first();
 
   await test.step("it walks in first, and the fight is in the province it attacks", async () => {
     await select(infantry);
@@ -77,7 +77,7 @@ test("divisions fight inside the province they attack", async ({ page }) => {
     await page.keyboard.press("Escape");
     const enemy = await counter(page, defender);
     await page.mouse.click(enemy.x, enemy.y);
-    await expect(page.locator(".panel-body h3")).toHaveText(["방어 1", "공격 1"]);
+    await expect(page.locator(".panel-here h3")).toHaveText(["방어 1", "공격 1"]);
     await shot(page, "engage-panel");
   });
 

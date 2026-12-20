@@ -143,7 +143,8 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await winAndStay();
 
   // The way back is opened: the raider leaves Fallowfield and the 1st Infantry walks
-  // in. Supplied again, the infantry gets back what it takes to attack.
+  // in. Supplied again, the infantry gets its organization back. A quarter is enough to
+  // attack, but not to still be in the battle once everything below has been looked at.
   await select(other, raider);
   await clickCell(other, way, "right");
   await select(page, first);
@@ -152,7 +153,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await page.waitForFunction((id) => {
     const s = window.sandtable.store;
     const d = s.division(id)!;
-    return d.org * 4 >= s.static!.unitTypes[d.type].maxOrg;
+    return d.org * 10 >= s.static!.unitTypes[d.type].maxOrg * 9;
   }, infantry, { timeout: 60_000 });
   // The corps goes on to where the defender went. There is a way back this time,
   // and the division still does not leave the battle its corps sent it to.

@@ -40,7 +40,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "5db728e4c763edbd370763c6851f80bd94b798964cfdc4d86c08c7748be53ffd"
+        "cb2716e52c2076e5c63d4c3eed7a14323b42a3f8372c4edc1da4cc9e9079ea82"
     );
 }
 
@@ -158,28 +158,38 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.min_advance_org", min_advance_org > 0);
         mark("rules.vision_range", vision_range > 0);
         let EconomyRules {
-            gathering,
-            delivery,
             factory_output,
             hub_storage,
-            hub_throughput,
             rail_capacity,
+            cell_storage,
+            road_capacity,
             repair_cost,
+            org_cost,
+            unsupplied_recovery,
+            demolish_ticks,
+            max_sends,
+            max_send,
+            max_route,
             factory_build,
             hub_build,
             rail_build,
         } = economy;
         for (field, table) in [
-            ("economy.gathering", gathering),
-            ("economy.delivery", delivery),
             ("economy.factory_output", factory_output),
             ("economy.hub_storage", hub_storage),
-            ("economy.hub_throughput", hub_throughput),
             ("economy.rail_capacity", rail_capacity),
         ] {
             mark(field, table.iter().any(|&v| v > 0));
         }
+        mark("economy.cell_storage", cell_storage > 0);
+        mark("economy.road_capacity", road_capacity > 0);
         mark("economy.repair_cost", repair_cost > 0);
+        mark("economy.org_cost", org_cost > 0);
+        mark("economy.unsupplied_recovery", unsupplied_recovery > 0);
+        mark("economy.demolish_ticks", demolish_ticks > 0);
+        mark("economy.max_sends", max_sends > 0);
+        mark("economy.max_send", max_send > 0);
+        mark("economy.max_route", max_route > 0);
         // 세 시설의 값이 서로 다르므로, 바꿔 읽으면 아래의 비교가 실패한다.
         let build = [factory_build, hub_build, rail_build];
         for (name, BuildRules { cost, pace }) in [

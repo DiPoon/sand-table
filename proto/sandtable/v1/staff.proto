@@ -29,6 +29,8 @@ message StaffOrder {
     SetProduction set_production = 15;
     TakeWorks take_works = 16;
     DroppedCommand dropped_command = 17; // from the line, not from the player
+    RallyStock rally_stock = 18;
+    FavorCorps favor_corps = 19;
     CancelledWorks cancelled_works = 20; // from the line as well
   }
 }
@@ -65,9 +67,21 @@ message SetProduction {
   ProductionList list = 1;
 }
 
-// A build or a raise of the staff that was not sent, or that the server refused.
+// A build, a raise or a send of the staff that was not sent, or that the server refused.
 message DroppedCommand {
   Command command = 1;
+}
+
+// Pile up products in this province before most others, until it is taken back or the province is lost.
+message RallyStock {
+  uint32 province = 1;
+  bool on = 2;
+}
+
+// Supply the provinces where the divisions of this corps are before those of the others.
+message FavorCorps {
+  uint32 army_id = 1;
+  bool on = 2;
 }
 
 // The player cancels works. The staff keeps in mind which: gone from a view they look like done.
@@ -189,13 +203,52 @@ message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
   repeated DivisionPlan divisions = 2; // in the order of their IDs
   ProductionPlan production = 3;
+  SupplyPlan supply = 4;
+}
+
+// What the automatic supply goes by, and why something does not get what it takes.
+message SupplyPlan {
+  repeated uint32 rally = 1; // provinces where products pile up first
+  repeated uint32 favored = 2; // corps supplied first
+  repeated Lacking divisions = 3; // own divisions short of strength or organization
+  repeated Lacking works = 4; // works that did not get all they could take
+  // Provinces with a factory that wait to send what they have: the nation has as many sends under way
+  // as it may. The ways are not too narrow.
+  repeated uint32 queued = 5;
+  // Provinces that are full, with a factory that stands still, where products have a hub to go to but
+  // the ways there carry all they can. One that is full and in none of these lists has no hub with room.
+  repeated uint32 pent = 6;
+  // Provinces that are full, with a factory that stands still, where the products are kept for the
+  // works and divisions of the province or for the front.
+  repeated uint32 saving = 7;
+  // What the line that widens railways found for places the ways hold up: no way that could carry
+  // more, and a way for which the products are missing. Those in neither are on their way to be
+  // widened, or not looked at yet.
+  repeated uint32 walled = 8;
+  repeated uint32 unpaid = 9;
+}
+
+message Lacking {
+  uint32 id = 1; // of the division or the work
+  Lack why = 2;
+}
+
+// Why the province has not got what is needed there.
+enum Lack {
+  LACK_UNSPECIFIED = 0;
+  LACK_EMPTY = 1; // nothing is left for it in all the land joined to it
+  LACK_CUT = 2; // no hub and no factory is joined to it
+  LACK_NARROW = 3; // there are products, but the segments on the way carry all they can for a day
+  LACK_FIGHTING = 4; // nothing enters a battle, nor enemy land
+  LACK_COMING = 5; // on the way
+  LACK_WAITING = 6; // not looked at this time: as many sends as may be are given already
 }
 
 message ProductionPlan {
   ProductionList list = 1;
   repeated ProductionStanding standings = 2; // one for each line, in the same order
   repeated AutoWork works = 3; // what the list ordered, by the IDs the server gave
-  repeated uint32 held = 4; // works the list paused until the hubs are full enough
+  repeated uint32 held = 4; // works paused until the lines above have had theirs, or the hubs are full enough
 }
 
 message AutoWork {
@@ -215,7 +268,8 @@ enum ProductionProgress {
   PRODUCTION_PROGRESS_NO_FRONT = 7; // no corps holds a front
   PRODUCTION_PROGRESS_CROWDED = 8; // too many works at once
   PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
-  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them
+  PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more; of those that raise divisions: where they would be raised is neither stock nor factory
+  PRODUCTION_PROGRESS_IDLE = 11; // no more factories while some stand still for want of room
 }
 
 message ProductionStanding {
@@ -263,7 +317,7 @@ message Mission {
 enum Ending {
   ENDING_UNSPECIFIED = 0;
   ENDING_FRONT = 1; // none of the borders of the front is left
-  ENDING_UNKNOWN = 2; // saved under older rules of designation: what it would take now is not what it took
+  reserved 2; // saved under older rules of designation, v11
   ENDING_DESTROY = 3; // none of the land a destroy tracked is left: taken by us or by another nation
 }
 

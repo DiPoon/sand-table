@@ -29,9 +29,5 @@ serde_json = { workspace = true }
 name = "step"
 harness = false
 
-[[bench]]
-name = "allocation"
-harness = false
-
 [lints]
 workspace = true

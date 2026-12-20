@@ -15,7 +15,7 @@ use persist::{
     Snapshot, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
     set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{Claimant, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
+use sim::{Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -480,23 +480,13 @@ fn a_header_longer_than_the_limit_is_refused() {
     assert!(!path.exists());
 }
 
-/// 한 틱에 짧은 명령 하나만 있어도 읽힌다. 종류 한둘 바이트뿐인 차례의 명령이 가장 짧다.
+/// 한 틱에 짧은 명령 하나만 있어도 읽힌다. 종류 한 바이트뿐인 항복이 가장 짧고, 빈 목록이 그다음이다.
 #[test]
 fn the_shortest_commands_read_back_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(LOG_FILE);
-    let raising = Claimant::Raising;
     let orders = [
-        Order::ResetPriority { who: None },
-        Order::ResetPriority { who: Some(raising) },
-        Order::Prioritize {
-            who: raising,
-            before: None,
-        },
-        Order::Prioritize {
-            who: raising,
-            before: Some(Claimant::Hubs),
-        },
+        Order::CancelSends { sends: vec![] },
         Order::CancelWorks { works: vec![] },
         Order::Surrender,
     ];
@@ -648,9 +638,9 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "c0d3ba25452720a0f89b764f2c7dd676863daf0ebc2158bb70f87bd92f7e4212",
-            "9fd5c7576842ae80ea906284d5c64feca142e0f5c7b5f88a31325e4fd915ad3d",
-            "10b410a3b43ed537d6abcb4eb889cb84d45198507576b18231418d0e2c622000",
+            "0953432d786d8282325fe466c8086cde0db5d4c5dadfad3fcb178078130009b6",
+            "b85ff6ea939543a036fa87ddeddc0e0f8cb3e695c8ac6efa13ba729a077daa21",
+            "52239d6680f73285b0084bc2a3141f795da021a833c16776cda0e69475724a56",
         ]
     );
 }

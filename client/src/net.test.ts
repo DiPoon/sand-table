@@ -122,7 +122,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(11);
+    expect(h.protocolVersion).toBe(12);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -361,6 +361,32 @@ describe("Session with the staff", () => {
     const told = dropped().length;
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.INVALID_SITE } } });
     expect(dropped()).toHaveLength(told + 1);
+    // So is a send, which it would wait for: in the lobby the server takes none.
+    staff.answer({});
+    delta(ws, 12n);
+    staff.answer({ plan: {}, commands: [{ cmd: { case: "send", value: { path: [1, 2], amount: 5n } } }] });
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_NOT_STARTED } } });
+    expect(dropped().at(-1)).toBe("send");
+  });
+
+  it("sends no products on their way before the match starts, and tells the staff so", () => {
+    const ws = connect();
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: { phase: MatchPhase.LOBBY }, matchKey: "m1" } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    const send = { cmd: { case: "send" as const, value: { path: [1, 2], amount: 5n } } };
+    const dropped = () => staff.asked.filter((r) => r.order && fromBinary(StaffOrderSchema, r.order).order.case === "droppedCommand").length;
+    staff.answer({ plan: {}, commands: [send] });
+    expect(sent(ws)).toEqual([]);
+    expect(dropped()).toBe(1);
+    staff.answer({});
+    ws.deliver({ msg: { case: "matchStatus", value: { ...RUNNING } } });
+    staff.answer({});
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [send] });
+    expect(sent(ws).map((c) => c.cmd.case)).toEqual(["send"]);
+    expect(dropped()).toBe(1);
   });
 
   it("tells the staff what the player cancels, with the order and with its answer, before the view that shows it gone", () => {
@@ -496,7 +522,7 @@ describe("Session with the staff", () => {
     result(a, CommandStatus.REJECTED, RejectReason.DIVISION_RETREATING);
     result(b, CommandStatus.REJECTED, RejectReason.UNKNOWN_PROVINCE);
     expect(results).toEqual([]);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([["an order of the staff was refused: marchDivision, UNKNOWN_PROVINCE"]]);
     // Once the tick has passed, the numbers are nobody's: a late word on them is told.
     delta(ws, 7n);
     staff.answer({ plan: {}, commands: [march(3)] });

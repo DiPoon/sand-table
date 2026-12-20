@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, Lack, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { directlyLed, standing } from "./standing";
 import { type Army, type Division, type Mission, Store, StaticInfo } from "./store";
 
@@ -21,7 +21,7 @@ const army = (id: number, more: Partial<Army> = {}): Army => ({
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `${id}`, province: 1, strength: 100, org: 100, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: 1,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, army: 1, post: 1,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 function makeStore(divisions: Division[], armies: Army[]) {

@@ -3,8 +3,9 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId, WorkId};
-use crate::works::Claimant;
+use crate::id::{
+    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
+};
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,17 +99,31 @@ pub enum Order {
         /// 일의 번호.
         works: Vec<WorkId>,
     },
-    /// 생산품을 받는 차례를 바꾼다.
-    Prioritize {
+    /// 시설을 철거한다. 자기 칸이 아니거나 그 시설이 없는 칸은 건너뛴다(economy.md §2).
+    Demolish {
         /// 무엇을.
-        who: Claimant,
-        /// 이것의 바로 앞으로. 없으면 맨 뒤로.
-        before: Option<Claimant>,
+        facility: Build,
+        /// 어디의 것을.
+        provinces: Vec<ProvinceId>,
     },
-    /// 차례를 자동으로 되돌린다.
-    ResetPriority {
-        /// 따로 준 자리 하나만 거둔다. 없으면 모두 되돌린다.
-        who: Option<Claimant>,
+    /// 이웃한 칸을 차례로 잇는 길의 철도를 철거한다. 철도가 없는 변은 건너뛴다.
+    DemolishRail {
+        /// 지나는 칸.
+        route: Vec<ProvinceId>,
+    },
+    /// 길의 첫 칸의 재고를 마지막 칸으로 보낸다(economy.md §4).
+    ///
+    /// 길은 보내는 쪽이 정한다. 서버는 칸이 차례로 이웃하는지와 길이만 본다.
+    Send {
+        /// 차례로 지날 칸. 떠나는 칸과 받는 칸이 든다.
+        path: Vec<ProvinceId>,
+        /// 보낼 양(1,000분의 1 단위).
+        amount: i64,
+    },
+    /// 걸어 둔 보내기를 거둔다. 이미 옮긴 것은 돌아오지 않는다.
+    CancelSends {
+        /// 보내기의 번호.
+        sends: Vec<SendId>,
     },
     /// 항복한다. 되돌릴 수 없다(rules.md §10).
     Surrender,
@@ -137,8 +152,8 @@ pub enum Membership {
 impl Order {
     /// 명령 로그에 쓰는 종류의 번호(persistence.md §3).
     ///
-    /// 빠진 번호(1~3, 5~12, 14, 15)는 버전 10에서 없어진 명령의 것이다: 목적지로 보내는 이동과 작전.
-    /// 다시 쓰지 않는다.
+    /// 빠진 번호는 없어진 명령의 것이고 다시 쓰지 않는다: 1~3, 5~12, 14, 15는 버전 10에서 없어진, 목적지로
+    /// 보내는 이동과 작전이고, 21과 22는 버전 12에서 없어진 받는 차례다.
     pub fn kind(&self) -> u8 {
         match self {
             Self::SetCommander { .. } => 4,
@@ -148,11 +163,13 @@ impl Order {
             Self::Raise { .. } => 18,
             Self::PauseWorks { .. } => 19,
             Self::CancelWorks { .. } => 20,
-            Self::Prioritize { .. } => 21,
-            Self::ResetPriority { .. } => 22,
             Self::Surrender => 23,
             Self::March { .. } => 24,
             Self::Halt { .. } => 25,
+            Self::Send { .. } => 26,
+            Self::CancelSends { .. } => 27,
+            Self::Demolish { .. } => 28,
+            Self::DemolishRail { .. } => 29,
         }
     }
 
@@ -165,7 +182,7 @@ impl Order {
         }
     }
 
-    /// 짓고 만드는 일과 생산품을 받는 차례를 바꾸는가.
+    /// 짓고 만들고 철거하는 일을 바꾸는가.
     pub fn plans_works(&self) -> bool {
         matches!(
             self,
@@ -174,9 +191,14 @@ impl Order {
                 | Self::Raise { .. }
                 | Self::PauseWorks { .. }
                 | Self::CancelWorks { .. }
-                | Self::Prioritize { .. }
-                | Self::ResetPriority { .. }
+                | Self::Demolish { .. }
+                | Self::DemolishRail { .. }
         )
+    }
+
+    /// 보내기를 걸거나 거두는가.
+    pub fn ships(&self) -> bool {
+        matches!(self, Self::Send { .. } | Self::CancelSends { .. })
     }
 
     /// 군단의 편성이나 군단장을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
@@ -210,16 +232,21 @@ pub enum RejectReason {
     InvalidSite,
     /// 이미 그 레벨이거나, 없는 레벨이다.
     MaxLevel,
-    /// 철도가 지날 칸이나 사단이 걸을 칸이 차례로 이웃하지 않는다.
+    /// 철도나 보내기가 지날 칸, 사단이 걸을 칸이 차례로 이웃하지 않는다. 보내기가 같은 칸을 두 번 지나도
+    /// 이것이다.
     InvalidRoute,
     /// 가동 중인 자기 허브가 있는 칸이 아니다.
     NoHub,
-    /// 일이나 차례의 자리가 이미 없다.
+    /// 일이 이미 없다.
     UnknownWork,
     /// 벌여 둔 일이 [`crate::works::MAX_WORKS`]개다.
     WorksFull,
     /// 판이 끝났거나, 이 진영이 이미 졌다.
     MatchOver,
+    /// 걸어 둔 보내기가 [`crate::EconomyRules::max_sends`]개다.
+    SendsFull,
+    /// 거둘 보내기가 이미 없다.
+    UnknownSend,
 }
 
 impl RejectReason {
@@ -243,6 +270,8 @@ impl RejectReason {
             Self::UnknownWork => 25,
             Self::WorksFull => 26,
             Self::MatchOver => 27,
+            Self::SendsFull => 28,
+            Self::UnknownSend => 29,
         }
     }
 }
@@ -266,6 +295,8 @@ impl fmt::Display for RejectReason {
             Self::UnknownWork => "UNKNOWN_WORK",
             Self::WorksFull => "WORKS_FULL",
             Self::MatchOver => "MATCH_OVER",
+            Self::SendsFull => "SENDS_FULL",
+            Self::UnknownSend => "UNKNOWN_SEND",
         };
         f.write_str(text)
     }
@@ -299,7 +330,4 @@ pub struct StepResult {
     pub rejections: Vec<Rejection>,
     /// 소멸했거나 진영이 져서 사라진 사단. 사단 번호 순.
     pub deaths: Vec<Death>,
-    /// 분배 계산이 한도를 넘어 대체 답을 쓴 진영(economy.md §6). 보통은 비어 있고, 있으면
-    /// 서버가 경고를 남긴다.
-    pub approximated: Vec<FactionId>,
 }

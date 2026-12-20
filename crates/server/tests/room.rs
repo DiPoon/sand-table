@@ -18,8 +18,7 @@ use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
-    Build, Claimant, Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason,
-    WorkId, World,
+    Defeat, DefeatCause, DivisionId, FactionId, Order, ProvinceId, RejectReason, WorkId, World,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -325,34 +324,44 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
         army: None,
         count: 1,
     };
-    let work = Claimant::Work(WorkId(1));
-    let first = Order::Prioritize {
-        who: work,
-        before: Some(Claimant::Fighting),
+    let hold = Order::PauseWorks {
+        works: vec![WorkId(1)],
+        paused: true,
     };
-    let back = Order::ResetPriority { who: Some(work) };
     let unknown = Err(RejectReason::UnknownWork);
-    assert_eq!(send(&mut room, &mut a, first.clone()), unknown);
+    assert_eq!(send(&mut room, &mut a, hold.clone()), unknown);
     assert_eq!(send(&mut room, &mut a, raise), Ok(()));
-    assert_eq!(send(&mut room, &mut a, first), Ok(()));
-    assert_eq!(send(&mut room, &mut a, back.clone()), Ok(()));
-    assert_eq!(send(&mut room, &mut a, back), unknown);
+    assert_eq!(send(&mut room, &mut a, hold), Ok(()));
+    // 보내기의 번호는 틱이 지나야 생긴다. 그래서 방금 건 것은 다음 틱부터 거둘 수 있다.
+    let at = sim::ProvinceId::from_index(hub);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let next = data::load(&data, "sample").unwrap().province(at).edges[0].to;
+    let ship = Order::Send {
+        path: vec![at, next],
+        amount: 1000,
+    };
+    let recall = Order::CancelSends {
+        sends: vec![sim::SendId(1)],
+    };
+    let no_send = Err(RejectReason::UnknownSend);
+    assert_eq!(send(&mut room, &mut a, recall.clone()), no_send);
+    assert_eq!(send(&mut room, &mut a, ship), Ok(()));
+    assert_eq!(send(&mut room, &mut a, recall.clone()), no_send);
     room.tick().unwrap();
+    assert_eq!(send(&mut room, &mut a, recall), Ok(()));
     let cancel = |id| Order::CancelWorks {
         works: vec![WorkId(id)],
     };
     assert_eq!(send(&mut room, &mut a, cancel(1)), Ok(()));
     room.tick().unwrap();
     // 접수할 때 있던 일(2번)이 그 뒤의 틱에서 끝났다. 접수한 장부가 남아 있으면 있는 줄 안다.
-    let bare = room.state().provinces.iter();
-    let bare = bare
-        .clone()
-        .position(|p| p.controller == FactionId::new(AZURE) && p.factory == 0)
-        .unwrap();
-    let build = Order::Build {
-        facility: Build::Factory,
-        provinces: vec![sim::ProvinceId::from_index(bare)],
-        level: 1,
+    // 허브의 재고로 놓을 수 있는 철도 한 변이다.
+    let ends = (at.min(next), at.max(next));
+    let mut rails = room.state().rails.iter();
+    let level = rails.find(|r| (r.a, r.b) == ends).map_or(0, |r| r.level);
+    let build = Order::BuildRail {
+        route: vec![at, next],
+        level: level + 1,
     };
     assert_eq!(send(&mut room, &mut a, build), Ok(()));
     room.tick().unwrap();
@@ -362,7 +371,9 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     }
     assert_eq!(send(&mut room, &mut a, cancel(2)), unknown);
 
-    let short = Order::ResetPriority { who: None };
+    let short = Order::Halt {
+        division: DivisionId(1),
+    };
     assert_eq!(send(&mut room, &mut a, short), Ok(()));
     for _ in 0..3 {
         room.tick().unwrap();
@@ -395,6 +406,29 @@ fn crowded(dir: &Path) -> (Room, World) {
     (room, world)
 }
 
+/// 거부될 명령을 쏟아부어 서버에 검사만 시키지 못한다. 한 틱에 512개를 넘으면 검사하지 않고 거부하고, 틱이 지나면
+/// 다시 센다. 다른 진영의 몫과는 따로다.
+#[test]
+fn refused_commands_count_towards_a_limit_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, _) = crowded(dir.path());
+    let mut a = join(&mut room, 1, "f1", "", 100_000);
+    let mut b = join(&mut room, 2, "f2", "", 100_000);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    let nothing = Order::CancelWorks { works: Vec::new() };
+    for n in 0..512 {
+        let refused = send(&mut room, &mut a, nothing.clone());
+        assert!(refused.is_err(), "{n}");
+        assert_ne!(refused, Err(RejectReason::QueueFull), "{n}");
+    }
+    let full = Err(RejectReason::QueueFull);
+    assert_eq!(send(&mut room, &mut a, nothing.clone()), full);
+    assert_ne!(send(&mut room, &mut b, nothing.clone()), full);
+    room.tick().unwrap();
+    assert_ne!(send(&mut room, &mut a, nothing), full);
+}
+
 /// 한 틱에 같은 사단에게 내린 이동과 정지는 마지막 것만 남는다. 그래서 멈춘 채 모든 사단의 길을
 /// 수십 번 고쳐도 거부되지 않고, 사단 수만큼만 쌓인다. 나머지 명령의 상한은 그대로다.
 #[test]
@@ -408,7 +442,10 @@ fn only_the_last_move_of_each_division_waits_for_the_tick() {
     let to = |room: &Room, id, at| {
         order_to(&world, room.state(), DivisionId(id), ProvinceId(at)).unwrap()
     };
-    let shorter = Order::ResetPriority { who: None };
+    let shorter = Order::Assign {
+        divisions: vec![DivisionId(1)],
+        to: sim::Membership::Independent,
+    };
     let first_of_all = Order::Halt {
         division: DivisionId(1),
     };
@@ -1184,7 +1221,7 @@ fn limit(room: &mut Room, client: &Client, ticks: u64) {
     room.settle();
 }
 
-/// 제한 시간은 호스트가 대기실에서만 고른다. 집결이 공개되는지가 달라지므로 모두에게 스냅샷을 다시 보낸다.
+/// 제한 시간은 호스트가 대기실에서만 고른다. 생산량이 공개되는지가 달라지므로 모두에게 스냅샷을 다시 보낸다.
 #[test]
 fn the_host_picks_the_time_limit_in_the_lobby() {
     let mut room = Room::open(RoomConfig {
@@ -1230,7 +1267,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
     let Outgoing::Snapshot(view) = &messages[0] else {
         panic!("{messages:?}")
     };
-    assert!(view.scores.is_empty(), "제한이 없으면 집결은 비밀이다");
+    assert!(view.scores.is_empty(), "제한이 없으면 생산량은 비밀이다");
     assert_eq!(last_status(&messages).speed, 1);
     // 호스트가 고른 배속은 건드리지 않는다.
     let client = a.id;

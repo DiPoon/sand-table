@@ -5,7 +5,7 @@
 //! 루트에서. 기본은 20, `data`, 모두)
 //!
 //! 방침이 다른 둘은 시드마다 자리를 바꿔 두 판씩 한다. 승패는 규칙 그대로 `State::outcome`이
-//! 정한다: 1,200틱에 실제 집결량이 큰 쪽이다.
+//! 정한다: 1,200틱에 실제 생산량이 큰 쪽이다.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -74,7 +74,7 @@ struct Played {
     won: i32,
     /// 첫째의 자리(진영 번호 − 1).
     seat: usize,
-    gathered: [i64; 2],
+    output: [i64; 2],
     land: [usize; 2],
     strength: [i64; 2],
     lost: [u32; 2],
@@ -116,7 +116,7 @@ fn play(world: &World, strategies: [Strategy; 2], seat: usize, seed: u64) -> Pla
             Some(_) => -1,
         },
         seat,
-        gathered: each(&|f| outcome.gathered[f] / PRODUCT),
+        output: each(&|f| outcome.output[f] / PRODUCT),
         land: [land(0), land(1)],
         strength: each(&strength),
         lost: [state.factions[seat].lost, state.factions[1 - seat].lost],
@@ -165,11 +165,11 @@ fn report(world: &World, name: &str, strategies: [Strategy; 2], seeds: usize) {
     let gained = |p: &Played| p.land[0] > start + start / 4;
     let first_seat = count(&|p| p.won > 0 && p.seat == 0);
     println!(
-        "{name}: {n}판 가운데 첫째가 {won}승 {}패 ({}%. 진영 1의 자리에서 {first_seat}승)\n  집결 {} 대 {} · 땅 {} 대 {} · 병력(천) {} 대 {} · 잃은 사단 {} 대 {}\n  상대 땅의 1/4 넘게 얻은 {}판 가운데 {}승",
+        "{name}: {n}판 가운데 첫째가 {won}승 {}패 ({}%. 진영 1의 자리에서 {first_seat}승)\n  생산 {} 대 {} · 땅 {} 대 {} · 병력(천) {} 대 {} · 잃은 사단 {} 대 {}\n  상대 땅의 1/4 넘게 얻은 {}판 가운데 {}승",
         count(&|p| p.won < 0),
         percent(won, n),
-        mean(&|p| p.gathered[0]),
-        mean(&|p| p.gathered[1]),
+        mean(&|p| p.output[0]),
+        mean(&|p| p.output[1]),
         mean(&|p| i64::try_from(p.land[0]).unwrap_or(0)),
         mean(&|p| i64::try_from(p.land[1]).unwrap_or(0)),
         mean(&|p| p.strength[0]) / 1000,
@@ -190,8 +190,8 @@ fn main() {
     let start = Engine::new(world.clone()).initial_state(1);
     let mut first = world.clone();
     first.time_limit = Some(0);
-    let begin = start.outcome(&first).expect("끝난 판").gathered[0] / PRODUCT;
-    println!("처음 집결량 {begin}");
+    let begin = start.outcome(&first).expect("끝난 판").output[0] / PRODUCT;
+    println!("처음 생산량 {begin}");
     let chosen: Vec<usize> = args.filter_map(|n| n.parse().ok()).collect();
     for (number, (name, strategies)) in (1..).zip([
         ("모두 공격 대 모두 공격", [ATTACK, ATTACK]),

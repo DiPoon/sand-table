@@ -205,7 +205,6 @@ fn attack_retreat_capture() {
 #[test]
 fn surrounded_defender_is_destroyed() {
     let mut world = line(3, 2);
-    world.provinces[2].hub = 0;
     for _ in 0..3 {
         place(&mut world, 1, 1);
     }

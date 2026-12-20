@@ -414,7 +414,7 @@ impl Engine {
             let basic = matches!(
                 command.order,
                 sim::Order::March { .. } | sim::Order::Halt { .. } | sim::Order::Assign { .. }
-            );
+            ) || command.order.ships();
             assert!(basic, "not a basic order: {command:?}");
         }
         let result = self.engine.step(&mut state.body, &given);
@@ -448,6 +448,7 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::Assign { .. }
         | Order::SetProduction(_)
         | Order::TakeWorks { .. }
+        | Order::Rally { .. }
         | Order::Dropped(_)
         | Order::Cancelled { .. } => {}
         Order::AttachCorps { army, field } => {
@@ -471,6 +472,7 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::MoveArmyNext { army, .. }
         | Order::CreateField { army }
         | Order::DisbandField { army }
+        | Order::Favor { army, .. }
         | Order::SetStance { army, .. } => id(army),
     }
     order

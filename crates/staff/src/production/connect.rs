@@ -15,7 +15,7 @@ use core::cmp::Reverse;
 use sim::{Job, ProvinceId};
 use view::View;
 
-use super::books::{Pool, root};
+use super::books::root;
 use super::choose::{Judgement, Outcome, Raised, Try, count, job};
 use super::follow::find_rail;
 use super::{GivenUp, Line, Production, RefusedLink, Standing, Task};
@@ -184,12 +184,7 @@ impl Production {
             let province = &view.provinces[p.index()];
             province.own.is_some() && !province.in_battle && j.map.passable(p)
         };
-        let reached = |p: ProvinceId| {
-            view.provinces[p.index()]
-                .own
-                .is_some_and(|o| o.delivery > 0)
-        };
-        // 이웃으로 철도를 잇는 값. 이미 이어져 있으면 0이고, 자재가 닿지 않거나 플레이어가 취소한 변이면 없다.
+        // 이웃으로 철도를 잇는 값. 이미 이어져 있으면 0이고, 플레이어가 취소한 변이면 없다.
         let price = |a: ProvinceId, b: ProvinceId| -> Option<i64> {
             if groups[a.index()] == groups[b.index()] {
                 return Some(0);
@@ -197,7 +192,7 @@ impl Production {
             let (a, b) = (a.min(b), a.max(b));
             let refused = self.gave_up(GivenUp::Rail(Line::Connect, a, b))
                 || self.refused.iter().any(|r| r.edges.contains(&(a, b)));
-            (!refused && (reached(a) || reached(b))).then(|| {
+            (!refused).then(|| {
                 let spent = find_rail(view, a, b).and_then(|r| r.work).unwrap_or(0);
                 (j.map.economy.rail_cost.first().copied().unwrap_or(0) - spent).max(1)
             })
@@ -298,7 +293,7 @@ impl Judgement<'_> {
             level: 1,
         };
         let mut tasks: Vec<Task> = link.edges.into_iter().map(task).collect();
-        let stock = |p: ProvinceId| self.books.pool(p).map(|pool| self.books.stock[pool]);
+        let stock = |p: ProvinceId| self.view.provinces[p.index()].own.map(|own| own.stock);
         if stock(link.hubs.1) > stock(link.hubs.0) {
             tasks.reverse();
         }
@@ -308,11 +303,7 @@ impl Judgement<'_> {
     /// 길 하나를 놓거나 넓힌다. `tasks`의 앞에서부터 한 번에 벌일 수 있는 만큼씩 이어 간다. 나머지는 그것이
     /// 끝난 다음에 다시 따진다. 새로 시킨 변도 함께 돌려준다.
     ///
-    /// 변마다 값을 대는 무리가 다를 수 있다. 길의 모든 변에 댈 수 있는 무리가 있어야 시작한다: 없으면 짓다 만
-    /// 채 자리만 차지한다.
-    ///
-    /// 생산품이 모이지 않는 허브만 닿는 변이 있으면 그것부터 놓는다. 서버는 다른 변에도 그 허브의 재고를 쓸 수
-    /// 있으므로, 함께 놓으면 그 변이 끝나기 전에 바닥난다.
+    /// 길의 값을 다 댈 수 있거나 생산품을 만들고 있는 땅이어야 시작한다: 아니면 짓다 만 채 자리만 차지한다.
     pub(super) fn lay(
         &mut self,
         line: Line,
@@ -321,86 +312,39 @@ impl Judgement<'_> {
         let nothing = |tried| (Some(tried), Vec::new());
         // 앞의 길과 함께 쓰는 변은 이미 시켰다.
         tasks.retain(|&t| !self.sites.contains(&site(t)));
-        let whole: i64 = tasks.iter().map(|&t| self.cost(t)).sum();
-        let mut paid: Vec<(Task, Pool)> = Vec::new();
-        for task in tasks {
-            let Some(pool) = self.giver(line, &job(task), whole) else {
-                return nothing(Try::Barren);
-            };
-            paid.push((task, pool));
-        }
-        let first = self.safe_first(&paid);
-        if first.is_empty() && !paid.is_empty() {
-            return nothing(Try::Short(false)); // 먼저 놓은 변이 끝나기를 기다린다
-        }
-        let count = first.len();
-        let now = self.line_room.min(self.room).min(count);
-        // 무리마다 (길 전체의 값, 지금 시킬 변의 값).
-        let mut shares: BTreeMap<Pool, (i64, i64)> = BTreeMap::new();
-        for &(task, pool) in &paid {
-            shares.entry(pool).or_default().0 += self.cost(task);
-        }
-        for &(task, pool) in &first[..now] {
-            shares.entry(pool).or_default().1 += self.cost(task);
-        }
-        // 들어오는 것도 없고 재고도 모자라면 기다려도 모이지 않는다. 아래의 줄을 세우지 않는다.
-        let hopeless = |(&pool, &(all, _)): (&Pool, &(i64, i64))| {
-            self.books.income[pool] == 0 && self.left[pool] < all
+        let Some(&first) = tasks.first() else {
+            return nothing(Try::Started);
         };
-        if shares.iter().any(hopeless) {
+        let Some(pool) = self.books.pool_of(&job(first)) else {
+            return nothing(Try::Barren);
+        };
+        let whole: i64 = tasks.iter().map(|&t| self.cost(t)).sum();
+        // 만드는 것도 없고 재고도 모자라면 기다려도 모이지 않는다. 아래의 줄을 세우지 않는다.
+        if self.books.income[pool] == 0 && self.left[pool] < whole {
             return nothing(Try::Barren);
         }
-        if now == 0 && !paid.is_empty() {
+        let now = self.line_room.min(self.room).min(tasks.len());
+        if now == 0 {
             return (None, Vec::new());
         }
+        tasks.truncate(now);
         // 변마다 함께 지으므로, 한 변에 걸리는 동안 들어올 것을 센다.
-        let longest = first.iter().map(|&(task, _)| self.cost(task)).max();
+        let longest = tasks.iter().map(|&t| self.cost(t)).max();
         let ticks = longest.unwrap_or(0) / self.map.economy.rail_pace;
-        let short = shares
-            .iter()
-            .find(|&(&pool, &(_, cost))| cost > 0 && !self.affords(pool, cost, ticks));
-        if let Some((&pool, _)) = short {
+        let cost = tasks.iter().map(|&t| self.cost(t)).sum();
+        if !self.affords(pool, cost, ticks) {
             let turn = self.in_turn(pool);
             self.save_up(pool);
             return nothing(Try::Short(turn));
         }
         let mut laid = Vec::new();
-        for &(task, pool) in &first[..now] {
-            self.reserve(line, pool, self.cost(task));
+        for task in tasks {
             self.begin(line, task, pool);
             if let (a, Some(b)) = site(task) {
                 laid.push((a, b));
             }
         }
         (Some(Try::Started), laid)
-    }
-
-    /// 길의 변 가운데 지금 놓아도 되는 것. 생산품이 모이지 않는 무리가 대기로 한 다른 변의 몫을 빼 쓸 수 있는
-    /// 변은 뺀다.
-    fn safe_first(&self, paid: &[(Task, Pool)]) -> Vec<(Task, Pool)> {
-        let barren = |pool: Pool| self.books.income[pool] == 0;
-        let mut kept = self.reserved.clone();
-        for &(task, pool) in paid.iter().filter(|p| barren(p.1)) {
-            kept[pool] += self.cost(task);
-        }
-        let mut taken = vec![0; kept.len()];
-        let mut first = Vec::new();
-        for &(task, pool) in paid {
-            let cost = self.cost(task);
-            let others: Vec<Pool> = self
-                .reaching(&job(task))
-                .into_iter()
-                .filter(|&p| p != pool && kept[p] > 0)
-                .collect();
-            let spare = |&p: &Pool| self.books.stock[p] >= kept[p] + taken[p] + cost;
-            if others.iter().all(spare) {
-                for p in others {
-                    taken[p] += cost;
-                }
-                first.push((task, pool));
-            }
-        }
-        first
     }
 }
 

@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use sim::{DecodeError, DivisionId, FactionId, ProvinceId, WorkId};
+use sim::{ArmyId, DecodeError, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::Army;
@@ -14,7 +14,8 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
-use crate::production::{AutoWork, Line, Production, ProductionList, Standing};
+use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Standing};
+use crate::supply::Segments;
 
 /// 진영 하나의 참모.
 ///
@@ -45,6 +46,8 @@ pub struct Staff {
     pairs: Pairs,
     /// 틱을 넘어 기억하는 이동 비용. 결과에 닿지 않고, 저장하지 않는다.
     costs: HomeCosts,
+    /// 지도의 구간마다의 번호. 지도에서 나오므로 저장하지 않는다.
+    segments: Segments,
 }
 
 impl Staff {
@@ -59,6 +62,7 @@ impl Staff {
             pairs: Pairs::default(),
             costs: HomeCosts::new(&map),
             production: Production::new(&map),
+            segments: Segments::new(&map),
             map,
             desk,
             decided,
@@ -80,15 +84,14 @@ impl Staff {
                 self.desk = decided;
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
-        } else {
-            // 같은 틱을 다시 본다. 공장을 모르는 옛 형식에서 되읽었으면 여기서 처음 안다.
-            self.desk.see_factories(view);
-            if let Some(decided) = &mut self.decided {
-                decided.see_factories(view);
-            }
         }
-        self.production
-            .observe(&self.map, &self.desk, view, &mut self.postings);
+        self.production.observe(
+            &self.map,
+            &self.segments,
+            &self.desk,
+            view,
+            &mut self.postings,
+        );
         self.recall(view);
         self.marching = view
             .divisions
@@ -131,6 +134,24 @@ impl Staff {
             }
             Order::TakeWorks { works } => {
                 self.production.take_over(works, &mut self.postings);
+                return Ok(());
+            }
+            &Order::Rally { province, on } => {
+                if province.index() >= self.map.provinces.len() {
+                    return Err(Refusal::UnknownProvince);
+                }
+                if on && !self.desk.ours(province) {
+                    return Err(Refusal::InvalidTarget);
+                }
+                self.production.supply.rally_at(province, on);
+                return Ok(());
+            }
+            &Order::Favor { army, on } => {
+                let known = |a: &&Army| a.id == army && !a.field && !a.dissolved;
+                if !self.desk.armies.iter().any(|a| known(&a)) {
+                    return Err(Refusal::NotYourArmy);
+                }
+                self.production.supply.favor(army, on);
                 return Ok(());
             }
             Order::Dropped(order) => {
@@ -267,9 +288,54 @@ impl Staff {
         &self.production.own
     }
 
-    /// 재고를 채우는 동안 목록이 멈춰 둔 일.
+    /// 참모가 멈춰 둔 일: 위의 줄이 그 칸의 재고를 다 쓰거나, 재고를 채우는 동안이다.
     pub fn held_works(&self) -> impl Iterator<Item = WorkId> {
         self.production.held().map(|held| held.id)
+    }
+
+    /// "여기에 먼저 모으기"로 가리킨 칸. 번호 순이다.
+    pub fn rally(&self) -> &[ProvinceId] {
+        &self.production.supply.rally
+    }
+
+    /// 먼저 채울 군단. 번호 순이다.
+    pub fn favored(&self) -> &[ArmyId] {
+        &self.production.supply.favored
+    }
+
+    /// 다 차지 않았는데 선 칸에 쓸 것이 없는 자기 사단과 그 까닭. 번호 순이다.
+    pub fn lacking_divisions(&self) -> &[(DivisionId, Lack)] {
+        &self.production.supply.divisions
+    }
+
+    /// 나라가 걸 수 있는 보내기를 다 써서, 쌓인 것을 내보내지 못하고 차례를 기다리는 공장의 칸. 번호 순이다.
+    pub fn queued(&self) -> &[ProvinceId] {
+        &self.production.supply.queued
+    }
+
+    /// 가득 차 멈춘 공장의 칸 가운데, 나가는 길이 다 차서 내보내지 못하는 곳. 번호 순이다.
+    pub fn pent(&self) -> &[ProvinceId] {
+        &self.production.supply.pent
+    }
+
+    /// 가득 차 멈춘 공장의 칸 가운데, 거기나 전선에서 쓸 몫으로 잡아 두어 내보내지 않는 곳. 번호 순이다.
+    pub fn saving(&self) -> &[ProvinceId] {
+        &self.production.supply.saving
+    }
+
+    /// 길이 막은 곳 가운데, 막힌 철도를 푸는 줄이 더 나를 길을 찾지 못한 곳. 번호 순이다.
+    pub fn walled(&self) -> &[ProvinceId] {
+        &self.production.supply.walled
+    }
+
+    /// 길이 막은 곳 가운데, 더 나를 길은 있지만 값을 댈 재고가 모자란 곳. 번호 순이다.
+    pub fn unpaid(&self) -> &[ProvinceId] {
+        &self.production.supply.unpaid
+    }
+
+    /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
+    pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
+        &self.production.supply.works
     }
 
     /// 플레이어가 취소해 이 줄이 다시 시키지 않는 것의 수.
@@ -296,9 +362,7 @@ impl Staff {
     pub fn load(map: Map, faction: FactionId, bytes: &[u8]) -> Result<Self, DecodeError> {
         let saved = crate::codec::load(&map, faction, bytes)?;
         let mut staff = Self::with(map, saved.desk, saved.decided);
-        if let Some(production) = saved.production {
-            staff.production = production;
-        }
+        staff.production = saved.production;
         staff.postings = saved.postings;
         staff.sent = saved.sent.into_iter().map(|id| (id, None)).collect();
         staff.seen = staff.desk.tick;

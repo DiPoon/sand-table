@@ -36,7 +36,7 @@ pub struct Seat {
     opponent: Opponent,
     tick: u64,
     seq: u32,
-    /// 낸 짓기와 만들기. 거부되면 참모에게 알려야 하므로 두 틱 동안 기억한다. (낸 틱, 명령)이다.
+    /// 낸 짓기와 만들기와 보내기. 거부되면 참모에게 알려야 하므로 두 틱 동안 기억한다. (낸 틱, 명령)이다.
     works: BTreeMap<u32, (u64, Order)>,
 }
 
@@ -58,7 +58,7 @@ impl Seat {
         let orders = self.opponent.turn(view).into_iter();
         let numbered = orders.map(|order| {
             self.seq = self.seq.wrapping_add(1);
-            if order.plans_works() {
+            if order.plans_works() || order.ships() {
                 self.works.insert(self.seq, (self.tick, order.clone()));
             }
             (self.seq, order)

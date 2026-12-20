@@ -73,7 +73,7 @@ pub const CALM: usize = 2;
 pub const LIST_EVERY: u64 = 240;
 /// 재고를 채울 목표.
 pub const STOCK: i64 = 300;
-/// 줄 하나가 함께 벌이는 일의 수. 서버의 분배 계산은 일의 수에 따라 무거워지므로 사람의 것보다 적게 둔다.
-pub const WORKS: usize = 4;
+/// 줄 하나가 함께 벌이는 일의 수. 사람의 것과 같다.
+pub const WORKS: usize = 12;
 /// 생산 시설이 시작할 때의 이만큼이 될 때까지는 사단보다 먼저 짓는다.
 pub const GROWTH: i64 = 1250;

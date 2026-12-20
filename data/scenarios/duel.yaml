@@ -3,7 +3,7 @@
 
 map: "duel"
 stock: 250 # permille of their storage the hubs hold at the start
-time_limit: 1200 # ticks; ten minutes at speed 2. Who gathers more then wins
+time_limit: 1200 # ticks; ten minutes at speed 2. Who makes more then wins
 
 factions:
   - id: fuzaldhas

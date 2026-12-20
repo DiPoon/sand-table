@@ -198,7 +198,7 @@ describe("order identity across ticks and reconnects", () => {
 
 const troop = (id: number, army: number, province = 1): Division => ({
   id, faction: 1, type: 0, name: `D${id}`, province, strength: 1, org: 1, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 0, shortage: 0, received: 0, army, post: -1, halt: 0, enteredFrom: -1,
+  path: [], waypoints: [], progress: 0, lack: 0, received: 0, army, post: -1, halt: 0, enteredFrom: -1,
   walk: { path: [], progress: 0, halt: 0 },
 });
 const assign = (armyId: number, ...divisionIds: number[]) =>

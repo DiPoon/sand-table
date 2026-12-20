@@ -212,6 +212,8 @@ impl Desk {
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
+            | Order::Rally { .. }
+            | Order::Favor { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => return Ok(()),
             Order::Queue { army, .. }
@@ -419,6 +421,8 @@ impl Desk {
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
+            | Order::Rally { .. }
+            | Order::Favor { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => {}
         }

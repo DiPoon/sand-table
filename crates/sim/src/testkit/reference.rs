@@ -15,6 +15,8 @@
 //! tick <n> <해시>           n틱의 step 뒤 상태 해시. 같은 줄에 이어서:
 //!   c=<진영>:<종류>:<사단>:<길>       그 step에 넣은 명령, 넣은 순서대로. 종류는 Order::kind의 번호
 //!                                     (24는 이동, 25는 정지)이고, 길은 칸의 번호를 `-`로 잇는다
+//!   c=<진영>:26:<양>:<길>              보내기
+//!   c=<진영>:27:<번호>:                보내기 하나를 거두기
 //!   r=<명령 칸>:<사유>                거부된 명령(사유는 RejectReason::code)
 //!   d=<사단>@<프로빈스>               소멸한 사단
 //! ```
@@ -26,7 +28,7 @@ use core::fmt::Write as _;
 
 use crate::command::{Command, Death, Order, Rejection};
 use crate::engine::Engine;
-use crate::id::{DivisionId, FactionId, ProvinceId};
+use crate::id::{DivisionId, FactionId, ProvinceId, SendId};
 use crate::testkit::{Script, grid, mixed_grid};
 use crate::world::World;
 
@@ -113,18 +115,21 @@ pub fn run_text(world_name: &str, world: World, setup: Setup) -> String {
     let mut state = engine.initial_state(setup.seed);
     let _ = writeln!(text, "initial {}", state.hash());
     for _ in 0..TICKS {
-        let commands = script.commands(engine.world(), &state, setup.rate);
+        let mut commands = script.commands(engine.world(), &state, setup.rate);
+        commands.extend(script.sends(engine.world(), &state, 1));
         let result = engine.step(&mut state, &commands);
         let _ = write!(text, "tick {} {}", state.tick, state.hash());
         for command in &commands {
-            let (division, path) = match &command.order {
+            let (number, path) = match &command.order {
                 Order::March {
                     division,
                     path,
                     afresh: false,
-                } => (division, path.as_slice()),
-                Order::Halt { division } => (division, &[][..]),
-                _ => panic!("the script only moves divisions"),
+                } => (i64::from(division.0), path.as_slice()),
+                Order::Halt { division } => (i64::from(division.0), &[][..]),
+                Order::Send { path, amount } => (*amount, path.as_slice()),
+                Order::CancelSends { sends } => (i64::from(sends[0].0), &[][..]),
+                _ => panic!("the script only moves divisions and products"),
             };
             let path: Vec<_> = path.iter().map(|p| p.0.to_string()).collect();
             let _ = write!(
@@ -132,7 +137,7 @@ pub fn run_text(world_name: &str, world: World, setup: Setup) -> String {
                 " c={}:{}:{}:{}",
                 command.faction.get(),
                 command.order.kind(),
-                division.0,
+                number,
                 path.join("-")
             );
         }
@@ -252,18 +257,28 @@ fn parse_tick(line: &str) -> Result<Tick, String> {
             let mut parts = c.split(':');
             let faction = FactionId::new(number(parts.next())?).ok_or("faction 0")?;
             let kind: u8 = number(parts.next())?;
-            let division = DivisionId(number(parts.next())?);
+            let subject = parts.next();
             let path = parts.next().ok_or("missing path")?;
+            let provinces = || -> Result<Vec<ProvinceId>, String> {
+                let cells = path.split('-');
+                cells.map(|p| Ok(ProvinceId(number(Some(p))?))).collect()
+            };
             let order = match kind {
                 24 => Order::March {
-                    division,
-                    path: path
-                        .split('-')
-                        .map(|p| Ok(ProvinceId(number(Some(p))?)))
-                        .collect::<Result<_, String>>()?,
+                    division: DivisionId(number(subject)?),
+                    path: provinces()?,
                     afresh: false,
                 },
-                25 => Order::Halt { division },
+                25 => Order::Halt {
+                    division: DivisionId(number(subject)?),
+                },
+                26 => Order::Send {
+                    path: provinces()?,
+                    amount: number(subject)?,
+                },
+                27 => Order::CancelSends {
+                    sends: Vec::from([SendId(number(subject)?)]),
+                },
                 _ => return Err(format!("unknown command kind {kind}")),
             };
             tick.commands.push(Command { faction, order });

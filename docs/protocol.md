@@ -24,7 +24,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 살아 있는 연결이 있으면 `session_token`이 일치할 때만 교체한다 (기존 연결은 끊는다). 아니면 `FACTION_TAKEN`. 교체한 연결은 기존 연결의 접속 순서를 이어받으므로 호스트는 그대로 호스트다.
 - 계정·인증은 없다. 토큰은 서버 메모리에만 있어서 서버를 재시작하면 모든 슬롯이 다시 빈다.
 
-재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단의 이동과 정지, 항복만 빠지고 군단의 편성과 군단장, 건설과 창설, 받는 차례의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 작전과 사단의 길은 서버가 모르므로 이 목록에 없고, 화면이 브라우저에 저장한 참모의 기억에서 이어진다([operations.md §8](operations.md#8-화면과-저장)).
+재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단의 이동과 정지, 보내기, 항복이 빠지고 군단의 편성과 군단장, 건설과 창설과 철거의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 보내기는 참모가 새 뷰에서 다시 정하므로 알리지 않는다. 작전과 사단의 길은 서버가 모르므로 이 목록에 없고, 화면이 브라우저에 저장한 참모의 기억에서 이어진다([operations.md §8](operations.md#8-화면과-저장)).
 
 방이 `LOBBY` 단계면 접속한 사람들이 진영을 잡고 기다리다가 호스트가 `StartMatch`를 보내면 시작한다. 시작할 때 비어 있던 진영은 상대가 맡고([opponents.md](opponents.md#4-방에-앉는-법)), 그 진영에는 들어갈 수 없다(`FACTION_TAKEN`). 호스트가 상대를 껐거나 시작할 때 사람이 잡았다가 나간 진영에는 `RUNNING` 단계에도 같은 흐름으로 들어갈 수 있다 (중간 참여). 서버만 시뮬레이션하므로 중간 참여에 필요한 것은 `Snapshot` 한 번뿐이다.
 
@@ -48,10 +48,10 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 언제 |
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `scores[]` | `Welcome` 직후 1회, 그리고 대기실에서 제한 시간이 바뀌었을 때. `faction`은 늘 있다. `scores`는 진영마다의 지금 실제 집결량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
-| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `faction`과 `scores`는 바뀐 틱에만 있다 |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]` | `Welcome` 직후 1회, 그리고 대기실에서 제한 시간이 바뀌었을 때. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다의 지금 돌고 있는 생산량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
+| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 집결량과 잃은 사단의 수 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
@@ -102,32 +102,62 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 거부 사유의 번호표(`RejectReason`)는 참모와 함께 쓴다. `NO_PATH`, `INVALID_LINE`, `INVALID_TARGET`, `PLAN_FULL`, `NO_OBJECTIVE`, `PERSISTENT`, `INVALID_FORMATION`, `STALE_ORDER`는 참모가 계획을 고치지 못한 까닭이고 서버는 보내지 않는다.
 
-### 건설, 창설, 차례
+### 건설, 창설, 철거
 
 | 명령 | 필드 | 동작 |
 |---|---|---|
 | `Build` | `facility`, `provinces[]`, `level` | 칸마다 생산 시설이나 허브를 `level`까지 짓는다. 자기가 통제하지 않는 칸은 건너뛴다. 이미 짓고 있으면 목표만 바꾼다. |
 | `BuildRail` | `route[]`, `level` | 이웃한 칸을 차례로 잇는 철도를 `level`까지 짓는다. 이미 그 레벨인 변은 건너뛴다. |
-| `Raise` | `province`, `unit_type`, `army_id`, `count` | 가동 중인 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
-| `PauseWorks` | `work_ids[]`, `paused` | 일을 멈추거나 잇는다. |
-| `CancelWorks` | `work_ids[]` | 일을 거둔다. 시설의 진행량은 남고, 창설의 진행량은 사라진다. |
-| `Prioritize` | `who`, `before` | 받는 차례에서 `who`를 `before` 앞으로 옮긴다. `before`가 없으면 맨 뒤다. |
-| `ResetPriority` | `who` | `who`에 따로 준 자리를 거둔다. 없으면 모두 자동으로 되돌린다. |
+| `Raise` | `province`, `unit_type`, `army_id`, `count` | 교전이 없는 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
+| `Demolish` | `facility`, `provinces[]` | 칸마다 생산 시설이나 허브를 철거한다. 자기 칸이 아니거나 그 시설이 없는 칸은 건너뛴다. |
+| `DemolishRail` | `route[]` | 이웃한 칸을 차례로 잇는 길의 철도를 철거한다. 철도가 없는 변은 건너뛴다. |
+| `PauseWorks` | `work_ids[]`, `paused` | 일을 멈추거나 잇는다. 번호는 오름차순으로, 겹치지 않게 적는다. 없는 번호는 건너뛴다. |
+| `CancelWorks` | `work_ids[]` | 일을 거둔다. 번호를 적는 법은 같다. 시설의 진행량은 남고, 창설과 철거의 진행량은 사라진다. |
 
-`Claimant`는 부류 여섯(싸우는 사단, 나머지 사단, 창설, 허브, 철도, 생산 시설)이나 군단, 사단, 일 하나다. 규칙은 [economy.md §2](economy.md#짓기)와 [§7](economy.md#7-수요와-우선순위)에 있다.
+규칙은 [economy.md §2](economy.md#2-시설)에 있다.
 
 | 검사 | 거부 사유 |
 |---|---|
-| 명령 본문, 유닛 타입, 사단의 수 오류. 칸의 목록이 지도의 칸 수보다 길거나, 일의 목록이 200보다 김 | `MALFORMED` |
-| 지을 수 있는 칸이 하나도 없음, 철도의 길에 자기가 통제하지 않는 칸이 있음 | `INVALID_SITE` |
-| 모든 칸이나 변이 이미 그 레벨이거나, 목표가 최고 레벨을 넘음 | `MAX_LEVEL` |
+| 명령 본문, 유닛 타입, 사단의 수 오류. 레벨 0, 칸이나 변의 목록이 400보다 길거나, 일의 목록이 400보다 길거나 오름차순이 아님 | `MALFORMED` |
+| 짓거나 철거할 수 있는 칸이 하나도 없음, 철도의 길에 자기가 통제하지 않는 칸이 있음 | `INVALID_SITE` |
+| 모든 칸이나 변이 이미 그 레벨이고 철거하고 있지도 않거나, 목표가 최고 레벨을 넘음 | `MAX_LEVEL` |
 | 철도의 길이 이웃한 칸으로 이어지지 않음 | `INVALID_ROUTE` |
 | 칸에 가동 중인 자기 허브가 없음 | `NO_HUB` |
 | 없는 군단 | `NOT_YOUR_ARMY` |
-| 없는 일, 없는 자리 | `UNKNOWN_WORK` |
-| 벌여 둔 일이 200개를 넘게 됨 | `WORKS_FULL` |
+| 없는 일 | `UNKNOWN_WORK` |
+| 벌여 둔 일이 400개를 넘게 됨 | `WORKS_FULL` |
 
-같은 진영이 먼저 보낸, 아직 적용되지 않은 건설·창설·차례 명령까지 적용한 뒤를 보고 접수한다. 그래서 일시정지 중에도 차례를 거듭 바꿀 수 있다. 틱에 적용할 때 다시 검증한다. 상대의 일이나 차례는 어떤 거부 사유로도 드러나지 않는다.
+### 보내기
+
+| 명령 | 필드 | 동작 |
+|---|---|---|
+| `Send` | `path[]`, `amount` | `path`의 첫 칸의 재고에서 마지막 칸의 재고로 `amount`(1,000분의 1 단위)를 옮긴다. 받은 차례로, 틱마다 가장 좁은 구간만큼이다. |
+| `CancelSends` | `send_ids[]` | 걸어 둔 보내기를 거둔다. 이미 옮긴 것은 돌아오지 않는다. |
+
+규칙은 [economy.md §4](economy.md#4-보내기)에 있다. 서버는 길을 찾지 않고, 어디로 보낼지 정하지 않는다. 기본 클라이언트에서는 참모가 낸다.
+
+| 검사 | 거부 사유 |
+|---|---|
+| 걸어 둔 보내기가 `max_sends`개(같은 틱에 먼저 건 것은 더하고 거둔 것은 뺀다). 이것을 먼저 본다 | `SENDS_FULL` |
+| 길이 두 칸보다 짧거나 `max_route`칸보다 김, 양이 0 이하거나 `max_send`보다 많음, 번호의 목록이 `max_sends`보다 길거나 오름차순이 아님(겹쳐도 같다) | `MALFORMED` |
+| 길에 없는 프로빈스 | `UNKNOWN_PROVINCE` |
+| 길이 이웃한 칸으로 이어지지 않거나 같은 칸을 두 번 지남 | `INVALID_ROUTE` |
+| 거둘 보내기가 하나도 없음 | `UNKNOWN_SEND` |
+
+**한도 안의 명령으로 틱을 늘리지 못한다.** 막을 것은 명령의 수이고, 명령 하나의 비용은 적힌 길이에만 비례한다.
+
+- 번호의 목록(`PauseWorks`, `CancelWorks`, `CancelSends`)은 오름차순으로만 받는다. 걸린 것과 적힌 것을 나란히 한 번 훑는다.
+- 짓거나 철거하는 명령 하나에는 칸을 400개까지, 철도는 변을 400개까지 적는다. 그보다 많이 벌일 수는 없다(`MAX_WORKS`). 한 진영이 한 틱에 적는 곳의 합은 1,000까지다.
+- 한 진영이 한 틱에 소속을 바꾸는 명령들에 적는 사단의 합은 10,000까지, 새 보내기의 길에 적는 칸의 합은 32,768(가장 긴 길 256개)까지다.
+- 명령은 한 틱에 256개까지 쌓고, 거부된 것까지 세어 512개를 넘으면 검사하지 않고 거부한다. 사단의 이동과 정지는 세지 않는다: 한 사단의 것은 마지막 하나만 남으므로 틱은 늘지 않는다. 받는 데 하나에 0.002ms쯤이 들어, 한 틱에 수천 개를 보내면 그만큼 는다.
+
+이 합들은 거부된 명령의 것도 세고, 넘으면 `QUEUE_FULL`이다. 유럽만 한 지도(5,200칸)에서 일과 보내기를 한도까지 건 나라가 종류마다 가장 나쁘게 낸 묶음의 접수와 틱이 저마다 1ms 안이다(가장 긴 것은 보내기를 거두고 거는 것을 섞은 틱 0.97ms)(`cargo bench -p sim --bench step -- flood`, 2026-12-19).
+
+길의 칸이 누구의 것인지는 거부 사유가 되지 않는다. 열리지 않은 길의 보내기는 열릴 때까지 기다린다.
+
+같은 진영이 먼저 보낸, 아직 적용되지 않은 건설·창설·철거·보내기까지 적용한 뒤를 보고 접수하고, 틱에 적용할 때 다시 검증한다. 상대의 일이나 보내기, 재고는 어떤 거부 사유로도 드러나지 않는다.
+
+버전 11까지 있던 받는 차례의 명령(`Prioritize`, `ResetPriority`)은 없어졌다. 칸 안의 차례는 규칙이고([economy.md §5](economy.md#5-쓰는-차례)), 어디로 먼저 보낼지는 참모의 목록이 정한다.
 
 ## 5. 스냅샷과 델타
 
@@ -136,11 +166,12 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 레코드 | 필드 |
 |---|---|
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음), `factory`와 `hub`(레벨, 공개) |
-| `ProvinceView.own` (자기가 통제하는 칸만) | `stock`, `load`(허브가 쓴 분배 능력), `zone`(생산품이 모이는 허브. 없으면 미소속), `gathering`과 `delivery`(‰), `beyond`(한 칸 더 나간 사단이 받을 효율, 0이면 여기가 끝), `factory_work`와 `hub_work`(건설 진행량) |
-| `RailView` | `a`, `b`(`a < b`), `level`(공개. 0은 첫 레벨을 짓는 중), `flow`(`a`에서 `b`로 나른 양. 양 끝을 모두 통제할 때만), `work`(건설 진행량. 같은 조건) |
+| `ProvinceView.own` (자기가 통제하는 칸만) | `stock`(칸의 재고), `factory_work`와 `hub_work`(건설 진행량) |
+| `RailView` | `a`, `b`(`a < b`), `level`(공개. 0은 첫 레벨을 짓는 중), `work`(건설 진행량. 양 끝을 모두 통제할 때만) |
+| `SendView` (자기 것만) | 걸어 둔 보내기의 `id`, `path[]`, `left`(아직 보내지 않은 양), `moved`(지난 틱에 옮긴 양). 구간마다 지나는 양은 화면이 이것에서 센다 |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `supply`(가장 잘 닿는 허브의 분배 효율, ‰), `shortage`(회복이 모자란 까닭), `received`(지난 틱에 받은 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
-| `FactionView` (자기 진영만) | 지난 틱의 `potential`(잠재 생산량), `gathered`(집결량), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(버린 양), 그리고 `works[]`(짓고 만드는 일)와 `order[]`(받는 차례. 비어 있으면 자동) |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `received`(지난 틱에 회복에 쓴 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
+| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), 그리고 `works[]`(짓고 만들고 철거하는 일) |
 | `ArmyView` (자기 진영만) | 군단의 `id`, `name`, `commander`. 아직 쓰지 않은 번호는 보내지 않는다 |
 
 - 공격 측은 따로 싣지 않는다. 후퇴 중이 아닌데 `province`의 `controller`가 자기 `faction`이 아닌 사단이 그 칸의 공격 측이다.
@@ -150,9 +181,10 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
 - `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 소속 사단이 모두 소멸해도 군단은 남는다.
 - `Delta.faction`은 자기 진영의 장부가 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다. 모두 0이 된 것은 빈 메시지로 온다.
-- 생산품의 양은 모두 1,000분의 1 단위다. `zone`과 `flow`는 선택 필드라서 0과 없음이 구분된다.
+- 생산품의 양은 모두 1,000분의 1 단위다.
+- `Delta.sends[]`에는 새로 걸렸거나 값이 바뀐 보내기가 들어간다. 길은 처음 보일 때만 싣고, 그 뒤로는 비어 있다(길은 바뀌지 않는다). 다 옮겼거나 거둔 것은 `Delta.finished_sends[]`에 번호로 온다.
 - `Delta.rails[]`에는 새로 놓였거나 값이 바뀐 철도가 통째로 들어간다. 완공된 철도는 사라지지 않는다. 짓다 만 철도는 레벨 0으로 양 끝을 통제하는 진영에게만 보이고, 더 볼 수 없게 되면 `work` 없이 레벨 0으로 한 번 더 와서 지우라는 뜻이 된다.
-- `Delta`의 프로빈스 레코드에는 재고가 들어 있어, 허브의 재고가 움직이는 동안에는 그 칸이 틱마다 온다.
+- `Delta`의 프로빈스 레코드에는 재고가 들어 있어, 재고가 움직이는 동안에는 그 칸이 틱마다 온다.
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다
   - `OUT_OF_SIGHT` : 시야에서 벗어남 (그 뒤의 생사는 알 수 없음)

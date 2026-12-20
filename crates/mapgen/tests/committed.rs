@@ -14,8 +14,6 @@ use std::path::Path;
 use clap::Parser;
 use mapgen::cli::Args;
 use mapgen::{DEFAULT_DATA, GENERATED_MARK};
-use sim::economy::Reach;
-use sim::{Engine, FactionId, ProvinceId};
 
 const COMMITTED: [&str; 3] = ["generated", "duel", "europe"];
 
@@ -57,8 +55,7 @@ fn is_current(name: &str) {
     );
 }
 
-/// 지금의 규칙으로 커밋된 맵의 모든 육지에 처음부터 그 통제자의 허브가 닿는다. 홉마다의 효율을
-/// 줄이면 여기서 걸린다.
+/// 커밋된 맵의 모든 육지가 처음부터 제 땅으로 허브와 이어져 있다. 떨어진 칸에는 아무것도 보낼 수 없다.
 #[test]
 fn the_committed_maps_are_supplied_from_the_start() {
     for name in COMMITTED {
@@ -68,15 +65,12 @@ fn the_committed_maps_are_supplied_from_the_start() {
 
 fn is_supplied(name: &str) {
     let world = data::load(&common::data_dir(), name).unwrap();
-    let state = Engine::new(world.clone()).initial_state(1);
-    for faction in (0..world.factions.len()).map(FactionId::from_index) {
-        let reach = Reach::now(&world, &state, faction);
-        for p in (0..world.provinces.len()).map(ProvinceId::from_index) {
-            assert!(
-                world.initial_control[p.index()] != Some(faction) || reach.delivery(&world, p) > 0,
-                "no hub reaches {} at the start",
-                world.province(p).key
-            );
-        }
+    let joined = common::joined_to_a_hub(&world);
+    for (p, province) in world.provinces.iter().enumerate() {
+        assert!(
+            world.initial_control[p].is_none() || joined[p],
+            "{name}: no hub is joined to {} at the start",
+            province.key
+        );
     }
 }

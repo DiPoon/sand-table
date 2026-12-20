@@ -2,7 +2,6 @@
 
 import { checkTask, nationNames, persistent } from "../area";
 import {
-  ClaimantKind,
   CommandStatus,
   type CommandResult,
   MatchPhase,
@@ -29,7 +28,7 @@ import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { Lobby } from "./lobby";
 import { NoticeLog } from "./log";
-import { Nations } from "./nations";
+import { Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
@@ -37,7 +36,7 @@ import { SPEEDS, TopBar } from "./topbar";
 import { sections } from "../roster";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import type { BuildTool, Job, WorksCommand } from "../works";
+import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
@@ -215,8 +214,9 @@ export class Game {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
-      recoverFirst: (first) => this.recoverFirst([...this.selected].map((id) => ({ kind: ClaimantKind.DIVISION, id })), first),
       works: (cmds) => this.sendWorks(cmds),
+      raze: (kind, province, other) => this.askRaze(kind, province, other),
+      rally: (province, on) => this.sendRally(province, on),
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
     });
@@ -231,7 +231,6 @@ export class Game {
       group: () => this.group(),
       cancel: () => this.cancelArmyOrders(),
       run: (start) => this.run(start),
-      recoverFirst: (army, first) => this.recoverFirst([{ kind: ClaimantKind.ARMY, id: army }], first),
       tool: (tool) => this.setTool(tool),
       edit: (orderId) => this.editOrder(orderId),
       brush: (erase) => this.hold({ erase }),
@@ -265,9 +264,9 @@ export class Game {
       tool: (tool) => this.setBuildTool(tool),
       send: (cmds) => this.sendWorks(cmds),
       list: (list) => this.sendList(list),
-      first: (job) => this.putFirst(job),
       cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
+      rally: (province, on) => this.sendRally(province, on),
     });
     this.setMode("political");
     this.log = new NoticeLog(bar, wrap);
@@ -487,7 +486,7 @@ export class Game {
     if (!news.length) return;
     const { text, province } = bundle(news, (p) => provinceName(this.store, p));
     // The economy map for what was built, unless it leads to something else.
-    const economy = news.some((n) => n.kind === "built" || n.kind === "empty") && !news.some((n) => n.kind === "lost" || n.kind === "taken");
+    const economy = news.some((n) => n.kind === "built" || n.kind === "empty" || n.kind === "stopped") && !news.some((n) => n.kind === "lost" || n.kind === "taken");
     this.announce(text, "info", 7000, () => {
       if (economy) this.setMode("economy");
       if (province !== undefined) this.showProvince(province);
@@ -558,6 +557,36 @@ export class Game {
     });
   }
 
+  /** Nothing comes back for what is torn down: that is worth a question. */
+  private askRaze(kind: BuildKind, province: number, other: number) {
+    const { building } = this.store;
+    const at = provinceName(this.store, province);
+    const what = kind === WorkKind.FACTORY ? `${at} ${S.factory}` : kind === WorkKind.HUB ? `${at} ${S.supplyHub}`
+      : `${at} ${S.railTo(provinceName(this.store, other))}`;
+    const below = this.store.static?.surrenderBelow ?? 0;
+    this.confirm.ask({
+      title: S.work.razeAsk(what),
+      // Null once it is lost or gone, or the match is over.
+      text: () => {
+        const raze = this.store.status?.phase === MatchPhase.RUNNING ? building.raze(kind, province, other) : null;
+        if (!raze) return null;
+        return [S.work.razeText(raze.level, raze.ticks), kind === WorkKind.HUB && S.work.razeHub,
+          kind === WorkKind.FACTORY && below > 0 && S.work.razeFactory(percent(below))].filter(Boolean).join(" ");
+      },
+      yes: S.work.razeYes,
+      no: S.work.razeNo,
+      then: () => {
+        const raze = building.raze(kind, province, other);
+        if (raze) this.sendWorks([raze.cmd]);
+      },
+    });
+  }
+
+  /** Tells the staff to pile up products in a province before most others, or no longer. */
+  private sendRally(province: number, on: boolean) {
+    if (!this.session.order({ case: "rallyStock", value: { province, on } })) this.unsent();
+  }
+
   private sendWorks(cmds: WorksCommand[]) {
     for (const cmd of cmds) {
       const seq = this.session.command(cmd);
@@ -579,20 +608,6 @@ export class Game {
     if (!seq) this.unsent();
     else this.store.building.listSent(seq, list);
     this.updateWorks();
-  }
-
-  /** Puts a job before everything else. What the list ordered is the player's own from then on. */
-  private putFirst(job: Job) {
-    const auto = job.works.filter((w) => this.store.building.byList(w)).map((w) => w.id);
-    if (auto.length && !this.session.order({ case: "takeWorks", value: { workIds: auto } })) return this.unsent();
-    this.sendWorks(this.store.building.first(ids(job).map((id) => ({ kind: ClaimantKind.WORK, id }))));
-  }
-
-  /** Supplies divisions or armies before everything else, or in their automatic place again. */
-  private recoverFirst(who: { kind: ClaimantKind; id: number }[], first: boolean) {
-    const { building } = this.store;
-    const placed = (c: { kind: ClaimantKind; id: number }) => building.order().some((o) => o.kind === c.kind && o.id === c.id);
-    this.sendWorks(first ? building.first(who) : who.filter(placed).map((who) => ({ case: "resetPriority", value: { who } })));
   }
 
   /** Brings a province to the middle of the map and opens its panel. */
@@ -667,9 +682,10 @@ export class Game {
       return;
     }
     if (this.buildTool !== "rail") {
-      const { cmds } = building.extend(this.buildKind(), site);
+      const { cmds, left } = building.extend(this.buildKind(), site);
       if (cmds.length) this.sendWorks(cmds);
-      else this.warn(this.siteFault(site[0]));
+      if (left) this.warn(S.work.noRoom(left));
+      else if (!cmds.length) this.warn(this.siteFault(site[0]));
       return;
     }
     // A click sets one end and then the other; a drag draws the route itself.
@@ -683,7 +699,9 @@ export class Game {
     if (route && route.length < 2) return this.showPreview(); // the start once more
     const laid = route && building.railway(route);
     if (!laid) return this.warn(!route ? S.work.noRoute : S.work.noHigher);
-    this.railFrom = shift ? route.at(-1)! : -1;
+    if (laid.left) this.warn(S.work.noRoom(laid.left));
+    if (!laid.cmds.length) return;
+    this.railFrom = shift && !laid.left ? route.at(-1)! : -1;
     this.sendWorks(laid.cmds);
   }
 
@@ -716,18 +734,19 @@ export class Game {
       return { text: hub ? S.work.raiseAt(name(last)) : last >= 0 ? this.raiseFault(last) : S.work.toolHint.raise, invalid: last >= 0 && !hub };
     }
     // A long stroke can cost more than the player meant to give.
+    const beyond = (left: number) => (left ? ` · ${S.work.noRoom(left)}` : "");
     const costly = (cost: number) => site.length > 1 && cost > this.store.stockpile().stock / 2;
     if (!site.length || site[0] < 0) {
       return { text: this.railFrom >= 0 ? S.work.railFrom(name(this.railFrom)) : S.work.toolHint[tool], invalid: false };
     }
     if (tool !== "rail") {
       const more = building.extend(this.buildKind(), site);
-      const { cmds, cost, sites } = more;
+      const { cmds, cost, sites, left } = more;
       const what = tool === "factory" ? S.factory : S.supplyHub;
       this.hl.site = { cells: site, route: [], invalid: !cmds.length };
-      if (!cmds.length) return { text: this.siteFault(site[0]), invalid: true };
+      if (!cmds.length) return { text: left ? S.work.noRoom(left) : this.siteFault(site[0]), invalid: true };
       const worth = tool === "factory" ? ` · ${this.worth(more)}` : "";
-      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth, invalid: false, costly: costly(cost) };
+      if (sites > 1) return { text: S.work.buildMany(what, sites, whole(cost)) + worth + beyond(left), invalid: false, costly: left > 0 || costly(cost) };
       const [p] = cmds[0].case === "build" ? cmds[0].value.provinces : site;
       return { text: S.work.build(what, name(p), building.goal(this.buildKind(), p) + 1, whole(cost)) + worth, invalid: false };
     }
@@ -740,14 +759,14 @@ export class Game {
     const route = building.route(drawn ? site : [this.railFrom, ...site]);
     const laid = route && building.railway(route);
     this.hl.site = { cells: route ? [] : site, route: route ?? [], invalid: !laid };
-    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)), invalid: false, costly: costly(laid.cost) };
+    if (laid && !laid.cmds.length) return { text: S.work.noRoom(laid.left), invalid: true };
+    if (laid) return { text: S.work.railway(laid.edges, laid.level, whole(laid.cost)) + beyond(laid.left), invalid: false, costly: laid.left > 0 || costly(laid.cost) };
     if (route && route.length < 2) return { text: S.work.railFrom(name(route[0])), invalid: false };
     return { text: route ? S.work.noHigher : S.work.noRoute, invalid: true };
   }
 
   /** What these factories add to the score, if there is the time to build them. */
   private worth({ cost, gain, ticks }: { cost: number; gain: number; ticks: number }): string {
-    if (gain <= 0) return S.work.unreached;
     const rounded = gain.toLocaleString("ko-KR", { maximumFractionDigits: 1 });
     const counts = !this.store.timeLimit ? "" : `, ${this.store.building.inTime(ticks, cost) ? S.work.counts : S.work.late}`;
     return S.work.yields(rounded) + counts;
@@ -1499,7 +1518,7 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown });
+    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown, paused: !!this.store.status?.paused });
     if (!name) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;

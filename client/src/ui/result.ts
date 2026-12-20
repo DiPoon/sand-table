@@ -1,10 +1,10 @@
-// What a match came to: who won and why, what each side gathered and lost, and
+// What a match came to: who won and why, what each side made and lost, and
 // the host's button for the next one. Also tells a player who is out while
 // the others play on. When the host opens the next match the card of the others
 // stays until each of them closes it.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import { ending, fallStory, fallText, gatherings, verdict as verdictOf } from "../outcome";
+import { amounts, ending, endText, fallStory, fallText, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { StaticInfo, Status, Store } from "../store";
 import { S } from "../strings";
@@ -103,19 +103,16 @@ export class ResultCard {
     this.root.dataset.verdict = verdict;
     this.body.replaceChildren();
     const fell = new Map(status.defeats.map((d) => [d.factionId, d]));
-    const how = ending(status);
-    const why = !result ? S.end.playOn
-      : how === "nobody" ? S.end.nobody
-      : how === "last" ? S.end.last(name(result.winner))
-      : result.winner ? S.end.time : S.end.timeDraw;
+    const why = endText(status, name);
     if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
     const table = el("table", "", this.body);
     const head = el("tr", "", el("thead", "", table));
-    for (const text of [S.end.faction, S.end.gathered, S.end.losses]) el("th", "", head, text);
+    for (const text of [S.end.faction, S.end.output, S.end.losses]) el("th", "", head, text);
+    (head.children[1] as HTMLElement).title = S.end.outputHint;
     const rows = el("tbody", "", table);
-    const gathered = gatherings(result.factions.map((f) => f.gathered));
+    const output = amounts(result.factions.map((f) => f.output));
     for (const [i, f] of result.factions.entries()) {
       const tr = el("tr", f.factionId === result.winner ? "winner" : "", rows);
       const who = el("td", "", tr);
@@ -128,7 +125,8 @@ export class ResultCard {
         // The one that ended the match had no notice of its own: it is told here.
         el("p", "fall", who, fallStory(fall, store.factionId, name));
       }
-      el("td", "number", tr, S.perTick("", gathered[i]));
+      // Who fell before the end was not compared: a number there could be larger than the winner's.
+      el("td", "number", tr, fall && ending(status) !== "nobody" ? "—" : S.perTick("", output[i]));
       el("td", "number", tr, String(f.lost));
     }
   }

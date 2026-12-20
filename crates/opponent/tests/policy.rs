@@ -8,7 +8,7 @@ use std::path::Path;
 
 use opponent::{Goal, Offensive, Opponent, Policy, tuning};
 use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, Command, Engine, FactionId, ProvinceId, State, World};
+use sim::{ArmyId, Command, Engine, FactionId, Order, ProvinceId, State, World};
 use staff::{Army, Mission};
 use view::View;
 
@@ -298,6 +298,68 @@ fn products_become_factories_and_divisions_at_the_border() {
         assert!(d.army.is_some(), "{d:?}");
         let at_border = self_border(&game, 1).contains(&d.location);
         assert!(at_border || !d.path.is_empty(), "{d:?}");
+    }
+}
+
+/// 앞에 앉았던 상대의 참모가 멈춰 둔 일은, 새로 앉은 상대가 첫 뷰에서 잇는다. 참모의 기억은 저장하지 않으므로
+/// 잇지 않으면 누가 멈췄는지 몰라 영영 멈춰 있다.
+#[test]
+fn a_new_seat_resumes_what_the_last_one_had_paused() {
+    let mut world = strips([6, 6, 6]);
+    world
+        .rules
+        .economy
+        .factory_build
+        .cost
+        .fill(300 * sim::PRODUCT);
+    let mut game = Match::new(world, &[DEFEND, DEFEND, DEFEND]);
+    let paused = |game: &Match| -> Vec<_> {
+        let works = game.state.factions[1].works.iter();
+        works.filter(|w| w.paused).map(|w| w.id).collect()
+    };
+    let mut ticks = 0;
+    while paused(&game).is_empty() {
+        assert!(ticks < 1000, "멈추는 일이 없다");
+        game.tick();
+        ticks += 1;
+    }
+    let before = paused(&game);
+    game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Defend));
+    game.tick();
+    let still = paused(&game);
+    assert!(
+        before.iter().all(|id| !still.contains(id)),
+        "{before:?} {still:?}"
+    );
+}
+
+/// 거부된 보내기는 참모가 알고 다음에 따질 때 다시 건다. 모르면 하루 동안 걸린 줄 알고 기다린다.
+#[test]
+fn a_refused_send_is_given_again() {
+    let world = strips([6, 6, 6]);
+    for told in [true, false] {
+        let mut game = Match::new(world.clone(), &[DEFEND, DEFEND, DEFEND]);
+        let mut given = Vec::new();
+        for province in &mut game.state.provinces {
+            province.stock += 400 * sim::PRODUCT; // 거둘 만큼 쌓여 있다
+        }
+        // 서버는 아무것도 받지 않는다. 뷰의 시각만 흐른다.
+        for tick in 0..12 {
+            let mut view = game.view(1);
+            view.tick = tick;
+            let seat = game.opponents[1].as_mut().unwrap();
+            for order in seat.turn(&view) {
+                if matches!(order, Order::Send { .. }) {
+                    given.push((tick, order.clone()));
+                    if told {
+                        seat.refused(order);
+                    }
+                }
+            }
+        }
+        let (first, send) = given.first().expect("보낼 것이 있다").clone();
+        let again = given.iter().any(|(t, o)| *t > first && *o == send);
+        assert_eq!(again, told, "{given:?}");
     }
 }
 

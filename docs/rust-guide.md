@@ -35,10 +35,10 @@
 3. `src/world.rs`, `src/state.rs`: 정적 데이터와 동적 상태. 구조체와 `derive`.
 4. `src/command.rs`: 명령과 거부 사유. 데이터가 딸린 `enum`.
 5. `src/engine.rs`: `Engine::step`이 틱의 단계를 차례로 부른다. 여기서 아래로 내려간다.
-6. 틱의 단계: `src/movement.rs` → `src/occupation.rs`(점령) → `src/economy.rs`(생산품의 흐름. 분배 계산은 `src/allocation.rs`, 짓고 만드는 일과 차례는 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs`. 함께 쓰는 것은 `src/corps.rs`(군단의 편성과 군단장의 보정), `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/rng.rs`. 길 찾기와 작전은 여기에 없고 `staff` 크레이트에 있다([operations.md](operations.md)).
+6. 틱의 단계: `src/movement.rs` → `src/occupation.rs`(점령) → `src/economy.rs`(만들고 쓰고 보낸다. 보내기는 `src/sends.rs`, 짓고 만드는 일은 `src/works.rs`) → `src/combat.rs` → 다시 `src/occupation.rs` → `src/recovery.rs`. 함께 쓰는 것은 `src/corps.rs`(군단의 편성과 군단장의 보정), `src/occupancy.rs`, `src/precedence.rs`(마주 선 사단의 우선권), `src/retreat.rs`, `src/rng.rs`. 길 찾기와 작전은 여기에 없고 `staff` 크레이트에 있다([operations.md](operations.md)).
 7. `src/codec.rs`: 정규 인코딩, 상태 해시, 데이터 해시.
 8. `src/testkit.rs`와 `src/testkit/reference.rs`: 테스트용 격자 세계, 명령 스크립트, 기준 자료를 쓰고 대조하는 도구.
-9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/march.rs`는 칸 목록으로 받는 이동을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 생산품의 흐름을, `tests/works.rs`는 건설과 창설과 차례를, `tests/corps.rs`는 사단의 소속과 군단장을 같은 방식으로 확인한다. `tests/allocation.rs`는 분배 계산을 분수로 푼 정확한 답과 견준다. 작전의 검사는 `crates/staff/tests`에 있다.
+9. `tests/rules.rs`: 규칙을 하나씩 확인하는 테스트. 규칙이 실제로 어떻게 움직이는지 보기 좋다. `tests/march.rs`는 칸 목록으로 받는 이동을, `tests/engage.rs`는 교전 위치와 우선권을, `tests/attack_start.rs`는 나아갈 최소 조직력을, `tests/economy.rs`는 만들고 쓰는 것을, `tests/sends.rs`는 보내기를, `tests/works.rs`는 건설과 창설과 철거를, `tests/corps.rs`는 사단의 소속과 군단장을 같은 방식으로 확인한다. 작전의 검사는 `crates/staff/tests`에 있다.
 
 ### `data` 안의 순서
 

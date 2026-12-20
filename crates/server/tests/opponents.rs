@@ -393,7 +393,7 @@ fn a_rematch_seats_opponents_anew() {
     assert_eq!(room.vacant_seats(), []);
 }
 
-/// 다시 하기의 대기실에서 제한 시간을 바꾸면 새 판의 상대도 그 판을 본다. 집결의 합계는 제한 시간이 있는 판에서만
+/// 다시 하기의 대기실에서 제한 시간을 바꾸면 새 판의 상대도 그 판을 본다. 생산량의 합계는 제한 시간이 있는 판에서만
 /// 보인다.
 #[test]
 fn opponents_of_a_rematch_see_the_time_limit_picked_for_it() {

@@ -12,6 +12,8 @@
 
 use core::num::{NonZeroU8, NonZeroU16};
 
+use crate::command::RejectReason;
+
 /// `usize` 칸 번호를 `u32` 번호로 바꾼다. 로더가 개수를 제한하므로 넘치지 않는다.
 fn u32_from_index(index: usize) -> u32 {
     u32::try_from(index).expect("칸 번호는 u32에 들어간다: 로더가 개수를 제한한다")
@@ -52,6 +54,10 @@ pub struct DivisionId(pub u32);
 /// 자기 번호에서 상대가 벌인 일의 수가 드러나지 않는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WorkId(pub u32);
+
+/// 보내기의 번호. 일의 번호처럼 진영마다 1부터 차례로 붙이고 다시 쓰지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SendId(pub u32);
 
 /// 진영 번호. 1부터 붙인다.
 ///
@@ -162,15 +168,53 @@ impl CommanderId {
     }
 }
 
+/// 명령에 적힌 번호들. 오름차순으로 물으면 모두 합쳐 한 번만 훑는다.
+///
+/// 명령 하나가 번호를 수백 개 적을 수 있고 한 틱에 명령이 수백 개다. 있는 것마다 적힌 것을 처음부터 찾으면 그
+/// 곱만큼 걸리므로, 명령의 번호는 오름차순이고 겹치지 않아야 한다.
+#[derive(Debug, Clone)]
+pub(crate) struct Among<'a, T>(&'a [T]);
+
+impl<'a, T: Ord> Among<'a, T> {
+    /// 오름차순이 아니거나 겹치면 거부한다.
+    pub(crate) fn new(ids: &'a [T]) -> Result<Self, RejectReason> {
+        ids.is_sorted_by(|a, b| a < b)
+            .then_some(Self(ids))
+            .ok_or(RejectReason::Malformed)
+    }
+
+    /// 이 번호가 적혀 있는가. 앞에 물은 것보다 큰 번호만 묻는다.
+    pub(crate) fn has(&mut self, id: &T) -> bool {
+        while let [first, rest @ ..] = self.0
+            && first < id
+        {
+            self.0 = rest;
+        }
+        self.0.first() == Some(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
     use core::mem::size_of;
 
     #[test]
     fn none_takes_no_extra_byte() {
         assert_eq!(size_of::<Option<FactionId>>(), 1);
         assert_eq!(size_of::<Option<CommanderId>>(), 2);
+    }
+
+    #[test]
+    fn named_ids_are_found_in_one_pass_and_only_in_order() {
+        let mut named = Among::new(&[2, 3, 7, 9]).unwrap();
+        let found: Vec<_> = (0..12).filter(|id| named.has(id)).collect();
+        assert_eq!(found, [2, 3, 7, 9]);
+        for wrong in [&[3, 2][..], &[2, 2], &[1, 5, 5, 9]] {
+            assert_eq!(Among::new(wrong).err(), Some(RejectReason::Malformed));
+        }
+        assert!(!Among::new(&[]).unwrap().has(&1));
     }
 
     #[test]

@@ -1,12 +1,10 @@
 //! 승패(docs/rules.md §10). 이슈 #37 §27.8의 검사 가운데 승패 판정을 작은 지도에서 하나씩 본다.
 #![allow(clippy::unwrap_used)]
 
-use sim::economy::Reach;
 use sim::testkit::{add_army, add_division, add_rail, edge, empty_world, faction, province};
 use sim::{
-    Build, Claimant, Command, Defeat, DefeatCause, DivisionId, Engine, Entry, FactionId,
-    Membership, Order, Outcome, PRODUCT, ProvinceId, RejectReason, State, StepResult, UnitTypeId,
-    World,
+    Build, Command, Defeat, DefeatCause, DivisionId, Engine, Entry, FactionId, Membership, Order,
+    Outcome, PRODUCT, Planned, ProvinceId, RejectReason, State, StepResult, UnitTypeId, World,
 };
 
 fn side(index: usize) -> FactionId {
@@ -79,10 +77,10 @@ impl Game {
         outcome.winner.map(FactionId::index)
     }
 
-    /// 끝난 판의, 진영마다의 집결량(생산품 1 단위).
+    /// 끝난 판의, 진영마다의 생산량(생산품 1 단위).
     fn scores(&self) -> Vec<i64> {
         let outcome = self.outcome().expect("끝난 판이다");
-        outcome.gathered.iter().map(|g| g / PRODUCT).collect()
+        outcome.output.iter().map(|g| g / PRODUCT).collect()
     }
 
     /// 칸마다의 주인(칸 번호). 모두 주인이 있을 때만 쓴다.
@@ -122,10 +120,10 @@ fn go(faction: usize, division: u32, to: usize) -> Command {
     }
 }
 
-/// 시간이 다 된 틱에 끝나고, 실제 집결량이 큰 쪽이 이긴다. 그 전에는 끝나지 않고, 끝난 뒤에는
+/// 시간이 다 된 틱에 끝나고, 돌고 있는 생산량이 큰 쪽이 이긴다. 그 전에는 끝나지 않고, 끝난 뒤에는
 /// 아무것도 바뀌지 않는다.
 #[test]
-fn the_larger_gathering_wins_when_time_runs_out() {
+fn the_larger_output_wins_when_time_runs_out() {
     let mut world = line("0011");
     site(&mut world, 0, 1, 2);
     site(&mut world, 3, 1, 3);
@@ -147,7 +145,7 @@ fn the_larger_gathering_wins_when_time_runs_out() {
 }
 
 #[test]
-fn equal_gatherings_are_a_draw() {
+fn equal_outputs_are_a_draw() {
     let mut world = line("0011");
     site(&mut world, 0, 1, 2);
     site(&mut world, 3, 1, 2);
@@ -169,31 +167,31 @@ fn without_a_limit_time_does_not_end_the_match() {
     assert_eq!(game.outcome(), None);
 }
 
-/// 견주는 것은 모인 양이다. 시설의 레벨이 높아도 허브에서 멀면 덜 세고, 쌓아 둔 양과 쓴 양과
-/// 사단의 수와 땅의 넓이는 보지 않는다.
+/// 견주는 것은 돌고 있는 시설의 생산량이다. 쌓아 둔 양과 쓴 양과 사단의 수와 땅의 넓이는 보지 않고,
+/// 칸이 가득 차 멈춘 시설은 레벨이 높아도 세지 않는다.
 #[test]
-fn only_what_arrives_at_hubs_counts() {
-    // 진영 0: 허브에서 네 칸(500‰) 떨어진 레벨 5 = 5. 땅, 재고, 사단이 모두 더 많다.
-    // 진영 1: 허브 위의 레벨 3 = 6.
+fn only_factories_that_run_count() {
+    // 진영 0: 가득 찬 칸의 레벨 9와, 도는 레벨 2. 땅, 재고, 사단이 모두 더 많다. 진영 1: 레벨 3.
     let mut world = line("0000000011");
     site(&mut world, 0, 5, 0);
-    site(&mut world, 4, 0, 5);
+    site(&mut world, 4, 0, 9);
+    site(&mut world, 5, 0, 2);
     site(&mut world, 9, 1, 3);
-    world.initial_stock = 0;
     world.time_limit = Some(1);
     for _ in 0..4 {
         add_division(&mut world, 0, 0, None);
     }
     let mut game = Game::new(world);
     game.state.provinces[0].stock = 9_000 * PRODUCT;
+    game.state.provinces[4].stock = 500 * PRODUCT;
     game.state.divisions[0].strength -= 100; // 채우느라 쓰는 양도 세지 않는다
     game.step();
     assert!(game.state.factions[0].repaired > 0);
-    assert_eq!(game.scores(), [5, 6]);
+    assert_eq!(game.scores(), [4, 6]);
     assert_eq!(game.winner(), Some(1));
 }
 
-/// 떨어진 땅이라도 시설과 허브가 있으면 센다.
+/// 떨어진 땅이라도 시설이 돌면 센다.
 #[test]
 fn an_isolated_region_counts() {
     let mut world = line("00100111");
@@ -207,7 +205,7 @@ fn an_isolated_region_counts() {
     assert_eq!(game.winner(), Some(0));
 }
 
-/// 마지막 틱에 벌어진 교전으로 멈춘 시설은 세지 않는다. 경제 단계에서는 이미 모인 뒤라도 그렇고,
+/// 마지막 틱에 벌어진 교전으로 멈춘 시설은 세지 않는다. 경제 단계에서는 이미 만든 뒤라도 그렇고,
 /// 반대로 마지막 틱에 끝난 교전은 더 막지 않는다.
 #[test]
 fn the_last_tick_counts_its_battles() {
@@ -240,7 +238,7 @@ fn the_last_tick_counts_its_battles() {
     game.step();
     assert!(game.state.division(DivisionId(1)).unwrap().retreating);
     assert_eq!(
-        game.state.factions[1].gathered, 0,
+        game.state.factions[1].made, 0,
         "경제 단계에서는 멈춰 있었다"
     );
     assert_eq!(game.scores(), [4, 6]);
@@ -270,7 +268,7 @@ fn the_last_tick_counts_what_was_finished() {
     let mut world = line("01");
     site(&mut world, 0, 5, 1);
     site(&mut world, 1, 1, 1);
-    world.initial_stock = 1000;
+    world.initial_stock = 900;
     // 레벨 하나에 1,200이고 틱당 20이라 예순 틱이 걸린다.
     world.time_limit = Some(60);
     let mut game = Game::new(world);
@@ -288,13 +286,13 @@ fn the_last_tick_counts_what_was_finished() {
         game.step();
     }
     assert_eq!(game.state.provinces[0].factory, 2);
-    assert_eq!(game.state.factions[0].gathered, 2 * PRODUCT);
+    assert_eq!(game.state.factions[0].made, 2 * PRODUCT);
     let before = game.state.clone();
     assert_eq!(game.scores(), [4, 2]);
     assert_eq!(game.state, before);
 }
 
-/// 사단만 없거나 생산 시설만 없는 것으로는 지지 않는다. 집결량이 0이어도 그렇다.
+/// 사단만 없거나 생산 시설만 없는 것으로는 지지 않는다. 생산량이 0이어도 그렇다.
 #[test]
 fn half_a_ruin_is_not_defeat() {
     // 진영 0은 생산 시설만, 진영 1은 사단만 남는다. 두 쪽 모두 이 틱에 땅과 사단을 잃어 판정을 받는다.
@@ -641,7 +639,7 @@ fn nations_that_fall_together_leave_nothing_to_each_other() {
     }
 }
 
-/// 항복하면 그 틱에 끝난다. 집결량이 많아도 진다.
+/// 항복하면 그 틱에 끝난다. 생산량이 많아도 진다.
 #[test]
 fn surrender_ends_the_match_at_once() {
     let mut world = line("0011");
@@ -701,7 +699,9 @@ fn surrender_ends_the_match_at_once() {
         let got = game.engine.validate_pending(&game.state, &command, nothing);
         assert_eq!(got, Err(RejectReason::MatchOver));
     }
-    let got = game.engine.plan_works(&game.state, &raise(0, 0), &mut None);
+    let got = game
+        .engine
+        .plan(&game.state, &raise(0, 0), &mut Planned::default());
     assert_eq!(got, Err(RejectReason::MatchOver));
 }
 
@@ -747,19 +747,13 @@ fn the_others_play_on() {
         faction: side(1),
         order,
     };
-    game.give(&[
-        raise(1, 3),
-        order(Order::Prioritize {
-            who: Claimant::Factories,
-            before: None,
-        }),
-        order(Order::Prioritize {
-            who: Claimant::Hubs,
-            before: None,
-        }),
-    ]);
-    let before = &game.state.factions[1];
-    assert!(before.works.len() == 1 && !before.order.is_empty());
+    let send = Order::Send {
+        path: vec![p(3), p(2)],
+        amount: 5 * PRODUCT,
+    };
+    game.give(&[raise(1, 3), order(send)]);
+    assert_eq!(game.state.factions[1].works.len(), 1);
+    assert_eq!(game.state.sends[1].list.len(), 1);
     let stock = game.state.provinces[3].stock;
 
     let result = game.give(&[surrender(1), go(0, 1, 2)]);
@@ -767,8 +761,11 @@ fn the_others_play_on() {
     assert_eq!(gone, [2, 3]);
     assert_eq!(game.outcome(), None);
     let fallen = &game.state.factions[1];
-    assert!(fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0);
-    assert!(fallen.order.is_empty());
+    assert!(
+        fallen.works.is_empty() && fallen.potential == 0 && fallen.lost == 0,
+        "{fallen:?}"
+    );
+    assert!(game.state.sends[1].list.is_empty());
     assert_eq!(
         game.state.provinces[3].stock, stock,
         "진 진영의 시설은 멈춘다"
@@ -810,7 +807,7 @@ fn the_largest_of_three_wins() {
 }
 
 /// 세 진영이 허브에서 싸우다 지키던 쪽이 물러나고 둘이 남으면, 새 주인의 허브는 그 틱부터 교전 중이다:
-/// 물류의 범위도, 창설 명령의 접수도, 점수도 그렇게 본다.
+/// 창설 명령의 접수도, 점수도 그렇게 본다.
 #[test]
 fn a_hub_taken_with_another_enemy_inside_stands_still() {
     let mut world = line("102");
@@ -827,11 +824,9 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
     game.step();
     let owner = game.state.controller(p(1)).unwrap();
     assert_ne!(owner, side(0), "지키던 쪽이 졌다");
-    let reach = Reach::now(game.engine.world(), &game.state, owner);
-    assert!(!reach.hubs().contains(&p(1)));
     let mut scores = [0, 2, 2];
     assert_eq!(
-        game.state.gatherings(game.engine.world()),
+        game.state.output(game.engine.world()),
         scores.map(|score| score * PRODUCT)
     );
     let raise = Command {
@@ -843,7 +838,10 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
             count: 1,
         },
     };
-    let accept = |game: &Game| game.engine.plan_works(&game.state, &raise, &mut None);
+    let accept = |game: &Game| {
+        game.engine
+            .plan(&game.state, &raise, &mut Planned::default())
+    };
     assert_eq!(accept(&game), Err(RejectReason::NoHub));
     // 적용할 때도 같은 교전을 본다(버전 10에서 두 검증을 합쳤다).
     let mut after = game.state.clone();
@@ -861,10 +859,8 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
     // 다른 진영이 나가면 바로 돈다.
     game.state.divisions.retain(|d| d.faction == owner);
     scores[owner.index()] += 2;
-    let reach = Reach::now(game.engine.world(), &game.state, owner);
-    assert!(reach.hubs().contains(&p(1)));
     assert_eq!(
-        game.state.gatherings(game.engine.world()),
+        game.state.output(game.engine.world()),
         scores.map(|score| score * PRODUCT)
     );
     assert_eq!(accept(&game), Ok(()));

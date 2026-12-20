@@ -99,18 +99,18 @@ fn status_message(status: &Status) -> pb::MatchStatus {
 
 fn result_message(result: &MatchResult) -> pb::MatchResult {
     let MatchResult {
-        outcome: sim::Outcome { winner, gathered },
+        outcome: sim::Outcome { winner, output },
         lost,
     } = result;
     pb::MatchResult {
         winner: faction_number(*winner),
-        factions: gathered
+        factions: output
             .iter()
             .zip(lost)
             .enumerate()
-            .map(|(index, (&gathered, &lost))| pb::FactionResult {
+            .map(|(index, (&output, &lost))| pb::FactionResult {
                 faction_id: u32::from(FactionId::from_index(index).get()),
-                gathered,
+                output,
                 lost,
             })
             .collect(),
@@ -152,6 +152,8 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::UnknownWork => pb::RejectReason::UnknownWork,
         RejectReason::WorksFull => pb::RejectReason::WorksFull,
         RejectReason::MatchOver => pb::RejectReason::MatchOver,
+        RejectReason::SendsFull => pb::RejectReason::SendsFull,
+        RejectReason::UnknownSend => pb::RejectReason::UnknownSend,
     }
 }
 

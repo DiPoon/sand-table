@@ -20,7 +20,8 @@ function listen(page: Page): Command[] {
   return sent;
 }
 
-const kinds = (sent: Command[]) => [...new Set(sent.map((c) => c.cmd.case))].sort();
+/** What kinds of commands were sent, but for the sends of products: the staff supplies in any match. */
+const kinds = (sent: Command[]) => [...new Set(sent.map((c) => c.cmd.case))].filter((k) => k !== "send" && k !== "cancelSends").sort();
 
 async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);

@@ -8,11 +8,12 @@ use crate::combat::{self, CombatScratch};
 use crate::command::{Command, Death, MAX_PATH, Order, RejectReason, Rejection, StepResult};
 use crate::corps::{self, Leadership};
 use crate::economy;
-use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId};
+use crate::id::{ArmyId, DivisionId, FactionId, ProvinceId, SendId};
 use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::occupation;
 use crate::recovery;
+use crate::sends::{self, Roads};
 use crate::state::{Army, Division, FactionState, ProvinceState, Rail, State};
 use crate::verdict::{self, DefeatCause};
 use crate::works;
@@ -28,6 +29,27 @@ pub struct Engine {
     occupancy: Occupancy,
     combat: CombatScratch,
     leadership: Leadership,
+    roads: Roads,
+}
+
+/// 한 진영이 이 틱에 먼저 접수한 짓기와 보내기와 편성을 적용한 것. 접수하는 쪽이 틱마다 비워 두고
+/// [`Engine::plan`]에 넘긴다.
+#[derive(Debug, Clone, Default)]
+pub struct Planned {
+    /// 짓고 만드는 명령까지 적용한 장부. 없으면 지금 것이다.
+    books: Option<FactionState>,
+    /// 짓고 만들고 철거하는 명령들에 적힌 곳의 합. 거부된 것도 센다([`works::MAX_SITES_A_TICK`]).
+    sites: usize,
+    /// 소속을 바꾸는 명령들에 적힌 사단의 합. 거부된 것도 센다([`corps::MAX_NAMED_A_TICK`]).
+    named: usize,
+    /// 편성 명령까지 적용한 군단들. 없으면 지금 것이다.
+    armies: Option<Vec<Army>>,
+    /// 새 보내기의 길에 적힌 칸의 합. 거부된 것도 센다([`sends::MAX_STEPS_A_TICK`]).
+    steps: usize,
+    /// 새로 건 보내기의 수.
+    sends: usize,
+    /// 거두고 남은 보내기의 번호. 거둔 것이 없으면 지금 것이다.
+    live: Option<Vec<SendId>>,
 }
 
 /// 검증을 통과한 명령에서 적용할 것.
@@ -41,8 +63,13 @@ enum Accepted {
     },
     /// 짓고 만드는 명령을 적용한 뒤의 진영.
     Works(FactionState),
-    /// 편성 명령을 적용한 뒤의 군단들. 사단의 소속은 [`corps::apply`]가 바꾼다.
-    Organization(Vec<Army>),
+    /// 편성 명령. [`corps::apply`]가 그 자리에서 적용한다.
+    Organization,
+    /// 새 보내기.
+    Send,
+    /// 보내기를 거둔다.
+    /// 거두고 남은 번호.
+    CancelSends(Vec<SendId>),
     /// 항복.
     Surrender,
 }
@@ -56,6 +83,7 @@ impl Engine {
             occupancy: Occupancy::new(provinces, factions),
             combat: CombatScratch::new(provinces),
             leadership: Leadership::default(),
+            roads: Roads::new(&world),
             world,
         }
     }
@@ -85,7 +113,6 @@ impl Engine {
                     factory_work: 0,
                     hub_work: 0,
                     stock: storage * world.initial_stock / 1000,
-                    load: 0,
                 }
             })
             .collect();
@@ -103,7 +130,6 @@ impl Engine {
                         b: edge.to,
                         level: edge.rail?,
                         work: 0,
-                        flow: 0,
                     })
                 })
             })
@@ -122,8 +148,6 @@ impl Engine {
                     location: init.location,
                     strength: unit.max_strength,
                     org: unit.max_org,
-                    supply: 0,
-                    shortage: None,
                     received: 0,
                     retreating: false,
                     role: None,
@@ -151,7 +175,7 @@ impl Engine {
             ..FactionState::default()
         };
         let factions = vec![faction; world.factions.len()];
-        let mut state = State {
+        State {
             tick: 0,
             seed,
             provinces,
@@ -159,10 +183,8 @@ impl Engine {
             divisions,
             armies,
             factions,
-        };
-
-        economy::mark_supply(world, &mut state);
-        state
+            sends: sends::none(world.factions.len()),
+        }
     }
 
     /// 명령을 지금 상태에 대고 검증한다. 상태는 바꾸지 않는다(protocol.md §4).
@@ -178,44 +200,79 @@ impl Engine {
         pending: impl Iterator<Item = &'a Command>,
     ) -> Result<(), RejectReason> {
         still_playing(state, command.faction)?;
-        if command.order.plans_works() {
-            let mut planned = None;
-            let pending = pending.filter(|c| c.faction == command.faction && c.order.plans_works());
-            for earlier in pending {
-                self.plan_works(state, earlier, &mut planned)?;
-            }
-            return self.plan_works(state, command, &mut planned);
-        }
-        if !command.order.organizes() {
+        if command.order.division().is_some() || matches!(command.order, Order::Surrender) {
             return self.validate(state, command);
         }
-        corps::check(
-            &self.world,
-            state,
-            command.faction,
-            &command.order,
-            pending
-                .filter(|c| c.faction == command.faction)
-                .map(|c| &c.order),
-        )
-        .map(|_| ())
+        let mut planned = Planned::default();
+        for earlier in pending.filter(|c| c.faction == command.faction) {
+            let alone = earlier.order.division().is_some() || earlier.order == Order::Surrender;
+            if !alone {
+                self.plan(state, earlier, &mut planned)?;
+            }
+        }
+        self.plan(state, command, &mut planned)
     }
 
-    /// 짓고 만드는 명령과 받는 차례의 명령([`Order::plans_works`])을, 같은 진영이 이 틱에 먼저
-    /// 접수한 것까지 적용한 장부에 대고 검사한다. 그래서 멈춰 둔 채로 차례를 거듭 바꿀 수 있다.
+    /// 짓고 만드는 명령([`Order::plans_works`])과 보내기의 명령([`Order::ships`])과 편성 명령
+    /// ([`Order::organizes`])을, 같은 진영이 이 틱에 먼저 접수한 것까지 적용한 것에 대고 검사한다. 나머지는 지금
+    /// 상태만 본다([`Engine::validate`]).
     ///
-    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘기는 그 장부다. 통과하면 이 명령까지 적용해
-    /// 둔다. 그래서 접수할 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
-    pub fn plan_works(
+    /// `planned`는 부르는 쪽이 틱마다 비워 두고 넘긴다. 통과하면 이 명령까지 적용해 둔다. 그래서 접수할
+    /// 때마다 앞의 것을 처음부터 다시 적용하지 않는다.
+    pub fn plan(
         &self,
         state: &State,
         command: &Command,
-        planned: &mut Option<FactionState>,
+        planned: &mut Planned,
     ) -> Result<(), RejectReason> {
         let faction = command.faction;
         still_playing(state, faction)?;
-        let books = planned.as_ref().unwrap_or(&state.factions[faction.index()]);
-        *planned = Some(works::check(
+        if command.order.ships() {
+            let list = &state.sends[faction.index()].list;
+            match &command.order {
+                Order::CancelSends { sends } => {
+                    let all = || list.iter().map(|s| s.id).collect();
+                    let live = planned.live.get_or_insert_with(all);
+                    sends::cancel(&self.world, live, sends)?;
+                }
+                order => {
+                    let Order::Send { path, .. } = order else {
+                        return Err(RejectReason::Malformed);
+                    };
+                    planned.steps += path.len();
+                    if planned.steps > sends::MAX_STEPS_A_TICK {
+                        return Err(RejectReason::QueueFull);
+                    }
+                    let live = planned.live.as_ref().map_or(list.len(), Vec::len);
+                    self.check_send(order, live + planned.sends)?;
+                    planned.sends += 1;
+                }
+            }
+            return Ok(());
+        }
+        if command.order.organizes() {
+            if let Order::Assign { divisions, .. } = &command.order {
+                planned.named += divisions.len();
+                if planned.named > corps::MAX_NAMED_A_TICK {
+                    return Err(RejectReason::QueueFull);
+                }
+            }
+            let armies = planned.armies.as_ref().unwrap_or(&state.armies);
+            corps::check(&self.world, state, armies, faction, &command.order)?;
+            let armies = planned.armies.get_or_insert_with(|| state.armies.clone());
+            corps::enact(&self.world, armies, faction, &command.order);
+            return Ok(());
+        }
+        if !command.order.plans_works() {
+            return self.validate(state, command);
+        }
+        planned.sites += works::sites(&command.order);
+        if planned.sites > works::MAX_SITES_A_TICK {
+            return Err(RejectReason::QueueFull);
+        }
+        let books = planned.books.as_ref();
+        let books = books.unwrap_or(&state.factions[faction.index()]);
+        planned.books = Some(works::check(
             &self.world,
             state,
             faction,
@@ -223,6 +280,18 @@ impl Engine {
             &command.order,
         )?);
         Ok(())
+    }
+
+    /// 새 보내기의 명령이 맞는가. `live`는 이미 걸려 있는 수다.
+    fn check_send(&self, order: &Order, live: usize) -> Result<(), RejectReason> {
+        let Order::Send { path, amount } = order else {
+            return Err(RejectReason::Malformed);
+        };
+        // 길을 훑는 것보다 먼저 본다. 자리가 없는 줄 알면서 쏟아부어도 하는 일이 없게 한다.
+        if live >= self.world.rules.economy.max_sends {
+            return Err(RejectReason::SendsFull);
+        }
+        sends::check(&self.world, path, *amount)
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다.
@@ -244,14 +313,18 @@ impl Engine {
                 let books = &state.factions[command.faction.index()];
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
-            order => corps::check(
-                &self.world,
-                state,
-                command.faction,
-                order,
-                core::iter::empty(),
-            )
-            .map(Accepted::Organization),
+            order @ Order::Send { .. } => {
+                let live = state.sends[command.faction.index()].list.len();
+                self.check_send(order, live).map(|()| Accepted::Send)
+            }
+            Order::CancelSends { sends } => {
+                let list = &state.sends[command.faction.index()].list;
+                let mut live = list.iter().map(|s| s.id).collect();
+                sends::cancel(&self.world, &mut live, sends)?;
+                Ok(Accepted::CancelSends(live))
+            }
+            order => corps::check(&self.world, state, &state.armies, command.faction, order)
+                .map(|()| Accepted::Organization),
         }
     }
 
@@ -311,8 +384,18 @@ impl Engine {
                     afresh,
                 }) => state.divisions[division].walk(path, afresh),
                 Ok(Accepted::Works(faction)) => state.factions[command.faction.index()] = faction,
-                Ok(Accepted::Organization(armies)) => {
-                    corps::apply(state, armies, command.faction, &command.order);
+                Ok(Accepted::Organization) => {
+                    corps::apply(&self.world, state, command.faction, &command.order);
+                }
+                Ok(Accepted::Send) => {
+                    if let Order::Send { path, amount } = &command.order {
+                        sends::add(&mut state.sends[command.faction.index()], path, *amount);
+                    }
+                }
+                Ok(Accepted::CancelSends(live)) => {
+                    let mut live = live.into_iter().peekable();
+                    let list = &mut state.sends[command.faction.index()].list;
+                    list.retain(|s| live.next_if_eq(&s.id).is_some());
                 }
                 Ok(Accepted::Surrender) => {
                     let cause = DefeatCause::Surrendered;
@@ -331,7 +414,7 @@ impl Engine {
         let mut taken = occupation::run(&self.world, state, &self.occupancy);
 
         // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
-        result.approximated = economy::run(&self.world, state, &self.occupancy);
+        let razed = economy::run(&self.world, state, &self.occupancy, &mut self.roads);
 
         // 2.5 전투. 방어 측이 사라진 칸은 그 틱에 이긴 쪽의 것이 된다.
         combat::run(
@@ -349,11 +432,10 @@ impl Engine {
         remove_dead(state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
         works::muster(&self.world, state);
-        works::tidy_order(state);
 
-        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃은 틱에만 새로 찰 수 있다. 판이
-        // 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
-        if taken || !result.deaths.is_empty() {
+        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃었거나 생산 시설을 철거한 틱에만 새로 찰
+        // 수 있다. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        if taken || razed || !result.deaths.is_empty() {
             fallen.extend(verdict::drop_beaten(&self.world, state, &mut result.deaths));
         }
         if !fallen.is_empty() {

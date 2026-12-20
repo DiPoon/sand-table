@@ -16,13 +16,13 @@ use proto::convert::{
 };
 use proto::{pb, staff as wire};
 use sim::{
-    ArmyId, Build, Claimant, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Order,
-    ProvinceId, Shortage, UnitTypeId, Work, WorkId,
+    ArmyId, Build, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Order, ProvinceId,
+    Send, SendId, Structure, UnitTypeId, Work, WorkId,
 };
 use staff::{Refusal, Stance, Task};
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
-    ProvinceView, RailView, RemoveReason, Removed, View,
+    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, View,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -38,12 +38,6 @@ fn division(id: u32, own: bool) -> DivisionView {
         own: own.then(|| OwnDetails {
             path: vec![ProvinceId(7), ProvinceId(8)],
             progress: 9,
-            supply: 10,
-            shortage: Some(if id.is_multiple_of(2) {
-                Shortage::Rail
-            } else {
-                Shortage::NoHub
-            }),
             received: 23,
             army: Some(ArmyId(20)),
             halt: Some(if id.is_multiple_of(2) {
@@ -71,34 +65,27 @@ fn province(controller: u8) -> ProvinceView {
         in_battle: true,
         factory: 9,
         hub: 4,
-        // 프로빈스 0의 허브에 모이는 것과 모이지 않는 것이 와이어에서 갈린다.
         own: (controller > 0).then_some(OwnProvince {
-            beyond: 63,
             factory_work: 61,
             hub_work: 62,
             stock: 1_234_567,
-            load: 765,
-            zone: (controller == 1).then_some(ProvinceId(0)),
-            gathering: 750,
-            delivery: 500,
         }),
     }
 }
 
 fn rails() -> Vec<RailView> {
-    let rail = |b, level, flow, work| RailView {
+    let rail = |b, level, work| RailView {
         a: ProvinceId(0),
         b: ProvinceId(b),
         level,
-        flow,
         work,
     };
-    // 나르지 않는 것(0)과 볼 수 없는 것(없음)이 갈린다. 레벨 0은 짓는 중이거나 사라진 것이다.
+    // 짓는 것이 없는 것(0)과 볼 수 없는 것(없음)이 갈린다. 레벨 0은 짓는 중이거나 사라진 것이다.
     vec![
-        rail(1, 3, Some(-4_321), Some(250)),
-        rail(2, 3, Some(0), Some(0)),
-        rail(3, 2, None, None),
-        rail(4, 0, Some(0), Some(77)),
+        rail(1, 3, Some(250)),
+        rail(2, 3, Some(0)),
+        rail(3, 2, None),
+        rail(4, 0, Some(77)),
         RailView::gone(ProvinceId(0), ProvinceId(5)),
     ]
 }
@@ -106,24 +93,23 @@ fn rails() -> Vec<RailView> {
 fn books(n: i64) -> FactionView {
     FactionView {
         potential: 4 * n,
-        gathered: 3 * n,
+        made: 3 * n,
         repaired: 2 * n,
         built: 5 * n,
         mustered: 6 * n,
         wasted: n,
         works: works(),
-        order: vec![
-            Claimant::Work(WorkId(2)),
-            Claimant::Fighting,
-            Claimant::Resting,
-            Claimant::Raising,
-            Claimant::Army(ArmyId(3)),
-            Claimant::Hubs,
-            Claimant::Rails,
-            Claimant::Division(DivisionId(4)),
-            Claimant::Factories,
-        ],
     }
+}
+
+fn sends() -> Vec<Send> {
+    let send = |id, path: [u32; 3], left, moved| Send {
+        id: SendId(id),
+        path: path.map(ProvinceId).to_vec(),
+        left,
+        moved,
+    };
+    vec![send(51, [0, 1, 2], 52, 53), send(54, [3, 1, 0], 0, 55)]
 }
 
 fn works() -> Vec<Work> {
@@ -148,13 +134,24 @@ fn works() -> Vec<Work> {
             army: None,
             progress: 0,
         },
+        Job::Demolish {
+            what: Structure::Factory(p(10)),
+            ticks: 11,
+        },
+        Job::Demolish {
+            what: Structure::Hub(p(0)),
+            ticks: 0,
+        },
+        Job::Demolish {
+            what: Structure::Rail(p(0), p(12)),
+            ticks: 13,
+        },
     ];
     let work = |(job, id): (Job, u32)| Work {
         id: WorkId(id),
         job,
         paused: id == 2,
         received: i64::from(id) * 10,
-        shortage: (id == 3).then_some(Shortage::Throughput),
     };
     jobs.into_iter().zip(1..).map(work).collect()
 }
@@ -168,6 +165,7 @@ fn a_view_survives_the_wire() {
         armies: vec![army(32), army(33)],
         rails: rails(),
         faction: books(35),
+        sends: sends(),
         scores: vec![41, 42],
     };
     let bytes = snapshot_message(&view).encode_to_vec();
@@ -200,6 +198,22 @@ fn a_delta_survives_the_wire() {
         armies: vec![army(34)],
         rails: rails(),
         faction: Some(books(36)),
+        // 처음 보이는 것은 길과 함께, 전부터 있던 것은 길 없이 간다.
+        sends: vec![
+            SendUpdate {
+                id: SendId(56),
+                path: Some(vec![ProvinceId(0), ProvinceId(57)]),
+                left: 58,
+                moved: 0,
+            },
+            SendUpdate {
+                id: SendId(59),
+                path: None,
+                left: 60,
+                moved: 61,
+            },
+        ],
+        finished_sends: vec![SendId(62), SendId(63)],
         scores: Some(vec![43, 44]),
     };
     assert_eq!(delta_from_message(&delta_message(&delta)).unwrap(), delta);
@@ -230,17 +244,12 @@ fn a_foreign_division_carries_no_private_fields() {
         armies: Vec::new(),
         rails: Vec::new(),
         faction: books(1),
+        sends: Vec::new(),
         scores: Vec::new(),
     });
     let d = &message.divisions[0];
-    assert!(!d.own && d.path.is_empty() && d.progress == 0 && d.supply == 0);
-    assert!(
-        d.army == 0
-            && d.halt == 0
-            && d.entered_from.is_none()
-            && d.shortage == 0
-            && d.received == 0
-    );
+    assert!(!d.own && d.path.is_empty() && d.progress == 0);
+    assert!(d.army == 0 && d.halt == 0 && d.entered_from.is_none() && d.received == 0);
 }
 
 #[test]
@@ -360,6 +369,16 @@ fn the_orders_of_the_plan_survive_the_wire() {
             army,
             stance: Stance::Aggressive,
         },
+        Order::Rally {
+            province: p(0),
+            on: true,
+        },
+        Order::Rally {
+            province: p(13),
+            on: false,
+        },
+        Order::Favor { army, on: true },
+        Order::Favor { army, on: false },
     ];
     for order in orders {
         let bytes = wire::staff_order_message(&order).encode_to_vec();
@@ -455,17 +474,23 @@ fn commands_survive_the_wire() {
         Order::CancelWorks {
             works: vec![WorkId(9)],
         },
-        Order::Prioritize {
-            who: Claimant::Army(ArmyId(2)),
-            before: Some(Claimant::Raising),
+        Order::Send {
+            path: vec![p(0), p(11), p(12)],
+            amount: 13_000,
         },
-        Order::Prioritize {
-            who: Claimant::Factories,
-            before: None,
+        Order::CancelSends {
+            sends: vec![SendId(14), SendId(15)],
         },
-        Order::ResetPriority { who: None },
-        Order::ResetPriority {
-            who: Some(Claimant::Division(DivisionId(8))),
+        Order::Demolish {
+            facility: Build::Factory,
+            provinces: vec![p(0), p(17)],
+        },
+        Order::Demolish {
+            facility: Build::Hub,
+            provinces: vec![p(18)],
+        },
+        Order::DemolishRail {
+            route: vec![p(19), p(0)],
         },
         Order::Surrender,
         Order::March {
@@ -522,8 +547,6 @@ fn malformed_commands_are_refused() {
     assert_eq!(order_from_message(&both), None);
     // 비어 있거나 폭을 넘는 값은 다른 뜻으로 읽지 않는다.
     use pb::command::Cmd;
-    let before = Some(pb::Claimant { kind: 0, id: 0 });
-    let who = Some(pb::Claimant { kind: 1, id: 0 });
     let one = |facility, level| pb::Build {
         facility,
         provinces: vec![1],
@@ -538,9 +561,10 @@ fn malformed_commands_are_refused() {
             army_id: 0,
             count: 256,
         }),
-        Cmd::Prioritize(pb::Prioritize { who: None, before }),
-        Cmd::Prioritize(pb::Prioritize { who, before }),
-        Cmd::ResetPriority(pb::ResetPriority { who: before }),
+        Cmd::Demolish(pb::Demolish {
+            facility: 0,
+            provinces: vec![1],
+        }),
     ] {
         let command = pb::Command {
             client_seq: 1,
@@ -571,6 +595,8 @@ fn reasons_agree_with_the_schema() {
         R::UnknownWork,
         R::WorksFull,
         R::MatchOver,
+        R::SendsFull,
+        R::UnknownSend,
     ] {
         let wire = pb::RejectReason::try_from(i32::from(reason.code())).unwrap();
         assert_eq!(wire.as_str_name(), format!("REJECT_REASON_{reason}"));
@@ -671,8 +697,29 @@ fn the_static_data_of_the_generated_map() {
     let rules = &world.rules.economy;
     assert_eq!(economy.factory_output, rules.factory_output);
     assert_eq!(economy.hub_storage, rules.hub_storage);
-    assert_eq!(economy.hub_throughput, rules.hub_throughput);
     assert_eq!(economy.rail_capacity, rules.rail_capacity);
+    assert_eq!(
+        (
+            economy.cell_storage,
+            economy.road_capacity,
+            economy.org_cost,
+            economy.unsupplied_recovery,
+            economy.demolish_ticks,
+            economy.max_send,
+        ),
+        (
+            rules.cell_storage,
+            rules.road_capacity,
+            rules.org_cost,
+            rules.unsupplied_recovery,
+            rules.demolish_ticks,
+            rules.max_send,
+        )
+    );
+    assert_eq!(
+        [economy.max_sends, economy.max_route].map(|n| usize::try_from(n).unwrap()),
+        [rules.max_sends, rules.max_route]
+    );
     assert_eq!(message.factions.len(), world.factions.len());
     // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
     let commanders: Vec<(&str, i64)> = message

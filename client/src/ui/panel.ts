@@ -1,31 +1,28 @@
 // Side panel: the selected divisions, or the clicked province.
 
-import { ClaimantKind, Halt, Shortage } from "../gen/sandtable/v1/sandtable_pb";
+import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
+import { Lack } from "../gen/sandtable/v1/staff_pb";
+import { fullText, lackText, shortIn, urgent } from "../lack";
 import { MAX_CORPS, stopsOf } from "../ops";
 import { factionColor } from "../render";
-import type { Division, Store } from "../store";
+import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { S } from "../strings";
-import type { WorksCommand } from "../works";
 import { el, Press, swatch, whole } from "./dom";
 import { Roster, type RosterActions } from "./roster";
-import { SiteControls } from "./site";
+import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
 
-export interface PanelActions extends RosterActions {
+export interface PanelActions extends RosterActions, SiteActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
   selectDivision(id: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
-  /** Supply the selected divisions first, or in their automatic place again. */
-  recoverFirst(first: boolean): void;
-  /** Build or raise something. */
-  works(cmds: WorksCommand[]): void;
 }
 
-/** Below this share of its strength a division that is not refilled needs the player. */
-const WORN = 0.9;
+/** How many provinces products come from, or go to, are named. */
+const MOST_TRAFFIC = 5;
 
 /** The choice shown while the selected divisions are in different corps. */
 const MIXED = "mixed";
@@ -35,7 +32,11 @@ const num = (n: number) => n.toLocaleString("ko-KR");
 export class InfoPanel {
   /** The whole panel. */
   readonly box: HTMLElement;
-  /** What is written anew with every view. */
+  /** What a province is called and what stands there. It has as many rows from one view to the next. */
+  private readonly head: HTMLElement;
+  /** The divisions in a province. They come and go seldom, and are what it is mostly opened for. */
+  private readonly here: HTMLElement;
+  /** What is written anew with every view, with rows that come and go: below all that can be pressed. */
   private readonly root: HTMLElement;
   /** Stays in place while game ticks arrive, so that an open list and a click in progress survive them. */
   private readonly controls: HTMLElement;
@@ -48,8 +49,12 @@ export class InfoPanel {
   ) {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
+    this.head = el("div", "panel-head", this.box);
+    this.here = el("div", "panel-here", this.box);
+    this.site = new SiteControls(this.box, actions);
     this.root = el("div", "panel-body", this.box);
-    this.press = new Press(this.root);
+    // While a button is down nothing in the whole panel is drawn, so that it stays under the pointer.
+    this.press = new Press(this.box);
     this.roster = new Roster(this.box, actions);
     this.controls = el("div", "division-controls", this.box);
     const label = el("label", "assign", this.controls, S.assign);
@@ -68,15 +73,8 @@ export class InfoPanel {
     b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
     b.addEventListener("click", () => this.actions.cancelOrders());
     this.cancel = b;
-    this.first = el("button", "recover-first", this.controls, S.work.recoverFirst);
-    this.first.type = "button";
-    this.first.title = S.work.recoverFirstHint;
-    this.first.addEventListener("pointerdown", (e) => e.preventDefault());
-    this.first.onclick = () => actions.recoverFirst(this.first.getAttribute("aria-pressed") !== "true");
-    this.site = new SiteControls(this.box, (cmds) => actions.works(cmds));
   }
 
-  private readonly first: HTMLButtonElement;
   private readonly site: SiteControls;
   private readonly roster: Roster;
   /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
@@ -129,6 +127,8 @@ export class InfoPanel {
   private draw(store: Store, selected: ReadonlySet<number>, province: number, corps: number) {
     const st = store.static;
     this.root.replaceChildren();
+    this.head.replaceChildren();
+    this.here.replaceChildren();
     const divs = [...selected].map((id) => store.division(id)).filter((d): d is Division => !!d);
     if (!st || (divs.length === 0 && !this.listing && (province < 0 || province >= st.provinces.length))) {
       this.box.hidden = true;
@@ -151,9 +151,6 @@ export class InfoPanel {
     this.controls.inert = !own.length;
     if (own.length || this.listing) this.assignment(store, own);
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
-    const order = store.building.order();
-    const placed = (d: Division) => order.some((c) => c.kind === ClaimantKind.DIVISION && c.id === d.id);
-    this.first.setAttribute("aria-pressed", String(own.length > 0 && own.every(placed)));
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
@@ -191,7 +188,6 @@ export class InfoPanel {
     this.row(t, S.strength, this.bar(d.strength, type?.maxStrength ?? 0, "strength"));
     this.row(t, S.org, this.bar(d.org, type?.maxOrg ?? 0, "org"));
     if (d.own) {
-      this.row(t, S.supply, `${Math.round(d.supply / 10)}%`).title = S.deliveryHint;
       const stops = d.waypoints.length ? stopsOf(store, d) : d.path.slice(-1);
       const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
@@ -212,12 +208,9 @@ export class InfoPanel {
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
-    if (d.own && d.shortage !== Shortage.UNSPECIFIED) {
-      // Red only where there is something to do about it: no hub reaches it, or
-      // it is worn and stays so. A scratch, or the walk of a retreat, passes.
-      const worn = d.strength < WORN * (type?.maxStrength ?? 0);
-      const urgent = d.shortage === Shortage.NO_HUB || d.shortage === Shortage.SEVERED || (worn && d.shortage !== Shortage.RETREATING);
-      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortage[d.shortage]);
+    if (d.lack !== Lack.UNSPECIFIED) {
+      // Red only where there is something to do about it.
+      el("p", urgent(store, d) ? "status-line shortage" : "status-line", this.root, lackText(store, d));
     }
   }
 
@@ -255,11 +248,11 @@ export class InfoPanel {
     const view = store.provinces[id];
     const terrain = st.terrains[p.terrain];
     const ctl = view ? st.faction(view.controller) : undefined;
-    const h = el("h2", "", this.root);
+    const h = el("h2", "", this.head);
     if (terrain?.passable !== false) swatch(factionColor(view?.controller ?? 0), h);
     // Unnamed water (the open sea) is called by its terrain rather than an internal key.
     h.append(p.name || (terrain?.passable === false ? terrain.name || terrain.key : p.key));
-    const t = el("dl", "", this.root);
+    const t = el("dl", "", this.head);
     const tname = terrain ? terrain.name || terrain.key : "?";
     this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
     this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
@@ -273,8 +266,8 @@ export class InfoPanel {
     const attackers = here.filter((d) => store.attacks(d));
     const list = (title: string, divs: Division[]) => {
       if (divs.length === 0) return;
-      el("h3", "", this.root, `${title} ${divs.length}`);
-      const ul = el("ul", "divlist", this.root);
+      el("h3", "", this.here, `${title} ${divs.length}`);
+      const ul = el("ul", "divlist", this.here);
       for (const d of divs) this.divisionItem(store, ul, d);
     };
     if (attackers.length === 0) return list(S.divisionsHere, here);
@@ -293,12 +286,18 @@ export class InfoPanel {
     }
     if (view.hub > 0) this.row(t, S.supplyHub, S.level(view.hub));
     if (!own) return;
-    if (view.hub > 0) {
-      this.row(t, S.stockpile, this.bar(Math.floor(own.stock), economy.hubStorage[view.hub - 1] ?? 0, "stock"));
-      const most = economy.hubThroughput[view.hub - 1] ?? 0;
-      this.row(t, S.throughput, this.bar(Math.ceil(own.load), most, "load")).title = S.throughputHint;
+    this.row(t, S.stockpile, this.bar(Math.floor(own.stock), store.storage(view), "stock"));
+    t = el("dl", "", this.root);
+    const used = this.used(store, id);
+    if (used) this.row(t, S.usedHere, used);
+    const full = fullText(store, id);
+    if (full) el("p", "status-line shortage full-here", this.root, full);
+    for (const { why, divisions, urgent } of shortIn(store, id)) {
+      el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }
-    const hub = own.zone >= 0 ? S.zoneValue(this.provName(store, own.zone), own.gathering / 10) : S.noZone;
+    const { coming, going } = store.traffic(id);
+    this.traffic(store, S.coming, "coming", coming, S.from);
+    this.traffic(store, S.going, "going", going, S.to);
     const jobs = store.building.jobs([...store.building.current(), ...store.building.leftovers()].filter((w) => w.province === id || (w.other === id && w.other > 0)));
     if (jobs.length) {
       el("h3", "", this.root, S.work.works);
@@ -308,21 +307,59 @@ export class InfoPanel {
         const name = el("span", "", li, jobName(store, job));
         if (store.building.byList(job.works[0])) el("span", "by-list", name, S.work.byList);
         const { text, urgent } = jobStatus(store, job);
-        el("span", urgent ? "job-status shortage" : "job-status", li, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
+        const done = tearsDown(job.works[0].kind) ? "" : `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · `;
+        el("span", urgent ? "job-status shortage" : "job-status", li, done + text);
       }
     }
-    if (view.factory > 0 || own.zone !== id) this.row(t, S.zone, hub);
-    this.row(t, S.deliveryHere, `${own.delivery / 10}%`).title = S.deliveryHint;
     for (const r of store.rails) {
       if ((r.a !== id && r.b !== id) || r.level === 0) continue;
       const state = store.railState(r);
       const load = S.railLoad(whole(Math.abs(r.flow ?? 0)), whole(store.railCapacity(r)));
       const note = state ? S.railState[state] : "";
-      const dd = this.row(t, S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
+      const dd = this.row(el("div", "way", t), S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
       if (state) dd.className = `rail-${state}`;
+    }
+    // Ways without a railway, where something goes along them.
+    for (const s of store.segments) {
+      if (s.railway || (s.a !== id && s.b !== id)) continue;
+      const full = isFullWay(s.flow, s.capacity);
+      const load = S.railLoad(whole(Math.abs(s.flow)), whole(s.capacity));
+      const dd = this.row(el("div", "way", t), S.roadTo(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
+      if (full) dd.className = "rail-full";
     }
     if (view.inBattle && (view.hub > 0 || view.factory > 0)) {
       el("p", "status-line shortage", this.root, view.hub > 0 ? S.halted : S.factoryHalted);
     }
+  }
+
+  /** What went to divisions, building and new divisions in a province in the last tick, in words. */
+  private used(store: Store, id: number): string {
+    const repaired = store.divisionsIn(id).reduce((n, d) => n + (d.own ? d.received : 0), 0);
+    // A railway takes from the end that had more. Where what it took leaves that open, both ends tell it.
+    const stock = (p: number) => store.provinces[p]?.own?.stock ?? 0;
+    const here = (w: Work) => {
+      if (w.kind !== WorkKind.RAIL) return w.province === id;
+      const other = w.province === id ? w.other : w.other === id ? w.province : -1;
+      return other >= 0 && stock(id) + w.received >= stock(other);
+    };
+    const [built, mustered] = [false, true].map((raise) => store.works
+      .filter((w) => here(w) && (w.kind === WorkKind.RAISE) === raise)
+      .reduce((n, w) => n + w.received, 0));
+    const text = S.used(whole(repaired), whole(built), whole(mustered));
+    return text && S.usedRate(text);
+  }
+
+  /** Where products come from, or go to. */
+  private traffic(store: Store, title: string, cls: string, list: Traffic[], name: (province: string) => string) {
+    if (!list.length) return;
+    el("h3", "", this.root, title);
+    const ul = el("ul", `traffic ${cls}`, this.root);
+    for (const { other, moved, left } of list.slice(0, MOST_TRAFFIC)) {
+      const li = el("li", "", ul);
+      el("span", "", li, name(this.provName(store, other)));
+      const rest = whole(Math.ceil(left));
+      el("span", "job-status", li, moved > 0 ? S.trafficMoved(whole(moved), rest) : S.trafficWaits(rest));
+    }
+    if (list.length > MOST_TRAFFIC) el("li", "muted", ul, S.trafficMore(list.length - MOST_TRAFFIC));
   }
 }

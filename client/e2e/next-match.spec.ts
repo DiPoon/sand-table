@@ -31,7 +31,7 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
     await choice(a, "20분").click();
     for (const page of [a, b]) {
       await expect(choice(page, "20분")).toHaveAttribute("aria-pressed", "true");
-      await expect(page.locator(".lobby-limit")).toContainText("집결이 많은 쪽이 이깁니다");
+      await expect(page.locator(".lobby-limit")).toContainText("생산이 많은 쪽이 이깁니다");
       await expect(page.locator(".remaining")).toHaveText("남은 시간100일");
       await expect(page.locator(".score")).toBeVisible();
       await expect(page.locator(".speed.active")).toHaveText("2");
@@ -82,7 +82,7 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
 
   await test.step("a match with a limit says that the time is running", async () => {
     await expect(a.locator(".remaining")).toContainText("남은 시간");
-    await expect(a.locator(".toast", { hasText: "시간이 끝날 때 집결이 많은 쪽이 이깁니다" })).toBeVisible();
+    await expect(a.locator(".toast", { hasText: "생산이 많은 쪽이 이깁니다" })).toBeVisible();
   });
 
   await test.step("a reload shows the own result again; one who was not there sees no result", async () => {

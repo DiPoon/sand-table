@@ -49,6 +49,7 @@ export default defineConfig({
   // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts), 8117
   // (preview.spec.ts) and 8140 (orders-notices.spec.ts), and the sample map on 8141
   // (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
+  // supply.spec.ts plays on the lifeline map on 8130.
   webServer: external
     ? undefined
     : [
@@ -77,6 +78,7 @@ export default defineConfig({
         ["europe", 8117, FAST],
         ["europe", 8120, FAST, OPPONENTS],
         ["duel", 8121, FAST, OPPONENTS],
+        ["lifeline", 8130, FAST],
         ["europe", 8140, FAST],
         ["sample", 8141],
       ].map(([scenario, port, speeds, opponents]) => ({

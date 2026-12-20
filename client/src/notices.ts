@@ -1,9 +1,10 @@
 // What happens on its own and the player should hear of: a division is ready
-// or destroyed, a facility is built or taken, the stocks have run dry. Compares each view with the
-// one before. Knows the store, not the DOM.
+// or destroyed, a facility is built or taken, the stocks have run dry, a factory stands still for
+// want of room. Compares each view with the one before. Knows the store, not the DOM.
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { type Advice, adviceFor, isCutOff } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
@@ -13,13 +14,30 @@ export type Happening =
   | { kind: "taken"; factory: boolean; hub: boolean; province: number }
   | { kind: "raised"; name: string; province: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
-  | { kind: "empty" };
+  | { kind: "empty" }
+  | { kind: "stopped"; province: number; advice: Advice };
 
 /** Stocks at or below this share of what the hubs hold count as run dry. */
 export const DRY = 0.01;
 /** They have to come back to this share before running dry is news again. */
 export const REFILLED = 0.1;
 
+/**
+ * Factories that stand still are news once the nation loses this share of what it could make,
+ * averaged over some days: the same share at which the staff builds no more factories. One factory
+ * that goes on and off again loses next to nothing, and a few that fill up together run again within
+ * a day.
+ */
+export const LOSS = 0.05;
+/** It is over once next to nothing was lost for so many ticks on end. Only then does it start over. */
+export const OVER_FOR = 120;
+const NOTHING = 0.01;
+/** Told again at about twice the loss: the average only nears what is lost. */
+const WORSE = 1.75;
+/** The average moves this much with each tick. */
+const PER_TICK = 1 / 72;
+/** For so many ticks it has to be so: a battle or a send that is late passes. */
+export const STOPPED_FOR = 6;
 export function runDry(store: Store): boolean {
   const { stock, storage } = store.stockpile();
   return storage > 0 && stock <= storage * DRY;
@@ -39,6 +57,16 @@ const recruit = (province: number, type: number, army: number) => `${province}:$
 export class Watch {
   private seen: Seen | null = null;
   private dry = true;
+  /** For how many views on end the factory of a province stands still for want of room. */
+  private stopped = new Map<number, number>();
+  /** Those without a way out that were told, and for how many views they have run since. */
+  private cutOff = new Map<number, number>();
+  /** The share of what could be made that is lost, averaged over some days, and what it was when it was last told. */
+  private lost = 0;
+  private told = 0;
+  /** For how many views on end the loss was news, and for how many it was next to nothing. */
+  private heavy = 0;
+  private calm = 0;
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -58,6 +86,7 @@ export class Watch {
         raised: auto.filter((w) => w.kind === WorkKind.RAISE).map((w) => recruit(w.province, w.unitType, w.army)),
       },
     };
+    const full = this.watchRoom(store, !last);
     if (!last) {
       this.dry = stock < storage * REFILLED;
       return [];
@@ -105,6 +134,48 @@ export class Watch {
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });
     } else if (stock >= storage * REFILLED) this.dry = false;
+    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province) })));
+    return news;
+  }
+
+  /**
+   * The factories that stand still, when that is news, the latest first. Told once much is lost,
+   * again when twice as much is, and from the start when it was over for some days. One that has no
+   * way out is told at any loss, once: the player has to win the way back. What the first view
+   * shows is no news.
+   */
+  private watchRoom(store: Store, first: boolean): number[] {
+    const full = store.stopped();
+    this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
+    const { wasted, potential } = store.books;
+    const share = potential > 0 ? wasted / potential : 0;
+    const cut = full.filter((p) => isCutOff(store, p));
+    for (const [p, ran] of this.cutOff) {
+      if (this.stopped.has(p)) this.cutOff.set(p, 0);
+      else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
+      else this.cutOff.delete(p);
+    }
+    if (first) {
+      this.lost = this.told = share;
+      this.cutOff = new Map(cut.map((p) => [p, 0]));
+      return [];
+    }
+    this.lost += (share - this.lost) * PER_TICK;
+    this.calm = this.lost < NOTHING ? this.calm + 1 : 0;
+    if (this.calm >= OVER_FOR) this.told = 0;
+    this.heavy = this.lost >= Math.max(LOSS, WORSE * this.told) ? this.heavy + 1 : 0;
+    const latest = () => [...full].sort((a, b) => this.stopped.get(a)! - this.stopped.get(b)! || a - b);
+    if (this.heavy >= STOPPED_FOR && full.length) {
+      // The average follows the loss only slowly: what it is on its way to is told now.
+      this.told = Math.max(this.lost, share);
+      this.heavy = 0;
+      for (const p of cut) this.cutOff.set(p, 0);
+      return latest();
+    }
+    const news = cut.filter((p) => !this.cutOff.has(p) && this.stopped.get(p)! >= STOPPED_FOR);
+    for (const p of news) this.cutOff.set(p, 0);
+    // It is told with what it loses, so that the loss is not told once more.
+    if (news.length) this.told = Math.max(this.told, share);
     return news;
   }
 }
@@ -131,12 +202,20 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   } else if (sites.length) parts.push(S.notice.builtMany(sites.length));
   if (rails.length) parts.push(S.notice.builtRails(rails.length));
   if (news.some((n) => n.kind === "empty")) parts.push(S.notice.empty);
-  return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0])?.province };
+  // Told twice within one line, it names the same ones again.
+  const stopped = news.filter((n) => n.kind === "stopped").filter((n, i, all) => all.findIndex((o) => o.province === n.province) === i);
+  if (stopped.length) {
+    parts.push(stopped.length === 1 ? S.notice.stopped(nameOf(stopped[0].province)) : S.notice.stoppedMany(stopped.length));
+    // What helps the most of them.
+    const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
+    parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
+  }
+  return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */
 export type ArmyEventKind =
-  | "front" | "destroy" | "unknown" // the operation is over
+  | "front" | "destroy" // the operation is over
   // All are where the player sent them: they go on with their operations, with those of their field
   // army, or stay there.
   | "resumed" | "rejoined" | "gathered" | "stayed"
@@ -169,7 +248,6 @@ const ENDINGS: Record<Ending, ArmyEventKind | null> = {
   [Ending.UNSPECIFIED]: null,
   [Ending.FRONT]: "front",
   [Ending.DESTROY]: "destroy",
-  [Ending.UNKNOWN]: "unknown",
 };
 
 const HINDRANCES: Partial<Record<Wait, ArmyEventKind>> = {
@@ -259,7 +337,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = ["unknown", "breach", "sweep", "cutOff", "repelled", "nobody"].includes(kind);
+    const urgent = ["breach", "sweep", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => e.army) };
   });
 }
@@ -269,9 +347,11 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
  * way. `unsent`: the connection had gone when it came to be sent. `staffDown`: the match goes on
  * without a staff.
  */
-export function refusal(reason: RejectReason, how: { queued: boolean; unsent: boolean; staffDown: boolean }): string {
+export function refusal(reason: RejectReason, how: { queued: boolean; unsent: boolean; staffDown: boolean; paused?: boolean }): string {
   if (how.queued && reason === RejectReason.PLAN_FULL) return S.stopsFull(MAX_WAYPOINTS);
   if (reason === RejectReason.UNSPECIFIED && how.unsent) return S.conn.closed;
   if (reason === RejectReason.UNSPECIFIED && how.staffDown) return S.staffDownOrder; // the order the staff stopped on
+  // The limits are for a tick, and while the match stands still there is none.
+  if (reason === RejectReason.QUEUE_FULL && how.paused) return S.fullWhilePaused;
   return S.reject[reason] ?? S.reject[0];
 }

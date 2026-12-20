@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use sim::{Death, DivisionId, ProvinceId};
+use sim::{Death, DivisionId, ProvinceId, Send, SendId};
 
 use crate::view::{ArmyView, DivisionView, FactionView, ProvinceView, RailView, View};
 
@@ -24,8 +24,25 @@ pub struct Delta {
     pub armies: Vec<ArmyView>,
     /// 자기 진영의 경제 장부. 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다.
     pub faction: Option<FactionView>,
-    /// 진영마다의 지금 실제 집결량. 바뀐 틱에만 있다.
+    /// 새로 걸렸거나 값이 바뀐 자기 보내기. 번호 순.
+    pub sends: Vec<SendUpdate>,
+    /// 목록에서 빠진 자기 보내기: 다 옮겼거나 거뒀다. 번호 순.
+    pub finished_sends: Vec<SendId>,
+    /// 진영마다 지금 돌고 있는 생산량. 바뀐 틱에만 있다.
     pub scores: Option<Vec<i64>>,
+}
+
+/// 보내기 하나의 새 값. 길은 바뀌지 않으므로 처음 보일 때만 싣는다: 틱마다 수백 개가 바뀐다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendUpdate {
+    /// 보내기.
+    pub id: SendId,
+    /// 새로 걸린 것이면 그 길.
+    pub path: Option<Vec<ProvinceId>>,
+    /// 아직 보내지 않은 양.
+    pub left: i64,
+    /// 지난 틱에 옮긴 양.
+    pub moved: i64,
 }
 
 /// 프로빈스 하나의 새 값.
@@ -142,6 +159,7 @@ impl Delta {
             })
             .cloned()
             .collect();
+        let (sends, finished_sends) = sends_between(&previous.sends, &current.sends);
         let faction = (current.faction != previous.faction).then(|| current.faction.clone());
         let scores = (current.scores != previous.scores).then(|| current.scores.clone());
         Delta {
@@ -153,8 +171,28 @@ impl Delta {
             removed,
             armies,
             faction,
+            sends,
+            finished_sends,
         }
     }
+}
+
+/// 보내기의 차이. 두 목록은 번호 순이고, 번호는 다시 쓰지 않으므로 새것은 늘 뒤에 있다.
+fn sends_between(old: &[Send], new: &[Send]) -> (Vec<SendUpdate>, Vec<SendId>) {
+    let find = |list: &[Send], id| list.binary_search_by_key(&id, |s| s.id).ok();
+    let updates = new.iter().filter_map(|send| {
+        let known = find(old, send.id).map(|at| &old[at]);
+        let changed = known.is_none_or(|k| (k.left, k.moved) != (send.left, send.moved));
+        changed.then(|| SendUpdate {
+            id: send.id,
+            path: known.is_none().then(|| send.path.clone()),
+            left: send.left,
+            moved: send.moved,
+        })
+    });
+    let finished = old.iter().map(|s| s.id);
+    let finished = finished.filter(|&id| find(new, id).is_none());
+    (updates.collect(), finished.collect())
 }
 
 /// 뷰에서 사라진 사단을 어떻게 알릴지 정한다.
@@ -223,6 +261,29 @@ impl View {
         }
         if let Some(faction) = &delta.faction {
             self.faction = faction.clone();
+        }
+        self.sends
+            .retain(|s| delta.finished_sends.binary_search(&s.id).is_err());
+        for new in &delta.sends {
+            match self.sends.binary_search_by_key(&new.id, |s| s.id) {
+                Ok(index) => {
+                    (self.sends[index].left, self.sends[index].moved) = (new.left, new.moved);
+                }
+                // 길이 없으면 처음 보는 것이 아닌데 모르는 번호다. 서버가 만든 델타에는 없다.
+                Err(index) => {
+                    if let Some(path) = &new.path {
+                        self.sends.insert(
+                            index,
+                            Send {
+                                id: new.id,
+                                path: path.clone(),
+                                left: new.left,
+                                moved: new.moved,
+                            },
+                        );
+                    }
+                }
+            }
         }
         if let Some(scores) = &delta.scores {
             self.scores.clone_from(scores);

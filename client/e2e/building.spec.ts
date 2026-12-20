@@ -1,12 +1,11 @@
-// Building, new divisions and the order of supply in the browser, the scenes
+// Building and new divisions in the browser, the scenes
 // of stage C of issue #37 on the lifeline map: facilities grow with what they
 // receive, a wider railway fills the front faster, a new division joins the
-// chosen corps, the player changes who is supplied first and takes it back,
-// and a captured site goes on under its new owner. Screenshots go to
+// chosen corps, and a captured site goes on under its new owner. Screenshots go to
 // test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { ClaimantKind, WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
+import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import type { Division } from "../src/store";
 import { advance, clickCell, join, pause, run, settled } from "./army-match";
 
@@ -60,7 +59,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `test-results/screens/building-${name}.png` });
 }
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 test("build, widen, raise, order and capture", async ({ context }) => {
   const a = await context.newPage();
@@ -93,14 +92,13 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await expect(job(a, "Emberly")).toContainText("적용 대기");
     await click(a, "c02");
     await expect(job(a, "Emberly")).toContainText("Emberly 생산 시설 0 → 2");
-    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 4,200 · 다 지으면 집결 +2");
+    await expect(hint).toContainText("Emberly에 생산 시설 레벨 3 · 4,200 · 다 지으면 생산 +2");
     await click(a, "c08"); // the enemy's
     await expect(a.locator(".toast.error")).toContainText("아군이 통제하는 칸에만");
-    await advance(a, 10);
-    const { own } = await province(a, "c02");
-    expect(own!.factoryWork).toBeGreaterThanOrEqual(80 * 9);
-    await expect(job(a, "Emberly")).toContainText("+80/시간");
-    await expect(a.locator(".topbar .spent")).toContainText("−80/시간");
+    // The staff brings the products along the railway to where they are needed.
+    await until(a, "the factory is being built", `at("c02").own.factoryWork >= 300`, 60);
+    await expect(job(a, "Emberly")).toContainText(/\+[1-9]\d*\/시간/);
+    await expect(a.locator(".topbar .spent")).toContainText(/−[1-9]\d*\/시간/);
     await shot(a, "1-factory");
   });
 
@@ -108,7 +106,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await settled(b);
     expect(await works(b)).toEqual([]);
     expect((await province(b, "c02")).factory).toBe(0);
-    await until(a, "the first level is built", `at("c02").factory === 1`, 80);
+    await until(a, "the first level is built", `at("c02").factory === 1`, 120);
     await settled(b);
     expect((await province(b, "c02")).factory).toBe(1);
     expect(await works(a)).toHaveLength(1); // on to the second level
@@ -132,15 +130,14 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await expect(a.locator(".panel .build-factory")).toHaveText(`생산 시설 2까지 (${(3500 - Math.floor(before)).toLocaleString("ko-KR")})`);
     await tool(a, "생산 시설").click();
     await click(a, "c02");
-    await advance(a, 4);
-    expect((await province(a, "c02")).own!.factoryWork).toBeGreaterThan(before);
+    await until(a, "it goes on", `at("c02").own.factoryWork > ${before}`, 40);
   });
 
   await test.step("a railway is laid between two clicks, wider along its whole length", async () => {
     await a.keyboard.press("Escape");
     // The notice of what was built lies over the provinces this is about, and a click on it leads away.
     await expect(a.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
-    expect(await flow(a, "c05", "c06")).toBeLessThanOrEqual(30);
+    expect(await flow(a, "c05", "c06")).toBeLessThanOrEqual(60);
     await tool(a, "철도").click();
     // A hand that slips a little over a border is still clicking, the start once
     // more changes nothing, and Escape gives up the stroke alone.
@@ -184,8 +181,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
 
   await test.step("the hub on the front fills faster over the wider railway", async () => {
     await a.keyboard.press("Escape");
-    // Cancel the factory, let the rear fill up, and empty the front by a fight.
-    await job(a, "Emberly").getByRole("button", { name: "그만 짓습니다" }).click();
+    // Nothing is being built any more, and a fight empties the front.
+    await until(a, "the factory is done", "!s.works.length", 200);
     await a.evaluate(() => window.sandtable.clearSelection());
     const troops = ["2nd Infantry", "3rd Infantry", "2nd Armored", "1st Infantry", "1st Breakthrough"];
     for (const name of troops) {
@@ -196,66 +193,12 @@ test("build, widen, raise, order and capture", async ({ context }) => {
       await click(a, "b08", "right");
     }
     await a.keyboard.press("Escape");
-    await until(a, "more than the old railway could carry", `Math.abs(s.rails.find((r) => r.level === 2 && Math.abs(r.flow ?? 0) > 31)?.flow ?? 0) > 31`);
-    expect(await flow(a, "c05", "c06")).toBeGreaterThan(30);
+    await until(a, "more than the old railway could carry", `Math.abs(s.rails.find((r) => r.level === 2 && Math.abs(r.flow ?? 0) > 61)?.flow ?? 0) > 61`);
+    expect(await flow(a, "c05", "c06")).toBeGreaterThan(60);
     await shot(a, "2-wider-railway");
   });
 
-  await test.step("the player moves what is supplied first, and takes it back", async () => {
-    await tool(a, "허브").click();
-    await click(a, "c04");
-    await a.keyboard.press("Escape");
-    await advance(a);
-    const names = () => a.locator(".claim-name").allTextContents();
-    await job(a, "Gallowmere").getByRole("button", { name: "맨 앞에서" }).click();
-    expect((await names())[0]).toBe("따로 앞세운 일");
-    await claim(a, "직접 시킨 일").getByRole("button", { name: "차례를 하나 위로" }).click();
-    await advance(a);
-    expect(await names()).toEqual([
-      "따로 앞세운 일", "싸우는 사단의 회복", "직접 시킨 일", "나머지 사단의 회복", "전선 채우기", "허브 잇기", "막힌 철도 풀기", "재고 채우기", "생산 시설 짓기",
-      "사단 창설",
-    ]);
-    // The server supplies in that order: what is ordered by hand before the divisions at rest.
-    expect((await a.evaluate(() => window.sandtable.store.order.map((c) => c.kind))).slice(1, 3)).toEqual([ClaimantKind.FIGHTING, ClaimantKind.RAISING]);
-    expect((await works(a)).find((w) => w.kind === WorkKind.HUB)!.received).toBe(25);
-    await a.evaluate(() => {
-      const g = window.sandtable;
-      g.selectOnly(g.store.divisions.find((d) => d.own && d.name === "4th Infantry")!.id);
-    });
-    await a.locator(".panel .recover-first").click();
-    await advance(a);
-    await expect(a.locator(".panel .recover-first")).toHaveAttribute("aria-pressed", "true");
-    expect((await names())[0]).toBe("4th Infantry의 회복");
-    await shot(a, "4-order");
-    await a.locator(".works .automatic").click();
-    await advance(a);
-    expect((await names()).slice(0, 3)).toEqual(["싸우는 사단의 회복", "나머지 사단의 회복", "직접 시킨 일"]);
-    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(1);
-    await expect(a.locator(".works .automatic")).toBeHidden();
-
-    // Several changes while the game stands still, each on top of the last.
-    const recover = async (name: string) => {
-      await a.evaluate((name) => {
-        const g = window.sandtable;
-        g.selectOnly(g.store.divisions.find((d) => d.own && d.name === name)!.id);
-      }, name);
-      await a.locator(".panel .recover-first").click();
-    };
-    await recover("4th Infantry");
-    await recover("1st Armored");
-    await recover("4th Infantry"); // and back
-    await recover("2nd Breakthrough");
-    await job(a, "Gallowmere").getByRole("button", { name: "맨 앞에서" }).click();
-    expect((await names()).slice(0, 4)).toEqual(["따로 앞세운 일", "2nd Breakthrough의 회복", "1st Armored의 회복", "싸우는 사단의 회복"]);
-    await advance(a);
-    expect((await names()).slice(0, 4)).toEqual(["따로 앞세운 일", "2nd Breakthrough의 회복", "1st Armored의 회복", "싸우는 사단의 회복"]);
-    await expect(a.locator(".toast", { hasText: "명령 거부" })).toHaveCount(0);
-    await a.locator(".works .automatic").click();
-    await advance(a);
-  });
-
   await test.step("a division is raised at a hub and joins the chosen corps at full strength and no organization", async () => {
-    await job(a, "Gallowmere").getByRole("button", { name: "그만 짓습니다" }).click();
     await open(a, "c01");
     await a.getByLabel("유형", { exact: true }).selectOption({ label: "Armored · 11,500" });
     await a.getByLabel("들어갈 군단").selectOption({ label: "1 · 1st Corps" });
@@ -266,6 +209,11 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await advance(a, 20);
     await shot(a, "3-raising");
     await job(a, "Armored").last().getByRole("button", { name: "그만 만듭니다" }).click();
+    // One that has taken something is asked about.
+    const yes = a.locator(".confirm .danger");
+    if (await yes.isVisible()) await yes.click();
+    await advance(a);
+    await expect(claim(a, "직접 시킨 일").locator(".job")).toHaveCount(1);
     const before = await a.evaluate(() => window.sandtable.store.divisions.map((d) => d.id));
     const ready = `s.divisions.find((d) => d.own && d.name === "4th Armored")`;
     const recruit = await until(a, "the division is ready", ready, 900, ready) as Division;
@@ -281,7 +229,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
     await a.keyboard.press("Escape");
     await open(a, "c07");
     await a.locator(".build-factory").click();
-    await advance(a, 12);
+    await until(a, "the site has got something", `at("c07").own.factoryWork > 0`, 60);
     await open(a, "b07");
     await a.getByRole("button", { name: "창설", exact: true }).click();
     await advance(a, 4);

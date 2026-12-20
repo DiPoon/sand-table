@@ -1,14 +1,18 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "./notices";
+import { Ending, MissionKind, ProductionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
+import type { Advice } from "./lack";
 import { type Army, type Division, type Mission, type OwnProvince, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
 
-const st = new StaticInfo(create(StaticDataSchema, { economy: { hubStorage: [1_000_000n, 2_000_000n] } }));
+const st = new StaticInfo(create(StaticDataSchema, {
+  terrains: [{ passable: true }], provinces: [{}, {}, {}], edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
+  economy: { hubStorage: [1_000_000n, 2_000_000n] },
+}));
 const own = (stock = 0): OwnProvince =>
-  ({ stock, load: 0, zone: -1, gathering: 0, delivery: 0, beyond: 0, factoryWork: 0, hubWork: 0 });
+  ({ stock, factoryWork: 0, hubWork: 0 });
 const division = (id: number, mine = true) => ({ id, own: mine, name: `${id}th`, province: id }) as Division;
 
 /** Province 0 has our hub, 1 nothing yet, 2 is the enemy's. */
@@ -38,9 +42,81 @@ describe("what is news", () => {
     expect(watch.observe(store)).toEqual([]);
   });
 
+  /** Eight factories at hubs in a row of which the last has no way to another; each makes one a tick. */
+  function makeFactories() {
+    const store = makeStore(500);
+    const line = [0, 1, 2, 3, 4, 5].map((a) => ({ a, b: a + 1 }));
+    store.static = new StaticInfo(create(StaticDataSchema, { terrains: [{ passable: true }], provinces: Array.from({ length: 8 }, () => ({})), edges: line, economy: { hubStorage: [1_000_000n] } }));
+    store.factionId = 1;
+    store.provinces = Array.from({ length: 8 }, () => ({ controller: 1, visible: true, inBattle: false, factory: 1, hub: 1, own: own() }));
+    const watch = new Watch();
+    /** So many ticks with these full, of a nation that makes `of`. */
+    const ticks = (n: number, full: number[], of = 8) => {
+      store.provinces.forEach((p, i) => (p.own!.stock = full.includes(i) ? store.storage(p) : 500));
+      store.books = { ...store.books, potential: of, made: of - full.length, wasted: full.length };
+      return Array.from({ length: n }, () => watch.observe(store)).flat().map((n) => n.kind === "stopped" && n.province);
+    };
+    return { store, watch, ticks };
+  }
+
+  it("is factories that stand still once much is lost, and again when twice as much is", () => {
+    const { ticks } = makeFactories();
+    expect(ticks(30, [])).toEqual([]);
+    expect(ticks(STOPPED_FOR - 1, [0])).toEqual([]);
+    expect(ticks(60, [0])).toEqual([0]);
+    expect(ticks(200, [0, 1])).toEqual([1, 0]); // the latest first
+    expect(ticks(300, [0, 1, 2])).toEqual([]);
+    expect(ticks(300, [0, 1, 2, 3])).toEqual([3, 2, 1, 0]);
+    // Fewer for a while, or none for a moment, is no new start.
+    expect([...ticks(60, [0]), ...ticks(30, []), ...ticks(200, [0, 1, 2, 3])]).toEqual([]);
+    expect(ticks(72 * 5 + OVER_FOR, [])).toEqual([]);
+    expect(ticks(60, [0])).toEqual([0]);
+  });
+
+  it("is not that some fill up together and run again within a day", () => {
+    const { ticks } = makeFactories();
+    ticks(1, []);
+    for (let k = 0; k < 8; k++) expect([...ticks(20, [0, 1, 2], 20), ...ticks(250, [], 20)]).toEqual([]);
+  });
+
+  it("is no factory that goes on and off while next to nothing is lost", () => {
+    const { ticks } = makeFactories();
+    ticks(1, []);
+    // Two of a hundred, half of the time: 1%.
+    for (let k = 0; k < 200; k++) expect([...ticks(7, [0, 1], 100), ...ticks(7, [], 100), ...ticks(3, [2], 100)]).toEqual([]);
+  });
+
+  it("is a factory without a way out, at any loss, once", () => {
+    const { store, watch, ticks } = makeFactories();
+    ticks(1, [], 1000);
+    expect(ticks(STOPPED_FOR - 1, [7], 1000)).toEqual([]);
+    store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true; // so that its stock is of no use to it
+    expect(watch.observe(store)).toEqual([{ kind: "stopped", province: 7, advice: "cut" }]);
+    expect([...ticks(100, [7], 1000), ...ticks(5, [], 1000), ...ticks(50, [7], 1000)]).toEqual([]);
+    ticks(OVER_FOR, [], 1000);
+    expect(ticks(50, [7], 1000)).toEqual([7]);
+    // All that the nation makes: told once and not for the loss too.
+    const small = makeFactories();
+    small.store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true;
+    small.ticks(1, [], 1);
+    expect(small.ticks(100, [7], 1)).toEqual([7]);
+  });
+
+  it("is no news that factories stood still when the player came in", () => {
+    const { ticks } = makeFactories();
+    expect(ticks(200, [0, 1, 7])).toEqual([]);
+  });
+
+  it("says why they stand still, in the words of most of them", () => {
+    const stopped = (province: number, advice: Advice): Happening => ({ kind: "stopped", province, advice });
+    expect(bundle([stopped(0, "use"), stopped(1, "queue"), stopped(0, "use"), stopped(2, "queue")], String).text)
+      .toBe("칸이 가득 차 공장 3곳이 멈췄습니다 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다");
+    expect(bundle([stopped(0, "full")], () => "가")!.text).toContain("닿는 허브에 자리가 거의 없습니다");
+  });
+
   it("is nothing of what the production list builds and raises", () => {
     const store = makeStore(500);
-    const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, shortage: 0, ...more });
+    const work = (id: number, more: object) => ({ id, kind: WorkKind.FACTORY, province: 1, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: 0, ...more });
     store.works = [
       work(1, {}), work(2, { kind: WorkKind.RAIL, province: 0, other: 1 }),
       work(3, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }), work(4, { kind: WorkKind.RAISE, province: 5, level: 0, army: 4 }),
@@ -129,6 +205,8 @@ describe("why an order was refused", () => {
     expect(refusal(RejectReason.UNSPECIFIED, { ...plain, staffDown: true })).toBe(S.staffDownOrder);
     expect(refusal(RejectReason.UNSPECIFIED, plain)).toBe(S.reject[0]);
     expect(refusal(RejectReason.PLAN_FULL, { ...plain, queued: true })).toBe(S.stopsFull(8));
+    expect(refusal(RejectReason.QUEUE_FULL, { ...plain, paused: true })).toBe(S.fullWhilePaused);
+    expect(refusal(RejectReason.QUEUE_FULL, plain)).toBe(S.reject[RejectReason.QUEUE_FULL]);
     expect(refusal(RejectReason.CORPS_FULL, { ...plain, unsent: true })).toBe(S.reject[RejectReason.CORPS_FULL]);
   });
 });

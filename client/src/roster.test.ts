@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, Lack, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { choose, doing, sections } from "./roster";
 import { type Army, type Division, Store, StaticInfo } from "./store";
 
@@ -21,7 +21,7 @@ const army = (id: number, more: Partial<Army> = {}): Army => ({
 
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `제${id}보병사단`, province: 0, strength: 100, org: 60, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, supply: 1000, shortage: 0, received: 0, army: 1, post: -1,
+  path: [], waypoints: [], progress: 0, lack: 0, received: 0, army: 1, post: -1,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 
@@ -81,7 +81,7 @@ describe("doing", () => {
     expect(of({})).toEqual({ what: "holding", direct: false });
     expect(of({ org: 30 }).what).toBe("recovering");
     expect(of({ strength: 50 }).what).toBe("recovering");
-    expect(of({ org: 30, supply: 0 }).what).toBe("stranded");
+    expect(of({ org: 30, lack: Lack.CUT }).what).toBe("stranded");
     expect(of({ org: 30, path: [1], post: 1 })).toEqual({ what: "moving", direct: false });
     expect(of({ org: 10, path: [2], post: 2, halt: Halt.ORGANIZATION }).what).toBe("recovering"); // waits at the border
     expect(of({ org: 30, path: [2], halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: true });

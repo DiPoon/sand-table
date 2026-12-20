@@ -42,7 +42,7 @@ pub struct UnitType {
     pub defense: i64,
     /// 이동 속도(km/틱).
     pub speed: i64,
-    /// 싸우지 않고 허브가 닿을 때 틱당 조직력 회복량.
+    /// 싸우지 않고 선 칸에 생산품이 있을 때 틱당 조직력 회복량.
     pub org_recovery: i64,
     /// 전투 폭에서 차지하는 너비.
     pub width: i64,
@@ -141,26 +141,36 @@ pub struct Rules {
 /// 데이터 파일에서는 1 단위이고, 여기서는 상태와 같은 1,000분의 1 단위([`PRODUCT`])다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EconomyRules {
-    /// 홉 수(0부터)마다의 집결 효율(‰). 표를 벗어난 홉은 0이다.
-    pub gathering: Vec<i64>,
-    /// 홉 수(0부터)마다의 분배 효율(‰). 표를 벗어난 홉은 0이다.
-    pub delivery: Vec<i64>,
     /// 생산 시설의 레벨마다 틱당 생산량.
     pub factory_output: Vec<i64>,
     /// 허브의 레벨마다 최대 저장량.
     pub hub_storage: Vec<i64>,
-    /// 허브의 레벨마다 틱당 분배 능력.
-    pub hub_throughput: Vec<i64>,
-    /// 철도의 레벨마다 틱당 수송 능력.
+    /// 허브가 없는 칸의 최대 저장량.
+    pub cell_storage: i64,
+    /// 철도의 레벨마다 그 구간이 틱당 나르는 양.
     pub rail_capacity: Vec<i64>,
+    /// 철도가 없는 구간이 틱당 나르는 양.
+    pub road_capacity: i64,
     /// 병력 1을 채우는 데 드는 생산품.
     pub repair_cost: i64,
+    /// 조직력 1을 온전한 빠르기로 되찾는 데 드는 생산품.
+    pub org_cost: i64,
+    /// 선 칸에 생산품이 없을 때 조직력이 돌아오는 빠르기(‰).
+    pub unsupplied_recovery: i64,
     /// 생산 시설을 짓는 값.
     pub factory_build: BuildRules,
     /// 허브를 짓는 값.
     pub hub_build: BuildRules,
     /// 철도를 놓는 값. 변 하나의 것이다.
     pub rail_build: BuildRules,
+    /// 시설 한 레벨을 철거하는 데 걸리는 틱.
+    pub demolish_ticks: i64,
+    /// 한 진영이 함께 걸어 둘 수 있는 보내기의 수.
+    pub max_sends: usize,
+    /// 보내기 하나의 최대 양.
+    pub max_send: i64,
+    /// 보내기의 길의 최대 칸 수. 양 끝을 센다.
+    pub max_route: usize,
 }
 
 /// 시설 한 종류를 짓는 값. `cost`의 길이가 지어서 올릴 수 있는 가장 높은 레벨이다. 지도가 처음부터
@@ -177,9 +187,20 @@ pub struct BuildRules {
 pub const PRODUCT: i64 = 1000;
 
 impl EconomyRules {
-    /// 홉 수가 `hops`인 곳에서의 효율(‰).
-    pub fn efficiency(table: &[i64], hops: usize) -> i64 {
-        table.get(hops).copied().unwrap_or(0)
+    /// 허브의 레벨이 `hub`인 칸의 최대 저장량. 허브가 없으면(0) 보통 칸이다.
+    pub fn storage(&self, hub: u8) -> i64 {
+        match hub {
+            0 => self.cell_storage,
+            level => Self::at_level(&self.hub_storage, level),
+        }
+    }
+
+    /// 철도의 레벨이 `rail`인 구간이 틱당 나르는 양. 철도가 없으면(0) 보통 길이다.
+    pub fn capacity(&self, rail: u8) -> i64 {
+        match rail {
+            0 => self.road_capacity,
+            level => Self::at_level(&self.rail_capacity, level),
+        }
     }
 
     /// 레벨 `level`의 값. 시설이 없으면(0) 0이다.
@@ -303,7 +324,7 @@ pub struct World {
     pub armies: Vec<InitialArmy>,
     /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰).
     pub initial_stock: i64,
-    /// 제한 시간(틱). 이 틱을 마치면 판이 끝나고 실제 집결량을 견준다(rules.md §10). 없으면
+    /// 제한 시간(틱). 이 틱을 마치면 판이 끝나고 돌고 있는 생산량을 견준다(rules.md §10). 없으면
     /// 시간으로는 끝나지 않는다.
     pub time_limit: Option<u64>,
     /// 가진 생산 시설의 레벨을 모두 더한 것이 시작할 때의 이만큼(‰)보다 적으면 그 진영은

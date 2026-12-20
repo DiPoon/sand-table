@@ -7,8 +7,8 @@ use std::path::Path;
 
 use sim::testkit::{Script, grid};
 use sim::{
-    Build, Claimant, Command, CommanderId, Death, DivisionId, Engine, FactionId, Halt, Membership,
-    Order, ProvinceId, State, UnitTypeId, World,
+    Build, Command, CommanderId, Death, DivisionId, Engine, FactionId, Halt, Membership, Order,
+    ProvinceId, State, UnitTypeId, World,
 };
 use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
 
@@ -40,9 +40,10 @@ fn snapshot_plus_deltas_equals_the_view() {
             .collect();
         let mut last = client.clone();
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
-        let mut saw_rail_change = false;
+        let (mut kept, mut finished) = (0, 0);
         for _ in 0..1500 {
-            let commands = script.commands(engine.world(), &state, 30);
+            let mut commands = script.commands(engine.world(), &state, 30);
+            commands.extend(script.sends(engine.world(), &state, 2));
             let result = engine.step(&mut state, &commands);
             for (i, &faction) in ids.iter().enumerate() {
                 let current = View::build(engine.world(), &state, faction);
@@ -53,7 +54,9 @@ fn snapshot_plus_deltas_equals_the_view() {
                         RemoveReason::OutOfSight => saw_out_of_sight = true,
                     }
                 }
-                saw_rail_change |= !delta.rails.is_empty();
+                // 길은 처음 한 번만 보낸다.
+                kept += delta.sends.iter().filter(|s| s.path.is_none()).count();
+                finished += delta.finished_sends.len();
                 client[i].apply(&delta);
                 assert_eq!(
                     client[i],
@@ -70,29 +73,30 @@ fn snapshot_plus_deltas_equals_the_view() {
             "{name}: the run did not show both reasons (destroyed {saw_destroyed}, \
              out of sight {saw_out_of_sight})"
         );
-        assert!(saw_rail_change, "{name}: no railway ever carried anything");
+        assert!(kept > 100 && finished > 100, "{name}: {kept} {finished}");
     }
 }
 
-/// 시설의 레벨은 모두에게 보이고, 재고와 분배와 스테이트와 장부와 철도의 흐름은 자기 것만
-/// 보인다(economy.md §10). 시야 안이어도 그렇다.
+/// 시설의 레벨은 모두에게 보이고, 재고와 보내기와 장부는 자기 것만 보인다(economy.md §10). 시야 안이어도
+/// 그렇다.
 #[test]
-fn stocks_flows_and_books_are_only_for_the_owner() {
+fn stocks_sends_and_books_are_only_for_the_owner() {
     let world = sample();
     let ids = factions(&world);
     let mut script = Script::new(&world, 7);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(42);
-    let (mut own_flow, mut own_stock, mut watched) = (false, false, false);
+    let (mut own_send, mut own_stock, mut watched) = (false, false, false);
     for _ in 0..300 {
-        let commands = script.commands(engine.world(), &state, 30);
+        let mut commands = script.commands(engine.world(), &state, 30);
+        commands.extend(script.sends(engine.world(), &state, 2));
         engine.step(&mut state, &commands);
         for &faction in &ids {
             let view = View::build(engine.world(), &state, faction);
             let book = &state.factions[faction.index()];
             assert_eq!(
-                (view.faction.gathered, view.faction.repaired),
-                (book.gathered, book.repaired)
+                (view.faction.made, view.faction.repaired),
+                (book.made, book.repaired)
             );
             for (seen, province) in view.provinces.iter().zip(&state.provinces) {
                 assert_eq!((seen.hub, seen.factory), (province.hub, province.factory));
@@ -106,14 +110,13 @@ fn stocks_flows_and_books_are_only_for_the_owner() {
             }
             for (seen, rail) in view.rails.iter().zip(&state.rails) {
                 assert_eq!((seen.a, seen.b, seen.level), (rail.a, rail.b, rail.level));
-                let ours = [rail.a, rail.b].map(|p| state.controller(p) == Some(faction));
-                assert_eq!(seen.flow, (ours == [true; 2]).then_some(rail.flow));
-                own_flow |= seen.flow.is_some_and(|flow| flow != 0);
             }
+            assert_eq!(view.sends, state.sends[faction.index()].list);
+            own_send |= view.sends.iter().any(|s| s.moved > 0);
         }
     }
     assert!(
-        own_flow && own_stock && watched,
+        own_send && own_stock && watched,
         "the run showed too little"
     );
 }
@@ -238,8 +241,6 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
         own: own.then(|| OwnDetails {
             path: Vec::new(),
             progress: 0,
-            supply: 0,
-            shortage: None,
             received: 0,
             army: None,
             halt: None,
@@ -362,13 +363,12 @@ fn a_death_out_of_sight_is_not_revealed() {
     ];
     let faction = FactionView {
         potential: 0,
-        gathered: 0,
+        made: 0,
         repaired: 0,
         built: 0,
         mustered: 0,
         wasted: 0,
         works: Vec::new(),
-        order: Vec::new(),
     };
     let before = View {
         tick: 1,
@@ -376,6 +376,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         provinces: provinces.clone(),
         divisions: vec![division(3, 1, 0, true), division(7, 2, 0, false)],
         armies: Vec::new(),
+        sends: Vec::new(),
         faction: faction.clone(),
         scores: Vec::new(),
     };
@@ -385,6 +386,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         provinces,
         divisions: Vec::new(),
         armies: Vec::new(),
+        sends: Vec::new(),
         faction,
         scores: Vec::new(),
     };
@@ -433,6 +435,7 @@ fn construction_is_private_until_it_is_done() {
     let ids = factions(&world);
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(1);
+    state.provinces[1].stock = 400 * sim::PRODUCT;
     let order = |order| Command {
         faction: ids[0],
         order,
@@ -454,16 +457,12 @@ fn construction_is_private_until_it_is_done() {
             army: None,
             count: 1,
         },
-        Order::Prioritize {
-            who: Claimant::Rails,
-            before: Some(Claimant::Fighting),
-        },
     ]
     .map(order);
     let quiet = View::build(engine.world(), &state, ids[1]);
     assert!(engine.step(&mut state, &orders).rejections.is_empty());
     let ours = View::build(engine.world(), &state, ids[0]);
-    assert_eq!((ours.faction.works.len(), ours.faction.order.len()), (3, 6));
+    assert_eq!(ours.faction.works.len(), 3);
     assert_eq!(ours.provinces[1].own.unwrap().factory_work, 30_000);
     assert_eq!((ours.rails[0].level, ours.rails[0].work), (0, Some(20_000)));
     let theirs = View::build(engine.world(), &state, ids[1]);
@@ -489,27 +488,6 @@ fn construction_is_private_until_it_is_done() {
     let seen = View::build(engine.world(), &state, ids[0]);
     assert_eq!((seen.rails[0].level, seen.rails[0].work), (1, None));
     assert_eq!(seen.provinces[1].factory, 2);
-}
-
-/// 칸마다 거기서 받는 효율과, 한 칸 더 나가면 받을 효율이 함께 보인다. 뒤의 것이 0이면 회복이 닿는
-/// 끝이다.
-#[test]
-fn the_edge_of_supply_is_in_the_view() {
-    let mut world = grid(8, 1, 2, 0);
-    for province in &mut world.provinces {
-        province.hub = 0;
-    }
-    world.provinces[0].hub = 1;
-    world.rules.economy.delivery = vec![1000, 600, 300];
-    let first = factions(&world)[0];
-    let mut engine = Engine::new(world);
-    let state = engine.initial_state(1);
-    let view = View::build(engine.world(), &state, first);
-    let seen: Vec<_> = view.provinces[..4]
-        .iter()
-        .map(|p| p.own.map(|own| (own.delivery, own.beyond)).unwrap())
-        .collect();
-    assert_eq!(seen, [(1000, 600), (600, 300), (300, 0), (0, 0)]);
 }
 
 /// 상대는 사단의 소속이 바뀐 것도, 군단이 늘어난 것도 모른다.
@@ -585,10 +563,10 @@ fn the_corps_the_other_faction_founds_cannot_be_inferred_from_our_view() {
     }
 }
 
-/// 제한 시간이 있는 판에서는 진영마다의 집결량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
-/// 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
+/// 제한 시간이 있는 판에서는 진영마다의 돌고 있는 생산량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
+/// 보내기와 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
 #[test]
-fn only_the_total_gathering_of_the_others_is_public() {
+fn only_the_total_output_of_the_others_is_public() {
     let mut world = grid(4, 1, 2, 0);
     for (at, province) in world.provinces.iter_mut().enumerate() {
         (province.hub, province.factory) = (1, 1 + u8::try_from(at).unwrap());
@@ -604,7 +582,7 @@ fn only_the_total_gathering_of_the_others_is_public() {
             assert!(view.scores.is_empty());
             continue;
         }
-        assert_eq!(view.scores, state.gatherings(&world));
+        assert_eq!(view.scores, state.output(&world));
         assert_eq!(view.scores, View::build(&world, &state, ids[1]).scores);
 
         // 상대의 시설은 레벨이 공개다. 합계 말고는 아무것도 더 드러나지 않는다.
@@ -622,7 +600,6 @@ fn only_the_total_gathering_of_the_others_is_public() {
         for province in &mut other.provinces {
             if province.controller == Some(ids[1]) {
                 province.stock /= 3;
-                province.load += 7;
                 province.factory_work += 11;
                 province.hub_work += 13;
             }
@@ -631,7 +608,7 @@ fn only_the_total_gathering_of_the_others_is_public() {
         assert_eq!(book.works.len(), 1);
         for amount in [
             &mut book.potential,
-            &mut book.gathered,
+            &mut book.made,
             &mut book.repaired,
             &mut book.built,
             &mut book.mustered,
@@ -640,6 +617,15 @@ fn only_the_total_gathering_of_the_others_is_public() {
             *amount += 17;
         }
         book.lost += 1;
+        other.sends[ids[1].index()] = sim::Sends {
+            last: 9,
+            list: vec![sim::Send {
+                id: sim::SendId(9),
+                path: vec![ProvinceId(2), ProvinceId(3)],
+                left: 500,
+                moved: 20,
+            }],
+        };
         assert_eq!(
             View::build(&world, &state, ids[0]),
             View::build(&world, &other, ids[0])

@@ -5,6 +5,7 @@
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
+  MatchPhase,
   ClientMessageSchema,
   type Command,
   type CommandResult,
@@ -98,15 +99,17 @@ const EXPECTED = new Set([
   // Works of the production list: the province or the hub was lost, the work was done or cancelled, or
   // the player ordered the same or filled the list of works meanwhile. The staff looks again.
   RejectReason.INVALID_SITE, RejectReason.NO_HUB, RejectReason.UNKNOWN_WORK, RejectReason.MAX_LEVEL, RejectReason.WORKS_FULL,
+  RejectReason.UNKNOWN_SEND, // all of it had gone already
+  RejectReason.MATCH_NOT_STARTED, // the staff supplies from the first view on, also in the lobby
 ]);
 
 // Fatal errors after which joining again with the same Hello makes sense.
 const RETRYABLE = new Set([ErrorCode.SLOW_CONSUMER, ErrorCode.SERVER_SHUTDOWN]);
 
-/** The provinces and edges a command builds on. */
+/** The provinces and edges a command builds on, or tears down. */
 function sites(cmd: Command["cmd"]): string[] {
-  if (cmd.case === "build") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
-  if (cmd.case !== "buildRail") return [];
+  if (cmd.case === "build" || cmd.case === "demolish") return cmd.value.provinces.map((p) => `${cmd.value.facility}:${p}`);
+  if (cmd.case !== "buildRail" && cmd.case !== "demolishRail") return [];
   const { route } = cmd.value;
   return route.slice(1).map((b, i) => `rail:${Math.min(route[i], b)}:${Math.max(route[i], b)}`);
 }
@@ -135,13 +138,15 @@ export class Line implements LinePort {
   private staffBroken = false;
   /**
    * Marches and halts of the staff whose results are still to come, with the tick they were to be
-   * applied in, -1 until accepted. Nobody asked for them one by one.
+   * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
-  private readonly quiet = new Map<number, number>();
+  private readonly quiet = new Map<number, { applied: number; what: string }>();
   /** Changes of corps the staff gave while the connection was being replaced, with the match: they go with the next connection to it. */
   private held: { key: string; cmd: CommandCmd }[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
+  /** The match has not started: the server takes no sends. */
+  private lobby = false;
   /** Where the plan of the match being played is kept. */
   private planKey = "";
   /** What the browser keeps of each match, as the page had it at the start and as saved since. */
@@ -205,7 +210,7 @@ export class Line implements LinePort {
     });
   }
 
-  /** Builds and raises of the staff whose results are still to come: the staff is told of those refused. */
+  /** Builds, raises and sends of the staff whose results are still to come: the staff is told of those refused. */
   private readonly works = new Map<number, Command["cmd"]>();
   /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
   private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
@@ -266,11 +271,13 @@ export class Line implements LinePort {
         }
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
+        // Nothing moves before the match starts. The staff gives it again when it next looks, within six ticks of the start.
+        else if (cmd.case === "send" && this.lobby) this.drop(cmd);
         else if (cmd.case) {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
-          if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise") this.works.set(seq, cmd);
-          this.quiet.set(seq, -1);
+          if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise" || cmd.case === "send") this.works.set(seq, cmd);
+          this.quiet.set(seq, { applied: -1, what: cmd.case });
           if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
         }
       }
@@ -382,7 +389,9 @@ export class Line implements LinePort {
       return this.show(bytes, at);
     }
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
+    if (msg.case === "matchStatus") this.lobby = msg.value.phase === MatchPhase.LOBBY;
     if (msg.case === "welcome") {
+      this.lobby = msg.value.status?.phase === MatchPhase.LOBBY;
       this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
@@ -419,7 +428,7 @@ export class Line implements LinePort {
       }
       if (msg.case === "delta") {
         const tick = Number(msg.value.tick);
-        for (const [seq, applied] of this.quiet) {
+        for (const [seq, { applied }] of this.quiet) {
           if (applied < 0 || tick < applied) continue;
           this.quiet.delete(seq);
           this.works.delete(seq);
@@ -451,15 +460,19 @@ export class Line implements LinePort {
       const stage = r.status === CommandStatus.ACCEPTED ? CancelStage.ACCEPTED : CancelStage.REFUSED;
       this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage, applyTick: r.applyTick }) });
     }
-    if (!this.quiet.has(r.clientSeq)) return this.show(bytes, at);
-    if (r.status === CommandStatus.ACCEPTED) return void this.quiet.set(r.clientSeq, Number(r.applyTick));
+    const asked = this.quiet.get(r.clientSeq);
+    if (!asked) return this.show(bytes, at);
+    if (r.status === CommandStatus.ACCEPTED) {
+      asked.applied = Number(r.applyTick);
+      return;
+    }
     this.quiet.delete(r.clientSeq);
     const work = this.works.get(r.clientSeq);
     this.works.delete(r.clientSeq);
     if (work) this.drop(work);
     const why = RejectReason[r.reason] ?? String(r.reason);
     this.refused[why] = (this.refused[why] ?? 0) + 1;
-    if (!EXPECTED.has(r.reason)) console.warn(`a march of the staff was refused: ${RejectReason[r.reason]}`);
+    if (!EXPECTED.has(r.reason)) console.warn(`an order of the staff was refused: ${asked.what}, ${RejectReason[r.reason]}`);
   }
 
   private reconnectNow() {

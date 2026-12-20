@@ -1,15 +1,15 @@
 //! 자동 생산 목록: 남는 생산품으로 무엇을 어디까지 할지(economy.md §12).
 //!
 //! 플레이어는 아홉 줄([`Line`])의 차례와 목표만 정한다([`ProductionList`]). 참모는 뷰를 보고 그 줄들이
-//! 할 일을 만들어 서버에 짓기와 만들기로 시키고, 생산품을 받는 차례를 목록의 차례에 맞춘다. 서버는
+//! 할 일을 만들어 서버에 짓기와 만들기로 시키고, 필요한 칸으로 생산품을 목록의 차례대로 보낸다. 서버는
 //! 목록을 모른다.
 //!
-//! 두 가지를 나눠 두었다. 물류의 계산이 바뀌면 뒤의 것만 갈아 끼운다.
+//! 두 가지를 나눠 두었다.
 //!
 //! - **무엇을 어디에 시킬지**: `choose.rs`. 위의 줄부터 재고를 떼어 가며 고른다. 재고를 세는 것은
-//!   `books.rs`고, 떨어진 허브를 이을 길을 고르는 것은 `connect.rs`, 막힌
-//!   철도를 풀 길을 고르는 것은 `jams.rs`다.
-//! - **누가 먼저 받는지**: `supply.rs`. 서버의 "받는 차례"에 줄의 차례를 옮겨 적는다.
+//!   `books.rs`고, 떨어진 허브를 이을 길을 고르는 것은 `connect.rs`, 좁은
+//!   구간을 풀 길을 고르는 것은 `jams.rs`다.
+//! - **어디에 먼저 보낼지**: `supply.rs`. 목록을 켜지 않아도 돈다.
 //!
 //! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
 //! 다시 시키지 않는다.
@@ -21,6 +21,7 @@ use view::View;
 
 use crate::desk::Desk;
 use crate::map::Map;
+use crate::supply::{Net, Segments};
 
 mod books;
 mod choose;
@@ -29,23 +30,30 @@ mod follow;
 mod jams;
 mod supply;
 
+pub use supply::Lack;
+pub(crate) use supply::{AskedSend, Narrow, Supply};
+
 /// 목록을 다시 따지는 간격(틱). 목록을 고치면 다음 뷰에서 바로 따진다.
 pub const JUDGE_EVERY: u64 = 6;
 /// 시킨 것이 이만큼(틱) 지나도 뷰에 나타나지 않고 거부됐다는 말도 없으면 잃은 것으로 본다. 가장 빠른 배속에서 1초 남짓이다.
 /// 그보다 짧게 잡으면, 늦게 닿는 명령을 잊고 같은 것을 또 시킨다.
 pub(crate) const LATE: u64 = 24;
-/// 철도가 이만큼(틱) 내리 한도까지 차 있어야 막힌 것으로 본다. 재고를 고르게 나누는 동안 잠깐 차는 것은
-/// 넓힐 까닭이 아니다.
+/// 한 곳으로 가는 길이 이만큼(틱) 내리 좁아야 넓힌다. 한꺼번에 크게 다쳤을 때 잠깐 모자란 것은 넓힐 까닭이
+/// 아니다.
 pub const FULL_FOR: u64 = 24;
-/// 줄 하나가 함께 벌여 두는 일의 수의 처음 값([`ProductionList::works`]). 서버의 분배 계산은 일의 수에 따라
-/// 무거워지므로 묶어 둔다(operations.md §10). 줄마다 따로 세는 까닭은, 위의 줄이 철도에 막힌 일로 자리를 다 채워도 그 철도를
+/// 줄 하나가 함께 벌여 두는 일의 수의 바탕([`ProductionList::works`]). 재고를 여러 일이 조금씩 나눠 쓰면 아무것도
+/// 끝나지 않으므로 묶어 둔다. 줄마다 따로 세는 까닭은, 위의 줄이 좁은 구간에 막힌 일로 자리를 다 채워도 그 구간을
 /// 넓히는 줄에는 자리가 있어야 하기 때문이다.
+///
+/// 여기에 만드는 양으로 사단을 몇이나 한꺼번에 만들 수 있는지를 더한다(`Production::at_once`). 정해 둔 수만이면, 그보다
+/// 많이 만드는 나라는 남는 것을 다 쓰지 못해 공장이 선다.
 pub const MOST_WORKS: usize = 12;
 /// 이만큼(틱) 내리 하나도 받지 못한 일은 줄의 자리를 비켜 준다. 생산품이 닿지 않는 것이라, 자리를 쥐고 있으면
 /// 닿는 곳에도 시키지 못한다.
 pub const STARVED_FOR: u64 = 24;
-/// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도(200)까지 남은 것은 플레이어의 몫이다.
-const MOST_IN_ALL: usize = 150;
+/// 직접 시킨 일까지 모두 이만큼이면 더 시키지 않는다. 서버의 한도([`sim::MAX_WORKS`])까지 남은 것은 플레이어의
+/// 몫이다.
+const MOST_IN_ALL: usize = 250;
 
 /// 목록의 줄. 줄마다 남는 생산품으로 하는 일이 하나씩 있다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,7 +107,7 @@ impl Line {
         }
     }
 
-    /// 켜고 끌 수 있는가. 회복은 서버가 늘 하고, 직접 시킨 일은 하나씩 거둔다: 셋은 차례만 정한다.
+    /// 켜고 끌 수 있는가. 사단의 회복에는 늘 보내고, 직접 시킨 일은 하나씩 거둔다: 셋은 차례만 정한다.
     pub fn switchable(self) -> bool {
         !matches!(self, Self::Fighting | Self::Resting | Self::Manual)
     }
@@ -116,8 +124,7 @@ pub struct ProductionList {
     pub raise: UnitTypeId,
     /// 사단 창설의 줄이 군단마다 채울 수. 없으면 끝없이 만든다.
     pub per_corps: Option<u32>,
-    /// 줄 하나가 함께 벌여 두는 일의 수. 처음은 [`MOST_WORKS`]다. 화면에는 고치는 곳이 없다: 서버의 시간을
-    /// 묶는 값이라, 여러 나라의 참모를 돌리는 쪽이 정한다.
+    /// 줄 하나가 함께 벌여 두는 일의 수의 바탕. 처음은 [`MOST_WORKS`]다. 화면에는 고치는 곳이 없다.
     pub works: usize,
 }
 
@@ -204,8 +211,11 @@ pub enum Progress {
     Crowded,
     /// 남은 것은 플레이어가 취소한 것뿐이다.
     GivenUp,
-    /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다.
+    /// 이을 허브가 있지만 생산품이 닿지 않는다: 닿는 허브가 비었고 모이지도 않는다. 사단을 만드는 줄이면, 만들 땅에
+    /// 하나를 만들 재고도 공장도 없다.
     Barren,
+    /// 칸이 가득 차 멈춘 공장이 있어 더 짓지 않는다. 남는 것은 사단 창설이 쓴다.
+    Idle,
 }
 
 /// 목록이 시킬 일 하나: 서버에 시키면 같은 내용의 [`Job`]이 된다.
@@ -228,7 +238,7 @@ pub(crate) enum Task {
 }
 
 impl Task {
-    /// 서버의 일을 목록의 말로. 목록이 시키지 않는 것(허브, 독립 사단)이면 없다.
+    /// 서버의 일을 목록의 말로. 목록이 시키지 않는 것(허브, 독립 사단, 철거)이면 없다.
     fn of(job: &Job) -> Option<Self> {
         match *job {
             Job::Factory { at, level } => Some(Self::Factory { at, level }),
@@ -243,7 +253,7 @@ impl Task {
                 unit_type,
                 corps,
             }),
-            Job::Hub { .. } | Job::Raise { army: None, .. } => None,
+            Job::Hub { .. } | Job::Raise { army: None, .. } | Job::Demolish { .. } => None,
         }
     }
 
@@ -272,7 +282,8 @@ pub struct AutoWork {
     pub(crate) task: Task,
     /// 마지막으로 본, 창설의 진행량. 없어진 일이 다 된 것인지 취소된 것인지 가린다.
     pub(crate) progress: i64,
-    /// 마지막으로 받은 틱. 멈춰 있는 동안은 받은 것으로 친다.
+    /// 마지막으로 받은 틱. 플레이어나 재고 채우기가 멈춘 동안은 받은 것으로 치고, 위의 줄을
+    /// 기다리느라 멈춘 동안은 치지 않는다.
     pub(crate) fed: u64,
     /// 이 줄을 막는 철도를 푸는 일이라, 그 줄보다 먼저 받는다([`Production::put_ahead`]).
     pub(crate) ahead: Option<Line>,
@@ -283,7 +294,7 @@ pub struct AutoWork {
 impl AutoWork {
     /// 하루 내내 하나도 받지 못했는가.
     fn starved(&self, view: &View) -> bool {
-        view.tick >= self.fed + STARVED_FOR
+        view.tick >= self.fed.saturating_add(STARVED_FOR)
     }
 }
 
@@ -307,11 +318,54 @@ pub(crate) struct TheirWork {
     pub withdrawn: bool,
 }
 
-/// 재고를 채우는 동안 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
+/// 칸이 가득 차 멈춘 공장의 몫. 만든 것을 버리고 있는 동안에는 공장을 더 짓지 않는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Idle {
+    /// 만들 수 있는 것 가운데 만들지 못한 몫(100만분의 1)의, 요즘 이틀쯤의 평균.
+    pub share: i64,
+    /// 그래서 짓지 않고 있는가.
+    pub holding: bool,
+}
+
+impl Idle {
+    /// 평균이 이만큼이면 그만 짓는다.
+    const STOP: i64 = 50_000;
+    /// 이만큼까지 내려가야 다시 짓는다. 사이를 두지 않으면 켰다 껐다 한다.
+    const GO_ON: i64 = 20_000;
+    /// 따질 때마다 새 값을 이만큼(몇 분의 1) 섞는다.
+    const WEIGHT: i64 = 8;
+
+    /// 지난 틱에 만들 수 있던 양과 만들지 못한 양으로 고친다.
+    fn note(&mut self, potential: i64, wasted: i64) {
+        // 공장이 많으면 백만을 곱한 값이 i64를 넘는다.
+        let wasted = i128::from(wasted.clamp(0, potential.max(0)));
+        let now = wasted * 1_000_000 / i128::from(potential.max(1));
+        let now = i64::try_from(now).unwrap_or(1_000_000); // 백만을 넘지 않는다
+        self.share += (now - self.share) / Self::WEIGHT;
+        let line = if self.holding {
+            Self::GO_ON
+        } else {
+            Self::STOP
+        };
+        self.holding = self.share >= line;
+    }
+}
+
+/// 목록이 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Held {
     pub id: WorkId,
     pub stage: Stage,
+    pub cause: Cause,
+}
+
+/// 왜 멈춰 뒀는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// 재고가 목표에 찰 때까지.
+    Stock,
+    /// 그 칸의 재고가 위의 줄의 몫이라, 차례가 올 때까지.
+    Turn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,31 +426,21 @@ pub(crate) struct RefusedLink {
     pub edges: Vec<(ProvinceId, ProvinceId)>,
 }
 
-/// 플레이어가 취소한, 막힌 철도를 푸는 길. 이 허브들로는 더 나르지 않는다. 줄을 껐다 켜면 잊는다.
+/// 플레이어가 취소한, 좁은 구간을 푸는 길. 이 칸으로는 길을 더 내지 않는다. 줄을 껐다 켜면 잊는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RefusedRelief {
-    /// 더 받으려던 허브와, 똑같이 모자라고 거기로 저절로 가는 허브.
-    pub hubs: Vec<ProvinceId>,
+    /// 더 받으려던 칸.
+    pub at: ProvinceId,
     /// 취소한 변.
     pub edges: Vec<(ProvinceId, ProvinceId)>,
-    /// 취소할 때 그 허브들로 가는 길을 막고 있던 변.
-    pub jams: Vec<(ProvinceId, ProvinceId)>,
-}
-
-/// 한도까지 찬 철도와, 언제부터 차 있었는가.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FullRail {
-    pub a: ProvinceId,
-    pub b: ProvinceId,
-    pub since: u64,
 }
 
 /// 목록과, 그것으로 시킨 일의 기억. 참모의 저장에 함께 들어간다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Production {
     pub list: ProductionList,
-    /// 플레이어가 이 판에서 목록을 한 번이라도 고쳤는가. 아니면 서버에 아무것도 시키지 않고, 받는
-    /// 차례에도 손대지 않는다.
+    /// 플레이어가 이 판에서 목록을 한 번이라도 고쳤는가. 아니면 서버에 일을 시키지도 멈추지도 않는다.
+    /// 보급은 그래도 돈다.
     pub engaged: bool,
     /// 마지막으로 본 틱.
     pub seen: Option<u64>,
@@ -419,15 +463,13 @@ pub(crate) struct Production {
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
     pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
     pub refused: Vec<RefusedLink>,
-    /// 막힌 철도를 푸느라 짓고 있는 변마다, 더 받게 될 허브.
+    /// 좁은 구간을 푸느라 짓고 있는 변마다, 더 받게 될 칸.
     pub relieving: Vec<((ProvinceId, ProvinceId), ProvinceId)>,
     pub unrelieved: Vec<RefusedRelief>,
-    /// 허브가 적어도 이만큼의 걸음까지는 나눠 준다. 뷰에서 본 가장 큰 값이다: 규칙은 판 안에서 바뀌지 않는다.
-    pub steps: usize,
-    /// 플레이어에게 넘긴 일과 그 틱. 줄의 자리를 거두라고 시켰고, 그것이 뷰에 나타나기를 기다린다.
-    pub released: Vec<(WorkId, u64)>,
-    /// `(a, b)` 순이다.
-    pub full: Vec<FullRail>,
+    /// 자동 보급.
+    pub supply: Supply,
+    /// 공장이 얼마나 멈춰 있는가.
+    pub idle: Idle,
     /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
     pub standings: [Standing; 9],
 }
@@ -452,9 +494,8 @@ impl Production {
             refused: Vec::new(),
             relieving: Vec::new(),
             unrelieved: Vec::new(),
-            steps: 0,
-            released: Vec::new(),
-            full: Vec::new(),
+            supply: Supply::default(),
+            idle: Idle::default(),
             standings: Default::default(),
         }
     }
@@ -475,11 +516,12 @@ impl Production {
         self.judged = None;
     }
 
-    /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따진다. 서버에 시킬 것은 `out`에 더한다.
-    /// `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
+    /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
+    /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
     pub(crate) fn observe(
         &mut self,
         map: &Map,
+        segments: &Segments,
         desk: &Desk,
         view: &View,
         out: &mut Vec<sim::Order>,
@@ -488,21 +530,30 @@ impl Production {
             return; // 다시 접속해 같은 뷰를 또 받았다
         }
         let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
-        self.follow(map, desk.faction, view, elapsed, out);
-        self.time_rails(map, view);
+        self.follow(map, desk.faction, view, elapsed);
+        self.supply.follow(view);
         self.seen = Some(view.tick);
-        if !self.engaged {
-            return;
-        }
         let due = self
             .judged
-            .is_none_or(|tick| view.tick >= tick + JUDGE_EVERY);
-        if due || self.overdrawn(map, view) {
-            self.judge(map, desk, view, out);
-            self.judged = Some(view.tick);
+            .is_none_or(|tick| view.tick >= tick.saturating_add(JUDGE_EVERY));
+        let judging = self.engaged && (due || self.overdrawn(map, view));
+        if judging || self.supply.due(view.tick) {
+            let stale = self.stale_sends(map, desk.faction, view);
+            let kept = view.sends.iter().filter(|s| !stale.contains(&s.id));
+            let asked = self.supply.pending();
+            let mut net = Net::of(map, segments, view, kept.chain(&asked));
+            self.ship(map, desk.faction, view, &mut net, stale, out);
+            // 보낼 것을 다 정한 장부로 따진다. 그래야 어느 구간이 찼는지 보인다.
+            if judging {
+                if due {
+                    // 재고가 목표 아래로 내려가 때 없이 따질 때는 섞지 않는다. 아니면 평균의 길이가 달라진다.
+                    self.idle.note(view.faction.potential, view.faction.wasted);
+                }
+                self.judge(map, desk, view, &net, out);
+                self.judged = Some(view.tick);
+            }
         }
         self.measure(view);
-        self.line_up(view, out);
     }
 
     /// 줄마다 지난 틱에 받은 것을 센다.
@@ -545,5 +596,24 @@ impl Production {
 
     fn auto(&self, id: WorkId) -> Option<usize> {
         self.own.binary_search_by_key(&id, |o| o.id).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Idle;
+
+    /// 생산량이 가장 큰 공장이 로더가 받는 칸마다 있어도, 만들지 못한 몫을 재다 넘치지 않는다.
+    #[test]
+    fn the_share_of_idle_factories_does_not_overflow() {
+        let potential = (1 << 24) * 1_000_000 * sim::PRODUCT;
+        for (wasted, holding) in [(potential, true), (potential / 2, true), (0, false)] {
+            let mut idle = Idle::default();
+            for _ in 0..100 {
+                idle.note(potential, wasted);
+            }
+            assert_eq!(idle.holding, holding, "{wasted}");
+            assert!((0..=1_000_000).contains(&idle.share));
+        }
     }
 }

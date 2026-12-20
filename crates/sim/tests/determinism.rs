@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
-    Build, Claimant, Command, DecodeError, Decoder, Defeat, DefeatCause, DivisionId, Encoder,
-    Engine, FactionId, Hash, Job, Membership, Order, ProvinceId, State, Work, WorkId, World,
+    Build, Command, DecodeError, Decoder, Defeat, DefeatCause, DivisionId, Encoder, Engine,
+    FactionId, Hash, Job, Membership, Order, ProvinceId, Send, SendId, Sends, State, Structure,
+    Work, WorkId, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -113,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 11u32.to_le_bytes());
+    assert_eq!(bytes[..4], 12u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 10;
+    other_format[0] = 11;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(10))
+        Err(DecodeError::UnknownFormat(11))
     );
 }
 
@@ -151,7 +152,7 @@ fn every_field_survives_a_round_trip() {
     // 경제의 값은 모두 0이 아닌, 서로 다른 값을 넣는다.
     state.factions[1] = sim::FactionState {
         potential: 5678,
-        gathered: 4567,
+        made: 4567,
         repaired: 3456,
         built: 1357,
         mustered: 2468,
@@ -178,6 +179,18 @@ fn every_field_survives_a_round_trip() {
                 army: Some(sim::ArmyId(2)),
                 progress: 11,
             },
+            Job::Demolish {
+                what: Structure::Factory(ProvinceId(9)),
+                ticks: 3,
+            },
+            Job::Demolish {
+                what: Structure::Hub(ProvinceId(10)),
+                ticks: 4,
+            },
+            Job::Demolish {
+                what: Structure::Rail(ProvinceId(11), ProvinceId(12)),
+                ticks: 5,
+            },
         ]
         .into_iter()
         .zip(1..)
@@ -186,26 +199,23 @@ fn every_field_survives_a_round_trip() {
             job,
             paused: id == 1,
             received: i64::from(id) * 7,
-            shortage: Some(sim::Shortage::Stock),
         })
         .collect(),
-        order: vec![
-            Claimant::Work(WorkId(3)),
-            Claimant::Fighting,
-            Claimant::Resting,
-            Claimant::Army(sim::ArmyId(1)),
-            Claimant::Raising,
-            Claimant::Hubs,
-            Claimant::Division(DivisionId(4)),
-            Claimant::Rails,
-            Claimant::Factories,
-        ],
         lost: 13,
         defeat: Some(Defeat {
             cause: DefeatCause::Destroyed,
             heir: FactionId::new(1),
             left: 5,
         }),
+    };
+    state.sends[1] = Sends {
+        last: 8,
+        list: vec![Send {
+            id: SendId(6),
+            path: vec![ProvinceId(4), ProvinceId(5)],
+            left: 7_654_321,
+            moved: 1234,
+        }],
     };
     state.factions[0].defeat = Some(Defeat {
         cause: DefeatCause::Overrun,
@@ -217,11 +227,8 @@ fn every_field_survives_a_round_trip() {
     state.provinces[1].factory_work = 7654;
     state.provinces[1].hub_work = 6543;
     state.provinces[1].stock = 123_456_789_012;
-    state.provinces[1].load = 98_765;
     state.rails[0].level = 4;
     state.rails[0].work = 5432;
-    state.rails[0].flow = -4321;
-    state.divisions[0].shortage = Some(sim::Shortage::Rail);
     state.divisions[0].received = 87_654;
     let bytes = state.to_bytes();
     let decoded = State::decode(&bytes).unwrap();
@@ -232,13 +239,14 @@ fn every_field_survives_a_round_trip() {
     let mut quiet = state.clone();
     quiet.armies.clear();
     quiet.factions.clear();
+    quiet.sends.clear();
     quiet.divisions.truncate(1);
     quiet.divisions[0].entry = None;
     quiet.divisions[0].path.clear();
     let mut bytes = quiet.to_bytes();
     // 끝은 [들어갔는가(1) 떠나온 칸(4) 들어온 틱(8) 길의 길이(4) 진행도(8) 군단(4)][군단의 수(4)]
-    // [진영의 수(4)]다.
-    let from = bytes.len() - 4 - 4 - 4 - 8 - 4 - 8 - 4;
+    // [진영의 수(4)][보내기의 목록의 수(4)]다.
+    let from = bytes.len() - 4 - 4 - 4 - 4 - 8 - 4 - 8 - 4;
     bytes[from] = 7;
     assert_eq!(
         State::decode(&bytes),
@@ -264,8 +272,8 @@ fn command_round_trip() {
     assert_eq!(Command::decode(&mut decoder).unwrap(), command);
     decoder.finish().unwrap();
 
-    // 없는 번호와, 버전 10에서 없어진 명령의 번호.
-    for kind in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 26] {
+    // 없는 번호와, 없어진 명령의 번호(21, 22는 버전 12에서, 나머지는 버전 10에서).
+    for kind in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 21, 22, 30] {
         let mut bad_kind = bytes.clone();
         bad_kind[1] = kind;
         assert_eq!(
@@ -325,17 +333,19 @@ fn command_round_trip() {
         Order::CancelWorks {
             works: vec![WorkId(1)],
         },
-        Order::Prioritize {
-            who: Claimant::Army(army),
-            before: Some(Claimant::Hubs),
+        Order::Demolish {
+            facility: Build::Hub,
+            provinces: vec![p(2), p(3)],
         },
-        Order::Prioritize {
-            who: Claimant::Factories,
-            before: None,
+        Order::DemolishRail {
+            route: vec![p(2), p(3), p(4)],
         },
-        Order::ResetPriority { who: None },
-        Order::ResetPriority {
-            who: Some(Claimant::Work(WorkId(2))),
+        Order::Send {
+            path: vec![p(4), p(5), p(6)],
+            amount: 12_345_678,
+        },
+        Order::CancelSends {
+            sends: vec![SendId(3), SendId(9)],
         },
         Order::Surrender,
         Order::March {
@@ -362,7 +372,7 @@ fn command_round_trip() {
     // 기록을 읽는 쪽이 명령의 수를 미덥게 보는 데 쓰는 값이다.
     assert_eq!(lengths.iter().min(), Some(&Command::MIN_BYTES));
     let kinds: std::collections::BTreeSet<_> = orders.iter().map(Order::kind).collect();
-    assert_eq!(kinds.len(), 12, "모든 종류가 있다");
+    assert_eq!(kinds.len(), 14, "모든 종류가 있다");
     let bytes = encoder.into_bytes();
     let mut decoder = Decoder::new(&bytes);
     for order in &orders {
@@ -397,7 +407,7 @@ fn data_hash_sees_changes() {
     changed.rules.operations.max_queued += 1;
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
-    changed.rules.economy.delivery[2] -= 1;
+    changed.rules.economy.rail_capacity[2] -= 1;
     assert_ne!(changed.data_hash(), base);
     let mut changed = world.clone();
     changed.initial_stock += 1;
@@ -417,6 +427,21 @@ fn data_hash_sees_changes() {
     let mut changed = world.clone();
     changed.rules.economy.hub_build.pace += 1;
     assert_ne!(changed.data_hash(), base);
+    let spoils: [fn(&mut sim::EconomyRules); 8] = [
+        |e| e.cell_storage += 1,
+        |e| e.road_capacity += 1,
+        |e| e.org_cost += 1,
+        |e| e.unsupplied_recovery -= 1,
+        |e| e.demolish_ticks += 1,
+        |e| e.max_sends += 1,
+        |e| e.max_send += 1,
+        |e| e.max_route += 1,
+    ];
+    for spoil in spoils {
+        let mut changed = world.clone();
+        spoil(&mut changed.rules.economy);
+        assert_ne!(changed.data_hash(), base);
+    }
     let mut changed = world.clone();
     changed.unit_types[0].raise_cost += 1;
     assert_ne!(changed.data_hash(), base);
