@@ -3416,6 +3416,63 @@ fn a_corps_whose_front_is_overseas_is_raised_there() {
     );
 }
 
+/// 맡은 전선이 떨어진 두 땅에 걸치면 군단의 사단이 가장 많이 선 땅에서만 만든다. 적의 땅 하나가 두 땅과 모두 맞닿아 있다. 수가
+/// 같으면 번호가 작은 칸이 든 땅이고, 사단이 아직 없으면 첫 사단을 만들게 한 땅이다.
+#[test]
+fn a_front_on_two_lands_gets_the_divisions_where_the_corps_stands() {
+    let scenes: [(&[usize], Option<bool>); 5] = [
+        (&[0, 1, 7], Some(true)),
+        (&[5, 4, 10], Some(false)),
+        (&[1, 4, 10], Some(false)),
+        (&[4, 1], Some(true)),
+        (&[], None),
+    ];
+    for (troops, left) in scenes {
+        let (world, corps) = split_world(&[troops]);
+        let mut game = chosen(world, &corps);
+        game.hold_front(corps[0], 2);
+        game.run(600);
+        let raised = raised_for(&game, Some(corps[0]));
+        let left = left.unwrap_or(raised[0]);
+        assert!(
+            raised.len() > 5 && raised.iter().all(|&l| l == left),
+            "{troops:?}: {raised:?}"
+        );
+    }
+}
+
+/// 야전군의 전선에서 구간을 받지 못한 군단도 그렇다: 아직 실행하지 않았거나, 실행 중이어도 칸보다 군단이 많을 때다.
+#[test]
+fn a_corps_without_a_sector_gets_its_divisions_where_it_stands() {
+    let scenes: [(bool, &[&[usize]]); 2] = [
+        (false, &[&[0, 1], &[4, 10]]),
+        (true, &[&[1], &[7], &[0], &[4, 10]]),
+    ];
+    for (start, troops) in scenes {
+        let (world, corps) = split_world(troops);
+        let mut game = chosen(world, &corps);
+        hold_as_field(&mut game, &corps, p(2));
+        let field = game.staff.armies().find(|a| a.field).unwrap().id;
+        if !start {
+            game.order(Order::Stop { army: field });
+        }
+        game.run(2);
+        let armies = game.staff.armies();
+        let sectors: Vec<_> = armies.flat_map(|a| a.sectors.iter().map(|s| s.1)).collect();
+        let without = corps.iter().filter(|c| !sectors.contains(c)).count();
+        assert_eq!(without, if start { 1 } else { 2 }, "{sectors:?}");
+        game.run(600);
+        for (&army, at) in corps.iter().zip(troops) {
+            let raised = raised_for(&game, Some(army));
+            let left = at[0] % 6 < 2;
+            assert!(
+                raised.len() > 2 && raised.iter().all(|&l| l == left),
+                "{start} {army:?}: {raised:?}"
+            );
+        }
+    }
+}
+
 /// 받게 한 군단에만 넣는다. 여럿이면 사단이 적은 쪽부터, 군단마다의 수까지다.
 #[test]
 fn only_the_corps_that_receive_get_divisions() {
