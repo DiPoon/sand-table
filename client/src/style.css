@@ -77,12 +77,16 @@ canvas.map {
 .panel > :not(.panel-body) {
   flex: none;
 }
-/* A long list of divisions leaves room for what can be done there. */
-.panel-here {
+/* A long list of divisions leaves room for what is below, and ends with the panel where that is short. */
+.panel > .panel-here {
+  flex: 0 1 auto;
   max-height: 34vh;
   overflow-y: auto;
 }
-.panel-here + .site-controls {
+.panel > .panel-here:not(:empty) {
+  min-height: 60px;
+}
+.panel-head + .site-controls {
   margin: 10px 0;
 }
 .division-controls {

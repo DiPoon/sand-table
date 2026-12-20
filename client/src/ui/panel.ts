@@ -34,7 +34,7 @@ export class InfoPanel {
   readonly box: HTMLElement;
   /** What a province is called and what stands there. It has as many rows from one view to the next. */
   private readonly head: HTMLElement;
-  /** The divisions in a province. They come and go seldom, and are what it is mostly opened for. */
+  /** The divisions in a province. Below what can be done there: they come and go, and would move it. */
   private readonly here: HTMLElement;
   /** What is written anew with every view, with rows that come and go: below all that can be pressed. */
   private readonly root: HTMLElement;
@@ -50,8 +50,8 @@ export class InfoPanel {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
     this.head = el("div", "panel-head", this.box);
-    this.here = el("div", "panel-here", this.box);
     this.site = new SiteControls(this.box, actions);
+    this.here = el("div", "panel-here", this.box);
     this.root = el("div", "panel-body", this.box);
     // While a button is down nothing in the whole panel is drawn, so that it stays under the pointer.
     this.press = new Press(this.box);

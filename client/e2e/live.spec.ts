@@ -99,6 +99,45 @@ test("what is held down survives the ticks", async ({ context }) => {
     await expect.poll(() => a.evaluate(() => window.sandtable.selected.size)).toBe(1);
   });
 
+  await test.step("what can be done in a province stays where it is while divisions come and go", async () => {
+    await a.keyboard.press("Escape");
+    const at = await a.evaluate(() => {
+      const g = window.sandtable;
+      const id = g.store.provinces.findIndex((p) => p.own && p.hub > 0);
+      const s = g.screenOf(id)!;
+      return { x: s.x, y: s.y + g.geometry!.spacing[id] * g.cam.scale * 0.42 };
+    });
+    await a.mouse.click(at.x, at.y);
+    await expect(a.locator(".site-controls .raise-button")).toBeVisible();
+    // None, some and more than fit, in turn with the ticks; in one list, and in the three of a battle.
+    await a.evaluate(() => {
+      const { store } = window.sandtable;
+      const real = store.divisionsIn.bind(store);
+      const own = store.divisions.filter((d) => d.own);
+      store.divisionsIn = (id) => {
+        const n = [0, 3, 40, 1][store.tick % 4];
+        return [...real(id).slice(0, 0), ...Array.from({ length: n }, (_, i) => ({ ...own[i % own.length], retreating: store.tick % 8 > 3 && i % 2 > 0 }))];
+      };
+    });
+    const seen = await a.evaluate(async () => {
+      const { store } = window.sandtable;
+      const places = new Set<string>();
+      const lengths = new Set<number>();
+      const until = store.tick + 16;
+      while (store.tick < until) {
+        const buttons = [...document.querySelectorAll(".site-controls .raise-button, .site-controls .build-hub, .site-controls .rally")];
+        places.add(buttons.map((b) => Math.round(b.getBoundingClientRect().top)).join());
+        lengths.add(document.querySelectorAll(".panel-here li").length);
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return { places: [...places], lengths: [...lengths].sort((x, y) => x - y) };
+    });
+    expect(seen.lengths).toEqual(expect.arrayContaining([0, 1, 3, 40]));
+    expect(seen.places).toHaveLength(1);
+    await a.evaluate(() => delete (window.sandtable.store as { divisionsIn?: unknown }).divisionsIn);
+    await a.keyboard.press("Escape");
+  });
+
   await test.step("cards, orders and the brush of a corps", async () => {
     await press(a, '.army[data-army="1"]');
     await expect.poll(() => a.evaluate(() => window.sandtable.army)).toBe(1);
