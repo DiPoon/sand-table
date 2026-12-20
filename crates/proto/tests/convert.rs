@@ -379,6 +379,8 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::Favor { army, on: true },
         Order::Favor { army, on: false },
+        Order::Receive { army, on: true },
+        Order::Receive { army, on: false },
     ];
     for order in orders {
         let bytes = wire::staff_order_message(&order).encode_to_vec();

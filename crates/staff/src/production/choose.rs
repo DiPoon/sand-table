@@ -8,7 +8,7 @@
 //! 허브의 둘레에는 더 벌이지 않는다. 남는 것은 모아 두지 않고 아래의 줄로 보낸다: 거기에 좁은 구간을
 //! 푸는 줄이 있다.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -148,6 +148,9 @@ impl Production {
         for asked in &self.asked {
             judgement.note(asked.task);
         }
+        for receiver in &mut self.receivers {
+            receiver.progress = Progress::Off; // 사단 창설의 줄을 따지면 다시 적는다
+        }
         // 막힌 철도를 푸는 줄이 이번에 따지면 다시 적는다.
         self.supply.walled.clear();
         self.supply.unpaid.clear();
@@ -180,7 +183,9 @@ impl Production {
                     }
                 }
             }
-            let endless = line == Line::Raise && on && self.list.per_corps.is_none();
+            // 군단 없이 만드는 데에는 군단마다의 수가 없다.
+            let bounded = self.list.per_corps.is_some() && !self.raises_loose();
+            let endless = line == Line::Raise && on && !bounded;
             let able = !matches!(
                 standing.progress,
                 Progress::NoHub | Progress::NoCorps | Progress::GivenUp
@@ -461,7 +466,7 @@ impl Production {
             let Some(c) = front.corps.iter().filter(lacks).min_by_key(spare) else {
                 break;
             };
-            if self.gave_up(GivenUp::Corps(Line::Front, c.id)) {
+            if self.gave_up(GivenUp::Corps(Line::Front, Some(c.id))) {
                 outcome.given_up = true;
                 tried.push(c.id);
                 continue;
@@ -469,7 +474,8 @@ impl Production {
             let held = front.cells.iter().filter(|&&p| front.holds(c.id, p));
             let from: Vec<_> = held.filter(|p| here(p)).copied().collect();
             let unit = j.map.garrison();
-            if !outcome.add(j.raise(Line::Front, unit, c.id, &from)) {
+            let hubs = hubs_near(j.map, j.desk.faction, j.view, &from);
+            if !outcome.add(j.raise(Line::Front, unit, Some(c.id), hubs)) {
                 break;
             }
             if outcome.last_started {
@@ -556,12 +562,25 @@ impl Production {
         }
     }
 
-    /// 사단 창설: 사단이 가장 적은 군단에 넣는다. 군단마다의 수를 정했으면 거기까지다.
-    fn raise(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+    /// 받는 군단이 하나도 없어, 만든 사단을 군단 없이 두는가.
+    fn raises_loose(&self) -> bool {
+        !self.all_receive && self.receivers.is_empty()
+    }
+
+    /// 사단 창설: 새 사단을 받는 군단 가운데 사단이 가장 적은 군단에 넣는다. 군단마다의 수를 정했으면 거기까지다. 받는 군단이
+    /// 없으면 만든 허브에 군단 없이 둔다.
+    ///
+    /// 저마다 제 땅([`Judgement::hubs_for`])에서만 만든다. 거기서 만들 수 없는 군단은 건너뛰고 그 까닭을 적는다.
+    fn raise(&mut self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        if self.raises_loose() {
+            return self.raise_loose(j, standing);
+        }
         let mut corps: Vec<(usize, ArmyId)> = Vec::new();
         for army in j.desk.armies.iter().filter(|a| !a.field) {
-            let troops = members(j.desk, army.id) + j.coming(army.id);
-            corps.push((troops, army.id));
+            if self.all_receive || self.receivers.iter().any(|r| r.army == army.id) {
+                let troops = members(j.desk, army.id) + j.coming(army.id);
+                corps.push((troops, army.id));
+            }
         }
         if corps.is_empty() {
             standing.progress = Progress::NoCorps;
@@ -576,18 +595,27 @@ impl Production {
                 standing.done += count(short.min(j.coming(id)));
             }
         }
+        let lands = Lands::of(j.map, j.desk);
+        let mut each: Vec<(ArmyId, Outcome)> =
+            corps.iter().map(|c| (c.1, Outcome::default())).collect();
         let mut outcome = Outcome::default();
         corps.retain(|&(_, id)| {
-            let gave_up = self.gave_up(GivenUp::Corps(Line::Raise, id));
-            outcome.given_up |= gave_up && members(j.desk, id) < limit;
+            let gave_up = self.gave_up(GivenUp::Corps(Line::Raise, Some(id)));
+            let missed = gave_up && members(j.desk, id) < limit;
+            outcome.give_up(missed);
+            let of = each.iter_mut().find(|e| e.0 == id);
+            of.into_iter().for_each(|e| e.1.give_up(missed));
             !gave_up
         });
         while let Some(&(n, id)) = corps.iter().min() {
             if n >= limit {
                 break;
             }
-            let from = stands(j.desk, id);
-            if !outcome.add(j.raise(Line::Raise, self.list.raise, id, &from)) {
+            let hubs = j.hubs_for(&lands, id);
+            let raised = j.raise(Line::Raise, self.list.raise, Some(id), hubs);
+            let of = each.iter_mut().find(|e| e.0 == id);
+            of.into_iter().for_each(|e| _ = e.1.add(raised));
+            if !outcome.add(raised) {
                 break;
             }
             let index = corps.iter().position(|c| c.1 == id).unwrap_or(0);
@@ -595,6 +623,28 @@ impl Production {
                 corps[index].0 += 1;
             } else {
                 corps.remove(index); // 이 군단에는 지금 만들 수 없다. 다음으로 적은 군단을 본다
+            }
+        }
+        for receiver in &mut self.receivers {
+            let own = each.iter().find(|e| e.0 == receiver.army);
+            receiver.progress = match own {
+                Some(_) if j.coming(receiver.army) > 0 => Progress::Working,
+                Some((_, outcome)) => outcome.progress(j),
+                None => Progress::Off,
+            };
+        }
+        outcome.tell(j, standing);
+    }
+
+    /// 받는 군단이 없을 때: 큰 허브부터 만들어 거기에 둔다.
+    fn raise_loose(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        let mut outcome = Outcome::refused(self.gave_up(GivenUp::Corps(Line::Raise, None)));
+        while !outcome.given_up {
+            let hubs = hubs_near(j.map, j.desk.faction, j.view, &[]);
+            if !outcome.add(j.raise(Line::Raise, self.list.raise, None, hubs))
+                || !outcome.last_started
+            {
+                break;
             }
         }
         outcome.tell(j, standing);
@@ -611,7 +661,7 @@ impl Judgement<'_> {
             Task::Rail { a, b, .. } => {
                 self.sites.insert((a, Some(b)));
             }
-            Task::Raise { at, corps, .. } => self.raising.push((at, Some(corps))),
+            Task::Raise { at, corps, .. } => self.raising.push((at, corps)),
         }
     }
 
@@ -718,16 +768,42 @@ impl Judgement<'_> {
         funds >= wide(cost) || (funds > 0 && income > 0 && !self.busy[pool])
     }
 
-    /// 군단에 넣을 사단을 `from`에서 가까운 허브에서 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
+    /// 이 군단의 새 사단을 만들 허브. 앞의 것부터 본다.
+    ///
+    /// 새 사단이 군단까지 걸어갈 수 있는 곳만이다. 전선을 맡았으면 그 칸들에서, 아니면 그 군단의 사단이(만들고 있는 것까지)
+    /// 가장 많이 선 땅에서 우리 땅으로 이어진 허브를 가까운 순으로 본다. 사단이 아직 없으면 어디든 그 군단의 땅이 될 수
+    /// 있으므로 큰 허브부터다.
+    fn hubs_for(&self, lands: &Lands<'_>, corps: ArmyId) -> Vec<ProvinceId> {
+        let near = |from: &[ProvinceId]| hubs_near(self.map, self.desk.faction, self.view, from);
+        if let Some(cells) = front_of(self.desk, corps) {
+            return near(&cells);
+        }
+        let members = self.desk.divisions.iter();
+        let members = members.filter(|d| d.corps == Some(corps));
+        let raising = self.raising.iter().filter(|r| r.1 == Some(corps));
+        let stands = members.map(|d| d.location).chain(raising.map(|r| r.0));
+        let stands: Vec<ProvinceId> = stands.collect();
+        let mut troops: BTreeMap<Land, usize> = BTreeMap::new();
+        for land in stands.iter().flat_map(|&p| lands.around(p)) {
+            *troops.entry(land).or_default() += 1;
+        }
+        let Some((&land, _)) = troops.iter().max_by_key(|&(&land, &n)| (n, Reverse(land))) else {
+            return near(&stands);
+        };
+        let mut hubs = near(&stands);
+        hubs.retain(|&hub| lands.of_cell(hub) == Some(land));
+        hubs
+    }
+
+    /// 군단에 넣을 사단을 `hubs`의 앞에서부터 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
     /// 쓰고 있거나 재고가 모자라면 그다음 허브를 본다.
     fn raise(
         &mut self,
         line: Line,
         unit_type: UnitTypeId,
-        corps: ArmyId,
-        from: &[ProvinceId],
+        corps: Option<ArmyId>,
+        hubs: Vec<ProvinceId>,
     ) -> Option<Raised> {
-        let hubs = hubs_near(self.map, self.desk.faction, self.view, from);
         if hubs.is_empty() {
             return Some(Raised::NoHub);
         }
@@ -863,7 +939,11 @@ impl Outcome {
     }
 
     pub(super) fn tell(self, j: &Judgement<'_>, standing: &mut Standing) {
-        standing.progress = if self.started || self.busy {
+        standing.progress = self.progress(j);
+    }
+
+    fn progress(&self, j: &Judgement<'_>) -> Progress {
+        if self.started || self.busy {
             Progress::Working
         } else if self.full {
             // 한 번에 시키는 수를 위의 줄이 다 썼으면 다음에 따질 때 차례가 온다.
@@ -884,7 +964,7 @@ impl Outcome {
             Progress::GivenUp
         } else {
             Progress::Met
-        };
+        }
     }
 }
 
@@ -1067,18 +1147,13 @@ impl<'a> Lands<'a> {
     }
 }
 
-/// 군단이 있는 곳: 맡은 전선의 칸, 없으면 사단이 선 칸. 빈 군단이면 비어 있다.
-fn stands(desk: &Desk, corps: ArmyId) -> Vec<ProvinceId> {
-    let army = army::effective(&desk.armies, corps).map(|i| &desk.armies[i]);
-    if let Some(army) = army
-        && let Some(cells) = front_cells(army.queue.first())
-    {
-        let mine = army.sectors.iter().filter(|s| s.1 == corps);
-        let mine: Vec<_> = mine.map(|s| s.0).collect();
-        return if mine.is_empty() { cells } else { mine };
-    }
-    let members = desk.divisions.iter().filter(|d| d.corps == Some(corps));
-    members.map(|d| d.location).collect()
+/// 군단이 맡은 전선의 칸. 야전군이 나눠 줬으면 그 군단의 구간이다.
+fn front_of(desk: &Desk, corps: ArmyId) -> Option<Vec<ProvinceId>> {
+    let army = &desk.armies[army::effective(&desk.armies, corps)?];
+    let cells = front_cells(army.queue.first())?;
+    let mine = army.sectors.iter().filter(|s| s.1 == corps);
+    let mine: Vec<_> = mine.map(|s| s.0).collect();
+    Some(if mine.is_empty() { cells } else { mine })
 }
 
 /// `from`에서 우리 땅으로 이어진 허브를 가까운 순으로. 거리가 같으면 번호 순이다. `from`이 비어 있으면
@@ -1168,7 +1243,7 @@ pub(super) fn job(task: Task) -> Job {
         } => Job::Raise {
             at,
             unit_type,
-            army: Some(corps),
+            army: corps,
             progress: 0,
         },
     }
@@ -1193,7 +1268,7 @@ fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
         } => Order::Raise {
             at,
             unit_type,
-            army: Some(corps),
+            army: corps,
             count: 1,
         },
     })

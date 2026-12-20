@@ -32,6 +32,7 @@ message StaffOrder {
     RallyStock rally_stock = 18;
     FavorCorps favor_corps = 19;
     CancelledWorks cancelled_works = 20; // from the line as well
+    ReceiveDivisions receive_divisions = 21;
   }
 }
 
@@ -80,6 +81,13 @@ message RallyStock {
 
 // Supply the provinces where the divisions of this corps are before those of the others.
 message FavorCorps {
+  uint32 army_id = 1;
+  bool on = 2;
+}
+
+// The divisions that the line RAISE makes go to this corps. With no such corps they stay where they are
+// raised, in none.
+message ReceiveDivisions {
   uint32 army_id = 1;
   bool on = 2;
 }
@@ -249,6 +257,12 @@ message ProductionPlan {
   repeated ProductionStanding standings = 2; // one for each line, in the same order
   repeated AutoWork works = 3; // what the list ordered, by the IDs the server gave
   repeated uint32 held = 4; // works paused until the lines above have had theirs, or the hubs are full enough
+  repeated Receiver receivers = 5; // the corps that the line RAISE gives divisions to
+}
+
+message Receiver {
+  uint32 army_id = 1;
+  ProductionProgress progress = 2; // why it gets none, if it gets none
 }
 
 message AutoWork {

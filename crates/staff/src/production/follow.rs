@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
+use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
 use super::{
@@ -28,6 +28,8 @@ impl Production {
     pub(super) fn follow(&mut self, map: &Map, faction: FactionId, view: &View, elapsed: u64) {
         self.meet(view);
         self.track_holds(view);
+        let known = |id: ArmyId| view.armies.iter().any(|a| a.id == id);
+        self.receivers.retain(|r| known(r.army));
         let told = self.cancelled.clone();
         let gone = Gone {
             map,
@@ -260,12 +262,12 @@ impl Production {
             &Order::Raise {
                 at,
                 unit_type,
-                army: Some(corps),
+                army,
                 ..
             } => Vec::from([Task::Raise {
                 at,
                 unit_type,
-                corps,
+                corps: army,
             }]),
             Order::Build {
                 facility: Build::Factory,

@@ -282,6 +282,10 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             province: ProvinceId(*province),
             on: *on,
         },
+        Wire::ReceiveDivisions(pb::ReceiveDivisions { army_id, on }) => Order::Receive {
+            army: ArmyId(*army_id),
+            on: *on,
+        },
         Wire::FavorCorps(pb::FavorCorps { army_id, on }) => Order::Favor {
             army: ArmyId(*army_id),
             on: *on,
@@ -469,6 +473,10 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 on: *on,
             }),
+            Order::Receive { army, on } => Wire::ReceiveDivisions(pb::ReceiveDivisions {
+                army_id: army.0,
+                on: *on,
+            }),
             Order::Favor { army, on } => Wire::FavorCorps(pb::FavorCorps {
                 army_id: army.0,
                 on: *on,
@@ -609,6 +617,23 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
     }
 }
 
+fn progress_message(progress: Progress) -> i32 {
+    i32::from(match progress {
+        Progress::Off => pb::ProductionProgress::Unspecified,
+        Progress::Met => pb::ProductionProgress::Met,
+        Progress::Working => pb::ProductionProgress::Working,
+        Progress::Saving => pb::ProductionProgress::Saving,
+        Progress::Waiting => pb::ProductionProgress::Waiting,
+        Progress::NoHub => pb::ProductionProgress::NoHub,
+        Progress::NoCorps => pb::ProductionProgress::NoCorps,
+        Progress::NoFront => pb::ProductionProgress::NoFront,
+        Progress::Crowded => pb::ProductionProgress::Crowded,
+        Progress::GivenUp => pb::ProductionProgress::GivenUp,
+        Progress::Barren => pb::ProductionProgress::Barren,
+        Progress::Idle => pb::ProductionProgress::Idle,
+    })
+}
+
 /// 자동 생산 목록과, 그것이 지금 어떤가.
 fn production_plan(staff: &Staff) -> pb::ProductionPlan {
     let list = staff.production();
@@ -626,20 +651,7 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
         } = staff.standing(line);
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         pb::ProductionStanding {
-            progress: i32::from(match progress {
-                Progress::Off => pb::ProductionProgress::Unspecified,
-                Progress::Met => pb::ProductionProgress::Met,
-                Progress::Working => pb::ProductionProgress::Working,
-                Progress::Saving => pb::ProductionProgress::Saving,
-                Progress::Waiting => pb::ProductionProgress::Waiting,
-                Progress::NoHub => pb::ProductionProgress::NoHub,
-                Progress::NoCorps => pb::ProductionProgress::NoCorps,
-                Progress::NoFront => pb::ProductionProgress::NoFront,
-                Progress::Crowded => pb::ProductionProgress::Crowded,
-                Progress::GivenUp => pb::ProductionProgress::GivenUp,
-                Progress::Barren => pb::ProductionProgress::Barren,
-                Progress::Idle => pb::ProductionProgress::Idle,
-            }),
+            progress: progress_message(progress),
             unreached,
             done,
             goal,
@@ -654,9 +666,14 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
         id: work.id.0,
         line: line_message(work.line),
     };
+    let receiver = |receiver: &staff::Receiver| pb::Receiver {
+        army_id: receiver.army.0,
+        progress: progress_message(receiver.progress),
+    };
     pb::ProductionPlan {
         list: Some(production_message(list)),
         standings: list.lines.iter().map(standing).collect(),
+        receivers: staff.receivers().iter().map(receiver).collect(),
         works: staff.auto_works().iter().map(work).collect(),
         held: staff.held_works().map(|id| id.0).collect(),
     }

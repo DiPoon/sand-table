@@ -30,7 +30,11 @@ impl Game {
         let mut engine = Engine::new(world.clone());
         let state = engine.initial_state(1);
         let map = Map::of(world);
-        let faction = |i| Staff::new(map.clone(), FactionId::from_index(i));
+        let faction = |i| {
+            let mut staff = Staff::new(map.clone(), FactionId::from_index(i));
+            staff.receive_everywhere();
+            staff
+        };
         Self {
             staffs: (0..world.factions.len()).map(faction).collect(),
             world: world.clone(),

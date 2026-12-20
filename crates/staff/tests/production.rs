@@ -49,7 +49,8 @@ impl Match {
     }
 
     fn of(world: World, us: FactionId) -> Self {
-        let staff = Staff::new(Map::of(&world), us);
+        let mut staff = Staff::new(Map::of(&world), us);
+        staff.receive_everywhere();
         let mut engine = Engine::new(world);
         let state = engine.initial_state(5);
         let mut game = Self {
@@ -3259,4 +3260,212 @@ fn a_way_too_dear_to_add_up_is_no_way() {
     game.run(FULL_FOR + 3 * JUDGE_EVERY);
     assert!(game.staff.standing(Line::Rails).goal > 0);
     assert!(!game.staff.walled().is_empty());
+}
+
+// ---- 새 사단을 받을 군단 ----
+
+/// 플레이어의 참모: 받게 한 군단에만 넣는다. 사단 창설의 줄만 켠다.
+fn chosen(world: World, receive: &[ArmyId]) -> Match {
+    let mut game = Match::new(world);
+    game.staff = Staff::new(Map::of(game.world()), us());
+    game.look();
+    game.turn_on(&[Line::Raise]);
+    for &army in receive {
+        game.order(Order::Receive { army, on: true });
+    }
+    game
+}
+
+/// 이 군단에 넣으려고 만들게 시킨 칸. 왼쪽 땅이면 참이다([`split`]).
+fn raised_for(game: &Match, corps: Option<ArmyId>) -> Vec<bool> {
+    let raises = game.log.iter().filter_map(|(_, o)| match o {
+        Basic::Raise { at, army, .. } if *army == corps => Some(at.index() % 6 < 2),
+        _ => None,
+    });
+    raises.collect()
+}
+
+fn receives(game: &Match, army: ArmyId) -> Progress {
+    let mut receivers = game.staff.receivers().iter();
+    receivers.find(|r| r.army == army).unwrap().progress
+}
+
+/// 바다 건너의 군단에는 본토에서 만든 사단을 넣지 않는다. 거기에 허브가 없으면 그 군단은 만들지 않고 그렇다고 말하고, 본토의
+/// 군단은 계속 받는다.
+#[test]
+fn a_corps_overseas_gets_no_division_that_could_not_walk_to_it() {
+    for hub in [false, true] {
+        let (mut world, corps) = split_world(&[&[0, 1], &[5]]);
+        for at in [4, 5, 10, 11].into_iter().filter(|_| !hub) {
+            world.provinces[at].hub = 0;
+        }
+        let (home, overseas) = (corps[0], corps[1]);
+        let mut game = chosen(world, &corps);
+        game.run(600);
+        let there = raised_for(&game, Some(overseas));
+        assert!(there.iter().all(|left| !left), "{there:?}");
+        assert_eq!(there.is_empty(), !hub);
+        let here = raised_for(&game, Some(home));
+        assert!(here.len() > 3 && here.iter().all(|left| *left), "{here:?}");
+        let says = if hub {
+            Progress::Working
+        } else {
+            Progress::NoHub
+        };
+        assert_eq!(receives(&game, overseas), says);
+        assert_eq!(receives(&game, home), Progress::Working);
+        assert_eq!(game.progress(Line::Raise), Progress::Working);
+    }
+}
+
+/// 사단이 두 땅에 나뉜 군단은 더 많이 선 땅에서만 만든다. 만들고 있는 것도 센다.
+#[test]
+fn a_corps_on_two_lands_gets_its_divisions_where_most_of_it_is() {
+    for (troops, left) in [(&[1, 7, 4][..], true), (&[4, 10, 1], false)] {
+        let (world, corps) = split_world(&[troops]);
+        let mut game = chosen(world, &corps);
+        game.run(600);
+        let raised = raised_for(&game, Some(corps[0]));
+        assert!(
+            raised.len() > 3 && raised.iter().all(|&l| l == left),
+            "{raised:?}"
+        );
+    }
+}
+
+/// 빈 군단은 큰 허브에서 시작하고, 그 땅이 그 군단의 땅이 된다. 그 허브가 한꺼번에 만들 수 있는 만큼을 넘어도 다른 땅에서
+/// 만들지 않는다.
+#[test]
+fn the_first_division_of_an_empty_corps_decides_where_the_others_are_raised() {
+    let (mut world, corps) = split_world(&[&[]]);
+    for at in [0, 1, 6, 7, 5, 10, 11] {
+        world.provinces[at].hub = 2;
+    }
+    for at in [5, 10, 11] {
+        world.provinces[at].hub = 0;
+    }
+    let mut game = chosen(world, &corps);
+    game.run(600);
+    let raised = raised_for(&game, Some(corps[0]));
+    assert!(
+        raised.len() >= 5 && raised.iter().all(|left| !left),
+        "{raised:?}"
+    ); // 4의 허브가 레벨 5다
+}
+
+/// 맡은 전선이 있으면 사단이 어디 있든 그 전선까지 걸어갈 수 있는 곳에서 만든다.
+#[test]
+fn a_corps_whose_front_is_overseas_is_raised_there() {
+    let (mut world, corps) = split_world(&[&[0, 1, 7]]);
+    // 왼쪽의 국경을 없앤다: 적의 땅은 오른쪽에만 닿는다.
+    for at in [2, 8] {
+        world.terrains[0].passable = true;
+        world.initial_control[at] = None;
+    }
+    let mut game = chosen(world, &corps);
+    game.hold_front(corps[0], 3);
+    game.run(600);
+    let raised = raised_for(&game, Some(corps[0]));
+    assert!(
+        raised.len() > 3 && raised.iter().all(|left| !left),
+        "{raised:?}"
+    );
+}
+
+/// 받게 한 군단에만 넣는다. 여럿이면 사단이 적은 쪽부터, 군단마다의 수까지다.
+#[test]
+fn only_the_corps_that_receive_get_divisions() {
+    let (world, corps) = split_world(&[&[0], &[1, 7], &[6, 0, 1], &[]]);
+    let mut game = chosen(world, &corps[1..3]);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(4);
+    game.give(&list);
+    game.run(900);
+    let troops: Vec<_> = corps.iter().map(|&c| game.troops(c)).collect();
+    assert_eq!(troops, [1, 4, 4, 0]);
+    assert_eq!(raised_for(&game, None), []);
+    assert_eq!(receives(&game, corps[1]), Progress::Met);
+    assert_eq!(game.progress(Line::Raise), Progress::Met);
+    // 그만 받게 한 군단의 구성은 더 바뀌지 않는다.
+    game.order(Order::Receive {
+        army: corps[1],
+        on: false,
+    });
+    list.per_corps = Some(5);
+    game.give(&list);
+    game.run(400);
+    let troops: Vec<_> = corps.iter().map(|&c| game.troops(c)).collect();
+    assert_eq!(troops, [1, 4, 5, 0]);
+}
+
+/// 받는 군단이 없으면 만든 허브에 군단 없이 둔다. 군단의 구성은 바뀌지 않고, 군단마다의 수에 묶이지 않는다.
+#[test]
+fn with_no_corps_to_receive_them_divisions_stay_in_none() {
+    let (world, corps) = split_world(&[&[0], &[4]]);
+    let mut game = chosen(world, &[]);
+    let mut list = game.list(&[Line::Raise, Line::Factories]);
+    let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+    let (raise, factories) = (at(Line::Raise), at(Line::Factories));
+    list.lines.swap(raise, factories);
+    list.per_corps = Some(2);
+    game.give(&list);
+    game.run(600);
+    assert_eq!(corps.iter().map(|&c| game.troops(c)).sum::<usize>(), 2);
+    let loose = game.state.divisions.iter().filter(|d| d.army.is_none());
+    let loose: Vec<_> = loose.filter(|d| d.faction == us()).collect();
+    assert!(loose.len() > 3, "{}", loose.len());
+    let hub = |p: ProvinceId| game.state.provinces[p.index()].hub > 0;
+    assert!(loose.iter().all(|d| hub(d.location) && d.path.is_empty()));
+    assert_eq!(game.progress(Line::Raise), Progress::Working);
+    assert!(game.staff.standing(Line::Factories).unreached); // 끝없이 만드는 줄의 아래다
+
+    // 취소하면 더 만들지 않고, 받을 군단을 고르면 거기에 만든다.
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    game.step(vec![Basic::CancelWorks { works }]);
+    let before = raised_for(&game, None).len();
+    game.run(300);
+    assert_eq!(raised_for(&game, None).len(), before);
+    assert_eq!(game.progress(Line::Raise), Progress::GivenUp);
+    let army = corps[0];
+    game.order(Order::Receive { army, on: true });
+    game.run(2);
+    assert!(!raised_for(&game, Some(army)).is_empty());
+
+    // 군단의 것을 취소해도 그 군단에는 더 만들지 않고, 받기를 껐다 켜면 잊는다.
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    game.step(vec![Basic::CancelWorks { works }]);
+    game.run(20);
+    assert_eq!(receives(&game, army), Progress::GivenUp);
+    game.order(Order::Receive { army, on: false });
+    game.run(2);
+    assert!(raised_for(&game, None).len() > before);
+    game.order(Order::Receive { army, on: true });
+    game.run(2);
+    assert_ne!(receives(&game, army), Progress::GivenUp); // 재고가 모이기를 기다린다
+}
+
+/// 전선 채우기는 받는 군단과 상관이 없다.
+#[test]
+fn the_front_is_filled_with_no_corps_to_receive_divisions() {
+    let (world, corps) = split_world(&[&[1]]);
+    let mut game = chosen(world, &[]);
+    game.hold_front(corps[0], 2);
+    fills_all(&mut game, "받는 군단 없음");
+}
+
+/// 받는 군단은 저장에 남는다. 없는 군단은 받게 할 수 없다.
+#[test]
+fn the_corps_that_receive_are_kept_over_a_reload() {
+    let (world, corps) = split_world(&[&[0], &[1]]);
+    let mut game = chosen(world, &corps);
+    game.run(40);
+    let before = game.staff.receivers().to_vec();
+    assert_eq!(before.len(), 2);
+    game.staff = Staff::load(Map::of(game.world()), us(), &game.staff.save()).unwrap();
+    assert_eq!(game.staff.receivers(), before);
+    let unknown = Order::Receive {
+        army: ArmyId(99),
+        on: true,
+    };
+    assert!(game.staff.order(&unknown).is_err());
 }

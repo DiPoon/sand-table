@@ -233,12 +233,13 @@ pub(crate) enum Task {
     Raise {
         at: ProvinceId,
         unit_type: UnitTypeId,
-        corps: ArmyId,
+        /// 없으면 만든 허브에 군단 없이 둔다.
+        corps: Option<ArmyId>,
     },
 }
 
 impl Task {
-    /// 서버의 일을 목록의 말로. 목록이 시키지 않는 것(허브, 독립 사단, 철거)이면 없다.
+    /// 서버의 일을 목록의 말로. 목록이 시키지 않는 것(허브, 철거)이면 없다.
     fn of(job: &Job) -> Option<Self> {
         match *job {
             Job::Factory { at, level } => Some(Self::Factory { at, level }),
@@ -246,14 +247,14 @@ impl Task {
             Job::Raise {
                 at,
                 unit_type,
-                army: Some(corps),
+                army,
                 ..
             } => Some(Self::Raise {
                 at,
                 unit_type,
-                corps,
+                corps: army,
             }),
-            Job::Hub { .. } | Job::Raise { army: None, .. } | Job::Demolish { .. } => None,
+            Job::Hub { .. } | Job::Demolish { .. } => None,
         }
     }
 
@@ -386,8 +387,8 @@ pub(crate) enum GivenUp {
     Factory(ProvinceId),
     /// 이 줄이 이 변을 짓거나 넓히지 않는다.
     Rail(Line, ProvinceId, ProvinceId),
-    /// 이 군단에 이 줄이 사단을 만들지 않는다.
-    Corps(Line, ArmyId),
+    /// 이 군단에 이 줄이 사단을 만들지 않는다. 군단이 없으면 군단 없이 만들지 않는다.
+    Corps(Line, Option<ArmyId>),
 }
 
 /// 취소한 것으로 본 일 하나.
@@ -415,6 +416,15 @@ impl GivenUp {
             Self::Rail(line, ..) | Self::Corps(line, _) => line,
         }
     }
+}
+
+/// 새 사단을 받게 한 군단.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Receiver {
+    /// 군단.
+    pub army: ArmyId,
+    /// 마지막으로 따졌을 때 어땠는가. 받지 못하고 있으면 그 까닭이다. 사단 창설의 줄이 꺼져 있으면 [`Progress::Off`]다.
+    pub progress: Progress,
 }
 
 /// 플레이어가 취소한 허브 잇기의 길. 양쪽은 어디로도 다시 잇지 않는다. 줄을 껐다 켜면 잊는다.
@@ -466,6 +476,10 @@ pub(crate) struct Production {
     /// 좁은 구간을 푸느라 짓고 있는 변마다, 더 받게 될 칸.
     pub relieving: Vec<((ProvinceId, ProvinceId), ProvinceId)>,
     pub unrelieved: Vec<RefusedRelief>,
+    /// 새 사단을 받게 한 군단. 번호 순이다.
+    pub receivers: Vec<Receiver>,
+    /// 모든 군단이 받는가. 상대 나라의 참모만 그렇다.
+    pub all_receive: bool,
     /// 자동 보급.
     pub supply: Supply,
     /// 공장이 얼마나 멈춰 있는가.
@@ -494,6 +508,8 @@ impl Production {
             refused: Vec::new(),
             relieving: Vec::new(),
             unrelieved: Vec::new(),
+            receivers: Vec::new(),
+            all_receive: false,
             supply: Supply::default(),
             idle: Idle::default(),
             standings: Default::default(),
@@ -513,6 +529,19 @@ impl Production {
             self.unrelieved.clear();
         }
         self.engaged = true;
+        self.judged = None;
+    }
+
+    /// 새 사단을 이 군단에 넣거나 그만 넣는다. 플레이어가 취소해 건너뛰던 것이면 잊는다.
+    pub(crate) fn receive(&mut self, army: ArmyId, on: bool) {
+        let skipped = [Some(army), None].map(|corps| GivenUp::Corps(Line::Raise, corps));
+        self.given_up.retain(|g| !skipped.contains(g));
+        let progress = Progress::Off;
+        match (self.receivers.binary_search_by_key(&army, |r| r.army), on) {
+            (Err(at), true) => self.receivers.insert(at, Receiver { army, progress }),
+            (Ok(at), false) => drop(self.receivers.remove(at)),
+            _ => {}
+        }
         self.judged = None;
     }
 

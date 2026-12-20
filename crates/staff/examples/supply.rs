@@ -375,7 +375,11 @@ fn main() {
     let mut players: Vec<(FactionId, Staff)> = (0..world.factions.len())
         .filter(|&i| who == "all" || world.factions[i].key == who)
         .map(FactionId::from_index)
-        .map(|f| (f, Staff::new(map.clone(), f)))
+        .map(|f| {
+            let mut staff = Staff::new(map.clone(), f);
+            staff.receive_everywhere();
+            (f, staff)
+        })
         .collect();
     // 이만큼의 틱마다 그동안의 값을 찍는다. 0이면 끝에만 찍는다.
     let every: u64 = arg(8, "0").parse().unwrap();

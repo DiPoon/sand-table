@@ -1246,7 +1246,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1296,6 +1296,8 @@ pub mod staff_order {
         /// from the line as well
         #[prost(message, tag="20")]
         CancelledWorks(super::CancelledWorks),
+        #[prost(message, tag="21")]
+        ReceiveDivisions(super::ReceiveDivisions),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1346,6 +1348,15 @@ pub struct RallyStock {
 /// Supply the provinces where the divisions of this corps are before those of the others.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FavorCorps {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
+}
+/// The divisions that the line RAISE makes go to this corps. With no such corps they stay where they are
+/// raised, in none.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReceiveDivisions {
     #[prost(uint32, tag="1")]
     pub army_id: u32,
     #[prost(bool, tag="2")]
@@ -1558,6 +1569,17 @@ pub struct ProductionPlan {
     /// works paused until the lines above have had theirs, or the hubs are full enough
     #[prost(uint32, repeated, tag="4")]
     pub held: ::prost::alloc::vec::Vec<u32>,
+    /// the corps that the line RAISE gives divisions to
+    #[prost(message, repeated, tag="5")]
+    pub receivers: ::prost::alloc::vec::Vec<Receiver>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Receiver {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    /// why it gets none, if it gets none
+    #[prost(enumeration="ProductionProgress", tag="2")]
+    pub progress: i32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AutoWork {

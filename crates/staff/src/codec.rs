@@ -3,7 +3,7 @@
 //! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 다른 형식으로 쓴 것은 읽지 않는다. 게임의 규칙이나 데이터가 바뀌면 데이터 해시가 달라져, 옛 저장은 어차피
+//! 바로 앞의 형식([`BEFORE_RECEIVERS`])까지 읽고, 그보다 앞의 것은 읽지 않는다. 게임의 규칙이나 데이터가 바뀌면 데이터 해시가 달라져, 옛 저장은 어차피
 //! 지금 하는 판의 것일 수 없다. 7까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
 
 use alloc::collections::VecDeque;
@@ -21,14 +21,16 @@ use crate::map::Map;
 use crate::objectives::{Against, Enemy, Mission};
 use crate::production::{
     Asked, AskedSend, AutoWork, Avoided, Cause, GivenUp, Held, Idle, Lack, Line, Narrow,
-    Production, ProductionList, Progress, RefusedLink, RefusedRelief, Stage, Standing, Supply,
-    Task as Job, TheirWork,
+    Production, ProductionList, Progress, Receiver, RefusedLink, RefusedRelief, Stage, Standing,
+    Supply, Task as Job, TheirWork,
 };
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 8;
+/// 저장 형식의 번호. 모양이 바뀌면 올린다. 아래의 것 말고 다른 번호로 쓴 것은 읽지 않는다.
+const FORMAT: u32 = 9;
+/// 새 사단을 받을 군단을 고르기 전의 형식. 읽기만 한다. 그 목록이 끝에 없을 뿐이고, 받는 군단이 없는 것으로 읽는다.
+const BEFORE_RECEIVERS: u32 = 8;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -71,6 +73,11 @@ pub(crate) fn save(
     });
     write_all(&mut e, sent, |e, id| e.u32(id.0));
     write_all(&mut e, &production.cancelled, |e, c| e.u32(c.0.0));
+    e.bool(production.all_receive);
+    write_all(&mut e, &production.receivers, |e, r| {
+        e.u32(r.army.0);
+        write_progress(e, r.progress);
+    });
     e.into_bytes()
 }
 
@@ -82,7 +89,7 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         }
     }
     let format = d.u32()?;
-    if format != FORMAT {
+    if ![FORMAT, BEFORE_RECEIVERS].contains(&format) {
         return Err(DecodeError::UnknownFormat(format));
     }
     if d.hash()? != map.data_hash {
@@ -104,6 +111,17 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
     )?;
     let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
     production.cancelled = read_all(&mut d, 4, |d| Ok((WorkId(d.u32()?), false)))?;
+    if format != BEFORE_RECEIVERS {
+        production.all_receive = d.bool()?;
+        production.receivers = read_all(&mut d, 5, |d| {
+            let army = ArmyId(d.u32()?);
+            let progress = read_progress(d)?;
+            Ok(Receiver { army, progress })
+        })?;
+    }
+    if !production.receivers.is_sorted_by(|a, b| a.army < b.army) {
+        return Err(DecodeError::Invalid("corps that receive divisions"));
+    }
     d.finish()?;
     Ok(Saved {
         desk,
@@ -580,8 +598,10 @@ fn write_production(e: &mut Encoder, production: &Production) {
         unrelieved,
         supply,
         idle: Idle { share, holding },
-        cancelled: _, // 저장의 끝에 적는다
-        doubts: _,    // 다시 들어오면 답이 오지 않는다
+        cancelled: _, // 이것과 아래의 둘은 저장의 끝에 적는다
+        receivers: _,
+        all_receive: _,
+        doubts: _, // 다시 들어오면 답이 오지 않는다
         standings,
     } = production;
     write_all(e, lines, |e, &(line, on)| {
@@ -670,7 +690,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
         GivenUp::Corps(line, corps) => {
             e.u8(3);
             write_line_of(e, line);
-            e.u32(corps.0);
+            write_army_id(e, corps);
         }
     });
     write_all(e, joining, |e, ((a, b), (from, to))| {
@@ -710,20 +730,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
             ahead,
             apart,
         } = standing;
-        e.u8(match progress {
-            Progress::Off => 0,
-            Progress::Met => 1,
-            Progress::Working => 2,
-            Progress::Saving => 3,
-            Progress::Waiting => 4,
-            Progress::NoHub => 5,
-            Progress::NoCorps => 6,
-            Progress::NoFront => 7,
-            Progress::Crowded => 8,
-            Progress::GivenUp => 9,
-            Progress::Barren => 10,
-            Progress::Idle => 11,
-        });
+        write_progress(e, *progress);
         e.i64(*received);
         e.i64(*done);
         e.i64(*goal);
@@ -938,7 +945,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                     read_province(d, map)?,
                     read_province(d, map)?,
                 ),
-                3 => GivenUp::Corps(read_line_of(d)?, ArmyId(d.u32()?)),
+                3 => GivenUp::Corps(read_line_of(d)?, read_army_id(d)?),
                 _ => return Err(DecodeError::Invalid("cancelled work")),
             })
         })?,
@@ -975,26 +982,14 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             holding: d.bool()?,
         },
         cancelled: Vec::new(),
+        receivers: Vec::new(),
+        all_receive: false,
         doubts: Vec::new(),
         standings: {
             let mut standings = [Standing::default(); 9];
             for standing in &mut standings {
                 *standing = Standing {
-                    progress: match d.u8()? {
-                        0 => Progress::Off,
-                        1 => Progress::Met,
-                        2 => Progress::Working,
-                        3 => Progress::Saving,
-                        4 => Progress::Waiting,
-                        5 => Progress::NoHub,
-                        6 => Progress::NoCorps,
-                        7 => Progress::NoFront,
-                        8 => Progress::Crowded,
-                        9 => Progress::GivenUp,
-                        10 => Progress::Barren,
-                        11 => Progress::Idle,
-                        _ => return Err(DecodeError::Invalid("production line")),
-                    },
+                    progress: read_progress(d)?,
                     received: d.i64()?,
                     done: d.i64()?,
                     goal: d.i64()?,
@@ -1012,6 +1007,41 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
         return Err(wrong);
     }
     Ok(production)
+}
+
+fn write_progress(e: &mut Encoder, progress: Progress) {
+    e.u8(match progress {
+        Progress::Off => 0,
+        Progress::Met => 1,
+        Progress::Working => 2,
+        Progress::Saving => 3,
+        Progress::Waiting => 4,
+        Progress::NoHub => 5,
+        Progress::NoCorps => 6,
+        Progress::NoFront => 7,
+        Progress::Crowded => 8,
+        Progress::GivenUp => 9,
+        Progress::Barren => 10,
+        Progress::Idle => 11,
+    });
+}
+
+fn read_progress(d: &mut Decoder<'_>) -> Result<Progress> {
+    Ok(match d.u8()? {
+        0 => Progress::Off,
+        1 => Progress::Met,
+        2 => Progress::Working,
+        3 => Progress::Saving,
+        4 => Progress::Waiting,
+        5 => Progress::NoHub,
+        6 => Progress::NoCorps,
+        7 => Progress::NoFront,
+        8 => Progress::Crowded,
+        9 => Progress::GivenUp,
+        10 => Progress::Barren,
+        11 => Progress::Idle,
+        _ => return Err(DecodeError::Invalid("production line")),
+    })
 }
 
 fn write_tick(e: &mut Encoder, tick: Option<u64>) {
@@ -1056,7 +1086,7 @@ fn write_job(e: &mut Encoder, job: &Job) {
             e.u8(3);
             e.u32(at.0);
             e.u16(unit_type.0);
-            e.u32(corps.0);
+            write_army_id(e, corps);
         }
     }
 }
@@ -1081,7 +1111,7 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
                 }
                 unit
             },
-            corps: ArmyId(d.u32()?),
+            corps: read_army_id(d)?,
         },
         _ => return Err(DecodeError::Invalid("work of the staff memory")),
     })
@@ -1213,12 +1243,45 @@ mod tests {
         let whole = save(&map, &desk, None, &Production::new(&map), &[], &[]);
         assert_eq!(whole[4..8], FORMAT.to_le_bytes());
         assert!(load(&map, desk.faction, &whole).is_ok());
-        for format in 0..FORMAT {
+        for format in (0..FORMAT).filter(|&f| f != BEFORE_RECEIVERS) {
             let mut old = whole.clone();
             old[4..8].copy_from_slice(&format.to_le_bytes());
             let refused = load(&map, desk.faction, &old).err();
             assert_eq!(refused, Some(DecodeError::UnknownFormat(format)));
         }
+    }
+
+    /// 형식 8에는 끝의 새 사단을 받는 군단이 없을 뿐이다. 나머지는 바이트까지 같고, 받는 군단이 없는 것으로 읽는다.
+    #[test]
+    fn a_plan_from_before_corps_received_divisions_is_read_as_it_is() {
+        let (map, desk) = desk(3);
+        let mut production = Production::new(&map);
+        production.cancelled = Vec::from([(WorkId(7), false)]);
+        let mut old = save(&map, &desk, None, &production, &[], &[DivisionId(4)]);
+        let mut tail = Encoder::new();
+        tail.bool(false);
+        tail.write_len(0);
+        old.truncate(old.len() - tail.into_bytes().len());
+        old[4..8].copy_from_slice(&BEFORE_RECEIVERS.to_le_bytes());
+        let read = load(&map, desk.faction, &old).unwrap();
+        assert_eq!(
+            (read.desk, read.sent),
+            (desk.clone(), Vec::from([DivisionId(4)]))
+        );
+        assert_eq!(read.production, production);
+
+        production.receivers =
+            Vec::from([(ArmyId(1), Progress::NoHub), (ArmyId(3), Progress::Off)])
+                .into_iter()
+                .map(|(army, progress)| Receiver { army, progress })
+                .collect();
+        production.all_receive = true;
+        let now = save(&map, &desk, None, &production, &[], &[]);
+        let read = load(&map, desk.faction, &now).unwrap();
+        assert_eq!(read.production, production);
+        production.receivers.reverse();
+        let wrong = save(&map, &desk, None, &production, &[], &[]);
+        assert!(load(&map, desk.faction, &wrong).is_err());
     }
 
     /// 망가진 바이트여도 멈추지 않고 읽거나 거부한다.

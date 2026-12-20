@@ -24,6 +24,13 @@ fn p(index: usize) -> ProvinceId {
     ProvinceId::from_index(index)
 }
 
+/// 어느 군단에 넣는지는 여기서 보지 않는다. 모든 군단이 받는다.
+fn new_staff(map: &Map, faction: usize) -> Staff {
+    let mut staff = Staff::new(map.clone(), side(faction));
+    staff.receive_everywhere();
+    staff
+}
+
 struct Match {
     engine: Engine,
     state: State,
@@ -39,7 +46,7 @@ impl Match {
     fn new(world: World) -> Self {
         let map = Map::of(&world);
         let factions = 0..world.factions.len();
-        let staffs = factions.map(|f| Staff::new(map.clone(), side(f))).collect();
+        let staffs = factions.map(|f| new_staff(&map, f)).collect();
         let mut engine = Engine::new(world);
         let state = engine.initial_state(5);
         let (shipped, most) = (0, 0);
@@ -765,7 +772,7 @@ fn a_province_keeps_what_its_own_divisions_will_use() {
     assert_eq!(bound_for(&game, 7), 0);
     // 다치지 않았으면 비축을 넘는 것은 보낸다.
     game.hurt(2, 0);
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.look();
     assert_eq!(bound_for(&game, 7), 200);
 }
@@ -797,7 +804,7 @@ fn recovery_has_the_rest_of_a_segment() {
     assert_eq!(resting, Some(8));
     list.works = 1;
     game.state.sends[0].list.clear();
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.staffs[0].order(&Order::SetProduction(list)).unwrap();
     game.look();
     let coming = bound_for(&game, 3);
@@ -831,7 +838,7 @@ fn a_hub_is_not_sent_more_than_it_holds() {
     list.lines[6].1 = true;
     assert_eq!(list.lines[6].0, Line::Stock);
     game.look();
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.staffs[0].order(&Order::SetProduction(list)).unwrap();
     game.look();
     assert_eq!(bound_for(&game, 6), 2700 - 1600);

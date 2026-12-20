@@ -14,7 +14,7 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
-use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Standing};
+use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Receiver, Standing};
 use crate::supply::Segments;
 
 /// 진영 하나의 참모.
@@ -154,6 +154,14 @@ impl Staff {
                 self.production.supply.favor(army, on);
                 return Ok(());
             }
+            &Order::Receive { army, on } => {
+                let known = |a: &&Army| a.id == army && !a.field && !a.dissolved;
+                if !self.desk.armies.iter().any(|a| known(&a)) {
+                    return Err(Refusal::NotYourArmy);
+                }
+                self.production.receive(army, on);
+                return Ok(());
+            }
             Order::Dropped(order) => {
                 self.production.forget(order);
                 return Ok(());
@@ -180,6 +188,16 @@ impl Staff {
     pub fn pending_cancels(&mut self, works: &[WorkId]) {
         self.production.cancelled = works.iter().map(|&id| (id, true)).collect();
         self.production.doubts.clear(); // 답은 이제 오지 않는다
+    }
+
+    /// 모든 군단이 새 사단을 받는다. 군단을 고를 사람이 없는 상대 나라의 것이다.
+    pub fn receive_everywhere(&mut self) {
+        self.production.all_receive = true;
+    }
+
+    /// 새 사단을 받게 한 군단과, 저마다 지금 어떤가. 번호 순이다.
+    pub fn receivers(&self) -> &[Receiver] {
+        &self.production.receivers
     }
 
     /// 지금 서버로 보낼 기본 명령. 서버가 이미 알고 있는 것은 다시 내지 않으므로, 달라진 것이 없으면

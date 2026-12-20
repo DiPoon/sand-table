@@ -214,6 +214,7 @@ impl Desk {
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
             | Order::Favor { .. }
+            | Order::Receive { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => return Ok(()),
             Order::Queue { army, .. }
@@ -423,6 +424,7 @@ impl Desk {
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
             | Order::Favor { .. }
+            | Order::Receive { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => {}
         }
