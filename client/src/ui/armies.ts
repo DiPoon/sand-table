@@ -107,6 +107,7 @@ export class ArmyBar {
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
   private readonly dissolve: HTMLButtonElement;
+  private readonly corpsTools: HTMLElement;
   private readonly favor: HTMLButtonElement;
   private readonly receive: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
@@ -176,7 +177,7 @@ export class ArmyBar {
     this.size.onchange = () => actions.brushSize(Number(this.size.value));
 
     // Beside the tools, where there is room: in the row of the others they would make the bar a row higher.
-    const corps = el("div", "corps-tools", tools);
+    const corps = (this.corpsTools = el("div", "corps-tools", tools));
     this.receive = button(corps, "receive", S.receive);
     this.receive.title = S.receiveHint;
     this.dissolve = button(corps, "dissolve", S.dissolve);
@@ -447,7 +448,9 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = this.receive.hidden = this.dissolve.hidden = army.field;
+    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = army.field;
+    // The brush takes their room while it is in hand.
+    this.corpsTools.hidden = army.field || tool === "occupy";
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
