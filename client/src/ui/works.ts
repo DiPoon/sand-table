@@ -149,7 +149,8 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
     : kind === ProductionKind.RAILS && progress === ProductionProgress.BARREN && !store.supply.unpaid.length ? S.line.noWider
       : progress === ProductionProgress.BARREN && (kind === ProductionKind.FRONT || kind === ProductionKind.RAISE) ? S.line.nothingToRaise
         : S.line.progress[progress];
-  if (!met) parts.push(taking ? S.line.taking : waits ? nothing : why);
+  const returning = kind === ProductionKind.FRONT && waits && idle && goal === 0;
+  if (!met) parts.push(taking ? S.line.taking : returning ? S.line.returning : waits ? nothing : why);
   if (kind === ProductionKind.STOCK && goal > 0) parts.push(S.line.stock(Math.floor((done / goal) * (list.stock / 10)), list.stock / 10));
   if (kind === ProductionKind.FRONT && goal > 0) parts.push(S.line.front(goal, done));
   if (kind === ProductionKind.CONNECT && goal > 0) parts.push(S.line.connect(goal, done));

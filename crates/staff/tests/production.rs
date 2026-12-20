@@ -14,7 +14,9 @@ use sim::{
     ArmyId, Build, Command, Engine, FactionId, Job, Order as Basic, PRODUCT, ProvinceId, State,
     UnitTypeId, Work, WorkId, World,
 };
-use staff::{FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task};
+use staff::{
+    CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task,
+};
 use view::View;
 
 fn us() -> FactionId {
@@ -85,9 +87,13 @@ impl Match {
             .collect();
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "{commands:?}");
-        // 서버가 접수한 취소는 접속의 줄이 참모에게 알린다(`client/src/line.ts`).
+        // 플레이어의 취소와 그 답은 접속의 줄이 참모에게 알린다(`client/src/line.ts`).
         for works in cancelled {
-            self.order(Order::Cancelled { works });
+            let applied = CancelStage::Accepted(self.state.tick);
+            for stage in [CancelStage::Sent, applied] {
+                let works = works.clone();
+                self.order(Order::Cancelled { works, stage });
+            }
         }
         self.look();
     }
@@ -611,6 +617,283 @@ fn a_division_being_raised_counts_only_for_provinces_it_can_reach() {
     let at: Vec<_> = game.works().iter().map(|w| w.job.clone()).collect();
     assert_eq!(at.len(), 2, "{at:?}"); // 직접 시킨 것은 아직 만드는 중이다
     assert_eq!(raised_at(&game), [p(5)]);
+}
+
+/// 두 줄짜리 평지를 적의 두 열(2, 3)이 왼쪽 두 열과 오른쪽 두 열로 가른다. 우리 칸마다 허브와 공장이 있고 재고도 넉넉하다.
+/// 맡을 칸은 왼쪽의 1, 7과 오른쪽의 4, 10이다. `corps`마다 사단이 선 칸을 적는다.
+fn split(corps: &[&[usize]]) -> (Match, Vec<ArmyId>) {
+    let mut world = grid(6, 2, 2, 0);
+    world.initial_divisions.clear();
+    let ids = corps.iter().enumerate().map(|(n, at)| {
+        let army = add_army(&mut world, 0, &format!("{n}"));
+        for &at in *at {
+            add_division(&mut world, 0, at, Some(army));
+        }
+        army
+    });
+    let ids = ids.collect();
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = matches!(index % 6, 2 | 3);
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
+    }
+    world.initial_stock = 900;
+    (Match::new(world), ids)
+}
+
+/// 이 군단들을 야전군 하나로 묶어 이 칸을 눌러 전선을 맡긴다.
+fn hold_as_field(game: &mut Match, corps: &[ArmyId], at: ProvinceId) {
+    game.order(Order::CreateField { army: corps[0] });
+    let field = game.staff.armies().find(|a| a.field).unwrap().id;
+    for &army in &corps[1..] {
+        game.order(Order::AttachCorps {
+            army,
+            field: Some(field),
+        });
+    }
+    game.hold_front(field, at.index());
+}
+
+/// 맡은 사단이 있는 칸.
+fn manned(game: &mut Match) -> BTreeSet<ProvinceId> {
+    game.staff
+        .divisions()
+        .iter()
+        .filter_map(|d| d.post)
+        .collect()
+}
+
+/// 전선 채우기만 켜고 1,500틱을 둔다. 네 칸이 모두 채워지고, 빈 칸이 있는 동안에는 채웠다고 하지 않고, 사단이 군단마다의
+/// 칸보다 많이 나오지 않는다.
+fn fills_all(game: &mut Match, what: &str) {
+    let all = BTreeSet::from([1, 4, 7, 10].map(p));
+    game.turn_on(&[Line::Front]);
+    for tick in 0..1500 {
+        game.run(1);
+        if tick > 0 && game.progress(Line::Front) == Progress::Met {
+            assert_eq!(
+                manned(game),
+                all,
+                "{what}: 빈 칸을 두고 채웠다고 한다, {tick}"
+            );
+        }
+    }
+    assert_eq!(manned(game), all, "{what}");
+    assert_eq!(game.progress(Line::Front), Progress::Met, "{what}");
+}
+
+/// 군단 둘을 묶은 야전군이 떨어진 두 땅을 맡는다. 빈 칸은 그 칸을 맡은 군단의 사단으로 채운다. 다른 군단에 넣으면 그 군단이
+/// 두 땅에 걸치면서 구간이 뒤집히고, 있던 사단이 자리를 잃는다.
+#[test]
+fn a_field_army_on_two_lands_fills_both() {
+    let (mut game, corps) = split(&[&[4], &[1]]);
+    hold_as_field(&mut game, &corps, p(2));
+    fills_all(&mut game, "서로 반대쪽");
+    let raised: Vec<_> = game
+        .log
+        .iter()
+        .filter_map(|(_, o)| match o {
+            Basic::Raise { at, army, .. } => Some((at.index() % 6 > 2, army.unwrap())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        BTreeSet::from_iter(raised.clone()),
+        BTreeSet::from([(true, corps[0]), (false, corps[1])])
+    );
+    assert_eq!(raised.len(), 2);
+}
+
+/// 사단이 어디에 서 있고 군단이 몇이든 네 칸을 모두 채우고, 필요한 만큼만 만든다.
+#[test]
+fn a_field_army_fills_both_lands_wherever_its_divisions_stand() {
+    let scenes: [(&str, &[&[usize]], usize); 6] = [
+        ("저마다 제 쪽", &[&[1], &[4]], 2),
+        ("한 군단이 두 땅에", &[&[1, 4]], 2),
+        ("한 군단이 두 땅에, 한 군단은 한쪽에", &[&[1, 4], &[4]], 1),
+        ("셋이 양쪽에", &[&[4], &[1], &[4]], 1),
+        ("한쪽에만", &[&[1]], 3),
+        ("빈 군단 하나", &[&[]], 4),
+    ];
+    for (what, corps, raised) in scenes {
+        let (mut game, ids) = split(corps);
+        hold_as_field(&mut game, &ids, p(2));
+        fills_all(&mut game, what);
+        assert_eq!(raised_at(&game).len(), raised, "{what}");
+    }
+    // 저쪽 땅에 아무도 없으면 구간을 군단끼리 나눠 맡는다. 저마다 저쪽에도 사단이 생기면 야전군이 구간을 다시 나누고, 자리를
+    // 잃은 사단 대신 몇을 더 만든다. 그래도 칸은 다 차고 거기서 그친다.
+    for (what, corps, most) in [
+        ("같은 쪽", [&[1][..], &[7]], 4),
+        ("빈 군단 둘", [&[][..], &[]], 7),
+    ] {
+        let (mut game, ids) = split(&corps);
+        hold_as_field(&mut game, &ids, p(2));
+        fills_all(&mut game, what);
+        assert!(
+            raised_at(&game).len() <= most,
+            "{what}: {:?}",
+            raised_at(&game)
+        );
+    }
+}
+
+/// 야전군 없이 군단마다 전선을 맡아도 같다. 한 군단은 왼쪽의 국경만, 다른 군단은 두 땅을 모두 맡아 칸이 일부만 겹친다.
+#[test]
+fn corps_with_fronts_of_their_own_fill_both_lands() {
+    let scenes = [
+        ([&[4][..], &[1]], [2, 2], 2),
+        ([&[1], &[4]], [0, 2], 2),
+        ([&[], &[]], [0, 2], 4),
+    ];
+    for (corps, points, raised) in scenes {
+        let (mut game, ids) = split(&corps);
+        for (&army, at) in ids.iter().zip(points) {
+            game.hold_front(army, at);
+        }
+        let what = format!("{corps:?} {points:?}");
+        fills_all(&mut game, &what);
+        assert_eq!(raised_at(&game).len(), raised, "{what}");
+    }
+}
+
+/// 한 땅의 두 국경(1과 3)을 두 군단이 하나씩 맡는다. 저마다 제 전선의 칸만 채운다: 다른 전선의 빈 칸을 제 것으로 보면, 만들어도
+/// 줄지 않아 끝없이 시킨다.
+#[test]
+fn a_front_fills_only_provinces_of_its_own() {
+    let mut world = grid(5, 1, 2, 0);
+    let ids = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = index == 0 || index == 4;
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
+    }
+    world.initial_stock = 900;
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(ids[0], 0);
+    game.hold_front(ids[1], 4);
+    game.run(400);
+    assert_eq!(raised_at(&game).len(), 2);
+    assert_eq!(ids.map(|id| game.troops(id)), [1, 1]);
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 땅과 군단을 아무렇게나 놓아도 지켜야 하는 것: 맡은 칸에 사단이 없는데 걸어갈 수 있는 허브가 있으면 목표를 채웠다고
+/// 하지 않고, 끝내 채운다. 어디서든 만드는 것은 언젠가 그친다.
+#[test]
+fn every_province_that_can_be_manned_is_manned_however_the_land_lies() {
+    for seed in 1..=40_u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        // 선형 합동 생성기의 윗자리.
+        let mut any = |n: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            usize::try_from(state >> 33).unwrap() % n
+        };
+        let (width, height) = (5 + any(5), 1 + any(3));
+        let (cut, wide) = (1 + any(width - 3), 1 + any(2));
+        let mut world = grid(width, height, 2, 0);
+        world.initial_divisions.clear();
+        for (index, province) in world.provinces.iter_mut().enumerate() {
+            // 적의 열 하나나 둘이 땅을 가르고, 드문드문 뒤집힌다. 허브가 없는 칸도 있다.
+            let column = (cut..cut + wide).contains(&(index % width));
+            let enemy = column != (any(12) == 0);
+            world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+            let hub = !enemy && any(3) > 0;
+            (province.hub, province.factory) = if hub { (5, 10) } else { (0, 1) };
+        }
+        for unit in &mut world.unit_types {
+            (unit.raise_cost, unit.raise_pace) = (2000 * PRODUCT, 100 * PRODUCT);
+        }
+        world.initial_stock = 900;
+        let ours = |p: &ProvinceId| world.initial_control[p.index()] == Some(us());
+        let all: Vec<_> = (0..width * height).map(p).collect();
+        let (own, enemy): (Vec<_>, Vec<_>) = all.into_iter().partition(ours);
+        let mut corps = Vec::new();
+        for n in 0..=any(3) {
+            let army = add_army(&mut world, 0, &format!("{n}"));
+            for _ in 0..any(4) {
+                add_division(&mut world, 0, own[any(own.len())].index(), Some(army));
+            }
+            corps.push(army);
+        }
+        let mut game = Match::new(world);
+        game.turn_on(&[Line::Front]);
+        // 앞의 몇은 야전군으로 묶고, 나머지는 저마다 전선을 맡는다.
+        let grouped = any(corps.len() + 1);
+        if grouped > 0 {
+            hold_as_field(&mut game, &corps[..grouped], enemy[any(enemy.len())]);
+        }
+        for &army in &corps[grouped..] {
+            game.hold_front(army, enemy[any(enemy.len())].index());
+        }
+        let mut early = 0;
+        for _ in 0..400 {
+            game.run(1);
+            let short = !unmanned(&mut game).is_empty();
+            let met = game.progress(Line::Front) == Progress::Met;
+            early = if short && met { early + 1 } else { 0 };
+            assert!(early <= JUDGE_EVERY, "{seed}: 빈 칸을 두고 채웠다고 한다");
+        }
+        assert_eq!(unmanned(&mut game), BTreeSet::new(), "{seed}");
+        let last = game
+            .log
+            .iter()
+            .filter(|(_, o)| matches!(o, Basic::Raise { .. }))
+            .map(|l| l.0)
+            .max();
+        assert!(last.unwrap_or(0) < 300, "{seed}: 아직도 만든다, {last:?}");
+    }
+}
+
+/// 실행 중인 전선의 칸 가운데 맡은 사단이 없는데, 우리 허브에서 걸어갈 수 있는 것.
+fn unmanned(game: &mut Match) -> BTreeSet<ProvinceId> {
+    let ours = |p: ProvinceId| game.state.controller(p) == Some(us());
+    let hubs = (0..game.state.provinces.len()).map(p);
+    let mut near: Vec<_> = hubs
+        .filter(|&p| ours(p) && game.state.provinces[p.index()].hub > 0)
+        .collect();
+    let mut reached: BTreeSet<_> = near.iter().copied().collect();
+    while let Some(here) = near.pop() {
+        for edge in &game.world().province(here).edges {
+            if ours(edge.to) && reached.insert(edge.to) {
+                near.push(edge.to);
+            }
+        }
+    }
+    let posts = manned(game);
+    let fronts = game.staff.armies().filter(|a| a.running);
+    let cells = fronts.filter_map(|a| match a.queue.first()? {
+        staff::Mission::Front { edges, .. } => Some(edges.clone()),
+        _ => None,
+    });
+    let cells = cells.flatten().map(|edge| edge.0);
+    cells
+        .filter(|p| reached.contains(p) && !posts.contains(p))
+        .collect()
+}
+
+/// 직접 명령을 받고 자리를 비운 사단은 돌아올 것으로 보고 더 만들지 않는다. 그동안 칸은 비어 있으므로 채웠다고 하지도 않는다.
+#[test]
+fn a_province_that_waits_for_its_division_is_not_filled() {
+    let (mut game, ids) = split(&[&[1, 7], &[4, 10]]);
+    hold_as_field(&mut game, &ids, p(2));
+    game.turn_on(&[Line::Front]);
+    game.run(20);
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+    let division = game.state.divisions[0].id;
+    game.order(Order::Move {
+        division,
+        destination: p(0),
+    });
+    game.run(JUDGE_EVERY + 1);
+    let standing = game.staff.standing(Line::Front);
+    assert_eq!((standing.progress, standing.goal), (Progress::Working, 0));
+    game.run(200); // 다 가면 군단의 자리로 돌아온다
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+    assert_eq!(raised_at(&game), []);
 }
 
 /// 유럽의 프랑스가 지브롤터를 눌러 전선을 맡기면 피레네의 일곱 칸과, 바다 건너 탕헤르를 맡는다. 본토에서 만든 사단은
@@ -2300,6 +2583,16 @@ fn one_to_raise() -> Match {
     game
 }
 
+/// 첫 일이 다 되기 한 틱 전까지 둔다.
+fn all_but_done(game: &mut Match) {
+    let unit = &game.world().unit_types[0];
+    let (cost, pace) = (unit.raise_cost, unit.raise_pace);
+    game.until("it is all but done", 200, |g| match g.works()[0].job {
+        Job::Raise { progress, .. } => cost - progress <= pace,
+        _ => false,
+    });
+}
+
 /// 언제 취소하든, 다 되기 한 틱 전이라도, 목록이 다시 만들지 않는다. 취소하지 않으면 하나를 만들고 그친다.
 #[test]
 fn a_division_cancelled_at_any_tick_is_not_raised_again() {
@@ -2325,6 +2618,99 @@ fn a_division_cancelled_at_any_tick_is_not_raised_again() {
         assert_eq!(game.staff.given_up(Line::Raise), 1, "{at}");
         assert_eq!(game.progress(Line::Raise), Progress::GivenUp);
     }
+}
+
+/// 답이 뷰보다 늦게 와도, 적용하기로 한 그 틱에 없어졌으면 취소한 것이다.
+#[test]
+fn an_answer_that_comes_after_the_view_does_not_undo_the_cancel() {
+    let mut game = one_to_raise();
+    all_but_done(&mut game);
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    let tell = |game: &mut Match, stage| {
+        let works = works.clone();
+        game.order(Order::Cancelled { works, stage });
+    };
+    tell(&mut game, CancelStage::Sent);
+    game.state.factions[0].works.clear(); // 이 틱에 적용됐다
+    game.state.tick += 1;
+    game.look();
+    let applied = game.state.tick;
+    tell(&mut game, CancelStage::Accepted(applied));
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+}
+
+/// 같은 취소를 거듭 냈고 하나라도 접수됐으면, 답이 어떤 차례로 오든 취소한 것이다.
+#[test]
+fn one_cancel_that_was_taken_is_enough_in_whatever_order_the_answers_come() {
+    use CancelStage::{Accepted, Refused, Sent};
+    let mut before = one_to_raise();
+    all_but_done(&mut before);
+    let taken = Accepted(before.state.tick + 1);
+    let heard: [&[CancelStage]; 7] = [
+        &[Sent, Sent, taken, Refused],
+        &[Sent, Sent, Refused, taken],
+        &[Sent, taken, Sent, Refused],
+        &[Sent, taken, Refused, Sent],
+        &[Sent, taken, Sent, Refused, Sent, Refused],
+        &[Sent, Refused, Sent, taken],
+        &[Sent, taken, Sent],
+    ];
+    let begun = before.state.tick;
+    for stages in heard {
+        let mut game = one_to_raise();
+        all_but_done(&mut game);
+        assert_eq!(game.state.tick, begun);
+        let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+        for &stage in stages {
+            let works = works.clone();
+            game.order(Order::Cancelled { works, stage });
+        }
+        game.state.factions[0].works.clear(); // 이 틱에 적용됐다
+        game.state.tick += 1;
+        game.look();
+        assert_eq!(game.staff.given_up(Line::Raise), 1, "{stages:?}");
+    }
+}
+
+/// 여럿을 한꺼번에 취소하라고 냈는데 그사이에 하나는 다 됐다. 적용하기 전에 없어진 것은 다 된 것이다: 그 군단에는 하던 대로
+/// 만든다.
+#[test]
+fn of_several_cancelled_what_was_done_before_is_done() {
+    let (mut world, _) = rich(1);
+    let late = add_army(&mut world, 0, "B");
+    add_division(&mut world, 0, 11, Some(late));
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    game.give(&list);
+    game.until("both are begun", 5, |g| g.works().len() == 2);
+    if let Job::Raise { progress, .. } = &mut game.state.factions[0].works[0].job {
+        *progress += 1000 * PRODUCT; // 첫째가 앞서 있다
+    }
+    let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    game.until("the first is all but done", 200, |g| {
+        match g.works()[0].job {
+            Job::Raise { progress, .. } => progress >= 12_900 * PRODUCT,
+            _ => false,
+        }
+    });
+    let tell = |game: &mut Match, stage| {
+        let works = works.clone();
+        game.order(Order::Cancelled { works, stage });
+    };
+    tell(&mut game, CancelStage::Sent);
+    game.run(1);
+    assert_eq!(game.works().len(), 1);
+    assert_eq!(game.staff.given_up(Line::Raise), 1, "아직 모른다");
+    let applied = game.state.tick + 1;
+    tell(&mut game, CancelStage::Accepted(applied));
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+    game.step(vec![Basic::CancelWorks {
+        works: works[1..].to_vec(),
+    }]);
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+    let troops = [ArmyId(1), late].map(|army| game.troops(army));
+    assert_eq!(troops, [2, 1]);
 }
 
 /// 닿지 않았다고 들은 것은 잊는다. 플레이어가 똑같이 시킨 것은 플레이어의 것이다.

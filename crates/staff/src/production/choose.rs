@@ -386,8 +386,9 @@ impl Production {
     /// 전선 채우기: 실행 중인 전선들이 맡은 칸 가운데 어느 사단의 자리도 아닌 칸이 있으면, 그만큼 지키는
     /// 사단을 만든다. 여러 전선이 함께 맡은 칸은 한 번만 센다.
     ///
-    /// 빈 칸과 그것을 채울 사단은 걸어서 닿는 땅([`Lands`])마다 따로 맞춘다. 전선 하나가 바다나 적지로 갈라진 여러
-    /// 땅에 걸칠 수 있는데, 닿지 못하는 사단은 아무리 만들어도 빈 칸에 서지 못한다. 그 땅에 허브가 없으면 만들지 않는다.
+    /// 빈 칸과 그것을 채울 사단은 걸어서 닿는 땅([`Lands`])마다, 그 칸을 맡은 군단([`Front::holds`])끼리 맞춘다. 전선 하나가
+    /// 바다나 적지로 갈라진 여러 땅에 걸칠 수 있는데, 닿지 못하는 사단은 아무리 만들어도 빈 칸에 서지 못한다. 그 땅에 허브가
+    /// 없으면 만들지 않는다.
     fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
         let mut fronts = fronts(j.desk);
         if fronts.is_empty() {
@@ -395,12 +396,21 @@ impl Production {
             return;
         }
         let lands = Lands::of(j.map, j.desk);
-        let mut open = empty_cells(&fronts, &lands);
+        let mut open = unmanned(&fronts);
+        let all = open.len();
+        for front in &fronts {
+            for &(at, corps) in &front.idle {
+                fill(&mut open, front, &lands, corps, &lands.around(at));
+            }
+        }
+        // 남은 빈 칸은 자리를 잃은 사단이 돌아와 채운다.
+        let returning = open.len() < all;
         standing.goal += count(open.len());
         for front in &fronts {
             for &(hub, corps) in &j.raising {
-                if front.corps.iter().any(|c| Some(c.id) == corps) {
-                    standing.done += i64::from(fill(&mut open, front, &lands, &lands.around(hub)));
+                if let Some(corps) = corps.filter(|&c| front.corps.iter().any(|f| f.id == c)) {
+                    let filled = fill(&mut open, front, &lands, corps, &lands.around(hub));
+                    standing.done += i64::from(filled);
                 }
             }
         }
@@ -418,9 +428,13 @@ impl Production {
             }
         }
         outcome.tell(j, standing);
+        if returning && standing.progress == Progress::Met {
+            standing.progress = Progress::Working;
+        }
     }
 
-    /// 전선의 빈 칸 가운데 이 땅에 있는 것만큼 사단을 만든다.
+    /// 전선의 빈 칸 가운데 이 땅에 있는 것만큼 사단을 만든다. 저마다 그 칸을 맡은 군단에 넣는다: 다른 군단에 넣으면 그
+    /// 군단이 여러 땅에 걸치게 되어, 야전군이 구간을 다시 나눌 때 뒤집히고 서 있던 사단이 자리를 잃는다.
     fn fill_land(
         &self,
         j: &mut Judgement<'_>,
@@ -429,41 +443,40 @@ impl Production {
         open: &mut BTreeSet<ProvinceId>,
         outcome: &mut Outcome,
     ) {
-        let here = |cells: &[ProvinceId]| -> Vec<ProvinceId> {
-            let cells = cells.iter().copied();
-            cells.filter(|&p| lands.of_cell(p) == Some(land)).collect()
-        };
-        let mut empty = here(&front.cells)
-            .iter()
-            .filter(|p| open.contains(p))
-            .count();
-        let mut corps: Vec<&Corps> = front.corps.iter().collect();
-        corps.retain(|c| {
-            let gave_up = self.gave_up(GivenUp::Corps(Line::Front, c.id));
-            outcome.given_up |= gave_up && empty > 0;
-            !gave_up
-        });
-        while empty > 0 {
-            // 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
-            let spare = |c: &&Corps| {
-                let troops = c.divisions + j.coming(c.id);
-                (count(troops) - count(c.cells.len()), c.id)
+        let here = |p: &ProvinceId| lands.of_cell(*p) == Some(land);
+        let mut tried: Vec<ArmyId> = Vec::new();
+        loop {
+            // 이 땅에서 맡은 칸에 견줘 가장 모자란 군단에 넣는다.
+            let lacks = |c: &&Corps| {
+                let empty = |p: &ProvinceId| here(p) && front.holds(c.id, *p);
+                !tried.contains(&c.id) && open.iter().any(empty)
             };
-            let Some(&c) = corps.iter().min_by_key(|c| spare(c)) else {
+            let spare = |c: &&Corps| {
+                let stands = c.troops.iter().copied();
+                let raising = j.raising.iter().filter(|r| r.1 == Some(c.id));
+                let troops = stands.chain(raising.map(|r| r.0));
+                let troops = troops.filter(|&p| lands.around(p).contains(&land)).count();
+                let cells = c.cells.iter().filter(|p| here(p)).count();
+                (count(troops) - count(cells), c.id)
+            };
+            let Some(c) = front.corps.iter().filter(lacks).min_by_key(spare) else {
                 break;
             };
-            let mut from = here(&c.cells);
-            if from.is_empty() {
-                from = here(&front.cells);
+            if self.gave_up(GivenUp::Corps(Line::Front, c.id)) {
+                outcome.given_up = true;
+                tried.push(c.id);
+                continue;
             }
+            let held = front.cells.iter().filter(|&&p| front.holds(c.id, p));
+            let from: Vec<_> = held.filter(|p| here(p)).copied().collect();
             let unit = j.map.garrison();
             if !outcome.add(j.raise(Line::Front, unit, c.id, &from)) {
                 break;
             }
             if outcome.last_started {
-                empty -= usize::from(fill(open, front, lands, &[land]));
+                fill(open, front, lands, c.id, &[land]);
             } else {
-                corps.retain(|other| other.id != c.id); // 지금은 이 군단에 만들 수 없다
+                tried.push(c.id); // 지금은 이 군단에 만들 수 없다
             }
         }
     }
@@ -889,21 +902,34 @@ struct Front {
     corps: Vec<Corps>,
     /// 지킬 칸 가운데 이 전선의 사단이 자리로 맡은 것.
     posts: BTreeSet<ProvinceId>,
-    /// 지킬 칸에 자리가 없는 사단이 선 칸: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
+    /// 지킬 칸에 자리가 없는 사단이 선 칸과 그 군단: 아직 받지 못했거나, 후퇴하며 잃었거나, 직접 명령을 받고 있다. 곧
     /// 돌아와, 거기서 걸어갈 수 있는 빈 칸을 채울 것으로 본다.
-    idle: Vec<ProvinceId>,
+    idle: Vec<(ProvinceId, ArmyId)>,
 }
 
 struct Corps {
     id: ArmyId,
-    divisions: usize,
+    /// 사단마다 선 칸.
+    troops: Vec<ProvinceId>,
     /// 야전군이 나눠 준 칸. 혼자 맡은 군단이면 전선의 칸 모두다.
     cells: Vec<ProvinceId>,
 }
 
 impl Front {
     fn divisions(&self) -> usize {
-        self.corps.iter().map(|c| c.divisions).sum()
+        self.corps.iter().map(|c| c.troops.len()).sum()
+    }
+
+    /// 이 전선의 칸 가운데 이 군단의 사단이 맡는 것인가. 야전군의 전선이면 제 구간의 칸과, 아직 아무에게도 나누지 않은
+    /// 칸이다.
+    fn holds(&self, corps: ArmyId, p: ProvinceId) -> bool {
+        let mut holders = self
+            .corps
+            .iter()
+            .filter(|c| c.cells.contains(&p))
+            .peekable();
+        let free = holders.peek().is_none();
+        self.cells.binary_search(&p).is_ok() && (free || holders.any(|c| c.id == corps))
     }
 }
 
@@ -932,7 +958,10 @@ fn fronts(desk: &Desk) -> Vec<Front> {
         let corps: Vec<Corps> = followers
             .map(|c| Corps {
                 id: c.id,
-                divisions: members(desk, c.id),
+                troops: {
+                    let of = desk.divisions.iter().filter(|d| d.corps == Some(c.id));
+                    of.map(|d| d.location).collect()
+                },
                 cells: match army.field {
                     false => cells.clone(),
                     true => {
@@ -945,12 +974,14 @@ fn fronts(desk: &Desk) -> Vec<Front> {
         if corps.is_empty() {
             continue;
         }
-        let here = |d: &&crate::Division| corps.iter().any(|c| d.corps == Some(c.id));
         let (mut posts, mut idle) = (BTreeSet::new(), Vec::new());
-        for d in desk.divisions.iter().filter(here) {
+        for d in &desk.divisions {
+            let Some(of) = d.corps.filter(|&id| corps.iter().any(|c| c.id == id)) else {
+                continue;
+            };
             match d.post.filter(|p| cells.binary_search(p).is_ok()) {
                 Some(post) => _ = posts.insert(post),
-                None => idle.push(d.location),
+                None => idle.push((d.location, of)),
             }
         }
         fronts.push(Front {
@@ -963,26 +994,26 @@ fn fronts(desk: &Desk) -> Vec<Front> {
     fronts
 }
 
-/// 전선들이 맡은 칸 가운데 어느 전선의 사단도 지키지 않고, 곧 채울 사단도 없는 칸.
-fn empty_cells(fronts: &[Front], lands: &Lands<'_>) -> BTreeSet<ProvinceId> {
+/// 전선들이 맡은 칸 가운데 어느 전선의 사단도 지키지 않는 칸.
+fn unmanned(fronts: &[Front]) -> BTreeSet<ProvinceId> {
     let all = fronts.iter().flat_map(|f| f.cells.iter().copied());
     let kept = |p: &ProvinceId| fronts.iter().any(|f| f.posts.contains(p));
-    let mut open = all.filter(|p| !kept(p)).collect();
-    for front in fronts {
-        for &at in &front.idle {
-            fill(&mut open, front, lands, &lands.around(at));
-        }
-    }
-    open
+    all.filter(|p| !kept(p)).collect()
 }
 
-/// 이 땅들(`reach`)로 걸어갈 수 있는 사단 하나가 설 전선의 빈 칸을 하나 뺀다. 그런 칸이 없으면 거짓이다.
-fn fill(open: &mut BTreeSet<ProvinceId>, front: &Front, lands: &Lands<'_>, reach: &[Land]) -> bool {
-    let reached = |p: &&ProvinceId| {
+/// 이 땅들(`reach`)로 걸어갈 수 있는 이 군단의 사단 하나가 설, 전선의 빈 칸을 하나 뺀다. 그런 칸이 없으면 거짓이다.
+fn fill(
+    open: &mut BTreeSet<ProvinceId>,
+    front: &Front,
+    lands: &Lands<'_>,
+    corps: ArmyId,
+    reach: &[Land],
+) -> bool {
+    let fits = |p: &&ProvinceId| {
         let land = lands.of_cell(**p);
-        open.contains(p) && land.is_some_and(|l| reach.contains(&l))
+        open.contains(p) && land.is_some_and(|l| reach.contains(&l)) && front.holds(corps, **p)
     };
-    let cell = front.cells.iter().find(reached).copied();
+    let cell = front.cells.iter().find(fits).copied();
     cell.is_some_and(|p| open.remove(&p))
 }
 

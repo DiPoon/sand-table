@@ -24,7 +24,7 @@ use server::room::{ClientId, Event, Room, RoomConfig};
 use server::wire::server_message;
 use sim::testkit::reference::REGENERATE;
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
-use staff::{Army, Line, Map, Order, ProductionList, Stance, Task};
+use staff::{Army, CancelStage, Line, Map, Order, ProductionList, Stance, Task};
 use staff_client::{Error, Session};
 use tokio::sync::{mpsc, oneshot};
 
@@ -69,6 +69,9 @@ impl Tape {
         [&self.count.to_le_bytes()[..], &self.bytes].concat()
     }
 }
+
+/// 플레이어가 낸 취소의 번호. 참모가 낸 명령의 번호와 겹치지 않는다.
+const CANCEL: u32 = 1_000_000;
 
 /// 방에 접속한 사람 하나.
 struct Player {
@@ -136,6 +139,25 @@ impl Player {
         let new_view = self.session.receive(bytes).unwrap();
         self.tape.note(Call::Receive, i32::from(new_view), bytes);
         new_view
+    }
+
+    /// 온 메시지를 차례대로 넣는다. 취소([`CANCEL`])의 답은 접속의 줄처럼 참모에게 알린다.
+    fn hear(&mut self, tell: impl Fn(&mut Self, CancelStage)) {
+        while let Some(bytes) = self.next_message() {
+            self.receive(&bytes);
+            let message = pb::ServerMessage::decode(&bytes[..]).unwrap();
+            let Some(pb::server_message::Msg::CommandResult(result)) = message.msg else {
+                continue;
+            };
+            if result.client_seq == CANCEL {
+                let accepted = result.status == i32::from(pb::CommandStatus::Accepted);
+                let stage = match accepted {
+                    true => CancelStage::Accepted(result.apply_tick),
+                    false => CancelStage::Refused,
+                };
+                tell(self, stage);
+            }
+        }
     }
 
     /// 온 메시지를 모두 넣고, 새 뷰가 있었는지 돌려준다.
@@ -354,68 +376,186 @@ fn a_match_led_over_the_wire_leaves_only_basic_orders_in_the_log() {
     assert_eq!(replayed.final_hash, last);
 }
 
-/// 다 되기 한 틱 전의 사단을 취소하고, 그 틱이 지나기 전에(판을 멈춘 채로) 새로고침한다. 답을 들은 참모는 사라졌지만 서버가
-/// 아직 적용하지 않은 명령을 다시 알려 주므로, 다 만든 것으로 알고 또 만들지 않는다.
-#[test]
-fn a_cancel_the_server_has_not_applied_is_known_after_a_reload() {
+/// 취소와 다시 접속하기 사이에 일어나는 일.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    /// 플레이어가 취소를 누른다. 줄이 참모에게 알리고 서버에 보낸다.
+    Cancel,
+    /// 누르고 보냈지만 서버에 닿지 않는다.
+    Lose,
+    /// 보낸 것이 서버에 닿는다.
+    Arrive,
+    /// 서버의 답과 뷰가 화면에 닿는다.
+    Hear,
+    /// 서버가 한 틱 나아간다.
+    Tick,
+    /// 브라우저가 참모의 기억을 적는다.
+    Save,
+    /// 새로고침한다: 마지막으로 적은 것에서 다시 들어온다.
+    Reload,
+    /// 접속만 끊겼다 이어진다.
+    Reconnect,
+}
+
+/// 사단 하나가 다 되기 한 틱 전에서 시작해, `then`의 차례대로 하고, 두 틱을 더 둔다. 목록이 취소한 것으로 아는 수를 돌려준다.
+fn after(then: &[Then]) -> u32 {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let world = data::load(&data, "sample").unwrap();
+    let mut world = data::load(&data, "sample").unwrap();
+    for unit in &mut world.unit_types {
+        (unit.raise_cost, unit.raise_pace) = (40 * sim::PRODUCT, 10 * sim::PRODUCT); // 네 틱이면 된다
+    }
     let mut room = open(world.clone(), None);
     let mut player = Player::join(&mut room, 1, "azure", &world);
     room.handle(Event::Start { client: player.id });
     room.settle();
     player.catch_up();
     let mut list = ProductionList::standard(&Map::of(&world));
-    list.lines
-        .iter_mut()
-        .for_each(|l| l.1 |= l.0 == Line::Raise);
+    let raise = |line: &mut (Line, bool)| line.1 |= line.0 == Line::Raise;
+    list.lines.iter_mut().for_each(raise);
+    list.works = 1;
     player.order(&Order::SetProduction(list)).unwrap();
-    let cost = |w: &sim::Work| match w.job {
-        sim::Job::Raise {
-            unit_type,
-            progress,
-            ..
-        } => {
-            let unit = &world.unit_types[unit_type.index()];
-            unit.raise_cost - progress <= unit.raise_pace
-        }
+    let last = |w: &sim::Work| match w.job {
+        sim::Job::Raise { progress, .. } => progress == 30 * sim::PRODUCT,
         _ => false,
     };
-    let tick = |room: &mut Room, player: &mut Player| {
-        player.send(room);
+    let work = loop {
+        player.send(&mut room);
         room.tick().unwrap();
         player.catch_up();
+        assert!(room.state().tick < 100);
+        if let Some(work) = room.state().factions[0].works.iter().find(|w| last(w)) {
+            break work.id;
+        }
     };
-    let last = (0..2000).find_map(|_| {
-        tick(&mut room, &mut player);
-        room.state().factions[0]
-            .works
-            .iter()
-            .find(|w| cost(w))
-            .map(|w| w.id)
-    });
-    let cancel = sim::Order::CancelWorks {
-        works: vec![last.unwrap()],
+    let works = vec![work];
+    let cancel = || sim::Order::CancelWorks {
+        works: works.clone(),
     };
-    room.handle(Event::Command {
-        client: player.id,
-        seq: 9,
-        order: Some(cancel),
-    });
-    let saved = player.session.save();
-    player.rejoin(&mut room, 2, "azure", &world);
-    let welcome = player.next_message().unwrap();
-    player.receive(&welcome);
-    player.session.restore(&saved).unwrap();
-    player.catch_up();
-    let given_up = |player: &mut Player| {
-        let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
-        let standings = plan.production.unwrap().standings;
-        standings.iter().map(|s| s.given_up).sum::<u32>()
+    let tell = |player: &mut Player, stage| {
+        let works = works.clone();
+        player.order(&Order::Cancelled { works, stage }).unwrap();
     };
-    assert_eq!(given_up(&mut player), 0);
-    tick(&mut room, &mut player);
-    assert_eq!(given_up(&mut player), 1);
+    let mut saved = player.session.save();
+    for (step, &then) in (10..).zip(then) {
+        match then {
+            Then::Cancel | Then::Lose => tell(&mut player, CancelStage::Sent),
+            Then::Arrive => room.handle(Event::Command {
+                client: player.id,
+                seq: CANCEL,
+                order: Some(cancel()),
+            }),
+            Then::Hear => player.hear(|player, stage| tell(player, stage)),
+            Then::Tick => {
+                room.tick().unwrap();
+            }
+            Then::Save => saved = player.session.save(),
+            Then::Reload => {
+                player.rejoin(&mut room, step, "azure", &world);
+                let welcome = player.next_message().unwrap();
+                player.receive(&welcome);
+                player.session.restore(&saved).unwrap();
+                player.catch_up();
+            }
+            Then::Reconnect => {
+                let session = std::mem::take(&mut player.session);
+                player.rejoin(&mut room, step, "azure", &world);
+                player.session = session;
+                player.catch_up();
+            }
+        }
+    }
+    for _ in 0..2 {
+        player.hear(|player, stage| tell(player, stage));
+        room.tick().unwrap();
+    }
+    player.hear(|player, stage| tell(player, stage));
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    let standings = plan.production.unwrap().standings;
+    standings.iter().map(|s| s.given_up).sum()
+}
+
+/// 취소를 내고, 답을 듣고, 그 틱이 지나고, 저장하고, 새로고침하는 것이 어떤 차례로 일어나도 취소한 사단은 취소한 것으로
+/// 안다. 모르면 다 만든 것으로 보고 같은 사단을 또 만든다.
+#[test]
+fn a_cancel_is_known_in_whatever_order_things_happen() {
+    use Then::{Arrive, Cancel, Hear, Reconnect, Reload, Save, Tick};
+    let orders: [&[Then]; 14] = [
+        &[Cancel, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Tick, Hear],
+        // 답을 듣고 저장한 뒤, 적용되기 전과 된 뒤에 다시 들어온다. 뒤의 것이 리뷰의 장면이다.
+        &[Cancel, Arrive, Hear, Save, Reload],
+        &[Cancel, Arrive, Hear, Save, Tick, Reload],
+        &[Cancel, Arrive, Hear, Save, Tick, Tick, Reload],
+        &[Cancel, Arrive, Hear, Tick, Save, Reload],
+        &[Cancel, Arrive, Hear, Tick, Hear, Save, Reload],
+        // 답을 듣기 전에 저장했다.
+        &[Cancel, Save, Arrive, Reload],
+        &[Cancel, Save, Arrive, Tick, Reload],
+        &[Cancel, Save, Arrive, Hear, Tick, Reload],
+        &[Cancel, Save, Reload, Reload],
+        // 접속만 끊겼다.
+        &[Cancel, Arrive, Reconnect],
+        &[Cancel, Arrive, Tick, Reconnect],
+        &[Cancel, Arrive, Hear, Tick, Reconnect],
+    ];
+    for then in orders {
+        let known = after(then);
+        let arrived = then.contains(&Arrive);
+        assert_eq!(known, u32::from(arrived), "{then:?}");
+    }
+}
+
+/// 같은 취소가 거듭 나가면 뒤의 것은 거부된다: 앞의 것이 접수되어 그 일은 이제 없다. 그 거부가 앞의 취소를 없던 것으로
+/// 만들지 않는다.
+#[test]
+fn a_cancel_given_again_does_not_undo_the_first() {
+    use Then::{Arrive, Cancel, Hear, Reconnect, Reload, Save, Tick};
+    let orders: [&[Then]; 14] = [
+        &[Cancel, Cancel, Arrive, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Cancel, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Arrive, Hear, Tick, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Tick, Arrive, Hear],
+        &[Cancel, Arrive, Hear, Cancel, Tick, Hear, Arrive, Hear],
+        &[Cancel, Cancel, Arrive, Tick, Arrive, Hear],
+        &[Cancel, Cancel, Arrive, Tick, Hear, Arrive, Hear],
+        &[Cancel, Cancel, Cancel, Arrive, Arrive, Arrive, Hear, Tick],
+        &[
+            Cancel, Arrive, Hear, Cancel, Arrive, Hear, Save, Tick, Reload,
+        ],
+        &[Cancel, Arrive, Hear, Cancel, Save, Arrive, Tick, Reload],
+        &[Cancel, Cancel, Arrive, Arrive, Save, Tick, Reload],
+        &[Cancel, Save, Arrive, Reload, Cancel, Arrive, Hear, Tick],
+        &[Cancel, Arrive, Reconnect, Cancel, Arrive, Hear, Tick],
+        &[Cancel, Arrive, Cancel, Arrive, Tick, Reconnect],
+    ];
+    for then in orders {
+        assert_eq!(after(then), 1, "{then:?}");
+    }
+    // 둘 다 다 된 뒤에 닿았으면 다 만든 것이다.
+    for then in [
+        &[Cancel, Cancel, Tick, Arrive, Arrive, Hear][..],
+        &[Cancel, Cancel, Tick, Hear, Arrive, Hear, Arrive, Hear],
+        &[Cancel, Tick, Hear, Cancel, Arrive, Arrive, Hear],
+    ] {
+        assert_eq!(after(then), 0, "{then:?}");
+    }
+}
+
+/// 취소가 서버에 닿지 않았거나, 닿기 전에 이미 다 됐으면 다 만든 것이다. 목록은 하던 대로 이어 간다.
+#[test]
+fn a_division_that_was_done_before_the_cancel_came_is_done() {
+    use Then::{Arrive, Cancel, Hear, Lose, Reconnect, Reload, Save, Tick};
+    let orders: [&[Then]; 6] = [
+        &[Tick, Hear],
+        &[Save, Tick, Reload],
+        &[Lose, Save, Reload, Tick],
+        &[Lose, Reconnect, Tick],
+        &[Cancel, Tick, Arrive, Hear],
+        &[Cancel, Tick, Hear, Arrive, Hear],
+    ];
+    for then in orders {
+        assert_eq!(after(then), 0, "{then:?}");
+    }
 }
 
 /// 서버가 보낸 정적 데이터로 만든 지도는 세계에서 바로 만든 것과 같다.

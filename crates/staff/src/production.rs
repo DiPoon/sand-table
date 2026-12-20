@@ -390,6 +390,16 @@ pub(crate) enum GivenUp {
     Corps(Line, ArmyId),
 }
 
+/// 취소한 것으로 본 일 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Doubt {
+    pub id: WorkId,
+    /// 뷰에서 없어진 틱.
+    pub gone: u64,
+    /// 그래서 다시 시키지 않기로 한 것.
+    pub what: GivenUp,
+}
+
 impl GivenUp {
     fn of(task: Task, line: Line) -> Self {
         match task {
@@ -444,9 +454,11 @@ pub(crate) struct Production {
     pub avoided: Vec<Avoided>,
     pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
-    /// 플레이어의 취소를 서버가 접수한 일. 다음 틱의 뷰에 없으면 그 까닭을 이것으로 안다. 그 뷰까지만 기억하므로 저장하지
-    /// 않는다: 다시 들어오면 서버가 아직 적용하지 않은 명령을 알려 준다.
-    pub cancelled: Vec<WorkId>,
+    /// 플레이어가 취소하라고 낸 일 가운데 아직 뷰에 있는 것. 뷰에서 없어지면 그 까닭을 이것으로 안다. 답을 듣기 전에
+    /// 새로고침할 수 있으므로 낼 때부터 적고, 함께 저장한다. 서버가 접수했다고 들었으면 참이다.
+    pub cancelled: Vec<(WorkId, bool)>,
+    /// 답을 듣기 전에 없어져, 취소한 것으로 본 일. 답을 들으면 정한다. 다시 들어오면 답은 오지 않으므로 저장하지 않는다.
+    pub doubts: Vec<Doubt>,
     pub given_up: Vec<GivenUp>,
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
     pub joining: Vec<((ProvinceId, ProvinceId), (ProvinceId, ProvinceId))>,
@@ -476,6 +488,7 @@ impl Production {
             theirs: Vec::new(),
             held: Vec::new(),
             cancelled: Vec::new(),
+            doubts: Vec::new(),
             given_up: Vec::new(),
             joining: Vec::new(),
             refused: Vec::new(),

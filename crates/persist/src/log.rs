@@ -1,6 +1,7 @@
 //! 명령 로그(persistence.md §3).
 //!
-//! 파일은 매직 8바이트 뒤에 헤더 틀 하나, 그 뒤에 레코드 틀이 이어진다. 레코드는 셋이다.
+//! 파일은 매직 8바이트 뒤에 헤더 틀 하나, 그 뒤에 레코드 틀이 이어진다. 매직은 `LIMIT`이 있으면 `STLOG2`,
+//! 없으면 `STLOG1`로 시작한다. 레코드는 셋이다.
 //!
 //! | 종류 | 본문 | 언제 |
 //! |---|---|---|
@@ -18,8 +19,15 @@ use crate::dir::sync_parent;
 use crate::error::PersistError;
 use crate::frame;
 
-/// 명령 로그 파일의 맨 앞 8바이트.
+/// 명령 로그 파일의 맨 앞 8바이트. 새 로그는 이것으로 만든다.
 const MAGIC: &[u8; 8] = b"STLOG1\n\0";
+/// `LIMIT` 레코드가 있는 로그의 맨 앞 8바이트. [`MAGIC`]과 숫자 하나만 다르다.
+///
+/// `LIMIT`을 모르는 앞의 빌드는 그 레코드를 망가진 것으로 보고, 뒤에 레코드가 얼마 없으면 크래시의 흔적으로 여겨
+/// 거기서부터 잘라 낸다. 머리가 다르면 아무것도 쓰기 전에 거부한다.
+const MAGIC_WITH_LIMIT: &[u8; 8] = b"STLOG2\n\0";
+/// 두 머리에서 다른 숫자의 자리.
+const DIGIT_AT: usize = 5;
 
 /// 헤더 본문의 가장 긴 길이(64KiB). 방 이름과 시나리오 이름이 몇백 바이트를 넘을 일이 없어
 /// 넉넉하다. 이 상한이 있어 [`read_header`]가 로그의 앞부분만 읽을 수 있다.
@@ -214,6 +222,8 @@ pub struct LogContents {
     pub records: Vec<Record>,
     /// 온전한 앞부분의 길이(바이트). 끝이 잘렸으면 파일보다 짧다.
     pub valid_len: u64,
+    /// 머리가 `LIMIT`이 있는 로그의 것인가.
+    pub marked: bool,
 }
 
 /// 로그 파일의 헤더만 읽는다. 레코드가 망가진 로그에서도 무엇의 로그인지는 알 수 있다.
@@ -293,9 +303,18 @@ fn header_read_limit() -> u64 {
 /// 돌려주는 "그 뒤"는 `bytes`의 일부를 빌린 것이다. 수명 `'a`는 그 빌림이 `bytes`보다
 /// 오래 살 수 없다는 표시다.
 fn split_header<'a>(path: &Path, bytes: &'a [u8]) -> Result<(Header, &'a [u8]), PersistError> {
-    let rest = bytes
-        .strip_prefix(MAGIC.as_slice())
-        .ok_or_else(|| PersistError::NotALog(path.to_path_buf()))?;
+    let known = [MAGIC, MAGIC_WITH_LIMIT];
+    let rest = known.iter().find_map(|m| bytes.strip_prefix(m.as_slice()));
+    let rest = rest.ok_or_else(|| {
+        // 숫자만 모르는 것이면 우리보다 새 빌드가 쓴 로그다.
+        let mut ours = *MAGIC;
+        let digit = bytes.get(DIGIT_AT).filter(|d| d.is_ascii_digit());
+        ours[DIGIT_AT] = *digit.unwrap_or(&0);
+        match bytes.starts_with(&ours) {
+            true => PersistError::NewerLog(path.to_path_buf()),
+            false => PersistError::NotALog(path.to_path_buf()),
+        }
+    })?;
     frame::split(rest)
         .filter(|(payload, _)| payload.len() <= MAX_HEADER_LEN)
         .and_then(|(payload, rest)| Some((Header::decode(payload)?, rest)))
@@ -337,6 +356,7 @@ pub fn read_log(path: &Path) -> Result<LogContents, PersistError> {
         header,
         records,
         valid_len,
+        marked: bytes.starts_with(MAGIC_WITH_LIMIT),
     })
 }
 
@@ -373,6 +393,8 @@ pub struct CommandLog {
     path: PathBuf,
     /// 레코드를 틀에 넣을 때 다시 쓰는 버퍼.
     buffer: Vec<u8>,
+    /// 머리가 [`MAGIC_WITH_LIMIT`]인가.
+    marked: bool,
 }
 
 /// [`CommandLog::open`]의 결과: 이어 쓸 로그와, 이미 있던 내용.
@@ -406,6 +428,7 @@ impl CommandLog {
             file,
             path: path.to_path_buf(),
             buffer: Vec::new(),
+            marked: false,
         };
         log.file
             .write_all(&header.new_file())
@@ -428,6 +451,7 @@ impl CommandLog {
                 file,
                 path: path.to_path_buf(),
                 buffer: Vec::new(),
+                marked: contents.marked,
             },
             header: contents.header,
             records: contents.records,
@@ -438,6 +462,9 @@ impl CommandLog {
 
     /// 레코드 하나를 덧붙인다. 운영체제에 넘기기까지 하고, 디스크에 닿기를 기다리지는 않는다.
     pub fn append(&mut self, record: &Record) -> Result<(), PersistError> {
+        if matches!(record, Record::Limit { .. }) {
+            self.mark()?;
+        }
         self.append_payload(&record.encode())
     }
 
@@ -452,8 +479,30 @@ impl CommandLog {
     }
 
     /// 이 판의 실제 제한 시간을 적는다. 첫 틱을 돌리기 **전에** 부른다.
+    ///
+    /// 그보다 먼저 머리를 바꿔 디스크에 내린다([`CommandLog::mark`]). 도중에 꺼지면 앞의 머리이거나, `LIMIT`이
+    /// 아직 없는 새 머리다. 어느 쪽이든 온전한 로그이고, 다음에 이어 돌릴 때 다시 적는다.
     pub fn append_limit(&mut self, tick: u64, limit: Option<u64>) -> Result<(), PersistError> {
+        self.mark()?;
         self.append_payload(&limit_payload(tick, limit))
+    }
+
+    /// 머리를 `LIMIT`이 있는 로그의 것으로 바꾸고 디스크에 내린다. 숫자 한 바이트만 제자리에서 고친다. 이미 그것이면
+    /// 아무것도 하지 않는다.
+    pub fn mark(&mut self) -> Result<(), PersistError> {
+        if self.marked {
+            return Ok(());
+        }
+        let at = u64::try_from(DIGIT_AT).expect("머리는 8바이트다");
+        let digit = &MAGIC_WITH_LIMIT[DIGIT_AT..=DIGIT_AT];
+        self.file
+            .seek(SeekFrom::Start(at))
+            .and_then(|_| self.file.write_all(digit))
+            .and_then(|()| self.file.sync_all())
+            .and_then(|()| self.file.seek(SeekFrom::End(0)))
+            .map_err(|e| PersistError::io(&self.path, e))?;
+        self.marked = true;
+        Ok(())
     }
 
     /// 레코드를 모두 지우고 `header`만 남긴다. `header`는 이 로그의 것이다. 한 틱도 돌지 않은 판에만 쓴다.

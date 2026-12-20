@@ -65,6 +65,10 @@ pub enum PersistError {
     #[error("{0}: not a command log")]
     NotALog(PathBuf),
 
+    /// 명령 로그이지만 이 빌드가 모르는 꼴이다.
+    #[error("{0}: this log was written by a newer build; open it with that one")]
+    NewerLog(PathBuf),
+
     /// 명령 로그의 헤더가 망가졌다.
     #[error("{0}: corrupt header")]
     CorruptHeader(PathBuf),

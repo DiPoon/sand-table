@@ -343,7 +343,7 @@ impl Room {
         };
         let factions = world.factions.len();
         let mut engine = Engine::new(world);
-        let (storage, state, notes) = match dir {
+        let (mut storage, state, notes) = match dir {
             None => (None, engine.initial_state(seed), RecoveryNotes::default()),
             Some(dir) => {
                 let (storage, state, notes) =
@@ -365,6 +365,9 @@ impl Room {
         };
         let keys = engine.world().factions.iter().map(|f| &f.key);
         let led = keys.map(|key| led.contains(key)).collect();
+        if let Some(storage) = &mut storage {
+            storage.mark_log()?;
+        }
         let info = watch::Sender::new(Info {
             phase: Phase::Lobby,
             tick: 0,

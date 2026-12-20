@@ -7,7 +7,7 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, Division, Economy, Ending, Lack, Line, Map, Mission, Order, Place,
+    Against, Army, CancelStage, Division, Economy, Ending, Lack, Line, Map, Mission, Order, Place,
     ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
@@ -289,8 +289,18 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         Wire::DroppedCommand(pb::DroppedCommand { command }) => {
             Order::Dropped(crate::convert::order_from_message(command.as_ref()?)?)
         }
-        Wire::CancelledWorks(pb::CancelledWorks { work_ids }) => Order::Cancelled {
+        Wire::CancelledWorks(pb::CancelledWorks {
+            work_ids,
+            stage,
+            apply_tick,
+        }) => Order::Cancelled {
             works: work_ids.iter().copied().map(WorkId).collect(),
+            stage: match pb::CancelStage::try_from(*stage).ok()? {
+                pb::CancelStage::Unspecified => return None,
+                pb::CancelStage::Sent => CancelStage::Sent,
+                pb::CancelStage::Accepted => CancelStage::Accepted(*apply_tick),
+                pb::CancelStage::Refused => CancelStage::Refused,
+            },
         },
     })
 }
@@ -463,9 +473,18 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 army_id: army.0,
                 on: *on,
             }),
-            Order::Cancelled { works } => Wire::CancelledWorks(pb::CancelledWorks {
-                work_ids: works.iter().map(|w| w.0).collect(),
-            }),
+            Order::Cancelled { works, stage } => {
+                let (stage, apply_tick) = match *stage {
+                    CancelStage::Sent => (pb::CancelStage::Sent, 0),
+                    CancelStage::Accepted(tick) => (pb::CancelStage::Accepted, tick),
+                    CancelStage::Refused => (pb::CancelStage::Refused, 0),
+                };
+                Wire::CancelledWorks(pb::CancelledWorks {
+                    work_ids: works.iter().map(|w| w.0).collect(),
+                    stage: i32::from(stage),
+                    apply_tick,
+                })
+            }
             Order::Dropped(order) => Wire::DroppedCommand(pb::DroppedCommand {
                 command: Some(pb::Command {
                     client_seq: 0,

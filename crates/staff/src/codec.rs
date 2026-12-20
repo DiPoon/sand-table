@@ -4,7 +4,7 @@
 //! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
 //! 다른 형식으로 쓴 것은 읽지 않는다. 게임의 규칙이나 데이터가 바뀌면 데이터 해시가 달라져, 옛 저장은 어차피
-//! 지금 하는 판의 것일 수 없다. 6까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
+//! 지금 하는 판의 것일 수 없다. 7까지는 생산품을 서버가 나눠 주던 때(버전 11까지)의 것이다.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -28,7 +28,7 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -70,6 +70,7 @@ pub(crate) fn save(
         command.encode(e);
     });
     write_all(&mut e, sent, |e, id| e.u32(id.0));
+    write_all(&mut e, &production.cancelled, |e, c| e.u32(c.0.0));
     e.into_bytes()
 }
 
@@ -95,13 +96,14 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         true => Some(read_desk(&mut d, map, faction)?),
         false => None,
     };
-    let production = read_production(&mut d, map)?;
+    let mut production = read_production(&mut d, map)?;
     let postings = read_all(
         &mut d,
         Command::MIN_BYTES,
         |d| Ok(Command::decode(d)?.order),
     )?;
     let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+    production.cancelled = read_all(&mut d, 4, |d| Ok((WorkId(d.u32()?), false)))?;
     d.finish()?;
     Ok(Saved {
         desk,
@@ -578,7 +580,8 @@ fn write_production(e: &mut Encoder, production: &Production) {
         unrelieved,
         supply,
         idle: Idle { share, holding },
-        cancelled: _, // 다음 뷰까지만 뜻이 있다
+        cancelled: _, // 저장의 끝에 적는다
+        doubts: _,    // 다시 들어오면 답이 오지 않는다
         standings,
     } = production;
     write_all(e, lines, |e, &(line, on)| {
@@ -972,6 +975,7 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
             holding: d.bool()?,
         },
         cancelled: Vec::new(),
+        doubts: Vec::new(),
         standings: {
             let mut standings = [Standing::default(); 9];
             for standing in &mut standings {
@@ -1146,6 +1150,17 @@ mod tests {
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
         assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
+    }
+
+    /// 취소하라고 낸 일은 저장의 끝에 적는다. 접수됐는지는 다시 들어올 때 서버가 알려 준다.
+    #[test]
+    fn the_works_the_player_cancels_are_saved() {
+        let (map, desk) = desk(3);
+        let mut production = Production::new(&map);
+        production.cancelled = Vec::from([(WorkId(7), false), (WorkId(9), true)]);
+        let bytes = save(&map, &desk, None, &production, &[], &[DivisionId(4)]);
+        let kept = load(&map, desk.faction, &bytes).unwrap().production;
+        assert_eq!(kept.cancelled, [(WorkId(7), false), (WorkId(9), false)]);
     }
 
     #[test]

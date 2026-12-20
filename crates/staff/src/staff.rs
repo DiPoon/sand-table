@@ -158,8 +158,8 @@ impl Staff {
                 self.production.forget(order);
                 return Ok(());
             }
-            Order::Cancelled { works } => {
-                self.production.cancelled.extend(works);
+            Order::Cancelled { works, stage } => {
+                self.production.hear_cancel(works, *stage);
                 return Ok(());
             }
             _ => {}
@@ -173,6 +173,13 @@ impl Staff {
         }
         self.decided = None;
         Ok(())
+    }
+
+    /// 다시 접속했다. `works`는 서버가 접수했고 아직 적용하지 않은 취소다. 스냅샷을 보인 다음에 부른다: 그 뷰에 없는 일의
+    /// 까닭은 그때까지 알던 것으로 정하고, 거기 있는 일은 서버의 말이 맞다. 낸 취소가 서버에 닿지 않았을 수 있다.
+    pub fn pending_cancels(&mut self, works: &[WorkId]) {
+        self.production.cancelled = works.iter().map(|&id| (id, true)).collect();
+        self.production.doubts.clear(); // 답은 이제 오지 않는다
     }
 
     /// 지금 서버로 보낼 기본 명령. 서버가 이미 알고 있는 것은 다시 내지 않으므로, 달라진 것이 없으면

@@ -62,7 +62,7 @@ pub use army::{AfterRally, Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use map::{Economy, Map, Place, Road, Rules, UnitType};
 pub use objectives::{Against, Mission, Task};
-pub use order::{MAX_WAYPOINTS, Order, Refusal};
+pub use order::{CancelStage, MAX_WAYPOINTS, Order, Refusal};
 pub use production::{
     AutoWork, FULL_FOR, JUDGE_EVERY, Lack, Line, MOST_WORKS, ProductionList, Progress, Standing,
 };
