@@ -122,6 +122,7 @@ export class Game {
     rings: new Set(),
     site: null,
     offered: [],
+    loose: false,
     mode: "political",
     armies: [],
     army: 0,
@@ -1792,6 +1793,7 @@ export class Game {
   private draw() {
     const start = performance.now();
     const hurry = start < this.zooming;
+    this.hl.loose = this.listed[0] === 0;
     const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {

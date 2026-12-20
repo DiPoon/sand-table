@@ -74,7 +74,12 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const now = await sizes(page);
     expect(now.corps).toEqual(before.corps);
     await shot(page, "1-loose");
-    // The map says where they are, and covers neither the number of divisions there nor the mark of a hub.
+    // Once the card of those in no corps is picked the map says where they are, and covers neither the counters there nor another
+    // mark. Without it the map is as ever.
+    const marked = () => page.evaluate(() => (window.sandtable as unknown as { renderer: { loose: unknown[] } }).renderer.loose.length);
+    expect(await marked()).toBe(0);
+    await page.locator(".army.loose").click();
+    await expect.poll(marked).toBeGreaterThan(0);
     for (const mode of ["political", "economy"]) {
       await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
       for (const closer of [0, -600, -600]) {
@@ -101,6 +106,8 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
       }
       await page.mouse.wheel(0, 1200);
     }
+    await page.keyboard.press("Escape");
+    await expect.poll(marked).toBe(0);
   });
 
   await test.step("all that are in a province are picked at once, and dragged to a corps while the match runs", async () => {

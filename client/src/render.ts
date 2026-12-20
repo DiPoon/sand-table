@@ -99,6 +99,8 @@ export interface Highlight {
   site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
   /** The hubs to choose from for a new division. */
   offered: readonly number[];
+  /** The divisions in no corps are listed: the map marks the hubs they stand at. */
+  loose: boolean;
 }
 
 /**
@@ -376,7 +378,8 @@ export class Renderer {
       this.drawWorks(store, cam);
       this.drawRallies(store, cam);
     }
-    this.drawLoose(store, cam, hl.mode);
+    this.loose = [];
+    if (hl.loose) this.drawLoose(store, cam, hl.mode);
     if (far) last(); // the bars of small cells would bury the names of the cities
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
@@ -1187,7 +1190,6 @@ export class Renderer {
    */
   private drawLoose(store: Store, cam: Camera, mode: MapMode) {
     const geo = this.geo!;
-    this.loose = [];
     const count = new Map<number, number>();
     for (const d of store.divisions) {
       if (d.own && !store.plans.corpsOf(d) && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
