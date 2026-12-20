@@ -1,6 +1,7 @@
 // The divisions of the chosen corps in the side panel: pick them, drag them to
 // the card of another corps, find them on the map. A view arrives several times
-// a second, so the rows stay and only what is written in them changes.
+// a second, so the rows stay and only what is written in them changes: in those
+// that are in sight, for a late match has corps of hundreds of divisions.
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { choose, doing, kindOrder, type Section, sections, type Doing } from "../roster";
@@ -20,6 +21,8 @@ export interface RosterActions {
 }
 
 const DRAG_THRESHOLD = 6; // px before a press on a row becomes a drag
+/** Rows this far out of sight are kept up to date as well, so that none comes into sight with what it said before. */
+const AHEAD = "300px";
 
 /** Leaves a text alone that says the same already. */
 function write(e: HTMLElement, text: string) {
@@ -36,8 +39,15 @@ export class Roster {
   private readonly list: HTMLElement;
   private readonly press: Press;
   private readonly rows = new Map<number, HTMLElement>();
+  /** The divisions whose rows are in sight, or nearly. */
+  private readonly near = new Set<number>();
+  private readonly sight: IntersectionObserver;
+  private store: Store | null = null; // of the last view drawn
+  /** Those whose rows are marked. */
+  private marked: ReadonlySet<number> = new Set();
   private shown = "";
   private corps = ""; // whose divisions are shown
+  private heads = new Map<number, HTMLElement>(); // the names between them, if there are several
   private sections: Section[] = [];
   private divisions: Division[] = []; // of all sections, in the order of the rows
   /** Those listed by the last view, even while a press keeps the rows as they were. */
@@ -64,6 +74,7 @@ export class Roster {
     this.list.setAttribute("aria-label", S.roster.title);
     this.list.setAttribute("aria-multiselectable", "true");
     this.press = new Press(this.root);
+    this.sight = new IntersectionObserver((seen) => this.scrolled(seen), { root: this.list, rootMargin: AHEAD });
     this.list.addEventListener("pointerdown", (e) => this.down(e));
     this.list.addEventListener("click", (e) => {
       const id = this.idAt(e);
@@ -84,6 +95,19 @@ export class Roster {
       const id = this.idAt(e);
       if (id !== undefined && e.key === "Enter") this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
+  }
+
+  /** Rows that come into sight say what is so now. */
+  private scrolled(seen: IntersectionObserverEntry[]) {
+    for (const { target, isIntersecting } of seen) {
+      const id = Number((target as HTMLElement).dataset.division);
+      if (!isIntersecting) this.near.delete(id);
+      else if (this.rows.get(id) === target) {
+        this.near.add(id);
+        const d = this.store?.division(id);
+        if (d?.own) this.drawRow(this.store!, d);
+      }
+    }
   }
 
   private idAt(e: Event): number | undefined {
@@ -177,6 +201,7 @@ export class Roster {
   private draw(store: Store, list: Section[], selected: ReadonlySet<number>) {
     const st = store.static;
     if (!st) return;
+    this.store = store;
     this.selected = selected;
     this.sections = list;
     this.divisions = list.flatMap((s) => s.divisions);
@@ -191,22 +216,58 @@ export class Roster {
     if (key !== this.shown) {
       this.shown = key;
       const items: HTMLElement[] = [];
+      const heads = new Map<number, HTMLElement>();
       for (const { corps, divisions } of list) {
-        if (list.length > 1) items.push(el("li", "roster-corps", undefined, `${name(corps)} · ${S.armyDivisions(divisions.length)}`));
-        for (const { id } of divisions) items.push(this.rows.get(id) ?? this.row(id));
+        if (list.length > 1) {
+          const head = this.heads.get(corps) ?? el("li", "roster-corps");
+          write(head, `${name(corps)} · ${S.armyDivisions(divisions.length)}`);
+          heads.set(corps, head);
+          items.push(head);
+        }
+        for (const d of divisions) items.push(this.rows.get(d.id) ?? this.row(store, d));
       }
+      this.heads = heads;
       // Those of other corps are read from the top.
       const corps = list.map((s) => s.corps).join(",");
       const same = corps === this.corps;
       this.corps = corps;
       if (!same) this.anchor = -1;
       const { scrollTop } = this.list;
-      this.list.replaceChildren(...items);
+      this.lay(items);
       this.list.scrollTop = same ? scrollTop : 0;
-      const kept = new Set(this.divisions.map((d) => d.id));
-      for (const id of this.rows.keys()) if (!kept.has(id)) this.rows.delete(id);
     }
-    for (const d of this.divisions) this.drawRow(store, d);
+    for (const id of this.near) this.drawRow(store, store.division(id)!);
+    this.mark(selected);
+  }
+
+  /**
+   * Makes these the items of the list. Those that stay are left where they are: late in a match a
+   * division is raised every other tick, and the browser would lay out every row for it.
+   */
+  private lay(items: HTMLElement[]) {
+    const kept = new Set(items);
+    for (const item of [...this.list.children] as HTMLElement[]) {
+      if (kept.has(item)) continue;
+      item.remove();
+      const id = Number(item.dataset.division);
+      if (this.rows.get(id) !== item) continue; // the name of a corps
+      this.sight.unobserve(item);
+      this.rows.delete(id);
+      this.near.delete(id);
+    }
+    let at = this.list.firstElementChild;
+    for (const item of items) {
+      if (item === at) at = at.nextElementSibling;
+      else this.list.insertBefore(item, at);
+    }
+  }
+
+  /** Marks the rows of these, in sight or not. */
+  private mark(selected: ReadonlySet<number>) {
+    const before = this.marked;
+    this.marked = new Set(selected); // the one given is changed in place
+    for (const id of before) if (!selected.has(id)) this.rows.get(id)?.setAttribute("aria-selected", "false");
+    for (const id of selected) if (!before.has(id)) this.rows.get(id)?.setAttribute("aria-selected", "true");
   }
 
   /** How many of each type there are. A click selects them all, with Ctrl on top of the others. */
@@ -251,16 +312,19 @@ export class Roster {
     });
   }
 
-  private row(id: number): HTMLElement {
+  private row(store: Store, d: Division): HTMLElement {
     const li = el("li");
-    li.dataset.division = String(id);
+    li.dataset.division = String(d.id);
     li.tabIndex = 0;
     li.setAttribute("role", "option");
     for (const cls of ["name", "doing", "place"]) el("span", cls, li);
     const bars = el("span", "minibars", li);
     el("span", "mini strength", bars);
     el("span", "mini org", bars);
-    this.rows.set(id, li);
+    li.setAttribute("aria-selected", String(this.marked.has(d.id)));
+    this.rows.set(d.id, li);
+    this.drawRow(store, d);
+    this.sight.observe(li);
     return li;
   }
 
@@ -282,7 +346,6 @@ export class Roster {
     org.style.width = `${type?.maxOrg ? (100 * d.org) / type.maxOrg : 0}%`;
     const full = S.roster.condition(d.strength, type?.maxStrength ?? 0, d.org, type?.maxOrg ?? 0);
     if (bars.title !== full) bars.title = full;
-    li.setAttribute("aria-selected", String(this.selected.has(d.id)));
   }
 }
 

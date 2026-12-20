@@ -157,6 +157,36 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     expect(await selected(page)).toEqual(picked);
   });
 
+  await test.step("a row says what is so when it comes into sight, and goes on saying it", async () => {
+    // Only the rows near those in sight are kept up to date. Here one far from them changes.
+    const ids = await listed(page);
+    const last = ids.at(-1)!;
+    const strength = (id: number) => row(page, id).locator(".minibars").getAttribute("title");
+    const before = await strength(last);
+    const wound = (id: number, by: number) => page.evaluate(([id, by]) => {
+      const { store } = window.sandtable;
+      const real = store.division.bind(store);
+      store.division = (asked) => {
+        const d = real(asked);
+        return d && asked === id ? { ...d, strength: d.strength - by } : d;
+      };
+    }, [id, by]);
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
+    await ticks(page, 2);
+    await wound(last, 1234);
+    await ticks(page, 2);
+    await pause(page); // then no view comes to write it
+    await settled(page);
+    expect(await strength(last)).toBe(before);
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = l.scrollHeight));
+    await expect.poll(() => strength(last)).not.toBe(before);
+    await resume(page);
+    const worn = await strength(last);
+    await wound(last, 1234);
+    await expect.poll(() => strength(last)).not.toBe(worn);
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 600));
+  });
+
   /** A row in the middle of what is in sight, and the next two. */
   const inSight = async () => {
     const ids = await listed(page);

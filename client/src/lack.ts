@@ -51,9 +51,45 @@ function reaches(store: Store, province: number, hub: (p: ProvinceState) => bool
 }
 
 /** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
-export const isCutOff = (store: Store, province: number): boolean =>
+const isCutOff = (store: Store, province: number): boolean =>
   !filledUp(store, province) && !store.supply.queued.includes(province) && !reaches(store, province, () => true)
   && (store.provinces[province].hub <= 0 || raises(store));
+
+/**
+ * Those of these provinces that are. A large nation may have a thousand factories that stand still,
+ * and this is asked with every view: its land is gone over once, not from each of them.
+ */
+export function cutOff(store: Store, stopped: readonly number[]): number[] {
+  if (!stopped.length) return [];
+  const { provinces, static: st } = store;
+  const open = (id: number) => !!provinces[id]?.own && !provinces[id].inBattle && st!.passable(id);
+  const land = new Map<number, { hubs: number }>(); // by province: what it is connected to
+  const landOf = (from: number) => {
+    const known = land.get(from);
+    if (known) return known;
+    const mine = { hubs: 0 };
+    const seen = [from];
+    land.set(from, mine);
+    for (const here of seen) {
+      if (provinces[here].hub > 0) mine.hubs++;
+      for (const next of st!.neighbours[here]) {
+        if (land.has(next) || !open(next)) continue;
+        land.set(next, mine);
+        seen.push(next);
+      }
+    }
+    return mine;
+  };
+  const queued = new Set(store.supply.queued);
+  const use = raises(store);
+  return stopped.filter((p) => {
+    const hub = provinces[p].hub > 0;
+    if (filledUp(store, p) || queued.has(p) || (hub && !use)) return false;
+    // Its own hub is no way out.
+    if (open(p)) return landOf(p).hubs === (hub ? 1 : 0);
+    return st!.neighbours[p].every((next) => !open(next) || landOf(next).hubs === 0);
+  });
+}
 
 const filledUp = (store: Store, province: number) => store.provinces[province].hub <= 0 && store.supply.rally.includes(province);
 const on = (store: Store, kind: ProductionKind) => store.building.list().lines.some((l) => l.on && l.kind === kind);

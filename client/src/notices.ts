@@ -4,7 +4,7 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type Advice, adviceFor, isCutOff } from "./lack";
+import { type Advice, adviceFor, cutOff } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
@@ -149,7 +149,7 @@ export class Watch {
     this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
     const { wasted, potential } = store.books;
     const share = potential > 0 ? wasted / potential : 0;
-    const cut = full.filter((p) => isCutOff(store, p));
+    const cut = cutOff(store, full);
     for (const [p, ran] of this.cutOff) {
       if (this.stopped.has(p)) this.cutOff.set(p, 0);
       else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
