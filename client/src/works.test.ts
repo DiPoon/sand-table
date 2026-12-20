@@ -253,11 +253,11 @@ describe("the order of supply", () => {
 describe("what a line of the list says", () => {
   it("names the hub that is missing: for the front one that can reach what is empty", () => {
     const store = makeStore();
-    const says = (kind: Line, progress = ProductionProgress.NO_HUB, goal = 2n) => {
+    const says = (kind: Line, progress = ProductionProgress.NO_HUB, goal = 2n, done = 0n) => {
       store.planned(create(StaffPlanSchema, {
         production: {
           list: { lines: LINES.map((kind) => ({ kind, on: true })), stock: 500, works: 12 },
-          standings: LINES.map((kind) => ({ kind, progress, goal: kind === Line.FRONT ? goal : 0n })),
+          standings: LINES.map((kind) => ({ kind, progress, goal: kind === Line.FRONT ? goal : 0n, done })),
         },
       }));
       const row = store.building.rows().find((r) => r.line === kind)!;
@@ -267,6 +267,7 @@ describe("what a line of the list says", () => {
     expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
     // Nothing to raise, but not full: what is empty waits for its divisions.
     expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");
+    expect(says(Line.FRONT, ProductionProgress.WORKING, 1n, 1n)).toBe("만들고 있는 사단을 기다림 · 빈 칸 1 · 만드는 중 1");
     expect(says(Line.FRONT, ProductionProgress.WORKING)).toContain("지금은 차례가 오지 않음 · 빈 칸 2");
   });
 });

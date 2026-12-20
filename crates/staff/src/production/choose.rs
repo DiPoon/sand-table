@@ -353,14 +353,12 @@ impl Production {
         }
         let lands = Lands::of(j.map, j.desk);
         let mut open = unmanned(&fronts);
-        let all = open.len();
+        let full = open.is_empty();
         for front in &fronts {
             for &(at, corps) in &front.idle {
                 fill(&mut open, front, &lands, corps, &lands.around(at));
             }
         }
-        // 남은 빈 칸은 자리를 잃은 사단이 돌아와 채운다.
-        let returning = open.len() < all;
         standing.goal += count(open.len());
         for front in &fronts {
             for &(hub, corps) in &j.raising {
@@ -384,7 +382,8 @@ impl Production {
             }
         }
         outcome.tell(j, standing);
-        if returning && standing.progress == Progress::Met {
+        // 더 만들 것이 없어도, 자리를 잃은 사단이 돌아오거나 다른 줄이 만드는 사단이 나와 설 때까지는 빈 칸이다.
+        if !full && standing.progress == Progress::Met {
             standing.progress = Progress::Working;
         }
     }
