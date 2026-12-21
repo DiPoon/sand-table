@@ -363,8 +363,21 @@ fn a_corps_the_scenario_gives_without_a_name_passes() {
     engine.step(&mut state, &[dissolve]);
     assert!(state.army(army).unwrap().vacant);
     assert_eq!(state.check(engine.world()), Ok(()));
-    // 비어 있는 자리에 이름이 있거나, 판 중에 만든 군단에 이름이 없으면 그르다.
+    // 비어 있는 자리에 이름이 있거나, 판 중에 만든 군단에 이름이 없으면 그르다. 시나리오의 자리에 다시 만든 것도 그렇다.
+    let at = army.index().unwrap();
     let mut named = state.clone();
-    named.armies[army.index().unwrap()].name = "A".into();
+    named.armies[at].name = "A".into();
     assert!(named.check(engine.world()).is_err());
+    let again = Command {
+        faction: FactionId::from_index(0),
+        order: sim::Order::Assign {
+            divisions: vec![state.divisions[0].id],
+            to: sim::Membership::New,
+        },
+    };
+    engine.step(&mut state, &[again]);
+    assert!(!state.armies[at].vacant);
+    assert_eq!(state.check(engine.world()), Ok(()));
+    state.armies[at].name.clear();
+    assert!(state.check(engine.world()).is_err());
 }
