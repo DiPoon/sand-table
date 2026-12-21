@@ -5,6 +5,7 @@
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { join, pause, resume } from "./army-match";
+import { elsewhere, sendTo } from "./two-browsers";
 
 test.use({ baseURL: "http://127.0.0.1:8133", viewport: { width: 1440, height: 860 } });
 
@@ -18,36 +19,21 @@ const chosen = (page: Page) => page.evaluate(() => {
 });
 
 /**
- * The same player in another browser, while this one is cut off and the match stands still: the corps is dissolved and a new one
- * takes its place, both in one tick, so that this one sees no gap. `number` is that of the corps.
+ * Another browser of the player dissolves the corps while the match stands still, and founds a new one in its place, both in one
+ * tick, so that this one sees no gap. `number` is that of the corps.
  */
 async function replace(page: Page, browser: Browser, corps: number, number: number) {
   const was = await founded(page, corps);
-  // The token that proves who joined is kept for the tab: the other one takes it over, and this one gets back in later.
-  const session = await page.evaluate(() => JSON.stringify(sessionStorage));
-  await page.context().setOffline(true);
-  const other = await (await browser.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
-  await other.addInitScript((saved) => {
-    for (const [key, value] of Object.entries(JSON.parse(saved) as Record<string, string>)) sessionStorage.setItem(key, value);
-  }, session);
-  await other.goto("/");
-  await other.waitForFunction(() => window.sandtable?.store.joined);
-  await card(other, corps).click();
-  await other.locator(".corps-tools .dissolve").click();
-  await other.locator("dialog.confirm").getByRole("button", { name: "군단 해체" }).click();
-  const division = await other.evaluate((id) => window.sandtable.store.divisions.find((d) => d.own && d.army === id)!.id, corps);
-  await other.evaluate((id) => {
-    const g = window.sandtable as unknown as { selectArmy(id: number): void; selected: Set<number>; updatePanel(): void };
-    g.selectArmy(0);
-    g.selected.add(id);
-    g.updatePanel();
-  }, division);
-  await other.keyboard.press(`Control+${number}`);
-  await resume(other);
-  await expect.poll(() => founded(other, corps)).not.toBe(was);
-  await pause(other);
-  await other.context().close();
-  await page.context().setOffline(false);
+  await elsewhere(page, browser, async (other) => {
+    await card(other, corps).click();
+    await other.locator(".corps-tools .dissolve").click();
+    await other.locator("dialog.confirm").getByRole("button", { name: "군단 해체" }).click();
+    const division = await other.evaluate((id) => window.sandtable.store.divisions.find((d) => d.own && d.army === id)!.id, corps);
+    await sendTo(other, [division], number);
+    await resume(other);
+    await expect.poll(() => founded(other, corps)).not.toBe(was);
+    await pause(other);
+  });
   await expect.poll(() => founded(page, corps), { timeout: 30_000 }).not.toBe(was);
 }
 

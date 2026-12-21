@@ -257,6 +257,7 @@ describe("Session with the staff", () => {
   const march = (divisionId: number) => ({ cmd: { case: "marchDivision" as const, value: { divisionId, path: [0] } } });
   const corps = (...divisionIds: number[]) => ({ divisionIds, newCorps: true });
   const assign = (...ids: number[]) => ({ cmd: { case: "assignDivisions" as const, value: corps(...ids) } });
+  const dissolve = (armyId: number) => ({ cmd: { case: "dissolveCorps" as const, value: { armyId } } });
   const start = { case: "startOperations", value: { armyId: 1 } } as const;
   let storage: MemoryStorage;
   let store: Store;
@@ -534,17 +535,20 @@ describe("Session with the staff", () => {
     expect(results).toEqual([{ clientSeq: c, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_OVER }]);
   });
 
-  it("sends with the next connection a change of corps the staff gave while the last one went, and saves for the match it was asked in", () => {
+  it("does not send a change of corps the staff gave while the connection went, tells of it, and keeps what the staff saved", () => {
     const ws = connect();
     enter(ws, RUNNING);
-    session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    const seq = session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    const other = session.order({ case: "dissolveCorps", value: { armyId: 1 } });
     ws.drop();
-    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)], memory: new Uint8Array([4]) });
-    expect(sent(ws)).toEqual([]);
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)], memory: new Uint8Array([3]) });
+    staff.answer({ refusal: 0, plan: {}, commands: [dissolve(1)], memory: new Uint8Array([4]) });
+    expect(results).toEqual([seq, other].map((clientSeq) => ({ clientSeq, status: CommandStatus.REJECTED, reason: 0 })));
+    expect([seq, other].map((s) => session.unsent(s))).toEqual([true, true]);
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all.at(-1)!;
     enter(next, RUNNING);
-    expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    expect([sent(ws), sent(next)]).toEqual([[], []]);
     session.stop();
     expect(stored(storage, PlanMemory.key("m1", 1))).toEqual(new Uint8Array([4]));
   });
@@ -651,20 +655,32 @@ describe("the line, as the page is told of it late", () => {
     expect(unsent()).toEqual([7, 8, 9]);
   });
 
-  it("keeps a change of corps for the next connection when the socket closes before it can go", () => {
+  it("sends no change of corps with the next connection when the socket closes before it can go, and says so", () => {
     const ws = FakeSocket.all[0];
     enter(ws);
     line.order(7, order, true);
     ws.readyState = 2; // closing: the close is still to come
     staff.answer({ refusal: 0, plan: {}, commands: [assign(1), march(1)] });
     expect(sent(ws)).toEqual([]);
+    expect(unsent()).toEqual([7]);
+    expect(told.some((t) => t.kind === "ordered"), "it is not taken for done").toBe(false);
     ws.drop();
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all[1];
     enter(next);
-    expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    expect(sent(next)).toEqual([]);
     const counted = told.flatMap((t) => (t.kind === "message" ? [t.marches] : []));
     expect(counted.at(-1), "the march that never went is not counted as sent").toBe(0);
+  });
+
+  it("does not ask the staff for a change of corps when the socket is closing already", () => {
+    const ws = FakeSocket.all[0];
+    enter(ws);
+    ws.readyState = 2;
+    line.order(7, order, true);
+    expect([staff.waits, unsent()]).toEqual([0, [7]]);
+    line.order(8, order, false); // a change of the plan alone is the staff's, as ever
+    expect([staff.waits, unsent()]).toEqual([1, [7]]);
   });
 
   it("has one socket at a time when asked to join again while it waits to retry, and none for a connection gone", () => {
@@ -678,25 +694,19 @@ describe("the line, as the page is told of it late", () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
-  it("keeps a change of corps once more when the socket closes just as the next snapshot comes", () => {
+  it("tells of a change of corps answered for a connection gone, but not of one the staff refused, nor of a change of the plan", () => {
     enter(FakeSocket.all[0]);
     line.order(7, order, true);
+    line.order(8, order, true);
+    line.order(9, order, false);
     FakeSocket.all[0].drop();
-    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] }); // for a connection gone: held
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] });
+    staff.answer({ refusal: RejectReason.CORPS_FULL });
+    staff.answer({ refusal: 0, plan: {} }); // the plan stands, and what was saved
+    expect(unsent()).toEqual([7]);
     vi.advanceTimersByTime(2000);
-    const next = FakeSocket.all[1];
-    next.open();
-    next.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
-    next.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
-    staff.answer();
-    next.readyState = 2;
-    staff.answer();
-    expect(sent(next)).toEqual([]);
-    next.drop();
-    vi.advanceTimersByTime(2000);
-    const third = FakeSocket.all[2];
-    enter(third);
-    expect(sent(third).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    enter(FakeSocket.all[1]);
+    expect(sent(FakeSocket.all[1])).toEqual([]);
   });
 
   it("numbers the messages of each connection apart", () => {

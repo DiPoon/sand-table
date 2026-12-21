@@ -366,6 +366,8 @@ export class Game {
       this.fitted = null;
       this.layout();
     }
+    // Joined again. What it asked about may have changed, and not even the player's yes is to go on from there.
+    if (c === "welcome") this.confirm.close();
     if (c === "snapshot" || c === "delta") {
       // Only own divisions that still exist stay selected.
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
@@ -373,7 +375,12 @@ export class Game {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.surrender = 0;
         this.resetStroke();
+        const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
+        else {
+          if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
+          if (lapsed.corps) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
+        }
         this.matchKey = this.store.matchKey;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
@@ -589,11 +596,10 @@ export class Game {
 
   /** The divisions are left in no corps, and have to be picked again one by one: that is worth a question. An empty corps is not. */
   private askDissolve() {
-    // The corps asked about, by their numbers and when they were founded: another browser can dissolve one and found a new one in
-    // its place while this asks. Then this one asks no more.
-    const told = this.commanded().map((id) => ({ id, founded: this.store.army(id)?.founded }));
-    const same = () => told.every(({ id, founded }) => this.store.army(id)?.founded === founded);
-    const still = () => (same() ? told.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[] : []);
+    // Another browser can put a new corps in the place of one of these only after this one lost its connection, and a question goes
+    // when the page joins again.
+    const told = this.commanded();
+    const still = () => told.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[];
     const troops = (corps: Army[]) => this.store.divisions.filter((d) => d.own && corps.some((a) => a.id === this.plans.corpsOf(d))).length;
     const dissolve = () => {
       for (const { id } of still()) this.sendToArmy({ case: "dissolveCorps", value: { armyId: id } });

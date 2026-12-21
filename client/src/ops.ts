@@ -77,10 +77,31 @@ export class Plans {
   /** Corps for field armies that are still being made, by the corps each is made for. */
   private groups: { first: number; parent: number; rest: number[] }[] = [];
 
+  /** Of those two, how many the page let go of when it joined again. */
+  private lapsed = { divisions: 0, corps: 0 };
+
   readonly #store: Store;
 
   constructor(store: Store) {
     this.#store = store;
+  }
+
+  /**
+   * The page joins, or joins again. What it kept to send later is let go: nobody here saw what happened in between, and the
+   * corps it waited for may be another one by now.
+   */
+  joined() {
+    this.lapsed.divisions += this.joining.reduce((n, j) => n + j.divisionIds.length, 0);
+    this.lapsed.corps += this.groups.reduce((n, g) => n + g.rest.length, 0);
+    this.joining = [];
+    this.groups = [];
+  }
+
+  /** What was let go of since the last time it was asked, to tell the player once. */
+  takeLapsed(): { divisions: number; corps: number } {
+    const { lapsed } = this;
+    this.lapsed = { divisions: 0, corps: 0 };
+    return lapsed;
   }
 
   /** The welcome lists what the server accepted for the next tick in receipt order, without sequence numbers. */
@@ -165,7 +186,7 @@ export class Plans {
 
   /**
    * Takes the divisions whose corps the server has founded by now. Those
-   * whose corps will not come, as after a connection lost, are forgotten.
+   * whose corps will not come are forgotten.
    */
   founded(): { armyId: number; divisionIds: number[] }[] {
     const corps = this.#store.corps();

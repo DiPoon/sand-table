@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { CommandSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { CommandSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, covers, independent, orderCommand, orderMarkers, shared, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
@@ -319,6 +319,60 @@ describe("corps told to dissolve", () => {
   });
 });
 
+describe("what waits to be sent, when the page joins again", () => {
+  const welcomed = (store: Store) => store.welcome(create(WelcomeSchema, { factionId: store.factionId, static: map }));
+
+  it("lets go of divisions for a corps still to be founded, and says how many", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    plans.sent(1, found(1));
+    plans.joinLater(2, [2, 3]);
+    plans.joinLater(2, [4]);
+    welcomed(store);
+    expect([2, 3, 4].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([1, 1, 1]);
+    // The order to found it is still to be applied: it comes with the snapshot.
+    plans.restore([create(CommandSchema, { cmd: found(1) })], 10);
+    expect([1, 2].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([-2, 1]);
+    expect(plans.founded()).toEqual([]);
+    store.armies.push({ ...corps(), id: 2, place: 2, founded: 11 });
+    plans.reached(11);
+    expect(plans.founded(), "neither to that corps nor to another in its place").toEqual([]);
+    expect(plans.takeLapsed()).toEqual({ divisions: 3, corps: 0 });
+    expect(plans.takeLapsed(), "told once").toEqual({ divisions: 0, corps: 0 });
+  });
+
+  it("lets go of corps for a field army still to be made, and says how many", () => {
+    const store = makeStore();
+    store.armies = [1, 2, 3].map((id) => ({ ...corps(), id, place: id }));
+    const { plans } = store;
+    plans.sent(1, { case: "createField", value: { armyId: 1 } });
+    plans.groupLater(1, [2, 3]);
+    expect(plans.creating(2)).toBe(true);
+    welcomed(store);
+    plans.restore([], 10);
+    expect([1, 2, 3].map((id) => plans.creating(id))).toEqual([false, false, false]);
+    store.armies = store.armies.map((a) => (a.id === 1 ? { ...a, parent: 9 } : a));
+    expect(plans.grouped()).toEqual([]);
+    expect(plans.takeLapsed()).toEqual({ divisions: 0, corps: 2 });
+  });
+
+  it("has nothing to say when nothing waited, and lets go of nothing while the connection holds", () => {
+    const store = makeStore();
+    store.armies = [corps()];
+    const { plans } = store;
+    welcomed(store);
+    expect(plans.takeLapsed()).toEqual({ divisions: 0, corps: 0 });
+    plans.sent(1, found(1));
+    plans.joinLater(2, [2]);
+    plans.accepted(1, 5);
+    store.armies.push({ ...corps(), id: 2, place: 2, founded: 5 });
+    plans.reached(5);
+    expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [2] }]);
+    expect(plans.takeLapsed()).toEqual({ divisions: 0, corps: 0 });
+  });
+});
+
 describe("divisions that change their mind, and field armies of several corps", () => {
   it("keeps only the last corps a division was sent to", () => {
     const store = makeStore();
@@ -330,21 +384,6 @@ describe("divisions that change their mind, and field armies of several corps", 
     expect([2, 3].map((id) => plans.corpsOf(troop(id, 0)))).toEqual([1, -2]);
     store.armies.push({ ...corps(), id: 2, place: 2 });
     expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [3] }]);
-  });
-
-  it("goes on after a reconnect if the new corps is still coming, and forgets it if not", () => {
-    const store = makeStore();
-    store.armies = [corps()];
-    const { plans } = store;
-    plans.sent(1, assign(1, 2));
-    plans.sent(2, found(1));
-    plans.joinLater(2, [2]); // the last word on division 2
-    plans.restore([assign(1, 2), found(1)].map((cmd) => create(CommandSchema, { cmd })), 10);
-    expect(plans.founded()).toEqual([]);
-    expect(plans.corpsOf(troop(2, 0))).toBe(-2);
-    plans.restore([], 10);
-    expect(plans.founded()).toEqual([]);
-    expect(plans.corpsOf(troop(2, 0))).toBe(0);
   });
 
   it("attaches the corps of each field army once it is made, however many are on their way", () => {
