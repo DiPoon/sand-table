@@ -1667,6 +1667,47 @@ fn sends_that_never_arrived_are_given_again_soon_after_joining_again() {
     assert!(play(true, false) < there / 2, "끊긴 줄 모르면 오는 줄 안다");
 }
 
+/// 건 보내기가 한 틱 늦게 닿아 서버에서 다음 틱을 기다리는 동안 다시 접속하면, 돌아온 뷰에도 `Welcome`에도 그것이 없다. 그 뷰로
+/// 바로 따지면 같은 것을 또 건다. 다음 뷰까지 기다리면 끊기지 않은 판과 같다.
+#[test]
+fn sends_that_wait_at_the_server_are_not_given_twice_after_joining_again() {
+    let play = |again: bool| {
+        let mut world = field(9);
+        world.provinces[0].factory = 0;
+        let mut game = Match::new(world);
+        game.set_stock(1, 3000);
+        game.look();
+        game.run(1);
+        let rally = |at| Order::Rally {
+            province: p(at),
+            on: true,
+        };
+        game.staffs[0].order(&rally(4)).unwrap();
+        game.until("it is about to send there", 10, |g| bound_for(g, 4) > 0);
+        let late = game.staffs[0].commands();
+        game.staffs[0].order(&rally(3)).unwrap(); // 다음 뷰에서 바로 따진다
+        game.engine.step(&mut game.state, &[]); // 이 틱이 지나서야 닿는다
+        let view = View::build(game.world(), &game.state, side(0));
+        if again {
+            game.staffs[0].rejoin(&view, &[]);
+        } else {
+            game.staffs[0].observe(&view);
+        }
+        assert_eq!(bound_for(&game, 4), 0, "{again}");
+        game.step(late);
+        game.run(6);
+        let to = |at| {
+            let sends = game.state.sends[0].list.iter().filter(|s| s.to() == p(at));
+            sends.map(|s| s.left).sum::<i64>() + game.state.provinces[at].stock
+        };
+        (to(4), to(3))
+    };
+    let (there, next) = play(false);
+    assert!(there > 400 * PRODUCT && next > 0, "{there} {next}");
+    assert_eq!(play(true).0, there);
+    assert!(play(true).1 > 0, "그다음 뷰부터는 하던 대로 따진다");
+}
+
 /// 받을 허브가 다른 데서 온 것으로 가득 차면 걸어 둔 것을 곧 거둔다. 하루를 기다리게 두면 움직이지 않으면서 걸 수 있는
 /// 수를 차지한다.
 #[test]

@@ -4151,6 +4151,28 @@ fn a_link_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
     }
 }
 
+/// 막힌 철도를 풀려던 길도 같다: 닿지 않았으면 플레이어가 취소한 변만 건너뛰고, 목록이 놓던 길을 취소한 것이면 그 칸으로는 길을 더
+/// 내지 않는다.
+#[test]
+fn a_relief_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
+    for arrived in [false, true] {
+        let mut game = detour(5, &round(5));
+        game.turn_on(&[Line::Rails]);
+        game.until("it is about to lay", 60, |g| {
+            let mut given = g.staff.clone().commands().into_iter();
+            given.any(|o| o.plans_works())
+        });
+        let given = game.lose();
+        assert!(given.len() > 1, "{given:?}");
+        game.rejoin(if arrived { &given } else { &[] });
+        game.step(given.clone());
+        let works = game.works().iter().map(|w| w.id).collect();
+        game.step(vec![Basic::CancelWorks { works }]);
+        let skipped = if arrived { 1 } else { given.len() };
+        assert_eq!(game.staff.given_up(Line::Rails), skipped, "{arrived}");
+    }
+}
+
 /// 닿지 않은 창설 대신 플레이어가 시킨 것은, 생산품이 막혀 오지 않아도 참모가 거두지 않는다.
 #[test]
 fn a_division_ordered_by_hand_after_joining_again_is_never_taken_back() {
@@ -4213,7 +4235,7 @@ fn a_pause_that_never_arrived_is_not_taken_for_the_players() {
     }
 }
 
-/// 이으라고 낸 것이 닿지 않았으면 다시 낸다. 아니면 그 일은 끝까지 멈춰 있다.
+/// 이으라고 낸 것이 닿지 않았으면 다음에 따질 때 다시 낸다. 아니면 그 일은 하루 더 멈춰 있다.
 #[test]
 fn a_work_told_to_go_on_in_vain_is_told_again() {
     let (mut game, id) = one_below_the_stock();

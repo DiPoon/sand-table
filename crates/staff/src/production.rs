@@ -563,7 +563,7 @@ impl Production {
     /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
     ///
     /// 다시 접속한 뒤의 첫 뷰면 `accepted`가 있다. 서버가 접수했고 아직 적용하지 않은 명령이다. 시킨 것 가운데 거기에도
-    /// 뷰에도 없는 것은 닿지 않은 것이므로, 따지기 전에 잊는다.
+    /// 뷰에도 없는 것은 닿지 않은 것이므로, 따지기 전에 잊는다. 닿았는지 모르는 보내기가 있었으면 다음 뷰에서 따진다.
     pub(crate) fn observe(
         &mut self,
         map: &Map,
@@ -580,9 +580,7 @@ impl Production {
             self.supply.follow(view);
             self.seen = Some(view.tick);
         }
-        if let Some(accepted) = accepted {
-            self.keep_accepted(view, accepted);
-        }
+        let unsure = accepted.is_some_and(|accepted| self.keep_accepted(view, accepted));
         if again {
             return; // 이 뷰로는 벌써 따졌다
         }
@@ -590,7 +588,7 @@ impl Production {
             .judged
             .is_none_or(|tick| view.tick >= tick.saturating_add(JUDGE_EVERY));
         let judging = self.engaged && (due || self.overdrawn(map, view));
-        if judging || self.supply.due(view.tick) {
+        if !unsure && (judging || self.supply.due(view.tick)) {
             let stale = self.stale_sends(map, desk.faction, view);
             let kept = view.sends.iter().filter(|s| !stale.contains(&s.id));
             let asked = self.supply.pending();
