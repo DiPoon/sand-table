@@ -75,11 +75,16 @@ impl Match {
 
     /// 한 틱. 플레이어가 서버로 바로 낸 명령(`by_hand`)이 먼저 닿는다.
     fn step(&mut self, by_hand: Vec<Basic>) {
+        self.step_around(by_hand, Vec::new());
+    }
+
+    /// 한 틱. `before`는 참모의 명령보다 먼저, `after`는 뒤에 닿는다.
+    fn step_around(&mut self, by_hand: Vec<Basic>, after: Vec<Basic>) {
         let given = self.staff.commands();
         let works = given.iter().filter(|o| o.plans_works()).cloned();
         self.log.extend(works.map(|o| (self.state.tick, o)));
         let cancelled: Vec<_> = by_hand.iter().filter_map(cancelled).collect();
-        let orders = by_hand.into_iter().chain(given);
+        let orders = by_hand.into_iter().chain(given).chain(after);
         let commands: Vec<_> = orders
             .map(|order| Command {
                 faction: self.us,
@@ -3809,4 +3814,135 @@ fn provinces_given_by_hand_are_filled_while_another_corps_receives() {
     game.turn_on(&[Line::Front, Line::Raise]);
     game.run(2000);
     assert_eq!(manned(&mut game), BTreeSet::from([1, 5, 9, 13].map(p)));
+}
+
+/// 전선 채우기가 만들던 것을 취소하고 같은 틱에 그 군단을 해체해도, 그 번호로 새로 생긴 군단의 전선은 채운다. 취소한 기록은
+/// 앞의 군단과 함께 없어진다. 해체를 한 틱 늦춘 것도, 새 군단을 바로 만드는 것도 같다.
+#[test]
+fn what_was_cancelled_for_a_dissolved_corps_does_not_stay_with_the_next_of_its_number() {
+    for (later, wait) in [(false, 30), (true, 30), (false, 1)] {
+        let (world, army) = rich(1);
+        let mut game = Match::new(world);
+        game.turn_on(&[Line::Front]);
+        game.hold_front(army, 3);
+        game.until("the front line raises", 40, |g| {
+            !g.auto(Line::Front).is_empty()
+        });
+        let works: Vec<_> = game.auto(Line::Front).iter().map(|w| w.id).collect();
+        let dissolve = Basic::DissolveCorps { army };
+        if later {
+            game.step(vec![Basic::CancelWorks { works }]);
+            game.step(vec![dissolve]);
+        } else {
+            game.step(vec![Basic::CancelWorks { works }, dissolve]);
+        }
+        game.run(wait);
+        assert!(game.state.army(army).is_none_or(|a| a.vacant));
+        let divisions = vec![game.state.divisions[0].id];
+        game.order(Order::Assign {
+            divisions,
+            to: Membership::New,
+        });
+        game.run(2);
+        assert_eq!(game.state.divisions[0].army, Some(army), "the same number");
+        game.hold_front(army, 3);
+        game.run(JUDGE_EVERY + 2);
+        assert_eq!(game.staff.given_up(Line::Front), 0, "{later} {wait}");
+        assert!(!game.auto(Line::Front).is_empty(), "{later} {wait}");
+    }
+}
+
+/// 적의 칸에서 싸우는 사단은 거기에 맞닿은 우리 땅에 한 번만 센다. 왼쪽 땅에 그런 사단 하나, 오른쪽 땅에 둘이면 군단의 땅은
+/// 오른쪽이다.
+#[test]
+fn a_division_in_enemy_land_counts_once_for_the_land_beside_it() {
+    // 왼쪽 땅 한가운데의 적의 칸 6이 우리 칸 여럿에 맞닿는다.
+    let mut world = grid(6, 3, 2, 0);
+    world.initial_divisions.clear();
+    let corps = add_army(&mut world, 0, "A");
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = matches!(index % 6, 2 | 3) || index == 6;
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
+    }
+    world.initial_stock = 900;
+    let beside = Map::of(&world).provinces[6].roads.clone();
+    let ours = beside.iter().filter(|r| r.to.index() % 6 < 2).count();
+    assert!(ours >= 2, "{beside:?}");
+    for at in [4, 10, 6] {
+        add_division(&mut world, 0, at, Some(corps));
+    }
+    add_division(&mut world, 1, 6, None);
+    let mut game = chosen(world, &[corps]);
+    game.run(40);
+    let at = game.log.iter().filter_map(|(_, o)| match o {
+        Basic::Raise { at, .. } => Some(at.index() % 6),
+        _ => None,
+    });
+    let at: Vec<_> = at.collect();
+    assert!(!at.is_empty() && at.iter().all(|&x| x > 3), "{at:?}");
+}
+
+/// 받는 군단에 넣으라고 시킨 창설이 접수된 바로 그 틱에 군단을 해체하면, 그 일은 군단 없이 나오지만 여전히 목록의 일이다. 같은
+/// 허브에서 플레이어가 따로 시킨 창설은 손으로 시킨 일로 남는다. 군단이 그대로면 군단 없는 창설을 목록의 것으로 잡지 않는다.
+#[test]
+fn a_raise_asked_for_a_corps_dissolved_in_the_same_tick_is_still_the_lists() {
+    let (world, corps) = split_world(&[&[0], &[1]]);
+    let mut game = chosen(world, &corps[..1]);
+    game.until("it is about to raise", 40, |g| {
+        let mut staff = g.staff.clone();
+        staff
+            .commands()
+            .iter()
+            .any(|o| matches!(o, Basic::Raise { .. }))
+    });
+    let hub = |g: &Match| {
+        let raises = g.staff.clone().commands();
+        raises.iter().find_map(|o| match o {
+            Basic::Raise { at, .. } => Some(*at),
+            _ => None,
+        })
+    };
+    let at = hub(&game).unwrap();
+    let by_hand = Basic::Raise {
+        at,
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 1,
+    };
+    let dissolve = Basic::DissolveCorps { army: corps[0] };
+    game.step_around(vec![by_hand], vec![dissolve]);
+    let works = game.works();
+    let raises = works
+        .iter()
+        .filter(|w| matches!(w.job, Job::Raise { army: None, .. }));
+    let all: Vec<_> = raises.map(|w| w.id).collect();
+    let ours: Vec<_> = game.auto(Line::Raise).iter().map(|w| w.id).collect();
+    assert!(all.len() >= 2, "{all:?}");
+    // 군단 없이 같은 허브에서 만드는 둘은 뷰에서 똑같다. 어느 것이 플레이어의 것인지는 가리지 않고, 수만 맞춘다.
+    assert_eq!(ours.len(), all.len() - 1, "{all:?} {ours:?}");
+    // 해체하지 않으면 플레이어의 군단 없는 창설은 목록의 것이 아니다.
+    let (world, corps) = split_world(&[&[0], &[1]]);
+    let mut game = chosen(world, &corps[..1]);
+    game.until("it is about to raise", 40, |g| {
+        let mut staff = g.staff.clone();
+        staff
+            .commands()
+            .iter()
+            .any(|o| matches!(o, Basic::Raise { .. }))
+    });
+    let at = hub(&game).unwrap();
+    let by_hand = Basic::Raise {
+        at,
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 1,
+    };
+    game.step_around(vec![by_hand], Vec::new());
+    let ours = game.auto(Line::Raise);
+    assert!(
+        ours.iter()
+            .all(|w| matches!(w.job, Job::Raise { army: Some(_), .. }))
+    );
+    assert!(!ours.is_empty());
 }

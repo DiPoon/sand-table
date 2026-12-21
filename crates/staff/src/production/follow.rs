@@ -147,8 +147,23 @@ impl Production {
 
     /// 새로 생긴 일에서 시킨 것을 찾는다.
     fn meet(&mut self, view: &View) {
+        // 시킨 뒤에 해체된 군단: 그 군단에 넣으라고 시킨 창설은 군단 없이 접수된다. 같은 번호로 새로 생긴 군단은 시킨 틱보다 뒤에
+        // 생겼다.
+        let gone = |asked: &super::Asked| match asked.task {
+            Task::Raise {
+                corps: Some(army), ..
+            } => !view
+                .armies
+                .iter()
+                .any(|a| a.id == army && a.founded <= asked.tick),
+            _ => false,
+        };
         for work in view.faction.works.iter().filter(|w| w.id > self.last_work) {
-            let asked = self.asked.iter().position(|a| a.task.is(&work.job));
+            let fits = |a: &super::Asked| {
+                a.task.is(&work.job)
+                    || (gone(a) && left_by_its_corps(a.task, &work.job).is(&work.job))
+            };
+            let asked = self.asked.iter().position(fits);
             if let Some(index) = asked {
                 let asked = self.asked.remove(index);
                 self.own.push(AutoWork {

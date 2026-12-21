@@ -79,11 +79,15 @@ impl Staff {
     /// 일은 앞뒤의 뷰에서 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
     /// 같은 틱의 뷰를 다시 보이면(다시 접속한 때) 계획은 그대로이고, 서버가 아는 길만 새로 적는다.
     pub fn observe(&mut self, view: &View) {
+        // 해체된 군단에 정해 둔 것은 잊는다. 일을 따라가며 그 군단의 것으로 다시 적는 것(취소한 창설)까지, 다 따라간 뒤에도 한 번
+        // 더 지운다.
+        let mut gone = Vec::new();
         if self.desk.tick != Some(view.tick) {
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
-            for army in self.desk.dissolved(view) {
+            gone = self.desk.dissolved(view);
+            for &army in &gone {
                 self.production.forget_corps(army);
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
@@ -95,6 +99,9 @@ impl Staff {
             view,
             &mut self.postings,
         );
+        for army in gone {
+            self.production.forget_given_up(army);
+        }
         self.recall(view);
         self.marching = view
             .divisions

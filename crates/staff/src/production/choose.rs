@@ -1146,13 +1146,16 @@ impl<'a> Lands<'a> {
         self.of[p.index()]
     }
 
-    /// 여기 선 사단이 걸어갈 수 있는 땅. 적의 칸에서 싸우는 중이면 그 이웃의 땅 모두다.
+    /// 여기 선 사단이 걸어갈 수 있는 땅. 적의 칸에서 싸우는 중이면 그 이웃의 땅 모두이고, 같은 땅은 한 번이다.
     fn around(&self, p: ProvinceId) -> Vec<Land> {
         match self.of_cell(p) {
             Some(land) => vec![land],
             None => {
                 let beside = self.map.roads(p).iter().filter(|r| r.passable());
-                beside.filter_map(|r| self.of_cell(r.to)).collect()
+                let mut lands: Vec<_> = beside.filter_map(|r| self.of_cell(r.to)).collect();
+                lands.sort_unstable();
+                lands.dedup();
+                lands
             }
         }
     }
