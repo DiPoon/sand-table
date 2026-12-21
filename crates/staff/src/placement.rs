@@ -2,7 +2,6 @@
 //! 먼저 군단별 담당지를 나눈다. 섬멸은 모든 가용 군단이 함께 적 병력에 집중한다.
 
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -321,7 +320,9 @@ impl Deployment<'_> {
     /// 인접 순서로 줄을 세우고 가용 사단 수에 비례해 군단별 구간을 나눈다. 경계 수정은
     /// 요청한 군단이 그 칸에 닿을 수 있을 때 우선한다. 임시 재분담으로 요청을 지우지 않는다.
     ///
-    /// 몫은 [`Deployment::shares`]다.
+    /// 몫은 닿는 군단이 같은 칸끼리 따로 센다. 떨어진 땅이나 적지 안에 갇힌 아군 땅의 둘레까지 함께 세면,
+    /// 몫이 모두 닿지 않는 칸인 군단이 통째로 논다. 앞 칸을 얻으면 닿는 깊은 칸은 닿는 것으로 친다: 그러지
+    /// 않으면 한 칸 나아갈 때마다 몫이 바뀌어 군단이 서로의 몫으로 오간다.
     fn divide(
         &self,
         army: &Army,
@@ -342,7 +343,18 @@ impl Deployment<'_> {
             .iter()
             .map(|group| self.reachable(group, divisions, ours))
             .collect();
-        let shares = self.shares(&line, groups, divisions);
+        // 전선은 아군 칸뿐이라 둘이 같다.
+        let in_time: Option<Vec<_>> = attacking.then(|| {
+            let mut wanted = vec![false; self.map.provinces.len()];
+            line.iter().for_each(|p| wanted[p.index()] = true);
+            let open = |p: ProvinceId| ours(p) || wanted[p.index()];
+            let groups = groups.iter();
+            groups
+                .map(|group| self.reachable(group, divisions, open))
+                .collect()
+        });
+        let in_time = in_time.as_ref().unwrap_or(&reached);
+        let shares = shares(&line, groups, |p, group| in_time[group][p.index()]);
         for (index, (group, reached)) in groups.iter().zip(&reached).enumerate() {
             let corps = self.corps_of(&divisions[group[0]]);
             // 군단이 갈 수 있는 곳과 그 군단의 출발 가능한 사단이 갈 수 있는 곳은
@@ -386,136 +398,6 @@ impl Deployment<'_> {
             .collect();
         sectors.sort_unstable();
         sectors
-    }
-
-    /// 떨어진 땅에 나뉘어 선 사단들이면 사단마다 선 땅의 번호. 모두 한 땅에 서 있으면 `None`이다.
-    ///
-    /// 땅은 우리 칸으로만 걸어서 이어진 것이다. 적의 칸에서 싸우는 사단은 선 땅이 없으므로 나뉘었는지를 따질 때 세지
-    /// 않고, 번호는 이웃한 우리 땅의 것을 준다. 그런 땅도 없으면 저 혼자다.
-    fn lands(&self, troops: &[usize], divisions: &[Division]) -> Option<Vec<usize>> {
-        let mut land: Vec<Option<usize>> = vec![None; self.control.len()];
-        let standing = troops.iter().map(|&i| divisions[i].location);
-        let mut count = 0;
-        for start in standing.filter(|&p| self.ours(p)) {
-            if land[start.index()].is_some() {
-                continue;
-            }
-            land[start.index()] = Some(count);
-            let mut queue = vec![start];
-            while let Some(here) = queue.pop() {
-                for road in self.map.roads(here) {
-                    let to = road.to;
-                    if road.passable() && self.ours(to) && land[to.index()].is_none() {
-                        land[to.index()] = Some(count);
-                        queue.push(to);
-                    }
-                }
-            }
-            count += 1;
-        }
-        let home = |(slot, &i): (usize, &usize)| {
-            let at = divisions[i].location;
-            let mut beside = self.map.roads(at).iter().filter(|road| road.passable());
-            let beside = || beside.find_map(|road| land[road.to.index()]);
-            land[at.index()].or_else(beside).unwrap_or(count + slot)
-        };
-        (count > 1).then(|| troops.iter().enumerate().map(home).collect())
-    }
-
-    /// 줄의 칸마다 어느 군단(`groups`의 순번)의 몫인가. 닿는 군단이 같은 칸끼리 모아, 줄의 차례대로 그 군단들의 사단 수에
-    /// 비례해 나눈다. 떨어진 땅이나 적지 안에 갇힌 아군 땅의 둘레까지 함께 세면, 몫이 모두 닿지 않는 칸인 군단이 통째로 논다.
-    /// 아무도 닿지 못하는 칸은 모두가 나눈다.
-    ///
-    /// 조직의 사단이 떨어진 땅에 나뉘어 서 있으면([`Deployment::lands`]) 땅마다 따로, 그 땅에 있는 사단의 수로 나눈다: 다른 땅의
-    /// 사단까지 세면, 적은 쪽의 사단이 한둘 늘 때마다 구간이 뒤집힌다. 그러면 칸보다 사단이 많지 않은 땅에서는 어느 군단도 제
-    /// 사단보다 적은 칸을 맡지 않는다.
-    ///
-    /// 앞 칸을 얻으면 닿는 깊은 칸은 닿는 것으로 친다: 그러지 않으면 한 칸 나아갈 때마다 몫이 바뀌어 군단이 서로의 몫으로
-    /// 오간다.
-    fn shares(
-        &self,
-        line: &[ProvinceId],
-        groups: &[&[usize]],
-        divisions: &[Division],
-    ) -> Vec<usize> {
-        let mut open: Vec<bool> = self
-            .control
-            .iter()
-            .map(|&c| c == Some(self.faction))
-            .collect();
-        line.iter().for_each(|p| open[p.index()] = true);
-        // 칸마다 그것이 든 땅. 맡은 칸이 있는 땅만 센다.
-        let mut land: Vec<Option<usize>> = vec![None; open.len()];
-        // 땅마다 맡은 칸의 줄에서의 순번.
-        let mut cells: Vec<Vec<usize>> = Vec::new();
-        for (rank, &start) in line.iter().enumerate() {
-            if let Some(known) = land[start.index()] {
-                cells[known].push(rank);
-                continue;
-            }
-            let new = cells.len();
-            cells.push(vec![rank]);
-            land[start.index()] = Some(new);
-            let mut queue = vec![start];
-            while let Some(here) = queue.pop() {
-                for road in self.map.roads(here) {
-                    let to = road.to.index();
-                    if road.passable() && open[to] && land[to].is_none() {
-                        land[to] = Some(new);
-                        queue.push(road.to);
-                    }
-                }
-            }
-        }
-        let mut troops = vec![vec![0; groups.len()]; cells.len()];
-        for (g, group) in groups.iter().enumerate() {
-            for &i in *group {
-                let at = divisions[i].location;
-                if let Some(here) = land[at.index()] {
-                    troops[here][g] += 1;
-                    continue;
-                }
-                // 적의 칸에서 싸우는 중이면 그 이웃의 땅 모두에 닿는다.
-                let beside = self.map.roads(at).iter().filter(|road| road.passable());
-                let mut beside: Vec<_> = beside.filter_map(|r| land[r.to.index()]).collect();
-                beside.sort_unstable();
-                beside.dedup();
-                beside.into_iter().for_each(|there| troops[there][g] += 1);
-            }
-        }
-        let mut shares = vec![0; line.len()];
-        let mut divide = |ranks: &[usize], troops: &[usize]| {
-            let total: usize = troops.iter().sum();
-            let mut first = 0;
-            for (g, n) in troops.iter().enumerate() {
-                let start = first * ranks.len() / total;
-                first += n;
-                for &rank in &ranks[start..first * ranks.len() / total] {
-                    shares[rank] = g;
-                }
-            }
-        };
-        let apart = self.lands(&groups.concat(), divisions).is_some();
-        // 함께 나눌 칸들: (아무도 닿지 못하는가, 군단마다의 몫, 칸의 순번).
-        let mut parts: Vec<(bool, Vec<usize>, Vec<usize>)> = Vec::new();
-        for (ranks, mut troops) in cells.into_iter().zip(troops) {
-            let nobody = troops.iter().all(|&n| n == 0);
-            if nobody || !apart {
-                for (n, group) in troops.iter_mut().zip(groups) {
-                    *n = if nobody || *n > 0 { group.len() } else { 0 };
-                }
-            }
-            let same = parts.iter_mut().find(|p| p.0 == nobody && p.1 == troops);
-            match same.filter(|_| nobody || !apart) {
-                Some(part) => part.2.extend(ranks),
-                None => parts.push((nobody, troops, ranks)),
-            }
-        }
-        for (_, troops, mut ranks) in parts {
-            ranks.sort_unstable();
-            divide(&ranks, &troops);
-        }
-        shares
     }
 
     /// 아군 방어 후보와 지금 진입할 수 있는 적지 후보를 나눈다. 접경지를 지킬 수 있는
@@ -582,12 +464,9 @@ impl Deployment<'_> {
         } else {
             self.attack_limit(divisions, troops, positions.border)
         };
-        let seating = Seating {
-            map: self.map,
-            lands: self.lands(troops, divisions),
-        };
         let attackers = committed
-            + seating.distribute(
+            + distribute(
+                self.map,
                 &mut self.pairs.action,
                 &positions.attack,
                 Assignment::Occupy,
@@ -595,7 +474,8 @@ impl Deployment<'_> {
                 limit.saturating_sub(committed),
                 &taken,
             );
-        let guards = seating.distribute(
+        let guards = distribute(
+            self.map,
             &mut self.pairs.hold,
             &positions.hold,
             Assignment::Hold,
@@ -730,6 +610,40 @@ impl Deployment<'_> {
     }
 }
 
+/// 줄의 칸마다 어느 군단(`groups`의 순번)의 몫인가. 닿는 군단이 같은 칸끼리 모아, 줄의 차례대로 그
+/// 군단들의 사단 수에 비례해 나눈다. 아무도 닿지 못하는 칸은 모두가 나눈다.
+fn shares(
+    line: &[ProvinceId],
+    groups: &[&[usize]],
+    reaches: impl Fn(ProvinceId, usize) -> bool,
+) -> Vec<usize> {
+    let mut shares = vec![0; line.len()];
+    // (닿는 군단들, 그 칸들의 줄에서의 순번). 아무도 닿지 못하는 칸끼리도 한 묶음이다.
+    let mut lands: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    for (rank, &p) in line.iter().enumerate() {
+        let who: Vec<_> = (0..groups.len()).filter(|&g| reaches(p, g)).collect();
+        match lands.iter_mut().find(|(known, _)| *known == who) {
+            Some((_, ranks)) => ranks.push(rank),
+            None => lands.push((who, vec![rank])),
+        }
+    }
+    for (mut who, ranks) in lands {
+        if who.is_empty() {
+            who = (0..groups.len()).collect();
+        }
+        let total: usize = who.iter().map(|&g| groups[g].len()).sum();
+        let mut first = 0;
+        for g in who {
+            let start = first * ranks.len() / total;
+            first += groups[g].len();
+            for &rank in &ranks[start..first * ranks.len() / total] {
+                shares[rank] = g;
+            }
+        }
+    }
+    shares
+}
+
 /// 칸의 집합을 이웃을 따라 줄 세운다([`sim::line_up`]).
 pub(crate) fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
     let indices: Vec<usize> = members.iter().map(|p| p.index()).collect();
@@ -742,115 +656,54 @@ pub(crate) fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
     .collect()
 }
 
-/// 사단들에게 자리를 나눠 주는 데 쓰는 것.
-struct Seating<'a> {
-    map: &'a Map,
-    /// 떨어진 땅에 나뉘어 선 사단들이면 사단마다의 땅([`Deployment::lands`]).
-    lands: Option<Vec<usize>>,
-}
-
-impl Seating<'_> {
-    /// 도달 가능한 후보에 정원을 고루 나눈 뒤 (비용, 사단 번호, 후보 순번) 순으로 짝짓는다. 사단이 떨어진 땅에 나뉘어 있으면
-    /// ([`Seating::lands`]) 정원을 땅마다 따로 나눈다: 함께 나누면 사단이 많은 땅 때문에 칸마다의
-    /// 정원이 커져, 적은 땅의 사단이 가까운 칸에 모두 앉고 먼 칸이 빈다.
-    /// 아군 땅이 여럿으로 나뉘어 정원을 다 채울 수 없으면 남은 사단은 가장 가까운 곳에 보낸다.
-    /// `taken`은 후보마다 이미 가 있는 사단의 수다. 그만큼을 정원에서 뺀다.
-    fn distribute(
-        &self,
-        pairs: &mut [Pair],
-        line: &[ProvinceId],
-        assignment: Assignment,
-        posts: &mut [Option<Post>],
-        limit: usize,
-        taken: &[usize],
-    ) -> usize {
-        if limit == 0 || pairs.is_empty() {
-            return 0;
-        }
-        let mut reachable = vec![false; line.len()];
-        let mut free = vec![false; posts.len()];
-        for &(_, _, rank, slot) in pairs.iter() {
-            if posts[slot].is_none() {
-                reachable[rank] = true;
-                free[slot] = true;
-            }
-        }
-        let all = free.into_iter().filter(|&x| x).count();
-        let total = all.min(limit);
-        if total == 0 {
-            return 0;
-        }
-        let ranks: Vec<_> = (0..line.len()).filter(|&rank| reachable[rank]).collect();
-        let present = |ranks: &[usize]| -> usize { ranks.iter().map(|&rank| taken[rank]).sum() };
-        // 다 보내지 않을 때는 나누지 않는다. 가까운 사단부터 나가므로 땅마다 몇이 나갈지 모른다.
-        let mut quota = match self.lands.as_deref().filter(|_| total == all) {
-            None => quotas(self.map, line, &ranks, total + present(&ranks), assignment),
-            Some(lands) => {
-                let mut quota = vec![0; line.len()];
-                for (ranks, troops) in pieces(lands, pairs, posts, &ranks) {
-                    let here = quotas(self.map, line, &ranks, troops + present(&ranks), assignment);
-                    ranks.iter().for_each(|&rank| quota[rank] = here[rank]);
-                }
-                quota
-            }
-        };
-        for (quota, taken) in quota.iter_mut().zip(taken) {
-            *quota = quota.saturating_sub(*taken);
-        }
-        pairs.sort_unstable();
-        let mut count = 0;
-        for strict in [true, false] {
-            for &(_, _, rank, slot) in pairs.iter() {
-                if posts[slot].is_none() && (!strict || quota[rank] != 0) {
-                    posts[slot] = Some((assignment, line[rank]));
-                    quota[rank] = quota[rank].saturating_sub(1);
-                    count += 1;
-                    if count == total {
-                        return count;
-                    }
-                }
-            }
-        }
-        count
+/// 도달 가능한 후보에 정원을 고루 나눈 뒤 (비용, 사단 번호, 후보 순번) 순으로 짝짓는다.
+/// 아군 땅이 여럿으로 나뉘어 정원을 다 채울 수 없으면 남은 사단은 가장 가까운 곳에 보낸다.
+/// `taken`은 후보마다 이미 가 있는 사단의 수다. 그만큼을 정원에서 뺀다.
+fn distribute(
+    map: &Map,
+    pairs: &mut [Pair],
+    line: &[ProvinceId],
+    assignment: Assignment,
+    posts: &mut [Option<Post>],
+    limit: usize,
+    taken: &[usize],
+) -> usize {
+    if limit == 0 || pairs.is_empty() {
+        return 0;
     }
-}
-
-/// 갈 수 있는 후보(`ranks`)를 닿는 사단이 선 땅끼리 나눈 것과, 자리가 없는 그 사단의 수. 두 땅에서 모두 닿는 적의 칸이 있으면
-/// 그 둘은 한 묶음이다. 짝마다 묶지 않는다: 하던 공격을 잇는 사단은 제 목표하고만 짝이 되어, 같은 땅에서도 떨어져 나간다.
-fn pieces(
-    lands: &[usize],
-    pairs: &[Pair],
-    posts: &[Option<Post>],
-    ranks: &[usize],
-) -> Vec<(Vec<usize>, usize)> {
-    let mut piece: Vec<usize> = (0..ranks.last().map_or(0, |last| last + 1)).collect();
-    // 땅마다 처음 본 후보. 같은 땅에서 닿는 다른 후보는 그것과 한 묶음이다.
-    let mut first: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut reachable = vec![false; line.len()];
     let mut free = vec![false; posts.len()];
-    for &(_, _, rank, slot) in pairs.iter().filter(|pair| posts[pair.3].is_none()) {
-        free[slot] = true;
-        let &mut known = first.entry(lands[slot]).or_insert(rank);
-        let (a, b) = (piece[known], piece[rank]);
-        if a != b {
-            for of in &mut piece {
-                if *of == a.max(b) {
-                    *of = a.min(b);
+    for &(_, _, rank, slot) in pairs.iter() {
+        if posts[slot].is_none() {
+            reachable[rank] = true;
+            free[slot] = true;
+        }
+    }
+    let total = free.into_iter().filter(|&x| x).count().min(limit);
+    if total == 0 {
+        return 0;
+    }
+    let ranks: Vec<_> = (0..line.len()).filter(|&rank| reachable[rank]).collect();
+    let present: usize = ranks.iter().map(|&rank| taken[rank]).sum();
+    let mut quota = quotas(map, line, &ranks, total + present, assignment);
+    for (quota, taken) in quota.iter_mut().zip(taken) {
+        *quota = quota.saturating_sub(*taken);
+    }
+    pairs.sort_unstable();
+    let mut count = 0;
+    for strict in [true, false] {
+        for &(_, _, rank, slot) in pairs.iter() {
+            if posts[slot].is_none() && (!strict || quota[rank] != 0) {
+                posts[slot] = Some((assignment, line[rank]));
+                quota[rank] = quota[rank].saturating_sub(1);
+                count += 1;
+                if count == total {
+                    return count;
                 }
             }
         }
     }
-    let roots = ranks.iter().copied().filter(|&rank| piece[rank] == rank);
-    roots
-        .map(|root| {
-            let of = ranks.iter().copied().filter(|&rank| piece[rank] == root);
-            let here = |land: &usize| piece[first[land]] == root;
-            let troops = lands
-                .iter()
-                .zip(&free)
-                .filter(|(land, free)| **free && here(land));
-            (of.collect(), troops.count())
-        })
-        .collect()
+    count
 }
 
 /// 전선이 갈라졌을 때 긴 구간에만 사단이 몰리지 않게 구간마다 한 자리를 먼저 배정한다.

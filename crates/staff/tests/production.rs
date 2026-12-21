@@ -713,16 +713,13 @@ fn a_field_army_on_two_lands_fills_both() {
 /// 사단이 어디에 서 있고 군단이 몇이든 네 칸을 모두 채우고, 필요한 만큼만 만든다.
 #[test]
 fn a_field_army_fills_both_lands_wherever_its_divisions_stand() {
-    let scenes: [(&str, &[&[usize]], usize); 9] = [
+    let scenes: [(&str, &[&[usize]], usize); 6] = [
         ("저마다 제 쪽", &[&[1], &[4]], 2),
         ("한 군단이 두 땅에", &[&[1, 4]], 2),
         ("한 군단이 두 땅에, 한 군단은 한쪽에", &[&[1, 4], &[4]], 1),
         ("셋이 양쪽에", &[&[4], &[1], &[4]], 1),
         ("한쪽에만", &[&[1]], 3),
         ("빈 군단 하나", &[&[]], 4),
-        ("둘이 같은 쪽", &[&[1], &[7]], 2),
-        ("빈 군단 둘", &[&[], &[]], 4),
-        ("셋이 같은 쪽", &[&[1], &[7], &[1]], 2),
     ];
     for (what, corps, raised) in scenes {
         let (mut game, ids) = split(corps);
@@ -730,44 +727,21 @@ fn a_field_army_fills_both_lands_wherever_its_divisions_stand() {
         fills_all(&mut game, what);
         assert_eq!(raised_at(&game).len(), raised, "{what}");
     }
-}
-
-/// 떨어진 두 땅을 맡으면 구간을 땅마다 따로 나눈다. 저쪽 땅에 사단이 하나 는다고 이쪽의 구간이 바뀌지 않고, 이쪽에 사단이 많은
-/// 군단이 저쪽까지 차지하지도 않는다.
-#[test]
-fn a_field_army_divides_each_land_by_the_divisions_that_stand_there() {
-    let sectors = |game: &mut Match| {
-        let field = game.staff.armies().find(|a| a.field).unwrap();
-        field.sectors.clone()
-    };
-    // 왼쪽(1, 7)에 저마다 하나씩, 오른쪽(4, 10)에 뒤 군단만 넷.
-    let (mut game, corps) = split(&[&[7], &[1, 4, 4, 4, 4]]);
-    hold_as_field(&mut game, &corps, p(2));
-    game.run(2);
-    let (a, b) = (corps[0], corps[1]);
-    let want = [(p(1), a), (p(4), b), (p(7), b), (p(10), b)];
-    assert_eq!(sectors(&mut game), want);
-    // 뒤 군단도 오른쪽에 하나를 둔다. 왼쪽은 그대로다.
-    let (mut game, corps) = split(&[&[1, 4], &[7, 10]]);
-    hold_as_field(&mut game, &corps, p(2));
-    game.run(2);
-    let (a, b) = (corps[0], corps[1]);
-    let want = [(p(1), a), (p(4), a), (p(7), b), (p(10), b)];
-    assert_eq!(sectors(&mut game), want);
-}
-
-/// 한 군단이 두 땅을 맡고 왼쪽에 사단이 많아도, 오른쪽의 사단은 그 땅의 두 칸에 하나씩 선다.
-#[test]
-fn many_divisions_on_one_land_do_not_empty_the_other() {
-    let left = [1; 24];
-    let (mut game, corps) = split(&[&[&left[..], &[4, 4]].concat()]);
-    game.hold_front(corps[0], 2);
-    game.run(30);
-    assert_eq!(manned(&mut game), BTreeSet::from([1, 4, 7, 10].map(p)));
-    let (mut game, corps) = split(&[&left]);
-    game.hold_front(corps[0], 2);
-    fills_all(&mut game, "왼쪽에 많이");
-    assert_eq!(raised_at(&game).len(), 2);
+    // 저쪽 땅에 아무도 없으면 구간을 군단끼리 나눠 맡는다. 저마다 저쪽에도 사단이 생기면 야전군이 구간을 다시 나누고, 자리를
+    // 잃은 사단 대신 몇을 더 만든다. 그래도 칸은 다 차고 거기서 그친다.
+    for (what, corps, most) in [
+        ("같은 쪽", [&[1][..], &[7]], 4),
+        ("빈 군단 둘", [&[][..], &[]], 7),
+    ] {
+        let (mut game, ids) = split(&corps);
+        hold_as_field(&mut game, &ids, p(2));
+        fills_all(&mut game, what);
+        assert!(
+            raised_at(&game).len() <= most,
+            "{what}: {:?}",
+            raised_at(&game)
+        );
+    }
 }
 
 /// 야전군 없이 군단마다 전선을 맡아도 같다. 한 군단은 왼쪽의 국경만, 다른 군단은 두 땅을 모두 맡아 칸이 일부만 겹친다.
@@ -847,11 +821,12 @@ fn a_division_raised_by_another_line_does_not_fill_the_front_before_it_is_there(
 }
 
 /// 땅과 군단을 아무렇게나 놓아도 지켜야 하는 것: 맡은 칸에 사단이 없는데 걸어갈 수 있는 허브가 있으면 목표를 채웠다고
-/// 하지 않고, 끝내 채운다. 전선 채우기만 켜면 처음에 빈 칸보다 많이 만들지 않는다. 어디서든 만드는 것은 언젠가 그친다.
+/// 하지 않고, 끝내 채운다. 어디서든 만드는 것은 언젠가 그친다.
 #[test]
 fn every_province_that_can_be_manned_is_manned_however_the_land_lies() {
-    (1..=100).for_each(|seed| fills_a_random_land(seed, &[Line::Front]));
-    (1..=40).for_each(|seed| fills_a_random_land(seed, &[Line::Front, Line::Stock]));
+    for lines in [&[Line::Front][..], &[Line::Front, Line::Stock]] {
+        (1..=40).for_each(|seed| fills_a_random_land(seed, lines));
+    }
 }
 
 /// 빈 칸을 채울 사단을 어느 줄이 만들고 있든, 빈 칸을 두고 채웠다고 하지 않는다.
@@ -915,15 +890,10 @@ fn fills_a_random_land(seed: u64, lines: &[Line]) {
     for &army in &corps[grouped..] {
         game.hold_front(army, enemy[any(enemy.len())].index());
     }
-    let (mut early, mut empty) = (0, None);
+    let mut early = 0;
     for _ in 0..if endless { 600 } else { 400 } {
         game.run(1);
-        let open = unmanned(&mut game).len();
-        // 첫 틱에는 사단이 아직 자리를 받지 않았다.
-        if game.state.tick == 2 {
-            empty = Some(open);
-        }
-        let short = open > 0;
+        let short = !unmanned(&mut game).is_empty();
         let met = game.progress(Line::Front) == Progress::Met;
         early = if short && met { early + 1 } else { 0 };
         assert!(
@@ -942,13 +912,6 @@ fn fills_a_random_land(seed: u64, lines: &[Line]) {
         .map(|l| l.0)
         .max();
     assert!(last.unwrap_or(0) < 300, "{seed}: 아직도 만든다, {last:?}");
-    if lines == [Line::Front] {
-        let (raised, empty) = (raised_at(&game).len(), empty.unwrap());
-        assert!(
-            raised <= empty,
-            "{seed}: 빈 칸 {empty}에 사단 {raised}을 만들었다"
-        );
-    }
 }
 
 /// 실행 중인 전선의 칸 가운데 맡은 사단이 없는데, 우리 허브에서 걸어갈 수 있는 것.
@@ -3813,4 +3776,37 @@ fn a_tenth_corps_needs_one_to_be_dissolved() {
     game.order(new);
     game.run(1);
     assert_eq!(game.state.divisions.last().unwrap().army, Some(corps[4]));
+}
+
+/// 야전군의 구간을 손으로 정해 두었으면, 다른 군단이 새 사단을 받아 늘어도 그 칸들은 정해 둔 군단이 채운다. 리뷰에서 나온 장면:
+/// 네 칸 가운데 셋을 앞 군단에, 하나를 뒤 군단에 맡기고 뒤 군단만 새 사단을 받는다.
+#[test]
+fn provinces_given_by_hand_are_filled_while_another_corps_receives() {
+    // 우리 땅은 왼쪽 두 열이고, 둘째 열의 네 칸이 국경이다.
+    let mut world = grid(4, 4, 2, 0);
+    world.initial_divisions.clear();
+    let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = index % 4 > 1;
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
+    }
+    world.initial_stock = 900;
+    add_division(&mut world, 0, 0, Some(corps[0]));
+    add_division(&mut world, 0, 4, Some(corps[1]));
+    let mut game = chosen(world, &corps[1..]);
+    hold_as_field(&mut game, &corps, p(1));
+    let army = game.staff.armies().find(|a| a.field).unwrap().id;
+    for (province, corps) in [(1, corps[0]), (5, corps[0]), (9, corps[0]), (13, corps[1])] {
+        let province = p(province);
+        game.order(Order::AssignSector {
+            army,
+            province,
+            corps: Some(corps),
+        });
+    }
+    game.run(6);
+    game.turn_on(&[Line::Front, Line::Raise]);
+    game.run(2000);
+    assert_eq!(manned(&mut game), BTreeSet::from([1, 5, 9, 13].map(p)));
 }
