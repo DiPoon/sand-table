@@ -3946,3 +3946,109 @@ fn a_raise_asked_for_a_corps_dissolved_in_the_same_tick_is_still_the_lists() {
     );
     assert!(!ours.is_empty());
 }
+
+/// 군단 하나가 왼쪽 땅에만 서서 떨어진 두 땅의 전선을 맡고, 새 사단도 받는다. 사단 창설이 왼쪽에 사단을 쌓아도 오른쪽의 칸은
+/// 전선 채우기가 만든 것이 하나씩 지키고, 전선 채우기는 빈 칸만큼 만들고 그친다. 정원을 두 땅에서 함께 나누면, 왼쪽에 사단이
+/// 쌓일수록 칸마다의 정원이 커져 오른쪽의 사단이 한 칸에 몰린다.
+#[test]
+fn divisions_piling_up_on_one_land_leave_no_province_of_the_other_empty() {
+    // 땅마다 전선이 세 칸이다: 왼쪽은 1, 7, 13이고 오른쪽은 4, 10, 16이다.
+    let mut world = grid(6, 3, 2, 0);
+    world.initial_divisions.clear();
+    let army = add_army(&mut world, 0, "A");
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = matches!(index % 6, 2 | 3);
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        (province.hub, province.factory) = if enemy { (0, 1) } else { (5, 10) };
+    }
+    world.initial_stock = 900;
+    for at in [1, 7, 13] {
+        add_division(&mut world, 0, at, Some(army));
+    }
+    let mut game = chosen(world, &[army]);
+    game.hold_front(army, 2);
+    game.turn_on(&[Line::Front, Line::Raise]);
+    game.run(400);
+    let all = BTreeSet::from([1, 4, 7, 10, 13, 16].map(p));
+    for _ in 0..2000 {
+        game.run(1);
+        assert_eq!(manned(&mut game), all, "{}", game.state.tick);
+    }
+    let overseas = raised_for(&game, Some(army));
+    let overseas = overseas.iter().filter(|left| !**left).count();
+    assert_eq!(overseas, 3);
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 떨어진 두 땅을 맡으면 구간을 땅마다 따로 나눈다. 저쪽 땅에 사단이 하나 는다고 이쪽의 구간이 바뀌지 않고, 이쪽에 사단이 많은
+/// 군단이 저쪽까지 차지하지도 않는다.
+#[test]
+fn a_field_army_divides_each_land_by_the_divisions_that_stand_there() {
+    let sectors = |game: &mut Match| {
+        let field = game.staff.armies().find(|a| a.field).unwrap();
+        field.sectors.clone()
+    };
+    // 왼쪽(1, 7)에 저마다 하나씩, 오른쪽(4, 10)에 뒤 군단만 넷.
+    let (mut game, corps) = split(&[&[7], &[1, 4, 4, 4, 4]]);
+    hold_as_field(&mut game, &corps, p(2));
+    game.run(2);
+    let (a, b) = (corps[0], corps[1]);
+    let want = [(p(1), a), (p(4), b), (p(7), b), (p(10), b)];
+    assert_eq!(sectors(&mut game), want);
+    // 뒤 군단도 오른쪽에 하나를 둔다. 왼쪽은 그대로다.
+    let (mut game, corps) = split(&[&[1, 4], &[7, 10]]);
+    hold_as_field(&mut game, &corps, p(2));
+    game.run(2);
+    let (a, b) = (corps[0], corps[1]);
+    let want = [(p(1), a), (p(4), a), (p(7), b), (p(10), b)];
+    assert_eq!(sectors(&mut game), want);
+}
+
+/// 한 군단이 두 땅을 맡고 왼쪽에 사단이 많아도, 오른쪽의 사단은 그 땅의 두 칸에 하나씩 선다.
+#[test]
+fn many_divisions_on_one_land_do_not_empty_the_other() {
+    let left = [1; 24];
+    let (mut game, corps) = split(&[&[&left[..], &[4, 4]].concat()]);
+    game.hold_front(corps[0], 2);
+    game.run(30);
+    assert_eq!(manned(&mut game), BTreeSet::from([1, 4, 7, 10].map(p)));
+    let (mut game, corps) = split(&[&left]);
+    game.hold_front(corps[0], 2);
+    fills_all(&mut game, "왼쪽에 많이");
+    assert_eq!(raised_at(&game).len(), 2);
+}
+
+/// 손으로 정한 구간은 떨어진 두 땅에 걸쳐도 정한 대로다. 받는 군단이 하나뿐이고 그 군단이 한쪽에 쌓여도, 저마다 정한 칸을 모두
+/// 지킨다.
+#[test]
+fn provinces_given_by_hand_on_two_lands_stay_as_they_were_given() {
+    for receiver in [0, 1] {
+        let (mut world, corps) = split_world(&[&[1, 4], &[7, 10]]);
+        world.initial_stock = 900;
+        let mut game = chosen(world, &corps[receiver..=receiver]);
+        hold_as_field(&mut game, &corps, p(2));
+        let army = game.staff.armies().find(|a| a.field).unwrap().id;
+        // 땅마다의 사단 수대로면 앞 군단이 1과 4, 뒤 군단이 7과 10이다. 거꾸로 정한다.
+        let given = [(1, 1), (4, 0), (7, 0), (10, 1)].map(|(at, n)| (p(at), corps[n]));
+        for (province, corps) in given {
+            game.order(Order::AssignSector {
+                army,
+                province,
+                corps: Some(corps),
+            });
+        }
+        game.turn_on(&[Line::Front, Line::Raise]);
+        game.run(300);
+        for _ in 0..1000 {
+            game.run(1);
+            let field = game.staff.armies().find(|a| a.field).unwrap();
+            assert_eq!(field.sectors, given, "{receiver}: {}", game.state.tick);
+            assert_eq!(
+                manned(&mut game).len(),
+                4,
+                "{receiver}: {}",
+                game.state.tick
+            );
+        }
+    }
+}

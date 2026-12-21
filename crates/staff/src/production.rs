@@ -545,13 +545,13 @@ impl Production {
         self.judged = None;
     }
 
-    /// 군단이 해체됐다. 그 군단에 정해 둔 것을 모두 잊는다.
     /// 그 군단에 대해 그만둔 것(플레이어가 취소한 창설)을 잊는다.
     pub(crate) fn forget_given_up(&mut self, army: ArmyId) {
         let of = |g: &GivenUp| matches!(g, GivenUp::Corps(_, Some(corps)) if *corps == army);
         self.given_up.retain(|g| !of(g));
     }
 
+    /// 군단이 해체됐다. 그 군단에 정해 둔 것을 모두 잊는다.
     pub(crate) fn forget_corps(&mut self, army: ArmyId) {
         self.receivers.retain(|r| r.army != army);
         self.supply.favored.retain(|&a| a != army);
