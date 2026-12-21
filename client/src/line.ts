@@ -38,10 +38,16 @@ export interface Begin {
 /** What the page asks of a line. */
 export interface LinePort {
   start(begin: Begin): void;
-  /** A StaffOrder of the player, numbered by the page. `posts`: a change of corps, done when the server has applied it. */
-  order(seq: number, order: Uint8Array, posts: boolean): void;
-  /** A ClientMessage to send as it is, if connected. A command gives its number: if it cannot go, the page is told. */
-  send(message: Uint8Array<ArrayBuffer>, seq?: number): void;
+  /**
+   * A StaffOrder of the player, numbered by the page. `posts`: a change of corps, done when the server has applied it.
+   * `generation` is the connection whose view the player saw. For another one it is not taken: much may have changed.
+   */
+  order(seq: number, order: Uint8Array, posts: boolean, generation: number): void;
+  /**
+   * A ClientMessage to send as it is, if connected. A command gives its number and the connection whose view the player saw:
+   * if it cannot go, or that connection is gone, the page is told.
+   */
+  send(message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
   /** Closes the connection for good. */
@@ -82,7 +88,7 @@ export type Told =
   | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
   /**
    * An order of the player that came when no match was joined, or a command that came when the
-   * socket was not open: nothing of it went out.
+   * socket was not open, or either for the view of a connection gone: nothing of it went out.
    */
   | { kind: "unsent"; seq: number }
   /** The staff stopped for good, or could not read what was saved of the match. */
@@ -183,8 +189,8 @@ export class Line implements LinePort {
     this.setState("closed");
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq?: number) {
-    if (this.ws?.readyState === WebSocket.OPEN) {
+  send(message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number) {
+    if (this.ws?.readyState === WebSocket.OPEN && (!seq || generation === this.generation)) {
       if (seq) this.heed(message, seq);
       this.ws.send(message);
     }
@@ -195,10 +201,10 @@ export class Line implements LinePort {
     if (!this.stopped && generation === this.generation) this.reconnectNow();
   }
 
-  order(seq: number, bytes: Uint8Array, posts: boolean) {
+  order(seq: number, bytes: Uint8Array, posts: boolean, generation: number) {
     // The page saw the match joined, but the connection went meanwhile: the order is not taken,
     // as it would not have been on the page.
-    if (this.state !== "open") return this.tell({ kind: "unsent", seq });
+    if (this.state !== "open" || generation !== this.generation) return this.tell({ kind: "unsent", seq });
     // A change of corps has to reach the server: once the socket is closing the staff is not to take it for done.
     if (posts && this.ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
     const { ws } = this;

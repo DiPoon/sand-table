@@ -45,7 +45,7 @@ describe("the page's end of the thread", () => {
     expect(worker.posted.map((p) => p.transfer ?? [])).toEqual([[], []]);
     worker.onmessage!({ data: { kind: "state", state: "connecting", wired: false, generation: 1 } });
     const order = bytes();
-    thread.order(2, order, false);
+    thread.order(2, order, false, 1);
     expect(worker.posted[2].transfer).toEqual([order.buffer]);
     expect(told).toHaveLength(1);
     // An error after it was heard from is the thread's, not a start that failed.
@@ -59,7 +59,7 @@ describe("the page's end of the thread", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const thread = new StaffThread(() => {}, async () => line, () => worker as unknown as Worker);
     thread.start(begin);
-    thread.order(1, bytes(), false);
+    thread.order(1, bytes(), false, 1);
     worker.onerror!({ message: "no such file" });
     thread.send(bytes(), 2); // while the line in the page loads
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws", "order 1", "send 2"]));

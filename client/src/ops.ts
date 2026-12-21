@@ -87,8 +87,8 @@ export class Plans {
   }
 
   /**
-   * The page joins, or joins again. What it kept to send later is let go: nobody here saw what happened in between, and the
-   * corps it waited for may be another one by now.
+   * A snapshot replaces the view: the page joined, or joined again. What it kept to send later is let go: nobody here saw what
+   * happened in between, and the corps it waited for may be another one by now.
    */
   joined() {
     this.lapsed.divisions += this.joining.reduce((n, j) => n + j.divisionIds.length, 0);

@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { CommandSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { ArmyViewSchema, CommandSchema, DeltaSchema, SnapshotSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { blocked, covers, independent, orderCommand, orderMarkers, shared, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
@@ -320,7 +320,16 @@ describe("corps told to dissolve", () => {
 });
 
 describe("what waits to be sent, when the page joins again", () => {
-  const welcomed = (store: Store) => store.welcome(create(WelcomeSchema, { factionId: store.factionId, static: map }));
+  /** Joins again: the welcome with what the server still has to apply, and the snapshot. `between` is what the player does before the page has it. */
+  const joinAgain = (store: Store, between = () => {}, ...cmds: (ReturnType<typeof found> | ReturnType<typeof assign>)[]) => {
+    store.welcome(create(WelcomeSchema, { factionId: store.factionId, static: map, pendingArmyCommands: cmds.map((cmd) => create(CommandSchema, { cmd })) }));
+    between();
+    const armies = store.armies.filter((a) => !a.field).map(({ id, name, commander, founded, place }) => ({ id, name, commander, founded: BigInt(founded), place }));
+    store.snapshot(create(SnapshotSchema, { tick: 10n, armies: armies.map((a) => create(ArmyViewSchema, a)) }));
+  };
+
+  /** What the server says it founded, in the next delta. */
+  const founds = (store: Store, id: number) => store.delta(create(DeltaSchema, { tick: BigInt(store.tick + 1), armies: [create(ArmyViewSchema, { id, place: id, founded: BigInt(store.tick + 1) })] }));
 
   it("lets go of divisions for a corps still to be founded, and says how many", () => {
     const store = makeStore();
@@ -329,17 +338,30 @@ describe("what waits to be sent, when the page joins again", () => {
     plans.sent(1, found(1));
     plans.joinLater(2, [2, 3]);
     plans.joinLater(2, [4]);
-    welcomed(store);
-    expect([2, 3, 4].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([1, 1, 1]);
-    // The order to found it is still to be applied: it comes with the snapshot.
-    plans.restore([create(CommandSchema, { cmd: found(1) })], 10);
-    expect([1, 2].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([-2, 1]);
+    joinAgain(store, () => expect(plans.corpsOf(troop(2, 1)), "until the snapshot the old view is drawn").toBe(-2), found(1));
+    // The order to found it is still to be applied, as the welcome said.
+    expect([1, 2, 3, 4].map((id) => plans.corpsOf(troop(id, 1)))).toEqual([-2, 1, 1, 1]);
     expect(plans.founded()).toEqual([]);
-    store.armies.push({ ...corps(), id: 2, place: 2, founded: 11 });
-    plans.reached(11);
+    founds(store, 2);
+    expect(store.corps().map((a) => a.id)).toEqual([1, 2]);
     expect(plans.founded(), "neither to that corps nor to another in its place").toEqual([]);
     expect(plans.takeLapsed()).toEqual({ divisions: 3, corps: 0 });
     expect(plans.takeLapsed(), "told once").toEqual({ divisions: 0, corps: 0 });
+  });
+
+  it("lets go of what came to wait between the welcome and the snapshot as well", () => {
+    const store = makeStore();
+    store.armies = [1, 2, 3].map((id) => ({ ...corps(), id, place: id }));
+    const { plans } = store;
+    plans.sent(1, found(1));
+    joinAgain(store, () => {
+      plans.joinLater(4, [2]);
+      plans.groupLater(1, [2, 3]);
+    });
+    founds(store, 4);
+    expect(plans.founded()).toEqual([]);
+    expect(plans.corpsOf(troop(2, 1))).toBe(1);
+    expect(plans.takeLapsed()).toEqual({ divisions: 1, corps: 2 });
   });
 
   it("lets go of corps for a field army still to be made, and says how many", () => {
@@ -349,8 +371,7 @@ describe("what waits to be sent, when the page joins again", () => {
     plans.sent(1, { case: "createField", value: { armyId: 1 } });
     plans.groupLater(1, [2, 3]);
     expect(plans.creating(2)).toBe(true);
-    welcomed(store);
-    plans.restore([], 10);
+    joinAgain(store);
     expect([1, 2, 3].map((id) => plans.creating(id))).toEqual([false, false, false]);
     store.armies = store.armies.map((a) => (a.id === 1 ? { ...a, parent: 9 } : a));
     expect(plans.grouped()).toEqual([]);
@@ -361,13 +382,12 @@ describe("what waits to be sent, when the page joins again", () => {
     const store = makeStore();
     store.armies = [corps()];
     const { plans } = store;
-    welcomed(store);
+    joinAgain(store);
     expect(plans.takeLapsed()).toEqual({ divisions: 0, corps: 0 });
     plans.sent(1, found(1));
     plans.joinLater(2, [2]);
-    plans.accepted(1, 5);
-    store.armies.push({ ...corps(), id: 2, place: 2, founded: 5 });
-    plans.reached(5);
+    plans.accepted(1, 11);
+    founds(store, 2);
     expect(plans.founded()).toEqual([{ armyId: 2, divisionIds: [2] }]);
     expect(plans.takeLapsed()).toEqual({ divisions: 0, corps: 0 });
   });

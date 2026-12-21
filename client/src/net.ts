@@ -186,6 +186,11 @@ export class Session {
   private doneAt = 0;
   /** The connection of the last message. */
   private generation = 0;
+  /**
+   * The connection whose view the page shows, 0 from a welcome to its snapshot: until then the old view stays drawn, and what
+   * the player does is about that one.
+   */
+  private seen = 0;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
@@ -237,9 +242,14 @@ export class Session {
 
   /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
   private post(msg: ClientMsg, seq?: number): boolean {
-    if (!this.wired || this.stopped) return false;
-    this.line.send(encodeClient(msg), seq);
+    if (!this.wired || this.stopped || (seq && !this.seen)) return false;
+    this.line.send(encodeClient(msg), seq, seq && this.seen);
     return true;
+  }
+
+  /** Whether the staff takes orders now: the match is joined, and its view is what the page shows. */
+  get ready(): boolean {
+    return this.state === "open" && this.seen > 0 && !this.staffBroken;
   }
 
   /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
@@ -262,7 +272,7 @@ export class Session {
    * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
   order(order: StaffCmd): number {
-    if (this.state !== "open" || this.staffBroken) return 0;
+    if (!this.ready) return 0;
     const seq = ++this.seq;
     const closed = this.orderless();
     if (closed) {
@@ -270,7 +280,7 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    this.line.order(seq, bytes, reshapes(order.case));
+    this.line.order(seq, bytes, reshapes(order.case), this.seen);
     return seq;
   }
 
@@ -365,10 +375,12 @@ export class Session {
     const s = this.store;
     switch (m.msg.case) {
       case "welcome":
+        this.seen = 0;
         s.welcome(m.msg.value);
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
+        this.seen = this.generation;
         s.snapshot(m.msg.value, plan);
         break;
       case "delta":

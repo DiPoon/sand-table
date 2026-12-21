@@ -146,4 +146,68 @@ test("what waited to be sent is let go when the page joins again", async ({ page
     await ticks(page, 3);
     expect(await page.evaluate((id) => window.sandtable.store.corps().some((a) => a.id === id), first)).toBe(true);
   });
+
+  await test.step("nothing is taken between the welcome and its snapshot, while the old view is drawn", async () => {
+    await pause(page);
+    const [a, b] = [next(), next()];
+    const home = await corpsOf(page, b);
+    await sendTo(page, [a], 8);
+    await expect.poll(() => shown(page, a)).toBe(-8);
+    const before = moved.length;
+    // In that very moment: the question is asked, once left open and once answered, and a division is sent to the new corps.
+    for (const yes of [false, true]) {
+      await page.evaluate(({ corps, division, yes }) => {
+        const g = window.sandtable as unknown as { store: typeof window.sandtable.store; selectArmy(id: number): void; selected: Set<number>; assignByNumber(n: number): void };
+        g.selectArmy(corps);
+        const off = g.store.subscribe((c) => {
+          if (c !== "welcome") return;
+          off();
+          document.querySelector<HTMLElement>(".corps-tools .dissolve")!.click();
+          (window as unknown as { asked: boolean }).asked = document.querySelector<HTMLDialogElement>("dialog.confirm")!.open;
+          if (!yes) return;
+          document.querySelector<HTMLElement>("dialog.confirm .danger")!.click();
+          g.selectArmy(0);
+          g.selected.add(division);
+          g.assignByNumber(8);
+        });
+      }, { corps: first, division: b, yes });
+      await rejoin(page);
+      expect(await page.evaluate(() => (window as unknown as { asked: boolean }).asked)).toBe(true);
+      await expect(page.locator("dialog.confirm")).toBeHidden();
+    }
+    // Refused at once, and not kept only to be let go with the snapshot.
+    await expect(page.locator(".toast", { hasText: "연결 끊김" }).first()).toBeVisible();
+    await expect(told(page, 1)).toHaveCount(0);
+    expect([await shown(page, a), await shown(page, b)]).toEqual([-8, home]);
+    await resume(page);
+    await ticks(page, 5);
+    expect(await page.evaluate((id) => window.sandtable.store.corps().some((c) => c.id === id), first)).toBe(true);
+    expect([await corpsOf(page, a), await corpsOf(page, b)]).toEqual([(await numbered(page, 8))!.id, home]);
+    expect(moved.slice(before)).toEqual([]);
+  });
+
+  await test.step("a question about a corps that was replaced asks no more", async () => {
+    // The screen cannot get there: the question goes with the connection. The last look before what cannot be taken back.
+    await page.locator(`.army-cards .army[data-army="${first}"]`).click();
+    await page.locator(".corps-tools .dissolve").click();
+    await expect(page.locator("dialog.confirm")).toBeVisible();
+    await page.evaluate((id) => {
+      const { corpsViews } = window.sandtable.store as unknown as { corpsViews: { id: number; founded: number }[] };
+      corpsViews.find((a) => a.id === id)!.founded += 1;
+    }, first);
+    await expect(page.locator("dialog.confirm")).toBeHidden();
+  });
+
+  await test.step("a new match says nothing of what waited in the last one", async () => {
+    await pause(page);
+    await page.evaluate((division) => {
+      const g = window.sandtable as unknown as { store: typeof window.sandtable.store; matchKey: string };
+      g.store.plans.joinLater(9, [division, division + 1, division + 2, division + 3]);
+      g.matchKey = "another"; // as if the last snapshot had been of another match
+    }, troops[0]);
+    await rejoin(page);
+    await expect(page.locator(".toast", { hasText: "새 판" }).first()).toBeVisible();
+    await expect(told(page, 4)).toHaveCount(0);
+    expect(await page.evaluate((id) => window.sandtable.store.plans.corpsOf(window.sandtable.store.division(id)!) > 0, troops[0])).toBe(true);
+  });
 });

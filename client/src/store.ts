@@ -854,7 +854,6 @@ export class Store {
     this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
     this.pendingArmyCommands = w.pendingArmyCommands;
-    this.plans.joined();
     // The old view stays drawn until the snapshot that always follows replaces it.
     this.emit("welcome");
   }
@@ -948,6 +947,7 @@ export class Store {
     this.plan = plan;
     this.layPlan();
     this.scores = s.scores.map(products);
+    this.plans.joined();
     this.plans.restore(this.pendingArmyCommands, this.tick);
     this.building.restore(this.pendingArmyCommands, this.tick);
     this.pendingArmyCommands = [];

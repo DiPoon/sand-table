@@ -366,13 +366,12 @@ export class Game {
       this.fitted = null;
       this.layout();
     }
-    // Joined again. What it asked about may have changed, and not even the player's yes is to go on from there.
-    if (c === "welcome") this.confirm.close();
     if (c === "snapshot" || c === "delta") {
       // Only own divisions that still exist stay selected.
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
+        this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = 0;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
@@ -596,10 +595,11 @@ export class Game {
 
   /** The divisions are left in no corps, and have to be picked again one by one: that is worth a question. An empty corps is not. */
   private askDissolve() {
-    // Another browser can put a new corps in the place of one of these only after this one lost its connection, and a question goes
-    // when the page joins again.
-    const told = this.commanded();
-    const still = () => told.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[];
+    // The corps asked about, by their numbers and when they were founded. A question goes when the page joins again, and only then
+    // can one have been replaced; but what this sends cannot be taken back, so it looks at them once more.
+    const told = this.commanded().map((id) => ({ id, founded: this.store.army(id)?.founded }));
+    const same = () => told.every(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const still = () => (same() ? told.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[] : []);
     const troops = (corps: Army[]) => this.store.divisions.filter((d) => d.own && corps.some((a) => a.id === this.plans.corpsOf(d))).length;
     const dissolve = () => {
       for (const { id } of still()) this.sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
@@ -973,6 +973,7 @@ export class Game {
       this.assign("new");
       if (next) this.toasts.show(S.founds(next));
     }
+    else if (!this.session.ready) this.unsent();
     else {
       this.plans.joinLater(corps.place, [...this.selected]);
       this.assigned();
