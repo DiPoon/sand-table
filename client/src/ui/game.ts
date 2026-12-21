@@ -158,6 +158,8 @@ export class Game {
   private site: SiteStroke | null = null;
   /** The corps that was selected when the player turned to raising divisions: they join it. */
   private raiseInto = 0;
+  /** When each organization that the screen knows was founded, by its number: one with another is a new one. */
+  private founded = new Map<number, number>();
   /** Where the railway being laid out by clicks starts. */
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
@@ -587,8 +589,11 @@ export class Game {
 
   /** The divisions are left in no corps, and have to be picked again one by one: that is worth a question. An empty corps is not. */
   private askDissolve() {
-    const told = this.commanded();
-    const still = () => told.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[];
+    // The corps asked about, by their numbers and when they were founded: another browser can dissolve one and found a new one in
+    // its place while this asks. Then this one asks no more.
+    const told = this.commanded().map((id) => ({ id, founded: this.store.army(id)?.founded }));
+    const same = () => told.every(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const still = () => (same() ? told.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[] : []);
     const troops = (corps: Army[]) => this.store.divisions.filter((d) => d.own && corps.some((a) => a.id === this.plans.corpsOf(d))).length;
     const dissolve = () => {
       for (const { id } of still()) this.sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
@@ -838,10 +843,13 @@ export class Game {
   private updateArmies() {
     const shown = !this.armyBar.root.hidden;
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
+    // A new corps can have the number of one that was dissolved, where this did not see the gap: what was chosen of the old one is
+    // not chosen of the new one.
+    const founded = new Map(plans.map((a) => [a.id, a.founded]));
+    const gone = (id: number) => id > 0 && (!founded.has(id) || (this.founded.has(id) && this.founded.get(id) !== founded.get(id)));
+    if (gone(this.army)) this.army = 0;
     const army = plans.find((a) => a.id === this.army);
-    if (!army) this.army = 0;
-    else this.paintOn(army);
-    const gone = (id: number) => id > 0 && !plans.some((a) => a.id === id);
+    if (army) this.paintOn(army);
     for (const id of this.picked) if (gone(id)) this.picked.delete(id);
     // A new corps can have the ID of one that was dissolved: its divisions are not what was listed.
     if (gone(this.raiseInto)) this.raiseInto = 0;
@@ -850,6 +858,7 @@ export class Game {
       this.updatePanel();
     }
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
+    this.founded = founded;
     // A predecessor can finish during a brush stroke. Keep editing the same
     // mission wherever it moved, and drop the stroke if that mission vanished.
     const edited = army?.queue[this.editingIndex(army)];

@@ -16,7 +16,7 @@ import { defineConfig } from "@playwright/test";
 // on 8116 for reading and drawing the map, on 8117 for what the pointer shows of an order, on 8120
 // for opponents and on 8140 for what corps and notices say, the symmetric map on 8121 for
 // opponents, the sample map on 8141 for what follows a match, and Europe on 8131 for where new divisions go
-// and on 8132 for corps that are dissolved),
+// and on 8132 and 8133 for corps that are dissolved),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -51,7 +51,7 @@ export default defineConfig({
   // (preview.spec.ts) and 8140 (orders-notices.spec.ts), and the sample map on 8141
   // (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
   // supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
-  // and dissolve.spec.ts on 8132.
+  // and dissolve.spec.ts on 8132 and dissolve-two.spec.ts on 8133.
   webServer: external
     ? undefined
     : [
@@ -83,6 +83,7 @@ export default defineConfig({
         ["lifeline", 8130, FAST],
         ["europe", 8131, FAST],
         ["europe", 8132, FAST],
+        ["europe", 8133, FAST],
         ["europe", 8140, FAST],
         ["sample", 8141],
       ].map(([scenario, port, speeds, opponents]) => ({
