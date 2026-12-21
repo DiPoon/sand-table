@@ -344,3 +344,27 @@ fn broken_corps_are_refused() {
         assert_eq!(state.check(&world), Err(InvalidState(want)));
     }
 }
+
+/// 시나리오가 준 군단은 이름이 비어 있어도 된다. 그 판의 상태를 저장했다 되읽어도, 그 군단을 해체해도 그렇다.
+#[test]
+fn a_corps_the_scenario_gives_without_a_name_passes() {
+    let mut world = grid(6, 3, 2, 0);
+    let army = sim::testkit::add_army(&mut world, 0, "");
+    sim::testkit::add_division(&mut world, 0, 0, Some(army));
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    assert_eq!(state.check(engine.world()), Ok(()));
+    let read = State::decode(&state.to_bytes()).unwrap();
+    assert_eq!(read.check(engine.world()), Ok(()));
+    let dissolve = Command {
+        faction: FactionId::from_index(0),
+        order: sim::Order::DissolveCorps { army },
+    };
+    engine.step(&mut state, &[dissolve]);
+    assert!(state.army(army).unwrap().vacant);
+    assert_eq!(state.check(engine.world()), Ok(()));
+    // 비어 있는 자리에 이름이 있거나, 판 중에 만든 군단에 이름이 없으면 그르다.
+    let mut named = state.clone();
+    named.armies[army.index().unwrap()].name = "A".into();
+    assert!(named.check(engine.world()).is_err());
+}

@@ -200,9 +200,12 @@ impl State {
         }
         let known_province = |p: ProvinceId| p.index() < world.provinces.len();
         for (index, army) in self.armies.iter().enumerate() {
+            // 시나리오가 준 군단은 이름이 비어 있어도 된다. 판 중에 만든 군단은 늘 이름이 있다.
+            let given = index < world.armies.len();
             if army.id != ArmyId::from_index(index)
                 || army.faction != Army::slot_owner(world, index)
-                || army.vacant != army.name.is_empty()
+                || (army.vacant && !army.name.is_empty())
+                || (!given && !army.vacant && army.name.is_empty())
                 || (army.vacant && (army.commander.is_some() || army.founded > 0))
                 || army.founded > self.tick
             {
