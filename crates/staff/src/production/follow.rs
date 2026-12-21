@@ -3,6 +3,7 @@
 //! 서버는 일을 누가 시켰는지 모른다. 그래서 시킨 것과 새로 생긴 일의 내용을 견줘 목록의 일을 알아본다.
 //! 플레이어가 멈추거나, 목표를 올리거나, 멈춰 둔 것을 다시 하게 한 일은 그때부터 플레이어의 것이다.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
@@ -271,47 +272,70 @@ impl Production {
         }
     }
 
+    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 있는 것만 남긴다. 나머지는 서버에 닿지 않았다. 남겨
+    /// 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
+    ///
+    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다. 접수된 것은 다음 뷰에 보이고, 그 전에는
+    /// 따지지 않으므로 두 번 걸지 않는다.
+    pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) {
+        let mut tasks: Vec<Task> = accepted.iter().flat_map(tasks).collect();
+        let before = self.asked.len();
+        self.asked.retain(|a| {
+            let at = tasks.iter().position(|task| *task == a.task);
+            at.map(|at| tasks.swap_remove(at)).is_some()
+        });
+        if self.asked.len() < before {
+            // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
+            self.forget_links(view);
+            self.forget_reliefs(view);
+        }
+        self.supply.asked.retain(|a| {
+            let same = |o: &Order| matches!(o, Order::Send { path, amount } if (path, *amount) == (&a.path, a.amount));
+            accepted.iter().any(same)
+        });
+        // 접수된 것까지 적용하면 멈춰 있을 일인가.
+        let will_pause = |id: WorkId| {
+            let last = accepted.iter().rev().find_map(|o| match o {
+                Order::PauseWorks { works, paused } if works.contains(&id) => Some(*paused),
+                _ => None,
+            });
+            last.or(find_work(view, id).map(|w| w.paused))
+        };
+        self.held.retain_mut(|held| match held.stage {
+            Stage::Pausing(_) => will_pause(held.id) == Some(true),
+            Stage::Resuming(_) if will_pause(held.id) == Some(true) => {
+                held.stage = Stage::Paused;
+                true
+            }
+            _ => true,
+        });
+        let cancels = |id: WorkId| {
+            let of = |o: &Order| matches!(o, Order::CancelWorks { works } if works.contains(&id));
+            accepted.iter().any(of)
+        };
+        for own in &mut self.own {
+            if let Some(tick) = own.withdrawn.filter(|_| !cancels(own.id)) {
+                own.withdrawn = None;
+                // 거두면서 그 허브를 피하기로 한 것도 없던 일이다.
+                if let Task::Raise { at, .. } = own.task {
+                    self.avoided
+                        .retain(|a| (a.line, a.hub, a.since) != (own.line, at, tick));
+                }
+            }
+        }
+    }
+
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
     /// 것으로 알아본다.
     pub(crate) fn forget(&mut self, dropped: &Order) {
-        let jobs: Vec<Task> = match dropped {
-            &Order::Raise {
-                at,
-                unit_type,
-                army,
-                ..
-            } => Vec::from([Task::Raise {
-                at,
-                unit_type,
-                corps: army,
-            }]),
-            Order::Build {
-                facility: Build::Factory,
-                provinces,
-                level,
-            } => {
-                let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
-                provinces.iter().map(task).collect()
+        if let Order::Send { path, amount } = dropped {
+            let asked = &mut self.supply.asked;
+            let same = |a: &super::AskedSend| (&a.path, a.amount) == (path, *amount);
+            if let Some(at) = asked.iter().position(same) {
+                asked.remove(at);
             }
-            Order::BuildRail { route, level } => {
-                let task = |pair: &[ProvinceId]| Task::Rail {
-                    a: pair[0].min(pair[1]),
-                    b: pair[0].max(pair[1]),
-                    level: *level,
-                };
-                route.windows(2).map(task).collect()
-            }
-            Order::Send { path, amount } => {
-                let asked = &mut self.supply.asked;
-                let same = |a: &super::AskedSend| (&a.path, a.amount) == (path, *amount);
-                if let Some(at) = asked.iter().position(same) {
-                    asked.remove(at);
-                }
-                return;
-            }
-            _ => return,
-        };
-        for job in jobs {
+        }
+        for job in tasks(dropped) {
             if let Some(index) = self.asked.iter().position(|a| a.task == job) {
                 self.asked.remove(index);
             }
@@ -321,6 +345,42 @@ impl Production {
     /// 목록이 멈춰 둔 일.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Held> {
         self.held.iter().filter(|h| h.stage != Stage::Freed)
+    }
+}
+
+/// 이 명령으로 서버에 생기는 일. 목록이 시키지 않는 것은 뺀다.
+fn tasks(order: &Order) -> Vec<Task> {
+    match order {
+        &Order::Raise {
+            at,
+            unit_type,
+            army,
+            count,
+        } => {
+            let task = Task::Raise {
+                at,
+                unit_type,
+                corps: army,
+            };
+            vec![task; usize::from(count)]
+        }
+        Order::Build {
+            facility: Build::Factory,
+            provinces,
+            level,
+        } => {
+            let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
+            provinces.iter().map(task).collect()
+        }
+        Order::BuildRail { route, level } => {
+            let task = |pair: &[ProvinceId]| Task::Rail {
+                a: pair[0].min(pair[1]),
+                b: pair[0].max(pair[1]),
+                level: *level,
+            };
+            route.windows(2).map(task).collect()
+        }
+        _ => Vec::new(),
     }
 }
 

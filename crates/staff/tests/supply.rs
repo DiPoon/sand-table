@@ -1631,6 +1631,42 @@ fn what_has_not_been_seen_yet_counts_against_what_is_given() {
     assert_eq!(given, 176);
 }
 
+/// 건 보내기가 닿지 않은 채 다시 접속하면, 오고 있다고 하루를 기다리지 않고 다음에 따질 때 다시 건다. 서버가 접수한 것은
+/// 다음 뷰에 보이므로 두 번 걸지 않는다.
+#[test]
+fn sends_that_never_arrived_are_given_again_soon_after_joining_again() {
+    // 허브의 재고를 가리킨 칸으로 보낸다. `lost`면 그것이 닿지 않고, `again`이면 그 뒤에 다시 접속한다.
+    let play = |lost: bool, again: bool| {
+        let mut world = field(9);
+        world.provinces[0].factory = 0;
+        let mut game = Match::new(world);
+        game.set_stock(1, 3000);
+        game.look();
+        game.run(1);
+        let order = Order::Rally {
+            province: p(4),
+            on: true,
+        };
+        game.staffs[0].order(&order).unwrap();
+        game.until("it is about to send there", 10, |g| bound_for(g, 4) > 0);
+        let given = game.staffs[0].commands();
+        if again {
+            let view = View::build(game.world(), &game.state, side(0));
+            game.staffs[0].rejoin(&view, &[]); // 보내기는 `Welcome`에 오지 않는다
+            assert_eq!(bound_for(&game, 4), 0, "같은 틱에는 다시 따지지 않는다");
+        }
+        game.step(if lost { Vec::new() } else { given });
+        game.run(6);
+        let to = game.state.sends[0].list.iter().filter(|s| s.to() == p(4));
+        to.map(|s| s.left).sum::<i64>() + game.state.provinces[4].stock
+    };
+    let there = play(false, false);
+    assert!(there > 400 * PRODUCT, "{there}");
+    assert_eq!(play(false, true), there);
+    assert_eq!(play(true, true), there);
+    assert!(play(true, false) < there / 2, "끊긴 줄 모르면 오는 줄 안다");
+}
+
 /// 받을 허브가 다른 데서 온 것으로 가득 차면 걸어 둔 것을 곧 거둔다. 하루를 기다리게 두면 움직이지 않으면서 걸 수 있는
 /// 수를 차지한다.
 #[test]

@@ -296,7 +296,7 @@ impl Production {
     }
 
     /// 다 놓았거나 없어진 변은 무엇을 풀려던 것인지 기억할 까닭이 없다.
-    fn forget_reliefs(&mut self, view: &View) {
+    pub(super) fn forget_reliefs(&mut self, view: &View) {
         let asked = &self.asked;
         self.relieving.retain(|&(edge, _)| {
             let same = |job: &Job| matches!(*job, Job::Rail { a, b, .. } if (a, b) == edge);

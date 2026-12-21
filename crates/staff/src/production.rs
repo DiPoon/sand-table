@@ -561,21 +561,31 @@ impl Production {
 
     /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
     /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
+    ///
+    /// 다시 접속한 뒤의 첫 뷰면 `accepted`가 있다. 서버가 접수했고 아직 적용하지 않은 명령이다. 시킨 것 가운데 거기에도
+    /// 뷰에도 없는 것은 닿지 않은 것이므로, 따지기 전에 잊는다.
     pub(crate) fn observe(
         &mut self,
         map: &Map,
         segments: &Segments,
         desk: &Desk,
         view: &View,
+        accepted: Option<&[sim::Order]>,
         out: &mut Vec<sim::Order>,
     ) {
-        if self.seen == Some(view.tick) {
-            return; // 다시 접속해 같은 뷰를 또 받았다
+        let again = self.seen == Some(view.tick);
+        if !again {
+            let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
+            self.follow(map, desk.faction, view, elapsed);
+            self.supply.follow(view);
+            self.seen = Some(view.tick);
         }
-        let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
-        self.follow(map, desk.faction, view, elapsed);
-        self.supply.follow(view);
-        self.seen = Some(view.tick);
+        if let Some(accepted) = accepted {
+            self.keep_accepted(view, accepted);
+        }
+        if again {
+            return; // 이 뷰로는 벌써 따졌다
+        }
         let due = self
             .judged
             .is_none_or(|tick| view.tick >= tick.saturating_add(JUDGE_EVERY));

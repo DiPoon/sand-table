@@ -403,13 +403,21 @@ export class Line implements LinePort {
       this.quiet.clear();
       this.works.clear();
       this.byHand.clear();
+      // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
+      msg.value.pendingArmyCommands.forEach(({ cmd }, i) => {
+        const built = sites(cmd);
+        if (built.length) this.byHand.set(-1 - i, { sites: built, applied: -1 });
+      });
       this.cancels.clear(); // what the server still has to apply comes with the welcome, and the staff reads that
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
     if (msg.case === "snapshot" || msg.case === "delta") {
       for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
     }
-    if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
+    if (msg.case === "snapshot") {
+      this.fed = Number(msg.value.tick);
+      for (const [seq, built] of this.byHand) if (seq < 0) built.applied = this.fed + 1;
+    }
     if (msg.case === "delta") {
       if (Number(msg.value.tick) !== this.fed + 1) {
         console.warn(`delta for tick ${msg.value.tick} after tick ${this.fed}: reconnecting`);

@@ -393,6 +393,22 @@ describe("Session with the staff", () => {
     expect(dropped()).toBe(1);
   });
 
+  it("leaves to the player what the player built before it joined again, too, until a view has it", () => {
+    const ws = connect();
+    ws.open();
+    const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(3, 7)] } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
+    const sites = () => sent(ws).map(({ cmd }) => cmd.case === "build" && cmd.value.provinces[0]);
+    expect(sites()).toEqual([8]);
+    staff.answer({}); // it was told that the other does not come
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [build(4, 7)] });
+    expect(sites()).toEqual([8, 7]);
+  });
+
   it("tells the staff what the player cancels, with the order and with its answer, before the view that shows it gone", () => {
     const ws = connect();
     enter(ws, RUNNING);

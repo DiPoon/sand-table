@@ -55,7 +55,7 @@ impl Production {
     }
 
     /// 다 놓았거나 없어진 변은 무엇을 이으려던 것인지 기억할 까닭이 없다.
-    fn forget_links(&mut self, view: &View) {
+    pub(super) fn forget_links(&mut self, view: &View) {
         let asked = &self.asked;
         self.joining.retain(|&((a, b), _)| {
             let rail = |job: &Job| matches!(*job, Job::Rail { a: x, b: y, .. } if (x, y) == (a, b));

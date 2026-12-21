@@ -559,7 +559,7 @@ fn a_division_that_was_done_before_the_cancel_came_is_done() {
     }
 }
 
-/// 판이 멈춰 있는 같은 틱에, 편성을 바꾸는 명령 하나가 겪는 일.
+/// 판이 멈춰 있는 같은 틱에, 명령 하나로 참모가 낸 것이 겪는 일.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sent {
     /// 누르지 않는다.
@@ -621,7 +621,7 @@ impl TwoCorps {
         assert_eq!(self.player.refused, 0);
     }
 
-    /// 편성을 바꾸고, 그것이 이 일을 겪는다.
+    /// 명령하고, 그것으로 참모가 낸 것이 이 일을 겪는다.
     fn regroup(&mut self, order: &Order, sent: Sent) {
         match sent {
             Sent::Never => {}
@@ -758,6 +758,30 @@ fn a_corps_that_was_never_asked_for_takes_no_place() {
                 .filter(|a| !a.vacant && a.faction.index() == 0);
             let expected = if there { 3 } else { Army::MAX_CORPS };
             assert_eq!(corps.count(), expected, "{again:?} {sent:?}");
+        }
+    }
+}
+
+/// 이동과 정지는 다시 접속하면 다시 낸다. 닿지 않았어도, 접수됐어도 서버는 사단마다 마지막 것만 따른다.
+#[test]
+fn marches_and_halts_are_given_again_on_joining_again() {
+    for again in AGAIN {
+        for sent in [Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let [_, b] = game.corps;
+            let rally = Order::MoveArmy {
+                army: b,
+                destination: p(16),
+            };
+            game.regroup(&rally, sent);
+            game.join_again(again);
+            game.tick();
+            let path = game.division(4).path.clone();
+            assert!(!path.is_empty(), "{again:?} {sent:?}");
+            game.regroup(&Order::Cancel { army: b }, sent);
+            game.join_again(again);
+            game.tick();
+            assert!(game.division(4).path.is_empty(), "{again:?} {sent:?}");
         }
     }
 }

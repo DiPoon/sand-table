@@ -85,7 +85,7 @@ impl Staff {
     /// 다시 접속해 받은 스냅샷을 본다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령으로, 접수한 차례다.
     ///
     /// 군단의 편성은 참모가 뷰보다 먼저 적어 두는데, 낸 것이 서버에 닿지 않았을 수 있다. 그래서 지난번과 같은 틱의 뷰라도
-    /// 편성은 뷰와 `pending`에서 다시 읽는다. 작전의 계획은 그대로다. 같은 틱에 할 일을 정해 두었으면, 편성이 달라졌을 때만
+    /// 편성은 뷰와 `pending`에서 다시 읽는다. 목록과 보급이 낸 것도 뷰와 `pending`에 없으면 잊고, 다음에 따질 때 다시 정한다. 작전의 계획은 그대로다. 같은 틱에 할 일을 정해 두었으면, 편성이 달라졌을 때만
     /// 다시 정한다.
     pub fn rejoin(&mut self, view: &View, pending: &[sim::Order]) {
         self.see(view, Some(pending));
@@ -112,7 +112,7 @@ impl Staff {
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
-        if let Some(pending) = rejoined {
+        let accepted = rejoined.map(|pending| {
             // 내지 않은 편성은 버린다. 다시 접속하면 화면도 보내지 못한 것을 버린다(operations.md §8).
             self.postings.retain(|order| !order.organizes());
             let before = self.desk.clone();
@@ -122,12 +122,15 @@ impl Staff {
             if self.desk != before {
                 self.decided = None;
             }
-        }
+            // 정해 두고 아직 내지 않은 것도 이제 나간다.
+            [pending, &self.postings].concat()
+        });
         self.production.observe(
             &self.map,
             &self.segments,
             &self.desk,
             view,
+            accepted.as_deref(),
             &mut self.postings,
         );
         for army in gone {
