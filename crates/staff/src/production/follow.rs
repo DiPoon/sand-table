@@ -158,10 +158,14 @@ impl Production {
                 .any(|a| a.id == army && a.founded <= asked.tick),
             _ => false,
         };
+        // 기한이 지난 것은 거부됐다. 그 뒤에 보이는 똑같은 일은 플레이어의 것이다.
+        self.asked
+            .retain(|a| view.tick < a.tick.saturating_add(LATE));
         for work in view.faction.works.iter().filter(|w| w.id > self.last_work) {
+            // 해체된 군단의 것은 군단 없이 남은 일하고만 잇는다. 같은 번호의 군단에 넣는 일은 새 군단의 것이다.
             let fits = |a: &super::Asked| {
-                a.task.is(&work.job)
-                    || (gone(a) && left_by_its_corps(a.task, &work.job).is(&work.job))
+                let left = left_by_its_corps(a.task, &work.job);
+                left.is(&work.job) && (left != a.task) == gone(a)
             };
             let asked = self.asked.iter().position(fits);
             if let Some(index) = asked {
@@ -179,8 +183,6 @@ impl Production {
         }
         let newest = view.faction.works.last().map(|w| w.id);
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
-        self.asked
-            .retain(|a| view.tick < a.tick.saturating_add(LATE));
     }
 
     /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.

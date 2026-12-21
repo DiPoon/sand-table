@@ -3947,6 +3947,69 @@ fn a_raise_asked_for_a_corps_dissolved_in_the_same_tick_is_still_the_lists() {
     assert!(!ours.is_empty());
 }
 
+/// 닿지 않은 창설을, 그 군단을 해체하고 같은 번호로 다시 만든 군단에 플레이어가 똑같이 시킨 창설과 섞지 않는다. 닿지 않았다고
+/// 들은 참모와 같다. 다시 만들지 않고 군단만 그대로여도, 기한이 지난 뒤의 것은 플레이어의 것이다.
+#[test]
+fn what_is_raised_by_hand_for_a_new_corps_is_not_what_was_asked_for_the_old_one() {
+    let raises = |orders: &[Basic]| {
+        let all = orders.iter().filter(|o| matches!(o, Basic::Raise { .. }));
+        all.cloned().collect::<Vec<_>>()
+    };
+    for (replaced, seen) in [(true, 4), (true, 34), (false, 34)] {
+        for told in [false, true] {
+            let (world, corps) = split_world(&[&[0], &[1]]);
+            let mut game = chosen(world, &corps[..1]);
+            game.until("it is about to raise", 40, |g| {
+                !raises(&g.staff.clone().commands()).is_empty()
+            });
+            let start = game.state.tick;
+            let lost = raises(&game.staff.commands());
+            if told {
+                for order in &lost {
+                    game.order(Order::Dropped(order.clone()));
+                }
+            }
+            let saved = game.staff.save();
+            // 다른 브라우저에서 이어 한다.
+            let mut act = |orders: Vec<Basic>| {
+                let commands = orders.into_iter().map(|order| Command {
+                    faction: us(),
+                    order,
+                });
+                let commands: Vec<_> = commands.collect();
+                let result = game.engine.step(&mut game.state, &commands);
+                assert_eq!(result.rejections, []);
+            };
+            if replaced {
+                act(vec![Basic::DissolveCorps { army: corps[0] }]);
+                act(vec![Basic::Assign {
+                    divisions: vec![sim::DivisionId(1)],
+                    to: Membership::New,
+                }]);
+            } else {
+                act(Vec::new());
+                act(Vec::new());
+            }
+            for _ in 3..seen {
+                act(Vec::new());
+            }
+            act(vec![lost[0].clone()]);
+            assert_eq!(game.state.tick, start + seen);
+            assert_eq!(game.state.divisions[0].army, Some(corps[0]));
+            game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
+            game.look();
+            let by_hand =
+                |w: &&Work| matches!(w.job, Job::Raise { army, .. } if army == Some(corps[0]));
+            assert_eq!(game.works().iter().filter(by_hand).count(), 1);
+            let ours = game.auto(Line::Raise).len();
+            assert_eq!(
+                ours, 0,
+                "replaced {replaced}, seen after {seen}, told {told}"
+            );
+        }
+    }
+}
+
 /// 군단 하나가 왼쪽 땅에만 서서 떨어진 두 땅의 전선을 맡고, 새 사단도 받는다. 사단 창설이 왼쪽에 사단을 쌓아도 오른쪽의 칸은
 /// 전선 채우기가 만든 것이 하나씩 지키고, 전선 채우기는 빈 칸만큼 만들고 그친다. 정원을 두 땅에서 함께 나누면, 왼쪽에 사단이
 /// 쌓일수록 칸마다의 정원이 커져 오른쪽의 사단이 한 칸에 몰린다.

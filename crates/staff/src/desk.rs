@@ -196,6 +196,47 @@ impl Desk {
         gone
     }
 
+    /// 사단의 소속을 서버의 것으로 고친다. `gone`은 해체된 군단들이다. 그 번호로 새로 생긴 군단의 사단일 수 있다.
+    fn follow_corps(&mut self, index: usize, corps: Option<ArmyId>, gone: &[ArmyId]) {
+        if self.divisions[index]
+            .corps
+            .is_some_and(|id| gone.contains(&id))
+        {
+            self.release(index);
+        }
+        if self.divisions[index].corps != corps {
+            self.transfer(index, corps);
+        }
+    }
+
+    /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
+    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다. 이 참모가 미리 적어 둔 편성이 서버에 닿지
+    /// 않았을 수 있고, 다른 브라우저가 낸 것일 수도 있다. 해체된 군단들을 돌려준다.
+    ///
+    /// 접수된 편성을 이 참모가 벌써 적어 두었으면 그대로다: 편입된 사단은 옛 자리를 이미 버렸으므로 되돌렸다가 다시 옮겨도
+    /// 잃을 것이 없다.
+    pub(crate) fn realign(&mut self, view: &View, pending: &[sim::Order]) -> Vec<ArmyId> {
+        let mut gone = self.meet_corps(view);
+        self.founding = 0;
+        for index in 0..self.divisions.len() {
+            let seen = view.division(self.divisions[index].id);
+            if let Some(own) = seen.and_then(|d| d.own.as_ref()) {
+                self.follow_corps(index, own.army, &gone);
+            }
+        }
+        for order in pending {
+            // 서버가 접수한 것이므로 거부될 일이 없다. 거부되면 다음 뷰가 맞춘다.
+            match order {
+                sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
+                &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
+                    gone.push(army);
+                }
+                _ => {}
+            }
+        }
+        gone
+    }
+
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
     /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다. `missed`는 지난 뷰와 이번 뷰 사이에
     /// 보지 못한 틱이 있는가다. `gone`은 그사이에 해체된 군단들이다.
@@ -207,12 +248,7 @@ impl Desk {
                 self.divisions[i].strength = 0;
                 continue;
             };
-            if self.divisions[i].corps.is_some_and(|id| gone.contains(&id)) {
-                self.release(i);
-            }
-            if self.divisions[i].corps != own.army {
-                self.transfer(i, own.army);
-            }
+            self.follow_corps(i, own.army, gone);
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;
             let left = d.location;

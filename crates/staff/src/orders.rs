@@ -128,7 +128,11 @@ impl Desk {
 
     /// 사단들을 군단에 넣거나 뺀다. 새 군단의 번호는 서버가 붙이므로, 다음 뷰까지는 명령이 없는
     /// 군단([`Army::FOUNDING`])에 있는 것으로 둔다.
-    fn assign(&mut self, divisions: &[DivisionId], to: Membership) -> Result<(), Refusal> {
+    pub(crate) fn assign(
+        &mut self,
+        divisions: &[DivisionId],
+        to: Membership,
+    ) -> Result<(), Refusal> {
         let corps = match to {
             Membership::Independent => None,
             Membership::New => {
@@ -166,7 +170,7 @@ impl Desk {
 
     /// 군단을 해체한다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과 야전군의 소속은 없어진다. 야전군에는 군단이 하나도
     /// 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
-    fn dissolve(&mut self, id: ArmyId) -> Result<(), Refusal> {
+    pub(crate) fn dissolve(&mut self, id: ArmyId) -> Result<(), Refusal> {
         let i = self.own(id)?;
         if self.armies[i].field {
             return Err(Refusal::InvalidFormation);

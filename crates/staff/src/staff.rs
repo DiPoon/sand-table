@@ -77,8 +77,28 @@ impl Staff {
     ///
     /// 접속해 있는 동안에는 틱마다 빠짐없이 보인다. 끊겼다가 이어지면 건너뛰어도 되지만, 그사이에 있었던
     /// 일은 앞뒤의 뷰에서 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
-    /// 같은 틱의 뷰를 다시 보이면(다시 접속한 때) 계획은 그대로이고, 서버가 아는 길만 새로 적는다.
+    /// 다시 접속한 뒤의 첫 뷰는 [`Staff::rejoin`]으로 보인다.
     pub fn observe(&mut self, view: &View) {
+        self.see(view, None);
+    }
+
+    /// 다시 접속해 받은 스냅샷을 본다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령으로, 접수한 차례다.
+    ///
+    /// 군단의 편성은 참모가 뷰보다 먼저 적어 두는데, 낸 것이 서버에 닿지 않았을 수 있다. 그래서 지난번과 같은 틱의 뷰라도
+    /// 편성은 뷰와 `pending`에서 다시 읽는다. 작전의 계획은 그대로다. 같은 틱에 할 일을 정해 두었으면, 편성이 달라졌을 때만
+    /// 다시 정한다.
+    pub fn rejoin(&mut self, view: &View, pending: &[sim::Order]) {
+        self.see(view, Some(pending));
+        // 뷰에 없는 일의 까닭은 그때까지 알던 것으로 정했다. 거기 있는 일은 서버의 말이 맞다: 낸 취소가 닿지 않았을 수 있다.
+        let works = pending.iter().filter_map(|order| match order {
+            sim::Order::CancelWorks { works } => Some(works),
+            _ => None,
+        });
+        self.production.cancelled = works.flatten().map(|&id| (id, true)).collect();
+        self.production.doubts.clear(); // 답은 이제 오지 않는다
+    }
+
+    fn see(&mut self, view: &View, rejoined: Option<&[sim::Order]>) {
         // 해체된 군단에 정해 둔 것은 잊는다. 일을 따라가며 그 군단의 것으로 다시 적는 것(취소한 창설)까지, 다 따라간 뒤에도 한 번
         // 더 지운다.
         let mut gone = Vec::new();
@@ -91,6 +111,17 @@ impl Staff {
                 self.production.forget_corps(army);
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
+        }
+        if let Some(pending) = rejoined {
+            // 내지 않은 편성은 버린다. 다시 접속하면 화면도 보내지 못한 것을 버린다(operations.md §8).
+            self.postings.retain(|order| !order.organizes());
+            let before = self.desk.clone();
+            for army in self.desk.realign(view, pending) {
+                self.production.forget_corps(army);
+            }
+            if self.desk != before {
+                self.decided = None;
+            }
         }
         self.production.observe(
             &self.map,
@@ -195,13 +226,6 @@ impl Staff {
         }
         self.decided = None;
         Ok(())
-    }
-
-    /// 다시 접속했다. `works`는 서버가 접수했고 아직 적용하지 않은 취소다. 스냅샷을 보인 다음에 부른다: 그 뷰에 없는 일의
-    /// 까닭은 그때까지 알던 것으로 정하고, 거기 있는 일은 서버의 말이 맞다. 낸 취소가 서버에 닿지 않았을 수 있다.
-    pub fn pending_cancels(&mut self, works: &[WorkId]) {
-        self.production.cancelled = works.iter().map(|&id| (id, true)).collect();
-        self.production.doubts.clear(); // 답은 이제 오지 않는다
     }
 
     /// 모든 군단이 새 사단을 받는다. 군단을 고를 사람이 없는 상대 나라의 것이다.
