@@ -23,7 +23,7 @@ export const NO_STAFF: StaffPort = {
 export type Asked =
   | { start: Begin }
   | { order: [seq: number, order: Uint8Array, posts: boolean, generation: number] }
-  | { send: [message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number] }
+  | { send: [message: Uint8Array<ArrayBuffer>, seq: number, generation: number] }
   | { reconnect: number }
   | { stop: true };
 
@@ -90,7 +90,7 @@ export class StaffThread implements LinePort {
     this.post({ order: [seq, order, posts, generation] }, [order.buffer as ArrayBuffer]);
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number) {
+  send(message: Uint8Array<ArrayBuffer>, seq: number, generation: number) {
     this.post({ send: [message, seq, generation] }, [message.buffer]);
   }
 

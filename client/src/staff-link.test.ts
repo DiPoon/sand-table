@@ -41,7 +41,7 @@ describe("the page's end of the thread", () => {
     const told: Told[] = [];
     const thread = new StaffThread((t) => told.push(t), () => Promise.reject(new Error("unused")), () => worker as unknown as Worker);
     thread.start(begin);
-    thread.send(bytes(), 1);
+    thread.send(bytes(), 1, 1);
     expect(worker.posted.map((p) => p.transfer ?? [])).toEqual([[], []]);
     worker.onmessage!({ data: { kind: "state", state: "connecting", wired: false, generation: 1 } });
     const order = bytes();
@@ -61,7 +61,7 @@ describe("the page's end of the thread", () => {
     thread.start(begin);
     thread.order(1, bytes(), false, 1);
     worker.onerror!({ message: "no such file" });
-    thread.send(bytes(), 2); // while the line in the page loads
+    thread.send(bytes(), 2, 1); // while the line in the page loads
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws", "order 1", "send 2"]));
     expect(worker.terminated).toBe(true);
     thread.reconnect(1);

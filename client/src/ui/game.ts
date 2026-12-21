@@ -15,7 +15,7 @@ import { attachInput, letterOf } from "../input";
 import { fallsText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { Played } from "../played";
-import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
+import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
@@ -200,7 +200,7 @@ export class Game {
   constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
     this.root = el("div", "game", container);
     this.topbar = new TopBar(this.root, {
-      setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
+      setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       nations: () => this.showNations(!!this.nations.root.hidden),
@@ -277,12 +277,12 @@ export class Game {
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
     this.nations = new Nations(wrap, () => this.showNations(false));
-    const rematch = () => this.session.send({ case: "rematch", value: {} });
+    const rematch = () => this.control({ case: "rematch", value: {} });
     this.lobby = new Lobby(wrap, {
-      start: () => this.session.send({ case: "startMatch", value: {} }),
+      start: () => this.control({ case: "startMatch", value: {} }),
       next: rematch,
-      fill: (fill) => this.session.send({ case: "setOpponents", value: { fill } }),
-      limit: (ticks) => this.session.send({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
+      fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
+      limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
     });
     this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
     this.confirm = new Confirm(wrap);
@@ -1084,6 +1084,13 @@ export class Game {
     this.toasts.show(this.session.staffDown ? S.staffDownOrder : S.conn.closed, "error");
   }
 
+  /** Sends what the player does to the match itself: pause, speed, start. Says so if it cannot go. */
+  private control(msg: ClientMsg): boolean {
+    const sent = this.session.send(msg);
+    if (!sent) this.toasts.show(S.conn.closed, "error");
+    return sent;
+  }
+
   private sendToArmy(cmd: ArmyCommand): number {
     this.toasts.dismiss(this.inputError);
     const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
@@ -1384,7 +1391,7 @@ export class Game {
       this.toasts.show(S.speedHostOnly);
       return;
     }
-    if (this.session.send({ case: "setSpeed", value: { speed } })) this.askedSpeed = speed;
+    if (this.control({ case: "setSpeed", value: { speed } })) this.askedSpeed = speed;
   }
 
   // ---- Selection and orders ----
@@ -1643,7 +1650,7 @@ export class Game {
       this.run(letter === "v");
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
-      if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });
+      if (status?.phase === MatchPhase.RUNNING) this.control({ case: "setPause", value: { paused: !status.paused } });
     } else if (/^[1-9]$/.test(e.key)) {
       const n = Number(e.key);
       if (e.ctrlKey || e.metaKey) {

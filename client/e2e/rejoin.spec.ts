@@ -33,9 +33,12 @@ test("what waited to be sent is let go when the page joins again", async ({ page
   page.setDefaultTimeout(15_000);
   /** The divisions this page sent somewhere. */
   const moved: number[][] = [];
+  /** What it sent to the match itself. */
+  const steered: string[] = [];
   page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => {
     const { msg } = fromBinary(ClientMessageSchema, payload as Buffer);
     if (msg.case === "command" && msg.value.cmd.case === "assignDivisions") moved.push([...msg.value.cmd.value.divisionIds]);
+    if (msg.case === "setPause" || msg.case === "setSpeed") steered.push(msg.case);
   }));
   await join(page, "alice", "italy");
   await page.locator(".lobby button.primary").click();
@@ -145,6 +148,30 @@ test("what waited to be sent is let go when the page joins again", async ({ page
     await resume(page);
     await ticks(page, 3);
     expect(await page.evaluate((id) => window.sandtable.store.corps().some((a) => a.id === id), first)).toBe(true);
+  });
+
+  await test.step("a space bar between the welcome and its snapshot does not set the match going, nor does a speed", async () => {
+    await pause(page);
+    const controls = steered.length;
+    const refused = page.locator(".toast", { hasText: "연결 끊김" });
+    await expect(refused).toHaveCount(0);
+    await page.evaluate(() => {
+      const off = window.sandtable.store.subscribe((c) => {
+        if (c !== "welcome") return;
+        off();
+        for (const key of [" ", "+"]) window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
+      });
+    });
+    const at = await page.evaluate(() => window.sandtable.store.tick);
+    await rejoin(page);
+    await expect(refused.first()).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => [window.sandtable.store.status!.paused, window.sandtable.store.tick])).toEqual([true, at]);
+    expect(steered.slice(controls)).toEqual([]);
+    // With the snapshot there they go as ever.
+    await resume(page);
+    await ticks(page, 1);
+    expect(steered.slice(controls)).toEqual(["setPause"]);
   });
 
   await test.step("nothing is taken between the welcome and its snapshot, while the old view is drawn", async () => {

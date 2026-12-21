@@ -573,7 +573,10 @@ describe("Session with the staff", () => {
       const before = sent(now).length;
       expect(session.ready, again).toBe(false);
       expect([session.order(start), session.order({ case: "dissolveCorps", value: { armyId: 1 } }), session.move(1, 0), session.command(surrender)], again).toEqual([0, 0, 0, 0]);
-      expect([staff.waits, sent(now).length], again).toEqual([0, before]);
+      const raw = now.sent.length;
+      const controls = [{ case: "setPause", value: { paused: false } }, { case: "setSpeed", value: { speed: 3 } }, { case: "startMatch", value: {} }] as const;
+      expect(controls.map((msg) => session.send(msg)), again).toEqual([false, false, false]);
+      expect([staff.waits, sent(now).length, now.sent.length], again).toEqual([0, before, raw]);
       now.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
       staff.answer();
       expect(session.ready, again).toBe(true);
@@ -581,6 +584,8 @@ describe("Session with the staff", () => {
       expect(session.order(start), again).toBeGreaterThan(0);
       staff.answer({ refusal: 0, plan: {} });
       expect(sent(now).length, again).toBe(before + 1);
+      expect(controls.map((msg) => session.send(msg)), again).toEqual([true, true, true]);
+      expect(now.sent.slice(-3).map((m) => m.msg.case), again).toEqual(["setPause", "setSpeed", "startMatch"]);
     }
   });
 
@@ -678,7 +683,6 @@ describe("the line, as the page is told of it late", () => {
     line.order(7, order, false, 1);
     expect(staff.waits, "the staff is not asked").toBe(0);
     line.send(new Uint8Array([1]) as Uint8Array<ArrayBuffer>, 8, 1);
-    line.send(new Uint8Array([2]) as Uint8Array<ArrayBuffer>); // not a command: nobody waits for it
     expect(unsent()).toEqual([7, 8]);
     expect(told.some((t) => t.kind === "ordered")).toBe(false);
     // Joined again, but not yet in the match: still nothing is taken.
@@ -752,10 +756,12 @@ describe("the line, as the page is told of it late", () => {
     line.order(7, order, true, 1);
     line.order(8, order, false, 1);
     line.send(encodeCommand(9), 9, 1);
-    expect([staff.waits, sent(next), unsent()]).toEqual([0, [], [7, 8, 9]]);
+    const unpause = toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg: { case: "setPause", value: { paused: false } } }));
+    line.send(unpause, 12, 1);
+    expect([staff.waits, next.sent.length, unsent()]).toEqual([0, 1, [7, 8, 9, 12]]); // the Hello alone
     line.send(encodeCommand(10), 10, 2);
     line.order(11, order, true, 2);
-    expect([staff.waits, sent(next).map((c) => c.clientSeq), unsent()]).toEqual([1, [10], [7, 8, 9]]);
+    expect([staff.waits, sent(next).map((c) => c.clientSeq), unsent()]).toEqual([1, [10], [7, 8, 9, 12]]);
   });
 
   it("numbers the messages of each connection apart", () => {

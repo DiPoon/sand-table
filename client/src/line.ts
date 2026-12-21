@@ -44,10 +44,10 @@ export interface LinePort {
    */
   order(seq: number, order: Uint8Array, posts: boolean, generation: number): void;
   /**
-   * A ClientMessage to send as it is, if connected. A command gives its number and the connection whose view the player saw:
-   * if it cannot go, or that connection is gone, the page is told.
+   * A ClientMessage of the player to send as it is, numbered by the page like an order. If it cannot go, or the connection
+   * whose view the player saw is gone, the page is told.
    */
-  send(message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number): void;
+  send(message: Uint8Array<ArrayBuffer>, seq: number, generation: number): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
   /** Closes the connection for good. */
@@ -87,8 +87,8 @@ export type Told =
    */
   | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
   /**
-   * An order of the player that came when no match was joined, or a command that came when the
-   * socket was not open, or either for the view of a connection gone: nothing of it went out.
+   * An order of the player that came when no match was joined, or a command or the like that came when
+   * the socket was not open, or either for the view of a connection gone: nothing of it went out.
    */
   | { kind: "unsent"; seq: number }
   /** The staff stopped for good, or could not read what was saved of the match. */
@@ -189,12 +189,10 @@ export class Line implements LinePort {
     this.setState("closed");
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq?: number, generation?: number) {
-    if (this.ws?.readyState === WebSocket.OPEN && (!seq || generation === this.generation)) {
-      if (seq) this.heed(message, seq);
-      this.ws.send(message);
-    }
-    else if (seq) this.tell({ kind: "unsent", seq });
+  send(message: Uint8Array<ArrayBuffer>, seq: number, generation: number) {
+    if (this.ws?.readyState !== WebSocket.OPEN || generation !== this.generation) return this.tell({ kind: "unsent", seq });
+    this.heed(message, seq);
+    this.ws.send(message);
   }
 
   reconnect(generation: number) {

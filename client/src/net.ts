@@ -174,7 +174,7 @@ export class Session {
   /** Whether the socket is open: commands can go, though the match may not be joined yet. */
   private wired = false;
   private staffBroken = false;
-  /** Orders and commands that found no match joined on the line. */
+  /** Orders, commands and the like that found no match joined on the line. */
   private readonly lost = new Set<number>();
   /** Views of connections before this one are of no use: the page fell behind and joins again. */
   private skipBelow = 0;
@@ -235,15 +235,18 @@ export class Session {
     return closed;
   }
 
-  /** Sends a message if connected. Returns false when it could not be sent. */
+  /**
+   * Sends what the player does to the match: pause, speed, start. Returns false when it cannot go, as an order cannot. If the
+   * line finds that later, it is refused as a command is.
+   */
   send(msg: ClientMsg): boolean {
-    return this.post(msg);
+    return this.post(msg, ++this.seq);
   }
 
-  /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
-  private post(msg: ClientMsg, seq?: number): boolean {
-    if (!this.wired || this.stopped || (seq && !this.seen)) return false;
-    this.line.send(encodeClient(msg), seq, seq && this.seen);
+  /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
+  private post(msg: ClientMsg, seq: number): boolean {
+    if (!this.wired || this.stopped || !this.seen) return false;
+    this.line.send(encodeClient(msg), seq, this.seen);
     return true;
   }
 
