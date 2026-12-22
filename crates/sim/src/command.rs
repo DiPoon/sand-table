@@ -52,6 +52,11 @@ pub enum Order {
         /// 군단장.
         commander: Option<CommanderId>,
     },
+    /// 군단을 해체한다. 남은 사단과 그 군단에 넣으려고 만들던 사단은 군단 없이 남고, 군단장은 풀려난다.
+    DissolveCorps {
+        /// 군단.
+        army: ArmyId,
+    },
     /// 사단들의 소속을 바꾼다. 목록에서 자기 사단이 아닌 번호(그 사이에 소멸한 것도)는
     /// 건너뛴다.
     Assign {
@@ -170,6 +175,7 @@ impl Order {
             Self::CancelSends { .. } => 27,
             Self::Demolish { .. } => 28,
             Self::DemolishRail { .. } => 29,
+            Self::DissolveCorps { .. } => 30,
         }
     }
 
@@ -203,7 +209,10 @@ impl Order {
 
     /// 군단의 편성이나 군단장을 바꾸는가. 같은 틱에 먼저 접수한 것 위에서 검증한다.
     pub fn organizes(&self) -> bool {
-        matches!(self, Self::SetCommander { .. } | Self::Assign { .. })
+        matches!(
+            self,
+            Self::SetCommander { .. } | Self::Assign { .. } | Self::DissolveCorps { .. }
+        )
     }
 }
 

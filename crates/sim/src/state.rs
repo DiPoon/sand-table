@@ -157,9 +157,12 @@ pub struct Army {
     pub name: String,
     /// 군단장.
     pub commander: Option<CommanderId>,
-    /// 아직 쓰지 않은 자리인가. 뒤 번호의 군단이 먼저 생기면 앞의 자리가 빈 채로 남는다. 뷰에서는
+    /// 빈 자리인가: 아직 쓰지 않았거나, 군단이 해체됐다. 뒤 번호의 군단이 먼저 생기면 앞의 자리가 빈 채로 남는다. 뷰에서는
     /// 숨긴다.
     pub vacant: bool,
+    /// 이 군단을 만든 틱. 시나리오가 준 군단이면 0이다. 해체한 자리는 다시 쓰므로, 번호가 같아도 다른 군단인 것을 이것으로
+    /// 안다.
+    pub founded: u64,
 }
 
 impl Army {
@@ -182,7 +185,7 @@ impl Army {
         }
     }
 
-    /// 아직 쓰지 않은 자리.
+    /// 빈 자리.
     pub(crate) fn empty_slot(world: &World, index: usize) -> Self {
         Self {
             id: ArmyId::from_index(index),
@@ -190,6 +193,7 @@ impl Army {
             name: String::new(),
             commander: None,
             vacant: true,
+            founded: 0,
         }
     }
 }

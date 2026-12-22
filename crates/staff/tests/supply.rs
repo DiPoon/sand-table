@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sim::testkit::{add_army, add_division, add_rail, faction, grid};
 use sim::{
     ArmyId, Build, Command, DivisionId, Engine, Entry, FactionId, Order as Basic, PRODUCT,
-    ProvinceId, SendId, State, World,
+    ProvinceId, SendId, State, UnitTypeId, World,
 };
 use staff::{Lack, Line, Map, Order, ProductionList, Staff};
 use view::View;
@@ -22,6 +22,13 @@ fn side(index: usize) -> FactionId {
 
 fn p(index: usize) -> ProvinceId {
     ProvinceId::from_index(index)
+}
+
+/// 어느 군단에 넣는지는 여기서 보지 않는다. 모든 군단이 받는다.
+fn new_staff(map: &Map, faction: usize) -> Staff {
+    let mut staff = Staff::new(map.clone(), side(faction));
+    staff.receive_everywhere();
+    staff
 }
 
 struct Match {
@@ -39,7 +46,7 @@ impl Match {
     fn new(world: World) -> Self {
         let map = Map::of(&world);
         let factions = 0..world.factions.len();
-        let staffs = factions.map(|f| Staff::new(map.clone(), side(f))).collect();
+        let staffs = factions.map(|f| new_staff(&map, f)).collect();
         let mut engine = Engine::new(world);
         let state = engine.initial_state(5);
         let (shipped, most) = (0, 0);
@@ -765,7 +772,7 @@ fn a_province_keeps_what_its_own_divisions_will_use() {
     assert_eq!(bound_for(&game, 7), 0);
     // 다치지 않았으면 비축을 넘는 것은 보낸다.
     game.hurt(2, 0);
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.look();
     assert_eq!(bound_for(&game, 7), 200);
 }
@@ -797,7 +804,7 @@ fn recovery_has_the_rest_of_a_segment() {
     assert_eq!(resting, Some(8));
     list.works = 1;
     game.state.sends[0].list.clear();
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.staffs[0].order(&Order::SetProduction(list)).unwrap();
     game.look();
     let coming = bound_for(&game, 3);
@@ -831,7 +838,7 @@ fn a_hub_is_not_sent_more_than_it_holds() {
     list.lines[6].1 = true;
     assert_eq!(list.lines[6].0, Line::Stock);
     game.look();
-    game.staffs[0] = Staff::new(Map::of(game.world()), side(0));
+    game.staffs[0] = new_staff(&Map::of(game.world()), 0);
     game.staffs[0].order(&Order::SetProduction(list)).unwrap();
     game.look();
     assert_eq!(bound_for(&game, 6), 2700 - 1600);
@@ -1175,22 +1182,22 @@ fn a_send_that_stands_still_for_a_day_is_called_back() {
     game.until("it is called back", 40, |g| !there(g));
 }
 
-/// 공장의 칸에서 거두는 것은 걸 수 있는 수의 4분의 1까지만 쥔다. 나머지는 일과 사단의 것이다.
-#[test]
-fn factories_hold_a_quarter_of_the_sends_at_most() {
-    const WIDTH: usize = 41;
-    let mut world = grid(WIDTH, 2, 1, 0);
+/// 걸 수 있는 수가 `sends`이고, `x < bare`인 공장의 칸마다 거둘 것이 쌓여 있다. 거기는 철도가 없어 하나가 오래 걸린다.
+fn many_factories_and_few_sends(sends: usize, rows: usize, bare: usize) -> Match {
+    const WIDTH: usize = 81;
+    let mut world = grid(WIDTH, rows, 1, 0);
     world.factions.push(faction("f2".into(), "B".into()));
     world.initial_stock = 0;
-    world.rules.economy.max_sends = 40;
+    world.rules.economy.max_sends = sends;
     for (index, province) in world.provinces.iter_mut().enumerate() {
-        for edge in &mut province.edges {
+        let x = index % WIDTH;
+        for edge in province.edges.iter_mut().filter(|_| x < bare) {
             edge.rail = None;
         }
-        (province.hub, province.factory) = match index % WIDTH {
-            40 => (0, 1),
-            x if x % 4 == 1 => (5, 0),
-            _ => (0, 1),
+        (province.hub, province.factory) = match x {
+            80 => (0, 1),
+            _ if x % 4 == 1 => (5, 0),
+            _ => (0, u8::from(x < bare)),
         };
         if index % WIDTH == WIDTH - 1 {
             world.initial_control[index] = Some(side(1));
@@ -1198,18 +1205,90 @@ fn factories_hold_a_quarter_of_the_sends_at_most() {
     }
     let mut game = Match::new(world);
     for (index, province) in game.state.provinces.iter_mut().enumerate() {
-        if province.hub == 0 && index % WIDTH != WIDTH - 1 {
+        if province.hub == 0 && index % WIDTH < bare.min(80) {
             province.stock = 400 * PRODUCT;
         }
     }
+    game
+}
+
+/// 공장의 칸에서 거두는 보내기의 수. 다 옮긴 것은 다음 틱까지 0으로 남으므로 세지 않는다.
+fn gathering(game: &Match) -> usize {
+    let hub = |at: usize| game.state.provinces[at].hub > 0;
+    let sends = game.sends();
+    sends.iter().filter(|s| s.2 > 0 && !hub(s.0)).count()
+}
+
+/// 공장의 칸에서 거두는 것은 걸 수 있는 수의 4분의 1(150)까지는 늘 쥐고, 그 위로는 남는 자리를 쓴다. 급한 것(150)과
+/// 일(60)의 자리는 비워 둔다.
+#[test]
+fn factories_take_the_sends_that_nothing_else_needs() {
+    let mut game = many_factories_and_few_sends(600, 15, 81);
     game.look();
     let mut most = 0;
     for _ in 0..60 {
         game.run(1);
-        // 다 옮긴 것은 다음 틱까지 0으로 남는다.
-        most = most.max(game.sends().iter().filter(|s| s.2 > 0).count());
+        most = most.max(gathering(&game));
     }
-    assert_eq!(most, 10);
+    assert!((370..=600 - 150 - 60).contains(&most), "{most}");
+}
+
+/// 거두는 것이 남는 자리를 다 쥔 동안에도, 새로 시킨 일에 보낼 자리가 있다.
+#[test]
+fn factories_that_wait_do_not_keep_a_work_from_its_products() {
+    let mut game = many_factories_and_few_sends(600, 15, 81);
+    game.look();
+    game.until("they hold all they may", 60, |g| gathering(g) > 370);
+    let hubs = [1, 5, 9, 13];
+    for hub in hubs {
+        game.set_stock(hub, 0);
+    }
+    let works = hubs.map(|hub| Basic::Raise {
+        at: p(hub),
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 1,
+    });
+    game.step(works.to_vec());
+    let all_coming = |g: &Match| {
+        let lacks = g.staffs[0].lacking_works();
+        lacks.len() == 4 && lacks.iter().all(|l| l.1 == Lack::Coming)
+    };
+    game.until("all four are sent to", 8, all_coming);
+    assert!(gathering(&game) > 350);
+}
+
+/// 일에 가는 것이 자리를 다 쓰는 동안에도, 공장의 칸은 제 몫의 안에서 거둔다.
+#[test]
+fn works_do_not_keep_the_factories_from_their_share() {
+    let mut game = many_factories_and_few_sends(80, 2, 40);
+    let stock = |game: &mut Match, products| {
+        for at in (0..162).filter(|at| at % 81 < 40 && at % 81 % 4 != 1) {
+            game.set_stock(at, products);
+        }
+    };
+    stock(&mut game, 0);
+    for x in (41..80).step_by(4) {
+        game.set_stock(x, 10_000);
+        game.set_stock(x + 81, 10_000);
+    }
+    game.look();
+    let sites = (0..162).filter(|at| (40..80).contains(&(at % 81)) && at % 81 % 4 != 1);
+    game.step(vec![Basic::Build {
+        facility: Build::Factory,
+        provinces: sites.map(p).collect(),
+        level: 1,
+    }]);
+    game.run(8);
+    let to_sites = game.sends().len();
+    stock(&mut game, 500);
+    game.look();
+    game.run(6);
+    assert!(
+        to_sites > 45 && gathering(&game) > 0,
+        "{to_sites} {}",
+        gathering(&game)
+    );
 }
 
 /// 걸어 둘 수 있는 보내기를 다 써서 기다리는 공장의 칸은 그렇다고 말한다. 길이 좁은 것으로 적지 않으므로, 막힌 철도를
@@ -1219,7 +1298,7 @@ fn a_factory_that_waits_for_a_send_says_so() {
     let mut world = grid(41, 2, 1, 0);
     world.factions.push(faction("f2".into(), "B".into()));
     world.initial_stock = 0;
-    world.rules.economy.max_sends = 4; // 공장의 몫은 하나다
+    world.rules.economy.max_sends = 1;
     for (index, province) in world.provinces.iter_mut().enumerate() {
         for edge in &mut province.edges {
             edge.rail = None;
@@ -1550,6 +1629,83 @@ fn what_has_not_been_seen_yet_counts_against_what_is_given() {
         game.look();
     }
     assert_eq!(given, 176);
+}
+
+/// 건 보내기가 닿지 않은 채 다시 접속하면, 오고 있다고 하루를 기다리지 않고 다음에 따질 때 다시 건다. 서버가 접수한 것은
+/// 다음 뷰에 보이므로 두 번 걸지 않는다.
+#[test]
+fn sends_that_never_arrived_are_given_again_soon_after_joining_again() {
+    // 허브의 재고를 가리킨 칸으로 보낸다. `lost`면 그것이 닿지 않고, `again`이면 그 뒤에 다시 접속한다.
+    let play = |lost: bool, again: bool| {
+        let mut world = field(9);
+        world.provinces[0].factory = 0;
+        let mut game = Match::new(world);
+        game.set_stock(1, 3000);
+        game.look();
+        game.run(1);
+        let order = Order::Rally {
+            province: p(4),
+            on: true,
+        };
+        game.staffs[0].order(&order).unwrap();
+        game.until("it is about to send there", 10, |g| bound_for(g, 4) > 0);
+        let given = game.staffs[0].commands();
+        if again {
+            let view = View::build(game.world(), &game.state, side(0));
+            game.staffs[0].rejoin(&view, &[]); // 보내기는 `Welcome`에 오지 않는다
+            assert_eq!(bound_for(&game, 4), 0, "같은 틱에는 다시 따지지 않는다");
+        }
+        game.step(if lost { Vec::new() } else { given });
+        game.run(6);
+        let to = game.state.sends[0].list.iter().filter(|s| s.to() == p(4));
+        to.map(|s| s.left).sum::<i64>() + game.state.provinces[4].stock
+    };
+    let there = play(false, false);
+    assert!(there > 400 * PRODUCT, "{there}");
+    assert_eq!(play(false, true), there);
+    assert_eq!(play(true, true), there);
+    assert!(play(true, false) < there / 2, "끊긴 줄 모르면 오는 줄 안다");
+}
+
+/// 건 보내기가 한 틱 늦게 닿아 서버에서 다음 틱을 기다리는 동안 다시 접속하면, 돌아온 뷰에도 `Welcome`에도 그것이 없다. 그 뷰로
+/// 바로 따지면 같은 것을 또 건다. 다음 뷰까지 기다리면 끊기지 않은 판과 같다.
+#[test]
+fn sends_that_wait_at_the_server_are_not_given_twice_after_joining_again() {
+    let play = |again: bool| {
+        let mut world = field(9);
+        world.provinces[0].factory = 0;
+        let mut game = Match::new(world);
+        game.set_stock(1, 3000);
+        game.look();
+        game.run(1);
+        let rally = |at| Order::Rally {
+            province: p(at),
+            on: true,
+        };
+        game.staffs[0].order(&rally(4)).unwrap();
+        game.until("it is about to send there", 10, |g| bound_for(g, 4) > 0);
+        let late = game.staffs[0].commands();
+        game.staffs[0].order(&rally(3)).unwrap(); // 다음 뷰에서 바로 따진다
+        game.engine.step(&mut game.state, &[]); // 이 틱이 지나서야 닿는다
+        let view = View::build(game.world(), &game.state, side(0));
+        if again {
+            game.staffs[0].rejoin(&view, &[]);
+        } else {
+            game.staffs[0].observe(&view);
+        }
+        assert_eq!(bound_for(&game, 4), 0, "{again}");
+        game.step(late);
+        game.run(6);
+        let to = |at| {
+            let sends = game.state.sends[0].list.iter().filter(|s| s.to() == p(at));
+            sends.map(|s| s.left).sum::<i64>() + game.state.provinces[at].stock
+        };
+        (to(4), to(3))
+    };
+    let (there, next) = play(false);
+    assert!(there > 400 * PRODUCT && next > 0, "{there} {next}");
+    assert_eq!(play(true).0, there);
+    assert!(play(true).1 > 0, "그다음 뷰부터는 하던 대로 따진다");
 }
 
 /// 받을 허브가 다른 데서 온 것으로 가득 차면 걸어 둔 것을 곧 거둔다. 하루를 기다리게 두면 움직이지 않으면서 걸 수 있는

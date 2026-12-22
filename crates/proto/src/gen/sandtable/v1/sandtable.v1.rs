@@ -51,7 +51,7 @@ pub struct Hello {
 pub struct Command {
     #[prost(uint32, tag="1")]
     pub client_seq: u32,
-    #[prost(oneof="command::Cmd", tags="15, 26, 27, 28, 29, 30, 31, 34, 35, 36, 37, 38, 39, 40")]
+    #[prost(oneof="command::Cmd", tags="15, 26, 27, 28, 29, 30, 31, 34, 35, 36, 37, 38, 39, 40, 41")]
     pub cmd: ::core::option::Option<command::Cmd>,
 }
 /// Nested message and enum types in `Command`.
@@ -86,6 +86,8 @@ pub mod command {
         Demolish(super::Demolish),
         #[prost(message, tag="40")]
         DemolishRail(super::DemolishRail),
+        #[prost(message, tag="41")]
+        DissolveCorps(super::DissolveCorps),
     }
 }
 /// Walk these provinces, instead of whatever the division was doing. The sender finds the way: the
@@ -119,6 +121,12 @@ pub struct AssignDivisions {
     /// found a corps for them instead; army_id must be 0
     #[prost(bool, tag="3")]
     pub new_corps: bool,
+}
+/// Its divisions, and those being raised for it, stay in no corps. The next corps founded takes its place.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DissolveCorps {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
 }
 /// Build or extend a facility up to a level in each of the provinces. Those the
 /// player does not control are skipped.
@@ -620,6 +628,12 @@ pub struct ArmyView {
     pub name: ::prost::alloc::string::String,
     #[prost(uint32, tag="3")]
     pub commander: u32,
+    /// tick; the number of a corps that was dissolved is used again
+    #[prost(uint64, tag="26")]
+    pub founded: u64,
+    /// among those of its faction, from 1; a new corps takes the first that is free
+    #[prost(uint32, tag="27")]
+    pub place: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Snapshot {
@@ -736,7 +750,7 @@ pub struct Delta {
     pub divisions: ::prost::alloc::vec::Vec<DivisionView>,
     #[prost(message, repeated, tag="4")]
     pub removed: ::prost::alloc::vec::Vec<RemovedDivision>,
-    /// changed records; armies are never removed
+    /// new or changed records
     #[prost(message, repeated, tag="5")]
     pub armies: ::prost::alloc::vec::Vec<ArmyView>,
     /// only when it changed; missing means unchanged
@@ -754,6 +768,8 @@ pub struct Delta {
     /// moved to the end, or cancelled
     #[prost(uint32, repeated, tag="10")]
     pub finished_sends: ::prost::alloc::vec::Vec<u32>,
+    #[prost(uint32, repeated, tag="11")]
+    pub dissolved_armies: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {
@@ -1246,7 +1262,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1296,6 +1312,11 @@ pub mod staff_order {
         /// from the line as well
         #[prost(message, tag="20")]
         CancelledWorks(super::CancelledWorks),
+        #[prost(message, tag="21")]
+        ReceiveDivisions(super::ReceiveDivisions),
+        /// also goes to the server
+        #[prost(message, tag="22")]
+        DissolveCorps(super::DissolveCorps),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1346,6 +1367,15 @@ pub struct RallyStock {
 /// Supply the provinces where the divisions of this corps are before those of the others.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FavorCorps {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
+}
+/// The divisions that the line RAISE makes go to this corps. With no such corps they stay where they are
+/// raised, in none.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReceiveDivisions {
     #[prost(uint32, tag="1")]
     pub army_id: u32,
     #[prost(bool, tag="2")]
@@ -1558,6 +1588,17 @@ pub struct ProductionPlan {
     /// works paused until the lines above have had theirs, or the hubs are full enough
     #[prost(uint32, repeated, tag="4")]
     pub held: ::prost::alloc::vec::Vec<u32>,
+    /// the corps that the line RAISE gives divisions to
+    #[prost(message, repeated, tag="5")]
+    pub receivers: ::prost::alloc::vec::Vec<Receiver>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Receiver {
+    #[prost(uint32, tag="1")]
+    pub army_id: u32,
+    /// why it gets none, if it gets none
+    #[prost(enumeration="ProductionProgress", tag="2")]
+    pub progress: i32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AutoWork {

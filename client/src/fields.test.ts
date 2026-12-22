@@ -157,12 +157,13 @@ describe("the store takes every field of", () => {
   });
 
   it("a delta, with its provinces, divisions and removals", () => {
-    const { tick: first, finishedSends } = filled(DeltaSchema) as unknown as Delta;
+    const { tick: first, finishedSends, dissolvedArmies } = filled(DeltaSchema) as unknown as Delta;
     // What ends has to be on the way before.
     const sends = finishedSends.flatMap((id) => [{ id }, { id: id + 1 }]);
+    const armies = dissolvedArmies.flatMap((id) => [{ id }, { id: id + 1 }]);
     const take = (m: Delta) => {
       const store = new Store();
-      store.snapshot(create(SnapshotSchema, { tick: first - 1n, sends }));
+      store.snapshot(create(SnapshotSchema, { tick: first - 1n, sends, armies }));
       store.delta(m);
       return store;
     };
@@ -176,8 +177,8 @@ describe("the store takes every field of", () => {
     const take = (m: StaffPlan) => {
       const store = new Store();
       store.snapshot(view, m);
-      const { list, standings, works, held } = store.production;
-      return [store.supply, store.works, store.armies, store.divisions, list, standings, [...works], [...held]];
+      const { list, standings, works, held, receivers } = store.production;
+      return [store.supply, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });

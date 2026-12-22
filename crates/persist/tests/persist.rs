@@ -584,6 +584,8 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
                 provinces: vec![p(1), p(2)],
                 level: 3,
             }],
+            // 해체한 자리에 같은 틱에 새 군단이 선다.
+            40 => vec![Order::DissolveCorps { army }, assign(2, Membership::New)],
             170 => vec![Order::SetCommander {
                 army,
                 commander: None,
@@ -606,6 +608,7 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
         match tick {
             3 => assert!(!live.factions[0].works.is_empty() && live.armies.len() == 2),
             12 => assert!(live.divisions.iter().any(|d| d.role.is_some())),
+            41 => assert_eq!(live.armies.iter().map(|a| a.founded).max(), Some(40)),
             160 => {
                 assert_eq!(live.provinces[15].controller, FactionId::new(1));
                 assert!(live.divisions.iter().any(|d| d.id.0 > 6), "다 만들었다");
@@ -638,9 +641,9 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "0953432d786d8282325fe466c8086cde0db5d4c5dadfad3fcb178078130009b6",
-            "b85ff6ea939543a036fa87ddeddc0e0f8cb3e695c8ac6efa13ba729a077daa21",
-            "52239d6680f73285b0084bc2a3141f795da021a833c16776cda0e69475724a56",
+            "5f7712edac484ec62cfcc504f2fc5813ed627cd15d7f639ad69a848c0d5a83f3",
+            "9250645845b4c14d051af63ee3e8724a672e1f4ab3e35bf736c0b74ff143983b",
+            "a6825d9984f480a4fd712528661436835f5b789bfcf04d0c42ff21f4e0560031",
         ]
     );
 }

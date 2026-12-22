@@ -34,6 +34,7 @@ impl Desk {
                 destination,
             } => self.send_division_next(map, pathfinder, division, destination),
             Order::Assign { divisions, to } => self.assign(divisions, *to),
+            Order::DissolveCorps { army } => self.dissolve(*army),
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -127,11 +128,19 @@ impl Desk {
 
     /// 사단들을 군단에 넣거나 뺀다. 새 군단의 번호는 서버가 붙이므로, 다음 뷰까지는 명령이 없는
     /// 군단([`Army::FOUNDING`])에 있는 것으로 둔다.
-    fn assign(&mut self, divisions: &[DivisionId], to: Membership) -> Result<(), Refusal> {
+    pub(crate) fn assign(
+        &mut self,
+        divisions: &[DivisionId],
+        to: Membership,
+    ) -> Result<(), Refusal> {
         let corps = match to {
             Membership::Independent => None,
             Membership::New => {
-                let corps = self.armies.iter().filter(|a| !a.field).count();
+                let corps = self
+                    .armies
+                    .iter()
+                    .filter(|a| !a.field && !a.dissolved)
+                    .count();
                 let founding = usize::try_from(self.founding).unwrap_or(usize::MAX);
                 if corps.saturating_add(founding) >= Army::MAX_CORPS {
                     return Err(Refusal::CorpsFull);
@@ -157,6 +166,43 @@ impl Desk {
             self.transfer(index, corps);
         }
         Ok(())
+    }
+
+    /// 군단을 해체한다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과 야전군의 소속은 없어진다. 야전군에는 군단이 하나도
+    /// 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
+    pub(crate) fn dissolve(&mut self, id: ArmyId) -> Result<(), Refusal> {
+        let i = self.own(id)?;
+        if self.armies[i].field {
+            return Err(Refusal::InvalidFormation);
+        }
+        for index in 0..self.divisions.len() {
+            if self.divisions[index].corps == Some(id) {
+                self.release(index);
+            }
+        }
+        self.armies[i].clear();
+        self.armies[i].dissolved = true;
+        Ok(())
+    }
+
+    /// 해체한 군단의 사단을 군단에서 뺀다. 걷고 있던 길은 직접 받은 명령처럼 끝까지 걷는다. 다음 일을 줄 군단이 없으므로,
+    /// 거두면 길 한가운데에 흩어져 선다.
+    ///
+    /// 무너진 뒤 회복을 기다리는 사단은 적지 앞까지만 간다. 다시 공격하게 하는 것은 군단의 일이었다.
+    pub(crate) fn release(&mut self, index: usize) {
+        let d = &self.divisions[index];
+        let path = match d.assignment {
+            Assignment::Recovering => self.route(d).into(),
+            _ => d.path.clone(),
+        };
+        let (progress, ends) = (d.progress, d.off_duty() || d.retreating || path.is_empty());
+        self.transfer(index, None);
+        if !ends {
+            let d = &mut self.divisions[index];
+            d.post = None;
+            d.assignment = Assignment::Manual;
+            (d.path, d.progress) = (path, progress);
+        }
     }
 
     /// 사단을 군단으로 옮긴다. 옛 군단에서 받은 자리는 버리고, 다음 배치가 새 군단의 자리를 준다.
@@ -214,6 +260,8 @@ impl Desk {
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
             | Order::Favor { .. }
+            | Order::Receive { .. }
+            | Order::DissolveCorps { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => return Ok(()),
             Order::Queue { army, .. }
@@ -423,6 +471,8 @@ impl Desk {
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
             | Order::Favor { .. }
+            | Order::Receive { .. }
+            | Order::DissolveCorps { .. }
             | Order::Dropped(_)
             | Order::Cancelled { .. } => {}
         }
@@ -518,7 +568,7 @@ fn own(armies: &[Army], id: ArmyId) -> Result<usize, Refusal> {
 }
 
 /// 군단을 야전군에 넣거나(`None`이면) 뺀다.
-fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
+pub(crate) fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
     let id = armies[i].id;
     if let Some(old) = armies[i].parent.and_then(|f| find(armies, f)) {
         let previous = &mut armies[old];

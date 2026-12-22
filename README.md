@@ -45,13 +45,13 @@
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 실행 파일(bin/: 서버, 맵 생성기, 도구)
 bin/sandtable-server       # http://127.0.0.1:8080
-bin/sandtable-server --scenario generated --state-dir var/generated-v12   # 생성 맵으로
+bin/sandtable-server --scenario generated --state-dir var/generated-v13   # 생성 맵으로
 bin/sandtable-server --scenario lifeline --in-memory                 # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵
 bin/sandtable-server --scenario europe --in-memory                   # 실제 유럽. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
 ```
 
-**v12 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v12에서는 v11까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v12`처럼 새 경로를 지정하세요.
+**v13 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v13에서는 v12까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v13`처럼 새 경로를 지정하세요.
 
 브라우저로 <http://127.0.0.1:8080>에 접속해 이름과 진영을 고르면 참가합니다. 탭 두 개로 두 진영을 잡을 수 있고, 먼저 들어온 쪽(호스트)이 대기실에서 시작합니다. 작전은 탭이 이끕니다: 탭을 닫으면 그 군은 받은 길까지만 가고 서고, 같은 브라우저로 다시 들어오면 이어집니다.
 

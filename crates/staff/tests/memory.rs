@@ -10,7 +10,7 @@ use common::worlds::{self, Dice};
 use common::{Game, latest, play};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{
-    ArmyId, Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, ProvinceId,
+    ArmyId, Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, Membership, ProvinceId,
     RejectReason, State, World,
 };
 use staff::{Assignment, Map, Order, Staff, Task};
@@ -121,6 +121,24 @@ fn a_closed_window_stops_the_army_and_an_opened_one_goes_on() {
     assert!(game.staff.armies().next().unwrap().running);
     game.lead(200);
     assert!(taken(&game) > alone + 4, "{alone} → {}", taken(&game));
+}
+
+/// 아직 내지 않은 편성은 다시 접속하면 버린다. 소속은 뷰로 돌아왔는데 명령만 나가면 참모와 서버가 갈린다.
+#[test]
+fn a_change_of_corps_not_given_out_yet_is_dropped_on_joining_again() {
+    let mut game = offensive();
+    let leave = Order::Assign {
+        divisions: vec![DivisionId(1)],
+        to: Membership::Independent,
+    };
+    game.staff.order(&leave).unwrap();
+    let mut staff = game.staff.clone();
+    let assigns = |orders: Vec<sim::Order>| orders.iter().filter(|o| o.organizes()).count();
+    assert_eq!(assigns(staff.commands()), 1);
+    let view = View::build(game.engine.world(), &game.state, us());
+    game.staff.rejoin(&view, &[]);
+    assert_eq!(assigns(game.staff.commands()), 0);
+    assert!(game.staff.divisions()[0].corps.is_some());
 }
 
 /// 다른 지도, 다른 진영, 다른 형식의 기억과 망가진 기억은 읽지 않는다.

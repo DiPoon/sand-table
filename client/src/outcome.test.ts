@@ -4,6 +4,7 @@ import { DefeatCause, MatchPhase, StaticDataSchema } from "./gen/sandtable/v1/sa
 import { amounts, ending, endText, fallsText, fallText, scoreline, standings, verdict } from "./outcome";
 import { S } from "./strings";
 import { StaticInfo, type Status } from "./store";
+import { kept } from "./ui/nations";
 
 const status = (output: number[], winner: number | null, fell: number[] = []): Status => ({
   phase: MatchPhase.ENDED,
@@ -124,4 +125,9 @@ describe("how far from surrendering", () => {
     const none = new StaticInfo(create(StaticDataSchema, { factions: [{ key: "a", startFactoryLevels: 10 }] }));
     expect(standings({ static: none, status: null, provinces: [] })).toEqual([]);
   });
+});
+
+test("what a nation has kept of its factories is not counted beyond all of them", () => {
+  expect([0, 199, 200, 999, 1000].map(kept)).toEqual(["0%", "19%", "20%", "99%", "100%"]);
+  expect([1001, 175_380].map(kept)).toEqual(["100% 이상", "100% 이상"]);
 });

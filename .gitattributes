@@ -12,3 +12,5 @@ testdata/** text eol=lf
 testdata/reference/persist/** binary
 # The static data of the area reference boards (protobuf bytes).
 testdata/reference/area/*.bin binary
+# A recorded session with the staff (protobuf bytes).
+testdata/reference/staff-client/session.bin binary

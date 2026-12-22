@@ -385,6 +385,20 @@ describe("how a line of the list is getting on", () => {
     expect(status(store, Line.RAILS).text).toContain("철도를 놓을 생산품이 모자람");
   });
 
+  it("says that divisions are raised without end, also where the number for each corps counts none", () => {
+    const store = makeStore();
+    const { list, standings } = store.production;
+    list.lines.find((l) => l.kind === Line.RAISE)!.on = true;
+    Object.assign(standings.find((s) => s.kind === Line.RAISE)!, { progress: ProductionProgress.WORKING, goal: 0, done: 0 });
+    const row = { ...store.building.rows().find((r) => r.line === Line.RAISE)!, received: 5 };
+    const says = (perCorps: number, receivers: number) => {
+      list.perCorps = perCorps;
+      store.production.receivers = Array.from({ length: receivers }, (_, i) => ({ army: i + 1, progress: ProductionProgress.WORKING }));
+      return lineStatus(store, row).text.includes(S.line.endless);
+    };
+    expect([says(0, 1), says(0, 0), says(3, 1), says(3, 0)]).toEqual([true, true, false, true]);
+  });
+
   it("takes tearing down for what it is, and lets it hide no reason", () => {
     const raze = { kind: WorkKind.DEMOLISH_FACTORY, province: 1, level: 0 };
     const store = makeStore([], [raze]);

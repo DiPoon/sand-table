@@ -87,10 +87,12 @@ pub struct Opponent {
 impl Opponent {
     /// 자리에 앉는다. 판의 도중이어도 된다.
     pub fn new(map: Map, us: FactionId, policy: Policy, start: &Start) -> Self {
+        let mut staff = Staff::new(map.clone(), us);
+        staff.receive_everywhere();
         Self {
             us,
             general: General::new(us, policy, start),
-            staff: Staff::new(map.clone(), us),
+            staff,
             map,
         }
     }

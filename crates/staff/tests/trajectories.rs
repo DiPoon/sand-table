@@ -213,6 +213,8 @@ impl Old {
             | O::CreateField { army }
             | O::DisbandField { army }
             | O::Favor { army, .. }
+            | O::Receive { army, .. }
+            | O::DissolveCorps { army }
             | O::SetStance { army, .. } => now(army),
         }
         order

@@ -38,12 +38,14 @@ export type ArmyOrder =
   | { case: "cancelOrders"; value: { armyId: number } }
   | { case: "moveArmy"; value: { armyId: number; destination: number; append?: boolean } }
   | { case: "assignDivisions"; value: { divisionIds: number[]; armyId: number; newCorps: boolean } }
+  | { case: "dissolveCorps"; value: { armyId: number } }
   | { case: "createField"; value: { armyId: number } }
   | { case: "disbandField"; value: { armyId: number } }
   | { case: "attachCorps"; value: { armyId: number; field: number } }
   | { case: "assignSector"; value: { armyId: number; province: number; corps: number } }
   | { case: "setStance"; value: { armyId: number; stance: Stance } }
-  | { case: "favorCorps"; value: { armyId: number; on: boolean } };
+  | { case: "favorCorps"; value: { armyId: number; on: boolean } }
+  | { case: "receiveDivisions"; value: { armyId: number; on: boolean } };
 
 export type ArmyCommand = ArmyOrder | { case: "setCommander"; value: { armyId: number; commander: number } };
 
@@ -53,15 +55,30 @@ interface Pending {
   applyTick: number; // -1 until the server accepted it
 }
 
-/** Where a corps the server has not numbered yet will stand: the fourth is -4. */
-const unnumbered = (number: number) => -number;
+/** Changes of corps: the staff passes them on to the server, which applies them in a tick. */
+export const reshapes = (cmd: string | undefined) => cmd === "assignDivisions" || cmd === "dissolveCorps";
+
+/** Those that show until the server has applied them. */
+const applied = (cmd: string | undefined) => reshapes(cmd) || cmd === "setCommander";
+
+/** A corps the server has not founded yet goes by its place: the one that takes the fourth is -4. */
+const unfounded = (place: number) => -place;
+
+/** A corps once the orders sent are applied. Its place is its number. */
+export interface Stand {
+  id: number; // -place if the server has not founded it yet
+  place: number;
+}
 
 export class Plans {
   private pending = new Map<number, Pending>();
-  /** Divisions for corps that are still being founded, by the number of the corps. */
-  private joining: { number: number; divisionIds: number[] }[] = [];
+  /** Divisions for corps that are still being founded, by the place of the corps. */
+  private joining: { place: number; divisionIds: number[] }[] = [];
   /** Corps for field armies that are still being made, by the corps each is made for. */
   private groups: { first: number; parent: number; rest: number[] }[] = [];
+
+  /** Of those two, how many the page let go of when it joined again. */
+  private lapsed = { divisions: 0, corps: 0 };
 
   readonly #store: Store;
 
@@ -69,12 +86,30 @@ export class Plans {
     this.#store = store;
   }
 
+  /**
+   * A snapshot replaces the view: the page joined, or joined again. What it kept to send later is let go: nobody here saw what
+   * happened in between, and the corps it waited for may be another one by now.
+   */
+  joined() {
+    this.lapsed.divisions += this.joining.reduce((n, j) => n + j.divisionIds.length, 0);
+    this.lapsed.corps += this.groups.reduce((n, g) => n + g.rest.length, 0);
+    this.joining = [];
+    this.groups = [];
+  }
+
+  /** What was let go of since the last time it was asked, to tell the player once. */
+  takeLapsed(): { divisions: number; corps: number } {
+    const { lapsed } = this;
+    this.lapsed = { divisions: 0, corps: 0 };
+    return lapsed;
+  }
+
   /** The welcome lists what the server accepted for the next tick in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
     let key = -1; // New orders sent by the page use positive keys.
     for (const { cmd } of commands) {
-      if (cmd.case === "assignDivisions" || cmd.case === "setCommander") this.sent(key--, cmd, snapshotTick + 1);
+      if (cmd.case === "assignDivisions" || cmd.case === "dissolveCorps" || cmd.case === "setCommander") this.sent(key--, cmd, snapshotTick + 1);
     }
   }
 
@@ -89,7 +124,7 @@ export class Plans {
   /** The server will apply it in this tick; or the staff has put it in the plan, which comes with the answer. */
   accepted(seq: number, applyTick: number) {
     const p = this.pending.get(seq);
-    if (p?.cmd.case === "assignDivisions" || p?.cmd.case === "setCommander") p.applyTick = applyTick;
+    if (p && applied(p.cmd.case)) p.applyTick = applyTick;
     else this.pending.delete(seq);
   }
 
@@ -100,22 +135,47 @@ export class Plans {
 
   rejected(seq: number): boolean {
     const cmd = this.pending.get(seq)?.cmd;
-    if (cmd?.case === "assignDivisions" && cmd.value.newCorps) this.joining = [];
+    // Without it the places are others than they were taken for.
+    if (cmd?.case === "dissolveCorps" || (cmd?.case === "assignDivisions" && cmd.value.newCorps)) this.joining = [];
     if (cmd?.case === "createField") this.groups = this.groups.filter((g) => g.first !== cmd.value.armyId);
     return this.pending.delete(seq);
   }
 
-  /** How many corps are ordered but not founded yet. */
-  founding(): number {
-    let n = 0;
-    for (const { cmd } of this.pending.values()) if (cmd.case === "assignDivisions" && cmd.value.newCorps) n++;
-    return n;
+  /** The corps by their places, as they will be once the orders sent are applied. */
+  lineup(): Stand[] {
+    return this.foresee().stands;
+  }
+
+  /** The place the next new corps takes, or 0 without a free one. */
+  next(): number {
+    return vacancy(this.lineup());
+  }
+
+  /** The corps told to dissolve is still in the view until the server has done it. */
+  dissolving(id: number): boolean {
+    for (const { cmd } of this.pending.values()) if (cmd.case === "dissolveCorps" && cmd.value.armyId === id) return true;
+    return false;
+  }
+
+  /** Plays the orders not applied yet, in turn, as the server will. `taken` are the places of the new corps. */
+  private foresee(): { stands: Stand[]; taken: Map<ArmyCommand, number> } {
+    let stands: Stand[] = this.#store.armies.filter((a) => !a.field && !a.dissolved).map(({ id, place }) => ({ id, place }));
+    const taken = new Map<ArmyCommand, number>();
+    for (const { cmd } of this.pending.values()) {
+      if (cmd.case === "dissolveCorps") stands = stands.filter((c) => c.id !== cmd.value.armyId);
+      if (cmd.case !== "assignDivisions" || !cmd.value.newCorps) continue;
+      const place = vacancy(stands);
+      if (!place) continue;
+      taken.set(cmd, place);
+      stands.push({ id: unfounded(place), place });
+    }
+    return { stands: stands.sort((a, b) => a.place - b.place), taken };
   }
 
   /** Send divisions to a corps once the server has founded it. */
-  joinLater(number: number, divisionIds: number[]) {
+  joinLater(place: number, divisionIds: number[]) {
     this.leave(divisionIds);
-    this.joining.push({ number, divisionIds });
+    this.joining.push({ place, divisionIds });
   }
 
   /** The last order for a division counts: it no longer waits for a corps it was sent to before. */
@@ -126,14 +186,18 @@ export class Plans {
 
   /**
    * Takes the divisions whose corps the server has founded by now. Those
-   * whose corps will not come, as after a connection lost, are forgotten.
+   * whose corps will not come are forgotten.
    */
   founded(): { armyId: number; divisionIds: number[] }[] {
     const corps = this.#store.corps();
-    const due = this.joining.filter(({ number }) => number <= corps.length);
-    const coming = corps.length + this.founding();
-    this.joining = this.joining.filter((j) => !due.includes(j) && j.number <= coming);
-    return due.map(({ number, divisionIds }) => ({ armyId: corps[number - 1].id, divisionIds }));
+    const out: { armyId: number; divisionIds: number[] }[] = [];
+    const coming = this.joining.length ? this.lineup() : [];
+    this.joining = this.joining.filter(({ place, divisionIds }) => {
+      const made = corps.find((a) => a.place === place);
+      if (made) out.push({ armyId: made.id, divisionIds });
+      return !made && coming.some((c) => c.place === place);
+    });
+    return out;
   }
 
   /** Attach corps to the field army ordered for another one, once the staff has made it. */
@@ -151,17 +215,17 @@ export class Plans {
 
   /**
    * The corps a division will be in once the orders sent are applied, 0 for
-   * none. A corps the server has not founded yet is minus its number to be.
+   * none. A corps the server has not founded yet is minus the place it takes.
    */
   corpsOf(d: Division): number {
     let corps = d.army;
-    let number = this.#store.corps().length;
+    let taken: Map<ArmyCommand, number> | undefined;
     for (const { cmd } of this.pending.values()) {
-      if (cmd.case !== "assignDivisions") continue;
-      if (cmd.value.newCorps) number++;
-      if (cmd.value.divisionIds.includes(d.id)) corps = cmd.value.newCorps ? unnumbered(number) : cmd.value.armyId;
+      if (cmd.case === "dissolveCorps" && cmd.value.armyId === corps) corps = 0;
+      if (cmd.case !== "assignDivisions" || !cmd.value.divisionIds.includes(d.id)) continue;
+      corps = cmd.value.newCorps ? unfounded((taken ??= this.foresee().taken).get(cmd) ?? 0) : cmd.value.armyId;
     }
-    for (const j of this.joining) if (j.divisionIds.includes(d.id)) corps = unnumbered(j.number);
+    for (const j of this.joining) if (j.divisionIds.includes(d.id)) corps = unfounded(j.place);
     return corps;
   }
 
@@ -186,7 +250,7 @@ export class Plans {
       if (cmd.case === "assignDivisions") continue;
       const detached = cmd.case === "disbandField" && cmd.value.armyId === out.parent;
       const reassigned = cmd.case === "setCommander" && cmd.value.commander && cmd.value.commander === out.commander;
-      const leaving = cmd.case === "attachCorps" && out.field && cmd.value.field !== army.id &&
+      const leaving = (cmd.case === "dissolveCorps" || (cmd.case === "attachCorps" && cmd.value.field !== army.id)) && out.field &&
         (out.pins.some((s) => s.corps === cmd.value.armyId) || out.sectors.some((s) => s.corps === cmd.value.armyId));
       if (!detached && !reassigned && !leaving && cmd.value.armyId !== army.id) continue;
       if (out === army) out = { ...army, queue: [...army.queue], orderIds: [...army.orderIds] };
@@ -282,6 +346,7 @@ export class Plans {
         case "createField":
           // Wait for the plan that has its ID.
           break;
+        case "dissolveCorps":
         case "disbandField":
           clearOrders(out);
           out.dissolved = true;
@@ -302,6 +367,12 @@ export class Plans {
     }
     return out;
   }
+}
+
+/** The first place without a corps, or 0. */
+function vacancy(stands: readonly Stand[]): number {
+  for (let place = 1; place <= MAX_CORPS; place++) if (!stands.some((c) => c.place === place)) return place;
+  return 0;
 }
 
 function clearOrders(army: Army) {

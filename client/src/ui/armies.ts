@@ -1,7 +1,7 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
 import { nationNames } from "../area";
-import { MissionKind, Stance } from "../gen/sandtable/v1/staff_pb";
+import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import type { Army, Mission, Store } from "../store";
@@ -16,6 +16,8 @@ export interface ArmyActions {
   loose(): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
+  /** Dissolve the picked corps, or the selected one. */
+  dissolve(): void;
   /** Take back all orders of the picked corps, or of the selected organization. */
   cancel(): void;
   /** Start or stop the operations of the picked corps, or of the selected organization. */
@@ -42,12 +44,26 @@ interface ArmyBarState {
   loose: boolean; // the divisions in no corps are listed
 }
 
+/** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
+const BLOCKED: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP]);
+
 const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
 
 function button(parent: HTMLElement, cls: string, text?: string) {
   const b = el("button", cls, parent, text);
   b.type = "button";
   return b;
+}
+
+/** Numbers in a row as a span: 3, 5–6. */
+function spans(numbers: readonly number[]): string {
+  const out: number[][] = [];
+  for (const n of numbers) {
+    const last = out.at(-1);
+    if (last && last[last.length - 1] === n - 1) last.push(n);
+    else out.push([n]);
+  }
+  return out.map((s) => (s.length > 1 ? `${s[0]}–${s[s.length - 1]}` : s[0])).join(", ");
 }
 
 function property(parent: HTMLElement, cls: string, label: string) {
@@ -90,7 +106,10 @@ export class ArmyBar {
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
+  private readonly dissolve: HTMLButtonElement;
+  private readonly corpsTools: HTMLElement;
   private readonly favor: HTMLButtonElement;
+  private readonly receive: HTMLButtonElement;
   private readonly sector: HTMLSelectElement;
   private shownArmies = "";
   /** The cards and frames by army ID. */
@@ -156,6 +175,14 @@ export class ArmyBar {
     this.brush.onclick = () => actions.brush(false);
     this.erase.onclick = () => actions.brush(true);
     this.size.onchange = () => actions.brushSize(Number(this.size.value));
+
+    // Beside the tools, where there is room: in the row of the others they would make the bar a row higher.
+    const corps = (this.corpsTools = el("div", "corps-tools", tools));
+    this.receive = button(corps, "receive", S.receive);
+    this.receive.title = S.receiveHint;
+    this.dissolve = button(corps, "dissolve", S.dissolve);
+    this.dissolve.title = S.dissolveHint;
+    this.dissolve.onclick = () => actions.dissolve();
 
     const run = el("div", "run", this.actionsRow);
     this.attack = button(run, "attack", S.attack);
@@ -349,15 +376,19 @@ export class ArmyBar {
       note(line);
       if (own) el("span", "army-own", card, S.ownOrders);
       if (store.supply.favored.includes(army.id)) el("span", "army-favored", line, S.favorTag).title = S.favorHint;
+      const receiver = store.production.receivers.find((r) => r.army === army.id);
+      if (receiver) {
+        const blocked = BLOCKED.has(receiver.progress);
+        el("span", blocked ? "army-receives blocked" : "army-receives", line, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
+      }
     }
-    const number = store.corps().length + 1;
-    const founding = store.plans.founding();
+    const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
-    if (founding) {
+    if (founding.length) {
       const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);
       this.ghost.replaceChildren();
       const name = el("span", "army-name", this.ghost);
-      el("kbd", "army-number", name, founding > 1 ? `${number}–${number + founding - 1}` : String(number));
+      el("kbd", "army-number", name, spans(founding));
       name.append(S.foundingCorps);
       el("span", "army-line", this.ghost, S.armyDivisions(count));
       this.loose.before(this.ghost);
@@ -418,6 +449,8 @@ export class ArmyBar {
     this.cancel.onclick = () => this.actions.cancel();
 
     this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = army.field;
+    // The brush takes their room while it is in hand.
+    this.corpsTools.hidden = army.field || tool === "occupy";
     const several = state.picked.size;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
@@ -435,12 +468,17 @@ export class ArmyBar {
       this.stance.title = `${S.stance} · ${S.stanceHints[army.stance]}`;
       this.stance.onchange = () => this.actions.send({ case: "setStance", value: { armyId, stance: Number(this.stance.value) } });
       // For the picked corps together: on for all of them, or off once all have it.
-      const { favored } = store.supply;
-      const all = commanded.every((a) => favored.includes(a.id));
-      this.favor.setAttribute("aria-pressed", String(all));
-      this.favor.onclick = () => {
-        for (const a of commanded) if (favored.includes(a.id) === all) this.actions.send({ case: "favorCorps", value: { armyId: a.id, on: !all } });
-      };
+      const marks = [
+        { b: this.favor, with: store.supply.favored, order: "favorCorps" },
+        { b: this.receive, with: store.production.receivers.map((r) => r.army), order: "receiveDivisions" },
+      ] as const;
+      for (const { b, with: marked, order } of marks) {
+        const all = commanded.every((a) => marked.includes(a.id));
+        b.setAttribute("aria-pressed", String(all));
+        b.onclick = () => {
+          for (const a of commanded) if (marked.includes(a.id) === all) this.actions.send({ case: order, value: { armyId: a.id, on: !all } });
+        };
+      }
       const fields = plans.filter((a) => a.field);
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;

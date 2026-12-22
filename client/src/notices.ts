@@ -4,7 +4,7 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type Advice, adviceFor, isCutOff } from "./lack";
+import { type Advice, adviceFor, cutOff } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
@@ -149,7 +149,7 @@ export class Watch {
     this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
     const { wasted, potential } = store.books;
     const share = potential > 0 ? wasted / potential : 0;
-    const cut = full.filter((p) => isCutOff(store, p));
+    const cut = cutOff(store, full);
     for (const [p, ran] of this.cutOff) {
       if (this.stopped.has(p)) this.cutOff.set(p, 0);
       else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
@@ -233,6 +233,7 @@ export interface ArmyEvent {
 }
 
 interface ArmySeen {
+  founded: number;
   failed: boolean;
   lost: boolean;
   gathered: boolean;
@@ -267,8 +268,10 @@ export class ArmyWatch {
 
   observe({ armies, provinces, factionId }: Pick<Store, "armies" | "provinces" | "factionId">): ArmyEvent[] {
     const out: ArmyEvent[] = [];
+    for (const id of this.seen.keys()) if (!armies.some((a) => a.id === id)) this.seen.delete(id);
     for (const a of armies) {
-      const last = this.seen.get(a.id);
+      const before = this.seen.get(a.id);
+      const last = before?.founded === a.founded ? before : undefined; // the ID of a dissolved corps is used again
       const tell = (kind: ArmyEventKind) =>
         out.push({ kind, army: a.id, name: a.name, field: a.field, more: a.queue.length > 0 });
       const failed = a.wait === Wait.FAILED;
@@ -292,7 +295,7 @@ export class ArmyWatch {
         stuck.push(hindrance);
         tell(hindrance);
       }
-      const now: ArmySeen = { failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
+      const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
       if (occupation) {
         const { key, targets } = occupation;

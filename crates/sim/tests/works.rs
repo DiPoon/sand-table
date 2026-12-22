@@ -628,7 +628,7 @@ fn a_division_is_raised_at_a_hub() {
     let d = g.d(3);
     assert_eq!((d.strength, d.org, d.location), (10_000, 0, p(0)));
     assert_eq!((d.faction, d.army), (side(0), Some(army)));
-    assert_eq!(d.name, "2nd Infantry");
+    assert_eq!(d.name, "제2Infantry사단");
     assert_eq!(g.stock(0), 15_000 - 13_000);
     run(&mut g, 3);
     assert_eq!(
@@ -677,7 +677,10 @@ fn several_are_raised_at_once_with_numbers_of_their_own() {
     };
     let alone = ids(0);
     let names: Vec<_> = alone.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(names, ["1st Infantry", "2nd Infantry", "3rd Infantry"]);
+    assert_eq!(
+        names,
+        ["제1Infantry사단", "제2Infantry사단", "제3Infantry사단"]
+    );
     assert_eq!(ids(2), alone);
 }
 
@@ -856,7 +859,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "b0a0b160", "1e49be5b", "9db4e9e1", "c930c5be", "996024cb", "2dd046b9",
+        "0df9577f", "98b22002", "3d5fb924", "f1689494", "410b5578", "03b9a6d9",
     ];
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
     assert_eq!(ends, expected);

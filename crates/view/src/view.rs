@@ -64,6 +64,10 @@ pub struct ArmyView {
     pub name: String,
     /// 군단장.
     pub commander: Option<CommanderId>,
+    /// 만든 틱. 해체한 군단의 번호를 새 군단이 다시 쓰므로, 같은 군단인지는 이것까지 보아야 안다.
+    pub founded: u64,
+    /// 진영 안에서 몇째 자리인가(1부터). 해체한 자리는 비고, 새 군단은 빈 첫 자리에 선다.
+    pub place: u8,
 }
 
 /// 프로빈스 하나에서 보이는 것.
@@ -231,7 +235,7 @@ impl View {
             .iter()
             // 아직 쓰지 않은 자리는 감춘다. 보이면 다른 진영이 군단을 만들었다는 것이 드러난다.
             .filter(|a| a.faction == faction && !a.vacant)
-            .map(ArmyView::of)
+            .map(|a| ArmyView::of(world, a))
             .collect();
         let sim::FactionState {
             potential,
@@ -319,18 +323,21 @@ impl DivisionView {
 }
 
 impl ArmyView {
-    fn of(army: &Army) -> ArmyView {
+    fn of(world: &World, army: &Army) -> ArmyView {
         let Army {
             id,
             faction: _, // 자기 진영의 군단만 실으므로 쓸 필요가 없다
             name,
             commander,
             vacant: _, // 빈 자리는 싣지 않는다
+            founded,
         } = army;
         ArmyView {
             id: *id,
             name: name.clone(),
             commander: *commander,
+            founded: *founded,
+            place: u8::try_from(sim::place(world, army)).expect("군단의 자리는 아홉이다"),
         }
     }
 }

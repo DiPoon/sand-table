@@ -122,7 +122,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(12);
+    expect(h.protocolVersion).toBe(13);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -206,10 +206,13 @@ describe("Session", () => {
   it("numbers commands", () => {
     const ws = FakeSocket.all[0];
     ws.open();
-    expect(session.command({ case: "haltDivision", value: { divisionId: 3 } })).toBe(1);
-    expect(session.command({ case: "haltDivision", value: { divisionId: 4 } })).toBe(2);
+    expect(session.command({ case: "haltDivision", value: { divisionId: 3 } }), "there is nothing to command yet").toBe(0);
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    expect(session.command({ case: "haltDivision", value: { divisionId: 3 } })).toBe(2);
+    expect(session.command({ case: "haltDivision", value: { divisionId: 4 } })).toBe(3);
     const cmds = ws.sent.slice(1).map((m) => (m.msg.case === "command" ? m.msg.value : null));
-    expect(cmds.map((c) => c?.clientSeq)).toEqual([1, 2]);
+    expect(cmds.map((c) => c?.clientSeq)).toEqual([2, 3]);
     expect(cmds[1]?.cmd).toEqual({ case: "haltDivision", value: expect.objectContaining({ divisionId: 4 }) });
   });
 
@@ -257,6 +260,7 @@ describe("Session with the staff", () => {
   const march = (divisionId: number) => ({ cmd: { case: "marchDivision" as const, value: { divisionId, path: [0] } } });
   const corps = (...divisionIds: number[]) => ({ divisionIds, newCorps: true });
   const assign = (...ids: number[]) => ({ cmd: { case: "assignDivisions" as const, value: corps(...ids) } });
+  const dissolve = (armyId: number) => ({ cmd: { case: "dissolveCorps" as const, value: { armyId } } });
   const start = { case: "startOperations", value: { armyId: 1 } } as const;
   let storage: MemoryStorage;
   let store: Store;
@@ -387,6 +391,95 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {}, commands: [send] });
     expect(sent(ws).map((c) => c.cmd.case)).toEqual(["send"]);
     expect(dropped()).toBe(1);
+  });
+
+  it("leaves to the player what the player built before it joined again, too, until a view has it", () => {
+    const ws = connect();
+    ws.open();
+    const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(3, 7)] } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
+    const sites = () => sent(ws).map(({ cmd }) => cmd.case === "build" && cmd.value.provinces[0]);
+    expect(sites()).toEqual([8]);
+    staff.answer({}); // it was told that the other does not come
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [build(4, 7)] });
+    expect(sites()).toEqual([8, 7]);
+  });
+
+  it("keeps to what the player built while the staff is behind: it is seen when the staff saw it, not when it came in", () => {
+    const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
+    const ws = connect();
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(2, 7)] } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    delta(ws, 6n); // the staff is still loading
+    staff.answer();
+    staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
+    const sites = () => sent(ws).map(({ cmd }) => cmd.case === "build" && cmd.value.provinces[0]);
+    expect(sites()).toEqual([8]);
+    staff.answer({ plan: {}, commands: [build(3, 7)] }); // the view that shows it
+    expect(sites()).toEqual([8, 7]);
+    // The same with what is built on this very page.
+    session.command(build(2, 9).cmd);
+    const { clientSeq } = sent(ws).at(-1)!;
+    delta(ws, 7n);
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 8n } } });
+    delta(ws, 8n);
+    staff.answer({}); // it was told that the first does not come
+    staff.answer({ plan: {}, commands: [build(1, 9)] });
+    expect(sites()).toEqual([8, 7, 9]); // the player's alone
+    staff.answer({ plan: {}, commands: [build(3, 9)] });
+    expect(sites()).toEqual([8, 7, 9, 9]);
+  });
+
+  it("knows the results of the staff's orders however far behind the staff is", () => {
+    const raise = { cmd: { case: "raise" as const, value: { province: 1, unitType: 1, armyId: 1, count: 1 } } };
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    delta(ws, 7n);
+    staff.answer({ plan: {}, commands: [raise, raise] });
+    const [taken, refused] = sent(ws).map((c) => c.clientSeq);
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: taken, status: CommandStatus.ACCEPTED, applyTick: 8n } } });
+    delta(ws, 8n);
+    staff.answer({ plan: {} }); // that of tick 7
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: refused, status: CommandStatus.REJECTED, reason: RejectReason.NO_HUB } } });
+    expect(results, "nothing the player asked for").toEqual([]);
+    const last = staff.asked.at(-1)!;
+    expect(fromBinary(StaffOrderSchema, last.order!).order.case).toBe("droppedCommand");
+  });
+
+  it("sends nothing into the next match that the staff gave for the last one", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    session.order(start);
+    session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m2" } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 1n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+    staff.answer({ plan: {}, commands: [march(1)], memory: new Uint8Array([1]) });
+    staff.answer({ refusal: 0, plan: {}, commands: [march(1)] });
+    staff.answer({ refusal: 0, plan: {}, commands: [march(1)] });
+    expect(sent(ws)).toEqual([]);
+    staff.answer();
+    staff.answer({ plan: {}, commands: [march(1)] });
+    expect(sent(ws)).toHaveLength(1);
+    expect(store.tick).toBe(1);
+  });
+
+  it("sends nothing with the next connection that the staff gave when it was told something on the last one", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    session.command({ case: "cancelWorks", value: { workIds: [4] } }); // the staff is told
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all.at(-1)!;
+    next.open();
+    staff.answer({ commands: [march(1)] });
+    expect(sent(next)).toEqual([]);
   });
 
   it("tells the staff what the player cancels, with the order and with its answer, before the view that shows it gone", () => {
@@ -534,19 +627,55 @@ describe("Session with the staff", () => {
     expect(results).toEqual([{ clientSeq: c, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_OVER }]);
   });
 
-  it("sends with the next connection a change of corps the staff gave while the last one went, and saves for the match it was asked in", () => {
+  it("does not send a change of corps the staff gave while the connection went, tells of it, and keeps what the staff saved", () => {
     const ws = connect();
     enter(ws, RUNNING);
-    session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    const seq = session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    const other = session.order({ case: "dissolveCorps", value: { armyId: 1 } });
     ws.drop();
-    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)], memory: new Uint8Array([4]) });
-    expect(sent(ws)).toEqual([]);
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)], memory: new Uint8Array([3]) });
+    staff.answer({ refusal: 0, plan: {}, commands: [dissolve(1)], memory: new Uint8Array([4]) });
+    expect(results).toEqual([seq, other].map((clientSeq) => ({ clientSeq, status: CommandStatus.REJECTED, reason: 0 })));
+    expect([seq, other].map((s) => session.unsent(s))).toEqual([true, true]);
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all.at(-1)!;
     enter(next, RUNNING);
-    expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    expect([sent(ws), sent(next)]).toEqual([[], []]);
     session.stop();
     expect(stored(storage, PlanMemory.key("m1", 1))).toEqual(new Uint8Array([4]));
+  });
+
+  it("takes nothing between a welcome and its snapshot, while the old view is still drawn", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const surrender = { case: "surrender", value: {} } as const;
+    const rejoined = () => ({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } }) as const;
+    for (const again of ["a new connection", "a new match"]) {
+      if (again === "a new connection") {
+        ws.drop();
+        vi.advanceTimersByTime(2000);
+        FakeSocket.all.at(-1)!.open();
+      }
+      const now = FakeSocket.all.at(-1)!;
+      now.deliver(rejoined());
+      staff.answer();
+      const before = sent(now).length;
+      expect(session.ready, again).toBe(false);
+      expect([session.order(start), session.order({ case: "dissolveCorps", value: { armyId: 1 } }), session.move(1, 0), session.command(surrender)], again).toEqual([0, 0, 0, 0]);
+      const raw = now.sent.length;
+      const controls = [{ case: "setPause", value: { paused: false } }, { case: "setSpeed", value: { speed: 3 } }, { case: "startMatch", value: {} }] as const;
+      expect(controls.map((msg) => session.send(msg)), again).toEqual([false, false, false]);
+      expect([staff.waits, sent(now).length, now.sent.length], again).toEqual([0, before, raw]);
+      now.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+      staff.answer();
+      expect(session.ready, again).toBe(true);
+      expect(session.command(surrender), again).toBeGreaterThan(0);
+      expect(session.order(start), again).toBeGreaterThan(0);
+      staff.answer({ refusal: 0, plan: {} });
+      expect(sent(now).length, again).toBe(before + 1);
+      expect(controls.map((msg) => session.send(msg)), again).toEqual([true, true, true]);
+      expect(now.sent.slice(-3).map((m) => m.msg.case), again).toEqual(["setPause", "setSpeed", "startMatch"]);
+    }
   });
 
   it("starts over from a snapshot when the staff missed a view, and goes on without it if that does not help", () => {
@@ -633,38 +762,52 @@ describe("the line, as the page is told of it late", () => {
   }
   const sent = (ws: FakeSocket) => ws.sent.flatMap((m) => (m.msg.case === "command" ? [m.msg.value] : []));
   const unsent = () => told.flatMap((t) => (t.kind === "unsent" ? [t.seq] : []));
+  const at = (generation: number) => ({ generation, match: "m1" });
+  const encodeCommand = (clientSeq: number) =>
+    toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg: { case: "command", value: { clientSeq, cmd: { case: "surrender", value: {} } } } }));
 
   it("takes no order, and sends no command, once its connection went, and says so", () => {
     const ws = FakeSocket.all[0];
     enter(ws);
     ws.drop(); // the page does not know yet
-    line.order(7, order, false);
+    line.order(7, order, false, at(1));
     expect(staff.waits, "the staff is not asked").toBe(0);
-    line.send(new Uint8Array([1]) as Uint8Array<ArrayBuffer>, 8);
-    line.send(new Uint8Array([2]) as Uint8Array<ArrayBuffer>); // not a command: nobody waits for it
+    line.send(new Uint8Array([1]) as Uint8Array<ArrayBuffer>, 8, at(1));
     expect(unsent()).toEqual([7, 8]);
     expect(told.some((t) => t.kind === "ordered")).toBe(false);
     // Joined again, but not yet in the match: still nothing is taken.
     vi.advanceTimersByTime(2000);
     FakeSocket.all[1].open();
-    line.order(9, order, false);
+    line.order(9, order, false, at(1));
     expect(unsent()).toEqual([7, 8, 9]);
   });
 
-  it("keeps a change of corps for the next connection when the socket closes before it can go", () => {
+  it("sends no change of corps with the next connection when the socket closes before it can go, and says so", () => {
     const ws = FakeSocket.all[0];
     enter(ws);
-    line.order(7, order, true);
+    line.order(7, order, true, at(1));
     ws.readyState = 2; // closing: the close is still to come
     staff.answer({ refusal: 0, plan: {}, commands: [assign(1), march(1)] });
     expect(sent(ws)).toEqual([]);
+    expect(unsent()).toEqual([7]);
+    expect(told.some((t) => t.kind === "ordered"), "it is not taken for done").toBe(false);
     ws.drop();
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all[1];
     enter(next);
-    expect(sent(next).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    expect(sent(next)).toEqual([]);
     const counted = told.flatMap((t) => (t.kind === "message" ? [t.marches] : []));
     expect(counted.at(-1), "the march that never went is not counted as sent").toBe(0);
+  });
+
+  it("does not ask the staff for a change of corps when the socket is closing already", () => {
+    const ws = FakeSocket.all[0];
+    enter(ws);
+    ws.readyState = 2;
+    line.order(7, order, true, at(1));
+    expect([staff.waits, unsent()]).toEqual([0, [7]]);
+    line.order(8, order, false, at(1)); // a change of the plan alone is the staff's, as ever
+    expect([staff.waits, unsent()]).toEqual([1, [7]]);
   });
 
   it("has one socket at a time when asked to join again while it waits to retry, and none for a connection gone", () => {
@@ -678,25 +821,37 @@ describe("the line, as the page is told of it late", () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
-  it("keeps a change of corps once more when the socket closes just as the next snapshot comes", () => {
+  it("tells of a change of corps answered for a connection gone, but not of one the staff refused, nor of a change of the plan", () => {
     enter(FakeSocket.all[0]);
-    line.order(7, order, true);
+    line.order(7, order, true, at(1));
+    line.order(8, order, true, at(1));
+    line.order(9, order, false, at(1));
     FakeSocket.all[0].drop();
-    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] }); // for a connection gone: held
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] });
+    staff.answer({ refusal: RejectReason.CORPS_FULL });
+    staff.answer({ refusal: 0, plan: {} }); // the plan stands, and what was saved
+    expect(unsent()).toEqual([7]);
+    vi.advanceTimersByTime(2000);
+    enter(FakeSocket.all[1]);
+    expect(sent(FakeSocket.all[1])).toEqual([]);
+  });
+
+  it("takes nothing that the player ordered on the view of a connection gone", () => {
+    enter(FakeSocket.all[0]);
+    FakeSocket.all[0].drop();
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all[1];
-    next.open();
-    next.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
-    next.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
-    staff.answer();
-    next.readyState = 2;
-    staff.answer();
-    expect(sent(next)).toEqual([]);
-    next.drop();
-    vi.advanceTimersByTime(2000);
-    const third = FakeSocket.all[2];
-    enter(third);
-    expect(sent(third).map((c) => c.cmd.case)).toEqual(["assignDivisions"]);
+    enter(next);
+    // The page got to these before it was told of anything since.
+    line.order(7, order, true, at(1));
+    line.order(8, order, false, at(1));
+    line.send(encodeCommand(9), 9, at(1));
+    const unpause = toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg: { case: "setPause", value: { paused: false } } }));
+    line.send(unpause, 12, at(1));
+    expect([staff.waits, next.sent.length, unsent()]).toEqual([0, 1, [7, 8, 9, 12]]); // the Hello alone
+    line.send(encodeCommand(10), 10, at(2));
+    line.order(11, order, true, at(2));
+    expect([staff.waits, sent(next).map((c) => c.clientSeq), unsent()]).toEqual([1, [10], [7, 8, 9, 12]]);
   });
 
   it("numbers the messages of each connection apart", () => {
@@ -809,6 +964,86 @@ describe("a page that falls behind the views", () => {
     expect([FakeSocket.all.length, told]).toEqual([2, 1]);
     slow(2 * BEHIND_MS + 1000);
     expect([FakeSocket.all.length, told]).toEqual([3, 2]);
+  });
+});
+
+describe("a page behind when the next match opens on the same connection", () => {
+  const RUNNING = { phase: MatchPhase.RUNNING, speed: 1 };
+  it("sends nothing of what it does to the last match, and all of it once it shows the next", () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    FakeSocket.all = [];
+    const staff = new FakeStaff();
+    const store = new Store();
+    const queue: Told[] = [];
+    let page: (t: Told) => void = () => {};
+    const deliver = (n = queue.length) => { for (const t of queue.splice(0, n)) page(t); };
+    const refused: number[] = [];
+    const session = new Session(store, join, {
+      url: "ws://x/ws", storage: new MemoryStorage(),
+      line: (tell) => {
+        page = tell;
+        return new Line(staff, (t) => queue.push(t), (u) => new FakeSocket(u) as unknown as WebSocket);
+      },
+    }, { commandResult: (r) => refused.push(r.clientSeq) });
+    session.start();
+    const ws = FakeSocket.all[0];
+    ws.open();
+    const open = (matchKey: string, tick: bigint) => {
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey } } });
+      ws.deliver({ msg: { case: "snapshot", value: { tick, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+      staff.answer();
+      staff.answer();
+    };
+    // Every way from the page to the line, but for the start and the stop.
+    const orders = [
+      { case: "assignDivisions", value: { divisionIds: [4], armyId: 2, newCorps: false } },
+      { case: "dissolveCorps", value: { armyId: 2 } },
+      { case: "receiveDivisions", value: { armyId: 2, on: true } },
+      { case: "setProduction", value: {} },
+      { case: "rallyStock", value: { province: 0, on: true } },
+      { case: "startOperations", value: { armyId: 1 } },
+      { case: "moveDivision", value: { divisionId: 1, destination: 0 } },
+    ] as const;
+    const commands = [
+      { case: "surrender", value: {} },
+      { case: "setCommander", value: { armyId: 1, commander: 1 } },
+      { case: "build", value: { facility: Facility.FACTORY, provinces: [0], level: 1 } },
+      { case: "raise", value: { province: 0, count: 1 } },
+      { case: "cancelWorks", value: { workIds: [1] } },
+    ] as const;
+    const controls = [
+      { case: "setPause", value: { paused: true } }, { case: "setSpeed", value: { speed: 2 } },
+      { case: "startMatch", value: {} }, { case: "rematch", value: {} },
+    ] as const;
+    const all = () => {
+      const seqs = [...orders.map((o) => session.order(o as ArmyOrder)), ...commands.map((c) => session.command(c as Parameters<Session["command"]>[0]))];
+      for (const msg of controls) session.send(msg);
+      return seqs;
+    };
+    open("m1", 5n);
+    deliver();
+    ws.deliver({ msg: { case: "delta", value: { tick: 6n } } });
+    staff.answer();
+    const late = queue.length;
+    open("m2", 1n);
+    deliver(late); // the page has only got to the last view of the first match
+    expect([store.matchKey, store.tick]).toEqual(["m1", 6]);
+    const before = ws.sent.length;
+    const seqs = all();
+    expect([ws.sent.length - before, staff.waits], "neither to the server nor to the staff").toEqual([0, 0]);
+    deliver();
+    expect(refused).toEqual(expect.arrayContaining(seqs));
+    expect(refused).toHaveLength(seqs.length + controls.length);
+
+    expect([store.matchKey, store.tick]).toEqual(["m2", 1]);
+    all();
+    expect(staff.waits).toBe(orders.length + 1); // and that of the cancel
+    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual([...commands.map(() => "command"), ...controls.map((c) => c.case)]);
+    deliver();
+    expect(refused).toHaveLength(seqs.length + controls.length);
+    void session.stop();
+    vi.useRealTimers();
   });
 });
 

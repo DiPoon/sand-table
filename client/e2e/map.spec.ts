@@ -138,7 +138,7 @@ test("an unnamed sea cell is called by its terrain, not an internal key", async 
   });
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
-  await expect(page.locator(".panel h2")).toHaveText("Sea");
+  await expect(page.locator(".panel h2")).toHaveText("바다");
   // Water is never in sight on a generated map, and has nothing to hide.
   await expect(page.locator(".panel")).not.toContainText("시야 밖");
 });

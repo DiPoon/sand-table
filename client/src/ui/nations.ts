@@ -10,6 +10,9 @@ import { el, swatch } from "./dom";
 /** The share in permille as the screen shows it: never at the line while it is still above it. */
 export const percent = (share: number) => `${Math.floor(share / 10)}%`;
 
+/** What a nation has of what it started with. How much more says nothing about how near it is to surrendering. */
+export const kept = (share: number) => (share > 1000 ? S.nations.more : percent(share));
+
 export class Nations {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
@@ -56,7 +59,7 @@ export class Nations {
     const track = el("span", "nation-track", li);
     const fill = el("span", "nation-fill", track);
     fill.style.width = `${Math.min(100, s.share / 10)}%`;
-    el("span", "share", li, s.fallen ? "—" : percent(s.share));
+    el("span", "share", li, s.fallen ? "—" : kept(s.share));
     el("span", "left", li, s.fallen ? S.nations.fallen : S.nations.left(s.left));
     li.classList.toggle("fallen", s.fallen);
     li.classList.toggle("near", s.near);

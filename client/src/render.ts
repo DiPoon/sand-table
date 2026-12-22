@@ -36,6 +36,7 @@ import { doing } from "./roster";
 import { type Box, freePlace, Places, separate, type Stack, stacks, stackSize } from "./stacks";
 import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
+import { S } from "./strings";
 import { whole } from "./ui/dom";
 
 export { factionColor, type MapMode } from "./palette";
@@ -64,13 +65,13 @@ const AMOUNT_CELL = 64;
 const LEAST_PILE = 1;
 const WORK_COLORS: Record<number, string> = { [WorkKind.FACTORY]: "#3d3a52", [WorkKind.HUB]: "#2f6f4f", [WorkKind.RAISE]: "#2c5fae", [WorkKind.DEMOLISH_FACTORY]: "#3d3a52", [WorkKind.DEMOLISH_HUB]: "#2f6f4f" };
 
-// Corps colours by the number of the corps. They stand out on any faction's fill and differ from the red of attacks.
+// Corps colours by the place of the corps, which stays when another one is dissolved. They stand out on any faction's fill and differ from the red of attacks.
 const ARMY_COLORS = ["#ffd23f", "#3ee6e0", "#ff7ad9", "#9cff57", "#ffa24c", "#b39dff", "#ffffff", "#4cc9ff", "#e0b07a"];
 const FIELD_COLOR = "#cdd7e2";
 
-/** The colour of a corps, by its number. Field armies share one: their corps show in their own. */
+/** The colour of a corps, by its place. Field armies share one: their corps show in their own. */
 export function armyColor(store: Store, id: number): string {
-  return ARMY_COLORS[store.corpsNumber(id) - 1] ?? FIELD_COLOR;
+  return ARMY_COLORS[(store.army(id)?.place ?? 0) - 1] ?? FIELD_COLOR;
 }
 
 // ---- Renderer ----
@@ -98,6 +99,8 @@ export interface Highlight {
   site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
   /** The hubs to choose from for a new division. */
   offered: readonly number[];
+  /** The divisions in no corps are listed: the map marks the hubs they stand at. */
+  loose: boolean;
 }
 
 /**
@@ -211,6 +214,8 @@ export class Renderer {
   private boxes: HitBox[] = [];
   /** Names drawn in the last frame, for tests. */
   names: PlacedName[] = [];
+  /** Marks of divisions in no corps drawn in the last frame, for tests. */
+  loose: (Box & { province: number })[] = [];
 
   /** `again` asks for a frame: the pictures are back after the graphics were lost. */
   constructor(readonly canvas: HTMLCanvasElement, again: () => void = () => {}) {
@@ -373,6 +378,8 @@ export class Renderer {
       this.drawWorks(store, cam);
       this.drawRallies(store, cam);
     }
+    this.loose = [];
+    if (hl.loose) this.drawLoose(store, cam, hl.mode);
     if (far) last(); // the bars of small cells would bury the names of the cities
     if (hl.offered.length) this.markCells(cam, [...hl.offered], OFFERED, 0.42, 2.5);
     if (hl.site) this.drawSite(cam, hl.site);
@@ -1177,6 +1184,62 @@ export class Renderer {
     }
   }
 
+  /**
+   * How many of the player's divisions stand at a hub in no corps: what is raised for none stays
+   * there, with no orders, until the player takes it up.
+   */
+  private drawLoose(store: Store, cam: Camera, mode: MapMode) {
+    const geo = this.geo!;
+    const count = new Map<number, number>();
+    for (const d of store.divisions) {
+      if (d.own && !store.plans.corpsOf(d) && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+    }
+    if (!count.size) return;
+    const taken: Box[] = [
+      ...this.boxes.map(({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2, w, h })),
+      ...this.names.filter((n) => n.text),
+      ...this.facilityBoxes(store, cam, mode),
+    ];
+    for (const [province, n] of count) {
+      const s = cam.toScreen(geo.sites[province]);
+      const text = S.looseAt(n);
+      const [w, h] = [Math.ceil(this.widthOf(text, LOOSE_FONT)) + 10, 18];
+      if (this.offScreen(s, w)) continue;
+      // Below the site if there is room, or else close around it. Where there is none the card of those in no corps has to do.
+      const [down, aside] = [Math.max(20, geo.spacing[province] * cam.scale * 0.3), w / 2 + 14];
+      const places = [[0, down], [0, -down], [aside, 0], [-aside, 0], [aside, down], [-aside, down], [aside, -down], [-aside, -down], [0, down + h], [0, -down - h]]
+        .map(([x, y]) => ({ x: s.x + x, y: s.y + y, w, h }));
+      const at = freePlace(places, taken);
+      if (taken.some((b) => overlap(at, b))) continue;
+      taken.push(at);
+      this.loose.push({ ...at, province });
+      this.stamps.put(`loose ${text}`, at.x, at.y, w + 4, 20, (to) => paintLoose(to, text, w));
+    }
+  }
+
+  /** Where the marks of hubs and factories are, as drawMarkers and drawFacilities draw them. */
+  private facilityBoxes(store: Store, cam: Camera, mode: MapMode): Box[] {
+    const geo = this.geo!;
+    const out: Box[] = [];
+    store.provinces.forEach((p, i) => {
+      if (p.hub <= 0 && p.factory <= 0) return;
+      const cell = geo.spacing[i] * cam.scale;
+      const s = cam.toScreen(geo.sites[i]);
+      if (this.offScreen(s, cell + 32)) return;
+      if (p.hub > 0 && !(mode === "economy" && p.own) && (cell >= 24 || mode === "economy")) {
+        const r = Math.max(3, Math.min(6, cell * 0.05));
+        const at = hubMarker(cell, p.factory, p.inBattle, r);
+        out.push({ x: s.x + at.x, y: s.y + at.y, w: 2 * r + 2, h: 2 * r + 2 });
+      }
+      if (mode !== "economy") return;
+      const { bar, factory } = facilityLayout(cell, p.hub > 0 && !!p.own, p.factory);
+      const { h, middle } = facilityRow(cell, p.inBattle);
+      if (bar) out.push({ x: s.x + (bar.left + bar.right) / 2, y: s.y + middle, w: bar.right - bar.left + 2 * BAR_FRAME, h: h + 2 * BAR_FRAME });
+      if (factory) out.push({ x: s.x + factory.x, y: s.y + middle, w: 2 * factory.r, h: 2 * factory.r });
+    });
+    return out;
+  }
+
   // ---- The state of a division ----
 
   /** What a division is doing, as far as the player can see. Of another faction's only a battle shows. */
@@ -1361,7 +1424,7 @@ export class Renderer {
       to.font = `700 ${Math.round(textH * 0.9)}px system-ui, "Malgun Gothic", sans-serif`;
       to.textAlign = "center";
       to.textBaseline = "middle";
-      to.fillText((type?.name || type?.key || "?").charAt(0).toUpperCase(), 0, -h / 2 + pad + textH / 2 + 1);
+      to.fillText((type?.key || "?").charAt(0).toUpperCase(), 0, -h / 2 + pad + textH / 2 + 1);
     });
     // Strength and organization bars.
     const bw = w - 2 * pad;
@@ -1762,6 +1825,22 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, sele
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillStyle = "#ffffff";
+  c.fillText(text, 0, 1);
+}
+
+const LOOSE_FONT = `700 11px ${FONT}`;
+
+function paintLoose(c: CanvasRenderingContext2D, text: string, w: number) {
+  c.fillStyle = "rgba(24, 33, 43, 0.9)";
+  roundRect(c, -w / 2, -8, w, 16, 8);
+  c.fill();
+  c.lineWidth = 1.25;
+  c.strokeStyle = "#f0c64a";
+  c.stroke();
+  c.font = LOOSE_FONT;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillStyle = "#fff6c8";
   c.fillText(text, 0, 1);
 }
 

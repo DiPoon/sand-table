@@ -3,6 +3,7 @@
 //! 서버는 일을 누가 시켰는지 모른다. 그래서 시킨 것과 새로 생긴 일의 내용을 견줘 목록의 일을 알아본다.
 //! 플레이어가 멈추거나, 목표를 올리거나, 멈춰 둔 것을 다시 하게 한 일은 그때부터 플레이어의 것이다.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
@@ -47,6 +48,7 @@ impl Production {
                 return false;
             };
             own.progress = progress(&work.job);
+            own.task = left_by_its_corps(own.task, &work.job);
             // 보지 못한 동안은 세지 않는다.
             own.fed = own.fed.saturating_add(elapsed.saturating_sub(1));
             // 위의 줄을 기다리느라 멈춘 동안은 받지 못한 것으로 센다: 하루가 지나면 자리를 비켜 준다.
@@ -146,8 +148,27 @@ impl Production {
 
     /// 새로 생긴 일에서 시킨 것을 찾는다.
     fn meet(&mut self, view: &View) {
+        // 시킨 뒤에 해체된 군단: 그 군단에 넣으라고 시킨 창설은 군단 없이 접수된다. 같은 번호로 새로 생긴 군단은 시킨 틱보다 뒤에
+        // 생겼다.
+        let gone = |asked: &super::Asked| match asked.task {
+            Task::Raise {
+                corps: Some(army), ..
+            } => !view
+                .armies
+                .iter()
+                .any(|a| a.id == army && a.founded <= asked.tick),
+            _ => false,
+        };
+        // 기한이 지난 것은 거부됐다. 그 뒤에 보이는 똑같은 일은 플레이어의 것이다.
+        self.asked
+            .retain(|a| view.tick < a.tick.saturating_add(LATE));
         for work in view.faction.works.iter().filter(|w| w.id > self.last_work) {
-            let asked = self.asked.iter().position(|a| a.task.is(&work.job));
+            // 해체된 군단의 것은 군단 없이 남은 일하고만 잇는다. 같은 번호의 군단에 넣는 일은 새 군단의 것이다.
+            let fits = |a: &super::Asked| {
+                let left = left_by_its_corps(a.task, &work.job);
+                left.is(&work.job) && (left != a.task) == gone(a)
+            };
+            let asked = self.asked.iter().position(fits);
             if let Some(index) = asked {
                 let asked = self.asked.remove(index);
                 self.own.push(AutoWork {
@@ -163,8 +184,6 @@ impl Production {
         }
         let newest = view.faction.works.last().map(|w| w.id);
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
-        self.asked
-            .retain(|a| view.tick < a.tick.saturating_add(LATE));
     }
 
     /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.
@@ -253,47 +272,84 @@ impl Production {
         }
     }
 
+    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 똑같은 명령이 있는 것만 남긴다. 나머지는 접수됐다는
+    /// 근거가 없다. 남겨 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
+    ///
+    /// 명령은 통째로 견준다. 목록은 명령 하나에 일을 하나만 적으므로([`super::choose`]), 여럿을 한꺼번에 시킨 명령은 다른 브라우저의
+    /// 것이다.
+    ///
+    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다.
+    ///
+    /// 이 뷰로 따지면 안 되는가를 돌려준다. 잊은 보내기가 있거나, 접수된 일의 명령이 있으면 그렇다: 다른 브라우저가 시킨
+    /// 창설과 짓기, 멈춤과 취소까지 모두 다음 뷰에 적용되어 보인다. 이 뷰로 따지면 그것이 없는 줄 알고 군단마다의 수를 넘겨
+    /// 만들거나, 같은 자리에 낮은 레벨을 또 시킨다.
+    pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) -> bool {
+        let single = |order: &Order| <[Task; 1]>::try_from(tasks(order)).ok();
+        let mut alike: Vec<[Task; 1]> = accepted.iter().filter_map(single).collect();
+        let mut lost = Vec::new();
+        self.asked.retain(|a| {
+            let at = alike.iter().position(|task| *task == [a.task]);
+            if at.map(|at| alike.swap_remove(at)).is_none() {
+                lost.push(a.task);
+            }
+            at.is_some()
+        });
+        // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
+        let lost = |edge| {
+            let same = |task: &Task| matches!(*task, Task::Rail { a, b, .. } if (a, b) == edge);
+            lost.iter().any(same)
+        };
+        self.joining.retain(|&(edge, _)| !lost(edge));
+        self.relieving.retain(|&(edge, _)| !lost(edge));
+        let sends = self.supply.asked.len();
+        self.supply.asked.retain(|a| {
+            let same = |o: &Order| matches!(o, Order::Send { path, amount } if (path, *amount) == (&a.path, a.amount));
+            accepted.iter().any(same)
+        });
+        // 접수된 것까지 적용하면 멈춰 있을 일인가.
+        let will_pause = |id: WorkId| {
+            let last = accepted.iter().rev().find_map(|o| match o {
+                Order::PauseWorks { works, paused } if works.contains(&id) => Some(*paused),
+                _ => None,
+            });
+            last.or(find_work(view, id).map(|w| w.paused))
+        };
+        self.held.retain_mut(|held| match held.stage {
+            Stage::Pausing(_) => will_pause(held.id) == Some(true),
+            Stage::Resuming(_) if will_pause(held.id) == Some(true) => {
+                held.stage = Stage::Paused;
+                true
+            }
+            _ => true,
+        });
+        let cancels = |id: WorkId| {
+            let of = |o: &Order| matches!(o, Order::CancelWorks { works } if works.contains(&id));
+            accepted.iter().any(of)
+        };
+        for own in &mut self.own {
+            if let Some(tick) = own.withdrawn.filter(|_| !cancels(own.id)) {
+                own.withdrawn = None;
+                // 거두면서 그 허브를 피하기로 한 것도 없던 일이다.
+                if let Task::Raise { at, .. } = own.task {
+                    self.avoided
+                        .retain(|a| (a.line, a.hub, a.since) != (own.line, at, tick));
+                }
+            }
+        }
+        self.supply.asked.len() < sends || accepted.iter().any(Order::plans_works)
+    }
+
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
     /// 것으로 알아본다.
     pub(crate) fn forget(&mut self, dropped: &Order) {
-        let jobs: Vec<Task> = match dropped {
-            &Order::Raise {
-                at,
-                unit_type,
-                army: Some(corps),
-                ..
-            } => Vec::from([Task::Raise {
-                at,
-                unit_type,
-                corps,
-            }]),
-            Order::Build {
-                facility: Build::Factory,
-                provinces,
-                level,
-            } => {
-                let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
-                provinces.iter().map(task).collect()
+        if let Order::Send { path, amount } = dropped {
+            let asked = &mut self.supply.asked;
+            let same = |a: &super::AskedSend| (&a.path, a.amount) == (path, *amount);
+            if let Some(at) = asked.iter().position(same) {
+                asked.remove(at);
             }
-            Order::BuildRail { route, level } => {
-                let task = |pair: &[ProvinceId]| Task::Rail {
-                    a: pair[0].min(pair[1]),
-                    b: pair[0].max(pair[1]),
-                    level: *level,
-                };
-                route.windows(2).map(task).collect()
-            }
-            Order::Send { path, amount } => {
-                let asked = &mut self.supply.asked;
-                let same = |a: &super::AskedSend| (&a.path, a.amount) == (path, *amount);
-                if let Some(at) = asked.iter().position(same) {
-                    asked.remove(at);
-                }
-                return;
-            }
-            _ => return,
-        };
-        for job in jobs {
+        }
+        for job in tasks(dropped) {
             if let Some(index) = self.asked.iter().position(|a| a.task == job) {
                 self.asked.remove(index);
             }
@@ -303,6 +359,54 @@ impl Production {
     /// 목록이 멈춰 둔 일.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Held> {
         self.held.iter().filter(|h| h.stage != Stage::Freed)
+    }
+}
+
+/// 이 명령으로 서버에 생기는 일. 목록이 시키지 않는 것은 뺀다.
+fn tasks(order: &Order) -> Vec<Task> {
+    match order {
+        &Order::Raise {
+            at,
+            unit_type,
+            army,
+            count,
+        } => {
+            let task = Task::Raise {
+                at,
+                unit_type,
+                corps: army,
+            };
+            vec![task; usize::from(count)]
+        }
+        Order::Build {
+            facility: Build::Factory,
+            provinces,
+            level,
+        } => {
+            let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
+            provinces.iter().map(task).collect()
+        }
+        Order::BuildRail { route, level } => {
+            let task = |pair: &[ProvinceId]| Task::Rail {
+                a: pair[0].min(pair[1]),
+                b: pair[0].max(pair[1]),
+                level: *level,
+            };
+            route.windows(2).map(task).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 넣을 군단이 해체되면 만들던 사단은 군단 없이 남는다. 같은 일이므로 시킨 것도 그렇게 고쳐 적는다.
+fn left_by_its_corps(task: Task, job: &Job) -> Task {
+    match (task, job) {
+        (Task::Raise { at, unit_type, .. }, Job::Raise { army: None, .. }) => Task::Raise {
+            at,
+            unit_type,
+            corps: None,
+        },
+        _ => task,
     }
 }
 

@@ -1,10 +1,9 @@
 //! 접속 하나: 바이트를 받아 참모에게 보이고, 참모가 낸 것을 바이트로 돌려준다.
 
 use prost::Message;
-use proto::convert::{WireError, delta_from_message, view_from_message};
-use proto::pb::command::Cmd;
+use proto::convert::{WireError, delta_from_message, order_from_message, view_from_message};
 use proto::{pb, staff as wire};
-use sim::{FactionId, WorkId};
+use sim::FactionId;
 use staff::{Map, Refusal, Staff};
 use view::View;
 
@@ -42,9 +41,9 @@ struct Game {
     map: Map,
     staff: Staff,
     view: Option<View>,
-    /// 방금 다시 접속했으면, 플레이어의 취소 가운데 서버가 접수했고 아직 적용하지 않은 것. `Welcome`에 와서, 스냅샷 다음에
-    /// 참모에게 알린다.
-    pending: Option<Vec<WorkId>>,
+    /// 방금 접속했으면, 우리 진영의 명령 가운데 서버가 접수했고 아직 적용하지 않은 것. `Welcome`에 와서, 스냅샷과 함께
+    /// 참모에게 보인다.
+    pending: Option<Vec<sim::Order>>,
 }
 
 impl Session {
@@ -97,15 +96,11 @@ impl Session {
             .ok_or(Error::Order("unknown faction"))?;
         let key = (welcome.match_key.clone(), faction);
         let pending = welcome.pending_army_commands.iter();
-        let pending = pending.filter_map(|c| match c.cmd.as_ref()? {
-            Cmd::CancelWorks(pb::CancelWorks { work_ids }) => Some(work_ids),
-            _ => None,
-        });
-        let cancelled: Vec<_> = pending.flatten().copied().map(WorkId).collect();
+        let pending = Some(pending.filter_map(order_from_message).collect());
         match &mut self.game {
             Some(game) if game.key == key && game.map == map => {
                 game.view = None;
-                game.pending = Some(cancelled);
+                game.pending = pending;
             }
             game => {
                 *game = Some(Game {
@@ -113,7 +108,7 @@ impl Session {
                     staff: Staff::new(map.clone(), faction),
                     map,
                     view: None,
-                    pending: Some(cancelled),
+                    pending,
                 });
             }
         }
@@ -171,11 +166,11 @@ impl Game {
         if !wire::fits(&self.map, &view) {
             return Err(Error::Order("the view is of another map"));
         }
-        self.staff.observe(&view);
-        self.view = Some(view);
-        if let Some(works) = self.pending.take() {
-            self.staff.pending_cancels(&works);
+        match self.pending.take() {
+            Some(pending) => self.staff.rejoin(&view, &pending),
+            None => self.staff.observe(&view),
         }
+        self.view = Some(view);
         Ok(())
     }
 }

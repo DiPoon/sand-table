@@ -150,7 +150,15 @@ test("Italy lives off the production list", async ({ page }) => {
     await expect(status(page, "factories")).toHaveText("차례가 오지 않습니다");
     await expect(line(page, "factories")).toHaveClass(/unreached/);
     await shot(page, "7-without-end");
-    // A number for each corps gives it an end.
+    // A number for each corps gives it an end, once there are corps that receive divisions.
+    await expect(status(page, "raise")).toContainText("군단에 넣지 않고 허브에 둡니다");
+    const corps = page.locator(".army[data-army]:not(.loose)");
+    for (let i = 0; i < await corps.count(); i++) {
+      await corps.nth(i).click();
+      await page.locator(".corps-tools .receive").click();
+      await expect(corps.nth(i).locator(".army-receives")).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
     await line(page, "raise").getByLabel("군단마다").selectOption("5개까지");
     await expect(line(page, "factories")).not.toHaveClass(/unreached/);
     await expect(status(page, "factories")).not.toHaveText("차례가 오지 않습니다");

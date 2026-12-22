@@ -205,8 +205,12 @@ pub fn army_view_message(army: &ArmyView) -> pb::ArmyView {
         id,
         name,
         commander,
+        founded,
+        place,
     } = army;
     pb::ArmyView {
+        founded: *founded,
+        place: u32::from(*place),
         id: id.0,
         name: name.clone(),
         commander: commander.map_or(0, |c| u32::from(c.get())),
@@ -624,12 +628,14 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
         divisions,
         removed,
         armies,
+        dissolved,
         faction,
         sends,
         finished_sends,
         scores,
     } = delta;
     pb::Delta {
+        dissolved_armies: dissolved.iter().map(|a| a.0).collect(),
         sends: sends.iter().map(send_update_message).collect(),
         finished_sends: finished_sends.iter().map(|s| s.0).collect(),
         scores: scores.clone().unwrap_or_default(),
@@ -737,6 +743,9 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::HaltDivision(pb::HaltDivision { division_id }) => Order::Halt {
             division: DivisionId(*division_id),
         },
+        Cmd::DissolveCorps(pb::DissolveCorps { army_id }) => Order::DissolveCorps {
+            army: ArmyId(*army_id),
+        },
         Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
             army: ArmyId(*army_id),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
@@ -831,6 +840,7 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::Halt { division } => Cmd::HaltDivision(pb::HaltDivision {
             division_id: division.0,
         }),
+        Order::DissolveCorps { army } => Cmd::DissolveCorps(pb::DissolveCorps { army_id: army.0 }),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
             army_id: army.0,
             commander: commander.map_or(0, |c| u32::from(c.get())),
@@ -954,12 +964,16 @@ fn army_view_from_message(message: &pb::ArmyView) -> Result<ArmyView, WireError>
         id,
         name,
         commander,
+        founded,
+        place,
     } = message;
     let commander = u16::try_from(*commander).map_err(|_| WireError("commander number"))?;
     Ok(ArmyView {
         id: ArmyId(*id),
         name: name.clone(),
         commander: CommanderId::new(commander),
+        founded: *founded,
+        place: u8::try_from(*place).map_err(|_| WireError("place of a corps"))?,
     })
 }
 
@@ -1076,8 +1090,10 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         scores,
         sends,
         finished_sends,
+        dissolved_armies,
     } = message;
     Ok(Delta {
+        dissolved: dissolved_armies.iter().copied().map(ArmyId).collect(),
         sends: sends.iter().map(send_update_from_message).collect(),
         finished_sends: finished_sends.iter().copied().map(SendId).collect(),
         // 판 도중에 비는 일은 없으므로, 비어 있으면 "그대로"다.

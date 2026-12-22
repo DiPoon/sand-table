@@ -74,8 +74,12 @@ pub struct Army {
     pub name: String,
     /// 야전군인가.
     pub field: bool,
-    /// 해체된 야전군. 다음에 만드는 야전군이 이 자리를 쓴다.
+    /// 해체됐다. 야전군이면 다음에 만드는 야전군이 이 자리를 쓴다. 군단이면 서버가 해체하기를 기다리는 것이고, 뷰에서 없어지면
+    /// 목록에서 뺀다.
     pub dissolved: bool,
+    /// 군단을 만든 틱. 서버는 해체한 군단의 번호를 다시 쓰므로, 같은 군단인지는 이것으로 안다. 야전군이거나 아직 뷰에서 보지
+    /// 못했으면 없다.
+    pub(crate) founded: Option<u64>,
     /// 군단의 상위 야전군.
     pub parent: Option<ArmyId>,
     /// 군단의 성향. 야전군은 쓰지 않는다.
@@ -140,6 +144,7 @@ impl Army {
             name,
             field,
             dissolved: false,
+            founded: None,
             parent: None,
             stance: Stance::default(),
             redeploy: false,

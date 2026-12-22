@@ -3,11 +3,12 @@
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
 import { fullText, lackText, shortIn, urgent } from "../lack";
-import { MAX_CORPS, stopsOf } from "../ops";
+import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
+import { drag } from "./drag";
 import { Roster, type RosterActions } from "./roster";
 import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
@@ -15,6 +16,8 @@ import { jobName, jobStatus } from "./works";
 export interface PanelActions extends RosterActions, SiteActions {
   /** Select only this division. With `add` (Ctrl or Shift) add it to the others, or take it out. */
   selectDivision(id: number, add: boolean): void;
+  /** Select all own divisions in a province. With `add` (Ctrl or Shift) together with the others. */
+  selectHere(province: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
@@ -34,7 +37,7 @@ export class InfoPanel {
   readonly box: HTMLElement;
   /** What a province is called and what stands there. It has as many rows from one view to the next. */
   private readonly head: HTMLElement;
-  /** The divisions in a province. They come and go seldom, and are what it is mostly opened for. */
+  /** The divisions in a province. Below what can be done there: they come and go, and would move it. */
   private readonly here: HTMLElement;
   /** What is written anew with every view, with rows that come and go: below all that can be pressed. */
   private readonly root: HTMLElement;
@@ -50,8 +53,8 @@ export class InfoPanel {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
     this.head = el("div", "panel-head", this.box);
-    this.here = el("div", "panel-here", this.box);
     this.site = new SiteControls(this.box, actions);
+    this.here = el("div", "panel-here", this.box);
     this.root = el("div", "panel-body", this.box);
     // While a button is down nothing in the whole panel is drawn, so that it stays under the pointer.
     this.press = new Press(this.box);
@@ -95,12 +98,10 @@ export class InfoPanel {
 
   private assignment(store: Store, divs: Division[]) {
     const { plans } = store;
-    const corps = store.corps();
-    const founding = corps.length + plans.founding();
     const items: [string, string][] = [["0", S.independentDivision]];
-    corps.forEach((a, i) => items.push([String(a.id), S.corpsOption(i + 1, a.name)]));
-    for (let n = corps.length + 1; n <= founding; n++) items.push([String(-n), S.corpsOption(n, S.foundingCorps)]);
-    if (founding < MAX_CORPS) items.push(["new", S.newCorps(founding + 1)]);
+    plans.lineup().forEach(({ id, place }) => items.push([String(id), S.corpsOption(place, store.army(id)?.name ?? S.foundingCorps)]));
+    const next = plans.next();
+    if (next) items.push(["new", S.newCorps(next)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
     if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
     const key = JSON.stringify(items);
@@ -220,6 +221,39 @@ export class InfoPanel {
     for (const d of divs) this.divisionItem(store, ul, d);
   }
 
+  /** One press for all of the player's divisions in a province, to put them in a corps together. */
+  private pickAll(store: Store, province: number, ids: number[]) {
+    if (ids.length < 2) return;
+    const b = el("button", "pick-here", this.here, S.pickHere(ids.length));
+    b.type = "button";
+    b.title = S.pickHereHint;
+    b.setAttribute("aria-pressed", String(ids.every((id) => this.selected.has(id))));
+    b.addEventListener("click", (e) => this.actions.selectHere(province, e.shiftKey || e.ctrlKey || e.metaKey));
+    this.draggable(store, b, ids);
+  }
+
+  /** A press on this that moves on drags these divisions to the card of a corps, or all that are selected if they are among them. */
+  private draggable(store: Store, e: HTMLElement, ids: number[]) {
+    e.addEventListener("pointerdown", (press) => {
+      if (press.button !== 0 || press.ctrlKey || press.metaKey || press.shiftKey) return;
+      drag(press, {
+        begin: () => {
+          if (!ids.every((id) => this.selected.has(id))) this.actions.pick(ids);
+          // Let go on the row it came from, it is no click.
+          window.addEventListener("pointerup", () => {
+            const over = new AbortController();
+            window.addEventListener("click", (click) => click.stopPropagation(), { capture: true, signal: over.signal });
+            setTimeout(() => over.abort());
+          }, { once: true });
+          const all = [...this.selected];
+          return all.length > 1 ? S.armyDivisions(all.length) : store.division(ids[0])?.name ?? "";
+        },
+        accepts: (corps) => [...this.selected].some((id) => store.plans.corpsOf(store.division(id)!) !== corps),
+        drop: (corps) => this.actions.assign(corps),
+      });
+    });
+  }
+
   private divisionItem(store: Store, ul: HTMLElement, d: Division) {
     const li = el("li", d.own ? "own" : "", ul);
     swatch(factionColor(d.faction), li);
@@ -239,6 +273,7 @@ export class InfoPanel {
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter") this.actions.selectDivision(d.id, false);
       });
+      this.draggable(store, li, [d.id]);
     }
   }
 
@@ -263,6 +298,7 @@ export class InfoPanel {
     }
     if (view?.inBattle) el("p", "status-line battle", this.root, S.inBattle);
     const here = store.divisionsIn(id);
+    this.pickAll(store, id, here.filter((d) => d.own).map((d) => d.id));
     const attackers = here.filter((d) => store.attacks(d));
     const list = (title: string, divs: Division[]) => {
       if (divs.length === 0) return;

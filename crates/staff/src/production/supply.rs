@@ -27,8 +27,12 @@ const BRIM: i64 = 900;
 const ROOMY: i64 = 750;
 /// 공장의 칸은 저장량의 이만큼(‰)이 모이면 거둔다.
 const PILE: i64 = 500;
-/// 공장의 칸에서 거두는 것이 쥐는 보내기는 서버가 받는 수의 이만큼(몇 분의 1)까지다.
+/// 공장의 칸에서 거두는 것은 서버가 받는 보내기의 수의 이만큼(몇 분의 1)까지는 늘 쥔다.
 const GATHERS: usize = 4;
+/// 그 위로는 남는 자리만 쓴다: 급한 것의 자리([`URGENT_ONLY`])에 더해 이만큼(몇 분의 1)을 일과 허브에 보낼 자리로
+/// 남긴다. [`LEFT_FOR_FACTORIES`]보다 많아야 한다. 아니면 거두는 것이 자리를 다 쥔 동안 [`Shipping::may_send`]가 일에
+/// 새로 보내지 못하게 한다.
+const LEFT_FOR_WORKS: usize = 10;
 /// 공장의 칸에서 가까운 허브로 거둘 때 구간마다 남겨 둘 자리(틱). 다른 덜 급한 것보다 적다: 공장이 서지 않는 것이
 /// 먼저다.
 const HOME_LEAVES: i64 = DAY / 4;
@@ -207,8 +211,6 @@ impl Supply {
             .retain(|a| view.tick < a.tick.saturating_add(LATE));
         self.rally
             .retain(|p| view.provinces[p.index()].own.is_some());
-        let known = |army: &ArmyId| view.armies.iter().any(|a| a.id == *army);
-        self.favored.retain(known);
         let ours = |id: DivisionId| view.division(id).is_some_and(|d| d.own.is_some());
         self.divisions.retain(|&(id, _)| ours(id));
         let works = &view.faction.works;
@@ -953,7 +955,8 @@ impl Shipping<'_, '_> {
     /// **공장의 칸이 보내기를 늘 쥐고 있지 않게 한다.** 공장마다 하나를 걸어 두면 걸 수 있는 수를 공장이 다 차지하고,
     /// 그러면 일에 보낼 것을 걸지 못해 허브도 비지 않는다. 그래서 칸이 반쯤 찼을 때 쌓인 것을 한 번에 보내고 놓는다.
     /// 길에 [`least`]만큼의 자리가 없으면 걸지 않고, 그 칸은 이번에 건너뛴다: 막힌 칸은 비지 않아 늘 가장 차 있으므로,
-    /// 그것이 차례를 쥐면 뒤의 것이 나가지 못한다. 그래도 한꺼번에 쥐는 것은 [`GATHERS`]까지다.
+    /// 그것이 차례를 쥐면 뒤의 것이 나가지 못한다. 그래도 한꺼번에 쥐는 것은 [`GATHERS`]까지이고, 그 위로는 아무도 쓰지
+    /// 않는 자리만 쓴다([`LEFT_FOR_WORKS`]).
     ///
     /// 그 칸에 쓸 곳이 있거나(`used`) 공장이 없으면 남는 것을 모이는 대로 거둔다.
     fn gather(&mut self, going: &BTreeSet<ProvinceId>, used: &BTreeSet<ProvinceId>) {
@@ -962,7 +965,8 @@ impl Shipping<'_, '_> {
         let cells = cells.map(|(index, p)| (ProvinceId::from_index(index), p));
         let cells = cells.filter(|(_, p)| p.hub == 0);
         let held = cells.clone().filter(|(at, _)| going.contains(at)).count();
-        let room = (economy.max_sends / GATHERS).saturating_sub(held);
+        let share = (economy.max_sends / GATHERS).saturating_sub(held);
+        let left = economy.max_sends / URGENT_ONLY + economy.max_sends / LEFT_FOR_WORKS;
         let pile = economy.storage(0) * PILE / 1000;
         let mut waiting: Vec<(i64, ProvinceId, bool)> = Vec::new();
         for (at, province) in cells.filter(|(at, _)| !going.contains(at)) {
@@ -978,7 +982,8 @@ impl Shipping<'_, '_> {
         waiting.sort_by_key(|&(free, _, _)| Reverse(free)); // 같으면 번호 순으로 남는다
         let mut booked = 0;
         for (free, at, makes) in waiting {
-            if booked == room || !self.may_send() {
+            let spare = booked < share || self.slots > left;
+            if !spare || !self.may_send() {
                 self.passed.push(at);
                 if makes {
                     self.queued.push(at);

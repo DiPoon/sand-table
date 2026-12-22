@@ -630,7 +630,7 @@ async fn corps_over_the_wire() {
     assert_eq!(a.tick(), paused_at + 1);
     let view = a.view.as_ref().unwrap();
     assert_eq!(view.armies[0].commander, CommanderId::new(2));
-    assert_eq!(view.armies[1].name, "2nd Corps");
+    assert_eq!(view.armies[1].name, "제2군단");
     let own = |id| view.division(DivisionId(id)).unwrap().own.as_ref().unwrap();
     assert_eq!(own(1).army, Some(view.armies[1].id));
     assert_eq!(own(3).army, None);

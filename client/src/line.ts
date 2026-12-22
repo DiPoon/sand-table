@@ -20,6 +20,7 @@ import {
   type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
 import { PlanMemory } from "./memory";
+import { reshapes } from "./ops";
 import type { Answer } from "./staff-desk";
 import type { StaffPort } from "./staff-link";
 
@@ -34,13 +35,28 @@ export interface Begin {
   retryMs?: number;
 }
 
+/**
+ * What the page shows: the match of its last snapshot, and the connection that brought it. The next match opens on the same
+ * connection, and a page that is behind still shows the last one then.
+ */
+export interface Seen {
+  generation: number;
+  match: string;
+}
+
 /** What the page asks of a line. */
 export interface LinePort {
   start(begin: Begin): void;
-  /** A StaffOrder of the player, numbered by the page. `posts`: a change of corps, done when the server has applied it. */
-  order(seq: number, order: Uint8Array, posts: boolean): void;
-  /** A ClientMessage to send as it is, if connected. A command gives its number: if it cannot go, the page is told. */
-  send(message: Uint8Array<ArrayBuffer>, seq?: number): void;
+  /**
+   * A StaffOrder of the player, numbered by the page. `posts`: a change of corps, done when the server has applied it.
+   * `seen` is what the player saw. For another connection or another match it is not taken: much may have changed.
+   */
+  order(seq: number, order: Uint8Array, posts: boolean, seen: Seen): void;
+  /**
+   * A ClientMessage of the player to send as it is, numbered by the page like an order. If it cannot go, or the connection
+   * or the match that the player saw is gone, the page is told.
+   */
+  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
   /** Closes the connection for good. */
@@ -80,8 +96,8 @@ export type Told =
    */
   | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
   /**
-   * An order of the player that came when no match was joined, or a command that came when the
-   * socket was not open: nothing of it went out.
+   * An order of the player that came when no match was joined, or a command or the like that came when
+   * the socket was not open, or either for the view of a connection or a match gone: nothing of it went out.
    */
   | { kind: "unsent"; seq: number }
   /** The staff stopped for good, or could not read what was saved of the match. */
@@ -141,13 +157,13 @@ export class Line implements LinePort {
    * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
   private readonly quiet = new Map<number, { applied: number; what: string }>();
-  /** Changes of corps the staff gave while the connection was being replaced, with the match: they go with the next connection to it. */
-  private held: { key: string; cmd: CommandCmd }[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
   /** The match has not started: the server takes no sends. */
   private lobby = false;
-  /** Where the plan of the match being played is kept. */
+  /** The match being played, as the last welcome named it. */
+  private match = "";
+  /** Where the plan of it is kept. */
   private planKey = "";
   /** What the browser keeps of each match, as the page had it at the start and as saved since. */
   private readonly kept = new Map<string, Uint8Array>();
@@ -184,28 +200,39 @@ export class Line implements LinePort {
     this.setState("closed");
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq?: number) {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      if (seq) this.heed(message, seq);
-      this.ws.send(message);
-    }
-    else if (seq) this.tell({ kind: "unsent", seq });
+  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
+    if (this.ws?.readyState !== WebSocket.OPEN || !this.current(seen)) return this.tell({ kind: "unsent", seq });
+    this.heed(message, seq);
+    this.ws.send(message);
   }
 
   reconnect(generation: number) {
     if (!this.stopped && generation === this.generation) this.reconnectNow();
   }
 
-  order(seq: number, bytes: Uint8Array, posts: boolean) {
+  /** Whether the page shows the match that is played on this connection now. */
+  private current(seen: Seen): boolean {
+    return seen.generation === this.generation && seen.match === this.match;
+  }
+
+  order(seq: number, bytes: Uint8Array, posts: boolean, seen: Seen) {
     // The page saw the match joined, but the connection went meanwhile: the order is not taken,
     // as it would not have been on the page.
-    if (this.state !== "open") return this.tell({ kind: "unsent", seq });
+    if (this.state !== "open" || !this.current(seen)) return this.tell({ kind: "unsent", seq });
+    // A change of corps has to reach the server: once the socket is closing the staff is not to take it for done.
+    if (posts && this.ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
     const { ws } = this;
     const key = this.planKey;
     this.staff.ask({ order: bytes }, (answer) => {
-      if (ws !== this.ws) return this.keep(answer, key);
       const refused = answer.refusal || answer.error;
-      const plan = this.take(answer, key, posts && !refused ? seq : undefined);
+      if (this.past(ws, key)) {
+        this.keep(answer, key);
+        if (posts && !refused) this.tell({ kind: "unsent", seq });
+        return;
+      }
+      const { plan, unsent } = this.take(answer, key, posts && !refused ? seq : undefined);
+      // The plan has it, but the server never will: the view of the next connection puts that right.
+      if (unsent) return this.tell({ kind: "unsent", seq });
       this.tell({ kind: "ordered", seq, refusal: refused ? (answer.refusal ?? 0) : undefined, posts, plan });
     });
   }
@@ -232,8 +259,20 @@ export class Line implements LinePort {
 
   /** Tells the staff what it cannot see in a view. Nobody waits for its word. */
   private inform(order: StaffOrder["order"]) {
+    const { ws } = this;
     const key = this.planKey;
-    this.staff.ask({ order: toBinary(StaffOrderSchema, create(StaffOrderSchema, { order })) }, (answer) => void this.take(answer, key));
+    this.staff.ask({ order: toBinary(StaffOrderSchema, create(StaffOrderSchema, { order })) }, (answer) => {
+      if (this.past(ws, key)) this.keep(answer, key);
+      else this.take(answer, key);
+    });
+  }
+
+  /**
+   * Whether the connection or the match that the staff was asked in is over. It may answer late: while it loads, or on a
+   * large map. What it gives then is about what was, and goes nowhere.
+   */
+  private past(ws: WebSocket | null, key: string): boolean {
+    return ws !== this.ws || key !== this.planKey;
   }
 
   /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
@@ -255,9 +294,11 @@ export class Line implements LinePort {
   /**
    * Sends and saves what the staff gave, and returns the plan. `key` is that of the match it was
    * asked in. `posting` is the number of the player's order that changed a corps: its command goes
-   * by the same number.
+   * by the same number, and is `unsent` if the socket was closing. It does not go with the next
+   * connection: much may have happened that nobody here saw.
    */
-  private take(answer: Answer, key: string, posting?: number): Uint8Array | undefined {
+  private take(answer: Answer, key: string, posting?: number): { plan?: Uint8Array; unsent: boolean } {
+    let unsent = false;
     if (answer.error) this.staffFails(answer.error, !answer.unstarted);
     if (answer.forgotten) {
       console.warn("the saved plan is of no use:", answer.forgotten);
@@ -265,10 +306,7 @@ export class Line implements LinePort {
     }
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-        // A change of corps that cannot go now goes with the next connection.
-        if (cmd.case === "assignDivisions") {
-          if (!this.command(cmd, posting)) this.held.push({ key, cmd });
-        }
+        if (reshapes(cmd.case)) unsent = !this.command(cmd, posting) || unsent;
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
         // Nothing moves before the match starts. The staff gives it again when it next looks, within six ticks of the start.
@@ -283,20 +321,16 @@ export class Line implements LinePort {
       }
     }
     if (answer.memory) this.save(key, answer.memory);
-    return answer.plan;
+    return { plan: answer.plan, unsent };
   }
 
   /**
-   * An answer that came for a connection that is gone. The staff took it as said: what it saved
-   * stands, and the changes of corps it gave out would be lost. The marches of corps it gives again
+   * An answer that came for a connection or a match that is gone. The staff took it as said: what it saved
+   * stands. A change of corps it gave out is not sent any more. The marches of corps it gives again
    * with the next view; a direct order goes as far as the server had it (docs/operations.md §8).
    */
   private keep(answer: Answer, key: string) {
     if (answer.memory) this.save(key, answer.memory);
-    if (!answer.commands) return;
-    for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-      if (cmd.case === "assignDivisions") this.held.push({ key, cmd });
-    }
   }
 
   /** Keeps what the staff saved, if it is of the match it has. What comes late for another match is dropped. */
@@ -392,18 +426,24 @@ export class Line implements LinePort {
     if (msg.case === "matchStatus") this.lobby = msg.value.phase === MatchPhase.LOBBY;
     if (msg.case === "welcome") {
       this.lobby = msg.value.status?.phase === MatchPhase.LOBBY;
+      this.match = msg.value.matchKey;
       this.planKey = PlanMemory.key(msg.value.matchKey, msg.value.factionId);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
       this.works.clear();
       this.byHand.clear();
+      // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
+      msg.value.pendingArmyCommands.forEach(({ cmd }, i) => {
+        const built = sites(cmd);
+        if (built.length) this.byHand.set(-1 - i, { sites: built, applied: -1 });
+      });
       this.cancels.clear(); // what the server still has to apply comes with the welcome, and the staff reads that
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
-    if (msg.case === "snapshot" || msg.case === "delta") {
-      for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
+    if (msg.case === "snapshot") {
+      this.fed = Number(msg.value.tick);
+      for (const [seq, built] of this.byHand) if (seq < 0) built.applied = this.fed + 1;
     }
-    if (msg.case === "snapshot") this.fed = Number(msg.value.tick);
     if (msg.case === "delta") {
       if (Number(msg.value.tick) !== this.fed + 1) {
         console.warn(`delta for tick ${msg.value.tick} after tick ${this.fed}: reconnecting`);
@@ -419,13 +459,17 @@ export class Line implements LinePort {
     }
     this.staff.ask({ message: bytes, memory }, (answer) => {
       if (ws !== this.ws) return this.keep(answer, key);
-      const plan = this.take(answer, key);
-      if (ws !== this.ws) return; // the staff failed, and all of it comes again
-      if (msg.case === "snapshot") {
-        for (const { key, cmd } of this.held.splice(0)) {
-          if (key === this.planKey && !this.command(cmd)) this.held.push({ key, cmd }); // the socket is closing already
-        }
+      if (this.past(ws, key)) {
+        // The next match is open already. The page is still to be told how this one went.
+        this.keep(answer, key);
+        return this.show(bytes, at, msg.case !== "matchStatus", answer.plan, clock() - at);
       }
+      // From the view on that has it the staff knows what the player built. Views that came in since are still to be answered.
+      if (msg.case === "snapshot" || msg.case === "delta") {
+        for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
+      }
+      const { plan } = this.take(answer, key);
+      if (ws !== this.ws) return; // the staff failed, and all of it comes again
       if (msg.case === "delta") {
         const tick = Number(msg.value.tick);
         for (const [seq, { applied }] of this.quiet) {

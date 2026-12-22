@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
-import { adviceFor, fullText, lackText, shortIn, urgent } from "./lack";
+import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
 import { type Division, type Standing, StaticInfo, Store } from "./store";
 import { S } from "./strings";
 
@@ -64,6 +64,36 @@ describe("what frees a factory without room", () => {
     }));
     return store;
   };
+
+  it("is told for all factories at once as for each of them", () => {
+    // Land of all shapes: what is ours, where there is a battle, hubs, what waits and what is filled up.
+    let state = 7;
+    const any = (n: number) => Math.floor((state = (state * 48271) % 2147483647) / 1000) % n;
+    const told = new Set<number>();
+    for (let round = 0; round < 60; round++) {
+      const [width, height] = [2 + any(7), 1 + any(5)];
+      const ids = Array.from({ length: width * height }, (_, i) => i);
+      const edges = ids.flatMap((i) => [...((i + 1) % width ? [{ a: i, b: i + 1 }] : []), ...(i + width < ids.length ? [{ a: i, b: i + width }] : [])]);
+      const store = new Store();
+      store.static = new StaticInfo(create(StaticDataSchema, {
+        terrains: [{ passable: true }, {}], provinces: ids.map(() => ({ terrain: any(9) ? 0 : 1 })), edges,
+        economy: { hubStorage: [2_000_000n], cellStorage: 500_000n },
+      }));
+      store.factionId = 1;
+      store.provinces = ids.map(() => {
+        const own = any(3) > 0;
+        return { controller: own ? 1 : 2, visible: true, inBattle: !any(6), factory: 1, hub: any(4) ? 0 : 1, own: own ? { stock: 0, factoryWork: 0, hubWork: 0 } : undefined };
+      });
+      store.supply.queued = ids.filter(() => !any(6));
+      store.supply.rally = ids.filter(() => !any(6));
+      if (any(2)) store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true;
+      const ours = ids.filter((id) => store.provinces[id].own);
+      const cut = cutOff(store, ours);
+      expect(cut).toEqual(ours.filter((id) => adviceFor(store, id) === "cut"));
+      told.add(cut.length);
+    }
+    expect(told.size).toBeGreaterThan(4);
+  });
 
   const turn = (store: Store, kind: ProductionKind, on = true) => (store.production.list.lines.find((l) => l.kind === kind)!.on = on);
 

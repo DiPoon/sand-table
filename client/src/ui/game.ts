@@ -15,7 +15,7 @@ import { attachInput, letterOf } from "../input";
 import { fallsText } from "../outcome";
 import { PlanMemory } from "../memory";
 import { Played } from "../played";
-import { clearSession, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
+import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
@@ -122,6 +122,7 @@ export class Game {
     rings: new Set(),
     site: null,
     offered: [],
+    loose: false,
     mode: "political",
     armies: [],
     army: 0,
@@ -157,6 +158,8 @@ export class Game {
   private site: SiteStroke | null = null;
   /** The corps that was selected when the player turned to raising divisions: they join it. */
   private raiseInto = 0;
+  /** When each organization that the screen knows was founded, by its number: one with another is a new one. */
+  private founded = new Map<number, number>();
   /** Where the railway being laid out by clicks starts. */
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
@@ -197,7 +200,7 @@ export class Game {
   constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
     this.root = el("div", "game", container);
     this.topbar = new TopBar(this.root, {
-      setPause: (paused) => this.session.send({ case: "setPause", value: { paused } }),
+      setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       nations: () => this.showNations(!!this.nations.root.hidden),
@@ -212,6 +215,7 @@ export class Game {
     this.renderer = new Renderer(this.canvas, () => this.requestDraw());
     this.panel = new InfoPanel(wrap, {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
+      selectHere: (province, add) => this.selectHere(province, add),
       cancelOrders: () => this.cancelDivisionOrders(),
       assign: (corps) => this.assign(corps),
       works: (cmds) => this.sendWorks(cmds),
@@ -229,6 +233,7 @@ export class Game {
         this.selectArmy(0, [0]);
       },
       group: () => this.group(),
+      dissolve: () => this.askDissolve(),
       cancel: () => this.cancelArmyOrders(),
       run: (start) => this.run(start),
       tool: (tool) => this.setTool(tool),
@@ -272,12 +277,12 @@ export class Game {
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
     this.nations = new Nations(wrap, () => this.showNations(false));
-    const rematch = () => this.session.send({ case: "rematch", value: {} });
+    const rematch = () => this.control({ case: "rematch", value: {} });
     this.lobby = new Lobby(wrap, {
-      start: () => this.session.send({ case: "startMatch", value: {} }),
+      start: () => this.control({ case: "startMatch", value: {} }),
       next: rematch,
-      fill: (fill) => this.session.send({ case: "setOpponents", value: { fill } }),
-      limit: (ticks) => this.session.send({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
+      fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
+      limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
     });
     this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
     this.confirm = new Confirm(wrap);
@@ -366,9 +371,15 @@ export class Game {
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
+        this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = 0;
         this.resetStroke();
+        const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
+        else {
+          if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
+          if (lapsed.corps) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
+        }
         this.matchKey = this.store.matchKey;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
@@ -579,6 +590,32 @@ export class Game {
         const raze = building.raze(kind, province, other);
         if (raze) this.sendWorks([raze.cmd]);
       },
+    });
+  }
+
+  /** The divisions are left in no corps, and have to be picked again one by one: that is worth a question. An empty corps is not. */
+  private askDissolve() {
+    // The corps asked about, by their numbers and when they were founded. A question goes when the page joins again, and only then
+    // can one have been replaced; but what this sends cannot be taken back, so it looks at them once more.
+    const told = this.commanded().map((id) => ({ id, founded: this.store.army(id)?.founded }));
+    const same = () => told.every(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const still = () => (same() ? told.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.field && !a.dissolved) as Army[] : []);
+    const troops = (corps: Army[]) => this.store.divisions.filter((d) => d.own && corps.some((a) => a.id === this.plans.corpsOf(d))).length;
+    const dissolve = () => {
+      for (const { id } of still()) this.sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
+    };
+    const corps = still();
+    if (!troops(corps)) return dissolve();
+    this.confirm.ask({
+      title: S.dissolveAsk(corps.map((a) => a.name)),
+      // Null once they are gone, or the match is over.
+      text: () => {
+        const left = still();
+        return left.length && this.store.status?.phase === MatchPhase.RUNNING ? S.dissolveText(troops(left)) : null;
+      },
+      yes: S.dissolve,
+      no: S.dissolveNo,
+      then: dissolve,
     });
   }
 
@@ -812,11 +849,22 @@ export class Game {
   private updateArmies() {
     const shown = !this.armyBar.root.hidden;
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
+    // A new corps can have the number of one that was dissolved, where this did not see the gap: what was chosen of the old one is
+    // not chosen of the new one.
+    const founded = new Map(plans.map((a) => [a.id, a.founded]));
+    const gone = (id: number) => id > 0 && (!founded.has(id) || (this.founded.has(id) && this.founded.get(id) !== founded.get(id)));
+    if (gone(this.army)) this.army = 0;
     const army = plans.find((a) => a.id === this.army);
-    if (!army) this.army = 0;
-    else this.paintOn(army);
-    for (const id of this.picked) if (!plans.some((a) => a.id === id)) this.picked.delete(id);
+    if (army) this.paintOn(army);
+    for (const id of this.picked) if (gone(id)) this.picked.delete(id);
+    // A new corps can have the ID of one that was dissolved: its divisions are not what was listed.
+    if (gone(this.raiseInto)) this.raiseInto = 0;
+    if (this.listed.some(gone)) {
+      this.listed = this.listed.filter((id) => !gone(id));
+      this.updatePanel();
+    }
     if (this.sector && !plans.some((c) => c.id === this.sector && c.parent === this.army)) this.sector = 0;
+    this.founded = founded;
     // A predecessor can finish during a brush stroke. Keep editing the same
     // mission wherever it moved, and drop the stroke if that mission vanished.
     const edited = army?.queue[this.editingIndex(army)];
@@ -918,16 +966,16 @@ export class Game {
   /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
   private assignByNumber(n: number) {
     if (!this.selected.size) return this.toasts.show(S.selectDivisionsFirst);
-    const corps = this.store.corps();
-    const known = corps.length + this.plans.founding();
-    const number = Math.min(n, known + 1); // corps are numbered in the order they are founded
-    if (number <= corps.length) this.assign(corps[number - 1].id);
-    else if (number > known) {
+    const corps = this.plans.lineup().find((c) => c.place === n);
+    if (corps && corps.id > 0) this.assign(corps.id);
+    else if (!corps) {
+      const next = this.plans.next();
       this.assign("new");
-      this.toasts.show(S.founds(number));
+      if (next) this.toasts.show(S.founds(next));
     }
+    else if (!this.session.ready) this.unsent();
     else {
-      this.plans.joinLater(number, [...this.selected]);
+      this.plans.joinLater(corps.place, [...this.selected]);
       this.assigned();
       this.updateArmies();
     }
@@ -1036,6 +1084,13 @@ export class Game {
     this.toasts.show(this.session.staffDown ? S.staffDownOrder : S.conn.closed, "error");
   }
 
+  /** Sends what the player does to the match itself: pause, speed, start. Says so if it cannot go. */
+  private control(msg: ClientMsg): boolean {
+    const sent = this.session.send(msg);
+    if (!sent) this.toasts.show(S.conn.closed, "error");
+    return sent;
+  }
+
   private sendToArmy(cmd: ArmyCommand): number {
     this.toasts.dismiss(this.inputError);
     const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
@@ -1043,7 +1098,7 @@ export class Game {
       this.unsent();
       return 0;
     }
-    if (cmd.case === "cancelOrders" || cmd.case === "disbandField") this.resetTool();
+    if (cmd.case === "cancelOrders" || cmd.case === "disbandField" || cmd.case === "dissolveCorps") this.resetTool();
     if (cmd.case === "queueOrder" || cmd.case === "replaceOrder") {
       const { orderId, task } = cmd.value;
       if (task.kind === TaskKind.OCCUPY && task.provinces.length) {
@@ -1336,7 +1391,7 @@ export class Game {
       this.toasts.show(S.speedHostOnly);
       return;
     }
-    if (this.session.send({ case: "setSpeed", value: { speed } })) this.askedSpeed = speed;
+    if (this.control({ case: "setSpeed", value: { speed } })) this.askedSpeed = speed;
   }
 
   // ---- Selection and orders ----
@@ -1376,17 +1431,29 @@ export class Game {
       else this.selected.add(id);
       this.hl.province = -1;
     } else if (hit && "overflow" in hit && add) {
-      return this.toggle(this.store.divisionsIn(hit.overflow).filter((d) => d.own).map((d) => d.id));
+      return this.toggle(this.ownIn(hit.overflow));
     } else if (hit && "overflow" in hit) {
       // A crowded province: its panel lists every division there.
       this.selected.clear();
       this.hl.province = hit.overflow;
+    } else if (add && this.selected.size) {
+      return this.toggle(this.ownIn(this.aim(p, hit))); // with those of the provinces picked before
     } else {
-      if (!add) this.selected.clear();
-      this.hl.province = this.selected.size ? -1 : this.aim(p, hit);
+      this.selected.clear();
+      this.hl.province = this.aim(p, hit);
     }
     this.updatePanel();
     this.showPreview();
+  }
+
+  private ownIn(province: number): number[] {
+    return this.store.divisionsIn(province).filter((d) => d.own).map((d) => d.id);
+  }
+
+  /** Selects all own divisions in a province. Its panel stays, as it does for one of them. */
+  private selectHere(province: number, add: boolean) {
+    if (!add) this.selected.clear();
+    this.toggle(this.ownIn(province), true);
   }
 
   /** Adds own divisions to the selection, or takes them out if all of them are in it. */
@@ -1583,7 +1650,7 @@ export class Game {
       this.run(letter === "v");
     } else if (e.code === "Space" || e.key === " ") {
       e.preventDefault();
-      if (status?.phase === MatchPhase.RUNNING) this.session.send({ case: "setPause", value: { paused: !status.paused } });
+      if (status?.phase === MatchPhase.RUNNING) this.control({ case: "setPause", value: { paused: !status.paused } });
     } else if (/^[1-9]$/.test(e.key)) {
       const n = Number(e.key);
       if (e.ctrlKey || e.metaKey) {
@@ -1591,8 +1658,8 @@ export class Game {
         this.assignByNumber(n);
         return;
       }
-      const corps = this.store.corps()[n - 1];
-      if (corps) this.selectArmy(corps.id);
+      const corps = this.plans.lineup().find((c) => c.place === n);
+      if (corps && corps.id > 0) this.selectArmy(corps.id);
       else this.toasts.show(S.noCorps(n));
     } else if ("+=-_".includes(e.key) && status) {
       const speed = (this.askedSpeed || status.speed) + ("+=".includes(e.key) ? 1 : -1);
@@ -1749,6 +1816,7 @@ export class Game {
   private draw() {
     const start = performance.now();
     const hurry = start < this.zooming;
+    this.hl.loose = this.listed[0] === 0;
     const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {

@@ -18,13 +18,14 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { LinePort, Told } from "./line";
+import type { LinePort, Seen, Told } from "./line";
 import type { PlanMemory } from "./memory";
+import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -173,7 +174,7 @@ export class Session {
   /** Whether the socket is open: commands can go, though the match may not be joined yet. */
   private wired = false;
   private staffBroken = false;
-  /** Orders and commands that found no match joined on the line. */
+  /** Orders, commands and the like that found no match joined on the line. */
   private readonly lost = new Set<number>();
   /** Views of connections before this one are of no use: the page fell behind and joins again. */
   private skipBelow = 0;
@@ -185,6 +186,11 @@ export class Session {
   private doneAt = 0;
   /** The connection of the last message. */
   private generation = 0;
+  /**
+   * The connection and the match whose view the page shows, null from a welcome to its snapshot: until then the old view stays
+   * drawn, and what the player does is about that one.
+   */
+  private seen: Seen | null = null;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
@@ -229,16 +235,24 @@ export class Session {
     return closed;
   }
 
-  /** Sends a message if connected. Returns false when it could not be sent. */
+  /**
+   * Sends what the player does to the match: pause, speed, start. Returns false when it cannot go, as an order cannot. If the
+   * line finds that later, it is refused as a command is.
+   */
   send(msg: ClientMsg): boolean {
-    return this.post(msg);
+    return this.post(msg, ++this.seq);
   }
 
-  /** Sends a message, a command with its number. If the line finds it cannot send it after all, the command is refused. */
-  private post(msg: ClientMsg, seq?: number): boolean {
-    if (!this.wired || this.stopped) return false;
-    this.line.send(encodeClient(msg), seq);
+  /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
+  private post(msg: ClientMsg, seq: number): boolean {
+    if (!this.wired || this.stopped || !this.seen) return false;
+    this.line.send(encodeClient(msg), seq, this.seen);
     return true;
+  }
+
+  /** Whether the staff takes orders now: the match is joined, and its view is what the page shows. */
+  get ready(): boolean {
+    return this.state === "open" && this.seen !== null && !this.staffBroken;
   }
 
   /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
@@ -261,7 +275,8 @@ export class Session {
    * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
   order(order: StaffCmd): number {
-    if (this.state !== "open" || this.staffBroken) return 0;
+    const { seen } = this;
+    if (!this.ready || !seen) return 0;
     const seq = ++this.seq;
     const closed = this.orderless();
     if (closed) {
@@ -269,7 +284,7 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    this.line.order(seq, bytes, order.case === "assignDivisions");
+    this.line.order(seq, bytes, reshapes(order.case), seen);
     return seq;
   }
 
@@ -364,10 +379,12 @@ export class Session {
     const s = this.store;
     switch (m.msg.case) {
       case "welcome":
+        this.seen = null;
         s.welcome(m.msg.value);
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
+        this.seen = { generation: this.generation, match: s.matchKey };
         s.snapshot(m.msg.value, plan);
         break;
       case "delta":

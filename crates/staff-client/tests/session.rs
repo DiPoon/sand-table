@@ -23,6 +23,7 @@ use server::message::Outgoing;
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::wire::server_message;
 use sim::testkit::reference::REGENERATE;
+use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
 use staff::{Army, CancelStage, Line, Map, Order, ProductionList, Stance, Task};
 use staff_client::{Error, Session};
@@ -555,6 +556,319 @@ fn a_division_that_was_done_before_the_cancel_came_is_done() {
     ];
     for then in orders {
         assert_eq!(after(then), 0, "{then:?}");
+    }
+}
+
+/// 판이 멈춰 있는 같은 틱에, 명령 하나로 참모가 낸 것이 겪는 일.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// 누르지 않는다.
+    Never,
+    /// 참모가 받아 냈지만 서버에 닿기 전에 끊긴다.
+    Lost,
+    /// 서버가 접수했고 아직 적용하지 않았다.
+    Accepted,
+}
+
+/// 다시 접속하는 두 가지.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Again {
+    /// 접속만 끊겼다 이어진다.
+    Reconnect,
+    /// 새로고침해, 저장한 기억에서 이어 간다.
+    Reload,
+}
+
+const AGAIN: [Again; 2] = [Again::Reconnect, Again::Reload];
+
+/// 격자의 왼쪽 반에 선 군단 둘(사단 셋씩)과, 거기에 접속한 사람. 다시 접속해도 판은 흐르지 않는다.
+struct TwoCorps {
+    world: World,
+    room: Room,
+    player: Player,
+    corps: [ArmyId; 2],
+    joined: u64,
+}
+
+impl TwoCorps {
+    fn new() -> Self {
+        let mut world = grid(12, 3, 2, 0);
+        let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+        for (index, at) in [0, 12, 24, 1, 13, 25].into_iter().enumerate() {
+            add_division(&mut world, 0, at, Some(corps[index / 3]));
+        }
+        add_division(&mut world, 1, 11, None);
+        let mut room = open(world.clone(), None);
+        let mut player = Player::join(&mut room, 1, "f1", &world);
+        room.handle(Event::Start { client: player.id });
+        room.settle();
+        player.catch_up();
+        let mut game = Self {
+            world,
+            room,
+            player,
+            corps,
+            joined: 1,
+        };
+        game.tick();
+        game
+    }
+
+    fn tick(&mut self) {
+        self.player.send(&mut self.room);
+        self.room.tick().unwrap();
+        self.player.catch_up();
+        assert_eq!(self.player.refused, 0);
+    }
+
+    /// 명령하고, 그것으로 참모가 낸 것이 이 일을 겪는다.
+    fn regroup(&mut self, order: &Order, sent: Sent) {
+        match sent {
+            Sent::Never => {}
+            Sent::Lost => {
+                self.player.order(order).unwrap();
+                self.player.session.commands();
+            }
+            Sent::Accepted => {
+                self.player.order(order).unwrap();
+                self.player.send(&mut self.room);
+                self.player.catch_up();
+                assert_eq!(self.player.refused, 0);
+            }
+        }
+    }
+
+    fn join_again(&mut self, again: Again) {
+        self.joined += 1;
+        let session = std::mem::take(&mut self.player.session);
+        let saved = session.save();
+        self.player
+            .rejoin(&mut self.room, self.joined, "f1", &self.world);
+        match again {
+            Again::Reconnect => self.player.session = session,
+            Again::Reload => {
+                let welcome = self.player.next_message().unwrap();
+                self.player.receive(&welcome);
+                self.player.session.restore(&saved).unwrap();
+            }
+        }
+        assert!(self.player.catch_up());
+    }
+
+    fn division(&self, id: u32) -> &sim::Division {
+        let mut all = self.room.state().divisions.iter();
+        all.find(|d| d.id == DivisionId(id)).unwrap()
+    }
+
+    fn plan(&mut self) -> pb::StaffPlan {
+        pb::StaffPlan::decode(&self.player.session.plan()[..]).unwrap()
+    }
+}
+
+/// 다시 접속한 때에는 틱이 같아도 서버의 소속이 맞다. 닿지 않은 편입의 사단은 옛 군단에 있으므로, 새 군단에 준 명령을 받지
+/// 않는다. 서버가 접수한 편입이면 옮긴 다음에 따른다.
+#[test]
+fn a_division_whose_transfer_never_arrived_does_not_follow_the_other_corps() {
+    for again in AGAIN {
+        for sent in [Sent::Never, Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let [a, b] = game.corps;
+            let transfer = Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::Corps(b),
+            };
+            game.regroup(&transfer, sent);
+            let tick = game.room.state().tick;
+            game.join_again(again);
+            assert_eq!(game.room.state().tick, tick);
+            let rally = Order::MoveArmy {
+                army: b,
+                destination: p(16),
+            };
+            game.player.order(&rally).unwrap();
+            game.tick();
+            let moved = sent == Sent::Accepted;
+            let corps = if moved { b } else { a };
+            assert_eq!(game.division(1).army, Some(corps), "{again:?} {sent:?}");
+            let marches = |id| !game.division(id).path.is_empty();
+            assert_eq!(
+                [1, 2, 4].map(marches),
+                [moved, false, true],
+                "{again:?} {sent:?}"
+            );
+        }
+    }
+}
+
+/// 닿지 않은 해체의 군단은 그대로 있고 명령을 받는다. 서버가 접수한 해체면 없는 군단이다.
+#[test]
+fn a_corps_whose_dissolution_never_arrived_still_takes_orders() {
+    for again in AGAIN {
+        for sent in [Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let [_, b] = game.corps;
+            game.regroup(&Order::DissolveCorps { army: b }, sent);
+            game.join_again(again);
+            let there = sent == Sent::Lost;
+            let shown = game.plan().armies.iter().any(|a| a.id == b.0);
+            assert_eq!(shown, there, "{again:?} {sent:?}");
+            let rally = Order::MoveArmy {
+                army: b,
+                destination: p(16),
+            };
+            assert_eq!(
+                game.player.order(&rally).is_ok(),
+                there,
+                "{again:?} {sent:?}"
+            );
+            game.tick();
+            assert_eq!(
+                game.division(4).army,
+                there.then_some(b),
+                "{again:?} {sent:?}"
+            );
+            let marches = !game.division(4).path.is_empty();
+            assert_eq!(marches, there, "{again:?} {sent:?}");
+        }
+    }
+}
+
+/// 닿지 않은 새 군단은 만드는 중으로 세지 않는다. 서버가 접수한 것은 센다.
+#[test]
+fn a_corps_that_was_never_asked_for_takes_no_place() {
+    for again in AGAIN {
+        for sent in [Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let new = Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::New,
+            };
+            for _ in game.corps.len()..Army::MAX_CORPS {
+                game.regroup(&new, sent);
+            }
+            game.join_again(again);
+            let there = sent == Sent::Lost;
+            assert_eq!(game.player.order(&new).is_ok(), there, "{again:?} {sent:?}");
+            game.tick();
+            let corps = game
+                .room
+                .state()
+                .armies
+                .iter()
+                .filter(|a| !a.vacant && a.faction.index() == 0);
+            let expected = if there { 3 } else { Army::MAX_CORPS };
+            assert_eq!(corps.count(), expected, "{again:?} {sent:?}");
+        }
+    }
+}
+
+/// 이동과 정지는 다시 접속하면 다시 낸다. 닿지 않았어도, 접수됐어도 서버는 사단마다 마지막 것만 따른다.
+#[test]
+fn marches_and_halts_are_given_again_on_joining_again() {
+    for again in AGAIN {
+        for sent in [Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let [_, b] = game.corps;
+            let rally = Order::MoveArmy {
+                army: b,
+                destination: p(16),
+            };
+            game.regroup(&rally, sent);
+            game.join_again(again);
+            game.tick();
+            let path = game.division(4).path.clone();
+            assert!(!path.is_empty(), "{again:?} {sent:?}");
+            game.regroup(&Order::Cancel { army: b }, sent);
+            game.join_again(again);
+            game.tick();
+            assert!(game.division(4).path.is_empty(), "{again:?} {sent:?}");
+        }
+    }
+}
+
+/// 다른 브라우저에서 낸 편성을 서버가 접수했으면, 이 참모는 듣지 못했어도 다시 접속할 때 안다. 해체된 군단에 정해 둔 것도 잊는다.
+#[test]
+fn what_another_browser_regrouped_is_known_from_the_welcome() {
+    for again in AGAIN {
+        let mut game = TwoCorps::new();
+        let [a, b] = game.corps;
+        let receive = Order::Receive { army: a, on: true };
+        game.player.order(&receive).unwrap();
+        let transfer = sim::Order::Assign {
+            divisions: vec![DivisionId(1)],
+            to: Membership::Corps(b),
+        };
+        for (seq, order) in (500..).zip([transfer, sim::Order::DissolveCorps { army: a }]) {
+            let client = game.player.id;
+            let order = Some(order);
+            game.room.handle(Event::Command { client, seq, order });
+        }
+        game.join_again(again);
+        let plan = game.plan();
+        assert!(plan.armies.iter().all(|army| army.id != a.0));
+        assert_eq!(plan.production.unwrap().receivers, [], "{again:?}");
+        let rally = Order::MoveArmy {
+            army: b,
+            destination: p(16),
+        };
+        game.player.order(&rally).unwrap();
+        game.tick();
+        assert_eq!([1, 2].map(|id| game.division(id).army), [Some(b), None]);
+        assert!(!game.division(1).path.is_empty(), "{again:?}");
+    }
+}
+
+/// 같은 틱에 다시 접속해도 계획과 사단마다의 길은 끊기기 전과 같다. 닿지 않은 편입이 있었으면 그 사단만 다르다.
+#[test]
+fn joining_again_in_the_same_tick_leaves_the_plan_as_it_was() {
+    for again in AGAIN {
+        for sent in [Sent::Never, Sent::Lost, Sent::Accepted] {
+            let mut game = TwoCorps::new();
+            let [a, b] = game.corps;
+            let field = Army::field_id(0);
+            for order in [
+                Order::CreateField { army: b },
+                Order::Queue {
+                    army: field,
+                    order_id: 1,
+                    task: Task::Occupy((0..36).filter(|i| i % 12 >= 6).map(p).collect()),
+                },
+                Order::Start { army: field },
+                Order::MoveArmy {
+                    army: a,
+                    destination: p(28),
+                },
+            ] {
+                game.player.order(&order).unwrap();
+            }
+            for _ in 0..30 {
+                game.tick();
+            }
+            let transfer = Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::Independent,
+            };
+            let before = game.plan();
+            game.regroup(&transfer, sent);
+            let ordered = game.plan();
+            let memory = game.player.session.save();
+            game.join_again(again);
+            // 기억에는 화면에 보이지 않는 것까지 있다. 닿지 않은 것이 없으면 한 바이트도 달라지지 않는다.
+            let same = game.player.session.save() == memory;
+            assert_eq!(same, sent != Sent::Lost, "{again:?} {sent:?}");
+            let after = game.plan();
+            assert!(after.armies.iter().any(|a| a.running), "{after:?}");
+            if sent == Sent::Lost {
+                assert_eq!(after.armies, before.armies, "{again:?}");
+                let others = |plan: &pb::StaffPlan| {
+                    let all = plan.divisions.iter().filter(|d| d.id != 1);
+                    all.cloned().collect::<Vec<_>>()
+                };
+                assert_eq!(others(&after), others(&before), "{again:?}");
+            } else {
+                assert_eq!(after, ordered, "{again:?} {sent:?}");
+            }
+        }
     }
 }
 

@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 12u32.to_le_bytes());
+    assert_eq!(bytes[..4], 13u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 11;
+    other_format[0] = 12;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(11))
+        Err(DecodeError::UnknownFormat(12))
     );
 }
 
@@ -148,6 +148,7 @@ fn every_field_survives_a_round_trip() {
         name: "Army".to_string(),
         commander: sim::CommanderId::new(3),
         vacant: true,
+        founded: 1,
     });
     // 경제의 값은 모두 0이 아닌, 서로 다른 값을 넣는다.
     state.factions[1] = sim::FactionState {
@@ -273,7 +274,7 @@ fn command_round_trip() {
     decoder.finish().unwrap();
 
     // 없는 번호와, 없어진 명령의 번호(21, 22는 버전 12에서, 나머지는 버전 10에서).
-    for kind in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 21, 22, 30] {
+    for kind in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 21, 22, 31] {
         let mut bad_kind = bytes.clone();
         bad_kind[1] = kind;
         assert_eq!(
@@ -294,6 +295,7 @@ fn command_round_trip() {
             army,
             commander: None,
         },
+        Order::DissolveCorps { army },
         Order::Assign {
             divisions: vec![DivisionId(3), DivisionId(1)],
             to: Membership::Corps(army),
@@ -372,7 +374,7 @@ fn command_round_trip() {
     // 기록을 읽는 쪽이 명령의 수를 미덥게 보는 데 쓰는 값이다.
     assert_eq!(lengths.iter().min(), Some(&Command::MIN_BYTES));
     let kinds: std::collections::BTreeSet<_> = orders.iter().map(Order::kind).collect();
-    assert_eq!(kinds.len(), 14, "모든 종류가 있다");
+    assert_eq!(kinds.len(), 15, "모든 종류가 있다");
     let bytes = encoder.into_bytes();
     let mut decoder = Decoder::new(&bytes);
     for order in &orders {
