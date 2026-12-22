@@ -108,7 +108,7 @@ test("products on their way, and what the player does about them", async ({ page
         done({ places: [...places], heights: [...heights] });
       }));
     }));
-    await page.getByRole("button", { name: "재개", exact: true }).click();
+    await page.locator(".pause", { hasText: "재개" }).click();
     const { places, heights } = await seen;
     expect(heights.length, "there is something that changes").toBeGreaterThan(1);
     expect(places).toHaveLength(1);
@@ -148,7 +148,7 @@ test("products on their way, and what the player does about them", async ({ page
   await test.step("a factory stands still when its province is full: told, marked, and over once the products are used", async () => {
     await expect(page.locator(".topbar .made .value")).toHaveText("+40 / 40");
     expect((await run(page, 900, "s.stopped().length > 0")).ok).toBe(true);
-    await page.getByRole("button", { name: "재개", exact: true }).click();
+    await page.locator(".pause", { hasText: "재개" }).click();
     const toast = page.locator(".toast", { hasText: "가득 차 공장" });
     await expect(toast).toContainText("사단 창설을 켜면", { timeout: 30_000 });
     // It lets a little go now and then, until there is no room anywhere.

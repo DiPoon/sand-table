@@ -16,7 +16,8 @@ import { defineConfig } from "@playwright/test";
 // on 8116 for reading and drawing the map, on 8117 for what the pointer shows of an order, on 8120
 // for opponents and on 8140 for what corps and notices say, the symmetric map on 8121 for
 // opponents, the sample map on 8141 for what follows a match, and Europe on 8131 for where new divisions go
-// on 8132 and 8133 for corps that are dissolved, and on 8134 for what is let go when a page joins again),
+// on 8132 and 8133 for corps that are dissolved, on 8134 for what is let go when a page joins again and
+// on 8142 for the plans the server keeps, and the symmetric map on 8143 for orders to a match that is over),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -52,7 +53,7 @@ export default defineConfig({
   // (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
   // supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
   // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
-  // and rejoin.spec.ts on 8134.
+  // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
   webServer: external
     ? undefined
     : [
@@ -88,6 +89,8 @@ export default defineConfig({
         ["europe", 8134, FAST],
         ["europe", 8140, FAST],
         ["sample", 8141],
+        ["europe", 8142, FAST],
+        ["duel", 8143, FAST],
       ].map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,

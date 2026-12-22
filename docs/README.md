@@ -2,7 +2,7 @@
 
 서버 권위형 그랜드 스트래티지 시뮬레이션. 판은 서버만 시뮬레이션한다. 서버는 사단의 이동 같은 기본 명령만 받아 집행하고 판단하지 않는다. 플레이어의 작전을 사단마다의 이동으로 바꾸는 것은 브라우저에서 도는 [참모](operations.md)다.
 
-> v13의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 돌고 있는 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
+> v14의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 돌고 있는 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
 
 ## 실행
 
@@ -14,7 +14,7 @@ make bench         # 틱당 소요 시간 등 벤치마크 (cargo bench)
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
-bin/sandtable-server --scenario generated --state-dir var/generated-v13   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
+bin/sandtable-server --scenario generated --state-dir var/generated-v14   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
@@ -28,7 +28,7 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. `--match`의 경기 이름은 영문자, 숫자, `-`, `_`만 받는다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
 
-**v13으로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 13이다. v12까지의 스냅샷과 명령 로그는 v13에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v13`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v13/default`를 쓴다.
+**v14로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션, 상태 인코딩, 프로토콜이 모두 버전 14다. v13까지의 스냅샷과 명령 로그는 v14에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v14`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v14/default`를 쓴다.
 
 ### 맵 생성
 
@@ -72,7 +72,7 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 
 브라우저로 `http://127.0.0.1:8080`에 접속해 이름과 진영을 고르면 참가한다. 목록의 나라에 포인터를 올리거나 고르면 옆의 지도에서 그 나라가 밝아지고, 지도에서 바로 골라도 된다. 줄마다 시작할 때의 땅(칸), 생산 시설(레벨의 합), 사단의 수가 있고 막대의 길이로 견준다. 판이 흐르는 중에 들어와도 시작할 때의 값이다. 서버는 `--web`(기본 `client/dist`) 디렉토리가 있으면 `/`에서 웹 클라이언트를 제공한다. 탭마다 다른 진영을 잡을 수 있고, 새로고침하면 같은 진영으로 다시 들어와 하던 작전을 잇는다.
 
-**작전은 브라우저가 이끈다.** 탭을 닫으면 그 진영의 군은 받은 길까지만 가고 선다. 같은 브라우저로 같은 진영에 다시 들어오면 전선, 칠한 땅, 예약, 야전군이 그대로이고 이어서 지휘한다. 다른 탭 뒤에 가려져 있어도 군은 계속 움직인다. 일시정지한 동안 짠 작전은 화면에 바로 보이고, 재개하면 그대로 움직인다([operations.md §8](operations.md#8-화면과-저장)).
+**작전은 브라우저가 이끈다.** 탭을 닫으면 그 진영의 군은 받은 길까지만 가고 선다. 정한 것(전선, 칠한 땅, 예약, 야전군, 생산 목록)은 서버가 맡아 두므로, 다른 브라우저로 들어와도 같은 진영이면 그대로 이어서 지휘한다. 사람이 모두 나가거나 연결이 끊기면 서버가 판을 멈추고, 돌아와서 재개를 누른다. 다른 탭 뒤에 가려져 있어도 군은 계속 움직인다. 일시정지한 동안 짠 작전은 화면에 바로 보이고, 재개하면 그대로 움직인다([operations.md §8](operations.md#8-화면과-저장)).
 
 | 조작 | 동작 |
 |---|---|
@@ -175,12 +175,14 @@ make client-dev    # Vite 개발 서버 http://127.0.0.1:5173. /ws와 /api를 80
 cd client
 npm test           # Vitest: 상태 저장소(스냅샷/델타, 빠뜨린 필드), 좌표 계산, 재접속
 npm run build      # 타입 검사 + client/dist
-npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패를 확인한다. make build를 먼저 하고 8091·8098·8104·8111(샘플 맵), 8092·8094·8097(생성 맵), 8095·8096·8099~8101(lifeline 맵), 8102·8103·8106(대칭 맵), 8105·8107~8110·8112·8116·8117(유럽) 포트를 비워 둔다
+npm run e2e        # Playwright로 플레이, 지도, 작전, 경제, 승패, 다시 접속하기를 확인한다. make build를 먼저 하고 8091~8143 포트를 비워 둔다(쓰는 것은 client/playwright.config.ts에 있다)
 SANDTABLE_WS=ws://127.0.0.1:8080/ws npm test   # 실행 중인 서버(새 방, 예: --in-memory)와 델타 동기화를 대조
-make -C .. client-sync                         # 같은 대조(와 참모의 이어 하기)를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
+make -C .. client-sync                         # 같은 대조(와 참모가 다시 시작하기)를, 서버를 8093에 새로 띄워서 한다. make build를 먼저 한다
 ```
 
 `npm run e2e`는 유럽 지도의 서버를 8105에도 띄운다. 처음 한 번 `npx playwright install chromium`이 필요하다 (시스템 라이브러리가 없으면 `--with-deps`).
+
+다시 접속하는 일은 `client/e2e/kept-plans.spec.ts`가 본다. `relay.ts`는 브라우저와 서버 사이에 서는 중계다: 보내는 쪽만 늦추거나 막고, 소켓을 연 채 양쪽을 막고(소식 없는 끊김), 끊는다. `two-browsers.ts`는 한 사람의 두 번째 브라우저다.
 
 ### CI
 
@@ -209,7 +211,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [protocol.md](protocol.md) | 명령 프로토콜 — 메시지, 접속 흐름, 명령 검증과 거부 사유, 스냅샷/델타 |
 | [state.md](state.md) | 상태 모델 — 정적 데이터 / 동적 상태 / 플레이어 뷰, 단위, 정규 인코딩 |
 | [rules.md](rules.md) | 게임 규칙(서버가 집행하는 것) — 이동, 전투, 후퇴, 점령, 보급, 시야, 군단, 승패 |
-| [operations.md](operations.md) | 작전과 참모 — 전선, 지역 점령, 섬멸, 예약, 야전군, 집결, 성향. 그것을 브라우저에서 사단의 이동으로 바꾸는 프로그램, 저장과 이어 하기 |
+| [operations.md](operations.md) | 작전과 참모 — 전선, 지역 점령, 섬멸, 예약, 야전군, 집결, 성향. 그것을 브라우저에서 사단의 이동으로 바꾸는 프로그램, 다시 접속해 이어 하기 |
 | [opponents.md](opponents.md) | 상대 — 사람이 없는 나라를 맡는 프로그램. 방침, 언제 어디를 치고 거두는가, 방에 앉는 법 |
 | [economy.md](economy.md) | 경제 — 칸마다의 재고와 보내기, 철도, 회복, 건설, 사단 창설, 참모의 자동 보급과 자동 생산 목록. 수치와 근거, 비용 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
@@ -272,7 +274,6 @@ sandtable/
 │   │   ├── ops.ts             # 아직 계획이나 뷰에 들지 않은 명령을 미리 얹어 보이기
 │   │   ├── staff.ts           # wasm으로 빌드한 참모를 부르는 창구
 │   │   ├── staff-worker.ts, staff-desk.ts, staff-link.ts   # 줄과 참모가 도는 스레드, 참모가 요청 하나에 하는 일, 화면 쪽의 끝
-│   │   ├── memory.ts          # 계획을 판과 진영마다 브라우저에 저장
 │   │   ├── render.ts          # Canvas 그리기: 프레임 하나를 짜 맞춘다
 │   │   ├── ground.ts          # 땅(칸, 안개, 경계, 강, 철도). 따로 두고 바뀐 자리만 다시 칠한다. 무엇이 바뀌면 무엇을 칠하는지가 맨 위에 있다
 │   │   ├── rails.ts           # 경제 지도의 내 철도. 틱마다 여기저기 바뀌므로 땅에 칠하지 않고 제 층에 그린다. 쓰임은 1초에 한 번

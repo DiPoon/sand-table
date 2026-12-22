@@ -191,7 +191,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     expect(await division()).toMatchObject({ waypoints: stops, path: [await provinceId(a, "a05")] });
     await expect(a.locator(".panel dt", { hasText: "목적지" }).locator("+ dd")).toContainText(" → ");
     await shot(a, "2-queued");
-    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.locator(".pause", { hasText: "재개" }).click();
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[0]);
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[1]);
     await pause(a);
@@ -218,7 +218,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await shot(a, "2-army-queue");
     const army = () => a.evaluate(() => window.sandtable.store.corps()[1]);
     expect(await army()).toMatchObject({ destination: await provinceId(a, "b05"), waypoints: [await provinceId(a, "b04")] });
-    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.locator(".pause", { hasText: "재개" }).click();
     await a.waitForFunction((p) => window.sandtable.store.corps()[1].destination === p, await provinceId(a, "b04"));
     await a.waitForFunction(() => window.sandtable.store.corps()[1].destination === undefined);
     await pause(a);
