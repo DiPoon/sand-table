@@ -18,7 +18,7 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { LinePort, Told } from "./line";
+import type { LinePort, Seen, Told } from "./line";
 import type { PlanMemory } from "./memory";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
@@ -187,10 +187,10 @@ export class Session {
   /** The connection of the last message. */
   private generation = 0;
   /**
-   * The connection whose view the page shows, 0 from a welcome to its snapshot: until then the old view stays drawn, and what
-   * the player does is about that one.
+   * The connection and the match whose view the page shows, null from a welcome to its snapshot: until then the old view stays
+   * drawn, and what the player does is about that one.
    */
-  private seen = 0;
+  private seen: Seen | null = null;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
 
@@ -252,7 +252,7 @@ export class Session {
 
   /** Whether the staff takes orders now: the match is joined, and its view is what the page shows. */
   get ready(): boolean {
-    return this.state === "open" && this.seen > 0 && !this.staffBroken;
+    return this.state === "open" && this.seen !== null && !this.staffBroken;
   }
 
   /** Whether an order or command of that number was refused because the connection had gone when it came to be sent. */
@@ -275,7 +275,8 @@ export class Session {
    * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
   order(order: StaffCmd): number {
-    if (!this.ready) return 0;
+    const { seen } = this;
+    if (!this.ready || !seen) return 0;
     const seq = ++this.seq;
     const closed = this.orderless();
     if (closed) {
@@ -283,7 +284,7 @@ export class Session {
       return seq;
     }
     const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
-    this.line.order(seq, bytes, reshapes(order.case), this.seen);
+    this.line.order(seq, bytes, reshapes(order.case), seen);
     return seq;
   }
 
@@ -378,12 +379,12 @@ export class Session {
     const s = this.store;
     switch (m.msg.case) {
       case "welcome":
-        this.seen = 0;
+        this.seen = null;
         s.welcome(m.msg.value);
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
-        this.seen = this.generation;
+        this.seen = { generation: this.generation, match: s.matchKey };
         s.snapshot(m.msg.value, plan);
         break;
       case "delta":

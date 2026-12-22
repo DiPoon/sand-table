@@ -41,11 +41,11 @@ describe("the page's end of the thread", () => {
     const told: Told[] = [];
     const thread = new StaffThread((t) => told.push(t), () => Promise.reject(new Error("unused")), () => worker as unknown as Worker);
     thread.start(begin);
-    thread.send(bytes(), 1, 1);
+    thread.send(bytes(), 1, { generation: 1, match: "m1" });
     expect(worker.posted.map((p) => p.transfer ?? [])).toEqual([[], []]);
     worker.onmessage!({ data: { kind: "state", state: "connecting", wired: false, generation: 1 } });
     const order = bytes();
-    thread.order(2, order, false, 1);
+    thread.order(2, order, false, { generation: 1, match: "m1" });
     expect(worker.posted[2].transfer).toEqual([order.buffer]);
     expect(told).toHaveLength(1);
     // An error after it was heard from is the thread's, not a start that failed.
@@ -59,9 +59,9 @@ describe("the page's end of the thread", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const thread = new StaffThread(() => {}, async () => line, () => worker as unknown as Worker);
     thread.start(begin);
-    thread.order(1, bytes(), false, 1);
+    thread.order(1, bytes(), false, { generation: 1, match: "m1" });
     worker.onerror!({ message: "no such file" });
-    thread.send(bytes(), 2, 1); // while the line in the page loads
+    thread.send(bytes(), 2, { generation: 1, match: "m1" }); // while the line in the page loads
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws", "order 1", "send 2"]));
     expect(worker.terminated).toBe(true);
     thread.reconnect(1);
