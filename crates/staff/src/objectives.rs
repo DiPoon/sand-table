@@ -7,11 +7,13 @@
 //! 적의 땅을 누르면 그 나라만 맡는다. 주인 없는 땅은 따로 한 나라처럼 다룬다. 나라의 **본토**는 그 나라의 땅을 이웃끼리 이은
 //! 덩어리 가운데 공장 레벨의 합이 가장 큰 것이다. 공장의 자리와 레벨은 모두에게 공개다(rules.md §7).
 
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::OnceCell;
 
 use sim::{FactionId, ProvinceId};
+use view::DivisionView;
 
 use crate::map::Map;
 
@@ -194,6 +196,42 @@ pub fn update(
     }
 }
 
+/// 보지 못한 사이에 달라졌을 수 있는 임무를, 앞의 통제권 없이 맡던 땅과 지금의 전황만으로 고친다. 다시 접속했을 때 쓴다. 그사이에
+/// 바뀐 것이 없으면 그대로다.
+///
+/// [`update`]와 다른 것은 하나다. 포위한 땅이 그 나라의 바깥 땅과 다시 이어졌는지를, 새로 이어진 땅에 본토가 있는지로 안다. 어느
+/// 칸이 전부터 그 나라의 것이었는지 모르기 때문이다. 본토에 닿지 않았으면 넓어진 땅을 계속 친다.
+pub(crate) fn resume(
+    map: &Map,
+    control: &[Option<FactionId>],
+    factories: &[u8],
+    faction: FactionId,
+    mission: &mut Mission,
+    enemies: &[Enemy],
+) {
+    if mission.finished() {
+        return;
+    }
+    let ground = Ground::new(map, control, factories, faction);
+    match mission {
+        Mission::Front { against, edges } => *edges = ground.find_front(against, edges),
+        Mission::Occupy(_) | Mission::Breached => {}
+        Mission::Sweep { territory, .. } => *mission = ground.sweep(territory),
+        Mission::Pocket { nation, area } => {
+            let old = area.clone();
+            ground.track(control, area, *nation, false, enemies);
+            let new = |p: &ProvinceId| old.binary_search(p).is_err();
+            let joined = |p: &ProvinceId| new(p) && ground.is_mainland(*p);
+            if nation.is_some() && area.iter().any(joined) {
+                *mission = Mission::Breached;
+            }
+        }
+        Mission::Mainland { nation, area } => {
+            ground.track(control, area, Some(*nation), false, enemies);
+        }
+    }
+}
+
 /// 시야 안의 적 사단 하나.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Enemy {
@@ -201,6 +239,15 @@ pub struct Enemy {
     pub location: ProvinceId,
     /// 후퇴하고 있는가.
     pub retreating: bool,
+}
+
+impl Enemy {
+    pub(crate) fn seen(division: &DivisionView) -> Self {
+        Self {
+            location: division.province,
+            retreating: division.retreating,
+        }
+    }
 }
 
 /// 나라마다 본토인 칸. 그 나라의 땅을 이웃끼리 이은 덩어리 가운데 공장 레벨의 합이 가장 큰 것이고,
@@ -380,6 +427,31 @@ impl<'a> Ground<'a> {
                 let lost = |p: ProvinceId| held(p) && was_ours(p);
                 area.extend(self.flood(edges.iter().map(|&(p, _)| p), lost));
                 *area = self.flood(area.iter().copied(), held);
+                self.edges_around(area)
+            }
+        }
+    }
+
+    /// 맡던 경계만 알고 전선을 다시 찾는다([`resume`]).
+    fn find_front(
+        &self,
+        against: &mut Against,
+        edges: &[(ProvinceId, ProvinceId)],
+    ) -> Vec<(ProvinceId, ProvinceId)> {
+        match against {
+            // 맡던 우리 땅은 경계의 바깥쪽 칸에 막힌 안쪽이다. 그 안에서 지금 우리 것인 칸과, 경계 바로 밖에서 얻은 칸에서 이어진
+            // 땅을 모두 맡는다.
+            Against::Everyone => {
+                let beyond: BTreeSet<_> = edges.iter().map(|&(_, q)| q).collect();
+                let inside = |p: ProvinceId| !beyond.contains(&p);
+                let mut land = self.flood(edges.iter().map(|&(p, _)| p), inside);
+                land.extend(&beyond);
+                self.edges_of(&self.flood(land, |p| self.ours(p)))
+            }
+            // 잃은 우리 칸도 이제 그 나라의 것이면 맡던 땅이다.
+            Against::Land { nation, area } => {
+                area.extend(edges.iter().map(|&(p, _)| p));
+                *area = self.flood(area.iter().copied(), |p| self.held(p, *nation));
                 self.edges_around(area)
             }
         }

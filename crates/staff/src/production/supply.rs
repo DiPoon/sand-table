@@ -73,7 +73,7 @@ pub(crate) struct Narrow {
     pub since: u64,
 }
 
-/// 자동 보급의 기억. 참모의 저장에 함께 들어간다.
+/// 자동 보급의 기억. 플레이어가 정한 것(`rally`, `favored`)만 맡긴다.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Supply {
     /// 플레이어가 "여기에 먼저 모으기"로 가리킨 칸. 번호 순.

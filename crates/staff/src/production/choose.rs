@@ -205,7 +205,7 @@ impl Production {
 
     /// 이 철도로 무엇을 이으려는가. 일의 표지에 남아, 플레이어가 취소하면 무엇을 그만둘지 안다. 허브 잇기면 두 허브, 막힌
     /// 철도 풀기면 더 나르게 될 칸이다. 막힌 칸 여럿이 한 변을 함께 쓰면 둘까지 적는다.
-    fn aim(&self, line: Line, task: Task) -> [Option<ProvinceId>; 2] {
+    pub(super) fn aim(&self, line: Line, task: Task) -> [Option<ProvinceId>; 2] {
         let Task::Rail { a, b, .. } = task else {
             return [None; 2];
         };

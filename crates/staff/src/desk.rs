@@ -1,4 +1,4 @@
-//! 참모의 책상: 지난 뷰까지에서 아는 판과 계획 전부. 저장하는 것도 이것이다([`crate::codec`]).
+//! 참모의 책상: 지난 뷰까지에서 아는 판과 계획 전부. 다시 접속하면 뷰에서 되만든다([`crate::restart`]).
 //!
 //! 참모는 틱과 틱 사이만 본다. 한 틱 안에서 무슨 일이 있었는지는 앞뒤의 뷰를 견줘 알아내고
 //! ([`Desk::observe`]), 다음 틱에 사단이 할 일은 그 틱이 시작되기 전에 정한다([`Desk::deploy`]).
@@ -19,7 +19,7 @@ use crate::objectives::{Enemy, Mission};
 use crate::orders::attach;
 use crate::path::Pathfinder;
 use crate::placement::{Deployment, Pairs};
-use crate::share::{held_front, overlaps};
+use crate::share::{front_cells, held_front, overlaps};
 
 /// 지난 뷰까지에서 아는 판과 계획.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,10 +121,7 @@ impl Desk {
         let gone = self.meet_corps(view);
         self.enemies.clear();
         let enemies = view.divisions.iter().filter(|d| d.own.is_none());
-        self.enemies.extend(enemies.map(|d| Enemy {
-            location: d.province,
-            retreating: d.retreating,
-        }));
+        self.enemies.extend(enemies.map(Enemy::seen));
         let control: Vec<_> = view.provinces.iter().map(|p| p.controller).collect();
         if self.control.len() != control.len() {
             self.control.clone_from(&control);
@@ -175,7 +172,7 @@ impl Desk {
     /// 서버에 있는 군단을 조직의 목록에 넣고, 없어진 것은 뺀다. 야전군은 서버가 모르는 참모의 것이다.
     ///
     /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 해체한 군단들을 돌려준다.
-    fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
+    pub(crate) fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
         let gone = self.dissolved(view);
         for &id in &gone {
             if let Some(i) = army::find(&self.armies, id) {
@@ -215,11 +212,7 @@ impl Desk {
     }
 
     /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
-    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다. 이 참모가 미리 적어 둔 편성이 서버에 닿지
-    /// 않았을 수 있고, 다른 브라우저가 낸 것일 수도 있다. 해체된 군단들을 돌려준다.
-    ///
-    /// 접수된 편성을 이 참모가 벌써 적어 두었으면 그대로다: 편입된 사단은 옛 자리를 이미 버렸으므로 되돌렸다가 다시 옮겨도
-    /// 잃을 것이 없다.
+    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다. 해체된 군단들을 돌려준다.
     pub(crate) fn realign(&mut self, view: &View, pending: &[sim::Order]) -> Vec<ArmyId> {
         let mut gone = self.meet_corps(view);
         self.founding = 0;
@@ -419,7 +412,7 @@ impl Desk {
     }
 
     /// 가용 병력과 집결 대기를 조직에 적는다. 전멸해도 편성과 명령은 유지한다.
-    fn mark_losses(&mut self, map: &Map) {
+    pub(crate) fn mark_losses(&mut self, map: &Map) {
         // 공격이 끊긴 틱에는 길이 없고, 다음 배치가 다시 길을 준다.
         let waiting: Vec<bool> = self
             .divisions
@@ -668,6 +661,47 @@ impl Desk {
             }
         }
         shared
+    }
+
+    /// 이 조직을 따르는 가용 사단의 칸 번호.
+    pub(crate) fn troops(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let follows = move |d: &Division| {
+            let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+            d.available() && owner == Some(index)
+        };
+        (0..self.divisions.len()).filter(move |&i| follows(&self.divisions[i]))
+    }
+
+    /// 야전군이 나눈 구간을 지금 선 사단들로 다시 그린다. 사단의 자리는 그대로다. 다시 접속했을 때 쓴다.
+    pub(crate) fn draw_sectors(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
+        for index in 0..self.armies.len() {
+            let army = &self.armies[index];
+            let shared = army.running || army.wait == Some(Wait::Paused);
+            if !army.field || !shared || army.destination.is_some() {
+                continue;
+            }
+            let area = match army.queue.first() {
+                Some(Mission::Occupy(area)) => area.clone(),
+                front => front_cells(front).unwrap_or_default(),
+            };
+            let mut troops: Vec<_> = self.troops(index).collect();
+            if area.is_empty() || troops.is_empty() {
+                continue;
+            }
+            troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
+            let deployment = Deployment {
+                map,
+                faction: self.faction,
+                control: &self.control,
+                enemies: &self.enemies,
+                armies: &self.armies,
+                pathfinder,
+                pairs,
+                costs,
+            };
+            let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
+            self.armies[index].sectors = sectors;
+        }
     }
 
     /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을

@@ -1,0 +1,302 @@
+//! 새로 시작한 참모를 끊기지 않은 참모와 견준다(operations.md §8). 정한 것이 모두 서버에 닿았으면 어느 사단도 새 이동을 받지 않는다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::script::{Mood, Script};
+use common::{Game, play, worlds};
+use sim::testkit::{add_army, add_division, grid};
+use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Order as Basic, ProvinceId};
+use staff::{Assignment, Division, Map, Order, Plans, Staff, Task};
+use view::View;
+
+/// 맡겨 둔 바이트에서 새로 시작한다.
+fn restarted(
+    map: &Map,
+    faction: FactionId,
+    view: &View,
+    pending: &[Basic],
+    staff: &mut Staff,
+) -> Staff {
+    let plans = staff.plans();
+    let read = Plans::read(map, faction, &plans.write(map, faction)).unwrap();
+    assert_eq!(read, plans);
+    Staff::restart(map.clone(), faction, view, pending, Some(&read))
+}
+
+fn moves(orders: &[Basic]) -> Vec<&Basic> {
+    orders.iter().filter(|o| o.division().is_some()).collect()
+}
+
+/// 사단이 받아 둔 일. 후퇴의 길은 서버의 것이다. 집결하는 사단이 적지 너머로 갈 길은 아무 데도 적혀 있지 않으므로, 아군 땅의
+/// 길과 목적지만 본다.
+fn doing(view: &View, d: &Division) -> impl PartialEq + std::fmt::Debug + use<> {
+    let mut path: Vec<_> = d.path.iter().copied().collect();
+    if matches!(d.assignment, Assignment::Rally | Assignment::Recovering) {
+        let ours = |p: &ProvinceId| view.provinces[p.index()].own.is_some();
+        let end = path.last().copied();
+        path = path.into_iter().take_while(ours).chain(end).collect();
+        path.dedup();
+    }
+    let path = (!d.retreating).then_some(path);
+    (d.id, d.corps, path, d.waypoints.clone())
+}
+
+/// 진영마다 틱마다 다시 접속해 본다: 답이 새 이동을 하나도 담지 않고, 정한 것과 사단의 길과 직접 보낸 것이 그대로다. 한 자리에서
+/// 다섯 번 되풀이해도 같다.
+#[test]
+fn a_restart_moves_nobody() {
+    let mut late = 0;
+    let (mut restarts, mut walking, mut by_hand, mut fields) = (0, 0, 0, 0);
+    for seed in 0..24 {
+        let mood = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland][seed % 4];
+        let seed = u64::try_from(seed).unwrap();
+        let mut game = Game::new(worlds::random(seed), seed);
+        let map = Map::of(&game.world);
+        let factions: Vec<_> = (0..map.factions).map(FactionId::from_index).collect();
+        let mut scripts: Vec<_> = factions
+            .iter()
+            .map(|&f| Script::new(f, seed, mood))
+            .collect();
+        while game.state.tick < 200 && !game.is_over() {
+            let (orders, works) = play(&mut game, &mut scripts);
+            // 이 틱의 명령을 모두 내고, 그것이 적용되기 전에 끊긴다.
+            let mut next = Vec::new();
+            for (index, &faction) in factions.iter().enumerate() {
+                let mut staff = game.staffs[index].clone();
+                let mine = orders.iter().filter(|(f, _)| *f == faction);
+                for (_, order) in mine {
+                    let _ = staff.order(order);
+                }
+                let own = works.iter().filter(|c: &&Command| c.faction == faction);
+                let mut pending: Vec<_> = own.map(|c| c.order.clone()).collect();
+                pending.extend(staff.commands());
+                let what = format!("seed {seed}, tick {}, {faction:?}", game.state.tick);
+                let view = &game.views[index];
+                let mut again = staff.clone();
+                for _ in 0..5 {
+                    again = restarted(&map, faction, view, &pending, &mut again);
+                    let given = again.commands();
+                    assert_eq!(moves(&given), Vec::<&Basic>::new(), "{what}");
+                    assert_eq!(again.plans(), staff.plans(), "{what}");
+                    let then: Vec<_> = staff.divisions().iter().map(|d| doing(view, d)).collect();
+                    let now: Vec<_> = again.divisions().iter().map(|d| doing(view, d)).collect();
+                    assert_eq!(now, then, "{what}");
+                    assert!(again.cut_short().is_empty(), "{what}");
+                    // 멈춰 둔 야전군이 보이는 구간은 멈춘 때의 것일 수도 있다.
+                    let sectors = |s: &mut Staff| -> Vec<_> {
+                        let running = s.armies().filter(|a| a.running);
+                        running.map(|a| a.sectors.clone()).collect()
+                    };
+                    assert_eq!(sectors(&mut again), sectors(&mut staff), "{what}");
+                    restarts += 1;
+                }
+                let divisions = staff.divisions();
+                let walks = |d: &&Division| !d.path.is_empty();
+                walking += divisions.iter().filter(walks).count();
+                let manual = |d: &&Division| d.assignment == Assignment::Manual;
+                by_hand += divisions.iter().filter(manual).count();
+                next.push(again);
+                fields += staff.armies().filter(|a| !a.sectors.is_empty()).count();
+            }
+            game.step(&orders, &works);
+            // 그 틱이 지난 뒤에 내는 이동도 같다. 적지 앞에서 길이 끊긴 채 모이던 사단만 다를 수 있다: 쉬던 중인지 가던 중인지
+            // 서버의 길로는 알 수 없어 쉬던 것으로 본다. 그런 사단은 조직력을 조금 더 채우고 간다.
+            for (index, mut again) in next.into_iter().enumerate() {
+                let mut staff = game.staffs[index].clone();
+                again.observe(&game.views[index]);
+                let (now, then) = (again.commands(), staff.commands());
+                let mut gathers = |id| {
+                    let d = staff.divisions().iter().find(|d| d.id == id).unwrap();
+                    matches!(d.assignment, Assignment::Rally | Assignment::Recovering)
+                };
+                let (now, then) = (moves(&now), moves(&then));
+                let odd = |a: &[&Basic], b: &[&Basic]| -> Vec<DivisionId> {
+                    let odd = a.iter().filter(|o| !b.contains(o));
+                    odd.filter_map(|o| o.division()).collect()
+                };
+                for id in odd(&now, &then).into_iter().chain(odd(&then, &now)) {
+                    let tick = game.state.tick;
+                    assert!(gathers(id), "seed {seed}, tick {tick}, {id:?}");
+                    late += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late"
+    );
+    assert!(late <= 20 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
+}
+
+/// 한 나라의 판. 상대는 없고, 검사가 땅의 주인을 바로 바꾼다.
+struct Away {
+    engine: Engine,
+    state: sim::State,
+    staff: Staff,
+}
+
+impl Away {
+    const US: usize = 0;
+
+    /// 가로 `width`, 세로 `height`의 격자. 앞의 `ours`열이 우리 땅이고, 군단 하나의 사단들이 `at`에 있다.
+    fn new(width: usize, height: usize, ours: usize, at: &[usize]) -> (Self, ArmyId) {
+        let mut world = grid(width, height, 2, 0);
+        let army = add_army(&mut world, Self::US, "A");
+        for &at in at {
+            add_division(&mut world, Self::US, at, Some(army));
+        }
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(1);
+        for (index, province) in state.provinces.iter_mut().enumerate() {
+            let owner = usize::from(index % width >= ours);
+            province.controller = Some(FactionId::from_index(owner));
+        }
+        let staff = Staff::new(Map::of(engine.world()), Self::us());
+        let mut game = Self {
+            engine,
+            state,
+            staff,
+        };
+        let view = game.view();
+        game.staff.observe(&view);
+        (game, army)
+    }
+
+    fn us() -> FactionId {
+        FactionId::from_index(Self::US)
+    }
+
+    fn view(&self) -> View {
+        View::build(self.engine.world(), &self.state, Self::us())
+    }
+
+    fn start(&mut self, army: ArmyId, task: Task) {
+        let order_id = 1;
+        self.staff
+            .order(&Order::Queue {
+                army,
+                order_id,
+                task,
+            })
+            .unwrap();
+        self.staff.order(&Order::Start { army }).unwrap();
+    }
+
+    fn run(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            let orders = self.staff.commands().into_iter();
+            let faction = Self::us();
+            let commands: Vec<_> = orders.map(|order| Command { faction, order }).collect();
+            self.engine.step(&mut self.state, &commands);
+            let view = self.view();
+            self.staff.observe(&view);
+        }
+    }
+
+    /// 끊긴 사이에 한 틱이 흐르며 땅의 주인이 바뀌었다. 다시 접속한 참모와, 끊기지 않고 그것을 본 참모.
+    fn lose_sight(mut self, change: &[(usize, usize)]) -> (Staff, Staff) {
+        let _ = self.staff.commands();
+        let plans = self.staff.plans();
+        self.engine.step(&mut self.state, &[]);
+        for &(at, owner) in change {
+            self.state.provinces[at].controller = Some(FactionId::from_index(owner));
+        }
+        let view = self.view();
+        let map = Map::of(self.engine.world());
+        let again = Staff::restart(map, Self::us(), &view, &[], Some(&plans));
+        self.staff.observe(&view);
+        (again, self.staff)
+    }
+}
+
+fn p(index: usize) -> ProvinceId {
+    ProvinceId::from_index(index)
+}
+
+/// 조직마다 남은 작전, 실행하는가, 끝난 까닭.
+fn operations(staff: &mut Staff) -> impl PartialEq + std::fmt::Debug + use<> {
+    let armies = staff.armies();
+    let of = |a: &staff::Army| (a.queue.clone(), a.running, a.wait, a.ended);
+    armies.map(of).collect::<Vec<_>>()
+}
+
+fn same(again: &mut Staff, staff: &mut Staff, moved: usize) {
+    let (given, expected) = (again.commands(), staff.commands());
+    assert_eq!(moves(&given), moves(&expected));
+    assert_eq!(moves(&given).len(), moved);
+    assert_eq!(operations(again), operations(staff));
+}
+
+/// 끊긴 사이에 전선이 옮겨 갔으면 사단들이 새 전선으로 간다.
+#[test]
+fn a_front_that_moved_out_of_sight_is_manned_again() {
+    let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+    game.start(army, Task::Front(p(3)));
+    game.run(3);
+    let gained = [(4, 0), (12, 0), (20, 0), (28, 0)];
+    let (mut again, mut staff) = game.lose_sight(&gained);
+    same(&mut again, &mut staff, 4);
+}
+
+/// 적의 땅을 마주한 전선은 그 나라가 우리에게서 빼앗은 칸도 따라간다. 이어지던 칸을 우리가 얻어 외따로 남았어도 그렇다.
+#[test]
+fn a_front_against_a_land_follows_what_was_lost_out_of_sight() {
+    let (mut game, army) = Away::new(8, 1, 4, &[1]);
+    game.start(army, Task::Front(p(4)));
+    game.run(1);
+    let (mut again, mut staff) = game.lose_sight(&[(3, 1), (4, 0)]);
+    let (given, expected) = (again.commands(), staff.commands());
+    assert_eq!(moves(&given), moves(&expected));
+    assert_eq!(operations(&mut again), operations(&mut staff));
+}
+
+/// 끊긴 사이에 칠 칸을 다 얻었으면 그 칸들에 나눠 선다.
+#[test]
+fn an_area_that_was_taken_out_of_sight_is_held() {
+    let (mut game, army) = Away::new(8, 4, 4, &[11, 11, 11]);
+    game.start(army, Task::Occupy(vec![p(4), p(12), p(20)]));
+    game.run(1);
+    for d in &mut game.state.divisions {
+        (d.location, d.path) = (p(12), Default::default());
+    }
+    let (mut again, mut staff) = game.lose_sight(&[(4, 0), (12, 0), (20, 0)]);
+    same(&mut again, &mut staff, 2);
+}
+
+/// 포위한 땅이 보지 못한 사이에 본토와 이어졌으면 그 작전은 실패한 것이다.
+#[test]
+fn a_pocket_that_was_relieved_out_of_sight_is_lost() {
+    let (mut game, army) = Away::new(8, 1, 5, &[2]);
+    game.state.provinces[3].controller = Some(FactionId::from_index(1));
+    game.state.tick += 1;
+    let view = game.view();
+    game.staff.observe(&view);
+    game.start(army, Task::Destroy(p(3)));
+    game.run(1);
+    let (mut again, mut staff) = game.lose_sight(&[(4, 1)]);
+    let (given, expected) = (again.commands(), staff.commands());
+    assert_eq!(moves(&given), moves(&expected));
+    assert_eq!(moves(&given).len(), 1, "가던 사단을 세운다");
+    assert_eq!(operations(&mut again), operations(&mut staff));
+}
+
+/// 서버에는 길의 앞부분만 있다. 다시 접속해도 가려던 곳까지 마저 간다.
+#[test]
+fn a_way_longer_than_the_server_keeps_is_walked_to_its_end() {
+    let (mut game, _) = Away::new(200, 1, 199, &[0]);
+    let division = DivisionId(1);
+    let to = p(198);
+    let order = Order::Move {
+        division,
+        destination: to,
+    };
+    game.staff.order(&order).unwrap();
+    game.run(2);
+    let (mut again, mut staff) = game.lose_sight(&[]);
+    assert!(again.cut_short().is_empty());
+    assert_eq!(again.divisions()[0].path, staff.divisions()[0].path);
+    assert_eq!(again.divisions()[0].path.back(), Some(&to));
+}

@@ -15,7 +15,8 @@ use sim::{
     ProvinceId, State, UnitTypeId, Work, WorkId, World,
 };
 use staff::{
-    CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, ProductionList, Progress, Staff, Task,
+    CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, Plans, ProductionList, Progress, Staff,
+    Task,
 };
 use view::View;
 
@@ -73,12 +74,27 @@ impl Match {
         self.staff.observe(&view);
     }
 
-    /// 끊겼다가 다시 접속한다. `accepted`는 서버가 접수했고 아직 적용하지 않은 명령이다.
+    /// 맡겨 둘 것을 바이트로 썼다가 되읽은 것.
+    fn plans(&mut self) -> Plans {
+        let map = Map::of(self.engine.world());
+        let plans = self.staff.plans();
+        let read = Plans::read(&map, self.us, &plans.write(&map, self.us)).unwrap();
+        assert_eq!(read, plans);
+        read
+    }
+
+    /// `plans`가 맡아 둔 것일 때 다시 접속한다. `accepted`는 서버가 접수했고 아직 적용하지 않은 명령이다.
+    fn come_back(&mut self, plans: &Plans, accepted: &[Basic]) {
+        let world = self.engine.world();
+        let view = View::build(world, &self.state, self.us);
+        self.staff = Staff::restart(Map::of(world), self.us, &view, accepted, Some(plans));
+        self.staff.receive_everywhere();
+    }
+
+    /// 끊겼다가 바로 다시 접속한다.
     fn rejoin(&mut self, accepted: &[Basic]) {
-        let view = View::build(self.engine.world(), &self.state, self.us);
-        let told = |o: &&Basic| o.organizes() || o.plans_works(); // 보내기와 이동은 알리지 않는다
-        let accepted: Vec<_> = accepted.iter().filter(told).cloned().collect();
-        self.staff.rejoin(&view, &accepted);
+        let plans = self.plans();
+        self.come_back(&plans, accepted);
     }
 
     /// 참모가 낸 것을 접속이 끊겨 잃는다. 잃은 것 가운데 일에 대한 것을 돌려준다.
@@ -1468,6 +1484,15 @@ fn no_more_factories_are_built_while_some_stand_still() {
     assert!(levels(&game) <= before + u32::try_from(going).unwrap());
     let (game, _) = play(false);
     assert_ne!(game.progress(Line::Factories), Progress::Idle);
+
+    // 쉬는 동안 다시 접속해도 쉰다.
+    let (mut game, fill) = play(true);
+    let going = game.auto(Line::Factories).len();
+    game.rejoin(&[]);
+    assert_eq!(game.progress(Line::Factories), Progress::Idle);
+    fill(&mut game, 2 * JUDGE_EVERY);
+    assert_eq!(game.progress(Line::Factories), Progress::Idle);
+    assert!(game.auto(Line::Factories).len() <= going);
 }
 
 /// 길이 좁아 조금씩만 와도, 벌여 둔 사단을 두고 새것을 자꾸 벌이지 않는다. 흩뿌리면 모두 늦게 나온다.
@@ -3134,11 +3159,11 @@ fn a_work_nothing_reaches_makes_room_for_another() {
 
 // ---- 저장과 결정론 ----
 
-/// 새로고침해도 목록과 시킨 일, 취소한 것이 그대로이고, 저장하지 않은 참모와 똑같이 이어 간다.
+/// 몇 틱마다 새로고침해도 목록과 취소한 것이 그대로이고, 줄은 하던 만큼 일을 시킨다.
 #[test]
-fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
+fn a_reloaded_staff_goes_on_with_the_same_list() {
     let (world, army) = rich(1);
-    let play = |reload: bool| {
+    let play = |every: u64| {
         let mut game = Match::new(world.clone());
         // 모두 가득 차 있으면 공장을 짓지 않아 할 일이 적다.
         for province in &mut game.state.provinces {
@@ -3159,20 +3184,24 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
                 _ => Vec::new(),
             };
             game.step(by_hand);
-            if reload {
-                let saved = game.staff.save();
-                let map = Map::of(game.world());
-                game.staff = Staff::load(map, us(), &saved).unwrap();
-                assert_eq!(game.staff.save(), saved);
-                game.look();
+            if tick % every == every - 1 {
+                let skipped = skips(&game.staff);
+                game.rejoin(&[]);
                 assert_eq!(*game.staff.production(), list);
+                assert_eq!(skips(&game.staff), skipped);
             }
         }
-        (game.state.clone(), game.log)
+        let factories = game.state.provinces.iter().map(|p| usize::from(p.factory));
+        (game.log.len(), factories.sum::<usize>())
     };
-    let (straight, again) = (play(false), play(true));
-    assert!(straight.1.len() > 20, "{}", straight.1.len());
-    assert_eq!(straight, again);
+    let (orders, factories) = play(1000);
+    for every in [2, 7, 50] {
+        let (again, built) = play(every);
+        // 판을 이어 하는 것과 꼭 같지는 않다: 따지는 때가 다르다. 시킨 일이 68개, 공장이 108레벨이다.
+        assert!(again.abs_diff(orders) <= orders / 10, "{every}: {again}");
+        assert!(built.abs_diff(factories) <= 3, "{every}: {built}");
+    }
+    assert!(orders > 20, "{orders}");
 }
 
 /// 재고를 채우느라 멈춰 둔 것은 일에 적혀 있다. 기억이 없는 참모도 목록이 멈춘 것을 알아보고, 재고가 찬 다음에 잇는다.
@@ -3195,12 +3224,12 @@ fn a_work_held_for_the_stock_goes_on_even_without_the_memory() {
         game.give(&list);
         game.run(3);
         assert!(game.works()[0].paused());
-        let map = Map::of(game.world());
-        game.staff = match memory {
-            true => Staff::load(map, us(), &game.staff.save()).unwrap(),
-            false => Staff::new(map, us()),
-        };
-        game.look();
+        if memory {
+            game.rejoin(&[]);
+        } else {
+            game.staff = Staff::new(Map::of(game.world()), us());
+            game.look();
+        }
         game.give(&list);
         game.run(1500);
         assert!(game.stock() > 0);
@@ -3208,38 +3237,6 @@ fn a_work_held_for_the_stock_goes_on_even_without_the_memory() {
     };
     assert!(built(true));
     assert!(built(false));
-}
-
-/// 철도의 두 줄이 기억하는 것(무엇을 풀고 이으려던 변인지, 취소한 길)도 새로고침을 견딘다.
-#[test]
-fn a_reloaded_staff_remembers_what_its_railways_were_for() {
-    let play = |reload: bool| {
-        let mut game = detour(5, &round(5));
-        game.state.provinces[7].hub = 1; // 떨어진 허브는 아니지만, 아랫줄 가운데도 받는다
-        game.look();
-        game.turn_on(&[Line::Connect, Line::Rails]);
-        for tick in 0..200 {
-            let by_hand = match tick {
-                34 => vec![Basic::CancelWorks {
-                    works: game.works().iter().map(|w| w.id).collect(),
-                    by: None,
-                }],
-                _ => Vec::new(),
-            };
-            game.step(by_hand);
-            if reload {
-                let saved = game.staff.save();
-                let map = Map::of(game.world());
-                game.staff = Staff::load(map, us(), &saved).unwrap();
-                assert_eq!(game.staff.save(), saved);
-                game.look();
-            }
-        }
-        let skipped = game.staff.given_up(Line::Rails);
-        assert!(skipped > 0);
-        (game.state.clone(), game.log, skipped)
-    };
-    assert_eq!(play(false), play(true));
 }
 
 /// 기억이 없는 참모도 어느 줄이 무엇을 시켰는지 일에서 읽는다. 플레이어가 손댄 것은 플레이어의 것이다.
@@ -3719,7 +3716,9 @@ fn the_corps_that_receive_are_kept_over_a_reload() {
     game.run(40);
     let before = game.staff.receivers().to_vec();
     assert_eq!(before.len(), 2);
-    game.staff = Staff::load(Map::of(game.world()), us(), &game.staff.save()).unwrap();
+    // 멈춘 판에서 새로고침해도 어떤 형편인지 바로 보인다.
+    assert!(before.iter().all(|r| r.progress != Progress::Off));
+    game.rejoin(&[]);
     assert_eq!(game.staff.receivers(), before);
     let unknown = Order::Receive {
         army: ArmyId(99),
@@ -3816,14 +3815,13 @@ fn a_new_corps_of_the_same_number_has_nothing_of_the_old_one() {
             game.run(1);
         } else {
             // 다른 브라우저에서 했고, 이 참모는 그 앞의 기억을 되읽는다.
-            let saved = game.staff.save();
+            let saved = game.plans();
             let again = Basic::Assign {
                 divisions: vec![first],
                 to: Membership::New,
             };
             game.step(vec![Basic::DissolveCorps { army: old.since(0) }, again]);
-            game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
-            game.look();
+            game.come_back(&saved, &[]);
         }
         let d = game.state.divisions[0].clone();
         assert_eq!(d.army, Some(old), "새 군단이 그 번호를 받았다");
@@ -3891,12 +3889,11 @@ fn a_corps_dissolved_out_of_sight_is_gone_from_its_field_army() {
     let (mut game, corps) = split(&[&[1, 7], &[4, 10]]);
     hold_as_field(&mut game, &corps, p(2));
     game.run(5);
-    let saved = game.staff.save();
+    let saved = game.plans();
     game.step(vec![Basic::DissolveCorps {
         army: corps[1].since(0),
     }]);
-    game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
-    game.look();
+    game.come_back(&saved, &[]);
     let field = game.staff.armies().find(|a| a.field).unwrap().clone();
     assert!(field.sectors.iter().all(|s| s.1 == corps[0]), "{field:?}");
 }
@@ -4152,7 +4149,7 @@ fn what_is_raised_by_hand_for_a_new_corps_is_not_what_was_asked_for_the_old_one(
                     game.order(Order::Dropped(order.clone()));
                 }
             }
-            let saved = game.staff.save();
+            let saved = game.plans();
             // 다른 브라우저에서 이어 한다.
             let mut act = |orders: Vec<Basic>| {
                 let commands = orders.into_iter().map(|order| Command {
@@ -4186,8 +4183,7 @@ fn what_is_raised_by_hand_for_a_new_corps_is_not_what_was_asked_for_the_old_one(
             act(vec![again]);
             assert_eq!(game.state.tick, start + seen);
             assert_eq!(game.state.divisions[0].army, Some(corps[0]));
-            game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
-            game.look();
+            game.come_back(&saved, &[]);
             let by_hand =
                 |w: &&Work| matches!(w.job, Job::Raise { army, .. } if army == Some(corps[0]));
             assert_eq!(game.works().iter().filter(by_hand).count(), 1);
@@ -4259,7 +4255,7 @@ fn only_what_the_server_took_of_the_lists_orders_is_still_the_lists() {
     }
 }
 
-/// 정해 두고 아직 내지 않은 것은 다시 접속한 뒤에 나간다. 목록의 것이다.
+/// 정해 두고 아직 내지 않은 것은 다시 접속한 뒤에 다시 정해져 나간다. 목록의 것이다.
 #[test]
 fn what_was_not_given_out_yet_goes_out_after_joining_again() {
     let mut game = Match::new(rich(1).0);
@@ -4269,7 +4265,7 @@ fn what_was_not_given_out_yet_goes_out_after_joining_again() {
         given.any(|o| o.plans_works())
     });
     game.rejoin(&[]);
-    game.step(Vec::new());
+    game.run(2); // 돌아온 뷰로는 시키지 않는다
     assert!(!game.works().is_empty());
     assert_eq!(game.auto(Line::Factories).len(), game.works().len());
 }
@@ -4437,11 +4433,9 @@ fn a_division_taken_back_in_vain_is_still_there() {
         };
         let given = game.lose();
         game.rejoin(if arrived { &given } else { &[] });
-        // 화면의 "거둔 것"은 다음 틱에 다시 센다.
         game.step(if arrived { given } else { Vec::new() });
         assert_eq!(game.works().iter().any(|w| lost.contains(&w.id)), !arrived);
-        let withdrawn = game.staff.standing(Line::Raise).withdrawn;
-        assert_eq!(withdrawn, usize::from(arrived));
+        assert_eq!(game.staff.given_up(Line::Raise), 0, "{arrived}");
         if !arrived {
             game.step(vec![Basic::CancelWorks {
                 works: lost,
@@ -4452,9 +4446,26 @@ fn a_division_taken_back_in_vain_is_still_there() {
     }
 }
 
-/// 틱마다, 낸 것을 서버가 모두 접수한 다음 다시 접속해도, 끊기지 않은 판과 똑같다.
+/// 줄마다, 플레이어가 취소해 건너뛰는 것의 수.
+fn skips(staff: &Staff) -> Vec<usize> {
+    let lines = staff.production().lines.iter();
+    lines.map(|&(line, _)| staff.given_up(line)).collect()
+}
+
+/// 자동 생산이 기억하는 것 가운데 밖에서 보이는 것.
+fn remembers(staff: &mut Staff) -> impl PartialEq + std::fmt::Debug + use<> {
+    let auto = staff.auto_works().iter().map(|w| (w.id, w.line));
+    let auto: Vec<_> = auto.collect();
+    let held: Vec<_> = staff.held_works().collect();
+    let skipped = skips(staff);
+    let receivers: Vec<_> = staff.receivers().iter().map(|r| r.army).collect();
+    (staff.plans(), auto, held, skipped, receivers)
+}
+
+/// 틱마다, 낸 것을 서버가 모두 접수한 다음 다시 접속해 본다: 답이 새 일이나 보내기를 담지 않고, 어느 일이 어느 줄의 것이고 무엇을
+/// 멈추고 건너뛰는지가 끊기지 않은 참모와 같다. 적용된 뒤에도 같다.
 #[test]
-fn joining_again_every_tick_changes_nothing() {
+fn joining_again_orders_nothing_new() {
     let factories = || {
         let mut game = Match::new(rich(1).0);
         game.turn_on(&[Line::Factories, Line::Stock, Line::Raise]);
@@ -4480,23 +4491,52 @@ fn joining_again_every_tick_changes_nothing() {
         game
     };
     let mut kinds = BTreeSet::new();
-    let mut play = |mut game: Match, wounded: bool, again: bool| {
-        for _ in 0..300 {
+    let mut play = |mut game: Match, wounded: bool| {
+        for index in 0..game.world().armies.len() {
+            let army = ArmyId::from_index(index);
+            game.order(Order::Receive { army, on: true });
+        }
+        let mut skipped = 0;
+        for tick in 0..300 {
             if wounded {
                 wound(&mut game);
             }
-            let given = game.staff.commands();
+            let mut given = game.staff.commands();
+            if tick == 60 {
+                // 플레이어가 첫 일을 취소한다.
+                let works: Vec<_> = game.works().iter().take(1).map(|w| w.id).collect();
+                let stage = CancelStage::Sent;
+                game.order(Order::Cancelled {
+                    works: works.clone(),
+                    stage,
+                });
+                if !works.is_empty() {
+                    given.push(Basic::CancelWorks { works, by: None });
+                }
+            }
             for order in given.iter().filter(|o| o.plans_works() || o.ships()) {
                 let paused = matches!(order, Basic::PauseWorks { paused: true, .. });
                 kinds.insert((order.kind(), paused));
             }
-            if again {
-                game.rejoin(&given);
-                let more = game.staff.commands();
-                assert!(
-                    more.iter().all(|o| !o.plans_works() && !o.ships()),
-                    "{more:?}"
-                );
+            let before = game.staff.clone();
+            game.rejoin(&given);
+            let more = game.staff.commands();
+            assert!(
+                more.iter().all(|o| !o.plans_works() && !o.ships()),
+                "{tick}: {more:?}"
+            );
+            let mut again = core::mem::replace(&mut game.staff, before);
+            assert_eq!(remembers(&mut again), remembers(&mut game.staff), "{tick}");
+            // 줄의 형편도 보인다. 하루를 세어야 아는 것(막힌 철도, 놀리는 생산)만 처음부터 다시 센다.
+            for &(line, _) in &game.staff.production().lines {
+                let progress = |staff: &Staff| staff.standing(line).progress;
+                let (now, then) = (progress(&again), progress(&game.staff));
+                let told = match line {
+                    Line::Raise | Line::Connect => now == then,
+                    Line::Rails => now != Progress::Met || then != Progress::Working,
+                    _ => true,
+                };
+                assert!(told || tick == 0, "{tick} {line:?}: {now:?}, {then:?}");
             }
             let commands = given.into_iter().map(|order| Command {
                 faction: us(),
@@ -4505,16 +4545,20 @@ fn joining_again_every_tick_changes_nothing() {
             let commands: Vec<_> = commands.collect();
             game.engine.step(&mut game.state, &commands);
             game.look();
+            let view = View::build(game.engine.world(), &game.state, us());
+            again.observe(&view);
+            let auto =
+                |s: &Staff| -> Vec<_> { s.auto_works().iter().map(|w| (w.id, w.line)).collect() };
+            assert_eq!(auto(&again), auto(&game.staff), "after {tick}");
+            skipped += skips(&again).iter().sum::<usize>();
+            assert_eq!(skips(&again), skips(&game.staff), "after {tick}");
         }
-        game.state.hash()
+        skipped
     };
-    assert_eq!(
-        play(factories(), false, false),
-        play(factories(), false, true)
-    );
-    assert_eq!(play(waiting(), false, false), play(waiting(), false, true));
-    assert_eq!(play(rails(), false, false), play(rails(), false, true));
-    assert_eq!(play(blocked(), true, false), play(blocked(), true, true));
+    let games = [(factories(), false), (waiting(), false), (rails(), false)];
+    let skipped = games.map(|(game, wounded)| play(game, wounded));
+    assert!(skipped.iter().sum::<usize>() > 0, "{skipped:?}");
+    play(blocked(), true);
     // 짓기, 철도, 창설, 멈춤, 잇기, 거두기, 보내기, 보내기 거두기.
     assert_eq!(kinds.len(), 8, "{kinds:?}");
 }
@@ -4574,6 +4618,43 @@ fn what_arrived_late_and_waits_is_still_the_lists() {
     game.step(given);
     assert!(!game.works().is_empty());
     assert_eq!(game.staff.auto_works().len(), game.works().len());
+}
+
+/// 서버가 죽었다 살아나 판이 되돌아가면, 취소했던 일은 없어진 것이 아니라 아직 시키지 않은 것이다. 건너뛰지 않는다.
+#[test]
+fn a_cancel_that_was_undone_by_going_back_is_forgotten() {
+    for back in [false, true] {
+        let mut game = Match::new(rich(1).0);
+        let before = game.state.clone();
+        game.turn_on(&[Line::Factories]);
+        game.until("it builds", 20, |g| !g.works().is_empty());
+        let (works, stage) = (vec![game.works()[0].id], CancelStage::Sent);
+        let cancel = Basic::CancelWorks {
+            works: works.clone(),
+            by: None,
+        };
+        game.order(Order::Cancelled { works, stage });
+        let kept = game.plans();
+        if back {
+            game.state = before;
+        } else {
+            game.engine.step(
+                &mut game.state,
+                &[Command {
+                    faction: us(),
+                    order: cancel,
+                }],
+            );
+        }
+        game.come_back(&kept, &[]);
+        assert_eq!(game.staff.given_up(Line::Factories), usize::from(!back));
+        assert!(
+            game.staff
+                .production()
+                .lines
+                .contains(&(Line::Factories, true))
+        );
+    }
 }
 
 /// 다른 브라우저가 한 번에 시킨 둘 가운데 하나를, 닿지 않은 제 것으로 알지 않는다. 적용되기 전에 돌아와도, 적용된 뒤에 돌아와도,
@@ -4735,7 +4816,7 @@ fn divisions_ordered_elsewhere_and_not_yet_begun_count_for_the_corps() {
 }
 
 /// 서버가 접수했고 아직 적용하지 않은 일의 명령이 있으면, 돌아온 뷰로는 아무것도 시키지 않고 그것이 보이는 다음 뷰부터 따진다.
-/// 무엇이 기다리든 그 뒤로는 적용된 다음에 돌아온 판과 똑같다. 기다리는 것이 없으면 바로 따진다.
+/// 무엇이 기다리든 그 뒤로는 적용된 다음에 돌아온 판과 똑같다. 기다리는 것이 없어도 그렇다.
 #[test]
 fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
     for kind in [
@@ -4796,6 +4877,10 @@ fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
             };
             // 목록을 고치고 바로 나갔다. 돌아오면 그 뷰에서 따질 때다.
             game.turn_on(&[Line::Connect, Line::Rails, Line::Factories, Line::Raise]);
+            if kind == "cancel" {
+                let (works, stage) = (vec![work], CancelStage::Sent);
+                game.order(Order::Cancelled { works, stage });
+            }
             game.lose();
             game.engine.step(&mut game.state, &[]);
             if applied {
@@ -4811,11 +4896,13 @@ fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
                 game.rejoin(&waiting);
                 let given = game.staff.clone().commands();
                 let given = given.iter().any(|o| o.plans_works() || o.ships());
-                assert_eq!(given, kind == "none", "{kind}");
+                assert!(!given, "{kind}");
                 game.step(waiting);
             }
-            game.run(60);
-            let works = game.works().iter().map(|w| (w.job.clone(), w.paused()));
+            // 처음 따져 시킨 것이 보일 때까지. 더 두면 따지는 때가 달라 갈린다.
+            game.run(3);
+            // 적용된 다음에 돌아오면 한 틱 늦게 따지므로, 얼마나 됐는지는 견주지 않는다.
+            let works = game.works().iter().map(|w| (w.job.sites(), w.paused()));
             let works: Vec<_> = works.collect();
             (
                 works,

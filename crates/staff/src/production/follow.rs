@@ -157,7 +157,9 @@ impl Production {
             if let Some(index) = self.asked.iter().position(same) {
                 self.asked.remove(index);
             }
-            self.read_aim(work, line);
+            if let (Task::Rail { a, b, .. }, Some(by)) = (task, work.by) {
+                self.note_aim((a, b), line, by.aim);
+            }
             // 플레이어가 벌써 손댔으면 곧 이어서 옮겨 적는다.
             self.own.push(AutoWork {
                 id: work.id,
@@ -173,13 +175,14 @@ impl Production {
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
     }
 
-    /// 철도로 무엇을 이으려던 것인지 표지에서 읽는다. 시킨 참모면 벌써 안다.
-    fn read_aim(&mut self, work: &Work, line: Line) {
-        let (&Job::Rail { a, b, .. }, Some(by)) = (&work.job, work.by) else {
-            return;
-        };
-        let edge = (a, b);
-        match (line, by.aim) {
+    /// 이 변의 철도로 무엇을 이으려던 것인지 표지에서 옮겨 적는다. 시킨 참모면 벌써 안다.
+    pub(super) fn note_aim(
+        &mut self,
+        edge: (ProvinceId, ProvinceId),
+        line: Line,
+        aim: [Option<ProvinceId>; 2],
+    ) {
+        match (line, aim) {
             (Line::Connect, [Some(from), Some(to)]) => {
                 if !self.joining.contains(&(edge, (from, to))) {
                     self.joining.push((edge, (from, to)));
@@ -308,74 +311,6 @@ impl Production {
         }
     }
 
-    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 똑같은 명령이 있는 것만 남긴다. 나머지는 접수됐다는
-    /// 근거가 없다. 남겨 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
-    ///
-    /// 명령은 통째로 견준다. 목록은 명령 하나에 일을 하나만 적으므로([`super::choose`]), 여럿을 한꺼번에 시킨 명령은 다른 브라우저의
-    /// 것이다.
-    ///
-    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다.
-    ///
-    /// 이 뷰로 따지면 안 되는가를 돌려준다. 잊은 보내기가 있거나, 접수된 일의 명령이 있으면 그렇다: 다른 브라우저가 시킨
-    /// 창설과 짓기, 멈춤과 취소까지 모두 다음 뷰에 적용되어 보인다. 이 뷰로 따지면 그것이 없는 줄 알고 군단마다의 수를 넘겨
-    /// 만들거나, 같은 자리에 낮은 레벨을 또 시킨다.
-    pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) -> bool {
-        let single = |order: &Order| <[Task; 1]>::try_from(tasks(order)).ok();
-        let mut alike: Vec<[Task; 1]> = accepted.iter().filter_map(single).collect();
-        let mut lost = Vec::new();
-        self.asked.retain(|a| {
-            let at = alike.iter().position(|task| *task == [a.task]);
-            if at.map(|at| alike.swap_remove(at)).is_none() {
-                lost.push(a.task);
-            }
-            at.is_some()
-        });
-        // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
-        let lost = |edge| {
-            let same = |task: &Task| matches!(*task, Task::Rail { a, b, .. } if (a, b) == edge);
-            lost.iter().any(same)
-        };
-        self.joining.retain(|&(edge, _)| !lost(edge));
-        self.relieving.retain(|&(edge, _)| !lost(edge));
-        let sends = self.supply.asked.len();
-        self.supply.asked.retain(|a| {
-            let same = |o: &Order| matches!(o, Order::Send { path, amount } if (path, *amount) == (&a.path, a.amount));
-            accepted.iter().any(same)
-        });
-        // 접수된 것까지 적용하면 멈춰 있을 일인가.
-        let will_pause = |id: WorkId| {
-            let last = accepted.iter().rev().find_map(|o| match o {
-                Order::PauseWorks { works, paused, .. } if works.contains(&id) => Some(*paused),
-                _ => None,
-            });
-            last.or(find_work(view, id).map(Work::paused))
-        };
-        self.held.retain_mut(|held| match held.stage {
-            Stage::Pausing(_) => will_pause(held.id) == Some(true),
-            Stage::Resuming(_) if will_pause(held.id) == Some(true) => {
-                held.stage = Stage::Paused;
-                true
-            }
-            _ => true,
-        });
-        let cancels = |id: WorkId| {
-            let of =
-                |o: &Order| matches!(o, Order::CancelWorks { works, .. } if works.contains(&id));
-            accepted.iter().any(of)
-        };
-        for own in &mut self.own {
-            if let Some(tick) = own.withdrawn.filter(|_| !cancels(own.id)) {
-                own.withdrawn = None;
-                // 거두면서 그 허브를 피하기로 한 것도 없던 일이다.
-                if let Task::Raise { at, .. } = own.task {
-                    self.avoided
-                        .retain(|a| (a.line, a.hub, a.since) != (own.line, at, tick));
-                }
-            }
-        }
-        self.supply.asked.len() < sends || accepted.iter().any(Order::plans_works)
-    }
-
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
     /// 것으로 알아본다.
     pub(crate) fn forget(&mut self, dropped: &Order) {
@@ -405,7 +340,7 @@ fn ordered(work: &Work) -> Option<(Line, Task)> {
 }
 
 /// 이 명령으로 서버에 생기는 일. 목록이 시키지 않는 것은 뺀다.
-fn tasks(order: &Order) -> Vec<Task> {
+pub(super) fn tasks(order: &Order) -> Vec<Task> {
     match order {
         &Order::Raise {
             at,

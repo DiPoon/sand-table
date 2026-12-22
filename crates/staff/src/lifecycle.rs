@@ -15,9 +15,35 @@ use crate::share::held_front;
 impl Desk {
     /// 통제권이 `before`에서 지금으로 바뀌었다. 예약과 중지 중인 것까지 모든 작전의 대상을 고친다.
     pub(crate) fn retarget(&mut self, map: &Map, before: &[Option<FactionId>]) {
+        self.refit(|desk, mission| {
+            let (control, factories) = (&desk.control, &desk.factories);
+            let enemies = &desk.enemies;
+            objectives::update(
+                map,
+                before,
+                control,
+                factories,
+                desk.faction,
+                mission,
+                enemies,
+            );
+        });
+    }
+
+    /// 다시 접속했다. 모든 작전의 대상을 지금의 전황에 맞춘다. 앞의 통제권은 모른다([`objectives::resume`]).
+    pub(crate) fn resume_missions(&mut self, map: &Map) {
+        self.refit(|desk, mission| {
+            let (control, factories) = (&desk.control, &desk.factories);
+            let enemies = &desk.enemies;
+            objectives::resume(map, control, factories, desk.faction, mission, enemies);
+        });
+    }
+
+    fn refit(&mut self, change: impl Fn(&Self, &mut Mission)) {
+        let mut armies = core::mem::take(&mut self.armies);
         // 군단마다 같은 본토를 맡는 일이 흔하다. 같은 작전은 한 번만 구한다.
         let mut known: Vec<(Mission, Mission)> = Vec::new();
-        for a in self.armies.iter_mut().filter(|a| !a.queue.is_empty()) {
+        for a in armies.iter_mut().filter(|a| !a.queue.is_empty()) {
             a.redeploy = true;
             for mission in &mut a.queue {
                 if let Some((_, now)) = known.iter().find(|(old, _)| old == mission) {
@@ -25,15 +51,7 @@ impl Desk {
                     continue;
                 }
                 let old = mission.clone();
-                objectives::update(
-                    map,
-                    before,
-                    &self.control,
-                    &self.factories,
-                    self.faction,
-                    mission,
-                    &self.enemies,
-                );
+                change(self, mission);
                 known.push((old, mission.clone()));
             }
             if let Some(Mission::Front { edges, .. }) = a.queue.first() {
@@ -51,6 +69,7 @@ impl Desk {
                 a.sweep_lost = true;
             }
         }
+        self.armies = armies;
     }
 
     /// 마친 작전을 목록에서 빼고, 다 모인 집결을 끝내거나 다음 집결지로 보낸다.

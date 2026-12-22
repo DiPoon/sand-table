@@ -641,7 +641,7 @@ impl TwoCorps {
 
     fn join_again(&mut self, again: Again) {
         self.joined += 1;
-        let session = std::mem::take(&mut self.player.session);
+        let mut session = std::mem::take(&mut self.player.session);
         let saved = session.save();
         self.player
             .rejoin(&mut self.room, self.joined, "f1", &self.world);
@@ -855,9 +855,8 @@ fn joining_again_in_the_same_tick_leaves_the_plan_as_it_was() {
             let ordered = game.plan();
             let memory = game.player.session.save();
             game.join_again(again);
-            // 기억에는 화면에 보이지 않는 것까지 있다. 닿지 않은 것이 없으면 한 바이트도 달라지지 않는다.
-            let same = game.player.session.save() == memory;
-            assert_eq!(same, sent != Sent::Lost, "{again:?} {sent:?}");
+            // 소속은 서버의 것이라 맡기지 않는다. 정한 것은 한 바이트도 달라지지 않는다.
+            assert_eq!(game.player.session.save(), memory, "{again:?} {sent:?}");
             let after = game.plan();
             assert!(after.armies.iter().any(|a| a.running), "{after:?}");
             if sent == Sent::Lost {
@@ -908,7 +907,7 @@ fn messages_out_of_order_are_errors() {
         Err(pb::RejectReason::MatchNotStarted)
     );
     assert!(!session.receive(&welcome).unwrap());
-    assert!(matches!(session.restore(&[1, 2]), Err(Error::Memory(_))));
+    assert!(matches!(session.restore(&[1, 2]), Err(Error::Plans(_))));
     assert!(session.receive(&snapshot).unwrap());
     assert!(matches!(session.restore(&[]), Err(Error::Order(_))));
     assert_eq!(session.order(&start), Err(pb::RejectReason::NoObjective));

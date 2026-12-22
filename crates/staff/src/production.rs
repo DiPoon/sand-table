@@ -12,7 +12,7 @@
 //! - **어디에 먼저 보낼지**: `supply.rs`. 목록을 켜지 않아도 돈다.
 //!
 //! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
-//! 다시 시키지 않는다.
+//! 다시 시키지 않는다. 다시 접속했을 때 되살리는 것은 `resume.rs`다.
 
 use alloc::vec::Vec;
 
@@ -28,10 +28,12 @@ mod choose;
 mod connect;
 mod follow;
 mod jams;
+mod resume;
 mod supply;
 
+pub(crate) use resume::{Cancelled, Wishes};
 pub use supply::Lack;
-pub(crate) use supply::{AskedSend, Narrow, Supply};
+pub(crate) use supply::{AskedSend, Supply};
 
 /// 목록을 다시 따지는 간격(틱). 목록을 고치면 다음 뷰에서 바로 따진다.
 pub const JUDGE_EVERY: u64 = 6;
@@ -345,12 +347,17 @@ impl Idle {
     /// 따질 때마다 새 값을 이만큼(몇 분의 1) 섞는다.
     const WEIGHT: i64 = 8;
 
-    /// 지난 틱에 만들 수 있던 양과 만들지 못한 양으로 고친다.
-    fn note(&mut self, potential: i64, wasted: i64) {
+    /// 만들 수 있는 것 가운데 만들지 못한 몫(100만분의 1).
+    fn share_of(potential: i64, wasted: i64) -> i64 {
         // 공장이 많으면 백만을 곱한 값이 i64를 넘는다.
         let wasted = i128::from(wasted.clamp(0, potential.max(0)));
-        let now = wasted * 1_000_000 / i128::from(potential.max(1));
-        let now = i64::try_from(now).unwrap_or(1_000_000); // 백만을 넘지 않는다
+        let share = wasted * 1_000_000 / i128::from(potential.max(1));
+        i64::try_from(share).unwrap_or(1_000_000) // 백만을 넘지 않는다
+    }
+
+    /// 지난 틱에 만들 수 있던 양과 만들지 못한 양으로 고친다.
+    fn note(&mut self, potential: i64, wasted: i64) {
+        let now = Self::share_of(potential, wasted);
         self.share += (now - self.share) / Self::WEIGHT;
         let line = if self.holding {
             Self::GO_ON
@@ -473,7 +480,7 @@ pub(crate) struct RefusedRelief {
     pub edges: Vec<(ProvinceId, ProvinceId)>,
 }
 
-/// 목록과, 그것으로 시킨 일의 기억. 참모의 저장에 함께 들어간다.
+/// 목록과, 그것으로 시킨 일의 기억. 플레이어가 정한 것만 맡긴다([`Wishes`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Production {
     pub list: ProductionList,
@@ -493,9 +500,9 @@ pub(crate) struct Production {
     pub theirs: Vec<TheirWork>,
     pub held: Vec<Held>,
     /// 플레이어가 취소하라고 낸 일 가운데 아직 뷰에 있는 것. 뷰에서 없어지면 그 까닭을 이것으로 안다. 답을 듣기 전에
-    /// 새로고침할 수 있으므로 낼 때부터 적고, 함께 저장한다. 서버가 접수했다고 들었으면 참이다.
+    /// 새로고침할 수 있으므로 낼 때부터 적고, 함께 맡긴다. 서버가 접수했다고 들었으면 참이다.
     pub cancelled: Vec<(WorkId, bool)>,
-    /// 답을 듣기 전에 없어져, 취소한 것으로 본 일. 답을 들으면 정한다. 다시 들어오면 답은 오지 않으므로 저장하지 않는다.
+    /// 답을 듣기 전에 없어져, 취소한 것으로 본 일. 답을 들으면 정한다. 다시 들어오면 답은 오지 않으므로 맡기지 않는다.
     pub doubts: Vec<Doubt>,
     pub given_up: Vec<GivenUp>,
     /// 허브 잇기가 놓고 있는 변마다, 이으려던 두 허브.
@@ -589,39 +596,39 @@ impl Production {
 
     /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
     /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
-    ///
-    /// 다시 접속한 뒤의 첫 뷰면 `accepted`가 있다. 서버가 접수했고 아직 적용하지 않은 명령이다. 시킨 것 가운데 거기에
-    /// 없는 것은 닿지 않았거나, 보지 못한 사이에 적용됐다. 어느 쪽인지 알 수 없으므로 따지기 전에 잊고, 뷰에 새로 보이는 일은
-    /// 플레이어의 것으로 둔다. 이 뷰에 아직 보이지 않는 것이 있으면 다음 뷰에서 따진다
-    /// ([`Production::keep_accepted`]).
     pub(crate) fn observe(
         &mut self,
         map: &Map,
         segments: &Segments,
         desk: &Desk,
         view: &View,
-        accepted: Option<&[sim::Order]>,
         out: &mut Vec<sim::Order>,
     ) {
-        let again = self.seen == Some(view.tick);
-        if !again {
-            let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
-            // 돌아온 뷰에 새로 보이는 일은 누가 시켰는지 모른다. 시킨 것과 잇지 않는다.
-            let asked = accepted.map(|_| core::mem::take(&mut self.asked));
-            self.follow(map, desk.faction, view, elapsed);
-            self.asked.extend(asked.into_iter().flatten());
-            self.supply.follow(view);
-            self.seen = Some(view.tick);
-        }
-        let stale = accepted.is_some_and(|accepted| self.keep_accepted(view, accepted));
-        if again {
+        if self.seen == Some(view.tick) {
             return; // 이 뷰로는 벌써 따졌다
         }
+        let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
+        self.follow(map, desk.faction, view, elapsed);
+        self.supply.follow(view);
+        self.seen = Some(view.tick);
+        self.weigh(map, segments, desk, view, out);
+        self.measure(view);
+    }
+
+    /// 때가 되었으면 보낼 것과 시킬 일을 따진다.
+    fn weigh(
+        &mut self,
+        map: &Map,
+        segments: &Segments,
+        desk: &Desk,
+        view: &View,
+        out: &mut Vec<sim::Order>,
+    ) {
         let due = self
             .judged
             .is_none_or(|tick| view.tick >= tick.saturating_add(JUDGE_EVERY));
         let judging = self.engaged && (due || self.overdrawn(map, view));
-        if !stale && (judging || self.supply.due(view.tick)) {
+        if judging || self.supply.due(view.tick) {
             let stale = self.stale_sends(map, desk.faction, view);
             let kept = view.sends.iter().filter(|s| !stale.contains(&s.id));
             let asked = self.supply.pending();
@@ -637,7 +644,6 @@ impl Production {
                 self.judged = Some(view.tick);
             }
         }
-        self.measure(view);
     }
 
     /// 줄마다 지난 틱에 받은 것을 센다.

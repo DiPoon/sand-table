@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DecodeError, DivisionId, FactionId, ProvinceId, WorkId};
+use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::Army;
@@ -14,7 +14,9 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
+use crate::plans::Plans;
 use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Receiver, Standing};
+use crate::restart::{self, Resumed};
 use crate::supply::Segments;
 
 /// 진영 하나의 참모.
@@ -35,8 +37,6 @@ pub struct Staff {
     /// 그 뒤에 사단마다 마지막으로 낸 길과, 첫 걸음을 처음부터 걷게 했는가. `None`이면 낸 것이 아직
     /// 서버에서 틱을 기다리는지 모른다: 그런 사단에게는 바라는 것을 한 번 더 낸다.
     sent: BTreeMap<DivisionId, Option<(Vec<ProvinceId>, bool)>>,
-    /// 마지막으로 본 뷰의 틱. 되읽은 참모는 저장할 때의 것이다.
-    seen: Option<u64>,
     /// 자동 생산 목록과 그것으로 시킨 일.
     production: Production,
     /// 사단의 소속을 바꾸는 명령과 목록이 낸 명령. 다음 [`Staff::commands`]가 맨 앞에 낸다.
@@ -44,19 +44,21 @@ pub struct Staff {
     /// 탐색과 배치의 임시 버퍼. 결과에 닿지 않는다.
     pathfinder: Pathfinder,
     pairs: Pairs,
-    /// 틱을 넘어 기억하는 이동 비용. 결과에 닿지 않고, 저장하지 않는다.
+    /// 틱을 넘어 기억하는 이동 비용. 결과에 닿지 않는다.
     costs: HomeCosts,
-    /// 지도의 구간마다의 번호. 지도에서 나오므로 저장하지 않는다.
+    /// 지도의 구간마다의 번호. 지도에서 나온다.
     segments: Segments,
+    /// 새로 시작할 때 직접 보낸 곳까지 잇지 못한 사단.
+    cut_short: Vec<DivisionId>,
 }
 
 impl Staff {
     /// 빈 계획으로 시작한다.
     pub fn new(map: Map, faction: FactionId) -> Self {
-        Self::with(map, Desk::new(faction), None)
+        Self::with(map, Desk::new(faction))
     }
 
-    fn with(map: Map, desk: Desk, decided: Option<Desk>) -> Self {
+    fn with(map: Map, desk: Desk) -> Self {
         Self {
             pathfinder: Pathfinder::new(map.provinces.len()),
             pairs: Pairs::default(),
@@ -65,40 +67,52 @@ impl Staff {
             segments: Segments::new(&map),
             map,
             desk,
-            decided,
+            decided: None,
             marching: BTreeMap::new(),
             sent: BTreeMap::new(),
-            seen: None,
             postings: Vec::new(),
+            cut_short: Vec::new(),
         }
+    }
+
+    /// 접속했다. 서버가 돌려준 것만으로 시작한다: 스냅샷(`view`), 접수했고 아직 적용하지 않은 명령(`pending`, 접수한 차례),
+    /// 맡아 둔 계획(`plans`). 이 판에서 아직 아무것도 맡기지 않았으면 `plans`는 `None`이다.
+    ///
+    /// 정한 것이 모두 서버에 닿았고 그 뒤로 틱이 지나지 않았으면, 끊기지 않은 참모와 같은 계획이고 새로 낼 이동도 없다. 틱이 지났으면
+    /// 지금의 전황에서 이어 간다. 생산과 보급은 다음 틱의 뷰에서 따진다.
+    pub fn restart(
+        map: Map,
+        faction: FactionId,
+        view: &View,
+        pending: &[sim::Order],
+        plans: Option<&Plans>,
+    ) -> Self {
+        let mut staff = Self::new(map, faction);
+        let (chart, pathfinder) = (&staff.map, &mut staff.pathfinder);
+        let resumed = restart::resume(chart, pathfinder, faction, view, pending, plans);
+        let Resumed {
+            desk,
+            gone,
+            cut_short,
+        } = resumed;
+        (staff.desk, staff.cut_short) = (desk, cut_short);
+        let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
+        staff.desk.draw_sectors(&staff.map, buffers);
+        let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
+        staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
+        // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
+        let waiting = restart::marches(pending).into_iter();
+        let waiting = waiting.map(|(id, (path, afresh))| (id, Some((path.to_vec(), afresh))));
+        staff.sent = waiting.collect();
+        staff.note_marching(view);
+        staff
     }
 
     /// 새 뷰를 본다. 뷰의 프로빈스는 지도와 수가 같아야 한다.
     ///
-    /// 접속해 있는 동안에는 틱마다 빠짐없이 보인다. 끊겼다가 이어지면 건너뛰어도 되지만, 그사이에 있었던
-    /// 일은 앞뒤의 뷰에서 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
-    /// 다시 접속한 뒤의 첫 뷰는 [`Staff::rejoin`]으로 보인다.
+    /// 접속해 있는 동안에는 틱마다 빠짐없이 보인다. 계산이 밀려 틱을 건너뛰어도 되지만, 그사이에 있었던 일은 앞뒤의 뷰에서
+    /// 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
     pub fn observe(&mut self, view: &View) {
-        self.see(view, None);
-    }
-
-    /// 다시 접속해 받은 스냅샷을 본다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령으로, 접수한 차례다.
-    ///
-    /// 군단의 편성은 참모가 뷰보다 먼저 적어 두는데, 낸 것이 서버에 닿지 않았을 수 있다. 그래서 지난번과 같은 틱의 뷰라도
-    /// 편성은 뷰와 `pending`에서 다시 읽는다. 목록과 보급이 낸 것도 뷰와 `pending`에 없으면 잊고, 다음에 따질 때 다시 정한다. 작전의 계획은 그대로다. 같은 틱에 할 일을 정해 두었으면, 편성이 달라졌을 때만
-    /// 다시 정한다.
-    pub fn rejoin(&mut self, view: &View, pending: &[sim::Order]) {
-        self.see(view, Some(pending));
-        // 뷰에 없는 일의 까닭은 그때까지 알던 것으로 정했다. 거기 있는 일은 서버의 말이 맞다: 낸 취소가 닿지 않았을 수 있다.
-        let works = pending.iter().filter_map(|order| match order {
-            sim::Order::CancelWorks { works, .. } => Some(works),
-            _ => None,
-        });
-        self.production.cancelled = works.flatten().map(|&id| (id, true)).collect();
-        self.production.doubts.clear(); // 답은 이제 오지 않는다
-    }
-
-    fn see(&mut self, view: &View, rejoined: Option<&[sim::Order]>) {
         // 해체된 군단에 정해 둔 것은 잊는다. 일을 따라가며 그 군단의 것으로 다시 적는 것(취소한 창설)까지, 다 따라간 뒤에도 한 번
         // 더 지운다.
         let mut gone = Vec::new();
@@ -112,46 +126,32 @@ impl Staff {
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
-        let accepted = rejoined.map(|pending| {
-            // 내지 않은 편성은 버린다. 다시 접속하면 화면도 보내지 못한 것을 버린다(operations.md §8).
-            self.postings.retain(|order| !order.organizes());
-            let before = self.desk.clone();
-            for army in self.desk.realign(view, pending) {
-                self.production.forget_corps(army);
-            }
-            if self.desk != before {
-                self.decided = None;
-            }
-            // 정해 두고 아직 내지 않은 것도 이제 나간다.
-            [pending, &self.postings].concat()
-        });
         self.production.observe(
             &self.map,
             &self.segments,
             &self.desk,
             view,
-            accepted.as_deref(),
             &mut self.postings,
         );
         for army in gone {
             self.production.forget_given_up(army);
         }
         self.recall(view);
-        self.marching = view
+        self.note_marching(view);
+    }
+
+    fn note_marching(&mut self, view: &View) {
+        let own = view
             .divisions
             .iter()
-            .filter_map(|d| Some((d.id, d.own.as_ref()?)))
+            .filter_map(|d| Some((d.id, d.own.as_ref()?)));
+        self.marching = own
             .map(|(id, own)| (id, (own.path.clone(), own.progress)))
             .collect();
     }
 
-    /// 앞서 낸 명령이 새 뷰에 닿았는지 본다.
-    ///
-    /// 같은 틱의 뷰를 다시 보는 것은 다시 접속한 때다. 낸 것이 서버에 남아 있을 수도, 닿지 않았을
-    /// 수도 있다. 새 틱인데 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
+    /// 앞서 낸 명령이 새 뷰에 닿았는지 본다. 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
     fn recall(&mut self, view: &View) {
-        let again = self.seen == Some(view.tick);
-        self.seen = Some(view.tick);
         self.sent.retain(|&id, sent| {
             let applied = sent.as_ref().is_none_or(|(path, _)| {
                 view.division(id).is_none_or(|d| {
@@ -161,7 +161,7 @@ impl Staff {
                 })
             });
             *sent = None;
-            again || !applied
+            !applied
         });
     }
 
@@ -402,29 +402,16 @@ impl Staff {
         self.production.given_up(line)
     }
 
-    /// 계획과 기억을 바이트로 쓴다. [`Staff::load`]로 되읽으면 저장하지 않은 참모와 똑같이 이어
-    /// 간다. 아직 [`Staff::commands`]로 내지 않은 명령도 들어 있다.
-    pub fn save(&self) -> Vec<u8> {
-        let sent: Vec<_> = self.sent.keys().copied().collect();
-        crate::codec::save(
-            &self.map,
-            &self.desk,
-            self.decided.as_ref(),
-            &self.production,
-            &self.postings,
-            &sent,
-        )
+    /// 서버에 맡겨 둘 계획. 다시 접속하면 [`Staff::restart`]가 여기서 이어 간다. 이번에 정한 것까지 들어 있으므로
+    /// [`Staff::commands`]보다 먼저 불러도 된다.
+    pub fn plans(&mut self) -> Plans {
+        let wishes = self.production.wishes();
+        Plans::of(self.latest(), wishes)
     }
 
-    /// 저장한 것을 되읽는다. 다른 지도나 다른 진영의 것이면 오류다. 되읽은 다음에 뷰를 보이고
-    /// 명령을 낸다.
-    pub fn load(map: Map, faction: FactionId, bytes: &[u8]) -> Result<Self, DecodeError> {
-        let saved = crate::codec::load(&map, faction, bytes)?;
-        let mut staff = Self::with(map, saved.desk, saved.decided);
-        staff.production = saved.production;
-        staff.postings = saved.postings;
-        staff.sent = saved.sent.into_iter().map(|id| (id, None)).collect();
-        staff.seen = staff.desk.tick;
-        Ok(staff)
+    /// 새로 시작할 때, 직접 보낸 곳까지 잇지 못한 사단. 명령이 닿지 않았거나 그사이에 공격이 깨진 것이고, 서버에 남은 길까지만
+    /// 간다. 번호 순이다.
+    pub fn cut_short(&self) -> &[DivisionId] {
+        &self.cut_short
     }
 }
