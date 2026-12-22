@@ -129,6 +129,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [rust-plan.md](docs/rust-plan.md) | 작업 계획: 서버를 러스트로 다시 쓴다 (구현 완료) |
 | [rust-guide.md](docs/rust-guide.md) | 러스트 코드 읽기 안내서: 읽는 순서, 나오는 개념, 레포의 약속, 명령 |
 | [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 완료) |
+| [kept-plans-plan.md](docs/kept-plans-plan.md) | 작업 계획: 플레이어가 정한 것을 서버가 맡아 둔다 (계획) |
 
 ## 원칙
 
