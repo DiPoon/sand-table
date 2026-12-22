@@ -275,8 +275,11 @@ impl Production {
     /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 있는 것만 남긴다. 나머지는 서버에 닿지 않았다. 남겨
     /// 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
     ///
-    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다. 잊은 것이 있으면 참이다. 접수된 것이면 다음
-    /// 뷰에 보이므로, 그때까지 따지지 않아야 같은 것을 또 걸지 않는다.
+    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다.
+    ///
+    /// 이 뷰로 따지면 안 되는가를 돌려준다. 잊은 보내기가 있거나, 접수된 일의 명령이 있으면 그렇다: 다른 브라우저가 시킨
+    /// 창설과 짓기, 멈춤과 취소까지 모두 다음 뷰에 적용되어 보인다. 이 뷰로 따지면 그것이 없는 줄 알고 군단마다의 수를 넘겨
+    /// 만들거나, 같은 자리에 낮은 레벨을 또 시킨다.
     pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) -> bool {
         let mut tasks: Vec<Task> = accepted.iter().flat_map(tasks).collect();
         let before = self.asked.len();
@@ -324,7 +327,7 @@ impl Production {
                 }
             }
         }
-        self.supply.asked.len() < sends
+        self.supply.asked.len() < sends || accepted.iter().any(Order::plans_works)
     }
 
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
