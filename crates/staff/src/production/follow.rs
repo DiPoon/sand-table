@@ -53,7 +53,8 @@ impl Production {
                 (own.line, own.task) = (line, task);
             }
             // 보지 못한 동안은 세지 않는다.
-            own.fed = own.fed.saturating_add(elapsed.saturating_sub(1));
+            let unseen = elapsed.saturating_sub(1);
+            own.fed = own.fed.saturating_add(unseen).min(view.tick);
             // 위의 줄을 기다리느라 멈춘 동안은 받지 못한 것으로 센다: 하루가 지나면 자리를 비켜 준다.
             let turn = held
                 .iter()

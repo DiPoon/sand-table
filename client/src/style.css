@@ -927,9 +927,9 @@ input {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
-/* Under the one about the connection, which may come up as well. */
+/* Under the one about the connection or the one of a match that the server stopped, which may come up as well. */
 .banner.staffless {
-  top: 56px;
+  top: 68px;
 }
 
 .banner.staffless,

@@ -667,17 +667,30 @@ describe("Session with the staff", () => {
     staff.answer({ refusal: 0, plan: {}, keep: kept(8, false) });
     expect(keeps(ws).at(-1), "a division sent somewhere is a decision too").toEqual([3, 8]);
     vi.advanceTimersByTime(5000);
-    // Nothing goes with a connection that is not the one it was given on.
+    // Nothing goes with a connection that is not the one it was given on: here a view is missing, and it joins again at once.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     delta(ws, 13n);
     staff.answer({ plan: {}, keep: kept(9, false) });
     delta(ws, 14n);
     staff.answer({ plan: {}, keep: kept(10, false) });
-    ws.drop();
+    delta(ws, 16n);
+    const hasty = FakeSocket.all.at(-1)!;
+    expect(hasty).not.toBe(ws);
+    hasty.open();
+    vi.advanceTimersByTime(1500);
+    expect(keeps(hasty)).toEqual([]);
+    enter(hasty, RUNNING, "m1", {}, 3);
+    expect(keeps(hasty)).toEqual([]);
+    delta(hasty, 6n);
+    staff.answer({ plan: {}, keep: kept(9, false) });
+    delta(hasty, 7n);
+    staff.answer({ plan: {}, keep: kept(10, false) });
+    hasty.drop();
     vi.advanceTimersByTime(2000);
     const next = FakeSocket.all.at(-1)!;
     enter(next, RUNNING, "m1", {}, 3);
     vi.advanceTimersByTime(5000);
-    expect([keeps(ws).at(-1), keeps(next), trouble]).toEqual([[3, 9], [], []]);
+    expect([keeps(hasty).at(-1), keeps(next), trouble]).toEqual([[3, 9], [], []]);
     // Nor into the next match, which opens on the same connection.
     for (const [tick, n] of [[6n, 11], [7n, 12]] as const) {
       delta(next, tick);
@@ -730,6 +743,85 @@ describe("Session with the staff", () => {
     }
   });
 
+  it("says how many commands got no answer before the connection went, unless the server has them waiting", () => {
+    const pause = (id: number) => ({ case: "pauseWorks" as const, value: { workIds: [id], paused: true } });
+    const rejoin = (pendingCommands: { cmd: ReturnType<typeof pause> }[] = [], matchKey = "m1") => {
+      const before = trouble.length;
+      FakeSocket.all.at(-1)!.drop();
+      vi.advanceTimersByTime(2000);
+      const ws = FakeSocket.all.at(-1)!;
+      ws.open();
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey, pendingCommands } } });
+      staff.answer();
+      ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+      staff.answer({ plan: {} });
+      return trouble.slice(before);
+    };
+    const ws = connect();
+    enter(ws, RUNNING);
+    const answered = session.command(pause(1));
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: answered, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
+    expect(rejoin(), "all were answered").toEqual([]);
+    session.command(pause(1));
+    session.command(pause(2));
+    // A change of corps that leaves the plan as it is: the staff has nothing to keep for it.
+    session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] });
+    expect(rejoin([{ cmd: pause(2) }])).toEqual(["unheard 2"]);
+    expect(rejoin(), "told once").toEqual([]);
+    session.command(pause(1));
+    session.order(start);
+    staff.answer({ refusal: 0, plan: {}, keep: kept(1) });
+    expect(rejoin(), "one notice is enough").toEqual(["undone"]);
+    session.command(pause(1));
+    expect(rejoin([], "m2"), "another match").toEqual([]);
+  });
+
+  it("does not wait for ever for a match that does not come", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = connect();
+    enter(ws, RUNNING);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all.length, "it is joined").toBe(1);
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    for (const wait of [20_000, 40_000, 80_000, 160_000, 160_000]) {
+      const count = FakeSocket.all.length;
+      vi.advanceTimersByTime(wait - 1);
+      expect(FakeSocket.all.length, `${wait}`).toBe(count);
+      vi.advanceTimersByTime(1);
+      expect(FakeSocket.all.length, `${wait}`).toBe(count + 1);
+    }
+    enter(FakeSocket.all.at(-1)!, RUNNING);
+    const joined = FakeSocket.all.length;
+    vi.advanceTimersByTime(400_000);
+    expect(FakeSocket.all.length).toBe(joined);
+    session.stop();
+    vi.advanceTimersByTime(400_000);
+    expect(FakeSocket.all.length, "nothing is left running").toBe(joined);
+  });
+
+  it("does not count what the staff failed on as undone: the page was told", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    connect();
+    for (let i = 0; i < 2; i++) {
+      const ws = FakeSocket.all.at(-1)!;
+      enter(ws, RUNNING);
+      session.order(start);
+      staff.answer({ error: "trap" });
+    }
+    session.command({ case: "cancelWorks", value: { workIds: [4] } }); // still possible
+    staff.answer({ error: "trap" });
+    const [ws] = FakeSocket.all.slice(-1);
+    const { clientSeq } = sent(ws).at(-1)!;
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
+    expect(trouble).toEqual(["broken"]);
+    session.stop();
+    connect();
+    enter(FakeSocket.all.at(-1)!, RUNNING);
+    expect(trouble).not.toContain("undone");
+  });
+
   it("does not count a refused decision away together with one before it that is still open", () => {
     enter(connect(), RUNNING);
     session.order(start);
@@ -756,6 +848,9 @@ describe("Session with the staff", () => {
     session.order(start);
     staff.answer({ refusal: 0, plan: {}, keep: { ...large, plans: large.plans.subarray(1) } });
     expect(keeps(ws).map((k) => [k[0], k.length])).toEqual([[3, MOST_KEPT + 1]]);
+    session.order(start);
+    staff.answer({ refusal: 0, plan: {}, keep: large });
+    expect(trouble, "too large again").toEqual(["oversized", "oversized"]);
   });
 
   it("passes on what the staff says on joining again", () => {

@@ -313,6 +313,7 @@ export class Game {
         staff: (what, count = 0) => {
           if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
           if (what === "undone") return this.announce(S.planUndone, "error", 15_000);
+          if (what === "unheard") return this.announce(S.commandsUnheard(count), "error", 15_000);
           if (what === "short") return this.announce(S.planShort(count), "error", 15_000);
           if (what === "oversized") return this.announce(S.planOversized, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);

@@ -34,6 +34,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         armies,
         left,
         marches,
+        waiting,
         wishes,
     } = plans;
     let mut e = Encoder::new();
@@ -52,6 +53,10 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     write_all(&mut e, marches, |e, March { division, goals }| {
         e.u32(division.0);
         write_line(e, goals);
+    });
+    write_all(&mut e, waiting, |e, (division, end)| {
+        e.u32(division.0);
+        e.u32(end.0);
     });
     write_wishes(&mut e, wishes);
     e.into_bytes()
@@ -84,13 +89,17 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
                 goals: read_line(d, map)?,
             })
         })?,
+        waiting: read_all(&mut d, 8, |d| {
+            Ok((DivisionId(d.u32()?), read_province(d, map)?))
+        })?,
         wishes: read_wishes(&mut d, map)?,
     };
     d.finish()?;
     // 번호로 찾아 쓰는 것은 번호 순이어야 하고, 직접 이동에는 갈 곳이 있어야 한다.
     let sound = plans.armies.is_sorted_by(|a, b| a.id < b.id)
         && plans.marches.is_sorted_by(|a, b| a.division < b.division)
-        && plans.marches.iter().all(|m| !m.goals.is_empty());
+        && plans.marches.iter().all(|m| !m.goals.is_empty())
+        && plans.waiting.is_sorted_by(|a, b| a.0 < b.0);
     sound
         .then_some(plans)
         .ok_or(DecodeError::Invalid("staff plans"))

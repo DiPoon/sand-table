@@ -29,7 +29,7 @@ message ClientMessage {
 // one of each faction for as long as the match, and cannot read it. It gives no answer: one that did not arrive shows in the
 // serial of the next Welcome.
 message KeepPlans {
-  uint32 serial = 1; // chosen by the client, higher each time
+  uint32 serial = 1; // how many decisions of the player are in the plans, as the client counts them
   bytes plans = 2;   // at most 256 KiB; empty = start from none
 }
 

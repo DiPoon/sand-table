@@ -43,7 +43,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
 | `SetOpponents` | `fill` | 시작할 때 빈 진영을 [상대](opponents.md)가 맡을지 고른다. 호스트만, `LOBBY`에서만 |
 | `SetTimeLimit` | `ticks` | 이 판의 제한 시간(틱, 0은 없음, 1,000,000까지). 호스트만, `LOBBY`에서만. 다음에 여는 새 판도 이 값으로 시작한다. 모두가 새 `Snapshot`을 받는다: 제한 시간이 있는 판에서만 `scores`가 있기 때문이다 |
-| `KeepPlans` | `serial`, `plans` | 플레이어가 정한 것을 맡긴다. 서버는 읽지 않고, 진영마다 마지막 것 하나를 두었다가 다음 `Welcome`에 그대로 싣는다. 256 KiB까지이고 넘으면 버린다. `plans`가 비면 비운다. 답은 없다: 닿지 않은 것은 다음 `Welcome`의 `serial`이 작은 것으로 안다([operations.md §8](operations.md#8-화면과-저장)) |
+| `KeepPlans` | `serial`, `plans` | 플레이어가 정한 것을 맡긴다. 서버는 읽지 않고, 진영마다 마지막 것 하나를 두었다가 다음 `Welcome`에 그대로 싣는다. 256 KiB까지이고, 넘으면 해석할 수 없는 메시지처럼 접속을 끊는다(기본 클라이언트는 보내지 않고 플레이어에게 알린다). `plans`가 비면 비운다. 답은 없다: 닿지 않은 것은 다음 `Welcome`의 `serial`이 작은 것으로 안다([operations.md §8](operations.md#8-화면과-저장)) |
 | `Rematch` | | 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만, `ENDED`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
 
 **`Hello`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
@@ -98,12 +98,13 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|---|
 | `AssignDivisions` | `division_ids`, `army_id`, `army_founded`, `new_corps` | 사단들을 군단에 넣는다. `army_id`가 0이면 군단에서 빼고, `new_corps`면 새 군단을 만들어 넣는다. 자기의 살아 있는 사단이 아닌 번호는 건너뛰고, 하나도 남지 않으면 `NOT_YOUR_DIVISION`으로 거부한다. 사단이 하던 이동과 전투는 그대로다. |
 | `SetCommander` | `army_id`, `army_founded`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
-| `DissolveCorps` | `army_id`, `army_founded` | 군단을 해체한다. 남은 사단과, 그 군단에 넣으려고 만들던 사단은 군단 없이 남는다. 없는 군단, 남의 군단, 이 틱에 먼저 접수한 명령으로 생길 군단이면 `NOT_YOUR_ARMY`다. |
+| `DissolveCorps` | `army_id`, `army_founded` | 군단을 해체한다. 남은 사단과, 그 군단에 넣으려고 만들던 사단은 군단 없이 남는다. 없는 군단이나 남의 군단이면 `NOT_YOUR_ARMY`, 이 틱에 먼저 접수한 명령으로 생길 군단이면 `STALE`이다. |
 
 | 검사 | 거부 사유 |
 |---|---|
 | 명령 본문 오류. 사단의 목록이 있을 수 있는 수보다 김 | `MALFORMED` |
-| 없는 군단, 남의 군단, 아직 만들지 않은 군단 | `NOT_YOUR_ARMY` |
+| 없는 군단, 남의 군단 | `NOT_YOUR_ARMY` |
+| 그 번호의 군단을 만든 틱이 다름, 이 틱에 생길 군단 | `STALE` |
 | 없는 군단장 | `UNKNOWN_COMMANDER` |
 | 군단이 이미 9개 | `CORPS_FULL` |
 

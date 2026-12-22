@@ -1,6 +1,6 @@
 //! 참모 하나: 뷰를 보고, 계획을 고치고, 명령을 낸다.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
@@ -247,29 +247,9 @@ impl Staff {
     /// 한 틱에 같은 사단에게 여러 번 내면 서버는 마지막 것만 남긴다. 그래서 사단마다의 명령은 앞서 낸
     /// 것이 아니라 마지막 뷰의 걸음에 대고 정하고, 바꿨다가 되돌렸으면 뷰의 길을 그대로 다시 낸다.
     pub fn commands(&mut self) -> Vec<sim::Order> {
-        self.decide();
-        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let due = self.due();
         let mut out = core::mem::take(&mut self.postings);
-        for d in desk.divisions.iter().filter(|d| !d.retreating) {
-            let Some((seen, progress)) = self.marching.get(&d.id) else {
-                continue;
-            };
-            let route = desk.route(d);
-            // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
-            // 같으면 진행도를 이으므로 그러지 말라고 적는다.
-            let afresh = d.progress == 0
-                && *progress > 0
-                && !route.is_empty()
-                && route.first() == seen.first();
-            let known = match self.sent.get(&d.id) {
-                Some(Some((path, anew))) => *path == route && *anew == afresh,
-                Some(None) => false,
-                None => *seen == route && !afresh,
-            };
-            if known {
-                continue;
-            }
-            let division = d.id;
+        for (division, route, afresh) in due {
             out.push(if route.is_empty() {
                 sim::Order::Halt { division }
             } else {
@@ -283,6 +263,33 @@ impl Staff {
             self.sent.insert(division, Some((route, afresh)));
         }
         out
+    }
+
+    /// 서버가 아직 모르는 이동과 정지: 사단, 길, 첫 걸음을 처음부터 걷게 하는가. 길이 비어 있으면 정지다. 번호 순이다.
+    fn due(&mut self) -> Vec<(DivisionId, Vec<ProvinceId>, bool)> {
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let due = desk
+            .divisions
+            .iter()
+            .filter(|d| !d.retreating)
+            .filter_map(|d| {
+                let (seen, progress) = self.marching.get(&d.id)?;
+                let route = desk.route(d);
+                // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
+                // 같으면 진행도를 이으므로 그러지 말라고 적는다.
+                let afresh = d.progress == 0
+                    && *progress > 0
+                    && !route.is_empty()
+                    && route.first() == seen.first();
+                let known = match self.sent.get(&d.id) {
+                    Some(Some((path, anew))) => *path == route && *anew == afresh,
+                    Some(None) => false,
+                    None => *seen == route && !afresh,
+                };
+                (!known).then_some((d.id, route, afresh))
+            });
+        due.collect()
     }
 
     fn decide(&mut self) {
@@ -405,8 +412,20 @@ impl Staff {
     /// 서버에 맡겨 둘 계획. 다시 접속하면 [`Staff::restart`]가 여기서 이어 간다. 이번에 정한 것까지 들어 있으므로
     /// [`Staff::commands`]보다 먼저 불러도 된다.
     pub fn plans(&mut self) -> Plans {
+        // 이 틱에 이미 낸 것과 곧 낼 것.
+        let sent = self.sent.iter().filter(|(_, sent)| sent.is_some());
+        let mut waiting: BTreeSet<_> = sent.map(|(&id, _)| id).collect();
+        waiting.extend(self.due().iter().map(|(id, ..)| *id));
         let wishes = self.production.wishes();
-        Plans::of(self.latest(), wishes)
+        let mut plans = Plans::of(self.latest(), wishes);
+        // 그 명령 전에 서버가 알던 길의 끝.
+        let end = |id| {
+            let (path, _) = self.marching.get(&id)?;
+            let here = &self.desk.divisions[self.desk.find_division(id)?];
+            Some((id, path.last().copied().unwrap_or(here.location)))
+        };
+        plans.waiting = waiting.into_iter().filter_map(end).collect();
+        plans
     }
 
     /// 새로 시작할 때, 직접 보낸 곳까지 잇지 못한 사단. 명령이 닿지 않았거나 그사이에 공격이 깨진 것이고, 서버에 남은 길까지만

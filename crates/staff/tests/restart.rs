@@ -283,6 +283,156 @@ fn a_pocket_that_was_relieved_out_of_sight_is_lost() {
     assert_eq!(operations(&mut again), operations(&mut staff));
 }
 
+/// 계획은 닿고 이동이 닿지 않았으면(그 사이에 끊겼거나, 멈춘 판에서 서버를 껐다 켰다) 자리를 다시 나눠 낸다. 일부만 닿았어도, 돌아온 뒤에
+/// 틱이 지나 있어도 그렇다. 모두 닿았으면 새로 낼 것이 없다.
+#[test]
+fn posts_whose_marches_never_arrived_are_given_again() {
+    let area = [3, 11, 19, 27];
+    for (arrived, later) in [(0, 0), (1, 0), (2, 0), (0, 1), (0, 5), (0, 50)] {
+        let (mut game, army) = Away::new(8, 4, 4, &[3, 3, 11, 11]);
+        game.start(army, Task::Occupy(area.map(p).to_vec()));
+        let plans = game.staff.plans();
+        let given = game.staff.commands();
+        assert_eq!(moves(&given).len(), 2);
+        for _ in 0..later {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let map = Map::of(game.engine.world());
+        let view = game.view();
+        let pending = &given[..arrived];
+        let what = format!("{arrived} arrived, {later} ticks later");
+        game.staff = Staff::restart(map, Away::us(), &view, pending, Some(&plans));
+        if arrived == given.len() {
+            assert_eq!(moves(&game.staff.clone().commands()), Vec::<&Basic>::new());
+        }
+        let faction = Away::us();
+        let pending = pending.iter().cloned();
+        let pending: Vec<_> = pending.map(|order| Command { faction, order }).collect();
+        let more = game.staff.commands();
+        let more = more.into_iter().map(|order| Command { faction, order });
+        let all: Vec<_> = pending.into_iter().chain(more).collect();
+        game.engine.step(&mut game.state, &all);
+        let view = game.view();
+        game.staff.observe(&view);
+        game.run(100);
+        let mut held: Vec<_> = game.state.divisions.iter().map(|d| d.location).collect();
+        held.sort();
+        assert_eq!(held, area.map(p), "{what}");
+    }
+}
+
+/// 나눠 준 이동이 적용된 것을 보지 못하고 끊겼어도, 돌아오면 가던 자리로 마저 간다.
+#[test]
+fn posts_whose_marches_were_applied_unseen_are_walked_on_to() {
+    for later in [1, 3, 10] {
+        let (mut game, army) = Away::new(8, 4, 4, &[3, 3, 11, 11]);
+        game.start(army, Task::Occupy([3, 11, 19, 27].map(p).to_vec()));
+        let plans = game.staff.plans();
+        let faction = Away::us();
+        let given = game.staff.commands().into_iter();
+        let mut given: Vec<_> = given.map(|order| Command { faction, order }).collect();
+        for _ in 0..later {
+            game.engine.step(&mut game.state, &given);
+            given.clear();
+        }
+        let map = Map::of(game.engine.world());
+        let mut again = Staff::restart(map, faction, &game.view(), &[], Some(&plans));
+        assert_eq!(moves(&again.commands()), Vec::<&Basic>::new(), "{later}");
+    }
+}
+
+/// 야전군이 나눠 준 구간도 같다. 구간은 야전군이 정하고 이동은 군단의 사단들이 받는다.
+#[test]
+fn a_sector_whose_marches_never_arrived_is_given_again() {
+    let mut world = grid(8, 4, 2, 0);
+    let corps = ["A", "B"].map(|name| add_army(&mut world, Away::US, name));
+    for (n, at) in [3, 11, 19, 27].into_iter().enumerate() {
+        add_division(&mut world, Away::US, at, Some(corps[n / 2]));
+    }
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    for (index, province) in state.provinces.iter_mut().enumerate() {
+        province.controller = Some(FactionId::from_index(usize::from(index % 8 >= 4)));
+    }
+    let staff = Staff::new(Map::of(engine.world()), Away::us());
+    let mut game = Away {
+        engine,
+        state,
+        staff,
+    };
+    let view = game.view();
+    game.staff.observe(&view);
+    let order = Order::CreateField { army: corps[0] };
+    game.staff.order(&order).unwrap();
+    let field = game.staff.armies().find(|a| a.field).unwrap().id;
+    let order = Order::AttachCorps {
+        army: corps[1],
+        field: Some(field),
+    };
+    game.staff.order(&order).unwrap();
+    game.start(field, Task::Front(p(3)));
+    game.run(60);
+    let order = Order::AssignSector {
+        army: field,
+        province: p(3),
+        corps: Some(corps[1]),
+    };
+    game.staff.order(&order).unwrap();
+    let plans = game.staff.plans();
+    let expected = game.staff.commands();
+    assert!(!moves(&expected).is_empty());
+    let map = Map::of(game.engine.world());
+    let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+    assert_eq!(moves(&again.commands()), moves(&expected));
+}
+
+/// 직접 멈춘 것도 닿지 않았으면 다시 멈춘다. 군단이 없는 사단도 그렇다.
+#[test]
+fn a_halt_that_never_arrived_is_given_again() {
+    for independent in [false, true] {
+        for later in [0, 2] {
+            let (mut game, _) = Away::new(8, 1, 7, &[0]);
+            let division = DivisionId(1);
+            if independent {
+                let divisions = vec![division];
+                let to = sim::Membership::Independent;
+                game.staff.order(&Order::Assign { divisions, to }).unwrap();
+            }
+            let go = |destination| Order::Move {
+                division,
+                destination,
+            };
+            game.staff.order(&go(p(6))).unwrap();
+            game.run(2);
+            let here = game.state.divisions[0].location;
+            game.staff.order(&go(here)).unwrap();
+            let plans = game.staff.plans();
+            assert_eq!(game.staff.commands(), [Basic::Halt { division }]);
+            for _ in 0..later {
+                game.engine.step(&mut game.state, &[]);
+            }
+            let map = Map::of(game.engine.world());
+            let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+            let given = again.commands();
+            assert_eq!(given, [Basic::Halt { division }], "{independent} {later}");
+            // 그사이 다른 브라우저가 보낸 이동이 기다리고 있으면 그것을 따른다.
+            if independent {
+                let path = vec![p(here.index() + 1)];
+                let afresh = false;
+                let other = Basic::March {
+                    division,
+                    path,
+                    afresh,
+                };
+                let map = Map::of(game.engine.world());
+                let view = game.view();
+                let mut again = Staff::restart(map, Away::us(), &view, &[other], Some(&plans));
+                assert_eq!(again.commands(), []);
+            }
+        }
+    }
+}
+
 /// 서버에는 길의 앞부분만 있다. 다시 접속해도 가려던 곳까지 마저 간다.
 #[test]
 fn a_way_longer_than_the_server_keeps_is_walked_to_its_end() {

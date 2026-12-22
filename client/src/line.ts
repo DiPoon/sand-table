@@ -8,6 +8,7 @@ import {
   MatchPhase,
   ClientMessageSchema,
   type Command,
+  CommandSchema,
   type CommandResult,
   CommandStatus,
   ErrorCode,
@@ -122,8 +123,9 @@ export type Told =
  * - undone: the last decisions of the player never got to the server.
  * - short: `count` divisions sent somewhere go only as far as the server has their way.
  * - oversized: the plans are too large for the server to keep.
+ * - unheard: `count` commands of the player got no answer before the connection went, and the server does not have them waiting.
  */
-export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short" | "oversized";
+export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short" | "oversized" | "unheard";
 
 /** The plans that the server takes at most, in bytes. */
 export const MOST_KEPT = 256 << 10;
@@ -136,6 +138,13 @@ const KEEP_MS = 1000;
  */
 const SILENT_MS = 5000;
 const LISTEN_MS = 1000;
+/**
+ * A new connection has this long for its welcome, twice as long each time that was too short: without a network nothing else
+ * would end the wait. Then a snapshot has WELCOMED_MS, as it may be large.
+ */
+const JOIN_MS = 20_000;
+const LONGEST_JOIN_MS = 160_000;
+const WELCOMED_MS = 180_000;
 
 /** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
 const EXPECTED = new Set([
@@ -212,6 +221,9 @@ export class Line implements LinePort {
   private listening: ReturnType<typeof setInterval> | null = null;
   /** When the server last said something. */
   private heardAt = 0;
+  /** Ends a connection that brings no match. */
+  private joining: ReturnType<typeof setTimeout> | null = null;
+  private joinMs = JOIN_MS;
   private marches = 0;
   private readonly refused: Record<string, number> = {};
   private state: ConnState = "closed";
@@ -238,6 +250,7 @@ export class Line implements LinePort {
     this.timer = null;
     this.dropLater();
     this.hush();
+    this.waited();
     const ws = this.ws;
     this.ws = null;
     ws?.close(1000);
@@ -283,6 +296,8 @@ export class Line implements LinePort {
   /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
   private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
 
+  /** Commands of the player that the server has yet to answer, by the page's numbers. */
+  private readonly unheard = new Map<number, Command["cmd"]>();
   /** The works the player cancels, by command, until the server has answered. */
   private readonly cancels = new Map<number, number[]>();
 
@@ -301,7 +316,7 @@ export class Line implements LinePort {
       if (answer.keep) {
         this.kept = serial;
         answer.keep.decided = true;
-      } else if (!answer.error) this.remember(Math.max(this.kept, ...this.undecided)); // refused, or it changed nothing
+      } else this.remember(Math.max(this.kept, ...this.undecided)); // refused, it changed nothing, or the staff failed: the page is told
       done(answer, false);
     });
   }
@@ -324,6 +339,7 @@ export class Line implements LinePort {
       this.oversized = true;
       return;
     }
+    this.oversized = false;
     const send = () => {
       this.later = null;
       this.keptAt = Date.now();
@@ -348,13 +364,19 @@ export class Line implements LinePort {
     const { msg } = fromBinary(ClientMessageSchema, message);
     const built = msg.case === "command" ? sites(msg.value.cmd) : [];
     if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
-    if (msg.case !== "command" || msg.value.cmd.case !== "cancelWorks") return false;
+    if (msg.case !== "command") return false;
+    if (msg.value.cmd.case !== "cancelWorks") {
+      this.unheard.set(seq, msg.value.cmd);
+      return false;
+    }
+    const { cmd } = msg.value;
     const { workIds } = msg.value.cmd.value;
     const { ws } = this;
     this.decide({ order: news({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage: CancelStage.SENT }) }) }, (answer, past) => {
       if (!past) this.take(answer);
       if (past || ws !== this.ws || ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
       this.cancels.set(seq, workIds);
+      this.unheard.set(seq, cmd);
       ws.send(message);
     });
     return true;
@@ -413,7 +435,10 @@ export class Line implements LinePort {
     if (answer.short) this.tell({ kind: "staff", what: "short", count: answer.short });
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
-        if (reshapes(cmd.case)) unsent = !this.command(cmd, posting) || unsent;
+        if (reshapes(cmd.case)) {
+          if (!this.command(cmd, posting)) unsent = true;
+          else if (posting !== undefined) this.unheard.set(posting, cmd);
+        }
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
         // Nothing moves before the match starts. The staff gives it again when it next looks, within six ticks of the start.
@@ -479,6 +504,21 @@ export class Line implements LinePort {
     this.listening = null;
   }
 
+  /** The connection has this long to come further. */
+  private expect(ms: number) {
+    this.waited();
+    this.joining = setTimeout(() => {
+      console.warn("the match does not come: joining again");
+      this.joinMs = Math.min(2 * this.joinMs, LONGEST_JOIN_MS);
+      this.reconnectNow();
+    }, ms);
+  }
+
+  private waited() {
+    if (this.joining) clearTimeout(this.joining);
+    this.joining = null;
+  }
+
   private connect() {
     const begin = this.begin;
     if (this.stopped || !begin) return;
@@ -486,6 +526,8 @@ export class Line implements LinePort {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.hush();
+    this.dropLater(); // of a staff that is to start over
+    this.expect(this.joinMs);
     this.fatalError = null;
     this.generation++;
     this.setState("connecting");
@@ -519,6 +561,7 @@ export class Line implements LinePort {
       if (ws !== this.ws) return;
       this.ws = null;
       this.hush();
+      this.waited();
       this.closed();
     };
     // onerror is always followed by onclose.
@@ -529,7 +572,10 @@ export class Line implements LinePort {
     const { ws } = this;
     const { msg } = m;
     if (msg.case === "alive") return;
-    if (msg.case === "snapshot" && !this.listening) this.listen();
+    if (msg.case === "snapshot" && !this.listening) {
+      this.waited();
+      this.listen();
+    }
     // These two are no news to the staff. The last error must be known before the connection closes.
     if (msg.case === "error") {
       if (msg.value.fatal) this.fatalError = msg.value; // the server closes the connection next
@@ -541,7 +587,11 @@ export class Line implements LinePort {
       this.lobby = msg.value.status?.phase === MatchPhase.LOBBY;
       this.match = msg.value.matchKey;
       this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
-      this.joined(msg.value.keptPlans?.serial ?? 0);
+      if (!this.listening) {
+        this.joinMs = JOIN_MS;
+        this.expect(WELCOMED_MS);
+      }
+      this.joined(msg.value.keptPlans?.serial ?? 0, msg.value.pendingCommands);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
       this.works.clear();
@@ -592,9 +642,16 @@ export class Line implements LinePort {
   }
 
   /** The server has the player's decisions up to `serial`. If there were more, the player is told: what came back is without them. */
-  private joined(serial: number) {
+  private joined(serial: number, pending: readonly Command[]) {
     const { decided } = this;
-    if (decided?.key === this.key && decided.serial > serial) this.tell({ kind: "staff", what: "undone" });
+    if (decided?.key === this.key) {
+      // Of the rest nobody knows: they came too late, or were done and only the answer was lost.
+      const waiting = new Set(pending.map(({ cmd }) => written(cmd)));
+      const count = [...this.unheard.values()].filter((cmd) => !waiting.has(written(cmd))).length;
+      if (decided.serial > serial) this.tell({ kind: "staff", what: "undone" });
+      else if (count) this.tell({ kind: "staff", what: "unheard", count });
+    }
+    this.unheard.clear();
     this.dropLater();
     this.undecided.clear();
     this.kept = serial;
@@ -614,6 +671,7 @@ export class Line implements LinePort {
    * view and goes on from there: nothing the player has to know.
    */
   private result(r: CommandResult, bytes: Uint8Array, at: number) {
+    this.unheard.delete(r.clientSeq);
     const built = this.byHand.get(r.clientSeq);
     if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
     else this.byHand.delete(r.clientSeq);
@@ -660,6 +718,8 @@ export class Line implements LinePort {
   }
 }
 
+/** A command without its number, to compare. */
+const written = (cmd: Command["cmd"]) => toBinary(CommandSchema, create(CommandSchema, { cmd })).join();
 
 /** A word to the staff, as an order. */
 const news = (order: StaffOrder["order"]) => toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));

@@ -116,6 +116,11 @@ pub(crate) fn resume(
         if d.retreating {
             d.path.clear(); // 물러나는 길은 서버의 것이다
         }
+        // 기다리는 명령도 없고, 가던 곳도 그 명령을 내기 전 그대로다.
+        let end = d.path.back().copied().unwrap_or(d.location);
+        let unheard = !d.retreating
+            && !marches.contains_key(&d.id)
+            && plans.is_some_and(|plans| plans.waiting.contains(&(d.id, end)));
         if let Some(&(path, afresh)) = marches.get(&d.id) {
             if afresh {
                 d.progress = 0;
@@ -136,6 +141,16 @@ pub(crate) fn resume(
         }
         if d.assignment != Assignment::Manual {
             desk.recognize(map, pathfinder, d);
+        }
+        if unheard {
+            if let Some(corps) = d.corps {
+                // 자리를 나눠 준 명령이 닿지 않았다. 그대로 두면 작전은 실행 중인데 사단은 선 자리를 제 자리로 안다.
+                let by_corps = d.assignment != Assignment::Manual;
+                let owner = army::effective(&desk.armies, corps).filter(|_| by_corps);
+                again.extend(owner.map(|i| desk.armies[i].id));
+            } else if goals.is_none() && d.entered_from.is_none() {
+                d.stop(); // 직접 멈춘 명령이 닿지 않았다
+            }
         }
     }
     desk.divisions = divisions;

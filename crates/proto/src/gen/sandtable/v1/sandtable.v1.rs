@@ -40,7 +40,7 @@ pub mod client_message {
 /// serial of the next Welcome.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct KeepPlans {
-    /// chosen by the client, higher each time
+    /// how many decisions of the player are in the plans, as the client counts them
     #[prost(uint32, tag="1")]
     pub serial: u32,
     /// at most 256 KiB; empty = start from none

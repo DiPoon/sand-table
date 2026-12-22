@@ -132,7 +132,8 @@ fn write_all(dir: &Path, match_key: &str, shared: &Shared) {
     }
 }
 
-/// 옆에 다 쓴 다음 이름을 바꾼다. 어느 순간에 꺼져도 앞의 것이나 새것이 온전히 남는다.
+/// 옆에 다 쓴 다음 이름을 바꾼다. 서버가 어느 순간에 꺼져도 앞의 것이나 새것이 온전히 남는다. 디스크에 내려가기를 기다리지는 않으므로
+/// 전원이 나가면 둘 다 잃을 수 있다. 그때는 해시가 맞지 않아 없는 것으로 본다.
 fn write(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let draft = path.with_extension("new");

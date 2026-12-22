@@ -4296,6 +4296,47 @@ fn a_link_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
     }
 }
 
+/// 하루 내내 받지 못한 일을 세는 것은 돌아온 틱부터 다시 센다. 그사이에 취소된 일이 있어도, 보지 못한 틱만큼 늦어지지 않는다.
+#[test]
+fn a_cancel_kept_over_a_gap_does_not_put_off_the_works_that_get_nothing() {
+    for away in [1, 200] {
+        let mut game = Match::new(rich(1).0);
+        game.turn_on(&[Line::Factories]);
+        game.until("it builds three", 40, |g| g.works().len() >= 3);
+        let cancel = Basic::CancelWorks {
+            works: vec![game.works()[0].id],
+            by: None,
+        };
+        let works = vec![game.works()[0].id];
+        let stage = CancelStage::Sent;
+        game.staff
+            .order(&Order::Cancelled { works, stage })
+            .unwrap();
+        let plans = game.plans();
+        let dry = |game: &mut Match| {
+            for p in &mut game.state.provinces {
+                (p.stock, p.factory) = (0, 0);
+            }
+        };
+        for tick in 0..away {
+            dry(&mut game);
+            let order = cancel.clone();
+            let faction = game.us;
+            let orders = (tick == 0).then_some(Command { faction, order });
+            game.engine
+                .step(&mut game.state, &orders.into_iter().collect::<Vec<_>>());
+        }
+        game.come_back(&plans, &[]);
+        let starved = |game: &Match| game.staff.standing(Line::Factories).starved;
+        assert_eq!(starved(&game), 0, "{away}");
+        for _ in 0..30 {
+            dry(&mut game);
+            game.run(1);
+        }
+        assert!(starved(&game) > 0, "{away}");
+    }
+}
+
 /// 막힌 철도를 풀려던 길도 같다: 닿지 않았으면 플레이어가 취소한 변만 건너뛰고, 목록이 놓던 길을 취소한 것이면 그 칸으로는 길을 더
 /// 내지 않는다.
 #[test]

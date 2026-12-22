@@ -13,7 +13,7 @@ use sim::{
     ArmyId, Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, Membership, ProvinceId,
     RejectReason, State, World,
 };
-use staff::{Assignment, Map, Order, Plans, Staff, Task};
+use staff::{Assignment, Change, Map, Order, Plans, Staff, Task};
 use view::View;
 
 fn us() -> FactionId {
@@ -477,7 +477,10 @@ fn a_match_that_went_back_keeps_the_plan_and_shares_the_posts_again() {
     let kept = slow.game.plans();
     slow.game.state = before;
     slow.game.come_back(&kept, &[]);
-    assert_eq!(slow.game.plans()[49..], kept[49..], "틱만 다르다");
+    let map = Map::of(slow.game.engine.world());
+    let read = |bytes: &[u8]| Plans::read(&map, us(), bytes).unwrap();
+    let change = read(&slow.game.plans()).since(&read(&kept));
+    assert_eq!(change, Change::Nothing, "정한 것은 그대로다");
     slow.lead(100);
     assert!(slow.in_place());
     let posts = slow.game.state.divisions.iter().map(|d| d.location);

@@ -103,7 +103,7 @@ export const ClientMessageSchema: GenMessage<ClientMessage> = /*@__PURE__*/
  */
 export type KeepPlans = Message<"sandtable.v1.KeepPlans"> & {
   /**
-   * chosen by the client, higher each time
+   * how many decisions of the player are in the plans, as the client counts them
    *
    * @generated from field: uint32 serial = 1;
    */

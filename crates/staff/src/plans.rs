@@ -26,6 +26,9 @@ pub struct Plans {
     pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
     /// 직접 보낸 사단. 번호 순이다.
     pub(crate) marches: Vec<March>,
+    /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단과, 그 명령 전에 서버가 알던 길의 끝. 번호 순이다. 계획은 명령보다 먼저
+    /// 닿고, 서버를 껐다 켜면 기다리던 명령이 사라진다. 돌아왔을 때 길의 끝이 그대로면 명령이 닿지 않은 것이다.
+    pub(crate) waiting: Vec<(DivisionId, ProvinceId)>,
     /// 자동 생산과 보급에 정해 둔 것.
     pub(crate) wishes: Wishes,
 }
@@ -74,6 +77,7 @@ impl Plans {
             armies: armies.collect(),
             left: left_to_take(desk),
             marches: marches.collect(),
+            waiting: Vec::new(),
             wishes,
         }
     }
@@ -84,7 +88,8 @@ impl Plans {
         Some(&self.marches[at.ok()?].goals)
     }
 
-    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다.
+    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 기다리던 명령이 적용된 것도 그렇다: 돌아왔을 때 사단의
+    /// 길에서 보인다.
     pub fn since(&self, kept: &Self) -> Change {
         let same = |a: &Self, b: &Self| {
             let Self {
@@ -92,6 +97,7 @@ impl Plans {
                 armies,
                 left,
                 marches,
+                waiting: _,
                 wishes,
             } = a;
             (armies, left, marches, wishes) == (&b.armies, &b.left, &b.marches, &b.wishes)
