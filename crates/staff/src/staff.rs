@@ -14,7 +14,7 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
-use crate::plans::Plans;
+use crate::plans::{Plans, Waiting};
 use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Receiver, Standing};
 use crate::restart::{self, Resumed};
 use crate::supply::Segments;
@@ -412,19 +412,25 @@ impl Staff {
     /// 서버에 맡겨 둘 계획. 다시 접속하면 [`Staff::restart`]가 여기서 이어 간다. 이번에 정한 것까지 들어 있으므로
     /// [`Staff::commands`]보다 먼저 불러도 된다.
     pub fn plans(&mut self) -> Plans {
-        // 이 틱에 이미 낸 것과 곧 낼 것.
-        let sent = self.sent.iter().filter(|(_, sent)| sent.is_some());
-        let mut waiting: BTreeSet<_> = sent.map(|(&id, _)| id).collect();
-        waiting.extend(self.due().iter().map(|(id, ..)| *id));
+        let due: BTreeSet<_> = self.due().into_iter().map(|(id, ..)| id).collect();
         let wishes = self.production.wishes();
         let mut plans = Plans::of(self.latest(), wishes);
-        // 그 명령 전에 서버가 알던 길의 끝.
-        let end = |id| {
-            let (path, _) = self.marching.get(&id)?;
-            let here = &self.desk.divisions[self.desk.find_division(id)?];
-            Some((id, path.last().copied().unwrap_or(here.location)))
-        };
-        plans.waiting = waiting.into_iter().filter_map(end).collect();
+        // 이 틱에 이미 낸 것과 곧 낼 것.
+        let waiting = self.desk.divisions.iter().filter_map(|d| {
+            let end = |path: &[ProvinceId]| path.last().copied().unwrap_or(d.location);
+            let sent = self.sent.get(&d.id).and_then(Option::as_ref);
+            if sent.is_none() && !due.contains(&d.id) {
+                return None;
+            }
+            // 곧 낼 것이 없으면 앞서 낸 것이 마지막이고, 그 앞의 것은 이미 닿았거나 덮였다.
+            let before = sent.filter(|_| due.contains(&d.id));
+            Some(Waiting {
+                division: d.id,
+                seen: end(&self.marching.get(&d.id)?.0),
+                before: before.map(|(path, _)| end(path)),
+            })
+        });
+        plans.waiting = waiting.collect();
         plans
     }
 

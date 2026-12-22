@@ -16,7 +16,7 @@ use sim::{
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::map::Map;
 use crate::objectives::{Against, Mission};
-use crate::plans::{March, Plans};
+use crate::plans::{March, Plans, Waiting};
 use crate::production::{
     Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, Task as Job, Wishes,
 };
@@ -54,9 +54,15 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         e.u32(division.0);
         write_line(e, goals);
     });
-    write_all(&mut e, waiting, |e, (division, end)| {
+    write_all(&mut e, waiting, |e, waiting| {
+        let Waiting {
+            division,
+            seen,
+            before,
+        } = waiting;
         e.u32(division.0);
-        e.u32(end.0);
+        e.u32(seen.0);
+        write_place(e, *before);
     });
     write_wishes(&mut e, wishes);
     e.into_bytes()
@@ -89,8 +95,12 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
                 goals: read_line(d, map)?,
             })
         })?,
-        waiting: read_all(&mut d, 8, |d| {
-            Ok((DivisionId(d.u32()?), read_province(d, map)?))
+        waiting: read_all(&mut d, 13, |d| {
+            Ok(Waiting {
+                division: DivisionId(d.u32()?),
+                seen: read_province(d, map)?,
+                before: read_place(d, map)?,
+            })
         })?,
         wishes: read_wishes(&mut d, map)?,
     };
@@ -99,7 +109,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let sound = plans.armies.is_sorted_by(|a, b| a.id < b.id)
         && plans.marches.is_sorted_by(|a, b| a.division < b.division)
         && plans.marches.iter().all(|m| !m.goals.is_empty())
-        && plans.waiting.is_sorted_by(|a, b| a.0 < b.0);
+        && plans.waiting.is_sorted_by(|a, b| a.division < b.division);
     sound
         .then_some(plans)
         .ok_or(DecodeError::Invalid("staff plans"))

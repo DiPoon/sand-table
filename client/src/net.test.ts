@@ -759,9 +759,22 @@ describe("Session with the staff", () => {
     };
     const ws = connect();
     enter(ws, RUNNING);
-    const answered = session.command(pause(1));
-    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: answered, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
-    expect(rejoin(), "all were answered").toEqual([]);
+    const accept = (ws: FakeSocket, applyTick: bigint) => {
+      const clientSeq = session.command(pause(1));
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick } } });
+      return clientSeq;
+    };
+    accept(ws, 5n);
+    expect(rejoin(), "taken, and its tick has passed").toEqual([]);
+    accept(FakeSocket.all.at(-1)!, 6n);
+    expect(rejoin(), "taken, but the server lost it before its tick").toEqual(["unheard 1"]);
+    accept(FakeSocket.all.at(-1)!, 6n);
+    delta(FakeSocket.all.at(-1)!, 6n);
+    staff.answer({ plan: {} });
+    expect(rejoin(), "a view had it").toEqual([]);
+    const seq = accept(FakeSocket.all.at(-1)!, 6n);
+    FakeSocket.all.at(-1)!.deliver({ msg: { case: "commandResult", value: { clientSeq: seq, status: CommandStatus.REJECTED, applyTick: 6n } } });
+    expect(rejoin(), "refused").toEqual([]);
     session.command(pause(1));
     session.command(pause(2));
     // A change of corps that leaves the plan as it is: the staff has nothing to keep for it.
@@ -770,11 +783,21 @@ describe("Session with the staff", () => {
     expect(rejoin([{ cmd: pause(2) }])).toEqual(["unheard 2"]);
     expect(rejoin(), "told once").toEqual([]);
     session.command(pause(1));
-    session.order(start);
+    session.command({ case: "cancelWorks", value: { workIds: [4] } });
     staff.answer({ refusal: 0, plan: {}, keep: kept(1) });
-    expect(rejoin(), "one notice is enough").toEqual(["undone"]);
+    expect(rejoin(), "both are told").toEqual(["undone", "unheard 2"]);
     session.command(pause(1));
     expect(rejoin([], "m2"), "another match").toEqual([]);
+    // The connection goes again before the snapshot.
+    for (const [matchKey, told] of [["m2", ["unheard 1"]], ["m3", []]] as const) {
+      session.command(pause(1));
+      FakeSocket.all.at(-1)!.drop();
+      vi.advanceTimersByTime(2000);
+      FakeSocket.all.at(-1)!.open();
+      FakeSocket.all.at(-1)!.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m2" } } });
+      staff.answer();
+      expect(rejoin([], matchKey), matchKey).toEqual(told);
+    }
   });
 
   it("does not wait for ever for a match that does not come", () => {
@@ -792,6 +815,18 @@ describe("Session with the staff", () => {
       vi.advanceTimersByTime(1);
       expect(FakeSocket.all.length, `${wait}`).toBe(count + 1);
     }
+    // It answers, but its snapshot does not come. The wait for an answer starts over.
+    const slow = FakeSocket.all.at(-1)!;
+    const count = FakeSocket.all.length;
+    slow.open();
+    slow.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+    staff.answer();
+    vi.advanceTimersByTime(179_999);
+    expect(FakeSocket.all.length).toBe(count);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.all.length).toBe(count + 1);
+    vi.advanceTimersByTime(40_000);
+    expect(FakeSocket.all.length).toBe(count + 2);
     enter(FakeSocket.all.at(-1)!, RUNNING);
     const joined = FakeSocket.all.length;
     vi.advanceTimersByTime(400_000);

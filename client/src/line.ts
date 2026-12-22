@@ -123,7 +123,8 @@ export type Told =
  * - undone: the last decisions of the player never got to the server.
  * - short: `count` divisions sent somewhere go only as far as the server has their way.
  * - oversized: the plans are too large for the server to keep.
- * - unheard: `count` commands of the player got no answer before the connection went, and the server does not have them waiting.
+ * - unheard: `count` commands of the player may not have been applied. The connection went before the server answered, or it took
+ *   them and was shut down before their tick.
  */
 export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short" | "oversized" | "unheard";
 
@@ -296,8 +297,10 @@ export class Line implements LinePort {
   /** What the player builds that the staff has not seen yet: by command, the sites and the tick that applies it, -1 until accepted. */
   private readonly byHand = new Map<number, { sites: string[]; applied: number }>();
 
-  /** Commands of the player that the server has yet to answer, by the page's numbers. */
-  private readonly unheard = new Map<number, Command["cmd"]>();
+  /** Commands of the player that no view has yet, by the page's numbers, and the tick that applies them, -1 until accepted. */
+  private readonly unheard = new Map<number, { cmd: Command["cmd"]; applied: number }>();
+  /** Those ticks of the commands that the last welcome did not have waiting. The snapshot tells which were applied. */
+  private missing: number[] = [];
   /** The works the player cancels, by command, until the server has answered. */
   private readonly cancels = new Map<number, number[]>();
 
@@ -366,7 +369,7 @@ export class Line implements LinePort {
     if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
     if (msg.case !== "command") return false;
     if (msg.value.cmd.case !== "cancelWorks") {
-      this.unheard.set(seq, msg.value.cmd);
+      this.unheard.set(seq, { cmd: msg.value.cmd, applied: -1 });
       return false;
     }
     const { cmd } = msg.value;
@@ -376,7 +379,7 @@ export class Line implements LinePort {
       if (!past) this.take(answer);
       if (past || ws !== this.ws || ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
       this.cancels.set(seq, workIds);
-      this.unheard.set(seq, cmd);
+      this.unheard.set(seq, { cmd, applied: -1 });
       ws.send(message);
     });
     return true;
@@ -437,7 +440,7 @@ export class Line implements LinePort {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         if (reshapes(cmd.case)) {
           if (!this.command(cmd, posting)) unsent = true;
-          else if (posting !== undefined) this.unheard.set(posting, cmd);
+          else if (posting !== undefined) this.unheard.set(posting, { cmd, applied: -1 });
         }
         // The server would take the goal of the list for that of the player, who was first.
         else if (sites(cmd).some((at) => [...this.byHand.values()].some((b) => b.sites.includes(at)))) this.drop(cmd);
@@ -607,6 +610,9 @@ export class Line implements LinePort {
     if (msg.case === "snapshot") {
       this.fed = Number(msg.value.tick);
       for (const [seq, built] of this.byHand) if (seq < 0) built.applied = this.fed + 1;
+      const count = this.missing.filter((applied) => applied < 0 || applied > this.fed).length;
+      this.missing = [];
+      if (count) this.tell({ kind: "staff", what: "unheard", count });
     }
     if (msg.case === "delta") {
       if (Number(msg.value.tick) !== this.fed + 1) {
@@ -614,6 +620,7 @@ export class Line implements LinePort {
         return this.reconnectNow();
       }
       this.fed++;
+      for (const [seq, { applied }] of this.unheard) if (applied >= 0 && this.fed >= applied) this.unheard.delete(seq);
     }
     const { key } = this;
     this.staff.ask({ message: bytes }, (answer) => {
@@ -645,12 +652,10 @@ export class Line implements LinePort {
   private joined(serial: number, pending: readonly Command[]) {
     const { decided } = this;
     if (decided?.key === this.key) {
-      // Of the rest nobody knows: they came too late, or were done and only the answer was lost.
       const waiting = new Set(pending.map(({ cmd }) => written(cmd)));
-      const count = [...this.unheard.values()].filter((cmd) => !waiting.has(written(cmd))).length;
+      for (const { cmd, applied } of this.unheard.values()) if (!waiting.has(written(cmd))) this.missing.push(applied);
       if (decided.serial > serial) this.tell({ kind: "staff", what: "undone" });
-      else if (count) this.tell({ kind: "staff", what: "unheard", count });
-    }
+    } else this.missing = [];
     this.unheard.clear();
     this.dropLater();
     this.undecided.clear();
@@ -671,7 +676,9 @@ export class Line implements LinePort {
    * view and goes on from there: nothing the player has to know.
    */
   private result(r: CommandResult, bytes: Uint8Array, at: number) {
-    this.unheard.delete(r.clientSeq);
+    const said = this.unheard.get(r.clientSeq);
+    if (said && r.status === CommandStatus.ACCEPTED) said.applied = Number(r.applyTick);
+    else this.unheard.delete(r.clientSeq);
     const built = this.byHand.get(r.clientSeq);
     if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
     else this.byHand.delete(r.clientSeq);

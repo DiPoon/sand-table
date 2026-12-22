@@ -9,7 +9,7 @@ use common::script::{Mood, Script};
 use common::{Game, play, worlds};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Order as Basic, ProvinceId};
-use staff::{Assignment, Division, Map, Order, Plans, Staff, Task};
+use staff::{Assignment, Change, Division, Map, Order, Plans, Staff, Task};
 use view::View;
 
 /// 맡겨 둔 바이트에서 새로 시작한다.
@@ -60,6 +60,7 @@ fn a_restart_moves_nobody() {
             .iter()
             .map(|&f| Script::new(f, seed, mood))
             .collect();
+        let mut kept: Vec<Option<Plans>> = vec![None; factions.len()];
         while game.state.tick < 200 && !game.is_over() {
             let (orders, works) = play(&mut game, &mut scripts);
             // 이 틱의 명령을 모두 내고, 그것이 적용되기 전에 끊긴다.
@@ -75,7 +76,15 @@ fn a_restart_moves_nobody() {
                 pending.extend(staff.commands());
                 let what = format!("seed {seed}, tick {}, {faction:?}", game.state.tick);
                 let view = &game.views[index];
-                let mut again = staff.clone();
+                // 처음에는 서버에 있는 것에서 시작한다. 정한 것이 달라졌을 때만 맡기므로 몇 틱 전의 것일 수 있다.
+                let plans = staff.plans();
+                let changed = |kept: &Plans| plans.since(kept) != Change::Nothing;
+                if kept[index].as_ref().is_none_or(changed) {
+                    kept[index] = Some(plans);
+                }
+                let old = kept[index].as_ref();
+                let mut again = Staff::restart(map.clone(), faction, view, &pending, old);
+                assert_eq!(moves(&again.commands()), Vec::<&Basic>::new(), "{what}");
                 for _ in 0..5 {
                     again = restarted(&map, faction, view, &pending, &mut again);
                     let given = again.commands();
@@ -319,6 +328,90 @@ fn posts_whose_marches_never_arrived_are_given_again() {
         held.sort();
         assert_eq!(held, area.map(p), "{what}");
     }
+}
+
+/// 앞의 명령은 닿아 기다리고 뒤의 것만 잃었을 때도 같다. 앞에서 보낸 곳도 새 작전이 맡은 칸이라, 가는 곳만 봐서는 제자리로 보인다.
+/// 서버를 껐다 켜 둘 다 사라졌어도 같고, 둘 다 닿았으면 새로 낼 것이 없다.
+#[test]
+fn a_later_order_that_never_arrived_is_told_from_the_one_before_it() {
+    // 서 있던 칸, 먼저 맡긴 칸, 고쳐 맡긴 칸. 앞의 판은 먼저 보낸 곳이, 뒤의 판은 서 있던 곳이 고친 작전에도 들어 있다.
+    let wide: [(&[usize], &[usize], &[usize]); 2] = [
+        (&[2, 2, 10, 10], &[3, 11], &[3, 11, 19, 27]),
+        (&[3, 3, 3, 3], &[11], &[3, 19, 27]),
+    ];
+    let cells = |cells: &[usize]| cells.iter().copied().map(p).collect::<Vec<_>>();
+    for ((stood, one, other), arrived) in wide.into_iter().flat_map(|w| [0, 1, 2].map(|n| (w, n))) {
+        let (mut game, army) = Away::new(8, 4, 4, stood);
+        game.start(army, Task::Occupy(cells(one)));
+        let first = game.staff.commands();
+        let task = Task::Occupy(cells(other));
+        let order_id = 1;
+        let wider = Order::Replace {
+            army,
+            order_id,
+            task,
+        };
+        game.staff.order(&wider).unwrap();
+        let plans = game.staff.plans();
+        let second = game.staff.commands();
+        assert!(!moves(&first).is_empty() && !moves(&second).is_empty());
+        let pending = [first, second][..arrived].concat();
+        let map = Map::of(game.engine.world());
+        let view = game.view();
+        game.staff = Staff::restart(map, Away::us(), &view, &pending, Some(&plans));
+        let faction = Away::us();
+        let more = game.staff.commands();
+        assert_eq!(moves(&more).is_empty(), arrived == 2, "{arrived}");
+        let all = pending.into_iter().chain(more);
+        let all: Vec<_> = all.map(|order| Command { faction, order }).collect();
+        game.engine.step(&mut game.state, &all);
+        let view = game.view();
+        game.staff.observe(&view);
+        game.run(150);
+        let mut held: Vec<_> = game.state.divisions.iter().map(|d| d.location).collect();
+        held.sort();
+        held.dedup();
+        assert_eq!(held, cells(other), "{stood:?} {arrived}");
+    }
+}
+
+/// 적 칸에서 싸우던 군단 없는 사단을 돌려세운 것이 닿지 않았으면 다시 물러난다. 그 칸에 멈춰 세우지 않는다.
+#[test]
+fn a_withdrawal_that_never_arrived_is_given_again() {
+    let mut world = grid(8, 1, 2, 0);
+    add_division(&mut world, Away::US, 3, None);
+    add_division(&mut world, 1, 4, None);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    for (index, province) in state.provinces.iter_mut().enumerate() {
+        province.controller = Some(FactionId::from_index(usize::from(index >= 4)));
+    }
+    let staff = Staff::new(Map::of(engine.world()), Away::us());
+    let mut game = Away {
+        engine,
+        state,
+        staff,
+    };
+    let view = game.view();
+    game.staff.observe(&view);
+    let division = DivisionId(1);
+    let destination = p(5);
+    let order = Order::Move {
+        division,
+        destination,
+    };
+    game.staff.order(&order).unwrap();
+    while game.staff.divisions()[0].entered_from.is_none() {
+        assert!(game.state.tick < 300);
+        game.run(1);
+    }
+    game.staff.order(&Order::Recall { division }).unwrap();
+    let plans = game.staff.plans();
+    let expected = game.staff.commands();
+    assert!(!expected.is_empty());
+    let map = Map::of(game.engine.world());
+    let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+    assert_eq!(again.commands(), expected);
 }
 
 /// 나눠 준 이동이 적용된 것을 보지 못하고 끊겼어도, 돌아오면 가던 자리로 마저 간다.

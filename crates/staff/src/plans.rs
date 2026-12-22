@@ -26,9 +26,8 @@ pub struct Plans {
     pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
     /// 직접 보낸 사단. 번호 순이다.
     pub(crate) marches: Vec<March>,
-    /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단과, 그 명령 전에 서버가 알던 길의 끝. 번호 순이다. 계획은 명령보다 먼저
-    /// 닿고, 서버를 껐다 켜면 기다리던 명령이 사라진다. 돌아왔을 때 길의 끝이 그대로면 명령이 닿지 않은 것이다.
-    pub(crate) waiting: Vec<(DivisionId, ProvinceId)>,
+    /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
+    pub(crate) waiting: Vec<Waiting>,
     /// 자동 생산과 보급에 정해 둔 것.
     pub(crate) wishes: Wishes,
 }
@@ -88,6 +87,18 @@ impl Plans {
         Some(&self.marches[at.ok()?].goals)
     }
 
+    /// 이 사단에게 마지막으로 낸 명령이 서버에 닿지 않았는가. 돌아와 보니 `end`로 가고 있고, 그것이 기다리는 명령이면 `pending`이다.
+    pub(crate) fn unheard(&self, id: DivisionId, end: ProvinceId, pending: bool) -> bool {
+        let at = self.waiting.binary_search_by_key(&id, |w| w.division);
+        at.is_ok_and(|at| {
+            let Waiting { seen, before, .. } = self.waiting[at];
+            match pending {
+                true => before == Some(end),
+                false => seen == end,
+            }
+        })
+    }
+
     /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 기다리던 명령이 적용된 것도 그렇다: 돌아왔을 때 사단의
     /// 길에서 보인다.
     pub fn since(&self, kept: &Self) -> Change {
@@ -134,6 +145,17 @@ impl Plans {
     pub fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Self, DecodeError> {
         crate::codec::read(map, faction, bytes)
     }
+}
+
+/// 이동이나 정지를 낸 사단이 그 명령 전에 가던 곳. 계획은 명령보다 먼저 닿고, 서버를 껐다 켜면 기다리던 명령이 사라진다. 돌아왔을
+/// 때도 여기로 가고 있으면 명령이 닿지 않은 것이다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Waiting {
+    pub(crate) division: DivisionId,
+    /// 마지막 뷰에서 본 길의 끝. 서 있었으면 그 칸이다.
+    pub(crate) seen: ProvinceId,
+    /// 같은 틱에 앞서 낸 것이 있으면 그 길의 끝. 그것만 닿았을 수 있다.
+    pub(crate) before: Option<ProvinceId>,
 }
 
 /// 사단이 지금 가는 곳과 그다음에 들를 곳.
