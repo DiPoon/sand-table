@@ -26,6 +26,8 @@ pub(crate) struct Resumed {
     pub gone: Vec<ArmyId>,
     /// 직접 보낸 곳까지 잇지 못한 사단. 번호 순이다.
     pub cut_short: Vec<DivisionId>,
+    /// 닿지 않은 것도 달라진 땅도 없어, 자리를 다시 나눌 조직이 없다.
+    pub settled: bool,
 }
 
 /// 기다리는 이동. 길과, 첫 걸음을 처음부터 걷게 하는가. 정지면 길이 비어 있다.
@@ -106,6 +108,7 @@ pub(crate) fn resume(
     gone.extend(desk.realign(view, pending));
     let marches = marches(pending);
     let mut cut_short = Vec::new();
+    let mut settled = true;
     let mut divisions = core::mem::take(&mut desk.divisions);
     for d in &mut divisions {
         // 편성을 옮기며 바뀐 것은 소속만 쓴다.
@@ -142,9 +145,12 @@ pub(crate) fn resume(
         if unheard {
             if let Some(corps) = d.corps {
                 // 자리를 나눠 준 명령이 닿지 않았다. 그대로 두면 작전은 실행 중인데 사단은 선 자리를 제 자리로 안다.
-                let owner = army::effective(&desk.armies, corps);
+                // 직접 보낸 이동만 잃었으면 군단의 다른 사단은 그대로 둔다.
+                let by_corps = d.assignment != Assignment::Manual;
+                let owner = army::effective(&desk.armies, corps).filter(|_| by_corps);
                 again.extend(owner.map(|i| desk.armies[i].id));
             } else if goals.is_none() {
+                settled = false;
                 d.stop(); // 직접 멈춘 명령이 닿지 않았다. 싸우던 칸에서 물러나는 것은 그대로다
             }
         }
@@ -157,7 +163,9 @@ pub(crate) fn resume(
         // 야전군 안에서 따로 맡긴 작전을 실행하지 않고 있는 군단의 표시는 내려가지 않는다. 끊기지 않은 참모도 그 야전군의 자리를
         // 틱마다 다시 나눈다.
         let idle_child = army.parent.is_some() && army.independent() && !army.active();
-        let redeploy = (holds && (rewound || again.contains(&army.id))) || idle_child;
+        let changed = holds && (rewound || again.contains(&army.id));
+        settled &= !changed;
+        let redeploy = changed || idle_child;
         // 끊기지 않은 참모라면 틱마다 다시 보고 있을 조직이다. 다음에 정할 때 진짜 까닭이 된다.
         let partial = holds && army.wait.is_none() && desk.open_ended(map, i);
         let army = &mut desk.armies[i];
@@ -172,6 +180,7 @@ pub(crate) fn resume(
         desk,
         gone,
         cut_short,
+        settled,
     }
 }
 

@@ -856,7 +856,7 @@ fn what_is_kept_tells_decisions_from_the_ground_that_moves() {
         assert_eq!(kept(&mut game), Change::Decisions, "{order:?}");
         assert_eq!(kept(&mut game), Change::Nothing);
     }
-    let mut grounds = 0;
+    let (mut grounds, mut written, mut quiet) = (0, 0, 0);
     let taken = |game: &TwoCorps| {
         let provinces = &game.room.state().provinces;
         provinces
@@ -870,17 +870,26 @@ fn what_is_kept_tells_decisions_from_the_ground_that_moves() {
         game.room.tick().unwrap();
         game.player.catch_up();
         let moved = taken(&game) != before;
-        let expected = match moved {
-            true => Change::Ground,
-            false => Change::Nothing, // 틱만 지났다
-        };
-        assert_eq!(kept(&mut game), expected);
+        let change = kept(&mut game);
+        assert_ne!(change, Change::Decisions);
+        // 땅이 그대로면 맡긴 뒤에 낸 이동이 적용된 것을 한 번 적을 뿐이다. 틱만 지났으면 맡기지 않는다.
+        if moved {
+            assert_eq!(change, Change::Ground);
+        }
+        match change == Change::Ground {
+            true => written += 1,
+            false => quiet += 1,
+        }
         grounds += u32::from(moved);
         if grounds == 3 {
             break;
         }
     }
     assert_eq!(grounds, 3);
+    assert!(
+        written <= 2 * grounds + 1 && quiet > written,
+        "{written} {quiet}"
+    );
     game.player.order(&Order::Stop { army: b }).unwrap();
     assert_eq!(kept(&mut game), Change::Decisions);
 }

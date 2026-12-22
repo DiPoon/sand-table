@@ -61,7 +61,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
             before,
         } = waiting;
         e.u32(division.0);
-        e.u32(seen.0);
+        write_place(e, *seen);
         write_place(e, *before);
     });
     write_wishes(&mut e, wishes);
@@ -95,10 +95,10 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
                 goals: read_line(d, map)?,
             })
         })?,
-        waiting: read_all(&mut d, 13, |d| {
+        waiting: read_all(&mut d, 14, |d| {
             Ok(Waiting {
                 division: DivisionId(d.u32()?),
-                seen: read_province(d, map)?,
+                seen: read_place(d, map)?,
                 before: read_place(d, map)?,
             })
         })?,

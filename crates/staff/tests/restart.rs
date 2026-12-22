@@ -50,8 +50,11 @@ fn doing(view: &View, d: &Division) -> impl PartialEq + std::fmt::Debug + use<> 
 fn a_restart_moves_nobody() {
     let mut late = 0;
     let (mut restarts, mut walking, mut by_hand, mut fields) = (0, 0, 0, 0);
-    for seed in 0..24 {
+    // 36과 116은 이 틱에 이미 정한 것에서 한 번 더 정하면 답이 달라지는 판, 32는 가던 곳은 그대로이고 길만 바뀌는 판이다.
+    // 32와 116은 뒤쪽 틱에서, 맡긴 지 오래된 계획의 묵은 표시도 본다.
+    for seed in (0..24).chain([32, 36, 116]) {
         let mood = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland][seed % 4];
+        let last = if seed < 24 { 200 } else { 260 };
         let seed = u64::try_from(seed).unwrap();
         let mut game = Game::new(worlds::random(seed), seed);
         let map = Map::of(&game.world);
@@ -61,10 +64,10 @@ fn a_restart_moves_nobody() {
             .map(|&f| Script::new(f, seed, mood))
             .collect();
         let mut kept: Vec<Option<Plans>> = vec![None; factions.len()];
-        while game.state.tick < 200 && !game.is_over() {
+        while game.state.tick < last && !game.is_over() {
             let (orders, works) = play(&mut game, &mut scripts);
             // 이 틱의 명령을 모두 내고, 그것이 적용되기 전에 끊긴다.
-            let mut next = Vec::new();
+            let (mut next, mut given) = (Vec::new(), Vec::new());
             for (index, &faction) in factions.iter().enumerate() {
                 let mut staff = game.staffs[index].clone();
                 let mine = orders.iter().filter(|(f, _)| *f == faction);
@@ -78,6 +81,7 @@ fn a_restart_moves_nobody() {
                 let view = &game.views[index];
                 // 처음에는 서버에 있는 것에서 시작한다. 정한 것이 달라졌을 때만 맡기므로 몇 틱 전의 것일 수 있다.
                 let plans = staff.plans();
+                given.push(plans.clone());
                 let changed = |kept: &Plans| plans.since(kept) != Change::Nothing;
                 if kept[index].as_ref().is_none_or(changed) {
                     kept[index] = Some(plans);
@@ -115,6 +119,19 @@ fn a_restart_moves_nobody() {
             // 서버의 길로는 알 수 없어 쉬던 것으로 본다. 그런 사단은 조직력을 조금 더 채우고 간다.
             for (index, mut again) in next.into_iter().enumerate() {
                 let mut staff = game.staffs[index].clone();
+                // 명령이 적용된 것을 보지 못한 채 돌아왔다. 끊기지 않았어도 낼 것이 없으면 돌아온 참모도 내지 않는다.
+                let (view, map) = (&game.views[index], map.clone());
+                let mut unseen =
+                    Staff::restart(map, factions[index], view, &[], Some(&given[index]));
+                if moves(&staff.clone().commands()).is_empty() {
+                    let tick = game.state.tick;
+                    let given = unseen.commands();
+                    assert_eq!(
+                        moves(&given),
+                        Vec::<&Basic>::new(),
+                        "seed {seed}, tick {tick}"
+                    );
+                }
                 again.observe(&game.views[index]);
                 let (now, then) = (again.commands(), staff.commands());
                 let mut gathers = |id| {
@@ -138,6 +155,63 @@ fn a_restart_moves_nobody() {
         "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late"
     );
     assert!(late <= 20 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
+}
+
+/// 군단의 사단 하나를 직접 보낸 것만 잃었으면, 돌아와도 그 군단의 다른 사단은 그대로다.
+#[test]
+fn a_move_by_hand_that_never_arrived_leaves_the_rest_of_the_corps() {
+    let mut losses = 0;
+    for seed in [2, 58] {
+        let mut game = Game::new(worlds::random(seed), seed);
+        let map = Map::of(&game.world);
+        let factions: Vec<_> = (0..map.factions).map(FactionId::from_index).collect();
+        let scripts = factions
+            .iter()
+            .map(|&f| Script::new(f, seed, Mood::Sectors));
+        let mut scripts: Vec<_> = scripts.collect();
+        while game.state.tick < 100 && !game.is_over() {
+            let (orders, works) = play(&mut game, &mut scripts);
+            for (index, &faction) in factions.iter().enumerate() {
+                let view = &game.views[index];
+                let mut staff = game.staffs[index].clone();
+                let pending = staff.commands();
+                let walks =
+                    |d: &&Division| d.corps.is_some() && !d.retreating && !d.path.is_empty();
+                let walking: Vec<_> = staff
+                    .divisions()
+                    .iter()
+                    .filter(walks)
+                    .map(|d| d.id)
+                    .collect();
+                for division in walking {
+                    for destination in (0..map.provinces.len()).step_by(3).map(p) {
+                        let mut staff = staff.clone();
+                        let order = Order::Move {
+                            division,
+                            destination,
+                        };
+                        if staff.order(&order).is_err() {
+                            continue;
+                        }
+                        let plans = staff.plans();
+                        let lost = staff.commands();
+                        let alone = |o: &&Basic| o.division() == Some(division);
+                        if lost.is_empty() || !moves(&lost).iter().all(alone) {
+                            continue;
+                        }
+                        let map = map.clone();
+                        let mut again = Staff::restart(map, faction, view, &pending, Some(&plans));
+                        let given = again.commands();
+                        let tick = game.state.tick;
+                        assert!(moves(&given).iter().all(alone), "{seed} {tick} {given:?}");
+                        losses += 1;
+                    }
+                }
+            }
+            game.step(&orders, &works);
+        }
+    }
+    assert!(losses > 1_000, "{losses}");
 }
 
 /// 한 나라의 판. 상대는 없고, 검사가 땅의 주인을 바로 바꾼다.

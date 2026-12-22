@@ -1,6 +1,6 @@
 //! 참모 하나: 뷰를 보고, 계획을 고치고, 명령을 낸다.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
@@ -34,9 +34,8 @@ pub struct Staff {
     decided: Option<Desk>,
     /// 마지막 뷰에서 본, 사단마다의 길과 진행도.
     marching: BTreeMap<DivisionId, (Vec<ProvinceId>, i64)>,
-    /// 그 뒤에 사단마다 마지막으로 낸 길과, 첫 걸음을 처음부터 걷게 했는가. `None`이면 낸 것이 아직
-    /// 서버에서 틱을 기다리는지 모른다: 그런 사단에게는 바라는 것을 한 번 더 낸다.
-    sent: BTreeMap<DivisionId, Option<(Vec<ProvinceId>, bool)>>,
+    /// 그 뒤에 사단마다 마지막으로 낸 것.
+    sent: BTreeMap<DivisionId, Sent>,
     /// 자동 생산 목록과 그것으로 시킨 일.
     production: Production,
     /// 사단의 소속을 바꾸는 명령과 목록이 낸 명령. 다음 [`Staff::commands`]가 맨 앞에 낸다.
@@ -50,6 +49,17 @@ pub struct Staff {
     segments: Segments,
     /// 새로 시작할 때 직접 보낸 곳까지 잇지 못한 사단.
     cut_short: Vec<DivisionId>,
+}
+
+/// 사단에게 낸 이동이나 정지.
+#[derive(Clone)]
+struct Sent {
+    /// 길. 비어 있으면 정지다.
+    path: Vec<ProvinceId>,
+    /// 첫 걸음을 처음부터 걷게 했는가.
+    afresh: bool,
+    /// 뷰가 지났는데 적용된 것이 보이지 않아, 아직 서버에서 틱을 기다리는지 모른다. 그런 사단에게는 바라는 것을 한 번 더 낸다.
+    late: bool,
 }
 
 impl Staff {
@@ -94,6 +104,7 @@ impl Staff {
             desk,
             gone,
             cut_short,
+            settled,
         } = resumed;
         (staff.desk, staff.cut_short) = (desk, cut_short);
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
@@ -102,9 +113,17 @@ impl Staff {
         staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
         let waiting = restart::marches(pending).into_iter();
-        let waiting = waiting.map(|(id, (path, afresh))| (id, Some((path.to_vec(), afresh))));
+        let waiting = waiting.map(|(id, (path, afresh))| {
+            let (path, late) = (path.to_vec(), false);
+            (id, Sent { path, afresh, late })
+        });
         staff.sent = waiting.collect();
         staff.note_marching(view);
+        // 끊기기 전의 참모가 이 틱에 이미 정했을 수 있다. 그 결과에서 한 번 더 정하면 다른 답이 나오기도 한다. 닿지 않은 것도 달라진 땅도
+        // 없으면 새로 낼 까닭이 없으므로, 다음 뷰에서 정한다.
+        if settled && !staff.due().is_empty() {
+            staff.decided = Some(staff.desk.clone());
+        }
         staff
     }
 
@@ -153,15 +172,15 @@ impl Staff {
     /// 앞서 낸 명령이 새 뷰에 닿았는지 본다. 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
     fn recall(&mut self, view: &View) {
         self.sent.retain(|&id, sent| {
-            let applied = sent.as_ref().is_none_or(|(path, _)| {
-                view.division(id).is_none_or(|d| {
-                    let left = d.own.as_ref().map_or(&[][..], |own| &own.path);
-                    let arrived = path.last().is_none_or(|&to| to == d.province);
-                    path.ends_with(left) && (!left.is_empty() || arrived)
-                })
+            let path = &sent.path;
+            let applied = view.division(id).is_none_or(|d| {
+                let left = d.own.as_ref().map_or(&[][..], |own| &own.path);
+                let arrived = path.last().is_none_or(|&to| to == d.province);
+                path.ends_with(left) && (!left.is_empty() || arrived)
             });
-            *sent = None;
-            !applied
+            let forget = applied || sent.late; // 두 번 기다리지 않는다
+            sent.late = true;
+            !forget
         });
     }
 
@@ -260,7 +279,8 @@ impl Staff {
                     afresh,
                 }
             });
-            self.sent.insert(division, Some((route, afresh)));
+            let (path, late) = (route, false);
+            self.sent.insert(division, Sent { path, afresh, late });
         }
         out
     }
@@ -283,8 +303,7 @@ impl Staff {
                     && !route.is_empty()
                     && route.first() == seen.first();
                 let known = match self.sent.get(&d.id) {
-                    Some(Some((path, anew))) => *path == route && *anew == afresh,
-                    Some(None) => false,
+                    Some(sent) => !sent.late && sent.path == route && sent.afresh == afresh,
                     None => *seen == route && !afresh,
                 };
                 (!known).then_some((d.id, route, afresh))
@@ -412,22 +431,27 @@ impl Staff {
     /// 서버에 맡겨 둘 계획. 다시 접속하면 [`Staff::restart`]가 여기서 이어 간다. 이번에 정한 것까지 들어 있으므로
     /// [`Staff::commands`]보다 먼저 불러도 된다.
     pub fn plans(&mut self) -> Plans {
-        let due: BTreeSet<_> = self.due().into_iter().map(|(id, ..)| id).collect();
+        let due = self.due().into_iter().map(|(id, route, _)| (id, route));
+        let due: BTreeMap<_, _> = due.collect();
         let wishes = self.production.wishes();
         let mut plans = Plans::of(self.latest(), wishes);
         // 이 틱에 이미 낸 것과 곧 낼 것.
         let waiting = self.desk.divisions.iter().filter_map(|d| {
-            let end = |path: &[ProvinceId]| path.last().copied().unwrap_or(d.location);
-            let sent = self.sent.get(&d.id).and_then(Option::as_ref);
-            if sent.is_none() && !due.contains(&d.id) {
-                return None;
-            }
+            let end = |path: &Vec<ProvinceId>| path.last().copied().unwrap_or(d.location);
+            let last = self.sent.get(&d.id);
+            let sent = last.map(|sent| end(&sent.path));
             // 곧 낼 것이 없으면 앞서 낸 것이 마지막이고, 그 앞의 것은 이미 닿았거나 덮였다.
-            let before = sent.filter(|_| due.contains(&d.id));
-            Some(Waiting {
+            let (to, before) = match due.get(&d.id) {
+                Some(route) => (end(route), sent),
+                None => (sent.filter(|_| last.is_some_and(|sent| !sent.late))?, None),
+            };
+            let seen = end(&self.marching.get(&d.id)?.0);
+            let elsewhere = |at: &ProvinceId| *at != to;
+            let (seen, before) = (Some(seen).filter(elsewhere), before.filter(elsewhere));
+            (seen.is_some() || before.is_some()).then_some(Waiting {
                 division: d.id,
-                seen: end(&self.marching.get(&d.id)?.0),
-                before: before.map(|(path, _)| end(path)),
+                seen,
+                before,
             })
         });
         plans.waiting = waiting.collect();

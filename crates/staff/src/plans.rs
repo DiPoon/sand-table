@@ -37,7 +37,7 @@ pub struct Plans {
 pub enum Change {
     /// 다시 맡길 것이 없다.
     Nothing,
-    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 다 간 이동. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
+    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 다 간 이동, 적용된 명령. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
     Ground,
     /// 정한 것이나, 작전이 끝나고 멈춘 것이 달라졌다.
     Decisions,
@@ -94,13 +94,14 @@ impl Plans {
             let Waiting { seen, before, .. } = self.waiting[at];
             match pending {
                 true => before == Some(end),
-                false => seen == end,
+                false => seen == Some(end),
             }
         })
     }
 
-    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 기다리던 명령이 적용된 것도 그렇다: 돌아왔을 때 사단의
-    /// 길에서 보인다.
+    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 명령을 새로 낸 것도 그렇다: 정한 것이
+    /// 달라져 냈으면 그것 때문에 맡긴다. 기다리던 명령이 적용됐으면 지운다. 묵은 것을 두면 사단이 나중에 옛 곳으로 갔을 때 닿지
+    /// 않은 것으로 보인다.
     pub fn since(&self, kept: &Self) -> Change {
         let same = |a: &Self, b: &Self| {
             let Self {
@@ -113,7 +114,8 @@ impl Plans {
             } = a;
             (armies, left, marches, wishes) == (&b.armies, &b.left, &b.marches, &b.wishes)
         };
-        if same(self, kept) {
+        let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
+        if same(self, kept) && !applied {
             Change::Nothing
         } else if same(&self.decisions(), &kept.decisions()) {
             Change::Ground
@@ -152,9 +154,10 @@ impl Plans {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Waiting {
     pub(crate) division: DivisionId,
-    /// 마지막 뷰에서 본 길의 끝. 서 있었으면 그 칸이다.
-    pub(crate) seen: ProvinceId,
-    /// 같은 틱에 앞서 낸 것이 있으면 그 길의 끝. 그것만 닿았을 수 있다.
+    /// 마지막 뷰에서 본 길의 끝. 서 있었으면 그 칸이다. 새 명령도 그리로 가면 닿았는지 가릴 수 없고, 잃었어도 가던 대로 가므로
+    /// 적지 않는다.
+    pub(crate) seen: Option<ProvinceId>,
+    /// 앞서 낸 것이 아직 서버에서 기다리고 있으면 그 길의 끝. 그것만 닿았을 수 있다. 새 명령도 그리로 가면 적지 않는다.
     pub(crate) before: Option<ProvinceId>,
 }
 
